@@ -46,9 +46,9 @@ impl Flows<'_> {
 }
 
 impl Checker<'_> {
-    pub fn hands_cells_on(&mut self, callee: Callee, op: &Operand, i: usize) -> bool {
+    pub fn hands_cells_on(&mut self, callee: Callee, mode: Mode, i: usize) -> bool {
         match callee {
-            Callee::Trait { .. } if i == 0 && op.mode != Mode::Mut => false,
+            Callee::Trait { .. } if i == 0 && mode != Mode::Mut => false,
             Callee::Trait { method, self_ty, .. } => self.flows.links_in_a_body(self.p, method, Some(self_ty)),
             Callee::Service { method, .. } => self.flows.links_in_a_body(self.p, method, None),
             _ => false,
@@ -136,7 +136,7 @@ impl Checker<'_> {
             return;
         }
         let of_a_trait = matches!(callee, Callee::Fn { def, .. } if (i > 0 || op.mode == Mode::Mut) && Flows::contract(self.p, def).0 != def && self.flows.links_by_its_body(self.p, def));
-        let fills = of_a_trait || is_told && (self.fills_cells_on_its_own(callee) || self.hands_cells_on(callee, &op, i)) || self.hides_who_fills(callee, sig, &given, i);
+        let fills = of_a_trait || is_told && (self.fills_cells_on_its_own(callee) || self.hands_cells_on(callee, op.mode, i)) || self.hides_who_fills(callee, sig, &given, i);
         if !fills {
             return;
         }
@@ -234,12 +234,15 @@ impl Checker<'_> {
     }
     pub fn links_in(&mut self, callee: Callee, i: usize, first: usize) -> bool {
         let op = self.pending[i];
-        if self.props(op.ty) & (props::REFS | props::GENERIC) == 0 {
-            return false;
-        }
+        self.may_link(op.ty) && self.links_through(callee, i - first, op.mode)
+    }
+    pub fn may_link(&mut self, t: Ty) -> bool {
+        self.props(t) & (props::REFS | props::GENERIC) != 0
+    }
+    pub fn links_through(&mut self, callee: Callee, i: usize, mode: Mode) -> bool {
         match callee {
             Callee::Fn { def, .. } => self.flows.links_by_its_body(self.p, def),
-            _ => !self.p.is_std(self.def) && self.hands_cells_on(callee, &op, i - first),
+            _ => !self.p.is_std(self.def) && self.hands_cells_on(callee, mode, i),
         }
     }
 }

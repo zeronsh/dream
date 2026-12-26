@@ -242,27 +242,27 @@ fn check_with(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
     if p.fns.get(&def).is_some_and(|f| f.flavor == FnFlavor::Ghost) || p.defs[def].kind == DefKind::Law {
         return Outcome::default();
     }
-    settled(p, def, b, |known| {
+    settled(|known| {
         let mut c = Checker::new(p, flows, s, def, b, None);
         c.in_cells = known;
         run(c, asks)
     })
 }
 fn check_instance(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body, instance: &starts::Instance) -> Vec<Diag> {
-    settled(p, def, b, |known| {
+    settled(|known| {
         let mut c = Checker::new(p, flows, s, def, b, Some(instance));
         c.in_cells = known;
         run(c, Asks::default())
     })
     .diags
 }
-fn settled(p: &Program, def: DefId, b: &Body, mut check: impl FnMut(InCells) -> Outcome) -> Outcome {
-    let mut assumed = (!linear::is_by_hand(p, def, b)).then(Vec::new);
+fn settled(mut check: impl FnMut(InCells) -> Outcome) -> Outcome {
+    let mut assumed = vec![];
     loop {
         let found = check(InCells::assuming(assumed));
         match found.not_assumed {
             None => return found,
-            more => assumed = more,
+            Some(more) => assumed = more,
         }
     }
 }
@@ -303,5 +303,6 @@ fn run(mut c: Checker<'_>, asks: Asks) -> Outcome {
     c.announce();
     c.check_clauses_that_nothing_keeps();
     c.warn_unused();
-    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, shown: c.shown, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before), parts: c.parts.that_stay(), not_assumed: c.in_cells.not_assumed() }
+    let not_assumed = c.not_assumed();
+    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, shown: c.shown, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before), parts: c.parts.that_stay(), not_assumed }
 }

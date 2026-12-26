@@ -19,11 +19,11 @@ struct Budget {
 }
 
 const BUDGETS: [Budget; 5] = [
-    Budget { name: "word_count", visits: 510_000, size: 40_200, instructions: 550_000_000 },
-    Budget { name: "sort_strings", visits: 331_000, size: 35_600, instructions: 340_000_000 },
-    Budget { name: "json", visits: 1_262_000, size: 107_900, instructions: 1_220_000_000 },
-    Budget { name: "matmul", visits: 301_000, size: 28_400, instructions: 490_000_000 },
-    Budget { name: "many_functions", visits: 520_000, size: 47_600, instructions: 545_000_000 },
+    Budget { name: "word_count", visits: 346_500, size: 40_700, instructions: 363_000_000 },
+    Budget { name: "sort_strings", visits: 332_000, size: 36_300, instructions: 334_000_000 },
+    Budget { name: "json", visits: 1_229_000, size: 107_900, instructions: 1_150_000_000 },
+    Budget { name: "matmul", visits: 305_500, size: 28_950, instructions: 475_000_000 },
+    Budget { name: "many_functions", visits: 506_000, size: 47_300, instructions: 535_000_000 },
 ];
 
 fn many_functions(count: usize) -> String {
@@ -140,13 +140,13 @@ struct Edited {
 }
 
 const EDITED: [Edited; 7] = [
-    Edited { name: "hello", mode: "--debug", cold: 6_430, after_an_edit: 3_200, with_the_whole_state: 3_520 },
-    Edited { name: "hello", mode: "--release", cold: 20_500, after_an_edit: 5_800, with_the_whole_state: 6_900 },
-    Edited { name: "dgrep", mode: "--debug", cold: 2_160_000, after_an_edit: 45_000, with_the_whole_state: 74_000 },
-    Edited { name: "dgrep", mode: "--release", cold: 17_350_000, after_an_edit: 340_000, with_the_whole_state: 350_000 },
-    Edited { name: "many_functions", mode: "--debug", cold: 980_000, after_an_edit: 30_000, with_the_whole_state: 91_500 },
-    Edited { name: "many_functions", mode: "--release", cold: 4_340_000, after_an_edit: 352_000, with_the_whole_state: 406_000 },
-    Edited { name: "curve", mode: "--debug", cold: 444_000, after_an_edit: 9_000, with_the_whole_state: 10_300 },
+    Edited { name: "hello", mode: "--debug", cold: 6_430, after_an_edit: 2_800, with_the_whole_state: 3_350 },
+    Edited { name: "hello", mode: "--release", cold: 20_500, after_an_edit: 5_100, with_the_whole_state: 6_500 },
+    Edited { name: "dgrep", mode: "--debug", cold: 1_970_000, after_an_edit: 40_000, with_the_whole_state: 74_000 },
+    Edited { name: "dgrep", mode: "--release", cold: 17_230_000, after_an_edit: 280_000, with_the_whole_state: 318_000 },
+    Edited { name: "many_functions", mode: "--debug", cold: 980_000, after_an_edit: 26_500, with_the_whole_state: 91_500 },
+    Edited { name: "many_functions", mode: "--release", cold: 4_340_000, after_an_edit: 333_000, with_the_whole_state: 406_000 },
+    Edited { name: "curve", mode: "--debug", cold: 427_000, after_an_edit: 7_250, with_the_whole_state: 10_000 },
 ];
 
 fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) -> String) {
@@ -234,7 +234,7 @@ fn builds_and_builds_after_an_edit_stay_within_their_budget() {
 
 #[test]
 fn what_packages_of_the_compiler_rest_on_is_not_proven_for_each_program() {
-    const ALLOWED: u64 = 1_920_000_000;
+    const ALLOWED: u64 = 1_895_000_000;
     let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/dgrep/main.dream");
     let (done, instructions) = compiler().run(&["check", "--no-cache", "-j1", "--target=x86_64-linux", program.to_str().unwrap()]);
     assert!(done.status.success());

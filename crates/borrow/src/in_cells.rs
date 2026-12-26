@@ -14,75 +14,107 @@ const NEW: LocalId = LocalId::NONE;
 
 #[derive(Default)]
 pub struct InCells {
-    pub assumed: Option<Vec<Entered>>,
-    put: Vec<(Vec<LocalId>, Vec<Entered>)>,
+    assumed: Vec<Entered>,
+    is_by_hand: Option<bool>,
+    put: Vec<Put>,
+    may_be_put: Vec<(Asked, Put)>,
     leaves_out: bool,
 }
 
+type Put = (Vec<LocalId>, Vec<Entered>);
+
+#[derive(Clone, Copy, PartialEq)]
+struct Asked {
+    callee: Callee,
+    i: usize,
+    mode: Mode,
+}
+
 impl InCells {
-    pub fn assuming(assumed: Option<Vec<Entered>>) -> InCells {
+    pub fn assuming(assumed: Vec<Entered>) -> InCells {
         InCells { assumed, ..InCells::default() }
     }
-    pub fn not_assumed(&self) -> Option<Vec<Entered>> {
-        let assumed = self.assumed.as_ref().filter(|_| self.leaves_out)?;
-        let found = self.what_new_cells_hold();
-        let more: Vec<Entered> = found.into_iter().filter(|l| !assumed.contains(l)).collect();
-        (!more.is_empty()).then(|| assumed.iter().copied().chain(more).collect())
+    fn held_beside_the_assumed(&self, with_what_may_be_put: bool) -> Vec<Entered> {
+        if !self.leaves_out {
+            return vec![];
+        }
+        let may_be_put = self.may_be_put.iter().filter(|_| with_what_may_be_put).map(|x| &x.1);
+        let mut found = what_new_cells_hold(&self.put.iter().chain(may_be_put).collect::<Vec<_>>());
+        found.retain(|l| !self.assumed.contains(l));
+        found
     }
-    fn what_new_cells_hold(&self) -> Vec<Entered> {
-        let (mut led_to, mut held) = (vec![NEW], vec![]);
-        loop {
-            let before = (led_to.len(), held.len());
-            for (into, what) in &self.put {
-                if what.iter().any(|w| w.0 == NEW) {
-                    led_to.extend(into.iter().filter(|l| !led_to.contains(l)).copied().collect::<Vec<_>>());
-                }
-                if into.iter().any(|l| led_to.contains(l)) {
-                    for w in what.iter().filter(|w| w.0 != NEW) {
-                        if !held.contains(w) {
-                            held.push(*w);
-                        }
-                        if w.1 as usize == OWNED && !led_to.contains(&w.0) {
-                            led_to.push(w.0);
-                        }
+}
+
+fn each_once(mut into: Vec<LocalId>) -> Vec<LocalId> {
+    if into.is_empty() {
+        into.push(NEW);
+    }
+    into.sort_unstable();
+    into.dedup();
+    into
+}
+
+fn what_new_cells_hold(put: &[&Put]) -> Vec<Entered> {
+    let (mut led_to, mut held) = (vec![NEW], vec![]);
+    loop {
+        let before = (led_to.len(), held.len());
+        for (into, what) in put {
+            if what.iter().any(|w| w.0 == NEW) {
+                led_to.extend(into.iter().filter(|l| !led_to.contains(l)).copied().collect::<Vec<_>>());
+            }
+            if into.iter().any(|l| led_to.contains(l)) {
+                for w in what.iter().filter(|w| w.0 != NEW) {
+                    if !held.contains(w) {
+                        held.push(*w);
+                    }
+                    if w.1 as usize == OWNED && !led_to.contains(&w.0) {
+                        led_to.push(w.0);
                     }
                 }
             }
-            if before == (led_to.len(), held.len()) {
-                return held;
-            }
+        }
+        if before == (led_to.len(), held.len()) {
+            return held;
         }
     }
 }
 
 impl Checker<'_> {
+    pub fn not_assumed(&mut self) -> Option<Vec<Entered>> {
+        if self.in_cells.held_beside_the_assumed(true).is_empty() {
+            return None;
+        }
+        for (Asked { callee, i, mode }, put) in std::mem::take(&mut self.in_cells.may_be_put) {
+            if !self.in_cells.put.contains(&put) && self.links_through(callee, i, mode) {
+                self.in_cells.put.push(put);
+            }
+        }
+        let more = self.in_cells.held_beside_the_assumed(false);
+        (!more.is_empty()).then(|| self.in_cells.assumed.iter().copied().chain(more).collect())
+    }
     pub fn never_goes_into_a_cell(&mut self, l: LocalId, t: Ty) -> bool {
         self.never_enters(t, |a| a.0 == l)
     }
     pub fn its_cells_go_into_a_cell(&mut self, l: LocalId, t: Ty) -> bool {
-        self.in_cells.assumed.is_some() && !self.never_enters(t, |a| *a == (l, OWNED as u8))
+        !self.never_enters(t, |a| *a == (l, OWNED as u8)) && !self.is_by_hand()
+    }
+    fn is_by_hand(&mut self) -> bool {
+        *self.in_cells.is_by_hand.get_or_insert_with(|| crate::linear::is_by_hand(self.p, self.def, self.b))
     }
     fn never_enters(&mut self, t: Ty, is_it: impl Fn(&Entered) -> bool) -> bool {
-        if self.in_cells.assumed.as_ref().is_none_or(|a| a.iter().any(is_it)) || self.props(t) & props::CHANNELS != 0 {
+        if self.in_cells.assumed.iter().any(is_it) || self.props(t) & props::CHANNELS != 0 || self.is_by_hand() {
             return false;
         }
         self.in_cells.leaves_out = true;
         true
     }
     pub fn note_put_into_a_cell(&mut self, op: &Operand, v: Val) {
-        if self.in_cells.assumed.is_some() {
-            let into = self.entered(op.val).into_iter().map(|e| e.0).collect();
-            let what = self.entered(v);
-            self.note_put(into, what);
-        }
+        let into = self.entered(op.val).into_iter().map(|e| e.0).collect();
+        let what = self.entered(v);
+        self.note_put(into, what);
     }
-    fn note_put(&mut self, mut into: Vec<LocalId>, what: Vec<Entered>) {
-        if into.is_empty() {
-            into.push(NEW);
-        }
-        into.sort_unstable();
-        into.dedup();
-        let put = (into, what);
+    fn note_put(&mut self, into: Vec<LocalId>, what: Vec<Entered>) {
+        let put = (each_once(into), what);
         if !self.in_cells.put.contains(&put) {
             self.in_cells.put.push(put);
         }
@@ -105,7 +137,7 @@ impl Checker<'_> {
         found
     }
     fn cells_of_params(&mut self, v: Val) -> Set {
-        let assumed = self.in_cells.assumed.clone().unwrap_or_default();
+        let assumed = self.in_cells.assumed.clone();
         let mut cells = Set::EMPTY;
         for t in self.s.sets.get(v.deep).to_vec() {
             let Token::Param { local, slot } = self.s.tokens.all[t as usize] else { continue };
@@ -162,20 +194,33 @@ impl Checker<'_> {
         all
     }
     pub fn note_moved_between_cells(&mut self, callee: Callee, first: usize) {
-        if self.in_cells.assumed.is_none() || !self.reach {
+        if !self.reach {
             return;
         }
         let from = first - matches!(callee, Callee::Value(_)) as usize;
         for i in from..self.pending.len() {
             let op = self.pending[i];
+            if op.val.is_none() {
+                continue;
+            }
+            let runs = self.runs_something(op.ty);
+            if !runs && (i < first || !self.may_link(op.ty) || self.is_one_cell(op.ty)) {
+                continue;
+            }
             let what = self.entered(op.val);
-            if self.runs_something(op.ty) {
+            if what.is_empty() {
+                continue;
+            }
+            if runs {
                 let given = self.pending[first..].to_vec().into_iter().flat_map(|op| self.entered(op.val));
                 let into = given.map(|e| e.0).chain(self.b.params.iter().copied()).collect();
                 self.note_put(into, what);
-            } else if i >= first && !self.is_one_cell(op.ty) && self.links_in(callee, i, first) {
-                let into = what.iter().map(|e| e.0).collect();
-                self.note_put(into, what);
+            } else {
+                let put = (each_once(what.iter().map(|e| e.0).collect()), what);
+                let asked = Asked { callee, i: i - first, mode: op.mode };
+                if !self.in_cells.may_be_put.iter().any(|x| x.0 == asked && x.1 == put) {
+                    self.in_cells.may_be_put.push((asked, put));
+                }
             }
         }
     }
