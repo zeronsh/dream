@@ -5,6 +5,7 @@ use crate::library::Library;
 use crate::modules::{Loaded, Loader};
 use dream_base::par::{par_for, par_map};
 use dream_base::{FxHashMap, SourceMap, Span};
+use dream_obj::{Form, Target};
 use dream_thir::{Body, Coercion, DefId, ExprKind, LocalId, PatKind, Program, Stmt, StmtKind, fact, holds};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -271,6 +272,38 @@ fn compare(folders: &[&str], least: (usize, usize)) {
     println!("{compared} programs with {lines} lines of proof, and {of_std} in std, are the same without them, {} differ; left out: {:#?}", wrong.len(), left_out.lock().unwrap());
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(compared >= least.0 && lines >= least.1 && *of_std > 100, "only {compared} programs with {lines} lines of proof");
+}
+
+#[test]
+fn what_the_prover_worked_out_is_what_each_system_holds() {
+    let std = &std().whole;
+    let hosted = Target { form: Form::Hosted, moves_tasks: true, ..Target::X64_LINUX };
+    let targets = [Target::X64_LINUX, Target::A64_LINUX, Target::RV64_LINUX, Target::A64_MACOS, Target::X64_WINDOWS, Target::X64_FREEBSD, Target::A64_ANDROID, hosted];
+    let (kept, wrong) = (AtomicUsize::new(0), std::sync::Mutex::new(vec![]));
+    let programs: Vec<PathBuf> = programs(&["tests/run"]).into_iter().filter(|p| std::fs::read_to_string(p).unwrap().contains("const ")).collect();
+    par_for(programs.len(), 1, |i| {
+        let mut o = options(&programs[i]);
+        let Ok((mut made, project)) = check(std, &o, Texts::default()) else { return };
+        if prove(&mut made, &o, &project).is_err() {
+            return;
+        }
+        let known = std::mem::take(&mut made.known.program_mut().worked_out);
+        kept.fetch_add(known.len(), Ordering::Relaxed);
+        for target in targets.into_iter().filter(|_| !known.is_empty()) {
+            o.target = target;
+            let Ok(fresh) = lowered(&made, &o) else { continue };
+            made.known.program_mut().worked_out = known.clone();
+            let used = lowered(&made, &o).unwrap();
+            made.known.program_mut().worked_out.clear();
+            if used != fresh {
+                wrong.lock().unwrap().push(format!("{} for {}: {}", programs[i].display(), target.name(), first_difference(&used, &fresh).replace("proofs", "what the prover worked out")));
+            }
+        }
+    });
+    let wrong = wrong.into_inner().unwrap();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let kept = kept.into_inner();
+    assert!(kept > 50, "the prover worked out only {kept} constants of {} programs", programs.len());
 }
 
 #[test]
