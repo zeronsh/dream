@@ -142,6 +142,42 @@ fn what_a_program_adds_to_a_trait_of_std_belongs_to_the_proofs_beside_std() {
     assert!(found < all - 1, "{found} of {all}");
 }
 
+const COMPARED: &str = "struct Card { rank: i32, suit: i32 }\nimpl Eq for Card {\n    fn eq(self, other: Self) -> bool { {EQ} }\n}\ntrait Shelf {\n    type Item: Eq\n    fn first(self) -> Self.Item\n}\nstruct Deck { top: Card }\nimpl Shelf for Deck {\n    type Item = Card\n    fn first(self) -> Card { Card { rank: self.top.rank, suit: self.top.suit } }\n}\nfn has(all: [Card], c: Card) -> bool { all.contains(c) }\nfn same<T: Eq>(a: T, b: T) -> bool\n    ensures result == (a == b)\n{\n    a == b\n}\nfn alike(a: Card, b: Card) -> u32\n    requires a == b\n    ensures result == 1\n{\n    if same(b, a) { 1 } else { 2 }\n}\nfn both(a: (Card, u32), b: (Card, u32)) -> u32\n    requires a == b\n    ensures result == 1\n{\n    if b == a { 1 } else { 2 }\n}\nfn few(a: Option<Card>, b: Option<Card>) -> u32\n    requires a == b\n    ensures result == 1\n{\n    if b == a { 1 } else { 2 }\n}\nfn on_top<S: Shelf>(a: S, b: S) -> bool { a.first() == b.first() }\nfn tops(a: Deck, b: Deck) -> bool { on_top(a, b) }\nfn twice(n: u32) -> u32 { n +% n }\n{MORE}fn main() {}\n";
+
+#[test]
+fn a_type_that_compares_belongs_to_the_proofs_that_speak_of_it() {
+    let equal = "self.rank == other.rank && self.suit == other.suit";
+    let mores = [
+        "",
+        "struct Added { a: u32 }\nimpl Eq for Added {\n    fn eq(self, other: Self) -> bool { self.a == other.a }\n}\n",
+        "struct Added { a: u32 }\nimpl Eq for Added {\n    fn eq(self, other: Self) -> bool { self.a <= other.a }\n}\nimpl Ord for Added {\n    fn cmp(self, other: Self) -> Ordering { self.a.cmp(other.a) }\n}\n",
+    ];
+    let cache = Memory::default();
+    let mut texts = vec![];
+    for more in mores {
+        for eq in [equal, "self.rank == other.rank", "self.rank <= other.rank", "self.rank != other.rank", "true"] {
+            texts.push(COMPARED.replace("{EQ}", eq).replace("{MORE}", more));
+        }
+    }
+    let own = |text: &str| {
+        let (p, told) = told_beside(&cache, text, true).expect("it has no errors before it is proven");
+        let is_well = told.is_empty();
+        is_fresh(&p, told, text).unwrap();
+        is_well
+    };
+    assert!(own(&texts[0]));
+    let (_, all) = cache.counts();
+    assert!(!own(&texts[2]), "a comparison that is no equality proves nothing");
+    cache.counts();
+    let with = |more: &str| COMPARED.replace("{EQ}", equal).replace("{MORE}", more);
+    for more in &mores[1..] {
+        assert!(own(&with(more)));
+        let (found, _) = cache.counts();
+        assert_eq!(found, all, "a type that nothing speaks of is no part of any other proof");
+    }
+    texts.iter().chain(texts.iter().rev()).for_each(|t| _ = own(t));
+}
+
 #[test]
 fn clauses_of_an_endless_loop_belong_to_its_proof() {
     let text = |bound: &str| format!("fn main() {{\n    var i = 0u32\n    loop\n        invariant i <= {bound}\n        decreases 9 - i\n    {{\n        if i == 9 {{ break }}\n        i += 1\n    }}\n}}\n");

@@ -1,5 +1,6 @@
 use crate::shared::{FnInfo, Several, Shared};
 use crate::visit::children;
+use dream_sema::resolve;
 use dream_base::{FxHashMap, FxHashSet, Hash128, List, Pool, Slots, StableHasher, Symbol, par::par_map};
 use dream_thir::reads::{Read, Reads, note, replay, separately, tracked};
 use dream_thir::*;
@@ -128,7 +129,7 @@ impl<'a, 'p> Keys<'a, 'p> {
         for t in users {
             note(Read::around(t));
             let all = p.impls_of_trait.get(&t).or_else(|| p.impls_of_service.get(&t));
-            impls.extend(all.into_iter().flatten().filter(|i| !is_fixed(self.sh, **i)));
+            impls.extend(all.into_iter().flatten().filter(|i| !is_fixed(self.sh, **i) && compared_type(self.sh, **i).is_none()));
         }
         impls.iter().for_each(|i| _ = crate::law::lawful_if_compared(self.sh, *i));
         let (hash, mentions) = d.done();
@@ -177,6 +178,12 @@ impl<'a, 'p> Keys<'a, 'p> {
                 d.n(v.fields.len() as u32);
                 v.fields.iter().for_each(|f| d.ty(f.ty));
             }
+            let ids = &self.sh.ids;
+            for t in [ids.eq, ids.ord].into_iter().filter(|t| is_fixed(self.sh, *t)) {
+                note(Read::around(t));
+                impls.extend(resolve::candidates(p, t, Ty::adt(def, &[])).filter(|i| compared_type(self.sh, *i) == Some(def)));
+            }
+            impls.iter().for_each(|i| _ = crate::law::lawful_if_compared(self.sh, *i));
         }
         if let Some(t) = p.traits.get(&def) {
             d.generics(&t.generics);
@@ -229,12 +236,19 @@ impl<'a, 'p> Keys<'a, 'p> {
             d.implementation(i);
             (*def, d.done().0)
         };
-        self.sh.p.impls.iter().filter(|i| !is_fixed(self.sh, *i.0)).map(one).collect()
+        self.sh.p.impls.iter().filter(|i| !is_fixed(self.sh, *i.0) && compared_type(self.sh, *i.0).is_none()).map(one).collect()
     }
 }
 
 fn is_fixed(sh: &Shared, def: DefId) -> bool {
     sh.p.std_is_built_in && sh.is_std(def)
+}
+fn compared_type(sh: &Shared, im: DefId) -> Option<DefId> {
+    let i = &sh.p.impls[&im];
+    match (i.of, i.ty.kind()) {
+        (ImplOf::Trait(t), TyKind::Adt(d, _)) if is_fixed(sh, t.def) && [sh.ids.eq, sh.ids.ord].contains(&t.def) && !is_fixed(sh, d) => Some(d),
+        _ => None,
+    }
 }
 fn view(sh: &Shared, def: DefId, from: View, is_claimed: impl Fn() -> bool) -> View {
     if def == OF_USERS_FOR_STD || is_fixed(sh, def) {
