@@ -1,0 +1,44 @@
+trait Shape { fn area(self) -> usize }
+struct Sq { n: usize }
+struct Two { a: usize, b: usize, c: usize }
+impl Shape for Sq { fn area(self) -> usize { self.n } }
+impl Shape for Two { fn area(self) -> usize { self.a * self.b * self.c } }
+
+fn owned()
+    needs Alloc, Out
+{
+    var m: Map<usize, any Shape> = Map.new()
+    m.insert(1, Sq { n: 1 })
+    m.insert(1, Two { a: 2, b: 3, c: 4 })
+    if m.insert(1, Sq { n: 5 }) is Some(o) { Out.print("{o.area()} ") }
+    if m.get(1) is Some(o) { Out.print("{o.area()} ") }
+    var v: Vec<any Shape> = [Sq { n: 1 }, Two { a: 2, b: 3, c: 5 }]
+    v.swap(0, 1)
+    let old = replace(mut v[1], Sq { n: 9 })
+    Out.println("{old.area()} {v[0].area()} {v[1].area()}")
+}
+
+fn seen(a: view any Shape, b: view any Shape)
+    needs Alloc, Out
+{
+    var m: Map<usize, view any Shape> = Map.new()
+    m.insert(1, a)
+    if m.insert(1, b) is Some(o) { Out.print("{o.area()} ") }
+    if m.insert(1, a) is Some(o) { Out.print("{o.area()} ") }
+    if m.get_mut(1) is Some(mut o) { o = b }
+    if m.get(1) is Some(o) { Out.print("{o.area()} ") }
+    var x = a
+    var y = b
+    swap(mut x, mut y)
+    var v: Vec<view any Shape> = [a, b]
+    v.swap(0, 1)
+    let old = replace(mut v[1], b)
+    Out.println("{x.area()} {y.area()} {old.area()} {v[0].area()} {v[1].area()}")
+}
+
+fn main()
+    needs Alloc, Out
+{
+    owned()
+    seen(Sq { n: 7 }, Two { a: 2, b: 2, c: 2 })
+}

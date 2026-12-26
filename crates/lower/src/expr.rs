@@ -2040,7 +2040,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if self.b.dead() {
                     return self.dead_place(l);
                 }
-                if matches!(l.ty.kind(), TyKind::MutRef(t) if t.lies_apart()) || matches!(al.ty.kind(), TyKind::Slice(_)) {
+                if matches!(l.ty.kind(), TyKind::MutRef(t) if t.lies_apart()) {
                     return Place::Val(self.read(p, al));
                 }
                 match self.settle(p, al) {

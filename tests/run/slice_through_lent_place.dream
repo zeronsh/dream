@@ -1,0 +1,42 @@
+struct Box<T> { v: T, w: T }
+fn slot<T>(mut b: Box<T>) -> mut T { b.v }
+fn slot_if<T>(mut b: Box<T>, first: bool) -> mut T { if first { b.v } else { b.w } }
+
+fn maybe<T>(mut b: Box<T>, there: bool) -> Option<mut T> {
+    if there { Some(mut b.w) } else { None }
+}
+
+@noinline
+fn far<T>(mut b: Box<T>) -> mut T { slot(mut b) }
+
+fn put<T>(mut b: Box<T>, move v: T) -> T { replace(mut slot(mut b), move v) }
+fn put_far<T>(mut b: Box<T>, move v: T) -> T { replace(mut far(mut b), move v) }
+fn set<T: Copy>(mut b: Box<T>, v: T) { slot(mut b) = v }
+fn set_if<T: Copy>(mut b: Box<T>, v: T) { if maybe(mut b, true) is Some(mut x) { x = v } }
+fn trade<T>(mut b: Box<T>) { swap(mut b.v, mut b.w) }
+fn change<T: Copy>(mut b: Box<T>, f: fn(mut T)) { f(mut slot_if(mut b, false)) }
+fn by_closure<T: Copy>(mut b: Box<T>, v: T) { change(mut b, |mut x| x = v) }
+
+fn local<T: Copy>(a: T, v: T) -> T {
+    var b = Box { v: a, w: a }
+    slot(mut b) = v
+    b.v
+}
+
+fn main()
+    needs Out
+{
+    let all = [1usize, 2, 3, 4]
+    var x = Box { v: all[..2], w: all[..1] }
+    Out.println("{put(mut x, all[1..]):?} {x.v:?} {x.w:?}")
+    Out.println("{put_far(mut x, all[2..]):?} {x.v:?} {x.w:?}")
+    set(mut x, all[3..])
+    Out.println("{x.v:?} {x.w:?}")
+    set_if(mut x, all[..3])
+    Out.println("{x.v:?} {x.w:?}")
+    trade(mut x)
+    Out.println("{x.v:?} {x.w:?}")
+    by_closure(mut x, all[1..2])
+    Out.println("{x.v:?} {x.w:?}")
+    Out.println("{local(all[..1], all[..3]):?} {all:?}")
+}

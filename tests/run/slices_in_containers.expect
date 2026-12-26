@@ -1,0 +1,14 @@
+None Some(1) Some(22); Some(1) Some(22) Some(333) Some(333) Some(1) Some(22) 22 Some(333) Some(22) Some(333) 99
+None Some(1) Some(22); Some(1) Some(333) Some(1) Some(22) Some(333) Some(1) Some(22) 99
+[333, 22, 1] [22, 1, 22] [333, 22, 1, 1] 1 333 1 [22, 22]
+[333, 1] Some(333) Some(1) Some(22) Some(333) Some(22) Some(333) Some(1) Some(1) Some(22) Some(22) None 22 1 22 333
+None Some("1") Some("22"); Some("1") Some("22") Some("333") Some("333") Some("1") Some("22") "22" Some("333") Some("22") Some("333") 99
+None Some("1") Some("22"); Some("1") Some("333") Some("1") Some("22") Some("333") Some("1") Some("22") 99
+["333", "22", "1"] ["22", "1", "22"] ["333", "22", "1", "1"] "1" "333" "1" ["22", "22"]
+["333", "1"] Some("333") Some("1") Some("22") Some("333") Some("22") Some("333") Some("1") Some("1") Some("22") Some("22") None "22" "1" "22" "333"
+None Some([1]) Some([2, 2]); Some([1]) Some([2, 2]) Some([3, 3, 3]) Some([3, 3, 3]) Some([1]) Some([2, 2]) [2, 2] Some([3, 3, 3]) Some([2, 2]) Some([3, 3, 3]) 99
+None Some([1]) Some([2, 2]); Some([1]) Some([3, 3, 3]) Some([1]) Some([2, 2]) Some([3, 3, 3]) Some([1]) Some([2, 2]) 99
+[[3, 3, 3], [2, 2], [1]] [[2, 2], [1], [2, 2]] [[3, 3, 3], [2, 2], [1], [1]] [1] [3, 3, 3] [1] [[2, 2], [2, 2]]
+[[3, 3, 3], [1]] Some([3, 3, 3]) Some([1]) Some([2, 2]) Some([3, 3, 3]) Some([2, 2]) Some([3, 3, 3]) Some([1]) Some([1]) Some([2, 2]) Some([2, 2]) None [2, 2] [1] [2, 2] [3, 3, 3]
+[2, 2] [1] [3, 3, 3]
+[1] [2, 2] [3, 3, 3]

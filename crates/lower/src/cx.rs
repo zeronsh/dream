@@ -1307,7 +1307,7 @@ impl<'a> Cx<'a> {
     }
 }
 
-fn slot(t: Ty) -> Ty {
+pub(crate) fn slot(t: Ty) -> Ty {
     Ty::mut_ref(if matches!(t.kind(), TyKind::Slice(_)) { Ty::new(TyKind::View(t)) } else { t.as_kept_behind() })
 }
 fn endless(args: Tys) -> bool {

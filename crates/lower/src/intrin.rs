@@ -106,7 +106,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let p = self.scalar(args[0]);
                 self.watch_value(p, targs[0]);
                 let refers = match l.ty.kind() {
-                    TyKind::MutRef(t) => self.type_of(args[0]) == Ty::ptr(t),
+                    TyKind::MutRef(_) => matches!(self.type_of(args[0]).kind(), TyKind::Ptr(t) if l.ty == crate::cx::slot(t)),
                     TyKind::View(t) => self.type_of(args[0]) == Ty::ptr(t) && !self.lay(t).ssa,
                     _ => false,
                 };
