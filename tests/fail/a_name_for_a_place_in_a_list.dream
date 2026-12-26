@@ -1,0 +1,99 @@
+struct Held<T> { p: T, n: usize }
+
+fn put<T>(all: [T], mut x: T, move y: T) { x = move y }
+fn turn<T>(all: [T], mut x: T, move y: T) { let old = replace(mut x, move y) }
+
+fn a_shorter_one(mut l: Vec<mut usize>)
+    needs Alloc
+{
+    let none: Vec<mut usize> = []
+    var c = 3usize
+    for mut y in mut l { put(none[..], mut y, mut c) }
+}
+
+fn dead_after_the_loop()
+    needs Alloc
+{
+    var a = 1usize
+    let none: Vec<mut usize> = []
+    var l: Vec<mut usize> = []
+    l.push(mut a)
+    for mut y in mut l {
+        var c = 3usize
+        turn(none[..], mut y, mut c)
+    }
+    l[0] += 1
+}
+
+fn changed_beside_it()
+    needs Alloc
+{
+    var a = 1usize
+    var c = 3usize
+    let none: Vec<mut usize> = []
+    var l: Vec<mut usize> = []
+    l.push(mut a)
+    let y = mut l[0]
+    put(none[..], mut y, mut c)
+    c += 1
+    y += 1
+}
+
+fn kept_twice()
+    needs Alloc
+{
+    var a = 1usize
+    var l: Vec<mut usize> = []
+    l.push(mut a)
+    var more: Vec<mut usize> = []
+    for mut y in l.iter_mut() { more.push(mut y) }
+    l[0] += 1
+    more[0] += 1
+}
+
+fn changed_by_a_moved_closure()
+    needs Alloc
+{
+    var a = 1usize
+    var l: Vec<mut usize> = []
+    l.push(mut a)
+    let y = mut l[0]
+    let f = move || { y += 1 }
+    f()
+}
+
+fn dead_in_a_field()
+    needs Alloc
+{
+    var a = 1usize
+    let none: Vec<mut usize> = []
+    var held: Held<mut usize> = Held { p: a, n: 1 }
+    if true {
+        var c = 3usize
+        put(none[..], mut held.p, mut c)
+    }
+    held.p += 1
+}
+
+fn dead_in_a_tuple()
+    needs Alloc
+{
+    var a = 1usize
+    let none: Vec<mut usize> = []
+    var pair: (mut usize, usize) = (mut a, 1)
+    if true {
+        var c = 3usize
+        put(none[..], mut pair.0, mut c)
+    }
+    pair.0 += 1
+}
+
+fn into_a_given_field(mut held: Held<mut usize>)
+    needs Alloc
+{
+    let none: Vec<mut usize> = []
+    var c = 3usize
+    put(none[..], mut held.p, mut c)
+}
+
+fn main() {}

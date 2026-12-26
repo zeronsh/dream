@@ -548,11 +548,11 @@ impl<'a> Fcx<'a> {
             Mode::Mut => {
                 let v = self.expr(g.value, to);
                 let v = self.to_change(v);
-                if let ExprKind::Coerce(Coercion::Through, x) = self.body.exprs[v].kind
-                    && self.is_place(x)
-                    && self.shallow_ty(x) == self.s.infer.shallow(to)
+                if let TyKind::MutRef(_) = self.s.infer.shallow(to).kind()
+                    && let Some(cell) = self.cell_behind(v)
+                    && self.shallow_ty(cell) == self.s.infer.shallow(to)
                 {
-                    return x;
+                    return cell;
                 }
                 let v = self.lent_by_call(v);
                 match self.shallow_ty(v).kind() {
@@ -872,9 +872,25 @@ impl<'a> Fcx<'a> {
     }
     pub fn lent_by_call(&self, e: ExprId) -> ExprId {
         match self.body.exprs[e].kind {
-            ExprKind::Coerce(Coercion::Through, x) if !matches!(self.body.exprs[x].kind, ExprKind::Index(..)) => x,
+            ExprKind::Coerce(Coercion::Through, x) if !matches!(self.body.exprs[x].kind, ExprKind::Index(..)) && !self.names_a_cell(x) => x,
             _ => e,
         }
+    }
+    pub fn cell_behind(&mut self, v: ExprId) -> Option<ExprId> {
+        let x = self.body.exprs[v];
+        match x.kind {
+            ExprKind::Coerce(Coercion::Through, x) => self.is_place(x).then_some(x),
+            ExprKind::Field(b, i) => {
+                let TyKind::Adt(d, args) = self.see_through(self.shallow_ty(b)).kind() else { return None };
+                let kept = self.normalize(self.cx.p.adts.get(&d)?.variants[0].fields.get(i as usize)?.ty.subst(args));
+                let is_seen_through = matches!(kept.kind(), TyKind::MutRef(t) if self.s.infer.shallow(t) == self.s.infer.shallow(x.ty));
+                is_seen_through.then(|| self.push(ExprKind::Field(b, i), kept, x.span))
+            }
+            _ => None,
+        }
+    }
+    pub fn names_a_cell(&self, e: ExprId) -> bool {
+        matches!(self.body.exprs[e].kind, ExprKind::Local(l) if self.body.locals[l].kind == LocalKind::MutBorrow)
     }
 
     pub fn call_value(&mut self, f: ExprId, args: List<ast::Arg>, want: Ty, span: Span) -> ExprId {

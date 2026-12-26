@@ -1,0 +1,126 @@
+struct Held<T> { p: T, n: usize }
+struct Heavy { n: usize, name: String }
+
+fn put<T>(all: [T], mut x: T, move y: T) { x = move y }
+fn turn<T>(all: [T], mut x: T, move y: T) { let old = replace(mut x, move y) }
+fn one<T>(all: [T], mut x: T, f: fn(mut T)) { f(mut x) }
+fn add(mut n: usize) { n += 7 }
+fn twice(n: usize) -> usize { n * 2 }
+
+fn replaced()
+    needs Alloc, Out
+{
+    var a = 1usize
+    var b = 2usize
+    var c = 3usize
+    var d = 4usize
+    let none: Vec<mut usize> = []
+    if true {
+        var l: Vec<mut usize> = []
+        l.push(mut a)
+        for mut y in mut l {
+            put(none[..], mut y, mut b)
+            break
+        }
+        l[0] += 10
+        let y = mut l[0]
+        turn(none[..], mut y, mut c)
+        y += 100
+        if l[..] is [mut z, ..] { put(none[..], mut z, mut d) }
+        l[0] += 1000
+    }
+    Out.println("{a} {b} {c} {d}")
+}
+
+fn slices()
+    needs Alloc, Out
+{
+    var a = [1usize, 2]
+    var b = [3usize, 4]
+    let none: Vec<mut [usize]> = []
+    if true {
+        var l: Vec<mut [usize]> = []
+        l.push(mut a[..])
+        for mut y in mut l { y[1] += y.len }
+        let y = mut l[0]
+        one(none[..], mut y, |mut s| s[0] = 9)
+        put(none[..], mut y, mut b[1..])
+        l[0][0] += 40
+    }
+    Out.println("{a:?} {b:?}")
+}
+
+fn used()
+    needs Alloc, Out
+{
+    var a = 1usize
+    var heavy = Heavy { n: 5, name: "one".to_string() }
+    var pair = (1usize, 2usize)
+    let none: Vec<mut usize> = []
+    if true {
+        var l: Vec<mut usize> = []
+        l.push(mut a)
+        let y = mut l[0]
+        add(mut y)
+        one(none[..], mut y, |mut p| p += 1)
+        let double = move || twice(y)
+        y += 1
+        Out.println("{double()} {y} {twice(y)}")
+        var more: Vec<mut usize> = []
+        for mut y in l.iter_mut() {
+            let kept = move || y + 1
+            Out.println("{kept()}")
+            more.push(mut y)
+        }
+        more[0] *= 2
+        var heavies: Vec<mut Heavy> = []
+        heavies.push(mut heavy)
+        for mut h in mut heavies {
+            let n = move || h.n + 1
+            h.name.push_str("!")
+            h.n += n()
+        }
+        var pairs: Vec<(mut usize, usize)> = []
+        pairs.push((mut pair.0, 6))
+        for (mut p, mut q) in mut pairs {
+            p += q
+            q += 1
+            p += q
+        }
+    }
+    Out.println("{a} {heavy.n} {heavy.name} {pair:?}")
+}
+
+fn parts()
+    needs Alloc, Out
+{
+    var a = 1usize
+    var b = 2usize
+    var c = 3usize
+    var d = 4usize
+    let none: Vec<mut usize> = []
+    if true {
+        var held: Held<mut usize> = Held { p: a, n: 1 }
+        put(none[..], mut held.p, mut b)
+        held.p += 10
+        let y = mut held.p
+        turn(none[..], mut y, mut c)
+        held.p += 100
+        var pair: (mut usize, usize) = (mut a, 1)
+        put(none[..], mut pair.0, mut d)
+        pair.0 += 1000
+    }
+    var maybe: Option<mut usize> = Some(mut a)
+    if maybe is Some(mut y) { put(none[..], mut y, mut b) }
+    if maybe is Some(mut y) { y += 20 }
+    Out.println("{a} {b} {c} {d}")
+}
+
+fn main()
+    needs Alloc, Out
+{
+    replaced()
+    slices()
+    used()
+    parts()
+}

@@ -212,7 +212,13 @@ impl<'a> Fcx<'a> {
 
     fn pattern_local(&mut self, name: ast::Ident, mode: ast::Mode, t: Ty, by: By) -> LocalId {
         self.once(name, self.bound_from.unwrap_or(self.undo.len()));
-        let given = if let TyKind::MutRef(x) = t.kind() { Some(self.s.infer.shallow(x)).filter(|x| mode == ast::Mode::Mut || !matches!(x.kind(), TyKind::Slice(_))) } else { None };
+        let given = if let TyKind::MutRef(x) = t.kind()
+            && !(by == By::Mut || by == By::Borrow && mode == ast::Mode::Mut)
+        {
+            Some(self.s.infer.shallow(x)).filter(|x| mode == ast::Mode::Mut || !matches!(x.kind(), TyKind::Slice(_)))
+        } else {
+            None
+        };
         if self.in_alternative {
             match self.alternatives.iter().find(|a| a.0 == name.sym).copied() {
                 Some((_, l)) => {

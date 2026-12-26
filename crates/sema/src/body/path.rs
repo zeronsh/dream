@@ -329,7 +329,7 @@ impl<'a> Fcx<'a> {
                 let ty = self.body.locals[l].ty;
                 let v = self.push(ExprKind::Local(l), ty, span);
                 if let TyKind::MutRef(t) = self.s.infer.shallow(ty).kind()
-                    && !matches!(self.s.infer.shallow(t).kind(), TyKind::Slice(_))
+                    && (self.names_a_cell(v) || !matches!(self.s.infer.shallow(t).kind(), TyKind::Slice(_)))
                 {
                     return self.push(ExprKind::Coerce(Coercion::Through, v), t, span);
                 }

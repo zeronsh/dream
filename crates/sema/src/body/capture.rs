@@ -1,10 +1,20 @@
 use super::*;
 
+const THROUGH: u32 = u32::MAX;
+
 impl<'a> Fcx<'a> {
+    fn part_of(&self, e: ExprId) -> Option<(ExprId, u32)> {
+        match self.body.exprs[e].kind {
+            ExprKind::Field(b, f) => Some((b, f)),
+            ExprKind::Coerce(Coercion::Through, b) if self.names_a_cell(b) => Some((b, THROUGH)),
+            _ => None,
+        }
+    }
     fn root(&self, mut e: ExprId) -> Option<ExprId> {
         loop {
             match self.body.exprs[e].kind {
                 ExprKind::Local(_) => return Some(e),
+                ExprKind::Coerce(Coercion::Through, b) if self.names_a_cell(b) => return Some(e),
                 ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => e = b,
                 ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::ToView | Coercion::FromGhost | Coercion::Behind, b) => e = b,
                 _ => return None,
@@ -139,13 +149,15 @@ impl<'a> Fcx<'a> {
                 }
                 let mut path = vec![];
                 let mut at = e;
-                while let ExprKind::Field(b, f) = self.body.exprs[at].kind {
+                let mut is_read = true;
+                while let Some((b, f)) = self.part_of(at) {
+                    is_read &= marks[at.0 as usize] == Mode::Read;
                     path.push(f);
                     at = b;
                 }
                 let ExprKind::Local(l) = self.body.exprs[at].kind else { continue };
                 let mut b = e;
-                while let ExprKind::Field(inner, _) = self.body.exprs[b].kind {
+                while let Some((inner, _)) = self.part_of(b) {
                     within[(inner.0 - from) as usize] = true;
                     b = inner;
                 }
@@ -153,7 +165,7 @@ impl<'a> Fcx<'a> {
                     continue;
                 }
                 let ghost = ghosts.iter().any(|g| (g.0..g.1).contains(&at.0));
-                if path.is_empty() || ghost || marks[at.0 as usize] != Mode::Read || !self.is_copy(self.body.exprs[e].ty) {
+                if path.is_empty() || ghost || !is_read || marks[at.0 as usize] != Mode::Read || !self.is_copy(self.body.exprs[e].ty) {
                     whole.push(l);
                 } else {
                     path.reverse();
@@ -175,6 +187,10 @@ impl<'a> Fcx<'a> {
                     let mut name = self.body.locals[l].name.to_string();
                     let mut of = self.body.locals[l].ty;
                     for f in &path {
+                        if *f == THROUGH {
+                            of = if let TyKind::MutRef(x) = of.kind() { x } else { of };
+                            continue;
+                        }
                         of = of.erase_views();
                         match (of.kind(), of.as_adt().and_then(|(d, _)| self.cx.p.adts.get(&d))) {
                             (_, Some(a)) => {
@@ -193,14 +209,15 @@ impl<'a> Fcx<'a> {
                     let copy = self.body.locals.push(Local { name, ty: x.ty, mutable: false, kind: LocalKind::Var, span: x.span });
                     let mut chain = vec![];
                     let mut at = e;
-                    while let ExprKind::Field(b, f) = self.body.exprs[at].kind {
+                    while let Some((b, f)) = self.part_of(at) {
                         chain.push((at, f));
                         at = b;
                     }
                     let mut init = self.body.exprs.push(self.body.exprs[at]);
                     read.push((init, self.closure_parents[c.0 as usize]));
                     for (of, f) in chain.into_iter().rev() {
-                        init = self.body.exprs.push(Expr { kind: ExprKind::Field(init, f), ..self.body.exprs[of] });
+                        let kind = if f == THROUGH { ExprKind::Coerce(Coercion::Through, init) } else { ExprKind::Field(init, f) };
+                        init = self.body.exprs.push(Expr { kind, ..self.body.exprs[of] });
                     }
                     let pat = self.body.pats.push(Pat { kind: PatKind::Bind { local: copy, sub: PatId::NONE }, ty: x.ty, span: x.span });
                     copies.push((pat, init));
@@ -209,7 +226,7 @@ impl<'a> Fcx<'a> {
                 });
                 let mut at = Some(e);
                 while let Some(e) = at {
-                    at = if let ExprKind::Field(b, _) = self.body.exprs[e].kind { Some(b) } else { None };
+                    at = self.part_of(e).map(|x| x.0);
                     self.body.exprs[e].kind = ExprKind::Local(copy);
                 }
             }

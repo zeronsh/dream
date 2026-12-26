@@ -80,6 +80,7 @@ impl<'a> Fcx<'a> {
         let v = self.expr(init, want);
         self.settle();
         let v = self.to_change(v);
+        let v = if want == NO { self.cell_behind(v).unwrap_or(v) } else { v };
         let v = match want {
             NO => v,
             _ if matches!(want.kind(), TyKind::MutRef(_)) => self.coerce(v, want),

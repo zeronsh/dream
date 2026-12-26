@@ -1,0 +1,96 @@
+error[E0505]: this stores a view into `c` in `l`, which the caller keeps
+  --> tests/fail/a_name_for_a_place_in_a_list.dream:11:26
+   |
+11 |     for mut y in mut l { put(none[..], mut y, mut c) }
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0502]: `l` points into memory that no longer exists
+  --> tests/fail/a_name_for_a_place_in_a_list.dream:25:5
+   |
+23 |         turn(none[..], mut y, mut c)
+   |         ----------------------------
+   |         |                         |
+   |         |                         `l` borrows `c` exclusively here
+   |         `c` ends with this block
+24 |     }
+25 |     l[0] += 1
+   |     ^^^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `y` is no longer the only access to what it borrows
+  --> tests/fail/a_name_for_a_place_in_a_list.dream:39:5
+   |
+37 |     put(none[..], mut y, mut c)
+   |                              - `y` borrows `c` exclusively here
+38 |     c += 1
+   |     ------ `c` is used directly here, which ends the exclusive borrow
+39 |     y += 1
+   |     ^^^^^^
+   = while `y` is in use, reach the place through it; or name the place again after this line
+
+error[E0502]: `more` is no longer the only access to what it borrows
+  --> tests/fail/a_name_for_a_place_in_a_list.dream:51:5
+   |
+49 |     for mut y in l.iter_mut() { more.push(mut y) }
+   |                  - `more` borrows `l` exclusively here
+50 |     l[0] += 1
+   |     - `l` is used directly here, which ends the exclusive borrow
+51 |     more[0] += 1
+   |     ^^^^^^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0506]: `y` is only borrowed here, so its `mut usize` cannot be moved out
+  --> tests/fail/a_name_for_a_place_in_a_list.dream:61:18
+   |
+60 |     let y = mut l[0]
+   |         - borrowed by this pattern
+61 |     let f = move || { y += 1 }
+   |                  ^^^^^^^^^^^^^
+   = copy it with `.clone()`, pass it on as a plain argument, or swap in a replacement with `replace(mut place, new)`
+
+error[E0517]: a `move` closure cannot change `y`, which it captured
+  --> tests/fail/a_name_for_a_place_in_a_list.dream:61:23
+   |
+60 |     let y = mut l[0]
+   |         - captured from here
+61 |     let f = move || { y += 1 }
+   |                       ^^^^^^
+   = stored callbacks may be called through read-only values: start with `var y = y` inside the closure for a fresh copy, or keep the state in a struct that is passed as `mut`
+
+error[E0502]: `held` points into memory that no longer exists
+  --> tests/fail/a_name_for_a_place_in_a_list.dream:75:5
+   |
+73 |         put(none[..], mut held.p, mut c)
+   |         --------------------------------
+   |         |                             |
+   |         |                             `held` borrows `c` exclusively here
+   |         `c` ends with this block
+74 |     }
+75 |     held.p += 1
+   |     ^^^^^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `pair` points into memory that no longer exists
+  --> tests/fail/a_name_for_a_place_in_a_list.dream:88:5
+   |
+86 |         put(none[..], mut pair.0, mut c)
+   |         --------------------------------
+   |         |                             |
+   |         |                             `pair` borrows `c` exclusively here
+   |         `c` ends with this block
+87 |     }
+88 |     pair.0 += 1
+   |     ^^^^^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores a view into `c` in `held`, which the caller keeps
+  --> tests/fail/a_name_for_a_place_in_a_list.dream:96:5
+   |
+96 |     put(none[..], mut held.p, mut c)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+9 errors; `dream explain E0505` tells more

@@ -49,7 +49,7 @@ impl<'a> Checker<'a> {
                 let base = self.through_view(base, b);
                 let mut pl = self.step(&base, Step::Field(i));
                 pl.expr = e;
-                if self.field_is_mut_ref(b, i) {
+                if self.field_is_mut_ref(b, i) && !matches!(self.ty(e).kind(), TyKind::MutRef(_)) {
                     pl.lent = self.union(pl.lent, base.val.top);
                     pl.val = self.inside(pl.val);
                     pl.behind = true;
