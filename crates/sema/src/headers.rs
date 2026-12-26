@@ -1268,8 +1268,7 @@ impl Cx<'_> {
                 self.check_signature_bounds(*d, s, diags);
             }
         }));
-        let consts: Vec<(DefId, Ty)> = self.p.consts.iter().filter(|(d, _)| !self.is_old(**d)).map(|(d, t)| (*d, *t)).collect();
-        found.extend(self.judge(&consts, |(d, t), diags| self.bounds_hold(*t, (*d, self.container(*d).0.unwrap_or(&EMPTY)), def_span(self, *d), diags)));
+        found.extend(self.judge(self.p.consts.entries_from(self.old.consts), |(d, t), diags| self.bounds_hold(*t, (*d, self.container(*d).0.unwrap_or(&EMPTY)), def_span(self, *d), diags)));
     }
     pub fn check_signature_bounds(&self, d: DefId, s: &FnSig, diags: &mut Vec<Diag>) {
         let known = self.container(d).1;

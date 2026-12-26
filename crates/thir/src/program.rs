@@ -817,7 +817,8 @@ impl Program {
         crate::ty::rank_from(first, self.ranks_of_types(first));
     }
     pub fn ranks_of_types(&self, first: DefId) -> Vec<u128> {
-        let rank = |(d, def): (DefId, &Def)| {
+        let rank = |d: DefId| {
+            let def = &self.defs[d];
             if !matches!(def.kind, DefKind::Struct | DefKind::Enum) {
                 return 0;
             }
@@ -833,7 +834,7 @@ impl Program {
             start.iter_mut().zip(def.name.as_str().bytes()).for_each(|(to, b)| *to = b);
             (u64::from_be_bytes(start) as u128) << 64 | h.finish().0 as u128
         };
-        self.defs.iter_enumerated().skip(first.0 as usize).map(rank).collect()
+        (first.0..self.defs.len() as u32).map(DefId).map(rank).collect()
     }
     pub fn is_lawful(&self, t: Ty) -> bool {
         !t.any(&mut |t| match t.kind() {

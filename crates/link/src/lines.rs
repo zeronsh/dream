@@ -47,9 +47,9 @@ fn each_newline(text: &[u8], mut f: impl FnMut(usize)) {
     rest.iter().enumerate().filter(|(_, b)| **b == b'\n').for_each(|(i, _)| f(read + i));
 }
 fn newlines(text: &[u8]) -> usize {
-    let (chunks, rest) = text.as_chunks::<LANES>();
-    let whole: usize = chunks.iter().map(|chunk| unsafe { Bytes::load(chunk.as_ptr()) }.equal(b'\n').lanes().count()).sum();
-    whole + rest.iter().filter(|b| **b == b'\n').count()
+    let count = |some: &[u8]| some.iter().fold(0u8, |n, b| n.wrapping_add((*b == b'\n') as u8)) as usize;
+    let (pieces, rest) = text.as_chunks::<{ u8::MAX as usize }>();
+    pieces.iter().map(|piece| count(piece)).sum::<usize>() + count(rest)
 }
 impl<'a> Lines<'a> {
     fn new(text: &'a [u8]) -> Lines<'a> {

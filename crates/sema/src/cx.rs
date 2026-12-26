@@ -226,11 +226,12 @@ pub struct Extent {
     pub fns: usize,
     pub traits: usize,
     pub impls: usize,
+    pub consts: usize,
 }
 impl State {
     pub fn extent(&self) -> Extent {
         let p = &self.p;
-        Extent { asts: self.item_defs.len(), defs: p.defs.len(), scopes: self.scopes.len(), adts: p.adts.len(), fns: p.fns.len(), traits: p.traits.len(), impls: p.impls.len() }
+        Extent { asts: self.item_defs.len(), defs: p.defs.len(), scopes: self.scopes.len(), adts: p.adts.len(), fns: p.fns.len(), traits: p.traits.len(), impls: p.impls.len(), consts: p.consts.len() }
     }
     pub fn is_old(&self, d: DefId) -> bool {
         (d.0 as usize) < self.old.defs
