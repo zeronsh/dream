@@ -822,7 +822,7 @@ impl<'a> Checker<'a> {
         c.gone = self.s.sets.filter(c.gone, |g| !path.covers(tokens.gone[g as usize].path));
         c.done = self.s.sets.filter(c.done, |d| !path.covers(tokens.paths[d as usize]));
     }
-    fn taken_out(&mut self, v: Val, into: u32) -> Val {
+    pub fn taken_out(&mut self, v: Val, into: u32) -> Val {
         let mut owned = v.owned;
         for t in self.s.sets.get(v.owned).to_vec() {
             let Token::Param { local, slot } = self.s.tokens.all[t as usize] else { continue };

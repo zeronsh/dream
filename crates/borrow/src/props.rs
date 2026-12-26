@@ -48,6 +48,7 @@ pub struct Props {
     guessed: bool,
     pub linear_param: Option<u32>,
     pub linear_runs_to_its_end: bool,
+    pub hidden: Vec<Ty>,
     bounds: Vec<Bound>,
 }
 
@@ -77,7 +78,7 @@ fn behind_ptr(content: u32) -> u32 {
 
 impl Props {
     pub fn within(&self, bounds: Vec<Bound>) -> Props {
-        Props { linear_param: self.linear_param, linear_runs_to_its_end: self.linear_runs_to_its_end, bounds, ..Props::default() }
+        Props { linear_param: self.linear_param, linear_runs_to_its_end: self.linear_runs_to_its_end, hidden: self.hidden.clone(), bounds, ..Props::default() }
     }
     #[inline]
     pub fn of(&mut self, p: &Program, t: Ty) -> u32 {

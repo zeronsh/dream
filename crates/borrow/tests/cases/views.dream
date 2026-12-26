@@ -377,13 +377,13 @@ fn e0504_walker_keeps_memory_of_the_block(shelf: Shelf) -> Walker
     w
 }
 
-fn upper(s: str) -> str
+fn e0504_upper(s: str) -> str
     needs Alloc
 {
     s.to_upper()
 }
 
-fn upper_trimmed(s: str) -> str
+fn e0504_upper_trimmed(s: str) -> str
     needs Alloc
 {
     s.to_upper().trim()
@@ -395,7 +395,7 @@ fn made_list() -> Vec<u32>
     [1, 2]
 }
 
-fn list_as_slice() -> [u32]
+fn e0504_list_as_slice() -> [u32]
     needs Alloc
 {
     let xs: [u32] = made_list()

@@ -3,7 +3,7 @@ use crate::flow::{self, Flows};
 use crate::props;
 use crate::sets::Set;
 use crate::state::Val;
-use crate::token::Token;
+use crate::token::{NOWHERE, Token};
 use dream_base::{Diag, Span, Symbol, sym};
 use dream_thir::*;
 use std::cell::Cell;
@@ -38,6 +38,10 @@ impl<'a> Checker<'a> {
         if !self.reach || v.is_none() || op.poison != 0 {
             return true;
         }
+        let v = match op.place {
+            Some(pl) if pl.root != NOWHERE => self.taken_out(v, pl.root),
+            _ => v,
+        };
         let known = self.diags.len();
         let homes = self.s.sets.get(op.val.owned).to_vec();
         if self.props(op.ty) & props::LINKS != 0
@@ -68,6 +72,7 @@ impl<'a> Checker<'a> {
         for h in homes {
             if let Token::Param { local, .. } = self.s.tokens.all[h as usize]
                 && self.param_index(local).is_some()
+                && self.may_lend_cells(local)
             {
                 self.check_param_store(local, Val { top: Set::EMPTY, deep, ..v }, span);
             }
@@ -79,6 +84,17 @@ impl<'a> Checker<'a> {
             d.notes.push(format!("`any {name}` may hide something that is shared, which would keep this: `trait {name}: Owned` says that it never does"));
         }
         self.diags.len() == known
+    }
+    fn may_lend_cells(&mut self, param: LocalId) -> bool {
+        let t = self.b.locals[param].ty;
+        let none = Generics::default();
+        match flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)) {
+            Some(ft) if ft.kind != FnKind::Owned => {
+                let given = ft.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1).chain([ft.ret]).chain(ft.fails.iter().copied());
+                given.collect::<Vec<_>>().into_iter().any(|t| self.props(t) & (props::REFS | props::LINKS | props::GENERIC) != 0)
+            }
+            _ => self.props(t) & (props::REFS | props::LINKS | props::GENERIC) != 0,
+        }
     }
     pub fn check_shared_arguments(&mut self, callee: Callee, span: Span) {
         let (def, targs, services) = match callee {

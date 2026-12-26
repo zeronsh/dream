@@ -1,0 +1,117 @@
+use std.mem.swap
+
+struct Frame { names: Vec<String> = [], shapes: Vec<u32> = [] }
+enum Event { Key(u32), Close }
+
+service Names { fn name(i: usize) -> str }
+service Bus { fn send(n: u32) }
+struct Table { all: Vec<str> }
+impl Names for Table {
+    fn name(self, i: usize) -> str { self.all[i % self.all.len] }
+}
+struct Sum { into: mut u32 }
+impl Bus for Sum {
+    fn send(mut self, n: u32) { self.into += n }
+}
+
+trait App {
+    fn hear(mut self, e: Event)
+        needs Bus
+    fn draw(mut self, mut frame: Frame)
+        needs Alloc, Names
+    fn title(self) -> str
+    fn letters(mut self) -> mut String
+    fn next(mut self) -> Event?
+}
+struct Game { heard: u32 = 0, left: u32 = 3, spare: Frame = Frame {}, title: String = String.new() }
+impl App for Game {
+    fn hear(mut self, e: Event)
+        needs Bus
+    {
+        match e {
+            Key(k) => { self.heard += k; Bus.send(k) }
+            Close => self.left = 0
+        }
+    }
+    fn draw(mut self, mut frame: Frame)
+        needs Alloc, Names
+    {
+        swap(mut self.spare, mut frame)
+        frame.names.clear()
+        frame.names.push("{Names.name(self.heard as usize)} {self.heard}")
+        frame.shapes.push(self.heard)
+    }
+    fn title(self) -> str { self.title }
+    fn letters(mut self) -> mut String { self.title }
+    fn next(mut self) -> Event? {
+        if self.left == 0 { return None }
+        self.left -= 1
+        Some(Key(self.left + 1))
+    }
+}
+
+fn passed_on(mut app: any App, times: u32)
+    needs Bus, Names
+{
+    if times == 0 { return }
+    app.hear(Key(times))
+    passed_on(mut app, times - 1)
+}
+fn shown(mut app: any App, mut frame: Frame)
+    needs Alloc, Names
+{
+    app.draw(mut frame)
+}
+fn named(mut app: any App, name: str)
+    needs Alloc
+{
+    let title = mut app.letters()
+    title.push_str(name)
+    app.letters().push_str(app_end())
+}
+fn app_end() -> str { "!" }
+fn show(events: Vec<Event>, act: fn(mut Frame))
+    needs Alloc
+{
+    var frame = Frame {}
+    for _ in events { act(mut frame) }
+}
+
+struct Loop<A: App> { app: A, frame: Frame = Frame {} }
+impl<A: App> Loop<A> {
+    fn turn(mut self, each: fn(mut Frame))
+        needs Alloc, Bus, Names
+    {
+        each(mut self.frame)
+        passed_on(mut self.app, 2)
+        shown(mut self.app, mut self.frame)
+        while self.app.next() is Some(e) {
+            self.app.hear(e)
+            shown(mut self.app, mut self.frame)
+        }
+    }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var sent = 0u32
+    var app = Game {}
+    {
+        provide Names = Table { all: ["a", "b", "c"] }
+        provide Bus = Sum { into: mut sent }
+        passed_on(mut app, 3)
+        passed_on(mut app, 2)
+        named(mut app, "my app")
+        named(mut app, " twice")
+        show([Close, Close]) |mut f| {
+            shown(mut app, mut f)
+            shown(mut app, mut f)
+        }
+        var turns = Loop { app: Game {} }
+        for _ in 0..2 { turns.turn(|mut f| f.shapes.clear()) }
+        Out.println("{turns.app.heard} {turns.frame.names:?} {turns.frame.shapes:?} {turns.app.title().len}")
+    }
+    Out.println("{app.heard} {app.spare.names:?} {app.spare.shapes:?} {sent} {app.title()}")
+}

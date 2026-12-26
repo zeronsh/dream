@@ -492,6 +492,59 @@ impl Builder<'_> {
                 })
             })
     }
+    fn put_in_by_methods(&mut self, t: Ty) -> Option<Sink> {
+        let TyKind::Any(ts) = t.kind() else { return None };
+        if self.props.hidden.contains(&t) {
+            return Some([0; 3]);
+        }
+        let mut traits: Vec<DefId> = dream_sema::any::parts(ts).map(|x| x.0).collect();
+        let mut next = 0;
+        while let Some(d) = traits.get(next).copied() {
+            next += 1;
+            let t = self.p.traits.get(&d)?;
+            for d in t.supers.iter().map(|s| s.def).chain(t.promises.iter().map(|q| q.1.def)) {
+                if !traits.contains(&d) {
+                    traits.push(d);
+                }
+            }
+        }
+        self.props.hidden.push(t);
+        let p = self.p;
+        let mut into = [0; 3];
+        for (_, m) in traits.iter().filter_map(|d| p.traits.get(d)).flat_map(|t| &t.methods) {
+            let sig = p.sig(*m);
+            if sig.has_self {
+                let tells = self.tells(*m);
+                let given = self.of_fn(sig, &sig.from, None, false, tells).params[0];
+                into = [0, 1, 2].map(|k| into[k] | given[k] & !sources_of(1) & !PARAMETRIC);
+                for t in self.places_handed_out(sig) {
+                    let holds = self.props.of(p, t);
+                    if holds & props::O != 0 {
+                        into[OWNED] |= !sources_of(1) & !PARAMETRIC & !SERVICES;
+                    }
+                    if holds & (props::V0 | props::V1 | props::GENERIC) != 0 {
+                        into[TOP] |= !sources_of(1) & !PARAMETRIC;
+                        into[DEEP] |= !sources_of(1) & !PARAMETRIC;
+                    }
+                }
+            }
+        }
+        self.props.hidden.pop();
+        Some(into)
+    }
+    fn places_handed_out(&self, sig: &FnSig) -> Vec<Ty> {
+        let shown: Vec<_> = sig.params.iter().filter_map(|q| callback_type(q.ty, &sig.generics)).flat_map(|ft| ft.params).collect();
+        let mut places: Vec<Ty> = shown.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1).collect();
+        for t in std::iter::once(sig.ret).chain(sig.generator).chain(sig.fails.iter().copied()).chain(shown.iter().map(|q| q.1)) {
+            t.any(&mut |x| {
+                if let TyKind::MutRef(x) = x.kind() {
+                    places.push(x);
+                }
+                false
+            });
+        }
+        places
+    }
     fn is_handle(&mut self, t: Ty) -> bool {
         matches!(t.kind(), TyKind::Adt(d, args) if self.p.defs[d].sealed && self.props.of(self.p, Ty::adt(d, &vec![Ty::UNIT; args.len()])) & props::CONFINED != 0)
     }
@@ -892,6 +945,7 @@ impl Builder<'_> {
         let is_kept = |t: Ty| holds_callback(self.p, t, false) || callback_type(t, generics).is_some_and(|ft| ft.kind == FnKind::Owned);
         let callbacks_given = (0..n).filter(|i| sig.params[*i].0 == Mode::Move && is_kept(sig.params[*i].1)).fold(0, |a, i| a | source(i, OWNED) | source(i, TOP) | source(i, DEEP));
         let mut params: Vec<Sink> = Vec::with_capacity(n);
+        let mut closed = 0u32;
         for (i, (mode, t)) in sig.params.iter().enumerate() {
             params.push(match (mode, t.kind()) {
                 (Mode::Mut, TyKind::Slice(x)) => {
@@ -908,6 +962,17 @@ impl Builder<'_> {
                     }
                     if self.is_handle(*t) {
                         s[OWNED] &= !source(i, TOP);
+                    }
+                    if let Some(put) = self.put_in_by_methods(*t) {
+                        let own = sources_of(1 << i);
+                        let lends_owners = sig.services.iter().any(|s| self.lends_owners(*s));
+                        for slot in OWNED..=DEEP {
+                            let may_be_of_a_service = put[slot] & SERVICES != 0 || put[slot] & !ALLOC != 0 && (slot != OWNED || lends_owners);
+                            let is_given = put[slot] & !(ALLOC | SERVICES) != 0;
+                            let given = if is_given { s[slot] } else { s[slot] & put[slot] };
+                            s[slot] = s[slot] & own | given & if may_be_of_a_service { !0 } else { !SERVICES };
+                        }
+                        closed |= (put == [0; 3]) as u32 * (1 << i);
                     }
                     s
                 }
@@ -930,7 +995,7 @@ impl Builder<'_> {
             });
         }
         if callbacks_given != 0 {
-            for (i, (_, t)) in sig.params.iter().enumerate().filter(|(_, q)| q.0 == Mode::Mut) {
+            for (i, (_, t)) in sig.params.iter().enumerate().filter(|(i, q)| q.0 == Mode::Mut && (*i >= 32 || closed >> i & 1 == 0)) {
                 if holds_callback(self.p, *t, true) {
                     let from = callbacks_given & !(source(i, OWNED) | source(i, TOP) | source(i, DEEP)) | sig.ambient;
                     params[i] = [params[i][OWNED] | from & ALL_OWNED, params[i][TOP] | from, params[i][DEEP] | from];
@@ -938,7 +1003,7 @@ impl Builder<'_> {
             }
         }
         for i in bits(refs as u64) {
-            if params[i] == [0; 3] {
+            if params[i] == [0; 3] || closed >> i & 1 != 0 {
                 continue;
             }
             for slot in [OWNED, DEEP] {

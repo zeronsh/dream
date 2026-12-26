@@ -1,0 +1,77 @@
+use std.alloc.Arena
+use std.mem.swap
+
+trait Shows {
+    fn show(mut self, mut list: Vec<str>)
+    fn seen(self) -> usize
+}
+struct Last { list: Vec<str> }
+impl Shows for Last {
+    fn show(mut self, mut list: Vec<str>) { swap(mut self.list, mut list) }
+    fn seen(self) -> usize { self.list.len }
+}
+trait Keeps {
+    fn keep(mut self, move act: move fn())
+    fn run(self)
+}
+struct Kept { act: Option<move fn()> }
+impl Keeps for Kept {
+    fn keep(mut self, move act: move fn()) { self.act = Some(move act) }
+    fn run(self) { if self.act is Some(a) { a() } }
+}
+trait Fills {
+    fn fill(mut self, mut bytes: Vec<u8>)
+    fn sum(self) -> usize
+}
+struct Bytes { own: Vec<u8> }
+impl Fills for Bytes {
+    fn fill(mut self, mut bytes: Vec<u8>) { swap(mut self.own, mut bytes) }
+    fn sum(self) -> usize { self.own.len }
+}
+service Names { fn name() -> str }
+struct Named { all: Vec<String> }
+impl Names for Named {
+    fn name(self) -> str from self { self.all[0] }
+}
+service Lists { fn lend(f: fn(mut Vec<u8>)) }
+
+fn lends(mut s: any Shows, mut list: Vec<str>) { s.show(mut list) }
+fn keeps(mut k: any Keeps, text: str) needs Alloc { k.keep(move || { let _ = text.len }) }
+fn fills(mut f: any Fills, mut bytes: Vec<u8>) { f.fill(mut bytes) }
+fn fills_own(mut f: any Fills) needs Alloc {
+    provide Alloc = Arena.new(1000)
+    var own: Vec<u8> = [1, 2]
+    f.fill(mut own)
+}
+fn of_service(mut f: any Fills) needs Lists {
+    Lists.lend(|mut l| f.fill(mut l))
+}
+fn named(mut k: any Keeps) needs Alloc, Names { let n = Names.name(); k.keep(move || { let _ = n.len }) }
+fn main() needs Alloc {
+    var b = Bytes { own: [] }
+    {
+        provide Alloc = Arena.new(1000)
+        var own: Vec<u8> = [1, 2, 3]
+        own.push(4)
+        fills(mut b, mut own)
+    }
+    let _ = b.sum()
+    var k = Kept { act: None }
+    {
+        let text = "text {b.sum()}"
+        keeps(mut k, text)
+    }
+    k.run()
+    {
+        provide Names = Named { all: ["name {b.sum()}"] }
+        named(mut k)
+    }
+    k.run()
+    var l = Last { list: [] }
+    {
+        let text = "text {b.sum()}"
+        var list: Vec<str> = [text]
+        lends(mut l, mut list)
+    }
+    let _ = l.seen()
+}

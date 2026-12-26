@@ -1,0 +1,112 @@
+error[E0505]: this stores a view from `list` in `self`, which the caller keeps
+  --> tests/fail/what_a_hidden_value_keeps.dream:10:45
+   |
+10 |     fn show(mut self, mut list: Vec<str>) { swap(mut self.list, mut list) }
+   |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the declaration of the method has to say that `self` may hold views of it: `from list`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0504]: the result would hand out what belongs to the handler
+  --> tests/fail/what_a_hidden_value_keeps.dream:34:38
+   |
+34 |     fn name(self) -> str from self { self.all[0] }
+   |                                      ^^^^^^^^^^^
+   = a service method can only hand out views the handler itself holds, or memory from the caller's `Alloc`: hand out a copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores a view from `text` in `k`, which the caller keeps
+  --> tests/fail/what_a_hidden_value_keeps.dream:39:53
+   |
+39 | fn keeps(mut k: any Keeps, text: str) needs Alloc { k.keep(move || { let _ = text.len }) }
+   |                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of `k`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn keeps(mut k: any Keeps from (text, Alloc), text: str) needs Alloc { k.keep(move || { let _ = text.len }) }
+
+error[E0505]: this stores memory of this `provide` block in `f`, which the caller keeps
+  --> tests/fail/what_a_hidden_value_keeps.dream:44:5
+   |
+42 |     provide Alloc = Arena.new(1000)
+   |                     --------------- freed when this block ends
+43 |     var own: Vec<u8> = [1, 2]
+44 |     f.fill(mut own)
+   |     ^^^^^^^^^^^^^^^
+   = fill `f` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of a service in `f`, which the caller keeps
+  --> tests/fail/what_a_hidden_value_keeps.dream:47:24
+   |
+47 |     Lists.lend(|mut l| f.fill(mut l))
+   |                        ^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0502]: `b` points into memory that no longer exists
+  --> tests/fail/what_a_hidden_value_keeps.dream:58:13
+   |
+53 |         provide Alloc = Arena.new(1000)
+   |                         --------------- the memory belongs to this `provide` block
+...
+56 |         fills(mut b, mut own)
+   |         --------------------- `the block's memory` ends with this block
+57 |     }
+58 |     let _ = b.sum()
+   |             ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `b` points into memory that no longer exists
+  --> tests/fail/what_a_hidden_value_keeps.dream:61:27
+   |
+53 |         provide Alloc = Arena.new(1000)
+   |                         --------------- the memory belongs to this `provide` block
+...
+56 |         fills(mut b, mut own)
+   |         --------------------- `the block's memory` ends with this block
+...
+61 |         let text = "text {b.sum()}"
+   |                           ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `b` points into memory that no longer exists
+  --> tests/fail/what_a_hidden_value_keeps.dream:66:46
+   |
+53 |         provide Alloc = Arena.new(1000)
+   |                         --------------- the memory belongs to this `provide` block
+...
+56 |         fills(mut b, mut own)
+   |         --------------------- `the block's memory` ends with this block
+...
+66 |         provide Names = Named { all: ["name {b.sum()}"] }
+   |                                              ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `any Keeps`, and both may not live equally long
+  --> tests/fail/what_a_hidden_value_keeps.dream:67:9
+   |
+67 |         named(mut k)
+   |         ^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0502]: `k` points into memory that no longer exists
+  --> tests/fail/what_a_hidden_value_keeps.dream:69:5
+   |
+66 |         provide Names = Named { all: ["name {b.sum()}"] }
+   |                         --------------------------------- this handler serves only its `provide` block
+67 |         named(mut k)
+   |         ------------ `the handler` ends with this block
+68 |     }
+69 |     k.run()
+   |     ^
+   = what needs the handler, or holds memory of it, has to end inside the block
+
+error[E0502]: `b` points into memory that no longer exists
+  --> tests/fail/what_a_hidden_value_keeps.dream:72:27
+   |
+53 |         provide Alloc = Arena.new(1000)
+   |                         --------------- the memory belongs to this `provide` block
+...
+56 |         fills(mut b, mut own)
+   |         --------------------- `the block's memory` ends with this block
+...
+72 |         let text = "text {b.sum()}"
+   |                           ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+11 errors; `dream explain E0505` tells more

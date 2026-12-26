@@ -799,6 +799,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let s = self.slot(&op, slot, cx.wraps.checked_shr(i as u32).is_some_and(|w| w & 1 != 0), cx.exclusive);
+            let s = if into == OWNED && slot != OWNED { self.without_who_owns_nothing(s) } else { s };
             out = self.union(out, s);
         }
         if from & ALLOC != 0 {
@@ -808,6 +809,16 @@ impl<'a> Checker<'a> {
             out = self.union(out, cx.services);
         }
         out
+    }
+    fn without_who_owns_nothing(&mut self, s: Set) -> Set {
+        let lends_owners = |c: &mut Self, services: &[Ty]| services.iter().any(|s| Builder { p: c.p, props: &mut c.s.props }.lends_owners(*s));
+        let is_owner = |c: &mut Self, t: u32| match c.s.tokens.all[t as usize] {
+            Token::Caller { alloc: false } => lends_owners(c, c.sig.map_or(&[], |s| &s.needs)),
+            Token::Region { handler } if !c.is_alloc_handler(handler) => c.provides.iter().find(|x| x.1 == handler).copied().is_none_or(|x| lends_owners(c, &[x.0])),
+            _ => true,
+        };
+        let others: Vec<u32> = self.s.sets.get(s).to_vec().into_iter().filter(|t| !is_owner(self, *t)).collect();
+        if others.is_empty() { s } else { self.s.sets.filter(s, |t| !others.contains(&t)) }
     }
     pub fn viewed(&mut self, t: Ty) -> Arc<Viewed> {
         let p = self.p;
