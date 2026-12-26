@@ -328,7 +328,11 @@ impl Together {
 
 fn proofs_hold_alone(path: &Path) -> Verdict {
     let checked = |flags: &[&str]| compiler(&[&["check", "--release", "--no-cache", "--locked", path.to_str().unwrap()], flags].concat());
-    let (plain, proven) = (checked(&[]), checked(&["--check-proofs"]));
+    let (plain, proven) = std::thread::scope(|s| {
+        let plain = s.spawn(|| checked(&[]));
+        let proven = checked(&["--check-proofs"]);
+        (plain.join().unwrap(), proven)
+    });
     if plain.exit == proven.exit && plain.stderr == proven.stderr {
         return Verdict::Passed;
     }
@@ -370,25 +374,31 @@ fn every_proof_holds_before_an_independent_checker() {
     let all = ["tests", "examples", "bench"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(|p| p.to_str().unwrap().contains(&filter));
     let all = all.filter(|p| ["tests/prove", "tests/fail"].iter().all(|d| !p.starts_with(repository().join(d))) && !belongs_to_a_program(p) && !(cfg!(windows) && is_beside_a_link_kept_as_text(p)));
     let is_a_project = |p: &PathBuf| p.ends_with("main.dream") && ["dream.toml", "dream.proofs"].iter().any(|name| p.with_file_name(name).exists());
-    let (mut alone, others): (Vec<PathBuf>, Vec<PathBuf>) = all.partition(is_a_project);
+    let (mut projects, others): (Vec<PathBuf>, Vec<PathBuf>) = all.partition(is_a_project);
     let mut groups: BTreeMap<[String; 2], Vec<PathBuf>> = BTreeMap::new();
     for path in others {
         groups.entry(settings_of(&path)).or_default().push(path);
     }
     let groups: Vec<_> = groups.iter().flat_map(|(settings, paths)| paths.chunks(CHECKED_TOGETHER).map(move |c| (settings, c))).collect();
+    projects.sort_by_key(|p| !p.with_file_name("dream.proofs").exists());
     let failures = Mutex::new(vec![]);
-    let aside = par_map(groups.len(), 1, |i| {
-        let place = scratch().join(format!("proofs-{i}"));
-        let aside = whose_proofs_do_not_hold_together(&place, groups[i].0, groups[i].1, &failures);
+    let aside = par_map(projects.len() + groups.len(), 1, |i| {
+        if let Some(project) = projects.get(i) {
+            if let Verdict::Failed(why) = proofs_hold_alone(project) {
+                failures.lock().unwrap().push(why);
+            }
+            return vec![];
+        }
+        let (place, group) = (scratch().join(format!("proofs-{i}")), groups[i - projects.len()]);
+        let aside = whose_proofs_do_not_hold_together(&place, group.0, group.1, &failures);
         let _ = std::fs::remove_dir_all(&place);
         aside
     });
-    let (aside, failures) = (aside.concat(), failures.into_inner().unwrap());
+    let (mut aside, failures) = (aside.concat(), failures.into_inner().unwrap());
     assert!(failures.is_empty(), "{} programs failed, the others were not all looked at\n\n{}", failures.len(), failures.join("\n\n"));
-    println!("{} programs checked together in {} groups, {} alone", groups.iter().map(|g| g.1.len()).sum::<usize>() - aside.len(), groups.len(), alone.len() + aside.len());
-    alone.extend(aside);
-    alone.sort();
-    summarize("programs checked alone", &alone, proofs_hold_alone);
+    println!("{} projects, {} programs checked together in {} groups, {} alone", projects.len(), groups.iter().map(|g| g.1.len()).sum::<usize>() - aside.len(), groups.len(), aside.len());
+    aside.sort();
+    summarize("programs checked alone", &aside, proofs_hold_alone);
 }
 
 fn modules_that_fail_together(mode: &str) -> Vec<PathBuf> {
