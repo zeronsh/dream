@@ -1193,6 +1193,12 @@ pub fn start_thread(stack: usize, bytes: usize, block: usize, code: usize, arg: 
         if !on_macos() {
             c_call("pthread_attr_setstack", about, stack, block - stack, 0, 0, 0)
         }
+        const KEPT_BY_THE_C_LIBRARY: u64 = 0x3_8000_0000
+        let theirs = if on_macos() {
+            0
+        } else {
+            change_blocked(ADDED, sent_from_outside() & ~KEPT_BY_THE_C_LIBRARY)
+        }
         let result = c_call(
             "pthread_create",
             addr_of_mut(mut id).address(),
@@ -1202,6 +1208,7 @@ pub fn start_thread(stack: usize, bytes: usize, block: usize, code: usize, arg: 
             0,
             0
         )
+        if !on_macos() { change_blocked(EXACTLY, theirs) }
         c_call("pthread_attr_destroy", about, 0, 0, 0, 0, 0)
         words.add(23).store(id[0])
         result as i32 == 0

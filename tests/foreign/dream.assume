@@ -25,4 +25,8 @@ landing.main: Vec keeps `ready(ptr, len)` when passed
 landing.main: agreed()
 landing.strcmp: agreed()
 landing.strlen: agreed()
+signals_beside_a_pool.getgid: agreed()
+signals_beside_a_pool.getpid: agreed()
+signals_beside_a_pool.kill: agreed()
+signals_beside_a_pool.setgid: agreed()
 tables_made_beside_c.abs: agreed()

@@ -1598,8 +1598,9 @@ test "children are asked to stop and then made to" {
 test "a program that was told to ignore the ends of its children still knows them" {
     if on_windows() || on_bsd() { return }
     provide Proc = OsProc {}
-    let ignored = [1usize, 0, 0, 0]
+    let (ignored, usual) = ([1usize, 0, 0, 0], [0usize; 4])
     sys.linux(13, 17, slice_ptr(ignored).address(), 0, 8, 0, 0)
+    defer sys.linux(13, 17, slice_ptr(usual).address(), 0, 8, 0, 0)
     thread_ptr().add(sys.SETTLED_SIGNALS_WORD).store(0)
     expect Proc.run(["sh", "-c", "exit 7"])?.code == 7
     expect Proc.wait(Proc.start(["sh", "-c", "exit 3"])?)? == Code(3)

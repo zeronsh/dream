@@ -1,0 +1,33 @@
+@trusted
+
+use std.c.Foreign
+use std.signal.{OsSignals, Signal, Signals}
+
+foreign "c" {
+    fn getpid() -> i32
+    fn getgid() -> u32
+    fn setgid(group: u32) -> i32
+    fn kill(process: i32, signal: i32) -> i32
+}
+
+fn main()
+    needs Out, Alloc, Foreign
+{
+    let squares = (0..100000u64).iter().collect().par_map(|x| x * x)
+    provide Signals = OsSignals {}
+    let watched = Signals.watch([Terminate, Resized]) catch { e => panic("{e}") }
+    var heard = 0
+    for round in 0..200 {
+        let (signal, number) = if round % 2 == 0 {
+            (Signal.Resized, 28)
+        } else {
+            (Signal.Terminate, 15)
+        }
+        kill(getpid(), number)
+        let told = Signals.next(watched) catch { e => panic("{e}") }
+        if told == signal { heard += 1 }
+    }
+    Signals.unwatch(move watched)
+    Out.println("{squares.len} squares, {heard} signals heard")
+    Out.println("the C library reaches all threads: {setgid(getgid()) == 0}")
+}
