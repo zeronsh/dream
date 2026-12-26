@@ -1,0 +1,53 @@
+error[E0505]: this stores a view from `t` in `x`, which the caller keeps
+  --> tests/fail/a_list_of_cells_that_was_made_here.dream:16:5
+   |
+16 |     link([x, far].to_vec())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from t` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn a_view_of_a_parameter(x: Ref<Shelf> from t, t: [usize])
+
+error[E0505]: this stores a view from `t` in `x`, which the caller keeps
+  --> tests/fail/a_list_of_cells_that_was_made_here.dream:23:5
+   |
+23 |     link_held(Hold { all: [x, far].to_vec(), n: 1 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from t` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn a_view_of_a_part(x: Ref<Shelf> from t, t: Vec<usize>)
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Vec<Ref<Shelf>>`, and both may not live equally long
+  --> tests/fail/a_list_of_cells_that_was_made_here.dream:29:5
+   |
+29 |     link([x, far].to_vec())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Vec<Two>`, and both may not live equally long
+  --> tests/fail/a_list_of_cells_that_was_made_here.dream:30:5
+   |
+30 |     link_twos([Two { x, y: far }].to_vec())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/a_list_of_cells_that_was_made_here.dream:35:5
+   |
+35 |     far.p = [3usize, 3].to_vec().leak()
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `t` in a cell behind a `Vec<Ref<Shelf>>`, and both may not live equally long
+  --> tests/fail/a_list_of_cells_that_was_made_here.dream:44:5
+   |
+44 |     link([x, far].to_vec())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `t` lives as long as the cell, do this in a function that takes `t` as a parameter
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/a_list_of_cells_that_was_made_here.dream:64:9
+   |
+64 |         the_caller_mixes(x, Ref.new(Shelf { p: [3usize, 3].to_vec().leak(), n: 1 }))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+7 errors; `dream explain E0505` tells more
