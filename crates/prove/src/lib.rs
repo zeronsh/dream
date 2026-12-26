@@ -22,6 +22,7 @@ mod shared;
 pub mod show;
 pub mod smt;
 mod spec;
+mod tables;
 pub mod trails;
 pub mod term;
 mod unseen;

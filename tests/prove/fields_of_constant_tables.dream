@@ -1,0 +1,158 @@
+struct S { r: i32 }
+const FIELDS: [S; 3] = [S { r: 5 }, S { r: 7 }, S { r: 9 }]
+const PLAIN: [i32; 3] = [5, 7, 9]
+
+comptime fn made() -> [i32; 3] {
+    var t = [0i32; 3];
+    for i in 0..3usize { t[i] = 5 + i as i32 * 2 };
+    t
+}
+
+const MADE: [i32; 3] = made()
+
+fn plain(i: usize) -> i32
+    requires i < 3
+    ensures 0 <= result && result <= 9
+{
+    PLAIN[i]
+}
+
+fn fields(i: usize) -> i32
+    requires i < 3
+    ensures 0 <= result && result <= 9
+{
+    FIELDS[i].r
+}
+
+fn from_code(i: usize) -> i32
+    requires i < 3
+    ensures 0 <= result && result <= 9
+{
+    MADE[i]
+}
+
+enum Shape { Dot, Round(u8), Box { w: u8, h: u8 } }
+struct Inner { low: i32, high: i32 }
+
+struct Kind {
+    name: str,
+    inner: Inner,
+    at: (u16, bool),
+    shape: Shape,
+    colors: [u8; 3],
+    limit: Option<u32>
+}
+
+const KINDS: [Kind; 3] = [
+    Kind {
+        name: "a",
+        inner: Inner { low: -3, high: 4 },
+        at: (1, true),
+        shape: Dot,
+        colors: [1, 2, 3],
+        limit: None
+    },
+    Kind {
+        name: "bcd",
+        inner: Inner { low: 1, high: 9 },
+        at: (7, true),
+        shape: Round(12),
+        colors: [9, 8, 7],
+        limit: Some(77)
+    },
+    Kind {
+        name: "ef",
+        inner: Inner { low: 2, high: 2 },
+        at: (30, true),
+        shape: Box { w: 3, h: 200 },
+        colors: [10, 0, 4],
+        limit: Some(5)
+    },
+]
+
+fn of_kinds(i: usize) {
+    if i < 3 {
+        let k = KINDS[i]
+        assert k.inner.low >= -3 && k.inner.high <= 9
+        assert k.inner.high >= k.inner.low
+        assert k.at.0 >= 1 && k.at.1
+        assert k.name.len >= 1 && k.name.len <= 3
+        assert k.colors[1] <= 8
+        match k.shape {
+            Dot => assert i == 0
+            Round(r) => assert r == 12
+            Box { w, h } => assert w == 3 && h == 200
+        }
+        if k.limit is Some(l) { assert l >= 5 && l <= 77 }
+    }
+}
+
+const GRID: [[u16; 4]; 3] = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]]
+const WIDE: [[u16; 64]; 64] = wide()
+
+comptime fn wide() -> [[u16; 64]; 64] {
+    var all = [[0u16; 64]; 64]
+    for i in 0..64usize { for j in 0..64usize { all[i][j] = (i * j) as u16 + 3 } }
+    all
+}
+
+fn of_grids(i: usize, j: usize) -> u16
+    requires i < 64 && j < 64
+    ensures 3 <= result && result <= 3972
+{
+    if i < 3 && j < 4 { assert GRID[i][j] >= 1 && GRID[i][j] <= 12 }
+    WIDE[i][j]
+}
+
+struct Row { key: u32, len: u16, on: bool, next: Option<u16>, two: [i8; 2] }
+
+comptime fn rows() -> [Row; 10000] {
+    var all = [Row { key: 0, len: 1, on: false, next: None, two: [0, 0] }; 10000]
+    for i in 0..10000usize {
+        all[i].key = i as u32 * 3 + 7
+        all[i].len = (i % 500) as u16 + 1
+        if i % 3 == 0 { all[i].next = Some((i % 100) as u16 + 5) }
+        all[i].two = [-((i % 9) as i8), 100]
+    }
+    all
+}
+
+const ROWS: [Row; 10000] = rows()
+const LAST: Row = ROWS[9999]
+comptime fn sum() -> u32 { var s = 0u32; for r in ROWS { s += r.len as u32 }; s }
+const SUM: u32 = sum()
+
+fn of_rows(i: usize) -> u32
+    requires i < 10000
+    ensures result <= 30504 && result >= 8
+{
+    let r = ROWS[i]
+    assert !r.on
+    assert r.two[0] >= -8 && r.two[1] <= 100
+    if r.next is Some(n) { assert n >= 5 && n <= 104 }
+    r.key + r.len as u32
+}
+
+fn known() {
+    assert ROWS[17].key == 58
+    assert ROWS[9999].len == 500
+    assert LAST.key == 30004
+    assert SUM == 2505000
+    assert forall i in 0..10000usize: ROWS[i].len >= 1 && ROWS[i].len <= 500
+    assert forall i in 0..64usize, j in 0..64usize: WIDE[i][j] >= 3
+    assert forall i in 0..3usize: KINDS[i].at.1
+}
+
+fn share(n: u32, i: usize) -> u32
+    requires i < 10000
+{
+    n / ROWS[i].len as u32
+}
+
+fn main()
+    needs Out
+{
+    of_kinds(1)
+    known()
+    Out.println("{plain(1)} {fields(1)} {from_code(1)} {of_grids(1, 2)} {of_rows(4)} {share(9, 2)}")
+}

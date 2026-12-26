@@ -80,6 +80,20 @@ fn is_fresh(p: &Program, mut before: Vec<String>, text: &str) -> Result<usize, S
 }
 
 #[test]
+fn claims_about_a_loop_and_a_table_are_proven_again_when_what_makes_them_changes() {
+    let text = |ends: &str, made: &str| {
+        format!("fn count(n: usize) -> usize\n    ensures result <= n\n{{\n    var i = 0usize\n    while i < n\n        invariant i <= n\n        {ends}\n    {{ i += 1 }}\n    i\n}}\nfn twice(n: usize) -> usize {{ count(n) / 2 }}\nghost fn half(n: usize)\n    ensures twice(n) <= n / 2\n{{}}\nfn run(n: usize) {{ assert count(n) <= n }}\ncomptime fn made() -> [u32; 40] {{ [{made}; 40] }}\nconst MADE: [u32; 40] = made()\nfn small(i: usize) -> u32\n    requires i < 40\n    ensures result < 9\n{{ MADE[i] }}\nfn main() {{\n    run(4)\n    _ = small(3)\n}}\n")
+    };
+    let cache = Memory::default();
+    for (ends, made, errors) in [("decreases n - i", "5", 0), ("", "5", 1), ("decreases n - i", "50", 1), ("", "50", 2), ("decreases n - i", "5", 0)] {
+        let text = text(ends, made);
+        let (p, told) = told_beside(&cache, &text, true).expect("it has no errors before it is proven");
+        assert_eq!(told.len(), errors, "{told:?} of\n{text}");
+        is_fresh(&p, told, &text).unwrap();
+    }
+}
+
+#[test]
 fn only_changed_functions_are_proven_again() {
     let text = |helper: &str, promise: &str, small: &str| {
         format!("fn helper(n: usize) -> usize\n    requires n < 100\n    ensures result {promise}\n{{\n    var s = 0usize\n    for i in 0..n {{ s = {helper} }}\n    s.min(5)\n}}\nfn small(n: usize) -> usize {{ {small} }}\nfn caller(xs: [usize; 9], n: usize) -> usize {{ if n < 100 {{ xs[helper(n)] }} else {{ small(n) }} }}\nfn other() -> u32 {{ 7 }}\nfn main() {{ let _ = (caller([0usize; 9], 1), other()) }}\n")

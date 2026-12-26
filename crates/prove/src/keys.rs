@@ -151,6 +151,11 @@ impl<'a, 'p> Keys<'a, 'p> {
         d.n(p.is_trusted(def) as u32 | (marks.raw as u32) << 1 | (marks.sealed as u32) << 2);
         if let Some(t) = p.consts.get(&def) {
             d.ty(*t);
+            if p.body(def).is_some_and(|b| b.value.0.is_some() && !b.exprs.iter().all(crate::tables::is_written_out)) {
+                let table = self.sh.table(def, *t);
+                d.n(table.is_some() as u32);
+                table.iter().for_each(|t| t.note(&mut d.h));
+            }
         }
         if let Some(o) = p.opaque.get(&def) {
             d.ty(o.item);

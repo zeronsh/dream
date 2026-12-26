@@ -336,10 +336,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.watch_operation(op, t0, targs, &v);
         let r = match op {
             I::SizeOf => {
+                self.cx.asks_for_the_size(t0);
                 let x = self.solid_lay(t0).size;
                 self.b.size(x as i64)
             }
             I::AlignOf => {
+                self.cx.asks_for_the_size(t0);
                 let x = self.solid_lay(t0).align;
                 self.b.size(x as i64)
             }
@@ -657,14 +659,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.iconst(Type::B1, is as i64)
             }
             I::OnLibc => {
+                self.cx.asks_for_the_target(self.frames[self.fr].def);
                 let is = self.cx.target_of(self.frames[self.fr].def).form != Form::Static;
                 self.b.iconst(Type::B1, is as i64)
             }
             I::InLibrary => {
+                self.cx.asks_for_the_target(self.frames[self.fr].def);
                 let is = self.cx.target_of(self.frames[self.fr].def).form == Form::Library;
                 self.b.iconst(Type::B1, is as i64)
             }
             I::OnMacos | I::OnIos | I::OnAndroid | I::OnFreebsd | I::OnBsd | I::OnArm | I::OnRiscv | I::OnX64 | I::OnWindows | I::OnWasm | I::OnWeb | I::OnCores | I::OnBare | I::OnCard => {
+                self.cx.asks_for_the_target(self.frames[self.fr].def);
                 let target = self.cx.target_of(self.frames[self.fr].def);
                 let is = match op {
                     I::OnMacos => target.os.is_apple(),
@@ -684,11 +689,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 };
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::ForSize => self.told_at_the_end(dream_ir::FOR_SIZE, 0),
-            I::EnteredByC => match self.cx.target_of(self.frames[self.fr].def).form {
-                Form::Hosted => self.told_at_the_end(dream_ir::ENTERED_BY_C, 1),
-                form => self.b.iconst(Type::B1, (form == Form::Library) as i64),
-            },
+            I::ForSize => {
+                self.cx.asks_for_the_target(self.frames[self.fr].def);
+                self.told_at_the_end(dream_ir::FOR_SIZE, 0)
+            }
+            I::EnteredByC => {
+                self.cx.asks_for_the_target(self.frames[self.fr].def);
+                match self.cx.target_of(self.frames[self.fr].def).form {
+                    Form::Hosted => self.told_at_the_end(dream_ir::ENTERED_BY_C, 1),
+                    form => self.b.iconst(Type::B1, (form == Form::Library) as i64),
+                }
+            }
             I::ThreadPtr => self.b.ins(Inst::ThreadPtr),
             I::WatchTable => self.watch_table(),
             I::CoverTable => self.cover_table(),

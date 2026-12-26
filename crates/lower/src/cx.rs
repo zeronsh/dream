@@ -224,6 +224,8 @@ pub struct Cx<'a> {
     pub(crate) within: Option<Arc<Within>>,
     pub lacks_a_constant: std::sync::atomic::AtomicBool,
     pub built_for: Target,
+    pub(crate) everywhere: bool,
+    pub(crate) fuel: u64,
     pub(crate) cards: Mutex<FxHashMap<DefId, Option<Arc<crate::card::Card>>>>,
     pub(crate) said_on_card: Mutex<FxHashMap<dream_base::Span, String>>,
     pub(crate) omits: Omits,
@@ -346,7 +348,7 @@ impl Roles {
 
 impl<'a> Cx<'a> {
     pub fn settled(&self, of: DefId, body: &Body, e: ExprId, deeper: u32) -> Option<bool> {
-        let of_system = |op: Intrinsic| crate::expr::on_target(op, self.target_of(of), self.opts.card);
+        let of_system = |op: Intrinsic| crate::expr::on_target(op, self.target_of(of), self.opts.card).inspect(|_| self.asks_for_the_target(of));
         match body.exprs[e].kind {
             ExprKind::Unary(UnOp::Not, _, a) => Some(!self.settled(of, body, a, deeper)?),
             ExprKind::Logic(op, a, b) => match (op, self.settled(of, body, a, deeper)?) {
@@ -388,7 +390,7 @@ impl<'a> Cx<'a> {
     }
     pub(crate) fn child(cx: &Cx<'a>, only_names: bool, within: Within) -> Cx<'a> {
         let opts = Opts { target: Target::for_comptime(cx.opts.target.is_narrow()), returning: Returning::Never, ..cx.opts };
-        Cx { only_names, is_child: true, within: Some(Arc::new(within)), built_for: cx.built_for, ..Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.roles.clone(), cx.shared.clone(), Tables::default()) }
+        Cx { only_names, is_child: true, within: Some(Arc::new(within)), built_for: cx.built_for, everywhere: cx.everywhere, fuel: cx.fuel, ..Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.roles.clone(), cx.shared.clone(), Tables::default()) }
     }
     pub(crate) fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, roles: Arc<Roles>, shared: Arc<Shared>, t: Tables) -> Cx<'a> {
         assert_eq!(opts.target.is_narrow(), dream_base::word::bits() == 32, "the types of this process have words of another size than {}", opts.target);
@@ -409,6 +411,8 @@ impl<'a> Cx<'a> {
             within: None,
             lacks_a_constant: Default::default(),
             built_for: opts.target,
+            everywhere: false,
+            fuel: crate::consts::FUEL,
             cards: Mutex::default(),
             said_on_card: Mutex::default(),
             omits: Omits::default(),
@@ -563,6 +567,27 @@ impl<'a> Cx<'a> {
     }
     fn is_default(&self, d: DefId) -> bool {
         matches!(self.p.defs[self.p.defs[d].parent].kind, DefKind::Struct | DefKind::Enum | DefKind::Fn)
+    }
+    pub(crate) fn asks_for_the_target(&self, d: DefId) {
+        if self.everywhere && !self.runs_while_compiling(d) {
+            self.lacks_a_constant.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    pub(crate) fn asks_for_the_size(&self, of: Ty) {
+        const PLACES_IN_A_POINTER: usize = 255;
+        fn may_vary(p: &Program, t: Ty, seen: &mut FxHashSet<Ty>) -> bool {
+            seen.insert(t)
+                && match t.kind() {
+                    TyKind::Array(x, _) | TyKind::View(x) => may_vary(p, x, seen),
+                    TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().any(|x| may_vary(p, *x, seen)),
+                    TyKind::Adt(d, args) => p.adts.get(&d).is_none_or(|a| a.variants.len() >= PLACES_IN_A_POINTER || a.variants.iter().flat_map(|v| &v.fields).any(|f| may_vary(p, f.ty.subst(args), seen))),
+                    TyKind::Closure(..) | TyKind::Opaque(..) => true,
+                    _ => false,
+                }
+        }
+        if self.everywhere && may_vary(self.p, of, &mut FxHashSet::default()) {
+            self.lacks_a_constant.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
     pub fn target_of(&self, d: DefId) -> Target {
         if self.runs_while_compiling(d) { self.opts.target } else { self.built_for }

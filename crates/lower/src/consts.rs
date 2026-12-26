@@ -20,7 +20,7 @@ use std::sync::atomic::Ordering;
 
 pub const WHOLE: u32 = u32::MAX;
 const STATIC_BYTES: u64 = 1 << 26;
-const FUEL: u64 = 4_000_000_000;
+pub(crate) const FUEL: u64 = 4_000_000_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ConstLink {
@@ -54,6 +54,7 @@ impl Failure {
 }
 struct Sandbox<'a> {
     sources: &'a SourceMap,
+    has_files: bool,
     refused: Rc<RefCell<Option<Failure>>>,
 }
 impl Sandbox<'_> {
@@ -127,7 +128,7 @@ impl Host for Sandbox<'_> {
                 mem.write(p, &d)?;
                 Ok(p as i64)
             }
-            READ_PACKAGE => self.read_package(mem, a),
+            READ_PACKAGE if self.has_files => self.read_package(mem, a),
             WRITE if a[1] == 2 => {
                 let text = mem.read(a[2] as u64, a[3] as u64)?;
                 Err(Stop::Unsupported(String::from_utf8_lossy(&text).trim_end().to_string()))
@@ -330,11 +331,11 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool, only_n
     let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), hidden: &hidden };
     let shape = shapes.of(ty);
     let run = |stack: u64| {
-        let limits = Limits { fuel: FUEL, stack, ..Limits::default() };
+        let limits = Limits { fuel: cx.fuel, stack, ..Limits::default() };
         let refused = Rc::new(RefCell::new(None));
-        let mut vm = Vm::with(&module, limits, Box::new(Sandbox { sources: cx.sources, refused: refused.clone() }));
+        let mut vm = Vm::with(&module, limits, Box::new(Sandbox { sources: cx.sources, has_files: !cx.everywhere, refused: refused.clone() }));
         let image = comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes.list, shape);
-        (image, refused, vm.stopped_at, FUEL - vm.fuel)
+        (image, refused, vm.stopped_at, cx.fuel - vm.fuel)
     };
     let (image, refused, stopped_at, steps) = match run(LITTLE_STACK) {
         (Err(comptime::Error::Trapped(dream_ir::TrapCode::StackOverflow, _)), ..) => run(Limits::default().stack),
@@ -378,6 +379,12 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool, only_n
         }
     }
     Ok(out)
+}
+
+pub(crate) fn value_everywhere(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Option<Arc<ConstImage>> {
+    let (image, _) = image_of(cx, key, ty, Span::NONE)?;
+    cx.diags.lock().unwrap().clear();
+    image.ok()
 }
 
 fn image_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span) -> Option<(Image, Arc<Reads>)> {

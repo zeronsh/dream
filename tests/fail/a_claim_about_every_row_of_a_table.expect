@@ -1,0 +1,17 @@
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+ --> tests/fail/a_claim_about_every_row_of_a_table.dream:8:17
+  |
+8 | fn a() { assert forall i in 0..100usize: ROWS[i].0 > 7 }
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
+  = missing: `ROWS[i].0 > 7` for every `i` in `0..100`
+  = counterexample, as far as is known here: ROWS[i].0 = 7, i = 0
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+ --> tests/fail/a_claim_about_every_row_of_a_table.dream:9:17
+  |
+9 | fn b() { assert forall i in 0..100usize: ROWS[i].1 == ROWS[i].0 }
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
+  = missing: `ROWS[i].1 == ROWS[i].0` for every `i` in `0..100`
+  = counterexample, as far as is known here: ROWS[i].1 = 5, ROWS[i].0 = 7, i = 0
+
+2 errors; `dream explain E0706` tells more

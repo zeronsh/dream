@@ -1,0 +1,63 @@
+use std.intrinsics.on_windows
+
+struct Row { key: u32, len: u16, two: [i8; 2] }
+
+comptime fn rows() -> [Row; 100] {
+    var all = [Row { key: 0, len: 1, two: [0, 0] }; 100]
+    for i in 0..100usize { all[i].key = i as u32 + 7; all[i].two[1] = 5 }
+    all
+}
+
+const ROWS: [Row; 100] = rows()
+const FEW: [(i32, bool); 3] = [(4, true), (6, false), (9, true)]
+
+fn wrong(i: usize) {
+    if i < 100 {
+        assert ROWS[i].key <= 105
+        assert ROWS[i].key >= 8
+        assert ROWS[i].two[i % 2] == 5
+    }
+    if i < 3 {
+        assert FEW[i].0 != 6
+        assert FEW[i].1
+        assert FEW[i].0 <= 8
+    }
+    assert ROWS[17].key == 23
+    assert FEW[1].0 == 7
+}
+
+const HERE: [u32; 40] = here()
+comptime fn here() -> [u32; 40] { var t = [3u32; 40]; if on_windows() { t[5] = 4 }; t }
+
+fn elsewhere(i: usize) {
+    if i < 40 { assert HERE[i] == 3 }
+    assert HERE[5] == 3
+}
+
+enum Of { Nothing, One(u8), Two { a: u8, b: u8 } }
+const OF: [Of; 50] = of()
+
+comptime fn of() -> [Of; 50] {
+    var t = [Of.Nothing; 50]
+    for i in 0..50usize { t[i] = if i < 20 { One(i as u8) } else { Two { a: 200, b: i as u8 } } }
+    t
+}
+
+fn variants(i: usize) {
+    if i < 50 {
+        match OF[i] {
+            Nothing => assert i == 60
+            One(x) => assert x < 19
+            Two { a, b } => assert a == 200 && b > 20
+        }
+    }
+}
+
+trait Wide { const N: u32 }
+struct A {}
+struct B {}
+impl Wide for A { const N: u32 = here()[1] }
+impl Wide for B { const N: u32 = here()[2] + 1 }
+fn of_any<T: Wide>(x: T) { assert T.N == 3 }
+
+fn main() { wrong(3); elsewhere(3); variants(3); of_any(A {}) }

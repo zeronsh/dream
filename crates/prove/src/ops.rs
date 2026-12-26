@@ -140,6 +140,7 @@ pub struct Ops<'p> {
     pub memory: crate::memory::Memory,
     pub words: Vec<crate::memory::guard::Word<'p>>,
     pub known: crate::valid::Known<'p>,
+    pub tables: crate::tables::Tables,
     pub about: Option<DefId>,
     asked: Option<(DefId, FxHashSet<DefId>)>,
 }
@@ -198,6 +199,7 @@ impl<'p> Ops<'p> {
             memory: Default::default(),
             words: vec![],
             known: Default::default(),
+            tables: Default::default(),
             about: None,
             asked: None,
         }
@@ -230,6 +232,7 @@ impl<'p> Ops<'p> {
         self.memory = Default::default();
         self.words.clear();
         self.known.clear();
+        self.tables.clear();
     }
 
     pub fn bare(&self, mut t: Ty) -> Ty {
@@ -453,8 +456,8 @@ impl<'p> Ops<'p> {
     }
     pub fn get(&mut self, v: T, p: Proj) -> T {
         match p {
-            Proj::Field { i, k } => self.ar.fld(0, i, v, k),
-            Proj::Part { variant, i, k, .. } => self.ar.fld(variant, i, v, k),
+            Proj::Field { i, k } => self.seen(0, i, v, k),
+            Proj::Part { variant, i, k, .. } => self.seen(variant, i, v, k),
             Proj::VecSeq(k) => self.ar.fld(0, 0, v, k),
             Proj::VecLen(k) => {
                 let s = self.ar.fld(0, 0, v, k);
@@ -469,6 +472,11 @@ impl<'p> Ops<'p> {
             Proj::Somewhere(k) => self.ar.sym(k, sym::EMPTY),
             Proj::Behind(t, to) => self.behind(v, t, to),
         }
+    }
+    fn seen(&mut self, variant: u32, i: u32, v: T, k: K) -> T {
+        let x = self.ar.fld(variant, i, v, k);
+        self.is_read(x);
+        x
     }
     pub fn behind(&mut self, v: T, t: Ty, to: Ty) -> T {
         if dream_sema::any::widens(self.bare(t), self.bare(to)) {
@@ -490,7 +498,9 @@ impl<'p> Ops<'p> {
             self.seen_in(x, s);
             return x;
         }
-        self.ar.sel_valid(s, i)
+        let x = self.ar.sel_valid(s, i);
+        self.is_read(x);
+        x
     }
     pub fn put(&mut self, v: T, p: &[Proj], new: T) -> T {
         let Some((&first, rest)) = p.split_first() else { return new };

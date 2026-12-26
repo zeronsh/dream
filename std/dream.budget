@@ -34,7 +34,7 @@ std.mem 3
 std.memory 1
 std.net 5
 std.objc 30
-std.orders 450
+std.orders 446
 std.os 26
 std.pack 5
 std.paging 17
@@ -67,7 +67,7 @@ std.variables 15
 std.vdso 6
 std.vec 8
 std.wasi 51
-std.wasm 78
+std.wasm 77
 std.watch 18
 std.win32 6
 std.windows 535

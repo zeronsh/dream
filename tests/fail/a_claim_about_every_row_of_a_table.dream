@@ -1,0 +1,10 @@
+comptime fn rows() -> [(u32, u32); 100] {
+    var all = [(0u32, 0u32); 100]
+    for i in 0..100usize { all[i] = (i as u32 + 7, 5) }
+    all
+}
+
+const ROWS: [(u32, u32); 100] = rows()
+fn a() { assert forall i in 0..100usize: ROWS[i].0 > 7 }
+fn b() { assert forall i in 0..100usize: ROWS[i].1 == ROWS[i].0 }
+fn main() {}

@@ -21,7 +21,7 @@ callbacks_that_fail 2754
 calls 3620
 calls_in_places 922
 calls_that_overflow 1524434
-changes_while_compiling 4183
+changes_while_compiling 4029
 claims_that_name_functions_with_checks 314294
 closures_that_change 1522
 constant_parameters_of_other_types 0
@@ -39,12 +39,14 @@ false_bits_that_add_up 4373
 false_calls_in_places 4009
 false_changes 8837
 false_choices_bits_and_places 6074
+false_fields_of_constant_tables 15461
 false_methods_that_give_something_else 3233
 false_numbers_lists_and_variants 4386
 false_products 47027646
 false_quotients_and_bits 2360
 false_segments 36198614
 false_words_of_functions_that_may_not_end 2647
+fields_of_constant_tables 121068
 functions_that_check_something 10161
 functions_with_loops_keep_their_word 204
 ghosts_with_invariants 14971
@@ -82,7 +84,7 @@ segments 110672
 services 1301
 single_bits 44020
 tables_of_pages 38480
-texts_in_patterns 2330
+texts_in_patterns 2413
 the_lowest_of_a_set_of_bits 4575
 towards_the_end 917
 trust 9990

@@ -48,6 +48,7 @@ mod stops;
 mod text;
 mod told;
 mod turns;
+mod values;
 mod watch;
 
 pub use consts::constants_of_std;
@@ -59,6 +60,7 @@ pub use kept::{Checked, Kept, Test};
 pub use lean::needs_no_laws;
 pub use points::{Event, Point, Points};
 pub use show::{Memory, Recorded};
+pub use values::{Known as KnownValue, Values};
 use kept::{Known, Numbering};
 use dream_base::{BitSet, Diag, FxHashMap, IndexVec, SourceMap};
 use dream_ir::*;

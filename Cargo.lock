@@ -250,6 +250,7 @@ version = "0.3.0-dev"
 dependencies = [
  "dream-base",
  "dream-expand",
+ "dream-lower",
  "dream-parse",
  "dream-sema",
  "dream-thir",
