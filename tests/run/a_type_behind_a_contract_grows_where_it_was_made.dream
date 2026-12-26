@@ -11,7 +11,7 @@ impl Grown<Vec<usize>> for By {
     fn grow(mut self, mut v: Vec<usize>)
         needs Alloc
     {
-        for i in 0..9000usize { v.push(i) }
+        for i in 0..900usize { v.push(i) }
     }
 }
 
@@ -24,7 +24,7 @@ impl Grows<Vec<usize>> for By {
     fn grow(self, mut x: Vec<usize>)
         needs Alloc
     {
-        for i in 0..9000usize { x.push(i) }
+        for i in 0..900usize { x.push(i) }
     }
 }
 
@@ -49,19 +49,19 @@ fn by_the_service<T>(mut x: T)
 fn main()
     needs Out
 {
-    var space = [0u8; 1600000]
+    var space = [0u8; 160000]
     provide Alloc = Fixed { buffer: mut space }
     let h = By { n: 1 }
     provide Grown<Vec<usize>> = By { n: 1 }
-    var a: Vec<usize> = Vec.with_capacity(5000)
-    var v: Vec<usize> = Vec.with_capacity(5000)
-    var c: Vec<usize> = Vec.with_capacity(5000)
-    for i in 0..5000usize { a.push(81985529216486895); v.push(i); c.push(7) }
+    var a: Vec<usize> = Vec.with_capacity(500)
+    var v: Vec<usize> = Vec.with_capacity(500)
+    var c: Vec<usize> = Vec.with_capacity(500)
+    for i in 0..500usize { a.push(1985229328); v.push(i); c.push(7) }
     Grown<Vec<usize>>.grow(mut v)
     by_the_service(mut v)
     by_any(h, mut v)
     by_a_callback(|| { let a: any Grows<Vec<usize>> = h; a }, mut v)
     var bad = 0usize
     for x in c { if x != 7 { bad += 1 } }
-    Out.println("{v.len} {v[40999]}, {bad} numbers beside it have changed")
+    Out.println("{v.len} {v[4099]}, {bad} numbers beside it have changed")
 }

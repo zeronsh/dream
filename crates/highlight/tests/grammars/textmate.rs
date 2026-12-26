@@ -106,7 +106,7 @@ pub fn grammar() -> Json {
         one("\\bout\\b(?=\\s+[a-z_]\\w*\\s*:)", Keyword),
         one("\\basm\\s+(?:x64|arm64|riscv64)\\b(?=\\s+fn\\b)", Keyword),
         one("\\bwhen\\b(?=\\s+result\\b)", Keyword),
-        one("(?<![-+*/%<>=&|^] )\\bby\\b(?=\\s+[\\w{(])(?!\\s+(?:as|in)\\b)", Contract),
+        one("(?<![-+*/%<>=&|^] )(?<! in )\\bby\\b(?=\\s+[\\w{(])(?!\\s+(?:as|in|is)\\b)", Contract),
         one("\\bshared\\b(?=\\s+[A-Z])", Keyword),
         one("\\bfrom\\b(?=\\s+(?:[a-z_(]|Alloc\\b))(?!\\s+(?:as|else|implies|in|is)\\b)", Keyword),
         one("\\bexpect\\b(?=\\s+[^\\s.=})+*/%<>|&^])", Keyword),
