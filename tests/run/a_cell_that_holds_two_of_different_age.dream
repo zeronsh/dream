@@ -1,0 +1,211 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Node { n: usize, next: Ref<Node>? = None }
+struct Shelf { rows: [usize], next: Ref<Shelf>? = None }
+struct Two { x: Ref<Node>, y: Ref<Node> }
+struct Beside { x: Ref<Shelf>, rows: [usize] }
+struct Behind { two: Ref<Two>, n: usize }
+struct Holds { two: Ref<Two> }
+
+enum Way {
+    Start,
+    From(Ref<Node>, Ref<Node>),
+}
+
+fn node(n: usize) -> Ref<Node>
+    needs Alloc
+{
+    Ref.new(Node { n })
+}
+
+fn link(r: Ref<Two>) { r.x.next = Some(r.y) }
+
+fn link_pair(r: Ref<(Ref<Node>, Ref<Node>)>) {
+    let (a, b) = r.get()
+    a.next = Some(b)
+}
+
+fn link_way(r: Ref<Way>) { if r.get() is From(a, b) { a.next = Some(b) } }
+fn link_back(r: Ref<Node>) { if r.next is Some(a) { a.next = Some(r) } }
+fn link_deep(r: Ref<Behind>) { r.two.x.next = Some(r.two.y) }
+fn link_held(h: Holds) { link(h.two) }
+fn link_all(all: [Ref<Two>]) { for r in all { link(r) } }
+fn fill(r: Ref<Beside>) { r.x.rows = r.rows }
+fn fill_next(r: Ref<Shelf>) { if r.next is Some(a) { a.rows = r.rows } }
+
+fn both(x: Ref<Node>) -> Ref<Two>
+    needs Alloc
+{
+    Ref.new(Two { x, y: node(3) })
+}
+
+fn made<T: Copy>(v: T) -> Ref<T>
+    needs Alloc
+{
+    Ref.new(v)
+}
+
+fn given(r: Ref<Two>, f: fn(Ref<Two>)) { f(r) }
+fn run(f: fn()) { f() }
+
+trait Makes {
+    fn make(self, x: Ref<Node>) -> Ref<Two>
+        needs Alloc
+}
+
+impl Makes for u32 {
+    fn make(self, x: Ref<Node>) -> Ref<Two>
+        needs Alloc
+    {
+        both(x)
+    }
+}
+
+service Links { fn go(r: Ref<Two>) }
+struct Plain {}
+impl Links for Plain { fn go(self, r: Ref<Two>) { link(r) } }
+
+fn through(r: Ref<Two>)
+    needs Links
+{
+    Links.go(r)
+}
+
+fn looks(r: Ref<Two>) -> usize { r.x.n + r.y.n }
+fn next(x: Ref<Node>) -> usize { if x.next is Some(y) { y.n } else { 0 } }
+
+fn handed(x: Ref<Node>) -> usize
+    needs Alloc
+{
+    link(Ref.new(Two { x, y: node(3) }))
+    next(x)
+}
+
+fn of_a_tuple(x: Ref<Node>) -> usize
+    needs Alloc
+{
+    link_pair(Ref.new((x, node(3))))
+    next(x)
+}
+
+fn of_an_enum(x: Ref<Node>) -> usize
+    needs Alloc
+{
+    link_way(Ref.new(Way.From(x, node(3))))
+    next(x)
+}
+
+fn back(x: Ref<Node>) -> usize
+    needs Alloc
+{
+    link_back(Ref.new(Node { n: 3, next: Some(x) }))
+    next(x)
+}
+
+fn two_cells_deep(x: Ref<Node>) -> usize
+    needs Alloc
+{
+    link_deep(Ref.new(Behind { two: Ref.new(Two { x, y: node(3) }), n: 1 }))
+    next(x)
+}
+
+fn in_a_struct(x: Ref<Node>) -> usize
+    needs Alloc
+{
+    link_held(Holds { two: Ref.new(Two { x, y: node(3) }) })
+    next(x)
+}
+
+fn in_a_list(x: Ref<Node>) -> usize
+    needs Alloc
+{
+    link_all([Ref.new(Two { x, y: node(3) })])
+    next(x)
+}
+
+fn made_by_a_function(x: Ref<Node>) -> usize
+    needs Alloc
+{
+    link(both(x))
+    next(x)
+}
+
+fn made_by_a_generic_one(x: Ref<Node>) -> usize
+    needs Alloc
+{
+    link(made(Two { x, y: node(3) }))
+    next(x)
+}
+
+fn made_by_a_trait(x: Ref<Node>) -> usize
+    needs Alloc
+{
+    link(1u32.make(x))
+    next(x)
+}
+
+fn to_a_callback(x: Ref<Node>) -> usize
+    needs Alloc
+{
+    given(both(x), |r| link(r))
+    next(x)
+}
+
+fn in_a_closure(x: Ref<Node>) -> usize
+    needs Alloc
+{
+    let r = both(x)
+    run(|| link(r))
+    next(x)
+}
+
+fn to_a_service(x: Ref<Node>) -> usize
+    needs Alloc
+{
+    provide Links = Plain {}
+    through(both(x))
+    next(x)
+}
+
+fn a_view(x: Ref<Shelf>) -> usize
+    needs Alloc
+{
+    fill(Ref.new(Beside { x, rows: [3usize, 4].to_vec().leak() }))
+    x.rows[0]
+}
+
+fn a_view_of_its_own(x: Ref<Shelf>) -> usize
+    needs Alloc
+{
+    fill_next(Ref.new(Shelf { rows: [3usize, 4].to_vec().leak(), next: Some(x) }))
+    x.rows[0]
+}
+
+fn looks_in_a_short_arena(x: Ref<Node>) -> usize {
+    provide Alloc = Arena.new(1000)
+    let r = both(x)
+    x.n += 1
+    looks(r)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("{handed(node(1))}")
+    Out.println("{of_a_tuple(node(1))}")
+    Out.println("{of_an_enum(node(1))}")
+    Out.println("{back(node(1))}")
+    Out.println("{two_cells_deep(node(1))}")
+    Out.println("{in_a_struct(node(1))}")
+    Out.println("{in_a_list(node(1))}")
+    Out.println("{made_by_a_function(node(1))}")
+    Out.println("{made_by_a_generic_one(node(1))}")
+    Out.println("{made_by_a_trait(node(1))}")
+    Out.println("{to_a_callback(node(1))}")
+    Out.println("{in_a_closure(node(1))}")
+    Out.println("{to_a_service(node(1))}")
+    Out.println("{a_view(Ref.new(Shelf { rows: [] }))}")
+    Out.println("{a_view_of_its_own(Ref.new(Shelf { rows: [] }))}")
+    Out.println("{looks_in_a_short_arena(node(1))}")
+}

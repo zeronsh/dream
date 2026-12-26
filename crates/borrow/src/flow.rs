@@ -530,10 +530,14 @@ impl Builder<'_> {
         let (mut views, mut cells, mut kept) = (vec![], vec![], vec![]);
         self.gather_beside_refs(t, 0, &mut views, &mut cells);
         let mut next = 0;
-        while !views.is_empty() && let Some(cell) = cells.get(next).copied() {
+        while let Some(cell) = cells.get(next).copied() {
             next += 1;
-            let mut inner = vec![];
-            self.gather_beside_refs(cell, 0, &mut kept, &mut inner);
+            let (mut inner, mut own) = (vec![], vec![]);
+            self.gather_beside_refs(cell, 0, &mut own, &mut inner);
+            if !inner.is_empty() {
+                views.extend(&own);
+            }
+            kept.extend(own);
             cells.extend(inner.into_iter().filter(|c| next < 64 && !cells.contains(c)).collect::<Vec<_>>());
         }
         views.iter().any(|v| kept.contains(v))
@@ -565,7 +569,7 @@ impl Builder<'_> {
         match t.kind() {
             TyKind::View(x) | TyKind::MutRef(x) => self.refs_side_by_side(x, depth),
             TyKind::Tuple(ts) => ts.iter().map(|x| self.refs_side_by_side(*x, depth)).sum(),
-            TyKind::Adt(d, _) if p.lang.items.get(&sym::REF) == Some(&d) => 1,
+            TyKind::Adt(d, args) if p.lang.items.get(&sym::REF) == Some(&d) => 1 + (self.props.of(p, args[0]) & props::REFS != 0) as usize,
             TyKind::Adt(d, args) if depth < 16 && p.adts.contains_key(&d) => {
                 let of_variant = |v: &[Ty]| v.iter().map(|x| self.refs_side_by_side(*x, depth + 1)).sum::<usize>();
                 let variants: Vec<Vec<Ty>> = p.adts[&d].variants.iter().map(|v| v.fields.iter().map(|f| f.ty.subst(args)).collect()).collect();
