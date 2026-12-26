@@ -245,6 +245,7 @@ impl Hashes {
 #[derive(Default)]
 pub struct Recall {
     pub is_on: bool,
+    pub keeps_all: bool,
     pub mark: u8,
     pub worth: u64,
     known: Trail,
@@ -356,7 +357,14 @@ impl Recall {
     pub fn end(&mut self) -> (Trail, Effort) {
         let mut found = std::mem::take(&mut self.found);
         if let Some(course) = self.noted.take() {
-            let needed: FxHashSet<Use> = self.uses.drain(..).collect();
+            let mut needed: FxHashSet<Use> = self.uses.drain(..).collect();
+            if self.keeps_all {
+                let used = self.used.iter().enumerate().filter(|u| *u.1).map(|u| Use::Won(u.0));
+                let fresh = (0..found.won.len()).map(|i| Use::Won(self.known.won.len() + i));
+                let skipped = self.skipped.iter().zip(&self.known.lost).filter(|s| *s.0).map(|s| Use::Lost(s.1.1));
+                let lost = found.lost.iter().map(|l| Use::Lost(l.1));
+                needed.extend(used.chain(fresh).chain(skipped).chain(lost));
+            }
             let old = self.known.won.len();
             let mut i = 0;
             found.won.retain(|_| {

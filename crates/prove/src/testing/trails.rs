@@ -23,6 +23,17 @@ struct Tried {
     led: Vec<(String, bool)>,
 }
 
+fn checked_along(name: &str, text: &str, kept: &str) -> (Vec<String>, String) {
+    let (mut p, _, _) = load(name, text, false);
+    let mut trails = Trails::default();
+    (trails.worth, trails.worth_a_change, trails.checks) = (1, 0, true);
+    let before = kept.to_owned();
+    trails.add("", "", move || before.into());
+    prove_only_the_program(&mut p, Options { check_proofs: true, optimize: true, ..Options::default() }, Some(&trails));
+    let searched = trails.searched().into_iter().map(|s| s.path).collect();
+    (searched, trails.render(kept, |_| true).unwrap_or(kept.to_owned()))
+}
+
 fn told(diags: &[Diag]) -> Vec<String> {
     diags.iter().map(|d| format!("{:?} {} {}", d.span, d.code, d.msg)).collect()
 }
@@ -294,4 +305,66 @@ fn a_file_of_another_program_proves_nothing() {
     assert!(tried > 40);
     let wrong: Vec<String> = each.into_iter().flat_map(|e| e.0).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn with_one_broken(trail: &Trail, what: usize, r: &mut Rand) -> Option<Trail> {
+    let mut now = trail.clone();
+    let mut any = |n: usize| (n > 0).then(|| r.below(n.max(1) as u64) as usize);
+    match what {
+        0 => { let i = any(now.won.len())?; now.won[i].1.goal ^= 1 << 9 }
+        1 => { let i = any(now.won.len())?; let f = any(now.won[i].1.facts.len())?; now.won[i].1.facts[f] ^= 1 << 5 }
+        2 => { let i = any(now.won.len())?; now.won[i].1.plan.clear() }
+        3 => return Some(Trail::default()),
+        4 => now.lost.push((now.won.first()?.0, any(1 << 30)? as u32)),
+        _ => { let i = any(now.courses.len())?; now.courses[i].1 ^= 1 << 9 }
+    }
+    Some(now.and(Trail::default()))
+}
+
+#[test]
+fn a_record_that_leads_to_no_proof_and_one_that_is_missing_are_told_of() {
+    let options = Options { optimize: true, ..Options::default() };
+    let mut all = all_programs();
+    all.retain(|f| f.1.len() < 3_000);
+    let all: Vec<_> = all.into_iter().step_by(3).collect();
+    let each = par_map(all.len(), 1, |i| {
+        let (file, text) = (&all[i].0.to_string_lossy(), &all[i].1);
+        let mut r = Rand(i as u64 + 1);
+        let first = along(file, text, Some(""), options);
+        let mut tried = [0; 6];
+        let settled = |kept: String| along(file, text, Some(&kept), options).kept.unwrap();
+        let of_builds = settled(settled(first.kept.unwrap()));
+        if !first.errors.is_empty() || of_builds.is_empty() {
+            return (vec![], tried, 0);
+        }
+        let mut wrong = vec![];
+        let kept = checked_along(file, text, &checked_along(file, text, &of_builds).1).1;
+        let only_of_builds: String = kept.lines().filter(|l| !l.contains(" checked ")).map(|l| format!("{l}\n")).collect();
+        if only_of_builds != of_builds || settled(kept.clone()) != kept {
+            wrong.push(format!("{file}: a check changed what builds keep, or a build what checks keep:\n{of_builds}became\n{kept}"));
+        }
+        let of_checks = kept.lines().count() - of_builds.lines().count();
+        let whole = checked_along(file, text, &kept).0;
+        if !whole.is_empty() {
+            wrong.push(format!("{file}: told of {whole:?} with nothing broken"));
+        }
+        let lines: Vec<(&str, Trail)> = kept.lines().map(|l| l.rsplit_once(' ').unwrap()).map(|(at, t)| (at, Trail::decode(&read_digits(t).unwrap()).unwrap())).collect();
+        for (what, tried) in tried.iter_mut().enumerate() {
+            let chosen = r.below(lines.len() as u64) as usize;
+            let broken = (0..lines.len()).map(|k| (chosen + k) % lines.len()).find_map(|k| Some((k, with_one_broken(&lines[k].1, what, &mut r)?)));
+            let Some((k, broken)) = broken else { continue };
+            *tried += 1;
+            let now: String = lines.iter().enumerate().filter(|(i, _)| *i != k || !broken.is_empty()).map(|(i, (at, trail))| format!("{at} {}\n", write_digits(&if i == k { &broken } else { trail }.encode()))).collect::<String>() + "zebra.f AA\n";
+            if !checked_along(file, text, &now).0.iter().any(|s| s == lines[k].0.trim_end_matches(" checked")) {
+                wrong.push(format!("{file}: {} was broken in way {what} without a word: {:?} became {broken:?}", lines[k].0, lines[k].1));
+            }
+        }
+        (wrong, tried, of_checks)
+    });
+    let of_checks: usize = each.iter().map(|e| e.2).sum();
+    let tried: Vec<usize> = (0..6).map(|w| each.iter().map(|e| e.1[w]).sum()).collect();
+    eprintln!("records broken by goal, fact, plan, left out, a question nobody asks, course: {tried:?}; {of_checks} lines are only for checks");
+    let wrong: Vec<String> = each.into_iter().flat_map(|e| e.0).collect();
+    assert!(wrong.is_empty(), "{} of {tried:?}\n{}", wrong.len(), wrong.join("\n"));
+    assert!(tried.iter().all(|n| *n > 5) && of_checks > 5, "{tried:?}, {of_checks}");
 }

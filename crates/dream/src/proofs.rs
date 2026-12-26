@@ -10,6 +10,8 @@ const FILE: &str = "dream.proofs";
 const OF_STD: &str = include_str!("../../../std/dream.proofs");
 const MARKS_OF_A_PROJECT: [&str; 3] = ["dream.toml", "dream.assume", FILE];
 
+const NAMED_AT_MOST: usize = 8;
+
 #[derive(Default)]
 pub struct Trailed {
     pub trails: Trails,
@@ -54,14 +56,21 @@ fn read_in(files: &Package) -> Option<Box<dyn FnOnce() -> Arc<str> + Send>> {
 
 impl Trailed {
     pub fn new(o: &Options, project: &Project, sources: &SourceMap) -> Trailed {
-        if o.check_proofs {
+        if o.check_proofs && std::env::var_os("DREAM_SEARCH_PROOFS").is_some() {
             return Trailed::default();
         }
         let mut out = Trailed { is_std: project.std.as_ref() == Some(&project.modules_root), ..Trailed::default() };
+        if o.check_proofs {
+            (out.trails.checks, out.trails.worth_a_change) = (true, 0);
+        }
         let path = crate::modules::package_of(&project.modules_root).join(FILE);
         let (before, from) = (out.before.clone(), path.clone());
         if project.merged().is_none() {
-            out.trails.add("", "", move || before.get_or_init(|| read(&from)).clone());
+            let tells_of_an_empty_one = o.check_proofs;
+            out.trails.add("", "", move || {
+                let text = before.get_or_init(|| read(&from)).clone();
+                if text.is_empty() && tells_of_an_empty_one && from.is_file() { "\n".into() } else { text }
+            });
         }
         for m in &sources.packages.members {
             out.files.extend(m.files.root().filter(|_| m.files.kept().is_none()).map(|r| r.join(FILE)));
@@ -80,7 +89,20 @@ impl Trailed {
         out
     }
 
+    fn tell_what_was_searched(&self) {
+        let all = self.trails.searched();
+        let (unfit, missing) = all.iter().fold((0, 0), |n, s| (n.0 + s.unfit, n.1 + s.missing));
+        if unfit + missing > 0 {
+            let named: Vec<String> = all.iter().take(NAMED_AT_MOST).map(|s| format!("`{}`", s.path)).collect();
+            let more = if all.len() > NAMED_AT_MOST { format!(" and {} more", all.len() - NAMED_AT_MOST) } else { String::new() };
+            eprintln!("note: {unfit} records of `{FILE}` did not fit and {missing} proofs had none, so they were searched for: {}{more}", named.join(", "));
+        }
+    }
+
     pub fn keep(self, o: &Options, built: &Result<Built, String>) -> Result<(), String> {
+        if o.check_proofs && !matches!(o.diagnostics, Some(Style::Json)) {
+            self.tell_what_was_searched();
+        }
         let Some(path) = self.path.filter(|_| !o.locked && !o.of_packages && matches!(built, Ok(Built::Program(_) | Built::Library(_) | Built::Printed))) else { return Ok(()) };
         if !MARKS_OF_A_PROJECT.iter().any(|f| path.with_file_name(f).is_file()) {
             return Ok(());

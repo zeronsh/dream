@@ -4,6 +4,7 @@ use common::cases::*;
 use common::modes;
 use dream_base::par::par_map;
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -315,7 +316,8 @@ impl Together {
 
     fn named_in_errors(&self) -> Option<Vec<String>> {
         let plain = self.check(&[]);
-        let proven = if plain.exit == 0 { self.check(&["--check-proofs"]) } else { Ran { stderr: String::new(), ..plain } };
+        let mut proven = if plain.exit == 0 { self.check(&["--check-proofs"]) } else { Ran { stderr: String::new(), ..plain } };
+        proven.stderr = without_what_was_searched(&self.place, proven.stderr);
         if proven.exit == 0 {
             return (proven.stderr != plain.stderr).then(Vec::new);
         }
@@ -326,11 +328,24 @@ impl Together {
     }
 }
 
+fn say(what: &str) {
+    std::io::stderr().write_all(format!("\n{what}\n").as_bytes()).unwrap();
+}
+
+static SEARCHED: Mutex<Vec<String>> = Mutex::new(vec![]);
+
+fn without_what_was_searched(place: &Path, said: String) -> String {
+    let (told, others): (Vec<&str>, Vec<&str>) = said.split_inclusive('\n').partition(|l| l.starts_with("note: ") && l.contains("were searched for: "));
+    SEARCHED.lock().unwrap().extend(told.iter().map(|l| format!("{}: {l}", place.strip_prefix(repository()).unwrap_or(place).display())));
+    others.concat()
+}
+
 fn proofs_hold_alone(path: &Path) -> Verdict {
     let checked = |flags: &[&str]| compiler(&[&["check", "--release", "--no-cache", "--locked", path.to_str().unwrap()], flags].concat());
     let (plain, proven) = std::thread::scope(|s| {
         let plain = s.spawn(|| checked(&[]));
-        let proven = checked(&["--check-proofs"]);
+        let mut proven = checked(&["--check-proofs"]);
+        proven.stderr = without_what_was_searched(path, proven.stderr);
         (plain.join().unwrap(), proven)
     });
     if plain.exit == proven.exit && plain.stderr == proven.stderr {
@@ -370,6 +385,8 @@ fn whose_proofs_do_not_hold_together(place: &Path, settings: &[String; 2], progr
 
 #[test]
 fn every_proof_holds_before_an_independent_checker() {
+    let how = if std::env::var_os("DREAM_SEARCH_PROOFS").is_some() { "SEARCHES for every proof anew, as for each release" } else { "follows dream.proofs and searches for what has no record; DREAM_SEARCH_PROOFS=1 searches for every proof anew and is for each release" };
+    say(&format!("every_proof_holds {how}"));
     let filter = std::env::var("DREAM_TEST").unwrap_or_default();
     let all = ["tests", "examples", "bench"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(|p| p.to_str().unwrap().contains(&filter));
     let all = all.filter(|p| ["tests/prove", "tests/fail"].iter().all(|d| !p.starts_with(repository().join(d))) && !belongs_to_a_program(p) && !(cfg!(windows) && is_beside_a_link_kept_as_text(p)));
@@ -382,6 +399,7 @@ fn every_proof_holds_before_an_independent_checker() {
     let groups: Vec<_> = groups.iter().flat_map(|(settings, paths)| paths.chunks(CHECKED_TOGETHER).map(move |c| (settings, c))).collect();
     projects.sort_by_key(|p| !p.with_file_name("dream.proofs").exists());
     let failures = Mutex::new(vec![]);
+    projects.extend(filter.is_empty().then(|| repository().join("std")));
     let aside = par_map(projects.len() + groups.len(), 1, |i| {
         if let Some(project) = projects.get(i) {
             if let Verdict::Failed(why) = proofs_hold_alone(project) {
@@ -399,6 +417,9 @@ fn every_proof_holds_before_an_independent_checker() {
     println!("{} projects, {} programs checked together in {} groups, {} alone", projects.len(), groups.iter().map(|g| g.1.len()).sum::<usize>() - aside.len(), groups.len(), aside.len());
     aside.sort();
     summarize("programs checked alone", &aside, proofs_hold_alone);
+    let mut searched = std::mem::take(&mut *SEARCHED.lock().unwrap());
+    searched.sort();
+    say(&format!("records of proofs that did not fit or were missing: told of by {} checks\n{}", searched.len(), searched.concat()));
 }
 
 fn modules_that_fail_together(mode: &str) -> Vec<PathBuf> {

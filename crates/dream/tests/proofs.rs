@@ -86,6 +86,43 @@ fn a_project_keeps_what_was_found_and_builds_the_same_along_it() {
 }
 
 #[test]
+fn a_record_that_is_broken_or_gone_is_told_of_when_proofs_are_checked() {
+    let p = Place::new("told");
+    p.write("dream.toml", "");
+    p.write("src/main.dream", &(sums("first") + &calls("first", "")));
+    p.built(".", &["--release", "--no-cache"]);
+    let kept = p.kept(".").expect("the proofs are kept");
+    let checked = |kept: &str, all: bool| {
+        p.write(FILE, kept);
+        let mut c = Command::new(env!("CARGO_BIN_EXE_dream"));
+        c.args(["check", "src/main.dream", "--release", "--no-cache", "--locked", "--check-proofs"]).current_dir(&p.0).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").env_remove("DREAM_SEARCH_PROOFS");
+        let o = if all { c.env("DREAM_SEARCH_PROOFS", "1") } else { &mut c }.output().unwrap();
+        assert_eq!(p.kept(".").as_deref(), Some(kept), "`--check-proofs` writes nothing");
+        let said = String::from_utf8(o.stderr).unwrap();
+        assert!(o.status.success(), "{said}");
+        said.lines().filter(|l| l.contains("were searched for")).map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(checked(&kept, false), [""; 0]);
+
+    let line = kept.lines().find(|l| l.starts_with("main.add_7 ")).unwrap();
+    let gone = checked(&kept.replace(&format!("{line}\n"), ""), false);
+    assert!(gone.len() == 1 && gone[0].starts_with("note: 0 records ") && !gone[0].contains(" 0 proofs ") && gone[0].ends_with(": `main.add_7`"), "{gone:?}");
+
+    let emptied = checked("", false);
+    assert!(emptied.len() == 1 && emptied[0].starts_with("note: 0 records ") && emptied[0].ends_with(" more"), "{emptied:?}");
+
+    let trail = line.rfind(' ').unwrap() + 1;
+    for (at, digit) in [(4, "A"), (5, "A"), (6, "?")] {
+        let mut broken = line.to_owned();
+        assert_ne!(&broken[trail + at..=trail + at], digit);
+        broken.replace_range(trail + at..=trail + at, digit);
+        let told = checked(&kept.replace(line, &broken), false);
+        assert!(told.len() == 1 && told[0].ends_with(": `main.add_7`"), "{line} became {broken}: {told:?}");
+    }
+    assert_eq!(checked(&kept.replace(line, "main.add_7 AA"), true), [""; 0], "a full search reads no record");
+}
+
+#[test]
 fn a_package_brings_its_own_and_a_program_keeps_those_of_others() {
     let p = Place::new("package");
     p.write("sums/dream.toml", "[package]\nname = \"sums\"\nversion = \"0.1.0\"\n");

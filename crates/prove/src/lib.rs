@@ -225,6 +225,7 @@ impl<'p> Prover<'p> {
         let known = trails.of(p, def);
         self.engine.recall.is_on = true;
         self.engine.recall.worth = trails.worth;
+        self.engine.recall.keeps_all = trails.checks;
         self.engine.recall.mark = 1 << self.engine.thorough as u8;
         self.engine.recall.begin(known.clone(), key.map(|k| trails.guard(k)));
         let mut proof = self.prove(def);
@@ -239,6 +240,7 @@ impl<'p> Prover<'p> {
         if proof.diags.iter().any(Diag::is_error) {
             return (proof, None);
         }
+        trails.compare(p, def, &known, &trail, self.engine.recall.mark);
         if key.is_none() && !trail.courses.is_empty() {
             return (proof, Some(Unguarded { def, known, trail, effort }));
         }
