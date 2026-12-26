@@ -43,10 +43,12 @@ mod op {
     pub const CREATE_HANDLE: u32 = 57;
     pub const CONSTANT_LOAD: u32 = 59;
     pub const SAMPLE_LEVEL: u32 = 62;
+    pub const COMPARE_LEVEL: u32 = 65;
     pub const TEXTURE_LOAD: u32 = 66;
     pub const BUFFER_LOAD: u32 = 68;
     pub const BUFFER_STORE: u32 = 69;
     pub const DIMENSIONS: u32 = 72;
+    pub const GATHER: u32 = 73;
     pub const ATOMIC: u32 = 78;
     pub const COMPARE_EXCHANGE: u32 = 79;
     pub const BARRIER: u32 = 80;
@@ -123,6 +125,9 @@ pub fn repeats(_: &Inst) -> bool {
 
 const RAW: u32 = 11;
 const PICTURE: u32 = 2;
+const NUMBERS: u32 = 1 << 16 | 2;
+const COMPARES: u32 = 2;
+const NO_ROW: u32 = u32::MAX;
 
 pub fn print(s: &Shader) -> Result<Vec<u8>, Refusal> {
     let mut w = Writer { s, m: Module::default(), ids: vec![None; s.f.values.len()], at: 0, homes_of: vec![None; s.f.values.len()], bound: vec![], handles: Default::default(), places: Default::default(), wholes: Default::default(), rows: Default::default(), taken: vec![], given: vec![] };
@@ -173,7 +178,10 @@ impl Writer<'_> {
                     let row = s.seen_in.iter().map(|l| l.location + 2).max().unwrap_or(1);
                     self.taken.push(one("SV_IsFrontFace", 13, Type::I32, row, 1, 1));
                 }
-                self.given.push(one("SV_Target", 16, Type::F32, 0, 4, 0));
+                self.given.extend(s.targets.iter().map(|l| Element { index: l.location, ..one("SV_Target", 16, l.ty, l.location, 4, 0) }));
+                if s.sets_depth() {
+                    self.given.push(one("SV_Depth", 17, Type::F32, NO_ROW, 1, 0));
+                }
             }
         }
     }
@@ -343,21 +351,24 @@ impl Writer<'_> {
         let mut samplers = vec![];
         for i in s.f.blocks.iter().flat_map(|b| &b.insts) {
             let op = s.f.insts[*i].op;
-            let Some(name) = s.called(&op).filter(|n| matches!(*n, "sample" | "fetch" | "size")) else { continue };
+            let Some(name) = s.called(&op).filter(|n| matches!(*n, "sample" | "fetch" | "size" | "gather" | "compare" | "depth")) else { continue };
             let mut args = vec![];
             s.f.operands(&op, |v| args.push(v));
             if let Def::Param(_, k) = s.f.values[args[0]].def
-                && let Input::Picture { place } = s.face.inputs[k as usize]
+                && let i @ (Input::Picture { place } | Input::Shadow { place } | Input::Numbers { place }) = s.face.inputs[k as usize]
             {
-                pictures.push(place);
+                pictures.push((place, if matches!(i, Input::Numbers { .. }) { NUMBERS } else { PICTURE }));
             }
-            if name == "sample" {
-                samplers.push(s.f.as_iconst(args[3]).is_some_and(|k| k & 1 != 0) as u32);
+            match name {
+                "sample" => samplers.push(s.f.as_iconst(args[3]).is_some_and(|k| k & 1 != 0) as u32),
+                "gather" => samplers.push(0),
+                "compare" => samplers.push(COMPARES),
+                _ => {}
             }
         }
         pictures.sort_unstable();
         samplers.sort_unstable();
-        pictures.into_iter().for_each(|place| self.bind(Bound { class: CLASS_SRV, space: PICTURES, register: place, shape: PICTURE }));
+        pictures.into_iter().for_each(|(place, shape)| self.bind(Bound { class: CLASS_SRV, space: PICTURES, register: place, shape }));
         samplers.into_iter().for_each(|k| self.bind(Bound { class: CLASS_SAMPLER, space: 0, register: k, shape: 14 }));
         for (h, shape) in &s.homes {
             let ty = shape.parts[0].ty;
@@ -415,7 +426,7 @@ impl Writer<'_> {
                 }
                 Input::Pixel(k) => self.taken("SV_Position", 0, k),
                 Input::Seen { location, part } => self.taken("TEXCOORD", location, part),
-                Input::Buffer { .. } | Input::Shared { .. } | Input::Given | Input::Picture { .. } | Input::Shadow { .. } | Input::Canvas { .. } | Input::Column | Input::Row | Input::Own(_) => continue,
+                Input::Buffer { .. } | Input::Shared { .. } | Input::Given | Input::Picture { .. } | Input::Shadow { .. } | Input::Numbers { .. } | Input::Canvas { .. } | Input::Column | Input::Row | Input::Own(_) => continue,
             };
             self.ids[v.0 as usize] = Some(id);
         }
@@ -917,6 +928,9 @@ impl Writer<'_> {
                 let mut args = vec![];
                 s.f.operands(&node.op, |v| args.push(v));
                 let name = s.called(&node.op).unwrap_or("").to_string();
+                if matches!(&name[..], "compare" | "depth") {
+                    return self.depth_of(i, &name);
+                }
                 let mut own = vec![];
                 for a in args {
                     own.push(self.value(a)?);
@@ -1059,6 +1073,32 @@ impl Writer<'_> {
         self.cast(11, all, Type::F32)
     }
 
+    fn picture(&mut self, v: Value, op: &Inst) -> Result<V, Refusal> {
+        let Def::Param(_, k) = self.s.f.values[v].def else { return Err(no_such(op)) };
+        let (place, shape) = match self.s.face.inputs[k as usize] {
+            Input::Picture { place } | Input::Shadow { place } => (place, PICTURE),
+            Input::Numbers { place } => (place, NUMBERS),
+            _ => return Err(no_such(op)),
+        };
+        Ok(self.handle(Bound { class: CLASS_SRV, space: PICTURES, register: place, shape }))
+    }
+    fn depth_of(&mut self, i: InstId, name: &str) -> Result<V, Refusal> {
+        let mut args = vec![];
+        self.s.f.operands(&self.s.f.insts[i].op, |v| args.push(v));
+        let picture = self.picture(args[0], &self.s.f.insts[i].op)?;
+        let (x, y) = (self.value(args[1])?, self.value(args[2])?);
+        let (word, real) = (self.m.int(32), self.m.real());
+        let (none, blank, zero, kind) = (self.m.undef(word), self.m.undef(real), self.m.word(0), self.loaded(Type::F32, 4));
+        let all = if name == "depth" {
+            self.ask("dx.op.textureLoad.f32", Does::Reads, kind, op::TEXTURE_LOAD, &[picture, zero, x, y, none, none, none, none])
+        } else {
+            let sampler = self.handle(Bound { class: CLASS_SAMPLER, space: 0, register: COMPARES, shape: 14 });
+            let depth = self.value(args[3])?;
+            self.ask("dx.op.sampleCmpLevelZero.f32", Does::Reads, kind, op::COMPARE_LEVEL, &[picture, sampler, x, y, blank, blank, zero, zero, none, depth])
+        };
+        Ok(self.part(all, 0, real))
+    }
+
     fn many(&mut self, i: InstId) -> Result<(), Refusal> {
         let s = self.s;
         let node = s.f.insts[i];
@@ -1068,9 +1108,9 @@ impl Writer<'_> {
         let mut args = vec![];
         s.f.operands(&node.op, |v| args.push(v));
         let name = s.called(&node.op).unwrap_or("").to_string();
-        let Def::Param(_, k) = s.f.values[args[0]].def else { return Err(no_such(&node.op)) };
-        let Input::Picture { place } = s.face.inputs[k as usize] else { return Err(no_such(&node.op)) };
-        let picture = self.handle(Bound { class: CLASS_SRV, space: PICTURES, register: place, shape: PICTURE });
+        let picture = self.picture(args[0], &node.op)?;
+        let kind = s.kind_of_picture(args[0]);
+        let (own, of) = (self.kind(kind), self.loaded(kind, 4));
         let (word, real) = (self.m.int(32), self.m.real());
         let (none, blank, zero) = (self.m.undef(word), self.m.undef(real), self.m.word(0));
         let (all, one) = match &name[..] {
@@ -1085,8 +1125,17 @@ impl Writer<'_> {
             }
             "fetch" => {
                 let (x, y) = (self.value(args[1])?, self.value(args[2])?);
-                let kind = self.loaded(Type::F32, 4);
-                (self.ask("dx.op.textureLoad.f32", Does::Reads, kind, op::TEXTURE_LOAD, &[picture, zero, x, y, none, none, none, none]), real)
+                let name = if kind == Type::F32 { "dx.op.textureLoad.f32" } else { "dx.op.textureLoad.i32" };
+                (self.ask(name, Does::Reads, of, op::TEXTURE_LOAD, &[picture, zero, x, y, none, none, none, none]), own)
+            }
+            "gather" => {
+                let Some(part) = s.f.as_iconst(args[3]).filter(|k| (0..4).contains(k)) else {
+                    return Err(Refusal { message: "chooses while it runs which part of a picture it gathers".into(), span: s.f.spans[i] });
+                };
+                let sampler = self.handle(Bound { class: CLASS_SAMPLER, space: 0, register: 0, shape: 14 });
+                let (x, y, part) = (self.value(args[1])?, self.value(args[2])?, self.m.word(part as u32));
+                let name = if kind == Type::F32 { "dx.op.textureGather.f32" } else { "dx.op.textureGather.i32" };
+                (self.ask(name, Does::Reads, of, op::GATHER, &[picture, sampler, x, y, blank, blank, zero, zero, part]), own)
             }
             "size" => {
                 let kind = self.m.record("dx.types.Dimensions", vec![word; 4]);
@@ -1114,7 +1163,12 @@ impl Writer<'_> {
         }
         let find = |w: &mut Self, wanted: Output, ty: Type| {
             let k = s.face.outputs.iter().position(|o| *o == wanted);
-            k.and_then(|k| values.get(k).copied()).unwrap_or_else(|| if ty == Type::F32 { w.m.number(0) } else { w.m.word(0) })
+            k.and_then(|k| values.get(k).copied()).unwrap_or_else(|| match (wanted, ty) {
+                (Output::Color { part: 3, .. }, Type::F32) => w.m.number(1.0f32.to_bits()),
+                (Output::Color { part: 3, .. }, _) => w.m.word(1),
+                (_, Type::F32) => w.m.number(0),
+                _ => w.m.word(0),
+            })
         };
         match s.face.stage {
             Stage::Kernel(_) | Stage::Own => {}
@@ -1145,9 +1199,15 @@ impl Writer<'_> {
                     }
                     _ => {}
                 }
-                for k in 0..4 {
-                    let v = find(self, Output::Color(k), Type::F32);
-                    self.give(0, k, v);
+                for (n, l) in s.targets.iter().enumerate() {
+                    for part in 0..4 {
+                        let v = find(self, Output::Color { target: l.location, part }, l.ty);
+                        self.give(n, part, v);
+                    }
+                }
+                if s.sets_depth() {
+                    let v = find(self, Output::Depth, Type::F32);
+                    self.give(s.targets.len(), 0, v);
                 }
             }
         }
@@ -1178,12 +1238,13 @@ impl Writer<'_> {
                     let row = self.m.kind(Of::Vector(4, word));
                     ("given", self.m.kind(Of::List(s.face.given.div_ceil(16).max(1), row)))
                 }
-                (CLASS_SAMPLER, _) => ("struct.SamplerState", word),
+                (CLASS_SAMPLER, _) => (if b.register == COMPARES { "struct.SamplerComparisonState" } else { "struct.SamplerState" }, word),
                 (CLASS_UAV, _) => ("struct.RWByteAddressBuffer", word),
                 (_, PICTURE) => {
                     let real = self.m.real();
                     ("class.Texture2D", self.m.kind(Of::Vector(4, real)))
                 }
+                (_, NUMBERS) => ("class.Texture2D.of.numbers", self.m.kind(Of::Vector(4, word))),
                 _ => ("struct.ByteAddressBuffer", word),
             };
             let of = self.m.record(name, vec![inner]);
@@ -1196,10 +1257,10 @@ impl Writer<'_> {
             }
             match b.class {
                 CLASS_SRV => {
-                    all.push(Some(self.m.note_of(32, b.shape as i64)));
+                    all.push(Some(self.m.note_of(32, (b.shape & 0xffff) as i64)));
                     all.push(Some(self.m.note_of(32, 0)));
-                    all.push(if b.shape == PICTURE {
-                        let (tag, real) = (self.m.note_of(32, 0), self.m.note_of(32, 9));
+                    all.push(if b.shape != RAW {
+                        let (tag, real) = (self.m.note_of(32, 0), self.m.note_of(32, if b.shape == PICTURE { 9 } else { 5 }));
                         Some(self.m.notes(&[tag, real]))
                     } else {
                         None
@@ -1211,7 +1272,7 @@ impl Writer<'_> {
                     all.extend([Some(no), Some(no), Some(no), None]);
                 }
                 CLASS_CBV => all.extend([Some(self.m.note_of(32, s.face.given.next_multiple_of(16).max(16) as i64)), None]),
-                _ => all.extend([Some(self.m.note_of(32, 0)), None]),
+                _ => all.extend([Some(self.m.note_of(32, (b.register == COMPARES) as i64)), None]),
             }
             classes[b.class].push(Some(self.m.note(Note::List(all))));
         }
@@ -1288,16 +1349,16 @@ impl Writer<'_> {
             self.m.note_of(8, e.mode as i64),
             self.m.note_of(32, 1),
             self.m.note_of(8, e.parts as i64),
-            self.m.note_of(32, e.row as i64),
-            self.m.note_of(8, 0),
+            self.m.note_of(32, e.row as i32 as i64),
+            self.m.note_of(8, if e.row == NO_ROW { -1 } else { 0 }),
             more,
         ];
         self.m.notes(&all)
     }
     fn reaches(&self) -> (Vec<u32>, u32, (u32, u32)) {
-        let rows = |all: &[Element]| all.iter().map(|e| e.row + 1).max().unwrap_or(0);
+        let rows = |all: &[Element]| all.iter().filter(|e| e.row != NO_ROW).map(|e| e.row + 1).max().unwrap_or(0);
         let (from, to) = (rows(&self.taken), rows(&self.given));
-        let bits = self.given.iter().fold(vec![0u32; to.div_ceil(8) as usize], |mut m, e| {
+        let bits = self.given.iter().filter(|e| e.row != NO_ROW).fold(vec![0u32; to.div_ceil(8) as usize], |mut m, e| {
             m[e.row as usize / 8] |= ((1u32 << e.parts) - 1) << (e.row % 8 * 4);
             m
         });
@@ -1315,7 +1376,7 @@ impl Writer<'_> {
         let mut out: Vec<u8> = vec![];
         let word = |out: &mut Vec<u8>, k: u32| out.extend(k.to_le_bytes());
         word(&mut out, 48);
-        out.extend([(kind == 1) as u8, 0, 0, 0]);
+        out.extend([(kind == 1 || s.sets_depth()) as u8, 0, 0, 0]);
         out.extend([0; 12]);
         word(&mut out, 0);
         word(&mut out, u32::MAX);
@@ -1331,10 +1392,10 @@ impl Writer<'_> {
                         (CLASS_CBV, _) => 2,
                         (CLASS_SAMPLER, _) => 1,
                         (CLASS_UAV, _) => 7,
-                        (_, PICTURE) => 3,
+                        (_, PICTURE | NUMBERS) => 3,
                         _ => 4,
                     };
-                    [what, b.space, b.register, b.register, b.shape, 0].iter().for_each(|k| word(&mut out, *k));
+                    [what, b.space, b.register, b.register, b.shape & 0xffff, 0].iter().for_each(|k| word(&mut out, *k));
                 }
             }
         }
@@ -1358,7 +1419,7 @@ impl Writer<'_> {
             });
             own.extend((name as u32).to_le_bytes());
             own.extend((index as u32).to_le_bytes());
-            own.extend([1, e.row as u8, e.parts | 1 << 6, e.kind as u8, if e.ty == Type::F32 { 3 } else { 1 }, e.mode as u8, 0, 0]);
+            own.extend([1, if e.row == NO_ROW { 0 } else { e.row as u8 }, e.parts | ((e.row != NO_ROW) as u8) << 6, e.kind as u8, if e.ty == Type::F32 { 3 } else { 1 }, e.mode as u8, 0, 0]);
         }
         names.resize(names.len().next_multiple_of(4), 0);
         word(&mut out, names.len() as u32);
@@ -1400,6 +1461,7 @@ fn signature(all: &[Element], gives: bool) -> Vec<u8> {
             3 => 1,
             13 => 9,
             16 => 64,
+            17 => 65,
             _ => 0,
         };
         for k in [0, (head + at) as u32, e.index, known, if e.ty == Type::F32 { 3 } else { 1 }, e.row] {

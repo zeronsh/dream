@@ -19,6 +19,7 @@ pub enum Input {
     Given,
     Picture { place: u32 },
     Shadow { place: u32 },
+    Numbers { place: u32 },
     Canvas { place: u32 },
     Column,
     Row,
@@ -45,7 +46,8 @@ pub enum Output {
     Keeps,
     Position(u8),
     Seen { location: u32, part: u8 },
-    Color(u8),
+    Color { target: u32, part: u8 },
+    Depth,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -99,6 +101,7 @@ pub struct Shader<'a> {
     pub whole_of: FxHashMap<InstId, (usize, u8)>,
     pub seen_in: Vec<Seat>,
     pub seen_out: Vec<Seat>,
+    pub targets: Vec<Seat>,
 }
 
 const DEEPEST: u32 = 20;
@@ -110,7 +113,7 @@ pub fn writes(op: &Inst) -> bool {
 impl<'a> Shader<'a> {
     pub fn new(m: &'a Module, f: &'a Function, face: &'a Interface, tree: Tree, repeats: &dyn Fn(&Inst) -> bool, inlines: bool, packs: bool) -> Result<Shader<'a>, Refusal> {
         let n = f.values.len();
-        let mut s = Shader { m, f, face, tree, how: IndexVec::from_elem(How::Unused, n), at: IndexVec::from_elem(None, n), homes: vec![], wholes: vec![], whole_of: FxHashMap::default(), seen_in: vec![], seen_out: vec![] };
+        let mut s = Shader { m, f, face, tree, how: IndexVec::from_elem(How::Unused, n), at: IndexVec::from_elem(None, n), homes: vec![], wholes: vec![], whole_of: FxHashMap::default(), seen_in: vec![], seen_out: vec![], targets: vec![] };
         s.addresses(packs, inlines)?;
         s.uses(repeats, inlines);
         s.scopes();
@@ -353,7 +356,7 @@ impl<'a> Shader<'a> {
     }
     pub fn called(&self, op: &Inst) -> Option<&str> {
         match op {
-            Inst::Call(Callee::Func(g), _) => Some(self.m.decls[*g].name.strip_prefix("gpu.").unwrap_or("")),
+            Inst::Call(Callee::Func(g), _) => Some(self.m.decls[*g].name.strip_prefix("gpu.").unwrap_or("").trim_end_matches("_numbers")),
             _ => None,
         }
     }
@@ -428,12 +431,21 @@ impl<'a> Shader<'a> {
             }
         }
         for (o, ty) in self.face.outputs.iter().zip(&self.f.sig.rets) {
-            if let Output::Seen { location, part } = o {
-                add(&mut self.seen_out, *location, *part, *ty);
+            match o {
+                Output::Seen { location, part } => add(&mut self.seen_out, *location, *part, *ty),
+                Output::Color { target, part } => add(&mut self.targets, *target, (*part).max(3), *ty),
+                _ => {}
             }
         }
     }
 
+    pub fn kind_of_picture(&self, v: Value) -> Type {
+        let Def::Param(_, k) = self.f.values[v].def else { return Type::F32 };
+        if matches!(self.face.inputs[k as usize], Input::Numbers { .. }) { Type::I32 } else { Type::F32 }
+    }
+    pub fn sets_depth(&self) -> bool {
+        self.face.outputs.contains(&Output::Depth)
+    }
     pub fn is_run_counted(&self, a: Value, b: Value) -> bool {
         let is_count = |p: Value| self.at[p].is_some_and(|at| at.home == Home::Given && at.terms().next().is_none() && Some(at.disp as u32 * 4) == self.face.count_at);
         self.input(a) == Some(Input::Index) && matches!(self.f.def_inst(b), Some(Inst::Load(_, p, 0, _)) if is_count(p))

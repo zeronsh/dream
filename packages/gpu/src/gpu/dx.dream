@@ -156,6 +156,19 @@ pub fn device_create_render_target_view(
 }
 
 @internal
+pub fn device_create_depth_stencil_view(
+    this: usize,
+    resource: usize,
+    desc: usize,
+    descriptor: usize
+)
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize, usize), ()> = com_method(this, 21)
+    f.call((this, resource, desc, descriptor))
+}
+
+@internal
 pub fn device_create_committed_resource(
     this: usize,
     heap_properties: usize,
@@ -168,7 +181,8 @@ pub fn device_create_committed_resource(
 ) -> i32
     needs Foreign
 {
-    let f: Function<(usize, usize, i32, usize, i32, usize, usize, usize), i32> = com_method(this, 27)
+    let f: Function<(usize, usize, i32, usize, i32, usize, usize, usize), i32> =
+        com_method(this, 27)
     f.call((
         this,
         heap_properties,
@@ -568,6 +582,22 @@ pub fn graphics_command_list_om_set_render_targets(
         single_descriptor_handle,
         depth_stencil_descriptor
     ))
+}
+
+@internal
+pub fn graphics_command_list_clear_depth_stencil_view(
+    this: usize,
+    dsv: usize,
+    flags: i32,
+    depth: f32,
+    stencil: u32,
+    rect_count: u32,
+    rects: usize
+)
+    needs Foreign
+{
+    let f: Function<(usize, usize, i32, f32, u32, u32, usize), ()> = com_method(this, 47)
+    f.call((this, dsv, flags, depth, stencil, rect_count, rects))
 }
 
 @internal

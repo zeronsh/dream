@@ -1,0 +1,33 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{Corner, Placed}
+use gpu.vulkan.Gpu
+
+@shader.vertex
+fn corner(c: Corner) -> Placed<f32> {
+    Placed {
+        at: [(c.vertex & 1) as f32 * 4.0 - 1.0, (c.vertex >> 1) as f32 * 4.0 - 1.0, 0.0, 1.0],
+        seen: 1.0
+    }
+}
+
+@shader.fragment
+fn color(shade: f32) -> [f32; 4] { [shade; 4] }
+
+fn main()
+    needs Foreign, Out
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    let shown = gpu.texture(4, 4)
+    defer shown.close()
+    let numbers = gpu.texture(4, 4, Number)
+    defer numbers.close()
+    gpu.draw(shown, corner.with(), color.with(), 3)
+    Out.println("a color is drawn into colors")
+    gpu.draw(numbers, corner.with(), color.with(), 3)
+    Out.println("a color was drawn into whole numbers")
+}

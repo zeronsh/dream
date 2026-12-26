@@ -1,0 +1,142 @@
+use gpu.web.{Buffer, Gpu, GpuError, Texture}
+use gpu.web.{compute, draw_all, draw_into}
+use std.shader
+use std.shader.{At, Corner, Depth, Flat, Numbers, Picture, Placed, Shadow}
+
+const WIDE: usize = 24
+const HIGH: usize = 16
+
+struct Seen { u: f32, v: f32, own: Flat, id: u32 }
+
+struct Surfaces { surf: [u32; 4], id: u32, geom: [f32; 4], shown: [f32; 3], far: Depth }
+
+@shader.vertex
+fn corner(c: Corner, own: f32) -> Placed<Seen> {
+    let x = if c.vertex == 1 { 3.0 } else { -1.0 }
+    let y = if c.vertex == 2 { 3.0 } else { -1.0 }
+    Placed {
+        at: [x, y, 0.5, 1.0],
+        seen: Seen { u: (x + 1.0) * 0.5, v: (1.0 - y) * 0.5, own: Flat.of(own + 0.1), id: c.vertex }
+    }
+}
+
+@shader.fragment
+fn surfaces(i: Seen, layer: u32) -> Surfaces {
+    let (x, y) = ((i.u * WIDE as f32) as u32, (i.v * HIGH as f32) as u32)
+    let shade = ((x + y) % 4) as f32 / 3.0
+    Surfaces {
+        surf: [x, y, layer, 0xffff_ff00 + x],
+        id: y * 1000 + x + layer * 1_000_000,
+        geom: [x as f32 + 0.25, i.own.value(), 3e9, -(y as f32)],
+        shown: [shade; 3],
+        far: Depth { value: if (x + y + layer) % 2 == 0 { 0.25 } else { 0.75 } }
+    }
+}
+
+@shader.fragment
+fn holes(i: Seen) -> [u32; 2]? {
+    let (x, y) = ((i.u * WIDE as f32) as u32, (i.v * HIGH as f32) as u32)
+    if (x / 3 + y) % 3 == 0 { None } else { Some([x + 7, i.id]) }
+}
+
+@shader.kernel(64)
+fn read_back(at: At, surf: Numbers, geom: Picture, far: Shadow, mut here: [u32; 4], id: Numbers) {
+    let (x, y) = (at.index % WIDE as u32, at.index / WIDE as u32)
+    let corner = [(x + 1) as f32 / WIDE as f32, (y + 1) as f32 / HIGH as f32]
+    let middle = [(x as f32 + 0.5) / WIDE as f32, (y as f32 + 0.5) / HIGH as f32]
+    let ys = surf.gather(corner, 1)
+    let ids = id.gather(corner, 0)
+    let xs = geom.gather(corner, 0)
+    let depths = far.gather(corner)
+    let one = surf.texel(x, y)
+    here = [
+        one[3] - one[0] +% ids[0] * 3 +% ids[1] * 5 +% ids[2] * 7 +% ids[3] * 11,
+        ys[0] | ys[1] << 8 | ys[2] << 16 | ys[3] << 24,
+        (xs[0] + xs[1] * 100.0 + xs[2] * 10000.0) as u32 ^ (xs[3] as u32) << 24,
+        (far.compare(middle, 0.2) * 8.0 + 0.5) as u32 << 8 |
+            (depths[0] * 4.0) as u32 << 6 |
+            (depths[1] * 4.0) as u32 << 4 |
+            (depths[2] * 4.0) as u32 << 2 |
+            (depths[3] * 4.0) as u32
+    ]
+}
+
+fn wanted(x: usize, y: usize) -> [u32; 4] {
+    let (x, y) = (x as u32, y as u32)
+    let (right, down) = (min(x + 1, WIDE as u32 - 1), min(y + 1, HIGH as u32 - 1))
+    let around = [(x, down), (right, down), (right, y), (x, y)]
+    let ids = around.map(|(x, y)| y * 1000 + x + (x + y) % 2 * 1_000_000)
+    let xs = around.map(|(x, _)| x as f32 + 0.25)
+    [
+        0xffff_ff00 +% ids[0] * 3 +% ids[1] * 5 +% ids[2] * 7 +% ids[3] * 11,
+        around[0].1 | around[1].1 << 8 | around[2].1 << 16 | around[3].1 << 24,
+        (xs[0] + xs[1] * 100.0 + xs[2] * 10000.0) as u32 ^ (xs[3] as u32) << 24,
+        8 << 8 | 0b01010101
+    ]
+}
+
+fn word(bytes: [u8], at: usize) -> u32 {
+    u32.from_le_bytes([bytes[at * 4], bytes[at * 4 + 1], bytes[at * 4 + 2], bytes[at * 4 + 3]])
+}
+
+fn main()
+    needs Gpu, Io, Alloc, Out
+    fails GpuError
+{
+    Gpu.open()?
+    let surf = Texture.new(WIDE, HIGH, Numbers)
+    defer surf.destroy()
+    let id = Texture.new(WIDE, HIGH, Number)
+    defer id.destroy()
+    let geom = Texture.new(WIDE, HIGH, Exact)
+    defer geom.destroy()
+    let shown = Texture.new(WIDE, HIGH)
+    defer shown.destroy()
+    let far = Texture.new(WIDE, HIGH, Deep)
+    defer far.destroy()
+    let holed = Texture.new(WIDE, HIGH, Numbers)
+    defer holed.destroy()
+    var kept = Buffer.storage([[0u32; 4]; WIDE * HIGH])
+    defer kept.destroy()
+
+    draw_all([surf, id, geom, shown], Some(far), Some([9.0; 4]), true, |mut pass| {
+        for layer in 0..2u32 {
+            pass.paint(corner.with(layer as f32 + 0.5), surfaces.with(layer), 3, blend: Over)
+        }
+    })
+    draw_into(holed, Some([u32.MAX as f64, 1.0, 2.0, 5.0]), |mut pass| {
+        pass.paint(corner.with(0.0), holes.with(), 3)
+    })
+    compute(|mut pass| pass.run(read_back.with(surf, geom, far, mut kept, id)))
+
+    let (of_surf, of_id) = (surf.read()?, id.read()?)
+    let (of_geom, of_shown) = (geom.read()?, shown.read()?)
+    let of_holes = holed.read()?
+    var all = [[0u32; 4]; WIDE * HIGH]
+    kept.read(mut all)?
+    var wrong = [0; 7]
+    for y in 0..HIGH {
+        for x in 0..WIDE {
+            let at = y * WIDE + x
+            let layer = ((x + y) % 2) as u32
+            let own = [x as u32, y as u32, layer, 0xffff_ff00 + x as u32]
+            for i in 0..4usize { if word(of_surf, at * 4 + i) != own[i] { wrong[0] += 1 } }
+            if word(of_id, at) != (y * 1000 + x) as u32 + layer * 1_000_000 { wrong[1] += 1 }
+            let reals = [x as f32 + 0.25, layer as f32 + 0.5 + 0.1, 3e9, -(y as f32)]
+            for i in 0..4usize {
+                if word(of_geom, at * 4 + i) != reals[i].to_bits() { wrong[2] += 1 }
+            }
+            if of_shown[at * 4] != ((x + y) % 4 * 85) as u8 || of_shown[at * 4 + 3] != 255 {
+                wrong[3] += 1
+            }
+            if all[at] != wanted(x, y) { wrong[4] += 1 }
+            let is_hole = (x / 3 + y) % 3 == 0
+            if word(of_holes, at * 4) != (if is_hole { u32.MAX } else { x as u32 + 7 }) {
+                wrong[5] += 1
+            }
+            if is_hole && word(of_holes, at * 4 + 3) != 5 { wrong[6] += 1 }
+        }
+    }
+    Out.println("wrong: {wrong[..]:?}")
+    Out.println("drawn")
+}

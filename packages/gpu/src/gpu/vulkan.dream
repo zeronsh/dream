@@ -46,6 +46,7 @@ use gpu.vk.{
     VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME, VK_FILTER_LINEAR, VK_FILTER_NEAREST,
     VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_D32_SFLOAT, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT,
     VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT, VK_FORMAT_R16G16B16A16_SFLOAT,
+    VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_UINT, VK_FORMAT_R32_UINT,
     VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8_UNORM, VK_FRONT_FACE_COUNTER_CLOCKWISE,
     VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT,
     VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT,
@@ -105,6 +106,9 @@ use gpu.vk.{
 use gpu.{Mesh, SharedBytes, Surface, close_file, copy_of_file}
 
 const IN_FLIGHT: usize = 3
+const MOST_TARGETS: usize = 8
+const DRAWN_INTO: str = "a texture is read while it is drawn into"
+const BITS_OF_FORMAT: u32 = 3
 const FIRST_ROOM: usize = 1 << 18
 const ALIGNED: usize = 256
 const PLACES: usize = 8
@@ -176,6 +180,9 @@ pub enum Format {
     Coverage
     Wide
     Deep
+    Exact
+    Number
+    Numbers
 }
 
 impl Format {
@@ -185,6 +192,9 @@ impl Format {
             Coverage => VK_FORMAT_R8_UNORM
             Wide => VK_FORMAT_R16G16B16A16_SFLOAT
             Deep => VK_FORMAT_D32_SFLOAT
+            Exact => VK_FORMAT_R32G32B32A32_SFLOAT
+            Number => VK_FORMAT_R32_UINT
+            Numbers => VK_FORMAT_R32G32B32A32_UINT
         }
     }
     fn bytes(self) -> usize {
@@ -192,9 +202,33 @@ impl Format {
             Color => 4
             Coverage => 1
             Wide => 8
-            Deep => 4
+            Deep | Number => 4
+            Exact | Numbers => 16
         }
     }
+    fn code(self) -> u32 {
+        match self {
+            Color => 0
+            Coverage => 1
+            Wide => 2
+            Deep => 3
+            Exact => 4
+            Number => 5
+            Numbers => 6
+        }
+    }
+    fn of_rest(rest: u32, i: usize) -> Format {
+        match rest >> (i as u32 - 1) * BITS_OF_FORMAT & 7 {
+            0 => Color
+            1 => Coverage
+            2 => Wide
+            4 => Exact
+            5 => Number
+            _ => Numbers
+        }
+    }
+    fn is_whole(self) -> bool { self == Number || self == Numbers }
+    fn is_blended(self) -> bool { self is Color | Coverage | Wide }
 }
 
 const BY_COMPUTE: usize = 0
@@ -286,6 +320,7 @@ struct Block {
     is_blank: bool = false
     is_spent: bool = false
     is_depth: bool = false
+    is_whole: bool = false
     is_waiting: bool = false
     used: u64 = 0
     wrote: u64 = 0
@@ -347,6 +382,7 @@ struct Made {
     format: Format
     look: Look
     has_depth: bool
+    rest: u32
     at: Ready
 }
 
@@ -384,6 +420,7 @@ struct Slot {
     unsent: u32 = 0
     area: VkRect2D = VkRect2D {}
     is_framed: bool = false
+    more: [usize; MOST_TARGETS] = [0; MOST_TARGETS]
     values: [Values; 2] = [Values {}; 2]
 }
 
@@ -472,8 +509,10 @@ struct Can {
     most_lanes: u32 = 0
     push_bindings: bool = false
     write_any_format: bool = false
+    blend_apart: bool = false
     count_draws: bool = false
     nanoseconds: f32 = 0.0
+    targets: usize = 0
     is_near_and_seen: bool = false
     is_guessing: bool = false
 }
@@ -484,6 +523,7 @@ struct Core {
     finder: Finder
     instance: VkInstance = VkInstance {}
     physical: VkPhysicalDevice = VkPhysicalDevice {}
+    colors: [VkRenderingAttachmentInfo; MOST_TARGETS] = [VkRenderingAttachmentInfo {}; MOST_TARGETS]
     device: VkDevice = VkDevice {}
     queue: VkQueue = VkQueue {}
     family: u32 = 0
@@ -632,6 +672,7 @@ struct Target {
     view_of: VkImageView = VkImageView {}
     block: usize = 0
     clear: [f64; 4]? = None
+    rest: u32 = 0
     depth: usize = 0
     clear_depth: f64? = None
     keeps_depth: bool = true
@@ -888,11 +929,12 @@ fn family_of(c: usize, p: VkPhysicalDevice) -> u32?
 }
 
 @noinline
-fn features_of(on: [u32; 5]) -> VkPhysicalDeviceFeatures {
+fn features_of(on: [u32; 6]) -> VkPhysicalDeviceFeatures {
     VkPhysicalDeviceFeatures {
         vertexPipelineStoresAndAtomics: on[0],
         fragmentStoresAndAtomics: on[1],
         shaderStorageImageWriteWithoutFormat: on[2],
+        independentBlend: on[5],
         multiDrawIndirect: on[3],
         drawIndirectFirstInstance: on[4]
     }
@@ -961,21 +1003,24 @@ fn start(core: usize) -> bool
     can.keep_nan = floats.shaderSignedZeroInfNanPreserveFloat32 != 0
     can.is_guessing = about.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
     can.most_bytes = about.limits.maxStorageBufferRange as usize
+    can.targets = about.limits.maxColorAttachments as usize
     can.most_lanes =
         min(about.limits.maxComputeWorkGroupInvocations, about.limits.maxComputeWorkGroupSize[0])
     can.nanoseconds = about.limits.timestampPeriod
     let push = VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME
     can.push_bindings = has_name(known, push.as_bytes())
     if can.push_bindings { names.push(push) }
-    var has = features_of([0; 5])
+    var has = features_of([0; 6])
     rarely(calls.vkGetPhysicalDeviceFeatures, look(c).physical.at, addr_of_mut(mut has).address())
     let used = features_of([
         has.vertexPipelineStoresAndAtomics,
         has.fragmentStoresAndAtomics,
         has.shaderStorageImageWriteWithoutFormat,
         has.multiDrawIndirect,
-        has.drawIndirectFirstInstance
+        has.drawIndirectFirstInstance,
+        has.independentBlend
     ])
+    can.blend_apart = has.independentBlend != 0
     can.write_any_format = has.shaderStorageImageWriteWithoutFormat != 0
     can.count_draws = has.multiDrawIndirect != 0 && has.drawIndirectFirstInstance != 0
     can.store_drawing = [
@@ -2807,7 +2852,9 @@ impl Gpu {
             match format {
                 Color | Wide => VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                     if painted { VK_IMAGE_USAGE_STORAGE_BIT } else { 0 }
-                Coverage => VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+                Exact => VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                    if painted { VK_IMAGE_USAGE_STORAGE_BIT } else { 0 }
+                Coverage | Number | Numbers => VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
                 Deep => VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
             }
         let Some(image) = new_image(c, format.number(), width, height, usage) else {
@@ -2829,7 +2876,8 @@ impl Gpu {
             width: width as u32,
             height: height as u32,
             is_blank: true,
-            is_depth: format == Deep
+            is_depth: format == Deep,
+            is_whole: format.is_whole()
         })
         Texture { block, core: c, format, width, height, painted }
     }
@@ -3005,6 +3053,39 @@ fn module_of(core: usize, words: [u32]) -> VkShaderModule
     module_
 }
 
+fn rests(rest: u32) -> usize { (rest >> (MOST_TARGETS as u32 - 1) * BITS_OF_FORMAT) as usize }
+
+fn colors_for(core: usize, shader: Shader, target: Target, format: Format, blend: Blend) -> Code
+    needs Foreign
+{
+    let (count, rest) = (rests(target.rest) + 1, target.rest)
+    var whole = format.is_whole() as u32
+    var mixed = format.is_blended() as u32
+    for i in 1..count {
+        whole |= (Format.of_rest(rest, i).is_whole() as u32) << i as u32
+        mixed |= (Format.of_rest(rest, i).is_blended() as u32) << i as u32
+    }
+    shader.check_targets(count, whole, mixed, target.depth != 0, blend)
+    made_for(core, shader)
+}
+
+@only_with(takes_more)
+fn blends_of_rest(
+    c: usize,
+    rest: u32,
+    mut blends: [VkPipelineColorBlendAttachmentState; MOST_TARGETS],
+    mut formats: [i32; MOST_TARGETS]
+) {
+    for i in 1..rests(rest) + 1 {
+        let format = Format.of_rest(rest, i)
+        formats[i] = format.number()
+        if !format.is_blended() { blends[i].blendEnable = 0 }
+        if blends[i].blendEnable != blends[0].blendEnable && !look(c).can.blend_apart {
+            panic("this graphics card blends all pictures that are drawn into, or none")
+        }
+    }
+}
+
 fn pipeline_from(
     core: usize,
     vertex: VkShaderModule,
@@ -3012,7 +3093,8 @@ fn pipeline_from(
     plan: Plan,
     has_depth: bool = false,
     how: Look = Look {},
-    layout: usize = 0
+    layout: usize = 0,
+    rest: u32 = 0
 ) -> VkPipeline
     needs Foreign
     fails Problem
@@ -3030,11 +3112,12 @@ fn pipeline_from(
             pName: plan.fragment.address()
         }
     ]
-    let format = plan.format.number()
+    var formats = [plan.format.number(); MOST_TARGETS]
     let is_drawn = plan.format != Deep
+    let count = if is_drawn { rests(rest) as u32 + 1 } else { 0 }
     let target = VkPipelineRenderingCreateInfo {
-        colorAttachmentCount: is_drawn as u32,
-        pColorAttachmentFormats: addr_of(format).address(),
+        colorAttachmentCount: count,
+        pColorAttachmentFormats: first(formats),
         depthAttachmentFormat: if has_depth { VK_FORMAT_D32_SFLOAT } else { 0 }
     }
     let deep = VkPipelineDepthStencilStateCreateInfo {
@@ -3071,9 +3154,12 @@ fn pipeline_from(
         dstAlphaBlendFactor: to,
         colorWriteMask: 15
     }
+    var all = [blend; MOST_TARGETS]
+    if !plan.format.is_blended() { all[0].blendEnable = 0 }
+    if rest != 0 { blends_of_rest(c, rest, mut all, mut formats) }
     let blends = VkPipelineColorBlendStateCreateInfo {
-        attachmentCount: is_drawn as u32,
-        pAttachments: addr_of(blend).address()
+        attachmentCount: count,
+        pAttachments: first(all)
     }
     let changing = [
         VK_DYNAMIC_STATE_VIEWPORT,
@@ -3712,6 +3798,60 @@ impl Layer {
     }
 }
 
+fn takes_more(c: usize, slot: usize, into: [view Texture]) -> u32 {
+    var rest = (into.len as u32 - 1) << (MOST_TARGETS as u32 - 1) * BITS_OF_FORMAT
+    for i in 1..into.len {
+        for t in into[..i] {
+            if t.block == into[i].block { panic("a picture is there twice to be drawn into") }
+        }
+        rest |= into[i].format.code() << (i as u32 - 1) * BITS_OF_FORMAT
+        change(c, |mut c| c.slots[slot].more[i] = into[i].block)
+    }
+    rest
+}
+
+@only_with(takes_more)
+fn uses_more(c: usize, slot: usize, rest: u32, mut uses: Uses) {
+    for i in 1..rests(rest) + 1 { uses.add(look(c).slots[slot].more[i], BY_COLOR, true) }
+}
+
+@only_with(takes_more)
+fn reads_none_of(c: usize, slot: usize, rest: u32, block: usize) {
+    if look(c).slots[slot].more[1..rests(rest) + 1].contains(block) { panic(DRAWN_INTO) }
+}
+
+@only_with(takes_more)
+fn begins_more(c: usize, slot: usize, target: Target)
+    needs Foreign
+{
+    for i in 1..rests(target.rest) + 1 {
+        let block = look(c).slots[slot].more[i]
+        if block_at(block).is_blank { fill_first(c, block, target.clear is None) }
+        let at = attached(block_at(block).view_of, target.clear, block_at(block).is_whole)
+        change(c, |mut c| c.colors[i] = at)
+    }
+}
+
+fn attached(view_of: VkImageView, clear: [f64; 4]?, is_whole: bool) -> VkRenderingAttachmentInfo {
+    var at = VkRenderingAttachmentInfo {
+        imageView: view_of,
+        imageLayout: VK_IMAGE_LAYOUT_GENERAL,
+        loadOp: VK_ATTACHMENT_LOAD_OP_LOAD,
+        storeOp: VK_ATTACHMENT_STORE_OP_STORE
+    }
+    if clear is Some(k) {
+        at.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR
+        for i in 0..4usize {
+            at.clearValue.color.float32[i] = if is_whole {
+                f32.from_bits(k[i] as u32)
+            } else {
+                k[i] as f32
+            }
+        }
+    }
+    at
+}
+
 impl Commands {
     fn list(self) -> VkCommandBuffer { look(self.gpu.core).slots[self.slot].commands }
     fn put<T: Plain>(self, items: [T]) -> VkDescriptorBufferInfo
@@ -3769,6 +3909,45 @@ impl Commands {
             keeps_depth
         }
         (move self).draw_into(target, into.width, into.height, into.format)
+    }
+    pub fn draw_all(
+        move self,
+        into: [view Texture],
+        depth: view Texture? = None,
+        clear: [f64; 4]? = None,
+        clear_depth: f64? = Some(1.0),
+        keeps_depth: bool = true
+    ) -> Pass from self
+        needs Foreign
+    {
+        let c = self.gpu.core
+        if into.len == 0 || into.len > min(MOST_TARGETS, look(c).can.targets) {
+            panic("{into.len} pictures at once are not what this graphics card draws into")
+        }
+        let first = into[0]
+        var target = Target {
+            view_of: block_at(first.block).view_of,
+            block: first.block,
+            clear,
+            clear_depth: None,
+            keeps_depth
+        }
+        for t in into {
+            if t.format == Deep { panic("depths are given to `draw_all` as `depth`") }
+            if t.width != first.width || t.height != first.height {
+                panic("pictures of {first.width} x {first.height} and {t.width} x {t.height} are not drawn at once")
+            }
+        }
+        if into.len > 1 { target.rest = takes_more(c, self.slot, into) }
+        if depth is Some(d) {
+            if d.format != Deep { panic("a picture with depths is needed") }
+            if d.width != first.width || d.height != first.height {
+                panic("the pictures have {first.width} x {first.height}, their depths {d.width} x {d.height}")
+            }
+            target.depth = d.block
+            target.clear_depth = clear_depth
+        }
+        (move self).draw_into(target, first.width, first.height, first.format)
     }
     pub fn draw_depth(move self, depth: Texture, clear: f64? = Some(1.0)) -> Pass from self
         needs Foreign
@@ -4173,8 +4352,9 @@ fn give_all<G>(
         let block = places[buffers + i].first
         if given.set_image(side * 4 + i, block) {
             is_new = true
-            if (facts[PLACES_FROM + buffers + i] == 1) != block_at(block).is_depth {
-                panic("a function takes a picture of depths as `Shadow` and one of colors as `Picture`")
+            let kind = facts[PLACES_FROM + buffers + i]
+            if (kind == 1) != block_at(block).is_depth || (kind == 2) != block_at(block).is_whole {
+                panic("a function takes a picture of depths as `Shadow`, one of whole numbers as `Numbers` and one of colors as `Picture`")
             }
         }
         uses.add(block, by, false)
@@ -4305,14 +4485,16 @@ fn known(
     second: usize,
     format: Format,
     look_: Look,
-    has_depth: bool
+    has_depth: bool,
+    rest: u32
 ) -> Ready? {
     for m in look(core).made {
         if m.first == first &&
             m.second == second &&
             m.format == format &&
             m.look == look_ &&
-            m.has_depth == has_depth
+            m.has_depth == has_depth &&
+            m.rest == rest
         {
             return Some(m.at)
         }
@@ -4366,7 +4548,7 @@ fn kernel_of(core: usize, shader: Shader) -> Ready
     needs Foreign
 {
     let first = shader.key()
-    if known(core, first, 0, Color, Look {}, false) is Some(at) { return at }
+    if known(core, first, 0, Color, Look {}, false, 0) is Some(at) { return at }
     let most = look(core).can.most_lanes
     if shader.group > most {
         panic("this graphics card runs groups of up to {most}, not of {shader.group}")
@@ -4377,7 +4559,15 @@ fn kernel_of(core: usize, shader: Shader) -> Ready
     gone(look(core).calls.vkDestroyShaderModule.address(), look(core).device, code.at.at)
     let Ok(at) = made else { refused() }
     let at = Ready { at, layout }
-    keep(core, Made { first, second: 0, format: Color, look: Look {}, has_depth: false, at })
+    keep(core, Made {
+        first,
+        second: 0,
+        format: Color,
+        look: Look {},
+        has_depth: false,
+        rest: 0,
+        at
+    })
     at
 }
 
@@ -4388,24 +4578,25 @@ fn pipeline_of(
     colors: once fn() -> Code,
     format: Format,
     how: Look,
-    has_depth: bool
+    has_depth: bool,
+    rest: u32
 ) -> Ready
     needs Foreign
 {
     let first = points.key()
-    if known(core, first, second, format, how, has_depth) is Some(at) { return at }
+    if known(core, first, second, format, how, has_depth, rest) is Some(at) { return at }
     let vertex = made_for(core, points)
     let fragment = colors()
     let layout = layout_for(core, vertex.places | fragment.places)
     let plan = Plan { format, blend: how.blend }
-    let made = try pipeline_from(core, vertex.at, fragment.at, plan, has_depth, how, layout)
+    let made = try pipeline_from(core, vertex.at, fragment.at, plan, has_depth, how, layout, rest)
     gone(look(core).calls.vkDestroyShaderModule.address(), look(core).device, vertex.at.at)
     if fragment.at.at != 0 {
         gone(look(core).calls.vkDestroyShaderModule.address(), look(core).device, fragment.at.at)
     }
     let Ok(at) = made else { refused() }
     let at = Ready { at, layout }
-    keep(core, Made { first, second, format, look: how, has_depth, at })
+    keep(core, Made { first, second, format, look: how, has_depth, rest, at })
     at
 }
 
@@ -4428,8 +4619,8 @@ impl Started for Draws {
 
 impl Drawn for Texture {
     fn canvas_on_card(mut self) -> Canvas {
-        if !self.painted || self.format == Coverage || self.format == Deep {
-            panic("a kernel paints pictures of `Color` or `Wide` that were made with `painted: true`")
+        if !self.painted || !(self.format is Color | Wide | Exact) {
+            panic("a kernel paints pictures of `Color`, `Wide` or `Exact` that were made with `painted: true`")
         }
         Canvas.on_card(self.block, self.width, self.height)
     }
@@ -4536,6 +4727,9 @@ impl Pass {
     fn targets(self) -> Uses {
         var uses = Uses {}
         uses.add(self.target.block, BY_COLOR, true)
+        if self.target.rest != 0 {
+            uses_more(self.commands.gpu.core, self.commands.slot, self.target.rest, mut uses)
+        }
         uses.add(self.target.depth, BY_DEPTH, true)
         uses
     }
@@ -4548,8 +4742,9 @@ impl Pass {
         for i in 0..uses.count {
             let asked = uses.at(i)
             if asked.block == self.target.block || asked.block == self.target.depth {
-                panic("a texture is read while it is drawn into")
+                panic(DRAWN_INTO)
             }
+            if self.target.rest != 0 { reads_none_of(c, slot, self.target.rest, asked.block) }
             check_owner(c, asked.block, serial)
             if block_at(asked.block).is_blank { fill_first(c, asked.block, true) }
             if asked.side == BY_ANY {
@@ -4601,6 +4796,7 @@ impl Pass {
         if self.target.block != 0 && block_at(self.target.block).is_blank {
             fill_first(c, self.target.block, self.target.clear is None)
         }
+        if self.target.rest != 0 { begins_more(c, slot, self.target) }
         if self.target.depth != 0 && block_at(self.target.depth).is_blank {
             fill_first(c, self.target.depth, self.target.clear_depth is None)
         }
@@ -4611,16 +4807,10 @@ impl Pass {
     fn begin_drawing(mut self)
         needs Foreign
     {
-        var target = VkRenderingAttachmentInfo {
-            imageView: self.target.view_of,
-            imageLayout: VK_IMAGE_LAYOUT_GENERAL,
-            loadOp: VK_ATTACHMENT_LOAD_OP_LOAD,
-            storeOp: VK_ATTACHMENT_STORE_OP_STORE
-        }
-        if self.target.clear is Some(k) {
-            target.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR
-            for i in 0..4usize { target.clearValue.color.float32[i] = k[i] as f32 }
-        }
+        let (c, block) = (self.commands.gpu.core, self.target.block)
+        let is_whole = block != 0 && block_at(block).is_whole
+        let color = attached(self.target.view_of, self.target.clear, is_whole)
+        change(c, |mut c| c.colors[0] = color)
         let has_depth = self.target.depth != 0
         var depth = VkRenderingAttachmentInfo {
             imageView: if has_depth { block_at(self.target.depth).view_of } else { VkImageView {} },
@@ -4641,15 +4831,16 @@ impl Pass {
         let plan = VkRenderingInfo {
             renderArea: VkRect2D { extent: VkExtent2D { width: self.width, height: self.height } },
             layerCount: 1,
-            colorAttachmentCount: (self.target.view_of.at != 0) as u32,
-            pColorAttachments: addr_of(target).address(),
+            colorAttachmentCount: if self.target.view_of.at != 0 {
+                rests(self.target.rest) as u32 + 1
+            } else {
+                0
+            },
+            pColorAttachments: first(look(c).colors),
             pDepthAttachment: if has_depth { addr_of(depth).address() } else { 0 }
         }
         self.is_drawing = true
-        calls_of(self.commands.gpu.core).vkCmdBeginRendering.call((
-            self.commands.list(),
-            addr_of(plan)
-        ))
+        calls_of(c).vkCmdBeginRendering.call((self.commands.list(), addr_of(plan)))
         self.set_frame()
     }
     fn send_drawn(mut self, shape: i32, vertices: usize, copies: usize)
@@ -4688,7 +4879,16 @@ impl Pass {
         if !has_depth { how.depth = Ignores }
         let first = points.shader.key()
         if self.set.first != first || self.set.second != second || self.set.look != how {
-            let at = pipeline_of(c, points.shader, second, colors, self.format, how, has_depth)
+            let at = pipeline_of(
+                c,
+                points.shader,
+                second,
+                colors,
+                self.format,
+                how,
+                has_depth,
+                self.target.rest
+            )
             self.set_pipeline(at)
             self.set.first = first
             self.set.second = second
@@ -4756,7 +4956,14 @@ impl Pass {
         self.need_colors(true)
         let how = Look { blend, depth, culls }
         let c = self.commands.gpu.core
-        self.prepare(points, colors.shader.key(), || made_for(c, colors.shader), shape, how)
+        let (target, format) = (self.target, self.format)
+        self.prepare(
+            points,
+            colors.shader.key(),
+            || colors_for(c, colors.shader, target, format, blend),
+            shape,
+            how
+        )
         var uses = Uses {}
         let first = self.give_points(points, mut uses)
         let second = self.give_colors(colors, mut uses)
@@ -4809,7 +5016,14 @@ impl Pass {
         self.need_colors(true)
         let c = self.commands.gpu.core
         let how = Look { blend, depth, culls }
-        self.prepare(points, colors.shader.key(), || made_for(c, colors.shader), Triangles, how)
+        let (target, format) = (self.target, self.format)
+        self.prepare(
+            points,
+            colors.shader.key(),
+            || colors_for(c, colors.shader, target, format, blend),
+            Triangles,
+            how
+        )
         var uses = Uses {}
         self.give_points(points, mut uses)
         self.give_colors(colors, mut uses)

@@ -49,6 +49,44 @@ impl Picture {
         if u == x && v == y { color } else { [0.0; 4] }
     }
     @inline
+    pub fn gather(self, at: [f32; 2], part: u32) -> [f32; 4] {
+        card_call<(ptr<u8>, f32, f32, u32), [f32; 4]>("gpu.gather", (
+            self.place(),
+            at[0],
+            at[1],
+            part
+        ))
+    }
+    @inline
+    pub fn size(self) -> [u32; 2] {
+        card_call<(ptr<u8>,), [u32; 2]>("gpu.size", (self.place(),))
+    }
+}
+
+@sealed
+pub struct Numbers { texels: [u8] }
+
+impl Numbers {
+    @inline
+    fn place(self) -> ptr<u8> { slice_ptr(self.texels) }
+    @inline
+    pub fn texel(self, x: u32, y: u32) -> [u32; 4] {
+        let size = self.size()
+        let (u, v) = (min(x, size[0] -% 1), min(y, size[1] -% 1))
+        let all =
+            card_call<(ptr<u8>, u32, u32), [u32; 4]>("gpu.fetch_numbers", (self.place(), u, v))
+        if u == x && v == y { all } else { [0; 4] }
+    }
+    @inline
+    pub fn gather(self, at: [f32; 2], part: u32) -> [u32; 4] {
+        card_call<(ptr<u8>, f32, f32, u32), [u32; 4]>("gpu.gather_numbers", (
+            self.place(),
+            at[0],
+            at[1],
+            part
+        ))
+    }
+    @inline
     pub fn size(self) -> [u32; 2] {
         card_call<(ptr<u8>,), [u32; 2]>("gpu.size", (self.place(),))
     }
@@ -71,9 +109,26 @@ impl Shadow {
         card_call<(ptr<u8>, u32, u32), f32>("gpu.depth", (self.place(), x, y))
     }
     @inline
+    pub fn gather(self, at: [f32; 2]) -> [f32; 4] {
+        card_call<(ptr<u8>, f32, f32, u32), [f32; 4]>("gpu.gather", (self.place(), at[0], at[1], 0))
+    }
+    @inline
     pub fn size(self) -> [u32; 2] {
         card_call<(ptr<u8>,), [u32; 2]>("gpu.size", (self.place(),))
     }
+}
+
+@ordered
+pub struct Depth { value: f32 }
+
+@sealed
+pub struct Flat { bits: u32 }
+
+impl Flat {
+    @inline
+    pub fn of(value: f32) -> Flat { Flat { bits: value.to_bits() } }
+    @inline
+    pub fn value(self) -> f32 { f32.from_bits(self.bits) }
 }
 
 pub struct Spot { x: u32, y: u32, width: u32, height: u32 }
@@ -106,6 +161,12 @@ pub fn draws_at(room: Room<u32>, len: u32) -> Draws from room {
 @inline
 pub fn shadow_at(room: Room<u8>) -> Shadow from room {
     Shadow { texels: slice_from_raw(room.first, 0) }
+}
+
+@internal
+@inline
+pub fn numbers_at(room: Room<u8>) -> Numbers from room {
+    Numbers { texels: slice_from_raw(room.first, 0) }
 }
 
 @internal
@@ -536,8 +597,6 @@ pub enum Blend {
 
 pub trait Color {
     @internal
-    fn paint(self, to: Room<[f32; 4]>) -> bool
-    @internal
     fn shown(self) -> [f32; 4]?
     @internal
     fn is_whole() -> bool
@@ -548,14 +607,19 @@ pub fn colors_all<C: Color>() -> bool { C.is_whole() }
 
 @internal
 @inline
-pub fn painted<C: Color>(color: C, to: Room<[f32; 4]>) -> bool { color.paint(to) }
+pub fn all_painted<T>(move all: T, to: Room<T>) -> bool {
+    put(to, move all)
+    true
+}
+
+@internal
+@inline
+pub fn some_painted<T>(move all: T?, to: Room<T>) -> bool {
+    let Some(all) = move all else { return false }
+    all_painted(move all, to)
+}
 
 impl Color for [f32; 4] {
-    @inline
-    fn paint(self, to: Room<[f32; 4]>) -> bool {
-        put(to, self)
-        true
-    }
     @inline
     fn shown(self) -> [f32; 4]? { Some(self) }
     fn is_whole() -> bool { true }
@@ -563,29 +627,11 @@ impl Color for [f32; 4] {
 
 impl Color for [f32; 3] {
     @inline
-    fn paint(self, to: Room<[f32; 4]>) -> bool {
-        put(to, [..self, 1.0])
-        true
-    }
-    @inline
     fn shown(self) -> [f32; 4]? { Some([..self, 1.0]) }
     fn is_whole() -> bool { true }
 }
 
 impl Color for Option<[f32; 4]> {
-    @inline
-    fn paint(self, to: Room<[f32; 4]>) -> bool {
-        match self {
-            Some(color) => {
-                put(to, color)
-                true
-            }
-            None => {
-                put(to, [0.0; 4])
-                false
-            }
-        }
-    }
     @inline
     fn shown(self) -> [f32; 4]? { self }
     fn is_whole() -> bool { false }
@@ -674,6 +720,32 @@ impl Shader {
     @raw
     @inline
     pub fn read_of(self, given: [u8]) -> [u8] { given[..self.bytes_read(given.len)] }
+    @raw
+    pub fn check_targets(
+        self,
+        count: usize,
+        whole: u32,
+        mixed: u32,
+        has_depth: bool,
+        blend: Blend
+    ) {
+        if blend != Replace && mixed == 0 {
+            panic("pictures of `Exact` and of whole numbers are not blended")
+        }
+        let own = self.facts[PLACES_FROM + self.facts[3] as usize + self.facts[4] as usize..]
+        let given = own[0] as usize
+        if given != count {
+            panic("a function gives colors for {given} pictures, {count} are drawn into")
+        }
+        for i in 0..given {
+            if (own[i + 1] == 1) != (whole >> i as u32 & 1 == 1) {
+                panic("whole numbers are drawn into `Number` and `Numbers`, colors into every other picture")
+            }
+        }
+        if own[given + 1] == 1 && !has_depth {
+            panic("a function sets the depth, nothing with depths is drawn into")
+        }
+    }
     @raw
     pub fn has_troubles(self, troubles: str) -> bool {
         slice_ptr(str_bytes(self.troubles)).address() == slice_ptr(str_bytes(troubles)).address()
@@ -866,16 +938,20 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
     let nothing = Code.empty()
     let len = Code.ident("n{number}")
     let holds = Code.ident("H{number}")
-    if is_ours(ty, "Picture") || is_ours(ty, "Shadow") {
+    if is_ours(ty, "Picture") || is_ours(ty, "Shadow") || is_ours(ty, "Numbers") {
         if !(p.mode is Read) { fail wrong("a picture can only be read", p.span) }
-        let is_shadow = is_ours(ty, "Shadow")
-        let room = Code.ident(if is_shadow { "shadow{number}" } else { "picture{number}" })
+        let kind = match ty.name {
+            "Shadow" => "shadow"
+            "Numbers" => "numbers"
+            _ => "picture"
+        }
+        let room = Code.ident("{kind}{number}")
         return Part {
             room: quote { $room: OwnRoom<u8>, },
-            passed: if is_shadow {
-                quote { shadow_at($room) }
-            } else {
-                quote { picture_at($room) }
+            passed: match ty.name {
+                "Shadow" => quote { shadow_at($room) }
+                "Numbers" => quote { numbers_at($room) }
+                _ => quote { picture_at($room) }
             },
             field: nothing,
             value: nothing,
@@ -1315,8 +1391,11 @@ pub macro fragment(args: Tokens, item: Item) -> Item
 {
     check_function(item, "fragment")?
     let how =
-        "a fragment returns its color, `-> [f32; 4]` or `-> [f32; 3]`, or `-> [f32; 4]?` where `None` leaves the pixel as it is"
-    if item.result is None { fail wrong(how, item.span) }
+        "a fragment returns its color, `-> [f32; 4]` or `-> [f32; 3]`, or a struct with one for each picture, and `-> [f32; 4]?` where `None` leaves the pixel as it is"
+    let Some(result) = item.result else { fail wrong(how, item.span) }
+    let is_some = result.name == "Option"
+    let inner = if is_some { result.args[0] } else { result }
+    let by = if is_some { quote { some_painted } } else { quote { all_painted } }
     let first = "the first parameter of a fragment is what its vertex passed on"
     if item.params.len == 0 { fail wrong(first, item.span) }
     let seen = item.params[0].ty.unwrap()
@@ -1339,9 +1418,9 @@ pub macro fragment(args: Tokens, item: Item) -> Item
     let beside = quote {
         @ordered
         pub struct $given { $(joined(parts, |p| p.field)) early: [u32; 4] = [0; 4] }
-        fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) seen: OwnRoom<$seen>, to: OwnRoom<[f32; 4]>, x: f32, y: f32, front: bool) -> bool {
+        fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) seen: OwnRoom<$seen>, to: OwnRoom<$inner>, x: f32, y: f32, front: bool) -> bool {
             let g = whole(given)
-            painted($(Code.ident(item.name))($(passed.join(", "))), to)
+            $by($(Code.ident(item.name))($(passed.join(", "))), to)
         }
         pub struct $thing {}
         impl $thing {

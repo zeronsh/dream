@@ -367,9 +367,10 @@ A shader is a function of Dream with `@shader.kernel(N)`, `@shader.vertex` or `@
 glowing.with(..), 4, copies: n)` draws. In the package `gpu` (`dream add gpu`) these are functions of `gpu.web`, for the browser, and methods of a card in `gpu.vulkan` and `gpu.metal`.
 Small arrays are the vectors: `+ - * /` go over them number by number, also with one number on a side; `v.x`, `v.xy`, `c.rgb` name parts, `[..v, 1.0]` puts one into another, `dot length normalized mix smoothstep cross reflected` are
 methods. `std.matrix` has matrices. They lie in buffers as on the processor.
-A kernel runs once for each element of its first parameter that is one element of a buffer (`star: Star`, or `mut star: Star` to change it). `[T]` is a whole buffer, `Atomics<T>` one that all runs may change, `Picture` a texture; other
-types are values. Name `At`, `Corner` (vertex and instance) or `Pixel` first if the function needs them. Indices may be any unsigned number.
+A kernel runs once for each element of its first parameter that is one element of a buffer (`star: Star`, or `mut star: Star` to change it). `[T]` is a whole buffer, `Atomics<T>` one that all runs may change, `Picture` a texture,
+`Numbers` one of whole numbers and `Shadow` one of depths (`sample`, `texel`, `gather`, `compare`); other types are values. Name `At`, `Corner` (vertex and instance) or `Pixel` first if the function needs them. Indices may be any unsigned number.
 A vertex function gives `Placed { at, seen }`, its fragment function gets `seen` and gives `[f32; 4]`, `[f32; 3]` or an `Option`: None leaves the pixel.
+A struct with a field for each texture draws into several at once (`draw_all`), `[u32; 4]` into whole numbers; a field `far: shader.Depth` sets the depth. `Flat` hands on an `f32` that is not blended between the corners.
 Runs that work together take `group: Group<N>` first. `group.each(|k| ..)` lets every lane `k` do its part (`k.index` counts in the group, `k.run` over all, `k.part_of(values, 4)` are its values) and goes on when all are done.
 `sum`, `fold` and `scan` join what `each` gave; `share`, `tally` and `deal` make memory that the whole group reads after that step. Results go to computed places of a `Scatter<T>`: `out.put(i, x)`. No step sees half of another, and
 `Group.of(i, n)` runs the same kernel on the processor.

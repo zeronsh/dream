@@ -1,0 +1,49 @@
+use std.shader
+use std.shader.Depth
+
+struct Wide { first: [f32; 4], second: [u32; 5] }
+
+struct Bytes { first: [f32; 4], second: [u8; 4] }
+
+struct Many {
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+    e: f32,
+    f: f32,
+    g: f32,
+    h: f32,
+    i: f32
+}
+
+struct Twice { color: [f32; 4], near: Depth, far: Depth }
+
+struct Deep { far: Depth }
+
+@shader.fragment
+fn wide(at: f32) -> Wide { Wide { first: [at; 4], second: [1; 5] } }
+
+@shader.fragment
+fn bytes(at: f32) -> Bytes { Bytes { first: [at; 4], second: [1; 4] } }
+
+@shader.fragment
+fn many(at: f32) -> Many {
+    Many { a: at, b: at, c: at, d: at, e: at, f: at, g: at, h: at, i: at }
+}
+
+@shader.fragment
+fn twice(at: f32) -> Twice {
+    Twice { color: [at; 4], near: Depth { value: at }, far: Depth { value: at } }
+}
+
+@shader.fragment
+fn deep(at: f32) -> Deep { Deep { far: Depth { value: at } } }
+
+fn main()
+    needs Out
+{
+    for s in [wide.code(), bytes.code(), many.code(), twice.code(), deep.code()] {
+        Out.println("{s.facts.len}")
+    }
+}

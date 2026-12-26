@@ -7,7 +7,7 @@ use dream_gpu::{Access, Code, Input, Interface, Output, Ready, Refusal, Stage, T
 use dream_ir::{Builder, Callee, CastOp, Cc, FuncAttrs, FuncId, Function, Inst, Module, Param, Sig, TrapCode, Type, Value};
 use dream_obj::{Arch, Os};
 use dream_thir::reads::{Read, Reads, What, note, replay, tracked};
-use dream_thir::{DefId, DefKind, Ty, TyKind};
+use dream_thir::{DefId, DefKind, FloatTy, IntTy, Ty, TyKind};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -39,6 +39,7 @@ const MOST_PICTURES: [u32; 3] = [4, 4, 4];
 const MOST_PUSHED: [u32; 3] = [128, 64, 64];
 const MOST_GIVEN: u64 = 4096;
 const MOST_LEAVES: usize = 60;
+const MOST_TARGETS: u32 = 8;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Leaf {
@@ -250,9 +251,13 @@ impl<'a> Cx<'a> {
                     }
                 }
                 "to" => to = Some(pointee(p.ty)),
-                _ if name.starts_with("picture") || name.starts_with("shadow") => {
+                _ if ["picture", "shadow", "numbers"].iter().any(|k| name.starts_with(k)) => {
                     let place = first_picture + pictures;
-                    inputs.push(if name.starts_with("shadow") { Input::Shadow { place } } else { Input::Picture { place } });
+                    inputs.push(match &name[..1] {
+                        "s" => Input::Shadow { place },
+                        "n" => Input::Numbers { place },
+                        _ => Input::Picture { place },
+                    });
                     sig.params.push(pointer);
                     pictures += 1;
                 }
@@ -264,14 +269,8 @@ impl<'a> Cx<'a> {
                 }
             }
         }
-        if by == Target::Direct
-            && let Some(what) = inputs.iter().find_map(|i| match i {
-                Input::Shadow { .. } => Some("compares with the depths of a picture"),
-                Input::Canvas { .. } => Some("paints a picture from a kernel"),
-                _ => None,
-            })
-        {
-            return Err(wrong(format!("it {what}, which is not made for Direct3D yet")));
+        if by == Target::Direct && inputs.iter().any(|i| matches!(i, Input::Canvas { .. })) {
+            return Err(wrong("it paints a picture from a kernel, which is not made for Direct3D yet".into()));
         }
         if buffers > MOST_BUFFERS[k] {
             return Err(wrong(format!("it takes {buffers} buffers; it can take {}", MOST_BUFFERS[k])));
@@ -296,9 +295,8 @@ impl<'a> Cx<'a> {
                     made.extend(passed);
                 }
                 _ => {
-                    leaves(l, 0, &mut made).map_err(wrong)?;
                     outputs.push(Output::Keeps);
-                    outputs.extend((0..4).map(Output::Color));
+                    self.painted_by(l, &mut outputs, &mut made).map_err(wrong)?;
                 }
             }
             sig.rets = made.iter().map(|l| if l.ty == Type::F32 { l.ty } else { Type::I32 }).collect();
@@ -341,7 +339,18 @@ impl<'a> Cx<'a> {
                     *access = used.unwrap_or(Access::Reads);
                 }
             }
-            facts.extend(inputs.iter().filter(|i| matches!(i, Input::Picture { .. } | Input::Shadow { .. })).map(|i| matches!(i, Input::Shadow { .. }) as u8));
+            facts.extend(inputs.iter().filter_map(|i| match i {
+                Input::Picture { .. } => Some(0),
+                Input::Shadow { .. } => Some(1),
+                Input::Numbers { .. } => Some(2),
+                _ => None,
+            }));
+            if matches!(sort, Sort::Fragment) {
+                let kinds: Vec<u8> = outputs[1..].iter().zip(&made).filter_map(|(o, l)| matches!(o, Output::Color { part: 0, .. }).then_some((l.ty != Type::F32) as u8)).collect();
+                facts.push(kinds.len() as u8);
+                facts.extend(kinds);
+                facts.push(outputs.contains(&Output::Depth) as u8);
+            }
             let settled = ready.settled(&inputs)?;
             let ready = settled.as_ref().unwrap_or(ready);
             let given_at = GIVEN + matches!(sort, Sort::Fragment) as u32;
@@ -349,7 +358,7 @@ impl<'a> Cx<'a> {
             let tells = match sort {
                 Sort::Kernel => true,
                 Sort::Vertex => is_free && by != Target::Text(Tongue::Wgsl),
-                Sort::Fragment => is_free && ready.colors_all(0),
+                Sort::Fragment => is_free && ready.colors_all(0) && !outputs.contains(&Output::Depth),
             };
             let trouble = (tells && ready.stops() > 0).then_some(match (sort, by) {
                 (Sort::Kernel, _) => TROUBLE,
@@ -394,6 +403,39 @@ impl<'a> Cx<'a> {
             })
             .collect();
         Ok(Card { made, otherwise, troubles: troubles.join("\n"), early, reads: Reads::default() })
+    }
+
+    fn painted_by(&self, l: Lay, outputs: &mut Vec<Output>, made: &mut Vec<Leaf>) -> Result<(), String> {
+        let is_depth = |l: Lay| matches!(l.ty.kind(), TyKind::Adt(d, _) if self.p.defs[d].name.as_str() == "Depth" && self.p.path(d) == "std.shader.Depth");
+        let several = match &l.kind {
+            Kind::Struct(all) if !is_depth(l) => all.iter().map(|f| (f.lay, f.off)).collect(),
+            _ => vec![(l, 0)],
+        };
+        let mut target = 0;
+        for (l, off) in several {
+            let from = made.len();
+            leaves(l, off, made)?;
+            let parts = made.len() - from;
+            if is_depth(l) {
+                if outputs.contains(&Output::Depth) {
+                    return Err("it sets the depth twice".into());
+                }
+                outputs.push(Output::Depth);
+                continue;
+            }
+            let of = if let TyKind::Array(of, _) = l.ty.kind() { of } else { l.ty };
+            let is_number = matches!(of.kind(), TyKind::Float(FloatTy::F32) | TyKind::Int(IntTy::U32));
+            if !is_number || !(1..=4).contains(&parts) {
+                return Err(format!("it returns `{}` for a picture: a pixel is one to four `f32` or `u32`, `[f32; 4]` or `[u32; 2]`", self.p.ty_str(l.ty)));
+            }
+            outputs.extend((0..parts as u8).map(|part| Output::Color { target, part }));
+            target += 1;
+        }
+        match target {
+            0 => Err("it returns nothing for a picture".into()),
+            1..=MOST_TARGETS => Ok(()),
+            _ => Err(format!("it draws into {target} pictures at once; it can draw into {MOST_TARGETS}")),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

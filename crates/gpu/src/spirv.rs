@@ -51,6 +51,7 @@ pub(crate) mod op {
     pub const IMAGE_SAMPLE_EXPLICIT_LOD: u16 = 88;
     pub const IMAGE_COMPARE_EXPLICIT_LOD: u16 = 90;
     pub const IMAGE_FETCH: u16 = 95;
+    pub const IMAGE_GATHER: u16 = 96;
     pub const IMAGE_WRITE: u16 = 99;
     pub const IMAGE_QUERY_SIZE_LOD: u16 = 103;
     pub const CONVERT_F_TO_U: u16 = 109;
@@ -179,6 +180,7 @@ const CLASS_STORAGE: u32 = 12;
 const BUILTIN_POSITION: u32 = 0;
 const BUILTIN_FRAG_COORD: u32 = 15;
 const BUILTIN_FRONT: u32 = 17;
+const BUILTIN_DEPTH: u32 = 22;
 const BUILTIN_GROUP: u32 = 26;
 const BUILTIN_GLOBAL: u32 = 28;
 const BUILTIN_LANE: u32 = 29;
@@ -242,7 +244,8 @@ struct Writer<'a> {
     inputs: FxHashMap<u32, Id>,
     seats_out: Vec<(Seat, Id)>,
     position: Id,
-    color: Id,
+    targets: Vec<(Seat, Id)>,
+    depth: Id,
     ways: Vec<Id>,
     faces: Vec<Id>,
     trouble: Id,
@@ -288,7 +291,8 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
         inputs: FxHashMap::default(),
         seats_out: vec![],
         position: 0,
-        color: 0,
+        targets: vec![],
+        depth: 0,
         ways: vec![],
         faces: vec![],
         trouble: 0,
@@ -348,6 +352,9 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
             put(&mut all, op::EXECUTION_MODE, &[main, 7]);
             if s.face.trouble.is_some() {
                 put(&mut all, op::EXECUTION_MODE, &[main, 9]);
+            }
+            if s.sets_depth() {
+                put(&mut all, op::EXECUTION_MODE, &[main, 12]);
             }
         }
         Stage::Vertex | Stage::Own => {}
@@ -509,7 +516,7 @@ impl Writer<'_> {
                     }
                     self.homes.insert(Home::Given, (id, class));
                 }
-                Input::Picture { place } | Input::Shadow { place } | Input::Canvas { place } => {
+                Input::Picture { place } | Input::Shadow { place } | Input::Numbers { place } | Input::Canvas { place } => {
                     let image = self.image(*i);
                     let id = self.variable(CLASS_UNIFORM_CONSTANT, image);
                     self.bound(id, place);
@@ -546,13 +553,23 @@ impl Writer<'_> {
         let four = self.vector(Type::F32, 4);
         match s.face.stage {
             Stage::Vertex => self.position = self.face(CLASS_OUTPUT, four, DECORATE_BUILTIN, BUILTIN_POSITION),
-            Stage::Fragment => self.color = self.face(CLASS_OUTPUT, four, DECORATE_LOCATION, 0),
+            Stage::Fragment => {
+                for l in &s.targets {
+                    let ty = self.vector(l.ty, 4);
+                    let id = self.face(CLASS_OUTPUT, ty, DECORATE_LOCATION, l.location);
+                    self.targets.push((*l, id));
+                }
+                if s.sets_depth() {
+                    let real = self.ty(Type::F32);
+                    self.depth = self.face(CLASS_OUTPUT, real, DECORATE_BUILTIN, BUILTIN_DEPTH);
+                }
+            }
             Stage::Kernel(_) | Stage::Own => {}
         }
     }
 
     fn image(&mut self, i: Input) -> Id {
-        let real = self.ty(Type::F32);
+        let real = self.ty(if matches!(i, Input::Numbers { .. }) { Type::I32 } else { Type::F32 });
         let (depth, used) = (matches!(i, Input::Shadow { .. }) as u32, if matches!(i, Input::Canvas { .. }) { 2 } else { 1 });
         self.global(op::TYPE_IMAGE, &[real, 1, depth, 0, 0, used, 0])
     }
@@ -668,7 +685,7 @@ impl Writer<'_> {
                         self.make(op::LOAD, ty, &[at])
                     }
                 }
-                Input::Buffer { .. } | Input::Shared { .. } | Input::Given | Input::Picture { .. } | Input::Shadow { .. } | Input::Canvas { .. } | Input::Own(_) => 0,
+                Input::Buffer { .. } | Input::Shared { .. } | Input::Given | Input::Picture { .. } | Input::Shadow { .. } | Input::Numbers { .. } | Input::Canvas { .. } | Input::Own(_) => 0,
             };
             self.ids[v.0 as usize] = id;
         }
@@ -778,7 +795,12 @@ impl Writer<'_> {
         let four = self.vector(Type::F32, 4);
         let find = |w: &mut Self, wanted: Output, ty: Type| {
             let k = s.face.outputs.iter().position(|o| *o == wanted);
-            k.and_then(|k| values.get(k).copied()).unwrap_or_else(|| if ty == Type::F32 { w.real(0) } else { w.word(0) })
+            k.and_then(|k| values.get(k).copied()).unwrap_or_else(|| match (wanted, ty) {
+                (Output::Color { part: 3, .. }, Type::F32) => w.real(1.0f32.to_bits()),
+                (Output::Color { part: 3, .. }, _) => w.word(1),
+                (_, Type::F32) => w.real(0),
+                _ => w.word(0),
+            })
         };
         _ = real;
         match s.face.stage {
@@ -821,9 +843,16 @@ impl Writer<'_> {
                     self.end(op::KILL, &[]);
                     return Ok(());
                 }
-                let all: Vec<Id> = (0..4).map(|k| find(self, Output::Color(k), Type::F32)).collect();
-                let c = self.make(op::COMPOSITE_CONSTRUCT, four, &all);
-                self.code(op::STORE, &[self.color, c]);
+                for (l, id) in self.targets.clone() {
+                    let all: Vec<Id> = (0..4).map(|part| find(self, Output::Color { target: l.location, part }, l.ty)).collect();
+                    let ty = self.vector(l.ty, 4);
+                    let c = self.make(op::COMPOSITE_CONSTRUCT, ty, &all);
+                    self.code(op::STORE, &[id, c]);
+                }
+                if s.sets_depth() {
+                    let depth = find(self, Output::Depth, Type::F32);
+                    self.code(op::STORE, &[self.depth, depth]);
+                }
             }
         }
         self.end(op::RETURN, &[]);
@@ -1423,7 +1452,7 @@ impl Writer<'_> {
         let s = self.s;
         let Def::Param(_, k) = s.f.values[v].def else { return Err(no_such(op)) };
         let i = s.face.inputs[k as usize];
-        let (Input::Picture { place } | Input::Shadow { place } | Input::Canvas { place }) = i else { return Err(no_such(op)) };
+        let (Input::Picture { place } | Input::Shadow { place } | Input::Numbers { place } | Input::Canvas { place }) = i else { return Err(no_such(op)) };
         let image = self.image(i);
         Ok((self.make(op::LOAD, image, &[self.pictures[&place]]), image))
     }
@@ -1450,8 +1479,9 @@ impl Writer<'_> {
         let mut args = vec![];
         s.f.operands(&node.op, |v| args.push(v));
         let name = s.called(&node.op).unwrap_or("").to_string();
-        let real = self.ty(Type::F32);
-        let four = self.vector(Type::F32, 4);
+        let kind = s.kind_of_picture(args[0]);
+        let (real, one) = (self.ty(Type::F32), self.ty(kind));
+        let four = self.vector(kind, 4);
         let word = self.ty(Type::I32);
         let (picture, image) = self.picture(args[0], &node.op)?;
         let (all, one) = match &name[..] {
@@ -1468,12 +1498,25 @@ impl Writer<'_> {
                 let zero = self.real(0);
                 (self.make(op::IMAGE_SAMPLE_EXPLICIT_LOD, four, &[both, at, 2, zero]), real)
             }
+            "gather" => {
+                let Some(part) = s.f.as_iconst(args[3]).filter(|k| (0..4).contains(k)) else {
+                    return Err(Refusal { message: "chooses while it runs which part of a picture it gathers".into(), span: s.f.spans[i] });
+                };
+                let sampler = self.sampler(self.v.near);
+                let both = self.global(op::TYPE_SAMPLED_IMAGE, &[image]);
+                let both = self.make(op::SAMPLED_IMAGE, both, &[picture, sampler]);
+                let (x, y) = (self.value(args[1])?, self.value(args[2])?);
+                let two = self.vector(Type::F32, 2);
+                let at = self.make(op::COMPOSITE_CONSTRUCT, two, &[x, y]);
+                let part = self.word(part as u32);
+                (self.make(op::IMAGE_GATHER, four, &[both, at, part]), one)
+            }
             "fetch" => {
                 let (x, y) = (self.value(args[1])?, self.value(args[2])?);
                 let two = self.vector(Type::I32, 2);
                 let at = self.make(op::COMPOSITE_CONSTRUCT, two, &[x, y]);
                 let zero = self.word(0);
-                (self.make(op::IMAGE_FETCH, four, &[picture, at, 2, zero]), real)
+                (self.make(op::IMAGE_FETCH, four, &[picture, at, 2, zero]), one)
             }
             "size" => {
                 self.queries = true;

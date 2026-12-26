@@ -49,6 +49,7 @@ pub const NEAR: u32 = 16;
 const GREATEST: &str = "0x1.fffffep+127f";
 pub const SMOOTH: u32 = 17;
 pub const SHADED: u32 = 22;
+const METAL_NEAR: &str = "sampler(filter::nearest, address::clamp_to_edge)";
 const MOST_FORGOTTEN: u32 = 32;
 pub const MOST_GROUPS: u32 = 65535;
 
@@ -292,9 +293,10 @@ impl Writer<'_> {
                         shared.push(format!("  threadgroup {} w{place}[{n}];\n", if *access == Access::Shares { "atomic_uint" } else { &plain }));
                     }
                 }
-                Input::Picture { place } | Input::Shadow { place } | Input::Canvas { place } => {
+                Input::Picture { place } | Input::Shadow { place } | Input::Numbers { place } | Input::Canvas { place } => {
                     let (wgsl, metal) = match i {
                         Input::Shadow { .. } => ("texture_depth_2d", "depth2d<float>"),
+                        Input::Numbers { .. } => ("texture_2d<u32>", "texture2d<uint>"),
                         Input::Canvas { .. } => ("texture_storage_2d<rgba8unorm, write>", "texture2d<float, access::write>"),
                         _ => ("texture_2d<f32>", "texture2d<float>"),
                     };
@@ -348,6 +350,17 @@ impl Writer<'_> {
                     o.push_str(if to == Wgsl { "}\n" } else { "};\n" });
                     entry.insert(0, if to == Wgsl { "seen: In".into() } else { "In seen [[stage_in]]".into() });
                 }
+                if self.gives_several() {
+                    o.push_str("struct Drawn {\n");
+                    for l in &s.targets {
+                        let (place, ty) = (l.location, vector(to, l.ty, 4));
+                        _ = if to == Wgsl { writeln!(o, "  @location({place}) c{place}: {ty},") } else { writeln!(o, "  {ty} c{place} [[color({place})]];") };
+                    }
+                    if s.sets_depth() {
+                        o.push_str(if to == Wgsl { "  @builtin(frag_depth) depth: f32,\n" } else { "  float depth [[depth(any)]];\n" });
+                    }
+                    o.push_str(if to == Wgsl { "}\n" } else { "};\n" });
+                }
             }
         }
         let builtin = |i: Input, wgsl: &str, metal: &str, entry: &mut Vec<String>| {
@@ -386,10 +399,10 @@ impl Writer<'_> {
             (_, Stage::Own) => {}
             (Wgsl, Stage::Vertex) => _ = writeln!(o, "@vertex\nfn {name_of}({entry}) -> Out {{"),
             (Metal, Stage::Vertex) => _ = writeln!(o, "vertex Out {name_of}({entry}) {{"),
-            (Wgsl, Stage::Fragment) => _ = writeln!(o, "@fragment\nfn {name_of}({entry}) -> @location(0) vec4<f32> {{"),
+            (Wgsl, Stage::Fragment) => _ = writeln!(o, "@fragment\nfn {name_of}({entry}) -> {} {{", if self.gives_several() { "Drawn" } else { "@location(0) vec4<f32>" }),
             (Metal, Stage::Fragment) => {
                 let first = if s.face.trouble.is_some() { "[[early_fragment_tests]] " } else { "" };
-                _ = writeln!(o, "{first}fragment half4 {name_of}({entry}) {{");
+                _ = writeln!(o, "{first}fragment {} {name_of}({entry}) {{", if self.gives_several() { "Drawn" } else { "half4" });
             }
         }
         if to == Wgsl && (has(Input::Group) || self.needs_group) {
@@ -628,7 +641,11 @@ impl Writer<'_> {
         let zero = |ty: Type| if ty == Type::F32 { "0.0f".to_string() } else { "0u".into() };
         let find = |wanted: Output, ty: Type| {
             let k = s.face.outputs.iter().position(|o| *o == wanted);
-            k.and_then(|k| values.get(k).cloned()).unwrap_or_else(|| zero(ty))
+            k.and_then(|k| values.get(k).cloned()).unwrap_or_else(|| match (wanted, ty) {
+                (Output::Color { part: 3, .. }, Type::F32) => "1.0f".into(),
+                (Output::Color { part: 3, .. }, _) => "1u".into(),
+                _ => zero(ty),
+            })
         };
         match s.face.stage {
             Stage::Kernel(_) => self.line("return;"),
@@ -658,12 +675,26 @@ impl Writer<'_> {
                     Some(Some(c)) if c == "false" => self.line(dropped),
                     Some(Some(c)) => self.line(&format!("if (!({c})) {{ {dropped} }}")),
                 }
-                let four: Vec<String> = (0..4).map(|k| find(Output::Color(k), Type::F32)).collect();
-                let four = four.join(", ");
+                let four = |l: &crate::shader::Seat| (0..4).map(|part| find(Output::Color { target: l.location, part }, l.ty)).collect::<Vec<_>>().join(", ");
+                if self.gives_several() {
+                    let mut all: Vec<String> = s.targets.iter().map(|l| format!("{}({})", vector(self.to, l.ty, 4), four(l))).collect();
+                    if s.sets_depth() {
+                        all.push(find(Output::Depth, Type::F32));
+                    }
+                    let all = all.join(", ");
+                    self.line(&if self.to == Wgsl { format!("return Drawn({all});") } else { format!("return {{{all}}};") });
+                    return Ok(());
+                }
+                let four = four(&s.targets[0]);
                 self.line(&if self.to == Wgsl { format!("return vec4<f32>({four});") } else { format!("return half4({four});") });
             }
         }
         Ok(())
+    }
+
+    fn gives_several(&self) -> bool {
+        let all = &self.s.targets;
+        all.len() != 1 || self.s.sets_depth() || all[0].ty != Type::F32
     }
 
     fn negated(&mut self, v: Value) -> Result<String, Refusal> {
@@ -717,7 +748,7 @@ impl Writer<'_> {
                         let l = self.s.seen_in.iter().find(|l| l.location == location).unwrap();
                         if l.parts == 1 { format!("seen.l{location}") } else { format!("seen.l{location}.{}", letters(part as usize)) }
                     }
-                    Input::Picture { place } | Input::Shadow { place } | Input::Canvas { place } => format!("p{place}"),
+                    Input::Picture { place } | Input::Shadow { place } | Input::Numbers { place } | Input::Canvas { place } => format!("p{place}"),
                     Input::Own(k) => format!("a{k}"),
                     Input::Buffer { .. } | Input::Shared { .. } | Input::Given => return Err(no_such(&Inst::Nop)),
                 })
@@ -1407,6 +1438,11 @@ impl Writer<'_> {
         Ok(match (s.called(&op), self.to) {
             (Some("fetch"), Wgsl) => format!("textureLoad({}, vec2<u32>({}, {}), 0)", a[0], a[1], a[2]),
             (Some("fetch"), Metal) => format!("{}.read(uint2({}, {}))", a[0], a[1], a[2]),
+            (Some("gather"), _) if s.f.as_iconst(args[3]).is_none_or(|k| !(0..4).contains(&k)) => return Err(Refusal { message: "chooses while it runs which part of a picture it gathers".into(), span: s.f.spans[i] }),
+            (Some("gather"), Wgsl) if self.is_depth(args[0]) => format!("textureGather({}, near, vec2<f32>({}, {}))", a[0], a[1], a[2]),
+            (Some("gather"), Wgsl) => format!("textureGather({}, {}, near, vec2<f32>({}, {}))", s.f.as_iconst(args[3]).unwrap(), a[0], a[1], a[2]),
+            (Some("gather"), Metal) if self.is_depth(args[0]) => format!("{}.gather({METAL_NEAR}, float2({}, {}))", a[0], a[1], a[2]),
+            (Some("gather"), Metal) => format!("{}.gather({METAL_NEAR}, float2({}, {}), int2(0), component::{})", a[0], a[1], a[2], letters(s.f.as_iconst(args[3]).unwrap() as usize)),
             (Some("size"), Wgsl) => format!("textureDimensions({})", a[0]),
             (Some("size"), Metal) => format!("uint2({0}.get_width(), {0}.get_height())", a[0]),
             (Some("sample"), _) if s.f.as_iconst(args[3]).is_none() => return Err(Refusal { message: "chooses while it runs how a picture is read".into(), span: s.f.spans[i] }),
@@ -1420,7 +1456,7 @@ impl Writer<'_> {
         let f = self.s.f;
         let mut out = String::new();
         for (kind, place, name) in [(0, NEAR, "near"), (1, SMOOTH, "even")] {
-            let uses = |i: &InstId| matches!(self.s.called(&f.insts[*i].op), Some("sample")) && matches!(f.insts[*i].op, Inst::Call(_, args) if f.as_iconst(f.vals[args][3]).map(|k| k & 1) == Some(kind));
+            let uses = |i: &InstId| kind == 0 && self.s.called(&f.insts[*i].op) == Some("gather") || self.s.called(&f.insts[*i].op) == Some("sample") && matches!(f.insts[*i].op, Inst::Call(_, args) if f.as_iconst(f.vals[args][3]).map(|k| k & 1) == Some(kind));
             if f.blocks.iter().flat_map(|b| &b.insts).any(uses) {
                 _ = writeln!(out, "@group({}) @binding({place}) var {name}: sampler;", self.s.face.group);
             }
@@ -1430,11 +1466,14 @@ impl Writer<'_> {
         }
         out
     }
+    fn is_depth(&self, v: Value) -> bool {
+        matches!(self.s.f.values[v].def, Def::Param(_, k) if matches!(self.s.face.inputs[k as usize], Input::Shadow { .. }))
+    }
     fn sampler(&self, smooth: Value) -> &'static str {
         match (self.s.f.as_iconst(smooth), self.to) {
             (Some(0), Wgsl) => "near",
             (_, Wgsl) => "even",
-            (Some(0), Metal) => "sampler(filter::nearest, address::clamp_to_edge)",
+            (Some(0), Metal) => METAL_NEAR,
             (_, Metal) => "sampler(filter::linear, address::clamp_to_edge)",
         }
     }

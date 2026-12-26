@@ -2,19 +2,19 @@ const gpu = d => {
   let device, context, format, commands, pass, patches, said = encoder.encode("")
   const COPIES = 12, READS_BACK = 9, DRAWN_ON = 16, PICTURE = 22, GIVEN = 192 | 8, WATCHED = 128 | 12
   const PLACE = 256, SLOTS = 256, NONE = 255, BY_WORDS = 1024, MOST_GROUPS = 4096, CANVAS = 24, SHADED = 22, QUIET = 16, SOON = 250
-  const FORMATS = ["rgba8unorm", "r8unorm", "rgba16float", "depth32float"], BYTES = { rgba8unorm: 4, r8unorm: 1, rgba16float: 8, depth32float: 4 }
+  const FORMATS = ["rgba8unorm", "r8unorm", "rgba16float", "depth32float", "rgba32float", "r32uint", "rgba32uint"], BYTES = { rgba8unorm: 4, r8unorm: 1, rgba16float: 8, depth32float: 4, rgba32float: 16, r32uint: 4, rgba32uint: 16 }
   const PATCH = 64
   const PATCHES = `@group(0) @binding(0) var<storage, read_write> all: array<u32>;
 @group(0) @binding(1) var<storage> given: array<u32>;
 @compute @workgroup_size(1) fn main() {
   all[given[0]] = (all[given[0]] & ~given[1]) | given[2];
 }`
-  const kernels = new Map(), kernels_on = [new Map(), new Map(), new Map()], painters = new Map(), with_groups = [], pages = [], leaving = [], batch = [null], multis = new Map(), depths = new Map()
+  const kernels = new Map(), kernels_on = FORMATS.map(() => new Map()), painters = new Map(), with_groups = [], pages = [], leaving = [], batch = [null], multis = new Map(), depths = new Map()
   const color = { view: null, resolveTarget: undefined, storeOp: "store", clearValue: [0, 0, 0, 1], loadOp: "clear" }
   const deep = { view: null, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" }
-  const picture = { colorAttachments: [color], depthStencilAttachment: undefined }, one_color = picture.colorAttachments, no_color = [], sky = new Float32Array(4), sky_words = new Uint32Array(sky.buffer)
+  const picture = { colorAttachments: [color], depthStencilAttachment: undefined }, one_color = picture.colorAttachments, sky = [0, 0, 0, 0], skies = []
   const offsets = new Uint32Array(2), wanted = new Uint32Array(33)
-  let stopped = null, looking = 0, idle = null, is_late = false, reads = 0, samples = 1, drawn_on, depth_of = null, is_computing = false, tells_first = false, behind_us = [], samplers, shaded, quiet = 0, most_quiet = 1, timer = 0, is_busy = false, watched = [], slots = 0, names = 0, asked = Promise.resolve()
+  let stopped = null, looking = 0, idle = null, is_late = false, reads = 0, samples = 1, drawn_on, depth_of = null, beside = [], all_beside = 0, is_computing = false, tells_first = false, behind_us = [], quiet = 0, most_quiet = 1, timer = 0, is_busy = false, watched = [], slots = 0, names = 0, asked = Promise.resolve()
   let staged = new Uint8Array(1 << 16), staged_words = new Uint32Array(staged.buffer), used = 0, fresh = Infinity, stale = 0, sure = Infinity, ring, current = null
   const fail = problem => {
     said = encoder.encode(String(problem?.message ?? problem))
@@ -161,19 +161,29 @@ const gpu = d => {
     return from
   }
   const facts_at = at => d.bytes(d.see().u32[(at >>> 2) + 2], 14)
-  const entries = (facts, side, visibility) => {
-    const all = []
+  const FILTERS = ["nearest", "linear", "linear"], samplers = []
+  const KINDS = [undefined, "depth", "uint"]
+  const READERS = [[16, " near: sampler;", "non-filtering"], [17, " even: sampler;", "filtering"], [SHADED, " shaded: sampler_comparison;", "comparison"]]
+  const code_of = at => {
+    const u32 = d.see().u32, i = at >>> 2
+    return d.text(u32[i], u32[i + 1])
+  }
+  const entries = (at, side, visibility, readers) => {
+    const facts = facts_at(at), code = code_of(at), all = []
+    READERS.forEach(([, name], i) => {
+      if (code.includes(name)) readers[i] |= visibility
+    })
+    const filters = readers[1] & visibility
     for (let i = 0; i < facts[3]; i++) if (facts[6 + i] > 0) all.push({ binding: side * 4 + i, visibility, buffer: { type: facts[6 + i] === 1 ? "read-only-storage" : "storage" } })
-    for (let i = 0; i < facts[4]; i++) all.push({ binding: 8 + side * 4 + i, visibility, texture: { sampleType: facts[6 + facts[3] + i] === 1 ? "depth" : "float" } })
+    for (let i = 0; i < facts[4]; i++) all.push({ binding: 8 + side * 4 + i, visibility, texture: { sampleType: KINDS[facts[6 + facts[3] + i]] ?? (filters ? "float" : "unfilterable-float") } })
     if (facts[1] !== NONE) all.push({ binding: 18 + side, visibility, buffer: { type: "uniform", hasDynamicOffset: true } })
     if (facts[2] !== NONE) all.push({ binding: facts[2], visibility, buffer: { type: "storage" } })
     return all
   }
-  const laid_out = (all, sides, paints = "") => {
-    const seen_by = kind => all.reduce((v, e) => e.texture?.sampleType === kind ? v | e.visibility : v, 0)
-    const visibility = seen_by("float"), shades = seen_by("depth")
-    if (visibility > 0) for (const binding of [16, 17]) all.push({ binding, visibility, sampler: {} })
-    if (shades > 0) all.push({ binding: SHADED, visibility: shades, sampler: { type: "comparison" } })
+  const laid_out = (all, sides, readers, paints = "") => {
+    READERS.forEach(([binding, , type], i) => {
+      if (readers[i] > 0) all.push({ binding, visibility: readers[i], sampler: { type } })
+    })
     if (paints) all.push({ binding: CANVAS, visibility: 4, storageTexture: { format: paints } })
     const layout = device.createBindGroupLayout({ entries: all })
     const plan = [], given = []
@@ -184,7 +194,7 @@ const gpu = d => {
     if (paints) plan.push({ side: 0, word: 32, binding: CANVAS })
     let groups = new Map(), count = 0
     const made = {
-      layout, plan, given, reads: visibility > 0, shades: shades > 0, whole: device.createPipelineLayout({ bindGroupLayouts: [layout] }), troubles: undefined, slot: 0, place: NONE, is_watched: false,
+      layout, plan, given, readers, whole: device.createPipelineLayout({ bindGroupLayouts: [layout] }), troubles: undefined, slot: 0, place: NONE, is_watched: false,
       forget() {
         groups.clear()
         count = 0
@@ -206,7 +216,7 @@ const gpu = d => {
     return made
   }
   const translated = (at, paints = "") => {
-    const u32 = d.see().u32, i = at >>> 2, code = d.text(u32[i], u32[i + 1])
+    const code = code_of(at)
     return device.createShaderModule({ code: paints && paints !== FORMATS[0] ? code.replaceAll(`texture_storage_2d<${FORMATS[0]}`, `texture_storage_2d<${paints}`) : code })
   }
   const watch = (made, at) => {
@@ -227,8 +237,7 @@ const gpu = d => {
     const paints = u32[i + 32] === 0 ? "" : d.objects[u32[i + 33]].format, all = paints ? kernels_on[FORMATS.indexOf(paints)] : kernels
     const known = all.get(code)
     if (known) return known
-    const facts = facts_at(at)
-    const made = laid_out(entries(facts, 0, 4), [facts], paints)
+    const readers = [0, 0, 0], made = laid_out(entries(at, 0, 4, readers), [facts_at(at)], readers, paints)
     made.pipeline = device.createComputePipeline({ layout: made.whole, compute: { module: translated(at, paints), entryPoint: "main", constants: { whole } } })
     watch(made, at)
     all.set(code, made)
@@ -242,27 +251,30 @@ const gpu = d => {
     { color: mixed("add", "src-alpha", "one"), alpha: mixed("add", "one", "one") },
     { color: mixed("add", "one", OVER), alpha: mixed("add", "one", OVER) },
   ]
+  const UNMIXED = new Set(FORMATS.slice(4))
   const SHAPES = ["triangle-list", "triangle-strip", "line-list", "point-list"]
   const painter_of = (at, by, how) => {
-    const u32 = d.see().u32, first = u32[at >>> 2], second = u32[by >>> 2], kind = how | (depth_of === null ? 0 : depth_of === FORMATS[3] ? 2 : 1) << 7 | samples << 9 | (drawn_on ? FORMATS.indexOf(drawn_on) + 1 : 7) << 13, mode = how >> 5 & 3
+    const u32 = d.see().u32, first = u32[at >>> 2], second = u32[by >>> 2], kind = how | (depth_of === null ? 0 : depth_of === FORMATS[3] ? 2 : 1) << 7 | samples << 9 | (drawn_on ? FORMATS.indexOf(drawn_on) + 1 : 9) << 13, wide = kind + all_beside * 2 ** 17, mode = how >> 5 & 3
     let all = painters.get(first)
     if (!all) painters.set(first, all = new Map())
     let kinds = all.get(second)
     if (!kinds) all.set(second, kinds = new Map())
-    const known = kinds.get(kind)
+    const known = kinds.get(wide)
     if (known) return known
     const points = facts_at(at), colors = second === 0 ? null : facts_at(by)
-    const made = laid_out(colors ? [...entries(points, 0, 1), ...entries(colors, 1, 2)] : entries(points, 0, 1), colors ? [points, colors] : [points])
+    const readers = [0, 0, 0], all_of = entries(at, 0, 1, readers)
+    if (colors) all_of.push(...entries(by, 1, 2, readers))
+    const made = laid_out(all_of, colors ? [points, colors] : [points], readers)
     made.pipeline = device.createRenderPipeline({
       layout: made.whole,
       vertex: { module: translated(at), entryPoint: "main" },
-      fragment: colors ? { module: translated(by), entryPoint: "main", targets: [{ format: drawn_on, blend: BLENDS[how >> 2 & 3] }] } : undefined,
+      fragment: colors ? { module: translated(by), entryPoint: "main", targets: [drawn_on, ...beside].map(format => ({ format, blend: UNMIXED.has(format) ? undefined : BLENDS[how >> 2 & 3] })) } : undefined,
       primitive: { topology: SHAPES[how & 3], cullMode: how >> 4 & 1 ? "back" : "none" },
       multisample: { count: samples },
       depthStencil: depth_of ? { format: depth_of, depthWriteEnabled: mode === 0, depthCompare: mode === 2 ? "always" : "less" } : undefined,
     })
     watch(made, colors ? by : at)
-    kinds.set(kind, made)
+    kinds.set(wide, made)
     return made
   }
   const view_of = texture => texture.view_here ??= texture.createView()
@@ -275,11 +287,9 @@ const gpu = d => {
     })
     for (const side of made.given) all.push({ binding: 18 + side, resource: { buffer: ring, size: u32[starts[side] + 6] + 15 & ~15 } })
     if (made.troubles !== undefined) all.push({ binding: made.place, resource: { buffer: pages[Math.floor(made.slot / SLOTS)], offset: made.slot % SLOTS * PLACE, size: 4 } })
-    if (made.reads) {
-      samplers ??= ["nearest", "linear"].map(f => device.createSampler({ magFilter: f, minFilter: f }))
-      samplers.forEach((sampler, i) => all.push({ binding: 16 + i, resource: sampler }))
-    }
-    if (made.shades) all.push({ binding: SHADED, resource: shaded ??= device.createSampler({ magFilter: "linear", minFilter: "linear", compare: "less-equal" }) })
+    READERS.forEach(([binding], i) => {
+      if (made.readers[i] > 0) all.push({ binding, resource: samplers[i] ??= device.createSampler({ magFilter: FILTERS[i], minFilter: FILTERS[i], compare: i === 2 ? "less-equal" : undefined }) })
+    })
     return device.createBindGroup({ layout: made.layout, entries: all })
   }
   const give = (made, at, by) => {
@@ -323,9 +333,10 @@ const gpu = d => {
     if (!navigator.gpu) throw new Error("this browser has no WebGPU, a current Chrome, Edge, Safari or Firefox has it")
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" })
     if (!adapter) throw new Error("the browser finds none that it may use: turn on graphics acceleration in its settings, chrome://gpu says what is missing; without a window or a GPU Chrome needs --enable-unsafe-webgpu --use-webgpu-adapter=swiftshader --use-angle=swiftshader")
-    const { maxStorageBufferBindingSize, maxBufferSize, maxTextureDimension2D } = adapter.limits
-    tells_first = adapter.features?.has("indirect-first-instance") === true
-    return adapter.requestDevice({ requiredFeatures: tells_first ? ["indirect-first-instance"] : [], requiredLimits: { maxStorageBufferBindingSize, maxBufferSize, maxTextureDimension2D } })
+    const { maxStorageBufferBindingSize, maxBufferSize, maxTextureDimension2D, maxColorAttachmentBytesPerSample } = adapter.limits
+    const requiredFeatures = ["indirect-first-instance", "float32-filterable"].filter(name => adapter.features?.has(name))
+    tells_first = requiredFeatures[0] === "indirect-first-instance"
+    return adapter.requestDevice({ requiredFeatures, requiredLimits: { maxStorageBufferBindingSize, maxBufferSize, maxTextureDimension2D, maxColorAttachmentBytesPerSample } })
   }
   let opening = opened()
   opening.catch(() => {})
@@ -484,6 +495,8 @@ const gpu = d => {
       ready()
       samples = count
       drawn_on = format
+      beside = []
+      all_beside = 0
       depth_of = deepens ? "depth24plus" : null
       const target = context.getCurrentTexture().createView(), clear = color.clearValue
       clear[0] = red
@@ -501,23 +514,26 @@ const gpu = d => {
       current = null
       pass = recorded().beginRenderPass(picture)
     },
-    gpu_begin_in(to, deeper, at, how) {
+    gpu_begin_in(to, count, deeper, at, how) {
       ready()
       samples = 1
-      drawn_on = to === 0 ? "" : d.objects[to].format
-      depth_of = deeper === 0 ? null : d.objects[deeper].format
-      if (to !== 0) {
-        const u32 = d.see().u32
-        sky_words.set(u32.subarray(at >>> 2, (at >>> 2) + 4))
-        for (let i = 0; i < 4; i++) color.clearValue[i] = sky[i]
-        color.view = view_of(d.objects[to])
-        color.resolveTarget = undefined
-        color.storeOp = "store"
-        color.loadOp = how & 1 ? "clear" : "load"
+      const { u32 } = d.see(), first = to >>> 2, clear = new Float64Array(d.memory.buffer, at >>> 0, 4), into = skies[count] ??= Array.from({ length: count }, () => ({ view: null, storeOp: "store", clearValue: sky, loadOp: "load" }))
+      for (let i = 0; i < 4; i++) sky[i] = clear[i]
+      drawn_on = count === 0 ? "" : d.objects[u32[first]].format
+      beside = []
+      all_beside = 0
+      for (let i = 0; i < count; i++) {
+        const texture = d.objects[u32[first + i]]
+        into[i].view = view_of(texture)
+        into[i].loadOp = how & 1 ? "clear" : "load"
+        if (i === 0) continue
+        beside.push(texture.format)
+        all_beside = all_beside * 8 + FORMATS.indexOf(texture.format) + 1
       }
+      depth_of = deeper === 0 ? null : d.objects[deeper].format
       if (deeper !== 0) deep.view = view_of(d.objects[deeper])
       deep.depthStoreOp = how & 2 ? "store" : "discard"
-      picture.colorAttachments = to === 0 ? no_color : one_color
+      picture.colorAttachments = into
       picture.depthStencilAttachment = deeper === 0 ? undefined : deep
       current = null
       pass = recorded().beginRenderPass(picture)

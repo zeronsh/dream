@@ -6,8 +6,8 @@ use std.c.{CStr, Foreign, Function, Library}
 use std.win32.com_release
 use gpu.dx
 use std.intrinsics.{
-    addr_of, addr_of_mut, int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw, slice_ptr,
-    windows_call
+    addr_of, addr_of_mut, align_of, int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw,
+    slice_ptr, windows_call
 }
 use std.mem.Plain
 use std.memory.agreed
@@ -35,6 +35,11 @@ const TABLE: u32 = 8
 const COUNT: u32 = 9
 const WRITTEN: u32 = 10
 const FOR_VALUES: usize = 256
+const NOT_BLENDED: str = "pictures of `Exact` and of whole numbers are not blended"
+
+const OTHER_KIND: str =
+    "a function takes a picture of depths as `Shadow`, one of whole numbers as `Numbers` and one of colors as `Picture`"
+
 const DRAWN_INTO: str = "a texture is read while it is drawn into"
 const VALUES: u32 = 16
 const PICTURES: u32 = 18
@@ -49,6 +54,11 @@ const ON_CARD: i32 = 1
 const TO_CARD: i32 = 2
 const FROM_CARD: i32 = 3
 const AT_REST: i32 = 0
+const MOST_TARGETS: usize = 8
+const DEEPENS: i32 = 0x10
+const DEEP: usize = 1
+const WHOLE: usize = 2
+const EXACT: f64 = 16777216.0
 const FEW: usize = 1 << 16
 const BLANKS: usize = 1 << 18
 const MOST_WAITING: usize = 1 << 26
@@ -141,6 +151,12 @@ foreign struct Reader {
     seen: i32 = 0
 }
 
+const READERS: [Reader; 3] = [
+    Reader { filter: 0, place: 0 },
+    Reader { filter: 0x14, place: 1 },
+    Reader { filter: 0x94, place: 2, compares: 4 }
+]
+
 foreign struct Signature {
     count: u32,
     parameters: usize,
@@ -178,7 +194,16 @@ foreign struct Raster {
     is_conservative: i32 = 0
 }
 
-foreign struct Depth { more: [u32; 13] = [0; 13] }
+foreign struct Deepness {
+    is_on: i32 = 0
+    writes: i32 = 0
+    compares: i32 = 0
+    more: [u32; 10] = [0; 10]
+}
+
+foreign struct DeepView { format: i32 = 40, kind: i32 = 3, flags: i32 = 0, more: [u32; 3] = [0; 3] }
+
+foreign struct Cleared { format: i32 = 40, first: f32 = 1.0, more: [u32; 3] = [0; 3] }
 
 foreign struct Drawing {
     root: usize
@@ -191,7 +216,7 @@ foreign struct Drawing {
     blends: [Blend; 8]
     mask: u32 = 0xffff_ffff
     raster: Raster = Raster {}
-    depth: Depth = Depth {}
+    depth: Deepness = Deepness {}
     inputs: usize = 0
     input_count: u32 = 0
     gap: u32 = 0
@@ -281,6 +306,11 @@ impl Display for Problem {
 pub enum Format {
     Color
     Coverage
+    Wide
+    Deep
+    Exact
+    Number
+    Numbers
 }
 
 impl Format {
@@ -288,14 +318,24 @@ impl Format {
         match self {
             Color => 87
             Coverage => 61
+            Wide => 10
+            Deep => 39
+            Exact => 2
+            Number => 42
+            Numbers => 3
         }
     }
     fn bytes(self) -> usize {
         match self {
-            Color => 4
+            Color | Deep | Number => 4
             Coverage => 1
+            Wide => 8
+            Exact | Numbers => 16
         }
     }
+    fn is_whole(self) -> bool { self == Number || self == Numbers }
+    fn is_blended(self) -> bool { self is Color | Coverage | Wide }
+    fn kind(self) -> usize { if self == Deep { DEEP } else if self.is_whole() { WHOLE } else { 0 } }
 }
 
 struct Chunk {
@@ -315,12 +355,32 @@ struct Told {
     room: Chunk = Chunk {}
 }
 
-struct Made {
-    first: usize
-    second: usize
-    format: Format
-    blend: shader.Blend
-    at: usize
+struct Made { first: usize, second: usize, look: Look, at: usize }
+
+@derive(Eq)
+struct Look {
+    formats: [Format; MOST_TARGETS] = [Color; MOST_TARGETS]
+    count: usize = 0
+    blend: shader.Blend = Replace
+    depth: Depth = Ignores
+    has_depth: bool = false
+    culls: bool = false
+}
+
+@derive(Eq, Debug)
+pub enum Depth {
+    Writes
+    Compares
+    Ignores
+}
+
+struct Target {
+    into: [usize; MOST_TARGETS] = [0; MOST_TARGETS]
+    look: Look = Look {}
+    rest: i32 = GIVEN
+    clear: [f64; 4]? = None
+    depth: usize = 0
+    clear_depth: f64? = None
 }
 
 struct Slot {
@@ -336,7 +396,6 @@ struct Slot {
     serial: u64 = 0
     sent: u64 = 0
     is_open: bool = false
-    has_uploads: bool = false
 }
 
 struct Dying { thing: usize, after: u64 }
@@ -366,6 +425,13 @@ struct Front {
     is_out: bool = false
 }
 
+struct Filling {
+    fills: Vec<Fill> = [],
+    waiting: usize = 0,
+    blank: usize = 0,
+    back: Chunk = Chunk {}
+}
+
 struct Core {
     heap: Heap = Heap {}
     alive: usize = 1
@@ -376,6 +442,7 @@ struct Core {
     fence: usize = 0
     event: usize = 0
     targets: usize = 0
+    deep: usize = 0
     nothing: usize = 0
     view_step: usize = 0
     root: usize = 0
@@ -388,10 +455,7 @@ struct Core {
     dying: Vec<Dying> = []
     uploads: Vec<Upload> = []
     staged: Vec<u8> = []
-    fills: Vec<Fill> = []
-    waiting: usize = 0
-    blank: Chunk = Chunk {}
-    back: Chunk = Chunk {}
+    filling: usize = 0
     fronts: Vec<Front> = []
     made: Vec<Made> = []
     owned: Vec<usize> = []
@@ -438,6 +502,7 @@ pub linear struct Commands {
 
 struct Given {
     images: [usize; PLACES] = [0; PLACES]
+    deep: u32 = 0
     buffers: [usize; PLACES] = [0; PLACES]
     read: [u64; PLACES] = [0; PLACES]
     written: [u64; PLACES] = [0; PLACES]
@@ -449,8 +514,9 @@ struct Given {
 pub linear struct Pass {
     commands: Commands
     given: Given
-    into: usize
-    format: Format
+    into: [usize; MOST_TARGETS]
+    depth: usize
+    look: Look
     width: u32
     height: u32
 }
@@ -476,6 +542,21 @@ pub struct Plan {
 
 fn look(core: usize) -> view Core { int_to_ptr<Core>(core).peek() }
 fn change<R>(core: usize, act: once fn(mut Core) -> R) -> R { int_to_ptr<Core>(core).change(act) }
+
+fn filling(c: usize) -> view Filling {
+    if look(c).filling == 0 {
+        provide Alloc = in_heap(heap_of(c))
+        let at = Alloc.alloc(size_of<Filling>(), align_of<Filling>()).cast<Filling>()
+        at.store(Filling {})
+        change(c, |mut c| c.filling = at.address())
+    }
+    int_to_ptr<Filling>(look(c).filling).peek()
+}
+
+fn fill_up<R>(c: usize, act: once fn(mut Filling) -> R) -> R {
+    int_to_ptr<Filling>(look(c).filling).change(act)
+}
+
 fn heap_of(core: usize) -> usize { addr_of(look(core).heap).address() }
 
 fn id_of(id: [u32; 4]) -> usize { slice_ptr(id).address() }
@@ -549,7 +630,7 @@ fn open_at(core: usize) -> bool
         dx.device_create_fence(device, 0, 0, id_of(id), addr_of_mut(mut fence).address()),
         "a fence"
     )
-    let targets = new_views(device, ViewsWish { kind: 2, count: 1 })
+    let targets = new_views(device, ViewsWish { kind: 2, count: MOST_TARGETS as u32 })
     let nothing = new_views(device, ViewsWish { kind: 0, count: PLACES as u32 * 2 })
     let step = dx.device_get_descriptor_handle_increment_size(device, 0) as usize
     let first = first_place(nothing)
@@ -650,12 +731,11 @@ fn signed(
 ) -> usize
     needs Foreign
 {
-    let readers = [Reader { filter: 0, place: 0 }, Reader { filter: 0x14, place: 1 }]
     let plan = Signature {
         count: all.len as u32,
         parameters: slice_ptr(all).address(),
-        reader_count: 2,
-        readers: slice_ptr(readers).address()
+        reader_count: READERS.len as u32,
+        readers: slice_ptr(READERS).address()
     }
     var bytes = 0usize
     must(
@@ -722,7 +802,13 @@ fn new_list(device: usize, allocator: usize) -> usize
     list
 }
 
-fn new_resource(device: usize, memory: Memory, shape: Shape, state: i32) -> usize?
+fn new_resource(
+    device: usize,
+    memory: Memory,
+    shape: Shape,
+    state: i32,
+    cleared: usize = 0
+) -> usize?
     needs Foreign
 {
     var made = 0usize
@@ -733,7 +819,7 @@ fn new_resource(device: usize, memory: Memory, shape: Shape, state: i32) -> usiz
         0,
         addr_of(shape).address(),
         state,
-        0,
+        cleared,
         id_of(id),
         addr_of_mut(mut made).address()
     )
@@ -864,10 +950,10 @@ fn turn_back(core: usize, slot: usize)
 
 fn pitch_of(width: usize, format: Format) -> usize { width * format.bytes() + ROW - 1 & ~(ROW - 1) }
 
-fn uploads_of(c: usize, slot: usize) -> usize
+fn uploads_of(c: usize, slot: usize, mut opened: usize) -> usize
     needs Foreign
 {
-    if look(c).slots[slot].has_uploads { return look(c).slots[slot].uploads }
+    if opened != 0 { return opened }
     if look(c).slots[slot].uploads == 0 {
         let list = new_list(look(c).device, look(c).slots[slot].allocator)
         change(c, |mut c| c.slots[slot].uploads = list)
@@ -877,19 +963,19 @@ fn uploads_of(c: usize, slot: usize) -> usize
         dx.graphics_command_list_reset(list, look(c).slots[slot].allocator, 0),
         "a list of commands"
     )
-    change(c, |mut c| c.slots[slot].has_uploads = true)
+    opened = list
     list
 }
 
 @only_with(needs_filling)
-fn put_fills(c: usize, slot: usize)
+fn put_fills(c: usize, slot: usize, mut opened: usize)
     needs Foreign
 {
-    if look(c).fills.len == 0 { return }
-    let list = uploads_of(c, slot)
+    if look(c).filling == 0 || filling(c).fills.len == 0 { return }
+    let list = uploads_of(c, slot, mut opened)
     var (now, end) = (0usize, 0usize)
-    for i in 0..look(c).fills.len {
-        let f = look(c).fills[i]
+    for i in 0..filling(c).fills.len {
+        let f = filling(c).fills[i]
         if f.resource != now || f.to < end {
             if now != 0 { change_state(list, now, COPIED_TO, AT_REST) }
             (now, end) = (f.resource, 0)
@@ -911,14 +997,17 @@ fn put_fills(c: usize, slot: usize)
                 var to = f.to
                 while to < end {
                     let part = min(end - to, BLANKS)
-                    copy_bytes(list, now, to, look(c).blank.resource, 0, part)
+                    copy_bytes(list, now, to, filling(c).blank, 0, part)
                     to += part
                 }
             }
         }
     }
     change_state(list, now, COPIED_TO, AT_REST)
-    change(c, |mut c| c.fills.clear())
+    fill_up(c, |mut f| {
+        f.fills.clear()
+        f.waiting = 0
+    })
 }
 
 fn copy_bytes(list: usize, into: usize, to: usize, resource: usize, from: usize, bytes: usize)
@@ -934,12 +1023,12 @@ fn copy_bytes(list: usize, into: usize, to: usize, resource: usize, from: usize,
     )
 }
 
-fn put_uploads(core: usize, slot: usize)
+fn put_uploads(core: usize, slot: usize, mut opened: usize)
     needs Foreign
 {
     let c = core
     if look(c).uploads.len == 0 { return }
-    let list = uploads_of(c, slot)
+    let list = uploads_of(c, slot, mut opened)
     var now = 0usize
     for i in 0..look(c).uploads.len {
         let u = look(c).uploads[i]
@@ -985,19 +1074,15 @@ fn send_slot(core: usize, slot: usize)
 {
     let c = core
     must(dx.graphics_command_list_close(look(c).slots[slot].list), "a list of commands")
-    put_uploads(core, slot)
-    put_fills(core, slot)
-    let has_uploads = look(c).slots[slot].has_uploads
-    if has_uploads {
-        must(dx.graphics_command_list_close(look(c).slots[slot].uploads), "a list of commands")
-        change(c, |mut c| c.slots[slot].has_uploads = false)
+    var opened = 0usize
+    put_uploads(core, slot, mut opened)
+    put_fills(core, slot, mut opened)
+    if opened != 0 {
+        must(dx.graphics_command_list_close(opened), "a list of commands")
+        change(c, |mut c| c.staged.clear())
     }
-    change(c, |mut c| {
-        c.staged.clear()
-        c.waiting = 0
-    })
-    let lists = [look(c).slots[slot].uploads, look(c).slots[slot].list]
-    let used = if has_uploads { lists[..] } else { lists[1..] }
+    let lists = [opened, look(c).slots[slot].list]
+    let used = if opened != 0 { lists[..] } else { lists[1..] }
     dx.command_queue_execute_command_lists(
         look(c).queue,
         used.len as u32,
@@ -1045,8 +1130,8 @@ fn end(c: usize)
     }
     let k = look(c)
     for thing in [
-        k.back.resource, k.root, k.work_root, k.nothing, k.targets, k.fence, k.queue, k.device,
-        k.adapter, k.factory
+        k.root, k.work_root, k.nothing, k.targets, k.fence, k.queue, k.device, k.adapter,
+        k.factory
     ] {
         com_release(thing)
     }
@@ -1153,6 +1238,8 @@ impl Gpu {
             blends[0].target = 6
             blends[0].target_alpha = 6
         }
+        if plan.format == Deep { panic("a pipeline draws colors, not depths alone") }
+        if plan.blends && !plan.format.is_blended() { panic(NOT_BLENDED) }
         let wish = Drawing {
             root: look(c).root,
             vertex,
@@ -1200,10 +1287,10 @@ impl Gpu {
     {
         let buffer = self.room<T>(count)
         let c = self.core
-        if look(c).blank.resource == 0 {
+        if filling(c).blank == 0 {
             let blank = make_chunk(c, BLANKS, Memory { kind: TO_CARD }, UPLOADED, 0)
             mut_slice_from_raw(int_to_ptr<u8>(blank.at), BLANKS).fill(0)
-            change(c, |mut c| c.blank = blank)
+            fill_up(c, |mut f| f.blank = blank.resource)
             owns(c, blank.resource)
         }
         let resource = buffer.chunk.resource
@@ -1228,29 +1315,22 @@ impl Gpu {
             self.wait()
             return
         }
-        if look(c).back.bytes < bytes {
-            let old = change(c, |mut c| {
-                let old = c.back.resource
-                c.back = Chunk {}
-                old
-            })
-            com_release(old)
+        if filling(c).back.bytes < bytes {
+            forget_back(c)
             let room = max(bytes, FEW).next_power_of_two()
             let back = make_chunk(c, room, Memory { kind: FROM_CARD }, COPIED_TO, 0)
-            change(c, |mut c| c.back = back)
+            fill_up(c, |mut f| f.back = back)
+            owns(c, back.resource)
         }
         let commands = self.begin()
         let list = commands.list()
         change_state(list, buffer.chunk.resource, AT_REST, COPIED_FROM)
-        copy_bytes(list, look(c).back.resource, 0, buffer.chunk.resource, 0, bytes)
+        copy_bytes(list, filling(c).back.resource, 0, buffer.chunk.resource, 0, bytes)
         change_state(list, buffer.chunk.resource, COPIED_FROM, AT_REST)
         commands.send()
         self.wait()
-        into.copy_from(slice_from_raw(int_to_ptr<T>(look(c).back.at), buffer.len))
-        if look(c).back.bytes > MOST_KEPT {
-            com_release(look(c).back.resource)
-            change(c, |mut c| c.back = Chunk {})
-        }
+        into.copy_from(slice_from_raw(int_to_ptr<T>(filling(c).back.at), buffer.len))
+        if filling(c).back.bytes > MOST_KEPT { forget_back(c) }
     }
     fn fill(self, resource: usize, to: usize, items: [u8])
         needs Foreign
@@ -1290,13 +1370,18 @@ impl Gpu {
             width: width as u64,
             height: height as u32,
             format: format.number(),
-            flags: 1
+            flags: if format == Deep { 2 } else { 1 }
         }
         var made: usize? = None
+        let cleared = Cleared {}
+        if format == Deep {
+            let wish = addr_of(cleared).address()
+            made = new_resource(device, Memory { kind: 1 }, shape, GIVEN, wish)
+        }
         if format == Color {
             made = new_resource(device, Memory { kind: 1 }, Shape { flags: 5, ..shape }, GIVEN)
         }
-        let is_written = made is Some(_)
+        let is_written = format == Color && made is Some(_)
         let resource = made.or_try(new_resource(device, Memory { kind: 1 }, shape, GIVEN)) else {
             panic("no memory on the GPU for a texture of {width} x {height}")
         }
@@ -1380,14 +1465,16 @@ impl Gpu {
         needs Foreign
     {
         let c = self.core
-        if look(c).slots.iter().all(|s| s.is_open) {
-            panic("too many lists of commands were begun and not sent")
-        }
         let at = change(c, |mut c| {
-            c.at = (c.at + 1) % IN_FLIGHT
-            while c.slots[c.at].is_open { c.at = (c.at + 1) % IN_FLIGHT }
+            for _ in 0..IN_FLIGHT {
+                c.at = (c.at + 1) % IN_FLIGHT
+                if !c.slots[c.at].is_open { break }
+            }
             c.at
         })
+        if look(c).slots[at].is_open {
+            panic("too many lists of commands were begun and not sent")
+        }
         if look(c).slots[at].list == 0 { make_slot(c, at) }
         await_number(c, look(c).slots[at].sent)
         tell(c, at)
@@ -1413,15 +1500,25 @@ impl Gpu {
     }
 }
 
+fn forget_back(c: usize)
+    needs Foreign
+{
+    let old = filling(c).back.resource
+    fill_up(c, |mut f| f.back = Chunk {})
+    change(c, |mut c| c.owned.retain(|thing| thing != old))
+    com_release(old)
+}
+
 fn needs_filling(gpu: Gpu, fill: Fill)
     needs Foreign
 {
     let c = gpu.core
     provide Alloc = in_heap(heap_of(c))
-    let waiting = change(c, |mut c| {
-        c.fills.push(fill)
-        if fill.source != Blank { c.waiting += fill.bytes }
-        c.waiting
+    _ = filling(c)
+    let waiting = fill_up(c, |mut f| {
+        f.fills.push(fill)
+        if fill.source != Blank { f.waiting += fill.bytes }
+        f.waiting
     })
     if waiting > MOST_WAITING && look(c).slots.iter().any(|s| !s.is_open) {
         gpu.begin().send()
@@ -1543,6 +1640,7 @@ fn bind(core: usize, slot: usize, mut given: Given, is_work: bool, place: u32 = 
     let views = look(c).slots[slot].views
     let first = first_place(views) + from as usize * step
     let read = ReadView {}
+    let depths = ReadView { format: 41 }
     let written = WriteView {}
     for i in 0..PLACES {
         let image = given.images[i]
@@ -1550,7 +1648,13 @@ fn bind(core: usize, slot: usize, mut given: Given, is_work: bool, place: u32 = 
             let plan = if image == 0 { addr_of(written).address() } else { 0 }
             dx.device_create_unordered_access_view(device, image, 0, plan, first + i * step)
         } else {
-            let plan = if image == 0 { addr_of(read).address() } else { 0 }
+            let plan = if image == 0 {
+                addr_of(read).address()
+            } else if given.deep >> i as u32 & 1 == 1 {
+                addr_of(depths).address()
+            } else {
+                0
+            }
             dx.device_create_shader_resource_view(device, image, plan, first + i * step)
         }
     }
@@ -1592,10 +1696,10 @@ impl<T> Buffer<T> {
         needs Foreign
     {
         let Buffer { chunk, core, .. } = move self
-        for f in look(core).fills {
+        for f in filling(core).fills {
             if f.resource == chunk.resource && f.source is Own(waits) { com_release(waits) }
         }
-        change(core, |mut c| c.fills.retain(|f| f.resource != chunk.resource))
+        fill_up(core, |mut f| f.fills.retain(|f| f.resource != chunk.resource))
         drop_later(core, chunk.resource)
         is_closed(core)
     }
@@ -1609,6 +1713,7 @@ impl Texture {
         if x > self.width || y > self.height || width > self.width - x || height > self.height - y {
             panic("{width} x {height} at {x}, {y} is outside of the texture")
         }
+        if self.format == Deep { panic("depths are drawn, not written") }
         let whole = width * self.format.bytes() * height
         if bytes.len < whole { panic("{bytes.len} bytes are too few for {width} x {height}") }
         provide Alloc = in_heap(heap_of(self.core))
@@ -1779,32 +1884,27 @@ impl Commands {
     }
     fn draw_into(
         move self,
-        into: usize,
-        format: Format,
-        rest: i32,
+        target: Target,
         width: usize,
         height: usize,
-        clear: [f64; 4]?,
-        drawn: usize
+        drawn: usize = 0
     ) -> Pass from self
         needs Foreign
     {
-        let c = self.gpu.core
-        let list = self.list()
-        turn(self.gpu.core, self.slot, into, FOR_TARGETS, rest)
-        let target = first_place(look(c).targets)
-        dx.device_create_render_target_view(look(c).device, into, 0, target)
-        dx.graphics_command_list_om_set_render_targets(list, 1, addr_of(target).address(), 0, 0)
-        if clear is Some(k) {
-            let color = [k[0] as f32, k[1] as f32, k[2] as f32, k[3] as f32]
-            dx.graphics_command_list_clear_render_target_view(
-                list,
-                target,
-                slice_ptr(color).address(),
-                0,
-                0
-            )
-        }
+        let (c, slot, list) = (self.gpu.core, self.slot, self.list())
+        let first = first_place(look(c).targets)
+        let count = target.look.count
+        if count != 0 { begin_target(c, slot, target, first, 0) }
+        begin_more(c, slot, target, first)
+        var depth = 0usize
+        begin_depths(c, slot, target, mut depth)
+        dx.graphics_command_list_om_set_render_targets(
+            list,
+            count as u32,
+            if count == 0 { 0 } else { addr_of(first).address() },
+            1,
+            if depth == 0 { 0 } else { addr_of(depth).address() }
+        )
         let (width, height) = (width as u32, height as u32)
         let port = Port { width: width as f32, height: height as f32 }
         dx.graphics_command_list_rs_set_viewports(list, 1, addr_of(port).address())
@@ -1814,8 +1914,9 @@ impl Commands {
         Pass {
             commands: Commands { gpu, slot, drawn },
             given: Given {},
-            into,
-            format,
+            into: target.into,
+            depth: target.depth,
+            look: target.look,
             width,
             height
         }
@@ -1823,17 +1924,64 @@ impl Commands {
     pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
-        belongs(into.core, self.gpu.core)
+        var target = Target { clear }
+        takes(mut target, into, self.gpu.core)
         let drawn = self.drawn
-        (move self).draw_into(
-            into.resource,
-            into.format,
-            GIVEN,
-            into.width,
-            into.height,
-            clear,
-            drawn
-        )
+        (move self).draw_into(target, into.width, into.height, drawn)
+    }
+    pub fn draw_with(
+        move self,
+        into: Texture,
+        depth: Texture,
+        clear: [f64; 4]? = None,
+        clear_depth: f64? = Some(1.0),
+        keeps_depth: bool = true
+    ) -> Pass from self
+        needs Foreign
+    {
+        (move self).draw_all([into], Some(depth), clear, clear_depth, keeps_depth)
+    }
+    pub fn draw_all(
+        move self,
+        into: [view Texture],
+        depth: view Texture? = None,
+        clear: [f64; 4]? = None,
+        clear_depth: f64? = Some(1.0),
+        keeps_depth: bool = true
+    ) -> Pass from self
+        needs Foreign
+    {
+        if into.len == 0 || into.len > MOST_TARGETS {
+            panic("{into.len} pictures at once are not what a graphics card draws into")
+        }
+        var target = Target { clear }
+        let (width, height) = (into[0].width, into[0].height)
+        for t in into {
+            if t.width != width || t.height != height {
+                panic("pictures of {width} x {height} and {t.width} x {t.height} are not drawn at once")
+            }
+            if target.look.count == 0 {
+                takes(mut target, t, self.gpu.core)
+            } else {
+                add_target(mut target, t, self.gpu.core)
+            }
+        }
+        if depth is Some(d) {
+            if d.width != width || d.height != height {
+                panic("the pictures have {width} x {height}, their depths {d.width} x {d.height}")
+            }
+            deepens(mut target, d, clear_depth, self.gpu.core)
+        }
+        let drawn = self.drawn
+        (move self).draw_into(target, width, height, drawn)
+    }
+    pub fn draw_depth(move self, depth: Texture, clear: f64? = Some(1.0)) -> Pass from self
+        needs Foreign
+    {
+        var target = Target {}
+        deepens(mut target, depth, clear, self.gpu.core)
+        let drawn = self.drawn
+        (move self).draw_into(target, depth.width, depth.height, drawn)
     }
     pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
@@ -1843,15 +1991,13 @@ impl Commands {
         let f = look(into.core).fronts[into.front]
         let (face, width, height) = (f.faces[into.face], f.width, f.height)
         let keeps = clear is None && self.drawn == face
-        (move self).draw_into(
-            face,
-            Color,
-            0,
-            width,
-            height,
-            if keeps { None } else { Some(clear.or([0.0; 4])) },
-            face
-        )
+        var target = Target {
+            rest: 0,
+            clear: if keeps { None } else { Some(clear.or([0.0; 4])) }
+        }
+        target.into[0] = face
+        target.look.count = 1
+        (move self).draw_into(target, width, height, face)
     }
     pub fn compute(move self) -> Work from self
         needs Foreign
@@ -1884,6 +2030,100 @@ impl Commands {
     }
 }
 
+fn takes(mut target: Target, into: Texture, core: usize) {
+    belongs(into.core, core)
+    if into.format == Deep { panic("depths are drawn with `draw_depth`") }
+    let count = target.look.count
+    target.into[count] = into.resource
+    target.look.formats[count] = into.format
+    target.look.count = count + 1
+}
+
+fn add_target(mut target: Target, into: Texture, core: usize) {
+    if target.into[..target.look.count].contains(into.resource) {
+        panic("a picture is there twice to be drawn into")
+    }
+    takes(mut target, into, core)
+}
+
+fn begin_target(c: usize, slot: usize, target: Target, place: usize, i: usize)
+    needs Foreign
+{
+    turn(c, slot, target.into[i], FOR_TARGETS, target.rest)
+    dx.device_create_render_target_view(look(c).device, target.into[i], 0, place)
+    if target.clear is Some(k) {
+        check_exact(k, target.look.formats[i])
+        let color = [k[0] as f32, k[1] as f32, k[2] as f32, k[3] as f32]
+        dx.graphics_command_list_clear_render_target_view(
+            look(c).slots[slot].list,
+            place,
+            slice_ptr(color).address(),
+            0,
+            0
+        )
+    }
+}
+
+@only_with(add_target)
+fn begin_more(c: usize, slot: usize, target: Target, first: usize)
+    needs Foreign
+{
+    let step = dx.device_get_descriptor_handle_increment_size(look(c).device, 2) as usize
+    for i in 1..target.look.count { begin_target(c, slot, target, first + i * step, i) }
+}
+
+fn deepens(mut target: Target, depth: Texture, clear: f64?, core: usize) {
+    belongs(depth.core, core)
+    if depth.format != Deep { panic("a picture with depths is needed") }
+    target.depth = depth.resource
+    target.clear_depth = clear
+    target.look.has_depth = true
+}
+
+@only_with(deepens)
+fn begin_depths(c: usize, slot: usize, target: Target, mut place: usize)
+    needs Foreign
+{
+    if target.depth == 0 { return }
+    if look(c).deep == 0 {
+        let made = new_views(look(c).device, ViewsWish { kind: 3, count: 1 })
+        change(c, |mut c| c.deep = made)
+        owns(c, made)
+    }
+    place = first_place(look(c).deep)
+    turn(c, slot, target.depth, DEEPENS, GIVEN)
+    let view_ = DeepView {}
+    dx.device_create_depth_stencil_view(
+        look(c).device,
+        target.depth,
+        addr_of(view_).address(),
+        place
+    )
+    if target.clear_depth is Some(to) {
+        dx.graphics_command_list_clear_depth_stencil_view(
+            look(c).slots[slot].list,
+            place,
+            1,
+            to as f32,
+            0,
+            0,
+            0
+        )
+    }
+}
+
+@only_with(add_target)
+fn keeps_more_apart(into: [usize; MOST_TARGETS], resource: usize) {
+    if into[1..].contains(resource) { panic(DRAWN_INTO) }
+}
+
+@only_with(takes)
+fn check_exact(color: [f64; 4], format: Format) {
+    if format.is_whole() && color.iter().any(|part| part > EXACT && part != u32.MAX as f64) {
+        panic("Direct3D 12 clears whole numbers to 16777216 at most, or to 4294967295")
+    }
+}
+
 fn set_edges(list: usize, x: u32, y: u32, width: u32, height: u32)
     needs Foreign
 {
@@ -1908,7 +2148,9 @@ impl<T> Kept<T> for Buffer<T> {
 }
 
 impl Shown for Texture {
-    fn picture_on_card(self) -> Place { Place.on_card(self.resource, 0, self.core) }
+    fn picture_on_card(self) -> Place {
+        Place.on_card(self.resource, self.format.kind(), self.core)
+    }
 }
 
 fn tell(c: usize, slot: usize) { if look(c).tell is Some(tell) { tell(c, slot) } }
@@ -1986,11 +2228,9 @@ fn card_root(c: usize) -> usize
     root
 }
 
-fn known(c: usize, first: usize, second: usize, format: Format, blend: shader.Blend) -> usize? {
+fn known(c: usize, first: usize, second: usize, how: Look) -> usize? {
     for m in look(c).made {
-        if m.first == first && m.second == second && m.format == format && m.blend == blend {
-            return Some(m.at)
-        }
+        if m.first == first && m.second == second && m.look == how { return Some(m.at) }
     }
     None
 }
@@ -2014,7 +2254,7 @@ fn kernel_for(c: usize, shader: Shader) -> usize
     needs Foreign
 {
     let first = shader.key()
-    if known(c, first, 0, Color, Replace) is Some(at) { return at }
+    if known(c, first, 0, Look {}) is Some(at) { return at }
     let wish = Working { root: card_root(c), code: code_in(shader.words()) }
     var at = 0usize
     let id = dx.PIPELINE_STATE
@@ -2025,40 +2265,51 @@ fn kernel_for(c: usize, shader: Shader) -> usize
         addr_of_mut(mut at).address()
     )
     if code < 0 { refused(code) }
-    keep(c, Made { first, second: 0, format: Color, blend: Replace, at })
+    keep(c, Made { first, second: 0, look: Look {}, at })
     at
 }
 
 fn pipeline_for(
     c: usize,
     points: Shader,
-    colors: Shader,
-    format: Format,
-    blend: shader.Blend
+    second: usize,
+    colors: once fn() -> Code,
+    how: Look
 ) -> usize
     needs Foreign
 {
-    let (first, second) = (points.key(), colors.key())
-    if known(c, first, second, format, blend) is Some(at) { return at }
-    var targets = [0i32; 8]
-    targets[0] = format.number()
-    let source = match blend {
+    let first = points.key()
+    if known(c, first, second, how) is Some(at) { return at }
+    let source = match how.blend {
         Over | shader.Blend.Add => 5
         Replace | Premultiplied => 2
     }
-    let target = match blend {
+    let target = match how.blend {
         Replace | shader.Blend.Add => 2
         Over | Premultiplied => 6
     }
-    var blends = [Blend {}; 8]
-    if blend != Replace {
-        blends[0] = Blend { is_on: 1, source, target, target_alpha: target }
+    var targets = [0i32; MOST_TARGETS]
+    var blends = [Blend {}; MOST_TARGETS]
+    for i in 0..how.count {
+        targets[i] = how.formats[i].number()
+        if how.blend != Replace && how.formats[i].is_blended() {
+            blends[i] = Blend { is_on: 1, source, target, target_alpha: target }
+        }
     }
     let wish = Drawing {
         root: card_root(c),
         vertex: code_in(points.words()),
-        pixel: code_in(colors.words()),
+        pixel: colors(),
         blends,
+        is_split: 1,
+        raster: Raster { cull: if how.culls { 3 } else { 1 }, is_counter_clockwise: 1 },
+        depth: Deepness {
+            is_on: how.has_depth as i32,
+            writes: (how.depth == Writes) as i32,
+            compares: if how.depth == Ignores { 8 } else { 2 }
+        },
+        depth_format: if how.has_depth { 40 } else { 0 },
+        target_count: how.count as u32,
         targets
     }
     var at = 0usize
@@ -2070,8 +2321,18 @@ fn pipeline_for(
         addr_of_mut(mut at).address()
     )
     if code < 0 { refused(code) }
-    keep(c, Made { first, second, format, blend, at })
+    keep(c, Made { first, second, look: how, at })
     at
+}
+
+fn colors_for(shader: Shader, how: Look) -> Code {
+    var (whole, mixed) = (0u32, 0u32)
+    for i in 0..how.count {
+        whole |= (how.formats[i].is_whole() as u32) << i as u32
+        mixed |= (how.formats[i].is_blended() as u32) << i as u32
+    }
+    shader.check_targets(how.count, whole, mixed, how.has_depth, how.blend)
+    code_in(shader.words())
 }
 
 fn give_all<G>(
@@ -2119,7 +2380,10 @@ fn give_all<G>(
         belongs(places[buffers + i].owner, c)
         let resource = places[buffers + i].first
         if is_work { turn(c, slot, resource, GIVEN, GIVEN) }
+        let kind = places[buffers + i].bytes
+        if facts[PLACES_FROM + buffers + i] as usize != kind { panic(OTHER_KIND) }
         given.images[side * DRAWN_PLACES + i] = resource
+        if kind == DEEP { given.deep |= 1 << (side * DRAWN_PLACES + i) as u32 }
     }
     if facts[2] != 255 {
         let place = watch(c, slot, shader)
@@ -2207,8 +2471,10 @@ impl Pass {
     {
         check_place(at, PLACES)
         belongs(texture.core, self.commands.gpu.core)
-        if texture.resource == self.into { panic(DRAWN_INTO) }
+        self.keeps_apart(texture.resource)
         self.given.images[at] = texture.resource
+        self.given.deep &= ~(1 << at as u32)
+        if texture.format == Deep { self.given.deep |= 1 << at as u32 }
         self.given.is_changed = true
     }
     pub fn only_in(self, x: usize, y: usize, width: usize, height: usize)
@@ -2220,6 +2486,10 @@ impl Pass {
         let height = min(height, (self.height - y) as usize) as u32
         set_edges(self.commands.list(), x, y, width, height)
     }
+    fn keeps_apart(self, resource: usize) {
+        if self.into[0] == resource || self.depth == resource { panic(DRAWN_INTO) }
+        keeps_more_apart(self.into, resource)
+    }
     pub fn paint<S, G, F>(
         mut self,
         points: Points<S, G>,
@@ -2227,19 +2497,62 @@ impl Pass {
         vertices: usize,
         copies: usize = 1,
         shape: shader.Shape = Triangles,
-        blend: shader.Blend = Replace
+        blend: shader.Blend = Replace,
+        depth: Depth = Writes,
+        culls: bool = false
     )
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
-        few_enough(vertices, copies)
-        let form = match shape {
-            Triangles => 4
-            Strip => 5
-            Lines | shader.Shape.Points => panic("`gpu.direct` paints triangles and strips of them")
+        if self.look.count == 0 { panic("this pass draws depths alone: `paint_depth`") }
+        let how = Look {
+            blend,
+            depth: if self.look.has_depth { depth } else { Ignores },
+            culls,
+            ..self.look
         }
+        let given =
+            self.prepare(points, colors.shader.key(), || colors_for(colors.shader, how), how)
+        var given = given
+        give_all(
+            self.commands.gpu.core,
+            self.commands.slot,
+            mut given,
+            colors.shader,
+            colors.places,
+            colors.given,
+            1,
+            false
+        )
+        self.go(given, points.shader.facts[4] + colors.shader.facts[4] > 0, vertices, copies, shape)
+    }
+    pub fn paint_depth<S, G>(
+        mut self,
+        points: Points<S, G>,
+        vertices: usize,
+        copies: usize = 1,
+        shape: shader.Shape = Triangles,
+        culls: bool = false
+    )
+        needs Foreign
+    {
+        if vertices == 0 || copies == 0 { return }
+        if self.look.count > 0 { panic("this pass draws colors: `paint`") }
+        let how = Look { depth: Writes, culls, ..self.look }
+        let given = self.prepare(points, 0, || Code {}, how)
+        self.go(given, points.shader.facts[4] > 0, vertices, copies, shape)
+    }
+    fn prepare<S, G>(
+        mut self,
+        points: Points<S, G>,
+        second: usize,
+        colors: once fn() -> Code,
+        how: Look
+    ) -> Given
+        needs Foreign
+    {
         let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
-        let pipeline = pipeline_for(c, points.shader, colors.shader, self.format, blend)
+        let pipeline = pipeline_for(c, points.shader, second, colors, how)
         if !self.given.is_ours {
             dx.graphics_command_list_set_graphics_root_signature(list, card_root(c))
             self.given.is_ours = true
@@ -2247,10 +2560,29 @@ impl Pass {
         dx.graphics_command_list_set_pipeline_state(list, pipeline)
         var given = Given {}
         give_all(c, slot, mut given, points.shader, points.places, points.given, 0, false)
-        give_all(c, slot, mut given, colors.shader, colors.places, colors.given, 1, false)
-        if given.images.contains(self.into) { panic(DRAWN_INTO) }
-        if points.shader.facts[4] + colors.shader.facts[4] > 0 {
-            bind(c, slot, mut given, false, PICTURES)
+        given
+    }
+    fn go(
+        self,
+        given: Given,
+        has_pictures: bool,
+        vertices: usize,
+        copies: usize,
+        shape: shader.Shape
+    )
+        needs Foreign
+    {
+        few_enough(vertices, copies)
+        let form = match shape {
+            Triangles => 4
+            Strip => 5
+            Lines | shader.Shape.Points => panic("`gpu.direct` paints triangles and strips of them")
+        }
+        for image in given.images { if image != 0 { self.keeps_apart(image) } }
+        var given = given
+        let list = self.commands.list()
+        if has_pictures {
+            bind(self.commands.gpu.core, self.commands.slot, mut given, false, PICTURES)
         }
         dx.graphics_command_list_ia_set_primitive_topology(list, form)
         dx.graphics_command_list_draw_instanced(list, vertices as u32, copies as u32, 0, 0)

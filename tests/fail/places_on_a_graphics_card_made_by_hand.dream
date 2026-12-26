@@ -1,4 +1,6 @@
-use std.shader.{Canvas, Colors, Draws, Held, Picture, Place, Points, Room, Run, Shader, Shadow}
+use std.shader.{
+    Canvas, Colors, Draws, Flat, Held, Numbers, Picture, Place, Points, Room, Run, Shader, Shadow
+}
 use std.shader
 
 struct Fake { all: [f32] }
@@ -33,5 +35,9 @@ fn points(x: Points<f32, u32>) -> Points<f32, u32> { Points { ..x } }
 fn colors(x: Colors<f32, u32>) -> Colors<f32, u32> { Colors { ..x } }
 
 fn code(x: Shader) -> Shader { Shader { group: 1, ..x } }
+
+fn numbers(x: Numbers) -> Numbers { Numbers { ..x } }
+
+fn flat(x: Flat) -> Flat { Flat { ..x } }
 
 fn main() {}

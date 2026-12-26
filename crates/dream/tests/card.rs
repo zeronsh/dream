@@ -7,7 +7,7 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 20] = ["pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists"];
+const PROGRAMS: [&str; 22] = ["pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "gpu_surfaces", "gpu_surfaces_wrong"];
 
 const NOT_FOR_DIRECT3D: [&str; 4] = ["gpu_rooms", "gpu_quiet", "gpu_frames", "gpu_meshes"];
 
@@ -119,6 +119,26 @@ fn checked_by_microsoft(tool: &std::ffi::OsStr, program: &std::path::Path) -> us
     shaders.len()
 }
 
+fn runs_in_wine(dir: &std::path::Path, direct3d: &std::path::Path, name: &str) {
+    for part in ["d3d12.dll", "d3d12core.dll"] {
+        if !dir.join(part).exists() {
+            std::fs::copy(direct3d.join(part), dir.join(part)).unwrap();
+        }
+    }
+    let mut run = Command::new("wine");
+    run.current_dir(dir).arg(format!("{name}.exe")).env("WINEDEBUG", "-all").env("WINEDLLOVERRIDES", "d3d12,d3d12core=n;mscoree=;mshtml=").env("VKD3D_DEBUG", "none").env("VKD3D_SHADER_CACHE_PATH", "0");
+    let o = run.output().unwrap();
+    let (said, wrong) = (String::from_utf8_lossy(&o.stdout).replace('\r', ""), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(said, std::fs::read_to_string(dir.join(format!("{name}.expect"))).unwrap(), "{name} for Windows: {wrong}");
+    match std::fs::read_to_string(dir.join(format!("{name}.panic"))) {
+        Ok(panic) => {
+            let told = panic.trim().replace(&format!("{name}.dream"), &format!("{name}_on_windows.dream"));
+            assert!(!o.status.success() && wrong.lines().any(|l| l.contains(&told)), "{name} for Windows: {wrong}");
+        }
+        Err(_) => assert!(o.status.success(), "{name} for Windows: {wrong}"),
+    }
+}
+
 #[test]
 fn programs_for_a_card_compile_for_windows() {
     let dir = folder("card-of-windows", &repository().join("tests/foreign/linux"));
@@ -135,6 +155,9 @@ fn programs_for_a_card_compile_for_windows() {
         good(built, &there);
         if let Some(tool) = std::env::var_os("DREAM_DXV") {
             assert!(checked_by_microsoft(&tool, &dir.join(&program)) > 0, "{there} holds no shader");
+        }
+        if let Some(direct3d) = std::env::var_os("DREAM_VKD3D") {
+            runs_in_wine(&dir, std::path::Path::new(&direct3d), PROGRAMS[i]);
         }
     });
 }

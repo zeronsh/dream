@@ -80,6 +80,11 @@ fn the_gpu_draws_what_kernels_count_and_reads_its_depths() {
     says("meshes", "drawn");
 }
 
+#[test]
+fn the_gpu_draws_numbers_colors_and_depths_at_once() {
+    says("surfaces", "drawn");
+}
+
 fn ends(name: &str, line: usize) {
     let Some(_held) = chrome() else { return };
     let dir = scratch(name);

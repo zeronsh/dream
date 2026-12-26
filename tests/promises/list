@@ -12,8 +12,9 @@ address actor.roster.Pile.at by packages/actor/src/actor/roster.dream
 address actor.roster.Roster.slots by packages/actor/src/actor/roster.dream
 address actor.roster.Span.free by packages/actor/src/actor/roster.dream
 address gpu.SharedBytes.at by packages/gpu/src/gpu.dream
-address gpu.direct.Buffer.chunk by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
 address gpu.direct.Chunk.at by packages/gpu/src/gpu/direct.dream
+address gpu.direct.Core.filling by packages/gpu/src/gpu/direct.dream
+address gpu.direct.Filling.back by packages/gpu/src/gpu/direct.dream
 address gpu.metal.Block.at by packages/gpu/src/gpu/metal.dream
 address gpu.metal.Chunk.at by packages/gpu/src/gpu/metal.dream
 address gpu.metal.Commands.used by packages/gpu/src/gpu/metal.dream
@@ -626,9 +627,11 @@ sealed std.room.Space by std/room.dream
 sealed std.shader.Canvas by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Colors by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Draws by tests/fail/places_on_a_graphics_card_made_by_hand.dream
+sealed std.shader.Flat by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Group by tests/fail/groups_made_by_hand.dream
 sealed std.shader.Lane by tests/fail/groups_made_by_hand.dream
 sealed std.shader.Lanes by tests/fail/groups_made_by_hand.dream
+sealed std.shader.Numbers by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Own by std/shader.dream
 sealed std.shader.Picture by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Place by tests/fail/places_on_a_graphics_card_made_by_hand.dream

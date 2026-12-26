@@ -205,6 +205,7 @@ objc! {
 }
 
 const IN_FLIGHT: usize = 3
+const MOST_RESTS: usize = 7
 const FIRST_ROOM: usize = 65536
 const MOST_WAITING: usize = 64 << 20
 const ALIGNED: usize = 256
@@ -240,6 +241,9 @@ pub enum Format {
     Coverage
     Wide
     Deep
+    Exact
+    Number
+    Numbers
 }
 
 impl Format {
@@ -249,6 +253,9 @@ impl Format {
             Coverage => 10
             Wide => 115
             Deep => 252
+            Exact => 125
+            Number => 53
+            Numbers => 123
         }
     }
     fn bytes(self) -> usize {
@@ -256,10 +263,16 @@ impl Format {
             Color => 4
             Coverage => 1
             Wide => 8
-            Deep => 4
+            Deep | Number => 4
+            Exact | Numbers => 16
         }
     }
+    fn is_whole(self) -> bool { self == Number || self == Numbers }
+    fn is_blended(self) -> bool { self is Color | Coverage | Wide }
 }
+
+@derive(Eq)
+struct Rest { formats: [Format; MOST_RESTS] = [Color; MOST_RESTS], count: usize = 0 }
 
 @derive(Eq, Debug)
 pub enum Depth {
@@ -333,6 +346,7 @@ struct Block {
     is_blank: bool = false
     is_spent: bool = false
     is_depth: bool = false
+    is_whole: bool = false
 }
 
 struct Chunk { object: usize = 0, at: usize = 0, bytes: usize = 0 }
@@ -345,6 +359,7 @@ struct Made {
     format: Format
     blend: Blend
     has_depth: bool
+    rest: Rest
     state: usize
     next: ptr<Made>?
 }
@@ -443,6 +458,8 @@ pub linear struct Pass {
     height: usize
     format: Format
     into: usize
+    more: [usize; MOST_RESTS]
+    rest: Rest
     depth: usize
     keeps_depth: bool
     set: Settled
@@ -986,7 +1003,8 @@ impl Gpu {
         fragment: (view MTLFunction)?,
         format: Format,
         blend: Blend,
-        has_depth: bool
+        has_depth: bool,
+        rest: Rest = Rest {}
     ) -> Own<MTLRenderPipelineState>
         needs Foreign, Alloc
         fails Problem
@@ -996,10 +1014,12 @@ impl Gpu {
         description.setVertexFunction(vertex)
         if fragment is Some(f) { description.setFragmentFunction(f) }
         if has_depth { description.setDepthAttachmentPixelFormat(Format.Deep.number()) }
-        if format != Deep {
-            let color = description.colorAttachments().objectAtIndexedSubscript(0)
-            color.setPixelFormat(format.number())
-            if blend != Replace {
+        for i in 0..rest.count + 1 {
+            if format == Deep { break }
+            let own = if i == 0 { format } else { rest.formats[i - 1] }
+            let color = description.colorAttachments().objectAtIndexedSubscript(i)
+            color.setPixelFormat(own.number())
+            if blend != Replace && own.is_blended() {
                 let (from, to) = match blend {
                     Replace => (1usize, 0usize)
                     Over => (4, 5)
@@ -1101,9 +1121,7 @@ impl Gpu {
         plan.setHeight(height)
         plan.setStorageMode(OF_THE_CARD)
         plan.setUsage(
-            SAMPLED |
-                DRAWN |
-                if painted && (format == Color || format == Wide) { PAINTED } else { 0 }
+            SAMPLED | DRAWN | if painted && format is Color | Wide | Exact { PAINTED } else { 0 }
         )
         let Some(own) = self.device.newTextureWithDescriptor(plan.get()) else {
             panic("no memory on the GPU for a texture of {width} x {height}")
@@ -1112,7 +1130,8 @@ impl Gpu {
             core: self.core,
             object: own.give_up().address(),
             is_blank: true,
-            is_depth: format == Deep
+            is_depth: format == Deep,
+            is_whole: format.is_whole()
         })
         Texture { block, format, width, height, painted }
     }
@@ -1416,6 +1435,8 @@ impl Commands {
             height: size.1,
             format,
             into,
+            more: [0; MOST_RESTS],
+            rest: Rest {},
             depth,
             keeps_depth,
             set: Settled {}
@@ -1425,11 +1446,12 @@ impl Commands {
         self,
         plan: view MTLRenderPassDescriptor,
         texture: view MTLTexture,
-        clear: [f64; 4]?
+        clear: [f64; 4]?,
+        at: usize = 0
     )
         needs Foreign
     {
-        let color = plan.colorAttachments().objectAtIndexedSubscript(0)
+        let color = plan.colorAttachments().objectAtIndexedSubscript(at)
         color.setTexture(texture)
         color.setStoreAction(KEEPS)
         match clear {
@@ -1491,24 +1513,63 @@ impl Commands {
     ) -> Pass from self
         needs Foreign
     {
-        if into.format == Deep || depth.format != Deep {
-            panic("a picture with colors and one with depths are needed")
+        (move self).draw_all([into], Some(depth), clear, clear_depth, keeps_depth)
+    }
+    pub fn draw_all(
+        move self,
+        into: [view Texture],
+        depth: view Texture? = None,
+        clear: [f64; 4]? = None,
+        clear_depth: f64? = Some(1.0),
+        keeps_depth: bool = true
+    ) -> Pass from self
+        needs Foreign
+    {
+        if into.len == 0 || into.len > MOST_RESTS + 1 {
+            panic("{into.len} pictures at once are not what a graphics card draws into")
         }
-        if into.width != depth.width || into.height != depth.height {
-            panic("the picture has {into.width} x {into.height}, its depths {depth.width} x {depth.height}")
+        let first = into[0]
+        var rest = Rest { count: into.len - 1 }
+        var more = [0usize; MOST_RESTS]
+        for i in 0..into.len {
+            let t = into[i]
+            if t.format == Deep { panic("depths are drawn with `draw_depth`") }
+            if t.width != first.width || t.height != first.height {
+                panic("pictures of {first.width} x {first.height} and {t.width} x {t.height} are not drawn at once")
+            }
+            for other in into[..i] {
+                if other.block == t.block { panic("a picture is there twice to be drawn into") }
+            }
+            if i > 0 {
+                rest.formats[i - 1] = t.format
+                more[i - 1] = t.block
+            }
         }
         let plan = MTLRenderPassDescriptor.new()
         defer plan.release()
-        self.colors_into(plan.get(), self.target(into.block, clear is Some(_)), clear)
-        self.depths_into(plan.get(), depth.block, clear_depth, keeps_depth)
-        (move self).starts_drawing(
+        for i in 0..into.len {
+            self.colors_into(plan.get(), self.target(into[i].block, clear is Some(_)), clear, i)
+        }
+        var deep = 0usize
+        if depth is Some(d) {
+            if d.format != Deep { panic("a picture with depths is needed") }
+            if d.width != first.width || d.height != first.height {
+                panic("the pictures have {first.width} x {first.height}, their depths {d.width} x {d.height}")
+            }
+            self.depths_into(plan.get(), d.block, clear_depth, keeps_depth)
+            deep = d.block
+        }
+        var pass = (move self).starts_drawing(
             plan.get(),
-            (into.width, into.height),
-            into.format,
-            into.block,
-            depth.block,
+            (first.width, first.height),
+            first.format,
+            first.block,
+            deep,
             keeps_depth
         )
+        pass.more = more
+        pass.rest = rest
+        pass
     }
     pub fn draw_depth(move self, depth: Texture, clear: f64? = Some(1.0)) -> Pass from self
         needs Foreign
@@ -1581,7 +1642,8 @@ fn known(
     second: usize,
     format: Format,
     blend: Blend,
-    has_depth: bool
+    has_depth: bool,
+    rest: Rest
 ) -> usize? {
     var next = look(core).made
     while next is Some(at) {
@@ -1590,7 +1652,8 @@ fn known(
             m.second == second &&
             m.format == format &&
             m.blend == blend &&
-            m.has_depth == has_depth
+            m.has_depth == has_depth &&
+            m.rest == rest
         {
             return Some(m.state)
         }
@@ -1699,7 +1762,7 @@ fn kernel_of(gpu: Gpu, shader: Shader) -> view MTLComputePipelineState from gpu
     needs Foreign
 {
     let first = shader.key()
-    if known(gpu.core, first, 0, Color, Replace, false) is Some(state) {
+    if known(gpu.core, first, 0, Color, Replace, false, Rest {}) is Some(state) {
         return object<MTLComputePipelineState>(state)
     }
     let function = function_of(gpu, shader)
@@ -1716,6 +1779,7 @@ fn kernel_of(gpu: Gpu, shader: Shader) -> view MTLComputePipelineState from gpu
         format: Color,
         blend: Replace,
         has_depth: false,
+        rest: Rest {},
         state,
         next
     })
@@ -1728,22 +1792,24 @@ fn pipeline_of(
     colors: (view Shader)?,
     format: Format,
     blend: Blend,
-    has_depth: bool
+    has_depth: bool,
+    rest: Rest
 ) -> view MTLRenderPipelineState from gpu
     needs Foreign
 {
     let first = points.key()
     let second = key_of(colors)
-    if known(gpu.core, first, second, format, blend, has_depth) is Some(state) {
+    if known(gpu.core, first, second, format, blend, has_depth, rest) is Some(state) {
         return object<MTLRenderPipelineState>(state)
     }
     provide Alloc = in_heap(heap_of(gpu.core))
     let made = match colors {
         Some(colors) => {
+            colors_fit(colors, format, rest, has_depth, blend)
             let (vertex, fragment) = both_of(gpu, points, colors)
             defer vertex.release()
             defer fragment.release()
-            try gpu.drawn_by(vertex.get(), Some(fragment.get()), format, blend, has_depth)
+            try gpu.drawn_by(vertex.get(), Some(fragment.get()), format, blend, has_depth, rest)
         }
         None => {
             let vertex = function_of(gpu, points)
@@ -1756,8 +1822,18 @@ fn pipeline_of(
     }
     let state = state.give_up().address()
     let next = look(gpu.core).made
-    remember(gpu.core, Made { first, second, format, blend, has_depth, state, next })
+    remember(gpu.core, Made { first, second, format, blend, has_depth, rest, state, next })
     object<MTLRenderPipelineState>(state)
+}
+
+fn colors_fit(shader: Shader, format: Format, rest: Rest, has_depth: bool, blend: Blend) {
+    var whole = format.is_whole() as u32
+    var mixed = format.is_blended() as u32
+    for i in 0..rest.count {
+        whole |= (rest.formats[i].is_whole() as u32) << (i + 1) as u32
+        mixed |= (rest.formats[i].is_blended() as u32) << (i + 1) as u32
+    }
+    shader.check_targets(rest.count + 1, whole, mixed, has_depth, blend)
 }
 
 fn key_of(shader: (view Shader)?) -> usize {
@@ -1812,8 +1888,8 @@ impl Started for Draws {
 
 impl Drawn for Texture {
     fn canvas_on_card(mut self) -> Canvas {
-        if !self.painted || self.format == Coverage || self.format == Deep {
-            panic("a kernel paints pictures of `Color` or `Wide` that were made with `painted: true`")
+        if !self.painted || !(self.format is Color | Wide | Exact) {
+            panic("a kernel paints pictures of `Color`, `Wide` or `Exact` that were made with `painted: true`")
         }
         Canvas.on_card(self.block, self.width, self.height)
     }
@@ -1828,8 +1904,9 @@ fn in_reach(at: usize, places: usize) {
 }
 
 fn must_fit_kind(shader: Shader, buffers: usize, i: usize, block: usize) {
-    if (shader.facts[PLACES_FROM + buffers + i] == 1) != block_at(block).is_depth {
-        panic("a function takes a picture of depths as `Shadow` and one of colors as `Picture`")
+    let kind = shader.facts[PLACES_FROM + buffers + i]
+    if (kind == 1) != block_at(block).is_depth || (kind == 2) != block_at(block).is_whole {
+        panic("a function takes a picture of depths as `Shadow`, one of whole numbers as `Numbers` and one of colors as `Picture`")
     }
 }
 
@@ -1886,7 +1963,10 @@ impl Pass {
     fn shown(self, block: usize) -> usize
         needs Foreign
     {
-        if block == self.into || block == self.depth {
+        if block == self.into ||
+            block == self.depth ||
+            self.more[..self.rest.count].contains(block)
+        {
             panic("a texture is read while it is drawn into")
         }
         show_block(self.commands.gpu.core, self.commands.slot, block)
@@ -1974,7 +2054,8 @@ impl Pass {
     {
         if self.set.takes_shaders(points.key(), key_of(colors), blend) {
             let gpu = self.commands.gpu
-            let state = pipeline_of(gpu, points, colors, self.format, blend, self.depth != 0)
+            let state =
+                pipeline_of(gpu, points, colors, self.format, blend, self.depth != 0, self.rest)
             self.encoder.setRenderPipelineState(state)
         }
         if self.depth != 0 && self.set.depth != Some(depth) {

@@ -1,0 +1,31 @@
+error[E0911]: this function runs on the graphics card, but it returns `[u32; 5]` for a picture: a pixel is one to four `f32` or `u32`, `[f32; 4]` or `[u32; 2]`
+  --> tests/fail/what_a_fragment_draws_into.dream:24:1
+   |
+24 | @shader.fragment
+   | ^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but it returns `[u8; 4]` for a picture: a pixel is one to four `f32` or `u32`, `[f32; 4]` or `[u32; 2]`
+  --> tests/fail/what_a_fragment_draws_into.dream:27:1
+   |
+27 | @shader.fragment
+   | ^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but it draws into 9 pictures at once; it can draw into 8
+  --> tests/fail/what_a_fragment_draws_into.dream:30:1
+   |
+30 | @shader.fragment
+   | ^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but it sets the depth twice
+  --> tests/fail/what_a_fragment_draws_into.dream:35:1
+   |
+35 | @shader.fragment
+   | ^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but it returns nothing for a picture
+  --> tests/fail/what_a_fragment_draws_into.dream:40:1
+   |
+40 | @shader.fragment
+   | ^^^^^^^^^^^^^^^^
+
+5 errors; `dream explain E0911` tells more

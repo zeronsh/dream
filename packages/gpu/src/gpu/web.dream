@@ -4,8 +4,8 @@ use std.intrinsics.{addr_of, size_of, slice_ptr, str_bytes}
 use std.macros.{Code, Field, MacroError, Type}
 use std.mem.Plain
 use std.shader.{
-    Canvas, Colors, Drawn, Held, Holder, Kept, Place, Points, Run, Shader, Shown, Started,
-    WORDS_OF_DRAW
+    Canvas, Colors, Drawn, Held, Holder, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown,
+    Started, WORDS_OF_DRAW
 }
 pub use std.shader.{Blend, Shape}
 use std.rt.panic
@@ -52,7 +52,7 @@ foreign "dream"
     fn gpu_wait(behind: u32, ticket: u32)
     fn gpu_zero(buffer: i32)
     fn gpu_copy(from: i32, to: i32, size: usize)
-    fn gpu_begin_in(color: i32, depth: i32, at: ptr<f32>, how: u32)
+    fn gpu_begin_in(colors: ptr<i32>, count: u32, depth: i32, at: ptr<f64>, how: u32)
     fn gpu_paint_told(
         points: ptr<u32>,
         colors: ptr<u32>,
@@ -150,7 +150,7 @@ pub service Gpu {
     @internal
     fn copy(from: i32, to: i32, size: usize)
     @internal
-    fn begin_in(color: i32, depth: i32, clear: [f32; 4], how: u32)
+    fn begin_in(colors: [i32], depth: i32, clear: [f64; 4], how: u32)
     @internal
     fn paint_told(points: [u32], colors: [u32], how: u32, indices: i32, draws: i32, count: u32)
 }
@@ -285,8 +285,8 @@ impl Gpu for PageGpu {
     }
     fn zero(self, buffer: i32) { gpu_zero(buffer) }
     fn copy(self, from: i32, to: i32, size: usize) { gpu_copy(from, to, size) }
-    fn begin_in(self, color: i32, depth: i32, clear: [f32; 4], how: u32) {
-        gpu_begin_in(color, depth, slice_ptr(clear), how)
+    fn begin_in(self, colors: [i32], depth: i32, clear: [f64; 4], how: u32) {
+        gpu_begin_in(slice_ptr(colors), colors.len as u32, depth, slice_ptr(clear), how)
     }
     fn paint_told(
         self,
@@ -351,7 +351,7 @@ impl Gpu for FakeGpu {
     fn wait(self, behind: u32) {}
     fn zero(self, buffer: i32) {}
     fn copy(self, from: i32, to: i32, size: usize) {}
-    fn begin_in(mut self, color: i32, depth: i32, clear: [f32; 4], how: u32) { self.frames += 1 }
+    fn begin_in(mut self, colors: [i32], depth: i32, clear: [f64; 4], how: u32) { self.frames += 1 }
     fn paint_told(
         mut self,
         points: [u32],
@@ -463,13 +463,13 @@ impl Started for Draws {
 }
 
 impl Shown for Texture {
-    fn picture_on_card(self) -> Place { Place.on_card(self.handle as usize, 0) }
+    fn picture_on_card(self) -> Place { Place.on_card(self.handle as usize, self.format.kind()) }
 }
 
 impl Drawn for Texture {
     fn canvas_on_card(mut self) -> Canvas {
         if !self.painted {
-            panic("a kernel paints pictures of `Color` or `Wide` that were made with `painted: true`")
+            panic("a kernel paints pictures of `Color`, `Wide` or `Exact` that were made with `painted: true`")
         }
         Canvas.on_card(self.handle as usize, self.width as usize, self.height as usize)
     }
@@ -501,6 +501,10 @@ fn ask(mut all: [u32; ASKED], shader: Shader, places: [Place; 8], given: usize, 
                 all[7 + i * 3] = 2
                 all[8 + i * 3] = p.first as u32
                 all[9 + i * 3] = p.bytes as u32
+                let buffers = shader.facts[3] as usize
+                if i >= buffers && shader.facts[PLACES_FROM + i] as usize != p.bytes {
+                    panic("a function takes a picture of depths as `Shadow`, one of whole numbers as `Numbers` and one of colors as `Picture`")
+                }
             }
         }
     }
@@ -526,6 +530,9 @@ pub enum Format {
     Coverage
     Wide
     Deep
+    Exact
+    Number
+    Numbers
 }
 
 impl Format {
@@ -535,6 +542,9 @@ impl Format {
             Coverage => 1
             Wide => 2
             Deep => 3
+            Exact => 4
+            Number => 5
+            Numbers => 6
         }
     }
     fn bytes(self) -> usize {
@@ -542,9 +552,13 @@ impl Format {
             Color => 4
             Coverage => 1
             Wide => 8
-            Deep => 4
+            Deep | Number => 4
+            Exact | Numbers => 16
         }
     }
+    fn is_whole(self) -> bool { self == Number || self == Numbers }
+    fn is_blended(self) -> bool { self is Color | Coverage | Wide }
+    fn kind(self) -> usize { if self == Deep { 1 } else if self.is_whole() { 2 } else { 0 } }
 }
 
 @derive(Eq, Debug)
@@ -608,8 +622,8 @@ impl Texture {
         if width == 0 || height == 0 || width > 8192 || height > 8192 {
             panic("a texture of {width} x {height} does not exist")
         }
-        if painted && (format is Coverage || format is Deep) {
-            panic("a kernel paints pictures of `Color` or `Wide`")
+        if painted && !(format is Color | Wide | Exact) {
+            panic("a kernel paints pictures of `Color`, `Wide` or `Exact`")
         }
         let (width, height) = (width as u32, height as u32)
         Texture {
@@ -756,7 +770,12 @@ pub comptime fn derive_wgsl(t: Type) -> Code
     var at = 0usize
     var widest = 4usize
     for f in t.fields {
-        if f.name == "0" { fail MacroError { msg: "a shader reads a field by its name: give the fields of `{t.name}` names", span: f.span } }
+        if f.name == "0" {
+            fail MacroError {
+                msg: "a shader reads a field by its name: give the fields of `{t.name}` names",
+                span: f.span
+            }
+        }
         let s = spot_of(t, f)?
         let place = (at + s.align - 1) / s.align * s.align
         if place != at {
@@ -943,6 +962,10 @@ impl ComputePipeline {
 pub struct DrawPass {
     has_pipeline: bool
     indices: usize
+    count: usize = 1
+    whole: u32 = 0
+    mixed: u32 = 1
+    has_depth: bool = false
     first: [u32; ASKED] = [0; ASKED]
     second: [u32; ASKED] = [0; ASKED]
 }
@@ -997,7 +1020,8 @@ impl DrawPass {
         self.indices = buffer.len
         Gpu.set_indices(buffer.handle)
     }
-    fn asks<S, G, F>(mut self, points: Points<S, G>, colors: Colors<S, F>) {
+    fn asks<S, G, F>(mut self, points: Points<S, G>, colors: Colors<S, F>, blend: Blend) {
+        colors.shader.check_targets(self.count, self.whole, self.mixed, self.has_depth, blend)
         let (given, own) = (addr_of(points.given).address(), addr_of(colors.given).address())
         self.has_pipeline = false
         ask(mut self.first, points.shader, points.places, given, size_of<G>())
@@ -1036,7 +1060,7 @@ impl DrawPass {
         needs Gpu
     {
         if vertices == 0 || copies == 0 { return }
-        self.asks(points, colors)
+        self.asks(points, colors, blend)
         let how = look_of(shape, blend, culls, depth)
         Gpu.paint(self.first, self.second, how, vertices as u32, copies as u32)
     }
@@ -1068,7 +1092,7 @@ impl DrawPass {
         needs Gpu
     {
         self.has_all(indices, draws)
-        self.asks(points, colors)
+        self.asks(points, colors, blend)
         let how = look_of(Triangles, blend, culls, depth)
         let count = draws.len as u32
         Gpu.paint_told(self.first, self.second, how, indices.handle, draws.words.handle, count)
@@ -1163,16 +1187,17 @@ pub fn render<E>(target: Target, body: once fn(mut DrawPass) fails E)
 {
     Gpu.begin(target.clear.parts(), target.samples, target.depth)
     defer Gpu.end()
-    var pass = DrawPass { has_pipeline: false, indices: 0 }
+    var pass = DrawPass { has_pipeline: false, indices: 0, has_depth: target.depth }
     body(mut pass)?
 }
 
+const MOST_TARGETS: usize = 8
 const CLEARS_COLOR: u32 = 1
 const KEEPS_DEPTH: u32 = 2
 
 fn drawn_in<E>(
-    color: i32,
-    depth: i32,
+    into: [view Texture],
+    depth: view Texture?,
     clear: [f64; 4]?,
     how: u32,
     body: once fn(mut DrawPass) fails E
@@ -1180,11 +1205,21 @@ fn drawn_in<E>(
     needs Gpu
     fails E
 {
-    let c = clear.or([0.0; 4])
+    var colors = [0i32; MOST_TARGETS]
+    var pass = DrawPass { has_pipeline: false, indices: 0, count: into.len, mixed: 0 }
+    for i in 0..into.len {
+        colors[i] = into[i].handle
+        pass.whole |= (into[i].format.is_whole() as u32) << i as u32
+        pass.mixed |= (into[i].format.is_blended() as u32) << i as u32
+    }
+    var deep = 0i32
+    if depth is Some(d) {
+        deep = d.handle
+        pass.has_depth = true
+    }
     let how = how | if clear is Some(_) { CLEARS_COLOR } else { 0 }
-    Gpu.begin_in(color, depth, [c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32], how)
+    Gpu.begin_in(colors[..into.len], deep, clear.or([0.0; 4]), how)
     defer Gpu.end()
-    var pass = DrawPass { has_pipeline: false, indices: 0 }
     body(mut pass)?
 }
 
@@ -1193,7 +1228,7 @@ pub fn draw_into<E>(into: Texture, clear: [f64; 4]?, body: once fn(mut DrawPass)
     fails E
 {
     if into.format is Deep { panic("depths are drawn with `draw_depth`") }
-    drawn_in(into.handle, 0, clear, 0, body)?
+    drawn_in([into], None, clear, 0, body)?
 }
 
 pub fn draw_with<E>(
@@ -1206,14 +1241,40 @@ pub fn draw_with<E>(
     needs Gpu
     fails E
 {
-    if into.format is Deep || !(depth.format is Deep) {
-        panic("a picture with colors and one with depths are needed")
+    draw_all([into], Some(depth), clear, keeps_depth, body)?
+}
+
+pub fn draw_all<E>(
+    into: [view Texture],
+    depth: view Texture?,
+    clear: [f64; 4]?,
+    keeps_depth: bool,
+    body: once fn(mut DrawPass) fails E
+)
+    needs Gpu
+    fails E
+{
+    if into.len == 0 || into.len > MOST_TARGETS {
+        panic("{into.len} pictures at once are not what a graphics card draws into")
     }
-    if into.width != depth.width || into.height != depth.height {
-        panic("the picture has {into.width} x {into.height}, its depths {depth.width} x {depth.height}")
+    let (width, height) = (into[0].width, into[0].height)
+    for i in 0..into.len {
+        let t = into[i]
+        if t.format is Deep { panic("depths are drawn with `draw_depth`") }
+        if t.width != width || t.height != height {
+            panic("pictures of {width} x {height} and {t.width} x {t.height} are not drawn at once")
+        }
+        for other in into[..i] {
+            if other.handle == t.handle { panic("a picture is there twice to be drawn into") }
+        }
     }
-    let how = if keeps_depth { KEEPS_DEPTH } else { 0 }
-    drawn_in(into.handle, depth.handle, clear, how, body)?
+    if depth is Some(d) {
+        if !(d.format is Deep) { panic("a picture with depths is needed") }
+        if d.width != width || d.height != height {
+            panic("the pictures have {width} x {height}, their depths {d.width} x {d.height}")
+        }
+    }
+    drawn_in(into, depth, clear, if keeps_depth { KEEPS_DEPTH } else { 0 }, body)?
 }
 
 pub fn draw_depth<E>(depth: Texture, body: once fn(mut DrawPass) fails E)
@@ -1221,7 +1282,7 @@ pub fn draw_depth<E>(depth: Texture, body: once fn(mut DrawPass) fails E)
     fails E
 {
     if !(depth.format is Deep) { panic("a picture with depths is needed") }
-    drawn_in(0, depth.handle, None, KEEPS_DEPTH, body)?
+    drawn_in([], Some(depth), None, KEEPS_DEPTH, body)?
 }
 
 pub fn wait(behind: usize = 0)
