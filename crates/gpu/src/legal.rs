@@ -6,6 +6,7 @@ use dream_ir::entries::enter_loops_at_one_place;
 use dream_ir::{
     BinOp, Block, Builder, Callee, CastOp, Cc, FuncAttrs, FuncId, Function, Inst, InstId, Mem, Module, Order, Param, RmwOp, Sig, Term, TrapCode, Type, UnOp, Value,
 };
+use dream_opt::facts::{Fact, transfer};
 
 pub const TROUBLE: &str = "gpu.trouble";
 pub const PUT: [&str; 3] = ["gpu.put8", "gpu.put16", "gpu.put32"];
@@ -32,6 +33,15 @@ pub struct Trouble {
 struct Form {
     terms: Vec<(Value, u32)>,
     disp: i64,
+}
+
+const LEVELS_ASKED: usize = 5;
+
+fn fact(f: &Function, v: Value, levels: usize) -> Fact {
+    match f.def_inst(v) {
+        Some(op) if levels > 0 => transfer(f, &op, f.ty(v), |x| fact(f, x, levels - 1)),
+        _ => Fact::top(f.ty(v)),
+    }
 }
 
 impl Form {
@@ -469,6 +479,9 @@ impl Legal<'_> {
                 let words = self.packed(a);
                 let all = self.unpacked(to, &words);
                 self.set(r, all);
+            }
+            Cast(CastOp::SiToFp | CastOp::UiToFp, Type::F32, a) if self.old.ty(a) == Type::I64 && fact(self.old, a, LEVELS_ASKED).umax <= u32::MAX as u64 => {
+                self.each(r, &[a], |s, p| Part { ty: Type::F32, lo: s.b.cast(CastOp::UiToFp, Type::F32, p[0].lo), hi: Value::NONE });
             }
             Cast(o, _, a) => {
                 if self.old.ty(a).scalar() == Type::F64 {

@@ -1,6 +1,8 @@
 mod common;
 use common::slices::{Said, Whole, generate, strictly};
-use dream_gpu::{Target, Vulkan};
+use common::slices::{Kernel, Use, kernel};
+use dream_gpu::{Target, Tongue, Vulkan};
+use dream_interp::rng::Rng;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -469,4 +471,371 @@ fn an_element_is_read_and_written_as_a_whole_across_another_buffer() {
         let (same, another) = (count(body, "v2", of), count(body, "v3", of));
         assert!(another + 3 <= same, "{another} and {same} in\n{body}");
     }
+}
+
+#[test]
+fn a_sum_that_fits_a_word_becomes_a_float_as_a_word() {
+    let made = |past: i64| {
+        let text = format!("func @shader(v0: i32, v1: ptr noalias nonnull, v2: ptr noalias nonnull align 4) {{
+b0:
+  v3 = load.i32 v1 + 0 align 4
+  v4 = cmp.ult v0, v3
+  br v4, b1, b2
+b1:
+  v5 = load.i32 v1 + 8 align 4
+  v6 = iconst.i32 1
+  v7 = or v5, v6
+  v8 = urem v0, v7
+  v9 = zext.i64 v8
+  v10 = iconst.i64 {past}
+  v11 = add v9, v10
+  v12 = sitofp.f32 v11
+  v13 = zext.i64 v0
+  v14 = addr v2 + v13 * 4 + 0
+  store v12, v14 + 0 align 4
+  jump b2
+b2:
+  ret
+}}
+");
+        kernel(&text, 5, 2, &[(Use::Own, 4, &[0; 20])], &[u32::MAX])
+    };
+    let leading = |past: i64| {
+        let k = made(past);
+        let w = Whole::of(&k, &Target::Text(Tongue::Wgsl)).unwrap();
+        w.given(&k.given).unwrap().0.text.matches("countLeadingZeros").count()
+    };
+    for past in [1, 2, 200, (1 << 32) - 1, 1 << 32, -1, -7] {
+        stays_inside(made(past));
+    }
+    assert_eq!([leading(1), leading(2), leading(-1)].map(|n| n > 0), [false, true, true]);
+}
+
+fn own_element(size: u32, body: &str) -> Kernel {
+    let text = format!("func @shader(v0: i32, v1: ptr noalias nonnull, v2: ptr noalias nonnull align 4, v3: ptr noalias nonnull align 4) {{
+b0:
+  v4 = load.i32 v1 + 0 align 4
+  v5 = cmp.ult v0, v4
+  br v5, b1, b9
+b1:
+  v6 = zext.i64 v0
+  v7 = addr v2 + v6 * {size} + 0
+  v8 = load.i32 v1 + 12 align 4
+  v9 = iconst.i32 3
+{body}
+b9:
+  ret
+}}
+");
+    let count = 40;
+    let own: Vec<u8> = (0..count * size / 4).flat_map(|k| (((k * 5 + k / 7) % 11) as f32 * 0.5 - 2.0).to_bits().to_le_bytes()).collect();
+    let other: Vec<u8> = (0..30u32).flat_map(|k| (k % 5).to_le_bytes()).collect();
+    kernel(&text, count, 8, &[(Use::Own, size, &own), (Use::Read, 4, &other)], &[7])
+}
+
+fn loads_and_stores(k: &Kernel) -> (usize, usize) {
+    const BUFFER: u32 = 12;
+    let w = whole(k).unwrap();
+    let (s, _) = w.given(&k.given).unwrap();
+    let mut orders = vec![];
+    let mut at = 5;
+    while at < s.words.len() {
+        let n = (s.words[at] >> 16) as usize;
+        orders.push((s.words[at] & 0xffff, &s.words[at + 1..at + n]));
+        at += n;
+    }
+    let place = |id: u32| orders.iter().any(|(op, w)| *op == 71 && w[0] == id && w[1..] == [33, 0]);
+    let own: Vec<u32> = orders.iter().filter(|(op, w)| *op == 65 && place(w[2])).map(|(_, w)| w[1]).collect();
+    assert!(orders.iter().any(|(op, w)| *op == 59 && w[2] == BUFFER && place(w[1])));
+    let of = |wanted: u32, k: usize| orders.iter().filter(|(op, w)| *op == wanted && own.contains(&w[k])).count();
+    (of(61, 2), of(62, 0))
+}
+
+const TURNS: &str = "  v10 = load.f32 v7 + 12 align 4
+  v11 = fconst.f32 0x3f800000
+  v12 = fadd v10, v11
+  store v12, v7 + 12 align 4
+  v13 = fconst.f32 0x40000000
+  v14 = fcmp.olt v13, v12
+  br v14, b2, b3
+b2:
+  v20 = load.i32 v7 + 28 align 4
+  v21 = add v20, v9
+  store v21, v7 + 28 align 4
+  v22 = fconst.f32 0x0
+  store v22, v7 + 12 align 4
+  jump b9
+b3:
+  v30 = load.f32 v7 + 0 align 4
+  v31 = load.f32 v7 + 4 align 4
+  v32 = load.f32 v7 + 8 align 4
+  v33 = load.f32 v7 + 16 align 4
+  v34 = load.f32 v7 + 20 align 4
+  v35 = load.f32 v7 + 24 align 4
+  v36 = fadd v30, v33
+  v37 = fadd v31, v34
+  v38 = fadd v32, v35
+  store v36, v7 + 0 align 4
+  store v37, v7 + 4 align 4
+  store v38, v7 + 8 align 4
+  v39 = fcmp.olt v37, v11
+  br v39, b4, b9
+b4:
+  v40 = fsub v11, v37
+  store v40, v7 + 4 align 4
+  store v36, v7 + 16 align 4
+  store v32, v7 + 20 align 4
+  jump b9";
+
+#[test]
+fn a_lane_loads_its_element_once_and_stores_it_once_on_every_way_out() {
+    let k = own_element(32, TURNS);
+    let made = loads_and_stores(&k);
+    stays_inside(k);
+    assert_eq!(made, (2, 5), "two parts are loaded, one or both are stored on three ways out");
+}
+
+#[test]
+fn an_element_stays_in_memory_where_another_lane_or_no_lane_may_have_it() {
+    let next = TURNS.replace("  v20 = load.i32 v7 + 28 align 4", "  v23 = iconst.i32 1\n  v24 = xor v0, v23\n  v25 = zext.i64 v24\n  v26 = addr v2 + v25 * 32 + 0\n  v20 = load.i32 v26 + 28 align 4");
+    let held = |body: &str| loads_and_stores(&own_element(32, body));
+    assert!(held(&next).1 > held(TURNS).1, "another lane reads it");
+    let maybe = "  v10 = cmp.ult v8, v0
+  br v10, b2, b3
+b2:
+  v11 = load.f32 v7 + 0 align 4
+  v12 = fadd v11, v11
+  store v12, v7 + 0 align 4
+  v13 = fcmp.olt v12, v11
+  br v13, b4, b3
+b4:
+  store v11, v7 + 4 align 4
+  store v12, v7 + 8 align 4
+  jump b3
+b3:
+  v14 = iconst.i32 20
+  v15 = cmp.ult v0, v14
+  br v15, b5, b9
+b5:
+  v16 = load.f32 v7 + 8 align 4
+  v17 = fadd v16, v16
+  store v17, v7 + 4 align 4
+  jump b9";
+    let k = own_element(16, maybe);
+    let made = loads_and_stores(&k);
+    stays_inside(k);
+    assert_eq!(made.0, 2, "no lane loads before it is known that it loads or stores");
+}
+
+#[test]
+fn a_piece_is_whole_only_where_it_is_read_anyway() {
+    let one = "  v10 = load.f32 v7 + 4 align 4
+  v11 = fadd v10, v10
+  store v11, v7 + 4 align 4
+  jump b9";
+    let only_put = "  v10 = xor v0, v9
+  store v10, v7 + 0 align 4
+  store v9, v7 + 4 align 4
+  jump b9";
+    let leaves = "  v10 = load.i32 v7 + 12 align 4
+  v11 = cmp.eq v10, v9
+  br v11, b9, b2
+b2:
+  v12 = load.i32 v7 + 20 align 4
+  v13 = add v12, v10
+  store v13, v7 + 20 align 4
+  store v9, v7 + 12 align 4
+  jump b9";
+    let stops = "  v10 = load.i32 v7 + 12 align 4
+  v11 = zext.i64 v0
+  v12 = load.i32 v1 + 8 align 4
+  v13 = zext.i64 v12
+  v14 = cmp.ult v11, v13
+  check.bounds v14
+  v15 = addr v3 + v11 * 4 + 0
+  v16 = load.i32 v15 + 0 align 4
+  v17 = add v16, v10
+  store v17, v7 + 12 align 4
+  jump b9";
+    for (body, size, wanted) in [(one, 16, (1, 1)), (one, 20, (1, 1)), (only_put, 16, (0, 1)), (leaves, 32, (2, 2)), (stops, 16, (1, 1))] {
+        let k = own_element(size, body);
+        assert_eq!(loads_and_stores(&k), wanted, "{size} bytes\n{body}");
+        stays_inside(k);
+    }
+    let whole_ones = |size: u32, body: &str| common::slices::stores_of_four(&whole(&own_element(size, body)).unwrap());
+    let all = [whole_ones(16, one), whole_ones(20, one), whole_ones(16, only_put), whole_ones(32, leaves), whole_ones(16, stops)];
+    assert_eq!(all, [1, 0, 0, 0, 1]);
+}
+
+#[test]
+fn an_element_that_a_loop_changes_ends_as_it_should_and_a_stop_is_named() {
+    let body = "  v10 = iconst.i32 0
+  v11 = iconst.i32 1
+  v12 = load.i32 v7 + 0 align 4
+  jump b2(v10)
+b2(v13: i32):
+  v14 = zext.i64 v13
+  v15 = load.i32 v1 + 8 align 4
+  v16 = zext.i64 v15
+  v25 = cmp.ult v14, v16
+  check.bounds v25
+  v17 = addr v3 + v14 * 4 + 0
+  v18 = load.i32 v17 + 0 align 4
+  store v18, v7 + 4 align 4
+  v19 = load.i32 v7 + 8 align 4
+  v20 = add v19, v18
+  store v20, v7 + 8 align 4
+  v21 = cmp.eq v18, v9
+  br v21, b3, b4
+b3:
+  store v20, v7 + 0 align 4
+  jump b4
+b4:
+  v22 = add v13, v11
+  v23 = and v0, v8
+  v24 = cmp.ult v22, v23
+  br v24, b2(v22), b9";
+    let mut k = own_element(16, body);
+    k.turns = false;
+    for (places, stops) in [(30u32, false), (4, true)] {
+        k.slices[1].len = places;
+        k.slices[1].bytes.truncate(places as usize * 4);
+        k.given[8..12].copy_from_slice(&places.to_le_bytes());
+        assert_eq!(common::slices::expected(&k).unwrap().traps.is_empty(), !stops);
+        stays_inside(k.clone());
+    }
+}
+
+struct OwnBody {
+    r: Rng,
+    text: String,
+    next: u32,
+    blocks: u32,
+    size: u32,
+    known: Vec<String>,
+}
+
+impl OwnBody {
+    fn value(&mut self, op: &str) -> String {
+        self.next += 1;
+        let v = format!("v{}", self.next);
+        self.text += &format!("  {v} = {op}\n");
+        v
+    }
+    fn block(&mut self) -> u32 {
+        self.blocks += 1;
+        self.blocks
+    }
+    fn some(&mut self) -> String {
+        let n = self.known.len();
+        self.known[self.r.below(n)].clone()
+    }
+    fn place(&mut self) -> String {
+        let far = self.r.below(self.size as usize / 4) as u32 * 4;
+        format!("v7 + {far}")
+    }
+    fn step(&mut self) {
+        let of = self.place();
+        match self.r.below(5) {
+            0 => {
+                let v = self.value(&format!("load.i32 {of} align 4"));
+                self.known.push(v);
+            }
+            1 => {
+                let f = self.value(&format!("load.f32 {of} align 4"));
+                let f = self.value(&format!("fadd {f}, {f}"));
+                let to = self.place();
+                self.text += &format!("  store {f}, {to} align 4\n");
+            }
+            2 => {
+                let (a, b) = (self.some(), self.some());
+                let op = self.r.pick(&["add", "xor", "and", "mul"]);
+                let v = self.value(&format!("{op} {a}, {b}"));
+                self.known.push(v);
+            }
+            _ => {
+                let v = self.some();
+                self.text += &format!("  store {v}, {of} align 4\n");
+            }
+        }
+    }
+    fn condition(&mut self) -> String {
+        let (a, b) = (self.some(), self.some());
+        let a = self.value(&format!("and {a}, v9"));
+        let b = self.value(&format!("and {b}, v8"));
+        let cc = self.r.pick(&["ult", "eq", "slt", "ne"]);
+        self.value(&format!("cmp.{cc} {a}, {b}"))
+    }
+    fn part(&mut self, depth: u32) {
+        for _ in 0..self.r.range(1, 4) {
+            let held = self.known.len();
+            match self.r.below(if depth < 3 { 9 } else { 6 }) {
+                0..=5 => self.step(),
+                6 => {
+                    let (go, on, c) = (self.block(), self.block(), self.condition());
+                    self.text += &format!("  br {c}, b{go}, b{on}\nb{go}:\n");
+                    self.part(depth + 1);
+                    let to = if self.r.chance(30) { 9 } else { on };
+                    self.text += &format!("  jump b{to}\nb{on}:\n");
+                    self.known.truncate(held);
+                }
+                7 => {
+                    let (a, b, on, c) = (self.block(), self.block(), self.block(), self.condition());
+                    self.text += &format!("  br {c}, b{a}, b{b}\nb{a}:\n");
+                    self.part(depth + 1);
+                    self.known.truncate(held);
+                    self.text += &format!("  jump b{on}\nb{b}:\n");
+                    self.part(depth + 1);
+                    self.text += &format!("  jump b{on}\nb{on}:\n");
+                    self.known.truncate(held);
+                }
+                _ => {
+                    let (again, on) = (self.block(), self.block());
+                    self.next += 1;
+                    let k = format!("v{}", self.next);
+                    self.text += &format!("  jump b{again}(v80)\nb{again}({k}: i32):\n");
+                    self.known.push(k.clone());
+                    self.part(depth + 1);
+                    let more = self.value(&format!("add {k}, v81"));
+                    let c = self.value(&format!("cmp.ult {more}, v9"));
+                    self.text += &format!("  br {c}, b{again}({more}), b{on}\nb{on}:\n");
+                    self.known.truncate(held);
+                }
+            }
+        }
+    }
+}
+
+fn random_own_element(seed: u64) -> Kernel {
+    let mut r = Rng::new(seed ^ 0x0e1e_3e47);
+    let size = r.pick(&[16, 16, 32, 32, 48, 20]);
+    let mut x = OwnBody { r, text: String::new(), next: 100, blocks: 20, size, known: ["v0", "v8", "v9", "v80", "v81"].map(String::from).to_vec() };
+    x.text = "  v80 = iconst.i32 0\n  v81 = iconst.i32 1\n".into();
+    x.part(0);
+    x.text += "  jump b9";
+    own_element(size, &x.text)
+}
+
+#[test]
+fn random_elements_end_as_the_reference_says() {
+    let (first, count) = (setting("OWN_FIRST", 0), setting("OWN_COUNT", 4000));
+    let (next, whole_ones) = (AtomicU64::new(first), AtomicU64::new(0));
+    std::thread::scope(|s| {
+        for _ in 0..setting("FUZZ_THREADS", std::thread::available_parallelism().map_or(4, |n| n.get() as u64)) {
+            s.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, Relaxed);
+                    if seed >= first + count {
+                        return;
+                    }
+                    let k = random_own_element(seed);
+                    assert!(matches!(strictly(&k), Ok(Said::Same)), "seed {seed}: {:?}\n{}", strictly(&k), k.module);
+                    whole_ones.fetch_add((common::slices::stores_of_four(&whole(&k).unwrap()) > 0) as u64, Relaxed);
+                }
+            });
+        }
+    });
+    let whole_ones = whole_ones.into_inner();
+    println!("{whole_ones} of {count} store a piece as a whole");
+    assert!(whole_ones * 5 > count, "only {whole_ones} of {count} kernels store a piece as a whole");
 }

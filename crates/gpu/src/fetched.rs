@@ -11,7 +11,7 @@ struct Read {
     within: i64,
 }
 
-fn home(f: &Function, mut p: Value, off: i64) -> Option<(u32, Vec<(Value, u32)>, i64)> {
+pub fn home(f: &Function, mut p: Value, off: i64) -> Option<(u32, Vec<(Value, u32)>, i64)> {
     let mut at = off;
     let mut terms = vec![];
     loop {

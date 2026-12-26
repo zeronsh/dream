@@ -7,6 +7,7 @@ mod dxil;
 mod ends;
 mod brief;
 mod capped;
+mod carried;
 mod chosen;
 mod dropped;
 mod drops;
@@ -485,9 +486,26 @@ impl Ready {
     pub fn function(&self) -> &Function {
         self.module.bodies[FuncId(0)].as_ref().unwrap()
     }
+    fn with_own_elements_at_once(&self, face: &Interface, by_own: &shader::Reads) -> Option<Function> {
+        let mut f = self.function().clone();
+        let apart: Vec<u32> = by_own.iter().map(|r| r.0).collect();
+        let own = self.function();
+        let stop = |i: InstId| matches!(own.insts.raw.get(i.0 as usize).map(|i| i.op), Some(Inst::Call(Callee::Func(g), _)) if self.module.decls[g].name == TROUBLE);
+        if !carried::own_elements_at_once(&mut f, &face.inputs, &apart, &stop) {
+            return None;
+        }
+        let mut module = self.module.clone();
+        module.bodies[FuncId(0)] = Some(f);
+        optimize_with(&mut module, &Opts::default(), &[promote::PROMOTE, dce::DCE]);
+        let mut f = module.bodies[FuncId(0)].take().unwrap();
+        tree::settle_edges(&mut f);
+        f.compact();
+        Some(f)
+    }
     pub fn write(&self, face: &Interface, name: &str, to: &Target) -> Result<Code, Refusal> {
         let text = matches!(to, Target::Text(_));
-        let mut f = self.function().clone();
+        let by_own = if let Target::Text(tongue) = to { own::reads(&self.own, self, *tongue, &face.inputs)? } else { vec![] };
+        let mut f = self.with_own_elements_at_once(face, &by_own).unwrap_or_else(|| self.function().clone());
         sums::ask_once_for_a_sum(&mut f, *to == Target::Text(Tongue::Metal));
         top::ask_at_the_top(&mut f);
         fetched::elements_at_once(&mut f, &face.inputs);
@@ -500,7 +518,6 @@ impl Ready {
             let decl = &self.module.decls[FuncId(0)];
             return Err(Refusal { message: format!("has more than {deepest} conditions and loops inside of each other, browsers do not take that"), span: decl.span });
         }
-        let by_own = if let Target::Text(tongue) = to { own::reads(&self.own, self, *tongue, &face.inputs)? } else { vec![] };
         let s = Shader::new(&self.module, f, face, tree, if text { &text::repeats } else if *to == Target::Direct { &dxil::repeats } else { &spirv::repeats }, text, *to == Target::Text(Tongue::Metal), &by_own)?;
         Ok(match to {
             Target::Text(tongue) => Code::Text(text::print(&s, *tongue, name, own::all_written(&self.own, self, *tongue, &face.inputs, &s.reads)?)?),

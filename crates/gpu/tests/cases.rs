@@ -1374,3 +1374,38 @@ b9:
     let count = |op: u32| common::orders(&made).filter(|o| *o == op).count();
     assert_eq!((count(LOOP_MERGE), count(SELECTION_MERGE)), (1, 4));
 }
+
+#[test]
+fn a_sum_beside_a_rest_becomes_the_same_float() {
+    let text = |past: i64| format!("func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = iconst.i32 0
+  v2 = iconst.i32 1
+  v3 = iconst.i64 {past}
+  v4 = iconst.i32 -1
+  v5 = load.i32 v0 + 0 align 4
+  v6 = load.i32 v0 + 4 align 4
+  v7 = or v6, v2
+  v8 = urem v5, v7
+  v9 = zext.i64 v8
+  v10 = add v9, v3
+  v11 = sitofp.f32 v10
+  store v11, v0 + 64 align 4
+  v12 = urem v4, v7
+  v13 = zext.i64 v12
+  v14 = add v13, v3
+  v15 = uitofp.f32 v14
+  store v15, v0 + 68 align 4
+  v16 = urem v4, v4
+  v17 = zext.i64 v4
+  v18 = add v17, v3
+  v19 = uitofp.f32 v18
+  store v19, v0 + 72 align 4
+  v20 = zext.i64 v16
+  ret v20
+}}
+");
+    for past in [1, 2, 200, 4294967295, -1] {
+        agrees(&text(past));
+    }
+}

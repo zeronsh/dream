@@ -1173,6 +1173,7 @@ impl Make<'_> {
     }
 }
 
+#[derive(Debug)]
 pub enum Said {
     Same,
     Skipped(String),
@@ -1388,4 +1389,18 @@ b2:
     );
     let own: Vec<u8> = (0..12u32).flat_map(|k| (k + 100).to_le_bytes()).collect();
     kernel(&text, 1, 1, &[(Use::Own, 16, &own), (Use::Own, 16, &own), (Use::Own, 16, &own)], &[i, j])
+}
+
+pub fn stores_of_four(w: &Whole) -> usize {
+    let words = &w.shader.words;
+    let mut orders = vec![];
+    let mut at = 5;
+    while at < words.len() {
+        let n = (words[at] >> 16) as usize;
+        orders.push((words[at] & 0xffff, &words[at + 1..at + n]));
+        at += n;
+    }
+    let made = |id: u32| orders.iter().find(|(op, w)| !matches!(op, 5 | 71 | 72 | 62 | 249 | 250) && w.len() > 1 && w[1] == id).unwrap().1[0];
+    let is_four = |ty: u32| orders.iter().any(|(op, w)| *op == 23 && w[0] == ty && w[2] == 4);
+    orders.iter().filter(|(op, w)| *op == 62 && is_four(made(w[1]))).count()
 }
