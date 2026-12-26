@@ -1,0 +1,22 @@
+use std.signal.OsSignals
+use std.os.OsFs
+
+@derive(Eq)
+struct Mine { at: usize }
+
+fn first<T: Eq>(a: T, all: [T]) -> usize { a.first_place(all) }
+
+fn main()
+    needs Out, Alloc
+{
+    SharedArena.new().forget(4096, 8192)
+    Heap {}.forget(4096, 8192)
+    Arena.new(100).forget(4096, 8192)
+    Alloc.forget(4096, 8192)
+    OsSignals {}.relent(4096)
+    let number = OsFs {}.unguessable()
+    let place = "a".first_place(["a"])
+    let mine = Mine { at: 1 }.first_place([Mine { at: 1 }])
+    let named = Eq.first_place(1, [1])
+    Out.println("{number} {place} {mine} {named} {first(1, [1])}")
+}

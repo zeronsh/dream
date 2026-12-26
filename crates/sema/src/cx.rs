@@ -3,7 +3,7 @@ use dream_ast::{Ast, Sheet, ExprId, ItemId, TyId};
 pub use dream_base::similar::Closest;
 use dream_base::unread::{Hint, Sort};
 use dream_base::{Diag, FxHashMap, IndexVec, SourceMap, Span, Symbol, newtype_index, sym};
-use dream_thir::{CKind, DefId, Program, Ty};
+use dream_thir::{CKind, DefId, ImplOf, Program, Ty};
 use std::ops::{Deref, DerefMut};
 use std::sync::Mutex;
 
@@ -364,8 +364,19 @@ impl<'a> Cx<'a> {
         }
     }
     pub fn may_use(&self, inside: DefId, from: DefId) -> bool {
+        self.is_open_to(inside, from) && self.declared_in_interface(inside).is_none_or(|m| self.is_open_to(m, from))
+    }
+    fn is_open_to(&self, inside: DefId, from: DefId) -> bool {
         let d = &self.p.defs[inside];
         !d.internal || self.in_std(from) || self.is_of_one_package(inside, from) || d.raw && self.trusts(from)
+    }
+    fn declared_in_interface(&self, d: DefId) -> Option<DefId> {
+        let methods = match self.p.impls.get(&self.p.defs[d].parent)?.of {
+            ImplOf::Inherent => return None,
+            ImplOf::Trait(t) => &self.p.traits.get(&t.def)?.methods,
+            ImplOf::Service(s, _) => &self.p.services.get(&s)?.methods,
+        };
+        methods.iter().find(|m| m.0 == self.p.defs[d].name).map(|m| m.1)
     }
     pub fn unsealed_for(&self, d: DefId, from: DefId) -> bool {
         if self.union_field(d).is_some() {
@@ -403,6 +414,7 @@ impl<'a> Cx<'a> {
         !self.in_std(d) && packages.member_of(self.module_name_of(d)).is_none_or(|m| m.is_ours || m.kept().is_none())
     }
     pub fn internal(&self, d: DefId, name: dream_ast::Ident) -> Diag {
+        let d = if self.p.defs[d].internal { d } else { self.declared_in_interface(d).unwrap_or(d) };
         if self.p.defs[d].raw {
             let home = self.p.path(self.module_of(d));
             if matches!((home.as_str(), name.sym.as_str()), ("std.os", "bytes" | "text") | ("std.shared", "read_in_place" | "change_in_place") | ("gpu", "of_file" | "bytes" | "change")) {
