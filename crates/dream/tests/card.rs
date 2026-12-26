@@ -30,7 +30,7 @@ fn functions_run_on_a_card() {
         let mut run = Command::new(dir.join("program"));
         run.current_dir(&dir);
         if validates {
-            run.env("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation").env("VK_LAYER_ENABLES", "VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT");
+            run.env("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation").env("VK_LAYER_VALIDATE_SYNC", "1");
         }
         let o = run.output().unwrap();
         let said = String::from_utf8_lossy(&o.stdout).into_owned();

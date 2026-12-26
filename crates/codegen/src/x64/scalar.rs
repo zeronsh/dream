@@ -1737,7 +1737,7 @@ impl Isel<'_, X64> {
             } else if n <= 31 {
                 self.alu_ri(Alu::And, 4, d, x, ((1i64 << n) - 1) as i32);
             } else if self.is_before_avx() {
-                let mask = self.int((1i64 << n) - 1);
+                let mask = self.int(((1u64 << n) - 1) as i64);
                 self.alu_rr(Alu::And, 8, d, x, mask);
             } else {
                 let n = self.int(n as i64);

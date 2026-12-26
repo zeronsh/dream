@@ -61,6 +61,9 @@ fn programs_behave_the_same_everywhere() {
     programs_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run"), &mut programs);
     programs.retain(|p| !NEEDS_THE_STACK_OF_A_PROCESS.contains(&p.file_stem().unwrap().to_str().unwrap()));
     programs.retain(|p| p.parent().and_then(Path::file_name).is_none_or(|f| READS_FILES_BESIDE_IT.iter().all(|name| f != *name)));
+    let (programs, modules): (Vec<_>, Vec<_>) = programs.into_iter().partition(|p| p.with_extension("expect").exists());
+    let stands_beside = |module: &Path, p: &Path| module.parent() == p.parent() && std::fs::read_to_string(p).unwrap().contains(&format!("use {}.", module.file_stem().unwrap().to_str().unwrap()));
+    let programs: Vec<_> = programs.into_iter().filter(|p| !modules.iter().any(|m| stands_beside(m, p))).collect();
     let names: Vec<&str> = programs.iter().map(|p| p.to_str().unwrap()).collect();
     let jobs = std::thread::available_parallelism().map_or(4, |n| n.get());
     let said: String = std::thread::scope(|s| {
