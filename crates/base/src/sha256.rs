@@ -25,8 +25,15 @@ pub fn sha256(data: &[u8]) -> Digest {
 
 #[cfg(all(target_arch = "aarch64", target_feature = "sha2"))]
 use neon::compress;
-#[cfg(not(all(target_arch = "aarch64", target_feature = "sha2")))]
+#[cfg(not(any(target_arch = "x86_64", all(target_arch = "aarch64", target_feature = "sha2"))))]
 use portable as compress;
+#[cfg(target_arch = "x86_64")]
+fn compress(state: &mut [u32; 8], blocks: &[[u8; 64]]) {
+    match std::arch::is_x86_feature_detected!("sha") && std::arch::is_x86_feature_detected!("sse4.1") {
+        true => unsafe { x64::compress(state, blocks) },
+        false => portable(state, blocks),
+    }
+}
 
 #[cfg(any(test, not(all(target_arch = "aarch64", target_feature = "sha2"))))]
 fn portable(state: &mut [u32; 8], blocks: &[[u8; 64]]) {
@@ -77,6 +84,41 @@ mod neon {
             }
             vst1q_u32(state.as_mut_ptr(), abcd);
             vst1q_u32(state[4..].as_mut_ptr(), efgh);
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+mod x64 {
+    use super::K;
+    use std::arch::x86_64::*;
+
+    #[target_feature(enable = "sha,sse4.1,ssse3,sse2")]
+    pub unsafe fn compress(state: &mut [u32; 8], blocks: &[[u8; 64]]) {
+        unsafe {
+            let [first, second] = [0, 4].map(|k| state[k..].as_mut_ptr().cast::<__m128i>());
+            let (cdab, hgfe) = (_mm_shuffle_epi32(_mm_loadu_si128(first), 0xb1), _mm_shuffle_epi32(_mm_loadu_si128(second), 0x1b));
+            let (mut abef, mut cdgh) = (_mm_alignr_epi8(cdab, hgfe, 8), _mm_blend_epi16(hgfe, cdab, 0xf0));
+            let big_endian = _mm_set_epi64x(0x0c0d0e0f08090a0b, 0x0405060700010203);
+            for block in blocks {
+                let (abef_before, cdgh_before) = (abef, cdgh);
+                let mut w = [0, 16, 32, 48].map(|k| _mm_shuffle_epi8(_mm_loadu_si128(block[k..].as_ptr().cast()), big_endian));
+                for i in 0..16 {
+                    let sum = _mm_add_epi32(w[i % 4], _mm_loadu_si128(K[i * 4..].as_ptr().cast()));
+                    if i < 12 {
+                        let (next, last) = (w[(i + 2) % 4], w[(i + 3) % 4]);
+                        let partial = _mm_add_epi32(_mm_sha256msg1_epu32(w[i % 4], w[(i + 1) % 4]), _mm_alignr_epi8(last, next, 4));
+                        w[i % 4] = _mm_sha256msg2_epu32(partial, last);
+                    }
+                    cdgh = _mm_sha256rnds2_epu32(cdgh, abef, sum);
+                    abef = _mm_sha256rnds2_epu32(abef, cdgh, _mm_shuffle_epi32(sum, 0x0e));
+                }
+                abef = _mm_add_epi32(abef, abef_before);
+                cdgh = _mm_add_epi32(cdgh, cdgh_before);
+            }
+            let (feba, dchg) = (_mm_shuffle_epi32(abef, 0x1b), _mm_shuffle_epi32(cdgh, 0xb1));
+            _mm_storeu_si128(first, _mm_blend_epi16(feba, dchg, 0xf0));
+            _mm_storeu_si128(second, _mm_alignr_epi8(dchg, feba, 8));
         }
     }
 }
