@@ -95,6 +95,16 @@ fn programs_for_a_card_compile_for_a_mac() {
     });
 }
 
+#[test]
+fn whole_programs_for_a_card_are_understood() {
+    for name in ["damage", "filters", "scene", "swarm"] {
+        let dir = folder(&format!("card-frames-{name}"), &repository().join("bench/frames").join(name));
+        for (file, target) in [(name, "x86_64-linux"), (name, "aarch64-macos"), (name, "x86_64-windows"), ("page", "wasm32-web")] {
+            good(dream(&dir, &["check", &format!("--target={target}"), &format!("{file}.dream")]), &format!("{name}/{file}.dream for {target}"));
+        }
+    }
+}
+
 fn checked_by_microsoft(tool: &std::ffi::OsStr, program: &std::path::Path) -> usize {
     let bytes = std::fs::read(program).unwrap();
     let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
