@@ -9,6 +9,19 @@ MODES = (os.environ.get('DREAM_FUZZ_MODES') or '--debug --release --small --inte
 HANDLES = (HERE / 'kinds_handles.dream').read_text()
 TRUSTED = ('Own<T>.get: ready(self.at, 1)', 'handle: ready(ptr_cast(addr_of(PLACES[n])), 1)', 'word: aligned(ptr_to_int(at))', 'word: ready(ptr_cast(at), 1)')
 HEAD = (HERE / 'kinds.dream').read_text()
+BITS_THAT_LIE_THE_SAME_ON_WINDOWS = {
+    '@bits(4) a: u8': '@bits(4) a: u32',
+    '@bits(11) b: i16': '@bits(11) b: i32',
+    '@bits(1) c: bool': '@bits(17) c: u32',
+    '@bits(5) e: u32': '@bits(29) e: u32',
+    'a: k as u8, b: 0, c: k % 2 == 1': 'a: k as u32, b: 0, c: k as u32 % 2',
+    'x.set_b(-(k as i16) * 100)': 'x.set_b(-(k as i32) * 100)',
+    'if self.c() != (self.a() % 2 == 1)': 'if self.c() != self.a() % 2',
+}
+if os.name == 'nt':
+    for elsewhere, there in BITS_THAT_LIE_THE_SAME_ON_WINDOWS.items():
+        assert HEAD.count(elsewhere) == 1, elsewhere
+        HEAD = HEAD.replace(elsewhere, there)
 
 
 def inner(text, name, f):

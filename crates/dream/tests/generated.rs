@@ -14,10 +14,16 @@ fn run(mut command: Command, what: &str) -> Output {
     out
 }
 
+fn python() -> Command {
+    let mut python = Command::new(if cfg!(windows) { "python" } else { "python3" });
+    python.env("PYTHONUTF8", "1");
+    python
+}
+
 fn made(lines: usize, seed: usize) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("dream-packages-{}-{seed}", std::process::id()));
     let maker = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bench/compile/packages.py");
-    let mut python = Command::new(if cfg!(windows) { "python" } else { "python3" });
+    let mut python = python();
     python.arg(maker).arg(lines.to_string()).arg(&folder).arg(seed.to_string());
     run(python, "the package cannot be made");
     folder
@@ -54,7 +60,7 @@ fn packages_of_many_modules_give_what_their_model_gives() {
 
 fn model(name: &str, programs: usize) {
     let folder = std::env::temp_dir().join(format!("dream-{name}-{}", std::process::id()));
-    let mut python = Command::new(if cfg!(windows) { "python" } else { "python3" });
+    let mut python = python();
     python.arg(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz")).join(name).with_extension("py"));
     python.arg(number("DREAM_FUZZ_FROM", 1).to_string()).arg(number("DREAM_FUZZ", programs).to_string());
     python.env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", &folder);
