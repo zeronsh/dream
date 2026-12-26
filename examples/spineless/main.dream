@@ -2,6 +2,7 @@ use ink.Ink
 use layout.Layout
 use look.{ANY, FILL, Holds, Kids, Look, Part, Place, Span, fixed, portion}
 use made.are_right
+use random
 
 fn look(
     width: Span,
@@ -66,9 +67,10 @@ fn show_all(mut page: Layout<Ink>, head: usize, body: usize)
     show(mut page, "body", body, 0)
 }
 
-fn main()
+fn main(args: [str])
     needs Alloc, Out
 {
+    if args.len > 1 { return random.try_all(args) }
     let root = a_page()
     if !are_right(root) { panic("the page is not right") }
     let words = Ink { words: [[60, 80], [30, 55, 20, 70, 45, 90, 15, 60, 35, 50, 80, 25]] }

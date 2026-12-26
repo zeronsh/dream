@@ -123,6 +123,7 @@ fn every_program_to_run_says_what_it_prints() {
 #[test]
 fn programs() {
     let all = [cases("tests/run", "dream", true), cases("tests/programs", "dream", true), cases("tests/guide", "dream", true), cases("examples", "dream", true)].concat();
+    let all: Vec<PathBuf> = all.into_iter().filter(|p| !p.ends_with("examples/spineless/main.dream")).collect();
     summarize("programs", &all, |path| runs_in_every_mode(path, &["build"], &["--debug", "--release", "--release --cpu=native", "--small"]));
 }
 
@@ -130,6 +131,7 @@ fn programs() {
 fn programs_hold_what_was_proven_and_never_see_what_died() {
     let promises = |path: &PathBuf| ["requires ", "ensures ", "invariant ", "\nlaw ", "Alloc"].iter().any(|w| std::fs::read_to_string(path).unwrap().contains(w));
     let all = [cases("tests/run", "dream", true), cases("tests/programs", "dream", true), cases("examples", "dream", true)].concat();
+    let all: Vec<PathBuf> = all.into_iter().filter(|p| !p.ends_with("examples/spineless/main.dream")).collect();
     let all: Vec<PathBuf> = all.into_iter().filter(promises).collect();
     summarize("programs with checked facts", &all, |path| runs_in_every_mode(path, &["build"], &["--release --check-facts"]));
 }

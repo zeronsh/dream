@@ -485,7 +485,7 @@ fn play(seed: u64, turns: usize, loud: bool, probe: usize)
     }
 }
 
-fn main(args: [str])
+pub fn try_all(args: [str])
     needs Alloc, Out
 {
     let from = (args.at(1) else { "1" }).to_u64() else { 1 }

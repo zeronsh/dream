@@ -1,13 +1,13 @@
 use dream_base::par::par_map;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::LazyLock;
 
 #[path = "common/instructions.rs"]
 mod instructions;
-#[path = "common/cases.rs"]
-mod cases;
-use instructions::counted;
+use instructions::counted_within;
 
+const LEAST_INSTRUCTIONS: u64 = 20_000_000_000;
 const MOST_INSTRUCTIONS: u64 = 2_500_000_000_000;
 
 fn example() -> PathBuf {
@@ -32,9 +32,35 @@ fn compiler(args: &[&str], program: &Path) -> (bool, String) {
     (ran.status.success(), String::from_utf8_lossy(&ran.stdout).into_owned() + &String::from_utf8_lossy(&ran.stderr))
 }
 
-fn with_what_was_proven(args: &[&str], program: &str) -> (bool, String) {
-    let proven = cases::proven(&format!("examples/spineless/{program}")).unwrap();
-    compiler(&[args, &[&proven.cache]].concat(), &example().join(program))
+struct Proven {
+    store: String,
+    executed: Option<u64>,
+    checks: String,
+}
+
+fn proven() -> &'static Proven {
+    static ONCE: LazyLock<Proven> = LazyLock::new(|| {
+        let store = place("store").to_str().unwrap().to_owned();
+        let _ = std::fs::remove_dir_all(place(""));
+        copy_all(&example(), &place("right"));
+        let main = place("right").join("main.dream");
+        let ((passed, told), executed) = counted_within(LEAST_INSTRUCTIONS..MOST_INSTRUCTIONS, || {
+            let _ = std::fs::remove_dir_all(&store);
+            compiler(&["check", "--cache", &store], &main)
+        });
+        assert!(passed, "{told}");
+        let (passed, checks) = compiler(&["check", "-O", "--emit=checks", "--cache", &store], &main);
+        assert!(passed, "{checks}");
+        Proven { store, executed, checks }
+    });
+    &ONCE
+}
+
+fn built(name: &str, options: &[&str]) -> (PathBuf, String) {
+    let program = place(name);
+    let (built, told) = compiler(&[&["build", "--cache", &proven().store, "-o", program.to_str().unwrap()], options].concat(), &example().join("main.dream"));
+    assert!(built, "{told}");
+    (program, told)
 }
 
 const BROKEN: &[(&str, &str, &str)] = &[
@@ -112,61 +138,61 @@ const SEEN_IN_THEIR_FILE: [&str; 8] = ["lanes.dream", "lines.dream", "look.dream
 
 #[test]
 fn a_mistake_in_the_engine_is_not_proven() {
-    let place = |name: &str| place("mistakes").join(name);
-    let right = place("right");
-    let _ = std::fs::remove_dir_all(place(""));
-    copy_all(&example(), &right);
-    let store = place("store");
-    let check = |program: PathBuf| compiler(&["check", "--cache", store.to_str().unwrap()], &program);
-    let ((passed, told), executed) = counted(|| {
-        let _ = std::fs::remove_dir_all(&store);
-        check(right.join("layout.dream"))
-    });
-    assert!(passed, "{told}");
+    let Proven { store, executed, .. } = proven();
     println!("{executed:?} instructions of {MOST_INSTRUCTIONS}");
     assert!(executed.is_none_or(|n| n < MOST_INSTRUCTIONS), "the proof of the engine takes {executed:?} instructions, more than {MOST_INSTRUCTIONS}");
     let wrong = par_map(BROKEN.len(), 1, |i| {
         let (file, from, to) = BROKEN[i];
-        let folder = place(&format!("broken{i}"));
-        copy_all(&right, &folder);
+        let folder = place("mistakes").join(format!("broken{i}"));
+        copy_all(&place("right"), &folder);
         let text = std::fs::read_to_string(folder.join(file)).unwrap();
         assert!(text.contains(from), "the example has changed: {from}");
         std::fs::write(folder.join(file), text.replacen(from, to, 1)).unwrap();
-        let (passed, told) = check(folder.join(if SEEN_IN_THEIR_FILE.contains(&file) { file } else { "layout.dream" }));
+        let seen_in = if SEEN_IN_THEIR_FILE.contains(&file) { file } else { "main.dream" };
+        let (passed, told) = compiler(&["check", "--cache", store], &folder.join(seen_in));
         (passed || !told.contains("error E07")).then(|| format!("{from}\n->\n{to}\n{told}"))
     });
     let wrong: Vec<String> = wrong.into_iter().flatten().collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+fn left_in_the_engine<'a>(told: &'a str, within: &str) -> Vec<&'a str> {
+    let is_of_the_engine = |l: &str| !["main", "random", "simple", "ink"].iter().any(|f| l.contains(&format!("/{f}.dream:")));
+    told.lines().filter(|l| l.contains(within) && is_of_the_engine(l)).collect()
+}
+
 #[test]
 fn no_check_is_left_in_the_engine() {
-    let (passed, told) = with_what_was_proven(&["check", "-O", "--emit=checks"], "main.dream");
-    assert!(passed, "{told}");
+    let told = &proven().checks;
     assert!(["bounds", "asserts"].iter().all(|kind| told.lines().any(|l| l.starts_with(kind) && l.ends_with("left"))), "{told}");
-    let left: Vec<&str> = told.lines().filter(|l| l.contains(".dream:") && !["main", "random", "simple", "ink"].iter().any(|f| l.contains(&format!("/{f}.dream:")))).collect();
+    let left = left_in_the_engine(told, ".dream:");
     assert!(left.is_empty(), "{}", left.join("\n"));
 }
 
 #[test]
 fn no_check_is_left_in_the_machine_code_of_the_engine() {
-    let program = place("without_checks");
-    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-    let (built, told) = with_what_was_proven(&["build", "-O", "--emit=checks", "-o", program.to_str().unwrap()], "main.dream");
-    assert!(built && told.contains("left after optimizing"), "{told}");
-    let left: Vec<&str> = told.lines().filter(|l| l.contains("spineless/") && !["main", "random", "simple", "ink"].iter().any(|f| l.contains(&format!("/{f}.dream:")))).collect();
+    let (_, told) = built("without_checks", &["-O", "--emit=checks"]);
+    assert!(told.contains("left after optimizing"), "{told}");
+    let left = left_in_the_engine(&told, "spineless/");
     assert!(left.is_empty(), "{}", left.join("\n"));
 }
 
 #[test]
 fn the_engine_lays_out_what_the_plain_layout_does() {
-    let program = place("random");
-    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-    let (built, told) = with_what_was_proven(&["build", "-O", "-o", program.to_str().unwrap()], "random.dream");
-    assert!(built, "{told}");
+    let (program, _) = built("random", &["-O"]);
     for (from, to, turns) in [("1", "200", "20"), ("22342", "22343", "30")] {
         let ran = Command::new(&program).args([from, to, turns]).output().unwrap();
         let told = String::from_utf8_lossy(&ran.stdout);
         assert!(ran.status.success() && told.trim_end().ends_with("right"), "{told}{}", String::from_utf8_lossy(&ran.stderr));
+    }
+}
+
+#[test]
+fn a_page_is_laid_out_alike_in_every_mode() {
+    let wanted = std::fs::read_to_string(example().join("main.expect")).unwrap();
+    for mode in [&["--debug"][..], &["--release"], &["--release", "--cpu=native"], &["--small"]] {
+        let (program, _) = built(&format!("page{}", mode.concat()), mode);
+        let ran = Command::new(&program).output().unwrap();
+        assert!(ran.status.success() && String::from_utf8_lossy(&ran.stdout) == wanted, "{mode:?}: {ran:?}");
     }
 }

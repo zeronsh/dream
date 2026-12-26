@@ -41,7 +41,13 @@ mod counting {
         counter().is_some()
     }
 
-    pub fn counted<T>(mut run: impl FnMut() -> T) -> (T, Option<u64>) {
+    #[allow(dead_code)]
+    pub fn counted<T>(run: impl FnMut() -> T) -> (T, Option<u64>) {
+        counted_within(0..0, run)
+    }
+
+    #[allow(dead_code)]
+    pub fn counted_within<T>(expected: std::ops::Range<u64>, mut run: impl FnMut() -> T) -> (T, Option<u64>) {
         let mut counts: Vec<u64> = vec![];
         for _ in 0..ATTEMPTS {
             let counter = counter();
@@ -53,7 +59,7 @@ mod counting {
             let mut read = [0; 8];
             counter.read_exact(&mut read).unwrap();
             let count = u64::from_le_bytes(read);
-            if count > 0 && counts.iter().any(|c| c.abs_diff(count) <= count / 100) {
+            if expected.contains(&count) || count > 0 && counts.iter().any(|c| c.abs_diff(count) <= count / 100) {
                 return (result, Some(count));
             }
             counts.push(count);
@@ -63,7 +69,7 @@ mod counting {
 }
 #[cfg(target_os = "linux")]
 #[allow(unused_imports)]
-pub use counting::{are_counted, counted};
+pub use counting::{are_counted, counted, counted_within};
 
 #[cfg(not(target_os = "linux"))]
 #[allow(dead_code)]
@@ -72,7 +78,14 @@ pub fn are_counted() -> bool {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn counted<T>(mut run: impl FnMut() -> T) -> (T, Option<u64>) {
+#[allow(dead_code)]
+pub fn counted<T>(run: impl FnMut() -> T) -> (T, Option<u64>) {
+    counted_within(0..0, run)
+}
+
+#[cfg(not(target_os = "linux"))]
+#[allow(dead_code)]
+pub fn counted_within<T>(_: std::ops::Range<u64>, mut run: impl FnMut() -> T) -> (T, Option<u64>) {
     tell_that_nothing_counts();
     (run(), None)
 }
