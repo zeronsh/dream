@@ -3,8 +3,8 @@ use std.fmt.{Debug, Fmt}
 use std.hash.{Hash, START, WHOLE, hash_of, hash_of_word, hash_with, text_and_word}
 use std.intrinsics.{
     for_size, addr_of, addr_of_mut, align_of, blank, ctz, dispose, is_copy, likely, loose_cast,
-    prefetch, ptr_set, ptr_to_int, simd_eq, simd_gt, simd_load, simd_mask, simd_splat, simd_store,
-    size_of, slice_ptr, unlikely
+    prefetch, ptr_set, ptr_to_int, simd_eq, simd_gt, simd_load, simd_mask, simd_mask_wide,
+    simd_splat, simd_store, size_of, slice_ptr, unlikely
 }
 use std.mem.{dangling, replace}
 use std.memory.{aligned_to, inside, owned, ready, within}
@@ -326,6 +326,14 @@ impl<K, V> Map<K, V> {
         simd_mask(simd_gt(simd_load<u8, 16>(self.group(at)), simd_splat<u8, 16>(0)))
     }
     @inline
+    fn lanes_taken_of_four(self, at: usize) -> u64
+        requires at + 3 * GROUP <= self.mask
+    {
+        let _ = self.last()
+        let tags = simd_load<u8, 64>(self.side(at, 4 * GROUP))
+        ~simd_mask_wide(simd_eq(tags, simd_splat<u8, 64>(0)))
+    }
+    @inline
     fn slot(self, seat: usize) -> ptr<Slot<K, V>>
         requires seat < seats_for(self.mask, self.room)
         ensures inside(result, 1)
@@ -368,11 +376,10 @@ impl<K, V> Map<K, V> {
         var at = 0usize
         while at <= last {
             let many = !for_size() && self.mask - at >= 3 * GROUP
-            var lanes = self.lanes_taken(at) as u64
-            if many {
-                lanes |= (self.lanes_taken(at + GROUP) as u64) << 16 |
-                    (self.lanes_taken(at + 2 * GROUP) as u64) << 32 |
-                    (self.lanes_taken(at + 3 * GROUP) as u64) << 48
+            var lanes = if many {
+                self.lanes_taken_of_four(at)
+            } else {
+                self.lanes_taken(at) as u64
             }
             while lanes != 0 {
                 yield at +% ctz(lanes) as usize

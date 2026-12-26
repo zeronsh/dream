@@ -186,6 +186,16 @@ maps :: proc(what: string) -> (sum: u64) {
 		for _ in 0 ..< 10 do for k, v in m do sum += k ~ v
 		return
 	}
+	if what == "map_shuffled" {
+		dice = 1
+		keys := make([]u64, n)
+		for &k in keys do k = next(&dice) >> 1
+		asked := make([]u64, n)
+		for &k, i in asked do k = keys[i * 611953 % n]
+		from = time.tick_now()
+		for _ in 0 ..< 2 do for k in asked do sum += m[k]
+		return
+	}
 	for _ in 0 ..< 2 {
 		dice = 1 if what == "map_hit" else 2
 		for _ in 0 ..< n do sum += m[next(&dice) >> 1]

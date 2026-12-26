@@ -329,6 +329,19 @@ static int maps(const char *what, u64 *sum) {
             for (map_itr at = vt_first(&m); !vt_is_end(at); at = vt_next(at)) *sum += at.data->key ^ at.data->val;
         return 1;
     }
+    if (!strcmp(what, "map_shuffled")) {
+        u64 *keys = malloc(n * 8), *asked = malloc(n * 8);
+        dice = 1;
+        for (u64 i = 0; i < n; i++) keys[i] = next(&dice) >> 1;
+        for (u64 i = 0; i < n; i++) asked[i] = keys[i * 611953 % n];
+        from = now();
+        for (int k = 0; k < 2; k++)
+            for (u64 i = 0; i < n; i++) {
+                map_itr at = vt_get(&m, asked[i]);
+                if (!vt_is_end(at)) *sum += at.data->val;
+            }
+        return 1;
+    }
     for (int k = 0; k < 2; k++) {
         dice = !strcmp(what, "map_hit") ? 1 : 2;
         for (u64 i = 0; i < n; i++) {

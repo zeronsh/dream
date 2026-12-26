@@ -173,6 +173,16 @@ fn maps(what: &str, folder: &str, from: &mut Instant) -> u64 {
         }
         return sum;
     }
+    if what == "map_shuffled" {
+        dice.0 = 1;
+        let keys: Vec<u64> = (0..n).map(|_| dice.next() >> 1).collect();
+        let asked: Vec<u64> = (0..n).map(|i| keys[(i * 611_953 % n) as usize]).collect();
+        *from = Instant::now();
+        for _ in 0..2 {
+            sum = asked.iter().filter_map(|k| map.get(k)).fold(sum, |s, v| s.wrapping_add(*v));
+        }
+        return sum;
+    }
     for _ in 0..2 {
         dice.0 = if what == "map_hit" { 1 } else { 2 };
         for _ in 0..n {

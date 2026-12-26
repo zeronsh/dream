@@ -15,7 +15,7 @@ KITS = {
         "lines", "count_words", "find", "utf8", "lower", "replace", "read_ints", "write_ints", "read_floats", "write_floats",
         "gunzip", "unzstd", "gzip", "zstd", "crc32", "sha256", "hash", "to_base64", "from_base64",
         "sort_random", "sort_nearly", "sort_few", "sort_floats", "sort_strings", "sort_records",
-        "map_insert", "map_hit", "map_miss", "map_iterate", "map_churn", "map_words", "tree_insert", "tree_find", "tree_range",
+        "map_insert", "map_hit", "map_miss", "map_shuffled", "map_iterate", "map_churn", "map_words", "tree_insert", "tree_find", "tree_range",
     ]),
     "files": ("disk", ["files"]),
     "documents": ("documents", ["json_twitter", "json_citm", "json_canada", "json_typed", "json_write", "regex_choice", "regex_word", "regex_pair", "regex_long"]),

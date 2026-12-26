@@ -193,6 +193,16 @@ fn maps(what: str, folder: str, mut from: Instant) -> u64
         for _ in 0..10 { for (k, v) in map.iter() { sum +%= k ^ v } }
         return sum
     }
+    if what == "map_shuffled" {
+        dice.state = 1
+        var keys: Vec<u64> = []
+        for _ in 0..n { keys.push(dice.next() >> 1) }
+        var asked: Vec<u64> = []
+        for i in 0..n { asked.push(keys[i * 611_953 % n]) }
+        from = Clock.now()
+        for _ in 0..2 { for k in asked { if map.get(k) is Some(v) { sum +%= v } } }
+        return sum
+    }
     for _ in 0..2 {
         dice.state = if what == "map_hit" { 1 } else { 2 }
         for _ in 0..n { if map.get(dice.next() >> 1) is Some(v) { sum +%= v } }

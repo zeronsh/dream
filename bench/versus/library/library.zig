@@ -18,7 +18,7 @@ const Part = enum {
     lines, count_words, find, utf8, lower, replace, read_ints, write_ints, read_floats, write_floats,
     gunzip, unzstd, gzip, zstd, crc32, sha256, hash, to_base64, from_base64,
     sort_random, sort_nearly, sort_few, sort_floats, sort_strings, sort_records,
-    map_insert, map_hit, map_miss, map_iterate, map_churn, map_words, tree_insert, tree_find, tree_range,
+    map_insert, map_hit, map_miss, map_shuffled, map_iterate, map_churn, map_words, tree_insert, tree_find, tree_range,
 };
 
 var io: std.Io = undefined;
@@ -230,6 +230,18 @@ fn maps(gpa: Allocator, what: Part) !?u64 {
         for (0..10) |_| {
             var each = map.iterator();
             while (each.next()) |e| sum +%= e.key_ptr.* ^ e.value_ptr.*;
+        }
+        return sum;
+    }
+    if (what == .map_shuffled) {
+        dice.state = 1;
+        const keys = try gpa.alloc(u64, n);
+        for (keys) |*k| k.* = dice.next() >> 1;
+        const asked = try gpa.alloc(u64, n);
+        for (asked, 0..) |*k, i| k.* = keys[i * 611953 % n];
+        from = now();
+        for (0..2) |_| {
+            for (asked) |k| sum +%= map.get(k) orelse 0;
         }
         return sum;
     }

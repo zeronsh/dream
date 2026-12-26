@@ -180,6 +180,16 @@ fn maps(what: str, folder: str, mut from: u64) -> u64 needs { std.sys.Fs } {
     if what == "map_insert" { return map.len() }
     from = std.perf.now_ns()
     if what == "map_iterate" { return visit(map) }
+    if what == "map_shuffled" {
+        dice.state = 1
+        let keys: Vec<u64> = Vec.with_capacity(n)
+        for _ in 0..n { keys.push(dice.next() >> 1) }
+        let asked: Vec<u64> = Vec.with_capacity(n)
+        for i in 0..n { asked.push(keys[i * 611953 % n]) }
+        from = std.perf.now_ns()
+        for _ in 0..2u64 { for k in asked { if map.lookup(k) is .Some(v) { sum += v } } }
+        return sum
+    }
     for _ in 0..2u64 {
         dice.state = if what == "map_hit" { 1 } else { 2 }
         for _ in 0..n { if map.lookup(dice.next() >> 1) is .Some(v) { sum += v } }
