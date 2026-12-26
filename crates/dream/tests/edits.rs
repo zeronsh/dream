@@ -1133,6 +1133,24 @@ fn a_callback_that_begins_and_ends_to_free_what_it_is_lent_is_built_as_in_a_clea
 }
 
 #[test]
+fn a_type_that_gets_another_name_while_a_question_about_it_is_kept_is_built_as_in_a_clean_build() {
+    let dir = fresh("edits-named-anew");
+    let text = "use std.json.Json\nuse std.task.{Channel, SendError, TaskIo}\n\ntrait Job: Json + Owned {\n    type Answer: Owned\n    fn work(self, attempt: u32) -> Self.Answer\n        needs Io, Alloc\n        fails Again\n}\n\nstruct Again {}\n\nenum Outcome<J: Job> { Lost(J) }\n\nstruct Queue<J: Job> {\n    waiting: Channel<Queued<J>>\n    finished: Channel<Outcome<J>>\n    retries: u32\n}\n\nimpl<J: Job> Queue<J> {\n    fn new(room: usize, retries: u32) -> Queue<J>\n        needs Alloc\n        requires room > 0\n    {\n        Queue { waiting: Channel.new(room), finished: Channel.new(room), retries }\n    }\n    fn Queue(self)\n        needs Io, Alloc\n        fails SendError\n    {\n        while self.waiting.receive()? is Some(next) {\n            let Queued { job, attempts } = move next\n            let answer = job.work(attempts) else {\n                continue\n            }\n        }\n    }\n}\n\n@derive(Json)\nstruct Count { text: String, failing: u32 }\n\nimpl Job for Count {\n    type Answer = Vec<String>\n    fn work(self, attempt: u32) -> Vec<String>\n    {\n        var words: Vec<String> = []\n        words\n    }\n}\n\nfn main()\n    needs Out, Io, Alloc\n{\n    let queue: Queue<Count> = Queue.new(8, 2)\n    Io.scope(|mut tasks| {\n        for _ in 0..2 { tasks.spawn(|| { queue.Queue()? }) }\n    }) catch { _ => Out.println(\"closed\") }\n}\n\nstruct Queued<J> { job: J, attempts: u32 }\n";
+    for how in &MODES {
+        for (i, name) in ["Count", "Tally", "Count", "Other"].iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text.replace("Count", name))]);
+            let mut compiler = command(&COMPILER, &dir, &[]);
+            compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build_with(compiler, &dir, how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_closure_that_begins_and_ceases_to_change_what_it_is_given_is_built_as_in_a_clean_build() {
     let dir = fresh("edits-changing-closure");
     let text = "struct Big { xs: [i64; 25], k: i64 }\n\n@noinline\nfn read(b: Big) -> i64 { b.k + b.xs[3] }\n\n@noinline\nfn given(b: Big, f: fn(Big) -> i64) -> i64 { f(b) }\n\n@noinline\nfn total(mut all: Vec<Big>, n: i64) -> i64 {\n    let go = |b: Big| {\n        {body}\n        read(b) + n\n    }\n    go(all[0]) + given(all[0], go)\n}\n\nfn main()\n    needs Out, Alloc\n{\n    var all: Vec<Big> = [Big { xs: [2; 25], k: 3 }]\n    for i in 0..3i64 { Out.println(\"{total(mut all, i)}\") }\n    Out.println(\"{all[0].k}\")\n}\n";
