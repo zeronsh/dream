@@ -1,0 +1,103 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Node { n: u32, a: Ref<Node>? = None, b: Ref<Node>? = None }
+struct Pair { left: Ref<Node>, right: Ref<Node> }
+
+fn find(root: Ref<Node>, n: u32) -> Ref<Node>? {
+    provide Alloc = Arena.new(1000)
+    var work: Vec<Ref<Node>> = [root]
+    var seen: Set<u32> = Set.new()
+    while work.pop() is Some(x) {
+        if x.n == n { return Some(x) }
+        if !seen.insert(x.n) { continue }
+        if x.a is Some(y) { work.push(y) }
+        if x.b is Some(y) { work.push(y) }
+    }
+    None
+}
+
+fn deepest(root: Ref<Node>) -> Ref<Node> {
+    var best = root
+    {
+        provide Alloc = Arena.new(1000)
+        var work: Vec<Ref<Node>> = [root]
+        while work.pop() is Some(x) {
+            if x.n > best.n { best = x }
+            if x.a is Some(y) { work.push(y) }
+            if x.b is Some(y) { work.push(y) }
+        }
+    }
+    best
+}
+
+fn by_number(all: [Ref<Node>], n: u32) -> Ref<Node>? {
+    provide Alloc = Arena.new(1000)
+    var seen: Map<u32, Ref<Node>> = Map.new()
+    for x in all { seen.insert(x.n, x) }
+    if seen.get(n) is Some(x) { Some(x) } else { None }
+}
+
+fn ends(all: [Ref<Node>]) -> Pair {
+    provide Alloc = Arena.new(1000)
+    let named = "{all.len} nodes"
+    var order = all.to_vec()
+    order.sort_by_key(|x| x.n)
+    Pair { left: order[0], right: order[named.len - 7] }
+}
+
+fn turn(root: Ref<Node>) {
+    provide Alloc = Arena.new(1000)
+    var work: Vec<Ref<Node>> = [root]
+    while work.pop() is Some(x) {
+        let a = x.a
+        x.a = x.b
+        x.b = a
+        x.set(Node { ..x.get(), n: x.n + 100 })
+        if x.a is Some(y) { work.push(y) }
+        if x.b is Some(y) { work.push(y) }
+    }
+}
+
+fn turn_all(all: [Ref<Node>]) {
+    for x in all { x.a = x.b }
+}
+
+fn with(mut all: Vec<Ref<Node>>, f: fn(mut Vec<Ref<Node>>)) { f(mut all) }
+
+fn twice(mut all: Vec<Ref<Node>>)
+    needs Alloc
+{
+    with(mut all, |mut all| {
+        all.push(all[0])
+        turn_all(all)
+    })
+}
+
+fn cut(root: Ref<Node>) {
+    provide Alloc = Arena.new(1000)
+    let all: Vec<Ref<Node>> = [root]
+    turn_all(all)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let four = Ref.new(Node { n: 4 })
+    let two = Ref.new(Node { n: 2, a: Some(four) })
+    let three = Ref.new(Node { n: 3 })
+    let root = Ref.new(Node { n: 1, a: Some(two), b: Some(three) })
+    if find(root, 4) is Some(x) { x.n = 40 }
+    if find(root, 5) is Some(x) { x.n = 50 }
+    Out.println("{four.n} {deepest(root).n}")
+    if by_number([two, three], 3) is Some(x) { Out.println("{x.n}") }
+    let e = ends([three, two, root])
+    Out.println("{e.left.n} {e.right.n}")
+    turn(root)
+    if root.a is Some(x) { Out.println("{root.n} {x.n} {deepest(root).n}") }
+    cut(root)
+    if root.a is Some(x) { Out.println("{x.n}") }
+    var some = [root].to_vec()
+    twice(mut some)
+    Out.println("{some.len}")
+}

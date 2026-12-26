@@ -1,0 +1,575 @@
+warning[W0521]: `a` is `mut` but never changed
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:18:24
+   |
+18 | fn from_c<T: Copy>(mut a: T, mut b: T) -> T from b { place_t(mut b) }
+   |                        ^
+   = a plain parameter `a` lets callers keep using it
+
+warning[W0521]: `a` is `mut` but never changed
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:19:18
+   |
+19 | fn from_p<T>(mut a: T, mut b: T) -> mut T from b { place_t(mut b) }
+   |                  ^
+   = a plain parameter `a` lets callers keep using it
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:46:3
+   |
+43 | fn w_map() -> Ref<u32> { provide Alloc = Arena.new(1000)
+   |                                          --------------- the block's memory comes from here
+...
+46 |   x }
+   |   ^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:49:3
+   |
+47 | fn w_map_tail() -> Ref<u32> { provide Alloc = Arena.new(1000)
+   |                                               --------------- the block's memory comes from here
+48 |   var m: Map<u32, Ref<u32>> = Map.new()
+49 |   m.get_or_insert(3, seven()) }
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:53:3
+   |
+50 | fn w_map_field() -> Ref<u32> { provide Alloc = Arena.new(1000)
+   |                                                --------------- the block's memory comes from here
+...
+53 |   x }
+   |   ^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:58:3
+   |
+54 | fn w_map_two_steps() -> Ref<u32> { provide Alloc = Arena.new(1000)
+   |                                                    --------------- the block's memory comes from here
+...
+58 |   x }
+   |   ^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:62:3
+   |
+59 | fn w_map_get_mut() -> Ref<u32> { provide Alloc = Arena.new(1000)
+   |                                                  --------------- the block's memory comes from here
+...
+62 |   match m.get_mut(1) { Some(x) => x, None => panic("") } }
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:65:3
+   |
+63 | fn w_last_mut() -> Ref<u32> { provide Alloc = Arena.new(1000)
+   |                                               --------------- the block's memory comes from here
+64 |   var s = [seven()]
+65 |   match s.last_mut() { Some(x) => x, None => panic("") } }
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:68:36
+   |
+66 | fn w_iter_mut() -> Ref<u32> { provide Alloc = Arena.new(1000)
+   |                                               --------------- the block's memory comes from here
+67 |   var all = [seven()]
+68 |   for x in all.iter_mut() { return x }
+   |                                    ^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:72:3
+   |
+70 | fn w_first() -> Ref<u32> { provide Alloc = Arena.new(1000)
+   |                                            --------------- the block's memory comes from here
+71 |   var all = [seven()]
+72 |   match all.first() { Some(x) => x, None => panic("") } }
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:76:3
+   |
+73 | fn w_place() -> Ref<u32> { provide Alloc = Arena.new(1000)
+   |                                            --------------- the block's memory comes from here
+...
+76 |   x }
+   |   ^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:80:3
+   |
+77 | fn w_place_t() -> Ref<u32> { provide Alloc = Arena.new(1000)
+   |                                              --------------- the block's memory comes from here
+...
+80 |   x }
+   |   ^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:83:3
+   |
+81 | fn w_place_o() -> Ref<u32> { provide Alloc = Arena.new(1000)
+   |                                              --------------- the block's memory comes from here
+82 |   var r = seven()
+83 |   match place_o(mut r) { Some(x) => x, None => panic("") } }
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:87:3
+   |
+84 | fn w_place_c() -> Ref<u32> { provide Alloc = Arena.new(1000)
+   |                                              --------------- the block's memory comes from here
+...
+87 |   x }
+   |   ^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:90:3
+   |
+88 | fn w_read_c() -> Ref<u32> { provide Alloc = Arena.new(1000)
+   |                                             --------------- the block's memory comes from here
+89 |   var r = seven()
+90 |   read_c(mut r) }
+   |   ^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:94:3
+   |
+91 | fn w_from_c() -> Ref<u32> { provide Alloc = Arena.new(1000)
+   |                                             --------------- the block's memory comes from here
+...
+94 |   from_c(mut a, mut b) }
+   |   ^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:99:3
+   |
+95 | fn w_from_p() -> Ref<u32> { provide Alloc = Arena.new(1000)
+   |                                             --------------- the block's memory comes from here
+...
+99 |   x }
+   |   ^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:103:3
+    |
+100 | fn w_pair() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                           --------------- the block's memory comes from here
+...
+103 |   x }
+    |   ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:107:3
+    |
+104 | fn w_method() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                             --------------- the block's memory comes from here
+...
+107 |   x }
+    |   ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:111:3
+    |
+108 | fn w_method_see() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                                 --------------- the block's memory comes from here
+...
+111 |   x }
+    |   ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:116:3
+    |
+112 | fn w_cb() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                         --------------- the block's memory comes from here
+...
+116 |   match out { Some(x) => x, None => panic("") } }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:121:3
+    |
+117 | fn w_cb_all() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                             --------------- the block's memory comes from here
+...
+121 |   match out { Some(x) => x, None => panic("") } }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:126:3
+    |
+122 | fn w_cb_seen() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                              --------------- the block's memory comes from here
+...
+126 |   match out { Some(x) => x, None => panic("") } }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:129:3
+    |
+127 | fn w_cb_ret() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                             --------------- the block's memory comes from here
+128 |   var r = seven()
+129 |   give_t(mut r, |mut x| x) }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:133:3
+    |
+130 | fn w_allmut() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                             --------------- the block's memory comes from here
+...
+133 |   x }
+    |   ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:137:3
+    |
+134 | fn w_allof() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                            --------------- the block's memory comes from here
+...
+137 |   s[0] }
+    |   ^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:141:3
+    |
+138 | fn w_two() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                          --------------- the block's memory comes from here
+...
+141 |   t.a }
+    |   ^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:145:3
+    |
+142 | fn w_rest() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                           --------------- the block's memory comes from here
+...
+145 |   t[0] }
+    |   ^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:149:3
+    |
+146 | fn w_part() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                           --------------- the block's memory comes from here
+...
+149 |   x }
+    |   ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:152:39
+    |
+150 | fn w_eachplace() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                                --------------- the block's memory comes from here
+151 |   var v: Vec<Ref<u32>> = [seven()]
+152 |   for x in each_place(mut v) { return x }
+    |                                       ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:156:31
+    |
+154 | fn w_slices() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                             --------------- the block's memory comes from here
+155 |   let v: Vec<Ref<u32>> = [seven()]
+156 |   for s in slices(v) { return s[0] }
+    |                               ^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:161:3
+    |
+158 | fn w_trait() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                            --------------- the block's memory comes from here
+...
+161 |   x }
+    |   ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:165:3
+    |
+162 | fn w_assoc() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                            --------------- the block's memory comes from here
+...
+165 |   x }
+    |   ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:170:3
+    |
+166 | fn w_choose() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                             --------------- the block's memory comes from here
+...
+170 |   x }
+    |   ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:174:3
+    |
+171 | fn w_struct() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                             --------------- the block's memory comes from here
+...
+174 |   x }
+    |   ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:177:3
+    |
+175 | fn w_nested() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                             --------------- the block's memory comes from here
+176 |   var a: Vec<Vec<Ref<u32>>> = [[seven()]]
+177 |   match a.last_mut() { Some(mut v) => v[0], None => panic("") } }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:182:3
+    |
+178 | fn w_nested2() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                              --------------- the block's memory comes from here
+...
+182 |   x }
+    |   ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:186:3
+    |
+183 | fn w_through() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                              --------------- the block's memory comes from here
+...
+186 |   x }
+    |   ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:189:3
+    |
+187 | fn w_loop() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                           --------------- the block's memory comes from here
+188 |   var a = seven()
+189 |   loop { let x = place_t(mut a)
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:193:3
+    |
+191 | fn w_c_place_o() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                                --------------- the block's memory comes from here
+192 |   var r = seven()
+193 |   match conc_o(mut r) { Some(x) => x, None => panic("") } }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:197:3
+    |
+194 | fn w_c_allof() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                              --------------- the block's memory comes from here
+...
+197 |   s[0] }
+    |   ^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:201:3
+    |
+198 | fn w_c_two() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                            --------------- the block's memory comes from here
+...
+201 |   t.a }
+    |   ^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:204:38
+    |
+202 | fn w_c_eachplace() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                                  --------------- the block's memory comes from here
+203 |   var v: Vec<Ref<u32>> = [seven()]
+204 |   for x in conc_each(mut v) { return x }
+    |                                      ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:208:3
+    |
+206 | fn w_last_all() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                               --------------- the block's memory comes from here
+207 |   var a: Vec<Vec<Ref<u32>>> = [[seven()]]
+208 |   match a.last_mut() { Some(mut v) => { let x = v[0]
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:212:3
+    |
+210 | fn w_opt_slice() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                                --------------- the block's memory comes from here
+211 |   var a = [seven()].to_vec()
+212 |   match parts(mut a) { Some(mut v) => v[0], None => panic("") } }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:216:3
+    |
+213 | fn w_opt_struct() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                                 --------------- the block's memory comes from here
+...
+216 |   match m.get_mut(1) { Some(mut o) => o.r, None => panic("") } }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:220:3
+    |
+217 | fn w_get_struct() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                                 --------------- the block's memory comes from here
+...
+220 |   match m.get(1) { Some(o) => o.r, None => panic("") } }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:225:3
+    |
+221 | fn w_cb_place() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                               --------------- the block's memory comes from here
+...
+225 |   match out { Some(x) => x, None => panic("") } }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:228:34
+    |
+226 | fn w_windows() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                              --------------- the block's memory comes from here
+227 |   var a = [seven(), seven()].to_vec()
+228 |   for w in a.windows(2) { return w[0] }
+    |                                  ^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:232:33
+    |
+230 | fn w_chunks() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                             --------------- the block's memory comes from here
+231 |   var a = [seven(), seven()].to_vec()
+232 |   for w in a.chunks(2) { return w[0] }
+    |                                 ^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:237:3
+    |
+234 | fn w_split() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                            --------------- the block's memory comes from here
+...
+237 |   c[0] }
+    |   ^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:240:3
+    |
+238 | fn w_max() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                          --------------- the block's memory comes from here
+239 |   var a = [seven(), seven()].to_vec()
+240 |   match a.iter().max_by_key(|r| r.get()) { Some(x) => x, None => panic("") } }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:244:3
+    |
+241 | fn w_sorted() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                             --------------- the block's memory comes from here
+...
+244 |   a[0] }
+    |   ^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:247:3
+    |
+245 | fn w_pop() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                          --------------- the block's memory comes from here
+246 |   var a = [seven(), seven()].to_vec()
+247 |   match a.pop() { Some(x) => x, None => panic("") } }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:251:32
+    |
+248 | fn w_values() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                             --------------- the block's memory comes from here
+...
+251 |   for v in m.values() { return v }
+    |                                ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:256:28
+    |
+253 | fn w_entries() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                              --------------- the block's memory comes from here
+...
+256 |   for (k, v) in m { return v }
+    |                            ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:261:36
+    |
+258 | fn w_values_mut() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                                 --------------- the block's memory comes from here
+...
+261 |   for v in m.values_mut() { return v }
+    |                                    ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_read_through_a_place_ends_with_its_memory.dream:266:3
+    |
+263 | fn w_closure() -> Ref<u32> { provide Alloc = Arena.new(1000)
+    |                                              --------------- the block's memory comes from here
+...
+266 |   g() }
+    |   ^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+56 errors, 2 warnings; `dream explain E0504` tells more

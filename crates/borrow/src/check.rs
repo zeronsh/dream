@@ -165,6 +165,7 @@ pub struct Checker<'a> {
     pub linears: Vec<LocalId>,
     pub provides: Vec<(Ty, LocalId)>,
     pub alloc_handlers: Vec<LocalId>,
+    pub makers: Vec<(LocalId, bool)>,
     pub facts: Vec<crate::apart::Fact>,
     pub named: FxHashMap<u32, crate::apart::Named>,
     pub names: BitSet,
@@ -285,6 +286,7 @@ impl<'a> Checker<'a> {
             linears: vec![],
             provides: vec![],
             alloc_handlers: vec![],
+            makers: vec![],
             facts: vec![],
             named: FxHashMap::default(),
             names: BitSet::default(),
@@ -379,6 +381,9 @@ impl<'a> Checker<'a> {
         let mut out = Val { owned: pick(v.owned, props::O), top: pick(v.top, props::V0), deep: pick(v.deep, props::V1), home: pick(v.home, props::GROWS | props::HOLDS_RUNS) };
         if !out.deep.is_empty() && k & props::VIEWS_BEHIND == 0 {
             out.deep = self.regions(out.deep);
+        }
+        if k & props::REFS != 0 && !out.owned.is_empty() {
+            out.owned = self.only_homes_of_cells(out.owned, t);
         }
         if self.s.tokens.has_ties() { self.without_ties(out, k) } else { out }
     }

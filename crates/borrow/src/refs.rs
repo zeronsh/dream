@@ -53,6 +53,7 @@ impl<'a> Checker<'a> {
         let known = self.diags.len();
         let behind = self.homes_behind(op);
         let homes = self.union(op.val.owned, behind);
+        let homes = self.where_cells_are_linked(homes);
         let homes = self.s.sets.get(homes).to_vec();
         if self.props(op.ty) & props::LINKS != 0
             && let Some(first) = homes.first()
@@ -99,6 +100,7 @@ impl<'a> Checker<'a> {
     pub fn cells_of_two(&mut self, op: &Operand) -> Option<Set> {
         let behind = self.homes_behind(op);
         let all = self.union(op.val.owned, behind);
+        let all = self.where_cells_are_linked(all);
         let homes = self.s.sets.get(all);
         homes.first().filter(|first| homes.iter().any(|t| self.region_of(*t) != self.region_of(**first))).map(|_| all)
     }

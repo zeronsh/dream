@@ -17,6 +17,7 @@ mod jump;
 mod kept;
 mod linear;
 mod lost;
+mod made;
 mod parts;
 mod path;
 mod pattern;

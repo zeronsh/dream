@@ -1,0 +1,167 @@
+use std.alloc.Arena
+use std.refs.{Cells, Ref}
+struct Node { n: u32, a: Ref<Node>? = None, b: Ref<Node>? = None }
+trait Make { fn make(self) -> Ref<Node> needs Alloc
+  fn quiet(self) -> u32 { 1 } }
+struct M { n: u32 }
+impl Make for M { fn make(self) -> Ref<Node> needs Alloc { Ref.new(Node { n: 3 }) } }
+service Pool { fn fresh() -> Ref<Node> needs Alloc
+  fn put(mut all: Vec<Ref<Node>>) needs Alloc }
+struct P {}
+impl Pool for P { fn fresh(self) -> Ref<Node> needs Alloc { Ref.new(Node { n: 3 }) }
+  fn put(self, mut all: Vec<Ref<Node>>) needs Alloc { all.push(Ref.new(Node { n: 3 })) } }
+fn deep(n: u32) -> Ref<Node> needs Alloc { if n == 0 { Ref.new(Node { n: 3 }) } else { deep(n - 1) } }
+fn put_in(mut all: Vec<Ref<Node>>) needs Alloc { all.push(deep(2)) }
+fn give(f: fn(Ref<Node>)) needs Alloc { f(deep(1)) }
+fn each_new(n: u32) -> Iter<Ref<Node>> needs Alloc { for i in 0..n { yield deep(i) } }
+fn generic<T: Make>(t: T) -> Ref<Node> needs Alloc { t.make() }
+fn same<T>(t: T) -> T { t }
+fn could() -> Ref<Node> needs Alloc fails str { if 1 + 1 == 3 { fail "no" }
+  deep(1) }
+struct Keep { f: move fn() -> Ref<Node> needs Alloc }
+fn twice(all: [u32], f: fn(u32) -> Ref<Node>) -> Vec<Ref<Node>> needs Alloc { all.iter().map(|n| f(n)).collect() }
+fn find_callback(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  give(|x| work.push(x))
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_cells(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  let c = Cells.new(3, Node { n: 3 })
+  work.push(c.at(1))
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_closure(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  let make = || deep(1)
+  work.push(make())
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_const_arena(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  let all = [1u32, 2, 3].iter().map(|n| deep(n)).collect()
+  work = move all
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_defer(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  defer { root.a = Some(deep(1)) }
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_direct(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  work.push(Ref.new(Node { n: 3 }))
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_else(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  work.push(could() else { root })
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_field(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  work.push(root)
+  root.a = Some(deep(1))
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_generic(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  work.push(generic(M { n: 1 }))
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_get_or(all: [Ref<Node>]) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var seen: Map<u32, Ref<Node>> = Map.new()
+  let x = seen.get_or_insert(3, deep(1))
+  Some(x) }
+fn find_helper(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  work.push(deep(2))
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_inner(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  { let own = deep(1)
+    work.push(own) }
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_iter(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  for x in each_new(3) { work.push(x) }
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_iter_collect(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  let more: Vec<Ref<Node>> = each_new(3).collect()
+  work.extend(more[..])
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_kept(root: Ref<Node>, k: Keep) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  work.push((k.f)())
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_later(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  for i in 0..3u32 { if work.last() is Some(x) { if x.n == 3 { return Some(x) } }
+    work.push(deep(1)) }
+  None }
+fn find_map(all: [Ref<Node>]) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var seen: Map<u32, Ref<Node>> = Map.new()
+  for x in all { seen.insert(x.n, x) }
+  seen.insert(3, deep(1))
+  if seen.get(3) is Some(x) { return Some(x) }
+  None }
+fn find_mut(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  put_in(mut work)
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_named_fn(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  let more: Vec<Ref<Node>> = [1u32, 2].iter().map(deep).collect()
+  work.extend(more[..])
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_named_fn2(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  work = twice([1, 2], deep)
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_param_gen<T: Make>(root: Ref<Node>, t: T) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  work.push(t.make())
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_param_trait(root: Ref<Node>, t: any Make) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  work.push(t.make())
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_same(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  work.push(same(deep(1)))
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_service(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  provide Pool = P {}
+  work.push(Pool.fresh())
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_service_mut(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  provide Pool = P {}
+  Pool.put(mut work)
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_trait(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  work.push(M { n: 1 }.make())
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn find_try(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+  var work: Vec<Ref<Node>> = [root]
+  match try could() { Ok(x) => work.push(x), Err(e) => {} }
+  while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+  None }
+fn main() {}

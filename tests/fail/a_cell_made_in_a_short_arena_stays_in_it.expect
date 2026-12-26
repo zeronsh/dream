@@ -1,0 +1,308 @@
+error[E0502]: `work` points into memory that no longer exists
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:25:12
+   |
+25 |   give(|x| work.push(x))
+   |            ^^^^-------- `x` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `work` points into memory that no longer exists
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:26:9
+   |
+25 |   give(|x| work.push(x))
+   |            ------------ `x` ends with this block
+26 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+   |         ^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:26:54
+   |
+23 | fn find_callback(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+   |                                                                   --------------- the block's memory comes from here
+...
+26 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+   |                                                      ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:32:54
+   |
+28 | fn find_cells(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+   |                                                                --------------- the block's memory comes from here
+...
+32 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+   |                                                      ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:38:54
+   |
+34 | fn find_closure(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+   |                                                                  --------------- the block's memory comes from here
+...
+38 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+   |                                                      ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:44:54
+   |
+40 | fn find_const_arena(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+   |                                                                      --------------- the block's memory comes from here
+...
+44 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+   |                                                      ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:48:11
+   |
+48 |   defer { root.a = Some(deep(1)) }
+   |           ^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:49:54
+   |
+46 | fn find_defer(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+   |                                                                --------------- the block's memory comes from here
+...
+49 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+   |                                                      ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:54:54
+   |
+51 | fn find_direct(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+   |                                                                 --------------- the block's memory comes from here
+...
+54 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+   |                                                      ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:59:54
+   |
+56 | fn find_else(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+   |                                                               --------------- the block's memory comes from here
+...
+59 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+   |                                                      ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:64:3
+   |
+64 |   root.a = Some(deep(1))
+   |   ^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:65:54
+   |
+61 | fn find_field(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+   |                                                                --------------- the block's memory comes from here
+...
+65 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+   |                                                      ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:70:54
+   |
+67 | fn find_generic(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+   |                                                                  --------------- the block's memory comes from here
+...
+70 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+   |                                                      ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:75:3
+   |
+72 | fn find_get_or(all: [Ref<Node>]) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+   |                                                                  --------------- the block's memory comes from here
+...
+75 |   Some(x) }
+   |   ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:79:54
+   |
+76 | fn find_helper(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+   |                                                                 --------------- the block's memory comes from here
+...
+79 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+   |                                                      ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:85:54
+   |
+81 | fn find_inner(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+   |                                                                --------------- the block's memory comes from here
+...
+85 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+   |                                                      ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:90:54
+   |
+87 | fn find_iter(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+   |                                                               --------------- the block's memory comes from here
+...
+90 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+   |                                                      ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:96:54
+   |
+92 | fn find_iter_collect(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+   |                                                                       --------------- the block's memory comes from here
+...
+96 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+   |                                                      ^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:101:54
+    |
+ 98 | fn find_kept(root: Ref<Node>, k: Keep) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+    |                                                                        --------------- the block's memory comes from here
+...
+101 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+    |                                                      ^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:105:71
+    |
+103 | fn find_later(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+    |                                                                --------------- the block's memory comes from here
+104 |   var work: Vec<Ref<Node>> = [root]
+105 |   for i in 0..3u32 { if work.last() is Some(x) { if x.n == 3 { return Some(x) } }
+    |                                                                       ^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:112:38
+    |
+108 | fn find_map(all: [Ref<Node>]) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+    |                                                               --------------- the block's memory comes from here
+...
+112 |   if seen.get(3) is Some(x) { return Some(x) }
+    |                                      ^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:117:54
+    |
+114 | fn find_mut(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+    |                                                              --------------- the block's memory comes from here
+...
+117 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+    |                                                      ^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:123:54
+    |
+119 | fn find_named_fn(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+    |                                                                   --------------- the block's memory comes from here
+...
+123 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+    |                                                      ^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:128:54
+    |
+125 | fn find_named_fn2(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+    |                                                                    --------------- the block's memory comes from here
+...
+128 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+    |                                                      ^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:133:54
+    |
+130 | fn find_param_gen<T: Make>(root: Ref<Node>, t: T) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+    |                                                                                   --------------- the block's memory comes from here
+...
+133 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+    |                                                      ^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:138:54
+    |
+135 | fn find_param_trait(root: Ref<Node>, t: any Make) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+    |                                                                                   --------------- the block's memory comes from here
+...
+138 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+    |                                                      ^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:143:54
+    |
+140 | fn find_same(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+    |                                                               --------------- the block's memory comes from here
+...
+143 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+    |                                                      ^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:149:54
+    |
+145 | fn find_service(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+    |                                                                  --------------- the block's memory comes from here
+...
+149 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+    |                                                      ^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Vec<Ref<Node>>`, and both may not live equally long
+   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:154:3
+    |
+154 |   Pool.put(mut work)
+    |   ^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:155:54
+    |
+151 | fn find_service_mut(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+    |                                                                      --------------- the block's memory comes from here
+...
+155 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+    |                                                      ^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:160:54
+    |
+157 | fn find_trait(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+    |                                                                --------------- the block's memory comes from here
+...
+160 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+    |                                                      ^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/a_cell_made_in_a_short_arena_stays_in_it.dream:165:54
+    |
+162 | fn find_try(root: Ref<Node>) -> Ref<Node>? { provide Alloc = Arena.new(1000)
+    |                                                              --------------- the block's memory comes from here
+...
+165 |   while work.pop() is Some(x) { if x.n == 3 { return Some(x) } }
+    |                                                      ^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+32 errors; `dream explain E0502` tells more

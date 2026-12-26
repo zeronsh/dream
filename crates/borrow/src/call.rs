@@ -126,7 +126,7 @@ impl<'a> Checker<'a> {
         let made = match (flow::callback_type(t, generics), t.kind()) {
             (Some(ft), _) => Builder { p: self.p, props: &mut self.s.props }.of_callback(ft, generics),
             (None, TyKind::Closure(_, i, _)) if (i as usize) < self.b.closures.len() => self.closure_contract(ClosureId(i)),
-            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, refs: !0, reads: 0, unnamed: 0, from: vec![], tells: flow::Tells::ALL }),
+            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], tells: flow::Tells::ALL }),
         };
         let made = Arc::new(made);
         self.s.callbacks.insert(t, made.clone());
@@ -898,6 +898,7 @@ impl<'a> Checker<'a> {
         let v = if v.top.is_empty() && v.deep.is_empty() || flow::holds_callable(self.p, self.sig.map_or(&Generics::default(), |s| &s.generics), t) { v } else { self.without_callables(v) };
         let v = if self.s.tokens.has_ties() { self.without_ties(v, k) } else { v };
         let owned = self.regions(v.owned);
+        let owned = if k & props::REFS != 0 && !owned.is_empty() { self.only_homes_of_cells(owned, t) } else { owned };
         let unnamed = self.flow.map_or(0, |f| f.unnamed);
         if unnamed == 0 || k & NAMES != 0 {
             return Val { owned, ..v };
@@ -908,6 +909,46 @@ impl<'a> Checker<'a> {
             _ => true,
         };
         Val { owned: self.s.sets.filter(owned, stays), ..v }
+    }
+
+    fn with_owners_shown(&mut self, sink: Sink, held: Sources, t: Ty) -> Sink {
+        if held == 0 {
+            return sink;
+        }
+        let shown = std::cell::RefCell::new(vec![t]);
+        let see = |mut x: Ty| {
+            while let TyKind::MutRef(c) | TyKind::Slice(c) | TyKind::View(c) = x.kind() {
+                shown.borrow_mut().push(c);
+                x = c;
+            }
+            false
+        };
+        see(t);
+        flow::leads_to_one(self.p, t, &see);
+        let copied = shown.into_inner().into_iter().any(|c| self.copies_owners(c));
+        if copied { [sink[OWNED] | held, sink[TOP], sink[DEEP]] } else { [sink[OWNED], sink[TOP], sink[DEEP] & !held] }
+    }
+    pub fn copies_owners(&mut self, t: Ty) -> bool {
+        self.finds_a_copied_owner(t, &mut vec![])
+    }
+    fn finds_a_copied_owner(&mut self, t: Ty, seen: &mut Vec<Ty>) -> bool {
+        if self.props(t) & props::O == 0 || seen.contains(&t) {
+            return false;
+        }
+        if self.is_copy(t) && !matches!(t.kind(), TyKind::Ptr(_)) {
+            return true;
+        }
+        seen.push(t);
+        let p = self.p;
+        match t.kind() {
+            TyKind::Tuple(ts) => ts.iter().any(|x| self.finds_a_copied_owner(*x, seen)),
+            TyKind::Array(x, _) | TyKind::Slice(x) | TyKind::Ptr(x) => self.finds_a_copied_owner(x, seen),
+            TyKind::Adt(d, args) if p.adts.contains_key(&d) => {
+                let fields: Vec<Ty> = p.adts[&d].variants.iter().flat_map(|v| &v.fields).map(|f| f.ty.subst(args)).collect();
+                seen.len() >= 64 || fields.into_iter().any(|x| self.finds_a_copied_owner(x, seen))
+            }
+            _ => false,
+        }
     }
 
     fn gather_linked(&mut self, sink: &Sink, t: Ty, cx: &Site) -> Val {
@@ -1086,9 +1127,11 @@ impl<'a> Checker<'a> {
         }
         let places = contract.places_as_views || is_view(t) || exclusive;
         let result = if k & props::SLOTS == 0 { None } else { self.only_what_its_body_shows(callee, contract, first, false) }.unwrap_or(contract.result);
+        let result = self.with_owners_shown(result, contract.held, t);
         let mut ok = if k & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&result, t, &site, places) };
         if let Some(item) = self.item_of(t) {
-            let each = self.gather_all(&contract.item, item, &site, places);
+            let each = self.with_owners_shown(contract.item, contract.held, item);
+            let each = self.gather_all(&each, item, &site, places);
             let shares = self.props(item) & props::SHARED_OWNERS != 0;
             let kept = self.gather(contract.result[OWNED], OWNED, shares, &site, places, None);
             let kept = self.regions(kept);
@@ -1407,8 +1450,9 @@ impl<'a> Checker<'a> {
         for (q, a) in self.b.closures[*c].params.iter().zip(&cb.params) {
             let t = self.b.locals[q.local].ty;
             let site = Site { first, has_callee: false, wraps: 0, reads: 0, alloc, services, ties: Set::EMPTY, runs: Set::EMPTY, exclusive: false, texts: false };
-            let v = self.gather_all(&a.from, t, &site, false);
-            let owned = self.gather_all(&a.from, t, &Site { services: own, ..site }, false).owned;
+            let from = self.with_owners_shown(a.from, a.held, t);
+            let v = self.gather_all(&from, t, &site, false);
+            let owned = self.gather_all(&from, t, &Site { services: own, ..site }, false).owned;
             let v = Val { owned, ..v };
             let home = match self.props(t) {
                 k if k & props::HOLDS_RUNS != 0 => homes[1],

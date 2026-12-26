@@ -176,7 +176,8 @@ impl<'a> Checker<'a> {
         let val = self.inside(part.val);
         let sliced = matches!(t.kind(), TyKind::Slice(_));
         if owned {
-            return Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: whole.top, val: Val { owned: Set::EMPTY, ..val }, reach: Reach::Exclusive, behind: true, viewed: false, sliced, expr: part.expr };
+            let kept = if self.copies_owners(t) { self.regions(val.owned) } else { Set::EMPTY };
+            return Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: whole.top, val: Val { owned: kept, ..val }, reach: Reach::Exclusive, behind: true, viewed: false, sliced, expr: part.expr };
         }
         Place { lent: self.union(part.lent, whole.top), val, behind: true, sliced: sliced || part.sliced, ..part }
     }

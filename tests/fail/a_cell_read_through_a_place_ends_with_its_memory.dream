@@ -1,0 +1,267 @@
+use std.alloc.Arena
+use std.refs.Ref
+fn seven() -> Ref<u32> needs Alloc { Ref.new(7u32) }
+fn place(mut r: Ref<u32>) -> mut Ref<u32> { r }
+fn place_t<T>(mut r: T) -> mut T { r }
+fn place_o<T>(mut r: T) -> (mut T)? { Some(mut r) }
+fn conc_o(mut r: Ref<u32>) -> (mut Ref<u32>)? { Some(mut r) }
+fn conc_of(v: Vec<Ref<u32>>) -> [Ref<u32>] { v[..] }
+fn conc_two(v: Vec<Two<Ref<u32>>>) -> view Two<Ref<u32>> { v[0] }
+fn conc_each(mut v: Vec<Ref<u32>>) -> Iter<mut Ref<u32>> { for mut x in mut v { yield x } }
+fn conc_seen(r: Vec<Ref<u32>>, f: fn([Ref<u32>])) { f(r[..]) }
+fn view_t<T>(r: T) -> view T { r }
+fn same_t<T>(r: T) -> T { r }
+fn part_t<T>(mut r: [T]) -> mut [T] { r }
+fn place_c<T: Copy>(mut r: T) -> mut T { r }
+fn read_c<T: Copy>(mut r: T) -> T { let x = place_t(mut r)
+  x }
+fn from_c<T: Copy>(mut a: T, mut b: T) -> T from b { place_t(mut b) }
+fn from_p<T>(mut a: T, mut b: T) -> mut T from b { place_t(mut b) }
+struct W<T> { t: T }
+impl<T> W<T> { fn at(mut self) -> mut T { self.t }
+  fn see(self) -> view T { self.t } }
+fn use_t<T>(mut r: T, f: fn(mut T)) { f(mut r) }
+fn use_all<T>(mut r: Vec<T>, f: fn(mut [T])) { f(mut r[..]) }
+fn use_seen<T>(r: Vec<T>, f: fn([T])) { f(r[..]) }
+fn give_t<T, R>(mut r: T, f: fn(mut T) -> R) -> R { f(mut r) }
+fn all_mut<T>(mut v: Vec<T>) -> mut [T] { v[..] }
+fn all_of<T>(v: Vec<T>) -> [T] { v[..] }
+struct Two<T> { a: T, b: u32 }
+fn two_of<T>(v: Vec<Two<T>>) -> view Two<T> { v[0] }
+fn rest<T>(v: [T]) -> [T] { v[0..] }
+fn each_place<T>(mut v: Vec<T>) -> Iter<mut T> { for mut x in mut v { yield x } }
+fn slices<T>(v: Vec<T>) -> Iter<[T]> { yield v[..] }
+trait At { type T
+  fn at(mut self) -> mut Self.T }
+struct Own { r: Ref<u32> }
+struct Own2 { r: Ref<u32>, s: String }
+fn parts<T>(mut v: Vec<T>) -> (mut [T])? { Some(mut v[..]) }
+impl At for Own { type T = Ref<u32>
+  fn at(mut self) -> mut Ref<u32> { self.r } }
+fn by_trait<A: At>(mut a: A) -> mut A.T { a.at() }
+fn choose<T>(mut a: T, mut b: T, c: bool) -> mut T { if c { a } else { b } }
+fn w_map() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var m: Map<u32, Ref<u32>> = Map.new()
+  let x = m.get_or_insert(3, seven())
+  x }
+fn w_map_tail() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var m: Map<u32, Ref<u32>> = Map.new()
+  m.get_or_insert(3, seven()) }
+fn w_map_field() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var m: Map<u32, Own> = Map.new()
+  let x = m.get_or_insert(3, Own { r: seven() }).r
+  x }
+fn w_map_two_steps() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var m: Map<u32, Ref<u32>> = Map.new()
+  let s = seven()
+  let x = m.get_or_insert(3, s)
+  x }
+fn w_map_get_mut() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var m: Map<u32, Ref<u32>> = Map.new()
+  m.insert(1, seven())
+  match m.get_mut(1) { Some(x) => x, None => panic("") } }
+fn w_last_mut() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var s = [seven()]
+  match s.last_mut() { Some(x) => x, None => panic("") } }
+fn w_iter_mut() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var all = [seven()]
+  for x in all.iter_mut() { return x }
+  panic("") }
+fn w_first() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var all = [seven()]
+  match all.first() { Some(x) => x, None => panic("") } }
+fn w_place() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var r = seven()
+  let x = place(mut r)
+  x }
+fn w_place_t() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var r = seven()
+  let x = place_t(mut r)
+  x }
+fn w_place_o() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var r = seven()
+  match place_o(mut r) { Some(x) => x, None => panic("") } }
+fn w_place_c() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var r = seven()
+  let x = place_c(mut r)
+  x }
+fn w_read_c() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var r = seven()
+  read_c(mut r) }
+fn w_from_c() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a = seven()
+  var b = seven()
+  from_c(mut a, mut b) }
+fn w_from_p() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a = seven()
+  var b = seven()
+  let x = from_p(mut a, mut b)
+  x }
+fn w_pair() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var w = (seven(), 1u32)
+  let x = place_t(mut w).0
+  x }
+fn w_method() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var w = W { t: seven() }
+  let x = w.at()
+  x }
+fn w_method_see() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var w = W { t: seven() }
+  let x = w.see()
+  x }
+fn w_cb() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var r = seven()
+  var out: Ref<u32>? = None
+  use_t(mut r, |mut x| { out = Some(x) })
+  match out { Some(x) => x, None => panic("") } }
+fn w_cb_all() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var r = [seven()].to_vec()
+  var out: Ref<u32>? = None
+  use_all(mut r, |mut x| { out = Some(x[0]) })
+  match out { Some(x) => x, None => panic("") } }
+fn w_cb_seen() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var r = [seven()].to_vec()
+  var out: Ref<u32>? = None
+  use_seen(r, |x| { out = Some(x[0]) })
+  match out { Some(x) => x, None => panic("") } }
+fn w_cb_ret() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var r = seven()
+  give_t(mut r, |mut x| x) }
+fn w_allmut() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var v = [seven()].to_vec()
+  let x = all_mut(mut v)[0]
+  x }
+fn w_allof() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  let v: Vec<Ref<u32>> = [seven()]
+  let s = all_of(v)
+  s[0] }
+fn w_two() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  let v: Vec<Two<Ref<u32>>> = [Two { a: seven(), b: 1 }]
+  let t = two_of(v)
+  t.a }
+fn w_rest() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  let v: Vec<Ref<u32>> = [seven()]
+  let t = rest(rest(v[..]))
+  t[0] }
+fn w_part() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var r = [seven()]
+  let x = part_t(mut r[..])[0]
+  x }
+fn w_eachplace() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var v: Vec<Ref<u32>> = [seven()]
+  for x in each_place(mut v) { return x }
+  panic("") }
+fn w_slices() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  let v: Vec<Ref<u32>> = [seven()]
+  for s in slices(v) { return s[0] }
+  panic("") }
+fn w_trait() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var o = Own { r: seven() }
+  let x = by_trait(mut o)
+  x }
+fn w_assoc() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var o = Own { r: seven() }
+  let x = o.at()
+  x }
+fn w_choose() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a = seven()
+  var b = seven()
+  let x = choose(mut a, mut b, true)
+  x }
+fn w_struct() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a = Own { r: seven() }
+  let x = place_t(mut a).r
+  x }
+fn w_nested() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a: Vec<Vec<Ref<u32>>> = [[seven()]]
+  match a.last_mut() { Some(mut v) => v[0], None => panic("") } }
+fn w_nested2() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var m: Map<u32, Vec<Ref<u32>>> = Map.new()
+  m.get_or_insert(1, []).push(seven())
+  let x = m.get_or_insert(1, [])[0]
+  x }
+fn w_through() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a = seven()
+  let x = place_t(mut place_t(mut a))
+  x }
+fn w_loop() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a = seven()
+  loop { let x = place_t(mut a)
+    break x } }
+fn w_c_place_o() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var r = seven()
+  match conc_o(mut r) { Some(x) => x, None => panic("") } }
+fn w_c_allof() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  let v: Vec<Ref<u32>> = [seven()]
+  let s = conc_of(v)
+  s[0] }
+fn w_c_two() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  let v: Vec<Two<Ref<u32>>> = [Two { a: seven(), b: 1 }]
+  let t = conc_two(v)
+  t.a }
+fn w_c_eachplace() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var v: Vec<Ref<u32>> = [seven()]
+  for x in conc_each(mut v) { return x }
+  panic("") }
+fn w_last_all() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a: Vec<Vec<Ref<u32>>> = [[seven()]]
+  match a.last_mut() { Some(mut v) => { let x = v[0]
+    x }, None => panic("") } }
+fn w_opt_slice() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a = [seven()].to_vec()
+  match parts(mut a) { Some(mut v) => v[0], None => panic("") } }
+fn w_opt_struct() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var m: Map<u32, Own2> = Map.new()
+  m.insert(1, Own2 { r: seven(), s: "x".to_string() })
+  match m.get_mut(1) { Some(mut o) => o.r, None => panic("") } }
+fn w_get_struct() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var m: Map<u32, Own2> = Map.new()
+  m.insert(1, Own2 { r: seven(), s: "x".to_string() })
+  match m.get(1) { Some(o) => o.r, None => panic("") } }
+fn w_cb_place() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var o = Own2 { r: seven(), s: "x".to_string() }
+  var out: Ref<u32>? = None
+  use_t(mut o, |mut x| { out = Some(x.r) })
+  match out { Some(x) => x, None => panic("") } }
+fn w_windows() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a = [seven(), seven()].to_vec()
+  for w in a.windows(2) { return w[0] }
+  panic("") }
+fn w_chunks() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a = [seven(), seven()].to_vec()
+  for w in a.chunks(2) { return w[0] }
+  panic("") }
+fn w_split() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a = [seven(), seven()].to_vec()
+  let (b, c) = a.split_at(1)
+  c[0] }
+fn w_max() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a = [seven(), seven()].to_vec()
+  match a.iter().max_by_key(|r| r.get()) { Some(x) => x, None => panic("") } }
+fn w_sorted() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a = [seven(), seven()].to_vec()
+  a.sort_by_key(|r| r.get())
+  a[0] }
+fn w_pop() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a = [seven(), seven()].to_vec()
+  match a.pop() { Some(x) => x, None => panic("") } }
+fn w_values() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var m: Map<u32, Ref<u32>> = Map.new()
+  m.insert(1, seven())
+  for v in m.values() { return v }
+  panic("") }
+fn w_entries() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var m: Map<u32, Ref<u32>> = Map.new()
+  m.insert(1, seven())
+  for (k, v) in m { return v }
+  panic("") }
+fn w_values_mut() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var m: Map<u32, Ref<u32>> = Map.new()
+  m.insert(1, seven())
+  for v in m.values_mut() { return v }
+  panic("") }
+fn w_closure() -> Ref<u32> { provide Alloc = Arena.new(1000)
+  var a = seven()
+  let g = || place_t(mut a)
+  g() }
+fn main() {}
