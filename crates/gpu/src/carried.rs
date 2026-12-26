@@ -140,32 +140,40 @@ struct Plan {
 fn plan(f: &Function, cfg: &Cfg, loops: &Loops, inputs: &[Input], stops: &[bool], e: &Element, first: u32) -> Option<Plan> {
     let own: Vec<Touch> = e.all.iter().copied().filter(|t| t.word / PIECE * PIECE == first).collect();
     let words = |has: &dyn Fn(&Touch) -> bool| (first..first + PIECE).filter(|w| own.iter().any(|t| t.word == *w && has(t))).count() as u32;
-    if !own.iter().any(|t| t.stores && words(&|o| o.stores && o.block == t.block) < PIECE) {
+    let is_in_part = |t: &Touch| words(&|o| o.stores == t.stores && o.block == t.block) < PIECE;
+    if !own.iter().any(|t| t.stores) || !own.iter().any(is_in_part) {
         return None;
     }
     let home = own.iter().map(|t| t.block).reduce(|a, b| cfg.common_dominator(a, b))?;
     let reads = blocks_of(f, &own, |t| !t.stores).iter().zip(stops).map(|(a, b)| *a || *b).collect();
     let is_there = blocks_of(f, &e.all, |_| true);
-    let is_read = met_on_every_way(f, cfg, inputs, reads)[Function::ENTRY.0 as usize];
+    let is_read = met_on_every_way(f, cfg, inputs, reads)[home.0 as usize];
     if loops.depth(home) > 0 || home == Function::ENTRY && !is_there[0] || !is_read || !met_on_every_way(f, cfg, inputs, is_there)[home.0 as usize] {
         return None;
     }
-    let (always, stored) = (stored_behind(f, cfg, home, &e.all, true), stored_behind(f, cfg, home, &own, false));
+    let (always, some) = (stored_behind(f, cfg, home, &e.all, true), stored_behind(f, cfg, home, &own, false));
+    let within: Vec<Block> = cfg.rpo.iter().copied().filter(|b| cfg.dominates(home, *b)).collect();
+    let leaves = |b: Block| matches!(f.blocks[b].term, Term::Ret(_)) || next_of(f, b).iter().any(|t| !cfg.dominates(home, *t));
+    let is_apart = within.iter().any(|b| leaves(*b) && !always[b.0 as usize] && !stops[b.0 as usize]);
+    let sure = stored_behind(f, cfg, home, &own, true);
+    let is_mixed = |b: Block| some[b.0 as usize] && !sure[b.0 as usize];
+    let fills = own.iter().any(|t| t.stores && is_in_part(t));
+    if is_apart && (fills || within.iter().any(|b| is_mixed(*b) && next_of(f, *b).iter().any(|t| cfg.dominates(home, *t) && !is_mixed(*t)))) {
+        return None;
+    }
+    let stored = if is_apart { &sure } else { &some };
     let mut ways_out = vec![];
-    for &b in cfg.rpo.iter().filter(|b| cfg.dominates(home, **b)) {
+    for &b in &within {
         let ends: Vec<Option<Block>> = match f.blocks[b].term {
             Term::Ret(_) => vec![None],
             Term::Jump(_) | Term::Br { .. } => {
                 let mut next = next_of(f, b);
                 next.dedup();
-                next.into_iter().filter(|t| !cfg.dominates(home, *t)).map(Some).collect()
+                next.into_iter().filter(|t| !cfg.dominates(home, *t) || is_apart && is_mixed(*t)).map(Some).collect()
             }
             Term::Unreachable => vec![],
             _ => return None,
         };
-        if !ends.is_empty() && !always[b.0 as usize] && !stops[b.0 as usize] {
-            return None;
-        }
         if stored[b.0 as usize] {
             ways_out.extend(ends.into_iter().map(|t| (b, t)));
         }

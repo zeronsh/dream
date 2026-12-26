@@ -657,14 +657,51 @@ b2:
   v17 = add v16, v10
   store v17, v7 + 12 align 4
   jump b9";
-    for (body, size, wanted) in [(one, 16, (1, 1)), (one, 20, (1, 1)), (only_put, 16, (0, 1)), (leaves, 32, (2, 2)), (stops, 16, (1, 1))] {
+    let on_some_ways = "  v10 = load.i32 v7 + 12 align 4
+  v11 = cmp.ult v10, v9
+  br v11, b2, b3
+b2:
+  store v9, v7 + 0 align 4
+  jump b3
+b3:
+  jump b9";
+    let whole_on_some_ways = "  v10 = load.f32 v7 + 12 align 4
+  v11 = fadd v10, v10
+  v12 = fcmp.olt v11, v10
+  br v12, b2, b3
+b2:
+  v13 = load.f32 v7 + 0 align 4
+  v14 = load.f32 v7 + 4 align 4
+  v15 = load.f32 v7 + 8 align 4
+  store v14, v7 + 0 align 4
+  store v15, v7 + 4 align 4
+  store v13, v7 + 8 align 4
+  store v11, v7 + 12 align 4
+  jump b3
+b3:
+  jump b9";
+    let more_behind = whole_on_some_ways.replace("b3:\n  jump b9", "b3:\n  v17 = load.i32 v7 + 28 align 4\n  v18 = cmp.ult v17, v9\n  br v18, b4, b9\nb4:\n  store v9, v7 + 28 align 4\n  jump b9");
+    let whole_twice = whole_on_some_ways.replace("b3:\n  jump b9", "b3:\n  v16 = cmp.ult v0, v8\n  br v16, b4, b9\nb4:\n  store v10, v7 + 0 align 4\n  store v11, v7 + 4 align 4\n  store v10, v7 + 8 align 4\n  store v10, v7 + 12 align 4\n  jump b9");
+    let once_more = on_some_ways.replace("b3:\n", "b3:\n  store v10, v7 + 4 align 4\n");
+    let on_some_ways_again = on_some_ways.replace("b3:\n  jump b9", "b3:\n  v12 = cmp.ult v0, v8\n  br v12, b4, b9\nb4:\n  store v10, v7 + 4 align 4\n  jump b9");
+    let read_on_one_way = "  v10 = cmp.ult v8, v0
+  br v10, b2, b3
+b2:
+  v11 = load.i32 v7 + 12 align 4
+  store v11, v7 + 0 align 4
+  jump b9
+b3:
+  store v9, v7 + 4 align 4
+  jump b9";
+    for (body, size, wanted) in [(whole_on_some_ways, 16, (1, 1)), (&more_behind, 32, (2, 2)), (&whole_twice, 16, (4, 2)), (on_some_ways, 16, (1, 1)), (&once_more, 16, (3, 1)), (&on_some_ways_again, 16, (1, 2)), (read_on_one_way, 16, (1, 2)), (one, 16, (1, 1)), (one, 20, (1, 1)), (only_put, 16, (0, 1)), (leaves, 32, (2, 2)), (stops, 16, (1, 1))] {
         let k = own_element(size, body);
         assert_eq!(loads_and_stores(&k), wanted, "{size} bytes\n{body}");
         stays_inside(k);
     }
     let whole_ones = |size: u32, body: &str| common::slices::stores_of_four(&whole(&own_element(size, body)).unwrap());
     let all = [whole_ones(16, one), whole_ones(20, one), whole_ones(16, only_put), whole_ones(32, leaves), whole_ones(16, stops)];
-    assert_eq!(all, [1, 0, 0, 0, 1]);
+    assert_eq!(all, [1, 0, 0, 1, 1]);
+    assert_eq!([on_some_ways, &once_more, &on_some_ways_again, read_on_one_way].map(|body| whole_ones(16, body)), [0, 1, 0, 0]);
 }
 
 #[test]
@@ -736,7 +773,14 @@ impl OwnBody {
     }
     fn step(&mut self) {
         let of = self.place();
-        match self.r.below(5) {
+        match self.r.below(6) {
+            5 => {
+                let first = self.r.below(self.size as usize / 16) as u32 * 16;
+                for far in (first..first + 16).step_by(4) {
+                    let v = self.some();
+                    self.text += &format!("  store {v}, v7 + {far} align 4\n");
+                }
+            }
             0 => {
                 let v = self.value(&format!("load.i32 {of} align 4"));
                 self.known.push(v);
