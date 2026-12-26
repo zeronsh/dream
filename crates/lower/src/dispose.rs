@@ -420,7 +420,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let info = self.frames[self.fr].info;
         self.frees_here() && info.held.contains_key(&root) || info.copied_for_closures.contains_key(&root)
     }
+    #[inline]
     pub fn hold_until_the_end(&mut self, root: ExprId) {
+        let info = self.frames[self.fr].info;
+        if !(info.held.is_empty() && info.copied_for_closures.is_empty()) {
+            self.hold_what_is_made(root);
+        }
+    }
+    fn hold_what_is_made(&mut self, root: ExprId) {
         for action in self.prepare_to_hold(root) {
             self.defer(action);
         }
@@ -470,7 +477,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.made_in_branches.iter().any(|x| x.frame == self.fr && x.e == e && x.changes)
     }
+    #[inline]
     pub fn keep_for_the_branch(&mut self, e: ExprId, r: &Place, l: Lay, goes_elsewhere: bool) -> Option<Place> {
+        if self.made_in_branches.is_empty() { None } else { self.keep_in_its_place(e, r, l, goes_elsewhere) }
+    }
+    fn keep_in_its_place(&mut self, e: ExprId, r: &Place, l: Lay, goes_elsewhere: bool) -> Option<Place> {
         let x = self.made_in_branches.iter().rev().find(|x| x.frame == self.fr && x.e == e && !(x.changes && goes_elsewhere)).copied()?;
         self.note_owned_text(e);
         let Place::Mem(at) = x.value.place else { return None };
