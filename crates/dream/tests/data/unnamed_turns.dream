@@ -1,0 +1,95 @@
+use std.alloc.{Arena, Heap}
+use std.map.Map
+use std.process.Proc
+
+struct Part { name: String, all: Vec<u64> }
+
+struct Large { parts: Vec<Part> = [], index: Map<u64, usize> = Map.new(), id: usize = 0 }
+
+impl Large {
+    fn new(n: usize) -> Large
+        needs Alloc
+    {
+        var l = Large {}
+        for i in 0..n {
+            var v: Vec<u64> = []
+            for k in 0..(i % 50 + 1) {
+                v.push(k as u64)
+            }
+            l.parts.push(Part { name: "part {i}", all: move v })
+            l.index.insert(i as u64, i)
+        }
+        l
+    }
+    fn step(mut self) -> usize
+        needs Alloc
+    {
+        for k in 0..self.parts.len {
+            self.parts[k].all.push(k as u64)
+            self.parts[k].name.push_str("x")
+            self.id += self.parts[k].all.len
+        }
+        self.id
+    }
+}
+
+fn kept(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    var log: Vec<String> = []
+    for i in 0..n {
+        sum += Large.new(2000).step()
+        log.push("turn {i}")
+    }
+    sum + log.len
+}
+
+fn quiet(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    for _ in 0..n {
+        sum += Large.new(2000).step()
+    }
+    sum
+}
+
+fn named(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    var log: Vec<String> = []
+    for i in 0..n {
+        log.push("turn {i}")
+        var l = Large.new(2000)
+        sum += l.step()
+    }
+    sum + log.len
+}
+
+fn main(args: [str])
+    needs Out, Alloc, Proc
+{
+    let turns = (args[2].to_u64() else { 1 }) as usize
+    let sum = match args[1] {
+        "kept" => {
+            provide Alloc = Heap {}
+            kept(turns)
+        }
+        "named" => {
+            provide Alloc = Heap {}
+            named(turns)
+        }
+        "quiet" => {
+            provide Alloc = Heap {}
+            quiet(turns)
+        }
+        "arena" => {
+            provide Alloc = Arena {}
+            quiet(turns)
+        }
+        _ => quiet(turns)
+    }
+    Out.println("{sum / turns} {Proc.usage().peak_memory / 1024}")
+}

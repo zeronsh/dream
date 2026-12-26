@@ -135,6 +135,22 @@ fn threads_and_ended_heaps_keep_little_of_what_was_freed() {
 }
 
 #[test]
+fn what_nobody_named_goes_back_at_the_end_of_each_turn() {
+    for mode in ["--debug", "--release"] {
+        let program = built("unnamed_turns", mode);
+        for case in ["kept", "named", "quiet", "arena", "main"] {
+            let [few, many] = ["10", "100"].map(|turns| {
+                let ran = ran_in(1 << 30, &program, &[case, turns]);
+                let said = String::from_utf8_lossy(&ran.stdout).into_owned();
+                assert!(ran.status.success(), "{mode} {case}: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+                said.split_whitespace().map(|n| n.parse().unwrap()).collect::<Vec<u64>>()
+            });
+            assert!(few[0] == many[0] && many[1] <= few[1] + 1000, "{mode} {case}: {few:?} KB after 10 turns, {many:?} KB after 100");
+        }
+    }
+}
+
+#[test]
 fn a_sort_that_does_not_fit_beside_the_texts_has_room_of_its_own() {
     for mode in ["--debug", "--release"] {
         let program = built("sorted", mode);
