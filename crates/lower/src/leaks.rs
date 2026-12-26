@@ -250,7 +250,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let (name, items) = (&self.cx.p.defs[def].name, self.cx.p.ty_str(targs[0]));
         let head = format!("what the items of this list own, each a `{items}`, is not given back to the `Heap` before that ends");
-        let note = format!("`{name}` gives back the list alone: without it both go back when the list dies");
+        let note = format!("`{name}` gives back the list alone here: it is not certain that all in it was made with the `Alloc` of this place, or that nobody else has it");
         crate::told::tell(Diag::warning("W0526", self.body().exprs[e].span, head).note(note));
     }
     fn is_only_filled(&self, list: ExprId) -> bool {

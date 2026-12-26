@@ -671,7 +671,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let Some(freeing) = self.cx.roles.freeing.get(&def).copied() else { return def };
         let owns = targs.iter().any(|t| self.cx.owns(*t) != Owns::Nothing);
         let frees = owns && self.frees_here() && !self.is_seen_by_a_pointer(args[0].value) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(args[0].value));
-        if !frees && owns {
+        if !frees && owns && def != self.cx.lang.vec_free {
             let (span, ty) = (self.b.span, self.type_of(args[0].value));
             self.tell_kept(span, &format!("what `{}` takes out", self.cx.p.defs[def].name), ty);
         }
