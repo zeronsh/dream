@@ -119,7 +119,7 @@ impl Checker<'_> {
             let behind = self.regions(behind);
             parts.owned = self.union(parts.owned, behind);
         }
-        if k & props::LINKS == 0 && op.val.owned.is_empty() {
+        if k & props::GROWS != 0 || k & props::LINKS == 0 && op.val.owned.is_empty() {
             parts = self.apart_from_smears(parts);
         }
         let mixes = mixes || hides;
