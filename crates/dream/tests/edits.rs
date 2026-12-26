@@ -2470,6 +2470,50 @@ fn a_damaged_state_is_not_used() {
     remove(&dir);
 }
 
+fn load_nothing_ahead(state: &Path) {
+    const FACTS_OF_THE_STATE: usize = 104;
+    const EDITS: usize = 2;
+    std::fs::File::open(state).unwrap().lock_shared().unwrap();
+    let mut bytes = std::fs::read(state).unwrap();
+    let [kept, changed, _, near] = [0, 1, 2, 3].map(|i| u64::from_le_bytes(bytes[FACTS_OF_THE_STATE + i * 8..][..8].try_into().unwrap()) as usize);
+    assert_eq!(bytes.len() - near, EDITS * (kept + changed).div_ceil(8), "the end of a state says what to load ahead");
+    bytes[near..].fill(0);
+    write_when_free(state, &bytes);
+}
+
+#[test]
+fn a_state_that_is_read_piece_by_piece_gives_the_same_program() {
+    const CASES: usize = 16;
+    let root = fresh("edits-pieces");
+    let source = std::fs::read_to_string(repository().join("tests/run/texts_in_order.dream")).unwrap();
+    let changes = [("d.roll(4) != 0", "d.roll(1000) != 0"), ("*% 10", "+% 10"), ("[0usize, 65400", "[0usize, 400"), ("struct Dice", "const FIRST: u32 = 1\n\nstruct Dice")];
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    par_for(CASES, 1, |case| {
+        let dir = root.join(case.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let save = |text: String| {
+            save(&dir, &vec![("main.dream".into(), text)]);
+            std::fs::File::options().write(true).open(dir.join("main.dream")).unwrap().set_modified(long_ago).unwrap();
+        };
+        let changed = changes.iter().enumerate().filter(|(i, _)| case == 0 || case >> i & 1 != 0).fold(source.clone(), |text, (_, (from, to))| {
+            assert!(text.contains(from), "{from}");
+            text.replace(from, to)
+        });
+        save(source.clone());
+        build(&dir, MODES[0], "--cache=store", "program");
+        wait_for_new_states(&dir);
+        let states: Vec<PathBuf> = std::fs::read_dir(dir.join("store")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("state-")).collect();
+        assert_eq!(states.len(), 1, "{states:?}");
+        load_nothing_ahead(&states[0]);
+        save(changed);
+        let clean = build(&dir, MODES[0], "--no-cache", "clean");
+        let reused = build(&dir, MODES[0], "--cache=store", "program");
+        assert!(reused == clean && clean.code == Some(0), "case {case}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+        assert!(reused.quick, "case {case}");
+    });
+    remove(&root);
+}
+
 fn a_workspace() -> Sources {
     let mut sources = vec![];
     for (file, text) in several_modules() {

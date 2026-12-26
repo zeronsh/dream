@@ -153,7 +153,7 @@ pub(crate) fn extend(p: *mut u8, old: usize, new: usize) -> bool {
         return false;
     }
     let end = p as usize + old;
-    p as usize + new <= zone.start() + ZONE && commit(zone, p as usize + new) && zone.end().compare_exchange(end, p as usize + new, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+    p as usize + new <= zone.start() + ZONE && zone.end().compare_exchange(end, p as usize + new, Ordering::Relaxed, Ordering::Relaxed).is_ok() && commit(zone, p as usize + new)
 }
 
 const SIZE_CLASSES: usize = 4 * ZONE_BITS as usize;
@@ -517,4 +517,26 @@ pub fn begin() -> bool {
 
 pub fn is_untouched() -> bool {
     !Zone::Kept.is_open()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_with_another_one_behind_it_opens_no_memory_when_it_should_grow() {
+        const SMALL: usize = 1 << 20;
+        const GROWN: usize = 3 * COMMITTED_AT_ONCE;
+        let zone = Zone::Making;
+        reserve(zone, ZONE).unwrap();
+        zone.end().store(zone.start() + PAGE, Ordering::SeqCst);
+        let committed = || COMMITTED[zone as usize - 1].load(Ordering::SeqCst);
+        let [first, last] = [(); 2].map(|_| alloc(zone, Layout::from_size_align(SMALL, 64).unwrap()));
+        let before = committed();
+        assert!(!extend(first, SMALL, GROWN));
+        assert_eq!(committed(), before);
+        assert!(extend(last, SMALL, GROWN));
+        unsafe { last.add(GROWN - 1).write_volatile(1) };
+        assert_eq!(COMMITS, committed() > before);
+    }
 }
