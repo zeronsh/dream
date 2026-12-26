@@ -1777,6 +1777,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let root = scan::root_local(self.body(), place);
         let direct = !self.is_ours(e, l) && self.env_of_the_replaced(e, l).is_none() && self.is_part_of_a_local(place) && root.is_some_and(|r| !self.may_read(value, r)) && !self.has_calls(value, &mut 64);
         if direct && let Place::Mem(a) = self.place(place) {
+            self.replace(e, Place::Mem(a), l);
             return self.eval_into(value, a.kept());
         }
         let mut both = [Self::unit(); 2];

@@ -289,3 +289,28 @@ test "of either Alloc" {
     expect a_closure_that_gives_of_either(1) + a_closure_that_gives_of_either(2) == 4
     expect nobody_names_what_is_of_either(1) + nobody_names_what_is_of_either(2) == 2
 }
+
+struct Two { left: Vec<usize>, right: Vec<usize> }
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { left: numbers(n), right: numbers(n) }
+}
+
+fn a_struct_of_one_and_then_of_another(n: usize) -> usize
+    needs Alloc
+{
+    var both = two(n)
+    if n == 1 {
+        provide Alloc = Heap {}
+        both = two(n)
+    }
+    both = two(n)
+    both.left.len + both.right.len
+}
+
+test "a struct that holds memory of one Alloc and then of another" {
+    provide Alloc = Heap {}
+    expect a_struct_of_one_and_then_of_another(1) + a_struct_of_one_and_then_of_another(2) == 8
+}
