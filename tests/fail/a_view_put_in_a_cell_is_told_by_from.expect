@@ -1,0 +1,112 @@
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_view_put_in_a_cell_is_told_by_from.dream:30:5
+   |
+30 |     all[0].name
+   |     ^^^^^^^^^^^
+   = the signature has to say it: `from (t, u, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn a_slice(t: str, u: str) -> str from (t, u, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_view_put_in_a_cell_is_told_by_from.dream:35:5
+   |
+35 |     h.rooms[0].name
+   |     ^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (t, u, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn a_struct(t: str, u: str) -> str from (t, u, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_view_put_in_a_cell_is_told_by_from.dream:40:5
+   |
+40 |     all[0].name
+   |     ^^^^^^^^^^^
+   = the signature has to say it: `from (t, u, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn an_option(t: str, u: str) -> str from (t, u, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_view_put_in_a_cell_is_told_by_from.dream:46:5
+   |
+46 |     h.rooms[0].name
+   |     ^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (t, u, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn an_argument(t: str, u: str) -> str from (t, u, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_view_put_in_a_cell_is_told_by_from.dream:51:16
+   |
+51 |         return r.name
+   |                ^^^^^^
+   = the signature has to say it: `from (t, u, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn an_iterator(t: str, u: str) -> str from (t, u, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_view_put_in_a_cell_is_told_by_from.dream:58:5
+   |
+58 |     all[0].name
+   |     ^^^^^^^^^^^
+   = the signature has to say it: `from (t, u, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn a_callback(t: str, u: str) -> str from (t, u, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_view_put_in_a_cell_is_told_by_from.dream:63:5
+   |
+63 |     all[0].name
+   |     ^^^^^^^^^^^
+   = the signature has to say it: `from (t, u, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn a_method(t: str, u: str) -> str from (t, u, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_view_put_in_a_cell_is_told_by_from.dream:68:5
+   |
+68 |     if all[0].receive_now() is Some(s) { s } else { u }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (t, u, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn a_channel(t: str, u: str) -> str from (t, u, Alloc) needs Alloc, Io {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_view_put_in_a_cell_is_told_by_from.dream:72:5
+   |
+72 |     r.name = t
+   |     ^^^^^^^^^^
+   = the signature has to say it: `from (t, u, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn the_cell(t: str, u: str) -> Ref<Room> from (t, u, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_view_put_in_a_cell_is_told_by_from.dream:77:5
+   |
+77 |     r.set(Room { name: t })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (t, u, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn a_list(t: str, u: str) -> Vec<Ref<Room>> from (t, u, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_view_put_in_a_cell_is_told_by_from.dream:82:5
+   |
+82 |     put(r, t)
+   |     ^^^^^^^^^
+   = the signature has to say it: `from (t, u, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn an_error(t: str, u: str) -> Ref<Room> from (t, u, Alloc) needs Alloc fails Broken {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_view_put_in_a_cell_is_told_by_from.dream:88:5
+   |
+88 |     c.send(t) else {}
+   |     ^^^^^^^^^
+   = the signature has to say it: `from (t, u, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn the_channel(t: str, u: str) -> Channel<str> from (t, u, Alloc) needs Alloc, Io {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_view_put_in_a_cell_is_told_by_from.dream:93:5
+   |
+93 |     r.name = t
+   |     ^^^^^^^^^^
+   = the signature has to say it: `from (t, u, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn read_and_taken_out(t: str, u: str) -> (Ref<Room>, str) from (t, u, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+   --> tests/fail/a_view_put_in_a_cell_is_told_by_from.dream:103:9
+    |
+103 |         r.name = t
+    |         ^^^^^^^^^^
+    = the declaration of the method has to say that the result may hold views of it: `from (t, u, Alloc)`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+14 errors; `dream explain E0504` tells more

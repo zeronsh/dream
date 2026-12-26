@@ -485,7 +485,16 @@ impl<'a> Checker<'a> {
         if self.props(content) & props::O != 0 { v.all(&mut self.s.sets) } else { v.views(&mut self.s.sets) }
     }
     pub fn inside(&mut self, v: Val) -> Val {
-        Val { owned: self.union(v.owned, v.deep), top: v.deep, ..v }
+        let owners = self.who_may_own(v.deep);
+        Val { owned: self.union(v.owned, owners), top: v.deep, ..v }
+    }
+    fn who_may_own(&mut self, views: Set) -> Set {
+        const OWNERS: u32 = props::O | props::REFS | props::CHANNELS | props::GENERIC | props::RAW | props::SHARED | props::VIEWS_OWNED | props::GROWS | props::CONFINED;
+        let only_views: Vec<u32> = self.s.sets.get(views).to_vec().into_iter().filter(|t| match self.s.tokens.all[*t as usize] {
+            Token::Param { local, slot } => [flow::TOP, flow::DEEP].contains(&(slot as usize)) && self.props(self.b.locals[local].ty) & OWNERS == 0,
+            _ => false,
+        }).collect();
+        if only_views.is_empty() { views } else { self.s.sets.filter(views, |t| !only_views.contains(&t)) }
     }
     pub fn behind(&mut self, v: Val) -> Val {
         let deep = v.deep;

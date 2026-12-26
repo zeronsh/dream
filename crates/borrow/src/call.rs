@@ -1191,6 +1191,11 @@ impl<'a> Checker<'a> {
                 known.deep = self.kept_in_cells_of(ok.owned, known.deep);
             }
             ok = self.join(ok, known);
+        } else {
+            ok = self.with_what_new_cells_may_get(ok, t, callee, sig);
+        }
+        if fails_with_views {
+            err = self.with_what_new_cells_may_get(err, fails, callee, sig);
         }
         if k & props::SLOTS != 0
             && let Some(t) = self.awaits(sig, targs)
@@ -1323,12 +1328,44 @@ impl<'a> Checker<'a> {
                 let v = if in_a_field { self.kept_address(v, op.ty, self.span(op.expr)) } else { v };
                 self.store(&Place { lent: Set::EMPTY, ..pl }, v, false, self.span(e));
             }
+            if self.is_body_local(pl.root) && !matches!(self.b.locals[LocalId(pl.root)].kind, LocalKind::Param(_) | LocalKind::MutBorrow) {
+                let known = self.with_what_new_cells_may_get(v, op.ty, callee, sig);
+                if known != v {
+                    self.store(&Place { lent: Set::EMPTY, ..pl }, known, false, self.span(e));
+                }
+            }
             if self.reach && !given.is_none() && !pl.lent.is_empty() {
                 let given = if in_a_field { self.kept_address(given, op.ty, self.span(op.expr)) } else { given };
                 self.store_through(pl.lent, given, self.span(e), &mut vec![]);
             }
         }
         (ok, err)
+    }
+    fn with_what_new_cells_may_get(&mut self, v: Val, t: Ty, callee: Callee, sig: Option<&FnSig>) -> Val {
+        let k = self.props(t);
+        let is_iterator = matches!(t.kind(), TyKind::Opaque(..));
+        if k & props::REFS == 0 && (k & props::CHANNELS == 0 || is_iterator) || !self.may_give_new_cells(k, callee, sig) {
+            return v;
+        }
+        self.with_what_cells_may_get(v, t)
+    }
+    pub fn with_what_cells_may_get(&mut self, v: Val, t: Ty) -> Val {
+        let known = self.known_when_shared(t);
+        let known = self.union(known.deep, known.owned);
+        let cells = v.all(&mut self.s.sets);
+        let of_params = !cells.is_empty() && self.are_of_params(cells);
+        let deep = self.that_cells_may_keep(cells, known);
+        let deep = if of_params { self.only_of_params(deep) } else { deep };
+        self.join(v, Val { deep, ..Val::NONE })
+    }
+    fn may_give_new_cells(&mut self, k: u32, callee: Callee, sig: Option<&FnSig>) -> bool {
+        let asks = |s: &FnSig| !s.needs.is_empty() || s.params.iter().any(|q| flow::callback_type(q.ty, &s.generics).is_some());
+        match callee {
+            Callee::Fn { .. } if k & props::CHANNELS != 0 && sig.is_none_or(asks) => true,
+            Callee::Fn { def, .. } => self.flows.makes_cells(self.p, &mut self.s.props, def),
+            Callee::Trait { .. } => sig.is_none_or(|s| !s.needs.is_empty()),
+            Callee::Service { .. } | Callee::Value(_) => true,
+        }
     }
     fn only_makes_room(&mut self, callee: Callee, t: Ty) -> bool {
         let Callee::Fn { def, .. } = callee else { return false };

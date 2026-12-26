@@ -1,0 +1,136 @@
+use std.refs.Ref
+use std.task.Channel
+
+struct Room { name: str }
+struct Hall { rooms: [Ref<Room>], n: usize }
+enum Broken { With(Ref<Room>) }
+
+fn room() -> Ref<Room> needs Alloc { Ref.new(Room { name: "empty" }) }
+fn rooms() -> [Ref<Room>] needs Alloc { [room(), room()].to_vec().leak() }
+fn each_room() -> Iter<Ref<Room>> needs Alloc { yield room() }
+fn hall() -> Hall needs Alloc { Hall { rooms: rooms(), n: 2 } }
+fn some() -> [Ref<Room>]? needs Alloc { Some(rooms()) }
+fn fill(mut h: Hall) needs Alloc { h.rooms = rooms() }
+fn put(r: Ref<Room> from t, t: str) { r.name = t }
+fn made_by(f: fn() -> [Ref<Room>]) -> [Ref<Room>] { f() }
+fn channels() -> [Channel<str>]
+    needs Alloc
+{
+    var all: Vec<Channel<str>> = []
+    all.push(Channel<str>.new(4))
+    all.leak()
+}
+
+trait Makes { fn make(self) -> [Ref<Room>] needs Alloc }
+impl Makes for u32 { fn make(self) -> [Ref<Room>] needs Alloc { rooms() } }
+
+fn a_slice(t: str, u: str) -> str from (u, Alloc) needs Alloc {
+    let all = rooms()
+    all[0].name = t
+    all[0].name
+}
+fn a_struct(t: str, u: str) -> str from (u, Alloc) needs Alloc {
+    let h = hall()
+    put(h.rooms[0], t)
+    h.rooms[0].name
+}
+fn an_option(t: str, u: str) -> str from (u, Alloc) needs Alloc {
+    let Some(all) = some() else { return u }
+    all[0].name = t
+    all[0].name
+}
+fn an_argument(t: str, u: str) -> str from (u, Alloc) needs Alloc {
+    var h = Hall { rooms: [], n: 0 }
+    fill(mut h)
+    h.rooms[0].name = t
+    h.rooms[0].name
+}
+fn an_iterator(t: str, u: str) -> str from (u, Alloc) needs Alloc {
+    for r in each_room() {
+        r.name = t
+        return r.name
+    }
+    u
+}
+fn a_callback(t: str, u: str) -> str from (u, Alloc) needs Alloc {
+    let all = made_by(|| rooms())
+    all[0].name = t
+    all[0].name
+}
+fn a_method(t: str, u: str) -> str from (u, Alloc) needs Alloc {
+    let all = 1u32.make()
+    all[0].name = t
+    all[0].name
+}
+fn a_channel(t: str, u: str) -> str from (u, Alloc) needs Alloc, Io {
+    let all = channels()
+    all[0].send(t) else {}
+    if all[0].receive_now() is Some(s) { s } else { u }
+}
+fn the_cell(t: str, u: str) -> Ref<Room> from (u, Alloc) needs Alloc {
+    let r = room()
+    r.name = t
+    r
+}
+fn a_list(t: str, u: str) -> Vec<Ref<Room>> from (u, Alloc) needs Alloc {
+    let r = room()
+    r.set(Room { name: t })
+    [r].to_vec()
+}
+fn an_error(t: str, u: str) -> Ref<Room> from (u, Alloc) needs Alloc fails Broken {
+    let r = room()
+    put(r, t)
+    if u.len == 0 { fail Broken.With(r) }
+    room()
+}
+fn the_channel(t: str, u: str) -> Channel<str> from (u, Alloc) needs Alloc, Io {
+    let c = Channel<str>.new(4)
+    c.send(t) else {}
+    c
+}
+fn read_and_taken_out(t: str, u: str) -> (Ref<Room>, str) from (u, Alloc) needs Alloc {
+    let r = Ref.new(Room { name: u })
+    r.name = t
+    let was = r.name
+    r.name = u
+    (r, was)
+}
+
+trait Reads { fn read(self, t: str, u: str) -> (Ref<Room>, str) from (u, Alloc) needs Alloc }
+impl Reads for u32 {
+    fn read(self, t: str, u: str) -> (Ref<Room>, str) needs Alloc {
+        let r = Ref.new(Room { name: u })
+        r.name = t
+        let was = r.name
+        r.name = u
+        (r, was)
+    }
+}
+
+fn unsaid(t: str) -> str needs Alloc {
+    let all = rooms()
+    all[0].name = t
+    all[0].name
+}
+fn unsaid_of_an_iterator(t: str) -> str needs Alloc {
+    var last = ""
+    for r in each_room() {
+        r.name = t
+        last = r.name
+    }
+    last
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let a = {
+        let t = "short {1usize}"
+        unsaid(t)
+    }
+    let b = {
+        let t = "short {2usize}"
+        unsaid_of_an_iterator(t)
+    }
+    Out.println("{a} {b}")
+}
