@@ -139,7 +139,7 @@ fn write(path: &Path, image: &[u8], taken: Taken, in_place: bool) -> Result<Opti
 }
 
 fn open(path: &Path) -> Result<File> {
-    OpenOptions::new().read(true).write(true).open(path)
+    OpenOptions::new().read(true).write(RUNNING_PROGRAMS_KEEP_THEIR_FILE).open(path)
 }
 
 fn leads_to(path: &Path, file: &File) -> bool {
