@@ -5,7 +5,7 @@ use crate::notes::Question;
 use crate::names::{self, Undisturbed};
 use crate::scan;
 use crate::ssa::*;
-use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Span, Symbol};
+use dream_base::{BitSet, FxHashMap, FxHashSet, Symbol};
 use dream_sema::resolve;
 use dream_borrow::{Homes, Leaving, Noticed, Outlives};
 use dream_ir::{Cc, Hint, Type, Value};
@@ -43,7 +43,7 @@ pub struct Stand {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Turn {
+pub(crate) struct Turn {
     when: When,
     fails: bool,
 }
@@ -195,12 +195,12 @@ fn once_for<T, K: Copy + Eq + std::hash::Hash>(of: &Kept<T, K>, d: K, make: impl
     v
 }
 
-fn within(b: &Body, e: ExprId, each: &mut dyn FnMut(ExprId)) {
+pub(crate) fn within(b: &Body, e: ExprId, each: &mut dyn FnMut(ExprId)) {
     each(e);
     scan::children(b, e, &mut |x| within(b, x, each));
 }
 
-fn bound_in(b: &Body, block: ExprId) -> BitSet {
+pub(crate) fn bound_in(b: &Body, block: ExprId) -> BitSet {
     let mut found = BitSet::default();
     let stmts = |b: &Body, e: ExprId, found: &mut BitSet| {
         let mut pats = vec![];
@@ -233,14 +233,14 @@ fn bound_in(b: &Body, block: ExprId) -> BitSet {
     found
 }
 
-fn turn_of(x: ExprKind) -> Option<ExprId> {
+pub(crate) fn turn_of(x: ExprKind) -> Option<ExprId> {
     match x {
         ExprKind::Loop { body, .. } | ExprKind::While { body, .. } | ExprKind::For { body, .. } => Some(body),
         _ => None,
     }
 }
 
-fn never_ends(b: &Body, turn: ExprId) -> bool {
+pub(crate) fn never_ends(b: &Body, turn: ExprId) -> bool {
     let of = |x: &Expr| match x.kind {
         ExprKind::Loop { id, body, .. } if body == turn => Some(id),
         ExprKind::While { id, cond, body, .. } if body == turn && matches!(b.exprs[cond].kind, ExprKind::Bool(true)) => Some(id),
@@ -259,7 +259,7 @@ fn jumps_in(b: &Body, e: ExprId) -> bool {
 }
 
 impl<'a> Cx<'a> {
-    fn ends_with(&self, def: DefId, e: ExprId, when: Leaving) -> bool {
+    pub(crate) fn ends_with(&self, def: DefId, e: ExprId, when: Leaving) -> bool {
         cached(&self.turns.ends, (def, e, when), || self.turns.regions.ends_with(def, e, when))
     }
 
@@ -605,6 +605,28 @@ impl<'a> Cx<'a> {
         let is_declared = |d: DefId| self.p.fns.get(&d).is_some_and(|s| s.c.is_some());
         self.may_keep().any(|d| !is_declared(d) && self.bodies.body(d).is_some_and(scan::is_by_hand))
     }
+    pub(crate) fn finds_who_keeps(&self) -> Option<DefId> {
+        if !self.is_so(Question::SomeKeep) {
+            return None;
+        }
+        let p = self.p;
+        let mut work: Vec<Code> = p.main.iter().chain(&p.mains).copied().chain(self.find_called_by_others()).map(|d| (d, None)).collect();
+        let (mut seen, mut found) = (FxHashSet::default(), vec![]);
+        while let Some(code) = work.pop() {
+            if code.1.is_none() && p.is_std(code.0) || !seen.insert(code) {
+                continue;
+            }
+            let next = self.paths(code, Asked::Keeps);
+            if next.does {
+                found.push(code.0);
+            }
+            work.extend_from_slice(&next.calls);
+        }
+        found.into_iter().min_by_key(|d| p.path(*d))
+    }
+    pub(crate) fn keeps_a_part(&self, def: DefId, e: ExprId, b: &Body) -> Option<Symbol> {
+        self.turns.regions.outlives(def, e).map(|l| b.locals[l].name).filter(|n| !n.as_str().is_empty())
+    }
     fn keeps_by_hand(&self, d: DefId) -> bool {
         self.p.may_keep_by_hand(d) && cached(&self.turns.keeps_by_hand, d, || self.bodies.body(d).is_some_and(|b| {
             let given_back = self.given_back_by_hand(b);
@@ -804,6 +826,17 @@ impl<'a> Cx<'a> {
                         && self.owns(at.ty(b.exprs[init].ty)) <= Owns::Buffers
                     {
                         whole(b, init, kept);
+                    }
+                    if let StmtKind::Let { pat, init, .. } = s.kind
+                        && init.is_some()
+                        && let PatKind::Bind { local, .. } = b.pats[pat].kind
+                        && b.locals[local].kind == LocalKind::Var
+                        && !kept.contains(init.0 as usize)
+                        && let t = at.ty(b.locals[local].ty)
+                        && self.owns(t) == Owns::Nested
+                        && self.goes_back_alone(t, &mut vec![])
+                    {
+                        return found.leaves = true;
                     }
                     scan::stmt_children(s, &mut |x| self.leaves_at(b, info, x, kept, at, found));
                     if matches!(s.kind, StmtKind::Provide { service, .. } if self.is_alloc(service)) {
@@ -1070,15 +1103,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     fn takes_back(&mut self, e: ExprId) -> Option<Turn> {
-        let returning = self.cx.opts.returning;
-        if returning == Returning::Never || self.cx.lang.arena_mark.is_none() {
+        if self.cx.opts.returning == Returning::Never || self.cx.lang.arena_mark.is_none() {
             return None;
         }
+        self.note_growth(e);
         let record = self.env_type(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])))?;
         let is_arena = self.cx.is_own_arena(record);
-        if !is_arena && !self.cx.is_heap(record) {
-            return None;
-        }
+        if is_arena || self.cx.is_heap(record) { self.turn_in(e, is_arena) } else { None }
+    }
+    pub(crate) fn turn_in(&mut self, e: ExprId, is_arena: bool) -> Option<Turn> {
+        let returning = self.cx.opts.returning;
         let def = self.frames[self.fr].def;
         let b = self.body();
         if scan::is_by_hand(b) || self.cx.p.frees_by_hand(def) {
@@ -1109,9 +1143,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         if !(is_body && self.cx.owns(self.type_of(e)) != Owns::Nothing) && self.cx.ends_with(def, e, Leaving::Anyhow) {
             return Some(Turn { when, fails: false });
-        }
-        if is_loop && is_arena && returning == Returning::Useful && !self.cx.p.is_std(def) && never_ends(b, e) {
-            self.warn_of_growth(def, e);
         }
         let fails = is_body && (returning == Returning::Everywhere || self.fails_late(e)) && self.cx.ends_with(def, e, Leaving::ByFailing);
         fails.then_some(Turn { when, fails })
@@ -1148,16 +1179,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         b.locals.iter_enumerated().any(|(l, _)| outside.dies(l) && !inside.dies(l) && cx.owns(self.mono(b.locals[l].ty)) != Owns::Nothing)
     }
-    fn warn_of_growth(&mut self, def: DefId, e: ExprId) {
-        let b = self.body();
-        let kept = self.cx.turns.regions.outlives(def, e).map(|l| b.locals[l].name).filter(|n| !n.as_str().is_empty());
-        let why = kept.map_or("something from outside may keep a part of it".to_string(), |n| format!("`{n}` keeps a part of it"));
-        let at = b.exprs.iter_enumerated().find(|(_, x)| turn_of(x.kind) == Some(e)).map_or(b.exprs[e].span, |(_, x)| x.span);
-        let head = Span::new(at.lo, b.exprs[e].span.lo.max(at.lo + 1));
-        let d = Diag::warning("W0524", head, "this loop never ends and what its turns allocate stays: `provide Alloc = Heap {}` before it gives back what is dropped or replaced");
-        let d = d.note(format!("an `Arena` gives the memory of a turn back when nothing outlives it, but {why}"));
-        crate::told::tell(d.note("`provide Alloc = Arena {}` around a part of the turn that keeps nothing is the cheaper remedy"));
-    }
     fn fails_late(&mut self, e: ExprId) -> bool {
         let (cx, b) = (self.cx, self.body());
         let mut course = Course::default();
@@ -1165,10 +1186,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         course.late
     }
 
-    fn is_turn_of_a_loop(&self, e: ExprId) -> bool {
+    pub(crate) fn is_turn_of_a_loop(&self, e: ExprId) -> bool {
         self.frames[self.fr].info.turns.contains(e.0 as usize)
     }
-    fn leaves_garbage(&mut self, e: ExprId, marks: bool) -> bool {
+    pub(crate) fn leaves_garbage(&mut self, e: ExprId, marks: bool) -> bool {
         let (cx, b, info) = (self.cx, self.body(), self.frames[self.fr].info);
         let found = cx.leaves(b, info, e, false, self);
         found.leaves || found.calls.iter().any(|d| !cx.is_so(Question::IsTidy(*d, marks)))

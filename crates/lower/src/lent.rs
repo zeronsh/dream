@@ -88,7 +88,7 @@ impl Cx<'_> {
         }
         false
     }
-    fn runs_in_place_of(&self, callee: DefId, args: Tys) -> Option<(DefId, Tys)> {
+    pub(crate) fn runs_in_place_of(&self, callee: DefId, args: Tys) -> Option<(DefId, Tys)> {
         if !self.p.traits.contains_key(&self.p.defs[callee].parent) {
             return Some((callee, args));
         }

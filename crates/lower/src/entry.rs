@@ -319,7 +319,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let Some(im) = self.cx.p.services.get(&d).and_then(|s| s.root_handler) else {
             return self.unsupported(&format!("a default handler for `{}`", self.cx.p.ty_str(service)));
         };
-        self.start_handler(service, self.cx.p.impls[&im].ty);
+        let is_of_main = d == self.cx.lang.alloc && self.cx.opts.heap == OwnHeap::Always && self.enters_the_program;
+        self.start_handler(service, if is_of_main { Ty::adt(self.cx.lang.heap, &[]) } else { self.cx.p.impls[&im].ty });
     }
     fn start_handler(&mut self, service: Ty, h: Ty) {
         for n in self.cx.handler_needs(service, h) {
@@ -419,6 +420,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let lang = self.cx.lang;
         let never = self.lay(Ty::NEVER);
         let Some(main) = main else { return self.tests_entry(never) };
+        self.enters_the_program = true;
         self.bare_frame(main);
         if self.cx.opts.target.is_bare() {
             self.begin_without_system(main);

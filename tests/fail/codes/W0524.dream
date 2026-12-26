@@ -7,8 +7,9 @@ fn asked(n: usize) -> Vec<String>
 }
 
 fn main()
-    needs Alloc, Io, Out
+    needs Io, Out
 {
+    provide Alloc = Arena {}
     var seen: Map<String, usize> = Map.new()
     var n = 0usize
     loop {

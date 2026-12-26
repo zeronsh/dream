@@ -19,6 +19,7 @@ mod expr;
 mod finish;
 mod forbidden;
 mod freebsd;
+mod grows;
 mod fx;
 mod homes;
 mod intrin;
@@ -54,7 +55,7 @@ mod watch;
 
 pub use consts::constants_of_std;
 pub use cx::{Opts, Returning, Told};
-use cx::{Cx, InstKey, Part, StackNeeds};
+use cx::{Cx, InstKey, OwnHeap, Part, StackNeeds};
 pub use watch::{COVER_TABLE, ORDER_TABLE};
 pub use homes::{Home, Inside, Mark, Presence, Record, scopes};
 pub use kept::{Checked, Kept, Test};
@@ -68,6 +69,7 @@ use dream_ir::*;
 use dream_obj::{Form, OwnPlace, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START, Target};
 use dream_thir::{Bodies, CFn, DefId, ExprKind, FnFlavor, FnSig, Program};
 use entry::Compiled;
+use std::sync::atomic::Ordering::Relaxed;
 
 pub fn lower(p: &Program, sources: &SourceMap, opts: Opts) -> (Module, Vec<Diag>) {
     lower_with(p, p, sources, opts)
@@ -80,7 +82,7 @@ pub fn lower_with(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: O
 
 pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: Opts) -> (Module, Option<Kept>, Vec<Diag>) {
     let lean = lean::Lean::new(p, bodies, &opts);
-    let mut cx = Cx::new(p, &lean, sources, opts);
+    let mut cx = Cx::new(p, &lean, sources, with_own_heap(p, opts));
     (cx.omits.is_on, cx.omits.parks) = (true, true);
     let (part, def) = match p.main {
         _ if opts.tests => (Part::TestEntry, DefId::NONE),
@@ -99,24 +101,22 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
         None if opts.target.is_wasm() && cx.exports().next().is_some() => (Part::Exports, DefId::NONE),
         None => return (Module::default(), None, vec![Diag::error("E0904", dream_base::Span::NONE, "the program has no `main` function")]),
     };
-    let (root, _) = cx.inst(InstKey { def, part, args: &[] });
-    if opts.target.is_wasm() {
-        if let Some(d) = two_of_one_name(&cx, p) {
-            return (Module::default(), None, vec![d]);
-        }
-        cx.exports().for_each(|(def, _)| _ = cx.inst(InstKey { def, part: Part::Called, args: &[] }));
+    if opts.target.is_wasm()
+        && let Some(d) = two_of_one_name(&cx, p)
+    {
+        return (Module::default(), None, vec![d]);
     }
-    let mut bodies = run_to_the_end(&mut cx, root);
+    let (root, mut bodies) = run_from(&mut cx, InstKey { def, part, args: &[] });
     let warnings = warnings_of(&mut bodies);
     forbidden::check(&cx, &bodies, sources);
     check_lengths(&cx, p, sources);
     let errors = std::mem::take(&mut *cx.diags.lock().unwrap());
     if !errors.is_empty() {
-        return (Module::default(), None, in_order(errors.into_iter().chain(warnings.into_iter().map(|w| w.1)).collect()));
+        return (Module::default(), None, grows::told(in_order(errors.into_iter().chain(warnings.into_iter().map(|w| w.1)).collect())));
     }
     let Assembled { mut module, numbering, .. } = assemble(&cx, bodies, root);
     let warnings: Warnings = warnings.into_iter().map(|(f, d)| (numbering.func[f.0 as usize], d)).filter(|w| w.0.is_some()).collect();
-    let told = in_order(warnings.iter().map(|w| w.1.clone()).collect());
+    let told = grows::told(in_order(warnings.iter().map(|w| w.1.clone()).collect()));
     if cx.opts.target.is_bare() {
         module.image = consts::image_shape(&cx);
     }
@@ -172,13 +172,12 @@ fn wrong_exports(cx: &Cx, p: &Program) -> Option<Diag> {
 }
 
 pub fn lower_recorded<'a>(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts) -> Option<Recorded<'a>> {
-    let opts = Opts { record: true, ..opts };
+    let opts = with_own_heap(p, Opts { record: true, ..opts });
     let mut cx = Cx::new(p, Box::leak(Box::new(lean::Lean::new(p, bodies, &opts))), sources, opts);
     (cx.omits.is_on, cx.omits.parks) = (true, true);
     let part = if opts.tests { Part::TestEntry } else { Part::Entry };
     let def = if opts.tests { DefId::NONE } else { p.main? };
-    let (root, _) = cx.inst(InstKey { def, part, args: &[] });
-    let mut bodies = run_to_the_end(&mut cx, root);
+    let (root, mut bodies) = run_from(&mut cx, InstKey { def, part, args: &[] });
     let mut made: FxHashMap<FuncId, Option<Box<Record>>> = bodies.iter_mut().map(|(id, c)| (*id, c.record.take())).collect();
     let Assembled { module, order, .. } = assemble(&cx, bodies, root);
     let records = order.iter().map(|f| {
@@ -213,28 +212,33 @@ pub struct Looked {
 }
 
 pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target, tells_leaks: Told, builds_each: bool) -> Looked {
-    let opts = Opts { target, tells_leaks, tests: tells_leaks == Told::WhatMayStay, without_program: is_without_program(p), ..Opts::default() };
+    let opts = with_own_heap(p, Opts { target, tells_leaks, tests: tells_leaks == Told::WhatMayStay, without_program: is_without_program(p), ..Opts::default() });
     let constants = constants_of(p, sources, p.defs.ids().skip(p.library.defs), &[]);
     let (left, constants): (Vec<_>, Vec<_>) = constants.into_iter().partition(|c| builds_each && is_of_program(p, sources, c.0));
     let lean = lean::Lean::new(p, p, &opts);
     let mut cx = Cx::new(p, &lean, sources, opts);
-    check_constants(&cx, &constants, true);
-    if cx.diags.lock().unwrap().iter().any(|d| d.code == consts::DEPENDS_ON_ITSELF) {
-        cx = Cx::new(p, &lean, sources, opts);
-        check_constants(&cx, &constants, false);
-    }
-    check_lengths(&cx, p, sources);
-    let mut of_constants = cx.inst_count();
-    let roots = check_instances(&cx, p, sources, p.fns.iter_from(p.library.fns).map(|f| *f.0));
-    let mut bodies = run_queue(&cx);
-    if !left.is_empty() {
-        let (known, told) = (cx.inst_count(), std::mem::take(&mut *cx.diags.lock().unwrap()));
-        check_constants(&cx, &left, true);
-        bodies.extend(run_queue(&cx));
-        of_constants += cx.inst_count() - known;
-        let of_left = std::mem::replace(&mut *cx.diags.lock().unwrap(), told);
-        cx.leaves_some.fetch_or(!of_left.is_empty(), std::sync::atomic::Ordering::Relaxed);
-    }
+    let (of_constants, roots, mut bodies) = loop {
+        check_constants(&cx, &constants, true);
+        if cx.diags.lock().unwrap().iter().any(|d| d.code == consts::DEPENDS_ON_ITSELF) {
+            cx = Cx::new(p, &lean, sources, cx.opts);
+            check_constants(&cx, &constants, false);
+        }
+        check_lengths(&cx, p, sources);
+        let mut of_constants = cx.inst_count();
+        let roots = check_instances(&cx, p, sources, p.fns.iter_from(p.library.fns).map(|f| *f.0));
+        let mut bodies = run_queue(&cx);
+        if !left.is_empty() {
+            let (known, told) = (cx.inst_count(), std::mem::take(&mut *cx.diags.lock().unwrap()));
+            check_constants(&cx, &left, true);
+            bodies.extend(run_queue(&cx));
+            of_constants += cx.inst_count() - known;
+            let of_left = std::mem::replace(&mut *cx.diags.lock().unwrap(), told);
+            cx.leaves_some.fetch_or(!of_left.is_empty(), std::sync::atomic::Ordering::Relaxed);
+        }
+        if !cx.begins_again() {
+            break (of_constants, roots, bodies);
+        }
+    };
     let (of_target, warnings): (Warnings, Warnings) = warnings_of(&mut bodies).into_iter().partition(|w| w.1.is_error());
     forbidden::check(&cx, &bodies, sources);
     if !of_target.is_empty() {
@@ -247,7 +251,7 @@ pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target, tells_le
     }
     let errors = std::mem::take(&mut *cx.diags.lock().unwrap());
     let has_errors = !errors.is_empty();
-    let diags = in_order(errors.into_iter().chain(warnings.iter().map(|w| w.1.clone())).collect());
+    let diags = grows::told(in_order(errors.into_iter().chain(warnings.iter().map(|w| w.1.clone())).collect()));
     let leaves_some = !p.mains.is_empty() && (cx.leaves_some.load(std::sync::atomic::Ordering::Relaxed) || builds_each && has_errors);
     let kept = (!has_errors && !leaves_some && !target.os.is_ios()).then(|| Checked::new(cx, bodies, Known { roots, of_constants, warnings }));
     Looked { diags, kept, leaves_some }
@@ -360,6 +364,9 @@ pub(crate) fn run_queue(cx: &Cx) -> Lowered {
     while cx.pair_up() {
         all.extend(run_all(cx));
     }
+    if cx.outgrown.load(Relaxed) {
+        return all;
+    }
     crossing::check_hidden(cx);
     let dispatched = cx.fill_tables();
     if !dispatched.is_empty() {
@@ -370,9 +377,17 @@ pub(crate) fn run_queue(cx: &Cx) -> Lowered {
 }
 fn run_all(cx: &Cx) -> Lowered {
     let done = cx.queue.run(Default::default, |(out, cache): &mut (Lowered, fx::Cache), id| {
+        if cx.outgrown.load(Relaxed) {
+            return;
+        }
         let key = cx.inst_of(id).key;
         match dream_base::crash::catch(|| entry::compile(cx, cache, key)) {
-            Ok(c) => out.push((id, Box::new(c))),
+            Ok(c) => {
+                if cx.opts.heap == OwnHeap::WhenItGrows && c.warnings.iter().any(grows::is_growth) {
+                    cx.outgrown.store(true, Relaxed);
+                }
+                out.push((id, Box::new(c)))
+            }
             Err(why) => {
                 let span = cx.p.defs.get(key.def).map_or(dream_base::Span::NONE, |d| d.span);
                 cx.error("E0999", span, format!("internal compiler error while lowering `{}`: {why}", cx.name_of(&key)));
@@ -382,9 +397,28 @@ fn run_all(cx: &Cx) -> Lowered {
     done.into_iter().flat_map(|(out, _)| out).collect()
 }
 
+fn with_own_heap(p: &Program, opts: Opts) -> Opts {
+    let allocates = |main: &DefId| p.fns.get(main).is_some_and(|s| s.needs.iter().any(|n| matches!(n.kind(), dream_thir::TyKind::Service(d, _) if p.is_named_in_std(d, "Alloc"))));
+    let is_a_program = !opts.tests && opts.target.form != Form::Library && p.main.iter().chain(&p.mains).any(allocates);
+    Opts { heap: if is_a_program { OwnHeap::WhenItGrows } else { OwnHeap::Never }, ..opts }
+}
+
+fn run_from(cx: &mut Cx, key: InstKey) -> (FuncId, Lowered) {
+    loop {
+        let (root, _) = cx.inst(key);
+        if cx.opts.target.is_wasm() {
+            cx.exports().for_each(|(def, _)| _ = cx.inst(InstKey { def, part: Part::Called, args: &[] }));
+        }
+        let bodies = run_to_the_end(cx, root);
+        if !cx.begins_again() {
+            return (root, bodies);
+        }
+    }
+}
+
 fn run_to_the_end(cx: &mut Cx, root: FuncId) -> Lowered {
     let mut bodies = run_queue(cx);
-    while !cx.omits.parked.get_mut().unwrap().is_empty() {
+    while !*cx.outgrown.get_mut() && !cx.omits.parked.get_mut().unwrap().is_empty() {
         let mut uses: Vec<&[Sym]> = vec![&[]; cx.inst_count()];
         bodies.iter().for_each(|(f, c)| uses[f.0 as usize] = &c.uses);
         let (order, _) = order(root, uses.len(), &cx.t.globals.lock().unwrap().list, &cx.t.stack_needs.lock().unwrap(), |f, work| work.extend_from_slice(uses[f.0 as usize]));

@@ -330,7 +330,7 @@ class Program:
         s, body = self.block(2, self.r.randrange(4, 10))
         source = HELPERS + "fn all(n: usize, mut kept: Vec<str>)\n    needs Out, Alloc\n{\nfor i in 0..4usize {\n" + s + "\nnoise(i)\n" + "}\n}\n\n"
         source += "fn go()\n    needs Out, Alloc\n{\nvar kept: Vec<str> = []\nall(5, mut kept)\nall(8, mut kept)\nnoise(7)\nfor k in kept { Out.println(\"kept {k}\") }\n}\n\n"
-        source += "fn main()\n    needs Out\n{\nif true {\nprovide Alloc = Heap {}\ngo()\n}\nprovide Alloc = Arena(4.kib)\ngo()\n}\n"
+        source += "fn main()\n    needs Alloc, Out\n{\nif true {\nprovide Alloc = Heap {}\ngo()\n}\nif true { go() }\nprovide Alloc = Arena(4.kib)\ngo()\n}\n"
         out, kept = [], []
         for n in (5, 8):
             try:
@@ -342,7 +342,7 @@ class Program:
             except Stop:
                 pass
         out += [f"kept {k}" for k in kept]
-        return source, "".join(x + "\n" for x in out + out)
+        return source, "".join(x + "\n" for x in out * 3)
 
 
 def go(body, e, out):

@@ -1,4 +1,5 @@
-use crate::cx::{ConstKey, Cx, Globals, LangIds, Part, Roles, Shared, StackNeeds, Tables};
+use crate::cx::{ConstKey, Cx, Globals, LangIds, OwnHeap, Part, Roles, Shared, StackNeeds, Tables};
+use crate::grows::{is_growth, told};
 use crate::hands::Hands;
 use crate::lean::Lean;
 use crate::notes::Asking;
@@ -11,6 +12,7 @@ use dream_ir::*;
 use dream_thir::reads::{Read, Reads, What};
 use dream_thir::{DefId, Program, Ty, TyKind};
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 
 pub struct Kept {
     shared: Arc<Shared>,
@@ -30,6 +32,7 @@ pub struct Kept {
     dependents: Vec<(Read, Dependent)>,
     reached: FxHashSet<DefId>,
     watched: bool,
+    heap: OwnHeap,
     warnings: Warnings,
 }
 
@@ -170,6 +173,10 @@ fn gather<T: Clone>(x: &mut T) {
     *x = x.clone();
 }
 
+fn told_with(heap: OwnHeap, all: Vec<Diag>) -> Option<Vec<Diag>> {
+    (all.iter().any(is_growth) == (heap == OwnHeap::Always)).then(|| told(all))
+}
+
 pub struct Checked {
     shared: Arc<Shared>,
     lang: LangIds,
@@ -292,7 +299,7 @@ impl Checked {
                 constants.push(k);
             }
         }
-        if calls_what_is_gone(&cx) {
+        if calls_what_is_gone(&cx) || opts.heap == OwnHeap::Always && cx.provides_heaps() {
             return None;
         }
         let changed_defs: FxHashSet<DefId> = headers.iter().chain(bodies).copied().collect();
@@ -314,17 +321,17 @@ impl Checked {
         let roots = crate::check_instances(&cx, p, sources, bodies.iter().copied());
         again.iter().filter(|i| !gone.contains(*i)).for_each(|i| cx.queue.push(FuncId(i as u32)));
         let mut again = run_queue(&cx);
-        let is_clean = cx.diags.lock().unwrap().is_empty() && !cx.t.crossings.lock().unwrap().miss(cx.t.behind.lock().unwrap().count_shown());
+        let is_clean = !cx.outgrown.load(Relaxed) && cx.diags.lock().unwrap().is_empty() && !cx.t.crossings.lock().unwrap().miss(cx.t.behind.lock().unwrap().count_shown());
         let told = if is_clean { Checked::told_again(&cx, (&self.uses, &self.starts), self.known, &mut again, &roots, &gone) } else { None };
         std::mem::forget((cx, again));
-        told
+        told_with(opts.heap, told?)
     }
 }
 
 impl Kept {
     pub(crate) fn new(cx: Cx, n: Numbering, warnings: Warnings) -> Kept {
         let Cx { shared, t, opts, lang, omits, .. } = cx;
-        Kept { shared, lang, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, defs: vec![], entries: vec![], names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], reached: omits.reached, watched: opts.watched, warnings }
+        Kept { shared, lang, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, defs: vec![], entries: vec![], names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], reached: omits.reached, watched: opts.watched, heap: opts.heap, warnings }
     }
 
     pub fn tests(&self, p: &Program) -> Vec<Test> {
@@ -421,9 +428,10 @@ impl Kept {
     }
 
     pub fn redo(&mut self, p: &Program, bodies: &dyn crate::Bodies, sources: &SourceMap, opts: Opts, module: &mut Module, changed: &[Read], headers: &[DefId], only_bodies: bool, with_order: bool) -> Option<Again> {
-        if opts.watched != self.watched {
+        if opts.watched != self.watched || (crate::with_own_heap(p, opts).heap == OwnHeap::Never) != (self.heap == OwnHeap::Never) {
             return None;
         }
+        let opts = Opts { heap: self.heap, ..opts };
         let lawful = Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts, only_bodies);
         let headers = &[headers, &lawful].concat();
         let known_behind = self.t.behind.get_mut().unwrap().count();
@@ -440,7 +448,7 @@ impl Kept {
         let old = module.decls.len();
         t.globals.lock().unwrap().list = std::mem::take(&mut module.globals.raw);
         let mut cx = Cx::with(p, &lean, sources, opts, lang, Roles::of(p), self.shared.clone(), t);
-        if calls_what_is_gone(&cx) || cx.lends_texts_anew(&changed) {
+        if calls_what_is_gone(&cx) || opts.heap == OwnHeap::Always && cx.provides_heaps() || cx.lends_texts_anew(&changed) {
             return None;
         }
         let changed = with_news(&cx, &self.dependents, changed);
@@ -518,7 +526,7 @@ impl Kept {
             }
             wave.iter().for_each(|f| cx.queue.push(*f));
             made.extend(run_queue(&cx));
-            if !cx.diags.get_mut().unwrap().is_empty() || cx.t.behind.get_mut().unwrap().count() != known_behind || cx.t.crossings.get_mut().unwrap().miss(cx.t.behind.get_mut().unwrap().count_shown()) {
+            if *cx.outgrown.get_mut() || !cx.diags.get_mut().unwrap().is_empty() || cx.t.behind.get_mut().unwrap().count() != known_behind || cx.t.crossings.get_mut().unwrap().miss(cx.t.behind.get_mut().unwrap().count_shown()) {
                 return None;
             }
             for f in &wave {
@@ -567,7 +575,7 @@ impl Kept {
         let is_told = |f: FuncId| visited.contains(f.0 as usize);
         let kept = std::mem::take(&mut self.warnings).into_iter().filter(|(f, _)| is_told(*f) && !made.contains_key(f)).map(|w| w.1);
         let new = made.iter().filter(|(f, _)| is_told(**f)).flat_map(|(_, c)| c.warnings.iter().cloned());
-        let warnings = in_order(kept.chain(new).collect());
+        let warnings = told_with(self.heap, in_order(kept.chain(new).collect()))?;
         let mut done: Vec<(FuncId, Function)> = vec![];
         let mut sigs: FxHashMap<Sig, SigId> = FxHashMap::default();
         for (f, c) in made {

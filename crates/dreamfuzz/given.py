@@ -612,7 +612,8 @@ def program(seed):
     if stops:
         texts.append(stops)
     main = "".join(f"    case{k}()\n" for k, _ in texts)
-    return "\n".join(t for _, t in texts) + f"\nfn main()\n    needs Out\n{{\n    provide Alloc = Heap {{}}\n{main}}}\n", "".join(wants), 101 if stops else 0
+    start = "    needs Out\n{\n    provide Alloc = Heap {}" if seed % 2 else "    needs Alloc, Out\n{"
+    return "\n".join(t for _, t in texts) + f"\nfn main()\n{start}\n{main}}}\n", "".join(wants), 101 if stops else 0
 
 
 def beyond(seed):

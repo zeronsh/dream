@@ -1,4 +1,5 @@
 use crate::cx::Cx;
+use crate::grows::Drops;
 use crate::lent::LetGo;
 use crate::turns::{Asked, Code, Habits, Paths};
 use dream_base::hash::FxHasher;
@@ -19,9 +20,12 @@ pub(crate) enum Question {
     LetGo(DefId),
     SomeKeep,
     SomeMakeByHand,
+    WhoKeeps,
     Does(Asked, Code),
     IsTidy(DefId, bool),
     LetsGo(DefId, Tys),
+    WhatItDrops(DefId),
+    Drops(DefId, Tys),
 }
 #[derive(Clone, PartialEq)]
 pub(crate) enum Answer {
@@ -29,6 +33,8 @@ pub(crate) enum Answer {
     Ways(Arc<Paths>),
     Habits(Arc<Habits>),
     LetGo(Arc<LetGo>),
+    Drops(Arc<Drops>),
+    Who(Option<DefId>),
 }
 impl Answer {
     fn is_yes(&self) -> bool {
@@ -113,9 +119,12 @@ impl Cx<'_> {
             Question::CleansUp(d) => Answer::Yes(self.finds_it_cleans_up(d)),
             Question::SomeKeep => Answer::Yes(self.finds_some_that_keep()),
             Question::SomeMakeByHand => Answer::Yes(self.finds_some_that_make_by_hand()),
+            Question::WhoKeeps => Answer::Who(self.finds_who_keeps()),
             Question::Does(asked, code) => self.find_a_way(asked, code),
             Question::IsTidy(d, marks) => Answer::Yes(self.finds_it_tidy(d, marks)),
             Question::LetsGo(d, args) => Answer::Yes(self.finds_it_lets_go(d, args)),
+            Question::WhatItDrops(d) => Answer::Drops(Arc::new(self.find_what_it_drops(d))),
+            Question::Drops(d, args) => Answer::Yes(self.finds_it_drops(d, args)),
         }
     }
     pub(crate) fn is_so(&self, q: Question) -> bool {
@@ -131,6 +140,16 @@ impl Cx<'_> {
     }
     pub(crate) fn what_it_lets_go(&self, d: DefId) -> Arc<LetGo> {
         let Answer::LetGo(found) = self.ask(Question::LetGo(d)) else { unreachable!() };
+        found
+    }
+
+    pub(crate) fn what_it_drops(&self, d: DefId) -> Arc<Drops> {
+        let Answer::Drops(found) = self.ask(Question::WhatItDrops(d)) else { unreachable!() };
+        found
+    }
+
+    pub(crate) fn who_keeps(&self) -> Option<DefId> {
+        let Answer::Who(found) = self.ask(Question::WhoKeeps) else { unreachable!() };
         found
     }
 

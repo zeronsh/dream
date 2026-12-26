@@ -305,6 +305,7 @@ pub struct Fx<'a, 'c> {
     pub in_memory: bool,
     pub starts_over: bool,
     pub ends_program: bool,
+    pub enters_the_program: bool,
     pub keeps_homes: bool,
     pub found: Vec<crate::homes::Home>,
     pub visits: Vec<Visit>,
@@ -366,6 +367,7 @@ where
             in_memory: false,
             starts_over: false,
             ends_program: false,
+            enters_the_program: false,
         }
     }
 
@@ -466,6 +468,7 @@ where
     }
     pub fn same_iterator(&mut self, made: Ty, l: Lay) {
         if matches!(l.ty.kind(), TyKind::Opaque(..)) && l.ty != made && !self.b.dead() {
+            self.cx.parted.store(true, std::sync::atomic::Ordering::Relaxed);
             self.unsupported("keeping iterators of one function as values under different handlers");
         }
     }

@@ -61,7 +61,42 @@ fn what_dies_inside_of_something_goes_back_at_the_end_of_a_turn() {
     }
 }
 
-const BESIDE_C: [&str; 5] = ["listed", "called", "mapped", "by_trait", "given_back"];
+const KEPT_BESIDE: [&str; 10] = ["unnamed", "named", "replaced", "map_replaced", "grown", "called", "closure", "queue", "lines", "seen"];
+
+fn built_with(case: &str, folder: &str, args: &[&str]) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("limited").join(format!("{folder}-{case}"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/kept_beside.dream")).unwrap();
+    let (source, program) = (folder.join("main.dream"), folder.join("program"));
+    std::fs::write(&source, text.replace("{unnamed(args", &format!("{{{case}(args"))).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--no-cache"]).args(args).arg(&source).arg("-o").arg(&program).output().unwrap();
+    assert!(built.status.success() && built.stderr.is_empty(), "{case} {args:?}: {}", String::from_utf8_lossy(&built.stderr));
+    program
+}
+
+#[test]
+fn a_loop_that_keeps_little_gives_back_the_rest_without_being_asked() {
+    par_for(2 * KEPT_BESIDE.len(), 1, |i| {
+        let (case, mode) = (KEPT_BESIDE[i / 2], ["--debug", "--release"][i % 2]);
+        let program = built_with(case, &format!("beside{mode}"), &[mode]);
+        let ran = ran_in(8 << 20, &program, &["100000"]);
+        assert!(ran.status.success() && ran.stdout != b"0\n", "{mode} {case}: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+    });
+}
+
+#[test]
+fn a_loop_that_keeps_little_stays_small_in_a_page() {
+    const PAGES: &str = "--wasm-max-mem-pages=300";
+    let node = include_str!("../src/engine/node.mjs");
+    par_for(KEPT_BESIDE.len(), 1, |i| {
+        let case = KEPT_BESIDE[i];
+        let program = built_with(case, "beside-wasm", &["--release", "--target=wasm32-wasi"]);
+        let ran = Command::new("node").args([PAGES, "--no-warnings", "--input-type=module", "-e", node, "--"]).arg(&program).arg("100000").output().unwrap();
+        assert!(ran.status.success() && ran.stdout != b"0\n", "{case}: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+    });
+}
+
+const BESIDE_C: [&str; 8] = ["listed", "called", "outside", "mapped", "structs", "by_trait", "given", "given_back"];
 const SIZES_AND_TURNS: [[&str; 2]; 3] = [["100", "100000"], ["10_000", "3000"], ["100_000", "300"]];
 
 fn built_beside_c(data: &str, name: &str, mode: &str, changed: &dyn Fn(String) -> String) -> (PathBuf, String) {
@@ -94,7 +129,8 @@ fn a_turn_beside_c_gives_back_what_c_cannot_keep() {
 #[test]
 fn what_c_keeps_stays() {
     for mode in ["--debug", "--release"] {
-        let (program, _) = built_beside_c("kept_by_c", "all", mode, &|text| text);
+        let (program, told) = built_beside_c("kept_by_c", "all", mode, &|text| text);
+        assert!(told.matches("W0524").count() == 1 && told.contains("`address.set` hands on an address") && told.contains("more loops of this program do the same"), "{mode}: {told}");
         let ran = Command::new(program).output().unwrap();
         assert!(ran.status.success() && ran.stdout == b"0\n", "{mode}: {} {}", ran.status, String::from_utf8_lossy(&ran.stdout));
     }

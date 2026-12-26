@@ -1,5 +1,5 @@
 use crate::call::Operand;
-use crate::cx::{Cx, Returning, Told};
+use crate::cx::{Cx, OwnHeap, Returning, Told};
 use crate::fx::*;
 use crate::layout::Lay;
 use crate::scan::Until;
@@ -81,6 +81,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn tells_leaks(&self) -> bool {
         match self.cx.opts.tells_leaks {
             Told::Nothing => false,
+            Told::WhatStays if self.cx.opts.heap == OwnHeap::Always && !self.cx.provides_heaps() => false,
             Told::WhatStays => self.cx.opts.returning != Returning::Never && self.alloc_of_std_takes_back(),
             Told::WhatMayStay => true,
         }

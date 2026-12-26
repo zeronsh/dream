@@ -1,0 +1,188 @@
+struct Part { name: String, all: Vec<u64> }
+
+struct Large { parts: Vec<Part> = [], index: Map<u64, usize> = Map.new(), id: usize = 0 }
+
+impl Large {
+    fn new(n: usize) -> Large
+        needs Alloc
+    {
+        var l = Large {}
+        for i in 0..n {
+            var v: Vec<u64> = []
+            for k in 0..i % 5 + 1 { v.push(k as u64) }
+            l.parts.push(Part { name: "part {i}", all: move v })
+            l.index.insert(i as u64, i)
+        }
+        l
+    }
+    fn step(mut self) -> usize
+        needs Alloc
+    {
+        for k in 0..self.parts.len {
+            self.parts[k].all.push(k as u64)
+            self.parts[k].name.push_str("x")
+            self.id += self.parts[k].all.len
+        }
+        self.id
+    }
+}
+
+struct World { state: Large, before: Large?, log: Vec<String> = [] }
+
+fn note(mut log: Vec<String>, i: usize)
+    needs Alloc
+{
+    if i % 1000 == 0 { log.push("turn {i}") }
+}
+
+fn unnamed(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    var log: Vec<String> = []
+    for i in 0..n {
+        sum += Large.new(20).step()
+        note(mut log, i)
+    }
+    sum + log.len
+}
+
+fn named(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    var log: Vec<String> = []
+    for i in 0..n {
+        note(mut log, i)
+        var l = Large.new(20)
+        sum += l.step()
+        if sum % 7 == 0 { continue }
+        sum += l.parts.len
+    }
+    sum + log.len
+}
+
+fn replaced(n: usize) -> usize
+    needs Alloc
+{
+    var world = World { state: Large.new(1), before: None }
+    var i = 0usize
+    while i < n {
+        world.before = Some(move world.state)
+        world.state = Large.new(i % 20 + 1)
+        note(mut world.log, i)
+        i += 1
+    }
+    world.state.step() + world.log.len
+}
+
+fn map_replaced(n: usize) -> usize
+    needs Alloc
+{
+    var seen: Map<u64, String> = Map.new()
+    for i in 0..n {
+        var next: Map<u64, String> = Map.new()
+        for k in 0..20u64 { next.insert(k, "{k + i as u64}") }
+        if seen.get(3) is Some(old) { next.insert(20, old.clone()) }
+        seen = move next
+    }
+    seen.len
+}
+
+fn grown(n: usize) -> usize
+    needs Alloc
+{
+    var text = "".to_string()
+    var log: Vec<String> = []
+    for i in 0..n {
+        text.push_str("line {i}\n")
+        if text.len > 4000 { text = text[text.len - 100..].to_string() }
+        note(mut log, i)
+    }
+    text.len + log.len
+}
+
+@noinline
+fn turn(mut log: Vec<String>, i: usize) -> usize
+    needs Alloc
+{
+    note(mut log, i)
+    let all = Large.new(20)
+    let names: Vec<String> = all.parts.iter().map(|p| "{p.name} of {i}").collect()
+    names.len
+}
+
+fn called(n: usize) -> usize
+    needs Alloc
+{
+    var log: Vec<String> = []
+    var sum = 0usize
+    for i in 0..n { sum += turn(mut log, i) }
+    sum + log.len
+}
+
+@noinline
+fn times(n: usize, each: fn(usize)) {
+    for i in 0..n { each(i) }
+}
+
+fn closure(n: usize) -> usize
+    needs Alloc
+{
+    var log: Vec<String> = []
+    var sum = 0usize
+    times(n) |i| {
+        note(mut log, i)
+        var l = Large.new(20)
+        sum += l.step()
+    }
+    sum + log.len
+}
+
+fn queue(n: usize) -> usize
+    needs Alloc
+{
+    var waiting: Vec<Large> = []
+    var sum = 0usize
+    for i in 0..n {
+        waiting.push(Large.new(i % 10))
+        if waiting.len > 8 { sum += waiting.remove(0).parts.len }
+        if i % 100 == 99 { waiting.clear() }
+    }
+    sum
+}
+
+fn lines(n: usize) -> usize
+    needs Alloc
+{
+    var text = "".to_string()
+    for i in 0..100 { text.push_str("one two three and number {i}\n") }
+    var longest = "".to_string()
+    var words = 0usize
+    for i in 0..n {
+        let line = text.lines().nth(i % 100) else { "" }
+        let all: Vec<String> = line.split(" ").map(|w| w.to_upper()).collect()
+        words += all.len
+        if line.len > longest.len { longest = line.to_string() }
+    }
+    words + longest.len
+}
+
+fn seen(n: usize) -> usize
+    needs Alloc
+{
+    var seen: Map<String, usize> = Map.new()
+    var i = 0usize
+    loop {
+        let words: Vec<String> = ["get", "/page/{i % 100}", "agent {i}"]
+        if !seen.contains(words[1]) { seen.insert(words[1].clone(), i) }
+        i += 1
+        if i >= n { return seen.len }
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    Out.println("{unnamed(args[1].to_usize() else { 0 })}")
+}

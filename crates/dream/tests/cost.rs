@@ -23,8 +23,8 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("bench/programs/json", LINUX, "-O", 107_900),
     ("bench/programs/json", LINUX, "--small", 57_500),
     ("bench/expert/records", LINUX, "-O", 20_500),
-    ("bench/large/database", LINUX, "-O", 252_100),
-    ("bench/large/database", LINUX, "--small", 157_400),
+    ("bench/large/database", LINUX, "-O", 304_000),
+    ("bench/large/database", LINUX, "--small", 194_000),
     ("bench/bare/ticks", BARE, "-O", 14_700),
     ("bench/bare/ticks", BARE, "--small", 13_200),
     ("bench/bare/ticks", BARE_ARM, "-O", 12_100),
@@ -54,7 +54,7 @@ const WINDOW_SIZES: [(&str, &str, &str, u64); 12] = [
     ("tests/sizes/window", LINUX, "--small", 288_100),
     ("tests/sizes/window", LINUX, "-O", 341_300),
     ("tests/sizes/text", MACOS, "--small", 122_000),
-    ("tests/sizes/text", WINDOWS, "-O", 318_400),
+    ("tests/sizes/text", WINDOWS, "-O", 325_000),
     ("tests/sizes/text", LINUX, "-O", 566_600),
 ];
 const TURNS: [u64; 2] = [1_000, 21_000];

@@ -52,10 +52,18 @@ pub struct Opts {
     pub without_program: bool,
     pub exports_of_std: bool,
     pub before_avx: bool,
+    pub heap: OwnHeap,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum OwnHeap {
+    #[default]
+    Never,
+    WhenItGrows,
+    Always,
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false }
+        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false, heap: OwnHeap::Never }
     }
 }
 
@@ -235,6 +243,8 @@ pub struct Cx<'a> {
     pub(crate) omits: Omits,
     pub(crate) leaves_some: std::sync::atomic::AtomicBool,
     has_heaps: std::sync::OnceLock<bool>,
+    pub(crate) outgrown: std::sync::atomic::AtomicBool,
+    pub(crate) parted: std::sync::atomic::AtomicBool,
 }
 
 pub type Fill<'f> = dyn Fn(DefId, Tys) -> Option<Tys> + 'f;
@@ -393,6 +403,19 @@ impl<'a> Cx<'a> {
         };
         Cx::with(p, bodies, sources, opts, LangIds::load(p), Roles::of(p), Arc::new(shared), Tables::default())
     }
+    pub(crate) fn begins_again(&mut self) -> bool {
+        let heap = match self.opts.heap {
+            OwnHeap::WhenItGrows if *self.outgrown.get_mut() => OwnHeap::Always,
+            OwnHeap::Always if *self.parted.get_mut() => OwnHeap::Never,
+            _ => return false,
+        };
+        let opts = Opts { heap, ..self.opts };
+        let again = Cx::with(self.p, self.bodies, self.sources, opts, self.lang, self.roles.clone(), self.shared.clone(), Tables::default());
+        let old = std::mem::replace(self, again);
+        self.turns = old.turns;
+        (self.omits.is_on, self.omits.parks) = (old.omits.is_on, old.omits.parks);
+        true
+    }
     pub(crate) fn child(cx: &Cx<'a>, only_names: bool, within: Within) -> Cx<'a> {
         let opts = Opts { target: Target::for_comptime(cx.opts.target.is_narrow()), returning: Returning::Never, ..cx.opts };
         Cx { only_names, is_child: true, within: Some(Arc::new(within)), built_for: cx.built_for, everywhere: cx.everywhere, fuel: cx.fuel, ..Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.roles.clone(), cx.shared.clone(), Tables::default()) }
@@ -424,6 +447,8 @@ impl<'a> Cx<'a> {
             omits: Omits::default(),
             leaves_some: Default::default(),
             has_heaps: std::sync::OnceLock::new(),
+            outgrown: Default::default(),
+            parted: Default::default(),
         }
     }
     pub fn pointer(&self) -> Type {
@@ -1141,7 +1166,7 @@ impl<'a> Cx<'a> {
         (service, self.handler_type(service, Ty::adt(self.lang.heap, &[]), &|_| None))
     }
     pub fn provides_heaps(&self) -> bool {
-        *self.has_heaps.get_or_init(|| self.p.bodies.iter().flatten().any(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { value, .. } if matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if d == self.lang.heap)))))
+        *self.has_heaps.get_or_init(|| self.p.bodies.iter_enumerated().filter(|(d, _)| !self.p.is_std(*d)).filter_map(|b| b.1.as_ref()).any(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { value, .. } if matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if d == self.lang.heap)))))
     }
     pub fn is_heap(&self, record: Ty) -> bool {
         self.allocator(record) == Some(self.lang.heap)

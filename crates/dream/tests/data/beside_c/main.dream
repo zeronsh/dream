@@ -45,6 +45,19 @@ fn called(n: usize) -> usize
     sum
 }
 
+fn outside(n: usize) -> usize
+    needs Alloc, Foreign
+{
+    var sum = 0usize
+    var l: Vec<String> = []
+    for i in 0..n {
+        let all: Vec<u64> = [1; SIZE]
+        if i % 100 == 0 { l.push(c.named()) }
+        sum += all.len + c.plain().len
+    }
+    sum + l.len
+}
+
 fn mapped(n: usize) -> usize
     needs Alloc, Foreign
 {
@@ -56,6 +69,20 @@ fn mapped(n: usize) -> usize
         sum += all.len + by.len
     }
     sum
+}
+
+fn structs(n: usize) -> usize
+    needs Alloc, Foreign
+{
+    var sum = 0usize
+    var last = c.value(0)
+    for i in 0..n {
+        let all: Vec<u64> = [1; SIZE]
+        let values: Vec<Value> = [c.value(i as i32), c.value(-1)]
+        sum += all.len + values[1].name.len
+        last = c.value(i as i32)
+    }
+    sum + last.name.len
 }
 
 fn told<S: Shown>(s: S) -> usize
@@ -72,6 +99,19 @@ fn by_trait(n: usize) -> usize
     var sum = 0usize
     for i in 0..n { sum += told(c.value(i as i32)) }
     sum
+}
+
+fn given(n: usize) -> usize
+    needs Alloc, Foreign
+{
+    var sum = 0usize
+    var l: Vec<String> = []
+    for i in 0..n {
+        let all: Vec<u64> = [1; SIZE]
+        if i % 100 == 0 { l.push(c.named()) }
+        sum += all.len + texts.measured("text {i}")
+    }
+    sum + l.len
 }
 
 fn given_back(n: usize) -> usize

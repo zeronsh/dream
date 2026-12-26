@@ -952,7 +952,8 @@ class Gen:
         r = self.r
         names = [self.fresh("made") for _ in range(2)]
         made = [self.function(n) for n in names]
-        main = f"\nfn main()\n    needs Alloc, Out, Io\n{{\nprovide Alloc = {r.choice(ALLOCS or ['Arena {}', 'Arena {}', 'Arena(4.kib)', 'Heap {}'])}\nprovide Log = Lines {{}}\n"
+        given = r.choice(ALLOCS or ["", "", "Arena {}", "Arena {}", "Arena(4.kib)", "Heap {}"])
+        main = f"\nfn main()\n    needs Alloc, Out, Io\n{{\n{given and f'provide Alloc = {given}'}\nprovide Log = Lines {{}}\n"
         main += 'var room = Room { texts: [], by: Map.new(), last: word(1), seen: "", some: None }\nvar sum = 1usize\n'
         main += f"for i in 0..{r.randrange(3, 7)}usize {{\n"
         for n in names:

@@ -474,7 +474,7 @@ fn check_bodies(cx: &mut Cx, asts: &[Sheet], opts: Options, diags: &mut Vec<(Def
         let called: Vec<Ty> = cx.p.of_c().filter(|(_, s)| matches!(s.c, Some(CFn::Called { .. }))).flat_map(|(_, s)| s.needs.iter().copied()).collect();
         work.extend(cx.p.of_c().filter(|(_, s)| matches!(s.c, Some(CFn::Called { .. }))).map(|(d, _)| d).filter(|d| seen.insert(d.0 as usize)));
         start_handlers(cx, called, &mut seen, &mut work);
-        if cx.p.of_c().any(|(_, s)| cx.p.owner_of_the_call(s).is_some()) {
+        if cx.p.main.is_some() || !cx.p.mains.is_empty() || cx.p.of_c().any(|(_, s)| cx.p.owner_of_the_call(s).is_some()) {
             let of_heap = cx.p.lang.get("Alloc").and_then(|a| cx.p.impls_of_service.get(&a)).into_iter().flatten().map(|i| &cx.p.impls[i]);
             let of_heap = of_heap.filter(|i| i.ty.as_adt().is_some_and(|a| Some(a.0) == heap));
             work.extend(of_heap.flat_map(|i| i.methods.values()).filter(|m| seen.insert(m.0 as usize)));
