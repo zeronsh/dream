@@ -22,6 +22,8 @@ fn built(name: &str, source: &Path, more: &[&str]) -> (PathBuf, Output) {
     (dir.join("program"), o)
 }
 
+const HERE: &str = if cfg!(windows) { "--target=x86_64-windows" } else { "--target=x86_64-linux" };
+
 fn good(o: Output, what: &str) -> String {
     assert!(o.status.success(), "{what}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     String::from_utf8(o.stdout).unwrap()
@@ -43,7 +45,7 @@ fn agree(folder: &str, target: &str) {
 #[test]
 fn assembly_of_x64_does_what_it_says() {
     if cfg!(target_arch = "x86_64") {
-        agree("x64", if cfg!(windows) { "--target=x86_64-windows" } else { "--target=x86_64-linux" });
+        agree("x64", HERE);
     }
 }
 
@@ -80,12 +82,12 @@ fn newer_instructions_are_refused_before_avx_and_accepted_behind_a_question() {
     par_map(all.len() * 2, 1, |i| {
         let (source, mode) = (&all[i / 2], MODES[i % 2]);
         let name = source.file_stem().unwrap().to_str().unwrap();
-        let (program, o) = built(&format!("before-avx-{name}-{}", i % 2), source, &[mode, &["--target=x86_64-linux", "--cpu=x86-64-v2"]].concat());
+        let (program, o) = built(&format!("before-avx-{name}-{}", i % 2), source, &[mode, &[HERE, "--cpu=x86-64-v2"]].concat());
         let wanted = std::fs::read_to_string(source.with_extension("expect")).unwrap();
         if name.starts_with("refused") {
             let said = String::from_utf8_lossy(&o.stderr);
             assert!(!o.status.success() && said.contains(wanted.trim()), "{name}: {said}");
-            return good(built(&format!("after-avx-{name}-{}", i % 2), source, &[mode, &["--target=x86_64-linux"]].concat()).1, name);
+            return good(built(&format!("after-avx-{name}-{}", i % 2), source, &[mode, &[HERE]].concat()).1, name);
         }
         let made = good(o, name);
         if !runs_here {
