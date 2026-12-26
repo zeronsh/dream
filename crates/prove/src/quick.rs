@@ -104,11 +104,7 @@ impl Form {
         self
     }
     fn shape(&self) -> u64 {
-        let mut h = dream_base::hash::FxHasher::default();
-        for i in 0..self.len() {
-            h.write_u64(self.t[i].0 as u64 ^ (self.c[i] as u64).rotate_left(32));
-        }
-        h.finish()
+        self.items().fold(0, |h, (t, c)| h.wrapping_add(mixed(t, c)))
     }
     fn alike(&self, o: &Form) -> bool {
         let n = self.len();
@@ -119,6 +115,17 @@ impl Form {
     }
 }
 const K_LIMIT: i128 = 1 << 120;
+const SMALL: i128 = 1 << 100;
+
+#[inline]
+fn mixed(t: T, c: i64) -> u64 {
+    let x = (t.0 as u64 ^ (c as u64).rotate_left(32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    (x ^ x >> 32).wrapping_mul(0xd6e8_feb8_6659_fd93)
+}
+#[inline]
+fn bit(t: T) -> u64 {
+    1 << (t.0 & 63)
+}
 
 #[inline]
 fn weighed(k: i128, by: i64) -> Option<i128> {
@@ -141,6 +148,15 @@ struct Post {
     c: i64,
     k: i128,
     best: u32,
+    others: u32,
+    bits: u64,
+    against: u64,
+}
+struct Rest {
+    most: Option<i128>,
+    others: usize,
+    bits: u64,
+    shape: u64,
 }
 enum Undo {
     Bound(T, i128, i128),
@@ -452,7 +468,8 @@ impl Quick {
             let t = l.t[i];
             let head = self.posts.len() as u32;
             let old = std::mem::replace(&mut self.info(ar, t).head, head);
-            self.posts.push(Post { ineq: id, next: old, c: l.c[i], k: l.k, best });
+            let (bits, against) = l.items().filter(|x| x.0 != t).fold((0, 0u64), |(b, a), (u, d)| (b | bit(u), a.wrapping_add(mixed(u, d.wrapping_neg()))));
+            self.posts.push(Post { ineq: id, next: old, c: l.c[i], k: l.k, best, others: l.n as u32 - 1, bits, against });
             self.undo.push(Undo::Head(t, old));
         }
         for i in 0..l.len() {
@@ -592,6 +609,11 @@ impl Quick {
             let (t, c) = (l.t[i], l.c[i]);
             let mut p = self.info.get(t.0 as usize).map_or(NONE, |x| x.head);
             let mut tried = 0;
+            if p == NONE {
+                continue;
+            }
+            let rest = self.rest_of(ar, l, i, shape);
+            let most = MAX_ATOMS.min(l.len() + 1);
             while p != NONE && tried < 16 {
                 let post = self.posts[p as usize];
                 p = post.next;
@@ -600,6 +622,20 @@ impl Quick {
                 }
                 tried += 1;
                 if (post.c > 0) != (c > 0) {
+                    continue;
+                }
+                let is_apart = rest.bits & post.bits == 0;
+                if is_apart && rest.others + post.others as usize > most {
+                    continue;
+                }
+                if is_apart
+                    && depth == 1
+                    && post.c == c
+                    && let Some(is_bounded) = self.bounded_apart(ar, &rest, t, &post)
+                {
+                    if is_bounded && self.fuel > 0 {
+                        return true;
+                    }
                     continue;
                 }
                 if self.fuel > 0
@@ -611,6 +647,37 @@ impl Quick {
             }
         }
         (0..l.len()).any(|i| self.structural(ar, l, l.t[i], l.c[i], depth))
+    }
+    fn rest_of(&self, ar: &Arena, l: &Form, i: usize, shape: u64) -> Rest {
+        let small = (l.k.unsigned_abs() < SMALL.unsigned_abs()).then_some(l.k);
+        let mut rest = Rest { most: small, others: l.len() - 1, bits: 0, shape: shape.wrapping_sub(mixed(l.t[i], l.c[i])) };
+        for (j, (t, c)) in l.items().enumerate() {
+            if j != i {
+                rest.bits |= bit(t);
+                rest.most = rest.most.and_then(|m| Some(m + self.small_most(ar, t, c)?));
+            }
+        }
+        rest
+    }
+    #[inline]
+    fn small_most(&self, ar: &Arena, t: T, c: i64) -> Option<i128> {
+        let (lo, hi) = self.range(ar, t);
+        let x = if c > 0 { hi } else { lo };
+        (x.unsigned_abs() < 1 << 66 && c.unsigned_abs() < 1 << 32).then(|| x * c as i128)
+    }
+    #[inline]
+    fn bounded_apart(&self, ar: &Arena, rest: &Rest, of: T, post: &Post) -> Option<bool> {
+        let n = rest.others + post.others as usize;
+        if n > 1 && self.may_have(rest.shape.wrapping_add(post.against)) || post.k.unsigned_abs() >= SMALL.unsigned_abs() {
+            return None;
+        }
+        let mut most = rest.most? - post.k;
+        for (t, c) in self.ineqs[post.ineq as usize].items() {
+            if t != of {
+                most += self.small_most(ar, t, c.wrapping_neg())?;
+            }
+        }
+        Some(most <= 0)
     }
     fn is_bounded(&self, ar: &Arena, l: &Form) -> bool {
         let s = self.most_of(ar, l);
