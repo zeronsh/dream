@@ -204,3 +204,26 @@ fn pieces_after_an_edit_link_like_new_ones() {
         }
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn a_place_whose_file_is_removed_but_still_open_is_waited_for() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const REMOVED_WHEN_CLOSED: u32 = 0x400_0000;
+    let place = std::env::temp_dir().join(format!("dream-leaving-{}.exe", std::process::id()));
+    for write in [|p: &Path| write_executable(p, b"new").is_ok(), |p: &Path| write_unless_taken(p, b"new").unwrap().is_some()] {
+        std::fs::write(&place, "old").unwrap();
+        let removed = std::fs::OpenOptions::new().read(true).custom_flags(REMOVED_WHEN_CLOSED).open(&place).unwrap();
+        let open = std::fs::File::open(&place).unwrap();
+        drop(removed);
+        assert_eq!(std::fs::File::open(&place).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        let closed = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            drop(open);
+        });
+        assert!(write(&place));
+        closed.join().unwrap();
+        assert_eq!(std::fs::read(&place).unwrap(), b"new");
+    }
+    std::fs::remove_file(&place).unwrap();
+}
