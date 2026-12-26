@@ -1,7 +1,7 @@
 use std.intrinsics.{
     addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, foreign, in_library,
     int_to_ptr, on_android, on_arm, on_bare, on_bsd, on_freebsd, on_ios, on_libc, on_macos,
-    on_riscv, on_wasm, on_web, on_windows, on_x64, ptr_set, publish, size_of, slice_ptr,
+    on_riscv, on_wasm, on_web, on_windows, on_x64, own_place, ptr_set, publish, size_of, slice_ptr,
     switch_stack, syscall, thread_ptr
 }
 use std.bare
@@ -1616,6 +1616,69 @@ fn answer_signals(signals: u64, how: usize) {
     })
 }
 
+fn thread_of_c_hands_on(signal: usize, _about: ptr<usize>, context: ptr<usize>)
+    requires lasting(context, BLOCKED_AFTER_IT + 1)
+{
+    let blocked = context.add(BLOCKED_AFTER_IT)
+    blocked.store(blocked.load() | 1 << (signal - 1) as u32)
+    linux(62, linux(39, 0, 0, 0, 0, 0, 0) as usize, signal, 0, 0, 0, 0)
+}
+
+const BLOCKED_AFTER_IT: usize = if on_x64() { 37 } else { 5 }
+
+struct HandedOn {
+    signals: u64
+    before: usize
+}
+
+fn handed_on() -> ptr<HandedOn>
+    ensures lasting(result, 1)
+{
+    own_place<HandedOn>("|dream_signals_handed_on||||", HandedOn { signals: 0, before: 0 })
+}
+
+fn let_threads_of_c_hand_on(signals: u64) {
+    if !on_libc() || on_bsd() { return }
+    const WITH_ITS_CONTEXT: usize = 0x1800_0004
+    let code = fn_addr(thread_of_c_hands_on)
+    each_signal(signals, |s| {
+        var answer = [code, 0, 0, 0]
+        let at = addr_of_mut(mut answer).address()
+        if on_x64() {
+            c_call("signal", s, code, 0, 0, 0, 0)
+            linux(13, s, 0, at, 8, 0, 0)
+        }
+        answer[1] |= WITH_ITS_CONTEXT
+        linux(13, s, at, 0, 8, 0, 0)
+    })
+}
+
+fn hear_beside_threads_of_c(signals: u64) {
+    if !on_libc() || on_bsd() { return }
+    let kept = handed_on()
+    if kept.peek().before == 0 {
+        let page = map_private(4096)
+        if failed(page) { return }
+        addr_of_mut(mut kept.place().before).store(page as usize)
+    }
+    let before = kept.peek().before
+    each_signal(signals, |s| linux(13, s, 0, before + (s - 1) * 32, 8, 0, 0))
+    addr_of_mut(mut kept.place().signals).store(kept.peek().signals | signals)
+    let_threads_of_c_hand_on(signals)
+}
+
+fn answer_as_before(signals: u64) {
+    if !on_libc() || on_bsd() { return }
+    let kept = handed_on().peek()
+    each_signal(kept.signals & signals, |s| linux(13, s, kept.before + (s - 1) * 32, 0, 8, 0, 0))
+}
+
+fn forget_handed_on(signals: u64) {
+    if !on_libc() || on_bsd() { return }
+    let kept = handed_on()
+    addr_of_mut(mut kept.place().signals).store(kept.peek().signals & ~signals)
+}
+
 pub fn watch_signals(signals: u64) -> isize {
     if on_windows() { return windows.watch_signals(signals) }
     const FROM_NOW_ON: usize = 0x21_fffa
@@ -1634,6 +1697,7 @@ pub fn watch_signals(signals: u64) -> isize {
     let fd = linux(289, usize.MAX, slice_ptr(given).address(), 8, 0o2004000, 0, 0)
     if fd < 0 { return fd }
     change_blocked(ADDED, signals)
+    hear_beside_threads_of_c(signals)
     thread_ptr().add(WATCHED_SIGNALS_WORD).store((watched_signals() | signals) as usize)
     fd
 }
@@ -1659,6 +1723,8 @@ pub fn answer_signals_as_usual(signals: u64) {
     if on_bsd() {
         answer_signals(signals, 0)
     } else {
+        answer_as_before(signals)
+        forget_handed_on(signals)
         change_blocked(TAKEN_AWAY, signals)
     }
 }
@@ -1666,6 +1732,7 @@ pub fn answer_signals_as_usual(signals: u64) {
 pub fn let_signals_end(signals: u64) {
     if !on_windows() && !on_bsd() {
         let usual = [0usize; 4]
+        forget_handed_on(signals)
         each_signal(signals, |s| linux(13, s, slice_ptr(usual).address(), 0, 8, 0, 0))
     }
     answer_signals_as_usual(signals)
@@ -3508,6 +3575,7 @@ fn prepare_child(launch: ptr<Launch>) -> isize
     }
     answer_broken_pipes(AS_USUAL, 0)
     if on_freebsd() { answer_signals(watched_signals(), 0) }
+    answer_as_before(usize.MAX as u64)
     change_blocked(EXACTLY, 0)
     addr_of_mut(mut launch.place().step).store(Running)
     run_first(plan.programs, plan.words, plan.environment)
@@ -3999,6 +4067,7 @@ pub fn replace_process(plan: ptr<Launch>) -> isize
     let answered = addr_of_mut(mut answer).address()
     answer_broken_pipes(AS_USUAL, answered)
     if on_freebsd() { answer_signals(watched_signals(), 0) }
+    answer_as_before(usize.MAX as u64)
     let before = change_blocked(EXACTLY, 0)
     let error = run_first(given.programs, given.words, given.environment)
     change_blocked(EXACTLY, before)
@@ -4007,6 +4076,7 @@ pub fn replace_process(plan: ptr<Launch>) -> isize
         answer_signals(watched_signals(), 1)
     } else {
         linux(13, 13, answered, 0, 8, 0, 0)
+        if on_libc() && !on_bsd() { let_threads_of_c_hand_on(handed_on().peek().signals) }
     }
     error
 }

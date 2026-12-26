@@ -1,0 +1,79 @@
+@trusted
+
+use std.c.Foreign
+use std.intrinsics.addr_of_mut
+use std.process.{OsProc, Proc}
+use std.signal.{OsSignals, Signal, Signals}
+
+const RESIZED: i32 = 28
+const TERMINATE: i32 = 15
+
+type ThreadId = u64
+
+foreign "c" {
+    fn getpid() -> i32
+    fn kill(process: i32, signal: i32) -> i32
+    fn signal(number: i32, run: foreign fn(i32)) -> usize
+    fn pause() -> i32
+    fn usleep(micros: u32) -> i32
+    fn pthread_create(
+        out thread: ThreadId,
+        attributes: ptr<u8>?,
+        start: foreign fn(ptr<u32>) -> ptr<u32>,
+        given: ptr<u32>
+    ) -> i32
+}
+
+foreign let answered: i32 = 0
+
+foreign fn answers(_number: i32) { answered().store(answered().load() + 1) }
+
+foreign fn waits(at: ptr<u32>) -> ptr<u32>
+    needs Foreign
+{
+    loop { pause() }
+    at
+}
+
+fn hear(started: usize)
+    needs Out, Alloc, Foreign, Signals, Proc
+    fails IoError
+{
+    let watched = Signals.watch([Terminate, Resized])?
+    defer Signals.unwatch(move watched)
+    var heard = 0
+    for round in 0..200 {
+        let (signal, number) = if round % 2 == 0 {
+            (Signal.Resized, RESIZED)
+        } else {
+            (Signal.Terminate, TERMINATE)
+        }
+        kill(getpid(), number)
+        if Signals.next(watched)? == signal { heard += 1 }
+    }
+    Out.println("{started} threads of the C library, {heard} signals heard")
+    let child = Proc.run(["/bin/sh", "-c", "kill -28 $$; kill -15 $$; echo goes on"])?
+    Out.println("a child ends as usual: {child.ending:?} {child.out:?}")
+}
+
+fn main()
+    needs Out, Alloc, Foreign
+    fails IoError
+{
+    signal(RESIZED, answers)
+    var number = 0u32
+    var started = 0usize
+    for _ in 0..3 {
+        let (r, _) = pthread_create(None, waits, addr_of_mut(mut number))
+        if r == 0 { started += 1 }
+    }
+    provide Signals = OsSignals {}
+    provide Proc = OsProc {}
+    for _ in 0..2 {
+        hear(started)?
+        let before = answered().load()
+        kill(getpid(), RESIZED)
+        while answered().load() == before { usleep(100) }
+        Out.println("its own function was called {answered().load()} times")
+    }
+}

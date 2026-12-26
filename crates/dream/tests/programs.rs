@@ -702,7 +702,7 @@ fn nothing_of_std_lends_a_text_to_a_thread() {
 
 #[test]
 fn what_std_asks_of_linux_has_a_side_for_macos() {
-    let only_on_linux = ["linux", "answer_broken_pipes", "say_file_at", "end_over_cut_file", "change_blocked", "watch_folder", "unwatch_folder", "end_by_signal_after", "stop_waiting_for_end", "new_count", "describe_held", "own_files", "put_at", "join_group", "run_first", "take_screen", "close_in_program", "close_in_program_from", "be_child", "part", "mtu_of"];
+    let only_on_linux = ["linux", "answer_broken_pipes", "say_file_at", "end_over_cut_file", "change_blocked", "thread_of_c_hands_on", "watch_folder", "unwatch_folder", "end_by_signal_after", "stop_waiting_for_end", "new_count", "describe_held", "own_files", "put_at", "join_group", "run_first", "take_screen", "close_in_program", "close_in_program_from", "be_child", "part", "mtu_of"];
     let text = std::fs::read_to_string(repository().join("std/sys.dream")).unwrap();
     let starts = |l: &str| l.starts_with("fn ") || l.starts_with("pub fn ");
     let mut functions: Vec<(&str, String)> = vec![];

@@ -1,0 +1,6 @@
+3 threads of the C library, 200 signals heard
+a child ends as usual: Signal(15) ""
+its own function was called 1 times
+3 threads of the C library, 200 signals heard
+a child ends as usual: Signal(15) ""
+its own function was called 2 times
