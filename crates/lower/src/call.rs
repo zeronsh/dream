@@ -650,7 +650,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return !self.spliced.contains(&(def, args));
             }
         }
-        if self.active.contains(&def) {
+        if !self.cx.opts.splices_small || self.active.contains(&def) {
             return false;
         }
         let in_registers = |o: &Operand| o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..));

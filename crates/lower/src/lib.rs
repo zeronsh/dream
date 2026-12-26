@@ -213,12 +213,23 @@ pub struct Looked {
 }
 
 pub fn check_and_keep(p: &Program, noticed: Answers, sources: &SourceMap, target: Target, tells_leaks: Told, builds_each: bool) -> Looked {
+    let looked = look(p, noticed, sources, target, tells_leaks, builds_each, true);
+    if dream_base::crash::checks_itself() && looked.kept.as_ref().is_some_and(Checked::only_looked) {
+        let shown = |diags: Vec<Diag>| -> Vec<String> { diags.into_iter().map(|d| d.settled(sources)).filter(|d| d.is_shown(&sources.as_written())).map(|d| d.msg).collect() };
+        let (told, exact) = (shown(looked.diags.clone()), shown(look(p, Answers::default(), sources, target, tells_leaks, builds_each, false).diags));
+        assert!(told.is_empty() && exact.is_empty(), "a first look says {told:?} and a close one {exact:?}");
+    }
+    looked
+}
+
+fn look(p: &Program, noticed: Answers, sources: &SourceMap, target: Target, tells_leaks: Told, builds_each: bool, is_quick: bool) -> Looked {
     let opts = with_own_heap(p, Opts { target, tells_leaks, tests: tells_leaks == Told::WhatMayStay, without_program: is_without_program(p), ..Opts::default() });
     let constants = constants_of(p, sources, p.defs.ids().skip(p.library.defs), &[]);
     let (left, constants): (Vec<_>, Vec<_>) = constants.into_iter().partition(|c| builds_each && is_of_program(p, sources, c.0));
     let lean = lean::Lean::new(p, p, &opts);
     let mut cx = Cx::new(p, &lean, sources, opts).knowing(noticed);
     cx.opts.only_uses = !forbidden::reads_code(&cx);
+    cx.opts.splices_small = !is_quick || !cx.opts.only_uses;
     let (of_constants, roots, mut bodies) = loop {
         check_constants(&cx, &constants, true);
         if cx.diags.lock().unwrap().iter().any(|d| d.code == consts::DEPENDS_ON_ITSELF) {
@@ -237,7 +248,7 @@ pub fn check_and_keep(p: &Program, noticed: Answers, sources: &SourceMap, target
             let of_left = std::mem::replace(&mut *cx.diags.lock().unwrap(), told);
             cx.leaves_some.fetch_or(!of_left.is_empty(), std::sync::atomic::Ordering::Relaxed);
         }
-        if !cx.begins_again() {
+        if !cx.begins_again() && !cx.says_it_exactly(&bodies, opts.heap) {
             break (of_constants, roots, bodies);
         }
     };
@@ -366,7 +377,7 @@ pub(crate) fn run_queue(cx: &Cx) -> Lowered {
     while cx.pair_up() {
         all.extend(run_all(cx));
     }
-    if cx.outgrown.load(Relaxed) {
+    if cx.is_left() {
         return all;
     }
     crossing::check_hidden(cx);
@@ -379,7 +390,7 @@ pub(crate) fn run_queue(cx: &Cx) -> Lowered {
 }
 fn run_all(cx: &Cx) -> Lowered {
     let done = cx.queue.run(Default::default, |(out, cache): &mut (Lowered, fx::Cache), id| {
-        if cx.outgrown.load(Relaxed) {
+        if cx.is_left() {
             return;
         }
         let key = cx.inst_of(id).key;
@@ -387,6 +398,9 @@ fn run_all(cx: &Cx) -> Lowered {
             Ok(c) => {
                 if cx.opts.heap == OwnHeap::WhenItGrows && c.warnings.iter().any(grows::is_growth) {
                     cx.outgrown.store(true, Relaxed);
+                }
+                if cx.opts.heap != OwnHeap::WhenItGrows && cx.may_show_one_of(c.warnings.iter()) {
+                    cx.speaks.store(true, Relaxed);
                 }
                 out.push((id, Box::new(c)))
             }

@@ -10,6 +10,7 @@ use dream_obj::{EXPORT_PREFIX, EXTERN_PREFIX, Form, Os, Target};
 use dream_sema::resolve;
 use dream_thir::reads::{Read, Reads, note, replay, separately, tracked};
 use dream_thir::*;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -55,6 +56,7 @@ pub struct Opts {
     pub before_avx: bool,
     pub heap: OwnHeap,
     pub only_uses: bool,
+    pub splices_small: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum OwnHeap {
@@ -65,7 +67,7 @@ pub enum OwnHeap {
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false, heap: OwnHeap::Never, only_uses: false }
+        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false, heap: OwnHeap::Never, only_uses: false, splices_small: true }
     }
 }
 
@@ -247,6 +249,7 @@ pub struct Cx<'a> {
     pub(crate) leaves_some: std::sync::atomic::AtomicBool,
     has_heaps: std::sync::OnceLock<bool>,
     pub(crate) outgrown: std::sync::atomic::AtomicBool,
+    pub(crate) speaks: std::sync::atomic::AtomicBool,
     pub(crate) parted: std::sync::atomic::AtomicBool,
 }
 
@@ -413,6 +416,38 @@ impl<'a> Cx<'a> {
         Arc::get_mut(&mut self.shared).unwrap().noticed = noticed;
         self
     }
+    fn is_only_looking(&self) -> bool {
+        !self.opts.splices_small
+    }
+    pub(crate) fn may_show_one_of<'d>(&self, warnings: impl Iterator<Item = &'d Diag>) -> bool {
+        let mut told = warnings.filter(|d| !crate::grows::is_growth(d)).peekable();
+        self.is_only_looking() && told.peek().is_some() && {
+            let written = self.sources.as_written();
+            told.any(|d| {
+                let d = d.clone().settled(self.sources);
+                d.is_shown(&written) || written.module_at(d.span.lo).split('.').next() == Some("std")
+            })
+        }
+    }
+    pub(crate) fn is_left(&self) -> bool {
+        self.outgrown.load(Relaxed) || self.speaks.load(Relaxed)
+    }
+    fn has_something_to_say(&self, bodies: &crate::Lowered) -> bool {
+        self.speaks.load(Relaxed) || self.leaves_some.load(Relaxed) || !self.diags.lock().unwrap().is_empty() || self.may_show_one_of(bodies.iter().flat_map(|b| &b.1.warnings))
+    }
+    pub(crate) fn says_it_exactly(&mut self, bodies: &crate::Lowered, heap: OwnHeap) -> bool {
+        if !self.is_only_looking() || !self.has_something_to_say(bodies) {
+            return false;
+        }
+        let opts = Opts { heap, splices_small: true, ..self.opts };
+        let has_failed = !self.diags.get_mut().unwrap().is_empty() || *self.leaves_some.get_mut();
+        let again = match has_failed {
+            true => Cx::new(self.p, self.bodies, self.sources, opts),
+            false => Cx::with(self.p, self.bodies, self.sources, opts, self.lang, self.roles.clone(), self.shared.clone(), Tables::default()),
+        };
+        self.turns = std::mem::replace(self, again).turns;
+        true
+    }
     pub(crate) fn begins_again(&mut self) -> bool {
         let heap = match self.opts.heap {
             OwnHeap::WhenItGrows if *self.outgrown.get_mut() => OwnHeap::Always,
@@ -427,7 +462,7 @@ impl<'a> Cx<'a> {
         true
     }
     pub(crate) fn child(cx: &Cx<'a>, only_names: bool, within: Within) -> Cx<'a> {
-        let opts = Opts { target: Target::for_comptime(cx.opts.target.is_narrow()), returning: Returning::Never, only_uses: false, ..cx.opts };
+        let opts = Opts { target: Target::for_comptime(cx.opts.target.is_narrow()), returning: Returning::Never, only_uses: false, splices_small: true, ..cx.opts };
         Cx { only_names, is_child: true, within: Some(Arc::new(within)), built_for: cx.built_for, everywhere: cx.everywhere, fuel: cx.fuel, ..Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.roles.clone(), cx.shared.clone(), Tables::default()) }
     }
     pub(crate) fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, roles: Arc<Roles>, shared: Arc<Shared>, t: Tables) -> Cx<'a> {
@@ -458,6 +493,7 @@ impl<'a> Cx<'a> {
             leaves_some: Default::default(),
             has_heaps: std::sync::OnceLock::new(),
             outgrown: Default::default(),
+            speaks: Default::default(),
             parted: Default::default(),
         }
     }

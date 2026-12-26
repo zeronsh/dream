@@ -79,13 +79,7 @@ pub struct Opts<'a> {
     pub traps_return: bool,
 }
 
-pub fn checks_itself() -> bool {
-    static ANSWER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ANSWER.get_or_init(|| match std::env::var("DREAM_VERIFY").as_deref() {
-        Err(_) | Ok("") => cfg!(debug_assertions),
-        Ok(v) => v != "0",
-    })
-}
+pub use dream_base::crash::checks_itself;
 
 impl Default for Opts<'_> {
     fn default() -> Self {

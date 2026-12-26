@@ -72,6 +72,9 @@ impl Diag {
         places.chain([&mut d.span]).for_each(|s| *s = sources.settled_span(*s));
         d
     }
+    pub fn is_shown(&self, sources: &SourceMap) -> bool {
+        self.is_error() || sources.packages.is_alone() || sources.packages.owns(sources.module_at(self.span.lo))
+    }
     pub fn is_error(&self) -> bool {
         self.severity == Severity::Error
     }

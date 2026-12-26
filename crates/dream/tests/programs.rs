@@ -6,6 +6,7 @@ use dream_base::par::par_map;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Mutex;
 
 const UNFINISHED: &str = "not part of this compiler yet";
@@ -541,6 +542,16 @@ fn example_tests() {
 #[test]
 fn rejected_programs() {
     summarize("rejected programs", &cases("tests/fail", "dream", false), is_rejected);
+}
+
+#[test]
+fn a_close_look_says_nothing_where_a_first_one_is_silent() {
+    let all = ["tests/run", "tests/std", "tests/heaps", "tests/stops", "tests/programs", "tests/fail", "bench", "examples"].into_iter().flat_map(|d| cases(d, "dream", false));
+    summarize("programs looked at twice", &all.filter(|p| !belongs_to_a_program(p)).collect::<Vec<_>>(), |path| {
+        let seen = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--no-cache", "--locked"]).arg(path).env("DREAM_VERIFY", "1").output().unwrap();
+        let said = String::from_utf8_lossy(&seen.stderr);
+        if said.contains("a first look says") || seen.status.code().is_none_or(|c| c > 1) { Verdict::Failed(format!("{}\n{said}", path.display())) } else { Verdict::Passed }
+    });
 }
 
 #[test]

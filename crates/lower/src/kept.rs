@@ -13,7 +13,6 @@ use dream_ir::*;
 use dream_thir::reads::{Read, Reads, What};
 use dream_thir::{DefId, Program, Ty, TyKind};
 use std::sync::Arc;
-use std::sync::atomic::Ordering::Relaxed;
 
 fn forget_answers(shared: &mut Arc<Shared>) {
     if let Some(s) = Arc::get_mut(shared) {
@@ -249,7 +248,7 @@ impl Checked {
 
     fn told_again(cx: &Cx, old: (&[Sym], &[u32]), known: Known, bodies: &mut Lowered, roots: &[FuncId], gone: &BitSet) -> Option<Vec<Diag>> {
         let made = warnings_of(bodies);
-        if made.iter().any(|w| w.1.is_error()) {
+        if made.iter().any(|w| w.1.is_error()) || cx.may_show_one_of(made.iter().map(|w| &w.1)) {
             return None;
         }
         if made.is_empty() && known.warnings.is_empty() {
@@ -264,6 +263,9 @@ impl Checked {
         (unreached.is_empty() || is_certain).then(|| in_order(told.into_iter().map(|w| w.1).collect()))
     }
 
+    pub fn only_looked(&self) -> bool {
+        !self.opts.splices_small
+    }
     pub fn settle(&mut self) {
         let mut all = vec![];
         let mut add = |reads: &[Read], d: Dependent| all.extend(reads.iter().map(|r| (*r, d)));
@@ -329,7 +331,7 @@ impl Checked {
         let roots = crate::check_instances(&cx, p, sources, bodies.iter().copied());
         again.iter().filter(|i| !gone.contains(*i)).for_each(|i| cx.queue.push(FuncId(i as u32)));
         let mut again = run_queue(&cx);
-        let is_clean = !cx.outgrown.load(Relaxed) && cx.diags.lock().unwrap().is_empty() && !cx.t.crossings.lock().unwrap().miss(cx.t.behind.lock().unwrap().count_shown());
+        let is_clean = !cx.is_left() && cx.diags.lock().unwrap().is_empty() && !cx.t.crossings.lock().unwrap().miss(cx.t.behind.lock().unwrap().count_shown());
         let told = if is_clean { Checked::told_again(&cx, (&self.uses, &self.starts), self.known, &mut again, &roots, &gone) } else { None };
         std::mem::forget((cx, again));
         told_with(opts.heap, told?)

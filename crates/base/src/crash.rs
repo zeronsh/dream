@@ -34,3 +34,11 @@ pub fn note(info: &PanicHookInfo) -> bool {
         c.is_some() && cfg!(panic = "unwind")
     })
 }
+
+pub fn checks_itself() -> bool {
+    static ANSWER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ANSWER.get_or_init(|| match std::env::var("DREAM_VERIFY").as_deref() {
+        Err(_) | Ok("") => cfg!(debug_assertions),
+        Ok(v) => v != "0",
+    })
+}
