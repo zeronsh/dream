@@ -189,7 +189,8 @@ MADE["deeper"] = [(body.replace("X", "x.d").replace("Y", "y.d"), *rest[:-1], lam
     ("{ x.d = y.d; x.n }", False, None, lambda x, y: deep_put(x, d=y.d) + x.n),
     ("{ x.d = Ref.new(Two { x: x.d.x, y: x.d.y }); x.n }", True, True, lambda x, y: x.n),
 ]
-SHAPES = ["plain", "loop", "closure", "moved", "each", "method", "changing", "option", "tuple", "list", "slice", "record", "generic", "again", "each_other", "any", "service", "way", "given", "caught", "fold", "lazily", "yielded", "kept", "default", "failed"]
+SHAPES = ["plain", "loop", "closure", "moved", "each", "method", "changing", "option", "tuple", "list", "slice", "record", "generic", "again", "each_other", "any", "service", "way", "given", "caught", "fold", "lazily", "yielded", "kept", "default", "failed", "part_of_list", "leaked", "many", "slices", "apart", "list_of_slices", "both_ways"]
+LOCAL = {"part": "Ref.new({})", "shelf": "Ref.new(Shelf {{ p: {}, n: 3 }})"}
 CARRIERS = ["in_struct", "in_tuple", "in_enum", "in_option", "in_array", "in_slice", "in_duo", "in_ref", "in_box", "in_cells", "in_slots", "in_channel", "in_lock", "in_lock_list", "in_lock_map", "in_lock_pushed"]
 LOCKS = ["in_lock", "in_lock_list", "in_lock_map", "in_lock_pushed"]
 MAKERS = ["here", "here", "named", "later", "helper", "generic", "method", "service"]
@@ -207,6 +208,7 @@ class Case:
         body, needs, short, self.does = r.choice(MADE[self.kind])
         self.near = r.random() < 0.5
         self.wrong = self.near if short is None else short
+        self.lends = short is None or "let own = " in body
         f = self.name("put")
         self.out.append(f"fn {f}(x: {self.t}, y: {self.t}) -> usize{self.needs(needs)} {{ {body} }}")
         self.after = []
@@ -227,7 +229,7 @@ class Case:
     def wrap(self, shape):
         if shape in [*QUIET, "failed"] and self.allocates:
             shape = "plain"
-        if shape == "list" and self.kind == "list":
+        if shape in ("list", "part_of_list", "leaked", "many", "slices", "apart", "list_of_slices", "both_ways") and self.kind == "list":
             shape = "slice"
         if shape in LOCKS and self.held() != self.t:
             shape = "in_slots"
@@ -277,6 +279,24 @@ class Case:
         elif shape == "slice":
             add(f"fn {f}(p: [{self.held()}]) -> usize{n} {{ {before('p[0]', 'p[1]')} }}")
             call = lambda x, y: f"{f}([{x}, {y}])"
+        elif shape in ("part_of_list", "leaked", "many", "slices", "apart", "list_of_slices", "both_ways"):
+            h = self.r.choice([self.held(), t])
+            ways = {
+                "part_of_list": (f"[{h}]", "p[0]", "p[1]", "v[..]"),
+                "leaked": (f"[{h}]", "p[0]", "p[1]", "v.leak()"),
+                "slices": (f"[[{h}]]", "p[0][0]", "p[0][1]", "[v[..]]"),
+                "apart": (f"[[{h}]]", "p[0][0]", "p[1][1]", "[v[..], v[..]]"),
+                "list_of_slices": (f"Vec<[{h}]>", "p[0][0]", "p[1][1]", "[v[..], v[..]].to_vec()"),
+                "both_ways": (f"([{h}], [{h}])", "p.0[0]", "p.1[1]", "(v[..], v[..])"),
+            }
+            if shape == "many":
+                s = self.name("Many")
+                add(f"struct {s} {{ all: [{h}], n: usize = 0 }}")
+                ways["many"] = s, "p.all[0]", "p.all[1]", f"{s} {{ all: v[..] }}"
+            of, a, b, given = ways[shape]
+            add(f"fn {f}(p: {of}) -> usize{n} {{ {before(a, b)} }}")
+            call = lambda x, y: f"{{ let v = [{x}, {y}].to_vec(); {f}({given}) }}"
+            self.allocates = True
         elif shape == "record":
             s = self.name("Both")
             add(f"struct {s} {{ x: {self.held()}, y: {self.held()} }}")
@@ -523,10 +543,29 @@ class Case:
         near = f"let y = {made}(3); " if self.near else ""
         short = "Arena.new(1000)" if self.r.random() < 0.8 else "Heap {}"
         self.expected = self.value()
+        if made in LOCAL and self.r.random() < 0.4:
+            return self.text_of_locals(short)
         if self.one and self.r.random() < 0.6:
             return self.text_of_one(short)
         self.out.append(f"fn case{k}_short(x: {t}, far: {t}) -> usize {{ provide Alloc = {short}; {near}{self.call('x', 'y' if self.near else 'far')} }}")
         self.out.append(f"fn case{k}() -> usize needs Alloc {{ let x = {made}(1); let far = {made}(2); let r = case{k}_short(x, far); let j = junk(); r + j + seen_{made}(x) + seen_{made}(far) }}")
+        return self.out
+
+    def text_of_locals(self, short):
+        k, t, made, r = self.k, self.t, self.kind, self.r
+        view = lambda name, n: f"let {name}s = [{n}usize, {n + 1}, {n + 2}].to_vec(); let {name} = {LOCAL[made].format(f'{name}s[..]')}; "
+        near = view("y", 3) if self.near else ""
+        run = self.call("x", "y" if self.near else "far")
+        seen = f"let j = junk(); r + j + seen_{made}(x) + seen_{made}(far) }}"
+        whole = r.random() < 0.5
+        self.shapes.append("all in one" if whole else "view of a local")
+        if whole:
+            own = f"provide Alloc = {short}; " if r.random() < 0.5 else ""
+            self.wrong = self.wrong and bool(own or self.lends)
+            self.out.append(f"fn case{k}() -> usize needs Alloc {{ {view('x', 1)}{view('far', 2)}let r = {{ {own}{near}{run} }}; {seen}")
+        else:
+            self.out.append(f"fn case{k}_short(x: {t}, far: {t}) -> usize {{ provide Alloc = {short}; {near}{run} }}")
+            self.out.append(f"fn case{k}() -> usize needs Alloc {{ let x = {made}(1); let far = {made}(2); let r = case{k}_short(x, far); {seen}")
         return self.out
 
     def text_of_one(self, short):
