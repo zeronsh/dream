@@ -225,7 +225,7 @@ impl Seats {
 
 @internal
 @inline
-pub fn draws_at(room: Room<u32>, len: u32) -> Draws from room {
+pub fn draws_at(room: Room<u32>, len: u32) -> Draws {
     Draws { words: shared(room, len), claimed: claim() }
 }
 

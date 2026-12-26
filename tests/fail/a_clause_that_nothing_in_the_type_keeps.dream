@@ -1,0 +1,69 @@
+@trusted
+
+use std.memory.Keeps
+use std.refs.Ref
+
+struct Bag { p: ptr<u8>, n: usize }
+
+impl Bag {
+    fn put(mut self from s, s: [u8]) {
+        self.p.cast<[u8]>().store(s)
+        self.n = 1
+    }
+    fn name(mut self from (s, t), n: usize, s: str, t: String) {
+        self.p.cast<str>().store(if n == 0 { s } else { t })
+    }
+    fn run(mut self from f, move f: move fn() -> usize) { self.p.cast<move fn() -> usize>().store(move f) }
+    fn whole(mut self from s, s: String) { self.p.cast<usize>().store(s.len) }
+    fn any_kind<T>(mut self from s, s: view T) { self.p.cast<view T>().store(s) }
+}
+
+fn made(b: Bag, s: [u8]) -> Bag from (b, s) {
+    b.p.cast<[u8]>().store(s)
+    Bag { p: b.p, n: 1 }
+}
+
+fn number(s: str) -> usize from s { s.len }
+
+struct Lost { at: usize }
+
+fn lose(s: str) fails Lost from s { fail Lost { at: s.len } }
+
+struct Kept { p: ptr<u8>, n: usize, keeps: Keeps<[u8]> = Keeps {} }
+
+impl Kept {
+    fn put(mut self from s, s: [u8]) {
+        self.p.cast<[u8]>().store(s)
+        self.n = 1
+    }
+    fn alone(mut self from self, s: [u8]) { self.n = s.len }
+}
+
+struct Of<T> { p: ptr<T> }
+
+impl<T> Of<T> {
+    fn put(mut self from s, move s: T) { self.p.store(move s) }
+}
+
+fn into_any<T>(mut all: T from s, s: T) {}
+
+fn same(mut to: Ref<usize> from at, at: Ref<usize>) { to = at }
+
+fn moved(mut to: Vec<u8> from b, move b: Vec<u8>) { to = move b }
+
+fn counts(mut to: Bag from n, n: usize) { to.n = n }
+
+trait Takes {
+    fn take(mut self from s, s: [u8])
+}
+
+impl Takes for Bag {
+    fn take(mut self, s: [u8]) { self.n = s.len }
+}
+
+fn fill(mut b: Kept) {
+    let s = [65u8; 200]
+    b.put(s[..])
+}
+
+fn main() {}

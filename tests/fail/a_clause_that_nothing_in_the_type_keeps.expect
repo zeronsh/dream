@@ -1,0 +1,112 @@
+error[E0254]: `self` keeps no view of `s` for its callers: nothing in `Bag` says that it can hold one
+ --> tests/fail/a_clause_that_nothing_in_the_type_keeps.dream:9:21
+  |
+9 |     fn put(mut self from s, s: [u8]) {
+  |                     ^^^^^^
+  = a type that keeps by hand what it is given says so with a field: `keeps: Keeps<[u8]>` (`use std.memory.Keeps`)
+  = if only a copy is stored, leave the `from` out
+
+error[E0254]: `self` keeps no view of `s` for its callers: nothing in `Bag` says that it can hold one
+  --> tests/fail/a_clause_that_nothing_in_the_type_keeps.dream:13:22
+   |
+13 |     fn name(mut self from (s, t), n: usize, s: str, t: String) {
+   |                      ^^^^^^^^^^^
+   = a type that keeps by hand what it is given says so with a field: `keeps: Keeps<str>` (`use std.memory.Keeps`)
+   = if only a copy is stored, leave the `from` out
+
+error[E0254]: `self` keeps no view of `f` for its callers: nothing in `Bag` says that it can hold one
+  --> tests/fail/a_clause_that_nothing_in_the_type_keeps.dream:16:21
+   |
+16 |     fn run(mut self from f, move f: move fn() -> usize) { self.p.cast<move fn() -> usize>().store(move f) }
+   |                     ^^^^^^
+   = a type that keeps by hand what it is given says so with a field: `keeps: Keeps<move fn() -> usize>` (`use std.memory.Keeps`)
+   = if only a copy is stored, leave the `from` out
+
+error[E0254]: `self` keeps no view of `s` for its callers: nothing in `Bag` says that it can hold one
+  --> tests/fail/a_clause_that_nothing_in_the_type_keeps.dream:17:23
+   |
+17 |     fn whole(mut self from s, s: String) { self.p.cast<usize>().store(s.len) }
+   |                       ^^^^^^
+   = a type that keeps by hand what it is given says so with a field: `keeps: Keeps<view String>` (`use std.memory.Keeps`)
+   = if only a copy is stored, leave the `from` out
+
+error[E0254]: `self` keeps no view of `s` for its callers: nothing in `Bag` says that it can hold one
+  --> tests/fail/a_clause_that_nothing_in_the_type_keeps.dream:18:29
+   |
+18 |     fn any_kind<T>(mut self from s, s: view T) { self.p.cast<view T>().store(s) }
+   |                             ^^^^^^
+   = a type that keeps by hand what it is given says so with a field: `keeps: Keeps<..>` (`use std.memory.Keeps`)
+   = if only a copy is stored, leave the `from` out
+
+error[E0254]: the result keeps no view of `s` for its callers: nothing in `Bag` says that it can hold one
+  --> tests/fail/a_clause_that_nothing_in_the_type_keeps.dream:21:33
+   |
+21 | fn made(b: Bag, s: [u8]) -> Bag from (b, s) {
+   |                                 ^^^^^^^^^^^
+   = a type that keeps by hand what it is given says so with a field: `keeps: Keeps<[u8]>` (`use std.memory.Keeps`)
+   = if only a copy is stored, leave the `from` out
+
+error[E0254]: the result keeps no view of `s` for its callers: nothing in `usize` says that it can hold one
+  --> tests/fail/a_clause_that_nothing_in_the_type_keeps.dream:26:28
+   |
+26 | fn number(s: str) -> usize from s { s.len }
+   |                            ^^^^^^
+   = a type that keeps by hand what it is given says so with a field: `keeps: Keeps<str>` (`use std.memory.Keeps`)
+   = if only a copy is stored, leave the `from` out
+
+error[E0254]: the error keeps no view of `s` for its callers: nothing in `Lost` says that it can hold one
+  --> tests/fail/a_clause_that_nothing_in_the_type_keeps.dream:30:28
+   |
+30 | fn lose(s: str) fails Lost from s { fail Lost { at: s.len } }
+   |                            ^^^^^^
+   = a type that keeps by hand what it is given says so with a field: `keeps: Keeps<str>` (`use std.memory.Keeps`)
+   = if only a copy is stored, leave the `from` out
+
+warning[W0521]: `all` is `mut` but never changed
+  --> tests/fail/a_clause_that_nothing_in_the_type_keeps.dream:48:20
+   |
+48 | fn into_any<T>(mut all: T from s, s: T) {}
+   |                    ^^^
+   = a plain parameter `all` lets callers keep using it
+
+warning[W0523]: nothing stores in `all` a view of `s`
+  --> tests/fail/a_clause_that_nothing_in_the_type_keeps.dream:48:27
+   |
+48 | fn into_any<T>(mut all: T from s, s: T) {}
+   |                           ^^^^^^
+   = callers have to keep what `from` lists unchanged as long as they use the result
+   = try: fn into_any<T>(mut all: T from all, s: T) {}
+
+warning[W0523]: nothing stores in `to` a view of `at`
+  --> tests/fail/a_clause_that_nothing_in_the_type_keeps.dream:50:28
+   |
+50 | fn same(mut to: Ref<usize> from at, at: Ref<usize>) { to = at }
+   |                            ^^^^^^^
+   = callers have to keep what `from` lists unchanged as long as they use the result
+   = try: fn same(mut to: Ref<usize> from to, at: Ref<usize>) { to = at }
+
+warning[W0523]: nothing stores in `to` a view of `b`
+  --> tests/fail/a_clause_that_nothing_in_the_type_keeps.dream:52:26
+   |
+52 | fn moved(mut to: Vec<u8> from b, move b: Vec<u8>) { to = move b }
+   |                          ^^^^^^
+   = callers have to keep what `from` lists unchanged as long as they use the result
+   = try: fn moved(mut to: Vec<u8>, move b: Vec<u8>) { to = move b }
+
+warning[W0523]: nothing stores in `to` a view of `n`
+  --> tests/fail/a_clause_that_nothing_in_the_type_keeps.dream:54:23
+   |
+54 | fn counts(mut to: Bag from n, n: usize) { to.n = n }
+   |                       ^^^^^^
+   = callers have to keep what `from` lists unchanged as long as they use the result
+   = try: fn counts(mut to: Bag, n: usize) { to.n = n }
+
+error[E0505]: this stores a view into `s` in `b`, which the caller keeps
+  --> tests/fail/a_clause_that_nothing_in_the_type_keeps.dream:66:5
+   |
+66 |     b.put(s[..])
+   |     ^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+9 errors, 5 warnings; `dream explain E0254` tells more
