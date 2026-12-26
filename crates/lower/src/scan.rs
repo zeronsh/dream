@@ -794,6 +794,11 @@ impl Scan<'_> {
             _ => found.push(e),
         }
     }
+    fn ends_of(&self, e: ExprId) -> Vec<ExprId> {
+        let mut found = vec![];
+        self.branches(e, &mut found);
+        found
+    }
     fn is_made_there(&self, x: ExprId) -> bool {
         matches!(self.b.exprs[x].kind, ExprKind::Call { .. } | ExprKind::VecLit(_) | ExprKind::VecRepeat(..) | ExprKind::Interp { scratch: false, .. } | ExprKind::Adt { .. } | ExprKind::Tuple(_)) || self.is_what_a_call_gave(x)
     }
@@ -985,12 +990,21 @@ impl Scan<'_> {
         let all = std::mem::take(&mut self.held);
         let mut changed = BitSet::default();
         all.iter().filter(|h| h.1.changes).for_each(|h| _ = changed.insert(h.1.value.0 as usize));
+        let mut loose = BitSet::default();
+        if !all.is_empty() {
+            let info = &self.info;
+            for x in info.loose.keys().chain(info.loose_whole.keys()).chain(info.loose_in_branches.values().flat_map(|l| &l.1)) {
+                self.ends_of(*x).into_iter().for_each(|x| _ = loose.insert(x.0 as usize));
+            }
+        }
         for (root, held) in all {
             let x = held.value;
             let held = Held { changes: changed.contains(x.0 as usize), ..held };
             let is_seen = self.info.raw.as_ref().is_some_and(|r| r.has(x));
-            let is_loose = self.info.loose.contains_key(&x) || self.info.loose_whole.contains_key(&x) || self.info.loose_in_branches.values().any(|l| l.1.contains(&x));
-            if !is_seen && !is_loose && seen.insert(x.0 as usize) {
+            let mut ends = self.ends_of(x);
+            ends.push(x);
+            if !is_seen && !ends.iter().any(|x| loose.contains(x.0 as usize) || seen.contains(x.0 as usize)) {
+                ends.iter().for_each(|x| _ = seen.insert(x.0 as usize));
                 self.info.held.entry(root).or_default().push(held);
             }
         }

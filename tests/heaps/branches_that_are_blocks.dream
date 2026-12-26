@@ -1,0 +1,181 @@
+use std.alloc.Heap
+
+struct P { a: Vec<u64>, b: Vec<u64> }
+
+fn ones(n: usize) -> Vec<u64>
+    needs Alloc
+{
+    [n as u64 + 1; n % 7 + 1]
+}
+
+fn may(n: usize) -> Vec<u64>?
+    needs Alloc
+{
+    if n % 3 > 0 { Some(ones(n)) } else { None }
+}
+
+fn p(n: usize) -> P
+    needs Alloc
+{
+    P { a: ones(n), b: ones(n) }
+}
+
+fn sum_of(v: [u64]) -> usize { v.len }
+fn len_of(v: Vec<u64>) -> usize { v.len }
+fn two(a: [u64], b: [u64]) -> usize { a.len + b.len }
+
+fn word(n: usize) -> String
+    needs Alloc
+{
+    "a text that is long enough {n}"
+}
+
+fn size(s: str) -> usize { s.len }
+
+test "local parts" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        let v = p(k)
+        expect sum_of(match k % 3 { 0 => v.a, _ => v.a }) > 0
+    }
+}
+
+test "local part or made" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        let v = p(k)
+        expect sum_of(match k % 3 { 0 => v.a, _ => ones(5) }) > 0
+    }
+}
+
+test "local part or made in a block" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        let v = p(k)
+        expect sum_of(match k % 3 { 0 => v.a, _ => ({ ones(5) }) }) > 0
+    }
+}
+
+test "local part or made, vec" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        let v = p(k)
+        expect len_of(match k % 3 { 0 => v.a, _ => ones(5) }) > 0
+    }
+}
+
+test "local part or made in a block, vec" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        let v = p(k)
+        expect len_of(match k % 3 { 0 => v.a, _ => ({ ones(5) }) }) > 0
+    }
+}
+
+test "local or made in a block" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        let v = ones(k)
+        expect sum_of(match k % 3 { 0 => v, _ => ({ ones(5) }) }) > 0
+    }
+}
+
+test "block" {
+    provide Alloc = Heap {}
+    for k in 0..4 { expect sum_of({ ones(k) }) > 0 }
+}
+
+test "if blocks" {
+    provide Alloc = Heap {}
+    for k in 0..4 { expect sum_of(if k > 1 { ({ ones(k) }) } else { ones(k) }) > 0 }
+}
+
+test "if else" {
+    provide Alloc = Heap {}
+    for k in 0..4 { expect sum_of(if k > 1 { ones(k) } else { (may(k) else { ones(k) }) }) > 0 }
+}
+
+test "if block and else" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        expect sum_of(if k > 1 { ({ ones(k) }) } else { (may(k) else { ones(k) }) }) > 0
+    }
+}
+
+test "if if" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        expect sum_of(if k > 1 { (if k > 2 { ones(k) } else { ones(2) }) } else { ones(k) }) > 0
+    }
+}
+
+test "if block, vec" {
+    provide Alloc = Heap {}
+    for k in 0..4 { expect len_of(if k > 1 { ({ ones(k) }) } else { ones(k) }) > 0 }
+}
+
+test "field len" {
+    provide Alloc = Heap {}
+    for k in 0..4 { expect (if k > 1 { ({ ones(k) }) } else { ones(k) }).len > 0 }
+}
+
+test "else" {
+    provide Alloc = Heap {}
+    for k in 0..4 { expect sum_of(may(k) else { ({ ones(k) }) }) > 0 }
+}
+
+test "views of a branch that is a block" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        let v = p(k)
+        let n = (if k > 1 { ({ ones(k) }) } else { v.a })[0..].len
+        let m = (match k {
+            0 => ({ ({ ones(2) }) }),
+            1 => v.b,
+            _ => ({
+                let w = ones(3)
+                move w
+            })
+        }).iter().map(|x| x as usize).sum()
+        expect n > 0
+        expect m > 0
+        expect m + n > 1
+    }
+}
+
+test "texts" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        let t = "a text that is long enough {k}".to_string()
+        expect size(if k > 1 { ({ word(k) }) } else { t }) > 20
+        expect size(match k {
+            0 => ({ word(k) }),
+            1 => word(2),
+            2 => t,
+            _ => ({ ({ word(3) }) })
+        }) > 20
+        expect (if k > 1 { ({ word(k) }) } else { word(9) }).trim().len > 20
+        expect t.len > 20
+    }
+}
+
+test "a failure in a branch" {
+    provide Alloc = Heap {}
+    for k in 0..5 {
+        expect sum_of(if k > 1 { ({ (may(k) else { continue }) }) } else { ({ ones(k) }) }) > 0
+        expect sum_of(
+            if k > 2 { ({ may(k) else { ({ ones(1) }) } }) } else { (may(k) else { ones(2) }) }
+        ) > 0
+    }
+}
+
+test "called with two of them" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        let v = p(k)
+        expect two(
+            if k > 1 { ({ ones(k) }) } else { v.a },
+            if k > 2 { v.a } else { ({ ones(k) }) }
+        ) > 1
+    }
+}
