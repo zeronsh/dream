@@ -1,0 +1,166 @@
+error[E0505]: this stores memory of `Alloc` in `m`, which the caller keeps
+ --> tests/fail/a_callback_that_shows_a_cell.dream:9:5
+  |
+9 |     m().set(Some(Ref.new(n)))
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  = the signature has to say it: `from Alloc` after the type of `m`
+  = try: fn by_value(m: (fn() -> Ref<Ref<usize>?>) from Alloc, n: usize)
+
+error[E0505]: this stores memory of `Alloc` in `m`, which the caller keeps
+  --> tests/fail/a_callback_that_shows_a_cell.dream:15:5
+   |
+15 |     m().set(Some(Ref.new(n)))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from Alloc` after the type of `m`
+   = try: fn by_view(m: (fn() -> view Ref<Ref<usize>?>) from Alloc, n: usize)
+
+error[E0505]: this stores memory of `Alloc` in `m`, which the caller keeps
+  --> tests/fail/a_callback_that_shows_a_cell.dream:21:20
+   |
+21 |     for g in m() { g.set(Some(Ref.new(n))) }
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from Alloc` after the type of `m`
+   = try: fn each(m: (fn() -> Iter<Ref<Ref<usize>?>>) from Alloc, n: usize)
+
+error[E0505]: this stores memory of `Alloc` in `m`, which the caller keeps
+  --> tests/fail/a_callback_that_shows_a_cell.dream:27:20
+   |
+27 |     for g in m() { g.set(Some(Ref.new(n))) }
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from Alloc` after the type of `m`
+   = try: fn each_view(m: (fn() -> Iter<view Ref<Ref<usize>?>>) from Alloc, n: usize)
+
+error[E0505]: this stores memory of `Alloc` in `m`, which the caller keeps
+  --> tests/fail/a_callback_that_shows_a_cell.dream:33:5
+   |
+33 |     m()[0].set(Some(Ref.new(n)))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from Alloc` after the type of `m`
+   = try: fn slice(m: (fn() -> [Ref<Ref<usize>?>]) from Alloc, n: usize)
+
+error[E0505]: this stores memory of `Alloc` in `m`, which the caller keeps
+  --> tests/fail/a_callback_that_shows_a_cell.dream:39:20
+   |
+39 |     for g in m() { g.set(Some(Ref.new(n))) }
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from Alloc` after the type of `m`
+   = try: fn list(m: (fn() -> view Vec<Ref<Ref<usize>?>>) from Alloc, n: usize)
+
+error[E0505]: this stores memory of `Alloc` in `m`, which the caller keeps
+  --> tests/fail/a_callback_that_shows_a_cell.dream:45:25
+   |
+45 |     if m() is Some(g) { g.set(Some(Ref.new(n))) }
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from Alloc` after the type of `m`
+   = try: fn maybe(m: (fn() -> Option<Ref<Ref<usize>?>>) from Alloc, n: usize)
+
+error[E0505]: this stores memory of `Alloc` in `m`, which the caller keeps
+  --> tests/fail/a_callback_that_shows_a_cell.dream:51:25
+   |
+51 |     if m() is Some(g) { g.set(Some(Ref.new(n))) }
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from Alloc` after the type of `m`
+   = try: fn maybe_view(m: (fn() -> Option<view Ref<Ref<usize>?>>) from Alloc, n: usize)
+
+error[E0505]: this stores memory of `Alloc` in `m`, which the caller keeps
+  --> tests/fail/a_callback_that_shows_a_cell.dream:57:5
+   |
+57 |     m().0.set(Some(Ref.new(n)))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from Alloc` after the type of `m`
+   = try: fn pair(m: (fn() -> (Ref<Ref<usize>?>, usize)) from Alloc, n: usize)
+
+error[E0505]: this stores memory of `Alloc` in `m`, which the caller keeps
+  --> tests/fail/a_callback_that_shows_a_cell.dream:63:5
+   |
+63 |     m().0.set(Some(Ref.new(n)))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from Alloc` after the type of `m`
+   = try: fn pair_view(m: (fn() -> view (Ref<Ref<usize>?>, usize)) from Alloc, n: usize)
+
+error[E0505]: this stores memory of `Alloc` in `m`, which the caller keeps
+  --> tests/fail/a_callback_that_shows_a_cell.dream:69:5
+   |
+69 |     m().c.set(Some(Ref.new(n)))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from Alloc` after the type of `m`
+   = try: fn shelf_view(m: (fn() -> view Shelf) from Alloc, n: usize)
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Option<Ref<usize>>>`, and both may not live equally long
+   --> tests/fail/a_callback_that_shows_a_cell.dream:147:9
+    |
+147 |         told_by_value(|| c, 1)
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Option<Ref<usize>>>`, and both may not live equally long
+   --> tests/fail/a_callback_that_shows_a_cell.dream:148:9
+    |
+148 |         told_by_view(|| c, 2)
+    |         ^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Option<Ref<usize>>>`, and both may not live equally long
+   --> tests/fail/a_callback_that_shows_a_cell.dream:149:9
+    |
+149 |         told_each(|| l.iter().map(|g| g.clone()), 3)
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Option<Ref<usize>>>`, and both may not live equally long
+   --> tests/fail/a_callback_that_shows_a_cell.dream:150:9
+    |
+150 |         told_each_view(|| l.iter(), 4)
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Option<Ref<usize>>>`, and both may not live equally long
+   --> tests/fail/a_callback_that_shows_a_cell.dream:151:9
+    |
+151 |         told_slice(|| l[..], 5)
+    |         ^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Vec<Ref<Option<Ref<usize>>>>`, and both may not live equally long
+   --> tests/fail/a_callback_that_shows_a_cell.dream:152:9
+    |
+152 |         told_list(|| l, 6)
+    |         ^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Option<Ref<Option<Ref<usize>>>>`, and both may not live equally long
+   --> tests/fail/a_callback_that_shows_a_cell.dream:153:9
+    |
+153 |         told_maybe(|| Some(c), 7)
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Option<Ref<Option<Ref<usize>>>>`, and both may not live equally long
+   --> tests/fail/a_callback_that_shows_a_cell.dream:154:9
+    |
+154 |         told_maybe_view(|| Some(c), 8)
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `(Ref<Option<Ref<usize>>>, usize)`, and both may not live equally long
+   --> tests/fail/a_callback_that_shows_a_cell.dream:155:9
+    |
+155 |         told_pair(|| (c, 1usize), 9)
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `(Ref<Option<Ref<usize>>>, usize)`, and both may not live equally long
+   --> tests/fail/a_callback_that_shows_a_cell.dream:156:9
+    |
+156 |         told_pair_view(|| t, 10)
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Shelf`, and both may not live equally long
+   --> tests/fail/a_callback_that_shows_a_cell.dream:157:9
+    |
+157 |         told_shelf_view(|| s, 11)
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+22 errors; `dream explain E0505` tells more

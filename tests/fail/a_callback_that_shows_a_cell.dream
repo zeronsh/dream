@@ -1,0 +1,159 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Shelf { c: Ref<Ref<usize>?>, n: usize }
+
+fn by_value(m: fn() -> Ref<Ref<usize>?>, n: usize)
+    needs Alloc
+{
+    m().set(Some(Ref.new(n)))
+}
+
+fn by_view(m: fn() -> view Ref<Ref<usize>?>, n: usize)
+    needs Alloc
+{
+    m().set(Some(Ref.new(n)))
+}
+
+fn each(m: fn() -> Iter<Ref<Ref<usize>?>>, n: usize)
+    needs Alloc
+{
+    for g in m() { g.set(Some(Ref.new(n))) }
+}
+
+fn each_view(m: fn() -> Iter<view Ref<Ref<usize>?>>, n: usize)
+    needs Alloc
+{
+    for g in m() { g.set(Some(Ref.new(n))) }
+}
+
+fn slice(m: fn() -> [Ref<Ref<usize>?>], n: usize)
+    needs Alloc
+{
+    m()[0].set(Some(Ref.new(n)))
+}
+
+fn list(m: fn() -> view Vec<Ref<Ref<usize>?>>, n: usize)
+    needs Alloc
+{
+    for g in m() { g.set(Some(Ref.new(n))) }
+}
+
+fn maybe(m: fn() -> Option<Ref<Ref<usize>?>>, n: usize)
+    needs Alloc
+{
+    if m() is Some(g) { g.set(Some(Ref.new(n))) }
+}
+
+fn maybe_view(m: fn() -> Option<view Ref<Ref<usize>?>>, n: usize)
+    needs Alloc
+{
+    if m() is Some(g) { g.set(Some(Ref.new(n))) }
+}
+
+fn pair(m: fn() -> (Ref<Ref<usize>?>, usize), n: usize)
+    needs Alloc
+{
+    m().0.set(Some(Ref.new(n)))
+}
+
+fn pair_view(m: fn() -> view (Ref<Ref<usize>?>, usize), n: usize)
+    needs Alloc
+{
+    m().0.set(Some(Ref.new(n)))
+}
+
+fn shelf_view(m: fn() -> view Shelf, n: usize)
+    needs Alloc
+{
+    m().c.set(Some(Ref.new(n)))
+}
+
+fn told_by_value(m: (fn() -> Ref<Ref<usize>?>) from Alloc, n: usize)
+    needs Alloc
+{
+    m().set(Some(Ref.new(n)))
+}
+
+fn told_by_view(m: (fn() -> view Ref<Ref<usize>?>) from Alloc, n: usize)
+    needs Alloc
+{
+    m().set(Some(Ref.new(n)))
+}
+
+fn told_each(m: (fn() -> Iter<Ref<Ref<usize>?>>) from Alloc, n: usize)
+    needs Alloc
+{
+    for g in m() { g.set(Some(Ref.new(n))) }
+}
+
+fn told_each_view(m: (fn() -> Iter<view Ref<Ref<usize>?>>) from Alloc, n: usize)
+    needs Alloc
+{
+    for g in m() { g.set(Some(Ref.new(n))) }
+}
+
+fn told_slice(m: (fn() -> [Ref<Ref<usize>?>]) from Alloc, n: usize)
+    needs Alloc
+{
+    m()[0].set(Some(Ref.new(n)))
+}
+
+fn told_list(m: (fn() -> view Vec<Ref<Ref<usize>?>>) from Alloc, n: usize)
+    needs Alloc
+{
+    for g in m() { g.set(Some(Ref.new(n))) }
+}
+
+fn told_maybe(m: (fn() -> Option<Ref<Ref<usize>?>>) from Alloc, n: usize)
+    needs Alloc
+{
+    if m() is Some(g) { g.set(Some(Ref.new(n))) }
+}
+
+fn told_maybe_view(m: (fn() -> Option<view Ref<Ref<usize>?>>) from Alloc, n: usize)
+    needs Alloc
+{
+    if m() is Some(g) { g.set(Some(Ref.new(n))) }
+}
+
+fn told_pair(m: (fn() -> (Ref<Ref<usize>?>, usize)) from Alloc, n: usize)
+    needs Alloc
+{
+    m().0.set(Some(Ref.new(n)))
+}
+
+fn told_pair_view(m: (fn() -> view (Ref<Ref<usize>?>, usize)) from Alloc, n: usize)
+    needs Alloc
+{
+    m().0.set(Some(Ref.new(n)))
+}
+
+fn told_shelf_view(m: (fn() -> view Shelf) from Alloc, n: usize)
+    needs Alloc
+{
+    m().c.set(Some(Ref.new(n)))
+}
+
+fn main()
+    needs Alloc
+{
+    let c: Ref<Ref<usize>?> = Ref.new(None)
+    let l = [c].to_vec()
+    let t = (c, 1usize)
+    let s = Shelf { c, n: 1 }
+    if true {
+        provide Alloc = Arena.new(1000)
+        told_by_value(|| c, 1)
+        told_by_view(|| c, 2)
+        told_each(|| l.iter().map(|g| g.clone()), 3)
+        told_each_view(|| l.iter(), 4)
+        told_slice(|| l[..], 5)
+        told_list(|| l, 6)
+        told_maybe(|| Some(c), 7)
+        told_maybe_view(|| Some(c), 8)
+        told_pair(|| (c, 1usize), 9)
+        told_pair_view(|| t, 10)
+        told_shelf_view(|| s, 11)
+    }
+}

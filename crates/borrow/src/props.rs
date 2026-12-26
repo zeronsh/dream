@@ -131,7 +131,7 @@ impl Props {
     fn shallow(&mut self, p: &Program, t: Ty) -> u32 {
         match t.kind() {
             TyKind::Str => V0,
-            TyKind::View(x) if self.of(p, x) & REFS != 0 && dream_sema::resolve::is_copy(p, x) => self.of(p, x),
+            TyKind::View(x) if is_copied_with_its_cells(self, p, x) => self.of(p, x),
             TyKind::Slice(x) | TyKind::View(x) => {
                 let content = self.of(p, x);
                 V0 | behind_view(content) | if content & SHARED != 0 { content & GROWS } else { 0 }
@@ -346,6 +346,9 @@ pub fn of_one_thread(p: &Program, t: Ty, seen: &mut Vec<Ty>) -> Option<Ty> {
 }
 pub fn is_of_c(p: &Program, t: Ty) -> bool {
     t.as_adt().is_some_and(|(d, _)| p.adts.get(&d).is_some_and(|a| a.c == Some(CKind::Opaque)))
+}
+pub fn is_copied_with_its_cells(props: &mut Props, p: &Program, t: Ty) -> bool {
+    props.of(p, t) & REFS != 0 && dream_sema::resolve::is_copy(p, t)
 }
 pub fn is_scalar(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Ptr(_) | TyKind::Never | TyKind::Tuple(&[]) | TyKind::Simd(..))

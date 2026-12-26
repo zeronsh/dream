@@ -1,0 +1,114 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Shelf { c: Ref<Ref<usize>?>, n: usize }
+
+fn by_value(m: (fn() -> Ref<Ref<usize>?>) from Alloc, n: usize)
+    needs Alloc
+{
+    m().set(Some(Ref.new(n)))
+}
+
+fn by_view(m: (fn() -> view Ref<Ref<usize>?>) from Alloc, n: usize)
+    needs Alloc
+{
+    m().set(Some(Ref.new(n)))
+}
+
+fn each(m: (fn() -> Iter<Ref<Ref<usize>?>>) from Alloc, n: usize)
+    needs Alloc
+{
+    for g in m() { g.set(Some(Ref.new(n))) }
+}
+
+fn each_view(m: (fn() -> Iter<view Ref<Ref<usize>?>>) from Alloc, n: usize)
+    needs Alloc
+{
+    for g in m() { g.set(Some(Ref.new(n))) }
+}
+
+fn slice(m: (fn() -> [Ref<Ref<usize>?>]) from Alloc, n: usize)
+    needs Alloc
+{
+    m()[0].set(Some(Ref.new(n)))
+}
+
+fn list(m: (fn() -> view Vec<Ref<Ref<usize>?>>) from Alloc, n: usize)
+    needs Alloc
+{
+    for g in m() { g.set(Some(Ref.new(n))) }
+}
+
+fn maybe(m: (fn() -> Option<Ref<Ref<usize>?>>) from Alloc, n: usize)
+    needs Alloc
+{
+    if m() is Some(g) { g.set(Some(Ref.new(n))) }
+}
+
+fn maybe_view(m: (fn() -> Option<view Ref<Ref<usize>?>>) from Alloc, n: usize)
+    needs Alloc
+{
+    if m() is Some(g) { g.set(Some(Ref.new(n))) }
+}
+
+fn pair(m: (fn() -> (Ref<Ref<usize>?>, usize)) from Alloc, n: usize)
+    needs Alloc
+{
+    m().0.set(Some(Ref.new(n)))
+}
+
+fn pair_view(m: (fn() -> view (Ref<Ref<usize>?>, usize)) from Alloc, n: usize)
+    needs Alloc
+{
+    m().0.set(Some(Ref.new(n)))
+}
+
+fn shelf_view(m: (fn() -> view Shelf) from Alloc, n: usize)
+    needs Alloc
+{
+    m().c.set(Some(Ref.new(n)))
+}
+
+fn shown(c: Ref<Ref<usize>?>) -> usize {
+    if c.get() is Some(r) { r.get() } else { 0 }
+}
+
+fn all()
+    needs Alloc, Out
+{
+    let c: Ref<Ref<usize>?> = Ref.new(None)
+    let l = [c].to_vec()
+    let t = (c, 1usize)
+    let s = Shelf { c, n: 1 }
+    by_value(|| c, 1)
+    Out.println("by_value {shown(c)}")
+    by_view(|| c, 2)
+    Out.println("by_view {shown(c)}")
+    each(|| l.iter().map(|g| g.clone()), 3)
+    Out.println("each {shown(c)}")
+    each_view(|| l.iter(), 4)
+    Out.println("each_view {shown(c)}")
+    slice(|| l[..], 5)
+    Out.println("slice {shown(c)}")
+    list(|| l, 6)
+    Out.println("list {shown(c)}")
+    maybe(|| Some(c), 7)
+    Out.println("maybe {shown(c)}")
+    maybe_view(|| Some(c), 8)
+    Out.println("maybe_view {shown(c)}")
+    pair(|| (c, 1usize), 9)
+    Out.println("pair {shown(c)}")
+    pair_view(|| t, 10)
+    Out.println("pair_view {shown(c)}")
+    shelf_view(|| s, 11)
+    Out.println("shelf_view {shown(c)}")
+    Out.println("{l.len} {t.1} {s.n}")
+}
+
+fn main()
+    needs Alloc, Out
+{
+    all()
+    provide Alloc = Arena.new(4000)
+    all()
+}

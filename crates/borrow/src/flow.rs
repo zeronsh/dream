@@ -209,6 +209,7 @@ impl Builder<'_> {
         match t.kind() {
             TyKind::Str => s.explicit = 1 << TOP,
             TyKind::MutRef(x) if matches!(x.kind(), TyKind::Slice(_)) => s = self.shape(cx, x),
+            TyKind::View(x) if props::is_copied_with_its_cells(self.props, self.p, x) => s = self.shape(cx, x),
             TyKind::Slice(x) | TyKind::View(x) | TyKind::MutRef(x) => {
                 let inner = self.shape(cx, x);
                 let kept = if inner.explicit != 0 { 1 << DEEP } else { 0 };
@@ -1275,7 +1276,8 @@ impl Builder<'_> {
             let views = if is_slice { [0, taken(TOP) | taken(DEEP)] } else { [taken(TOP), taken(DEEP)] };
             let views = views.map(|v| if v & grown & !own != 0 { v | ALLOC & sig.ambient } else { v });
             let its = if sig.params[i].0 == Mode::Move { own } else { 0 };
-            params[i] = [kept[OWNED] | owned & !own | its & ALL_OWNED, kept[TOP] | views[0] | its, kept[DEEP] | views[1] | its];
+            let in_its_cells = if fn_types[i].is_some_and(|ft| ft.ret.has(flags::PARAM | flags::OPAQUE | flags::ASSOC) || self.props.of(self.p, ft.ret) & (props::REFS | props::SHARED) != 0) { given & ALLOC } else { 0 };
+            params[i] = [kept[OWNED] | in_its_cells | owned & !own | its & ALL_OWNED, kept[TOP] | views[0] | its, kept[DEEP] | views[1] | its];
         }
         let mut result = sink(&ret, None, if ret.explicit & VIEWS != 0 { self.unable(sig, generics, sig.ret, Origin::RESULT) } else { [0; 3] }, result_shares);
         if sig.handler.is_some() && ret.generics() != 0 {
