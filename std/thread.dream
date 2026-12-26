@@ -803,7 +803,10 @@ fn work(arg: usize) -> usize {
             spins = 0
         }
         seen = atomic_load(round)
-        if in_library() && atomic_load(addr_of(p.place().is_ending)) != 0 { return 0 }
+        if in_library() && atomic_load(addr_of(p.place().is_ending)) != 0 {
+            empty_cache()
+            return 0
+        }
         if !enter(p, seen) { continue }
         if in_library() && p.peek().crowd != 0 {
             let (code, job, all) = (p.peek().code, p.peek().job + index * 64, p.peek().crowd)

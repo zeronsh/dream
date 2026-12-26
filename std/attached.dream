@@ -1,6 +1,6 @@
 @trusted
 
-use std.alloc.empty_cache_of
+use std.alloc.{clear_shared_cache, empty_cache_of}
 use std.c.dismiss_helpers
 use std.host.give_up_seats
 use std.intrinsics.{
@@ -211,6 +211,7 @@ foreign fn end_the_rest() {
         if found != 0 { unmap_block(int_to_ptr(found)) }
     }
     give_up_threads()
+    clear_shared_cache()
     give_up_seats()
 }
 

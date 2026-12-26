@@ -457,6 +457,27 @@ fn a_library_leaves_nothing_behind_when_it_is_unloaded() {
     });
 }
 
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn the_threads_of_a_library_that_is_unloaded_give_back_what_they_kept() {
+    if !has("cc") {
+        return;
+    }
+    const LIBRARY: &str = "@trusted\n\nuse std.cores.Cores\nuse std.lock.Lock\n\nfn peak() -> usize {\n    provide Alloc = Heap {}\n    var blocks: Vec<Vec<u8>> = []\n    for _ in 0..240 { blocks.push([7; 100000]) }\n    blocks.len\n}\n\npub foreign fn call() -> i32 {\n    provide Alloc = Heap {}\n    WORK\n}\n";
+    const ON_THREADS: &str = "let numbers = (0..32usize).iter().collect()\n    var sum = 0usize\n    for n in numbers.par_map(|_| peak()) { sum += n }\n    sum as i32";
+    const ON_CORES: &str = "provide Io = Cores.new(4)\n    let sum = Lock.new(0usize)\n    let _ = try Io.each((0..32usize).iter(), 16) |_| {\n        let n = peak()\n        sum.change(|mut s| { s += n })\n    }\n    sum.read(|s| s) as i32";
+    const PROGRAM: &str = "#include <dlfcn.h>\n#include <pthread.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <unistd.h>\nstatic long megabytes(void) { long n = 0; char asked[64]; sprintf(asked, \"ps -o rss= -p %d\", (int)getpid()); FILE *f = popen(asked, \"r\"); if (!f || fscanf(f, \"%ld\", &n) != 1) abort(); pclose(f); return n / 1024; }\nstatic void *run(void *f) { if (((int (*)(void))f)() != 7680) abort(); return 0; }\nstatic void go(void) {\n    void *l = dlopen(\"./libu.so\", RTLD_NOW);\n    if (!l) { puts(dlerror()); abort(); }\n    pthread_t t[4];\n    for (int k = 0; k < 4; k++) pthread_create(&t[k], 0, run, dlsym(l, \"call\"));\n    for (int k = 0; k < 4; k++) pthread_join(t[k], 0);\n    dlclose(l);\n    if (dlopen(\"./libu.so\", RTLD_NOW | RTLD_NOLOAD)) abort();\n}\nint main() {\n    go();\n    long before = megabytes();\n    for (int i = 0; i < 4; i++) go();\n    printf(\"%ld\", megabytes() - before);\n}\n";
+    par_map(2, 1, |i| {
+        let dir = folder(&format!("unloaded-threads-{i}"), &repository().join("tests/foreign/library"));
+        std::fs::write(dir.join("u.dream"), LIBRARY.replace("WORK", [ON_THREADS, ON_CORES][i])).unwrap();
+        std::fs::write(dir.join("p.c"), PROGRAM).unwrap();
+        good(dream(&dir, &["build", "--accept-assume", "-O", "u.dream", "-o", "libu.so"]), "libu.so");
+        good(run("cc", &["-Wall", "-pthread", "p.c", "-ldl", "-o", "p"], &dir), "cc");
+        let grown: i64 = good(run("./p", &[], &dir), "the program").parse().unwrap();
+        assert!(grown < 60, "{grown} MB stay after four rounds");
+    });
+}
+
 #[test]
 fn bits_lie_where_c_puts_them() {
     if !has("cc") || !has("python3") {

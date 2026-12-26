@@ -1,0 +1,26 @@
+@trusted
+
+use std.alloc.Arena
+use std.intrinsics.addr_of_mut
+use std.orders.every_order
+use std.thread.{most_workers, par_workers}
+
+fn keep_two_megabytes() {
+    provide Alloc = Arena(1.kib)
+    for _ in 0..2 { Alloc.alloc(900000, 8) }
+}
+
+test "a pool whose threads give back what they keep" {
+    every_order(|| {
+        let theirs = if most_workers() > 1 { 2 } else { 0u32 }
+        var seen = [0u32; 2]
+        let at = addr_of_mut(mut seen).cast<u32>()
+        for _ in 0..2 {
+            par_workers(2, |i| {
+                at.add(i).store(at.add(i).load() + 1)
+                keep_two_megabytes()
+            })
+        }
+        expect seen == [2, theirs]
+    })
+}

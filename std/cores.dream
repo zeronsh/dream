@@ -1,4 +1,4 @@
-use std.alloc.{SharedArena, empty_cache, until_given_back}
+use std.alloc.{SharedArena, empty_cache, give_bytes, take_bytes, until_given_back}
 use std.cells.close_cells
 use std.crew.{Errand, Slip, break_off, close_inbox, new_inbox_of_cores, send_errand, take_back}
 use std.dice.{Dice, roll_at}
@@ -3751,6 +3751,32 @@ test "all orders of a task that is laid down while its core falls asleep" {
             expect at == m.task(0)
         })
         expect f.peek().idle == 0 && f.peek().sleepers == 0
+        m.close(1)
+    })
+}
+
+test "all orders of a task that is laid down while its core gives back what it keeps" {
+    orders.every_order(|| {
+        let m = model(1, 1)
+        let f = m.floor
+        let chunks = [take_bytes(1 << 20), take_bytes(1 << 20)]
+        for at in chunks { give_bytes(at, 1 << 20) }
+        let own = thread_ptr().add(CACHE_WORD)
+        let (w, before) = (m.worker(0), own.load())
+        addr_of(w.place().cache).store(before)
+        threads(|t| {
+            t.start(|| {
+                lay(f, 0, m.task(0))
+                if atomic_load(addr_of(f.place().idle)) != 0 { call_worker(f) }
+            })
+            var at = 0usize
+            while at == 0 {
+                at = take_own(w, f, 0)
+                if at == 0 { sleep(w, f) }
+            }
+            expect at == m.task(0)
+        })
+        expect f.peek().idle == 0 && f.peek().sleepers == 0 && own.load() == before
         m.close(1)
     })
 }

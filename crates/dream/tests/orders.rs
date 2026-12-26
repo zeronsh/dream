@@ -131,7 +131,9 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         (desk, "letters of two threads through one place", 0, 300_000),
         (desk, "a close while others wait", 0, 670_000),
         (desk, "", 4, 50_000),
-        ("std/cores", "", 19, 8_000_000),
+        ("std/cores", "", 20, 8_000_000),
+        ("std/alloc", "", 6, 8_000_000),
+        ("tests/orders/pool_that_rests", "", 0, 300_000),
         ("std/lock", "", 5, 8_000_000),
         ("std/crew", "", 1, 8_000_000),
         ("std/cells", "", 1, 8_000_000),
@@ -146,7 +148,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
                 while let Some((file, test, whole, most)) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let name = format!("{file}.dream");
                     let (said, passed) = orders_up_to(Some(*most), &name, &["--orders=0", test][..1 + !test.is_empty() as usize]);
-                    assert!(passed && said.contains(" 0 failed") && !said.contains("0 passed"), "{file}\n{said}");
+                    assert!(passed && said.contains(" 0 failed") && !said.lines().any(|l| l.starts_with("0 passed")), "{file}\n{said}");
                     assert_eq!(said.matches(": all ").count(), *whole, "{file}\n{said}");
                     let looked_at: u32 = said.lines().filter_map(|l| l.split_once(": the first ")?.1.split(' ').next()?.parse::<u32>().ok()).sum();
                     assert!(*whole > 0 || looked_at >= *most, "{file}, {test}: {looked_at} of {most}\n{said}");
@@ -156,7 +158,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     });
 }
 
-const MISTAKES: [(&str, &str, &str, &str, &str); 23] = [
+const MISTAKES: [(&str, &str, &str, &str, &str); 30] = [
     (
         "std/thread",
         "rooms that are taken and given back",
@@ -316,6 +318,55 @@ const MISTAKES: [(&str, &str, &str, &str, &str); 23] = [
         "tasks that are woken together while a core falls asleep",
         "    if atomic_load(addr_of(f.place().idle)) != 0 { call_worker(f) }\n}\n\nfn call_worker(",
         "}\n\nfn call_worker(",
+        "all threads wait",
+    ),
+    (
+        "std/alloc",
+        "two threads that tell the book",
+        "atomic_add(addr_of(book.place().held), held)\n",
+        "atomic_put(addr_of(book.place().held), atomic_peek(addr_of(book.place().held)) +% held)\n",
+        "is_balanced()",
+    ),
+    (
+        "std/alloc",
+        "gives back what another took",
+        "let used = held -% (kept -% counts.peek().told_kept)\n",
+        "let used = held\n        if held as isize < 0 { return }\n",
+        "is_balanced()",
+    ),
+    (
+        "std/alloc",
+        "a peak that two threads see grow old",
+        "atomic_xchg(all_taken, 0usize) / TIMES_REMEMBERED > limit",
+        "atomic_xchg(all_taken, 0usize) < usize.MAX",
+        "book.most_before",
+    ),
+    (
+        "std/alloc",
+        "make a peak together",
+        "raise(most, in_use)",
+        "if (before as isize) < in_use as isize { atomic_put(most, in_use) }",
+        "50.mib",
+    ),
+    (
+        "std/alloc",
+        "goes from one thread to another",
+        "        begin_account()\n    }\n    cache_here()",
+        "    }\n    cache_here()",
+        "is_balanced()",
+    ),
+    (
+        "std/alloc",
+        "when it rests is no longer held",
+        "            tell_of_rest(own)\n",
+        "",
+        "held == 0",
+    ),
+    (
+        "std/cores",
+        "while its core gives back what it keeps",
+        "while atomic_load(bell) == NAPS && !has_reason(w, f) {\n        let limit",
+        "while atomic_load(bell) == NAPS {\n        let limit",
         "all threads wait",
     ),
 ];

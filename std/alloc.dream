@@ -1,8 +1,9 @@
 use std.host.gives_memory
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put,
-    atomic_store, atomic_sub, for_size, int_to_ptr, on_bsd, on_cores, on_bare, on_macos, on_wasm,
-    on_windows, ptr_set, size_of, slice_ptr, thread_ptr, watch_table
+    atomic_store, atomic_sub, atomic_xchg, entered_by_c, for_size, in_library, int_to_ptr, on_bsd,
+    on_cores, on_bare, on_macos, on_wasm, on_windows, ptr_set, size_of, slice_ptr, thread_ptr,
+    watch_table
 }
 use std.rt.{
     ReleaseAtEnd, forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory
@@ -10,11 +11,12 @@ use std.rt.{
 use std.memory.{
     aligned, aligned_to, carried, inside, lasting, lent, mine, owned, power_of_two, ready, within
 }
+use std.orders
 use std.rt.panic
 use std.sync.{end_turn, take_turn}
 use std.sys
 use std.task.has_company
-use std.thread.first_block
+use std.thread.{first_block, threads}
 use std.traits.{Release, max, min}
 use std.vec.Vec
 use std.watch.forget
@@ -67,6 +69,7 @@ const WORKER_WORD: usize = 236
 const CACHE_WORD: usize = 8
 const FIRST_WORD: usize = 29
 const SHARED_CACHE_WORD: usize = 228
+const POOL_TURN_WORD: usize = 202
 const CACHE_BYTES: usize = 4096
 const USED_MARK: usize = 7
 const LINE: usize = 64
@@ -706,6 +709,7 @@ struct Counts {
     quiet_since: u64
     quiet_taken: usize
     quiet_kept: usize
+    account_in: usize
 }
 
 struct Book {
@@ -779,20 +783,23 @@ impl Cache {
         let (held, kept) = (counts.peek().untold_held, counts.peek().kept)
         let used = held -% (kept -% counts.peek().told_kept)
         let chunks = counts.peek().chunks_taken -% counts.peek().told_taken
-        let in_use = add_to(addr_of(book.place().in_use), used)
-        _ = add_to(addr_of(book.place().held), held)
-        let taken = add_to(addr_of(book.place().taken), chunks *% FIRST_CHUNK)
+        let in_use = atomic_add(addr_of(book.place().in_use), used) +% used
+        atomic_add(addr_of(book.place().held), held)
+        let all_taken = addr_of(book.place().taken)
+        let taken = atomic_add(all_taken, chunks *% FIRST_CHUNK) +% chunks *% FIRST_CHUNK
         addr_of(counts.place().untold_held).store(0)
         addr_of(counts.place().told_kept).store(kept)
         addr_of(counts.place().told_taken).store(counts.peek().chunks_taken)
         let most = addr_of(book.place().most_in_use)
         let before = atomic_peek(most)
-        if taken / TIMES_REMEMBERED > MOST_KEPT +% before {
-            atomic_put(addr_of(book.place().taken), 0usize)
+        let limit = MOST_KEPT +% max(before as isize, 0) as usize
+        if taken / TIMES_REMEMBERED > limit &&
+            atomic_xchg(all_taken, 0usize) / TIMES_REMEMBERED > limit
+        {
             atomic_put(addr_of(book.place().most_before), before)
             atomic_put(most, in_use)
-        } else if in_use > before {
-            atomic_put(most, in_use)
+        } else {
+            raise(most, in_use)
         }
     }
     fn quiet_left(self, limit: u64) -> u64
@@ -949,13 +956,15 @@ fn cache_of_all() -> Cache {
     if on_cores() { cache_in(first_block().add(SHARED_CACHE_WORD)) } else { Cache { at: 0 } }
 }
 
-fn add_to(word: ptr<usize>, more: usize) -> usize
+fn raise(word: ptr<usize>, to: usize)
     requires lasting(word, 1)
 {
-    let sum = atomic_add(word, more) +% more
-    if sum as isize >= 0 { return sum }
-    atomic_sub(word, sum)
-    0
+    var now = atomic_peek(word)
+    while (now as isize) < to as isize {
+        let (seen, is_in) = atomic_cas(word, now, to)
+        if is_in { return }
+        now = seen
+    }
 }
 
 @inline
@@ -969,6 +978,7 @@ fn note(now: usize, before: usize) {
     let all = book_keeper()
     if all.at == 0 { return }
     let own = cache_or_new()
+    open_account(own, all)
     let counts = own.counts()
     let held = counts.peek().untold_held +% (now -% before)
     addr_of(counts.place().untold_held).store(held)
@@ -984,9 +994,31 @@ fn forget_taken(own: Cache, chunks: usize)
 }
 
 @only_with(share_cache)
-fn count_owners(more: usize) {
+fn open_account(own: Cache, all: Cache)
+    requires own.at != 0 && within(int_to_ptr<u8>(own.at), 0)
+    requires all.at != 0 && within(int_to_ptr<u8>(all.at), 0)
+{
+    let counts = own.counts()
+    if counts.peek().account_in == all.at { return }
+    addr_of(counts.place().account_in).store(all.at)
+    addr_of(counts.place().untold_held).store(counts.peek().kept)
+    addr_of(counts.place().told_taken).store(counts.peek().chunks_taken)
+    atomic_add(addr_of(all.book().place().owners), 1usize)
+}
+
+@only_with(share_cache)
+fn begin_account() {
+    let (own, all) = (cache_here(), book_keeper())
+    if own.at != 0 && all.at != 0 { open_account(own, all) }
+}
+
+@only_with(share_cache)
+fn tell_of_rest(own: Cache)
+    requires own.at != 0 && within(int_to_ptr<u8>(own.at), 0)
+{
+    if entered_by_c() && !in_library() { return }
     let all = book_keeper()
-    if all.at != 0 { atomic_add(addr_of(all.book().place().owners), more) }
+    if all.at != 0 && own.counts().peek().account_in == all.at { own.tell(all) }
 }
 
 @only_with(share_cache)
@@ -996,10 +1028,10 @@ fn close_account(block: ptr<usize>)
     let (own, all) = (cache_of(block), book_keeper())
     if all.at == 0 { return }
     if block.add(FIRST_WORD).load() == 0 { return empty_cache_in(block.add(SHARED_CACHE_WORD)) }
-    if own.at == 0 { return }
+    if own.at == 0 || own.counts().peek().account_in != all.at { return }
     own.clear_out()
     own.tell(all)
-    count_owners(0 -% 1)
+    atomic_sub(addr_of(all.book().place().owners), 1usize)
 }
 
 @only_with(share_cache)
@@ -1015,12 +1047,13 @@ fn ask_for_room(own: Cache, bytes: usize, mut has_room: bool)
     let book = all.book()
     let share = min(KEPT_BESIDE, MOST_KEPT / max(atomic_peek(addr_of(book.place().owners)), 1))
     if own.counts().peek().kept +% bytes <= share { return }
+    open_account(own, all)
     own.tell(all)
     let most = max(
-        atomic_peek(addr_of(book.place().most_in_use)),
-        atomic_peek(addr_of(book.place().most_before))
+        atomic_peek(addr_of(book.place().most_in_use)) as isize,
+        atomic_peek(addr_of(book.place().most_before)) as isize
     )
-    has_room = atomic_peek(addr_of(book.place().held)) <= most +% MOST_KEPT
+    has_room = atomic_peek(addr_of(book.place().held)) as isize <= most +% MOST_KEPT as isize
 }
 
 @cold
@@ -1030,7 +1063,7 @@ fn cache_or_new() -> Cache
 {
     if cache_here().at == 0 {
         thread_ptr().add(CACHE_WORD).store(map_memory(CACHE_BYTES))
-        count_owners(1)
+        begin_account()
     }
     cache_here()
 }
@@ -1038,21 +1071,17 @@ fn cache_or_new() -> Cache
 @internal
 pub fn share_cache() {
     if on_wasm() || on_bare() { return }
-    let shared = first_block().add(SHARED_CACHE_WORD)
-    if shared.load() != 0 { return }
-    if !on_cores() {
-        shared.store(map_memory(CACHE_BYTES))
-        count_owners(1)
-        let own = cache_here()
-        if own.at != 0 {
-            let counts = own.counts()
-            addr_of(counts.place().untold_held).store(counts.peek().kept)
-            addr_of(counts.place().told_taken).store(counts.peek().chunks_taken)
-        }
-        return
+    let first = first_block()
+    let (shared, turn) = (first.add(SHARED_CACHE_WORD), first.add(POOL_TURN_WORD).cast<u32>())
+    if atomic_load(shared) != 0 { return }
+    if in_library() { take_turn(turn) }
+    if shared.load() == 0 {
+        let own = if on_cores() { cache_or_new().at } else { map_memory(CACHE_BYTES) }
+        if on_cores() { thread_ptr().add(CACHE_WORD).store(0) }
+        atomic_store(shared, own)
     }
-    shared.store(cache_or_new().at)
-    thread_ptr().add(CACHE_WORD).store(0)
+    if in_library() { end_turn(turn) }
+    begin_account()
 }
 
 @cold
@@ -1257,7 +1286,10 @@ pub fn until_given_back(word: ptr<usize>, for_all: bool, limit: u64) -> u64
     var left = limit
     if own.at != 0 {
         left = own.quiet_left(limit)
-        if left == 0 { own.clear_out() }
+        if left == 0 {
+            own.clear_out()
+            tell_of_rest(own)
+        }
     }
     if !on_cores() || !for_all { return left }
     let shared = cache_of_all()
@@ -1267,6 +1299,15 @@ pub fn until_given_back(word: ptr<usize>, for_all: bool, limit: u64) -> u64
     if of_shared == 0 { shared.clear_out() }
     end_turn(shared.turn())
     min(left, of_shared)
+}
+
+@internal
+pub fn clear_shared_cache() {
+    let shared = cache_of_all()
+    if shared.at == 0 { return }
+    take_turn(shared.turn())
+    shared.clear_out()
+    end_turn(shared.turn())
 }
 
 @internal
@@ -3660,4 +3701,120 @@ test "blocks of any size live on whatever is freed and grown between marks" {
             expect holds(int_to_ptr<u8>(at), had, (name / 64 % 251) as u8)
         }
     }
+}
+
+fn book_here() -> Book {
+    let all = book_keeper()
+    if all.at == 0 { panic("there is no book") }
+    all.book().peek()
+}
+
+fn open_new_book() {
+    empty_cache()
+    share_cache()
+}
+
+fn is_balanced() -> bool {
+    note(0, 0)
+    let (own, all) = (cache_or_new(), book_keeper())
+    if all.at == 0 { return false }
+    own.tell(all)
+    let book = book_here()
+    book.held == own.counts().peek().kept && book.in_use == 0 && book.owners == 1
+}
+
+test "all orders of a thread that gives back what another took" {
+    if on_wasm() { return }
+    orders.every_order(|| {
+        open_new_book()
+        note(900.kib, 0)
+        threads(|t| { t.start(|| { note(0, 900.kib) }) })
+        expect is_balanced()
+    })
+}
+
+test "all orders of two threads that tell the book" {
+    if on_wasm() { return }
+    orders.every_order(|| {
+        open_new_book()
+        note(0, 9.mib)
+        threads(|t| {
+            t.start(|| { note(0, 5.mib) })
+            note(14.mib, 0)
+        })
+        expect is_balanced()
+    })
+}
+
+test "all orders of two threads that make a peak together" {
+    if on_wasm() { return }
+    orders.every_order(|| {
+        open_new_book()
+        threads(|t| {
+            t.start(|| { note(20.mib, 0) })
+            note(30.mib, 0)
+        })
+        expect book_here().most_in_use == 50.mib
+        note(0, 50.mib)
+        expect is_balanced()
+    })
+}
+
+test "all orders of a peak that two threads see grow old" {
+    if on_wasm() { return }
+    orders.every_order(|| {
+        open_new_book()
+        note(100.mib, 0)
+        let all = book_keeper()
+        expect all.at != 0
+        if all.at != 0 { atomic_store(addr_of(all.book().place().taken), 1000 * MOST_KEPT) }
+        threads(|t| {
+            t.start(|| { note(0, 60.mib) })
+            note(0, 40.mib)
+        })
+        let book = book_here()
+        expect max(book.most_before, book.most_in_use) == 100.mib && is_balanced()
+    })
+}
+
+test "all orders of a chunk that goes from one thread to another" {
+    if on_wasm() { return }
+    orders.every_order(|| {
+        open_new_book()
+        var place = [0usize; 1]
+        let at = addr_of_mut(mut place).cast<usize>()
+        threads(|t| {
+            t.start(|| {
+                let chunk = take_bytes(FIRST_CHUNK)
+                int_to_ptr<usize>(chunk).add(9).store(7)
+                atomic_store(at, chunk)
+                give_bytes(take_bytes(FIRST_CHUNK), FIRST_CHUNK)
+            })
+            let chunk = atomic_xchg(at, 0usize)
+            if chunk != 0 {
+                expect int_to_ptr<usize>(chunk).add(9).load() == 7
+                give_bytes(chunk, FIRST_CHUNK)
+                let again = take_bytes(FIRST_CHUNK)
+                int_to_ptr<usize>(again).add(9).store(8)
+                give_bytes(again, FIRST_CHUNK)
+            }
+        })
+        let left = atomic_load(at)
+        if left != 0 { give_bytes(left, FIRST_CHUNK) }
+        expect is_balanced()
+    })
+}
+
+test "what a thread gives back when it rests is no longer held in the book" {
+    if on_wasm() { return }
+    orders.every_order(|| {
+        open_new_book()
+        give_bytes(take_bytes(4.mib), 4.mib)
+        let counts = cache_or_new().counts()
+        expect counts.peek().kept >= 4.mib && before_a_rest(u64.MAX) == LONGEST_QUIET
+        addr_of(counts.place().quiet_since).store(0)
+        expect before_a_rest(u64.MAX) == 0 && counts.peek().kept == 0
+        expect book_here().held == 0 && before_a_rest(u64.MAX) == u64.MAX
+        expect is_balanced()
+    })
 }
