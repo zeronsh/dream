@@ -3654,20 +3654,20 @@ pub fn given_to_worker() -> (usize, usize, usize) {
     if shared < 0 { return (0, 0, 0) }
     let (log, seat) = (words[1] & 0xffff_ffff, words[1] >> 32)
     if seat == 0 { return (shared as usize, log, 0) }
-    word_of_process(SEAT).store(seat)
+    word_of_process(SEAT).store(output_to_give_back() << 32 | seat)
     word_of_process(BOARD).store(shared as usize)
-    be_silent_up_to_the_seat(seat)
     (shared as usize, log, seat)
 }
 
-fn be_silent_up_to_the_seat(seat: usize) {
+fn output_to_give_back() -> usize {
     let output = handle_of(1)
-    if output == 0 || output >> 32 != 0 { return }
+    if output == 0 || output >> 32 != 0 { return 0 }
     let name = b"/dev/null\0"
     let nothing = open(0, slice_ptr(name).address(), 1)
-    if nothing < 0 { return }
-    if become(nothing as usize, 1) >= 0 { word_of_process(SEAT).store(output << 32 | seat) }
+    if nothing < 0 { return 0 }
+    let is_silent = become(nothing as usize, 1) >= 0
     close(nothing as usize)
+    if is_silent { output } else { 0 }
 }
 
 const ROOM_OF_SEATS: usize = 1 << 20
@@ -3691,7 +3691,7 @@ pub const FOR_SEEDS: usize = 3
 
 pub fn begin_seat(kind: usize) -> (usize, usize) {
     if !is_seat(kind) { return (0, 0) }
-    let (seat, output) = (seat(), word_of_process(SEAT).load() >> 32)
+    let (seat, output) = seat()
     if output != 0 {
         write_pending_output()
         become(output, 1)
@@ -3702,9 +3702,12 @@ pub fn begin_seat(kind: usize) -> (usize, usize) {
     (board_of_seat(), seat % SEATS_OF_KIND)
 }
 
-fn seat() -> usize { word_of_process(SEAT).load() & 0xffff_ffff }
+fn seat() -> (usize, usize) {
+    let both = word_of_process(SEAT).load()
+    (both & 0xffff_ffff, both >> 32)
+}
 
-pub fn is_seat(kind: usize) -> bool { seat() / SEATS_OF_KIND == kind }
+pub fn is_seat(kind: usize) -> bool { seat().0 / SEATS_OF_KIND == kind }
 
 pub fn board_of_seat() -> usize { word_of_process(BOARD).load() + ROOM_OF_SEATS }
 
