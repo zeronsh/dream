@@ -9,10 +9,11 @@ import sys
 from facts import BATCH, KEEP, REPAIRS, Node, ask, cat, repaired, shown
 
 PRELUDE = """use std.alloc.{Alloc, Arena, Heap}
+use std.json.Value
 use std.mem.{replace, swap, take}
 use std.refs.Ref
 
-struct Word { name: String, parts: Vec<String>, times: usize }
+struct Word { name: String, parts: Vec<String>, times: usize, tree: Value }
 enum Shape { Dot, Named(String), Many(Vec<String>), Both(Word, String) }
 struct Odd { k: usize, why: Vec<String> }
 struct Link { word: str, times: usize, next: Ref<Link>? = None }
@@ -50,7 +51,26 @@ impl<T: Sum> Sum for Map<String, T> {
         n
     }
 }
-impl Sum for Word { fn sum(self) -> usize { self.name.sum() *% 7 +% self.parts.sum() +% self.times } }
+impl Sum for Word { fn sum(self) -> usize { self.name.sum() *% 7 +% self.parts.sum() +% self.times +% self.tree.sum() } }
+impl Sum for Value {
+    fn sum(self) -> usize {
+        match self {
+            Text(t) => t.sum()
+            Int(n) => n as usize
+            List(xs) => {
+                var n = xs.len()
+                for x in xs.iter() { n = n *% 17 +% x.sum() }
+                n
+            }
+            Object(xs) => {
+                var n = xs.len()
+                for (name, x) in xs.iter() { n = n *% 19 +% name.sum() *% 3 +% x.sum() }
+                n
+            }
+            _ => 1
+        }
+    }
+}
 impl Word {
     fn into_name(move self, i: usize) -> String
         needs Alloc
@@ -101,10 +121,25 @@ fn counts(i: usize) -> Vec<usize>
     for k in 0..i % 5 + 1 { all.push(k *% i) }
     all
 }
+const TREES: [str; 6] = [
+    "[]", "\\{\\"a\\": [1, 2, [3, \\"four\\"]], \\"b\\": \\{\\}\\}", "[\\"a\\\\nb\\", \\{\\"c\\\\t\\": [[], \\"\\\\u00e9\\"]\\}, 5, [\\"x\\"]]", "7", "[[1], [2, 3], [4, 5, 6]]", "[1, \\"a\\\\n\\", ["
+]
+fn tree(i: usize) -> Value
+    needs Alloc
+{
+    let v = Value.parse(TREES[i % 6]) else { return Value.Null }
+    if i % 4 == 3 { v.clone() } else { move v }
+}
+fn first_part(v: Value) -> Value from v {
+    var at = v.as_part()
+    while at.at(0) is Some(x) { at = move x }
+    move at
+}
+fn take_tree(mut w: Word) -> Value from w { replace(mut w.tree, Value.Null) }
 fn word(i: usize) -> Word
     needs Alloc
 {
-    Word { name: text(i), parts: texts(i + 1), times: i }
+    Word { name: text(i), parts: texts(i + 1), times: i, tree: tree(i) }
 }
 fn shape(i: usize) -> Shape
     needs Alloc
@@ -256,9 +291,9 @@ impl Holder {
     fn empty(mut self) { self.texts = [] }
     fn renew(mut self, move s: String) { self.one = move s }
     fn change(mut self, move s: String) -> String { replace(mut self.one, move s) }
-    fn turned(mut self, move w: Word) { self.word = Some(move w) }
+    fn turned(mut self from w, move w: Word) { self.word = Some(move w) }
     fn last(mut self, i: usize) -> usize { if self.texts.pop() is Some(t) { t.sum() } else { i } }
-    fn through(mut self, move w: Word, move s: String, i: usize) {
+    fn through(mut self from w, move w: Word, move s: String, i: usize) {
         self.turned(move w)
         if i % 2 == 0 { self.renew(move s) } else { self.empty() }
     }
@@ -282,18 +317,18 @@ impl Holder {
     }
 }
 trait Keeps {
-    fn keep(mut self, move w: Word)
+    fn keep(mut self from w, move w: Word)
     fn parted(move self, i: usize) -> Word?
 }
 impl Keeps for Holder {
-    fn keep(mut self, move w: Word) {
+    fn keep(mut self from w, move w: Word) {
         if w.times % 2 == 0 { return }
         self.word = Some(move w)
     }
     fn parted(move self, i: usize) -> Word? { if i % 2 == 0 { move self.word } else { None } }
 }
 impl Keeps for Vec<String> {
-    fn keep(mut self, move w: Word) { self = move w.parts }
+    fn keep(mut self from w, move w: Word) { self = move w.parts }
     fn parted(move self, i: usize) -> Word? { None }
 }
 fn drop_it<T>(move x: T) {}
@@ -535,7 +570,7 @@ class Gen:
         if k < 0.5 and kind == "Vec<String>":
             return f"[{self.make('String')}, {self.make('String')}]"
         if k < 0.5 and kind == "Word":
-            return f"Word {{ name: {self.make('String')}, parts: {self.make('Vec<String>')}, times: {self.number()} }}"
+            return f"Word {{ name: {self.make('String')}, parts: {self.make('Vec<String>')}, times: {self.number()}, tree: tree({self.number()}) }}"
         if k < 0.5 and kind == "Option<Vec<String>>":
             return f"Some({self.make('Vec<String>')})"
         if k < 0.55 and kind == "Vec<String>" and self.may_fail:
@@ -746,7 +781,7 @@ class Gen:
         if k < 0.75 and named:
             return self.line(f"{r.choice(named)} = {self.text()}")
         if k < 0.79:
-            what = r.choice([f"room.texts.push({self.make('String')})", f"room.last = {self.make('Word')}", f"room.by.insert({self.make('String')}, {self.make('Vec<String>')})", f"room.seen = {self.text()}", f"room.some = {self.make('Option<Vec<String>>')}", f"swap(mut room.last.parts, mut room.texts)", f"room.texts = take(mut room.last.parts)", f"if room.last.name.len < 999 {{ room.last.name.push_str({self.text()}) }}"])
+            what = r.choice([f"room.texts.push({self.make('String')})", f"room.last = {self.make('Word')}", f"room.by.insert({self.make('String')}, {self.make('Vec<String>')})", f"room.seen = {self.text()}", f"room.last.tree = tree({self.number()})", f"room.last.tree = if room.last.tree.at({self.number()} % 3) is Some(x) {{ x.clone() }} else {{ Value.Null }}", f"sum +%= first_part(room.last.tree).sum()", f"sum +%= first_part(tree({self.number()})).sum()", f"sum +%= take_tree(mut room.last).sum()", f"room.some = {self.make('Option<Vec<String>>')}", f"swap(mut room.last.parts, mut room.texts)", f"room.texts = take(mut room.last.parts)", f"if room.last.name.len < 999 {{ room.last.name.push_str({self.text()}) }}"])
             return self.line(what)
         if k < 0.81 and not self.apart:
             return self.line(f"chain = Some(Ref.new(Link {{ word: {r.choice(['given', '\"a literal\"'])}, times: {self.number()}, next: chain }}))")
