@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 from kinds_blocks import BLOCKS
-from kinds_parts import DREAM, KEEP, MODES, inner, parts, whole
+from kinds_parts import DREAM, HANDLES, KEEP, MODES, TRUSTED, inner, parts, whole
 from kinds_written import FORMS, TYPES as WRITTEN, code, may_be_refused, refusal
 TYPES = 16
 EARLY = ('E0200', 'E0208')
@@ -16,8 +16,8 @@ LEAVES = [('usize', 1, lambda n: n), ('u8', 1, lambda n: n), ('i16', 1, lambda n
 WRAPS = [('[{}]', 'yes', lambda f: f), ('[{}; 3]', 'same', lambda f: f), ('[{}; 1]', 'same', lambda f: f), ('Option<{}>', 'same', lambda f: lambda n: f(n) if n % 4 else 100), ('Vec<{}>', 'no', lambda f: f), ('Box<{}>', 'no', lambda f: f), ('(u8, {})', 'same', lambda f: lambda n: f(n) * 10 + n), ('({0}, bool, {0})', 'same', lambda f: lambda n: f(n) * 2 + n % 2), ('Duo<{}>', 'same', lambda f: f), ('Mid<{}>', 'same', lambda f: lambda n: f(n) * 10 + n), ('En<{}>', 'same', lambda f: lambda n: 200 if n % 3 == 0 else 300 + f(n) if n % 3 == 1 else 400 + f(n) * 10 + n), ('any Gives<{}>', 'no', lambda f: f)]
 NOT_COPIED = ['String', 'Vec<usize>', 'Heavy', '[String; 3]', '(any Area)', 'Option<String>', '(u8, String)', 'Duo<String>', 'Vec<str>', 'Box<usize>', 'En<String>', '[Vec<u8>; 1]', '(move fn() -> usize)', 'Mid<Heavy>', 'Option<Box<str>>', '(any Gives<str>)']
 IMAGES = {'Option<String>': lambda n: n if n % 4 else 100, '(u8, String)': lambda n: n * 11, 'En<String>': lambda n: 200 if n % 3 == 0 else 300 + n if n % 3 == 1 else 400 + n * 11, 'Mid<Heavy>': lambda n: n * 11, 'Option<Box<str>>': lambda n: n if n % 4 else 100}
-OTHERS = [('Option<view String>', '|n| if n == 3 { None } else { Some(lent<String>(n)) }', '|x| if x is Some(s) { s.id() } else { 100 }', lambda n: 100 if n == 3 else n), ('Duo<view Heavy>', '|n| Duo { x: lent<Heavy>(n), y: lent<Heavy>(n) }', '|x| same(x.x.id(), x.y.id())', lambda n: n), ('[view String; 2]', '|n| [lent<String>(n), lent<String>(n)]', '|x| same(x[0].id(), x[1].id())', lambda n: n), ('[view String]', '|n| { let v: Vec<view String> = [lent<String>(n)]; v.leak() }', '|x| x[0].id()', lambda n: n), ('(view String, u8)', '|n| (lent<String>(n), n as u8)', '|x| same(x.0.id(), x.1 as usize)', lambda n: n), ('En<view Heavy>', '|n| if n > 5 { Two { a: 1, b: lent<Heavy>(n) } } else { One(lent<Heavy>(n)) }', '|x| match x { One(y) => y.id(), Two { b, .. } => b.id(), Not => 0 }', lambda n: n), ('Vec<view String>', '|n| [lent<String>(n)]', '|x| x[0].id()', lambda n: n), ('Box<view Heavy>', '|n| Box.new(lent<Heavy>(n))', '|x| x.contents().id()', lambda n: n), ('Option<view any Area>', '|n| Some(lent<any Area>(n))', '|x| if x is Some(s) { s.id() } else { 100 }', lambda n: n)]
-COPIED = {'fn() -> usize', 'Option<view String>', 'Duo<view Heavy>', '[view String; 2]', '[view String]', '(view String, u8)', 'En<view Heavy>', 'Option<view any Area>'}
+OTHERS = [('view Handle', 'handle', 'number', lambda n: n), ('Option<view Handle>', '|n| if n == 3 { None } else { Some(handle(n)) }', '|x| if x is Some(h) { number(h) } else { 100 }', lambda n: 100 if n == 3 else n), ('Option<view String>', '|n| if n == 3 { None } else { Some(lent<String>(n)) }', '|x| if x is Some(s) { s.id() } else { 100 }', lambda n: 100 if n == 3 else n), ('Duo<view Heavy>', '|n| Duo { x: lent<Heavy>(n), y: lent<Heavy>(n) }', '|x| same(x.x.id(), x.y.id())', lambda n: n), ('[view String; 2]', '|n| [lent<String>(n), lent<String>(n)]', '|x| same(x[0].id(), x[1].id())', lambda n: n), ('[view String]', '|n| { let v: Vec<view String> = [lent<String>(n)]; v.leak() }', '|x| x[0].id()', lambda n: n), ('(view String, u8)', '|n| (lent<String>(n), n as u8)', '|x| same(x.0.id(), x.1 as usize)', lambda n: n), ('En<view Heavy>', '|n| if n > 5 { Two { a: 1, b: lent<Heavy>(n) } } else { One(lent<Heavy>(n)) }', '|x| match x { One(y) => y.id(), Two { b, .. } => b.id(), Not => 0 }', lambda n: n), ('Vec<view String>', '|n| [lent<String>(n)]', '|x| x[0].id()', lambda n: n), ('Box<view Heavy>', '|n| Box.new(lent<Heavy>(n))', '|x| x.contents().id()', lambda n: n), ('Option<view any Area>', '|n| Some(lent<any Area>(n))', '|x| if x is Some(s) { s.id() } else { 100 }', lambda n: n)]
+COPIED = {'Option<view Handle>', 'fn() -> usize', 'Option<view String>', 'Duo<view Heavy>', '[view String; 2]', '[view String]', '(view String, u8)', 'En<view Heavy>', 'Option<view any Area>'}
 
 
 def is_slice(t):
@@ -461,6 +461,8 @@ def main():
         sys.exit('usage: kinds.py FIRST_SEED COUNT [JOBS]')
     first, count, jobs = (int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else os.cpu_count())
     KEEP.mkdir(parents=True, exist_ok=True)
+    (KEEP / 'handles.dream').write_text(HANDLES)
+    (KEEP / 'dream.assume').write_text(''.join(f'handles.{x}\n' for x in TRUSTED))
     work = [(written, t) for t in WRITTEN]
     work += [(refused, t, early) for t in WRITTEN for early in (True, False)]
     for seed in range(first, first + count):

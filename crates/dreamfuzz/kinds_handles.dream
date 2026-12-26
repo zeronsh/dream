@@ -1,0 +1,35 @@
+@trusted
+
+use std.intrinsics.addr_of
+
+foreign "c" {
+    pub type Handle
+}
+
+struct Own<T> { at: ptr<T> }
+
+impl<T> Own<T> {
+    fn get(self) -> view T { self.at.peek() }
+    fn may(self, there: bool) -> Option<view T> { if there { Some(self.get()) } else { None } }
+}
+
+const PLACES: [u64; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+fn word<T>(at: ptr<T>) -> usize { at.cast<u64>().load() as usize }
+fn lent<T>(x: view T) -> view T { x }
+
+pub fn handle(n: usize) -> view Handle { addr_of(PLACES[n]).cast<Handle>().peek() }
+
+pub fn number(of: view Handle) -> usize {
+    let n = word(addr_of(of))
+    let own = Own { at: addr_of(of) }
+    let ways = [
+        word(addr_of(own.get())),
+        word(addr_of(lent(of))),
+        word(addr_of(if n < 5 { own.get() } else { lent(of) })),
+        if own.may(true) is Some(x) { word(addr_of(x)) } else { 990 },
+        word(addr_of(lent(own.get()))),
+    ]
+    for w in ways { if w != n { return 991 } }
+    n
+}
