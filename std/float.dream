@@ -1557,6 +1557,25 @@ fn fused_single(x: f32, y: f32, z: f32) -> f32 {
     f64.from_bits(nudged(bits, rest)) as f32
 }
 
+@lang("float.fused_singles")
+fn fused_singles(x: Simd<f32, 4>, y: Simd<f32, 4>, z: Simd<f32, 4>) -> Simd<f32, 4> {
+    let low = fused_to_odd(x.low<2>().to<f64>(), y.low<2>().to<f64>(), z.low<2>().to<f64>())
+    let high = fused_to_odd(x.high<2>().to<f64>(), y.high<2>().to<f64>(), z.high<2>().to<f64>())
+    low.to<f32>().join(high.to<f32>())
+}
+
+@inline
+fn fused_to_odd(x: Simd<f64, 2>, y: Simd<f64, 2>, z: Simd<f64, 2>) -> Simd<f64, 2> {
+    let product = x * y
+    let sum = product + z
+    let from_z = sum - product
+    let rest = product - (sum - from_z) + (z - from_z)
+    let is_near = Simd<f64, 2>.splat(0.0).lanes_lt(rest.abs()).view_as<i64, 2>()
+    let is_beyond = (rest ^ sum).view_as<i64, 2>().lanes_lt(Simd.splat(0))
+    let bits = sum.view_as<i64, 2>() + (is_near & is_beyond)
+    (bits | (is_near.view_as<u64, 2>() >> 63).view_as<i64, 2>()).view_as<f64, 2>()
+}
+
 @inline
 fn in_two(a: f64, b: f64) -> (f64, f64) {
     let sum = a + b
@@ -1778,6 +1797,15 @@ test "a product and a sum rounded once without the instruction for it" {
         }
         let (once, wanted) = (fused_single(a, b, c), prim_fma(a, b, c))
         assert once.to_bits() == wanted.to_bits() || wanted != wanted && once != once
+        let (a, b, c) = (
+            Simd.load([a, 1.0, c, b]),
+            Simd.load([b, a, 1.0, a]),
+            Simd.load([c, b, a, -c])
+        )
+        let (once, wanted) = (fused_singles(a, b, c), a.mul_add(b, c))
+        assert (once.lanes_eq(once) ^ wanted.lanes_eq(wanted)).view_as<u32, 4>().mask() == 0
+        assert (once.view_as<u32, 4>().lanes_eq(wanted.view_as<u32, 4>()) |
+            once.lanes_ne(once).view_as<u32, 4>()).all()
     }
     let ends = [
         0.0,
@@ -1804,6 +1832,9 @@ test "a product and a sum rounded once without the instruction for it" {
                 let (a, b, c) = (x as f32, y as f32, z as f32)
                 let (once, wanted) = (fused_single(a, b, c), prim_fma(a, b, c))
                 assert once.to_bits() == wanted.to_bits() || wanted != wanted && once != once
+                let all = fused_singles(Simd.splat(a), Simd.splat(b), Simd.splat(c))
+                assert all.lane(1).to_bits() == wanted.to_bits() ||
+                    wanted != wanted && all.lane(1) != all.lane(1)
             }
         }
     }

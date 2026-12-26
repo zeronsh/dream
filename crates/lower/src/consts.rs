@@ -853,28 +853,44 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn fused(&mut self, x: Value, y: Value, z: Value) -> Value {
         let ty = self.b.ty(x);
-        let one = ty.scalar();
-        let (f, l) = if one == Type::F32 { (self.cx.lang.fused_single, self.lay(Ty::F32)) } else { (self.cx.lang.fused_double, self.lay(Ty::F64)) };
+        let (one, all) = (ty.scalar(), [x, y, z]);
+        if !ty.is_vector() {
+            let (f, t) = if one == Type::F32 { (self.cx.lang.fused_single, Ty::F32) } else { (self.cx.lang.fused_double, Ty::F64) };
+            return self.fused_by(f, t, all);
+        }
+        if one == Type::F32 && ty.lanes() >= 4 {
+            let four = Ty::new(TyKind::Simd(Ty::F32, Ty::new(TyKind::ConstInt(4))));
+            let mut parts: Vec<Value> = (0..ty.lanes() as u8)
+                .step_by(4)
+                .map(|first| {
+                    let part = if ty.lanes() == 4 { all } else { all.map(|v| self.shuffled(v, v, first..first + 4)) };
+                    self.fused_by(self.cx.lang.fused_singles, four, part)
+                })
+                .collect();
+            while parts.len() > 1 {
+                let lanes = 2 * self.b.ty(parts[0]).lanes() as u8;
+                parts = parts.chunks(2).map(|x| self.shuffled(x[0], x[1], 0..lanes)).collect();
+            }
+            return parts[0];
+        }
+        let mut whole = x;
+        for lane in 0..ty.lanes() as u8 {
+            let r = all.map(|v| self.b.ins(Inst::Extract(v, lane)));
+            let r = self.fused(r[0], r[1], r[2]);
+            whole = self.b.ins(Inst::Insert(whole, r, lane));
+        }
+        whole
+    }
+    fn fused_by(&mut self, f: DefId, t: Ty, all: [Value; 3]) -> Value {
         if f.is_none() {
             self.unsupported("the fused product and sum of these values");
             return Value::NONE;
         }
-        let of = |s: &mut Self, all: [Value; 3]| {
-            let ops = all.iter().map(|v| Operand { place: Place::Val(Vals::of(&[*v])), lay: l, mode: Mode::Read }).collect();
-            let out = s.frames[s.fr].out;
-            let r = s.call_def(f, &[], ops, l, None, out);
-            s.read(r, l)[0]
-        };
-        if !ty.is_vector() {
-            return of(self, [x, y, z]);
-        }
-        let mut whole = x;
-        for lane in 0..ty.lanes() {
-            let r = [x, y, z].map(|v| self.b.ins(Inst::Extract(v, lane as u8)));
-            let r = of(self, r);
-            whole = self.b.ins(Inst::Insert(whole, r, lane as u8));
-        }
-        whole
+        let l = self.lay(t);
+        let ops = all.iter().map(|v| Operand { place: Place::Val(Vals::of(&[*v])), lay: l, mode: Mode::Read }).collect();
+        let out = self.frames[self.fr].out;
+        let r = self.call_def(f, &[], ops, l, None, out);
+        self.read(r, l)[0]
     }
     pub fn float_rem(&mut self, x: Value, y: Value) -> Value {
         let ty = self.b.ty(x);

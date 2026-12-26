@@ -79,7 +79,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn recast(&mut self, v: Value, ty: Type) -> Value {
         if self.b.ty(v) == ty { v } else { self.b.cast(CastOp::Bitcast, ty, v) }
     }
-    fn shuffled(&mut self, a: Value, b: Value, from: impl Iterator<Item = u8>) -> Value {
+    pub fn shuffled(&mut self, a: Value, b: Value, from: impl Iterator<Item = u8>) -> Value {
         let c = self.b.f.consts.push(from.collect());
         self.b.ins(Inst::Shuffle(a, b, c))
     }
