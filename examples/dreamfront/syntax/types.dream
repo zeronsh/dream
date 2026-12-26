@@ -164,8 +164,10 @@ impl Parser {
         var names: Vec<Name> = []
         if self.at(LParen) {
             if self.next_kind() == RParen {
+                let start = self.cur.span()
                 self.bump()
-                self.unexpected("the name of a parameter")?
+                self.bump()
+                return self.ast.names.add([Name { symbol: EMPTY, span: self.from(start) }])
             }
             self.delimited(LParen, false, |mut p| names.push(p.ident()?))?
         } else {
