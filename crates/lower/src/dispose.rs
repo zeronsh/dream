@@ -354,7 +354,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         });
     }
     pub fn is_left_to_us(&mut self, e: ExprId, lay: Lay, loose: usize) -> bool {
-        !self.b.dead() && self.loose.len() == loose && self.loose_whole(e).is_none() && self.is_ours(e, lay)
+        !self.b.dead() && self.loose.len() == loose && self.loose_whole(e).is_none() && self.is_ours(e, lay) && !self.is_part_of_what_goes_later(e)
+    }
+    fn is_part_of_what_goes_later(&self, e: ExprId) -> bool {
+        let whole = self.owner_of_part(e);
+        whole != e && self.goes_later(whole)
+    }
+    fn goes_later(&self, whole: ExprId) -> bool {
+        let info = self.frames[self.fr].info;
+        self.loose_whole(whole).is_some() || info.held.values().any(|h| h.iter().any(|h| h.value == whole)) || info.loose_in_branches.values().any(|l| l.1.contains(&whole))
     }
     pub fn dispose_of_whole(&mut self, place: Place, lay: Lay) {
         if !self.b.dead() {
@@ -590,15 +598,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         e
     }
     pub fn takes_from_what_nobody_named(&mut self, e: ExprId) -> bool {
-        let ty = self.type_of(e);
-        if self.is_place(e) || self.cx.owns(ty) == Owns::Nothing || dream_sema::resolve::is_copy(self.cx.p, ty) {
+        let ty = self.body().exprs[e].ty;
+        if self.is_place(e) || dream_sema::resolve::is_copy(self.cx.p, ty) {
             return false;
         }
         let whole = self.owner_of_part(e);
-        let info = self.frames[self.fr].info;
-        let is_held = info.held.values().any(|h| h.iter().any(|h| h.value == whole));
-        let is_loose = info.loose_in_branches.values().any(|l| l.1.contains(&whole));
-        if is_held || is_loose || self.loose_whole(whole).is_some() {
+        if self.goes_later(whole) {
             return false;
         }
         let mut at = e;

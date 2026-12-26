@@ -1,0 +1,293 @@
+use std.alloc.Heap
+
+struct S { name: String, all: Vec<u64>, id: usize }
+struct D { s: S, more: String }
+
+fn pair(n: usize) -> (Vec<u64>, S)
+    needs Alloc
+{
+    ([1, 2], S { name: "a name {n}", all: [3, 4], id: n })
+}
+
+fn deep(n: usize) -> (Vec<u64>, D)
+    needs Alloc
+{
+    ([1, 2], D { s: pair(n).1, more: "more {n}" })
+}
+
+fn may(n: usize) -> (Vec<u64>, S?)
+    needs Alloc
+{
+    ([1, 2], if n > 2 { Some(pair(n).1) } else { None })
+}
+
+fn list(n: usize) -> (usize, Vec<S>)
+    needs Alloc
+{
+    (1, [pair(n).1, pair(n).1])
+}
+
+fn eat(move s: String) -> usize
+    needs Alloc
+{
+    s.len
+}
+
+test "match" {
+    provide Alloc = Heap {}
+    let n = match pair(5).1 { S { name, .. } => name.len }
+    expect n == 8
+}
+
+test "let" {
+    provide Alloc = Heap {}
+    let S { name, .. } = pair(5).1
+    expect name.len == 8
+}
+
+test "is" {
+    provide Alloc = Heap {}
+    let n = if pair(5).1 is S { name, .. } { name.len } else { 0 }
+    expect n == 8
+}
+
+test "match of a part of a part" {
+    provide Alloc = Heap {}
+    let n = match deep(5).1.s { S { name, .. } => name.len }
+    expect n == 8
+}
+
+test "a part of a part in the pattern" {
+    provide Alloc = Heap {}
+    let n = match deep(5).1 { D { s: S { all, .. }, .. } => all.len }
+    expect n == 2
+}
+
+test "a match over an option" {
+    provide Alloc = Heap {}
+    let n = match may(5).1 {
+        Some(S { name, .. }) => name.len
+        None => 0
+    }
+    expect n == 8
+}
+
+test "nothing is taken that owns" {
+    provide Alloc = Heap {}
+    let n = match pair(5).1 { S { id, .. } => id }
+    expect n == 5
+}
+
+test "two parts" {
+    provide Alloc = Heap {}
+    let n = match pair(5).1 { S { name, all, .. } => name.len + all.len }
+    expect n == 10
+}
+
+test "a guard" {
+    provide Alloc = Heap {}
+    let n = match pair(5).1 {
+        S { name, all, .. } if name.len > 100 => 1usize
+        S { name, .. } => name.len
+    }
+    expect n == 8
+}
+
+test "the whole in the pattern" {
+    provide Alloc = Heap {}
+    let n = match pair(5) { (_, S { name, .. }) => name.len }
+    expect n == 8
+}
+
+test "for" {
+    provide Alloc = Heap {}
+    var n = 0usize
+    for s in list(5).1 { n += s.name.len }
+    expect n == 16
+}
+
+test "for left" {
+    provide Alloc = Heap {}
+    var n = 0usize
+    for s in list(5).1 {
+        n += s.name.len
+        break
+    }
+    expect n == 8
+}
+
+test "for moved" {
+    provide Alloc = Heap {}
+    var n = 0usize
+    for s in move list(5).1 {
+        n += eat(move s.name)
+        break
+    }
+    expect n == 8
+}
+
+test "match moved" {
+    provide Alloc = Heap {}
+    let n = match pair(5).1 { S { name, .. } => eat(move name) }
+    expect n == 8
+}
+
+test "option" {
+    provide Alloc = Heap {}
+    let n = if may(5).1 is Some(s) { s.name.len } else { 0 }
+    expect n == 8
+}
+
+test "option moved" {
+    provide Alloc = Heap {}
+    let n = if may(5).1 is Some(s) { eat(move s.name) } else { 0 }
+    expect n == 8
+}
+
+test "option none" {
+    provide Alloc = Heap {}
+    let n = if may(1).1 is Some(s) { s.name.len } else { 0 }
+    expect n == 0
+}
+
+test "let else" {
+    provide Alloc = Heap {}
+    let Some(s) = may(5).1 else { return }
+    expect s.name.len == 8
+}
+
+test "let part" {
+    provide Alloc = Heap {}
+    let D { s, .. } = deep(5).1
+    expect s.name.len == 8
+}
+
+test "with" {
+    provide Alloc = Heap {}
+    let s = S { id: 7, ..pair(5).1 }
+    expect s.name.len == 8
+}
+
+test "else" {
+    provide Alloc = Heap {}
+    let s = may(5).1 else { pair(6).1 }
+    expect s.name.len == 8
+}
+
+test "of a branch" {
+    provide Alloc = Heap {}
+    let k = 5usize
+    let n = match (if k > 2 { pair(5) } else { pair(6) }).1 { S { name, .. } => name.len }
+    expect n == 8
+}
+
+test "of a block" {
+    provide Alloc = Heap {}
+    let n = match {
+        let p = pair(5)
+        p
+    }.1 { S { name, .. } => name.len }
+    expect n == 8
+}
+
+test "while" {
+    provide Alloc = Heap {}
+    var k = 5usize
+    while may(k).1 is Some(S { name, .. }) {
+        k -= 1
+        if name.len == 0 { break }
+    }
+    expect k == 2
+}
+
+test "mut" {
+    provide Alloc = Heap {}
+    let n = match mut pair(5).1 {
+        S { mut name, .. } => {
+            name.push('x')
+            name.len
+        }
+    }
+    expect n == 9
+}
+
+struct Plain { id: usize }
+struct Shown { name: String, at: str }
+
+fn plain(n: usize) -> (Vec<u64>, Plain)
+    needs Alloc
+{
+    ([1, 2], Plain { id: n })
+}
+
+fn shown(n: usize, at: str) -> (Vec<u64>, Shown)
+    needs Alloc
+{
+    ([1, 2], Shown { name: "a name {n}", at })
+}
+
+fn both<T>(move x: T) -> (Vec<u64>, T)
+    needs Alloc
+{
+    ([1, 2], move x)
+}
+
+fn seen<T>(move x: T, want: bool) -> usize
+    needs Alloc
+{
+    match both(move x).1 { y => if want { 1 } else { 2 } }
+}
+
+test "a part that owns nothing" {
+    provide Alloc = Heap {}
+    let n = match plain(5).1 { Plain { id } => id }
+    expect n == 5
+    let m = if plain(6).1 is Plain { id } { id } else { 0 }
+    expect m == 6
+}
+
+test "a part that is copied" {
+    provide Alloc = Heap {}
+    let n = match pair(5).1.id {
+        5 => 1
+        _ => 2
+    }
+    expect n == 1
+}
+
+test "a part that shows" {
+    provide Alloc = Heap {}
+    let word = "long {5}".to_string()
+    let n = match shown(5, word).1 { Shown { at, .. } => at.len }
+    expect n == 6
+    let m = match shown(5, word).1 { Shown { name, at } => at.len + name.len }
+    expect m == 14
+}
+
+test "a part of any type" {
+    provide Alloc = Heap {}
+    expect seen("a {5}".to_string(), true) == 1
+    expect seen(pair(5).1, false) == 2
+}
+
+test "a view of a part" {
+    provide Alloc = Heap {}
+    let n = match pair(5).1.name.as_str() {
+        "a name 5" => 1
+        _ => 2
+    }
+    expect n == 1
+    let m = match pair(5).1.all {
+        [a, ..] => a
+        _ => 0
+    }
+    expect m == 3
+}
+
+test "an item of a part" {
+    provide Alloc = Heap {}
+    let n = match list(5).1[0] { S { name, .. } => name.len }
+    expect n == 8
+    let m = if list(5).1.last() is Some(S { name, .. }) { name.len } else { 0 }
+    expect m == 8
+}

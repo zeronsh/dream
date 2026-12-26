@@ -924,6 +924,22 @@ impl Scan<'_> {
             self.hold(y);
         }
     }
+    fn comes_off_what_is_made(&self, x: ExprId) -> bool {
+        let b = self.b;
+        let mut at = x;
+        while let ExprKind::Field(y, _) = b.exprs[at].kind {
+            let opens = match b.exprs[y].ty.kind() {
+                TyKind::Tuple(_) => true,
+                TyKind::Adt(d, _) => !self.program.gives_back.contains_key(&d),
+                _ => false,
+            };
+            if !opens {
+                return false;
+            }
+            at = y;
+        }
+        at != x && self.is_made_in_every_way(at) && !dream_sema::resolve::is_copy(self.program, b.exprs[x].ty)
+    }
     fn hold_what_is_made(&mut self, x: ExprId, changes: bool) {
         let b = self.b;
         let t = b.exprs[x].ty;
@@ -1003,6 +1019,8 @@ impl Scan<'_> {
                 }
             }
             ExprKind::Call { args, .. } => b.args[args].iter().filter(|a| a.mode == Mode::Read).for_each(|a| self.hold(a.value)),
+            ExprKind::Is(x, Mode::Read, pat) if self.takes(pat) && self.comes_off_what_is_made(x) => {}
+            ExprKind::Match { scrut: x, mode: Mode::Read, arms } if b.arms[arms].iter().any(|a| self.takes(a.pat)) && self.comes_off_what_is_made(x) => {}
             ExprKind::Is(x, Mode::Read, _) | ExprKind::Match { scrut: x, mode: Mode::Read, .. } | ExprKind::For { iter: x, mode: Mode::Read, .. } => self.hold_below(x),
             ExprKind::Is(x, Mode::Mut, _) | ExprKind::Match { scrut: x, mode: Mode::Mut, .. } | ExprKind::For { iter: x, mode: Mode::Mut, .. } => self.change(x),
             ExprKind::Assign { place: x, .. } | ExprKind::AssignOp { place: x, .. } => self.change(x),

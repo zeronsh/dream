@@ -346,6 +346,14 @@ impl Cx<'_> {
         let n = self.lookup(scope, first.sym, MODULE);
         if n.module.is_none() {
             let d = Diag::error("E0101", first.span, format!("there is no module `{}` in scope", first.sym));
+            if let [_, _, .., last] = segs
+                && first.sym.as_str() == "std"
+            {
+                let path = segs.iter().map(|s| s.name.sym.as_str()).collect::<Vec<_>>().join(".");
+                let whole = Span::new(first.span.lo, last.name.span.hi);
+                diags.push(self.with_use(d.note(format!("bring it into scope with `use {path}`")).replace(whole, last.name.sym.as_str()), &path));
+                return None;
+            }
             diags.push(did_you_mean(d, self.suggest(scope, first.sym, MODULE)));
             return None;
         }

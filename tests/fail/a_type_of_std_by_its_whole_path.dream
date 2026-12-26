@@ -1,0 +1,7 @@
+fn count(s: str) -> usize
+    fails std.json.JsonError
+{
+    s.len
+}
+
+fn main() {}

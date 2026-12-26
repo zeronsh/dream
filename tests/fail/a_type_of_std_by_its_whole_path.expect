@@ -1,0 +1,12 @@
+error[E0101]: there is no module `std` in scope
+ --> tests/fail/a_type_of_std_by_its_whole_path.dream:2:11
+  |
+2 |     fails std.json.JsonError
+  |           ^^^
+  = bring it into scope with `use std.json.JsonError`
+  = try:
+        use std.json.JsonError
+        fn count(s: str) -> usize
+            fails JsonError
+
+1 error; `dream explain E0101` tells more

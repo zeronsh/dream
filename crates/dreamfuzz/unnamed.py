@@ -22,6 +22,7 @@ use guard.Guard
 
 struct In { looks: Vec<u64> = [], other: String = "" }
 struct S { inner: In = In {}, all: Vec<u64> = [], two: (Vec<u64>, String) = ([], ""), id: usize = 0 }
+struct Wide { s: S = S {}, more: String = "", may: S? = None, id: usize = 0 }
 enum Way { Left(Vec<u64>), Both { v: Vec<u64>, s: S }, Gone }
 
 impl S {
@@ -61,6 +62,8 @@ fn weight(s: S) -> usize { sum(s.inner.looks) +% s.inner.other.len *% 7 +% sum(s
 fn pair(n: usize) -> (Vec<u64>, S) needs Alloc { (ones(n), S.new(n + 1)) }
 fn maybe(n: usize) -> S? needs Alloc { if n % 3 > 0 { Some(S.new(n)) } else { None } }
 fn maybe_list(n: usize) -> Vec<u64>? needs Alloc { if n % 3 > 0 { Some(ones(n)) } else { None } }
+fn wide(n: usize) -> Wide needs Alloc { Wide { s: S.new(n), more: name(n), may: maybe(n + 1), id: n } }
+fn beside_it(n: usize) -> (String, Wide) needs Alloc { (name(n), wide(n + 1)) }
 fn failing(n: usize) -> S needs Alloc fails usize { if n % 3 == 0 { fail n }; S.new(n) }
 fn failing_list(n: usize) -> Vec<u64> needs Alloc fails usize { if n % 3 == 0 { fail n }; ones(n) }
 fn way(n: usize) -> Way needs Alloc { match n % 3 { 0 => Left(ones(n)), 1 => Both { v: ones(n), s: S.new(n) }, _ => Gone } }
@@ -147,6 +150,39 @@ class Gen(kept.Gen):
             lambda: f"run(|| {self.thing(d)})",
         ])()
 
+    def part(self, d):
+        r = self.r
+        w = r.choice([f"wide({self.n(d)})", f"beside_it({self.n(d)}).1", f"same(wide({self.n(d)}))", f"Wide {{ s: {self.thing(d)}, may: maybe({self.n(d)}) }}"])
+        return r.choice([f"{w}.s", f"pair({self.n(d)}).1", f"({self.list_of(d)}, {self.thing(d)}).1"]), w
+
+    def fields(self):
+        r, x, y = self.r, self.fresh("x"), self.fresh("y")
+        return r.choice([
+            (f"all: {x}", f"sum({x})"),
+            (f"inner: {x}", f"{x}.looks.len +% {x}.other.len"),
+            (f"inner: In {{ looks: {x}, .. }}", f"sum({x})"),
+            (f"two: ({x}, _)", f"sum({x})"),
+            (f"two: ({x}, {y}), all: _", f"sum({x}) +% {y}.len"),
+            (f"id: {x}", x),
+            (f"id: {x}, inner: {y}", f"{x} +% {y}.other.len"),
+        ])
+
+    def opened(self, d):
+        r = self.r
+        s, w = self.part(d)
+        (one, a), (two, b) = self.fields(), self.fields()
+        x = self.fresh("x")
+        first, second = f"S {{ {one}, .. }}", f"S {{ {two}, .. }}"
+        of, then = r.choice([
+            (s, [(first, a)]),
+            (s, [(f"{first} if {self.n()} > 4", a), (second, b)]),
+            (s, [(first if "id:" in one else f"S {{ id: 1..=4, {one}, .. }}", a), ("_", "5")]),
+            (f"{w}.may", [(f"Some({first})", a), ("None", "6")]),
+            (f"{w}.may", [(f"Some({x})", f"weight({x})"), ("_", "7")]),
+            (w, [(f"Wide {{ s: {first}, more: {x}, .. }}", f"({a}) +% {x}.len")]),
+        ])
+        return of, then
+
     def true(self, deep):
         r, d = self.r, deep - 1
         if deep <= 0:
@@ -160,12 +196,22 @@ class Gen(kept.Gen):
             lambda: f"(maybe({self.n(d)}) is None)",
         ])()
 
+    def looked_into(self, d):
+        of, arms = self.opened(d)
+        if self.r.random() < 0.6:
+            tail = "" if arms[-1][0] in ("_", "None") or " if " in arms[0][0] or len(arms) == 1 else "_ => 9"
+            return f"(match {of} {{\n" + "\n".join(f"{p} => {v}" for p, v in arms) + f"\n{tail}}})"
+        p, v = arms[0]
+        return f"(if {of} is {p.replace(' if ', ' && ')} {{ {v} }} else {{ 8 }})"
+
     def count_of(self, deep):
         r, d = self.r, deep - 1
         if deep <= 0:
             return r.choice([f"ones({self.n()}).len", f"S.new({self.n()}).{r.choice(['step()', 'go()', 'grow()', 'seen()', 'id'])}"])
         x = self.fresh("x")
         return r.choice([
+            lambda: self.looked_into(d),
+            lambda: self.looked_into(d),
             lambda: f"{self.list_of(d)}.len",
             lambda: f"sum({self.list_of(d)})",
             lambda: f"weight({self.thing(d)})",
@@ -187,7 +233,16 @@ class Gen(kept.Gen):
     def statement(self, deep):
         r, d = self.r, r_depth(self.r)
         v, w = self.fresh("v"), self.fresh("v")
-        how = r.randrange(17 if deep > 0 else 11)
+        how = r.randrange(19 if deep > 0 else 11)
+        if how == 17:
+            return self.line(f"sum +%= {self.looked_into(d)}")
+        if how == 18:
+            of, arms = self.opened(d)
+            p, n = arms[0][0].split(" if ")[0], self.fresh("n")
+            self.loops += 1
+            inner = self.statement(deep - 1)
+            self.loops -= 1
+            return self.line(f"var {n} = 0\nwhile {n} < 3 && {of} is {p} {{\n{n} += 1\nsum +%= {arms[0][1]}\n", inner, "}")
         if how < 3:
             return self.line(f"sum +%= {self.count_of(d)}")
         if how == 3:
