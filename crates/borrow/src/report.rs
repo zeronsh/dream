@@ -625,6 +625,7 @@ impl<'a> Checker<'a> {
     pub fn report_stored(&mut self, t: u32, l: LocalId, slot: usize, span: Span) {
         let own = self.param_index(l);
         let helps = self.checks_contract || own.is_none() || own == self.source_of(t) || own.is_some_and(|own| self.would_help(t, own as u32, slot));
+        let goes_both_ways = self.stored_by_a_call && !self.checks_contract && self.source_of(t).is_some_and(|i| self.is_a_callback(i)) && !own.is_some_and(|i| self.is_a_callback(i));
         if matches!(self.s.tokens.all[t as usize], Token::Region { .. }) && self.diags.iter().any(|d| d.code == "E0519") {
             return;
         }
@@ -647,6 +648,8 @@ impl<'a> Checker<'a> {
             Token::Loan { root, .. } if root == l.0 => d.note(format!("`{name}` would point into itself: store an index or an owned copy (`.to_string()`, `.clone()`)")),
             _ => match self.source_of(t).filter(|_| self.param_index(l).is_some()) {
                 Some(_) if !helps => d.note("no `from` in the signature allows it: store an owned copy (`.to_string()`, `.clone()`) or an index"),
+                Some(i) if self.param_index(l) == Some(i) && self.lends_its_cells(l) => self.say_who_may_link(d, l),
+                Some(i) if goes_both_ways => d.note(format!("what is called here may also store the other way round, which no `from` can say: store it right here (`{name}.. = ..`) and write `from {}` after the type of `{name}`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index", self.root_text(self.b.params[i].0))),
                 Some(i) => self.say_from(d, self.param_index(l).unwrap_or(0) as u32, 1 << i),
                 None if let (Some(i), Some(b)) = (self.param_index(l), self.source_bit(t).filter(|b| *b == Origin::ALLOC)) => self.say_from(d, i as u32, b),
                 None if self.closure_param(l).is_some_and(|(r, i)| !self.runs[r].body.shows_captured(i as u32)) => d.note(KEEPS_CAPTURED),
@@ -658,10 +661,26 @@ impl<'a> Checker<'a> {
                 None => d.note("the caller cannot see from the signature that the two are connected").note("store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter"),
             },
         };
-        if !helps || matches!(self.s.tokens.all[t as usize], Token::Loan { root, .. } if root == l.0) {
+        if !helps || goes_both_ways || matches!(self.s.tokens.all[t as usize], Token::Loan { root, .. } if root == l.0) {
             return self.report(d);
         }
         self.report_unannounced(d, self.param_index(l).map_or(Origin::RESULT, |i| i as u32), t);
+    }
+    fn is_a_callback(&self, param: usize) -> bool {
+        let none = Generics::default();
+        flow::callback_type(self.b.locals[self.b.params[param]].ty, self.sig.map_or(&none, |s| &s.generics)).is_some()
+    }
+    fn lends_its_cells(&mut self, l: LocalId) -> bool {
+        self.kind_of(l.0) != Some(LocalKind::Param(Mode::Mut)) && (self.stored_by_a_call || self.props(self.b.locals[l].ty) & props::REFS != 0)
+    }
+    fn say_who_may_link(&self, d: Diag, l: LocalId) -> Diag {
+        let name = self.root_text(l.0);
+        let is_of_a_trait = self.param_index(l) == Some(0) && self.sig.is_some_and(|s| s.has_self) && (self.checks_contract || self.p.traits.contains_key(&self.p.defs[self.def].parent));
+        let copy = "store an owned copy (`.to_string()`, `.clone()`) or an index";
+        if is_of_a_trait {
+            return d.note(format!("a caller who only knows the trait cannot see that one part of `self` is stored in another: write `mut self` in the trait and here, or do it in a method of the type itself, which is called directly; otherwise {copy}"));
+        }
+        d.note(format!("a caller cannot see that one part of `{name}` is stored in another: take the two as parameters of their own; otherwise {copy}"))
     }
     fn source_of(&self, t: u32) -> Option<usize> {
         let l = match self.s.tokens.all[t as usize] {

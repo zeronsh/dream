@@ -39,6 +39,7 @@ impl<'a> Checker<'a> {
             return true;
         }
         self.shown.fills_cells = true;
+        self.shown.links = true;
         let v = match op.place {
             Some(pl) if pl.root != NOWHERE => self.taken_out(v, pl.root),
             _ => v,

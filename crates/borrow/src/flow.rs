@@ -600,6 +600,9 @@ impl Builder<'_> {
         self.put_in_through(traits)
     }
     fn traits_named(&mut self, t: Ty, g: &Generics) -> Vec<DefId> {
+        self.bounds_named(t, g).into_iter().map(|b| b.trait_.def).collect()
+    }
+    pub fn bounds_named(&mut self, t: Ty, g: &Generics) -> Vec<Bound> {
         let of = |t: Ty| {
             let mut found = vec![];
             t.any(&mut |x| {
@@ -618,7 +621,7 @@ impl Builder<'_> {
                 named.extend(of(b).into_iter().filter(|j| !named.contains(j)).collect::<Vec<_>>());
             }
         }
-        self.with_promises(&g.bounds).into_iter().filter(|b| of(b.ty).iter().any(|i| named.contains(i))).map(|b| b.trait_.def).collect()
+        self.with_promises(&g.bounds).into_iter().filter(|b| of(b.ty).iter().any(|i| named.contains(i))).collect()
     }
     pub fn hands_itself_out(&mut self, t: Ty, g: &Generics) -> bool {
         let p = self.p;

@@ -1,0 +1,120 @@
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Two`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:52:5
+   |
+52 |     by_bound(1u32, Two { x, y })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Two`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:53:5
+   |
+53 |     by_two_bounds(1u32, Two { x, y })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Two`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:54:5
+   |
+54 |     by_any(1u32, Two { x, y })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:55:5
+   |
+55 |     by_list(1u32, [x, y])
+   |     ^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Two`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:56:5
+   |
+56 |     by_service(Two { x, y })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Two`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:57:5
+   |
+57 |     Ties.go(Two { x, y })
+   |     ^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Two`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:59:5
+   |
+59 |     d.step()
+   |     ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Two`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:60:5
+   |
+60 |     moved(mut d)
+   |     ^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Two`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:61:5
+   |
+61 |     moved_any(mut d)
+   |     ^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Two`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:62:5
+   |
+62 |     more(mut d)
+   |     ^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Holder`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:64:5
+   |
+64 |     held(mut h)
+   |     ^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Steps`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:66:14
+   |
+66 |     for _ in steps {}
+   |              ^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Steps`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:67:13
+   |
+67 |     let n = Steps { d: Two { x, y }, n: 2 }.count()
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Two`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:68:5
+   |
+68 |     by_default(1u32, Two { x, y })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Around<Steps>`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:70:5
+   |
+70 |     around.step()
+   |     ^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Around<Steps>`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:71:5
+   |
+71 |     moved(mut around)
+   |     ^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `any Moves`, and both may not live equally long
+  --> tests/fail/a_trait_links_the_parts_it_is_given.dream:73:5
+   |
+73 |     hidden.step()
+   |     ^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+17 errors; `dream explain E0520` tells more

@@ -1,0 +1,76 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Node { n: usize, next: Ref<Node>? = None }
+struct Two { x: Ref<Node>, y: Ref<Node> }
+struct Steps { d: Two, n: u32 }
+struct Holder { a: any Moves }
+struct Hand { n: u32 }
+
+fn tie(t: Two) { t.x.next = Some(t.y) }
+fn tie_all(all: [Ref<Node>]) { all[0].next = Some(all[1]) }
+
+trait Takes { fn go(self, d: Two) }
+trait Lists { fn go(self, all: [Ref<Node>]) }
+trait Moves { fn step(mut self) }
+trait More: Moves { fn no(self) }
+trait Told { fn go(self, d: Two) { tie(d) } }
+service Ties {
+    fn go(d: Two)
+}
+impl Takes for u32 { fn go(self, d: Two) { tie(d) } }
+impl Lists for u32 { fn go(self, all: [Ref<Node>]) { tie_all(all) } }
+impl Moves for Two { fn step(mut self) { self.x.next = Some(self.y) } }
+impl More for Two { fn no(self) {} }
+impl Ties for Hand { fn go(self, d: Two) { tie(d) } }
+impl Iter<u32> for Steps {
+    fn next(mut self) -> u32? {
+        tie(self.d)
+        if self.n == 0 { return None }
+        self.n -= 1
+        Some(1)
+    }
+}
+struct Around<I: Iter<u32>> { of: I }
+impl<I: Iter<u32>> Moves for Around<I> { fn step(mut self) { _ = self.of.next() } }
+impl Told for u32 {}
+fn by_bound<A: Takes>(a: A, d: Two) { a.go(d) }
+fn by_two_bounds<A: Takes>(a: A, d: Two) { by_bound(a, d) }
+fn by_any(a: any Takes, d: Two) { a.go(d) }
+fn by_list(a: any Lists, all: [Ref<Node>]) { a.go(all) }
+fn by_default(a: any Told, d: Two) { a.go(d) }
+fn by_service(d: Two) needs Ties { Ties.go(d) }
+fn moved<A: Moves>(mut a: A) { a.step() }
+fn moved_any(mut a: any Moves) { a.step() }
+fn more<A: More>(mut a: A) { a.step() }
+fn held(mut h: Holder) { h.a.step() }
+
+fn short(x: Ref<Node>) {
+    provide Alloc = Arena.new(1000)
+    provide Ties = Hand { n: 1 }
+    let y = Ref.new(Node { n: 3 })
+    by_bound(1u32, Two { x, y })
+    by_two_bounds(1u32, Two { x, y })
+    by_any(1u32, Two { x, y })
+    by_list(1u32, [x, y])
+    by_service(Two { x, y })
+    Ties.go(Two { x, y })
+    var d = Two { x, y }
+    d.step()
+    moved(mut d)
+    moved_any(mut d)
+    more(mut d)
+    var h = Holder { a: d }
+    held(mut h)
+    let steps = Steps { d: Two { x, y }, n: 2 }
+    for _ in steps {}
+    let n = Steps { d: Two { x, y }, n: 2 }.count()
+    by_default(1u32, Two { x, y })
+    var around = Around { of: Steps { d: Two { x, y }, n: 2 } }
+    around.step()
+    moved(mut around)
+    var hidden: any Moves = around
+    hidden.step()
+}
+
+fn main() {}

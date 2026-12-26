@@ -3,7 +3,7 @@ error[E0505]: this stores a view from `self` in `self`, which the caller keeps
    |
 29 | impl Go for Beside { fn go_on(self) { put(self) } }
    |                                       ^^^^^^^^^
-   = the declaration of the method has to say that `self` may hold views of it: `from self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a caller who only knows the trait cannot see that one part of `self` is stored in another: write `mut self` in the trait and here, or do it in a method of the type itself, which is called directly; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0505]: this stores a view from `t` in `x`, which the caller keeps
   --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:30:42
@@ -18,8 +18,7 @@ error[E0505]: this stores a view from `f` in `x`, which the caller keeps
    |
 31 | fn of_a_callback(x: Ref<Shelf>, f: fn() -> [usize]) { put(Beside { x, t: f() }) }
    |                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^
-   = the signature has to say it: `from f` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
-   = try: fn of_a_callback(x: Ref<Shelf> from f, f: fn() -> [usize]) { put(Beside { x, t: f() }) }
+   = what is called here may also store the other way round, which no `from` can say: store it right here (`x.. = ..`) and write `from f` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0520]: this puts a view into `a` in a cell behind a `Beside`, and both may not live equally long
   --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:36:5

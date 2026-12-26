@@ -1163,6 +1163,9 @@ impl<'a> Checker<'a> {
                     }
                     self.consume_iterator(iter)
                 };
+                if let IterSource::Next { method, .. } = source {
+                    self.check_parts_of_items(iter, method, v);
+                }
                 self.runs_within(v, self.ty(iter), iter);
                 held.val = v;
                 item.val = self.items_for(pat, v, self.ty(iter));

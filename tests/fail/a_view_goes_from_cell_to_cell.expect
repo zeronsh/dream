@@ -11,7 +11,7 @@ error[E0505]: this stores a view from `self` in `self`, which the caller keeps
    |
 36 | impl Go for Both { fn go(self) { of_a_tuple((self.x, self.y)) } }
    |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = the declaration of the method has to say that `self` may hold views of it: `from self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a caller who only knows the trait cannot see that one part of `self` is stored in another: write `mut self` in the trait and here, or do it in a method of the type itself, which is called directly; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0520]: this puts what `x` holds in a cell behind a `Ref<Shelf>`, and both may not live equally long
   --> tests/fail/a_view_goes_from_cell_to_cell.dream:41:5
@@ -102,7 +102,6 @@ error[E0505]: this stores a view from `b` in `x`, which the caller keeps
    |
 58 | fn of_a_callback(x: Ref<Shelf>, b: fn() -> Ref<Shelf>) { of_a_tuple((x, b())) }
    |                                                          ^^^^^^^^^^^^^^^^^^^^
-   = the signature has to say it: `from b` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
-   = try: fn of_a_callback(x: Ref<Shelf> from b, b: fn() -> Ref<Shelf>) { of_a_tuple((x, b())) }
+   = what is called here may also store the other way round, which no `from` can say: store it right here (`x.. = ..`) and write `from b` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 15 errors; `dream explain E0505` tells more

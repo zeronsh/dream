@@ -1106,6 +1106,9 @@ impl<'a> Checker<'a> {
             self.service_views(service);
         }
         let links = self.reach && self.values_with_refs(callee, contract, first);
+        if self.tells_cells && !self.shown.links {
+            self.shown.links = links || (first..self.pending.len()).any(|i| self.links_in(callee, i, first));
+        }
         if self.tells_cells && !self.shown.fills_cells {
             let given_out = (k | self.props(fails)) & (props::GROWS | props::GENERIC) != 0 && !self.is_made_from_views(callee, sig, first);
             self.note_cells_filled(callee, sig, contract, first, links, given_out);
@@ -1233,7 +1236,9 @@ impl<'a> Checker<'a> {
                 let told = if stored != op.ty { [told[OWNED], told[TOP] | told[DEEP], told[DEEP]] } else { told };
                 let v = if self.props(stored) & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&told, stored, &site, false) };
                 if !v.is_none() && self.may_fill_cells(callee) {
+                    self.stored_by_a_call = self.props(op.ty) & props::REFS != 0;
                     self.share(i, v, self.span(e));
+                    self.stored_by_a_call = false;
                 }
             }
             if op.mode == Mode::Mut && self.props(op.ty) & props::CHANNELS != 0 && let Some(s) = contract.params.get(i - first) {
@@ -1244,7 +1249,9 @@ impl<'a> Checker<'a> {
                     self.share_behind(i, v, self.span(e));
                 }
             }
-            self.check_parts(callee, &op, names_refs(i), self.span(e));
+            self.stored_by_a_call = true;
+            self.check_parts(callee, sig, i - first, &op, names_refs(i), self.span(e));
+            self.stored_by_a_call = false;
             if hidden != [0; 3] {
                 let v = self.gather_linked(&hidden, op.ty, &site);
                 if !v.is_none() && self.may_fill_cells(callee) {
