@@ -884,7 +884,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             }
         };
         let linked = Linked::of(o, module, output)?;
-        let made = Program { target: o.target, module, code, sources, needs: linked.needs() };
+        let made = Program { target: o.target, module, code, cut: &[], sources, needs: linked.needs() };
         timings.phase("index", || pieces.update(&made, &changed, &edits, lowered.renamed || is_reshaped || !headers.is_empty(), numbers));
         generate::link(o, &made, pieces, output, timings)
     };

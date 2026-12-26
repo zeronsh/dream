@@ -117,7 +117,7 @@ fn size(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timing
     }
     let linked = Linked::of(o, module, output)?;
     let code = timings.phase("codegen", || backend::compile(module, o.target, o.engine, o.cpu, o.small, None))?;
-    let program = Program { target: o.target, module, code: &code, sources, needs: linked.needs() };
+    let program = Program { target: o.target, module, code: &code, cut: &[], sources, needs: linked.needs() };
     let pieces = timings.phase("index", || Pieces::new(&program, has_debug_info(o)));
     Ok(image(o, &program, &pieces, output, timings)?.len())
 }
@@ -131,7 +131,7 @@ pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Opti
         let report = timings.phase("validate", || backend::validate(module, o.target, o.engine, o.cpu.get(), &code))?;
         eprint!("{report}");
     }
-    let program = Program { target: o.target, module, code: &code, sources, needs: linked.needs() };
+    let program = Program { target: o.target, module, code: &code, cut: &[], sources, needs: linked.needs() };
     let pieces = timings.phase("index", || Pieces::new(&program, has_debug_info(o)));
     let stamp = link(o, &program, &pieces, output, timings)?;
     Ok((stamp, code, pieces))

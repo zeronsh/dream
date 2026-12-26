@@ -340,9 +340,9 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
     if options.relax && p.target.arch == Arch::Rv64 {
         return relax::link(p, pieces, options);
     }
-    if options.relax && p.target.arch == Arch::X64 && let Some(code) = endings::shared(p, pieces, !options.debug_info)? {
-        let program = Program { code: &code, ..*p };
-        return link_pieces(&program, &Pieces::new(&program, options.debug_info), Options { relax: false, ..options });
+    if options.relax && p.target.arch == Arch::X64 && let Some(cut) = endings::shared(p, pieces, !options.debug_info)? {
+        let program = Program { cut: &cut, ..*p };
+        return link_pieces(&program, &pieces.with_cuts(&program), Options { relax: false, ..options });
     }
     match p.target.os {
         Os::Linux | Os::Android | Os::FreeBsd => elf::link(p, pieces, options),

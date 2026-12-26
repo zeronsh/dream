@@ -8,6 +8,7 @@ use dream_base::par::{par_convert, par_map};
 use dream_base::Span;
 use dream_ir::{FuncDecl, FuncId, GlobalId, Module, Sym};
 use dream_obj::{Arch, Code, RelocTarget};
+use std::sync::Arc;
 
 const PER_STORE: usize = 64;
 const SET_FILE: u32 = 15;
@@ -40,7 +41,7 @@ pub struct Pieces {
     of: Vec<Option<Piece>>,
     shapes: Vec<Shape>,
     moved: Vec<i32>,
-    stores: Vec<Store>,
+    stores: Vec<Arc<Store>>,
     with_debug_info: bool,
     numbers: Option<Numbers>,
     given: Given,
@@ -305,7 +306,7 @@ fn outlined(p: &Program<'_>, functions: &[FuncId], first: usize, with_debug_info
         let mut store = Store::default();
         let mut cursor = FileCursor::new(p.sources, &numbers);
         let functions = functions[i * PER_STORE..functions.len().min((i + 1) * PER_STORE)].to_vec();
-        let of = functions.iter().map(|f| p.code[f.0 as usize].as_ref().map(|code| store.outline(first + i, &p.module.decls[*f], code, &mut cursor, with_debug_info))).collect();
+        let of = functions.iter().map(|f| p.code[f.0 as usize].as_ref().map(|_| store.outline(first + i, &p.module.decls[*f], code_of(p, *f), &mut cursor, with_debug_info))).collect();
         Outlined { functions, of, store }
     })
 }
@@ -387,7 +388,7 @@ impl Pieces {
                 let (piece, shape) = outlined.unzip();
                 (self.of[f.0 as usize], self.shapes[f.0 as usize]) = (piece, shape.unwrap_or_default());
             }
-            self.stores.push(store);
+            self.stores.push(Arc::new(store));
             functions
         }).collect()
     }
@@ -404,7 +405,8 @@ impl Pieces {
     fn fill(&mut self, p: &Program<'_>, index: &LineIndex<'_>, functions: &[Vec<FuncId>]) {
         let stores = self.stores.split_off(self.stores.len() - functions.len());
         let (of, shapes, names) = (&self.of, &self.shapes, Names { of_file: None, given: &self.given });
-        let filled = par_convert(stores, 1, |i, mut store| {
+        let stores = stores.into_iter().map(|s| Arc::into_inner(s).expect("nobody else knows what was just outlined")).collect();
+        let filled = par_convert(stores, 1, |i, mut store: Store| {
             let mut cursor = index.cursor();
             let made: Vec<Option<(Piece, Shape)>> = functions[i].iter().map(|f| {
                 let (mut piece, mut shape) = (of[f.0 as usize]?, shapes[f.0 as usize]);
@@ -417,12 +419,12 @@ impl Pieces {
             for (f, (piece, shape)) in functions.iter().zip(made).filter_map(|(f, made)| Some((f, made?))) {
                 (self.of[f.0 as usize], self.shapes[f.0 as usize]) = (Some(piece), shape);
             }
-            self.stores.push(store);
+            self.stores.push(Arc::new(store));
         }
     }
 
     pub fn gather(&mut self) {
-        let (of, shapes, stores) = (with_room(self.of.iter().cloned()), with_room(self.shapes.iter().copied()), with_room(self.stores.iter().cloned()));
+        let (of, shapes, stores) = (with_room(self.of.iter().cloned()), with_room(self.shapes.iter().copied()), with_room(self.stores.iter().map(|s| Arc::new(Store::clone(s)))));
         *self = Pieces { of, shapes, stores, moved: self.moved.clone(), numbers: self.numbers.clone(), given: self.given.clone(), named_by_globals: with_room(self.named_by_globals.iter().copied()), live: self.live.clone(), ..*self };
     }
 
@@ -467,6 +469,19 @@ impl Pieces {
             redone.extend(self.take(moved));
         }
         self.fill(p, &index, &redone);
+    }
+
+    pub(crate) fn with_cuts(&self, p: &Program<'_>) -> Pieces {
+        let cut: Vec<FuncId> = p.cut.iter().map(|c| c.0).collect();
+        let mut pieces = self.clone();
+        let parts = outlined(p, &cut, self.stores.len(), self.with_debug_info);
+        let functions = pieces.take(parts);
+        if !pieces.moved.is_empty() {
+            cut.iter().for_each(|f| pieces.moved[f.0 as usize] = 0);
+        }
+        pieces.live = reachable(p, &pieces);
+        pieces.fill(p, &LineIndex::new(p.sources), &functions);
+        pieces
     }
 
     pub(crate) fn has_debug_info(&self) -> bool {
@@ -533,5 +548,8 @@ fn named_by_globals(m: &Module) -> impl Iterator<Item = (GlobalId, Sym)> {
 }
 
 pub(crate) fn code_of<'a>(p: &Program<'a>, f: FuncId) -> &'a Code {
-    p.code[f.0 as usize].as_ref().expect("reachable functions have code")
+    match p.cut.binary_search_by_key(&f.0, |c| c.0.0) {
+        Ok(k) => &p.cut[k].1,
+        Err(_) => p.code[f.0 as usize].as_ref().expect("reachable functions have code"),
+    }
 }

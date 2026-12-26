@@ -172,7 +172,7 @@ impl Checked {
             }
             crate::isolate::mark(crate::isolate::PROGRAM);
         }
-        let program = Program { target: target(), module, code: &code, sources: &self.loaded.sources, needs: Default::default() };
+        let program = Program { target: target(), module, code: &code, cut: &[], sources: &self.loaded.sources, needs: Default::default() };
         let debug_info = engine == Engine::Fast;
         let pieces = Pieces::new(&program, debug_info);
         let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu.arch, cpu.features), symbols: true, debug_info, relax: engine == Engine::Optimizing, ..Default::default() };

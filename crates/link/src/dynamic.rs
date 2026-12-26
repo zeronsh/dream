@@ -1,6 +1,7 @@
 use crate::elf::{Section, put_symbol};
 use crate::image::{Addresses, Home, Plan};
 use crate::shared::SharedLibrary;
+use crate::pieces::code_of;
 use crate::signature::Seal;
 use crate::{LinkError, Program, start};
 use dream_base::FxHashMap;
@@ -361,7 +362,7 @@ impl Tables {
         for (i, (name, is, is_weak)) in self.exports.iter().enumerate() {
             let number = 1 + self.imports.len() + i;
             let (kind, size) = match is {
-                Sym::Func(f) => (if *is_weak { WEAK_FUNCTION } else { GLOBAL_FUNCTION }, p.code[f.0 as usize].as_ref().map_or(0, |c| c.bytes.len()) as u64),
+                Sym::Func(f) => (if *is_weak { WEAK_FUNCTION } else { GLOBAL_FUNCTION }, if p.code[f.0 as usize].is_some() { code_of(p, *f).bytes.len() } else { 0 } as u64),
                 Sym::Global(g) => {
                     exported_places.insert(*g, number as u64);
                     let g = &p.module.globals[*g];

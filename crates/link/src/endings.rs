@@ -215,7 +215,7 @@ fn without(code: &Code, cuts: &[Cut], entry: impl Fn(&Cut) -> u32) -> Code {
     }
 }
 
-pub(crate) fn shared(p: &Program<'_>, pieces: &Pieces, across: bool) -> Result<Option<Vec<Option<Code>>>, LinkError> {
+pub(crate) fn shared(p: &Program<'_>, pieces: &Pieces, across: bool) -> Result<Option<Vec<(FuncId, Code)>>, LinkError> {
     let live = pieces.live.as_ref().map_err(LinkError::clone)?;
     let code_of = |f: u32| p.code[f as usize].as_ref();
     let marked: Vec<u32> = live.functions.iter().map(|f| f.0).filter(|f| code_of(*f).is_some_and(|c| c.endings.is_some())).collect();
@@ -261,8 +261,8 @@ pub(crate) fn shared(p: &Program<'_>, pieces: &Pieces, across: bool) -> Result<O
         let entry = end_of(c.to) - (c.end - c.start);
         cuts.get(&c.to.function).map_or(entry, |cuts| at(cuts, entry))
     };
-    Ok(Some(par_map(p.code.len(), AT_ONCE, |f| match cuts.get(&(f as u32)) {
-        Some(cuts) => p.code[f].as_ref().map(|code| without(code, cuts, entry)),
-        None => p.code[f].clone(),
-    })))
+    let mut which: Vec<u32> = cuts.keys().copied().collect();
+    which.sort_unstable();
+    let made = par_map(which.len(), AT_ONCE, |i| without(code_of(which[i]).expect("what is cut has code"), &cuts[&which[i]], entry));
+    Ok(Some(which.into_iter().map(FuncId).zip(made).collect()))
 }

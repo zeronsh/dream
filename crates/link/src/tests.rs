@@ -37,7 +37,7 @@ impl Case {
         self.at(f).relocs.push(Reloc { offset, kind, target, addend });
     }
     fn program(&self, target: Target) -> Program<'_> {
-        Program { target, module: &self.module, code: &self.code, sources: &self.sources, needs: Needs::default() }
+        Program { target, module: &self.module, code: &self.code, cut: &[], sources: &self.sources, needs: Needs::default() }
     }
     fn link(&self, options: Options) -> Result<Vec<u8>, LinkError> {
         link(&self.program(Target::host()), options)

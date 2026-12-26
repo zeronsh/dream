@@ -115,7 +115,17 @@ fn programs_that_share_their_endings_do_the_same() {
         let pieces = Pieces::new(&c.program(Target::host()), false);
         let size = |code: &[Option<Code>]| code.iter().flatten().map(|c| c.bytes.len()).sum::<usize>();
         for across in [false, true] {
-            let Some(shared) = crate::endings::shared(&c.program(Target::host()), &pieces, across).unwrap() else { continue };
+            let program = c.program(Target::host());
+            let Some(cut) = crate::endings::shared(&program, &pieces, across).unwrap() else { continue };
+            let mut shared = c.code.clone();
+            cut.iter().for_each(|(f, code)| shared[f.0 as usize] = Some(code.clone()));
+            let whole = Program { code: &shared, ..c.program(Target::host()) };
+            let program = Program { cut: &cut, ..program };
+            for options in [apart, Options { debug_info: true, ..apart }] {
+                let made = |p: &Program<'_>, pieces: &Pieces| crate::link_pieces(p, pieces, options).unwrap();
+                let anew = made(&whole, &Pieces::new(&whole, options.debug_info));
+                assert!(made(&program, &Pieces::new(&c.program(Target::host()), options.debug_info).with_cuts(&program)) == anew, "seed {seed}");
+            }
             saved += size(&c.code) - size(&shared);
             let begins_with_jump = |r: &Reloc| matches!(r.target, RelocTarget::Sym(Sym::Func(f)) if r.addend > -4 && matches!(shared[f.0 as usize].as_ref().unwrap().bytes[(r.addend + 4) as usize], 0xe9 | 0xeb));
             assert!(!shared.iter().flatten().flat_map(|c| &c.relocs).any(begins_with_jump), "seed {seed}");

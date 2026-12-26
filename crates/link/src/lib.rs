@@ -37,13 +37,14 @@ pub use start::{ATTACH_IN_HOSTED, ATTACH_IN_HOSTED_ON_ANDROID, ATTACH_IN_HOSTED_
 
 use dream_cpu::{CpuName, Features};
 use dream_base::SourceMap;
-use dream_ir::Module;
+use dream_ir::{FuncId, Module};
 use dream_obj::{Code, Target};
 
 pub struct Program<'a> {
     pub target: Target,
     pub module: &'a Module,
     pub code: &'a [Option<Code>],
+    pub cut: &'a [(FuncId, Code)],
     pub sources: &'a SourceMap,
     pub needs: Needs<'a>,
 }
