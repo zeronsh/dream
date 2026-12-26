@@ -23,9 +23,17 @@ struct Two {
     n: u64
 }
 
+struct Kept { run: move fn(u64) -> u64 }
+struct Own<F> { body: F }
+
 fn text(n: u64) -> String needs Alloc { "text {n} in a block" }
 fn list(n: u64) -> Vec<u64> needs Alloc { [n; (n % 5 + 1) as usize] }
 fn two(n: u64) -> Two needs Alloc { Two { a: text(n), b: list(n +% 1), n } }
+fn map(n: u64) -> Map<u64, u64> needs Alloc {
+    var m: Map<u64, u64> = Map.new()
+    grow_map(mut m, n)
+    m
+}
 fn trio(n: u64) -> [u64; 3] { [n, n +% 1, n ^ 5] }
 fn word(n: u64) -> u64 { n }
 
@@ -39,6 +47,11 @@ fn of_text(s: str) -> u64 {
     for b in s.bytes() { all = all *% 33 +% b as u64 }
     all
 }
+fn of_map(m: view Map<u64, u64>) -> u64 {
+    var all = m.len as u64
+    for (k, v) in m.iter() { all +%= k *% 31 ^ v }
+    all
+}
 fn of_two(t: Two) -> u64 { (of_text(t.a) *% 5 +% of_list(t.b)) *% 5 +% t.n }
 fn of_trio(t: [u64; 3]) -> u64 { of_list(t[..]) }
 fn of_word(n: u64) -> u64 { n }
@@ -50,13 +63,17 @@ fn grow_two(mut t: Two, n: u64) needs Alloc {
     grow_list(mut t.b, n)
     t.n +%= n
 }
+fn grow_map(mut m: Map<u64, u64>, n: u64) needs Alloc { for i in 0..n % 9 + 1 { m.insert(n *% 7 +% i, i) } }
 fn grow_trio(mut t: [u64; 3], n: u64) { t[(n % 3) as usize] +%= n }
 fn grow_word(mut t: u64, n: u64) { t = t *% 3 +% n }
 
 fn eat_text(move s: String) -> u64 { of_text(s) }
 fn eat_list(move s: Vec<u64>) -> u64 { of_list(s) }
+fn eat_map(move s: Map<u64, u64>) -> u64 { of_map(s) }
 fn eat_two(move s: Two) -> u64 { of_two(s) }
 fn once_with(f: once fn(u64) -> u64, n: u64) -> u64 { f(n) }
+fn later<F: move fn(u64) -> u64>(move f: F, n: u64) -> u64 { f(n) }
+fn run<F: move fn(u64) -> u64>(own: Own<F>, n: u64) -> u64 { (own.body)(n) }
 fn twice_with(f: fn(u64) -> u64, n: u64) -> u64 { f(n) *% 3 +% f(n +% 1) }
 """
 
@@ -66,8 +83,8 @@ class Missing(Exception):
 
 
 GONE = object()
-KINDS = ["text", "text", "list", "list", "two", "two", "trio", "word"]
-OWNED = {"text", "list", "two"}
+KINDS = ["text", "text", "list", "list", "two", "two", "map", "trio", "word"]
+OWNED = {"text", "list", "two", "map"}
 
 
 def made(kind, n):
@@ -78,6 +95,8 @@ def made(kind, n):
             return [n] * (n % 5 + 1)
         case "two":
             return {"a": made("text", n), "b": made("list", n + 1 & WORD), "n": n}
+        case "map":
+            return grown("map", {}, n)
         case "trio":
             return [n, n + 1 & WORD, n ^ 5]
     return n
@@ -97,6 +116,8 @@ def digest(kind, x):
             for y in x:
                 all = all * 31 + y & WORD
             return all
+        case "map":
+            return len(x) + sum((k * 31 & WORD) ^ v for k, v in x.items()) & WORD
         case "two":
             return ((digest("text", x["a"]) * 5 + digest("list", x["b"])) * 5 + x["n"]) & WORD
     return x
@@ -112,6 +133,8 @@ def grown(kind, x, n):
             return x + list(range(n % 9 + 1))
         case "two":
             return {"a": grown("text", x["a"], n), "b": grown("list", x["b"], n), "n": x["n"] + n & WORD}
+        case "map":
+            return x | {n * 7 + i & WORD: i for i in range(n % 9 + 1)}
         case "trio":
             return [y + n & WORD if i == n % 3 else y for i, y in enumerate(x)]
     return x * 3 + n & WORD
@@ -147,8 +170,8 @@ class Place:
 
 
 class Closure:
-    def __init__(self, name, body, takes, own, word, once):
-        self.name, self.body, self.takes, self.own, self.word, self.once = name, body, takes, own, word, once
+    def __init__(self, name, body, takes, own, kept, once):
+        self.name, self.body, self.takes, self.own, self.kept, self.once = name, body, takes, own, kept, once
 
 
 class Gen:
@@ -168,8 +191,10 @@ class Gen:
         name, kind = self.r.choice(vars)
         return Place(name, kind, self.r.choice("abn") if kind == "two" and self.r.random() < 0.5 else None)
 
-    def step(self, vars, numbers, deep):
+    def step(self, vars, numbers, deep, asked=()):
         r, p = self.r, self.place(vars)
+        if asked and r.random() < 0.4:
+            return ("ask", r.choice(asked), self.number(numbers))
         k = r.randrange(12 if deep else 10)
         if k < 3:
             return ("read", p)
@@ -183,34 +208,50 @@ class Gen:
             before = [("grow", self.place(rest), self.number(numbers))] if (rest := [v for v in vars if v[0] != p.name]) and r.random() < 0.3 else []
             return ("take", p, w, how, before, self.number(numbers), r.random() < 0.3)
         if k < 10:
-            return ("if", self.number(numbers), [self.step(vars, numbers, 0)], [self.step(vars, numbers, 0)])
-        return ("block", self.closure(vars, numbers, deep - 1))
+            return ("if", self.number(numbers), [self.step(vars, numbers, 0, asked)], [self.step(vars, numbers, 0, asked)])
+        if r.random() < 0.3:
+            return self.with_another(vars, numbers, deep - 1)
+        return ("block", self.closure(vars, numbers, deep - 1, asked, True))
 
-    def look(self, vars, numbers):
+    def with_another(self, vars, numbers, deep):
+        r = self.r
+        mine = r.sample(vars, r.randrange(1, min(len(vars), 3) + 1))
+        n = self.fresh("n")
+        c = Closure(self.fresh("h"), (n, [self.look(mine, [n]) for _ in range(r.randrange(1, 3))]), True, mine, r.choice(["let", "var", "typed"]), None)
+        fills = [("fill", Place(*v), self.number(numbers)) for v in mine if v[1] in OWNED or r.random() < 0.6]
+        return ("another", c, fills, self.closure(vars, numbers, deep, [c.name]), self.number(numbers))
+
+    def look(self, vars, numbers, asked=()):
+        if asked and self.r.random() < 0.5:
+            return ("ask", self.r.choice(asked), self.number(numbers))
         reads = [("read", self.place(vars)) for _ in range(3)]
         return ("if", self.number(numbers), reads[:1], reads[1:]) if self.r.random() < 0.25 else reads[0]
 
-    def closure(self, vars, numbers, deep):
+    def closure(self, vars, numbers, deep, asked=(), is_inside=False):
         r = self.r
         mine = r.sample(vars, r.randrange(1, min(len(vars), 3) + 1))
         n = self.fresh("n")
         takes = r.random() < 0.35
-        steps = [self.look(mine, [n]) if takes else self.step(mine, [n], deep) for _ in range(r.randrange(1, 4))]
+        asked = () if takes and is_inside else asked
+        steps = [self.look(mine, [n], asked) if takes else self.step(mine, [n], deep, asked) for _ in range(r.randrange(1, 4))]
         once = None
         owned = [v for v in mine if v[1] in OWNED]
         if owned and r.random() < 0.15:
             once = r.choice(owned)
             steps.append(("lose", Place(*once), self.number([n]) if r.random() < 0.4 and not takes else None))
-        c = Closure(self.fresh("f"), (n, steps), takes, mine, r.choice(["let", "let", "var"]), once)
+        ways = ["let", "let", "var", "given", "spawn"] + ["typed", "struct", "own", "list"] * (takes and not once)
+        c = Closure(self.fresh("f"), (n, steps), takes, mine, r.choice(ways), once)
+        if c.kept in ("given", "spawn"):
+            return c, [("outside", mine, self.outside(mine, numbers)) for _ in range(r.randrange(0, 3))] if takes else [], self.number(numbers)
         uses = []
         for _ in range(1 if once else r.randrange(1, 4)):
             if takes:
                 uses += [("outside", mine, self.outside(mine, numbers)) for _ in range(r.randrange(0, 3))]
-            how = r.choice(["call", "call", "call", "twice"] if not once else ["call", "handed"])
+            how = r.choice(["call", "handed"] if once else ["call"] if c.kept in ("struct", "own", "list") else ["call", "call", "call", "twice"])
             uses.append(("call", how, self.number(numbers)))
         if takes and r.random() < 0.3:
             uses.append(("outside", mine, self.outside(mine, numbers)))
-        return c, uses
+        return c, uses, None
 
     def outside(self, vars, numbers):
         name, kind = self.r.choice(vars)
@@ -223,7 +264,8 @@ class Gen:
         starts = [r.randrange(100) for _ in vars]
         steps = []
         for _ in range(r.randrange(1, 4)):
-            steps.append(("block", self.closure(vars, ["k"], 1)) if r.random() < 0.85 else self.step(vars, ["k"], 0))
+            k_ = r.random()
+            steps.append(("block", self.closure(vars, ["k"], 1)) if k_ < 0.7 else self.with_another(vars, ["k"], 1) if k_ < 0.88 else self.step(vars, ["k"], 0))
         return k, vars, starts, steps
 
 
@@ -281,20 +323,25 @@ class Text(Run):
                 self.steps(no, sum, gone)
                 self.at -= 1
                 self.say("}")
-            case ("block", (c, uses)):
-                n, body = c.body
+            case ("ask", name, n):
+                self.say(f"{sum} = {sum} *% 13 +% {name}({spelled(n)})")
+            case ("another", c, fills, block, n):
                 self.say("{")
                 self.at += 1
-                self.say(f"{c.word} {c.name} = {'move ' if c.takes else ''}|{n}: u64| {{")
-                self.at += 1
-                inner = f"s{n[1:]}"
-                self.say(f"var {inner} = {n}")
-                self.steps(body, inner, set())
-                self.say(inner)
+                self.made(c)
+                self.steps(fills, sum, gone)
+                self.step(("block", block), sum, gone)
+                if not (block[0].takes and mentions(block[0].body[1], c.name)):
+                    self.step(("ask", c.name, n), sum, gone)
                 self.at -= 1
                 self.say("}")
-                gone = {name for name, kind in c.own if c.takes and kind in OWNED}
+            case ("block", (c, uses, alone)):
+                self.say("{")
+                self.at += 1
                 kinds = dict(c.own)
+                gone = {name for name, kind in c.own if c.takes and kind in OWNED}
+                task = c.kept == "spawn"
+                self.made(c, sum, alone)
                 for u in uses:
                     if u[0] == "outside":
                         what, p, m = u[2]
@@ -304,14 +351,47 @@ class Text(Run):
                         self.step(("read", p) if what == "read" else (what, p, m), sum, gone)
                     else:
                         given = spelled(u[2])
-                        call = {"call": f"{c.name}({given})", "handed": f"once_with({c.name}, {given})", "twice": f"twice_with({c.name}, {given})"}[u[1]]
+                        name = {"struct": f"({c.name}.run)", "list": f"{c.name}[0]"}.get(c.kept, c.name)
+                        call = {"call": f"run({name}, {given})" if c.kept == "own" else f"{name}({given})", "handed": f"once_with({name}, {given})", "twice": f"twice_with({name}, {given})"}[u[1]]
                         self.say(f"{sum} = {sum} *% 11 +% {call}")
+                if task:
+                    self.say(f"{sum} = {sum} *% 11 +% Io.wait(move {c.name})")
                 self.at -= 1
                 self.say("}")
                 if not c.takes:
                     gone = {c.once[0]} if c.once else set()
                 for name in sorted(gone):
                     self.refill(gone, name, kinds[name])
+
+    def made(self, c, sum=None, alone=None):
+        n, body = c.body
+        moves = "move " if c.takes else ""
+        starts = {
+            "let": f"let {c.name} = {moves}|{n}: u64| {{",
+            "var": f"var {c.name} = {moves}|{n}: u64| {{",
+            "typed": f"let {c.name}: move fn(u64) -> u64 = {moves}|{n}| {{",
+            "struct": f"let {c.name} = Kept {{ run: {moves}|{n}| {{",
+            "own": f"let {c.name} = Own {{ body: {moves}|{n}: u64| {{",
+            "list": f"let {c.name}: Vec<move fn(u64) -> u64> = [{moves}|{n}| {{",
+            "given": f"let {c.name} = {'once_with' if c.once else 'later' if c.takes else 'twice_with'}({moves}|{n}| {{",
+            "spawn": f"let {c.name} = Io.spawn({moves}|| {{",
+        }
+        if c.kept == "spawn":
+            self.say(f"let {n} = {spelled(alone)}")
+        self.say(starts[c.kept])
+        self.at += 1
+        inner = f"s{n[1:]}"
+        self.say(f"var {inner} = {n}")
+        self.steps(body, inner, set())
+        self.say(inner)
+        self.at -= 1
+        self.say("}" + {"struct": " }", "own": " }", "list": "]", "spawn": ")", "given": f", {spelled(alone)})" if alone else ""}.get(c.kept, ""))
+        if c.kept == "given":
+            self.say(f"{sum} = {sum} *% 11 +% {c.name}")
+
+
+def mentions(steps, name):
+    return any(s[:2] == ("ask", name) or s[0] == "if" and mentions([*s[2], *s[3]], name) for s in steps)
 
 
 class Model:
@@ -342,7 +422,18 @@ class Model:
                 p.store(env, GONE)
             case ("if", n, yes, no):
                 return self.steps(yes if self.number(n, numbers) % 3 == 0 else no, sum, env, numbers)
-            case ("block", (c, uses)):
+            case ("ask", name, n):
+                return sum * 13 + env[name](self.number(n, numbers)) & WORD
+            case ("another", c, fills, block, n):
+                own = {name: [copy.deepcopy(env[name][0])] for name, _ in c.own}
+                at, body = c.body
+                env = {**env, c.name: lambda m: self.steps(body, m, {**own}, {at: m})}
+                sum = self.steps(fills, sum, env, numbers)
+                sum = self.step(("block", block), sum, env, numbers)
+                if block[0].takes and mentions(block[0].body[1], c.name):
+                    return sum
+                return self.step(("ask", c.name, n), sum, env, numbers)
+            case ("block", (c, uses, alone)):
                 n, body = c.body
                 own = {name: [copy.deepcopy(env[name][0])] for name, _ in c.own} if c.takes else env
 
@@ -351,6 +442,13 @@ class Model:
 
                 gone = {name for name, kind in c.own if c.takes and kind in OWNED}
                 kinds = dict(c.own)
+                if alone:
+                    m = self.number(alone, numbers)
+                    given = call(m)
+                    if c.kept == "given" and not c.once and not c.takes:
+                        given = given * 3 + call(m + 1 & WORD)
+                    if c.kept == "given":
+                        sum = sum * 11 + given & WORD
                 for u in uses:
                     if u[0] == "outside":
                         what, p, m = u[2]
@@ -361,6 +459,8 @@ class Model:
                     else:
                         m = self.number(u[2], numbers)
                         sum = sum * 11 + ((call(m) * 3 + call(m + 1 & WORD)) if u[1] == "twice" else call(m)) & WORD
+                if c.kept == "spawn":
+                    sum = sum * 11 + given & WORD
                 if not c.takes:
                     gone = {c.once[0]} if c.once else set()
                 for name in gone:
@@ -382,7 +482,7 @@ def program(seed):
         for name, kind in vars:
             t.say(f"sum = sum *% 5 +% of_{kind}({name})")
         t.say("sum")
-        parts.append(f"\nfn made{k}(k: u64) -> u64 needs Alloc {{\n" + "\n".join(t.lines) + "\n}\n")
+        parts.append(f"\nfn made{k}(k: u64) -> u64 needs Alloc, Io {{\n" + "\n".join(t.lines) + "\n}\n")
         for i in range(3):
             env = {name: [made(kind, at)] for (name, kind), at in zip(vars, starts)}
             m = Model()
@@ -391,7 +491,7 @@ def program(seed):
                 sum = sum * 5 + digest(kind, env[name][0]) & WORD
             expected.append(f"{k} {i} {sum}")
         calls.append(f"    for i in 0..3u64 {{ Out.println(\"{k} {{i}} {{made{k}(i)}}\") }}")
-    parts.append("\nfn main() needs Alloc, Out {\n    provide Alloc = Heap {}\n" + "\n".join(calls) + "\n}\n")
+    parts.append("\nfn main() needs Alloc, Out, Io {\n    provide Alloc = Heap {}\n" + "\n".join(calls) + "\n}\n")
     return "".join(parts), "\n".join(expected) + "\n"
 
 
