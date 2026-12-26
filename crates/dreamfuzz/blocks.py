@@ -75,6 +75,15 @@ impl Store {
         self.change(d)
     }
     @noinline
+    fn at(self, i: usize) -> view Big { self.bigs[i] }
+    fn near_at(self, i: usize) -> view Big { if i == 1 { self.one } else { self.rows[i][1] } }
+    @noinline
+    fn sides(self, i: usize) -> view Pair { self.pairs[i] }
+    @noinline
+    fn far_at(self, i: usize) -> view Big { self.sides(i).left }
+    @noinline
+    fn some_at(self, i: usize) -> view Big { match self.opts[i] { Some(b) => b, None => self.at(0) } }
+    @noinline
     fn whole(self) -> u32 {
         var all = 0u32
         for b in self.bigs { all = all *% 3 +% seen(b) }
@@ -96,6 +105,25 @@ struct By { n: u32 }
 impl Shows for By { @noinline fn show(self, b: Big, n: u32) -> u32 { seen(b) *% 3 +% n +% self.n } }
 struct Bare {}
 impl Shows for Bare { @noinline fn show(self, b: Big, n: u32) -> u32 { seen(b) *% 3 +% n } }
+
+trait Gives { fn give(self, i: usize) -> view Big }
+impl Gives for Store { fn give(self, i: usize) -> view Big { self.bigs[i] } }
+struct Fresh { k: u32 }
+impl Gives for Fresh { fn give(self, i: usize) -> view Big { big(self.k + i as u32) } }
+@noinline
+fn given(from: any Gives, i: usize, n: u32) -> u32 { let b = from.give(i); shown(from.give(0), n) *% 5 +% seen(b) }
+@noinline
+fn item<T>(list: Vec<T>, i: usize) -> view T { list[i] }
+@noinline
+fn ended(move s: Store) -> u32 { s.bigs[1].k }
+fn walked(s: Store, i: usize) -> Iter<u32> {
+    let b = s.at(i)
+    yield seen(b)
+    yield seen(s.far_at(i))
+    let p = s.sides(i)
+    yield b.a[MIDDLE]
+    yield seen(p.right)
+}
 
 @noinline
 fn shown(b: Big, n: u32) -> u32 { seen(b) *% 3 +% n }
@@ -191,8 +219,8 @@ class Gives:
 
 
 class Function:
-    def __init__(self, r, width):
-        self.r, self.width = r, width
+    def __init__(self, r, width, reads):
+        self.r, self.width, self.reads = r, width, reads
 
     def place(self, index=None):
         r = self.r
@@ -215,7 +243,7 @@ class Function:
 
     def value(self, depth=2):
         r = self.r
-        kind = r.randrange(20)
+        kind = r.choice([k for k in range(24) if not self.reads or k != 14])
         p, i = self.place()
         q, _ = self.place()
         if depth and r.random() < 0.3:
@@ -269,6 +297,19 @@ class Function:
             side = r.randrange(2)
             way = r.choice([f"{{ s.rows[{i}] }}", f"{{ let i = {i}usize; s.rows[i] }}"])
             return Gives(f"{way}[{side}]", lambda s: copy.copy(s.rows[i][side]))
+        if kind >= 20:
+            side = r.randrange(2)
+            return r.choice(
+                [
+                    Gives(f"s.at({i})", lambda s: copy.copy(s.bigs[i])),
+                    Gives(f"s.near_at({i})", lambda s: copy.copy(s.one if i == 1 else s.rows[i][1])),
+                    Gives(f"s.sides({i}).{('left', 'right')[side]}", lambda s: copy.copy(s.pairs[i][side])),
+                    Gives(f"s.far_at({i})", lambda s: copy.copy(s.pairs[i][0])),
+                    Gives(f"s.some_at({i})", lambda s: copy.copy(s.opts[i] or s.bigs[0])),
+                    Gives(f"item(s.bigs, {i})", lambda s: copy.copy(s.bigs[i])),
+                    Gives(f"{{ s.at({i}) }}", lambda s: copy.copy(s.bigs[i])),
+                ]
+            )
 
         def asked(s):
             if s.opts[i] is None:
@@ -280,7 +321,7 @@ class Function:
     def later(self):
         r = self.r
         d = r.randrange(1, 999)
-        kind = r.randrange(12)
+        kind = r.randrange(6 if self.reads else 0, 12)
         if kind < 3:
             return Gives(f"s.change({d})", lambda s: s.change(d))
         if kind == 3:
@@ -328,7 +369,7 @@ class Function:
         v, n = self.value(), self.later()
         w = self.value(1)
         asks = v.asks or n.asks
-        kind = r.randrange(28)
+        kind = r.choice([k for k in range(34) if not self.reads or k not in (11, 12, 17, 23, 24, 26)])
         d = r.randrange(1, 99)
 
         def shows(s, more=0):
@@ -464,6 +505,34 @@ class Function:
 
             return Gives(f"{{ {to} = {r.choice(['turned', 'near_turned'])}({v.text}, {n.text}); 1 }}", turned, asks)
 
+        i = r.randrange(3)
+        j = r.randrange(3)
+        of = [("at", lambda s, i: s.bigs[i]), ("far_at", lambda s, i: s.pairs[i][0]), ("some_at", lambda s, i: s.opts[i] or s.bigs[0]), ("near_at", lambda s, i: s.one if i == 1 else s.rows[i][1])]
+        name, part = r.choice(of)
+        if kind == 27:
+            way, more = r.choice([(f"let b = t.{name}({i}); let n = ended(move t); seen(b) *% 3 +% n", 20), (f"shown(t.{name}({i}), ended(move t))", 20), (f"shown(t.{name}({i}), {d})", d), (f"let b = t.{name}({i}); let c = {{ let u = store(); u.{name}({i}) }}; shown(b, seen(c))", None)])
+            return Gives(f"{{ let t = store(); {way} }}", lambda s: (seen(part(Store(), i)) * 3 + (seen(part(Store(), i)) if more is None else more)) & MASK)
+        if kind == 28:
+            way = r.choice([f"shown(t.{name}({i}), t.change({d}))", f"let b = t.{name}({i}); t.change({d}); shown(b, {d})", f"let b = t.{name}({i}); t.renew({d}); shown(b, {d})", f"let r = {{ let b = t.{name}({i}); let n = t.change({d}); shown(b, n) }}; t.renew(1); r"])
+            return Gives(f"{{ var t = store(); {way} }}", lambda s: (seen(part(Store(), i)) * 3 + d) & MASK)
+        if kind == 29:
+            way = r.choice([f"s.{name}(i)", f"{{ let k = i; s.{name}(k) }}", f"if i == 9 {{ big(1) }} else {{ s.{name}(i) }}"])
+            use = r.choice([f"both(g({i}), g({j}), {d})", f"let x = g({i}); let y = g({j}); both(x, y, {d})"])
+            return Gives(f"{{ let g = |i: usize| {way}; {use} }}", lambda s: (seen(part(s, i)) * 5 + seen(part(s, j)) * 3 + d) & MASK)
+        if kind == 30:
+            return Gives(f"given(s, {i}, {d})", lambda s: ((seen(s.bigs[0]) * 3 + d) * 5 + seen(s.bigs[i])) & MASK)
+        if kind == 31:
+            return Gives(f"given(Fresh {{ k: {d} }}, {i}, {j})", lambda s: ((seen(big(d)) * 3 + j) * 5 + seen(big(d + i))) & MASK)
+        if kind == 32:
+
+            def summed(s):
+                t = 0
+                for x in (seen(s.bigs[i]), seen(s.pairs[i][0]), s.bigs[i][1], seen(s.pairs[i][1])):
+                    t = (t * 3 + x) & MASK
+                return t
+
+            return Gives(f"{{ var t = 0u32; for x in walked(s, {i}) {{ let own = big(x); t = t *% 3 +% own.k }}; t }}", summed)
+
         def captured(s):
             b = v.value(s)
             n.value(s)
@@ -477,11 +546,12 @@ def program(seed):
     width = r.choice(WIDTHS)
     text, calls, expected = [HEAD], [], []
     for k in range(FUNCTIONS):
-        uses = [Function(r, width).use() for _ in range(r.randrange(1, 4))]
+        reads = r.random() < 0.3
+        uses = [Function(r, width, reads).use() for _ in range(r.randrange(1, 4))]
         body = "".join(f"    all = all *% 31 +% {u.text}\n" for u in uses)
         asks = any(u.asks for u in uses)
-        text.append(f"@noinline\nfn f{k}(mut s: Store) -> u32{'?' * asks}\n    needs Alloc\n{{\n    var v = big(210)\n    var all = s.one.k\n{body}    all = all *% 31 +% seen(v)\n    {'Some(all)' if asks else 'all'}\n}}\n")
-        calls.append(f"    s = store()\n    Out.println(\"{k} {{f{k}(mut s){' else { 0 }' * asks}}} {{s.whole()}}\")\n")
+        text.append(f"@noinline\nfn f{k}({'' if reads else 'mut '}s: Store) -> u32{'?' * asks}\n    needs Alloc\n{{\n    var v = big(210)\n    var all = s.one.k\n{body}    all = all *% 31 +% seen(v)\n    {'Some(all)' if asks else 'all'}\n}}\n")
+        calls.append(f"    s = store()\n    Out.println(\"{k} {{f{k}({'' if reads else 'mut '}s){' else { 0 }' * asks}}} {{s.whole()}}\")\n")
         s = Store()
         got = s.one[0]
         try:
