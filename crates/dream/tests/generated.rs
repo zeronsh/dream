@@ -76,3 +76,8 @@ fn moved_loops_and_places_that_functions_give_do_what_their_model_does() {
 fn large_values_that_blocks_give_are_what_their_model_gives() {
     model("blocks", 8);
 }
+
+#[test]
+fn every_kind_of_value_does_in_generic_and_in_written_out_code_what_its_model_does() {
+    model("kinds", 60);
+}

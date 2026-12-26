@@ -1,0 +1,611 @@
+use std.alloc.Heap
+use std.box.Box
+use std.btree.BTree
+use std.collections.{Deque, Slab}
+use std.lock.{Lock, Once}
+use std.task.Channel
+use std.refs.{Cells, Ref, Slots}
+
+trait V {
+    fn mk(n: usize) -> Self
+        needs Alloc
+    fn id(self) -> usize
+}
+
+trait Area { fn area(self) -> usize }
+struct Sq { n: usize }
+struct Tx { s: String, k: u8, more: [usize; 4] }
+struct Zero {}
+impl Area for Sq { fn area(self) -> usize { self.n } }
+
+impl Area for Tx {
+    fn area(self) -> usize { if self.more[3] == self.k as usize { name_of(self.s) } else { 910 } }
+}
+
+impl Area for Zero { fn area(self) -> usize { 9 } }
+
+const NAMES: [str] = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"
+]
+
+fn name_of(s: str) -> usize { for i in 0..10usize { if NAMES[i] == s { return i } }; 900 }
+fn same(a: usize, b: usize) -> usize { if a == b { a } else { 920 } }
+struct Small { a: u8, b: u16 }
+struct Wide { a: usize, b: u8, c: [u32; 9], d: f64 }
+struct Heavy { s: String, more: [usize; 5] }
+struct Slice { v: [usize], k: bool }
+struct Mixed { k: u8, s: str, w: u64, o: Option<bool>, t: (u16, char) }
+
+@align(64)
+struct Aligned { k: u8, w: u64 }
+
+struct Packed { k: u8, w: u64, h: u16 }
+struct Empty {}
+struct Lanes { k: u8, v: Simd<u8, 16> }
+enum Kind { No, Text(str), Many { k: u8, v: [usize] }, Wide([u64; 5]), Bit(bool) }
+enum Plain { P0, P1, P2, P3, P4, P5, P6, P7, P8, P9 }
+struct Duo<T> { x: T, y: T }
+struct Mid<T> { k: u8, v: T, e: u16 }
+enum En<T> { Not, One(T), Two { a: u8, b: T } }
+trait Gives<T> { fn give(self) -> usize }
+struct Shut<T> { v: T, k: u8 }
+impl<T: V> Gives<T> for Shut<T> { fn give(self) -> usize { self.v.id() } }
+
+impl V for usize {
+    fn mk(n: usize) -> usize { n }
+    fn id(self) -> usize { self }
+}
+
+impl V for u8 {
+    fn mk(n: usize) -> u8 { n as u8 * 25 }
+    fn id(self) -> usize { self as usize / 25 }
+}
+
+impl V for i16 {
+    fn mk(n: usize) -> i16 { -(n as i16) * 1001 }
+    fn id(self) -> usize { (-(self as i64) / 1001) as usize }
+}
+
+impl V for u64 {
+    fn mk(n: usize) -> u64 { n as u64 << 58 | n as u64 }
+    fn id(self) -> usize { same((self >> 58) as usize, (self & 63) as usize) }
+}
+
+impl V for bool {
+    fn mk(n: usize) -> bool { n % 2 == 1 }
+    fn id(self) -> usize { if self { 1 } else { 0 } }
+}
+
+impl V for char {
+    fn mk(n: usize) -> char { ['0', 'b', 'ß', '€', '4', '5', '𝄞', '7', '8', '9'][n] }
+    fn id(self) -> usize { for i in 0..10usize { if char.mk(i) == self { return i } }; 904 }
+}
+
+impl V for f32 {
+    fn mk(n: usize) -> f32 { n as f32 + 0.5 }
+    fn id(self) -> usize { self as usize }
+}
+
+impl V for f64 {
+    fn mk(n: usize) -> f64 { n as f64 * 0.25 }
+    fn id(self) -> usize { (self * 4.0) as usize }
+}
+
+impl V for () {
+    fn mk(n: usize) -> () { () }
+    fn id(self) -> usize { 0 }
+}
+
+impl V for Heavy {
+    fn mk(n: usize) -> Heavy
+        needs Alloc
+    {
+        Heavy { s: NAMES[n].to_string(), more: [n; 5] }
+    }
+    fn id(self) -> usize { same(name_of(self.s), self.more[4]) }
+}
+
+impl V for Empty {
+    fn mk(n: usize) -> Empty { Empty {} }
+    fn id(self) -> usize { 0 }
+}
+
+impl V for str {
+    fn mk(n: usize) -> str { NAMES[n] }
+    fn id(self) -> usize { name_of(self) }
+}
+
+impl V for String {
+    fn mk(n: usize) -> String
+        needs Alloc
+    {
+        NAMES[n].to_string()
+    }
+    fn id(self) -> usize { name_of(self) }
+}
+
+impl V for (any Area) {
+    fn mk(n: usize) -> any Area
+        needs Alloc
+    {
+        if n == 9 {
+            Zero {}
+        } else if n % 2 == 0 {
+            Sq { n }
+        } else {
+            Tx { s: NAMES[n].to_string(), k: n as u8, more: [n; 4] }
+        }
+    }
+    fn id(self) -> usize { self.area() }
+}
+
+impl V for (move fn() -> usize) {
+    fn mk(n: usize) -> Self
+        needs Alloc
+    {
+        if n == 3 {
+            move || 3
+        } else if n % 2 == 0 {
+            move || n
+        } else {
+            let s = NAMES[n].to_string();
+            move || same(name_of(s), n)
+        }
+    }
+    fn id(self) -> usize { self() }
+}
+
+fn f0() -> usize { 0 }
+fn f1() -> usize { 1 }
+fn f2() -> usize { 2 }
+fn f3() -> usize { 3 }
+fn f4() -> usize { 4 }
+fn f5() -> usize { 5 }
+fn f6() -> usize { 6 }
+fn f7() -> usize { 7 }
+fn f8() -> usize { 8 }
+fn f9() -> usize { 9 }
+
+impl V for (static fn() -> usize) {
+    fn mk(n: usize) -> static fn() -> usize { [f0, f1, f2, f3][n % 4] }
+    fn id(self) -> usize { self() }
+}
+
+impl V for Small {
+    fn mk(n: usize) -> Small { Small { a: n as u8, b: n as u16 * 1000 } }
+    fn id(self) -> usize { same(self.a as usize, self.b as usize / 1000) }
+}
+
+impl V for Wide {
+    fn mk(n: usize) -> Wide { Wide { a: n, b: n as u8, c: [n as u32; 9], d: n as f64 } }
+    fn id(self) -> usize {
+        same(
+            same(self.a, self.b as usize),
+            same(self.c[0] as usize, same(self.c[8] as usize, self.d as usize))
+        )
+    }
+}
+
+impl V for Slice {
+    fn mk(n: usize) -> Slice
+        needs Alloc
+    {
+        Slice { v: many(n), k: n % 2 == 1 }
+    }
+    fn id(self) -> usize { let n = ids(self.v); if (n % 2 == 1) == self.k { n } else { 905 } }
+}
+
+impl V for Mixed {
+    fn mk(n: usize) -> Mixed {
+        Mixed {
+            k: n as u8,
+            s: NAMES[n],
+            w: n as u64 << 40,
+            o: if n % 3 == 0 { None } else { Some(n % 3 == 1) },
+            t: (n as u16, char.mk(n))
+        }
+    }
+    fn id(self) -> usize {
+        let n = name_of(self.s);
+        let o = if self.o is Some(b) { if b { 1usize } else { 2 } } else { 0 };
+        if o != n % 3 { return 906 };
+        same(
+            same(n, self.k as usize),
+            same((self.w >> 40) as usize, same(self.t.0 as usize, self.t.1.id()))
+        )
+    }
+}
+
+impl V for Aligned {
+    fn mk(n: usize) -> Aligned { Aligned { k: n as u8, w: n as u64 } }
+    fn id(self) -> usize { same(self.k as usize, self.w as usize) }
+}
+
+impl V for Packed {
+    fn mk(n: usize) -> Packed { Packed { k: n as u8, w: n as u64, h: n as u16 } }
+    fn id(self) -> usize { same(same(self.k as usize, self.w as usize), self.h as usize) }
+}
+
+impl V for Lanes {
+    fn mk(n: usize) -> Lanes { Lanes { k: n as u8, v: Simd.splat(n as u8) } }
+    fn id(self) -> usize { same(self.k as usize, self.v.lane(15) as usize) }
+}
+
+impl V for Simd<f32, 4> {
+    fn mk(n: usize) -> Simd<f32, 4> { Simd.splat(n as f32) }
+    fn id(self) -> usize { same(self.lane(0) as usize, self.lane(3) as usize) }
+}
+
+impl V for Simd<u8, 32> {
+    fn mk(n: usize) -> Simd<u8, 32> { Simd.splat(n as u8) }
+    fn id(self) -> usize { same(self.lane(0) as usize, self.lane(31) as usize) }
+}
+
+impl V for Simd<i64, 8> {
+    fn mk(n: usize) -> Simd<i64, 8> { Simd.splat(n as i64) }
+    fn id(self) -> usize { same(self.lane(0) as usize, self.lane(7) as usize) }
+}
+
+impl V for Kind {
+    fn mk(n: usize) -> Kind
+        needs Alloc
+    {
+        match n % 5 {
+            0 => No,
+            1 => Text(NAMES[n]),
+            2 => Many { k: n as u8, v: [n].to_vec().leak() },
+            3 => Wide([n as u64; 5]),
+            _ => Bit(n > 5)
+        }
+    }
+    fn id(self) -> usize {
+        match self {
+            No => 0,
+            Text(s) => name_of(s),
+            Many { k, v } => same(k as usize, v[0]),
+            Wide(a) => same(a[0] as usize, a[4] as usize),
+            Bit(b) => if b { 9 } else { 4 }
+        }
+    }
+}
+
+impl V for Plain {
+    fn mk(n: usize) -> Plain { [P0, P1, P2, P3, P4, P5, P6, P7, P8, P9][n] }
+    fn id(self) -> usize {
+        match self {
+            P0 => 0,
+            P1 => 1,
+            P2 => 2,
+            P3 => 3,
+            P4 => 4,
+            P5 => 5,
+            P6 => 6,
+            P7 => 7,
+            P8 => 8,
+            P9 => 9
+        }
+    }
+}
+
+fn ids<T: V>(v: [T]) -> usize {
+    if v.len == 0 { return 907 };
+    for x in v { if x.id() != v[0].id() { return 908 } };
+    v[0].id()
+}
+
+fn lent<T: V>(n: usize) -> view T
+    needs Alloc
+{
+    many<T>(n)[0]
+}
+
+fn many<T: V>(n: usize) -> [T]
+    needs Alloc
+{
+    var v: Vec<T> = [];
+    for i in 0..1 + n % 3 { v.push(T.mk(n)) };
+    v.leak()
+}
+
+impl<T: V> V for [T] {
+    fn mk(n: usize) -> [T]
+        needs Alloc
+    {
+        many(n)
+    }
+    fn id(self) -> usize { ids(self) }
+}
+
+impl<T: V> V for [T; 3] {
+    fn mk(n: usize) -> [T; 3]
+        needs Alloc
+    {
+        [T.mk(n), T.mk(n), T.mk(n)]
+    }
+    fn id(self) -> usize { ids(self[..]) }
+}
+
+impl<T: V> V for [T; 1] {
+    fn mk(n: usize) -> [T; 1]
+        needs Alloc
+    {
+        [T.mk(n)]
+    }
+    fn id(self) -> usize { ids(self[..]) }
+}
+
+impl<T: V> V for Option<T> {
+    fn mk(n: usize) -> Option<T>
+        needs Alloc
+    {
+        if n % 4 == 0 { None } else { Some(T.mk(n)) }
+    }
+    fn id(self) -> usize { if self is Some(x) { x.id() } else { 100 } }
+}
+
+impl<T: V> V for Vec<T> {
+    fn mk(n: usize) -> Vec<T>
+        needs Alloc
+    {
+        [T.mk(n), T.mk(n)]
+    }
+    fn id(self) -> usize { ids(self[..]) }
+}
+
+impl<T: V> V for Box<T> {
+    fn mk(n: usize) -> Box<T>
+        needs Alloc
+    {
+        Box.new(T.mk(n))
+    }
+    fn id(self) -> usize { self.contents().id() }
+}
+
+impl<T: V> V for (u8, T) {
+    fn mk(n: usize) -> (u8, T)
+        needs Alloc
+    {
+        (n as u8, T.mk(n))
+    }
+    fn id(self) -> usize { self.1.id() * 10 + self.0 as usize }
+}
+
+impl<T: V> V for (T, bool, T) {
+    fn mk(n: usize) -> (T, bool, T)
+        needs Alloc
+    {
+        (T.mk(n), n % 2 == 1, T.mk(n))
+    }
+    fn id(self) -> usize { same(self.0.id(), self.2.id()) * 2 + if self.1 { 1 } else { 0 } }
+}
+
+impl<T: V> V for Duo<T> {
+    fn mk(n: usize) -> Duo<T>
+        needs Alloc
+    {
+        Duo { x: T.mk(n), y: T.mk(n) }
+    }
+    fn id(self) -> usize { same(self.x.id(), self.y.id()) }
+}
+
+impl<T: V> V for Mid<T> {
+    fn mk(n: usize) -> Mid<T>
+        needs Alloc
+    {
+        Mid { k: n as u8, v: T.mk(n), e: n as u16 }
+    }
+    fn id(self) -> usize { self.v.id() * 10 + same(self.k as usize, self.e as usize) }
+}
+
+impl<T: V> V for En<T> {
+    fn mk(n: usize) -> En<T>
+        needs Alloc
+    {
+        match n % 3 { 0 => Not, 1 => One(T.mk(n)), _ => Two { a: n as u8, b: T.mk(n) } }
+    }
+    fn id(self) -> usize {
+        match self {
+            Not => 200,
+            One(x) => 300 + x.id(),
+            Two { a, b } => 400 + b.id() * 10 + a as usize
+        }
+    }
+}
+
+impl<T: V> V for (any Gives<T>) {
+    fn mk(n: usize) -> any Gives<T>
+        needs Alloc
+    {
+        Shut { v: T.mk(n), k: 1 }
+    }
+    fn id(self) -> usize { self.give() }
+}
+
+@noinline
+fn put<T>(mut p: T, move v: T) { p = move v }
+
+fn put_near<T>(mut p: T, move v: T) { p = move v }
+@noinline
+fn trade<T>(mut p: T, move v: T) -> T { replace(mut p, move v) }
+
+fn trade_near<T>(mut p: T, move v: T) -> T { replace(mut p, move v) }
+@noinline
+fn turn<T>(mut a: T, mut b: T) { swap(mut a, mut b) }
+
+fn first<T>(mut b: Duo<T>) -> mut T { b.x }
+@noinline
+fn one_of<T>(mut b: Duo<T>, left: bool) -> mut T { if left { b.x } else { b.y } }
+
+fn maybe<T>(mut b: Duo<T>, there: bool) -> Option<mut T> {
+    if there { Some(mut b.y) } else { None }
+}
+
+fn at<T>(mut l: [T], i: usize) -> mut T { l[i] }
+@noinline
+fn with<T>(mut p: T, f: fn(mut T)) { f(mut p) }
+
+fn with_near<T>(mut p: T, f: fn(mut T)) { f(mut p) }
+@noinline
+fn taking<T>(mut p: T, move v: T, f: fn(mut T, move T)) { f(mut p, move v) }
+
+@noinline
+fn through<T>(move v: T) -> T { move v }
+
+@noinline
+fn chosen<T>(move a: T, move b: T, left: bool) -> T { if left { move a } else { move b } }
+
+struct Oops<T> { k: u8, v: T }
+
+@noinline
+fn thrown<T>(move v: T, there: bool) -> T
+    fails Oops<T>
+{
+    if there { fail Oops { k: 3, v: move v } };
+    move v
+}
+
+fn handed<T>(move v: T, there: bool) -> T
+    fails Oops<T>
+{
+    let x = thrown(move v, there)?;
+    move x
+}
+
+@noinline
+fn may<T>(move v: T, there: bool) -> Option<T> { if there { Some(move v) } else { None } }
+
+@noinline
+fn result<T>(move v: T, there: bool) -> Result<T, Oops<T>> {
+    if there { Ok(move v) } else { Err(Oops { k: 4, v: move v }) }
+}
+
+@noinline
+fn made<T>(f: once fn() -> T) -> T { f() }
+
+fn each<T>(mut b: Duo<T>) -> Iter<mut T> { yield b.x; yield b.y }
+fn given<T>(move a: T, move b: T) -> Iter<T> { yield move a; yield move b }
+
+trait Holds<T> {
+    fn place(mut self) -> mut T
+    fn change(mut self, move v: T) -> T
+    fn turned(mut self) {}
+}
+
+impl<T> Holds<T> for Duo<T> {
+    fn place(mut self) -> mut T { self.y }
+    fn change(mut self, move v: T) -> T { replace(mut self.x, move v) }
+    fn turned(mut self) { swap(mut self.x, mut self.y) }
+}
+
+fn change_any<T>(mut h: any Holds<T> from v, move v: T) -> T { h.change(move v) }
+
+service Keep<T> {
+    fn change(move v: T) -> T
+    fn turned(move p: T) -> T from (self, p)
+}
+
+struct Keeper<T> { v: T, n: usize }
+
+impl<T> Keep<T> for Keeper<T> {
+    fn change(mut self, move v: T) -> T { self.n += 1; replace(mut self.v, move v) }
+    fn turned(mut self, move p: T) -> T from (self, p) {
+        var q = move p;
+        swap(mut self.v, mut q);
+        move q
+    }
+}
+
+@noinline
+fn eight<T>(
+    move a: T,
+    move b: T,
+    move c: T,
+    move d: T,
+    move e: T,
+    move f: T,
+    move g: T,
+    move h: T
+) -> T { move h }
+
+@noinline
+fn nine<T>(move a: T, p: u8, move b: T, q: u32, move c: T, r: usize, move d: T, s: f64) -> Duo<T> {
+    if s > 4.0 && p == 1 && q == 2 && r == 3 {
+        Duo { x: move d, y: move b }
+    } else {
+        Duo { x: move a, y: move c }
+    }
+}
+
+@noinline
+fn round<T>(mut a: T, mut b: T, mut c: T) { swap(mut a, mut b); swap(mut b, mut c) }
+
+@noinline
+fn recur<T>(n: usize, move a: T, move b: T) -> T {
+    if n == 0 { move a } else { recur(n - 1, move b, move a) }
+}
+
+@noinline
+service Set<T> { fn set(move v: T) }
+
+struct Into<T> { into: mut T }
+impl<T> Set<T> for Into<T> { fn set(mut self, move v: T) { self.into = move v } }
+struct Late {}
+
+@noinline
+fn fails_late<T>(mut x: T, move v: T, move w: T) -> T
+    fails Late
+{
+    x = move v;
+    if size_of_name(3) { fail Late {} };
+    move w
+}
+
+@noinline
+fn size_of_name(n: usize) -> bool { NAMES[n].len == 5 }
+
+@noinline
+fn whole<T>(move v: T, there: bool) -> T
+    fails Oops<T>
+{
+    defer { let _ = there };
+    thrown(move v, there)?
+}
+
+@noinline
+fn ways<T: Copy>(t: (T, u8, T), n: usize) -> (T, T) { if n > 4 { (t.0, t.2) } else { (t.2, t.0) } }
+
+struct Trio<T> { a: T, n: u8, b: T }
+
+impl<T> Holds<T> for Trio<T> {
+    fn place(mut self) -> mut T { self.b }
+    fn change(mut self, move v: T) -> T { self.n += 1; replace(mut self.a, move v) }
+    fn turned(mut self) { swap(mut self.a, mut self.b) }
+}
+
+fn keeping<T: V>(move v: T) -> (move fn(usize) -> usize) from v
+    needs Alloc
+{
+    move |n| v.id()
+}
+
+@noinline
+fn far(n: usize) -> usize { n }
+
+@noinline
+fn row(tag: usize, a: [usize])
+    needs Out
+{
+    Out.print("{tag}");
+    for x in a { Out.print(" {x}") };
+    Out.println("")
+}
+
+fn mk<T: V>(n: usize) -> T
+    needs Alloc
+{
+    T.mk(n)
+}
+
+fn id_of<T: V>(x: T) -> usize { x.id() }
+@noinline
+fn seen<T: V>(x: T) -> usize { x.id() }
