@@ -1,0 +1,22 @@
+use std.signal.Signals
+use std.time.{millis, seconds}
+
+fn main()
+    needs Out, Signals, Io, Clock
+    fails IoError
+{
+    let outcome = Signals.until_stopped(
+        || {
+            defer {
+                Out.println("tidies up")
+                Out.flush()
+                Clock.pause(seconds(20))
+            }
+            Out.println("ready")
+            Out.flush()
+            Io.sleep(seconds(20))?
+        },
+        grace: millis(200)
+    )?
+    Out.println("stopped {outcome is None}")
+}

@@ -112,7 +112,7 @@ impl Signals for OsSignals {
             return end_later(nanos, number)
         }
         let timer = sys.end_by_signal_after(nanos, number)
-        sys.answer_signals_as_usual(watched.signals)
+        sys.let_signals_end(watched.signals)
         timer
     }
     fn relent(self, insisting: usize) {

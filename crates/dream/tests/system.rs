@@ -5,6 +5,7 @@ mod told;
 use dream_base::par::par_map;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString};
+use std::io::{BufRead, BufReader};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -44,6 +45,8 @@ unsafe extern "C" {
     fn setxattr(path: *const i8, name: *const i8, value: *const u8, size: usize, flags: i32) -> i32;
     fn getxattr(path: *const i8, name: *const i8, value: *mut u8, size: usize) -> isize;
     fn syscall(number: i64, ...) -> i64;
+    fn signal(number: i32, how: usize) -> usize;
+    fn kill(pid: i32, number: i32) -> i32;
 }
 
 const RING_SETUP: i64 = 425;
@@ -783,4 +786,32 @@ fn nothing_is_read_beside_a_text() {
     });
     let wrong: Vec<String> = wrong.into_iter().flatten().collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_program_that_was_started_with_ignored_signals_ends_when_it_is_told_to() {
+    const INTERRUPT: i32 = 2;
+    const IGNORED: usize = 1;
+    let own = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ignored");
+    std::fs::create_dir_all(&folder).unwrap();
+    let started = |source: &str| {
+        let mut command = Command::new(build(&folder, &own.join(source)));
+        unsafe {
+            command.pre_exec(|| {
+                signal(INTERRUPT, IGNORED);
+                Ok(())
+            });
+        }
+        command.stdout(Stdio::piped()).spawn().unwrap()
+    };
+    let twice = started("../../tests/run/told_to_stop.dream").wait_with_output().unwrap();
+    assert_eq!(String::from_utf8(twice.stdout).unwrap(), std::fs::read_to_string(own.join("../../tests/run/told_to_stop.expect")).unwrap());
+    let mut child = started("tests/system/ignored.dream");
+    let mut said = BufReader::new(child.stdout.take().unwrap()).lines();
+    assert_eq!(said.next().unwrap().unwrap(), "ready");
+    assert_eq!(unsafe { kill(child.id() as i32, INTERRUPT) }, 0);
+    assert_eq!(said.map(Result::unwrap).collect::<Vec<_>>(), ["tidies up"]);
+    assert_eq!(child.wait().unwrap().signal(), Some(INTERRUPT));
+    std::fs::remove_dir_all(&folder).unwrap();
 }

@@ -1660,6 +1660,14 @@ pub fn answer_signals_as_usual(signals: u64) {
     }
 }
 
+pub fn let_signals_end(signals: u64) {
+    if !on_windows() && !on_bsd() {
+        let usual = [0usize; 4]
+        each_signal(signals, |s| linux(13, s, slice_ptr(usual).address(), 0, 8, 0, 0))
+    }
+    answer_signals_as_usual(signals)
+}
+
 @internal
 pub fn tell_self(signal: usize) {
     if on_windows() {
