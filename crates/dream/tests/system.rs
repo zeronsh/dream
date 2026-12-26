@@ -1,12 +1,16 @@
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[path = "common/skipped.rs"]
+mod told;
 
 use dream_base::par::par_map;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString};
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use told::skipped;
 
 const TRACE_ME: i64 = 0;
 const PEEK_TEXT: i64 = 1;
@@ -39,6 +43,32 @@ unsafe extern "C" {
     fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
     fn setxattr(path: *const i8, name: *const i8, value: *const u8, size: usize, flags: i32) -> i32;
     fn getxattr(path: *const i8, name: *const i8, value: *mut u8, size: usize) -> isize;
+    fn syscall(number: i64, ...) -> i64;
+}
+
+const RING_SETUP: i64 = 425;
+const ASKED_FOR_A_RING: usize = 40;
+
+fn ring_of_std() -> std::io::Result<OwnedFd> {
+    let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/ring.dream")).unwrap();
+    let number = |name: &str| {
+        let text = source.lines().find_map(|l| l.strip_prefix(&format!("const {name}: u32 = "))).unwrap();
+        text.strip_prefix("0x").map_or_else(|| text.parse(), |digits| u32::from_str_radix(digits, 16)).unwrap()
+    };
+    let mut parameters = [0u32; 30];
+    (parameters[1], parameters[2]) = (number("COMPLETIONS"), number("SETUP_FLAGS"));
+    let ring = unsafe { syscall(RING_SETUP, number("ENTRIES") as usize, parameters.as_mut_ptr()) };
+    if ring < 0 { Err(std::io::Error::last_os_error()) } else { Ok(unsafe { OwnedFd::from_raw_fd(ring as i32) }) }
+}
+
+fn waits_for_a_ring() -> std::io::Result<()> {
+    for _ in 0..ASKED_FOR_A_RING {
+        if ring_of_std().is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    ring_of_std().map(drop)
 }
 
 const KEPT: [&CStr; 2] = [c"user.origin", c"system.posix_acl_access"];
@@ -287,6 +317,13 @@ fn what_reaches_the_system_stays_within_its_budget() {
             let verdict = if calls != wanted { "OTHER CALLS" } else if instructions > most { "SLOWER" } else { "" };
             row = (format!("{name} {instructions} {calls} {verdict}"), !verdict.is_empty());
             if !row.1 {
+                break;
+            }
+            if wanted.contains("ring_")
+                && let Err(why) = waits_for_a_ring()
+            {
+                skipped(&format!("the budget of `{name}`"), &format!("NOT MEASURED, the system gives no io_uring: {why}"));
+                row = (format!("{name} NOT MEASURED"), false);
                 break;
             }
         }
