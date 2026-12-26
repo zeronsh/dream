@@ -1,0 +1,65 @@
+error[E0502]: `l` points into memory that no longer exists
+  --> tests/fail/a_shorter_place_put_in_by_generic_code.dream:22:5
+   |
+20 |         put(none[..], mut l[0], mut c)
+   |         ------------------------------
+   |         |                           |
+   |         |                           `l` borrows `c` exclusively here
+   |         `c` ends with this block
+21 |     }
+22 |     l[0] += 1
+   |     ^^^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `l` points into memory that no longer exists
+  --> tests/fail/a_shorter_place_put_in_by_generic_code.dream:36:5
+   |
+34 |         change(none[..], mut l[0], mut c)
+   |         ---------------------------------
+   |         |                              |
+   |         |                              `l` borrows `c` exclusively here
+   |         `c` ends with this block
+35 |     }
+36 |     l[0] += 1
+   |     ^^^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores a view into `c` in `l`, which the caller keeps
+  --> tests/fail/a_shorter_place_put_in_by_generic_code.dream:44:5
+   |
+44 |     change(none[..], mut l[0], mut c)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view into `c` in `l`, which the caller keeps
+  --> tests/fail/a_shorter_place_put_in_by_generic_code.dream:51:5
+   |
+51 |     put(none[..], mut l[0], mut c)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = no `from` in the signature allows it: store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0502]: `p` is no longer the only access to what it borrows
+  --> tests/fail/a_shorter_place_put_in_by_generic_code.dream:62:5
+   |
+60 |     let p = mut at(mut l[..], 0)
+   |                        ----- `p` borrows `l` exclusively here
+61 |     let q = mut at(mut l[..], 0)
+   |                        - `l` is used directly here, which ends the exclusive borrow
+62 |     p += 1
+   |     ^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `p` is no longer the only access to what it borrows
+  --> tests/fail/a_shorter_place_put_in_by_generic_code.dream:77:9
+   |
+71 |     l.push(mut a)
+   |                - `p` borrows `a` exclusively here
+...
+76 |         a += 1
+   |         ------ `a` is used directly here, which ends the exclusive borrow
+77 |         p += 1
+   |         ^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+6 errors; `dream explain E0502` tells more

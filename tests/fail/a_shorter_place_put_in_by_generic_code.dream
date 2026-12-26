@@ -1,0 +1,81 @@
+struct Two<T> { first: T, second: T }
+
+trait Gives<T> { fn give(mut self) -> mut T }
+
+impl<T> Gives<T> for Two<T> { fn give(mut self) -> mut T { self.first } }
+
+fn put<T>(all: [T], mut x: T, move y: T) { x = move y }
+fn change<T>(all: [T], mut x: T, move y: T) { let old = replace(mut x, move y) }
+fn at<T>(mut l: [T], i: usize) -> mut T { l[i] }
+
+fn stored()
+    needs Alloc
+{
+    var a = 1usize
+    var l: Vec<mut usize> = []
+    l.push(mut a)
+    let none: Vec<mut usize> = []
+    if true {
+        var c = 3usize
+        put(none[..], mut l[0], mut c)
+    }
+    l[0] += 1
+}
+
+fn replaced()
+    needs Alloc
+{
+    var a = 1usize
+    var l: Vec<mut usize> = []
+    l.push(mut a)
+    let none: Vec<mut usize> = []
+    if true {
+        var c = 3usize
+        change(none[..], mut l[0], mut c)
+    }
+    l[0] += 1
+}
+
+fn into_a_given_list(mut l: Vec<mut usize>)
+    needs Alloc
+{
+    let none: Vec<mut usize> = []
+    var c = 3usize
+    change(none[..], mut l[0], mut c)
+}
+
+fn from_beside(mut l: Vec<mut usize>, mut c: usize)
+    needs Alloc
+{
+    let none: Vec<mut usize> = []
+    put(none[..], mut l[0], mut c)
+}
+
+fn a_place_twice()
+    needs Alloc
+{
+    var a = 1usize
+    var l: Vec<mut usize> = []
+    l.push(mut a)
+    let p = mut at(mut l[..], 0)
+    let q = mut at(mut l[..], 0)
+    p += 1
+    q += 1
+}
+
+fn a_place_past_its_owner()
+    needs Alloc
+{
+    var a = 1usize
+    var l: Vec<mut usize> = []
+    l.push(mut a)
+    var two: Two<mut usize>? = None
+    two = Some(Two { first: l.remove(0), second: l.remove(0) })
+    if two is Some(mut two) {
+        let p = mut two.give()
+        a += 1
+        p += 1
+    }
+}
+
+fn main() {}

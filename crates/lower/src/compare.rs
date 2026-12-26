@@ -284,7 +284,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn builtin_method(&mut self, method: DefId, targs: Tys, args: &[Arg], l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
-        let ops = self.arguments(args);
+        let ops = self.arguments(Callee::Fn { def: method, args: targs }, args);
         self.builtin_with(method, targs, ops, l, dst, on_fail)
     }
     pub fn builtin_with(&mut self, method: DefId, targs: Tys, ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {

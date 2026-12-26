@@ -548,6 +548,12 @@ impl<'a> Fcx<'a> {
             Mode::Mut => {
                 let v = self.expr(g.value, to);
                 let v = self.to_change(v);
+                if let ExprKind::Coerce(Coercion::Through, x) = self.body.exprs[v].kind
+                    && self.is_place(x)
+                    && self.shallow_ty(x) == self.s.infer.shallow(to)
+                {
+                    return x;
+                }
                 let v = self.lent_by_call(v);
                 match self.shallow_ty(v).kind() {
                     TyKind::MutRef(x) if self.s.infer.unify(x, to) => v,

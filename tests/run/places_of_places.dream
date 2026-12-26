@@ -1,0 +1,148 @@
+struct Heavy { name: String, more: [usize; 5] }
+struct Two<T> { first: T, second: T }
+struct Kept<T> { change: move fn(mut T) }
+
+type Change<T> = fn(mut T)
+
+trait Gives<T> { fn give(mut self) -> mut T }
+
+trait Holds {
+    type Item
+
+    fn item(mut self) -> mut Self.Item
+}
+
+trait Visits<T> { fn visit(mut self, f: fn(mut T)) }
+service Keep<T> { fn with(move f: move fn(mut T)) }
+
+impl<T> Gives<T> for Two<T> { fn give(mut self) -> mut T { self.first } }
+
+impl<T> Holds for Two<T> {
+    type Item = T
+
+    fn item(mut self) -> mut T { self.second }
+}
+
+impl<T> Two<T> {
+    fn at(mut self, i: usize) -> mut T { if i == 0 { self.first } else { self.second } }
+}
+
+impl<T> Visits<T> for Two<T> {
+    fn visit(mut self, f: fn(mut T)) { f(mut self.second) }
+}
+
+impl<T> Keep<T> for Two<T> { fn with(mut self, move f: move fn(mut T)) { f(mut self.second) } }
+
+fn each<T>(mut l: [T], f: fn(mut T)) { for mut x in mut l { f(mut x) } }
+fn one<T>(mut x: T, f: fn(mut T)) { f(mut x) }
+fn deep<T>(mut l: [T], f: Change<T>) { each(mut l, |mut x| one(mut x, f)) }
+fn at<T>(mut l: [T], i: usize) -> mut T { l[i] }
+fn last<T>(mut l: [T]) -> mut T { at(mut l, l.len - 1) }
+fn by_a_field<T>(k: Kept<T>, mut l: [T]) { for mut x in mut l { (k.change)(mut x) } }
+fn by_a_bound<T, G: Gives<T>>(mut g: G) -> mut T { g.give() }
+
+fn dynamic(mut g: any Gives<mut usize>) {
+    let p = mut g.give()
+    p += 1000
+}
+
+fn visited(mut v: any Visits<mut usize>) { v.visit(|mut p| p += 5000) }
+fn put<T>(all: [T], mut x: T, move y: T) { x = move y }
+
+fn kept()
+    needs Keep<mut usize>
+{
+    Keep.with(move |mut p| p *= 2)
+}
+
+fn numbers()
+    needs Alloc, Out
+{
+    var a = 1usize
+    var b = 2usize
+    var c = 3usize
+    if true {
+        var l: Vec<mut usize> = []
+        l.push(mut a)
+        l.push(mut b)
+        each(mut l[..], |mut p| p += 10)
+        deep(mut l[..], |mut p| p *= 2)
+        let more: Kept<mut usize> = Kept { change: move |mut p| p += 1 }
+        by_a_field(more, mut l[..])
+        let p = mut at(mut l[..], 0)
+        p += 100
+        let q = mut last(mut l[..])
+        q += 200
+        one<mut usize>(mut l[0], |mut p| p += 1)
+        let none: Vec<mut usize> = []
+        put(none[..], mut l[0], mut c)
+        l[0] += 40
+        each(mut l[..], |mut p| Out.print("{p} "))
+    }
+    Out.println("{a} {b} {c}")
+}
+
+fn behind_traits()
+    needs Alloc, Out
+{
+    var a = 1usize
+    var b = 2usize
+    if true {
+        var l: Vec<mut usize> = []
+        l.push(mut b)
+        l.push(mut a)
+        var two: Two<mut usize> = Two { first: l.remove(1), second: l.remove(0) }
+        let p = mut two.give()
+        p += 10
+        let q = mut two.item()
+        q += 20
+        let r = mut two.at(1)
+        r += 30
+        let s = mut by_a_bound(mut two)
+        s += 100
+        dynamic(mut two)
+        visited(mut two)
+        two.visit(|mut p| p += 1)
+        provide Keep<mut usize> = move two
+        kept()
+    }
+    Out.println("{a} {b}")
+}
+
+fn others()
+    needs Alloc, Out
+{
+    var name = "one".to_string()
+    var heavy = Heavy { name: "two".to_string(), more: [1; 5] }
+    var numbers = [1usize, 2, 3]
+    var some: String? = None
+    if true {
+        var names: Vec<mut String> = []
+        names.push(mut name)
+        each(mut names[..], |mut s| s.push_str("!"))
+        let s = mut last(mut names[..])
+        s.push_str("?")
+        var heavies: Vec<mut Heavy> = []
+        heavies.push(mut heavy)
+        each(mut heavies[..], |mut h| h.more[4] = 7)
+        let h = mut last(mut heavies[..])
+        h.name.push_str("+")
+        var slices: Vec<mut [usize]> = []
+        slices.push(mut numbers[1..])
+        each(mut slices[..], |mut s| s[0] = 50)
+        let s = mut last(mut slices[..])
+        s[1] = s.len
+        var maybe: Vec<mut String?> = []
+        maybe.push(mut some)
+        each(mut maybe[..], |mut o| o = Some("now".to_string()))
+    }
+    Out.println("{name} {heavy.name} {heavy.more:?} {numbers:?} {some:?}")
+}
+
+fn main()
+    needs Alloc, Out
+{
+    numbers()
+    behind_traits()
+    others()
+}

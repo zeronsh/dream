@@ -37,7 +37,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let def = self.freeing(def, targs, args);
                 let lends = !jumps && self.lends_its_alloc(e, def, targs);
                 self.tell_items_left(e, def, targs, args);
-                let r = self.call_fn(def, targs, args, (jumps, lends, lending), unmet, l, dst, on_fail);
+                let r = self.call_fn(callee, def, targs, args, (jumps, lends, lending), unmet, l, dst, on_fail);
                 self.note_whose_items(def, args, r);
                 self.tell_made_without_an_owner(e, def);
                 r
@@ -48,7 +48,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 match self.resolve_trait(method, targs) {
                     Some((d, a)) => {
                         let lends = !jumps && self.lends_its_alloc(e, d, a);
-                        let r = self.call_fn(d, a, args, (jumps, lends, lending), unmet, l, dst, on_fail);
+                        let r = self.call_fn(callee, d, a, args, (jumps, lends, lending), unmet, l, dst, on_fail);
                         self.tell_made_without_an_owner(e, d);
                         r
                     }
@@ -59,7 +59,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let service = self.mono(service);
                 let targs = self.type_arguments(method, targs);
                 let node = self.env_find(service);
-                let mut ops = self.arguments(args);
+                let mut ops = self.arguments(callee, args);
                 if let Some((def, args)) = self.unmet(e, method, targs) {
                     self.check_requirements(def, args, &mut ops);
                 }
@@ -74,7 +74,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if let ExprKind::Local(l) = self.kind(v) {
                     self.note_taken(l, v);
                 }
-                let ops = self.arguments(args);
+                let ops = self.arguments(callee, args);
                 self.jumping = jumps;
                 self.call_value(p, vl, ops, l, dst, on_fail)
             }
@@ -86,11 +86,37 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let args = self.mono_list(args);
         abi::with_passing_errors(self.cx, def, args)
     }
-    pub fn arguments(&mut self, args: &[Arg]) -> Vec<Operand> {
+    fn takes_this_place(&mut self, callee: Callee, i: usize, given: Ty) -> bool {
+        let wanted = match callee {
+            Callee::Fn { def, args } | Callee::Trait { method: def, args, .. } | Callee::Service { method: def, args, .. } => self.cx.p.sig(def).params.get(i).map(|q| q.ty.subst(args)),
+            Callee::Value(v) => {
+                let mut t = self.body().exprs[v].ty;
+                while let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {
+                    t = x;
+                }
+                if let TyKind::Param(k, _) = t.kind()
+                    && let Some(GenericKind::Implicit(f)) = self.cx.p.sig(self.frames[self.fr].def).generics.params.get(k as usize).map(|q| q.kind)
+                {
+                    t = f;
+                }
+                match t.kind() {
+                    TyKind::Fn(f) => f.params.get(i).map(|q| q.1),
+                    TyKind::Closure(_, id, _) => self.body().closures.raw.get(id as usize).and_then(|c| c.params.get(i)).map(|q| self.body().locals[q.local].ty),
+                    _ => None,
+                }
+            }
+        };
+        wanted.is_some_and(|t| self.mono(t) == given)
+    }
+    pub fn arguments(&mut self, callee: Callee, args: &[Arg]) -> Vec<Operand> {
         let mut ops = Vec::with_capacity(args.len());
         let loose = self.loose.len();
         order::arguments(args, &mut |i, _, x| {
-            let mut o = self.argument(x, args[i].mode);
+            let as_it_is = args[i].mode == Mode::Mut && matches!(self.body().exprs[x].ty.kind(), TyKind::MutRef(_)) && {
+                let given = self.type_of(x);
+                self.takes_this_place(callee, i, given)
+            };
+            let mut o = if as_it_is { self.changed_argument(x, true) } else { self.argument(x, args[i].mode) };
             if o.mode == Mode::Move
                 && let Place::Mem(a) = o.place
                 && a.refilled
@@ -184,18 +210,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 };
                 Operand { place: p, lay: l, mode }
             }
-            Mode::Mut => {
-                let p = if self.is_place(e) { self.place(e) } else { self.changeable(e) };
-                let (p, l) = match l.ty.kind() {
-                    TyKind::MutRef(t) => self.through_to(p, l, Some(t)),
-                    _ => (p, l),
-                };
-                let p = match p {
-                    Place::Val(v) if !l.zero() && !matches!(l.ty.kind(), TyKind::Slice(_)) => self.new_vars(l, &v),
-                    _ => p,
-                };
-                Operand { place: p, lay: l, mode }
-            }
+            Mode::Mut => self.changed_argument(e, false),
             Mode::Move => {
                 let p = self.eval(e, None);
                 let p = match p {
@@ -213,6 +228,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
+    fn changed_argument(&mut self, e: ExprId, as_it_is: bool) -> Operand {
+        let l = self.lay_of(e);
+        let p = if self.is_place(e) { self.place(e) } else { self.changeable(e) };
+        let (p, l) = match l.ty.kind() {
+            TyKind::MutRef(t) if !as_it_is && matches!(self.body().exprs[e].ty.kind(), TyKind::MutRef(_)) => self.through_to(p, l, Some(t)),
+            _ => (p, l),
+        };
+        let p = match p {
+            Place::Val(v) if !l.zero() && !matches!(l.ty.kind(), TyKind::Slice(_)) => self.new_vars(l, &v),
+            _ => p,
+        };
+        Operand { place: p, lay: l, mode: Mode::Mut }
+    }
     pub fn changeable(&mut self, e: ExprId) -> Place {
         let l = self.lay_of(e);
         match self.kind(e) {
@@ -236,7 +264,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
-    pub fn call_fn(&mut self, def: DefId, targs: Tys, args: &[Arg], (jumps, lends, lending): (bool, bool, bool), unmet: Option<(DefId, Tys)>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+    pub fn call_fn(&mut self, callee: Callee, def: DefId, targs: Tys, args: &[Arg], (jumps, lends, lending): (bool, bool, bool), unmet: Option<(DefId, Tys)>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         let sig = self.cx.p.sig(def);
         if sig.flavor == FnFlavor::Ghost {
             if l.zero() {
@@ -277,7 +305,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.append_to(text, parts, room);
             return self.give_back_loose(args[1].value, loose, Self::unit(), unit, None);
         }
-        let mut ops = self.arguments(args);
+        let mut ops = self.arguments(callee, args);
         if self.reads_a_package(def) {
             let is_written = matches!(self.kind(args[0].value), ExprKind::Str(_));
             let at = if is_written { self.body().exprs[args[0].value].span } else { self.b.span };

@@ -1550,7 +1550,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 self.with_scratch(init, |s| {
                     let l = s.lay_of(init);
-                    let named = |s: &mut Self| if mode == Mode::Mut { s.operand(init).0 } else { s.eval(init, None) };
+                    let named = |s: &mut Self| if mode == Mode::Mut { s.operand_to(init, Some(l.ty)).0 } else { s.eval(init, None) };
                     if els.is_none() {
                         let loose = s.loose.len();
                         let p = named(s);
