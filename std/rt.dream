@@ -16,6 +16,7 @@ use std.leaks.MAKER_WORD
 use std.memory.{aligned_to, lasting, mine, ready}
 use std.room.Space
 use std.sys
+use std.thread.fork
 use std.traits.max
 use std.wasm
 use std.windows
@@ -726,7 +727,7 @@ fn start_worker(all: Tests, run: fn(usize), log: usize, section: usize, worker: 
         }
         all.only_copies.store(1)
     }
-    let child = sys.fork()
+    let child = fork()
     if child == 0 { test_worker(all, run, log) }
     if child > 0 && copied_for is Some(why) { tell_of_copies(why) }
     child

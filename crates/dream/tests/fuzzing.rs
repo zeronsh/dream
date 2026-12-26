@@ -184,6 +184,15 @@ fn a_run_of_a_simulated_world_that_a_signal_ends_says_so() {
 }
 
 #[test]
+fn what_a_program_has_not_yet_written_is_written_once_when_a_seed_panics() {
+    let dir = place("held", "fine.dream");
+    let text = "use std.io.OsOut\nuse std.sim.each_seed\n\ntest \"a\" {\n    provide Out = OsOut {}\n    Out.print(\"said|\")\n    each_seed(3) |_| { panic(\"in a child\") }\n}\n";
+    std::fs::write(dir.join("held.dream"), text).unwrap();
+    let (said, passed) = ran(&dir, &["test", "held.dream"]);
+    assert!(!passed && said.contains("panic: in a child") && said.matches("said|").count() == 1, "{said}");
+}
+
+#[test]
 fn no_more_tests_and_cases_run_at_once_than_asked_for() {
     let dir = place("alone", "alone.dream");
     for args in [&["test", "--again", "-j", "1", "alone.dream"][..], &["test", "-j", "1", "--fuzz=1", "alone.dream"]] {

@@ -478,6 +478,29 @@ fn the_threads_of_a_library_that_is_unloaded_give_back_what_they_kept() {
     });
 }
 
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[test]
+fn a_host_that_forks_calls_the_library_in_its_children() {
+    if !has("cc") {
+        return;
+    }
+    const LIBRARY: &str = "@trusted\n\nuse std.lock.Lock\nuse std.thread.par_workers\n\npub foreign type Tally { n: i32 }\n\npub foreign fn tally_new(n: i32) -> Tally { Tally { n } }\n\npub foreign fn tally_count(t: Tally) -> i32 { t.n }\n\npub foreign fn tally_free(move t: Tally) {}\n\npub foreign fn many() -> i32 {\n    provide Alloc = Heap {}\n    let numbers = (0..64usize).iter().collect()\n    var sum = 0usize\n    for n in numbers.par_map(|x| {\n        provide Alloc = Arena(1.kib)\n        let v: Vec<u8> = [1; 1000000]\n        v.len / 1000000 + x\n    }) { sum += n }\n    sum as i32\n}\n\npub foreign fn everyone() -> i32 {\n    provide Alloc = Heap {}\n    let sum = Lock.new(0i32)\n    par_workers(2, |_| { sum.change(|mut s| { s += 1 }) })\n    sum.read(|s| s)\n}\n";
+    const PROGRAM: &str = "#include <pthread.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <sys/wait.h>\n#include <unistd.h>\nint many(void);\nint everyone(void);\nvoid *tally_new(int n);\nint tally_count(const void *t);\nvoid tally_free(void *t);\nstatic volatile int done;\nstatic int kind;\nstatic int objects(int count) {\n    int right = 1;\n    void *t[300];\n    for (int r = 0; r < count; r++) {\n        for (int i = 0; i < 300; i++) t[i] = tally_new(i);\n        for (int i = 0; i < 300; i++) { right &= tally_count(t[i]) == i; tally_free(t[i]); }\n    }\n    return right;\n}\nstatic void *busy(void *x) { while (!done) if (kind & 8) objects(1); else many(); return x; }\nint main(int n, char **given) {\n    int beside = atoi(given[1]), rounds = atoi(given[2]), wrong = 0;\n    kind = atoi(given[3]);\n    void *old = tally_new(77);\n    many();\n    int all = everyone();\n    pthread_t t[4];\n    for (int k = 0; k < beside; k++) pthread_create(&t[k], 0, busy, 0);\n    for (int r = 0; r < rounds; r++) {\n        pid_t c = fork();\n        if (!c) {\n            alarm(20);\n            int right = (!(kind & 1) || many() == 2080) && (!(kind & 2) || everyone() == all);\n            if (kind & 8) right &= tally_count(old) == 77 && objects(20) && tally_count(old) == 77;\n            if (kind & 4) exit(!right);\n            _exit(!right);\n        }\n        int s = 1;\n        if (c < 0 || waitpid(c, &s, 0) != c || s != 0) { wrong++; break; }\n    }\n    done = 1;\n    for (int k = 0; k < beside; k++) pthread_join(t[k], 0);\n    printf(\"%d\", wrong);\n}\n";
+    const KINDS: [[&str; 3]; 7] = [["0", "20", "1"], ["0", "20", "2"], ["0", "20", "4"], ["0", "20", "7"], ["3", "60", "3"], ["3", "60", "7"], ["3", "60", "8"]];
+    par_map(2, 1, |i| {
+        let dir = folder(&format!("forked-host-{i}"), &repository().join("tests/foreign/library"));
+        std::fs::write(dir.join("u.dream"), LIBRARY).unwrap();
+        std::fs::write(dir.join("p.c"), PROGRAM).unwrap();
+        let mut args = vec!["build", "--accept-assume", "u.dream", "-o", "libu.so"];
+        args.extend(MODES[i]);
+        good(dream(&dir, &args), "libu.so");
+        good(run("cc", &["-Wall", "-pthread", "p.c", "-L.", "-lu", BESIDE_IT, "-o", "p"], &dir), "cc");
+        for kind in KINDS {
+            assert_eq!(good(run("./p", &kind, &dir), "the program"), "0", "{kind:?}");
+        }
+    });
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_thread_of_c_ends_with_the_threads_that_worked_for_it() {

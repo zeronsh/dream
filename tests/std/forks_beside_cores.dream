@@ -1,0 +1,23 @@
+use std.cores.Cores
+use std.sim.each_seed
+use std.sync.Atomic
+
+fn use_up() -> usize {
+    provide Alloc = Arena(1.kib)
+    var all: Vec<Vec<u8>> = []
+    for _ in 0..4 { all.push([1; 3000000]) }
+    all.len
+}
+
+test "seeds run beside other cores that take and give back memory" {
+    provide Alloc = SharedArena.new()
+    let is_done = Atomic.new(0u32)
+    provide Io = Cores.new(4)
+    Io.both(
+        || { Io.each((0..3usize).iter(), 3) |_| { while is_done.load() == 0 { let _ = use_up() } }? },
+        || {
+            for _ in 0..200 { each_seed(1) |_| { expect use_up() == 4 } }
+            is_done.store(1)
+        }
+    )?
+}

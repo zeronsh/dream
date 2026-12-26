@@ -499,6 +499,7 @@ struct Helper {
     counter: usize
     bell: usize
     next: usize
+    is_there: usize
     invariant next == 0 || lasting(int_to_ptr<Helper>(next), 1)
 }
 
@@ -506,7 +507,8 @@ struct Helper {
 fn idle_helper() -> usize
     ensures result == 0 || lasting(int_to_ptr<Helper>(result), 1)
 {
-    thread_ptr().add(HELPER_WORD).load()
+    let at = thread_ptr().add(HELPER_WORD).load()
+    if at != 0 && int_to_ptr<Helper>(at).peek().is_there == 0 { 0 } else { at }
 }
 
 @internal
@@ -571,6 +573,8 @@ fn new_helper() -> usize
         return 0
     }
     let helper = int_to_ptr<Helper>(memory as usize)
+    sys.wipe_on_fork(helper.address(), 4096)
+    addr_of(helper.place().is_there).store(1)
     addr_of(helper.place().counter).store(counter as usize)
     addr_of(helper.place().bell).store(bell as usize)
     if start_thread(fn_addr(help), helper.address()) { return helper.address() }

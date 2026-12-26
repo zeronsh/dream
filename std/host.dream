@@ -6,16 +6,17 @@ use std.attached.attach
 use std.c.{CStr, Foreign, Function, Outside}
 use std.cpu.pause
 use std.intrinsics.{
-    addr_of, align_of, atomic_add, atomic_load, atomic_peek, atomic_put, atomic_store, atomic_sub,
-    atomic_xchg, in_library, int_to_ptr, on_windows, ptr_set, size_of, slice_from_raw, slice_ptr,
+    addr_of, align_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put, atomic_store,
+    atomic_sub, atomic_xchg, in_library, int_to_ptr, on_windows, ptr_set, size_of, slice_from_raw, slice_ptr,
     str_bytes, thread_ptr, trap
 }
 use std.lock.leave_behind
-use std.memory.{aligned_to, mine, ready}
+use std.memory.{aligned_to, lasting, mine, ready}
 use std.rt.{
     map_memory, out_of_memory, panic, report, unmap_memory, write_bytes, write_pending_output
 }
 use std.string.String
+use std.sys
 use std.traits.Release
 use std.windows
 use std.vec.Vec
@@ -41,6 +42,7 @@ const TELLING_WORD: usize = 170
 const TELLER_IN_LIBRARY: usize = 16
 const SEATS_AT_ONCE: usize = 65536
 const EMPTY_BEFORE_REUSE: usize = 1024
+const FREE_BYTES: usize = 4096
 
 foreign let teller: usize = 0
 
@@ -52,23 +54,22 @@ foreign let taker: usize = 0
 
 foreign let has_memory: bool = false
 
-foreign let turn: u32 = 0
-
 foreign let blocks: usize = 0
 
-foreign let unused: usize = 0
-
-foreign let unused_end: usize = 0
-
-foreign let longest_empty: usize = 0
-
-foreign let last_empty: usize = 0
-
-foreign let empty: usize = 0
+foreign let free_seats: usize = 0
 
 struct Seat {
     state: u64
     home: usize
+}
+
+struct Free {
+    turn: u32
+    unused: usize
+    unused_end: usize
+    longest_empty: usize
+    last_empty: usize
+    empty: usize
 }
 
 struct Answer {
@@ -92,53 +93,73 @@ pub struct Held<T> {
 
 fn seat_at(place: usize) -> ptr<Seat> { int_to_ptr<Seat>(place) }
 
-fn take_turn() {
-    while atomic_xchg(turn(), 1u32) != 0 {
-        while atomic_load(turn()) != 0 { pause() }
+fn free_now() -> ptr<Free>
+    ensures lasting(result, 1)
+{
+    let known = atomic_load(free_seats())
+    if known != 0 { return int_to_ptr<Free>(known) }
+    let fresh = map_memory(FREE_BYTES)
+    sys.wipe_on_fork(fresh, FREE_BYTES)
+    let (before, is_first) = atomic_cas(free_seats(), 0usize, fresh)
+    if is_first { return int_to_ptr<Free>(fresh) }
+    unmap_memory(fresh, FREE_BYTES)
+    int_to_ptr<Free>(before)
+}
+
+fn take_turn(turn: ptr<u32>)
+    requires lasting(turn, 1)
+{
+    while atomic_xchg(turn, 1u32) != 0 {
+        while atomic_load(turn) != 0 { pause() }
     }
 }
 
-fn end_turn() { atomic_store(turn(), 0u32) }
-
 @noinline
 fn sit(state: u64, home: usize) -> usize {
-    take_turn()
-    var place = longest_empty().load()
-    if place != 0 && (empty().load() >= EMPTY_BEFORE_REUSE) {
-        longest_empty().store(addr_of(seat_at(place).place().home).load())
-        empty().store(empty().load() - 1)
+    let free = free_now()
+    let turn = addr_of(free.place().turn)
+    take_turn(turn)
+    let (longest, empty) = (addr_of(free.place().longest_empty), addr_of(free.place().empty))
+    let (unused, end) = (addr_of(free.place().unused), addr_of(free.place().unused_end))
+    var place = longest.load()
+    if place != 0 && empty.load() >= EMPTY_BEFORE_REUSE {
+        longest.store(addr_of(seat_at(place).place().home).load())
+        empty.store(empty.load() - 1)
     } else {
-        place = unused().load()
-        if place == unused_end().load() {
+        place = unused.load()
+        if place == end.load() {
             let block = map_memory(SEATS_AT_ONCE)
             int_to_ptr<usize>(block).store(blocks().load())
             blocks().store(block)
             place = block +% size_of<Seat>()
-            unused_end().store(block +% SEATS_AT_ONCE)
+            end.store(block +% SEATS_AT_ONCE)
             if on_windows() {
                 let go: foreign fn() = seats_go
                 windows.when_unloaded(go.address())
             }
         }
-        unused().store(place +% size_of<Seat>())
+        unused.store(place +% size_of<Seat>())
     }
     seat_at(place).store(Seat { state, home })
-    end_turn()
+    atomic_store(turn, 0u32)
     place
 }
 
 @noinline
 fn leave_empty(place: usize) {
-    take_turn()
+    let free = free_now()
+    let turn = addr_of(free.place().turn)
+    take_turn(turn)
+    let (last, empty) = (addr_of(free.place().last_empty), addr_of(free.place().empty))
     seat_at(place).store(Seat { state: GONE, home: 0 })
-    if empty().load() == 0 {
-        longest_empty().store(place)
+    if empty.load() == 0 {
+        addr_of(free.place().longest_empty).store(place)
     } else {
-        addr_of(seat_at(last_empty().load()).place().home).store(place)
+        addr_of(seat_at(last.load()).place().home).store(place)
     }
-    last_empty().store(place)
-    empty().store(empty().load() + 1)
-    end_turn()
+    last.store(place)
+    empty.store(empty.load() + 1)
+    atomic_store(turn, 0u32)
 }
 
 foreign fn seats_go() { give_up_seats() }
@@ -151,9 +172,10 @@ pub fn give_up_seats() {
         unmap_memory(block, SEATS_AT_ONCE)
         block = next
     }
-    for place in [blocks(), unused(), unused_end(), longest_empty(), last_empty(), empty()] {
-        place.store(0)
-    }
+    let free = free_seats().load()
+    if free != 0 { unmap_memory(free, FREE_BYTES) }
+    blocks().store(0)
+    free_seats().store(0)
 }
 
 @cold

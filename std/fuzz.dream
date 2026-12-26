@@ -16,6 +16,7 @@ use std.rt.{
 }
 use std.sample.{Sample, write_text}
 use std.sys
+use std.thread.fork
 use std.wasm
 use std.tape.{Tape, Taken, head_of_bytes, is_bytes, is_signed, tape_address, use_tape, words_of}
 use std.windows
@@ -1521,7 +1522,7 @@ fn start_job(shared: Shared, who: usize, job: Job, enter: Entered, log: usize) -
         let seat = windows.FOR_CASES * windows.SEATS_OF_KIND + who
         return windows.start_seat(section, seat, if log == NONE { 2 } else { log })
     }
-    let child = sys.fork()
+    let child = fork()
     if child == 0 {
         if log != NONE { sys.become(log, 2) }
         work(shared, who, enter)

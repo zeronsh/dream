@@ -5,12 +5,14 @@ use std.intrinsics.{
     int_to_ptr, is_associative, on_libc, on_macos, on_wasm, on_windows, pause, publish, size_of,
     slice_ptr, switch_stack, thread_ptr
 }
-use std.alloc.{before_a_rest, empty_cache, share_cache}
+use std.alloc.{
+    before_a_rest, empty_cache, forget_what_others_kept, share_cache, turn_of_pool
+}
 use std.crowd
 use std.crowd.Crowd
 use std.option.Option
 use std.orders
-use std.rt.{cpu_count, map_memory, patience, refuse, unmap_memory, write_pending_output}
+use std.rt.{cpu_count, exit, map_memory, patience, refuse, unmap_memory, write_pending_output}
 use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
 use std.crew.{Slip, drop_in, is_let_go}
 use std.os.{IoError, check}
@@ -29,6 +31,7 @@ const SCRATCH_START_WORD: usize = 11
 const MIDDLE_WORD: usize = 12
 const INDEX_SHIFT: u32 = usize.BITS - 16
 const POOL_WORD: usize = 14
+const HELPER_WORD: usize = 210
 const CPU_FEATURES_WORD: usize = 16
 const ASK_CPU_WORD: usize = 218
 const CLOCK_WORD: usize = 18
@@ -44,7 +47,6 @@ const FIRST_WORD: usize = 29
 const SHARED_POOL_WORD: usize = 31
 const MAPPED_WORD: usize = 200
 const ROOM_WORDS: usize = 256
-const POOL_TURN_WORD: usize = 202
 const KEPT_BYTES: usize = 2048
 const MOST_CORES: usize = 1024
 const NEXT_WORD: usize = 203
@@ -313,7 +315,7 @@ fn take_room() -> Room
     ensures result.at != 0
 {
     let first = first_block()
-    let turn = first.add(POOL_TURN_WORD).cast<u32>()
+    let turn = turn_of_pool()
     take_turn(turn)
     let rooms = room_kept_at(first.add(ROOMS_WORD))
     let room = rooms.load()
@@ -345,7 +347,7 @@ fn give_room(room: Room)
     let mapped = block.add(MAPPED_WORD)
     let (base, total) = (mapped.load(), mapped.add(1).load())
     let first = first_block()
-    let turn = first.add(POOL_TURN_WORD).cast<u32>()
+    let turn = turn_of_pool()
     let count = first.add(ROOMS_COUNT_WORD)
     if atomic_peek(count) >= MOST_ROOMS {
         room.unmap()
@@ -708,18 +710,37 @@ fn pool() -> ptr<Pool>
     ensures lasting(result, 1)
 {
     let word = thread_ptr().add(POOL_WORD)
-    if in_library() { share_cache() }
-    if word.load() == 0 { word.store(shared_pool()) }
+    if !has_threads(word) { word.store(shared_pool()) }
     pool_at(word.load())
 }
 
+@inline
+fn has_threads(word: ptr<usize>) -> bool
+    requires lasting(word, 1)
+{
+    word.load() != 0 && pool_at(word.load()).peek().workers != 0
+}
+
+@internal
+pub fn fork() -> isize {
+    write_pending_output()
+    let child = sys.fork()
+    if child == 0 {
+        let word = thread_ptr().add(POOL_WORD)
+        if word.load() != 1 { word.store(0) }
+        first_block().add(SHARED_POOL_WORD).store(0)
+        if on_libc() { thread_ptr().add(HELPER_WORD).store(0) }
+        forget_what_others_kept()
+    }
+    child
+}
+
 fn shared_pool() -> usize {
-    let first = first_block()
-    let turn = first.add(POOL_TURN_WORD).cast<u32>()
-    let word = first.add(SHARED_POOL_WORD)
+    let word = first_block().add(SHARED_POOL_WORD)
+    let turn = turn_of_pool()
     take_turn(turn)
-    if word.load() == 0 {
-        first.add(END_WORD).store(fn_addr(end_threads))
+    if !has_threads(word) {
+        first_block().add(END_WORD).store(fn_addr(end_threads))
         word.store(new_pool())
     }
     let at = word.load()
@@ -729,6 +750,7 @@ fn shared_pool() -> usize {
 
 fn new_pool() -> usize {
     let p = pool_at(map_memory(4096))
+    sys.wipe_on_fork(p.address(), 4096)
     let room = sys.most_addresses()
     let wanted = min(min(cpu_count(), MOST_WORKERS), 1 + room / 8 / max(stack_for(room), 1))
     p.store(Pool {
@@ -1071,8 +1093,9 @@ fn run_post(at: usize) -> usize
 @raw
 pub fn most_workers() -> usize {
     let word = thread_ptr().add(POOL_WORD).load()
-    if word == 0 { return min(cpu_count(), MOST_WORKERS) }
-    if word == 1 { 1 } else { pool_at(word).peek().workers }
+    if word == 1 { return 1 }
+    let known = if word == 0 { 0 } else { pool_at(word).peek().workers }
+    if known == 0 { min(cpu_count(), MOST_WORKERS) } else { known }
 }
 
 @raw
@@ -1285,6 +1308,35 @@ fn exercise_mailbox(rounds: usize) {
 
 test "what one thread writes before it hands over is what the other one reads" {
     exercise_mailbox(3000)
+}
+
+fn works_in_a_child(child: isize) -> bool {
+    if child == 0 {
+        sys.alarm(20)
+        let turn = turn_of_pool()
+        take_turn(turn)
+        end_turn(turn)
+        var seen = [0u32; 2]
+        let at = addr_of_mut(mut seen).cast<u32>()
+        par_workers(2, |i| at.add(i).store(1))
+        exit(if seen == [1, (most_workers() > 1) as u32] { 0 } else { 1 })
+    }
+    var code = 1i32
+    while sys.wait_for_child(child as usize, addr_of_mut(mut code).address()) == sys.INTERRUPTED {}
+    code == 0
+}
+
+test "a child has its own pool, and no turn is taken in it" {
+    if on_wasm() || on_windows() { return }
+    par_workers(2, |_| {})
+    for knows in [true, false] {
+        if !knows && on_macos() { continue }
+        let turn = turn_of_pool()
+        take_turn(turn)
+        let child = if knows { fork() } else { sys.fork() }
+        if child != 0 { end_turn(turn) }
+        expect works_in_a_child(child)
+    }
 }
 
 test "all orders of a round of the pool" {

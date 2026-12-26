@@ -15,6 +15,7 @@ use std.states.{ARCHIVE_BYTES, choose_place, count_states, look_at_code, steps_t
 use std.sys
 use std.windows
 use std.task.{Cancelled, TaskIo}
+use std.thread.fork
 use std.time.{Duration, Instant, Time, millis, nanos}
 
 const TEST_WORD: usize = 9
@@ -335,7 +336,7 @@ fn start_child<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fa
             2
         )
     }
-    let child = sys.fork()
+    let child = fork()
     if child == 0 { work(board, worker, job, body) }
     child
 }

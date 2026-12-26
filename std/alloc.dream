@@ -84,6 +84,7 @@ const COUNTS_SLOT: usize = 66
 const GIVEN_SLOT: usize = 80
 const TURN_SLOT: usize = 160
 const BOOK_SLOT: usize = 168
+const POOL_TURN_SLOT: usize = 176
 const LEAST_TOLD: usize = 1048576
 const ALWAYS_KEPT: usize = FIRST_CHUNK
 const LARGEST_UNMINDED: usize = 1048576
@@ -1045,7 +1046,8 @@ fn ask_for_room(own: Cache, bytes: usize, mut has_room: bool)
     let all = book_keeper()
     if all.at == 0 { return }
     let book = all.book()
-    let share = min(KEPT_BESIDE, MOST_KEPT / max(atomic_peek(addr_of(book.place().owners)), 1))
+    let owners = max(atomic_peek(addr_of(book.place().owners)) as isize, 1) as usize
+    let share = min(KEPT_BESIDE, MOST_KEPT / owners)
     if own.counts().peek().kept +% bytes <= share { return }
     open_account(own, all)
     own.tell(all)
@@ -1071,17 +1073,36 @@ fn cache_or_new() -> Cache
 @internal
 pub fn share_cache() {
     if on_wasm() || on_bare() { return }
-    let first = first_block()
-    let (shared, turn) = (first.add(SHARED_CACHE_WORD), first.add(POOL_TURN_WORD).cast<u32>())
+    let shared = first_block().add(SHARED_CACHE_WORD)
     if atomic_load(shared) != 0 { return }
-    if in_library() { take_turn(turn) }
-    if shared.load() == 0 {
-        let own = if on_cores() { cache_or_new().at } else { map_memory(CACHE_BYTES) }
-        if on_cores() { thread_ptr().add(CACHE_WORD).store(0) }
-        atomic_store(shared, own)
+    if on_cores() {
+        let own = cache_or_new().at
+        sys.wipe_on_fork(own, CACHE_BYTES)
+        if atomic_cas(shared, 0usize, own).1 { thread_ptr().add(CACHE_WORD).store(0) }
+        return
     }
-    if in_library() { end_turn(turn) }
+    let fresh = map_memory(CACHE_BYTES)
+    sys.wipe_on_fork(fresh, CACHE_BYTES)
+    if !atomic_cas(shared, 0usize, fresh).1 { unmap_memory(fresh, CACHE_BYTES) }
     begin_account()
+}
+
+@internal
+pub fn turn_of_pool() -> ptr<u32>
+    ensures lasting(result, 1)
+{
+    share_cache()
+    let first = first_block()
+    let shared = cache_in(first.add(SHARED_CACHE_WORD))
+    if shared.at == 0 { return first.add(POOL_TURN_WORD).cast<u32>() }
+    shared.slot<u32>(POOL_TURN_SLOT)
+}
+
+@internal
+pub fn forget_what_others_kept() {
+    let shared = cache_in(first_block().add(SHARED_CACHE_WORD))
+    if shared.at == 0 { return }
+    for i in 0..CACHE_BYTES / 8 { shared.slot<usize>(i).store(0) }
 }
 
 @cold

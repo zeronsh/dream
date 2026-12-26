@@ -904,6 +904,17 @@ pub fn fork() -> isize {
     }
 }
 
+pub fn wipe_on_fork(at: usize, bytes: usize) {
+    const IS_ZERO_IN_A_CHILD: usize = 3
+    const WIPES_ON_FORK: usize = 18
+    if on_wasm() || on_bare() || on_windows() || on_macos() { return }
+    if on_freebsd() {
+        c_call("minherit", at, bytes, IS_ZERO_IN_A_CHILD, 0, 0, 0)
+    } else {
+        linux(28, at, bytes, WIPES_ON_FORK, 0, 0, 0)
+    }
+}
+
 @inline
 pub fn wait_for_child(child: usize, status: usize) -> isize {
     if on_bsd() {

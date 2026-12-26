@@ -8,6 +8,7 @@ use std.memory.lasting
 use std.rand.{Rand, Random}
 use std.rt.{exit, write_err}
 use std.sys
+use std.thread.fork
 use std.windows
 use std.tape.{Taken, take_below, take_bytes, take_chance, take_number, take_text, tape_address}
 
@@ -643,7 +644,7 @@ impl Trial {
         }
     }
     fn starts(self, quiet: bool, work: usize) -> isize {
-        if !on_windows() { return sys.fork() }
+        if !on_windows() { return fork() }
         if self.section == 0 { return -1 }
         self.block.add(WORK).store(work)
         self.block.add(QUIET).store(quiet as usize)
