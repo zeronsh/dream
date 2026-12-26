@@ -1,0 +1,54 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Shelf { p: [usize], n: usize }
+struct Two { x: Ref<Shelf>, y: Ref<Shelf> }
+struct Hold { all: Vec<Ref<Shelf>>, n: usize }
+
+fn link(all: Vec<Ref<Shelf>>) { all[0].p = all[1].p }
+fn link_part(all: Vec<Ref<Shelf>>) { all[0].p = all[1].p[1..] }
+fn link_twos(all: Vec<Two>) { for t in all { t.x.p = t.y.p } }
+fn link_held(h: Hold) { h.all[0].p = h.all[1].p }
+
+fn shelf(n: usize) -> Ref<Shelf>
+    needs Alloc
+{
+    Ref.new(Shelf { p: [n, n + 1].to_vec().leak(), n })
+}
+
+fn a_list(x: Ref<Shelf>, far: Ref<Shelf>)
+    needs Alloc
+{
+    link([x, far].to_vec())
+}
+
+fn a_list_in_an_arena(x: Ref<Shelf>, far: Ref<Shelf>) {
+    provide Alloc = Arena.new(1000)
+    link_part([x, far].to_vec())
+}
+
+fn a_list_of_pairs(x: Ref<Shelf>, far: Ref<Shelf>)
+    needs Alloc
+{
+    link_twos([Two { x, y: far }].to_vec())
+}
+
+fn a_list_in_a_struct(x: Ref<Shelf>, far: Ref<Shelf>)
+    needs Alloc
+{
+    link_held(Hold { all: [x, far].to_vec(), n: 1 })
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let x = shelf(1)
+    a_list(x, shelf(10))
+    Out.println("{x.p[0]}")
+    a_list_in_an_arena(x, shelf(20))
+    Out.println("{x.p[0]} {x.p.len}")
+    a_list_of_pairs(x, shelf(30))
+    Out.println("{x.p[0]}")
+    a_list_in_a_struct(x, shelf(40))
+    Out.println("{x.p[0]}")
+}
