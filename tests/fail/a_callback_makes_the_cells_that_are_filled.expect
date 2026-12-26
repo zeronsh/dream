@@ -1,0 +1,79 @@
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_callback_makes_the_cells_that_are_filled.dream:46:5
+   |
+46 |     first(t, || [Ref.new(Slot { v: "old" })].to_vec().leak())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn show_first(t: str) -> Ref<Slot> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_callback_makes_the_cells_that_are_filled.dream:52:5
+   |
+52 |     all[0]
+   |     ^^^^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn show_first_later(t: str) -> Ref<Slot> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_callback_makes_the_cells_that_are_filled.dream:56:5
+   |
+56 |     first_of_maybe(t, || [Some(Ref.new(Slot { v: "old" }))].to_vec().leak())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn show_maybe(t: str) -> Ref<Slot>? from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_callback_makes_the_cells_that_are_filled.dream:60:5
+   |
+60 |     first_again(t, mut || [Ref.new(Slot { v: "old" })].to_vec().leak())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn show_first_again(t: str) -> Ref<Slot> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_callback_makes_the_cells_that_are_filled.dream:64:5
+   |
+64 |     one(t, || Ref.new(Slot { v: "old" }))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn show_one(t: str) -> Ref<Slot> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_callback_makes_the_cells_that_are_filled.dream:68:5
+   |
+68 |     one_again(t, mut || Held { c: Ref.new(Slot { v: "old" }), n: 1 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn show_one_again(t: str) -> Held from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_callback_makes_the_cells_that_are_filled.dream:72:5
+   |
+72 |     put_in(t, |mut all| all.push(Ref.new(Slot { v: "old" })))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn show_put_in(t: str) -> Vec<Ref<Slot>> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result would point into `t`, which ends here
+  --> tests/fail/a_callback_makes_the_cells_that_are_filled.dream:77:5
+   |
+76 |     let t = "a text".to_string()
+   |         - local variable
+77 |     first(t[..], || [Ref.new(Slot { v: "old" })].to_vec().leak())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |           |
+   |           borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `t`, which ends here
+  --> tests/fail/a_callback_makes_the_cells_that_are_filled.dream:82:5
+   |
+81 |     let t = "a text".to_string()
+   |         - local variable
+82 |     one(t[..], || Ref.new(Slot { v: "old" }))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+9 errors; `dream explain E0504` tells more

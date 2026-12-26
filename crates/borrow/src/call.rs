@@ -67,13 +67,24 @@ impl<'a> Checker<'a> {
         let (d, args) = match callee {
             Callee::Fn { def, args } => (def, args),
             Callee::Trait { method, args, .. } | Callee::Service { method, args, .. } => (method, args),
-            Callee::Value(f) => return (Contract::Callback(self.value_contract(f)), None, &[]),
+            Callee::Value(f) => {
+                let contract = self.value_contract(f);
+                let told = contract.told_to_callers().map(Arc::new);
+                return (Contract::Callback(told.unwrap_or(contract)), None, &[]);
+            }
         };
         let sig = self.p.sig(d);
         let declared = self.flows.of(self.p, &mut self.s.props, d);
         let contract = match self.copied_views(d, sig, args) {
-            0 => Contract::Declared(declared),
-            copied => Contract::Callback(self.contract_with_copies(d, sig, copied)),
+            0 => match declared.told_to_callers() {
+                None => Contract::Declared(declared),
+                Some(told) => Contract::Callback(Arc::new(told)),
+            },
+            copied => {
+                let contract = self.contract_with_copies(d, sig, copied);
+                let told = contract.told_to_callers().map(Arc::new);
+                Contract::Callback(told.unwrap_or(contract))
+            }
         };
         (contract, Some(sig), args)
     }
@@ -131,7 +142,7 @@ impl<'a> Checker<'a> {
         let made = match (flow::callback_type(t, generics), t.kind()) {
             (Some(ft), _) => Builder { p: self.p, props: &mut self.s.props }.of_callback(ft, generics),
             (None, TyKind::Closure(_, i, _)) if (i as usize) < self.b.closures.len() => self.closure_contract(ClosureId(i)),
-            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], tells: flow::Tells::ALL }),
+            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, tells: flow::Tells::ALL }),
         };
         let made = Arc::new(made);
         self.s.callbacks.insert(t, made.clone());

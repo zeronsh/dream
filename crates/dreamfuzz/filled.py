@@ -878,8 +878,10 @@ class Returned:
             add(f"impl {g} for {g}By {{ fn make(self) -> {t} needs Alloc {{ {made} }} }}")
             source = f"{g}.make()"
         elif giver == "callback":
-            add(f"fn {f}_in({both}, make: (fn() -> {t}) from (t, u, Alloc)) -> {kind}{needs()} {{ {inner}{text.replace('{}', 'make()', 1)} }}")
-            add(f"fn {f}({both}) -> {kind}{sig}{needs()} {{ {f}_in(t, u, || {made}) }}")
+            again = r.choice(["", "", "mut "])
+            says = "" if result == "nothing" else r.choice(["", "", "", " from (t, u, make, Alloc)", " from (make, Alloc)"])
+            add(f"fn {f}_in({both}, {again}make: (fn() -> {t}) from (t, u, Alloc)) -> {kind}{says}{needs()} {{ {inner}{text.replace('{}', 'make()', 1)} }}")
+            add(f"fn {f}({both}) -> {kind}{sig}{needs()} {{ {f}_in(t, u, {again}|| {made}) }}")
             source = None
         elif giver == "generic":
             add(f"fn {g}<T>(move x: T) -> T {{ move x }}" if not copied else f"fn {g}<T>(x: T) -> T {{ x }}")

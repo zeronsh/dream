@@ -229,7 +229,7 @@ impl Checker<'_> {
         }
         let shown = self.flows.shown_by(self.p, def);
         let shown = if failing { shown.error } else { shown.result };
-        (shown != u32::MAX).then(|| narrowed(declared, shown, false, 0))
+        (shown != u32::MAX).then(|| contract.with_what_goes_in(narrowed(declared, shown, false, 0)))
     }
 }
 

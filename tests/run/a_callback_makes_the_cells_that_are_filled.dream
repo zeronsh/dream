@@ -1,0 +1,85 @@
+use std.refs.Ref
+
+struct Slot { v: str }
+struct Held { c: Ref<Slot>, n: usize }
+
+fn first(t: str, make: (fn() -> [Ref<Slot>]) from (t, Alloc)) -> Ref<Slot> needs Alloc {
+    let p = make()
+    p[0].v = t
+    p[0]
+}
+
+fn first_of_maybe(t: str, make: (fn() -> [Ref<Slot>?]) from (t, Alloc)) -> Ref<Slot>? needs Alloc {
+    let p = make()
+    if p[0] is Some(c) {
+        c.v = t
+    }
+    p[0]
+}
+
+fn first_again(t: str, mut make: (fn() -> [Ref<Slot>]) from t) -> Ref<Slot> needs Alloc {
+    let p = make()
+    p[0].v = t
+    p[0]
+}
+
+fn one(t: str, make: (fn() -> Ref<Slot>) from (t, Alloc)) -> Ref<Slot> from (make, Alloc) needs Alloc {
+    let c = make()
+    c.v = t
+    c
+}
+
+fn one_again(t: str, mut make: (fn() -> Held) from t) -> Held from (make, Alloc) needs Alloc {
+    let h = make()
+    h.c.v = t
+    h
+}
+
+fn put_in(t: str, fill: (fn(mut Vec<Ref<Slot>>)) from (t, Alloc)) -> Vec<Ref<Slot>> from fill needs Alloc {
+    var all: Vec<Ref<Slot>> = []
+    fill(mut all)
+    all[0].v = t
+    all
+}
+
+fn show_first(t: str) -> Ref<Slot> from (t, Alloc) needs Alloc {
+    first(t, || [Ref.new(Slot { v: "old" })].to_vec().leak())
+}
+
+fn show_first_later(t: str) -> Ref<Slot> from (t, Alloc) needs Alloc {
+    var all: Vec<Ref<Slot>> = []
+    all.push(first(t, || [Ref.new(Slot { v: "old" })].to_vec().leak()))
+    all[0]
+}
+
+fn show_maybe(t: str) -> Ref<Slot>? from (t, Alloc) needs Alloc {
+    first_of_maybe(t, || [Some(Ref.new(Slot { v: "old" }))].to_vec().leak())
+}
+
+fn show_first_again(t: str) -> Ref<Slot> from (t, Alloc) needs Alloc {
+    first_again(t, mut || [Ref.new(Slot { v: "old" })].to_vec().leak())
+}
+
+fn show_one(t: str) -> Ref<Slot> from (t, Alloc) needs Alloc {
+    one(t, || Ref.new(Slot { v: "old" }))
+}
+
+fn show_one_again(t: str) -> Held from (t, Alloc) needs Alloc {
+    one_again(t, mut || Held { c: Ref.new(Slot { v: "old" }), n: 1 })
+}
+
+fn show_put_in(t: str) -> Vec<Ref<Slot>> from (t, Alloc) needs Alloc {
+    put_in(t, |mut all| all.push(Ref.new(Slot { v: "old" })))
+}
+
+fn plain() -> Ref<Slot> from Alloc needs Alloc {
+    one("kept", || Ref.new(Slot { v: "old" }))
+}
+
+fn main() needs Alloc, Out {
+    let text = "a text that lives long".to_string()
+    let t = text[..]
+    let maybe = show_maybe(t) else { return }
+    Out.println("{show_first(t).v}, {show_first_later(t).v}, {maybe.v}, {show_first_again(t).v}")
+    Out.println("{show_one(t).v}, {show_one_again(t).c.v}, {show_put_in(t)[0].v}, {plain().v}")
+}

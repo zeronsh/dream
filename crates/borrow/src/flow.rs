@@ -109,6 +109,7 @@ pub struct Flow {
     pub reads: u32,
     pub unnamed: u32,
     pub from: Vec<Origin>,
+    pub filled: u32,
     pub tells: Tells,
 }
 #[derive(Clone, Copy, Debug)]
@@ -132,6 +133,15 @@ impl Tells {
 impl Flow {
     pub fn sources(&self, into: u32) -> Option<u32> {
         Origin::of(&self.from, into)
+    }
+    pub fn with_what_goes_in(&self, sink: Sink) -> Sink {
+        through_what_is_filled(sink, &self.from, self.filled)
+    }
+    pub fn told_to_callers(&self) -> Option<Flow> {
+        let [result, error, item] = [self.result, self.error, self.item].map(|s| self.with_what_goes_in(s));
+        let params: Vec<Sink> = self.params.iter().enumerate().map(|(i, s)| if self.sources(i as u32).is_some() { through_what_is_filled(*s, &self.from, self.filled & !1u32.checked_shl(i as u32).unwrap_or(0)) } else { *s }).collect();
+        let is_more = result != self.result || error != self.error || item != self.item || params != self.params;
+        is_more.then(|| Flow { result, error, item, params, ..self.clone() })
     }
     pub fn gives_itself(&self, param: u32) -> bool {
         self.sources(param).is_some_and(|s| s >> param & 1 != 0)
@@ -1028,11 +1038,11 @@ impl Builder<'_> {
                 Some(Callback { params: vec![Argument { explicit: 0b111, from: open, held: 0 }; ft.params.len()], body: Box::new(self.of_callback(ft, generics)) })
             });
             let callbacks = callbacks.collect();
-            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], tells: Tells::ALL };
+            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, tells: Tells::ALL };
         }
         let reads = sig.params.iter().enumerate().fold(0, |a, (i, q)| a | ((q.0 == Mode::Read) as u32) << i);
         if generics.params.is_empty() && sig.handler.is_none() && self.carries_nothing(sig) {
-            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, built: 0, hands_out: false, places_as_views: false, held: 0, refs: 0, reads, unnamed: 0, from: vec![], tells: Tells::ALL };
+            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, built: 0, hands_out: false, places_as_views: false, held: 0, refs: 0, reads, unnamed: 0, from: vec![], filled: 0, tells: Tells::ALL };
         }
         let mut cx = self.context(generics);
         let mut told = generics.bounds.iter().any(|b| crate::shared::may_reach_channels(self.p, b.trait_.def)).then(|| self.props.within(generics.bounds.clone()));
@@ -1328,6 +1338,8 @@ impl Builder<'_> {
         if self.calls_handlers(sig.ret, sig.services) {
             result = result.map(|s| s | SERVICES);
         }
+        let mut gives_cells = |t: Ty| self.props.of(self.p, t) & (props::SHARED | props::REFS | props::GENERIC) != 0 || holds_hidden(self.p, t);
+        let filled = (0..n.min(MAX_PARAMS)).filter(|i| sig.params[*i].0 != Mode::Mut || fn_types[*i].is_some() || gives_cells(sig.params[*i].1)).fold(0, |a, i| a | 1u32 << i);
         let mut callbacks = Vec::with_capacity(n);
         let erases = sig.params.iter().any(|q| leads_to_one(self.p, q.1, &|t| t.as_adt().is_some_and(|(d, _)| self.p.defs[d].exclusive)));
         for ft in &fn_types {
@@ -1348,10 +1360,21 @@ impl Builder<'_> {
             }));
         }
         let wraps = shapes.iter().enumerate().fold(0, |a, (i, s)| a | (s.wraps as u32) << i);
-        Flow { result, error, item, params, callbacks, wraps, fresh: made.fresh, built: made.built, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), held, refs, reads, unnamed, from: sig.from.clone(), tells: Tells::ALL }
+        Flow { result, error, item, params, callbacks, wraps, fresh: made.fresh, built: made.built, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), held, refs, reads, unnamed, from: sig.from.clone(), filled, tells: Tells::ALL }
     }
 }
 
+fn through_what_is_filled(mut sink: Sink, from: &[Origin], filled: u32) -> Sink {
+    loop {
+        let given = sink[OWNED] | sink[TOP] | sink[DEEP];
+        let fills = |o: &&Origin| o.into < MAX_PARAMS as u32 && filled >> o.into & 1 != 0 && given & sources_of(1 << o.into) != 0;
+        let more = from.iter().filter(fills).fold(0, |a, o| a | sources_of(o.from & !(1 << o.into)));
+        if more & !(sink[TOP] & sink[DEEP]) == 0 {
+            return sink;
+        }
+        sink = [sink[OWNED], sink[TOP] | more, sink[DEEP] | more];
+    }
+}
 pub fn sources_of(params: u32) -> Sources {
     bits(params as u64).filter(|i| *i < MAX_PARAMS).fold(0, |a, i| a | source(i, OWNED) | source(i, TOP) | source(i, DEEP) | source(i, PLACE))
 }
