@@ -1,0 +1,93 @@
+use std.alloc.Arena
+use std.lock.Lock
+use std.refs.Ref
+
+struct Shelf { p: [usize], n: usize }
+struct Room { names: view Lock<Vec<String>>, n: usize }
+
+fn link(all: view Vec<Ref<Shelf>>) { all[0].p = all[1].p }
+
+fn grow(r: Ref<Room>)
+    needs Alloc
+{
+    r.names.change(|mut all| all.push("a text that is number {9}"))
+}
+
+fn grow_by<T: Grows>(t: T)
+    needs Alloc
+{
+    t.grow()
+}
+
+fn run(f: fn()) { f() }
+fn run_moved(f: move fn()) { f() }
+
+trait Grows {
+    fn grow(self)
+        needs Alloc
+}
+
+impl Grows for Ref<Room> {
+    fn grow(self)
+        needs Alloc
+    {
+        self.names.change(|mut all| all.push("a text that is number {9}"))
+    }
+}
+
+service Fills<T> {
+    fn fill(t: T)
+        needs Alloc
+}
+
+fn by_a_service<T>(t: T)
+    needs Alloc, Fills<T>
+{
+    Fills<T>.fill(t)
+}
+
+fn a_service_grows_it(names: view Lock<Vec<String>>)
+    needs Fills<Ref<Room>>
+{
+    provide Alloc = Arena.new(1000)
+    by_a_service(Ref.new(Room { names, n: 1 }))
+}
+
+fn a_cell_from_outside(x: Ref<Shelf>) {
+    provide Alloc = Arena.new(1000)
+    let b = Ref.new(Shelf { p: [4usize, 5].to_vec().leak(), n: 1 })
+    let v = [x, b].to_vec()
+    link(v)
+}
+
+fn a_cell_made_before()
+    needs Alloc
+{
+    let a = Ref.new(Shelf { p: [], n: 1 })
+    provide Alloc = Arena.new(1000)
+    let b = Ref.new(Shelf { p: [4usize, 5].to_vec().leak(), n: 1 })
+    let v = [a, b].to_vec()
+    link(v)
+}
+
+fn it_grows(names: view Lock<Vec<String>>) {
+    provide Alloc = Arena.new(1000)
+    grow(Ref.new(Room { names, n: 1 }))
+    let r = Ref.new(Room { names, n: 1 })
+    grow(r)
+    r.grow()
+    grow_by(r)
+    r.names.change(|mut all| all.push("a text that is number {9}"))
+    run(|| r.names.change(|mut all| all.push("a text that is number {9}")))
+    run_moved(move || r.names.change(|mut all| all.push("a text that is number {9}")))
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let names: Lock<Vec<String>> = Lock.new([])
+    a_cell_from_outside(Ref.new(Shelf { p: [], n: 1 }))
+    a_cell_made_before()
+    it_grows(names)
+    Out.println("{names.read(|all| all.len)}")
+}

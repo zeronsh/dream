@@ -1368,7 +1368,7 @@ impl<'a> Checker<'a> {
         for i in first..self.pending.len() {
             let op = self.pending[i];
             let is_new = !self.diags.iter().any(|d| d.span == self.span(e));
-            if !homes.is_empty() && self.shares_grown(op.ty) && (op.mode != Mode::Read || !self.only_shows_it(callee, sig, i - first, first) && self.may_fill_cells(callee)) {
+            if !homes.is_empty() && self.shares_grown(op.ty) && !self.knows_nothing_of_it(callee, sig, i - first, op.mode) && (op.mode != Mode::Read || !self.only_shows_it(callee, sig, i - first, first) && self.may_fill_cells(callee)) {
                 self.rehome_shared(&op, if op.mode == Mode::Read { shared } else { homes }, is_new);
             }
             if let (Some(sig), Some(sink)) = (sig, contract.params.get(i - first))

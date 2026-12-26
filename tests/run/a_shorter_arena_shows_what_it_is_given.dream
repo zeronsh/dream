@@ -1,0 +1,45 @@
+use std.alloc.Arena
+use std.lock.Lock
+use std.refs.Ref
+
+struct Shelf { p: [usize], n: usize }
+struct Room { names: view Lock<Vec<String>>, n: usize }
+
+fn link(all: view Vec<Ref<Shelf>>) { all[0].p = all[1].p }
+
+fn size(r: Ref<Room>) -> usize { r.names.read(|all| all.len) + r.n }
+
+fn of_a_list() -> usize {
+    provide Alloc = Arena.new(1000)
+    let a = Ref.new(Shelf { p: [], n: 1 })
+    let b = Ref.new(Shelf { p: [4usize, 5].to_vec().leak(), n: 1 })
+    let v = [a, b].to_vec()
+    link(v)
+    a.p[1]
+}
+
+fn of_a_lock(names: view Lock<Vec<String>>) -> usize {
+    provide Alloc = Arena.new(1000)
+    size(Ref.new(Room { names, n: 10 }))
+}
+
+fn same<T>(t: T) -> T { t }
+
+fn of_a_name(names: view Lock<Vec<String>>) -> usize {
+    provide Alloc = Arena.new(1000)
+    let r = same(Ref.new(Room { names, n: 30 }))
+    size(r)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let names: Lock<Vec<String>> = Lock.new([])
+    names.change(|mut all| {
+        all.push("a".to_string())
+        all.push("b".to_string())
+    })
+    Out.println("{of_a_list()} {of_a_lock(names)} {of_a_name(names)}")
+    names.change(|mut all| all.push("c".to_string()))
+    Out.println("{of_a_lock(names)}")
+}

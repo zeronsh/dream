@@ -275,6 +275,15 @@ impl<'a> Checker<'a> {
         Some(sig.params.iter().zip(&self.pending[first..]).filter(|(q, _)| is_callback(q)).map(|(_, op)| *op).collect())
     }
 
+    pub fn knows_nothing_of_it(&self, callee: Callee, sig: Option<&FnSig>, at: usize, mode: Mode) -> bool {
+        let Some(sig) = sig.filter(|s| matches!(callee, Callee::Fn { .. }) && s.generator.is_none()) else { return false };
+        let Some(q) = sig.params.get(at).filter(|_| mode != Mode::Mut) else { return false };
+        let TyKind::Param(own, _) = q.ty.kind() else { return false };
+        let names_it = |t: Ty| t.any(&mut |t| matches!(t.kind(), TyKind::Param(i, _) if i == own));
+        let has_methods = |b: &Bound| self.p.traits.get(&b.trait_.def).is_none_or(|t| !t.methods.is_empty() || !t.supers.is_empty());
+        let is_a_name = sig.generics.params.get(own as usize).is_some_and(|q| matches!(q.kind, GenericKind::Type));
+        is_a_name && !sig.needs.iter().any(|t| names_it(*t)) && !sig.generics.bounds.iter().any(|b| names_it(b.ty) && has_methods(b)) && sig.params.iter().enumerate().all(|(i, q)| i == at || flow::callback_type(q.ty, &sig.generics).is_none() && !names_it(q.ty))
+    }
     pub fn only_shows_it(&mut self, callee: Callee, sig: Option<&FnSig>, at: usize, first: usize) -> bool {
         let Some(sig) = sig.filter(|s| matches!(callee, Callee::Fn { .. }) && s.needs.is_empty() && s.generator.is_none()) else { return false };
         if sig.params.get(at).is_none_or(|q| q.mode != Mode::Read) || self.needs_alloc(Some(sig)) || self.callbacks_that_make_the_result(callee, Some(sig), first).is_none() {

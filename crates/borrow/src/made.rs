@@ -193,12 +193,7 @@ impl Checker<'_> {
     }
     pub fn where_cells_are_linked(&mut self, v: Set) -> Set {
         let v = self.where_cells_are_made(v);
-        let caller = self.token(Token::Caller { alloc: true });
-        let [caller] = *self.s.sets.get(caller) else { return v };
-        if self.s.sets.get(v).len() < 2 || !self.s.sets.get(v).contains(&caller) || self.may_make_cells(LocalId::NONE) {
-            return v;
-        }
-        self.s.sets.filter(v, |t| t != caller)
+        self.without_the_outer_alloc(v)
     }
     pub fn without_the_outer_alloc(&mut self, v: Set) -> Set {
         let caller = self.token(Token::Caller { alloc: true });
