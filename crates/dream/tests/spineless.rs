@@ -5,6 +5,8 @@ use std::sync::LazyLock;
 
 #[path = "common/instructions.rs"]
 mod instructions;
+#[path = "common/cases.rs"]
+mod cases;
 use instructions::counted_within;
 
 const LEAST_INSTRUCTIONS: u64 = 20_000_000_000;
@@ -34,6 +36,7 @@ fn compiler(args: &[&str], program: &Path) -> (bool, String) {
 
 struct Proven {
     store: String,
+    shared: String,
     executed: Option<u64>,
     checks: String,
 }
@@ -49,16 +52,18 @@ fn proven() -> &'static Proven {
             compiler(&["check", "--cache", &store], &main)
         });
         assert!(passed, "{told}");
-        let (passed, checks) = compiler(&["check", "-O", "--emit=checks", "--cache", &store], &main);
+        let released = cases::proven("examples/spineless/main.dream").unwrap();
+        let (passed, checks) = compiler(&["check", "-O", "--emit=checks", &released.cache], &main);
         assert!(passed, "{checks}");
-        Proven { store, executed, checks }
+        Proven { store, shared: released.cache.clone(), executed, checks }
     });
     &ONCE
 }
 
 fn built(name: &str, options: &[&str]) -> (PathBuf, String) {
     let program = place(name);
-    let (built, told) = compiler(&[&["build", "--cache", &proven().store, "-o", program.to_str().unwrap()], options].concat(), &example().join("main.dream"));
+    let store = if options.contains(&"--debug") { format!("--cache={}", proven().store) } else { proven().shared.clone() };
+    let (built, told) = compiler(&[&["build", &store, "-o", program.to_str().unwrap()], options].concat(), &example().join("main.dream"));
     assert!(built, "{told}");
     (program, told)
 }
