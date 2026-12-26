@@ -195,6 +195,12 @@ unsafe fn refill(all: *mut Heaps, size: usize) -> *mut u8 {
     p
 }
 
+#[inline(always)]
+fn without_its_size(mut p: *mut u8) -> *mut u8 {
+    unsafe { std::arch::asm!("/* {0} */", inout(reg) p, options(nostack, preserves_flags)) };
+    p
+}
+
 unsafe impl GlobalAlloc for ThreadHeap {
     #[inline]
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
@@ -222,6 +228,7 @@ unsafe impl GlobalAlloc for ThreadHeap {
     }
     #[inline]
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        let p = without_its_size(p);
         if !small(l) {
             if Zone::of(p) == Zone::System {
                 unsafe { System.dealloc(p, l) };
@@ -264,6 +271,7 @@ unsafe impl GlobalAlloc for ThreadHeap {
         p
     }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
+        let p = without_its_size(p);
         let new = unsafe { Layout::from_size_align_unchecked(size, l.align()) };
         match (small(l), small(new)) {
             (false, false) if Zone::of(p) == Zone::System => return unsafe { System.realloc(p, l, size) },
