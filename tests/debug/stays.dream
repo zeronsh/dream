@@ -220,3 +220,29 @@ test "a task that is waited for" {
     let n = Io.wait(move quick)
     expect Io.wait(move slow)?[39] == 1 && n == 2
 }
+
+struct Shelf { n: usize = 0 }
+
+impl Shelf {
+    fn seen<T>(self, x: view T) -> usize { self.n + 1 }
+}
+
+fn seen<T>(x: view T) -> usize { 1 }
+
+test "a key that was passed along" {
+    provide Alloc = Heap {}
+    var lens: Map<String, usize> = Map.new()
+    var lists: Map<String, Vec<String>> = Map.new()
+    var names: Set<String> = Set.new()
+    lens.insert(text(1), 1)
+    lists.insert(text(1), texts(1))
+    names.insert(text(1))
+    expect lens.contains(some(text(1))) && lists.contains(some(text(1)))
+    expect lens.get(some(text(1))) is Some(1)
+    lens.remove(some(text(1)))
+    lists.remove(some(some(text(1))))
+    names.remove(some(text(1)))
+    let gone = lists.remove(some(text(1)))
+    expect gone is None && lens.len == 0 && names.len == 0
+    expect seen<String>(some(text(1))) + Shelf {}.seen<String>(some(text(2))) == 2
+}

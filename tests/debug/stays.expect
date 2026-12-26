@@ -63,5 +63,5 @@ FAILED a list that is freed while texts lie in it
   stays.dream:10: 4 blocks made here and never given back, 76 bytes
 FAILED lists above an inner Alloc
   stays.dream:176: 2 blocks made here and never given back, 32 bytes
-3 passed, 10 failed
+4 passed, 10 failed
 --- exit status 1

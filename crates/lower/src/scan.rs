@@ -366,6 +366,9 @@ fn never_ends(b: &Body, e: ExprId) -> bool {
         }
 }
 
+fn only_shows(b: &Body, a: &Arg) -> bool {
+    a.mode == Mode::Read || a.mode == Mode::Move && matches!(b.exprs[a.value].ty.kind(), TyKind::Str | TyKind::Slice(_) | TyKind::View(_))
+}
 impl Scan<'_> {
     fn pin(&mut self, e: ExprId) {
         if let Some(l) = root_local(self.b, e) {
@@ -597,9 +600,9 @@ impl Scan<'_> {
         }
         for a in args {
             match a.mode {
-                Mode::Read => self.loosen(a.value, until),
-                Mode::Move => self.loosen_below(a.value, until),
                 Mode::Mut => {}
+                _ if only_shows(b, a) => self.loosen(a.value, until),
+                _ => self.loosen_below(a.value, until),
             }
         }
     }
@@ -735,7 +738,7 @@ impl Scan<'_> {
     fn passes_on(&self, callee: Callee, args: &[Arg], fails: Ty) -> bool {
         let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. }) = callee else { return false };
         let alone = self.program.fns.get(&def).is_some_and(|s| s.generator.is_none() && s.needs.iter().all(|n| self.is_alloc(*n)));
-        alone && self.lends_nothing(fails, false) && args.iter().all(|a| a.mode == Mode::Read && self.stores_nothing(self.b.exprs[a.value].ty))
+        alone && self.lends_nothing(fails, false) && args.iter().all(|a| only_shows(self.b, a) && self.stores_nothing(self.b.exprs[a.value].ty))
     }
     fn is_what_a_call_gave(&self, x: ExprId) -> bool {
         let b = self.b;
@@ -1115,11 +1118,12 @@ impl Scan<'_> {
                 let reads = self.only_reads(callee, args, fails, b.exprs[e].ty);
                 let only_lent = reads || self.gives_nothing_back(callee, args, fails, b.exprs[e].ty);
                 if only_lent {
-                    args.iter().filter(|a| a.mode == Mode::Read).for_each(|a| self.loosen(a.value, Until::After(e)));
-                    args.iter().filter(|a| a.mode == Mode::Move).for_each(|a| self.loosen_below(a.value, Until::After(e)));
+                    for a in args.iter().filter(|a| a.mode != Mode::Mut) {
+                        if only_shows(self.b, a) { self.loosen(a.value, Until::After(e)) } else { self.loosen_below(a.value, Until::After(e)) }
+                    }
                 } else {
                     let apart = self.lends_others(callee, args, fails);
-                    args.iter().enumerate().filter(|(i, a)| a.mode == Mode::Read && *i < 32 && apart >> i & 1 != 0).for_each(|(_, a)| self.loosen(a.value, Until::After(e)));
+                    args.iter().enumerate().filter(|(i, a)| only_shows(self.b, a) && *i < 32 && apart >> i & 1 != 0).for_each(|(_, a)| self.loosen(a.value, Until::After(e)));
                 }
                 let reads = reads || self.read.contains(e.0 as usize) && self.passes_on(callee, args, fails);
                 args.iter().filter(|a| a.mode != Mode::Move).for_each(|a| self.look(a.value, reads || only_lent && a.mode == Mode::Read));
