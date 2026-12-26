@@ -1,0 +1,162 @@
+fn stepped(a: i64) -> i64
+    requires 0 <= a && a <= 1000
+    ensures result == a + 1
+{
+    assert a + 1 <= 1001
+    a + 1
+}
+
+fn branched(a: i64) -> i64
+    requires -1000 <= a && a <= 1000
+    ensures result >= a && result >= 0 - a
+{
+    assert a <= 1000
+    if a >= 0 { a } else { 0 - a }
+}
+
+fn matched(a: Option<i64>) -> i64
+    requires a is Some(x) implies x >= 5
+    ensures result >= 5
+{
+    match a {
+        Some(x) => {
+            assert x >= 5
+            x
+        }
+        None => 7
+    }
+}
+
+fn picked(rows: [i64], i: usize) -> i64
+    requires i < rows.len
+    ensures result == rows[i]
+{
+    assert i < rows.len
+    rows[i]
+}
+
+fn twice(a: i64) -> i64
+    requires 0 <= a && a <= 900
+    ensures result == a + 2
+{
+    let b = stepped(a)
+    assert b == a + 1
+    stepped(b)
+}
+
+fn counted(n: usize) -> usize
+    requires n <= 1000
+    ensures result == n
+{
+    var i = 0usize
+    while i < n
+        invariant i <= n
+        decreases n - i
+    {
+        i += 1
+    }
+    assert i == n
+    i
+}
+
+ghost fn of_an_assert(a: i64)
+    requires 0 <= a && a <= 1000
+{
+    assert stepped(a) == a + 2
+}
+
+ghost fn of_an_if(a: i64)
+    requires -1000 <= a && a <= 1000
+{
+    assert branched(a) >= 1
+}
+
+ghost fn of_a_match(a: i64)
+    requires a >= 5
+{
+    assert matched(Some(a)) >= 6
+}
+
+ghost fn of_a_place(rows: [i64], i: usize)
+    requires i < rows.len
+{
+    assert picked(rows, i) == rows[i] + 1
+}
+
+ghost fn of_a_call(a: i64)
+    requires 0 <= a && a <= 900
+{
+    assert twice(a) == a + 3
+}
+
+ghost fn of_a_loop(n: usize)
+    requires n <= 1000
+{
+    assert counted(n) == n + 1
+}
+
+ghost fn of_what_it_requires(a: i64) {
+    let x = stepped(a)
+    assert a <= 1000
+}
+
+fn hoped(a: i64) -> i64
+    ensures result == 1 && a == 7
+{
+    assert a == 7
+    1
+}
+
+ghost fn of_an_assert_that_may_fail(a: i64) {
+    let x = hoped(a)
+    assert a == 7
+}
+
+fn hoped_by_another(a: i64) -> i64
+    ensures result == 1 && a == 7
+{
+    let b = hoped(a)
+    assert b == 1
+    b
+}
+
+ghost fn of_a_call_that_may_fail(a: i64) {
+    let x = hoped_by_another(a)
+    assert a == 7
+}
+
+fn reached(rows: [i64], i: usize) -> i64
+    ensures i < rows.len
+{
+    assert rows.len >= 0
+    rows[i]
+}
+
+ghost fn of_a_place_that_may_not_be_there(rows: [i64], i: usize) {
+    let x = reached(rows, i)
+    assert i < rows.len
+}
+
+fn endless(a: i64) -> i64
+    ensures result == 1 && result == 2
+{
+    assert a == a
+    loop {}
+}
+
+ghost fn of_a_loop_without_end(a: i64) {
+    assert endless(a) == 1
+}
+
+fn turns(a: i64) -> i64
+    ensures result == 1 && result == 2
+{
+    assert a == a
+    turns(a)
+}
+
+ghost fn of_calls_without_end(a: i64) {
+    assert turns(a) == 1
+}
+
+fn main() {}

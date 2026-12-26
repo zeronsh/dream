@@ -1,0 +1,197 @@
+fn plain(a: i64) -> i64
+    requires 0 <= a && a <= 1000
+    ensures result == a + 1
+{
+    a + 1
+}
+
+fn stepped(a: i64) -> i64
+    requires 0 <= a && a <= 1000
+    ensures result == a + 1
+{
+    assert a + 1 <= 1001
+    a + 1
+}
+
+fn branched(a: i64) -> i64
+    requires -1000 <= a && a <= 1000
+    ensures result >= a && result >= 0 - a
+{
+    assert a <= 1000
+    if a >= 0 {
+        assert a + a >= a
+        a
+    } else {
+        assert 0 - a > 0
+        0 - a
+    }
+}
+
+fn matched(a: Option<i64>) -> i64
+    requires a is Some(x) implies x >= 5
+    ensures result >= 5
+{
+    match a {
+        Some(x) => {
+            assert x >= 5
+            x
+        }
+        None => 7
+    }
+}
+
+fn picked(rows: [i64], i: usize) -> i64
+    requires i < rows.len
+    ensures result == rows[i]
+{
+    assert i < rows.len
+    rows[i]
+}
+
+fn next_to(rows: [i64], i: usize) -> bool
+    requires rows.len >= 2 && i < rows.len - 1
+    ensures result == (rows[i] <= rows[i + 1])
+{
+    assert i + 1 < rows.len
+    let a = rows[i]
+    let b = rows[i + 1]
+    a <= b
+}
+
+fn twice(a: i64) -> i64
+    requires 0 <= a && a <= 900
+    ensures result == a + 2
+{
+    let b = stepped(a)
+    assert b == a + 1
+    stepped(b)
+}
+
+fn four_times(a: i64) -> i64
+    requires 0 <= a && a <= 800
+    ensures result == a + 4
+{
+    let b = twice(a)
+    assert b == a + 2
+    twice(b)
+}
+
+fn counted(n: usize) -> usize
+    requires n <= 1000
+    ensures result == n
+{
+    var i = 0usize
+    while i < n
+        invariant i <= n
+        decreases n - i
+    {
+        assert i < n
+        i += 1
+    }
+    assert i == n
+    i
+}
+
+fn added(rows: [u8]) -> usize
+    requires rows.len <= 1000
+    ensures result <= rows.len * 255
+{
+    var sum = 0usize
+    for i in 0..rows.len
+        invariant sum <= i * 255
+    {
+        assert i < rows.len
+        sum += rows[i] as usize
+    }
+    sum
+}
+
+struct Span { from: i64, len: i64 }
+
+impl Span {
+    fn end(self) -> i64
+        requires 0 <= self.from && self.from <= 1000 && 0 <= self.len && self.len <= 1000
+        ensures result == self.from + self.len
+    {
+        assert self.from + self.len <= 2000
+        self.from + self.len
+    }
+}
+
+ghost fn of_plain(a: i64)
+    requires 0 <= a && a <= 1000
+{
+    assert plain(a) == a + 1
+}
+
+ghost fn of_an_assert(a: i64)
+    requires 0 <= a && a <= 1000
+{
+    assert stepped(a) == a + 1
+}
+
+ghost fn of_an_if(a: i64)
+    requires -1000 <= a && a <= 1000
+{
+    assert branched(a) >= 0
+}
+
+ghost fn of_a_match(a: i64)
+    requires a >= 5
+{
+    assert matched(Some(a)) >= 5
+    assert matched(None) >= 5
+}
+
+ghost fn of_a_place(rows: [i64], i: usize)
+    requires i < rows.len
+{
+    assert picked(rows, i) == rows[i]
+}
+
+ghost fn of_two_places(rows: [i64])
+    requires rows.len == 3 && rows[0] == 1 && rows[1] == 2
+{
+    assert next_to(rows, 0)
+}
+
+ghost fn of_a_call(a: i64)
+    requires 0 <= a && a <= 800
+{
+    assert twice(a) == a + 2
+    assert four_times(a) == a + 4
+}
+
+ghost fn of_a_loop(n: usize)
+    requires n <= 1000
+{
+    assert counted(n) == n
+}
+
+ghost fn of_a_sum(rows: [u8])
+    requires rows.len <= 1000
+{
+    assert added(rows) <= 255000
+}
+
+ghost fn of_a_method(s: Span)
+    requires s.from == 3 && s.len == 4
+{
+    assert s.end() == 7
+}
+
+fn ran(a: i64)
+    requires 0 <= a && a <= 800
+{
+    let x = stepped(a)
+    assert x == a + 1
+    let y = four_times(a)
+    assert y == a + 4
+}
+
+fn main()
+    needs Out
+{
+    ran(5)
+    Out.println("{stepped(1)} {branched(-4)} {matched(None)} {picked([3, 4], 1)} {twice(1)} {counted(6)} {added([1, 2])} {Span { from: 3, len: 4 }.end()}")
+}

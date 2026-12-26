@@ -1,0 +1,113 @@
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+  --> tests/fail/ghosts_know_no_more_than_a_function_ensures.dream:65:12
+   |
+65 |     assert stepped(a) == a + 2
+   |            ^^^^^^^^^^^^^^^^^^^
+   = missing: `stepped(a) == a + 2`
+   = counterexample, as far as is known here: stepped(a) = 1, a + 2 = 2, a = 0
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+  --> tests/fail/ghosts_know_no_more_than_a_function_ensures.dream:71:12
+   |
+71 |     assert branched(a) >= 1
+   |            ^^^^^^^^^^^^^^^^
+   = missing: `branched(a) >= 1`
+   = counterexample, as far as is known here: branched(a) = 0, a = 0
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+  --> tests/fail/ghosts_know_no_more_than_a_function_ensures.dream:77:12
+   |
+77 |     assert matched(Some(a)) >= 6
+   |            ^^^^^^^^^^^^^^^^^^^^^
+   = missing: `matched(Some(a)) >= 6`
+   = counterexample, as far as is known here: matched(Some(a)) = 5, a = 5
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+  --> tests/fail/ghosts_know_no_more_than_a_function_ensures.dream:83:12
+   |
+83 |     assert picked(rows, i) == rows[i] + 1
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = missing: `picked(rows, i) == rows[i] + 1`
+   = counterexample, as far as is known here: picked(rows, i) = 0, rows[i] + 1 = 1, i = 0, rows[i] = 0
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+  --> tests/fail/ghosts_know_no_more_than_a_function_ensures.dream:89:12
+   |
+89 |     assert twice(a) == a + 3
+   |            ^^^^^^^^^^^^^^^^^
+   = missing: `twice(a) == a + 3`
+   = counterexample, as far as is known here: twice(a) = 2, a + 3 = 3, a = 0
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+  --> tests/fail/ghosts_know_no_more_than_a_function_ensures.dream:95:12
+   |
+95 |     assert counted(n) == n + 1
+   |            ^^^^^^^^^^^^^^^^^^^
+   = missing: `counted(n) == n + 1`
+   = counterexample, as far as is known here: counted(n) = 0, n + 1 = 1, n = 0
+
+error[E0713]: this speaks about a call of `stepped`, and what that requires is not known
+  --> tests/fail/ghosts_know_no_more_than_a_function_ensures.dream:99:13
+   |
+ 2 |     requires 0 <= a && a <= 1000
+   |              ------------------- required here
+...
+99 |     let x = stepped(a)
+   |             ^^^^^^^^^^
+   = missing: `a >= 0`
+   = counterexample, as far as is known here: a = -1
+   = a statement must say when its parts exist, before it speaks about them: `i < v.len && ..`, `i < v.len implies ..` or an earlier clause
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+   --> tests/fail/ghosts_know_no_more_than_a_function_ensures.dream:100:12
+    |
+100 |     assert a <= 1000
+    |            ^^^^^^^^^
+    = missing: `a <= 1000`
+    = counterexample, as far as is known here: a = 1001
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+   --> tests/fail/ghosts_know_no_more_than_a_function_ensures.dream:112:12
+    |
+112 |     assert a == 7
+    |            ^^^^^^
+    = missing: `a == 7`
+    = counterexample, as far as is known here: a = 0
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+   --> tests/fail/ghosts_know_no_more_than_a_function_ensures.dream:125:12
+    |
+125 |     assert a == 7
+    |            ^^^^^^
+    = missing: `a == 7`
+    = counterexample, as far as is known here: a = 0
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+   --> tests/fail/ghosts_know_no_more_than_a_function_ensures.dream:137:12
+    |
+137 |     assert i < rows.len
+    |            ^^^^^^^^^^^^
+    = missing: `i < rows.len`
+    = counterexample, as far as is known here: i = 0, rows.len = 0
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+   --> tests/fail/ghosts_know_no_more_than_a_function_ensures.dream:148:12
+    |
+144 |     loop {}
+    |     ------- nothing shows that this ends, so what `endless` ensures is known only after it has run
+...
+148 |     assert endless(a) == 1
+    |            ^^^^^^^^^^^^^^^
+    = missing: `endless(a) == 1`
+    = counterexample, as far as is known here: endless(a) = 0, a = 0
+    = a claim may use what `endless` ensures when its loops end: write `decreases` with a number of at least 0 that gets smaller in every round, for example `decreases n - i`
+
+error[E0706]: cannot prove this `assert`, and it cannot be checked at runtime
+   --> tests/fail/ghosts_know_no_more_than_a_function_ensures.dream:159:12
+    |
+159 |     assert turns(a) == 1
+    |            ^^^^^^^^^^^^^
+    = missing: `turns(a) == 1`
+    = counterexample, as far as is known here: turns(a) = 0, a = 0
+
+13 errors; `dream explain E0706` tells more
