@@ -609,6 +609,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     let stays = |l: LocalId| homes.as_ref().as_ref().is_some_and(|h| h.stays_beside_a_closure(l));
                     body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !stays(c.local)).for_each(|c| self.note_alive(c.local, false));
                 }
+                self.note_used_up(id);
                 body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move).for_each(|c| self.keep_alive(c.local, crate::homes::Presence::Moved));
                 self.copy_for(id);
                 if l.is_owned_fn() {

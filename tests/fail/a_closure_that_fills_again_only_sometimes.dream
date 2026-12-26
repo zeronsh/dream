@@ -1,0 +1,54 @@
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of some length {n}"
+}
+
+fn eat(move s: String) -> usize { s.len }
+fn twice(f: fn() -> usize) -> usize { f() + f() }
+struct Pair { name: String, n: usize }
+
+fn a(k: usize) -> usize
+    needs Alloc
+{
+    var o = text(k)
+    var f = || { let n = eat(move o); if k == 0 { o = text(1) }; n }
+    f() + f()
+}
+
+fn b(k: usize) -> usize
+    needs Alloc
+{
+    var o = text(k)
+    var f = || { let n = eat(move o); if k == 0 { o = text(1) }; n }
+    f() + o.len
+}
+
+fn c(k: usize) -> usize
+    needs Alloc
+{
+    var o = text(k)
+    twice(|| { let n = eat(move o); if k == 0 { o = text(1) }; n })
+}
+
+fn d(k: usize) -> usize
+    needs Alloc
+{
+    var p = Pair { name: text(k), n: 1 }
+    var f = || { p.n += 1; eat(move p.name) }
+    f() + p.name.len
+}
+
+fn e(k: usize) -> usize
+    needs Alloc
+{
+    var p = Pair { name: text(k), n: 1 }
+    var f = || { p.n += 1; eat(move p.name) }
+    f() + f()
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("{a(1) + b(1) + c(1) + d(1) + e(1)}")
+}

@@ -118,6 +118,7 @@ pub struct Homes {
     unnamed: FxHashMap<u32, Option<Whose>>,
     given_up: Vec<(ExprId, LocalId)>,
     refilled: BitSet,
+    used_up: Vec<(ClosureId, LocalId, Vec<u32>)>,
     pub(crate) moving: bool,
 }
 pub const VARIANT: u32 = 1 << 31;
@@ -176,6 +177,9 @@ impl Homes {
     }
     pub fn fills_what_was_taken_outside(&self, e: ExprId) -> bool {
         self.refilled.contains(e.0 as usize)
+    }
+    pub fn may_leave_without(&self, c: ClosureId) -> impl Iterator<Item = (LocalId, &Vec<u32>)> {
+        self.used_up.iter().filter(move |u| u.0 == c).map(|u| (u.1, &u.2))
     }
     pub(crate) fn give_up(&mut self, e: ExprId, l: LocalId) {
         if !self.given_up.contains(&(e, l)) {
@@ -450,6 +454,15 @@ impl Checker<'_> {
         let known = &mut self.homes.as_mut().unwrap().lent_from;
         if *known.entry(call.0).or_insert(of) != of {
             known.insert(call.0, None);
+        }
+    }
+    pub fn note_used_up(&mut self, c: ClosureId, missing: &[(u32, u32)]) {
+        for (cell, gone) in missing {
+            let used = (c, LocalId(*cell), fields_in(self.s.tokens.gone[*gone as usize].path));
+            let homes = self.homes.as_mut().unwrap();
+            if self.b.locals.raw.len() > *cell as usize && !homes.used_up.contains(&used) {
+                homes.used_up.push(used);
+            }
         }
     }
     pub fn note_captured(&mut self, c: ClosureId, l: LocalId, home: Set) {

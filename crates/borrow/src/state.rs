@@ -222,6 +222,15 @@ impl State {
             self.born[c.cell as usize] <= born && sets.get(c.now.gone).iter().any(|g| !before.contains(g))
         })
     }
+    pub fn newly_gone(&self, d: &Delta, born: u32, sets: &Sets) -> Vec<(u32, u32)> {
+        let changes = d.changes.iter().filter(|c| self.born[c.cell as usize] <= born);
+        changes
+            .flat_map(|c| {
+                let before = sets.get(self.cells[c.cell as usize].gone);
+                sets.get(c.now.gone).iter().filter(|g| !before.contains(g)).map(|g| (c.cell, *g))
+            })
+            .collect()
+    }
     pub fn widen(&mut self, d: Delta, sets: &mut Sets) -> bool {
         let mut grew = false;
         for c in &d.changes {

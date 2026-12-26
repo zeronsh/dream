@@ -249,6 +249,22 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.set(alive, now);
         }
     }
+    pub fn note_used_up(&mut self, c: ClosureId) {
+        if self.frames[self.fr].alive.is_empty() && self.frames[self.fr].parts.is_empty() {
+            return;
+        }
+        let homes = self.homes_here();
+        for (l, way) in homes.as_ref().iter().flat_map(|h| h.may_leave_without(c)) {
+            if way.is_empty() {
+                self.note_alive(l, false);
+            }
+            let parts: Vec<Var> = self.frames[self.fr].parts.iter().filter(|p| p.local == l && (p.path.starts_with(way) || way.starts_with(&p.path))).map(|p| p.alive).collect();
+            for alive in parts {
+                let now = self.b.iconst(Type::B1, 0);
+                self.b.set(alive, now);
+            }
+        }
+    }
     #[inline]
     pub fn note_taken(&mut self, l: LocalId, e: ExprId) {
         if !self.frames[self.fr].alive.is_empty() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.takes_away(e)) {

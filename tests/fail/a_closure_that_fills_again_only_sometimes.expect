@@ -1,0 +1,46 @@
+error[E0500]: `f` was moved and can no longer be used
+  --> tests/fail/a_closure_that_fills_again_only_sometimes.dream:16:11
+   |
+16 |     f() + f()
+   |     -     ^
+   |     |
+   |     `f` moved here
+   = pass `f` without `move` if the callee only reads it, or use `f.clone()` for a second copy
+
+error[E0500]: `o` was moved and can no longer be used
+  --> tests/fail/a_closure_that_fills_again_only_sometimes.dream:24:11
+   |
+23 |     var f = || { let n = eat(move o); if k == 0 { o = text(1) }; n }
+   |                                   - `o` moved here
+24 |     f() + o.len
+   |           ^
+   = pass `o` without `move` if the callee only reads it, or use `o.clone()` for a second copy
+
+error[E0500]: this closure moves `o`, which it captured, so its next run would find nothing
+  --> tests/fail/a_closure_that_fills_again_only_sometimes.dream:31:33
+   |
+30 |     var o = text(k)
+   |         - captured from here
+31 |     twice(|| { let n = eat(move o); if k == 0 { o = text(1) }; n })
+   |                                 ^
+   = it is expected to run any number of times here: copy what it needs inside the closure, or take a `once fn`
+
+error[E0500]: `p.name` was moved and can no longer be used
+  --> tests/fail/a_closure_that_fills_again_only_sometimes.dream:39:11
+   |
+38 |     var f = || { p.n += 1; eat(move p.name) }
+   |                                     ------ `p.name` moved here
+39 |     f() + p.name.len
+   |           ^^^^^^
+   = pass `p.name` without `move` if the callee only reads it, or use `p.name.clone()` for a second copy
+
+error[E0500]: `f` was moved and can no longer be used
+  --> tests/fail/a_closure_that_fills_again_only_sometimes.dream:47:11
+   |
+47 |     f() + f()
+   |     -     ^
+   |     |
+   |     `f` moved here
+   = pass `f` without `move` if the callee only reads it, or use `f.clone()` for a second copy
+
+5 errors; `dream explain E0500` tells more

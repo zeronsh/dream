@@ -1821,6 +1821,10 @@ impl<'a> Checker<'a> {
             value.home = self.union(value.home, handed_on);
             self.s.state.undo(head);
             self.reach = before;
+            if !owned && self.homes.is_some() {
+                let missing = r.returns.as_ref().map_or(vec![], |d| self.s.state.newly_gone(d, r.born, &self.s.sets));
+                self.note_used_up(c, &missing);
+            }
             if given.is_none() && r.returns.as_ref().is_some_and(|d| self.s.state.moves_older(d, r.born, &self.s.sets)) {
                 self.single_use.insert(c.0 as usize);
             }

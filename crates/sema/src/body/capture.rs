@@ -124,6 +124,9 @@ impl<'a> Fcx<'a> {
             let changed = self.changed_by_kept(&all, c);
             all[c.0 as usize].iter_mut().filter(|q| q.mode == Mode::Read && !q.ghost && changed.contains(&q.local)).for_each(|q| q.mode = Mode::Mut);
         }
+        for (c, l) in self.refilled_captures(&all, &marks) {
+            all[c.0 as usize].iter_mut().filter(|q| q.local == l).for_each(|q| q.mode = Mode::Mut);
+        }
         for (c, l) in self.copied_captures(&all).into_iter().chain(self.captures_kept_by_callee(&all)) {
             all[c.0 as usize].iter_mut().filter(|q| q.local == l).for_each(|q| q.mode = Mode::Move);
         }
@@ -254,6 +257,31 @@ impl<'a> Fcx<'a> {
             k += 1;
         }
         changed
+    }
+    fn refilled_captures(&self, all: &[Vec<Capture>], marks: &[Mode]) -> Vec<(ClosureId, LocalId)> {
+        let b = &self.body;
+        let mut out = vec![];
+        for c in b.closures.ids().filter(|c| !b.closures[*c].moves) {
+            let taken = || all[c.0 as usize].iter().filter(|q| q.mode == Mode::Move && !self.is_copy(q.ty));
+            if taken().next().is_none() {
+                continue;
+            }
+            let (from, to) = self.closure_ranges[c.0 as usize];
+            let owners = b.closures.ids().filter(|k| *k != c && b.closures[*k].moves && self.inside(*k, c));
+            let owned: Vec<(u32, u32)> = owners.map(|k| self.closure_ranges[k.0 as usize]).collect();
+            let own = || (from..to).filter(|i| !owned.iter().any(|r| (r.0..r.1).contains(i)));
+            let wholes: Vec<u32> = own().filter_map(|i| if let ExprKind::Field(x, _) = b.exprs[ExprId(i)].kind { Some(x.0) } else { None }).collect();
+            for q in taken() {
+                let of_it = |e: ExprId| matches!(b.exprs[e].kind, ExprKind::Local(l) if l == q.local);
+                let is_filled = own().any(|i| matches!(b.exprs[ExprId(i)].kind, ExprKind::Assign { place, .. } if of_it(place)));
+                let is_changed = own().any(|i| of_it(ExprId(i)) && marks[i as usize] == Mode::Mut);
+                let goes_whole = own().any(|i| of_it(ExprId(i)) && marks[i as usize] == Mode::Move && !wholes.contains(&i));
+                if is_filled || is_changed && !goes_whole {
+                    out.push((c, q.local));
+                }
+            }
+        }
+        out
     }
     fn copied_captures(&self, all: &[Vec<Capture>]) -> Vec<(ClosureId, LocalId)> {
         let b = &self.body;

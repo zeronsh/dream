@@ -1,0 +1,309 @@
+struct Pair { name: String, list: Vec<usize>, n: usize }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of some length {n}"
+}
+
+fn pair(n: usize) -> Pair
+    needs Alloc
+{
+    Pair { name: text(n), list: [n, n + 1], n }
+}
+
+fn eat(move s: String) -> usize { s.len }
+fn twice(f: fn() -> usize) -> usize { f() + f() }
+fn once_only(f: once fn() -> usize) -> usize { f() }
+
+fn may(n: usize) -> String
+    needs Alloc
+    fails usize
+{
+    if n == 0 { fail 7 }
+    text(n)
+}
+
+fn after(o: String) -> String
+    needs Alloc
+{
+    let a = text(700)
+    let b = text(800)
+    "{o} | {a.len + b.len}"
+}
+
+fn called_once(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var f = || { let was = move o; o = text(k + 1); eat(move was) }
+    let _ = f()
+    after(o)
+}
+
+fn called_twice(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var f = || { let was = move o; o = text(was.len + k); eat(move was) }
+    let n = f() + f()
+    "{after(o)} {n}"
+}
+
+fn never_called(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var f = || { let was = move o; o = text(k + 1); eat(move was) }
+    if k == 100 { let _ = f() }
+    after(o)
+}
+
+fn in_a_loop(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var f = || { let was = move o; o = "{was.len} of {k} in a text that is longer"; eat(move was) }
+    var n = 0usize
+    for _ in 0..k { n += f() }
+    "{after(o)} {n}"
+}
+
+fn made_in_a_loop(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    for i in 0..k {
+        var f = || { let was = move o; o = text(i + 40); eat(move was) }
+        let _ = f()
+    }
+    after(o)
+}
+
+fn handed_on(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    let n = twice(|| { let was = move o; o = text(k + 1); eat(move was) })
+    "{after(o)} {n}"
+}
+
+fn handed_on_by_name(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var f = || { let was = move o; o = text(k + 1); eat(move was) }
+    let n = twice(f)
+    "{after(o)} {n}"
+}
+
+fn handed_on_once(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    let n = once_only(|| { let was = move o; o = text(k + 1); eat(move was) })
+    "{after(o)} {n}"
+}
+
+fn a_field(k: usize) -> String
+    needs Alloc
+{
+    var p = pair(k)
+    var f = || { let was = move p.name; p.name = text(k + 1); p.n += 1; eat(move was) }
+    let n = f() + f()
+    "{after(p.name)} {p.n} {p.list.len} {n}"
+}
+
+fn a_field_that_stays_away(k: usize) -> String
+    needs Alloc
+{
+    var p = pair(k)
+    var f = || { p.n += 1; p.list.push(k); eat(move p.name) }
+    let n = f()
+    let a = text(700)
+    "{p.n} {p.list.len} {p.list[2]} {n} {a.len}"
+}
+
+fn within_a_closure(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var f = || {
+        var g = || { let was = move o; o = text(k + 1); eat(move was) }
+        g() + g()
+    }
+    let n = f() + f()
+    "{after(o)} {n}"
+}
+
+fn taken_inside_filled_outside(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var f = || {
+        var g = || { eat(move o) }
+        let n = g()
+        o = text(k + 1)
+        n
+    }
+    let n = f() + f()
+    "{after(o)} {n}"
+}
+
+fn taken_on_one_way(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var f = || {
+        var n = 0usize
+        if k % 2 == 0 { n = eat(move o) }
+        o = text(k + 1)
+        n
+    }
+    let n = f() + f()
+    "{after(o)} {n}"
+}
+
+fn filled_on_one_way(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var f = || {
+        let n = eat(move o)
+        if k % 2 == 0 { o = text(k + 1) }
+        n
+    }
+    let n = f()
+    o = text(k + 2)
+    "{after(o)} {n}"
+}
+
+fn filled_on_one_way_and_left(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var f = || {
+        let n = eat(move o)
+        if k % 2 == 0 { o = text(k + 1) }
+        n
+    }
+    let n = f()
+    let a = text(700)
+    let b = text(800)
+    "{a} {b} {n}"
+}
+
+fn fails_between(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var f = || {
+        let was = move o
+        o = may(k)?
+        eat(move was)
+    }
+    let n = f() catch { e => e }
+    o = text(k + 2)
+    "{after(o)} {n}"
+}
+
+fn fails_between_and_left(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var f = || {
+        let was = move o
+        o = may(k)?
+        eat(move was)
+    }
+    let n = f() catch { e => e }
+    let a = text(700)
+    let b = text(800)
+    "{a} {b} {n}"
+}
+
+fn of_items(k: usize) -> usize
+    needs Alloc
+{
+    var l: Vec<usize> = [k, 2, 3]
+    var f = || { let was = move l; l = [k + 7, 8, 9, 10]; was.len }
+    let n = f() + f()
+    let other = [5usize; 4]
+    n * 100 + l[0] + l.len + other.len
+}
+
+fn filled_at_the_end(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var f = || {
+        defer o = text(k + 1)
+        eat(move o)
+    }
+    let n = f() + f()
+    "{after(o)} {n}"
+}
+
+fn filled_before_and_after(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var f = || {
+        o = text(k + 100)
+        let n = eat(move o)
+        o = text(k + 1)
+        n
+    }
+    let n = f() + f()
+    "{after(o)} {n}"
+}
+
+fn exchanged(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var other = text(k + 5)
+    var f = || {
+        let was = move o
+        o = move other
+        other = move was
+        o.len
+    }
+    let n = f() + f() + f()
+    "{after(o)} {other} {n}"
+}
+
+fn all(k: usize) -> Vec<String>
+    needs Alloc
+{
+    [
+        called_once(k),
+        called_twice(k),
+        never_called(k),
+        in_a_loop(k),
+        made_in_a_loop(k),
+        handed_on(k),
+        handed_on_by_name(k),
+        handed_on_once(k),
+        a_field(k),
+        a_field_that_stays_away(k),
+        within_a_closure(k),
+        taken_inside_filled_outside(k),
+        taken_on_one_way(k),
+        filled_on_one_way(k),
+        filled_on_one_way_and_left(k),
+        fails_between(k),
+        fails_between_and_left(k),
+        filled_at_the_end(k),
+        filled_before_and_after(k),
+        exchanged(k),
+        "{of_items(k)}"
+    ]
+}
+
+fn main()
+    needs Alloc, Out
+{
+    provide Alloc = Heap {}
+    for k in 0..4usize { for line in all(k) { Out.println(line) } }
+}
