@@ -96,19 +96,37 @@ pub fn may_be_smaller_as_fast(o: &Options, bytes: usize) -> bool {
     o.small && o.engine == Engine::Optimizing && bytes < least + (16 << 10)
 }
 
+pub fn optimize_the_smaller_way(o: &Options, module: &mut Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<Option<Options>, String> {
+    if !o.small || o.engine != Engine::Optimizing || instruction_count(module) > MOST_TRIED_TWICE {
+        optimize(o, module, timings, false);
+        return Ok(None);
+    }
+    let mut made = |small: bool| tried(o, small, module, sources, output, timings);
+    let small = made(true)?;
+    let fast = if may_be_smaller_as_fast(o, small.0) { Some(made(false)?).filter(|fast| fast.0 < small.0) } else { None };
+    let is_fast = fast.is_some();
+    *module = fast.unwrap_or(small).1;
+    if o.emit.contains(&Emit::Ir) {
+        print!("{module}");
+    }
+    Ok(is_fast.then(|| Options { small: false, ..o.clone() }))
+}
+
 pub fn smaller_way(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<Option<Options>, String> {
     if !o.small || o.engine != Engine::Optimizing || instruction_count(module) > MOST_TRIED_TWICE {
         return Ok(None);
     }
-    let mut size_of = |small: bool| {
-        let way = Options { small, emit: vec![], ..o.clone() };
-        let mut m = module.clone();
-        optimize(&way, &mut m, timings, false);
-        size(&way, &m, sources, output, timings)
-    };
+    let mut size_of = |small: bool| tried(o, small, module, sources, output, timings).map(|t| t.0);
     let small = size_of(true)?;
     let is_smaller = may_be_smaller_as_fast(o, small) && size_of(false)? < small;
     Ok(is_smaller.then(|| Options { small: false, ..o.clone() }))
+}
+
+fn tried(o: &Options, small: bool, module: &Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<(usize, Module), String> {
+    let way = Options { small, emit: vec![], ..o.clone() };
+    let mut m = module.clone();
+    optimize(&way, &mut m, timings, false);
+    Ok((size(&way, &m, sources, output, timings)?, m))
 }
 
 fn size(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<usize, String> {
