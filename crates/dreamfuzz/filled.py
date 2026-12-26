@@ -21,12 +21,17 @@ struct Node { n: usize, tag: Ref<usize>, next: Ref<Node>? = None }
 fn text(n: usize) -> String needs Alloc { "a text that is number {n}" }
 fn node(n: usize) -> Ref<Node> needs Alloc { Ref.new(Node { n, tag: Ref.new(n * 10) }) }
 fn list(n: usize) -> Lock<Vec<String>> needs Alloc { Lock.new([text(n)]) }
+fn part(n: usize) -> Ref<[usize]> needs Alloc { Ref.new([n, n + 1, n + 2].to_vec().leak()) }
+struct Shelf { p: [usize], n: usize }
+fn shelf(n: usize) -> Ref<Shelf> needs Alloc { Ref.new(Shelf { p: [n, n + 1, n + 2].to_vec().leak(), n: 3 }) }
 fn sum_of(s: str) -> usize { var t = 0usize; for b in s.bytes() { t = t *% 3 +% b as usize }; t % 1000 }
 fn junk() -> usize { provide Alloc = Arena.new(1000); let a = "zzzzzzzzzzzzzzzzzzzzzzzzzz{7usize}"; let b = [99usize, 98, 97, 96].to_vec(); let c = "yyyyyyyyyyyyyyyyyyyyyyyy{a.len}"; a.len + b.len + c.len }
 fn seen_node(x: Ref<Node>) -> usize { x.n + x.tag.get() + if x.next is Some(y) { y.n * 7 + y.tag.get() } else { 0 } }
+fn seen_part(x: Ref<[usize]>) -> usize { let p = x.get(); var s = p.len; for v in p { s = s * 5 + v }; s }
+fn seen_shelf(x: Ref<Shelf>) -> usize { var s = x.n; for v in x.p { s = s * 5 + v }; s }
 fn seen_list(x: Lock<Vec<String>>) -> usize { x.read(|v| { var s = v.len; for t in v { s += sum_of(t) }; s }) }
 """
-TYPES = {"node": "Ref<Node>", "list": "Lock<Vec<String>>"}
+TYPES = {"node": "Ref<Node>", "list": "Lock<Vec<String>>", "part": "Ref<[usize]>", "shelf": "Ref<Shelf>"}
 
 
 def number(n):
@@ -44,6 +49,12 @@ class Cell:
         self.kind, self.n, self.tag, self.next, self.texts = kind, n, n, None, [n]
 
     def seen(self):
+        if self.kind in ("part", "shelf"):
+            s = 3
+            for n in self.texts:
+                for v in (n, n + 1, n + 2):
+                    s = s * 5 + v
+            return s
         if self.kind == "list":
             return len(self.texts) + sum(map(number, self.texts))
         return self.n + self.tag * 10 + (self.next.n * 7 + self.next.tag * 10 if self.next else 0)
@@ -58,6 +69,11 @@ def set_to(cell, **what):
 def grown(cell, n):
     cell.texts = cell.texts + [n]
     return len(cell.texts)
+
+
+def put_as(cell, texts):
+    cell.texts = texts[:1]
+    return texts[0]
 
 
 def whole(cell, n):
@@ -93,6 +109,23 @@ MADE = {
         ("{ x.change(|mut v| v.push(text(3))); x.read(|v| v.len) }", True, True, lambda x, y: grown(x, 3)),
         ("{ let c = text(9); x.change(|mut v| v.push(c.clone())); x.read(|v| v.len) }", True, True, lambda x, y: grown(x, 9)),
     ],
+    "part": [
+        ("x.get()[1]", False, False, lambda x, y: x.texts[0] + 1),
+        ("{ x.set(y.get()); x.get()[0] }", False, None, lambda x, y: put_as(x, y.texts)),
+        ("{ let p = y.get(); if p.len > 2 { x.set(p) }; p[0] }", False, None, lambda x, y: put_as(x, y.texts)),
+        ("{ let c = x.get().to_vec(); c[2] }", True, False, lambda x, y: x.texts[0] + 2),
+        ("{ x.set([5usize, 6, 7].to_vec().leak()); x.get()[0] }", True, True, lambda x, y: put_as(x, [5])),
+        ("{ y.set(x.get()); y.get()[0] }", False, False, lambda x, y: put_as(y, x.texts)),
+    ],
+    "shelf": [
+        ("x.p[1]", False, False, lambda x, y: x.texts[0] + 1),
+        ("{ x.p = y.p; x.p[0] }", False, None, lambda x, y: put_as(x, y.texts)),
+        ("{ let all = y.get(); x.set(all); x.n }", False, None, lambda x, y: put_as(x, y.texts) * 0 + 3),
+        ("{ x.set(Shelf { p: y.p[..], n: 3 }); x.n }", False, None, lambda x, y: put_as(x, y.texts) * 0 + 3),
+        ("{ let c = x.p.to_vec(); c[2] + y.n }", True, False, lambda x, y: x.texts[0] + 5),
+        ("{ y.p = x.p; y.p[0] }", False, False, lambda x, y: put_as(y, x.texts)),
+        ("{ x.p = [5usize, 6, 7].to_vec().leak(); x.p[0] }", True, True, lambda x, y: put_as(x, [5])),
+    ],
 }
 SHAPES = ["plain", "loop", "closure", "moved", "each", "method", "changing", "option", "tuple", "list", "slice", "record", "generic", "again", "each_other", "any", "service", "way", "given", "caught", "fold", "lazily", "yielded", "kept", "default", "failed"]
 QUIET = ["shown", "equal", "less", "added"]
@@ -102,7 +135,7 @@ SHAPES = [s for s in (SHAPES + QUIET) if s not in os.environ.get("WITHOUT", "").
 class Case:
     def __init__(self, r, k):
         self.r, self.k, self.count, self.out = r, k, 0, []
-        self.kind = r.choice(["node", "node", "list"])
+        self.kind = r.choice(["node", "node", "list", "part", "part", "shelf"])
         self.t = TYPES[self.kind]
         body, needs, short, self.does = r.choice(MADE[self.kind])
         self.near = r.random() < 0.5
