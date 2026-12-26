@@ -137,14 +137,11 @@ fn loops_with_more_values_than_registers_mean_the_same() {
 }
 
 #[cfg(target_arch = "x86_64")]
-#[test]
-fn what_each_turn_needs_stays_in_registers() {
-    const EACH_TURN: usize = 9;
-    const SELDOM: usize = 9;
+fn loop_with_arms(each_turn: usize, arms: [usize; 2], held: &str, likely: &str) -> Vec<u8> {
     let mut t = Text { text: "func @main(v0: ptr, v1: i64) -> i64 {\nb0:\n".into(), next: 2 };
-    let load = |t: &mut Text, k: usize| t.put(format!("load.i64 v0 + {} align 8", 8 * k));
-    let often: Vec<usize> = (0..EACH_TURN).map(|k| load(&mut t, k)).collect();
-    let seldom: Vec<usize> = (0..SELDOM).map(|k| load(&mut t, 20 + k)).collect();
+    let load = |t: &mut Text, ty: &str, k: usize| t.put(format!("load.{ty} v0 + {} align 8", 8 * k));
+    let often: Vec<usize> = (0..each_turn).map(|k| load(&mut t, "i64", k)).collect();
+    let of_arms = [0, 1].map(|arm| (0..arms[arm]).map(|k| load(&mut t, held, 20 + 20 * arm + k)).collect::<Vec<usize>>());
     let zero = t.put("iconst.i64 0".into());
     let (i, sum, joined) = (t.fresh(), t.fresh(), t.fresh());
     writeln!(t.text, "  jump b1(v{zero}, v{zero})\nb1(v{i}: i64, v{sum}: i64):").unwrap();
@@ -152,20 +149,48 @@ fn what_each_turn_needs_stays_in_registers() {
     let at = t.put(format!("addr v0 + v{i} * 8 + 400"));
     let x = t.put(format!("load.i64 v{at} + 0 align 8"));
     let on = t.put(format!("cmp.eq v{x}, v{zero}"));
-    writeln!(t.text, "  br v{on}, b2, b3(v{sum}) unlikely\nb2:").unwrap();
-    let more = fold(&mut t, sum, &seldom);
-    writeln!(t.text, "  jump b3(v{more})\nb3(v{joined}: i64):").unwrap();
+    writeln!(t.text, "  br v{on}, b2, b3{likely}").unwrap();
+    for (arm, values) in of_arms.into_iter().enumerate() {
+        writeln!(t.text, "b{}:", 2 + arm).unwrap();
+        let read = |t: &mut Text, v: usize| if held == "ptr" { t.put(format!("load.i64 v{v} + 0 align 8")) } else { v };
+        let values: Vec<usize> = values.into_iter().map(|v| read(&mut t, v)).collect();
+        let more = fold(&mut t, sum, &values);
+        writeln!(t.text, "  jump b4(v{more})").unwrap();
+    }
+    writeln!(t.text, "b4(v{joined}: i64):").unwrap();
     let new = fold(&mut t, joined, &often);
     let one = t.put("iconst.i64 1".into());
     let next = t.put(format!("add v{i}, v{one}"));
     let on = t.put(format!("cmp.ult v{next}, v1"));
-    writeln!(t.text, "  br v{on}, b1(v{next}, v{new}), b4\nb4:\n  ret v{new}\n}}").unwrap();
+    writeln!(t.text, "  br v{on}, b1(v{next}, v{new}), b5\nb5:\n  ret v{new}\n}}").unwrap();
     let m = parse_module(&t.text).unwrap_or_else(|e| panic!("{e}\n{}", t.text));
     let id = m.find("main").unwrap();
-    let code = compile(&m, id, m.bodies[id].as_ref().unwrap(), &Ctx { check: true, ..Ctx::default() });
-    let end = code.bytes.windows(3).position(|w| w == [0x48, 0x83, 0xc4]).unwrap();
-    let is_read = |w: &[u8]| matches!(w[0], 0x33 | 0x3b | 0xaf) && w[1] & 7 == 4 && w[1] >> 6 < 3 && w[2] == 0x24;
-    let reads = |of: &[u8]| of.windows(3).filter(|w| is_read(w)).count();
-    assert_eq!(reads(&code.bytes[..end]), 0, "{:02x?}", code.bytes);
-    assert!(reads(&code.bytes[end..]) >= SELDOM - 1, "{:02x?}", code.bytes);
+    compile(&m, id, m.bodies[id].as_ref().unwrap(), &Ctx { check: true, ..Ctx::default() }).bytes
+}
+
+#[cfg(target_arch = "x86_64")]
+fn on_the_stack(code: &[u8], ops: &[u8]) -> usize {
+    code.windows(3).filter(|w| ops.contains(&w[0]) && w[1] & 7 == 4 && w[1] >> 6 < 3 && w[2] == 0x24).count()
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn what_each_turn_needs_stays_in_registers() {
+    const SELDOM: usize = 9;
+    let code = loop_with_arms(9, [SELDOM, 0], "i64", " unlikely");
+    let end = code.windows(3).position(|w| w == [0x48, 0x83, 0xc4]).unwrap();
+    let read = [0x33, 0x3b, 0xaf];
+    assert_eq!(on_the_stack(&code[..end], &read), 0, "{code:02x?}");
+    assert!(on_the_stack(&code[end..], &read) >= SELDOM - 1, "{code:02x?}");
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn what_only_one_way_reads_is_not_fetched_on_the_other() {
+    const ROOM: usize = 6;
+    for (each_turn, more) in [3, 6].into_iter().flat_map(|a| (1..10).map(move |b| (a, b))) {
+        let code = loop_with_arms(each_turn, [ROOM + more; 2], "ptr", "");
+        let fetched = on_the_stack(&code, &[0x8b]);
+        assert!(fetched <= 2 * more + 1, "{each_turn} {more}: {fetched} fetches {code:02x?}");
+    }
 }

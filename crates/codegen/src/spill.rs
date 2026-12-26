@@ -51,9 +51,8 @@ pub fn is_too_much(l: &LoopSpan, values: usize, fl: &Flow) -> bool {
 }
 
 impl Plan {
-    fn let_go_early<M: Machine>(&mut self, f: &MFunc<M>) {
+    fn let_go_early<M: Machine>(&mut self, f: &MFunc<M>, fl: &Flow) {
         let mut wanted: Vec<u32> = self.frags.iter().map(|x| x.start).collect();
-        self.exit.iter().flatten().for_each(|e| wanted[e.1 as usize] = u32::MAX);
         for &(v, at) in &self.stores {
             if let StoreAt::BlockStart(b) = at
                 && let Some(e) = self.entry[b.0 as usize].iter().find(|e| e.0 == v)
@@ -68,11 +67,47 @@ impl Plan {
                 *end = (*end).max(2 * i as u32 + if k < ins.ndefs as usize || f.ops[j].has(Opnd::LATE) { 2 } else { 1 });
             }
         }
+        self.pass_on(f, fl, &mut wanted);
+        for exit in &mut self.exit {
+            exit.retain(|e| wanted[e.1 as usize] == u32::MAX);
+        }
         for (x, end) in self.frags.iter_mut().zip(wanted) {
             x.end = x.end.min(end);
         }
         for entry in &mut self.entry {
             entry.retain(|e| self.frags[e.1 as usize].start < self.frags[e.1 as usize].end);
+        }
+    }
+
+    fn pass_on<M: Machine>(&self, f: &MFunc<M>, fl: &Flow, wanted: &mut [u32]) {
+        let mut leaving = vec![(MBlock::NONE, MEM); f.vregs.len()];
+        let mut look_at = |b: MBlock| {
+            for &(v, x) in &self.exit[b.0 as usize] {
+                leaving[v.0 as usize] = (b, x);
+            }
+            let mut found = false;
+            let mut keep = |wanted: &mut [u32], v: VReg| {
+                let (at, x) = leaving[v.0 as usize];
+                if at == b && wanted[x as usize] != u32::MAX {
+                    wanted[x as usize] = u32::MAX;
+                    found = true;
+                }
+            };
+            for s in &f.succs[f.blocks[b].succs] {
+                f.regs[s.args].iter().for_each(|a| keep(wanted, *a));
+                for &(v, x) in &self.entry[s.block.0 as usize] {
+                    if wanted[x as usize] > self.frags[x as usize].start {
+                        keep(wanted, v);
+                    }
+                }
+            }
+            found
+        };
+        let mut before = f.blocks.len() as u32;
+        while before > 0 {
+            (0..before).rev().for_each(|b| _ = look_at(MBlock(b)));
+            let back = fl.loops.iter().flat_map(|l| fl.preds(MBlock(l.start)).iter().map(|p| p.0).filter(|p| p.0 >= l.start));
+            before = back.filter(|p| look_at(*p)).map(|p| p.0).max().unwrap_or(0);
         }
     }
 
@@ -359,7 +394,7 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
         s.block(MBlock(i), &loop_max)?;
     }
     s.place_stores();
-    s.plan.let_go_early(f);
+    s.plan.let_go_early(f, fl);
     Some(s.plan)
 }
 
