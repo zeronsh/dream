@@ -73,6 +73,7 @@ pub enum Late {
 #[derive(Clone, Copy)]
 pub struct Deferred {
     pub what: Late,
+    pub locals: u32,
     pub provided: u32,
 }
 #[derive(Clone, Copy)]
@@ -430,7 +431,7 @@ impl<'a> Checker<'a> {
             self.holders.push(l.0);
         }
         if local.mutable && matches!(local.kind, LocalKind::Var) && self.holds_iterator(local.ty) {
-            self.defers.push(Deferred { what: Late::Close(l), provided: self.provides.len() as u32 });
+            self.wait_for_the_end(Late::Close(l));
         }
         if k & props::STORES_LINEAR != 0 && self.reach {
             self.report_linear_storage(l);

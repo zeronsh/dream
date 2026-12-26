@@ -1,0 +1,139 @@
+service Log { fn put(n: usize) }
+struct Last { at: str }
+impl Log for Last { fn put(mut self, n: usize) {} }
+
+impl Release for Last {
+    fn release(mut self)
+        needs Out
+    {
+        Out.println(self.at)
+    }
+}
+
+fn text(k: usize) -> String
+    needs Alloc
+{
+    "text {k}"
+}
+
+fn eat(move s: String) -> usize
+    needs Alloc
+{
+    s.len
+}
+
+fn moved_before(k: usize) -> Iter<usize>
+    needs Out, Alloc
+{
+    var t = text(k)
+    defer Out.println(t)
+    let n = eat(move t)
+    yield n
+    t = text(2)
+}
+
+fn moved_by_it(k: usize) -> Iter<usize>
+    needs Out, Alloc
+{
+    var t = text(k)
+    defer Out.println(t)
+    yield eat(move t)
+    t = text(2)
+}
+
+fn a_view(k: usize) -> Iter<usize>
+    needs Out, Alloc
+{
+    var p = "good"
+    let t = text(k)
+    defer Out.println(p)
+    p = t.as_str()
+    yield eat(move t)
+    p = "good"
+}
+
+fn declared_later(k: usize) -> Iter<usize>
+    needs Out, Alloc
+{
+    var p = "good"
+    defer Out.println(p)
+    let t = text(k)
+    p = t.as_str()
+    yield k
+    p = "good"
+}
+
+fn in_a_loop(k: usize) -> Iter<usize>
+    needs Out, Alloc
+{
+    var p = "good"
+    defer Out.println(p)
+    for i in 0..k {
+        let t = text(i)
+        p = t.as_str()
+        yield i
+        p = "good"
+    }
+}
+
+fn in_a_match(o: Option<usize>) -> Iter<usize>
+    needs Out, Alloc
+{
+    var p = "good"
+    defer Out.println(p)
+    match o {
+        Some(k) => {
+            let t = text(k)
+            p = t.as_str()
+            yield k
+            p = "good"
+        }
+        None => yield 0
+    }
+}
+
+fn turns(k: usize) -> Iter<usize> { for i in 0..k { yield i } }
+
+fn in_another(k: usize) -> Iter<usize>
+    needs Out, Alloc
+{
+    var t = text(k)
+    defer Out.println(t)
+    for x in turns(k) {
+        let n = eat(move t)
+        yield x + n
+        t = text(x)
+    }
+}
+
+fn shows_at_the_end(s: str) -> Iter<usize>
+    needs Out
+{
+    defer Out.println(s)
+    yield 1
+    yield 2
+}
+
+fn one_that_is_closed(k: usize) -> Iter<usize>
+    needs Out, Alloc
+{
+    var it = shows_at_the_end("good")
+    let t = text(k)
+    it = shows_at_the_end(t.as_str())
+    let a = it.next()
+    yield k
+    it = shows_at_the_end("good")
+}
+
+fn one_that_runs(k: usize) -> Iter<usize>
+    needs Out, Alloc
+{
+    var t = text(k)
+    for x in shows_at_the_end(t.as_str()) {
+        t = text(x)
+        yield x
+        break
+    }
+}
+
+fn main() {}
