@@ -86,6 +86,27 @@ fn what_groups_sort_sum_transform_and_blur_is_right() {
 }
 
 #[test]
+fn a_group_writes_nothing_where_its_starts_do_not_hold() {
+    const HOW: [&str; 9] = ["right", "above", "below", "first", "last", "beyond", "wrapped", "same", "short"];
+    let dir = folder("starts", &repository().join("tests/foreign/linux"));
+    std::fs::write(dir.join("starts.dream"), of_this_system(include_str!("data/starts.dream"))).unwrap();
+    good(dream(&dir, &["build", "-O", "--accept-assume", "starts.dream", "-o", "starts"]), "starts");
+    let all: Vec<[&str; 3]> = HOW.iter().flat_map(|how| [("few", "near"), ("few", "apart"), ("many", "near"), ("many", "apart")].map(|(d, n)| [*how, d, n])).collect();
+    let said = par_map_large(all.len(), |i| {
+        let o = Command::new(dir.join("starts")).args(all[i]).env("NO_COLOR", "1").output().unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+    });
+    for (way, (ended, out, err)) in all.iter().zip(said) {
+        if out.starts_with("skipped") {
+            return println!("{out}");
+        }
+        let line = if way[1] == "few" { "starts.dream:14: " } else { "starts.dream:21: " };
+        let is_told = !ended && out.is_empty() && err.contains(line) && err.contains("`starts` does not hold");
+        assert!(if way[0] == "right" { ended && out == "right\n" } else { is_told }, "{way:?}: {out}{err}");
+    }
+}
+
+#[test]
 fn groups_do_in_a_browser_what_they_do_on_a_processor() {
     let chrome = std::env::var("DREAM_CHROME").unwrap_or("google-chrome".into());
     if Command::new(&chrome).arg("--version").output().is_err() {

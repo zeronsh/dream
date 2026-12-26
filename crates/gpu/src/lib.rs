@@ -34,6 +34,7 @@ mod shapes;
 mod slim;
 mod spirv;
 mod steps;
+mod sooner;
 mod sums;
 mod sure;
 mod text;
@@ -49,6 +50,7 @@ pub use early::{Early, done_early};
 pub use few::choose_among_few;
 pub use legal::{Refusal, TROUBLE, Trouble};
 pub use shader::{Access, Input, Interface, Output, Stage};
+pub use sooner::Count;
 pub use spirv::Vulkan;
 pub use text::Tongue;
 
@@ -146,6 +148,7 @@ pub struct Ready {
     pub module: Module,
     pub troubles: Vec<Trouble>,
     pub own: Arc<Vec<(u32, Ready)>>,
+    pub counts: Vec<Count>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -389,7 +392,7 @@ pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> 
     sure::ask_before_the_sum(f);
     tree::settle_edges(f);
     f.compact();
-    Ok(Ready { module, troubles, own: Arc::new(own) })
+    Ok(Ready { module, troubles, own: Arc::new(own), counts: vec![] })
 }
 
 impl Ready {
@@ -402,7 +405,7 @@ impl Ready {
         meet::settle(&mut module, &mut f, inputs)?;
         meet::share_rooms(&module, &mut f, inputs)?;
         module.bodies[FuncId(0)] = Some(f);
-        Ok(Some(Ready { module, troubles: self.troubles.clone(), own: self.own.clone() }))
+        Ok(Some(Ready { module, troubles: self.troubles.clone(), own: self.own.clone(), counts: self.counts.clone() }))
     }
     pub fn leaves_early(&mut self, kept: usize) {
         let f = self.module.bodies[FuncId(0)].as_mut().unwrap();
@@ -480,6 +483,7 @@ impl Ready {
         sums::ask_once_for_a_sum(&mut f, *to == Target::Text(Tongue::Metal));
         top::ask_at_the_top(&mut f);
         fetched::elements_at_once(&mut f, &face.inputs);
+        sooner::wait_once(&self.module, &mut f, &face.inputs, &self.counts);
         let f = &f;
         let tree = tree::tree(f);
         let deepest = if *to == Target::Text(Tongue::Wgsl) { DEEPEST_IN_BROWSERS } else { DEEPEST };

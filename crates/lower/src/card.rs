@@ -3,7 +3,7 @@ use crate::layout::*;
 use crate::{Opts, Returning};
 use dream_base::written::base_name;
 use dream_base::{Diag, Span, Symbol};
-use dream_gpu::{Access, Code, Input, Interface, Output, Ready, Refusal, Stage, Target, Tongue, Vulkan};
+use dream_gpu::{Access, Code, Count, Input, Interface, Output, Ready, Refusal, Stage, Target, Tongue, Vulkan};
 use dream_ir::{Builder, Callee, CastOp, Cc, FuncAttrs, FuncId, Function, Inst, Module, Param, Sig, TrapCode, Type, Value};
 use dream_obj::{Arch, Os};
 use dream_thir::reads::{Read, Reads, What, note, replay, tracked};
@@ -239,6 +239,19 @@ impl<'a> Cx<'a> {
         Span { lo: u32::MAX - k as u32, hi: MOVED }
     }
 
+    fn counts_of(&self, params: &[dream_thir::Param]) -> Vec<Count> {
+        let at = |name: &str| params.iter().position(|p| base_name(p.name) == name);
+        let Some(given) = at("given") else { return vec![] };
+        let TyKind::Adt(_, [own]) = params[given].ty.kind() else { return vec![] };
+        let TyKind::Adt(d, _) = own.kind() else { return vec![] };
+        let l = self.layout(*own);
+        let fields = &self.p.adts[&d].variants[0].fields;
+        fields.iter().zip(l.fields()).filter_map(|(f, lay)| {
+            let buffer = at(&format!("b{}", f.name.as_str().strip_prefix('n')?))?;
+            (lay.lay.size == 4).then_some(Count { buffer: buffer as u32, given: given as u32, at: lay.off })
+        }).collect()
+    }
+
     fn translated_with(&self, mut module: Module, glue: DefId, sort: Sort, group: u32, by: Target, moved: &Moved) -> Result<Card, Refusal> {
         let (group, down) = (group & 0xffff, (group >> 16).max(1));
         let wrong = |message: String| Refusal { message, span: Span::NONE };
@@ -365,6 +378,9 @@ impl<'a> Cx<'a> {
         let shared = joined.bodies[shader].as_ref().unwrap().sig.params[inputs.len()..].iter();
         inputs.extend(shared.enumerate().map(|(k, p)| Input::Shared { place: k as u32, access: Access::Reads, size: p.deref }).collect::<Vec<_>>());
         let mut ready = dream_gpu::ready(&joined, shader, by_metal)?;
+        if matches!(sort, Sort::Kernel) {
+            ready.counts = self.counts_of(params);
+        }
         if matches!(sort, Sort::Fragment) {
             ready.leaves_early(0);
         }

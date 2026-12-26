@@ -36,7 +36,7 @@ func @shader(v0: i32, v1: i32, v2: ptr32 noalias nonnull, v3: ptr32 noalias nonn
         }
     }
     module.define(id, f);
-    let ready = Ready { module, troubles: vec![], own: Default::default() };
+    let ready = Ready { module, troubles: vec![], own: Default::default(), counts: vec![] };
     let done = ready.settled(&mut FACE.clone()).map_err(|e| e.message)?.expect("a kernel that meets");
     Ok(done.module.to_string().matches("call @gpu.meet").count())
 }

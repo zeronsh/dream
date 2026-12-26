@@ -152,7 +152,7 @@ impl Ready {
         let Def::Inst(i, _) = f.values[v].def else { unreachable!() };
         f.insts[i].op = Inst::Iconst(Type::B1, is as i64);
         tidy(&mut module);
-        Some(Ready { module, troubles: self.troubles.clone(), own: self.own.clone() })
+        Some(Ready { module, troubles: self.troubles.clone(), own: self.own.clone(), counts: self.counts.clone() })
     }
     pub fn stops(&self) -> usize {
         let f = self.function();
