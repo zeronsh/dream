@@ -16,8 +16,8 @@ use std.rt.{map_memory, panic}
 use gpu.Surface
 use std.shader
 use std.shader.{
-    Colors, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown, bytes_at, put_word,
-    trouble_of
+    Canvas, Colors, Drawn, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown, bytes_at,
+    put_word, trouble_of
 }
 use std.sync.Confined
 use std.utf16.from_wide
@@ -44,6 +44,8 @@ const OTHER_KIND: str =
 const DRAWN_INTO: str = "a texture is read while it is drawn into"
 const VALUES: u32 = 16
 const PICTURES: u32 = 18
+const CANVAS: u32 = 19
+const CANVAS_PLACE: u32 = 24
 const WATCHED: usize = 128
 const FOR_TARGETS: i32 = 4
 const FOR_WORK: i32 = 8
@@ -491,6 +493,7 @@ pub linear struct Texture {
     width: usize
     height: usize
     is_written: bool
+    painted: bool
     thread: Confined = Confined {}
 }
 
@@ -1024,6 +1027,31 @@ fn copy_bytes(list: usize, into: usize, to: usize, resource: usize, from: usize,
     )
 }
 
+@only_with(deepens, shown_by)
+fn ask_blank(core: usize, resource: usize) {
+    provide Alloc = in_heap(heap_of(core))
+    change(core, |mut c| {
+        c.uploads.push(Upload {
+            resource,
+            format: Deep,
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+            from: 0
+        })
+    })
+}
+
+@only_with(deepens, shown_by)
+fn blank_depths(c: usize, list: usize, resource: usize)
+    needs Foreign
+{
+    change_state(list, resource, GIVEN, DEEPENS)
+    clear_depths(list, see_depths(c, resource), 1.0)
+    change_state(list, resource, DEEPENS, GIVEN)
+}
+
 fn put_uploads(core: usize, slot: usize, mut opened: usize)
     needs Foreign
 {
@@ -1033,41 +1061,51 @@ fn put_uploads(core: usize, slot: usize, mut opened: usize)
     var now = 0usize
     for i in 0..look(c).uploads.len {
         let u = look(c).uploads[i]
-        if u.resource != now {
-            if now != 0 { change_state(list, now, COPIED_TO, GIVEN) }
-            now = u.resource
-            change_state(list, now, GIVEN, COPIED_TO)
+        if u.format == Deep {
+            blank_depths(c, list, u.resource)
+        } else {
+            now = put_upload(c, slot, list, u, now)
         }
-        let pitch = pitch_of(u.width as usize, u.format)
-        let row = u.width as usize * u.format.bytes()
-        let (chunk, from) = room_of(core, slot, pitch * u.height as usize, FOR_PICTURES)
-        let into = int_to_ptr<u8>(chunk.at + from)
-        for y in 0..u.height as usize {
-            into.add(pitch * y).copy_from(slice_ptr(look(c).staged[u.from + row * y..]), row)
-        }
-        let target = Spot { resource: u.resource }
-        let source = Spot {
-            resource: chunk.resource,
-            kind: 1,
-            from: from as u64,
-            format: u.format.number(),
-            width: u.width,
-            height: u.height,
-            depth: 1,
-            pitch: pitch as u32
-        }
-        dx.graphics_command_list_copy_texture_region(
-            list,
-            addr_of(target).address(),
-            u.x,
-            u.y,
-            0,
-            addr_of(source).address(),
-            0
-        )
     }
-    change_state(list, now, COPIED_TO, GIVEN)
+    if now != 0 { change_state(list, now, COPIED_TO, GIVEN) }
     change(c, |mut c| c.uploads.clear())
+}
+
+fn put_upload(c: usize, slot: usize, list: usize, u: Upload, before: usize) -> usize
+    needs Foreign
+{
+    if u.resource != before {
+        if before != 0 { change_state(list, before, COPIED_TO, GIVEN) }
+        change_state(list, u.resource, GIVEN, COPIED_TO)
+    }
+    let pitch = pitch_of(u.width as usize, u.format)
+    let row = u.width as usize * u.format.bytes()
+    let (chunk, from) = room_of(c, slot, pitch * u.height as usize, FOR_PICTURES)
+    let into = int_to_ptr<u8>(chunk.at + from)
+    for y in 0..u.height as usize {
+        into.add(pitch * y).copy_from(slice_ptr(look(c).staged[u.from + row * y..]), row)
+    }
+    let target = Spot { resource: u.resource }
+    let source = Spot {
+        resource: chunk.resource,
+        kind: 1,
+        from: from as u64,
+        format: u.format.number(),
+        width: u.width,
+        height: u.height,
+        depth: 1,
+        pitch: pitch as u32
+    }
+    dx.graphics_command_list_copy_texture_region(
+        list,
+        addr_of(target).address(),
+        u.x,
+        u.y,
+        0,
+        addr_of(source).address(),
+        0
+    )
+    u.resource
 }
 
 fn send_slot(core: usize, slot: usize)
@@ -1359,7 +1397,13 @@ impl Gpu {
         }
         self.fill(filled(mut buffer), at * size_of<T>(), items.as_bytes())
     }
-    pub fn texture(self, width: usize, height: usize, format: Format = Color) -> Texture
+    pub fn texture(
+        self,
+        width: usize,
+        height: usize,
+        format: Format = Color,
+        painted: bool = false
+    ) -> Texture
         needs Foreign
     {
         if width == 0 || height == 0 || width > 16384 || height > 16384 {
@@ -1371,7 +1415,13 @@ impl Gpu {
             width: width as u64,
             height: height as u32,
             format: format.number(),
-            flags: if format == Deep { 2 } else { 1 }
+            flags: if format == Deep {
+                2
+            } else if painted && format is Wide | Exact {
+                5
+            } else {
+                1
+            }
         }
         var made: usize? = None
         let cleared = Cleared {}
@@ -1386,8 +1436,9 @@ impl Gpu {
         let resource = made.or_try(new_resource(device, Memory { kind: 1 }, shape, GIVEN)) else {
             panic("no memory on the GPU for a texture of {width} x {height}")
         }
+        if format == Deep { ask_blank(self.core, resource) }
         is_made(self.core)
-        Texture { resource, core: self.core, format, width, height, is_written }
+        Texture { resource, core: self.core, format, width, height, is_written, painted }
     }
     pub fn read_texture(self, texture: Texture) -> Vec<u8>
         needs Foreign, Alloc
@@ -1626,20 +1677,49 @@ fn grow_views(c: usize, slot: usize)
     use_views(c, slot)
 }
 
+fn make_views(c: usize, slot: usize, count: usize)
+    needs Foreign
+{
+    if look(c).slots[slot].view_count + count as u32 > look(c).slots[slot].view_room {
+        grow_views(c, slot)
+    }
+}
+
+fn take_views(c: usize, slot: usize, count: usize) -> (usize, u64)
+    needs Foreign
+{
+    let (views, step) = (look(c).slots[slot].views, look(c).view_step)
+    let from = change(c, |mut c| {
+        let from = c.slots[slot].view_count
+        c.slots[slot].view_count = from + count as u32
+        from as usize
+    })
+    var table = 0u64
+    dx.descriptor_heap_get_gpu_descriptor_handle_for_heap_start(
+        views,
+        addr_of_mut(mut table).address()
+    )
+    (first_place(views) + from * step, table + (from * step) as u64)
+}
+
+fn bind_canvas(c: usize, slot: usize, resource: usize)
+    needs Foreign
+{
+    let (first, table) = take_views(c, slot, 1)
+    dx.device_create_unordered_access_view(look(c).device, resource, 0, 0, first)
+    let list = look(c).slots[slot].list
+    dx.graphics_command_list_set_compute_root_descriptor_table(list, CANVAS, table)
+}
+
 fn bind(core: usize, slot: usize, mut given: Given, is_work: bool, place: u32 = TABLE)
     needs Foreign
 {
     if !given.is_changed { return }
     given.is_changed = false
     let c = core
-    if look(c).slots[slot].view_count + PLACES as u32 > look(c).slots[slot].view_room {
-        grow_views(c, slot)
-    }
+    make_views(c, slot, PLACES)
     let (device, step, list) = (look(c).device, look(c).view_step, look(c).slots[slot].list)
-    let from = look(c).slots[slot].view_count
-    change(c, |mut c| c.slots[slot].view_count = from + PLACES as u32)
-    let views = look(c).slots[slot].views
-    let first = first_place(views) + from as usize * step
+    let (first, table) = take_views(c, slot, PLACES)
     let read = ReadView {}
     let depths = ReadView { format: 41 }
     let written = WriteView {}
@@ -1659,12 +1739,6 @@ fn bind(core: usize, slot: usize, mut given: Given, is_work: bool, place: u32 = 
             dx.device_create_shader_resource_view(device, image, plan, first + i * step)
         }
     }
-    var table = 0u64
-    dx.descriptor_heap_get_gpu_descriptor_handle_for_heap_start(
-        views,
-        addr_of_mut(mut table).address()
-    )
-    table += from as u64 * step as u64
     if is_work {
         dx.graphics_command_list_set_compute_root_descriptor_table(list, place, table)
     } else {
@@ -2081,36 +2155,34 @@ fn deepens(mut target: Target, depth: Texture, clear: f64?, core: usize) {
     target.look.has_depth = true
 }
 
-@only_with(deepens)
-fn begin_depths(c: usize, slot: usize, target: Target, mut place: usize)
+fn see_depths(c: usize, depth: usize) -> usize
     needs Foreign
 {
-    if target.depth == 0 { return }
     if look(c).deep == 0 {
         let made = new_views(look(c).device, ViewsWish { kind: 3, count: 1 })
         change(c, |mut c| c.deep = made)
         owns(c, made)
     }
-    place = first_place(look(c).deep)
-    turn(c, slot, target.depth, DEEPENS, GIVEN)
+    let place = first_place(look(c).deep)
     let view_ = DeepView {}
-    dx.device_create_depth_stencil_view(
-        look(c).device,
-        target.depth,
-        addr_of(view_).address(),
-        place
-    )
-    if target.clear_depth is Some(to) {
-        dx.graphics_command_list_clear_depth_stencil_view(
-            look(c).slots[slot].list,
-            place,
-            1,
-            to as f32,
-            0,
-            0,
-            0
-        )
-    }
+    dx.device_create_depth_stencil_view(look(c).device, depth, addr_of(view_).address(), place)
+    place
+}
+
+fn clear_depths(list: usize, place: usize, to: f64)
+    needs Foreign
+{
+    dx.graphics_command_list_clear_depth_stencil_view(list, place, 1, to as f32, 0, 0, 0)
+}
+
+@only_with(deepens)
+fn begin_depths(c: usize, slot: usize, target: Target, mut place: usize)
+    needs Foreign
+{
+    if target.depth == 0 { return }
+    turn(c, slot, target.depth, DEEPENS, GIVEN)
+    place = see_depths(c, target.depth)
+    if target.clear_depth is Some(to) { clear_depths(look(c).slots[slot].list, place, to) }
 }
 
 @only_with(add_target)
@@ -2149,8 +2221,19 @@ impl<T> Kept<T> for Buffer<T> {
 }
 
 impl Shown for Texture {
-    fn picture_on_card(self) -> Place {
-        Place.on_card(self.resource, self.format.kind(), self.core)
+    fn picture_on_card(self) -> Place { shown_by(self) }
+}
+
+fn shown_by(texture: Texture) -> Place {
+    Place.on_card(texture.resource, texture.format.kind(), texture.core)
+}
+
+impl Drawn for Texture {
+    fn canvas_on_card(mut self) -> Canvas {
+        if !self.painted || !(self.format is Color | Wide | Exact) {
+            panic("a kernel paints pictures of `Color`, `Wide` or `Exact` that were made with `painted: true`")
+        }
+        Canvas.on_card(self.resource, self.width, self.height)
     }
 }
 
@@ -2216,13 +2299,15 @@ fn card_root(c: usize) -> usize
             panic(refused)
         }
     let range = Range { kind: 0, count: PLACES as u32, first: PLACES as u32, space: 1 }
-    var all = [Parameter { kind: 0 }; 19]
+    let canvas = Range { kind: 1, count: 1, first: CANVAS_PLACE, space: 1 }
+    var all = [Parameter { kind: 0 }; 20]
     for i in 0..PLACES {
         all[i] = Parameter { kind: 3, a: i as u32 }
         all[PLACES + i] = Parameter { kind: 4, a: i as u32 }
     }
     for i in 0..2 { all[VALUES as usize + i] = Parameter { kind: 2, a: i as u32 } }
     all[PICTURES as usize] = Parameter { kind: 0, a: 1, c: addr_of(range).address() as u64 }
+    all[CANVAS as usize] = Parameter { kind: 0, a: 1, c: addr_of(canvas).address() as u64 }
     let root = signed(look(c).device, write, all[..])
     change(c, |mut c| c.card_root = root)
     owns(c, root)
@@ -2692,7 +2777,14 @@ impl Work {
         dx.graphics_command_list_set_pipeline_state(list, kernel)
         var given = Given {}
         give_all(c, slot, mut given, what.shader, what.places, what.given, 0, true)
-        if what.shader.facts[4] > 0 { bind(c, slot, mut given, true, PICTURES) }
+        let (reads, paints) = (what.shader.facts[4] > 0, what.canvas.width > 0)
+        if reads || paints { make_views(c, slot, PLACES + 1) }
+        if reads { bind(c, slot, mut given, true, PICTURES) }
+        if paints {
+            let canvas = what.canvas.place.first
+            turn(c, slot, canvas, FOR_WORK, GIVEN)
+            bind_canvas(c, slot, canvas)
+        }
         dx.graphics_command_list_dispatch(list, across, down, 1)
     }
     fn by_hand(mut self)

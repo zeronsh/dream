@@ -37,7 +37,7 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("apps/dfd/main", LINUX, "--small", 545_800),
     ("apps/djq/main", LINUX, "--small", 737_400),
 ];
-const SHADERS: [(&str, u64); 14] = [("stars", 86), ("gravity", 79), ("life", 131), ("blurred", 68), ("counted", 32), ("mandel", 74), ("meshed", 80), ("lit", 111), ("sprite", 122), ("glowing", 18), ("full", 17), ("marched", 245), ("boxed", 76), ("rounded", 51)];
+const SHADERS: [(&str, u64); 14] = [("stars", 86), ("gravity", 84), ("life", 131), ("blurred", 68), ("counted", 32), ("mandel", 74), ("meshed", 80), ("lit", 111), ("sprite", 122), ("glowing", 18), ("full", 17), ("marched", 245), ("boxed", 76), ("rounded", 51)];
 const LINUX: &str = "x86_64-linux";
 const BARE: &str = "x86_64-none";
 const BARE_ARM: &str = "aarch64-none";

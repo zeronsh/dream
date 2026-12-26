@@ -335,9 +335,6 @@ impl<'a> Cx<'a> {
                 }
             }
         }
-        if by == Target::Direct && inputs.iter().any(|i| matches!(i, Input::Canvas { .. })) {
-            return Err(wrong("it paints a picture from a kernel, which is not made for Direct3D yet".into()));
-        }
         if buffers > MOST_BUFFERS[k] {
             return Err(wrong(format!("it takes {buffers} buffers; it can take {}", MOST_BUFFERS[k])));
         }

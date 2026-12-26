@@ -1,0 +1,104 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{Corner, Picture, Placed, Shadow, Spot}
+use gpu.vulkan.{Gpu, Texture}
+
+@shader.kernel(8, 8)
+fn ramp(at: Spot, by: [f32; 2]) -> [f32; 4] {
+    [at.x as f32 * by[0], at.y as f32 * by[1], (at.width + at.height) as f32 / 256.0, 1.0]
+}
+
+@shader.kernel(4, 4)
+fn halved(at: Spot, from: Picture) -> [f32; 4] {
+    let (x, y) = (at.x * 2, at.y * 2)
+    let all =
+        from.texel(x, y) + from.texel(x + 1, y) + from.texel(x, y + 1) + from.texel(x + 1, y + 1)
+    all * 0.25
+}
+
+@shader.kernel(16, 2)
+fn grown(at: Spot, from: Picture, by: f32, row: u32) -> [f32; 4]? {
+    if at.y == row { return None }
+    Some(from.texel(at.x, at.y) + [by, by * 2.0, 0.0, 0.0])
+}
+
+@shader.kernel(8, 8)
+fn seen(at: Spot, depths: Shadow, first: Picture, second: Picture) -> [f32; 4] {
+    let depth = depths.texel(at.x, at.y)
+    [depth, first.texel(at.x, at.y).r, second.texel(at.x, at.y).g, 1.0]
+}
+
+@shader.vertex
+fn left(c: Corner) -> Placed<f32> {
+    let at = [c.vertex as f32 % 2.0 - 1.0, (c.vertex / 2) as f32 * 2.0 - 1.0]
+    Placed { at: [..at, 0.25, 1.0], seen: 0.6 }
+}
+
+@shader.fragment
+fn green(much: f32) -> [f32; 4] { [0.0, much, 0.0, 1.0] }
+
+fn told(gpu: Gpu, name: str, texture: Texture)
+    needs Foreign, Out, Alloc
+{
+    let got = gpu.read_texture(texture)
+    Out.println("{name}: {got[..32]:?} .. {got[got.len - 16..]:?}")
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    var large = gpu.texture(20, 12, Wide, painted: true)
+    defer large.close()
+    var half = gpu.texture(10, 6, Exact, painted: true)
+    defer half.close()
+    var small = gpu.texture(5, 3, painted: true)
+    defer small.close()
+    var work = gpu.begin().compute()
+    work.run(ramp.with(mut large, [0.0625, 0.125]))
+    work.run(halved.with(mut half, large))
+    work.run(halved.with(mut small, half))
+    work.end().send()
+    told(gpu, "wide", large)
+    told(gpu, "exact", half)
+    told(gpu, "color", small)
+
+    var (one, other) = (
+        gpu.texture(17, 9, Exact, painted: true),
+        gpu.texture(17, 9, Exact, painted: true)
+    )
+    defer one.close()
+    defer other.close()
+    var work = gpu.begin().compute()
+    work.run(ramp.with(mut one, [0.0, 0.0]))
+    work.run(ramp.with(mut other, [1.0, 0.0]))
+    for i in 0..60u32 {
+        work.run(grown.with(mut other, one, 1.0, i % 9))
+        work.run(grown.with(mut one, other, 1.0, (i + 4) % 9))
+    }
+    work.end().send()
+    told(gpu, "back and forth", one)
+
+    let depths = gpu.texture(4, 4, Deep)
+    defer depths.close()
+    let never = gpu.texture(4, 4, Deep)
+    defer never.close()
+    var drawn = gpu.texture(4, 4, painted: true)
+    defer drawn.close()
+    var result = gpu.texture(4, 4, painted: true)
+    defer result.close()
+    var work = gpu.begin().compute()
+    work.run(ramp.with(mut drawn, [0.2, 0.2]))
+    var pass = work.end().draw_with(drawn, depths, keeps_depth: true)
+    pass.paint(left.with(), green.with(), 4, shape: Strip, depth: Writes)
+    var work = pass.end().compute()
+    work.run(seen.with(mut result, depths, drawn, drawn))
+    work.end().send()
+    told(gpu, "drawn between", result)
+    gpu.run(seen.with(mut result, never, drawn, drawn))
+    told(gpu, "never drawn", result)
+}
