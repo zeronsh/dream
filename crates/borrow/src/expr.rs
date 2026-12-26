@@ -34,6 +34,7 @@ impl<'a> Checker<'a> {
                 self.check_linear_arguments(callee, x.span);
                 self.check_starts(callee, u64::MAX, x.span);
                 self.check_shared_arguments(callee, x.span);
+                self.check_mixing_value(callee, self.p.sig(def), args, x.span);
                 self.check_slices_kept(callee, self.p.sig(def), args, x.span);
                 let sig = self.p.sig(def);
                 let given = self.flows.given(self.p, callee);
@@ -781,6 +782,8 @@ impl<'a> Checker<'a> {
                     self.check_provided_storage(service, value, val.home);
                 }
                 self.store_in_places_provided(value, val);
+                self.check_release(value, val);
+                self.check_mixing_handler(service, value);
                 self.declare(handler, Cell { val, ..Cell::default() });
                 self.provide(service, handler);
             }
@@ -1214,8 +1217,8 @@ impl<'a> Checker<'a> {
                     }
                     self.consume_iterator(iter)
                 };
-                if let IterSource::Next { method, .. } = source {
-                    self.check_parts_of_items(iter, method, v);
+                if let IterSource::Next { method, args } = source {
+                    self.check_parts_of_items(iter, (method, args), v);
                 }
                 self.runs_within(v, self.ty(iter), iter);
                 held.val = v;

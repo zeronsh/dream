@@ -1,0 +1,238 @@
+use std.alloc.Heap
+use std.refs.Ref
+use std.task.Channel
+
+struct Hold<T> { v: T }
+struct Two<T> { x: T, y: T }
+struct Pair<A, B> { a: A, b: B }
+struct Tab<A> { f: static fn(A, A), a: A }
+struct Named { t: str }
+
+trait Puts { fn put(self from v, v: str) }
+trait PutsMut { fn put_mut(mut self from v, v: str) }
+trait PutsMoved { fn put_moved(move self from v, v: str) }
+trait Fills<T> { fn fill(self, r: Hold<T> from self) }
+trait FillsKnown<T> { fn fill_known(self, r: Ref<T> from self) }
+trait Beside { fn beside(self, mut other: Self) }
+trait Sends { fn send_on(self from v, v: str) needs Io }
+trait Takes<T> { fn takes(self, move v: T) needs Io }
+trait Step { fn step(mut self) }
+trait Run<A> { fn run(self, a: A, b: A) }
+trait Text { fn text(self) -> str }
+service Store<T> { fn store(r: Hold<T> from v, v: str) }
+service Count { fn next() -> usize }
+
+struct E0505Cell { r: Ref<str> }
+impl Puts for E0505Cell { fn put(self, v: str) { self.r.set(v) } }
+impl PutsMut for E0505Cell { fn put_mut(mut self, v: str) { self.r.set(v) } }
+impl PutsMoved for E0505Cell { fn put_moved(move self, v: str) { self.r.set(v) } }
+impl Beside for E0505Cell { fn beside(self, mut other: E0505Cell) { other.r.set(self.r.get()) } }
+struct E0505Name { t: str }
+impl Fills<Ref<str>> for E0505Name { fn fill(self, r: Hold<Ref<str>>) { r.v.set(self.t) } }
+struct E0505Handler {}
+impl Store<Ref<str>> for E0505Handler { fn store(self, r: Hold<Ref<str>>, v: str) { r.v.set(v) } }
+struct E0505Line { q: Channel<str> }
+impl Sends for E0505Line { fn send_on(self, v: str) needs Io { self.q.send(v) else {} } }
+
+struct Line { q: Channel<str> }
+impl Takes<str> for Line { fn takes(self, move v: str) needs Io { self.q.send(v) else {} } }
+struct Far { r: Ref<usize>, t: str }
+impl PutsMut for Far {
+    fn put_mut(mut self, v: str) {
+        self.t = v
+        self.r.set(v.len)
+    }
+}
+impl FillsKnown<str> for Named { fn fill_known(self, r: Ref<str>) { r.set(self.t) } }
+
+impl<T: Copy> Step for Pair<Ref<T>, T> { fn step(mut self) { self.a.set(self.b) } }
+impl<T: Copy> Step for Two<Ref<T>> { fn step(mut self) { self.x.set(self.y.get()) } }
+impl<T: Copy> Step for (Ref<T>, T) { fn step(mut self) { self.0.set(self.1) } }
+struct Wrap<S> { s: S }
+impl<S: Step> Step for Wrap<S> { fn step(mut self) { self.s.step() } }
+impl<A> Run<A> for Tab<A> { fn run(self, a: A, b: A) { (self.f)(a, b) } }
+impl<A> Tab<A> { fn with(self, b: A) { (self.f)(self.a, b) } }
+
+fn link(r: Ref<str>, v: Ref<str>) { r.set(v.get()) }
+fn add(a: usize, b: usize) {}
+
+fn put_together<A: Copy, B: Copy>(a: A, b: B) where Pair<A, B>: Step {
+    var t = Pair { a, b }
+    t.step()
+}
+fn put_in_a_tuple<A: Copy, B: Copy>(a: A, b: B) where (A, B): Step {
+    var t = (a, b)
+    t.step()
+}
+fn two_of_one<A: Copy>(a: A, b: A) where Two<A>: Step {
+    var t = Two { x: a, y: b }
+    t.step()
+}
+fn hidden<A: Copy, B: Copy>(a: A, b: B) needs Alloc where Pair<A, B>: Step {
+    var t: Box<any Step> = Box.new(Pair { a, b })
+    t.step()
+}
+fn on<S: Step + Copy>(s: S) {
+    var t = s
+    t.step()
+}
+fn through_two<A: Copy, B: Copy>(a: A, b: B) where Pair<A, B>: Step { on(Pair { a, b }) }
+fn half_known<B: Copy>(r: Ref<str>, b: B) where Pair<Ref<str>, B>: Step {
+    var t = Pair { a: r, b }
+    t.step()
+}
+fn in_turns<A: Copy, B: Copy>(a: A, b: B) -> Iter<usize> where Pair<A, B>: Step {
+    var t = Pair { a, b }
+    t.step()
+    yield 1
+}
+fn by_address<A>(a: A, b: A, t: Tab<A>) { (t.f)(a, b) }
+fn by_a_bound<A, R: Run<A>>(r: R, a: A, b: A) { r.run(a, b) }
+fn e0505_by_a_hidden_type<A>(r: any Run<A>, a: A, b: A) { r.run(a, b) }
+fn handed<A, B>(a: A, b: B, f: fn(A, B)) { f(a, b) }
+
+fn e0520_a_view_of_its_own<A: Copy>(a: A) needs Alloc where Pair<A, str>: Step {
+    let b: String = "text of its own {1usize}"
+    var t = Pair { a, b: b[..] }
+    t.step()
+}
+fn e0520_a_cell_of_its_own<A: Copy>(a: A, f: static fn(A, Ref<str>)) needs Alloc {
+    let b: String = "text of its own {1usize}"
+    f(a, Ref.new(b[..]))
+}
+fn e0520_put_together(q: Ref<str>) needs Alloc {
+    let b: String = "text {q.get().len}"
+    put_together(q, b[..])
+}
+fn e0520_put_in_a_tuple(q: Ref<str>) needs Alloc {
+    let b: String = "text {q.get().len}"
+    put_in_a_tuple(q, b[..])
+}
+fn e0520_two_of_one(q: Ref<str>) needs Alloc {
+    let b: String = "text {q.get().len}"
+    two_of_one(q, Ref.new(b[..]))
+}
+fn e0520_hidden(q: Ref<str>) needs Alloc {
+    let b: String = "text {q.get().len}"
+    hidden(q, b[..])
+}
+fn e0520_through_two(q: Ref<str>) needs Alloc {
+    let b: String = "text {q.get().len}"
+    through_two(q, b[..])
+}
+fn e0520_half_known(q: Ref<str>) needs Alloc {
+    let b: String = "text {q.get().len}"
+    half_known(q, b[..])
+}
+fn e0520_in_turns(q: Ref<str>) needs Alloc {
+    let b: String = "text {q.get().len}"
+    for x in in_turns(q, b[..]) {}
+}
+fn e0520_wrapped(q: Ref<str>) needs Alloc {
+    let b: String = "text {q.get().len}"
+    on(Wrap { s: Pair { a: q, b: b[..] } })
+}
+fn e0520_by_address(q: Ref<str>) needs Alloc {
+    let b: String = "text {q.get().len}"
+    by_address(q, Ref.new(b[..]), Tab { f: link, a: q })
+}
+fn e0520_by_address_in_a_method(q: Ref<str>) needs Alloc {
+    let b: String = "text {q.get().len}"
+    Tab { f: link, a: q }.with(Ref.new(b[..]))
+}
+fn e0520_by_a_bound(q: Ref<str>) needs Alloc {
+    let b: String = "text {q.get().len}"
+    by_a_bound(Tab { f: link, a: q }, q, Ref.new(b[..]))
+}
+fn handed_on(q: Ref<str>) { handed(q, "x", put_together) }
+fn e0520_handed_on(q: Ref<str>) needs Alloc {
+    let b: String = "text {q.get().len}"
+    handed(q, b[..], put_together)
+}
+fn e0505_as_an_address() -> static fn(Ref<str>, str) { put_together }
+
+struct Leaves { r: Ref<str>, v: str }
+impl Count for Leaves { fn next(self) -> usize { 1 } }
+impl Release for Leaves { fn release(mut self) { self.r.set(self.v) } }
+struct Tells { r: Ref<usize>, v: str }
+impl Count for Tells { fn next(self) -> usize { 1 } }
+impl Release for Tells { fn release(mut self) { self.r.set(self.v.len) } }
+
+fn e0520_a_handler_leaves_a_view(q: Ref<str>) -> usize needs Alloc {
+    let b: String = "text {q.get().len}"
+    provide Count = Leaves { r: q, v: b[..] }
+    Count.next()
+}
+fn a_handler_leaves_a_number(q: Ref<usize>) -> usize needs Alloc {
+    let b: String = "text {q.get()}"
+    provide Count = Tells { r: q, v: b[..] }
+    Count.next()
+}
+
+fn numbers(q: Ref<usize>) needs Alloc {
+    let b: String = "text {q.get()}"
+    put_together(q, b.len)
+    two_of_one(q, Ref.new(1usize))
+    hidden(q, 3usize)
+    for x in in_turns(q, 4usize) {}
+    by_address(1usize, 2usize, Tab { f: add, a: 1usize })
+    Tab { f: add, a: 1usize }.with(b.len)
+    by_a_bound(Tab { f: add, a: 1usize }, 1, 2)
+}
+fn of_the_caller(q: Ref<str> from v, v: str) {
+    put_together(q, v)
+    half_known(q, v)
+    put_together(q, "always there")
+}
+fn plain_self<S: PutsMut>(mut s: S from v, v: str) { s.put_mut(v) }
+fn a_view_in_a_variable(q: Ref<usize>) -> usize needs Alloc {
+    let b: String = "text {q.get()}"
+    var f = Far { r: q, t: "" }
+    plain_self(mut f, b[..])
+    f.put_mut(b[..])
+    f.t.len
+}
+fn a_cell_that_is_named(q: Ref<str> from v, v: str) { Named { t: v }.fill_known(q) }
+fn e0520_a_cell_that_is_named(q: Ref<str>) needs Alloc {
+    let b: String = "text {q.get().len}"
+    Named { t: b[..] }.fill_known(q)
+}
+fn sent(q: Line) needs Io { q.takes("always there") }
+
+struct World { time: u64, log: Vec<String> }
+struct Cells { a: Ref<str>, b: Ref<str> }
+trait Fetch<W> { fn fetch(world: W) -> Self }
+impl Fetch<World> for u64 { fn fetch(world: World) -> u64 { world.time } }
+impl Fetch<Cells> for Two<Ref<str>> { fn fetch(world: Cells) -> Two<Ref<str>> { Two { x: world.a, y: world.b } } }
+fn keeps_a_system<A: Fetch<World>>(f: static fn(A)) -> move fn(World)
+    needs Alloc
+{ move |world| f(A.fetch(world)) }
+fn e0520_keeps_a_system_of_cells<A: Fetch<Cells>>(f: static fn(A)) -> move fn(Cells)
+    needs Alloc
+{ move |world| f(A.fetch(world)) }
+
+service Given<T> { fn give(b: T) }
+service Asked { fn ask() }
+struct Holds<A> { a: A }
+struct Both<A, B> { a: A, b: B }
+impl<A> Given<A> for Tab<A> { fn give(self, b: A) { (self.f)(self.a, b) } }
+impl<A: Copy, B: Copy> Given<B> for Holds<A> where Pair<A, B>: Step { fn give(self, b: B) { put_together(self.a, b) } }
+impl<A: Copy, B: Copy> Asked for Both<A, B> where Pair<A, B>: Step { fn ask(self) { put_together(self.a, self.b) } }
+fn gives<T>(b: T) needs Given<T> { Given.give(b) }
+fn e0520_a_handler_with_an_address(q: Ref<str>) needs Alloc {
+    provide Given<Ref<str>> = Tab { f: link, a: q }
+    gives(Ref.new("x"))
+}
+fn e0520_a_handler_that_puts_together(q: Ref<str>) {
+    provide Given<str> = Holds { a: q }
+    gives("x")
+}
+fn e0520_a_handler_that_holds_both(q: Ref<str>) needs Alloc {
+    let b: String = "text {q.get().len}"
+    provide Asked = Both { a: q, b: b[..] }
+    Asked.ask()
+}
+fn a_handler_of_numbers(n: usize) {
+    provide Given<usize> = Tab { f: add, a: n }
+    gives(n)
+}

@@ -339,7 +339,7 @@ impl Builder<'_> {
             if changes { a & !of } else { a }
         })
     }
-    fn with_promises(&self, bounds: &[Bound]) -> Vec<Bound> {
+    pub fn with_promises(&self, bounds: &[Bound]) -> Vec<Bound> {
         let mentions = |t: Ty| {
             let mut found = 0u64;
             t.any(&mut |x| {

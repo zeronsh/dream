@@ -1,0 +1,46 @@
+use std.refs.Ref
+
+struct Pair<A, B> { a: A, b: B }
+struct Table<A> { f: static fn(A, A) }
+trait Step { fn step(mut self) }
+impl<T: Copy> Step for Pair<Ref<T>, T> { fn step(mut self) { self.a.set(self.b) } }
+
+fn together<A: Copy, B: Copy>(a: A, b: B) where Pair<A, B>: Step {
+    var pair = Pair { a, b }
+    pair.step()
+}
+fn by_address<A>(a: A, b: A, table: Table<A>) { (table.f)(a, b) }
+fn link(to: Ref<usize>, from: Ref<usize>) { to.set(from.get()) }
+
+trait Sink { fn put(mut self from v, v: str) }
+struct Far { n: Ref<usize>, text: str }
+impl Sink for Far {
+    fn put(mut self, v: str) {
+        self.text = v
+        self.n.set(v.len)
+    }
+}
+
+service Count { fn next() -> usize }
+struct Leaves { to: Ref<usize>, text: str }
+impl Count for Leaves { fn next(self) -> usize { self.text.len } }
+impl Release for Leaves { fn release(mut self) { self.to.set(self.text.len + 100) } }
+
+fn main() needs Alloc, Out {
+    let q = Ref.new("first")
+    let n = Ref.new(1usize)
+    together(q, "second")
+    together(n, 2usize)
+    Out.println("{q.get()} {n.get()}")
+    by_address(n, Ref.new(3usize), Table { f: link })
+    Out.println("{n.get()}")
+    let text: String = "a text of {4usize}"
+    var far = Far { n, text: "" }
+    far.put(text[..])
+    Out.println("{far.text} {n.get()}")
+    {
+        provide Count = Leaves { to: n, text: text[..] }
+        Out.println("{Count.next()} {n.get()}")
+    }
+    Out.println("{n.get()}")
+}

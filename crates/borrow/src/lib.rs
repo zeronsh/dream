@@ -18,6 +18,7 @@ mod kept;
 mod linear;
 mod lost;
 mod made;
+mod mixed;
 mod parts;
 mod path;
 mod pattern;

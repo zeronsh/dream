@@ -86,6 +86,9 @@ impl<'a> Checker<'a> {
                 && self.param_index(local).is_some()
                 && self.may_lend_cells(local)
             {
+                if !self.is_seen_as_a_cell(local, v, false, span) {
+                    return false;
+                }
                 let held = self.accepted(Val { top: Set::EMPTY, deep, ..v }, self.b.locals[local].ty);
                 self.check_param_store(local, Val { top: Set::EMPTY, ..held }, span);
             }

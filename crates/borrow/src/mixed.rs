@@ -1,0 +1,191 @@
+use crate::check::{Checker, Operand};
+use crate::flow::{Builder, Flows};
+use crate::props;
+use crate::sets::Set;
+use crate::state::Val;
+use crate::token::Token;
+use crate::unseen::bodies_of;
+use dream_base::{Diag, Span, sym};
+use dream_thir::*;
+
+fn names(t: Ty, i: u32) -> bool {
+    t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if j == i))
+}
+fn is_bare(t: Ty) -> bool {
+    matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. })
+}
+
+impl Checker<'_> {
+    fn is_a_contract(&self, d: DefId) -> bool {
+        let parent = self.p.defs[d].parent;
+        self.p.traits.contains_key(&parent) || self.p.services.contains_key(&parent) || Flows::contract(self.p, d).0 != d
+    }
+    fn mixes_in_a_body(&self, callee: Callee) -> bool {
+        let of = match callee {
+            Callee::Fn { def, .. } => vec![def],
+            Callee::Trait { method, self_ty, .. } => bodies_of(self.p, method, Some(self_ty)),
+            Callee::Service { method, .. } => bodies_of(self.p, method, None),
+            Callee::Value(_) => vec![],
+        };
+        of.into_iter().any(|d| self.flows.mixes_by_its_body(self.p, d))
+    }
+    fn links_in_a_contract(&self, callee: Callee) -> bool {
+        let of = match callee {
+            Callee::Fn { def, .. } if self.is_a_contract(def) => vec![def],
+            Callee::Trait { method, self_ty, .. } => bodies_of(self.p, method, Some(self_ty)),
+            Callee::Service { method, .. } => bodies_of(self.p, method, None),
+            _ => vec![],
+        };
+        of.into_iter().any(|d| !self.p.is_std(d) && self.flows.links_by_its_body(self.p, d))
+    }
+    fn mixed_through_bounds(&mut self, sig: &FnSig, targs: Tys) -> Vec<usize> {
+        let mut mixed: Vec<u32> = vec![];
+        for b in (Builder { p: self.p, props: &mut self.s.props }).with_promises(&sig.generics.bounds) {
+            let mut asked = vec![b.trait_.def];
+            let mut next = 0;
+            let mut is_mixing = false;
+            while let Some(d) = asked.get(next).copied().filter(|_| !is_mixing) {
+                next += 1;
+                let Some(tr) = self.p.traits.get(&d) else { continue };
+                asked.extend(tr.supers.iter().map(|s| s.def).filter(|d| !asked.contains(d)).collect::<Vec<_>>());
+                is_mixing = tr.methods.iter().any(|(_, m)| {
+                    let of = bodies_of(self.p, *m, Some(b.ty.subst(targs)));
+                    of.into_iter().any(|d| !self.p.is_std(d) && (self.flows.mixes_by_its_body(self.p, d) || !is_bare(b.ty) && self.flows.links_by_its_body(self.p, d)))
+                });
+            }
+            if is_mixing {
+                let all = std::iter::once(b.ty).chain(b.trait_.args.iter().copied());
+                let all: Vec<Ty> = all.collect();
+                mixed.extend((0..sig.generics.params.len() as u32).filter(|i| all.iter().any(|t| names(*t, *i))));
+            }
+        }
+        (0..sig.params.len()).filter(|k| mixed.iter().any(|i| names(sig.params[*k].ty, *i))).collect()
+    }
+    fn is_open(&mut self, t: Ty) -> bool {
+        t.has(flags::PARAM) && self.props(t) & props::GENERIC != 0
+    }
+    fn holds_cells(&mut self, t: Ty) -> bool {
+        self.props(t) & (props::REFS | props::CHANNELS) != 0
+    }
+    pub fn check_mixed(&mut self, callee: Callee, sig: Option<&FnSig>, targs: Tys, given: &[Operand], span: Span) {
+        if !self.reach {
+            return;
+        }
+        let holds = given.iter().any(|op| self.holds_cells(op.ty));
+        let opens = given.iter().any(|op| self.is_open(op.ty)) && (self.tells_cells && !self.shown.mixes || given.iter().any(|op| !self.of_this_call(op.val).is_none()));
+        if !holds && !opens {
+            return;
+        }
+        let is_address = matches!(callee, Callee::Value(f) if self.called_type(f).is_address());
+        let all = is_address && given.iter().any(|op| self.is_open(op.ty)) || self.mixes_in_a_body(callee);
+        let mixed: Vec<usize> = match sig {
+            _ if all => (0..given.len()).collect(),
+            Some(sig) if !sig.generics.bounds.is_empty() => self.mixed_through_bounds(sig, targs),
+            _ => vec![],
+        };
+        if !mixed.is_empty() {
+            let mixed: Vec<Operand> = mixed.into_iter().filter_map(|i| given.get(i).copied()).collect();
+            self.link_all(&mixed, span);
+        }
+        let composed: Vec<Operand> = given.iter().enumerate().filter(|(i, op)| (*i > 0 || op.mode == Mode::Mut) && !is_bare(op.ty)).map(|(_, op)| *op).collect();
+        for op in composed {
+            if self.is_open(op.ty) && self.links_in_a_contract(callee) {
+                self.link_all(&[op], span);
+            }
+        }
+    }
+    fn link_all(&mut self, given: &[Operand], span: Span) {
+        let mut all = Val::NONE;
+        for op in given {
+            all = self.join(all, op.val);
+        }
+        let deep = all.views(&mut self.s.sets);
+        let all = Val { top: Set::EMPTY, deep, ..all };
+        for op in given {
+            let is_open = self.is_open(op.ty);
+            let put = if is_open { self.of_this_call(all) } else { all };
+            self.shown.mixes |= is_open;
+            let into = if is_open { Operand { val: self.of_who_may_own_cells(op.val), ..*op } } else { *op };
+            if (is_open || self.holds_cells(op.ty)) && !self.puts_in(&into, put, span) {
+                return;
+            }
+        }
+    }
+    fn of_who_may_own_cells(&mut self, v: Val) -> Val {
+        let mut owned = self.s.sets.get(v.owned).to_vec();
+        owned.retain(|t| match self.s.tokens.all[*t as usize] {
+            Token::Param { local, .. } => self.props(self.b.locals[local].ty) & (props::REFS | props::CHANNELS | props::GENERIC) != 0,
+            _ => true,
+        });
+        Val { owned: self.s.sets.intern(&owned), ..v }
+    }
+    fn of_this_call(&mut self, v: Val) -> Val {
+        let views = v.views(&mut self.s.sets);
+        let [owned, deep] = [v.owned, views].map(|set| {
+            let kept: Vec<u32> = self.s.sets.get(set).iter().copied().filter(|t| match self.s.tokens.all[*t as usize] {
+                Token::Param { local, .. } => self.param_index(local).is_none(),
+                Token::Caller { .. } => false,
+                _ => true,
+            }).collect();
+            self.s.sets.intern(&kept)
+        });
+        Val { owned, deep, ..Val::NONE }
+    }
+    pub fn check_mixing_value(&mut self, callee: Callee, sig: &FnSig, targs: Tys, span: Span) {
+        if !self.reach || !sig.params.iter().any(|q| { let t = q.ty.subst(targs); self.holds_cells(t) || self.is_open(t) }) {
+            return;
+        }
+        if self.mixes_in_a_body(callee) || !self.mixed_through_bounds(sig, targs).is_empty() {
+            let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. }) = callee else { return };
+            let name = self.p.defs[def].name;
+            let d = Diag::error("E0505", span, format!("`{name}` may store one of its arguments in another, which its type does not say"));
+            self.report(d.note(format!("call `{name}` itself, where the arguments are known")));
+        }
+    }
+    pub fn check_mixing_handler(&mut self, service: Ty, value: ExprId) {
+        let handler = self.ty(value);
+        if !self.reach || !self.holds_cells(handler) {
+            return;
+        }
+        let Some((im, args)) = self.handler_of(service, handler) else { return };
+        for m in self.p.impls[&im].methods.values().copied().collect::<Vec<_>>() {
+            let sig = self.p.sig(m);
+            if self.flows.mixes_by_its_body(self.p, m) || !self.mixed_through_bounds(sig, args).is_empty() {
+                let d = Diag::error("E0520", self.span(value), format!("`{}` of this handler may put something in a cell that the handler holds, and both may not live equally long", self.p.defs[m].name));
+                let name = self.p.ty_str(service);
+                return self.report(d.note(format!("who calls it through `{name}` cannot see that: let the handler hold an index or an owned copy instead of the cell")));
+            }
+        }
+    }
+    fn hides_a_cell(&mut self, declared: Ty, here: Ty) -> bool {
+        if declared == here && !matches!(here.kind(), TyKind::Param(..) | TyKind::Assoc { .. }) || !self.holds_cells(here) {
+            return false;
+        }
+        match (declared.kind(), here.kind()) {
+            (TyKind::Adt(d, a), TyKind::Adt(..)) if self.p.lang.items.get(&sym::REF) == Some(&d) || self.p.is_handle(d) && self.holds_cells(Ty::adt(d, &vec![Ty::UNIT; a.len()])) => false,
+            (TyKind::Adt(d, a), TyKind::Adt(e, b)) if d == e => a.iter().zip(b).any(|(a, b)| self.hides_a_cell(*a, *b)),
+            (TyKind::Tuple(a), TyKind::Tuple(b)) => a.iter().zip(b).any(|(a, b)| self.hides_a_cell(*a, *b)),
+            (TyKind::Slice(a) | TyKind::View(a) | TyKind::MutRef(a), TyKind::Slice(b) | TyKind::View(b) | TyKind::MutRef(b)) | (TyKind::Array(a, _), TyKind::Array(b, _)) => self.hides_a_cell(a, b),
+            (TyKind::Param(..) | TyKind::Assoc { .. }, _) => true,
+            _ => declared.has(flags::PARAM),
+        }
+    }
+    pub fn is_seen_as_a_cell(&mut self, l: LocalId, v: Val, takes_what_is_moved: bool, span: Span) -> bool {
+        let (contract, is_handler) = Flows::contract(self.p, self.def);
+        let Some(at) = self.param_index(l).filter(|_| contract != self.def) else { return true };
+        let Some(declared) = at.checked_sub(is_handler as usize).and_then(|at| self.p.sig(contract).params.get(at)) else { return true };
+        if !self.hides_a_cell(declared.ty, self.b.locals[l].ty) {
+            return true;
+        }
+        let views = v.views(&mut self.s.sets);
+        let other = self.s.sets.get(views).iter().copied().find(|t| matches!(self.s.tokens.all[*t as usize], Token::Param { local, .. } if local != l && self.param_index(local).is_some() && !(takes_what_is_moved && self.kind_of(local.0) == Some(LocalKind::Param(Mode::Move)))));
+        let Some(t) = other else { return true };
+        let Token::Param { local, .. } = self.s.tokens.all[t as usize] else { return true };
+        let (into, from) = (self.root_text(l.0), self.root_text(local.0));
+        let shown = self.p.ty_str(declared.ty);
+        let of = self.p.defs[self.p.defs[contract].parent].name;
+        let d = Diag::error("E0505", span, format!("this stores a view from `{from}` in a cell of `{into}`, and `{of}` does not say that there is one"));
+        self.report(d.note(format!("who calls it through `{of}` sees only `{shown}` and cannot check how long the cell lives: name it there, as in `Ref<..>`; or do it in a method of the type itself, which is called directly")));
+        false
+    }
+}

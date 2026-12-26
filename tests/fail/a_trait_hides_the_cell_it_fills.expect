@@ -1,0 +1,39 @@
+error[E0505]: this stores a view from `v` in a cell of `self`, and `Sink` does not say that there is one
+ --> tests/fail/a_trait_hides_the_cell_it_fills.dream:4:53
+  |
+4 | impl Sink for Ref<str> { fn put(mut self, v: str) { self.set(v) } }
+  |                                                     ^^^^^^^^^^^
+  = who calls it through `Sink` sees only `Self` and cannot check how long the cell lives: name it there, as in `Ref<..>`; or do it in a method of the type itself, which is called directly
+
+error[E0505]: `together` may store one of its arguments in another, which its type does not say
+  --> tests/fail/a_trait_hides_the_cell_it_fills.dream:17:44
+   |
+17 | fn address() -> static fn(Ref<str>, str) { together }
+   |                                            ^^^^^^^^
+   = call `together` itself, where the arguments are known
+
+error[E0520]: this puts a view into `text` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_trait_hides_the_cell_it_fills.dream:33:9
+   |
+33 |         together(q, text[..])
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `text` lives as long as the cell, do this in a function that takes `text` as a parameter
+
+error[E0520]: this puts a view into `text` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_trait_hides_the_cell_it_fills.dream:37:9
+   |
+37 |         by_address(q, Ref.new(text[..]), Table { f: link })
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `text` lives as long as the cell, do this in a function that takes `text` as a parameter
+
+error[E0520]: this puts a view into `text` in a cell behind a `Leaves`, and both may not live equally long
+  --> tests/fail/a_trait_hides_the_cell_it_fills.dream:41:25
+   |
+41 |         provide Count = Leaves { to: q, text: text[..] }
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `text` lives as long as the cell, do this in a function that takes `text` as a parameter
+
+5 errors; `dream explain E0505` tells more
