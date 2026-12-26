@@ -1927,7 +1927,23 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 37] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 41] = [(
+    "a type that a function copied by a macro names is no longer imported",
+    "use std.shader\nuse std.shader.{Group, Scatter}\n\nfn main()\n    needs Out\n{\n    let values: [u32] = [5, 9]\n    var found = [0u32; 6]\n    counted(Group.of(0, 16), values, Scatter.into(mut found))\n    Out.println(\"{found:?}\")\n}\n\n@shader.kernel(16)\nfn counted(group: Group<16>, values: [u32], out: Scatter<u32>) {\n    let most = group.fold(group.each(|k| if k.run < values.len as u32 { values[k.run] } else { 0 }), |a, b| a.max(b))\n    group.run(|k| if k.index == 4 { out.put(4, most) })\n}\n",
+    "use std.shader\n\nfn main()\n    needs Out\n{\n    let values: [u32] = [5, 9]\n    var found = [0u32; 6]\n    counted(Group.of(0, 16), values, Scatter.into(mut found))\n    Out.println(\"{found:?}\")\n}\n\n@shader.kernel(16)\nfn counted(group: Group<16>, values: [u32], out: Scatter<u32>) {\n    let most = group.fold(group.each(|k| if k.run < values.len as u32 { values[k.run] } else { 0 }), |a, b| a.max(b))\n    group.run(|k| if k.index == 4 { out.put(4, most) })\n}\n",
+), (
+    "a function that is named like a word of the language is gone",
+    "fn exists(a: u32) -> bool { a > 1 }\n\nfn main() { assert !exists(1) }\n",
+    "fn main() { assert !exists(1) }\n",
+), (
+    "a module keeps the second of its two marks",
+    "@trusted\n// 752\n@trusted\n\nfn main() {}\n",
+    "// 752\n@trusted\n\nfn main() {}\n",
+), (
+    "the mark of a module moves behind another one",
+    "// 752\n@trusted\n\nfn main() {}\n",
+    "@trusted\n// 752\n@trusted\n\nfn main() {}\n",
+), (
     "a function that drops what it replaces has no allocator of its own any more",
     "fn replace<T>(mut at: T, move v: T)\n    needs Alloc\n{\n    at = move v\n}\n\nfn blocks(n: u64) -> Vec<Vec<u64>>\n    needs Alloc\n{\n    var more: Vec<Vec<u64>> = []\n    for i in 0..n { more.push([i; 200]) }\n    more\n}\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    let some = blocks(4)\n    for x in move some {\n        provide Alloc = Heap {}\n        var y: Vec<u64> = [1; 200]\n        replace(mut y, move x)\n    }\n    Out.println(\"done\")\n}\n",
     "fn replace<T>(mut at: T, move v: T)\n{\n    at = move v\n}\n\nfn blocks(n: u64) -> Vec<Vec<u64>>\n    needs Alloc\n{\n    var more: Vec<Vec<u64>> = []\n    for i in 0..n { more.push([i; 200]) }\n    more\n}\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    let some = blocks(4)\n    for x in move some {\n        provide Alloc = Heap {}\n        var y: Vec<u64> = [1; 200]\n        replace(mut y, move x)\n    }\n    Out.println(\"done\")\n}\n",

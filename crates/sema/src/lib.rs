@@ -258,13 +258,15 @@ fn headers<'a>(asts: &'a [Sheet], sm: &'a SourceMap, uses: Option<&'a uses::Uses
 
 fn once_per_file(diags: Vec<Diag>, sm: &SourceMap) -> Vec<Diag> {
     let mut first: dream_base::FxHashMap<(u32, String), (usize, u32)> = Default::default();
+    let mut places = dream_base::FxHashSet::default();
     let mut out: Vec<Diag> = vec![];
     for d in diags {
         if d.code == "E0110" {
             let file = sm.file_of(d.span.lo).map_or(u32::MAX, |f| f.0);
+            let is_new = places.insert((sm.called(d.span).lo, d.msg.clone()));
             match first.entry((file, d.msg.clone())) {
                 std::collections::hash_map::Entry::Occupied(mut e) => {
-                    e.get_mut().1 += 1;
+                    e.get_mut().1 += is_new as u32;
                     continue;
                 }
                 std::collections::hash_map::Entry::Vacant(e) => drop(e.insert((out.len(), 0))),

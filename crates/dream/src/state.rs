@@ -12,7 +12,6 @@ use dream_base::system::FORKS;
 use dream_base::unread::NotChecked;
 use dream_ir::Module;
 use dream_link::Pieces;
-use dream_ast::token::TokenKind;
 use dream_ast::{ItemId, ItemKind, Sheet};
 use dream_sema::uses::Name;
 use dream_thir::{Assumption, DefId};
@@ -121,7 +120,7 @@ impl Macros {
             if !matches!(a.items[*item].kind, ItemKind::Fn(_) | ItemKind::Const { .. }) {
                 self.missed.push(*file);
             }
-            self.read.extend(a.tokens[a.items[*item].tokens.range()].iter().filter(|t| t.kind == TokenKind::Ident).map(|t| t.sym()));
+            self.read.extend(a.tokens[a.items[*item].tokens.range()].iter().filter(|t| t.kind.can_be_a_name()).map(|t| t.sym()));
         }
     }
 }

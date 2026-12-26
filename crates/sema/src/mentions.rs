@@ -104,7 +104,7 @@ impl Mentions {
             }
         }
         self.hiding.extend((first..self.nodes.len() as u32).filter(|n| self.nodes[*n as usize].hides));
-        self.all.extend(a.tokens.iter().zip(by).filter(|(t, _)| t.kind == TokenKind::Ident).map(|(t, by)| Mention { name: plain(t.sym()), by }));
+        self.all.extend(a.tokens.iter().zip(by).filter(|(t, _)| t.kind.can_be_a_name()).map(|(t, by)| Mention { name: plain(t.sym()), by }));
     }
 
     pub fn of(&self, name: Symbol) -> impl Iterator<Item = By> + '_ {

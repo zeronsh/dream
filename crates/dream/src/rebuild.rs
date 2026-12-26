@@ -13,7 +13,7 @@ use crate::outline::{Change, Edited, Outline};
 use crate::state::{Generated, Lowered, Macros, Renewed, State};
 use crate::timing::Timings;
 use crate::{diagnostics, generate, tested};
-use dream_ast::{TokenKind, Ast, Sheet, FileIdOpt, FnFlavor, ItemId, ItemKind};
+use dream_ast::{Ast, Sheet, FileIdOpt, FnFlavor, ItemId, ItemKind};
 use dream_base::package::Package;
 use dream_base::packages::Packages;
 use dream_base::par::par_map;
@@ -234,7 +234,7 @@ fn leaves_macros_alone(state: &State, shape: &Shape) -> bool {
         gone.extend(asts[i].root.iter().map(|item| (i, *item)).filter(|at| !stays.contains(at)));
     }
     let is_named = |macro_: Symbol| shape.iter().enumerate().any(|(i, units)| {
-        let names_it = |a: &Ast, item: ItemId| a.tokens[a.items[item].tokens.range()].iter().any(|t| t.kind == TokenKind::Ident && t.sym() == macro_);
+        let names_it = |a: &Ast, item: ItemId| a.tokens[a.items[item].tokens.range()].iter().any(|t| t.kind.can_be_a_name() && t.sym() == macro_);
         match units {
             Some(units) => units.iter().any(|u| names_it(&asts[u.ast], u.item)),
             None => asts.get(state.first_file + i).is_some_and(|a| a.root.iter().any(|item| names_it(a, *item))),

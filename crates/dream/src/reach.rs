@@ -107,7 +107,7 @@ fn is_a_type(kind: Kind) -> bool {
 }
 
 fn is_a_name(t: &Token) -> bool {
-    matches!(t.kind, TokenKind::Ident | TokenKind::KwType | TokenKind::KwMacro)
+    t.kind.can_be_a_name()
 }
 
 impl<'a> Program<'a> {

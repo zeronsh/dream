@@ -79,6 +79,10 @@ impl TokenKind {
         (self as u32) < KEYWORD_COUNT
     }
     #[inline]
+    pub fn can_be_a_name(self) -> bool {
+        matches!(self, TokenKind::Ident | TokenKind::KwType | TokenKind::KwMacro | TokenKind::KwForall | TokenKind::KwExists)
+    }
+    #[inline]
     pub fn is_open(self) -> bool {
         matches!(self, TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace | TokenKind::GroupOpen)
     }

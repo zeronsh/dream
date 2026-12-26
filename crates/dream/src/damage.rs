@@ -291,7 +291,7 @@ impl Damage {
         for w in ast.tokens[range].windows(2) {
             whole = w[0].kind == KwUse || whole && !w[0].nl;
             let introduces = matches!(w[0].kind, KwFn | KwStruct | KwEnum | KwTrait | KwService | KwConst | KwType | KwMacro | KwImpl);
-            if w[1].kind == Ident && (introduces || whole || w[1].nl) {
+            if w[1].kind.can_be_a_name() && (introduces || whole || w[1].nl) {
                 self.names.insert(w[1].sym().to_string());
             }
         }

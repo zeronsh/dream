@@ -401,7 +401,7 @@ impl Edited<'_> {
         for h in hunks {
             let text = self.new.get(h.start..h.end)?;
             let (ast, diags) = dream_parse::parse_file(self.id, &SourceFile { path: Default::default(), module: String::new(), text: text.into(), base: next });
-            if !diags.is_empty() || !ast.damaged.is_none() || h.start > 0 && ast.trusted.or(ast.small).is_some() {
+            if !diags.is_empty() || !ast.damaged.is_none() || h.start > 0 && ast.trusted.or(ast.small).is_some() || !self.keeps_the_mark(h, &ast) {
                 return None;
             }
             starts.push(next);
@@ -520,7 +520,7 @@ impl Edited<'_> {
         let is_blamed_there = next.is_some() && self.diags.iter().any(|d| d.span.lo == region.right);
         if is_apart && !is_blamed_there {
             let (ast, diags) = part(text);
-            if region.start > 0 && ast.trusted.or(ast.small).is_some() {
+            if region.start > 0 && ast.trusted.or(ast.small).is_some() || is_root && !self.keeps_the_mark(region, &ast) {
                 return None;
             }
             if diags.is_empty() || is_root && next.is_none() {
@@ -547,6 +547,14 @@ impl Edited<'_> {
         let own = ast.root.len() - 1;
         let diags = diags.into_iter().filter(|d| d.span.lo < at).collect();
         Some(Parsed { ast, diags, own })
+    }
+
+    fn keeps_the_mark(&self, region: &Region, before: &Ast) -> bool {
+        let Some(next) = self.outline.root.get(region.slots.end).filter(|_| region.slots.start == 0) else { return true };
+        let name = self.new[region.end..].strip_prefix('@').map_or("", |t| t.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap());
+        let was = [self.old_ast.trusted, self.old_ast.small].iter().flatten().any(|s| s.lo == next.lo);
+        let is = before.tokens.iter().all(|t| t.kind == TokenKind::Eof);
+        was == is || !dream_parse::MARKS.iter().any(|m| m.as_str() == name)
     }
 
     fn stands_alone(&self, ast: &Ast, region: &Region, next: Option<u32>) -> bool {

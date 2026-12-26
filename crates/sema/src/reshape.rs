@@ -156,7 +156,7 @@ impl<'a> Spread<'a> {
         let tokens = &a.tokens[a.items[item].tokens.range()];
         let end = tokens.iter().position(|t| matches!(t.kind, TokenKind::LBrace | TokenKind::KwWhere)).unwrap_or(tokens.len());
         let middle = tokens[..end].iter().position(|t| t.kind == TokenKind::KwFor).unwrap_or(0);
-        let names = |part: &[dream_ast::token::Token]| -> Vec<Symbol> { part.iter().filter(|t| t.kind == TokenKind::Ident).map(|t| plain(t.sym())).collect() };
+        let names = |part: &[dream_ast::token::Token]| -> Vec<Symbol> { part.iter().filter(|t| t.kind.can_be_a_name()).map(|t| plain(t.sym())).collect() };
         let of: Vec<Symbol> = names(&tokens[..middle]).into_iter().filter(|s| !self.traits.contains_key(s)).collect();
         for part in [names(&tokens[middle..end]), of] {
             let types: Vec<Symbol> = part.into_iter().filter(|s| self.types.contains(s)).collect();
@@ -173,7 +173,7 @@ impl<'a> Spread<'a> {
             return;
         }
         match tokens[middle..end] {
-            [_, t] if t.kind == TokenKind::Ident && !names(&tokens[..middle]).contains(&plain(t.sym())) && !self.is_known(t.sym()) => self.name(t.sym()),
+            [_, t] if t.kind.can_be_a_name() && !names(&tokens[..middle]).contains(&plain(t.sym())) && !self.is_known(t.sym()) => self.name(t.sym()),
             _ => self.failed = true,
         }
     }
