@@ -46,6 +46,11 @@ fn named(callee: Callee) -> DefId {
 
 type GivenClosure = (usize, ClosureId, bool, Option<Callback>);
 
+fn is_written_for(callee: Callee, sig: Option<&FnSig>, contract: &Flow, first: usize, i: usize) -> bool {
+    let is_asked_of_the_impl = i == first && matches!(callee, Callee::Trait { .. }) && sig.is_some_and(|s| s.has_self);
+    !is_asked_of_the_impl && contract.sources((i - first) as u32).is_some()
+}
+
 impl<'a> Checker<'a> {
     pub fn handed_over<'s>(&self, callee: Callee, sig: Option<&'s FnSig>) -> &'s [Ty] {
         let Callee::Value(f) = callee else { return sig.map_or(&[], |s| &s.needs) };
@@ -823,6 +828,14 @@ impl<'a> Checker<'a> {
         }
         out
     }
+    fn puts_what_it_gets_in(&mut self, callee: Callee, sig: Option<&FnSig>, contract: &Flow, first: usize, i: usize) -> bool {
+        if !self.reach || contract.params.get(i - first).is_none_or(|s| *s == [0; 3]) {
+            return false;
+        }
+        let is_written = is_written_for(callee, sig, contract, first, i);
+        let cells = self.cells_handed_out_by(self.pending[i].ty);
+        cells.iter().any(|t| is_written || !crate::shared::is_generic(*t)) && self.may_fill_cells(callee)
+    }
     fn put_in_by_what_it_is_bound_to(&mut self, callee: Callee, sig: &FnSig, contract: &Flow, i: usize) -> Option<Sink> {
         let q = sig.params.get(i)?;
         let def = match callee {
@@ -1165,7 +1178,7 @@ impl<'a> Checker<'a> {
             let given = self.pending[first..].to_vec();
             self.check_mixed(callee, sig, targs, &given, self.span(e));
         }
-        let hands_out = self.reach && (first..self.pending.len()).any(|i| contract.params.get(i - first).is_some_and(|s| *s != [0; 3]) && self.hands_out_cells(self.pending[i].ty));
+        let hands_out = (first..self.pending.len()).any(|i| self.puts_what_it_gets_in(callee, sig, contract, first, i));
         let changes_places = (first..self.pending.len()).any(|i| self.pending[i].mode == Mode::Move && contract.sources((i - first) as u32).is_some());
         if k & props::SLOTS == 0 && !writes && !shares && !fails_with_views && !links && !hands_out && !changes_places {
             return (Val::NONE, thrown);
@@ -1288,12 +1301,11 @@ impl<'a> Checker<'a> {
             let op = self.pending[i];
             let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
             let from = contract.params.get(i - first).map_or([0; 3], |s| s.map(|s| s & !own));
-            if from != [0; 3] && self.reach && self.may_fill_cells(callee) {
-                let mut cells = self.cells_handed_out_by(op.ty);
-                let is_asked_of_the_impl = i == first && matches!(callee, Callee::Trait { .. }) && sig.is_some_and(|s| s.has_self);
-                let is_written = !is_asked_of_the_impl && contract.sources((i - first) as u32).is_some();
+            if from != [0; 3] && self.puts_what_it_gets_in(callee, sig, contract, first, i) {
+                let is_written = is_written_for(callee, sig, contract, first, i);
+                let mut cells = self.cells_handed_out_by(op.ty).to_vec();
                 cells.retain(|t| is_written || !crate::shared::is_generic(*t));
-                if !cells.is_empty() && !self.only_makes_cells(&op) {
+                if !self.only_makes_cells(&op) {
                     let views = from[TOP] | from[DEEP];
                     let put = if self.is_callback_operand(&op) { [from[OWNED] | views; 3] } else { [from[OWNED], views, views] };
                     self.is_written = is_written;

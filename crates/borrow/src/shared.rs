@@ -6,7 +6,9 @@ use crate::sets::Set;
 use crate::state::Val;
 use crate::token::Token;
 use dream_base::{Span, sym};
+use dream_thir::reads::{replay, tracked};
 use dream_thir::*;
+use std::sync::Arc;
 
 pub fn is_generic(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Any(_) | TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Opaque(..))
@@ -291,7 +293,7 @@ impl<'a> Checker<'a> {
         for t in self.s.sets.get(held).to_vec() {
             if let Token::Param { local, .. } = self.s.tokens.all[t as usize]
                 && !found.contains(&local)
-                && self.cells_handed_out_by(self.b.locals[local].ty).into_iter().any(|t| self.props(t) & leads != 0 || self.gives_channels(t))
+                && self.cells_handed_out_by(self.b.locals[local].ty).iter().any(|t| self.props(*t) & leads != 0 || self.gives_channels(*t))
             {
                 found.push(local);
             }
@@ -332,7 +334,19 @@ impl<'a> Checker<'a> {
             }
         }
     }
-    pub fn cells_handed_out_by(&mut self, t: Ty) -> Vec<Ty> {
+    pub fn cells_handed_out_by(&mut self, t: Ty) -> Arc<[Ty]> {
+        let is_the_same_everywhere = !t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE | flags::INFER);
+        let known = if is_the_same_everywhere { self.s.handed_out.get(&t) } else { self.handed_out.get(&t) };
+        if let Some((known, reads)) = known {
+            replay(reads);
+            return known.clone();
+        }
+        let (found, reads) = tracked(|| self.find_cells_handed_out_by(t));
+        let found: Arc<[Ty]> = found.into();
+        if is_the_same_everywhere { &mut self.s.handed_out } else { &mut self.handed_out }.insert(t, (found.clone(), reads));
+        found
+    }
+    fn find_cells_handed_out_by(&mut self, t: Ty) -> Vec<Ty> {
         let none = Generics::default();
         let generics = self.sig.map_or(&none, |s| &s.generics);
         let given = std::cell::RefCell::new(vec![]);
@@ -366,7 +380,7 @@ impl<'a> Checker<'a> {
         all.into_iter().filter(|t| self.props(*t) & (props::REFS | props::CHANNELS | props::LINKS | props::GENERIC) != 0).collect()
     }
     pub fn hands_out_only_what_is_generic(&mut self, t: Ty) -> bool {
-        self.cells_handed_out_by(t).into_iter().all(is_generic)
+        self.cells_handed_out_by(t).iter().all(|t| is_generic(*t))
     }
     pub fn hands_out_cells(&mut self, t: Ty) -> bool {
         !self.cells_handed_out_by(t).is_empty()
