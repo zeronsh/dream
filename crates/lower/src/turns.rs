@@ -585,11 +585,17 @@ impl<'a> Cx<'a> {
         }
         false
     }
-    pub(crate) fn finds_some_that_keep(&self) -> bool {
+    fn may_keep(&self) -> impl Iterator<Item = DefId> {
         let p = self.p;
         p.trusting.iter().for_each(|m| note(Read::around(*m)));
-        let all = p.fns.iter_from(p.library.fns).map(|f| *f.0).chain(p.tests.iter().copied());
-        all.filter(|d| p.may_keep_by_hand(*d)).any(|d| self.keeps_by_hand(d))
+        p.fns.iter_from(p.library.fns).map(|f| *f.0).chain(p.tests.iter().copied()).filter(|d| p.may_keep_by_hand(*d))
+    }
+    pub(crate) fn finds_some_that_keep(&self) -> bool {
+        self.may_keep().any(|d| self.keeps_by_hand(d))
+    }
+    pub(crate) fn finds_some_that_make_by_hand(&self) -> bool {
+        let is_declared = |d: DefId| self.p.fns.get(&d).is_some_and(|s| s.c.is_some());
+        self.may_keep().any(|d| !is_declared(d) && self.bodies.body(d).is_some_and(scan::is_by_hand))
     }
     fn keeps_by_hand(&self, d: DefId) -> bool {
         self.p.may_keep_by_hand(d) && cached(&self.turns.keeps_by_hand, d, || self.bodies.body(d).is_some_and(|b| {
@@ -640,7 +646,7 @@ impl<'a> Cx<'a> {
         match b.exprs[e].kind {
             ExprKind::Intrinsic { op, args, .. } => {
                 let all = &b.expr_lists[args];
-                op == Intrinsic::PtrToInt || beside_a_pointer(all) || matches!(op, Intrinsic::Foreign | Intrinsic::ForeignWaits | Intrinsic::ForeignVariadic | Intrinsic::ForeignPointer | Intrinsic::CallAddr | Intrinsic::CallCode) && all.iter().any(|x| self.leads_on(ty(*x), &mut vec![]))
+                op == Intrinsic::PtrToInt || beside_a_pointer(all) || matches!(op, Intrinsic::Foreign | Intrinsic::ForeignWaits | Intrinsic::ForeignVariadic) && all[1..].iter().any(|x| self.leaves_an_address(b, *x)) || matches!(op, Intrinsic::ForeignPointer | Intrinsic::CallAddr | Intrinsic::CallCode) && all.iter().any(|x| self.leads_on(ty(*x), &mut vec![]))
             }
             ExprKind::Call { callee, args, .. } => {
                 let all: Vec<ExprId> = b.args[args].iter().map(|a| a.value).collect();
@@ -652,12 +658,37 @@ impl<'a> Cx<'a> {
                     Callee::Value(_) => None,
                 };
                 let gives_an_address = || all.iter().any(|x| is_pointer(*x)) && sig.is_some_and(|s| matches!(s.ret.kind(), TyKind::Int(_)));
-                let is_foreign = || sig.is_some_and(|s| s.c.is_some());
+                let is_foreign = || sig.is_some_and(|s| s.c.is_some()) && !matches!(callee, Callee::Fn { def, .. } if self.p.may_keep_by_hand(def));
                 let allocates = || sig.is_none_or(|s| s.needs.iter().any(|n| self.is_alloc(*n)));
                 let changes_what_is_behind = || b.args[args].iter().any(|a| a.mode == Mode::Mut && is_behind(a.value) && (allocates() || all.iter().any(|x| *x != a.value && carries(*x))));
-                gives_an_address() || beside_a_pointer(&all) || is_foreign() && all.iter().any(|x| self.leads_on(ty(*x), &mut vec![])) || changes_what_is_behind()
+                gives_an_address() || beside_a_pointer(&all) || is_foreign() && all.iter().any(|x| !self.is_lent_to_c(ty(*x))) || changes_what_is_behind()
             }
             ExprKind::Assign { place, value } => is_behind(place) && carries(value),
+            _ => false,
+        }
+    }
+    fn leaves_an_address(&self, b: &Body, e: ExprId) -> bool {
+        match b.exprs[e].kind {
+            ExprKind::Tuple(all) => b.expr_lists[all].iter().any(|x| self.leaves_an_address(b, *x)),
+            ExprKind::Intrinsic { op: Intrinsic::ForeignClosure, .. } => self.is_so(Question::SomeMakeByHand),
+            ExprKind::Intrinsic { op: Intrinsic::AddrOf | Intrinsic::AddrOfMut | Intrinsic::SlicePtr, .. } if !self.is_so(Question::SomeMakeByHand) => match b.exprs[e].ty.kind() {
+                TyKind::Ptr(of) => !matches!(of.erase_views().kind(), TyKind::Fn(_) | TyKind::Closure(..)) && self.leads_on(of, &mut vec![]),
+                _ => true,
+            },
+            _ => !self.is_lent_to_c(b.exprs[e].ty),
+        }
+    }
+    fn is_lent_to_c(&self, t: Ty) -> bool {
+        if !self.leads_on(t, &mut vec![]) {
+            return true;
+        }
+        if self.is_so(Question::SomeMakeByHand) {
+            return false;
+        }
+        match t.kind() {
+            TyKind::Str => true,
+            TyKind::Slice(x) | TyKind::View(x) | TyKind::MutRef(x) => !self.leads_on(x, &mut vec![]),
+            TyKind::Adt(d, _) if ["CStr", "WStr"].iter().any(|name| self.p.is_named_in_std(d, name)) => true,
             _ => false,
         }
     }

@@ -1,0 +1,94 @@
+use c
+use texts
+use c.{Shown, Value}
+use std.c.{Foreign, Outside}
+
+const SIZE: usize = 10_000
+
+fn listed(n: usize) -> usize
+    needs Alloc, Foreign
+{
+    var sum = 0usize
+    if n > 1 {
+        for _ in 0..n {
+            let all: Vec<u64> = [1; SIZE]
+            var l: Vec<String> = []
+            l.push(c.named())
+            sum += all.len + l.len
+        }
+    } else {
+        for _ in 0..n {
+            let all: Vec<u64> = [1; SIZE]
+            var l: Vec<String> = []
+            l.push(c.plain())
+            sum += all.len + l.len
+        }
+    }
+    sum
+}
+
+@noinline
+fn turn(named: bool) -> usize
+    needs Alloc, Foreign
+{
+    let all: Vec<u64> = [1; SIZE]
+    var l: Vec<String> = []
+    l.push(if named { c.named() } else { c.plain() })
+    all.len + l.len
+}
+
+fn called(n: usize) -> usize
+    needs Alloc, Foreign
+{
+    var sum = 0usize
+    for _ in 0..n { sum += turn(false) }
+    sum
+}
+
+fn mapped(n: usize) -> usize
+    needs Alloc, Foreign
+{
+    var sum = 0usize
+    for i in 0..n {
+        let all: Vec<u64> = [1; SIZE]
+        var by: Map<String, Value> = Map.new()
+        by.insert(c.named(), c.value(i as i32))
+        sum += all.len + by.len
+    }
+    sum
+}
+
+fn told<S: Shown>(s: S) -> usize
+    needs Alloc, Foreign
+{
+    let all: Vec<u64> = [1; SIZE]
+    let texts: Vec<String> = [s.shown(), s.shown()]
+    all.len + texts[0].len
+}
+
+fn by_trait(n: usize) -> usize
+    needs Alloc, Foreign
+{
+    var sum = 0usize
+    for i in 0..n { sum += told(c.value(i as i32)) }
+    sum
+}
+
+fn given_back(n: usize) -> usize
+    needs Alloc, Foreign
+{
+    var sum = 0usize
+    for _ in 0..n {
+        let all: Vec<u64> = [1; SIZE]
+        let names: Vec<String> = [texts.of_system(), c.named()]
+        sum += all.len + names[0].len
+    }
+    sum
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    provide Foreign = Outside {}
+    Out.println("{listed(args[1].to_usize() else { 0 })}")
+}

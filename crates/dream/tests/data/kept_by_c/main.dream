@@ -1,0 +1,44 @@
+use address
+use bytes
+use found.found
+use std.c.{Foreign, Outside}
+
+const NAMES: usize = 40
+
+fn wrong(kind: str, set: fn(str) -> bool, n: usize) -> usize
+    needs Alloc, Foreign
+{
+    for i in 0..n {
+        let parts: Vec<String> = ["{kind}_{i % NAMES}=", "value {i}"]
+        if !set("{parts[0]}{parts[1]}") { return n }
+    }
+    var wrong = 0usize
+    for i in n - NAMES..n {
+        let parts: Vec<String> = ["{kind}_{i % NAMES}", "value {i}"]
+        if found(parts[0]) != parts[1] { wrong += 1 }
+    }
+    wrong
+}
+
+fn main()
+    needs Alloc, Out
+{
+    provide Foreign = Outside {}
+    var wrong =
+        wrong("OF_A_FUNCTION", address.set, 2000) + wrong("BYTES_OF_A_FUNCTION", bytes.set, 2000)
+    for i in 0..2000usize {
+        let parts: Vec<String> = ["BYTES_{i % NAMES}=", "value {i}"]
+        if !bytes.set("{parts[0]}{parts[1]}") { wrong += 1 }
+    }
+    for i in 0..2000usize {
+        let parts: Vec<String> = ["ADDRESS_{i % NAMES}=", "value {i}"]
+        if !address.set("{parts[0]}{parts[1]}") { wrong += 1 }
+    }
+    for i in 2000 - NAMES..2000 {
+        for kind in ["BYTES", "ADDRESS"] {
+            let parts: Vec<String> = ["{kind}_{i % NAMES}", "value {i}"]
+            if found(parts[0]) != parts[1] { wrong += 1 }
+        }
+    }
+    Out.println("{wrong}")
+}

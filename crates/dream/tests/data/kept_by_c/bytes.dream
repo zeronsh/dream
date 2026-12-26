@@ -1,0 +1,23 @@
+@trusted
+
+use std.c.Foreign
+use std.intrinsics.{align_of, slice_from_raw}
+
+foreign "c" {
+    fn putenv(text: [u8]) -> i32
+}
+
+fn made(text: str) -> [u8]
+    needs Alloc
+{
+    let place = Alloc.alloc(text.len + 1, align_of<u8>())
+    for i in 0..text.len { place.add(i).store(text.bytes()[i]) }
+    place.add(text.len).store(0u8)
+    slice_from_raw(place, text.len + 1)
+}
+
+pub fn set(text: str) -> bool
+    needs Alloc, Foreign
+{
+    putenv(made(text)) == 0
+}

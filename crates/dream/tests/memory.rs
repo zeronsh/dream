@@ -61,6 +61,45 @@ fn what_dies_inside_of_something_goes_back_at_the_end_of_a_turn() {
     }
 }
 
+const BESIDE_C: [&str; 5] = ["listed", "called", "mapped", "by_trait", "given_back"];
+const SIZES_AND_TURNS: [[&str; 2]; 3] = [["100", "100000"], ["10_000", "3000"], ["100_000", "300"]];
+
+fn built_beside_c(data: &str, name: &str, mode: &str, changed: &dyn Fn(String) -> String) -> (PathBuf, String) {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(data);
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("limited").join(format!("{data}{mode}-{name}"));
+    std::fs::create_dir_all(&folder).unwrap();
+    for file in std::fs::read_dir(from).unwrap() {
+        let file = file.unwrap();
+        std::fs::write(folder.join(file.file_name()), changed(std::fs::read_to_string(file.path()).unwrap())).unwrap();
+    }
+    let program = folder.join("program");
+    let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "--no-cache", "--accept-assume", "--diagnostics=text"]).arg(folder.join("main.dream")).arg("-o").arg(&program).output().unwrap();
+    let told = String::from_utf8(built.stderr).unwrap();
+    assert!(built.status.success(), "{mode} {name}: {told}");
+    (program, told)
+}
+
+#[test]
+fn a_turn_beside_c_gives_back_what_c_cannot_keep() {
+    par_for(6 * BESIDE_C.len(), 1, |i| {
+        let (case, mode, [size, turns]) = (BESIDE_C[i / 6], ["--debug", "--release"][i % 2], SIZES_AND_TURNS[i / 2 % 3]);
+        let changed = |text: String| text.replace("{listed(args", &format!("{{{case}(args")).replace("SIZE: usize = 10_000", &format!("SIZE: usize = {size}"));
+        let (program, told) = built_beside_c("beside_c", &format!("{case}-{size}"), mode, &changed);
+        assert!(told.is_empty(), "{mode} {case}: {told}");
+        let ran = ran_in(12 << 20, &program, &[turns]);
+        assert!(ran.status.success() && ran.stdout != b"0\n", "{mode} {case} {size}: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+    });
+}
+
+#[test]
+fn what_c_keeps_stays() {
+    for mode in ["--debug", "--release"] {
+        let (program, _) = built_beside_c("kept_by_c", "all", mode, &|text| text);
+        let ran = Command::new(program).output().unwrap();
+        assert!(ran.status.success() && ran.stdout == b"0\n", "{mode}: {} {}", ran.status, String::from_utf8_lossy(&ran.stdout));
+    }
+}
+
 #[test]
 fn a_heap_gets_back_all_of_a_value() {
     let cases = [

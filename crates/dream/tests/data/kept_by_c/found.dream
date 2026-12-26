@@ -1,0 +1,13 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+
+foreign "c" {
+    fn getenv(name: CStr) -> CStr?
+}
+
+pub fn found(name: str) -> String
+    needs Alloc, Foreign
+{
+    if getenv("{name}") is Some(text) { text.to_string() } else { "nothing".to_string() }
+}

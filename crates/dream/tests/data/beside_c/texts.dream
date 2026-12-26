@@ -1,0 +1,24 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+
+foreign "c" {
+    fn strlen(text: CStr) -> usize
+    fn getenv(name: CStr) -> CStr?
+}
+
+pub fn measured(text: str) -> usize
+    needs Alloc, Foreign
+{
+    strlen("{text}")
+}
+
+pub fn of_system() -> String
+    needs Alloc, Foreign
+{
+    if getenv("NO_SUCH_VARIABLE") is Some(found) {
+        found.to_string()
+    } else {
+        "nothing".to_string()
+    }
+}

@@ -1,0 +1,43 @@
+@trusted
+
+use std.c.Foreign
+
+foreign "c" {
+    fn abs(n: i32) -> i32
+}
+
+pub struct Value {
+    pub number: i32
+    pub name: String
+}
+
+pub trait Shown {
+    fn shown(self) -> String
+        needs Alloc, Foreign
+}
+
+impl Shown for Value {
+    fn shown(self) -> String
+        needs Alloc, Foreign
+    {
+        "{self.name} {abs(self.number)}"
+    }
+}
+
+pub fn named() -> String
+    needs Alloc, Foreign
+{
+    "{abs(-3)}"
+}
+
+pub fn plain() -> String
+    needs Alloc, Foreign
+{
+    "{3}"
+}
+
+pub fn value(n: i32) -> Value
+    needs Alloc, Foreign
+{
+    Value { number: abs(n), name: "value {n}" }
+}
