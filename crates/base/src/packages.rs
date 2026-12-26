@@ -159,7 +159,7 @@ impl Packages {
     }
     pub fn in_the_way(&self, from: &str, name: &str) -> Option<String> {
         let next = format!("rename it, then `dream fix` writes the imports of the package `{name}`");
-        let own_file = |below: &Path, file: PathBuf| Spellings::default().has_file(below, &file).then(|| format!("{} has the name of that package: {next}", file.display()));
+        let own_file = |below: &Path, file: PathBuf| Spellings::default().has_file(below, &file).then(|| format!("{} has the name of that package: {next}", crate::system::shown(&file).display()));
         let of_package = |own: &str| (own == name).then(|| format!("the package here has the same name: {next}"));
         match self.member_of(from) {
             Some(m) => match &m.program {

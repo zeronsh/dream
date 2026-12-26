@@ -151,7 +151,7 @@ fn whole(p: &Path) -> Option<PathBuf> {
 }
 
 fn with_target(o: &Options, name: &str, by: &Path) -> Result<Options, String> {
-    let target = Target::from_name(name).ok_or_else(|| format!("{}: unknown target `{name}`; choose from {}", by.display(), Target::ALL.map(Target::name).join(", ")))?;
+    let target = Target::from_name(name).ok_or_else(|| format!("{}: unknown target `{name}`; choose from {}", dream_base::system::shown(by).display(), Target::ALL.map(Target::name).join(", ")))?;
     let cpu = if o.cpu == CpuName::BASELINE || o.cpu == o.target.baseline_name() { target.baseline_name() } else { o.cpu };
     Ok(Options { target, cpu, ..o.clone() })
 }
@@ -162,7 +162,7 @@ pub fn part_named<'s>(space: &'s Workspace, name: &str) -> Result<Option<&'s Par
         [] => Ok(None),
         [one] => Ok(Some(one)),
         [a, b] if a.folder == b.folder && !a.is_loose() && !b.is_loose() => Ok(Some(b)),
-        _ => Err(format!("`{name}` could be {}: write which one", found.iter().map(|p| format!("`{}`", space.root.join(p.path_to_name_it()).display())).collect::<Vec<_>>().join(" or "))),
+        _ => Err(format!("`{name}` could be {}: write which one", found.iter().map(|p| format!("`{}`", dream_base::system::shown(&space.root.join(p.path_to_name_it())).display())).collect::<Vec<_>>().join(" or "))),
     }
 }
 

@@ -45,12 +45,13 @@ impl Loader {
             let parts = path[..len].iter().map(|s| Names.text(s)).collect()
             let module: String = parts.join(".")
             let in_std = parts[0] == "std"
-            let file: String = if in_std {
-                "{self.std_root}/{parts[1..].join("/")}.dream"
+            let (root, below) = if in_std {
+                (self.std_root[..], parts[1..])
             } else {
-                "{self.root}/{parts.join("/")}.dream"
+                (self.root[..], parts[..])
             }
-            if !Fs.exists(file) { continue }
+            let file: String = "{root}/{below.join("/")}.dream"
+            if !Fs.exists(file) || !is_spelled_so(root, below) { continue }
             return if self.asked.insert(Names.intern(module)) {
                 Some((move file, move module))
             } else {
@@ -59,6 +60,19 @@ impl Loader {
         }
         None
     }
+}
+
+fn is_spelled_so(root: str, parts: [str]) -> bool
+    needs Alloc, Fs
+{
+    var folder = root.to_string()
+    for (i, part) in parts.iter().enumerate() {
+        let name: String = if i + 1 == parts.len { "{part}.dream" } else { part.to_string() }
+        let there = Fs.list(folder) else { return false }
+        if !there.iter().any(|n| n[..] == name[..]) { return false }
+        folder = "{folder}/{part}"
+    }
+    true
 }
 
 pub fn load(std_root: str, path: str) -> Loaded
