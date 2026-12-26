@@ -4,7 +4,7 @@ mod common;
 use common::{compile_all, execute_on, run_code, runnable};
 use dream_fast::jit::Edge;
 use dream_codegen::{Ctx, estimate_loops};
-use dream_cpu::{Arch, Cpu, Feature, Kind, Width};
+use dream_cpu::{Arch, Cpu, Feature, Features, Kind, Width};
 use dream_interp::fuzz::{Config, generate};
 use dream_interp::rng::Rng;
 use dream_ir::parse::parse_module;
@@ -525,7 +525,16 @@ fn digests_beside_more_vectors_than_registers_below_16() {
     let (n, many) = (12, 12);
     let loads: String = (0..n).map(|k| format!("  v{} = load.i32x16 v0 + {} align 4\n", 10 + k, 64 * k)).collect();
     let sums: String = (0..n).map(|k| format!("  v{} = mul v{}, v{}\n  store v{}, v0 + {} align 4\n", 30 + k, 10 + k, 10 + (k + 7) % n, 30 + k, 64 * k)).collect();
-    for (ty, op) in [("i8x16", "digest.aesenc"), ("i8x32", "digest.aesdeclast"), ("i64x2", "digest.clmulhigh"), ("i64x4", "digest.clmullow"), ("i32x4", "digest.shamsg1"), ("i32x4", "digest.shamsg2"), ("i32x4", "sha.rounds")] {
+    let digests = [
+        ("i8x16", "digest.aesenc", Feature::Aes),
+        ("i8x32", "digest.aesdeclast", Feature::Vaes),
+        ("i64x2", "digest.clmulhigh", Feature::Pclmul),
+        ("i64x4", "digest.clmullow", Feature::Vpclmul),
+        ("i32x4", "digest.shamsg1", Feature::Sha),
+        ("i32x4", "digest.shamsg2", Feature::Sha),
+        ("i32x4", "sha.rounds", Feature::Sha),
+    ];
+    for (ty, op, needed) in digests {
         let own = (0..=many).map(|k| format!("  v{} = load.{ty} v0 + {} align 1\n", 50 + k, 64 * k + 3)).collect::<String>();
         let third = |k: usize| if op == "sha.rounds" { format!(", v{}", 50 + (k + 5) % many) } else { String::new() };
         let digests = (0..many).map(|k| format!("  v{} = {op} v{}, v{}{}\n", 70 + k, 50 + k, 51 + k, third(k))).collect::<String>();
@@ -538,6 +547,10 @@ fn digests_beside_more_vectors_than_registers_below_16() {
             for line in text.lines().filter(|l| ["aes", "clmul", "sha"].iter().any(|n| l.contains(n))) {
                 assert!((16..32).all(|r| !line.contains(&format!("mm{r}"))), "{line}");
             }
+        }
+        if !Features::of_this_machine().has(needed) {
+            println!("SKIPPED: the run of {op} of {ty}: this processor lacks {}", needed.name());
+            continue;
         }
         common::agree(m.clone(), id, (0..1600u32).map(|k| (k * k * 37 >> 3) as u8).collect()).unwrap_or_else(|e| panic!("{op}: {e}"));
     }

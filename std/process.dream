@@ -1899,7 +1899,7 @@ test "a file of the program that stands where a closed stream was is not shared 
     let file = Fs.open("/dev/null")?
     defer Fs.close(move file)
     sys.put_in_place_of(0, file.fd as usize)
-    let script = "cat 2>&- && echo open; :"
+    let script = "true 2>&- 3<&0 && echo open; :"
     let child = Proc.start(["sh", "-c", script], out: Piped)?
     let said = try Fs.read_all(child.out())
     expect Proc.wait(move child)? == Code(0) && said? == ""

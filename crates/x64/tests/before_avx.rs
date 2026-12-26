@@ -125,8 +125,12 @@ fn an_instruction_does_the_same_in_its_old_form() {
     let all = states();
     let rewritten = [VPBROADCASTB, VPBROADCASTW, VPBROADCASTD, VPBROADCASTQ, VBROADCASTSS, VPERMILPS, VPERMILPD, VPBLENDD];
     let behind_a_question = [VPCLMULQDQ, VAESENC, VAESENCLAST, VAESDEC, VAESDECLAST];
+    let lacks_galois_fields = !std::arch::is_x86_feature_detected!("gfni");
+    if lacks_galois_fields {
+        println!("SKIPPED: the old form of {}: this processor lacks GFNI", VGF2P8AFFINEQB.name().unwrap());
+    }
     let (mut seen, mut wrong) = (0, vec![]);
-    for o in Vop::ALL.iter().copied() {
+    for o in Vop::ALL.iter().copied().filter(|o| !(lacks_galois_fields && *o == VGF2P8AFFINEQB)) {
         let Some(name) = o.name() else { continue };
         if !o.is_before_avx() && !rewritten.contains(&o) || matches!(o, VMOVAPS_ST | VMOVAPD_ST | VMOVDQA_ST | VMOVNTPS_ST | VMOVNTDQ_ST | VMOVAPS | VMOVAPD | VMOVDQA) || behind_a_question.contains(&o) {
             continue;

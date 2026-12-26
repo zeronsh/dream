@@ -42,6 +42,11 @@ impl T {
     }
 }
 
+fn with_segments(text: &str) -> String {
+    let is_of_strings = text.split(' ').any(|w| ["movs", "stos", "lods", "scas", "cmps", "ins", "outs"].contains(&w));
+    if is_of_strings { text.replace("PTR [rdi]", "PTR es:[rdi]").replace("PTR [rsi]", "PTR ds:[rsi]") } else { text.to_owned() }
+}
+
 fn disassemble(name: &str, bytes: &[u8]) -> Option<Vec<(u32, String)>> {
     let path = std::env::temp_dir().join(format!("dream-x64-{name}-{}", std::process::id()));
     std::fs::write(&path, bytes).unwrap();
@@ -57,7 +62,7 @@ fn disassemble(name: &str, bytes: &[u8]) -> Option<Vec<(u32, String)>> {
         let Some((addr, ins)) = l.split_once(":\t") else { continue };
         let Ok(addr) = u32::from_str_radix(addr.trim(), 16) else { continue };
         let ins = ins.split('#').next().unwrap();
-        v.push((addr, ins.split_whitespace().collect::<Vec<_>>().join(" ")));
+        v.push((addr, with_segments(&ins.split_whitespace().collect::<Vec<_>>().join(" "))));
     }
     Some(v)
 }
