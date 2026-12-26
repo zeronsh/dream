@@ -652,6 +652,7 @@ sealed std.shader.Canvas by tests/fail/places_on_a_graphics_card_made_by_hand.dr
 sealed std.shader.Colors by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Common by std/shader.dream
 sealed std.shader.Draws by tests/fail/places_on_a_graphics_card_made_by_hand.dream
+sealed std.shader.Firsts by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Flat by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Group by tests/fail/groups_made_by_hand.dream
 sealed std.shader.Lane by tests/fail/groups_made_by_hand.dream

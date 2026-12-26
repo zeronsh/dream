@@ -134,13 +134,31 @@ impl Flat {
 pub struct Spot { x: u32, y: u32, width: u32, height: u32 }
 
 @sealed
+@ordered
+pub struct Firsts { words: u32, first: u32, next: u32 }
+
+@sealed
 pub struct Draws {
     words: Atomics<u32>
     claimed: u32
+    firsts: Firsts
 }
 
 @raw
 pub const WORDS_OF_DRAW: usize = 6
+
+impl Copy for Firsts {}
+
+impl Firsts {
+    @raw
+    pub fn of(words: [u32]) -> Firsts {
+        Firsts {
+            words: length(words.len),
+            first: if words.len > 0 { words[0] } else { 0 },
+            next: if words.len > WORDS_OF_DRAW { words[WORDS_OF_DRAW] } else { u32.MAX }
+        }
+    }
+}
 
 impl Draws {
     @inline
@@ -159,12 +177,22 @@ impl Draws {
         self.words.first.add(mesh as usize * WORDS_OF_DRAW).load()
     }
     @inline
+    fn reach(self, mesh: u32, len: u32) -> (u32, u32)
+        requires mesh < self.len()
+    {
+        if on_card() && card_call<(u32,), bool>("gpu.known", (mesh,)) && mesh == 0 {
+            return (self.firsts.first, self.firsts.next.min(len))
+        }
+        let end = if mesh +% 1 < self.len() { self.first(mesh +% 1).min(len) } else { len }
+        (self.first(mesh), end)
+    }
+    @inline
     @checked
     pub fn put<T: Plain>(self, mesh: u32, seen: Scatter<T>, value: T)
         requires mesh < self.len()
     {
-        let (first, len) = (self.first(mesh), seen.len())
-        let end = if mesh +% 1 < self.len() { self.first(mesh +% 1).min(len) } else { len }
+        let len = seen.len()
+        let (first, end) = self.reach(mesh, len)
         let k = self.take(mesh)
         if first >= end || k >= end - first {
             panic("more copies of a mesh than places for them: the next mesh begins there, or the places end")
@@ -225,8 +253,8 @@ impl Seats {
 
 @internal
 @inline
-pub fn draws_at(room: Room<u32>, len: u32) -> Draws {
-    Draws { words: shared(room, len), claimed: claim() }
+pub fn draws_at(room: Room<u32>, firsts: Firsts) -> Draws {
+    Draws { words: shared(room, firsts.words), claimed: claim(), firsts }
 }
 
 @internal
@@ -1904,6 +1932,7 @@ pub trait Drawn {
 pub trait Started {
     @raw
     fn draws_on_card(mut self) -> Place
+    fn firsts_on_card(self) -> Firsts
 }
 
 @sealed
@@ -1936,7 +1965,7 @@ pub fn canvas_in<H: Drawn>(mut drawn: H) -> Canvas from drawn { drawn.canvas_on_
 pub fn started_by<H: Started>(mut draws: H) -> Place from draws { draws.draws_on_card() }
 
 @internal
-pub fn words_in(place: Place) -> u32 { length(place.bytes / 4) }
+pub fn firsts_in<H: Started>(draws: H) -> Firsts { draws.firsts_on_card() }
 
 @internal
 pub fn picture_in<H: Shown>(shown: H) -> Place from shown { shown.picture_on_card() }
@@ -2133,8 +2162,8 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
         return Part {
             room: quote { $room: OwnRoom<$of>, },
             passed: quote { draws_at($room, g.$len) },
-            field: quote { $len: u32, },
-            value: quote { $len: words_in(started_by<$holds>(mut $name)), },
+            field: quote { $len: Firsts, },
+            value: quote { $len: firsts_in<$holds>($name), },
             generic: quote { $holds: Started },
             param: quote { mut $name: $holds, },
             again: quote { mut $name },

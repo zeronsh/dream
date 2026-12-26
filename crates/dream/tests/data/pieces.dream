@@ -1,0 +1,22 @@
+use std.shader
+use std.shader.At
+
+struct Star { place: [f32; 3], age: f32, speed: [f32; 3], seed: u32 }
+
+@shader.kernel(64)
+fn moved(mut star: Star, step: f32) {
+    star.place += star.speed * step
+    star.age += step
+    star.speed = star.speed * 0.5
+}
+
+@shader.kernel(64)
+fn aged(mut star: Star, step: f32) {
+    if star.speed.x > step { star.age = star.speed.y + star.speed.z }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{moved.code().code.len + aged.code().code.len}")
+}

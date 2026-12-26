@@ -289,7 +289,7 @@ impl Writer<'_> {
     fn element_name(&self, place: u32) -> String {
         match self.s.shape(Home::Buffer(place)) {
             None => self.ty(Type::I32).to_string(),
-            Some(shape) if shape.is_one() => self.lanes_of(shape.parts[0].ty, shape.parts[0].lanes),
+            Some(shape) if shape.is_one() => self.lanes_of(place, shape, 0),
             Some(_) => format!("E{place}"),
         }
     }
@@ -342,9 +342,16 @@ impl Writer<'_> {
         }
     }
 
-    fn lanes_of(&self, ty: Type, lanes: u8) -> String {
-        let own = vector(self.to, ty, lanes);
-        if self.to == Metal && lanes > 1 { format!("packed_{own}") } else { own }
+    fn lanes_of(&self, place: u32, shape: &Shape, part: usize) -> String {
+        let p = shape.parts[part];
+        let own = vector(self.to, p.ty, p.lanes);
+        let is_even = || p.lanes == 4 && p.at % 4 == 0 && shape.stride % 4 == 0 && !self.is_written_partly(Home::Buffer(place), part);
+        if self.to == Metal && p.lanes > 1 && !is_even() { format!("packed_{own}") } else { own }
+    }
+    fn is_written_partly(&self, home: Home, part: usize) -> bool {
+        let s = self.s;
+        let is_part = |at: &At| at.home == home && s.shape(home).is_some_and(|x| x.reached(at).part == part);
+        s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(s.f.insts[*i].op, Inst::Store(_, p, ..) if s.at[p].as_ref().is_some_and(is_part)) && s.whole_at(*i).is_none())
     }
     fn element(&self, place: u32, shape: &Shape) -> String {
         let mut out = format!("struct E{place} {{\n");
@@ -360,9 +367,9 @@ impl Writer<'_> {
                 out.push_str(&member(format!("r{at}"), self.ty(Type::I32).to_string(), to - at));
             }
         };
-        for p in &shape.parts {
+        for (k, p) in shape.parts.iter().enumerate() {
             room(&mut out, at, p.at);
-            out.push_str(&member(format!("m{}", p.at), self.lanes_of(p.ty, p.lanes), 1));
+            out.push_str(&member(format!("m{}", p.at), self.lanes_of(place, shape, k), 1));
             at = p.at + p.lanes as u32;
         }
         room(&mut out, at, shape.stride);
@@ -1437,7 +1444,8 @@ impl Writer<'_> {
                     None => self.read(i, |w| w.place(p))?,
                 };
                 if s.is_shared(at.home) && !self.is_read_by_all(i) {
-                    place = self.atomic_load(&place);
+                    let is_plain = self.to == Metal && matches!(at.home, Home::Buffer(_)) && !self.alike.read_anew.contains(&i);
+                    place = if is_plain { format!("*(const device uint*)&{place}") } else { self.atomic_load(&place) };
                 }
                 let kind = s.kind(&at);
                 whole(self.seen_as(place, kind, ty))

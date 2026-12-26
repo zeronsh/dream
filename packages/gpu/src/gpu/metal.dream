@@ -14,8 +14,8 @@ use std.sync.Confined
 use std.time.Duration
 use gpu.{Mesh, Surface, told_by}
 use std.shader.{
-    Blend, Canvas, Colors, Drawn, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shape, Shown,
-    Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, trouble_of, word_at
+    Blend, Canvas, Colors, Drawn, Firsts, Held, Kept, PLACES_FROM, Place, Points, Run, Shader,
+    Shape, Shown, Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, trouble_of, word_at
 }
 
 foreign struct Extent { width: f64, height: f64 }
@@ -431,6 +431,7 @@ pub linear struct Buffer<T> {
 pub linear struct Draws {
     words: Buffer<u32>
     whole: Buffer<u32>
+    firsts: Firsts
     len: usize
     end: usize
 }
@@ -1082,7 +1083,13 @@ impl Gpu {
         needs Foreign, Alloc
     {
         let (words, end) = told_by(meshes)
-        Draws { words: self.buffer(words), whole: self.buffer(words), len: meshes.len, end }
+        Draws {
+            words: self.buffer(words),
+            whole: self.buffer(words),
+            firsts: Firsts.of(words),
+            len: meshes.len,
+            end
+        }
     }
     pub fn read<T: Plain>(self, buffer: Buffer<T>, mut into: [T])
         needs Foreign
@@ -1892,6 +1899,7 @@ impl<T> Kept<T> for Buffer<T> {
 
 impl Started for Draws {
     fn draws_on_card(mut self) -> Place { self.words.read_on_card() }
+    fn firsts_on_card(self) -> Firsts { self.firsts }
 }
 
 impl Drawn for Texture {

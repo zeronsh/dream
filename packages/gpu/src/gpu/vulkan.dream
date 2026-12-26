@@ -14,8 +14,8 @@ use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use std.shader.{Blend, Shape}
 use std.shader.{
-    Canvas, Colors, Drawn, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown, Started,
-    WORDS_OF_DRAW, bytes_at, keeps_near, put_word, trouble_of, word_at
+    Canvas, Colors, Drawn, Firsts, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown,
+    Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, trouble_of, word_at
 }
 use std.sync.Confined
 use gpu.vk.{
@@ -630,6 +630,7 @@ pub linear struct Buffer<T> {
 pub linear struct Draws {
     words: Buffer<u32>
     whole: Buffer<u32>
+    firsts: Firsts
     len: usize
     end: usize
 }
@@ -2914,7 +2915,13 @@ impl Gpu {
                 panic("this graphics card counts the copies of a mesh from 0 only")
             }
         }
-        Draws { words: self.buffer(words), whole: self.buffer(words), len: meshes.len, end }
+        Draws {
+            words: self.buffer(words),
+            whole: self.buffer(words),
+            firsts: Firsts.of(words),
+            len: meshes.len,
+            end
+        }
     }
     pub fn zeros<T: Plain>(self, count: usize) -> Buffer<T>
         needs Foreign
@@ -4799,6 +4806,7 @@ impl<T> Kept<T> for Buffer<T> {
 
 impl Started for Draws {
     fn draws_on_card(mut self) -> Place { self.words.read_on_card() }
+    fn firsts_on_card(self) -> Firsts { self.firsts }
 }
 
 impl Drawn for Texture {

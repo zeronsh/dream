@@ -13,8 +13,14 @@ fn peeked(at: At, words: Atomics<u32>, mut here: u32) {
     here = words.at(0).peek()
 }
 
+@shader.kernel(64)
+fn alone(at: At, all: [u32], draws: Draws, seen: Scatter<u32>) {
+    if all[at.index] == 0 { return }
+    draws.put(0, seen, at.index)
+}
+
 fn main()
     needs Out
 {
-    Out.println("{put.code().code.len + peeked.code().code.len}")
+    Out.println("{put.code().code.len + peeked.code().code.len + alone.code().code.len}")
 }

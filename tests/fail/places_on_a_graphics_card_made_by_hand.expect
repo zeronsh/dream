@@ -126,4 +126,11 @@ error[E0103]: only std can build `Seats` from its fields
    |                               ^^^^^
    = use one of its functions, such as `new`
 
-18 errors; `dream explain E0103` tells more
+error[E0103]: only std can build `Firsts` from its fields
+  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:46:34
+   |
+46 | fn firsts(x: Firsts) -> Firsts { Firsts { first: 1 << 30, ..x } }
+   |                                  ^^^^^^
+   = use one of its functions, such as `new`
+
+19 errors; `dream explain E0103` tells more

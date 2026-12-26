@@ -17,8 +17,8 @@ use gpu.{Mesh, Surface, told_by}
 use std.shader
 use std.time.Duration
 use std.shader.{
-    Canvas, Colors, Drawn, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown, Started,
-    WORDS_OF_DRAW, bytes_at, put_word, trouble_of
+    Canvas, Colors, Drawn, Firsts, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown,
+    Started, WORDS_OF_DRAW, bytes_at, put_word, trouble_of
 }
 use std.sync.Confined
 use std.utf16.from_wide
@@ -535,6 +535,7 @@ pub linear struct Reading<T> {
 pub linear struct Draws {
     words: Buffer<u32>
     whole: Buffer<u32>
+    firsts: Firsts
     len: usize
     end: usize
 }
@@ -1501,6 +1502,7 @@ impl Gpu {
         Draws {
             words: self.buffer(words),
             whole: self.buffer(words),
+            firsts: Firsts.of(words),
             len: meshes.len,
             end
         }
@@ -2428,6 +2430,7 @@ fn shown_by(texture: Texture) -> Place {
 
 impl Started for Draws {
     fn draws_on_card(mut self) -> Place { self.words.read_on_card() }
+    fn firsts_on_card(self) -> Firsts { self.firsts }
 }
 
 impl Drawn for Texture {

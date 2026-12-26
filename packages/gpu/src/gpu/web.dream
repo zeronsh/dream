@@ -4,8 +4,8 @@ use std.intrinsics.{addr_of, size_of, slice_ptr, str_bytes}
 use std.macros.{Code, Field, MacroError, Type}
 use std.mem.Plain
 use std.shader.{
-    Canvas, Colors, Drawn, Held, Holder, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown,
-    Started, WORDS_OF_DRAW, has_near
+    Canvas, Colors, Drawn, Firsts, Held, Holder, Kept, PLACES_FROM, Place, Points, Run, Shader,
+    Shown, Started, WORDS_OF_DRAW, has_near
 }
 pub use std.shader.{Blend, Shape}
 use std.rt.panic
@@ -462,6 +462,7 @@ impl<T> Kept<T> for Buffer<T> {
 
 impl Started for Draws {
     fn draws_on_card(mut self) -> Place { self.words.read_on_card() }
+    fn firsts_on_card(self) -> Firsts { self.firsts }
 }
 
 impl Shown for Texture {
@@ -574,6 +575,7 @@ pub enum Depth {
 pub linear struct Draws {
     words: Buffer<u32>
     whole: Buffer<u32>
+    firsts: Firsts
     len: usize
     end: usize
 }
@@ -587,6 +589,7 @@ impl Draws {
         Draws {
             words: Buffer.new(words, STORAGE | TOLD | counts_on, "draws"),
             whole: Buffer.new(words, STORAGE, "draws before a kernel counts them"),
+            firsts: Firsts.of(words),
             len: meshes.len,
             end
         }

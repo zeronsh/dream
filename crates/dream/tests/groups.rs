@@ -172,7 +172,31 @@ fn where_the_copies_of_a_mesh_begin_is_read_plainly() {
     std::fs::write(dir.join("draws.dream"), include_str!("data/draws.dream")).unwrap();
     let built = good(dream(&dir, &["build", "-O", "--accept-assume", "--emit=ir", "--target=x86_64-linux", "draws.dream", "-o", "draws"]), "draws");
     let count = |order: u16| orders_of(&built).iter().map(|all| all.iter().filter(|o| **o == order).count()).collect::<Vec<_>>();
-    assert_eq!((count(ATOMIC_LOAD), count(RAISED)), (vec![0, 1], vec![1, 1]), "what no kernel writes, what kernels write");
+    assert_eq!((count(ATOMIC_LOAD), count(RAISED)), (vec![0, 1, 0], vec![1, 1, 1]), "what no kernel writes, what kernels write");
+}
+
+fn metal_of(name: &str, text: &str) -> Vec<String> {
+    let dir = folder(name, &repository().join("tests/foreign/linux"));
+    let file = format!("{name}.dream");
+    std::fs::write(dir.join(&file), text).unwrap();
+    let built = good(dream(&dir, &["build", "-O", "--accept-assume", "--emit=ir", "--target=aarch64-macos", &file, "-o", name]), name);
+    let words = built.lines().filter(|l| l.starts_with("global ")).filter_map(|l| l.rsplit_once(" x"));
+    let bytes = words.map(|(_, hex)| (0..hex.len() / 2).filter_map(|k| u8::from_str_radix(hex.get(2 * k..2 * k + 2)?, 16).ok()).collect::<Vec<u8>>());
+    bytes.filter_map(|b| String::from_utf8_lossy(&b).split_once("#include <metal_stdlib>").map(|x| x.1.to_string())).collect()
+}
+
+#[test]
+fn the_first_copy_of_the_only_mesh_is_given_and_those_of_more_are_read_plainly_by_metal() {
+    let made = metal_of("many", include_str!("data/draws.dream"));
+    let count = |part: &str| made.iter().map(|text| text.matches(part).count()).collect::<Vec<_>>();
+    assert_eq!((count("*(const device uint*)&b1["), count("atomic_load_explicit("), count("atomic_fetch_add_explicit(")), (vec![2, 0, 0], vec![0, 1, 0], vec![1, 1, 1]), "{made:#?}");
+}
+
+#[test]
+fn pieces_of_sixteen_bytes_are_even_for_metal_where_they_are_written_whole() {
+    let made = metal_of("pieces", include_str!("data/pieces.dream"));
+    let count = |part: &str| made.iter().map(|text| text.matches(part).count()).collect::<Vec<_>>();
+    assert_eq!((count("  float4 m"), count("  packed_float4 m"), count("  uint4 m"), count("  packed_uint4 m")), (vec![1, 0], vec![0, 1], vec![1, 0], vec![0, 0]), "{made:#?}");
 }
 
 #[test]

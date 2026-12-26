@@ -35,8 +35,8 @@ fn functions_run_on_a_card() {
         if said.starts_with("skipped") {
             return println!("{name}: {said}");
         }
-        assert_eq!(said, std::fs::read_to_string(dir.join(format!("{name}.expect"))).unwrap(), "{name}");
         let wrong = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(said, std::fs::read_to_string(dir.join(format!("{name}.expect"))).unwrap(), "{name}: {}\n{wrong}", o.status);
         match std::fs::read_to_string(dir.join(format!("{name}.panic"))) {
             Ok(panic) => assert!(!o.status.success() && wrong.lines().any(|l| l.contains(panic.trim())), "{name}: {wrong}"),
             Err(_) => assert!(o.status.success(), "{name}: {wrong}"),

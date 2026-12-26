@@ -577,7 +577,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL m_vkMapMemory(VkDevice a, VkDeviceMemory b
         s->mapped = d == VK_WHOLE_SIZE ? s->bytes - c : d;
         free(s->old);
         s->at = *f, s->old = calloc(s->mapped, 1);
-        changed_bytes(s->at, s->old, s->mapped);
+        if (!s->old) s->at = NULL;
+        else changed_bytes(s->at, s->old, s->mapped);
     }
     return r;
 }
