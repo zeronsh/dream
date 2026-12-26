@@ -138,5 +138,8 @@ fn main()
         }
     }
     Out.println("wrong: {wrong[..]:?}")
+    let codes = [corner.code(), surfaces.code(), holes.code(), read_back.code()]
+    let are_whole = codes.iter().all(|s| s.code.len % 4 == 0)
+    Out.println("every word is there: {are_whole}")
     Out.println("drawn")
 }

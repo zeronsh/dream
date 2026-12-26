@@ -384,7 +384,10 @@ impl<'a> Cx<'a> {
                 trouble,
             };
             let code = match ready.write(&face, name, &to)? {
-                Code::Text(t) => t.into_bytes(),
+                Code::Text(mut t) => {
+                    t.extend(std::iter::repeat_n(' ', t.len().next_multiple_of(4) - t.len()));
+                    t.into_bytes()
+                }
                 Code::Bytes(b) => b,
                 Code::Words(w) => w.iter().flat_map(|w| w.to_le_bytes()).collect(),
             };
