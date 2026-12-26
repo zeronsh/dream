@@ -385,6 +385,50 @@ fn first_is<T>(mut all: Vec<T>, move x: T) { if all.len > 0 { all[0] = move x } 
 fn latest<T>(mut own: T, move x: T, i: usize) { if i % 3 != 0 { own = move x } }
 fn length(s: str) -> usize { s.sum() }
 fn all_of(xs: [String]) -> usize { xs.iter().map(|x| x.sum()).sum() }
+fn only_first(a: str, b: str) -> str { if b.len % 3 == 1 { "short" } else { a } }
+fn found_in(all: Vec<String>, key: str) -> str? {
+    for a in all { if a == key || a.len % 4 == key.len % 4 { return Some(a) } }
+    None
+}
+fn looked(all: Vec<String>, key: str, i: usize) -> str
+    fails usize
+{
+    if i % 4 == 1 { fail i +% key.len }
+    all.at(i % 3).map(|s| s.as_str()).or(key)
+}
+fn part_in(all: [String], i: usize) -> [String] { if i < all.len { all[i..] } else { all } }
+fn name_in(w: Word, h: Holder) -> str { if w.times % 2 == 0 { w.name } else { h.one } }
+fn drops_here<T>(move x: T, i: usize)
+    needs Alloc
+{
+    if i % 3 == 0 { return }
+    var all: Vec<T> = []
+    all.push(move x)
+    if i % 3 == 1 { all = [] }
+}
+fn drops_or_fails<T: Sum>(move x: T, i: usize) -> usize
+    needs Alloc
+    fails usize
+{
+    let n = x.sum()
+    if i % 4 == 1 { fail n }
+    let y = Some((move x, text(i)))
+    if i % 4 == 2 { found(text(i), 3) catch { _ => fail n } }
+    if y is Some((a, b)) { a.sum() ^ b.sum() } else { n }
+}
+fn writes_over<T>(mut own: T, move a: T, move b: T, i: usize)
+    needs Alloc
+{
+    var x = move a
+    if i % 2 == 0 { x = move b }
+    if i % 3 == 0 { own = move x }
+}
+fn drops_later<T: Sum>(move x: T, i: usize) -> usize
+    needs Alloc
+{
+    let f = move |k: usize| x.sum() +% k
+    if i % 2 == 0 { f(i) } else { i }
+}
 """
 
 GUARD = """
@@ -645,7 +689,34 @@ class Gen:
         ]
         if w:
             ways += [f"set(mut {w}, {own}.as_str())", f"each_of([{own}.as_str()], |{x}| {{ {w} = {x} }})", f"{all_}.iter().each(|{x}| {{ {w} = {x}.as_str() }})", f"{w} = pick_of([{own}.as_str(), \"z\"], {n})", f"{w} = longest({own}, {self.make('String')})"]
-        return self.line(r.choice(ways))
+        near = "".join(f"var {v} = \"\"\n" for v in ([w] if w else []))
+        return self.line(f"{{\n{near}var seen: Vec<str> = []\n{r.choice(ways)}\nfor s in seen {{ sum = sum *% 31 +% s.sum() }}\n{f'sum +%= {w}.sum()' if w else ''}\n}}")
+
+    def unnamed(self):
+        r = self.r
+        self.may_fail, self.nested = False, 0
+        n, x = self.number(), self.fresh("x")
+        s, t, all_, h, w = (self.make(k) for k in ["String", "String", "Vec<String>", "Holder", "Word"])
+        view = r.choice([
+            f"longest({s}, {t})", f"longest({self.text()}, {s})", f"only_first({self.text()}, {t})", f"only_first({s}, {t})", f"found_in({all_}, {t}).or(\"\")", f"found_in({all_}, {s}).or({self.text()})",
+            f"(looked({all_}, {t}, {n}) catch {{ _ => \"none\" }})", f"part_in({all_}[0..], {n})[0].as_str()", f"name_in({w}, {h})", f"{all_}[0].as_str()", f"{w}.parts.at({n}).map(|s| s.as_str()).or(\"\")", f"{h}.one.trim()",
+            f"longest(only_first({s}, {t}), found_in({all_}, \"x\").or(\"y\"))",
+        ])
+        kind = r.choice(list(KINDS))
+        ways = [
+            f"let {x} = {view}\nsum = sum *% 31 +% {x}.sum()", f"if {view}.len > {n} {{ sum +%= 3 }}", f"let {x} = {view}\nif {n} % 5 == 2 {{ return {self.result()} }}\nsum +%= {x}.sum()",
+            f"var {x} = 0usize\nwhile {x} < 4 && {view}.len > {x} {{\n{x} += 1\nif {x} == {n} {{ continue }}\nsum +%= {x}\n}}", f"match found_in({all_}, {t}) {{\nSome({x}) => sum +%= {x}.sum()\nNone => sum +%= 1\n}}",
+            f"for {x} in part_in({all_}, {n}) {{\nif {x}.len % 5 == 1 {{ {r.choice(['break', 'continue'])} }}\nsum +%= {x}.sum()\n}}", f"sum +%= {{\nlet {x} = {view}\n{x}.sum() ^ {view}.len\n}}",
+            f"let {x} = looked({all_}, {t}, {n}) catch {{ e => fail Odd {{ k: e, why: {self.make('Vec<String>')} }} }}\nsum +%= {x}.sum()", f"[1usize, {n}].iter().each(|{x}| {{ sum +%= longest(text({x}), text({x} +% 1)).sum() }})",
+            f"sum +%= {h}.last({n})", f"{h}.renew({s})", f"sum +%= {h}.change({s}).sum()", f"{h}.shortened({n} % 3)", f"sum +%= shrink(mut {all_}, {n} % 4)", f"stash(mut {all_}, {s})", f"stash(mut {w}.parts, {s})", f"{h}.empty()",
+            f"latest(mut {self.make(kind)}, {self.make(kind)}, {n})", f"for {x} in mut {all_}[0..] {{ {x}.push_str({self.text()}) }}", f"sum +%= length({view})", f"{all_}.push({s})",
+            f"drops_here({self.make(kind)}, {n})", f"sum +%= drops_or_fails({self.make(kind)}, {n}) catch {{ e => e }}", f"writes_over(mut {self.make(kind)}, {self.make(kind)}, {self.make(kind)}, {n})", f"sum +%= drops_later({self.make(kind)}, {n})",
+            f"drops_here(({self.make(kind)}, {self.make('String')}), {n})", f"drops_here(Some({self.make(kind)}), {n})", f"drops_here([{self.make(kind)}], {n})",
+        ]
+        own = self.of(kind)
+        if own:
+            ways += [f"writes_over(mut {own}, {self.make(kind)}, {self.make(kind)}, {n})"] * 3
+        return self.line(f"if true {{\n{r.choice(ways)}\n}}")
 
     def piece(self, deep=0):
         r = self.r
@@ -723,8 +794,10 @@ class Gen:
             return self.by_hand()
         if r.random() < 0.15:
             return self.without_an_alloc()
-        if r.random() < 0.12:
+        if r.random() < 0.1:
             return self.lent()
+        if r.random() < 0.16:
+            return self.unnamed()
         if r.random() < 0.1:
             return self.chosen()
         self.may_fail = True
