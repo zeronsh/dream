@@ -1,4 +1,5 @@
 use crate::beside::{Beside, Hands};
+use crate::check::Shared;
 use crate::handlers::Handlers;
 use crate::pin::Generator;
 use crate::props::{self, LENDS, Props, is_scalar};
@@ -1427,20 +1428,21 @@ pub struct Flows<'p> {
     of_def: Slots<Box<Flow>>,
     generators: Slots<(Generator, Reads)>,
     skipped: Slots<(u64, Reads)>,
-    shown: Slots<(Shown, Reads)>,
+    pub(crate) shown: Slots<(Shown, Reads)>,
     makers: Slots<(bool, Reads)>,
     beside: Slots<(Option<Beside>, Reads)>,
     hands: Slots<(Arc<Hands>, Reads)>,
     handlers: OnceLock<Handlers>,
     loses: Mutex<FxHashMap<(DefId, u32), (Option<crate::linear::Lost>, Arc<Reads>)>>,
     instances: Mutex<FxHashMap<crate::starts::Key, (crate::starts::Found, Arc<Reads>)>>,
+    spare: Mutex<Vec<Props>>,
     changes: Slots<(Vec<crate::calm::Changes>, Reads)>,
     telling: OnceLock<Vec<DefId>>,
 }
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         let n = p.defs.len();
-        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), shown: Slots::new(n), makers: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n) }
+        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), shown: Slots::new(n), makers: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n), spare: Mutex::default() }
     }
     pub fn tell_more(&self, p: &Program, bounds: &[Bound]) -> bool {
         let tells = |t: &DefId| dream_sema::owned::asks(p, *t) || crate::shared::may_reach_channels(p, *t) || Props::default().of_traits(p, vec![*t]) != 0;
@@ -1472,6 +1474,13 @@ impl<'p> Flows<'p> {
             replay(reads);
             *skipped
         })
+    }
+    pub fn apart<R>(&self, f: impl FnOnce(&mut Shared) -> R) -> R {
+        let props = self.spare.lock().unwrap().pop().unwrap_or_default();
+        let mut shared = Shared { props, ..Shared::default() };
+        let found = f(&mut shared);
+        self.spare.lock().unwrap().push(shared.props);
+        found
     }
     pub fn shown(&self, d: DefId) -> Option<Shown> {
         self.shown.get(d.0 as usize).map(|(shown, reads)| {

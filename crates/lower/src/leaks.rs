@@ -1,5 +1,5 @@
 use crate::call::Operand;
-use crate::cx::{Cx, Told};
+use crate::cx::{Cx, Returning, Told};
 use crate::fx::*;
 use crate::layout::Lay;
 use crate::scan::Until;
@@ -81,7 +81,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn tells_leaks(&self) -> bool {
         match self.cx.opts.tells_leaks {
             Told::Nothing => false,
-            Told::WhatStays => self.frees_all() && self.current_alloc().and_then(|record| self.cx.allocator(record)).is_some_and(|d| self.cx.p.is_std(d)),
+            Told::WhatStays => self.cx.opts.returning != Returning::Never && self.alloc_of_std_takes_back(),
             Told::WhatMayStay => true,
         }
     }
@@ -258,7 +258,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     pub fn tell_given_up(&mut self, e: ExprId) {
-        if !self.tells_leaks() || self.b.dead() {
+        if self.body().closures.raw.is_empty() || !self.tells_leaks() || self.b.dead() {
             return;
         }
         let homes = self.homes_here();

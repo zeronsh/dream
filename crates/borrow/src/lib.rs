@@ -31,6 +31,7 @@ mod runs;
 mod sets;
 mod shared;
 mod shown;
+pub use shown::shown_by_std;
 mod slices;
 mod starts;
 mod state;
@@ -206,6 +207,7 @@ struct Asks {
     region: Option<(LocalId, Leaving)>,
     homes: bool,
     lent_alloc: bool,
+    cells: bool,
 }
 
 fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body) -> Outcome {
@@ -227,6 +229,7 @@ fn run(mut c: Checker<'_>, asks: Asks) -> Outcome {
     }
     c.homes = asks.homes.then(Default::default);
     c.lent_alloc = asks.lent_alloc;
+    c.tells_cells = asks.cells;
     c.open();
     for (i, l) in b.params.iter().enumerate() {
         c.params[l.0 as usize] = i.min(254) as u8;

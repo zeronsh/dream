@@ -1,4 +1,4 @@
-use crate::check::{Checker, Shared};
+use crate::check::Checker;
 use crate::flow;
 use crate::path::Path;
 use dream_thir::reads::tracked;
@@ -31,7 +31,7 @@ impl Checker<'_> {
         OPEN.with_borrow_mut(|o| o.push(def));
         let (skipped, reads) = tracked(|| {
             self.flows.bodies.body(def);
-            crate::check_body(self.p, self.flows, &mut Shared::default(), def, body).skipped
+            self.flows.apart(|s| crate::check_body(self.p, self.flows, s, def, body).skipped)
         });
         let outermost = OPEN.with_borrow_mut(|o| {
             o.pop();

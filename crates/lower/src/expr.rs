@@ -1373,16 +1373,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.frames[frame].names = names;
         self.go(fr);
     }
-    fn alloc_of_env(&self) -> (Option<Ty>, bool) {
+    fn alloc_of_env(&self) -> (Option<Ty>, bool, bool) {
         let env = self.frames[self.fr].env;
-        let (last, record, takes_back) = self.alloc_of_env.get();
+        let (last, known) = self.alloc_of_env.get();
         if last == env {
-            return (record, takes_back);
+            return known;
         }
         let record = self.env_type(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])));
         let takes_back = record.is_some_and(|r| self.cx.takes_single_values_back(r));
-        self.alloc_of_env.set((env, record, takes_back));
-        (record, takes_back)
+        let is_of_std = takes_back && record.and_then(|r| self.cx.allocator(r)).is_some_and(|d| self.cx.p.is_std(d));
+        self.alloc_of_env.set((env, (record, takes_back, is_of_std)));
+        (record, takes_back, is_of_std)
+    }
+    pub fn alloc_of_std_takes_back(&self) -> bool {
+        self.alloc_of_env().2
     }
     pub fn current_alloc(&self) -> Option<Ty> {
         self.alloc_of_env().0

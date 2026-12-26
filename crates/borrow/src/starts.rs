@@ -1,4 +1,4 @@
-use crate::check::{Checker, Shared};
+use crate::check::Checker;
 use crate::state::Cell;
 use dream_base::{Span, Symbol, sym};
 use dream_sema::resolve::{find_impl, normalize, normalize_in, promised, resolve_method, with_supers};
@@ -202,7 +202,7 @@ impl<'a> Checker<'a> {
             own.needs.iter_mut().chain(&mut own.shared).chain(&mut own.fails).for_each(|t| *t = of(*t));
             own.generics = generics.clone();
             let instance = Instance { sig: own, running, owner };
-            let diags = crate::check_instance(p, flows, &mut Shared::default(), def, &body, &instance);
+            let diags = flows.apart(|s| crate::check_instance(p, flows, s, def, &body, &instance));
             diags.iter().find(|d| d.code == "E0510").map(|d| Some(d.span))
         });
         let sure = OPEN.with_borrow_mut(|(open, again)| {

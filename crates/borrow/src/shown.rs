@@ -1,10 +1,12 @@
-use crate::check::{Checker, Shared};
+use crate::check::Checker;
 use crate::flow::{Flow, Flows, Sink, callback_type, narrowed};
 use crate::linear::is_by_hand;
 use crate::state::Val;
 use crate::token::{NOWHERE, Token};
+use crate::{Asks, Borrow};
+use dream_base::par::par_map;
 use dream_base::{FxHashMap, Symbol};
-use dream_thir::reads::tracked;
+use dream_thir::reads::{Read, What, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 
@@ -77,12 +79,35 @@ fn left_open(p: &Program, def: DefId, body: &Body) -> Shown {
     Shown { result: if hides_the_result { ALL.result } else { of_callbacks }, error: of_callbacks, fills_cells: by_hand, by_hand }
 }
 
+const BY_HAND: u32 = 1;
+const FILLS_CELLS: u32 = 2;
+
+fn known_of_std(p: &Program, def: DefId) -> Option<Shown> {
+    let all = &p.library.shown;
+    let [result, error, k] = all[all.binary_search_by_key(&def, |x| x.0).ok()?].1;
+    Some(Shown { result, error, fills_cells: k & FILLS_CELLS != 0, by_hand: k & BY_HAND != 0 })
+}
+
+pub fn shown_by_std(p: &Program) -> Vec<(DefId, [u32; 3])> {
+    let borrow = Borrow::new(p);
+    let mut all: Vec<DefId> = p.fns.keys().copied().filter(|d| p.is_std(*d) && tells_by_its_body(p, *d)).collect();
+    all.sort_unstable();
+    par_map(all.len(), 16, |i| borrow.flows.shown_by(p, all[i]));
+    let rests_on_std = |r: &Read| matches!(r.what(), What::Body(d) | What::Summary(d) if p.is_std(d));
+    let found = all.into_iter().filter_map(|d| {
+        let (Shown { result, error, fills_cells, by_hand }, reads) = borrow.flows.shown.get(d.0 as usize)?;
+        let k = if *fills_cells { FILLS_CELLS } else { 0 } | if *by_hand { BY_HAND } else { 0 };
+        reads.iter().all(rests_on_std).then_some((d, [*result, *error, k]))
+    });
+    found.collect()
+}
+
 impl Flows<'_> {
     pub fn shown_by(&self, p: &Program, def: DefId) -> Shown {
         if !tells_by_its_body(p, def) {
             return ALL;
         }
-        if let Some(known) = self.shown(def) {
+        if let Some(known) = self.shown(def).or_else(|| known_of_std(p, def)) {
             return known;
         }
         if let Some(assumed) = ROUND.with_borrow_mut(|r| r.met(def)) {
@@ -97,7 +122,7 @@ impl Flows<'_> {
             self.bodies.body(def);
             loop {
                 let had_grown = ROUND.with_borrow_mut(|r| std::mem::take(&mut r.has_grown));
-                let found = crate::check_body(p, self, &mut Shared::default(), def, body).shown.with(left_open(p, def, body));
+                let found = self.apart(|s| crate::check_with(p, self, s, def, body, Asks { cells: true, ..Asks::default() }).shown).with(left_open(p, def, body));
                 let back = ROUND.with_borrow_mut(|r| {
                     r.note(def, found);
                     let back = r.open[at].1;

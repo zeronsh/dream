@@ -1,4 +1,4 @@
-use dream_base::{FxHashMap, Symbol, sym};
+use dream_base::{FxHashMap, sym};
 use dream_thir::*;
 
 pub const O: u32 = 1;
@@ -147,7 +147,7 @@ impl Props {
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().fold(0, |a, x| a | self.of(p, *x)),
             TyKind::Adt(d, args) => {
                 let Some(a) = p.adts.get(&d) else { return UNKNOWN_CONTENT };
-                let confined = ["Confined", "OfTasks"].iter().any(|n| p.lang.items.get(&Symbol::intern(n)) == Some(&d));
+                let confined = [sym::CONFINED, sym::OF_TASKS].iter().any(|n| p.lang.items.get(n) == Some(&d));
                 let handle = p.is_handle(d);
                 let exclusive = p.defs[d].exclusive;
                 let bound = if confined || handle && !p.defs[d].shared { CONFINED } else { 0 };
@@ -330,7 +330,7 @@ pub fn of_one_thread(p: &Program, t: Ty, seen: &mut Vec<Ty>) -> Option<Ty> {
         TyKind::Adt(d, args) if p.lang.items.get(&sym::REF) == Some(&d) => of_one_thread(p, args[0], seen),
         TyKind::Adt(d, args) => {
             let a = p.adts.get(&d)?;
-            let is_mark = |t: Ty| t.as_adt().is_some_and(|(d, _)| ["Confined", "OfTasks"].iter().any(|n| p.lang.items.get(&Symbol::intern(n)) == Some(&d)));
+            let is_mark = |t: Ty| t.as_adt().is_some_and(|(d, _)| [sym::CONFINED, sym::OF_TASKS].iter().any(|n| p.lang.items.get(n) == Some(&d)));
             let mut fields = a.variants.iter().flat_map(|v| &v.fields).map(|f| f.ty);
             if p.is_handle(d) && !p.defs[d].shared || fields.clone().any(is_mark) {
                 return Some(t);

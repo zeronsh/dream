@@ -171,8 +171,10 @@ impl Library {
             return Err("the standard library in this compiler has errors".into());
         }
         let constants = dream_lower::constants_of_std(checked.program_mut(), &sources, Default::default());
+        let shown = dream_borrow::shown_by_std(checked.program());
         checked.prepare_for_more(&asts, &sources);
-        checked.program_mut().library.constants = constants;
+        let library = &mut checked.program_mut().library;
+        (library.constants, library.shown) = (constants, shown);
         let names = dream_expand::Known::new(&asts, &sources);
         if is_embedded {
             let files = asts.len();
@@ -256,5 +258,36 @@ mod tests {
                 assert!(here.len() == kept.len() && other.is_empty(), "{}: {} of {} are kept, others have {other:?}", target.name(), here.len(), kept.len());
             }
         }
+    }
+
+    #[test]
+    fn what_functions_of_std_show_is_the_same_in_every_program() {
+        use dream_base::FxHashMap;
+        let library = super::Library::build(None).unwrap();
+        let std = library.checked.program();
+        let mut kept: FxHashMap<String, Vec<[u32; 3]>> = FxHashMap::default();
+        std.library.shown.iter().for_each(|(d, shown)| kept.entry(std.path(*d)).or_default().push(*shown));
+        assert!(kept.len() > 1000 && std.library.shown.iter().any(|s| s.1[2] == 0));
+        let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
+        let of = |dir: &str| std::fs::read_dir(tests.join(dir)).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "dream") && p.with_extension("expect").exists());
+        let speaks_of_std = |p: &std::path::PathBuf| std::fs::read_to_string(p).is_ok_and(|t| ["\nservice ", "provide ", "\nimpl ", " Ref<", " Lock"].iter().filter(|x| t.contains(**x)).count() > 1);
+        let mut programs: Vec<std::path::PathBuf> = ["run", "heaps"].into_iter().flat_map(of).filter(speaks_of_std).collect();
+        programs.sort();
+        let step = programs.len().div_ceil(24);
+        let mut compared = 0;
+        for file in programs.iter().step_by(step) {
+            let mut loader = crate::modules::Loader::new(file.parent().unwrap(), None, Default::default());
+            loader.load(&[(file.clone(), "main".into())], &[]).unwrap();
+            let super::Loaded { asts, sources, .. } = &mut loader.loaded;
+            dream_expand::expand(asts, sources);
+            let (p, _) = dream_sema::check(asts, sources, Default::default());
+            for (d, shown) in dream_borrow::shown_by_std(&p) {
+                let path = p.path(d);
+                let Some(known) = kept.get(&path) else { continue };
+                assert!(known.contains(&shown), "{}: {path} shows {shown:?}, {known:?} is kept", file.display());
+                compared += 1;
+            }
+        }
+        assert!(compared > 10_000, "{compared}");
     }
 }

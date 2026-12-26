@@ -253,7 +253,7 @@ symbols! {
     ALLOC = "Alloc", IO = "Io", FS = "Fs", OUT = "Out", ERR = "Err",
     OPTION = "Option", SOME = "Some", NONE = "None", RESULT_TYPE = "Result", OK = "Ok",
     ITER = "Iter", VEC = "Vec", GHOST = "Ghost", ORDERING = "Ordering", LESS = "Less", EQUAL = "Equal", GREATER = "Greater",
-    EQ = "Eq", ORD = "Ord", HASH = "Hash", DISPLAY = "Display", COPY = "Copy", PLAIN = "Plain", OWNED = "Owned", IS = "Is", LOOSE = "Loose", CSTR = "CStr", C_FUNCTION = "Function", C_TEXT = "c.text", C_LITERAL = "c.literal", C_CALL = "c.call", C_CHANGED = "c.changed", C_ALL_CHANGED = "c.all_changed", WSTR = "WStr", C_WIDE = "c.wide", BLANK = "Blank", BESIDE = "Beside", REF = "Ref",
+    EQ = "Eq", ORD = "Ord", HASH = "Hash", DISPLAY = "Display", COPY = "Copy", PLAIN = "Plain", OWNED = "Owned", IS = "Is", LOOSE = "Loose", CSTR = "CStr", C_FUNCTION = "Function", C_TEXT = "c.text", C_LITERAL = "c.literal", C_CALL = "c.call", C_CHANGED = "c.changed", C_ALL_CHANGED = "c.all_changed", WSTR = "WStr", C_WIDE = "c.wide", BLANK = "Blank", BESIDE = "Beside", REF = "Ref", CONFINED = "Confined", OF_TASKS = "OfTasks",
     ADD = "Add", SUB = "Sub", MUL = "Mul", DIV = "Div", REM = "Rem", NEG = "Neg", INDEX = "Index",
     TYPE = "Type", CODE = "Code", TOKENS = "Tokens", MACRO_ERROR = "MacroError",
     DERIVE = "derive", INTRINSIC = "intrinsic", LANG = "lang", ROOT = "root", LACKS = "lacks", INLINE = "inline", COLD = "cold",

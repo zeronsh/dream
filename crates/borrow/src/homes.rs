@@ -18,7 +18,7 @@ impl<'a> Checker<'a> {
         };
         self.props(t) & props::GROWS != 0
     }
-    fn shares_grown(&mut self, t: Ty) -> bool {
+    pub fn shares_grown(&mut self, t: Ty) -> bool {
         if self.props(t) & (props::SHARED | props::GROWS) != props::SHARED | props::GROWS {
             return false;
         }
@@ -303,8 +303,11 @@ impl<'a> Checker<'a> {
                 None => sig.and_then(|s| s.params.get(i)).map(|q| q.ty),
             };
             let is_asked = holds_runs || is_lent || matches!(callee, Callee::Trait { .. }) || self.may_grow(declared.unwrap_or(Ty::ERROR), generics);
+            if !is_asked || self.is_left_as_it_was(callee, &op, i) {
+                continue;
+            }
             let is_only_looked_at = !is_lent && a.mode == Mode::Read && !is_callback && !holds_runs && (self.only_shows_it(callee, sig, i, first) || !self.may_fill_cells(callee));
-            if is_asked && !is_only_looked_at && !self.is_left_as_it_was(callee, &op, i) {
+            if !is_only_looked_at {
                 return Some((op, foreign, is_callback || holds_runs));
             }
         }

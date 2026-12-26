@@ -137,6 +137,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.set(alive, now);
         }
     }
+    #[inline]
     pub fn note_taken(&mut self, l: LocalId, e: ExprId) {
         if !self.frames[self.fr].alive.is_empty() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.takes_away(e)) {
             self.note_alive(l, false);

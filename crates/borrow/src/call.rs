@@ -834,9 +834,6 @@ impl<'a> Checker<'a> {
         }
     }
     fn note_cells_filled(&mut self, callee: Callee, sig: Option<&FnSig>, contract: &Flow, first: usize, links: bool, given_out: bool) {
-        if self.shown.fills_cells {
-            return;
-        }
         let bound = |c: &mut Self, i: usize| c.props(c.pending[i].ty) & (props::REFS | props::CHANNELS | props::GENERIC) != 0 && sig.is_some_and(|sig| c.put_in_by_what_it_is_bound_to(callee, sig, contract, i - first).is_some_and(|put| put.iter().any(|s| s & !PARAMETRIC != 0)));
         if links || (first..self.pending.len()).any(|i| bound(self, i) || self.may_be_taken_out(contract, i, first, given_out)) {
             self.shown.fills_cells = self.may_fill_cells(callee);
@@ -1109,8 +1106,10 @@ impl<'a> Checker<'a> {
             self.service_views(service);
         }
         let links = self.reach && self.values_with_refs(callee, contract, first);
-        let given_out = (k | self.props(fails)) & (props::GROWS | props::GENERIC) != 0 && !self.is_made_from_views(callee, sig, first);
-        self.note_cells_filled(callee, sig, contract, first, links, given_out);
+        if self.tells_cells && !self.shown.fills_cells {
+            let given_out = (k | self.props(fails)) & (props::GROWS | props::GENERIC) != 0 && !self.is_made_from_views(callee, sig, first);
+            self.note_cells_filled(callee, sig, contract, first, links, given_out);
+        }
         let changes_places = (first..self.pending.len()).any(|i| self.pending[i].mode == Mode::Move && contract.sources((i - first) as u32).is_some());
         if k & props::SLOTS == 0 && !writes && !shares && !fails_with_views && !links && !changes_places {
             return (Val::NONE, thrown);
@@ -1263,7 +1262,7 @@ impl<'a> Checker<'a> {
         for i in first..self.pending.len() {
             let op = self.pending[i];
             let is_new = !self.diags.iter().any(|d| d.span == self.span(e));
-            if op.mode != Mode::Read || homes.is_empty() || !self.only_shows_it(callee, sig, i - first, first) && self.may_fill_cells(callee) {
+            if !homes.is_empty() && self.shares_grown(op.ty) && (op.mode != Mode::Read || !self.only_shows_it(callee, sig, i - first, first) && self.may_fill_cells(callee)) {
                 self.rehome_shared(&op, homes, is_new);
             }
             if let (Some(sig), Some(sink)) = (sig, contract.params.get(i - first))
