@@ -148,3 +148,22 @@ test "what a closure puts where something was taken" {
     expect f() + g() == n * 2
     expect taken.len == 3
 }
+
+test "a list that is freed while texts lie in it" {
+    provide Alloc = Heap {}
+    var one: Vec<String> = [text(1), text(2)]
+    one.push(text(3))
+    one.free()
+    let other: Vec<String> = [text(4)]
+    defer other.free()
+    let numbers: Vec<i64> = [1, 2, 3]
+    numbers.free()
+    expect other.len == 1
+}
+
+test "a list that is freed when nothing is left in it" {
+    provide Alloc = Heap {}
+    var all: Vec<String> = [text(1), text(2)]
+    while all.pop() is Some(last) { expect last.len > 0 }
+    all.free()
+}

@@ -36,6 +36,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let unmet = self.unmet(e, def, targs);
                 let def = self.freeing(def, targs, args);
                 let lends = !jumps && self.lends_its_alloc(e, def, targs);
+                self.tell_items_left(e, def, targs, args);
                 let r = self.call_fn(def, targs, args, (jumps, lends, lending), unmet, l, dst, on_fail);
                 self.note_whose_items(def, args, r);
                 self.tell_made_without_an_owner(e, def);

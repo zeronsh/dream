@@ -239,6 +239,34 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         crate::told::tell(Diag::warning("W0526", self.body().exprs[e].span, head).note(note));
     }
+    pub fn tell_items_left(&mut self, e: ExprId, def: DefId, targs: Tys, args: &[Arg]) {
+        if def != self.cx.lang.vec_free || !self.tells_leaks() || self.b.dead() || !self.is_of_the_user(self.frames[self.fr].def) {
+            return;
+        }
+        let is_heap = self.current_alloc().map_or(self.cx.provides_heaps(), |r| self.cx.takes_single_values_back(r));
+        if !is_heap || self.is_never_owned(targs[0]) || self.holds_nothing(targs[0]) || !self.tells_all() && !self.is_only_filled(args[0].value) {
+            return;
+        }
+        let (name, items) = (&self.cx.p.defs[def].name, self.cx.p.ty_str(targs[0]));
+        let head = format!("what the items of this list own, each a `{items}`, is not given back to the `Heap` before that ends");
+        let note = format!("`{name}` gives back the list alone: without it both go back when the list dies");
+        crate::told::tell(Diag::warning("W0526", self.body().exprs[e].span, head).note(note));
+    }
+    fn is_only_filled(&self, list: ExprId) -> bool {
+        let ExprKind::Local(l) = self.kind(list) else { return false };
+        let b = self.body();
+        let changes = |e: ExprId| crate::scan::root_local(b, e) == Some(l);
+        let fills = |def: DefId| self.cx.p.is_std(def) && ["push", "insert", "extend", "reserve"].contains(&self.cx.p.defs[def].name.as_str());
+        self.frames[self.fr].info.plain
+            && b.exprs.iter().all(|x| match &x.kind {
+                ExprKind::Call { callee, args, .. } => {
+                    let fills = matches!(callee, Callee::Fn { def, .. } if fills(*def));
+                    b.args[*args].iter().all(|a| a.mode == Mode::Read || a.value == list || fills || !changes(a.value))
+                }
+                ExprKind::Assign { place, .. } => !changes(*place),
+                _ => true,
+            })
+    }
     pub fn note_text(&mut self, e: ExprId, scratch: bool) {
         if scratch || self.type_of(e) != Ty::STR || !self.tells_leaks() || !self.frees_all() || !self.is_of_the_user(self.frames[self.fr].def) {
             return;

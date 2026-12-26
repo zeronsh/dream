@@ -14,7 +14,24 @@ stays.dream:119:9: warning W0526: the memory of a closure in `held` is not given
 stays.dream:120:9: warning W0526: the memory of a closure in `some` is not given back to the `Heap` before that ends
 stays.dream:133:9: warning W0526: the memory of what `a` gets here, a `String`, is not given back to the `Heap` before that ends
 stays.dream:138:13: warning W0526: the memory of what `b` gets here, a `String`, is not given back to the `Heap` before that ends
-19 warnings
+stays.dream:156:5: warning W0526: what the items of this list own, each a `String`, is not given back to the `Heap` before that ends
+  also at 158:11, 168:5
+22 warnings
+--- exit status 0
+$ check stays.dream
+stays.dream:22:16: warning W0526: the memory of this text is not given back to the `Heap` before that ends
+  also at 23:23, 24:28, 26:17, 32:14
+stays.dream:49:9: warning W0526: the memory of what is replaced here, a `String`, is not given back to the `Heap` before that ends
+stays.dream:50:13: warning W0526: the memory of `c`, a `String`, is not given back to the `Heap` before that ends
+stays.dream:51:9: warning W0526: the memory of what is ignored here, a `Option<String>`, is not given back to the `Heap` before that ends
+stays.dream:58:12: warning W0526: what `leak` may make for this `[String]` is not given back to the `Heap` before that ends
+stays.dream:69:28: warning W0526: the memory of `a`, a `String`, is not given back to the `Heap` before that ends
+stays.dream:69:57: warning W0526: the memory of `b`, a `String`, is not given back to the `Heap` before that ends
+stays.dream:133:9: warning W0526: the memory of what `a` gets here, a `String`, is not given back to the `Heap` before that ends
+stays.dream:138:13: warning W0526: the memory of what `b` gets here, a `String`, is not given back to the `Heap` before that ends
+stays.dream:156:5: warning W0526: what the items of this list own, each a `String`, is not given back to the `Heap` before that ends
+  also at 158:11
+15 warnings
 --- exit status 0
 $ test stays.dream
 FAILED texts nobody owns
@@ -38,5 +55,7 @@ FAILED closures inside of something
   stays.dream:8: 2 blocks made here and never given back, 38 bytes
 FAILED what a closure puts where something was taken
   stays.dream:8: 2 blocks made here and never given back, 38 bytes
-1 passed, 8 failed
+FAILED a list that is freed while texts lie in it
+  stays.dream:8: 4 blocks made here and never given back, 76 bytes
+2 passed, 9 failed
 --- exit status 1
