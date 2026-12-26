@@ -1,0 +1,57 @@
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/a_cell_takes_what_a_block_with_a_change_gives.dream:16:5
+   |
+16 |     x.next = Some({
+   |     ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/a_cell_takes_what_a_block_with_a_change_gives.dream:26:5
+   |
+26 |     x.next = Some({
+   |     ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/a_cell_takes_what_a_block_with_a_change_gives.dream:35:5
+   |
+35 |     x.next = Some({
+   |     ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/a_cell_takes_what_a_block_with_a_change_gives.dream:45:5
+   |
+45 |     x.next = Some({
+   |     ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/a_cell_takes_what_a_block_with_a_change_gives.dream:54:5
+   |
+54 |     x.next = {
+   |     ^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/a_cell_takes_what_a_block_with_a_change_gives.dream:66:5
+   |
+66 |     x.next = if x.n == 1 {
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/a_cell_takes_what_a_block_with_a_change_gives.dream:77:5
+   |
+77 |     x.rows = {
+   |     ^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/a_cell_takes_what_a_block_with_a_change_gives.dream:87:9
+   |
+87 |         y.next = Some(node(15))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+8 errors; `dream explain E0520` tells more

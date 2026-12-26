@@ -626,7 +626,8 @@ impl<'a> Checker<'a> {
             self.report_given_anew(x.iter, span);
         }
         let (mut target, mut lent, mut acts) = (None, false, 0);
-        self.stored_through = (self.ref_behind(place), None);
+        let cell = self.ref_behind(place);
+        let around = std::mem::replace(&mut self.stored_through, (cell, None));
         order::turns(self.b, e, &mut |_, turn, x| {
             if turn == Turn::Place {
                 target = Some(self.place(x));
@@ -649,6 +650,7 @@ impl<'a> Checker<'a> {
             self.pending.remove(k);
         }
         self.acts += 1;
+        let (_, through) = std::mem::replace(&mut self.stored_through, around);
         let pl = target.unwrap();
         let v = self.pending.last().unwrap().val;
         self.require_assignable(&pl, place);
@@ -661,14 +663,14 @@ impl<'a> Checker<'a> {
         }
         self.check_replaced(&pl, t, span);
         if self.homes.is_some() && self.reach {
-            let shared = self.stored_through.1.is_some() || self.ref_behind(place).is_some();
+            let shared = through.is_some() || self.ref_behind(place).is_some();
             self.note_written(e, &pl, shared);
         }
         self.access(&pl, Access::Write, span);
         let op = self.pending.pop().unwrap();
         self.check_operand(&op);
         let v = if self.is_in_a_field(place) { self.kept_address(v, t, span) } else { v };
-        if let Some(target) = self.stored_through.1.take() {
+        if let Some(target) = through {
             self.link(&target, v, span);
             return Val::NONE;
         }

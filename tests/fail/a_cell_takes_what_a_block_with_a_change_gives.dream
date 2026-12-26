@@ -1,0 +1,104 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Node { n: usize, next: Ref<Node>? = None }
+
+struct Shelf { rows: [usize] }
+
+fn node(n: usize) -> Ref<Node>
+    needs Alloc
+{
+    Ref.new(Node { n })
+}
+
+fn after_a_change(x: Ref<Node>) {
+    provide Alloc = Arena.new(1000)
+    x.next = Some({
+        var i = 1usize
+        i = 15
+        node(i)
+    })
+}
+
+fn the_changed_one(x: Ref<Node>) {
+    provide Alloc = Arena.new(1000)
+    var best = x
+    x.next = Some({
+        best = node(15)
+        best
+    })
+}
+
+fn the_largest(x: Ref<Node>) {
+    provide Alloc = Arena.new(1000)
+    let all = [x, node(15)].to_vec()
+    x.next = Some({
+        var best = all[0]
+        for y in all { if y.n > best.n { best = y } }
+        best
+    })
+}
+
+fn a_cell_changed_inside(x: Ref<Node>) {
+    provide Alloc = Arena.new(1000)
+    let z = node(2)
+    x.next = Some({
+        z.next = None
+        z.n = 15
+        z
+    })
+}
+
+fn in_a_closure(x: Ref<Node>) {
+    provide Alloc = Arena.new(1000)
+    x.next = {
+        let make = || {
+            var i = 1usize
+            i = 15
+            node(i)
+        }
+        Some(make())
+    }
+}
+
+fn in_a_branch(x: Ref<Node>) {
+    provide Alloc = Arena.new(1000)
+    x.next = if x.n == 1 {
+        var y = x
+        y = node(15)
+        Some(y)
+    } else {
+        None
+    }
+}
+
+fn a_view(x: Ref<Shelf>) {
+    provide Alloc = Arena.new(1000)
+    x.rows = {
+        var i = 1usize
+        i = 15
+        [i, i + 1].to_vec().leak()
+    }
+}
+
+fn the_inner_one(x: Ref<Node>, y: Ref<Node>) {
+    provide Alloc = Arena.new(1000)
+    x.next = {
+        y.next = Some(node(15))
+        None
+    }
+}
+
+fn main()
+    needs Alloc
+{
+    let (x, y) = (node(1), node(2))
+    after_a_change(x)
+    the_changed_one(x)
+    the_largest(x)
+    a_cell_changed_inside(x)
+    in_a_closure(x)
+    in_a_branch(x)
+    the_inner_one(x, y)
+    a_view(Ref.new(Shelf { rows: [] }))
+}
