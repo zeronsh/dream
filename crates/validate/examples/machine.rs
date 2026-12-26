@@ -26,7 +26,7 @@ fn main() {
     let show = has("show");
     let backend = if fast { "fast" } else { "optimizing" };
     let report = Report::default();
-    let helpers = dream_fast::helpers();
+    let helpers = dream_fast::helpers(false);
     let check = |m: &Module| -> Result<(), String> {
         let code = if fast { m.bodies.iter_enumerated().map(|(i, b)| b.as_ref().map(|b| dream_fast::compile(m, i, b))).collect() } else { codegen(m) };
         let clobbers = |f: FuncId| code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));
@@ -45,7 +45,7 @@ fn main() {
             if has("time") {
                 eprintln!("checking @{}", m.decls[id].name);
             }
-            let t = Target { m, id, f: source(b, expanded.as_ref()), code: c, clobbers: &clobbers, helpers: &helpers, system: dream_x64::obj::Target::host().os };
+            let t = Target { m, id, f: source(b, expanded.as_ref()), code: c, clobbers: &clobbers, helpers: &helpers, system: dream_x64::obj::Target::host().os, before_avx: false };
             let v = if has("lift") {
                 match lifted(&t) {
                     Err(dream_validate::Stop::Bad(why)) => Verdict::Failed(why),

@@ -29,7 +29,13 @@ const MEM_EFFECT: u8 = MInst::EFFECT | MInst::READS | MInst::WRITES;
 
 impl Isel<'_, X64> {
     fn widest_copy(&self) -> u32 {
-        if self.wide { self.cx.cpu.vector_bytes().max(32) } else { 32 }
+        if self.wide {
+            self.cx.cpu.vector_bytes().max(32)
+        } else if self.is_before_avx() {
+            16
+        } else {
+            32
+        }
     }
     fn load_chunk(&mut self, am: Am, size: u32) -> VReg {
         let flags = MInst::READS;
@@ -172,7 +178,7 @@ impl Isel<'_, X64> {
             self.group.last_mut().unwrap().flags |= MInst::FLAGS_USED;
             return Cond::E as u8;
         }
-        let w = if k >= 32 { 32 } else { 16 };
+        let w = if k >= 32 && !self.is_before_avx() { 32 } else { 16 };
         let mut acc: Option<VReg> = None;
         let mut at = 0;
         while at < k {

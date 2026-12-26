@@ -743,13 +743,15 @@ impl Memory {
     }
     pub fn load_in_page(&mut self, ty: Type, p: Small, off: i64) -> Res<Val> {
         let n = ty.bytes() as usize;
-        let (ix, at) = self.locate(&p, off, 1, 0)?;
+        let (ix, first) = self.locate(&p, 0, 1, 0).or_else(|_| self.locate(&p, off, 1, 0).map(|(ix, at)| (ix, (at as i64 - off) as usize)))?;
         let a = &self.allocs.all[ix];
-        if (a.base() + at as u64) % PAGE + n as u64 > PAGE {
+        let at = first.wrapping_add_signed(off as isize);
+        let shown = if at < a.data.len() { at } else { a.data.len() - 1 };
+        if (a.base() + shown as u64) % PAGE + (at - shown).saturating_add(n) as u64 > PAGE {
             return ub(format!("{n} bytes are read over the end of a page"));
         }
         let (mut bytes, mut undef) = ([0u8; Type::MAX_BYTES as usize], [0xffu8; Type::MAX_BYTES as usize]);
-        for k in 0..n.min(a.data.len() - at) {
+        for k in 0..n.min(a.data.len().saturating_sub(at)) {
             if !Self::contested(a, &self.tags, at + k, 1, p.prov) {
                 (bytes[k], undef[k]) = (a.data[at + k], a.undef[at + k]);
             }

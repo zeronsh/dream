@@ -7,7 +7,7 @@ use dream::cli::Engine;
 use dream::library::Library;
 use dream::modules::{Loaded, Loader};
 use dream_base::{Diag, FileId, SourceMap};
-use dream_cpu::{Cpu, Features};
+use dream_cpu::{Arch, Cpu, Features};
 use dream_ir::Module;
 use dream_link::{Pieces, Program};
 use dream_lower::Returning;
@@ -142,13 +142,16 @@ impl Checked {
         if rejects(&diags) { Err(self.refuse("prove", diags)) } else { Ok(()) }
     }
     pub fn lower(&mut self, check_facts: bool, choices: bool, small: bool) -> Result<Module, Rejected> {
+        self.lower_for(target().baseline(), check_facts, choices, small)
+    }
+    pub fn lower_for(&mut self, cpu: &Cpu, check_facts: bool, choices: bool, small: bool) -> Result<Module, Rejected> {
         let relies = !choices;
         let returning = match (choices, check_facts) {
             (true, _) => Returning::Never,
             (_, true) => Returning::Everywhere,
             _ => Returning::Useful,
         };
-        let options = dream_lower::Opts { target: target(), small, check_facts, choices, returning, laws: relies, contracts: relies, ..Default::default() };
+        let options = dream_lower::Opts { target: target(), small, check_facts, choices, returning, laws: relies, contracts: relies, before_avx: is_before_avx(cpu), ..Default::default() };
         let (module, diags) = dream_lower::lower(self.known.program(), &self.loaded.sources, options);
         if rejects(&diags) {
             return Err(self.refuse("lower", diags));
@@ -175,6 +178,10 @@ impl Checked {
         let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu.arch, cpu.features), symbols: true, debug_info, relax: engine == Engine::Optimizing, ..Default::default() };
         execute::run(&dream_link::link_pieces(&program, &pieces, options).expect("the program can be linked"), processor_time)
     }
+}
+
+pub fn is_before_avx(cpu: &Cpu) -> bool {
+    cpu.arch == Arch::X64 && !cpu.has_avx()
 }
 
 fn instructions(module: &Module) -> usize {

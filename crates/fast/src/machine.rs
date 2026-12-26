@@ -92,7 +92,6 @@ pub trait Machine: Sized + 'static {
     const VECS: u64;
     const CALLEE: u64;
     const CLOBBERS: u64;
-    const CHAIN_STACK: u32 = Conv::CHAIN_STACK;
     const LATE: u64;
     const CTX: Self::Reg;
     const VIA: Self::Reg;
@@ -105,13 +104,22 @@ pub trait Machine: Sized + 'static {
     const LARGEST_TABLE: u128;
     const PARTS: &'static [u32] = &[];
     fn idle() -> &'static LocalKey<Idle<Self>>;
-    fn expand(f: &Function) -> Option<Function>;
-    fn signature(sig: &Sig) -> Cow<'_, Sig> {
+    fn vectors(_before_avx: bool) -> u64 {
+        Self::VECS
+    }
+    fn chain_stack(_before_avx: bool) -> u32 {
+        Conv::CHAIN_STACK
+    }
+    fn expand(f: &Function, before_avx: bool) -> Option<Function>;
+    fn signature(sig: &Sig, _before_avx: bool) -> Cow<'_, Sig> {
         Cow::Borrowed(sig)
     }
-    fn split(f: &Function) -> Vec<(Function, Sources)> {
+    fn parts(_before_avx: bool) -> &'static [u32] {
+        Self::PARTS
+    }
+    fn split(f: &Function, before_avx: bool) -> Vec<(Function, Sources)> {
         let mut splits: Vec<(Function, Sources)> = vec![];
-        for part in Self::PARTS {
+        for part in Self::parts(before_avx) {
             let whole = splits.last().map_or(f, |s| &s.0);
             if whole.has_wider_or_masked(*part) {
                 splits.push(whole.halved_with_sources(*part, true, &|_| false));
@@ -119,7 +127,7 @@ pub trait Machine: Sized + 'static {
         }
         splits
     }
-    fn set_target(own: &mut Self::State, a: &mut Self::Asm, target: dream_obj::Target);
+    fn set_target(own: &mut Self::State, a: &mut Self::Asm, target: dream_obj::Target, before_avx: bool);
     fn clobbers(_: Conv) -> u64 {
         Self::CLOBBERS
     }

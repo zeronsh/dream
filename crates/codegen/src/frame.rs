@@ -130,6 +130,11 @@ pub fn demands<M: Machine>(f: &MFunc<M>, a: &Allocation) -> (RegSet, RegSet, Nee
     }
     blocks[0] |= f.also_saved.inter(M::SET_ON_ENTRY).0 != 0;
     let edges = (0..f.succs.raw.len()).map(|k| step_demands(f, a.edge(k as u32), &mut written)).collect();
+    let hidden = M::withheld(f.way).minus(M::withheld(0));
+    if !hidden.is_empty() && f.vregs.iter().any(|v| v.class == Class::Vec) {
+        written = written.union(hidden);
+        blocks.iter_mut().for_each(|b| *b |= !hidden.inter(f.saved()).is_empty());
+    }
     (M::restored(written), halves_lost, Needs { blocks, edges })
 }
 

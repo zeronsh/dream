@@ -118,6 +118,13 @@ impl Template {
             Arch::Rv64 => rv64::assemble(&self.text, &self.operands, regs, &self.consts),
         }
     }
+    pub fn is_after_v2(&self) -> Option<(String, u32)> {
+        if self.arch != Arch::X64 {
+            return None;
+        }
+        let named = self.assembled(&self.some_registers()).ok().and_then(|a| a.1.newer);
+        named.or_else(|| self.operands.iter().find(|o| o.file == File::Mask || o.bytes > 16).map(|o| (o.name.clone(), u32::MAX)))
+    }
     pub fn some_registers(&self) -> Vec<Reg> {
         let mut taken: Vec<Reg> = self.operands.iter().filter_map(|o| o.reg).chain(self.changes.iter().copied()).collect();
         let mut free = |file: File| {

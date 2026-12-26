@@ -256,7 +256,7 @@ impl<'a> Lifter<'a> {
             restored: vec![],
             frames: vec![],
             room: 0,
-            incoming: abi::room_for_args(t.f.sig.conv, &t.f.sig.params) as i64,
+            incoming: abi::room_for_args(t.f.sig.conv, &t.f.sig.params, t.before_avx) as i64,
             aligned_at: None,
             arrived: [Type::I64; 16],
             strays: strays(t.f),
@@ -1374,7 +1374,7 @@ impl<'a> Lifter<'a> {
             }
         }
         self.s.flags = Flags::all(Flag::Undef);
-        let n = abi::room_for_args(sig.conv, &sig.params) as i64;
+        let n = abi::room_for_args(sig.conv, &sig.params, self.t.before_avx) as i64;
         if n > 0 {
             self.s.forget(stack, n);
         }
@@ -1544,7 +1544,7 @@ impl<'a> Lifter<'a> {
             End::Tail => {
                 let (c, sig) = self.call_shape(last)?;
                 self.leave()?;
-                let own = abi::room_for_args(self.f.sig.conv, &self.f.sig.params);
+                let own = abi::room_for_args(self.f.sig.conv, &self.f.sig.params, self.t.before_avx);
                 if abi::args(sig.conv, &sig.params).stack > own {
                     return bad(self.describe("a tail call needs more argument space than the caller got"));
                 }

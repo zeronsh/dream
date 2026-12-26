@@ -160,7 +160,7 @@ pub fn select<M: Machine>(m: &Module, f: &Function, given: &[u8], way: u8, cx: &
 where
     for<'a> Isel<'a, M>: Select<M>,
 {
-    let wide = way > 0;
+    let wide = M::is_wide(way);
     let cfg = Cfg::compute(f);
     let loops = Loops::compute(f, &cfg);
     let order = contiguous_order(&cfg, &loops, f.blocks.len());
@@ -697,6 +697,7 @@ where
         ty.bytes().min(self.chunk)
     }
     pub fn width(&self, ty: Type) -> u8 {
+        debug_assert!(self.chunk > 16 || ty.bytes() <= 16 || !ty.is_vector(), "{ty} in one register");
         match ty.bytes() {
             0..=16 => 16,
             17..=32 => 32,
@@ -1263,7 +1264,13 @@ where
     fn callee_sig(&self, callee: Callee) -> Cow<'a, Sig> {
         let m = self.m;
         let sig = m.callee_sig(callee);
-        if self.cx.scalar_calls && sig.has_vectors() { Cow::Owned(sig.without_vectors()) } else { Cow::Borrowed(sig) }
+        if self.cx.scalar_calls && sig.has_vectors() {
+            Cow::Owned(sig.without_vectors())
+        } else if M::halves_arguments(self.out.way) && sig.has_wider(self.chunk) {
+            Cow::Owned(sig.halved_to(self.chunk))
+        } else {
+            Cow::Borrowed(sig)
+        }
     }
     fn given_to(&self, callee: Callee) -> &'a [u8] {
         if let Callee::Func(id) = callee { &self.m.decls[id].given } else { &[] }
@@ -1316,7 +1323,7 @@ where
     }
     pub fn call(&mut self, callee: Callee, args: List<Value>, defs: &[Opnd]) {
         let (uses, mut i, ind, stack, size) = self.call_uses(callee, args);
-        self.out.out_args = self.out.out_args.max(if self.m.callee_sig(callee).conv == Conv::Chain { M::CHAIN_STACK } else { size });
+        self.out.out_args = self.out.out_args.max(if self.m.callee_sig(callee).conv == Conv::Chain { M::chain_stack(self.out.way) } else { size });
         self.store_args(&stack);
         match ind {
             None => self.push(i, defs, &uses),
@@ -1359,7 +1366,7 @@ where
         let f = self.f;
         let own = f.sig.params.iter().position(|p| p.has(Param::CTX)).map(|k| f.blocks[Function::ENTRY].params[k]);
         let other_context = sig.params.iter().zip(&f.vals[args]).any(|(p, v)| p.has(Param::CTX) && Some(*v) != own);
-        let room = if f.sig.conv == Conv::Chain { M::CHAIN_STACK } else { M::args(f.sig.conv, &f.sig.params, self.given).stack };
+        let room = if f.sig.conv == Conv::Chain { M::chain_stack(self.out.way) } else { M::args(f.sig.conv, &f.sig.params, self.given).stack };
         if other_context || need > room || !self.stays_in_place(callee, args) {
             let rets = M::rets(sig.conv, &sig.rets);
             let errs = sig.errs.as_ref().map(|e| M::rets(sig.conv, e));

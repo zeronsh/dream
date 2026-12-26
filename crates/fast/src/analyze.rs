@@ -207,6 +207,7 @@ impl<M: Machine> Compiler<'_, M> {
             loops: &mut self.loops,
             f,
             m: self.m,
+            before_avx: self.before_avx,
             cur: 0,
             loop_: NONE,
             calls: 0,
@@ -243,6 +244,7 @@ struct Scan<'a, M> {
     loops: &'a mut Vec<LoopCx>,
     f: &'a Function,
     m: &'a Module,
+    before_avx: bool,
     vals: &'a [Value],
     cur: u32,
     loop_: u32,
@@ -326,12 +328,12 @@ impl<M: Machine> Scan<'_, M> {
         }
         self.list(args);
         if args.len() > 6 || self.m.callee_sig(c).conv != Conv::Dream {
-            let sig = &*M::signature(self.m.callee_sig(c));
+            let sig = &*M::signature(self.m.callee_sig(c), self.before_avx);
             let mut a = M::Assigner::of(sig.conv);
             for p in &sig.params {
                 (0..M::Assigner::parts(p.ty)).for_each(|_| _ = a.arg(p));
             }
-            self.out = self.out.max(if sig.conv == Conv::Chain { M::CHAIN_STACK } else { a.stack_bytes() });
+            self.out = self.out.max(if sig.conv == Conv::Chain { M::chain_stack(self.before_avx) } else { a.stack_bytes() });
         }
         if cold {
             self.calls += 1;

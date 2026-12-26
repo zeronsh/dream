@@ -204,6 +204,12 @@ fn agreed(cx: &Cx, args: &[Lay], fixed: Option<usize>, result: Lay) -> Result<Ag
         return Err((*l, "the compilers of C for Windows do not agree on where the parts of such a packed record lie"));
     }
     let (given, returned) = shapes.split_at(args.len());
+    let is_wide = |s: &&Shape| agree(conv, std::slice::from_ref(*s), None, None).is_ok_and(|a| a.sig.has_wider(16));
+    if cx.opts.before_avx
+        && let Some(n) = shapes.iter().position(|s| is_wide(&s))
+    {
+        return Err((args.get(n).copied().unwrap_or(result), "C passes a vector of more than 16 bytes in registers that x86-64-v2 does not have; pass a pointer to it"));
+    }
     agree(conv, given, fixed, returned.first()).map_err(|why| {
         let which = (0..args.len()).find(|n| agree(conv, &given[..=*n], fixed, returned.first()).is_err()).map_or(result, |n| args[n]);
         let why = match why {

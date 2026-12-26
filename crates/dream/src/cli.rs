@@ -273,7 +273,8 @@ const MORE_OPTIONS: &str = "more options:
                     x86_64-android, wasm32-web, wasm32-wasi, or without a system x86_64-none and aarch64-none
                     (default: this one)
   --cpu=NAME        with `-O`: tune for one CPU and use all its instructions; `native` is this one
-                    (x86-64-v3 (default), znver3, znver4, znver5, skylake, cascadelake, alderlake, sapphirerapids;
+                    (x86-64-v3 (default), x86-64-v2 without AVX, znver3, znver4, znver5, skylake, cascadelake,
+                    alderlake, sapphirerapids;
                     on ARM armv8-a (default on Linux), cortex-a72, cortex-a76, neoverse-n1, neoverse-v1, neoverse-v2,
                     apple-m1 (default on macOS), apple-a12 (default on iOS);
                     on RISC-V rv64gc (default), rva23)
@@ -740,6 +741,7 @@ mod tests {
         assert_eq!(options("build a.dream").cpu, Target::host().baseline_name());
         assert_eq!(options("build --target=x86_64-linux a.dream").cpu.as_str(), "x86-64-v3");
         assert_eq!(options("build -O --target=aarch64-macos a.dream").cpu.as_str(), "apple-m1");
+        assert_eq!(options("build --cpu=x86-64-v2 --target=x86_64-linux a.dream").cpu.as_str(), "x86-64-v2");
         assert_eq!(options("build -O --target=aarch64-ios-sim a.dream").cpu.as_str(), "apple-a12");
         assert_eq!(options("build -O --target=aarch64-linux a.dream").cpu.as_str(), "armv8-a");
         assert_eq!(options("build -O --target=riscv64-linux a.dream").cpu.as_str(), "rv64gc");

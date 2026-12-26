@@ -1,10 +1,10 @@
 @trusted
 
 use std.intrinsics.{
-    call_addr, cpu_features, crc32c_word as instruction_of_crc32c, for_size, on_riscv, on_x64,
-    thread_ptr
+    call_addr, cpu_features, crc32c_word as instruction_of_crc32c, for_size, on_riscv,
+    on_x64, thread_ptr
 }
-pub use std.intrinsics.{likely, on_arm, pause, unlikely}
+pub use std.intrinsics.{before_avx, likely, on_arm, pause, unlikely}
 
 const CPU_FEATURES_WORD: usize = 16
 const ASK_CPU_WORD: usize = 218
@@ -60,7 +60,7 @@ pub fn has_carryless() -> bool
 pub fn has_carryless_pairs() -> bool
     ensures result implies on_cpu_with(CARRYLESS) && on_cpu_with(CARRYLESS_PAIRS)
 {
-    on_x64() && all(CARRYLESS) && all(CARRYLESS_PAIRS)
+    on_x64() && !before_avx() && all(CARRYLESS) && all(CARRYLESS_PAIRS)
 }
 
 @inline
@@ -105,7 +105,7 @@ pub ghost fn on_newer_cpu() -> bool
 fn is_newer(known: u64) -> bool
     ensures result implies on_newer_cpu()
 {
-    let is_newer = on_x64() && known & NEWER == NEWER
+    let is_newer = on_x64() && !before_avx() && known & NEWER == NEWER
     assume is_newer implies on_newer_cpu()
     is_newer
 }

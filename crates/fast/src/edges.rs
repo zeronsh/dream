@@ -53,7 +53,7 @@ where
         let cx = self.blocks[b as usize];
         let head = if cx.loop_ != NONE && self.loops[cx.loop_ as usize].start == b { Some(self.loops[cx.loop_ as usize]) } else { None };
         let mut s = Regs::<M::Homes>::EMPTY;
-        let mut room = self.gprs | M::VECS;
+        let mut room = self.gprs | self.vectors;
         if let Some(l) = &head {
             if l.has_call {
                 room &= M::CALLEE;
@@ -151,7 +151,7 @@ where
         room & self.class_of(ty) & if room & !M::CALLEE == 0 { M::callee_saved_for(ty) } else { !0 }
     }
     fn keep_free(&self, occ: u64, r: M::Reg, ty: Type) -> bool {
-        M::CALLEE & bit(r) == 0 && (self.gprs | M::VECS) & M::callee_saved_for(ty) & self.used & !occ != 0
+        M::CALLEE & bit(r) == 0 && (self.gprs | self.vectors) & M::callee_saved_for(ty) & self.used & !occ != 0
     }
     fn pick_home(&self, s: &Regs<M::Homes>, room: u64, ty: Type, crosses: bool, spare: bool) -> Option<M::Reg> {
         let free = self.room_for(room, ty) & !s.occ;

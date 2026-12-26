@@ -74,6 +74,26 @@ fn what_would_break_the_code_around_is_refused() {
 }
 
 #[test]
+fn newer_instructions_are_refused_before_avx_and_accepted_behind_a_question() {
+    let all = cases("before_avx");
+    par_map(all.len() * 2, 1, |i| {
+        let (source, mode) = (&all[i / 2], MODES[i % 2]);
+        let name = source.file_stem().unwrap().to_str().unwrap();
+        let (program, o) = built(&format!("before-avx-{name}-{}", i % 2), source, &[mode, &["--target=x86_64-linux", "--cpu=x86-64-v2"]].concat());
+        let wanted = std::fs::read_to_string(source.with_extension("expect")).unwrap();
+        if name.starts_with("refused") {
+            let said = String::from_utf8_lossy(&o.stderr);
+            assert!(!o.status.success() && said.contains(wanted.trim()), "{name}: {said}");
+            return good(built(&format!("after-avx-{name}-{}", i % 2), source, &[mode, &["--target=x86_64-linux"]].concat()).1, name);
+        }
+        good(o, name);
+        let said = good(Command::new(program).env("QEMU_CPU", "max").output().unwrap(), name);
+        assert_eq!(said, wanted, "{name} {mode:?}");
+        said
+    });
+}
+
+#[test]
 fn programs_that_only_people_of_c_wrote_are_accepted() {
     let bench = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench");
     let all = ["expert/coroutines_raw/main", "expert/machine_code_raw/main", "expert/stealing", "malloc/malloc", "plugins/host", "plugins/plugin"];

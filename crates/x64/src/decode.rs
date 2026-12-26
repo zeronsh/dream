@@ -29,6 +29,8 @@ pub enum Op {
     Popcnt,
     Lzcnt,
     Tzcnt,
+    Bsf,
+    Bsr,
     Adcx,
     Adox,
     Crc32,
@@ -101,6 +103,7 @@ pub struct Decoded {
     pub lock: bool,
     pub imm_at: u32,
     pub evex: bool,
+    pub before_avx: bool,
     pub how: Masking,
     args: [(Arg, u8); 4],
     count: u8,
@@ -204,7 +207,7 @@ impl Decoder<'_> {
         let mut all = [NONE; 4];
         all[..args.len()].copy_from_slice(args);
         let args_len = args.len() as u8;
-        Decoded { at: self.at as u32, len: (self.pos - self.at) as u32, op, sz, l: L::X, lock: false, imm_at: 0, evex: false, how: Masking::NONE, args: all, count: args_len }
+        Decoded { at: self.at as u32, len: (self.pos - self.at) as u32, op, sz, l: L::X, lock: false, imm_at: 0, evex: false, before_avx: false, how: Masking::NONE, args: all, count: args_len }
     }
     fn plain(&self, op: Op) -> Res<Decoded> {
         Ok(self.done(op, Sz::D, &[]))
@@ -433,7 +436,49 @@ impl Decoder<'_> {
         }
     }
 
+    fn before_avx(&mut self, prefix: u32) -> Res<Option<Decoded>> {
+        let start = self.pos;
+        let first = self.byte()?;
+        let (map, op) = match first {
+            0x38 => (2, self.byte()?),
+            0x3a => (3, self.byte()?),
+            _ => (1, first),
+        };
+        let narrow = Vop(op as u32 | map << 8 | prefix << 10);
+        let wide = self.rex & 8 != 0;
+        let as_vec = |a: Arg| if let Arg::R(r) = a { Arg::R(Reg::v(r.0)) } else { a };
+        if (map, prefix) == (1, 1) && matches!(op, 0x71..=0x73) {
+            let (reg, rm) = self.modrm()?;
+            let shift = SHIFTS.iter().find(|s| !s.needs_evex() && **s as u8 == op & 15 | (reg & 7) << 4);
+            let (Some(s), Arg::R(_)) = (shift, rm) else { return self.bad("unknown instruction") };
+            let d = self.done(Op::VecShift(*s), Sz::Q, &[(as_vec(rm), 16), (as_vec(rm), 16)]);
+            return self.byte_imm(d).map(|d| Some(Decoded { before_avx: true, ..d }));
+        }
+        if let Some(blend) = BLENDS.iter().find(|o| o.before_avx() == narrow) {
+            let (reg, rm) = self.modrm()?;
+            let (reg, mask) = (Arg::R(Reg::v(reg)), Arg::R(Reg::v(0)));
+            let d = self.done(Op::Vec(*blend), Sz::D, &[(reg, 16), (reg, 16), (as_vec(rm), 16), (mask, 16)]);
+            return Ok(Some(Decoded { before_avx: true, ..d }));
+        }
+        let o = Vop(narrow.0 | if wide && !sized(narrow) { 1 << 12 } else { 0 });
+        if o.name().is_none() || !o.is_before_avx() {
+            self.pos = start;
+            return Ok(None);
+        }
+        let (reg, rm) = self.modrm()?;
+        let Some((order, widths)) = shape(o, L::X, matches!(rm, Arg::M(_))) else { return self.bad("unknown instruction") };
+        let v = if matches!(order, Order::RegVRm) { reg } else { 0 };
+        let mut d = self.arranged(o, order, widths, wide, reg, v, rm)?;
+        if has_immediate(o) {
+            d = self.byte_imm(d)?;
+        }
+        d.before_avx = true;
+        Ok(Some(d))
+    }
     fn two_byte(&mut self, rep: bool, repne: bool) -> Res<Decoded> {
+        if let Some(d) = self.before_avx(if repne { 3 } else if rep { 2 } else { self.wide16 as u32 })? {
+            return Ok(d);
+        }
         let b = self.byte()?;
         let sz = self.sz(b);
         let word = self.word();
@@ -524,6 +569,7 @@ impl Decoder<'_> {
             }
             0xb6 | 0xb7 | 0xbe | 0xbf => self.reg_rm(if b < 0xb8 { Op::Movzx } else { Op::Movsx }, word, if b & 1 == 0 { Sz::B } else { Sz::W }),
             0xb8 | 0xbc | 0xbd if rep => self.reg_rm([Op::Popcnt, Op::Tzcnt, Op::Lzcnt][(b as usize & 7).saturating_sub(3)], word, word),
+            0xbc | 0xbd if !rep && !repne => self.reg_rm(if b == 0xbc { Op::Bsf } else { Op::Bsr }, word, word),
             0xba if !rep => {
                 let (k, rm) = self.modrm()?;
                 if k & 7 < 4 {
@@ -686,13 +732,14 @@ impl Decoder<'_> {
 
 const ALUS: [Alu; 8] = [Alu::Add, Alu::Or, Alu::Adc, Alu::Sbb, Alu::And, Alu::Sub, Alu::Xor, Alu::Cmp];
 const BTS: [Bt; 4] = [Bt::Test, Bt::Set, Bt::Reset, Bt::Flip];
+const BLENDS: [Vop; 3] = [vop::VPBLENDVB, vop::VBLENDVPS, vop::VBLENDVPD];
 const SHIFTS: [VShift; 13] = VShift::ALL;
 
 fn sized(o: Vop) -> bool {
     use vop::*;
     matches!(o, VCVTSI2SS | VCVTSI2SD | VCVTTSS2SI | VCVTTSD2SI | VCVTSS2SI | VCVTSD2SI | ANDN | PDEP | PEXT | MULX | BZHI | BEXTR | SHLX | SARX | SHRX | RORX)
 }
-fn has_immediate(o: Vop) -> bool {
+pub fn has_immediate(o: Vop) -> bool {
     o.0 >> 8 & 3 == 3 || matches!(o.0 & 0x3ff, 0x170 | 0x1c2 | 0x1c4 | 0x1c6)
 }
 
@@ -850,7 +897,10 @@ impl Decoded {
 
 impl fmt::Display for Decoded {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = self.mnemonic();
+        let mut name = self.mnemonic();
+        if self.before_avx {
+            name.remove(0);
+        }
         write!(f, "{}{name}", if self.lock { "lock " } else { "" })?;
         let (p, a) = (pointer(self.sz.bytes() as u8), register(Reg::RAX, self.sz.bytes() as u8));
         match self.op {
@@ -859,8 +909,15 @@ impl fmt::Display for Decoded {
             Op::RepStos => return write!(f, " {p}es:[rdi],{a}"),
             _ => {}
         }
-        let count = if self.hides_immediate(&name) { 3 } else { self.count as usize };
-        for (i, (a, n)) in self.args[..count].iter().enumerate() {
+        let count = if self.hides_immediate(&name) || self.before_avx && self.hides_immediate(&format!("v{name}")) { 3 } else { self.count as usize };
+        let twice = self.before_avx
+            && count > 2
+            && match self.op {
+                Op::Vec(o) => matches!(shape(o, L::X, matches!(self.args[2].0, Arg::M(_))), Some((Order::RegVRm, _))),
+                Op::VecShift(_) => true,
+                _ => false,
+            };
+        for (i, (a, n)) in self.args[..count].iter().enumerate().filter(|(i, _)| !twice || *i != 1) {
             f.write_str(if i == 0 { " " } else { "," })?;
             match a {
                 Arg::R(r) => f.write_str(&register(*r, *n))?,

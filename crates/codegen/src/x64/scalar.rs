@@ -1175,6 +1175,9 @@ impl Isel<'_, X64> {
         if self.iconst(b).is_none() && self.ty(a).bytes() == size as u32 && self.load_foldable(a) && !self.load_foldable(b) { (b, a) } else { (a, b) }
     }
     pub fn bmi3(&mut self, op: dream_x64::Vop, size: u8, d: VReg, a: VReg, b: Src) {
+        if op == vop::ANDN && self.is_before_avx() {
+            return self.without_bits(size, d, a, b);
+        }
         let i = MInst { vop: op, ..MInst::new(Op::Bmi3, size) };
         match b {
             Src::R(b) => self.push(i, &[Opnd::reg(d)], &[Opnd::reg(a), Opnd::mem_ok(b)]),
@@ -1187,6 +1190,8 @@ impl Isel<'_, X64> {
         if signed {
             let i = MInst { sub: Un1::Imul as u8, flags, ..MInst::new(Op::Mul1, 8) };
             self.push_rm(i, &[Opnd::fixed(lo, Reg::RAX), Opnd::fixed(hi, Reg::RDX)], &[Opnd::fixed(x, Reg::RAX)], y);
+        } else if self.is_before_avx() {
+            self.unsigned_product(lo, hi, x, y);
         } else {
             self.push_rm(MInst { flags, ..MInst::new(Op::Mulx, 8) }, &[Opnd::reg(lo), Opnd::reg(hi)], &[Opnd::fixed(x, Reg::RDX)], y);
         }
@@ -1379,11 +1384,21 @@ impl Isel<'_, X64> {
             Src::M(m)
         } else if from == 8 && mask == 0xff {
             let x = self.reg(x);
+            if self.is_before_avx() {
+                let t = self.gpr();
+                self.shift_imm(Shift::Shr, 4, t, x, 8);
+                self.movzx(1, d, Src::R(t));
+                return true;
+            }
             self.push(MInst::new(Op::SecondByte, 4), &[Opnd::reg(d)], &[Opnd::reg(x)]);
             return true;
         } else if !self.single(x) && from as u32 + mask.ilog2() < ty.scalar_bits() {
             let (t, x) = (self.gpr(), self.reg(x));
-            self.push(MInst { imm: from as i32, ..MInst::new(Op::Rorx, ty.bytes() as u8) }, &[Opnd::reg(t)], &[Opnd::reg(x)]);
+            if self.is_before_avx() {
+                self.shift_imm(Shift::Shr, ty.bytes() as u8, t, x, from as u8);
+            } else {
+                self.push(MInst { imm: from as i32, ..MInst::new(Op::Rorx, ty.bytes() as u8) }, &[Opnd::reg(t)], &[Opnd::reg(x)]);
+            }
             Src::R(t)
         } else {
             return false;
@@ -1430,7 +1445,7 @@ impl Isel<'_, X64> {
             if let Ok(i) = i32::try_from(k) {
                 let size = if i >= 0 { 4 } else { size };
                 self.alu_ri(Alu::And, size, d, x, i);
-            } else if k > 0 && (k as u64 + 1).is_power_of_two() {
+            } else if k > 0 && (k as u64 + 1).is_power_of_two() && !self.is_before_avx() {
                 let n = self.int(k.count_ones() as i64);
                 self.push(MInst { vop: vop::BZHI, ..MInst::new(Op::BmiShift, 8) }, &[Opnd::reg(d)], &[Opnd::reg(n), Opnd::mem_ok(x)]);
             } else {
@@ -1464,6 +1479,9 @@ impl Isel<'_, X64> {
                         let most = size as i32 * 8 - 1;
                         let bounded = self.is_masked(n, most as i64);
                         let (n, p) = (self.reg(n), self.reg(p));
+                        if self.is_before_avx() {
+                            return self.below_bit(size, d, n, p);
+                        }
                         let i = MInst { vop: vop::BZHI, ..MInst::new(Op::BmiShift, size) };
                         if bounded {
                             return self.push(i, &[Opnd::reg(d)], &[Opnd::reg(n), Opnd::mem_ok(p)]);
@@ -1502,6 +1520,9 @@ impl Isel<'_, X64> {
     }
     fn bls(&mut self, kind: u8, size: u8, d: VReg, x: Value) {
         let x = self.reg(x);
+        if self.is_before_avx() {
+            return self.lowest_bit(kind, size, d, x);
+        }
         self.push(MInst { sub: kind, ..MInst::new(Op::Bls, size) }, &[Opnd::reg(d)], &[Opnd::mem_ok(x)]);
     }
 
@@ -1533,10 +1554,10 @@ impl Isel<'_, X64> {
             let x = self.reg(a);
             if let Some(k) = k {
                 let right = if o == BinOp::Rotl { (bits - k) % bits } else { k };
-                if n >= 4 {
+                if n >= 4 && !self.is_before_avx() {
                     self.push(MInst { imm: right as i32, ..MInst::new(Op::Rorx, n) }, &[Opnd::reg(d)], &[Opnd::reg(x)]);
                 } else if right == 0 {
-                    self.copy(d, x);
+                    if size == 4 { self.mov32(d, x) } else { self.copy(d, x) }
                 } else {
                     self.shift_imm(Shift::Ror, n, d, x, right as u8);
                 }
@@ -1571,6 +1592,9 @@ impl Isel<'_, X64> {
             return;
         }
         let n = self.masked_count(b, bits);
+        if self.is_before_avx() {
+            return self.shift_by(sub, size, d, x, n);
+        }
         let op = match o {
             BinOp::Shl => vop::SHLX,
             BinOp::LShr => vop::SHRX,
@@ -1686,6 +1710,9 @@ impl Isel<'_, X64> {
                 self.copy(d, z);
             } else if n <= 31 {
                 self.alu_ri(Alu::And, 4, d, x, ((1i64 << n) - 1) as i32);
+            } else if self.is_before_avx() {
+                let mask = self.int((1i64 << n) - 1);
+                self.alu_rr(Alu::And, 8, d, x, mask);
             } else {
                 let n = self.int(n as i64);
                 self.push(MInst { vop: vop::BZHI, ..MInst::new(Op::BmiShift, 8) }, &[Opnd::reg(d)], &[Opnd::reg(n), Opnd::mem_ok(x)]);
@@ -1840,6 +1867,21 @@ impl Isel<'_, X64> {
                 let t = self.gpr();
                 self.push(MInst { flags: MInst::FLAGS_USED, ..MInst::new(Op::Neg, size) }, &[Opnd::tied(t, 1)], &[Opnd::reg(x)]);
                 self.cmov(Cond::S as u8, size, d, t, x);
+            }
+            UnOp::Clz | UnOp::Ctz if self.is_before_avx() => {
+                if bits >= 32 {
+                    let x = self.rm(a);
+                    return self.search(o, size, d, x, false);
+                }
+                let t = self.gpr();
+                if o == UnOp::Ctz {
+                    let x = self.reg(a);
+                    self.alu_ri(Alu::Or, 4, t, x, 1 << bits);
+                    return self.search(o, 4, d, Src::R(t), true);
+                }
+                let x = self.ext(a, false);
+                self.search(o, 4, t, Src::R(x), false);
+                self.add_imm(4, d, t, bits as i32 - 32);
             }
             UnOp::Popcnt | UnOp::Clz | UnOp::Ctz => {
                 let op = match o {

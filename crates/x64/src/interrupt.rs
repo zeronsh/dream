@@ -39,23 +39,24 @@ fn last_entry(target: dream_ir::FuncId, gets_code: bool, line: u32) -> Code {
     finished(a, target, code + room)
 }
 
-pub fn entry(answer: InterruptAnswer, clobbers: u64, wide: bool) -> Code {
+pub fn entry(answer: InterruptAnswer, clobbers: u64, l: L) -> Code {
     let InterruptAnswer { target, code: gets_code, line } = answer;
     if let Some(line) = line {
         return last_entry(target, gets_code, line);
     }
     let needed = RegSet::of(if gets_code { &[Reg::RAX, Reg::RDI, Reg::RSI] } else { &[Reg::RAX, Reg::RDI] });
     let changed = RegSet::from_bits(clobbers).inter(CALLER_SAVED).union(needed);
+    let (wide, vector) = (l == L::Z, 16 << l as u32);
     let words: Vec<Reg> = changed.iter().filter(|r| r.0 < 16).collect();
     let masks: Vec<Reg> = changed.iter().filter(|r| r.is_mask() && wide).collect();
     let vectors: Vec<Reg> = changed.iter().filter(|r| r.is_vec() && (wide || !r.is_high())).collect();
-    let (l, vector) = if wide { (L::Z, 64) } else { (L::Y, 32) };
     let code = gets_code as u32 * 8;
     let pushed = 8 * (words.len() as u32 + 1);
     let kept = 8 * masks.len() as u32 + vector * vectors.len() as u32;
     let room = (PUSHED_BY_THE_CPU + code + pushed + kept).next_multiple_of(16) - PUSHED_BY_THE_CPU - code - pushed;
     let place = |k: usize| Mem::base(Reg::RSP, (8 * masks.len() as u32 + vector * k as u32) as i32);
     let mut a = Asm::new();
+    a.before_avx = (l == L::X).then_some(Reg::v(15));
     words.iter().for_each(|r| a.push(*r));
     a.thread_ptr(Reg::RAX);
     a.push(Reg::RAX);

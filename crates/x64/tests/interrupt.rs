@@ -4,7 +4,7 @@
 mod told;
 
 use dream_ir::{InterruptAnswer, FuncId, PrivilegedOp};
-use dream_x64::{Asm, Reg, RegSet, interrupt};
+use dream_x64::{Asm, L, Reg, RegSet, interrupt};
 use std::process::Command;
 
 fn disassemble(name: &str, bytes: &[u8]) -> Option<Vec<String>> {
@@ -55,8 +55,8 @@ fn instructions_of_the_machine() {
 
 #[test]
 fn an_entry_restores_what_the_function_it_calls_changes() {
-    let kept = |clobbers: &[Reg], gets_code, wide| disassemble("entry", &interrupt::entry(InterruptAnswer { target: FuncId(0), code: gets_code, line: None }, RegSet::of(clobbers).bits(), wide).bytes);
-    let Some(small) = kept(&[Reg::RCX], false, false) else { return };
+    let kept = |clobbers: &[Reg], gets_code, widest| disassemble("entry", &interrupt::entry(InterruptAnswer { target: FuncId(0), code: gets_code, line: None }, RegSet::of(clobbers).bits(), widest).bytes);
+    let Some(small) = kept(&[Reg::RCX], false, L::Y) else { return };
     let block = "mov rax,QWORD PTR [rax+0x7c8]";
     assert_eq!(
         small,
@@ -66,15 +66,14 @@ fn an_entry_restores_what_the_function_it_calls_changes() {
         ]
     );
     assert!(small[9].starts_with("call"));
-    for wide in [false, true] {
+    for (widest, registers, moves, named) in [(L::X, 16, "movups", "xmm"), (L::Y, 16, "vmovups", "ymm"), (L::Z, 32, "vmovups", "zmm")] {
         for gets_code in [false, true] {
-            let all = kept(&(0..64).map(Reg).collect::<Vec<_>>(), gets_code, wide).unwrap();
+            let all = kept(&(0..64).map(Reg).collect::<Vec<_>>(), gets_code, widest).unwrap();
             let count = |start: &str| all.iter().filter(|l| l.starts_with(start)).count();
             assert_eq!(count("push "), 10);
             assert_eq!(count("pop "), 10);
-            let (registers, named) = if wide { (32, "zmm") } else { (16, "ymm") };
-            assert_eq!(all.iter().filter(|l| l.starts_with("vmovups") && l.contains(named)).count(), 2 * registers);
-            assert_eq!(count("kmovq") > 0, wide);
+            assert_eq!(all.iter().filter(|l| l.starts_with(moves) && l.contains(named)).count(), 2 * registers);
+            assert_eq!(count("kmovq") > 0, widest == L::Z);
             assert_eq!(all.iter().any(|l| l == "mov rsi,QWORD PTR [rdi-0x8]"), gets_code);
             assert_eq!(all.iter().any(|l| l == "lea rsp,[rsp+0x8]"), gets_code);
         }
@@ -85,7 +84,7 @@ fn an_entry_restores_what_the_function_it_calls_changes() {
 fn an_entry_that_nobody_returns_from_keeps_nothing() {
     let block = "mov rax,QWORD PTR [rax+0x7c8]";
     for code in [false, true] {
-        let Some(got) = disassemble(&format!("last-{code}"), &interrupt::entry(InterruptAnswer { target: FuncId(0), code, line: Some(14) }, u64::MAX, true).bytes) else { return };
+        let Some(got) = disassemble(&format!("last-{code}"), &interrupt::entry(InterruptAnswer { target: FuncId(0), code, line: Some(14) }, u64::MAX, L::Z).bytes) else { return };
         let first = ["mov rax,QWORD PTR fs:0x0", block, "mov QWORD PTR fs:0x0,rax"];
         let then: &[&str] = if code { &["lea rdi,[rsp+0x8]", "mov rsi,QWORD PTR [rsp]", "mov edx,0xe"] } else { &["lea rdi,[rsp]", "mov esi,0xe", "sub rsp,0x8"] };
         assert_eq!(got[..6], [&first[..], then].concat());

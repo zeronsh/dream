@@ -168,6 +168,40 @@ impl Vop {
     pub const fn is_mask_op(self) -> bool {
         !self.needs_evex() && matches!(self.0 & 0x3ff, 0x141..=0x147 | 0x14a | 0x14b | 0x190..=0x193 | 0x198 | 0x199 | 0x330..=0x333)
     }
+    pub fn is_before_avx(self) -> bool {
+        use vop::*;
+        let since_avx = matches!(
+            self,
+            VTESTPS | VTESTPD | VPSLLVD | VPSLLVQ | VPSRLVD | VPSRLVQ | VPSRAVD | VPERMD | VPERMPS | VPERMQ | VPERMPD | VPERM2F128 | VPERM2I128 | VPERMILPSV | VPERMILPDV | VPERMILPS | VPERMILPD
+                | VPBLENDD | VBLENDVPS | VBLENDVPD | VPBLENDVB | VBROADCASTSS | VBROADCASTSD | VBROADCASTF128 | VBROADCASTI128 | VPBROADCASTB | VPBROADCASTW | VPBROADCASTD | VPBROADCASTQ | VINSERTF128
+                | VEXTRACTF128_ST | VINSERTI128 | VEXTRACTI128_ST | VPMASKMOVD | VPMASKMOVD_ST | VPMASKMOVQ | VPMASKMOVQ_ST | VMASKMOVPS | VMASKMOVPS_ST | VMASKMOVPD | VMASKMOVPD_ST | VPGATHERDD
+                | VPGATHERDQ | VPGATHERQD | VPGATHERQQ | VGATHERDPS | VGATHERDPD | VGATHERQPS | VGATHERQPD | VCVTPH2PS | VCVTPS2PH_ST | ANDN | PDEP | PEXT | MULX | BZHI | BEXTR | SHLX | SARX | SHRX | RORX
+                | BLS
+        );
+        let fused = self.0 & 0xf00 == 0x600 && matches!(self.0 & 0xff, 0x96..=0xbf);
+        !(since_avx || fused || self.needs_evex() || self.is_mask_op())
+    }
+    pub fn wants_alignment(self) -> bool {
+        use vop::*;
+        !matches!(self, VMOVUPS | VMOVUPD | VMOVDQU | VMOVAPS | VMOVAPD | VMOVDQA | VMOVUPS_ST | VMOVUPD_ST | VMOVDQU_ST) && !self.stores() && self.folds(L::X) == 16
+    }
+    pub fn commutes(self) -> bool {
+        use vop::*;
+        matches!(
+            self,
+            VANDPS | VANDPD | VORPS | VORPD | VXORPS | VXORPD | VPADDB | VPADDW | VPADDD | VPADDQ | VPADDSB | VPADDSW | VPADDUSB | VPADDUSW | VPMULLW | VPMULLD | VPMULHW
+                | VPMULHUW | VPMULUDQ | VPMULDQ | VPMADDWD | VPMULHRSW | VPAVGB | VPAVGW | VPSADBW | VPMINUB | VPMINSW | VPMAXUB | VPMAXSW | VPMINSB | VPMINSD | VPMINUW | VPMINUD | VPMAXSB | VPMAXSD | VPMAXUW
+                | VPMAXUD | VPAND | VPOR | VPXOR | VPCMPEQB | VPCMPEQW | VPCMPEQD | VPCMPEQQ
+        )
+    }
+    pub const fn before_avx(self) -> Vop {
+        match self {
+            vop::VPBLENDVB => Vop(0x610),
+            vop::VBLENDVPS => Vop(0x614),
+            vop::VBLENDVPD => Vop(0x615),
+            o => o,
+        }
+    }
     pub const fn takes_mask(self) -> bool {
         use vop::*;
         !matches!(
@@ -179,7 +213,7 @@ impl Vop {
         )
     }
     pub fn stores(self) -> bool {
-        matches!(shape(self, L::X, false).or_else(|| shape(self, L::Z, false)), Some((Order::RmReg | Order::RmVReg, _)))
+        matches!(shape(self, L::X, false).or_else(|| shape(self, L::Z, false)).or_else(|| shape(self, L::X, true)), Some((Order::RmReg | Order::RmVReg, _)))
     }
     pub fn from_evex(bits: u32) -> Option<Vop> {
         static NAMED: OnceLock<Vec<Vop>> = OnceLock::new();

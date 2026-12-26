@@ -251,7 +251,7 @@ fn no_cpu_gets_instructions_it_does_not_have() {
     for name in Cpu::names(Arch::X64) {
         let cpu = Cpu::named(name).unwrap();
         let mut bytes = vec![];
-        for m in &modules {
+        for m in modules.iter().filter(|m| common::fits(cpu, m)) {
             let mut m = m.clone();
             optimize(&mut m, &Opts { cpu, ..Opts::default() });
             compile_all(&m, cpu, 0).iter().flatten().for_each(|c| bytes.extend_from_slice(&c.bytes));
@@ -509,7 +509,7 @@ fn loads_wait_behind_stores_they_cannot_meet() {
 fn independent_chains_are_interleaved() {
     let m = parse_module(include_str!("../examples/kernels/loops.ir")).unwrap();
     let id = m.find("two_chains").unwrap();
-    for name in Cpu::names(Arch::X64) {
+    for name in Cpu::names(Arch::X64).filter(|n| common::fits(Cpu::named(n).unwrap(), &m)) {
         let cpu = Cpu::named(name).unwrap();
         let code = compile_all(&m, cpu, 0);
         let Some(text) = disassembly(&format!("chains-{name}"), &code[id.0 as usize].as_ref().unwrap().bytes) else { continue };

@@ -25,6 +25,11 @@ impl<'a> Work<'a> {
         let k = if has_masks(self.cpu) { at_width(k, self.width) } else { k };
         self.total.add(&self.cpu.cost(k, self.width), times);
     }
+    fn between_halves(&mut self, k: Kind, times: f64) {
+        if self.has(k) {
+            self.vector(k, times);
+        }
+    }
     fn alu(&mut self, times: f64) {
         self.vector(Kind::VAdd, times);
     }
@@ -305,11 +310,11 @@ fn vector_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) {
                 CastOp::Zext if from == Type::B1 => r.alu(n),
                 CastOp::Zext | CastOp::Sext => {
                     r.vector(Kind::VExtend, n);
-                    r.vector(Kind::VExtract128, 0.5 * n);
+                    r.between_halves(Kind::VExtract128, 0.5 * n);
                 }
                 CastOp::Trunc => {
                     r.shuffle(r.split(vf, s));
-                    r.vector(Kind::VPermQ, r.split(vf, s));
+                    r.between_halves(Kind::VPermQ, r.split(vf, s));
                 }
                 CastOp::Bitcast => {}
                 CastOp::FpExt => r.vector(Kind::FConvertWiden, wide),
@@ -678,14 +683,14 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                     if to.scalar_bytes() < lane.scalar_bytes() {
                         let n = r.split(vf, lane.scalar_bytes());
                         r.shuffle(n);
-                        r.vector(Kind::VPermQ, n);
+                        r.between_halves(Kind::VPermQ, n);
                     }
                 } else if let Some(signed) = p.of_i32.get(&v)
                     && let Inst::Cast(_, to, a) = op
                 {
                     if p.slim_lane(Type::I32, a).is_none() {
                         r.shuffle(r.split(vf, 8));
-                        r.vector(Kind::VPermQ, r.split(vf, 8));
+                        r.between_halves(Kind::VPermQ, r.split(vf, 8));
                     }
                     let wide = r.split(vf, to.scalar_bytes());
                     if to == Type::F64 {
@@ -903,7 +908,7 @@ pub(super) fn nest_part(cpu: &Cpu, f: &Function, blocks: &[Block], ends: Option<
             if turned.insts.contains(&i) {
                 own.extend(node.results());
                 if let Some((_, side)) = turned.sides.iter().find(|s| s.0 == i) {
-                    r.width = Width::B32;
+                    r.width = if cpu.arch == Arch::X64 { cpu.vector_width() } else { Width::B32 };
                     r.vector(Kind::VLoad, 1.0);
                     r.shuffle(side.trailing_zeros() as f64);
                 }

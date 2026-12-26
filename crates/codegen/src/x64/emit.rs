@@ -1,4 +1,4 @@
-use super::{MASK_TEMP, MInst, Op, X64};
+use super::{BEFORE_AVX, MASK_TEMP, MInst, Op, X64};
 use crate::emit::{Assembler, Emit};
 use crate::layout::Apart;
 use crate::mir::{Class, Con, ConstLoad, MSym, Machine, NO_OPND, Remat, UpperHalves, cc};
@@ -116,6 +116,7 @@ impl Assembler for Asm {
 impl Emit<X64> for Emitter<'_> {
     fn begin(&mut self) {
         self.asm.knows_starts = true;
+        self.asm.before_avx = (self.f.way == BEFORE_AVX).then_some(COPY_TEMP);
         self.asm.rodata.extend_from_slice(&self.f.rodata.bytes);
         self.asm.rodata_align = self.f.rodata.align;
     }
@@ -153,8 +154,9 @@ impl Emit<X64> for Emitter<'_> {
                 match s.class {
                     Class::Gpr => self.asm.xchg(Sz::Q, a, b),
                     Class::Vec => {
+                        let whole = if self.asm.before_avx.is_some() { L::X } else { vlen(s.bytes) };
                         for (x, y) in [(a, b), (b, a), (a, b)] {
-                            self.asm.v3(vop::VXORPS, vlen(s.bytes), x, x, y);
+                            self.asm.v3(vop::VXORPS, whole, x, x, y);
                         }
                     }
                     Class::Mask => {
@@ -351,6 +353,11 @@ impl Emit<X64> for Emitter<'_> {
                 let d = self.fresh(self.cpu.reads_result.tzcnt, s);
                 self.asm.tzcnt(sz, d, s);
             }
+            BitSearch => {
+                let s = self.rm(i, 1);
+                let d = self.fresh(self.cpu.reads_result.tzcnt, s);
+                self.asm.bit_search(i.sub != 0, sz, d, s);
+            }
             BtImm => self.asm.bt_imm(asm::Bt::Test, if i.imm < 32 { Sz::D } else { sz }, self.r(0), i.imm as u8),
             Op::Bt => self.asm.bt(asm::Bt::Test, sz, self.r(0), self.r(1)),
             Op::Bls => {
@@ -399,9 +406,20 @@ impl Emit<X64> for Emitter<'_> {
                     _ => self.asm.sha256msg2(d, s),
                 }
             }
+            V3 if ops[0].con == Con::Tied => {
+                let k = self.tied(i);
+                let d = self.r(0);
+                let y = if i.has(MInst::HAS_MEM) { Rm::M(self.mem(i)) } else { self.operand(nd + (k ^ 1)) };
+                if i.has(MInst::HAS_IMM) { self.asm.v3i(i.vop, l, d, d, y, i.imm as u8) } else { self.asm.v3(i.vop, l, d, d, y) }
+            }
             V3 => {
                 let (d, x, y) = (self.r(0), self.r(1), self.rm(i, 2));
                 if i.has(MInst::HAS_IMM) { self.asm.v3i(i.vop, l, d, x, y, i.imm as u8) } else { self.asm.v3(i.vop, l, d, x, y) }
+            }
+            V4 if ops[0].con == Con::Tied => {
+                self.tied(i);
+                assert!(self.r(3) == Reg::v(0));
+                self.asm.blend_by_first(i.vop, self.r(0), self.operand(2));
             }
             V4 => self.asm.v4(i.vop, l, self.r(0), self.r(1), self.operand(2), self.r(3)),
             VCmov => {
@@ -436,6 +454,9 @@ impl Emit<X64> for Emitter<'_> {
             Fma => self.fma(i, l),
             Op::VShift => {
                 let s = asm::VShift::ALL.into_iter().find(|s| *s as u8 == i.sub).unwrap();
+                if ops[0].con == Con::Tied {
+                    self.tied(i);
+                }
                 self.asm.v_shift(s, l, self.r(0), self.r(1), i.imm as u8);
             }
             VTernary => {

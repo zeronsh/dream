@@ -82,6 +82,37 @@ pub fn half(ty: Type) -> Type {
     ty.scalar().vec(ty.lanes() / 2)
 }
 
+impl Sig {
+    pub fn has_wider(&self, part: u32) -> bool {
+        self.widest() > part
+    }
+    fn widest(&self) -> u32 {
+        self.params.iter().map(|p| p.ty).chain(self.rets.iter().copied()).chain(self.errs.iter().flatten().copied()).map(Type::bytes).max().unwrap_or(0)
+    }
+    pub fn halved_to(&self, part: u32) -> Sig {
+        let halved = |tys: &[Type]| -> Vec<Type> { tys.iter().flat_map(|t| if t.bytes() > part { vec![half(*t); 2] } else { vec![*t] }).collect() };
+        let params = self.params.iter().flat_map(|p| if p.ty.bytes() > part { vec![Param { ty: half(p.ty), ..*p }; 2] } else { vec![*p] }).collect();
+        Sig { params, rets: halved(&self.rets), errs: self.errs.as_deref().map(halved), conv: self.conv }
+    }
+}
+
+impl Module {
+    pub fn halved_to(&self, part: u32) -> Module {
+        let mut m = self.clone();
+        for sig in m.decls.iter_mut().map(|d| &mut d.sig).chain(m.sigs.iter_mut()) {
+            while sig.has_wider(part) {
+                *sig = sig.halved_to(sig.widest() / 2);
+            }
+        }
+        for f in m.bodies.iter_mut().flatten() {
+            while f.has_wider(part) {
+                *f = f.halved_to(f.values.iter().map(|v| v.ty.bytes()).max().unwrap_or(0) / 2, true, &|_| false);
+            }
+        }
+        m
+    }
+}
+
 struct Splitter<'a> {
     f: Function,
     halves: IndexVec<Value, [Value; 2]>,
@@ -130,12 +161,7 @@ impl Splitter<'_> {
         halved_list(&mut self.f, &self.halves, l, |ty| self.split && ty.bytes() > self.part)
     }
     fn signature(&mut self) {
-        let part = self.part;
-        let halved = |tys: &[Type]| -> Vec<Type> { tys.iter().flat_map(|t| if t.bytes() > part { vec![half(*t); 2] } else { vec![*t] }).collect() };
-        let sig = &mut self.f.sig;
-        sig.rets = halved(&sig.rets);
-        sig.errs = sig.errs.as_deref().map(halved);
-        sig.params = sig.params.iter().flat_map(|p| if p.ty.bytes() > part { vec![Param { ty: half(p.ty), ..*p }; 2] } else { vec![*p] }).collect();
+        self.f.sig = self.f.sig.halved_to(self.part);
     }
     fn block(&mut self, b: Block) {
         let f = &self.f;

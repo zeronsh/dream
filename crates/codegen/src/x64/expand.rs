@@ -22,6 +22,20 @@ pub fn expand(f: &Function, cpu: &Cpu, masked: bool) -> Option<Function> {
     checked.or(together)
 }
 
+pub fn before_avx(f: &Function, cpu: &Cpu) -> Option<Function> {
+    let whole = expand(f, cpu, false);
+    if !whole.as_ref().unwrap_or(f).has_wider_or_masked(HALF) {
+        return whole;
+    }
+    let mut now = whole.unwrap_or_else(|| f.clone());
+    let mut part = now.values.iter().map(|v| v.ty.bytes()).max().unwrap_or(0).max(2 * HALF);
+    while part > HALF {
+        part /= 2;
+        now = now.halved_to(part, true, &|_| false);
+    }
+    expand_each(&now, cpu, false).or(Some(now))
+}
+
 fn wants_check(f: &Function, i: InstId) -> bool {
     let Inst::Cast(o @ (CastOp::FpToSi | CastOp::FpToUi), to @ (Type::I32 | Type::I64), x) = f.insts[i].op else { return false };
     !f.ty(x).is_vector() && !converts_directly(f, x, to, o == CastOp::FpToSi)
@@ -92,6 +106,7 @@ fn check_single(f: &mut Function, b: Block, i: InstId) -> Block {
     join
 }
 
+const HALF: u32 = 16;
 const REACH: Reach = Reach { scales: true, folds: true, farthest: i32::MAX as i64 };
 const MOST_TOGETHER: u32 = 8;
 
@@ -236,6 +251,7 @@ pub fn needed(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> boo
                 Shl | LShr | AShr if splat_bits(f, b).is_some() => false,
                 Shl | LShr | AShr | SMulHi | UMulHi if wide && sb == 1 => false,
                 Shl | LShr | AShr if sb == 2 => !has(vop::VPSLLVW),
+                Shl | LShr | AShr if !cpu.has_avx() => true,
                 Shl | LShr => sb < 4,
                 AShr => sb < 4 || sb == 8 && !has(vop::VPSRAVQ),
                 SMin | SMax | UMin | UMax => sb == 8 && !has(vop::VPMINSQ),

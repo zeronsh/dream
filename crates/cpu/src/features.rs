@@ -83,6 +83,8 @@ features! {
     Zcb "Zcb" "zcb" Riscv 44;
     RelaxedSimd "relaxed SIMD" "relaxed" Wasm 0;
     WideArithmetic "wide arithmetic" "wide" Wasm 1;
+    Cmpxchg16b "CMPXCHG16B" "cx16" Basic 13;
+    Lahf "LAHF" "lahf" Amd 0;
 }
 
 const YMM_STATE: u32 = 0b110;
@@ -98,6 +100,7 @@ impl Features {
         }
         Features(all)
     }
+    pub const V2: Features = Features::of(&[Feature::Sse3, Feature::Ssse3, Feature::Sse41, Feature::Sse42, Feature::Popcnt, Feature::Cmpxchg16b, Feature::Lahf]);
     pub const V3: Features = Features((1 << (Feature::Lzcnt as u8 + 1)) - 1);
     pub const V4: Features = Features(
         Features::V3.0 | Features::of(&[Feature::Avx512f, Feature::Avx512dq, Feature::Avx512cd, Feature::Avx512bw, Feature::Avx512vl]).0,
@@ -121,6 +124,7 @@ impl Features {
         text.split_whitespace().try_fold(Features::NONE, |all, word| {
             Some(all.union(match word {
                 "none" => Features::NONE,
+                "v2" => Features::V2,
                 "v3" => Features::V3,
                 "v4" => Features::V4,
                 _ => Features::of(&[*Feature::ALL.iter().find(|f| f.key() == word)?]),
@@ -150,7 +154,7 @@ impl Features {
     pub fn from_words(words: [u32; LEAVES], saved: u32) -> Features {
         let (ymm, zmm) = (saved & YMM_STATE == YMM_STATE, saved & ZMM_STATE == ZMM_STATE);
         let usable = |f: Feature| {
-            if matches!(f.place().0, Leaf::Arm | Leaf::Wasm) {
+            if matches!(f.place().0, Leaf::Arm | Leaf::Wasm) || matches!(f, Feature::Cmpxchg16b | Feature::Lahf) {
                 return true;
             }
             if f as u8 >= Feature::Avx512f as u8 {

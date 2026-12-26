@@ -182,6 +182,7 @@ impl Trial<'_> {
         if self.depth == Depth::Debug {
             return Ok(Verdict::Discarded);
         }
+        let before_avx = self.tunings.iter().map(|t| pipeline::is_before_avx(t.cpu).then(|| checked.lower_for(t.cpu, false, false, t.small)).transpose()).collect::<Result<Vec<_>, _>>()?;
         let unstable = || self.expected.is_none() && (0..3).any(|_| checked.run_native(&plain, Engine::Fast, baseline, false, PROCESSOR_TIME_TO_COMPARE).difference(&debug).is_some());
         let prints_addresses = |what: &str| self.expected.is_none() && what.contains("stdout") && text.contains(".address()");
         let differs = |what: String, detail: String| if by_chance(&detail) || prints_addresses(&what) || unstable() { Verdict::Endless } else { Verdict::Failed(Failure { signature: what, detail }) };
@@ -222,7 +223,7 @@ impl Trial<'_> {
             return Ok(differs(format!("facts {}", d.what), d.detail));
         }
         for (i, tuning) in self.tunings.iter().copied().enumerate() {
-            let module = pipeline::optimized(if tuning.small { &smaller } else { &assumed }, tuning);
+            let module = pipeline::optimized(before_avx[i].as_ref().unwrap_or(if tuning.small { &smaller } else { &assumed }), tuning);
             let is_validated = self.validated.is_some_and(|v| v % self.tunings.len() == i);
             let optimized = checked.run_native(&module, Engine::Optimizing, tuning, is_validated, PROCESSOR_TIME_TO_COMPARE);
             let alike = |b: &Behaviour| debug.without_places().difference(&b.without_places());

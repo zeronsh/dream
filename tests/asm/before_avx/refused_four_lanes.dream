@@ -1,0 +1,13 @@
+@trusted
+
+asm x64 fn sum(a: Simd<u32, 4>, b: Simd<u32, 4>) -> Simd<u32, 4>
+    pure
+{
+    vpaddd result, a, b
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{sum(Simd.splat(1), Simd.splat(2)):?}")
+}

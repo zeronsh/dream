@@ -9,6 +9,7 @@ use dream_x64::{Alu, Bls, Bt, Shift, Sz, Un1, Vop, vop};
 const RAX: Reg = Reg::RAX;
 const RDX: Reg = Reg::RDX;
 const LEAST_FAILURE: i64 = -4095;
+const LEFT_BY_A_SEARCH_IN_ZERO: i64 = 0x5a5a_a5a5;
 
 impl Lifter<'_> {
     pub fn read(&mut self, d: &Decoded, k: usize) -> Res<Parts> {
@@ -377,6 +378,25 @@ impl Lifter<'_> {
                 self.s.flags = Flags::all(Flag::Unknown);
                 self.s.flags.each[C] = if o == UnOp::Popcnt { Flag::Const(false) } else { Flag::Zero(a) };
                 self.s.flags.each[Z] = Flag::Zero(r);
+                self.result(d, r)
+            }
+            Op::Bsf | Op::Bsr => {
+                let a = self.number(d, 1)?;
+                let ty = self.f.ty(a);
+                let place = match d.op {
+                    Op::Bsf => self.ins(Inst::Un(UnOp::Ctz, a)),
+                    _ => {
+                        let above = self.ins(Inst::Un(UnOp::Clz, a));
+                        let last = self.ins(Inst::Iconst(ty, ty.scalar_bits() as i64 - 1));
+                        self.ins(Inst::Bin(BinOp::Xor, above, last))
+                    }
+                };
+                let nothing = self.ins(Inst::Iconst(ty, 0));
+                let none = self.ins(Inst::Cmp(Cc::Eq, a, nothing));
+                let left = self.ins(Inst::Iconst(ty, LEFT_BY_A_SEARCH_IN_ZERO));
+                let r = self.ins(Inst::Select(none, left, place));
+                self.s.flags = Flags::all(Flag::Unknown);
+                self.s.flags.each[Z] = Flag::Zero(a);
                 self.result(d, r)
             }
             Op::SignToDx => {

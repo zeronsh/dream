@@ -44,8 +44,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ if matches!(self.cx.opts.target.arch, Arch::Wasm32 | Arch::Rv64) => true,
             I::ShaHash | I::ShaHashSecond | I::ShaSchedule | I::Sha512Hash | I::Sha512HashSecond | I::Sha512MessageFirst | I::Sha512Schedule => !arm,
             I::ShaRounds | I::ShaMessageSecond => arm,
-            I::MultiplyLow52 | I::MultiplyHigh52 => arm,
-            I::CarrylessLow | I::CarrylessHigh | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound => arm && ty.bytes() > 16,
+            I::MultiplyLow52 | I::MultiplyHigh52 => arm || self.cx.opts.before_avx,
+            I::CarrylessLow | I::CarrylessHigh | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound => (arm || self.cx.opts.before_avx) && ty.bytes() > 16,
             _ => false,
         }
     }
@@ -405,7 +405,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let n = self.b.resize(v[1], ty, false);
                 self.b.bin(if op == I::Rotl { B::Rotl } else { B::Rotr }, v[0], n)
             }
-            I::ExtractBits | I::DepositBits if self.cx.opts.target.arch != Arch::X64 => {
+            I::ExtractBits | I::DepositBits if self.cx.opts.target.arch != Arch::X64 || self.cx.opts.before_avx => {
                 self.b.trap(TrapCode::Unreachable);
                 return self.dead_place(l);
             }
@@ -450,6 +450,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::Trunc => self.b.un(U::FTrunc, v[0]),
             I::Round => self.b.un(U::FRound, v[0]),
             I::Copysign => self.b.bin(B::FCopysign, v[0], v[1]),
+            I::Fma | I::SimdFma if self.cx.opts.before_avx => self.fused(v[0], v[1], v[2]),
             I::Fma | I::SimdFma => self.b.ins(Inst::Fma(v[0], v[1], v[2])),
             I::FloatBits | I::FloatFromBits => self.b.cast(CastOp::Bitcast, ty, v[0]),
 
@@ -688,6 +689,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     _ => target.arch == Arch::A64,
                 };
                 self.b.iconst(Type::B1, is as i64)
+            }
+            I::BeforeAvx => {
+                self.cx.asks_for_the_target(self.frames[self.fr].def);
+                self.b.iconst(Type::B1, self.cx.opts.before_avx as i64)
             }
             I::ForSize => {
                 self.cx.asks_for_the_target(self.frames[self.fr].def);

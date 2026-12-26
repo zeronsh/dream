@@ -1,0 +1,14 @@
+@trusted
+
+use std.c.Foreign
+
+foreign fn sum_of_eight(x: Simd<f32, 8>) -> f32 {
+    x.sum()
+}
+
+fn main()
+    needs Out, Foreign
+{
+    let sum: foreign fn(Simd<f32, 8>) -> f32 = sum_of_eight
+    Out.println("{sum(Simd.splat(2.0))}")
+}

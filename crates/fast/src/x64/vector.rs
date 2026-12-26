@@ -456,7 +456,7 @@ impl Compiler64<'_> {
                 self.release(b);
                 let d = self.result(v);
                 let (p, q) = if matches!(op, SMin | UMin) { (x, y) } else { (y, x) };
-                self.a.v4(vop::VBLENDVPD, l, d, p, q, X0);
+                if self.before_avx { self.blend(d, p, q) } else { self.a.v4(vop::VBLENDVPD, l, d, p, q, X0) }
             }
             _ => self.lanes_bin(v, op, a, b),
         }
@@ -511,7 +511,7 @@ impl Compiler64<'_> {
             }
             return true;
         }
-        if sz < Sz::D {
+        if sz < Sz::D || self.before_avx {
             return false;
         }
         let q = sz == Sz::Q;
@@ -670,7 +670,17 @@ impl Compiler64<'_> {
         };
         self.release(c);
         let d = self.result(v);
+        if self.before_avx {
+            self.a.v3(vop::VPXOR, l, X1, X1, X1);
+            self.a.v3(vop::VPCMPGTB, l, X0, X1, m);
+            return self.blend(d, y, x);
+        }
         self.a.v4(vop::VPBLENDVB, l, d, y, x, m);
+    }
+    fn blend(&mut self, d: Reg, off: Reg, on: Reg) {
+        self.a.v3(vop::VPANDN, L::X, X1, X0, off);
+        self.a.v3(vop::VPAND, L::X, X0, X0, on);
+        self.a.v3(vop::VPOR, L::X, d, X0, X1);
     }
 
     pub fn vec_cast(&mut self, v: Value, op: CastOp, to: Type, a: Value) {
@@ -924,6 +934,10 @@ impl Compiler64<'_> {
             And => self.a.alu(Alu::And, Sz::Q, a, c),
             Or => self.a.alu(Alu::Or, Sz::Q, a, c),
             Xor => self.a.alu(Alu::Xor, Sz::Q, a, c),
+            AndNot if self.before_avx => {
+                self.a.unary(Un1::Not, Sz::Q, c);
+                self.a.alu(Alu::And, Sz::Q, a, c);
+            }
             AndNot => self.a.bmi3(vop::ANDN, Sz::Q, a, c, a),
             Mul => self.a.imul(Sz::Q, a, c),
             Shl | LShr | AShr => {
@@ -1022,7 +1036,7 @@ impl Compiler64<'_> {
         }
         match op {
             Clz => {
-                self.a.lzcnt(w, a, a);
+                if self.before_avx { self.bit_search(true, w, a, Rm::R(a), Reg::RDX) } else { self.a.lzcnt(w, a, a) }
                 if bits < 32 {
                     self.a.alu_imm(Alu::Sub, Sz::D, a, 32 - bits as i32);
                 }
@@ -1031,7 +1045,7 @@ impl Compiler64<'_> {
                 if bits < 32 {
                     self.a.bt_imm(Bt::Set, Sz::D, a, bits as u8);
                 }
-                self.a.tzcnt(w, a, a);
+                if self.before_avx { self.bit_search(false, w, a, Rm::R(a), Reg::RDX) } else { self.a.tzcnt(w, a, a) }
             }
             Popcnt => self.a.popcnt(w, a, a),
             Bswap => {}

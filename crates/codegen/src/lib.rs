@@ -78,7 +78,7 @@ pub fn expand(f: &Function, cx: &Ctx) -> Option<Function> {
     let cx = &cx.of(f);
     let cpu = cx.cpu;
     match cx.target.arch {
-        Arch::X64 => expand_with::<x64::X64>(f, cpu, 0),
+        Arch::X64 => expand_with::<x64::X64>(f, cpu, x64::plain_way(cpu)),
         Arch::A64 => expand_with::<a64::A64>(f, cpu, 0),
         Arch::Rv64 => expand_with::<rv64::Rv64>(f, cpu, rv64::keeps_vectors(f, cx, false) as u8),
         Arch::Wasm32 => None,
@@ -94,12 +94,17 @@ fn expand_with<M: Machine>(f: &Function, cpu: &Cpu, way: u8) -> Option<Function>
 pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
     assert_eq!(cx.cpu.arch, cx.target.arch, "{} is no CPU of {}", cx.cpu.name, cx.target);
     if f.sig.conv == Conv::Interrupt {
+        let widest = match cx.cpu.vector_width() {
+            _ if cx.cpu.features.has(Feature::Avx512f) => dream_x64::L::Z,
+            dream_cpu::Width::B16 => dream_x64::L::X,
+            _ => dream_x64::L::Y,
+        };
         let answer = f.answers_interrupt().expect("the verifier has seen that it only calls");
         let clobbers = (cx.clobbers)(answer.target).unwrap_or(u64::MAX);
         return match cx.target.arch {
             Arch::A64 => dream_a64::interrupt::entry(answer, clobbers),
             Arch::Rv64 | Arch::Wasm32 => unreachable!("no program for {} answers interrupts by itself", cx.target),
-            Arch::X64 => dream_x64::interrupt::entry(answer, clobbers, cx.cpu.features.has(Feature::Avx512f)),
+            Arch::X64 => dream_x64::interrupt::entry(answer, clobbers, widest),
         };
     }
     match cx.target.arch {

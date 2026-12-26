@@ -1074,3 +1074,99 @@ fn only_encodings_that_exist_are_decoded() {
         assert_eq!(bad, 0, "{bad} of {} instructions with {name} do not exist or are others", places.len());
     }
 }
+
+#[test]
+fn instructions_before_avx() {
+    let mut t = T::new();
+    t.a.before_avx = Some(Reg::v(15));
+    let ms = some_mems();
+    let three = [(1, 9), (12, 3), (9, 14)].map(|(a, b)| (Reg::v(a), Reg::v(b)));
+    for (n, o) in ops!(VADDPS VADDPD VMULPS VMULPD VSUBPS VSUBPD VMINPS VMINPD VDIVPS VDIVPD VMAXPS VMAXPD VANDPS VANDPD VANDNPS VANDNPD VORPS VORPD
+        VXORPS VXORPD VHADDPS VHADDPD VADDSUBPS VADDSUBPD VPADDB VPADDW VPADDD VPADDQ VPSUBB VPSUBW VPSUBD VPSUBQ VPADDSB VPADDSW VPADDUSB VPADDUSW
+        VPSUBSB VPSUBSW VPSUBUSB VPSUBUSW VPHADDW VPHADDD VPMULLW VPMULLD VPMULHW VPMULHUW VPMULUDQ VPMULDQ VPMADDWD VPMADDUBSW VPMULHRSW VPAVGB
+        VPAVGW VPSADBW VPMINUB VPMINSW VPMAXUB VPMAXSW VPMINSB VPMINSD VPMINUW VPMINUD VPMAXSB VPMAXSD VPMAXUW VPMAXUD VPSIGNB VPSIGNW VPSIGND
+        VPAND VPANDN VPOR VPXOR VPCMPEQB VPCMPEQW VPCMPEQD VPCMPEQQ VPCMPGTB VPCMPGTW VPCMPGTD VPCMPGTQ
+        VAESENC VAESENCLAST VAESDEC VAESDECLAST VPSHUFB VUNPCKLPS VUNPCKLPD VUNPCKHPS VUNPCKHPD VPUNPCKLBW VPUNPCKLWD VPUNPCKLDQ VPUNPCKLQDQ VPUNPCKHBW VPUNPCKHWD VPUNPCKHDQ VPUNPCKHQDQ
+        VPACKSSWB VPACKSSDW VPACKUSWB VPACKUSDW VPSLLW VPSLLD VPSLLQ VPSRLW VPSRLD VPSRLQ VPSRAW VPSRAD VMOVHLPS VMOVLHPS
+        VADDSS VMULSS VSUBSS VMINSS VDIVSS VMAXSS VSQRTSS VCVTSS2SD VADDSD VMULSD VSUBSD VMINSD VDIVSD VMAXSD VSQRTSD VCVTSD2SS VMOVSS VMOVSD)
+    {
+        for (a, b) in three {
+            t.t(format!("{} {},{}", &n[1..], v(L::X, a), v(L::X, b)), |x| x.v3(o, L::X, a, a, b));
+        }
+    }
+    for (n, o, bytes) in [("addss", vop::VADDSS, 4), ("divsd", vop::VDIVSD, 8), ("cvtss2sd", vop::VCVTSS2SD, 4)] {
+        for (m, s) in &ms {
+            t.t(format!("{n} xmm3,{}{s}", size(bytes)), |x| x.v3(o, L::X, Reg::v(3), Reg::v(3), *m));
+        }
+    }
+    for (n, o) in ops!(VMOVUPS VMOVUPD VMOVAPS VMOVDQU VMOVDQA VSQRTPS VSQRTPD VPABSB VPABSW VPABSD VPTEST VCVTDQ2PS VCVTTPS2DQ VCVTPS2DQ VMOVSHDUP VMOVSLDUP VMOVDDUP
+        VCVTPS2PD VCVTDQ2PD VPMOVSXBW VPMOVSXWD VPMOVSXDQ VPMOVZXBW VPMOVZXWD VPMOVZXDQ VPMOVSXBD VPMOVSXBQ VPMOVSXWQ VPMOVZXBD VPMOVZXBQ VPMOVZXWQ VCVTPD2PS VCVTTPD2DQ VCVTPD2DQ
+        VUCOMISS VUCOMISD VCOMISS VCOMISD VPHMINPOSUW VMOVQ)
+    {
+        for (a, b) in three {
+            t.t(format!("{} {},{}", &n[1..], v(L::X, a), v(L::X, b)), |x| x.v2(o, L::X, a, b));
+        }
+    }
+    for (m, s) in &ms {
+        for (n, o, st, bytes) in [
+            ("movups", vop::VMOVUPS, vop::VMOVUPS_ST, 16),
+            ("movdqu", vop::VMOVDQU, vop::VMOVDQU_ST, 16),
+            ("movss", vop::VMOVSS, vop::VMOVSS_ST, 4),
+            ("movsd", vop::VMOVSD, vop::VMOVSD_ST, 8),
+            ("movq", vop::VMOVQ, vop::VMOVQ_ST, 8),
+            ("movd", vop::VMOVD, vop::VMOVD_ST, 4),
+        ] {
+            t.t(format!("{n} xmm12,{}{s}", size(bytes)), |x| x.v2(o, L::X, Reg::v(12), *m));
+            t.t(format!("{n} {}{s},xmm12", size(bytes)), |x| x.v_st(st, L::X, *m, Reg::v(12)));
+        }
+    }
+    for (n, o) in ops!(VPSHUFD VPSHUFHW VPSHUFLW VROUNDPS VROUNDPD) {
+        for (a, b) in three {
+            t.t(format!("{} {},{},0x9", &n[1..], v(L::X, a), v(L::X, b)), |x| x.v2i(o, L::X, a, b, 9));
+        }
+    }
+    for (n, o) in ops!(VSHUFPS VSHUFPD VPALIGNR VBLENDPS VBLENDPD VPBLENDW VROUNDSS VROUNDSD VINSERTPS) {
+        for (a, b) in three {
+            t.t(format!("{} {},{},0x9", &n[1..], v(L::X, a), v(L::X, b)), |x| x.v3i(o, L::X, a, a, b, 9));
+        }
+    }
+    for (i, c) in ["eq", "lt", "le", "unord", "neq", "nlt", "nle", "ord"].iter().enumerate() {
+        for (s, o) in [("ss", vop::VCMPSS), ("sd", vop::VCMPSD), ("ps", vop::VCMPPS), ("pd", vop::VCMPPD)] {
+            t.t(format!("cmp{c}{s} xmm3,xmm12"), |x| x.v3i(o, L::X, Reg::v(3), Reg::v(3), Reg::v(12), i as u8));
+        }
+    }
+    for g in regs() {
+        let x9 = Reg::v(9);
+        for sz in DQ {
+            let (q, gn) = (sz == Sz::Q, r(sz, g));
+            for (n, o) in ops!(VCVTSI2SS VCVTSI2SD) {
+                t.t(format!("{} xmm9,{gn}", &n[1..]), |x| x.v3(o.wide_if(q), L::X, x9, x9, g));
+            }
+            for (n, o) in ops!(VCVTTSS2SI VCVTTSD2SI VCVTSS2SI VCVTSD2SI) {
+                t.t(format!("{} {gn},xmm9", &n[1..]), |x| x.v2(o.wide_if(q), L::X, g, x9));
+            }
+        }
+        t.t(format!("movd xmm9,{}", r(Sz::D, g)), |x| x.v2(vop::VMOVD, L::X, x9, g));
+        t.t(format!("movd {},xmm9", r(Sz::D, g)), |x| x.v_st(vop::VMOVD_ST, L::X, g, x9));
+        t.t(format!("movq xmm9,{}", r(Sz::Q, g)), |x| x.v2(vop::VMOVQ_GPR, L::X, x9, g));
+        t.t(format!("movq {},xmm9", r(Sz::Q, g)), |x| x.v_st(vop::VMOVQ_GPR_ST, L::X, g, x9));
+        for (n, o, sz) in [("pinsrb", vop::VPINSRB, Sz::D), ("pinsrw", vop::VPINSRW, Sz::D), ("pinsrd", vop::VPINSRD, Sz::D), ("pinsrq", vop::VPINSRQ, Sz::Q)] {
+            t.t(format!("{n} xmm9,{},0x1", r(sz, g)), |x| x.v3i(o, L::X, x9, x9, g, 1));
+        }
+        for (n, o, sz) in [("pextrb", vop::VPEXTRB_ST, Sz::D), ("pextrw", vop::VPEXTRW_ST, Sz::D), ("pextrd", vop::VPEXTRD_ST, Sz::D), ("pextrq", vop::VPEXTRQ_ST, Sz::Q), ("extractps", vop::VEXTRACTPS_ST, Sz::D)] {
+            t.t(format!("{n} {},xmm9,0x1", r(sz, g)), |x| x.v_st_imm(o, L::X, g, x9, 1));
+        }
+        for (n, o) in ops!(VPMOVMSKB VMOVMSKPS VMOVMSKPD) {
+            t.t(format!("{} {},xmm9", &n[1..], r(Sz::D, g)), |x| x.v2(o, L::X, g, x9));
+        }
+    }
+    for (a, b) in three {
+        for (n, s) in [("psrlw", VShift::Wrl), ("psraw", VShift::Wra), ("psllw", VShift::Wll), ("psrld", VShift::Drl), ("psrad", VShift::Dra), ("pslld", VShift::Dll), ("psrlq", VShift::Qrl), ("psllq", VShift::Qll), ("psrldq", VShift::BytesRight), ("pslldq", VShift::BytesLeft)] {
+            t.t(format!("{n} {},0x5", v(L::X, a)), |x| x.v_shift(s, L::X, a, a, 5));
+        }
+        for (n, o) in ops!(VPBLENDVB VBLENDVPS VBLENDVPD) {
+            t.t(format!("{} {},{},xmm0", &n[1..], v(L::X, a), v(L::X, b)), |x| x.blend_by_first(o, a, b));
+        }
+    }
+    t.check("before_avx");
+}

@@ -89,7 +89,7 @@ impl RegSet {
 pub const INT_ARGS: [Reg; 8] = [Reg::RDI, Reg::RSI, Reg::RDX, Reg::RCX, Reg::R8, Reg::R9, Reg::R10, Reg::R11];
 pub const VEC_ARGS: [Reg; 8] = [Reg::v(0), Reg::v(1), Reg::v(2), Reg::v(3), Reg::v(4), Reg::v(5), Reg::v(6), Reg::v(7)];
 pub const INT_RETS: [Reg; 8] = [Reg::RAX, Reg::RDI, Reg::RSI, Reg::RDX, Reg::RCX, Reg::R8, Reg::R9, Reg::R10];
-pub const VEC_RETS: [Reg; 8] = VEC_ARGS;
+pub const VEC_RETS: [Reg; 13] = [Reg::v(0), Reg::v(1), Reg::v(2), Reg::v(3), Reg::v(4), Reg::v(5), Reg::v(6), Reg::v(7), Reg::v(8), Reg::v(9), Reg::v(10), Reg::v(11), Reg::v(12)];
 pub const CHAIN_INT_ARGS: [Reg; Conv::CHAIN_WORDS] = [Reg::RBX, Reg::R14, Reg::R12, Reg::R13, Reg::RBP, Reg::R15, Reg::RDI, Reg::RSI, Reg::R8, Reg::R9, Reg::R10];
 pub const CTX: Reg = Reg::R15;
 pub const MACHINE_ARGS: [Reg; 2] = [Reg::RDX, Reg::RCX];
@@ -108,8 +108,11 @@ pub fn also_saved(conv: Conv) -> RegSet {
     if conv == Conv::Win64 { RegSet::of(&WIN64_ALSO_PUSHED).union(WIN64_SAVED_VECTORS) } else { RegSet::default() }
 }
 
-pub fn room_for_args(conv: Conv, params: &[Param]) -> u32 {
-    if conv == Conv::Chain { Conv::CHAIN_STACK } else { args(conv, params).stack }
+pub const fn chain_stack(before_avx: bool) -> u32 {
+    if before_avx { 2 * Conv::CHAIN_STACK + 32 * Conv::CHAIN_VECTORS as u32 } else { Conv::CHAIN_STACK }
+}
+pub fn room_for_args(conv: Conv, params: &[Param], before_avx: bool) -> u32 {
+    if conv == Conv::Chain { chain_stack(before_avx) } else { args(conv, params).stack }
 }
 
 pub fn lost_in_system(os: Os) -> RegSet {

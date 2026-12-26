@@ -14,12 +14,15 @@ use dream_obj::{Code, EXTERN_PREFIX, Height, Label, Os};
 use dream_x64::Mem;
 use dream_x64::abi::{self, Assigner, CALLEE_SAVED, CALLER_SAVED, CTX, WIN64_ALSO_PUSHED};
 use dream_x64::*;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::thread::LocalKey;
 
+const V13: Reg = Reg::v(13);
 const V14: Reg = Reg::v(14);
 const V15: Reg = Reg::v(15);
 const PUSH_ORDER: [Reg; 6] = [Reg::RBX, Reg::RBP, Reg::R12, Reg::R13, Reg::R14, Reg::R15];
+const HALF: u32 = legalize::LARGEST / 2;
 const PROLOGUE_ROOM: usize = 96;
 const EPILOGUE_ROOM: usize = 32;
 const SYSCALL_CLOBBERS: RegSet =
@@ -156,7 +159,8 @@ impl Machine for X64 {
     const OUT_ALIGN: u32 = 32;
     const LARGEST_TABLE: u128 = u128::MAX;
     const PARTS: &'static [u32] = &[legalize::LARGEST];
-    fn set_target(_: &mut State, a: &mut Asm, target: obj::Target) {
+    fn set_target(_: &mut State, a: &mut Asm, target: obj::Target, before_avx: bool) {
+        a.before_avx = before_avx.then_some(V13);
         a.form = target.form;
         a.os = target.os;
     }
@@ -164,8 +168,22 @@ impl Machine for X64 {
         thread_local!(static IDLE: Idle<X64> = const { Cell::new(None) });
         &IDLE
     }
-    fn expand(f: &Function) -> Option<Function> {
-        f.has_wide_or_masked().then(|| f.halved(true, &|_| false))
+    fn vectors(before_avx: bool) -> u64 {
+        if before_avx { Self::VECS & !bit(V13) } else { Self::VECS }
+    }
+    fn parts(before_avx: bool) -> &'static [u32] {
+        if before_avx { &[legalize::LARGEST, HALF] } else { Self::PARTS }
+    }
+    fn chain_stack(before_avx: bool) -> u32 {
+        abi::chain_stack(before_avx)
+    }
+    fn expand(f: &Function, before_avx: bool) -> Option<Function> {
+        let split = f.has_wide_or_masked().then(|| f.halved(true, &|_| false));
+        let now = split.as_ref().unwrap_or(f);
+        if before_avx && now.has_wider(HALF) { Some(now.halved_to(HALF, true, &|_| false)) } else { split }
+    }
+    fn signature(sig: &Sig, before_avx: bool) -> Cow<'_, Sig> {
+        if before_avx && sig.has_wider(HALF) { Cow::Owned(sig.halved_to(HALF)) } else { Cow::Borrowed(sig) }
     }
     fn clobbers(conv: Conv) -> u64 {
         abi::clobbers(conv).bits()
@@ -633,7 +651,7 @@ impl Frames<X64> for Compiler64<'_> {
     }
     fn copy_whole(&mut self, d: Reg, s: Reg, wide: bool) {
         if d.is_vec() {
-            self.a.vmov(if wide { L::Y } else { L::X }, d, s);
+            self.a.vmov(if wide && !self.before_avx { L::Y } else { L::X }, d, s);
         } else {
             self.a.mov(if wide { Sz::Q } else { Sz::D }, d, s);
         }

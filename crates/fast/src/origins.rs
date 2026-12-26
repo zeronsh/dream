@@ -44,25 +44,26 @@ pub struct Origins {
     raised: Vec<Option<Origin>>,
 }
 
-pub fn compile_with_origins(target: Target, m: &Module, id: FuncId, f: &Function) -> (Code, Origins) {
+pub fn compile_with_origins(target: Target, m: &Module, id: FuncId, f: &Function, before_avx: bool) -> (Code, Origins) {
     match target.arch {
-        Arch::X64 => compile::<X64>(m, id, f, target),
-        Arch::A64 => compile::<A64>(m, id, f, target),
-        Arch::Rv64 => compile::<Rv64>(m, id, f, target),
+        Arch::X64 => compile::<X64>(m, id, f, target, before_avx),
+        Arch::A64 => compile::<A64>(m, id, f, target, before_avx),
+        Arch::Rv64 => compile::<Rv64>(m, id, f, target, before_avx),
         Arch::Wasm32 => unreachable!("a WebAssembly module is not written by this part of the compiler"),
     }
 }
 
-fn compile<M: Machine>(m: &Module, id: FuncId, f: &Function, target: Target) -> (Code, Origins)
+fn compile<M: Machine>(m: &Module, id: FuncId, f: &Function, target: Target, before_avx: bool) -> (Code, Origins)
 where
     for<'a> Compiler<'a, M>: Backend<M>,
 {
     if f.frame_never_fits() {
-        return compile::<M>(m, id, &f.overflowing(), target);
+        return compile::<M>(m, id, &f.overflowing(), target, before_avx);
     }
-    let splits = M::split(f);
+    let splits = M::split(f, before_avx);
     let mut c = Compiler::<M>::new(m, id, splits.last().map_or(f, |s| &s.0));
-    M::set_target(&mut c.own, &mut c.a, target);
+    M::set_target(&mut c.own, &mut c.a, target, before_avx);
+    c.before_avx = before_avx;
     c.tables = target.has_tables();
     c.origins = Some(Box::default());
     let code = c.run();

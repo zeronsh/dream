@@ -816,6 +816,14 @@ fn builds_made_for_size_equal_clean_builds_after_edits() {
 }
 
 #[test]
+fn builds_for_processors_before_avx_equal_clean_builds_after_edits() {
+    const BEFORE_AVX: [&[&str]; 2] = [&["build", "--debug", "--target=x86_64-linux", "--cpu=x86-64-v2"], &["build", "--release", "--target=x86_64-linux", "--cpu=x86-64-v2"]];
+    let corpus = corpus_files();
+    let quick = campaign("edits-before-avx", 24, 10, &BEFORE_AVX, in_a_file(edit_body), |i| if i % 3 == 0 { several_modules() } else { by_name(&corpus, i) });
+    assert!(quick > 0.7, "{quick}");
+}
+
+#[test]
 fn an_editor_sees_the_same_errors_and_colors_with_and_without_the_last_state() {
     let corpus = corpus_files();
     let quick = campaign("edits-editor", 40, 20, &[EDITOR], edit_items, |i| if i % 3 == 0 { several_modules() } else { by_name(&corpus, i) });

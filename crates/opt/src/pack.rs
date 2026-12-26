@@ -853,6 +853,9 @@ fn times_as_long(cpu: &Cpu, op: &Inst, ty: Type, bytes: u32) -> f32 {
         (_, Type::F64) => dream_cpu::Kind::FDiv64,
         _ => dream_cpu::Kind::FDiv32,
     };
+    if !cpu.supports(kind, dream_cpu::Width::of_bytes(bytes)) {
+        return bytes as f32 / 16.0;
+    }
     cpu.busy(kind, dream_cpu::Width::of_bytes(bytes)) as f32 / cpu.busy(kind, dream_cpu::Width::B16) as f32
 }
 

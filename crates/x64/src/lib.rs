@@ -2,7 +2,7 @@ pub mod abi;
 pub mod asm;
 pub mod decode;
 pub mod interrupt;
-mod shape;
+pub mod shape;
 
 pub use dream_obj as obj;
 pub use abi::{Reg, RegSet};

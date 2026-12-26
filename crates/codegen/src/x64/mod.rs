@@ -1,4 +1,5 @@
 mod address;
+mod before_avx;
 pub mod emit;
 mod expand;
 pub mod memory;
@@ -25,6 +26,12 @@ use std::cell::RefCell;
 use std::thread::LocalKey;
 
 pub const MASK_TEMP: R = R::k(0);
+pub const WITH_MASKS: u8 = 1;
+pub const BEFORE_AVX: u8 = 2;
+
+pub fn plain_way(cpu: &Cpu) -> u8 {
+    if cpu.has_avx() { 0 } else { BEFORE_AVX }
+}
 
 pub type MInst = crate::mir::MInst<X64>;
 
@@ -67,6 +74,7 @@ pub enum Op {
     Popcnt,
     Lzcnt,
     Tzcnt,
+    BitSearch,
     BtImm,
     Bt,
     Bls,
@@ -197,13 +205,34 @@ impl Machine for X64 {
     const JUMPS_THROUGH_MEMORY: bool = true;
     const TELLS_JUMPS_APART: bool = true;
     fn expand(f: &Function, cpu: &Cpu, way: u8) -> Option<Function> {
-        expand::expand(f, cpu, way > 0)
+        if way == BEFORE_AVX { expand::before_avx(f, cpu) } else { expand::expand(f, cpu, way > 0) }
     }
     fn needs_expansion(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> bool {
         expand::needed(f, cpu, wide, cold, op)
     }
     fn ways(_: &Module, f: &Function, cx: &Ctx) -> &'static [u8] {
-        if f.has_wide_or_masked() && wide::has_masks(cx.cpu) { &[1] } else { &[0] }
+        if !cx.cpu.has_avx() {
+            &[BEFORE_AVX]
+        } else if f.has_wide_or_masked() && wide::has_masks(cx.cpu) {
+            &[WITH_MASKS]
+        } else {
+            &[0]
+        }
+    }
+    fn withheld(way: u8) -> RegSet {
+        if way == BEFORE_AVX { Self::MASK_TEMP.union(RegSet::of([Self::COPY_TEMP])) } else { Self::MASK_TEMP }
+    }
+    fn part_of(way: u8) -> u32 {
+        [32, 64, 16][way as usize]
+    }
+    fn chain_stack(way: u8) -> u32 {
+        abi::chain_stack(way == BEFORE_AVX)
+    }
+    fn is_wide(way: u8) -> bool {
+        way == WITH_MASKS
+    }
+    fn halves_arguments(way: u8) -> bool {
+        way == BEFORE_AVX
     }
     fn may_gain_by_masks(f: &Function, cpu: &Cpu) -> bool {
         wide::has_masks(cpu) && !f.has_wide_or_masked() && wide::changes_lanes_of_masks(f)
@@ -275,7 +304,7 @@ impl Machine for X64 {
     fn writes_flags(i: &MInst) -> bool {
         use Op::*;
         match i.op {
-            Alu | Carry | MAlu | MAluImm | AddImm | Add | Cmp | CmpImm | MCmp | Test | TestImm | Imul | ImulImm | Mul1 | Div1 | ShiftImm | ShiftCl | Neg | Popcnt | Lzcnt | Tzcnt | BtImm | Bt | Bls | VCmp | TwiceTheHalf => true,
+            Alu | Carry | MAlu | MAluImm | AddImm | Add | Cmp | CmpImm | MCmp | Test | TestImm | Imul | ImulImm | Mul1 | Div1 | ShiftImm | ShiftCl | Neg | Popcnt | Lzcnt | Tzcnt | BitSearch | BtImm | Bt | Bls | VCmp | TwiceTheHalf => true,
             Call | CallInd | Syscall | Privileged | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | RepMovs | RepStos | SwitchStack | Mfence | Machine | MachineOnStack => true,
             Bmi3 => i.vop == vop::ANDN,
             ThreadPtr => i.sub == 1,

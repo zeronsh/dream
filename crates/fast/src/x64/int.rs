@@ -42,6 +42,9 @@ impl Integers<X64> for Compiler64<'_> {
                     self.release(b);
                     return self.define(v, d);
                 }
+                if self.before_avx {
+                    return self.without_bits(v, w, a, b);
+                }
                 let rb = self.reg(b);
                 let ra = self.rm(a);
                 self.release(a);
@@ -55,7 +58,7 @@ impl Integers<X64> for Compiler64<'_> {
                 if let Some(c) = self.iconst_of(b) {
                     let c = c as u32 & (bits - 1);
                     let right = if op == Rotr { c } else { (bits - c) & (bits - 1) };
-                    if bits >= 32 {
+                    if bits >= 32 && !self.before_avx {
                         let ra = self.rm(a);
                         self.release(a);
                         self.release(b);
@@ -193,15 +196,24 @@ impl Integers<X64> for Compiler64<'_> {
                     let Rm::R(t) = x else { unreachable!() };
                     self.a.bt_imm(Bt::Set, Sz::D, t, bits as u8);
                 }
-                let d = self.result(v);
+                let never_found = (self.before_avx && op != Popcnt).then(|| self.gpr_temp());
+                let d = if never_found.is_some() {
+                    let d = self.alloc_for(v);
+                    self.define(v, d);
+                    d
+                } else {
+                    self.result(v)
+                };
                 match op {
                     Clz => {
-                        self.a.lzcnt(w, d, x);
+                        if let Some(t) = never_found { self.bit_search(true, w, d, x, t) } else { self.a.lzcnt(w, d, x) }
                         if bits < 32 {
                             self.a.alu_imm(Alu::Sub, Sz::D, d, 32 - bits as i32);
                         }
                     }
-                    Ctz => self.a.tzcnt(w, d, x),
+                    Ctz => {
+                        if let Some(t) = never_found { self.bit_search(false, w, d, x, t) } else { self.a.tzcnt(w, d, x) }
+                    }
                     _ => self.a.popcnt(w, d, x),
                 }
             }
@@ -499,6 +511,9 @@ impl Compiler64<'_> {
             Mul | And | UMin | SMax => self.alu(v, Alu::And, Sz::D, a, b),
             Or | UMax | SMin | UAddSat | SAddSat => self.alu(v, Alu::Or, Sz::D, a, b),
             AndNot | USubSat | SSubSat => {
+                if self.before_avx {
+                    return self.without_bits(v, Sz::D, a, b);
+                }
                 let rb = self.reg(b);
                 let ra = self.reg(a);
                 self.release(a);
@@ -661,6 +676,22 @@ impl Compiler64<'_> {
             self.release(b);
             return self.define(v, d);
         }
+        if self.before_avx {
+            self.into_fixed(b, Reg::RCX);
+            if bits < 32 {
+                self.a.alu_imm(Alu::And, Sz::D, Reg::RCX, bits as i32 - 1);
+            }
+            let d = if extend {
+                let t = self.extended(a, op == BinOp::AShr);
+                self.release(a);
+                t
+            } else {
+                self.take(a, v)
+            };
+            self.a.shift_cl(kind, w, d);
+            self.release(b);
+            return self.define(v, d);
+        }
         let mut count = self.reg(b);
         if bits < 32 {
             let t = self.gpr_temp();
@@ -735,6 +766,27 @@ impl Compiler64<'_> {
         let sz = Sz::of(self.inf(a).ty);
         if signed { self.a.movsx(sz, Sz::Q, r, r) } else { self.a.movzx(sz, r, r) }
         r
+    }
+
+    fn without_bits(&mut self, v: Value, w: Sz, a: Value, b: Value) {
+        let t = self.gpr_temp();
+        let o = self.rm(b);
+        self.a.mov(w, t, o);
+        self.a.unary(Un1::Not, w, t);
+        let o = self.rm(a);
+        self.a.alu(Alu::And, w, t, o);
+        self.release(a);
+        self.release(b);
+        self.define(v, t);
+    }
+    pub fn bit_search(&mut self, down: bool, w: Sz, d: Reg, x: Rm, t: Reg) {
+        let bits = w.bits() as i64;
+        self.a.mov_imm(t, if down { 2 * bits - 1 } else { bits });
+        self.a.bit_search(down, w, d, x);
+        self.a.cmov(Cond::E, w, d, t);
+        if down {
+            self.a.alu_imm(Alu::Xor, Sz::D, d, bits as i32 - 1);
+        }
     }
 
     pub fn reverse_bits(&mut self, d: Reg, w: Sz) {

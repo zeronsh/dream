@@ -5,11 +5,11 @@
 mod machine;
 
 use dream_codegen::{Ctx, compile, features_used};
-use dream_cpu::{Cpu, Features};
+use dream_cpu::{Arch, Cpu, Features};
 use dream_fast::jit::{Edge, Exit, Jit, between_guard_pages};
 use dream_interp::diff::{Execute, FUZZ_LIMITS, Native, check_native, run, well_defined};
 use dream_interp::fuzz::{Case, MEM_ALIGN};
-use dream_ir::{FuncId, Module};
+use dream_ir::{DigestOp, FuncId, Inst, Module, Sig, Type};
 use dream_opt::ipo::CallGraph;
 use dream_obj::{Code, Target};
 use dream_validate::Report;
@@ -55,7 +55,7 @@ pub fn compile_mixed(m: &Module, cpu: &Cpu, withheld_registers: u32, debug: &dyn
     for &id in (0..components.len()).flat_map(|c| components.members(c)) {
         let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map(|c| c.clobbers);
         let body = m.bodies[id].as_ref().unwrap();
-        let code = if debug(id) { dream_fast::compile_for(target, m, id, body) } else { compile(m, id, body, &Ctx { small: id.0 % 4 == 3, clobbers: &clobbers, check: true, cpu, withheld_registers, target, scalar_calls }) };
+        let code = if debug(id) { dream_fast::compile_on(target, cpu.arch == Arch::X64 && !cpu.has_avx(), m, id, body) } else { compile(m, id, body, &Ctx { small: id.0 % 4 == 3, clobbers: &clobbers, check: true, cpu, withheld_registers, target, scalar_calls }) };
         done[id.0 as usize] = Some(code);
     }
     done
@@ -64,9 +64,18 @@ pub fn compile_mixed(m: &Module, cpu: &Cpu, withheld_registers: u32, debug: &dyn
 fn size(m: &Module) -> u32 {
     m.bodies.iter().flatten().map(|b| b.insts.len()).sum::<usize>() as u32
 }
+const HALVES_IN_RESULTS: u32 = 13;
+const HALVES_IN_RESULTS_OF_C: u32 = 2;
+
+pub fn fits(cpu: &Cpu, m: &Module) -> bool {
+    let is_newer = |i: &Inst| matches!(i, Inst::Fma(..) | Inst::Digest(DigestOp::MulLow52 | DigestOp::MulHigh52 | DigestOp::ExtractBits | DigestOp::DepositBits, ..));
+    let halves = |tys: &[Type]| tys.iter().filter(|t| !t.is_gpr()).map(|t| t.bytes().div_ceil(16)).sum::<u32>();
+    let returns = |s: &Sig| halves(&s.rets).max(s.errs.as_deref().map_or(0, halves)) <= if s.conv.is_own() { HALVES_IN_RESULTS } else { HALVES_IN_RESULTS_OF_C };
+    cpu.arch != Arch::X64 || cpu.has_avx() || m.decls.iter().map(|d| &d.sig).chain(m.sigs.iter()).all(returns) && !m.bodies.iter().flatten().any(|f| f.insts.iter().any(|i| is_newer(&i.op)))
+}
 fn varied_cpu(m: &Module, turn: usize) -> &'static Cpu {
-    let cpus = runnable();
-    cpus[(size(m) as usize / 7 + turn) % cpus.len()]
+    let cpus: Vec<_> = runnable().into_iter().filter(|c| fits(c, m)).collect();
+    if cpus.is_empty() { Target::host().baseline() } else { cpus[(size(m) as usize / 7 + turn) % cpus.len()] }
 }
 fn withheld(m: &Module) -> u32 {
     let size = size(m);
@@ -76,7 +85,8 @@ fn withheld(m: &Module) -> u32 {
 const MOST_WITHHELD: u32 = 7;
 #[cfg(target_arch = "x86_64")]
 fn check_code(m: &Module, code: &[Option<Code>], cpu: &'static Cpu, report: &Report) -> Result<(), String> {
-    dream_validate::Machine { m, code, helpers: &[], expand: Some(&|f| dream_codegen::expand(f, &Ctx { cpu, ..Ctx::default() })), system: dream_obj::Target::host().os }.check_all(report, BACKEND)
+    let halved = (!cpu.has_avx()).then(|| m.halved_to(16));
+    dream_validate::Machine { m, code, helpers: &[], expand: Some(&|f| dream_codegen::expand(f, &Ctx { cpu, ..Ctx::default() })), system: dream_obj::Target::host().os, halved: halved.as_ref() }.check_all(report, BACKEND)
 }
 #[cfg(target_arch = "aarch64")]
 const MOST_WITHHELD: u32 = 19;
@@ -159,7 +169,7 @@ pub fn agree(module: Module, entry: FuncId, mem: Vec<u8>) -> Result<(), String> 
 }
 
 pub fn agree_on(module: Module, entry: FuncId, memories: impl IntoIterator<Item = Vec<u8>>) -> Result<(), String> {
-    let compiled: Vec<(&Cpu, OnceCell<Vec<Option<Code>>>)> = runnable().into_iter().map(|cpu| (cpu, OnceCell::new())).collect();
+    let compiled: Vec<(&Cpu, OnceCell<Vec<Option<Code>>>)> = runnable().into_iter().filter(|cpu| fits(cpu, &module)).map(|cpu| (cpu, OnceCell::new())).collect();
     let mut c = Case { module, entry, mem: vec![] };
     for mem in memories {
         c.mem = mem;

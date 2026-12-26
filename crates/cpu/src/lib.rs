@@ -146,7 +146,7 @@ pub struct Cpu {
     costs: Vec<[Option<Cost>; 3]>,
 }
 
-const TABLES: [(&str, &str); 22] = [
+const TABLES: [(&str, &str); 23] = [
     ("x86-64-v3", include_str!("../tables/x86-64-v3.cost")),
     (WASM, include_str!("../tables/wasm.cost")),
     ("znver3", include_str!("../tables/znver3.cost")),
@@ -169,8 +169,10 @@ const TABLES: [(&str, &str); 22] = [
     (APPLE_A12, include_str!("../tables/apple-a12.cost")),
     (RV64GC, include_str!("../tables/rv64gc.cost")),
     (RVA23, include_str!("../tables/rva23.cost")),
+    (X86_64_V2, include_str!("../tables/x86-64-v2.cost")),
 ];
 const ICELAKE: &str = "icelake";
+pub const X86_64_V2: &str = "x86-64-v2";
 pub const ARMV8: &str = "armv8-a";
 pub const WASM: &str = "wasm";
 pub const APPLE_A12: &str = "apple-a12";
@@ -191,6 +193,7 @@ const fn are_equal(a: &[u8], b: &[u8]) -> bool {
 pub struct CpuName(u8);
 impl CpuName {
     pub const BASELINE: CpuName = CpuName::at("x86-64-v3");
+    const X86_64_V2: CpuName = CpuName::at(X86_64_V2);
     pub const WASM: CpuName = CpuName::at(WASM);
     pub const ARMV8: CpuName = CpuName::at(ARMV8);
     pub const APPLE_M1: CpuName = CpuName::at(APPLE_M1);
@@ -206,6 +209,9 @@ impl CpuName {
     }
     pub fn of(cpu: &Cpu) -> CpuName {
         CpuName(TABLES.iter().position(|t| t.0 == cpu.name).unwrap() as u8)
+    }
+    pub fn is_before_avx(self) -> bool {
+        self == CpuName::X86_64_V2
     }
     pub fn as_str(self) -> &'static str {
         TABLES[self.0 as usize].0
@@ -253,6 +259,9 @@ impl Cpu {
         let model = detect::model();
         let base = Cpu::named(detect::BASELINE).unwrap();
         let missing = base.features.minus(have);
+        if !missing.is_empty() && cfg!(target_arch = "x86_64") && Features::V2.minus(have).is_empty() {
+            return Ok(Cpu::named(X86_64_V2).unwrap());
+        }
         if !missing.is_empty() {
             return Err(missing);
         }
@@ -260,9 +269,12 @@ impl Cpu {
         Ok(if cpu.features.minus(have).is_empty() { cpu } else { base })
     }
 
+    pub fn has_avx(&self) -> bool {
+        self.features.has(Feature::Avx)
+    }
     pub fn newer(&self) -> &Cpu {
         let newer = Cpu::named(ICELAKE).unwrap();
-        if self.arch != newer.arch || newer.features.minus(self.features).is_empty() { self } else { newer }
+        if self.arch != newer.arch || !self.has_avx() || newer.features.minus(self.features).is_empty() { self } else { newer }
     }
 
     pub fn vector_bytes(&self) -> u32 {
@@ -285,7 +297,7 @@ impl Cpu {
         }
     }
     pub fn vector_width(&self) -> Width {
-        if self.arch == Arch::X64 { Width::B32 } else { Width::B16 }
+        if self.arch == Arch::X64 && self.has_avx() { Width::B32 } else { Width::B16 }
     }
     pub fn registers_of_a_loop(&self) -> (usize, usize) {
         if matches!(self.arch, Arch::A64 | Arch::Rv64) { (24, 30) } else { (13, 15) }

@@ -24,44 +24,49 @@ use std::sync::LazyLock;
 
 pub(crate) const NONE: u32 = u32::MAX;
 
-pub fn expand(f: &Function) -> Option<Function> {
-    x64::X64::expand(f)
+pub fn expand(f: &Function, before_avx: bool) -> Option<Function> {
+    x64::X64::expand(f, before_avx)
 }
 
 pub fn compile(m: &Module, id: FuncId, f: &Function) -> Code {
-    compile_with::<x64::X64>(m, id, f, Target::X64_LINUX)
+    compile_with::<x64::X64>(m, id, f, Target::X64_LINUX, false)
 }
 
 pub fn compile_for(target: Target, m: &Module, id: FuncId, f: &Function) -> Code {
+    compile_on(target, false, m, id, f)
+}
+
+pub fn compile_on(target: Target, before_avx: bool, m: &Module, id: FuncId, f: &Function) -> Code {
     if f.sig.conv == Conv::Interrupt {
         let answer = f.answers_interrupt().expect("the verifier has seen that it only calls");
         return match target.arch {
             Arch::A64 => dream_a64::interrupt::entry(answer, u64::MAX),
-            Arch::X64 => dream_x64::interrupt::entry(answer, u64::MAX, false),
+            Arch::X64 => dream_x64::interrupt::entry(answer, u64::MAX, if before_avx { dream_x64::L::X } else { dream_x64::L::Y }),
             _ => unreachable!("no program for {target} answers interrupts by itself"),
         };
     }
     match target.arch {
-        Arch::X64 => compile_with::<x64::X64>(m, id, f, target),
-        Arch::A64 => compile_with::<a64::A64>(m, id, f, target),
-        Arch::Rv64 => compile_with::<rv64::Rv64>(m, id, f, target),
+        Arch::X64 => compile_with::<x64::X64>(m, id, f, target, before_avx),
+        Arch::A64 => compile_with::<a64::A64>(m, id, f, target, before_avx),
+        Arch::Rv64 => compile_with::<rv64::Rv64>(m, id, f, target, before_avx),
         Arch::Wasm32 => unreachable!("a WebAssembly module is not written by this part of the compiler"),
     }
 }
 
-fn compile_with<M: Machine>(m: &Module, id: FuncId, f: &Function, target: Target) -> Code
+fn compile_with<M: Machine>(m: &Module, id: FuncId, f: &Function, target: Target, before_avx: bool) -> Code
 where
     for<'a> Compiler<'a, M>: Backend<M>,
 {
     if f.frame_never_fits() {
-        return compile_with(m, id, &f.overflowing(), target);
+        return compile_with(m, id, &f.overflowing(), target, before_avx);
     }
-    let expanded = M::expand(f);
+    let expanded = M::expand(f, before_avx);
     let f = expanded.as_ref().unwrap_or(f);
     static EMPTY: LazyLock<(Module, Function)> = LazyLock::new(Default::default);
     let idle = M::idle().take().unwrap_or_else(|| Box::new(Compiler::new(&EMPTY.0, FuncId(0), &EMPTY.1)));
     let mut c = Compiler::rebind(idle, m, id, f);
-    M::set_target(&mut c.own, &mut c.a, target);
+    M::set_target(&mut c.own, &mut c.a, target, before_avx);
+    c.before_avx = before_avx;
     c.tables = target.has_tables();
     let code = c.run();
     M::idle().set(Some(Compiler::rebind(c, &EMPTY.0, FuncId(0), &EMPTY.1)));
@@ -97,6 +102,7 @@ pub(crate) struct Compiler<'a, M: Machine> {
     locked: u64,
     used: u64,
     gprs: u64,
+    vectors: u64,
     loop_regs: u64,
     clock: u32,
     cur: u32,
@@ -120,6 +126,7 @@ pub(crate) struct Compiler<'a, M: Machine> {
     keeps_flags: bool,
     packs_args: bool,
     tables: bool,
+    before_avx: bool,
     shares_epilogue: bool,
     returns_at_end: bool,
     origins: Option<Box<Origins>>,
@@ -158,6 +165,7 @@ where
             locked: 0,
             used: 0,
             gprs: M::GPRS,
+            vectors: M::VECS,
             loop_regs: 0,
             clock: 0,
             cur: 0,
@@ -181,6 +189,7 @@ where
             keeps_flags: false,
             packs_args: false,
             tables: true,
+            before_avx: false,
             shares_epilogue: false,
             returns_at_end: false,
             origins: None,
@@ -204,6 +213,7 @@ where
         self.locked = 0;
         self.used = 0;
         self.gprs = M::GPRS;
+        self.vectors = M::vectors(self.before_avx);
         self.loop_regs = 0;
         self.clock = 0;
         self.cur = 0;

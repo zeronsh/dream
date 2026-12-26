@@ -277,8 +277,8 @@ impl<M: Machine> Expander<'_, M> {
             }
             AShr if sb == 8 => {
                 let sign = self.splat(ty, i64::MIN);
-                let m = self.b.bin(LShr, sign, y);
-                let t = self.b.bin(LShr, x, y);
+                let m = self.shift(LShr, sign, y);
+                let t = self.shift(LShr, x, y);
                 let t = self.b.bin(Xor, t, m);
                 Inst::Bin(Sub, t, m)
             }
@@ -288,7 +288,7 @@ impl<M: Machine> Expander<'_, M> {
                 let m = self.splat(ty, bits - 1);
                 let y = self.b.bin(And, y, m);
                 let (a, n) = (self.b.cast(ext, wide, x), self.b.cast(CastOp::Zext, wide, y));
-                let r = self.b.bin(o, a, n);
+                let r = self.shift(o, a, n);
                 Inst::Cast(CastOp::Trunc, ty, r)
             }
             SMulHi | UMulHi if sb == 1 => {

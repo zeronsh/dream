@@ -97,10 +97,11 @@ pub(crate) struct Seen {
     pub system: Option<u32>,
     pub raw: bool,
     pub apart: bool,
+    pub newer: Option<(String, u32)>,
 }
 impl Seen {
     pub(crate) fn new() -> Seen {
-        Seen { regs: vec![], changed: vec![], names: vec![], implied: vec![], jumps: false, stack: None, memory: None, writes: None, system: None, raw: false, apart: false }
+        Seen { regs: vec![], changed: vec![], names: vec![], implied: vec![], jumps: false, stack: None, memory: None, writes: None, system: None, raw: false, apart: false, newer: None }
     }
 }
 
@@ -721,6 +722,11 @@ fn shown(s: &[Shape]) -> String {
     s.iter().map(one).collect::<Vec<String>>().join("|")
 }
 
+fn is_newer(name: &str, bytes: &[u8]) -> bool {
+    let first = bytes.iter().find(|b| !matches!(b, 0x26 | 0x2e | 0x36 | 0x3e | 0x64 | 0x65 | 0x67));
+    matches!(name, "lzcnt" | "tzcnt" | "movbe") || matches!(first, Some(0xc4 | 0xc5 | 0x62))
+}
+
 pub(crate) fn assemble(text: &str, operands: &[Operand], regs: &[Reg], consts: &[(String, i64)]) -> R<(Vec<u8>, Seen)> {
     let lines = lines(text)?;
     let labels: Vec<String> = lines.iter().filter_map(|l| if let [(Tok::Word(w), _), (Tok::Sign(':'), _), ..] = &l[..] { Some(w.clone()) } else { None }).collect();
@@ -856,6 +862,9 @@ pub(crate) fn assemble(text: &str, operands: &[Operand], regs: &[Reg], consts: &
                 choose(name, forms, &args, &d, at)?
             }
         };
+        if p.seen.newer.is_none() && is_newer(name, &bytes) {
+            p.seen.newer = Some((name.into(), at));
+        }
         let (reads, writes) = implied(name, repeats, args.len());
         let known: &'static str = table().get_key_value(name).map_or("", |k| k.0);
         for r in reads.iter().chain(writes) {

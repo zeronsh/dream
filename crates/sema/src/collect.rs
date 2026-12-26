@@ -130,7 +130,7 @@ impl Imports {
 pub const PROOF_FILE: &str = ".proof.dream";
 pub const PROOF: &str = "#proof";
 const NO_BITS: &str = "only a field of a `foreign struct` has a number of bits, because C decides where they lie; a type of your own keeps them in a number, with functions that read and write its parts";
-const HARMLESS_INTRINSICS: [&str; 20] = ["on_cores", "by_cores", "on_ios", "on_android", "on_freebsd", "on_bsd", "on_arm", "on_riscv", "on_x64", "on_macos", "on_windows", "pause", "size_of", "align_of", "type_name", "is_copy", "is_linear", "likely", "unlikely", "cycle_count"];
+const HARMLESS_INTRINSICS: [&str; 21] = ["before_avx", "on_cores", "by_cores", "on_ios", "on_android", "on_freebsd", "on_bsd", "on_arm", "on_riscv", "on_x64", "on_macos", "on_windows", "pause", "size_of", "align_of", "type_name", "is_copy", "is_linear", "likely", "unlikely", "cycle_count"];
 
 fn works_with_pointers(a: &Ast, item: &ItemKind) -> bool {
     let ItemKind::Fn(f) = item else { return false };

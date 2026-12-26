@@ -1,0 +1,13 @@
+@trusted
+
+asm x64 fn twice(a: Simd<u32, 8>) -> (a: Simd<u32, 8>)
+    pure
+{
+    vpaddd a, a, a
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{twice(Simd.splat(2)):?}")
+}

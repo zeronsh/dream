@@ -213,7 +213,37 @@ pub fn code(target: Target) -> &'static [u8] {
 }
 
 fn needs_more(options: &Options) -> bool {
-    options.needs.minus(Features::V3) != Features::NONE
+    is_before_avx(options) || options.needs.minus(Features::V3) != Features::NONE
+}
+
+fn is_before_avx(options: &Options) -> bool {
+    !options.needs.has(Feature::Avx)
+}
+
+const READS_SAVED_REGISTERS: [u8; 3] = [0x0f, 0x01, 0xd0];
+const JUMPS_IF_THEY_CANNOT_BE_READ: u8 = 0x73;
+const NONE_ARE_SAVED: [u8; 3] = [0x31, 0xc0, 0x90];
+const CLEARS_UPPER_HALVES: [u8; 3] = [0xc5, 0xf8, 0x77];
+const NOTHING: [u8; 3] = [0x0f, 0x1f, 0x00];
+const PROBE: [u8; 9] = [0xb8, 1, 0, 0, 0, 0xf3, 0x0f, 0xbd, 0xc0];
+const END_OF_PROBE: [u8; 3] = [0xc5, 0xfc, 0x77];
+
+fn put_before_avx(code: &mut [u8]) {
+    if let Some(at) = code.windows(PROBE.len()).position(|w| w == PROBE) {
+        let len = code[at..].windows(END_OF_PROBE.len()).position(|w| w == END_OF_PROBE).expect("the probe ends") + END_OF_PROBE.len();
+        code[at..at + 2].copy_from_slice(&[0xeb, len as u8 - 2]);
+        code[at + 2..at + len].fill(0x90);
+    }
+    for at in 4..code.len() - 2 {
+        let now: [u8; 3] = code[at..at + 3].try_into().unwrap();
+        let then = match now {
+            READS_SAVED_REGISTERS if code[at - 4] != JUMPS_IF_THEY_CANNOT_BE_READ => NONE_ARE_SAVED,
+            CLEARS_UPPER_HALVES => NOTHING,
+            [0xc5, upper @ (0xf8 | 0x78), moves @ (0x28 | 0x29)] => [if upper == 0xf8 { 0x40 } else { 0x44 }, 0x0f, moves],
+            _ => continue,
+        };
+        code[at..at + 3].copy_from_slice(&then);
+    }
 }
 
 fn end_of_params(target: Target) -> usize {
@@ -267,6 +297,9 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
     let code = code(target);
     let kept = out.len().min(code.len());
     out[..kept].copy_from_slice(&code[..kept]);
+    if target.arch == Arch::X64 && is_before_avx(options) {
+        put_before_avx(&mut out[..kept]);
+    }
     if target.arch == Arch::X64 && out.len() > code.len() {
         out[code.len()..].copy_from_slice(&needs(target.arch, options));
     }
@@ -370,7 +403,9 @@ fn needs(arch: Arch, options: &Options) -> Vec<u8> {
         need(leaf as u8, bit, f.name());
     }
     if arch == Arch::X64 {
-        need(SAVED_REGISTERS, YMM_SAVED, "a system that saves the AVX registers");
+        if features.has(Feature::Avx) {
+            need(SAVED_REGISTERS, YMM_SAVED, "a system that saves the AVX registers");
+        }
         if features.has(Feature::Avx512f) {
             need(SAVED_REGISTERS, ZMM_SAVED, "a system that saves the AVX-512 registers");
         }
@@ -426,6 +461,23 @@ mod tests {
         assert_eq!([system as u64, leave as u64], [SYSTEM_ON_ARM, LEAVE_ON_ARM]);
         assert_eq!(IMPORTS[CALL_WRITE_ON_ARM as usize], "write");
         (unsafe { std::slice::from_raw_parts(&raw const dream_start_begin, size) }, params)
+    }
+
+    #[test]
+    fn the_start_up_code_runs_before_avx() {
+        let all = [X86_64, X86_64_HOSTED, X86_64_LIBRARY, X86_64_FREEBSD, X86_64_FREEBSD_HOSTED, X86_64_FREEBSD_LIBRARY, X86_64_WINDOWS, X86_64_WINDOWS_LIBRARY, X86_64_BARE, X86_64_ANDROID_HOSTED, X86_64_ANDROID_LIBRARY];
+        let has = |code: &[u8], bytes: &[u8]| code.windows(bytes.len()).filter(|w| *w == bytes).count();
+        for code in all {
+            let mut old = code.to_vec();
+            put_before_avx(&mut old);
+            let reads = |code: &[u8]| (4..code.len() - 2).filter(|at| code[*at..at + 3] == READS_SAVED_REGISTERS && code[at - 4] != JUMPS_IF_THEY_CANNOT_BE_READ).count();
+            assert_eq!(reads(&old), 0);
+            for newer in [&[0xf3, 0x0f, 0xbd][..], &[0xf3, 0x0f, 0xbc], &[0x0f, 0x38, 0xf0], &[0xc4, 0xe2], &[0xc4, 0xe3], &[0xc5, 0xf8], &[0xc5, 0xfc], &[0xc5, 0xfd], &[0xc5, 0x78, 0x28], &[0xc5, 0x78, 0x29]] {
+                assert_eq!(has(&old, newer), 0, "{newer:02x?}");
+            }
+            let moved = |code: &[u8], first: [u8; 2]| (0..code.len() - 3).filter(|at| code[*at] == first[0] && (code[at + 1] == first[1]) && matches!(code[at + 2], 0x28 | 0x29)).count();
+            assert_eq!(moved(&old, [0x40, 0x0f]) + moved(&old, [0x44, 0x0f]), moved(code, [0xc5, 0xf8]) + moved(code, [0xc5, 0x78]));
+        }
     }
 
     #[test]

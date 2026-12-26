@@ -121,10 +121,15 @@ impl Isel<'_, X64> {
         self.push_vrm(MInst { vop: op, imm: imm as i32, flags: MInst::HAS_IMM, ..MInst::new(Op::V3, w) }, &[Opnd::reg(d)], &[Opnd::reg(a)], Src::R(b));
     }
     pub fn v4(&mut self, op: Vop, w: u8, d: VReg, a: VReg, b: VReg, m: VReg) {
-        self.push(MInst { vop: op, ..MInst::new(Op::V4, w) }, &[Opnd::reg(d)], &[Opnd::reg(a), Opnd::reg(b), Opnd::reg(m)]);
+        let i = MInst { vop: op, ..MInst::new(Op::V4, w) };
+        if self.is_before_avx() {
+            return self.push(i, &[Opnd::tied(d, 1)], &[Opnd::reg(a), Opnd::reg(b).late(), Opnd::fixed(m, dream_x64::Reg::v(0)).late()]);
+        }
+        self.push(i, &[Opnd::reg(d)], &[Opnd::reg(a), Opnd::reg(b), Opnd::reg(m)]);
     }
     pub fn vshift(&mut self, s: VShift, w: u8, d: VReg, a: VReg, n: u8) {
-        self.push(MInst { sub: s as u8, imm: n as i32, ..MInst::new(Op::VShift, w) }, &[Opnd::reg(d)], &[Opnd::reg(a)]);
+        let d = if self.is_before_avx() { Opnd::tied(d, 1) } else { Opnd::reg(d) };
+        self.push(MInst { sub: s as u8, imm: n as i32, ..MInst::new(Op::VShift, w) }, &[d], &[Opnd::reg(a)]);
     }
     fn mem_width(&self, i: &MInst) -> u8 {
         if self.wide {
@@ -148,10 +153,13 @@ impl Isel<'_, X64> {
         }
     }
     pub fn push_vrm(&mut self, i: MInst, defs: &[Opnd], uses: &[Opnd], s: Src) {
+        let over = self.over_the_first(&i, defs, uses, &s);
+        let defs = over.as_ref().map_or(defs, std::slice::from_ref);
         match s {
             Src::R(b) => {
                 let n = self.mem_width(&i);
                 let o = if n != 0 && self.out.vregs[b].bytes >= n { Opnd::mem_ok(b) } else { Opnd::reg(b) };
+                let o = if over.is_some_and(|d| d.arg == 1) { self.second(o) } else { o };
                 let mut u = [Opnd::reg(VReg::NONE); 4];
                 u[..uses.len()].copy_from_slice(uses);
                 u[uses.len()] = o;
@@ -958,6 +966,7 @@ impl Isel<'_, X64> {
         let ty = self.ty(a);
         let w = self.width(ty);
         let op = if ty.scalar() == Type::F64 { vop::VCMPPD } else { vop::VCMPPS };
+        let (k, a, b) = self.turned(k, a, b);
         for p in 0..self.parts_of(ty) {
             let d = self.part(r, p);
             let x = self.part(a, p);
@@ -1073,6 +1082,7 @@ impl Isel<'_, X64> {
             let f64_ = ty == Type::F64;
             let d = self.reg(r);
             let m = self.vec(16);
+            let (c, x, y) = self.turned(c, x, y);
             let xr = self.reg(x);
             let yr = self.vrm(y, ty.bytes() as u8);
             let op = if f64_ { vop::VCMPSD } else { vop::VCMPSS };
@@ -1503,6 +1513,8 @@ impl Isel<'_, X64> {
         let op = if to == Type::F64 { vop::VCVTSI2SD } else { vop::VCVTSI2SS }.wide_if(size == 8);
         let i = MInst { vop: op, ..MInst::new(Op::V3, 16) };
         match x {
+            Src::R(x) if self.is_before_avx() => self.push(i, &[Opnd::tied(d, 1)], &[Opnd::reg(z), Opnd::mem_ok(x)]),
+            Src::M(m) if self.is_before_avx() => self.push_mem(MInst { flags: MInst::READS, ..i }, &[Opnd::tied(d, 1)], &[Opnd::reg(z)], m),
             Src::R(x) => self.push(i, &[Opnd::reg(d)], &[Opnd::reg(z), Opnd::mem_ok(x)]),
             Src::M(m) => self.push_mem(MInst { flags: MInst::READS, ..i }, &[Opnd::reg(d)], &[Opnd::reg(z)], m),
             Src::I(_) => unreachable!(),
@@ -1763,7 +1775,11 @@ impl Isel<'_, X64> {
                     let x = self.part(a, k);
                     let t: [VReg; 4] = std::array::from_fn(|_| self.vec(w));
                     self.v2(vop::VCVTTPS2DQ, w, t[0], x);
-                    self.v3i(vop::VCMPPS, w, t[1], x, lim, 29);
+                    if self.is_before_avx() {
+                        self.v3i(vop::VCMPPS, w, t[1], lim, x, 2);
+                    } else {
+                        self.v3i(vop::VCMPPS, w, t[1], x, lim, 29);
+                    }
                     self.v3(vop::VPXOR, w, t[2], t[0], t[1]);
                     self.v3i(vop::VCMPPS, w, t[3], x, x, 7);
                     self.v3(vop::VPAND, w, d, t[2], t[3]);

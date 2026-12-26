@@ -110,7 +110,7 @@ impl Tables {
         let module = &recorded.module;
         let code: Vec<_> = par_map(module.bodies.len(), 8, |i| {
             let id = FuncId(i as u32);
-            module.bodies[id].as_ref().filter(|_| recorded.records[i].is_some()).map(|f| dream_fast::compile_with_origins(o.target, module, id, f))
+            module.bodies[id].as_ref().filter(|_| recorded.records[i].is_some()).map(|f| dream_fast::compile_with_origins(o.target, module, id, f, crate::generate::is_before_avx(o)))
         });
         let known: HashMap<&str, FuncId> = module.decls.iter_enumerated().filter(|(id, _)| code[id.0 as usize].is_some()).map(|(id, d)| (&*d.name, id)).collect();
         let mut placed: Vec<(u64, u64, Option<FuncId>)> = text.iter().filter(|t| t.2 > 0).map(|(n, a, l)| (*a, *l, known.get(n.as_str()).copied())).collect();

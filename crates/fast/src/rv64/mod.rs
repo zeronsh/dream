@@ -147,7 +147,6 @@ impl Machine for Rv64 {
     const VECS: u64 = 0x7fff_ffff << 32;
     const CALLEE: u64 = (abi::CALLEE_SAVED_INTS.0 | abi::CALLEE_SAVED_FLOATS.0) & (Rv64::GPRS | Rv64::VECS);
     const CLOBBERS: u64 = abi::CALLER_SAVED.0 | abi::SOME_VECTORS;
-    const CHAIN_STACK: u32 = abi::CHAIN_STACK;
     const LATE: u64 = !(0xff << Reg::A0.0 | 0xff << 32 | 0xff << 42);
     const CTX: Reg = CTX;
     const VIA: Reg = U;
@@ -161,16 +160,19 @@ impl Machine for Rv64 {
         thread_local!(static IDLE: Idle<Rv64> = const { Cell::new(None) });
         &IDLE
     }
-    fn expand(f: &Function) -> Option<Function> {
+    fn chain_stack(_: bool) -> u32 {
+        abi::CHAIN_STACK
+    }
+    fn expand(f: &Function, _: bool) -> Option<Function> {
         f.has_vectors().then(|| f.without_vectors())
     }
-    fn signature(sig: &Sig) -> Cow<'_, Sig> {
+    fn signature(sig: &Sig, _: bool) -> Cow<'_, Sig> {
         if sig.has_vectors() { Cow::Owned(sig.without_vectors()) } else { Cow::Borrowed(sig) }
     }
-    fn split(f: &Function) -> Vec<(Function, Sources)> {
+    fn split(f: &Function, _: bool) -> Vec<(Function, Sources)> {
         if f.has_vectors() { vec![f.without_vectors_and_sources()] } else { vec![] }
     }
-    fn set_target(_: &mut State, a: &mut Asm, target: dream_obj::Target) {
+    fn set_target(_: &mut State, a: &mut Asm, target: dream_obj::Target, _: bool) {
         a.set_target(target);
     }
     fn clobbers(conv: Conv) -> u64 {

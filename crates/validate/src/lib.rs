@@ -29,6 +29,7 @@ pub struct Target<'a> {
     pub clobbers: &'a dyn Fn(FuncId) -> RegSet,
     pub helpers: &'a [Vec<u8>],
     pub system: Os,
+    pub before_avx: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -425,19 +426,22 @@ pub struct Machine<'a> {
     pub helpers: &'a [Vec<u8>],
     pub expand: Option<Expand<'a>>,
     pub system: Os,
+    pub halved: Option<&'a Module>,
 }
 impl Machine<'_> {
     pub fn check(&self, report: &Report, backend: &str, id: FuncId) -> Result<Verdict, String> {
-        let (Some(f), Some(code)) = (&self.m.bodies[id], &self.code[id.0 as usize]) else { return Ok(Verdict::Proven) };
+        let (Some(whole), Some(code)) = (&self.m.bodies[id], &self.code[id.0 as usize]) else { return Ok(Verdict::Proven) };
         let failed = |why: String| Err(format!("@{}: {why}", self.m.decls[id].name));
-        let expanded = self.expand.and_then(|e| e(f));
+        let expanded = self.expand.and_then(|e| e(whole));
+        let m = self.halved.unwrap_or(self.m);
+        let f = m.bodies[id].as_ref().unwrap_or(whole);
         if let Some(e) = &expanded {
-            if let Verdict::Failed(why) = report.check_expansion(self.m, id, f, e) {
+            if let Verdict::Failed(why) = report.check_expansion(m, id, f, e) {
                 return failed(why);
             }
         }
         let clobbers = |f: FuncId| self.code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(abi::clobbers(self.m.decls[f].sig.conv), |c| RegSet::from_bits(c.clobbers));
-        let t = Target { m: self.m, id, f: source(f, expanded.as_ref()), code, clobbers: &clobbers, helpers: self.helpers, system: self.system };
+        let t = Target { m, id, f: source(f, expanded.as_ref()), code, clobbers: &clobbers, helpers: self.helpers, system: self.system, before_avx: self.halved.is_some() };
         match report.check(backend, &t) {
             Verdict::Failed(why) => failed(why),
             v => Ok(v),

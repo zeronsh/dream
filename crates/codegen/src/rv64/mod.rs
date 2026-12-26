@@ -166,7 +166,6 @@ impl Machine for Rv64 {
     const EXCHANGES_VECTORS: bool = true;
     const VECTORS_APART: bool = true;
     const LOADS_SIGNED: bool = true;
-    const CHAIN_STACK: u32 = abi::CHAIN_STACK;
     const MASKS: bool = false;
     const CASES_OF_A_TABLE: usize = 7;
     const FILLS: Option<i64> = None;
@@ -185,6 +184,9 @@ impl Machine for Rv64 {
     }
     fn part_of(way: u8) -> u32 {
         abi::VECTOR * way.max(1) as u32
+    }
+    fn chain_stack(_: u8) -> u32 {
+        abi::CHAIN_STACK
     }
     fn ways(m: &Module, f: &Function, cx: &Ctx) -> &'static [u8] {
         let given = |i: &InstNode| matches!(i.op, Inst::Call(c, _) if m.callee_sig(c).has_vectors());

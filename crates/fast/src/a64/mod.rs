@@ -160,7 +160,7 @@ impl Machine for A64 {
         thread_local!(static IDLE: Idle<A64> = const { Cell::new(None) });
         &IDLE
     }
-    fn expand(f: &Function) -> Option<Function> {
+    fn expand(f: &Function, _: bool) -> Option<Function> {
         if !f.has_wider_or_masked(abi::PART) {
             return None;
         }
@@ -168,7 +168,7 @@ impl Machine for A64 {
         let f = halves.as_ref().unwrap_or(f);
         Some(f.halved_to(abi::PART, true, &|_| false))
     }
-    fn set_target(own: &mut State, a: &mut Self::Asm, target: dream_obj::Target) {
+    fn set_target(own: &mut State, a: &mut Self::Asm, target: dream_obj::Target, _: bool) {
         a.set_target(target);
         own.os = target.os;
     }

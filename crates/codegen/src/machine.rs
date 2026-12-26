@@ -143,7 +143,6 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const RETURN_ADDRESS: u32;
     const EXCHANGES_VECTORS: bool;
     const LOADS_SIGNED: bool = false;
-    const CHAIN_STACK: u32 = Conv::CHAIN_STACK;
     const MASKS: bool;
     const ONE_WAY_FIRST: bool = false;
     const PAIRS_ACCESSES: bool = false;
@@ -194,6 +193,15 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     }
     fn part_of(way: u8) -> u32 {
         if way > 0 && Self::MASKS { 64 } else { 32 }
+    }
+    fn chain_stack(_way: u8) -> u32 {
+        Conv::CHAIN_STACK
+    }
+    fn is_wide(way: u8) -> bool {
+        way > 0
+    }
+    fn halves_arguments(_: u8) -> bool {
+        false
     }
     fn moves_whole_lines(_: &Cpu) -> bool {
         false

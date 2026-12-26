@@ -1,0 +1,30 @@
+@trusted
+
+use std.cpu.before_avx
+
+asm x64 fn low_bits(x: u64, n: u64) -> u64
+    pure
+{
+    bzhi result, x, n
+}
+
+asm x64 fn shorter(x: u64, n: u64) -> u64
+    pure
+    changes rcx
+{
+    mov rcx, n
+    mov result, 1
+    shl result, cl
+    dec result
+    and result, x
+}
+
+fn low(x: u64, n: u64) -> u64 {
+    if before_avx() { shorter(x, n) } else { low_bits(x, n) }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{low(0xff, 3)} {low(0x1234, 8)}")
+}

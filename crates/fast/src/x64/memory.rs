@@ -139,7 +139,7 @@ impl Memory for Compiler64<'_> {
     fn mem_copy(&mut self, d: Value, s: Value, n: Value, overlaps: bool) {
         if let Some(n0) = self.iconst_of(n)
             && (0..=INLINE_COPY).contains(&n0)
-            && (!overlaps || n0 <= 2 * Self::chunk(n0.max(1)))
+            && (!overlaps || n0 <= 2 * self.chunk(n0.max(1)))
         {
             if n0 > 0 {
                 let from = self.addr_of(s, 0);
@@ -148,8 +148,8 @@ impl Memory for Compiler64<'_> {
                     let t = self.gpr_temp();
                     self.a.movzx(Sz::B, t, from);
                     self.a.mov_store(Sz::B, to, t);
-                } else if n0 <= 2 * Self::chunk(n0) {
-                    let size = Self::chunk(n0);
+                } else if n0 <= 2 * self.chunk(n0) {
+                    let size = self.chunk(n0);
                     self.load_chunk(V14, from, size);
                     if n0 != size {
                         self.load_chunk(V15, from.offset((n0 - size) as i32), size);
@@ -159,7 +159,7 @@ impl Memory for Compiler64<'_> {
                         self.store_chunk(to.offset((n0 - size) as i32), V15, size);
                     }
                 } else {
-                    for (at, size) in Self::chunks(n0) {
+                    for (at, size) in self.chunks(n0) {
                         self.load_chunk(V15, from.offset(at as i32), size);
                         self.store_chunk(to.offset(at as i32), V15, size);
                     }
@@ -192,12 +192,12 @@ impl Memory for Compiler64<'_> {
                     } else {
                         let r = self.reg(b);
                         self.a.v2(vop::VMOVD, L::X, V15, r);
-                        self.a.v2(vop::VPBROADCASTB, L::Y, V15, V15);
+                        self.a.v2(vop::VPBROADCASTB, widest(&self.a).0, V15, V15);
                     }
                     if n0 == 1 {
                         self.a.v_st_imm(vop::VPEXTRB_ST, L::X, to, V15, 0);
                     } else {
-                        for (at, size) in Self::chunks(n0) {
+                        for (at, size) in self.chunks(n0) {
                             self.store_chunk(to.offset(at as i32), V15, size);
                         }
                     }
@@ -226,7 +226,7 @@ impl Memory for Compiler64<'_> {
         let p = self.addr_of(x, 0);
         let q = self.addr_of(y, 0);
         if n0 <= 16 {
-            let size = if n0 >= 8 { 8 } else { Self::chunk(n0) };
+            let size = if n0 >= 8 { 8 } else { self.chunk(n0) };
             let sz = Sz::of_bytes(size as u32);
             let t = self.gpr_temp();
             self.a.movzx(sz, t, p);
@@ -242,7 +242,7 @@ impl Memory for Compiler64<'_> {
             }
         } else {
             let mut first = true;
-            for (at, size) in Self::chunks(n0) {
+            for (at, size) in self.chunks(n0) {
                 let l = if size == 32 { L::Y } else { L::X };
                 let r = if first { V14 } else { V15 };
                 self.a.v2(vop::VMOVUPS, l, r, p.offset(at as i32));
@@ -252,7 +252,7 @@ impl Memory for Compiler64<'_> {
                 }
                 first = false;
             }
-            self.a.v2(vop::VPTEST, if n0 >= 32 { L::Y } else { L::X }, V14, V14);
+            self.a.v2(vop::VPTEST, if n0 >= 32 { widest(&self.a).0 } else { L::X }, V14, V14);
         }
         self.release(x);
         self.release(y);
@@ -316,8 +316,8 @@ impl Memory for Compiler64<'_> {
 
 impl Compiler64<'_> {
 
-    fn chunk(left: i64) -> i64 {
-        1 << (63 - left.min(32).leading_zeros() as i64)
+    fn chunk(&self, left: i64) -> i64 {
+        1 << (63 - left.min(widest(&self.a).1 as i64).leading_zeros() as i64)
     }
     fn load_chunk(&mut self, r: Reg, m: Mem, size: i64) {
         self.load_vec(r, Type::I8.vec(size as u32), m);
@@ -325,8 +325,8 @@ impl Compiler64<'_> {
     fn store_chunk(&mut self, m: Mem, r: Reg, size: i64) {
         self.store_vec(m, Type::I8.vec(size as u32), r);
     }
-    fn chunks(n: i64) -> impl Iterator<Item = (i64, i64)> {
-        let size = Self::chunk(n);
+    fn chunks(&self, n: i64) -> impl Iterator<Item = (i64, i64)> + use<> {
+        let size = self.chunk(n);
         (0..(n + size - 1) / size).map(move |k| ((k * size).min(n - size), size))
     }
     fn helper(&mut self, k: usize) {
@@ -363,9 +363,10 @@ impl Compiler64<'_> {
 
 const EMITTERS: [fn(&mut Asm); HELPERS] = [move_helper, set_helper, equal_helper, compare_helper];
 
-pub fn helpers() -> Vec<Vec<u8>> {
+pub fn helpers(before_avx: bool) -> Vec<Vec<u8>> {
     let code = |emit: &fn(&mut Asm)| {
         let mut a = Asm::new();
+        a.before_avx = before_avx.then_some(V13);
         emit(&mut a);
         a.finish(false).bytes
     };
@@ -384,17 +385,22 @@ fn end(b: Reg, d: i32) -> Mem {
     Mem::base_index(b, N, 1, d)
 }
 
+fn widest(a: &Asm) -> (L, i32) {
+    if a.before_avx.is_some() { (L::X, 16) } else { (L::Y, 32) }
+}
+
 fn move_helper(a: &mut Asm) {
+    let (l, w) = widest(a);
     let (big, s16, s8, s4, s2, s1, back, forth) = (a.label(), a.label(), a.label(), a.label(), a.label(), a.label(), a.label(), a.label());
-    a.alu_imm(Alu::Cmp, Sz::Q, N, 32);
+    a.alu_imm(Alu::Cmp, Sz::Q, N, w);
     a.jcc(Cond::Ae, big);
-    for (n, l) in [(16, s16), (8, s8), (4, s4), (2, s2), (1, s1)] {
+    for (n, small) in [(16, s16), (8, s8), (4, s4), (2, s2), (1, s1)].into_iter().filter(|s| s.0 < w) {
         a.alu_imm(Alu::Cmp, Sz::D, N, n);
-        a.jcc(Cond::Ae, l);
+        a.jcc(Cond::Ae, small);
     }
     a.ret();
-    for (n, l, load, store) in [(16, s16, vop::VMOVUPS, vop::VMOVUPS_ST), (8, s8, vop::VMOVSD, vop::VMOVSD_ST), (4, s4, vop::VMOVSS, vop::VMOVSS_ST)] {
-        a.bind(l);
+    for (n, small, load, store) in [(16, s16, vop::VMOVUPS, vop::VMOVUPS_ST), (8, s8, vop::VMOVSD, vop::VMOVSD_ST), (4, s4, vop::VMOVSS, vop::VMOVSS_ST)] {
+        a.bind(small);
         a.v2(load, L::X, V14, at(S, 0));
         a.v2(load, L::X, V15, end(S, -n));
         a.v_st(store, L::X, at(D, 0), V14);
@@ -417,45 +423,46 @@ fn move_helper(a: &mut Asm) {
     a.alu(Alu::Sub, Sz::Q, A, S);
     a.alu(Alu::Cmp, Sz::Q, A, N);
     a.jcc(Cond::B, back);
-    a.v2(vop::VMOVUPS, L::Y, V14, end(S, -32));
-    a.lea(Sz::Q, A, end(D, -32));
-    a.lea(Sz::Q, S, end(S, -32));
-    a.alu_imm(Alu::Sub, Sz::Q, N, 32);
+    a.v2(vop::VMOVUPS, l, V14, end(S, -w));
+    a.lea(Sz::Q, A, end(D, -w));
+    a.lea(Sz::Q, S, end(S, -w));
+    a.alu_imm(Alu::Sub, Sz::Q, N, w);
     a.unary(Un1::Neg, Sz::Q, N);
     a.bind(forth);
-    a.v2(vop::VMOVUPS, L::Y, V15, end(S, 0));
-    a.v_st(vop::VMOVUPS_ST, L::Y, end(A, 0), V15);
-    a.alu_imm(Alu::Add, Sz::Q, N, 32);
+    a.v2(vop::VMOVUPS, l, V15, end(S, 0));
+    a.v_st(vop::VMOVUPS_ST, l, end(A, 0), V15);
+    a.alu_imm(Alu::Add, Sz::Q, N, w);
     a.jcc(Cond::S, forth);
-    a.v_st(vop::VMOVUPS_ST, L::Y, at(A, 0), V14);
+    a.v_st(vop::VMOVUPS_ST, l, at(A, 0), V14);
     a.ret();
 
     a.bind(back);
     let down = a.label();
-    a.v2(vop::VMOVUPS, L::Y, V14, at(S, 0));
+    a.v2(vop::VMOVUPS, l, V14, at(S, 0));
     a.bind(down);
-    a.v2(vop::VMOVUPS, L::Y, V15, end(S, -32));
-    a.v_st(vop::VMOVUPS_ST, L::Y, end(D, -32), V15);
-    a.alu_imm(Alu::Sub, Sz::Q, N, 32);
-    a.alu_imm(Alu::Cmp, Sz::Q, N, 32);
+    a.v2(vop::VMOVUPS, l, V15, end(S, -w));
+    a.v_st(vop::VMOVUPS_ST, l, end(D, -w), V15);
+    a.alu_imm(Alu::Sub, Sz::Q, N, w);
+    a.alu_imm(Alu::Cmp, Sz::Q, N, w);
     a.jcc(Cond::Ae, down);
-    a.v_st(vop::VMOVUPS_ST, L::Y, at(D, 0), V14);
+    a.v_st(vop::VMOVUPS_ST, l, at(D, 0), V14);
     a.ret();
 }
 
 fn set_helper(a: &mut Asm) {
+    let (l, w) = widest(a);
     let (big, s16, s8, s4, s2, s1, up) = (a.label(), a.label(), a.label(), a.label(), a.label(), a.label(), a.label());
     a.v2(vop::VMOVD, L::X, V15, A);
-    a.v2(vop::VPBROADCASTB, L::Y, V15, V15);
-    a.alu_imm(Alu::Cmp, Sz::Q, N, 32);
+    a.v2(vop::VPBROADCASTB, l, V15, V15);
+    a.alu_imm(Alu::Cmp, Sz::Q, N, w);
     a.jcc(Cond::Ae, big);
-    for (n, l) in [(16, s16), (8, s8), (4, s4), (2, s2), (1, s1)] {
+    for (n, small) in [(16, s16), (8, s8), (4, s4), (2, s2), (1, s1)].into_iter().filter(|s| s.0 < w) {
         a.alu_imm(Alu::Cmp, Sz::D, N, n);
-        a.jcc(Cond::Ae, l);
+        a.jcc(Cond::Ae, small);
     }
     a.ret();
-    for (n, l, store) in [(16, s16, vop::VMOVUPS_ST), (8, s8, vop::VMOVSD_ST), (4, s4, vop::VMOVSS_ST)] {
-        a.bind(l);
+    for (n, small, store) in [(16, s16, vop::VMOVUPS_ST), (8, s8, vop::VMOVSD_ST), (4, s4, vop::VMOVSS_ST)] {
+        a.bind(small);
         a.v_st(store, L::X, at(D, 0), V15);
         a.v_st(store, L::X, end(D, -n), V15);
         a.ret();
@@ -468,25 +475,26 @@ fn set_helper(a: &mut Asm) {
     a.mov_store(Sz::B, at(D, 0), A);
     a.ret();
     a.bind(big);
-    a.lea(Sz::Q, A, end(D, -32));
-    a.alu_imm(Alu::Sub, Sz::Q, N, 32);
+    a.lea(Sz::Q, A, end(D, -w));
+    a.alu_imm(Alu::Sub, Sz::Q, N, w);
     a.unary(Un1::Neg, Sz::Q, N);
     a.bind(up);
-    a.v_st(vop::VMOVUPS_ST, L::Y, end(A, 0), V15);
-    a.alu_imm(Alu::Add, Sz::Q, N, 32);
+    a.v_st(vop::VMOVUPS_ST, l, end(A, 0), V15);
+    a.alu_imm(Alu::Add, Sz::Q, N, w);
     a.jcc(Cond::S, up);
-    a.v_st(vop::VMOVUPS_ST, L::Y, at(A, 0), V15);
+    a.v_st(vop::VMOVUPS_ST, l, at(A, 0), V15);
     a.ret();
 }
 
 fn equal_helper(a: &mut Asm) {
+    let (l, w) = widest(a);
     let (big, s16, s8, s4, bytes, no, yes, up, decide) =
         (a.label(), a.label(), a.label(), a.label(), a.label(), a.label(), a.label(), a.label(), a.label());
-    a.alu_imm(Alu::Cmp, Sz::Q, N, 32);
+    a.alu_imm(Alu::Cmp, Sz::Q, N, w);
     a.jcc(Cond::Ae, big);
-    for (n, l) in [(16, s16), (8, s8), (4, s4)] {
+    for (n, small) in [(16, s16), (8, s8), (4, s4)].into_iter().filter(|s| s.0 < w) {
         a.alu_imm(Alu::Cmp, Sz::D, N, n);
-        a.jcc(Cond::Ae, l);
+        a.jcc(Cond::Ae, small);
     }
     a.bind(bytes);
     a.alu_imm(Alu::Sub, Sz::Q, N, 1);
@@ -500,8 +508,8 @@ fn equal_helper(a: &mut Asm) {
     a.bind(yes);
     a.mov_imm(A, 1);
     a.ret();
-    for (n, l, sz) in [(8, s8, Sz::Q), (4, s4, Sz::D)] {
-        a.bind(l);
+    for (n, small, sz) in [(8, s8, Sz::Q), (4, s4, Sz::D)] {
+        a.bind(small);
         a.mov(sz, A, at(D, 0));
         a.mov(sz, Reg::RDX, end(D, -n));
         a.alu(Alu::Xor, sz, A, at(S, 0));
@@ -520,44 +528,55 @@ fn equal_helper(a: &mut Asm) {
     a.setcc(Cond::E, A);
     a.ret();
     a.bind(big);
-    a.v2(vop::VMOVUPS, L::Y, V14, end(D, -32));
-    a.v3(vop::VPXOR, L::Y, V14, V14, end(S, -32));
-    a.v2(vop::VPTEST, L::Y, V14, V14);
+    a.v2(vop::VMOVUPS, l, V14, end(D, -w));
+    a.v3(vop::VPXOR, l, V14, V14, end(S, -w));
+    a.v2(vop::VPTEST, l, V14, V14);
     a.jcc(Cond::Ne, no);
-    a.lea(Sz::Q, D, end(D, -32));
-    a.lea(Sz::Q, S, end(S, -32));
-    a.alu_imm(Alu::Sub, Sz::Q, N, 32);
+    a.lea(Sz::Q, D, end(D, -w));
+    a.lea(Sz::Q, S, end(S, -w));
+    a.alu_imm(Alu::Sub, Sz::Q, N, w);
     a.unary(Un1::Neg, Sz::Q, N);
     a.bind(up);
-    a.v2(vop::VMOVUPS, L::Y, V15, end(D, 0));
-    a.v3(vop::VPXOR, L::Y, V15, V15, end(S, 0));
-    a.v2(vop::VPTEST, L::Y, V15, V15);
+    a.v2(vop::VMOVUPS, l, V15, end(D, 0));
+    a.v3(vop::VPXOR, l, V15, V15, end(S, 0));
+    a.v2(vop::VPTEST, l, V15, V15);
     a.jcc(Cond::Ne, no);
-    a.alu_imm(Alu::Add, Sz::Q, N, 32);
+    a.alu_imm(Alu::Add, Sz::Q, N, w);
     a.jcc(Cond::S, up);
     a.jmp(yes);
 }
 
 fn compare_helper(a: &mut Asm) {
+    let (l, w) = widest(a);
     let (vector, words, bytes, next, done, differ, found) = (a.label(), a.label(), a.label(), a.label(), a.label(), a.label(), a.label());
     a.bind(vector);
-    a.alu_imm(Alu::Cmp, Sz::Q, N, 32);
+    a.alu_imm(Alu::Cmp, Sz::Q, N, w);
     a.jcc(Cond::B, words);
-    a.v2(vop::VMOVUPS, L::Y, V15, at(D, 0));
-    a.v3(vop::VPCMPEQB, L::Y, V15, V15, at(S, 0));
-    a.v2(vop::VPMOVMSKB, L::Y, A, V15);
-    a.unary(Un1::Not, Sz::D, A);
-    a.test(Sz::D, A, A);
+    a.v2(vop::VMOVUPS, l, V15, at(D, 0));
+    a.v3(vop::VPCMPEQB, l, V15, V15, at(S, 0));
+    a.v2(vop::VPMOVMSKB, l, A, V15);
+    if l == L::X {
+        a.alu_imm(Alu::Xor, Sz::D, A, 0xffff);
+    } else {
+        a.unary(Un1::Not, Sz::D, A);
+        a.test(Sz::D, A, A);
+    }
     a.jcc(Cond::Ne, found);
-    a.alu_imm(Alu::Add, Sz::Q, D, 32);
-    a.alu_imm(Alu::Add, Sz::Q, S, 32);
-    a.alu_imm(Alu::Sub, Sz::Q, N, 32);
+    a.alu_imm(Alu::Add, Sz::Q, D, w);
+    a.alu_imm(Alu::Add, Sz::Q, S, w);
+    a.alu_imm(Alu::Sub, Sz::Q, N, w);
     a.jmp(vector);
     a.bind(words);
     a.alu_imm(Alu::Cmp, Sz::D, N, 8);
     a.jcc(Cond::B, bytes);
-    a.movbe(Sz::Q, A, at(D, 0));
-    a.movbe(Sz::Q, Reg::RDX, at(S, 0));
+    for (r, from) in [(A, D), (Reg::RDX, S)] {
+        if l == L::X {
+            a.mov(Sz::Q, r, at(from, 0));
+            a.bswap(Sz::Q, r);
+        } else {
+            a.movbe(Sz::Q, r, at(from, 0));
+        }
+    }
     a.alu(Alu::Cmp, Sz::Q, A, Reg::RDX);
     a.jcc(Cond::Ne, differ);
     a.alu_imm(Alu::Add, Sz::Q, D, 8);
@@ -579,7 +598,7 @@ fn compare_helper(a: &mut Asm) {
     a.zero(A);
     a.ret();
     a.bind(found);
-    a.tzcnt(Sz::D, N, A);
+    if l == L::X { a.bit_search(false, Sz::D, N, A) } else { a.tzcnt(Sz::D, N, A) }
     a.movzx(Sz::B, A, end(D, 0));
     a.alu(Alu::Cmp, Sz::B, A, end(S, 0));
     a.bind(differ);

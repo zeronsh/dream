@@ -1,0 +1,63 @@
+like x86-64-v3
+name x86-64-v2
+features v2
+vector_bytes 16
+reads_result popcnt lowest_bit tzcnt
+load_vector 6 6 6
+ShiftX 2 3 3*alu12
+Mulx 4 3 alu1
+Lzcnt 4 3 alu0123+2*alu12
+Tzcnt 3 2 2*alu12
+Bls 2 2 2*alu0123
+Andn 2 2 2*alu0123
+Bzhi 4 4 4*alu0123
+Pdep none
+VMove 0 1 - / none / none
+VLoad 7 1 agu012+fl01 / none / none
+VStore 1 1 agu012+st01+fst0 / none / none
+VLogic 1 1 fp0123 / none / none
+FLogic 1 1 fp0123 / none / none
+VAdd 1 1 fp0123 / none / none
+VAddSat 1 1 fp01 / none / none
+VMinMax 1 1 fp0123 / none / none
+VAbs 1 1 fp01 / none / none
+VCmpEq 1 1 fp0123 / none / none
+VCmpGt64 3 1 fp0123 / none / none
+VMul16 5 1 fp03 / none / none
+VMul32 10 1 fp03 / none / none
+VMulWide 5 1 fp03 / none / none
+VMadd 5 1 fp03 / none / none
+VSad 3 1 fp03 / none / none
+VShiftImm 1 1 fp12 / none / none
+VShiftVar 8 10 fp01+4*fp12+4*fp0123 / none / none
+VByteShift 1 1 fp12 / none / none
+VShuffle 1 1 fp12 / none / none
+VShufB 1 1 fp12 / none / none
+VUnpack 1 1 fp12 / none / none
+VPack 1 1 fp12 / none / none
+VAlign 1 1 fp12 / none / none
+VPermQ none
+VPermD none
+VPerm2x128 none
+VInsert128 none
+VExtract128 none
+VBroadcast 1 1 fp12 / none / none
+VBroadcastB 2 2 2*fp12 / none / none
+VBlendImm 1 1 fp0123 / none / none
+VBlendVar 2 2 2*fp01 / none / none
+VExtend 1 1 fp12 / none / none
+VMoveMask 5 1 fst0 / none / none
+FAdd 4 1 fp23 / none / none
+FMul 4 1 fp01 / none / none
+Fma none
+FMinMax 4 1 fp23 / none / none
+FCmp 4 1 fp23 / none / none
+FDiv32 12 1 fp01+fdiv~4 / none / none
+FDiv64 15 1 fp01+fdiv~4 / none / none
+FSqrt32 14 1 fp01+fdiv~5 / none / none
+FSqrt64 20 1 fp01+fdiv~8 / none / none
+FRound 8 1 fp23 / none / none
+FConvert 4 1 fp23 / none / none
+FConvertWiden 5 1 fp23 / none / none
+FConvertNarrow 5 1 fp23 / none / none
+Gather none

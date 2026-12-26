@@ -3,7 +3,7 @@ use dream_base::{BitSet, StableHasher};
 use dream_base::par::par_map;
 use dream_cpu::{Cpu, CpuName};
 use dream_ir::{FuncId, Function, Module};
-use dream_obj::{Form, Target};
+use dream_obj::{Arch, Form, Target};
 use dream_opt::Kept;
 use dream_opt::ipo::CallGraph;
 use dream_opt::ipo::schedule::{bottom_up, bottom_up_some};
@@ -15,11 +15,16 @@ use std::sync::OnceLock;
 
 const FUNCTIONS_PER_TASK: usize = 8;
 
+pub fn is_before_avx(target: Target, cpu: CpuName) -> bool {
+    cpu.is_before_avx() && target.arch == Arch::X64 && !target.is_wasm()
+}
+
 pub fn compile(module: &Module, target: Target, engine: Engine, cpu: CpuName, small: bool, store: Option<&Store>) -> Result<Vec<Option<Code>>, String> {
+    let is_before_avx = is_before_avx(target, cpu);
     match engine {
         Engine::Fast => Ok(par_map(module.bodies.len(), FUNCTIONS_PER_TASK, |i| {
             let id = FuncId(i as u32);
-            module.bodies[id].as_ref().map(|f| dream_fast::compile_for(target, module, id, f))
+            module.bodies[id].as_ref().map(|f| dream_fast::compile_on(target, is_before_avx, module, id, f))
         })),
         Engine::Optimizing => {
             let cpu = cpu.get();
@@ -48,17 +53,20 @@ pub fn validate(module: &Module, target: Target, engine: Engine, cpu: &Cpu, code
     let report = Report::default();
     let cx = dream_codegen::Ctx { cpu, ..Default::default() };
     let expand = |f: &Function| dream_codegen::expand(f, &cx);
+    let before_avx = target.arch == Arch::X64 && !cpu.has_avx();
+    let expand_fast = |f: &Function| dream_fast::expand(f, before_avx);
     let (name, expand): (_, Option<dream_validate::Expand>) = match engine {
         Engine::Optimizing => ("optimizing", Some(&expand)),
-        _ => ("fast", Some(&dream_fast::expand)),
+        _ => ("fast", Some(&expand_fast)),
     };
-    let machine = Machine { m: module, code, helpers: &dream_fast::helpers(), expand, system: target.os };
+    let halved = before_avx.then(|| module.halved_to(16));
+    let machine = Machine { m: module, code, helpers: &dream_fast::helpers(before_avx), expand, system: target.os, halved: halved.as_ref() };
     let failures: Vec<String> = par_map(module.bodies.len(), 1, |i| machine.check(&report, name, FuncId(i as u32)).err()).into_iter().flatten().collect();
     if failures.is_empty() { Ok(report) } else { Err(format!("{report}\nthe generated code is wrong\n{}", failures.join("\n"))) }
 }
 
-pub fn compile_again(module: &Module, target: Target, functions: &[(FuncId, Function)]) -> Vec<Code> {
-    par_map(functions.len(), FUNCTIONS_PER_TASK, |i| dream_fast::compile_for(target, module, functions[i].0, &functions[i].1))
+pub fn compile_again(module: &Module, target: Target, cpu: CpuName, functions: &[(FuncId, Function)]) -> Vec<Code> {
+    par_map(functions.len(), FUNCTIONS_PER_TASK, |i| dream_fast::compile_on(target, is_before_avx(target, cpu), module, functions[i].0, &functions[i].1))
 }
 
 pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut Vec<Option<Code>>, target: Target, cpu: &Cpu, small: bool) -> Vec<FuncId> {

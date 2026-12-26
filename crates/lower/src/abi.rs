@@ -129,7 +129,11 @@ fn build_with(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv, ret_words: Vec<Wo
         });
         handlers.push(HandlerAbi { service: *service, ty: *h, at });
     }
-    let count = |l: Lay| if l.ssa { l.class_count() } else { (0, 0) };
+    let classes = |l: Lay| {
+        let (g, f) = l.class_count();
+        (g, if cx.opts.before_avx { f + l.halves() } else { f })
+    };
+    let count = |l: Lay| if l.ssa { classes(l) } else { (0, 0) };
     let (r, e) = (count(ret), errs.map_or((0, 0), count));
     let mut used = ((r.0 + ret_words.len()).max(e.0), r.1.max(e.1));
     let mut outs = vec![];
@@ -142,7 +146,7 @@ fn build_with(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv, ret_words: Vec<Wo
         let points = view || ty == Ty::STR;
         let lends = role == Role::Lender;
         let keeps = role == Role::Keeper && matches!(ty.kind(), TyKind::Adt(d, _) if d == cx.lang.vec || d == cx.lang.string);
-        let (g, f) = lay.class_count();
+        let (g, f) = classes(lay);
         let pass = if handler {
             if lay.zero() { Pass::Value } else { Pass::Pointer }
         } else if !lay.ssa {

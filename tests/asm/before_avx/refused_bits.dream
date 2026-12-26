@@ -1,0 +1,13 @@
+@trusted
+
+asm x64 fn low_bits(x: u64, n: u64) -> u64
+    pure
+{
+    bzhi result, x, n
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{low_bits(0xff, 3)}")
+}

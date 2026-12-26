@@ -6,7 +6,7 @@ fn every_table_is_complete() {
     for (name, base) in [Arch::X64, Arch::A64, Arch::Rv64].into_iter().flat_map(|a| Cpu::names(a).map(move |n| (n, Cpu::all(a).next().unwrap()))) {
         let cpu = Cpu::named(name).unwrap();
         assert_eq!(cpu.name, name);
-        assert!(base.features.minus(cpu.features).is_empty(), "{name} runs what the baseline runs");
+        assert!(name == X86_64_V2 || base.features.minus(cpu.features).is_empty(), "{name} runs what the baseline runs");
         for &k in Kind::ALL {
             for w in [Width::B16, Width::B32] {
                 let Some(c) = cpu.costs[k as usize][w as usize] else { continue };
@@ -23,7 +23,7 @@ fn every_table_is_complete() {
 #[test]
 fn instructions_have_costs_exactly_where_the_cpu_has_them() {
     use Feature::*;
-    for name in Cpu::names(Arch::X64) {
+    for name in Cpu::names(Arch::X64).filter(|n| *n != X86_64_V2) {
         let cpu = Cpu::named(name).unwrap();
         for (k, f) in [(Kind::VMul64, Avx512dq), (Kind::VRotate, Avx512vl), (Kind::VTernary, Avx512vl), (Kind::VShiftVar16, Avx512bw), (Kind::VPopcnt, Vpopcntdq), (Kind::VPopcntB, Bitalg), (Kind::VPermB, Vbmi)] {
             assert_eq!(cpu.supports(k, Width::B32), cpu.features.has(f), "{name} {k:?}");
@@ -94,7 +94,7 @@ fn chain(cpu: &Cpu, kinds: &[Kind], carried: bool) -> f64 {
 
 #[test]
 fn chains_take_their_latency_and_independent_work_its_ports() {
-    for name in Cpu::names(Arch::X64) {
+    for name in Cpu::names(Arch::X64).filter(|n| *n != X86_64_V2) {
         let cpu = Cpu::named(name).unwrap();
         let near = |a: f64, b: f64| assert!((a - b).abs() < 0.15, "{name}: {a} instead of {b}");
         near(chain(cpu, &[Kind::Fma, Kind::FAdd], true), (cpu.latency(Kind::Fma, Width::B32) + cpu.latency(Kind::FAdd, Width::B32)) as f64);
@@ -120,7 +120,7 @@ fn pressure_is_the_best_distribution_over_ports() {
 
 #[test]
 fn divisions_keep_their_unit_busy() {
-    for name in Cpu::names(Arch::X64) {
+    for name in Cpu::names(Arch::X64).filter(|n| *n != X86_64_V2) {
         let cpu = Cpu::named(name).unwrap();
         for k in [Kind::FDiv64, Kind::FSqrt64, Kind::Div64] {
             let mut p = Pressure::default();
@@ -138,4 +138,14 @@ fn a_probe_of_the_kernel_names_what_a_processor_can_do() {
     assert_eq!(Features::from_probe(all.start_word()), all);
     assert_eq!(Features::from_probe(0x3f), Features::of(&[Feature::Rvv, Feature::Zba, Feature::Zbb, Feature::Zbs]));
     assert!(!Cpu::named(RV64GC).unwrap().has_vectors() && Cpu::named(RVA23).unwrap().has_vectors());
+}
+
+#[test]
+fn the_second_level_has_no_register_of_avx() {
+    let cpu = Cpu::named(X86_64_V2).unwrap();
+    assert_eq!((cpu.vector_bytes(), cpu.vector_width()), (16, Width::B16));
+    assert_eq!(cpu.features, Features::of(&[Feature::Sse3, Feature::Ssse3, Feature::Sse41, Feature::Sse42, Feature::Popcnt, Feature::Cmpxchg16b, Feature::Lahf]));
+    assert!([Kind::VAdd, Kind::VLogic, Kind::VShufB, Kind::FAdd, Kind::VLoad].iter().all(|k| cpu.supports(*k, Width::B16) && !cpu.supports(*k, Width::B32)));
+    assert_eq!(cpu.newer().name, X86_64_V2);
+    assert!(Cpu::names(Arch::X64).all(|n| CpuName::of(Cpu::named(n).unwrap()).is_before_avx() == (n == X86_64_V2)));
 }

@@ -3,7 +3,7 @@ use crate::mir::*;
 use dream_cpu::{Cost, Cpu, Feature, Features, FlagSetter, Kind, Width};
 use dream_x64::asm::{Alu, Cond, Shift, Un1, VShift, Vop, vop::*};
 
-pub const USED: Features = Features::V3.union(Features::of(&[Feature::Avx512f, Feature::Avx512dq, Feature::Avx512bw, Feature::Avx512vl, Feature::Vpopcntdq, Feature::Bitalg, Feature::Vbmi, Feature::Avx512cd, Feature::Gfni]));
+pub const USED: Features = Features::V2.union(Features::V3).union(Features::of(&[Feature::Avx512f, Feature::Avx512dq, Feature::Avx512bw, Feature::Avx512vl, Feature::Vpopcntdq, Feature::Bitalg, Feature::Vbmi, Feature::Avx512cd, Feature::Gfni]));
 
 pub fn feature(v: Vop) -> Option<Feature> {
     Some(match v {
@@ -153,7 +153,7 @@ pub fn kind(i: &MInst) -> Option<Kind> {
         Op::Bswap => Kind::Bswap,
         Op::Popcnt => Kind::Popcnt,
         Op::Lzcnt => Kind::Lzcnt,
-        Op::Tzcnt => Kind::Tzcnt,
+        Op::Tzcnt | Op::BitSearch => Kind::Tzcnt,
         Op::Bt | Op::BtImm => Kind::Bt,
         Op::Bls => Kind::Bls,
         Op::Setcc => Kind::Setcc,

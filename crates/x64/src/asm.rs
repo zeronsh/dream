@@ -607,6 +607,7 @@ fn waits(starts: impl Iterator<Item = usize>, size: usize, first: usize) -> u8 {
 pub struct Asm {
     pub os: Os,
     pub form: Form,
+    pub before_avx: Option<Reg>,
     pub buf: Vec<u8>,
     pub rodata: Vec<u8>,
     pub rodata_align: u32,
@@ -1221,6 +1222,9 @@ impl Asm {
     pub fn tzcnt(&mut self, sz: Sz, dst: Reg, src: impl Into<Rm>) {
         self.legacy(op(PF3, M0F, 0xbc), sz, ByteRegs::None, dst.0, src.into(), 0, 0);
     }
+    pub fn bit_search(&mut self, down: bool, sz: Sz, dst: Reg, src: impl Into<Rm>) {
+        self.legacy(op(0, M0F, 0xbc | down as u32), sz, ByteRegs::None, dst.0, src.into(), 0, 0);
+    }
     #[inline]
     pub fn adcx(&mut self, sz: Sz, dst: Reg, src: impl Into<Rm>) {
         self.legacy(op(P66, M38, 0xf6), sz.at_least_d(), ByteRegs::None, dst.0, src.into(), 0, 0);
@@ -1651,6 +1655,9 @@ impl Asm {
 
     #[inline(always)]
     fn vex(&mut self, o: Vop, l: L, reg: u8, v: u8, rm: Rm, imm: u8, imm_len: usize) {
+        if let Some(spare) = self.before_avx {
+            return self.sse(o, l, Reg(reg), Reg(v), rm, imm, imm_len, spare);
+        }
         let high = |r: u8| r & 0x30 == 0x20;
         if o.needs_evex() || l == L::Z || high(reg) || high(v) || matches!(rm, Rm::R(r) if r.is_high()) {
             return self.evex(o, l, reg, v, rm, imm, imm_len, Masking::NONE);
@@ -1731,6 +1738,114 @@ impl Asm {
         };
         self.evex(o, l, reg.0, a.map_or(0, |a| a.0), rm, imm.unwrap_or(0), imm.is_some() as usize, how);
     }
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn sse(&mut self, o: Vop, l: L, reg: Reg, first: Reg, rm: Rm, imm: u8, imm_len: usize, spare: Reg) {
+        use vop::*;
+        assert!(l == L::X && !o.needs_evex() && !o.is_mask_op(), "{o:?} with {l:?} needs AVX");
+        if o.0 & 0xfff >= VShift::Wrl.form(false).0 && o.0 & 0xfff <= VShift::Qrl.form(false).0 {
+            let Rm::R(src) = rm else { unreachable!() };
+            self.sse_copy(first, src);
+            return self.sse_op(o, reg, Rm::R(first), imm, imm_len);
+        }
+        match o {
+            VPBROADCASTD | VBROADCASTSS => {
+                if let Rm::M(_) = rm {
+                    self.sse_op(if o == VBROADCASTSS { VMOVSS } else { VMOVD }, reg, rm, 0, 0);
+                }
+                let from = if let Rm::R(r) = rm { r } else { reg };
+                return self.sse_op(VPSHUFD, reg, Rm::R(from), 0, 1);
+            }
+            VPBROADCASTQ | VBROADCASTSD | VMOVDDUP => return self.sse_op(VMOVDDUP, reg, rm, 0, 0),
+            VPBROADCASTW => {
+                if let Rm::M(_) = rm {
+                    self.sse_op(VPINSRW, reg, rm, 0, 1);
+                }
+                let from = if let Rm::R(r) = rm { r } else { reg };
+                self.sse_op(VPSHUFLW, reg, Rm::R(from), 0, 1);
+                return self.sse_op(VPUNPCKLQDQ, reg, Rm::R(reg), 0, 0);
+            }
+            VPBROADCASTB => {
+                match rm {
+                    Rm::M(_) => self.sse_op(VPINSRB, reg, rm, 0, 1),
+                    Rm::R(r) => self.sse_copy(reg, r),
+                }
+                self.sse_op(VPXOR, spare, Rm::R(spare), 0, 0);
+                return self.sse_op(VPSHUFB, reg, Rm::R(spare), 0, 0);
+            }
+            VPERMILPS | VPERMILPD => {
+                let from = match rm {
+                    Rm::M(_) => {
+                        self.sse_op(VMOVUPS, reg, rm, 0, 0);
+                        reg
+                    }
+                    Rm::R(r) => r,
+                };
+                let pair = |bit: u8| if imm >> bit & 1 != 0 { 0b1110 } else { 0b0100 };
+                let lanes = if o == VPERMILPS { imm } else { pair(0) | pair(1) << 4 };
+                return self.sse_op(VPSHUFD, reg, Rm::R(from), lanes, 1);
+            }
+            VPBLENDD => {
+                let twice = (0..4).fold(0, |all, k| all | (imm >> k & 1) * 3 << (2 * k));
+                return self.sse(VPBLENDW, l, reg, first, rm, twice, 1, spare);
+            }
+            VCMPPS | VCMPPD | VCMPSS | VCMPSD if imm >= 8 => {
+                let turned = [(17, 1), (18, 2), (29, 2), (30, 1)].iter().find(|p| p.0 == imm).unwrap_or_else(|| panic!("{o:?} has no predicate {imm} before AVX")).1;
+                if imm < 29 {
+                    return self.sse(o, l, reg, first, rm, turned, 1, spare);
+                }
+                let Rm::R(second) = rm else {
+                    let scalar = if o == VCMPSS { VMOVSS } else { VMOVSD };
+                    self.sse_op(if matches!(o, VCMPSS | VCMPSD) { scalar } else { VMOVUPS }, spare, rm, 0, 0);
+                    self.sse_op(o, spare, Rm::R(first), turned, 1);
+                    return self.sse_copy(reg, spare);
+                };
+                return self.sse(o, l, reg, second, Rm::R(first), turned, 1, spare);
+            }
+            _ => {}
+        }
+        assert!(o.is_before_avx(), "{o:?} has no form before AVX");
+        let rm = match rm {
+            Rm::M(_) if o.wants_alignment() => {
+                let through = if first.is_vec() || matches!(o, VPTEST) { spare } else { reg };
+                self.sse_op(VMOVUPS, through, rm, 0, 0);
+                Rm::R(through)
+            }
+            rm => rm,
+        };
+        if !first.is_vec() {
+            return self.sse_op(o, reg, rm, imm, imm_len);
+        }
+        if rm == Rm::R(first) && matches!(o, VSQRTSS | VSQRTSD | VCVTSS2SD | VCVTSD2SS | VROUNDSS | VROUNDSD) {
+            if first != reg {
+                self.sse_op(VXORPS, reg, Rm::R(reg), 0, 0);
+            }
+            return self.sse_op(o, reg, rm, imm, imm_len);
+        }
+        if rm == Rm::R(reg) && first != reg {
+            if o.commutes() {
+                return self.sse_op(o, reg, Rm::R(first), imm, imm_len);
+            }
+            self.sse_copy(spare, reg);
+            self.sse_copy(reg, first);
+            return self.sse_op(o, reg, Rm::R(spare), imm, imm_len);
+        }
+        self.sse_copy(reg, first);
+        self.sse_op(o, reg, rm, imm, imm_len);
+    }
+    fn sse_copy(&mut self, dst: Reg, src: Reg) {
+        if dst != src {
+            self.sse_op(vop::VMOVAPS, dst, Rm::R(src), 0, 0);
+        }
+    }
+    fn sse_op(&mut self, o: Vop, reg: Reg, rm: Rm, imm: u8, imm_len: usize) {
+        let sz = if o.0 >> 12 & 1 != 0 { Sz::Q } else { Sz::D };
+        self.legacy(o.0 & 0xfff, sz, ByteRegs::None, reg.0, rm, imm as i64, imm_len);
+    }
+    pub fn blend_by_first(&mut self, o: Vop, dst: Reg, other: impl Into<Rm>) {
+        self.sse_op(Vop::before_avx(o), dst, other.into(), 0, 0);
+    }
     #[inline]
     pub fn v2(&mut self, o: Vop, l: L, dst: Reg, src: impl Into<Rm>) {
         self.vex(o, l, dst.0, 0, src.into(), 0, 0);
@@ -1757,6 +1872,7 @@ impl Asm {
     }
     #[inline]
     pub fn v4(&mut self, o: Vop, l: L, dst: Reg, a: Reg, b: impl Into<Rm>, mask: Reg) {
+        assert!(self.before_avx.is_none(), "{o:?} takes its mask from the first register before AVX");
         self.vex(o, l, dst.0, a.0, b.into(), mask.0 << 4, 1);
     }
     #[inline]
@@ -1777,6 +1893,9 @@ impl Asm {
         self.evex(s.form(true), l, s as u8 >> 4 & 7, dst.0, Rm::R(src), imm, 1, how);
     }
     pub fn vzeroupper(&mut self) {
+        if self.before_avx.is_some() {
+            return;
+        }
         self.bytes(&[0xc5, 0xf8, 0x77]);
     }
     pub fn vzeroall(&mut self) {

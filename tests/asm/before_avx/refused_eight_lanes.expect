@@ -1,0 +1,1 @@
+error E0908: `vpaddd` needs a processor with AVX2, and the program is made for x86-64-v2, which has none

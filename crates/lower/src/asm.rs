@@ -126,6 +126,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.refuse_machine(at, e.message, None);
             return self.dead_place(l);
         }
+        if let Some((name, at)) = t.is_after_v2().filter(|_| self.cx.opts.before_avx) {
+            let at = if at == u32::MAX { span } else { Span::new(span.lo + at, span.lo + at + 1) };
+            self.refuse_machine(at, format!("`{name}` needs a processor with AVX2, and the program is made for x86-64-v2, which has none"), Some("write it with instructions up to SSE4.2 and call that where `before_avx()` says so, or build with `--cpu=x86-64-v3`"));
+            return self.dead_place(l);
+        }
         let sig = Sig { params: params.into_iter().map(dream_ir::Param::new).collect(), rets: rets.clone().into(), errs: None, conv: Conv::Dream };
         let name = Symbol::intern(&t.settled().name());
         let callee = dream_ir::Callee::Func(self.cx.inst(InstKey { def: DefId::NONE, part: Part::Import(name, crate::c::kept(sig)), args: &[] }).0);

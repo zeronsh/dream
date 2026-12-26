@@ -711,6 +711,9 @@ pub fn host_call<A, R>(name: str, args: A) -> R
 @intrinsic("on_x64")
 pub fn on_x64() -> bool
 
+@intrinsic("before_avx")
+pub fn before_avx() -> bool
+
 @intrinsic("thread_ptr")
 pub fn thread_ptr() -> ptr<usize>
     ensures lasting(result, 256)

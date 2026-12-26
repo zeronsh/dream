@@ -42,7 +42,7 @@ where
     }
     #[inline]
     pub fn class_of(&self, ty: Type) -> u64 {
-        if ty.is_gpr() { self.gprs } else { M::VECS }
+        if ty.is_gpr() { self.gprs } else { self.vectors }
     }
     #[inline(always)]
     pub fn reg_of(&self, v: Value) -> Option<M::Reg> {
@@ -163,12 +163,12 @@ where
         self.alloc(self.gprs)
     }
     pub fn vec_temp(&mut self) -> M::Reg {
-        self.alloc(M::VECS)
+        self.alloc(self.vectors)
     }
     pub fn claim(&mut self, r: M::Reg) -> M::Reg {
         assert!(self.locked & bit(r) == 0, "fixed register {r:?} is in use by the same instruction");
         if self.r.occ & bit(r) != 0 {
-            let class = if r.is_vec() { M::VECS } else { self.gprs };
+            let class = if r.is_vec() { self.vectors } else { self.gprs };
             let free = class & !self.r.occ & !self.locked & !bit(r) & (!M::CALLEE | self.used);
             if free != 0 {
                 let v = Value(self.r.v.get(r.n() as usize));

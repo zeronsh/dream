@@ -125,6 +125,9 @@ impl Layout {
         let g = self.comps.iter().filter(|c| c.ty.is_gpr()).count();
         (g, registers(&self.comps) - g)
     }
+    pub fn halves(&self) -> usize {
+        self.comps.iter().filter(|c| c.ty.bytes() == Type::MAX_PASSED_BYTES).count()
+    }
 }
 
 fn registers(comps: &[Comp]) -> usize {

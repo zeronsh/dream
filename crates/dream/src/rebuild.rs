@@ -875,7 +875,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
                 changed
             }
             _ => {
-                let again = timings.phase("codegen", || backend::compile_again(module, o.target, &functions));
+                let again = timings.phase("codegen", || backend::compile_again(module, o.target, o.cpu, &functions));
                 code.resize_with(module.decls.len(), || None);
                 for ((f, _), c) in functions.iter().zip(again) {
                     code[f.0 as usize] = Some(c);
