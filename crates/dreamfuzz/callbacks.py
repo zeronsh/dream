@@ -59,28 +59,28 @@ def case(k, r):
     elif form == 'generic':
         gen = '<T: Copy>'
         V = 'T'
-        sigf = dec(f'{kind}fn() -> {ct % 'T'}{nf}')
+        sigf = dec(f'''{kind}fn() -> {ct % 'T'}{nf}''')
     elif form == 'genfn':
         gen = '<T: Copy>'
         V = 'T'
-        sigf = dec(f'{kind}fn(T) -> {ct % 'T'}{nf}')
+        sigf = dec(f'''{kind}fn(T) -> {ct % 'T'}{nf}''')
         call = 'f(v)'
         arg = '|_| c'
     elif form in ('field', 'twice'):
         H.append(f'struct {P}M {{ make: {kind}fn() -> {C}{nf} }}')
-        sigf = f'{mode}f: {P}M{fr('v')}'
+        sigf = f'''{mode}f: {P}M{fr('v')}'''
         call = r.choice(['f.make()', '(f.make)()'])
         arg = f'{P}M {{ make: {cap} }}'
         if form == 'twice':
             H.append(f'struct {P}N {{ m: {P}M }}')
-            sigf = f'{mode}f: {P}N{fr('v')}'
+            sigf = f'''{mode}f: {P}N{fr('v')}'''
             call = 'f.m.make()'
             arg = f'{P}N {{ m: {arg} }}'
     elif form == 'fieldgen':
-        H.append(f'struct {P}M<T: Copy> {{ make: {kind}fn() -> {ct % 'T'}{nf} }}')
+        H.append(f'''struct {P}M<T: Copy> {{ make: {kind}fn() -> {ct % 'T'}{nf} }}''')
         gen = '<T: Copy>'
         V = 'T'
-        sigf = f'{mode}f: {P}M<T>{fr('v')}'
+        sigf = f'''{mode}f: {P}M<T>{fr('v')}'''
         call = 'f.make()'
         arg = f'{P}M {{ make: {cap} }}'
     elif form == 'method':
@@ -92,26 +92,26 @@ def case(k, r):
         H.append(f'trait {P}G {{ fn give(self) -> {C} from self }}\nstruct {P}K {{ g: {C} }}\nimpl {P}G for {P}K {{ fn give(self) -> {C} {{ self.g }} }}')
         if form == 'trait':
             gen = f'<M: {P}G>'
-            sigf = f'{mode}f: M{fr('v')}'
+            sigf = f'''{mode}f: M{fr('v')}'''
         else:
-            sigf = f'{mode}f: any {P}G{fr('v')}'
+            sigf = f'''{mode}f: any {P}G{fr('v')}'''
         call = 'f.give()'
         arg = f'{P}K {{ g: c }}'
     elif form == 'traitcb':
         H.append(f'trait {P}G {{ fn give(self) -> {C} from self }}\nstruct {P}K {{ make: {kind}fn() -> {C} }}\nimpl {P}G for {P}K {{ fn give(self) -> {C} {{ (self.make)() }} }}')
         gen = f'<M: {P}G>'
-        sigf = f'{mode}f: M{fr('v')}'
+        sigf = f'''{mode}f: M{fr('v')}'''
         call = 'f.give()'
         arg = f'{P}K {{ make: {cap} }}'
     elif form == 'service':
-        H.append(f'service {P}G {{ fn give() -> {C}{r.choice(['', ' from self'])} }}\nstruct {P}K {{ g: {C} }}\nimpl {P}G for {P}K {{ fn give(self) -> {C} {{ self.g }} }}')
+        H.append(f'''service {P}G {{ fn give() -> {C}{r.choice(['', ' from self'])} }}\nstruct {P}K {{ g: {C} }}\nimpl {P}G for {P}K {{ fn give(self) -> {C} {{ self.g }} }}''')
         sigf = ''
         call = f'{P}G.give()'
         pre = f'provide {P}G = {P}K {{ g: c }}; '
         needs += f', {P}G'
         arg = ''
     elif form == 'iter':
-        sigf = f'{mode}f: Iter<{C}>{fr('v')}'
+        sigf = f'''{mode}f: Iter<{C}>{fr('v')}'''
         call = 'f.next()'
         arg = r.choice(['[c].into_iter()', 'once_%d(c)' % k])
         H.append(f'fn once_{k}(c: {C}) -> Iter<{C}> {{ yield c }}')
@@ -129,7 +129,7 @@ def case(k, r):
         call = 'f[0]()'
         arg = r.choice([f'[{cap}]', f'[{cap}].to_vec()', f'[{cap}][..]'])
     elif form == 'tuplecb':
-        sigf = f'{mode}f: (({kind}fn() -> {C}{nf}), usize){fr('v')}'
+        sigf = f'''{mode}f: (({kind}fn() -> {C}{nf}), usize){fr('v')}'''
         call = '(f.0)()'
         arg = f'({cap}, 1usize)'
     elif form == 'nested':
@@ -147,22 +147,22 @@ def case(k, r):
     elif form == 'sink':
         sigf = dec(f'{kind}fn({vt}){nf}')
         call = 'SINK'
-        arg = f'|x| {{ {put % ('c', 'x')} }}'
+        arg = f'''|x| {{ {put % ('c', 'x')} }}'''
     elif form == 'sinkfield':
         H.append(f'struct {P}M {{ put: {kind}fn({vt}){nf} }}')
-        sigf = f'{mode}f: {P}M{fr('v')}'
+        sigf = f'''{mode}f: {P}M{fr('v')}'''
         call = 'SINKF'
-        arg = f'{P}M {{ put: |x| {{ {put % ('c', 'x')} }} }}'
+        arg = f'''{P}M {{ put: |x| {{ {put % ('c', 'x')} }} }}'''
     elif form == 'sinkpair':
-        sigf = f'q: {C}{fr('v')}, ' + dec(f'{kind}fn({C}, {vt}){nf}')
+        sigf = f'''q: {C}{fr('v')}, ''' + dec(f'{kind}fn({C}, {vt}){nf}')
         call = 'SINKP'
-        arg = f'c, |q, x| {{ {put % ('q', 'x')} }}'
+        arg = f'''c, |q, x| {{ {put % ('q', 'x')} }}'''
     if form == 'sinkpair' and kind == 'static ':
-        H.append(f'fn {P}st(q: {C}{r.choice(['', ' from x'])}, x: {vt}) {{ {put % ('q', 'x')} }}')
+        H.append(f'''fn {P}st(q: {C}{r.choice(['', ' from x'])}, x: {vt}) {{ {put % ('q', 'x')} }}''')
         arg = f'c, {P}st'
     elif form == 'alias':
         H.append(f'type {P}T = {kind}fn() -> {C}{nf}')
-        sigf = f'{mode}f: {P}T{fr('v')}'
+        sigf = f'''{mode}f: {P}T{fr('v')}'''
     elif form == 'fails':
         H.append(f'struct {P}E {{}}')
         sigf = dec(f'{kind}fn() -> {C}{nf} fails {P}E')
@@ -175,9 +175,9 @@ def case(k, r):
         arg = re.sub('(?<!move )(?<![\\w|])(\\|\\w*( \\w+)*(, \\w+)*\\|)(?= )', 'move \\1', arg, count=1)
     st = lambda e, v='v': put % (e, v)
     if call == 'OUT':
-        body = f'var a: {C}? = None; f(mut a); if a is Some(p) {{ {st('p')} }}'
+        body = f'''var a: {C}? = None; f(mut a); if a is Some(p) {{ {st('p')} }}'''
     elif call == 'PASS':
-        body = f'f(|p| {{ {st('p')} }})'
+        body = f'''f(|p| {{ {st('p')} }})'''
     elif call == 'SINK':
         body = 'f(v)'
     elif call == 'SINKF':
@@ -185,16 +185,16 @@ def case(k, r):
     elif call == 'SINKP':
         body = 'f(q, v)'
     elif form == 'iter' or form == 'calliter':
-        body = f'for p in {('f' if form == 'iter' else 'f()')} {{ {st('p')} }}'
+        body = f'''for p in {('f' if form == 'iter' else 'f()')} {{ {st('p')} }}'''
     elif form == 'option':
-        body = f'if f is Some(g) {{ {st('g()')} }}'
+        body = f'''if f is Some(g) {{ {st('g()')} }}'''
     else:
-        body = {'at_once': st(call), 'let': f'let p = {call}; {st('p')}', 'closure': f'let g = || {{ {st(call)} }}; g()', 'loop': f'for i in 0..2usize {{ if i == 1 {{ {st(call)} }} }}', 'inner': f'{P}in({call}, v)', 'innerf': f'{P}in({call}, v)', 'branch': f'if look_len() > 0 {{ {st(call)} }}', 'match_': f'match look_len() {{ 0 => {{}}, _ => {{ {st(call)} }} }}', 'copy': f'let w = v; let p = {call}; let q = p; {st('q', 'w')}', 'defer_': f'defer {{ {st(call)} }}', 'given': f'let all = [{call}]; {st('all[0]')}', 'yield_': f'yield 1usize; {st(call)}; yield 2usize', 'for_': f'for i in [1usize, 2] {{ if i == 2 {{ {st(call)} }} }}', 'ask': f'{P}may(1)?; {st(call)}; {P}may(2)?', 'matched': f'match {call} {{ q => {{ {st('q')} }} }}', 'through': f'let q = {P}id({call}); {st('q')}', 'passon': f'{st(call)}', 'last': f'let w = Some(v); if w is Some(x) {{ {st(call, 'x')} }}', 'each': f'[1usize].each(|_| {{ {st(call)} }})', 'errdefer': f'defer {{ if look_len() > 0 {{ {st(call)} }} }}; {P}may(1)?'}[use]
+        body = {'at_once': st(call), 'let': f'''let p = {call}; {st('p')}''', 'closure': f'let g = || {{ {st(call)} }}; g()', 'loop': f'for i in 0..2usize {{ if i == 1 {{ {st(call)} }} }}', 'inner': f'{P}in({call}, v)', 'innerf': f'{P}in({call}, v)', 'branch': f'if look_len() > 0 {{ {st(call)} }}', 'match_': f'match look_len() {{ 0 => {{}}, _ => {{ {st(call)} }} }}', 'copy': f'''let w = v; let p = {call}; let q = p; {st('q', 'w')}''', 'defer_': f'defer {{ {st(call)} }}', 'given': f'''let all = [{call}]; {st('all[0]')}''', 'yield_': f'yield 1usize; {st(call)}; yield 2usize', 'for_': f'for i in [1usize, 2] {{ if i == 2 {{ {st(call)} }} }}', 'ask': f'{P}may(1)?; {st(call)}; {P}may(2)?', 'matched': f'''match {call} {{ q => {{ {st('q')} }} }}''', 'through': f'''let q = {P}id({call}); {st('q')}''', 'passon': f'{st(call)}', 'last': f'''let w = Some(v); if w is Some(x) {{ {st(call, 'x')} }}''', 'each': f'[1usize].each(|_| {{ {st(call)} }})', 'errdefer': f'defer {{ if look_len() > 0 {{ {st(call)} }} }}; {P}may(1)?'}[use]
         if use == 'through':
             H.append(f'fn {P}id<Q>(move q: Q) -> Q {{ q }}')
         if use in ('inner', 'innerf'):
             g2 = '<T: Copy>' if V == 'T' else ''
-            H.append(f'fn {P}in{g2}(p: {(ct % V if V == 'T' else C)}{fr('v')}, v: {V}) needs {'Alloc' + (', Io' if need else '')} {{ {st('p')} }}')
+            H.append(f'''fn {P}in{g2}(p: {(ct % V if V == 'T' else C)}{fr('v')}, v: {V}) needs {'Alloc' + (', Io' if need else '')} {{ {st('p')} }}''')
     vp = f'v: {V}' + (' from f' if r.random() < 0.05 and sigf else '')
     used = use if call not in ('OUT', 'PASS', 'SINK', 'SINKF', 'SINKP') and form not in ('iter', 'calliter', 'option') else 'ask' if use == 'ask' else 'yield_' if use == 'yield_' else 'defer_' if use == 'defer_' else 'plain'
     if used == 'plain':
@@ -238,7 +238,7 @@ def case(k, r):
                 elif mode == 'move ' and re.fullmatch('\\w+', a):
                     a = 'move ' + a
             xs = [x for x in (a, v) if x]
-            return pr + around(f'{P}put({', '.join(reversed(xs) if swap else xs)})')
+            return pr + around(f'''{P}put({', '.join(reversed(xs) if swap else xs)})''')
     named = ''
     if 'named' in arg:
         named = f'let given = || c; '
@@ -255,18 +255,18 @@ def case(k, r):
     elif death == 'again':
         go = f'var own = {mv}; {t}; own = {make.format(n=1)}'
     else:
-        H.append(f'fn {P}go(c: {C}) needs {'Alloc' + (', Io' if need else '')} {{ let own = {mv}; {t} }}')
+        H.append(f'''fn {P}go(c: {C}) needs {'Alloc' + (', Io' if need else '')} {{ let own = {mv}; {t} }}''')
         go = f'{P}go(c)'
     right = r.random() < 0.12
     if right:
         death = 'right'
         H = [h for h in H if f'{P}go(' not in h]
     if right:
-        H.append(f'fn {P}show(own: {vt}) -> usize needs Alloc, Io {{ let c = {mk % init}; {t.replace('own.as_slice()', 'own[..]')}; churn(); {read % 'c'} }}')
+        H.append(f'''fn {P}show(own: {vt}) -> usize needs Alloc, Io {{ let c = {mk % init}; {t.replace('own.as_slice()', 'own[..]')}; churn(); {read % 'c'} }}''')
         H.append(f'fn {P}case() -> usize needs Alloc, Io {{ let own = {mv}; {P}show(own[..]) }}')
     else:
-        H.append(f'fn {P}case() -> usize needs Alloc, Io {{ let c = {mk % init}; {go}; churn(); {read % 'c'} }}')
-    want = f'look({view.replace('own', 'own')})'
+        H.append(f'''fn {P}case() -> usize needs Alloc, Io {{ let c = {mk % init}; {go}; churn(); {read % 'c'} }}''')
+    want = f'''look({view.replace('own', 'own')})'''
     H.append(f'fn {P}want() -> usize needs Alloc {{ let own = {mv}; {want} }}')
     tag = (form, kind.strip() or 'fn', mode.strip() or 'read', ct, vt, use if used == use or (used == 'plain' and use == 'passon') else used, death, 'from' if ' from ' in ' '.join((h for h in H if 'put' in h)) else '-')
     return ('\n'.join(H), tag, right)

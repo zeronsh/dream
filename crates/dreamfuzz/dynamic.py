@@ -137,7 +137,7 @@ class Writer:
                 lambda: f'"\x7b{e(r.choice(FLOATS))}:.{r.randint(0, 6)}\x7d".to_string()',
                 lambda: f'"\x7b{e(whole)}:{r.choice(["x", "08b", "#o", "#012x", "X", "05"])}\x7d".to_string()',
                 lambda: f"{e('String')}.{r.choice(['to_upper', 'to_lower'])}()",
-                lambda: f"{e('String')}.replace({r.choice(['\"a\"', '\",\"', '\"\"'])}, \"--\")",
+                lambda: f'''{e('String')}.replace({r.choice(['"a"', '","', '""'])}, "--")''',
                 lambda: f"{e('String')}.repeat({r.randint(0, 2)})",
                 lambda: f"{e('String')}.trim().to_string()",
                 lambda: f"{e('String')}.split(\",\").collect().join(\"+\")",

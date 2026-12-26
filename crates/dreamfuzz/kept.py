@@ -926,7 +926,7 @@ class Gen:
             what = r.choice([f"room.texts.push({self.make('String')})", f"room.last = {self.make('Word')}", f"room.by.insert({self.make('String')}, {self.make('Vec<String>')})", f"room.seen = {self.text()}", f"room.last.tree = tree({self.number()})", f"room.last.tree = if room.last.tree.at({self.number()} % 3) is Some(x) {{ x.clone() }} else {{ Value.Null }}", f"sum +%= first_part(room.last.tree).sum()", f"sum +%= first_part(tree({self.number()})).sum()", f"sum +%= take_tree(mut room.last).sum()", f"room.some = {self.make('Option<Vec<String>>')}", f"swap(mut room.last.parts, mut room.texts)", f"room.texts = take(mut room.last.parts)", f"if room.last.name.len < 999 {{ room.last.name.push_str({self.text()}) }}"])
             return self.line(what)
         if k < 0.81 and not self.apart:
-            return self.line(f"chain = Some(Ref.new(Link {{ word: {r.choice(['given', '\"a literal\"'])}, times: {self.number()}, next: chain }}))")
+            return self.line(f'''chain = Some(Ref.new(Link {{ word: {r.choice(['given', '"a literal"'])}, times: {self.number()}, next: chain }}))''')
         if k < 0.85:
             into = self.of(kind)
             self.may_fail = False

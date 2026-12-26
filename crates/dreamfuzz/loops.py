@@ -837,7 +837,7 @@ class Loop:
         s = self.slice(ty=t, stride=1)
         x = self.fresh("g")
         e = self.expr(u, 1)
-        lines = [f"let {x} = {s.name}[{r.choice([f"(({e}) as u64 % {s.name}.len as u64) as usize", f'i / {r.choice([2, 3, 4, 8])}', f'i >> {r.choice([1, 2, 3])}', 'n - 1 - i'])}]"]
+        lines = [f"""let {x} = {s.name}[{r.choice([f"(({e}) as u64 % {s.name}.len as u64) as usize", f'i / {r.choice([2, 3, 4, 8])}', f'i >> {r.choice([1, 2, 3])}', 'n - 1 - i'])}]"""]
         self.locals.append((x, t))
         return lines
 

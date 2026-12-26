@@ -75,7 +75,7 @@ class Gen:
         k = self.r.choice('ssvvpot')
         n = self.r.randint(1, 6)
         x = self.n('o')
-        out.append(f'{ind}{('var' if var else 'let')} {x} = {KIND[k][1](n)}')
+        out.append(f'''{ind}{('var' if var else 'let')} {x} = {KIND[k][1](n)}''')
         return (x, k, n)
 
     def look(self, o):
@@ -184,7 +184,7 @@ class Gen:
         elif mode == 'nested':
             e, v = self.look(own)
             g = self.n('g')
-            out.append(f'{I}{r.choice(['let', 'var'])} {g} = || {{ {expr} + 1 }}')
+            out.append(f'''{I}{r.choice(['let', 'var'])} {g} = || {{ {expr} + 1 }}''')
             clo = f'|| {{ {g}() + {e} }}'
             f = lambda k: val + 1 + v
         else:
@@ -209,7 +209,7 @@ class Gen:
             out.append(f'{I}{kw} {x} = {clo}')
             call = f'{x}'
         elif hold == 'tuple':
-            out.append(f'{I}{kw} {x} = ({clo}, {r.choice(['7usize', 'text(3)'])})')
+            out.append(f'''{I}{kw} {x} = ({clo}, {r.choice(['7usize', 'text(3)'])})''')
             call = f'({x}.0)'
         elif hold == 'struct':
             out.append(f'{I}{kw} {x} = Held {{ f: {clo}, name: text(4) }}')
@@ -239,11 +239,11 @@ class Gen:
             call = x
         elif hold == 'branch':
             y = self.n('y')
-            out.append(f'{I}let {y} = {clo}\n{I}{kw} {x} = if sum % 2 < 2 {{ move {y} }} else {{ {('return 0' if not self.fails else 'return 0')} }}')
+            out.append(f'''{I}let {y} = {clo}\n{I}{kw} {x} = if sum % 2 < 2 {{ move {y} }} else {{ {('return 0' if not self.fails else 'return 0')} }}''')
             call = x
         elif hold == 'match':
             y = self.n('y')
-            out.append(f'{I}{kw} {x} = match {outer[0][0] and '1usize'} {{ 1 => {clo}, _ => return 0 }}')
+            out.append(f'''{I}{kw} {x} = match {outer[0][0] and '1usize'} {{ 1 => {clo}, _ => return 0 }}''')
             call = x
         elif hold == 'pass':
             out.append(f'{I}{kw} {x} = passes({clo})')
@@ -282,7 +282,7 @@ class Gen:
                 if hold in ('let', 'var', 'block', 'pass'):
                     out.append(f'{I}sum += {x}()')
                 else:
-                    out.append(f'{I}sum += {('(move ' + call[1:] + '()' if True else '')}')
+                    out.append(f'''{I}sum += {('(move ' + call[1:] + '()' if True else '')}''')
                 steps.append(1)
             else:
                 how = r.choice(['call', 'call', 'runs', 'takes', 'moved'] if owned and hold != 'deep' else ['call', 'runs']) if hold in ('let', 'var', 'block', 'deep', 'branch', 'match', 'pass') else 'call'

@@ -177,7 +177,7 @@ class Gen:
                 else:
                     self.line(f'a.swap({p[2]}, {q[2]})')
             else:
-                self.line(f'{r.choice(['swap', 'turn'])}(mut {p}, mut {q})')
+                self.line(f'''{r.choice(['swap', 'turn'])}(mut {p}, mut {q})''')
             self.val[p], self.val[q] = (self.val[q], self.val[p])
         elif w == 6:
             self.line(f'first(mut b) = MK({k})')
@@ -225,7 +225,7 @@ class Gen:
             self.line(f'for {f} in given(MK({k}), MK({j})) {{ {p} = move {f} }}')
             self.set(p, j)
         elif w == 20:
-            self.line(f'{{ defer {p} = MK({k}); {'put(mut ' + p + ', MK(' + str(j) + '))'} }}')
+            self.line(f'''{{ defer {p} = MK({k}); {'put(mut ' + p + ', MK(' + str(j) + '))'} }}''')
             self.set(p, k)
         elif w == 21 and (not is_h):
             self.line(f'{{ let {f} = |v: usize| {p} = MK(v); {f}({j}); {f}({k}) }}')
@@ -268,7 +268,7 @@ class Gen:
             ex = [(f'if {f} is Some(z) {{ ID(z) }} else {{ 700 }}', ('raw', 700) if self.opt['o'] is None else self.opt['o'])]
             self.opt['o'] = None
         elif w == 31 and 'q' in self.opt:
-            self.line(f'q = {('Not' if T == 'true' else f'One(MK({k}))' if k % 2 else f'Two {{ a: 1, b: MK({k}) }}')}')
+            self.line(f'''q = {('Not' if T == 'true' else f'One(MK({k}))' if k % 2 else f'Two {{ a: 1, b: MK({k}) }}')}''')
             self.opt['q'] = None if T == 'true' else k
             self.one = T != 'true' and k % 2
         elif w == 32 and self.opt:
@@ -519,7 +519,7 @@ def main():
         print(f'{n} times {said}')
     bad = [x for x in results if x[1].startswith('failed')]
     for name, said, more in bad[:10]:
-        print(f'{KEEP / f'{name}.dream'}: {said}\n{more}')
+        print(f'''{KEEP / f'{name}.dream'}: {said}\n{more}''')
     sys.exit(bool(bad))
 
 

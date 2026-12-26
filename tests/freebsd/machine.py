@@ -77,7 +77,7 @@ def is_running():
 
 
 def make_disk():
-    packed = fetched(f"{SITE}/VM-IMAGES/{RELEASE}/{SYSTEM.split("/")[1]}/Latest/{IMAGE}.xz", HOME / f"{IMAGE}.xz")
+    packed = fetched(f"""{SITE}/VM-IMAGES/{RELEASE}/{SYSTEM.split("/")[1]}/Latest/{IMAGE}.xz""", HOME / f"{IMAGE}.xz")
     image = HOME / IMAGE
     if not image.exists():
         part = HOME / "image.part"
