@@ -1,0 +1,85 @@
+use std.refs.Ref
+
+struct Link { word: str, next: Ref<Link>? }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of its own {n}"
+}
+
+fn texts(n: usize) -> Vec<String>
+    needs Alloc
+{
+    [text(n), text(n + 1)]
+}
+
+fn some<T>(move x: T) -> T { move x }
+
+test "texts nobody owns" {
+    provide Alloc = Heap {}
+    let n = text(1).len
+    var line = "{n} first"
+    if n > 3 { line = "{n} second" }
+    let (a, b) = (text(2), "{n} beside a list")
+    let one = if n > 3 {
+        let x = "{n} in a block"
+        if n > 4 { x } else { "{n} else" }
+    } else {
+        "none"
+    }
+    var all: Vec<str> = []
+    all.push("{n} pushed")
+    expect line.len + a.len + b.len + one.len + all.len > 3
+}
+
+test "what others can know" {
+    provide Alloc = Heap {}
+    let first = Ref.new(Link { word: "x", next: None })
+    var chain: Ref<Link>? = Some(first)
+    if chain is Some(x) { chain = x.get().next }
+    expect first.get().word == "x"
+}
+
+test "under another heap" {
+    provide Alloc = Heap {}
+    var (a, b, all) = (text(1), text(2), texts(3))
+    if a.len > 3 {
+        provide Alloc = Heap {}
+        a = ""
+        let c = move b
+        all.pop()
+    }
+    expect all.len == 1
+}
+
+test "a list that is let go of" {
+    provide Alloc = Heap {}
+    expect texts(1).leak().len == 2
+}
+
+fn at_most_once(n: usize, f: once fn() -> String) -> usize { if n > 3 { f().len } else { n } }
+
+fn many(n: usize, f: fn() -> usize) -> usize { if n > 3 { f() + f() } else { n } }
+
+test "closures that may not run" {
+    provide Alloc = Heap {}
+    let (a, b) = (text(1), text(2))
+    let f = || move b
+    expect at_most_once(1, || move a) + at_most_once(1, f) == 2
+}
+
+test "nothing stays" {
+    provide Alloc = Heap {}
+    let t = text(3)
+    let f = move || t.len
+    let u = some(text(4))
+    match mut Some(text(5)) {
+        Some(x) => x.push_str(" and more")
+        None => {}
+    }
+    texts(6)[0] = move u
+    let v = text(8)
+    expect many(5, move || v.len) > 3
+    expect "{text(7)}".len > 3
+}

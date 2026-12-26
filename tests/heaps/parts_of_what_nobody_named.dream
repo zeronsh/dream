@@ -1,0 +1,187 @@
+use std.alloc.Heap
+
+struct In { looks: Vec<u64> = [], other: Vec<u64> = [] }
+struct S { inner: In = In {}, all: Vec<u64> = [], id: usize = 0 }
+
+impl S {
+    fn new(n: usize) -> S
+        needs Alloc
+    {
+        S { inner: In { looks: [1; n], other: [2; n] }, all: [3; n], id: n }
+    }
+    fn renamed(move self, id: usize) -> S { S { ..self, id } }
+    fn insides(move self) -> In { move self.inner }
+}
+
+fn deep(n: usize) -> Vec<u64>
+    needs Alloc
+{
+    S.new(n).inner.looks
+}
+fn shallow(n: usize) -> Vec<u64>
+    needs Alloc
+{
+    S.new(n).all
+}
+fn whole_part(n: usize) -> In
+    needs Alloc
+{
+    S.new(n).inner
+}
+fn plain_number(n: usize) -> usize
+    needs Alloc
+{
+    S.new(n).id
+}
+fn pair(n: usize) -> (Vec<u64>, Vec<u64>)
+    needs Alloc
+{
+    ([1; n], [2; n])
+}
+fn first(n: usize) -> Vec<u64>
+    needs Alloc
+{
+    pair(n).0
+}
+fn maybe(n: usize) -> S?
+    needs Alloc
+{
+    if n > 0 { Some(S.new(n)) } else { None }
+}
+fn failing(n: usize) -> S
+    needs Alloc
+    fails usize
+{
+    if n > 200 { fail n }
+    S.new(n)
+}
+fn out_of_maybe(n: usize) -> Vec<u64>
+    needs Alloc
+{
+    (maybe(n) else { panic("no") }).all
+}
+fn asked(n: usize) -> Vec<u64>?
+    needs Alloc
+{
+    Some(maybe(n)?.inner.other)
+}
+fn raised(n: usize) -> Vec<u64>
+    needs Alloc
+    fails usize
+{
+    failing(n)?.all
+}
+fn caught(n: usize) -> Vec<u64>
+    needs Alloc
+{
+    (failing(n) catch { _ => S.new(7) }).all
+}
+fn named(n: usize) -> Vec<u64>
+    needs Alloc
+{
+    let s = S.new(n)
+    move s.inner.looks
+}
+fn taken(move v: Vec<u64>) -> usize { v.len }
+fn both(move v: Vec<u64>, move w: Vec<u64>) -> usize { v.len + w.len }
+
+test "deep" {
+    provide Alloc = Heap {}
+    expect deep(100).len == 100
+}
+test "shallow" {
+    provide Alloc = Heap {}
+    expect shallow(100).len == 100
+}
+test "a whole part" {
+    provide Alloc = Heap {}
+    expect whole_part(100).other.len == 100
+}
+test "a number" {
+    provide Alloc = Heap {}
+    expect plain_number(100) == 100
+}
+test "a pair" {
+    provide Alloc = Heap {}
+    expect first(100).len == 100
+}
+test "out of an option" {
+    provide Alloc = Heap {}
+    expect out_of_maybe(100).len == 100
+}
+test "named" {
+    provide Alloc = Heap {}
+    expect named(100).len == 100
+}
+test "bound" {
+    provide Alloc = Heap {}
+    let v = S.new(100).inner.looks
+    expect v.len == 100
+}
+test "handed on" {
+    provide Alloc = Heap {}
+    expect taken(S.new(100).inner.looks) == 100
+    expect both(S.new(100).inner.looks, S.new(50).all) == 150
+}
+test "in a loop" {
+    provide Alloc = Heap {}
+    var sum = 0usize
+    for i in 0..3 {
+        let v = S.new(10 + i).all
+        sum += v.len
+    }
+    expect sum == 33
+}
+test "behind a question mark, a failure and a catch" {
+    provide Alloc = Heap {}
+    expect asked(3) is Some(v) && v.len == 3
+    expect asked(0) is None
+    for n in [5usize, 300] {
+        expect (raised(n) catch { _ => [9; n] }).len == n
+        expect caught(n).len < 8
+    }
+}
+test "in a chain" {
+    provide Alloc = Heap {}
+    expect S.new(9).renamed(4).insides().looks.len == 9
+    let v = S.new(9).renamed(4).insides().looks
+    let w = S.new(9).renamed(4).inner
+    expect v.len + w.other.len == 18
+}
+test "in a literal, a list and an assignment" {
+    provide Alloc = Heap {}
+    var all: Vec<Vec<u64>> = []
+    all.push(S.new(3).all)
+    all.push(pair(4).1)
+    let t = S { inner: S.new(5).inner, all: pair(6).0 }
+    all[0] = S.new(8).inner.other
+    let u = (S.new(1).all, S.new(2).inner)
+    expect all[0].len + t.all.len + t.inner.looks.len + u.1.other.len == 21
+}
+test "of a block and of an if" {
+    provide Alloc = Heap {}
+    let a = S.new(5)
+    for n in 0..4usize {
+        let v = (if n % 2 == 0 { S.new(n) } else { S.new(n + 1).renamed(3) }).inner.other
+        let w = {
+            let b = S.new(n)
+            move b
+        }.all
+        let x = (match maybe(n) {
+            Some(s) => s
+            None => S.new(3)
+        }).inner
+        expect v.len + w.len + x.looks.len > 2
+    }
+    let c = (if a.id > 3 { move a } else { S.new(4) }).all
+    expect c.len == 5
+}
+test "a closure takes a part" {
+    provide Alloc = Heap {}
+    let f = |n: usize| S.new(n).inner.looks
+    let g = |n: usize| -> Vec<u64> {
+        if n > 3 { return pair(n).1 }
+        S.new(n).all
+    }
+    expect f(3).len + g(3).len + g(4).len == 10
+}

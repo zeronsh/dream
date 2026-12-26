@@ -1,12 +1,10 @@
 $ check --leaks kept.dream
 kept.dream:26:5: warning W0526: the memory of this text is not given back to the `Heap` before that ends
-kept.dream:53:14: warning W0526: the memory of this value, a `Vec<Entry>`, is not given back to the `Heap` before that ends
-2 warnings
+1 warning
 --- exit status 0
 $ run kept.dream
 kept.dream:26:5: warning W0526: the memory of this text is not given back to the `Heap` before that ends
-kept.dream:53:14: warning W0526: the memory of this value, a `Vec<Entry>`, is not given back to the `Heap` before that ends
-2 warnings
+1 warning
 --- output
 0 entries 3
 --- exit status 0

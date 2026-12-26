@@ -1,0 +1,70 @@
+use std.alloc.Heap
+
+trait Sum { fn sum(self) -> usize }
+impl Sum for String { fn sum(self) -> usize { self.len } }
+
+impl Sum for Vec<String> {
+    fn sum(self) -> usize {
+        var all = 0usize
+        for s in self { all += s.len }
+        all
+    }
+}
+
+fn text(i: usize) -> String
+    needs Alloc
+{
+    "a text that needs a block {i}"
+}
+
+fn texts(i: usize) -> Vec<String>
+    needs Alloc
+{
+    [text(i), text(i + 1)]
+}
+
+fn later<T: Sum>(move x: T, i: usize) -> usize
+    needs Alloc
+{
+    let f = move |k: usize| x.sum() + k
+    if i % 2 == 0 { f(i) } else { i }
+}
+
+fn once(i: usize, move f: move fn() -> String) -> usize { if i % 2 == 0 { f().len } else { i } }
+
+test "a closure that never runs" {
+    provide Alloc = Heap {}
+    let t = text(3)
+    let f = move || t.len
+    expect texts(1).len == 2
+}
+
+test "a closure that runs once and one that runs twice" {
+    provide Alloc = Heap {}
+    let (t, u) = (text(3), texts(3))
+    let f = move || t.len
+    let g = move || u.sum()
+    expect f() + g() + g() > 9
+}
+
+test "a closure of a generic function" {
+    provide Alloc = Heap {}
+    for i in 0..4usize { expect later(text(i), i) + later(texts(i), i) > 0 }
+}
+
+test "a closure that gives away what it has" {
+    provide Alloc = Heap {}
+    for i in 1..5usize {
+        let t = text(i)
+        let f = move || move t
+        if i % 2 == 0 { expect f().len > 3 }
+    }
+}
+
+test "a closure that is put away" {
+    provide Alloc = Heap {}
+    let t = text(3)
+    var all: Vec<move fn() -> usize> = []
+    all.push(move || t.len)
+    expect all[0]() > 3
+}

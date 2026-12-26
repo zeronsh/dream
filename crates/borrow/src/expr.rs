@@ -238,6 +238,9 @@ impl<'a> Checker<'a> {
             ExprKind::Catch { value, arms } => {
                 self.check_errors_are_here(value, "catch", x.span);
                 let (ok, err) = self.fallible(value);
+                if self.homes.is_some() && self.reach {
+                    self.note_made(value, ok.home);
+                }
                 self.check_kept(value, self.ty(value), x.ty);
                 let returns = std::mem::replace(&mut self.reach, self.raised);
                 self.recover(value, ok, err, arms, returns)
@@ -252,6 +255,9 @@ impl<'a> Checker<'a> {
             ExprKind::ElseFail { value, block } => {
                 self.check_errors_are_here(value, "else", x.span);
                 let (ok, _) = self.fallible(value);
+                if self.homes.is_some() && self.reach {
+                    self.note_made(value, ok.home);
+                }
                 self.check_kept(value, self.ty(value), x.ty);
                 let returns = std::mem::replace(&mut self.reach, self.raised);
                 self.check_kept(value, self.errors_of(value), Ty::UNIT);
@@ -584,7 +590,12 @@ impl<'a> Checker<'a> {
                 self.mask(part.val, t)
             } else {
                 moved.push(part);
-                self.move_out(&part, t, self.span(base))
+                self.note_part_moving(&part);
+                let v = self.move_out(&part, t, self.span(base));
+                if let Some(homes) = self.homes.as_mut() {
+                    homes.moving = false;
+                }
+                v
             };
             v = self.join(v, got);
         }
