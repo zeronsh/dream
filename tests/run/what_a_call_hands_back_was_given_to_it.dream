@@ -1,0 +1,113 @@
+use std.time.millis
+use std.task.{Task, TaskIo}
+
+service Log {
+    fn put(n: i32)
+}
+
+struct Sum { all: Vec<i32> }
+
+impl Log for Sum {
+    fn put(self, n: i32) {
+        if self.all[0] != 7 { panic("the handler reads {self.all[0]}") }
+    }
+}
+
+struct Two<T> { mine: Vec<T>, tx: Channel<T> }
+
+fn shift<T>(mut t: Two<T>)
+    needs Alloc, Io, Log
+{
+    Log.put(1)
+    t.mine.push(t.tx.receive_now() else { return })
+}
+
+fn told<T>(move x: T) -> T
+    needs Io, Log
+{
+    Log.put(2)
+    x
+}
+
+fn turned<T>(mut all: Vec<T>)
+    needs Alloc, Io, Log
+{
+    if all.pop() is Some(x) { all.push(told(move x)) }
+}
+
+enum Late {
+    By(i32),
+}
+
+@overlapping
+fn both<E, F>(a: once fn() -> i32 fails E, b: once fn() -> i32 fails F) -> i32
+    needs Io
+    fails E, F
+{
+    let p = Io.both(a, b)?
+    p.0 + p.1
+}
+
+fn waited<T>(f: fn() -> T) -> T
+    needs Io, Log
+{
+    Log.put(3)
+    Io.sleep(millis(1)) catch { _ => {} }
+    f()
+}
+
+@overlapping
+fn in_a_task<T>(f: once fn() -> T) -> T
+    needs Io
+{
+    Io.wait(Io.spawn(f))
+}
+
+@overlapping
+fn beside<T>(f: once fn() -> T, g: once fn() -> T) -> (T, T)
+    needs Io
+{
+    Io.both(f, g)
+}
+
+fn late(n: i32) -> i32
+    fails Late
+{
+    if n > 2 { fail Late.By(n) }
+    n
+}
+
+fn frame(mut all: Vec<Task<i32, never>>, mut t: Two<i32>)
+    needs Alloc, Io
+{
+    provide Log = Sum { all: [7, 8, 9] }
+    for _ in 0..3 { turned(mut all) }
+    all.push(told(Io.spawn(|| {
+        Io.sleep(millis(5)) catch { _ => {} }
+        5
+    })))
+    turned(mut all)
+    shift(mut t)
+    shift(mut t)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    var all: Vec<Task<i32, never>> = []
+    var t: Two<i32> = Two { mine: [], tx: Channel.new(4) }
+    for i in 0..3 { t.tx.send(i) catch { _ => panic("closed") } }
+    frame(mut all, mut t)
+    frame(mut all, mut t)
+    let sum = both(|| late(1)?, || late(2)?) catch { _ => 0 }
+    let by = both(|| late(1)?, || late(5)?) catch { Late.By(n) => n * 100 }
+    provide Log = Sum { all: [7] }
+    Out.println("{sum} {by} {waited(|| sum + by)}")
+    let two = beside(|| in_a_task(|| "a"), || "b")
+    Out.println("{two.0}{two.1} {in_a_task(|| sum)}")
+    let other: Vec<i32> = [1, 2, 3]
+    Out.println("{t.mine.len} {other[0]}")
+    for task in move all { Out.println("{Io.wait(move task)}") }
+}

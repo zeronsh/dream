@@ -195,6 +195,8 @@ pub struct Checker<'a> {
     pub diags: Vec<Diag>,
     pub moves: Vec<Span>,
     pub stored: Vec<Origin>,
+    pub owners_stored: Vec<(u32, Set)>,
+    pub is_closed: Option<bool>,
     pub unannounced: Vec<(usize, u32, u32)>,
     pub reported: FxHashSet<(&'static str, Span)>,
     pub region: LocalId,
@@ -305,6 +307,8 @@ impl<'a> Checker<'a> {
             diags: vec![],
             moves: vec![],
             stored: vec![],
+            owners_stored: vec![],
+            is_closed: None,
             unannounced: vec![],
             reported: FxHashSet::default(),
             region: LocalId::NONE,
@@ -355,7 +359,13 @@ impl<'a> Checker<'a> {
         if !out.deep.is_empty() && k & props::VIEWS_BEHIND == 0 {
             out.deep = self.regions(out.deep);
         }
-        out
+        if self.s.tokens.has_ties() { self.without_ties(out, k) } else { out }
+    }
+    pub fn without_ties(&mut self, v: Val, props: u32) -> Val {
+        let tokens = &self.s.tokens;
+        let mut untied = |s: Set| self.s.sets.filter(s, |t| !tokens.is_tie(t));
+        let v = Val { owned: untied(v.owned), ..v };
+        if props & props::MAY_HOLD_TASKS != 0 { v } else { Val { top: untied(v.top), deep: untied(v.deep), ..v } }
     }
     pub fn token(&mut self, t: Token) -> Set {
         let id = self.s.tokens.id(t);

@@ -25,7 +25,9 @@ pub const GIVES_GROWN: u32 = 1 << 19;
 pub const CHANGES_GROWN: u32 = 1 << 20;
 pub const TASKS: u32 = 1 << 21;
 pub const TASKS_BEHIND: u32 = 1 << 22;
+pub const MAY_BE_TASKS: u32 = 1 << 23;
 pub const HOLDS_RUNS: u32 = GIVES_GROWN | CHANGES_GROWN;
+pub const MAY_HOLD_TASKS: u32 = TASKS | TASKS_BEHIND | MAY_BE_TASKS | GENERIC | CONFINED | SHARED | HOLDS_RUNS;
 pub const COPIED_OWNERS: u32 = RAW | REFS | GENERIC;
 pub const SHARED_OWNERS: u32 = RAW | REFS;
 const KNOWN: u32 = 1 << 31;
@@ -57,12 +59,12 @@ fn tasks_behind(content: u32) -> u32 {
 fn behind_view(content: u32) -> u32 {
     let kept = if content & SLOTS != 0 { V1 } else { 0 } | if content & (V0 | V1) != 0 { VIEWS_BEHIND } else { 0 };
     let owned = if content & O != 0 { VIEWS_OWNED } else { 0 };
-    kept | owned | tasks_behind(content) | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
+    kept | owned | tasks_behind(content) | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | MAY_BE_TASKS | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
 }
 fn behind_ptr(content: u32) -> u32 {
     let views = if content & (V0 | V1) != 0 { V1 | VIEWS_BEHIND } else { 0 };
     let linear = if content & LINEAR != 0 { STORES_LINEAR } else { 0 };
-    views | linear | tasks_behind(content) | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
+    views | linear | tasks_behind(content) | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | MAY_BE_TASKS | SHARED | CHANNELS | REFS | LINKS | HOLDS_RUNS)
 }
 
 impl Props {
@@ -164,7 +166,7 @@ impl Props {
             TyKind::Fn(f) => UNKNOWN_CONTENT | CONFINED | self.of_runs(p, f),
             TyKind::Any(_) => {
                 let hidden = if dream_sema::owned::is_owned_in(p, &self.bounds, t) { V0 | V1 | VIEWS_OWNED | VIEWS_BEHIND | RAW } else { 0 };
-                let links = if hidden == 0 { REFS | LINKS } else { 0 };
+                let links = if hidden == 0 { REFS | LINKS | MAY_BE_TASKS } else { 0 };
                 let shared = if crate::shared::may_hold_channels(p, &self.bounds, t) { SHARED | CHANNELS } else { 0 };
                 UNKNOWN_CONTENT & !hidden | links | shared | CONFINED | self.behind_bounds(p, t)
             }

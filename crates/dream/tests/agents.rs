@@ -122,6 +122,26 @@ fn a_bound_is_asked_for_once_and_added_up_to_the_last_caller() {
 }
 
 #[test]
+fn a_bound_is_not_offered_where_it_refuses_a_type_that_is_meant() {
+    let text = |held: &str| format!("trait Ranked: Copy {{\n    fn rank(self) -> i32\n}}\n\nstruct Shared {{ names: {held}, s: i32 }}\n\nimpl Ranked for Shared {{\n    fn rank(self) -> i32 {{ self.s }}\n}}\n\nfn sorted<A: Ranked>(mut keys: [A] from scratch, mut scratch: [A], least: A) {{\n    var turn = 0\n    while turn < 2 {{\n        for i in 0..keys.len {{ if i < scratch.len {{ scratch[i] = keys[i] }} }}\n        for i in 0..keys.len {{ if i < scratch.len {{ keys[i] = if scratch[i].rank() < least.rank() {{ least }} else {{ scratch[i] }} }} }}\n        turn += 1\n    }}\n}}\n\nfn twice<A: Ranked>(mut keys: [A], mut scratch: [A], least: A) {{\n    sorted(mut keys, mut scratch, least)\n}}\n\nfn main() {{}}\n");
+    let dir = with("lent", &text("view Vec<i32>"));
+    let told = stderr(&dream(&dir, &["check", "main.dream"]));
+    assert!(told.contains("the bound `Owned` would refuse `Shared`, which implements `Ranked` and borrows") && !told.contains("+ Owned"), "{told}");
+    let o = dream(&dir, &["fix", "main.dream"]);
+    let fixed = std::fs::read_to_string(dir.join("main.dream")).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}{}{fixed}", stdout(&o), stderr(&o));
+    assert!(fixed.contains("fn sorted<A: Ranked>(mut keys: [A] from (scratch, least)") && !fixed.contains("Owned"), "{fixed}");
+    let dir = with("own", &text("i32"));
+    assert_eq!(dream(&dir, &["fix", "main.dream"]).status.code(), Some(0));
+    assert!(std::fs::read_to_string(dir.join("main.dream")).unwrap().contains("fn twice<A: Ranked + Owned>("));
+    let dir = with("open", &text("i32").replace("fn twice", "pub fn twice").replace("trait", "pub trait").replace("fn main() {}\n", ""));
+    let o = dream(&dir, &["fix", "main.dream"]);
+    let fixed = std::fs::read_to_string(dir.join("main.dream")).unwrap();
+    assert_ne!(o.status.code(), Some(0));
+    assert!(fixed.contains("pub fn twice<A: Ranked>(") && stderr(&o).contains("`twice` is public: `A: Owned` would also refuse types of other packages that borrow"), "{}{fixed}", stderr(&o));
+}
+
+#[test]
 fn loops_that_count_are_repaired_whatever_they_run_over() {
     let dir = with(
         "count",

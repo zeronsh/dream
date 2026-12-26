@@ -1,0 +1,244 @@
+use std.task.{Task, TaskIo}
+
+service Time {
+    fn now() -> i64
+}
+
+struct Fixed { at: i64 }
+
+impl Time for Fixed {
+    fn now(self) -> i64 { self.at }
+}
+
+trait App {
+    fn hear(mut self, mut out: Vec<u8>)
+        needs Time, Alloc
+    fn heard(self) -> i64
+}
+
+struct Sums { all: Vec<i64> }
+
+impl App for Sums {
+    fn hear(mut self, mut out: Vec<u8>)
+        needs Time, Alloc
+    {
+        self.all.push(Time.now())
+        out.push(1)
+    }
+    fn heard(self) -> i64 { self.all.iter().sum() }
+}
+
+struct Lent { seen: view [i64], at: i64 }
+
+impl App for Lent {
+    fn hear(mut self, mut out: Vec<u8>)
+        needs Time, Alloc
+    {
+        self.at += self.seen[0] + Time.now()
+    }
+    fn heard(self) -> i64 { self.at }
+}
+
+struct Waits { tasks: Vec<Task<i64, never>>, n: i64 }
+
+impl App for Waits {
+    fn hear(mut self, mut out: Vec<u8>)
+        needs Time, Alloc
+    {
+        self.n += Time.now()
+    }
+    fn heard(self) -> i64 { self.n }
+}
+
+struct Both<A, B> { a: A, b: B }
+
+impl<A: App, B: App> App for Both<A, B> {
+    fn hear(mut self, mut out: Vec<u8>)
+        needs Time, Alloc
+    {
+        self.a.hear(mut out)
+        say(mut out, mut self.b)
+        say(mut out, mut self.b)
+    }
+    fn heard(self) -> i64 { self.a.heard() + self.b.heard() }
+}
+
+fn say<A: App>(mut t: Vec<u8>, mut app: A)
+    needs Time, Alloc
+{
+    app.hear(mut t)
+    t.push(2)
+}
+
+@inline
+fn whisper<A: App>(mut app: A, mut t: Vec<u8>)
+    needs Time, Alloc
+{
+    t.clear()
+    app.hear(mut t)
+}
+
+fn twice<A: App>(mut t: Vec<u8>, mut app: A)
+    needs Time, Alloc
+{
+    say(mut t, mut app)
+    whisper(mut app, mut t)
+    say(mut t, mut app)
+}
+
+fn often<A: App>(mut t: Vec<u8>, mut app: A)
+    needs Time, Alloc
+{
+    for _ in 0..3u32 { say(mut t, mut app) }
+    var n = 2
+    while n > 0 {
+        say(mut t, mut app)
+        n -= 1
+    }
+    let go = || { say(mut t, mut app) }
+    go()
+    go()
+}
+
+fn all_of<A: App>(mut t: Vec<u8>, mut apps: [A])
+    needs Time, Alloc
+{
+    for mut app in mut apps { say(mut t, mut app) }
+}
+
+fn frames<A: App>(mut app: A) -> i64
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    for i in 0..4i64 {
+        provide Time = Fixed { at: i }
+        app.hear(mut out)
+        say(mut out, mut app)
+    }
+    app.heard()
+}
+
+fn any_frames(mut app: any App) -> i64
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    for i in 0..4i64 {
+        provide Time = Fixed { at: i }
+        app.hear(mut out)
+        app.hear(mut out)
+    }
+    app.heard()
+}
+
+struct Game<A> { app: A, out: Vec<u8> }
+
+impl<A: App> Game<A> {
+    fn step(mut self)
+        needs Time, Alloc
+    {
+        say(mut self.out, mut self.app)
+        say(mut self.out, mut self.app)
+    }
+    fn run(mut self) -> i64
+        needs Alloc
+    {
+        for i in 10..12i64 {
+            provide Time = Fixed { at: i }
+            self.step()
+        }
+        self.app.heard()
+    }
+}
+
+trait Lends {
+    fn slot(mut self) -> mut Vec<Task<i64, never>>
+    fn first(mut self) -> Option<mut Vec<Task<i64, never>>>
+    fn take(mut self, move t: Task<i64, never>)
+        needs Alloc
+}
+
+impl Lends for Waits {
+    fn slot(mut self) -> mut Vec<Task<i64, never>> { self.tasks }
+    fn first(mut self) -> Option<mut Vec<Task<i64, never>>> { Some(mut self.tasks) }
+    fn take(mut self, move t: Task<i64, never>)
+        needs Alloc
+    {
+        self.tasks.push(move t)
+    }
+}
+
+trait LendsMany: Lends {
+    fn slots(mut self) -> Iter<mut Vec<Task<i64, never>>>
+}
+
+impl LendsMany for Waits {
+    fn slots(mut self) -> Iter<mut Vec<Task<i64, never>>> { yield self.tasks }
+}
+
+fn started() -> Task<i64, never>
+    needs Io, Time
+{
+    Io.spawn(|| Time.now())
+}
+
+fn begin<A: Lends>(mut a: A)
+    needs Io, Time, Alloc
+{
+    a.slot().push(started())
+    a.take(started())
+}
+
+fn begin_any(mut a: any Lends)
+    needs Io, Time, Alloc
+{
+    a.slot().push(started())
+    a.take(started())
+}
+
+fn begin_twice<A: LendsMany>(mut a: A)
+    needs Io, Time, Alloc
+{
+    begin(mut a)
+    begin(mut a)
+    if a.first() is Some(mut all) { all.push(started()) }
+    for mut all in a.slots() { all.push(started()) }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    let seen: Vec<i64> = [100, 1]
+    var t: Vec<u8> = []
+    var a = Sums { all: [] }
+    var b = Lent { seen: seen[..], at: 0 }
+    {
+        provide Time = Fixed { at: 5 }
+        twice(mut t, mut a)
+        often(mut t, mut b)
+        twice(mut t, mut b)
+        Out.println("{t.len} {a.heard()} {b.heard()}")
+        var more = [Sums { all: [1] }, Sums { all: [2] }]
+        all_of(mut t, mut more)
+        Out.println("{more[0].heard()} {more[1].heard()}")
+    }
+    Out.println("{frames(mut a)} {frames(mut b)} {any_frames(mut a)} {any_frames(mut b)}")
+    var w = Waits { tasks: [], n: 0 }
+    w.tasks.push(Io.spawn(|| 7))
+    Out.println("{frames(mut w)} {any_frames(mut w)}")
+    {
+        provide Time = Fixed { at: 9 }
+        var lent = Waits { tasks: [], n: 0 }
+        begin_twice(mut lent)
+        begin_any(mut lent)
+        begin_any(mut lent)
+        for task in move lent.tasks { Out.print("{Io.wait(move task)} ") }
+    }
+    for task in move w.tasks { Out.println("{Io.wait(move task)}") }
+    var game = Game {
+        app: Both { a: Sums { all: [] }, b: Lent { seen: seen[1..], at: 0 } },
+        out: []
+    }
+    Out.println("{game.run()} {game.out.len}")
+}

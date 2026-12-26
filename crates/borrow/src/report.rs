@@ -1051,6 +1051,11 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let used = Origin::of(&self.stored, o.into).unwrap_or(0) & o.from;
+            let unsaid = if used == 0 { None } else { Some(used) };
+            let used = match self.promised(o.into, unsaid) {
+                Some(sink) => used | self.owners_that_need(o.into, sink) & o.from,
+                None => used,
+            };
             let wide = o.from & !used & !(if o.is_given_back() { 0 } else { 1 << o.into });
             let Some(at) = self.b.sinks.iter().find(|s| s.into == o.into).map(|s| s.at).filter(|_| wide != 0) else { continue };
             if o.is_given_back() && used == 0 {
@@ -1062,6 +1067,16 @@ impl<'a> Checker<'a> {
             let what = if o.is_given_back() { format!("{} never holds", self.holder_name(o.into)) } else { format!("nothing stores in `{}`", name(o.into as usize)) };
             let d = Diag::warning("W0523", Span::new(at.lo + 1, at.hi), format!("{what} a view of {extra}")).note("callers have to keep what `from` lists unchanged as long as they use the result");
             self.report(d.replace(at, self.clause(used)));
+        }
+    }
+    fn promised(&mut self, into: u32, sources: Option<u32>) -> Option<flow::Sink> {
+        let from: Vec<Origin> = sources.map(|from| Origin { into, from }).into_iter().collect();
+        let tells = self.flow.map_or(flow::Tells::ALL, |f| f.tells);
+        let flow = flow::Builder { p: self.p, props: &mut self.s.props }.of_fn(self.sig?, &from, None, false, tells);
+        match into {
+            Origin::ERROR => Some(flow.error),
+            Origin::RESULT => Some(if flow.item != [0; 3] { flow.item } else { flow.result }),
+            _ => flow.params.get(into as usize).copied(),
         }
     }
     pub fn warn_unused(&mut self) {

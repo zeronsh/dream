@@ -84,9 +84,13 @@ impl Borrow<'_> {
             if gone.contains(k) {
                 continue;
             }
-            let same: Vec<usize> = wanted[n + 1..].iter().filter(|o| o.1 == *asked).map(|o| o.0).collect();
+            let is_offered = asked.iter().all(|t| dream_sema::owned::refused(p, def, &sig.generics, *t).is_none());
+            let same: Vec<usize> = wanted[n + 1..].iter().filter(|o| is_offered && o.1 == *asked).map(|o| o.0).collect();
             let d = &mut diags[*k];
             asked.iter().for_each(|t| self.advise(d, def, sig, *t));
+            if !is_offered {
+                continue;
+            }
             if same.is_empty() && !d.fix.is_empty() {
                 continue;
             }
@@ -124,6 +128,10 @@ impl Borrow<'_> {
             d.notes.push(format!("{why}: `where {shown}: Owned` in the signature asks for one that does not"));
             return;
         };
+        if let Some(refused) = dream_sema::owned::refused(p, def, &sig.generics, t) {
+            d.notes.push(format!("{why}; {refused}"));
+            return;
+        }
         let is_first = (at.hi - at.lo) as usize == name.as_str().len();
         d.labels.push((at, if is_first { format!("write `{name}: Owned` here") } else { "add `+ Owned` here".to_string() }));
         d.notes.push(format!("{why}: the bound `Owned` asks for one that does not"));

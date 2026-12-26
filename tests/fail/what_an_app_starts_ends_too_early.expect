@@ -1,0 +1,123 @@
+error[E0505]: this stores memory of a service in `self`, which the caller keeps
+  --> tests/fail/what_an_app_starts_ends_too_early.dream:30:9
+   |
+30 |         self.t.push(started())
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+   = a task may still run when the service has ended, and the caller cannot see that from the signature
+   = write a function that takes `mut tasks: Tasks<..>` as its own parameter instead of a method of a trait, a service or a callback, or start the tasks in a scope of their own with `Io.scope(|mut tasks| ..)`, which waits for them
+
+error[E0505]: this stores memory of a service in `all`, which the caller keeps
+  --> tests/fail/what_an_app_starts_ends_too_early.dream:43:9
+   |
+43 |         all.push(started())
+   |         ^^^^^^^^^^^^^^^^^^^
+   = a task may still run when the service has ended, and the caller cannot see that from the signature
+   = write a function that takes `mut tasks: Tasks<..>` as its own parameter instead of a method of a trait, a service or a callback, or start the tasks in a scope of their own with `Io.scope(|mut tasks| ..)`, which waits for them
+
+error[E0505]: this stores memory of a service in `all`, which the caller keeps
+  --> tests/fail/what_an_app_starts_ends_too_early.dream:56:9
+   |
+56 |         all.push(started())
+   |         ^^^^^^^^^^^^^^^^^^^
+   = a task may still run when the service has ended, and the caller cannot see that from the signature
+   = write a function that takes `mut tasks: Tasks<..>` as its own parameter instead of a method of a trait, a service or a callback, or start the tasks in a scope of their own with `Io.scope(|mut tasks| ..)`, which waits for them
+
+error[E0505]: this stores memory of this `provide` block in `a`, which the caller keeps
+  --> tests/fail/what_an_app_starts_ends_too_early.dream:75:5
+   |
+71 | fn made_once<A: Makes>(mut a: A)
+   |              -------- add `+ Owned` here
+...
+74 |     provide Log = Sum { all: [1] }
+   |                   ---------------- freed when this block ends
+75 |     again(mut a)
+   |     ^^^^^^^^^^^^
+   = fill `a` outside the `provide` block, or build a local value and copy the result
+   = a `A` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn made_once<A: Makes + Owned>(mut a: A)
+
+error[E0505]: this stores memory of this `provide` block in `a`, which the caller keeps
+  --> tests/fail/what_an_app_starts_ends_too_early.dream:82:5
+   |
+78 | fn made_twice<A: Makes>(mut a: A)
+   |               -------- add `+ Owned` here
+...
+81 |     provide Log = Sum { all: [1] }
+   |                   ---------------- freed when this block ends
+82 |     again(mut a)
+   |     ^^^^^^^^^^^^
+   = fill `a` outside the `provide` block, or build a local value and copy the result
+   = a `A` may be a type that borrows: the bound `Owned` asks for one that does not
+   = 1 more error here with the same cause
+   = try: fn made_twice<A: Makes + Owned>(mut a: A)
+
+error[E0505]: this stores memory of this `provide` block in `a`, which the caller keeps
+  --> tests/fail/what_an_app_starts_ends_too_early.dream:90:24
+   |
+86 | fn made_often<A: Makes>(mut a: A)
+   |               -------- add `+ Owned` here
+...
+89 |     provide Log = Sum { all: [1] }
+   |                   ---------------- freed when this block ends
+90 |     for _ in 0..3u32 { again(mut a) }
+   |                        ^^^^^^^^^^^^
+   = fill `a` outside the `provide` block, or build a local value and copy the result
+   = a `A` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn made_often<A: Makes + Owned>(mut a: A)
+
+error[E0505]: this stores memory of this `provide` block in `a`, which the caller keeps
+   --> tests/fail/what_an_app_starts_ends_too_early.dream:107:5
+    |
+103 | fn lent<A: Lends>(mut a: A)
+    |         -------- add `+ Owned` here
+...
+106 |     provide Log = Sum { all: [1] }
+    |                   ---------------- freed when this block ends
+107 |     begin(mut a)
+    |     ^^^^^^^^^^^^
+    = fill `a` outside the `provide` block, or build a local value and copy the result
+    = a `A` may be a type that borrows: the bound `Owned` asks for one that does not
+    = try: fn lent<A: Lends + Owned>(mut a: A)
+
+error[E0505]: this stores memory of this `provide` block in `a`, which the caller keeps
+   --> tests/fail/what_an_app_starts_ends_too_early.dream:120:5
+    |
+119 |     provide Log = Sum { all: [1] }
+    |                   ---------------- freed when this block ends
+120 |     begin_any(mut a)
+    |     ^^^^^^^^^^^^^^^^
+    = fill `a` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `a`, which the caller keeps
+   --> tests/fail/what_an_app_starts_ends_too_early.dream:127:5
+    |
+126 |     provide Log = Sum { all: [1] }
+    |                   ---------------- freed when this block ends
+127 |     a.slot().push(started())
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+    = fill `a` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `a`, which the caller keeps
+   --> tests/fail/what_an_app_starts_ends_too_early.dream:144:5
+    |
+140 | fn taken<A: Takes>(mut a: A)
+    |          -------- add `+ Owned` here
+...
+143 |     provide Log = Sum { all: [1] }
+    |                   ---------------- freed when this block ends
+144 |     hand(mut a)
+    |     ^^^^^^^^^^^
+    = fill `a` outside the `provide` block, or build a local value and copy the result
+    = a `A` may be a type that borrows: the bound `Owned` asks for one that does not
+    = try: fn taken<A: Takes + Owned>(mut a: A)
+
+error[E0505]: this stores memory of this `provide` block in `all`, which the caller keeps
+   --> tests/fail/what_an_app_starts_ends_too_early.dream:157:5
+    |
+156 |     provide Log = Sum { all: [1] }
+    |                   ---------------- freed when this block ends
+157 |     refill(mut all, || started())
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = a task in `all` may still run then: write the `provide` around the scope these tasks belong to, or give the block a scope of its own with `Io.scope(|mut tasks| ..)`, which waits for its tasks
+
+11 errors; `dream explain E0505` tells more
