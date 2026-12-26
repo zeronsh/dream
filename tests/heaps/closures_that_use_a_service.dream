@@ -1,0 +1,116 @@
+use std.alloc.Heap
+
+service Tell {
+    fn tell(n: usize)
+    fn told() -> usize
+}
+
+struct Sum { all: usize = 0 }
+
+impl Tell for Sum {
+    fn tell(mut self, n: usize) { self.all = self.all * 10 + n }
+    fn told(self) -> usize { self.all }
+}
+
+struct Pile { all: Vec<String>, runs: usize }
+
+struct Held<F> { act: F }
+
+impl Pile {
+    fn run<T: Display>(mut self, what: T)
+        needs Tell
+    {
+        if self.runs > 100 { return }
+        self.run_as(3, what)
+    }
+    fn run_as<T: Display>(mut self, by: usize, what: T)
+        needs Tell
+    {
+        let own = what
+        let say = |k: usize| {
+            if k == 1 { return Tell.tell(by) }
+            Tell.tell(k + size_in(own))
+        }
+        for k in 0..by {
+            if k == 1 {
+                say(k)
+                continue
+            }
+            say(k)
+        }
+        self.runs += 1
+    }
+    fn within(mut self, by: usize)
+        needs Tell
+    {
+        let say = |k: usize| Tell.tell(k + by)
+        let twice = |k: usize| {
+            say(k)
+            say(k)
+        }
+        twice(1)
+        twice(2)
+        self.runs += 1
+    }
+    fn held(mut self, by: usize)
+        needs Tell
+    {
+        let say = |k: usize| Tell.tell(k + by)
+        let held = Held { act: move say }
+        (held.act)(3)
+        let some = Some(|k: usize| Tell.tell(k * by))
+        if some is Some(f) { f(2) }
+        self.runs += 1
+    }
+    fn cleared(mut self, by: usize)
+        needs Tell
+    {
+        let put = |k: usize| Tell.tell(k + by)
+        put(self.all.len)
+        self.all.clear()
+        put(self.all.len)
+    }
+}
+
+fn size_in<T: Display>(_what: T) -> usize { 4 }
+
+fn act(mut p: Pile, i: usize)
+    needs Tell
+{
+    for _ in 0..2 { p.run(i) }
+}
+
+test "a closure that uses a service, under a heap" {
+    provide Alloc = Heap {}
+    provide Tell = Sum {}
+    var p = Pile { all: [], runs: 0 }
+    for i in 0..2 {
+        p.all.push("text {i}")
+        act(mut p, i)
+    }
+    expect Tell.told() == 436436436436
+    expect p.all[1] == "text 1"
+    expect p.runs == 4
+}
+
+test "a closure in a closure that uses a service" {
+    provide Alloc = Heap {}
+    provide Tell = Sum {}
+    var p = Pile { all: ["one text"], runs: 0 }
+    p.within(2)
+    expect Tell.told() == 3344
+    p.held(1)
+    expect Tell.told() == 334442
+    expect p.all[0] == "one text"
+}
+
+test "a closure that uses a service beside what is let go" {
+    provide Alloc = Heap {}
+    provide Tell = Sum {}
+    var p = Pile { all: [], runs: 0 }
+    for i in 0..3 {
+        p.all.push("text {i}")
+        p.cleared(i + 1)
+    }
+    expect Tell.told() == 213243
+}
