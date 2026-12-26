@@ -1,7 +1,6 @@
 use crate::cx::Cx;
 use crate::fx::Fx;
 use crate::notes::Question;
-use crate::turns::Owns;
 use dream_borrow::Homes;
 use dream_sema::{any, resolve};
 use dream_thir::reads::{Read, note};
@@ -55,7 +54,7 @@ impl Cx<'_> {
             return false;
         }
         let is_unasked = |t: Ty| t.has(flags::PARAM) || !self.has_its_own_alloc(d);
-        if !sig.params.iter().any(|q| q.mode != Mode::Read && is_unasked(q.ty) && self.owns(self.mono(q.ty, args)) != Owns::Nothing) {
+        if !sig.params.iter().any(|q| q.mode != Mode::Read && is_unasked(q.ty) && self.owns_in_place(self.mono(q.ty, args))) {
             return false;
         }
         let of_a_handler = p.impls.get(&p.defs[d].parent).is_some_and(|i| matches!(i.of, ImplOf::Service(..))) || p.services.contains_key(&p.defs[d].parent);
@@ -76,7 +75,7 @@ impl Cx<'_> {
         while let Some((d, args)) = seen.get(at).copied() {
             at += 1;
             let found = self.what_it_lets_go(d);
-            if found.values.iter().any(|t| self.owns(self.mono(*t, args)) != Owns::Nothing) {
+            if found.values.iter().any(|t| self.owns_in_place(self.mono(*t, args))) {
                 return true;
             }
             for (callee, given) in &found.calls {
@@ -104,7 +103,7 @@ impl Cx<'_> {
         resolve::resolve_method(self.p, callee, args).or(Some((callee, args)))
     }
     fn may_let_go(&self, b: &Body) -> bool {
-        let may_own = |t: Ty| t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE) || self.owns(t) != Owns::Nothing;
+        let may_own = |t: Ty| t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE) || self.owns_in_place(t);
         let owns = |e: ExprId| e.is_some() && may_own(b.exprs[e].ty);
         let is_let_go = |x: &Expr| match x.kind {
             ExprKind::Assign { place, .. } => owns(place),
@@ -170,7 +169,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn lends_its_alloc(&mut self, call: ExprId, def: DefId, args: Tys) -> bool {
         let ExprKind::Call { args: given, .. } = self.kind(call) else { return false };
         let is_seen = |a: &Arg| a.mode != Mode::Read && self.is_seen_by_a_pointer(a.value);
-        if !self.frees_here() || self.body().args[given].iter().any(is_seen) || !self.cx.lets_go(def, args) {
+        if !self.frees_here() || self.body().args[given].iter().any(is_seen) {
+            if self.tells_leaks() && self.cx.lets_go(def, args) {
+                self.tell_not_lent(call, def);
+            }
+            return false;
+        }
+        if !self.cx.lets_go(def, args) {
             return false;
         }
         let lends = self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_lend_the_alloc(call));

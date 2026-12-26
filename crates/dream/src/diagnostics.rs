@@ -11,6 +11,7 @@ use std::sync::Mutex;
 const MOST_SHOWN: usize = 100;
 const MOST_SHOWN_BRIEFLY: usize = 25;
 const MOST_PLACES: usize = 40;
+const LEAK: &str = "W0526";
 pub const INTERNAL: &str = "E0999";
 
 #[derive(Default)]
@@ -159,6 +160,7 @@ fn describe(diags: &[Diag], sources: &SourceMap, text: &mut String) -> bool {
     }
     let sources = &*sources.with_whole_texts();
     let mut diags = arrange(diags, sources);
+    diags.sort_by_key(|d| d.code != LEAK);
     let mut s = state();
     for d in &mut diags {
         if let Some(told) = fetched(d, sources) {
@@ -192,7 +194,7 @@ fn describe(diags: &[Diag], sources: &SourceMap, text: &mut String) -> bool {
         if repeats[i] {
             continue;
         }
-        if blocks[d.is_error() as usize] >= most {
+        if d.code != LEAK && blocks[d.is_error() as usize] >= most {
             s.hidden += 1;
             continue;
         }
@@ -210,7 +212,7 @@ fn describe(diags: &[Diag], sources: &SourceMap, text: &mut String) -> bool {
                     let is_named = named.replace(&l.file.path) == Some(&l.file.path);
                     Some(if is_named { format!("{}:{}", l.line, l.col) } else { format!("{}:{}:{}", l.file.path.display(), l.line, l.col) })
                 };
-                let others: Vec<String> = alike.by_ref().filter_map(place).take(MOST_PLACES).collect();
+                let others: Vec<String> = alike.by_ref().filter_map(place).take(if d.code == LEAK { usize::MAX } else { MOST_PLACES }).collect();
                 if !others.is_empty() {
                     let more = alike.count();
                     let rest = if more > 0 { format!(" and {more} more places") } else { String::new() };
@@ -370,6 +372,12 @@ mod tests {
         assert!(describe(&[Diag::error("E0911", at(MOST_SHOWN + 5), "refused")], &sources, &mut after));
         assert!(before.contains("warning 1") && !before.contains(&format!("warning {MOST_SHOWN}")));
         assert!(after.contains("refused"), "{after}");
+        count_anew();
+        let leaks = (MOST_SHOWN..2 * MOST_SHOWN).map(|k| Diag::warning(LEAK, at(k), format!("kept {k}")));
+        let mut told = String::new();
+        describe(&warnings.into_iter().chain(leaks).collect::<Vec<_>>(), &sources, &mut told);
+        assert!((MOST_SHOWN..2 * MOST_SHOWN).all(|k| told.contains(&format!("kept {k}"))), "{told}");
+        assert!(told.find("kept").unwrap() < told.find("warning 1").unwrap_or(usize::MAX), "{told}");
         count_anew();
     }
 }

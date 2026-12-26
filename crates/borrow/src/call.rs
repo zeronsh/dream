@@ -220,6 +220,7 @@ impl<'a> Checker<'a> {
                 if self.once_params != 0 && self.always_runs(callee, i) {
                     self.ran.push(self.span(a.value));
                 }
+                self.note_given_up(a.value, callee, i);
                 self.hold(v, a.value);
                 self.callback_runs(a.value);
             } else {
@@ -585,7 +586,13 @@ impl<'a> Checker<'a> {
         };
         if once {
             let callback = Place { reach: Reach::Owned, ..pl };
-            return self.move_out(if matches!(self.b.exprs[f].kind, ExprKind::Local(_)) { &callback } else { &pl }, self.ty(f), self.span(f));
+            let taken = if matches!(self.b.exprs[f].kind, ExprKind::Local(_)) { &callback } else { &pl };
+            self.note_moving(taken, f);
+            let v = self.move_out(taken, self.ty(f), self.span(f));
+            if let Some(homes) = self.homes.as_mut() {
+                homes.moving = false;
+            }
+            return v;
         }
         self.access(&pl, if self.is_stateful(self.ty(f)) { Access::Borrow } else { Access::Read }, self.span(f));
         self.load(&pl, f)
@@ -1366,6 +1373,24 @@ impl<'a> Checker<'a> {
         }
         handed
     }
+    fn note_given_up(&mut self, f: ExprId, callee: Callee, param: usize) {
+        let TyKind::Closure(_, c, _) = self.ty(f).kind() else { return };
+        if self.homes.is_none() || !self.runs_once(self.ty(f)) || self.always_runs(callee, param) {
+            return;
+        }
+        let Some(closure) = self.b.closures.raw.get(c as usize) else { return };
+        for cap in &closure.captures {
+            if cap.mode == Mode::Move && !self.is_copy(self.b.locals[cap.local].ty) {
+                self.homes.as_mut().unwrap().give_up(f, cap.local);
+            }
+        }
+    }
+    fn only_runs(&self, callee: Callee, param: usize) -> bool {
+        let Callee::Fn { def, .. } = callee else { return false };
+        let s = self.p.sig(def);
+        let runs = |q: &Param| q.mode == Mode::Read && flow::callback_type(q.ty, &s.generics).is_some_and(|f| f.kind != FnKind::Owned);
+        s.generator.is_none() && !s.ret.has(flags::OPAQUE) && !self.starts_task(callee) && s.params.get(param).is_some_and(runs)
+    }
     pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, Vec<Val>, Set)>, (overlap, entered): (Callbacks, Option<Entered>), passed: Option<(Callee, usize)>) -> (Val, Val) {
         let closure = &self.b.closures[c];
         let keeps_alloc = std::mem::take(&mut self.keeps_alloc) == Some(c);
@@ -1378,6 +1403,8 @@ impl<'a> Checker<'a> {
         }
         let mut captured = Val::NONE;
         let mut saved = vec![];
+        let mut looks = vec![];
+        let is_only_run = owned && self.homes.is_some() && passed.is_some_and(|(callee, i)| self.only_runs(callee, i));
         if owned {
             for cap in &closure.captures {
                 let pl = self.capture_place(cap.local);
@@ -1386,6 +1413,10 @@ impl<'a> Checker<'a> {
                     self.access(&pl, Access::Read, self.span(e));
                     self.mask(pl.val, t)
                 } else {
+                    let may_stay = is_only_run && (closure.kind != FnKind::Once || !self.b.locals[cap.local].mutable);
+                    if let Some(homes) = self.homes.as_mut() {
+                        looks.push(homes.begin_to_look(cap.local, may_stay));
+                    }
                     self.move_out(&pl, t, self.span(e))
                 };
                 captured = self.join(captured, v);
@@ -1532,6 +1563,20 @@ impl<'a> Checker<'a> {
             }
         }
         self.provides.truncate(provides);
+        let is_used_up = closure.kind == FnKind::Once || self.single_use.contains(c.0 as usize);
+        let runs = passed.is_some_and(|(callee, i)| self.always_runs(callee, i));
+        if !owned && !runs && self.homes.is_some() && passed.is_some_and(|p| !self.starts_task(p.0)) {
+            let taken: Vec<LocalId> = closure.captures.iter().filter(|q| q.mode == Mode::Move && !self.is_copy(self.b.locals[q.local].ty)).map(|q| q.local).collect();
+            taken.into_iter().for_each(|l| self.homes.as_mut().unwrap().give_up(closure.body, l));
+        }
+        for look in looks {
+            let (l, may_stay) = (look.l, look.may_stay);
+            let homes = self.homes.as_mut().unwrap();
+            let is_taken = homes.end_look(look);
+            if if is_only_run { if is_taken { !runs } else { !may_stay } } else { passed.is_none() && is_used_up && !is_taken } {
+                homes.give_up(closure.body, l);
+            }
+        }
         for (i, was) in saved.into_iter().rev() {
             self.s.state.set(i, was);
         }
@@ -1645,10 +1690,12 @@ impl<'a> Checker<'a> {
         self.join(v, Val { owned: err.owned, top: views, deep: views, home: err.home })
     }
     fn closure_value(&mut self, held: Val, produced: Val) -> Val {
+        let held_home = held.home;
         let held = held.all(&mut self.s.sets);
         let deep = produced.views(&mut self.s.sets);
         let here = self.alloc_region();
-        Val { owned: produced.owned, top: self.union(held, deep), deep, home: self.union(produced.home, here) }
+        let home = self.union(produced.home, held_home);
+        Val { owned: produced.owned, top: self.union(held, deep), deep, home: self.union(home, here) }
     }
     fn outside_closure(&mut self, v: Val, c: ClosureId) -> Val {
         let own = &self.b.closures[c].params;

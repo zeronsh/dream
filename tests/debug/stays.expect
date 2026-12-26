@@ -1,0 +1,30 @@
+$ check --leaks stays.dream
+stays.dream:22:16: warning W0526: the memory of this text is not given back to the `Heap` before that ends
+  also at 23:23, 24:28, 26:17, 32:14
+stays.dream:38:17: warning W0526: the memory of this `Ref<Link>` is not given back to the `Heap` before that ends
+stays.dream:49:9: warning W0526: the memory of what is replaced here, a `String`, is not given back to the `Heap` before that ends
+stays.dream:50:13: warning W0526: the memory of `c`, a `String`, is not given back to the `Heap` before that ends
+stays.dream:51:9: warning W0526: the memory of what is ignored here, a `Option<String>`, is not given back to the `Heap` before that ends
+stays.dream:58:12: warning W0526: what `leak` may make for this `[String]` is not given back to the `Heap` before that ends
+stays.dream:69:28: warning W0526: the memory of `a`, a `String`, is not given back to the `Heap` before that ends
+stays.dream:69:57: warning W0526: the memory of `b`, a `String`, is not given back to the `Heap` before that ends
+12 warnings
+--- exit status 0
+$ test stays.dream
+FAILED texts nobody owns
+  stays.dream:22: 1 block made here and never given back, 8 bytes
+  stays.dream:23: 1 block made here and never given back, 9 bytes
+  stays.dream:24: 1 block made here and never given back, 16 bytes
+  stays.dream:26: 1 block made here and never given back, 13 bytes
+  stays.dream:32: 1 block made here and never given back, 9 bytes
+FAILED what others can know
+  stays.dream:38: 1 block made here and never given back, 24 bytes
+FAILED under another heap
+  stays.dream:8: 3 blocks made here and never given back, 57 bytes
+FAILED a list that is let go of
+  stays.dream:8: 2 blocks made here and never given back, 38 bytes
+  stays.dream:14: 1 block made here and never given back, 48 bytes
+FAILED closures that may not run
+  stays.dream:8: 2 blocks made here and never given back, 38 bytes
+1 passed, 5 failed
+--- exit status 1

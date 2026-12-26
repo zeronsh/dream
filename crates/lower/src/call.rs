@@ -70,6 +70,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Callee::Value(v) => {
                 let vl = self.lay_of(v);
                 let p = self.place_or_value(v);
+                if let ExprKind::Local(l) = self.kind(v) {
+                    self.note_taken(l, v);
+                }
                 let ops = self.arguments(args);
                 self.jumping = jumps;
                 self.call_value(p, vl, ops, l, dst, on_fail)
@@ -106,6 +109,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.copy(t, a, o.lay, false);
                 o.place = Place::Mem(t);
             }
+            self.tell_given_up(x);
             if o.mode == Mode::Move && i + 1 < args.len() {
                 self.hold_in_hand(x, o.place, o.lay);
             }
@@ -1416,8 +1420,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let end = self.b.join(Self::merge_args(l));
         let (join, scope) = self.push_catch(value);
         let (sl, sd) = self.caught(scope);
+        let (vl, loose) = (self.lay_of(value), self.loose.len());
         let p = self.failing(value, if l.ty == Ty::UNIT { None } else { d }, scope);
         self.scopes.pop();
+        let ours = !p.is_refilled() && self.is_left_to_us(value, vl, loose);
+        self.let_fall(value, p, vl, l, ours);
         self.deliver_success(end, p, l, l, d);
         let v = self.b.seal(join);
         if !self.b.dead() {
