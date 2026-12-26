@@ -1,0 +1,80 @@
+use std.refs.Ref
+use std.task.Channel
+
+struct Room { name: str }
+struct Hall { rooms: [Ref<Room>], n: usize }
+
+fn room() -> Ref<Room> needs Alloc { Ref.new(Room { name: "empty" }) }
+fn rooms() -> [Ref<Room>] needs Alloc { [room(), room()].to_vec().leak() }
+fn each_room() -> Iter<Ref<Room>> needs Alloc { yield room() }
+fn hall() -> Hall needs Alloc { Hall { rooms: rooms(), n: 2 } }
+fn first_of(all: [Ref<Room>]) -> [Ref<Room>] { all[..1] }
+
+fn of_a_slice(t: str) -> str
+    needs Alloc
+{
+    let all = rooms()
+    all[0].name = t
+    all[0].name
+}
+
+fn named_by_from(t: str, u: str) -> str from (t, u, Alloc)
+    needs Alloc
+{
+    let all = rooms()
+    all[u.len - u.len].name = t
+    all[0].name
+}
+
+fn of_an_iterator(t: str) -> str
+    needs Alloc
+{
+    var last = "none"
+    for r in each_room() {
+        r.name = t
+        last = r.name
+    }
+    last
+}
+
+fn the_cell(t: str) -> Ref<Room> from (t, Alloc)
+    needs Alloc
+{
+    let r = room()
+    r.name = t
+    r
+}
+
+fn a_cell_that_nobody_gets(t: str, u: str) -> usize from u
+    needs Alloc
+{
+    let h = hall()
+    h.rooms[0].name = t
+    h.rooms[0].name.len + u.len
+}
+
+fn cells_of_the_caller(all: [Ref<Room>], t: str) -> [Ref<Room>] from all { if t.len > 3 { first_of(all) } else { all } }
+
+fn by_a_channel(t: str, u: str) -> str from (t, u, Alloc)
+    needs Alloc, Io
+{
+    let c = Channel<str>.new(2 + u.len % 2)
+    c.send(t) else {}
+    if c.receive_now() is Some(s) { s } else { "" }
+}
+
+fn main()
+    needs Alloc, Io, Out
+{
+    let text = "text number {1usize}"
+    Out.println("{of_a_slice(text)} {named_by_from(text, "u")} {of_an_iterator(text)}")
+    Out.println("{the_cell(text).name} {a_cell_that_nobody_gets(text, "u")} {by_a_channel(text, "u")}")
+    let all = rooms()
+    all[0].name = "first"
+    Out.println("{cells_of_the_caller(all, "all").len} {cells_of_the_caller(all, "only one")[0].name}")
+    let kept = {
+        let short = "short {2usize}"
+        a_cell_that_nobody_gets(short, "u")
+    }
+    Out.println("{kept}")
+}

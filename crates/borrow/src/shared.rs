@@ -21,6 +21,9 @@ impl<'a> Checker<'a> {
     }
 
     pub fn known_when_shared(&mut self, t: Ty) -> Val {
+        self.known_to_cells(t, true)
+    }
+    pub fn known_to_cells(&mut self, t: Ty, only_what_may_leave: bool) -> Val {
         let mut v = Val::NONE;
         let mut params = vec![];
         for (r, run) in self.runs.iter().enumerate() {
@@ -42,7 +45,7 @@ impl<'a> Checker<'a> {
                 }
                 let t = self.token(Token::Param { local: l, slot: slot as u8 });
                 let mask = self.flow.map_or(0, |f| f.result[if slot == OWNED { OWNED } else { DEEP }]);
-                if leaves && self.first_forbidden(t, mask, false).is_some() {
+                if leaves && only_what_may_leave && self.first_forbidden(t, mask, false).is_some() {
                     continue;
                 }
                 match slot {
@@ -66,7 +69,7 @@ impl<'a> Checker<'a> {
         let other = self.token(Token::Caller { alloc: false });
         for t in memory {
             let t = self.token(t);
-            let allowed = |c: &mut Self, slot: usize| !leaves || c.first_forbidden(t, c.flow.map_or(0, |f| f.result[slot]), false).is_none();
+            let allowed = |c: &mut Self, slot: usize| !leaves || !only_what_may_leave || c.first_forbidden(t, c.flow.map_or(0, |f| f.result[slot]), false).is_none();
             let is_owner = t != other || needs.iter().any(|s| Builder { p: self.p, props: &mut self.s.props }.lends_owners(*s));
             if is_owner && allowed(self, OWNED) {
                 v.owned = self.union(v.owned, t);
@@ -241,6 +244,14 @@ impl<'a> Checker<'a> {
             return;
         }
         let found = self.reached_by(&op);
+        if found.locals.is_empty() && found.params.is_empty() {
+            let given = self.accepted(v, op.ty);
+            let given = self.views_of_the_caller(given);
+            let held = op.val.all(&mut self.s.sets);
+            if let Some(token) = self.never_expected(op.ty, given, held, held) {
+                return self.report_never_expected(token, op.ty, span);
+            }
+        }
         self.share_with(found, op.ty, v, span);
     }
     pub fn share_behind(&mut self, operand: usize, v: Val, span: Span) {
@@ -286,6 +297,45 @@ impl<'a> Checker<'a> {
         let deep = keep(views, props::V1);
         Val { owned: keep(v.owned, props::O | props::VIEWS_OWNED), top: deep, deep, home: Set::EMPTY }
     }
+    fn views_of_the_caller(&mut self, v: Val) -> Set {
+        let views = v.views(&mut self.s.sets);
+        let tokens = &self.s.tokens;
+        self.s.sets.filter(views, |t| match tokens.all[t as usize] {
+            Token::Param { slot, .. } => slot as usize != OWNED,
+            Token::Caller { alloc } => alloc,
+            _ => false,
+        })
+    }
+    pub fn only_of_params(&mut self, views: Set) -> Set {
+        let tokens = &self.s.tokens;
+        self.s.sets.filter(views, |t| matches!(tokens.all[t as usize], Token::Param { .. }))
+    }
+    pub fn are_of_params(&self, homes: Set) -> bool {
+        self.s.sets.get(homes).iter().all(|h| matches!(self.s.tokens.all[*h as usize], Token::Param { .. }))
+    }
+    pub fn never_expected(&mut self, t: Ty, given: Set, held: Set, homes: Set) -> Option<u32> {
+        let homes = if homes.is_empty() { held } else { homes };
+        let of_params = (!homes.is_empty() || self.p.is_trusted(self.def)) && self.are_of_params(homes);
+        if !self.diags.is_empty() || of_params {
+            return None;
+        }
+        let all = self.known_to_cells(t, false).all(&mut self.s.sets);
+        let all = self.that_cells_may_keep(homes, all);
+        let sets = &self.s.sets;
+        sets.get(given).iter().copied().find(|t| sets.get(all).contains(t) && !sets.get(held).contains(t))
+    }
+    pub fn report_never_expected(&mut self, token: u32, t: Ty, span: Span) {
+        let known = self.known_when_shared(t).all(&mut self.s.sets);
+        if !self.s.sets.get(known).contains(&token) {
+            self.report_unlisted(Origin::RESULT, token, span);
+        }
+        if self.diags.is_empty() {
+            match self.props(t) & props::CHANNELS {
+                0 => self.report_link(token, t, span),
+                _ => self.report_shared_store(token, t, span),
+            }
+        }
+    }
     fn check_outlives_sharing(&mut self, roots: &[u32], t: Ty, v: Val, span: Span) {
         let mut holders = vec![];
         for r in roots {
@@ -315,15 +365,19 @@ impl<'a> Checker<'a> {
             if !first && (!aliases(self) || self.props(holder) & (props::SHARED | props::CONFINED) == 0 && !matches!(holder.kind(), TyKind::Closure(..))) {
                 continue;
             }
-            let given = self.accepted(v, if first { holder } else { t });
-            let given = given.all(&mut self.s.sets);
+            let accepted = self.accepted(v, if first { holder } else { t });
+            let given = accepted.all(&mut self.s.sets);
             let tokens = &self.s.tokens;
-            let known = self.s.sets.get(known);
+            let kept = self.s.sets.get(known);
             let of_caller = |t: &u32| self.region_of(*t) == Region::Caller;
-            let is_kept = |t: &u32| known.contains(t) || of_caller(t) && known.iter().any(of_caller);
+            let is_kept = |t: &u32| kept.contains(t) || of_caller(t) && kept.iter().any(of_caller);
             let late = self.s.sets.get(given).iter().copied().find(|t| matches!(tokens.all[*t as usize], Token::Loan { .. }) || !is_kept(t));
             if let Some(token) = late {
                 return self.report_shared_store(token, t, span);
+            }
+            let given = self.views_of_the_caller(accepted);
+            if first && let Some(token) = self.never_expected(t, given, known, known) {
+                return self.report_never_expected(token, t, span);
             }
         }
     }

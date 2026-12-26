@@ -90,6 +90,9 @@ impl<'a> Checker<'a> {
                 self.check_param_store(local, Val { top: Set::EMPTY, ..held }, span);
             }
         }
+        if self.diags.len() == known {
+            self.check_expected(op, v, span);
+        }
         if self.diags.len() > known
             && let Some(name) = self.may_hide_what_is_shared(op.ty)
         {
@@ -97,6 +100,26 @@ impl<'a> Checker<'a> {
             d.notes.push(format!("`any {name}` may hide something that is shared, which would keep this: `trait {name}: Owned` says that it never does"));
         }
         self.diags.len() == known
+    }
+    pub fn that_cells_may_keep(&mut self, cells: Set, views: Set) -> Set {
+        let views = self.kept_in_cells_of(cells, views);
+        let is_asked = self.sig.is_some_and(|s| s.needs.iter().any(|n| self.is_alloc(*n)));
+        let is_provided = self.s.sets.get(cells).iter().any(|c| matches!(self.region_of(*c), Region::Provided(_)));
+        let tokens = &self.s.tokens;
+        self.s.sets.filter(views, |t| match tokens.all[t as usize] {
+            Token::Caller { alloc: true } => is_asked,
+            Token::Caller { alloc: false } => is_provided,
+            _ => true,
+        })
+    }
+    fn check_expected(&mut self, op: &Operand, v: Val, span: Span) {
+        let behind = self.homes_behind(op);
+        let homes = self.union(op.val.owned, behind);
+        let views = v.views(&mut self.s.sets);
+        let held = op.val.all(&mut self.s.sets);
+        if let Some(t) = self.never_expected(op.ty, views, held, homes) {
+            self.report_never_expected(t, op.ty, span);
+        }
     }
     pub fn cells_of_two(&mut self, op: &Operand) -> Option<Set> {
         let behind = self.homes_behind(op);

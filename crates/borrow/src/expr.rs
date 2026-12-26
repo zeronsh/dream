@@ -1169,6 +1169,12 @@ impl<'a> Checker<'a> {
                 self.runs_within(v, self.ty(iter), iter);
                 held.val = v;
                 item.val = self.items_for(pat, v, self.ty(iter));
+                let held = v.all(&mut self.s.sets);
+                if let Some(given) = self.item_given_by(self.ty(iter)).filter(|t| self.props(*t) & (props::REFS | props::CHANNELS) != 0)
+                    && !self.are_of_params(held)
+                {
+                    item.val = self.with_what_cells_may_get(item.val, given);
+                }
             }
         }
         self.s.state.declare(cell, held);
