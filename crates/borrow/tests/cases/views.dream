@@ -487,8 +487,16 @@ fn e0504_view_of_the_list_itself(args: [Letters]) -> Vec<[u8]>
 {
     let mine = [Letters { bytes: [65; 4] }]
     var found: Vec<[u8]> = []
-    if mine.at(0) is Some(l) { found.push(l.bytes) }
+    if mine.len > 0 { found.push(mine[0].bytes) }
     found
+}
+
+fn e0502_view_of_a_copy_bound_in_a_condition(args: [Letters]) -> usize
+    needs Alloc
+{
+    var found: Vec<[u8]> = []
+    if args.at(0) is Some(l) { found.push(l.bytes) }
+    found[0].len
 }
 
 enum Sign { Plus(u8), Minus(i16), Name(u32) }

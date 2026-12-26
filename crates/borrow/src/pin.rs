@@ -3,7 +3,7 @@ use crate::check::{Checker, Late, Place};
 use crate::state::{Cell, Val};
 use crate::flow::Flows;
 use crate::shown::without_open_answers;
-use crate::token::{Death, Event, NOWHERE, Token};
+use crate::token::{NOWHERE, Token};
 use dream_base::{Diag, Span, sym};
 use dream_thir::reads::tracked;
 use dream_thir::*;
