@@ -91,6 +91,10 @@ fn numbers_at_the_border(m: &mut Module) {
                         let v = plain_number(&mut x, v);
                         x.f.insts[i].op = Inst::Store(v, p, o, m);
                     }
+                    Inst::MaskStore(k, p, v, o, m) if x.f.ty(v).scalar() == Type::F32 => {
+                        let v = plain_number(&mut x, v);
+                        x.f.insts[i].op = Inst::MaskStore(k, p, v, o, m);
+                    }
                     Inst::Cast(CastOp::Bitcast, to, v) if x.f.ty(v).scalar() == Type::F32 && x.f.insts[i].count == 1 => {
                         let v = plain_number(&mut x, v);
                         x.f.insts[i].op = Inst::Cast(CastOp::Bitcast, to, v);
@@ -99,7 +103,7 @@ fn numbers_at_the_border(m: &mut Module) {
                 }
                 f.blocks[b].insts.push(i);
                 let node = f.insts[i];
-                if matches!(node.op, Inst::Load(..) | Inst::Cast(CastOp::Bitcast, ..)) && f.ty(node.first).scalar() == Type::F32 {
+                if matches!(node.op, Inst::Load(..) | Inst::MaskLoad(..) | Inst::Cast(CastOp::Bitcast, ..)) && f.ty(node.first).scalar() == Type::F32 {
                     let ty = f.ty(node.first);
                     let raw = f.make_inst(node.op, &[ty], dream_base::Span::NONE);
                     *f.blocks[b].insts.last_mut().unwrap() = raw;
@@ -175,7 +179,7 @@ fn finite(m: &mut Module) {
                 let node = f.insts[i];
                 let grows = match node.op {
                     Inst::Bin(op, ..) => matches!(op, BinOp::FAdd | BinOp::FSub | BinOp::FMul | BinOp::FDiv),
-                    Inst::Cast(CastOp::SiToFp | CastOp::UiToFp, ..) | Inst::Cast(CastOp::Bitcast, ..) | Inst::Load(..) | Inst::Fma(..) | Inst::Un(UnOp::FSqrt, _) => true,
+                    Inst::Cast(CastOp::SiToFp | CastOp::UiToFp, ..) | Inst::Cast(CastOp::Bitcast, ..) | Inst::Load(..) | Inst::MaskLoad(..) | Inst::Fma(..) | Inst::Un(UnOp::FSqrt, _) => true,
                     Inst::Reduce(op, _) => matches!(op, RedOp::FAdd),
                     _ => false,
                 };
