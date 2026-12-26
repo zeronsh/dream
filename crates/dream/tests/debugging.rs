@@ -79,6 +79,21 @@ fn reports_and_traces_are_as_written() {
 }
 
 #[test]
+#[cfg(any(target_os = "linux", target_os = "freebsd", windows, all(target_os = "macos", target_arch = "aarch64")))]
+fn a_test_that_fails_shows_its_variables_also_while_others_begin() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shown-beside-others");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(cases().join("tests.dream"), dir.join("tests.dream")).unwrap();
+    let shown = |said: &str| said.lines().filter(|l| l.starts_with("    ") && l.contains(" = ")).count();
+    let alone = shown(&ran(&dir, "test tests.dream"));
+    assert!(alone > 3, "{alone}");
+    dream_base::par::par_for(48, 1, |_| {
+        let said = ran(&dir, "test tests.dream");
+        assert_eq!(shown(&said), alone, "{said}");
+    });
+}
+
+#[test]
 fn a_trace_misses_no_turn_of_a_long_loop() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("long-loop");
     std::fs::create_dir_all(&dir).unwrap();

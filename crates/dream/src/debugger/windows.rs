@@ -242,7 +242,7 @@ pub fn step(id: i32) -> Stepped {
             (EXCEPTION, true) if event.code() == STEPPED => return Stepped::Done(None),
             (EXCEPTION, true) => return Stepped::Crashed(event.code() as i32),
             (PROCESS_ENDED, _) if event.process == number => return Stepped::Gone(event.code() as i32),
-            (EXCEPTION | THREAD_ENDED | PROCESS_ENDED, _) => go_on(&event, LATER),
+            (EXCEPTION | PROCESS_BEGAN | THREAD_ENDED | PROCESS_ENDED, _) => go_on(&event, LATER),
             _ => {
                 note(&event);
                 go_on(&event, HANDLED);
