@@ -1,0 +1,149 @@
+struct Big { a: [u32; 50], k: u32 }
+struct Shelf { bigs: Vec<Big> }
+struct One { b: view Big }
+fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+
+impl Big {
+    @noinline
+    fn row(self, n: usize) -> [u32] { self.a[n..] }
+    @noinline
+    fn sum(self) -> u32 { var t = 0u32; for x in self.a { t += x }; t }
+}
+
+impl Shelf {
+    @noinline
+    fn at(self, n: usize) -> view Big { self.bigs[n] }
+    @noinline
+    fn change(mut self) -> u32 { self.bigs[0].a[0] = 786; self.bigs[0].a[7] = 786; 0 }
+}
+
+@noinline
+fn one(b: Big) -> One { One { b } }
+
+@noinline
+fn first(xs: [u32], n: u32) -> u32 { xs[0] + n }
+
+@noinline
+fn first_mut(xs: [u32], mut s: Shelf) -> u32 { s.bigs[0].a[0] = 786; xs[0] }
+
+@noinline
+fn chain(s: Shelf) -> u32 { first(s.at(0).row(0), 1) }
+
+@noinline
+fn slice(s: Shelf) -> u32 { first(s.at(0).a[..], 1) }
+
+@noinline
+fn slice_of(s: Shelf, i: usize) -> u32 { first(s.at(0).a[i..], 1) }
+
+@noinline
+fn elem(s: Shelf) -> u32 { s.at(0).row(0)[0] }
+
+@noinline
+fn wrapped(s: Shelf) -> u32 { one(s.at(0)).b.sum() }
+
+@noinline
+fn text(b: Big, t: str) -> u32 { b.k + t.len as u32 }
+
+@noinline
+fn literal(s: Shelf) -> u32 { text(s.at(0), "abc") }
+
+@noinline
+fn chain_late(mut s: Shelf) -> u32 { first(s.at(0).row(0), s.change()) }
+
+@noinline
+fn chain_mut(mut s: Shelf) -> u32 { first_mut(s.at(0).row(0), mut s) }
+
+@noinline
+fn slice_mut(mut s: Shelf) -> u32 { first_mut(s.at(0).a[..], mut s) }
+
+@noinline
+fn let_row(mut s: Shelf) -> u32 { let r = s.at(0).row(0); s.change(); r[0] }
+
+@noinline
+fn assigned(mut s: Shelf) -> u32 { var r: [u32] = []; r = s.at(0).row(0); s.change(); r[0] }
+
+@noinline
+fn of_a_block(mut s: Shelf) -> u32 { let r = { let n = 0usize; s.at(0).row(n) }; s.change(); r[0] }
+
+@noinline
+fn of_an_if(mut s: Shelf, c: bool) -> u32 {
+    let r = if c { s.at(0).row(0) } else { s.at(0).row(1) };
+    s.change();
+    r[0]
+}
+
+@noinline
+fn over(mut s: Shelf) -> u32 { var t = 0u32; for x in s.at(0).row(5) { s.change(); t += x }; t }
+
+@noinline
+fn over_a(mut s: Shelf) -> u32 { var t = 0u32; for x in s.at(0).a[5..] { s.change(); t += x }; t }
+
+@noinline
+fn matched(mut s: Shelf) -> u32 { match one(s.at(0)) { One { b } => { s.change(); b.a[0] } } }
+
+@noinline
+fn matched_rows(mut s: Shelf) -> u32 {
+    let r = match s.at(0) { Big { k: 3, .. } => s.at(0).row(0), _ => [] };
+    s.change();
+    r[0]
+}
+
+@noinline
+fn two(mut s: Shelf) -> u32 { let w = one(s.at(0)); s.change(); w.b.a[0] }
+
+@noinline
+fn pair(a: [u32], b: [u32], mut s: Shelf) -> u32 { s.change(); a[0] + b[0] }
+
+@noinline
+fn pairs(mut s: Shelf) -> u32 { pair(s.at(0).row(0), s.at(0).row(7), mut s) }
+
+@noinline
+fn whiled(mut s: Shelf) -> u32 {
+    var n = 0u32;
+    while s.at(0).row(0)[0] == 3 { s.change(); n += 1 };
+    n
+}
+
+@noinline
+fn inside(mut s: Shelf) -> u32 {
+    let f = |n: usize| { let r = s.at(0).row(n); s.change(); r[0] };
+    f(0)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let s = Shelf { bigs: [big(3)] }
+    Out.println("{chain(s)} {slice(s)} {slice_of(s, 1)} {elem(s)} {wrapped(s)} {literal(s)}")
+    let fresh = || Shelf { bigs: [big(3)] }
+    var a = fresh();
+    Out.println("late {chain_late(mut a)}")
+    a = fresh();
+    Out.println("mut {chain_mut(mut a)}")
+    a = fresh();
+    Out.println("slice_mut {slice_mut(mut a)}")
+    a = fresh();
+    Out.println("let {let_row(mut a)}")
+    a = fresh();
+    Out.println("assigned {assigned(mut a)}")
+    a = fresh();
+    Out.println("block {of_a_block(mut a)}")
+    a = fresh();
+    Out.println("if {of_an_if(mut a, true)}")
+    a = fresh();
+    Out.println("over {over(mut a)}")
+    a = fresh();
+    Out.println("over_a {over_a(mut a)}")
+    a = fresh();
+    Out.println("matched {matched(mut a)}")
+    a = fresh();
+    Out.println("rows {matched_rows(mut a)}")
+    a = fresh();
+    Out.println("two {two(mut a)}")
+    a = fresh();
+    Out.println("pairs {pairs(mut a)}")
+    a = fresh();
+    Out.println("while {whiled(mut a)}")
+    a = fresh();
+    Out.println("inside {inside(mut a)}")
+}

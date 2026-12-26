@@ -1,0 +1,112 @@
+struct Big { a: [u32; 50], k: u32 }
+struct Trio { all: [Big; 3] }
+struct Store { bigs: Vec<Big>, trios: Vec<Trio> }
+fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+
+fn store() -> Store
+    needs Alloc
+{
+    Store {
+        bigs: [big(10), big(11), big(12)],
+        trios: [Trio { all: [big(20), big(21), big(22)] }; 2]
+    }
+}
+
+impl Store {
+    @noinline
+    fn at(self, n: u32) -> view Big { self.bigs[n as usize] }
+    @noinline
+    fn change(mut self, n: u32) -> u32 { self.bigs[n as usize] = big(90); n }
+}
+
+impl Big {
+    @noinline
+    fn itself(self) -> view Big { self }
+}
+
+@noinline
+fn shown(b: Big, n: u32) -> u32 { b.k * 100 + b.a[1] + n * 10000 }
+
+service Src {
+    fn give(n: u32) -> Big
+    fn turn(n: u32) -> u32
+    fn tried(way: u32) -> u32
+    fn called(way: u32) -> u32
+    fn at_once(way: u32) -> u32
+}
+
+struct Kept { all: mut Store }
+
+impl Kept {
+    @noinline
+    fn list(self) -> [Big] { self.all.bigs[..] }
+    @noinline
+    fn item(self, n: u32) -> view Big { self.all.bigs[n as usize] }
+}
+
+@noinline
+fn closures(list: fn() -> view Big, turn: fn() -> u32) -> u32 { shown(list(), turn()) }
+
+@noinline
+fn takes(b: Big, turn: fn() -> u32) -> u32 { let n = turn(); shown(b, n) }
+
+impl Src for Kept {
+    @noinline
+    fn give(self, n: u32) -> Big { self.all.bigs[n as usize] }
+    @noinline
+    fn turn(self, n: u32) -> u32 { self.all.change(n) }
+    @noinline
+    fn tried(self, way: u32) -> u32 {
+        match way {
+            0 => shown(self.all.at(1), self.all.change(1)),
+            1 => shown(self.list()[1].itself(), self.all.change(1)),
+            2 => shown(self.item(1), self.all.change(1)),
+            5 => shown(self.give(1), self.turn(1)),
+            _ => {
+                let b = self.item(1)
+                let c = self.list()[1].itself()
+                self.all.change(1)
+                b.k * 100 + c.k
+            }
+        }
+    }
+    @noinline
+    fn called(self, way: u32) -> u32 {
+        match way {
+            3 => closures(|| self.item(1), || self.all.change(1)),
+            4 => closures(|| self.list()[1], || self.all.change(1)),
+            5 => closures(|| self.give(1), || self.turn(1)),
+            _ => closures(|| self.item(1), || self.turn(1)),
+        }
+    }
+    @noinline
+    fn at_once(self, way: u32) -> u32 {
+        let turn = || self.all.change(1)
+        match way {
+            0 => takes(self.item(1), turn),
+            1 => takes(self.all.at(1), turn),
+            2 => match self.item(1) { b => { self.all.change(1); shown(b, 1) } },
+            _ => match self.all.at(1) { b => { self.all.change(1); shown(b, 1) } },
+        }
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    for way in 0..8u32 {
+        var s = store()
+        provide Src = Kept { all: mut s }
+        Out.println("{way} {Src.tried(way)}")
+    }
+    for way in 3..7u32 {
+        var s = store()
+        provide Src = Kept { all: mut s }
+        Out.println("called {way} {Src.called(way)}")
+    }
+    for way in 0..4u32 {
+        var s = store()
+        provide Src = Kept { all: mut s }
+        Out.println("at once {way} {Src.at_once(way)}")
+    }
+}

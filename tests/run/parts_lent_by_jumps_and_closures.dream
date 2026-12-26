@@ -1,0 +1,150 @@
+struct Big { a: [u32; 50], k: u32 }
+struct Store { bigs: Vec<Big> }
+
+trait Has {
+    fn at(self, n: u32) -> view Big
+    fn list(self) -> [Big]
+}
+
+fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+
+fn store() -> Store
+    needs Alloc
+{
+    Store { bigs: [big(10), big(11), big(12)] }
+}
+
+impl Store {
+    @noinline
+    fn at(self, n: u32) -> view Big { self.bigs[n as usize] }
+    @noinline
+    fn all(self) -> [Big] { self.bigs[..] }
+    @noinline
+    fn change(mut self, n: u32) -> u32 { self.bigs[n as usize] = big(90); n }
+    @noinline
+    fn turned(self, n: u32) -> view Big {
+        if n > 0 { become self.turned(n - 1) } else { self.bigs[1] }
+    }
+}
+
+impl Has for Store {
+    fn at(self, n: u32) -> view Big { self.bigs[n as usize] }
+    fn list(self) -> [Big] { self.bigs[..] }
+}
+
+impl Big {
+    @noinline
+    fn itself(self) -> view Big { self }
+}
+
+@noinline
+fn shown(b: Big, n: u32) -> u32 { b.k * 100 + b.a[1] + n * 10000 }
+
+@noinline
+fn overwrites(n: u32) -> u32 {
+    var a = [n; 600]
+    for mut x in mut a { x += n }
+    a[7]
+}
+
+@noinline
+fn after(b: Big) -> u32 { let z = overwrites(3); shown(b, 0) + z - 6 }
+
+@noinline
+fn of_any(h: any Has) -> view Big { h.list()[1] }
+
+@noinline
+fn of_any_far(h: any Has) -> view Big { h.list()[1].itself() }
+
+@noinline
+fn view_that_changes(s: Store, t: Store) -> u32 {
+    var l = s.bigs[..]
+    let r = shown(l[1].itself(), { l = t.bigs[..1]; 1 })
+    r + shown(l[0].itself(), { l = s.bigs[1..]; 1 })
+}
+
+@noinline
+fn view_var_given(s: Store, t: Store, n: u32) -> view Big {
+    var l = s.bigs[..]
+    if n > 0 { l = t.bigs[..] }
+    l[n as usize]
+}
+
+@noinline
+fn view_var_kept(s: Store, t: Store) -> u32 {
+    var l = s.bigs[..]
+    let b = l[1].itself()
+    l = t.bigs[..1]
+    shown(b, 1) + shown(l[0], 0)
+}
+
+@noinline
+fn view_let_kept(mut s: Store) -> u32 {
+    let l = s.bigs[..]
+    let b = l[1].itself()
+    s.change(1)
+    shown(b, 1)
+}
+
+@noinline
+fn once_called(f: once fn() -> view Big) -> u32 { let b = f(); overwrites(3) + shown(b, 0) - 6 }
+
+@noinline
+fn kept_by_copy(n: u32) -> u32 {
+    let own = big(n)
+    let f = || own
+    after(f())
+}
+
+@noinline
+fn made_and_called(n: u32) -> view Big {
+    let own = big(n)
+    let f = || own
+    f()
+}
+
+@noinline
+fn moved_in(move s: Store, n: u32) -> view Big { s.bigs[n as usize].itself() }
+
+@noinline
+fn moved_and_kept(move s: Store, n: u32) -> u32
+    needs Alloc
+{
+    let f = || s.bigs[n as usize]
+    let b = f()
+    let x: Vec<Big> = [big(5); 3]
+    shown(b, 0) + x.len as u32
+}
+
+@noinline
+fn mut_closure(mut s: Store) -> u32 {
+    var f = |n: u32| -> view Big { s.bigs[n as usize].k += 1; s.bigs[n as usize] }
+    let a = f(1)
+    let b = f(1)
+    a.k * 100 + b.k
+}
+
+@noinline
+fn mut_closure_beside(s: Store) -> u32 {
+    var n = 0u32
+    var f = || { n += 1; s.bigs[n as usize] }
+    both(f(), f())
+}
+
+@noinline
+fn both(x: Big, y: Big) -> u32 { x.k * 1000 + y.k }
+
+fn main()
+    needs Alloc, Out
+{
+    var s = store()
+    Out.println("turned {after(s.turned(3))} {shown(s.turned(3), s.change(1))}")
+    s = store()
+    let t = Store { bigs: [big(40), big(41)] }
+    Out.println("any {after(of_any(s))} {after(of_any_far(s))}")
+    Out.println("views {view_that_changes(s, t)} {after(view_var_given(s, t, 0))} {after(view_var_given(s, t, 1))} {view_var_kept(s, t)} {view_let_kept(mut s)}")
+    s = store()
+    Out.println("once {once_called(|| s.at(1))} {once_called(|| big(4))} {kept_by_copy(3)} {after(made_and_called(5))}")
+    Out.println("moved {after(moved_in(store(), 1))} {moved_and_kept(store(), 1)}")
+    Out.println("changing {mut_closure(mut store())} {mut_closure_beside(store())}")
+}

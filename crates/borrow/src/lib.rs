@@ -17,6 +17,7 @@ mod jump;
 mod kept;
 mod linear;
 mod lost;
+mod parts;
 mod path;
 mod pattern;
 mod pin;
@@ -192,6 +193,7 @@ struct Outcome {
     homes: Option<regions::Homes>,
     undisturbed: Undisturbed,
     copied_before: BitSet,
+    parts: BitSet,
 }
 #[derive(Clone, Copy, Default)]
 struct Asks {
@@ -242,9 +244,10 @@ fn run(mut c: Checker<'_>, asks: Asks) -> Outcome {
     b.requires.iter().for_each(|r| c.learn(*r, true));
     if value.is_some() {
         let v = c.expr(value);
+        c.parts_end_with(0, value);
         c.leave_fn(v, value, false);
     }
     c.announce();
     c.warn_unused();
-    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before) }
+    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before), parts: c.parts.that_stay() }
 }

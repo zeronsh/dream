@@ -1,0 +1,101 @@
+struct Big { a: [u32; 50], k: u32 }
+struct Look { bigs: [Big] }
+struct Shelf { bigs: Vec<Big> }
+enum Held { Full(Shelf), Empty }
+
+impl Look {
+    @noinline
+    fn at(self, n: usize) -> Big { self.bigs[n] }
+    @noinline
+    fn seen(self, n: usize) -> view Big { self.bigs[n] }
+}
+
+impl Shelf {
+    @noinline
+    fn at(self, n: usize) -> Big { self.bigs[n] }
+    @noinline
+    fn itself(self) -> view Shelf { self }
+    @noinline
+    fn row(self, n: usize) -> Big { self.itself().at(n) }
+}
+
+@noinline
+fn show(b: Big, mut list: Vec<Big>) -> u32
+    needs Alloc
+{
+    list[0].k = 786;
+    list.push(b);
+    b.k
+}
+
+@noinline
+fn show_held(b: Big, mut h: Held) -> u32 { h = Empty; b.k }
+
+@noinline
+fn show_all(b: Big, mut all: Vec<Shelf>) -> u32 { all[0].bigs[0].k = 786; b.k }
+
+@noinline
+fn show_shelf(b: Big, mut s: Shelf) -> u32 { s.bigs[0].k = 786; b.k }
+
+@noinline
+fn part(b: Big) -> [u32] { b.a[..] }
+
+@noinline
+fn keep(b: Big, mut v: Vec<[u32]> from b)
+    needs Alloc
+{
+    v.push(b.a[..])
+}
+
+@noinline
+fn first(xs: [u32], mut s: Shelf) -> u32 { s.bigs[0].a[0] = 786; xs[0] }
+
+@noinline
+fn given(f: fn(Big) -> u32, b: Big) -> u32 { f(b) }
+
+@noinline
+fn through(b: Big, f: fn()) -> u32 { f(); b.k }
+
+fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+
+fn main()
+    needs Alloc, Out
+{
+    var list: Vec<Big> = [big(3), big(4)]
+    list.reserve(8)
+    let v = Look { bigs: list[..] }
+    Out.println("{show(v.at(0), mut list)}")
+    list[0] = big(3)
+    let w = Look { bigs: list[..] }
+    Out.println("{show(w.seen(0), mut list)}")
+    var h: Held = Full(Shelf { bigs: [big(3)] })
+    match h { Full(s) => Out.println("{show_held(s.at(0), mut h)}"), Empty => {} }
+    var all: Vec<Shelf> = [Shelf { bigs: [big(3)] }]
+    let s = all[0]
+    Out.println("{show_all(s.at(0), mut all)}")
+    var t = Shelf { bigs: [big(3)] }
+    Out.println("{show_shelf(t.at(0), mut t)}")
+    t.bigs[0].k = 3
+    Out.println("{show_shelf(t.itself().at(0), mut t)}")
+    t.bigs[0].k = 3
+    Out.println("{show_shelf(t.row(0), mut t)}")
+    let xs = part(t.at(0))
+    t.bigs[0].a[0] = 786
+    Out.println("{xs[0]}")
+    t.bigs[0] = big(3)
+    Out.println("{first(part(t.at(0)), mut t)}")
+    t.bigs[0] = big(3)
+    var kept: Vec<[u32]> = []
+    keep(t.at(0), mut kept)
+    t.bigs[0].a[0] = 786
+    Out.println("{kept[0][0]}")
+    t.bigs[0] = big(3)
+    let change = |b: Big| { t.bigs[0].k = 786; b.k }
+    Out.println("{change(t.at(0))}")
+    t.bigs[0] = big(3)
+    Out.println("{through(t.at(0), || { t.bigs[0].k = 786 })}")
+    t.bigs[0] = big(3)
+    t.bigs[0] = big(3)
+    let r = match t.at(0) { Big { k, a } => { t.bigs[0] = big(786); k + a[0] } }
+    Out.println("{r}")
+}

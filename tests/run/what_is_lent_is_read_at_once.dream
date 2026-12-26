@@ -1,0 +1,158 @@
+struct Big { a: [u32; 50], k: u32 }
+
+struct Trio { all: [Big; 3] }
+
+struct Shelf { bigs: Vec<Big>, trios: Vec<Trio> }
+
+fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+
+fn shelf() -> Shelf
+    needs Alloc
+{
+    let trio = Trio { all: [big(20), big(21), big(22)] }
+    Shelf { bigs: [big(10), big(11), big(12)], trios: [trio, trio] }
+}
+
+trait Has {
+    fn at(self, n: u32) -> view Big
+    @noinline
+    fn own(self, b: Big) -> view Big { b }
+}
+
+impl Has for Shelf {
+    @noinline
+    fn at(self, n: u32) -> view Big { self.bigs[n as usize] }
+}
+
+impl Has for Trio {
+    @noinline
+    fn at(self, n: u32) -> view Big { self.all[n as usize] }
+    @noinline
+    fn own(self, _b: Big) -> view Big { self.all[0] }
+}
+
+impl Shelf {
+    @noinline
+    fn trio(self, n: u32) -> view Trio { self.trios[n as usize] }
+    @noinline
+    fn sought(self, k: u32) -> view Big
+        fails str
+    {
+        if k == 11 { return self.bigs[1] }
+        fail "none"
+    }
+    @noinline
+    fn change(mut self, n: u32) -> u32 {
+        self.bigs[n as usize] = big(90)
+        self.trios[n as usize] = Trio { all: [big(91), big(92), big(93)] }
+        n
+    }
+}
+
+@noinline
+fn shown(b: Big, n: u32) -> u32 { b.k * 100 + b.a[1] + n * 10000 }
+
+@noinline
+fn overwrites(n: u32) -> u32 {
+    var a = [n; 1200]
+    for mut x in mut a { x += n }
+    a[7]
+}
+
+@noinline
+fn after(b: Big) -> u32 { let z = overwrites(3); shown(b, 0) + z - 6 }
+
+@noinline
+fn default_behind(h: any Has, b: Big) -> view Big { h.own(b) }
+
+@noinline
+fn default_of<T: Has>(h: T, b: Big) -> view Big { h.own(b) }
+
+@noinline
+fn an_index_on_the_way(mut s: Shelf) -> u32 { shown(s.trio(1).all[s.change(1) as usize], 0) }
+
+@noinline
+fn a_number_on_the_way(mut s: Shelf) -> u32 {
+    s.trio(1).all[s.change(1) as usize].k * 100 + s.trio(1).all[1].k
+}
+
+@noinline
+fn a_part_with_a_name(mut s: Shelf) -> u32 {
+    let next = s.trio(1).all[1]
+    s.change(1)
+    shown(next, 0)
+}
+
+@noinline
+fn parts_in_a_value(mut s: Shelf) -> u32 {
+    let two = (s.trio(1).all[1], s.at(1))
+    let list = [s.trio(1).all[1], s.at(1)]
+    s.change(1)
+    shown(two.0, 0) + shown(two.1, 0) + shown(list[0], 0) + shown(list[1], 0)
+}
+
+@noinline
+fn of_a_list_of_its_own(n: u32) -> view Big
+    needs Alloc
+{
+    let own = shelf()
+    let b = own.bigs[n as usize]
+    b
+}
+
+@noinline
+fn of_an_array_of_its_own(n: u32) -> view Big {
+    let own = [big(n), big(n + 1)]
+    let b = own[1]
+    b
+}
+
+@noinline
+fn picked(b: Big, mut s: Shelf) -> view Big { s.change(1); b }
+
+@noinline
+fn picked_far(b: Big, mut s: Shelf) -> view Big { picked(b, mut s) }
+
+@noinline
+fn beside_a_change(mut s: Shelf, b: Big) -> u32 {
+    shown(picked(b, mut s), 0) + shown(picked_far(b, mut s), 0)
+}
+
+@noinline
+fn takes(b: Big, f: fn() -> u32) -> u32 { let n = f(); shown(b, n) }
+
+@noinline
+fn with_a_callback(s: Shelf, mut t: Shelf) -> u32 { let f = || t.change(1); takes(s.at(1), f) }
+
+@noinline
+fn found(s: Shelf) -> u32
+    fails str
+{
+    shown(s.sought(11)?, 0)
+}
+
+@noinline
+fn or_none(s: Shelf) -> u32 {
+    shown(s.sought(11) else { big(1) }, 0) + shown(s.sought(12) else { big(1) }, 0)
+}
+
+@noinline
+fn matched_and_given(s: Shelf, n: u32) -> view Big { match s.trio(n) { t => t.all[1] } }
+
+@noinline
+fn matched_twice(mut s: Shelf, t: Shelf) -> u32 {
+    let one = match t.trio(1) { u => { s.change(1); shown(u.all[1], 0) } }
+    let two = match s.trio(0) { u => { s.change(0); shown(u.all[1], 0) } }
+    one + two
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let (s, b) = (shelf(), big(5))
+    let t = s.trios[0]
+    Out.println("{after(default_behind(s, b))} {after(default_behind(t, b))} {after(default_of(s, b))} {after(default_of(t, b))}")
+    Out.println("{an_index_on_the_way(mut shelf())} {a_number_on_the_way(mut shelf())} {a_part_with_a_name(mut shelf())} {parts_in_a_value(mut shelf())}")
+    Out.println("{after(of_a_list_of_its_own(1))} {after(of_an_array_of_its_own(6))} {beside_a_change(mut shelf(), b)} {with_a_callback(s, mut shelf())}")
+    Out.println("{found(s) else { 0 }} {or_none(s)} {after(matched_and_given(s, 1))} {matched_twice(mut shelf(), s)}")
+}

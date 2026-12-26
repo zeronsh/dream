@@ -59,6 +59,7 @@ pub struct Face {
     pub loops: bool,
     pub thins: bool,
     pub yields: u32,
+    pub passed_on: Option<Vec<DefId>>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -96,7 +97,7 @@ impl Info {
             let l = l.0 as usize;
             ParamFace { pinned: self.pinned.contains(l), kept: self.kept.contains(l), steady: self.steady.contains(l) }
         };
-        Face { params: b.params.iter().map(param).collect(), size: Size::of(self.size), jumps: self.jumps > 0, loops: self.loops > 0, thins: self.thins, yields: self.yields }
+        Face { params: b.params.iter().map(param).collect(), size: Size::of(self.size), jumps: self.jumps > 0, loops: self.loops > 0, thins: self.thins, yields: self.yields, passed_on: None }
     }
 }
 
@@ -325,7 +326,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     s.info.loose_in_branches.retain(|_, (until, _)| !matches!(until, Until::EndOf(l) if !viewing.contains(l.0 as usize)));
     s.info.refilled = crate::refill::refilled(p, b);
     s.info.emptied_closures = crate::refill::emptied_closures(p, b);
-    s.info.face = s.info.seen_from_outside(b);
+    s.info.face = Face { passed_on: crate::parts::passed_on(p, b, d), ..s.info.seen_from_outside(b) };
     s.info
 }
 

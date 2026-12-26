@@ -1,0 +1,95 @@
+struct Big { a: [u32; 50], k: u32 }
+struct Shelf { bigs: Vec<Big>, one: Big, n: u32 }
+struct Two { a: Shelf, b: Shelf }
+fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+
+fn shelf() -> Shelf
+    needs Alloc
+{
+    Shelf { bigs: [big(3)], one: big(4), n: 0 }
+}
+
+impl Shelf {
+    @noinline
+    fn at(self, n: usize) -> view Big { self.bigs[n] }
+    @noinline
+    fn first(self) -> view Big { self.one }
+}
+
+@noinline
+fn taken(b: Big, move s: Shelf) -> u32
+    needs Alloc
+{
+    let n = s.n;
+    { let t = s };
+    let o: Vec<Big> = [big(786)];
+    b.k + n + o[0].k - 786
+}
+
+@noinline
+fn given(b: Big, move v: Vec<Big>) -> u32
+    needs Alloc
+{
+    { let t = v };
+    let o: Vec<Big> = [big(786)];
+    b.k + o[0].k - 786
+}
+
+@noinline
+fn own(move s: Shelf) -> u32
+    needs Alloc
+{
+    taken(s.at(0), move s)
+}
+
+@noinline
+fn own_first(move s: Shelf) -> u32
+    needs Alloc
+{
+    taken(s.first(), move s)
+}
+
+@noinline
+fn own_part(move s: Shelf) -> u32
+    needs Alloc
+{
+    given(s.at(0), move s.bigs)
+}
+
+@noinline
+fn other(move t: Two) -> u32
+    needs Alloc
+{
+    taken(t.a.at(0), move t.b)
+}
+
+@noinline
+fn local() -> u32
+    needs Alloc
+{
+    let s = shelf();
+    taken(s.at(0), move s)
+}
+
+@noinline
+fn in_loop(mut all: Vec<Shelf>) -> u32
+    needs Alloc
+{
+    var t = 0u32;
+    while all.pop() is Some(s) { t += taken(s.at(0), move s) };
+    t
+}
+
+@noinline
+fn within(move s: Shelf) -> u32
+    needs Alloc
+{
+    match s.at(0) { b => { { let t = s }; let o: Vec<Big> = [big(786)]; b.k + o[0].k - 786 } }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var all: Vec<Shelf> = [shelf(), shelf()]
+    Out.println("{own(shelf())} {own_first(shelf())} {own_part(shelf())} {other(Two { a: shelf(), b: shelf() })} {local()} {in_loop(mut all)} {within(shelf())}")
+}

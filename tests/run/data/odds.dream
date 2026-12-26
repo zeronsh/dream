@@ -1,0 +1,6 @@
+@trusted
+
+pub foreign struct Big { a: [u32; 50], k: u32 }
+
+@packed
+pub foreign struct Odd { tag: u8, b: Big, c: Big }

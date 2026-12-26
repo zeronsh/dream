@@ -1,0 +1,188 @@
+use std.hash.{Hash, Hasher}
+
+struct Big { a: [u32; 50], k: u32 }
+struct Pair { left: Big, right: Big }
+struct Look { all: [Big], at: usize }
+struct Store { bigs: Vec<Big>, pairs: Vec<Pair> }
+trait Has { fn at(self, n: u32) -> view Big }
+
+impl Store {
+    @noinline
+    fn far(self, n: u32) -> view Big { self.bigs[n as usize] }
+    @inline
+    fn near(self, n: u32) -> view Big { self.bigs[n as usize] }
+    @noinline
+    fn twice(self, n: u32) -> view Big { self.far(n) }
+    @noinline
+    fn pair(self, n: u32) -> view Pair { self.pairs[n as usize] }
+    @noinline
+    fn next(self, mut n: u32) -> view Big { n += 1; self.bigs[n as usize] }
+    @noinline
+    fn after_next(self) -> view Big { var n = 0u32; self.next(mut n) }
+    @noinline
+    fn change(mut self, n: u32) -> u32 { self.bigs[n as usize].k += 1; n }
+}
+
+impl Big {
+    @noinline
+    fn itself(self) -> view Big { self }
+}
+
+impl Has for Store { fn at(self, n: u32) -> view Big { self.bigs[n as usize] } }
+
+impl Has for Big {
+    fn at(self, n: u32) -> view Big { if n == 0 { self } else { Big { a: [n; 50], k: n } } }
+}
+
+@noinline
+fn seen(b: Big, n: u32) -> u32 { b.k ^ b.a[(n % 50) as usize] }
+
+@noinline
+fn given(s: Store, n: u32) -> u32 { seen(s.twice(n), n) }
+
+@noinline
+fn given_a_half(s: Store, n: u32) -> u32 { seen(s.pair(n).right, n) }
+
+@noinline
+fn named(s: Store, n: u32) -> u32 { let b = s.far(n); seen(b, n) + b.k }
+
+@noinline
+fn matched(s: Store, n: u32) -> u32 { match s.far(n) { Big { k: 0, .. } => 0, b => seen(b, n) } }
+
+@noinline
+fn behind(s: any Has, n: u32) -> u32 { seen(s.at(n), n) }
+
+@noinline
+fn called(f: fn(u32) -> view Big, n: u32) -> u32 { seen(f(n), n) }
+
+@noinline
+fn counted(s: Store) -> u32 { var n = 0u32; seen(s.next(mut n), 1) + n }
+
+@noinline
+fn counted_within(s: Store) -> u32 { seen(s.after_next(), 1) }
+
+@noinline
+fn just_made(s: Store, n: u32) -> u32 { seen(Big { a: [s.bigs[0].k; 50], k: n }.itself(), n) }
+
+@noinline
+fn seen_and_noted(b: Big, mut o: Vec<u32>) -> u32
+    needs Alloc
+{
+    o.push(b.k)
+    b.a[1]
+}
+
+@noinline
+fn beside_a_list(s: Store, mut o: Vec<u32>) -> u32
+    needs Alloc
+{
+    seen_and_noted(s.far(1), mut o)
+}
+
+@noinline
+fn seen_and_changed(b: Big, mut o: Store) -> u32 { o.bigs[1].k += 1; b.k }
+
+@noinline
+fn beside_what_it_made(b: Big, mut o: Store) -> u32
+    needs Alloc
+{
+    let s = Store { bigs: [b; 4], pairs: [] }
+    seen_and_changed(s.far(1), mut o)
+}
+
+@noinline
+fn beside_its_source(mut s: Store) -> u32 { seen_and_changed(s.far(1), mut s) }
+
+@noinline
+fn beside_a_part(s: Store, mut o: Store) -> u32 {
+    seen_and_changed(s.far(1), mut o) + seen_and_added(s.far(2), mut o.bigs[1])
+}
+
+@noinline
+fn seen_and_added(b: Big, mut o: Big) -> u32 { o.k += b.k; b.a[1] }
+
+@noinline
+fn beside_each(s: Store, mut all: Vec<Big>) -> u32 {
+    var t = 0u32
+    for mut o in mut all { t += seen_and_added(s.far(1), mut o) }
+    t
+}
+
+@noinline
+fn seen_and_looked(b: Big, mut o: Look) -> u32 { o.at += 1; b.k + o.all[0].k }
+
+@noinline
+fn beside_a_look(s: Store, mut o: Look) -> u32 { seen_and_looked(s.far(1), mut o) }
+
+@noinline
+fn seen_and_hashed(b: Big, mut o: Hasher) -> u32 { (b.k as u64).hash(mut o); b.a[1] }
+
+@noinline
+fn beside_a_sealed(s: Store, mut o: Hasher) -> u32 { seen_and_hashed(s.far(1), mut o) }
+
+@noinline
+fn seen_and_taken(b: Big, move o: Vec<u32>) -> u32
+    needs Alloc
+{
+    b.k + o.len as u32
+}
+
+@noinline
+fn beside_a_gift(s: Store, move o: Vec<u32>) -> u32
+    needs Alloc
+{
+    seen_and_taken(s.far(1), move o)
+}
+
+@noinline
+fn of_its_own(n: u32) -> u32
+    needs Alloc
+{
+    let b = Big { a: [n; 50], k: n }
+    var s = Store { bigs: [b; 4], pairs: [] }
+    s.change(n) + seen(s.far(n), n)
+}
+
+@noinline
+fn before_a_change(mut s: Store, n: u32) -> u32 { seen(s.far(n), s.change(n)) }
+
+@noinline
+fn row_of(b: Big) -> [u32] { b.a[..] }
+
+@noinline
+fn seen_row(xs: [u32]) -> u32 { xs[0] ^ xs[1] }
+
+@noinline
+fn given_a_row(s: Store, n: u32) -> u32 { seen_row(row_of(s.far(n))) }
+
+@noinline
+fn given_a_slice(s: Store, n: u32) -> u32 { seen_row(s.far(n).a[1..]) }
+
+@noinline
+fn element_of_a_row(s: Store, n: u32) -> u32 { row_of(s.far(n))[1] }
+
+@noinline
+fn row_before_a_change(mut s: Store, n: u32) -> u32 {
+    let row = row_of(s.far(n))
+    s.change(n)
+    seen_row(row)
+}
+
+@noinline
+fn through_a_near_one(s: Store, mut o: Store, n: u32) -> u32 { seen_and_changed(s.near(n), mut o) }
+
+fn main()
+    needs Alloc, Out
+{
+    let b = Big { a: [1; 50], k: 2 }
+    var s = Store { bigs: [b; 4], pairs: [Pair { left: b, right: b }; 4] }
+    Out.println("{given(s, 1)} {given_a_half(s, 1)} {named(s, 1)} {matched(s, 1)} {behind(s, 1)} {behind(b, 1)} {called(|n| s.far(n), 1)} {of_its_own(1)} {before_a_change(mut s, 1)} {counted(s)} {counted_within(s)} {just_made(s, 3)}")
+    var other = Store { bigs: [b; 4], pairs: [] }
+    var hasher = Hasher.seeded(5)
+    var look = Look { all: s.bigs[..], at: 0 }
+    var numbers: Vec<u32> = [1]
+    Out.println("{beside_a_list(s, mut numbers)} {beside_a_part(s, mut other)} {beside_a_look(s, mut look)} {beside_a_sealed(s, mut hasher)} {beside_a_gift(s, move numbers)}")
+    var several: Vec<Big> = [b; 2]
+    Out.println("{beside_each(s, mut several)} {beside_what_it_made(b, mut other)} {beside_its_source(mut s)}")
+    Out.println("{given_a_row(s, 1)} {given_a_slice(s, 1)} {element_of_a_row(s, 1)} {row_before_a_change(mut s, 1)} {through_a_near_one(s, mut other, 1)}")
+}

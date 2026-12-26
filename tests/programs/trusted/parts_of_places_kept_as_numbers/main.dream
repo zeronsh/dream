@@ -1,0 +1,65 @@
+use spots.{address, held_at}
+
+struct Big { xs: [i64; 25], k: i64 }
+struct Pair { left: Big, right: Big }
+
+impl Pair {
+    @noinline
+    fn at(self, right: bool) -> view Big { if right { self.right } else { self.left } }
+}
+
+fn big(k: i64) -> Big { Big { xs: [k; 25], k } }
+
+@noinline
+fn poke(at: u64, k: i64) -> i64 {
+    held_at<Pair>(at) = Pair { left: big(k), right: big(k + 1) }
+    0
+}
+
+@noinline
+fn seen(b: Big, n: i64) -> i64 { b.k + b.xs[3] + b.xs[24] + n }
+
+@noinline
+fn named(at: u64) -> i64 {
+    let p = mut held_at<Pair>(at)
+    seen(p.at(true), poke(at, 900))
+}
+
+@noinline
+fn within(at: u64) -> i64 { seen(held_at<Pair>(at).at(false), poke(at, 700)) }
+
+@noinline
+fn matched(at: u64) -> i64 {
+    let p = mut held_at<Pair>(at)
+    match p.at(true) {
+        b => {
+            let n = poke(at, 500)
+            b.k + b.xs[7] + n
+        }
+    }
+}
+
+@noinline
+fn known(mut p: Pair, at: u64) -> i64 {
+    p.left.xs[3] += 1
+    seen(p.at(false), poke(at, 300))
+}
+
+@noinline
+fn owned() -> i64 {
+    let p = Pair { left: big(5), right: big(6) }
+    seen(p.at(true), 1)
+}
+
+fn main()
+    needs Out
+{
+    var p = Pair { left: big(1), right: big(2) }
+    var other = Pair { left: big(3), right: big(4) }
+    let (at, there) = (address(mut p), address(mut other))
+    Out.println("{named(at)} {named(at)}")
+    Out.println("{within(at)} {within(at)}")
+    Out.println("{matched(at)} {matched(at)}")
+    Out.println("{known(mut p, there)} {known(mut p, there)}")
+    Out.println("{owned()} {p.left.k} {other.right.k}")
+}

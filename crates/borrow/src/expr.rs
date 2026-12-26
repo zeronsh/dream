@@ -136,6 +136,10 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Match { scrut, mode, arms } => {
                 let mut out = Val::NONE;
+                let parts = self.parts.count();
+                if mode == Mode::Read {
+                    self.asks_for_a_part(scrut);
+                }
                 let steps = mode == Mode::Mut && self.b.arms[arms].iter().any(|a| self.b.steps(a.pat));
                 self.scrutinee(scrut, mode, |c, pl, owned| {
                     if steps && !owned {
@@ -144,6 +148,7 @@ impl<'a> Checker<'a> {
                     }
                     out = c.arms(arms, pl, owned)
                 });
+                self.parts_end_with(parts, e);
                 out
             }
             ExprKind::Loop { id, body, invariants, decreases } => self.run_loop(id, self.pending.len(), |c, _| {
@@ -174,7 +179,9 @@ impl<'a> Checker<'a> {
             }),
             ExprKind::For { id, pat, iter, source, mode, body, invariants } => self.for_loop(id, pat, iter, source, mode, body, invariants),
             ExprKind::Break { id, value } => {
+                let parts = self.parts.count();
                 let v = if value.is_some() { self.expr(value) } else { Val::NONE };
+                self.parts_end_with(parts, value);
                 self.leave_loop(id, Some(v), if value.is_some() { value } else { e }, x.span);
                 Val::NONE
             }
@@ -183,16 +190,25 @@ impl<'a> Checker<'a> {
                 Val::NONE
             }
             ExprKind::Return(v) => {
+                let parts = self.parts.count();
                 let val = if v.is_some() { self.expr(v) } else { Val::NONE };
+                self.parts_end_with(parts, v);
                 self.leave_fn(val, if v.is_some() { v } else { e }, false);
                 Val::NONE
             }
             ExprKind::Fail { value, .. } => {
+                let parts = self.parts.count();
                 let val = self.expr(value);
+                self.parts_end_with(parts, value);
                 self.leave_fn(val, value, true);
                 Val::NONE
             }
-            ExprKind::Yield(v) => self.yields(v),
+            ExprKind::Yield(v) => {
+                let parts = self.parts.count();
+                let out = self.yields(v);
+                self.parts_end_with(parts, v);
+                out
+            }
             ExprKind::Propagate { call, map } => {
                 let (ok, err) = self.fallible(call);
                 self.check_map(map, x.span);
@@ -349,7 +365,7 @@ impl<'a> Checker<'a> {
     pub fn has_no_origin(&self, s: Set) -> bool {
         self.s.sets.get(s).iter().all(|t| !matches!(self.s.tokens.all[*t as usize], Token::Loan { .. }))
     }
-    fn is_of_no_origin(&self, mut e: ExprId) -> bool {
+    pub fn is_of_no_origin(&self, mut e: ExprId) -> bool {
         loop {
             e = match self.b.exprs[e].kind {
                 ExprKind::Field(x, _) | ExprKind::Index(x, _) | ExprKind::Coerce(_, x) => x,
@@ -717,7 +733,7 @@ impl<'a> Checker<'a> {
         v
     }
     fn stmt(&mut self, s: &Stmt) {
-        let base = self.scratch.len();
+        let (base, parts) = (self.scratch.len(), self.parts.count());
         match s.kind {
             StmtKind::Let { pat, init, els, mode } => self.let_stmt(pat, init, els, mode),
             StmtKind::Expr(e) => self.discard(e),
@@ -757,6 +773,7 @@ impl<'a> Checker<'a> {
                 self.must_hold = false;
             }
         }
+        self.parts_are_used_up(parts, !self.reach);
         self.end_text(base, s.span);
     }
     fn stated_at_the_head(&mut self, invariants: List<ExprId>) {

@@ -1,0 +1,27 @@
+struct Big { xs: [i64; 25], k: i32 }
+
+struct Look { bigs: [Big] }
+
+impl Look {
+    fn at(self, n: usize) -> Big { self.bigs[n] }
+}
+
+@noinline
+fn show(b: Big, mut out: Vec<Big>) -> i64 {
+    out[0].xs[3] = 777
+    out[0].k = 9
+    b.xs[3] + b.k as i64
+}
+
+fn first(xs: [Big], n: usize) -> Big { xs[n] }
+
+fn main()
+    needs Out, Alloc
+{
+    var list: Vec<Big> = Vec.new()
+    list.push(Big { xs: [1i64; 25], k: 2 })
+    let v = Look { bigs: list[..] }
+    Out.println("{show(v.at(0), mut list)}")
+    let w = list[..]
+    Out.println("{show(first(w, 0), mut list)}")
+}

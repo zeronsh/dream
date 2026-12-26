@@ -1,0 +1,304 @@
+@derive(Eq)
+struct Big { a: [u32; 50], k: u32 }
+
+struct Room { at: Big, next: Big, beds: [u32; 40] }
+struct Store { bigs: Vec<Big>, rooms: Vec<Room>, ids: Vec<u32>, last: Big }
+const FIRST: Big = Big { a: [8; 50], k: 80 }
+
+fn sample(k: u32) -> Big { Big { a: [k; 50], k } }
+
+fn store() -> Store
+    needs Alloc
+{
+    let r = Room { at: sample(20), next: sample(21), beds: [4; 40] }
+    Store {
+        bigs: [sample(10), sample(11), sample(12)],
+        rooms: [r, r],
+        ids: [2, 1, 0],
+        last: sample(30)
+    }
+}
+
+impl Store {
+    @noinline
+    fn big(self, n: u32) -> view Big { self.bigs[n as usize] }
+    @inline
+    fn near(self, n: u32) -> view Big { self.bigs[self.ids[n as usize] as usize] }
+    @noinline
+    fn twice(self, n: u32) -> view Big { self.big(n) }
+    @noinline
+    fn room(self, n: u32) -> view Room { self.rooms[n as usize] }
+    @noinline
+    fn next(self, n: u32) -> view Big { self.room(n).next }
+    @noinline
+    fn some(self, n: u32) -> view Big {
+        if n == 0 { return self.last }
+        if n == 1 {
+            var made = sample(41)
+            made.a[1] = 42
+            return made
+        }
+        if n == 2 { return FIRST }
+        match n {
+            3 => self.bigs[0],
+            4 => sample(44),
+            5 => self.twice(1),
+            6 => { let own = self.bigs[2]; own }
+            _ => self.some(n - 4),
+        }
+    }
+    @noinline
+    fn whole(self) -> Big { self.last }
+    @noinline
+    fn sought(self, k: u32) -> view Big
+        fails str
+    {
+        for b in self.bigs { if b.k == k { return b } }
+        fail "none"
+    }
+    @noinline
+    fn named(self, name: str) -> view Big { if name.len == 2 { self.bigs[1] } else { self.last } }
+    @noinline
+    fn best(self, least: fn(Big) -> bool) -> view Big {
+        var at = 0usize
+        while at < 2 && !least(self.bigs[at]) { at += 1 }
+        self.bigs[at]
+    }
+    @noinline
+    fn change(mut self, n: u32) -> u32 {
+        self.bigs[n as usize].k += 100
+        self.bigs[n as usize].a[1] += 100
+        self.last.k += 100
+        n
+    }
+    @noinline
+    fn grow(mut self) -> u32
+        needs Alloc
+    {
+        for i in 0..100u32 { self.bigs.push(sample(500 + i)) }
+        self.bigs[1].k = 777
+        7
+    }
+}
+
+impl Big {
+    @noinline
+    fn sum(self, n: u32) -> u32 { self.k + self.a[1] + n }
+    @noinline
+    fn itself(self) -> view Big { self }
+    @noinline
+    fn part(self) -> [u32] { self.a[..2] }
+}
+
+@noinline
+fn shown(b: Big, n: u32) -> u32 { b.k * 10000 + b.a[1] * 10 + n % 10 }
+
+@noinline
+fn after(b: Big, mut s: Store) -> u32 { s.change(1); b.k * 10000 + b.a[1] }
+
+@noinline
+fn both(x: Big, y: Big) -> u32 { x.k * 1000 + y.k }
+
+@noinline
+fn ended(move s: Store) -> u32 { s.bigs[1].k }
+
+@noinline
+fn held(b: Big, move s: Store) -> u32
+    needs Alloc
+{
+    let n = ended(move s)
+    let over: Vec<Big> = [sample(9); 3]
+    b.k * 1000 + n + over.len as u32
+}
+
+@noinline
+fn changed(mut b: Big) -> u32 { b.k += 1; b.a[1] += 1; b.k + b.a[1] }
+
+@noinline
+fn reads(s: Store, n: u32) -> u32 {
+    let b = s.big(n)
+    let c = s.twice(n)
+    let d = s.near(n)
+    var e = s.big(n)
+    e.k += 1
+    b.k + c.a[3] + d.k * 100 + e.k * 10000 + s.big(n).k
+}
+
+@noinline
+fn sums(s: Store) -> u32 {
+    var all = 0
+    for x in s.room(1).beds { all += x * s.ids[0] }
+    for x in s.big(1).a { all += x }
+    all
+}
+
+trait Gives {
+    fn at(self, n: u32) -> view Big
+    fn fresh(self, n: u32) -> Big
+}
+
+impl Gives for Store {
+    fn at(self, n: u32) -> view Big { self.bigs[n as usize] }
+    fn fresh(self, n: u32) -> Big { self.bigs[n as usize] }
+}
+
+struct Made { k: u32 }
+
+impl Gives for Made {
+    fn at(self, n: u32) -> Big { sample(self.k + n) }
+    fn fresh(self, n: u32) -> Big { sample(self.k + n + 1) }
+}
+
+@noinline
+fn behind(g: any Gives, n: u32) -> u32 {
+    let b = g.at(n)
+    shown(g.at(n), 1) + shown(g.fresh(n), 2) + b.k + g.at(n).a[1]
+}
+
+fn of<T>(list: Vec<T>, n: u32) -> view T { list[n as usize] }
+@noinline
+fn far_of<T>(list: Vec<T>, n: u32) -> view T { list[n as usize] }
+
+@noinline
+fn from_any<T: Weighs>(list: Vec<T>, n: u32) -> u32 {
+    far_of(list, n).weight() + of(list, n).weight()
+}
+
+trait Weighs { fn weight(self) -> u32 }
+impl Weighs for Big { fn weight(self) -> u32 { self.k } }
+struct Owns { name: String, b: Big }
+impl Weighs for Owns { fn weight(self) -> u32 { self.b.k + self.name.len as u32 } }
+
+service Src {
+    fn give(n: u32) -> Big
+    fn turn(n: u32) -> u32
+}
+
+struct Kept { all: mut Store }
+
+impl Src for Kept {
+    fn give(self, n: u32) -> Big { self.all.bigs[n as usize] }
+    fn turn(self, n: u32) -> u32 { self.all.change(n) }
+}
+
+@noinline
+fn served() -> u32
+    needs Src
+{
+    let x = Src.give(1)
+    shown(Src.give(1), Src.turn(1)) + x.k
+}
+
+@noinline
+fn called(f: fn(u32) -> view Big, n: u32) -> u32 {
+    let b = f(n)
+    shown(f(n), 3) + b.k + f(n).a[1]
+}
+
+@noinline
+fn deep(s: Store, n: u32) -> view Big { if n > 0 { deep(s, n - 1) } else { s.bigs[1] } }
+
+fn walked(s: Store) -> Iter<u32> {
+    let b = s.big(1)
+    yield b.k
+    yield shown(s.big(2), 1)
+    yield b.a[1]
+    for x in s.big(0).a { yield x; break }
+}
+
+@noinline
+fn overwrites(n: u32) -> u32 {
+    var a = [n; 600]
+    for mut x in mut a { x += n }
+    a[7]
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var s = store()
+    Out.println("read {reads(s, 1)} {sums(s)} {shown(s.near(0), 1)} {shown(s.next(1), 1)}")
+    for i in 0..10u32 { Out.println("some {i} {shown(s.some(i), i)} {s.some(i).sum(i)}") }
+    Out.println("whole {shown(s.whole(), 2)} {both(s.big(0), s.big(2))} {both(s.near(0), s.next(0))} {s.big(1) == s.twice(1)} {s.big(1) == s.big(2)}")
+    Out.println("named {shown(s.named("ab"), 1)} {shown(s.named("a{s.ids[0]}c"), 1)} {shown(s.best(|b| b.k > 10), 1)}")
+
+    let old = s.big(1)
+    s.change(1)
+    Out.println("let {old.k} {old.a[1]} {s.big(1).k}")
+    s = store()
+    Out.println("argument {shown(s.big(1), s.change(1))} {s.big(1).k}")
+    s = store()
+    Out.println("argument {shown(s.near(1), s.change(1))} {s.near(1).k}")
+    s = store()
+    Out.println("argument {after(s.big(1), mut s)} {after(s.whole(), mut s)}")
+    s = store()
+    Out.println("grown {shown(s.big(1), s.grow())} {s.big(1).k}")
+    s = store()
+    Out.println("receiver {s.big(1).sum(s.change(1))} {s.big(1).itself().sum(s.change(1))}")
+    s = store()
+    Out.println("callback {shown(s.big(1), { let f = || { s.change(1) }; f() })} {s.big(1).k}")
+    s = store()
+    {
+        let f = || { s.change(1) }
+        Out.println("callback {shown(s.big(1), f())} {s.big(1).k}")
+    }
+    s = store()
+    Out.println("compared {s.big(1) == { s.change(1); s.bigs[1] }} {s.big(1) == s.twice(1)}")
+    s = store()
+    let part = s.big(1).part()
+    s.change(1)
+    Out.println("part {part[1]} {part.len}")
+    s = store()
+    match s.big(1) {
+        Big { k: 0, .. } => {}
+        b => { s.change(1); Out.println("matched {b.k} {b.a[1]} {s.big(1).k}") }
+    }
+    match s.twice(2) {
+        Big { k: 0, .. } => {}
+        b => Out.println("matched {shown(b, 4)} {s.ids[1]}")
+    }
+    match s.big(2) { mut b => { b.k += 5; Out.println("matched {b.k} {s.big(2).k}") } }
+    if s.big(0) is Big { k: 10, a } { s.change(0); Out.println("is {a[1]} {s.big(0).a[1]}") }
+    s = store()
+    var all = 0
+    for x in s.big(1).a { s.change(1); all += x }
+    Out.println("each {all} {s.big(1).a[1]}")
+    s = store()
+    Out.println("slot {changed(mut s.big(1))} {s.big(1).k} {s.big(1).a[1]}")
+    s.bigs[0] = s.big(1)
+    s.bigs[1] = sample(90)
+    let pair = (s.big(0), s.big(1))
+    s.change(0)
+    Out.println("stored {pair.0.k} {pair.1.k} {s.bigs[0].k}")
+    Out.println("fresh {shown(store().big(1), 1)} {store().whole().k} {shown(store().next(0), 1)}")
+    let moved = store()
+    Out.println("moved {held(moved.big(1), move moved)}")
+    Out.println("sought {shown(s.sought(12) else { sample(1) }, 1)} {shown(s.sought(99) else { sample(1) }, 1)}")
+
+    s = store()
+    Out.println("behind {behind(s, 1)} {behind(Made { k: 5 }, 1)}")
+    let owns: Vec<Owns> = [
+        Owns { name: "abc".to_string(), b: sample(3) },
+        Owns { name: "d".to_string(), b: sample(4) }
+    ]
+    Out.println("any {from_any(s.bigs, 1)} {from_any(owns, 0)} {far_of(s.ids, 0)}")
+    let first = far_of(s.bigs, 0)
+    s.change(0)
+    Out.println("any {first.k} {s.big(0).k}")
+    {
+        provide Src = Kept { all: mut s }
+        Out.println("served {served()}")
+    }
+    s = store()
+    Out.println("called {called(|n| s.bigs[n as usize], 1)} {called(|n| s.twice(n), 2)} {called(|n| sample(n), 6)}")
+    let kept = |n: u32| s.big(n)
+    Out.println("called {shown(kept(1), 1)} {shown(deep(s, 5), 1)}")
+    var it = walked(s)
+    Out.print("walked {it.next() else { 0 }}")
+    let z = overwrites(3)
+    for x in it { Out.print(" {x}"); overwrites(x) }
+    Out.println(" {z}")
+    let l = s.bigs[..]
+    let from_list = shown(l[1].itself(), s.change(1))
+    Out.println("list {from_list} {s.big(1).k}")
+}

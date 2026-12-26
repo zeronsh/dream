@@ -223,6 +223,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.frames[self.fr].homes.is_none() || self.b.dead() {
             return;
         }
+        let (place, lay) = if mark == Mark::Returns && !self.frames[self.fr].ends.is_empty() { self.through(place, lay) } else { (place, lay) };
         self.marked(mark, |s| {
             let l = LocalId(s.body().locals.len() as u32 + (mark == Mark::Fails) as u32);
             if lay.zero() || lay.lazy() || matches!(place, Place::Known(_)) {

@@ -1,0 +1,187 @@
+use std.lock.Lock
+use std.refs.{Cells, Ref}
+
+struct Big { a: [u32; 50], k: u32 }
+struct Store { bigs: Vec<Big>, one: Big }
+struct Held { store: Store, cells: Cells<u32>, gate: Lock<Vec<u32>>, cell: Ref<Big> }
+struct Look { all: [Big], first: usize }
+
+fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+
+fn store(k: u32) -> Store
+    needs Alloc
+{
+    Store { bigs: [big(k), big(k + 1), big(k + 2)], one: big(k + 3) }
+}
+
+fn held(k: u32) -> Held
+    needs Alloc
+{
+    Held { store: store(k), cells: Cells.new(3, k), gate: Lock.new([k]), cell: Ref.new(big(k)) }
+}
+
+@noinline
+fn shown(b: Big) -> u32 { b.k * 100 + b.a[7] }
+
+impl Store {
+    @noinline
+    fn at(self, n: usize) -> view Big { self.bigs[n] }
+    fn near(self, n: usize) -> view Big { if n == 0 { self.one } else { self.bigs[n] } }
+    @noinline
+    fn or(self, b: Big, n: usize) -> view Big { if n > 2 { b } else { self.bigs[n] } }
+}
+
+impl Held {
+    @noinline
+    fn at(self, n: usize) -> view Big { self.store.at(n) }
+}
+
+@noinline
+fn whole(b: Big, mut o: Store) -> u32
+    needs Alloc
+{
+    for mut x in mut o.bigs { x.k += 5; x.a[7] = 9 }
+    o.one = big(70)
+    let t = shown(b)
+    o = store(50)
+    t * 10000 + shown(b)
+}
+
+@noinline
+fn list(b: Big, mut o: Vec<Big>) -> u32
+    needs Alloc
+{
+    o[1] = big(60)
+    o.push(b)
+    o[0] = o[3]
+    let t = shown(b)
+    o = []
+    t * 10000 + shown(b)
+}
+
+@noinline
+fn one(b: Big, mut o: Big) -> u32 { o.k = 1; o.a[7] = 2; shown(b) }
+
+@noinline
+fn number(b: Big, mut n: usize) -> u32 { n = b.k as usize; shown(b) }
+
+@noinline
+fn handles(b: Big, mut o: Held) -> u32
+    needs Alloc
+{
+    o.cells.at(1).set(b.k)
+    o.gate.change(|mut v| v.push(b.k))
+    o.cell.set(big(44))
+    o.store.bigs[1].k = 3
+    shown(b) + o.cells.at(1).get() + o.gate.read(|v| v.len as u32)
+}
+
+@noinline
+fn cells(b: Big, mut o: Cells<u32>) -> u32 { o.at(0).set(6); o = o; shown(b) + o.at(0).get() }
+
+@noinline
+fn look(b: Big, mut o: Look) -> u32 { o.all = o.all[1..]; shown(b) * 10000 + shown(o.all[o.first]) }
+
+@noinline
+fn two(b: Big, mut o: Store, c: Big) -> u32 { o.bigs[1].k = 8; o.bigs[2].k = 9; shown(b) * 10000 + shown(c) }
+
+@noinline
+fn of_its_source(mut s: Store) -> u32
+    needs Alloc
+{
+    whole(s.at(1), mut s) + s.bigs[1].k
+}
+
+@noinline
+fn of_its_source_near(mut s: Store) -> u32
+    needs Alloc
+{
+    whole(s.near(0), mut s) + s.one.k
+}
+
+@noinline
+fn of_its_list(mut s: Store) -> u32
+    needs Alloc
+{
+    list(s.at(1), mut s.bigs) + s.bigs.len as u32
+}
+
+@noinline
+fn of_what_is_passed_on(s: Store) -> u32 {
+    var b = big(33)
+    one(s.or(b, 3), mut b) * 10 + b.k
+}
+
+@noinline
+fn of_its_index(s: Store) -> u32 {
+    var n = 1usize
+    number(s.at(n), mut n) + n as u32
+}
+
+@noinline
+fn of_each(mut s: Store) -> u32 {
+    var t = 0u32
+    let other = store_of_three()
+    for mut x in mut s.bigs { t = t * 10 + one(other[1].itself(), mut x) }
+    t + shown(s.bigs[1])
+}
+
+fn store_of_three() -> [Big; 3] { [big(4), big(5), big(6)] }
+
+impl Big {
+    @noinline
+    fn itself(self) -> view Big { self }
+}
+
+@noinline
+fn of_another(s: Store, mut o: Store) -> u32
+    needs Alloc
+{
+    var own = [big(1), big(2), big(3)].to_vec()
+    whole(s.at(1), mut o) % 100000 + list(s.near(2), mut own) % 100000 + own.len as u32
+}
+
+@noinline
+fn of_two(s: Store, mut o: Store) -> u32 { two(s.at(1), mut o, o_first(s)) + two(s.at(0), mut o, s.near(2)) }
+
+@noinline
+fn o_first(s: Store) -> view Big { s.bigs[0] }
+
+@noinline
+fn of_handles(h: Held, mut o: Held) -> u32
+    needs Alloc
+{
+    var same = h.cells
+    handles(h.at(1), mut o) + cells(h.at(2), mut same) + h.cells.at(0).get()
+}
+
+@noinline
+fn of_its_handles(mut h: Held) -> u32
+    needs Alloc
+{
+    handles(h.at(1), mut h) + shown(h.at(1)) + h.cell.get().k
+}
+
+@noinline
+fn of_a_look(s: Store) -> u32 {
+    var o = Look { all: s.bigs[..], first: 0 }
+    look(s.at(0), mut o) + o.all.len as u32
+}
+
+@noinline
+fn of_a_closure(mut s: Store, o: Store) -> u32
+    needs Alloc
+{
+    let go = || whole(o.at(2), mut s)
+    let first = go()
+    first + shown(s.at(1))
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("{of_its_source(mut store(10))} {of_its_source_near(mut store(10))} {of_its_list(mut store(10))}")
+    Out.println("{of_what_is_passed_on(store(10))} {of_its_index(store(10))} {of_each(mut store(10))}")
+    Out.println("{of_another(store(10), mut store(20))} {of_two(store(10), mut store(20))}")
+    Out.println("{of_handles(held(10), mut held(20))} {of_its_handles(mut held(10))} {of_a_look(store(10))} {of_a_closure(mut store(10), store(20))}")
+}

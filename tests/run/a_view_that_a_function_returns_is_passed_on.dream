@@ -1,0 +1,20 @@
+struct Big { a: [u32; 50], k: u32 }
+struct Store { bigs: Vec<Big>, ids: Vec<u32> }
+impl Store { @inline fn big(self, n: u32) -> view Big { self.bigs[self.ids[n as usize] as usize] } }
+
+@noinline
+fn use_it(b: Big, mut out: Vec<u32>, n: u32) {
+    for i in 0..out.len { out[i] ^= b.k ^ b.a[(n as usize + i) % 50] }
+}
+
+@noinline
+fn walk(s: Store, mut out: Vec<u32>, n: u32) { use_it(s.big(n), mut out, n) }
+
+fn main()
+    needs Alloc, Out
+{
+    let s = Store { bigs: [Big { a: [3; 50], k: 5 }; 16], ids: [1; 16] }
+    var out: Vec<u32> = [0; 2]
+    for i in 0..2_001u32 { walk(s, mut out, i % 16) }
+    Out.println("{out[0]}")
+}

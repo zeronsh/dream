@@ -1,0 +1,3 @@
+spots.held_at: alone(spot(at), 1)
+spots.spot: aligned(at as usize)
+spots.spot: ensures ready(result, 1) && inside(result, 1)

@@ -186,6 +186,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn node(&mut self, e: ExprId, l: Lay, dst: Option<Addr>) -> Place {
         let body = self.body();
         let one = |v: Value| Place::Val(Vals::of(&[v]));
+        if self.end_here(e) == Some(crate::parts::End::Part(e)) {
+            return self.give_address(e, l);
+        }
         match body.exprs[e].kind {
             ExprKind::Error => {
                 self.unsupported("this expression");
@@ -204,7 +207,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Bytes(s) => Place::Val(self.bytes_value(&latin(s.as_str()))),
             ExprKind::Wide(s) => Place::Val(self.wide_value(s.as_str())),
             ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. } | ExprKind::Coerce(Coercion::Through, _) => {
+                let lent = self.lent.len();
+                if l.ssa {
+                    self.lend_to_a_read(e);
+                }
                 let p = self.place(e);
+                self.lent.truncate(lent);
                 match p {
                     Place::Vars(_) | Place::Packed(..) => Place::Val(self.read(p, l)),
                     Place::Mem(_) if l.ssa => Place::Val(self.read(p, l)),
@@ -381,12 +389,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Match { scrut, mode, arms } => {
                 let d = self.error_dst(l, dst);
                 let loose = self.loose.len();
+                let lent = self.lent.len();
+                let stays = self.lend_to_a_match(e);
                 let (p, sl) = if mode == Mode::Move { self.moved(scrut) } else { self.operand(scrut) };
+                self.lent.truncate(lent);
                 let adopts = self.adopts(scrut, mode, p);
                 let is_new = mode == Mode::Read && !p.is_refilled() && !self.is_place(scrut);
                 let ours = (adopts || is_new) && self.is_left_to_us(scrut, sl, loose);
                 self.keeps_next_ways = self.keeps_ways_of(scrut);
-                self.match_arms(p, sl, arms, l, d, mode, adopts, ours)
+                self.match_arms(p, sl, arms, l, d, mode, adopts || stays, ours)
             }
             ExprKind::Loop { id, body: inner, invariants, .. } => {
                 let d = self.error_dst(l, dst);
@@ -638,7 +649,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     pub fn operand(&mut self, e: ExprId) -> (Place, Lay) {
         let l = self.lay_of(e);
-        let p = if self.is_place(e) { self.place(e) } else { self.eval(e, None) };
+        let lent = self.lent.len();
+        if l.ssa {
+            self.lend_to_a_read(e);
+        }
+        let p = match self.is_place(e) {
+            false => self.eval(e, None),
+            true if self.lent.len() == lent => self.place(e),
+            true => {
+                let p = self.place(e);
+                Place::Val(self.read(p, l))
+            }
+        };
+        self.lent.truncate(lent);
         if self.b.dead() {
             return (self.dead_place(l), l);
         }

@@ -1,0 +1,13 @@
+a slice 2002
+a view of a slice 11011
+a slice of a slice 21021
+in a tuple 30030
+in an option 41041
+an element 51051
+the whole 56056
+a part given to a closure 62062
+a part of what is given to a closure 74074
+a part that a closure names 83083
+a part of a parameter that a closure names 94094
+a copy 366366
+what was moved away 1032032

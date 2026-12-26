@@ -99,7 +99,7 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
     fx.push_scope(Scope::Body { join: None, dst, lay: abi.ret });
     match key.part {
         Part::Fn | Part::Handed if cx.dispatches(&key) => fx.dispatch(key),
-        Part::Fn | Part::Chained => fx.function(key),
+        Part::Fn | Part::Lent | Part::Chained => fx.function(key),
         Part::Named => fx.b.trap(dream_ir::TrapCode::Unreachable),
         Part::Behind => fx.adapter(key),
         Part::Closure(id) => fx.closure(key, id, Captures::Given),
@@ -177,6 +177,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let frame = self.new_frame(key.def, key.args, env, 0, 0);
         self.go(frame);
+        if key.part == Part::Lent {
+            self.frames[frame].ends = crate::parts::ends(self.body());
+        }
         self.active.push(key.def);
         let body = self.body();
         let compares_whole = self.cx.p.impls.get(&self.cx.p.defs[key.def].parent).is_some_and(|i| matches!(i.of, ImplOf::Trait(t) if t.def == self.cx.lang.eq));

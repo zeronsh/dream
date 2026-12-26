@@ -154,7 +154,8 @@ impl<'a> Checker<'a> {
     pub fn call(&mut self, e: ExprId, callee: Callee, args: List<Arg>) -> (Val, Val) {
         let list = &self.b.args[args];
         let (contract, sig, targs) = self.callee_contract(callee);
-        let base = self.pending.len();
+        let (base, parts) = (self.pending.len(), self.parts.count());
+        let keeps_order = sig.is_none_or(|s| s.intrinsic.is_none());
         let mut closures = false;
         if let Callee::Value(f) = callee {
             if self.called_type(f) != self.ty(f) {
@@ -228,6 +229,9 @@ impl<'a> Checker<'a> {
                     self.check_given_origins(a.value, &cb.body, cb.open());
                 }
                 self.idle = idle;
+                if a.mode == Mode::Read && keeps_order {
+                    self.asks_for_a_part(a.value);
+                }
                 self.argument(a, expected.map_or(Ty::ERROR, |x| x.get(i)));
                 let op = self.pending.last_mut().unwrap();
                 if wanted.is_some() && op.place.is_some() && op.mode == Mode::Read && self.is_stateful(self.ty(a.value)) {
@@ -345,6 +349,8 @@ impl<'a> Checker<'a> {
             self.give_to_services(callee, sig, targs, first, self.span(e));
         }
         self.callee = DefId::NONE;
+        self.parts_of_a_call(e, parts, first);
+        self.watch_what_a_part_is_of(e, first);
         self.pending.truncate(base);
         self.raised = self.reach;
         if self.ty(e) == Ty::NEVER {
@@ -1395,7 +1401,9 @@ impl<'a> Checker<'a> {
                     self.bind(q.pat, pl, q.mode == Mode::Move && !lent);
                 }
             }
+            let parts = self.parts.count();
             let v = self.expr(closure.body);
+            self.parts_end_with(parts, closure.body);
             if self.reach {
                 self.leave_fn(v, closure.body, false);
             }

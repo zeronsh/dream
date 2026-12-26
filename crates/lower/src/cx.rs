@@ -86,6 +86,7 @@ lang_ids! {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Part {
     Fn,
+    Lent,
     Chained,
     Named,
     Behind,
@@ -1223,6 +1224,7 @@ impl<'a> Cx<'a> {
         }
         match k.part {
             Part::Fn | Part::Behind => {}
+            Part::Lent => s += ".lent",
             Part::Chained => s += ".link",
             Part::Named => s += ".named",
             Part::Closure(i) => s += &format!(".closure{i}"),

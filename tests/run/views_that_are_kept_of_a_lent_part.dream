@@ -1,0 +1,78 @@
+struct Big { a: [u32; 50], k: u32 }
+struct Store { bigs: Vec<Big> }
+fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+
+fn store() -> Store
+    needs Alloc
+{
+    Store { bigs: [big(10), big(11), big(12)] }
+}
+
+impl Store {
+    @noinline
+    fn at(self, n: u32) -> view Big { self.bigs[n as usize] }
+    @noinline
+    fn change(mut self, n: u32) -> u32 { self.bigs[n as usize] = big(90); n }
+}
+
+struct Parts { all: Vec<[u32]> }
+
+impl Parts {
+    @noinline
+    fn keep(mut self from b, b: Big)
+        needs Alloc
+    {
+        self.all.push(b.a[..3])
+    }
+}
+
+@noinline
+fn kept(mut s: Store) -> u32
+    needs Alloc
+{
+    var p = Parts { all: [] }
+    p.keep(s.at(1))
+    s.change(1)
+    p.all[0][1]
+}
+
+struct Kept { last: [u32] }
+
+impl Kept {
+    @noinline
+    fn keep(mut self from b, b: Big) { self.last = b.a[..3] }
+}
+
+@noinline
+fn kept_last(mut s: Store) -> u32
+    needs Alloc
+{
+    let first: Vec<u32> = [1, 2]
+    var p = Kept { last: first }
+    p.keep(s.at(1))
+    s.change(1)
+    p.last[1]
+}
+
+@noinline
+fn numbers(b: Big) -> Iter<u32> { for x in b.a { yield x } }
+
+@noinline
+fn turned(mut s: Store) -> u32 {
+    var it = numbers(s.at(1))
+    s.change(1)
+    it.next() else { 0 }
+}
+
+@noinline
+fn turned_far(mut s: Store) -> u32 {
+    var sum = 0
+    for x in numbers(s.at(1)) { s.change(1); sum += x }
+    sum
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("{kept(mut store())} {kept_last(mut store())} {turned(mut store())} {turned_far(mut store())}")
+}

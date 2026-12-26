@@ -58,6 +58,7 @@ pub trait Regions: Send + Sync {
     fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes>;
     fn undisturbed(&self, def: DefId) -> dream_borrow::Undisturbed;
     fn copied_before(&self, def: DefId) -> BitSet;
+    fn parts_that_stay(&self, def: DefId) -> BitSet;
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes>;
     fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId>;
     fn stays(&self, t: Ty) -> bool;
@@ -91,6 +92,9 @@ impl Regions for Lazily<'_> {
     fn copied_before(&self, def: DefId) -> BitSet {
         self.checker().copied_before(def)
     }
+    fn parts_that_stay(&self, def: DefId) -> BitSet {
+        self.checker().parts_that_stay(def)
+    }
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes> {
         self.checker().homes_within(def, block)
     }
@@ -113,6 +117,7 @@ pub struct Turns<'a> {
     homes_when_lent: Kept<Option<Homes>>,
     names: Kept<Undisturbed>,
     copied_before: Kept<BitSet>,
+    parts: Kept<BitSet>,
     keeps_by_hand: Cached<DefId, bool>,
     owns: Cached<Ty, Owns>,
     freed_by_hand: Kept<BitSet>,
@@ -154,7 +159,7 @@ impl<'a> Turns<'a> {
         self.regions.stays(t)
     }
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), homes: Mutex::default(), homes_when_lent: Mutex::default(), names: Mutex::default(), copied_before: Mutex::default(), keeps_by_hand: Mutex::default(), owns: Mutex::default(), freed_by_hand: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), homes: Mutex::default(), homes_when_lent: Mutex::default(), names: Mutex::default(), copied_before: Mutex::default(), parts: Mutex::default(), keeps_by_hand: Mutex::default(), owns: Mutex::default(), freed_by_hand: Mutex::default() }
     }
 }
 
@@ -404,6 +409,9 @@ impl<'a> Cx<'a> {
     }
     pub fn copied_before(&self, d: DefId) -> Arc<BitSet> {
         once_for(&self.turns.copied_before, d, || self.turns.regions.copied_before(d))
+    }
+    pub fn parts_that_stay(&self, d: DefId) -> Arc<BitSet> {
+        once_for(&self.turns.parts, d, || self.turns.regions.parts_that_stay(d))
     }
     pub fn homes(&self, d: DefId) -> Arc<Option<Homes>> {
         once_for(&self.turns.homes, d, || self.turns.regions.homes(d))

@@ -1,0 +1,18 @@
+use rooms.{at_once, Big, Room, big, by_pointer, room, shown}
+
+@noinline
+fn at(r: Room) -> view Big { r.seen() }
+
+fn main()
+    needs Alloc, Out
+{
+    let r = room()
+    Out.println("list {shown(r.seen().itself(), r.set(4))}")
+    Out.println("at {shown(at(r), r.set(5))}")
+    Out.println("seen {shown(r.seen(), r.set(6))}")
+    Out.println("seen_far {shown(r.seen_far(), r.set(7))}")
+    Out.println("place {shown(r.place(), r.set(8))}")
+    Out.println("deep {shown(r.deep(), r.set(9))}")
+    Out.println("called {shown(r.called(), r.set(10))} {r.called_beside()}")
+    Out.println("within {r.within()} {by_pointer(1)} {at_once(1)}")
+}

@@ -37,6 +37,7 @@ mod machine;
 mod made;
 mod names;
 mod notes;
+mod parts;
 mod pat;
 mod points;
 mod refill;
@@ -182,7 +183,7 @@ pub fn lower_recorded<'a>(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a S
     let Assembled { module, order, .. } = assemble(&cx, bodies, root);
     let records = order.iter().map(|f| {
         let mut record = made.remove(f).flatten()?;
-        record.wraps = !matches!(cx.inst_of(*f).key.part, Part::Fn | Part::Chained | Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. });
+        record.wraps = !matches!(cx.inst_of(*f).key.part, Part::Fn | Part::Lent | Part::Chained | Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. });
         Some(record)
     });
     let records = records.collect();

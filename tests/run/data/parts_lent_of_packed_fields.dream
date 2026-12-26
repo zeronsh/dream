@@ -1,0 +1,52 @@
+use odds.{Big, Odd}
+
+fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+
+impl Big {
+    @noinline
+    fn itself(self) -> view Big { self }
+}
+
+impl Big {
+    fn here(self) -> view Big { self }
+}
+
+impl Odd {
+    @noinline
+    fn part(self) -> view Big { self.b }
+    @noinline
+    fn passed(self) -> view Big { self.c.itself() }
+    @noinline
+    fn matched(self) -> view Big { match self { Odd { b, .. } => b.itself() } }
+    @noinline
+    fn by(self, f: fn(Big) -> view Big) -> view Big { f(self.c) }
+}
+
+@noinline
+fn shown(b: Big, n: u32) -> u32 { b.k * 100 + b.a[1] + n * 10000 }
+
+@noinline
+fn overwrites(n: u32) -> u32 {
+    var a = [n; 600]
+    for mut x in mut a { x += n }
+    a[7]
+}
+
+@noinline
+fn after(b: Big) -> u32 { let z = overwrites(3); shown(b, 0) + z - 6 }
+
+@noinline
+fn read_here(o: Odd, k: u32) -> u32 { shown(o.c.here(), 0) * 1000 + shown(o.b.here(), k) + o.c.here().k }
+
+@noinline
+fn matched_here(o: Odd) -> u32 { match o.c.here() { b => shown(b, 0) } }
+
+fn main()
+    needs Out
+{
+    let o = Odd { tag: 1, b: big(2), c: big(3) }
+    let list = [o, o]
+    Out.println("{after(o.part())} {after(o.passed())} {after(o.matched())} {after(o.by(|b| b))} {after(o.by(|b| b.itself()))}")
+    Out.println("{after(list[1].part())} {after(list[1].passed())} {after(list[1].matched())} {after(list[1].by(|b| b))} {after(list[1].c.itself())}")
+    Out.println("{read_here(o, 1)} {read_here(list[1], 0)} {matched_here(o)} {matched_here(list[1])}")
+}

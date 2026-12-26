@@ -1,0 +1,143 @@
+struct Big { a: [u32; 50], k: u32 }
+struct Trio { all: [Big; 3] }
+struct Looks { all: [Big], pad: [u32; 40] }
+struct Holder { looks: Looks }
+struct Shelf { bigs: Vec<Big>, trios: Vec<Trio> }
+fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+
+fn shelf() -> Shelf
+    needs Alloc
+{
+    Shelf {
+        bigs: [big(10), big(11), big(12)],
+        trios: [Trio { all: [big(20), big(21), big(22)] }; 2]
+    }
+}
+
+impl Shelf {
+    @noinline
+    fn at(self, n: u32) -> view Big { self.bigs[n as usize] }
+    @noinline
+    fn trio(self, n: u32) -> view Trio {
+        if n < 2 { self.trios[n as usize] } else { Trio { all: [big(n), big(n + 1), big(n + 2)] } }
+    }
+    @noinline
+    fn change(mut self, n: u32) -> u32 {
+        self.bigs[n as usize] = big(90)
+        self.trios[n as usize] = Trio { all: [big(91), big(92), big(93)] }
+        n
+    }
+}
+
+impl Shelf {
+    @noinline
+    fn list(self) -> [Big] { self.bigs[..] }
+}
+
+impl Big {
+    @noinline
+    fn itself(self) -> view Big { self }
+}
+
+impl Trio {
+    @noinline
+    fn listed(self, mut s: Shelf) -> [Big] { s.change(1); self.all[..] }
+}
+
+impl Holder {
+    @noinline
+    fn seen(self) -> view Looks { self.looks }
+}
+
+@noinline
+fn shown(b: Big, n: u32) -> u32 { b.k * 100 + b.a[1] + n * 10000 }
+
+@noinline
+fn overwrites(n: u32) -> u32 {
+    var a = [n; 1200]
+    for mut x in mut a { x += n }
+    a[7]
+}
+
+@noinline
+fn after(b: Big) -> u32 { let z = overwrites(3); shown(b, 0) + z - 6 }
+
+service Src {
+    fn item(n: u32) -> view Big
+    fn turn(n: u32) -> u32
+}
+
+struct Held { all: mut Shelf }
+
+impl Src for Held {
+    fn item(self, n: u32) -> view Big { self.all.bigs[n as usize] }
+    fn turn(self, n: u32) -> u32 { self.all.change(n) }
+}
+
+@noinline
+fn list_of_a_service() -> u32
+    needs Src
+{
+    shown(Src.item(0).itself(), Src.turn(0))
+}
+
+@noinline
+fn by_a_pattern(mut s: Shelf) -> u32 {
+    if s.trios[1] is Trio { all } { shown(all[1].itself(), s.change(1)) } else { 0 }
+}
+
+@noinline
+fn by_a_pattern_of_a_call(mut s: Shelf) -> u32 {
+    if s.trio(1) is Trio { all } { shown(all[1].itself(), s.change(1)) } else { 0 }
+}
+
+@noinline
+fn moved_in(move b: Big) -> u32 {
+    var c = move b
+    c.k = 77
+    c.k + c.a[1]
+}
+
+@noinline
+fn moved_copy(s: Shelf) -> u32 { moved_in(s.at(1)) + s.at(1).k }
+
+@noinline
+fn list_of_a_closure(f: fn(u32) -> [Big], g: fn() -> u32) -> u32 { shown(f(0)[1].itself(), g()) }
+
+@noinline
+fn list_of_its_own(mut s: Shelf) -> u32 {
+    let f = |n: u32| s.bigs[n as usize..]
+    shown(f(0)[1].itself(), s.change(1))
+}
+
+@noinline
+fn list_that_changes(f: fn(u32) -> [Big]) -> u32 { shown(f(1)[0].itself(), f(1)[0].k) }
+
+@noinline
+fn list_by(f: fn(u32) -> [Big], n: u32) -> [Big] { f(n)[..1] }
+
+@noinline
+fn list_that_changes_far(f: fn(u32) -> [Big]) -> u32 { shown(list_by(f, 1)[0].itself(), f(1)[0].k) }
+
+@noinline
+fn changed_by_the_same(f: fn(u32) -> view Big) -> u32 { shown(f(1), f(1).k) }
+
+fn main()
+    needs Alloc, Out
+{
+    var s = shelf()
+    {
+        provide Src = Held { all: mut s }
+        Out.println("service {list_of_a_service()}")
+    }
+    Out.println("pattern {by_a_pattern(mut shelf())} {by_a_pattern_of_a_call(mut shelf())}")
+    s = shelf()
+    Out.println("moved {moved_copy(s)} {s.at(1).k}")
+    Out.println("closure {list_of_a_closure(|n| s.bigs[n as usize..], || 1)}")
+    Out.println("closure {list_of_its_own(mut shelf())}")
+    Out.println("closure {list_that_changes(|n| { s.bigs[1].k += n; s.bigs[1..] })}")
+    s = shelf()
+    Out.println("closure {list_that_changes_far(|n| { s.bigs[1].k += n; s.bigs[1..] })}")
+    s = shelf()
+    Out.println("closure {changed_by_the_same(|n| { s.bigs[1].k += n; s.bigs[1] })}")
+}

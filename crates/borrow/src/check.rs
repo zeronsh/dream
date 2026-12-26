@@ -172,6 +172,7 @@ pub struct Checker<'a> {
     pub copied_before: BitSet,
     pub of_no_origin: BitSet,
     pub acts: u32,
+    pub parts: crate::parts::Parts,
     pub touched: Touched,
     pub passed: ExprId,
     pub loops: Vec<Loop>,
@@ -286,6 +287,7 @@ impl<'a> Checker<'a> {
             copied_before: BitSet::default(),
             of_no_origin: BitSet::default(),
             acts: 0,
+            parts: Default::default(),
             touched: Touched::Unknown,
             passed: ExprId::NONE,
             loops: vec![],
@@ -565,7 +567,7 @@ impl<'a> Checker<'a> {
             self.log_capture(root, path, how, span);
         }
         let lent = if how == Access::Read { self.s.tokens.is_lent_exclusively(root) } else { self.s.tokens.is_lent(root) };
-        if lent || how != Access::Read && self.pending.len() > self.floor {
+        if lent || how != Access::Read && (self.pending.len() > self.floor || !self.parts.none_are_watched()) {
             let death = match how {
                 Access::Read => Death::Read,
                 Access::Write => Death::Written,
@@ -610,6 +612,9 @@ impl<'a> Checker<'a> {
     pub fn kill(&mut self, root: u32, path: Path, death: Death, span: Span) {
         if !self.reach || root == self.region.0 && self.when == Leaving::ByFailing && !self.fails {
             return;
+        }
+        if !self.parts.none_are_watched() {
+            self.parts_change(root, path, death);
         }
         let b = self.b;
         let holders = if self.s.tokens.is_lent(root) { self.holders.len() } else { 0 };

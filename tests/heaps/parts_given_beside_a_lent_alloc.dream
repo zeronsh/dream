@@ -1,0 +1,133 @@
+use std.alloc.Heap
+
+struct Big { a: [u32; 50], k: u32 }
+struct Store { bigs: Vec<Big>, log: Vec<String> }
+
+fn big(k: u32) -> Big { Big { a: [k + 1; 50], k } }
+
+fn store() -> Store
+    needs Alloc
+{
+    Store { bigs: [big(10), big(20), big(30)], log: ["one", "two {1 + 1}"] }
+}
+
+impl Store {
+    @noinline
+    fn at(self, n: usize) -> view Big { self.bigs[n] }
+    @noinline
+    fn at_after(self, move name: String, n: usize) -> view Big {
+        if name.len == 3 { self.at(n) } else { self.bigs[0] }
+    }
+    fn near_after(self, move name: String, n: usize) -> view Big {
+        if name.len == 3 { self.at(n) } else { self.bigs[0] }
+    }
+    @noinline
+    fn cleared(mut self, n: usize) -> view Big {
+        self.log = []
+        self.bigs[n]
+    }
+    @noinline
+    fn built(self, n: usize) -> view Big
+        needs Alloc
+    {
+        let t: Vec<usize> = [n, 1]
+        let name = "{n}"
+        if name.len == 1 { self.bigs[t[0]] } else { self.at(t[1]) }
+    }
+    @noinline
+    fn change(mut self, n: usize) -> u32 {
+        self.bigs[n] = big(90)
+        1
+    }
+}
+
+@noinline
+fn last_of(move s: Store, n: usize) -> Big { s.bigs[n] }
+
+@noinline
+fn dropped<T>(move x: T) {}
+
+@noinline
+fn read_after_making(b: Big, n: usize) -> u32
+    needs Alloc
+{
+    let t: Vec<Big> = [big(70), big(71), big(72)]
+    b.k * 100 + t[n].k
+}
+
+@noinline
+fn taken(move s: Store) -> u32
+    needs Alloc
+{
+    dropped(move s)
+    let t: Vec<Big> = [big(70), big(71), big(72)]
+    t[1].k
+}
+
+@noinline
+fn inside(s: Store, move x: Vec<Vec<u8>>, n: usize) -> view Big {
+    dropped(move x)
+    s.at(n)
+}
+
+@noinline
+fn kept_first(s: Store, move x: Vec<Vec<u8>>, n: usize) -> u32 {
+    let b = s.at(n)
+    dropped(move x)
+    b.k + seen(s.at(n), s.at(0).k)
+}
+
+@noinline
+fn seen(b: Big, n: u32) -> u32 { b.k * 100 + b.a[7] + n }
+
+@noinline
+fn both(s: Store, move name: String, move other: String, n: usize) -> u32 {
+    seen(s.at_after(move name, n), 1) + seen(s.near_after(move other, n), s.at(n).k)
+}
+
+@noinline
+fn same(got: u32, wanted: u32) { assert got == wanted }
+
+test "a function that lets a value go gives a part of what it was lent" {
+    provide Alloc = Heap {}
+    let s = store()
+    same(seen(s.at_after("abc".to_string(), 1), 2), 2023)
+    same(seen(s.at_after("abcd".to_string(), 1), 2), 1013)
+    same(seen(s.near_after("abc".to_string(), 2), s.at(1).k), 3051)
+    same(seen(inside(s, [[1], [2, 3]], 2), 3), 3034)
+    same(both(s, "abc".to_string(), "x".to_string(), 1), 2022 + 1031)
+    same(kept_first(s, [[1], [2, 3]], 1), 20 + 2031)
+}
+
+test "what is given is kept while the source changes or ends" {
+    provide Alloc = Heap {}
+    var s = store()
+    let b = s.at_after("abc".to_string(), 1)
+    let c = s.cleared(2)
+    same(s.log.len as u32, 0)
+    same(seen(s.at_after("abc".to_string(), 1), s.change(1)), 2022)
+    same(seen(s.at(2), s.change(2)), 3032)
+    same(seen(b, 0), 2021)
+    same(seen(c, 0), 3031)
+    same(s.at(1).k, 90)
+    same(seen(last_of(move s, 0), 5), 1016)
+    let t = store()
+    same(seen(t.at(1), taken(move t)), 2021 + 71)
+}
+
+test "a function that builds lists on its way gives a part of what it was lent" {
+    provide Alloc = Heap {}
+    var s = store()
+    same(seen(s.built(2), s.built(1).k), 3051)
+    let b = s.built(1)
+    same(seen(s.built(1), s.change(1)), 2022)
+    same(b.k + s.built(1).k, 110)
+    for x in s.built(0).a { same(x, 11) }
+}
+
+test "what is given of a store that nobody named is read while the store is there" {
+    provide Alloc = Heap {}
+    same(read_after_making(store().at(1), 1), 2071)
+    same(store().at(1).k + store().at(2).a[7], 20 + 31)
+    same(match store().at(1) { b => read_after_making(b, 2) }, 2072)
+}

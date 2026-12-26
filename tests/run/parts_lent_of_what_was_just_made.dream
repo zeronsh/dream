@@ -1,0 +1,79 @@
+struct Big { a: [u32; 50], k: u32 }
+struct Shelf { bigs: Vec<Big> }
+
+fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+
+fn shelf() -> Shelf
+    needs Alloc
+{
+    Shelf { bigs: [big(10), big(11), big(12)] }
+}
+
+trait Has {
+    @noinline
+    fn own(self, b: Big) -> view Big { b }
+}
+impl Has for Shelf {}
+impl Has for Big {
+    @noinline
+    fn own(self, _b: Big) -> view Big { self }
+}
+
+impl Big {
+    @noinline
+    fn itself(self) -> view Big { self }
+    @noinline
+    fn or(self, b: Big, n: u32) -> view Big { if n > 0 { self } else { b } }
+}
+
+impl Shelf {
+    @noinline
+    fn at(self, n: u32) -> view Big { self.bigs[n as usize] }
+    @noinline
+    fn hop(self, n: u32) -> view Big {
+        if n > 0 { become self.at(n) }
+        self.bigs[2]
+    }
+    @noinline
+    fn hops(self, n: u32) -> view Big { become self.hop(n) }
+}
+
+@noinline
+fn shown(b: Big, n: u32) -> u32 { b.k * 100 + b.a[1] + n * 10000 }
+
+@noinline
+fn two(a: Big, b: Big) -> u32 { shown(a, 0) * 10000 + shown(b, 0) }
+
+@noinline
+fn hopped(s: Shelf) -> u32 { shown(s.hop(1), 0) + shown(s.hop(0), 0) + shown(s.hops(1), 0) + s.hops(0).k }
+
+@noinline
+fn behind(h: any Has, b: Big) -> u32 { shown(h.own(b), 0) }
+
+@noinline
+fn of_two(n: u32) -> u32 { two(big(n).itself(), big(n + 1).itself()) }
+
+@noinline
+fn of_two_far(n: u32) -> u32 { two(big(n).itself().itself(), big(n + 1).or(big(n + 2), n)) }
+
+@noinline
+fn of_blocks(n: u32) -> u32 {
+    two({ let x = big(n); x }.itself(), { let y = big(n + 1); y }.itself())
+}
+
+@noinline
+fn read_of_two(n: u32) -> u32 { big(n).itself().k * 1000 + big(n + 1).itself().k }
+
+@noinline
+fn matched_mut(s: Shelf) -> u32 {
+    let one = match mut s.at(0) { Big { mut k, .. } => { k = 7; k } }
+    one + s.bigs[0].k
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let (s, b) = (shelf(), big(5))
+    Out.println("{hopped(s)} {behind(s, b)} {behind(big(6), b)}")
+    Out.println("{of_two(3)} {of_two_far(3)} {of_blocks(3)} {read_of_two(3)} {matched_mut(s)}")
+}

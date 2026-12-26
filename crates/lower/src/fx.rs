@@ -154,6 +154,7 @@ pub struct Frame<'a> {
     pub parts: Vec<Kept>,
     pub names: Vec<crate::names::Name>,
     pub awaited: Vec<LocalId>,
+    pub ends: Vec<crate::parts::End>,
 }
 
 #[derive(Clone, Debug)]
@@ -277,6 +278,8 @@ pub struct Fx<'a, 'c> {
     pub whole: Option<Addr>,
     pub jumps: Vec<dream_ir::Callee>,
     pub jumping: bool,
+    pub lending: bool,
+    pub lent: Vec<(usize, ExprId)>,
     pub ending: bool,
     pub jumped: (ExprId, usize),
     pub errors: u32,
@@ -327,6 +330,8 @@ where
             whole: None,
             jumps: vec![],
             jumping: false,
+            lending: false,
+            lent: vec![],
             ending: false,
             jumped: (ExprId::NONE, 0),
             errors: 0,
@@ -471,7 +476,8 @@ where
     }
     pub fn type_of(&mut self, e: ExprId) -> Ty {
         let t = self.body().exprs[e].ty;
-        self.mono(t)
+        let t = self.mono(t);
+        if self.end_here(e).is_some() { Ty::new(TyKind::View(t)) } else { t }
     }
     pub fn lay_of(&mut self, e: ExprId) -> Lay {
         let t = self.type_of(e);

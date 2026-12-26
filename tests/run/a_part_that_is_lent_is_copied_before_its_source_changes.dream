@@ -1,0 +1,193 @@
+struct Big { a: [u32; 50], k: u32 }
+struct Pair { left: Big, right: Big }
+struct Store { bigs: Vec<Big>, pairs: Vec<Pair>, opts: Vec<Big?> }
+struct Look { all: [Big] }
+
+fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+
+fn store() -> Store
+    needs Alloc
+{
+    Store {
+        bigs: [big(10), big(11), big(12)],
+        pairs: [Pair { left: big(20), right: big(21) }; 3],
+        opts: [Some(big(13)); 3]
+    }
+}
+
+impl Store {
+    @noinline
+    fn at(self, n: u32) -> view Big { self.bigs[n as usize] }
+    @noinline
+    fn sides(self, n: u32) -> view Pair {
+        if n < 3 { self.pairs[n as usize] } else { Pair { left: big(n), right: big(n + 1) } }
+    }
+    @noinline
+    fn left(self, n: u32) -> view Big { self.sides(n).left }
+    @noinline
+    fn first_or_left(self, n: u32) -> view Big {
+        if n == 0 { self.bigs[0] } else { self.sides(n).left }
+    }
+    @noinline
+    fn right(self, n: u32) -> view Big { self.sides(n).right }
+    @noinline
+    fn some(self, n: u32) -> view Big? { self.opts[n as usize] }
+    @noinline
+    fn change(mut self, n: u32) -> u32 {
+        self.opts[n as usize] = Some(big(93))
+        self.bigs[n as usize] = big(90)
+        self.pairs[n as usize] = Pair { left: big(91), right: big(92) }
+        n
+    }
+}
+
+impl Look {
+    @noinline
+    fn at(self, n: u32) -> view Big { self.all[n as usize] }
+}
+
+impl Big {
+    @noinline
+    fn itself(self) -> view Big { self }
+    @noinline
+    fn list(self) -> [u32] { self.a[..3] }
+    fn walked(self) -> Iter<u32> { for x in self.a { yield x + self.k } }
+}
+
+@noinline
+fn shown(b: Big, n: u32) -> u32 { b.k * 100 + b.a[1] + n * 10000 }
+
+@noinline
+fn both(x: Big, y: Big) -> u32 { x.k * 100000 + x.a[49] * 1000 + y.k * 100 + y.a[49] }
+
+@noinline
+fn picked(b: Big, _n: u32) -> view Big { b }
+
+@noinline
+fn item(l: [Big], n: u32) -> view Big { l[n as usize] }
+
+fn called(f: fn() -> u32) -> u32 { f() }
+
+@noinline
+fn by_a_closure(mut s: Store) -> u32 {
+    let f = || s.change(1)
+    shown(s.at(1), f())
+}
+
+@noinline
+fn in_a_closure(mut s: Store) -> u32 { shown(s.at(1), { let f = || s.change(1); f() }) }
+
+@noinline
+fn in_a_callback(mut s: Store) -> u32 { shown(s.at(1), called(|| s.change(1))) }
+
+@noinline
+fn behind_a_field(mut s: Store) -> u32 {
+    let l = Look { all: s.bigs[..] }
+    shown(l.at(1), s.change(1))
+}
+
+@noinline
+fn behind_a_field_of_it(mut s: Store) -> u32 {
+    let l = Look { all: s.bigs[..] }
+    shown(item(l.all, 1), s.change(1))
+}
+
+@noinline
+fn behind_a_list(mut s: Store) -> u32 {
+    let l = s.bigs[..]
+    shown(item(l, 1), s.change(1))
+}
+
+@noinline
+fn behind_a_part(mut s: Store) -> u32 {
+    let l = (s.bigs[..2], 1)
+    shown(item(l.0, 1), s.change(1))
+}
+
+@noinline
+fn matched(s: Store) -> u32 { match s.at(1) { mut b => { b.k += 1; b.k * 100 + s.at(1).k } } }
+
+@noinline
+fn matched_before(mut s: Store) -> u32 {
+    match s.at(1) { b => { s.change(1); b.k * 100 + s.at(1).k } }
+}
+
+@noinline
+fn on_the_way(mut s: Store) -> u32 { shown(picked(s.at(1), s.change(1)), 0) }
+
+@noinline
+fn on_a_longer_way(mut s: Store) -> u32 {
+    shown(picked(picked(s.at(1), s.change(1)).itself(), s.change(0)), 0)
+}
+
+@noinline
+fn listed(mut s: Store) -> u32 {
+    let l = s.at(1).list()
+    s.change(1)
+    l[1]
+}
+
+@noinline
+fn walked(mut s: Store) -> u32 {
+    var w = s.at(1).walked()
+    s.change(1)
+    w.next() else { 0 }
+}
+
+@noinline
+fn looped(mut s: Store) -> u32 {
+    var all = 0
+    for x in s.at(1).a { s.change(1); all += x }
+    for x in s.at(2).walked() { s.change(2); all += x }
+    all
+}
+
+@noinline
+fn asked(mut s: Store) -> u32 { if s.at(1) is Big { k: 11, a } { s.change(1); a[1] } else { 0 } }
+
+@noinline
+fn asked_for_some(mut s: Store) -> u32 {
+    if s.some(1) is Some(b) { s.change(1); b.k * 100 + b.a[1] } else { 0 }
+}
+
+@noinline
+fn named(mut s: Store) -> u32 {
+    let b = s.at(1)
+    let c = s.left(1)
+    s.change(1)
+    both(b, c)
+}
+
+@noinline
+fn larger_than_its_part(s: Store, n: u32) -> u32 {
+    both(s.left(n), s.right(n)) + both(s.right(n), s.left(n))
+}
+
+@noinline
+fn larger_beside_another(s: Store, n: u32) -> u32 {
+    both(s.first_or_left(n), s.first_or_left(n + 10)) + both(s.first_or_left(0), s.first_or_left(n))
+}
+
+@noinline
+fn compared(mut s: Store) -> bool { s.at(1).a == { s.change(1); s.at(1).a } }
+
+@noinline
+fn assigned(mut s: Store) -> u32 {
+    s.bigs[0] = s.at(1)
+    s.bigs[1] = picked(s.at(2), 1)
+    s.bigs[2] = s.left(5)
+    s.at(0).k * 10000 + s.at(1).k * 100 + s.at(2).k
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("{by_a_closure(mut store())} {in_a_closure(mut store())} {in_a_callback(mut store())}")
+    Out.println("{behind_a_field(mut store())} {behind_a_field_of_it(mut store())} {behind_a_list(mut store())} {behind_a_part(mut store())}")
+    Out.println("{matched(store())} {matched_before(mut store())}")
+    Out.println("{on_the_way(mut store())} {on_a_longer_way(mut store())}")
+    Out.println("{listed(mut store())} {walked(mut store())} {looped(mut store())}")
+    Out.println("{asked(mut store())} {asked_for_some(mut store())} {named(mut store())}")
+    Out.println("{larger_than_its_part(store(), 1)} {larger_than_its_part(store(), 30)} {larger_beside_another(store(), 30)}")
+    Out.println("{compared(mut store())} {assigned(mut store())}")
+}

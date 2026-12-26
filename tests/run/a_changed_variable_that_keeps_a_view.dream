@@ -1,0 +1,51 @@
+struct Big { a: [u32; 50], k: u32 }
+struct Shelf { bigs: Vec<Big> }
+struct Look { all: [u32], n: u32 }
+struct Deep { look: Look }
+fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+impl Shelf { @noinline fn at(self, n: usize) -> view Big { self.bigs[n] } }
+@noinline
+fn keep(b: Big, mut o: Look from b) { o.all = b.a[..] }
+
+@noinline
+fn keep_deep(b: Big, mut o: Deep from b) { o.look.all = b.a[..] }
+
+@noinline
+fn push(b: Big, mut o: Vec<[u32]> from b)
+    needs Alloc
+{
+    o.push(b.a[..])
+}
+
+@noinline
+fn through(mut o: Look, s: Shelf) -> u32 { look(s.at(0), mut o) }
+
+@noinline
+fn look(b: Big, mut o: Look) -> u32 { o.n += 1; o.all = o.all[1..]; b.k + o.all[0] }
+
+fn main()
+    needs Alloc, Out
+{
+    var s = Shelf { bigs: [big(3)] }
+    var o = Look { all: [], n: 0 }
+    keep(s.at(0), mut o)
+    s.bigs[0].a[0] = 786
+    Out.println("{o.all[0]}")
+    s.bigs[0] = big(3)
+    var d = Deep { look: Look { all: [], n: 0 } }
+    keep_deep(s.at(0), mut d)
+    s.bigs[0].a[0] = 786
+    Out.println("{d.look.all[0]}")
+    s.bigs[0] = big(3)
+    keep(s.at(0), mut d.look)
+    s.bigs[0].a[0] = 786
+    Out.println("{d.look.all[0]}")
+    s.bigs[0] = big(3)
+    var v: Vec<[u32]> = []
+    push(s.at(0), mut v)
+    s.bigs[0].a[0] = 786
+    Out.println("{v[0][0]}")
+    s.bigs[0] = big(3)
+    s.bigs[0] = big(3)
+    Out.println("{through(mut o, s)}")
+}

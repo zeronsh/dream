@@ -27,13 +27,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let ExprKind::Call { callee, args, jumps, .. } = self.kind(e) else { panic!("not a call") };
         let args = &self.body().args[args];
         let loose = self.loose.len();
+        let (lending, lent) = (self.is_lent(e), self.lent.len());
+        self.lend_to_a_call(e);
         let r = match callee {
             Callee::Fn { def, args: targs } => {
                 let targs = self.type_arguments(def, targs);
                 let unmet = self.unmet(e, def, targs);
                 let def = self.freeing(def, targs, args);
                 let lends = !jumps && self.lends_its_alloc(e, def, targs);
-                let r = self.call_fn(def, targs, args, (jumps, lends), unmet, l, dst, on_fail);
+                let r = self.call_fn(def, targs, args, (jumps, lends, lending), unmet, l, dst, on_fail);
                 self.note_whose_items(def, args, r);
                 self.tell_made_without_an_owner(e, def);
                 r
@@ -44,7 +46,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 match self.resolve_trait(method, targs) {
                     Some((d, a)) => {
                         let lends = !jumps && self.lends_its_alloc(e, d, a);
-                        let r = self.call_fn(d, a, args, (jumps, lends), unmet, l, dst, on_fail);
+                        let r = self.call_fn(d, a, args, (jumps, lends, lending), unmet, l, dst, on_fail);
                         self.tell_made_without_an_owner(e, d);
                         r
                     }
@@ -72,6 +74,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.call_value(p, vl, ops, l, dst, on_fail)
             }
         };
+        self.lent.truncate(lent);
         self.give_back_loose(e, loose, r, l, dst)
     }
     fn type_arguments(&mut self, def: DefId, args: Tys) -> Tys {
@@ -223,7 +226,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
-    pub fn call_fn(&mut self, def: DefId, targs: Tys, args: &[Arg], (jumps, lends): (bool, bool), unmet: Option<(DefId, Tys)>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+    pub fn call_fn(&mut self, def: DefId, targs: Tys, args: &[Arg], (jumps, lends, lending): (bool, bool, bool), unmet: Option<(DefId, Tys)>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         let sig = self.cx.p.sig(def);
         if sig.flavor == FnFlavor::Ghost {
             if l.zero() {
@@ -282,6 +285,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.runs_code(false);
         }
         self.jumping = jumps;
+        self.lending = lending;
         let r = self.call_def_with(def, targs, ops, lends, l, dst, on_fail);
         if aside {
             self.runs_code(false);
@@ -411,6 +415,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn call_def_with(&mut self, def: DefId, targs: Tys, ops: Vec<Operand>, lends_alloc: bool, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         if self.b.dead() {
+            self.lending = false;
             return self.dead_place(l);
         }
         let needs = self.cx.needs(def, targs);
@@ -490,6 +495,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn call_with(&mut self, def: DefId, targs: Tys, mut ops: Vec<Operand>, env: Vec<EnvNode>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+        let is_loose = |o: &Operand| matches!(o.place, Place::Mem(Addr { loose: true, .. }));
+        let lends = std::mem::take(&mut self.lending) && !ops.iter().any(is_loose);
         let lang = &self.cx.lang;
         let spoils = def == lang.heap_free && self.cx.opts.returning == Returning::Everywhere && self.frames.get(self.fr).is_none_or(|f| f.def != lang.heap_free_spoiled);
         let def = if spoils { lang.heap_free_spoiled } else { def };
@@ -531,9 +538,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.close_later(o.place, o.lay);
             }
         }
-        let is_loose = |o: &Operand| matches!(o.place, Place::Mem(Addr { loose: true, .. }));
-        let r = if !self.jumping && !ops.iter().any(is_loose) && self.should_splice(def, args, &ops) {
-            self.splice(def, args, &ops, &env, l, dst, on_fail)
+        let r = if lends {
+            self.call_for_a_part(def, args, &ops, &env, l, on_fail)
+        } else if !self.jumping && !ops.iter().any(is_loose) && self.should_splice(def, args, &ops) {
+            self.splice(def, args, &ops, &env, l, dst, on_fail, false)
         } else {
             if self.jumping && dream_sema::any::dispatches(self.cx.p, def, args) {
                 self.lands_behind();
@@ -555,6 +563,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() { self.dead_place(l) } else { r }
     }
 
+    fn call_for_a_part(&mut self, def: DefId, args: Tys, ops: &[Operand], env: &[EnvNode], l: Lay, on_fail: usize) -> Place {
+        let at = self.lay(Ty::new(TyKind::View(l.ty)));
+        let r = if self.should_splice(def, args, ops) {
+            self.splice(def, args, ops, env, at, None, on_fail, true)
+        } else {
+            self.call_inst(InstKey { def, part: Part::Lent, args }, ops, env, at, None, on_fail)
+        };
+        if self.b.dead() { self.dead_place(l) } else { Place::Mem(Addr::ptr(self.read(r, at)[0])) }
+    }
     fn should_splice(&self, def: DefId, args: Tys, ops: &[Operand]) -> bool {
         let sig = self.cx.p.sig(def);
         if !self.cx.opts.inline || self.cx.bodies.contract(def).is_none() || sig.inline == InlineHint::Never || sig.cold || sig.newer && !self.abi.attrs.newer || sig.scalar || self.splices > MAX_SPLICES {
@@ -655,11 +672,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.cx.error_once(d.note("comparing must agree with itself: `a < b` and `b < a` never hold both, `a == b` holds where neither is less, and what is less than something small is less than something large; give the type such an order, or test with `if` what the `invariant` asks for"));
         }
         let is_lent = self.cx.is_lent_an_alloc(def, args);
-        self.frames.push(Frame { is_lent, alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), states, beyond: None, yields: None, given: None });
+        self.frames.push(Frame { is_lent, alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], ends: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), states, beyond: None, yields: None, given: None });
         self.frames.len() - 1
     }
 
-    pub fn splice(&mut self, def: DefId, args: Tys, ops: &[Operand], env: &[EnvNode], l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+    pub fn splice(&mut self, def: DefId, args: Tys, ops: &[Operand], env: &[EnvNode], l: Lay, dst: Option<Addr>, on_fail: usize, lends: bool) -> Place {
         self.splices += 1;
         if self.cx.face(def).size > Size::NotWorthSharing {
             self.spliced.insert((def, args));
@@ -676,6 +693,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let span = self.b.span;
         let frame = self.new_frame(def, args, e, ret, on_fail);
         self.go(frame);
+        if lends {
+            self.frames[frame].ends = crate::parts::ends(self.body());
+        }
         self.active.push(def);
         let small = self.cx.p.sig(def).inline != InlineHint::Always && self.is_small(self.cx.face(def).size);
         let is_placed = small && self.cx.face(def).size != Size::Tiny;

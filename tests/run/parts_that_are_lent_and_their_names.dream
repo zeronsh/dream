@@ -1,0 +1,166 @@
+struct Big { a: [u32; 50], k: u32 }
+struct Trio { all: [Big; 3] }
+struct Looks { all: [Big], pad: [u32; 40] }
+struct Holder { looks: Looks }
+struct Shelf { bigs: Vec<Big>, trios: Vec<Trio> }
+fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+
+fn shelf() -> Shelf
+    needs Alloc
+{
+    Shelf {
+        bigs: [big(10), big(11), big(12)],
+        trios: [Trio { all: [big(20), big(21), big(22)] }; 2]
+    }
+}
+
+impl Shelf {
+    @noinline
+    fn at(self, n: u32) -> view Big { self.bigs[n as usize] }
+    @noinline
+    fn trio(self, n: u32) -> view Trio {
+        if n < 2 { self.trios[n as usize] } else { Trio { all: [big(n), big(n + 1), big(n + 2)] } }
+    }
+    @noinline
+    fn change(mut self, n: u32) -> u32 {
+        self.bigs[n as usize] = big(90)
+        self.trios[n as usize] = Trio { all: [big(91), big(92), big(93)] }
+        n
+    }
+}
+
+impl Shelf {
+    @noinline
+    fn list(self) -> [Big] { self.bigs[..] }
+}
+
+impl Big {
+    @noinline
+    fn itself(self) -> view Big { self }
+}
+
+impl Trio {
+    @noinline
+    fn listed(self, mut s: Shelf) -> [Big] { s.change(1); self.all[..] }
+}
+
+impl Holder {
+    @noinline
+    fn seen(self) -> view Looks { self.looks }
+}
+
+@noinline
+fn shown(b: Big, n: u32) -> u32 { b.k * 100 + b.a[1] + n * 10000 }
+
+@noinline
+fn overwrites(n: u32) -> u32 {
+    var a = [n; 1200]
+    for mut x in mut a { x += n }
+    a[7]
+}
+
+@noinline
+fn after(b: Big) -> u32 { let z = overwrites(3); shown(b, 0) + z - 6 }
+
+@noinline
+fn picked(b: Big, mut s: Shelf) -> view Big { s.change(1); b }
+
+@noinline
+fn args_of_functions(mut s: Shelf) -> u32 { shown(picked(s.at(1), mut s), 0) }
+
+@noinline
+fn args_of_values(mut s: Shelf, f: fn(Big, mut Shelf) -> view Big) -> u32 {
+    shown(f(s.at(1), mut s), 0)
+}
+
+@noinline
+fn args_of_views(mut s: Shelf) -> u32 { shown(s.trio(1).listed(mut s)[1].itself(), 0) }
+
+@noinline
+fn a_list_from_elsewhere(s: Shelf, mut t: Shelf) -> u32 {
+    var l = s.bigs[..]
+    if s.bigs.len > 2 { l = t.bigs[..] }
+    shown(l[1].itself(), t.change(1))
+}
+
+@noinline
+fn a_copy_of_its_own(s: Shelf, n: u32) -> view Big {
+    let own = s.bigs[n as usize]
+    own.itself()
+}
+
+@noinline
+fn a_copy_that_changed(s: Shelf, n: u32) -> view Big {
+    var own = s.bigs[n as usize]
+    own.k += 1
+    own.itself()
+}
+
+@noinline
+fn a_copy_from_a_list(s: Shelf, n: u32) -> view Big {
+    let own = s.list()[n as usize]
+    own.itself()
+}
+
+@noinline
+fn a_copy_of_a_part(s: Shelf, n: u32) -> view Big {
+    let Trio { all } = s.trios[n as usize]
+    all[1].itself()
+}
+
+@noinline
+fn a_copy_of_a_middle(s: Shelf, n: u32) -> view Big {
+    let own = s.trios[n as usize].all
+    let next = own[1]
+    next.itself()
+}
+
+@noinline
+fn a_copy_by_a_match(s: Shelf, n: u32) -> view Big {
+    match s.trios[n as usize] { Trio { all } => all[1].itself() }
+}
+
+@noinline
+fn a_list_of_a_copy(s: Shelf, n: u32) -> view Big {
+    let l = s.trio(n).all[..]
+    l[1].itself()
+}
+
+@noinline
+fn of_a_loop(s: Shelf, n: u32) -> view Big {
+    for x in s.trio(n).all { if x.k > 0 { return x } }
+    s.bigs[0]
+}
+
+@noinline
+fn of_a_loop_far(s: Shelf, n: u32) -> view Big {
+    for x in s.trio(n).all { if x.k > 0 { return x.itself() } }
+    s.bigs[0]
+}
+
+@noinline
+fn of_a_match(s: Shelf, n: u32) -> view Big { match s.trio(n) { t => t.all[1].itself() } }
+
+@noinline
+fn of_a_let(s: Shelf, n: u32) -> view Big {
+    let t = s.trio(n)
+    t.all[1].itself()
+}
+
+@noinline
+fn changed_in_a_match(s: Shelf) -> u32 {
+    let n = match mut s.at(1) { mut b => { b.k += 5; b.k } }
+    n * 100 + s.at(1).k
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("args {args_of_functions(mut shelf())} {args_of_values(mut shelf(), |b, mut s| { s.change(1); b })} {args_of_views(mut shelf())}")
+    let s = shelf()
+    Out.println("list {a_list_from_elsewhere(s, mut shelf())}")
+    Out.println("own {after(a_copy_of_its_own(s, 1))} {after(a_copy_that_changed(s, 1))} {after(a_copy_from_a_list(s, 1))} {after(a_list_of_a_copy(s, 1))} {after(a_list_of_a_copy(s, 30))} {after(a_copy_of_a_part(s, 1))} {after(a_copy_of_a_middle(s, 1))} {after(a_copy_by_a_match(s, 1))}")
+    Out.println("loop {after(of_a_loop(s, 1))} {after(of_a_loop(s, 30))} {after(of_a_loop_far(s, 1))} {after(of_a_loop_far(s, 30))}")
+    Out.println("match {after(of_a_match(s, 1))} {after(of_a_match(s, 30))} {after(of_a_let(s, 1))} {after(of_a_let(s, 30))}")
+    Out.println("given {changed_in_a_match(shelf())}")
+}

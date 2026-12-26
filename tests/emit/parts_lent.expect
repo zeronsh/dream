@@ -1,0 +1,80 @@
+== release ir parts_lent.given
+lacks slot
+has .lent(
+lacks memcopy
+== release ir parts_lent.given_a_half
+lacks slot
+has .lent(
+lacks memcopy
+== release ir parts_lent.matched
+lacks slot
+has .lent(
+lacks memcopy
+== release ir parts_lent.named
+has slot
+lacks .lent(
+== release ir parts_lent.behind
+has slot
+lacks .lent(
+== release ir "parts_lent.called<closure#0_in_main>"
+has slot
+lacks .lent(
+== release ir parts_lent.before_a_change
+has slot
+lacks .lent(
+== release ir parts_lent.counted
+has slot
+lacks .lent(
+== release ir parts_lent.counted_within
+has slot
+lacks .lent(
+== release ir parts_lent.just_made
+has slot
+lacks .lent(
+== release ir parts_lent.beside_a_list
+lacks slot
+has .lent(
+lacks memcopy
+== release ir parts_lent.beside_a_part
+lacks slot
+count 2 .lent(
+lacks memcopy
+== release ir parts_lent.beside_what_it_made
+has .lent(
+== release ir parts_lent.beside_its_source
+has slot
+lacks .lent(
+== release ir parts_lent.beside_each
+lacks slot
+has .lent(
+lacks memcopy
+== release ir parts_lent.beside_a_look
+lacks slot
+has .lent(
+lacks memcopy
+== release ir parts_lent.beside_a_sealed
+lacks slot
+has .lent(
+lacks memcopy
+== release ir parts_lent.beside_a_gift
+lacks slot
+has .lent(
+lacks memcopy
+== release ir parts_lent.given_a_row
+lacks slot
+has .lent(
+lacks memcopy
+== release ir parts_lent.given_a_slice
+lacks slot
+has .lent(
+lacks memcopy
+== release ir parts_lent.element_of_a_row
+lacks slot
+has .lent(
+lacks memcopy
+== release ir parts_lent.row_before_a_change
+has slot
+lacks .lent(
+== release ir parts_lent.through_a_near_one
+lacks slot
+lacks memcopy

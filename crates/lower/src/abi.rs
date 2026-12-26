@@ -330,7 +330,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let needs: Vec<(Ty, Ty)> = cx.needs(k.def, k.args).into_iter().zip(k.args[n..].iter().copied()).collect();
             build(cx, Shape { params: &params, ret: cx.mono_inside(k.def, sig.ret, k.args), errs: Ty::error_set(&fn_errors(cx, k.def, k.args)), needs: &needs }, FuncAttrs::default())
         }
-        Part::Fn | Part::Chained | Part::Named => {
+        Part::Fn | Part::Lent | Part::Chained | Part::Named => {
             if cx.p.defs[k.def].kind == DefKind::Test {
                 let needs: Vec<(Ty, Ty)> = cx.needs(k.def, k.args).into_iter().zip(k.args[n..].iter().copied()).collect();
                 let errs = cx.p.fns.get(&k.def).map_or(vec![], |s| flat_errors(cx, &s.fails, k.args));
@@ -339,7 +339,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let sig = cx.p.sig(k.def);
             let handles = sig.has_self && cx.handles_service(cx.mono(sig.params[0].ty, k.args));
             let faces = &cx.face(k.def).params;
-            let chained = k.part != Part::Fn;
+            let chained = !matches!(k.part, Part::Fn | Part::Lent);
             let params: Vec<_> = sig
                 .params
                 .iter()
@@ -366,7 +366,9 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
                 export: k.def == cx.lang.rt_trapped,
                 ..FuncAttrs::default()
             };
-            build_as(cx, Shape { params: &params, ret: cx.mono_inside(k.def, sig.ret, k.args), errs: Ty::error_set(&fn_errors(cx, k.def, k.args)), needs: &needs }, attrs, if chained { Conv::Chain } else { Conv::Dream })
+            let ret = cx.mono_inside(k.def, sig.ret, k.args);
+            let ret = if k.part == Part::Lent { Ty::new(TyKind::View(ret)) } else { ret };
+            build_as(cx, Shape { params: &params, ret, errs: Ty::error_set(&fn_errors(cx, k.def, k.args)), needs: &needs }, attrs, if chained { Conv::Chain } else { Conv::Dream })
         }
         Part::Closure(id) => {
             let env = Ty::new(TyKind::Closure(k.def, id, k.args));

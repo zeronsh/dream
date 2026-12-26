@@ -1,0 +1,181 @@
+struct Big { a: [u32; 50], k: u32 }
+struct Pair { left: Big, right: Big }
+struct Store { bigs: Vec<Big>, one: Big, pair: Pair }
+struct Look { all: [Big], first: u32 }
+
+fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+
+fn store(k: u32) -> Store
+    needs Alloc
+{
+    Store { bigs: [big(k), big(k + 1)], one: big(k + 2), pair: Pair { left: big(k + 3), right: big(k + 4) } }
+}
+
+impl Store {
+    @noinline
+    fn at(self, n: usize) -> view Big { self.bigs[n] }
+    @noinline
+    fn or(self, n: usize, b: Big) -> view Big { if n > 1 { b } else { self.bigs[n] } }
+}
+
+impl Look {
+    @noinline
+    fn at(self, n: usize) -> view Big { self.all[n] }
+}
+
+@noinline
+fn item(all: [Big], n: usize) -> view Big { all[n] }
+
+@noinline
+fn itself(b: Big, n: u32) -> view Big { if n > 900 { b } else { b } }
+
+@noinline
+fn change(b: Big, mut o: Store) -> u32 {
+    for mut x in mut o.bigs { x.k = 900; x.a[7] = 901 }
+    o.one = big(902)
+    o.pair = Pair { left: big(903), right: big(904) }
+    b.k * 1000 + b.a[7]
+}
+
+@noinline
+fn change_one(b: Big, mut o: Big) -> u32 {
+    o.k = 900
+    o.a[7] = 901
+    b.k * 1000 + b.a[7]
+}
+
+@noinline
+fn a_slice(mut s: Store) -> u32 {
+    let all = s.bigs[..]
+    change(item(all, 1), mut s)
+}
+
+@noinline
+fn a_view_of_a_slice(mut s: Store) -> u32 {
+    let look = Look { all: s.bigs[..], first: 1 }
+    change(look.at(1), mut s)
+}
+
+@noinline
+fn a_slice_of_a_slice(mut s: Store) -> u32 {
+    let all = s.bigs[..]
+    let rest = all[1..]
+    change(item(rest, 0), mut s)
+}
+
+@noinline
+fn in_a_tuple(mut w: (Store, u32)) -> u32 {
+    match w {
+        (s, _) => change_all(s.at(0), mut w)
+    }
+}
+
+@noinline
+fn change_all(b: Big, mut o: (Store, u32)) -> u32 { change(b, mut o.0) }
+
+@noinline
+fn in_an_option(mut maybe: Store?) -> u32 {
+    if maybe is Some(s) { change_if(s.at(1), mut maybe) } else { 0 }
+}
+
+@noinline
+fn change_if(b: Big, mut o: Store?) -> u32 { if o is Some(mut s) { change(b, mut s) } else { 0 } }
+
+@noinline
+fn an_element(mut all: Vec<Store>) -> u32 {
+    let s = all[0]
+    change_each(s.at(1), mut all)
+}
+
+@noinline
+fn change_each(b: Big, mut all: Vec<Store>) -> u32 {
+    var t = 0u32
+    for mut s in mut all { t += change(b, mut s) }
+    t
+}
+
+@noinline
+fn the_whole(mut s: Store) -> u32 {
+    match s { all => change(all.at(1), mut s) }
+}
+
+fn a_part_given_to_a_closure(o: Store) -> u32
+    needs Alloc
+{
+    var s = store(60)
+    let go = |b: Big| change(o.or(2, b), mut s)
+    go(s.one)
+}
+
+fn a_part_of_what_is_given_to_a_closure(o: Store) -> u32
+    needs Alloc
+{
+    var s = store(70)
+    let go = |p: Pair| change(o.or(2, p.right), mut s)
+    go(s.pair)
+}
+
+fn a_part_that_a_closure_names(o: Store) -> u32
+    needs Alloc
+{
+    var s = store(80)
+    let go = |p: Pair| {
+        let b = p.left
+        change(o.or(2, b), mut s)
+    }
+    go(s.pair)
+}
+
+@noinline
+fn a_part_of_a_parameter_that_a_closure_names(o: Store, mut s: Store) -> u32 {
+    let go = |p: Pair| {
+        let b = p.right
+        change(o.or(2, b), mut s)
+    }
+    go(s.pair)
+}
+
+fn a_copy(o: Store) -> u32
+    needs Alloc
+{
+    var s = store(120)
+    let b = s.one
+    let (c, d) = (s.pair.left, s.bigs[1])
+    change(o.or(2, b), mut s) + change(o.or(2, c), mut s) + change(o.or(2, d), mut s)
+}
+
+fn what_was_moved_away() -> u32
+    needs Alloc
+{
+    var s = store(130)
+    let t = move s
+    s = store(140)
+    change(t.at(1), mut s) + change(s.at(1), mut s)
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var s = store(1)
+    Out.println("a slice {a_slice(mut s)}")
+    s = store(10)
+    Out.println("a view of a slice {a_view_of_a_slice(mut s)}")
+    s = store(20)
+    Out.println("a slice of a slice {a_slice_of_a_slice(mut s)}")
+    var w = (store(30), 1u32)
+    Out.println("in a tuple {in_a_tuple(mut w)}")
+    var maybe: Store? = Some(store(40))
+    Out.println("in an option {in_an_option(mut maybe)}")
+    var all: Vec<Store> = [store(50)]
+    Out.println("an element {an_element(mut all)}")
+    s = store(55)
+    Out.println("the whole {the_whole(mut s)}")
+    let other = store(500)
+    Out.println("a part given to a closure {a_part_given_to_a_closure(other)}")
+    Out.println("a part of what is given to a closure {a_part_of_what_is_given_to_a_closure(other)}")
+    Out.println("a part that a closure names {a_part_that_a_closure_names(other)}")
+    s = store(90)
+    Out.println("a part of a parameter that a closure names {a_part_of_a_parameter_that_a_closure_names(other, mut s)}")
+    Out.println("a copy {a_copy(other)}")
+    Out.println("what was moved away {what_was_moved_away()}")
+}

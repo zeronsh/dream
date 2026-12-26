@@ -1,0 +1,80 @@
+@trusted
+
+use std.intrinsics.{addr_of_mut, size_of, slice_from_raw}
+use std.memory.{inside, lent, ready}
+
+pub struct Big { a: [u32; 50], k: u32 }
+pub fn big(k: u32) -> Big { Big { a: [k; 50], k } }
+
+impl Big {
+    @noinline
+    pub fn itself(self) -> view Big { self }
+}
+
+@sealed
+pub struct Room {
+    at: ptr<Big>
+    invariant ready(at, 2) && inside(at, 2)
+}
+
+pub fn room() -> Room
+    needs Alloc
+{
+    let at = Alloc.alloc(2 * size_of<Big>(), 8).cast<Big>()
+    at.store(big(1))
+    at.add(1).store(big(1))
+    Room { at }
+}
+
+impl Room {
+    @noinline
+    pub fn seen(self) -> Big { slice_from_raw(self.at, 2)[1] }
+    @noinline
+    pub fn seen_far(self) -> Big { slice_from_raw(self.at, 2)[1] }
+    @noinline
+    pub fn place(self) -> Big { self.at.load() }
+    @noinline
+    pub fn deep(self) -> Big { slice_from_raw(self.at, 2)[1].itself() }
+    @noinline
+    pub fn called(self) -> Big { let f = || slice_from_raw(self.at, 2)[1]; f() }
+    @noinline
+    pub fn called_beside(self) -> u32 {
+        let f = || slice_from_raw(self.at, 2)[1];
+        shown(f(), self.set(9))
+    }
+    @noinline
+    pub fn set(self, k: u32) -> u32 {
+        self.at.store(big(k))
+        self.at.add(1).store(big(k))
+        1
+    }
+    @noinline
+    pub fn within(self) -> u32 { shown(slice_from_raw(self.at, 2)[1].itself(), self.set(8)) }
+}
+
+struct Pair { left: Big, right: Big }
+
+@noinline
+fn stored(b: Big, at: ptr<Pair>) -> u32
+    requires lent(at, 1)
+{
+    at.store(Pair { left: big(8), right: big(9) })
+    shown(b, 1)
+}
+
+@noinline
+pub fn at_once(n: u32) -> u32 {
+    var p = Pair { left: big(n), right: big(n + 1) }
+    let at = addr_of_mut(mut p)
+    stored(p.right.itself(), at)
+}
+
+@noinline
+pub fn by_pointer(n: u32) -> u32 {
+    var p = Pair { left: big(n), right: big(n + 1) }
+    let at = addr_of_mut(mut p)
+    shown(p.right.itself(), { at.store(Pair { left: big(8), right: big(9) }); 1 })
+}
+
+@noinline
+pub fn shown(b: Big, n: u32) -> u32 { b.k * 100 + b.a[1] + n * 10000 }
