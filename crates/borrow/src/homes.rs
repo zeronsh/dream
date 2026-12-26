@@ -242,9 +242,12 @@ impl<'a> Checker<'a> {
     }
 
     pub fn homes_given(&mut self, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys, list: &[Arg], first: usize, wide: bool) -> Set {
-        let mut homes = self.homes_of_operands(list, first, if wide { props::HOLDS_RUNS } else { props::GIVES_GROWN });
+        let given = self.homes_of_arguments(callee, sig, list, first, wide);
         let services = self.homes_of_services(callee, contract, sig, targs);
-        homes = self.union(homes, services);
+        self.union(given, services)
+    }
+    pub fn homes_of_arguments(&mut self, callee: Callee, sig: Option<&FnSig>, list: &[Arg], first: usize, wide: bool) -> Set {
+        let mut homes = self.homes_of_operands(list, first, if wide { props::HOLDS_RUNS } else { props::GIVES_GROWN });
         if self.hands_alloc(callee, sig) {
             let here = self.alloc_region();
             homes = self.union(homes, here);

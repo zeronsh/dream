@@ -1,0 +1,50 @@
+use std.alloc.{Arena, Heap}
+use std.lock.Lock
+
+service Names { fn name() -> String }
+struct Numbered { n: u32 }
+
+impl Names for Numbered {
+    fn name(self) -> String
+        needs Alloc
+    {
+        "a text that is number {self.n}"
+    }
+}
+
+struct Room { names: view Lock<Vec<String>>, n: u32 }
+
+fn copy(l: Lock<String>)
+    needs Names, Alloc
+{
+    l.change(|mut s| { s = Names.name().clone() })
+}
+
+fn add(l: Lock<Vec<String>>)
+    needs Names, Alloc
+{
+    l.change(|mut all| all.push("{Names.name()}, in brackets"))
+}
+
+fn add_to(r: Room)
+    needs Names, Alloc
+{
+    add(r.names)
+    r.names.change(|mut all| all.push(Names.name().to_string()))
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let l = Lock.new("".to_string())
+    let all: Lock<Vec<String>> = Lock.new([])
+    provide Names = Numbered { n: 1 }
+    copy(l)
+    add(all)
+    {
+        provide Names = Numbered { n: 2 }
+        add_to(Room { names: all, n: 1 })
+    }
+    l.read(|s| Out.println(s))
+    all.read(|all| { for s in all { Out.println(s) } })
+}

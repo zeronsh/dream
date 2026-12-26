@@ -1,0 +1,48 @@
+error[E0505]: this stores memory of a service in `l`, which the caller keeps
+  --> tests/fail/a_helper_fills_a_lock_with_memory_of_a_service.dream:18:5
+   |
+18 |     l.change(|mut s| { s = Names.name() })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores memory of a service in `l`, which the caller keeps
+  --> tests/fail/a_helper_fills_a_lock_with_memory_of_a_service.dream:24:5
+   |
+24 |     l.change(|mut all| {
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0519]: `push_str` may grow or free the memory of `s`, but it belongs to a service
+  --> tests/fail/a_helper_fills_a_lock_with_memory_of_a_service.dream:26:9
+   |
+26 |         s.push_str("more")
+   |         ^
+   = the value that `s` got from a service has its memory from the `Alloc` of the handler: write `needs Alloc` at the method of the service, then it is from the `Alloc` of its caller, or put in a copy (`.clone()`)
+
+error[E0505]: this stores a view from `f` in `l`, which the caller keeps
+  --> tests/fail/a_helper_fills_a_lock_with_memory_of_a_service.dream:40:5
+   |
+40 |     l.change(|mut s| { s = f() })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from f` after the type of `l`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn from_a_callback(l: Lock<String> from f, f: fn() -> String)
+
+error[E0505]: this stores memory of this `provide` block in `l`, which the caller keeps
+  --> tests/fail/a_helper_fills_a_lock_with_memory_of_a_service.dream:47:5
+   |
+46 |     provide Alloc = Arena.new(1000)
+   |                     --------------- freed when this block ends
+47 |     copy(l)
+   |     ^^^^^^^
+   = fill `l` outside the `provide` block, or build a local value and copy the result
+
+error[E0519]: this puts memory into `l` that is not from the `Alloc` it was made with
+  --> tests/fail/a_helper_fills_a_lock_with_memory_of_a_service.dream:53:21
+   |
+53 |     from_a_callback(l, || Names.name())
+   |                     ^
+   = whoever takes a value out of a `Lock<String>` grows and frees it with the `Alloc` the `Lock<String>` came from: make both under the same one, or put in a copy that was made there
+
+6 errors; `dream explain E0505` tells more

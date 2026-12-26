@@ -1,0 +1,56 @@
+use std.alloc.Arena
+use std.lock.Lock
+
+service Names { fn name() -> String }
+struct Numbered { n: u32 }
+
+impl Names for Numbered {
+    fn name(self) -> String
+        needs Alloc
+    {
+        "a text that is number {self.n}"
+    }
+}
+
+fn put(l: Lock<String>)
+    needs Names, Alloc
+{
+    l.change(|mut s| { s = Names.name() })
+}
+
+fn grown(l: Lock<Vec<String>>)
+    needs Names, Alloc
+{
+    l.change(|mut all| {
+        var s = Names.name()
+        s.push_str("more")
+        all.push(move s)
+    })
+}
+
+fn copy(l: Lock<String>)
+    needs Names, Alloc
+{
+    l.change(|mut s| { s = Names.name().clone() })
+}
+
+fn from_a_callback(l: Lock<String>, f: fn() -> String)
+    needs Alloc
+{
+    l.change(|mut s| { s = f() })
+}
+
+fn shorter(l: Lock<String>)
+    needs Names
+{
+    provide Alloc = Arena.new(1000)
+    copy(l)
+}
+
+fn through(l: Lock<String>)
+    needs Names, Alloc
+{
+    from_a_callback(l, || Names.name())
+}
+
+fn main() {}
