@@ -122,7 +122,7 @@ impl Flows<'_> {
                 self.set_shown(member, r.found.remove(&member).unwrap(), reads.clone());
             }
             r.found.remove(&def);
-        self.set_shown(def, shown, reads);
+            self.set_shown(def, shown, reads);
             shown
         })
     }
