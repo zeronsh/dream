@@ -213,8 +213,9 @@ impl<'a> Checker<'a> {
             if wanted.is_some() && given_on.is_found() && overlap != Callbacks::IN_TURN {
                 self.check_errors_beside(a.value, sig, i, targs, callee);
             }
-            if self.closure_in(a.value).is_some() {
+            if let Some((c, _)) = self.closure_in(a.value) {
                 closures = true;
+                self.take_copies(c);
                 self.hold(Val::NONE, a.value);
             } else if wanted == Some(FnKind::Once) {
                 self.check_given_callback(a.value, false, overlap, entered);
@@ -1656,15 +1657,20 @@ impl<'a> Checker<'a> {
         let runs = |q: &Param| q.mode == Mode::Read && flow::callback_type(q.ty, &s.generics).is_some_and(|f| f.kind != FnKind::Owned);
         s.generator.is_none() && !s.ret.has(flags::OPAQUE) && !self.starts_task(callee) && s.params.get(param).is_some_and(runs)
     }
-    pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, Vec<Val>, Set)>, (overlap, entered): (Callbacks, Option<Entered>), passed: Option<(Callee, usize)>) -> (Val, Val) {
-        let closure = &self.b.closures[c];
-        let keeps_alloc = std::mem::take(&mut self.keeps_alloc) == Some(c);
-        let owned = closure.moves;
-        for &(pat, init) in &closure.copies {
+    fn take_copies(&mut self, c: ClosureId) {
+        for &(pat, init) in &self.b.closures[c].copies {
             let val = self.expr(init);
             if let PatKind::Bind { local, .. } = self.b.pats[pat].kind {
                 self.declare(local, Cell { val, ..Cell::default() });
             }
+        }
+    }
+    pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, Vec<Val>, Set)>, (overlap, entered): (Callbacks, Option<Entered>), passed: Option<(Callee, usize)>) -> (Val, Val) {
+        let closure = &self.b.closures[c];
+        let keeps_alloc = std::mem::take(&mut self.keeps_alloc) == Some(c);
+        let owned = closure.moves;
+        if passed.is_none() {
+            self.take_copies(c);
         }
         let mut captured = Val::NONE;
         let mut saved = vec![];

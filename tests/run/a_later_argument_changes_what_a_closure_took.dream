@@ -1,0 +1,511 @@
+struct Pair { f: move fn() -> String, k: usize }
+struct Named { name: String, k: usize }
+struct Tagged { tag: String }
+
+impl Tagged {
+    fn with(self, f: fn() -> String, k: usize) -> String
+        needs Alloc
+    {
+        let a = f()
+        "{self.tag} {a} {k}"
+    }
+}
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of some length {n}"
+}
+
+fn fill(n: usize) -> usize
+    needs Alloc
+{
+    let a = text(n + 70)
+    let b = text(n + 80)
+    a.len + b.len - 48
+}
+
+fn both(f: fn() -> String, k: usize) -> String
+    needs Alloc
+{
+    let a = f()
+    "{a} | {k}"
+}
+
+fn twice(f: fn() -> String, k: usize) -> String
+    needs Alloc
+{
+    let a = f()
+    let b = f()
+    "{a} | {b} | {k}"
+}
+
+fn two(f: fn() -> String, k: usize, g: fn() -> String) -> String
+    needs Alloc
+{
+    let b = g()
+    let a = f()
+    "{a} | {b} | {k}"
+}
+
+fn once(f: once fn() -> String, k: usize) -> String
+    needs Alloc
+{
+    let a = f()
+    "{a} | {k}"
+}
+
+fn owned(move f: move fn() -> String, k: usize) -> String
+    needs Alloc
+{
+    let a = f()
+    "{a} | {k}"
+}
+
+fn or_left(move s: Option<String>) -> String
+    needs Alloc
+{
+    match move s {
+        Some(x) => x
+        None => "left".to_string()
+    }
+}
+
+fn inner(k: usize) -> usize { k + 1 }
+fn eat(move s: String) -> usize { s.len }
+fn some(k: usize) -> Option<usize> { if k == 0 { None } else { Some(k) } }
+
+fn assigns() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let n = both(move || "<{o}>", { o = text(9000); fill(o.len) })
+    "{n} {o}"
+}
+
+fn assigns_twice() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let n = twice(move || "<{o}>", { o = text(9000); let k = fill(1); o = text(8); k + fill(2) })
+    "{n} {o}"
+}
+
+fn pushes() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let n = both(move || "<{o}>", {
+        o = text(2);
+        o.push_str(" and more of it, so that it has to grow");
+        fill(o.len)
+    })
+    "{n} {o}"
+}
+
+fn replaces() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let n =
+        both(move || "<{o}>", { o = text(2); let was = replace(mut o, text(9000)); fill(was.len) })
+    "{n} {o}"
+}
+
+fn moves_away() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let n = both(move || "<{o}>", { o = text(2); let k = eat(move o); k + fill(3) })
+    o = text(4)
+    "{n} {o}"
+}
+
+fn list() -> String
+    needs Alloc
+{
+    var l: Vec<String> = [text(1), text(2)]
+    let n = both(move || "<{l[0]} {l.len}>", {
+        l = [text(3)];
+        l.push(text(4));
+        l.push(text(5));
+        fill(l.len)
+    })
+    "{n} {l[0]} {l[2]} {l.len}"
+}
+
+fn numbers() -> String
+    needs Alloc
+{
+    var n = 5
+    var a = [1, 2, 3]
+    let s = both(move || "<{n} {a[1]}>", { n = 9; a[1] = 70; n + a[1] })
+    "{s} {n} {a[1]}"
+}
+
+fn a_part() -> String
+    needs Alloc
+{
+    var p = Named { name: text(1), k: 1 }
+    let s = both(move || "<{p.name} {p.k}>", {
+        p = Named { name: text(2), k: 2 };
+        p.name = text(9000);
+        p.k = 7;
+        fill(p.k)
+    })
+    "{s} {p.name} {p.k}"
+}
+
+fn in_a_method() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let b = Tagged { tag: text(2) }
+    let n = b.with(move || "<{o}>", { o = text(9000); fill(o.len) })
+    "{n} {o}"
+}
+
+fn two_over_one() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let n = two(move || "<{o}>", { o = text(9000); fill(o.len) }, move || "({o})")
+    "{n}"
+}
+
+fn two_over_one_and_again() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let n = two(move || "<{o}>", { o = text(9000); fill(1) }, || "({o})")
+    "{n} {o}"
+}
+
+fn nested() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let n = both(move || "<{o}>", inner({ o = text(9000); fill(o.len) }))
+    "{n} {o}"
+}
+
+fn nested_calls() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let n = both(move || "<{o}>", {
+        o = text(2);
+        both(move || "({o})", { o = text(9000); fill(o.len) }).len
+    })
+    "{n} {o}"
+}
+
+fn closures_nested() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let n = once(move || both(move || "<{o}>", 3), { o = text(9000); fill(o.len) })
+    "{n} {o}"
+}
+
+fn leaves_with(k: usize) -> Option<String>
+    needs Alloc
+{
+    var o = text(1)
+    let n = both(move || "<{o}>", { o = text(9000); some(k)? + fill(1) })
+    Some("{n} {o}")
+}
+
+fn returns(k: usize) -> String
+    needs Alloc
+{
+    var o = text(1)
+    let n = both(move || "<{o}>", {
+        o = text(9000);
+        if k == 0 { return move o }
+        k + fill(1)
+    })
+    "{n} {o}"
+}
+
+fn breaks() -> String
+    needs Alloc
+{
+    var all = String.new()
+    var o = text(1)
+    for i in 0..4 {
+        let n = both(move || "<{o}>", {
+            o = text(9000 + i);
+            if i == 2 { break }
+            i + fill(1)
+        })
+        all.push_str(n)
+        all.push_str(" ")
+    }
+    all.push_str(o)
+    all
+}
+
+fn in_a_loop() -> String
+    needs Alloc
+{
+    var all = String.new()
+    var o = text(1)
+    for i in 0..3 {
+        let n = both(move || "<{o}>", { o = text(i); fill(i) })
+        all.push_str(n)
+        all.push_str(" ")
+    }
+    all.push_str(o)
+    all
+}
+
+fn used_up() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let n = once(move || { let p = move o; "<{p}>" }, { o = text(9000); fill(o.len) })
+    "{n} {o}"
+}
+
+fn as_owned() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let n = owned(move || "<{o}>", { o = text(9000); fill(o.len) })
+    "{n} {o}"
+}
+
+fn in_a_struct() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let p = Pair { f: move || "<{o}>", k: { o = text(9000); fill(o.len) } }
+    let n = p.f()
+    "{n} {p.k} {o}"
+}
+
+fn in_a_tuple() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let p = (move || "<{o}>", { o = text(9000); fill(o.len) })
+    let n = (p.0)()
+    "{n} {p.1} {o}"
+}
+
+fn in_a_list() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let l: Vec<move fn() -> String> = [
+        move || "<{o}>",
+        { o = text(9000); let k = fill(o.len); move || "({o} {k})" }
+    ]
+    var all = String.new()
+    for f in l { all.push_str(f()) }
+    all
+}
+
+fn in_some() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let p: (Option<move fn() -> String>, usize) = (
+        Some(move || "<{o}>"),
+        { o = text(9000); fill(o.len) }
+    )
+    var n = String.new()
+    if p.0 is Some(f) { n = f() }
+    "{n} {p.1} {o}"
+}
+
+struct Runner { tag: String, n: usize }
+
+impl Runner {
+    fn run(mut self, f: fn() -> String, k: usize) -> String
+        needs Alloc
+    {
+        self.n += k
+        let a = f()
+        "{self.tag} {a} {self.n}"
+    }
+}
+
+fn keep(move f: move fn() -> String, k: usize) -> (move fn() -> String, usize) { (move f, k) }
+
+fn both_of(f: fn(str) -> String, k: usize) -> String
+    needs Alloc
+{
+    let a = f("x")
+    let b = f("y")
+    "{a} | {b} | {k}"
+}
+
+fn sum(f: fn(usize) -> usize, k: usize) -> usize { f(1) + f(k) }
+
+fn may_fail(k: usize) -> usize
+    fails usize
+{
+    if k == 0 { fail 3 }
+    k
+}
+
+fn with_error(k: usize) -> String
+    needs Alloc
+    fails usize
+{
+    var o = text(1)
+    let n = both_of(move |x| "<{o}{x}>", { o = text(9000); may_fail(k)? + fill(1) })
+    "{n} {o}"
+}
+
+fn after_a_let() -> String
+    needs Alloc
+{
+    var o = text(1)
+    let g = move || "({o})"
+    o = text(2)
+    let n = both_of(move |x| "<{o}{x}>", { o = text(9000); fill(1) })
+    let m = g()
+    "{n} {m} {o}"
+}
+
+fn in_a_condition(k: usize) -> String
+    needs Alloc
+{
+    var o = text(1)
+    if both_of(move |x| "<{o}{x}>", { o = text(k); fill(k) }).len > 60 { return "long {o}" }
+    "short {o}"
+}
+
+fn in_a_match(k: usize) -> String
+    needs Alloc
+{
+    var o = text(1)
+    let r = match k {
+        0 => both_of(move |x| "<{o}{x}>", { o = text(2); fill(1) })
+        1 => { o = text(3); both_of(move |x| "[{o}{x}]", { o = text(4); fill(1) }) }
+        _ => text(5)
+    }
+    "{r} {o}"
+}
+
+fn while_loop() -> String
+    needs Alloc
+{
+    var o = text(1)
+    var k = 0
+    var all: Vec<String> = []
+    while k < 4 {
+        k += 1
+        if k == 2 { continue }
+        all.push(both_of(move |x| "<{o}{x}>", {
+            if k == 3 { o = text(k) } else { o = text(k + 10); o.push_str("!") }
+            fill(k)
+        }))
+    }
+    "{all[0]} {all[2]} {all.len} {o}"
+}
+
+fn runs() -> String
+    needs Alloc
+{
+    var o = text(1)
+    var r = Runner { tag: text(2), n: 0 }
+    let n = r.run(move || "<{o}>", { o = text(3); fill(1) })
+    let m = r.run(move || "<{o}>", { o = text(4); fill(1) })
+    "{n} {m} {o}"
+}
+
+fn grows() -> String
+    needs Alloc
+{
+    var l: Vec<usize> = [1, 2, 3]
+    let n = sum(move |i| l[i] + l.len, {
+        l = [7, 8];
+        for i in 0..40 { l.push(i) }
+        2
+    })
+    "{n} {l.len} {l[41]}"
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let a0 = assigns()
+    Out.println("assigns: {a0}")
+    let a1 = assigns_twice()
+    Out.println("assigns_twice: {a1}")
+    let a2 = pushes()
+    Out.println("pushes: {a2}")
+    let a3 = replaces()
+    Out.println("replaces: {a3}")
+    let a4 = moves_away()
+    Out.println("moves_away: {a4}")
+    let a5 = list()
+    Out.println("list: {a5}")
+    let a6 = numbers()
+    Out.println("numbers: {a6}")
+    let a7 = a_part()
+    Out.println("a_part: {a7}")
+    let a8 = in_a_method()
+    Out.println("in_a_method: {a8}")
+    let a9 = two_over_one()
+    Out.println("two_over_one: {a9}")
+    let a10 = two_over_one_and_again()
+    Out.println("two_over_one_and_again: {a10}")
+    let a11 = nested()
+    Out.println("nested: {a11}")
+    let a12 = closures_nested()
+    Out.println("closures_nested: {a12}")
+    let a13 = returns(0)
+    Out.println("returns: {a13}")
+    let a14 = returns(3)
+    Out.println("returns: {a14}")
+    let a15 = breaks()
+    Out.println("breaks: {a15}")
+    let a16 = in_a_loop()
+    Out.println("in_a_loop: {a16}")
+    let a17 = used_up()
+    Out.println("used_up: {a17}")
+    let a18 = as_owned()
+    Out.println("as_owned: {a18}")
+    let a19 = in_a_struct()
+    Out.println("in_a_struct: {a19}")
+    let a20 = in_a_tuple()
+    Out.println("in_a_tuple: {a20}")
+    let a21 = in_a_list()
+    Out.println("in_a_list: {a21}")
+    let a22 = in_some()
+    Out.println("in_some: {a22}")
+    let a23 = or_left(leaves_with(0))
+    Out.println("or_leftleaves_with: {a23}")
+    let a24 = or_left(leaves_with(5))
+    Out.println("or_leftleaves_with: {a24}")
+    let a25 = nested_calls()
+    Out.println("nested_calls: {a25}")
+    let b0 = with_error(0) catch { x => "error {x}".to_string() }
+    Out.println("with_error: {b0}")
+    let b1 = with_error(1) catch { x => "error {x}".to_string() }
+    Out.println("with_error: {b1}")
+    let b2 = after_a_let()
+    Out.println("after_a_let: {b2}")
+    let b3 = in_a_condition(0)
+    Out.println("in_a_condition: {b3}")
+    let b4 = in_a_condition(1)
+    Out.println("in_a_condition: {b4}")
+    let b5 = in_a_match(0)
+    Out.println("in_a_match: {b5}")
+    let b6 = in_a_match(1)
+    Out.println("in_a_match: {b6}")
+    let b7 = in_a_match(2)
+    Out.println("in_a_match: {b7}")
+    let b8 = while_loop()
+    Out.println("while_loop: {b8}")
+    let b9 = runs()
+    Out.println("runs: {b9}")
+    let b10 = grows()
+    Out.println("grows: {b10}")
+}

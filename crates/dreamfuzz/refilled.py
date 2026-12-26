@@ -25,6 +25,12 @@ struct Two {
 
 struct Kept { run: move fn(u64) -> u64 }
 struct Own<F> { body: F }
+struct Beside { run: move fn(u64) -> u64, n: u64 }
+struct Plus { n: u64 }
+
+impl Plus {
+    fn with(self, f: fn(u64) -> u64, n: u64) -> u64 { f(n) +% self.n }
+}
 
 fn text(n: u64) -> String needs Alloc { "text {n} in a block" }
 fn list(n: u64) -> Vec<u64> needs Alloc { [n; (n % 5 + 1) as usize] }
@@ -140,6 +146,15 @@ def grown(kind, x, n):
     return x * 3 + n & WORD
 
 
+BESIDE = {
+    "once": " = once_with(",
+    "later": " = later(",
+    "twice": " = twice_with(",
+    "nested": " = later(",
+    "method": " = Plus { n: 5 }.with(",
+    "struct": " = Beside { run: ",
+    "tuple": ": (move fn(u64) -> u64, u64) = (",
+}
 FIELDS = {"a": "text", "b": "list", "n": "word"}
 
 
@@ -172,6 +187,7 @@ class Place:
 class Closure:
     def __init__(self, name, body, takes, own, kept, once):
         self.name, self.body, self.takes, self.own, self.kept, self.once = name, body, takes, own, kept, once
+        self.beside, self.when = None, None
 
 
 class Gen:
@@ -241,6 +257,11 @@ class Gen:
             steps.append(("lose", Place(*once), self.number([n]) if r.random() < 0.4 and not takes else None))
         ways = ["let", "let", "var", "given", "spawn"] + ["typed", "struct", "own", "list"] * (takes and not once)
         c = Closure(self.fresh("f"), (n, steps), takes, mine, r.choice(ways), once)
+        if takes and r.random() < 0.3:
+            c.kept, c.beside = "beside", r.choice(["once"] if once else ["later", "twice", "nested", "method", "struct", "tuple"])
+            if c.beside not in ("struct", "tuple") and r.random() < 0.4:
+                c.when = self.number(numbers)
+            return c, [("outside", mine, self.outside(mine, numbers)) for _ in range(r.randrange(1, 4))], self.number(numbers)
         if c.kept in ("given", "spawn"):
             return c, [("outside", mine, self.outside(mine, numbers)) for _ in range(r.randrange(0, 3))] if takes else [], self.number(numbers)
         uses = []
@@ -340,8 +361,9 @@ class Text(Run):
                 self.at += 1
                 kinds = dict(c.own)
                 gone = {name for name, kind in c.own if c.takes and kind in OWNED}
-                task = c.kept == "spawn"
+                task, beside = c.kept == "spawn", c.kept == "beside"
                 self.made(c, sum, alone)
+                self.at += beside
                 for u in uses:
                     if u[0] == "outside":
                         what, p, m = u[2]
@@ -354,6 +376,12 @@ class Text(Run):
                         name = {"struct": f"({c.name}.run)", "list": f"{c.name}[0]"}.get(c.kept, c.name)
                         call = {"call": f"run({name}, {given})" if c.kept == "own" else f"{name}({given})", "handed": f"once_with({name}, {given})", "twice": f"twice_with({name}, {given})"}[u[1]]
                         self.say(f"{sum} = {sum} *% 11 +% {call}")
+                if beside:
+                    self.say(spelled(alone))
+                    self.at -= 1
+                    self.say({"nested": "}))", "struct": "} }"}.get(c.beside, "})") + " }" * bool(c.when))
+                    given = {"struct": f"({c.name}.run)({c.name}.n)", "tuple": f"({c.name}.0)({c.name}.1)"}.get(c.beside, c.name)
+                    self.say(f"{sum} = {sum} *% 11 +% {given}")
                 if task:
                     self.say(f"{sum} = {sum} *% 11 +% Io.wait(move {c.name})")
                 self.at -= 1
@@ -362,6 +390,10 @@ class Text(Run):
                     gone = {c.once[0]} if c.once else set()
                 for name in sorted(gone):
                     self.refill(gone, name, kinds[name])
+
+    def on_a_way(self, c):
+        start = BESIDE.get(c.beside, "")
+        return f" = match {spelled(c.when)} % 3 {{ 0 => 1, _ => {start[3:]}" if c.when else start
 
     def made(self, c, sum=None, alone=None):
         n, body = c.body
@@ -375,6 +407,7 @@ class Text(Run):
             "list": f"let {c.name}: Vec<move fn(u64) -> u64> = [{moves}|{n}| {{",
             "given": f"let {c.name} = {'once_with' if c.once else 'later' if c.takes else 'twice_with'}({moves}|{n}| {{",
             "spawn": f"let {c.name} = Io.spawn({moves}|| {{",
+            "beside": f"let {c.name}{self.on_a_way(c)}{moves}|{n}| {{",
         }
         if c.kept == "spawn":
             self.say(f"let {n} = {spelled(alone)}")
@@ -385,7 +418,7 @@ class Text(Run):
         self.steps(body, inner, set())
         self.say(inner)
         self.at -= 1
-        self.say("}" + {"struct": " }", "own": " }", "list": "]", "spawn": ")", "given": f", {spelled(alone)})" if alone else ""}.get(c.kept, ""))
+        self.say("}" + {"struct": " }", "own": " }", "list": "]", "spawn": ")", "given": f", {spelled(alone)})" if alone else "", "beside": {"nested": ", word({", "struct": ", n: {"}.get(c.beside, ", {")}.get(c.kept, ""))
         if c.kept == "given":
             self.say(f"{sum} = {sum} *% 11 +% {c.name}")
 
@@ -442,15 +475,18 @@ class Model:
 
                 gone = {name for name, kind in c.own if c.takes and kind in OWNED}
                 kinds = dict(c.own)
-                if alone:
+                if alone and c.kept != "beside":
                     m = self.number(alone, numbers)
                     given = call(m)
                     if c.kept == "given" and not c.once and not c.takes:
                         given = given * 3 + call(m + 1 & WORD)
                     if c.kept == "given":
                         sum = sum * 11 + given & WORD
+                runs = not c.when or self.number(c.when, numbers) % 3 != 0
                 for u in uses:
-                    if u[0] == "outside":
+                    if u[0] == "outside" and not runs:
+                        gone.discard(u[2][1].name)
+                    elif u[0] == "outside":
                         what, p, m = u[2]
                         if p.name in gone:
                             env[p.name][0] = made(kinds[p.name], 1)
@@ -459,6 +495,14 @@ class Model:
                     else:
                         m = self.number(u[2], numbers)
                         sum = sum * 11 + ((call(m) * 3 + call(m + 1 & WORD)) if u[1] == "twice" else call(m)) & WORD
+                if c.kept == "beside" and not runs:
+                    sum = sum * 11 + 1 & WORD
+                elif c.kept == "beside":
+                    m = self.number(alone, numbers)
+                    given = call(m)
+                    if c.beside == "twice":
+                        given = given * 3 + call(m + 1 & WORD)
+                    sum = sum * 11 + given + (5 if c.beside == "method" else 0) & WORD
                 if c.kept == "spawn":
                     sum = sum * 11 + given & WORD
                 if not c.takes:
