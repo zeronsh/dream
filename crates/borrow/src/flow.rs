@@ -1039,6 +1039,8 @@ impl Builder<'_> {
         let mut error = sink(&failed, None, if failed.explicit & VIEWS != 0 { self.unable(sig, generics, Ty::error_set(sig.fails), Origin::ERROR) } else { [0; 3] }, error_shares);
         let is_kept = |t: Ty| holds_callback(self.p, t, false) || callback_type(t, generics).is_some_and(|ft| ft.kind == FnKind::Owned);
         let callbacks_given = (0..n).filter(|i| sig.params[*i].0 == Mode::Move && is_kept(sig.params[*i].1)).fold(0, |a, i| a | source(i, OWNED) | source(i, TOP) | source(i, DEEP));
+        let lends_owners = |i: &usize| fn_types[*i].is_some() || sig.params[*i].0 != Mode::Read && told.as_mut().unwrap_or(self.props).of(self.p, sig.params[*i].1) & props::EXCLUSIVE != 0;
+        let lent_out = (0..n).filter(lends_owners).fold(0, |a, i| a | source(i, OWNED) | source(i, DEEP));
         let mut params: Vec<Sink> = Vec::with_capacity(n);
         let mut closed = 0u32;
         for (i, (mode, t)) in sig.params.iter().enumerate() {
@@ -1057,6 +1059,13 @@ impl Builder<'_> {
                     }
                     if self.is_handle(*t) {
                         s[OWNED] &= !source(i, TOP);
+                    }
+                    let k = told.as_mut().unwrap_or(self.props).of(self.p, *t);
+                    if k & (props::CHANNELS | props::O | props::REFS) == props::CHANNELS {
+                        let content = crate::shared::storable(self.p, told.as_mut().unwrap_or(self.props), *t);
+                        if self.shape(&cx, content).explicit >> OWNED & 1 != 0 {
+                            s[OWNED] = s[OWNED] & !PARAMETRIC | handed_over & ALL_OWNED | lent_out;
+                        }
                     }
                     if let Some(put) = self.put_in_by_methods(*t) {
                         let own = sources_of(1 << i);

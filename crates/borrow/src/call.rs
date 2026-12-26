@@ -1231,9 +1231,18 @@ impl<'a> Checker<'a> {
             let hidden = hidden.filter(|_| self.props(op.ty) & props::REFS != 0).unwrap_or_default();
             if told != [0; 3] {
                 let stored = if self.is_shared(op.ty) { crate::shared::storable(self.p, self.props_for(op.ty), op.ty) } else { op.ty };
+                let told = if self.props(op.ty) & props::CHANNELS != 0 { [told[OWNED], told[TOP] | told[DEEP], told[DEEP]] } else { told };
                 let v = if self.props(stored) & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&told, stored, &site, false) };
                 if !v.is_none() && self.may_fill_cells(callee) {
                     self.share(i, v, self.span(e));
+                }
+            }
+            if op.mode == Mode::Mut && self.props(op.ty) & props::CHANNELS != 0 && let Some(s) = contract.params.get(i - first) {
+                let stored = crate::shared::storable(self.p, self.props_for(op.ty), op.ty);
+                let put = (s[OWNED] | s[TOP] | s[DEEP]) & !own;
+                let v = if put == 0 || self.props(stored) & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&[put; 3], stored, &site, false) };
+                if !v.is_none() && self.may_fill_cells(callee) {
+                    self.share_behind(i, v, self.span(e));
                 }
             }
             if self.props(op.ty) & (props::LINKS | props::GENERIC) == props::LINKS

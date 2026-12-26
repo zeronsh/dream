@@ -241,9 +241,23 @@ impl<'a> Checker<'a> {
             return;
         }
         let found = self.reached_by(&op);
+        self.share_with(found, op.ty, v, span);
+    }
+    pub fn share_behind(&mut self, operand: usize, v: Val, span: Span) {
+        let op = self.pending[operand];
+        if !self.reach || v.is_none() || op.poison != 0 || self.diags.iter().any(|d| d.span == span) {
+            return;
+        }
+        self.shown.fills_cells = true;
+        let mut found = Reached::default();
+        let held = op.val.all(&mut self.s.sets);
+        self.reach_shared(held, &mut found);
+        self.share_with(found, op.ty, v, span);
+    }
+    fn share_with(&mut self, found: Reached, t: Ty, v: Val, span: Span) {
         for l in found.params {
-            let t = self.b.locals[l].ty;
-            let given = self.accepted(v, t);
+            let of = self.b.locals[l].ty;
+            let given = self.accepted(v, of);
             let known = self.diags.len();
             self.check_param_store(l, given, span);
             if self.diags.len() > known {
@@ -251,7 +265,7 @@ impl<'a> Checker<'a> {
             }
         }
         if !found.locals.is_empty() {
-            self.check_outlives_sharing(&found.locals, op.ty, v, span);
+            self.check_outlives_sharing(&found.locals, t, v, span);
         }
     }
     fn props_in_cells(&mut self, t: Ty) -> u32 {

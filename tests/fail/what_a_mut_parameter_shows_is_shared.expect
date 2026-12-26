@@ -1,0 +1,134 @@
+error[E0520]: this puts memory of this `provide` block in a `Room`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:142:9
+    |
+142 |         put(mut r, long())
+    |         ^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `Room`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:154:9
+    |
+154 |         put_on(mut r, long())
+    |         ^^^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `Room`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:166:9
+    |
+166 |         put_part(mut r, Parcel { text: long() })
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `Room`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:178:9
+    |
+178 |         put_all(mut r, [long(), long()])
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `Room`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:191:9
+    |
+191 |         put_taken(mut r, mut s)
+    |         ^^^^^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `Room`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:203:9
+    |
+203 |         put_made(mut r)
+    |         ^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `Room`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:215:9
+    |
+215 |         put_given(mut r, || long())
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `Room`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:227:9
+    |
+227 |         put_failed(mut r, || fail long())
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `(Room, u32)`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:239:9
+    |
+239 |         put_one_of(mut both, long())
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `Option<Room>`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:251:9
+    |
+251 |         put_if_any(mut some, long())
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `any Takes`, and both may not live equally long
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:263:9
+    |
+263 |         put_any(mut r, long())
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of this `provide` block in a `Room`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:275:9
+    |
+275 |         put_generic(mut r, long())
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `Room`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:287:9
+    |
+287 |         r.takes(long())
+    |         ^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `Room`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:299:9
+    |
+299 |         lend(mut r) |mut r| { put(mut r, long()) }
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `Room`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:315:9
+    |
+315 |         f(mut r, long())
+    |         ^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `Hall`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:327:9
+    |
+327 |         post(mut h, long())
+    |         ^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `Board`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:340:9
+    |
+340 |         note(mut b, own)
+    |         ^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `Channel<str>`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:352:9
+    |
+352 |         note_read(c, own)
+    |         ^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+error[E0520]: this puts memory of this `provide` block in a `Shelf<str>`, where it could be read after it ends
+   --> tests/fail/what_a_mut_parameter_shows_is_shared.dream:365:9
+    |
+365 |         note_generic(mut b, own)
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+
+19 errors; `dream explain E0520` tells more

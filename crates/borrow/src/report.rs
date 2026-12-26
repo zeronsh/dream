@@ -553,7 +553,7 @@ impl<'a> Checker<'a> {
             Token::Caller { .. } => "memory of a service".into(),
         };
         let holder = self.p.ty_str(crate::shared::content(holder));
-        self.report(Diag::error("E0520", span, format!("this puts {what} in a `{holder}`, where it could be read after it ends")).note("everyone who can reach the channel may take it out later: send a value that owns its memory, from the same `Alloc` as the channel"));
+        self.report(Diag::error("E0520", span, format!("this puts {what} in a `{holder}`, where it could be read after it ends")).note("everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block"));
     }
     pub fn report_link(&mut self, t: u32, holder: Ty, span: Span) {
         let what = match self.s.tokens.all[t as usize] {

@@ -1,0 +1,370 @@
+use std.alloc.Arena
+use std.lock.Lock
+use std.mem.take
+use std.task.{Channel, TaskIo}
+
+struct Store {
+    last: Lock<String>
+}
+
+struct Room {
+    store: view Store
+    seen: u32
+}
+
+struct Hall {
+    letters: [Channel<String>]
+    seen: u32
+}
+
+struct Board {
+    notes: [Channel<str>]
+    title: str
+}
+
+struct Shelf<T> {
+    notes: [Channel<T>]
+    seen: u32
+}
+
+struct Parcel {
+    text: String
+}
+
+trait Takes {
+    fn takes(mut self, move s: String)
+}
+
+impl Takes for Room {
+    fn takes(mut self, move s: String) {
+        self.seen += 1
+        let x = move s
+        self.store.last.change(|mut v| { v = move x })
+    }
+}
+
+fn long() -> String
+    needs Alloc
+{
+    "a text that is long enough to lie in memory of its own".to_string()
+}
+
+fn put(mut r: Room, move s: String) {
+    r.seen += 1
+    let x = move s
+    r.store.last.change(|mut v| { v = move x })
+}
+
+fn put_on(mut r: Room, move s: String) { put(mut r, move s) }
+
+fn put_part(mut r: Room, move p: Parcel) { put(mut r, move p.text) }
+
+fn put_all(mut r: Room, move all: Vec<String>) {
+    for s in move all { put(mut r, move s) }
+}
+
+fn put_taken(mut r: Room, mut s: String) { put(mut r, take(mut s)) }
+
+fn put_made(mut r: Room)
+    needs Alloc
+{
+    put(mut r, long())
+}
+
+fn put_given(mut r: Room, f: fn() -> String) { put(mut r, f()) }
+
+fn put_failed(mut r: Room, f: fn() -> u32 fails String) {
+    match try f() {
+        Ok(n) => r.seen += n,
+        Err(move e) => put(mut r, move e)
+    }
+}
+
+fn put_one_of(mut both: (Room, u32), move s: String) { put(mut both.0, move s) }
+
+fn put_if_any(mut r: Room?, move s: String) {
+    if r is Some(mut r) { put(mut r, move s) }
+}
+
+fn put_any(mut r: any Takes, move s: String) { r.takes(move s) }
+
+fn put_generic<R: Takes>(mut r: R, move s: String) { r.takes(move s) }
+
+fn lend(mut r: Room, f: fn(mut Room)) { f(mut r) }
+
+fn post(mut h: Hall, move s: String)
+    needs Io
+{
+    h.seen += 1
+    let _ = h.letters[0].send(move s) else {}
+}
+
+fn note(mut b: Board from s, s: str)
+    needs Io
+{
+    b.title = "noted"
+    let _ = b.notes[0].send(s) else {}
+}
+
+fn note_read(c: Channel<str> from s, s: str)
+    needs Io
+{
+    let _ = c.send(s) else {}
+}
+
+fn note_generic<T>(mut b: Shelf<T>, move s: T)
+    needs Io
+{
+    b.seen += 1
+    let _ = b.notes[0].send(move s) else {}
+}
+
+fn rename(mut b: Board from s, s: str) { b.title = s }
+
+fn count(mut r: Room, move s: String) { r.seen += s.len as u32 }
+
+fn show(c: Channel<str>)
+    needs Io, Out
+{
+    match try c.receive() {
+        Ok(Some(x)) => Out.println(x),
+        _ => Out.println("nothing")
+    }
+}
+
+fn put_ends_first()
+    needs Alloc, Out
+{
+    let store = Store { last: Lock.new("none".to_string()) }
+    {
+        provide Alloc = Arena.new(1000)
+        var r = Room { store, seen: 0 }
+        put(mut r, long())
+    }
+    store.last.read(|v| Out.println(v))
+}
+
+fn put_on_ends_first()
+    needs Alloc, Out
+{
+    let store = Store { last: Lock.new("none".to_string()) }
+    {
+        provide Alloc = Arena.new(1000)
+        var r = Room { store, seen: 0 }
+        put_on(mut r, long())
+    }
+    store.last.read(|v| Out.println(v))
+}
+
+fn put_part_ends_first()
+    needs Alloc, Out
+{
+    let store = Store { last: Lock.new("none".to_string()) }
+    {
+        provide Alloc = Arena.new(1000)
+        var r = Room { store, seen: 0 }
+        put_part(mut r, Parcel { text: long() })
+    }
+    store.last.read(|v| Out.println(v))
+}
+
+fn put_all_ends_first()
+    needs Alloc, Out
+{
+    let store = Store { last: Lock.new("none".to_string()) }
+    {
+        provide Alloc = Arena.new(1000)
+        var r = Room { store, seen: 0 }
+        put_all(mut r, [long(), long()])
+    }
+    store.last.read(|v| Out.println(v))
+}
+
+fn put_taken_ends_first()
+    needs Alloc, Out
+{
+    let store = Store { last: Lock.new("none".to_string()) }
+    {
+        provide Alloc = Arena.new(1000)
+        var r = Room { store, seen: 0 }
+        var s = long()
+        put_taken(mut r, mut s)
+    }
+    store.last.read(|v| Out.println(v))
+}
+
+fn put_made_ends_first()
+    needs Alloc, Out
+{
+    let store = Store { last: Lock.new("none".to_string()) }
+    {
+        provide Alloc = Arena.new(1000)
+        var r = Room { store, seen: 0 }
+        put_made(mut r)
+    }
+    store.last.read(|v| Out.println(v))
+}
+
+fn put_given_ends_first()
+    needs Alloc, Out
+{
+    let store = Store { last: Lock.new("none".to_string()) }
+    {
+        provide Alloc = Arena.new(1000)
+        var r = Room { store, seen: 0 }
+        put_given(mut r, || long())
+    }
+    store.last.read(|v| Out.println(v))
+}
+
+fn put_failed_ends_first()
+    needs Alloc, Out
+{
+    let store = Store { last: Lock.new("none".to_string()) }
+    {
+        provide Alloc = Arena.new(1000)
+        var r = Room { store, seen: 0 }
+        put_failed(mut r, || fail long())
+    }
+    store.last.read(|v| Out.println(v))
+}
+
+fn put_one_of_ends_first()
+    needs Alloc, Out
+{
+    let store = Store { last: Lock.new("none".to_string()) }
+    {
+        provide Alloc = Arena.new(1000)
+        var both = (Room { store, seen: 0 }, 1u32)
+        put_one_of(mut both, long())
+    }
+    store.last.read(|v| Out.println(v))
+}
+
+fn put_if_any_ends_first()
+    needs Alloc, Out
+{
+    let store = Store { last: Lock.new("none".to_string()) }
+    {
+        provide Alloc = Arena.new(1000)
+        var some = Some(Room { store, seen: 0 })
+        put_if_any(mut some, long())
+    }
+    store.last.read(|v| Out.println(v))
+}
+
+fn put_any_ends_first()
+    needs Alloc, Out
+{
+    let store = Store { last: Lock.new("none".to_string()) }
+    {
+        provide Alloc = Arena.new(1000)
+        var r = Room { store, seen: 0 }
+        put_any(mut r, long())
+    }
+    store.last.read(|v| Out.println(v))
+}
+
+fn put_generic_ends_first()
+    needs Alloc, Out
+{
+    let store = Store { last: Lock.new("none".to_string()) }
+    {
+        provide Alloc = Arena.new(1000)
+        var r = Room { store, seen: 0 }
+        put_generic(mut r, long())
+    }
+    store.last.read(|v| Out.println(v))
+}
+
+fn takes_ends_first()
+    needs Alloc, Out
+{
+    let store = Store { last: Lock.new("none".to_string()) }
+    {
+        provide Alloc = Arena.new(1000)
+        var r = Room { store, seen: 0 }
+        r.takes(long())
+    }
+    store.last.read(|v| Out.println(v))
+}
+
+fn lend_ends_first()
+    needs Alloc, Out
+{
+    let store = Store { last: Lock.new("none".to_string()) }
+    {
+        provide Alloc = Arena.new(1000)
+        var r = Room { store, seen: 0 }
+        lend(mut r) |mut r| { put(mut r, long()) }
+    }
+    store.last.read(|v| Out.println(v))
+}
+
+fn closure_ends_first()
+    needs Alloc, Out
+{
+    let store = Store { last: Lock.new("none".to_string()) }
+    {
+        provide Alloc = Arena.new(1000)
+        var r = Room { store, seen: 0 }
+        let f = |mut r: Room, move s: String| {
+            r.seen += 1
+            r.store.last.change(|mut v| { v = move s })
+        }
+        f(mut r, long())
+    }
+    store.last.read(|v| Out.println(v))
+}
+
+fn post_ends_first()
+    needs Alloc, Io
+{
+    let all: Vec<Channel<String>> = [Channel.new(4)]
+    {
+        provide Alloc = Arena.new(1000)
+        var h = Hall { letters: all[..], seen: 0 }
+        post(mut h, long())
+    }
+    let _ = all[0].receive_now()
+}
+
+fn note_ends_first()
+    needs Alloc, Io, Out
+{
+    let all: Vec<Channel<str>> = [Channel.new(4)]
+    {
+        provide Alloc = Arena.new(1000)
+        let own = long()
+        var b = Board { notes: all[..], title: "" }
+        note(mut b, own)
+    }
+    show(all[0])
+}
+
+fn note_read_ends_first()
+    needs Alloc, Io, Out
+{
+    let c: Channel<str> = Channel.new(4)
+    {
+        provide Alloc = Arena.new(1000)
+        let own = long()
+        note_read(c, own)
+    }
+    show(c)
+}
+
+fn note_generic_ends_first()
+    needs Alloc, Io, Out
+{
+    let all: Vec<Channel<str>> = [Channel.new(4)]
+    {
+        provide Alloc = Arena.new(1000)
+        let own = long()
+        var b = Shelf { notes: all[..], seen: 0 }
+        note_generic(mut b, own)
+    }
+    show(all[0])
+}
+
+fn main() {}
