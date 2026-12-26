@@ -68,6 +68,7 @@ use dream_base::{BitSet, Diag, FxHashMap, IndexVec, SourceMap};
 use dream_ir::*;
 use dream_obj::{Form, OwnPlace, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START, Target};
 use dream_thir::{Bodies, CFn, DefId, ExprKind, FnFlavor, FnSig, Program};
+use dream_borrow::Answers;
 use entry::Compiled;
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -76,13 +77,13 @@ pub fn lower(p: &Program, sources: &SourceMap, opts: Opts) -> (Module, Vec<Diag>
 }
 
 pub fn lower_with(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: Opts) -> (Module, Vec<Diag>) {
-    let (module, _, diags) = lower_and_keep(p, bodies, sources, opts);
+    let (module, _, diags) = lower_and_keep(p, bodies, Answers::default(), sources, opts);
     (module, diags)
 }
 
-pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: Opts) -> (Module, Option<Kept>, Vec<Diag>) {
+pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, noticed: Answers, sources: &SourceMap, opts: Opts) -> (Module, Option<Kept>, Vec<Diag>) {
     let lean = lean::Lean::new(p, bodies, &opts);
-    let mut cx = Cx::new(p, &lean, sources, with_own_heap(p, opts));
+    let mut cx = Cx::new(p, &lean, sources, with_own_heap(p, opts)).knowing(noticed);
     (cx.omits.is_on, cx.omits.parks) = (true, true);
     let (part, def) = match p.main {
         _ if opts.tests => (Part::TestEntry, DefId::NONE),
@@ -202,7 +203,7 @@ pub(crate) fn in_order(mut diags: Vec<Diag>) -> Vec<Diag> {
 }
 
 pub fn check(p: &Program, sources: &SourceMap, target: Target) -> Vec<Diag> {
-    check_and_keep(p, sources, target, Told::Nothing, false).diags
+    check_and_keep(p, Answers::default(), sources, target, Told::Nothing, false).diags
 }
 
 pub struct Looked {
@@ -211,12 +212,12 @@ pub struct Looked {
     pub leaves_some: bool,
 }
 
-pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target, tells_leaks: Told, builds_each: bool) -> Looked {
+pub fn check_and_keep(p: &Program, noticed: Answers, sources: &SourceMap, target: Target, tells_leaks: Told, builds_each: bool) -> Looked {
     let opts = with_own_heap(p, Opts { target, tells_leaks, tests: tells_leaks == Told::WhatMayStay, without_program: is_without_program(p), ..Opts::default() });
     let constants = constants_of(p, sources, p.defs.ids().skip(p.library.defs), &[]);
     let (left, constants): (Vec<_>, Vec<_>) = constants.into_iter().partition(|c| builds_each && is_of_program(p, sources, c.0));
     let lean = lean::Lean::new(p, p, &opts);
-    let mut cx = Cx::new(p, &lean, sources, opts);
+    let mut cx = Cx::new(p, &lean, sources, opts).knowing(noticed);
     cx.opts.only_uses = !forbidden::reads_code(&cx);
     let (of_constants, roots, mut bodies) = loop {
         check_constants(&cx, &constants, true);

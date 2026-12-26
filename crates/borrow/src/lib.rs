@@ -47,6 +47,7 @@ use dream_thir::*;
 use flow::Flows;
 use state::Cell;
 use std::cell::RefCell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use apart::Undisturbed;
@@ -67,6 +68,7 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 pub struct Checked {
     pub diags: Vec<Diag>,
     pub moves: Vec<Span>,
+    noticed: Noticed,
 }
 
 thread_local! {
@@ -83,7 +85,9 @@ impl<'p> Borrow<'p> {
     pub fn check(&self, def: DefId) -> Checked {
         let Some(body) = self.flows.bodies.body(def) else { return Checked::default() };
         self.with_shared(|shared| {
-            let Outcome { mut diags, moves, .. } = check_body(self.program, &self.flows, shared, def, body);
+            let mut out = check_body(self.program, &self.flows, shared, def, body);
+            let noticed = Noticed::of(&mut out);
+            let Outcome { mut diags, moves, .. } = out;
             if !body.copies.is_empty() && !diags.iter().any(Diag::is_error) {
                 copied::warn_of_copies(self.program, &self.flows, &mut shared.props, def, body, &mut diags);
             }
@@ -93,7 +97,7 @@ impl<'p> Borrow<'p> {
             if diags.iter().any(kept::is_about_a_view) {
                 self.advise_owned(shared, def, body, &mut diags);
             }
-            Checked { diags, moves }
+            Checked { diags, moves, noticed }
         })
     }
     fn with_shared<R>(&self, f: impl FnOnce(&mut Shared) -> R) -> R {
@@ -129,7 +133,7 @@ impl<'p> Borrow<'p> {
 
 #[derive(Default)]
 pub struct Kept {
-    reads: Vec<(DefId, Reads)>,
+    reads: Vec<(DefId, Arc<Reads>)>,
     dependents: Vec<(Read, DefId)>,
 }
 impl Kept {
@@ -154,7 +158,17 @@ impl Kept {
 pub struct Tracked {
     pub diags: Vec<(DefId, Diag)>,
     pub moves: Vec<(DefId, Span)>,
+    pub noticed: Answers,
     pub kept: Kept,
+}
+
+#[derive(Default)]
+pub struct Answers(Vec<(DefId, Arc<Noticed>, Arc<Reads>)>);
+impl Answers {
+    pub fn of(&self, d: DefId) -> Option<(&Arc<Noticed>, &Reads)> {
+        let at = self.0.binary_search_by_key(&d, |x| x.0).ok()?;
+        Some((&self.0[at].1, &self.0[at].2))
+    }
 }
 
 pub fn check_tracked(program: &Program, defs: &[DefId]) -> Tracked {
@@ -163,11 +177,17 @@ pub fn check_tracked(program: &Program, defs: &[DefId]) -> Tracked {
     SHARED.with_borrow_mut(|s| s.0 = 0);
     let mut found = Tracked::default();
     found.kept.reads.reserve(defs.len());
-    for (d, (Checked { diags, moves }, read)) in defs.iter().zip(out) {
+    found.noticed.0.reserve(defs.len());
+    for (d, (Checked { diags, moves, noticed }, read)) in defs.iter().zip(out) {
+        let read = Arc::new(read);
+        if program.has_body(*d) {
+            found.noticed.0.push((*d, Arc::new(noticed), read.clone()));
+        }
         found.diags.extend(diags.into_iter().map(|x| (*d, x)));
         found.moves.extend(moves.into_iter().map(|m| (*d, m)));
         found.kept.reads.push((*d, read));
     }
+    found.noticed.0.sort_unstable_by_key(|x| x.0);
     found
 }
 

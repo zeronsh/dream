@@ -877,6 +877,7 @@ impl Whole<'_> {
         let users: Vec<DefId> = program.defs.ids().skip(first).collect();
         let (mut borrows, mut proofs) = (dream_borrow::Kept::default(), dream_prove::Kept::default());
         let moves = std::cell::Cell::new(vec![]);
+        let mut noticed = dream_borrow::Answers::default();
         let mut trusted = vec![];
         let timings = std::cell::RefCell::new(timings);
         let judged = judge.bodies(
@@ -887,7 +888,7 @@ impl Whole<'_> {
                 let mut t = timings.borrow_mut();
                 let found = t.phase("borrow", || dream_borrow::check_tracked(program, &users));
                 t.work(bodies, "bodies");
-                borrows = found.kept;
+                (borrows, noticed) = (found.kept, found.noticed);
                 moves.set(found.moves);
                 found.diags
             },
@@ -908,7 +909,7 @@ impl Whole<'_> {
         );
         let Judged { failed, left_out } = judged.expect("everything was done");
         let timings = timings.into_inner();
-        let (built, lowered) = if failed || diagnostics::hold(keep_ledger(ledger, program, (&loaded.asts, sources), (&found.assumptions, &trusted), o, &mut found.rights, None)?, sources) { (Built::Nothing, Lowered::Nothing) } else { self.lower(program, sources, first, timings)? };
+        let (built, lowered) = if failed || diagnostics::hold(keep_ledger(ledger, program, (&loaded.asts, sources), (&found.assumptions, &trusted), o, &mut found.rights, None)?, sources) { (Built::Nothing, Lowered::Nothing) } else { self.lower(program, noticed, sources, first, timings)? };
         if keep {
             *results = Some(Results { checked, found, left_out, borrows, proofs, lowered });
         }
@@ -919,7 +920,7 @@ impl Whole<'_> {
         if self.shows_at_once { _ = diagnostics::release() } else { diagnostics::separate() }
     }
 
-    pub fn lower(&self, program: &dream_thir::Program, sources: &SourceMap, first: usize, timings: &mut Timings) -> Result<(Built, Lowered), String> {
+    pub fn lower(&self, program: &dream_thir::Program, noticed: dream_borrow::Answers, sources: &SourceMap, first: usize, timings: &mut Timings) -> Result<(Built, Lowered), String> {
         let Whole { o, store, output, keep, .. } = *self;
         if o.command != Command::Fix {
             self.show();
@@ -931,13 +932,13 @@ impl Whole<'_> {
         let real = sources.as_written();
         if matches!(o.command, Command::Check | Command::Fix) {
             let told = if o.leaks { dream_lower::Told::WhatMayStay } else { dream_lower::Told::WhatStays };
-            let dream_lower::Looked { diags, kept, leaves_some } = timings.phase("lower", || dream_lower::check_and_keep(program, sources, o.target, told, o.builds_each));
+            let dream_lower::Looked { diags, kept, leaves_some } = timings.phase("lower", || dream_lower::check_and_keep(program, noticed, sources, o.target, told, o.builds_each));
             LEAVES_SOME.store(o.builds_each && leaves_some, Ordering::Relaxed);
             let built = if diagnostics::hold(settled(diags), &real) { Built::Nothing } else { Built::Printed };
             return Ok((built, kept.map_or(Lowered::Nothing, Lowered::Checked)));
         }
         let coverage = o.coverage.then(|| Coverage::of(program));
-        let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, &dream_prove::OnDemand::new(program), sources, dream_lower::Opts { points: coverage.as_ref().map(Coverage::points), ..lower_options(o, program) }));
+        let (mut module, lowered, diags) = timings.phase("lower", || dream_lower::lower_and_keep(program, &dream_prove::OnDemand::new(program), noticed, sources, dream_lower::Opts { points: coverage.as_ref().map(Coverage::points), ..lower_options(o, program) }));
         timings.measured(|| generate::instruction_count(&module), "insts");
         if diagnostics::hold(settled(diags), &real) {
             return Ok((Built::Nothing, Lowered::Nothing));

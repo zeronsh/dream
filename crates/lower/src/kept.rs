@@ -6,6 +6,7 @@ use crate::notes::Asking;
 use crate::entry::{self, Compiled};
 use crate::{Lowered, Opts, Warnings, in_order, run_queue, warnings_of};
 use dream_obj::Target;
+use dream_borrow::Answers;
 use dream_base::alloc::with_room;
 use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, SourceMap};
 use dream_ir::*;
@@ -13,6 +14,12 @@ use dream_thir::reads::{Read, Reads, What};
 use dream_thir::{DefId, Program, Ty, TyKind};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
+
+fn forget_answers(shared: &mut Arc<Shared>) {
+    if let Some(s) = Arc::get_mut(shared) {
+        s.noticed = Answers::default();
+    }
+}
 
 pub struct Kept {
     shared: Arc<Shared>,
@@ -235,7 +242,8 @@ impl Checked {
             uses.extend_from_slice(&c.uses);
         }
         starts.resize(cx.inst_count() + 1, uses.len() as u32);
-        let Cx { shared, t, lang, opts, .. } = cx;
+        let Cx { mut shared, t, lang, opts, .. } = cx;
+        forget_answers(&mut shared);
         Checked { shared, lang, t, reads: bodies.into_iter().map(|(f, c)| (f, c.reads)).collect(), dependents: vec![], opts, uses, starts, known }
     }
 
@@ -272,13 +280,13 @@ impl Checked {
         gather(&mut self.dependents);
     }
 
-    pub fn redo(mut self, p: &Program, sources: &SourceMap, target: Target, bodies: &[DefId], headers: &[DefId], reads: &[Read], only_bodies: bool) -> Option<Vec<Diag>> {
+    pub fn redo(mut self, p: &Program, noticed: Answers, sources: &SourceMap, target: Target, bodies: &[DefId], headers: &[DefId], reads: &[Read], only_bodies: bool) -> Option<Vec<Diag>> {
         let behind = self.t.behind.get_mut().unwrap();
         if !headers.is_empty() && !behind.is_empty() || behind.made_in(bodies) {
             return None;
         }
         let opts = Opts { target, without_program: crate::is_without_program(p), ..self.opts };
-        Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts, only_bodies);
+        Arc::get_mut(&mut self.shared)?.take_in(p, noticed, sources, opts, only_bodies);
         let lean = Lean::new(p, p, &opts);
         let lang = self.lang.again(p);
         let changed = with_summaries(&mut self.shared, p, &lean, &lang, target, reads, only_bodies)?;
@@ -330,7 +338,8 @@ impl Checked {
 
 impl Kept {
     pub(crate) fn new(cx: Cx, n: Numbering, warnings: Warnings) -> Kept {
-        let Cx { shared, t, opts, lang, omits, .. } = cx;
+        let Cx { mut shared, t, opts, lang, omits, .. } = cx;
+        forget_answers(&mut shared);
         Kept { shared, lang, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, defs: vec![], entries: vec![], names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], reached: omits.reached, watched: opts.watched, heap: opts.heap, warnings }
     }
 
@@ -427,12 +436,12 @@ impl Kept {
         uses_in(&self.uses, &self.starts, f)
     }
 
-    pub fn redo(&mut self, p: &Program, bodies: &dyn crate::Bodies, sources: &SourceMap, opts: Opts, module: &mut Module, changed: &[Read], headers: &[DefId], only_bodies: bool, with_order: bool) -> Option<Again> {
+    pub fn redo(&mut self, p: &Program, bodies: &dyn crate::Bodies, noticed: Answers, sources: &SourceMap, opts: Opts, module: &mut Module, changed: &[Read], headers: &[DefId], only_bodies: bool, with_order: bool) -> Option<Again> {
         if opts.watched != self.watched || (crate::with_own_heap(p, opts).heap == OwnHeap::Never) != (self.heap == OwnHeap::Never) {
             return None;
         }
         let opts = Opts { heap: self.heap, ..opts };
-        let lawful = Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts, only_bodies);
+        let lawful = Arc::get_mut(&mut self.shared)?.take_in(p, noticed, sources, opts, only_bodies);
         let headers = &[headers, &lawful].concat();
         let known_behind = self.t.behind.get_mut().unwrap().count();
         let shown = self.t.behind.get_mut().unwrap().count_shown();
