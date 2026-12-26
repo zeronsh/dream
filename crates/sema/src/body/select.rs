@@ -1,5 +1,8 @@
 use super::*;
 use crate::resolve;
+use dream_base::FxHashMap;
+
+const MOST_AT_ONCE: usize = 10_000;
 
 pub enum Sel {
     Impl(DefId, Vec<Ty>),
@@ -386,12 +389,35 @@ impl<'a> Fcx<'a> {
         }
         (self.cause, self.depth) = (cause, depth);
     }
+    fn each_asked_once(&mut self, work: Vec<Obligation>) -> Vec<Obligation> {
+        if work.len() < 2 || work.iter().all(|o| o.depth == 0) {
+            return work;
+        }
+        let mut at: FxHashMap<(Span, Ty, TraitRef), usize> = FxHashMap::default();
+        let mut all: Vec<Obligation> = vec![];
+        for o in work {
+            let known = *at.entry((o.span, self.zonk(o.ty), self.trait_ref(o.trait_))).or_insert(all.len());
+            match all.get_mut(known) {
+                Some(same) => same.depth = same.depth.min(o.depth),
+                None => all.push(o),
+            }
+        }
+        if all.iter().filter(|o| o.depth > 0).count() > MOST_AT_ONCE
+            && let Some(o) = all.iter().find(|o| o.depth > 0)
+        {
+            let (ty, trait_, span) = (self.zonk(o.ty), o.trait_, o.span);
+            self.unsatisfied(ty, trait_, span);
+            all.retain(|o| o.depth == 0);
+        }
+        all
+    }
     fn settle_pending(&mut self) {
         loop {
             let work = std::mem::take(&mut self.pending);
             if work.is_empty() {
                 return;
             }
+            let work = self.each_asked_once(work);
             let before = work.len();
             let mut solved = false;
             for o in work {

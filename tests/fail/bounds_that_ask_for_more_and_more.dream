@@ -1,0 +1,21 @@
+trait Named { fn name(self) -> i64 }
+struct Same<T> { t: T }
+struct Endless<T> { t: T }
+struct Other<T> { t: T }
+
+impl<T> Named for Same<T>
+    where Same<Same<T>>: Named
+    where Same<Same<T>>: Named
+{
+    fn name(self) -> i64 { 1 }
+}
+impl<T> Named for Endless<T>
+    where Endless<Other<T>>: Named
+    where Endless<Endless<T>>: Named
+{
+    fn name(self) -> i64 { 1 }
+}
+
+fn same() -> i64 { Named.name(Same { t: 1 }) }
+fn endless() -> i64 { Named.name(Endless { t: 1 }) }
+fn main() {}
