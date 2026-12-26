@@ -161,7 +161,7 @@ impl Checker<'_> {
         if lent.is_empty() {
             return Set::EMPTY;
         }
-        let Some(cells) = (Builder { p: self.p, props: &mut self.s.props }.contents_of_cells(ty)) else {
+        let Some(cells) = Builder { p: self.p, props: &mut self.s.props }.contents_of_cells(ty) else {
             return self.s.sets.intern(&lent);
         };
         let cells: Vec<Ty> = cells.into_iter().filter(|c| self.props(*c) & (props::V0 | props::V1) != 0).collect();
@@ -176,7 +176,7 @@ impl Checker<'_> {
                 Token::Loan { site, .. } => self.b.exprs.iter().filter(|x| x.span == site).map(|x| x.ty).collect(),
                 _ => vec![],
             };
-            owners.is_empty() || owners.into_iter().any(|t| seen.iter().any(|v| self.may_look_into(v, t, 0)))
+            owners.is_empty() || owners.into_iter().any(|t| seen.iter().any(|v| v.may_look_beside_cells(self.p, t)))
         });
         self.s.sets.intern(&kept)
     }
@@ -187,19 +187,6 @@ impl Checker<'_> {
             (Step::Index(_), TyKind::Array(x, _)) => Some(x),
             _ => None,
         }).unwrap_or(root)
-    }
-    fn may_look_into(&mut self, seen: &flow::Viewed, owner: Ty, depth: usize) -> bool {
-        let p = self.p;
-        if seen.never_looks_into(p, owner) {
-            return false;
-        }
-        match owner.kind() {
-            TyKind::Adt(d, _) if p.lang.items.get(&sym::REF) == Some(&d) => false,
-            TyKind::Array(x, _) | TyKind::Slice(x) | TyKind::View(x) | TyKind::MutRef(x) | TyKind::Ptr(x) if self.props(x) & props::REFS != 0 => self.may_look_into(seen, x, depth + 1),
-            TyKind::Tuple(ts) => ts.iter().any(|x| self.may_look_into(seen, *x, depth + 1)),
-            TyKind::Adt(d, args) if depth < 8 && self.props(owner) & props::REFS != 0 && p.adts.contains_key(&d) => p.adts[&d].variants.iter().flat_map(|v| &v.fields).any(|f| self.may_look_into(seen, f.ty.subst(args), depth + 1)),
-            _ => true,
-        }
     }
     fn apart_from_smears(&mut self, v: Val) -> Val {
         let [owned, top, deep] = [(v.owned, flow::DEEP), (v.top, flow::OWNED), (v.deep, flow::OWNED)].map(|(set, slot)| self.without_slot_of_cells(set, slot));

@@ -1,0 +1,17 @@
+error[E0520]: this puts a view into `v` in a cell behind a `Two`, and both may not live equally long
+  --> tests/fail/a_view_of_cells_beside_a_cell_for_views.dream:16:5
+   |
+16 |     step(Two { at, all: v[..] })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `v` lives as long as the cell, do this in a function that takes `v` as a parameter
+
+error[E0520]: this puts a view into `s` in a cell behind a `In<In<In<In<In<In<In<In<In<Text>>>>>>>>>`, and both may not live equally long
+  --> tests/fail/a_view_of_cells_beside_a_cell_for_views.dream:23:5
+   |
+23 |     deep(In { x: In { x: In { x: In { x: In { x: In { x: In { x: In { x: In { x: Text { at, text: s[..] } } } } } } } } } })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `s` lives as long as the cell, do this in a function that takes `s` as a parameter
+
+2 errors; `dream explain E0520` tells more

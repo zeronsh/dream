@@ -1,0 +1,56 @@
+use std.alloc.Heap
+use std.refs.Ref
+
+struct Two { at: Ref<[Ref<usize>]>, all: [Ref<usize>] }
+struct Last { at: Ref<Option<Ref<usize>>>, all: [Ref<usize>], name: str }
+struct Text { at: Ref<str>, text: str }
+struct Count { at: Ref<usize>, text: str, all: [String] }
+struct In<T> { x: T }
+
+fn step(l: Two) { l.at.set(l.all) }
+fn last(l: Last) { if l.all.len > 0 { l.at.set(Some(l.all[l.all.len - 1])) } }
+fn count(l: Count) { l.at.set(l.at.get() + l.text.len + l.all.len) }
+fn deep(l: In<In<In<In<In<In<In<In<In<Text>>>>>>>>>) { l.x.x.x.x.x.x.x.x.x.at.set(l.x.x.x.x.x.x.x.x.x.text) }
+
+fn of_the_caller(all: [Ref<usize>], text: str)
+    needs Alloc, Out
+{
+    let at = Ref.new(all[..0])
+    step(Two { at, all })
+    let kept = Ref.new("")
+    deep(In { x: In { x: In { x: In { x: In { x: In { x: In { x: In { x: In { x: Text { at: kept, text } } } } } } } } } })
+    Out.println("{at.get().len} {at.get()[2].get()} {kept.get()}")
+}
+
+fn the_last(n: usize) -> Ref<usize>
+    needs Alloc
+{
+    let none: Option<Ref<usize>> = None
+    let at = Ref.new(none)
+    let v = [Ref.new(n), Ref.new(n + 1)].to_vec()
+    let name: String = "a name of its own {n}"
+    last(Last { at, all: v[..], name: name[..] })
+    at.get().unwrap()
+}
+
+fn counted(at: Ref<usize>)
+    needs Alloc
+{
+    let text: String = "a text of its own {1usize}"
+    let all: Vec<String> = ["a", "b"]
+    count(Count { at, text: text[..], all: all[..] })
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let v = [Ref.new(5usize), Ref.new(6usize), Ref.new(7usize)].to_vec()
+    let s: String = "a text that is kept {v.len}"
+    of_the_caller(v[..], s[..])
+    let r = the_last(40)
+    r.set(r.get() + 1)
+    let n = Ref.new(0usize)
+    counted(n)
+    Out.println("{r.get()} {n.get()}")
+}

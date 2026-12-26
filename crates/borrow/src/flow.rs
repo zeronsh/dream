@@ -23,6 +23,7 @@ pub const CALLEE: usize = 29;
 const BEYOND: usize = 30;
 pub const ANYWHERE: Sources = source(BEYOND, OWNED);
 const MOST_TYPES: usize = 64;
+const MOST_PARTS: usize = 1000;
 pub const PARAMETRIC: Sources = 1 << 125;
 pub const ALLOC: Sources = 1 << 126;
 pub const SERVICES: Sources = 1 << 127;
@@ -527,65 +528,92 @@ impl Builder<'_> {
         into.is_none() && self.refs_side_by_side(t, 0) > 1
     }
     pub fn has_views_for_cells(&mut self, t: Ty) -> bool {
-        let (mut views, mut cells, mut kept) = (vec![], vec![], vec![]);
-        self.gather_beside_refs(t, 0, &mut views, &mut cells);
-        let mut next = 0;
-        while let Some(cell) = cells.get(next).copied() {
-            if next == MOST_TYPES {
-                return true;
+        let p = self.p;
+        let Some(found) = self.beside_refs(t) else { return true };
+        let Some(cells) = self.behind_refs(found.cells) else { return true };
+        let (mut views, mut wanted) = (found.views, vec![]);
+        views.extend(found.shows_cells);
+        for (_, own) in &cells {
+            if !own.cells.is_empty() {
+                views.extend(own.views.iter().chain(&own.shows_cells));
             }
-            next += 1;
-            let (mut inner, mut own) = (vec![], vec![]);
-            self.gather_beside_refs(cell, 0, &mut own, &mut inner);
-            if !inner.is_empty() {
-                views.extend(&own);
-            }
-            kept.extend(own);
-            cells.extend(inner.into_iter().filter(|c| !cells.contains(c)).collect::<Vec<_>>());
+            wanted.extend(own.views.iter().chain(&own.shows_cells).copied());
         }
-        views.iter().any(|v| kept.contains(v))
+        if views.is_empty() || wanted.is_empty() {
+            return false;
+        }
+        let memory = |all: &[Ty]| {
+            let mut out: Vec<Ty> = vec![];
+            for v in all.iter().map(|t| Viewed::beside_cells(p, *t)) {
+                if v.top.is_empty() && v.deep.is_empty() {
+                    return vec![Ty::ERROR];
+                }
+                out.extend(v.top.into_iter().chain(v.deep));
+            }
+            out.sort_unstable();
+            out.dedup();
+            out
+        };
+        let (views, wanted) = (memory(&views), memory(&wanted));
+        views.iter().any(|m| wanted.iter().any(|w| contains_beside_cells(p, *m, *w)))
     }
     pub fn contents_of_cells(&mut self, t: Ty) -> Option<Vec<Ty>> {
-        let mut cells = vec![];
-        self.gather_beside_refs(t, 0, &mut vec![], &mut cells);
+        let cells = self.beside_refs(t)?.cells;
+        Some(self.behind_refs(cells)?.into_iter().map(|c| c.0).collect())
+    }
+    fn behind_refs(&mut self, cells: Vec<Ty>) -> Option<Vec<(Ty, BesideRefs)>> {
+        let (mut work, mut out) = (cells, vec![]);
+        work.sort_unstable();
+        work.dedup();
         let mut next = 0;
-        while next < cells.len() {
+        while let Some(cell) = work.get(next).copied() {
             if next == MOST_TYPES {
                 return None;
             }
-            let mut inner = vec![];
-            self.gather_beside_refs(cells[next], 0, &mut vec![], &mut inner);
-            inner.retain(|c| !cells.contains(c));
-            cells.extend(inner);
             next += 1;
+            let own = self.beside_refs(cell)?;
+            for c in &own.cells {
+                if !work.contains(c) {
+                    work.push(*c);
+                }
+            }
+            out.push((cell, own));
         }
-        Some(cells)
+        Some(out)
     }
     pub fn has_cells_with_views(&mut self, t: Ty) -> bool {
         let p = self.p;
-        let (mut others, mut cells) = (vec![], vec![]);
-        self.gather_beside_refs(t, 0, &mut others, &mut cells);
-        others.retain(|x| !matches!(x.kind(), TyKind::Ptr(_)));
-        others.into_iter().any(|x| self.props.of(p, x) & props::REFS != 0) || cells.into_iter().any(|x| self.props.of(p, x) & (props::V0 | props::V1) != 0)
+        let Some(found) = self.beside_refs(t) else { return true };
+        found.views.into_iter().any(|x| self.props.of(p, x) & props::REFS != 0) || found.cells.into_iter().any(|x| self.props.of(p, x) & (props::V0 | props::V1) != 0)
     }
-    fn gather_beside_refs(&mut self, t: Ty, depth: usize, views: &mut Vec<Ty>, cells: &mut Vec<Ty>) {
+    fn beside_refs(&mut self, t: Ty) -> Option<BesideRefs> {
         let p = self.p;
-        let k = self.props.of(p, t);
-        if k & (props::REFS | props::V0 | props::V1) == 0 {
-            return;
-        }
-        match t.kind() {
-            TyKind::Slice(_) if k & props::REFS == 0 => views.push(t),
-            TyKind::View(x) | TyKind::Slice(x) if k & props::REFS != 0 => self.gather_beside_refs(x, depth, views, cells),
-            TyKind::MutRef(x) | TyKind::Array(x, _) => self.gather_beside_refs(x, depth, views, cells),
-            TyKind::Tuple(ts) => ts.iter().for_each(|x| self.gather_beside_refs(*x, depth, views, cells)),
-            TyKind::Adt(d, args) if p.lang.items.get(&sym::REF) == Some(&d) => cells.push(args[0]),
-            TyKind::Adt(d, args) if depth < 8 && p.adts.contains_key(&d) => {
-                args.iter().for_each(|x| self.gather_beside_refs(*x, depth + 1, views, cells));
-                p.adts[&d].variants.iter().flat_map(|v| &v.fields).for_each(|f| self.gather_beside_refs(f.ty.subst(args), depth + 1, views, cells));
+        let (mut out, mut seen, mut work) = (BesideRefs::default(), FxHashSet::default(), vec![t]);
+        while let Some(t) = work.pop() {
+            let k = self.props.of(p, t);
+            if k & (props::REFS | props::V0 | props::V1) == 0 || !seen.insert(t) {
+                continue;
             }
-            _ => views.push(t),
+            if seen.len() > MOST_PARTS || t.size() > resolve::LARGEST {
+                return None;
+            }
+            match t.kind() {
+                TyKind::View(x) | TyKind::Slice(x) if k & props::REFS != 0 => {
+                    out.shows_cells.push(t);
+                    work.push(x);
+                }
+                TyKind::Slice(_) => out.views.push(t),
+                TyKind::MutRef(x) | TyKind::Array(x, _) | TyKind::Ptr(x) => work.push(x),
+                TyKind::Tuple(ts) => work.extend(ts),
+                TyKind::Adt(d, args) if p.lang.items.get(&sym::REF) == Some(&d) => out.cells.push(args[0]),
+                TyKind::Adt(d, args) if p.adts.contains_key(&d) => {
+                    work.extend(args);
+                    work.extend(p.adts[&d].variants.iter().flat_map(|v| &v.fields).map(|f| f.ty.subst(args)));
+                }
+                _ => out.views.push(t),
+            }
         }
+        Some(out)
     }
     fn refs_side_by_side(&mut self, t: Ty, depth: usize) -> usize {
         let p = self.p;
@@ -1351,6 +1379,13 @@ fn bound_callback(of: TyKind, generics: &Generics) -> Option<&'static FnTy> {
 }
 
 #[derive(Default)]
+struct BesideRefs {
+    views: Vec<Ty>,
+    shows_cells: Vec<Ty>,
+    cells: Vec<Ty>,
+}
+
+#[derive(Default)]
 struct Made {
     fresh: u64,
     built: u64,
@@ -1727,6 +1762,7 @@ pub struct Viewed {
     pub open: [Vec<Ty>; 2],
     seen: Vec<(Ty, bool)>,
     within_nothing: bool,
+    ends_at_cells: bool,
 }
 impl Viewed {
     pub fn of(p: &Program, t: Ty) -> Viewed {
@@ -1734,12 +1770,21 @@ impl Viewed {
         v.walk(p, t, false, false);
         v
     }
+    fn beside_cells(p: &Program, t: Ty) -> Viewed {
+        let mut v = Viewed { ends_at_cells: true, ..Viewed::default() };
+        v.walk(p, t, false, false);
+        v
+    }
     pub fn never_looks_into(&self, p: &Program, owner: Ty) -> bool {
         let mut wanted = self.top.iter().chain(&self.deep).peekable();
         wanted.peek().is_some() && !wanted.any(|w| contains(p, owner, *w, true))
     }
+    pub fn may_look_beside_cells(&self, p: &Program, owner: Ty) -> bool {
+        let mut wanted = self.top.iter().chain(&self.deep).peekable();
+        wanted.peek().is_none() || wanted.any(|w| contains_beside_cells(p, owner, *w))
+    }
     fn walk(&mut self, p: &Program, t: Ty, behind: bool, inside: bool) {
-        if self.seen.contains(&(t, behind)) || leads_nowhere(p, t) {
+        if self.seen.contains(&(t, behind)) || leads_nowhere(p, t) || self.ends_at_cells && is_cell(p, t) {
             return;
         }
         self.seen.push((t, behind));
@@ -1795,6 +1840,15 @@ fn element(memory: Ty) -> Ty {
     }
 }
 pub fn contains(p: &Program, memory: Ty, wanted: Ty, recasts: bool) -> bool {
+    contains_in(p, memory, wanted, recasts, &|_| false)
+}
+fn is_cell(p: &Program, t: Ty) -> bool {
+    t.as_adt().is_some_and(|(d, _)| p.lang.items.get(&sym::REF) == Some(&d))
+}
+fn contains_beside_cells(p: &Program, memory: Ty, wanted: Ty) -> bool {
+    contains_in(p, memory, wanted, true, &|t| is_cell(p, t))
+}
+fn contains_in(p: &Program, memory: Ty, wanted: Ty, recasts: bool, ends_at: &dyn Fn(Ty) -> bool) -> bool {
     let bytes = |t: Ty| if t == Ty::STR { Ty::slice(Ty::U8) } else { t };
     let (memory, wanted) = (bytes(memory), bytes(wanted));
     let several = matches!(wanted.kind(), TyKind::Slice(_));
@@ -1825,6 +1879,7 @@ pub fn contains(p: &Program, memory: Ty, wanted: Ty, recasts: bool) -> bool {
         };
         match t.kind() {
             TyKind::MutRef(x) | TyKind::Simd(x, _) => add(x),
+            _ if ends_at(t) => {}
             _ => parts(p, t, &mut add),
         }
         next += 1;

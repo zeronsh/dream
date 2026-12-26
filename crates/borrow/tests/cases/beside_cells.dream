@@ -1,0 +1,146 @@
+use std.refs.{Cells, Ref}
+
+struct Kid { name: String }
+struct Lists { at: Ref<[Ref<usize>]>, all: [Ref<usize>] }
+struct Kids { at: Ref<[Kid]>, all: [Kid] }
+struct Named { at: Ref<str>, kid: view Kid }
+struct Bytes { at: Ref<[u8]>, text: str }
+struct Many { at: Cells<str>, all: [String] }
+struct Behind { at: Ref<Ref<str>>, own: Ref<str> }
+struct Text { at: Ref<str>, text: str }
+struct Node { at: Ref<str>, text: str, next: Option<Box<Node>> }
+struct In<T> { x: T }
+struct A { x: Text }
+struct B { x: A }
+struct C { x: B }
+struct D { x: C }
+struct E { x: D }
+struct F { x: E }
+struct G { x: F }
+struct H { x: G }
+struct I { x: H }
+enum Maybe { No, Both(Ref<[Ref<usize>]>, [Ref<usize>]) }
+struct Last { at: Ref<Option<Ref<usize>>>, all: [Ref<usize>], name: str }
+struct Count { at: Ref<usize>, text: str, all: [String] }
+
+trait Does { fn does(self, l: Lists) }
+struct Doer {}
+impl Does for Doer { fn does(self, l: Lists) { l.at.set(l.all) } }
+service Puts { fn put(l: Lists) }
+impl Puts for Doer { fn put(self, l: Lists) { l.at.set(l.all) } }
+
+fn lists(l: Lists) { l.at.set(l.all) }
+fn kids(l: Kids) { l.at.set(l.all) }
+fn pair(l: (Ref<[Ref<usize>]>, [Ref<usize>])) { l.0.set(l.1) }
+fn maybe(l: Maybe) { if l is Both(at, all) { at.set(all) } }
+fn optional(l: Lists?) { if l is Some(l) { l.at.set(l.all) } }
+fn many(l: [Lists]) { l[0].at.set(l[0].all) }
+fn listed(l: Vec<Lists>) { l[0].at.set(l[0].all) }
+fn named(l: Named) { l.at.set(l.kid.name[..]) }
+fn bytes(l: Bytes) { l.at.set(l.text.bytes()) }
+fn of_many(l: Many) { l.at.at(1).set(l.all[0][..]) }
+fn behind(l: Behind) { l.at.set(l.own) }
+fn nested(l: I) { l.x.x.x.x.x.x.x.x.x.at.set(l.x.x.x.x.x.x.x.x.x.text) }
+fn node(l: Node) { if l.next is Some(q) { l.at.set(q.text) } }
+fn last(l: Last) { l.at.set(Some(l.all[0])) }
+fn count(l: Count) { l.at.set(l.at.get() + l.text.len + l.all.len) }
+fn called(l: Lists, f: fn(Lists)) { f(l) }
+fn asked(d: any Does, l: Lists) { d.does(l) }
+fn served(l: Lists) needs Puts { Puts.put(l) }
+
+fn nine(at: Ref<str>, text: str) -> I {
+    I { x: H { x: G { x: F { x: E { x: D { x: C { x: B { x: A { x: Text { at, text } } } } } } } } } }
+}
+
+fn e0520_cells(at: Ref<[Ref<usize>]>) needs Alloc {
+    let v = [Ref.new(1usize)].to_vec()
+    lists(Lists { at, all: v[..] })
+}
+fn e0520_kids(at: Ref<[Kid]>) needs Alloc {
+    let v: Vec<Kid> = [Kid { name: "kid {1usize}" }]
+    kids(Kids { at, all: v[..] })
+}
+fn e0520_a_pair(at: Ref<[Ref<usize>]>) needs Alloc {
+    let v = [Ref.new(1usize)].to_vec()
+    pair((at, v[..]))
+}
+fn e0520_a_variant(at: Ref<[Ref<usize>]>) needs Alloc {
+    let v = [Ref.new(1usize)].to_vec()
+    maybe(Maybe.Both(at, v[..]))
+}
+fn e0520_an_option(at: Ref<[Ref<usize>]>) needs Alloc {
+    let v = [Ref.new(1usize)].to_vec()
+    optional(Some(Lists { at, all: v[..] }))
+}
+fn e0520_a_slice(at: Ref<[Ref<usize>]>) needs Alloc {
+    let v = [Ref.new(1usize)].to_vec()
+    many([Lists { at, all: v[..] }])
+}
+fn e0520_a_vec(at: Ref<[Ref<usize>]>) needs Alloc {
+    let v = [Ref.new(1usize)].to_vec()
+    listed([Lists { at, all: v[..] }].to_vec())
+}
+fn e0520_a_trait(at: Ref<[Ref<usize>]>) needs Alloc {
+    let v = [Ref.new(1usize)].to_vec()
+    (Doer {}).does(Lists { at, all: v[..] })
+}
+fn e0520_any_type(at: Ref<[Ref<usize>]>) needs Alloc {
+    let v = [Ref.new(1usize)].to_vec()
+    asked(Doer {}, Lists { at, all: v[..] })
+}
+fn e0520_a_service(at: Ref<[Ref<usize>]>) needs Alloc {
+    let v = [Ref.new(1usize)].to_vec()
+    provide Puts = Doer {}
+    served(Lists { at, all: v[..] })
+}
+fn e0520_a_callback(at: Ref<[Ref<usize>]>) needs Alloc {
+    let v = [Ref.new(1usize)].to_vec()
+    called(Lists { at, all: v[..] }, lists)
+}
+fn e0520_a_part_of_what_is_seen(at: Ref<str>) needs Alloc {
+    let kid = Kid { name: "kid {1usize}" }
+    named(Named { at, kid })
+}
+fn e0520_the_bytes_of_a_text(at: Ref<[u8]>) needs Alloc {
+    let s: String = "text {1usize}"
+    bytes(Bytes { at, text: s[..] })
+}
+fn e0520_one_of_many_cells(at: Cells<str>) needs Alloc {
+    let v: Vec<String> = ["text {1usize}"]
+    of_many(Many { at, all: v[..] })
+}
+fn e0520_a_cell_in_a_cell(at: Ref<Ref<str>>) needs Alloc {
+    let s: String = "text {1usize}"
+    behind(Behind { at, own: Ref.new(s[..]) })
+}
+fn e0520_nine_structs_deep(at: Ref<str>) needs Alloc {
+    let s: String = "text {1usize}"
+    nested(nine(at, s[..]))
+}
+fn e0520_ten_types_deep(at: Ref<str>) needs Alloc {
+    let s: String = "text {1usize}"
+    let l = In { x: In { x: In { x: In { x: In { x: In { x: In { x: In { x: In { x: Text { at, text: s[..] } } } } } } } } } }
+    l.x.x.x.x.x.x.x.x.x.at.set(l.x.x.x.x.x.x.x.x.x.text)
+}
+fn e0520_a_list(at: Ref<str>) needs Alloc {
+    let s: String = "text {1usize}"
+    node(Node { at, text: "", next: Some(Box.new(Node { at: Ref.new(""), text: s[..], next: None })) })
+}
+
+fn of_the_caller(all: [Ref<usize>], text: str) needs Alloc {
+    lists(Lists { at: Ref.new(all), all })
+    pair((Ref.new(all), all))
+    nested(nine(Ref.new(text), text))
+    node(Node { at: Ref.new(text), text, next: None })
+    bytes(Bytes { at: Ref.new(text.bytes()), text })
+}
+fn cells_themselves(at: Ref<Option<Ref<usize>>>) needs Alloc {
+    let v = [Ref.new(1usize)].to_vec()
+    let s: String = "text {1usize}"
+    last(Last { at, all: v[..], name: s[..] })
+}
+fn only_a_number(at: Ref<usize>) needs Alloc {
+    let s: String = "text {1usize}"
+    let v: Vec<String> = ["text {2usize}"]
+    count(Count { at, text: s[..], all: v[..] })
+}

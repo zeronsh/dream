@@ -1,0 +1,45 @@
+use std.alloc.Heap
+use std.refs.Ref
+
+struct Two { at: Ref<[Ref<usize>]>, all: [Ref<usize>] }
+struct Text { at: Ref<str>, text: str }
+struct In<T> { x: T }
+
+fn step(l: Two) { l.at.set(l.all) }
+fn deep(l: In<In<In<In<In<In<In<In<In<Text>>>>>>>>>) { l.x.x.x.x.x.x.x.x.x.at.set(l.x.x.x.x.x.x.x.x.x.text) }
+
+fn cells(at: Ref<[Ref<usize>]>)
+    needs Alloc
+{
+    var v: Vec<Ref<usize>> = []
+    for i in 0..30usize { v.push(Ref.new(i)) }
+    step(Two { at, all: v[..] })
+}
+
+fn nine_deep(at: Ref<str>)
+    needs Alloc
+{
+    let s: String = "a text of its own {1usize}"
+    deep(In { x: In { x: In { x: In { x: In { x: In { x: In { x: In { x: In { x: Text { at, text: s[..] } } } } } } } } } })
+}
+
+fn all()
+    needs Alloc, Out
+{
+    let none: [Ref<usize>] = []
+    let at = Ref.new(none)
+    cells(at)
+    var w: Vec<usize> = []
+    for i in 0..30usize { w.push(4096 + i * 8) }
+    at.get()[29].set(77)
+    let text = Ref.new("")
+    nine_deep(text)
+    Out.println("{w.len} {text.get()}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    all()
+}
