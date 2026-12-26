@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::time::{Duration, Instant};
 
 unsafe extern "C" {
     fn ptrace(request: i32, pid: i32, address: usize, data: i32) -> i32;
@@ -53,6 +54,7 @@ const NO_WAIT: i32 = 1;
 pub const TRAP: i32 = 5;
 const STOP: i32 = 17;
 const GO_ON: i32 = 19;
+const LONGEST_GOODBYE: Duration = Duration::from_secs(1);
 const SA_SIGINFO: i32 = 0x40;
 const SENT_BY_A_PROCESS: i32 = 0x10001;
 const FORWARDED: [i32; 6] = [1, 2, 3, 30, 31, 15];
@@ -230,6 +232,27 @@ fn step_alone(pid: i32, thread: i32) -> Stepped {
     }
 }
 
+fn let_go(mut children: Vec<i32>) {
+    children.iter().for_each(|p| drop(kill(*p, STOP)));
+    let end = Instant::now() + LONGEST_GOODBYE;
+    while !children.is_empty() && Instant::now() < end {
+        let mut status = 0;
+        match unsafe { waitpid(-1, &mut status, NO_WAIT) } {
+            0 => std::thread::sleep(Duration::from_millis(1)),
+            p if p > 0 => {
+                children.retain(|c| *c != p);
+                if status & 0xff == 0x7f {
+                    resume(DETACH, p, 0);
+                    kill(p, GO_ON);
+                }
+            }
+            _ if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
+            _ => return,
+        }
+    }
+    children.into_iter().for_each(|p| drop(kill(p, GO_ON)));
+}
+
 struct Crashed {
     pid: i32,
     threads: Vec<i32>,
@@ -275,12 +298,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
                 continue;
             }
             PROGRAM.store(0, Ordering::Relaxed);
-            for p in children {
-                kill(p, STOP);
-                wait_for(p, &mut status);
-                resume(DETACH, p, 0);
-                kill(p, GO_ON);
-            }
+            let_go(children);
             return Some(match status & 0x7f {
                 0 => End::Exit(status >> 8 & 0xff),
                 signal => End::Signal(signal),

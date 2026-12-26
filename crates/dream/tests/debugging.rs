@@ -541,3 +541,42 @@ fn main() needs Out {
     let o = run.wait_with_output().unwrap();
     assert_eq!((String::from_utf8_lossy(&o.stdout).as_ref(), o.status.code()), ("ends\n", Some(0)));
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_test_program_that_is_killed_while_its_child_waits_for_a_vfork_ends_dream_test() {
+    unsafe extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("killed-beside-vfork");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let text = "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn vfork() -> i32\n    fn pause() -> i32\n}\n\ntest \"waits\" {\n    vfork()\n    pause()\n}\n";
+    std::fs::write(dir.join("waits.dream"), text).unwrap();
+    let program = dir.join("waits");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_dream"));
+    command.args(["test", "--accept-assume", "waits.dream", "-o"]).arg(&program).current_dir(&dir);
+    let mut child = command.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let status = |pid: i32, name: &str| {
+        let all = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+        all.lines().find_map(|l| Some(l.strip_prefix(name)?.trim().to_string())).unwrap_or_default()
+    };
+    let start = Instant::now();
+    while !running(&program).iter().any(|p| status(*p, "State:").starts_with('D')) {
+        assert!(start.elapsed() < Duration::from_secs(120), "no child waits for a vfork");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let all = running(&program);
+    let first = *all.iter().find(|p| status(**p, "PPid:") == child.id().to_string()).unwrap();
+    unsafe { kill(first, 9) };
+    let start = Instant::now();
+    let mut ended = None;
+    while ended.is_none() && start.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(5));
+        ended = child.try_wait().unwrap();
+    }
+    let _ = child.kill();
+    all.iter().filter(|p| **p != first).for_each(|p| drop(unsafe { kill(*p, 9) }));
+    assert!(!ended.expect("dream test waits for ever").success());
+}
