@@ -156,7 +156,7 @@ impl Draws {
     fn first(self, mesh: u32) -> u32
         requires mesh < self.len()
     {
-        self.words.at(mesh as usize * WORDS_OF_DRAW + 4).peek()
+        self.words.first.add(mesh as usize * WORDS_OF_DRAW + 4).load()
     }
     @inline
     @checked

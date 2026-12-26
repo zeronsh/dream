@@ -166,6 +166,16 @@ fn counters_that_one_lane_alone_raises_are_no_atomics() {
 }
 
 #[test]
+fn where_the_copies_of_a_mesh_begin_is_read_plainly() {
+    const ATOMIC_LOAD: u16 = 227;
+    let dir = folder("draws", &repository().join("tests/foreign/linux"));
+    std::fs::write(dir.join("draws.dream"), include_str!("data/draws.dream")).unwrap();
+    let built = good(dream(&dir, &["build", "-O", "--accept-assume", "--emit=ir", "--target=x86_64-linux", "draws.dream", "-o", "draws"]), "draws");
+    let count = |order: u16| orders_of(&built).iter().map(|all| all.iter().filter(|o| **o == order).count()).collect::<Vec<_>>();
+    assert_eq!((count(ATOMIC_LOAD), count(RAISED)), (vec![0, 1], vec![1, 1]), "what no kernel writes, what kernels write");
+}
+
+#[test]
 fn groups_do_in_a_browser_what_they_do_on_a_processor() {
     let chrome = std::env::var("DREAM_CHROME").unwrap_or("google-chrome".into());
     if Command::new(&chrome).arg("--version").output().is_err() {

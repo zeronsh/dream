@@ -1,0 +1,20 @@
+use std.shader
+use std.shader.{At, Atomics, Draws, Scatter}
+
+@shader.kernel(64)
+fn put(at: At, all: [u32], draws: Draws, seen: Scatter<u32>) {
+    if all[at.index] == 0 { return }
+    draws.put(at.index % draws.len(), seen, at.index)
+}
+
+@shader.kernel(64)
+fn peeked(at: At, words: Atomics<u32>, mut here: u32) {
+    words.at(at.index as usize % words.len.max(1)).add(1, Relaxed)
+    here = words.at(0).peek()
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{put.code().code.len + peeked.code().code.len}")
+}
