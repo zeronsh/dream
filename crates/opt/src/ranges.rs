@@ -967,6 +967,9 @@ impl Ranges<'_> {
     }
 
     fn refine_operands(&mut self, v: Value, of_v: &Fact) -> bool {
+        if let Some(Inst::Bin(BinOp::USubSat, a, b)) = self.f.def_inst(v) {
+            return of_v.umin == 0 || self.leaves(a, b, of_v.umin);
+        }
         let Some(op @ (Inst::Bin(BinOp::Add | BinOp::Sub, ..) | Inst::Ck(CkOp::UAdd | CkOp::USub, ..))) = self.f.def_inst(v) else { return true };
         let ty = self.f.ty(v);
         let Some((o, a, b)) = self.exact(&op, false, 0) else { return true };
@@ -983,6 +986,17 @@ impl Ranges<'_> {
             let most = most.min(whole);
             least <= held.umin && most >= held.umax || least <= whole && self.refine(x, Cc::Uge, &Fact::constant(ty, least)) && self.refine(x, Cc::Ule, &Fact::constant(ty, most))
         })
+    }
+
+    fn leaves(&mut self, whole: Value, part: Value, least: u64) -> bool {
+        let ty = self.f.ty(whole);
+        let (of_whole, of_part) = (self.fact(whole), self.fact(part));
+        let (Some(low), Some(high)) = (of_part.umin.checked_add(least), of_whole.umax.checked_sub(least)) else { return false };
+        if low > of_whole.umax || !self.refine(whole, Cc::Uge, &Fact::constant(ty, low)) || !self.refine(part, Cc::Ule, &Fact::constant(ty, high)) {
+            return false;
+        }
+        self.order(part, whole, -(least as i128), false);
+        true
     }
 
     fn learn(&mut self, c: Value, truth: bool) -> bool {
@@ -1007,8 +1021,19 @@ impl Ranges<'_> {
         }
     }
 
+    fn base(&mut self, v: Value, signed: bool) -> (Value, i128) {
+        let Some(op) = self.f.def_inst(v) else { return (v, 0) };
+        if let Some((x, by)) = self.lowered(&op, signed) {
+            return (x, -by);
+        }
+        match self.exact(&op, signed, 0) {
+            Some((o, x, k)) if self.f.as_iconst(k).is_some() => (x, if o == BinOp::Sub { -self.low(k, signed) } else { self.low(k, signed) }),
+            _ => (v, 0),
+        }
+    }
+
     fn link(&mut self, lo: Value, hi: Value, slack: i128, signed: bool) {
-        if [lo, hi].into_iter().any(|v| self.f.def_inst(v).is_some_and(|o| o.is_const())) {
+        if lo == hi || [lo, hi].into_iter().any(|v| self.f.def_inst(v).is_some_and(|o| o.is_const())) {
             return;
         }
         for (v, other, up) in [(lo, hi, 0), (hi, lo, 1)] {
@@ -1019,13 +1044,20 @@ impl Ranges<'_> {
         }
     }
 
+    fn order(&mut self, lo: Value, hi: Value, slack: i128, signed: bool) {
+        let both = self.fact(lo).nonnegative() && self.fact(hi).nonnegative();
+        for signed in if both { &[false, true][..] } else if signed { &[true][..] } else { &[false][..] } {
+            self.link(lo, hi, slack, *signed);
+            let ((low, above_low), (high, above_high)) = (self.base(lo, *signed), self.base(hi, *signed));
+            if (low, high) != (lo, hi) {
+                self.link(low, high, slack + above_high - above_low, *signed);
+            }
+        }
+    }
+
     fn relate(&mut self, cc: Cc, a: Value, b: Value) {
         let both = self.fact(a).nonnegative() && self.fact(b).nonnegative();
-        let mut add = |lo: Value, hi: Value, slack: i128, signed: bool| {
-            for signed in if both { &[false, true][..] } else if signed { &[true][..] } else { &[false][..] } {
-                self.link(lo, hi, slack, *signed);
-            }
-        };
+        let mut add = |lo: Value, hi: Value, slack: i128, signed: bool| self.order(lo, hi, slack, signed);
         match cc {
             Cc::Eq => {
                 for signed in if both { &[false][..] } else { &[false, true][..] } {

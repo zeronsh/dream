@@ -1,0 +1,86 @@
+
+func @fields_side_by_side(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 12
+  v3 = iconst.i64 4
+  v4 = iconst.i64 8
+  v5 = usubsat v0, v1
+  v6 = cmp.ult v5, v2
+  br v6, b1, b2
+b1:
+  ret v2
+b2:
+  v7 = cmp.ule v1, v0
+  v8 = add v1, v3
+  v9 = cmp.ule v8, v0
+  v10 = add v1, v4
+  v11 = sub v0, v10
+  v12 = cmp.uge v11, v3
+  check.bounds v12
+  v13 = add v1, v2
+  v14 = sub v0, v13
+  ret v14
+}
+
+func @one_more_than_is_left(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 12
+  v3 = iconst.i64 13
+  v4 = usubsat v0, v1
+  v5 = cmp.ult v4, v2
+  br v5, b1, b2
+b1:
+  ret v2
+b2:
+  v6 = add v1, v3
+  v7 = cmp.ule v6, v0
+  check.bounds v7
+  ret v6
+}
+
+func @nothing_may_be_left(v0: i64, v1: i64, v2: i64) -> i64 export {
+b0:
+  v3 = usubsat v0, v1
+  v4 = cmp.uge v3, v2
+  br v4, b1, b2
+b1:
+  v5 = cmp.ule v1, v0
+  check.bounds v5
+  ret v1
+b2:
+  ret v2
+}
+
+func @a_sum_that_wraps(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 12
+  v3 = iconst.i64 4
+  v4 = add v1, v2
+  v5 = usubsat v0, v4
+  v6 = cmp.ult v5, v3
+  br v6, b1, b2
+b1:
+  ret v2
+b2:
+  v7 = cmp.ule v1, v0
+  check.bounds v7
+  ret v1
+}
+
+func @behind_the_end_of_the_other(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 -8
+  v3 = iconst.i64 8
+  v4 = cmp.ult v0, v3
+  br v4, b2, b1
+b1:
+  v5 = add v0, v2
+  v6 = cmp.ult v5, v1
+  br v6, b2, b3
+b2:
+  ret v3
+b3:
+  v7 = ck.uadd v1, v3
+  v8 = cmp.ule v7, v0
+  ret v7
+}
