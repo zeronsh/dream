@@ -1340,16 +1340,14 @@ impl<'a> Checker<'a> {
                 Origin::ERROR => sig.fails.to_vec(),
                 into => vec![sig.params[into as usize].ty],
             };
-            if targets.iter().any(|t| self.may_keep_a_view(*t)) {
-                continue;
-            }
+            let may_keep = targets.iter().any(|t| self.may_keep_a_view(*t));
             let own = if o.is_given_back() { 0 } else { 1 << o.into };
             let copies_owners = targets.iter().any(|t| self.props(*t) & props::SHARED_OWNERS != 0);
             let named = flow::bits((o.from & !own & !Origin::ALLOC) as u64).find(|i| {
                 let q = &sig.params[*i];
                 let is_pointer = matches!(q.ty.kind(), TyKind::Ptr(_));
                 let is_copied = is_pointer || copies_owners && self.props(q.ty) & props::SHARED_OWNERS != 0;
-                !is_pointer && self.may_keep_a_view(q.ty) || !is_copied && q.mode != Mode::Move && !q.ty.always_copy()
+                (!is_pointer && self.may_keep_a_view(q.ty) || !is_copied && q.mode != Mode::Move && !q.ty.always_copy()) && (!may_keep || self.tells_nothing_of(*o, *i))
             });
             let Some(named) = named else { continue };
             let q = &sig.params[named];
@@ -1364,6 +1362,10 @@ impl<'a> Checker<'a> {
             let d = d.note(format!("a type that keeps by hand what it is given says so with a field: `keeps: Keeps<{kept}>` (`use std.memory.Keeps`)"));
             self.report(d.note("if only a copy is stored, leave the `from` out"));
         }
+    }
+    fn tells_nothing_of(&mut self, o: Origin, i: usize) -> bool {
+        let views = |s: Option<flow::Sink>| s.map(|s| (s[flow::TOP], s[flow::DEEP]));
+        views(self.promised(o.into, Some(o.from))) == views(self.promised(o.into, Some(o.from & !(1 << i))))
     }
     fn may_keep_a_view(&mut self, t: Ty) -> bool {
         const VIEWS: u32 = props::V0 | props::V1 | props::GENERIC | props::VIEWS_OWNED | props::VIEWS_BEHIND | props::MAY_BE_TASKS;
