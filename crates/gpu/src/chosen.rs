@@ -1,5 +1,7 @@
-use dream_ir::cfg::Cfg;
-use dream_ir::{BinOp, Block, CastOp, Def, Function, Hint, Inst, Mem, Target, Term, Type, UnOp};
+use dream_base::Span;
+use dream_ir::cfg::{Cfg, Loops};
+use dream_ir::{BinOp, Block, CastOp, Def, Function, Hint, Inst, Mem, Target, Term, Type, UnOp, Value};
+use dream_opt::loops::edit::Emit;
 
 const MOST_WORK: u32 = 8;
 const MOST_CHOSEN: usize = 4;
@@ -83,5 +85,45 @@ pub fn choose_without_branches(f: &mut Function) {
             let args = f.vals.extend(args);
             f.blocks[b].term = Term::Jump(Target { block: a.block, args });
         }
+    }
+}
+
+pub fn go_where_it_leads(f: &mut Function) {
+    let cfg = Cfg::compute(f);
+    let loops = Loops::compute(f, &cfg);
+    let on = |f: &Function, t: Target| -> Option<Target> {
+        let b = &f.blocks[t.block];
+        let Term::Jump(next) = b.term else { return None };
+        let is_passed = b.insts.is_empty() && b.params.is_empty() && !b.cold && cfg.preds[t.block].len() > 1;
+        (is_passed && !next.args.is_empty() && !cfg.dominates(next.block, t.block) && loops.of[t.block] == loops.of[next.block]).then_some(next)
+    };
+    for &b in &cfg.rpo {
+        let Term::Br { cond, then, els, hint } = f.blocks[b].term else { continue };
+        let is_here = |t: Target| loops.of[t.block] == loops.of[b];
+        let (x, y) = (on(f, then).filter(|_| is_here(then)), on(f, els).filter(|_| is_here(els)));
+        if x.is_none() && y.is_none() {
+            continue;
+        }
+        let (then, els) = (x.unwrap_or(then), y.unwrap_or(els));
+        f.blocks[b].term = Term::Br { cond, then, els, hint };
+        if then.block != els.block {
+            continue;
+        }
+        let pairs: Vec<(Value, Value)> = f.vals[then.args].iter().copied().zip(f.vals[els.args].iter().copied()).collect();
+        if !pairs.iter().all(|(x, _)| matches!(f.ty(*x), Type::F32 | Type::I32 | Type::B1)) {
+            continue;
+        }
+        let mut e = Emit::new(f, Span::NONE);
+        let args: Vec<Value> = pairs.into_iter().map(|(x, y)| {
+            let ty = e.f.ty(x);
+            match (e.f.as_iconst(x), e.f.as_iconst(y)) {
+                _ if x == y => x,
+                (Some(1), Some(0)) if ty == Type::I32 => e.cast(CastOp::Zext, ty, cond),
+                _ => e.select(cond, x, y),
+            }
+        }).collect();
+        let to = e.target(then.block, &args);
+        e.append_to(b);
+        f.blocks[b].term = Term::Jump(to);
     }
 }

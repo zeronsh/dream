@@ -1253,3 +1253,41 @@ b4(v8: i32):
         }
     }
 }
+
+#[test]
+fn ways_that_only_carry_a_number_meet_where_it_is_used() {
+    let text = "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = load.i32 v0 + 4 align 4
+  v3 = iconst.i32 1
+  v4 = iconst.i32 0
+  v5 = iconst.i32 7
+  v6 = and v1, v5
+  v7 = iconst.i64 0
+  v8 = cmp.ult v6, v2
+  br v8, b3, b1
+b1:
+  v9 = xor v1, v2
+  v10 = cmp.eq v9, v5
+  br v10, b2, b4
+b2:
+  v11 = zext.i64 v6
+  v12 = addr v0 + v11 * 4 + 32
+  v13 = load.i32 v12 + 0 align 4
+  v14 = cmp.eq v13, v3
+  br v14, b3, b4
+b3:
+  jump b5(v3)
+b4:
+  jump b5(v4)
+b5(v15: i32):
+  store v15, v0 + 64 align 4
+  ret v7
+}
+";
+    agrees(text);
+    let Code::Text(made) = common::written(text, &Target::Text(Tongue::Wgsl), Way::Optimized) else { unreachable!() };
+    assert!(!made.contains("way"), "{made}");
+    assert_eq!(made.matches("if (").count(), 2, "{made}");
+}

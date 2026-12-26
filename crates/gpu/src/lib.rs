@@ -351,6 +351,7 @@ pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> 
             b.term = Term::Jump(then);
         }
     });
+    chosen::go_where_it_leads(&mut f);
     numbers::take_no_more_than_there_is(&mut f);
     chosen::choose_without_branches(&mut f);
     let shares = meet::meets(&module, &f);
