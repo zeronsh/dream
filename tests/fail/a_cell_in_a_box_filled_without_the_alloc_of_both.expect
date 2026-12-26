@@ -1,0 +1,8 @@
+error[E0505]: this stores memory of `Alloc` in `l`, which the caller keeps
+ --> tests/fail/a_cell_in_a_box_filled_without_the_alloc_of_both.dream:6:27
+  |
+6 | fn boxed(l: Box<Lists>) { l.at.set(l.all) }
+  |                           ^^^^^^^^^^^^^^^
+  = nothing says that both have their memory from the same `Alloc`: write `needs Alloc` at `boxed`
+
+1 error; `dream explain E0505` tells more

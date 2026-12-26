@@ -229,7 +229,7 @@ error[E0505]: this stores memory of `Alloc` in `outer`, which the caller keeps
     |
 183 |     inner.send(move q)?
     |     ^^^^^^^^^^^^^^^^^^
-    = the signature has to say it: `from Alloc` after the type of `outer`
+    = nothing says that both have their memory from the same `Alloc`: write `needs Alloc` at `case_bad17`
 
 error[E0519]: this puts memory into `inner` that is not from the `Alloc` it was made with
    --> tests/fail/packages/answers_between_allocs.dream:193:5

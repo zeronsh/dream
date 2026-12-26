@@ -1,0 +1,14 @@
+use std.box.Box
+use std.refs.Ref
+
+struct Lists { at: Ref<[Ref<usize>]>, all: [Ref<usize>] }
+
+fn boxed(l: Box<Lists>) { l.at.set(l.all) }
+
+fn with_alloc(l: Box<Lists>)
+    needs Alloc
+{
+    l.at.set(l.all)
+}
+
+fn main() {}

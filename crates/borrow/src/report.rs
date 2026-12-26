@@ -720,6 +720,9 @@ impl<'a> Checker<'a> {
         if source == Origin::ALLOC && self.checks_contract && into == 0 && self.sig.is_some_and(|s| s.has_self) && !Flows::contract(self.p, self.def).1 {
             return d.note("a caller who only knows the trait cannot see that memory of its `Alloc` goes into something `self` leads to: write `mut self` in the trait and here, take what is filled as a parameter of its own, or do it in a method of the type itself, which is called directly".to_string());
         }
+        if source == Origin::ALLOC && into < Origin::ERROR && self.sig.is_some_and(|s| !s.needs.iter().any(|n| self.is_alloc(*n))) {
+            return d.note(format!("nothing says that both have their memory from the same `Alloc`: write `needs Alloc` at `{}`", self.p.defs[self.def].name));
+        }
         if source == Origin::ALLOC {
             let own = if into >= Origin::ERROR { 0 } else { 1 << into };
             let clause = self.clause(self.flow.and_then(|f| f.sources(into)).unwrap_or(0) & !own | source);
