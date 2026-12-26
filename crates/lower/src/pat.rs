@@ -1317,24 +1317,20 @@ fn relate(chosen: Test, t: Test, l: Lay) -> Relation {
 }
 
 pub fn locals_of(b: &Body, p: PatId, out: &mut Vec<LocalId>) {
+    binds(b, p, &mut |l| {
+        if !out.contains(&l) {
+            out.push(l);
+        }
+        false
+    });
+}
+pub fn binds(b: &Body, p: PatId, one: &mut impl FnMut(LocalId) -> bool) -> bool {
     match b.pats[p].kind {
-        PatKind::Bind { local, sub } => {
-            if !out.contains(&local) {
-                out.push(local);
-            }
-            if sub.is_some() {
-                locals_of(b, sub, out);
-            }
-        }
-        PatKind::Variant { fields, .. } | PatKind::Struct { fields } => b.field_pats[fields].iter().for_each(|f| locals_of(b, f.1, out)),
-        PatKind::Tuple(l) | PatKind::Or(l) | PatKind::IterSeq { items: l, .. } => b.pat_lists[l].iter().for_each(|p| locals_of(b, *p, out)),
-        PatKind::ErrorCase { pat, .. } => locals_of(b, pat, out),
-        PatKind::Seq { before, rest, has_rest, after } => {
-            b.pat_lists[before].iter().chain(&b.pat_lists[after]).for_each(|p| locals_of(b, *p, out));
-            if has_rest && rest.is_some() {
-                locals_of(b, rest, out);
-            }
-        }
-        PatKind::Error | PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => {}
+        PatKind::Bind { local, sub } => one(local) || sub.is_some() && binds(b, sub, one),
+        PatKind::Variant { fields, .. } | PatKind::Struct { fields } => b.field_pats[fields].iter().any(|f| binds(b, f.1, one)),
+        PatKind::Tuple(l) | PatKind::Or(l) | PatKind::IterSeq { items: l, .. } => b.pat_lists[l].iter().any(|p| binds(b, *p, one)),
+        PatKind::ErrorCase { pat, .. } => binds(b, pat, one),
+        PatKind::Seq { before, rest, has_rest, after } => b.pat_lists[before].iter().chain(&b.pat_lists[after]).any(|p| binds(b, *p, one)) || has_rest && rest.is_some() && binds(b, rest, one),
+        PatKind::Error | PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => false,
     }
 }

@@ -337,6 +337,11 @@ impl Ssa {
     pub fn reached(&self, j: JoinId) -> bool {
         !self.joins[j.0 as usize].edges.is_empty()
     }
+    pub fn make_room(&mut self, insts: usize) {
+        self.f.insts.raw.reserve(insts);
+        self.f.spans.raw.reserve(insts);
+        self.f.values.raw.reserve(insts);
+    }
     fn record(&mut self, j: JoinId, block: Block, succ: u32, args: &[Value]) {
         let e = self.next_epoch();
         let (mark, vars, depth) = {

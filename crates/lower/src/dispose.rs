@@ -477,12 +477,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.eval_with(owned, c.body, dst)
     }
     fn takes_out(&mut self, pat: PatId) -> bool {
-        let mut found = vec![];
-        self.pattern_locals(pat, &mut found);
-        found.into_iter().any(|l| {
-            let (kind, ty) = (self.body().locals[l].kind, self.body().locals[l].ty);
-            let ty = self.mono(ty);
-            kind == LocalKind::Var && self.cx.owns(ty) != Owns::Nothing
+        let body = self.body();
+        crate::pat::binds(body, pat, &mut |l| {
+            let ty = self.mono(body.locals[l].ty);
+            body.locals[l].kind == LocalKind::Var && self.cx.owns(ty) != Owns::Nothing
         })
     }
     pub fn held_by_condition(&mut self, cond: ExprId) -> Vec<LocalId> {

@@ -182,6 +182,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.active.push(key.def);
         let body = self.body();
+        self.b.make_room(body.exprs.len());
         let compares_whole = self.cx.p.impls.get(&self.cx.p.defs[key.def].parent).is_some_and(|i| matches!(i.of, ImplOf::Trait(t) if t.def == self.cx.lang.eq));
         let before = self.b.f.insts.len();
         self.marked(Mark::Enters, |s| {

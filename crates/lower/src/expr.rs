@@ -1450,10 +1450,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     fn may_start(&mut self, pat: PatId) -> bool {
-        let mut bound = vec![];
-        self.pattern_locals(pat, &mut bound);
-        bound.into_iter().any(|l| {
-            let local = &self.body().locals[l];
+        let body = self.body();
+        crate::pat::binds(body, pat, &mut |l| {
+            let local = &body.locals[l];
             local.mutable && local.ty.has(flags::OPAQUE | flags::PARAM) && self.mono(local.ty).has(flags::OPAQUE)
         })
     }

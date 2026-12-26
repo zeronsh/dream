@@ -841,17 +841,19 @@ impl Scan<'_> {
         }
     }
     fn takes(&self, pat: PatId) -> bool {
-        let mut found = vec![];
-        crate::pat::locals_of(self.b, pat, &mut found);
-        found.into_iter().map(|l| &self.b.locals[l]).any(|l| l.kind == LocalKind::Var && !dream_sema::resolve::is_copy(self.program, l.ty))
+        crate::pat::binds(self.b, pat, &mut |l| {
+            let local = &self.b.locals[l];
+            local.kind == LocalKind::Var && !dream_sema::resolve::is_copy(self.program, local.ty)
+        })
     }
     fn may_own(&self, s: &Stmt) -> bool {
         matches!(s.kind, StmtKind::Let { init, els, mode: Mode::Move, .. } if init.is_some() && els.is_none())
     }
     fn outlasts(&mut self, pat: PatId) {
-        let mut found = vec![];
-        crate::pat::locals_of(self.b, pat, &mut found);
-        found.into_iter().for_each(|l| _ = self.info.lasting.insert(l.0 as usize));
+        crate::pat::binds(self.b, pat, &mut |l| {
+            self.info.lasting.insert(l.0 as usize);
+            false
+        });
     }
     fn look(&mut self, mut e: ExprId, reads: bool) {
         loop {
