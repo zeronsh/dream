@@ -36,18 +36,22 @@ mod tests {
             return [some, others].into_iter().for_each(compare);
         }
         let (session, _) = dream_sema::Session::new(&loaded.asts, &loaded.sources);
+        let module_of = |at: usize| loaded.sources.files[loaded.asts[at].file.0.0 as usize].module.clone();
+        let roots: Vec<usize> = (0..files.len()).map(|i| (0..loaded.asts.len()).find(|at| module_of(*at) == format!("p{i}")).unwrap()).collect();
+        let reached = crate::programs::Reached::new(&loaded.sources, &loaded.asts, &roots).files;
         for (i, file) in files.iter().enumerate() {
             let module = format!("p{i}");
+            let modules = reached[i].0.iter().map(module_of).collect();
             let name = format!("{module}.main");
             let main = program.fns.keys().copied().find(|d| program.path(*d) == name);
             assert!(main.is_some(), "{}", file.display());
             let of_this = |p: &Program| {
                 let mut p = p.clone();
-                crate::programs::narrow(&mut p, main, &[module.clone()].into_iter().collect());
+                crate::programs::narrow(&mut p, main, &modules);
                 p
             };
             let mut sources = loaded.sources.clone();
-            let is_other = |m: &str| m != module && !m.starts_with("std.") && m != "std";
+            let is_other = |m: &str| !modules.contains(m) && !m.starts_with("std.") && m != "std";
             std::sync::Arc::make_mut(&mut sources.files).iter_mut().filter(|f| is_other(&f.module)).for_each(|f| f.path = PathBuf::new());
             let (eager, untested) = dream_lower::lower(&of_this(&program), &sources, Default::default());
             let (late, diags) = dream_lower::lower_with(&of_this(session.program()), &session, &sources, Default::default());

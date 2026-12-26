@@ -195,7 +195,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if wants_a_heap {
             crate::told::tell(Diag::warning(GROWS, Span::NONE, ""));
         }
-        if may_warn {
+        if may_warn && (by.is_none() || cx.is_kept_in_a_program_with(def)) {
             self.warn_of_growth(def, e, by, has_turns);
         }
     }

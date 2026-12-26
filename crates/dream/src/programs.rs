@@ -38,11 +38,11 @@ pub fn folder(o: &Options, root: &Path) -> PathBuf {
     o.output.clone().unwrap_or_else(own)
 }
 
-struct Reached {
-    files: Vec<(BitSet, Vec<usize>)>,
+pub struct Reached {
+    pub files: Vec<(BitSet, Vec<usize>)>,
 }
 impl Reached {
-    fn new(sources: &SourceMap, asts: &[Sheet], roots: &[usize]) -> Reached {
+    pub fn new(sources: &SourceMap, asts: &[Sheet], roots: &[usize]) -> Reached {
         let module = |i: usize| sources.files.get(asts[i].file.0.0 as usize).map(|f| &f.module[..]);
         let by_name: FxHashMap<&str, usize> = (0..asts.len()).filter_map(|i| Some((module(i)?, i))).collect();
         let next = par::par_map(asts.len(), 16, |i| {
@@ -307,8 +307,8 @@ pub fn narrow(p: &mut Program, main: Option<DefId>, modules: &FxHashSet<String>)
     p.impls.remove_all(&gone);
     p.impl_index.values_mut().for_each(|l| l.retain(|d| !dead.contains(d)));
     p.impl_cache = Default::default();
-    let of_c: Vec<DefId> = p.of_c().map(|f| f.0).filter(|d| is_other(p, *d)).collect();
-    p.fns.remove_all(&of_c);
+    let functions: Vec<DefId> = p.fns.iter_from(p.library.fns).map(|f| *f.0).filter(|d| is_other(p, *d)).collect();
+    p.fns.remove_all(&functions);
     let laws: Vec<DefId> = p.laws.keys().copied().filter(|d| is_other(p, *d)).collect();
     p.laws.remove_all(&laws);
     let lengths: Vec<_> = p.lengths.iter().copied().filter(|l| !is_other(p, l.0)).collect();

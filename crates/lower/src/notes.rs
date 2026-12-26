@@ -8,6 +8,7 @@ use dream_base::{FxHashMap, FxHashSet};
 use dream_sema::resolve;
 use dream_thir::reads::{Read, Reads, What, note, separately};
 use dream_thir::{Bound, DefId, TraitRef, Ty, TyKind, Tys, subst_tys};
+use std::collections::BTreeSet;
 use std::hash::{BuildHasher, BuildHasherDefault};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -23,6 +24,7 @@ pub(crate) enum Question {
     SomeKeep,
     SomeMakeByHand,
     WhoKeeps,
+    ModulesOf(DefId),
     Does(Asked, Code),
     IsTidy(DefId, bool),
     LetsGo(DefId, Tys),
@@ -37,6 +39,7 @@ pub(crate) enum Answer {
     LetGo(Arc<LetGo>),
     Drops(Arc<Drops>),
     Who(Option<DefId>),
+    Modules(Arc<BTreeSet<DefId>>),
 }
 impl Answer {
     fn is_yes(&self) -> bool {
@@ -122,6 +125,7 @@ impl Cx<'_> {
             Question::SomeKeep => Answer::Yes(self.finds_some_that_keep()),
             Question::SomeMakeByHand => Answer::Yes(self.finds_some_that_make_by_hand()),
             Question::WhoKeeps => Answer::Who(self.finds_who_keeps()),
+            Question::ModulesOf(main) => Answer::Modules(Arc::new(self.find_modules_of(main))),
             Question::Does(asked, code) => self.find_a_way(asked, code),
             Question::IsTidy(d, marks) => Answer::Yes(self.finds_it_tidy(d, marks)),
             Question::LetsGo(d, args) => Answer::Yes(self.finds_it_lets_go(d, args)),
@@ -152,6 +156,11 @@ impl Cx<'_> {
 
     pub(crate) fn who_keeps(&self) -> Option<DefId> {
         let Answer::Who(found) = self.ask(Question::WhoKeeps) else { unreachable!() };
+        found
+    }
+
+    pub(crate) fn modules_of(&self, main: DefId) -> Arc<BTreeSet<DefId>> {
+        let Answer::Modules(found) = self.ask(Question::ModulesOf(main)) else { unreachable!() };
         found
     }
 

@@ -573,6 +573,39 @@ fn a_length_that_an_implementation_of_one_program_says_is_not_asked_for_in_the_o
 }
 
 #[test]
+fn what_one_program_hides_or_starts_changes_nothing_in_the_others() {
+    const COUNTS: &str = "fn yes() -> bool { true }\n\nfn count(f: static fn() -> bool, all: Vec<String>) -> usize { if f() { all.len } else { 0 } }\n\nfn main() needs Out, Alloc {\n    let f: static fn() -> bool = yes\n    var (sum, last) = (0usize, \"\".to_string())\n    for i in 0..50usize {\n        let all: Vec<String> = (0..20usize).map(|k| \"{i} {k}\".to_string()).collect()\n        sum += count(f, all)\n        if i % 10 == 0 { last = \"at {i}\".to_string() }\n    }\n    Out.println(\"{sum} {last}\")\n}\n";
+    const HIDES: &str = "@trusted\n\nuse std.intrinsics.ptr_to_int\n\nstruct Kept { at: usize }\n\nfn hide(p: ptr<u32>) -> Kept { Kept { at: ptr_to_int(p) } }\n\nfn main() needs Out, shared Alloc {\n    let all = [1u32, 2].par_map(|x| x + 1)\n    Out.println(\"{all[0] + all[1]}\")\n}\n";
+    let p = Place::empty("apart");
+    p.write("dream.toml", "[workspace]\nmembers = [\"apps\"]\n");
+    p.write("apps/counts/main.dream", COUNTS);
+    p.write("apps/hides/main.dream", HIDES);
+    for how in ["check", "check", "build"] {
+        let said = p.succeeds("", &[how, "."]);
+        assert!(!said.contains("W0524"), "{how}: {said}");
+    }
+    for how in ["--debug", "--release"] {
+        let said = p.succeeds("", &["build", ".", "--no-cache", how]);
+        assert!(!said.contains("W0524"), "{said}");
+        let alone = p.folder.join("alone").with_added_extension(std::env::consts::EXE_EXTENSION);
+        p.succeeds("", &["build", "apps/counts", how, "-o", alone.to_str().unwrap()]);
+        assert!(std::fs::read(&alone).unwrap() == std::fs::read(p.built("counts")).unwrap(), "{how}");
+        assert_eq!((p.runs("counts"), p.runs("hides")), ("1000 at 40\n".into(), "5\n".into()));
+    }
+    p.write("dream.toml", "[workspace]\nmembers = [\"packages\", \"apps\"]\n");
+    p.package("keeps", &HIDES[..HIDES.find("fn main").unwrap()].replace("fn hide", "pub fn hide").replace("struct Kept { at", "pub struct Kept { pub at"));
+    for how in ["check", "build", "check"] {
+        let said = p.succeeds("", &[how, "."]);
+        assert!(!said.contains("W0524"), "{how}: {said}");
+    }
+    p.write("apps/both/main.dream", &format!("@trusted\n\nuse keeps.hide\nuse std.intrinsics.slice_ptr\n\nfn is_there() -> bool {{\n    let one = [1u32]\n    hide(slice_ptr(one[..])).at > 0\n}}\n\n{}", COUNTS.replace("    let f:", "    Out.println(\"{is_there()}\")\n    let f:")));
+    for how in ["check", "build"] {
+        let said = p.succeeds("", &[how, ".", "--accept-assume"]);
+        assert!(said.contains("W0524") && said.contains("apps/both/main.dream") && !said.contains("apps/counts/main.dream"), "{how}: {said}");
+    }
+}
+
+#[test]
 fn a_program_is_the_same_whether_it_is_built_alone_or_with_all_others() {
     let p = Place::new("alone");
     p.write("packages/core/src/core.proof.dream", "ghost fn nothing() {}\n");

@@ -11,6 +11,7 @@ use dream_borrow::{Homes, Leaving, Noticed, Outlives, Whose};
 use dream_ir::{Cc, Hint, Type, Value};
 use dream_thir::reads::{Read, Reads, What, note, replay, separately, tracked};
 use dream_thir::*;
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, OnceLock};
 
 const MOST_TYPES: usize = 60;
@@ -607,6 +608,32 @@ impl<'a> Cx<'a> {
     }
     pub(crate) fn finds_some_that_keep(&self) -> bool {
         self.may_keep().any(|d| self.keeps_by_hand(d))
+    }
+    pub(crate) fn find_modules_of(&self, main: DefId) -> BTreeSet<DefId> {
+        let p = self.p;
+        let mut functions: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+        p.fns.iter_from(p.library.fns).for_each(|(d, _)| functions.entry(p.module_of(*d)).or_default().push(*d));
+        let (mut found, mut work) = (BTreeSet::new(), vec![p.module_of(main)]);
+        while let Some(module) = work.pop() {
+            if !found.insert(module) {
+                continue;
+            }
+            note(Read::around(module));
+            for b in functions.get(&module).into_iter().flatten().filter_map(|d| self.bodies.body(*d)) {
+                for x in b.exprs.iter() {
+                    let named = match x.kind {
+                        ExprKind::Call { callee: Callee::Fn { def, .. }, .. } | ExprKind::FnItem(def, _) => Some(def),
+                        _ => None,
+                    };
+                    work.extend(named.into_iter().chain(x.ty.as_adt().map(|a| a.0)).filter(|d| !p.is_std(*d)).map(|d| p.module_of(d)).filter(|m| !found.contains(m)));
+                }
+            }
+        }
+        found
+    }
+    pub(crate) fn is_kept_in_a_program_with(&self, def: DefId) -> bool {
+        let p = self.p;
+        p.mains.is_empty() || p.mains.iter().map(|m| self.modules_of(*m)).any(|of| of.contains(&p.module_of(def)) && self.may_keep().any(|d| of.contains(&p.module_of(d)) && self.keeps_by_hand(d)))
     }
     pub(crate) fn finds_some_that_make_by_hand(&self) -> bool {
         let is_declared = |d: DefId| self.p.fns.get(&d).is_some_and(|s| s.c.is_some());
