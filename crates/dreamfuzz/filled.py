@@ -94,7 +94,9 @@ MADE = {
         ("{ let c = text(9); x.change(|mut v| v.push(c.clone())); x.read(|v| v.len) }", True, True, lambda x, y: grown(x, 9)),
     ],
 }
-SHAPES = ["plain", "loop", "closure", "moved", "each", "method", "changing", "option", "tuple", "list", "slice", "record", "generic", "again", "each_other", "any", "service", "way", "given", "caught", "fold"]
+SHAPES = ["plain", "loop", "closure", "moved", "each", "method", "changing", "option", "tuple", "list", "slice", "record", "generic", "again", "each_other", "any", "service", "way", "given", "caught", "fold", "lazily", "yielded", "kept", "default", "failed"]
+QUIET = ["shown", "equal", "less", "added"]
+SHAPES = [s for s in (SHAPES + QUIET) if s not in os.environ.get("WITHOUT", "").split()]
 
 
 class Case:
@@ -107,6 +109,7 @@ class Case:
         self.wrong = self.near if short is None else short
         f = self.name("put")
         self.out.append(f"fn {f}(x: {self.t}, y: {self.t}) -> usize{self.needs(needs)} {{ {body} }}")
+        self.after = []
         self.call, self.allocates = lambda x, y: f"{f}({x}, {y})", needs
         self.shapes = [r.choice(SHAPES) for _ in range(r.randint(0, 4))]
         for shape in self.shapes:
@@ -121,6 +124,8 @@ class Case:
         return f" needs {', '.join(all_)}" if all_ else ""
 
     def wrap(self, shape):
+        if shape in QUIET and self.allocates:
+            shape = "plain"
         f, t, before, n = self.name("go"), self.t, self.call, self.needs(self.allocates)
         inner, both = before("x", "y"), f"x: {t}, y: {t}"
         call = lambda x, y: f"{f}({x}, {y})"
@@ -194,6 +199,49 @@ class Case:
         elif shape == "caught":
             add(f"fn {f}_may({both}) -> usize{n} fails usize {{ let r = {inner}; if r == 77777 {{ fail r }}; r }}")
             add(f"fn {f}({both}) -> usize{n} {{ {f}_may(x, y) catch {{ e => e }} }}")
+        elif shape == "lazily":
+            add(f"fn {f}({both}) -> usize{n} {{ [1usize].iter().map(|_| {inner}).sum() }}")
+        elif shape == "yielded":
+            add(f"fn {f}_all({both}) -> Iter<usize>{n} {{ yield {inner} }}")
+            add(f"fn {f}({both}) -> usize{n} {{ var r = 0usize; for v in {f}_all(x, y) {{ r += v }}; r }}")
+        elif shape == "kept":
+            s = self.name("Keeps")
+            add(f"struct {s} {{ f: move fn({t}, {t}) -> usize{n} }}")
+            add(f"fn {f}_run(k: {s}, {both}) -> usize{n} {{ (k.f)(x, y) }}")
+            add(f"fn {f}({both}) -> usize{n} {{ let k = {s} {{ f: move |x, y| {inner} }}; {f}_run(k, x, y) }}")
+        elif shape == "default":
+            s, h = self.name("Gives"), self.held()
+            add(f"trait {s}T {{ fn first(self) -> {h}; fn other(self) -> {h}; fn go(self) -> usize{n} {{ {before('self.first()', 'self.other()')} }} }}")
+            add(f"struct {s} {{ x: {h}, y: {h} }}")
+            add(f"impl {s}T for {s} {{ fn first(self) -> {h} {{ self.x }}; fn other(self) -> {h} {{ self.y }} }}")
+            add(f"fn {f}({both}) -> usize{n} {{ {s} {{ x, y }}.go() }}")
+        elif shape == "failed":
+            s = self.name("Why")
+            add(f"struct {s} {{ x: {self.held()}, y: {self.held()} }}")
+            add(f"struct {s}So {{ r: usize }}")
+            add(f"impl From<{s}> for {s}So {{ fn from(move e: {s}) -> {s}So{n} {{ {s}So {{ r: {before('e.x', 'e.y')} }} }} }}")
+            add(f"fn {f}_fails({both}) -> usize fails {s} {{ fail {s} {{ x, y }} }}")
+            add(f"fn {f}_on({both}) -> usize{n} fails {s}So {{ {f}_fails(x, y)? }}")
+            add(f"fn {f}({both}) -> usize{n} {{ {f}_on(x, y) catch {{ e => e.r }} }}")
+        elif shape in QUIET:
+            s, h = self.name("Of"), self.held()
+            add(f"struct {s} {{ x: {h}, n: usize = 0 }}")
+            runs = before("self.x", "other.x")
+            if shape == "shown":
+                add(f"struct {s}Two {{ x: {h}, y: {h} }}")
+                add(f"impl Display for {s}Two {{ fn fmt(self, mut out: Fmt) {{ let r = {before('self.x', 'self.y')}; if r == 77777 {{ out.write(\"z\") }}; out.write(\"a\") }} }}")
+                add(f"fn {f}({both}) -> usize needs Alloc {{ let s = {s}Two {{ x, y }}; let t = \"{{s}}\"; t.len }}")
+                self.allocates = True
+            elif shape == "added":
+                add(f"impl Add for {s} {{ fn add(self, other: {s}) -> {s} {{ let n = {runs}; {s} {{ x: self.x, n }} }} }}")
+                add(f"fn {f}({both}) -> usize {{ let a = {s} {{ x }}; let b = {s} {{ x: y }}; (a + b).n }}")
+            else:
+                add(f"impl Eq for {s} {{ fn eq(self, other: {s}) -> bool {{ {runs if shape == 'equal' else '1'} == 77777 }} }}")
+                if shape == "less":
+                    add(f"impl Ord for {s} {{ fn cmp(self, other: {s}) -> Ordering {{ if {runs} == 77777 {{ Greater }} else {{ Less }} }} }}")
+                add(f"fn {f}({both}) -> usize {{ let a = {s} {{ x }}; let b = {s} {{ x: y }}; if a {'==' if shape == 'equal' else '>'} b {{ 9 }} else {{ 1 }} }}")
+            if shape != "added":
+                self.after.append(1)
         self.call = call
 
     def held(self):
@@ -211,7 +259,7 @@ class Case:
     def value(self):
         x, far = Cell(self.kind, 1), Cell(self.kind, 2)
         r = self.does(x, Cell(self.kind, 3) if self.near else far)
-        return r + JUNK + x.seen() + far.seen()
+        return (self.after or [r])[-1] + JUNK + x.seen() + far.seen()
 
 
 def written(path, cases):
