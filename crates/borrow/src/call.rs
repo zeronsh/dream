@@ -911,8 +911,8 @@ impl<'a> Checker<'a> {
             site.services = self.union(site.services, views);
         }
     }
-    fn without_what_none_gave(&mut self, v: Val, t: Ty, contract: &Flow) -> Val {
-        if contract.tells.handles || contract.tells.result || !self.s.tokens.has_ties() || !(Builder { p: self.p, props: &mut self.s.props }).holds_only_what_is_given(t) {
+    fn without_what_none_gave(&mut self, v: Val, t: Ty) -> Val {
+        if !self.s.tokens.has_ties() || !(Builder { p: self.p, props: &mut self.s.props }).holds_only_what_is_given(t) {
             return v;
         }
         let Some(sig) = self.sig else { return v };
@@ -1030,7 +1030,7 @@ impl<'a> Checker<'a> {
             ok = self.join(ok, v);
         }
         ok = self.tied(ok, t, &site, contract.tells.handles, contract.tells.result);
-        ok = self.without_what_none_gave(ok, t, contract);
+        ok = self.without_what_none_gave(ok, t);
         site.exclusive = false;
         if matches!(callee, Callee::Fn { .. } | Callee::Trait { .. }) && self.is_iterator_next(self.callee) && matches!(self.pending[first].ty.kind(), TyKind::Opaque(..) | TyKind::Param(..)) {
             let v = self.pending[first].val;
@@ -1053,7 +1053,7 @@ impl<'a> Checker<'a> {
                 v.top = self.union(v.top, site.services);
             }
             v = self.tied(v, fails, &site, contract.tells.handles, contract.tells.result);
-            v = self.without_what_none_gave(v, fails, contract);
+            v = self.without_what_none_gave(v, fails);
             err = self.join(err, v);
         }
         if k & props::SHARED != 0 && k & props::O != 0 {

@@ -629,8 +629,13 @@ impl Builder<'_> {
             let lends = lends(m.ret) || items.is_some_and(lends);
             let gives = [m.ret].into_iter().chain(m.generator).chain(m.fails.iter().copied()).any(|t| b.holds_run(t));
             let takes = m.params.iter().skip(m.has_self as usize).any(|q| q.mode != Mode::Read && b.holds_run(q.ty));
+            let is_kept = |i: usize| i < 32 && m.from.iter().any(|o| o.from >> i & 1 != 0);
+            let asked = m.params.iter().enumerate().filter(|(i, _)| is_kept(*i)).filter_map(|(_, q)| callback_type(q.ty, &m.generics)).any(|f| {
+                let shown = f.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1);
+                [f.ret].into_iter().chain(f.fails.iter().copied()).chain(shown).any(|t| b.holds_run(t))
+            });
             let keeps = takes && !is_service && (gives || m.params.iter().any(|q| q.mode == Mode::Mut));
-            lends || keeps || (is_service || asks(&m.needs)) && gives
+            lends || keeps || asked && !is_service || (is_service || asks(&m.needs)) && gives
         })
     }
     fn ambient(&mut self, needs: &[Ty], gives_task: bool, gives_run: bool) -> Sources {

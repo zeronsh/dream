@@ -53,4 +53,26 @@ error[E0505]: this stores memory of this `provide` block in `out`, which the cal
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = a task in `out` may still run then: write the `provide` around the scope these tasks belong to, or give the block a scope of its own with `Io.scope(|mut tasks| ..)`, which waits for its tasks
 
-6 errors; `dream explain E0505` tells more
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_task_that_a_call_hands_back_ends_too_early.dream:150:5
+    |
+147 |         provide Log = Sum { all: [1] }
+    |                       ---------------- this handler serves only its `provide` block
+148 |         begin(mut kept)
+    |         --------------- `the handler` ends with this block
+149 |     }
+150 |     kept
+    |     ^^^^
+    = what needs the handler, or holds memory of it, has to end inside the block
+
+error[E0504]: the result needs a handler that ends with this `provide` block
+   --> tests/fail/a_task_that_a_call_hands_back_ends_too_early.dream:150:5
+    |
+147 |         provide Log = Sum { all: [1] }
+    |                       ---------------- the handler comes from here
+...
+150 |     kept
+    |     ^^^^
+    = let the caller provide the service (add it to `needs`), or collect the result inside the block
+
+8 errors; `dream explain E0505` tells more
