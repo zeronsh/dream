@@ -417,11 +417,11 @@ class Case:
         maker = r.choice(MAKERS)
         whole = lambda x, y: make(value(x, y)) if make else f"Ref.new({value(x, y)})"
         if shape == "in_lock_pushed":
-            whole = lambda x, y: f"{{ let l: {cell} = Lock.new([{x}].to_vec()); l.change(|mut v| v.push({y})); l }}"
+            whole = lambda x, y: f"{{ let b = {y}; let l: {cell} = Lock.new([{x}].to_vec()); l.change(|mut v| v.push(b)); l }}"
         if maker == "later" and shape in ("in_struct", "in_duo", "in_cells"):
             first = whole
             at = ".at(0)" if shape == "in_cells" else ""
-            whole = lambda x, y: f"{{ let a = {x}; let c = {first('a', 'a')}; c{at}.y = {y}; c }}"
+            whole = lambda x, y: f"{{ let own_x = {x}; let own_y = {y}; let c = {first('own_x', 'own_x')}; c{at}.y = own_y; c }}"
         elif maker == "generic" and make is None:
             whole = lambda x, y: f"made_of({value(x, y)})"
         needs = self.needs(True, "Io" if shape == "in_channel" else "")
