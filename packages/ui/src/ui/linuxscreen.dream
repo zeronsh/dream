@@ -480,6 +480,7 @@ fn wait_beside_gifts(d: Hub, file: i32, limit: u64, mut waited: Result<(), IoErr
 {
     if asked(d, |w| w.gifts().len) == 0 { return }
     var watched: Vec<u64> = [file as u32 as u64 | 1 << 32]
+    defer watched.free()
     asked(d, |w| for g in w.gifts() { watched.push(g.file as u32 as u64 | 4 << 32) })
     waited = Some(match try wait_for_any(slice_ptr(watched).address(), watched.len, limit) {
         Ok(_) => Ok(())
