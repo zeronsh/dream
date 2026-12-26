@@ -44,7 +44,9 @@ false_numbers_lists_and_variants 4386
 false_products 47027646
 false_quotients_and_bits 2360
 false_segments 36198614
+false_words_of_functions_that_may_not_end 2647
 functions_that_check_something 10161
+functions_with_loops_keep_their_word 204
 ghosts_with_invariants 14971
 hidden 16533
 induction 50589743

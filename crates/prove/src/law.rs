@@ -20,10 +20,17 @@ pub struct Answer {
     met_a_cycle: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Asked {
+    IsLawful,
+    Terminates,
+    GivesAValue,
+}
+
 #[derive(Default)]
 struct Asking {
-    open: Vec<DefId>,
-    meanwhile: Answers,
+    open: Vec<(Asked, DefId)>,
+    meanwhile: FxHashMap<(Asked, DefId), Answer>,
     met_a_cycle: bool,
 }
 
@@ -31,20 +38,20 @@ thread_local! {
     static ASKING: RefCell<Asking> = RefCell::default();
 }
 
-fn once(known: &std::sync::Mutex<Answers>, d: DefId, f: impl FnOnce() -> bool) -> bool {
+pub fn once(known: &std::sync::Mutex<Answers>, asked: Asked, d: DefId, f: impl FnOnce() -> bool) -> bool {
     let from_outside = ASKING.with_borrow(|a| a.open.is_empty());
     let known_for_all = || known.lock().unwrap().get(&d).filter(|a| from_outside || !a.met_a_cycle).cloned();
-    if let Some(a) = known_for_all().or_else(|| ASKING.with_borrow(|a| a.meanwhile.get(&d).cloned())) {
+    if let Some(a) = known_for_all().or_else(|| ASKING.with_borrow(|a| a.meanwhile.get(&(asked, d)).cloned())) {
         replay(&a.reads);
         ASKING.with_borrow_mut(|x| x.met_a_cycle |= a.met_a_cycle && !from_outside);
         return a.holds;
     }
     let around = ASKING.with_borrow_mut(|a| {
-        if a.open.contains(&d) {
+        if a.open.contains(&(asked, d)) {
             a.met_a_cycle = true;
             return None;
         }
-        a.open.push(d);
+        a.open.push((asked, d));
         Some(std::mem::take(&mut a.met_a_cycle))
     });
     let Some(around) = around else { return false };
@@ -60,7 +67,7 @@ fn once(known: &std::sync::Mutex<Answers>, d: DefId, f: impl FnOnce() -> bool) -
     if from_outside || !met_a_cycle {
         known.lock().unwrap().insert(d, answer);
     } else {
-        ASKING.with_borrow_mut(|a| a.meanwhile.insert(d, answer));
+        ASKING.with_borrow_mut(|a| a.meanwhile.insert((asked, d), answer));
     }
     holds
 }
@@ -86,7 +93,7 @@ pub fn lawful<'p>(sh: &'p Shared<'p>, im: DefId) -> bool {
         return true;
     }
     let sh = sh.p.impls[&im].methods.values().next().map_or(sh, |f| sh.as_wide_as_possible(*f));
-    once(&sh.lawful, im, || {
+    once(&sh.lawful, Asked::IsLawful, im, || {
         let i = &sh.p.impls[&im];
         let ImplOf::Trait(of) = i.of else { return false };
         let total = of.def == sh.ids.ord;
@@ -170,11 +177,11 @@ enum Measure {
 
 pub fn terminates<'p>(sh: &'p Shared<'p>, def: DefId) -> bool {
     let sh = sh.as_wide_as_possible(def);
-    once(&sh.terminates, def, || {
+    once(&sh.terminates, Asked::Terminates, def, || {
         let family = sh.family(def);
         let asked = ASKING.with_borrow_mut(|a| {
             let before = a.open.len();
-            a.open.extend(family.iter().filter(|d| **d != def));
+            a.open.extend(family.iter().filter(|d| **d != def).map(|d| (Asked::Terminates, *d)));
             before
         });
         let ends = ends(sh, &family);

@@ -1,6 +1,7 @@
 pub mod audit;
 mod ctx;
 mod discharge;
+mod ends;
 mod exec;
 mod infer;
 mod judge;
@@ -265,6 +266,7 @@ impl<'p> Prover<'p> {
         }
         self.ops.reset(bounds_of(sh.p, def), (sh.is_std(def) || sh.p.is_trusted(def)) && uses_pointers(body));
         self.ops.home = Some(sh.p.module_of(def));
+        self.ops.about = Some(def);
         self.engine.reset();
         self.engine.stats = Stats::default();
         if sh.p.defs[def].kind == DefKind::Law {

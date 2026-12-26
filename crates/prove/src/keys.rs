@@ -15,6 +15,7 @@ pub enum View {
     Contract,
     Whole,
     Deep,
+    Spoken,
 }
 
 pub type Node = (DefId, View);
@@ -44,7 +45,7 @@ fn place(d: DefId) -> usize {
     if d.is_none() { 0 } else { d.0 as usize + 1 }
 }
 fn place_of((d, view): Node) -> usize {
-    place(d) * 3 + view as usize
+    place(d) * 4 + view as usize
 }
 
 pub struct Key {
@@ -211,7 +212,7 @@ impl<'a, 'p> Keys<'a, 'p> {
         }
         match view {
             View::Contract => p.contract(def).into_iter().for_each(|b| d.contracts(b)),
-            View::Whole | View::Deep => p.body(def).into_iter().for_each(|b| d.body(b)),
+            View::Whole | View::Deep | View::Spoken => p.body(def).into_iter().for_each(|b| d.body(b)),
         }
         let (hash, mentions) = d.done();
         Own { hash, mentions, impls }
@@ -230,7 +231,7 @@ impl<'a, 'p> Keys<'a, 'p> {
 fn is_fixed(sh: &Shared, def: DefId) -> bool {
     sh.p.std_is_built_in && sh.is_std(def)
 }
-fn view(sh: &Shared, def: DefId, from: View) -> View {
+fn view(sh: &Shared, def: DefId, from: View, is_claimed: impl Fn() -> bool) -> View {
     if def == OF_USERS_FOR_STD || is_fixed(sh, def) {
         return View::Contract;
     }
@@ -238,15 +239,25 @@ fn view(sh: &Shared, def: DefId, from: View) -> View {
         _ if from == View::Deep || sh.p.defs[def].kind == DefKind::Law => View::Deep,
         Some(s) if s.flavor == FnFlavor::Ghost => View::Deep,
         Some(_) => match sh.info(def) {
+            _ if crate::ends::has_a_word(sh, def) && is_claimed() => View::Deep,
             FnInfo { inline: false, .. } => View::Contract,
             FnInfo { recursive: true, .. } => View::Deep,
+            _ if crate::ends::leads_to_a_word(sh, def) && is_claimed() => View::Spoken,
             _ => View::Whole,
         },
         None => View::Whole,
     }
 }
+fn is_claimed(sh: &Shared, (from, view): Node, d: DefId) -> bool {
+    match view {
+        _ if !sh.p.fns.contains_key(&from) => true,
+        View::Deep | View::Spoken => true,
+        View::Contract => crate::ends::named_in_contracts(sh, from).contains(&d),
+        View::Whole => crate::ends::named_in_claims(sh, from).contains(&d),
+    }
+}
 fn root(sh: &Shared, def: DefId) -> Node {
-    (def, if view(sh, def, View::Whole) == View::Deep { View::Deep } else { View::Whole })
+    (def, if view(sh, def, View::Whole, || false) == View::Deep { View::Deep } else { View::Whole })
 }
 
 struct Within<'a, 'p> {
@@ -353,7 +364,7 @@ impl Settled {
             reads.extend(read.iter().map(|r| (*r, *n)));
             for d in own.all() {
                 let views = closures.views_of(d, n.1 == View::Deep);
-                above.extend([View::Contract, View::Whole, View::Deep].into_iter().filter(|v| views >> *v as u8 & 1 != 0).map(|v| ((d, v), *n)));
+                above.extend([View::Contract, View::Whole, View::Deep, View::Spoken].into_iter().filter(|v| views >> *v as u8 & 1 != 0).map(|v| ((d, v), *n)));
             }
         }
         reads.sort_unstable();
@@ -388,7 +399,7 @@ pub struct Mentions<'a, 'p> {
 }
 impl<'a, 'p> Mentions<'a, 'p> {
     pub fn new(sh: &'a Shared<'p>) -> Mentions<'a, 'p> {
-        Mentions { k: Keys { sh, paths: Cow::Borrowed(&[]), types: Slots::new(Ty::known()) }, of: Slots::new((sh.p.defs.len() + 1) * 3) }
+        Mentions { k: Keys { sh, paths: Cow::Borrowed(&[]), types: Slots::new(Ty::known()) }, of: Slots::new((sh.p.defs.len() + 1) * 4) }
     }
     fn lead_to(&self, root: DefId, on: &FxHashSet<DefId>) -> bool {
         let mut open = vec![self::root(self.k.sh, root)];
@@ -399,7 +410,7 @@ impl<'a, 'p> Mentions<'a, 'p> {
             }
             let (mentions, reads) = self.of.get_or_init(place_of(n), || separately(|| self.k.own(n.0, n.1).all().collect()));
             replay(reads);
-            open.extend(mentions.iter().map(|d| (*d, view(self.k.sh, *d, n.1))).filter(|m| seen.insert(*m)));
+            open.extend(mentions.iter().map(|d| (*d, view(self.k.sh, *d, n.1, || true))).filter(|m| seen.insert(*m)));
         }
         false
     }
@@ -418,7 +429,7 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64) ->
     let k = Keys { sh: wide, paths: wide.settled().map_or_else(|| Cow::Owned(paths(p)), |s| Cow::Borrowed(&s.paths[..])), types: Slots::new(Ty::known()) };
     let roots: Vec<Node> = par_map(work.len(), 16, |i| root(several.of(work[i]), work[i]));
     let mut found = Closures { own: vec![], views: vec![0; (p.defs.len() + 1) * 2] };
-    let mut own_at = vec![0u32; (p.defs.len() + 1) * 3];
+    let mut own_at = vec![0u32; (p.defs.len() + 1) * 4];
     let mut worlds: Vec<Within> = vec![];
     let mut numbers: FxHashMap<u32, u32> = FxHashMap::default();
     let mut wave: Vec<(u32, u32)> = vec![];
@@ -427,7 +438,7 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64) ->
     let starts: Vec<(u32, u32)> = roots.iter().zip(work).map(|(n, d)| {
         let number = several.number_of(*d);
         let w = *numbers.entry(number).or_insert_with(|| {
-            worlds.push(Within { sh: several.numbered(number), met: vec![0; (p.defs.len() + 1) * 3], nodes: vec![], to: vec![] });
+            worlds.push(Within { sh: several.numbered(number), met: vec![0; (p.defs.len() + 1) * 4], nodes: vec![], to: vec![] });
             worlds.len() as u32 - 1
         });
         let start = worlds[w as usize].number(*n, &mut later);
@@ -459,7 +470,7 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64) ->
             let world = &worlds[wave[i].0 as usize];
             let (n, at) = world.nodes[wave[i].1 as usize];
             let Own { mentions, impls, .. } = &found.own[at as usize].1;
-            mentions.iter().chain(impls.iter().filter(|i| world.sh.meets(**i))).map(|d| (*d, view(world.sh, *d, n.1))).collect::<Vec<_>>()
+            mentions.iter().chain(impls.iter().filter(|i| world.sh.meets(**i))).map(|d| (*d, view(world.sh, *d, n.1, || is_claimed(world.sh, n, *d)))).collect::<Vec<_>>()
         });
         for ((w, i), next) in std::mem::take(&mut wave).into_iter().zip(next) {
             let world = &mut worlds[w as usize];

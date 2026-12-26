@@ -1,5 +1,6 @@
 use crate::ctx::{Scene, When, Why};
 use crate::discharge::{Engine, Failure, Ground};
+use crate::ends::{Doubt, doubt};
 use crate::exec::{Belief, Believed};
 use crate::locate::locate;
 use crate::ops::{Frame, Key, Lack, Need, Ops};
@@ -265,6 +266,23 @@ fn folded_in(o: &Ops, goal: T) -> Option<DefId> {
     None
 }
 
+fn keeps_no_word(o: &Ops, f: &Failure) -> Option<(DefId, Doubt)> {
+    let (mut stack, mut seen) = (vec![f.part], FxHashSet::default());
+    while let Some(t) = stack.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        if o.ar.op(t) == Op::App
+            && let Some(Key::Fn(def, _)) = o.keys.get((o.ar.payload(t) as usize).wrapping_sub(16))
+            && let Some(doubt) = doubt(o.sh, *def)
+        {
+            return Some((*def, doubt));
+        }
+        stack.extend_from_slice(o.ar.args(t));
+    }
+    None
+}
+
 fn has_no_bounds(o: &Ops, f: &Failure) -> Option<(DefId, IntTy)> {
     let (mut stack, mut seen) = (vec![f.part], FxHashSet::default());
     while let Some(t) = stack.pop() {
@@ -300,6 +318,13 @@ pub fn diagnose<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground, b
         let p = o.sh.p;
         let (name, of) = (p.defs[method].name, p.defs[p.defs[method].parent].name);
         d = d.note(format!("`{name}` of the trait `{of}` promises no bounds for its number, so it can be outside of `{}`: say them in its `ensures`", ty.name()));
+    }
+    if let Some((def, doubt)) = keeps_no_word(o, f) {
+        let name = o.sh.p.defs[def].name;
+        d = match doubt {
+            Doubt::MayGoOn(at) => d.label(at, format!("nothing shows that this ends, so what `{name}` ensures is known only after it has run")).note(format!("a claim may use what `{name}` ensures when its loops end: write `decreases` with a number of at least 0 that gets smaller in every round, for example `decreases n - i`")),
+            Doubt::MayStop(at) => d.label(at, format!("nothing shows that `{name}` gives a value for all that it takes, so what it ensures is known only after it has run")).note(format!("a claim may use what `{name}` ensures when all checks in it, and in what it calls, are proven")),
+        };
     }
     match folded_in(o, f.part) {
         Some(def) => {

@@ -74,6 +74,7 @@ pub struct Shared<'p> {
     shared: Arc<Mutex<FxHashMap<Ty, bool>>>,
     pub lawful: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub terminates: Mutex<FxHashMap<DefId, crate::law::Answer>>,
+    pub total: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub any_invariant: bool,
     pub any_ghost: bool,
     pub lending: Mutex<FxHashMap<DefId, bool>>,
@@ -243,7 +244,7 @@ impl<'p> Shared<'p> {
         Shared { any_invariant, any_ghost, ..Shared::empty(p, ids) }
     }
     fn empty(p: &'p Program, ids: Ids) -> Shared<'p> {
-        Shared { p, within: None, any_invariant: false, any_ghost: false, lending: Mutex::default(), handing_out: Mutex::default(), staying: Mutex::default(), std_modules: Arc::default(), runs: RwLock::default(), ids, infos: Slots::new(p.defs.len()), demands: Arc::new(Slots::new(p.defs.len())), own: Arc::new(Slots::new(p.defs.len())), shared: Arc::default(), lawful: Mutex::default(), terminates: Mutex::default(), conditions: Arc::default(), before: None }
+        Shared { p, within: None, any_invariant: false, any_ghost: false, lending: Mutex::default(), handing_out: Mutex::default(), staying: Mutex::default(), std_modules: Arc::default(), runs: RwLock::default(), ids, infos: Slots::new(p.defs.len()), demands: Arc::new(Slots::new(p.defs.len())), own: Arc::new(Slots::new(p.defs.len())), shared: Arc::default(), lawful: Mutex::default(), terminates: Mutex::default(), total: Mutex::default(), conditions: Arc::default(), before: None }
     }
     pub fn settled(&self) -> Option<&'p Settled> {
         self.before.as_ref().and_then(|b| b.settled)
@@ -529,7 +530,7 @@ impl<'p> Shared<'p> {
             _ => Arc::new([]),
         }
     }
-    fn called_at(&self, b: &Body, e: ExprId) -> Vec<DefId> {
+    pub fn called_at(&self, b: &Body, e: ExprId) -> Vec<DefId> {
         let mut out = if let ExprKind::Call { callee, .. } = b.exprs[e].kind { self.run_by(callee).to_vec() } else { vec![] };
         implied(self.p, b, e, &mut |callee| out.extend_from_slice(&self.run_by(callee)));
         out
@@ -651,7 +652,7 @@ fn binds_part(b: &Body, q: PatId, l: LocalId) -> bool {
         _ => false,
     }
 }
-fn steady(op: Intrinsic) -> bool {
+pub fn steady(op: Intrinsic) -> bool {
     use Intrinsic::*;
     !matches!(
         op,

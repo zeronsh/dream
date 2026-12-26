@@ -1,0 +1,98 @@
+fn step(x: u32) -> u32
+    ensures x < 10 implies result == x + 1
+{
+    var y = x
+    loop
+        invariant y == x
+    {
+        if y >= 10 { return 0 }
+        y += 1
+        return y
+    }
+}
+
+ghost fn known(x: u32)
+    requires x < 10
+    ensures step(x) == x + 1
+{}
+
+fn runs(x: u32) -> u32
+    requires x < 10
+    ensures result == x + 1
+{
+    step(x)
+}
+
+fn first_free(taken: [bool]) -> usize
+    ensures result <= taken.len
+    ensures result < taken.len implies !taken[result]
+{
+    for i in 0..taken.len {
+        if !taken[i] { return i }
+    }
+    taken.len
+}
+
+ghost fn within(taken: [bool])
+    ensures first_free(taken) <= taken.len
+{}
+
+fn takes(mut taken: [bool]) -> bool
+    ensures !result implies first_free(old(taken)) == taken.len
+{
+    let at = first_free(taken)
+    if at == taken.len { return false }
+    taken[at] = true
+    true
+}
+
+fn root(n: u64) -> u64
+    requires n < 1 << 40
+    ensures result * result <= n
+{
+    var r = 0
+    while r < 1 << 20 && (r + 1) * (r + 1) <= n
+        invariant r <= 1 << 20 && r * r <= n
+        decreases (1 << 20) - r
+    {
+        r += 1
+    }
+    r
+}
+
+struct Square { area: u64, side: u64 }
+
+fn square_of(n: u64) -> Square
+    requires n < 1 << 40
+    ensures result.side == root(n) && result.area == result.side * result.side && result.area <= n
+{
+    let side = root(n)
+    Square { area: side * side, side }
+}
+
+ghost fn of_a_square(n: u64)
+    requires n < 1 << 40
+    ensures square_of(n).side == root(n) && root(n) * root(n) <= n
+{}
+
+fn both(a: [bool], b: [bool]) -> usize
+    ensures result <= a.len + b.len
+{
+    var all = 0
+    for _ in 0..1usize
+        invariant all <= first_free(a)
+    {
+        all = first_free(a)
+    }
+    all + first_free(b)
+}
+
+fn main()
+    needs Out
+{
+    assert step(4) == 5
+    assert step(step(4)) == 6
+    var taken = [true, false]
+    let was = takes(mut taken)
+    Out.println("{runs(3)} {was} {takes(mut taken)} {square_of(17).area} {both([true], [false])}")
+}

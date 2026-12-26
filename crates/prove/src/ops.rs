@@ -140,6 +140,8 @@ pub struct Ops<'p> {
     pub memory: crate::memory::Memory,
     pub words: Vec<crate::memory::guard::Word<'p>>,
     pub known: crate::valid::Known<'p>,
+    pub about: Option<DefId>,
+    asked: Option<(DefId, FxHashSet<DefId>)>,
 }
 
 #[derive(Default)]
@@ -196,6 +198,8 @@ impl<'p> Ops<'p> {
             memory: Default::default(),
             words: vec![],
             known: Default::default(),
+            about: None,
+            asked: None,
         }
     }
     pub fn reset(&mut self, bounds: Vec<Bound>, raw: bool) {
@@ -221,6 +225,7 @@ impl<'p> Ops<'p> {
         self.lawless.clear();
         self.partly_lawless = false;
         self.proving = None;
+        self.about = None;
         self.family.clear();
         self.memory = Default::default();
         self.words.clear();
@@ -1398,7 +1403,17 @@ impl<'p> Ops<'p> {
         if sig.flavor == FnFlavor::Ghost && self.may_be_told(args) && self.keeps_promise(def, targs, self.depth == 0) {
             self.told(def, targs, args, r, self.family.contains(&def));
         }
+        if sig.flavor == FnFlavor::Normal && !self.at_run_time && self.may_be_told(args) && self.keeps_promise(def, targs, false) && self.asks_for(def) && crate::ends::keeps_its_word(self.sh, def) {
+            self.told(def, targs, args, r, false);
+        }
         r
+    }
+    fn asks_for(&mut self, def: DefId) -> bool {
+        let Some(p) = self.about else { return false };
+        if self.asked.as_ref().is_none_or(|a| a.0 != p) {
+            self.asked = Some((p, crate::ends::asked_by(self.sh, p)));
+        }
+        crate::ends::has_a_word(self.sh, def) && self.asked.as_ref().is_some_and(|a| a.1.contains(&def))
     }
     fn may_be_told(&self, args: &[T]) -> bool {
         self.depth < 3 && !self.ghost_calls && args.iter().all(|a| self.closed(*a))
@@ -1407,7 +1422,12 @@ impl<'p> Ops<'p> {
         let mark = self.side.len();
         let f = self.promise(def, targs, args, result);
         self.side.truncate(mark);
-        let path = if only_here { self.path.clone() } else { vec![] };
+        let mut path = if only_here { self.path.clone() } else { vec![] };
+        if self.sh.p.fns[&def].flavor == FnFlavor::Normal {
+            for (p, a) in self.sh.p.fns[&def].params.iter().zip(args) {
+                path.push(self.typed(*a, p.ty.subst(targs)));
+            }
+        }
         let path = self.ar.and(&path);
         let f = self.ar.implies(path, f);
         self.fact(f);

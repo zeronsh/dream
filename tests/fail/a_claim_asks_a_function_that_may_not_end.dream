@@ -1,0 +1,40 @@
+fn first_free(taken: [bool]) -> usize
+    ensures result <= taken.len
+{
+    var i = 0usize
+    while i < taken.len && taken[i]
+        invariant i <= taken.len
+    {
+        i += 1
+    }
+    i
+}
+
+ghost fn within(taken: [bool])
+    ensures first_free(taken) <= taken.len
+{}
+
+fn stops(taken: [bool], at: usize) -> bool
+    ensures result == true
+{
+    for i in 0..at { if taken[i] { return true } }
+    true
+}
+
+ghost fn may_stop(taken: [bool], at: usize)
+    ensures stops(taken, at)
+{}
+
+fn ping(n: u32) -> u32
+    ensures result == 1
+{
+    for _ in 0..1u32 {}
+    assert ping(0) == 1 by of_ping()
+    2
+}
+
+ghost fn of_ping()
+    ensures ping(0) == 1
+{}
+
+fn main() {}

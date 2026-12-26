@@ -1,0 +1,159 @@
+fn goes_on(n: u32) -> u32
+    ensures n == 0
+{
+    loop {
+        if n == 0 { return 7 }
+    }
+}
+
+fn one() { assert goes_on(1) == goes_on(1) + 1 }
+
+fn goes_on_behind(n: u32) -> u32
+    ensures n == 0
+{
+    for _ in 0..2u32 {}
+    goes_on(n)
+}
+
+fn two() { assert goes_on_behind(1) == 0 && goes_on_behind(1) == 1 }
+
+fn stops(n: u32) -> u32
+    ensures result * 2 == n
+{
+    var i = 0u32
+    while i < 1
+        invariant i <= 1
+        decreases 1 - i
+    {
+        i += 1
+    }
+    assert n % 2 == 0
+    n / 2
+}
+
+fn three() { assert stops(3) * 2 == 3 }
+
+fn at(all: [u8], i: usize) -> u8
+    ensures i < all.len
+{
+    for _ in 0..1u32 {}
+    all[i]
+}
+
+fn four(all: [u8]) { assert at(all, all.len) == 1 && at(all, all.len) == 2 }
+
+fn sum(n: u32) -> u32
+    ensures n < 0xffffffff && result == n + 1
+{
+    var s = n
+    for i in 0..1u32
+        invariant s == n + i
+    {
+        s += 1
+    }
+    s
+}
+
+fn five() { assert sum(0xffffffff) == 0 }
+
+fn zeros(n: usize) -> Vec<u8>
+    needs Alloc
+    ensures result.len == n
+{
+    var all: Vec<u8> = []
+    for i in 0..n
+        invariant all.len == i
+    {
+        all.push(0)
+    }
+    all
+}
+
+fn six(n: usize)
+    needs Alloc
+    requires n > 1 << 63
+{
+    assert zeros(n).len == n
+}
+
+fn needs_less(n: u32) -> u32
+    requires n < 10
+    ensures result < 10 && result == n
+{
+    var x = n
+    for _ in 0..1u32
+        invariant x == n
+    {
+        x = n
+    }
+    x
+}
+
+fn seven(n: u32) { if n < 11 { assert (n < 10 implies needs_less(n) == n) && n < 10 } }
+
+fn away(n: u32) -> u32
+    ensures n == 0
+{
+    for _ in 0..1u32 { if n == 0 { return 0 } }
+    away(n)
+}
+
+fn eight() { assert away(5) == 1 && away(5) == 2 }
+
+fn other_way(n: u32, x: u32) -> u32
+    ensures n == 0
+{
+    for _ in 0..1u32 { if n == 0 { return x } }
+    this_way(n, x)
+}
+
+fn this_way(n: u32, x: u32) -> u32
+    ensures n == 0
+{
+    for _ in 0..1u32 { if n == 0 { return x } }
+    other_way(n, x)
+}
+
+fn nine() { assert this_way(5, 1) == 1 && this_way(5, 1) == 2 }
+
+fn grows(n: u32) -> u32
+    ensures result >= n
+{
+    var x = n
+    for i in 0..3u32
+        invariant x >= n && x <= n / 2 + n / 2 + 1 + i
+    {
+        if x < 100 { x += 1 }
+    }
+    x
+}
+
+fn ten(n: u32) { assert grows(n) > n }
+fn eleven(n: u32) { assert grows(n) == grows(n +% 1) }
+
+fn asks(n: u32) -> u32
+    ensures n == 0
+{
+    var x = n
+    while x != 0 { x = x / 1 }
+    x
+}
+
+fn twelve() { assert asks(3) == 3 }
+
+fn main()
+    needs Alloc
+{
+    one();
+    two();
+    three();
+    four([]);
+    five();
+    seven(3);
+    eight();
+    nine();
+    ten(1);
+    eleven(1);
+    twelve();
+    six(9223372036854775809)
+}

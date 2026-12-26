@@ -1,0 +1,43 @@
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_claim_asks_a_function_that_may_not_end.dream:14:13
+   |
+ 5 |     while i < taken.len && taken[i]
+   |     ------------------------------- nothing shows that this ends, so what `first_free` ensures is known only after it has run
+...
+14 |     ensures first_free(taken) <= taken.len
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ of the value returned here
+   = missing: `first_free(taken) <= taken.len`
+   = counterexample, as far as is known here: first_free(taken) = 1, taken.len = 0
+   = a claim may use what `first_free` ensures when its loops end: write `decreases` with a number of at least 0 that gets smaller in every round, for example `decreases n - i`
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_claim_asks_a_function_that_may_not_end.dream:25:13
+   |
+17 | fn stops(taken: [bool], at: usize) -> bool
+   |    ----- nothing shows that `stops` gives a value for all that it takes, so what it ensures is known only after it has run
+...
+25 |     ensures stops(taken, at)
+   |             ^^^^^^^^^^^^^^^^ of the value returned here
+   = missing: `stops(taken, at)`
+   = counterexample, as far as is known here: stops(taken, at) = false, at = 0
+   = a claim may use what `stops` ensures when all checks in it, and in what it calls, are proven
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_claim_asks_a_function_that_may_not_end.dream:29:13
+   |
+29 |     ensures result == 1
+   |             ^^^^^^^^^^^
+30 | {
+   | - of the value returned here
+   = missing: `result == 1`
+   = it is false whenever this point is reached
+   = counterexample, as far as is known here: result = 2
+
+error[E0705]: cannot prove that `of_ping` terminates
+  --> tests/fail/a_claim_asks_a_function_that_may_not_end.dream:36:10
+   |
+36 | ghost fn of_ping()
+   |          ^^^^^^^
+   = some argument must get smaller in every recursive call: an integer that stays at or above 0, the distance from an index to the end of a list, a sequence, or a part of a value; functions that call each other are looked at together
+
+4 errors; `dream explain E0701` tells more
