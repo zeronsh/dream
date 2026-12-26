@@ -378,13 +378,35 @@ impl Isel<'_, X64> {
         self.mask_last(k, pass);
         true
     }
+    fn masks_with_its_source(&self, a: Value) -> bool {
+        self.single(a) && !self.needed(a) && !self.is_mask(a) && !self.load_foldable(a) && matches!(self.def(a), Some(Inst::Bin(..) | Inst::Un(..) | Inst::Fma(..) | Inst::Cast(..) | Inst::Splat(..) | Inst::Shuffle(..)))
+    }
+    fn beneath_bitcast(&self, a: Value) -> Option<Value> {
+        match self.def(a) {
+            Some(Inst::Cast(CastOp::Bitcast, _, x)) if self.ty(x).is_vector() && self.masks_with_its_source(a) => Some(x),
+            _ => None,
+        }
+    }
+    fn beneath_bitcasts(&mut self, a: Value) -> Value {
+        let before = self.folding.len();
+        let mut from = a;
+        while let Some(x) = self.beneath_bitcast(from) {
+            self.mark_folding(from);
+            from = x;
+        }
+        if self.masks_with_its_source(from) && self.can_sink_value(from) {
+            return from;
+        }
+        self.folding.truncate(before);
+        a
+    }
     fn masked_into(&mut self, d: VReg, a: Value, k: VReg, pass: Option<VReg>) {
         let ty = self.ty(a);
         let (w, sb) = (self.width(ty), ty.scalar_bytes());
-        let foldable = self.single(a) && !self.needed(a) && !self.is_mask(a) && !self.load_foldable(a);
-        if foldable && matches!(self.def(a), Some(Inst::Bin(..) | Inst::Un(..) | Inst::Fma(..) | Inst::Cast(..) | Inst::Splat(..) | Inst::Shuffle(..))) {
-            let t = self.reg(a);
-            if !self.out.vregs[t].is_remat() && self.try_sink(a) {
+        let from = self.beneath_bitcasts(a);
+        if self.masks_with_its_source(from) {
+            let t = self.reg(from);
+            if !self.out.vregs[t].is_remat() && self.try_sink(from) {
                 if !self.patch_last(t, d, k, pass, sb) {
                     self.blend_by(sb, w, d, k, pass, Src::R(t));
                 }
@@ -879,7 +901,10 @@ impl Isel<'_, X64> {
             let k = self.mask(c);
             return self.masked_into(d, a, k, None);
         }
-        let computed = |s: &Self, v: Value| s.single(v) && !s.needed(v) && s.def_block(v) == s.cur && matches!(s.def(v), Some(Inst::Bin(..) | Inst::Un(..) | Inst::Fma(..)));
+        let computed = |s: &Self, v: Value| {
+            let v = std::iter::successors(Some(v), |v| s.beneath_bitcast(*v)).last().unwrap();
+            s.single(v) && !s.needed(v) && s.def_block(v) == s.cur && matches!(s.def(v), Some(Inst::Bin(..) | Inst::Un(..) | Inst::Fma(..)))
+        };
         if self.is_zero(a) || self.comparison(c) && computed(self, b) && !computed(self, a) {
             let k = self.negated(c);
             let pass = if self.is_zero(a) { None } else { Some(self.reg(a)) };

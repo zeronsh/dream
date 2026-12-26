@@ -780,3 +780,43 @@ fn a_checked_sum_of_words_is_not_extended_again() {
         assert!(!lines[at..stored].iter().any(|l| l.starts_with("mov ")), "{op}: {code}");
     }
 }
+
+#[test]
+fn a_mask_reaches_the_operation_behind_a_change_of_kind() {
+    const KINDS: [(&str, u32, [&str; 3]); 6] = [("f32", 4, ["fdiv", "fsub", "fmul"]), ("f64", 8, ["fdiv", "fadd", "fmax"]), ("i8", 1, ["add", "sub", "xor"]), ("i16", 2, ["add", "mul", "and"]), ("i32", 4, ["sub", "mul", "or"]), ("i64", 8, ["add", "xor", "sub"])];
+    let bytes: Vec<u8> = (0..512u32).map(|k| 0x40 + (k.wrapping_mul(2654435761) >> 29) as u8).collect();
+    for width in [8, 16, 32, 64] {
+        for (inner, size, ops) in KINDS {
+            for (outer, lane, _) in KINDS {
+                let [of, to] = [(inner, size), (outer, lane)].map(|(t, n)| format!("{t}x{}", width / n));
+                if inner == outer || width / size < 2 || width / lane < 2 {
+                    continue;
+                }
+                let compare = if outer.starts_with('f') { "fcmp.olt" } else { "cmp.ult" };
+                let mask = format!("i{}x{}", lane * 8, width / lane);
+                for (n, op) in ops.iter().enumerate() {
+                    for how in ["and", "chosen", "kept", "twice"] {
+                        if outer.starts_with('f') && (how == "and" || how == "twice") {
+                            continue;
+                        }
+                        let result = match how {
+                            "and" => "  v9 = and v7, v8\n".to_owned(),
+                            "chosen" => "  v9 = select v7, v8, v4\n".to_owned(),
+                            "kept" => "  v9 = select v7, v4, v8\n".to_owned(),
+                            _ => "  v10 = and v7, v8\n  v9 = sub v10, v8\n".to_owned(),
+                        };
+                        let text = format!("func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.{of} v0 + 0 align 1\n  v2 = load.{of} v0 + 64 align 1\n  v3 = load.{to} v0 + 128 align 1\n  v4 = load.{to} v0 + 192 align 1\n  v7 = {compare} v3, v4\n  v5 = {op} v1, v2\n  v8 = bitcast.{to} v5\n{result}  store v9, v0 + 256 align 1\n  v11 = iconst.i64 0\n  ret v11\n}}\n");
+                        let m = parse_module(&text).unwrap_or_else(|e| panic!("{mask}: {e:?}\n{text}"));
+                        let id = m.find("main").unwrap();
+                        common::agree(m, id, bytes.clone()).unwrap_or_else(|e| panic!("{of} {to} {op} {how}: {e}"));
+                        if size != lane || width < 64 || n > 0 || how == "twice" || !inner.starts_with('f') {
+                            continue;
+                        }
+                        let Some(code) = listing("beneath", "znver4", &text) else { continue };
+                        assert!(code.lines().any(|l| l.contains("vdivp") && l.contains("{k")), "{of} {to} {how}\n{code}");
+                    }
+                }
+            }
+        }
+    }
+}

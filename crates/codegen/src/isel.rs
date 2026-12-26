@@ -123,7 +123,7 @@ pub struct Isel<'a, M: Machine> {
     pub cur: Block,
     cur_epoch: u32,
     pub root_pos: u32,
-    folding: Vec<InstId>,
+    pub folding: Vec<InstId>,
     pinned: bool,
     pub at: u32,
     mblock: IndexVec<Block, MBlock>,
