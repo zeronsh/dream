@@ -57,6 +57,14 @@ struct Lane {
     near: (u32, u32),
     turn: u32,
     stands: Stands,
+    calls: Vec<Called>,
+}
+
+struct Called {
+    back: usize,
+    from: u32,
+    block: u32,
+    into: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -85,6 +93,7 @@ struct Code<'a> {
     consts: Vec<V>,
     parts: HashMap<u32, Vec<u32>>,
     labels: HashMap<u32, usize>,
+    functions: HashMap<u32, (usize, Vec<u32>)>,
     start: usize,
     size: u32,
 }
@@ -143,7 +152,7 @@ pub fn run_near(words: &[u32], pushed: &[u8], buffers: &mut [Buffer], groups: [u
             .map(|k| {
                 let turned = code.size - 1 - k;
                 let near = (turned / width, turned % width);
-                let mut lane = Lane { near, turn: 0, stands: Stands::Goes, run: group * code.size + k, at: code.start, from: 0, block: 0, vals: code.consts.clone(), own: private.iter().cloned().collect(), epoch: 0 };
+                let mut lane = Lane { near, turn: 0, stands: Stands::Goes, calls: vec![], run: group * code.size + k, at: code.start, from: 0, block: 0, vals: code.consts.clone(), own: private.iter().cloned().collect(), epoch: 0 };
                 for (id, which) in &code.builtin {
                     let (x, y) = (group % groups[0], group / groups[0]);
                     let w = match which {
@@ -209,15 +218,18 @@ fn fresh(class: u32, size: u64) -> Room {
 impl<'a> Code<'a> {
     fn read(w: &'a [u32]) -> Result<Code<'a>, String> {
         let bound = w[3] as usize;
-        let mut c = Code { w, types: vec![Ty::None; bound], ty_of: vec![0; bound], stride: HashMap::new(), offset: HashMap::new(), locked: HashMap::new(), binding: HashMap::new(), builtin: HashMap::new(), vars: vec![], consts: vec![V::default(); bound], parts: HashMap::new(), labels: HashMap::new(), start: 0, size: 1 };
-        let mut at = 5;
+        let mut c = Code { w, types: vec![Ty::None; bound], ty_of: vec![0; bound], stride: HashMap::new(), offset: HashMap::new(), locked: HashMap::new(), binding: HashMap::new(), builtin: HashMap::new(), vars: vec![], consts: vec![V::default(); bound], parts: HashMap::new(), labels: HashMap::new(), functions: HashMap::new(), start: 0, size: 1 };
+        let (mut at, mut entry, mut inside) = (5, 0, 0);
         while at < w.len() {
             let (n, op) = ((w[at] >> 16) as usize, w[at] & 0xffff);
             let a = &w[at + 1..at + n];
-            if matches!(op, 1 | 12 | 41..=44 | 46 | 59 | 61 | 65 | 79..=103 | 109..=215 | 227 | 229..=242 | 245 | 333..=366) {
+            if matches!(op, 1 | 12 | 41..=44 | 46 | 55 | 57 | 59 | 61 | 65 | 79..=103 | 109..=215 | 227 | 229..=242 | 245 | 333..=366) {
                 c.ty_of[a[1] as usize] = a[0];
             }
             match op {
+                15 => entry = a[1],
+                54 => inside = a[1],
+                55 => c.functions.entry(inside).or_default().1.push(a[1]),
                 16 if a[1] == 17 => c.size = a[2] * a[3] * a[4],
                 20 => c.types[a[0] as usize] = Ty::Bool,
                 21 => c.types[a[0] as usize] = Ty::Int,
@@ -255,8 +267,9 @@ impl<'a> Code<'a> {
                     _ => None,
                 },
                 248 => {
-                    if c.start == 0 {
-                        c.start = at;
+                    let start = &mut c.functions.entry(inside).or_default().0;
+                    if *start == 0 {
+                        *start = at;
                     }
                     c.labels.insert(a[0], at);
                 }
@@ -264,6 +277,7 @@ impl<'a> Code<'a> {
             }
             at += n;
         }
+        c.start = c.functions[&entry].0;
         for (id, ..) in &c.vars {
             c.consts[*id as usize] = V { w: [*id, 0, 0, 0], no: [0; 4] };
         }
@@ -340,6 +354,23 @@ impl<'a> Code<'a> {
                     }
                     let to = a[2..].chunks(2).find(|x| x[0] == c.w[0]).map_or(a[1], |x| x[1]);
                     l.at = self.labels[&to];
+                }
+                57 => {
+                    let (start, params) = &self.functions[&a[2]];
+                    if l.calls.iter().any(|c| c.back == l.at) {
+                        return Err("a function calls itself".into());
+                    }
+                    l.calls.push(Called { back: l.at, from: l.from, block: l.block, into: a[1] });
+                    for (to, x) in params.iter().zip(&a[3..]) {
+                        l.vals[*to as usize] = l.vals[*x as usize];
+                    }
+                    l.at = *start;
+                }
+                253 | 254 if let Some(c) = l.calls.pop() => {
+                    if op == 254 {
+                        l.vals[c.into as usize] = l.vals[a[0] as usize];
+                    }
+                    (l.at, l.from, l.block) = (c.back, c.from, c.block);
                 }
                 253 => {
                     l.stands = Stands::Done;
@@ -517,6 +548,9 @@ impl<'a> Code<'a> {
             }
             let at = (5..end).rev().find(|k| (self.w[*k] >> 16) as usize == end - k && matches!(self.w[*k] & 0xffff, 224 | 333..=366)).ok_or("no such work")?;
             let (op, a) = (self.w[at] & 0xffff, &self.w[at + 1..end]);
+            if own.iter().any(|l| !l.calls.iter().map(|c| c.back).eq(own[0].calls.iter().map(|c| c.back))) {
+                return Err("runs that work together were called from different places".into());
+            }
             own.iter_mut().for_each(|l| l.stands = Stands::Goes);
             if op == 224 {
                 own.iter_mut().for_each(|l| l.turn += 1);

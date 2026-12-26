@@ -36,7 +36,9 @@ pub(crate) mod op {
     pub const CONSTANT: u16 = 43;
     pub const CONSTANT_COMPOSITE: u16 = 44;
     pub const FUNCTION: u16 = 54;
+    pub const FUNCTION_PARAMETER: u16 = 55;
     pub const FUNCTION_END: u16 = 56;
+    pub const FUNCTION_CALL: u16 = 57;
     pub const VARIABLE: u16 = 59;
     pub const LOAD: u16 = 61;
     pub const STORE: u16 = 62;
@@ -126,6 +128,7 @@ pub(crate) mod op {
     pub const BRANCH_CONDITIONAL: u16 = 250;
     pub const KILL: u16 = 252;
     pub const RETURN: u16 = 253;
+    pub const RETURN_VALUE: u16 = 254;
     pub const UNREACHABLE: u16 = 255;
     pub const NEAR_BALLOT: u16 = 339;
     pub const NEAR_BIT_COUNT: u16 = 342;
@@ -279,6 +282,8 @@ struct Writer<'a> {
     stay_loops: Vec<Block>,
     near: Option<[Id; 4]>,
     near_kinds: Vec<u32>,
+    alike: Vec<(i64, Id)>,
+    beside: Vec<u32>,
 }
 
 pub(crate) fn put(to: &mut Vec<u32>, op: u16, words: &[u32]) {
@@ -328,6 +333,8 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
         stay_loops: heads_that_may_begin_at_the_last_numbers(s.f),
         near: None,
         near_kinds: vec![],
+        alike: vec![],
+        beside: vec![],
     };
     w.lib = w.id();
     let main = w.id();
@@ -395,6 +402,7 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
     all.extend(&w.out.variables);
     all.extend(&w.out.code);
     put(&mut all, op::FUNCTION_END, &[]);
+    all.extend(&w.beside);
     Ok(crate::slim::slim(all))
 }
 
@@ -1566,8 +1574,38 @@ impl Writer<'_> {
                 let votes = self.make(op::COMPOSITE_CONSTRUCT, four, &all);
                 self.make(op::NEAR_BIT_COUNT, own, &[scope, ALL_OF_THEM, votes])
             }
-            Near::Votes | Near::Meet => unreachable!(),
+            Near::Votes | Near::Alike | Near::Meet => unreachable!(),
         })
+    }
+
+    fn alike_by(&mut self, bits: i64) -> Id {
+        let (four, word, bit) = (self.vector(Type::I32, 4), self.ty(Type::I32), self.ty(Type::B1));
+        let (scope, zero, one) = (self.word(NEAR_SCOPE), self.word(0), self.word(1));
+        let yes = self.global(op::CONSTANT_TRUE, &[bit]);
+        let shape = self.global(op::TYPE_FUNCTION, &[four, word]);
+        let main = std::mem::take(&mut self.out.code);
+        let (of, digit, label) = (self.id(), self.id(), self.id());
+        self.code(op::FUNCTION, &[four, of, 0, shape]);
+        self.code(op::FUNCTION_PARAMETER, &[word, digit]);
+        self.code(op::LABEL, &[label]);
+        let mut all = self.make(op::NEAR_BALLOT, four, &[scope, yes]);
+        for k in 0..bits as u32 {
+            let by = self.word(k);
+            let own = if k == 0 { digit } else { self.make(op::SHIFT_RIGHT_LOGICAL, word, &[digit, by]) };
+            let own = self.make(op::BITWISE_AND, word, &[own, one]);
+            let is_set = self.make(op::I_NOT_EQUAL, bit, &[own, zero]);
+            let votes = self.make(op::NEAR_BALLOT, four, &[scope, is_set]);
+            let turned = self.make(op::I_SUB, word, &[own, one]);
+            let turned = self.make(op::COMPOSITE_CONSTRUCT, four, &[turned; 4]);
+            let votes = self.make(op::BITWISE_XOR, four, &[votes, turned]);
+            all = self.make(op::BITWISE_AND, four, &[all, votes]);
+        }
+        self.code(op::RETURN_VALUE, &[all]);
+        self.code(op::FUNCTION_END, &[]);
+        let made = std::mem::replace(&mut self.out.code, main);
+        self.beside.extend(made);
+        self.alike.push((bits, of));
+        of
     }
 
     fn many(&mut self, i: InstId) -> Result<(), Refusal> {
@@ -1578,11 +1616,18 @@ impl Writer<'_> {
         }
         let mut args = vec![];
         s.f.operands(&node.op, |v| args.push(v));
-        if s.near(&node.op) == Some(Near::Votes) {
+        if let Some(which @ (Near::Votes | Near::Alike)) = s.near(&node.op) {
             self.needs_near(ASKS_NEAR);
             let (four, word, scope) = (self.vector(Type::I32, 4), self.ty(Type::I32), self.word(NEAR_SCOPE));
             let x = self.value(args[0])?;
-            let all = self.make(op::NEAR_BALLOT, four, &[scope, x]);
+            let all = if which == Near::Votes {
+                self.make(op::NEAR_BALLOT, four, &[scope, x])
+            } else {
+                let Some(bits) = s.f.as_iconst(args[1]).filter(|k| (0..=32).contains(k)) else { return Err(no_such(&node.op)) };
+                let known = self.alike.iter().find(|a| a.0 == bits).map(|a| a.1);
+                let of = known.unwrap_or_else(|| self.alike_by(bits));
+                self.make(op::FUNCTION_CALL, four, &[of, x])
+            };
             for (k, r) in node.results().enumerate().filter(|(_, r)| s.how[*r] != How::Unused) {
                 let x = self.make(op::COMPOSITE_EXTRACT, word, &[all, k as u32]);
                 self.bind(r, x);

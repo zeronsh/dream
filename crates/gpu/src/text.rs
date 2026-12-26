@@ -46,6 +46,7 @@ struct Writer<'a> {
     needs_group: bool,
     asks_near: bool,
     needs_rank: bool,
+    needs_alike: Vec<i64>,
     needs_whole: bool,
     past_the_words: Vec<Value>,
     numbers: own::Numbers,
@@ -60,6 +61,25 @@ pub const SHADED: u32 = 22;
 const METAL_NEAR: &str = "sampler(filter::nearest, address::clamp_to_edge)";
 const MOST_FORGOTTEN: u32 = 32;
 const MOST_OF_A_ROW: u32 = 1 << 15;
+fn alike_by(to: Tongue, bits: i64) -> String {
+    let (four, all) = match to {
+        Wgsl => ("vec4<u32>", "subgroupBallot(true)"),
+        Metal => ("uint", "uint(ulong(simd_vote::vote_t(simd_ballot(true))))"),
+    };
+    let mut o = match to {
+        Wgsl => format!("fn alike{bits}(digit: u32) -> {four} {{\n  var all = {all};\n"),
+        Metal => format!("static uint4 alike{bits}(uint digit) {{\n  {four} all = {all};\n"),
+    };
+    for k in 0..bits {
+        o.push_str(&match to {
+            Wgsl => format!("  all &= subgroupBallot((digit & {0}u) != 0u) ^ vec4<u32>(((digit >> {k}u) & 1u) - 1u);\n", 1u64 << k),
+            Metal => format!("  all &= uint(ulong(simd_vote::vote_t(simd_ballot((digit & {0}u) != 0u)))) ^ (((digit >> {k}u) & 1u) - 1u);\n", 1u64 << k),
+        });
+    }
+    o.push_str(if to == Wgsl { "  return all;\n}\n" } else { "  return uint4(all, 0u, 0u, 0u);\n}\n" });
+    o
+}
+
 const RUNS_OF_A_ROW: u32 = 1 << 17;
 
 pub fn groups_of_a_row(each: u32) -> u32 {
@@ -108,7 +128,7 @@ fn writer<'a>(s: &'a Shader<'a>, to: Tongue) -> Writer<'a> {
             next += 1;
         }
     }
-    Writer { s, to, out: String::new(), gives: String::new(), names, lanes: if to == Metal { carried_together(s) } else { Default::default() }, helps: Helps::default(), needs_never: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], unsaid: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, asks_near: s.asks_near(), needs_rank: false, needs_whole: false, numbers: Default::default(), taken: vec![], past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() } }
+    Writer { s, to, out: String::new(), gives: String::new(), names, lanes: if to == Metal { carried_together(s) } else { Default::default() }, helps: Helps::default(), needs_never: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], unsaid: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, asks_near: s.asks_near(), needs_rank: false, needs_alike: vec![], needs_whole: false, numbers: Default::default(), taken: vec![], past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() } }
 }
 
 pub fn print(s: &Shader, to: Tongue, name: &str, own: (String, Helps, own::Numbers)) -> Result<String, Refusal> {
@@ -386,6 +406,9 @@ impl Writer<'_> {
                 Wgsl => "fn rank(votes: vec4<u32>, lane: u32) -> u32 {\n  let own = (vec4<u32>(lane) >> vec4<u32>(5u)) == vec4<u32>(0u, 1u, 2u, 3u);\n  let past = vec4<u32>(lane >> 5u) > vec4<u32>(0u, 1u, 2u, 3u);\n  let part = select(vec4<u32>(0u), vec4<u32>((1u << (lane & 31u)) - 1u), own);\n  let all = countOneBits(votes & select(part, vec4<u32>(4294967295u), past));\n  return all.x + all.y + all.z + all.w;\n}\n",
                 Metal => "static uint rank(uint4 votes, uint lane) {\n  return popcount(votes.x & ((1u << lane) - 1u));\n}\n",
             });
+        }
+        for bits in &self.needs_alike {
+            o.push_str(&alike_by(to, *bits));
         }
         if self.needs_whole {
             o.push_str("var<workgroup> same: u32;\nfn everywhere(own: u32, puts: bool) -> u32 {\n  if (puts) {\n    same = own;\n  }\n  return workgroupUniformLoad(&same);\n}\n");
@@ -1703,7 +1726,7 @@ impl Writer<'_> {
             }
             Near::Voters if to == Wgsl => format!("dot(countOneBits(vec4u({})), vec4u(1u))", a.join(", ")),
             Near::Voters => format!("(popcount({}) + popcount({}) + popcount({}) + popcount({}))", a[0], a[1], a[2], a[3]),
-            Near::Votes | Near::Meet => unreachable!(),
+            Near::Votes | Near::Alike | Near::Meet => unreachable!(),
         })
     }
 
@@ -1724,6 +1747,13 @@ impl Writer<'_> {
                 Wgsl => format!("subgroupBallot({})", a[0]),
                 Metal => format!("uint4(uint(ulong(simd_vote::vote_t(simd_ballot({})))), 0u, 0u, 0u)", a[0]),
             });
+        }
+        if s.near(&op) == Some(Near::Alike) {
+            let Some(bits) = s.f.as_iconst(args[1]).filter(|k| (0..=32).contains(k)) else { return Err(no_such(&op)) };
+            if !self.needs_alike.contains(&bits) {
+                self.needs_alike.push(bits);
+            }
+            return Ok(format!("alike{bits}({})", a[0]));
         }
         Ok(match (s.called(&op), self.to) {
             (Some("fetch"), Wgsl) => format!("textureLoad({}, vec2<u32>({}, {}), 0)", a[0], a[1], a[2]),

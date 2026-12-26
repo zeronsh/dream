@@ -44,6 +44,7 @@ pub enum Near {
     Fold(Join),
     Before,
     Votes,
+    Alike,
     Rank,
     Voters,
     Meet,
@@ -65,6 +66,7 @@ pub fn near(m: &Module, f: &Function, op: &Inst) -> Option<Near> {
         "fold" | "whole" => Near::Fold(*JOINS.get(f.as_iconst(f.vals[*args][0])? as usize)?),
         "before" => Near::Before,
         "votes" => Near::Votes,
+        "alike" => Near::Alike,
         "rank" => Near::Rank,
         "voters" => Near::Voters,
         "meet" => Near::Meet,
@@ -291,7 +293,7 @@ pub fn settle_for_metal(m: &Module, f: &mut Function) {
         let own = f.insts[*i].first;
         match near(m, f, &f.insts[*i].op) {
             Some(Near::Many) => _ = new.insert(own, many),
-            Some(Near::Votes) => (1..4).for_each(|k| _ = new.insert(Value(own.0 + k), none)),
+            Some(Near::Votes | Near::Alike) => (1..4).for_each(|k| _ = new.insert(Value(own.0 + k), none)),
             _ => {}
         }
     }

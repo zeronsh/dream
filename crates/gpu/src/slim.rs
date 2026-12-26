@@ -23,6 +23,7 @@ struct Slim {
     types: FxHashMap<Id, Id>,
     global_of: FxHashMap<Id, usize>,
     marks: FxHashSet<Id>,
+    beside: Vec<Ins>,
 }
 
 const MARK_NO_CONTRACTION: u32 = 42;
@@ -41,12 +42,12 @@ fn has_type(op: u16) -> bool {
 fn has_result(op: u16) -> bool {
     !matches!(
         op,
-        op::STORE | op::ATOMIC_STORE | op::CONTROL_BARRIER | op::SELECTION_MERGE | op::LOOP_MERGE | op::BRANCH | op::BRANCH_CONDITIONAL | op::KILL | op::RETURN | op::UNREACHABLE | op::FUNCTION_END
+        op::STORE | op::ATOMIC_STORE | op::CONTROL_BARRIER | op::SELECTION_MERGE | op::LOOP_MERGE | op::BRANCH | op::BRANCH_CONDITIONAL | op::KILL | op::RETURN | op::RETURN_VALUE | op::UNREACHABLE | op::FUNCTION_END
     )
 }
 fn names(op: u16, k: usize) -> bool {
     match op {
-        op::VARIABLE => k != 2,
+        op::VARIABLE | op::FUNCTION => k != 2,
         op::CONSTANT | op::TYPE_VECTOR | op::TYPE_IMAGE => k < 2,
         op::TYPE_INT | op::TYPE_FLOAT => k < 1,
         op::TYPE_POINTER => k != 1,
@@ -117,6 +118,8 @@ pub fn slim(all: Vec<u32>) -> Vec<u32> {
     let globals = list.split_off(first_global);
     let head = list;
     let function = body.remove(0);
+    let end = body.iter().position(|i| i.op == op::FUNCTION_END).unwrap();
+    let beside = body.split_off(end + 1);
     let mut blocks: Vec<Block> = vec![];
     for i in body {
         match i.op {
@@ -126,7 +129,7 @@ pub fn slim(all: Vec<u32>) -> Vec<u32> {
         }
     }
     let marks = head.iter().filter(|i| i.op == op::DECORATE && i.w[1] == MARK_NO_CONTRACTION).map(|i| i.w[0]).collect();
-    let mut s = Slim { next: all[3], globals, blocks, types: FxHashMap::default(), global_of: FxHashMap::default(), marks };
+    let mut s = Slim { next: all[3], globals, blocks, types: FxHashMap::default(), global_of: FxHashMap::default(), marks, beside };
     for k in 0..s.globals.len() {
         s.know(k);
     }
@@ -207,6 +210,7 @@ impl Slim {
             b.code.iter().for_each(|i| put(&mut out, i.op, &i.w));
         }
         put(&mut out, op::FUNCTION_END, &[]);
+        self.beside.iter().for_each(|i| put(&mut out, i.op, &i.w));
         out
     }
     fn code(&self) -> impl Iterator<Item = &Ins> {
@@ -840,6 +844,9 @@ impl Slim {
             } else {
                 work.extend(all);
             }
+        }
+        for i in &self.beside {
+            work.extend(i.w.iter().enumerate().filter(|(k, _)| names(i.op, *k)).map(|x| *x.1));
         }
         for i in &self.globals {
             made.insert(i.w[is_a_value(i.op) as usize], i.w.iter().enumerate().filter(|(k, _)| names(i.op, *k)).map(|x| *x.1).collect());

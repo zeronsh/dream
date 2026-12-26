@@ -443,6 +443,12 @@ fn near_votes(vote: bool) -> [u32; 4] { card_call<(bool,), [u32; 4]>("gpu.near_v
 
 @internal
 @inline
+fn near_alike(digit: u32, bits: u32) -> [u32; 4] {
+    card_call<(u32, u32), [u32; 4]>("gpu.near_alike", (digit, bits))
+}
+
+@internal
+@inline
 fn near_rank(votes: [u32; 4]) -> u32 {
     card_call<(u32, u32, u32, u32), u32>("gpu.near_rank", (votes[0], votes[1], votes[2], votes[3]))
 }
@@ -1269,12 +1275,7 @@ impl<const N: usize> Group<N> {
         meet()
         for i in 0..EACH {
             let d = digits[i]
-            var same = near_votes(true)
-            for bit in 0..(DIGITS as u32).trailing_zeros() {
-                let is_set = d >> bit & 1 != 0
-                let votes = near_votes(is_set)
-                for w in 0..4 { same[w] &= if is_set { votes[w] } else { ~votes[w] } }
-            }
+            let same = near_alike(d, (DIGITS as u32).trailing_zeros())
             let below = near_rank(same)
             let half = (d & 1) * 16
             let count = part(counts, row *% words +% (d >> 1) as usize, 1)
