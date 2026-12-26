@@ -1,0 +1,100 @@
+use std.box.Box
+
+struct Heavy { name: String, more: [usize; 5] }
+
+fn set<T>(mut l: [T], i: usize, change: fn(mut T)) {
+    for (k, mut x) in mut l.iter_mut().enumerate() { if k == i { change(mut x) } }
+}
+
+fn slices()
+    needs Alloc, Out
+{
+    var a = [1usize, 2, 3]
+    var b = [4usize, 5]
+    if true {
+        var l: Vec<mut [usize]> = []
+        l.push(mut a[..])
+        l.push(mut b[..])
+        for v in mut l.iter_mut() { Out.print("{v.len} ") }
+        for v in l { Out.print("{v.len} ") }
+        for v in l.iter() { Out.print("{v.len} ") }
+        let c: Vec<usize> = l.iter().map(|v| v.len).collect()
+        Out.print("{c:?} ")
+        for mut v in mut l.iter_mut() { v[0] += 10 }
+        for mut v in mut l { v[1] += 20 }
+        l.swap(0, 1)
+        Out.print("{l[0].len} {l[1].len} {l[0][1]} ")
+        l[0][1] = 7
+        for (v, k) in l.iter_mut().zip([8, 9usize].into_iter()) { Out.print("{v.len} {v[0]} {k} ") }
+        for mut p in mut l[0] { p += 1 }
+        if l.first_mut() is Some(mut v) { v[0] = 1 }
+        if l.pop() is Some(v) { Out.print("{v.len} ") }
+    }
+    Out.println("{a:?} {b:?}")
+}
+
+fn numbers()
+    needs Alloc, Out
+{
+    var a = 1usize
+    var b = 2usize
+    if true {
+        var l: Vec<mut usize> = []
+        l.push(mut a)
+        l.push(mut b)
+        for v in mut l.iter_mut() { Out.print("{v} ") }
+        for mut v in mut l.iter_mut() { v += 10 }
+        for mut v in mut l { v += 100 }
+        l.swap(0, 1)
+        let c: Vec<usize> = l.iter().map(|v| v + 1).collect()
+        Out.print("{c:?} ")
+    }
+    Out.println("{a} {b}")
+}
+
+fn heavies()
+    needs Alloc, Out
+{
+    var a = Heavy { name: "one".to_string(), more: [1; 5] }
+    var b = Heavy { name: "two".to_string(), more: [2; 5] }
+    if true {
+        var l: Vec<mut Heavy> = []
+        l.push(mut a)
+        l.push(mut b)
+        for v in mut l.iter_mut() { Out.print("{v.name} ") }
+        for mut v in mut l.iter_mut() { v.more[4] += 5 }
+        for mut v in mut l { v.name.push_str("!") }
+        let c: Vec<usize> = l.iter().map(|v| v.name.len).collect()
+        Out.print("{c:?} ")
+        l.swap(0, 1)
+        l[0].more[0] = 9
+        Out.print("{l[0].name} {l[1].name} ")
+    }
+    Out.println("{a.name} {b.name} {a.more:?} {b.more:?}")
+}
+
+fn in_map()
+    needs Alloc, Out
+{
+    var a = [1usize, 2, 3]
+    var b = [4usize, 5]
+    if true {
+        var m: Map<usize, mut [usize]> = Map.new()
+        m.insert(1, mut a[..])
+        m.insert(2, mut b[..])
+        for mut v in mut m.values_mut() { v[0] += v.len }
+        for (k, mut v) in mut m.iter_mut() { v[1] = k }
+        if m.get(1) is Some(v) { Out.print("{v.len} {v[0]} ") }
+        if m.get_mut(2) is Some(mut v) { v[1] = 50 }
+    }
+    Out.println("{a:?} {b:?}")
+}
+
+fn main()
+    needs Alloc, Out
+{
+    slices()
+    numbers()
+    heavies()
+    in_map()
+}

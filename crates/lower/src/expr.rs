@@ -930,7 +930,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         Vals::of(&[a, b])
     }
     pub fn fit(&mut self, p: Place, l: Lay, want: Lay) -> Place {
-        if l.ty == want.ty || matches!(want.ty.kind(), TyKind::MutRef(_)) || l.ssa && want.ssa && l.n() == want.n() && !matches!(l.ty.kind(), TyKind::MutRef(_) | TyKind::View(_)) {
+        if l.ty == want.ty || matches!(want.ty.kind(), TyKind::MutRef(_)) && !matches!(l.ty.kind(), TyKind::MutRef(t) if matches!(t.kind(), TyKind::MutRef(_))) || l.ssa && want.ssa && l.n() == want.n() && !matches!(l.ty.kind(), TyKind::MutRef(_) | TyKind::View(_)) {
             return p;
         }
         let (p, l) = self.through_to(p, l, Some(want.ty));
@@ -2017,7 +2017,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 Place::Val(self.pair(x, y))
             }
             Coercion::ToView => {
-                let (p, al) = self.operand(a);
+                let (p, al) = self.operand_to(a, Some(l.ty));
                 self.fit(p, al, l)
             }
             Coercion::StrToString | Coercion::SliceToVec => {
