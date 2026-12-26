@@ -564,7 +564,16 @@ pub fn leave_apart(m: &mut Module, id: FuncId, inputs: &[Input], told: Told, to:
     kept
 }
 
-fn is_told(m: &Module, f: &Function, v: Value) -> bool {
+fn is_told(m: &Module, f: &Function, v: Value, known: &mut FxHashMap<Value, bool>) -> bool {
+    if let Some(is_told) = known.get(&v) {
+        return *is_told;
+    }
+    let is_told = made_of_told(m, f, v, known);
+    known.insert(v, is_told);
+    is_told
+}
+
+fn made_of_told(m: &Module, f: &Function, v: Value, known: &mut FxHashMap<Value, bool>) -> bool {
     let Def::Inst(i, _) = f.values[v].def else { return false };
     let op = &f.insts[i].op;
     if let Inst::Load(_, mut p, ..) = *op {
@@ -580,7 +589,7 @@ fn is_told(m: &Module, f: &Function, v: Value) -> bool {
         return false;
     }
     let mut all = true;
-    f.operands(op, |v| all = all && is_told(m, f, v));
+    f.operands(op, |v| all = all && is_told(m, f, v, known));
     all
 }
 
@@ -589,10 +598,11 @@ pub fn write_out_what_is_told(m: &mut Module, id: FuncId, kept: &[(FuncId, Funct
     let mut any = false;
     loop {
         let calls = |f: &Function| f.blocks.iter().flat_map(|b| b.insts.clone()).collect::<Vec<InstId>>();
+        let mut known = FxHashMap::default();
         let found = calls(&f).into_iter().find_map(|i| {
             let g = is_own(m, &f.insts[i].op)?;
             let mut all = true;
-            f.operands(&f.insts[i].op, |v| all = all && is_told(m, &f, v));
+            f.operands(&f.insts[i].op, |v| all = all && is_told(m, &f, v, &mut known));
             all.then_some((i, g))
         });
         let Some((i, g)) = found else { break };

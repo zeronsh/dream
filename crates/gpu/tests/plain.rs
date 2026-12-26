@@ -96,11 +96,12 @@ fn kernels_over_slices_as_metal_do_what_is_defined() {
 }
 
 const CALLED_ONLY_FOR_ITS_CHECKS: [u64; 2] = [1196, 1675];
+const WOVEN_OF_THE_SAME_VALUES: [u64; 2] = [1229278, 1241555];
 
 fn functions_do_what_is_defined(name: &str, is_picture: bool) {
     let (own, go_on) = (AtomicU64::new(0), AtomicU64::new(0));
     let (ran, failed) = failures(name, 600, 60, &|seed| {
-        let seed = CALLED_ONLY_FOR_ITS_CHECKS.get(seed as usize).copied().unwrap_or(seed);
+        let seed = CALLED_ONLY_FOR_ITS_CHECKS.iter().chain(&WOVEN_OF_THE_SAME_VALUES).nth(seed as usize).copied().unwrap_or(seed);
         let got = std::panic::catch_unwind(|| functions::plainly(seed, is_picture)).unwrap_or_else(|_| Err("the compiler fails".into()))?;
         if let Some((many, goes_on)) = got {
             own.fetch_add(many as u64, Relaxed);

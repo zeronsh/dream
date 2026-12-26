@@ -121,13 +121,15 @@ fn programs_in_chrome() {
 fn kernels_in_chrome() {
     in_chrome(Programs::kernels(first(), count(40)), Way::Optimized);
 }
+const LEFT_ONLY_BY_RETURNS: u64 = 1229011071;
+
 #[test]
 fn functions_in_chrome() {
     if !has_card(Engine::Chrome) {
         return;
     }
     let (mut ran, mut own) = (0, 0);
-    for seed in first()..first() + count(80) {
+    for seed in (first()..first() + count(80)).chain([LEFT_ONLY_BY_RETURNS]) {
         let got = common::functions::in_chrome(seed).unwrap_or_else(|e| panic!("functions {seed}: {e}"));
         ran += got.is_some() as u64;
         own += got.unwrap_or(0);

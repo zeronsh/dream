@@ -209,6 +209,7 @@ pub(crate) struct Look<'a> {
     kept: FxHashMap<(Inst, Vec<Value>), Value>,
     fields: FxHashMap<i64, Value>,
     same: FxHashMap<Value, bool>,
+    forms: FxHashMap<Value, (u32, Form)>,
     group: Option<Value>,
     lanes: i128,
 }
@@ -260,6 +261,7 @@ impl<'a> Look<'a> {
             kept: FxHashMap::default(),
             fields: FxHashMap::default(),
             same: FxHashMap::default(),
+            forms: FxHashMap::default(),
             group: None,
             lanes: 1,
         }
@@ -417,6 +419,14 @@ impl<'a> Look<'a> {
         self.is_same(v).then(|| By::Same(self.first(v)))
     }
     fn form(&mut self, v: Value, depth: u32) -> Form {
+        if let Some((_, form)) = self.forms.get(&v).filter(|(seen_at, _)| *seen_at <= depth) {
+            return form.clone();
+        }
+        let form = self.made_form(v, depth);
+        self.forms.insert(v, (depth, form.clone()));
+        form
+    }
+    fn made_form(&mut self, v: Value, depth: u32) -> Form {
         let leaf = |l: &mut Self| {
             let x = l.first(v);
             if l.is_same(v) { Form::same(x) } else { Form::of(Atom::Val(x)) }

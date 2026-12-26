@@ -71,6 +71,15 @@ fn two_kinds_of_copies(at: At, one: Draws, other: Draws, out: Scatter<u32>) {
     other.put(0, out, at.index)
 }
 
+fn thrice(x: (u32, u32), step: fn((u32, u32)) -> (u32, u32)) -> (u32, u32) { step(step(step(x))) }
+
+@shader.kernel(64)
+fn woven(at: At, seed: u32, out: Scatter<u32>) {
+    let one = |x: (u32, u32)| (x.1, x.0 *% x.1 +% x.0)
+    let nine = |x: (u32, u32)| thrice(x, |x| thrice(x, one))
+    out.put(thrice((at.index, seed), |x| thrice(x, nine)).1, 1)
+}
+
 fn main() {
     _ = one_place.code()
     _ = by_the_data.code()
@@ -87,4 +96,5 @@ fn main() {
     _ = moved_and_halved.code()
     _ = counted_by_hand.code()
     _ = two_kinds_of_copies.code()
+    _ = woven.code()
 }

@@ -170,6 +170,14 @@ fn carried_together(s: &Shader) -> FxHashMap<Value, (Value, u8, u8)> {
     lanes
 }
 
+fn has_a_way_out(steps: &[Step]) -> bool {
+    steps.iter().any(|step| match step {
+        Step::Leave => true,
+        Step::If(_, yes, no) => has_a_way_out(yes) || has_a_way_out(no),
+        _ => false,
+    })
+}
+
 fn is_left(steps: &[Step], by_leaving: bool) -> bool {
     steps.iter().any(|step| match step {
         Step::Leave => by_leaving,
@@ -650,6 +658,9 @@ impl Writer<'_> {
                         _ => self.inner(&inner[left..])?,
                     }
                     self.line("}");
+                    if !has_a_way_out(inner) && !matches!(self.s.face.stage, Stage::Kernel(_)) {
+                        self.back(None, false)?;
+                    }
                 }
                 Step::Run(b) => {
                     for &i in &self.s.f.blocks[*b].insts {
@@ -664,8 +675,8 @@ impl Writer<'_> {
                 }
                 Step::Go(way, k) => self.line(&format!("way{way} = {k}u;")),
                 Step::Leave => self.line("break;"),
-                Step::Never => self.back(None)?,
-                Step::Return(b) => self.back(Some(*b))?,
+                Step::Never => self.back(None, true)?,
+                Step::Return(b) => self.back(Some(*b), true)?,
                 Step::Loop(inner) => {
                     let is_apart = self.to == Metal && !self.is_apart && self.meets(inner);
                     if is_apart {
@@ -684,7 +695,7 @@ impl Writer<'_> {
                     self.inner(inner)?;
                     self.line("}");
                     if is_endless {
-                        self.back(None)?;
+                        self.back(None, true)?;
                     }
                     if is_apart {
                         self.is_apart = false;
@@ -782,7 +793,7 @@ impl Writer<'_> {
         Ok(())
     }
 
-    fn back(&mut self, from: Option<Block>) -> Result<(), Refusal> {
+    fn back(&mut self, from: Option<Block>, is_met: bool) -> Result<(), Refusal> {
         let s = self.s;
         let mut values = vec![];
         if let Some(b) = from
@@ -831,9 +842,10 @@ impl Writer<'_> {
                 let keeps = s.face.outputs.iter().position(|o| *o == Output::Keeps);
                 let dropped = if self.to == Wgsl { "discard;" } else { "discard_fragment();" };
                 match keeps.map(|k| values.get(k).cloned()) {
-                    None if from.is_none() => self.line(dropped),
+                    None if from.is_none() && is_met => self.line(dropped),
                     None => {}
-                    Some(None) => self.line(dropped),
+                    Some(None) if is_met => self.line(dropped),
+                    Some(None) => {}
                     Some(Some(c)) if c == "true" => {}
                     Some(Some(c)) if c == "false" => self.line(dropped),
                     Some(Some(_)) => {

@@ -126,6 +126,41 @@ fn missing(uv: [f32; 2]) -> [f32; 4] {
     [or_else(f32.NAN, uv.x), or_else(uv.x, 0.0), or_else(f32.INFINITY, uv.y), 1.0]
 }
 
+@noinline
+fn told_at_last(x: f32, limit: u32, much: f32) -> f32 {
+    let k = (x * 64.0) as u32
+    var (turn, v) = (0u32, x)
+    while true {
+        if k & 7 != 0 {
+            if limit & 15 == 2 { return much }
+            for _ in 0..(k & 7) { v = v * 0.5 + 0.125 }
+        }
+        turn += 1
+        if limit < k || turn > 1 { return v * much }
+    }
+    v
+}
+
+@shader.fragment
+fn always(uv: [f32; 2], limit: u32) -> [f32; 4] {
+    [told_at_last(uv.x, limit, 0.5), told_at_last(uv.y, limit, 0.75), told_at_last(uv.x * uv.y, limit, 1.0), 1.0]
+}
+
+@shader.fragment
+fn always_drawn(uv: [f32; 2], limit: u32) -> [f32; 4] {
+    let k = (uv.x * 64.0) as u32
+    var (turn, v) = (0u32, uv.y)
+    while true {
+        if k & 7 != 0 {
+            if limit & 15 == 2 { return [uv.y, uv.x, v, 1.0] }
+            for _ in 0..(k & 7) { v = v * 0.5 + 0.125 }
+        }
+        turn += 1
+        if limit < k || turn > 1 { return [v, uv.x, uv.y, 1.0] }
+    }
+    [v, v, v, v]
+}
+
 @shader.vertex
 fn corner(c: Corner) -> Placed<[f32; 2]> {
     let uv = [(c.vertex & 1) as f32 * 2.0, (c.vertex >> 1) as f32 * 2.0]
@@ -178,6 +213,8 @@ fn main()
     shape("listed", listed.code().code)
     shape("lighted", lighted.code().code)
     shape("missing", missing.code().code)
+    shape("always", always.code().code)
+    shape("always_drawn", always_drawn.code().code)
     let picture = Texture.new(SIDE, SIDE)
     defer picture.destroy()
     let clear = Some([0.0f64, 0.0, 0.0, 0.0])
@@ -213,5 +250,9 @@ fn main()
     compared("lighted", picture.read()?, |uv| Some(lighted(uv, lamps)))
     draw_into(picture, clear, |mut pass| pass.paint(corner.with(), missing.with(), 3))
     compared("missing", picture.read()?, |uv| Some(missing(uv)))
+    draw_into(picture, clear, |mut pass| pass.paint(corner.with(), always.with(30), 3))
+    compared("always", picture.read()?, |uv| Some(always(uv, 30)))
+    draw_into(picture, clear, |mut pass| pass.paint(corner.with(), always_drawn.with(30), 3))
+    compared("always_drawn", picture.read()?, |uv| Some(always_drawn(uv, 30)))
     Out.println("kept")
 }
