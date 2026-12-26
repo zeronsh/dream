@@ -18,7 +18,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.frees_all() && self.frees_by_itself()
     }
     pub fn dies_in_parts(&self, l: LocalId) -> bool {
-        self.homes_here().as_ref().as_ref().is_some_and(|h| h.whose(l) == Some(Whose::Each))
+        self.is_below_another_alloc() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.whose(l) == Some(Whose::Each))
     }
     pub fn frees_by_itself(&self) -> bool {
         let f = &self.frames[self.fr];
@@ -34,7 +34,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         !self.cx.opts.leaks && self.frames[self.fr].info.lasting.contains(l.0 as usize)
     }
     fn env_of(&self, l: LocalId) -> Option<u32> {
-        let (homes, env) = (self.homes_here(), self.frames[self.fr].env);
+        let env = self.frames[self.fr].env;
+        if !self.is_below_another_alloc() {
+            return Some(env);
+        }
+        let homes = self.homes_here();
         homes.as_ref().as_ref().and_then(|h| h.whose(l)).filter(|w| *w != Whose::Each).map_or(Some(env), |whose| self.env_with(whose))
     }
     pub fn env_with(&self, whose: Whose) -> Option<u32> {
@@ -54,12 +58,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         None
     }
     pub fn env_of_the_replaced(&mut self, e: ExprId, lay: Lay) -> Option<u32> {
-        let whose = self.homes_here().as_ref().as_ref()?.whose_replaced(e)??;
+        self.env_of_what_goes(e, lay, |h| h.whose_replaced(e)?)
+    }
+    pub fn env_of_the_unnamed(&mut self, e: ExprId, lay: Lay) -> Option<u32> {
+        self.env_of_what_goes(e, lay, |h| h.whose_made(e))
+    }
+    fn env_of_what_goes(&mut self, e: ExprId, lay: Lay, whose: impl FnOnce(&Homes) -> Option<Whose>) -> Option<u32> {
+        if !self.an_outer_alloc_takes_back() || !self.frees_by_itself() || self.cx.owns(lay.ty) == Owns::Nothing || self.is_seen_by_a_pointer(e) {
+            return None;
+        }
+        let whose = whose(self.homes_here().as_ref().as_ref()?)?;
         let of = self.env_with(whose)?;
-        let env = std::mem::replace(&mut self.frames[self.fr].env, of);
-        let frees = self.frees_here() && !self.is_seen_by_a_pointer(e) && self.cx.owns(lay.ty) != Owns::Nothing;
+        self.beside(Some(of), |s| s.frees_here()).then_some(of)
+    }
+    pub fn beside<R>(&mut self, of: Option<u32>, run: impl FnOnce(&mut Self) -> R) -> R {
+        let env = self.frames[self.fr].env;
+        self.frames[self.fr].env = of.unwrap_or(env);
+        let r = run(self);
         self.frames[self.fr].env = env;
-        frees.then_some(of)
+        r
     }
     pub fn beside_its_alloc<R>(&mut self, l: LocalId, run: impl FnOnce(&mut Self) -> R) -> Option<R> {
         let of = self.env_of(l)?;
@@ -81,6 +98,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.frames[self.fr].env = if env == NO_ENV { here } else { env };
         run(self);
         self.frames[self.fr].env = here;
+    }
+    pub fn is_below_another_alloc(&self) -> bool {
+        let mut env = self.frames[self.fr].env;
+        let mut is_inside = false;
+        while env != NO_ENV {
+            let node = self.envs[env as usize];
+            if self.cx.is_alloc(node.service) {
+                if is_inside {
+                    return true;
+                }
+                is_inside = true;
+            }
+            env = node.parent;
+        }
+        false
     }
     pub fn an_outer_alloc_takes_back(&self) -> bool {
         let mut env = self.frames[self.fr].env;
@@ -437,7 +469,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         });
     }
     pub fn is_left_to_us(&mut self, e: ExprId, lay: Lay, loose: usize) -> bool {
-        !self.b.dead() && self.loose.len() == loose && self.loose_whole(e).is_none() && self.is_ours(e, lay) && !self.is_part_of_what_goes_later(e)
+        self.is_left(e, loose) && self.is_ours(e, lay)
+    }
+    pub fn is_left(&self, e: ExprId, loose: usize) -> bool {
+        !self.b.dead() && self.loose.len() == loose && self.loose_whole(e).is_none() && !self.is_part_of_what_goes_later(e)
     }
     fn is_part_of_what_goes_later(&self, e: ExprId) -> bool {
         let whole = self.owner_of_part(e);

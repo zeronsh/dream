@@ -189,6 +189,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_lend_the_alloc(call)) { Lends::Here } else { self.lends_an_outer_alloc(call, def, args, is_seen) }
     }
     fn lends_an_outer_alloc(&mut self, call: ExprId, def: DefId, args: Tys, is_seen: bool) -> Lends {
+        if !self.an_outer_alloc_takes_back() {
+            self.tell_not_lent(call, def, false);
+            return Lends::Nothing;
+        }
         let homes = self.homes_here();
         let homes = homes.as_ref().as_ref();
         if !is_seen

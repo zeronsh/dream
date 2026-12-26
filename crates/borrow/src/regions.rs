@@ -115,6 +115,7 @@ pub struct Homes {
     captured: FxHashMap<(u32, u32), Option<Whose>>,
     lent_from: FxHashMap<u32, Option<Whose>>,
     replaced: FxHashMap<u32, Option<Whose>>,
+    unnamed: FxHashMap<u32, Option<Whose>>,
     given_up: Vec<(ExprId, LocalId)>,
     refilled: BitSet,
     pub(crate) moving: bool,
@@ -139,6 +140,9 @@ impl Homes {
     }
     pub fn whose_replaced(&self, e: ExprId) -> Option<Option<Whose>> {
         self.replaced.get(&e.0).copied()
+    }
+    pub fn whose_made(&self, e: ExprId) -> Option<Whose> {
+        self.unnamed.get(&e.0).copied().flatten()
     }
     pub fn whose_captured(&self, c: ClosureId, l: LocalId) -> Option<Whose> {
         self.captured.get(&(c.0, l.0)).copied().flatten()
@@ -224,7 +228,15 @@ impl Checker<'_> {
     }
     fn note(&mut self, e: ExprId, whole: bool, home: Set) {
         let ours = whole && self.is_home(home);
+        let of = if let (&[of], true, false) = (self.s.sets.get(home), whole, ours) { self.whose_region(of, self.provides.len()) } else { None };
         let homes = self.homes.as_mut().unwrap();
+        let is_first = !homes.made.contains(e.0 as usize);
+        if !ours || homes.unnamed.contains_key(&e.0) {
+            let known = homes.unnamed.entry(e.0).or_insert(if is_first { of } else { None });
+            if *known != of {
+                *known = None;
+            }
+        }
         homes.made.insert(e.0 as usize);
         if !ours {
             homes.foreign.insert(e.0 as usize);

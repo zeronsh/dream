@@ -336,7 +336,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     continue;
                 }
                 let (span, what) = (local.span, format!("`{}`", local.name));
-                if self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_be_from_elsewhere(*l)) {
+                if self.is_below_another_alloc() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_be_from_elsewhere(*l)) {
                     self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, ty));
                 } else {
                     self.beside_its_alloc(*l, |s| s.tell_kept(span, &what, ty));

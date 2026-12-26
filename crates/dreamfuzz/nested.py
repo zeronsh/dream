@@ -34,6 +34,7 @@ fn taken(move all: Vec<S>, n: usize) -> usize
     if n % 4 == 2 { return more.len }
     weights(all) +% weights(more)
 }
+fn apart<T>(run: once fn() -> T) -> T { run() }
 fn at_most(n: usize, most: usize) -> usize fails usize { if n > most { fail n }; n }
 """
 KINDS = {
@@ -100,6 +101,19 @@ class Gen(kept.Gen):
         old, kind, *_ = self.take()
         return self.line(f"let {v} = {self.r.choice(['move ', ''])}|| {self.seen(old, kind)}\nsum +%= {v}()")
 
+    def nameless(self):
+        old, kind, *_ = self.r.choice(self.beside() if self.r.random() < 0.4 else self.live)
+        lead = self.r.choice(["let _ = ", ""])
+        if kind.startswith("Vec"):
+            return self.line(f"{lead}{old}.pop()")
+        if kind == "S?":
+            return self.line(f"{lead}take(mut {old})")
+        if kind in PARTS:
+            part, of = self.r.choice(PARTS[kind])
+            return self.line(f"{lead}take(mut {old}.{part})" if of != "S" else f"{lead}take(mut {old}.s.all)")
+        self.live = [x for x in self.live if x[0] != old]
+        return self.line(f"let _ = same(move {old})")
+
     def alloc(self):
         self.allocs += 1
         return self.line(f"provide Alloc = {self.r.choice(['Guard {}', 'Guard {}', 'Heap {}', 'Arena {}', 'Arena(200)'])}")
@@ -120,7 +134,7 @@ class Gen(kept.Gen):
             return self.leaving()
         if how < 0.52:
             old, kind, *_ = self.take()
-            node = self.line(f"{r.choice(['let', 'var'])} {v} = {r.choice([f'move {old}', f'same(move {old})', f'run(|| move {old})'])}")
+            node = self.line(f"{r.choice(['let', 'var'])} {v} = {r.choice([f'move {old}', f'same(move {old})', f'run(|| move {old})', f'apart(|| move {old})'])}")
             self.named(v, kind)
             return node
         if how < 0.55:
@@ -145,10 +159,12 @@ class Gen(kept.Gen):
         if how < 0.65:
             old, kind, *_ = r.choice(self.live)
             return self.line(f"defer sum = sum *% 7 +% {self.seen(old, kind)}")
-        if how < 0.68:
+        if how < 0.66:
             return self.closed(v)
+        if how < 0.68:
+            return self.nameless()
         if how < 0.7:
-            return self.line(f"let {v} = Lock.new({self.made('Vec<S>')})\nsum +%= {v}.with(|x| x.len)")
+            return self.line(f"let {v} = Lock.new({self.made('Vec<S>')})\nsum +%= {v}.read(|x| x.len)")
         if how < 0.72:
             return self.line(f"{{\nprovide Alloc = Arena {{}}\nlet {v} = Ref.new({self.number()})\nsum +%= {v}.get()\n}}")
         if how < 0.75:
