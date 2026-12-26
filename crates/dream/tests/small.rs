@@ -200,3 +200,15 @@ fn a_record_of_a_row_is_read_where_it_stands_also_in_a_function_that_is_laid_in(
         assert_eq!(built.stdout.lines().filter(|l| l.contains("memcopy") && l.ends_with("align 4")).count(), 0, "{how}: a record is copied to the stack to be read");
     }
 }
+
+#[test]
+fn a_list_that_was_cut_is_known_to_be_readable_to_its_end() {
+    const CELLS: &str = "struct Things {\n    x: Vec<f32>\n    y: Vec<f32>\n    cell: Vec<u32>\n}\n\n@noinline\nfn place(mut t: Things) {\n    let n = t.cell.len\n    let (x, y) = (t.x[..n], t.y[..n])\n    for i in 0..n {\n        t.cell[i] = ((y[i] * 0.25) as i32 + 1) as u32 * 82 + ((x[i] * 0.25) as i32 + 1) as u32\n    }\n}\n\nfn main(args: [str])\n    needs Alloc, Out\n{\n    let n = args.len * 1000\n    var t = Things { x: [5.0; n + 8], y: [9.0; n + 8], cell: [0; n] }\n    place(mut t)\n    Out.println(\"{t.cell[0]} {t.cell[n - 1]}\")\n}\n";
+    let dir = scratch().join("cut");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("cells.dream");
+    std::fs::write(&source, CELLS).unwrap();
+    let built = compiler(&["build", "-O", "--no-cache", "--emit=ir", "--target=x86_64-linux", source.to_str().unwrap(), "-o", dir.join("cells").to_str().unwrap()]);
+    assert_eq!(built.exit, 0, "{}", built.stderr);
+    assert!(built.stdout.contains("fptosi.i32x"), "a loop whose sums may overflow reads one number at a time");
+}

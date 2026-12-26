@@ -1098,6 +1098,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let t = self.mono(t);
                 let want = self.lay(t);
                 let q = if matches!(p, Place::Known(_)) { p } else { self.fit(p, l, want) };
+                if self.frames[self.fr].info.loops > 0 && matches!(q, Place::Val(_) | Place::Vars(_)) && matches!(want.ty.kind(), TyKind::Slice(_) | TyKind::Str) {
+                    let (ptr, n, el) = self.elements(q, want);
+                    self.assume_mapped(ptr, n, el);
+                }
                 self.declare(local, q, if matches!(q, Place::Known(_)) { l } else { want }, moved);
                 self.note_bound(local);
                 self.name_what_a_call_gives(local);
