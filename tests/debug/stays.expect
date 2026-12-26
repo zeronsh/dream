@@ -8,7 +8,11 @@ stays.dream:51:9: warning W0526: the memory of what is ignored here, a `Option<S
 stays.dream:58:12: warning W0526: what `leak` may make for this `[String]` is not given back to the `Heap` before that ends
 stays.dream:69:28: warning W0526: the memory of `a`, a `String`, is not given back to the `Heap` before that ends
 stays.dream:69:57: warning W0526: the memory of `b`, a `String`, is not given back to the `Heap` before that ends
-12 warnings
+stays.dream:101:28: warning W0526: the memory of an error that is ignored here, a `Odd`, is not given back to the `Heap` before that ends
+  also at 102:13, 104:9
+stays.dream:119:9: warning W0526: the memory of a closure in `held` is not given back to the `Heap` before that ends
+stays.dream:120:9: warning W0526: the memory of a closure in `some` is not given back to the `Heap` before that ends
+17 warnings
 --- exit status 0
 $ test stays.dream
 FAILED texts nobody owns
@@ -26,5 +30,9 @@ FAILED a list that is let go of
   stays.dream:14: 1 block made here and never given back, 48 bytes
 FAILED closures that may not run
   stays.dream:8: 2 blocks made here and never given back, 38 bytes
-1 passed, 5 failed
+FAILED errors that nobody looks at
+  stays.dream:8: 3 blocks made here and never given back, 57 bytes
+FAILED closures inside of something
+  stays.dream:8: 2 blocks made here and never given back, 38 bytes
+1 passed, 7 failed
 --- exit status 1

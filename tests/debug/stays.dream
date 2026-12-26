@@ -83,3 +83,42 @@ test "nothing stays" {
     expect many(5, move || v.len) > 3
     expect "{text(7)}".len > 3
 }
+
+enum Odd { Why(String), Number(usize) }
+struct Bare<F> { n: usize, run: F }
+
+fn odd(n: usize) -> usize
+    needs Alloc
+    fails Odd
+{
+    if n % 2 == 0 { fail Why(text(n)) }
+    if n > 8 { fail Number(n) }
+    n
+}
+
+test "errors that nobody looks at" {
+    provide Alloc = Heap {}
+    let a = odd(2) catch { _ => 1 }
+    let b = odd(4) else { 2 }
+    let c = odd(6) catch {
+        Why(_) => 3
+        Number(n) => n
+    }
+    let d = odd(8) catch {
+        Why(why) => why.len
+        Number(n) => n
+    }
+    let e = odd(8) catch { e => 5 }
+    expect a + b + c + e == 11
+    expect d > 5
+}
+
+test "closures inside of something" {
+    provide Alloc = Heap {}
+    let (one, two, three) = (text(1), text(2), text(3))
+    let held = Bare { n: 3, run: move || { one.len } }
+    let some = Some(move || { two.len })
+    let plain = move || { three.len }
+    expect (held.run)() == plain()
+    expect some.is_some
+}

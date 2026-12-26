@@ -91,6 +91,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let body = self.body();
         let arms = &body.arms[arms];
         let keeps_ways = std::mem::replace(&mut self.keeps_next_ways, false);
+        let ignores_errors = std::mem::take(&mut self.ignores_errors);
         if let Some(most) = arms.iter().filter_map(|a| self.longest(a.pat)).max() {
             return self.match_items(p, l, arms, most, rl, dst);
         }
@@ -124,6 +125,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.bind(a.pat, p, l, moved, &one.choices);
                     self.note_emptied(a.pat);
                     self.drop_unbound(ours, a.pat, p, l, &one.choices);
+                    if ignores_errors {
+                        self.tell_ignored_error(a.pat, p, l, &one.choices);
+                    }
                 }
                 _ => self.bind_shared(a.pat, p, l, moved, ours, mine),
             }

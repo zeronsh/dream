@@ -296,6 +296,22 @@ impl<'a> Cx<'a> {
             _ => self.owns(t) != Owns::Nothing,
         }
     }
+    pub fn keeps_a_closure_that_owns(&self, t: Ty, open: &mut Vec<Ty>) -> bool {
+        if !t.has(flags::CLOSURE) || open.contains(&t) || open.len() > MOST_TYPES {
+            return false;
+        }
+        open.push(t);
+        match t.kind() {
+            TyKind::Closure(..) => self.owns_in_place(t),
+            TyKind::Array(x, _) => self.keeps_a_closure_that_owns(x, open),
+            TyKind::Tuple(ts) => ts.iter().any(|t| self.keeps_a_closure_that_owns(*t, open)),
+            TyKind::Adt(d, args) => self.p.adts.get(&d).is_some_and(|a| {
+                let of_fields = a.variants.iter().flat_map(|v| &v.fields).any(|f| self.keeps_a_closure_that_owns(self.mono(f.ty, args), open));
+                of_fields || args.iter().any(|t| self.keeps_a_closure_that_owns(*t, open))
+            }),
+            _ => false,
+        }
+    }
     fn owned_by(&self, t: Ty, open: &mut Vec<(Ty, Owns)>) -> Owns {
         let nested = |o: Owns| if o == Owns::Nothing { o } else { Owns::Nested };
         match t.kind() {

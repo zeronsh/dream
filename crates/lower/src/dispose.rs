@@ -392,6 +392,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             found.into_iter().for_each(|(p, l)| self.dispose_of_whole(p, l));
         }
     }
+    pub fn tell_ignored_error(&mut self, pat: PatId, place: Place, lay: Lay, choices: &[PatId]) {
+        let mut found = vec![];
+        if self.b.dead() {
+            return;
+        }
+        if !self.unbound(pat, place, lay, choices, &mut found) && self.names_nothing(pat) {
+            found = vec![(place, lay)];
+        }
+        for (_, l) in found {
+            self.tell_kept(self.body().pats[pat].span, "an error that is ignored here", l.ty);
+        }
+    }
     fn unbound(&mut self, pat: PatId, p: Place, l: Lay, choices: &[PatId], found: &mut Vec<(Place, Lay)>) -> bool {
         if self.cx.owns(l.ty) == Owns::Nothing || matches!(l.ty.kind(), TyKind::View(_) | TyKind::MutRef(_)) {
             return true;

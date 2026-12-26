@@ -584,6 +584,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let d = self.error_dst(l, dst);
                 let end = self.b.join(Self::merge_args(l));
                 let (join, scope) = self.push_catch(value);
+                let (el, _) = self.caught(scope);
                 let (vl, loose) = (self.lay_of(value), self.loose.len());
                 let p = self.failing(value, if l.ty == Ty::UNIT { None } else { d }, scope);
                 self.scopes.pop();
@@ -591,6 +592,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.let_fall(value, p, vl, l, ours);
                 self.deliver_success(end, p, l, l, d);
                 self.b.seal(join);
+                if self.tells_all() {
+                    self.tell_kept(body.exprs[value].span, "an error that is ignored here", el.ty);
+                }
                 let p = self.eval(block, d);
                 self.deliver(end, p, l, d);
                 self.collect(end, d)

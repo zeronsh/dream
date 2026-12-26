@@ -1313,7 +1313,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.push_scope(Scope::Catch { join, set, lay, dst, next });
         (join, self.scopes.len() - 1)
     }
-    fn caught(&mut self, scope: usize) -> (Lay, Option<Addr>) {
+    pub fn caught(&mut self, scope: usize) -> (Lay, Option<Addr>) {
         let Scope::Catch { lay, dst, .. } = self.scopes[scope] else { unreachable!() };
         (lay, dst)
     }
@@ -1429,6 +1429,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let v = self.b.seal(join);
         if !self.b.dead() {
             let p = sd.map_or(Place::Val(v), Place::Mem);
+            self.ignores_errors = self.tells_all();
             let r = self.match_arms(p, sl, arms, l, d, Mode::Move, !p.is_refilled(), false);
             self.deliver(end, r, l, d);
         }
