@@ -108,7 +108,7 @@ impl Signals for OsSignals {
     fn insist(self, watched: Watched, signal: Signal, grace: Duration) -> usize {
         let (nanos, number) = (max(grace.nanos, 1) as u64, signal.number() as usize)
         if on_macos() {
-            sys.answer_signals_as_usual(watched.signals)
+            sys.let_signals_end(watched.signals)
             return end_later(nanos, number)
         }
         let timer = sys.end_by_signal_after(nanos, number)

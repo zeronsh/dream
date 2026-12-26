@@ -61,6 +61,7 @@ fn main()
     fails IoError
 {
     signal(RESIZED, answers)
+    signal(TERMINATE, answers)
     var number = 0u32
     var started = 0usize
     for _ in 0..3 {
@@ -71,9 +72,11 @@ fn main()
     provide Proc = OsProc {}
     for _ in 0..2 {
         hear(started)?
-        let before = answered().load()
-        kill(getpid(), RESIZED)
-        while answered().load() == before { usleep(100) }
+        for number in [RESIZED, TERMINATE] {
+            let before = answered().load()
+            kill(getpid(), number)
+            while answered().load() == before { usleep(100) }
+        }
         Out.println("its own function was called {answered().load()} times")
     }
 }
