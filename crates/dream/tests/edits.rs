@@ -587,6 +587,10 @@ const FAILURES: usize = 8;
 
 fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: impl Fn(&mut Rng, &mut Sources) + Sync, start: impl Fn(usize) -> Sources + Sync) -> f64 {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok());
+    let only = std::env::var("DREAM_FUZZ_ONLY").ok();
+    if only.as_ref().is_some_and(|o| o != name) {
+        return 1.0;
+    }
     let (first, cases) = (number("DREAM_FUZZ_FROM").unwrap_or(0), number("DREAM_FUZZ").unwrap_or(cases));
     let root = fresh(&format!("{name}-{first}"));
     let (accepted, rejected, quick, chances) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
@@ -665,7 +669,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
     let failed = failed.into_inner().unwrap();
     assert!(failed.is_empty(), "{name}: cases {failed:?} failed");
     let (accepted, rejected) = (accepted.into_inner(), rejected.into_inner());
-    assert!(accepted * 8 > rejected && rejected > 0, "{name}: {accepted} accepted, {rejected} rejected");
+    assert!(only.is_some() || accepted * 8 > rejected && rejected > 0, "{name}: {accepted} accepted, {rejected} rejected");
     let quick = quick.into_inner() as f64 / chances.into_inner() as f64;
     println!("{name}: {accepted} accepted, {rejected} rejected, {quick:.2} took over the last state where there was one");
     quick

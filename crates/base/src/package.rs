@@ -1,6 +1,7 @@
 use crate::content::Kept;
 use crate::hash::{Hash128, StableHasher};
-use crate::FxHashSet;
+use crate::FxHashMap;
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use crate::system::{Facts, open_plain};
@@ -99,32 +100,44 @@ impl Modules {
 }
 
 pub fn listed(folder: &Path) -> std::io::Result<Vec<String>> {
-    let mut names = vec![];
+    names_of(entries(folder)?)
+}
+fn entries(folder: &Path) -> std::io::Result<Entries> {
+    let mut all = Entries::default();
     for e in std::fs::read_dir(folder)? {
         let e = e?;
-        let name = e.file_name().into_string().map_err(|n| std::io::Error::other(format!("the name {n:?} is not UTF-8")))?;
-        if name.starts_with('.') {
-            continue;
-        }
         let kind = e.file_type()?;
         let is_folder = if kind.is_symlink() { std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir()) } else { kind.is_dir() };
-        names.push(if is_folder { name + "/" } else { name });
+        all.insert(e.file_name(), is_folder);
+    }
+    Ok(all)
+}
+fn names_of(all: impl IntoIterator<Item = (impl Into<OsString>, impl Borrow<bool>)>) -> std::io::Result<Vec<String>> {
+    let mut names = vec![];
+    for (name, is_folder) in all {
+        let name = name.into().into_string().map_err(|n| std::io::Error::other(format!("the name {n:?} is not UTF-8")))?;
+        if !name.starts_with('.') {
+            names.push(if *is_folder.borrow() { name + "/" } else { name });
+        }
     }
     names.sort_unstable();
     Ok(names)
 }
 
+type Entries = FxHashMap<OsString, bool>;
+
 #[derive(Default)]
-pub struct Spellings(Mutex<BTreeMap<PathBuf, Option<Arc<FxHashSet<OsString>>>>>);
+pub struct Spellings(Mutex<BTreeMap<PathBuf, Option<Arc<Entries>>>>);
 impl Spellings {
     pub fn is_as_on_disk(&self, folder: &Path, file: &Path) -> bool {
         self.differs_in(folder, file).is_none()
     }
-    pub fn differs_in(&self, folder: &Path, file: &Path) -> Option<PathBuf> {
+    pub fn differs_in(&self, folder: &Path, file: &Path) -> Option<Stamp> {
         let mut at = folder.to_owned();
         for name in file.strip_prefix(folder).ok()? {
-            if self.names(&at).is_some_and(|names| !names.contains(name)) {
-                return Some(if at.as_os_str().is_empty() { PathBuf::from(".") } else { at });
+            if let Some(all) = self.entries(&at).filter(|all| !all.contains_key(name)) {
+                let state = names_of(all.iter()).map_or(FileState::Unreadable, |names| FileState::of_names(&names));
+                return Some(Stamp { path: if at.as_os_str().is_empty() { PathBuf::from(".") } else { at }, state: Some(state) });
             }
             at.push(name);
         }
@@ -133,13 +146,13 @@ impl Spellings {
     pub fn has_file(&self, folder: &Path, file: &Path) -> bool {
         file.is_file() && self.is_as_on_disk(folder, file)
     }
-    fn names(&self, folder: &Path) -> Option<Arc<FxHashSet<OsString>>> {
+    fn entries(&self, folder: &Path) -> Option<Arc<Entries>> {
         let known = self.0.lock().unwrap().get(folder).cloned();
         known.unwrap_or_else(|| {
             let folder_or_here = if folder.as_os_str().is_empty() { Path::new(".") } else { folder };
-            let names = std::fs::read_dir(folder_or_here).and_then(|all| all.map(|e| Ok(e?.file_name())).collect::<std::io::Result<_>>()).ok().map(Arc::new);
-            self.0.lock().unwrap().insert(folder.to_owned(), names.clone());
-            names
+            let all = entries(folder_or_here).ok().map(Arc::new);
+            self.0.lock().unwrap().insert(folder.to_owned(), all.clone());
+            all
         })
     }
 }
@@ -396,6 +409,20 @@ mod tests {
         assert!((0..500).all(|i| found.contains(&format!("f{i}.deep.a"))));
         #[cfg(unix)]
         assert_eq!((found.len(), found.contains("f2.other.deep.a")), (504, true), "{:?}", found.iter().filter(|m| m.split('.').count() > 3).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_file_that_is_missed_in_the_names_read_before_it_was_written_leaves_a_stamp_that_is_no_longer_current() {
+        let root = std::env::temp_dir().join(format!("dream-written-meanwhile-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("part")).unwrap();
+        std::fs::write(root.join("main.dream"), "").unwrap();
+        let spellings = Spellings::default();
+        assert!(spellings.differs_in(&root, &root.join("main.dream")).is_none());
+        assert!(spellings.differs_in(&root, &root.join("Main.dream")).unwrap().is_current());
+        std::fs::write(root.join("later.dream"), "").unwrap();
+        let of_folder = spellings.differs_in(&root, &root.join("later.dream")).unwrap();
+        assert!(of_folder.path == root && !of_folder.is_current());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[cfg(windows)]

@@ -111,13 +111,13 @@ fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
 fn changed_views(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Changed> {
     let mut out = Changed { others_changed: state.roots != job.files, ..Changed::default() };
     let all = &state.loaded.stamps;
-    let now = par_map(all.len(), STAMPS_AT_ONCE, |i| if state.may_have_changed(&all[i]) { all[i].again() } else { all[i].clone() });
-    if now == *all && !out.others_changed && state.hints.is_none() {
+    let may_have_changed = par_map(all.len(), STAMPS_AT_ONCE, |i| state.may_have_changed(&all[i])).contains(&true);
+    if !may_have_changed && !out.others_changed && state.hints.is_none() {
         let files = &state.read_in_part;
         let texts = par_map(files.len(), 1, |i| read_text(&files[i]));
         let written = files.iter().cloned().zip(texts).filter_map(|(path, text)| Some((path, text?))).collect();
         out.unread = Some(Arc::new(Unread::of_a_part(written, state.not_checked)));
-        *stamps = now;
+        *stamps = all.clone();
         return Some(out);
     }
     let root = job.files.iter().map(|(path, module)| Some((module.clone(), Found { text: read_text(path)?, path: path.clone() }))).collect::<Option<_>>()?;

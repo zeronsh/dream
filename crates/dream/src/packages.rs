@@ -215,7 +215,8 @@ fn found(folder: &Path, modules_root: &Path, roots: &[String], own: Package, acc
     let is_direct = |i: usize| graph.uses.iter().any(|u| u.1 == i);
     let mut globals = vec![];
     let spellings = dream_base::package::Spellings::default();
-    let is_there = |s: &Stamp| s.state.is_some() && spellings.is_as_on_disk(modules_root, &s.path);
+    let mut spelled_otherwise = vec![];
+    let mut is_there = |s: &Stamp| s.state.is_some() && spellings.differs_in(modules_root, &s.path).map(|folder| spelled_otherwise.push(folder)).is_none();
     for (i, c) in graph.packages.iter().enumerate() {
         if c.name == name {
             return Err(format!("`{name}` is this package itself, and a package that it uses depends on it: packages cannot depend on each other in a circle"));
@@ -230,6 +231,7 @@ fn found(folder: &Path, modules_root: &Path, roots: &[String], own: Package, acc
         stamps.extend([own_module, own_folder]);
         globals.push(if is_taken && (is_root || !is_direct(i)) && !c.global.contains('@') { c.version.line().in_name(&c.name) } else { c.global.clone() });
     }
+    stamps.append(&mut spelled_otherwise);
     for c in &graph.packages {
         if let Content::Folder(f) = &c.content {
             stamps.push(Stamp::of(&f.join(DESCRIPTION)));

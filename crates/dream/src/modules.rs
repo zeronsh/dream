@@ -296,7 +296,7 @@ impl Loader {
             self.loaded.stamps.push(Stamp { path: path.clone(), state });
             let is_open = self.texts.contains_key(&path);
             if state.is_some() && !is_open && let Some(other) = self.spellings.differs_in(path.parent().unwrap_or(Path::new("")), &path) {
-                self.loaded.stamps.push(Stamp::of(&other));
+                self.loaded.stamps.push(other);
                 continue;
             }
             if state.is_some() || is_open {
@@ -349,7 +349,7 @@ impl Loader {
                 stamps.push(stamp);
                 let is_open = texts.contains_key(&path);
                 if is_file && !is_open && let Some(other) = spellings.differs_in(folder, &path) {
-                    stamps.push(Stamp::of(&other));
+                    stamps.push(other);
                     segments = shorter;
                     continue;
                 }
