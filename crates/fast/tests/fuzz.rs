@@ -1,7 +1,7 @@
 #![cfg(any(all(target_arch = "x86_64", target_os = "freebsd"), all(any(target_arch = "x86_64", target_arch = "riscv64"), target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
 
 mod common;
-use common::BACKENDS;
+use common::{BACKENDS, RANDOMS, TANGLES};
 use dream_interp::diff::{Campaign, Source, check_natives, check_natives_after, means_the_same_here};
 use dream_interp::fuzz::Case;
 use dream_ir::Module;
@@ -34,7 +34,7 @@ fn optimized(c: &Case) -> Result<(), String> {
 }
 #[test]
 fn random_programs() {
-    Campaign::new(first(), count(20000)).expect_clean(&plain);
+    Campaign::new(first(), count(RANDOMS)).expect_clean(&plain);
 }
 #[test]
 fn optimized_random_programs() {
@@ -74,7 +74,7 @@ fn optimized_corners() {
 }
 #[test]
 fn tangled_programs() {
-    Campaign::tangles(first(), count(1500)).expect_clean(&plain);
+    Campaign::tangles(first(), count(TANGLES)).expect_clean(&plain);
 }
 #[test]
 fn optimized_tangled_programs() {
