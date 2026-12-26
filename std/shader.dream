@@ -459,12 +459,14 @@ fn near_first() -> u32 { card_call<(), u32>("gpu.near_first", ()) }
 
 @internal
 @inline
-fn near_look(place: ptr<u32>) -> u32 { card_call<(ptr<u32>,), u32>("gpu.near_look", (place,)) }
+fn near_look(place: ptr<u32>, alone: bool) -> u32 {
+    card_call<(ptr<u32>, bool), u32>("gpu.near_look", (place, alone))
+}
 
 @internal
 @inline
-fn near_held(place: ptr<u32>, by: u32) -> u32 {
-    card_call<(ptr<u32>, u32), u32>("gpu.near_held", (place, by))
+fn near_held(place: ptr<u32>, by: u32, alone: bool) -> u32 {
+    card_call<(ptr<u32>, u32, bool), u32>("gpu.near_held", (place, by, alone))
 }
 
 @internal
@@ -1239,8 +1241,12 @@ impl<const N: usize> Group<N> {
         item: fn(u32) -> T,
         digit: fn(T) -> u32
     ) {
-        let words = DIGITS / 2
         let width = width_for(N, DIGITS * 2)
+        let alone = N * EACH * size_of<T>() <= 4096 && width_for(N, DIGITS * 4) == width
+        let each_word = if alone { 1usize } else { 2 }
+        let words = DIGITS / each_word
+        let half_of = |d: u32| if alone { 0u32 } else { (d & 1) * 16 }
+        let low = if alone { ~0u32 } else { 0xffff }
         needs_width(width)
         let most = (N / width).max(1)
         let counts = rooms<u32>(most * words)
@@ -1277,12 +1283,12 @@ impl<const N: usize> Group<N> {
             let d = digits[i]
             let same = near_alike(d, (DIGITS as u32).trailing_zeros())
             let below = near_rank(same)
-            let half = (d & 1) * 16
-            let count = part(counts, row *% words +% (d >> 1) as usize, 1)
-            places[i] = (near_look(count) >> half & 0xffff) +% below
+            let half = half_of(d)
+            let count = part(counts, row *% words +% d as usize / each_word, 1)
+            places[i] = (near_look(count, alone) >> half & low) +% below
             near_meet()
             let voters = votes_in(same)
-            if below == 0 { near_held(count, voters << half) }
+            if below == 0 { near_held(count, voters << half, alone) }
             near_meet()
         }
         meet()
@@ -1292,8 +1298,8 @@ impl<const N: usize> Group<N> {
             let w = me * each + p
             if w < words {
                 for r in 0..rows {
-                    let both = part(counts, r * words + w, 1).load()
-                    all +%= (both & 0xffff) +% (both >> 16)
+                    let both = part(counts, r *% words +% w, 1).load()
+                    all +%= if alone { both } else { (both & 0xffff) +% (both >> 16) }
                 }
             }
         }
@@ -1305,16 +1311,25 @@ impl<const N: usize> Group<N> {
         for p in 0..each {
             let w = me * each + p
             if w < words {
-                var both = 0u32
-                for r in 0..rows { both +%= part(counts, r * words + w, 1).load() }
-                let second = base +% (both & 0xffff)
-                let start_of = base
-                part(firsts, w * 2, 1).store(base)
-                part(firsts, w * 2 + 1, 1).store(second)
-                base = second +% (both >> 16)
-                var next = second << 16 | start_of
+                var next = base
+                if alone {
+                    part(firsts, w, 1).store(base)
+                    if each == 1 {
+                        base +%= all
+                    } else {
+                        for r in 0..rows { base +%= part(counts, r *% words +% w, 1).load() }
+                    }
+                } else {
+                    var both = 0u32
+                    for r in 0..rows { both +%= part(counts, r *% words +% w, 1).load() }
+                    let second = base +% (both & 0xffff)
+                    part(firsts, w * 2, 1).store(base)
+                    part(firsts, w * 2 + 1, 1).store(second)
+                    next = second << 16 | base
+                    base = second +% (both >> 16)
+                }
                 for r in 0..rows {
-                    let place = part(counts, r * words + w, 1)
+                    let place = part(counts, r *% words +% w, 1)
                     let here = place.load()
                     place.store(next)
                     next +%= here
@@ -1326,7 +1341,7 @@ impl<const N: usize> Group<N> {
         for i in 0..EACH {
             let d = digits[i]
             let first =
-                part(counts, row *% words +% (d >> 1) as usize, 1).load() >> (d & 1) * 16 & 0xffff
+                part(counts, row *% words +% d as usize / each_word, 1).load() >> half_of(d) & low
             part(items, (first +% places[i]) as usize, 1).store(own[i])
         }
         meet()

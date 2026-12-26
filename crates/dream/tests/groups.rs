@@ -106,6 +106,31 @@ fn a_group_writes_nothing_where_its_starts_do_not_hold() {
     }
 }
 
+fn orders_of(built: &str) -> Vec<Vec<u16>> {
+    let shaders = built.lines().filter_map(|l| l.strip_prefix("global ")?.split_once(" x03022307").map(|x| x.1));
+    shaders.map(|hex| {
+        let word = |k: usize| u32::from_str_radix(&hex[k * 8..][..8], 16).unwrap().swap_bytes();
+        let (mut at, mut all) = (4, vec![]);
+        while at * 8 < hex.trim_end().len() {
+            all.push(word(at) as u16);
+            at += (word(at) >> 16) as usize;
+        }
+        all
+    }).collect()
+}
+
+#[test]
+fn counters_that_one_lane_alone_raises_are_no_atomics() {
+    const RAISED: u16 = 234;
+    const VOTES: u16 = 339;
+    let dir = folder("raised", &repository().join("tests/foreign/linux"));
+    std::fs::write(dir.join("starts.dream"), include_str!("data/starts.dream")).unwrap();
+    let built = good(dream(&dir, &["build", "-O", "--accept-assume", "--emit=ir", "--target=x86_64-linux", "starts.dream", "-o", "starts"]), "starts");
+    let raised: Vec<usize> = orders_of(&built).into_iter().filter(|all| all.contains(&VOTES)).map(|all| all.iter().filter(|o| **o == RAISED).count()).collect();
+    assert_eq!(raised.len(), 2, "{raised:?}");
+    assert!(raised.contains(&0) && raised.contains(&8), "{raised:?}");
+}
+
 #[test]
 fn groups_do_in_a_browser_what_they_do_on_a_processor() {
     let chrome = std::env::var("DREAM_CHROME").unwrap_or("google-chrome".into());

@@ -68,7 +68,7 @@ pub fn give_rooms(m: &mut Module, id: FuncId) -> Result<(), Refusal> {
     for b in cfg.rpo {
         for i in f.blocks[b].insts.clone() {
             if let Inst::Call(Callee::Func(g), _) = f.insts[i].op
-                && m.decls[g].name == MEET
+                && matches!(&m.decls[g].name[..], MEET | near::NEAR_MEET)
             {
                 f.insts[i].op = Inst::Call(Callee::Func(g), f.vals.extend(given.iter().copied()));
                 m.decls[g].sig.params = given.iter().map(|v| Param::new(f.ty(*v))).collect();
@@ -770,6 +770,9 @@ pub fn share_rooms(m: &Module, f: &mut Function, inputs: &mut [Input]) -> Result
             let op = &f.insts[*i].op;
             if calls(m, op, MEET) || calls(m, op, MEET_FAR) {
                 piece += 1;
+                continue;
+            }
+            if calls(m, op, near::NEAR_MEET) {
                 continue;
             }
             let (place, reads, writes, ty) = match *op {

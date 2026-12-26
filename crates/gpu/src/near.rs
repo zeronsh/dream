@@ -1,15 +1,17 @@
 use crate::legal::declared;
+use crate::meet::MEET;
 use crate::shader::Shader;
 use dream_base::List;
 use dream_opt::loops::edit::{Subst, replace_uses};
 use dream_opt::loops::known::Known;
 use dream_opt::loops::{canon, unroll};
-use dream_ir::{BinOp, Block, Builder, Callee, CkOp, FuncId, Function, Inst, Module, Order, RmwOp, Term, Type, Value};
+use dream_ir::{BinOp, Block, Builder, Callee, CkOp, FuncId, Function, Inst, InstId, Mem, Module, Order, RmwOp, Term, Type, Value};
 
 const PREFIX: &str = "gpu.near_";
 const HELD: &str = "gpu.near_held";
 const LOOK: &str = "gpu.near_look";
 const LEAST: &str = "gpu.near_least";
+pub const NEAR_MEET: &str = "gpu.near_meet";
 const MOST_LANES: i64 = 128;
 const LANES_ON_METAL: i64 = 32;
 const JOIN: &str = "gpu.join_";
@@ -95,18 +97,55 @@ fn words(f: &Function, args: List<Value>) -> Option<(Value, i64, Value)> {
     Some((p, f.as_iconst(n)? / 4, k))
 }
 
+pub fn count_side_by_side(m: &Module, f: &mut Function, lanes_wait: bool) {
+    for b in f.blocks.ids().collect::<Vec<_>>() {
+        for i in f.blocks[b].insts.clone() {
+            let Inst::Call(Callee::Func(g), args) = f.insts[i].op else { continue };
+            let name = &m.decls[g].name[..];
+            if name == HELD {
+                let [p, by, alone] = f.vals[args][..] else { continue };
+                if lanes_wait && f.as_iconst(alone).is_some_and(|k| k & 1 != 0) {
+                    let mut was = (p, p);
+                    Builder::before(f, b, i, |at| {
+                        was = (at.load(Type::I32, p, 0), at.iconst(Type::I32, 0));
+                        let new = at.bin(BinOp::Add, was.0, by);
+                        at.store(new, p, 0);
+                    });
+                    f.insts[i].op = Inst::Bin(BinOp::Add, was.0, was.1);
+                } else {
+                    f.insts[i].op = Inst::AtomicRmw(RmwOp::Add, p, by, Order::Relaxed);
+                }
+            } else if name == LOOK {
+                let [p, alone] = f.vals[args][..] else { continue };
+                let is_plain = lanes_wait && f.as_iconst(alone).is_some_and(|k| k & 1 != 0);
+                f.insts[i].op = if is_plain { Inst::Load(Type::I32, p, 0, Mem::natural(Type::I32)) } else { Inst::AtomicLoad(Type::I32, p, Order::Relaxed) };
+            }
+        }
+    }
+}
+
+pub fn meet_once(m: &Module, f: &mut Function) {
+    let is = |f: &Function, i: InstId, name: &str| matches!(f.insts[i].op, Inst::Call(Callee::Func(g), _) if m.decls[g].name == name);
+    for b in f.blocks.ids().collect::<Vec<_>>() {
+        let mut soon = false;
+        let mut gone = vec![];
+        for &i in f.blocks[b].insts.iter().rev() {
+            if soon && is(f, i, NEAR_MEET) {
+                gone.push(i);
+            }
+            soon = is(f, i, MEET) || soon && (is(f, i, NEAR_MEET) || f.insts[i].op.is_pure());
+        }
+        f.blocks[b].insts.retain(|i| !gone.contains(i));
+    }
+}
+
 pub fn write_out_joins(m: &mut Module, f: &mut Function) {
     let (given, made) = (JOIN_GIVEN, JOIN_MADE);
     for b in f.blocks.ids().collect::<Vec<_>>() {
         for i in f.blocks[b].insts.clone() {
             let Inst::Call(Callee::Func(g), args) = f.insts[i].op else { continue };
             let name = m.decls[g].name.clone();
-            if name == HELD {
-                let [p, by] = f.vals[args][..] else { continue };
-                f.insts[i].op = Inst::AtomicRmw(RmwOp::Add, p, by, Order::Relaxed);
-            } else if name == LOOK {
-                f.insts[i].op = Inst::AtomicLoad(Type::I32, f.vals[args][0], Order::Relaxed);
-            } else if name == given
+            if name == given
                 && let Some((p, n, which)) = words(f, args)
             {
                 let word = declared(m, JOIN_WORD, &[Type::I32, Type::I32], &[Type::I32], true);

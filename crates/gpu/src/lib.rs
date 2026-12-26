@@ -180,6 +180,7 @@ pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target,
     if shares {
         optimize_with(&mut out, &Opts::default(), BEFORE);
         let mut whole = out.bodies[id].take().unwrap();
+        near::count_side_by_side(&out, &mut whole, *to != Target::Text(Tongue::Wgsl));
         let settled = near::settle_joins(&out, &mut whole);
         out.bodies[id] = Some(whole);
         if settled {
@@ -483,6 +484,7 @@ impl Ready {
         sums::ask_once_for_a_sum(&mut f, *to == Target::Text(Tongue::Metal));
         top::ask_at_the_top(&mut f);
         fetched::elements_at_once(&mut f, &face.inputs);
+        near::meet_once(&self.module, &mut f);
         sooner::wait_once(&self.module, &mut f, &face.inputs, &self.counts);
         let f = &f;
         let tree = tree::tree(f);
