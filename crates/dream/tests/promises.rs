@@ -37,9 +37,11 @@ const MODULES: &[&str] = &[
     "packages/regex/src/regex", "packages/regex/src/regex/glob", "packages/regex/src/regex/patternexact", "packages/regex/src/regex/patternliterals", "packages/regex/src/regex/patternsteps", "packages/regex/src/regex/patternsyntax", "packages/terminal/src/terminal", "packages/walk/src/walk/ignore",
 ];
 
+const IN_PLACE: &str = "use std.thread.first_block\n\nstruct InPlace {}\n\nimpl InPlace {\n    fn start(self, body: once fn()) { body() }\n}\n\nfn threads(body: once fn(InPlace)) { body(InPlace {}) }\n";
+
 const SHORTER: &[(&str, &[(&str, &str)])] = &[
     ("std/aes", &[("for len in 0..1296usize {", "for len in [0usize, 1, 15, 16, 17, 47, 48, 64, 95, 96, 127, 128, 129, 175, 255, 256, 257, 272, 1295] {")]),
-    ("std/alloc", &[("let phase = 8000000usize", "let phase = 400000usize"), ("for turn in 0..turns {\n        seed", "for turn in 0..turns / 3 {\n        seed"), ("for _ in 0..4000 {\n        provide", "for _ in 0..1000 {\n        provide"), ("for _ in 0..3 {\n        provide Alloc = Arena(1.kib)\n        for _ in 0..40", "for _ in 0..1 {\n        provide Alloc = Arena(1.kib)\n        for _ in 0..40"), ("for run in 0..80u64 {", "for run in (0..80u64).step_by(5) {"), ("for round in 0..50usize {\n        let state", "for round in (0..50usize).step_by(7) {\n        let state"), ("for round in 0..20usize {\n        let made", "for round in 0..3usize {\n        let made")]),
+    ("std/alloc", &[("use std.thread.{first_block, threads}\n", IN_PLACE), ("let phase = 8000000usize", "let phase = 400000usize"), ("for turn in 0..turns {\n        seed", "for turn in 0..turns / 3 {\n        seed"), ("for _ in 0..4000 {\n        provide", "for _ in 0..1000 {\n        provide"), ("for _ in 0..3 {\n        provide Alloc = Arena(1.kib)\n        for _ in 0..40", "for _ in 0..1 {\n        provide Alloc = Arena(1.kib)\n        for _ in 0..40"), ("for run in 0..80u64 {", "for run in (0..80u64).step_by(5) {"), ("for round in 0..50usize {\n        let state", "for round in (0..50usize).step_by(7) {\n        let state"), ("for round in 0..20usize {\n        let made", "for round in 0..3usize {\n        let made")]),
     ("std/big", &[
         ("Natural.of(4).pow(1 << 31)", "Natural.of(4).pow(1 << 21)"),
         ("long.bit_length() as u64 == (1 << 32) + 1 && long.trailing_zeros() as u64 == 1 << 32", "long.bit_length() as u64 == (1 << 22) + 1 && long.trailing_zeros() as u64 == 1 << 22"),
