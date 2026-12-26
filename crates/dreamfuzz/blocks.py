@@ -213,6 +213,9 @@ class Store:
         return (n * 3 + seen(self.one)) & MASK
 
 
+VIEWS = ["s.at", "s.near_at", "s.sides", "s.far_at", "s.some_at", "item"]
+
+
 class Gives:
     def __init__(self, text, value, asks=False):
         self.text, self.value, self.asks = text, value, asks
@@ -405,6 +408,8 @@ class Function:
                 b = v.value(s)
                 return (seen([b[0] + 9, b[1] + 4, b[2]]) * 3 + n.value(s)) & MASK
 
+            if any(f"{view}(" in v.text for view in VIEWS):
+                return Gives(f"{{ var copied = {v.text}; changed(mut copied, {n.text}) }}", on_a_copy, asks)
             return Gives(f"changed(mut ({v.text}), {n.text})", on_a_copy, asks)
         if kind == 9:
             return Gives(f"{r.choice(['part', 'list'])}(({v.text}).a, {n.text})", parts, asks)
