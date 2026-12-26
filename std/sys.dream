@@ -890,6 +890,10 @@ pub fn wipe(p: ptr<u8>, bytes: usize, from: usize, renewed: usize) -> usize
     let count = whole / page
     let new = from / page
     let old = min((from + renewed) / page, count)
+    if new == 0 && old == count {
+        wipe_run(p, bytes, first, first +% whole, false)
+        return 0
+    }
     if on_bsd() {
         let used = bytes_in_use(at, whole)
         if used < whole / 4 {

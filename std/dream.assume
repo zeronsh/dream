@@ -856,9 +856,9 @@ outside std.windows: setsockopt@ws2_32
 outside std.windows: shutdown@ws2_32
 outside std.windows: windows_call_at
 std.alloc.Arena.alloc: ensures inside(result, size)
-std.alloc.Arena.alloc_zeroed: own != 0 && aligned_to(own, CHUNK_HEADER) && lasting(int_to_ptr(own), 8)
 std.alloc.Arena.alloc_zeroed: own != 0 && lasting(int_to_ptr(own), 2) && aligned_to(own, CHUNK_HEADER)
 std.alloc.Arena.alloc_zeroed: self.chunk.at != 0 && aligned_to(self.chunk.at, CHUNK_HEADER)
+std.alloc.Arena.alloc_zeroed: self.chunk.at != 0 && aligned_to(self.chunk.at, CHUNK_HEADER) && lasting(int_to_ptr(self.chunk.at), 8)
 std.alloc.Arena.bury: Hole keeps `from == 0 || lasting(int_to_ptr(from), 1)` when built
 std.alloc.Arena.bury: aligned(from)
 std.alloc.Arena.bury: invariant ready(link, 1) && inside(link, 1) && ready(above, 1) && inside(above, 1)

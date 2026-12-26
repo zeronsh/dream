@@ -145,7 +145,7 @@ fn a_zeroed_block_that_nobody_touches_costs_no_memory_in_any_round() {
         String::from_utf8(ran.stdout).unwrap().trim().parse().unwrap()
     };
     for (size, count) in [("1048576", "1"), ("3200000", "4"), ("48000000", "1")] {
-        for how in ["heap", "arena", "shared"] {
+        for how in ["heap", "arena", "shared", "kept", "first"] {
             for rounds in ["1", "2", "100"] {
                 let used = peak(&[how, size, count, rounds]);
                 assert!(used < 8 << 20, "{how}: {count} of {size} bytes, {rounds} rounds: {used} bytes");

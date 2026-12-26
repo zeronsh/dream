@@ -10,6 +10,14 @@ fn once_more(size: usize, count: usize, is_filled: bool) -> usize
     all.len + all[0][size / 2] as usize
 }
 
+@noinline
+fn alone(size: usize) -> usize
+    needs Alloc
+{
+    let all: Vec<u8> = [0; size]
+    1 + all[size / 2] as usize
+}
+
 fn main(args: [str])
     needs Out, Proc
 {
@@ -27,6 +35,14 @@ fn main(args: [str])
         "shared" => for _ in 0..rounds {
             provide Alloc = SharedArena.new()
             sum += once_more(size, count, false)
+        }
+        "first" => {
+            provide Alloc = Arena {}
+            for _ in 0..rounds { sum += alone(size) }
+        }
+        "kept" => {
+            provide Alloc = Arena {}
+            for _ in 0..rounds { sum += once_more(size, count, false) }
         }
         how => {
             provide Alloc = Heap {}
