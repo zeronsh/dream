@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = ROOT / "target" / "trained"
+TRIED = ["bytecode_vm", "crc_table", "flexbox", "lexer", "lz4", "numeric", "path_tracer", "sat", "sorted_search", "spreadsheet"]
 
 
 def rustc(*args):
@@ -80,6 +81,35 @@ def train(compiler, profiles):
             list(pool.map(compile_both_ways, enumerate(sorted(programs))))
 
 
+def tried(compiler):
+    compiler = Path(compiler).resolve()
+    ending = ".exe" if os.name == "nt" else ""
+
+    def says(command, where):
+        ran = subprocess.run([str(part) for part in command], cwd=where, capture_output=True, text=True, encoding="utf-8", timeout=600)
+        if ran.returncode != 0:
+            sys.exit(f"the trained compiler is not right: {' '.join(map(str, command))} ends with {ran.returncode}\n{ran.stdout}{ran.stderr}")
+        return ran.stdout
+
+    def is_right(got, wanted, name, mode):
+        if got != wanted:
+            sys.exit(f"the trained compiler is not right: {name} {mode} says {got!r} instead of {wanted!r}")
+
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch = Path(scratch)
+        hi = scratch / "hi.dream"
+        hi.write_text('fn main() needs Out { Out.println("hi") }\n')
+        says([compiler, "new", "hello"], scratch)
+        programs = [(hi, "hi\n")] + [(ROOT / "examples" / f"{name}.dream", (ROOT / "examples" / f"{name}.expect").read_text(encoding="utf-8")) for name in TRIED]
+        for mode in ("--debug", "--release", "--small"):
+            is_right(says([compiler, "run", mode], scratch / "hello"), "Hello, world!\n", "hello", mode)
+            for program, wanted in programs:
+                out = scratch / (program.stem + mode + ending)
+                says([compiler, "build", mode, "--no-cache", program, "-o", out], ROOT)
+                is_right(says([out], scratch), wanted, program.stem, mode)
+    print(f"tried: hi, hello and {len(TRIED)} examples run as they should in debug, --release and --small", file=sys.stderr)
+
+
 def merged(host, profiles):
     merge = os.environ.get("LLVM_PROFDATA") or Path(rustc("--print", "sysroot")) / "lib" / "rustlib" / host / "bin" / "llvm-profdata"
     if not Path(merge).exists():
@@ -104,7 +134,11 @@ def main():
     training.add_argument("profiles", type=Path)
     using = modes.add_parser("use", help="the compiler for Windows from the profiles that came back")
     using.add_argument("profiles", type=Path)
+    trying = modes.add_parser("try", help="whether a trained compiler makes programs that run, on the machine it is for")
+    trying.add_argument("compiler", type=Path)
     a = parser.parse_args()
+    if a.mode == "try":
+        return tried(a.compiler)
     if a.mode == "train":
         a.profiles.mkdir(parents=True, exist_ok=True)
         return train(a.compiler.resolve(), a.profiles.resolve())
@@ -118,7 +152,9 @@ def main():
     shutil.rmtree(profiles, ignore_errors=True)
     profiles.mkdir(parents=True)
     train(build(host, TARGET / "measured", f"-Cprofile-generate={profiles}"), profiles)
-    print(build(host, TARGET, f"-Cprofile-use={merged(host, profiles)}"))
+    compiler = build(host, TARGET, f"-Cprofile-use={merged(host, profiles)}")
+    tried(compiler)
+    print(compiler)
 
 
 main()
