@@ -1,3 +1,4 @@
+use super::unix::{FIXED, PRIVATE, mmap};
 use super::READ_WRITE;
 use crate::packed::BLOCK;
 use std::cell::UnsafeCell;
@@ -33,6 +34,7 @@ unsafe extern "C" {
     fn fstatvfs(file: i32, space: *mut Space) -> i32;
     fn sigaction(signal: i32, new: *mut Action, old: *mut Action) -> i32;
     fn syscall(number: i64, ...) -> i64;
+    fn memfd_create(name: *const std::ffi::c_char, flags: u32) -> i32;
     fn ioctl(file: i32, request: u64, ...) -> i32;
     fn __errno_location() -> *mut i32;
 }
@@ -123,7 +125,7 @@ unsafe extern "C" fn on_signal(signal: i32, info: *const usize, _: *const u8) {
     unsafe {
         let error = *__errno_location();
         let at = *info.add(2);
-        let is_handled = if signal == SIGBUS { crate::kept::on_fault(at) } else { crate::kept::on_forbidden(at) };
+        let is_handled = if signal == SIGBUS { crate::kept::on_fault(at) } else { crate::kept::on_forbidden(at) || crate::kept::on_missing(at) };
         if !is_handled {
             sigaction(signal, BEFORE.0.get(), null_mut());
         }
@@ -132,7 +134,14 @@ unsafe extern "C" fn on_signal(signal: i32, info: *const usize, _: *const u8) {
 }
 unsafe fn handle(signal: i32) -> bool {
     let mut action = Action { handler: on_signal as *const () as usize, flags: WITH_ADDRESS | ON_OTHER_STACK | AGAIN_WITHIN, ..NO_ACTION };
-    unsafe { sigaction(signal, &mut action, BEFORE.0.get()) == 0 }
+    let mut before = NO_ACTION;
+    unsafe {
+        let is_set = sigaction(signal, &mut action, &mut before) == 0;
+        if is_set && before.handler != action.handler {
+            *BEFORE.0.get() = before;
+        }
+        is_set
+    }
 }
 
 pub(crate) fn watch(regions: &[(usize, usize)]) -> bool {
@@ -157,30 +166,68 @@ const COPY: u64 = 0xc028_aa03;
 const DO_NOT_FORK: i32 = 10;
 const DO_FORK: i32 = 11;
 
-pub(crate) struct Faults(File);
+const CLOSED_ON_EXEC: u32 = 1;
+const NO_SUCH_CALL: i32 = 38;
+const MOST_MAPPINGS: usize = 1 << 14;
+
+pub(crate) enum Faults {
+    ToldByKernel(File),
+    Signalled { beside: File, first: usize },
+}
 
 impl Faults {
-    pub fn within(regions: &[(usize, usize)]) -> Option<Faults> {
+    pub fn within(regions: &[(usize, usize)], signalled: bool) -> Option<Faults> {
+        let told = if signalled { Err(Error::from(ErrorKind::PermissionDenied)) } else { Faults::told_by_kernel(regions) };
+        match told {
+            Ok(faults) => Some(faults),
+            Err(e) if e.raw_os_error() == Some(NO_SUCH_CALL) => None,
+            Err(_) => Faults::signalled(regions),
+        }
+    }
+    fn signalled(regions: &[(usize, usize)]) -> Option<Faults> {
+        let blocks: usize = regions.iter().map(|r| r.1 / BLOCK).sum();
+        if blocks > MOST_MAPPINGS || unsafe { sysconf(PAGE_SIZE) } as usize > BLOCK {
+            return None;
+        }
+        let file = unsafe { memfd_create(c"unpacked".as_ptr(), CLOSED_ON_EXEC) };
+        if file < 0 {
+            return None;
+        }
+        let beside = unsafe { File::from_raw_fd(file) };
+        let works = watch(regions);
+        if !works {
+            regions.iter().for_each(|r| _ = allow(r.0, r.1));
+        }
+        works.then_some(Faults::Signalled { beside, first: regions.iter().map(|r| r.0).min()? })
+    }
+    fn told_by_kernel(regions: &[(usize, usize)]) -> Result<Faults> {
         unsafe {
             let file = syscall(USERFAULTFD, CLOSE_ON_EXEC | USER_MODE_ONLY) as i32;
             if file < 0 {
-                return None;
+                return Err(Error::last_os_error());
             }
             let file = File::from_raw_fd(file);
             let mut api = [API, BUS_ERROR_WHEN_MISSING, 0];
             let register = |(start, len): &(usize, usize)| madvise(*start as *mut u8, *len, DO_NOT_FORK) == 0 && ioctl(file.as_raw_fd(), REGISTER, [*start as u64, *len as u64, FOR_MISSING, 0].as_mut_ptr()) == 0;
             let works = ioctl(file.as_raw_fd(), SET_API, api.as_mut_ptr()) == 0 && handle(SIGBUS) && regions.iter().all(register);
-            works.then_some(Faults(file))
+            if works { Ok(Faults::ToldByKernel(file)) } else { Err(Error::from(ErrorKind::Unsupported)) }
         }
     }
     pub fn hand_down(regions: &[(usize, usize)]) -> bool {
         regions.iter().all(|r| unsafe { madvise(r.0 as *mut u8, r.1, DO_FORK) == 0 })
     }
     pub fn fill(&self, at: *mut u8, bytes: &[u8]) -> bool {
+        let file = match self {
+            Faults::ToldByKernel(file) => file,
+            Faults::Signalled { beside, first } => {
+                let to = (at as usize - first) as u64;
+                return beside.write_all_at(bytes, to).is_ok() && unsafe { mmap(at, bytes.len(), READ_WRITE, PRIVATE | FIXED, beside.as_raw_fd(), to as i64) } == at;
+            }
+        };
         let mut done = 0;
         while done < bytes.len() {
             let mut copy = [at as u64 + done as u64, bytes.as_ptr() as u64 + done as u64, (bytes.len() - done) as u64, 0, 0];
-            if unsafe { ioctl(self.0.as_raw_fd(), COPY, copy.as_mut_ptr()) } == 0 {
+            if unsafe { ioctl(file.as_raw_fd(), COPY, copy.as_mut_ptr()) } == 0 {
                 return true;
             }
             let interrupted = Error::last_os_error().kind() == ErrorKind::WouldBlock;

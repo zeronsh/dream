@@ -17,14 +17,14 @@ pub(crate) const FAULTS_IN_THE_LIBRARY: bool = true;
 const READ: i32 = 1;
 pub(crate) const READ_WRITE: i32 = 3;
 const SHARED: i32 = 0x1;
-const PRIVATE: i32 = 0x2;
-const FIXED: i32 = 0x10;
+pub(super) const PRIVATE: i32 = 0x2;
+pub(super) const FIXED: i32 = 0x10;
 
 unsafe extern "C" {
     #[link_name = "fork"]
     fn fork_process() -> i32;
     fn setpriority(which: i32, who: u32, priority: i32) -> i32;
-    fn mmap(at: *mut u8, len: usize, protection: i32, flags: i32, file: i32, offset: i64) -> *mut u8;
+    pub(super) fn mmap(at: *mut u8, len: usize, protection: i32, flags: i32, file: i32, offset: i64) -> *mut u8;
     fn munmap(at: *mut u8, len: usize) -> i32;
     fn execve(program: *const c_char, args: *const *const c_char, environment: *const *const c_char) -> i32;
     fn _exit(status: i32) -> !;

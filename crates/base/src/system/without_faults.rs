@@ -7,7 +7,7 @@ pub(crate) fn allow(_: usize, _: usize) -> bool {
 
 pub(crate) struct Faults;
 impl Faults {
-    pub fn within(_: &[(usize, usize)]) -> Option<Faults> {
+    pub fn within(_: &[(usize, usize)], _: bool) -> Option<Faults> {
         None
     }
     pub fn fill(&self, _: *mut u8, _: &[u8]) -> bool {

@@ -330,7 +330,7 @@ pub(crate) struct Faults {
     writable: usize,
 }
 impl Faults {
-    pub fn within(regions: &[(usize, usize)]) -> Option<Faults> {
+    pub fn within(regions: &[(usize, usize)], _: bool) -> Option<Faults> {
         const RELEASE: u32 = 0x8000;
         const VIEW_TO_WRITE: u32 = 2;
         let (start, len) = regions[0];

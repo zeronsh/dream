@@ -7,7 +7,7 @@ use crate::rebuild::{Pretended, Typical};
 use dream_base::alloc::with_room;
 use dream_base::{Diag, FxHashSet, Hash128, Span, Symbol};
 use dream_base::image::{self, Zone};
-use dream_base::kept::{self, Belongs, Restart};
+use dream_base::kept::{self, Unpacked, Belongs, Restart};
 use dream_base::system::FORKS;
 use dream_base::unread::NotChecked;
 use dream_ir::Module;
@@ -228,6 +228,7 @@ impl State {
 }
 
 const UNPACKED_AT_ONCE: &str = "DREAM_UNPACKED_AT_ONCE";
+const UNPACKED_ON_SIGNALS: &str = "DREAM_UNPACKED_ON_SIGNALS";
 const PREFIX: &str = "state-";
 const OTHER_STATES: usize = 15;
 const MOST_BYTES: u64 = 512 << 20;
@@ -284,7 +285,13 @@ impl Place {
         if file.lock_shared().is_err() {
             return Loading::Nothing;
         }
-        match kept::load_state(&file, &self.belongs, std::env::var_os(UNPACKED_AT_ONCE).is_none(), restart) {
+        let is_set = |name| std::env::var_os(name).is_some();
+        let unpacked = match () {
+            _ if is_set(UNPACKED_AT_ONCE) => Unpacked::AtOnce,
+            _ if is_set(UNPACKED_ON_SIGNALS) => Unpacked::OnSignals,
+            _ => Unpacked::Lazily,
+        };
+        match kept::load_state(&file, &self.belongs, unpacked, restart) {
             Ok(at) => Loading::State(unsafe { &mut *(at as *mut State) }),
             Err(_) if image::is_untouched() => Loading::Nothing,
             Err(_) => Loading::Broken,

@@ -116,6 +116,10 @@ pub fn write_state(file: &File, belongs: &Belongs, root: usize) -> Result<Writte
             return Err(Error::other("the disk is almost full"));
         }
         let mut changed: Vec<usize> = original.changed_pages(Zone::Library.start(), Zone::Library.used() / PAGE)?.iter().map(|p| *p as usize * PAGE / BLOCK).collect();
+        if let Some(loaded) = unsafe { LOADED.load(Ordering::Acquire).as_ref() } {
+            changed.extend_from_slice(&loaded.layout.changed);
+            changed.sort_unstable();
+        }
         changed.dedup();
         let seed = nonce().0;
         let (next, end) = (AtomicUsize::new(0), AtomicU64::new(PAGE as u64));
@@ -301,6 +305,11 @@ pub(crate) fn on_fault(at: usize) -> bool {
     if (file..file + loaded.file.len()).contains(&at) {
         loaded.restart.now();
     }
+    on_missing(at)
+}
+
+pub(crate) fn on_missing(at: usize) -> bool {
+    let Some(loaded) = (unsafe { LOADED.load(Ordering::Acquire).as_ref() }).filter(|l| l.faults.is_some()) else { return false };
     let target = loaded.layout.target(at);
     if let Some(target) = target {
         loaded.fill(target);
@@ -329,7 +338,14 @@ pub fn start_over_if_loaded() {
     }
 }
 
-pub fn load_state(file: &File, belongs: &Belongs, lazily: bool, restart: Restart) -> Result<usize> {
+#[derive(Clone, Copy)]
+pub enum Unpacked {
+    AtOnce,
+    Lazily,
+    OnSignals,
+}
+
+pub fn load_state(file: &File, belongs: &Belongs, unpacked: Unpacked, restart: Restart) -> Result<usize> {
     let h: Header = read(file, 0, NO_HEADER)?;
     let m = Facts::of_file(file)?;
     let same = h.magic == MAGIC && h.identity == belongs.identity && h.library == belongs.library && h.key == belongs.key && h.file == [m.device, m.inode];
@@ -363,7 +379,11 @@ pub fn load_state(file: &File, belongs: &Belongs, lazily: bool, restart: Restart
             restart.now();
         }
     }
-    let faults = if lazily { Faults::within(&regions) } else { None };
+    let faults = match unpacked {
+        Unpacked::AtOnce => None,
+        Unpacked::Lazily => Faults::within(&regions, false),
+        Unpacked::OnSignals => Faults::within(&regions, true),
+    };
     let is_lazy = faults.is_some();
     let count = layout.count();
     let loaded: &Loaded = Box::leak(Box::new(Loaded { file: mapping, table: h.table, layout, seed: h.seed, ready: (0..if is_lazy { count } else { 0 }).map(|_| AtomicU8::new(COLD)).collect(), near_items, faults, restart }));

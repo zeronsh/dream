@@ -629,6 +629,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
                     compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
                     match seed % 4 {
                         1 => _ = compiler.env("DREAM_REFRESH", "always"),
+                        2 => _ = compiler.env("DREAM_UNPACKED_ON_SIGNALS", "1"),
                         3 => _ = compiler.env("DREAM_UNPACKED_AT_ONCE", "1"),
                         _ => {}
                     }
