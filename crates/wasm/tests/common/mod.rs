@@ -1,10 +1,10 @@
 #![allow(dead_code)]
 use dream_base::SourceMap;
-use dream_interp::diff::{Execute, FUZZ_LIMITS, Native, check_native, run, well_defined};
+use dream_interp::diff::{Execute, FUZZ_LIMITS, Native, Run, check_native, check_native_of, run, well_defined};
 use dream_interp::fuzz::{Case, MEM_ALIGN};
 use dream_cpu::{Cpu, CpuName};
 use dream_ir::parse::parse_module;
-use dream_ir::{BinOp, Callee, CastOp, FuncId, Function, Inst, Module, TrapCode, Type, Value};
+use dream_ir::{BinOp, Builder, Callee, CastOp, Conv, FuncAttrs, FuncId, Function, Inst, Module, Param, Sig, TrapCode, Type, Value};
 use dream_wasm::{Options, Program, TRAPPED, write};
 use std::cell::RefCell;
 use std::io::{Read, Write};
@@ -134,10 +134,14 @@ b0:
         dream_obj::EXPORT_PREFIX
     );
     let mut m = joined(m, entry, &frame);
-    m.decls[entry].name = format!("{}main", dream_obj::EXPORT_PREFIX);
+    let entries = if m.decls[entry].name == WHOLE { 0..entry.0 } else { entry.0..entry.0 + 1 };
+    for (k, f) in entries.enumerate() {
+        m.decls[FuncId(f)].name = format!("{}main{k}", dream_obj::EXPORT_PREFIX);
+    }
     finished(&mut m, small)
 }
 
+const WHOLE: &str = "whole";
 const FIRST_TRAP: i32 = 64;
 
 fn assembled_alone(m: &Module, entry: FuncId, mem: &[u8]) -> Result<Vec<u8>, String> {
@@ -226,29 +230,42 @@ fn run_in(tier: usize, m: &Module, entry: FuncId, mem: &mut [u8]) -> Native {
         Ok(bytes) => bytes,
         Err(why) => return Native::Crashed(why),
     };
+    let (native, after) = asked(tier, &bytes, &[(0, mem)]).pop().unwrap();
+    if let Native::Returned(_) = native {
+        mem.copy_from_slice(&after);
+    }
+    native
+}
+
+fn asked(tier: usize, module: &[u8], runs: &[(u32, &[u8])]) -> Vec<(Native, Vec<u8>)> {
     ENGINES.with(|engines| {
         let mut engines = engines.borrow_mut();
         let engine = engines[tier].get_or_insert_with(|| Engine::start(tier));
         let mut all = vec![];
-        for n in [bytes.len() as u32, mem.len() as u32, MEM_ALIGN] {
+        for n in [module.len() as u32, runs.len() as u32, runs.iter().map(|r| r.1.len()).max().unwrap() as u32, MEM_ALIGN] {
             all.extend_from_slice(&n.to_le_bytes());
         }
-        all.extend_from_slice(&bytes);
-        all.extend_from_slice(mem);
-        let sent = engine.input.write_all(&all).and_then(|_| engine.input.flush());
-        let got = if sent.is_ok() { engine.answers.recv_timeout(LIMIT).ok().flatten() } else { None };
-        match got {
-            Some((0, value, after)) => {
-                mem.copy_from_slice(&after);
-                Native::Returned(value)
-            }
-            Some((1, code, _)) => Native::Trapped(Some(TrapCode::ALL[code as usize])),
-            Some((_, _, why)) => Native::Crashed(String::from_utf8_lossy(&why).into_owned()),
-            None => {
-                engines[tier] = None;
-                Native::Crashed("no answer from the engine".into())
-            }
+        all.extend_from_slice(module);
+        for (entry, mem) in runs {
+            all.extend_from_slice(&entry.to_le_bytes());
+            all.extend_from_slice(&(mem.len() as u32).to_le_bytes());
+            all.extend_from_slice(mem);
         }
+        let mut sent = engine.input.write_all(&all).and_then(|_| engine.input.flush()).is_ok();
+        let one = |_: &(u32, &[u8])| match if sent { engine.answers.recv_timeout(LIMIT).ok().flatten() } else { None } {
+            Some((0, value, after)) => (Native::Returned(value), after),
+            Some((1, code, _)) => (Native::Trapped(Some(TrapCode::ALL[code as usize])), vec![]),
+            Some((_, _, why)) => (Native::Crashed(String::from_utf8_lossy(&why).into_owned()), vec![]),
+            None => {
+                sent = false;
+                (Native::Crashed("no answer from the engine".into()), vec![])
+            }
+        };
+        let answers = runs.iter().map(one).collect();
+        if !sent {
+            engines[tier] = None;
+        }
+        answers
     })
 }
 pub fn baseline(m: &Module, entry: FuncId, mem: &mut [u8]) -> Native {
@@ -280,6 +297,10 @@ fn is_zero(f: &Function, k: Value) -> bool {
     matches!(f.def_inst(k), Some(Inst::Vconst(_, c)) if f.consts[c].iter().all(|b| *b == 0))
 }
 
+fn is_one_function(m: &Module) -> bool {
+    m.decls.len() == 1 && m.globals.is_empty() && m.sigs.is_empty()
+}
+
 fn shows_high_half_of_an_address(m: &Module) -> bool {
     m.bodies.iter().flatten().any(|f| f.insts.iter().any(|i| matches!(i.op, Inst::Cast(CastOp::Bitcast, to, a) if f.ty(a) == Type::PTR && to != Type::PTR)))
 }
@@ -289,16 +310,75 @@ pub fn can_run(c: &Case) -> bool {
 }
 
 pub fn agree(module: Module, entry: FuncId, mem: Vec<u8>) -> Result<(), String> {
-    let c = Case { module, entry, mem };
-    if can_run(&c) {
+    agree_alone(&Case { module, entry, mem })
+}
+fn agree_alone(c: &Case) -> Result<(), String> {
+    if can_run(c) {
         for backend in backends() {
-            if let Err(e) = check_native(&c, backend) {
+            if let Err(e) = check_native(c, backend) {
                 let r = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
                 panic!("{}\n{e}\ninputs {:02x?}\nexpected {:02x?}", c.module, &c.mem[..96], r.mem.get(256..352));
             }
         }
     }
-    well_defined(&c).map(|_| ())
+    well_defined(c).map(|_| ())
+}
+
+pub fn agree_on_all(programs: Vec<(Module, FuncId, Vec<Vec<u8>>)>) -> usize {
+    let (mut whole, mut entries) = (Module::default(), 0);
+    let mut together: Vec<(u32, Case, Run)> = vec![];
+    let mut agreed = 0;
+    for (module, entry, memories) in programs {
+        let joins = wasmtime().is_none() && is_one_function(&module) && !shows_high_half_of_an_address(&module) && !(cfg!(target_arch = "aarch64") && module.bodies.iter().flatten().any(v8_moves_wrong_lanes_on_arm));
+        for mem in memories {
+            let c = Case { module: module.clone(), entry, mem };
+            if !joins {
+                agreed += agree_alone(&c).is_ok() as usize;
+            } else if let Ok(want) = well_defined(&c) {
+                agreed += 1;
+                if !want.split_nan {
+                    together.push((entries, c, want));
+                }
+            }
+        }
+        if joins {
+            whole.narrow = module.narrow;
+            whole.decls.push(module.decls[entry].clone());
+            whole.bodies.push(module.bodies[entry].clone());
+            entries += 1;
+        }
+    }
+    if together.is_empty() {
+        return agreed;
+    }
+    let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![], errs: None, conv: Conv::Dream };
+    let mut nothing = Function { sig: sig.clone(), ..Default::default() };
+    let mut b = Builder::start(&mut nothing);
+    b.param(0);
+    b.ret(&[]);
+    let last = whole.declare(WHOLE, sig, FuncAttrs::default());
+    whole.define(last, nothing);
+    let room = together.iter().map(|(_, c, _)| c.mem.len()).max().unwrap();
+    let runs: Vec<(u32, &[u8])> = together.iter().map(|(k, c, _)| (*k, &c.mem[..])).collect();
+    for tier in 0..TIERS.len() {
+        let Ok(module) = assembled_as(&whole, last, room, tier == 0) else {
+            together.iter().for_each(|(_, c, _)| agree_alone(c).unwrap());
+            break;
+        };
+        for ((_, c, want), (native, after)) in together.iter().zip(asked(tier, &module, &runs)) {
+            let given = |_: &Module, _: FuncId, mem: &mut [u8]| {
+                if let Native::Returned(_) = native {
+                    mem.copy_from_slice(&after);
+                }
+                native.clone()
+            };
+            if let Err(e) = check_native_of(c, want, &given) {
+                let _ = agree_alone(c);
+                panic!("{}\n{e}\nbeside other programs only", c.module);
+            }
+        }
+    }
+    agreed
 }
 
 pub fn valid(_: &Module) {}

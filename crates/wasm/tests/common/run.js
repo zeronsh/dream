@@ -24,24 +24,35 @@ function put(kind, value, bytes) {
 const PAGE = 65536
 const none = Buffer.alloc(0)
 for (;;) {
-  const [size, length, align] = new Uint32Array(Uint8Array.from(take(12)).buffer)
-  const module = Uint8Array.from(take(size))
-  const input = Uint8Array.from(take(length))
+  const [size, count, longest, align] = new Uint32Array(Uint8Array.from(take(16)).buffer)
+  const source = Uint8Array.from(take(size))
+  const runs = []
+  for (let i = 0; i < count; i++) {
+    const [entry, length] = new Uint32Array(Uint8Array.from(take(8)).buffer)
+    runs.push([entry, Uint8Array.from(take(length))])
+  }
   let code = -1
-  try {
-    let memory
-    const trapped = at => { code = new DataView(memory.buffer).getUint32(at + 4, true) >>> 28 }
-    const instance = new WebAssembly.Instance(new WebAssembly.Module(module), { dream: { trapped } })
-    memory = instance.exports.memory
-    const pages = Math.ceil((length + align) / PAGE)
-    const end = (memory.grow(pages) + pages) * PAGE
-    const low = instance.exports.room && size % 2 === 0
-    const at = low ? instance.exports.room() : (end - length) & -align
-    new Uint8Array(memory.buffer).set(input, at)
-    const result = instance.exports.main(at)
-    put(0, result ?? 0n, Buffer.from(memory.buffer, at, length))
-  } catch (e) {
-    if (e instanceof WebAssembly.RuntimeError && code >= 0) put(1, BigInt(code), none)
-    else put(2, 0n, Buffer.from(String(e && e.message || e)))
+  let module, memory, instance, end
+  const trapped = at => { code = new DataView(memory.buffer).getUint32(at + 4, true) >>> 28 }
+  for (const [entry, input] of runs) {
+    try {
+      if (!instance) {
+        module ??= new WebAssembly.Module(source)
+        instance = new WebAssembly.Instance(module, { dream: { trapped } })
+        memory = instance.exports.memory
+        const pages = Math.ceil((longest + align) / PAGE)
+        end = (memory.grow(pages) + pages) * PAGE
+      }
+      const low = instance.exports.room && size % 2 === 0
+      const at = low ? instance.exports.room() : (end - input.length) & -align
+      new Uint8Array(memory.buffer).set(input, at)
+      code = -1
+      const result = instance.exports["main" + entry](at)
+      put(0, result ?? 0n, Buffer.from(memory.buffer, at, input.length))
+    } catch (e) {
+      instance = undefined
+      if (e instanceof WebAssembly.RuntimeError && code >= 0) put(1, BigInt(code), none)
+      else put(2, 0n, Buffer.from(String(e && e.message || e)))
+    }
   }
 }

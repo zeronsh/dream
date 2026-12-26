@@ -5,7 +5,7 @@
 mod machine;
 
 use dream_fast::jit::{Edge, Exit, Jit, between_guard_pages};
-use dream_interp::diff::{Execute, FUZZ_LIMITS, Native, check_native, run, well_defined};
+use dream_interp::diff::{Execute, Native, check_native_of, well_defined};
 use dream_interp::fuzz::{Case, MEM_ALIGN};
 use dream_ir::{FuncId, Module};
 use dream_obj::{Code, Target};
@@ -87,18 +87,26 @@ pub fn agree(module: Module, entry: FuncId, mem: Vec<u8>) -> Result<(), String> 
     agree_on(module, entry, [mem])
 }
 
+pub fn agree_on_all(programs: Vec<(Module, FuncId, Vec<Vec<u8>>)>) -> usize {
+    programs.into_iter().map(|(module, entry, memories)| agree_on_each(module, entry, memories).into_iter().filter(|r| r.is_ok()).count()).sum()
+}
+
 pub fn agree_on(module: Module, entry: FuncId, memories: impl IntoIterator<Item = Vec<u8>>) -> Result<(), String> {
+    agree_on_each(module, entry, memories).into_iter().collect()
+}
+
+fn agree_on_each(module: Module, entry: FuncId, memories: impl IntoIterator<Item = Vec<u8>>) -> Vec<Result<(), String>> {
     let compiled: OnceCell<Vec<Option<Code>>> = OnceCell::new();
     let mut c = Case { module, entry, mem: vec![] };
-    for mem in memories {
+    let one = |mem| {
         c.mem = mem;
-        if let Err(e) = check_native(&c, &|m, f, mem| run_code(m, compiled.get_or_init(|| compile_all(m)), f, mem, edge(m, mem))) {
-            let r = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
-            panic!("{}\n{e}\ninputs {:02x?}\nexpected {:02x?}", c.module, &c.mem[..96], r.mem.get(256..352));
+        let want = well_defined(&c)?;
+        if let Err(e) = check_native_of(&c, &want, &|m, f, mem| run_code(m, compiled.get_or_init(|| compile_all(m)), f, mem, edge(m, mem))) {
+            panic!("{}\n{e}\ninputs {:02x?}\nexpected {:02x?}", c.module, &c.mem[..96], want.mem.get(256..352));
         }
-        well_defined(&c)?;
-    }
-    Ok(())
+        Ok(())
+    };
+    memories.into_iter().map(one).collect()
 }
 
 pub fn valid(m: &Module) {

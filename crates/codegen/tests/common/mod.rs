@@ -7,7 +7,7 @@ mod machine;
 use dream_codegen::{Ctx, compile, features_used};
 use dream_cpu::{Arch, Cpu, Features};
 use dream_fast::jit::{Edge, Exit, Jit, between_guard_pages};
-use dream_interp::diff::{Execute, FUZZ_LIMITS, Native, check_native, run, well_defined};
+use dream_interp::diff::{Execute, Native, check_native_of, well_defined};
 use dream_interp::fuzz::{Case, MEM_ALIGN};
 use dream_ir::{DigestOp, FuncId, Inst, Module, Sig, Type};
 use dream_opt::ipo::CallGraph;
@@ -171,22 +171,30 @@ pub fn agree(module: Module, entry: FuncId, mem: Vec<u8>) -> Result<(), String> 
     agree_on(module, entry, [mem])
 }
 
+pub fn agree_on_all(programs: Vec<(Module, FuncId, Vec<Vec<u8>>)>) -> usize {
+    programs.into_iter().map(|(module, entry, memories)| agree_on_each(module, entry, memories).into_iter().filter(|r| r.is_ok()).count()).sum()
+}
+
 pub fn agree_on(module: Module, entry: FuncId, memories: impl IntoIterator<Item = Vec<u8>>) -> Result<(), String> {
+    agree_on_each(module, entry, memories).into_iter().collect()
+}
+
+fn agree_on_each(module: Module, entry: FuncId, memories: impl IntoIterator<Item = Vec<u8>>) -> Vec<Result<(), String>> {
     let compiled: Vec<(&Cpu, OnceCell<Vec<Option<Code>>>)> = runnable().into_iter().filter(|cpu| fits(cpu, &module)).map(|cpu| (cpu, OnceCell::new())).collect();
     let mut c = Case { module, entry, mem: vec![] };
-    for mem in memories {
+    let one = |mem| {
         c.mem = mem;
+        let want = well_defined(&c)?;
         let on = |(cpu, code): &(&Cpu, OnceCell<Vec<Option<Code>>>)| {
             let run = |m: &Module, f: FuncId, mem: &mut [u8]| run_code(m, code.get_or_init(|| compile_all(m, cpu, withheld(m))), f, mem, edge(m, mem));
-            check_native(&c, &run).map_err(|e| format!("{}: {e}", cpu.name))
+            check_native_of(&c, &want, &run).map_err(|e| format!("{}: {e}", cpu.name))
         };
         if let Err(e) = compiled.iter().try_for_each(on) {
-            let r = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
-            panic!("{}\n{e}\ninputs {:02x?}\nexpected {:02x?}", c.module, &c.mem[..96], r.mem.get(256..352));
+            panic!("{}\n{e}\ninputs {:02x?}\nexpected {:02x?}", c.module, &c.mem[..96], want.mem.get(256..352));
         }
-        well_defined(&c)?;
-    }
-    Ok(())
+        Ok(())
+    };
+    memories.into_iter().map(one).collect()
 }
 
 pub fn valid(m: &Module) {

@@ -1,7 +1,7 @@
 #![cfg(any(all(target_arch = "x86_64", target_os = "freebsd"), all(any(target_arch = "x86_64", target_arch = "riscv64"), target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
 
 mod common;
-use common::{agree, valid};
+use common::{agree, agree_on_all, valid};
 use dream_interp::rng::Rng;
 use dream_ir::verify;
 use dream_ir::*;
@@ -49,7 +49,26 @@ struct Probe<'t> {
     make: &'t dyn Fn(&mut Function, &[Value]) -> Option<Inst>,
 }
 
-fn probe(r: &mut Rng, p: &Probe, prove: bool) -> Option<bool> {
+type Program = (Module, FuncId, Vec<Vec<u8>>);
+
+#[derive(Default)]
+struct Together {
+    programs: Vec<Program>,
+    agreed: usize,
+}
+impl Together {
+    fn add(&mut self, m: Module, main: FuncId, memories: Vec<Vec<u8>>) {
+        self.programs.push((m, main, memories));
+        if self.programs.len() == 32 {
+            self.agreed += agree_on_all(std::mem::take(&mut self.programs));
+        }
+    }
+    fn agreed(self) -> usize {
+        self.agreed + agree_on_all(self.programs)
+    }
+}
+
+fn probe(r: &mut Rng, p: &Probe) -> Option<Program> {
     let mut m = Module::default();
     let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
     let main = m.declare("main", sig.clone(), FuncAttrs::default());
@@ -87,10 +106,7 @@ fn probe(r: &mut Rng, p: &Probe, prove: bool) -> Option<bool> {
     if verify::module(&m).is_err() {
         return None;
     }
-    if prove {
-        valid(&m);
-    }
-    Some(agree(m, main, data).is_ok())
+    Some((m, main, vec![data]))
 }
 fn constant(b: &mut Builder, ty: Type, v: &[u8]) -> Value {
     if ty.is_vector() {
@@ -105,9 +121,11 @@ fn check(name: &str, at_least: usize, probes: impl Fn(&mut dyn FnMut(&Probe))) {
     let mut accepted = 0;
     let mut r = Rng::new(name.len() as u64 * 77 + at_least as u64);
     probes(&mut |p| {
-        if probe(&mut r, p, true).is_some() {
+        if let Some(first) = probe(&mut r, p) {
+            valid(&first.0);
             accepted += 1;
-            let defined = (0..24).filter(|_| probe(&mut r, p, false) == Some(true)).count();
+            agree_on_all(vec![first]);
+            let defined = agree_on_all((0..24).filter_map(|_| probe(&mut r, p)).collect());
             assert!(defined >= 8, "{name}: form {accepted} is mostly undefined");
         }
     });
@@ -189,6 +207,7 @@ fn scalar_arithmetic() {
 }
 #[test]
 fn only_the_low_bits_of_an_amount_say_what_a_shift_leaves() {
+    let (mut together, mut all) = (Together::default(), 0);
     for from in [Type::I16, Type::I32, Type::I64] {
         for to in [Type::I8, Type::I16, Type::I32].into_iter().filter(|t| t.bytes() < from.bytes()) {
             for by in [0, 7, 8, 24, 31, 40, 48, 56, 63, 72, 120, -1, -8, -56, i64::MIN, i64::MIN + 56, i64::MAX] {
@@ -208,14 +227,17 @@ fn only_the_low_bits_of_an_amount_say_what_a_shift_leaves() {
                     b.ret(&[v]);
                     m.define(main, f);
                     valid(&m);
-                    assert!(agree(m, main, x.to_le_bytes().to_vec()).is_ok());
+                    together.add(m, main, vec![x.to_le_bytes().to_vec()]);
+                    all += 1;
                 }
             }
         }
     }
+    assert_eq!(together.agreed(), all);
 }
 #[test]
 fn a_checked_word_is_whole_when_it_is_extended() {
+    let (mut together, mut all) = (Together::default(), 0);
     let ends = [0u64, 1, 2, 0x7fff_ffff, 0x8000_0000, 0xffff_fffe, 0xffff_ffff, 0xdead_beef_0000_0000, 0xdead_beef_0000_0001, 0xdead_beef_ffff_ffff, 0xdead_beef_8000_0000];
     for op in [CkOp::SAdd, CkOp::UAdd, CkOp::SSub, CkOp::USub, CkOp::SMul, CkOp::UMul] {
         for known in [None, Some(0), Some(1), Some(2), Some(3), Some(8), Some(-1)] {
@@ -241,13 +263,16 @@ fn a_checked_word_is_whole_when_it_is_extended() {
                 let mut data = vec![0; 1024];
                 data[..8].copy_from_slice(&x.to_le_bytes());
                 data[8..16].copy_from_slice(&y.to_le_bytes());
-                assert!(agree(m, main, data).is_ok(), "{op:?} {x:#x} {y:#x} {known:?}");
+                together.add(m, main, vec![data]);
+                all += 1;
             }
         }
     }
+    assert_eq!(together.agreed(), all);
 }
 #[test]
 fn products_with_constants_at_their_limits() {
+    let mut together = Together::default();
     for ty in [Type::I8, Type::I16, Type::I32, Type::I64] {
         let most = u64::MAX >> (64 - ty.bytes() * 8);
         for k in [2, 3, 5, 7, 8, 10, 24, 40, 100, 127, 128, 255, 1 << 15, 65535, 1 << 31, 0xffff_ffff, 1 << 63, u64::MAX] {
@@ -278,12 +303,13 @@ fn products_with_constants_at_their_limits() {
                         verify::module(&m).unwrap();
                         let mut data = vec![0; 1024];
                         data[..8].copy_from_slice(&x.to_le_bytes());
-                        let _ = agree(m, main, data);
+                        together.add(m, main, vec![data]);
                     }
                 }
             }
         }
     }
+    together.agreed();
 }
 #[test]
 fn lanes() {
@@ -433,6 +459,7 @@ fn memory_program(op: u8, size: i64, dynamic: bool, near: i32) -> (Module, FuncI
 #[test]
 fn memory_blocks() {
     let mut r = Rng::new(5);
+    let (mut together, mut all) = (Together::default(), 0);
     let sizes = (0..=140).chain([159, 160, 161, 191, 192, 193, 255, 256, 257, 300, 383, 384, 400, 441]);
     for size in sizes {
         for op in 0..8 {
@@ -442,7 +469,7 @@ fn memory_blocks() {
                     if size % 7 == 0 && size < 100 {
                         valid(&m);
                     }
-                    for differ in 0..4 {
+                    let memories = (0..4).map(|differ| {
                         let mut data: Vec<u8> = (0..1024).map(|_| r.next() as u8).collect();
                         if op >= 5 {
                             data.copy_within(33..481, 513);
@@ -453,12 +480,16 @@ fn memory_blocks() {
                             data[513 + size as usize] ^= 1;
                         }
                         data[1016..].copy_from_slice(&size.to_le_bytes());
-                        agree(m.clone(), main, data).unwrap();
-                    }
+                        data
+                    });
+                    let memories = memories.collect();
+                    together.add(m, main, memories);
+                    all += 4;
                 }
             }
         }
     }
+    assert_eq!(together.agreed(), all);
 }
 
 #[test]
@@ -480,7 +511,7 @@ fn long_fills() {
 
 fn patterns(name: &str, at_least: usize, ty: Type, count: usize, make: &dyn Fn(&mut Builder, &[Value], &mut Rng) -> Value) {
     let mut r = Rng::new(name.len() as u64 * 131 + at_least as u64);
-    let mut agreed = 0;
+    let mut together = Together::default();
     for _ in 0..at_least {
         let mut m = Module::default();
         let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
@@ -502,11 +533,14 @@ fn patterns(name: &str, at_least: usize, ty: Type, count: usize, make: &dyn Fn(&
         b.ret(&[zero]);
         m.define(main, f);
         verify::module(&m).unwrap_or_else(|e| panic!("{name}: {e}"));
-        for _ in 0..12 {
+        let memories = (0..12).map(|_| {
             let _ = r.chance(50).then(|| (0..count).for_each(|k| data[k * 32..][..ty.bytes() as usize].copy_from_slice(&bytes(&mut r, ty, Fill::Any))));
-            agreed += agree(m.clone(), main, data.clone()).is_ok() as usize;
-        }
+            data.clone()
+        });
+        let memories = memories.collect();
+        together.add(m, main, memories);
     }
+    let agreed = together.agreed();
     assert!(agreed > at_least * 6, "{name}: {agreed}");
 }
 fn integers(bytes: u32) -> Vec<Type> {
@@ -851,18 +885,19 @@ fn counting_program(r: &mut Rng) -> (Module, FuncId, Vec<u8>) {
 #[test]
 fn counters_that_only_find_places() {
     let mut r = Rng::new(77);
-    let mut agreed = 0;
+    let mut together = Together::default();
     for _ in 0..3000 {
         let (m, main, data) = counting_program(&mut r);
-        agreed += agree(m, main, data).is_ok() as usize;
+        together.add(m, main, vec![data]);
     }
+    let agreed = together.agreed();
     assert!(agreed > 2000, "{agreed}");
 }
 
 #[test]
 fn lanes_that_come_from_memory_and_go_there() {
     let mut r = Rng::new(131);
-    let mut agreed = 0;
+    let mut together = Together::default();
     for turn in 0..600 {
         let mut m = Module::default();
         let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
@@ -912,12 +947,14 @@ fn lanes_that_come_from_memory_and_go_there() {
         b.ret(&[zero]);
         m.define(main, f);
         verify::module(&m).unwrap_or_else(|e| panic!("{e}"));
-        agreed += agree(m, main, (0..1024).map(|_| r.below(256) as u8).collect()).is_ok() as usize;
+        together.add(m, main, vec![(0..1024).map(|_| r.below(256) as u8).collect()]);
     }
+    let agreed = together.agreed();
     assert!(agreed == 600, "{agreed}");
 }
 #[test]
 fn arrays_that_are_walked_at_several_places() {
+    let mut together = Together::default();
     let mut r = Rng::new(177);
     for turn in 0..900 {
         let mut m = Module::default();
@@ -975,13 +1012,14 @@ fn arrays_that_are_walked_at_several_places() {
         b.ret(&[whole]);
         m.define(main, f);
         verify::module(&m).unwrap_or_else(|e| panic!("{e}"));
-        agree(m, main, (0..4096).map(|_| r.below(256) as u8).collect()).unwrap_or_else(|e| panic!("{turn}: {e:?}"));
+        together.add(m, main, vec![(0..4096).map(|_| r.below(256) as u8).collect()]);
     }
+    assert_eq!(together.agreed(), 900);
 }
 #[test]
 fn sums_of_widened_lanes() {
     let mut r = Rng::new(78);
-    let mut agreed = 0;
+    let mut together = Together::default();
     for turn in 0..1500 {
         let mut m = Module::default();
         let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
@@ -1068,15 +1106,16 @@ fn sums_of_widened_lanes() {
         m.define(main, f);
         verify::module(&m).unwrap();
         let data: Vec<u8> = (0..1024).map(|_| r.next() as u8).collect();
-        agreed += agree(m, main, data).is_ok() as usize;
+        together.add(m, main, vec![data]);
     }
+    let agreed = together.agreed();
     assert!(agreed > 1400, "{agreed}");
 }
 
 #[test]
 fn places_in_rows() {
     let mut r = Rng::new(79);
-    let mut agreed = 0;
+    let mut together = Together::default();
     for _ in 0..1500 {
         let mut m = Module::default();
         let sig = Sig { params: vec![Param::new(Type::PTR)], rets: vec![Type::I64], errs: None, conv: Conv::Dream };
@@ -1133,8 +1172,9 @@ fn places_in_rows() {
         verify::module(&m).unwrap();
         let mut data: Vec<u8> = (0..1024).map(|_| r.next() as u8).collect();
         data[..8].copy_from_slice(&(r.below(40) as u64).to_le_bytes());
-        agreed += agree(m, main, data).is_ok() as usize;
+        together.add(m, main, vec![data]);
     }
+    let agreed = together.agreed();
     assert!(agreed > 1200, "{agreed}");
 }
 
