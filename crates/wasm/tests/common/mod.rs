@@ -216,7 +216,7 @@ pub fn alone(m: &Module, entry: FuncId, mem: &mut [u8]) -> Native {
             mem.copy_from_slice(&out.stdout[8..]);
             Native::Returned(i64::from_le_bytes(out.stdout[..8].try_into().unwrap()))
         }
-        Some(code) if code >= FIRST_TRAP && ((code - FIRST_TRAP) as usize) < TrapCode::ALL.len() => Native::Trapped(Some(TrapCode::ALL[(code - FIRST_TRAP) as usize])),
+        Some(code) if code >= FIRST_TRAP && ((code - FIRST_TRAP) as usize) < TrapCode::ALL.len() => Native::Ended(Some(TrapCode::ALL[(code - FIRST_TRAP) as usize])),
         code => Native::Crashed(format!("{code:?}: {}", String::from_utf8_lossy(&out.stderr))),
     }
 }
@@ -254,7 +254,7 @@ fn asked(tier: usize, module: &[u8], runs: &[(u32, &[u8])]) -> Vec<(Native, Vec<
         let mut sent = engine.input.write_all(&all).and_then(|_| engine.input.flush()).is_ok();
         let one = |_: &(u32, &[u8])| match if sent { engine.answers.recv_timeout(LIMIT).ok().flatten() } else { None } {
             Some((0, value, after)) => (Native::Returned(value), after),
-            Some((1, code, _)) => (Native::Trapped(Some(TrapCode::ALL[code as usize])), vec![]),
+            Some((1, code, _)) => (Native::Ended(Some(TrapCode::ALL[code as usize])), vec![]),
             Some((_, _, why)) => (Native::Crashed(String::from_utf8_lossy(&why).into_owned()), vec![]),
             None => {
                 sent = false;

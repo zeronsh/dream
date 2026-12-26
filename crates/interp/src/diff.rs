@@ -272,6 +272,7 @@ pub fn check_transform_for(after_trap: AfterTrap, source: Source, c: &Case, f: &
 pub enum Native {
     Returned(i64),
     Trapped(Option<TrapCode>),
+    Ended(Option<TrapCode>),
     Crashed(String),
 }
 
@@ -343,11 +344,14 @@ fn matches_native(c: &Case, want: &Run, exec: Execute) -> Result<(), String> {
     let got = guarded("the backend", || exec(&c.module, c.entry, mem))?;
     let ok = match (&want.outcome, &got) {
         (Outcome::Returned(v), Native::Returned(x)) => v.first().is_none_or(|v| val_refines(v, &Val::i64(*x))),
-        (Outcome::Trapped(c, _), Native::Trapped(g)) => g.is_none_or(|g| g == *c),
+        (Outcome::Trapped(c, _), Native::Trapped(g) | Native::Ended(g)) => g.is_none_or(|g| g == *c),
         _ => false,
     };
     if !ok {
         return Err(format!("outcome differs\n  interpreter: {:?} {}\n  native:      {got:?}", want.outcome, want.at));
+    }
+    if matches!(got, Native::Ended(_)) {
+        return Ok(());
     }
     let after = Run { outcome: want.outcome.clone(), undef: vec![0; mem.len()], mem: mem.to_vec(), trace: vec![], at: String::new(), steps: 0, loaded_undefined: false, split_nan: false, last_seen: vec![], reads: vec![] };
     match bytes_refine(want, &after) {

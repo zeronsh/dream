@@ -129,7 +129,7 @@ fn serve() {
                 answer.word(0);
                 answer.word(v as u64);
             }
-            Native::Trapped(c) => {
+            Native::Trapped(c) | Native::Ended(c) => {
                 answer.word(1);
                 answer.word(c.map_or(u64::MAX, |c| c as u64));
             }

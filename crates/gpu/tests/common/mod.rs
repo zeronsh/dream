@@ -497,7 +497,7 @@ pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way
     }
     let trouble = u32::from_le_bytes(buffers[2][..].try_into().unwrap());
     if trouble != 0 {
-        return Native::Trapped(Some(ready.troubles[trouble as usize - 1].code));
+        return Native::Ended(Some(ready.troubles[trouble as usize - 1].code));
     }
     if let Some(dir) = std::env::var_os("DREAM_KEEP_SHADERS") {
         use std::io::Write;

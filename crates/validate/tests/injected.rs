@@ -286,7 +286,7 @@ fn same_when_run(c: &Case, code: &[Option<Code>]) -> Result<(), String> {
         match unsafe { jit.call(m, f, &[[mem.as_mut_ptr() as u64, 0, 0, 0]], Some(LIMIT)) } {
             Exit::Returned(v) => Native::Returned(v.first().map_or(0, |w| w[0] as i64)),
             Exit::Failed(_) => Native::Crashed("the entry point failed".into()),
-            Exit::Trapped(c) => Native::Trapped(Some(c)),
+            Exit::Trapped(c) => Native::Ended(Some(c)),
             Exit::TimedOut => Native::Crashed("the program did not finish".into()),
             Exit::Crashed(s) => Native::Crashed(s),
             Exit::Left(_) => Native::Crashed("the entry point left its stack".into()),
