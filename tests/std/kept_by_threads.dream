@@ -1,4 +1,5 @@
 use std.lock.Lock
+use std.machine.{Machine, OsMachine}
 use std.process.{OsProc, Proc}
 use std.task.TaskIo
 use std.thread.threads
@@ -39,15 +40,31 @@ test "threads that had their peaks in turn keep one of them together" {
     expect grown_since(before) <= 40
 }
 
-test "a program that rests gives back what its threads keep" {
-    provide Io = TaskIo.new()
-    provide Proc = OsProc {}
-    let before = Proc.memory()
+fn on_wasm() -> bool { usize.BITS == 32 }
+
+fn peaks(rounds: usize)
+    needs Alloc
+{
     let numbers = (0..32usize).iter().collect()
-    for _ in 0..3 {
+    for _ in 0..rounds {
         let made = numbers.par_map(|_| has_a_peak(24.mib))
         expect made.len == 32
     }
+}
+
+test "a program that rests gives back what its threads keep, or uses it again where memory never shrinks" {
+    if on_wasm() {
+        provide Machine = OsMachine {}
+        peaks(1)
+        let first = Machine.memory()
+        peaks(12)
+        expect Machine.memory() == first
+        return
+    }
+    provide Io = TaskIo.new()
+    provide Proc = OsProc {}
+    let before = Proc.memory()
+    peaks(3)
     Io.sleep(millis(1200))?
     expect grown_since(before) <= 24
 }
