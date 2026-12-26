@@ -501,6 +501,29 @@ impl Builder<'_> {
         self.gather_put_in(t, &mut into, &mut vec![]);
         into.unwrap_or([!0; 3]).map(|s| if s & !(ALLOC | SERVICES | PARAMETRIC) != 0 { !0 } else { s })
     }
+    pub fn may_mix_cells(&mut self, t: Ty) -> bool {
+        let mut into = Some([0; 3]);
+        self.gather_put_in(t, &mut into, &mut vec![]);
+        into.is_none() && self.refs_side_by_side(t, 0) > 1
+    }
+    fn refs_side_by_side(&mut self, t: Ty, depth: usize) -> usize {
+        let p = self.p;
+        if self.props.of(p, t) & (props::REFS | props::GENERIC) == 0 {
+            return 0;
+        }
+        match t.kind() {
+            TyKind::View(x) | TyKind::MutRef(x) => self.refs_side_by_side(x, depth),
+            TyKind::Tuple(ts) => ts.iter().map(|x| self.refs_side_by_side(*x, depth)).sum(),
+            TyKind::Adt(d, _) if p.lang.items.get(&sym::REF) == Some(&d) => 1,
+            TyKind::Adt(d, args) if depth < 16 && !p.is_handle(d) && p.adts.contains_key(&d) => {
+                let of_variant = |v: &[Ty]| v.iter().map(|x| self.refs_side_by_side(*x, depth + 1)).sum::<usize>();
+                let variants: Vec<Vec<Ty>> = p.adts[&d].variants.iter().map(|v| v.fields.iter().map(|f| f.ty.subst(args)).collect()).collect();
+                let known = variants.iter().map(|v| v.as_slice()).map(of_variant).max().unwrap_or(0);
+                if known == 0 { 2 } else { known }
+            }
+            _ => 2,
+        }
+    }
     fn gather_put_in(&mut self, t: Ty, into: &mut Option<Sink>, seen: &mut Vec<Ty>) {
         let p = self.p;
         if into.is_none() || seen.contains(&t) || self.props.of(p, t) & (props::REFS | props::GENERIC) == 0 {

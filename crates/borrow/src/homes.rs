@@ -38,6 +38,7 @@ impl<'a> Checker<'a> {
         if homes.is_empty() || op.mode != Mode::Read && !self.passes_on(op.ty) || !self.shares_grown(op.ty) {
             return;
         }
+        self.shown.fills_cells = true;
         if op.mode == Mode::Move {
             if let Some(foreign) = self.unannounced(crate::token::NOWHERE, homes, op.val.home)
                 && self.reach
@@ -271,6 +272,16 @@ impl<'a> Checker<'a> {
         Some(sig.params.iter().zip(&self.pending[first..]).filter(|(q, _)| is_callback(q)).map(|(_, op)| *op).collect())
     }
 
+    pub fn only_shows_it(&mut self, callee: Callee, sig: Option<&FnSig>, at: usize, first: usize) -> bool {
+        let Some(sig) = sig.filter(|s| matches!(callee, Callee::Fn { .. }) && s.needs.is_empty() && s.generator.is_none()) else { return false };
+        if sig.params.get(at).is_none_or(|q| q.mode != Mode::Read) || self.needs_alloc(Some(sig)) || self.callbacks_that_make_the_result(callee, Some(sig), first).is_none() {
+            return false;
+        }
+        sig.params.iter().enumerate().filter(|(i, _)| *i != at).all(|(_, q)| match flow::callback_type(q.ty, &sig.generics) {
+            Some(ft) => (ft.ret == sig.ret || ft.ret == Ty::UNIT) && ft.params.iter().all(|q| q.0 == Mode::Read) && ft.kind != FnKind::Owned,
+            None => self.props(q.ty) & (props::GROWS | props::GENERIC) == 0,
+        })
+    }
     fn of_another_alloc(&mut self, callee: Callee, sig: Option<&FnSig>, list: &[Arg], first: usize, is_lent: bool) -> Option<(Operand, u32, bool)> {
         let none = Generics::default();
         let own = self.sig.map_or(&none, |s| &s.generics);
@@ -292,7 +303,8 @@ impl<'a> Checker<'a> {
                 None => sig.and_then(|s| s.params.get(i)).map(|q| q.ty),
             };
             let is_asked = holds_runs || is_lent || matches!(callee, Callee::Trait { .. }) || self.may_grow(declared.unwrap_or(Ty::ERROR), generics);
-            if is_asked && !self.is_left_as_it_was(callee, &op, i) {
+            let is_only_looked_at = !is_lent && a.mode == Mode::Read && !is_callback && !holds_runs && (self.only_shows_it(callee, sig, i, first) || !self.may_fill_cells(callee));
+            if is_asked && !is_only_looked_at && !self.is_left_as_it_was(callee, &op, i) {
                 return Some((op, foreign, is_callback || holds_runs));
             }
         }

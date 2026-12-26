@@ -1,0 +1,183 @@
+use std.alloc.Arena
+use std.lock.Lock
+use std.refs.Ref
+
+struct Node { n: u32, a: Ref<Node>? = None, b: Ref<Node>? = None, seen: bool = false }
+struct Bad { why: String }
+struct Shared { users: Lock<Map<u32, String>>, names: Lock<Vec<String>>, hits: Lock<u32> }
+struct Walk { work: Vec<Ref<Node>> = [], seen: Set<u32> = Set.new() }
+
+impl Walk {
+    fn go(mut self, x: Ref<Node>)
+        needs Alloc
+    {
+        if self.seen.insert(x.n) { self.work.push(x) }
+    }
+    fn next(mut self) -> Ref<Node>? { self.work.pop() }
+}
+
+impl Shared {
+    fn all(self) -> Vec<String>
+        needs Alloc
+    {
+        self.hits.change(|mut n| n += 1)
+        self.names.read(|x| x.clone())
+    }
+    fn count(self, w: str) -> usize
+        needs Alloc
+    {
+        self.all().iter().filter(|x| x == w).count()
+    }
+}
+
+fn node(n: u32, a: Ref<Node>?, b: Ref<Node>?) -> Ref<Node>
+    needs Alloc
+{
+    Ref.new(Node { n, a, b })
+}
+
+fn add(mut work: Vec<Ref<Node>>, x: Ref<Node>)
+    needs Alloc
+{
+    if x.a is Some(y) { work.push(y) }
+    if x.b is Some(y) { work.push(y) }
+}
+
+fn sum(root: Ref<Node>) -> u32 {
+    provide Alloc = Arena.new(4000)
+    var work: Vec<Ref<Node>> = [root]
+    var total = 0
+    while work.pop() is Some(x) {
+        total += x.n
+        add(mut work, x)
+    }
+    total
+}
+
+fn count(root: Ref<Node>) -> usize {
+    provide Alloc = Arena.new(4000)
+    var w = Walk {}
+    w.go(root)
+    while w.next() is Some(x) {
+        if x.a is Some(y) { w.go(y) }
+        if x.b is Some(y) { w.go(y) }
+    }
+    w.seen.len
+}
+
+fn write(x: Ref<Node>, mut to: String)
+    needs Alloc
+{
+    to.push_str("({x.n}")
+    if x.a is Some(y) { write(y, mut to) }
+    if x.b is Some(y) { write(y, mut to) }
+    to.push_str(")")
+}
+
+fn listed(x: Ref<Node>) -> Vec<Ref<Node>>
+    needs Alloc
+{
+    var all: Vec<Ref<Node>> = [x]
+    if x.a is Some(y) { for z in listed(y) { all.push(z) } }
+    move all
+}
+
+fn mark(x: Ref<Node>, mut seen: Vec<Ref<Node>>)
+    needs Alloc
+{
+    x.n += 10
+    x.seen = true
+    seen.push(x)
+}
+
+fn page(s: Shared, id: u32) -> String
+    needs Alloc
+{
+    s.hits.change(|mut n| n += 1)
+    let name = s.users.read(|u| if u.get(id) is Some(x) { x.clone() } else { "nobody".to_string() })
+    "hello {name}"
+}
+
+fn few(names: Lock<Vec<String>>, most: usize) -> usize {
+    provide Alloc = Arena.new(1000)
+    let all = names.read(|x| {
+        if x.len > most { fail Bad { why: x[0].clone() } }
+        x.clone()
+    }) catch { e => return e.why.len * 100 }
+    all.len
+}
+
+fn change(x: Ref<Node>) { x.set(Node { ..x.get(), n: x.n + 10 }) }
+
+fn change_some(x: Ref<Node>?) { if x is Some(y) { change(y) } }
+
+fn change_all(root: Ref<Node>) {
+    provide Alloc = Arena.new(1000)
+    var work: Vec<Ref<Node>> = [root]
+    change_some(work.last())
+    while work.pop() is Some(x) {
+        change(x)
+        if x.a is Some(y) { work.push(y) }
+        if x.b is Some(y) { work.push(y) }
+    }
+}
+
+fn total(all: Vec<Ref<Ref<u32>>>) -> u32 {
+    var n = 0u32
+    for x in all { n += x.get().get() }
+    n
+}
+
+fn first(all: [Ref<Ref<u32>>]) -> u32 { all[0].get().get() }
+
+fn mix_part(all: [Ref<Ref<u32>>]) { all[0].set(all[1].get()) }
+
+fn mix(all: Vec<Ref<Ref<u32>>>) { all[0].set(all[1].get()) }
+
+fn main()
+    needs Alloc, Out
+{
+    let leaf = node(4, None, None)
+    let root = node(1, Some(node(2, Some(leaf), None)), Some(node(3, Some(leaf), None)))
+    Out.println("{sum(root)} {count(root)}")
+    {
+        provide Alloc = Arena.new(1000)
+        var s = String.new()
+        write(root, mut s)
+        Out.println("{s} {listed(root).len}")
+        var seen: Vec<Ref<Node>> = []
+        mark(leaf, mut seen)
+        mark(root, mut seen)
+        Out.println("{seen.len} {seen[0].n}")
+    }
+    Out.println("{sum(root)} {leaf.seen}")
+    var users: Map<u32, String> = Map.new()
+    users.insert(1, "ann".to_string())
+    let s = Shared {
+        users: Lock.new(move users),
+        names: Lock.new(["x".to_string(), "yyy".to_string(), "x".to_string()]),
+        hits: Lock.new(0)
+    }
+    for i in 0..3u32 {
+        provide Alloc = Arena.new(1000)
+        Out.println(page(s, i))
+        Out.println("{s.count("x")} {s.names.read(|x| x.clone()).len}")
+    }
+    Out.println("{few(s.names, 5)} {few(s.names, 1)} {s.hits.read(|n| n)}")
+    let far = Ref.new(Ref.new(1u32))
+    {
+        provide Alloc = Arena.new(1000)
+        Out.println("{total([far, Ref.new(Ref.new(7u32))])}")
+        let near = Ref.new(Ref.new(2u32))
+        mix([near, Ref.new(Ref.new(9u32))])
+        Out.println("{near.get().get()}")
+        let both = [far, near].to_vec()
+        Out.println("{first(both[..])} {first(both[1..])}")
+        let own = [near, Ref.new(Ref.new(5u32))].to_vec()
+        mix_part(own[..])
+        Out.println("{near.get().get()}")
+    }
+    Out.println("{far.get().get()}")
+    change_all(root)
+    Out.println("{sum(root)} {root.n} {leaf.n}")
+}

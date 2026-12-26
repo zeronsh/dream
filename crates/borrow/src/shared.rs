@@ -236,6 +236,7 @@ impl<'a> Checker<'a> {
         if !self.reach || v.is_none() || op.poison != 0 {
             return;
         }
+        self.shown.fills_cells = true;
         if self.props(op.ty) & props::REFS != 0 && !self.link(&op, v, span) || self.props(op.ty) & props::CHANNELS == 0 {
             return;
         }

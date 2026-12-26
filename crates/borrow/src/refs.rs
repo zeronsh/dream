@@ -38,6 +38,7 @@ impl<'a> Checker<'a> {
         if !self.reach || v.is_none() || op.poison != 0 {
             return true;
         }
+        self.shown.fills_cells = true;
         let v = match op.place {
             Some(pl) if pl.root != NOWHERE => self.taken_out(v, pl.root),
             _ => v,
@@ -94,6 +95,12 @@ impl<'a> Checker<'a> {
             d.notes.push(format!("`any {name}` may hide something that is shared, which would keep this: `trait {name}: Owned` says that it never does"));
         }
         self.diags.len() == known
+    }
+    pub fn cells_of_two(&mut self, op: &Operand) -> Option<Set> {
+        let behind = self.homes_behind(op);
+        let all = self.union(op.val.owned, behind);
+        let homes = self.s.sets.get(all);
+        homes.first().filter(|first| homes.iter().any(|t| self.region_of(*t) != self.region_of(**first))).map(|_| all)
     }
     fn homes_behind(&mut self, op: &Operand) -> Set {
         if self.props(op.ty) & (props::V0 | props::V1) == 0 || matches!(op.ty.kind(), TyKind::Ptr(_)) {

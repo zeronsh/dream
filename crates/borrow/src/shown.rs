@@ -12,9 +12,11 @@ use std::cell::RefCell;
 pub struct Shown {
     pub result: u32,
     pub error: u32,
+    pub fills_cells: bool,
+    pub by_hand: bool,
 }
 
-const ALL: Shown = Shown { result: u32::MAX, error: u32::MAX };
+const ALL: Shown = Shown { result: u32::MAX, error: u32::MAX, fills_cells: true, by_hand: false };
 
 #[derive(Default)]
 struct Round {
@@ -55,7 +57,7 @@ impl Round {
 
 impl Shown {
     fn with(self, other: Shown) -> Shown {
-        Shown { result: self.result | other.result, error: self.error | other.error }
+        Shown { result: self.result | other.result, error: self.error | other.error, fills_cells: self.fills_cells || other.fills_cells, by_hand: self.by_hand || other.by_hand }
     }
 }
 
@@ -68,10 +70,11 @@ pub fn tells_by_its_body(p: &Program, def: DefId) -> bool {
 
 fn left_open(p: &Program, def: DefId, body: &Body) -> Shown {
     let sig = p.sig(def);
-    let hides_the_result = is_by_hand(p, def, body) || sig.ret.has(flags::OPAQUE | flags::CLOSURE);
+    let by_hand = is_by_hand(p, def, body);
+    let hides_the_result = by_hand || sig.ret.has(flags::OPAQUE | flags::CLOSURE);
     let gives_what_it_makes = |t: Ty| callback_type(t, &sig.generics).is_some() || t.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::Any(_) | TyKind::Opaque(..) | TyKind::Closure(..)));
     let of_callbacks = sig.params.iter().enumerate().take(Origin::MOST).filter(|(_, q)| gives_what_it_makes(q.ty)).fold(0, |a, (i, _)| a | 1 << i);
-    Shown { result: if hides_the_result { ALL.result } else { of_callbacks }, error: of_callbacks }
+    Shown { result: if hides_the_result { ALL.result } else { of_callbacks }, error: of_callbacks, fills_cells: by_hand, by_hand }
 }
 
 impl Flows<'_> {
@@ -143,6 +146,12 @@ impl Checker<'_> {
     }
     fn is_of_this_body(&self, root: u32) -> bool {
         root != NOWHERE && ((root as usize) >= self.b.locals.len() || self.param_index(LocalId(root)).is_none())
+    }
+    pub fn may_fill_cells(&mut self, callee: Callee) -> bool {
+        !matches!(callee, Callee::Fn { def, .. } if !self.flows.shown_by(self.p, def).fills_cells)
+    }
+    pub fn fills_cells_on_its_own(&mut self, callee: Callee) -> bool {
+        matches!(callee, Callee::Fn { def, .. } if { let shown = self.flows.shown_by(self.p, def); shown.fills_cells && !shown.by_hand })
     }
     pub fn only_what_its_body_shows(&mut self, callee: Callee, contract: &Flow, first: usize, failing: bool) -> Option<Sink> {
         let Callee::Fn { def, .. } = callee else { return None };

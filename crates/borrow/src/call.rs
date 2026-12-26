@@ -817,23 +817,54 @@ impl<'a> Checker<'a> {
         }
         out
     }
-    fn put_in_what_is_generic(&mut self, callee: Callee, sig: &FnSig, contract: &Flow, i: usize, first: usize) -> Option<Sink> {
+    fn put_in_by_what_it_is_bound_to(&mut self, callee: Callee, sig: &FnSig, contract: &Flow, i: usize) -> Option<Sink> {
         let q = sig.params.get(i)?;
         let def = match callee {
             Callee::Fn { def, .. } | Callee::Trait { method: def, .. } => def,
             _ => DefId::NONE,
         };
-        let put = if sig.has_self && i == 0 && def != DefId::NONE && self.p.traits.contains_key(&self.p.defs[Flows::contract(self.p, def).0].parent) {
-            contract.params.first().copied()?
+        if sig.has_self && i == 0 && def != DefId::NONE && self.p.traits.contains_key(&self.p.defs[Flows::contract(self.p, def).0].parent) {
+            contract.params.first().copied()
         } else if self.props(q.ty) & (props::CHANNELS | props::REFS) != 0 || self.props(q.ty) & props::GENERIC == 0 {
-            return None;
+            None
         } else {
             let mut b = Builder { p: self.p, props: &mut self.s.props };
-            if q.mode == Mode::Read && !b.hands_itself_out(q.ty, &sig.generics) {
-                return Some([0; 3]);
-            }
-            b.put_in_by_bounds(q.ty, &sig.generics).unwrap_or([!0; 3])
-        };
+            let is_only_looked_at = q.mode == Mode::Read && !b.hands_itself_out(q.ty, &sig.generics);
+            Some(if is_only_looked_at { [0; 3] } else { b.put_in_by_bounds(q.ty, &sig.generics).unwrap_or([!0; 3]) })
+        }
+    }
+    fn note_cells_filled(&mut self, callee: Callee, sig: Option<&FnSig>, contract: &Flow, first: usize, links: bool, given_out: bool) {
+        if self.shown.fills_cells {
+            return;
+        }
+        let bound = |c: &mut Self, i: usize| c.props(c.pending[i].ty) & (props::REFS | props::CHANNELS | props::GENERIC) != 0 && sig.is_some_and(|sig| c.put_in_by_what_it_is_bound_to(callee, sig, contract, i - first).is_some_and(|put| put.iter().any(|s| s & !PARAMETRIC != 0)));
+        if links || (first..self.pending.len()).any(|i| bound(self, i) || self.may_be_taken_out(contract, i, first, given_out)) {
+            self.shown.fills_cells = self.may_fill_cells(callee);
+        } else if (first..self.pending.len()).any(|i| self.shows_cells_to(contract, i, first)) {
+            self.shown.fills_cells = self.fills_cells_on_its_own(callee);
+        }
+    }
+    fn is_made_from_views(&mut self, callee: Callee, sig: Option<&FnSig>, first: usize) -> bool {
+        let none = Generics::default();
+        let own = self.sig.map_or(&none, |s| &s.generics);
+        let only_looks = |ft: &FnTy| ft.params.iter().all(|q| q.0 == Mode::Read);
+        self.callbacks_that_make_the_result(callee, sig, first).is_some_and(|all| {
+            all.iter().all(|op| match op.ty.kind() {
+                TyKind::Closure(_, i, _) => self.b.closures.raw.get(i as usize).is_some_and(|c| c.params.iter().all(|q| q.mode == Mode::Read)),
+                _ => flow::callback_type(op.ty, own).is_some_and(only_looks),
+            })
+        })
+    }
+    fn may_be_taken_out(&mut self, contract: &Flow, i: usize, first: usize, given_out: bool) -> bool {
+        let of_it = (OWNED..=PLACE).fold(0, |a, slot| a | source((i - first).min(flow::MAX_PARAMS - 1), slot)) | ANYWHERE;
+        given_out && self.props(self.pending[i].ty) & props::CHANNELS != 0 && (contract.result[OWNED] | contract.error[OWNED]) & of_it != 0
+    }
+    fn shows_cells_to(&mut self, contract: &Flow, i: usize, first: usize) -> bool {
+        let k = self.props(self.pending[i].ty);
+        k & props::CHANNELS != 0 || k & props::REFS != 0 && contract.refs.checked_shr((i - first) as u32).is_some_and(|r| r & 1 != 0)
+    }
+    fn put_in_what_is_generic(&mut self, callee: Callee, sig: &FnSig, contract: &Flow, i: usize, first: usize) -> Option<Sink> {
+        let put = self.put_in_by_what_it_is_bound_to(callee, sig, contract, i)?;
         let given = (0..self.pending.len() - first).filter(|j| *j != i && *j < flow::MAX_PARAMS && self.props(self.pending[first + j].ty) & props::REFS != 0);
         let given = given.collect::<Vec<_>>().into_iter().fold(0, |a, j| a | source(j, OWNED) | source(j, TOP) | source(j, DEEP));
         let sink = put.map(|s| s & (ALLOC | SERVICES) | if s & !(ALLOC | SERVICES | PARAMETRIC) != 0 { given } else { 0 });
@@ -1037,6 +1068,8 @@ impl<'a> Checker<'a> {
             self.service_views(service);
         }
         let links = self.reach && self.values_with_refs(callee, contract, first);
+        let given_out = (k | self.props(fails)) & (props::GROWS | props::GENERIC) != 0 && !self.is_made_from_views(callee, sig, first);
+        self.note_cells_filled(callee, sig, contract, first, links, given_out);
         let changes_places = (first..self.pending.len()).any(|i| self.pending[i].mode == Mode::Move && contract.sources((i - first) as u32).is_some());
         if k & props::SLOTS == 0 && !writes && !shares && !fails_with_views && !links && !changes_places {
             return (Val::NONE, thrown);
@@ -1156,17 +1189,31 @@ impl<'a> Checker<'a> {
             if told != [0; 3] {
                 let stored = if self.is_shared(op.ty) { crate::shared::storable(self.p, self.props_for(op.ty), op.ty) } else { op.ty };
                 let v = if self.props(stored) & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&told, stored, &site, false) };
-                self.share(i, v, self.span(e));
+                if !v.is_none() && self.may_fill_cells(callee) {
+                    self.share(i, v, self.span(e));
+                }
+            }
+            if self.props(op.ty) & (props::LINKS | props::GENERIC) == props::LINKS
+                && names_refs(i)
+                && (Builder { p: self.p, props: &mut self.s.props }).may_mix_cells(op.ty)
+                && let Some(homes) = self.cells_of_two(&op)
+                && self.fills_cells_on_its_own(callee)
+            {
+                self.link(&op, Val { owned: homes, ..Val::NONE }, self.span(e));
             }
             if hidden != [0; 3] {
                 let v = self.gather_linked(&hidden, op.ty, &site);
-                self.link(&op, v, self.span(e));
+                if !v.is_none() && self.may_fill_cells(callee) {
+                    self.link(&op, v, self.span(e));
+                }
             }
         }
         for i in first..self.pending.len() {
             let op = self.pending[i];
             let is_new = !self.diags.iter().any(|d| d.span == self.span(e));
-            self.rehome_shared(&op, homes, is_new);
+            if op.mode != Mode::Read || homes.is_empty() || !self.only_shows_it(callee, sig, i - first, first) && self.may_fill_cells(callee) {
+                self.rehome_shared(&op, homes, is_new);
+            }
             if let (Some(sig), Some(sink)) = (sig, contract.params.get(i - first))
                 && self.writes_in_places(sig, contract, i - first)
             {
@@ -1184,7 +1231,9 @@ impl<'a> Checker<'a> {
                 let put = Builder { p: self.p, props: &mut self.s.props }.put_in_cells(op.ty);
                 let sink = [0, 1, 2].map(|slot| sink[slot] & put[slot] & !own);
                 let v = self.gather_linked(&sink, op.ty, &site);
-                self.link(&op, v, self.span(e));
+                if !v.is_none() && self.may_fill_cells(callee) {
+                    self.link(&op, v, self.span(e));
+                }
             }
             if self.grows(op.ty, Mode::Mut) {
                 self.rehome(pl.root, pl.lent, homes, &mut vec![]);

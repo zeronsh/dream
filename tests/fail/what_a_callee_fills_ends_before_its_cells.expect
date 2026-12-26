@@ -1,0 +1,335 @@
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:13:3
+   |
+13 |   put_k_wrong_set(x) }
+   |   ^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:19:3
+   |
+19 |   put3_l_wrong_deep(x) }
+   |   ^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+warning[W0521]: `work` is `mut` but never changed
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:21:25
+   |
+21 | fn join_m_wrong_two(mut work: Vec<Ref<Node>>, x: Ref<Node>) { for w in work { w.set(Node { n: 1, a: Some(x) }) } }
+   |                         ^^^^
+   = a plain parameter `work` lets callers keep using it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Vec<Ref<Node>>`, and both may not live equally long
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:24:3
+   |
+24 |   join_m_wrong_two(mut work, Ref.new(Node { n: 2 })) }
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:29:3
+   |
+29 |   even_n_wrong_loop(x, 4) }
+   |   ^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `TPWrongCells`, and both may not live equally long
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:34:3
+   |
+34 |   put_p_wrong_cells(t) }
+   |   ^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:38:3
+   |
+38 |   put_q_wrong_assign(x) }
+   |   ^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:43:3
+   |
+43 |   put_u_wrong_whole(x) }
+   |   ^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:48:3
+   |
+48 |   put_v_wrong_closure(x) }
+   |   ^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+warning[W0521]: `self` is `mut` but never changed
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:52:14
+   |
+52 |   fn add(mut self) needs Alloc { self.push(1) } }
+   |              ^^^^
+   = a plain parameter `self` lets callers keep using it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `LYWrongMethod`, and both may not live equally long
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:55:3
+   |
+55 |   l.add() }
+   |   ^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0505]: this stores a view from `t` in `l`, which the caller keeps
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:59:49
+   |
+59 | fn put_b_wrong_view2(l: LBWrongView2, t: str) { l.w.text = t }
+   |                                                 ^^^^^^^^^^^^
+   = the signature has to say it: `from t` after the type of `l`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn put_b_wrong_view2(l: LBWrongView2 from t, t: str) { l.w.text = t }
+
+error[E0505]: this stores memory of this `provide` block in `l`, which the caller keeps
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:67:3
+   |
+66 | fn go_d_wrong_lock_deep(l: Lock<Vec<String>>) { provide Alloc = Arena.new(1000)
+   |                                                                 --------------- freed when this block ends
+67 |   add2_d_wrong_lock_deep(SDWrongLockDeep { l }) }
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `l` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of `Alloc` in `self`, which the caller keeps
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:72:64
+   |
+72 | impl AppGWrongAny for HGWrongAny { fn pass(self) needs Alloc { self.r.set(Ref.new(1)) } }
+   |                                                                ^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from Alloc` after the type of `self`
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<u32>>`, and both may not live equally long
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:80:3
+   |
+80 |   run_h_wrong_field_fn(KHWrongFieldFn { f: move |x| x.set(Ref.new(1)) }, r) }
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of the caller's `Alloc` in a cell behind a `Ref<Ref<u32>>`, and both may not live equally long
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:84:91
+   |
+84 | impl FillIWrongService for FIWrongService { fn fill(self, r: Ref<Ref<u32>>) needs Alloc { r.set(Ref.new(1)) } }
+   |                                                                                           ^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<u32>>`, and both may not live equally long
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:88:3
+   |
+88 |   run_i_wrong_service(r) }
+   |   ^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Vec<Ref<Ref<u32>>>`, and both may not live equally long
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:93:3
+   |
+93 |   run_j_wrong_iter(r) }
+   |   ^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Vec<Ref<Ref<u32>>>`, and both may not live equally long
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:95:3
+   |
+95 |   run2_j_wrong_iter(r) }
+   |   ^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of the caller's `Alloc` in a cell behind a `Ref<Ref<u32>>`, and both may not live equally long
+  --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:97:72
+   |
+97 | fn run_k_wrong_gen(r: Ref<Ref<u32>>) -> Iter<u32> from r needs Alloc { r.set(Ref.new(1))
+   |                                                                        ^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<u32>>`, and both may not live equally long
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:100:12
+    |
+100 |   for x in run_k_wrong_gen(r) { let _ = x } }
+    |            ^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<u32>>`, and both may not live equally long
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:104:27
+    |
+104 |   run_l_wrong_task(r, |x| x.set(Ref.new(1))) }
+    |                           ^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0505]: this stores memory of `Alloc` in `self`, which the caller keeps
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:107:70
+    |
+107 | impl PutMWrongGeneric for Ref<Ref<u32>> { fn put(self) needs Alloc { self.set(Ref.new(1)) } }
+    |                                                                      ^^^^^^^^^^^^^^^^^^^^
+    = the signature has to say it: `from Alloc` after the type of `self`
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `TNWrongIndex`, and both may not live equally long
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:117:3
+    |
+117 |   t.fill() }
+    |   ^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0505]: this stores memory of this `provide` block in `c`, which the caller keeps
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:121:3
+    |
+120 | fn go_b_wrong_take_drop(c: Channel<String>) needs Io { provide Alloc = Arena.new(1000)
+    |                                                                        --------------- freed when this block ends
+121 |   take_b_wrong_take_drop(c) }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = fill `c` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `l`, which the caller keeps
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:125:3
+    |
+124 | fn go_c_wrong_lock_numbers(l: Lock<Vec<u32>>) { provide Alloc = Arena.new(1000)
+    |                                                                 --------------- freed when this block ends
+125 |   add_c_wrong_lock_numbers(l) }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = fill `l` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `l`, which the caller keeps
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:129:3
+    |
+128 | fn go_d_wrong_lock_free(l: Lock<Vec<u32>>) { provide Alloc = Arena.new(1000)
+    |                                                              --------------- freed when this block ends
+129 |   add_d_wrong_lock_free(l) }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^
+    = fill `l` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `l`, which the caller keeps
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:133:11
+    |
+132 | fn go_e_wrong_lock_replace(l: Lock<Vec<u32>>) { provide Alloc = Arena.new(1000)
+    |                                                                 --------------- freed when this block ends
+133 |   let _ = add_e_wrong_lock_replace(l) }
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = fill `l` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `l`, which the caller keeps
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:139:11
+    |
+138 | fn go_f_wrong_take_deep(l: Lock<Vec<u32>>) { provide Alloc = Arena.new(1000)
+    |                                                              --------------- freed when this block ends
+139 |   let _ = SFWrongTakeDeep { l }.len() }
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = fill `l` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `l`, which the caller keeps
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:143:11
+    |
+142 | fn go_g_wrong_pop(l: Lock<Vec<String>>) { provide Alloc = Arena.new(1000)
+    |                                                           --------------- freed when this block ends
+143 |   let _ = one_g_wrong_pop(l) }
+    |           ^^^^^^^^^^^^^^^^^^
+    = fill `l` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `c`, which the caller keeps
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:147:3
+    |
+146 | fn go_h_wrong_serve(c: Channel<String>) needs Io { provide Alloc = Arena.new(1000)
+    |                                                                    --------------- freed when this block ends
+147 |   take_h_wrong_serve(c) }
+    |   ^^^^^^^^^^^^^^^^^^^^^
+    = fill `c` outside the `provide` block, or build a local value and copy the result
+
+error[E0519]: this puts memory into `l` that is not from the `Alloc` it was made with
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:150:3
+    |
+149 | fn go_c_wrong_change(l: Lock<Vec<u32>>) -> usize { provide Alloc = Arena.new(1000)
+    |                                                                    --------------- the current `Alloc`
+    |                                                                    |
+    |                                                                    the memory is from here
+150 |   l.change(|mut x| { x = []; 1usize }) }
+    |   ^
+    = whoever takes a value out of a `Lock<Vec<u32>>` grows and frees it with the `Alloc` the `Lock<Vec<u32>>` came from: make both under the same one, or put in a copy that was made there
+
+error[E0505]: this stores memory of this `provide` block in `l`, which the caller keeps
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:153:3
+    |
+152 | fn go_d_wrong_once(l: Once<Vec<u32>>) -> usize { provide Alloc = Arena.new(1000)
+    |                                                                  --------------- freed when this block ends
+153 |   l.get(|| [1u32].to_vec()).len }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = fill `l` outside the `provide` block, or build a local value and copy the result
+
+error[E0519]: this puts memory into `x` that is not from the `Alloc` it was made with
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:156:16
+    |
+155 | fn go_e_wrong_inner(l: Lock<Lock<Vec<u32>>>) -> usize { provide Alloc = Arena.new(1000)
+    |                                                                         --------------- the current `Alloc`
+    |                                                                         |
+    |                                                                         the memory is from here
+156 |   l.read(|x| { x.change(|mut y| y.push(1)); 1usize }) }
+    |                ^
+    = whoever takes a value out of a `Lock<Vec<u32>>` grows and frees it with the `Alloc` the `Lock<Vec<u32>>` came from: make both under the same one, or put in a copy that was made there
+
+error[E0519]: `push` may grow or free the memory of `y`, but it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:156:33
+    |
+155 | fn go_e_wrong_inner(l: Lock<Lock<Vec<u32>>>) -> usize { provide Alloc = Arena.new(1000)
+    |                                                                         --------------- the current `Alloc`
+156 |   l.read(|x| { x.change(|mut y| y.push(1)); 1usize }) }
+    |                                 ^
+    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `y` inside of it, or go on with a copy (`.clone()`)
+
+error[E0505]: this stores memory of this `provide` block in `l`, which the caller keeps
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:160:3
+    |
+159 | fn go_f_wrong_inner2(l: Lock<Lock<Vec<u32>>>) -> usize { provide Alloc = Arena.new(1000)
+    |                                                                          --------------- freed when this block ends
+160 |   add_f_wrong_inner2(l) }
+    |   ^^^^^^^^^^^^^^^^^^^^^
+    = fill `l` outside the `provide` block, or build a local value and copy the result
+
+error[E0504]: the closure's result would keep a view of `x`, which only lives during this call of the closure
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:163:14
+    |
+163 |   l.read(|x| x[0].as_str()) }
+    |              ^^^^^^^^^^^^^
+    = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:166:3
+    |
+165 | fn go_i_wrong_keep_out(l: Lock<Vec<String>>) -> Vec<String> { provide Alloc = Arena.new(1000)
+    |                                                                               --------------- the block's memory comes from here
+166 |   l.read(|x| x.clone()) }
+    |   ^^^^^^^^^^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+warning[W0521]: `p` is `mut` but never changed
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:170:14
+    |
+170 | fn mixed(mut p: Pair) { p.a.set(p.b.get()) }
+    |              ^
+    = a plain parameter `p` lets callers keep using it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Pair`, and both may not live equally long
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:175:3
+    |
+175 |   p.mix()
+    |   ^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Pair`, and both may not live equally long
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:176:3
+    |
+176 |   passed_on(p) }
+    |   ^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Vec<Ref<Ref<u32>>>`, and both may not live equally long
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:181:3
+    |
+181 |   mix_a_list([a, Ref.new(Ref.new(7))]) }
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<u32>>`, and both may not live equally long
+   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:184:3
+    |
+184 |   mix_a_part(all[..]) }
+    |   ^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+40 errors, 3 warnings; `dream explain E0520` tells more

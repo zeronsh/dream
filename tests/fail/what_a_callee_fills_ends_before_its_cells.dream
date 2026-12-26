@@ -1,0 +1,186 @@
+use std.refs.Ref
+use std.alloc.Arena
+use std.refs.Cells
+use std.lock.Lock
+use std.task.Channel
+use std.mem.replace
+use std.lock.Once
+
+struct Node { n: u32, a: Ref<Node>? = None, b: Ref<Node>? = None, seen: bool = false }
+
+fn put_k_wrong_set(x: Ref<Node>) needs Alloc { x.set(Node { n: 1, a: Some(Ref.new(Node { n: 2 })) }) }
+fn size_k_wrong_set(x: Ref<Node>) { provide Alloc = Arena.new(4000)
+  put_k_wrong_set(x) }
+
+fn put_l_wrong_deep(x: Ref<Node>) needs Alloc { x.set(Node { n: 1, a: Some(Ref.new(Node { n: 2 })) }) }
+fn put2_l_wrong_deep(x: Ref<Node>, n: u32) needs Alloc { if n > 0 { put2_l_wrong_deep(x, n - 1) } else { put_l_wrong_deep(x) } }
+fn put3_l_wrong_deep(x: Ref<Node>) needs Alloc { [1, 2].iter().each(|_| put2_l_wrong_deep(x, 1)) }
+fn size_l_wrong_deep(x: Ref<Node>) { provide Alloc = Arena.new(4000)
+  put3_l_wrong_deep(x) }
+
+fn join_m_wrong_two(mut work: Vec<Ref<Node>>, x: Ref<Node>) { for w in work { w.set(Node { n: 1, a: Some(x) }) } }
+fn size_m_wrong_two(x: Ref<Node>) { provide Alloc = Arena.new(4000)
+  var work: Vec<Ref<Node>> = [x]
+  join_m_wrong_two(mut work, Ref.new(Node { n: 2 })) }
+
+fn even_n_wrong_loop(x: Ref<Node>, n: u32) needs Alloc { if n > 0 { odd_n_wrong_loop(x, n - 1) } }
+fn odd_n_wrong_loop(x: Ref<Node>, n: u32) needs Alloc { if n > 0 { even_n_wrong_loop(x, n - 1) } else { x.set(Node { n: 1, a: Some(Ref.new(Node { n: 2 })) }) } }
+fn size_n_wrong_loop(x: Ref<Node>) { provide Alloc = Arena.new(4000)
+  even_n_wrong_loop(x, 4) }
+
+struct TPWrongCells { all: Cells<Node> }
+fn put_p_wrong_cells(t: TPWrongCells) needs Alloc { if t.all.len > 0 { t.all.at(0).set(Node { n: 1, a: Some(Ref.new(Node { n: 2 })) }) } }
+fn size_p_wrong_cells(t: TPWrongCells) { provide Alloc = Arena.new(4000)
+  put_p_wrong_cells(t) }
+
+fn put_q_wrong_assign(x: Ref<Node>) needs Alloc { x.a = Some(Ref.new(Node { n: 2 })) }
+fn size_q_wrong_assign(x: Ref<Node>) { provide Alloc = Arena.new(4000)
+  put_q_wrong_assign(x) }
+
+fn put_u_wrong_whole(x: Ref<Node>) needs Alloc { x.a = None
+  if x.a is Some(y) { y.b = Some(Ref.new(Node { n: 2 })) } }
+fn size_u_wrong_whole(x: Ref<Node>) { provide Alloc = Arena.new(4000)
+  put_u_wrong_whole(x) }
+
+fn put_v_wrong_closure(x: Ref<Node>) needs Alloc { let f = || { x.a = Some(Ref.new(Node { n: 2 })) }
+  f() }
+fn size_v_wrong_closure(x: Ref<Node>) { provide Alloc = Arena.new(4000)
+  put_v_wrong_closure(x) }
+
+struct LYWrongMethod { head: Ref<Node>?, len: u32 = 0 }
+impl LYWrongMethod { fn push(self, n: u32) needs Alloc { if self.head is Some(h) { h.a = Some(Ref.new(Node { n, a: h.a })) } }
+  fn add(mut self) needs Alloc { self.push(1) } }
+fn size_y_wrong_method(x: Ref<Node>) { provide Alloc = Arena.new(4000)
+  var l = LYWrongMethod { head: Some(x) }
+  l.add() }
+
+struct WBWrongView2 { text: str, next: Ref<WBWrongView2>? = None }
+struct LBWrongView2 { w: Ref<WBWrongView2> }
+fn put_b_wrong_view2(l: LBWrongView2, t: str) { l.w.text = t }
+fn go_b_wrong_view2(x: Ref<WBWrongView2>) needs Alloc { let s = "a{x.text}"
+  put_b_wrong_view2(LBWrongView2 { w: x }, s) }
+
+struct SDWrongLockDeep { l: view Lock<Vec<String>> }
+fn add_d_wrong_lock_deep(l: Lock<Vec<String>>, s: str) needs Alloc { l.change(|mut x| x.push(s.to_string())) }
+fn add2_d_wrong_lock_deep(s: SDWrongLockDeep) needs Alloc { add_d_wrong_lock_deep(s.l, "x") }
+fn go_d_wrong_lock_deep(l: Lock<Vec<String>>) { provide Alloc = Arena.new(1000)
+  add2_d_wrong_lock_deep(SDWrongLockDeep { l }) }
+
+trait AppGWrongAny { fn pass(self) needs Alloc }
+fn all_g_wrong_any(a: [any AppGWrongAny]) needs Alloc { for x in a { x.pass() } }
+struct HGWrongAny { r: Ref<Ref<u32>> }
+impl AppGWrongAny for HGWrongAny { fn pass(self) needs Alloc { self.r.set(Ref.new(1)) } }
+fn go_g_wrong_any(r: Ref<Ref<u32>>) needs Alloc { let a: [any AppGWrongAny; 1] = [HGWrongAny { r }]
+  provide Alloc = Arena.new(1000)
+  all_g_wrong_any(a) }
+
+struct KHWrongFieldFn { f: move fn(Ref<Ref<u32>>) needs Alloc }
+fn run_h_wrong_field_fn(k: KHWrongFieldFn, r: Ref<Ref<u32>>) needs Alloc { (k.f)(r) }
+fn go_h_wrong_field_fn(r: Ref<Ref<u32>>) { provide Alloc = Arena.new(1000)
+  run_h_wrong_field_fn(KHWrongFieldFn { f: move |x| x.set(Ref.new(1)) }, r) }
+
+service FillIWrongService { fn fill(r: Ref<Ref<u32>>) needs Alloc }
+struct FIWrongService {}
+impl FillIWrongService for FIWrongService { fn fill(self, r: Ref<Ref<u32>>) needs Alloc { r.set(Ref.new(1)) } }
+fn run_i_wrong_service(r: Ref<Ref<u32>>) needs Alloc, FillIWrongService { FillIWrongService.fill(r) }
+fn go_i_wrong_service(r: Ref<Ref<u32>>) { provide FillIWrongService = FIWrongService {}
+  provide Alloc = Arena.new(1000)
+  run_i_wrong_service(r) }
+
+fn run_j_wrong_iter(r: Vec<Ref<Ref<u32>>>) needs Alloc { r.iter().each(|x| x.set(Ref.new(1))) }
+fn run2_j_wrong_iter(r: Vec<Ref<Ref<u32>>>) needs Alloc { for x in r.iter().map(|x| { x.set(Ref.new(1)); x }) { let _ = x } }
+fn go_j_wrong_iter(r: Vec<Ref<Ref<u32>>>) { provide Alloc = Arena.new(1000)
+  run_j_wrong_iter(r) }
+fn go2_j_wrong_iter(r: Vec<Ref<Ref<u32>>>) { provide Alloc = Arena.new(1000)
+  run2_j_wrong_iter(r) }
+
+fn run_k_wrong_gen(r: Ref<Ref<u32>>) -> Iter<u32> from r needs Alloc { r.set(Ref.new(1))
+  yield 1 }
+fn go_k_wrong_gen(r: Ref<Ref<u32>>) { provide Alloc = Arena.new(1000)
+  for x in run_k_wrong_gen(r) { let _ = x } }
+
+fn run_l_wrong_task(r: Ref<Ref<u32>>, f: fn(Ref<Ref<u32>>)) { f(r) }
+fn go_l_wrong_task(r: Ref<Ref<u32>>) { provide Alloc = Arena.new(1000)
+  run_l_wrong_task(r, |x| x.set(Ref.new(1))) }
+
+trait PutMWrongGeneric { fn put(self) needs Alloc }
+impl PutMWrongGeneric for Ref<Ref<u32>> { fn put(self) needs Alloc { self.set(Ref.new(1)) } }
+struct Box2MWrongGeneric<T> { t: T }
+impl<T: PutMWrongGeneric> Box2MWrongGeneric<T> { fn go_m_wrong_generic(self) needs Alloc { self.t.put() } }
+fn go_m_wrong_generic(r: Ref<Ref<u32>>) { provide Alloc = Arena.new(1000)
+  Box2MWrongGeneric { t: r }.go_m_wrong_generic() }
+
+struct TNWrongIndex { all: Vec<Ref<Ref<u32>>> }
+impl TNWrongIndex { fn at(self, i: usize) -> Ref<Ref<u32>> { self.all[i] }
+  fn fill(self) needs Alloc { self.at(0).set(Ref.new(1)) } }
+fn go_n_wrong_index(t: TNWrongIndex) { provide Alloc = Arena.new(1000)
+  t.fill() }
+
+fn take_b_wrong_take_drop(c: Channel<String>) needs Alloc, Io { let _ = c.receive() else { None } }
+fn go_b_wrong_take_drop(c: Channel<String>) needs Io { provide Alloc = Arena.new(1000)
+  take_b_wrong_take_drop(c) }
+
+fn add_c_wrong_lock_numbers(l: Lock<Vec<u32>>) needs Alloc { l.change(|mut x| x.push(1)) }
+fn go_c_wrong_lock_numbers(l: Lock<Vec<u32>>) { provide Alloc = Arena.new(1000)
+  add_c_wrong_lock_numbers(l) }
+
+fn add_d_wrong_lock_free(l: Lock<Vec<u32>>) needs Alloc { l.change(|mut x| x = []) }
+fn go_d_wrong_lock_free(l: Lock<Vec<u32>>) { provide Alloc = Arena.new(1000)
+  add_d_wrong_lock_free(l) }
+
+fn add_e_wrong_lock_replace(l: Lock<Vec<u32>>) -> usize needs Alloc { l.change(|mut x| replace(mut x, [])).len }
+fn go_e_wrong_lock_replace(l: Lock<Vec<u32>>) { provide Alloc = Arena.new(1000)
+  let _ = add_e_wrong_lock_replace(l) }
+
+struct SFWrongTakeDeep { l: view Lock<Vec<u32>> }
+impl SFWrongTakeDeep { fn out(self) -> Vec<u32> needs Alloc { self.l.change(|mut x| { let y = x.clone(); x.clear(); y }) }
+  fn len(self) -> usize needs Alloc { self.out().len } }
+fn go_f_wrong_take_deep(l: Lock<Vec<u32>>) { provide Alloc = Arena.new(1000)
+  let _ = SFWrongTakeDeep { l }.len() }
+
+fn one_g_wrong_pop(l: Lock<Vec<String>>) -> usize needs Alloc { l.change(|mut x| x.pop()).unwrap().len }
+fn go_g_wrong_pop(l: Lock<Vec<String>>) { provide Alloc = Arena.new(1000)
+  let _ = one_g_wrong_pop(l) }
+
+fn take_h_wrong_serve(c: Channel<String>) needs Alloc, Io { while (c.receive() else { None }) is Some(s) { let _ = s.len } }
+fn go_h_wrong_serve(c: Channel<String>) needs Io { provide Alloc = Arena.new(1000)
+  take_h_wrong_serve(c) }
+
+fn go_c_wrong_change(l: Lock<Vec<u32>>) -> usize { provide Alloc = Arena.new(1000)
+  l.change(|mut x| { x = []; 1usize }) }
+
+fn go_d_wrong_once(l: Once<Vec<u32>>) -> usize { provide Alloc = Arena.new(1000)
+  l.get(|| [1u32].to_vec()).len }
+
+fn go_e_wrong_inner(l: Lock<Lock<Vec<u32>>>) -> usize { provide Alloc = Arena.new(1000)
+  l.read(|x| { x.change(|mut y| y.push(1)); 1usize }) }
+
+fn add_f_wrong_inner2(l: Lock<Lock<Vec<u32>>>) -> usize needs Alloc { l.read(|x| { x.change(|mut y| y.push(1)); 1usize }) }
+fn go_f_wrong_inner2(l: Lock<Lock<Vec<u32>>>) -> usize { provide Alloc = Arena.new(1000)
+  add_f_wrong_inner2(l) }
+
+fn go_h_wrong_view_out(l: Lock<Vec<String>>) -> str { provide Alloc = Arena.new(1000)
+  l.read(|x| x[0].as_str()) }
+
+fn go_i_wrong_keep_out(l: Lock<Vec<String>>) -> Vec<String> { provide Alloc = Arena.new(1000)
+  l.read(|x| x.clone()) }
+
+struct Pair { a: Ref<Ref<u32>>, b: Ref<Ref<u32>> }
+impl Pair { fn mix(self) { self.a.set(self.b.get()) } }
+fn mixed(mut p: Pair) { p.a.set(p.b.get()) }
+fn passed_on(p: Pair) { var q = p
+  mixed(mut q) }
+fn of_two_regions(a: Ref<Ref<u32>>) { provide Alloc = Arena.new(1000)
+  let p = Pair { a, b: Ref.new(Ref.new(7)) }
+  p.mix()
+  passed_on(p) }
+
+fn mix_a_list(all: Vec<Ref<Ref<u32>>>) { all[0].set(all[1].get()) }
+fn mix_a_part(all: [Ref<Ref<u32>>]) { all[0].set(all[1].get()) }
+fn a_list_of_two_regions(a: Ref<Ref<u32>>) { provide Alloc = Arena.new(1000)
+  mix_a_list([a, Ref.new(Ref.new(7))]) }
+fn a_part_of_two_regions(a: Ref<Ref<u32>>) { provide Alloc = Arena.new(1000)
+  let all = [a, Ref.new(Ref.new(7))].to_vec()
+  mix_a_part(all[..]) }
+
+fn main() {}

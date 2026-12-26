@@ -872,7 +872,7 @@ fn e0520_tree_2(c: bool)
     }
 }
 
-fn e0520_tree_3(c: bool)
+fn a_field_that_is_no_cell_takes_what_ends_first(c: bool)
     needs Alloc
 {
     let outer = n(1)
@@ -885,6 +885,22 @@ fn e0520_tree_3(c: bool)
         let inner = n(2)
         hold(mut otree, inner)
     }
+}
+
+fn e0502_a_field_that_took_what_ended(c: bool)
+    needs Alloc
+{
+    let outer = n(1)
+    let so = sn(9)
+    let oc = Cells.new(4, outer.get())
+    let sv = [so].to_vec()
+    var otree = Tree { root: Some(outer) }
+    {
+        provide Alloc = Arena(4.kib())
+        let inner = n(2)
+        hold(mut otree, inner)
+    }
+    let late = otree.root
 }
 
 fn e0520_tree_4(c: bool)
