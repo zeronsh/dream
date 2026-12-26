@@ -277,7 +277,9 @@ fn what_is_only_shown_leaves_no_program() {
     };
     let before = there();
     for kind in ["tokens", "ast", "thir", "ir", "asm", "checks"] {
-        assert!(!succeeds(&dir, &["build", &format!("--emit={kind}"), "hello.dream"]).is_empty(), "{kind}");
+        let shown = dream(&dir, &["build", &format!("--emit={kind}"), "hello.dream"]);
+        let has_no_objdump = kind == "asm" && Command::new("objdump").arg("--version").output().is_err();
+        assert!(shown.status.success() && !shown.stdout.is_empty() || has_no_objdump && String::from_utf8_lossy(&shown.stderr).contains("objdump"), "{kind}: {shown:?}");
         assert_eq!(there(), before, "{kind}");
     }
     succeeds(&dir, &["build", "--emit=ir", "--target=wasm32-web", "hello.dream"]);

@@ -409,7 +409,7 @@ fn a_dream_toml_that_kept_a_workspace_from_being_read_is_watched() {
     c.save("apps/one/main.dream", main);
     c.open("apps/one/main.dream", main);
     let found = c.found("apps/one/main.dream", 1);
-    assert!(found[0].get("message").text().unwrap().contains("packages/part/dream.toml:4"), "{found:?}");
+    assert!(found[0].get("message").text().unwrap().replace('\\', "/").contains("packages/part/dream.toml:4"), "{found:?}");
     c.save("packages/part/dream.toml", "[package]\nname = \"part\"\n");
     let changed = object(&[("uri", c.uri("packages/part/dream.toml").into()), ("type", 2u32.into())]);
     c.notify("workspace/didChangeWatchedFiles", object(&[("changes", Json::List(vec![changed]))]));

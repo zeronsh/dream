@@ -42,17 +42,21 @@ pub fn watches(o: &Options) -> bool {
     EXISTS && o.target.plain() == Target::host() && !o.strip && o.engine == Engine::Fast && matches!(o.command, Command::Run | Command::Test)
 }
 
+pub fn check(o: &Options) -> Result<(), String> {
+    if o.trace.is_empty() || watches(o) {
+        return Ok(());
+    }
+    Err(if !EXISTS {
+        format!("`--trace` does not exist for {} yet", Target::host())
+    } else if o.target != Target::host() {
+        format!("`--trace` watches programs for this machine ({}), not one for {}", Target::host(), o.target)
+    } else {
+        "`--trace` reads the program as it was written, so it needs a debug build: leave out `-O`".into()
+    })
+}
+
 pub fn run(o: &Options, program: &Path) -> Result<ExitCode, String> {
     if !watches(o) {
-        if !o.trace.is_empty() && !EXISTS {
-            return Err(format!("`--trace` does not exist for {} yet", Target::host()));
-        }
-        if !o.trace.is_empty() && o.target != Target::host() {
-            return Err(format!("`--trace` watches programs for this machine ({}), not one for {}", Target::host(), o.target));
-        }
-        if !o.trace.is_empty() {
-            return Err("`--trace` reads the program as it was written, so it needs a debug build: leave out `-O`".into());
-        }
         return crate::process::end_as(o, program);
     }
     let mut observer = Observer { o, program: program.into(), tables: None, breaks: Breaks::default(), checks: None, waiting: vec![], reports: vec![], trace: None, main: 0 };

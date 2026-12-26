@@ -1,4 +1,4 @@
-use crate::{apk, backend, bundle, engine, web};
+use crate::{apk, backend, bundle, debugger, engine, web};
 use crate::foreign::{Linked, is_archive, is_library};
 use crate::cli::{Command, Emit, Engine, Options, Style};
 use crate::modules::{FileState, Stamp};
@@ -47,6 +47,9 @@ pub fn check_target(o: &Options) -> Result<(), String> {
     }
     if (target.arch != Arch::X64 || target.os == Os::Windows) && o.validate {
         return Err(format!("`--validate` does not know the machine code of {target} yet"));
+    }
+    if runs {
+        debugger::check(o)?;
     }
     if runs && target.is_wasm() {
         if o.command == Command::Test && target.os == Os::Web && o.diagnostics == Some(Style::Json) {
