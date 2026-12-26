@@ -30,7 +30,7 @@ pub struct Values {
 
 impl Values {
     pub fn new(p: &Program) -> Values {
-        let opts = Opts { target: Target::for_comptime(dream_base::word::bits() == 32), without_program: p.main.is_none(), ..Opts::default() };
+        let opts = Opts { target: Target::for_comptime(dream_base::word::bits() == 32), without_program: crate::is_without_program(p), ..Opts::default() };
         let cx = Cx::new(p, p, nowhere(), opts);
         Values { opts, lang: cx.lang, roles: cx.roles.clone(), shared: cx.shared.clone(), worked_out: Mutex::default() }
     }

@@ -25,6 +25,7 @@ use dream_thir::DefId;
 use std::ffi::OsString;
 use std::mem::ManuallyDrop;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
@@ -410,7 +411,7 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     let builds_programs = merged.is_some() && asked.command == Command::Build;
     let as_check;
     let o = if builds_programs {
-        as_check = Options { command: Command::Check, output: None, ..asked.clone() };
+        as_check = Options { command: Command::Check, output: None, builds_each: true, ..asked.clone() };
         &as_check
     } else {
         asked
@@ -631,6 +632,7 @@ pub fn must_see_everything(unread: &Unread, found: &Found) -> bool {
     unread.is_missed() || unread.makes_more && (found.expanded.iter().any(|d| d.is_error()) || has_errors(&found.headers) || has_errors(&found.checked))
 }
 
+static LEAVES_SOME: AtomicBool = AtomicBool::new(false);
 pub const EVERYTHING: &str = "DREAM_EVERYTHING";
 pub const REFRESH: &str = "DREAM_REFRESH";
 pub const SUCCESS: &str = "success";
@@ -658,7 +660,8 @@ fn finish(o: &Options, built: Built, store: Store, keys: &[Hash128], mut stamps:
         for (kept, read) in stamps_of(ledgers).into_iter().zip(ledgers_read) {
             if kept == read { &mut stamps } else { &mut written }.push(kept);
         }
-        let records = if matches!(built, Built::Programs(_)) { keys } else { &keys[..1] };
+        let of_check = LEAVES_SOME.load(Ordering::Relaxed) as usize;
+        let records = if matches!(built, Built::Programs(_)) { &keys[of_check..] } else { &keys[of_check..keys.len().min(of_check + 1)] };
         records.iter().for_each(|key| fingerprint::record(&store, *key, began, &diagnostics::shown(failed), &stamps, &written));
     }
     let says_so = matches!(built, Built::Program(_) | Built::Library(_));
@@ -921,7 +924,9 @@ impl Whole<'_> {
         let settled = |diags: Vec<Diag>| -> Vec<Diag> { diags.into_iter().map(|d| d.settled(sources)).collect() };
         let real = sources.as_written();
         if matches!(o.command, Command::Check | Command::Fix) {
-            let (diags, kept) = timings.phase("lower", || dream_lower::check_and_keep(program, sources, o.target, if o.leaks { dream_lower::Told::WhatMayStay } else { dream_lower::Told::WhatStays }));
+            let told = if o.leaks { dream_lower::Told::WhatMayStay } else { dream_lower::Told::WhatStays };
+            let dream_lower::Looked { diags, kept, leaves_some } = timings.phase("lower", || dream_lower::check_and_keep(program, sources, o.target, told, o.builds_each));
+            LEAVES_SOME.store(o.builds_each && leaves_some, Ordering::Relaxed);
             let built = if diagnostics::hold(settled(diags), &real) { Built::Nothing } else { Built::Printed };
             return Ok((built, kept.map_or(Lowered::Nothing, Lowered::Checked)));
         }

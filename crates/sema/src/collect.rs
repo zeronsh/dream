@@ -504,7 +504,7 @@ impl<'a> Collector<'a> {
         d
     }
     pub(crate) fn foreign(&mut self, a: &Ast, it: ast::Item, parent: DefId) {
-        let is_of_a_package = self.cx.sm.packages.member_of(self.cx.module_name_of(parent)).is_some();
+        let is_of_a_package = self.cx.sm.packages.member_of(self.cx.module_name_of(parent)).is_some_and(|m| m.program.is_none());
         let is_own = |i: ast::Item| match i.kind {
             ItemKind::Fn(_) => !is_of_a_package && a.attrs[i.attrs].iter().any(|x| x.applied && x.name.sym == sym::FOREIGN),
             ItemKind::Struct { .. } => !a.attrs[i.attrs].iter().any(|x| x.applied && x.name.sym == sym::C_OPAQUE),

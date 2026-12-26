@@ -338,6 +338,7 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool, only_n
     let child = Cx::child(cx, only_names, Within { key, is_owner, above: cx.within.clone() });
     let (root, _) = child.inst(InstKey { def: key.0, part: Part::ConstEval(key.2), args: key.1 });
     let bodies = crate::run_queue(&child);
+    cx.leaves_some.fetch_or(child.leaves_some.load(Ordering::Relaxed), Ordering::Relaxed);
     bodies.iter().for_each(|b| replay(&b.1.reads));
     let failed = std::mem::take(&mut *child.diags.lock().unwrap());
     if !failed.is_empty() || child.lacks_a_constant.load(Ordering::Relaxed) {

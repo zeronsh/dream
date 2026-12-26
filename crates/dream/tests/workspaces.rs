@@ -5,6 +5,7 @@ mod states;
 
 use places::{address_of, whole};
 use states::wait_for_new_states;
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -737,4 +738,121 @@ fn a_member_may_be_named_beside_a_folder() {
         assert!(o.status.code() == Some(1) && said(&o).contains("FAILED core: half"), "{args:?}: {}", said(&o));
     }
     assert!(p.succeeds("", &["test", "page", "."]).contains("1 passed, 0 failed"));
+}
+
+const OF_APPLE: &str = "@trusted\n\nuse std.c.Foreign\nuse std.objc.objc\n\nobjc! {\n    from \"Foundation.framework\"\n\n    class NSProcessInfo {\n        fn processInfo() -> view NSProcessInfo\n        fn processorCount(self) -> usize\n    }\n}\n\npub fn cores() -> usize\n    needs Foreign\n{\n    NSProcessInfo.processInfo().processorCount()\n}\n";
+const TELLS_CORES: &str = "use std.c.Foreign\n\nfn main()\n    needs Out, Foreign\n{\n    Out.println(\"{cores()}\")\n}\n";
+const RIGHT: &str = "fn main()\n    needs Out\n{\n    Out.println(\"right\")\n}\n";
+
+fn errors_in(text: &str) -> BTreeSet<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    lines.windows(2).filter(|l| l[0].starts_with("error[") && l[1].trim_start().starts_with("--> ")).map(|l| format!("{} {}", l[0], l[1].trim_start())).collect()
+}
+
+fn this_target_and_another() -> [&'static str; 2] {
+    if cfg!(target_os = "macos") { ["", "--target=x86_64-linux"] } else { ["", "--target=aarch64-macos"] }
+}
+
+#[test]
+fn errors_that_only_the_machine_shows_are_told_for_one_and_for_many_programs() {
+    let p = Place::empty("told-for-many");
+    p.write("dream.toml", "[workspace]\nmembers = [\"packages\", \"apps\"]\n");
+    p.package("cocoa", OF_APPLE);
+    p.package("quiet", &OF_APPLE.replace("cores", "quiet_cores"));
+    let own = [
+        ("apple", format!("{OF_APPLE}\n{}", TELLS_CORES.replace("use std.c.Foreign\n\n", ""))),
+        ("by_package", format!("use cocoa.cores\n{TELLS_CORES}")),
+        ("in_a_test", format!("{OF_APPLE}\n{RIGHT}\ntest \"cores\" {{\n    expect cores() > 0\n}}\n")),
+        ("for_c", format!("{RIGHT}\npub foreign fn sum(a: u32, b: u32) -> u32 {{ a +% b }}\n")),
+        ("right", RIGHT.to_owned()),
+    ];
+    own.iter().for_each(|(name, text)| p.write(&format!("apps/{name}/main.dream"), text));
+    let refused = ["wide_vector", "types_too_large_in_one_function_twice", "an_iterator_of_a_handler_is_kept_in_another", "spec/constant_overflows", "panic_at_compile_time", "foreign/a_variable_read_too_early"];
+    let refused = refused.map(|path| {
+        let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fail").join(path).with_added_extension("dream")).unwrap();
+        let name = path.replace('/', "_");
+        p.write(&format!("apps/{name}/main.dream"), &text);
+        name
+    });
+    let all: Vec<String> = own.iter().map(|o| o.0.to_owned()).chain(refused).map(|name| format!("apps/{name}")).collect();
+    let mut told = vec![];
+    for target in this_target_and_another() {
+        let targets: Vec<&str> = [target].into_iter().filter(|t| !t.is_empty()).collect();
+        for how in [&["check"][..], &["build"], &["test", "--no-run"]] {
+            let look = |of: &[&str]| {
+                let o = p.dream("", &[how, of, &["--no-cache", "--accept-assume"], &targets[..]].concat());
+                (o.status.code(), errors_in(&said(&o)), said(&o))
+            };
+            let alone: Vec<_> = all.iter().map(|a| look(&[a])).collect();
+            if how == ["check"] {
+                told.push(alone.iter().filter(|a| a.0 == Some(1)).count());
+            }
+            let is_same = |of: &[usize], (status, found, text): (Option<i32>, BTreeSet<String>, String)| {
+                let wanted: BTreeSet<String> = of.iter().flat_map(|i| alone[*i].1.iter().cloned()).collect();
+                let has_failed = of.iter().any(|i| alone[*i].0 != Some(0));
+                let names: Vec<&String> = of.iter().map(|i| &all[*i]).collect();
+                assert!(status == Some(has_failed as i32) && wanted == found, "{how:?} {target} {names:?}: {status:?}\nalone {wanted:#?}\ntogether {found:#?}\n{text}");
+            };
+            for i in 0..all.len() {
+                let next = (i + 1) % all.len();
+                is_same(&[i, next], look(&[&all[i], &all[next]]));
+            }
+            let every: Vec<usize> = (0..all.len()).collect();
+            is_same(&every, look(&["apps"]));
+            is_same(&every, look(&["."]));
+        }
+    }
+    told.sort();
+    assert_eq!(told, [6, 9]);
+}
+
+#[test]
+fn what_a_build_leaves_to_each_program_a_check_tells_before_and_after_it() {
+    let p = Place::empty("told-again");
+    let other = this_target_and_another()[if cfg!(target_os = "macos") { 1 } else { 0 }];
+    let dream = |how: &str| p.dream("", &[&[how, ".", "--accept-assume"][..], if other.is_empty() { &[] } else { std::slice::from_ref(&other) }].concat());
+    let tells = |how: &str, wanted: &[&str]| {
+        let o = dream(how);
+        let found = errors_in(&said(&o));
+        let is_told = |w: &&str| found.iter().any(|f| f.contains(*w));
+        assert!(o.status.code() == Some(!wanted.is_empty() as i32) && wanted.iter().all(is_told) && found.len() == wanted.len(), "{how} wants {wanted:?}: {}", said(&o));
+        said(&o)
+    };
+    p.write("dream.toml", "[workspace]\nmembers = [\"packages\", \"apps\"]\n");
+    p.package("cocoa", OF_APPLE);
+    p.write("apps/right/main.dream", RIGHT);
+    let reaches = format!("use cocoa.cores\n{TELLS_CORES}");
+    let user = |text: &str| p.write("apps/user/main.dream", text);
+    user(RIGHT);
+    for how in ["check", "build", "build", "check"] {
+        tells(how, &[]);
+    }
+    for first in ["check", "build"] {
+        user(&reaches);
+        for how in [first, "check", "build", "check", "build"] {
+            tells(how, &["E0900"]);
+        }
+        user(&reaches.replace("{cores()}", "none"));
+        for how in [first, "check", "build"] {
+            tells(how, &[]);
+        }
+        user(&format!("{RIGHT}\nconst BIG: u8 = 200 + 100\n"));
+        for how in [first, "check", "build", "build", "check"] {
+            tells(how, if how == "check" { &["E0903"] } else { &[] });
+        }
+        user(&format!("{}\nconst BIG: u8 = 200 + 100\n", RIGHT.replace("right", "{BIG}")));
+        for how in [first, "check", "build", "build"] {
+            tells(how, &["E0903"]);
+        }
+        user(RIGHT);
+        tells(first, &[]);
+    }
+    std::fs::remove_dir_all(p.folder.join(".dream")).unwrap();
+    user(&reaches);
+    assert!(tells("build", &["E0900"]).contains("not built: user"));
+    let mut folder = p.folder.join(".dream/build");
+    if let Some(target) = other.strip_prefix("--target=") {
+        folder.push(target);
+    }
+    assert!(folder.join("right").with_added_extension(if other.is_empty() { std::env::consts::EXE_EXTENSION } else { "" }).is_file());
 }

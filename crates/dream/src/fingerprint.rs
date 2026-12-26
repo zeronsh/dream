@@ -15,7 +15,7 @@ pub fn build_key(o: &Options, root: &Path, output: &Path) -> Option<Hash128> {
     let Options {
         command, engine, cpu, target, library_path, rpath, debug_info,
         strip, small, fuzz, orders, coverage, leaks, check_all, check_proofs, check_facts, count_checks, validate, accept_assume, no_assume, locked, accept, of_packages, exports_of_std,
-        inputs: _, output: _, target_given: _, line: _, crash: _, program_args: _, trace: _, limit: _, says: _, chance: _, corpus: _, emit: _, run: _, no_run: _, jobs: _, time: _, again: _, commit: _, folder: _,
+        builds_each: _, inputs: _, output: _, target_given: _, line: _, crash: _, program_args: _, trace: _, limit: _, says: _, chance: _, corpus: _, emit: _, run: _, no_run: _, jobs: _, time: _, again: _, commit: _, folder: _,
         check_only: _, words: _, search: _, range: _, shape: _, tokens_only: _, cache: _, diagnostics: _, color: _,
     } = o;
     let mut h = StableHasher::default();

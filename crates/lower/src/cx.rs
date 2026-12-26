@@ -233,6 +233,7 @@ pub struct Cx<'a> {
     pub(crate) asked_near: std::sync::atomic::AtomicBool,
     pub(crate) said_on_card: Mutex<FxHashMap<dream_base::Span, String>>,
     pub(crate) omits: Omits,
+    pub(crate) leaves_some: std::sync::atomic::AtomicBool,
     has_heaps: std::sync::OnceLock<bool>,
 }
 
@@ -421,6 +422,7 @@ impl<'a> Cx<'a> {
             asked_near: Default::default(),
             said_on_card: Mutex::default(),
             omits: Omits::default(),
+            leaves_some: Default::default(),
             has_heaps: std::sync::OnceLock::new(),
         }
     }
@@ -438,6 +440,14 @@ impl<'a> Cx<'a> {
     }
     pub fn error(&self, code: &'static str, span: Span, msg: impl Into<String>) {
         self.diags.lock().unwrap().push(Diag::error(code, span, msg));
+    }
+
+    pub fn error_of_a_program(&self, code: &'static str, span: Span, msg: impl Into<String>) {
+        match self.opts.without_program {
+            true => self.leaves_some.store(true, std::sync::atomic::Ordering::Relaxed),
+            false if self.p.mains.is_empty() || self.is_child => self.error(code, span, msg),
+            false => crate::told::tell(Diag::error(code, span, msg)),
+        }
     }
 
     pub fn global(&self, g: Global) -> GlobalId {

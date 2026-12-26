@@ -135,7 +135,7 @@ pub fn scalar_size(t: dream_thir::Ty) -> u64 {
 }
 
 pub fn numbers(p: &Program, sources: &SourceMap, target: Target, of: &[DefId]) -> Vec<Option<i64>> {
-    let opts = Opts { target, without_program: p.main.is_none(), ..Opts::default() };
+    let opts = Opts { target, without_program: is_without_program(p), ..Opts::default() };
     let lean = lean::Lean::new(p, p, &opts);
     let cx = Cx::new(p, &lean, sources, opts);
     let value = |d: &DefId| {
@@ -203,12 +203,19 @@ pub(crate) fn in_order(mut diags: Vec<Diag>) -> Vec<Diag> {
 }
 
 pub fn check(p: &Program, sources: &SourceMap, target: Target) -> Vec<Diag> {
-    check_and_keep(p, sources, target, Told::Nothing).0
+    check_and_keep(p, sources, target, Told::Nothing, false).diags
 }
 
-pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target, tells_leaks: Told) -> (Vec<Diag>, Option<Checked>) {
-    let opts = Opts { target, tells_leaks, tests: tells_leaks == Told::WhatMayStay, without_program: p.main.is_none(), ..Opts::default() };
+pub struct Looked {
+    pub diags: Vec<Diag>,
+    pub kept: Option<Checked>,
+    pub leaves_some: bool,
+}
+
+pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target, tells_leaks: Told, builds_each: bool) -> Looked {
+    let opts = Opts { target, tells_leaks, tests: tells_leaks == Told::WhatMayStay, without_program: is_without_program(p), ..Opts::default() };
     let constants = constants_of(p, sources, p.defs.ids().skip(p.library.defs), &[]);
+    let (left, constants): (Vec<_>, Vec<_>) = constants.into_iter().partition(|c| builds_each && is_of_program(p, sources, c.0));
     let lean = lean::Lean::new(p, p, &opts);
     let mut cx = Cx::new(p, &lean, sources, opts);
     check_constants(&cx, &constants, true);
@@ -217,16 +224,53 @@ pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target, tells_le
         check_constants(&cx, &constants, false);
     }
     check_lengths(&cx, p, sources);
-    let of_constants = cx.inst_count();
+    let mut of_constants = cx.inst_count();
     let roots = check_instances(&cx, p, sources, p.fns.iter_from(p.library.fns).map(|f| *f.0));
     let mut bodies = run_queue(&cx);
-    let warnings = warnings_of(&mut bodies);
+    if !left.is_empty() {
+        let (known, told) = (cx.inst_count(), std::mem::take(&mut *cx.diags.lock().unwrap()));
+        check_constants(&cx, &left, true);
+        bodies.extend(run_queue(&cx));
+        of_constants += cx.inst_count() - known;
+        let of_left = std::mem::replace(&mut *cx.diags.lock().unwrap(), told);
+        cx.leaves_some.fetch_or(!of_left.is_empty(), std::sync::atomic::Ordering::Relaxed);
+    }
+    let (of_target, warnings): (Warnings, Warnings) = warnings_of(&mut bodies).into_iter().partition(|w| w.1.is_error());
     forbidden::check(&cx, &bodies, sources);
+    if !of_target.is_empty() {
+        let reached = reached_from_programs(&cx, p, sources, &bodies, builds_each);
+        let mut diags = cx.diags.lock().unwrap();
+        let is_told = !builds_each || !diags.is_empty();
+        let (told, others): (Warnings, Warnings) = of_target.into_iter().partition(|w| is_told && reached.contains(w.0.0 as usize));
+        diags.extend(told.into_iter().map(|w| w.1));
+        cx.leaves_some.fetch_or(!others.is_empty(), std::sync::atomic::Ordering::Relaxed);
+    }
     let errors = std::mem::take(&mut *cx.diags.lock().unwrap());
     let has_errors = !errors.is_empty();
     let diags = in_order(errors.into_iter().chain(warnings.iter().map(|w| w.1.clone())).collect());
-    let kept = (!has_errors && !target.os.is_ios()).then(|| Checked::new(cx, bodies, Known { roots, of_constants, warnings }));
-    (diags, kept)
+    let leaves_some = !p.mains.is_empty() && (cx.leaves_some.load(std::sync::atomic::Ordering::Relaxed) || builds_each && has_errors);
+    let kept = (!has_errors && !leaves_some && !target.os.is_ios()).then(|| Checked::new(cx, bodies, Known { roots, of_constants, warnings }));
+    Looked { diags, kept, leaves_some }
+}
+
+pub(crate) fn is_without_program(p: &Program) -> bool {
+    p.main.is_none() && p.mains.is_empty()
+}
+
+fn is_of_program(p: &Program, sources: &SourceMap, d: DefId) -> bool {
+    sources.packages.has_programs() && sources.packages.member_of(&p.path(d)).is_some_and(|m| m.program.is_some())
+}
+
+fn reached_from_programs(cx: &Cx, p: &Program, sources: &SourceMap, bodies: &Lowered, builds_each: bool) -> BitSet {
+    let count = cx.inst_count();
+    let mut uses: Vec<&[Sym]> = vec![&[]; count];
+    bodies.iter().for_each(|(f, c)| uses[f.0 as usize] = &c.uses);
+    let tests: dream_base::FxHashSet<DefId> = cx.tests().into_iter().filter(|d| is_of_program(p, sources, *d)).collect();
+    let is_root = |f: &FuncId| {
+        let key = cx.inst_of(*f).key;
+        key.part == Part::Entry || !builds_each && tests.contains(&key.def) || key.part == Part::Called && is_of_program(p, sources, key.def)
+    };
+    kept::all_reached(cx, (0..count as u32).map(FuncId).filter(is_root), &BitSet::new(0), |f| uses[f.0 as usize]).expect("nothing is gone")
 }
 
 pub(crate) fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap, of: impl Iterator<Item = DefId>) -> Vec<FuncId> {
@@ -239,8 +283,7 @@ pub(crate) fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap, of: imp
     }
     if p.main.is_none() {
         let alone = |d: DefId, s: &FnSig| s.flavor == FnFlavor::Normal && s.generator.is_none() && s.intrinsic.is_none() && s.needs.is_empty() && !is_generic(p, d) && is_users(p, sources, d) && !p.services.contains_key(&p.defs[d].parent);
-        let is_of_program = |d: DefId| sources.packages.has_programs() && sources.packages.member_of(&p.path(d)).is_some_and(|m| m.program.is_some());
-        for d in of.into_iter().filter(|d| !is_of_program(*d) && p.has_body(*d) && p.fns.get(d).is_some_and(|s| alone(*d, s))) {
+        for d in of.into_iter().filter(|d| !is_of_program(p, sources, *d) && p.has_body(*d) && p.fns.get(d).is_some_and(|s| alone(*d, s))) {
             roots.push(cx.inst(cx.whole(d, &[])).0);
         }
     }
@@ -260,7 +303,7 @@ fn is_users(p: &Program, sources: &SourceMap, d: DefId) -> bool {
     let span = p.defs[d].span;
     !span.is_none() && !sources.file_of(span.lo).is_some_and(|f| {
         let module = &sources.file(f).module;
-        module.starts_with("std.") || sources.packages.member_of(module).is_some()
+        module.starts_with("std.") || !sources.packages.owns(module)
     })
 }
 

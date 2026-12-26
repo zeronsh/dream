@@ -193,7 +193,7 @@ fn uses_in<'k>(uses: &'k [Sym], starts: &[u32], f: FuncId) -> &'k [Sym] {
     if i + 1 >= starts.len() { &[] } else { &uses[starts[i] as usize..starts[i + 1] as usize] }
 }
 
-fn all_reached<'k>(cx: &Cx, roots: impl Iterator<Item = FuncId>, gone: &BitSet, uses: impl Fn(FuncId) -> &'k [Sym]) -> Option<BitSet> {
+pub(crate) fn all_reached<'k>(cx: &Cx, roots: impl Iterator<Item = FuncId>, gone: &BitSet, uses: impl Fn(FuncId) -> &'k [Sym]) -> Option<BitSet> {
     let (globals, needs) = (cx.t.globals.lock().unwrap(), cx.t.stack_needs.lock().unwrap());
     let (mut functions, mut data) = (BitSet::new(cx.inst_count()), BitSet::new(globals.list.len()));
     let mut work: Vec<Sym> = roots.map(Sym::Func).collect();
@@ -234,6 +234,9 @@ impl Checked {
 
     fn told_again(cx: &Cx, old: (&[Sym], &[u32]), known: Known, bodies: &mut Lowered, roots: &[FuncId], gone: &BitSet) -> Option<Vec<Diag>> {
         let made = warnings_of(bodies);
+        if made.iter().any(|w| w.1.is_error()) {
+            return None;
+        }
         if made.is_empty() && known.warnings.is_empty() {
             return Some(vec![]);
         }
@@ -267,7 +270,7 @@ impl Checked {
         if !headers.is_empty() && !behind.is_empty() || behind.made_in(bodies) {
             return None;
         }
-        let opts = Opts { target, without_program: p.main.is_none(), ..self.opts };
+        let opts = Opts { target, without_program: crate::is_without_program(p), ..self.opts };
         Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts, only_bodies);
         let lean = Lean::new(p, p, &opts);
         let lang = self.lang.again(p);
