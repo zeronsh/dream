@@ -1,0 +1,40 @@
+error[E0505]: this stores a view from `v` in `x`, which the caller keeps
+  --> tests/fail/a_channel_that_a_bound_gives_takes_a_shorter_view.dream:37:5
+   |
+37 |     c.send(v) else {}
+   |     ^^^^^^^^^
+   = the signature has to say it: `from v` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `X` may be a type that borrows; the bound `Owned` would refuse `Has`, which implements `Gives` and borrows
+   = try: fn unsaid<X: Gives>(x: X from v, v: str)
+
+error[E0505]: this stores a view from `v` in `x`, which the caller keeps
+  --> tests/fail/a_channel_that_a_bound_gives_takes_a_shorter_view.dream:42:5
+   |
+42 |     x.lend().send(v) else {}
+   |     ^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from v` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `X` may be a type that borrows; the bound `Owned` would refuse `One`, which implements `Lends` and borrows
+   = try: fn unsaid_of_one<X: Lends>(x: X from v, v: str)
+
+error[E0520]: this puts a view into `own` in a `Has`, where it could be read after it ends
+  --> tests/fail/a_channel_that_a_bound_gives_takes_a_shorter_view.dream:62:5
+   |
+62 |     said(Has { all }, own[..])
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = everyone who can reach the channel or the lock may read it later: put in an owned copy, for a channel with a type such as `Channel<String>`, or make the channel in a function that takes `own` as a parameter
+
+error[E0520]: this puts memory of this `provide` block in a `Has`, where it could be read after it ends
+  --> tests/fail/a_channel_that_a_bound_gives_takes_a_shorter_view.dream:69:5
+   |
+69 |     said(Has { all }, text().leak())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+
+error[E0520]: this puts memory of this `provide` block in a `Has`, where it could be read after it ends
+  --> tests/fail/a_channel_that_a_bound_gives_takes_a_shorter_view.dream:76:5
+   |
+76 |     part(Has { all }, text().leak())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, or do this outside of the `provide` block
+
+5 errors; `dream explain E0505` tells more

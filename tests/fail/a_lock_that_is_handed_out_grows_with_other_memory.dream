@@ -1,0 +1,41 @@
+use std.alloc.Arena
+use std.lock.Lock
+
+struct Locked { all: Lock<Vec<usize>> }
+trait Holds { fn lock(self) -> view Lock<Vec<usize>> }
+impl Holds for Locked { fn lock(self) -> view Lock<Vec<usize>> { self.all } }
+
+fn held<E: Holds>(e: E)
+    needs Alloc
+{
+    e.lock().change(|mut all| all.push(1))
+}
+fn hidden(e: any Holds)
+    needs Alloc
+{
+    e.lock().change(|mut all| all.push(2))
+}
+fn unsaid(f: fn() -> view Lock<Vec<usize>>)
+    needs Alloc
+{
+    f().change(|mut all| all.push(3))
+}
+fn said(f: (fn() -> view Lock<Vec<usize>>) from Alloc)
+    needs Alloc
+{
+    f().change(|mut all| all.push(4))
+}
+fn within<E: Holds>(e: E) {
+    provide Alloc = Arena.new(1000)
+    e.lock().change(|mut all| all.push(5))
+}
+
+fn main()
+    needs Alloc
+{
+    let l = Locked { all: Lock.new([]) }
+    provide Alloc = Arena.new(1000)
+    held(l)
+    hidden(l)
+    said(|| l.all)
+}

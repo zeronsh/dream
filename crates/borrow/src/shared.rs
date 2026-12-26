@@ -253,7 +253,7 @@ impl<'a> Checker<'a> {
         let known = self.diags.len();
         let mut found = self.reached_by(&op);
         let behind = found.locals.iter().chain(&found.passed).copied().filter(|l| self.is_body_local(*l)).collect::<Vec<_>>();
-        let is_known = !found.locals.is_empty();
+        let is_known = !found.locals.is_empty() && !self.is_unnamed_copy(&op);
         let lenders = self.lenders(&op, &behind);
         found.params.extend(&lenders);
         let params = found.params.clone();
@@ -261,6 +261,9 @@ impl<'a> Checker<'a> {
         if self.diags.len() == known && !matches!(op.ty.kind(), TyKind::Ptr(_)) {
             self.check_outlives_channel(&op, (&behind, &params), (is_known, is_provided), v, span);
         }
+    }
+    fn is_unnamed_copy(&mut self, op: &Operand) -> bool {
+        !self.hands_owners(op.ty) && op.val.owned.is_empty()
     }
     fn held_behind(&mut self, op: &Operand, behind: &[u32]) -> Set {
         behind.iter().fold(op.val.all(&mut self.s.sets), |held, l| {
@@ -271,6 +274,16 @@ impl<'a> Checker<'a> {
     pub fn is_lent_by_a_service(&self, home: u32) -> bool {
         self.region_of(home) == Region::Unknown && matches!(self.s.tokens.all[home as usize], Token::Caller { alloc: false } | Token::Region { .. })
     }
+    fn gives_channels(&mut self, t: Ty) -> bool {
+        let Some(sig) = self.sig.filter(|_| is_generic(t)) else { return false };
+        let named = sig.generics.bounds.iter().filter(|b| b.ty == t).flat_map(|b| dream_sema::resolve::with_supers(self.p, b.ty, b.trait_));
+        let methods: Vec<DefId> = named.filter_map(|t| self.p.traits.get(&t.def)).flat_map(|t| t.methods.iter().map(|m| m.1)).collect();
+        methods.into_iter().any(|m| {
+            let sig = self.p.sig(m);
+            let given = sig.params.iter().filter(|q| q.mode == Mode::Mut).map(|q| q.ty).chain([sig.ret]).chain(sig.fails.iter().copied());
+            given.collect::<Vec<_>>().into_iter().any(|t| self.props(t) & props::CHANNELS != 0)
+        })
+    }
     pub fn lenders(&mut self, op: &Operand, behind: &[u32]) -> Vec<LocalId> {
         let held = self.held_behind(op, behind);
         let leads = props::REFS | props::CHANNELS | props::LINKS | self.props(op.ty) & props::GENERIC;
@@ -278,7 +291,7 @@ impl<'a> Checker<'a> {
         for t in self.s.sets.get(held).to_vec() {
             if let Token::Param { local, .. } = self.s.tokens.all[t as usize]
                 && !found.contains(&local)
-                && self.cells_handed_out_by(self.b.locals[local].ty).into_iter().any(|t| self.props(t) & leads != 0)
+                && self.cells_handed_out_by(self.b.locals[local].ty).into_iter().any(|t| self.props(t) & leads != 0 || self.gives_channels(t))
             {
                 found.push(local);
             }
@@ -428,7 +441,8 @@ impl<'a> Checker<'a> {
             let stored = if self.is_shared(*t) { storable(self.p, self.props_for(*t), *t) } else { *t };
             let v = if self.props(stored) & props::SLOTS == 0 { Val::NONE } else { gather(self, stored) };
             let known = self.diags.len();
-            let handed = Operand { ty: *t, val: Val { owned: homes, ..val }, ..op };
+            let place = op.place.filter(|pl| self.is_body_local(pl.root));
+            let handed = Operand { place, ty: *t, val: Val { owned: homes, ..val }, ..op };
             if self.props(*t) & (props::REFS | props::CHANNELS) == 0 {
                 self.put_behind_a_generic(&handed, v, span);
             } else {
@@ -477,15 +491,25 @@ impl<'a> Checker<'a> {
     fn share_with(&mut self, found: Reached, t: Ty, v: Val, span: Span) {
         for l in found.params {
             let of = self.b.locals[l].ty;
+            let is_handed_out = self.is_handed_out_by(l, t);
+            let is_out_of_a_generic = is_generic(content(of)) && !self.is_callback(of) && content(of) != content(t);
+            let v = if is_handed_out || is_out_of_a_generic { self.accepted(v, content(t)) } else { v };
             let mut given = self.accepted(v, of);
-            if self.is_callback(of) || self.props(of) & (props::REFS | props::CHANNELS | props::LINKS) == 0 && self.hands_out_cells(of) {
+            if is_handed_out || is_out_of_a_generic {
+                let tokens = &self.s.tokens;
+                given.owned = self.s.sets.filter(given.owned, |t| match tokens.all[t as usize] {
+                    Token::Param { local, .. } => local != l,
+                    Token::Caller { alloc } => !alloc || !is_out_of_a_generic,
+                    _ => true,
+                });
+            }
+            if self.is_callback(of) || self.props(of) & (props::REFS | props::CHANNELS | props::LINKS | props::GENERIC) == 0 && self.hands_out_cells(of) {
                 given = Val { deep: given.all(&mut self.s.sets), ..Val::NONE };
             }
             let known = self.diags.len();
             if !self.is_seen_as_a_cell(l, given, true, span) {
                 return;
             }
-            let is_handed_out = self.is_handed_out_by(l, t);
             self.check_store_behind_param(l, given, is_handed_out, span);
             if self.diags.len() > known {
                 return;
