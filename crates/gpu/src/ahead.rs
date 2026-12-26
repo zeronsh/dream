@@ -1,7 +1,8 @@
-use dream_base::{FxHashMap, FxHashSet, Span};
+use dream_base::{FxHashMap, Span};
 use dream_ir::cfg::LoopId;
 use dream_ir::{BinOp, Block, CastOp, Cc, CkOp, Def, Function, Hint, Inst, InstId, Param, Target, Term, Type, Value};
 use dream_opt::clone::Cloner;
+use dream_opt::loops::unroll::is_asked;
 use dream_opt::loops::{canon, unroll};
 use dream_opt::loops::edit::Emit;
 use dream_opt::loops::known::Known;
@@ -9,7 +10,6 @@ use dream_opt::loops::scev::{Nest, edge_args};
 use dream_opt::loops::small::in_two_versions;
 
 const MOST_WRITTEN_OUT: usize = 512;
-const MOST_WAYS_OUT: usize = 32;
 pub const LEVELS_WRITTEN_OUT: usize = 3;
 const MOST_COPIED: usize = 400;
 const MOST_ASKED: usize = 24;
@@ -637,10 +637,6 @@ fn is_run(f: &Function, n: &Nest, l: LoopId) -> bool {
     n.cfg.dominates(from, around.latch) && limits(asked).iter().any(|x| limits(again).iter().any(|y| same(*x, *y)))
 }
 
-fn is_asked(op: &Inst) -> bool {
-    matches!(op, Inst::Check(..) | Inst::Ck(..))
-}
-
 fn asked(a: &mut Ahead, i: InstId) -> Option<Needs> {
     match a.e.f.insts[i].op {
         Inst::Check(c, _) => a.holds(c, true),
@@ -871,34 +867,6 @@ pub fn ask_for_all(f: &mut Function, limits: &Limits) {
     free_of(f, &gone);
 }
 
-fn asks_of_data(f: &Function, blocks: &[Block]) -> usize {
-    let insts = || blocks.iter().flat_map(|b| &f.blocks[*b].insts).copied();
-    let mut data: FxHashSet<Value> = FxHashSet::default();
-    let needs_data = |i: InstId, data: &FxHashSet<Value>| {
-        let mut needs = false;
-        f.operands(&f.insts[i].op, |v| needs |= data.contains(&v));
-        needs
-    };
-    loop {
-        let before = data.len();
-        for i in insts() {
-            if matches!(f.insts[i].op, Inst::Load(..) | Inst::Call(..)) || needs_data(i, &data) {
-                data.extend(f.insts[i].results());
-            }
-        }
-        for b in blocks {
-            f.successors(*b, |t| {
-                let to = f.blocks[t.block].params.iter();
-                data.extend(to.zip(&f.vals[t.args]).filter(|(_, x)| data.contains(*x)).map(|(p, _)| *p).collect::<Vec<_>>());
-            });
-        }
-        if data.len() == before {
-            break;
-        }
-    }
-    insts().filter(|i| is_asked(&f.insts[*i].op) && needs_data(*i, &data)).count()
-}
-
 pub fn write_out_what_asks(f: &mut Function) -> bool {
     let mut k = Known::default();
     let asking = |f: &Function, k: &mut Known| -> Vec<Block> {
@@ -910,9 +878,7 @@ pub fn write_out_what_asks(f: &mut Function) -> bool {
     }
     let is_turned = canon::run(f, &mut k);
     let asking = asking(f, &mut k);
-    let of_data: Vec<(Block, usize)> = k.cfg(f).1.loops.iter().map(|l| (l.header, asks_of_data(f, &l.blocks))).collect();
-    let stays = |h: Block| of_data.iter().find(|l| l.0 == h).map_or(0, |l| l.1);
-    unroll::full_up_to(f, &mut k, |h| asking.contains(&h), MOST_WRITTEN_OUT, MOST_WAYS_OUT, stays) | is_turned
+    unroll::full_up_to(f, &mut k, |h| asking.contains(&h), MOST_WRITTEN_OUT) | is_turned
 }
 
 pub fn ask_before_loops(f: &mut Function) {

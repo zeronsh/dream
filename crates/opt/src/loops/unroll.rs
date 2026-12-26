@@ -15,6 +15,7 @@ const FEW_ON_A_CARD: u64 = 4;
 const FEW_SIZE: usize = 640;
 const MAX_COPIES: u64 = 64;
 const MOST_LEFT_EARLY: usize = 4;
+const MOST_WAYS_OUT: usize = 16;
 const MOST_TURNS: u64 = 16;
 const MOST_TURNS_SIZE: usize = 112;
 const LOOP_WEIGHT: usize = 2;
@@ -158,11 +159,11 @@ pub fn follow(f: &mut Function, b: Block, taken: impl Fn(Block) -> bool) {
 }
 
 pub fn full(f: &mut Function, k: &mut Known, done: &FxHashSet<Block>) -> bool {
-    full_within(f, k, |_| true, |h| !done.contains(&h), |_| FULL_SIZE, usize::MAX, |_| 0)
+    full_within(f, k, |_| true, |h| !done.contains(&h), |_| FULL_SIZE, usize::MAX, |_, _, _, _| true)
 }
 
 pub fn full_on_a_card(f: &mut Function, k: &mut Known) -> bool {
-    full_within(f, k, |_| true, |_| true, |turns| if turns <= FEW_ON_A_CARD { FEW_SIZE } else { FULL_SIZE }, MOST_LEFT_EARLY, |_| 0)
+    full_within(f, k, |_| true, |_| true, |turns| if turns <= FEW_ON_A_CARD { FEW_SIZE } else { FULL_SIZE }, MOST_LEFT_EARLY, may_leave_so_often())
 }
 
 pub fn size(f: &Function) -> usize {
@@ -181,7 +182,7 @@ pub fn has_known_turns(f: &Function, known: &mut Known) -> bool {
 }
 
 pub fn full_where(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool) -> bool {
-    full_within(f, known, wanted, |_| false, |_| FULL_SIZE, usize::MAX, |_| 0)
+    full_within(f, known, wanted, |_| false, |_| FULL_SIZE, usize::MAX, |_, _, _, _| true)
 }
 
 pub fn slanted_nests(f: &mut Function, known: &mut Known) -> bool {
@@ -206,7 +207,7 @@ pub fn slanted_nests(f: &mut Function, known: &mut Known) -> bool {
     }
     known.blocks();
     super::canon::run(f, known);
-    full_within(f, known, |h| inside.contains(&h), |_| false, |_| FULL_NEST_SIZE, usize::MAX, |_| 0);
+    full_within(f, known, |h| inside.contains(&h), |_| false, |_| FULL_NEST_SIZE, usize::MAX, |_, _, _, _| true);
     super::canon::run(f, known);
     true
 }
@@ -266,8 +267,90 @@ fn is_plain(f: &Function, blocks: &[Block]) -> bool {
     blocks.iter().all(|b| matches!(f.blocks[*b].term, Term::Jump(_) | Term::Br { .. }) && f.blocks[*b].insts.iter().all(suits))
 }
 
-pub fn full_up_to(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool, size: usize, most_left: usize, more_ways: impl Fn(Block) -> usize) -> bool {
-    full_within(f, known, wanted, |_| false, |_| size, most_left, more_ways)
+pub fn is_asked(op: &Inst) -> bool {
+    matches!(op, Inst::Check(..) | Inst::Ck(..))
+}
+
+fn is_even(op: &Inst) -> bool {
+    match op {
+        Inst::Bin(o, ..) => matches!(o, BinOp::Add | BinOp::Sub | BinOp::Mul),
+        Inst::Cast(..) | Inst::Addr { .. } | Inst::Ck(..) | Inst::Ovf(..) | Inst::Cmp(..) => true,
+        _ => false,
+    }
+}
+
+fn asks_of_data(f: &Function, n: &Nest, l: LoopId) -> usize {
+    let blocks = &n.loops.loops[l].blocks;
+    let Some(shape) = &n.shape[l] else { return 0 };
+    let insts = || blocks.iter().flat_map(|b| &f.blocks[*b].insts).copied();
+    let mut own: FxHashSet<Value> = blocks.iter().flat_map(|b| f.blocks[*b].params.iter()).copied().collect();
+    own.extend(insts().flat_map(|i| f.insts[i].results()));
+    let (mut data, mut turns, mut unknown): (FxHashSet<Value>, FxHashSet<Value>, FxHashSet<Value>) = Default::default();
+    turns.extend(f.blocks[shape.header].params.iter().copied());
+    let is_unknown = |v: Value, unknown: &FxHashSet<Value>| if own.contains(&v) { unknown.contains(&v) } else { !f.def_inst(v).is_some_and(|op| op.is_const()) };
+    let has = |i: InstId, test: &dyn Fn(Value) -> bool| {
+        let mut found = false;
+        f.operands(&f.insts[i].op, |v| found |= test(v));
+        found
+    };
+    loop {
+        let before = data.len() + turns.len() + unknown.len();
+        for i in insts() {
+            let op = &f.insts[i].op;
+            let (is_turned, asks_outside) = (has(i, &|v| turns.contains(&v)), has(i, &|v| is_unknown(v, &unknown)));
+            if matches!(op, Inst::Load(..) | Inst::Call(..)) || has(i, &|v| data.contains(&v)) || is_turned && asks_outside && !is_even(op) {
+                data.extend(f.insts[i].results());
+            }
+            if is_turned {
+                turns.extend(f.insts[i].results());
+            }
+            if asks_outside {
+                unknown.extend(f.insts[i].results());
+            }
+        }
+        for b in blocks {
+            f.successors(*b, |t| {
+                for (p, x) in f.blocks[t.block].params.iter().zip(&f.vals[t.args]) {
+                    if data.contains(x) || t.block == shape.header && own.contains(x) && unknown.contains(x) {
+                        data.insert(*p);
+                    }
+                    if t.block != shape.header && own.contains(p) {
+                        turns.extend(turns.contains(x).then_some(*p));
+                        unknown.extend(is_unknown(*x, &unknown).then_some(*p));
+                    }
+                }
+            });
+        }
+        if data.len() + turns.len() + unknown.len() == before {
+            break;
+        }
+    }
+    let chooses = |b: Block| matches!(f.blocks[b].term, Term::Br { cond: by, .. } | Term::Switch { val: by, .. } if data.contains(&by));
+    let in_all = |b: Block| {
+        let is_chosen = !n.cfg.dominates(b, shape.latch) && blocks.iter().any(|d| *d != b && chooses(*d) && n.cfg.dominates(*d, b));
+        let stays = |i: &&InstId| is_asked(&f.insts[**i].op) && (has(**i, &|v| data.contains(&v)) || is_chosen && has(**i, &|v| is_unknown(v, &unknown)));
+        f.blocks[b].insts.iter().filter(stays).count()
+    };
+    blocks.iter().map(|b| in_all(*b)).sum()
+}
+
+fn may_leave_so_often() -> impl FnMut(&Function, &Nest, LoopId, usize) -> bool {
+    let mut all: FxHashMap<LoopId, usize> = FxHashMap::default();
+    move |f, n, l, turns| {
+        let around = n.loops.loops[l].parent;
+        let exits = |l: LoopId| n.shape[l].as_ref().map_or(0, |s| s.exits.len());
+        let so_far = all.entry(around).or_insert_with(|| if around.is_some() { exits(around) } else { 0 });
+        let ways = (exits(l) - 1 + asks_of_data(f, n, l)).saturating_mul(turns);
+        let fits = ways == 0 || *so_far + ways <= MOST_WAYS_OUT;
+        if fits {
+            *so_far += ways;
+        }
+        fits
+    }
+}
+
+pub fn full_up_to(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool, size: usize) -> bool {
+    full_within(f, known, wanted, |_| false, |_| size, MOST_WAYS_OUT, may_leave_so_often())
 }
 
 pub fn few_turns(f: &Function, n: &Nest, s: &mut Scev, l: LoopId) -> Option<(Block, usize)> {
@@ -282,7 +365,7 @@ pub fn few_turns(f: &Function, n: &Nest, s: &mut Scev, l: LoopId) -> Option<(Blo
     turns.into_iter().chain(in_a_slot).min_by_key(|t| t.1).filter(|(_, k)| (2..=MOST_TURNS as usize).contains(k) && size * *k <= MOST_TURNS_SIZE)
 }
 
-fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool, may_be_short: impl Fn(Block) -> bool, plain: impl Fn(u64) -> usize, most_left: usize, more_ways: impl Fn(Block) -> usize) -> bool {
+fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool, may_be_short: impl Fn(Block) -> bool, plain: impl Fn(u64) -> usize, most_left: usize, mut fits: impl FnMut(&Function, &Nest, LoopId, usize) -> bool) -> bool {
     super::canon::simplify(f, known);
     let n = known.nest(f);
     let mut work: Vec<(LoopId, Block, usize, bool)> = vec![];
@@ -320,8 +403,8 @@ fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bo
             } else {
                 plain(k)
             };
-            let is_left_too_often = (shape.exits.len() - 1 + more_ways(shape.header)).saturating_mul(k as usize) > most_left;
-            if k == 1 || k > 0 && k <= MAX_COPIES && !is_left_too_often && size.saturating_sub(2) * k as usize <= limit {
+            let is_left_too_often = (shape.exits.len() - 1).saturating_mul(k as usize) > most_left;
+            if k == 1 || k > 0 && k <= MAX_COPIES && !is_left_too_often && size.saturating_sub(2) * k as usize <= limit && fits(f, &n, l, k as usize) {
                 work.push((l, at, k as usize, true));
             }
         }

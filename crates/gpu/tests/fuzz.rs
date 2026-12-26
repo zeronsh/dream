@@ -146,6 +146,51 @@ fn kernels_do_not_nest_deeper_than_browsers_take() {
         assert!(most < MOST, "seed {seed} nests {most} deep");
     }
 }
+fn most_ways_out(text: &str) -> usize {
+    let (mut open, mut most, mut begun) = (vec![], 0, String::new());
+    for c in text.chars() {
+        let word = begun.trim();
+        let is_loop = word.starts_with("loop") || word.starts_with("for (");
+        match c {
+            '{' => open.push((is_loop, 0)),
+            '}' => {
+                if let Some((true, ways)) = open.pop() {
+                    most = most.max(ways);
+                }
+            }
+            ';' if word == "break" => open.iter_mut().rev().find(|o| o.0).unwrap().1 += 1,
+            _ => {}
+        }
+        if matches!(c, '{' | '}') || c == ';' && !word.starts_with("for (") {
+            begun.clear();
+        } else {
+            begun.push(c);
+        }
+    }
+    most
+}
+const LEFT_OFTEN: [(bool, u64); 4] = [(true, 1225310106), (true, 1502274), (true, 1502775), (false, 1225310972)];
+fn left_often(is_kernel: bool, seed: u64) -> Campaign {
+    if is_kernel { Campaign::kernels(seed, 1) } else { Campaign::new(seed, 1) }
+}
+#[test]
+fn a_loop_is_not_left_at_too_many_places() {
+    const MOST: usize = 16;
+    for (is_kernel, seed) in LEFT_OFTEN {
+        let c = fitted(Engine::Chrome, &left_often(is_kernel, seed).case(seed));
+        let ready = common::prepared(&c.module, c.entry, false, Way::Optimized).unwrap().ready;
+        let Code::Text(text) = ready.write(&common::interface(&ready), "shader", &Target::Text(Tongue::Wgsl)).unwrap() else { unreachable!() };
+        let most = most_ways_out(&text);
+        println!("{seed}: {most} ways out");
+        assert!(most <= MOST, "seed {seed} leaves a loop at {most} places");
+    }
+}
+#[test]
+fn programs_whose_loops_were_left_often_run_in_chrome() {
+    for (is_kernel, seed) in LEFT_OFTEN {
+        in_chrome(left_often(is_kernel, seed), Way::Optimized);
+    }
+}
 #[test]
 fn edges_in_chrome() {
     in_chrome(Campaign::edges(first(), count(40)), Way::Plain);
