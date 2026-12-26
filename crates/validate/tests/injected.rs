@@ -495,6 +495,20 @@ fn a_masked_store_that_writes_nothing_may_reach_past_its_slot() {
 }
 
 #[test]
+fn texts_beside_wide_vectors_are_compared_to_the_end_of_a_page() {
+    let text = "func @f(v0: i8, v1: i8x32) -> i32, i8x32 {\n  slot s0 128 align 8\nb0:\n  v2 = slotaddr s0+0\n  v3 = iconst.i64 128\n  memset v2, v0, v3 align 8\n  v4 = iconst.i64 10\n  v5 = addr v2 + 118\n  v6 = memcmp v5, v5, v4\n  v7 = splat.i8x32 v0\n  v8 = rotl v1, v7\n  ret v6, v8\n}\n";
+    let m = parse_module(text).unwrap_or_else(|e| panic!("{e}"));
+    let id = m.find("f").unwrap();
+    let body = m.bodies[id].as_ref().unwrap();
+    let code = compile(&m, Some(Cpu::named("x86-64-v3").unwrap()))[id.0 as usize].take().unwrap();
+    let expanded = dream_codegen::expand(body, &dream_codegen::Ctx { cpu: Cpu::named("x86-64-v3").unwrap(), ..Default::default() });
+    let f = source(body, expanded.as_ref());
+    assert!(std::ptr::eq(f, body), "the vectors are not wide enough for this test");
+    let v = check(&Target { m: &m, id, f, code: &code, clobbers: &|_| CALLER_SAVED, helpers: &[], system: SYSTEM, before_avx: false });
+    assert!(!matches!(v, Verdict::Failed(_)), "{v:?}");
+}
+
+#[test]
 fn a_volatile_vector_is_read_in_two_halves() {
     let text = "func @f(v0: ptr nonnull deref 128 align 64) -> i64 {\nb0:\n  v1 = load.i64x8 v0 + 0 align 64 volatile\n  store v1, v0 + 64 align 64 volatile\n  v2 = reduce.add v1\n  ret v2\n}\n";
     let m = parse_module(text).unwrap_or_else(|e| panic!("{e}"));

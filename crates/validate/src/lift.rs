@@ -1063,7 +1063,12 @@ impl<'a> Lifter<'a> {
         self.accesses.push((access, n as u32));
         let v = match self.marks.get(&access) {
             None => {
-                let beyond = align <= 1 && self.t.f.insts.iter().any(|i| matches!(i.op, Inst::Load(ty, _, _, m) if m.reads_beyond_in_page() && ty.bytes() == n as u32));
+                let compares = |op: &Inst| match op {
+                    Inst::Load(ty, _, _, m) => m.reads_beyond_in_page() && ty.bytes() == n as u32,
+                    Inst::MemEq(..) | Inst::MemCmp(..) => n == 32,
+                    _ => false,
+                };
+                let beyond = align <= 1 && self.t.f.insts.iter().any(|i| compares(&i.op));
                 let mem = if beyond { Mem::align(1).with(Mem::IN_PAGE) } else { Mem::align(align as u32).with(Mem::AHEAD) };
                 self.ins(Inst::Load(ty, p, o, mem))
             }
