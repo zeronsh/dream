@@ -52,6 +52,16 @@ pub fn compile_with_packages() -> (Program, SourceMap, Vec<Diag>, Vec<Sheet>) {
 }
 
 #[allow(dead_code)]
+pub fn compile_texts(user: Vec<(String, String)>) -> (Program, SourceMap, Vec<Diag>, Vec<Sheet>) {
+    let mut sources = SourceMap::default();
+    add_std(&mut sources);
+    for (module, text) in user {
+        sources.add(PathBuf::from(format!("{module}.dream")), module, text);
+    }
+    finish(sources)
+}
+
+#[allow(dead_code)]
 pub fn compile(user: &[PathBuf]) -> (Program, SourceMap, Vec<Diag>, Vec<Sheet>) {
     let mut sources = SourceMap::default();
     add_std(&mut sources);

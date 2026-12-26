@@ -1,0 +1,43 @@
+use std.lock.Lock
+
+struct Locked { all: Lock<Vec<usize>> }
+struct Mk { make: move fn() -> Lock<Vec<usize>> needs Alloc }
+trait Holds { fn lock(self) -> view Lock<Vec<usize>> }
+impl Holds for Locked { fn lock(self) -> view Lock<Vec<usize>> { self.all } }
+
+fn held<E: Holds>(e: E)
+    needs Alloc
+{
+    let l = e.lock()
+    l.change(|mut all| all.push(1))
+}
+fn hidden(e: any Holds)
+    needs Alloc
+{
+    e.lock().change(|mut all| all.push(3))
+}
+fn seen(f: (fn() -> view Lock<Vec<usize>>) from Alloc)
+    needs Alloc
+{
+    f().change(|mut all| all.push(4))
+}
+fn told(l: view Lock<Vec<usize>>, f: fn(view Lock<Vec<usize>>)) { f(l) }
+fn new_one(m: Mk) -> usize
+    needs Alloc
+{
+    let l = (m.make)()
+    l.change(|mut all| all.push(6))
+    l.read(|all| all.len)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let l = Locked { all: Lock.new([]) }
+    held(l)
+    hidden(l)
+    seen(|| l.all)
+    told(l.all, |l| l.change(|mut all| all.push(5)))
+    Out.println("{new_one(Mk { make: move || Lock.new([1, 2]) })}")
+    l.all.read(|all| Out.println("{all:?}"))
+}

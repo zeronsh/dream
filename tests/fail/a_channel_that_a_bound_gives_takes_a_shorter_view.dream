@@ -1,0 +1,85 @@
+use std.alloc.Arena
+use std.task.Channel
+
+trait Gives {
+    fn give(self) -> [Channel<str>] from (self, Alloc)
+        needs Alloc
+}
+trait Lends { fn lend(self) -> view Channel<str> from self }
+struct Has { all: [Channel<str>] }
+struct One { c: Channel<str> }
+impl Gives for Has {
+    fn give(self) -> [Channel<str>]
+        needs Alloc
+    {
+        self.all
+    }
+}
+impl Lends for One { fn lend(self) -> view Channel<str> { self.c } }
+
+fn channels() -> [Channel<str>]
+    needs Alloc
+{
+    var all: Vec<Channel<str>> = []
+    all.push(Channel.new(4))
+    all.leak()
+}
+fn text() -> String
+    needs Alloc
+{
+    "a text of {1usize}"
+}
+
+fn unsaid<X: Gives>(x: X, v: str)
+    needs Alloc, Io
+{
+    let c = x.give()[0]
+    c.send(v) else {}
+}
+fn unsaid_of_one<X: Lends>(x: X, v: str)
+    needs Io
+{
+    x.lend().send(v) else {}
+}
+fn said<X: Gives>(x: X from (v, Alloc), v: str)
+    needs Alloc, Io
+{
+    let c = x.give()[0]
+    c.send(v) else {}
+}
+fn part(x: Has from v, v: str)
+    needs Io
+{
+    let c = x.all[0]
+    c.send(v) else {}
+}
+
+fn a_local()
+    needs Alloc, Io
+{
+    let all = channels()
+    let own = text()
+    said(Has { all }, own[..])
+}
+fn an_arena()
+    needs Alloc, Io
+{
+    let all = channels()
+    provide Alloc = Arena.new(1000)
+    said(Has { all }, text().leak())
+}
+fn without_a_bound()
+    needs Alloc, Io
+{
+    let all = channels()
+    provide Alloc = Arena.new(1000)
+    part(Has { all }, text().leak())
+}
+fn that_live_equally_long()
+    needs Alloc, Io
+{
+    let all = channels()
+    said(Has { all }, text().leak())
+    part(Has { all }, "a constant")
+}
+fn main() {}
