@@ -30,7 +30,11 @@ pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
         c.sigs = c.sigs.iter().map(|s| s.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES)).collect();
         c.record = None;
     }
-    let mut uses = if key.part == Part::Exports { vec![] } else { crate::uses_of(&c.f) };
+    let mut uses = match key.part {
+        Part::Exports => vec![],
+        _ if cx.opts.only_uses => std::mem::take(&mut c.uses),
+        _ => crate::uses_of(&c.f),
+    };
     let mut also = |def: DefId, part: Part| uses.push(Sym::Func(cx.inst(InstKey { def, part, args: &[] }).0));
     if key.part == Part::Exports || key.part == Part::Entry && cx.opts.target.is_wasm() {
         cx.exports().for_each(|(def, _)| also(def, Part::Called));
@@ -68,20 +72,24 @@ pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     Compiled { reads, uses, warnings, ..c }
 }
 
+fn made_before(cx: &Cx, f: &Function, sigs: &[Sig]) -> Compiled {
+    let (f, sigs, uses) = if cx.opts.only_uses { (Function::default(), vec![], crate::uses_of(f)) } else { (f.clone(), sigs.to_vec(), vec![]) };
+    Compiled { f, sigs, uses, reads: Reads::default(), record: None, warnings: vec![] }
+}
+
 fn translate(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     if let Part::Block(op) = key.part {
-        return Compiled { f: op.function(), sigs: vec![], uses: vec![], reads: Reads::default(), record: None, warnings: vec![] };
+        return made_before(cx, &op.function(), &[]);
     }
     if key.part == Part::Early {
         let card = cx.cards.lock().unwrap().get(&key.def).cloned().flatten().unwrap();
         replay(&card.reads);
-        let f = card.early.clone().unwrap();
-        return Compiled { f, sigs: vec![], uses: vec![], reads: Reads::default(), record: None, warnings: vec![] };
+        return made_before(cx, card.early.as_ref().unwrap(), &[]);
     }
     let iterator = || Ty::new(TyKind::Opaque(key.def, key.args));
     if key.part == Part::State || key.part == Part::Next && !cx.is_boxed(iterator()) {
         let m = cx.machine(iterator());
-        return Compiled { f: m.f.clone(), sigs: m.sigs.clone(), uses: vec![], reads: Reads::default(), record: None, warnings: vec![] };
+        return made_before(cx, &m.f, &m.sigs);
     }
     lower_body(cx, cache, key, false).or_else(|| lower_body(cx, cache, key, true)).unwrap()
 }
@@ -130,6 +138,9 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
     let mut record = fx.record();
     let Fx { b, sigs, .. } = fx;
     let (f, forward) = b.take();
+    if cx.opts.only_uses {
+        return Some(Compiled { f: Function::default(), sigs: vec![], uses: crate::finish::uses(&f, &forward), reads: Reads::default(), record: None, warnings: vec![] });
+    }
     let choices = (cx.opts.choices && record.is_none()).then_some(crate::choose::Choices { sources: cx.sources });
     let f = crate::finish::finish_with(f, &forward, &mut [], &mut vec![], choices, record.as_deref_mut());
     Some(Compiled { f, sigs, uses: vec![], reads: Reads::default(), record, warnings: vec![] })

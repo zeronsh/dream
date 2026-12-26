@@ -53,6 +53,7 @@ pub struct Opts {
     pub exports_of_std: bool,
     pub before_avx: bool,
     pub heap: OwnHeap,
+    pub only_uses: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum OwnHeap {
@@ -63,7 +64,7 @@ pub enum OwnHeap {
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false, heap: OwnHeap::Never }
+        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false, heap: OwnHeap::Never, only_uses: false }
     }
 }
 
@@ -417,7 +418,7 @@ impl<'a> Cx<'a> {
         true
     }
     pub(crate) fn child(cx: &Cx<'a>, only_names: bool, within: Within) -> Cx<'a> {
-        let opts = Opts { target: Target::for_comptime(cx.opts.target.is_narrow()), returning: Returning::Never, ..cx.opts };
+        let opts = Opts { target: Target::for_comptime(cx.opts.target.is_narrow()), returning: Returning::Never, only_uses: false, ..cx.opts };
         Cx { only_names, is_child: true, within: Some(Arc::new(within)), built_for: cx.built_for, everywhere: cx.everywhere, fuel: cx.fuel, ..Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.roles.clone(), cx.shared.clone(), Tables::default()) }
     }
     pub(crate) fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, roles: Arc<Roles>, shared: Arc<Shared>, t: Tables) -> Cx<'a> {

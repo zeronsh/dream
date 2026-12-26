@@ -217,6 +217,7 @@ pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target, tells_le
     let (left, constants): (Vec<_>, Vec<_>) = constants.into_iter().partition(|c| builds_each && is_of_program(p, sources, c.0));
     let lean = lean::Lean::new(p, p, &opts);
     let mut cx = Cx::new(p, &lean, sources, opts);
+    cx.opts.only_uses = !forbidden::reads_code(&cx);
     let (of_constants, roots, mut bodies) = loop {
         check_constants(&cx, &constants, true);
         if cx.diags.lock().unwrap().iter().any(|d| d.code == consts::DEPENDS_ON_ITSELF) {
@@ -473,10 +474,13 @@ pub(crate) fn renumber(f: &mut Function, moved: impl Fn(Sym) -> Option<Sym>) -> 
 }
 
 pub(crate) fn uses_of(f: &Function) -> Vec<Sym> {
+    uses_of_these(f, f.blocks.ids(), |_| true)
+}
+pub(crate) fn uses_of_these(f: &Function, blocks: impl Iterator<Item = dream_ir::Block>, stays: impl Fn(&dream_ir::InstNode) -> bool) -> Vec<Sym> {
     let mut found = vec![];
-    for b in f.blocks.iter() {
-        for i in &b.insts {
-            match f.insts[*i].op {
+    for b in blocks.map(|b| &f.blocks[b]) {
+        for node in b.insts.iter().map(|i| &f.insts[*i]).filter(|n| stays(n)) {
+            match node.op {
                 Inst::Call(Callee::Func(f), _) | Inst::FuncAddr(f) => found.push(Sym::Func(f)),
                 Inst::GlobalAddr(g, _) => found.push(Sym::Global(g)),
                 _ => {}

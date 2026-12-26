@@ -67,13 +67,21 @@ fn in_the_program(cx: &Cx, sources: &SourceMap, user: DefId, span: Span) -> Span
     std::iter::once(user).chain(cx.p.defs.ids().filter(|d| is_users(cx.p, sources, *d))).find_map(calls).unwrap_or(own)
 }
 
+fn is_android(cx: &Cx) -> bool {
+    cx.opts.target.os == Os::Android && cx.opts.target.form == Form::Library
+}
+fn has_both_cards(cx: &Cx) -> bool {
+    cx.opts.target.os == Os::Windows && cx.has_host("vulkan") && cx.has_host("direct")
+}
+pub fn reads_code(cx: &Cx) -> bool {
+    cx.opts.target.os.is_ios() || is_android(cx) || has_both_cards(cx)
+}
+
 pub fn check(cx: &Cx, bodies: &Lowered, sources: &SourceMap) {
-    let os = cx.opts.target.os;
-    let is_android = os == Os::Android && cx.opts.target.form == Form::Library;
-    let is_direct = os == Os::Windows && cx.has_host("vulkan") && cx.has_host("direct");
-    if !os.is_ios() && !is_android && !is_direct {
+    if !reads_code(cx) {
         return;
     }
+    let (os, is_android, is_direct) = (cx.opts.target.os, is_android(cx), has_both_cards(cx));
     let mut users: FxHashMap<FuncId, Vec<usize>> = FxHashMap::default();
     for (at, (_, c)) in bodies.iter().enumerate() {
         for s in &c.uses {

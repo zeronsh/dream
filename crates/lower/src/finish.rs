@@ -229,6 +229,15 @@ impl Room {
     }
 }
 
+pub fn uses(f: &Function, forward: &FxHashMap<Value, Value>) -> Vec<Sym> {
+    ROOM.with_borrow_mut(|room| {
+        room.follow(forward, f.values.len());
+        room.find_blocks(f);
+        room.find_live(f);
+        crate::uses_of_these(f, room.order.iter().copied(), |node| node.op.has_effect() || node.results().any(|v| room.fates[v.0 as usize].live))
+    })
+}
+
 pub fn finish(f: Function, forward: &FxHashMap<Value, Value>, tracked: &mut [Block], homes: &mut Vec<(Value, u32)>) -> Function {
     finish_with(f, forward, tracked, homes, None, None)
 }
