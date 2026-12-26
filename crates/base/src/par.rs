@@ -187,7 +187,12 @@ pub fn team(run: impl Fn(&Team) + Sync) {
     let at = p.crews.iter().position(|c| c.id == id).unwrap();
     let theirs = p.crews.swap_remove(at).failure;
     drop(p);
-    if let Some(why) = mine.err().or(theirs) {
+    if let Err(why) = mine {
+        resume_unwind(why);
+    }
+    if let Some(why) = theirs {
+        let said = why.downcast_ref::<String>().map(String::as_str).or(why.downcast_ref::<&str>().copied());
+        eprintln!("a thread that helped panicked: {}", said.unwrap_or("it does not say why"));
         resume_unwind(why);
     }
 }
@@ -556,6 +561,30 @@ mod tests {
             assert_eq!(par_map(300, 1, |i| i).len(), 300);
         }
         std::panic::set_hook(quiet);
+    }
+
+    #[test]
+    #[ignore = "the test below runs it and reads what it says"]
+    fn a_helper_panics() {
+        super::set_threads(2);
+        let has_joined = std::sync::atomic::AtomicBool::new(false);
+        super::team(|team| {
+            if !team.leads {
+                has_joined.store(true, Ordering::Relaxed);
+                panic!("these words of number {}", 7);
+            }
+            team.invite(1);
+            while !has_joined.load(Ordering::Relaxed) {
+                std::thread::yield_now();
+            }
+        });
+    }
+
+    #[test]
+    fn the_caller_says_what_a_helper_panicked_with() {
+        let ran = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "par::tests::a_helper_panics", "--ignored"]).output().unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(!ran.status.success() && said.contains("a thread that helped panicked: these words of number 7\n"), "{said}");
     }
 
     #[test]
