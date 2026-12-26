@@ -1,0 +1,60 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Shelf { p: [usize], n: usize = 0 }
+struct Both { x: Ref<Shelf>, y: Ref<Shelf> }
+
+fn shelf(n: usize) -> Ref<Shelf>
+    needs Alloc
+{
+    Ref.new(Shelf { p: [n, n + 1, n + 2].to_vec().leak() })
+}
+fn row(n: usize) -> Ref<[usize]>
+    needs Alloc
+{
+    let all: [usize] = [n, n + 1].to_vec().leak()
+    Ref.new(all)
+}
+
+fn a_field(x: Ref<Shelf>, y: Ref<Shelf>) { x.p = y.p }
+fn a_whole(x: Ref<Shelf>, y: Ref<Shelf>) { x.set(y.get()) }
+fn a_new_one(x: Ref<Shelf>, y: Ref<Shelf>) { x.set(Shelf { p: y.p }) }
+fn a_plain_view(x: Ref<[usize]>, y: Ref<[usize]>) { x.set(y.get()) }
+fn part_of_it(x: Ref<Shelf>, y: Ref<Shelf>) { x.p = y.p[1..] }
+fn twice(x: Ref<Shelf>, y: Ref<Shelf>) { a_field(x, y) }
+fn given(x: Ref<Shelf>, p: [usize]) { x.p = p }
+fn as_method_does(b: Both) { a_field(b.x, b.y) }
+fn of_a_tuple(p: (Ref<Shelf>, Ref<Shelf>)) { p.0.p = p.1.p }
+fn of_a_list(all: [Ref<Shelf>]) { all[0].p = all[1].p }
+fn through(all: [Ref<Shelf>]) { a_field(all[0], all[1]) }
+fn back(p: (Ref<Shelf>, Ref<Shelf>)) { p.1.p = p.0.p }
+
+impl Both {
+    fn go(self) { self.x.p = self.y.p }
+}
+trait Go { fn go(self) }
+impl Go for Both { fn go(self) { of_a_tuple((self.x, self.y)) } }
+
+fn short(x: Ref<Shelf>) {
+    provide Alloc = Arena.new(1000)
+    let y = shelf(3)
+    a_field(x, y)
+    a_whole(x, y)
+    a_new_one(x, y)
+    part_of_it(x, y)
+    twice(x, y)
+    given(x, y.p)
+    as_method_does(Both { x, y })
+    of_a_tuple((x, y))
+    of_a_list([x, y])
+    through([x, y])
+    Both { x, y }.go()
+    back((y, x))
+}
+fn short_row(x: Ref<[usize]>) {
+    provide Alloc = Arena.new(1000)
+    a_plain_view(x, row(3))
+}
+fn of_a_callback(x: Ref<Shelf>, b: fn() -> Ref<Shelf>) { of_a_tuple((x, b())) }
+
+fn main() {}

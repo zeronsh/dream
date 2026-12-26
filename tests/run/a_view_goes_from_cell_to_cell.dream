@@ -1,0 +1,55 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Shelf { p: [usize], n: usize = 0 }
+struct Both { x: Ref<Shelf>, y: Ref<Shelf> }
+
+fn shelf(n: usize) -> Ref<Shelf>
+    needs Alloc
+{
+    Ref.new(Shelf { p: [n, n + 1, n + 2].to_vec().leak() })
+}
+fn row(n: usize) -> Ref<[usize]>
+    needs Alloc
+{
+    let all: [usize] = [n, n + 1].to_vec().leak()
+    Ref.new(all)
+}
+
+fn a_field(x: Ref<Shelf>, y: Ref<Shelf>) { x.p = y.p }
+fn a_whole(x: Ref<Shelf>, y: Ref<Shelf>) { x.set(y.get()) }
+fn a_plain_view(x: Ref<[usize]>, y: Ref<[usize]>) { x.set(y.get()) }
+fn of_a_tuple(p: (Ref<Shelf>, Ref<Shelf>)) { p.0.p = p.1.p }
+fn of_a_list(all: [Ref<Shelf>]) { all[0].p = all[1].p }
+fn count(x: Ref<Shelf>, y: Ref<Shelf>) { x.n = y.p.len + y.p[0] }
+fn count_both(p: (Ref<Shelf>, Ref<Shelf>)) { p.0.n += p.1.p[1] }
+fn sum(x: Ref<Shelf>, y: Ref<Shelf>) -> usize { x.p[0] + y.p[0] }
+
+fn short(x: Ref<Shelf>) -> usize {
+    provide Alloc = Arena.new(1000)
+    let y = shelf(3)
+    let z = shelf(20)
+    count(x, y)
+    count_both((x, y))
+    a_field(y, z)
+    of_a_tuple((z, y))
+    of_a_list([y, z])
+    sum(x, y)
+}
+
+fn main() needs Alloc, Out {
+    let x = shelf(1)
+    Out.println("{short(x)} {x.n} {x.p[2]}")
+    let y = shelf(10)
+    a_field(x, y)
+    Out.println("{x.p[1]}")
+    a_whole(x, shelf(30))
+    Out.println("{x.p[1]}")
+    of_a_tuple((x, y))
+    Out.println("{x.p[2]}")
+    of_a_list([y, shelf(50)])
+    Out.println("{y.p[2]}")
+    let r = row(1)
+    a_plain_view(r, row(7))
+    Out.println("{r.get()[1]}")
+}

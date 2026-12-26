@@ -1230,7 +1230,7 @@ impl<'a> Checker<'a> {
             let hidden = hidden.filter(|_| self.props(op.ty) & props::REFS != 0).unwrap_or_default();
             if told != [0; 3] {
                 let stored = if self.is_shared(op.ty) { crate::shared::storable(self.p, self.props_for(op.ty), op.ty) } else { op.ty };
-                let told = if self.props(op.ty) & props::CHANNELS != 0 { [told[OWNED], told[TOP] | told[DEEP], told[DEEP]] } else { told };
+                let told = if stored != op.ty { [told[OWNED], told[TOP] | told[DEEP], told[DEEP]] } else { told };
                 let v = if self.props(stored) & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&told, stored, &site, false) };
                 if !v.is_none() && self.may_fill_cells(callee) {
                     self.share(i, v, self.span(e));
@@ -1244,14 +1244,16 @@ impl<'a> Checker<'a> {
                     self.share_behind(i, v, self.span(e));
                 }
             }
-            if self.props(op.ty) & (props::LINKS | props::GENERIC) == props::LINKS
+            let k = self.props(op.ty);
+            if k & (props::REFS | props::GENERIC) == props::REFS
+                && k & (props::LINKS | props::V1) != 0
                 && names_refs(i)
                 && (Builder { p: self.p, props: &mut self.s.props }).may_mix_cells(op.ty)
                 && self.fills_cells_on_its_own(callee)
             {
                 let known = self.diags.len();
                 if let Some(homes) = self.cells_of_two(&op) {
-                    self.link(&op, Val { owned: homes, ..Val::NONE }, self.span(e));
+                    self.link(&op, Val { owned: homes, deep: homes, ..Val::NONE }, self.span(e));
                 }
                 if self.diags.len() == known {
                     let parts = self.parts_in_one_argument(op.val);

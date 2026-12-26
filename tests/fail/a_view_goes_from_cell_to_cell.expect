@@ -1,0 +1,108 @@
+error[E0505]: this stores a view from `p` in `x`, which the caller keeps
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:25:39
+   |
+25 | fn given(x: Ref<Shelf>, p: [usize]) { x.p = p }
+   |                                       ^^^^^^^
+   = the signature has to say it: `from p` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn given(x: Ref<Shelf> from p, p: [usize]) { x.p = p }
+
+error[E0505]: this stores a view from `self` in `self`, which the caller keeps
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:36:34
+   |
+36 | impl Go for Both { fn go(self) { of_a_tuple((self.x, self.y)) } }
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the declaration of the method has to say that `self` may hold views of it: `from self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0520]: this puts what `x` holds in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:41:5
+   |
+41 |     a_field(x, y)
+   |     ^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts what `x` holds in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:42:5
+   |
+42 |     a_whole(x, y)
+   |     ^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts what `x` holds in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:43:5
+   |
+43 |     a_new_one(x, y)
+   |     ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts what `x` holds in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:44:5
+   |
+44 |     part_of_it(x, y)
+   |     ^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts what `x` holds in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:45:5
+   |
+45 |     twice(x, y)
+   |     ^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Both`, and both may not live equally long
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:47:5
+   |
+47 |     as_method_does(Both { x, y })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `(Ref<Shelf>, Ref<Shelf>)`, and both may not live equally long
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:48:5
+   |
+48 |     of_a_tuple((x, y))
+   |     ^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:49:5
+   |
+49 |     of_a_list([x, y])
+   |     ^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:50:5
+   |
+50 |     through([x, y])
+   |     ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Both`, and both may not live equally long
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:51:5
+   |
+51 |     Both { x, y }.go()
+   |     ^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `(Ref<Shelf>, Ref<Shelf>)`, and both may not live equally long
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:52:5
+   |
+52 |     back((y, x))
+   |     ^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts what `x` holds in a cell behind a `Ref<[usize]>`, and both may not live equally long
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:56:5
+   |
+56 |     a_plain_view(x, row(3))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0505]: this stores a view from `b` in `x`, which the caller keeps
+  --> tests/fail/a_view_goes_from_cell_to_cell.dream:58:58
+   |
+58 | fn of_a_callback(x: Ref<Shelf>, b: fn() -> Ref<Shelf>) { of_a_tuple((x, b())) }
+   |                                                          ^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from b` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn of_a_callback(x: Ref<Shelf> from b, b: fn() -> Ref<Shelf>) { of_a_tuple((x, b())) }
+
+15 errors; `dream explain E0505` tells more
