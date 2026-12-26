@@ -152,7 +152,7 @@ fn mutant(c: &Case) -> Result<(), String> {
         return Ok(());
     }
     run_fast_with(&k.module, k.entry, &mut k.mem.clone(), 1_000_000);
-    check_native(&k, &run_fast)
+    check_native(&k, &run_fast).or_else(|e| if run(&k.module, k.entry, &k.mem, FUZZ_LIMITS).loaded_undefined { Ok(()) } else { Err(e) })
 }
 
 fn bench(path: &str, n: u64) {
