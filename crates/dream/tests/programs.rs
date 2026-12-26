@@ -3,7 +3,9 @@ mod common;
 use common::cases::*;
 use common::modes;
 use dream_base::par::par_map;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 const UNFINISHED: &str = "not part of this compiler yet";
 
@@ -260,18 +262,133 @@ fn is_beside_a_link_kept_as_text(path: &Path) -> bool {
     path.parent().unwrap().read_dir().unwrap().any(|e| is_link(&e.unwrap().path()))
 }
 
+const CHECKED_TOGETHER: usize = 100;
+const ENOUGH_TO_STOP: usize = 8;
+
+fn settings_of(path: &Path) -> [String; 2] {
+    let owner = path.ancestors().skip(1).take_while(|d| *d != repository()).find(|d| d.join("dream.toml").exists());
+    ["dream.toml", "dream.lock"].map(|name| owner.and_then(|d| std::fs::read_to_string(d.join(name)).ok()).unwrap_or_default())
+}
+
+struct Together {
+    place: PathBuf,
+    programs: BTreeMap<String, PathBuf>,
+}
+
+impl Together {
+    fn new(place: PathBuf, [settings, lock]: &[String; 2], programs: &[PathBuf]) -> Together {
+        let _ = std::fs::remove_dir_all(&place);
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::write(place.join("dream.toml"), format!("[workspace]\nmembers = [\"programs\"]\n\n{settings}")).unwrap();
+        if !lock.is_empty() {
+            std::fs::write(place.join("dream.lock"), lock).unwrap();
+        }
+        let name = |p: &Path| p.strip_prefix(repository()).unwrap().with_extension("").to_str().unwrap().replace(['/', '\\'], "~");
+        let together = Together { place, programs: programs.iter().map(|p| (name(p), p.clone())).collect() };
+        for (name, path) in &together.programs {
+            let mut text = std::fs::read_to_string(path).unwrap();
+            if !text.lines().any(|l| l.trim_start_matches("pub ").starts_with("fn main(")) {
+                text.push_str("\nfn main() {}\n");
+            }
+            let within = path.parent().unwrap();
+            let is_named = |p: &Path| text.lines().any(|l| l.trim_start_matches("pub ").strip_prefix("use ").is_some_and(|l| l.split(['.', ' ']).next() == p.file_stem().unwrap().to_str()));
+            let beside: Vec<PathBuf> = std::fs::read_dir(within).unwrap().map(|e| e.unwrap().path()).filter(|p| p != path && p.extension().is_some_and(|e| e == "dream")).collect();
+            let modules = if path.ends_with("main.dream") { cases(within.to_str().unwrap(), "dream", false) } else if beside.iter().any(|p| is_named(p)) { beside } else { vec![] };
+            for module in modules {
+                let copy = together.folder(name).join(module.strip_prefix(within).unwrap());
+                std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+                std::fs::copy(module, copy).unwrap();
+            }
+            std::fs::create_dir_all(together.folder(name)).unwrap();
+            std::fs::write(together.folder(name).join("main.dream"), text).unwrap();
+        }
+        together
+    }
+
+    fn folder(&self, name: &str) -> PathBuf {
+        self.place.join("programs").join(name)
+    }
+
+    fn check(&self, flags: &[&str]) -> Ran {
+        compiler(&[&["check", "--release", "--no-cache", "--locked", "--accept-assume", self.place.to_str().unwrap()], flags].concat())
+    }
+
+    fn named_in_errors(&self) -> Option<Vec<String>> {
+        let plain = self.check(&[]);
+        let proven = if plain.exit == 0 { self.check(&["--check-proofs"]) } else { Ran { stderr: String::new(), ..plain } };
+        if proven.exit == 0 {
+            return (proven.stderr != plain.stderr).then(Vec::new);
+        }
+        let errors = plain.stderr + &proven.stderr;
+        let of_errors = errors.split("\n\n").filter(|told| told.trim_start().starts_with("error"));
+        let places = of_errors.flat_map(str::lines).filter(|l| l.contains("--> ")).flat_map(|l| l.split(['/', '\\']));
+        Some(places.filter(|n| self.programs.contains_key(*n)).map(str::to_owned).collect())
+    }
+}
+
+fn proofs_hold_alone(path: &Path) -> Verdict {
+    let checked = |flags: &[&str]| compiler(&[&["check", "--release", "--no-cache", "--locked", path.to_str().unwrap()], flags].concat());
+    let (plain, proven) = (checked(&[]), checked(&["--check-proofs"]));
+    if plain.exit == proven.exit && plain.stderr == proven.stderr {
+        return Verdict::Passed;
+    }
+    Verdict::Failed(format!("{} with --check-proofs:\n{}instead of:\n{}", path.display(), proven.stderr, plain.stderr))
+}
+
+fn whose_proofs_do_not_hold_together(place: &Path, settings: &[String; 2], programs: &[PathBuf], failures: &Mutex<Vec<String>>) -> Vec<PathBuf> {
+    if failures.lock().unwrap().len() >= ENOUGH_TO_STOP {
+        return vec![];
+    }
+    let mut together = Together::new(place.into(), settings, programs);
+    let mut aside = vec![];
+    while !together.programs.is_empty()
+        && let Some(wrong) = together.named_in_errors()
+    {
+        if wrong.is_empty() {
+            let left: Vec<PathBuf> = together.programs.into_values().collect();
+            if let [one] = &left[..] {
+                match proofs_hold_alone(one) {
+                    Verdict::Failed(why) => failures.lock().unwrap().push(why),
+                    _ => aside.push(one.clone()),
+                }
+                return aside;
+            }
+            aside.extend(left.chunks(left.len().div_ceil(2)).flat_map(|half| whose_proofs_do_not_hold_together(place, settings, half, failures)));
+            return aside;
+        }
+        for name in wrong {
+            let _ = std::fs::remove_dir_all(together.folder(&name));
+            aside.extend(together.programs.remove(&name));
+        }
+    }
+    aside
+}
+
 #[test]
 fn every_proof_holds_before_an_independent_checker() {
-    let all = ["tests", "examples", "bench"].into_iter().flat_map(|d| cases(d, "dream", false));
-    let all: Vec<PathBuf> = all.filter(|p| ["tests/prove", "tests/fail"].iter().all(|d| !p.starts_with(repository().join(d))) && !belongs_to_a_program(p) && !(cfg!(windows) && is_beside_a_link_kept_as_text(p))).collect();
-    summarize("programs with checked proofs", &all, |path| {
-        let checked = |flags: &[&str]| compiler(&[&["check", "--release", "--no-cache", "--locked", path.to_str().unwrap()], flags].concat());
-        let (plain, proven) = (checked(&[]), checked(&["--check-proofs"]));
-        if plain.exit == proven.exit && plain.stderr == proven.stderr {
-            return Verdict::Passed;
-        }
-        Verdict::Failed(format!("{} with --check-proofs:\n{}instead of:\n{}", path.display(), proven.stderr, plain.stderr))
+    let filter = std::env::var("DREAM_TEST").unwrap_or_default();
+    let all = ["tests", "examples", "bench"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(|p| p.to_str().unwrap().contains(&filter));
+    let all = all.filter(|p| ["tests/prove", "tests/fail"].iter().all(|d| !p.starts_with(repository().join(d))) && !belongs_to_a_program(p) && !(cfg!(windows) && is_beside_a_link_kept_as_text(p)));
+    let is_a_project = |p: &PathBuf| p.ends_with("main.dream") && ["dream.toml", "dream.proofs"].iter().any(|name| p.with_file_name(name).exists());
+    let (mut alone, others): (Vec<PathBuf>, Vec<PathBuf>) = all.partition(is_a_project);
+    let mut groups: BTreeMap<[String; 2], Vec<PathBuf>> = BTreeMap::new();
+    for path in others {
+        groups.entry(settings_of(&path)).or_default().push(path);
+    }
+    let groups: Vec<_> = groups.iter().flat_map(|(settings, paths)| paths.chunks(CHECKED_TOGETHER).map(move |c| (settings, c))).collect();
+    let failures = Mutex::new(vec![]);
+    let aside = par_map(groups.len(), 1, |i| {
+        let place = scratch().join(format!("proofs-{i}"));
+        let aside = whose_proofs_do_not_hold_together(&place, groups[i].0, groups[i].1, &failures);
+        let _ = std::fs::remove_dir_all(&place);
+        aside
     });
+    let (aside, failures) = (aside.concat(), failures.into_inner().unwrap());
+    assert!(failures.is_empty(), "{} programs failed, the others were not all looked at\n\n{}", failures.len(), failures.join("\n\n"));
+    println!("{} programs checked together in {} groups, {} alone", groups.iter().map(|g| g.1.len()).sum::<usize>() - aside.len(), groups.len(), alone.len() + aside.len());
+    alone.extend(aside);
+    alone.sort();
+    summarize("programs checked alone", &alone, proofs_hold_alone);
 }
 
 fn modules_that_fail_together(mode: &str) -> Vec<PathBuf> {
