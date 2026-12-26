@@ -224,6 +224,7 @@ fn metal_goes_on_leaves_and_returns_where_it_happens() {
 fn a_walk_through_a_grid_asks_once_a_turn_and_ends_with_its_answer() {
     const LOOP_MERGE: u16 = 246;
     const SELECTION_MERGE: u16 = 247;
+    const RETURN: u16 = 253;
     let dir = folder("grid", &repository().join("tests/foreign/linux"));
     std::fs::write(dir.join("grid.dream"), include_str!("data/grid.dream")).unwrap();
     let built = good(dream(&dir, &["build", "-O", "--accept-assume", "--emit=ir", "--target=x86_64-linux", "grid.dream", "-o", "grid"]), "grid");
@@ -232,7 +233,7 @@ fn a_walk_through_a_grid_asks_once_a_turn_and_ends_with_its_answer() {
     let loops: Vec<usize> = (0..made[0].len()).filter(|k| made[0][*k] == LOOP_MERGE).collect();
     let within = &made[0][loops[0]..];
     let count = |some: &dyn Fn(u16) -> bool| within.iter().filter(|o| some(**o)).count();
-    assert_eq!((loops.len(), count(&|o| o == SELECTION_MERGE), count(&|o| (170..=179).contains(&o))), (1, 5, 4), "loops, conditions, comparisons of whole numbers");
+    assert_eq!((loops.len(), count(&|o| o == SELECTION_MERGE), count(&|o| (170..=179).contains(&o)), count(&|o| o == RETURN)), (1, 5, 4, 3), "loops, conditions, comparisons of whole numbers, ends");
 }
 
 #[test]

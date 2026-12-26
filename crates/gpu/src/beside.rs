@@ -106,7 +106,7 @@ fn asked_again(f: &mut Function, to: Block, v: Value, used: &[u32], depth: u32) 
     f.insts[made].first
 }
 
-pub fn ask_beside_a_way_out(f: &mut Function) {
+pub fn ask_beside_a_way_out(f: &mut Function, asks_again: bool) {
     loop {
         let cfg = Cfg::compute(f);
         let loops = Loops::compute(f, &cfg);
@@ -122,9 +122,15 @@ pub fn ask_beside_a_way_out(f: &mut Function) {
         let sides = [leaves(&mut b, &first), leaves(&mut b, &second)];
         let cond = b.bin(BinOp::Or, sides[0], sides[1]);
         f.blocks[at].term = Term::Br { cond, then: Target { block: which, args: Default::default() }, els: second.on, hint: Hint::None };
-        let again = asked_again(f, which, first.cond, &used, 0);
-        let mut b = Builder::at(f, which);
-        let stays = leaves(&mut b, &Way { cond: again, is_turned: !first.is_turned, ..first });
-        f.blocks[which].term = Term::Br { cond: stays, then: second.out, els: first.out, hint: Hint::None };
+        let term = if asks_again {
+            let again = asked_again(f, which, first.cond, &used, 0);
+            let mut b = Builder::at(f, which);
+            let stays = leaves(&mut b, &Way { cond: again, is_turned: !first.is_turned, ..first });
+            Term::Br { cond: stays, then: second.out, els: first.out, hint: Hint::None }
+        } else {
+            let (then, els) = if first.is_turned { (second.out, first.out) } else { (first.out, second.out) };
+            Term::Br { cond: first.cond, then, els, hint: Hint::None }
+        };
+        f.blocks[which].term = term;
     }
 }

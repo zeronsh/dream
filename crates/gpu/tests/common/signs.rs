@@ -101,7 +101,7 @@ impl Text {
             let scale = self.r.pick(&[1, 2, 4, 4, 8]);
             let sum: Vec<i64> = far.iter().zip(&x.all).map(|(a, b)| a.wrapping_add(b.wrapping_mul(scale))).collect();
             let (least, most) = (*sum.iter().min()?, *sum.iter().max()?);
-            if x.all.iter().any(|v| v.abs() > 1 << 20) || most - least + size > room {
+            if x.all.iter().any(|v| v.unsigned_abs() > 1 << 20) || most - least + size > room {
                 return if part == 0 { None } else { Some((at, 0)) }.filter(|_| far.iter().all(|x| *x >= 0 && x + size <= room));
             }
             let step = if self.r.chance(80) { size } else { 1 };

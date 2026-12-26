@@ -4,7 +4,9 @@ use common::slices::{Said, generate, plainly, two_places};
 use common::{Programs, Engine, Way, can_run, elements_fill_words, plain, run_on, singled, tamed};
 use dream_interp::diff::{Campaign, check_native};
 use dream_interp::fuzz::Case;
-use dream_ir::verify;
+use dream_gpu::{Target, Tongue, Vulkan};
+use dream_ir::cfg::{Cfg, LoopId, Loops};
+use dream_ir::{Term, verify};
 use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
@@ -255,6 +257,20 @@ b3:
   ret
 }
 ";
+
+#[test]
+fn metal_and_direct_ask_a_check_with_the_end_of_the_loop() {
+    let p = functions::kernel_of(ASKED_BESIDE_THE_END, &[]);
+    let cards = [Target::Text(Tongue::Metal), Target::Direct { exact: true }, Target::Vulkan(Vulkan::default()), Target::Text(Tongue::Wgsl)];
+    let asked = cards.map(|to| {
+        let ready = functions::made_ready(&p, &to).unwrap();
+        let f = ready.function();
+        let cfg = Cfg::compute(f);
+        let loops = Loops::compute(f, &cfg);
+        loops.loops[LoopId(0)].blocks.iter().filter(|b| matches!(f.blocks[**b].term, Term::Br { .. })).count()
+    });
+    assert_eq!(asked, [1, 1, 2, 2], "questions within the loop, by Metal, Direct3D, Vulkan and the browser");
+}
 
 #[test]
 fn a_check_beside_the_end_of_a_loop_tells_what_came_first() {

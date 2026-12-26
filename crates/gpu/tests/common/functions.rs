@@ -1,6 +1,6 @@
 use super::{Engine, on_card, plain, tamed};
 use dream_base::Span;
-use dream_gpu::{Access, Code, Fails, Input, Interface, Output, Stage, Target, Tongue, joined, ready};
+use dream_gpu::{Access, Code, Fails, Input, Interface, Ready, Output, Stage, Target, Tongue, joined, ready};
 use dream_interp::rng::Rng;
 use dream_interp::{Limits, Machine, NoHost, Outcome};
 use dream_ir::*;
@@ -676,12 +676,23 @@ pub struct Written {
     troubles: Vec<(TrapCode, Span)>,
 }
 
-pub fn written(p: &Program, to: Tongue) -> Result<Written, String> {
-    let given = Input::Given;
+fn inputs_of(p: &Program) -> Vec<Input> {
     let cells = Input::Buffer { place: 1, access: if p.writes_cells { Access::Writes } else { Access::Reads }, size: p.cells.len() as u32 / (CELLS + 1) };
-    let inputs = if p.is_picture { vec![cells, given] } else { vec![Input::Buffer { place: 0, access: Access::Writes, size: 4 }, cells, given] };
+    if p.is_picture { vec![cells, Input::Given] } else { vec![Input::Buffer { place: 0, access: Access::Writes, size: 4 }, cells, Input::Given] }
+}
+
+fn joined_for(p: &Program, target: &Target) -> Result<Module, String> {
+    joined(&p.module, p.entry, &inputs_of(p), &|own, _| own, target, if p.is_picture { Fails::Drops } else { Fails::Tells }).map_err(|e| e.message)
+}
+
+pub fn made_ready(p: &Program, target: &Target) -> Result<Ready, String> {
+    ready(&joined_for(p, target)?, p.entry, target).map_err(|e| e.message)
+}
+
+pub fn written(p: &Program, to: Tongue) -> Result<Written, String> {
+    let inputs = inputs_of(p);
     let target = Target::Text(to);
-    let m = joined(&p.module, p.entry, &inputs, &|own, _| own, &target, if p.is_picture { Fails::Drops } else { Fails::Tells }).map_err(|e| e.message)?;
+    let m = joined_for(p, &target)?;
     verify::module(&m).unwrap_or_else(|e| panic!("joined, it is malformed: {e}\n{}\nfrom\n{}", m, p.module));
     let mut now = ready(&m, p.entry, &Target::Text(to)).map_err(|e| e.message)?;
     if p.is_picture {

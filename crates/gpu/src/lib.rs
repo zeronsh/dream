@@ -402,7 +402,7 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
     past::ask_for_the_last_past_the_end(f);
     past::ask_what_ends_past_the_words(f);
     numbers::carry_as_numbers(f);
-    if for_metal {
+    if *to != Target::Text(Tongue::Wgsl) {
         ends::return_from_loops(f);
     }
     ends::end_where_it_is_left(f);
@@ -413,8 +413,8 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
     checks::either(f, bounds::asks_the_same_values);
     bounds::ask_once(f);
     bounds::add_before_loops(f);
-    if for_metal {
-        beside::ask_beside_a_way_out(f);
+    if for_metal || matches!(to, Target::Direct { .. }) {
+        beside::ask_beside_a_way_out(f, for_metal);
     }
     bounds::leave_loops_straight(f);
     tree::settle_edges(f);
