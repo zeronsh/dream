@@ -21,7 +21,7 @@ fn calls(first: &str, of: &str) -> String {
 
 impl Place {
     fn new(name: &str) -> Place {
-        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("proofs").join(name);
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("kept-proofs").join(name);
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         Place(folder)
