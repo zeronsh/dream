@@ -1,0 +1,371 @@
+use std.iter.unzip
+
+fn names(l: [u32]) -> usize
+    needs Alloc
+{
+    let all = l.iter().map(|n| "<{n}>".to_string()).join(",")
+    all.len
+}
+
+test "join" {
+    provide Alloc = Heap {}
+    expect names([1, 2, 3]) == 11
+}
+
+test "join of a list" {
+    provide Alloc = Heap {}
+    let v = [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).collect()
+    expect v.join(",").len == 11
+}
+
+test "join moved list" {
+    provide Alloc = Heap {}
+    let v = [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).collect()
+    expect (move v).iter().join(",").len == 11
+}
+
+test "count" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).count() == 3
+}
+
+test "by hand" {
+    provide Alloc = Heap {}
+    var n = 0usize
+    for x in [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()) { n += x.len }
+    expect n == 9
+}
+
+test "min" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).min()?.len == 3
+}
+
+test "max" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).max()?.len == 3
+}
+
+test "min_by_key len" {
+    provide Alloc = Heap {}
+    expect [3, 2, 1u32].iter().map(|n| "<{n}>".to_string()).min_by_key(|t| t.len)?.len == 3
+}
+
+test "max_by_key text" {
+    provide Alloc = Heap {}
+    expect [3, 2, 1u32].iter().max_by_key(|n| "<{n}>".to_string())? == 3
+}
+
+test "min_by_key text" {
+    provide Alloc = Heap {}
+    expect [3, 2, 1u32].iter().min_by_key(|n| "<{n}>".to_string())? == 1
+}
+
+test "min_by" {
+    provide Alloc = Heap {}
+    expect [3, 2, 1u32].iter().map(|n| "<{n}>".to_string()).min_by(|a, b| a.cmp(b))?.len == 3
+}
+
+test "max_by" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).max_by(|a, b| a.cmp(b))?.len == 3
+}
+
+test "any" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).any(|t| t == "<3>")
+}
+
+test "all" {
+    provide Alloc = Heap {}
+    expect ![1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).all(|t| t != "<3>")
+}
+
+test "find" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).find(|t| t == "<2>")?.len == 3
+}
+
+test "position" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).position(|t| t == "<2>")? == 1
+}
+
+test "contains" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).contains("<2>".to_string())
+}
+
+test "last" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).last()?.len == 3
+}
+
+test "first" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).first()?.len == 3
+}
+
+test "nth" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).nth(1)?.len == 3
+}
+
+test "fold number" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).fold(0usize, |n, t| n + t.len) == 9
+}
+
+test "fold text" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32]
+        .iter()
+        .map(|n| "<{n}>".to_string())
+        .fold(String.new(), |a, t| "{a}{t}").len == 9
+}
+
+test "reduce" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).reduce(|a, t| "{a}{t}")?.len == 9
+}
+
+test "reduce keeps one" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).reduce(|a, t| if a < t {
+        move t
+    } else {
+        move a
+    })?.len == 3
+}
+
+test "each" {
+    provide Alloc = Heap {}
+    var n = 0usize
+    [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).each(|t| n += t.len)
+    expect n == 9
+}
+
+test "cmp" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32]
+        .iter()
+        .map(|n| "<{n}>".to_string())
+        .cmp([1, 2, 4u32].iter().map(|n| "<{n}>".to_string())) is Less
+}
+
+test "eq" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32]
+        .iter()
+        .map(|n| "<{n}>".to_string())
+        .eq([1, 2, 3u32].iter().map(|n| "<{n}>".to_string()))
+}
+
+test "is_sorted" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).is_sorted()
+}
+
+test "filter" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).filter(|t| t == "<2>").count() == 1
+}
+
+test "filter collect" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).filter(|t| t == "<2>").collect().len ==
+        1
+}
+
+test "filter_map" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32]
+        .iter()
+        .map(|n| "<{n}>".to_string())
+        .filter_map(|t| if t == "<2>" { None } else { Some("{t}!".to_string()) })
+        .count() == 2
+}
+
+test "map again" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).map(|t| t.len).sum() == 9
+}
+
+test "skip" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).skip(1).count() == 2
+}
+
+test "take" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).take(2).count() == 2
+}
+
+test "take_while" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).take_while(|t| t < "<2>").count() == 1
+}
+
+test "skip_while" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).skip_while(|t| t < "<2>").count() == 2
+}
+
+test "step_by" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).step_by(2).count() == 2
+}
+
+test "zip shorter right" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).zip([1, 2u32].iter()).count() == 2
+}
+
+test "zip shorter left" {
+    provide Alloc = Heap {}
+    expect [1, 2u32].iter().zip([1, 2, 3u32].iter().map(|n| "<{n}>".to_string())).count() == 2
+}
+
+test "enumerate" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).enumerate().count() == 3
+}
+
+test "chain" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32]
+        .iter()
+        .map(|n| "<{n}>".to_string())
+        .chain([1u32].iter().map(|n| "<{n}>".to_string()))
+        .count() == 4
+}
+
+test "inspect" {
+    provide Alloc = Heap {}
+    var n = 0usize
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).inspect(|t| n += t.len).count() == 3 &&
+        n == 9
+}
+
+test "scan" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32]
+        .iter()
+        .map(|n| "<{n}>".to_string())
+        .scan(0usize, |mut s, t| { s += t.len; Some(s) })
+        .last()? == 9
+}
+
+test "peekable" {
+    provide Alloc = Heap {}
+    var it = [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).peekable()
+    expect it.peek()? == "<1>"
+    expect it.count() == 3
+}
+
+test "chunks" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).chunks(2).count() == 2
+}
+
+test "partition" {
+    provide Alloc = Heap {}
+    let (a, b) = [1, 2, 3u32].iter().map(|n| "<{n}>".to_string()).partition(|t| t == "<2>")
+    expect a.len == 1 && b.len == 2
+}
+
+test "unzip" {
+    provide Alloc = Heap {}
+    let (a, b) = unzip([1, 2, 3u32].iter().map(|n| ("<{n}>".to_string(), "{n}".to_string())))
+    expect a.len == 3 && b.len == 3
+}
+
+test "flat_map" {
+    provide Alloc = Heap {}
+    expect [1, 2, 3u32].iter().flat_map(|n| (0..n).iter().map(|k| "{k}".to_string())).count() == 6
+}
+
+use std.btree.{BTree, SortedSet}
+
+use std.collections.Deque
+
+fn texts(n: u32) -> Iter<String>
+    needs Alloc
+{
+    for i in 0..n { yield "<{i % 3}>" }
+}
+
+test "to_set" { provide Alloc = Heap {}; expect Set.from_iter(texts(6)).len == 3 }
+
+test "to_map" {
+    provide Alloc = Heap {};
+    let m = Map.from_iter(texts(6).map(|t| (t.clone(), t.clone())));
+    expect m.len == 3
+}
+
+test "extend" {
+    provide Alloc = Heap {};
+    var v: Vec<String> = [];
+    v.extend_iter(texts(6));
+    expect v.len == 6
+}
+
+test "sorted set" { provide Alloc = Heap {}; expect SortedSet.from_iter(texts(6)).len() == 3 }
+
+test "btree" {
+    provide Alloc = Heap {};
+    expect BTree.from_iter(texts(6).map(|t| (t.clone(), t.clone()))).len() == 3
+}
+
+test "deque" { provide Alloc = Heap {}; expect Deque.from_iter(texts(6)).len == 6 }
+
+test "min of boxed" {
+    provide Alloc = Heap {};
+    expect texts(4).map(|t| Box.new(move t)).filter(|t| t.len > 3).count() == 0
+}
+
+test "lists" {
+    provide Alloc = Heap {};
+    expect texts(4).map(|t| [move t]).filter(|t| t.len > 3).count() == 0
+}
+
+fn long(move it: Iter<String>) -> usize {
+    var n = 0usize;
+    for t in move it { if t.len > 2 { n += 1 } };
+    n
+}
+
+test "own consumer" { provide Alloc = Heap {}; expect long(texts(5).skip(1)) == 4 }
+
+fn odd<T>(move it: Iter<T>) -> Iter<T> {
+    var k = false;
+    for t in move it { k = !k; if k { yield t } }
+}
+
+test "own adapter" { provide Alloc = Heap {}; expect odd(texts(5)).count() == 3 }
+
+test "own adapter twice" { provide Alloc = Heap {}; expect odd(odd(texts(9)).skip(1)).count() == 2 }
+
+struct Walk { n: u32, at: u32 }
+
+impl Iter<String> for Walk {
+    fn next(mut self) -> Option<String> {
+        if self.at == self.n { return None };
+        self.at += 1;
+        Some(String.new())
+    }
+}
+
+test "next by hand" {
+    provide Alloc = Heap {};
+    expect Walk { n: 4, at: 0 }.filter(|t| t != "2").count() == 4
+}
+
+test "recursion" { provide Alloc = Heap {}; expect deep(3).filter(|t| t.len > 1).count() == 0 }
+
+fn deep(n: u32) -> Iter<String>
+    needs Alloc
+{
+    yield "{n}";
+    if n > 0 { for t in deep(n - 1) { yield t }; for t in deep(n - 1) { yield t } }
+}

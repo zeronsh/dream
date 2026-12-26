@@ -1230,6 +1230,9 @@ impl<'a> Checker<'a> {
                 self.runs_within(v, self.ty(iter), iter);
                 held.val = v;
                 item.val = self.items_for(pat, v, self.ty(iter));
+                if mode != Mode::Mut && self.homes.is_some() && self.reach {
+                    self.note_made(iter, item.val.home);
+                }
                 let made = item.val.all(&mut self.s.sets);
                 if let Some(given) = self.item_given_by(self.ty(iter)).filter(|t| self.props(*t) & (props::REFS | props::CHANNELS) != 0)
                     && self.may_be_made_by_a_callback(made)

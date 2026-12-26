@@ -184,7 +184,7 @@ pub struct Visit {
 
 #[derive(Clone, Copy, Debug)]
 pub enum YieldTo {
-    Body { frame: usize, env: u32, id: LoopId, pat: PatId, body: ExprId, cost: u32 },
+    Body { frame: usize, env: u32, id: LoopId, pat: PatId, body: ExprId, cost: u32, ours: bool },
     Collect { items: Addr, stride: u32, count: Var, want: u32, scope: usize },
     State,
 }

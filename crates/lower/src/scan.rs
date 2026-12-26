@@ -300,7 +300,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
         s.from_here(b.value.0, false);
     }
     s.pin_what_holds_pinned_parts();
-    s.info.plain = s.info.yields == 0 && !is_by_hand(b);
+    s.info.plain = !is_by_hand(b);
     let asks = s.info.yields == 0 && crate::hands::is_ours(p, d) && !p.frees_by_hand(d) && !disposes(b);
     if asks {
         s.info.asked = crate::hands::called(b).collect();

@@ -1,0 +1,33 @@
+fn kept<T>(move xs: Iter<T>, keep: fn(T) -> bool) -> Iter<T> {
+    for x in move xs {
+        if keep(x) { yield x }
+    }
+}
+
+fn kept_two<T>(move xs: Iter<T>, keep: fn(T) -> bool) -> Iter<T> {
+    for x in move xs {
+        if !keep(x) { continue }
+        yield x
+    }
+}
+
+fn told(move xs: Iter<String>) -> Iter<String> {
+    for x in move xs {
+        if x.len > 100 { yield x }
+    }
+}
+
+test "an adapter of ones own" {
+    provide Alloc = Heap {}
+    expect kept([1, 2, 3u32].iter().map(|n| "<{n}>".to_string()), |t| t.len > 5).count() == 0
+}
+
+test "an adapter twice" {
+    provide Alloc = Heap {}
+    expect kept_two([1, 2, 3u32].iter().map(|n| "<{n}>".to_string()), |t| t.len > 5).count() == 0
+}
+
+test "an adapter with a list" {
+    provide Alloc = Heap {}
+    expect told([1, 2, 3u32].iter().map(|n| "<{n}>".to_string())).count() == 0
+}

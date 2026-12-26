@@ -20,12 +20,14 @@ struct Consumer {
     owned: bool,
     rest: Option<Var>,
     lent: ExprId,
+    ours: bool,
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn for_loop(&mut self, e: ExprId) {
         let ExprKind::For { id, pat, iter, source, mode, body, invariants } = self.kind(e) else { panic!("not a loop") };
-        let c = Consumer { id, pat, body, invariants, owned: mode != Mode::Mut, rest: None, lent: if mode == Mode::Mut && matches!(source, IterSource::Slice | IterSource::Array) { iter } else { ExprId::NONE } };
+        let ours = matches!(source, IterSource::Generator | IterSource::Next { .. }) && mode != Mode::Mut && self.gives_what_is_ours(iter);
+        let c = Consumer { id, pat, body, invariants, ours, owned: mode != Mode::Mut, rest: None, lent: if mode == Mode::Mut && matches!(source, IterSource::Slice | IterSource::Array) { iter } else { ExprId::NONE } };
         match source {
             IterSource::Range => self.for_range(c, iter),
             IterSource::Slice | IterSource::Array => {
@@ -113,7 +115,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if c.lent.is_some() {
             self.name_a_place(c.pat, c.lent, true);
         }
-        self.drop_unbound(c.rest.is_some(), c.pat, item, l, &[]);
+        self.drop_unbound(c.rest.is_some() || c.ours, c.pat, item, l, &[]);
         self.claim_all(&self.body().expr_lists[c.invariants]);
         let unit = self.lay(Ty::UNIT);
         self.push_scope(Scope::Loop { frame: self.fr, id: c.id, brk, cont: Some(cont), dst: None, lay: unit });
@@ -254,7 +256,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.for_next(c, p, l, None);
         }
         let env = self.frames[self.fr].env;
-        self.run_generator(k, YieldTo::Body { frame: self.fr, env, id: c.id, pat: c.pat, body: c.body, cost });
+        self.run_generator(k, YieldTo::Body { frame: self.fr, env, id: c.id, pat: c.pat, body: c.body, cost, ours: c.ours });
     }
     fn runs_in_place(&mut self, k: u32, cost: u32) -> bool {
         let Known::Iter { def, args, .. } = self.known[k as usize] else { panic!("iterating over a closure") };
@@ -296,14 +298,23 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.push_scope(Scope::Loop { frame, id, brk: Some(over), cont: None, dst: None, lay: unit });
         }
         let depth = self.scopes.len();
+        let lends = matches!(to, YieldTo::Body { ours: true, .. }) && !self.cx.has_its_own_alloc(def);
+        let ours = ours.filter(|_| !lends || !self.cx.info(def).plain);
         let given = ours.and_then(|of| self.keep_what_is_not_given(&mut params[0].0, of));
         let brk = if ours.is_some() { self.b.join(0) } else { over };
         self.push_scope(Scope::Body { join: Some(brk), dst: None, lay: unit });
         let ret = self.scopes.len() - 1;
         let (caller, span) = (self.fr, self.b.span);
         let out = self.frames[caller].out;
+        let env = if lends {
+            let of = self.env_find(self.cx.alloc_service());
+            self.env_push(env, of.service, of.ty, of.addr)
+        } else {
+            env
+        };
         let frame = self.new_frame(def, args, env, ret, out);
         self.go(frame);
+        self.frames[self.fr].is_lent = lends;
         self.frames[self.fr].yields = Some(to);
         self.frames[self.fr].given = given;
         self.active.push(def);
@@ -326,6 +337,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.scopes.pop();
         }
         self.b.seal(over);
+    }
+    fn gives_what_is_ours(&mut self, iter: ExprId) -> bool {
+        self.frees_here() && !self.is_seen_by_a_pointer(iter) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(iter))
     }
     fn keep_what_is_not_given(&mut self, list: &mut Bind, (frame, env): (usize, u32)) -> Option<Var> {
         list.place = if list.lay.ssa {
@@ -357,7 +371,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let to = self.frames[self.fr].yields.expect("yield outside of a generator");
         let l = self.lay_of(v);
         match to {
-            YieldTo::Body { frame, env, id, pat, body, .. } => {
+            YieldTo::Body { frame, env, id, pat, body, ours, .. } => {
                 let p = self.eval(v, None);
                 if self.b.dead() {
                     return;
@@ -367,7 +381,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let here = (self.fr, self.b.span);
                 let old = std::mem::replace(&mut self.frames[frame].env, env);
                 self.go(frame);
-                self.consume(Consumer { id, pat, body, invariants: dream_base::List::EMPTY, owned: true, rest: None, lent: ExprId::NONE }, p, l, true, None, cont);
+                self.consume(Consumer { id, pat, body, invariants: dream_base::List::EMPTY, owned: true, rest: None, lent: ExprId::NONE, ours }, p, l, true, None, cont);
                 self.frames[frame].env = old;
                 self.go(here.0);
                 self.b.span = here.1;

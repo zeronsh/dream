@@ -18,6 +18,7 @@ pub enum Lends {
 #[derive(Default, PartialEq)]
 pub(crate) struct LetGo {
     values: Vec<Ty>,
+    iterators: Vec<Ty>,
     calls: Vec<(DefId, Tys)>,
 }
 
@@ -33,7 +34,7 @@ impl Cx<'_> {
         }
         if self.has_its_own_alloc(d) { self.is_marked(d, args) } else { self.has_one_record_more(d, args, || self.declared_needs(d, args).len()) }
     }
-    fn has_its_own_alloc(&self, d: DefId) -> bool {
+    pub fn has_its_own_alloc(&self, d: DefId) -> bool {
         self.p.fns.get(&d).is_some_and(|s| s.needs.iter().any(|n| self.is_alloc(*n)))
     }
     fn is_marked(&self, d: DefId, args: Tys) -> bool {
@@ -85,6 +86,9 @@ impl Cx<'_> {
             if found.values.iter().any(|t| self.owns_in_place(self.mono(*t, args))) {
                 return true;
             }
+            if found.iterators.iter().any(|t| self.passes_over_what_owns(self.mono(*t, args))) {
+                return true;
+            }
             for (callee, given) in &found.calls {
                 let given = intern_tys(&given.iter().map(|t| self.mono(*t, args)).collect::<Vec<_>>());
                 let Some(next) = self.runs_in_place_of(*callee, given) else { continue };
@@ -94,6 +98,14 @@ impl Cx<'_> {
             }
         }
         false
+    }
+    fn passes_over_what_owns(&self, t: Ty) -> bool {
+        let TyKind::Opaque(_, args) = t.kind() else { return false };
+        args.iter().any(|t| match t.kind() {
+            TyKind::Opaque(..) => self.passes_over_what_owns(*t),
+            TyKind::Closure(..) => false,
+            _ => self.owns_in_place(*t),
+        })
     }
     pub(crate) fn runs_in_place_of(&self, callee: DefId, args: Tys) -> Option<(DefId, Tys)> {
         if !self.p.traits.contains_key(&self.p.defs[callee].parent) {
@@ -144,6 +156,12 @@ impl Cx<'_> {
                 ExprKind::Assign { place, .. } if is_new(&|h| h.is_ours(e)) => replaced.push(b.exprs[place].ty),
                 ExprKind::Match { scrut, .. } => ours(scrut),
                 ExprKind::Is(scrut, ..) => ours(scrut),
+                ExprKind::For { iter, pat, source: IterSource::Generator | IterSource::Next { .. }, .. } => {
+                    if is_new(&|h| h.is_ours(iter)) {
+                        found.iterators.push(b.exprs[iter].ty);
+                        replaced.push(b.pats[pat].ty);
+                    }
+                }
                 ExprKind::For { iter, .. } => ours(iter),
                 ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } if self.roles.freeing.contains_key(&def) => ours(b.args[args][0].value),
                 _ => {}
