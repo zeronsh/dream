@@ -20,6 +20,7 @@ mod places;
 mod pure;
 mod select;
 mod stmt;
+mod texts;
 mod viewed;
 
 use crate::cx::*;
