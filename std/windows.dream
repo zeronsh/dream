@@ -275,31 +275,37 @@ fn own_work() -> u64 {
 }
 
 fn may_work_until(end: u64) -> bool {
-    const LIMITS: usize = 9
     const TIME_OF_A_PROCESS: u64 = 2
+    let job = job_kept_at(JOB_OF_ITS_OWN, true)
+    job != 0 && is_limited(job, end, TIME_OF_A_PROCESS)
+}
+
+fn is_limited(job: usize, work: u64, more: u64) -> bool {
+    const LIMITS: usize = 9
     const OTHERS_STAY_OUT: u64 = 0x1000
-    let word = word_of_process(JOB_OF_ITS_OWN)
-    let known = word.load()
-    let job = if known != 0 {
-        known
-    } else {
-        windows_call("CreateJobObjectW@kernel32", [0, 0]) as usize
-    }
-    if job == 0 { return false }
     var limits = [0u64; 18]
-    limits[0] = end
-    limits[2] = TIME_OF_A_PROCESS | OTHERS_STAY_OUT
-    let is_set = windows_call("SetInformationJobObject@kernel32", [
+    limits[0] = work
+    limits[2] = OTHERS_STAY_OUT | more
+    let set = windows_call("SetInformationJobObject@kernel32", [
         job,
         LIMITS,
         slice_ptr(limits).address(),
         144
     ])
-    if known != 0 { return is_set as i32 != 0 }
-    let is_in = is_set as i32 != 0 &&
-        windows_call("AssignProcessToJobObject@kernel32", [job, THIS_PROCESS]) as i32 != 0
-    if is_in { word.store(job) } else { close(job) }
-    is_in
+    set as i32 != 0
+}
+
+fn job_kept_at(place: usize, joins: bool) -> usize {
+    let word = word_of_process(place)
+    if word.load() != 0 { return word.load() }
+    let job = windows_call("CreateJobObjectW@kernel32", [0, 0]) as usize
+    if job == 0 { return 0 }
+    if joins && windows_call("AssignProcessToJobObject@kernel32", [job, THIS_PROCESS]) as i32 == 0 {
+        close(job)
+        return 0
+    }
+    word.store(job)
+    job
 }
 
 pub fn end_process(code: usize) -> isize {
@@ -3740,22 +3746,9 @@ pub fn start_worker(section: usize, words: usize) -> isize {
 }
 
 fn job_of_workers() -> usize {
-    const LIMITS: usize = 9
     const ENDS_WITH_US: u64 = 0x2000
-    const OTHERS_STAY_OUT: u64 = 0x1000
-    let word = word_of_process(JOB_OF_WORKERS)
-    if word.load() != 0 { return word.load() }
-    let job = windows_call("CreateJobObjectW@kernel32", [0, 0]) as usize
-    if job == 0 { return 0 }
-    var limits = [0u64; 18]
-    limits[2] = ENDS_WITH_US | OTHERS_STAY_OUT
-    windows_call("SetInformationJobObject@kernel32", [
-        job,
-        LIMITS,
-        slice_ptr(limits).address(),
-        144
-    ])
-    word.store(job)
+    let job = job_kept_at(JOB_OF_WORKERS, false)
+    if job != 0 { is_limited(job, 0, ENDS_WITH_US) }
     job
 }
 
