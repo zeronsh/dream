@@ -80,6 +80,7 @@ pub(crate) const SCALAR: &[Pass] = &[
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
     control::THREAD,
+    fields::JOIN_FIELDS,
     memory::MEMORY,
     views::READ_IN_PLACE,
     ranges::RANGES,
