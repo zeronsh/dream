@@ -4,7 +4,7 @@ use crate::flow;
 use crate::path::{Path, Step};
 use crate::props::Props;
 use crate::sets::Set;
-use crate::{Asks, Borrow};
+use crate::{Asks, Borrow, Outcome};
 use dream_base::{BitSet, Diag, List, Symbol};
 use dream_thir::*;
 
@@ -24,6 +24,16 @@ pub struct Noticed {
     pub undisturbed: Undisturbed,
     pub copied_before: BitSet,
     pub parts_that_stay: BitSet,
+}
+
+impl Noticed {
+    pub(crate) fn of(out: &mut Outcome) -> Noticed {
+        let copied_before = std::mem::take(&mut out.copied_before);
+        match out.diags.iter().any(|d| d.is_error() && d.code != "E0519") {
+            true => Noticed { copied_before, ..Noticed::default() },
+            false => Noticed { undisturbed: std::mem::take(&mut out.undisturbed), copied_before, parts_that_stay: std::mem::take(&mut out.parts) },
+        }
+    }
 }
 
 impl Borrow<'_> {
@@ -49,11 +59,7 @@ impl Borrow<'_> {
     }
     pub fn noticed(&self, def: DefId) -> Noticed {
         let Some(body) = self.flows.bodies.body(def) else { return Noticed::default() };
-        let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks::default()));
-        match out.diags.iter().any(|d| d.is_error() && d.code != "E0519") {
-            true => Noticed { copied_before: out.copied_before, ..Noticed::default() },
-            false => Noticed { undisturbed: out.undisturbed, copied_before: out.copied_before, parts_that_stay: out.parts },
-        }
+        Noticed::of(&mut self.with_shared(|shared| crate::check_body(self.program, &self.flows, shared, def, body)))
     }
     fn homes_in(&self, def: DefId, body: &Body, lent_alloc: bool) -> Option<Homes> {
         let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { homes: true, lent_alloc, ..Asks::default() }));

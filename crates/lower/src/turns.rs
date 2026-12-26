@@ -419,7 +419,14 @@ impl<'a> Cx<'a> {
         })
     }
     pub fn noticed(&self, d: DefId) -> Arc<Noticed> {
-        once_for(&self.turns.noticed, d, || self.turns.regions.noticed(d))
+        let is_whole = || matches!((self.bodies.body(d), self.p.body(d)), (Some(a), Some(b)) if std::ptr::eq(a, b));
+        match self.shared.noticed.of(d).filter(|_| is_whole()) {
+            Some((known, reads)) => {
+                replay(reads);
+                known.clone()
+            }
+            None => once_for(&self.turns.noticed, d, || self.turns.regions.noticed(d)),
+        }
     }
     pub fn homes(&self, d: DefId) -> Arc<Option<Homes>> {
         once_for(&self.turns.homes, d, || self.turns.regions.homes(d))

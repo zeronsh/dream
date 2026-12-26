@@ -1,6 +1,7 @@
 use crate::abi::{self, FnAbi};
 use crate::made::Within;
 use crate::layout::*;
+use dream_borrow::Answers;
 use dream_base::hash::StableHasher;
 use dream_base::par::Queue;
 use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Hash128, SourceMap, Span, Symbol, sym};
@@ -154,6 +155,7 @@ pub type ConstKey = (DefId, Tys, u32);
 pub type Image = Result<Arc<crate::consts::ConstImage>, Arc<crate::consts::Failure>>;
 
 pub struct Shared {
+    pub(crate) noticed: Answers,
     pub(crate) layouts: [Mutex<FxHashMap<Ty, Lay>>; SHARDS],
     lazy: [Mutex<FxHashMap<Ty, Lay>>; SHARDS],
     handlers: BitSet,
@@ -320,7 +322,8 @@ fn handlers(p: &Program) -> (BitSet, BitSet) {
 }
 
 impl Shared {
-    pub(crate) fn take_in(&mut self, p: &Program, sources: &SourceMap, opts: Opts, only_bodies: bool) -> Vec<DefId> {
+    pub(crate) fn take_in(&mut self, p: &Program, noticed: Answers, sources: &SourceMap, opts: Opts, only_bodies: bool) -> Vec<DefId> {
+        self.noticed = noticed;
         if !only_bodies {
             (self.handlers, self.changing_handlers) = handlers(p);
             self.companions = companions(p);
@@ -388,6 +391,7 @@ impl<'a> Cx<'a> {
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts) -> Cx<'a> {
         let (handlers, changing_handlers) = handlers(p);
         let shared = Shared {
+            noticed: Answers::default(),
             layouts: Default::default(),
             lazy: Default::default(),
             handlers,
@@ -403,6 +407,10 @@ impl<'a> Cx<'a> {
             notes: Default::default(),
         };
         Cx::with(p, bodies, sources, opts, LangIds::load(p), Roles::of(p), Arc::new(shared), Tables::default())
+    }
+    pub(crate) fn knowing(mut self, noticed: Answers) -> Cx<'a> {
+        Arc::get_mut(&mut self.shared).unwrap().noticed = noticed;
+        self
     }
     pub(crate) fn begins_again(&mut self) -> bool {
         let heap = match self.opts.heap {

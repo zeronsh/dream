@@ -759,6 +759,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     let mut borrowed = std::mem::take(&mut found.borrowed);
     let mut stale: FxHashSet<DefId> = FxHashSet::default();
     let mut trusted = vec![];
+    let mut noticed = dream_borrow::Answers::default();
     let looked_at = with(unfinished);
     program.forget_what_rests_on(&looked_at, is_reshaped);
     let judged = judge.bodies(
@@ -769,6 +770,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             let mut t = timings.borrow_mut();
             let (again, new) = t.phase("borrow", || borrows.redo(program, &with(left_out), &around));
             t.work(again.len(), "bodies");
+            noticed = new.noticed;
             replace(&mut borrowed, &again, new.diags);
             if let Some(read) = read {
                 (read.renewed.borrowed, read.renewed.moves) = (again, new.moves);
@@ -826,7 +828,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     changed = with(&stale.iter().copied().collect::<Vec<_>>());
     let whole = Whole { o, first_file: 0, tested: 0, loaded, store, output, keep: false, shows_at_once: false, project: None, lacks_std: false, trails: None };
     if program.main != had_main {
-        return whole.lower(program, sources, first, timings).map(|b| Some(b.0));
+        return whole.lower(program, noticed, sources, first, timings).map(|b| Some(b.0));
     }
     let mut reads: Vec<Read> = changed.iter().map(|d| Read::body(*d)).chain(around.iter().map(|d| Read::around(*d))).collect();
     if program.tests != had_tests {
@@ -839,13 +841,13 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     let Generated { module, code, pieces, lowered, optimized } = match std::mem::replace(lowered, Lowered::Nothing) {
         Lowered::Program(generated) => Box::leak(generated),
         Lowered::Checked(kept) => {
-            if let Some(warnings) = timings.phase("lower", || kept.redo(program, sources, o.target, &changed, &headers, &reads, only_bodies)) {
+            if let Some(warnings) = timings.phase("lower", || kept.redo(program, std::mem::take(&mut noticed), sources, o.target, &changed, &headers, &reads, only_bodies)) {
                 tell(warnings);
                 return Ok(Some(Built::Printed));
             }
-            return whole.lower(program, sources, first, timings).map(|b| Some(b.0));
+            return whole.lower(program, noticed, sources, first, timings).map(|b| Some(b.0));
         }
-        Lowered::Nothing => return whole.lower(program, sources, first, timings).map(|b| Some(b.0)),
+        Lowered::Nothing => return whole.lower(program, noticed, sources, first, timings).map(|b| Some(b.0)),
     };
 
     let place_differs = |at: u32| match (old.loc(at), sources.loc(at)) {
@@ -859,7 +861,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             reads.push(Read::line(at));
         }
     }
-    let Some(lowered) = timings.phase("lower", || kept.redo(program, &dream_prove::OnDemand::new(program), sources, lower_options(o, program), module, &reads, &headers, only_bodies, optimized.is_some())) else { return Ok(None) };
+    let Some(lowered) = timings.phase("lower", || kept.redo(program, &dream_prove::OnDemand::new(program), std::mem::take(&mut noticed), sources, lower_options(o, program), module, &reads, &headers, only_bodies, optimized.is_some())) else { return Ok(None) };
     let functions = lowered.functions;
     timings.work(functions.len(), "functions");
     for (f, body) in &functions {
@@ -891,7 +893,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     };
     let made = link();
     if made.as_ref().is_ok_and(|m| std::fs::metadata(&m.path).is_ok_and(|m| generate::may_be_smaller_as_fast(o, m.len() as usize))) {
-        return whole.lower(program, sources, first, timings).map(|b| Some(b.0));
+        return whole.lower(program, noticed, sources, first, timings).map(|b| Some(b.0));
     }
     tell(lowered.warnings);
     let made = made?;
