@@ -670,7 +670,7 @@ fn build(mistake: &Mistake, folder: Option<&Path>, to: &Path) {
     assert!(built.status.success(), "{}: {}", mistake.name, said(built));
 }
 
-fn fails(program: &Path, (name, seed): (&str, Option<u32>)) -> bool {
+fn failure(program: &Path, (name, seed): (&str, Option<u32>)) -> Option<String> {
     let mut run = Command::new(program);
     run.arg(name).envs(seed.map(|seed| ("DREAM_SEED", seed.to_string()))).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     #[cfg(unix)]
@@ -690,11 +690,13 @@ fn fails(program: &Path, (name, seed): (&str, Option<u32>)) -> bool {
                 run.kill().unwrap();
             }
             run.wait().unwrap();
-            return true;
+            return Some(format!("it did not end within {ENDS_WITHIN:?}"));
         }
         std::thread::sleep(Duration::from_millis(2));
     }
-    reader.join().unwrap().lines().any(|l| l.strip_prefix("FAILED ") == Some(name))
+    let said = reader.join().unwrap();
+    let fails = said.lines().any(|l| l.strip_prefix("FAILED ") == Some(name));
+    fails.then(|| format!("after {:?}, {}:\n{said}", started.elapsed(), run.wait().unwrap()))
 }
 
 fn found_as_before(mistake: &Mistake, folder: &Path) -> Option<u32> {
@@ -702,7 +704,7 @@ fn found_as_before(mistake: &Mistake, folder: &Path) -> Option<u32> {
     assert!(seed.is_none_or(|seed| seed < mistake.seeds), "{}", mistake.name);
     let program = folder.join("tests");
     build(mistake, Some(folder), &program);
-    fails(&program, mistake.found).then(|| seed.map_or(1, |seed| seed + 1))
+    failure(&program, mistake.found).map(|_| seed.map_or(1, |seed| seed + 1))
 }
 
 fn only_the_mistakes_fail(mistakes: &[&Mistake], folder: &Path) {
@@ -716,7 +718,7 @@ fn only_the_mistakes_fail(mistakes: &[&Mistake], folder: &Path) {
             threads.spawn(move || {
                 let program = folder.join(i.to_string());
                 build(mistake, None, &program);
-                found.into_iter().for_each(|run| assert!(!fails(&program, run), "{file}: {run:?} fails without a mistake"));
+                found.into_iter().for_each(|run| if let Some(why) = failure(&program, run) { panic!("{file}: {run:?} fails without a mistake, {why}") });
             });
         }
     });
