@@ -2473,10 +2473,21 @@ fn a_damaged_state_is_not_used() {
 fn load_nothing_ahead(state: &Path) {
     const FACTS_OF_THE_STATE: usize = 104;
     const EDITS: usize = 2;
-    std::fs::File::open(state).unwrap().lock_shared().unwrap();
-    let mut bytes = std::fs::read(state).unwrap();
-    let [kept, changed, _, near] = [0, 1, 2, 3].map(|i| u64::from_le_bytes(bytes[FACTS_OF_THE_STATE + i * 8..][..8].try_into().unwrap()) as usize);
-    assert_eq!(bytes.len() - near, EDITS * (kept + changed).div_ceil(8), "the end of a state says what to load ahead");
+    const IS_NOTED_AFTER_THE_STATE_IS_READY: bool = cfg!(target_os = "linux");
+    const LONGEST_FOR_THE_NOTES: Duration = Duration::from_secs(120);
+    let start = std::time::Instant::now();
+    let (mut bytes, near) = loop {
+        std::fs::File::open(state).unwrap().lock_shared().unwrap();
+        let bytes = std::fs::read(state).unwrap();
+        let [kept, changed, _, near] = [0, 1, 2, 3].map(|i| u64::from_le_bytes(bytes[FACTS_OF_THE_STATE + i * 8..][..8].try_into().unwrap()) as usize);
+        let len = (kept + changed).div_ceil(8);
+        assert_eq!(bytes.len() - near, EDITS * len, "the end of a state says what to load ahead");
+        let is_noted = bytes[near..].chunks(len).all(|edit| edit.iter().any(|b| *b != 0));
+        if is_noted || !IS_NOTED_AFTER_THE_STATE_IS_READY || start.elapsed() > LONGEST_FOR_THE_NOTES {
+            break (bytes, near);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
     bytes[near..].fill(0);
     write_when_free(state, &bytes);
 }
@@ -2487,7 +2498,7 @@ fn a_state_that_is_read_piece_by_piece_gives_the_same_program() {
     let root = fresh("edits-pieces");
     let source = std::fs::read_to_string(repository().join("tests/run/texts_in_order.dream")).unwrap();
     let changes = [("d.roll(4) != 0", "d.roll(1000) != 0"), ("*% 10", "+% 10"), ("[0usize, 65400", "[0usize, 400"), ("struct Dice", "const FIRST: u32 = 1\n\nstruct Dice")];
-    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
     par_for(CASES, 1, |case| {
         let dir = root.join(case.to_string());
         std::fs::create_dir_all(&dir).unwrap();
