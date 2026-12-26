@@ -1,6 +1,6 @@
 mod common;
 use common::slices::{Said, generate, plainly, two_places};
-use common::{Engine, Way, can_run, elements_fill_words, plain, run_on, singled, tamed};
+use common::{Programs, Engine, Way, can_run, elements_fill_words, plain, run_on, singled, tamed};
 use dream_interp::diff::{Campaign, check_native};
 use dream_interp::fuzz::Case;
 use dream_ir::verify;
@@ -96,22 +96,22 @@ fn kernels_over_slices_as_metal_do_what_is_defined() {
 
 #[test]
 fn programs_as_metal_do_what_is_defined() {
-    campaign("programs", Campaign::new(0, 0));
+    campaign("programs", Programs::new(0, 0));
 }
 
 #[test]
 fn kernels_as_metal_do_what_is_defined() {
-    campaign("kernels", Campaign::kernels(0, 0));
+    campaign("kernels", Programs::kernels(0, 0));
 }
 
 #[test]
 fn edges_as_metal_do_what_is_defined() {
-    campaign("edges", Campaign::edges(0, 0));
+    campaign("edges", Programs::edges(0, 0));
 }
 
 #[test]
 fn natives_as_metal_do_what_is_defined() {
-    campaign("natives", Campaign::native(0, 0));
+    campaign("natives", Programs::native(0, 0));
 }
 
 #[test]

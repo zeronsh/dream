@@ -1,6 +1,6 @@
 mod common;
 use std::io::Write;
-use common::{Engine, can_run, elements_fill_words, has_floats, run_on, singled, tamed, Way};
+use common::{Programs, Engine, can_run, elements_fill_words, has_floats, run_on, singled, tamed, Way};
 use dream_gpu::{Code, Target, Tongue};
 use dream_interp::diff::{Campaign, check_native};
 use dream_interp::fuzz::Case;
@@ -74,23 +74,23 @@ fn by_metal(campaign: Campaign, way: Way) {
 
 #[test]
 fn random_programs() {
-    plain(Campaign::new(first(), count(300)));
+    plain(Programs::new(first(), count(300)));
 }
 #[test]
 fn optimized_random_programs() {
-    optimized(Campaign::new(first(), count(300)));
+    optimized(Programs::new(first(), count(300)));
 }
 #[test]
 fn loop_kernels() {
-    optimized(Campaign::kernels(first(), count(300)));
+    optimized(Programs::kernels(first(), count(300)));
 }
 #[test]
 fn edge_cases() {
-    plain(Campaign::edges(first(), count(300)));
+    plain(Programs::edges(first(), count(300)));
 }
 #[test]
 fn native_programs() {
-    optimized(Campaign::native(first(), count(300)));
+    optimized(Programs::native(first(), count(300)));
 }
 fn strictly(campaign: Campaign) {
     on(Engine::Strict, campaign.clone(), Way::Plain);
@@ -98,28 +98,28 @@ fn strictly(campaign: Campaign) {
 }
 #[test]
 fn programs_leave_nothing_open() {
-    strictly(Campaign::new(first(), count(300)));
+    strictly(Programs::new(first(), count(300)));
 }
 #[test]
 fn kernels_leave_nothing_open() {
-    strictly(Campaign::kernels(first(), count(300)));
+    strictly(Programs::kernels(first(), count(300)));
 }
 #[test]
 fn edges_leave_nothing_open() {
-    strictly(Campaign::edges(first(), count(300)));
+    strictly(Programs::edges(first(), count(300)));
 }
 #[test]
 fn natives_leave_nothing_open() {
-    strictly(Campaign::native(first(), count(300)));
+    strictly(Programs::native(first(), count(300)));
 }
 
 #[test]
 fn programs_in_chrome() {
-    in_chrome(Campaign::new(first(), count(80)), Way::Optimized);
+    in_chrome(Programs::new(first(), count(80)), Way::Optimized);
 }
 #[test]
 fn kernels_in_chrome() {
-    in_chrome(Campaign::kernels(first(), count(40)), Way::Optimized);
+    in_chrome(Programs::kernels(first(), count(40)), Way::Optimized);
 }
 const NESTED_DEEP: [u64; 5] = [70021, 70524, 1500161, 1500202, 1500346];
 const TOO_LONG_FOR_SWIFTSHADER: u64 = 1500202;
@@ -127,14 +127,14 @@ const TOO_LONG_FOR_SWIFTSHADER: u64 = 1500202;
 #[test]
 fn kernels_that_nested_deep_run_in_chrome() {
     for seed in NESTED_DEEP.into_iter().filter(|s| *s != TOO_LONG_FOR_SWIFTSHADER) {
-        in_chrome(Campaign::kernels(seed, 1), Way::Optimized);
+        in_chrome(Programs::kernels(seed, 1), Way::Optimized);
     }
 }
 #[test]
 fn kernels_do_not_nest_deeper_than_browsers_take() {
     const MOST: i32 = 16;
     for seed in NESTED_DEEP {
-        let c = fitted(Engine::Chrome, &Campaign::kernels(seed, 1).case(seed));
+        let c = fitted(Engine::Chrome, &Programs::kernels(seed, 1).case(seed));
         let ready = common::prepared(&c.module, c.entry, false, Way::Optimized).unwrap().ready;
         let Code::Text(text) = ready.write(&common::interface(&ready), "shader", &Target::Text(Tongue::Wgsl)).unwrap() else { unreachable!() };
         let (mut open, mut most) = (0, 0);
@@ -171,7 +171,7 @@ fn most_ways_out(text: &str) -> usize {
 }
 const LEFT_OFTEN: [(bool, u64); 4] = [(true, 1225310106), (true, 1502274), (true, 1502775), (false, 1225310972)];
 fn left_often(is_kernel: bool, seed: u64) -> Campaign {
-    if is_kernel { Campaign::kernels(seed, 1) } else { Campaign::new(seed, 1) }
+    if is_kernel { Programs::kernels(seed, 1) } else { Programs::new(seed, 1) }
 }
 #[test]
 fn a_loop_is_not_left_at_too_many_places() {
@@ -193,52 +193,52 @@ fn programs_whose_loops_were_left_often_run_in_chrome() {
 }
 #[test]
 fn edges_in_chrome() {
-    in_chrome(Campaign::edges(first(), count(40)), Way::Plain);
+    in_chrome(Programs::edges(first(), count(40)), Way::Plain);
 }
 #[test]
 fn natives_in_chrome() {
-    in_chrome(Campaign::native(first(), count(80)), Way::Optimized);
+    in_chrome(Programs::native(first(), count(80)), Way::Optimized);
 }
 
 #[test]
 fn programs_by_metal() {
-    by_metal(Campaign::new(first(), count(80)), Way::Optimized);
+    by_metal(Programs::new(first(), count(80)), Way::Optimized);
 }
 #[test]
 fn kernels_by_metal() {
-    by_metal(Campaign::kernels(first(), count(40)), Way::Optimized);
+    by_metal(Programs::kernels(first(), count(40)), Way::Optimized);
 }
 #[test]
 fn edges_by_metal() {
-    by_metal(Campaign::edges(first(), count(40)), Way::Plain);
+    by_metal(Programs::edges(first(), count(40)), Way::Plain);
 }
 #[test]
 fn natives_by_metal() {
-    by_metal(Campaign::native(first(), count(80)), Way::Optimized);
+    by_metal(Programs::native(first(), count(80)), Way::Optimized);
 }
 
 #[test]
 fn programs_by_direct() {
-    on(Engine::Direct, Campaign::new(first(), count(80)), Way::Optimized);
+    on(Engine::Direct, Programs::new(first(), count(80)), Way::Optimized);
 }
 #[test]
 fn kernels_by_direct() {
-    on(Engine::Direct, Campaign::kernels(first(), count(40)), Way::Optimized);
+    on(Engine::Direct, Programs::kernels(first(), count(40)), Way::Optimized);
 }
 #[test]
 fn edges_by_direct() {
-    on(Engine::Direct, Campaign::edges(first(), count(40)), Way::Plain);
+    on(Engine::Direct, Programs::edges(first(), count(40)), Way::Plain);
 }
 #[test]
 fn natives_by_direct() {
-    on(Engine::Direct, Campaign::native(first(), count(80)), Way::Optimized);
+    on(Engine::Direct, Programs::native(first(), count(80)), Way::Optimized);
 }
 
 #[test]
 fn many_programs_are_run() {
     const LOOKS: u64 = 400;
     let share = |campaign: Campaign, way: Way| (0..LOOKS).filter(|seed| runs(&fitted(Engine::Vulkan, &campaign.case(*seed)), way)).count() as u64 * 100 / LOOKS;
-    for (name, campaign, least) in [("random", Campaign::new(0, 0), 10), ("kernels", Campaign::kernels(0, 0), 10), ("edges", Campaign::edges(0, 0), 10), ("native", Campaign::native(0, 0), 10)] {
+    for (name, campaign, least) in [("random", Programs::new(0, 0), 10), ("kernels", Programs::kernels(0, 0), 10), ("edges", Programs::edges(0, 0), 10), ("native", Programs::native(0, 0), 10)] {
         let (plain, opt) = (share(campaign.clone(), Way::Plain), share(campaign, Way::Optimized));
         println!("{name}: {plain}% plain, {opt}% optimized");
         assert!(opt.max(plain) >= least, "{opt}% of the programs of {name} are run");
@@ -249,7 +249,7 @@ fn many_programs_are_run() {
 #[ignore]
 fn why_programs_are_not_run() {
     let mut reasons = std::collections::BTreeMap::<String, u32>::new();
-    for campaign in [Campaign::new(0, 0), Campaign::native(0, 0)] {
+    for campaign in [Programs::new(0, 0), Programs::native(0, 0)] {
         for seed in 0..400 {
             let c = fitted(Engine::Vulkan, &campaign.case(seed));
             let why = verify::module(&c.module).and_then(|_| common::prepared(&c.module, c.entry, false, Way::Optimized).map(|_| ()));

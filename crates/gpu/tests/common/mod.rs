@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 use dream_gpu::{Access, Code, Input, Interface, Ready, Stage, Target, Tongue, Vulkan, ready};
-use dream_interp::diff::Native;
-use dream_interp::fuzz::Case;
+use dream_interp::diff::{Campaign, Native};
+use dream_interp::fuzz::{self, Case, Family};
 use dream_interp::{Machine, Outcome};
 use dream_ir::parse::parse_module;
 use dream_ir::*;
@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, Once};
 use dream_gpu::simplified;
 use dream_opt::ipo::inline;
 
@@ -18,6 +18,31 @@ pub mod slices;
 pub mod strict;
 
 pub const NAME: &str = "main";
+
+pub struct Programs;
+
+impl Programs {
+    fn same_on_every_processor() {
+        static CHOSEN: Once = Once::new();
+        CHOSEN.call_once(|| fuzz::generate_for(fuzz::Machine { family: Family::X64, digests: true, newer: true, sha512: false }));
+    }
+    pub fn new(first: u64, count: u64) -> Campaign {
+        Programs::same_on_every_processor();
+        Campaign::new(first, count)
+    }
+    pub fn kernels(first: u64, count: u64) -> Campaign {
+        Programs::same_on_every_processor();
+        Campaign::kernels(first, count)
+    }
+    pub fn edges(first: u64, count: u64) -> Campaign {
+        Programs::same_on_every_processor();
+        Campaign::edges(first, count)
+    }
+    pub fn native(first: u64, count: u64) -> Campaign {
+        Programs::same_on_every_processor();
+        Campaign::native(first, count)
+    }
+}
 
 fn single(ty: &mut Type) {
     if ty.scalar() == Type::F64 {
