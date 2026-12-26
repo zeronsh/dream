@@ -22,7 +22,10 @@ fn runs_in_every_mode(path: &Path, command: &[&str], wanted: &[&str]) -> Verdict
     for mode in &modes(wanted) {
         let output = scratch().join(format!("{tag}{mode}"));
         let options: Vec<&str> = mode.split(' ').collect();
-        let built = compiler(&[command, &options, &[relative, "--no-cache", "--locked", "-o", output.to_str().unwrap()]].concat());
+        let proven = proven(relative);
+        let cache = proven.as_ref().map_or("--no-cache", |p| &p.cache);
+        let built = compiler(&[command, &options, &[relative, cache, "--locked", "-o", output.to_str().unwrap()]].concat());
+        drop(proven);
         if built.stderr.contains(UNFINISHED) {
             pending = true;
             continue;
@@ -273,7 +276,10 @@ fn tests_pass(path: &Path) -> Verdict {
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
     for mode in &modes(&["--debug", "--release"]) {
         let output = scratch().join(format!("{}{mode}-tests", relative.replace('/', "-")));
-        let ran = compiler(&["test", relative, mode, "--locked", "-o", output.to_str().unwrap()]);
+        let proven = proven(relative);
+        let cache = proven.iter().map(|p| p.cache.as_str());
+        let ran = compiler(&["test", relative, mode, "--locked", "-o", output.to_str().unwrap()].into_iter().chain(cache).collect::<Vec<_>>());
+        drop(proven);
         let _ = std::fs::remove_file(&output);
         if ran.stderr.contains(UNFINISHED) {
             return Verdict::Pending;

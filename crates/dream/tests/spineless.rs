@@ -4,6 +4,8 @@ use std::process::Command;
 
 #[path = "common/instructions.rs"]
 mod instructions;
+#[path = "common/cases.rs"]
+mod cases;
 use instructions::counted;
 
 const MOST_INSTRUCTIONS: u64 = 2_500_000_000_000;
@@ -28,6 +30,11 @@ fn copy_all(from: &Path, to: &Path) {
 fn compiler(args: &[&str], program: &Path) -> (bool, String) {
     let ran = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).arg("--locked").arg(program).output().unwrap();
     (ran.status.success(), String::from_utf8_lossy(&ran.stdout).into_owned() + &String::from_utf8_lossy(&ran.stderr))
+}
+
+fn with_what_was_proven(args: &[&str], program: &str) -> (bool, String) {
+    let proven = cases::proven(&format!("examples/spineless/{program}")).unwrap();
+    compiler(&[args, &[&proven.cache]].concat(), &example().join(program))
 }
 
 const BROKEN: &[(&str, &str, &str)] = &[
@@ -108,7 +115,7 @@ fn a_mistake_in_the_engine_is_not_proven() {
     let _ = std::fs::remove_dir_all(place(""));
     copy_all(&example(), &right);
     let store = place("store");
-    let check = |folder: &Path| compiler(&["check", "--locked", "--cache", store.to_str().unwrap()], &folder.join("layout.dream"));
+    let check = |folder: &Path| compiler(&["check", "--cache", store.to_str().unwrap()], &folder.join("layout.dream"));
     let ((passed, told), executed) = counted(|| {
         let _ = std::fs::remove_dir_all(&store);
         check(&right)
@@ -132,7 +139,7 @@ fn a_mistake_in_the_engine_is_not_proven() {
 
 #[test]
 fn no_check_is_left_in_the_engine() {
-    let (passed, told) = compiler(&["check", "--locked", "-O", "--emit=checks"], &example().join("main.dream"));
+    let (passed, told) = with_what_was_proven(&["check", "-O", "--emit=checks"], "main.dream");
     assert!(passed, "{told}");
     assert!(["bounds", "asserts"].iter().all(|kind| told.lines().any(|l| l.starts_with(kind) && l.ends_with("left"))), "{told}");
     let left: Vec<&str> = told.lines().filter(|l| l.contains(".dream:") && !["main", "random", "simple", "ink"].iter().any(|f| l.contains(&format!("/{f}.dream:")))).collect();
@@ -143,7 +150,7 @@ fn no_check_is_left_in_the_engine() {
 fn no_check_is_left_in_the_machine_code_of_the_engine() {
     let program = place("without_checks");
     std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-    let (built, told) = compiler(&["build", "--locked", "-O", "--emit=checks", "-o", program.to_str().unwrap()], &example().join("main.dream"));
+    let (built, told) = with_what_was_proven(&["build", "-O", "--emit=checks", "-o", program.to_str().unwrap()], "main.dream");
     assert!(built && told.contains("left after optimizing"), "{told}");
     let left: Vec<&str> = told.lines().filter(|l| l.contains("spineless/") && !["main", "random", "simple", "ink"].iter().any(|f| l.contains(&format!("/{f}.dream:")))).collect();
     assert!(left.is_empty(), "{}", left.join("\n"));
@@ -153,7 +160,7 @@ fn no_check_is_left_in_the_machine_code_of_the_engine() {
 fn the_engine_lays_out_what_the_plain_layout_does() {
     let program = place("random");
     std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-    let (built, told) = compiler(&["build", "--locked", "-O", "-o", program.to_str().unwrap()], &example().join("random.dream"));
+    let (built, told) = with_what_was_proven(&["build", "-O", "-o", program.to_str().unwrap()], "random.dream");
     assert!(built, "{told}");
     for (from, to, turns) in [("1", "200", "20"), ("22342", "22343", "30")] {
         let ran = Command::new(&program).args([from, to, turns]).output().unwrap();

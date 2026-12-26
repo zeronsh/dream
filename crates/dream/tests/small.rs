@@ -8,7 +8,10 @@ const TARGETS: [&str; 6] = ["x86_64-linux", "aarch64-linux", "riscv64-linux", "a
 
 fn size(program: &str, target: &str, how: &str) -> Option<u64> {
     let output = scratch().join(format!("small-{}-{target}{how}", program.replace('/', "-")));
-    let built = compiler(&["build", how, "--strip", "-j4", "--no-cache", "--locked", &format!("--target={target}"), program, "-o", output.to_str().unwrap()]);
+    let proven = proven(program);
+    let cache = proven.as_ref().map_or("--no-cache", |p| &p.cache);
+    let built = compiler(&["build", how, "--strip", "-j4", cache, "--locked", &format!("--target={target}"), program, "-o", output.to_str().unwrap()]);
+    drop(proven);
     let size = (built.exit == 0).then(|| std::fs::metadata(&output).unwrap().len());
     _ = std::fs::remove_file(&output);
     size

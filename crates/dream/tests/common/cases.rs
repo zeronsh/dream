@@ -150,6 +150,23 @@ pub fn compiler(args: &[&str]) -> Ran {
     execute(Path::new(env!("CARGO_BIN_EXE_dream")), args, "")
 }
 
+pub struct Proven {
+    pub cache: String,
+    _alone: std::fs::File,
+}
+
+pub fn proven(program: &str) -> Option<Proven> {
+    let within = |folder: &Path| repository().join(folder).join("dream.proofs").exists();
+    if !program.starts_with("examples/") || !Path::new(program).ancestors().take(2).any(within) {
+        return None;
+    }
+    let place = Path::new(env!("CARGO_TARGET_TMPDIR")).join("proven");
+    std::fs::create_dir_all(&place).unwrap();
+    let alone = std::fs::File::create(place.join("alone")).unwrap();
+    alone.lock().unwrap();
+    Some(Proven { cache: format!("--cache={}", place.join("store").to_str().unwrap()), _alone: alone })
+}
+
 pub enum Verdict {
     Passed,
     Pending,
