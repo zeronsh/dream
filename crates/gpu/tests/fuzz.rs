@@ -1,7 +1,7 @@
 mod common;
 use std::io::Write;
 use common::{Programs, Engine, can_run, elements_fill_words, has_floats, run_on, singled, tamed, Way};
-use dream_gpu::{Code, Target, Tongue};
+use dream_gpu::{Code, Target, Tongue, Vulkan};
 use dream_interp::diff::{Campaign, check_native};
 use dream_interp::fuzz::Case;
 use dream_ir::verify;
@@ -152,7 +152,7 @@ fn kernels_do_not_nest_deeper_than_browsers_take() {
     const MOST: i32 = 16;
     for seed in NESTED_DEEP {
         let c = fitted(Engine::Chrome, &Programs::kernels(seed, 1).case(seed));
-        let ready = common::prepared(&c.module, c.entry, false, Way::Optimized).unwrap().ready;
+        let ready = common::prepared(&c.module, c.entry, &Target::Vulkan(Vulkan::default()), Way::Optimized).unwrap().ready;
         let Code::Text(text) = ready.write(&common::interface(&ready), "shader", &Target::Text(Tongue::Wgsl)).unwrap() else { unreachable!() };
         let (mut open, mut most) = (0, 0);
         for c in text.chars() {
@@ -195,7 +195,7 @@ fn a_loop_is_not_left_at_too_many_places() {
     const MOST: usize = 16;
     for (is_kernel, seed) in LEFT_OFTEN {
         let c = fitted(Engine::Chrome, &left_often(is_kernel, seed).case(seed));
-        let ready = common::prepared(&c.module, c.entry, false, Way::Optimized).unwrap().ready;
+        let ready = common::prepared(&c.module, c.entry, &Target::Vulkan(Vulkan::default()), Way::Optimized).unwrap().ready;
         let Code::Text(text) = ready.write(&common::interface(&ready), "shader", &Target::Text(Tongue::Wgsl)).unwrap() else { unreachable!() };
         let most = most_ways_out(&text);
         println!("{seed}: {most} ways out");
@@ -269,7 +269,7 @@ fn why_programs_are_not_run() {
     for campaign in [Programs::new(0, 0), Programs::native(0, 0)] {
         for seed in 0..400 {
             let c = fitted(Engine::Vulkan, &campaign.case(seed));
-            let why = verify::module(&c.module).and_then(|_| common::prepared(&c.module, c.entry, false, Way::Optimized).map(|_| ()));
+            let why = verify::module(&c.module).and_then(|_| common::prepared(&c.module, c.entry, &Target::Vulkan(Vulkan::default()), Way::Optimized).map(|_| ()));
             if let Err(e) = why {
                 *reasons.entry(e.chars().take(60).filter(|c| !c.is_ascii_digit()).collect()).or_default() += 1;
             }

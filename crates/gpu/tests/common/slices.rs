@@ -1225,7 +1225,7 @@ pub struct Whole {
 impl Whole {
     pub fn of(k: &Kernel, to: &Target) -> Result<Whole, String> {
         let m = joined(&k.module, k.entry, &[], &|own, _| own, to, dream_gpu::Fails::Tells).map_err(|e| e.message)?;
-        let mut now = ready(&m, k.entry, *to == Target::Text(Tongue::Metal)).map_err(|e| e.message)?;
+        let mut now = ready(&m, k.entry, to).map_err(|e| e.message)?;
         let room = k.given.len() - ROOM * 4;
         let early = now.done_early(1, room as u32, ROOM, false, true);
         let write = |ready: Ready| {

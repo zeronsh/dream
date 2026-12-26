@@ -377,7 +377,7 @@ impl<'a> Cx<'a> {
         let least = dream_gpu::take_least(&mut joined).max(LEAST_NEAR) as u8;
         let shared = joined.bodies[shader].as_ref().unwrap().sig.params[inputs.len()..].iter();
         inputs.extend(shared.enumerate().map(|(k, p)| Input::Shared { place: k as u32, access: Access::Reads, size: p.deref }).collect::<Vec<_>>());
-        let mut ready = dream_gpu::ready(&joined, shader, by_metal)?;
+        let mut ready = dream_gpu::ready(&joined, shader, &by)?;
         if matches!(sort, Sort::Kernel) {
             ready.counts = self.counts_of(params);
         }

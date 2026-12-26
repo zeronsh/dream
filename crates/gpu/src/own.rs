@@ -525,7 +525,7 @@ pub fn leave_apart(m: &mut Module, id: FuncId, inputs: &[Input], told: Told, to:
             continue;
         }
         let size = size_of(f);
-        let Ok(mut ready) = crate::ready(&own, g, to == Tongue::Metal) else { continue };
+        let Ok(mut ready) = crate::ready(&own, g, &crate::Target::Text(to)) else { continue };
         let size = size.max(size_of(ready.function()));
         if !insists && (size < LEAST || size * (copies - 1) < LEAST_SAVED) {
             continue;
@@ -543,7 +543,7 @@ pub fn leave_apart(m: &mut Module, id: FuncId, inputs: &[Input], told: Told, to:
             also_tells(own.bodies[g].as_mut().unwrap());
             own.decls[g].sig = own.bodies[g].as_ref().unwrap().sig.clone();
             own.decls[g].name = name.clone();
-            match crate::ready(&own, g, to == Tongue::Metal) {
+            match crate::ready(&own, g, &crate::Target::Text(to)) {
                 Ok(now) if fits(&own.decls[g].sig) => ready = now,
                 _ => continue,
             }

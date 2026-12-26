@@ -1,14 +1,16 @@
 use crate::drops::{BAD, DROP};
+use crate::grows;
 use crate::legal::TROUBLE;
 use dream_base::{FxHashMap, FxHashSet};
-use dream_ir::cfg::Cfg;
+use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::floats::{self, Span};
 use dream_ir::{BinOp, Block, Callee, CastOp, Cc, Def, Fcc, Function, Inst, InstId, Module, Target, Term, Type, UnOp, Value};
 
-struct Sure<'a> {
+pub struct Sure<'a> {
     m: &'a Module,
-    f: &'a Function,
-    facts: FxHashMap<Value, Span>,
+    cfg: &'a Cfg,
+    pub f: &'a Function,
+    pub facts: FxHashMap<Value, Span>,
 }
 
 fn above(x: f64) -> f64 {
@@ -18,13 +20,19 @@ fn below(x: f64) -> f64 {
     (x as f32).next_down() as f64
 }
 
-impl Sure<'_> {
-    fn of(&self, v: Value, depth: u32) -> Span {
+impl<'a> Sure<'a> {
+    pub fn again(&self) -> Sure<'a> {
+        Sure { m: self.m, cfg: self.cfg, f: self.f, facts: self.facts.clone() }
+    }
+    pub fn of(&self, v: Value, depth: u32) -> Span {
         floats::within(self.f, v, depth, &|v, depth| self.told(v, depth))
     }
     fn told(&self, v: Value, depth: u32) -> Option<Span> {
         if let Some(s) = self.facts.get(&v) {
             return Some(*s);
+        }
+        if let Def::Param(b, k) = self.f.values[v].def {
+            return self.met(b, k as usize, depth);
         }
         let Some(Inst::Call(Callee::Func(g), args)) = self.f.def_inst(v) else { return None };
         let is_most = match &self.m.decls[g].name[..] {
@@ -46,6 +54,23 @@ impl Sure<'_> {
         } else {
             Span { lo: x.lo.min(y.lo), hi: of((!x.nan).then_some(x.hi), (!y.nan).then_some(y.hi), f64::min), nan }
         })
+    }
+    fn met(&self, b: Block, k: usize, depth: u32) -> Option<Span> {
+        let ways = &self.cfg.preds[b];
+        let comes_again = |b: Block| ways.iter().any(|p| self.cfg.dominates(b, *p)) || self.cfg.closes_a_loop_with_several_entries(b);
+        if depth == 0 || b == Function::ENTRY || comes_again(b) {
+            return None;
+        }
+        let mut all: Option<Span> = None;
+        for p in ways {
+            self.f.successors(*p, |t| {
+                if t.block == b {
+                    let own = self.f.vals[t.args].get(k).map_or(Span::ANY, |v| self.of(*v, depth - 1));
+                    all = Some(all.map_or(own, |s| s.join(own)));
+                }
+            });
+        }
+        all
     }
     fn answer(&self, cc: Fcc, x: Value, y: Value) -> Option<bool> {
         let (a, b) = (self.of(x, floats::DEPTH), self.of(y, floats::DEPTH));
@@ -69,8 +94,14 @@ impl Sure<'_> {
             return;
         }
         let now = self.of(v, floats::DEPTH).cut(s);
-        if now.lo <= now.hi {
-            self.facts.insert(v, now);
+        if now.lo > now.hi {
+            return;
+        }
+        self.facts.insert(v, now);
+        match self.f.def_inst(v) {
+            Some(Inst::Un(UnOp::FAbs, x)) => self.learn(x, Span { lo: -now.hi, hi: now.hi, nan: now.nan }),
+            Some(Inst::Un(UnOp::FNeg, x)) => self.learn(x, Span { lo: -now.hi, hi: -now.lo, nan: now.nan }),
+            _ => {}
         }
     }
     fn holds(&mut self, cond: Value, is: bool) {
@@ -113,18 +144,25 @@ impl Sure<'_> {
     }
 }
 
-fn walk<'a>(m: &'a Module, f: &'a Function, each: &mut dyn FnMut(&Sure<'a>, Block)) {
-    let cfg = Cfg::compute(f);
+pub fn walk<'a>(m: &'a Module, f: &'a Function, cfg: &'a Cfg, loops: Option<&Loops>, each: &mut dyn FnMut(&Sure<'a>, Block)) {
     let below = cfg.dom_children();
+    let mut past: FxHashMap<Block, grows::Facts> = FxHashMap::default();
     let mut work: Vec<(Block, FxHashMap<Value, Span>)> = vec![(Function::ENTRY, FxHashMap::default())];
     while let Some((b, facts)) = work.pop() {
-        let mut s = Sure { m, f, facts };
+        let mut s = Sure { m, cfg, f, facts };
         if let [p] = cfg.preds[b][..]
             && let Term::Br { cond, then, els, .. } = f.blocks[p].term
             && then.block != els.block
         {
             s.holds(cond, then.block == b);
         }
+        let own = loops.and_then(|all| all.loops.iter().find(|l| l.header == b)).and_then(|l| grows::held(&s, cfg, l));
+        let mut told = past.remove(&b).unwrap_or_default();
+        if let Some(own) = own {
+            told.extend(own.at_head);
+            past.extend(own.past);
+        }
+        told.into_iter().for_each(|(v, now)| s.learn(v, now));
         each(&s, b);
         work.extend(below[b].iter().map(|c| (*c, s.facts.clone())));
     }
@@ -132,7 +170,7 @@ fn walk<'a>(m: &'a Module, f: &'a Function, each: &mut dyn FnMut(&Sure<'a>, Bloc
 
 pub fn answer_what_is_sure(m: &Module, f: &mut Function) {
     let mut found = vec![];
-    walk(m, f, &mut |s, b| {
+    walk(m, f, &Cfg::compute(f), None, &mut |s, b| {
         for i in &s.f.blocks[b].insts {
             if let Inst::Fcmp(cc, x, y) = s.f.insts[*i].op
                 && s.f.ty(x) == Type::F32
@@ -215,9 +253,11 @@ pub fn whole(m: &Module, f: &Function) -> Whole {
     if !f.insts.iter().any(|i| matches!(i.op, Inst::Cast(CastOp::FpToSi | CastOp::FpToUi, ..))) {
         return found;
     }
-    walk(m, f, &mut |s, b| {
+    let cfg = Cfg::compute(f);
+    let loops = Loops::compute(f, &cfg);
+    walk(m, f, &cfg, Some(&loops), &mut |s, b| {
         let past = past_the_check(m, f, b).map(|(told, free)| {
-            let mut later = Sure { m, f, facts: s.facts.clone() };
+            let mut later = s.again();
             told.into_iter().for_each(|(cond, is)| later.holds(cond, is));
             (later, free)
         });

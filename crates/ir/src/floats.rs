@@ -18,7 +18,7 @@ impl Span {
     fn exact(c: f64) -> Span {
         if c.is_nan() { Span::ANY } else { Span { lo: c, hi: c, nan: false } }
     }
-    fn join(self, o: Span) -> Span {
+    pub fn join(self, o: Span) -> Span {
         Span { lo: self.lo.min(o.lo), hi: self.hi.max(o.hi), nan: self.nan || o.nan }
     }
     fn of(points: &[f64], nan: bool) -> Span {

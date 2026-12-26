@@ -13,6 +13,7 @@ mod drops;
 mod early;
 mod few;
 mod fetched;
+mod grows;
 mod halves;
 mod known;
 mod later;
@@ -312,7 +313,8 @@ pub fn simplified(m: &mut Module) {
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
 }
 
-pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> {
+pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
+    let for_metal = *to == Target::Text(Tongue::Metal);
     let mut troubles = vec![];
     let mut changed;
     let m = if for_metal {
@@ -329,7 +331,7 @@ pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> 
     let mut own = vec![];
     for (g, d) in m.decls.iter_enumerated().filter(|(g, _)| *g != id && !m.decls[id].name.starts_with(own::OWN) && m.bodies.get(*g).is_some_and(|f| f.is_some())) {
         if let Some(k) = d.name.strip_prefix(own::OWN) {
-            own.push((k.split(':').next().unwrap().parse().unwrap(), ready(m, g, for_metal)?));
+            own.push((k.split(':').next().unwrap().parse().unwrap(), ready(m, g, to)?));
         }
     }
     own.sort_by_key(|x: &(u32, Ready)| x.0);
@@ -341,6 +343,11 @@ pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> 
     capped::cap_before_it_is_whole(f);
     checks::twins(f);
     checks::either(f);
+    if !matches!(to, Target::Text(_)) {
+        let mut f = module.bodies[FuncId(0)].take().unwrap();
+        grows::ask_before_loops(&module, &mut f);
+        module.bodies[FuncId(0)] = Some(f);
+    }
     optimize_with(&mut module, &Opts::default(), AFTER);
     let mut module = legal::legal(&module, FuncId(0), for_metal, &mut troubles)?;
     optimize_with(&mut module, &Opts::default(), &[dce::DCE]);
@@ -520,7 +527,7 @@ fn leaves_at_once(f: &mut Function, b: Block, kept: usize) -> bool {
 }
 
 pub fn make(m: &Module, id: FuncId, face: &Interface, name: &str, to: &Target) -> Result<Made, Refusal> {
-    let ready = ready(m, id, *to == Target::Text(Tongue::Metal))?;
+    let ready = ready(m, id, to)?;
     Ok(Made { code: ready.write(face, name, to)?, troubles: ready.troubles })
 }
 

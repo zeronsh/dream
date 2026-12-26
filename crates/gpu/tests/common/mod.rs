@@ -392,7 +392,7 @@ pub struct Prepared {
     pub otherwise: Option<(u32, Ready)>,
 }
 
-pub fn prepared(c: &Module, entry: FuncId, puts_bytes: bool, way: Way) -> Result<Prepared, String> {
+pub fn prepared(c: &Module, entry: FuncId, to: &Target, way: Way) -> Result<Prepared, String> {
     let mut m = wrapped(c, entry)?;
     let id = m.find("shader").unwrap();
     if way != Way::Plain {
@@ -401,7 +401,7 @@ pub fn prepared(c: &Module, entry: FuncId, puts_bytes: bool, way: Way) -> Result
     if way == Way::Hidden {
         hide_constants(m.bodies[id].as_mut().unwrap());
     }
-    let mut ready = ready(&m, id, puts_bytes).map_err(|e| e.message)?;
+    let mut ready = ready(&m, id, to).map_err(|e| e.message)?;
     let early = ready.done_early(2, GIVEN as u32, EARLY, false, true);
     let (early, otherwise) = early.map_or((None, None), |e| (Some(e.f), e.otherwise));
     let early = early.map(|f| {
@@ -416,7 +416,7 @@ pub fn prepared(c: &Module, entry: FuncId, puts_bytes: bool, way: Way) -> Result
 }
 
 pub fn can_run(c: &Case, way: Way) -> bool {
-    !has_doubles(&c.module) && prepared(&c.module, c.entry, false, way).is_ok()
+    !has_doubles(&c.module) && prepared(&c.module, c.entry, &Target::Vulkan(Vulkan::default()), way).is_ok()
 }
 
 const SIGNED_REST: u32 = 138;
@@ -432,7 +432,13 @@ pub fn orders(code: &[u32]) -> impl Iterator<Item = u32> {
 }
 
 pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way) -> Native {
-    let Prepared { mut ready, early, otherwise } = match prepared(m, entry, matches!(which, Engine::Metal | Engine::Plain), way) {
+    let to = match which {
+        Engine::Vulkan | Engine::Strict => Target::Vulkan(Vulkan { exact: true, keeps_nan: true, ..Vulkan::default() }),
+        Engine::Chrome => Target::Text(Tongue::Wgsl),
+        Engine::Metal | Engine::Plain => Target::Text(Tongue::Metal),
+        Engine::Direct => Target::Direct,
+    };
+    let Prepared { mut ready, early, otherwise } = match prepared(m, entry, &to, way) {
         Ok(r) => r,
         Err(e) => return Native::Crashed(e),
     };
@@ -449,12 +455,6 @@ pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way
     if !is_given(&ready) {
         given.clear();
     }
-    let to = match which {
-        Engine::Vulkan | Engine::Strict => Target::Vulkan(Vulkan { exact: true, keeps_nan: true, ..Vulkan::default() }),
-        Engine::Chrome => Target::Text(Tongue::Wgsl),
-        Engine::Metal | Engine::Plain => Target::Text(Tongue::Metal),
-        Engine::Direct => Target::Direct,
-    };
     let code = match ready.write(&interface(&ready), if matches!(which, Engine::Metal | Engine::Plain) { "shader" } else { NAME }, &to) {
         Ok(Code::Words(w)) => {
             assert!(!orders(&w).any(|o| [SIGNED_REST, SIGNED_MODULO].contains(&o)), "Vulkan leaves signed rests of numbers below zero open");
@@ -511,7 +511,7 @@ pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way
 pub fn written(text: &str, to: &Target, way: Way) -> Code {
     let mut m = parse_module(text).unwrap();
     elements_fill_words(&mut m, FuncId(0), true);
-    let ready = prepared(&m, FuncId(0), *to == Target::Text(Tongue::Metal), way).unwrap().ready;
+    let ready = prepared(&m, FuncId(0), to, way).unwrap().ready;
     ready.write(&interface(&ready), "shader", to).unwrap()
 }
 

@@ -28,8 +28,10 @@ fn fits(f: &Function, x: Value, signed: bool) -> bool {
     reach.holds(signed, 32)
 }
 
+const SURE: f64 = 2145386496.0;
+
 pub fn is_a_word(reach: floats::Span, signed: bool) -> bool {
-    reach.holds(signed, 31) && (signed || reach.lo >= -0.5)
+    !reach.nan && reach.hi <= SURE && reach.lo >= if signed { -SURE } else { -0.5 }
 }
 
 pub fn past_the_words(s: &Shader) -> Vec<Value> {

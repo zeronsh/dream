@@ -1463,6 +1463,11 @@ impl Writer<'_> {
                 self.bind(v, r);
                 continue;
             }
+            if s.f.blocks[self.run].cold {
+                let r = self.whole(x, signed, word, bit, real);
+                self.bind(v, r);
+                continue;
+            }
             let (size, limit) = if signed {
                 (self.lib(ext::F_ABS, real, &[x]), 2147483648.0f32)
             } else {

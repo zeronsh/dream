@@ -401,7 +401,7 @@ fn check(seed: u64) -> Result<u32, String> {
     choose_among_few(chosen.bodies[shader].as_mut().unwrap());
     verify::module(&chosen).unwrap();
     let mut later = after.clone();
-    let early = done_early(later.bodies[shader].as_mut().unwrap(), 0, GIVEN as u32 * 4, EARLY, false).map(|(f, _)| {
+    let early = done_early(later.bodies[shader].as_mut().unwrap(), 0, GIVEN as u32 * 4, EARLY, false, false).map(|(f, _)| {
         let mut m = Module::default();
         let id = m.declare("early", f.sig.clone(), FuncAttrs::default());
         m.define(id, f);

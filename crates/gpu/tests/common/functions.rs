@@ -683,7 +683,7 @@ pub fn written(p: &Program, to: Tongue) -> Result<Written, String> {
     let target = Target::Text(to);
     let m = joined(&p.module, p.entry, &inputs, &|own, _| own, &target, if p.is_picture { Fails::Drops } else { Fails::Tells }).map_err(|e| e.message)?;
     verify::module(&m).unwrap_or_else(|e| panic!("joined, it is malformed: {e}\n{}\nfrom\n{}", m, p.module));
-    let mut now = ready(&m, p.entry, to == Tongue::Metal).map_err(|e| e.message)?;
+    let mut now = ready(&m, p.entry, &Target::Text(to)).map_err(|e| e.message)?;
     if p.is_picture {
         now.leaves_early(0);
     }

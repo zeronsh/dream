@@ -1,9 +1,10 @@
 use crate::legal::TROUBLE;
-use crate::Ready;
+use crate::{Ready, sure};
 use dream_base::{FxHashMap, FxHashSet, Span};
 use dream_ir::cfg::Cfg;
+use dream_ir::floats;
 use dream_opt::loops::edit::Emit;
-use dream_ir::{BinOp, Builder, Callee, CastOp, Cc, Def, FuncAttrs, FuncId, Function, Inst, InstId, Mem, Module, Param, Sig, Term, Type, Value, visit_direct};
+use dream_ir::{BinOp, Builder, Callee, CastOp, Cc, Def, FuncAttrs, FuncId, Function, Inst, InstId, Mem, Module, Param, Sig, Term, Type, UnOp, Value, visit_direct};
 use std::cmp::Ordering;
 
 const LEAST_SAVED: usize = 2;
@@ -87,6 +88,31 @@ fn cone(f: &Function, v: Value, known: &mut FxHashSet<Value>) -> usize {
     size
 }
 
+fn asks_for_a_size(f: &Function, v: Value) -> bool {
+    match f.def_inst(v) {
+        Some(Inst::Fcmp(..)) => true,
+        Some(Inst::Bin(BinOp::And | BinOp::Or, x, y)) if f.ty(v) == Type::B1 => asks_for_a_size(f, x) || asks_for_a_size(f, y),
+        Some(Inst::Un(UnOp::Not, x)) if f.ty(v) == Type::B1 => asks_for_a_size(f, x),
+        _ => false,
+    }
+}
+
+fn sizes_are_told_by(f: &Function, told: &[Value]) -> FxHashSet<Value> {
+    let mut all = FxHashSet::default();
+    for &v in told {
+        if f.ty(v) == Type::F32 && floats::span(f, v) != floats::Span::ANY {
+            all.insert(v);
+        }
+        if asks_for_a_size(f, v) {
+            all.insert(v);
+            if let Some(Inst::Fcmp(_, x, y)) = f.def_inst(v) {
+                all.extend([x, y].into_iter().filter(|x| matches!(f.def_inst(*x), Some(Inst::Un(UnOp::FAbs | UnOp::FNeg, _)))));
+            }
+        }
+    }
+    all
+}
+
 pub struct Early {
     pub f: Function,
     pub otherwise: Option<(u32, Ready)>,
@@ -112,7 +138,8 @@ fn turned_around(f: &mut Function, k: usize) {
 
 impl Ready {
     pub fn done_early(&mut self, given: usize, at: u32, room: usize, narrow: bool, splits: bool) -> Option<Early> {
-        let (mut f, now) = done_early(self.module.bodies[FuncId(0)].as_mut().unwrap(), given, at, room, narrow)?;
+        let proves = !sure::whole(&self.module, self.function()).words.is_empty();
+        let (mut f, now) = done_early(self.module.bodies[FuncId(0)].as_mut().unwrap(), given, at, room, narrow, proves)?;
         let otherwise = now.iter().enumerate().filter(|_| splits).find_map(|(k, v)| {
             let [yes, no] = [true, false].map(|is| self.answered(*v, is));
             let (yes, no) = (yes?, no?);
@@ -161,7 +188,7 @@ impl Ready {
     }
 }
 
-pub fn done_early(f: &mut Function, given: usize, at: u32, room: usize, narrow: bool) -> Option<(Function, Vec<Value>)> {
+pub fn done_early(f: &mut Function, given: usize, at: u32, room: usize, narrow: bool, proves: bool) -> Option<(Function, Vec<Value>)> {
     let cfg = Cfg::compute(f);
     let mut told: FxHashSet<Value> = FxHashSet::default();
     let mut order: Vec<Value> = vec![];
@@ -179,17 +206,18 @@ pub fn done_early(f: &mut Function, given: usize, at: u32, room: usize, narrow: 
             }
         }
     }
+    let kept = if proves { sizes_are_told_by(f, &order) } else { FxHashSet::default() };
     let mut wanted: FxHashSet<Value> = FxHashSet::default();
     for b in cfg.rpo.iter().filter(|b| !f.blocks[**b].cold) {
         for i in &f.blocks[*b].insts {
             let node = &f.insts[*i];
-            if !node.results().any(|v| told.contains(&v)) {
+            if !node.results().any(|v| told.contains(&v) && !kept.contains(&v)) {
                 f.operands(&node.op, |v| _ = told.contains(&v) && wanted.insert(v));
             }
         }
         f.term_operands(&f.blocks[*b].term, |v| _ = told.contains(&v) && wanted.insert(v));
     }
-    let mut best: Vec<(usize, Value)> = order.iter().filter(|v| wanted.contains(v)).map(|v| (cone(f, *v, &mut FxHashSet::default()), *v)).filter(|x| x.0 >= LEAST_SAVED).collect();
+    let mut best: Vec<(usize, Value)> = order.iter().filter(|v| wanted.contains(v) && !kept.contains(v)).map(|v| (cone(f, *v, &mut FxHashSet::default()), *v)).filter(|x| x.0 >= LEAST_SAVED).collect();
     best.sort_by_key(|x| std::cmp::Reverse(x.0));
     best.truncate(room);
     if best.is_empty() {
