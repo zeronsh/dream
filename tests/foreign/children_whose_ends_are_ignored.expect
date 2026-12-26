@@ -1,0 +1,3 @@
+run: 7
+wait: Code(3)
+stop: Signal(15)
