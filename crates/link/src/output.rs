@@ -1,17 +1,19 @@
 use dream_base::Mapping;
 use dream_base::system::{Facts, Positioned};
-use system::{A_RUNNING_PROGRAM_CAN_BE_REPLACED, RUNNING_PROGRAMS_KEEP_THEIR_FILE, create_program, has_one_name, is_runnable, is_running, make_way};
+use system::{A_REMOVED_FILE_STAYS_WHILE_IT_IS_OPEN, A_RUNNING_PROGRAM_CAN_BE_REPLACED, RUNNING_PROGRAMS_KEEP_THEIR_FILE, create_program, has_one_name, is_runnable, is_running, make_way};
 use dream_base::par::par_for;
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{ErrorKind, Result, Write};
+use std::io::{Error, ErrorKind, Result, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const COMPARED_BLOCK: usize = 64 << 10;
 const MODULE: &[u8] = b"\0asm";
 const LOOKS_AGAIN: Duration = Duration::from_millis(1);
+const LONGEST_PAUSE: Duration = Duration::from_millis(16);
+const GONE_WITHIN: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Taken {
@@ -61,15 +63,25 @@ pub fn remove_unless_taken(path: &Path) -> Result<bool> {
 }
 
 fn when_free<T>(mut run: impl FnMut() -> Result<Option<T>>) -> Result<T> {
+    let mut pause = LOOKS_AGAIN;
     loop {
         if let Some(done) = run()? {
             return Ok(done);
         }
-        std::thread::sleep(LOOKS_AGAIN);
+        std::thread::sleep(pause);
+        pause = LONGEST_PAUSE.min(pause * 2);
     }
 }
 
 fn write(path: &Path, image: &[u8], taken: Taken, in_place: bool) -> Result<Option<Facts>> {
+    let mut denied = None;
+    let mut is_leaving = |e: &Error| {
+        let waits = A_REMOVED_FILE_STAYS_WHILE_IT_IS_OPEN && (e.kind() == ErrorKind::PermissionDenied || is_running(e)) && denied.get_or_insert_with(Instant::now).elapsed() < GONE_WITHIN;
+        if waits {
+            std::thread::sleep(LOOKS_AGAIN);
+        }
+        waits
+    };
     loop {
         let found = std::fs::symlink_metadata(path);
         let mut held = None;
@@ -77,6 +89,9 @@ fn write(path: &Path, image: &[u8], taken: Taken, in_place: bool) -> Result<Opti
             let opened = open(path);
             if taken == Taken::IsLeft && opened.as_ref().is_err_and(is_running) {
                 return Ok(None);
+            }
+            if opened.as_ref().is_err_and(|e| !is_running(e) && !meta.permissions().readonly() && is_leaving(e)) {
+                continue;
             }
             let is_ours = opened.is_ok() && is_runnable(meta);
             if let Some(file) = opened.or_else(|_| File::open(path)).ok() {
@@ -107,15 +122,17 @@ fn write(path: &Path, image: &[u8], taken: Taken, in_place: bool) -> Result<Opti
             Ok(_) => {
                 drop(held);
                 match make_way(path) {
+                    Err(e) if is_leaving(&e) => continue,
                     Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
                     _ => {}
                 }
             }
             Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) if is_leaving(&e) => continue,
             Err(e) => return Err(e),
         }
         match create_program(path) {
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) if e.kind() == ErrorKind::AlreadyExists || is_leaving(&e) => {}
             file => drop(file?),
         }
     }
@@ -214,6 +231,7 @@ mod system {
 
     pub const RUNNING_PROGRAMS_KEEP_THEIR_FILE: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
     pub const A_RUNNING_PROGRAM_CAN_BE_REPLACED: bool = true;
+    pub const A_REMOVED_FILE_STAYS_WHILE_IT_IS_OPEN: bool = false;
 
     pub fn create_program(path: &Path) -> Result<File> {
         File::options().read(true).write(true).create_new(true).mode(0o755).open(path)
@@ -241,7 +259,9 @@ mod system {
 
     pub const RUNNING_PROGRAMS_KEEP_THEIR_FILE: bool = true;
     pub const A_RUNNING_PROGRAM_CAN_BE_REPLACED: bool = false;
+    pub const A_REMOVED_FILE_STAYS_WHILE_IT_IS_OPEN: bool = true;
     const REPLACED: &str = "replaced";
+    const MOST_REPLACED: usize = 32;
 
     pub fn create_program(path: &Path) -> Result<File> {
         File::options().read(true).write(true).create_new(true).open(path)
@@ -259,9 +279,9 @@ mod system {
     pub fn make_way(path: &Path) -> Result<()> {
         match std::fs::remove_file(path) {
             Err(e) if e.kind() == ErrorKind::PermissionDenied => {
-                let aside = path.with_added_extension(REPLACED);
-                std::fs::remove_file(&aside).ok();
-                std::fs::rename(path, aside)
+                let asides = (1..=MOST_REPLACED).map(|n| path.with_added_extension(if n == 1 { REPLACED.into() } else { format!("{REPLACED}{n}") }));
+                asides.clone().for_each(|aside| _ = std::fs::remove_file(aside));
+                asides.map(|aside| std::fs::rename(path, aside)).find(|moved| !moved.as_ref().is_err_and(|e| e.kind() == ErrorKind::PermissionDenied)).unwrap_or(Err(e))
             }
             done => done,
         }
