@@ -1,0 +1,78 @@
+use std.json
+use std.json.{Json, Value}
+use std.alloc.Heap
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "\{\"a\": {n}, \"b\": [1, 2, \{\"c\": \"text\"\}], \"d\": \"with \\n an escape {n}\"\}"
+}
+
+fn part(t: str) -> usize
+    needs Alloc
+{
+    let v = json.parse<Value>(t) else { return 0 };
+    let n = v.get("a") else { return 0 };
+    let n = n.as_i64() else { return 0 };
+    n as usize
+}
+
+test "read one" { provide Alloc = Heap {}; expect part(text(5)) == 5 }
+
+test "read a text" {
+    provide Alloc = Heap {};
+    let v = Value.parse("\"plain\"") else { panic("no") };
+    expect v.as_str()? == "plain"
+}
+
+test "read a list with an escape" {
+    provide Alloc = Heap {};
+    let v = Value.parse("[\"a\\nb and more than sixteen\"]") else { panic("no") };
+    expect v.at(0)?.as_str()?.len == 25
+}
+
+test "read wrong" {
+    provide Alloc = Heap {};
+    expect try Value.parse("[1, 2, \{\"a\": \"b\\n\"\}, x]") is Err(_)
+}
+
+test "cloned" {
+    provide Alloc = Heap {};
+    let v = Value.parse(text(3)) else { panic("no") };
+    let w = v.clone();
+    expect v == w;
+    expect w.to_json().len > 20
+}
+
+@derive(Json)
+struct T { a: i64, rest: Value, more: Value? }
+
+test "struct fails late" {
+    provide Alloc = Heap {};
+    expect try json.parse<T>("\{\"a\": 4, \"rest\": \"x\\ty\", \"more\": \"a\\nb\"") is Err(_)
+}
+
+test "assigned" {
+    provide Alloc = Heap {};
+    var v = Value.parse(text(3)) else { panic("no") };
+    v = Value.parse("[]") else { panic("no") };
+    expect v.at(0) is None
+}
+
+@derive(Json)
+struct Owned { a: i64, rest: Value, name: String }
+
+test "beside an owned text" {
+    provide Alloc = Heap {};
+    let v = json.parse<Owned>("\{\"a\": 4, \"rest\": [1, \"x\\ty\"], \"name\": \"a\\nb\"\}") else {
+        panic("no")
+    };
+    expect v.a == 4 && v.name.len == 3;
+    expect v.to_json().len > 10
+}
+
+test "an escape in an owned text" {
+    provide Alloc = Heap {};
+    let v = json.parse<String>("\"a\\nb\"") else { panic("no") };
+    expect v == "a\nb"
+}

@@ -1126,6 +1126,13 @@ impl Scan<'_> {
                     let apart = self.lends_others(callee, args, fails);
                     args.iter().enumerate().filter(|(i, a)| only_shows(self.b, a) && *i < 32 && apart >> i & 1 != 0).for_each(|(_, a)| self.loosen(a.value, Until::After(e)));
                 }
+                if let Callee::Value(f) = callee
+                    && !matches!(b.exprs[f].ty.erase_views().kind(), TyKind::Fn(f) if f.kind == FnKind::Once)
+                    && self.lends_nothing(b.exprs[e].ty, false)
+                    && self.lends_nothing(fails, false)
+                {
+                    self.loosen(f, Until::After(e));
+                }
                 let reads = reads || self.read.contains(e.0 as usize) && self.passes_on(callee, args, fails);
                 args.iter().filter(|a| a.mode != Mode::Move).for_each(|a| self.look(a.value, reads || only_lent && a.mode == Mode::Read));
             }
