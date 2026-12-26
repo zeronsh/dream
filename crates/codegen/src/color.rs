@@ -910,15 +910,74 @@ impl<M: Machine> Colorer<'_, M> {
                 break;
             }
         }
-        for (k, &i) in frags.iter().enumerate() {
-            if chosen[k] < UNSET {
-                self.settle(&[i], Reg(chosen[k]));
-            } else {
-                let from = fixed_of.partition_point(|x| x.0 < k as u32);
-                let fx: Vec<u32> = fixed_of[from..].iter().take_while(|x| x.0 == k as u32).map(|x| x.1).collect();
-                self.cut(i, &fx);
+        for (k, &i) in frags.iter().enumerate().filter(|x| chosen[x.0] < UNSET) {
+            self.settle(&[i], Reg(chosen[k]));
+        }
+        for (k, &i) in frags.iter().enumerate().filter(|x| chosen[x.0] == UNSET) {
+            let from = fixed_of.partition_point(|x| x.0 < k as u32);
+            let fx: Vec<u32> = fixed_of[from..].iter().take_while(|x| x.0 == k as u32).map(|x| x.1).collect();
+            self.cut(i, &fx);
+        }
+    }
+
+    fn make_room(&mut self, i: u32, fixed: &[u32], cost: f32) -> bool {
+        let fr = *self.frag(i);
+        let frags = &self.p.frags;
+        let first = frags.partition_point(|x| x.block < fr.block) as u32;
+        let last = frags.partition_point(|x| x.block <= fr.block) as u32;
+        let insts = &self.f.blocks[fr.block].insts;
+        let from = self.fixed.partition_point(|x| x.point < 2 * insts.start);
+        let mut bound: Vec<u32> = self.fixed[from..].iter().take_while(|x| x.point < 2 * insts.end).map(|x| x.frag).collect();
+        bound.sort_unstable();
+        let is_beside = |j: &u32| {
+            let x = self.frag(*j);
+            *j != i && self.out.reg[*j as usize] < UNSET && x.start < fr.end && fr.start < x.end && bound.binary_search(j).is_err()
+        };
+        let beside: Vec<u32> = (first..last).filter(is_beside).collect();
+        let mut by_others = self.out.occ[fr.start as usize..fr.end as usize].to_vec();
+        for &j in &beside {
+            let x = self.frag(j);
+            let within = x.start.max(fr.start) - fr.start..x.end.min(fr.end) - fr.start;
+            by_others[within.start as usize..within.end as usize].iter_mut().for_each(|o| *o &= !(1 << self.out.reg[j as usize]));
+        }
+        for x in fixed.iter().map(|k| &self.fixed[*k as usize]) {
+            (x.point..x.point + x.points as u32).filter(|q| (fr.start..fr.end).contains(q)).for_each(|q| by_others[(q - fr.start) as usize] &= !(1 << x.reg));
+        }
+        let open = self.class_mask(i) & !self.halves_lost(i, fr.start, fr.end) & !by_others.iter().fold(0, |m, o| m | o);
+        let mut own: Score = [0.0; MOST_REGS];
+        self.wishes(&[i], fixed, |r, w| own[r as usize] += w);
+        let mut best: (f32, u8, Vec<(u32, Reg)>) = (cost, UNSET, vec![]);
+        for r in RegSet(open).iter() {
+            let mut lost = -own[r.0 as usize];
+            let mut moved = vec![];
+            for &j in beside.iter().filter(|j| self.out.reg[**j as usize] == r.0) {
+                let x = *self.frag(j);
+                let free = self.class_mask(j) & !self.busy_for(j, x.start, x.end);
+                if free == 0 {
+                    lost = f32::INFINITY;
+                    break;
+                }
+                let mut score: Score = [0.0; MOST_REGS];
+                self.wishes(&[j], &[], |r, w| score[r as usize] += w);
+                let to = self.best(&score, free, self.arrival(&[j]));
+                lost += score[r.0 as usize] - score[to.0 as usize];
+                moved.push((j, to));
+            }
+            if lost < best.0 {
+                best = (lost, r.0, moved);
             }
         }
+        let (_, reg, moved) = best;
+        if reg == UNSET {
+            return false;
+        }
+        for (j, to) in moved {
+            let x = *self.frag(j);
+            self.out.occ[x.start as usize..x.end as usize].iter_mut().for_each(|o| *o &= !(1 << reg));
+            self.settle(&[j], to);
+        }
+        self.settle(&[i], Reg(reg));
+        true
     }
 
     fn cut(&mut self, i: u32, fixed: &[u32]) {
@@ -950,6 +1009,9 @@ impl<M: Machine> Colorer<'_, M> {
         self.exempt(&[i], fixed, false);
         if !ok {
             self.stuck.push(i);
+            return;
+        }
+        if pieces.len() > 1 && self.make_room(i, fixed, self.f.blocks[fr.block].freq * (pieces.len() - 1) as f32) {
             return;
         }
         self.out.reg[i as usize] = SPLIT;
