@@ -2,6 +2,7 @@ use super::sat::*;
 use super::term::*;
 use dream_base::FxHashMap;
 use dream_ir::*;
+use std::rc::Rc;
 
 pub const TOP: Lit = 0;
 pub const BOT: Lit = 1;
@@ -10,19 +11,34 @@ const LIMIT: usize = 60_000;
 pub struct Blaster<'a> {
     t: &'a Terms,
     pub sat: Solver,
-    memo: FxHashMap<T, Vec<Lit>>,
+    memo: FxHashMap<T, Rc<[Lit]>>,
     gates: FxHashMap<(Lit, Lit, bool), Lit>,
     apps: FxHashMap<(String, Vec<Lit>), Vec<Lit>>,
     bytes: FxHashMap<(T, Vec<(T, u64)>, u64), Vec<Lit>>,
     pub full: bool,
 }
 
+#[derive(Default)]
+pub struct Spare {
+    sat: Solver,
+    gates: FxHashMap<(Lit, Lit, bool), Lit>,
+}
+
 impl<'a> Blaster<'a> {
+    #[cfg(test)]
     pub fn new(t: &'a Terms) -> Self {
-        let mut sat = Solver::new();
+        Blaster::with(t, Spare::default())
+    }
+    pub fn with(t: &'a Terms, spare: Spare) -> Self {
+        let mut sat = spare.sat.again();
+        let mut gates = spare.gates;
+        gates.clear();
         let top = sat.var();
         sat.add(&[top]);
-        Blaster { t, sat, memo: FxHashMap::default(), gates: FxHashMap::default(), apps: FxHashMap::default(), bytes: FxHashMap::default(), full: false }
+        Blaster { t, sat, memo: FxHashMap::default(), gates, apps: FxHashMap::default(), bytes: FxHashMap::default(), full: false }
+    }
+    pub fn spare(self) -> Spare {
+        Spare { sat: self.sat, gates: self.gates }
     }
     fn fresh(&mut self, n: u32) -> Vec<Lit> {
         self.full |= self.sat.size() > LIMIT;
@@ -42,9 +58,9 @@ impl<'a> Blaster<'a> {
         }
         let o = self.fresh(1)[0];
         if !self.full {
-            self.sat.add(&[neg(o), a]);
-            self.sat.add(&[neg(o), b]);
-            self.sat.add(&[o, neg(a), neg(b)]);
+            self.sat.add_of_apart([neg(o), a]);
+            self.sat.add_of_apart([neg(o), b]);
+            self.sat.add_of_apart([o, neg(a), neg(b)]);
         }
         self.gates.insert((a, b, false), o);
         o
@@ -66,10 +82,10 @@ impl<'a> Blaster<'a> {
         }
         let o = self.fresh(1)[0];
         if !self.full {
-            self.sat.add(&[neg(o), a, b]);
-            self.sat.add(&[neg(o), neg(a), neg(b)]);
-            self.sat.add(&[o, neg(a), b]);
-            self.sat.add(&[o, a, neg(b)]);
+            self.sat.add_of_apart([neg(o), a, b]);
+            self.sat.add_of_apart([neg(o), neg(a), neg(b)]);
+            self.sat.add_of_apart([o, neg(a), b]);
+            self.sat.add_of_apart([o, a, neg(b)]);
         }
         self.gates.insert((a, b, true), o);
         o ^ flip
@@ -262,11 +278,11 @@ impl<'a> Blaster<'a> {
         }
     }
 
-    pub fn bits(&mut self, t: T) -> Vec<Lit> {
+    pub fn bits(&mut self, t: T) -> Rc<[Lit]> {
         if let Some(b) = self.memo.get(&t) {
             return b.clone();
         }
-        let b = if self.full { vec![BOT; self.width(t)] } else { self.build(t) };
+        let b: Rc<[Lit]> = if self.full { vec![BOT; self.width(t)] } else { self.build(t) }.into();
         debug_assert_eq!(b.len(), self.width(t), "{}", self.t.show(t, 3));
         self.memo.insert(t, b.clone());
         b
@@ -300,7 +316,7 @@ impl<'a> Blaster<'a> {
                     })
                     .collect()
             }
-            Op::Concat if ty.scalar() != Type::B1 => n.args.iter().flat_map(|a| self.bits(*a)).collect(),
+            Op::Concat if ty.scalar() != Type::B1 => n.args.iter().flat_map(|a| self.bits(*a).to_vec()).collect(),
             Op::Pure(i) => self.instruction(t, &i, ty, w),
             _ => self.fresh((w as u32) * ty.lanes()),
         }
@@ -335,7 +351,7 @@ impl<'a> Blaster<'a> {
         let args = &terms.nodes[t as usize].args;
         let from = terms.ty(args[0]);
         let fw = from.scalar_bits() as usize;
-        let a: Vec<Vec<Lit>> = args.iter().map(|x| self.bits(*x)).collect();
+        let a: Vec<Rc<[Lit]>> = args.iter().map(|x| self.bits(*x)).collect();
         let lanes = ty.lanes() as usize;
         let of = |v: &[Lit], l: usize, w: usize| v[l * w..(l + 1) * w].to_vec();
         let uniform = |s: &mut Self, name: String, f: Vec<usize>| -> Vec<Lit> {
@@ -381,8 +397,8 @@ impl<'a> Blaster<'a> {
                 })
                 .collect(),
             Inst::Cast(o, ..) => match o {
-                CastOp::Bitcast if from.scalar() == Type::B1 || ty.scalar() == Type::B1 => self.app("b1cast".into(), a[0].clone(), (w * lanes) as u32),
-                CastOp::Bitcast => a[0].clone(),
+                CastOp::Bitcast if from.scalar() == Type::B1 || ty.scalar() == Type::B1 => self.app("b1cast".into(), a[0].to_vec(), (w * lanes) as u32),
+                CastOp::Bitcast => a[0].to_vec(),
                 CastOp::Zext | CastOp::Sext | CastOp::Trunc | CastOp::Exact => (0..lanes).flat_map(|l| Self::extend(&of(&a[0], l, fw), w, o == CastOp::Sext)).collect(),
                 _ => uniform(self, format!("{o}{}.{}", from.scalar().0, ty.scalar().0), vec![fw]),
             },
@@ -429,11 +445,11 @@ impl<'a> Blaster<'a> {
                 .collect(),
             Inst::Fma(..) => uniform(self, format!("fma{}", ty.scalar().0), vec![w; 3]),
             Inst::Ovf(o, ..) => vec![self.overflow(o, &a[0], &a[1])],
-            Inst::Splat(..) => (0..lanes).flat_map(|_| a[0].clone()).collect(),
+            Inst::Splat(..) => (0..lanes).flat_map(|_| a[0].to_vec()).collect(),
             Inst::Extract(_, l) => of(&a[0], l as usize, w),
-            Inst::Insert(_, _, l) => (0..lanes).flat_map(|k| if k == l as usize { a[1].clone() } else { of(&a[0], k, w) }).collect(),
+            Inst::Insert(_, _, l) => (0..lanes).flat_map(|k| if k == l as usize { a[1].to_vec() } else { of(&a[0], k, w) }).collect(),
             Inst::Shuffle(_, _, c) => {
-                let both = [a[0].clone(), a[1].clone()].concat();
+                let both = [&a[0][..], &a[1][..]].concat();
                 terms.masks.consts[c].iter().flat_map(|k| of(&both, *k as usize, w)).collect()
             }
             Inst::Reduce(o, _) => {
@@ -489,7 +505,7 @@ mod tests {
             let mut z = Blaster::new(&t);
             let (ba, va) = (z.bits(a), z.bits(ca));
             let (bb, vb) = (z.bits(b), z.bits(cb));
-            for (p, q) in ba.iter().chain(&bb).zip(va.iter().chain(&vb)) {
+            for (p, q) in ba.iter().chain(bb.iter()).zip(va.iter().chain(vb.iter())) {
                 z.sat.add(&[*p ^ q ^ TOP]);
                 if *q == BOT { z.sat.add(&[neg(*p)]) } else { z.sat.add(&[*p]) }
             }

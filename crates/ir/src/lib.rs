@@ -63,6 +63,7 @@ impl Type {
     pub const fn is_vector(self) -> bool {
         self.0 >> 4 != 0
     }
+    #[inline]
     pub const fn vec(self, lanes: u32) -> Type {
         Type(self.0 & 15 | (lanes.trailing_zeros() as u8) << 4)
     }
@@ -74,6 +75,7 @@ impl Type {
     pub const fn bytes(self) -> u32 {
         self.scalar_bytes() << (self.0 >> 4)
     }
+    #[inline]
     pub const fn scalar_bits(self) -> u32 {
         if self.0 & 15 == 0 { 1 } else { self.scalar_bytes() * 8 }
     }
@@ -138,6 +140,7 @@ ops! {
     pub enum BlockOp { Copy = "copy", Move = "move", Fill = "fill", Same = "same", Order = "order" }
 }
 impl BinOp {
+    #[inline]
     pub fn is_float(self) -> bool {
         matches!(self, BinOp::FAdd | BinOp::FSub | BinOp::FMul | BinOp::FDiv | BinOp::FMin | BinOp::FMax | BinOp::FCopysign)
     }
@@ -149,6 +152,7 @@ impl BinOp {
         use BinOp::*;
         matches!(self, Add | Mul | And | Or | Xor | SMin | SMax | UMin | UMax)
     }
+    #[inline]
     pub fn is_div(self) -> bool {
         matches!(self, BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem)
     }
@@ -378,12 +382,14 @@ impl Mem {
         self.alias = a;
         self
     }
+    #[inline]
     pub fn has(self, f: u16) -> bool {
         self.flags & f != 0
     }
     pub fn claims_of_both(a: u16, b: u16) -> u16 {
         a & b | (a | b) & Mem::ONCE
     }
+    #[inline]
     pub fn reads_beyond_in_page(self) -> bool {
         self.flags == Mem::IN_PAGE
     }
@@ -498,6 +504,7 @@ impl Param {
     pub fn new(ty: Type) -> Param {
         Param { ty, flags: 0, align_log2: 0, deref: 0 }
     }
+    #[inline]
     pub fn has(self, f: u8) -> bool {
         self.flags & f != 0
     }

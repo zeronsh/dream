@@ -104,6 +104,7 @@ pub struct Engine {
     pub g: Graph,
     pub work: u64,
     pub sat_calls: u32,
+    pub spare: Spare,
 }
 
 pub const WORK: u64 = 1_500_000;
@@ -337,7 +338,7 @@ impl Engine {
                 break;
             }
         }
-        let mut z = Blaster::new(&self.t);
+        let mut z = Blaster::with(&self.t, std::mem::take(&mut self.spare));
         let mut m = Mask::default();
         for f in &chosen {
             let l = z.bits(f.reduced)[0];
@@ -355,6 +356,7 @@ impl Engine {
         z.sat.add(&[neg(g)]);
         let answer = if z.full { Answer::Unknown } else { z.sat.solve(300_000) };
         self.work += z.sat.size() as u64 + z.sat.spent;
+        self.spare = z.spare();
         (answer == Answer::Unsat).then_some(m)
     }
 

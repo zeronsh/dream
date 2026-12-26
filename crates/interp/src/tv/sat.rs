@@ -31,12 +31,30 @@ pub struct Solver {
     broken: bool,
     heap: Vec<u32>,
     place: Vec<u32>,
+    seen: Vec<bool>,
     pub spent: u64,
 }
 
 impl Solver {
     pub fn new() -> Solver {
         Solver { bump: 1.0, ..Solver::default() }
+    }
+    pub fn again(mut self) -> Solver {
+        let watched = self.value.len() * 2;
+        self.watches[..watched].iter_mut().for_each(Vec::clear);
+        self.lits.clear();
+        self.clauses.clear();
+        self.value.clear();
+        self.level.clear();
+        self.reason.clear();
+        self.activity.clear();
+        self.phase.clear();
+        self.trail.clear();
+        self.marks.clear();
+        self.heap.clear();
+        self.place.clear();
+        (self.head, self.bump, self.broken, self.spent) = (0, 1.0, false, 0);
+        self
     }
     pub fn var(&mut self) -> Lit {
         let v = self.value.len() as u32;
@@ -45,8 +63,10 @@ impl Solver {
         self.reason.push(NONE);
         self.activity.push(0.0);
         self.phase.push(0);
-        self.watches.push(vec![]);
-        self.watches.push(vec![]);
+        if self.watches.len() == v as usize * 2 {
+            self.watches.extend([vec![], vec![]]);
+            self.seen.push(false);
+        }
         self.place.push(NONE);
         self.offer(v);
         v * 2
@@ -81,6 +101,21 @@ impl Solver {
         }
         self.room = c;
     }
+    #[inline]
+    pub fn add_of_apart<const N: usize>(&mut self, mut c: [Lit; N]) {
+        if c.iter().any(|l| self.value[*l as usize / 2] != UNSET) {
+            return self.add(&c);
+        }
+        for i in 1..N {
+            for j in (0..i).rev() {
+                if c[j] > c[j + 1] {
+                    c.swap(j, j + 1);
+                }
+            }
+        }
+        self.attach(&c);
+    }
+    #[inline]
     fn attach(&mut self, c: &[Lit]) -> u32 {
         let k = self.clauses.len() as u32;
         self.watches[neg(c[0]) as usize].push(k);
@@ -105,18 +140,20 @@ impl Solver {
         while self.head < self.trail.len() {
             let l = self.trail[self.head];
             self.head += 1;
-            let list = std::mem::take(&mut self.watches[l as usize]);
+            let mut list = std::mem::take(&mut self.watches[l as usize]);
             self.spent += 1 + list.len() as u64;
-            let mut kept = Vec::with_capacity(list.len());
+            let mut kept = 0;
             let mut conflict = None;
-            for (n, &k) in list.iter().enumerate() {
+            for n in 0..list.len() {
+                let k = list[n];
                 let r = self.clause(k);
                 if self.lits[r.start] == neg(l) {
                     self.lits.swap(r.start, r.start + 1);
                 }
                 let first = self.lits[r.start];
                 if self.val(first) == 1 {
-                    kept.push(k);
+                    list[kept] = k;
+                    kept += 1;
                     continue;
                 }
                 let free = (r.start + 2..r.end).find(|&j| self.val(self.lits[j]) != 0);
@@ -127,15 +164,18 @@ impl Solver {
                     self.watches[neg(w) as usize].push(k);
                     continue;
                 }
-                kept.push(k);
+                list[kept] = k;
+                kept += 1;
                 if self.val(first) == 0 {
-                    kept.extend_from_slice(&list[n + 1..]);
+                    list.copy_within(n + 1.., kept);
+                    kept += list.len() - n - 1;
                     conflict = Some(k);
                     break;
                 }
                 self.assign(first, k);
             }
-            self.watches[l as usize] = kept;
+            list.truncate(kept);
+            self.watches[l as usize] = list;
             if conflict.is_some() {
                 self.head = self.trail.len();
                 return conflict;
@@ -196,7 +236,7 @@ impl Solver {
         }
     }
     fn analyze(&mut self, conflict: u32) -> (Vec<Lit>, u32) {
-        let mut seen = vec![false; self.value.len()];
+        let mut seen = std::mem::take(&mut self.seen);
         self.spent += self.value.len() as u64 / 64;
         let mut out = vec![0];
         let mut open = 0;
@@ -231,6 +271,8 @@ impl Solver {
             clause = self.reason[pivot as usize / 2];
         }
         out[0] = neg(pivot);
+        out[1..].iter().chain(&self.trail[at..]).for_each(|l| seen[*l as usize / 2] = false);
+        self.seen = seen;
         let mut back = 0;
         for k in 1..out.len() {
             let l = self.level[out[k] as usize / 2];

@@ -269,10 +269,10 @@ pub fn check_native(c: &Case, exec: Execute) -> Result<(), String> {
 }
 pub fn check_natives(c: &Case, execs: &[Execute]) -> Result<(), String> {
     let Ok(want) = well_defined(c) else { return Ok(()) };
-    if want.split_nan {
-        return Ok(());
-    }
-    execs.iter().try_for_each(|exec| matches_native(c, &want, *exec))
+    execs.iter().try_for_each(|exec| check_native_of(c, &want, *exec))
+}
+pub fn check_native_of(c: &Case, want: &Run, exec: Execute) -> Result<(), String> {
+    if want.split_nan { Ok(()) } else { matches_native(c, want, exec) }
 }
 pub fn check_natives_after(c: &Case, f: &dyn Fn(&mut Module), execs: &[Execute]) -> Result<(), String> {
     if well_defined(c).is_ok_and(|r| r.split_nan) {
