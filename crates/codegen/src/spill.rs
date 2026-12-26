@@ -273,6 +273,8 @@ struct Spiller<'a, M: Machine> {
     homes_in_loops: bool,
     idle: &'a [(MBlock, VReg)],
     across: Vec<Option<u32>>,
+    cands: [Vec<(bool, u32, VReg)>; CLASSES],
+    missing: Vec<VReg>,
 }
 
 pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSet, shrink: [u32; CLASSES], idle: &[(MBlock, VReg)]) -> Option<Plan> {
@@ -312,6 +314,8 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
         homes_in_loops: false,
         idle,
         across: vec![],
+        cands: Default::default(),
+        missing: vec![],
     };
     let mut loop_max = vec![[0u32; CLASSES]; fl.loops.len()];
     for (l, m) in fl.loops.iter().zip(&mut loop_max) {
@@ -427,7 +431,8 @@ impl<M: Machine> Spiller<'_, M> {
 
     fn choose_entry(&mut self, b: MBlock, loop_max: &[[u32; CLASSES]]) -> [Vec<(VReg, u32)>; CLASSES] {
         let f = self.f;
-        let mut have: Vec<(VReg, f32)> = vec![];
+        let before = self.fl.preds(b).iter().filter(|(p, _)| *p < b);
+        let mut have: Vec<(VReg, f32)> = Vec::with_capacity(before.map(|(p, _)| self.plan.exit[p.0 as usize].len()).sum());
         let mut total = 0.0;
         let header = self.fl.is_header(b);
         for &(p, s) in self.fl.preds(b) {
@@ -529,7 +534,8 @@ impl<M: Machine> Spiller<'_, M> {
             }
             return picks;
         }
-        let mut cands: [Vec<(bool, u32, VReg)>; CLASSES] = Default::default();
+        let mut cands = std::mem::take(&mut self.cands);
+        cands.iter_mut().for_each(Vec::clear);
         let header = self.fl.loops.get(self.fl.loop_of[b] as usize).map_or(MBlock::NONE, |l| MBlock(l.start));
         for (v, dist, param) in first_uses {
             if dist == NEVER {
@@ -548,6 +554,7 @@ impl<M: Machine> Spiller<'_, M> {
             cands[c].sort();
             picks[c].extend(cands[c].iter().take(self.k[c] as usize).map(|x| (x.2, x.1)));
         }
+        self.cands = cands;
         picks
     }
 
@@ -618,7 +625,7 @@ impl<M: Machine> Spiller<'_, M> {
         self.annotate(b);
         let start = 2 * d.insts.start;
         let picks = if b.0 == 0 { Default::default() } else { self.choose_entry(b, loop_max) };
-        let mut entry = vec![];
+        let mut entry = Vec::with_capacity(picks.iter().map(Vec::len).sum());
         for (c, ps) in picks.into_iter().enumerate() {
             self.w[c].clear();
             for (v, _) in ps {
@@ -630,20 +637,22 @@ impl<M: Machine> Spiller<'_, M> {
         }
         if b.0 != 0 {
             entry.iter().for_each(|(v, _)| self.entered[v.0 as usize] = b);
-            let missing: Vec<VReg> = f.regs[d.params]
+            self.missing.clear();
+            let missing = f.regs[d.params]
                 .iter()
                 .copied()
                 .filter(|p| self.next[p.0 as usize] != NEVER)
                 .chain(self.live.at(b).iter().map(|l| l.v))
-                .filter(|v| self.entered[v.0 as usize] != b && !self.is_remat(*v))
-                .collect();
+                .filter(|v| self.entered[v.0 as usize] != b && !f.vregs[*v].is_remat());
+            self.missing.extend(missing);
             let repeats = self.fl.preds(b).iter().any(|(p, _)| *p >= b);
-            if !missing.is_empty() && !repeats {
+            if !self.missing.is_empty() && !repeats {
                 for (p, _) in self.fl.preds(b) {
                     self.plan.exit[p.0 as usize].iter().for_each(|(v, _)| self.left[v.0 as usize] = b);
                 }
             }
-            for v in missing {
+            for k in 0..self.missing.len() {
+                let v = self.missing[k];
                 let had = repeats || self.left[v.0 as usize] == b;
                 if (had || self.live.def_block[v.0 as usize] == b) && !self.in_home[v.0 as usize] {
                     self.implicit_eviction(v, b);
@@ -654,7 +663,7 @@ impl<M: Machine> Spiller<'_, M> {
             self.inst(b, i)?;
         }
         let end = 2 * d.insts.end;
-        let mut exit = vec![];
+        let mut exit = Vec::with_capacity(self.w.iter().map(Vec::len).sum());
         for c in self.f.classes() {
             for h in &self.w[c] {
                 self.plan.frags[h.frag as usize].end = end;

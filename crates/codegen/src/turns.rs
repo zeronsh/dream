@@ -58,6 +58,7 @@ struct Turner<'a, M: Machine> {
     hope: f32,
     vain: Vec<u128>,
     closed: Vec<u128>,
+    wanted: Vec<(f32, u8)>,
 }
 
 struct Pulled {
@@ -103,7 +104,7 @@ pub fn fewer<M: Machine>(f: &MFunc<M>, p: &Plan, out: &mut Coloring, links: &Gro
     if wishing.is_empty() && chains.is_empty() {
         return;
     }
-    let mut t = Turner { f, p, out, links, fixed, fixed_of, halves_lost, rooms: vec![], room_of: vec![CLOSED; f.blocks.len()], turned: vec![false; n], changed: vec![], left: EFFORT * n, trail: vec![], pull: vec![0.0; n], pulled: Pulled { waits: 0, last: [0; STEPS], all: vec![] }, hope: 0.0, vain: vec![0; n], closed: vec![0; n] };
+    let mut t = Turner { f, p, out, links, fixed, fixed_of, halves_lost, rooms: vec![], room_of: vec![CLOSED; f.blocks.len()], turned: vec![false; n], changed: vec![], left: EFFORT * n, trail: vec![], pull: vec![0.0; n], pulled: Pulled { waits: 0, last: [0; STEPS], all: vec![] }, hope: 0.0, vain: vec![0; n], closed: vec![0; n], wanted: vec![] };
     for _ in 0..ROUNDS {
         wishing.iter().for_each(|(_, i)| t.improve(*i));
         again.fill(false);
@@ -302,7 +303,8 @@ impl<M: Machine> Turner<'_, M> {
             return;
         }
         self.left = self.left.saturating_sub(self.links.at(i).len());
-        let mut wanted: Vec<(f32, u8)> = vec![];
+        let mut wanted = std::mem::take(&mut self.wanted);
+        wanted.clear();
         for &(j, w) in self.links.at(i) {
             let r = self.reg(j);
             if r < UNSET && r != self.reg(i) && !meet(self.p, i, j) {
@@ -319,12 +321,13 @@ impl<M: Machine> Turner<'_, M> {
             }
         }
         wanted.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-        for (w, to) in wanted {
+        for &(w, to) in &wanted {
             let vain = self.vain[i as usize] >> (self.reg(i) ^ to) & 1 != 0;
             if self.left == 0 || !vain && self.follow(i, to, w) {
                 break;
             }
         }
+        self.wanted = wanted;
     }
 
     fn follow(&mut self, i: u32, to: u8, wanted: f32) -> bool {

@@ -53,6 +53,7 @@ pub struct Simplifier<'a> {
     told: BitSet,
     incoming: Vec<List<Value>>,
     pending: Vec<List<Value>>,
+    asked: Vec<(Value, bool)>,
     leaves: Vec<InstId>,
     out: Vec<InstId>,
     cur: Block,
@@ -126,6 +127,7 @@ impl<'a> Simplifier<'a> {
             told: BitSet::default(),
             incoming: vec![],
             pending: vec![],
+            asked: vec![],
             leaves: vec![],
             out: vec![],
             cur: Function::ENTRY,
@@ -330,7 +332,7 @@ impl<'a> Simplifier<'a> {
     }
 
     fn learn(&mut self, c: Value, truth: bool) {
-        let mut work = vec![];
+        let mut work = std::mem::take(&mut self.asked);
         let mut next = Some((c, truth));
         while let Some((c, truth)) = next.take().or_else(|| work.pop()) {
             if self.truth(c).is_some() {
@@ -364,6 +366,7 @@ impl<'a> Simplifier<'a> {
                 _ => {}
             }
         }
+        self.asked = work;
     }
     fn truth(&self, c: Value) -> Option<bool> {
         if let Some(k) = self.k(c) {
@@ -404,10 +407,11 @@ impl<'a> Simplifier<'a> {
             self.terminator(b);
             self.fans.note(self.f, b);
         }
-        let out = std::mem::take(&mut self.out);
-        self.changed |= out.len() != insts.len() && b != Function::ENTRY;
-        self.f.blocks[b].insts = out;
-        self.out = insts;
+        self.changed |= self.out.len() != insts.len() && b != Function::ENTRY;
+        let mut insts = insts;
+        insts.clear();
+        insts.extend_from_slice(&self.out);
+        self.f.blocks[b].insts = insts;
         self.out.clear();
     }
 
@@ -775,7 +779,8 @@ impl<'a> Simplifier<'a> {
         if !self.equals.is_empty() {
             let mut t = std::mem::replace(&mut self.f.blocks[b].term, Term::None);
             let mut vals = std::mem::take(&mut self.f.vals);
-            let mut targets = vec![];
+            let mut targets = std::mem::take(&mut self.incoming);
+            targets.clear();
             match &mut t {
                 Term::Jump(t) => targets.push(t.args),
                 Term::Br { then, els, .. } => targets.extend([then.args, els.args]),
@@ -788,13 +793,14 @@ impl<'a> Simplifier<'a> {
                 _ => {}
             }
             let mut changed = false;
-            for l in targets {
+            for &l in &targets {
                 for v in &mut vals[l] {
                     let new = self.operand(*v);
                     changed |= new != *v;
                     *v = new;
                 }
             }
+            self.incoming = targets;
             self.changed |= changed;
             self.f.vals = vals;
             self.f.blocks[b].term = t;

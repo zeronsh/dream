@@ -595,7 +595,7 @@ fn arrivals(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> FxHashMap<Valu
         }
     }
     for &b in &lp.blocks {
-        for t in targets(f, b) {
+        f.successors(b, |t| {
             if loops.contains(l, t.block) {
                 for (p, a) in f.blocks[t.block].params.iter().zip(&f.vals[t.args]) {
                     if let Some(v) = arriving.get_mut(p)
@@ -605,7 +605,7 @@ fn arrivals(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> FxHashMap<Valu
                     }
                 }
             }
-        }
+        });
     }
     arriving
 }
@@ -670,9 +670,9 @@ fn live_states(f: &Function, loops: &Loops, l: LoopId, tracked: &[Value]) -> FxH
         again = false;
         for &b in lp.blocks.iter().rev() {
             let mut set = tested.get(&b).copied().unwrap_or(0);
-            for t in targets(f, b) {
+            f.successors(b, |t| {
                 if !loops.contains(l, t.block) {
-                    continue;
+                    return;
                 }
                 let inside = live.get(&t.block).copied().unwrap_or(0);
                 set |= inside & !own(t.block);
@@ -684,7 +684,7 @@ fn live_states(f: &Function, loops: &Loops, l: LoopId, tracked: &[Value]) -> FxH
                         set |= 1 << a;
                     }
                 }
-            }
+            });
             again |= live.insert(b, set).unwrap_or(0) != set;
         }
     }

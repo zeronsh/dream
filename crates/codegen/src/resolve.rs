@@ -479,7 +479,7 @@ impl<M: Machine> Resolver<'_, M> {
             (at, frag) if at == b => Loc::Reg(self.c.at(frag, end)),
             _ => self.memory(v),
         };
-        let mut group = vec![];
+        let mut group = Vec::with_capacity(self.p.entry[s.block.0 as usize].len());
         for &(v, frag) in &self.p.entry[s.block.0 as usize] {
             let src = match params.iter().position(|p| *p == v) {
                 Some(k) => args[k],

@@ -304,27 +304,39 @@ pub struct Loops {
     pub loops: IndexVec<LoopId, Loop>,
     pub of: IndexVec<Block, LoopId>,
 }
+const WORTH_A_SCAN: usize = 8;
+
 impl Loops {
     pub fn compute(f: &Function, c: &Cfg) -> Loops {
         let mut l = Loops { loops: IndexVec::new(), of: IndexVec::from_elem(LoopId::NONE, f.blocks.len()) };
         let mut inside: IndexVec<Block, Block> = IndexVec::from_elem(Block::NONE, f.blocks.len());
-        for &h in &c.rpo {
+        let (mut work, mut met): (Vec<Block>, Vec<Block>) = (vec![], vec![]);
+        for (first, &h) in c.rpo.iter().enumerate() {
             let mut latches: Vec<Block> = c.preds[h].iter().copied().filter(|&p| c.dominates(h, p)).collect();
             if latches.is_empty() {
                 continue;
             }
             latches.dedup();
             inside[h] = h;
-            let mut blocks = vec![h];
-            let mut work = latches.clone();
+            met.clear();
+            met.push(h);
+            let mut last = first;
+            work.extend_from_slice(&latches);
             while let Some(b) = work.pop() {
                 if inside[b] != h {
                     inside[b] = h;
-                    blocks.push(b);
+                    met.push(b);
+                    last = last.max(c.order[b] as usize);
                     work.extend_from_slice(&c.preds[b]);
                 }
             }
-            blocks.sort_unstable_by_key(|b| c.order[*b]);
+            let mut blocks = Vec::with_capacity(met.len());
+            if last - first <= WORTH_A_SCAN * met.len() {
+                blocks.extend(c.rpo[first..=last].iter().copied().filter(|b| inside[*b] == h));
+            } else {
+                blocks.extend_from_slice(&met);
+                blocks.sort_unstable_by_key(|b| c.order[*b]);
+            }
             let parent = l.of[h];
             let depth = if parent.is_some() { l.loops[parent].depth + 1 } else { 1 };
             let id = l.loops.next_id();

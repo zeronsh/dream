@@ -972,8 +972,8 @@ impl Solver {
                 let step = self.record(&c, Origin::Congruence);
                 return Err(Stop::Conflict(c, step));
             }
-            let truths = std::mem::take(&mut self.eg.truths);
-            for n in truths {
+            let mut truths = std::mem::take(&mut self.eg.truths);
+            for &n in &truths {
                 let l = self.eg.nodes[n as usize].lit;
                 let k = self.eg.nodes[self.eg.root(n) as usize].konst;
                 if self.value(l) != 0 || k == NONE {
@@ -984,6 +984,8 @@ impl Solver {
                 let reason = if is_needed_now { self.congruence(ar, n, p) } else { BY_CONGRUENCE | n };
                 self.enqueue(p, reason);
             }
+            truths.clear();
+            self.eg.truths = truths;
             if self.qhead < self.trail.len() {
                 continue;
             }

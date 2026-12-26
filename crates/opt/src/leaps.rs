@@ -235,7 +235,8 @@ fn unseen(f: &Function, before: &[Block], leaves: Target, counters: &[Value]) ->
         return false;
     }
     let mut seen: FxHashSet<Block> = FxHashSet::default();
-    let mut work = vec![leaves.block];
+    let mut work = Vec::with_capacity(16);
+    work.push(leaves.block);
     while let Some(b) = work.pop() {
         if b == before[0] || !seen.insert(b) {
             continue;

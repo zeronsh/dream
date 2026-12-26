@@ -198,10 +198,19 @@ impl EGraph {
             self.nodes[a as usize].why = why;
             let (ks, kb) = (self.nodes[small as usize].konst, self.nodes[big as usize].konst);
             self.undo.push(Undo::Merge { small, big, parents: self.nodes[big as usize].parents.len() as u32, konst: kb, edge: (a, b) });
-            let mut fresh = vec![];
             if (ks != NONE) != (kb != NONE) {
                 let side = if ks == NONE { small } else { big };
-                fresh.extend(self.members(side).filter(|&m| self.nodes[m as usize].lit != NONE));
+                let mut m = side;
+                loop {
+                    let n = &self.nodes[m as usize];
+                    if n.lit != NONE {
+                        self.truths.push(m);
+                    }
+                    m = n.next;
+                    if m == side {
+                        break;
+                    }
+                }
             }
             let mut m = small;
             loop {
@@ -225,14 +234,13 @@ impl EGraph {
                 self.backtrack(self.undo.len() - 1);
                 return Err(out);
             }
-            self.truths.extend(fresh);
             let ps = std::mem::take(&mut self.nodes[small as usize].parents);
             for &p in &ps {
                 self.resign(ar, p);
             }
             if ks != NONE && kb == NONE || kb != NONE && ks == NONE {
-                let others = if ks == NONE { ps.clone() } else { self.nodes[big as usize].parents.clone() };
-                for p in others {
+                let of_big = if ks == NONE { vec![] } else { self.nodes[big as usize].parents.clone() };
+                for &p in if ks == NONE { &ps } else { &of_big } {
                     if ar.op(self.nodes[p as usize].t) == Op::Eq {
                         self.resign(ar, p);
                     }
