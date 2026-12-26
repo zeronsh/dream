@@ -301,8 +301,7 @@ fn plan(s: &mut Scev, alias: &mut Alias, l: LoopId, records: Records) -> Option<
     let (f, n) = (s.f, s.n);
     let shape = n.shape[l].clone().filter(|x| x.innermost && !n.cold.contains(x.header.0 as usize))?;
     let blocks = &n.loops.loops[l].blocks;
-    let size: usize = n.size(f, l);
-    if size > MAX_SIZE || blocks.len() > MAX_BLOCKS || shape.exits.len() != 1 || shape.exits[0].0 != shape.latch {
+    if blocks.len() > MAX_BLOCKS || shape.exits.len() != 1 || shape.exits[0].0 != shape.latch || n.is_larger(f, l, MAX_SIZE) {
         return None;
     }
     let params = &f.blocks[shape.header].params;

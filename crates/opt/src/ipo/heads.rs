@@ -1,5 +1,5 @@
 use super::summarize::{term_weight, weight};
-use dream_ir::claims::Claims;
+use dream_ir::claims::{Asked, Claims};
 use dream_ir::*;
 
 const MAX_HEAD: u32 = 16;
@@ -53,8 +53,7 @@ fn may_be_repeated(f: &Function, b: Block) -> bool {
     })
 }
 
-fn find(f: &Function) -> Option<Head> {
-    let claims = Claims::of(f);
+fn find(f: &Function, claims: &Asked) -> Option<Head> {
     let mut found: Option<Head> = None;
     let (mut b, mut size) = (Function::ENTRY, 0);
     for _ in 0..MAX_TESTS {
@@ -62,12 +61,13 @@ fn find(f: &Function) -> Option<Head> {
         if !may_be_repeated(f, b) || then.block <= b || els.block <= b {
             break;
         }
-        let (slow_is_then, out) = match (way_out(f, &claims, then.block), way_out(f, &claims, els.block)) {
+        let claims = claims.about(f);
+        let (slow_is_then, out) = match (way_out(f, claims, then.block), way_out(f, claims, els.block)) {
             (Some(n), None) => (false, n),
             (None, Some(n)) => (true, n),
             _ => break,
         };
-        size += block_size(f, &claims, b) + out;
+        size += block_size(f, claims, b) + out;
         if size > MAX_HEAD {
             break;
         }
@@ -77,13 +77,13 @@ fn find(f: &Function) -> Option<Head> {
     found
 }
 
-pub fn size(f: &Function) -> Option<u32> {
-    find(f).map(|h| h.size)
+pub fn size(f: &Function, claims: &Asked) -> Option<u32> {
+    find(f, claims).map(|h| h.size)
 }
 
 pub fn cut(f: &Function, id: FuncId) -> Function {
     let mut f = f.clone();
-    let head = find(&f).expect("only a function with a head is cut");
+    let head = find(&f, &Asked::default()).expect("only a function with a head is cut");
     let params = f.blocks[Function::ENTRY].params.clone();
     let args = f.vals.extend(params);
     let slow = f.add_block();

@@ -101,7 +101,7 @@ const MOST_TRIED: usize = 600;
 fn small(b: &mut Body, k: &mut Known) -> bool {
     let mut c = canon::run(&mut b.f, k);
     for _ in 0..LEVELS_UNROLLED {
-        if b.f.live_insts() > MOST_TRIED || !(unroll::has_known_turns(&b.f, k) && folds_away(b)) {
+        if b.f.has_more_than(MOST_TRIED) || !(unroll::has_known_turns(&b.f, k) && folds_away(b)) {
             break;
         }
         c = true;
@@ -116,7 +116,7 @@ fn small(b: &mut Body, k: &mut Known) -> bool {
 
 fn forget_claims(f: &mut Function, k: &mut Known) -> bool {
     let n = k.nest(f);
-    if n.facts.is_empty() || n.loops.loops.is_empty() {
+    if !n.assumes || n.loops.loops.is_empty() {
         return false;
     }
     let chosen = |b: Block| n.loops.of[b].is_some() && n.loops.loops[n.loops.of[b]].header != b;
@@ -138,8 +138,9 @@ fn forget_claims(f: &mut Function, k: &mut Known) -> bool {
         let made = |v: &&Value| !matches!(f.def_inst(**v), Some(Inst::Load(..)));
         [x, y].iter().filter(made).any(|v| s.poly(*v).split_iter(l).is_none_or(|(start, step)| !n.invariant(l, &start) || !n.invariant(l, &step)))
     };
-    let about = Claims::about(f, &carried);
-    let claims = Claims::such(f, |b, i| about.has(i) || bends(b, i));
+    let mut speaks = Claims::that_speak_of(f, &carried);
+    let claims = Claims::such(f, |b, i| speaks(i) || bends(b, i));
+    drop(speaks);
     let changed = claims.forget(f);
     if changed {
         k.insts();

@@ -300,7 +300,7 @@ fn survey(s: &mut Scev, alias: &Alias, l: LoopId, levels: u32) -> Option<Nested>
     let (f, n) = (s.f, s.n);
     let shape = n.shape[l].clone()?;
     let blocks = n.loops.loops[l].blocks.clone();
-    if n.cold.contains(shape.header.0 as usize) || blocks.len() > MAX_BLOCKS || n.size(f, l) > MAX_SIZE {
+    if n.cold.contains(shape.header.0 as usize) || blocks.len() > MAX_BLOCKS || n.is_larger(f, l, MAX_SIZE) {
         no!("{} is cold or too large", shape.header);
     }
     let kids: Vec<LoopId> = n.loops.loops.ids().filter(|c| n.loops.loops[*c].parent == l).collect();
@@ -353,8 +353,7 @@ fn survey(s: &mut Scev, alias: &Alias, l: LoopId, levels: u32) -> Option<Nested>
         let trip = s.exit_trip(c, n.shape[c].as_ref().unwrap().latch);
         inner.extend(trip.map(|t| (c, t)));
         let trip = trip.and_then(|t| t.known);
-        let size: usize = n.size(f, c);
-        if levels == 2 && trip.is_some_and(|t| t <= SHORT_TRIP && t * size as u64 <= SHORT_SIZE) {
+        if levels == 2 && trip.is_some_and(|t| t <= SHORT_TRIP && t * n.size(f, c) as u64 <= SHORT_SIZE) {
             short.push(c);
         }
         children.push((c, trip.unwrap_or(GUESSED_TRIP)));

@@ -92,7 +92,7 @@ fn plan(f: &Function, n: &Nest, alias: &mut Alias, l: LoopId) -> Option<Plan> {
         return None;
     }
     let copied: Vec<Block> = blocks.iter().copied().filter(|b| clean.contains(b.0 as usize) && later.contains(b.0 as usize)).collect();
-    let size = |b: &[Block]| n.claims.size(f, b) + b.len();
+    let size = |b: &[Block]| n.claims(f).size(f, b) + b.len();
     if size(&copied) > ALWAYS_COPIED.max(size(blocks) / 2).min(MOST_COPIED) {
         return None;
     }

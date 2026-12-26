@@ -1,8 +1,21 @@
 use crate::*;
 use dream_base::BitSet;
+use std::cell::OnceCell;
 
 #[derive(Clone, Default, Debug)]
 pub struct Claims(BitSet);
+
+#[derive(Clone, Default, Debug)]
+pub struct Asked(OnceCell<Claims>);
+
+impl Asked {
+    pub fn about(&self, f: &Function) -> &Claims {
+        self.0.get_or_init(|| Claims::of(f))
+    }
+    pub fn leave_more_than(&self, most: usize, f: &Function, blocks: &[Block]) -> bool {
+        blocks.iter().map(|b| f.blocks[*b].insts.len()).sum::<usize>() > most && self.about(f).size(f, blocks) > most
+    }
+}
 
 impl Claims {
     pub fn of(f: &Function) -> Claims {
@@ -10,16 +23,22 @@ impl Claims {
     }
 
     pub fn such(f: &Function, mut wanted: impl FnMut(Block, InstId) -> bool) -> Claims {
-        let mut says = |b: Block, i: InstId| matches!(f.insts[i].op, Inst::Assume(_)) && wanted(b, i);
-        let mut open: Vec<InstId> = f.blocks.iter_enumerated().flat_map(|(b, d)| d.insts.iter().map(move |i| (b, *i))).filter(|x| says(x.0, x.1)).map(|x| x.1).collect();
+        let mut open: Vec<InstId> = vec![];
+        for (b, d) in f.blocks.iter_enumerated() {
+            for &i in &d.insts {
+                if matches!(f.insts[i].op, Inst::Assume(_)) && wanted(b, i) {
+                    open.push(i);
+                }
+            }
+        }
         let mut found = Claims::default();
         if open.is_empty() {
             return found;
         }
-        let (mut uses, mut placed) = (vec![0u32; f.values.len()], BitSet::new(f.insts.len()));
+        let (mut uses, mut placed) = (vec![0u32; f.values.len()], vec![false; f.insts.len()]);
         for b in f.blocks.iter() {
             for i in &b.insts {
-                placed.insert(i.0 as usize);
+                placed[i.0 as usize] = true;
                 f.operands(&f.insts[*i].op, |v| uses[v.0 as usize] += 1);
             }
             f.term_operands(&b.term, |v| uses[v.0 as usize] += 1);
@@ -29,7 +48,7 @@ impl Claims {
             f.operands(&f.insts[i].op, |v| {
                 uses[v.0 as usize] -= 1;
                 if let Def::Inst(from, _) = f.values[v].def
-                    && placed.contains(from.0 as usize)
+                    && placed[from.0 as usize]
                     && !f.insts[from].op.has_effect()
                     && f.insts[from].results().all(|r| uses[r.0 as usize] == 0)
                 {
@@ -45,10 +64,16 @@ impl Claims {
     }
 
     pub fn about(f: &Function, wanted: &[Value]) -> Claims {
+        let mut speaks = Claims::that_speak_of(f, wanted);
+        Claims::such(f, |_, i| speaks(i))
+    }
+
+    pub fn that_speak_of<'a>(f: &'a Function, wanted: &'a [Value]) -> impl FnMut(InstId) -> bool + 'a {
         let mut seen = BitSet::default();
-        Claims::such(f, |_, i| {
+        let mut open = vec![];
+        move |i| {
             seen.clear();
-            let mut open = vec![];
+            open.clear();
             f.operands(&f.insts[i].op, |v| open.push(v));
             while let Some(v) = open.pop() {
                 if wanted.contains(&v) {
@@ -61,7 +86,7 @@ impl Claims {
                 }
             }
             false
-        })
+        }
     }
 
     #[inline]

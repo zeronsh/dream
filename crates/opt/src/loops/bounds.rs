@@ -195,8 +195,7 @@ pub fn split(f: &mut Function, known: &mut Known, skip: &mut FxHashSet<Block>, c
         for l in n.loops.loops.ids() {
             let Some(shape) = &n.shape[l] else { continue };
             let lp = &n.loops.loops[l];
-            let size: usize = n.size(f, l);
-            if !shape.innermost || skip.contains(&shape.header) || n.cold.contains(shape.header.0 as usize) || size > SPLIT_SIZE || lp.blocks.len() > SPLIT_BLOCKS {
+            if !shape.innermost || skip.contains(&shape.header) || n.cold.contains(shape.header.0 as usize) || lp.blocks.len() > SPLIT_BLOCKS || n.is_larger(f, l, SPLIT_SIZE) {
                 continue;
             }
             s.focus(l);
@@ -205,7 +204,7 @@ pub fn split(f: &mut Function, known: &mut Known, skip: &mut FxHashSet<Block>, c
             let costly = shape.exits.len() == 1 || limited().any(|x| x.code != TrapCode::Overflow);
             let gain = if costly { limited().count() } else { 0 };
             let Some((_, trip)) = &v.trip else { continue };
-            let searches = shape.exits.len() > 1 && size > SEARCH_SIZE;
+            let searches = shape.exits.len() > 1 && n.is_larger(f, l, SEARCH_SIZE);
             let copies = if v.items.len() == gain && !v.barrier && !searches { factor(f, &n, l, &v.items.iter().map(|x| x.inst).collect::<Vec<_>>(), cpu) } else { 1 };
             if gain == 0 && (copies == 1 || few_turns(f, &n, &mut s, l).is_some()) || trip.known.is_some_and(|k| k < 8.max(3 * copies as u64)) {
                 continue;

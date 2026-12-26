@@ -66,10 +66,10 @@ fn run(body: &mut Body, only_heads: bool) -> Change {
     let loops = body.loops();
     let mut sites = vec![];
     let mut quick_ways = false;
-    let mut size = body.f.live_insts();
-    let limit = (size * 4).max(MAX_GROWTH);
+    let mut grown = 0;
+    let own = std::cell::OnceCell::new();
+    let most: usize = body.f.blocks.iter().map(|b| b.insts.len() + 1).sum();
     let hands_on = body.f.blocks.iter().any(|b| matches!(b.term, Term::TailCall(..)));
-    let limit_in_circles = (size + size / 4).max(MAX_IN_CIRCLES);
     for &b in &cfg.rpo {
         let bd = &body.f.blocks[b];
         let depth = loops.depth(b);
@@ -88,13 +88,19 @@ fn run(body: &mut Body, only_heads: bool) -> Change {
             }
             cx.read(Read::Cost(g));
             let n = if only_heads { cost.head.unwrap_or(0) as usize } else { cost.live };
-            if cost.recursive && size + n > limit_in_circles {
+            let is_full = |least: usize, limit: fn(usize) -> usize| {
+                most + grown + n > least && {
+                    let own = *own.get_or_init(|| body.f.live_insts());
+                    own + grown + n > limit(own).max(least)
+                }
+            };
+            if cost.recursive && is_full(MAX_IN_CIRCLES, |own| own + own / 4) {
                 return;
             }
-            let place = Place { cold: bd.cold, depth, full: size + n > limit, calls: times.get(&g).copied().unwrap_or(1), hands_on };
+            let place = Place { cold: bd.cold, depth, full: is_full(MAX_GROWTH, |own| own * 4), calls: times.get(&g).copied().unwrap_or(1), hands_on };
             let chosen = if only_heads { quick_ways_help(&body.f, cx, g, cost, &place) } else { worthwhile(&body.f, cx, g, cost, args, &place) };
             if chosen {
-                size += n;
+                grown += n;
                 sites.push(Site { block: b, at, callee: g, depth });
             } else {
                 quick_ways |= quick_ways_help(&body.f, cx, g, cost, &place);
@@ -132,7 +138,7 @@ fn run(body: &mut Body, only_heads: bool) -> Change {
 fn unfold(body: &mut Body) -> Change {
     let d = &body.cx.m.decls[body.id];
     let slots: u64 = body.f.slots.iter().map(|s| s.size as u64).sum();
-    if body.cx.opts.small || body.f.attrs.small || body.f.live_insts() > UNFOLDED || d.sig.conv != Conv::Dream || d.attrs.own_stack || d.attrs.cold || d.attrs.inline == Inline::Never || slots > 0 {
+    if body.cx.opts.small || body.f.attrs.small || d.sig.conv != Conv::Dream || d.attrs.own_stack || d.attrs.cold || d.attrs.inline == Inline::Never || slots > 0 || body.f.has_more_than(UNFOLDED) {
         return Change::None;
     }
     let own = Callee::Func(body.id);

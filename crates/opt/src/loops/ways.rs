@@ -36,7 +36,7 @@ pub fn run(f: &mut Function, k: &mut Known, done: &FxHashSet<Block>) -> bool {
 fn choice(f: &Function, n: &Nest, l: LoopId, done: &FxHashSet<Block>) -> Option<Choice> {
     let shape = n.shape[l].as_ref().filter(|s| s.innermost && !n.cold.contains(s.header.0 as usize) && !done.contains(&s.header))?;
     let blocks = &n.loops.loops[l].blocks;
-    if blocks.len() > MOST_BLOCKS || n.size(f, l) > MOST_INSTS {
+    if blocks.len() > MOST_BLOCKS || n.is_larger(f, l, MOST_INSTS) {
         return None;
     }
     if !matches!(f.blocks[shape.latch].term, Term::Jump(_) | Term::Br { .. }) || !matches!(f.blocks[shape.pre].term, Term::Jump(_)) {

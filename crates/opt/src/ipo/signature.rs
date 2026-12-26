@@ -89,7 +89,7 @@ pub fn scan(cx: &ModCx, id: FuncId, f: &Function) -> Scan {
     let entry = &f.blocks[Function::ENTRY].params;
     let own = |c: Callee| c == Callee::Func(id);
     let mut out = Scan { sites: vec![], dead: 0, cells: vec![], rets: vec![Seen::Never; f.sig.rets.len()], tail_calls: false };
-    let claims = Claims::of(f);
+    let claims = if entry.is_empty() { Claims::default() } else { Claims::of(f) };
     for (b, bd) in f.blocks.iter_enumerated() {
         for i in claims.work(f, b) {
             match f.insts[i].op {

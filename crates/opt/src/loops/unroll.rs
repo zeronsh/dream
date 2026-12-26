@@ -222,7 +222,7 @@ fn slanted(f: &Function, n: &Nest, s: &mut Scev, l: LoopId) -> Option<(Block, us
     if !blocks.iter().all(plain) {
         return None;
     }
-    let size = |of: LoopId| -> usize { blocks.iter().filter(|b| n.loops.of[**b] == of).flat_map(|b| &f.blocks[*b].insts).map(|i| weight(f, &n.claims, *i)).sum() };
+    let size = |of: LoopId| -> usize { blocks.iter().filter(|b| n.loops.of[**b] == of).flat_map(|b| &f.blocks[*b].insts).map(|i| weight(f, n.claims(f), *i)).sum() };
     let (at, turns) = shape.exits.iter().filter_map(|e| Some((e.0, s.exit_trip(l, e.0)?.known?))).min_by_key(|t| t.1)?;
     if !(2..=MAX_COPIES).contains(&turns) {
         return None;
@@ -363,8 +363,11 @@ pub fn full_with_calls(f: &mut Function, known: &mut Known, wanted: impl Fn(Bloc
 pub fn few_turns(f: &Function, n: &Nest, s: &mut Scev, l: LoopId) -> Option<(Block, usize)> {
     let shape = n.shape[l].as_ref()?;
     let blocks = &n.loops.loops[l].blocks;
-    let size: usize = blocks.iter().flat_map(|b| &f.blocks[*b].insts).map(|i| weight(f, &n.claims, *i)).sum();
-    if size * 2 > MOST_TURNS_SIZE || !is_plain(f, blocks) {
+    if !is_plain(f, blocks) {
+        return None;
+    }
+    let size: usize = blocks.iter().flat_map(|b| &f.blocks[*b].insts).map(|i| weight(f, n.claims(f), *i)).sum();
+    if size * 2 > MOST_TURNS_SIZE {
         return None;
     }
     let turns: Vec<(Block, usize)> = shape.exits.iter().filter_map(|e| Some((e.0, s.most_turns(l, e.0, MOST_TURNS)? as usize))).collect();
@@ -385,8 +388,8 @@ fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bo
             }
             let is_rare = f.attrs.cold || n.cold.contains(shape.header.0 as usize);
             let insts = || n.loops.loops[l].blocks.iter().flat_map(|b| &f.blocks[*b].insts);
-            let size: usize = insts().map(|i| weight(f, &n.claims, *i)).sum();
-            if size > FULL_VECTOR_SIZE && !matches!(f.blocks[shape.latch].term, Term::Br { .. }) {
+            let size = || insts().map(|i| weight(f, n.claims(f), *i)).sum::<usize>();
+            if !matches!(f.blocks[shape.latch].term, Term::Br { .. }) && size() > FULL_VECTOR_SIZE {
                 continue;
             }
             s.focus(l);
@@ -411,7 +414,7 @@ fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bo
                 plain(k)
             };
             let is_left_too_often = (shape.exits.len() - 1).saturating_mul(k as usize) > most_left;
-            if k == 1 || k > 0 && k <= MAX_COPIES && !is_left_too_often && size.saturating_sub(2) * k as usize <= limit && fits(f, &n, l, k as usize) {
+            if k == 1 || k > 0 && k <= MAX_COPIES && !is_left_too_often && size().saturating_sub(2) * k as usize <= limit && fits(f, &n, l, k as usize) {
                 work.push((l, at, k as usize, true));
             }
         }
@@ -487,7 +490,7 @@ fn growth_per_turn(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu, least: usize, j
 
 pub fn is_bound_by_latency(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu) -> bool {
     let insts = || n.loops.loops[l].blocks.iter().flat_map(|b| f.blocks[*b].insts.iter().copied());
-    let size: usize = insts().map(|i| weight(f, &n.claims, i)).sum();
+    let size: usize = insts().map(|i| weight(f, n.claims(f), i)).sum();
     let critical = growth_per_turn(f, n, l, cpu, 2, usize::max);
     critical * 2 >= size.div_ceil(cpu.dispatch as usize).max(1) * 3 && critical > 1 && !insts().any(|i| matches!(f.insts[i].op, Inst::Call(..)))
 }
@@ -542,7 +545,7 @@ pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) 
     if insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::Privileged(..) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..) | Inst::Check(..) | Inst::Ck(..))) {
         return 1;
     }
-    let size: usize = insts.iter().map(|i| weight(f, &n.claims, *i)).sum();
+    let size: usize = insts.iter().map(|i| weight(f, n.claims(f), *i)).sum();
     if parts == 4 && size > BRANCHING_TURN {
         return 1;
     }

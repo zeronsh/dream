@@ -3,7 +3,7 @@ use super::known::Callees;
 use super::poly::*;
 use dream_base::{BitSet, FxHashMap, FxHashSet, IndexVec};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
-use dream_ir::claims::Claims;
+use dream_ir::claims::{Asked, Claims};
 use dream_ir::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -25,7 +25,8 @@ pub struct Nest {
     pub facts: Vec<(Block, Value)>,
     pub valid: Vec<(Block, Value, Value, u32)>,
     pub cold: BitSet,
-    pub claims: Claims,
+    claims: Asked,
+    pub assumes: bool,
     pub callees: Rc<Callees>,
     trips: RefCell<FxHashMap<(LoopId, Block), Option<Trip>>>,
     entry: RefCell<FxHashMap<LoopId, Rc<Vec<Fact>>>>,
@@ -41,6 +42,7 @@ impl Nest {
         let mut home = IndexVec::from_elem(Block::NONE, f.values.len());
         let mut facts = vec![];
         let mut valid = vec![];
+        let mut assumes = false;
         for &b in &cfg.rpo {
             for &p in &f.blocks[b].params {
                 home[p] = b;
@@ -53,6 +55,7 @@ impl Nest {
                 if let Inst::Assume(c) | Inst::Check(c, _) = n.op {
                     facts.push((b, c));
                 }
+                assumes |= matches!(n.op, Inst::Assume(_));
                 if let Inst::Valid(p, count, size) = n.op {
                     valid.push((b, p, count, size));
                 }
@@ -77,10 +80,16 @@ impl Nest {
             }
         }
         let cold = cold_blocks(f, &cfg);
-        Nest { cfg, loops, shape, home, facts, valid, cold, claims: Claims::of(f), callees, trips: RefCell::default(), entry: RefCell::default() }
+        Nest { cfg, loops, shape, home, facts, valid, cold, claims: Asked::default(), assumes, callees, trips: RefCell::default(), entry: RefCell::default() }
     }
     pub fn size(&self, f: &Function, l: LoopId) -> usize {
-        self.claims.size(f, &self.loops.loops[l].blocks)
+        self.claims(f).size(f, &self.loops.loops[l].blocks)
+    }
+    pub fn is_larger(&self, f: &Function, l: LoopId, most: usize) -> bool {
+        self.claims.leave_more_than(most, f, &self.loops.loops[l].blocks)
+    }
+    pub fn claims(&self, f: &Function) -> &Claims {
+        self.claims.about(f)
     }
     fn shape_of(f: &Function, cfg: &Cfg, loops: &Loops, id: LoopId, header: Block) -> Option<LoopShape> {
         let ps = &cfg.preds[header];

@@ -85,7 +85,7 @@ fn run(b: &mut Body) -> Change {
         return Change::None;
     }
     let mut changed = calls::rewrite(b);
-    if !b.loops().loops.is_empty() && b.f.live_insts() < MOST_INSTS {
+    if !b.loops().loops.is_empty() && !b.f.has_more_than(MOST_INSTS - 1) {
         b.invalidate(Change::Cfg);
         changed |= reduce(b);
     }

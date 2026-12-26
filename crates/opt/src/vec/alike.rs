@@ -99,7 +99,7 @@ pub(super) fn survey(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Turns> {
     let (f, n) = (s.f, s.n);
     let shape = n.shape[l].clone()?;
     let h = shape.header;
-    if shape.latch != h || n.cold.contains(h.0 as usize) || n.claims.size(f, &[h]) > MAX_SIZE {
+    if shape.latch != h || n.cold.contains(h.0 as usize) || f.blocks[h].insts.len() > MAX_SIZE && n.claims(f).size(f, &[h]) > MAX_SIZE {
         return None;
     }
     let stores = f.blocks[h].insts.iter().filter(|i| matches!(f.insts[**i].op, Inst::Store(..))).count();

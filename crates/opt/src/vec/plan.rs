@@ -361,8 +361,7 @@ impl<'a> Planner<'a, '_> {
         if !shape.innermost || blocks.len() > 32 {
             return None;
         }
-        let total: usize = self.s.n.size(f, self.l);
-        if total > 400 {
+        if self.s.n.is_larger(f, self.l, 400) {
             no!("too large");
         }
         for &b in &blocks {

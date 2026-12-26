@@ -3,6 +3,9 @@ use crate::claims::Claims;
 use crate::*;
 
 impl Function {
+    pub fn has_more_than(&self, most: usize) -> bool {
+        self.blocks.iter().map(|b| b.insts.len() + 1).sum::<usize>() > most && self.live_insts() > most
+    }
     pub fn live_insts(&self) -> usize {
         Claims::of(self).live(self)
     }
