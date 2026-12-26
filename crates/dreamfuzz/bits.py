@@ -62,7 +62,34 @@ def beside_a_float(r):
     return fields, False
 
 
+def leaves_a_gap_beside_a_float(fields):
+    at, whole, gaps, open_gap = 0, set(), set(), None
+    for f in fields:
+        unit = f.size() * 8
+        if f.bits is not None:
+            first = at if f.bits and at // unit == (at + f.bits - 1) // unit else -(-at // unit) * unit
+            if first > at:
+                open_gap = (at, first)
+            end = first + f.bits
+        else:
+            if open_gap:
+                gaps.add(open_gap)
+            first, open_gap = -(-at // unit) * unit, None
+            end = first + unit * (f.count or 1)
+        if f.bits != 0 and f.name != "_" and f.ty not in ("f32", "f64"):
+            whole.update(range(first // 64, (end + 63) // 64))
+        at = end
+    return at <= 128 and any(a // 64 not in whole for a, _ in gaps)
+
+
 def struct(r):
+    while True:
+        fields, packed = any_struct(r)
+        if packed or not leaves_a_gap_beside_a_float(fields):
+            return fields, packed
+
+
+def any_struct(r):
     if r.random() < 0.25:
         return beside_a_float(r)
     fields = []
