@@ -61,6 +61,7 @@ struct Writer<'a> {
     numbers: own::Numbers,
     taken: Vec<bool>,
     read_by_all: FxHashSet<InstId>,
+    in_loops: FxHashSet<Value>,
 }
 
 pub const NEAR: u32 = 16;
@@ -137,7 +138,7 @@ fn writer<'a>(s: &'a Shader<'a>, to: Tongue) -> Writer<'a> {
             next += 1;
         }
     }
-    Writer { s, to, out: String::new(), gives: String::new(), names, lanes: if to == Metal { carried_together(s) } else { Default::default() }, helps: Helps::default(), needs_never: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], unsaid: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, asks_near: s.asks_near(), needs_rank: false, needs_alike: vec![], needs_whole: false, numbers: Default::default(), taken: vec![], past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() } }
+    Writer { s, to, out: String::new(), gives: String::new(), names, lanes: if to == Metal { carried_together(s) } else { Default::default() }, helps: Helps::default(), needs_never: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], unsaid: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, asks_near: s.asks_near(), needs_rank: false, needs_alike: vec![], needs_whole: false, numbers: Default::default(), taken: vec![], past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() }, in_loops: if to == Metal { named_in_loops(s) } else { Default::default() } }
 }
 
 pub fn print(s: &Shader, to: Tongue, name: &str, own: (String, Helps, own::Numbers)) -> Result<String, Refusal> {
@@ -202,6 +203,26 @@ fn carried_together(s: &Shader) -> FxHashMap<Value, (Value, u8, u8)> {
         }
     }
     lanes
+}
+
+fn named_in_loops(s: &Shader) -> FxHashSet<Value> {
+    fn go(s: &Shader, steps: &[Step], is_inside: bool, all: &mut FxHashSet<Value>) {
+        for step in steps {
+            match step {
+                Step::Run(b) if is_inside => all.extend(s.f.blocks[*b].insts.iter().flat_map(|i| s.f.insts[*i].results()).filter(|v| s.how[*v] == How::Let)),
+                Step::If(_, yes, no) => {
+                    go(s, yes, is_inside, all);
+                    go(s, no, is_inside, all);
+                }
+                Step::Loop(inner) => go(s, inner, true, all),
+                Step::Next(inner) => go(s, inner, is_inside, all),
+                _ => {}
+            }
+        }
+    }
+    let mut all = FxHashSet::default();
+    go(s, &s.tree.steps, false, &mut all);
+    all
 }
 
 fn has_a_way_out(steps: &[Step]) -> bool {
@@ -622,7 +643,7 @@ impl Writer<'_> {
 
     fn rooms(&self, o: &mut String) {
         let (s, to) = (self.s, self.to);
-        for v in s.f.values.ids().filter(|v| matches!(s.how[*v], How::Kept | How::Param) && !self.counted.contains(v)) {
+        for v in s.f.values.ids().filter(|v| (matches!(s.how[*v], How::Kept | How::Param) || self.in_loops.contains(v)) && !self.counted.contains(v)) {
             let k = self.names[v.0 as usize];
             let t = match self.lanes.get(&v) {
                 Some((_, 1.., _)) => continue,
@@ -1168,6 +1189,7 @@ impl Writer<'_> {
         let ty = self.ty(self.s.f.ty(v));
         self.line(&match (self.s.how[v], self.to) {
             (How::Kept, _) => format!("v{k} = {text};"),
+            _ if self.in_loops.contains(&v) => format!("v{k} = {text};"),
             (_, Wgsl) => format!("let v{k} = {text};"),
             (_, Metal) => format!("{ty} v{k} = {text};"),
         });

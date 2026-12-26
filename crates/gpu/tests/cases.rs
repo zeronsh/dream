@@ -1613,3 +1613,57 @@ b2:
 ",
     );
 }
+
+#[test]
+fn what_a_loop_names_stands_before_it_for_metal() {
+    let text = "func @main(v0: ptr align 4) -> i64 export {
+b0:
+  v1 = iconst.i32 0
+  jump b1(v1, v1)
+b1(v2: i32, v3: i32):
+  v4 = iconst.i32 63
+  v5 = and v3, v4
+  v6 = zext.i64 v5
+  v7 = addr v0 + v6 * 4 + 0
+  v8 = load.i32 v7 + 0 align 4
+  v9 = iconst.i32 7
+  v10 = and v8, v9
+  v11 = mul v8, v10
+  v12 = iconst.i32 3
+  v13 = cmp.eq v10, v12
+  br v13, b3(v11), b2
+b2:
+  v14 = add v11, v10
+  v15 = xor v14, v3
+  v16 = iconst.i32 1
+  v17 = add v2, v16
+  v18 = iconst.i32 40
+  v19 = cmp.ult v17, v18
+  br v19, b1(v17, v15), b3(v15)
+b3(v20: i32):
+  v21 = zext.i64 v20
+  ret v21
+}
+";
+    agrees(text);
+    for way in [Way::Plain, Way::Optimized] {
+        let Code::Text(made) = common::written(text, &Target::Text(Tongue::Metal), way) else { unreachable!() };
+        let body = made.split_once("while (true) {").unwrap_or_else(|| panic!("no loop in\n{made}")).1;
+        let body = &body[..body.find("\n  }\n").unwrap()];
+        let name = |word: &str| word.strip_prefix('v').is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()));
+        let (mut set, mut lifted) = (vec![], 0);
+        for line in body.lines().map(str::trim) {
+            let (to, from) = line.split_once(" = ").map_or(("", line), |(to, from)| (to, from));
+            assert!(!to.split(' ').skip(1).any(name), "{way:?}: `{line}` names something inside of the loop\n{made}");
+            for word in from.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| name(w) && !set.contains(w)) {
+                let before = made.split_once("while (true) {").unwrap().0;
+                assert!(before.contains(&format!("  {word} = ")) || before.contains(&format!(" {word} = ")), "{way:?}: `{line}` reads {word} of the turn before\n{made}");
+            }
+            if name(to) {
+                lifted += made.contains(&format!("\n  uint {to};\n")) as usize;
+                set.push(to);
+            }
+        }
+        assert!(lifted > 0, "{way:?}: nothing stands before the loop\n{made}");
+    }
+}

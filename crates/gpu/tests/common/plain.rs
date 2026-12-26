@@ -149,7 +149,7 @@ let own = converted(&converted(own, "uint("), "int(");
     std::fs::create_dir_all(dir).unwrap();
     let (from, to) = (dir.join("all.cpp"), dir.join("all"));
     std::fs::write(&from, &text).unwrap();
-    let args = ["-std=c++17", "-O0", "-g1", "-w", "-pthread", "-ffp-contract=off", "-fsanitize=address,undefined", "-fno-sanitize=shift", "-fno-sanitize-recover=all", "-I", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common")];
+    let args = ["-std=c++17", "-O0", "-g1", "-w", "-pthread", "-ffp-contract=off", "-fsanitize=address,undefined", "-fno-sanitize=shift", "-fno-sanitize-recover=all", "-ftrivial-auto-var-init=pattern", "-I", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common")];
     let made = Command::new(compiler).args(args).arg(&from).arg("-o").arg(&to).output().unwrap();
     if !made.status.success() {
         let said = String::from_utf8_lossy(&made.stderr).into_owned();
