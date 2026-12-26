@@ -694,6 +694,7 @@ impl Cx<'_> {
             params: params.into(),
             has_self,
             ret,
+            written: if f.ret.is_some() && matches!(a.tys[f.ret].kind, ast::TyKind::View(_)) && ret.always_copy() && !matches!(ret.kind(), TyKind::Str | TyKind::Slice(_) | TyKind::Ptr(_)) { Ty::new(TyKind::View(ret)) } else { Ty::UNIT },
             generator,
             needs: needs.into(),
             shared: shared.into(),
@@ -1217,7 +1218,14 @@ impl Cx<'_> {
             let generator = s.generator.map(|t| settle(&self.p, env, t));
             let params: Vec<Ty> = s.params.iter().map(|q| settle(&self.p, env, q.ty)).collect();
             let item = self.p.opaque.get(&d).map(|o| settle(&self.p, env, o.item));
+            let items = self.p.opaque.get(&d).zip(item).filter(|(o, t)| o.item != *t).map(|(o, _)| Ty::adt(self.lang.iter, &[o.item]));
             let s = self.p.fns.get_mut(&d).unwrap();
+            if let Some(items) = items {
+                s.written = items;
+            }
+            if ret != s.ret && !s.ret.has(flags::ASSOC) {
+                s.written = s.ret;
+            }
             s.ret = ret;
             s.generator = generator;
             s.params.iter_mut().zip(params).for_each(|(q, t)| q.ty = t);
@@ -1595,6 +1603,7 @@ pub fn plain_sig() -> FnSig {
         params: Box::default(),
         has_self: false,
         ret: Ty::UNIT,
+        written: Ty::UNIT,
         generator: None,
         needs: Box::default(),
         shared: Box::default(),

@@ -366,6 +366,7 @@ pub struct FnSig {
     pub params: Box<[Param]>,
     pub has_self: bool,
     pub ret: Ty,
+    pub written: Ty,
     pub generator: Option<Ty>,
     pub needs: Box<[Ty]>,
     pub shared: Box<[Ty]>,

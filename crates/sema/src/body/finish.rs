@@ -26,6 +26,7 @@ impl<'a> Fcx<'a> {
         }
         self.close_those_without_an_end();
         self.report_open();
+        self.check_changed_views();
         self.zonk_body();
         self.lend_choices();
         self.check_given();

@@ -1364,6 +1364,7 @@ impl<'a> Checker<'a> {
         self.warn_wide_clauses();
         self.reach = true;
         self.warn_lost_changes();
+        self.warn_changes_of_what_is_made();
         let mut raw = None;
         let in_interface = matches!(self.p.defs[self.p.defs[self.def].parent].kind, DefKind::Trait | DefKind::Service);
         for (l, local) in self.b.locals.iter_enumerated() {

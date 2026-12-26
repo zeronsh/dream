@@ -1,0 +1,78 @@
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_out_of_an_option_a_tuple_or_an_iterator_is_changed.dream:19:22
+   |
+19 | fn first(t: Table) { t.all.first().unwrap().clear() }
+   |                      ^^^^^^^^^^^^^^^^^^^^^^
+   = `t.all.first().unwrap()` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.all.first().unwrap()`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_out_of_an_option_a_tuple_or_an_iterator_is_changed.dream:20:22
+   |
+20 | fn asked(t: Table) { t.may().unwrap().clear() }
+   |                      ^^^^^^^^^^^^^^^^
+   = `t.may().unwrap()` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.may().unwrap()`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_out_of_an_option_a_tuple_or_an_iterator_is_changed.dream:23:5
+   |
+23 |     t.all.first()?.clear()
+   |     ^^^^^^^^^^^^^^
+   = `t.all.first()?` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.all.first()?`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_out_of_an_option_a_tuple_or_an_iterator_is_changed.dream:27:28
+   |
+27 | fn or_another(t: Table) { (t.all.last() else { Box {} }).clear() }
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `t.all.last() else { Box {} }` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.all.last() else { Box {} }`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_out_of_an_option_a_tuple_or_an_iterator_is_changed.dream:31:5
+   |
+31 |     found.unwrap().clear()
+   |     ^^^^^^^^^^^^^^
+   = `found.unwrap()` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = found.unwrap()`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_out_of_an_option_a_tuple_or_an_iterator_is_changed.dream:34:22
+   |
+34 | fn tuple(t: Table) { t.two().0.clear() }
+   |                      ^^^^^^^^^
+   = `t.two()` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.two()`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_out_of_an_option_a_tuple_or_an_iterator_is_changed.dream:35:21
+   |
+35 | fn next(t: Table) { t.all.iter().next().unwrap().clear() }
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `t.all.iter().next().unwrap()` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.all.iter().next().unwrap()`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_out_of_an_option_a_tuple_or_an_iterator_is_changed.dream:36:25
+   |
+36 | fn filtered(t: Table) { t.all.iter().filter(|b| b.n > 1).next().unwrap().clear() }
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `t.all.iter().filter(|b| b.n > 1).next().unwrap()` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.all.iter().filter(|b| b.n > 1).next().unwrap()`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_out_of_an_option_a_tuple_or_an_iterator_is_changed.dream:37:24
+   |
+37 | fn counted(t: Table) { t.all.iter().enumerate().next().unwrap().1.clear() }
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `t.all.iter().enumerate().next().unwrap()` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.all.iter().enumerate().next().unwrap()`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_out_of_an_option_a_tuple_or_an_iterator_is_changed.dream:38:24
+   |
+38 | fn yielded(t: Table) { t.each().next().unwrap().clear() }
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^
+   = `t.each().next().unwrap()` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.each().next().unwrap()`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_out_of_an_option_a_tuple_or_an_iterator_is_changed.dream:43:5
+   |
+43 |     t.pairs()[0].1.clear()
+   |     ^^^^^^^^^^^^^^
+   = `t.pairs()` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.pairs()`
+
+11 errors; `dream explain E0208` tells more

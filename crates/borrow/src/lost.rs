@@ -155,4 +155,53 @@ impl Checker<'_> {
             self.report(d.note("put it into a `var` first, and loop over that with `mut`; or let the function return the place of its items, as in `-> mut [T]`"));
         }
     }
+    pub(crate) fn warn_changes_of_what_is_made(&mut self) {
+        let b = self.b;
+        let mut dropped = FxHashSet::default();
+        for s in &b.stmts.raw {
+            if let StmtKind::Expr(x) = s.kind {
+                dropped.insert(x);
+            }
+        }
+        for (i, x) in b.exprs.raw.iter().enumerate() {
+            let ExprKind::Call { callee: Callee::Fn { def, .. } | Callee::Trait { method: def, .. }, args, fails, .. } = x.kind else { continue };
+            if x.ty != Ty::UNIT && !(dropped.contains(&ExprId(i as u32)) && is_plain(self.p, x.ty, 0)) || !self.p.sig(def).needs.is_empty() || fails != Ty::error_set(&[]) {
+                continue;
+            }
+            let args = &b.args[args];
+            let changed: Vec<ExprId> = args.iter().filter(|a| a.mode == Mode::Mut).map(|a| a.value).collect();
+            let [place] = changed[..] else { continue };
+            if !args.iter().all(|a| self.is_plain_place(a.value)) || !self.is_made_here(place) {
+                continue;
+            }
+            let d = Diag::warning("W0527", b.exprs[place].span, "this changes only a copy that nobody keeps");
+            self.report(d.note("change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = ..`"));
+        }
+    }
+    fn is_plain_place(&self, mut e: ExprId) -> bool {
+        loop {
+            let x = self.b.exprs[e];
+            let t = if let TyKind::View(t) = x.ty.kind() { t } else { x.ty };
+            let is_lent = matches!(t.kind(), TyKind::Slice(of) if is_plain(self.p, of, 0));
+            if !is_lent && !is_plain(self.p, t, 0) {
+                return false;
+            }
+            e = match x.kind {
+                ExprKind::Coerce(_, b) => b,
+                _ => return true,
+            };
+        }
+    }
+    fn is_made_here(&self, mut e: ExprId) -> bool {
+        loop {
+            let x = self.b.exprs[e];
+            e = match x.kind {
+                ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice, b) => b,
+                _ if !is_plain(self.p, x.ty, 0) || x.ty == Ty::STR => return false,
+                ExprKind::Field(b, _) | ExprKind::Index(b, _) => b,
+                ExprKind::Call { .. } | ExprKind::Adt { .. } | ExprKind::Tuple(_) | ExprKind::Array(_) | ExprKind::Repeat(..) | ExprKind::VecLit(_) | ExprKind::VecRepeat(..) => return true,
+                _ => return false,
+            };
+        }
+    }
 }

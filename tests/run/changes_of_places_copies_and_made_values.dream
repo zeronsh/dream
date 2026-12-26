@@ -1,0 +1,45 @@
+struct Box { n: i32 = 0 }
+struct Table { all: Vec<Box>, now: usize = 0 }
+
+impl Box {
+    fn clear(mut self) { self.n = 0 }
+    fn plus(mut self, n: i32) -> i32 {
+        self.n += n
+        self.n
+    }
+    fn with(move self, n: i32) -> Box { Box { n: self.n + n } }
+}
+
+impl Table {
+    fn one(self) -> view Box { self.all[self.now] }
+    fn value(self) -> Box { self.all[self.now] }
+    fn place(mut self) -> mut Box { self.all[self.now] }
+}
+
+fn wipe(mut b: Box) { b.n = 0 }
+fn same<X>(move x: X) -> X { x }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var t = Table { all: [Box { n: 7 }, Box { n: 8 }, Box { n: 9 }, Box { n: 10 }] }
+    var copy = t.one
+    copy.clear()
+    Out.println("{copy.n} {t.one.n}")
+    t.all[t.now].clear()
+    t.now = 1
+    t.place().clear()
+    t.now = 2
+    wipe(mut t.place())
+    t.all.last_mut().unwrap().plus(5)
+    Out.println("{t.all[0].n} {t.all[1].n} {t.all[2].n} {t.all[3].n}")
+    t.now = 3
+    Out.println("{t.value.plus(1)} {t.one.with(2).plus(3)} {t.one.clone().plus(4)} {same(t.one).plus(5)}")
+    if t.all.first() is Some(mut b) {
+        b.n = 40
+        b.plus(2)
+        Out.println("{b.n} {t.all[0].n}")
+    }
+    Out.println("{t.all.first().map(|b| b.clone()).unwrap().plus(6)} {t.one.n}")
+}

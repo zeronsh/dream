@@ -1,0 +1,43 @@
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_is_changed_in_generic_code_and_closures.dream:23:36
+   |
+23 | fn through_a_trait<X: Has>(x: X) { x.it().wash() }
+   |                                    ^^^^^^
+   = `x.it()` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = x.it()`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_is_changed_in_generic_code_and_closures.dream:24:47
+   |
+24 | fn of_any_type<X: Copy + Clears>(v: Vec<X>) { first_of(v).wash() }
+   |                                               ^^^^^^^^^^^
+   = `first_of(v)` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = first_of(v)`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_is_changed_in_generic_code_and_closures.dream:25:32
+   |
+25 | fn of_a_known_type(t: Table) { first_of(t.all).wash() }
+   |                                ^^^^^^^^^^^^^^^
+   = `first_of(t.all)` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = first_of(t.all)`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_is_changed_in_generic_code_and_closures.dream:26:50
+   |
+26 | fn handed_to_generic_code(t: Table) { washes(mut t.it()) }
+   |                                                  ^^^^^^
+   = `t.it()` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.it()`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_is_changed_in_generic_code_and_closures.dream:27:37
+   |
+27 | fn of_a_type_of_a_trait(t: Table) { t.all.held().unwrap().wash() }
+   |                                     ^^^^^^^^^^^^^^^^^^^^^
+   = `t.all.held().unwrap()` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.all.held().unwrap()`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_is_changed_in_generic_code_and_closures.dream:31:5
+   |
+31 |     pick(t).wash()
+   |     ^^^^^^^
+   = `pick(t)` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = pick(t)`
+
+6 errors; `dream explain E0208` tells more

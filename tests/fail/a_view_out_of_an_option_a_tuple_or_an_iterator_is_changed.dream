@@ -1,0 +1,46 @@
+struct Box { n: i32 = 0 }
+struct Table { all: Vec<Box> }
+
+impl Box {
+    fn clear(mut self) { self.n = 0 }
+}
+
+impl Table {
+    fn two(self) -> (view Box, i32) { (self.all[0], 1) }
+    fn may(self) -> view Box? { self.all.first() }
+    fn each(self) -> Iter<view Box> { for b in self.all { yield b } }
+    fn pairs(self) -> Vec<(i32, view Box)>
+        needs Alloc
+    {
+        [(1, self.all[0])]
+    }
+}
+
+fn first(t: Table) { t.all.first().unwrap().clear() }
+fn asked(t: Table) { t.may().unwrap().clear() }
+
+fn handed_on(t: Table) -> i32? {
+    t.all.first()?.clear()
+    None
+}
+
+fn or_another(t: Table) { (t.all.last() else { Box {} }).clear() }
+
+fn named_first(t: Table) {
+    let found = t.all.first()
+    found.unwrap().clear()
+}
+
+fn tuple(t: Table) { t.two().0.clear() }
+fn next(t: Table) { t.all.iter().next().unwrap().clear() }
+fn filtered(t: Table) { t.all.iter().filter(|b| b.n > 1).next().unwrap().clear() }
+fn counted(t: Table) { t.all.iter().enumerate().next().unwrap().1.clear() }
+fn yielded(t: Table) { t.each().next().unwrap().clear() }
+
+fn list_of_views(t: Table)
+    needs Alloc
+{
+    t.pairs()[0].1.clear()
+}
+
+fn main() {}

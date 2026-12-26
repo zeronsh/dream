@@ -20,6 +20,7 @@ mod places;
 mod pure;
 mod select;
 mod stmt;
+mod viewed;
 
 use crate::cx::*;
 use crate::uses::{Reader, read_by};

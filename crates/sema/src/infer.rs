@@ -102,6 +102,13 @@ impl<'a> Infer<'a> {
             }
         }
     }
+    pub fn as_given(&self, t: Ty) -> Ty {
+        match t.kind() {
+            TyKind::Infer(i) if self.vars[i as usize].value != OPEN => self.as_given(self.vars[i as usize].value),
+            _ if t.has(flags::INFER) => t.map(&mut |x| self.as_given(x)),
+            _ => t,
+        }
+    }
     pub fn view(&self, t: Ty) -> Ty {
         if self.is_copy(t) { t } else { Ty::view(t) }
     }

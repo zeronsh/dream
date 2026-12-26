@@ -1,0 +1,36 @@
+warning[W0527]: this changes only a copy that nobody keeps
+  --> tests/fail/what_is_made_is_changed_and_dropped.dream:24:5
+   |
+24 |     t.value.clear()
+   |     ^^^^^^^
+   = change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = ..`
+
+warning[W0527]: this changes only a copy that nobody keeps
+  --> tests/fail/what_is_made_is_changed_and_dropped.dream:25:14
+   |
+25 |     wipe(mut t.value)
+   |              ^^^^^^^
+   = change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = ..`
+
+warning[W0527]: this changes only a copy that nobody keeps
+  --> tests/fail/what_is_made_is_changed_and_dropped.dream:26:5
+   |
+26 |     t.numbers().sort()
+   |     ^^^^^^^^^^^
+   = change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = ..`
+
+warning[W0527]: this changes only a copy that nobody keeps
+  --> tests/fail/what_is_made_is_changed_and_dropped.dream:27:5
+   |
+27 |     Box { n: 1 }.clear()
+   |     ^^^^^^^^^^^^
+   = change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = ..`
+
+warning[W0527]: this changes only a copy that nobody keeps
+  --> tests/fail/what_is_made_is_changed_and_dropped.dream:28:5
+   |
+28 |     t.value.take()
+   |     ^^^^^^^
+   = change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = ..`
+
+5 warnings

@@ -1,0 +1,30 @@
+struct Box { n: i32 = 0 }
+struct Table { all: Vec<Box> }
+
+impl Box {
+    fn clear(mut self) { self.n = 0 }
+    fn take(mut self) -> i32 {
+        let was = self.n
+        self.n = 0
+        was
+    }
+}
+
+impl Table {
+    fn value(self) -> Box { self.all[0] }
+    fn numbers(self) -> [i32; 3] { [3, 1, 2] }
+}
+
+fn wipe(mut b: Box) { b.n = 0 }
+
+fn main()
+    needs Out, Alloc
+{
+    let t = Table { all: [Box { n: 7 }] }
+    t.value.clear()
+    wipe(mut t.value)
+    t.numbers().sort()
+    Box { n: 1 }.clear()
+    t.value.take()
+    Out.println("{t.value.take()}")
+}

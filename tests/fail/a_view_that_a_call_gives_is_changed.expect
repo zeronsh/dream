@@ -1,0 +1,85 @@
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_that_a_call_gives_is_changed.dream:32:23
+   |
+32 | fn method(t: Table) { t.one.clear() }
+   |                       ^^^^^
+   = `t.one` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.one`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_that_a_call_gives_is_changed.dream:33:40
+   |
+33 | fn method_with_parentheses(t: Table) { t.one().clear() }
+   |                                        ^^^^^^^
+   = `t.one()` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.one()`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_that_a_call_gives_is_changed.dream:34:30
+   |
+34 | fn of_a_function(t: Table) { look(t).clear() }
+   |                              ^^^^^^^
+   = `look(t)` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = look(t)`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_that_a_call_gives_is_changed.dream:35:34
+   |
+35 | fn argument(t: Table) { wipe(mut t.one) }
+   |                                  ^^^^^
+   = `t.one` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.one`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_that_a_call_gives_is_changed.dream:36:45
+   |
+36 | fn part_as_an_argument(t: Table) { bump(mut t.one.n) }
+   |                                             ^^^^^^^
+   = `t.one` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.one`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_that_a_call_gives_is_changed.dream:37:21
+   |
+37 | fn part(t: Table) { t.one.part.clear() }
+   |                     ^^^^^^^^^^
+   = `t.one` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.one`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_that_a_call_gives_is_changed.dream:38:24
+   |
+38 | fn element(t: Table) { t.one.list[0].clear() }
+   |                        ^^^^^^^^^^^^^
+   = `t.one` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.one`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_that_a_call_gives_is_changed.dream:39:24
+   |
+39 | fn numbers(t: Table) { t.numbers.sort() }
+   |                        ^^^^^^^^^
+   = `t.numbers` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.numbers`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_that_a_call_gives_is_changed.dream:40:38
+   |
+40 | fn result_is_used(t: Table) -> i32 { t.one.take() }
+   |                                      ^^^^^
+   = `t.one` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.one`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_that_a_call_gives_is_changed.dream:41:37
+   |
+41 | fn either(t: Table, first: bool) { (if first { look(t) } else { Box {} }).clear() }
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `if first { look(t) } else { Box {} }` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = if first { look(t) } else { Box {} }`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_that_a_call_gives_is_changed.dream:46:5
+   |
+46 |     t.may()?.clear()
+   |     ^^^^^^^^
+   = `t.may()?` gives a view, which can only be read: change the place itself, as in `list[i]`, or a copy of your own, as in `var copy = t.may()?`
+
+error[E0208]: this would change only a copy that nobody keeps
+  --> tests/fail/a_view_that_a_call_gives_is_changed.dream:49:25
+   |
+49 | fn assigned(t: Table) { t.one.n = 0 }
+   |                         ^^^^^^^
+   = put the value into a `var`, change that and store it where it belongs
+
+12 errors; `dream explain E0208` tells more

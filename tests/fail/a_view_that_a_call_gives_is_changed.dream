@@ -1,0 +1,51 @@
+struct Part { m: i32 = 0 }
+struct Box { n: i32 = 0, part: Part = Part {}, list: [Part; 2] = [Part {}, Part {}] }
+struct Table { all: Vec<Box>, now: usize = 0, xs: [i32; 3] = [3, 1, 2] }
+
+impl Part {
+    fn clear(mut self) { self.m = 0 }
+}
+
+impl Box {
+    fn clear(mut self) { self.n = 0 }
+    fn take(mut self) -> i32 {
+        let was = self.n
+        self.n = 0
+        was
+    }
+}
+
+impl Table {
+    fn one(self) -> view Box { self.all[self.now] }
+    fn numbers(self) -> view [i32; 3] { self.xs }
+    fn may(self) -> view Box
+        fails str
+    {
+        self.all[0]
+    }
+}
+
+fn look(t: Table) -> view Box { t.all[0] }
+fn wipe(mut b: Box) { b.n = 0 }
+fn bump(mut n: i32) { n += 1 }
+
+fn method(t: Table) { t.one.clear() }
+fn method_with_parentheses(t: Table) { t.one().clear() }
+fn of_a_function(t: Table) { look(t).clear() }
+fn argument(t: Table) { wipe(mut t.one) }
+fn part_as_an_argument(t: Table) { bump(mut t.one.n) }
+fn part(t: Table) { t.one.part.clear() }
+fn element(t: Table) { t.one.list[0].clear() }
+fn numbers(t: Table) { t.numbers.sort() }
+fn result_is_used(t: Table) -> i32 { t.one.take() }
+fn either(t: Table, first: bool) { (if first { look(t) } else { Box {} }).clear() }
+
+fn fails_first(t: Table)
+    fails str
+{
+    t.may()?.clear()
+}
+
+fn assigned(t: Table) { t.one.n = 0 }
+
+fn main() {}

@@ -1,0 +1,34 @@
+struct Box { n: i32 = 0 }
+struct Table { all: Vec<Box> }
+
+trait Clears { fn wash(mut self) }
+trait Has { fn it(self) -> view Box }
+
+trait Holds {
+    type Item
+    fn held(self) -> Option<Self.Item> from self
+}
+
+impl Clears for Box { fn wash(mut self) { self.n = 0 } }
+impl Has for Table { fn it(self) -> view Box { self.all[0] } }
+
+impl<T> Holds for Vec<T> {
+    type Item = view T
+    fn held(self) -> Option<Self.Item> from self { self.first() }
+}
+
+fn washes<X: Clears>(mut x: X) { x.wash() }
+fn first_of<X>(v: Vec<X>) -> view X { v[0] }
+
+fn through_a_trait<X: Has>(x: X) { x.it().wash() }
+fn of_any_type<X: Copy + Clears>(v: Vec<X>) { first_of(v).wash() }
+fn of_a_known_type(t: Table) { first_of(t.all).wash() }
+fn handed_to_generic_code(t: Table) { washes(mut t.it()) }
+fn of_a_type_of_a_trait(t: Table) { t.all.held().unwrap().wash() }
+
+fn closure(t: Table) {
+    let pick = |t: Table| -> view Box { t.all[0] }
+    pick(t).wash()
+}
+
+fn main() {}
