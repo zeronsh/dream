@@ -1,9 +1,11 @@
+use std.intrinsics.on_windows
+
 fn first_line() -> String
     needs In, Alloc
 {
     var line = String.new()
     let is_there = In.read_line(mut line) else { return "no input" }
-    if is_there { line } else { "nothing" }
+    if is_there { line } else if on_windows() { "no input" } else { "nothing" }
 }
 
 fn main()
