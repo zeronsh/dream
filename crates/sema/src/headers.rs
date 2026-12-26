@@ -1239,7 +1239,7 @@ impl Cx<'_> {
         found.extend(self.judge(self.p.impls.entries_from(self.old.impls), |(d, i), diags| match i.of {
             ImplOf::Trait(t) => self.check_conformance(*d, i, t.def, t.args, &self.p.traits[&t.def].methods, diags),
             ImplOf::Service(s, args) => self.check_conformance(*d, i, s, args, &self.p.services[&s].methods, diags),
-            ImplOf::Inherent => {}
+            ImplOf::Inherent => self.check_ends_of_copies(*d, i, diags),
         }));
         let mut diags = vec![];
         self.check_super_cycles(&mut diags, again);
@@ -1247,6 +1247,19 @@ impl Cx<'_> {
         self.check_bounds(found);
         self.check_c_types(&mut |d, diags| found.extend(diags.drain(..).map(|x| (d, x))));
         self.check_recursion(found, again);
+    }
+    fn check_ends_of_copies(&self, d: DefId, i: &Impl, diags: &mut Vec<Diag>) {
+        let Some((of, _)) = i.ty.as_adt().filter(|(of, _)| self.trusts(d) && self.trusts(*of)) else { return };
+        let ends = |m: &DefId| self.p.fns.get(m).is_some_and(|s| s.has_self && s.params[0].mode == Mode::Move && s.ret == Ty::UNIT && s.generator.is_none());
+        let is_declared = || self.p.lang.items.get(&sym::COPY).is_some_and(|c| self.p.impl_index.contains_key(&(*c, head_key(i.ty).unwrap())));
+        if !i.methods.values().any(ends) || !crate::resolve::is_copy_in(&self.p, &i.generics.bounds, i.ty) || is_declared() {
+            return;
+        }
+        let name = self.name(of);
+        for (s, m) in sorted(&i.methods).into_iter().filter(|(_, m)| ends(m)) {
+            let found = Diag::error("E0255", def_span(self, m), format!("`{s}` ends a `{name}`, but a `{name}` can be copied, and the copies live on"));
+            diags.push(found.label(self.p.defs[of].span, format!("write `linear` before `{name}`: then there is one owner, and it ends once")).note(format!("where nothing ends, take a plain `self`; if copies are meant, say so with `impl Copy for {name} {{}}`")));
+        }
     }
     fn judge<T: Sync>(&self, all: &[(DefId, T)], judge: impl Fn(&(DefId, T), &mut Vec<Diag>) + Sync) -> Vec<Owned> {
         let grain = 128;

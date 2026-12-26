@@ -1,0 +1,45 @@
+@trusted
+
+use std.memory.lasting
+
+pub struct Region {
+    at: usize
+    bytes: usize
+}
+
+impl Region {
+    pub fn len(self) -> usize { self.bytes }
+    pub fn free(move self) { let Region { at, bytes } = self }
+}
+
+pub enum Handle {
+    None
+    Open(i32)
+}
+
+impl Handle {
+    pub fn close(move self) {}
+    pub fn number(move self) -> i32 { if self is Open(n) { n } else { -1 } }
+}
+
+pub linear struct Once { at: usize }
+
+impl Once {
+    pub fn free(move self) { let Once { at } = move self }
+}
+
+pub struct Meant { at: usize }
+
+impl Copy for Meant {}
+
+impl Meant {
+    pub fn show(move self) {}
+}
+
+pub struct Texts { all: Vec<String> }
+
+impl Texts {
+    pub fn free(move self) {}
+}
+
+fn main() {}

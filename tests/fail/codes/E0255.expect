@@ -1,0 +1,21 @@
+error[E0255]: `free` ends a `Region`, but a `Region` can be copied, and the copies live on
+  --> tests/fail/codes/E0255.dream:12:12
+   |
+ 5 | pub struct Region {
+   |            ------ write `linear` before `Region`: then there is one owner, and it ends once
+...
+12 |     pub fn free(move self) { let Region { at, bytes } = self }
+   |            ^^^^
+   = where nothing ends, take a plain `self`; if copies are meant, say so with `impl Copy for Region {}`
+
+error[E0255]: `close` ends a `Handle`, but a `Handle` can be copied, and the copies live on
+  --> tests/fail/codes/E0255.dream:21:12
+   |
+15 | pub enum Handle {
+   |          ------ write `linear` before `Handle`: then there is one owner, and it ends once
+...
+21 |     pub fn close(move self) {}
+   |            ^^^^^
+   = where nothing ends, take a plain `self`; if copies are meant, say so with `impl Copy for Handle {}`
+
+2 errors; `dream explain E0255` tells more
