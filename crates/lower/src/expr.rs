@@ -413,7 +413,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let loose = self.loose.len();
                 let lent = self.lent.len();
                 let stays = self.lend_to_a_match(e);
-                let (p, sl) = if mode == Mode::Move { self.moved(scrut) } else { self.operand(scrut) };
+                let (p, sl) = match mode {
+                    Mode::Move => self.moved(scrut),
+                    Mode::Mut => self.operand_to_change(scrut),
+                    Mode::Read => self.operand(scrut),
+                };
                 self.lent.truncate(lent);
                 let adopts = self.adopts(scrut, mode, p);
                 let is_new = mode == Mode::Read && !p.is_refilled() && !self.is_place(scrut);
@@ -711,6 +715,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return (self.dead_place(l), l);
         }
         self.through(p, l)
+    }
+    fn operand_to_change(&mut self, e: ExprId) -> (Place, Lay) {
+        if !self.is_part_of_what_is_held(e) {
+            return self.operand(e);
+        }
+        let (p, l) = (self.place(e), self.lay_of(e));
+        if self.b.dead() { (self.dead_place(l), l) } else { self.through(p, l) }
     }
     pub fn moved(&mut self, e: ExprId) -> (Place, Lay) {
         let l = self.lay_of(e);
@@ -1192,9 +1203,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let loose = self.loose.len();
         let keeps = std::mem::replace(&mut self.b.keeps_ways, false);
         match self.kind(e) {
-            ExprKind::Is(x, _, pat) => {
+            ExprKind::Is(x, mode, pat) => {
                 let loose = self.loose.len();
-                let (p, l) = self.operand(x);
+                let (p, l) = if mode == Mode::Mut { self.operand_to_change(x) } else { self.operand(x) };
                 let ours = !p.is_refilled() && !self.is_place(x) && self.splits(pat) && self.is_left_to_us(x, l, loose);
                 self.b.keeps_ways = self.keeps_ways_of(x);
                 self.test_pattern(p, l, pat, t, f, false, ours);
@@ -1821,7 +1832,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     vals[i.field as usize] = Some(v);
                     return;
                 }
-                let (p, bl) = self.operand(x);
+                let (p, bl) = self.operand_to_empty(x, inits);
                 for k in 0..count {
                     if vals[k].is_none() {
                         let (q, ql) = self.field(p, bl, k as u32);

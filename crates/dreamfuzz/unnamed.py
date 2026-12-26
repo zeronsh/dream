@@ -15,6 +15,7 @@ import leaves
 KEEP = pathlib.Path(tempfile.gettempdir()) / "dreamfuzz-unnamed"
 TESTS = 10
 REPAIRS = 30
+DAMAGE = re.compile(r"panic|fatal|expected |given back before|a second time")
 GUARD = "@trusted\n\nuse std.alloc.Heap\nuse std.rt.panic\n\n" + re.sub(r"^(const|struct)", r"pub \1", kept.GUARD.strip(), flags=re.M) + "\n"
 
 PRELUDE = """use std.alloc.{Arena, Heap}
@@ -282,21 +283,27 @@ class Gen(kept.Gen):
             self.loops = 0
             body = [self.statement(2) for _ in range(self.r.choice([1, 1, 2, 3]))]
             parts.append(kept.cat(f"\nfn made{k}(k: usize) -> usize\n    needs Alloc\n    fails usize\n{{\nvar sum = k\n", *body, "sum\n}\n"))
-            parts.append(f"fn all{k}() -> usize needs Alloc {{ var all = 0usize; for i in 0..5usize {{ all = all *% 31 +% (made{k}(i) catch {{ e => e +% 1 }}) }}; all }}\n")
-            parts.append(f'test "{k}"\n{{\nlet a = {{\nprovide Alloc = Arena {{}}\nall{k}()\n}}\nlet b = {{\nprovide Alloc = Heap {{}}\nall{k}()\n}}\nlet c = {{\nprovide Alloc = Guard {{}}\nall{k}()\n}}\nexpect a == b\nexpect a == c\n}}\n')
+            parts.append(test_of(k, f"(made{k}(i) catch {{ e => e +% 1 }})"))
         return facts.cat(PRELUDE, *parts)
+
+
+def test_of(k, made):
+    return (
+        f"fn all{k}() -> usize needs Alloc {{ var all = 0usize; for i in 0..5usize {{ all = all *% 31 +% {made} }}; all }}\n"
+        f'test "{k}"\n{{\nlet a = {{\nprovide Alloc = Arena {{}}\nall{k}()\n}}\nlet b = {{\nprovide Alloc = Heap {{}}\nall{k}()\n}}\nlet c = {{\nprovide Alloc = Guard {{}}\nall{k}()\n}}\nexpect a == b\nexpect a == c\n}}\n'
+    )
 
 
 def r_depth(r):
     return r.choice([1, 2, 2, 3, 3, 4])
 
 
-def judge(seed):
-    home = KEEP / str(seed)
+def judge(seed, gen, keep):
+    home = keep / str(seed)
     home.mkdir(parents=True, exist_ok=True)
     (home / "guard.dream").write_text(GUARD)
     path = home / "main.dream"
-    tree = Gen(seed).program()
+    tree = gen(seed).program()
     for _ in range(REPAIRS):
         path.write_text(facts.shown(tree)[0])
         said = leaves.said_of(path)
@@ -312,23 +319,23 @@ def judge(seed):
         ran = subprocess.run([leaves.DREAM, *how, str(path)], capture_output=True, text=True, timeout=120)
         said = ran.stdout + ran.stderr
         if ran.returncode != 0 or "0 failed" not in said:
-            return seed, "failed", " ".join(how) + ": " + "\n".join(x for x in said.split("\n") if "warning" not in x and "also at" not in x)[:600]
+            return seed, "failed" if DAMAGE.search(said) or "never given back" not in said else "leaking", " ".join(how) + ": " + "\n".join(x for x in said.split("\n") if "warning" not in x and "also at" not in x)[:600]
     return seed, "agreed", ""
 
 
-def main():
+def main(gen=Gen, keep=KEEP, tests=TESTS):
     if len(sys.argv) < 3:
-        sys.exit("usage: unnamed.py FIRST_SEED COUNT [JOBS]")
+        sys.exit(f"usage: {pathlib.Path(sys.argv[0]).name} FIRST_SEED COUNT [JOBS]")
     first, count, jobs = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else os.cpu_count()
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        results = list(pool.map(judge, range(first, first + count)))
+        results = list(pool.map(lambda seed: judge(seed, gen, keep), range(first, first + count)))
     of = collections.Counter(how for _, how, _ in results)
-    print(f"{count} programs of {TESTS} tests: {of['agreed']} agreed, {of['rejected']} rejected, {of['failed']} failed")
+    print(f"{count} programs of {tests} tests: {of['agreed']} agreed, {of['rejected']} rejected, {of['leaking']} leaking, {of['failed']} failed")
     for said, n in collections.Counter(re.sub(r"\d+", "#", said)[:200] for _, how, said in results if how == "rejected").most_common(5):
         print(f"{n} times {said}")
-    bad = [x for x in results if x[1] == "failed"]
-    for seed, _, said in bad[:12]:
-        print(f"{KEEP / str(seed)}/main.dream: {said[:300]}")
+    bad = [x for how in ("failed", "leaking") for x in results if x[1] == how]
+    for seed, how, said in bad[:12]:
+        print(f"{keep / str(seed)}/main.dream {how}: {said[:300]}")
     sys.exit(bool(bad))
 
 

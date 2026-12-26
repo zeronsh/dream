@@ -1,0 +1,294 @@
+use std.alloc.Heap
+
+struct Small { name: String }
+struct Pair { left: String, right: String }
+struct Deep { p: Pair, s: Small, n: usize }
+struct Rows { rows: Vec<Small>, two: [Small; 2] }
+struct Way { at: Option<String>, all: Option<Vec<usize>> }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that is number {n}"
+}
+
+fn pair(n: usize) -> Pair
+    needs Alloc
+{
+    Pair { left: text(n), right: text(n + 1) }
+}
+
+fn deep(n: usize) -> Deep
+    needs Alloc
+{
+    Deep { p: pair(n), s: Small { name: text(n) }, n }
+}
+
+fn small(n: usize) -> Small
+    needs Alloc
+{
+    Small { name: text(n) }
+}
+
+fn rows(n: usize) -> Rows
+    needs Alloc
+{
+    Rows { rows: [small(n), small(n)], two: [small(n), small(n)] }
+}
+
+fn list(n: usize) -> Vec<Small>
+    needs Alloc
+{
+    [small(n), small(n)]
+}
+
+fn two(n: usize) -> [Small; 2]
+    needs Alloc
+{
+    [small(n), small(n)]
+}
+
+fn way(n: usize) -> Way
+    needs Alloc
+{
+    Way { at: Some(text(n)), all: Some([1, 2, 3]) }
+}
+
+fn long(n: usize) -> String
+    needs Alloc
+{
+    var s = String.new()
+    for i in 0..n { s.push_str("x") }
+    s
+}
+
+fn swap(move p: Pair) -> Pair
+    needs Alloc
+{
+    Pair { ..p, left: text(5) }
+}
+
+fn swap_part(move d: Deep) -> Pair
+    needs Alloc
+{
+    Pair { ..d.p, right: text(5) }
+}
+
+fn size(p: Pair) -> usize { p.left.len + p.right.len }
+
+fn grow(mut s: String) -> usize
+    needs Alloc
+{
+    s.push_str("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!")
+    s.len
+}
+
+test "part of two" {
+    provide Alloc = Heap {}
+    match mut deep(1).p {
+        Pair { left, right } => {
+            left.push_str(right)
+            expect left.len == 46
+        }
+    }
+}
+
+test "part of one" {
+    provide Alloc = Heap {}
+    match mut deep(1).s {
+        Small { name } => {
+            name.push_str("a longer text than was there before")
+            expect name.len == 58
+        }
+    }
+}
+
+test "the whole" {
+    provide Alloc = Heap {}
+    match mut small(1) {
+        Small { name } => {
+            name.push_str("a longer text than was there before")
+            expect name.len == 58
+        }
+    }
+}
+
+test "is on a part" {
+    provide Alloc = Heap {}
+    if way(1).at is Some(mut s) {
+        s.push_str("a longer text than was there before")
+        expect s.len == 58
+    }
+    if way(1).all is Some(mut v) {
+        for i in 0..50 { v.push(i) }
+        expect v.len == 53
+    }
+}
+
+test "match on an option in a part" {
+    provide Alloc = Heap {}
+    match mut way(1).at {
+        Some(s) => {
+            s.push_str("a longer text than was there before")
+            expect s.len == 58
+        }
+        None => {}
+    }
+}
+
+test "an item of a list" {
+    provide Alloc = Heap {}
+    match mut list(1)[1] {
+        Small { name } => {
+            name.push_str("a longer text than was there before")
+            expect name.len == 58
+        }
+    }
+}
+
+test "an item of an array" {
+    provide Alloc = Heap {}
+    match mut two(1)[1] {
+        Small { name } => {
+            name.push_str("a longer text than was there before")
+            expect name.len == 58
+        }
+    }
+}
+
+test "an item of a part" {
+    provide Alloc = Heap {}
+    match mut rows(1).rows[1] {
+        Small { name } => {
+            name.push_str("a longer text than was there before")
+            expect name.len == 58
+        }
+    }
+    match mut rows(1).two[1] {
+        Small { name } => {
+            name.push_str("a longer text than was there before")
+            expect name.len == 58
+        }
+    }
+}
+
+test "a loop that changes the items" {
+    provide Alloc = Heap {}
+    for mut s in mut list(1) { s.name.push_str("a longer text than was there before") }
+    for mut s in mut rows(1).rows { s.name.push_str("a longer text than was there before") }
+    for mut s in mut rows(1).two { s.name.push_str("a longer text than was there before") }
+    for mut s in mut two(1) { s.name.push_str("a longer text than was there before") }
+}
+
+test "lent to be changed" {
+    provide Alloc = Heap {}
+    expect grow(mut deep(1).p.left) == 63
+    expect grow(mut small(1).name) == 63
+    expect grow(mut list(1)[0].name) == 63
+    expect grow(mut two(1)[0].name) == 63
+    expect grow(mut rows(1).two[0].name) == 63
+    expect grow(mut rows(1).rows[0].name) == 63
+    deep(1).s.name.push_str("a longer text than was there before")
+    list(1)[1] = small(6)
+}
+
+test "chosen in a branch" {
+    provide Alloc = Heap {}
+    for i in 0..4 {
+        match mut (if i % 2 == 0 { deep(1).p } else { pair(2) }) {
+            Pair { left, right } => {
+                left.push_str(right)
+                expect left.len == 46
+            }
+        }
+        match mut (if i % 2 == 0 { deep(1) } else { deep(2) }).p {
+            Pair { left, right } => {
+                left.push_str(right)
+                expect left.len == 46
+            }
+        }
+    }
+}
+
+test "the rest of a small struct that has a name" {
+    provide Alloc = Heap {}
+    let base = Pair { left: long(100), right: long(200) }
+    let a = Pair { ..base, left: long(50) }
+    let w = long(200)
+    expect size(a) == 250
+    expect a.right == w
+}
+
+test "the rest of a small struct without a name" {
+    provide Alloc = Heap {}
+    let a = Pair { ..pair(1), left: text(5) }
+    let b = Pair { ..pair(1), right: text(5) }
+    let c = Pair { ..deep(3).p, right: text(5) }
+    let w = text(9)
+    expect "{a.left} {a.right}" == "a text that is number 5 a text that is number 2"
+    expect "{b.left} {b.right}" == "a text that is number 1 a text that is number 5"
+    expect "{c.left} {c.right}" == "a text that is number 3 a text that is number 5"
+    expect w == "a text that is number 9"
+}
+
+test "the rest of what a function is given" {
+    provide Alloc = Heap {}
+    let a = swap(Pair { left: long(100), right: long(200) })
+    let b = swap_part(deep(1))
+    let w = text(9)
+    expect size(a) == 223
+    expect "{b.left} {b.right}" == "a text that is number 1 a text that is number 5"
+    expect w == "a text that is number 9"
+}
+
+test "the base is moved whole" {
+    provide Alloc = Heap {}
+    let base = pair(1)
+    let t = text(7)
+    let a = Pair { .. move base, left: move t }
+    let w = text(9)
+    expect "{a.left} {a.right} {w}" ==
+        "a text that is number 7 a text that is number 2 a text that is number 9"
+}
+
+test "the base is a part that is filled again" {
+    provide Alloc = Heap {}
+    var d = deep(1)
+    for i in 0..4 {
+        let a = Pair { ..d.p, left: text(5) }
+        d.p = pair(i)
+        let w = text(9)
+        expect size(a) == 46
+        expect w == "a text that is number 9"
+    }
+    expect "{d.p.left} {d.p.right}" == "a text that is number 3 a text that is number 4"
+}
+
+test "the base is taken on one way" {
+    provide Alloc = Heap {}
+    for i in 0..4 {
+        let base = pair(1)
+        var a = pair(3)
+        if i % 2 == 0 { a = Pair { ..base, left: text(5) } }
+        let w = text(9)
+        expect size(a) == 46
+        expect w == "a text that is number 9"
+    }
+}
+
+test "every field is given" {
+    provide Alloc = Heap {}
+    let base = pair(1)
+    let a = Pair { ..base, left: text(5), right: text(6) }
+    let b = Pair { ..pair(1), left: text(5), right: text(6) }
+    expect size(base) + size(a) + size(b) == 138
+}
+
+test "no field is given" {
+    provide Alloc = Heap {}
+    let base = pair(1)
+    let a = Pair { ..base }
+    let b = Pair { ..pair(1) }
+    let w = text(9)
+    expect size(a) + size(b) + w.len == 115
+}
