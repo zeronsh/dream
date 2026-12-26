@@ -1,0 +1,126 @@
+error[E0505]: this stores a view from `v` in a cell of `self`, and `Put` does not say that there is one
+  --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:15:52
+   |
+15 | impl Put for P { fn put(mut self from v, v: str) { (self.make)().v = v } }
+   |                                                    ^^^^^^^^^^^^^^^^^^^
+   = who calls it through `Put` sees only `Self` and cannot check how long the cell lives: name it there, as in `Ref<..>`; or do it in a method of the type itself, which is called directly
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<S>`, and both may not live equally long
+  --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:27:5
+   |
+27 |     put_a2from(move |_| c, own[..])
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `own` lives as long as the cell, do this in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<S>`, and both may not live equally long
+  --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:36:5
+   |
+36 |     put_b8(M { make: move || c }, own[..])
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `own` lives as long as the cell, do this in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `(Ref<S>, usize)`, and both may not live equally long
+  --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:45:5
+   |
+45 |     put_b9(Some(move || (c, 1)), own[..])
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `own` lives as long as the cell, do this in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<S>`, and both may not live equally long
+  --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:54:5
+   |
+54 |     put_b10(MM { m: M { make: move || c }, n: 1 }, own[..])
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `own` lives as long as the cell, do this in a function that takes `own` as a parameter
+
+warning[W0521]: `f` is `mut` but never changed
+  --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:58:30
+   |
+58 | fn put_b11<X: G>(v: str, mut f: X from v) { defer { f.give().v = v } }
+   |                              ^
+   = a plain parameter `f` lets callers keep using it
+
+error[E0520]: this puts a view into `own` in a cell behind a `K2`, and both may not live equally long
+  --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:63:26
+   |
+63 |     var h = K2 { g: c }; put_b11(own[..], mut h)
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `own` lives as long as the cell, do this in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `K2`, and both may not live equally long
+  --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:72:5
+   |
+72 |     put_b11read(own[..], K2 { g: c })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `own` lives as long as the cell, do this in a function that takes `own` as a parameter
+
+warning[W0521]: `f` is `mut` but never changed
+  --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:76:27
+   |
+76 | fn put_b11any(v: str, mut f: any G from v) { f.give().v = v }
+   |                           ^
+   = a plain parameter `f` lets callers keep using it
+
+error[E0520]: this puts a view into `own` in a cell behind a `any G`, and both may not live equally long
+  --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:81:26
+   |
+81 |     var h = K2 { g: c }; put_b11any(own[..], mut h)
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `own` lives as long as the cell, do this in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<S>`, and both may not live equally long
+  --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:90:5
+   |
+90 |     put_c1viewfrom(|| s[0], own[..])
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `own` lives as long as the cell, do this in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<S>`, and both may not live equally long
+  --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:99:5
+   |
+99 |     put_c1mutfrom(mut || c, own[..])
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `own` lives as long as the cell, do this in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Option<Ref<S>>`, and both may not live equally long
+   --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:108:5
+    |
+108 |     put_d13from(mut |mut a| { a = Some(c) }, own[..])
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = if `own` lives as long as the cell, do this in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<S>`, and both may not live equally long
+   --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:117:5
+    |
+117 |     put_d16from(mut || (move || c), own[..])
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = if `own` lives as long as the cell, do this in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<S>`, and both may not live equally long
+   --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:126:5
+    |
+126 |     put_d18from(own[..], || (move || c))
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = if `own` lives as long as the cell, do this in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<S>`, and both may not live equally long
+   --> tests/fail/what_a_callback_gives_outlives_what_is_put_in.dream:135:52
+    |
+135 |     let l: Vec<move fn() -> Ref<S>> = [move || c]; put_d19vf(l, own[..])
+    |                                                    ^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = if `own` lives as long as the cell, do this in a function that takes `own` as a parameter
+
+14 errors, 2 warnings; `dream explain E0505` tells more

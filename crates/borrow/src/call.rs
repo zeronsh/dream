@@ -1163,7 +1163,7 @@ impl<'a> Checker<'a> {
         }
         let given = self.pending[first..].to_vec();
         self.check_mixed(callee, sig, targs, &given, self.span(e));
-        let hands_out = self.reach && (first..self.pending.len()).any(|i| contract.params.get(i - first).is_some_and(|s| *s != [0; 3]) && self.is_callback_operand(&self.pending[i]));
+        let hands_out = self.reach && (first..self.pending.len()).any(|i| contract.params.get(i - first).is_some_and(|s| *s != [0; 3]) && self.hands_out_cells(self.pending[i].ty));
         let changes_places = (first..self.pending.len()).any(|i| self.pending[i].mode == Mode::Move && contract.sources((i - first) as u32).is_some());
         if k & props::SLOTS == 0 && !writes && !shares && !fails_with_views && !links && !hands_out && !changes_places {
             return (Val::NONE, thrown);
@@ -1286,11 +1286,17 @@ impl<'a> Checker<'a> {
             let op = self.pending[i];
             let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
             let from = contract.params.get(i - first).map_or([0; 3], |s| s.map(|s| s & !own));
-            if from != [0; 3] && self.reach && self.is_callback_operand(&op) && self.may_fill_cells(callee) {
-                let cells = self.cells_handed_out_by(crate::shared::content(op.ty));
+            if from != [0; 3] && self.reach && self.may_fill_cells(callee) {
+                let mut cells = self.cells_handed_out_by(op.ty);
+                let is_asked_of_the_impl = i == first && matches!(callee, Callee::Trait { .. }) && sig.is_some_and(|s| s.has_self);
+                let is_written = !is_asked_of_the_impl && contract.sources((i - first) as u32).is_some();
+                cells.retain(|t| is_written || !crate::shared::is_generic(*t));
                 if !cells.is_empty() && !self.only_makes_cells(&op) {
-                    let all = from[OWNED] | from[TOP] | from[DEEP];
-                    self.share_with_what_it_hands_out(op, &cells, &mut |c, t| c.gather_all(&[all; 3], t, &site, false), self.span(e));
+                    let views = from[TOP] | from[DEEP];
+                    let put = if self.is_callback_operand(&op) { [from[OWNED] | views; 3] } else { [from[OWNED], views, views] };
+                    self.is_written = is_written;
+                    self.share_with_what_it_hands_out(op, &cells, &mut |c, t| c.gather_all(&put, t, &site, false), self.span(e));
+                    self.is_written = false;
                 }
             }
             if self.props(op.ty) & (props::REFS | props::CHANNELS) == 0 {
@@ -1354,7 +1360,8 @@ impl<'a> Checker<'a> {
             if self.is_left_as_it_was(callee, &op, i - first) {
                 continue;
             }
-            if names_refs(i) && self.props(op.ty) & props::REFS != 0 && let Some(sink) = contract.params.get(i - first) {
+            let is_named = names_refs(i) || contract.sources((i - first) as u32).is_some();
+            if is_named && self.props(op.ty) & props::REFS != 0 && let Some(sink) = contract.params.get(i - first) {
                 let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
                 let put = Builder { p: self.p, props: &mut self.s.props }.put_in_cells(op.ty);
                 let sink = [0, 1, 2].map(|slot| sink[slot] & put[slot] & !own);
@@ -2144,6 +2151,13 @@ impl<'a> Checker<'a> {
         checked_at_the_end && !of_handler || self.permitted(t, mask, false)
     }
     pub fn check_param_store(&mut self, l: LocalId, v: Val, span: Span) {
+        self.check_store_behind_param(l, v, false, span);
+    }
+    pub fn is_handed_out_by(&mut self, l: LocalId, t: Ty) -> bool {
+        let of = self.b.locals[l].ty;
+        content_of(of) != content_of(t) && (self.props(of) & (props::REFS | props::LINKS | props::CHANNELS) == 0 || self.is_callback(of))
+    }
+    pub fn check_store_behind_param(&mut self, l: LocalId, v: Val, is_handed_out: bool, span: Span) {
         let v = self.mask_for_param(v, l);
         let (sink, own, run) = match self.param_index(l) {
             Some(i) => match self.flow {
@@ -2163,13 +2177,15 @@ impl<'a> Checker<'a> {
         if !in_closure {
             self.note_sources(own as u32, [v.top, v.deep]);
         }
-        if !in_closure && let Some(sources) = self.flow.and_then(|f| f.sources(own as u32)) {
+        let is_mut = self.kind_of(l.0) == Some(LocalKind::Param(Mode::Mut));
+        let written = self.flow.and_then(|f| f.sources(own as u32)).or((is_handed_out && is_mut).then_some(0));
+        if !in_closure && let Some(sources) = written {
             self.note_owners(own as u32, v.owned);
             if let Some(t) = self.unlisted([v.top, v.deep], sources | 1 << own) {
                 return self.report_stored(t, l, DEEP, span);
             }
         }
-        let checked_at_the_end = self.kind_of(l.0) == Some(LocalKind::Param(Mode::Mut));
+        let checked_at_the_end = is_mut && !is_handed_out;
         if checked_at_the_end && !in_closure && [v.owned, v.top, v.deep].iter().any(|set| self.s.sets.get(*set).iter().any(|t| matches!(self.s.tokens.all[*t as usize], Token::Param { local, .. } if local == l))) && self.must_be_mut_to_link(self.b.locals[l].ty) {
             self.mutated.insert(l.0 as usize);
         }

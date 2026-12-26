@@ -1,0 +1,270 @@
+use std.refs.Ref
+
+struct S { v: str }
+struct M { make: move fn() -> Ref<S> }
+struct MM { m: M, n: usize }
+enum E { Bad }
+type T = move fn() -> Ref<S>
+trait G { fn give(self) -> Ref<S> from self }
+struct K { make: move fn() -> Ref<S> }
+impl G for K { fn give(self) -> Ref<S> { (self.make)() } }
+struct K2 { g: Ref<S> }
+impl G for K2 { fn give(self) -> Ref<S> { self.g } }
+trait Put { fn put(mut self from v, v: str) }
+struct P { make: move fn() -> Ref<S> }
+impl Put for P { fn put(mut self from v, v: str) { (self.make)().v = v } }
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that is number {n}, long enough"
+}
+fn once(c: Ref<S>) -> Iter<Ref<S>> { yield c }
+fn put_a1cl(move f: move fn() -> Ref<S>, v: str) { let g = || { f().v = v }; g() }
+fn go_a1cl(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_a1cl(move || c, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_a1list(move f: move fn() -> Ref<S>, v: str) needs Alloc { let all = [f()].to_vec(); all[0].v = v }
+fn go_a1list(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_a1list(move || c, own[..])
+    let _ = c
+    let _ = s
+}
+fn put2_a1on(move f: move fn() -> Ref<S>, v: str) { f().v = v }
+fn put_a1on(move f: move fn() -> Ref<S>, v: str) { put2_a1on(move f, v) }
+fn go_a1on(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_a1on(move || c, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_a2(move f: move fn(usize) -> Ref<S>, v: str) { f(1).v = v }
+fn go_a2(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_a2(move |_| c, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_a3(f: M, v: str) { (f.make)().v = v }
+fn go_a3(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_a3(M { make: move || c }, own[..])
+    let _ = c
+    let _ = s
+}
+impl M { fn put_a3self(self, v: str) { (self.make)().v = v } }
+fn go_a3self(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    M { make: move || c }.put_a3self(own[..])
+    let _ = c
+    let _ = s
+}
+fn put_a3deep(f: MM, v: str) { (f.m.make)().v = v }
+fn go_a3deep(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_a3deep(MM { m: M { make: move || c }, n: 1 }, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_a4(f: (move fn() -> Ref<S>)?, v: str) { if f is Some(g) { g().v = v } }
+fn go_a4(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_a4(Some(move || c), own[..])
+    let _ = c
+    let _ = s
+}
+fn put_a5(f: (move fn() -> Ref<S>, usize), v: str) { (f.0)().v = v }
+fn go_a5(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_a5((move || c, 1), own[..])
+    let _ = c
+    let _ = s
+}
+fn put_a6opt(move f: move fn() -> Ref<S>?, v: str) { if f() is Some(g) { g.v = v } }
+fn go_a6opt(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_a6opt(move || Some(c), own[..])
+    let _ = c
+    let _ = s
+}
+fn put_a6err(move f: move fn() -> Ref<S> fails E, v: str) { let g = f() catch { _ => return }; g.v = v }
+fn go_a6err(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_a6err(move || c, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_a7(move f: (move fn() -> Ref<S> fails E) from (), v: str) { let g = f() catch { _ => return }; g.v = v }
+fn go_a7(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_a7(move || c, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_b11says<X: G>(v: str, mut f: X) { f.give().v = v }
+fn go_b11says(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    var h = K2 { g: c }; put_b11says(own[..], mut h)
+    let _ = c
+    let _ = s
+}
+fn put_c1view(f: fn() -> view Ref<S>, v: str) { f().v = v }
+fn go_c1view(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_c1view(|| s[0], own[..])
+    let _ = c
+    let _ = s
+}
+fn put_c1mut(mut f: fn() -> Ref<S>, v: str) { f().v = v }
+fn go_c1mut(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_c1mut(mut || c, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_d13(mut f: fn(mut Ref<S>?), v: str) { var a: Ref<S>? = None; f(mut a); if a is Some(p) { p.v = v } }
+fn go_d13(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_d13(mut |mut a| { a = Some(c) }, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_d14(mut f: fn() -> Iter<Ref<S>>, v: str) { for p in f() { p.v = v } }
+fn go_d14(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_d14(mut || once(c), own[..])
+    let _ = c
+    let _ = s
+}
+fn put_d15<X: G>(mut f: X, v: str) { f.give().v = v }
+fn go_d15(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    var h = K2 { g: c }; put_d15(mut h, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_d15make<X: G>(mut f: X, v: str) { f.give().v = v }
+fn go_d15make(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    var h = K { make: move || c }; put_d15make(mut h, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_d16(mut f: fn() -> move fn() -> Ref<S>, v: str) { f()().v = v }
+fn go_d16(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_d16(mut || (move || c), own[..])
+    let _ = c
+    let _ = s
+}
+fn deep_d17(move f: (move fn() -> Ref<S>) from v, v: str) { f().v = v }
+fn put_d17(move f: move fn() -> Ref<S>, v: str) { deep_d17(move f, v) }
+fn go_d17(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_d17(move || c, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_d18(v: str, f: fn() -> move fn() -> Ref<S>) { f()().v = v }
+fn go_d18(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_d18(own[..], || (move || c))
+    let _ = c
+    let _ = s
+}
+fn put_d19(move f: T, v: str) { f().v = v }
+fn go_d19(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_d19(move || c, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_d19l(f: [move fn() -> Ref<S>], v: str) { (f[0])().v = v }
+fn go_d19l(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    let l: Vec<move fn() -> Ref<S>> = [move || c]; put_d19l(l[..], own[..])
+    let _ = c
+    let _ = s
+}
+fn deep_eKread<M: G>(v: str, f: M from v) needs Alloc { f.give().v = v }
+fn put_eKread<M: G>(v: str, f: M) needs Alloc { deep_eKread(v, f) }
+fn go_eKread(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_eKread(own[..], K { make: move || c })
+    let _ = c
+    let _ = s
+}
+fn deep_eK2mutany(v: str, mut f: any G from v) needs Alloc { f.give().v = v }
+fn put_eK2mutany(v: str, mut f: any G) needs Alloc { deep_eK2mutany(v, mut f) }
+fn go_eK2mutany(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    var h = K2 { g: c }; put_eK2mutany(own[..], mut h)
+    let _ = c
+    let _ = s
+}
+fn deep_gK2(v: str, mut f: any G from v) { f.give().v = v }
+fn put_gK2<M: G>(v: str, move f: M) { var b = move f; deep_gK2(v, mut b) }
+fn go_gK2(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_gK2(own[..], move K2 { g: c })
+    let _ = c
+    let _ = s
+}
+fn main() {}

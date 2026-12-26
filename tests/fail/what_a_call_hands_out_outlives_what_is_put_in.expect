@@ -3,8 +3,8 @@ error[E0505]: this stores a view from `t` in `make`, which the caller keeps
    |
 40 |     for q in make() { q.send(t) else {} }
    |                       ^^^^^^^^^
-   = the signature has to say it: `from t` after the type of `make`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
-   = try: fn said_by_nobody(t: str, make: fn() -> Iter<Channel<str>> from t) needs Io {
+   = the signature has to say it: `from t` after the type of `make`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn said_by_nobody(t: str, make: (fn() -> Iter<Channel<str>>) from t) needs Io {
 
 error[E0504]: the result holds a view from `make`, which `from` does not list
   --> tests/fail/what_a_call_hands_out_outlives_what_is_put_in.dream:43:53

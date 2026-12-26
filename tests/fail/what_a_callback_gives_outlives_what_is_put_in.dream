@@ -1,0 +1,139 @@
+use std.refs.Ref
+
+struct S { v: str }
+struct M { make: move fn() -> Ref<S> }
+struct MM { m: M, n: usize }
+enum E { Bad }
+type T = move fn() -> Ref<S>
+trait G { fn give(self) -> Ref<S> from self }
+struct K { make: move fn() -> Ref<S> }
+impl G for K { fn give(self) -> Ref<S> { (self.make)() } }
+struct K2 { g: Ref<S> }
+impl G for K2 { fn give(self) -> Ref<S> { self.g } }
+trait Put { fn put(mut self from v, v: str) }
+struct P { make: move fn() -> Ref<S> }
+impl Put for P { fn put(mut self from v, v: str) { (self.make)().v = v } }
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that is number {n}, long enough"
+}
+fn once(c: Ref<S>) -> Iter<Ref<S>> { yield c }
+fn put_a2from(move f: (move fn(usize) -> Ref<S>) from v, v: str) { f(1).v = v }
+fn go_a2from(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_a2from(move |_| c, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_b8(f: M from v, v: str) { (f.make)().v = v }
+fn go_b8(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_b8(M { make: move || c }, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_b9(f: ((move fn() -> (Ref<S>, usize))?) from (v, Alloc), v: str) needs Alloc { if f is Some(g) { g().0.v = v } }
+fn go_b9(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_b9(Some(move || (c, 1)), own[..])
+    let _ = c
+    let _ = s
+}
+fn put_b10(f: MM from (v, Alloc), v: str) needs Alloc { (f.m.make)().v = v }
+fn go_b10(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_b10(MM { m: M { make: move || c }, n: 1 }, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_b11<X: G>(v: str, mut f: X from v) { defer { f.give().v = v } }
+fn go_b11(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    var h = K2 { g: c }; put_b11(own[..], mut h)
+    let _ = c
+    let _ = s
+}
+fn put_b11read<X: G>(v: str, f: X from v) { f.give().v = v }
+fn go_b11read(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_b11read(own[..], K2 { g: c })
+    let _ = c
+    let _ = s
+}
+fn put_b11any(v: str, mut f: any G from v) { f.give().v = v }
+fn go_b11any(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    var h = K2 { g: c }; put_b11any(own[..], mut h)
+    let _ = c
+    let _ = s
+}
+fn put_c1viewfrom(f: (fn() -> view Ref<S>) from v, v: str) { f().v = v }
+fn go_c1viewfrom(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_c1viewfrom(|| s[0], own[..])
+    let _ = c
+    let _ = s
+}
+fn put_c1mutfrom(mut f: (fn() -> Ref<S>) from v, v: str) { f().v = v }
+fn go_c1mutfrom(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_c1mutfrom(mut || c, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_d13from(mut f: (fn(mut Ref<S>?)) from v, v: str) { var a: Ref<S>? = None; f(mut a); if a is Some(p) { p.v = v } }
+fn go_d13from(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_d13from(mut |mut a| { a = Some(c) }, own[..])
+    let _ = c
+    let _ = s
+}
+fn put_d16from(mut f: (fn() -> move fn() -> Ref<S>) from v, v: str) { f()().v = v }
+fn go_d16from(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_d16from(mut || (move || c), own[..])
+    let _ = c
+    let _ = s
+}
+fn put_d18from(v: str, f: (fn() -> move fn() -> Ref<S>) from v) { f()().v = v }
+fn go_d18from(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    put_d18from(own[..], || (move || c))
+    let _ = c
+    let _ = s
+}
+fn put_d19vf(f: Vec<move fn() -> Ref<S>> from v, v: str) { (f[0])().v = v }
+fn go_d19vf(c: Ref<S>, s: [Ref<S>])
+    needs Alloc
+{
+    let own = text(136)
+    let l: Vec<move fn() -> Ref<S>> = [move || c]; put_d19vf(l, own[..])
+    let _ = c
+    let _ = s
+}
+fn main() {}

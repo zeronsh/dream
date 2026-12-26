@@ -1,0 +1,245 @@
+error[E0505]: this stores a view from `v` in a cell of `self`, and `Put` does not say that there is one
+  --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:15:52
+   |
+15 | impl Put for P { fn put(mut self from v, v: str) { (self.make)().v = v } }
+   |                                                    ^^^^^^^^^^^^^^^^^^^
+   = who calls it through `Put` sees only `Self` and cannot check how long the cell lives: name it there, as in `Ref<..>`; or do it in a method of the type itself, which is called directly
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+  --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:22:65
+   |
+22 | fn put_a1cl(move f: move fn() -> Ref<S>, v: str) { let g = || { f().v = v }; g() }
+   |                                                                 ^^^^^^^^^
+   = the signature has to say it: `from v` after the type of `f`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn put_a1cl(move f: (move fn() -> Ref<S>) from v, v: str) { let g = || { f().v = v }; g() }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+  --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:31:92
+   |
+31 | fn put_a1list(move f: move fn() -> Ref<S>, v: str) needs Alloc { let all = [f()].to_vec(); all[0].v = v }
+   |                                                                                            ^^^^^^^^^^^^
+   = the signature has to say it: `from v` after the type of `f`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn put_a1list(move f: (move fn() -> Ref<S>) from v, v: str) needs Alloc { let all = [f()].to_vec(); all[0].v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+  --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:40:53
+   |
+40 | fn put2_a1on(move f: move fn() -> Ref<S>, v: str) { f().v = v }
+   |                                                     ^^^^^^^^^
+   = the signature has to say it: `from v` after the type of `f`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn put2_a1on(move f: (move fn() -> Ref<S>) from v, v: str) { f().v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+  --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:50:55
+   |
+50 | fn put_a2(move f: move fn(usize) -> Ref<S>, v: str) { f(1).v = v }
+   |                                                       ^^^^^^^^^^
+   = the signature has to say it: `from v` after the type of `f`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn put_a2(move f: (move fn(usize) -> Ref<S>) from v, v: str) { f(1).v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+  --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:59:27
+   |
+59 | fn put_a3(f: M, v: str) { (f.make)().v = v }
+   |                           ^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn put_a3(f: M from v, v: str) { (f.make)().v = v }
+
+error[E0505]: this stores a view from `v` in `self`, which the caller keeps
+  --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:68:40
+   |
+68 | impl M { fn put_a3self(self, v: str) { (self.make)().v = v } }
+   |                                        ^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from v` after the type of `self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: impl M { fn put_a3self(self from v, v: str) { (self.make)().v = v } }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+  --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:77:32
+   |
+77 | fn put_a3deep(f: MM, v: str) { (f.m.make)().v = v }
+   |                                ^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn put_a3deep(f: MM from v, v: str) { (f.m.make)().v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+  --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:86:66
+   |
+86 | fn put_a4(f: (move fn() -> Ref<S>)?, v: str) { if f is Some(g) { g().v = v } }
+   |                                                                  ^^^^^^^^^
+   = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn put_a4(f: (move fn() -> Ref<S>)? from v, v: str) { if f is Some(g) { g().v = v } }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+  --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:95:54
+   |
+95 | fn put_a5(f: (move fn() -> Ref<S>, usize), v: str) { (f.0)().v = v }
+   |                                                      ^^^^^^^^^^^^^
+   = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn put_a5(f: (move fn() -> Ref<S>, usize) from v, v: str) { (f.0)().v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:104:74
+    |
+104 | fn put_a6opt(move f: move fn() -> Ref<S>?, v: str) { if f() is Some(g) { g.v = v } }
+    |                                                                          ^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn put_a6opt(move f: (move fn() -> Ref<S>?) from v, v: str) { if f() is Some(g) { g.v = v } }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:113:96
+    |
+113 | fn put_a6err(move f: move fn() -> Ref<S> fails E, v: str) { let g = f() catch { _ => return }; g.v = v }
+    |                                                                                                ^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn put_a6err(move f: (move fn() -> Ref<S> fails E) from v, v: str) { let g = f() catch { _ => return }; g.v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:122:103
+    |
+122 | fn put_a7(move f: (move fn() -> Ref<S> fails E) from (), v: str) { let g = f() catch { _ => return }; g.v = v }
+    |                                                                                                       ^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn put_a7(move f: (move fn() -> Ref<S> fails E) from v, v: str) { let g = f() catch { _ => return }; g.v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:131:42
+    |
+131 | fn put_b11says<X: G>(v: str, mut f: X) { f.give().v = v }
+    |                                          ^^^^^^^^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = a `X` may be a type that borrows; the bound `Owned` would refuse `K`, which implements `G` and borrows
+    = try: fn put_b11says<X: G>(v: str, mut f: X from v) { f.give().v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:140:49
+    |
+140 | fn put_c1view(f: fn() -> view Ref<S>, v: str) { f().v = v }
+    |                                                 ^^^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn put_c1view(f: (fn() -> view Ref<S>) from v, v: str) { f().v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:149:47
+    |
+149 | fn put_c1mut(mut f: fn() -> Ref<S>, v: str) { f().v = v }
+    |                                               ^^^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn put_c1mut(mut f: (fn() -> Ref<S>) from v, v: str) { f().v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:158:97
+    |
+158 | fn put_d13(mut f: fn(mut Ref<S>?), v: str) { var a: Ref<S>? = None; f(mut a); if a is Some(p) { p.v = v } }
+    |                                                                                                 ^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn put_d13(mut f: fn(mut Ref<S>?) from v, v: str) { var a: Ref<S>? = None; f(mut a); if a is Some(p) { p.v = v } }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:167:66
+    |
+167 | fn put_d14(mut f: fn() -> Iter<Ref<S>>, v: str) { for p in f() { p.v = v } }
+    |                                                                  ^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn put_d14(mut f: (fn() -> Iter<Ref<S>>) from v, v: str) { for p in f() { p.v = v } }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:176:38
+    |
+176 | fn put_d15<X: G>(mut f: X, v: str) { f.give().v = v }
+    |                                      ^^^^^^^^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = a `X` may be a type that borrows; the bound `Owned` would refuse `K`, which implements `G` and borrows
+    = try: fn put_d15<X: G>(mut f: X from v, v: str) { f.give().v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:185:42
+    |
+185 | fn put_d15make<X: G>(mut f: X, v: str) { f.give().v = v }
+    |                                          ^^^^^^^^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = a `X` may be a type that borrows; the bound `Owned` would refuse `K`, which implements `G` and borrows
+    = try: fn put_d15make<X: G>(mut f: X from v, v: str) { f.give().v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:194:58
+    |
+194 | fn put_d16(mut f: fn() -> move fn() -> Ref<S>, v: str) { f()().v = v }
+    |                                                          ^^^^^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn put_d16(mut f: (fn() -> move fn() -> Ref<S>) from v, v: str) { f()().v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:204:51
+    |
+204 | fn put_d17(move f: move fn() -> Ref<S>, v: str) { deep_d17(move f, v) }
+    |                                                   ^^^^^^^^^^^^^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn put_d17(move f: (move fn() -> Ref<S>) from v, v: str) { deep_d17(move f, v) }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:213:54
+    |
+213 | fn put_d18(v: str, f: fn() -> move fn() -> Ref<S>) { f()().v = v }
+    |                                                      ^^^^^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn put_d18(v: str, f: (fn() -> move fn() -> Ref<S>) from v) { f()().v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:222:33
+    |
+222 | fn put_d19(move f: T, v: str) { f().v = v }
+    |                                 ^^^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn put_d19(move f: T from v, v: str) { f().v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:231:49
+    |
+231 | fn put_d19l(f: [move fn() -> Ref<S>], v: str) { (f[0])().v = v }
+    |                                                 ^^^^^^^^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn put_d19l(f: [move fn() -> Ref<S>] from v, v: str) { (f[0])().v = v }
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:241:49
+    |
+241 | fn put_eKread<M: G>(v: str, f: M) needs Alloc { deep_eKread(v, f) }
+    |                                                 ^^^^^^^^^^^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = a `M` may be a type that borrows; the bound `Owned` would refuse `K`, which implements `G` and borrows
+    = try: fn put_eKread<M: G>(v: str, f: M from v) needs Alloc { deep_eKread(v, f) }
+
+warning[W0521]: `f` is `mut` but never changed
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:250:31
+    |
+250 | fn deep_eK2mutany(v: str, mut f: any G from v) needs Alloc { f.give().v = v }
+    |                               ^
+    = a plain parameter `f` lets callers keep using it
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:251:54
+    |
+251 | fn put_eK2mutany(v: str, mut f: any G) needs Alloc { deep_eK2mutany(v, mut f) }
+    |                                                      ^^^^^^^^^^^^^^^^^^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = `any G` may hide something that is shared, which would keep this: `trait G: Owned` says that it never does
+    = try: fn put_eK2mutany(v: str, mut f: any G from v) needs Alloc { deep_eK2mutany(v, mut f) }
+
+warning[W0521]: `f` is `mut` but never changed
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:260:25
+    |
+260 | fn deep_gK2(v: str, mut f: any G from v) { f.give().v = v }
+    |                         ^
+    = a plain parameter `f` lets callers keep using it
+
+error[E0505]: this stores a view from `v` in `f`, which the caller keeps
+   --> tests/fail/what_a_callback_gives_is_kept_unsaid.dream:261:55
+    |
+261 | fn put_gK2<M: G>(v: str, move f: M) { var b = move f; deep_gK2(v, mut b) }
+    |                                                       ^^^^^^^^^^^^^^^^^^
+    = the signature has to say it: `from v` after the type of `f`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = `any G` may hide something that is shared, which would keep this: `trait G: Owned` says that it never does
+    = a `M` may be a type that borrows; the bound `Owned` would refuse `K`, which implements `G` and borrows
+    = try: fn put_gK2<M: G>(v: str, move f: M from v) { var b = move f; deep_gK2(v, mut b) }
+
+28 errors, 2 warnings; `dream explain E0505` tells more
