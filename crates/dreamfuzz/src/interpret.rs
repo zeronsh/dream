@@ -54,6 +54,14 @@ impl Host for System {
                 mem.free(from)?;
                 at as i64
             }
+            system::MINCORE => {
+                mem.write(arg(3), &vec![1; (arg(2) / PAGE) as usize])?;
+                0
+            }
+            system::MADVISE if arg(3) == system::DONTNEED => {
+                mem.write(arg(1), &vec![0; arg(2) as usize])?;
+                0
+            }
             system::MADVISE | system::MPROTECT | system::CLOSE => 0,
             system::CLOCK_GETTIME => {
                 streams.clock += CLOCK_STEP;

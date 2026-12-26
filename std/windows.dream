@@ -1,7 +1,7 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_and, atomic_cas, atomic_load, atomic_or, atomic_store,
-    blank, call_addr, in_library, int_to_ptr, mut_slice_from_raw, slice_from_raw, slice_ptr,
-    thread_ptr, trap, windows_call, windows_call_at
+    blank, call_addr, in_library, int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw,
+    slice_ptr, thread_ptr, trap, windows_call, windows_call_at
 }
 use std.rt.{whole_text, write_pending_output}
 use std.memory.{aligned, aligned_to, lasting, lent, mine, owned, ready}
@@ -378,6 +378,28 @@ pub fn commit(at: usize, bytes: usize) -> isize {
 pub fn forget_pages(at: usize, bytes: usize) {
     const DECOMMIT: usize = 0x4000
     windows_call("VirtualFree@kernel32", [at, bytes, DECOMMIT])
+}
+
+const PAGES_AT_ONCE: usize = 256
+
+pub fn renew_pages(at: usize, bytes: usize) -> bool {
+    forget_pages(at, bytes)
+    if commit(at, bytes) < 0 { panic("the system took memory back and has no more of it") }
+    true
+}
+
+pub fn pages_in_use(at: usize, count: usize, mut used: [u8; PAGES_AT_ONCE]) -> bool {
+    const TOGETHER: usize = 8
+    var asked = [(0usize, 0usize); PAGES_AT_ONCE / TOGETHER]
+    let groups = (count + TOGETHER - 1) / TOGETHER
+    for i in 0..groups { asked[i] = (at + min(i * TOGETHER + 3, count - 1) * 4096, 0) }
+    let result = windows_call("K32QueryWorkingSetEx@kernel32", [
+        THIS_PROCESS,
+        addr_of_mut(mut asked).address(),
+        groups * size_of<(usize, usize)>()
+    ])
+    for i in 0..count { used[i] = asked[i / TOGETHER].1 as u8 }
+    result as i32 != 0
 }
 
 pub fn move_mapping(at: usize, old: usize, new: usize) -> isize

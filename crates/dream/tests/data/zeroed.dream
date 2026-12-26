@@ -1,0 +1,39 @@
+use std.alloc.{Arena, Heap, SharedArena}
+
+@noinline
+fn once_more(size: usize, count: usize, is_filled: bool) -> usize
+    needs Alloc
+{
+    var all: Vec<Vec<u8>> = []
+    for _ in 0..count { all.push([0; size]) }
+    if is_filled { for i in 0..count { for k in 0..size { all[i][k] = 1 } } }
+    all.len + all[0][size / 2] as usize
+}
+
+fn main(args: [str])
+    needs Out, Proc
+{
+    let (size, count, rounds) = (
+        args[2].to_usize() else { 0 },
+        args[3].to_usize() else { 0 },
+        args[4].to_usize() else { 0 }
+    )
+    var sum = 0usize
+    match args[1] {
+        "arena" => for _ in 0..rounds {
+            provide Alloc = Arena {}
+            sum += once_more(size, count, false)
+        }
+        "shared" => for _ in 0..rounds {
+            provide Alloc = SharedArena.new()
+            sum += once_more(size, count, false)
+        }
+        how => {
+            provide Alloc = Heap {}
+            for i in 0..rounds { sum += once_more(size, count, how == "filled" && i < 20) }
+            Out.println("{if sum > 0 { Proc.memory() } else { 0 }}")
+            return
+        }
+    }
+    Out.println("{if sum > 0 { Proc.memory() } else { 0 }}")
+}

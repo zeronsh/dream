@@ -1,0 +1,88 @@
+use std.alloc.{Arena, Heap, SharedArena}
+
+struct Chance { state: u64 }
+
+impl Chance {
+    fn new(seed: u64) -> Chance { Chance { state: seed *% 0x9e37_79b9_7f4a_7c15 +% 1 } }
+    fn below(mut self, end: usize) -> usize {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        ((self.state >> 33) % end as u64) as usize
+    }
+}
+
+const SIZES: [usize; 6] = [4000, 700_000, 1_048_576, 1_200_003, 3_200_000, 9_000_000]
+
+fn is_blank(all: [u8]) -> bool {
+    for part in all.chunks(4096) { for b in part { if b != 0 { return false } } }
+    true
+}
+
+fn one_round(mut rng: Chance, size: usize, how: usize) -> bool
+    needs Alloc
+{
+    var all: Vec<u8> = [0; size]
+    let was_blank = is_blank(all)
+    match how {
+        0 => {}
+        1 => for i in 0..size { all[i] = 1 }
+        2 => for i in 0..size / 10 { all[i] = 2 }
+        3 => for i in size - size / 7..size { all[i] = 3 }
+        4 => for _ in 0..40 { all[rng.below(size)] = 4 }
+        _ => {
+            let from = rng.below(size)
+            for i in from..min(from + 90_000, size) { all[i] = 5 }
+        }
+    }
+    was_blank
+}
+
+fn rounds(seed: u64, count: usize) -> usize
+    needs Alloc
+{
+    var rng = Chance.new(seed)
+    var wrong = 0usize
+    for i in 0..count {
+        let size = SIZES[rng.below(6)]
+        if !one_round(mut rng, size, rng.below(6)) { wrong += 1 }
+        if i % 5 == 0 {
+            var full: Vec<u8> = []
+            for _ in 0..size / 8 { full.push(9) }
+        }
+    }
+    wrong
+}
+
+test "a zeroed block is zero whatever was written into the one before it, in a Heap" {
+    provide Alloc = Heap {}
+    expect rounds(1, 150) == 0
+}
+
+test "a zeroed block is zero whatever was written into the one before it, in an Arena" {
+    var wrong = 0usize
+    for seed in 0..30u64 {
+        provide Alloc = Arena {}
+        wrong += rounds(seed, 5)
+    }
+    expect wrong == 0
+}
+
+test "a zeroed block is zero whatever was written into the one before it, in a SharedArena" {
+    var wrong = 0usize
+    for seed in 0..10u64 {
+        provide Alloc = SharedArena.new()
+        wrong += rounds(seed, 15)
+    }
+    expect wrong == 0
+}
+
+test "a block that is filled for long and then no more is zero in every round" {
+    provide Alloc = Heap {}
+    var rng = Chance.new(3)
+    var wrong = 0usize
+    for i in 0..300usize {
+        if !one_round(mut rng, 1_200_000, if i < 100 { 1 } else if i < 250 { 0 } else { 2 }) {
+            wrong += 1
+        }
+    }
+    expect wrong == 0
+}

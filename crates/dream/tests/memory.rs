@@ -137,6 +137,26 @@ fn what_c_keeps_stays() {
 }
 
 #[test]
+fn a_zeroed_block_that_nobody_touches_costs_no_memory_in_any_round() {
+    let program = built("zeroed", "--release");
+    let peak = |args: &[&str]| -> u64 {
+        let ran = Command::new(&program).args(args).output().unwrap();
+        assert!(ran.status.success(), "{args:?}: {}", String::from_utf8_lossy(&ran.stderr));
+        String::from_utf8(ran.stdout).unwrap().trim().parse().unwrap()
+    };
+    for (size, count) in [("1048576", "1"), ("3200000", "4"), ("48000000", "1")] {
+        for how in ["heap", "arena", "shared"] {
+            for rounds in ["1", "2", "100"] {
+                let used = peak(&[how, size, count, rounds]);
+                assert!(used < 8 << 20, "{how}: {count} of {size} bytes, {rounds} rounds: {used} bytes");
+            }
+        }
+        let used = peak(&["filled", size, count, "2000"]);
+        assert!(used < 8 << 20, "{count} of {size} bytes, filled in the first rounds only: {used} bytes at the end");
+    }
+}
+
+#[test]
 fn a_heap_gets_back_all_of_a_value() {
     let cases = [
         "local", "enum", "temporary", "moved", "index", "assigned", "element", "through", "variable", "ignored", "keys", "same", "pop", "loop", "field", "clear", "truncate", "retain", "clearmap", "compare", "nested", "server", "recursion",

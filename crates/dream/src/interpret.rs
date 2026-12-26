@@ -31,6 +31,7 @@ const PREAD: i64 = 17;
 const PWRITE: i64 = 18;
 const WRITEV: i64 = 20;
 const MREMAP: i64 = 25;
+const MINCORE: i64 = 27;
 const MADVISE: i64 = 28;
 const DONTNEED: i64 = 4;
 const NANOSLEEP: i64 = 35;
@@ -383,6 +384,10 @@ impl Host for Terminal {
             }
             MUNMAP => {
                 mem.unmap(a as u64, b as u64)?;
+                0
+            }
+            MINCORE => {
+                mem.write(c as u64, &vec![1; b as usize / PAGE as usize])?;
                 0
             }
             MADVISE if c == DONTNEED => {

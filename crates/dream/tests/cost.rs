@@ -15,7 +15,7 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("tests/run/hello", LINUX, "-O", 5_600),
     ("tests/run/hello", LINUX, "--small", 5_500),
     ("bench/programs/binary_trees", LINUX, "-O", 17_600),
-    ("bench/programs/matmul", LINUX, "-O", 26_700),
+    ("bench/programs/matmul", LINUX, "-O", 28_200),
     ("bench/programs/sort_ints", LINUX, "-O", 33_000),
     ("bench/programs/sort_ints", LINUX, "--small", 13_700),
     ("bench/programs/word_count", LINUX, "-O", 40_000),
@@ -33,7 +33,7 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("apps/djq/main", LINUX, "-O", 1_207_200),
     ("apps/dgrep/main", LINUX, "-O", 1_281_000),
     ("apps/dawk/main", LINUX, "-O", 1_084_900),
-    ("apps/ddu/main", LINUX, "-O", 577_000),
+    ("apps/ddu/main", LINUX, "-O", 580_000),
     ("apps/dfd/main", LINUX, "--small", 545_800),
     ("apps/djq/main", LINUX, "--small", 737_400),
 ];
@@ -54,7 +54,7 @@ const WINDOW_SIZES: [(&str, &str, &str, u64); 12] = [
     ("tests/sizes/window", LINUX, "--small", 288_100),
     ("tests/sizes/window", LINUX, "-O", 341_300),
     ("tests/sizes/text", MACOS, "--small", 122_000),
-    ("tests/sizes/text", WINDOWS, "-O", 325_000),
+    ("tests/sizes/text", WINDOWS, "-O", 327_500),
     ("tests/sizes/text", LINUX, "-O", 566_600),
 ];
 const TURNS: [u64; 2] = [1_000, 21_000];
