@@ -1,11 +1,13 @@
 use crate::cx::Cx;
 use crate::grows::Drops;
+use crate::kept::is_of_old_code;
 use crate::lent::LetGo;
 use crate::turns::{Asked, Code, Habits, Paths};
 use dream_base::hash::FxHasher;
 use dream_base::{FxHashMap, FxHashSet};
-use dream_thir::reads::{Read, Reads, note, separately};
-use dream_thir::{DefId, Tys};
+use dream_sema::resolve;
+use dream_thir::reads::{Read, Reads, What, note, separately};
+use dream_thir::{Bound, DefId, TraitRef, Ty, TyKind, Tys, subst_tys};
 use std::hash::{BuildHasher, BuildHasherDefault};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -153,6 +155,15 @@ impl Cx<'_> {
         found
     }
 
+    fn can_be_asked(&self, q: Question, changed: &[Read]) -> bool {
+        let (Question::LetsGo(d, args) | Question::Drops(d, args)) = q else { return true };
+        let p = self.p;
+        let is_changed = |d: DefId| changed.iter().any(|r| matches!(r.what(), What::Body(x) | What::Around(x) if x == d));
+        let keep = |bounds: &[Bound], args: Tys| bounds.iter().all(|b| resolve::holds(p, &[], b.ty.subst(args), TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, args) }));
+        let breaks = |t: Ty| matches!(t.kind(), TyKind::Adt(d, args) if !keep(&p.adts[&d].generics.bounds, args));
+        let stands = || !args.iter().any(|t| is_of_old_code(*t, p, &is_changed) || t.any(&mut |t| breaks(t))) && keep(p.bounds_of(d), args);
+        separately(stands).0
+    }
     pub(crate) fn news(&self, changed: &[Read], on: impl Fn(&[Read]) -> Vec<Asking>) -> Vec<Read> {
         let mut seen: FxHashSet<Asking> = FxHashSet::default();
         let mut open: FxHashMap<Read, (Asking, Reads, Answer)> = FxHashMap::default();
@@ -183,7 +194,7 @@ impl Cx<'_> {
                 differ.insert(number);
             } else if !reads.iter().any(|r| differ.contains(r)) {
                 self.shared.notes.put(of, (answer, reads));
-            } else if self.ask(of.1) != answer {
+            } else if !self.can_be_asked(of.1, changed) || self.ask(of.1) != answer {
                 differ.insert(number);
             }
         }

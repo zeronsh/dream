@@ -160,10 +160,10 @@ fn forget(cx: &Cx, d: Dependent) {
     }
 }
 
-fn is_of_old_code(t: Ty, p: &Program, changed: &FxHashSet<DefId>) -> bool {
+pub(crate) fn is_of_old_code(t: Ty, p: &Program, changed: &impl Fn(DefId) -> bool) -> bool {
     t.any(&mut |t| match t.kind() {
-        TyKind::Closure(d, ..) => d.is_some() && (changed.contains(&d) || !p.has_body(d)),
-        TyKind::Opaque(d, _) => changed.contains(&d) || !p.has_body(d),
+        TyKind::Closure(d, ..) => d.is_some() && (changed(d) || !p.has_body(d)),
+        TyKind::Opaque(d, _) => changed(d) || !p.has_body(d),
         TyKind::Adt(d, args) => p.adts.get(&d).is_none_or(|a| a.generics.params.len() != args.len()),
         _ => false,
     })
@@ -307,7 +307,7 @@ impl Checked {
             let key = cx.inst_of(FuncId(*i as u32)).key;
             let is_inside = matches!(key.part, Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. } | Part::Next | Part::State);
             let is_deleted = key.def.is_some() && (is_inside || matches!(key.part, Part::Fn | Part::Lent | Part::Chained)) && !p.fns.contains_key(&key.def) && !p.has_body(key.def);
-            is_deleted || is_inside && changed_defs.contains(&key.def) || key.args.iter().any(|t| is_of_old_code(*t, p, &changed_defs))
+            is_deleted || is_inside && changed_defs.contains(&key.def) || key.args.iter().any(|t| is_of_old_code(*t, p, &|d| changed_defs.contains(&d)))
         };
         again.iter().filter(names_old).for_each(|i| _ = gone.insert(i));
         for i in gone.iter() {
