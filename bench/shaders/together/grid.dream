@@ -18,22 +18,23 @@ fn bucket(c: [u32; 3], bits: u32) -> u32 {
 }
 
 @shader.kernel(64)
-fn emptied(at: At, mut count: u32) { count = 0 }
-
-@shader.kernel(64)
-fn counted(at: At, points: [Point], bits: u32, counts: Atomics<u32>, mut slot: u32) {
-    slot = counts.at(bucket(cell(points[at.index]), bits) as usize).add(1)
+fn counted(at: At, points: [Point], bits: u32, counts: Atomics<u32>) {
+    counts.at(bucket(cell(points[at.index]), bits) as usize).add(1)
 }
 
 @shader.kernel(64)
-fn ordered(at: At, points: [Point], slots: [u32], starts: [u32], bits: u32, order: Atomics<u32>) {
-    order
-        .at((starts[bucket(cell(points[at.index]), bits)] + slots[at.index]) as usize)
-        .store(at.index)
+fn sorted_into_cells(
+    at: At,
+    points: [Point],
+    starts: [u32],
+    bits: u32,
+    counts: Atomics<u32>,
+    out: Scatter<Point>
+) {
+    let seats = at.seats(starts, counts)
+    let own = points[at.index]
+    seats.put(bucket(cell(own), bits), out, own)
 }
-
-@shader.kernel(64)
-fn gathered(at: At, points: [Point], order: [u32], mut out: Point) { out = points[order[at.index]] }
 
 @shader.kernel(64)
 pub fn weighed(at: At, points: [Point], starts: [u32], bits: u32, mut out: f32) {
@@ -58,8 +59,6 @@ pub struct Grid {
     bits: u32
     counts: Buffer<u32>
     starts: Buffer<u32>
-    slots: Buffer<u32>
-    order: Buffer<u32>
     sums: Sums
 }
 
@@ -76,8 +75,6 @@ impl Grid {
             bits,
             counts: empty(gpu, buckets + 1),
             starts: empty(gpu, buckets + 1),
-            slots: empty(gpu, count),
-            order: empty(gpu, count),
             sums: Sums.new(gpu, buckets + 1)
         }
     }
@@ -86,25 +83,21 @@ impl Grid {
     {
         self.counts.close()
         self.starts.close()
-        self.slots.close()
-        self.order.close()
         self.sums.close()
     }
     pub fn build(mut self, mut work: Work, points: Buffer<Point>, mut sorted: Buffer<Point>)
         needs Foreign, Alloc
     {
-        work.run(emptied.times(self.buckets + 1, mut self.counts))
-        work.run(counted.times(self.count, points, self.bits, mut self.counts, mut self.slots))
+        work.run(counted.times(self.count, points, self.bits, mut self.counts))
         self.sums.scan(mut work, self.counts, mut self.starts)
-        work.run(ordered.times(
+        work.run(sorted_into_cells.times(
             self.count,
             points,
-            self.slots,
             self.starts,
             self.bits,
-            mut self.order
+            mut self.counts,
+            mut sorted
         ))
-        work.run(gathered.times(self.count, points, self.order, mut sorted))
     }
     pub fn weigh(self, mut work: Work, sorted: Buffer<Point>, mut out: Buffer<f32>)
         needs Foreign, Alloc
