@@ -131,7 +131,6 @@ fn programs() {
 fn programs_hold_what_was_proven_and_never_see_what_died() {
     let promises = |path: &PathBuf| ["requires ", "ensures ", "invariant ", "\nlaw ", "Alloc"].iter().any(|w| std::fs::read_to_string(path).unwrap().contains(w));
     let all = [cases("tests/run", "dream", true), cases("tests/programs", "dream", true), cases("examples", "dream", true)].concat();
-    let all: Vec<PathBuf> = all.into_iter().filter(|p| !p.ends_with("examples/spineless/main.dream")).collect();
     let all: Vec<PathBuf> = all.into_iter().filter(promises).collect();
     summarize("programs with checked facts", &all, |path| runs_in_every_mode(path, &["build"], &["--release --check-facts"]));
 }
@@ -291,13 +290,18 @@ fn modules_that_fail_together(mode: &str) -> Vec<PathBuf> {
     modules.into_iter().zip(texts).filter(|(_, text)| is_there(text)).map(|(m, _)| m).collect()
 }
 
+const FEW_WORLDS_IN_DEBUG: [&str; 3] = ["tests/packages/actors.dream", "tests/packages/actors_on_simulated_cores.dream", "examples/embers/games.dream"];
+
 fn tests_pass(path: &Path) -> Verdict {
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
-    for mode in &modes(&["--debug", "--release"]) {
+    let modes = modes(&["--debug", "--release"]);
+    let release_tries_all = modes.iter().any(|m| m == "--release") && FEW_WORLDS_IN_DEBUG.iter().any(|p| path.ends_with(p));
+    for mode in &modes {
         let output = scratch().join(format!("{}{mode}-tests", relative.replace('/', "-")));
         let proven = proven(relative);
         let cache = proven.iter().map(|p| p.cache.as_str());
-        let ran = compiler(&["test", relative, mode, "--locked", "-o", output.to_str().unwrap()].into_iter().chain(cache).collect::<Vec<_>>());
+        let fewer = (release_tries_all && mode == "--debug").then_some("--seeds=50");
+        let ran = compiler(&["test", relative, mode, "--locked", "-o", output.to_str().unwrap()].into_iter().chain(cache).chain(fewer).collect::<Vec<_>>());
         drop(proven);
         let _ = std::fs::remove_file(&output);
         if ran.stderr.contains(UNFINISHED) {
