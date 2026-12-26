@@ -1,0 +1,60 @@
+enum Bad { Empty, Said(char) }
+
+fn same<T>(move value: T, n: u8) -> T {
+    if n == 0 { return move value }
+    same(move value, n - 1)
+}
+
+@inline
+fn always(mut left: i32) -> Option<u16>
+    needs Alloc
+    fails Bad
+{
+    let d: Vec<i32> = same([], 2)
+    var turns: i32 = 0
+    while turns < 1 {
+        for item in d { let y: Vec<i32> = [item] }
+        loop { fail Empty }
+        defer { left = -41 }
+    }
+    Some(156)
+}
+
+@inline
+fn shared(mut left: i32) -> Option<u16>
+    needs Alloc
+    fails Bad
+{
+    let d: Vec<i32> = same([], 2)
+    while left < 3 {
+        if d.len > 0 { fail Said('d') }
+        loop { fail Empty }
+        defer { left = -41 }
+    }
+    Some(156)
+}
+
+@inline
+fn sometimes(mut left: i32, at: i32) -> i32
+    needs Alloc
+    fails Bad
+{
+    defer { left += 1 }
+    let d: Vec<i32> = same([at], 2)
+    for item in d {
+        if item == 1 { fail Said('a') }
+        if item == 2 { return 20 }
+    }
+    at
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var left: i32 = 2
+    let a = always(mut left) else { Some(1) }
+    let b = shared(mut left) else { None }
+    var sum = 0
+    for at in 0..3 { sum += sometimes(mut left, at) else { 100 } }
+    Out.println("{a:?} {b:?} {sum} {left}")
+}

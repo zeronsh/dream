@@ -1,0 +1,54 @@
+$ run ends.dream --trace always
+ends.dream:9:15: warning W0521: `left` is `mut` but never changed
+  also at 24:15
+ends.dream:14:9: warning W0520: `turns` is never changed
+3 warnings
+always(left = 2) at ends.dream:9:4
+  13: d = []
+  14: turns = 0
+always fails with Empty
+--- output
+Some(1) None 120 5
+--- exit status 0
+$ run ends.dream --trace shared
+ends.dream:9:15: warning W0521: `left` is `mut` but never changed
+  also at 24:15
+ends.dream:14:9: warning W0520: `turns` is never changed
+3 warnings
+shared(left = 2) at ends.dream:24:4
+  28: d = []
+shared fails with Empty
+--- output
+Some(1) None 120 5
+--- exit status 0
+$ run ends.dream --trace sometimes
+ends.dream:9:15: warning W0521: `left` is `mut` but never changed
+  also at 24:15
+ends.dream:14:9: warning W0520: `turns` is never changed
+3 warnings
+sometimes(left = 2, at = 0) at ends.dream:38:4
+  43: d = [0]
+  44: item = 0
+  42: left = 3
+sometimes returns 0
+sometimes(left = 3, at = 1)
+  43: d = [1]
+  44: item = 1
+  42: left = 4
+sometimes fails with Said('a')
+sometimes(left = 4, at = 2)
+  43: d = [2]
+  44: item = 2
+  42: left = 5
+sometimes returns 20
+--- output
+Some(1) None 120 5
+--- exit status 0
+$ run ends.dream -O --trace sometimes
+ends.dream:9:15: warning W0521: `left` is `mut` but never changed
+  also at 24:15
+ends.dream:14:9: warning W0520: `turns` is never changed
+3 warnings
+--- output
+Some(1) None 120 5
+--- exit status 0

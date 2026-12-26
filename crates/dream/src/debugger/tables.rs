@@ -258,7 +258,7 @@ impl Tables {
                     add(seat.at, of, at, Moment::LetsGo);
                 }
                 freeing = freed;
-                for of in latest.left(record, body, seat.origin, inside) {
+                for of in latest.left(record, body, seat.origin, (inside, at)) {
                     add(seat.at, of, at, Moment::Leave);
                 }
                 let bind = |add: &mut dyn FnMut(u32, u32, Span, Moment), is_done: bool| {
@@ -428,31 +428,41 @@ impl Tables {
 struct Latest {
     begun: HashMap<u32, Span>,
     ended: Vec<u32>,
+    maybe_ended: Vec<u32>,
 }
 
 impl Latest {
     fn mark(&mut self, mark: Mark, of: u32) {
         self.begun.remove(&of);
         self.ended.retain(|e| *e != of);
+        self.maybe_ended.retain(|e| *e != of);
         if mark != Mark::Enters {
             self.ended.push(of);
+            self.maybe_ended.push(of);
         }
     }
 
-    fn left(&mut self, record: &Record, body: &Function, origin: Origin, inside: u32) -> Vec<u32> {
-        if self.ended.is_empty() {
+    fn left(&mut self, record: &Record, body: &Function, origin: Origin, (inside, at): (u32, Span)) -> Vec<u32> {
+        if self.maybe_ended.is_empty() {
             return vec![];
         }
         let around = around(record, inside);
         let ends = matches!(origin, Origin::Term(b) if matches!(body.blocks[b].term, Term::Ret(_) | Term::Fail(_)));
-        let (left, stay) = self.ended.iter().partition(|e| ends || !around.contains(e));
-        self.ended = stay;
+        if !ends && inside == 0 && at.is_none() {
+            return vec![];
+        }
+        let (left, stay): (Vec<u32>, Vec<u32>) = self.maybe_ended.iter().partition(|e| ends || !around.contains(e));
+        self.ended.retain(|e| stay.contains(e));
+        self.maybe_ended = stay;
         left
     }
 
     fn shared_with(&self, other: &Latest) -> Latest {
         let begun = self.begun.iter().filter(|(k, v)| other.begun.get(k) == Some(v)).map(|(k, v)| (*k, *v)).collect();
-        Latest { begun, ended: self.ended.iter().copied().filter(|e| other.ended.contains(e)).collect() }
+        let mut maybe_ended = [&self.maybe_ended[..], &other.maybe_ended].concat();
+        maybe_ended.sort();
+        maybe_ended.dedup();
+        Latest { begun, ended: self.ended.iter().copied().filter(|e| other.ended.contains(e)).collect(), maybe_ended }
     }
 }
 
@@ -521,9 +531,9 @@ fn latest_before(body: &Function, record: &Record, seats: &[Seat], begun: &[Vec<
     while let Some(b) = waiting.pop() {
         let mut now = before[b.0 as usize].clone().unwrap();
         for n in within[b.0 as usize].clone() {
-            let inside = site(record, body, seats[n].origin).0;
+            let (inside, at) = site(record, body, seats[n].origin);
             let visit = &record.inside[inside as usize];
-            now.left(record, body, seats[n].origin, inside);
+            now.left(record, body, seats[n].origin, (inside, at));
             if !matches!(visit.mark, Mark::Body | Mark::LetsGo) {
                 now.mark(visit.mark, visit.from);
             }

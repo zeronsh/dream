@@ -148,6 +148,7 @@ impl Trace {
         let depth = |s: &Trace| s.calls.iter().filter(|c| c.0.pid == pid).count();
         let name = level_name(t, &stop.place);
         let k = match known {
+            Some(k) if stop.moment == Moment::Leave && self.calls[k].1.end.is_none() => return,
             Some(k) if stop.moment != Moment::Enter => k,
             None if matches!(stop.moment, Moment::Leave | Moment::LetsGo) || stop.moment != Moment::Enter && self.entered.contains(&(call.function, call.inside)) => return,
             _ => {
@@ -199,7 +200,7 @@ impl Trace {
             _ => return,
         };
         if stop.moment != Moment::Leave && t.defers(&stop.place) {
-            self.calls[k].1.end = Some(end);
+            self.calls[k].1.end.get_or_insert(end);
             return;
         }
         self.calls.remove(k);
