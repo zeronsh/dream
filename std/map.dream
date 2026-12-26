@@ -2,9 +2,9 @@ use std.alloc.Alloc
 use std.fmt.{Debug, Fmt}
 use std.hash.{Hash, START, WHOLE, hash_of, hash_of_word, hash_with, text_and_word}
 use std.intrinsics.{
-    for_size, addr_of, addr_of_mut, align_of, blank, ctz, dispose, is_copy, likely, loose_cast,
-    prefetch, ptr_set, ptr_to_int, simd_eq, simd_gt, simd_load, simd_mask, simd_mask_wide,
-    simd_splat, simd_store, size_of, slice_ptr, unlikely
+    for_size, addr_of, addr_of_mut, align_of, blank, ctz, dispose, int_to_ptr, is_copy, likely,
+    loose_cast, prefetch, ptr_set, ptr_to_int, simd_eq, simd_gt, simd_load, simd_mask,
+    simd_mask_wide, simd_max, simd_splat, simd_store, size_of, slice_ptr, unlikely
 }
 use std.mem.{dangling, replace}
 use std.memory.{aligned_to, inside, owned, ready, within}
@@ -104,11 +104,6 @@ fn neighbours<T>() -> usize {
 }
 
 @inline
-fn first_lane<T>(hash: u64) -> u32 {
-    (hash >> 8) as u32 & (GROUP - neighbours<T>()) as u32
-}
-
-@inline
 fn lane_from(free: u32, first: u32) -> usize
     requires first < 32
     ensures result < GROUP
@@ -122,6 +117,15 @@ fn lanes_with(group: ptr<u8>, tag: u8) -> u32
     ensures result < 1 << GROUP
 {
     simd_mask(simd_eq(simd_load<u8, 16>(group), simd_splat<u8, 16>(tag)))
+}
+
+@inline
+fn lanes_tagged(group: ptr<u8>, hash: u64) -> u32
+    requires ready(group, GROUP)
+    ensures result < 1 << GROUP
+{
+    let tag = simd_max(simd_splat<u8, 16>(hash as u8), simd_splat<u8, 16>(1))
+    simd_mask(simd_eq(simd_load<u8, 16>(group), tag))
 }
 
 @inline
@@ -265,7 +269,7 @@ impl<K, V> Map<K, V> {
     fn home(self, hash: u64) -> usize
         ensures result <= self.mask
     {
-        (hash >> (self.shift & 63)) as usize & self.mask
+        self.guess(hash) & self.mask
     }
     @inline
     fn after(self, at: usize, hash: u64) -> usize
@@ -364,11 +368,22 @@ impl<K, V> Map<K, V> {
         self.mask > FAR / max(size_of<Slot<K, V>>(), 1)
     }
     @inline
-    fn fetch(self, at: usize, hash: u64)
-        requires at <= self.mask
+    fn guess(self, hash: u64) -> usize {
+        (hash >> (self.shift & 63)) as usize
+    }
+    @inline
+    fn first_lane(self, hash: u64) -> u32
+        ensures result < 16
     {
-        let _ = self.last()
-        if unlikely(self.is_far()) { prefetch(self.slots.add(at + (hash >> 8 & 15) as usize)) }
+        self.guess(hash) as u32 & (GROUP - neighbours<Slot<K, V>>()) as u32
+    }
+    @inline
+    fn fetch(self, hash: u64) {
+        if unlikely(self.is_far()) {
+            prefetch(int_to_ptr<u8>(
+                self.slots.address() +% self.guess(hash) *% size_of<Slot<K, V>>()
+            ))
+        }
     }
     @inline
     fn seats(self) -> Iter<usize> {
@@ -463,10 +478,10 @@ impl<K: Hash + Eq, V> Map<K, V> {
         self.find(key, hash, word)
     }
     @inline
-    fn among(self, at: usize, tag: u8, key: view K, word: u64) -> Option<usize>
+    fn among(self, at: usize, hash: u64, key: view K, word: u64) -> Option<usize>
         requires at <= self.mask
     {
-        var found = lanes_with(self.group(at), tag)
+        var found = lanes_tagged(self.group(at), hash)
         while found != 0 {
             let seat = at +% ctz(found) as usize
             if likely(self.same(self.slot_view(seat), key, word)) { return Some(seat) }
@@ -477,8 +492,8 @@ impl<K: Hash + Eq, V> Map<K, V> {
     @inline
     fn find(self, key: view K, hash: u64, word: u64) -> Option<usize> {
         let at = self.home(hash)
-        self.fetch(at, hash)
-        if self.among(at, tag_of(hash), key, word) is Some(seat) { return Some(seat) }
+        self.fetch(hash)
+        if self.among(at, hash, key, word) is Some(seat) { return Some(seat) }
         if likely(self.passed(at).load() == 0) { return None }
         self.find_far(key, hash, word)
     }
@@ -488,7 +503,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         while at != self.home(hash)
             invariant at <= self.mask
         {
-            if self.among(at, tag_of(hash), key, word) is Some(seat) { return Some(seat) }
+            if self.among(at, hash, key, word) is Some(seat) { return Some(seat) }
             if self.passed(at).load() == 0 { return None }
             at = self.after(at, hash)
         }
@@ -515,7 +530,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
     {
         let _ = self.last()
         let lane = if self.is_far() {
-            lane_from(free, first_lane<Slot<K, V>>(hash))
+            lane_from(free, self.first_lane(hash))
         } else {
             lane_of(free)
         }
@@ -619,7 +634,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
                 if likely(home > at && full != LANES) {
                     let lane = lane_from(
                         ~full & LANES,
-                        if self.is_far() { first_lane<Slot<K, V>>(hash) } else { 0 }
+                        if self.is_far() { self.first_lane(hash) } else { 0 }
                     )
                     self.taken(home).store((full | 1 << lane as u32) as u16)
                     self.tag(home + lane).store(tag_of(hash))
@@ -788,8 +803,8 @@ impl<K: Hash + Eq, V> Map<K, V> {
     {
         let (hash, word) = hashed(key, self.seed)
         let home = self.home(hash)
-        self.fetch(home, hash)
-        if self.among(home, tag_of(hash), key, word) is Some(seat) {
+        self.fetch(hash)
+        if self.among(home, hash, key, word) is Some(seat) {
             dispose(key)
             return Some(self.exchange(seat, move value))
         }

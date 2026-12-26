@@ -31,7 +31,7 @@ pub fn folder(name: &str, from: &Path) -> PathBuf {
     dir
 }
 pub fn run(program: &str, args: &[&str], dir: &Path) -> Output {
-    Command::new(program).args(args).current_dir(dir).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").output().unwrap()
+    Command::new(program).args(args).current_dir(dir).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").output().unwrap_or_else(|e| panic!("cannot run {program} {args:?} in {}: {e}", dir.display()))
 }
 pub fn dream(dir: &Path, args: &[&str]) -> Output {
     run(env!("CARGO_BIN_EXE_dream"), args, dir)

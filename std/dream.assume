@@ -2108,7 +2108,6 @@ std.lock.wait_for_change: guards(changes, |v| guarded(changes, v))
 std.map.Map<K, V>.clone: ready(ptr_cast(self.slots), m.whole())
 std.map.Map<K, V>.clone: ready(ptr_cast(self.tags), side_for(self.mask))
 std.map.Map<K, V>.entry: ensures inside(result, 1) && ready(result, 1)
-std.map.Map<K, V>.fetch: within(self.slots, at + (hash >> 8 &% 15) as usize)
 std.map.Map<K, V>.iter_mut: alone(p, 1)
 std.map.Map<K, V>.known: seat < self.mask + GROUP && seat < seats_for(self.mask, self.room)
 std.map.Map<K, V>.last: self.mask < MOST
