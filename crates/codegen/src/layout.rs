@@ -72,6 +72,8 @@ const ALIGN_FREQUENCY: f32 = 2.0;
 const WITHIN_FREQUENCY: f32 = 0.0625;
 const WRAP_FREQUENCY: f32 = 0.95;
 const BACK_EDGE_BONUS: f32 = 1.5;
+const MOST_WAYS_PAST_A_LOOP: f32 = 2.1;
+const MOST_WAYS_PAST_A_BRANCH: f32 = 1.34;
 const FEWEST_HANDLERS: usize = 4;
 const LONGEST_DISPATCH: usize = 32;
 const MOST_REPEATED: usize = 4096;
@@ -182,7 +184,8 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
     edges.iter().for_each(|e| enters[e.2 as usize] += 1);
     let shared = |n: u32| M::ONE_WAY_FIRST && enters[n as usize] > 1;
     edges.sort_by(|a, b| b.0.total_cmp(&a.0).then(shared(a.2).cmp(&shared(b.2))));
-    let order = place(&nodes, &edges, &reached);
+    let depth: Vec<u32> = nodes.iter().map(|n| if let (None, Terminal::Jump(t)) = (n.block, n.term) { t } else { NONE }).enumerate().map(|(i, t)| nodes[if t == NONE { i } else { t as usize }].block.map_or(0, |b| fl.depth(b))).collect();
+    let order = place(&nodes, &edges, &reached, &depth);
     let mut out = Layout { nodes, order, target };
     mark_aligned(&mut out, &edges, fl);
     tell_apart(&mut out);
@@ -818,7 +821,49 @@ fn lay_ways_between(edges: &[(f32, u32, u32)], chain: &mut [u32], next: &mut [u3
     }
 }
 
-fn place(nodes: &[Node], edges: &[(f32, u32, u32)], reached: &[bool]) -> Vec<u32> {
+fn end_with_the_way_out(nodes: &[Node], edges: &[(f32, u32, u32)], depth: &[u32], next: &mut [u32], prev: &mut [u32]) {
+    let ends: Vec<(f32, u32, u32)> = edges
+        .iter()
+        .filter(|&&(_, end, head)| {
+            let jumps = match nodes[end as usize].term {
+                Terminal::Jump(_) => true,
+                Terminal::Branch(t, e) => t != e && (t == end || e == end),
+                _ => false,
+            };
+            jumps && head != 0 && head != end && next[end as usize] == NONE && prev[head as usize] == NONE
+        })
+        .copied()
+        .collect();
+    let mut leaves: FxHashMap<u32, (f32, u32)> = FxHashMap::default();
+    edges.iter().filter(|e| depth[e.2 as usize] < depth[e.1 as usize]).for_each(|e| _ = leaves.insert(e.1, (e.0, e.2)));
+    let mut into = vec![0.0f32; nodes.len()];
+    edges.iter().for_each(|e| into[e.2 as usize] += e.0);
+    for (often, end, head) in ends {
+        let most = if matches!(nodes[end as usize].term, Terminal::Jump(_)) { MOST_WAYS_PAST_A_BRANCH } else { MOST_WAYS_PAST_A_LOOP };
+        if often * most < into[head as usize] {
+            continue;
+        }
+        let (mut last, mut at) = (None, head);
+        while next[at as usize] != NONE {
+            let below = next[at as usize];
+            if let (Terminal::Branch(t, e), Some(&(way, out))) = (nodes[at as usize].term, leaves.get(&at))
+                && t != e
+                && out != below
+                && way < often
+                && last.is_none_or(|(most, _)| way > most)
+            {
+                last = Some((way, at));
+            }
+            at = below;
+        }
+        let Some((_, last)) = last.filter(|_| at == end) else { continue };
+        let first = next[last as usize];
+        (next[end as usize], prev[head as usize]) = (head, end);
+        (next[last as usize], prev[first as usize]) = (NONE, NONE);
+    }
+}
+
+fn place(nodes: &[Node], edges: &[(f32, u32, u32)], reached: &[bool], depth: &[u32]) -> Vec<u32> {
     let n = nodes.len();
     let mut next = vec![NONE; n];
     let mut prev = vec![NONE; n];
@@ -836,6 +881,7 @@ fn place(nodes: &[Node], edges: &[(f32, u32, u32)], reached: &[bool]) -> Vec<u32
         chain[y as usize] = x;
     }
     lay_ways_between(edges, &mut chain, &mut next, &mut prev);
+    end_with_the_way_out(nodes, edges, depth, &mut next, &mut prev);
     let mut weight = vec![0.0f32; n];
     let mut out_edges: Vec<Vec<(f32, u32)>> = vec![vec![]; n];
     for &(w, a, b) in edges {

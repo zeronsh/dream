@@ -1,0 +1,33 @@
+@noinline
+fn gcd_all(a: [u32]) -> u64 {
+    var s = 0u64
+    for i in 1..a.len {
+        var (x, y) = (a[i - 1], a[i])
+        while y != 0 {
+            let t = x % y
+            x = y
+            y = t
+        }
+        s = s +% x as u64
+    }
+    s
+}
+
+@noinline
+fn set_bits(a: [u64]) -> u64 {
+    var s = 0u64
+    for i in 0..a.len {
+        var x = a[i]
+        while x != 0 {
+            s = s +% i as u64 *% 64 +% x.trailing_zeros() as u64
+            x = x & (x - 1)
+        }
+    }
+    s
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{gcd_all([12, 18, 27, 0, 4])} {set_bits([5, 0, 9])}")
+}

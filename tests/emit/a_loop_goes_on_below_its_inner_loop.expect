@@ -1,0 +1,4 @@
+== release asm a_loop_goes_on_below_its_inner_loop.gcd_all
+lacks jmp
+== release asm a_loop_goes_on_below_its_inner_loop.set_bits
+lacks jmp
