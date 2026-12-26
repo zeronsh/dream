@@ -1,0 +1,26 @@
+
+func @the_third_says_no() -> i64 {
+b0:
+  v0 = fconst.f32 0x3f800000 ; 1
+  v1 = fconst.f32 0x40000000 ; 2
+  v2 = fconst.f32 0x40a00000 ; 5
+  v3 = blackbox v0
+  v4 = blackbox v0
+  v5 = blackbox v2
+  v6 = blackbox v0
+  v7 = blackbox v1
+  v8 = splat.f32x4 v3
+  v9 = insert v8, v4, 1
+  v10 = insert v9, v5, 2
+  v11 = insert v10, v6, 3
+  v12 = splat.f32x4 v7
+  v13 = fadd v11, v12
+  v14 = blackbox v2
+  v15 = splat.f32x4 v14
+  v16 = fcmp.olt v13, v15
+  v17 = movemask v16
+  v18 = iconst.i32 15
+  v19 = cmp.eq v17, v18
+  v20 = zext.i64 v19
+  ret v20
+}

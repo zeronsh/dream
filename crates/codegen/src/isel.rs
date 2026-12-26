@@ -1,10 +1,12 @@
 use crate::Ctx;
 use crate::mir::*;
+use crate::unseen::{Unseen, slot_of};
 use dream_asm::{Template, Touches};
 use dream_base::{BitSet, FxHashMap, IndexVec, List, Span};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::*;
 use std::borrow::Cow;
+use std::cell::OnceCell;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Am {
@@ -129,6 +131,8 @@ pub struct Isel<'a, M: Machine> {
     built: Vec<Built>,
     loops: Loops,
     pub cfg: Cfg,
+    whole: &'a Function,
+    unseen: OnceCell<Unseen>,
 }
 
 fn needs_thread(m: &Module, f: &Function) -> bool {
@@ -156,7 +160,7 @@ fn upper_halves(f: &Function) -> UpperHalves {
     }
 }
 
-pub fn select<M: Machine>(m: &Module, f: &Function, given: &[u8], way: u8, cx: &Ctx) -> MFunc<M>
+pub fn select<M: Machine>(m: &Module, whole: &Function, f: &Function, given: &[u8], way: u8, cx: &Ctx) -> MFunc<M>
 where
     for<'a> Isel<'a, M>: Select<M>,
 {
@@ -204,6 +208,8 @@ where
         built: Vec::with_capacity(order.len()),
         loops,
         cfg,
+        whole,
+        unseen: OnceCell::new(),
     };
     s.out.slots = f.slots.iter().map(|s| (s.size, s.align_log2)).collect();
     s.out.regs.raw.push(VReg::NONE);
@@ -850,7 +856,10 @@ where
             self.rev.push(i);
         }
     }
-    fn span(&mut self, s: Span) {
+    pub fn is_unseen(&self, p: Value) -> bool {
+        slot_of(self.f, p).is_some_and(|s| self.unseen.get_or_init(|| Unseen::of(self.m, self.whole)).holds(s))
+    }
+    pub fn span(&mut self, s: Span) {
         if self.at != u32::MAX && self.out.spans.get(self.at as usize) == Some(&s) {
             return;
         }

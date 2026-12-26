@@ -290,6 +290,25 @@ fn a_library_leaves_the_signals_of_its_host_alone() {
 }
 
 #[test]
+fn a_sum_that_does_not_fit_leaves_the_memory_of_the_host_as_it_was() {
+    if !has("cc") {
+        return;
+    }
+    let from = repository().join("tests/foreign/library");
+    par_map(ALL_MODES.len(), 1, |i| {
+        let dir = folder(&format!("sums-{i}"), &from);
+        let library = format!("libsums.{SHARED}");
+        let library = library.as_str();
+        let mut args = vec!["build", "--accept-assume"];
+        args.extend(ALL_MODES[i]);
+        args.extend(["sums.dream", "-o", library]);
+        good(dream(&dir, &args), library);
+        good(run("cc", &["-Wall", "-Wextra", "-Werror", "sums.c", library, BESIDE_IT, "-o", "in_c"], &dir), "cc");
+        assert_eq!(good(run("./in_c", &[], &dir), "the program in C"), "ok\n");
+    });
+}
+
+#[test]
 fn programs_in_other_languages_run_the_scripts_of_quill() {
     if !has("cc") {
         return;

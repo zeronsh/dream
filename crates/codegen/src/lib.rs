@@ -24,6 +24,7 @@ mod texts;
 mod spill;
 mod timing;
 mod turns;
+mod unseen;
 mod walks;
 mod ways;
 mod words;
@@ -173,7 +174,7 @@ where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
 {
     let expanded = expand_with::<M>(f, cx.cpu, way);
-    let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), given, way, cx);
+    let mut f = isel::select(m, f, expanded.as_ref().unwrap_or(f), given, way, cx);
     M::share(&mut f);
     let fl = flow::Flow::compute(&mut f);
     let mut live = live::Live::compute(&f, &fl);

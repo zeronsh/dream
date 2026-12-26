@@ -973,6 +973,8 @@ impl Isel<'_, X64> {
         let (o, a, b, carry) = match self.f.insts[i].op {
             Inst::Bin(BinOp::Add, a, b) | Inst::Ovf(CkOp::UAdd, a, b) => (Alu::Add, a, b, None),
             Inst::Bin(BinOp::Sub, a, b) | Inst::Ovf(CkOp::USub, a, b) => (Alu::Sub, a, b, None),
+            Inst::Ck(CkOp::UAdd | CkOp::SAdd, a, b) if self.is_unseen(p) && self.traps_right_before(i, v) => (Alu::Add, a, b, None),
+            Inst::Ck(CkOp::USub | CkOp::SSub, a, b) if self.is_unseen(p) && self.traps_right_before(i, v) => (Alu::Sub, a, b, None),
             Inst::Bin(BinOp::And, a, b) => (Alu::And, a, b, None),
             Inst::Bin(BinOp::Or, a, b) => (Alu::Or, a, b, None),
             Inst::Bin(BinOp::Xor, a, b) => (Alu::Xor, a, b, None),
@@ -981,7 +983,12 @@ impl Isel<'_, X64> {
             _ => return false,
         };
         let flag = Value(v.0 + 1);
-        let sets_flag = !matches!(self.f.insts[i].op, Inst::Bin(..)) && self.uses[flag.0 as usize] > 0;
+        let traps = match self.f.insts[i].op {
+            Inst::Ck(CkOp::UAdd | CkOp::USub, ..) => Some(Cond::B),
+            Inst::Ck(..) => Some(Cond::O),
+            _ => None,
+        };
+        let sets_flag = !matches!(self.f.insts[i].op, Inst::Bin(..) | Inst::Ck(..)) && self.uses[flag.0 as usize] > 0;
         if sets_flag && !(self.single(flag) && self.needed(flag) && self.def_block(v) == self.cur) || self.done.contains(i.0 as usize) {
             return false;
         }
@@ -1004,7 +1011,7 @@ impl Isel<'_, X64> {
         if let Some(c) = carry {
             self.into_carry(c);
         }
-        let flags = MInst::READS | MInst::WRITES | if carry.is_some() || sets_flag { MInst::FLAGS_USED } else { 0 };
+        let flags = MInst::READS | MInst::WRITES | if carry.is_some() || sets_flag || traps.is_some() { MInst::FLAGS_USED } else { 0 };
         match r {
             Some(r) => self.push_mem(MInst { sub: o as u8, flags, ..MInst::new(Op::MAlu, size) }, &[], &[Opnd::reg(r)], am),
             None => self.push_mem(MInst { sub: o as u8, imm: k.unwrap(), flags: flags | MInst::HAS_IMM, ..MInst::new(Op::MAluImm, size) }, &[], &[], am),
@@ -1013,7 +1020,26 @@ impl Isel<'_, X64> {
             let d = self.reg(flag);
             self.setcc(Cond::B as u8, d);
         }
+        if let Some(k) = traps {
+            self.span(self.f.spans[i]);
+            self.trap_if(k as u8, TrapCode::Overflow);
+        }
         true
+    }
+    fn traps_right_before(&self, i: InstId, v: Value) -> bool {
+        if self.def_block(v) != self.cur {
+            return false;
+        }
+        let insts = &self.f.blocks[self.cur].insts;
+        let Some(at) = insts.iter().rposition(|x| *x == i) else { return false };
+        for x in &insts[at + 1..] {
+            match &self.f.insts[*x].op {
+                Inst::Store(w, ..) if *w == v => return true,
+                op if op.is_pure() && !op.may_ub() || *op == Inst::Nop => {}
+                _ => return false,
+            }
+        }
+        false
     }
 
     fn ordered(&mut self, r: Value) -> bool {

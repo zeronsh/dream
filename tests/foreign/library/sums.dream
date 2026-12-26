@@ -1,0 +1,58 @@
+@trusted
+
+enum SumError { Never }
+
+fn at(place: usize, len: usize) -> usize
+    fails SumError
+{
+    if place >= len { fail SumError.Never }
+    place
+}
+
+pub foreign fn sums_one(mut a: [u32], i: usize, by: u32) -> u32
+    fails SumError
+{
+    let i = at(i, a.len)?
+    a[i] += by
+    1
+}
+
+pub foreign fn sums_two(mut a: [u32], i: usize) -> u32
+    fails SumError
+{
+    let i = at(i, a.len)?
+    a[i] += 1
+    2
+}
+
+pub foreign fn sums_less(mut a: [u32], i: usize, by: u32) -> u32
+    fails SumError
+{
+    let i = at(i, a.len)?
+    a[i] -= by
+    3
+}
+
+pub foreign fn sums_signed(mut a: [i64], i: usize, by: i64) -> u32
+    fails SumError
+{
+    let i = at(i, a.len)?
+    a[i] += by
+    4
+}
+
+pub foreign fn sums_all(mut a: [u32], by: u32) -> u32
+    fails SumError
+{
+    let _ = at(0, a.len)?
+    for mut x in mut a { x += by }
+    5
+}
+
+pub foreign fn sums_counted(mut a: [u32], places: [u8]) -> u32
+    fails SumError
+{
+    let _ = at(255, a.len)?
+    for p in places { a[p as usize] += 1 }
+    6
+}

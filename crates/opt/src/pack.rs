@@ -3,7 +3,7 @@ use crate::loops::edit::{Subst, push_args, remove_params, replace_uses};
 use crate::pm::{Body, Change, Pass};
 use dream_base::{FxHashMap, FxHashSet, Span};
 use dream_cpu::Cpu;
-use dream_ir::cfg::Cfg;
+use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::*;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -22,6 +22,8 @@ const PARAM_DEPTH: u32 = 4;
 const BUDGET: usize = 40_000;
 const WORTH: f32 = 1.0;
 const FAR_APART: u32 = 160;
+const FEWEST_COMPARED: usize = 4;
+const HELD: f32 = 0.5;
 
 fn run(body: &mut Body) -> Change {
     if body.f.attrs.scalar || !pack(body, false) {
@@ -42,11 +44,13 @@ fn pack(body: &mut Body, again: bool) -> bool {
     }
     let f = &body.f;
     let joins = |i: &InstId| is_slow(&f.insts[*i].op) && goes_in_twos(cpu, &f.insts[*i].op, f.ty(f.insts[*i].first));
-    let seeds = |b: Block| if again { f.blocks[b].insts.iter().filter(|i| joins(i)).nth(1).is_some() } else { turning(f, &cfg, b).is_some() || f.blocks[b].insts.iter().filter(|i| matches!(f.insts[**i].op, Inst::Store(v, ..) if packable(f.ty(v)) || is_row(f.ty(v), widest)) || is_slow(&f.insts[**i].op)).nth(1).is_some() };
+    let seeds = |b: Block| if again { f.blocks[b].insts.iter().filter(|i| joins(i)).nth(1).is_some() } else { turning(f, &cfg, b).is_some() || f.blocks[b].insts.iter().filter(|i| matches!(f.insts[**i].op, Inst::Store(v, ..) if packable(f.ty(v)) || is_row(f.ty(v), widest)) || is_slow(&f.insts[**i].op)).nth(1).is_some() || compares(f, b) };
     let blocks: Vec<Block> = cfg.rpo.iter().copied().filter(|b| f.blocks[*b].insts.len() <= LARGEST_BLOCK && seeds(*b)).collect();
     if blocks.is_empty() {
         return false;
     }
+    let loops = (!again && blocks.iter().any(|b| compares(f, *b))).then(|| body.loops());
+    let f = &body.f;
     let mut uses = vec![0u32; f.values.len()];
     for &b in &cfg.rpo {
         for i in &f.blocks[b].insts {
@@ -55,14 +59,15 @@ fn pack(body: &mut Body, again: bool) -> bool {
         f.term_operands(&f.blocks[b].term, |v| uses[v.0 as usize] += 1);
     }
     let pointers = Pointers::compute(f, &cfg, body.cx);
+    let around = loops.as_ref().map(|l| Around::of(f, &cfg, l));
     let mut notes = Notes { lanes: vec![(u32::MAX, 0); f.values.len()], marks: vec![Mark::default(); f.values.len()], turn: 0 };
-    let plans: Vec<(Block, Packs)> = blocks.into_iter().filter_map(|b| Some((b, plan(f, &mut notes, &pointers, &uses, b, if again { None } else { turning(f, &cfg, b) }, cpu, again)?))).collect();
+    let plans: Vec<(Block, Packs)> = blocks.into_iter().filter_map(|b| Some((b, plan(f, &mut notes, &pointers, &uses, around.as_ref(), b, if again { None } else { turning(f, &cfg, b) }, cpu, again)?))).collect();
     if plans.is_empty() {
         return false;
     }
     let mut with = Subst::default();
     for (b, p) in &plans {
-        emit(&mut body.f, *b, p, &cfg.preds[*b], &mut with);
+        emit(&mut body.f, *b, p, &cfg.preds[*b], around.as_ref(), &mut with);
     }
     replace_uses(&mut body.f, cfg.rpo.iter().copied(), &with);
     true
@@ -75,7 +80,43 @@ fn is_row(ty: Type, widest: u32) -> bool {
     ty.is_vector() && ty.scalar() != Type::B1 && (16..=widest / 2).contains(&ty.bytes())
 }
 fn joined(ty: Type, count: usize) -> Type {
-    ty.scalar().vec(ty.lanes() * count as u32)
+    ty.scalar().vec(ty.lanes() * count.next_power_of_two() as u32)
+}
+fn compares(f: &Function, b: Block) -> bool {
+    let compared = |i: &&InstId| matches!(f.insts[**i].op, Inst::Fcmp(_, x, _) if packable(f.ty(x)));
+    f.blocks[b].insts.iter().filter(compared).nth(FEWEST_COMPARED - 1).is_some()
+}
+
+struct Around<'a> {
+    loops: &'a Loops,
+    home: Vec<Block>,
+    before: Vec<Block>,
+}
+impl Around<'_> {
+    fn of<'a>(f: &Function, cfg: &Cfg, loops: &'a Loops) -> Around<'a> {
+        let mut home = vec![Block::NONE; f.values.len()];
+        for &b in &cfg.rpo {
+            f.blocks[b].params.iter().for_each(|v| home[v.0 as usize] = b);
+            f.blocks[b].insts.iter().flat_map(|i| f.insts[*i].results()).for_each(|v| home[v.0 as usize] = b);
+        }
+        let before = loops.loops.ids().map(|l| {
+            let mut from = cfg.preds[loops.loops[l].header].iter().filter(|p| !loops.contains(l, **p));
+            match (from.next(), from.next()) {
+                (Some(p), None) if !matches!(f.blocks[*p].term, Term::Invoke { .. }) => *p,
+                _ => Block::NONE,
+            }
+        });
+        Around { loops, home, before: before.collect() }
+    }
+    fn still(&self, b: Block, lanes: &[Value]) -> Option<Block> {
+        let mut found = None;
+        let mut l = self.loops.of[b];
+        while l != LoopId::NONE && self.before[l.0 as usize].is_some() && lanes.iter().all(|v| self.home.get(v.0 as usize).is_some_and(|h| h.is_some() && !self.loops.contains(l, *h))) {
+            found = Some(self.before[l.0 as usize]);
+            l = self.loops.loops[l].parent;
+        }
+        found
+    }
 }
 fn turning(f: &Function, cfg: &Cfg, b: Block) -> Option<Vec<Value>> {
     let params = &f.blocks[b].params;
@@ -104,6 +145,8 @@ enum Kind {
     Param,
     Dropped,
     Splat,
+    Verdict,
+    Copy,
 }
 
 struct Node {
@@ -112,6 +155,12 @@ struct Node {
     at: Vec<u32>,
     ty: Type,
     parts: Vec<Vec<Value>>,
+    rest: Vec<Value>,
+}
+impl Node {
+    fn width(&self) -> usize {
+        self.parts.iter().map(Vec::len).chain([if self.kind == Kind::Verdict { 0 } else { self.at.len().max(self.lanes.len()) }]).max().unwrap().next_power_of_two()
+    }
 }
 
 struct Packs {
@@ -121,6 +170,8 @@ struct Packs {
     insts: Vec<InstId>,
     scalars: FxHashSet<Value>,
     lane_of: FxHashMap<Value, (usize, usize)>,
+    copies: FxHashMap<Vec<Value>, usize>,
+    joined: bool,
 }
 
 enum Source {
@@ -166,6 +217,8 @@ struct Packer<'a> {
     places: Vec<Option<(Place, bool)>>,
     deps: Vec<Vec<u32>>,
     nodes: Vec<Node>,
+    copies: FxHashMap<Vec<Value>, usize>,
+    dead: FxHashSet<u32>,
     node_at: Vec<u32>,
     spent: usize,
     careful: bool,
@@ -177,14 +230,26 @@ struct Packer<'a> {
     loads: Option<FxHashMap<(Value, Value, u32, Type, i64), u32>>,
     splats: FxHashMap<Value, u32>,
     lowest: FxHashMap<(Value, Value, u32, Type), i64>,
+    around: Option<&'a Around<'a>>,
+    b: Block,
+    joined: bool,
+}
+
+#[derive(Clone)]
+struct Verdict {
+    at: Vec<u32>,
+    ty: Type,
+    parts: Vec<Vec<Value>>,
+    rest: Vec<Value>,
 }
 
 enum Seed {
+    Verdict(Verdict),
     At(Vec<u32>),
     Params(Vec<Value>),
 }
 
-fn plan(f: &Function, notes: &mut Notes, pointers: &Pointers, uses: &[u32], b: Block, again: Option<Vec<Value>>, cpu: &Cpu, rows: bool) -> Option<Packs> {
+fn plan(f: &Function, notes: &mut Notes, pointers: &Pointers, uses: &[u32], around: Option<&Around>, b: Block, again: Option<Vec<Value>>, cpu: &Cpu, rows: bool) -> Option<Packs> {
     let insts = &f.blocks[b].insts;
     let mut inside: FxHashMap<Value, u32> = FxHashMap::default();
     if again.is_some() {
@@ -202,6 +267,8 @@ fn plan(f: &Function, notes: &mut Notes, pointers: &Pointers, uses: &[u32], b: B
         places: vec![None; insts.len()],
         deps: vec![vec![]; insts.len()],
         nodes: vec![],
+        copies: FxHashMap::default(),
+        dead: FxHashSet::default(),
         node_at: vec![u32::MAX; insts.len()],
         spent: 0,
         careful: false,
@@ -213,27 +280,37 @@ fn plan(f: &Function, notes: &mut Notes, pointers: &Pointers, uses: &[u32], b: B
         loads: None,
         splats: FxHashMap::default(),
         lowest: FxHashMap::default(),
+        around,
+        b,
+        joined: false,
     };
     p.order_of_effects(pointers)?;
     if !rows {
         p.stores();
         p.params(params);
+        if compares(f, b) {
+            p.joins(true);
+            p.verdicts();
+            let found = p.nodes.iter().any(|n| n.kind == Kind::Verdict);
+            p.joins(found);
+        }
     }
     p.slow(rows);
     p.drop_stalled();
     let mut scalars = FxHashSet::default();
-    if p.nodes.iter().all(|n| n.kind != Kind::Op) || p.cost(Some(&mut scalars)) > -WORTH {
+    if !p.nodes.iter().any(|n| matches!(n.kind, Kind::Op | Kind::Verdict)) || p.cost(Some(&mut scalars)) > -WORTH {
         p.undo(0);
+        p.dead.clear();
     }
     let urgent = p.ahead_of_slow();
     if p.nodes.is_empty() && urgent.is_none() {
         return None;
     }
-    let order = p.schedule(&urgent.unwrap_or_default());
+    let order = p.schedule(&urgent.unwrap_or_default()).map(|all| all.into_iter().filter(|u| !p.dead.contains(u)).collect());
     let lane_of = p.nodes.iter().flat_map(|n| &n.lanes).filter_map(|v| Some((*v, p.notes.lane(*v)?))).collect();
     p.nodes.iter().flat_map(|n| &n.lanes).for_each(|v| p.notes.lanes[v.0 as usize] = (u32::MAX, 0));
-    let nodes = std::mem::take(&mut p.nodes);
-    Some(Packs { params: params.to_vec(), nodes, order: order?, insts: insts.clone(), scalars, lane_of })
+    let (nodes, copies) = (std::mem::take(&mut p.nodes), std::mem::take(&mut p.copies));
+    Some(Packs { params: params.to_vec(), nodes, copies, order: order?, insts: insts.clone(), scalars, lane_of, joined: p.joined })
 }
 
 impl Packer<'_> {
@@ -309,11 +386,31 @@ impl Packer<'_> {
             for d in &self.deps[at as usize] {
                 let from = unit(*d);
                 if from == u {
+                    if self.nodes[u - n].kind == Kind::Verdict {
+                        continue;
+                    }
                     return None;
                 }
                 waits[u] += 1;
                 edges.push((u as u32, heads[from]));
                 heads[from] = edges.len() as u32 - 1;
+            }
+        }
+        for (k, node) in self.nodes.iter().enumerate().filter(|(_, n)| !self.copies.is_empty() && !matches!(n.kind, Kind::Dropped | Kind::Param | Kind::Splat)) {
+            let mut after = |from: usize| {
+                waits[n + k] += 1;
+                edges.push(((n + k) as u32, heads[from]));
+                heads[from] = edges.len() as u32 - 1;
+            };
+            for lanes in &node.parts {
+                match self.source(lanes, node.ty) {
+                    Source::Node(m) if self.nodes[m].kind == Kind::Copy => after(n + m),
+                    _ if node.kind == Kind::Copy => lanes.iter().filter_map(|v| self.local.get(v)).for_each(|at| after(unit(*at))),
+                    _ => {}
+                }
+            }
+            if node.kind == Kind::Copy {
+                key[n + k] = node.at.iter().map(|at| at + if urgent.is_empty() || urgent.contains(at) { 0 } else { n as u32 }).max().unwrap();
             }
         }
         let units: Vec<usize> = (0..n).filter(|at| self.node_at[*at] == u32::MAX).chain((0..self.nodes.len()).filter(|k| !matches!(self.nodes[*k].kind, Kind::Dropped | Kind::Param)).map(|k| n + k)).collect();
@@ -397,6 +494,65 @@ impl Packer<'_> {
             }
         }
     }
+    fn joins(&mut self, joined: bool) {
+        self.joined = joined;
+        self.known = None;
+    }
+    fn verdicts(&mut self) {
+        let mut inner: FxHashSet<u32> = FxHashSet::default();
+        for at in (0..self.insts.len() as u32).rev() {
+            let Inst::Bin(o @ (BinOp::And | BinOp::Or), ..) = self.op(at) else { continue };
+            if self.result_ty(at) != Type::B1 || inner.contains(&at) {
+                continue;
+            }
+            let (mut joins, mut leaves, mut rest) = (vec![at], vec![], vec![]);
+            let mut k = 0;
+            while let Some(j) = joins.get(k).copied() {
+                k += 1;
+                let Inst::Bin(_, x, y) = self.op(j) else { unreachable!() };
+                for v in [x, y] {
+                    let own = self.local.get(&v).copied().filter(|a| self.uses[v.0 as usize] == 1 && self.node_at[*a as usize] == u32::MAX);
+                    match own.map(|a| (a, self.op(a))) {
+                        Some((a, Inst::Bin(p, ..))) if p == o => joins.push(a),
+                        Some((a, Inst::Fcmp(_, x, _))) if packable(self.f.ty(x)) => leaves.push(a),
+                        _ => rest.push(v),
+                    }
+                }
+            }
+            inner.extend(&joins);
+            leaves.sort_unstable();
+            let Some(first) = leaves.first() else { continue };
+            let Inst::Fcmp(cc, x, _) = self.op(*first) else { unreachable!() };
+            let ty = self.f.ty(x);
+            let (mut taken, mut pairs) = (vec![], vec![]);
+            for a in leaves {
+                match self.op(a) {
+                    Inst::Fcmp(c, x, y) if c == cc && self.f.ty(x) == ty => {
+                        taken.push(a);
+                        pairs.push([x, y]);
+                    }
+                    _ => rest.push(self.f.insts[self.insts[a as usize]].first),
+                }
+            }
+            if taken.len() < FEWEST_COMPARED {
+                continue;
+            }
+            let widest = self.widest;
+            for w in WIDTHS.into_iter().filter(|w| *w <= widest) {
+                let lanes = (w / ty.bytes()) as usize;
+                if taken.len() <= lanes / 2 {
+                    continue;
+                }
+                let whole = if taken.len() % lanes == 1 { taken.len() - 1 } else { taken.len() };
+                let parts = pairs[..whole].chunks(lanes).flat_map(|c| [0, 1].map(|side| (0..lanes).map(|k| c[k.min(c.len() - 1)][side]).collect())).collect();
+                let left = taken[whole..].iter().map(|a| self.f.insts[self.insts[*a as usize]].first);
+                let verdict = Verdict { at: joins.iter().chain(&taken[..whole]).copied().collect(), ty, parts, rest: rest.iter().copied().chain(left).collect() };
+                if self.tree(Seed::Verdict(verdict)) {
+                    break;
+                }
+            }
+        }
+    }
     fn params(&mut self, params: &[Value]) {
         for ty in [Type::F64, Type::F32] {
             let all: Vec<Value> = params.iter().copied().filter(|p| self.f.ty(*p) == ty).collect();
@@ -433,6 +589,10 @@ impl Packer<'_> {
     fn start(&mut self, seed: &Seed) -> bool {
         match seed {
             Seed::At(at) => self.node(at.clone(), DEEPEST),
+            Seed::Verdict(Verdict { at, ty, parts, rest }) => {
+                let order = (0..parts.len()).collect();
+                self.put(Node { kind: Kind::Verdict, lanes: vec![], at: at.clone(), ty: *ty, parts: parts.clone(), rest: rest.clone() }, order, DEEPEST)
+            }
             Seed::Params(lanes) => self.param_node(lanes),
         }
     }
@@ -461,6 +621,10 @@ impl Packer<'_> {
     }
     fn undo(&mut self, mark: usize) {
         for n in self.nodes.drain(mark..) {
+            if n.kind == Kind::Copy {
+                self.copies.remove(&n.lanes);
+                continue;
+            }
             n.at.iter().for_each(|at| self.node_at[*at as usize] = u32::MAX);
             n.lanes.iter().for_each(|v| self.notes.lanes[v.0 as usize] = (u32::MAX, 0));
         }
@@ -477,7 +641,7 @@ impl Packer<'_> {
         }
         let (mark, before) = (self.nodes.len(), self.cost(None));
         let made = match at {
-            Some(at) => self.node(at, depth),
+            Some(at) => self.node(at.clone(), depth) || self.joined && self.copy(at, depth),
             None => self.param_node(lanes),
         };
         if made && self.cost(None) >= before {
@@ -487,25 +651,42 @@ impl Packer<'_> {
 
     fn param_node(&mut self, lanes: &[Value]) -> bool {
         let ty = self.f.ty(lanes[0]);
-        if !ty.is_float() || lanes.iter().enumerate().any(|(k, v)| self.f.ty(*v) != ty || self.taken(*v) || lanes[..k].contains(v)) {
+        if !ty.is_float() || !lanes.len().is_power_of_two() || lanes.iter().enumerate().any(|(k, v)| self.f.ty(*v) != ty || self.taken(*v) || lanes[..k].contains(v)) {
             return false;
         }
         self.known = None;
         self.claim(lanes);
         let again: Vec<Value> = lanes.iter().map(|v| self.after(*v)).collect();
-        self.nodes.push(Node { kind: Kind::Param, lanes: lanes.to_vec(), at: vec![], ty, parts: vec![again.clone()] });
+        self.nodes.push(Node { kind: Kind::Param, lanes: lanes.to_vec(), at: vec![], ty, parts: vec![again.clone()], rest: vec![] });
         self.value_node(&again, DEEPEST);
         true
     }
 
     fn node(&mut self, at: Vec<u32>, depth: u32) -> bool {
-        let Some((node, order)) = self.alike(&at) else { return false };
-        let k = self.nodes.len();
-        for a in &at {
-            self.node_at[*a as usize] = k as u32;
+        if at.iter().enumerate().any(|(k, a)| self.node_at[*a as usize] != u32::MAX || at[..k].contains(a)) {
+            return false;
         }
+        let Some((node, order)) = self.alike(&at) else { return false };
+        self.put(node, order, depth)
+    }
+    fn copy(&mut self, at: Vec<u32>, depth: u32) -> bool {
+        if at.iter().all(|a| *a == at[0]) || !matches!(self.op(at[0]), Inst::Bin(..) | Inst::Un(..) | Inst::Fma(..)) {
+            return false;
+        }
+        let Some((node, order)) = self.alike(&at) else { return false };
+        self.put(Node { kind: Kind::Copy, ..node }, order, depth)
+    }
+    fn put(&mut self, node: Node, order: Vec<usize>, depth: u32) -> bool {
+        let k = self.nodes.len();
         self.known = None;
-        self.claim(&node.lanes);
+        if node.kind == Kind::Copy {
+            self.copies.insert(node.lanes.clone(), k);
+        } else {
+            for a in &node.at {
+                self.node_at[*a as usize] = k as u32;
+            }
+            self.claim(&node.lanes);
+        }
         self.nodes.push(node);
         if self.careful {
             self.spent += self.insts.len() / 8 + 1;
@@ -528,9 +709,6 @@ impl Packer<'_> {
     fn alike(&self, at: &[u32]) -> Option<(Node, Vec<usize>)> {
         let f = self.f;
         let ops: Vec<Inst> = at.iter().map(|a| self.op(*a)).collect();
-        if at.iter().enumerate().any(|(k, a)| self.node_at[*a as usize] != u32::MAX || at[..k].contains(a)) {
-            return None;
-        }
         let results = || -> Vec<Value> { at.iter().map(|a| f.insts[self.insts[*a as usize]].first).collect() };
         let small = |ty: Type| !ty.is_vector() && ty.is_int() && at.len() < FEWEST_INT_LANES;
         if let Inst::Store(v, ..) = ops[0] {
@@ -539,16 +717,17 @@ impl Packer<'_> {
             if small(ty) {
                 return None;
             }
-            return Some((Node { kind: Kind::Store, lanes: vec![], at: at.to_vec(), ty, parts: vec![stored] }, vec![0]));
+            return Some((Node { kind: Kind::Store, lanes: vec![], at: at.to_vec(), ty, parts: vec![stored], rest: vec![] }, vec![0]));
         }
         let ty = f.ty(f.insts[self.insts[at[0] as usize]].first.some()?);
         let row = is_row(ty, self.widest);
-        let whole = at.len() as u32 * ty.bytes();
+        let whole = at.len().next_power_of_two() as u32 * ty.bytes();
+        let even = at.len().is_power_of_two() || packable(ty) && !matches!(ops[0], Inst::Load(..));
         let fits = matches!(whole, 16 | 32) || whole == 64 && self.widest == 64 && matches!(ops[0], Inst::Load(..));
-        if !(packable(ty) && fits || row && whole <= self.widest) || small(ty) || results().iter().any(|v| f.ty(*v) != ty) {
+        if !even || !(packable(ty) && fits || row && whole <= self.widest) || small(ty) || results().iter().any(|v| f.ty(*v) != ty) {
             return None;
         }
-        let made = |kind, parts| Node { kind, lanes: results(), at: at.to_vec(), ty, parts };
+        let made = |kind, parts| Node { kind, lanes: results(), at: at.to_vec(), ty, parts, rest: vec![] };
         match ops[0] {
             Inst::Load(..) => {
                 let fine = |o: &Inst| matches!(o, Inst::Load(.., m) if !m.has(Mem::VOLATILE | Mem::NONTEMPORAL | Mem::AHEAD));
@@ -710,7 +889,7 @@ impl Packer<'_> {
         wide_splat(|v| self.notes.lane(v), &self.nodes, n)
     }
     fn source(&self, lanes: &[Value], ty: Type) -> Source {
-        source(self.f, |v| self.notes.lane(v), &self.nodes, lanes, ty)
+        source(self.f, |v| self.notes.lane(v), &self.nodes, &self.copies, lanes, ty)
     }
 
     fn cost(&mut self, scalars: Option<&mut FxHashSet<Value>>) -> f32 {
@@ -723,8 +902,8 @@ impl Packer<'_> {
         self.spent += self.nodes.len();
         self.notes.turn += 1;
         for n in self.nodes.iter().filter(|n| n.kind != Kind::Dropped) {
-            let wide = n.at.len().max(n.lanes.len()) as u32 * n.ty.bytes() > 16;
-            for (k, a) in n.at.iter().enumerate() {
+            let wide = n.width() as u32 * n.ty.bytes() > 16;
+            for (k, a) in n.at.iter().enumerate().filter(|_| n.kind != Kind::Copy) {
                 let op = f.insts[self.insts[*a as usize]].op;
                 total -= weight(self.cpu, &op, n.ty, 1);
                 match op {
@@ -746,13 +925,19 @@ impl Packer<'_> {
                     total += if from.is_some() { 1.0 } else { 2.0 * n.at.len() as f32 };
                     continue;
                 }
-                Some(at) => total += weight(self.cpu, &f.insts[self.insts[*at as usize]].op, n.ty, n.at.len() as u32),
+                Some(_) if n.kind == Kind::Verdict => total += (n.parts.len() + n.rest.len()) as f32 + 2.0,
+                Some(at) => total += weight(self.cpu, &f.insts[self.insts[*at as usize]].op, n.ty, n.width() as u32),
                 None => n.parts[0].iter().for_each(|v| self.notes.mark(*v).taken += 1),
             }
             let int = n.ty.is_int();
             for lanes in &n.parts {
                 let from = self.source(lanes, n.ty);
                 if matches!(from, Source::Node(_) | Source::Const) || !seen.insert(lanes) {
+                    continue;
+                }
+                if self.joined && matches!(from, Source::Splat | Source::Gather) && self.around.is_some_and(|a| a.still(self.b, lanes).is_some()) {
+                    lanes.iter().for_each(|v| self.notes.mark(*v).wanted = true);
+                    total += HELD;
                     continue;
                 }
                 total += match from {
@@ -769,8 +954,21 @@ impl Packer<'_> {
                 };
             }
         }
+        let mut copied: Vec<u32> = self.copies.values().flat_map(|k| &self.nodes[*k].at).copied().filter(|at| self.node_at[*at as usize] == u32::MAX).collect();
+        copied.sort_unstable();
+        copied.dedup();
+        self.dead.clear();
+        for at in copied.into_iter().rev() {
+            let inst = &f.insts[self.insts[at as usize]];
+            let Mark { taken, wanted, .. } = *self.notes.mark(inst.first);
+            if !wanted && taken == self.uses[inst.first.0 as usize] {
+                total -= weight(self.cpu, &inst.op, f.ty(inst.first), 1);
+                f.operands(&inst.op, |v| self.notes.mark(v).taken += 1);
+                self.dead.insert(at);
+            }
+        }
         let mut alone = FxHashSet::default();
-        for n in self.nodes.iter().filter(|n| n.kind != Kind::Dropped) {
+        for n in self.nodes.iter().filter(|n| !matches!(n.kind, Kind::Dropped | Kind::Copy)) {
             for (k, v) in n.lanes.iter().enumerate() {
                 let Mark { taken, wanted, .. } = *self.notes.mark(*v);
                 let inside = if self.again.is_empty() { self.uses[v.0 as usize] } else { self.inside.get(v).copied().unwrap_or(0) };
@@ -859,11 +1057,14 @@ fn times_as_long(cpu: &Cpu, op: &Inst, ty: Type, bytes: u32) -> f32 {
     cpu.busy(kind, dream_cpu::Width::of_bytes(bytes)) as f32 / cpu.busy(kind, dream_cpu::Width::B16) as f32
 }
 
-fn source(f: &Function, lane: impl Fn(Value) -> Option<(usize, usize)>, nodes: &[Node], lanes: &[Value], ty: Type) -> Source {
+fn source(f: &Function, lane: impl Fn(Value) -> Option<(usize, usize)>, nodes: &[Node], copies: &FxHashMap<Vec<Value>, usize>, lanes: &[Value], ty: Type) -> Source {
     if let Some((n, 0)) = lane(lanes[0])
         && nodes[n].lanes == lanes
     {
         return Source::Node(n);
+    }
+    if let Some(n) = copies.get(lanes) {
+        return Source::Node(*n);
     }
     if lanes.iter().all(|v| constant(f, *v).is_some()) {
         return Source::Const;
@@ -900,10 +1101,11 @@ struct Emitter<'a> {
     out: Vec<InstId>,
     vectors: Vec<Value>,
     made: FxHashMap<Vec<Value>, Value>,
+    around: Option<&'a Around<'a>>,
 }
 
-fn emit(f: &mut Function, b: Block, p: &Packs, preds: &[Block], with: &mut Subst) {
-    let mut e = Emitter { f, b, p, out: vec![], vectors: vec![Value::NONE; p.nodes.len()], made: FxHashMap::default() };
+fn emit(f: &mut Function, b: Block, p: &Packs, preds: &[Block], around: Option<&Around>, with: &mut Subst) {
+    let mut e = Emitter { around, f, b, p, out: vec![], vectors: vec![Value::NONE; p.nodes.len()], made: FxHashMap::default() };
     (0..p.nodes.len()).filter(|k| p.nodes[*k].kind == Kind::Param).for_each(|k| e.param(k, with));
     for &u in &p.order {
         match (u as usize).checked_sub(p.insts.len()) {
@@ -943,6 +1145,13 @@ fn put(f: &mut Function, out: &mut Vec<InstId>, op: Inst, ty: Type, span: Span) 
 
 fn together(f: &mut Function, out: &mut Vec<InstId>, lanes: &[Value], ty: Type, span: Span) -> Value {
     let wide = joined(ty, lanes.len());
+    let filled: Vec<Value>;
+    let lanes = if lanes.len().is_power_of_two() {
+        lanes
+    } else {
+        filled = (0..lanes.len().next_power_of_two()).map(|k| lanes[k.min(lanes.len() - 1)]).collect();
+        &filled
+    };
     if let Some(known) = lanes.iter().map(|v| constant(f, *v)).collect::<Option<Vec<Vec<u8>>>>() {
         let c = f.consts.push(known.concat().into());
         return put(f, out, Inst::Vconst(wide, c), wide, span);
@@ -992,6 +1201,10 @@ impl Emitter<'_> {
             return;
         }
         let parts: Vec<Value> = n.parts.iter().map(|lanes| self.part(lanes, n.ty, span)).collect();
+        if n.kind == Kind::Verdict {
+            self.verdict(&ids, &parts, &n.rest, span, with);
+            return;
+        }
         let first = self.f.insts[ids[0]].op;
         let shared = |f: &Function| {
             let mut all = ids.iter().map(|i| match f.insts[*i].op {
@@ -1025,7 +1238,29 @@ impl Emitter<'_> {
             return;
         }
         self.vectors[k] = self.ins(op, ty, span);
-        self.lanes_alone(k, span, with);
+        if n.kind != Kind::Copy {
+            self.lanes_alone(k, span, with);
+        }
+    }
+    fn verdict(&mut self, ids: &[InstId], parts: &[Value], rest: &[Value], span: Span, with: &mut Subst) {
+        let Inst::Bin(o, ..) = self.f.insts[ids[0]].op else { unreachable!() };
+        let Inst::Fcmp(cc, ..) = self.f.insts[*ids.last().unwrap()].op else { unreachable!() };
+        let mask = self.f.ty(parts[0]).mask();
+        let one = |e: &mut Self, p: &[Value]| e.ins(Inst::Fcmp(cc, p[0], p[1]), mask, span);
+        let mut all = one(self, &parts[..2]);
+        for p in parts[2..].chunks(2) {
+            let next = one(self, p);
+            all = self.ins(Inst::Bin(o, all, next), mask, span);
+        }
+        let bits = if mask.lanes() > 32 { Type::I64 } else { Type::I32 };
+        let set = self.ins(Inst::Un(UnOp::MoveMask, all), bits, span);
+        let (cc, k) = if o == BinOp::And { (Cc::Eq, (1i64 << mask.lanes()) - 1) } else { (Cc::Ne, 0) };
+        let k = self.ins(Inst::Iconst(bits, k), bits, span);
+        let mut said = self.ins(Inst::Cmp(cc, set, k), Type::B1, span);
+        for r in rest {
+            said = self.ins(Inst::Bin(o, said, *r), Type::B1, span);
+        }
+        with.insert(self.f.insts[ids[0]].first, said);
     }
     fn lanes_alone(&mut self, k: usize, span: Span, with: &mut Subst) {
         let n = &self.p.nodes[k];
@@ -1071,11 +1306,20 @@ impl Emitter<'_> {
         }
         let wide = joined(ty, lanes.len());
         let row = ty.lanes() as usize;
-        let v = match source(self.f, |v| self.p.lane_of.get(&v).copied(), &self.p.nodes, lanes, ty) {
+        let v = match source(self.f, |v| self.p.lane_of.get(&v).copied(), &self.p.nodes, &self.p.copies, lanes, ty) {
             Source::Node(k) => return self.vectors[k],
-            Source::Const | Source::Splat | Source::Gather => together(self.f, &mut self.out, lanes, ty, span),
+            from @ (Source::Const | Source::Splat | Source::Gather) => match self.around.filter(|_| self.p.joined && !matches!(from, Source::Const)).and_then(|a| a.still(self.b, lanes)) {
+                Some(b) => {
+                    let mut out = std::mem::take(&mut self.f.blocks[b].insts);
+                    let v = together(self.f, &mut out, lanes, ty, span);
+                    self.f.blocks[b].insts = out;
+                    v
+                }
+                None => together(self.f, &mut self.out, lanes, ty, span),
+            },
             Source::Shuffle(a, b) => {
-                let picks = lanes.iter().map(|v| self.p.lane_of[v]).flat_map(|(n, k)| (0..row).map(move |j| ((k + if n == a { 0 } else { lanes.len() }) * row + j) as u8)).collect();
+                let picks = lanes.iter().map(|v| self.p.lane_of[v]).flat_map(|(n, k)| (0..row).map(move |j| ((k + if n == a { 0 } else { lanes.len().next_power_of_two() }) * row + j) as u8)).collect::<Vec<u8>>();
+                let picks = (0..wide.lanes() as usize).map(|k| picks[if k < picks.len() { k } else { picks.len() - row + k % row }]).collect();
                 let c = self.f.consts.push(picks);
                 self.ins(Inst::Shuffle(self.vectors[a], self.vectors[b], c), wide, span)
             }

@@ -1,9 +1,11 @@
 #![cfg(all(target_arch = "x86_64", any(target_os = "linux", target_os = "freebsd")))]
 
 mod common;
-use common::{agree, compile_all, valid};
+use common::{agree, agree_on, compile_all, valid};
 use dream_cpu::Cpu;
+use dream_ir::FuncId;
 use dream_ir::parse::parse_module;
+use std::fmt::Write;
 
 const TWO_RARE_WAYS: &str = "
 sig 0 (i64) -> i64
@@ -74,4 +76,47 @@ fn a_value_is_stored_on_the_rare_ways_that_need_it_in_memory() {
     assert!(reads < returns, "{:02x?}", code.bytes);
     let stores = code.bytes[reads..returns].windows(3).filter(|w| w[0] & 0xf8 == 0x48 && w[1] == 0x89 && matches!(w[2] & 0xc7, 0x44 | 0x04)).count();
     assert_eq!(stores, 0, "{:02x?}", code.bytes);
+}
+
+#[test]
+fn sums_in_memory_that_may_not_fit() {
+    for (ty, bits) in [("i8", 8u32), ("i16", 16), ("i32", 32), ("i64", 64)] {
+        let (most, top) = (u64::MAX >> (64 - bits), 1u64 << (bits - 1));
+        for op in ["ck.uadd", "ck.sadd", "ck.usub", "ck.ssub"] {
+            for given in [None, Some(1i64), Some(-1), Some(100), Some(-128)] {
+                for (turned, own) in [(false, false), (true, false), (false, true), (true, true)] {
+                    let slot = if own { "  slot s0 8 align 8\n" } else { "" };
+                    let mut text = format!("func @main(v0: ptr) -> i64 {{\n{slot}b0:\n  v1 = load.{ty} v0 + 8 align 8\n");
+                    if own {
+                        write!(text, "  v7 = slotaddr s0+0\n  v8 = load.{ty} v0 + 0 align 8\n  store v8, v7 + 0 align 8\n").unwrap();
+                    }
+                    let at = if own { "v7" } else { "v0" };
+                    match given {
+                        Some(k) => writeln!(text, "  v2 = iconst.{ty} {k}").unwrap(),
+                        None => writeln!(text, "  v2 = add v1, v1").unwrap(),
+                    }
+                    let (x, y) = if turned { ("v2", "v3") } else { ("v3", "v2") };
+                    let wide = if bits == 64 { "add v5, v5" } else { "zext.i64 v5" };
+                    write!(text, "  v3 = load.{ty} {at} + 0 align 8\n  v4 = {op} {x}, {y}\n  store v4, {at} + 0 align 8\n  v5 = load.{ty} {at} + 0 align 8\n  v6 = {wide}\n  ret v6\n}}\n").unwrap();
+                    let m = parse_module(&text).unwrap();
+                    valid(&m);
+                    let edges = [0, 1, 2, 99, 100, 127, 128, top - 2, top - 1, top, top + 1, most - 100, most - 1, most];
+                    let memories = edges.iter().flat_map(|a| edges.iter().map(move |b| [(a & most).to_le_bytes(), (b & most).to_le_bytes(), [0; 8], [0; 8]].concat().repeat(4)));
+                    if let Err(e) = agree_on(m, FuncId(0), memories) {
+                        panic!("{e}\n{text}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_slot_that_a_loop_walks_over_holds_sums_that_may_not_fit() {
+    let text = "func @main(v0: ptr) -> i64 {\n  slot s0 64 align 8\nb0:\n  v1 = slotaddr s0+0\n  v2 = addr v1 + 64\n  v3 = iconst.i64 0\n  v4 = load.i32 v0 + 0 align 4\n  v5 = load.i32 v0 + 4 align 4\n  v6 = load.i64 v0 + 8 align 8\n  v7 = iconst.i64 7\n  v8 = and v6, v7\n  jump b1(v1)\nb1(v9: ptr):\n  store v4, v9 + 0 align 4\n  store v4, v9 + 4 align 4\n  v10 = addr v9 + 8\n  v11 = cmp.ult v10, v2\n  br v11, b1(v10), b2(v3, v3)\nb2(v12: i64, v13: i64):\n  v14 = addr v1 + v8 * 8 + 4\n  v15 = load.i32 v14 + 0 align 4\n  v16 = ck.uadd v15, v5\n  store v16, v14 + 0 align 4\n  v17 = load.i32 v14 + 0 align 4\n  v18 = zext.i64 v17\n  v19 = add v13, v18\n  v20 = iconst.i64 1\n  v21 = add v12, v20\n  v22 = cmp.ult v21, v7\n  br v22, b2(v21, v19), b3\nb3:\n  ret v19\n}\n";
+    let m = parse_module(text).unwrap();
+    valid(&m);
+    let edges = [0u32, 1, 2, 0x1fff_ffff, 0x2000_0000, 0x7fff_ffff, 0x8000_0000, u32::MAX - 7, u32::MAX - 1, u32::MAX];
+    let memories = edges.iter().flat_map(|a| edges.iter().map(move |b| [a.to_le_bytes(), b.to_le_bytes(), (a ^ b).to_le_bytes(), [0; 4]].concat().repeat(8)));
+    agree_on(m, FuncId(0), memories).unwrap_or_else(|e| panic!("{e}\n{text}"));
 }
