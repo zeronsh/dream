@@ -1,0 +1,36 @@
+use std.refs.Ref
+
+struct Node { n: usize, next: Ref<Node>? = None }
+struct Two { x: Ref<Node>, y: Ref<Node> }
+
+trait Gives {
+    fn first(self) -> Ref<Node>
+    fn other(self) -> Ref<Node>
+}
+
+impl Gives for Two {
+    fn first(self) -> Ref<Node> { self.x }
+    fn other(self) -> Ref<Node> { self.y }
+}
+
+fn pair(p: (Ref<Node>, Ref<Node>)) { p.0.next = Some(p.1) }
+fn of_a_bound<S: Gives>(mut s: S) { s.first().next = Some(s.other()) }
+fn of_any(mut s: any Gives) { s.first().next = Some(s.other()) }
+fn handed_on<S: Gives>(mut s: S) { pair((s.first(), s.other())) }
+fn on_their_own(x: Ref<Node>, y: Ref<Node>) { x.next = Some(y) }
+fn next(x: Ref<Node>) -> usize { if x.next is Some(y) { y.n } else { 0 } }
+
+fn main()
+    needs Alloc, Out
+{
+    for i in 0..4usize {
+        var t = Two { x: Ref.new(Node { n: 1 }), y: Ref.new(Node { n: 3 + i }) }
+        match i {
+            0 => of_a_bound(mut t)
+            1 => of_any(mut t)
+            2 => handed_on(mut t)
+            _ => on_their_own(t.first(), t.other())
+        }
+        Out.println("{next(t.x)}")
+    }
+}

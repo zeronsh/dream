@@ -681,7 +681,7 @@ impl<'a> Checker<'a> {
         flow::callback_type(self.b.locals[self.b.params[param]].ty, self.sig.map_or(&none, |s| &s.generics)).is_some()
     }
     fn lends_its_cells(&mut self, l: LocalId) -> bool {
-        self.kind_of(l.0) != Some(LocalKind::Param(Mode::Mut)) && (self.stored_by_a_call || self.props(self.b.locals[l].ty) & props::REFS != 0)
+        self.kind_of(l.0) != Some(LocalKind::Param(Mode::Mut)) && (self.stored_by_a_call || self.props(self.b.locals[l].ty) & (props::REFS | props::GENERIC) != 0)
     }
     fn say_who_may_link(&self, d: Diag, l: LocalId) -> Diag {
         let name = self.root_text(l.0);
@@ -690,7 +690,9 @@ impl<'a> Checker<'a> {
         if is_of_a_trait {
             return d.note(format!("a caller who only knows the trait cannot see that one part of `self` is stored in another: write `mut self` in the trait and here, or do it in a method of the type itself, which is called directly; otherwise {copy}"));
         }
-        d.note(format!("a caller cannot see that one part of `{name}` is stored in another: take the two as parameters of their own; otherwise {copy}"))
+        let is_lent = self.kind_of(l.0) == Some(LocalKind::Param(Mode::Read)) && self.param_index(l).is_some_and(|i| !self.is_a_callback(i));
+        let shown = if is_lent { format!("write `mut {name}`, or take the two as parameters of their own") } else { "take the two as parameters of their own".to_string() };
+        d.note(format!("a caller cannot see that one part of `{name}` is stored in another: {shown}; otherwise {copy}"))
     }
     fn source_of(&self, t: u32) -> Option<usize> {
         let l = match self.s.tokens.all[t as usize] {
