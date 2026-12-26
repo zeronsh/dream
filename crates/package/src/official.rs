@@ -28,12 +28,16 @@ impl Official {
     }
     pub fn content(&self) -> BTreeMap<String, Vec<u8>> {
         if let Some(folder) = self.stand_in() {
-            let mut found = BTreeMap::new();
-            read_below(&folder, "", &mut found);
-            return found;
+            return all_below(&folder);
         }
         self.files.iter().map(|(path, text)| (path.to_string(), text.to_vec())).collect()
     }
+}
+
+pub fn all_below(folder: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    read_below(folder, "", &mut found);
+    found
 }
 
 fn read_below(folder: &Path, before: &str, found: &mut BTreeMap<String, Vec<u8>>) {

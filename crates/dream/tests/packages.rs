@@ -548,8 +548,12 @@ fn a_folder_of_packages_is_used_though_what_the_compiler_holds_was_kept_before()
     p.write("others/walk/src/walk.dream", "pub fn greeting() -> str { \"from the folder\" }\n");
     p.write("others/walk/dream.toml", "[package]\nname = \"walk\"\nversion = \"0.1.0\"\n");
     let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packages-cache");
-    let run = Command::new(env!("CARGO_BIN_EXE_dream")).arg("run").current_dir(p.folder.join("app")).env("XDG_CACHE_HOME", cache).env("DREAM_PACKAGES", p.folder.join("others")).output().unwrap();
-    assert!(said(&run).contains("from the folder"), "{}", said(&run));
+    let run = || said(&Command::new(env!("CARGO_BIN_EXE_dream")).arg("run").current_dir(p.folder.join("app")).env("XDG_CACHE_HOME", &cache).env("DREAM_PACKAGES", p.folder.join("others")).output().unwrap());
+    assert!(run().contains("from the folder"), "{}", run());
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(run().contains("from the folder"), "{}", run());
+    p.write("others/walk/src/walk.dream", "pub fn greeting() -> str { \"changed since\" }\n");
+    assert!(run().contains("changed since"), "{}", run());
 }
 
 #[test]

@@ -34,6 +34,9 @@ pub fn build_key(o: &Options, root: &Path, output: &Path) -> Option<Hash128> {
     for name in ASKED_OF_THE_SYSTEM {
         h.bytes(std::env::var_os(name).unwrap_or_default().as_encoded_bytes());
     }
+    for (path, bytes) in std::env::var_os("DREAM_PACKAGES").iter().flat_map(|folder| dream_package::official::all_below(Path::new(folder))) {
+        h.str(&path).bytes(&bytes);
+    }
     Some(key(Kind::Build, h.finish()))
 }
 
