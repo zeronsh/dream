@@ -1,0 +1,108 @@
+use std.alloc.Heap
+
+struct In { all: Vec<u64>, name: String }
+struct S { inner: In, rows: Vec<Vec<u64>>, id: usize }
+
+fn new(n: usize) -> S
+    needs Alloc
+{
+    S { inner: In { all: [n as u64; n], name: "  a name {n}  " }, rows: [[1], [2, n as u64]], id: n }
+}
+fn made(n: usize) -> Vec<u64>
+    needs Alloc
+{
+    [n as u64; n]
+}
+fn sum(v: [u64]) -> u64 {
+    var all = 0u64
+    for x in v { all += x }
+    all
+}
+fn chars(s: str) -> usize { s.len }
+
+fn of_an_if(n: usize) -> u64 needs Alloc { sum(if n > 2 { new(n).inner.all } else { new(3).inner.all }) }
+fn of_a_match(n: usize) -> u64
+    needs Alloc
+{
+    sum(match n {
+        1 => new(2).inner.all
+        2 => made(4)
+        _ => new(n).inner.all
+    })
+}
+fn beside_a_whole(n: usize) -> u64 needs Alloc { sum(if n > 2 { made(n) } else { new(3).inner.all }) }
+fn of_a_text(n: usize) -> usize needs Alloc { chars(if n > 2 { new(n).inner.name.trim() } else { new(3).inner.name }) }
+fn of_an_item(n: usize) -> u64 needs Alloc { sum(if n > 2 { new(n).rows[1] } else { new(3).rows[0] }) }
+fn of_a_slice(n: usize) -> u64 needs Alloc { sum(if n > 2 { new(n).inner.all[1..] } else { new(3).inner.all[..2] }) }
+fn named(n: usize) -> u64
+    needs Alloc
+{
+    let v: [u64] = if n > 2 { new(n).inner.all } else { new(3).inner.all }
+    let w = if n > 2 { new(n).inner.all[..] } else { made(3)[..] }
+    let other = made(n)
+    sum(v) + sum(w) + sum(other)
+}
+fn in_a_block(n: usize) -> u64
+    needs Alloc
+{
+    sum({
+        let k = n + 1
+        new(k).inner.all
+    })
+}
+fn in_turns(n: usize) -> u64
+    needs Alloc
+{
+    var all = 0u64
+    for i in 0..n {
+        let v: [u64] = if i % 2 == 0 { new(i).inner.all } else { made(i) }
+        if i == 4 { continue }
+        all += sum(v) + sum(match i { 1 => new(i).rows[1], _ => new(i).inner.all })
+    }
+    all
+}
+
+test "an if" {
+    provide Alloc = Heap {}
+    expect of_an_if(5) == 25
+    expect of_an_if(1) == 9
+}
+test "a match" {
+    provide Alloc = Heap {}
+    expect of_a_match(1) == 4
+    expect of_a_match(2) == 16
+    expect of_a_match(5) == 25
+}
+test "beside a whole value" {
+    provide Alloc = Heap {}
+    expect beside_a_whole(5) == 25
+    expect beside_a_whole(1) == 9
+}
+test "a text" {
+    provide Alloc = Heap {}
+    expect of_a_text(5) == 8
+    expect of_a_text(1) == 12
+}
+test "an item" {
+    provide Alloc = Heap {}
+    expect of_an_item(5) == 7
+    expect of_an_item(1) == 1
+}
+test "a slice" {
+    provide Alloc = Heap {}
+    expect of_a_slice(5) == 20
+    expect of_a_slice(1) == 6
+}
+test "a name for it" {
+    provide Alloc = Heap {}
+    expect named(5) == 75
+    expect named(1) == 19
+}
+test "a block" {
+    provide Alloc = Heap {}
+    expect in_a_block(4) == 25
+}
+test "turns" {
+    provide Alloc = Heap {}
+    expect in_turns(6) == 80
+}

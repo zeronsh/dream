@@ -199,6 +199,28 @@ impl<'a> Checker<'a> {
             _ => return None,
         })
     }
+    fn owned_like(&self, t: Ty) -> Option<String> {
+        match t.kind() {
+            TyKind::Str => Some("String".into()),
+            TyKind::Slice(x) => Some(format!("Vec<{}>", self.p.ty_str(x))),
+            _ => None,
+        }
+    }
+    fn remedy_for_what_shows(&self, l: LocalId, ev: Event) -> Option<String> {
+        let (t, name) = (self.b.locals[l].ty, self.name(l)?);
+        let is_lent = matches!(self.s.tokens.all.get(ev.token as usize), Some(Token::Loan { .. }));
+        let owned = match t.kind() {
+            TyKind::Adt(d, &[x]) if self.p.lang.get("Vec") == Some(d) => format!("Vec<{}>", self.owned_like(x)?),
+            _ if ev.death == Death::ScopeEnd => self.owned_like(t)?,
+            _ => return None,
+        };
+        let first = match ev.death {
+            Death::ScopeEnd if is_lent => "name the value that it shows outside of this block",
+            Death::StatementEnd if is_lent => "bind the text with `let` first",
+            _ => return None,
+        };
+        Some(format!("{first}, or make `{name}` a `{owned}` and keep copies in it (`{}`)", if owned.contains("String") { ".to_string()" } else { ".to_vec()" }))
+    }
     fn remedy(&self, ev: Event, d: Diag) -> Diag {
         match (ev.death, self.s.tokens.all.get(ev.token as usize)) {
             (Death::ScopeEnd, Some(Token::Region { handler })) if !self.is_alloc_handler(*handler) => d.note("what needs the handler, or holds memory of it, has to end inside the block"),
@@ -243,7 +265,10 @@ impl<'a> Checker<'a> {
                     false => d.note("two slices are only separate if they have a common bound, `[..m]` and `[m..]`"),
                 }
             }
-            _ => self.remedy(ev, d),
+            _ => match self.remedy_for_what_shows(l, ev) {
+                Some(note) => d.note(note),
+                None => self.remedy(ev, d),
+            },
         };
         self.report(d);
     }
