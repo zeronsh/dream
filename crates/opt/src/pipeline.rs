@@ -246,6 +246,7 @@ pub fn middle(cx: &ModCx, id: FuncId, f: Function) -> (Function, Summary, Cost) 
         b.run_all(TIDY);
         b.run_all(KNOWN);
     }
+    b.run(views::READ_IN_PLACE);
     let (summary, cost) = summarize::finish(&mut b);
     (b.finish(), summary, cost)
 }

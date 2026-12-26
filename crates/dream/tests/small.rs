@@ -185,3 +185,18 @@ fn a_function_that_calls_itself_with_a_closure_without_captures_is_there_once() 
         assert!(copies("|x| x % limit == 0", how) > 0, "{how}");
     }
 }
+
+#[test]
+fn a_record_of_a_row_is_read_where_it_stands_also_in_a_function_that_is_laid_in() {
+    const PACK: &str = "struct Body { x: f32, y: f32, health: i32, team: u8, name: [u8; 13], target: u32, speed: f32 }\n\nstruct Sent { x: i32, y: i32, health: i32, team: u8, name: [u8; 13], target: u32 }\n\nfn pack(bodies: [Body], mut into: [Sent]) {\n    for (mut s, b) in into.iter_mut().zip(bodies.iter()) {\n        s = Sent {\n            x: (b.x * 64.0) as i32,\n            y: (b.y * 64.0) as i32,\n            health: b.health,\n            team: b.team,\n            name: b.name,\n            target: b.target\n        }\n    }\n}\n\nfn main(args: [str])\n    needs Out, Alloc\n{\n    var bodies: Vec<Body> = []\n    var sent: Vec<Sent> = []\n    for i in 0..args.len * 100 {\n        bodies.push(Body {\n            x: i as f32,\n            y: 1.5,\n            health: i as i32,\n            team: i as u8,\n            name: [i as u8; 13],\n            target: i as u32,\n            speed: 2.0\n        })\n        sent.push(Sent { x: 0, y: 0, health: 0, team: 0, name: [0; 13], target: 0 })\n    }\n    for _ in 0..args.len * 10 { pack(bodies, mut sent) }\n    var sum = 0i64\n    for s in sent { sum += s.x as i64 + s.y as i64 + s.health as i64 + s.name[3] as i64 + s.target as i64 }\n    Out.println(\"{sum}\")\n}\n";
+    let dir = scratch().join("read-in-place");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("pack.dream");
+    std::fs::write(&source, PACK).unwrap();
+    for how in ["-O", "--release"] {
+        let built = compiler(&["build", how, "--no-cache", "--emit=ir", source.to_str().unwrap(), "-o", dir.join("pack").to_str().unwrap()]);
+        assert_eq!(built.exit, 0, "{}", built.stderr);
+        assert!(built.stdout.contains("memcopy"), "{how}");
+        assert_eq!(built.stdout.lines().filter(|l| l.contains("memcopy") && l.ends_with("align 4")).count(), 0, "{how}: a record is copied to the stack to be read");
+    }
+}
