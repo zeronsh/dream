@@ -48,7 +48,7 @@ mod tests {
             };
             let mut sources = loaded.sources.clone();
             let is_other = |m: &str| m != module && !m.starts_with("std.") && m != "std";
-            sources.files.iter_mut().filter(|f| is_other(&f.module)).for_each(|f| f.path = PathBuf::new());
+            std::sync::Arc::make_mut(&mut sources.files).iter_mut().filter(|f| is_other(&f.module)).for_each(|f| f.path = PathBuf::new());
             let (eager, untested) = dream_lower::lower(&of_this(&program), &sources, Default::default());
             let (late, diags) = dream_lower::lower_with(&of_this(session.program()), &session, &sources, Default::default());
             assert!(diags.len() == untested.len() && diags.iter().all(|d| d.code == "E0900"), "{}: {untested:?} {diags:?}", file.display());

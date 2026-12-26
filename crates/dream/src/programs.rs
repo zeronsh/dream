@@ -15,6 +15,7 @@ use dream_store::{Kind, Store, key};
 use dream_thir::{DefId, DefKind, ImplOf, Program};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const FOLDER: &str = "build";
 
@@ -262,7 +263,8 @@ fn build_one(j: &Job, program: &mut Program, all_sources: &SourceMap, asts: &[Sh
         let own: FxHashSet<u32> = j.files.iter().map(|f| asts[f].file.0.0).collect();
         narrow(program, j.main, &own.iter().map(|f| sources.files[*f as usize].module.clone()).collect());
         let loose: FxHashSet<u32> = asts.iter().map(|a| a.file.0.0).filter(|f| !sources.files[*f as usize].module.starts_with("std.")).collect();
-        loose.difference(&own).for_each(|f| sources.files[*f as usize].path = PathBuf::new());
+        let files = Arc::make_mut(&mut sources.files);
+        loose.difference(&own).for_each(|f| files[*f as usize].path = PathBuf::new());
         sources.order = (0..sources.files.len() as u32).filter(|f| !loose.contains(f)).chain(j.order.iter().copied()).collect();
         diagnostics::count_anew();
         sources.worlds = Default::default();

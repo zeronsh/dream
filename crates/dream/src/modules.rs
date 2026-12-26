@@ -217,7 +217,7 @@ impl Loader {
                 return Ok(());
             }
             let Loaded { sources, asts, diags, stamps, .. } = &mut self.loaded;
-            sources.files.truncate(before[0]);
+            Arc::make_mut(&mut sources.files).truncate(before[0]);
             asts.truncate(before[1]);
             diags.truncate(before[2]);
             stamps.truncate(before[3]);

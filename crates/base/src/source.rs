@@ -166,7 +166,7 @@ pub struct SourceFile {
 
 #[derive(Default, Clone)]
 pub struct SourceMap {
-    pub files: Vec<SourceFile>,
+    pub files: Arc<Vec<SourceFile>>,
     pub moves: Vec<Move>,
     pub packages: Arc<Packages>,
     pub worlds: Arc<Worlds>,
@@ -274,14 +274,14 @@ impl SourceMap {
             return Cow::Borrowed(self);
         }
         let mut out = self.clone();
-        for file in &mut out.files {
+        for file in Arc::make_mut(&mut out.files) {
             file.text = self.whole_text(file).clone();
         }
         Cow::Owned(out)
     }
     pub fn add(&mut self, path: impl AsRef<Path>, module: impl Into<String>, text: impl Into<Text>) -> FileId {
         let base = self.end();
-        self.files.push(SourceFile { path: crate::system::shown(path.as_ref()).into(), module: module.into(), text: text.into(), base });
+        Arc::make_mut(&mut self.files).push(SourceFile { path: crate::system::shown(path.as_ref()).into(), module: module.into(), text: text.into(), base });
         FileId(self.files.len() as u32 - 1)
     }
     pub fn with_use_of_package(&self, d: Diag, package: &str, path: &str) -> Diag {
@@ -348,11 +348,12 @@ impl SourceMap {
         kept.and_then(|(m, k)| Some(k.path(file.path.to_str()?.strip_prefix(&m.shown(""))?))).unwrap_or_else(|| file.path.clone())
     }
     pub fn keep_forever(&mut self) {
-        self.files.iter_mut().for_each(|f| f.text.keep_forever());
-        self.files = crate::alloc::with_room(self.files.iter().cloned());
+        let mut files = crate::alloc::with_room(self.files.iter().cloned());
+        files.iter_mut().for_each(|f| f.text.keep_forever());
+        self.files = files.into();
     }
     pub fn copied(&self) -> SourceMap {
-        SourceMap { files: crate::alloc::with_room(self.files.iter().cloned()), moves: self.moves.clone(), packages: Arc::default(), worlds: Arc::default(), made: Arc::new(Closed::all(&self.made)), unread: Arc::default(), is_released: self.is_released, order: self.order.clone() }
+        SourceMap { files: crate::alloc::with_room(self.files.iter().cloned()).into(), moves: self.moves.clone(), packages: Arc::default(), worlds: Arc::default(), made: Arc::new(Closed::all(&self.made)), unread: Arc::default(), is_released: self.is_released, order: self.order.clone() }
     }
     pub fn file(&self, id: FileId) -> &SourceFile {
         &self.files[id.0 as usize]

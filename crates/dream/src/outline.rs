@@ -769,7 +769,7 @@ mod tests {
         let e = Edited { id, outline: &outline, old: sources.file(id), old_ast: &ast, old_index: 0, new_index: 1, diags: &diags, new: new.into(), new_base: 1 };
         let (change, _) = e.change(1000, &mut moves, by_units)?;
         moves.sort_by_key(|m| m.from);
-        let after = SourceMap { files: vec![SourceFile { text: new.into(), ..sources.file(id).clone() }], moves, ..SourceMap::default() };
+        let after = SourceMap { files: vec![SourceFile { text: new.into(), ..sources.file(id).clone() }].into(), moves, ..SourceMap::default() };
         let whole = |a: &Ast, i: ItemId| {
             let tokens = &a.tokens[a.items[i].tokens.range()];
             Span::new(tokens[0].lo, tokens[tokens.len() - 1].hi)

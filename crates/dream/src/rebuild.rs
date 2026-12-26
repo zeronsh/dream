@@ -166,7 +166,7 @@ impl Taken {
 fn take_in(state: &State, changed: &[(usize, Text)], by_units: bool) -> Option<Taken> {
     let State { loaded, outlines, first_file, found, .. } = state;
     let Loaded { sources, asts, .. } = &**loaded;
-    let mut files = sources.files.clone();
+    let mut files = Vec::clone(&sources.files);
     for (i, text) in changed {
         if dream_parse::marks(&files[*i].text) != dream_parse::marks(text) {
             return None;
@@ -200,7 +200,7 @@ fn take_in(state: &State, changed: &[(usize, Text)], by_units: bool) -> Option<T
     }
     moves.sort_by_key(|m| m.from);
     out.next = next;
-    out.sources = SourceMap { files, moves, ..sources.clone() };
+    out.sources = SourceMap { files: files.into(), moves, ..sources.clone() };
     Some(out)
 }
 
@@ -479,7 +479,7 @@ fn take_files(state: &mut State, taken: &mut Taken, listed: Listed, first_piece:
         taken.edits.push(Edit { start, end: end + 1, end_of_file: end, lines: 0 });
     }
     taken.edits.sort_by_key(|e| e.start);
-    taken.sources.files = after;
+    taken.sources.files = after.into();
     let SourceMap { files, moves, .. } = &mut taken.sources;
     for (file, (mut a, start)) in added.into_iter().zip(fresh) {
         a.file.0 = file;
