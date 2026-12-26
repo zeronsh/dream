@@ -1,0 +1,113 @@
+use std.alloc.Heap
+
+struct In { looks: Vec<u64>, other: String }
+struct S { inner: In, id: usize }
+
+fn ones(n: usize) -> Vec<u64>
+    needs Alloc
+{
+    [n as u64 + 1; n % 7 + 1]
+}
+
+fn s(n: usize) -> S
+    needs Alloc
+{
+    S { inner: In { looks: ones(n), other: "a text that needs a block {n}" }, id: n }
+}
+
+test "two ways of a for" {
+    provide Alloc = Heap {}
+    for k in 0..3 { for x in (if k > 0 { s(k).inner.looks } else { ones(k) }) {} }
+}
+
+test "a part of a call" {
+    provide Alloc = Heap {}
+    for k in 0..3 { for x in s(k).inner.looks {} }
+}
+
+test "two calls" {
+    provide Alloc = Heap {}
+    for k in 0..3 { for x in (if k > 0 { ones(3) } else { ones(k) }) {} }
+}
+
+test "a match with a part" {
+    provide Alloc = Heap {}
+    for k in 0..3 { for x in (match k { 0 => ones(3), _ => s(k).inner.looks }) {} }
+}
+
+test "two parts" {
+    provide Alloc = Heap {}
+    for k in 0..3 { for x in (if k > 0 { s(k).inner.looks } else { s(k + 1).inner.looks }) {} }
+}
+
+test "a part of an if in a match" {
+    provide Alloc = Heap {}
+    for k in 0..3 {
+        for x in (match k {
+            0 => ones(3),
+            _ => (if k > 1 { s(k) } else { s(k).inner.looks.pop(); s(k) }).inner.looks
+        }) {}
+    }
+}
+
+test "a part of a match in a match" {
+    provide Alloc = Heap {}
+    for k in 0..3 {
+        for x in (match k { 0 => ones(3), _ => (match k { 1 => s(k), _ => s(3) }).inner.looks }) {}
+    }
+}
+
+test "a part of a match" {
+    provide Alloc = Heap {}
+    for k in 0..3 { for x in (match k { 1 => s(k), _ => s(3) }).inner.looks {} }
+}
+
+test "a part of what a pattern binds" {
+    provide Alloc = Heap {}
+    for k in 0..3 { for x in (match Some(s(k)) { Some(v) => v.inner.looks, _ => ones(3) }) {} }
+}
+
+test "the length of it" {
+    provide Alloc = Heap {}
+    for k in 0..3 {
+        let n = (match k { 0 => ones(3), _ => (match k { 1 => s(k), _ => s(3) }).inner.looks }).len
+        expect n > 1
+    }
+}
+
+fn made(n: usize) -> S
+    fails usize
+    needs Alloc
+{
+    if n == 2 { fail n };
+    s(n)
+}
+
+test "a part after an else" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        var n = 0;
+        for x in (made(k) else { s(k + 1) }).inner.looks { n += x as usize }
+        expect n > 0
+    }
+}
+
+test "a part of an unnamed value or of a name" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        let v = s(4)
+        var n = 0
+        for x in (if k > 2 { v.inner.looks } else { (made(k) else { s(k + 1) }).inner.looks }) {
+            n += x as usize
+        }
+        expect n > 0
+    }
+}
+
+test "a name for the list" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        let v = (if k > 2 { ones(3) } else { (if k > 0 { s(k) } else { s(2) }).inner.looks })
+        expect v.len > 1
+    }
+}

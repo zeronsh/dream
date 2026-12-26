@@ -975,7 +975,7 @@ impl Scan<'_> {
         let b = self.b;
         match b.exprs[x].kind {
             ExprKind::Local(_) => true,
-            ExprKind::Field(..) => !dream_sema::resolve::is_copy(self.program, b.exprs[x].ty) && (root_local(b, x).is_some() || self.is_made_there(root_of_fields(b, x))),
+            ExprKind::Field(..) => !dream_sema::resolve::is_copy(self.program, b.exprs[x].ty) && (root_local(b, x).is_some() || self.is_made_in_every_way(root_of_fields(b, x))),
             _ => self.is_made_in_every_way(x),
         }
     }
