@@ -742,10 +742,10 @@ impl Resolver {
                 self.lemma(goal, by)
             }
             Assert { condition, by } => {
-                self.scoped_condition(condition)
+                self.condition(condition)
                 self.lemma(condition, by)
             }
-            Assume(e) | Expect(e) => self.scoped_condition(e)
+            Assume(e) | Expect(e) => self.condition(e)
             Local(id) => {
                 let locals = take(mut self.locals)
                 let generics = take(mut self.generics)
