@@ -673,6 +673,8 @@ fn build(mistake: &Mistake, folder: Option<&Path>, to: &Path) {
 fn fails(program: &Path, (name, seed): (&str, Option<u32>)) -> bool {
     let mut run = Command::new(program);
     run.arg(name).envs(seed.map(|seed| ("DREAM_SEED", seed.to_string()))).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut run, 0);
     let mut run = run.spawn().unwrap();
     let mut errors = run.stderr.take().unwrap();
     let reader = std::thread::spawn(move || {
@@ -682,7 +684,11 @@ fn fails(program: &Path, (name, seed): (&str, Option<u32>)) -> bool {
     let started = Instant::now();
     while run.try_wait().unwrap().is_none() {
         if started.elapsed() > ENDS_WITHIN {
-            run.kill().unwrap();
+            if cfg!(unix) {
+                assert!(Command::new("kill").args(["-KILL", "--", &format!("-{}", run.id())]).status().unwrap().success(), "{name} is not stopped");
+            } else {
+                run.kill().unwrap();
+            }
             run.wait().unwrap();
             return true;
         }
