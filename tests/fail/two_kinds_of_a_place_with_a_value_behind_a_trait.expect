@@ -1,0 +1,8 @@
+error[E0200]: expected `Vec<mut any Area>`, found `Vec<mut any Area>`
+  --> tests/fail/two_kinds_of_a_place_with_a_value_behind_a_trait.dream:11:32
+   |
+11 |     let c: Vec<mut any Area> = l.iter_mut().collect()
+   |                                ^^^^^^^^^^^^^^^^^^^^^^
+   = one lends what is behind the trait, as `mut any ..` in a type does, the other one is a place that holds an `any` and can be given another one: no type that is written out says the second, `_` finds it
+
+1 error; `dream explain E0200` tells more

@@ -1,0 +1,44 @@
+trait Area { fn area(self) -> usize }
+struct Sq { n: usize }
+impl Area for Sq { fn area(self) -> usize { self.n } }
+struct Both { v: str, b: [u8; 2], w: any Area, l: Vec<usize>, o: Option<(usize, u8)> }
+
+trait Places {
+    fn one(mut self) -> mut u8
+    fn part(mut self) -> mut [u8]
+    fn list(mut self) -> mut Vec<usize>
+    fn at(mut self, i: usize) -> mut usize
+    fn some(mut self) -> Option<mut usize>
+}
+
+impl Places for Both {
+    fn one(mut self) -> mut u8 { self.b[1] }
+    fn part(mut self) -> mut [u8] { self.b[..] }
+    fn list(mut self) -> mut Vec<usize> { self.l }
+    fn at(mut self, i: usize) -> mut usize { self.l[i] }
+    fn some(mut self) -> Option<mut usize> {
+        if self.o is Some((mut n, _)) { Some(mut n) } else { None }
+    }
+}
+
+fn change<T: Places>(mut t: T)
+    needs Alloc
+{
+    t.one() = 9
+    t.part()[0] = 8
+    t.list().push(5)
+    t.at(0) = 4
+    if t.some() is Some(mut n) { n += 1 }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let text = "ab{1}"
+    var b = Both { v: text[..], b: [1, 2], w: Sq { n: 3 }, l: [1, 2], o: Some((6, 7)) }
+    change(mut b)
+    var g: any Places = Both { v: text[1..], b: [1, 2], w: Sq { n: 4 }, l: [3], o: None }
+    change(mut g)
+    Out.println("{b.v} {b.b:?} {b.w.area()} {b.l:?} {b.o:?}")
+    Out.println("{g.part()[0]} {g.one()} {g.at(1)}")
+}

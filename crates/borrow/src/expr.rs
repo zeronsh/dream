@@ -502,7 +502,8 @@ impl<'a> Checker<'a> {
                 self.require_mutable(&pl, a);
                 self.access(&pl, Access::Borrow, self.span(a));
                 self.start_iterator(&pl, a);
-                self.as_view(&pl, self.ty(a), true)
+                let v = self.as_view(&pl, self.ty(a), true);
+                if self.props(self.ty(e)) & props::V1 == 0 { Val { deep: Set::EMPTY, ..v } } else { v }
             }
             Coercion::Through => {
                 let pl = self.place(e);

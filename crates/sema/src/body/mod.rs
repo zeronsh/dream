@@ -682,7 +682,10 @@ impl<'a> Fcx<'a> {
             return;
         }
         let mut d = Diag::error("E0200", span, format!("expected {}, found {}", self.quoted(w), self.quoted(g)));
-        if self.quoted(w) == self.quoted(g) {
+        let is_lent = |t: Ty| t.any(&mut |t| t.is_lent_behind());
+        if self.quoted(w) == self.quoted(g) && is_lent(w) != is_lent(g) {
+            d = d.note("one lends what is behind the trait, as `mut any ..` in a type does, the other one is a place that holds an `any` and can be given another one: no type that is written out says the second, `_` finds it");
+        } else if self.quoted(w) == self.quoted(g) {
             let (p, packages) = (&self.cx.p, &self.cx.sm.packages);
             let whole = |t: Ty| t.display(&|d: DefId| if d.is_none() { "start".into() } else { p.path(d) });
             d.msg = format!("expected `{}`, found `{}`", whole(w), whole(g));

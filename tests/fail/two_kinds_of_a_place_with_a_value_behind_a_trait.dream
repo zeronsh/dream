@@ -1,0 +1,13 @@
+trait Area { fn area(self) -> usize }
+struct Sq { n: usize }
+impl Area for Sq { fn area(self) -> usize { self.n } }
+
+fn main()
+    needs Out, Alloc
+{
+    var l: Vec<any Area> = [Sq { n: 1 }, Sq { n: 2 }]
+    let found: Vec<_> = l.iter_mut().collect()
+    Out.println("{found.len}")
+    let c: Vec<mut any Area> = l.iter_mut().collect()
+    Out.println("{c.len}")
+}
