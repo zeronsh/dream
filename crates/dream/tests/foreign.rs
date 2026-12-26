@@ -478,6 +478,20 @@ fn the_threads_of_a_library_that_is_unloaded_give_back_what_they_kept() {
     });
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_thread_of_c_ends_with_the_threads_that_worked_for_it() {
+    const PROGRAM: &str = "@trusted\n\nuse std.c.{Foreign, Outside}\nuse std.intrinsics.addr_of_mut\n\nforeign \"c\" {\n    fn pthread_create(at: ptr<usize>, how: usize, run: foreign fn(usize) -> usize, given: usize) -> i32\n    fn pthread_join(t: usize, into: usize) -> i32\n    fn usleep(micros: u32) -> i32\n}\n\nforeign fn work(given: usize) -> usize {\n    provide Alloc = Heap {}\n    let numbers = (0..64usize).iter().collect()\n    for _ in 0..given {\n        let all = numbers.par_map(|x| {\n            provide Alloc = Arena(1.kib)\n            let v: Vec<u8> = [1; 1000000]\n            v.len + x\n        })\n        if all.len != 64 { panic(\"not all were made\") }\n    }\n    0\n}\n\nfn main()\n    needs Out, Fs, Alloc\n    fails IoError\n{\n    provide Foreign = Outside {}\n    for round in 1..=12usize {\n        var t = 0usize\n        if pthread_create(addr_of_mut(mut t), 0, work, round % 3) != 0 { panic(\"no thread\") }\n        pthread_join(t, 0)\n    }\n    for _ in 0..1000 {\n        if Fs.read_text(\"/proc/self/status\")?.contains(\"Threads:\\t1\\n\") {\n            Out.println(\"alone\")\n            return\n        }\n        usleep(10000)\n    }\n    Out.println(Fs.read_text(\"/proc/self/status\")?)\n}\n";
+    par_map(2, 1, |i| {
+        let dir = folder(&format!("ended-threads-{i}"), &repository().join("tests/foreign/library"));
+        std::fs::write(dir.join("t.dream"), PROGRAM).unwrap();
+        let mut args = vec!["build", "--accept-assume", "t.dream", "-o", "t"];
+        args.extend(MODES[i]);
+        good(dream(&dir, &args), "t");
+        assert_eq!(good(run("./t", &[], &dir), "the program"), "alone\n");
+    });
+}
+
 #[test]
 fn bits_lie_where_c_puts_them() {
     if !has("cc") || !has("python3") {

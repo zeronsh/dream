@@ -372,7 +372,7 @@ fn give_room(room: Room)
 @internal
 pub fn give_up_threads() {
     let first = first_block()
-    if in_library() { give_up_pool(first) }
+    if in_library() || is_at_rest(first) { give_up_pool(first) }
     let rooms = room_kept_at(first.add(ROOMS_WORD))
     var next = rooms.load()
     rooms.store(Room {})
@@ -741,16 +741,26 @@ fn new_pool() -> usize {
     p.address()
 }
 
+@inline
+fn may_end() -> bool { in_library() || entered_by_c() }
+
 fn start_for_pool(p: ptr<Pool>, i: usize) -> bool
     requires lasting(p, 1)
 {
     let arg = p.address() | i << INDEX_SHIFT
-    if !in_library() { return start_thread(fn_addr(work), arg) }
+    if !may_end() { return start_thread(fn_addr(work), arg) }
     let room = room_within_limits()
     if room.at == 0 || !begin_or_end(room, fn_addr(work), arg) { return false }
     room.next().store(p.peek().first)
     addr_of(p.place().first).store(room)
     true
+}
+
+fn is_at_rest(first: ptr<usize>) -> bool
+    requires lasting(first, ROOM_WORDS)
+{
+    let at = first.add(SHARED_POOL_WORD).load()
+    at != 0 && atomic_load(addr_of(pool_at(at).place().gate)) & (OPEN | INSIDE) == 0
 }
 
 fn give_up_pool(first: ptr<usize>) {
@@ -803,7 +813,7 @@ fn work(arg: usize) -> usize {
             spins = 0
         }
         seen = atomic_load(round)
-        if in_library() && atomic_load(addr_of(p.place().is_ending)) != 0 {
+        if may_end() && atomic_load(addr_of(p.place().is_ending)) != 0 {
             empty_cache()
             return 0
         }
