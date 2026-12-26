@@ -738,11 +738,28 @@ pub fn agrees(w: &Written, is_picture: bool, wanted: &Expected, got: &[u8], trou
 }
 
 pub fn plainly(seed: u64, is_picture: bool) -> Result<Option<(usize, bool)>, String> {
-    let p = fitted(seed, is_picture, Engine::Plain);
-    let w = written(&p, Tongue::Metal)?;
+    plainly_of(&fitted(seed, is_picture, Engine::Plain))
+}
+
+pub fn kernel_of(text: &str, given: &[[u32; WORDS]]) -> Program {
+    let mut module = dream_ir::parse::parse_module(text).unwrap();
+    let mut at = 0;
+    let mut next = || {
+        at += 2;
+        Span::new(at, at + 1)
+    };
+    module.decls.iter_mut().for_each(|d| d.span = next());
+    module.bodies.iter_mut().flatten().flat_map(|f| f.spans.iter_mut()).for_each(|s| *s = next());
+    let entry = module.decls.iter_enumerated().find(|d| d.1.name == "shader").unwrap().0;
+    Program { module, entry, is_picture: false, given: given.iter().map(|g| g.iter().flat_map(|w| w.to_le_bytes()).collect()).collect(), cells: vec![0; 256], writes_cells: false }
+}
+
+pub fn plainly_of(p: &Program) -> Result<Option<(usize, bool)>, String> {
+    let is_picture = p.is_picture;
+    let w = written(p, Tongue::Metal)?;
     let mut later = None;
     for given in &p.given {
-        let Ok(wanted) = expected(&p, given) else { return Ok(None) };
+        let Ok(wanted) = expected(p, given) else { return Ok(None) };
         let ask = plain::Ask { text: w.text.clone(), runs: 1, group: 1, given: Some((3, given.clone())), buffers: vec![(0, vec![0; COLORS * 4]), (2, vec![0; 4]), (1, p.cells.clone())] };
         match plain::answer(ask) {
             Ok(got) => agrees(&w, is_picture, &wanted, &got[0], u32::from_le_bytes(got[1][..].try_into().unwrap()))?,

@@ -97,11 +97,12 @@ fn kernels_over_slices_as_metal_do_what_is_defined() {
 
 const CALLED_ONLY_FOR_ITS_CHECKS: [u64; 2] = [1196, 1675];
 const WOVEN_OF_THE_SAME_VALUES: [u64; 2] = [1229278, 1241555];
+const TELLS_THE_FIRST_OF_TWO_ASSERTIONS: [u64; 1] = [1443340];
 
 fn functions_do_what_is_defined(name: &str, is_picture: bool) {
     let (own, go_on) = (AtomicU64::new(0), AtomicU64::new(0));
     let (ran, failed) = failures(name, 600, 60, &|seed| {
-        let seed = CALLED_ONLY_FOR_ITS_CHECKS.iter().chain(&WOVEN_OF_THE_SAME_VALUES).nth(seed as usize).copied().unwrap_or(seed);
+        let seed = CALLED_ONLY_FOR_ITS_CHECKS.iter().chain(&WOVEN_OF_THE_SAME_VALUES).chain(&TELLS_THE_FIRST_OF_TWO_ASSERTIONS).nth(seed as usize).copied().unwrap_or(seed);
         let got = std::panic::catch_unwind(|| functions::plainly(seed, is_picture)).unwrap_or_else(|_| Err("the compiler fails".into()))?;
         if let Some((many, goes_on)) = got {
             own.fetch_add(many as u64, Relaxed);
@@ -155,6 +156,55 @@ fn an_element_is_read_again_after_a_byte_of_it_is_written() {
             Said::Same => Ok(true),
             Said::Skipped(why) => Err(format!("left out: {why}")),
         }
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+const CALLED_IN_SOME_TURNS: &str = "
+func @narrowed(v0: i32) -> i32 noinline {
+b0:
+  v1 = iconst.i32 5
+  v2 = cmp.ne v0, v1
+  check.assert v2
+  v3 = mul v0, v0
+  v4 = xor v3, v1
+  ret v4
+}
+
+func @shader(v0: ptr noalias nonnull align 4, v1: ptr noalias readonly nonnull align 4, v2: ptr noalias nonnull deref 24 align 16) {
+b0:
+  v3 = load.i32 v2 + 0 align 4
+  v4 = load.i32 v2 + 4 align 4
+  v5 = iconst.i32 0
+  v6 = iconst.i32 1
+  v7 = iconst.i32 7
+  v8 = and v3, v7
+  v15 = load.i32 v2 + 8 align 4
+  jump b1(v5, v5)
+b1(v9: i32, v10: i32):
+  v11 = cmp.ult v9, v8
+  br v11, b2, b3
+b2:
+  v16 = cmp.ne v9, v15
+  check.bounds v16
+  v12 = call @narrowed(v4)
+  v13 = add v10, v12
+  v14 = add v9, v6
+  jump b1(v14, v13)
+b3:
+  store v10, v0 + 0 align 4
+  store v8, v0 + 4 align 4
+  store v5, v0 + 8 align 4
+  store v5, v0 + 12 align 4
+  ret
+}
+";
+
+#[test]
+fn a_function_stops_only_where_it_is_called() {
+    let (_, failed) = failures("called", 1, 1, &|_| {
+        let p = functions::kernel_of(CALLED_IN_SOME_TURNS, &[[0, 5, 0, 0, 0, 0], [3, 5, 0, 0, 0, 0], [3, 5, 1, 0, 0, 0], [3, 4, 1, 0, 0, 0], [3, 4, 9, 0, 0, 0]]);
+        functions::plainly_of(&p).map(|_| true)
     });
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

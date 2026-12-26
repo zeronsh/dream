@@ -593,6 +593,17 @@ fn made_of_told(m: &Module, f: &Function, v: Value, known: &mut FxHashMap<Value,
     all
 }
 
+fn is_asked_at_once(m: &Module, f: &Function, call: InstId, troubles: usize) -> bool {
+    if troubles == 0 {
+        return true;
+    }
+    let told = f.insts[call].results().last();
+    let is_its = |c: Value| matches!(f.def_inst(c), Some(Inst::Cmp(_, a, b)) if [Some(a), Some(b)].contains(&told));
+    let b = f.blocks.iter().find(|b| b.insts.contains(&call)).unwrap();
+    let after = b.insts.iter().skip_while(|i| **i != call).skip(1).map(|i| f.insts[*i].op).filter(|op| op.has_effect() && !matches!(*op, Inst::Call(Callee::Func(g), _) if m.decls[g].attrs.pure_));
+    after.take(troubles).filter(|op| matches!(*op, Inst::Check(c, _) if is_its(c))).count() == troubles
+}
+
 pub fn write_out_what_is_told(m: &mut Module, id: FuncId, kept: &[(FuncId, Function, usize)]) -> bool {
     let mut f = m.bodies[id].take().unwrap();
     let mut any = false;
@@ -601,7 +612,7 @@ pub fn write_out_what_is_told(m: &mut Module, id: FuncId, kept: &[(FuncId, Funct
         let mut known = FxHashMap::default();
         let found = calls(&f).into_iter().find_map(|i| {
             let g = is_own(m, &f.insts[i].op)?;
-            let mut all = true;
+            let mut all = is_asked_at_once(m, &f, i, kept.iter().find(|k| k.0 == g).unwrap().2);
             f.operands(&f.insts[i].op, |v| all = all && is_told(m, &f, v, &mut known));
             all.then_some((i, g))
         });
