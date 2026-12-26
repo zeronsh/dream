@@ -419,6 +419,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     Mode::Read => self.operand(scrut),
                 };
                 self.lent.truncate(lent);
+                let p = self.apart_from_what_comes(mode, p, sl);
                 let adopts = self.adopts(scrut, mode, p);
                 let is_new = mode == Mode::Read && !p.is_refilled() && !self.is_place(scrut);
                 let ours = (adopts || is_new) && self.is_left_to_us(scrut, sl, loose);
@@ -734,6 +735,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return (self.dead_place(l), l);
         }
         self.through(p, l)
+    }
+    fn apart_from_what_comes(&mut self, mode: Mode, p: Place, l: Lay) -> Place {
+        let Place::Mem(a) = p else { return p };
+        if mode != Mode::Move || !a.refilled || self.b.dead() || !self.frees_here() || self.cx.owns(l.ty) == crate::turns::Owns::Nothing || dream_sema::resolve::is_copy(self.cx.p, l.ty) {
+            return p;
+        }
+        let t = self.temp(l).kept();
+        self.copy(t, a, l, false);
+        Place::Mem(t)
     }
     pub fn adopts(&mut self, e: ExprId, mode: Mode, p: Place) -> bool {
         let t = self.type_of(e);
@@ -1210,6 +1220,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Is(x, mode, pat) => {
                 let loose = self.loose.len();
                 let (p, l) = if mode == Mode::Mut { self.operand_to_change(x) } else { self.operand(x) };
+                let p = if mode == Mode::Mut || self.is_place(x) { p } else { self.apart_from_what_comes(Mode::Move, p, l) };
                 let ours = !p.is_refilled() && !self.is_place(x) && self.splits(pat) && self.is_left_to_us(x, l, loose);
                 self.b.keeps_ways = self.keeps_ways_of(x);
                 self.test_pattern(p, l, pat, t, f, false, ours);
@@ -1539,6 +1550,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     if els.is_none() {
                         let loose = s.loose.len();
                         let p = named(s);
+                        let p = s.apart_from_what_comes(mode, p, l);
                         let adopts = s.adopts(init, mode, p) || s.lies_still(pat, init, l);
                         if !s.b.dead() {
                             let ours = adopts && s.is_left_to_us(init, l, loose);
@@ -1557,6 +1569,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     }
                     let loose = s.loose.len();
                     let p = named(s);
+                    let p = s.apart_from_what_comes(mode, p, l);
                     let adopts = s.adopts(init, mode, p);
                     let ours = adopts && s.is_left_to_us(init, l, loose);
                     let (yes, no) = (s.b.join(0), s.b.join(0));
@@ -1789,7 +1802,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if let ExprKind::Assign { place, .. } = self.kind(e)
             && let Some(x) = scan::root_local(self.body(), place)
         {
-            self.dispose_left(x, place, p, l);
+            let is_followed = self.dispose_left(x, place, p, l);
+            if !is_followed && self.is_apart && self.fr == 0 && homes.as_ref().as_ref().is_some_and(|h| h.fills_what_was_taken_outside(e)) {
+                self.tell_what_a_closure_puts(e, x, l.ty);
+            }
         }
     }
     fn has_calls(&self, e: ExprId, budget: &mut u32) -> bool {

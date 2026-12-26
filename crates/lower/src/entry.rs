@@ -90,6 +90,7 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
     let abi = cx.inst(key).1;
     let mut fx = Fx::new(cx, cache, abi);
     fx.in_memory = in_memory;
+    fx.is_apart = matches!(key.part, Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. });
     if cx.opts.record {
         fx.b.sites = Some(Default::default());
     }

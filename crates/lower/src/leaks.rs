@@ -272,6 +272,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.tell_kept(self.body().exprs[e].span, &format!("`{name}`"), ty);
         }
     }
+    pub fn tell_what_a_closure_puts(&mut self, e: ExprId, l: LocalId, ty: Ty) {
+        let f = &self.frames[self.fr];
+        if self.cx.p.defs[f.def].kind != DefKind::Test && f.info.lasting.contains(l.0 as usize) {
+            return;
+        }
+        let what = format!("what `{}` gets here", self.body().locals[l].name);
+        self.tell_kept(self.body().exprs[e].span, &what, ty);
+    }
     pub fn tell_kept_locals(&mut self, locals: &[LocalId]) {
         if !self.tells_leaks() {
             return;

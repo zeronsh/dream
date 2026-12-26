@@ -95,6 +95,7 @@ pub struct Homes {
     looked_at: BitSet,
     elsewhere: BitSet,
     given_up: Vec<(ExprId, LocalId)>,
+    refilled: BitSet,
     pub(crate) moving: bool,
 }
 pub const VARIANT: u32 = 1 << 31;
@@ -132,6 +133,9 @@ impl Homes {
     }
     pub fn given_up(&self) -> impl Iterator<Item = &(ExprId, LocalId)> {
         self.given_up.iter()
+    }
+    pub fn fills_what_was_taken_outside(&self, e: ExprId) -> bool {
+        self.refilled.contains(e.0 as usize)
     }
     pub(crate) fn give_up(&mut self, e: ExprId, l: LocalId) {
         if !self.given_up.contains(&(e, l)) {
@@ -226,6 +230,12 @@ impl Checker<'_> {
         let gone: Vec<Path> = self.s.sets.get(c.gone).iter().map(|g| self.s.tokens.gone[*g as usize].path).filter(|p| p.overlaps(pl.path)).collect();
         let is_named = matches!(self.b.exprs[e].kind, ExprKind::Assign { place, .. } if pl.path.is_exact() && self.is_field_of(place, pl.root));
         let is_lasting = self.homes.as_ref().unwrap().lasting.contains(pl.root as usize);
+        if !gone.is_empty()
+            && let Some(run) = self.runs.last()
+            && run.away.contains(&LocalId(pl.root))
+        {
+            self.homes.as_mut().unwrap().refilled.insert(e.0 as usize);
+        }
         if !gone.is_empty() && is_named && !is_lasting && gone.iter().all(|p| self.is_followed(pl.root as usize, *p)) {
             let homes = self.homes.as_mut().unwrap();
             homes.unsure.insert(e.0 as usize);

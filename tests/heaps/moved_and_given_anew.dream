@@ -1,0 +1,241 @@
+use std.alloc.Heap
+
+struct T { n: usize, a: String?, b: String }
+enum Way { One(String), Two(String, Vec<u64>), Three }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that is number {n}"
+}
+
+fn t(n: usize) -> T
+    needs Alloc
+{
+    T { n, a: Some(text(n)), b: text(n) }
+}
+
+fn way(n: usize) -> Way
+    needs Alloc
+{
+    match n % 3 { 0 => One(text(n)), 1 => Two(text(n), [n as u64 + 1; 3]), _ => Three }
+}
+
+fn may(n: usize) -> String?
+    needs Alloc
+{
+    if n % 2 == 0 { Some(text(n)) } else { None }
+}
+
+test "catch" {
+    provide Alloc = Heap {}
+    var v = may(2)
+    for i in 0..4 {
+        let x = (move v) else { text(9) }
+        expect x.len > 10
+        v = may(i)
+    }
+}
+
+test "propagate" {
+    provide Alloc = Heap {}
+    var v = may(2)
+    for i in 0..4 {
+        let x = (move v) else { v = may(i); continue }
+        expect x.len > 10
+        v = may(i)
+    }
+}
+
+test "for" {
+    provide Alloc = Heap {}
+    var v: Vec<String> = [text(1), text(2), text(3)]
+    for i in 0..4 {
+        for x in move v { if x.len > 3 { break } }
+        v = [text(i), text(4)]
+    }
+}
+
+test "for refilled within" {
+    provide Alloc = Heap {}
+    var v: Vec<String> = [text(1), text(2), text(3)]
+    var n = 0
+    for x in move v { v = [text(n)]; n += x.len; if n > 40 { break } }
+    expect n > 20
+}
+
+test "enum" {
+    provide Alloc = Heap {}
+    var v = way(1)
+    for i in 0..7 {
+        let n = match (move v) { One(s) => s.len, Two(_, l) => l.len, Three => 0 }
+        v = way(i)
+        expect n < 40
+    }
+}
+
+test "enum refilled in the arm" {
+    provide Alloc = Heap {}
+    var v = way(1)
+    var all = 0
+    for i in 0..7 {
+        match (move v) {
+            One(s) => { v = way(i + 1); all += s.len },
+            Two(s, _) => { v = way(i); all += s.len },
+            Three => { v = way(i) }
+        }
+    }
+    expect all > 40
+}
+
+test "is" {
+    provide Alloc = Heap {}
+    var v = way(1)
+    var all = 0
+    for i in 0..7 {
+        if (move v) is Two(s, _) { v = way(i); all += s.len } else { v = way(i + 2) }
+    }
+    expect all > 10
+}
+
+test "let else" {
+    provide Alloc = Heap {}
+    var v = way(1)
+    var all = 0
+    for i in 0..7 {
+        let Two(s, _) = move v else { v = way(i); continue }
+        v = way(i)
+        all += s.len
+    }
+    expect all > 10
+}
+
+test "let" {
+    provide Alloc = Heap {}
+    var v = t(1)
+    for i in 0..4 {
+        let T { a, .. } = move v
+        v = t(i)
+        expect a.is_some
+    }
+}
+
+test "part" {
+    provide Alloc = Heap {}
+    var v = t(1)
+    for i in 0..4 {
+        match (move v.a) { Some(_) => {}, None => {} }
+        if i > 1 { v.a = Some(text(i)) } else { v = t(i) }
+    }
+}
+
+test "copied" {
+    provide Alloc = Heap {}
+    var v = (text(1), text(2))
+    for i in 0..4 {
+        let (a, _) = move v
+        v = (move a, text(i))
+    }
+    expect v.0.len > 10
+}
+
+test "some way" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        var v = t(k)
+        if k > 1 { match (move v) { T { b, .. } => { expect b.len > 3 } } } else { let _ = move v }
+        if k % 2 == 0 { v = t(k) }
+    }
+}
+
+test "all dead" {
+    provide Alloc = Heap {}
+    var v = t(1)
+    match (move v) { T { n: x, .. } => {} }
+    if t(5).n == 5 { v = t(2) }
+}
+
+test "in a loop" {
+    provide Alloc = Heap {}
+    var v = t(1)
+    for i in 0..5 {
+        match (move v) { T { n: x, .. } => {} }
+        v = t(2)
+    }
+}
+
+test "is, once" {
+    provide Alloc = Heap {}
+    var v = t(1)
+    if (move v) is T { n: x, .. } { expect x == 1 }
+    v = t(2)
+}
+
+test "let without what follows" {
+    provide Alloc = Heap {}
+    var v = t(1)
+    let T { n: x, .. } = move v
+    v = t(2)
+}
+
+test "lost" {
+    provide Alloc = Heap {}
+    var v = t(1)
+    (move v)
+    v = t(2)
+}
+
+test "underscore" {
+    provide Alloc = Heap {}
+    var v = t(1)
+    let _ = move v
+    v = t(2)
+}
+
+test "field" {
+    provide Alloc = Heap {}
+    var v = t(1)
+    let n = (move v).b.len
+    v = t(2)
+}
+
+test "one" {
+    provide Alloc = Heap {}
+    var v = t(1)
+    match (move v) { T { n: x, .. } => {} }
+    v = t(2)
+}
+
+test "two" {
+    provide Alloc = Heap {}
+    let v = t(1)
+    match (move v) { T { n: x, .. } => { expect x == 1 } }
+}
+
+test "three" {
+    provide Alloc = Heap {}
+    var v = t(1)
+    let w = move v
+    v = t(2)
+}
+
+test "four" {
+    provide Alloc = Heap {}
+    var v = t(1)
+    match (move v) { w => {} }
+    v = t(2)
+}
+
+test "five" {
+    provide Alloc = Heap {}
+    var v = t(1)
+    match (move v) { T { n: x, b, .. } => {} }
+    v = t(2)
+}
+
+test "six" {
+    provide Alloc = Heap {}
+    var v = t(1)
+    match (move v) { _ => {} }
+    v = t(2)
+}

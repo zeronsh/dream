@@ -111,6 +111,7 @@ pub struct Run {
     pub given: Set,
     pub filled: Set,
     pub begun: Vec<Val>,
+    pub away: Vec<LocalId>,
     pub lent: Vec<Set>,
     pub homes_of_params: Vec<(u32, Set)>,
     pub body: Flow,

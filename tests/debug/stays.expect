@@ -12,7 +12,9 @@ stays.dream:101:28: warning W0526: the memory of an error that is ignored here, 
   also at 102:13, 104:9
 stays.dream:119:9: warning W0526: the memory of a closure in `held` is not given back to the `Heap` before that ends
 stays.dream:120:9: warning W0526: the memory of a closure in `some` is not given back to the `Heap` before that ends
-17 warnings
+stays.dream:133:9: warning W0526: the memory of what `a` gets here, a `String`, is not given back to the `Heap` before that ends
+stays.dream:138:13: warning W0526: the memory of what `b` gets here, a `String`, is not given back to the `Heap` before that ends
+19 warnings
 --- exit status 0
 $ test stays.dream
 FAILED texts nobody owns
@@ -34,5 +36,7 @@ FAILED errors that nobody looks at
   stays.dream:8: 3 blocks made here and never given back, 57 bytes
 FAILED closures inside of something
   stays.dream:8: 2 blocks made here and never given back, 38 bytes
-1 passed, 7 failed
+FAILED what a closure puts where something was taken
+  stays.dream:8: 2 blocks made here and never given back, 38 bytes
+1 passed, 8 failed
 --- exit status 1

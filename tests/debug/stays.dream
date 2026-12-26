@@ -122,3 +122,29 @@ test "closures inside of something" {
     expect (held.run)() == plain()
     expect some.is_some
 }
+
+fn deep(f: fn() -> usize, n: usize) -> usize { if n == 0 { f() } else { deep(f, n - 1) } }
+
+test "what a closure puts where something was taken" {
+    provide Alloc = Heap {}
+    var (a, b, c) = (text(1), text(2), text(3))
+    let taken = [move a, move b, move c]
+    var f = || {
+        a = text(4)
+        a.len
+    }
+    let n = deep(
+        || {
+            b = text(5)
+            b.len
+        },
+        3
+    )
+    c = text(6)
+    var g = || {
+        c = text(7)
+        c.len
+    }
+    expect f() + g() == n * 2
+    expect taken.len == 3
+}

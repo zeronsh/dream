@@ -201,11 +201,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn parts_left(&self, l: LocalId) -> Vec<(Vec<u32>, Var)> {
         self.frames[self.fr].parts.iter().filter(|p| p.local == l).map(|p| (p.path.clone(), p.alive)).collect()
     }
-    pub fn dispose_left(&mut self, l: LocalId, e: ExprId, place: Place, lay: Lay) {
+    pub fn dispose_left(&mut self, l: LocalId, e: ExprId, place: Place, lay: Lay) -> bool {
         let (parts, at) = (self.parts_left(l), self.fields_to(e));
-        if !parts.is_empty() || self.frames[self.fr].alive.contains_key(&l) {
+        let is_followed = !parts.is_empty() || self.frames[self.fr].alive.contains_key(&l);
+        if is_followed {
             self.if_alive(l, |s| s.dispose_kept(place, lay, &at, &parts));
         }
+        is_followed
     }
     pub fn drop_local(&mut self, l: LocalId) {
         let parts = self.parts_left(l);

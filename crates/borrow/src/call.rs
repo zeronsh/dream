@@ -1563,6 +1563,8 @@ impl<'a> Checker<'a> {
             self.report_lost_capture(*l, self.span(e));
         }
         let knows_its_caller = given.is_some();
+        let is_away = |l: &LocalId| !self.s.state.cells[l.0 as usize].gone.is_empty();
+        let away: Vec<LocalId> = if owned || self.homes.is_none() { vec![] } else { closure.captures.iter().map(|q| q.local).filter(is_away).collect() };
         let mut log = vec![];
         let mut value = Val::NONE;
         let mut error = Val::NONE;
@@ -1591,6 +1593,7 @@ impl<'a> Checker<'a> {
                 given: Set::EMPTY,
                 filled: Set::EMPTY,
                 begun: vec![],
+                away: away.clone(),
                 lent: vec![],
                 homes_of_params: vec![],
                 body: body.clone(),
