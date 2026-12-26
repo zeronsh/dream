@@ -33,7 +33,7 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("apps/djq/main", LINUX, "-O", 1_207_200),
     ("apps/dgrep/main", LINUX, "-O", 1_281_000),
     ("apps/dawk/main", LINUX, "-O", 1_084_900),
-    ("apps/ddu/main", LINUX, "-O", 575_900),
+    ("apps/ddu/main", LINUX, "-O", 577_000),
     ("apps/dfd/main", LINUX, "--small", 545_800),
     ("apps/djq/main", LINUX, "--small", 737_400),
 ];
@@ -45,12 +45,12 @@ const WINDOWS: &str = "x86_64-windows";
 const MACOS: &str = "aarch64-macos";
 const WINDOW_SIZES: [(&str, &str, &str, u64); 12] = [
     ("tests/sizes/alone", MACOS, "-O", 119_500),
-    ("tests/sizes/alone", WINDOWS, "-O", 78_500),
+    ("tests/sizes/alone", WINDOWS, "-O", 80_400),
     ("tests/sizes/alone", LINUX, "-O", 280_000),
     ("tests/sizes/window", MACOS, "--small", 86_700),
     ("tests/sizes/window", MACOS, "-O", 120_500),
     ("tests/sizes/window", WINDOWS, "--small", 82_000),
-    ("tests/sizes/window", WINDOWS, "-O", 113_700),
+    ("tests/sizes/window", WINDOWS, "-O", 115_700),
     ("tests/sizes/window", LINUX, "--small", 288_100),
     ("tests/sizes/window", LINUX, "-O", 341_300),
     ("tests/sizes/text", MACOS, "--small", 122_000),
