@@ -77,8 +77,9 @@ pub struct Shared<'p> {
     pub total: Mutex<FxHashMap<DefId, crate::law::Answer>>,
     pub any_invariant: bool,
     pub any_ghost: bool,
-    pub lending: Mutex<FxHashMap<DefId, bool>>,
-    pub handing_out: Mutex<FxHashMap<DefId, bool>>,
+    pub lending: Arc<Mutex<FxHashMap<DefId, bool>>>,
+    pub handing_out: Arc<Mutex<FxHashMap<DefId, bool>>>,
+    pub of_modules: Arc<OnceLock<FxHashMap<DefId, Vec<DefId>>>>,
     pub staying: Mutex<FxHashMap<DefId, bool>>,
     pub std_modules: Arc<OnceLock<Vec<DefId>>>,
     pub values: Arc<OnceLock<dream_lower::Values>>,
@@ -211,7 +212,7 @@ impl<'p> Shared<'p> {
     }
     fn within(wide: &'p Shared<'p>, within: Within<'p>, (any_invariant, any_ghost): (bool, bool)) -> Shared<'p> {
         let empty = Shared::empty(wide.p, wide.ids.clone());
-        Shared { within: Some(within), any_invariant, any_ghost, demands: wide.demands.clone(), own: wide.own.clone(), shared: wide.shared.clone(), conditions: wide.conditions.clone(), std_modules: wide.std_modules.clone(), values: wide.values.clone(), tables: wide.tables.clone(), before: wide.before.clone(), ..empty }
+        Shared { within: Some(within), any_invariant, any_ghost, demands: wide.demands.clone(), own: wide.own.clone(), shared: wide.shared.clone(), conditions: wide.conditions.clone(), std_modules: wide.std_modules.clone(), lending: wide.lending.clone(), handing_out: wide.handing_out.clone(), of_modules: wide.of_modules.clone(), values: wide.values.clone(), tables: wide.tables.clone(), before: wide.before.clone(), ..empty }
     }
     pub fn new(p: &'p Program) -> Shared<'p> {
         Shared::with(p, Shared::any(p))
@@ -246,7 +247,7 @@ impl<'p> Shared<'p> {
         Shared { any_invariant, any_ghost, ..Shared::empty(p, ids) }
     }
     fn empty(p: &'p Program, ids: Ids) -> Shared<'p> {
-        Shared { p, within: None, any_invariant: false, any_ghost: false, lending: Mutex::default(), handing_out: Mutex::default(), staying: Mutex::default(), std_modules: Arc::default(), values: Arc::default(), tables: Arc::new(Slots::new(p.defs.len())), runs: RwLock::default(), ids, infos: Slots::new(p.defs.len()), demands: Arc::new(Slots::new(p.defs.len())), own: Arc::new(Slots::new(p.defs.len())), shared: Arc::default(), lawful: Mutex::default(), terminates: Mutex::default(), total: Mutex::default(), conditions: Arc::default(), before: None }
+        Shared { p, within: None, any_invariant: false, any_ghost: false, lending: Arc::default(), handing_out: Arc::default(), of_modules: Arc::default(), staying: Mutex::default(), std_modules: Arc::default(), values: Arc::default(), tables: Arc::new(Slots::new(p.defs.len())), runs: RwLock::default(), ids, infos: Slots::new(p.defs.len()), demands: Arc::new(Slots::new(p.defs.len())), own: Arc::new(Slots::new(p.defs.len())), shared: Arc::default(), lawful: Mutex::default(), terminates: Mutex::default(), total: Mutex::default(), conditions: Arc::default(), before: None }
     }
     pub fn settled(&self) -> Option<&'p Settled> {
         self.before.as_ref().and_then(|b| b.settled)

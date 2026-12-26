@@ -603,6 +603,16 @@ impl<'p> Shared<'p> {
         }
         false
     }
+    fn functions_in(&self, home: DefId) -> impl Iterator<Item = &FnSig> {
+        let of_modules = self.of_modules.get_or_init(|| {
+            let mut all: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+            for f in self.p.fns.keys() {
+                all.entry(self.p.module_of(*f)).or_default().push(*f);
+            }
+            all
+        });
+        of_modules.get(&home).into_iter().flatten().map(|f| &self.p.fns[f])
+    }
     pub fn lends_views(&self, d: DefId) -> bool {
         let home = self.p.module_of(d);
         note(Read::around(home));
@@ -610,8 +620,8 @@ impl<'p> Shared<'p> {
             let shows = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::View(_) | TyKind::MutRef(_) | TyKind::Slice(_) | TyKind::Str));
             let holds = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Adt(d, _) if self.raw_promises(d).is_some() && self.p.module_of(d) == home));
             let given = |bounds: &[Bound], t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Fn(f) if f.params.iter().any(|(m, t)| *m == Mode::Mut || shows(*t) || !resolve::is_copy_in(self.p, bounds, *t))));
-            let functions = self.p.fns.iter().filter(|(f, s)| self.p.module_of(**f) == home && s.params.iter().any(|x| holds(x.ty)));
-            functions.map(|(_, s)| s).any(|s| shows(s.ret) || s.params.iter().any(|x| given(&s.generics.bounds, x.ty)))
+            let mut functions = self.functions_in(home).filter(|s| s.params.iter().any(|x| holds(x.ty)));
+            functions.any(|s| shows(s.ret) || s.params.iter().any(|x| given(&s.generics.bounds, x.ty)))
         })
     }
     pub fn hands_out(&self, d: DefId) -> bool {
@@ -623,7 +633,7 @@ impl<'p> Shared<'p> {
             let home = self.p.module_of(d);
             let others = |t: Ty| self.holds(t, &|x| x != d && self.p.is_handle(x));
             let given = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Fn(f) if f.params.iter().any(|(_, t)| others(*t))));
-            self.p.fns.iter().filter(|(f, _)| self.p.module_of(**f) == home).any(|(_, s)| {
+            self.functions_in(home).any(|s| {
                 let speaks = s.params.iter().filter(|x| x.mode != Mode::Move).map(|x| x.ty).chain([s.ret]).any(|t| self.holds(t, &|x| x == d));
                 speaks && (others(s.ret) || s.params.iter().any(|x| x.mode == Mode::Mut && others(x.ty) || given(x.ty)))
             })
