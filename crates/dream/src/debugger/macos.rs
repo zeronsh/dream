@@ -56,6 +56,7 @@ const PAGE: u64 = 16 << 10;
 const REGION_BASIC: i32 = 9;
 const LONGEST_PATH: usize = 4096;
 const START: &str = "_start";
+const GREETING: u32 = 0xd420_0000 | 0x5ca3 << 5;
 const ERROR_STREAM: u64 = 2;
 
 unsafe extern "C" {
@@ -368,6 +369,11 @@ fn path_of(pid: i32) -> Vec<u8> {
     path
 }
 
+fn greets(s: &Stop) -> bool {
+    let mut there = [0; 4];
+    s.exception == BREAKPOINT && dream_lower::Memory::read(&Memory { task: s.task }, registers(s.id).pc(), &mut there) && u32::from_le_bytes(there) == GREETING
+}
+
 fn runs_the_program(s: &Stop) -> bool {
     s.pid == PROGRAM.load(Relaxed) || first_address(s.task) == IMAGE + slide() && PATH.get() == Some(&path_of(s.pid))
 }
@@ -460,6 +466,14 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
         }
         if !threads.contains(&id) {
             threads.push(id);
+        }
+        if greets(&stop) {
+            watcher.started_again(id);
+            let mut r = registers(id);
+            r.set_pc(r.pc() + size_of_val(&GREETING) as u64);
+            set_registers(id, &r);
+            stop.go_on(HANDLED);
+            continue;
         }
         let pc = registers(id).pc();
         if stop.exception == BREAKPOINT

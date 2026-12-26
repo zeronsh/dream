@@ -17,7 +17,7 @@ impl Breaks {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn set_all_again(&self, memory: &Memory) {
         let mut there = [0; BREAK.len()];
         for (at, old) in &self.replaced {

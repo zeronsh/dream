@@ -3531,6 +3531,115 @@ fn spawn_first(plan: Launch, doing: usize, how: usize) -> isize {
     }
 }
 
+asm arm64 fn greet_on_arm() {
+    brk 0x5ca3
+}
+
+pub fn greet_the_debugger() {
+    if on_arm() { greet_on_arm() }
+}
+
+pub const WORDS_FOR_WORKERS: str = "DREAM_WORKER="
+
+pub enum NotAgain {
+    IsReplaced
+    IsForbidden
+    HasNoFile
+    HasNoRoom
+}
+
+pub struct Handed {
+    section: usize
+    log: usize
+    worker: usize
+}
+
+pub const HEAD_OF_PROGRAM: usize = 4096
+
+pub fn mark_of(head: [u32]) -> [u32; 4] {
+    const MARK: u32 = 27
+    var at = 8usize
+    while at + 6 <= head.len && head[at] != 0 {
+        if head[at] == MARK { return [head[at + 2], head[at + 3], head[at + 4], head[at + 5]] }
+        let size = head[at + 1] as usize / 4
+        if size < 2 || size > head.len { break }
+        at += size
+    }
+    [0; 4]
+}
+
+pub fn image_around(at: usize) -> usize {
+    var about = [0usize; 4]
+    let into = addr_of_mut(mut about)
+    c_call("dladdr", at, into.address(), 0, 0, 0, 0)
+    into.load()[1]
+}
+
+fn is_still(path: usize, mark: [u32; 4]) -> bool {
+    let file = open(path, 0, 0, 0x100_0000, 0)
+    if file < 0 { return false }
+    defer close(file as usize)
+    var head = [0u32; HEAD_OF_PROGRAM]
+    let into = addr_of_mut(mut head)
+    let size = read_from(file as usize, into.address(), HEAD_OF_PROGRAM * 4, 0)
+    size > 0 && mark_of(into.load()) == mark
+}
+
+pub fn start_again(
+    words: usize,
+    environment: [usize],
+    mark: [u32; 4],
+    given: Handed
+) -> Result<isize, NotAgain> {
+    const LONGEST: usize = 4096
+    const FULL: i32 = 35
+    const NO_MEMORY: i32 = 12
+    const NOT_THERE: i32 = 2
+    var place: Space<u8, LONGEST> = Space.new()
+    let path = place.start().address()
+    var size = [LONGEST as u32]
+    if c_call("_NSGetExecutablePath", path, addr_of_mut(mut size).address(), 0, 0, 0, 0) as i32 !=
+        0
+    {
+        return Err(IsForbidden)
+    }
+    if !is_still(path, mark) { return Err(IsReplaced) }
+    var text = [0u8; 48]
+    var n = 0usize
+    for b in WORDS_FOR_WORKERS.bytes() {
+        text[n] = b
+        n += 1
+    }
+    for word in [given.section, given.log, given.worker] {
+        for i in 0..8usize {
+            text[n] = b'a' + (word >> (28 - i * 4) & 15) as u8
+            n += 1
+        }
+    }
+    let count = environment.len
+    let bytes = (count + 2) * size_of<usize>()
+    let room = map_private(bytes)
+    if failed(room) { return Err(HasNoRoom) }
+    defer unmap(room as usize, bytes)
+    let all = int_to_ptr<usize>(room as usize)
+    for i in 0..count { all.add(i).store(environment[i]) }
+    all.add(count).store(slice_ptr(text).address())
+    all.add(count + 1).store(0)
+    var actions = [0usize]
+    let doing = addr_of_mut(mut actions).address()
+    c_call("posix_spawn_file_actions_init", doing, 0, 0, 0, 0, 0)
+    defer c_call("posix_spawn_file_actions_destroy", doing, 0, 0, 0, 0, 0)
+    for file in [given.section, given.log] { give_to_child(doing, file, file) }
+    var child = [0i32; 2]
+    let into = addr_of_mut(mut child)
+    match c_call("posix_spawn", into.address(), path, doing, 0, words, all.address()) as i32 {
+        0 => Ok(into.load()[0] as isize)
+        FULL | NO_MEMORY => Err(HasNoRoom)
+        NOT_THERE => Err(IsReplaced)
+        _ => Err(IsForbidden)
+    }
+}
+
 fn launch_on_screen_of_macos(launch: ptr<Launch>) -> isize
     requires lent(launch, 1)
 {

@@ -197,6 +197,43 @@ fn tests_go_on_after_more_crashes_than_there_are_workers() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn tests_go_on_when_their_program_cannot_be_started_again() {
+    const NOTE: &str = "note: the tests run in copies of this process, because the program cannot be started again: ";
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("not-again");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let rest: String = (0..20).map(|i| format!("test \"{i}\" {{ {} }}\n", if i % 4 == 3 { "panic(\"no\")" } else { "looks_around()" })).collect();
+    let around = "use std.os.IoError\n\nfn main() {}\n\nfn looks_around()\n    needs Env, Fs, Alloc\n{\n    expect Env.get(\"DREAM_WORKER\") is None && Env.get(\"DREAM_JOBS\") is Some(_)\n    expect try Fs.load(\"here.txt\") is Ok(_)\n}\n\n";
+    std::fs::write(dir.join("here.txt"), "here").unwrap();
+    std::fs::write(dir.join("other.dream"), "fn main()\n    needs Out\n{\n    Out.println(\"another program\")\n}\n").unwrap();
+    std::fs::write(dir.join("more.dream"), "fn main() {}\ntest \"another test\" { expect true }\n").unwrap();
+    let told = |line: &str| ran(&dir, line);
+    for (name, first, why) in [
+        ("stays", "expect true", None),
+        ("removed", "Fs.remove(\"removed\")?", Some("its file is no longer the one that was started")),
+        ("replaced", "Fs.rename(\"other\", \"replaced\")?", Some("its file is no longer the one that was started")),
+        ("exchanged", "Fs.rename(\"more\", \"exchanged\")?", Some("its file is no longer the one that was started")),
+    ] {
+        assert!(told("build other.dream -o other").ends_with("exit status 0\n") && told("test --no-run more.dream -o more").ends_with("exit status 0\n"));
+        std::fs::write(dir.join(format!("{name}.dream")), format!("{around}fn begins()\n    needs Fs, Alloc\n    fails IoError\n{{\n    {first}\n}}\n\ntest \"first\" {{ expect try begins() is Ok(_) }}\n\n{rest}")).unwrap();
+        let said = told(&format!("test -j1 {name}.dream -o {name}"));
+        assert!(said.ends_with("16 passed, 5 failed\n--- exit status 1\n") && !said.contains("another"), "{name}: {said}");
+        assert_eq!(said.matches(NOTE).count(), why.is_some() as usize, "{name}: {said}");
+        assert!(why.is_none_or(|w| said.contains(&format!("{NOTE}{w}. "))), "{name}: {said}");
+    }
+    let program = dir.join("stays").display().to_string();
+    let not_again = format!("(deny process-exec* (require-all (literal \"{program}\") (process-path \"{program}\")))");
+    for (rule, why) in [(not_again.as_str(), Some("the system does not allow it")), ("(deny file-write* (subpath \"/private/tmp\"))", Some("there is no place for a temporary file")), ("(deny process-fork)", None)] {
+        let o = Command::new("/usr/bin/sandbox-exec").args(["-p", &format!("(version 1)(allow default){rule}"), "./stays", "0", "1"]).env("DREAM_JOBS", "1").current_dir(&dir).output().unwrap();
+        let said = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(said.matches(NOTE).count(), why.is_some() as usize, "{rule}: {said}");
+        assert!(why.is_none_or(|w| said.contains(&format!("{NOTE}{w}. "))), "{rule}: {said}");
+    }
+}
+
+#[test]
 #[cfg(any(target_os = "linux", target_os = "freebsd", windows, all(target_os = "macos", target_arch = "aarch64")))]
 fn endless_recursion_is_shortened() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("recursion");
@@ -379,6 +416,12 @@ fn a_program_built_before_std_was_laid_aside_is_explained_after() {
     assert!(said.contains("in last(") && said.contains("i = 11"), "{said}");
 }
 
+#[cfg(target_os = "macos")]
+fn running(program: &Path) -> Vec<i32> {
+    let found = Command::new("/usr/bin/pgrep").arg("-f").arg(format!("^{}", program.display())).output().unwrap();
+    String::from_utf8_lossy(&found.stdout).lines().filter_map(|l| l.parse().ok()).collect()
+}
+
 #[cfg(target_os = "linux")]
 fn running(program: &Path) -> Vec<i32> {
     let all = std::fs::read_dir("/proc").unwrap().flatten();
@@ -387,7 +430,7 @@ fn running(program: &Path) -> Vec<i32> {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn tests_that_are_stopped_from_outside_leave_no_program_behind() {
     use std::os::unix::process::CommandExt;
     unsafe extern "C" {
@@ -410,7 +453,7 @@ fn tests_that_are_stopped_from_outside_leave_no_program_behind() {
             std::thread::sleep(Duration::from_millis(5));
         }
         std::thread::sleep(Duration::from_millis(round * 3));
-        for signal in [15, 18] {
+        for signal in [15, if cfg!(target_os = "macos") { 19 } else { 18 }] {
             unsafe { kill(-(child.id() as i32), signal) };
         }
         let start = Instant::now();

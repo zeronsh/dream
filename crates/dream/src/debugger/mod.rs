@@ -141,7 +141,7 @@ impl Watcher for Observer<'_> {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     fn started_again(&mut self, pid: i32) {
         if let Some(memory) = Memory::of(pid) {
             self.breaks.set_all_again(&memory);

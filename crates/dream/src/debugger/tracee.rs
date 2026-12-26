@@ -22,7 +22,7 @@ pub enum Stepped {
 
 pub trait Watcher {
     fn started(&mut self, _pid: i32) {}
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     fn started_again(&mut self, _pid: i32) {}
     fn crashed(&mut self, _pid: i32, _signal: i32) {}
     fn trapped(&mut self, _pid: i32) -> Option<Stepped> {

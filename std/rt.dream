@@ -7,12 +7,13 @@ use std.host.{
     memory_of_the_host
 }
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, int_to_ptr, on_android,
-    on_bare, on_bsd, on_freebsd, on_macos, on_wasm, on_web, on_windows, simd_eq, simd_load,
-    simd_mask, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, watch_table
+    addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, fn_addr, int_to_ptr,
+    on_android, on_arm, on_bare, on_bsd, on_freebsd, on_ios, on_macos, on_wasm, on_web, on_windows,
+    simd_eq, simd_load, simd_mask, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr,
+    trap, watch_table
 }
 use std.leaks.MAKER_WORD
-use std.memory.{aligned_to, mine, ready}
+use std.memory.{aligned_to, lasting, mine, ready}
 use std.room.Space
 use std.sys
 use std.traits.max
@@ -591,6 +592,17 @@ struct Tests {
     next: ptr<usize>,
     status: ptr<u8>,
     logs: ptr<usize>
+    mark: ptr<[u32; 4]>
+    only_copies: ptr<usize>
+    is_watched: ptr<usize>
+    arrived: ptr<u8>
+    invariant lasting(next, 2) &&
+        lasting(status, names.len) &&
+        lasting(logs, names.len * 3) &&
+        lasting(mark, 1) &&
+        lasting(only_copies, 1) &&
+        lasting(is_watched, 1) &&
+        lasting(arrived, MOST_TEST_WORKERS)
 }
 
 fn tests_at(shared: usize, names: [str]) -> Tests {
@@ -598,15 +610,125 @@ fn tests_at(shared: usize, names: [str]) -> Tests {
         names,
         wanted: args(),
         next: int_to_ptr<usize>(shared),
+        mark: int_to_ptr<[u32; 4]>(shared + 16),
+        only_copies: int_to_ptr<usize>(shared + 32),
+        is_watched: int_to_ptr<usize>(shared + 40),
         logs: int_to_ptr<usize>(shared + 64),
-        status: int_to_ptr<u8>(shared + 64 + names.len * 24)
+        status: int_to_ptr<u8>(shared + 64 + names.len * 24),
+        arrived: int_to_ptr<u8>(shared + 64 + names.len * 25)
     }
 }
 
-fn start_worker(all: Tests, run: fn(usize), log: usize, section: usize) -> isize {
+const NO_ROOM: isize = -11
+const IS_AWAITED: u8 = 1
+const HAS_ARRIVED: u8 = 2
+const LOST: u8 = 3
+
+fn mark_of_program() -> [u32; 4] {
+    let image = sys.image_around(fn_addr(mark_of_program))
+    if image == 0 || image % 4 != 0 { return [0; 4] }
+    sys.mark_of(slice_from_raw(int_to_ptr<u32>(image), sys.HEAD_OF_PROGRAM))
+}
+
+fn is_watched() -> bool {
+    const BREAK: u32 = 0xd420_0000 | 0x5ca2 << 5
+    let at = fn_addr(expect_failed)
+    on_arm() && at % 4 == 0 && int_to_ptr<u32>(at).load() == BREAK
+}
+
+fn starts_anew() -> bool { on_macos() && !on_ios() }
+
+fn begins_anew(all: Tests) -> bool {
+    starts_anew() && all.only_copies.load() == 0
+}
+
+fn tell_of_copies(why: sys.NotAgain) {
+    let why = match why {
+        IsReplaced => "its file is no longer the one that was started"
+        IsForbidden => "the system does not allow it"
+        HasNoFile => "there is no place for a temporary file"
+        HasNoRoom => "there is no room for another process"
+    }
+    write_err("note: the tests run in copies of this process, because the program cannot be started again: {why}. Some services of macOS do not answer such copies, for example the one that compiles shaders\n")
+}
+
+fn share_among_workers(bytes: usize) -> (isize, usize) {
+    if on_windows() { return windows.share_with_workers(bytes) }
+    if starts_anew() {
+        let section = sys.memory_file(slice_ptr(str_bytes("tests\0")).address())
+        if section >= 0 {
+            if sys.cut(section as usize, bytes) >= 0 {
+                let shared = sys.share_file(bytes, section as usize)
+                if !sys.failed(shared) { return (shared, section as usize) }
+            }
+            sys.close(section as usize)
+        }
+    }
+    (sys.map_shared(bytes), 0)
+}
+
+fn environment() -> [usize] {
+    let block = env_block()
+    var count = 0usize
+    while block.add(count).load() != 0 { count += 1 }
+    slice_from_raw(block, count)
+}
+
+fn handed_over() -> Option<sys.Handed> {
+    let all = environment()
+    if all.len == 0 { return None }
+    let Some(text) = text_of_system(all[all.len - 1]).strip_prefix(sys.WORDS_FOR_WORKERS) else {
+        return None
+    }
+    if text.len != 24 { return None }
+    var words = [0usize; 3]
+    for i in 0..24usize {
+        let digit = text.bytes()[i] -% b'a'
+        if digit > 15 { return None }
+        words[i / 8] = words[i / 8] << 4 | digit as usize
+    }
+    env_block().add(all.len - 1).store(0)
+    Some(sys.Handed { section: words[0], log: words[1], worker: words[2] })
+}
+
+fn work_if_started_for_it(names: [str], run: fn(usize), bytes: usize) {
+    let Some(given) = handed_over() else { return }
+    let shared = sys.share_file(bytes, given.section)
+    sys.close(given.section)
+    if sys.failed(shared) { exit(0) }
+    let all = tests_at(shared as usize, names)
+    if all.mark.load() != mark_of_program() || given.worker >= MOST_TEST_WORKERS { exit(0) }
+    share_points()
+    if all.is_watched.load() != 0 { sys.greet_the_debugger() }
+    all.arrived.add(given.worker).store(HAS_ARRIVED)
+    test_worker(all, run, given.log)
+}
+
+fn start_worker(all: Tests, run: fn(usize), log: usize, section: usize, worker: usize) -> isize
+    requires worker < MOST_TEST_WORKERS
+{
     if on_windows() { return windows.start_worker(section, log) }
+    var copied_for: Option<sys.NotAgain> = None
+    if begins_anew(all) {
+        let given = sys.Handed { section, log, worker }
+        let started = if all.arrived.add(worker).load() == LOST {
+            Err(sys.NotAgain.IsReplaced)
+        } else if section == 0 || log == 2 {
+            Err(sys.NotAgain.HasNoFile)
+        } else {
+            all.arrived.add(worker).store(IS_AWAITED)
+            sys.start_again(entry_stack().address() + 8, environment(), all.mark.load(), given)
+        }
+        match started {
+            Ok(child) => return child
+            Err(HasNoRoom) if worker > 0 => return NO_ROOM
+            Err(why) => copied_for = Some(why)
+        }
+        all.only_copies.store(1)
+    }
     let child = sys.fork()
     if child == 0 { test_worker(all, run, log) }
+    if child > 0 && copied_for is Some(why) { tell_of_copies(why) }
     child
 }
 
@@ -753,22 +875,24 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
         let (shared, log, _) = windows.given_to_worker()
         if shared != 0 { test_worker(tests_at(shared, names), run, log) }
     }
-    share_points()
     let bytes = 4096 + names.len * 32
-    let (shared, section) = if on_windows() {
-        windows.share_with_workers(bytes)
-    } else {
-        (sys.map_shared(bytes), 0)
-    }
+    if starts_anew() { work_if_started_for_it(names, run, bytes) }
+    share_points()
+    let (shared, section) = share_among_workers(bytes)
     if sys.failed(shared) { panic("out of memory") }
     let all = tests_at(shared as usize, names)
+    if starts_anew() {
+        all.mark.store(mark_of_program())
+        all.is_watched.store(is_watched() as usize)
+    }
     let most = if is_set("DREAM_FUZZ=") || is_set("DREAM_ORDERS=") { 1 } else { MOST_TEST_WORKERS }
     let workers = min(min(jobs_of_tests(), names.len), most)
     var children = [0isize; MOST_TEST_WORKERS]
     var logs = [2usize; MOST_TEST_WORKERS]
     for w in 0..workers {
+        if w > 0 && atomic_load(all.next) >= names.len { break }
         logs[w] = new_log()
-        let child = start_worker(all, run, logs[w], section)
+        let child = start_worker(all, run, logs[w], section, w)
         if child < 0 {
             if w == 0 { run_waiting_tests(all, run, 2) }
             break
@@ -790,9 +914,13 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
         for w in 0..workers {
             if children[w] != child { continue }
             children[w] = 0
-            if addr_of(code).load() == 0 { break }
+            if begins_anew(all) && all.arrived.add(w).load() == IS_AWAITED {
+                all.arrived.add(w).store(LOST)
+            } else if addr_of(code).load() == 0 {
+                break
+            }
             let end = end_of_file(logs[w])
-            for i in 0..names.len {
+            for i in 0..all.names.len {
                 let place = all.logs.add(i * 3)
                 let state = all.status.add(i).load()
                 let unfinished =
@@ -803,7 +931,7 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
                 }
             }
             if atomic_load(all.next) >= names.len { break }
-            children[w] = start_worker(all, run, logs[w], section)
+            children[w] = start_worker(all, run, logs[w], section, w)
             break
         }
     }
@@ -812,7 +940,7 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
     var unchanged = 0usize
     let is_noted = is_set("DREAM_TESTED=")
     let json = wants_json()
-    for i in 0..names.len {
+    for i in 0..all.names.len {
         let state = all.status.add(i).load()
         if is_noted { write_bytes(RESULTS_FILE, [state]) }
         if state == TEST_PASSED { passed += 1 }

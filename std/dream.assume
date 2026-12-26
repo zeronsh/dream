@@ -176,6 +176,7 @@ outside std.runloop: calloc@c
 outside std.runloop: pthread_main_np@c
 outside std.runloop: std.c.foreign fn(..) -> R.at
 outside std.sim: call_code
+outside std.sys: _NSGetExecutablePath
 outside std.sys: __errno
 outside std.sys: __errno_location
 outside std.sys: __error
@@ -196,6 +197,7 @@ outside std.sys: acl_get_file
 outside std.sys: acl_init
 outside std.sys: acl_set_file
 outside std.sys: asm cache_lines_on_arm d795f1b1
+outside std.sys: asm greet_on_arm 93d3c069
 outside std.sys: asm renew_on_arm 7b0f54e3
 outside std.sys: bind
 outside std.sys: call_addr
@@ -207,6 +209,7 @@ outside std.sys: close_range
 outside std.sys: confstr
 outside std.sys: connect
 outside std.sys: copy_file_range
+outside std.sys: dladdr
 outside std.sys: dup2
 outside std.sys: execve
 outside std.sys: exit
@@ -2744,12 +2747,19 @@ std.rt.c_bytes: within(p, n)
 std.rt.entry_stack: aligned(ptr_load(ptr_add(thread_ptr(), ENTRY_STACK_WORD)))
 std.rt.env_block: ready(stack, 1)
 std.rt.env_block: within(stack, ptr_load(stack) + 2)
+std.rt.environment: ready(block, count)
+std.rt.environment: ready(ptr_add(block, count), 1)
+std.rt.environment: within(block, count)
+std.rt.handed_over: inside(ptr_add(env_block(), all.len - 1), 1)
+std.rt.handed_over: within(env_block(), all.len - 1)
+std.rt.is_watched: ready(int_to_ptr(at), 1)
 std.rt.keep_blame: aligned(ptr_to_int(ptr_add(word, 1)))
 std.rt.keep_blame: apart(ptr_cast(ptr_add(word, 3)), slice_ptr(path), n)
 std.rt.keep_blame: inside(ptr_cast(ptr_add(word, 1)), 1)
 std.rt.map_memory: ensures aligned_to(result, 4096)
 std.rt.map_memory: ensures ready(int_to_ptr(result), bytes)
 std.rt.map_memory: ensures result != 0 && mine(int_to_ptr(result), bytes)
+std.rt.mark_of_program: ready(int_to_ptr(image), HEAD_OF_PROGRAM)
 std.rt.out_of_memory: apart(ptr_add(start, first.len + count), slice_ptr(str_bytes(last)), last.len)
 std.rt.out_of_memory: apart(ptr_add(start, first.len), ptr_add(slice_ptr(digits), at), count)
 std.rt.out_of_memory: apart(start, slice_ptr(str_bytes(first)), first.len)
@@ -2760,39 +2770,11 @@ std.rt.out_of_memory: is_text(room.filled(first.len + count + last.len))
 std.rt.remap_memory: ensures aligned_to(result, 4096)
 std.rt.remap_memory: ensures ready(int_to_ptr(result), new)
 std.rt.remap_memory: ensures result != 0 && mine(int_to_ptr(result), new)
-std.rt.run_tests: inside(ptr_add(all.status, i), 1)
-std.rt.run_tests: inside(ptr_add(place, 2), 1)
-std.rt.run_tests: ready(all.next, 1)
-std.rt.run_tests: ready(place, 1)
-std.rt.run_tests: ready(place, 1)
-std.rt.run_tests: ready(ptr_add(all.status, i), 1)
-std.rt.run_tests: ready(ptr_add(all.status, i), 1)
-std.rt.run_tests: ready(ptr_add(place, 1), 1)
-std.rt.run_tests: ready(ptr_add(place, 2), 1)
-std.rt.run_tests: ready(ptr_add(place, 2), 1)
-std.rt.run_tests: within(all.logs, i * 3)
-std.rt.run_tests: within(all.logs, i * 3)
-std.rt.run_tests: within(all.status, i)
-std.rt.run_tests: within(all.status, i)
-std.rt.run_tests: within(place, 2)
-std.rt.run_tests: within(place, 2)
-std.rt.run_waiting_tests: inside(place, 1)
-std.rt.run_waiting_tests: inside(ptr_add(place, 1), 1)
-std.rt.run_waiting_tests: inside(ptr_add(place, 2), 1)
-std.rt.run_waiting_tests: inside(status, 1)
-std.rt.run_waiting_tests: inside(status, 1)
-std.rt.run_waiting_tests: inside(status, 1)
-std.rt.run_waiting_tests: ready(all.next, 1) && inside(all.next, 1)
-std.rt.run_waiting_tests: ready(ptr_add(all.next, 1), 1)
-std.rt.run_waiting_tests: ready(status, 1)
-std.rt.run_waiting_tests: within(all.logs, i * 3)
-std.rt.run_waiting_tests: within(all.next, 1)
-std.rt.run_waiting_tests: within(all.status, i)
-std.rt.run_waiting_tests: within(place, 2)
 std.rt.setting: ready(ptr_add(block, i), 1)
 std.rt.setting: within(block, i)
 std.rt.settled: mine(int_to_ptr(at as usize + bytes), room - bytes)
 std.rt.share_points: inside(cover_table(), 1)
+std.rt.tests_at: Tests keeps `lasting(next, 2) && lasting(status, names.len) && lasting(logs, names.len * 3) && lasting(mark, 1) && lasting(only_copies, 1) && lasting(is_watched, 1) && lasting(arrived, MOST_TEST_WORKERS)` when built
 std.rt.tests_at: aligned(shared)
 std.rt.text_of_system: is_text(bytes)
 std.rt.text_of_system: ready(int_to_ptr(at), n)

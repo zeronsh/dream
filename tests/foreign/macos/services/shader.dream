@@ -1,0 +1,59 @@
+@trusted
+
+use std.c.Foreign
+use std.objc.{NSString, Object, Own, Problem, objc}
+
+foreign "Metal.framework" {
+    fn MTLCreateSystemDefaultDevice() -> ptr<MTLDevice>?
+}
+
+foreign "c" {
+    fn getpid() -> i32
+}
+
+objc! {
+    from "Metal.framework"
+
+    protocol MTLDevice {
+        fn newLibraryWithSource(self, source: view NSString, options: view Object?) -> Own<MTLLibrary>
+            fails Problem
+        fn newComputePipelineStateWithFunction(self, function: view MTLFunction) -> Own<MTLComputePipelineState>
+            fails Problem
+    }
+    protocol MTLLibrary {
+        fn newFunctionWithName(self, name: view NSString) -> Own<MTLFunction>?
+    }
+    protocol MTLFunction {}
+    protocol MTLComputePipelineState {}
+}
+
+fn compile() -> str
+    needs Foreign, Alloc
+{
+    let device = Own.of(MTLCreateSystemDefaultDevice() else { return "without" })
+    defer device.release()
+    let source =
+        NSString.of("kernel void k(device float* a [[buffer(0)]]) \{ a[0] = {getpid()}.0; \}")
+    defer source.release()
+    let library = device.get().newLibraryWithSource(source.get(), None) catch {
+        why => panic("library: {why}")
+    }
+    defer library.release()
+    let name = NSString.of("k")
+    defer name.release()
+    let function = library.get().newFunctionWithName(name.get()) else { panic("no function") }
+    defer function.release()
+    let made = device.get().newComputePipelineStateWithFunction(function.get()) catch {
+        why => panic("pipeline: {why}")
+    }
+    made.release()
+    "answered"
+}
+
+fn main()
+    needs Foreign, Alloc, Out
+{
+    Out.println(compile())
+}
+
+test "a shader is compiled" { expect compile() == "answered" }

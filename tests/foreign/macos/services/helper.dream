@@ -1,0 +1,71 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+use std.intrinsics.{addr_of, size_of}
+
+@ordered
+struct Block {
+    class: usize
+    flags: u32
+    unused: u32
+    invoke: foreign fn(ptr<Block>, ptr<u8>)
+    about: usize
+    zero: usize
+    size: usize
+}
+
+struct Connection {}
+
+foreign "ImageIO.framework" {
+    fn CGImageSourceGetTypeID() -> usize
+}
+
+foreign "c" {
+    let _NSConcreteGlobalBlock: u8
+    let _xpc_error_connection_invalid: u8
+    fn xpc_connection_create(name: CStr, queue: ptr<u8>?) -> ptr<Connection>
+    fn xpc_connection_set_event_handler(to: ptr<Connection>, handler: ptr<Block>)
+    fn xpc_connection_resume(connection: ptr<Connection>)
+    fn xpc_dictionary_create(keys: ptr<u8>?, values: ptr<u8>?, count: usize) -> ptr<u8>
+    fn xpc_connection_send_message_with_reply_sync(to: ptr<Connection>, message: ptr<u8>) -> ptr<u8>
+}
+
+foreign fn hears_nothing(block: ptr<Block>, event: ptr<u8>) {}
+
+fn ask() -> str
+    needs Foreign
+{
+    const STAYS: u32 = 1 << 28
+    if CGImageSourceGetTypeID() == 0 { return "without" }
+    var block = Block {
+        class: _NSConcreteGlobalBlock().address(),
+        flags: STAYS,
+        unused: 0,
+        invoke: hears_nothing,
+        about: 0,
+        zero: 0,
+        size: size_of<Block>()
+    }
+    let at = addr_of(block)
+    block.about = addr_of(block.zero).address()
+    let connection = xpc_connection_create("com.apple.ImageIOXPCService", None)
+    xpc_connection_set_event_handler(connection, at)
+    xpc_connection_resume(connection)
+    let answer = xpc_connection_send_message_with_reply_sync(
+        connection,
+        xpc_dictionary_create(None, None, 0)
+    )
+    if answer.address() == _xpc_error_connection_invalid().address() {
+        "without"
+    } else {
+        "answered"
+    }
+}
+
+fn main()
+    needs Foreign, Out
+{
+    Out.println(ask())
+}
+
+test "a helper of a framework answers" { expect ask() == "answered" }

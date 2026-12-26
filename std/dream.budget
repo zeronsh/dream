@@ -43,7 +43,7 @@ std.process 13
 std.ptr 2
 std.ring 27
 std.room 11
-std.rt 92
+std.rt 71
 std.runloop 8
 std.sample 7
 std.seal 2
