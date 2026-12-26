@@ -126,12 +126,14 @@ fn main(args: [str])
         defer kernel.close()
         var least = [u64.MAX; 2]
         var ends: [Vec<u32>; 2] = [values.clone(), values.clone()]
-        for _ in 0..TIMES {
+        for turn in 0..=TIMES {
             for way in 0usize..2 {
                 if alone == "dream" && way == 1 || alone == "hand" && way == 0 { continue }
-                gpu.write(mut into, blank)
-                gpu.write(mut held, blank[..few.len.min(blank.len)])
-                gpu.read(into, mut ends[way])
+                let is_compared = turn == 0
+                if is_compared {
+                    gpu.write(mut into, blank)
+                    gpu.write(mut held, blank[..few.len.min(blank.len)])
+                }
                 let start = Clock.now()
                 var work = gpu.begin().compute()
                 for _ in 0..runs {
@@ -163,8 +165,9 @@ fn main(args: [str])
                 }
                 work.end().send()
                 gpu.wait()
-                least[way] = least[way].min(Clock.now().since(start).as_micros() as u64)
-                if name == "spread" || name == "moved" {
+                if !is_compared {
+                    least[way] = least[way].min(Clock.now().since(start).as_micros() as u64)
+                } else if name == "spread" || name == "moved" {
                     gpu.read(into, mut ends[way])
                 } else {
                     gpu.read(held, mut ends[way][..few.len])
