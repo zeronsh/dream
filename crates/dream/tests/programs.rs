@@ -123,11 +123,30 @@ fn every_program_to_run_says_what_it_prints() {
     assert!(silent.is_empty(), "without an .expect these never run: {silent:?}");
 }
 
-#[test]
-fn programs() {
+fn programs_run(what: &str, mode: &str) {
     let all = [cases("tests/run", "dream", true), cases("tests/programs", "dream", true), cases("tests/guide", "dream", true), cases("examples", "dream", true)].concat();
     let all: Vec<PathBuf> = all.into_iter().filter(|p| !p.ends_with("examples/spineless/main.dream")).collect();
-    summarize("programs", &all, |path| runs_in_every_mode(path, &["build"], &["--debug", "--release", "--release --cpu=native", "--small"]));
+    summarize(what, &all, |path| runs_in_every_mode(path, &["build"], &[mode]));
+}
+
+#[test]
+fn programs() {
+    programs_run("programs", "--release");
+}
+
+#[test]
+fn programs_to_debug() {
+    programs_run("programs to debug", "--debug");
+}
+
+#[test]
+fn programs_for_this_processor() {
+    programs_run("programs for this processor", "--release --cpu=native");
+}
+
+#[test]
+fn small_programs() {
+    programs_run("small programs", "--small");
 }
 
 #[test]
