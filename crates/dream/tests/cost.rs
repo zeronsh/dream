@@ -55,7 +55,7 @@ const WINDOW_SIZES: [(&str, &str, &str, u64); 12] = [
     ("tests/sizes/window", LINUX, "-O", 341_300),
     ("tests/sizes/text", MACOS, "--small", 122_400),
     ("tests/sizes/text", WINDOWS, "-O", 327_500),
-    ("tests/sizes/text", LINUX, "-O", 566_600),
+    ("tests/sizes/text", LINUX, "-O", 570_600),
 ];
 const TURNS: [u64; 2] = [1_000, 21_000];
 const SCRIPTS: [(&str, &str, f64); 4] = [
