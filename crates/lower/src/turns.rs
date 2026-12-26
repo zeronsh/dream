@@ -563,14 +563,19 @@ impl<'a> Cx<'a> {
         }
         out
     }
-    pub(crate) fn finds_a_way(&self, asked: Asked, code: Code) -> bool {
-        let (mut seen, mut work) = (FxHashSet::default(), vec![code]);
+    pub(crate) fn finds_a_way(&self, asked: Asked, from: Code, seen: &mut FxHashSet<Code>, known: &dyn Fn(Code) -> Option<bool>) -> bool {
+        let mut work = vec![from];
         while let Some(code) = work.pop() {
             if asked == Asked::Lends && self.is_start(code.0) {
                 return true;
             }
             if !matches!(asked, Asked::Waits | Asked::Leaves) && code.1.is_none() && self.p.is_std(code.0) || !seen.insert(code) {
                 continue;
+            }
+            match if code == from { None } else { known(code) } {
+                Some(true) => return true,
+                Some(false) => continue,
+                None => {}
             }
             let next = self.paths(code, asked);
             if next.does {

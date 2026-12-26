@@ -1194,16 +1194,20 @@ pub fn narrowed(sink: Sink, set: u32, in_callback: bool, grown: Sources) -> Sink
 }
 
 pub fn callback_type(t: Ty, generics: &Generics) -> Option<&'static FnTy> {
-    let t = if let TyKind::View(x) = t.kind() { x } else { t };
-    let bound = match t.kind() {
-        TyKind::Param(k, _) => match generics.params.get(k as usize)?.kind {
-            GenericKind::Implicit(b) => b,
-            _ => return None,
-        },
-        _ => t,
-    };
-    match bound.kind() {
+    match t.kind() {
         TyKind::Fn(ft) => Some(ft),
+        TyKind::View(x) => bound_callback(x.kind(), generics),
+        k => bound_callback(k, generics),
+    }
+}
+fn bound_callback(of: TyKind, generics: &Generics) -> Option<&'static FnTy> {
+    let bound = match of {
+        TyKind::Fn(ft) => return Some(ft),
+        TyKind::Param(k, _) => generics.params.get(k as usize)?.kind,
+        _ => return None,
+    };
+    match bound {
+        GenericKind::Implicit(b) => if let TyKind::Fn(ft) = b.kind() { Some(ft) } else { None },
         _ => None,
     }
 }

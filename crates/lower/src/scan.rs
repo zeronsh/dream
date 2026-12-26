@@ -1,3 +1,4 @@
+use crate::cx::LangIds;
 use dream_base::{BitSet, FxHashMap, FxHashSet};
 use dream_obj::Target;
 pub use dream_thir::order::{children, stmt_children};
@@ -243,7 +244,7 @@ struct Scan<'a> {
     provides: Vec<(Ty, Ty)>,
     given: u32,
     program: &'a Program,
-    writer: DefId,
+    lang: &'a LangIds,
     lent: BitSet,
     named: Vec<(LocalId, ClosureId)>,
     owned: Vec<LocalId>,
@@ -280,13 +281,12 @@ pub fn is_by_hand(b: &Body) -> bool {
     b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_))) || disposes(b)
 }
 
-pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate::hands::Hands, target: Target, card: bool, d: DefId) -> Info {
+pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate::hands::Hands, lang: &LangIds, target: Target, card: bool, d: DefId) -> Info {
     let Some(b) = bodies.body(d) else { return Info::default() };
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
-    let writer = p.lang.get("Fmt.write").unwrap_or(DefId::NONE);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
     let facts = if b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. })) { bodies.facts(d) } else { &[] };
-    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_last: false, held: vec![], changed: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
+    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_last: false, held: vec![], changed: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
     s.settle(b);
     if b.value.0.is_some() {
         s.from_here(b.value.0, false);
@@ -438,15 +438,15 @@ impl Scan<'_> {
             self.info.steady.remove(l.0 as usize);
         }
     }
-    fn is_lang(&self, d: DefId, name: &str) -> bool {
-        (self.program.defs[d].name.as_str() == name || name.contains('.')) && self.program.lang.get(name) == Some(d)
+    fn keeps_in_buffers(&self, d: DefId) -> bool {
+        [self.lang.map, self.lang.deque, self.lang.boxed].contains(&d)
     }
     fn is_buffer(&self, t: Ty) -> bool {
-        matches!(t.kind(), TyKind::Adt(d, _) if self.is_lang(d, "Vec") || self.is_lang(d, "String"))
+        matches!(t.kind(), TyKind::Adt(d, _) if [self.lang.vec, self.lang.string].contains(&d))
     }
     fn holds_buffers(&self, t: Ty, depth: u32) -> bool {
         let TyKind::Adt(d, args) = t.kind() else { return false };
-        if self.is_buffer(t) || self.is_lang(d, "Map") || self.is_lang(d, "Deque") || self.is_lang(d, "Box") {
+        if self.is_buffer(t) || self.keeps_in_buffers(d) {
             return true;
         }
         let Some(a) = self.program.adts.get(&d) else { return false };
@@ -456,7 +456,7 @@ impl Scan<'_> {
         match t.kind() {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Never => true,
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().all(|t| self.lends_nothing(*t, owns)),
-            TyKind::Adt(d, args) if self.is_lang(d, "Option") || owns && self.is_buffer(t) => args.iter().all(|t| self.lends_nothing(*t, owns)),
+            TyKind::Adt(d, args) if d == self.lang.option || owns && self.is_buffer(t) => args.iter().all(|t| self.lends_nothing(*t, owns)),
             _ => false,
         }
     }
@@ -464,7 +464,7 @@ impl Scan<'_> {
         match t.kind() {
             TyKind::Str => true,
             TyKind::Slice(x) | TyKind::View(x) | TyKind::Array(x, _) => self.stores_nothing(x),
-            TyKind::Adt(d, args) if self.is_lang(d, "Option") || self.is_buffer(t) => args.iter().all(|t| self.stores_nothing(*t)),
+            TyKind::Adt(d, args) if d == self.lang.option || self.is_buffer(t) => args.iter().all(|t| self.stores_nothing(*t)),
             _ => self.lends_nothing(t, true),
         }
     }
@@ -616,7 +616,7 @@ impl Scan<'_> {
         match t.kind() {
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().all(|t| self.holds_no_view(*t, seen)),
             TyKind::Array(x, _) => self.holds_no_view(x, seen),
-            TyKind::Adt(d, args) if self.is_buffer(t) || ["Option", "Map", "Deque", "Box"].iter().any(|name| self.is_lang(d, name)) => args.iter().all(|t| self.holds_no_view(*t, seen)),
+            TyKind::Adt(d, args) if self.is_buffer(t) || d == self.lang.option || self.keeps_in_buffers(d) => args.iter().all(|t| self.holds_no_view(*t, seen)),
             TyKind::Adt(d, args) if self.shows_all_it_holds(d) => seen.contains(&t) || Self::enters(t, seen) && self.program.adts.get(&d).is_some_and(|a| !a.linear && a.variants.iter().flat_map(|v| &v.fields).all(|f| self.holds_no_view(f.ty.subst(args), seen))),
             _ => self.lends_nothing(t, false),
         }
@@ -626,20 +626,20 @@ impl Scan<'_> {
             TyKind::Str => true,
             TyKind::Slice(x) | TyKind::View(x) | TyKind::Array(x, _) => self.is_plain(x, seen),
             TyKind::Tuple(ts) => ts.iter().all(|t| self.is_plain(*t, seen)),
-            TyKind::Adt(d, args) if self.is_buffer(t) || ["Option", "Map", "Deque", "Box"].iter().any(|name| self.is_lang(d, name)) => args.iter().all(|t| self.is_plain(*t, seen)),
+            TyKind::Adt(d, args) if self.is_buffer(t) || d == self.lang.option || self.keeps_in_buffers(d) => args.iter().all(|t| self.is_plain(*t, seen)),
             TyKind::Adt(d, args) if self.shows_all_it_holds(d) => seen.contains(&t) || Self::enters(t, seen) && self.program.adts.get(&d).is_some_and(|a| !a.linear && a.variants.iter().flat_map(|v| &v.fields).all(|f| self.is_plain(f.ty.subst(args), seen))),
             _ => self.lends_nothing(t, false),
         }
     }
     fn is_alloc(&self, service: Ty) -> bool {
-        matches!(service.kind(), TyKind::Service(d, _) if self.is_lang(d, "Alloc"))
+        matches!(service.kind(), TyKind::Service(d, _) if d == self.lang.alloc)
     }
     fn makes_no_buffers(&self, t: Ty, seen: &mut Vec<Ty>) -> bool {
         match t.kind() {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Never | TyKind::Str => true,
             TyKind::Slice(x) | TyKind::View(x) | TyKind::Array(x, _) | TyKind::MutRef(x) => self.makes_no_buffers(x, seen),
             TyKind::Tuple(ts) => ts.iter().all(|t| self.makes_no_buffers(*t, seen)),
-            TyKind::Adt(d, args) if self.is_buffer(t) || ["Option", "Map", "Deque", "Box"].iter().any(|name| self.is_lang(d, name)) => args.iter().all(|t| self.makes_no_buffers(*t, seen)),
+            TyKind::Adt(d, args) if self.is_buffer(t) || d == self.lang.option || self.keeps_in_buffers(d) => args.iter().all(|t| self.makes_no_buffers(*t, seen)),
             TyKind::Adt(d, args) => seen.contains(&t) || Self::enters(t, seen) && self.program.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).all(|f| self.makes_no_buffers(f.ty.subst(args), seen))),
             TyKind::Opaque(d, args) => self.program.fns.get(&d).and_then(|s| s.generator).is_some_and(|item| self.lends_nothing(item.subst(args), false)),
             _ => false,
@@ -823,7 +823,7 @@ impl Scan<'_> {
                     self.info.released.insert(local.0 as usize);
                     self.owned.push(local);
                     let ty = self.b.locals[local].ty;
-                    let whole = self.is_buffer(ty) || matches!(ty.kind(), TyKind::Adt(d, _) if self.is_lang(d, "Map") || self.is_lang(d, "Deque") || self.is_lang(d, "Box"));
+                    let whole = self.is_buffer(ty) || matches!(ty.kind(), TyKind::Adt(d, _) if self.keeps_in_buffers(d));
                     if (whole || ty == Ty::STR) && self.is_fresh(init) {
                         self.info.made_here.insert(local.0 as usize);
                     }
@@ -921,8 +921,12 @@ impl Scan<'_> {
     }
     fn hold_what_is_made(&mut self, x: ExprId, changes: bool) {
         let b = self.b;
+        let t = b.exprs[x].ty;
+        if self.root.is_none() || matches!(t.kind(), TyKind::Int(_) | TyKind::Bool | TyKind::Char | TyKind::Float(_)) {
+            return;
+        }
         let is_made = matches!(b.exprs[x].kind, ExprKind::Array(_) | ExprKind::Coerce(Coercion::Boxed, _)) || self.is_made_in_every_way(x);
-        if is_made && self.root.is_some() && !self.stores_no_memory(b.exprs[x].ty) {
+        if is_made && !self.stores_no_memory(t) {
             self.held.push((self.root, Held { value: x, is_last: self.is_last, changes }));
         }
     }
@@ -1365,11 +1369,11 @@ impl Scan<'_> {
                     }
                     if let Some(&Arg { value, mode: Mode::Move }) = b.args[args].first()
                         && let ExprKind::Local(l) = b.exprs[value].kind
-                        && (self.is_lang(def, "Vec.free") || self.is_lang(def, "String.free"))
+                        && [self.lang.vec_free, self.lang.string_free].contains(&def)
                     {
                         self.info.freed.insert(l.0 as usize);
                     }
-                    if def == self.writer
+                    if def == self.lang.fmt_write
                         && let ExprKind::Interp { .. } = b.exprs[b.args[args][1].value].kind
                     {
                         self.info.size += 1;

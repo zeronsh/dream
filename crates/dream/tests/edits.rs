@@ -959,6 +959,32 @@ fn a_constant_table_follows_what_it_is_worked_out_from() {
 }
 
 #[test]
+fn what_a_function_leads_to_is_asked_again_when_one_far_below_it_changes() {
+    let dir = fresh("edits-far-below");
+    let text = |leaf: &str| {
+        let mut text = format!("fn one(n: usize) -> usize {{ n +% 1 }}\nfn two(n: usize) -> usize {{ n +% 2 }}\n\n@noinline\nfn picked(n: usize) -> usize {{\n    let f: fn(usize) -> usize = if n % 2 == 0 {{ one }} else {{ two }}\n    f(n)\n}}\n\n@noinline\nfn leaf(n: usize) -> usize {{\n    {leaf}\n}}\n\n");
+        for (name, below) in [("low", "leaf(n) +% if n > 90 { high(n / 2) } else { 0 }"), ("middle", "low(n) +% 1"), ("high", "middle(n) +% 1"), ("beside", "low(n) +% leaf(n)")] {
+            text += &format!("@noinline\nfn {name}(n: usize) -> usize {{\n    {below}\n}}\n\n");
+        }
+        for name in ["high", "beside", "low", "middle", "leaf"] {
+            text += &format!("@noinline\nfn turns_{name}(n: usize) -> usize\n    needs Alloc\n{{\n    var sum = 0usize\n    for i in 0..n {{\n        let names: Vec<String> = [\"{{i}}\", \"two\"]\n        sum = sum +% names.len +% {name}(n)\n    }}\n    sum\n}}\n\n");
+        }
+        text + "fn main()\n    needs Out\n{\n    provide Alloc = Arena {}\n    Out.println(\"{picked(4)} {turns_high(3)} {turns_beside(3)} {turns_low(3)} {turns_middle(3)} {turns_leaf(3)}\")\n}\n"
+    };
+    let leaves = ["n *% 2", "picked(n)", "n *% 3", "one(n)", "picked(n) +% 1"];
+    for how in ["--debug", "--release"].map(|mode| ["build", mode, "-j1"]) {
+        for leaf in leaves {
+            save(&dir, &vec![("main.dream".into(), text(leaf))]);
+            let (clean, reused) = (build(&dir, &how, "--no-cache", "clean"), build(&dir, &how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?} of {leaf}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn an_edit_of_a_small_function_does_not_lower_what_calls_it() {
     const CALLERS: usize = 30;
     let dir = fresh("edits-below-many");

@@ -89,7 +89,7 @@ fn shared_dependents(shared: &Shared, t: &mut Tables, add: &mut impl FnMut(&[Rea
     t.consts.get_mut().unwrap().iter().for_each(|(k, c)| add(&c.1, Dependent::Constant(*k)));
 }
 
-fn with_summaries(shared: &mut Arc<Shared>, p: &Program, bodies: &dyn crate::Bodies, target: Target, changed: &[Read], only_bodies: bool) -> Option<Vec<Read>> {
+fn with_summaries(shared: &mut Arc<Shared>, p: &Program, bodies: &dyn crate::Bodies, lang: &LangIds, target: Target, changed: &[Read], only_bodies: bool) -> Option<Vec<Read>> {
     let mut all = changed.to_vec();
     let shared = Arc::get_mut(shared)?;
     let is_ours = |r: &Read| matches!(r.what(), What::Body(d) | What::Around(d) if crate::hands::is_ours(p, d));
@@ -115,7 +115,7 @@ fn with_summaries(shared: &mut Arc<Shared>, p: &Program, bodies: &dyn crate::Bod
             if let What::Body(d) = r.what()
                 && let Some(old) = summaries.get(d.0 as usize)
             {
-                let new = crate::scan::scan(p, bodies, &hands, target, false, d);
+                let new = crate::scan::scan(p, bodies, &hands, lang, target, false, d);
                 if !old.looks_like(&new) {
                     all.push(Read::summary(d));
                 }
@@ -270,8 +270,9 @@ impl Checked {
         let opts = Opts { target, without_program: p.main.is_none(), ..self.opts };
         Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts, only_bodies);
         let lean = Lean::new(p, p, &opts);
-        let changed = with_summaries(&mut self.shared, p, &lean, target, reads, only_bodies)?;
-        let cx = Cx::with(p, &lean, sources, opts, self.lang.again(p), Roles::of(p), self.shared, self.t);
+        let lang = self.lang.again(p);
+        let changed = with_summaries(&mut self.shared, p, &lean, &lang, target, reads, only_bodies)?;
+        let cx = Cx::with(p, &lean, sources, opts, lang, Roles::of(p), self.shared, self.t);
         let changed = with_news(&cx, &self.dependents, changed);
         let old = cx.inst_count();
         cx.t.crossings.lock().unwrap().go_on(cx.t.behind.lock().unwrap().count_shown());
@@ -429,12 +430,13 @@ impl Kept {
             return None;
         }
         let lean = Lean::new(p, bodies, &opts);
-        let mut changed = with_summaries(&mut self.shared, p, &lean, opts.target, changed, only_bodies)?;
+        let lang = self.lang.again(p);
+        let mut changed = with_summaries(&mut self.shared, p, &lean, &lang, opts.target, changed, only_bodies)?;
         changed.extend(lawful.iter().map(|d| Read::summary(*d)));
         let t = std::mem::take(&mut self.t);
         let old = module.decls.len();
         t.globals.lock().unwrap().list = std::mem::take(&mut module.globals.raw);
-        let mut cx = Cx::with(p, &lean, sources, opts, self.lang.again(p), Roles::of(p), self.shared.clone(), t);
+        let mut cx = Cx::with(p, &lean, sources, opts, lang, Roles::of(p), self.shared.clone(), t);
         if calls_what_is_gone(&cx) || cx.lends_texts_anew(&changed) {
             return None;
         }

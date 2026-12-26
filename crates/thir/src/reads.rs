@@ -71,6 +71,7 @@ pub fn note(read: Read) {
     });
 }
 
+#[inline]
 pub fn replay(reads: &[Read]) {
     if !reads.is_empty() {
         RECORDER.with_borrow_mut(|r| r.reads.extend_from_slice(reads));

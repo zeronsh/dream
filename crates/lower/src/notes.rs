@@ -61,14 +61,16 @@ impl Notes {
         }
         Some(answer.clone())
     }
-    fn put(&self, of: Asking, (answer, reads): (Answer, Reads)) -> Answer {
+    fn put(&self, of: Asking, new: (Answer, Reads)) -> Answer {
+        let (answer, number) = self.settle(of, new);
+        number.into_iter().for_each(note);
+        answer
+    }
+    fn settle(&self, of: Asking, new: (Answer, Reads)) -> (Answer, Option<Read>) {
         let mut all = self.part(&of);
         let n = all.entry(of).or_insert_with(|| Noted { number: self.count.fetch_add(1, Relaxed), known: None });
-        let (answer, reads) = n.known.get_or_insert((answer, reads));
-        if !reads.is_empty() {
-            note(Read::note(n.number));
-        }
-        answer.clone()
+        let (answer, reads) = n.known.get_or_insert(new);
+        (answer.clone(), (!reads.is_empty()).then(|| Read::note(n.number)))
     }
     pub fn each(&self, mut see: impl FnMut(&[Read], Asking)) {
         for part in &self.parts {
@@ -85,7 +87,22 @@ impl Notes {
 impl Cx<'_> {
     fn ask(&self, q: Question) -> Answer {
         let of = (self.is_child(), q);
-        self.shared.notes.answer(&of).unwrap_or_else(|| self.shared.notes.put(of, separately(|| self.find(q))))
+        self.shared.notes.answer(&of).unwrap_or_else(|| match q {
+            Question::Does(asked, code) => self.find_a_way(asked, code),
+            _ => self.shared.notes.put(of, separately(|| self.find(q))),
+        })
+    }
+    fn find_a_way(&self, asked: Asked, code: Code) -> Answer {
+        let (notes, of) = (&self.shared.notes, |code: Code| (self.is_child(), Question::Does(asked, code)));
+        let mut seen = FxHashSet::default();
+        let (found, reads) = separately(|| self.finds_a_way(asked, code, &mut seen, &|c| notes.answer(&of(c)).map(|a| a.is_yes())));
+        let (answer, number) = notes.settle(of(code), (Answer::Yes(found), reads));
+        number.into_iter().for_each(note);
+        if !answer.is_yes() && !found {
+            let rests_on: Vec<Read> = number.into_iter().collect();
+            seen.into_iter().filter(|c| *c != code).for_each(|c| _ = notes.settle(of(c), (Answer::Yes(false), rests_on.clone().into())));
+        }
+        answer
     }
     fn find(&self, q: Question) -> Answer {
         match q {
@@ -94,7 +111,7 @@ impl Cx<'_> {
             Question::LetGo(d) => Answer::LetGo(Arc::new(self.find_what_it_lets_go(d))),
             Question::CleansUp(d) => Answer::Yes(self.finds_it_cleans_up(d)),
             Question::SomeKeep => Answer::Yes(self.finds_some_that_keep()),
-            Question::Does(asked, code) => Answer::Yes(self.finds_a_way(asked, code)),
+            Question::Does(asked, code) => self.find_a_way(asked, code),
             Question::IsTidy(d, marks) => Answer::Yes(self.finds_it_tidy(d, marks)),
             Question::LetsGo(d, args) => Answer::Yes(self.finds_it_lets_go(d, args)),
         }
