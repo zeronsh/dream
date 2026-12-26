@@ -11,10 +11,10 @@ use std.memory.{
     aligned, aligned_to, carried, inside, lasting, lent, mine, owned, power_of_two, ready, within
 }
 use std.rt.panic
-use std.sync.{end_turn, take_turn}
+use std.sync.{Atomic, end_turn, take_turn}
 use std.sys
 use std.task.has_company
-use std.thread.first_block
+use std.thread.{first_block, threads}
 use std.traits.{Release, max, min}
 use std.vec.Vec
 use std.watch.forget
@@ -94,6 +94,8 @@ const SMALLEST_RUN: usize = 1024
 const RUN_SIZES: usize = 7
 const MOST_RUNS: usize = 4
 const UNIT: usize = 16
+const WORD: usize = 8
+const UNUSED: usize = 3
 const BYTES_PER_LOOK: usize = 64
 
 struct Chunk {
@@ -1318,6 +1320,9 @@ struct Table {
     long: Large
     resting: Large
     crowd: u32
+    gatherer: u32
+    mapped: usize
+    gathers_at: usize
     slots: [Slot; SHARED_SLOTS + 1]
     stocks: [Stock; SHARED_CLASSES]
 }
@@ -1579,7 +1584,8 @@ impl SharedArena {
             } else {
                 let most = min(left, DEDICATED)
                 let unit = 1usize << (usize.BITS - 4 - most.leading_zeros())
-                most & ~(unit - 1)
+                let whole = most & ~(unit - 1)
+                if left - whole == SMALLEST_HOLE / 2 { LINE } else { whole }
             }
             self.put(bins, shared_class(min(room, DEDICATED - 1), 8), at)
             at += room
@@ -1590,13 +1596,24 @@ impl SharedArena {
         requires lasting(self.table, 1)
         requires lasting(slot, 1)
     {
-        let p = (slot.peek().pos +% (edge - 1)) & ~(edge - 1)
-        let end = slot.peek().end
-        if p <= end && room <= end - p {
+        let (pos, end) = (slot.peek().pos, slot.peek().end)
+        var p = (pos +% (edge - 1)) & ~(edge - 1)
+        if p -% pos == SMALLEST_HOLE / 2 { p +%= edge }
+        if p <= end && room <= end - p && end - p - room != SMALLEST_HOLE / 2 {
             addr_of(slot.place().pos).store(p + room)
+            if p != pos { self.lay_aside(slot, pos, p - pos) }
             return p
         }
         self.refill(slot, room)
+    }
+    @cold
+    @noinline
+    fn lay_aside(self, slot: ptr<Slot>, at: usize, room: usize)
+        requires lasting(self.table, 1)
+        requires lasting(slot, 1)
+    {
+        let bins = slot.peek().bins
+        if bins.at != 0 { self.put(bins, shared_class(room, 8), at) }
     }
     fn take_waiting(self, slot: ptr<Slot>, room: usize) -> (usize, usize)
         requires lasting(self.table, 1)
@@ -1615,6 +1632,12 @@ impl SharedArena {
                 return (self.take_batch(slot, class), room_of_class(class))
             }
         }
+        if atomic_load(addr_of(self.table.place().has_stock)) == 0 { return (0, 0) }
+        for longer in least + 1..LINE_CLASSES {
+            if !self.has_batch(longer) { continue }
+            let at = self.take_batch(slot, longer)
+            if at != 0 { return (at, room_of_class(longer)) }
+        }
         (0, 0)
     }
     @cold
@@ -1624,6 +1647,7 @@ impl SharedArena {
         requires lasting(slot, 1)
     {
         var (p, bytes) = self.take_waiting(slot, room)
+        if p == 0 && self.gather(slot) { (p, bytes) = self.take_waiting(slot, room) }
         if p == 0 {
             let step = max(slot.peek().step, FIRST_CHUNK)
             let whole = max(step, (room + CHUNK_HEADER + 4095) & ~4095)
@@ -1633,6 +1657,8 @@ impl SharedArena {
             let first = addr_of(self.table.place().first)
             take_turn(turn)
             first.store(write_header(chunk, first.load(), whole, 0, 0))
+            let mapped = addr_of(self.table.place().mapped)
+            atomic_store(mapped, mapped.load() + whole)
             end_turn(turn)
             addr_of(slot.place().step).store(min(step * 2, SHARED_LARGEST_STEP))
             (p, bytes) = (chunk + CHUNK_HEADER, whole - CHUNK_HEADER)
@@ -1645,8 +1671,124 @@ impl SharedArena {
             (from, to) = (pos, end)
         }
         let bins = slot.peek().bins
-        if bins.at != 0 && from <= to { self.put_all(bins, from, to) }
+        if bins.at != 0 {
+            if from <= to { self.put_all(bins, from, to) }
+        } else if slot.peek().end - slot.peek().pos >= FIRST_CHUNK / 4 &&
+            atomic_load(addr_of(self.table.place().has_stock)) != 0
+        {
+            self.make_bins(slot)
+        }
         p
+    }
+    @cold
+    @noinline
+    fn gather(self, slot: ptr<Slot>) -> bool
+        requires lasting(self.table, 1)
+        requires lasting(slot, 1)
+    {
+        let bins = slot.peek().bins
+        if bins.at == 0 || !self.is_wide() { return false }
+        let gatherer = addr_of(self.table.place().gatherer)
+        take_turn(gatherer)
+        if self.is_wide() { self.gather_all(bins) }
+        end_turn(gatherer)
+        true
+    }
+    fn is_wide(self) -> bool
+        requires lasting(self.table, 1)
+    {
+        let limit = atomic_load(addr_of(self.table.place().gathers_at))
+        atomic_load(addr_of(self.table.place().mapped)) >= max(limit, FIRST_GATHERED) &&
+            atomic_load(addr_of(self.table.place().has_stock)) != 0
+    }
+    fn gather_all(self, bins: Bins)
+        requires lasting(self.table, 1)
+        requires bins.at != 0 && lasting(int_to_ptr<Bin>(bins.at), SHARED_CLASSES)
+    {
+        let turn = addr_of(self.table.place().turn)
+        take_turn(turn)
+        let first = self.table.peek().first
+        end_turn(turn)
+        let (count, whole) = extent_of(first)
+        let room = count * size_of<Marks>() + whole / (8 * WORD)
+        let marks = take_bytes(room)
+        ptr_set(int_to_ptr<u8>(marks), 0, room)
+        list_chunks(first, marks, marks +% count *% size_of<Marks>())
+        for class in 0..SHARED_CLASSES { self.mark_stock(class, marks, count) }
+        var any = false
+        for i in 0..count {
+            let m = place_at<Marks>(marks +% i *% size_of<Marks>()).load()
+            if self.put_free(bins, m) { any = true }
+        }
+        give_bytes(marks, room)
+        if any { self.unmap_free() }
+        let left = atomic_load(addr_of(self.table.place().mapped))
+        let limit = addr_of(self.table.place().gathers_at)
+        atomic_store(limit, left + max(left / 4, FIRST_GATHERED))
+    }
+    fn mark_stock(self, class: usize, marks: usize, count: usize)
+        requires lasting(self.table, 1)
+        requires class < SHARED_CLASSES
+    {
+        let stock = self.stock(class)
+        if atomic_load(addr_of(stock.place().first.at)) == 0 { return }
+        let turn = addr_of(stock.place().turn)
+        take_turn(turn)
+        var batch = stock.peek().first
+        atomic_store(addr_of(stock.place().first.at), 0usize)
+        end_turn(turn)
+        let room = room_of_class(class)
+        while batch.at != 0 {
+            let next = next_batch(batch).load()
+            var block = batch.at
+            while block != 0 {
+                mark_free(marks, count, WORD, block, room)
+                block = place_at<Spare>(block).load().at
+            }
+            batch = next
+        }
+    }
+    fn put_free(self, bins: Bins, m: Marks) -> bool
+        requires lasting(self.table, 1)
+        requires bins.at != 0 && lasting(int_to_ptr<Bin>(bins.at), SHARED_CLASSES)
+    {
+        let end = m.slot(m.to, WORD)
+        var at = m.next(m.free, 0, 0, WORD)
+        while at < end {
+            let stop = m.next(m.free, at, u64.MAX, WORD)
+            let (from, to) = (m.from +% at *% WORD, m.from +% stop *% WORD)
+            if from == m.from +% CHUNK_HEADER && to == m.to {
+                addr_of(place_at<Header>(m.from).place().kind).store(UNUSED)
+                return true
+            }
+            if from <= to { self.put_all(bins, from, to) }
+            at = m.next(m.free, stop, 0, WORD)
+        }
+        false
+    }
+    fn unmap_free(self)
+        requires lasting(self.table, 1)
+    {
+        let turn = addr_of(self.table.place().turn)
+        let mapped = addr_of(self.table.place().mapped)
+        var unused = Chunk {}
+        take_turn(turn)
+        var link = addr_of(self.table.place().first)
+        while link.load().at != 0
+            invariant lasting(link, 1)
+        {
+            let chunk = link.load()
+            if chunk.kind() != UNUSED {
+                link = chunk.link()
+                continue
+            }
+            link.store(chunk.next())
+            chunk.link().store(unused)
+            unused = chunk
+            atomic_store(mapped, mapped.load() -% chunk.bytes())
+        }
+        end_turn(turn)
+        unmap_chunks(unused)
     }
     @cold
     @noinline
@@ -1801,6 +1943,7 @@ impl SharedArena {
             let slot = self.find_slot(self.me())
             let has_room = at +% had == slot.peek().pos &&
                 room <= slot.peek().end -% at &&
+                slot.peek().end -% at -% room != SMALLEST_HOLE / 2 &&
                 (new <= LARGEST_SMALL || at % LINE == 0)
             if has_room { addr_of(slot.place().pos).store(at + room) }
             self.leave(slot)
@@ -1977,12 +2120,14 @@ fn place_at<T>(at: usize) -> ptr<T>
 
 impl Marks {
     @inline
-    fn slot(self, at: usize) -> usize { (at -% self.from) / UNIT }
-    fn mark(self, from: usize, bytes: usize) {
-        let first = self.slot(from)
-        let end = first +% bytes / UNIT
-        let start = place_at<u64>(self.starts +% (first / 64) *% 8)
-        start.store(start.load() | 1u64 << (first % 64) as u32)
+    fn slot(self, at: usize, unit: usize) -> usize { (at -% self.from) / unit }
+    fn mark(self, from: usize, bytes: usize, unit: usize) {
+        let first = self.slot(from, unit)
+        let end = first +% bytes / unit
+        if self.starts != 0 {
+            let start = place_at<u64>(self.starts +% (first / 64) *% 8)
+            start.store(start.load() | 1u64 << (first % 64) as u32)
+        }
         var at = first
         while at < end {
             let count = min(64 - at % 64, end -% at)
@@ -1993,8 +2138,8 @@ impl Marks {
     }
     @cold
     @noinline
-    fn next(self, words: usize, from: usize, flipped: u64) -> usize {
-        let end = self.slot(self.to)
+    fn next(self, words: usize, from: usize, flipped: u64, unit: usize) -> usize {
+        let end = self.slot(self.to, unit)
         if from >= end { return end }
         var at = from / 64
         var word =
@@ -2188,13 +2333,7 @@ impl Heap {
     @cold
     @noinline
     fn gather(mut self) -> bool {
-        var (count, whole) = (0usize, 0usize)
-        var chunk = self.pages.chunk
-        while chunk.at != 0 {
-            count += 1
-            whole += chunk.bytes()
-            chunk = chunk.next()
-        }
+        let (count, whole) = extent_of(self.pages.chunk)
         let room = count * size_of<Marks>() + whole / (4 * UNIT)
         let marks = take_bytes(room)
         ptr_set(int_to_ptr<u8>(marks), 0, room)
@@ -2224,7 +2363,7 @@ impl Heap {
         for first in self.runs {
             var run = first
             while run.from != 0 {
-                mark_free(marks, count, run.from, run.to -% run.from)
+                mark_free(marks, count, UNIT, run.from, run.to -% run.from)
                 run = place_at<Run>(run.from).load()
             }
         }
@@ -2233,7 +2372,7 @@ impl Heap {
             let bytes = class_size(class)
             var block = self.lists[class].at
             while block != 0 {
-                mark_free(marks, count, block, bytes)
+                mark_free(marks, count, UNIT, block, bytes)
                 blocks +%= 1
                 block = place_at<Spare>(block).load().at
             }
@@ -2251,10 +2390,10 @@ impl Heap {
         for kind in 0..RUN_SIZES { last[kind] = runs +% kind *% size_of<Run>() }
         for i in 0..count {
             let m = place_at<Marks>(marks +% i *% size_of<Marks>()).load()
-            let end = m.slot(m.to)
-            var at = m.next(m.free, 0, 0)
+            let end = m.slot(m.to, UNIT)
+            var at = m.next(m.free, 0, 0, UNIT)
             while at < end {
-                let stop = m.next(m.free, at, u64.MAX)
+                let stop = m.next(m.free, at, u64.MAX, UNIT)
                 let (from, to) = (m.from +% at *% UNIT, m.from +% stop *% UNIT)
                 if to -% from >= SMALLEST_RUN {
                     let kind = kind_of_run(to -% from)
@@ -2262,7 +2401,7 @@ impl Heap {
                     last[kind] = from
                 } else {
                     while at < stop {
-                        let next = min(m.next(m.starts, at +% 1, 0), stop)
+                        let next = min(m.next(m.starts, at +% 1, 0, UNIT), stop)
                         let class = class_within((next -% at) *% UNIT)
                         let block = m.from +% at *% UNIT
                         place_at<usize>(ends[class]).store(block)
@@ -2270,7 +2409,7 @@ impl Heap {
                         at = next
                     }
                 }
-                at = m.next(m.free, stop, 0)
+                at = m.next(m.free, stop, 0, UNIT)
             }
         }
         for end in last { place_at<Run>(end).store(Run { from: 0, to: 0 }) }
@@ -2356,17 +2495,40 @@ impl Heap {
     }
 }
 
+fn extent_of(first: Chunk) -> (usize, usize) {
+    var (count, whole) = (0usize, 0usize)
+    var chunk = first
+    while chunk.at != 0 {
+        count += 1
+        whole += chunk.bytes()
+        chunk = chunk.next()
+    }
+    (count, whole)
+}
+
+fn list_chunks(first: Chunk, marks: usize, words: usize) {
+    var (chunk, at, i) = (first, words, 0usize)
+    while chunk.at != 0 {
+        let to = chunk.at +% chunk.bytes()
+        let place = place_at<Marks>(marks +% i *% size_of<Marks>())
+        place.store(Marks { from: chunk.at, to, free: at, starts: 0 })
+        at +%= chunk.bytes() / (8 * WORD)
+        i +%= 1
+        chunk = chunk.next()
+    }
+}
+
 @cold
 @noinline
-fn mark_free(marks: usize, count: usize, at: usize, bytes: usize) {
+fn mark_free(marks: usize, count: usize, unit: usize, at: usize, bytes: usize) {
     let first = place_at<Marks>(marks).load()
-    if at -% first.from < first.to -% first.from { return first.mark(at, bytes) }
+    if at -% first.from < first.to -% first.from { return first.mark(at, bytes, unit) }
     for i in 1..count {
         let m = place_at<Marks>(marks +% i *% size_of<Marks>()).load()
         if at -% m.from < m.to -% m.from {
             place_at<Marks>(marks +% i *% size_of<Marks>()).store(first)
             place_at<Marks>(marks).store(m)
-            return m.mark(at, bytes)
+            return m.mark(at, bytes, unit)
         }
     }
 }
@@ -3511,6 +3673,43 @@ test "a shared arena uses again what died, whoever freed it" {
         for list in made { for at in list { places.insert(at) } }
     }
     expect places.len < 30000
+}
+
+test "a shared arena gives what died to blocks of other sizes" {
+    let phase = 16.mib
+    let sizes = [16usize, 24, 40, 100, 330, 700, 1500, 5000, 9000, 30000]
+    let arena = SharedArena.new()
+    let wrong = Atomic.new(0usize)
+    threads(|mut all| {
+        for me in 0..4usize {
+            all.start(|| {
+                provide Alloc = Heap {}
+                var kept: Vec<(usize, usize)> = []
+                for size in sizes {
+                    var blocks: Vec<usize> = []
+                    for _ in 0..phase / size / 4 {
+                        let at = arena.alloc(size, 8)
+                        ptr_set(at, (size + me) as u8, size)
+                        blocks.push(at.address())
+                    }
+                    for (i, at) in blocks.iter().enumerate() {
+                        let p = int_to_ptr<u8>(at)
+                        if p.add(size - 1).load() != (size + me) as u8 { wrong.add(1) }
+                        if i % 997 == me { kept.push((at, size)) } else { arena.free(p, size, 8) }
+                    }
+                    blocks.free()
+                }
+                for (at, size) in kept {
+                    if !holds(int_to_ptr<u8>(at), size, (size + me) as u8) { wrong.add(1) }
+                }
+                kept.free()
+            })
+        }
+    })
+    expect wrong.load() == 0
+    expect arena.table.peek().mapped <= 0
+    var ended = move arena
+    ended.release()
 }
 
 test "blocks of a megabyte and more go back to a shared arena from any thread" {
