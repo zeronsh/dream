@@ -96,7 +96,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let lang = &self.cx.lang;
         let service = Ty::new(TyKind::Service(lang.alloc, &[]));
         let ty = self.cx.handler_type(service, Ty::adt(lang.arena, &[]), &|_| None);
-        EnvNode { service, ty, addr: Some(at), parent: NO_ENV }
+        EnvNode { service, ty, addr: Some(at), parent: NO_ENV, by: Provider::Caller }
     }
 
     fn pieces(&mut self, parts: List<InterpPart>) -> Vec<Piece> {

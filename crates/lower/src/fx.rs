@@ -123,6 +123,14 @@ pub struct EnvNode {
     pub ty: Ty,
     pub addr: Option<Addr>,
     pub parent: u32,
+    pub by: Provider,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Provider {
+    Caller,
+    Turn,
+    Handler(LocalId),
 }
 
 #[derive(Clone)]
@@ -1209,7 +1217,10 @@ where
         None
     }
     pub fn env_push(&mut self, parent: u32, service: Ty, ty: Ty, addr: Option<Addr>) -> u32 {
-        self.envs.push(EnvNode { service, ty, addr, parent });
+        self.env_push_by(Provider::Caller, parent, service, ty, addr)
+    }
+    pub fn env_push_by(&mut self, by: Provider, parent: u32, service: Ty, ty: Ty, addr: Option<Addr>) -> u32 {
+        self.envs.push(EnvNode { service, ty, addr, parent, by });
         self.envs.len() as u32 - 1
     }
 }

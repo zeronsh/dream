@@ -1,0 +1,731 @@
+use std.cores.Cores
+use std.lock.Lock
+use std.refs.Ref
+use std.task.Cancelled
+use std.time.Duration
+
+struct Word { name: String, parts: Vec<String> }
+
+fn text(i: usize) -> String
+    needs Alloc
+{
+    "a text of some length {i} and {i *% i}"
+}
+
+fn texts(i: usize) -> Vec<String>
+    needs Alloc
+{
+    [text(i), text(i + 1)]
+}
+
+fn word(i: usize) -> Word
+    needs Alloc
+{
+    Word { name: text(i), parts: texts(i) }
+}
+
+fn fails_at(i: usize) -> usize
+    fails str
+{
+    if i > 2 { fail "too large" }
+    i
+}
+
+fn above(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i)
+    provide Alloc = Arena {}
+    let u = text(i + 1)
+    t.len + u.len
+}
+
+fn above_heap(i: usize) -> usize
+    needs Alloc
+{
+    let t = word(i)
+    provide Alloc = Heap {}
+    let u = word(i + 1)
+    t.name.len + u.parts.len
+}
+
+fn leaves(i: usize) -> usize
+    needs Alloc
+{
+    let t = text(i)
+    if i > 0 {
+        provide Alloc = Arena {}
+        let u = text(i)
+        if u.len > 3 { return u.len }
+    }
+    t.len
+}
+
+fn leaves_heap(i: usize) -> usize
+    needs Alloc
+{
+    let t = texts(i)
+    if i > 0 {
+        provide Alloc = Heap {}
+        let u = texts(i)
+        if u.len == 2 { return u.len }
+    }
+    t.len
+}
+
+fn moved_in(i: usize) -> usize
+    needs Alloc
+{
+    let t = word(i)
+    if i > 0 {
+        provide Alloc = Heap {}
+        let u = move t
+        return u.parts.len
+    }
+    t.parts.len
+}
+
+fn moved_in_arena(i: usize) -> usize
+    needs Alloc
+{
+    let t = word(i)
+    if i > 0 {
+        provide Alloc = Arena {}
+        let u = move t
+        return u.parts.len
+    }
+    t.parts.len
+}
+
+fn turns(i: usize) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    for k in 0..6usize {
+        let t = texts(k)
+        provide Alloc = Heap {}
+        let u = texts(k)
+        if k == 1 { continue }
+        if k == 4 { break }
+        n += t.len + u.len + i
+    }
+    n
+}
+
+fn may_fail(i: usize) -> usize
+    needs Alloc
+    fails str
+{
+    let t = texts(i)
+    provide Alloc = Arena {}
+    let n = fails_at(i)?
+    let u = texts(n)
+    if n == 2 { fail "two" }
+    t.len + u.len
+}
+
+fn taken(move t: Vec<String>, i: usize) -> usize
+    needs Alloc
+{
+    provide Alloc = Heap {}
+    let u = texts(i)
+    t.len + u.len
+}
+
+fn three(i: usize) -> usize
+    needs Alloc
+{
+    let a = word(i)
+    provide Alloc = Heap {}
+    let b = word(i)
+    provide Alloc = Arena {}
+    let c = word(i)
+    provide Alloc = Heap {}
+    let d = word(i)
+    if i == 2 { return 1 }
+    a.parts.len + b.parts.len + c.parts.len + d.parts.len
+}
+
+fn in_branches(i: usize) -> usize
+    needs Alloc
+{
+    let t = if i % 2 == 0 { texts(i) } else { [text(i)] }
+    provide Alloc = Arena {}
+    let n = match i {
+        0 => return 7
+        1 => t.len
+        _ => {
+            let u = texts(i)
+            u.len
+        }
+    }
+    n
+}
+
+fn locked(i: usize) -> usize
+    needs Alloc
+{
+    let l = Lock.new(texts(i))
+    provide Alloc = Arena {}
+    let u = texts(i)
+    u.len
+}
+
+fn closed(i: usize) -> usize
+    needs Alloc
+{
+    let t = texts(i)
+    let f = move || t.len
+    provide Alloc = Arena {}
+    let u = texts(i)
+    f() + u.len
+}
+
+fn known(i: usize) -> usize
+    needs Alloc
+{
+    let r = Ref.new(i)
+    let t = texts(i)
+    provide Alloc = Arena {}
+    let u = texts(r.get())
+    u.len + t.len
+}
+
+fn perhaps(i: usize) -> usize
+    needs Alloc
+{
+    let t = texts(i)
+    provide Alloc = Heap {}
+    if i % 2 == 0 {
+        let gone = move t
+        return gone.len
+    }
+    3
+}
+
+fn count(all: [String]) -> usize { all.len }
+
+fn closed_below(i: usize) -> usize
+    needs Alloc
+{
+    let t = texts(i)
+    provide Alloc = Heap {}
+    let u = texts(i + 1)
+    let f = move || count(t) + count(u)
+    if i == 1 { return f() }
+    f() + f()
+}
+
+fn handed_out(i: usize) -> Vec<String>
+    needs Alloc
+{
+    let t = texts(i)
+    let kept = texts(i + 5)
+    provide Alloc = Heap {}
+    let u = move t
+    if i % 2 == 0 { return move u }
+    move kept
+}
+
+struct Named { all: Vec<String> = [] }
+
+service Names {
+    fn many() -> usize
+}
+
+impl Names for Named {
+    fn many(self) -> usize { self.all.len }
+}
+
+fn served(i: usize) -> usize
+    needs Alloc
+{
+    let t = texts(i)
+    provide Names = Named { all: texts(i) }
+    provide Alloc = Heap {}
+    let u = texts(i)
+    if i == 2 { return Names.many() }
+    t.len + u.len + Names.many()
+}
+
+fn endless(i: usize) -> usize
+    needs Alloc
+{
+    let t = word(i)
+    var n = 0usize
+    loop {
+        n += 1
+        let of_a_turn = texts(n)
+        provide Alloc = Heap {}
+        let u = texts(n)
+        if n == 2 { continue }
+        if n > 3 { return of_a_turn.len + u.len + t.parts.len }
+    }
+}
+
+fn how_many(all: [String]) -> usize { all.len }
+
+fn a_turn_closes(i: usize) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    for k in 0..i {
+        let t = texts(k)
+        provide Alloc = Heap {}
+        let f = move || how_many(t)
+        n += f()
+    }
+    n
+}
+
+fn a_turn_closes_in_an_arena(i: usize) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    for k in 0..i {
+        let t = texts(k)
+        if k == 1 { continue }
+        provide Alloc = Arena {}
+        var u = move t
+        let f = move || how_many(u)
+        n += f() + texts(k).len
+    }
+    n
+}
+
+fn a_variable_closed(i: usize) -> usize
+    needs Alloc
+{
+    var t = text(i)
+    t.push('c')
+    if i == 1 { return 0 }
+    provide Alloc = Arena {}
+    let f = move || t.len
+    f()
+}
+
+fn closed_after_a_way_out(i: usize) -> usize
+    needs Alloc
+{
+    var t = texts(i)
+    t.push(text(i))
+    if i == 1 { return 0 }
+    let f = move || how_many(t)
+    f()
+}
+
+fn closed_on_one_way(i: usize, move t: Vec<String>) -> usize
+    needs Alloc
+{
+    if i == 1 {
+        let f = move || how_many(t)
+        return f()
+    }
+    i
+}
+
+fn maybe(i: usize) -> Word?
+    needs Alloc
+{
+    if i == 0 { None } else { Some(word(i)) }
+}
+
+fn looked_at_in_a_closure(i: usize) -> usize
+    needs Alloc
+{
+    var t = maybe(i)
+    if i == 3 { t = maybe(1) }
+    provide Alloc = Heap {}
+    let f = move || if t is Some(w) { w.parts.len } else { 1 }
+    f() + f()
+}
+
+fn matched_in_a_closure(i: usize) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    for k in 0..i {
+        var t = maybe(k)
+        provide Alloc = Arena {}
+        let f = move || match t {
+            Some(w) => w.name.len
+            None => 1
+        }
+        n += f()
+    }
+    n + 1
+}
+
+fn run_through_in_a_closure(i: usize) -> usize
+    needs Alloc
+{
+    var all = texts(i)
+    all.push(text(i))
+    provide Alloc = Heap {}
+    let f = move || {
+        var n = 0usize
+        for t in all { n += t.len }
+        n
+    }
+    f()
+}
+
+fn overwritten(i: usize, move t: Vec<String>) -> usize
+    needs Alloc
+{
+    if i == 1 { return 1 }
+    provide Alloc = Arena {}
+    var u = move t
+    u = texts(i)
+    u.len
+}
+
+fn overwritten_in_turns(i: usize) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    for k in 0..i {
+        let t = word(k)
+        provide Alloc = Heap {}
+        if k == 1 { continue }
+        var u = move t
+        u = word(k + 1)
+        u.name = text(k)
+        n += u.parts.len
+    }
+    n + 1
+}
+
+fn overwritten_sometimes(i: usize) -> usize
+    needs Alloc
+{
+    var t = texts(i)
+    for k in 0..i {
+        let old = move t
+        t = texts(k)
+        provide Alloc = Heap {}
+        let more = texts(k)
+        if old.len + more.len == 3 { break }
+    }
+    t.len
+}
+
+fn moved_in_a_turn(i: usize, move given: Vec<String>) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    for k in 0..i {
+        if maybe(k) is Some(w) {
+            n += w.parts.len
+            provide Alloc = Heap {}
+            if k == 1 {
+                let u = move given
+                n += u.len
+                break
+            }
+        }
+    }
+    n + 1
+}
+
+fn waits(i: usize) -> usize
+    needs Alloc, Io
+    fails Cancelled
+{
+    let t = texts(i)
+    provide Alloc = Heap {}
+    let u = texts(i + 1)
+    Io.sleep(Duration { nanos: 1000 })?
+    if i == 2 { Io.yield()? }
+    t.len + u.len
+}
+
+@noinline
+fn lose<T>(move x: T) {}
+
+@noinline
+fn lose_inside<T>(move x: T) -> usize {
+    provide Alloc = Heap {}
+    let own = texts(1)
+    let y = move x
+    own.len
+}
+
+@noinline
+fn lose_twice<T>(move x: T, n: usize) -> usize {
+    provide Alloc = Heap {}
+    let own = texts(n)
+    let y = move x
+    if n == 1 { return 0 }
+    {
+        provide Alloc = Arena {}
+        let z = move y
+        lose(move z)
+    }
+    own.len
+}
+
+fn lost_in_a_call(i: usize) -> usize
+    needs Alloc
+{
+    let t = texts(i)
+    provide Alloc = Heap {}
+    let u = texts(i)
+    lose(move t)
+    u.len
+}
+
+fn lost_beside_another(i: usize) -> usize
+    needs Alloc
+{
+    let t = texts(i)
+    provide Alloc = Heap {}
+    let u = texts(i)
+    let v = texts(i)
+    let n = lose_inside(move t) + lose_inside(move u)
+    provide Alloc = Arena {}
+    n + lose_twice(move v, i)
+}
+
+fn lost_in_turns(i: usize) -> usize
+    needs Alloc
+{
+    provide Alloc = Heap {}
+    let u = texts(i)
+    provide Alloc = Heap {}
+    var n = 0usize
+    for k in 0..i {
+        let v = texts(i)
+        provide Alloc = Heap {}
+        n += lose_twice(move v, k)
+    }
+    n + lose_twice(move u, i)
+}
+
+test "above" {
+    provide Alloc = Heap {}
+    expect above(0) + above(1) + above(2) + above(3) > 0
+}
+
+test "above heap" {
+    provide Alloc = Heap {}
+    expect above_heap(0) + above_heap(1) + above_heap(2) + above_heap(3) > 0
+}
+
+test "leaves" {
+    provide Alloc = Heap {}
+    expect leaves(0) + leaves(1) + leaves(2) + leaves(3) > 0
+}
+
+test "leaves heap" {
+    provide Alloc = Heap {}
+    expect leaves_heap(0) + leaves_heap(1) + leaves_heap(2) + leaves_heap(3) > 0
+}
+
+test "moved in" {
+    provide Alloc = Heap {}
+    expect moved_in(0) + moved_in(1) + moved_in(2) + moved_in(3) > 0
+}
+
+test "moved in arena" {
+    provide Alloc = Heap {}
+    expect moved_in_arena(0) + moved_in_arena(1) + moved_in_arena(2) + moved_in_arena(3) > 0
+}
+
+test "turns" {
+    provide Alloc = Heap {}
+    expect turns(0) + turns(1) + turns(2) + turns(3) > 0
+}
+
+test "taken" {
+    provide Alloc = Heap {}
+    expect taken(texts(0), 0) + taken(texts(1), 1) > 0
+}
+
+test "three" {
+    provide Alloc = Heap {}
+    expect three(0) + three(1) + three(2) + three(3) > 0
+}
+
+test "in branches" {
+    provide Alloc = Heap {}
+    expect in_branches(0) + in_branches(1) + in_branches(2) + in_branches(3) > 0
+}
+
+test "locked" {
+    provide Alloc = Heap {}
+    expect locked(0) + locked(1) + locked(2) + locked(3) > 0
+}
+
+test "closed" {
+    provide Alloc = Heap {}
+    expect closed(0) + closed(1) + closed(2) + closed(3) > 0
+}
+
+test "perhaps" {
+    provide Alloc = Heap {}
+    expect perhaps(0) + perhaps(1) + perhaps(2) + perhaps(3) > 0
+}
+
+test "fails" {
+    provide Alloc = Heap {}
+    expect try may_fail(1) is Ok(_)
+    expect try may_fail(2) is Err(_)
+    expect try may_fail(3) is Err(_)
+}
+
+test "closed below" {
+    provide Alloc = Heap {}
+    expect closed_below(0) + closed_below(1) + closed_below(2) + closed_below(3) > 0
+}
+
+test "served" {
+    provide Alloc = Heap {}
+    expect served(0) + served(1) + served(2) + served(3) > 0
+}
+
+test "endless" {
+    provide Alloc = Heap {}
+    expect endless(0) + endless(1) + endless(2) + endless(3) > 0
+}
+
+test "handed out" {
+    provide Alloc = Heap {}
+    expect handed_out(2)[0] == "a text of some length 2 and 4"
+    expect handed_out(1)[0] == "a text of some length 6 and 36"
+}
+
+test "in arenas" {
+    provide Alloc = Arena {}
+    let all = above_heap(1) +
+        leaves_heap(2) +
+        moved_in(1) +
+        turns(1) +
+        three(1) +
+        closed_below(2) +
+        endless(1)
+    let first = texts(1)
+    expect all > 0 && first[0] == "a text of some length 1 and 1"
+}
+
+test "a turn closes" {
+    provide Alloc = Heap {}
+    expect a_turn_closes(0) + a_turn_closes(1) + a_turn_closes(2) + a_turn_closes(3) > 0
+}
+
+test "a turn closes in an arena" {
+    provide Alloc = Heap {}
+    expect a_turn_closes_in_an_arena(0) +
+        a_turn_closes_in_an_arena(1) +
+        a_turn_closes_in_an_arena(2) +
+        a_turn_closes_in_an_arena(3) > 0
+}
+
+test "a variable closed" {
+    provide Alloc = Heap {}
+    expect a_variable_closed(0) +
+        a_variable_closed(1) +
+        a_variable_closed(2) +
+        a_variable_closed(3) > 0
+}
+
+test "closed after a way out" {
+    provide Alloc = Heap {}
+    expect closed_after_a_way_out(0) +
+        closed_after_a_way_out(1) +
+        closed_after_a_way_out(2) +
+        closed_after_a_way_out(3) > 0
+}
+
+test "closed on one way" {
+    provide Alloc = Heap {}
+    expect closed_on_one_way(1, texts(1)) + closed_on_one_way(2, texts(2)) == 4
+}
+
+test "looked at in a closure" {
+    provide Alloc = Heap {}
+    expect looked_at_in_a_closure(0) +
+        looked_at_in_a_closure(1) +
+        looked_at_in_a_closure(2) +
+        looked_at_in_a_closure(3) > 0
+}
+
+test "matched in a closure" {
+    provide Alloc = Heap {}
+    expect matched_in_a_closure(0) +
+        matched_in_a_closure(1) +
+        matched_in_a_closure(2) +
+        matched_in_a_closure(3) > 0
+}
+
+test "run through in a closure" {
+    provide Alloc = Heap {}
+    expect run_through_in_a_closure(0) +
+        run_through_in_a_closure(1) +
+        run_through_in_a_closure(2) +
+        run_through_in_a_closure(3) > 0
+}
+
+test "overwritten in turns" {
+    provide Alloc = Heap {}
+    expect overwritten_in_turns(0) +
+        overwritten_in_turns(1) +
+        overwritten_in_turns(2) +
+        overwritten_in_turns(3) > 0
+}
+
+test "overwritten sometimes" {
+    provide Alloc = Heap {}
+    expect overwritten_sometimes(0) +
+        overwritten_sometimes(1) +
+        overwritten_sometimes(2) +
+        overwritten_sometimes(3) > 0
+}
+
+test "overwritten" {
+    provide Alloc = Heap {}
+    expect overwritten(0, texts(0)) +
+        overwritten(1, texts(1)) +
+        overwritten(2, texts(2)) +
+        overwritten(3, texts(3)) > 0
+}
+
+test "moved in a turn" {
+    provide Alloc = Heap {}
+    expect moved_in_a_turn(0, texts(0)) +
+        moved_in_a_turn(1, texts(1)) +
+        moved_in_a_turn(2, texts(2)) +
+        moved_in_a_turn(3, texts(3)) > 0
+}
+
+test "tasks that wait" {
+    provide Alloc = Heap {}
+    provide Io = Cores.with_fake_time(2)
+    let task = Io.spawn(|| waits(2)? + waits(1)?)
+    expect waits(1)? == 4
+    expect Io.wait(move task)? == 8
+}
+
+test "a task that is cancelled" {
+    provide Alloc = Heap {}
+    provide Io = Cores.with_fake_time(2)
+    let task = Io.spawn(|| waits(2)?)
+    Io.yield()?
+    Io.cancel(task)
+    expect try Io.wait(move task) is Err(_)
+}
+
+test "lost in a call" {
+    provide Alloc = Heap {}
+    expect lost_in_a_call(1) + lost_in_a_call(2) + lost_in_a_call(3) > 0
+}
+
+test "lost beside another" {
+    provide Alloc = Heap {}
+    expect lost_beside_another(1) + lost_beside_another(2) + lost_beside_another(3) > 0
+}
+
+test "lost in turns" {
+    provide Alloc = Heap {}
+    expect lost_in_turns(1) + lost_in_turns(2) + lost_in_turns(3) > 0
+}

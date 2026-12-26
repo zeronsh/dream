@@ -246,3 +246,19 @@ test "a key that was passed along" {
     expect gone is None && lens.len == 0 && names.len == 0
     expect seen<String>(some(text(1))) + Shelf {}.seen<String>(some(text(2))) == 2
 }
+
+fn of_one_and_then_of_another(n: usize) -> usize
+    needs Alloc
+{
+    let outer = numbers(n)
+    provide Alloc = Heap {}
+    var both = move outer
+    if n == 1 { return 1 }
+    both = numbers(n)
+    both.len
+}
+
+test "a variable that holds memory of one Alloc and then of another" {
+    provide Alloc = Heap {}
+    expect of_one_and_then_of_another(1) + of_one_and_then_of_another(2) == 3
+}

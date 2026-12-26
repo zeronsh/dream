@@ -1654,12 +1654,16 @@ impl<'a> Checker<'a> {
                     self.mask(pl.val, t)
                 } else {
                     let may_stay = is_only_run && (closure.kind != FnKind::Once || !self.b.locals[cap.local].mutable);
+                    let is_assigned = self.homes.is_some() && self.is_assigned(cap.local);
                     if let Some(homes) = self.homes.as_mut() {
-                        looks.push(homes.begin_to_look(cap.local, may_stay));
+                        looks.push(homes.begin_to_look(cap.local, may_stay, is_assigned));
                     }
                     self.move_out(&pl, t, self.span(e))
                 };
                 captured = self.join(captured, v);
+                if self.homes.is_some() && self.reach {
+                    self.note_captured(c, cap.local, v.home);
+                }
                 let i = cap.local.0 as usize;
                 let was = self.s.state.cells[i];
                 saved.push((i, was));

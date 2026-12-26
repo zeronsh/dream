@@ -433,6 +433,9 @@ impl<'a> Checker<'a> {
         }
         self.s.state.declare(i, c);
         self.locals.push(l.0);
+        if self.homes.is_some() {
+            self.note_declared(i);
+        }
         let local = &self.b.locals[l];
         let k = self.props(local.ty);
         if k & props::SLOTS != 0 || !c.place.is_empty() || !c.val.is_none() {

@@ -5,7 +5,7 @@ use crate::layout::{Kind, Lay};
 use crate::scan::Until;
 use crate::ssa::*;
 use crate::turns::Owns;
-use dream_borrow::{Homes, VARIANT};
+use dream_borrow::{Homes, VARIANT, Whose};
 use dream_ir::{Hint, Type};
 use dream_thir::*;
 use std::sync::Arc;
@@ -15,8 +15,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.cx.opts.returning != Returning::Never && self.alloc_takes_back()
     }
     pub fn frees_here(&self) -> bool {
+        self.frees_all() && self.frees_by_itself()
+    }
+    pub fn dies_in_parts(&self, l: LocalId) -> bool {
+        self.homes_here().as_ref().as_ref().is_some_and(|h| h.whose(l) == Some(Whose::Each))
+    }
+    pub fn frees_by_itself(&self) -> bool {
         let f = &self.frames[self.fr];
-        f.info.plain && self.frees_all() && !self.cx.p.frees_by_hand(f.def) && !self.cx.roles.manages.contains(&f.def)
+        f.info.plain && self.cx.opts.returning != Returning::Never && !self.cx.p.frees_by_hand(f.def) && !self.cx.roles.manages.contains(&f.def)
     }
     pub fn holds_parts(&mut self, l: Lay) -> bool {
         self.frees_here() && self.cx.owns(l.ty) != Owns::Nothing
@@ -27,9 +33,80 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn stays_until_the_end(&self, l: LocalId) -> bool {
         !self.cx.opts.leaks && self.frames[self.fr].info.lasting.contains(l.0 as usize)
     }
+    fn env_of(&self, l: LocalId) -> Option<u32> {
+        let (homes, env) = (self.homes_here(), self.frames[self.fr].env);
+        homes.as_ref().as_ref().and_then(|h| h.whose(l)).filter(|w| *w != Whose::Each).map_or(Some(env), |whose| self.env_with(whose))
+    }
+    pub fn env_with(&self, whose: Whose) -> Option<u32> {
+        let mut env = self.frames[self.fr].env;
+        while env != NO_ENV {
+            let node = self.envs[env as usize];
+            let is_it = match whose {
+                Whose::Caller => node.by == Provider::Caller,
+                Whose::Handler(h) => node.by == Provider::Handler(h),
+                Whose::Each => false,
+            };
+            if is_it && self.cx.is_alloc(node.service) {
+                return Some(env);
+            }
+            env = node.parent;
+        }
+        None
+    }
+    pub fn env_of_the_replaced(&mut self, e: ExprId, lay: Lay) -> Option<u32> {
+        let whose = self.homes_here().as_ref().as_ref()?.whose_replaced(e)??;
+        let of = self.env_with(whose)?;
+        let env = std::mem::replace(&mut self.frames[self.fr].env, of);
+        let frees = self.frees_here() && !self.is_seen_by_a_pointer(e) && self.cx.owns(lay.ty) != Owns::Nothing;
+        self.frames[self.fr].env = env;
+        frees.then_some(of)
+    }
+    pub fn beside_its_alloc<R>(&mut self, l: LocalId, run: impl FnOnce(&mut Self) -> R) -> Option<R> {
+        let of = self.env_of(l)?;
+        let env = std::mem::replace(&mut self.frames[self.fr].env, of);
+        let r = run(self);
+        self.frames[self.fr].env = env;
+        Some(r)
+    }
+    pub fn beside_an_alloc_that_takes_back(&mut self, run: impl FnOnce(&mut Self)) {
+        let here = self.frames[self.fr].env;
+        let mut env = here;
+        while env != NO_ENV {
+            let node = self.envs[env as usize];
+            if self.cx.is_alloc(node.service) && (self.cx.takes_single_values_back(node.ty) || node.by == Provider::Caller) {
+                break;
+            }
+            env = node.parent;
+        }
+        self.frames[self.fr].env = if env == NO_ENV { here } else { env };
+        run(self);
+        self.frames[self.fr].env = here;
+    }
+    pub fn an_outer_alloc_takes_back(&self) -> bool {
+        let mut env = self.frames[self.fr].env;
+        let mut is_inside = false;
+        while env != NO_ENV {
+            let node = self.envs[env as usize];
+            if self.cx.is_alloc(node.service) {
+                if is_inside && self.cx.takes_single_values_back(node.ty) {
+                    return true;
+                }
+                if node.by == Provider::Caller {
+                    return false;
+                }
+                is_inside = true;
+            }
+            env = node.parent;
+        }
+        false
+    }
     pub fn may_die(&mut self, l: LocalId) -> bool {
+        matches!(self.body().locals[l].kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && (self.frees_here() || self.an_outer_alloc_takes_back()) && self.beside_its_alloc(l, |s| s.may_die_here(l)) == Some(true)
+    }
+    fn may_die_here(&mut self, l: LocalId) -> bool {
         let local = &self.body().locals[l];
-        if !matches!(local.kind, LocalKind::Var | LocalKind::Param(Mode::Move)) || !self.frees_here() {
+        let is_free = self.frees_here() || self.dies_in_parts(l) && self.frees_by_itself();
+        if !matches!(local.kind, LocalKind::Var | LocalKind::Param(Mode::Move)) || !is_free {
             return false;
         }
         let ends_with_the_call = local.kind == LocalKind::Param(Mode::Move) && self.cx.p.fns.get(&self.frames[self.fr].def).is_some_and(|s| self.cx.p.owner_of_the_call(s) == Some(local.ty));
@@ -102,6 +179,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     fn follow(&mut self, l: LocalId, is_set: bool) {
+        self.beside_its_alloc(l, |s| s.follow_here(l, is_set));
+    }
+    fn follow_here(&mut self, l: LocalId, is_set: bool) {
         self.frames[self.fr].alive.remove(&l);
         self.frames[self.fr].parts.retain(|p| p.local != l);
         if self.frees_here()
@@ -215,7 +295,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if let TyKind::Closure(d, ..) = b.lay.ty.kind()
             && d.is_some()
         {
-            return self.dispose_closure(b.place, b.lay);
+            return if self.dies_in_parts(l) { self.dispose_captured(b.place) } else { self.dispose_closure(b.place, b.lay) };
         }
         self.dispose_kept(b.place, b.lay, &[], &parts);
     }
@@ -255,7 +335,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(after);
     }
     pub fn dying(&mut self, pat: PatId) -> Vec<LocalId> {
-        if !self.frees_here() && !self.tells_leaks() {
+        if !self.frees_here() && !self.tells_leaks() && !self.an_outer_alloc_takes_back() {
             return vec![];
         }
         let mut found = vec![];
@@ -594,6 +674,31 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn hand_to(&mut self, def: DefId, args: Tys, place: Place, lay: Lay) {
         let (unit, out, mode) = (self.lay(Ty::UNIT), self.frames[self.fr].out, self.cx.p.sig(def).params[0].mode);
         self.call_def(def, args, vec![Operand { place, lay, mode }], unit, None, out);
+    }
+    fn dispose_captured(&mut self, place: Place) {
+        let Place::Known(k) = place else { return };
+        let Known::Closure { frame, id, .. } = self.known[k as usize].clone() else { return };
+        let homes = self.homes_here();
+        let (true, Some(homes)) = (frame == self.fr, homes.as_ref()) else { return };
+        for c in self.body().closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !c.ghost) {
+            let b = self.bind_of(c.local);
+            if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) {
+                self.dispose_captured(b.place);
+                continue;
+            }
+            let Some(of) = homes.whose_captured(id, c.local).and_then(|w| self.env_with(w)) else {
+                let (span, what) = (self.body().locals[c.local].span, format!("`{}`", self.body().locals[c.local].name));
+                if self.body().closures[id].kind != FnKind::Once {
+                    self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, b.lay.ty));
+                }
+                continue;
+            };
+            let env = std::mem::replace(&mut self.frames[self.fr].env, of);
+            if self.frees_here() {
+                self.dispose(b.place, b.lay);
+            }
+            self.frames[self.fr].env = env;
+        }
     }
     fn dispose_closure(&mut self, place: Place, lay: Lay) {
         let Place::Known(k) = place else { return self.dispose_in_place(place, lay) };

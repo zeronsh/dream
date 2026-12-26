@@ -1378,10 +1378,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Action::EndIfMade { made, value } => self.marked(Mark::LetsGo, |s| s.if_set(made, |s| if value.lay.ty == Ty::STR { s.give_back(value) } else { s.dispose_of(value.place, value.lay) })),
             Action::DisposeRest { list, from } => self.marked(Mark::LetsGo, |s| s.dispose_rest(list, from)),
             Action::Drop(l) => self.marked(Mark::LetsGo, |s| {
-                s.if_alive(l, |s| {
-                    let b = s.bind_of(l);
-                    if s.frees_all() && b.lay.ty != Ty::STR { s.drop_local(l) } else { s.give_back(b) }
-                })
+                s.beside_its_alloc(l, |s| {
+                    s.if_alive(l, |s| {
+                        let b = s.bind_of(l);
+                        if (s.frees_all() || s.dies_in_parts(l)) && b.lay.ty != Ty::STR { s.drop_local(l) } else { s.give_back(b) }
+                    })
+                });
             }),
             Action::Close { ty, addr } => self.close_iterator(ty, addr),
             Action::EndState { frame, size, align } => self.end_state(frame, size, align),
@@ -1765,7 +1767,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let root = scan::root_local(self.body(), place);
-        let direct = !self.is_ours(e, l) && self.is_part_of_a_local(place) && root.is_some_and(|r| !self.may_read(value, r)) && !self.has_calls(value, &mut 64);
+        let direct = !self.is_ours(e, l) && self.env_of_the_replaced(e, l).is_none() && self.is_part_of_a_local(place) && root.is_some_and(|r| !self.may_read(value, r)) && !self.has_calls(value, &mut 64);
         if direct && let Place::Mem(a) = self.place(place) {
             return self.eval_into(value, a.kept());
         }
@@ -1796,7 +1798,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return;
         }
+        if let Some(of) = self.env_of_the_replaced(e, l) {
+            let env = std::mem::replace(&mut self.frames[self.fr].env, of);
+            self.dispose_of(p, l);
+            self.frames[self.fr].env = env;
+            return;
+        }
         if !self.is_ours(e, l) {
+            if self.homes_here().as_ref().as_ref().is_some_and(|h| h.whose_replaced(e).is_some()) {
+                return self.beside_an_alloc_that_takes_back(|s| s.tell_kept_place(e, l.ty));
+            }
             return self.tell_kept_place(e, l.ty);
         }
         let homes = self.homes_here();
