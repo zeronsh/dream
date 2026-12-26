@@ -582,6 +582,7 @@ impl Drop for Card {
 }
 impl Card {
     fn open(which: Engine) -> Card {
+        assert!(OPENS_CARDS, "made up programs reset the driver of a real card, and people sit in front of a Windows machine");
         let mut start = match which {
             Engine::Vulkan | Engine::Strict | Engine::Plain => Command::new(&*SERVER),
             Engine::Direct => {
@@ -642,6 +643,7 @@ pub enum Engine {
 }
 
 const CHROMES: usize = 3;
+const OPENS_CARDS: bool = !cfg!(windows);
 
 thread_local! {
     static CARDS: [RefCell<Option<Card>>; 4] = const { [const { RefCell::new(None) }; 4] };
@@ -672,7 +674,7 @@ pub fn has_card(which: Engine) -> bool {
     if which == Engine::Direct && (std::env::var_os("DREAM_DXV").is_none() || std::env::var_os("DREAM_DXIL_SPIRV").is_none()) {
         return false;
     }
-    which == Engine::Strict || with_card(which, |c| c.as_ref().unwrap().works)
+    which == Engine::Strict || OPENS_CARDS && with_card(which, |c| c.as_ref().unwrap().works)
 }
 
 pub fn on_card(which: Engine, code: &[u32], given: &[u8], groups: [u32; 3], buffers: &mut [Vec<u8>; 3]) -> Result<(), String> {
