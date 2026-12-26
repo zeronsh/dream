@@ -1,0 +1,84 @@
+use std.shader
+use std.shader.{Group, Scatter}
+use std.sync.Confined
+
+struct Mask { bits: u32, thread: Confined = Confined {} }
+
+@shader.kernel(64)
+fn counted(group: Group<64>, keys: [u32], out: Scatter<u32>) {
+    var seen = 0u32
+    let found = group.tally_of<u32, 16>(group.part_of(keys, 256), |key| {
+        seen +%= 1
+        key & 15
+    })
+    group.run(|k| out.put(k.run, found.at(k.index & 15) +% seen))
+}
+
+@shader.kernel(64)
+fn chosen(group: Group<64>, keys: [u32], starts: [u32], out: Scatter<u32>) {
+    let mine = group.part_of(keys, 256)
+    var last = 0u32
+    group.sort_to<u32, 4, 16>(
+        starts,
+        out.len(),
+        mine.len as u32,
+        |j| {
+            last = j
+            mine[j]
+        },
+        |key| key & 15,
+        |place, key| out.put(place, key)
+    )
+}
+
+@shader.kernel(64)
+fn told_apart(group: Group<64>, keys: [u32], starts: [u32], out: Scatter<u32>) {
+    let mine = group.part_of(keys, 256)
+    var last = 0u32
+    group.sort_to<u32, 4, 16>(
+        starts,
+        out.len(),
+        mine.len as u32,
+        |j| mine[j],
+        |key| {
+            last = key
+            key & 15
+        },
+        |place, key| out.put(place, key)
+    )
+}
+
+@shader.kernel(64)
+fn put_down(group: Group<64>, keys: [u32], starts: [u32], out: Scatter<u32>) {
+    let mine = group.part_of(keys, 256)
+    var many = 0u32
+    group.sort_to<u32, 4, 16>(
+        starts,
+        out.len(),
+        mine.len as u32,
+        |j| mine[j],
+        |key| key & 15,
+        |place, key| {
+            many +%= 1
+            out.put(place, key)
+        }
+    )
+}
+
+fn counted_with(group: Group<64>, keys: [u32], mask: Mask) -> u32 {
+    let found = group.tally_of<u32, 16>(keys, |key| key & mask.bits)
+    found.at(0)
+}
+
+fn sorted_with(group: Group<64>, keys: [u32], starts: [u32], out: Scatter<u32>, mask: Mask) {
+    group.sort_to<u32, 4, 16>(
+        starts,
+        out.len(),
+        keys.len as u32,
+        |j| keys[j],
+        |key| key & mask.bits,
+        |place, key| out.put(place, key)
+    )
+}
+
+fn main() {}

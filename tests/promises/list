@@ -454,12 +454,14 @@ parallel std.shader.Group<N>.packed by tests/foreign/linux/groups_that_move_item
 parallel std.shader.Group<N>.run by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
 parallel std.shader.Group<N>.scan by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
 parallel std.shader.Group<N>.share by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
+parallel std.shader.Group<N>.sort_to by tests/fail/items_counted_and_sorted_by_lanes_at_once.dream, crates/dream/tests/data/starts.dream
 parallel std.shader.Group<N>.sorted by tests/foreign/linux/groups_that_sort.dream, tests/foreign/linux/groups_that_move_items.dream
 parallel std.shader.Group<N>.sorted_by_twos by std/shader.dream
 parallel std.shader.Group<N>.sorted_near by std/shader.dream
 parallel std.shader.Group<N>.sum by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
 parallel std.shader.Group<N>.sums_before by tests/foreign/linux/groups.dream
 parallel std.shader.Group<N>.tally by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
+parallel std.shader.Group<N>.tally_of by tests/fail/items_counted_and_sorted_by_lanes_at_once.dream, crates/dream/tests/data/tallies.dream
 parallel std.shader.Packed<T, N, EACH>.move_to by tests/foreign/linux/groups_that_move_items.dream
 parallel std.shader.Sorted<T, N, EACH, DIGITS>.move_to by tests/foreign/linux/groups_that_move_items.dream, tests/foreign/linux/groups.dream
 parallel std.thread.[T].par_change by std/thread.dream

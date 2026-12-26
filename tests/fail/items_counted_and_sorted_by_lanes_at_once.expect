@@ -1,0 +1,55 @@
+error[E0513]: this closure cannot change `seen`: it runs on several threads at once
+  --> tests/fail/items_counted_and_sorted_by_lanes_at_once.dream:11:9
+   |
+ 9 |     var seen = 0u32
+   |         ---- shared by all of them
+10 |     let found = group.tally_of<u32, 16>(group.part_of(keys, 256), |key| {
+11 |         seen +%= 1
+   |         ^^^^^^^^^^
+   = return the result from the closure and combine the results afterwards, or use `Atomic` for a counter
+
+error[E0513]: this closure cannot change `last`: it runs on several threads at once
+  --> tests/fail/items_counted_and_sorted_by_lanes_at_once.dream:26:13
+   |
+20 |     var last = 0u32
+   |         ---- shared by all of them
+...
+26 |             last = j
+   |             ^^^^^^^^
+   = return the result from the closure and combine the results afterwards, or use `Atomic` for a counter
+
+error[E0513]: this closure cannot change `last`: it runs on several threads at once
+  --> tests/fail/items_counted_and_sorted_by_lanes_at_once.dream:44:13
+   |
+37 |     var last = 0u32
+   |         ---- shared by all of them
+...
+44 |             last = key
+   |             ^^^^^^^^^^
+   = return the result from the closure and combine the results afterwards, or use `Atomic` for a counter
+
+error[E0513]: this closure cannot change `many`: it runs on several threads at once
+  --> tests/fail/items_counted_and_sorted_by_lanes_at_once.dream:62:13
+   |
+54 |     var many = 0u32
+   |         ---- shared by all of them
+...
+62 |             many +%= 1
+   |             ^^^^^^^^^^
+   = return the result from the closure and combine the results afterwards, or use `Atomic` for a counter
+
+error[E0518]: `mask` cannot be shared by several threads
+  --> tests/fail/items_counted_and_sorted_by_lanes_at_once.dream:69:17
+   |
+69 |     let found = group.tally_of<u32, 16>(keys, |key| key & mask.bits)
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `Mask` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
+
+error[E0518]: `mask` cannot be shared by several threads
+  --> tests/fail/items_counted_and_sorted_by_lanes_at_once.dream:74:5
+   |
+74 |     group.sort_to<u32, 4, 16>(
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `Mask` may hold something that only its own thread can use, like a `Channel`, an owned callback or an `any Trait`
+
+6 errors; `dream explain E0513` tells more
