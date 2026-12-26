@@ -1,0 +1,70 @@
+@trusted
+
+use std.alloc.Heap
+use std.intrinsics.{addr_of, size_of}
+
+struct Heavy { c: [u64; 9], d: Vec<u8> }
+struct Own<T> { v: T }
+struct Kept<T> { all: Vec<T> }
+
+impl<T> Own<T> {
+    fn get(self) -> view T { self.v }
+    fn may(self, there: bool) -> Option<view T> { if there { Some(self.get()) } else { None } }
+}
+
+impl<T> Kept<T> {
+    fn at(self, i: usize) -> view T { self.all[i] }
+    fn near(self, i: usize) -> bool {
+        addr_of(self.at(i)).address() == addr_of(self.all[i]).address()
+    }
+    fn next(self, i: usize) -> usize {
+        addr_of(self.at(i + 1)).address() - addr_of(self.at(i)).address() - size_of<T>()
+    }
+}
+
+@noinline
+fn plain(x: view Heavy) -> view Heavy { x }
+
+@noinline
+fn same<T>(x: view T) -> view T { x }
+
+fn with<T, R>(x: view T, f: fn(view T) -> R) -> R { f(x) }
+fn where_is<T>(x: view T) -> usize { addr_of(x).address() }
+
+fn sum(h: view Heavy) -> u64 {
+    var n = h.d.len as u64
+    for x in h.c { n += x }
+    n
+}
+
+fn check(own: Own<Heavy>, g: view Heavy) -> [bool; 9] {
+    let h = own.get()
+    let at = addr_of(own.v).address()
+    let found = own.get()
+    [
+        addr_of(plain(h)).address() == at,
+        addr_of(same(h)).address() == at,
+        addr_of(own.get()).address() == at,
+        addr_of(if at > 0 { own.get() } else { g }).address() == at,
+        addr_of(found).address() == at,
+        if own.may(true) is Some(x) { addr_of(x).address() == at } else { false },
+        with(own.get(), |x| addr_of(x).address() == at),
+        where_is(own.get()) == at,
+        sum(addr_of(same(h)).peek()) == sum(h),
+    ]
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let h = Heavy { c: [1; 9], d: [1, 2] }
+    Out.println("{addr_of(same(h)).address() == addr_of(h).address()} {addr_of(same(h)).peek().d.len}")
+    let g = Heavy { c: [2; 9], d: [] }
+    Out.println("{check(Own { v: Heavy { c: [1; 9], d: [1, 2] } }, g):?}")
+    let small = 7u8
+    Out.println("{addr_of(same(small)).load()}")
+    let owned: Kept<Heavy> = Kept { all: [Heavy { c: [3; 9], d: [] }, Heavy { c: [4; 9], d: [1] }] }
+    Out.println("{owned.near(1)} {owned.next(0)}")
+    Out.println("{sum(h)} {sum(g)} {sum(owned.at(1))}")
+}

@@ -1,0 +1,103 @@
+@trusted
+
+use std.alloc.Heap
+use std.box.Box
+use std.c.Foreign
+use std.intrinsics.addr_of
+use std.mem.{replace, swap}
+
+foreign "c" {
+    type Stream
+    fn tmpfile() -> ptr<Stream>?
+    fn fputc(c: i32, to: ptr<Stream>) -> i32
+    fn ftell(of: ptr<Stream>) -> isize
+    fn fclose(stream: ptr<Stream>) -> i32
+}
+
+struct Own<T> { at: ptr<Stream>, kind: Option<ptr<T>> }
+struct Pair<T> { x: T, y: T }
+
+impl<T> Own<T> {
+    fn get(self) -> view T { self.at.cast<T>().peek() }
+}
+
+fn raw<T>(at: ptr<T>) -> ptr<Stream> { at.cast<Stream>() }
+
+fn opened() -> Own<Stream>
+    needs Foreign
+{
+    let Some(at) = tmpfile() else { panic("no file") }
+    Own { at, kind: None }
+}
+
+fn put(to: view Stream, n: usize) -> usize
+    needs Foreign
+{
+    for _ in 0..n { fputc(65, addr_of(to)) }
+    ftell(addr_of(to)) as usize
+}
+
+fn size(of: view Stream) -> usize
+    needs Foreign
+{
+    ftell(addr_of(of)) as usize
+}
+
+@noinline
+fn turned<T>(move p: Pair<T>) -> Pair<T> {
+    var p = move p
+    swap(mut p.x, mut p.y)
+    p
+}
+
+@noinline
+fn traded<T>(mut a: T, move b: T) -> T { replace(mut a, move b) }
+
+@noinline
+fn chosen<T>(move a: T, move b: T, first: bool) -> T { if first { a } else { b } }
+
+@noinline
+fn listed<T>(move a: T, move b: T) -> Vec<T> from (a, b)
+    needs Alloc
+{
+    var l: Vec<T> = [move a]
+    l.push(move b)
+    l.swap(0, 1)
+    l
+}
+
+@noinline
+fn shown<T, R>(x: view T, f: fn(view T) -> R) -> R { f(x) }
+
+fn main()
+    needs Out, Foreign
+{
+    provide Alloc = Heap {}
+    let (a, b) = (opened(), opened())
+    put(a.get(), 1)
+    put(b.get(), 2)
+    Out.println("{ftell(raw(addr_of(a.get())))} {ftell(raw(addr_of(b.get())))}")
+    let p = turned(Pair { x: a.get(), y: b.get() })
+    Out.println("{size(p.x)} {size(p.y)} {ftell(addr_of(p.x))}")
+    var x = a.get()
+    let y = traded(mut x, b.get())
+    Out.println("{size(x)} {size(y)}")
+    let kept = chosen(a.get(), b.get(), false)
+    Out.println("{size(chosen(a.get(), b.get(), true))} {size(chosen(a.get(), b.get(), false))} {ftell(raw(addr_of(if size(kept) > 0 { b.get() } else { a.get() })))}")
+    var l = listed(a.get(), b.get())
+    Out.println("{size(l[0])} {size(l[1])} {ftell(addr_of(l[0]))}")
+    let old = replace(mut l[0], a.get())
+    Out.println("{size(old)} {size(l[0])}")
+    var o: Option<view Stream> = Some(a.get())
+    let was = o.insert(b.get())
+    Out.println("{if was is Some(s) { size(s) } else { 0 }} {if o is Some(s) { size(s) } else { 0 }}")
+    let boxed: Box<view Stream> = Box.new(b.get())
+    let (s, t) = (a.get(), b.get())
+    let sizes = || put(s, 10) + put(t, 100)
+    Out.println("{size(boxed)} {sizes()} {shown(a.get(), |f| size(f))} {shown(b.get(), |f| ftell(addr_of(f)))}")
+    let all: [view Stream; 3] = [a.get(), b.get(), a.get()]
+    for f in all { Out.print("{size(f)} ") }
+    Out.println("{addr_of(all[1]).address() == b.at.address()}")
+    fclose(a.at)
+    fclose(b.at)
+}
