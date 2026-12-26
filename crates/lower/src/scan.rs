@@ -1517,7 +1517,7 @@ pub fn made_by(b: &Body, mut e: ExprId) -> ExprId {
     e
 }
 
-fn strip(b: &Body, e: ExprId) -> ExprKind {
+pub fn strip(b: &Body, e: ExprId) -> ExprKind {
     match b.exprs[e].kind {
         ExprKind::Coerce(Coercion::Closure, x) => strip(b, x),
         k => k,

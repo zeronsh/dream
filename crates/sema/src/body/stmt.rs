@@ -199,7 +199,11 @@ impl<'a> Fcx<'a> {
                 } else {
                     ExprId::NONE
                 };
-                let p = self.let_pattern(pat, t, by, mutable);
+                let mut p = self.let_pattern(pat, t, by, mutable);
+                if matches!((self.body.pats[p].kind, self.body.exprs[init].kind), (PatKind::Wild, ExprKind::Closure(_))) {
+                    let local = self.unnamed_local(t, self.ast.pats[pat].span);
+                    p = self.mkp(PatKind::Bind { local, sub: PatId::NONE }, t, self.ast.pats[pat].span);
+                }
                 if els.is_none() {
                     self.coverage.push(Coverage { kind: CoverKind::Irrefutable(p, "`let` without `else`"), span: self.ast.pats[pat].span, ty: t });
                 }

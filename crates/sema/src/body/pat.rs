@@ -33,7 +33,7 @@ impl<'a> Fcx<'a> {
             },
         }
     }
-    fn mkp(&mut self, kind: PatKind, ty: Ty, span: Span) -> PatId {
+    pub(super) fn mkp(&mut self, kind: PatKind, ty: Ty, span: Span) -> PatId {
         self.body.pats.push(Pat { kind, ty, span })
     }
 

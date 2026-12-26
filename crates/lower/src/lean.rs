@@ -1,5 +1,5 @@
 use crate::Opts;
-use crate::scan::{children, only_states, runs};
+use crate::scan::{children, only_states, root_local, runs, strip};
 use dream_base::{BitSet, List, Slots};
 use dream_thir::reads::separately;
 use dream_thir::*;
@@ -17,8 +17,13 @@ impl<'a> Lean<'a> {
         Lean { p, whole, relies: opts.contracts && !opts.tests, keeps_all: opts.check_facts, made: Slots::new(p.defs.len()) }
     }
     fn lean(&self, d: DefId, b: &Body) -> Option<Box<Body>> {
+        let still = closures_that_stay(b);
+        let named = |mut b: Body| {
+            still.iter().for_each(|l| b.locals[*l].mutable = false);
+            Box::new(b)
+        };
         if self.keeps_all || self.p.fns.get(&d).is_some_and(|s| s.flavor == FnFlavor::Ghost) {
-            return None;
+            return (!still.is_empty()).then(|| named(b.clone()));
         }
         let holds = needs_no_laws(self.p, d);
         let is_left_out = |s: &Stmt| match s.kind {
@@ -29,7 +34,7 @@ impl<'a> Lean<'a> {
         };
         let left_out = all_of(b.stmts.raw.iter().enumerate().filter(|(_, s)| is_left_out(s)).map(|(i, _)| i));
         let states = left_out.count() > 0 || !b.requires.is_empty() || !b.ensures.is_empty() || b.exprs.iter().any(|x| contracts_of(b, x.kind).next().is_some());
-        states.then(|| Box::new(without(b, left_out)))
+        if states { Some(named(without(b, left_out))) } else { (!still.is_empty()).then(|| named(b.clone())) }
     }
 }
 
@@ -55,6 +60,34 @@ impl Bodies for Lean<'_> {
 
 pub fn needs_no_laws(p: &Program, d: DefId) -> bool {
     p.fns.get(&d).is_none_or(|s| !s.generics.bounds.iter().any(|b| p.promises_something(b.trait_.def)) && !s.needs.iter().any(|n| p.service_promises(*n)))
+}
+
+fn closures_that_stay(b: &Body) -> Vec<LocalId> {
+    if b.closures.is_empty() {
+        return vec![];
+    }
+    let mut still: Vec<LocalId> = b.stmts.raw.iter().filter_map(|s| match s.kind {
+        StmtKind::Let { pat, init, els: ExprId::NONE, .. } if init.is_some() && matches!(strip(b, init), ExprKind::Closure(_)) => match b.pats[pat].kind {
+            PatKind::Bind { local, sub: PatId::NONE } if b.locals[local].mutable && matches!(b.locals[local].ty.kind(), TyKind::Closure(..)) => Some(local),
+            _ => None,
+        },
+        _ => None,
+    }).collect();
+    if still.is_empty() {
+        return still;
+    }
+    let mut changed = vec![];
+    let mut changes = |e: ExprId| changed.extend(root_local(b, e));
+    for x in b.exprs.iter() {
+        match x.kind {
+            ExprKind::Assign { place, .. } | ExprKind::AssignOp { place, .. } => changes(place),
+            ExprKind::Call { args, .. } => b.args[args].iter().filter(|a| a.mode == Mode::Mut).for_each(|a| changes(a.value)),
+            ExprKind::Adt { fields, .. } => b.field_inits[fields].iter().filter(|f| f.mode == Mode::Mut).for_each(|f| changes(f.value)),
+            _ => {}
+        }
+    }
+    still.retain(|l| !changed.contains(l) && !b.closures.iter().any(|c| c.captures.iter().any(|x| x.local == *l && x.mode == Mode::Mut)));
+    still
 }
 
 fn names_a_ghost(b: &Body, s: &Stmt) -> Option<LocalId> {

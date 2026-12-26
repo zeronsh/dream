@@ -1,0 +1,82 @@
+fn eat(move s: String) -> usize { s.len }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of some length {n}"
+}
+
+fn is_one(k: usize) -> bool { k == 1 }
+
+test "a var hands on what it took" {
+    provide Alloc = Heap {}
+    let o = text(1)
+    var _f = move || { eat(move o) }
+    expect _f() == 23
+}
+
+test "a var in a block of a loop that is left" {
+    provide Alloc = Heap {}
+    var sum = 0
+    for i in 0..3 {
+        {
+            let o = text(i)
+            var _f = move || { eat(move o) }
+            sum += _f()
+            if i == 1 { break }
+        }
+        sum += 1
+    }
+    expect sum == 47
+}
+
+test "a var whose body names what it took" {
+    provide Alloc = Heap {}
+    let o = text(1)
+    var _f = move || { let p = move o; p.len + text(2).len }
+    expect _f() == 46
+}
+
+test "a var that is called twice" {
+    provide Alloc = Heap {}
+    let o = text(1)
+    var _f = move || { o.len + text(o.len).len }
+    expect _f() + _f() == 94
+}
+
+test "a var that counts" {
+    provide Alloc = Heap {}
+    var n = 0
+    var texts: Vec<String> = []
+    var _f = || { n += 1; texts.push(text(n)); n }
+    expect _f() + _f() + _f() == 6
+    expect texts.len == 3
+}
+
+test "a var that is never called" {
+    provide Alloc = Heap {}
+    let o = text(1)
+    var _f = move || { eat(move o) }
+    expect is_one(1)
+}
+
+test "a var that is called on one way" {
+    provide Alloc = Heap {}
+    var sum = 0
+    for i in 0..2 {
+        let o = text(i)
+        var _f = move || { eat(move o) }
+        if is_one(i) { sum += _f() }
+    }
+    expect sum == 23
+}
+
+test "a closure that nobody names" {
+    provide Alloc = Heap {}
+    let o = text(1)
+    let l = [text(2), text(3)]
+    let _ = move || { o.len + l.len }
+    let p = text(4)
+    let _ = move || { eat(move p) }
+    expect is_one(1)
+}

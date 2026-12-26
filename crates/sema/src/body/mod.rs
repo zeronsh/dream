@@ -618,6 +618,10 @@ impl<'a> Fcx<'a> {
         }
         l
     }
+    fn unnamed_local(&mut self, ty: Ty, span: Span) -> LocalId {
+        self.owners.push(self.frames.last().map_or(ClosureId::NONE, |f| f.closure));
+        self.body.locals.push(Local { name: Symbol::intern("_"), ty, mutable: false, kind: LocalKind::Var, span })
+    }
     fn bind(&mut self, name: Symbol, l: LocalId) {
         let i = name.0 as usize;
         if i >= self.s.names.len() {
