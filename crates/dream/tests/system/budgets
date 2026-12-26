@@ -17,7 +17,7 @@ rename 265 rename*2
 folder 157 mkdir rmdir
 folders 4150 close*4 getdents*4 mkdir*6 newfstatat*3 openat*4 rmdir unlinkat*3
 list 17100 close getdents openat
-walk 6650 close*4 getdents*4 openat*4
+walk 6500 close*4 getdents*4 openat*4
 read_line 735 close openat read*2
 now 80
 recent 80

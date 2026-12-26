@@ -210,10 +210,41 @@ fn prepare(folder: &Path) {
     std::fs::write(folder.join("small"), [b'x'; 100]).unwrap();
     std::fs::write(folder.join("large"), vec![b'x'; 1 << 20]).unwrap();
     (0..50).for_each(|i| std::fs::write(folder.join(format!("many/file{i}")), "").unwrap());
-    for i in 0..3 {
-        std::fs::create_dir_all(folder.join(format!("tree/{i}"))).unwrap();
-        (0..4).for_each(|k| std::fs::write(folder.join(format!("tree/{i}/{k}")), "").unwrap());
+    let tree = folder.join("tree");
+    std::fs::create_dir(&tree).unwrap();
+    let make_folder = |place: &Path| std::fs::create_dir(place).unwrap();
+    for name in fill_in_order(&tree, 3, make_folder, |place| std::fs::remove_dir(place).unwrap()) {
+        fill_in_order(&tree.join(name), 4, |place| std::fs::write(place, "").unwrap(), |place| std::fs::remove_file(place).unwrap());
     }
+}
+
+fn listed(folder: &Path) -> Vec<String> {
+    std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect()
+}
+
+fn fill_in_order(folder: &Path, count: usize, make: impl Fn(&Path), remove: impl Fn(&Path)) -> Vec<String> {
+    let all = || ('a'..='z').map(String::from);
+    for upwards in [true, false] {
+        let make_all = |names: &[String]| {
+            let place = |i: usize| folder.join(&names[if upwards { i } else { names.len() - 1 - i }]);
+            (0..names.len()).for_each(|i| make(&place(i)));
+        };
+        make_all(&all().collect::<Vec<_>>());
+        let seen = listed(folder);
+        all().for_each(|name| remove(&folder.join(name)));
+        let mut rising: Vec<Vec<String>> = vec![];
+        for name in seen {
+            let before = rising.iter().filter(|r| r[r.len() - 1] < name).max_by_key(|r| r.len()).cloned().unwrap_or_default();
+            rising.push([before, vec![name]].concat());
+        }
+        let Some(names) = rising.into_iter().find(|r| r.len() == count) else { continue };
+        make_all(&names);
+        if listed(folder) == names {
+            return names;
+        }
+        names.iter().for_each(|name| remove(&folder.join(name)));
+    }
+    panic!("no {count} names are listed in the order of their letters in {}", folder.display());
 }
 
 #[test]
