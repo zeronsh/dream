@@ -9,11 +9,16 @@ fn at_once() -> usize {
 }
 
 fn orders(file: &str, more: &[&str]) -> (String, bool) {
+    orders_up_to(None, file, more)
+}
+
+fn orders_up_to(most: Option<u32>, file: &str, more: &[&str]) -> (String, bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let o = Command::new(env!("CARGO_BIN_EXE_dream"))
         .args(["test", "--cache", env!("CARGO_TARGET_TMPDIR")])
         .args(more)
         .arg(file)
+        .envs(most.map(|n| ("DREAM_ORDERS_AT_MOST", n.to_string())))
         .current_dir(root)
         .env_remove("DREAM_DIAGNOSTICS")
         .output()
@@ -120,24 +125,31 @@ fn tests_with_orders_run_once_without_the_option() {
 
 #[test]
 fn what_std_does_without_locks_is_right_in_all_orders() {
+    let desk = "packages/actor/src/actor/desk";
     let files = [
-        ("packages/actor/src/actor/desk", 4, 10),
-        ("std/cores", 19, 60),
-        ("std/lock", 5, 60),
-        ("std/crew", 1, 60),
-        ("std/cells", 1, 60),
-        ("std/thread", 5, 60),
-        ("packages/walk/src/walk", 2, 60),
-        ("std/task", 3, 60),
+        (desk, "two who post at one desk", 0, 340_000),
+        (desk, "letters of two threads through one place", 0, 300_000),
+        (desk, "a close while others wait", 0, 670_000),
+        (desk, "", 4, 50_000),
+        ("std/cores", "", 19, 8_000_000),
+        ("std/lock", "", 5, 8_000_000),
+        ("std/crew", "", 1, 8_000_000),
+        ("std/cells", "", 1, 8_000_000),
+        ("std/thread", "", 5, 8_000_000),
+        ("packages/walk/src/walk", "", 2, 8_000_000),
+        ("std/task", "", 3, 8_000_000),
     ];
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| {
         for _ in 0..at_once() {
             s.spawn(|| {
-                while let Some((file, whole, seconds)) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let (said, passed) = orders(&format!("{file}.dream"), &[&format!("--orders={seconds}")]);
-                    assert!(passed && said.contains(" 0 failed"), "{file}\n{said}");
+                while let Some((file, test, whole, most)) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let name = format!("{file}.dream");
+                    let (said, passed) = orders_up_to(Some(*most), &name, &["--orders=0", test][..1 + !test.is_empty() as usize]);
+                    assert!(passed && said.contains(" 0 failed") && !said.contains("0 passed"), "{file}\n{said}");
                     assert_eq!(said.matches(": all ").count(), *whole, "{file}\n{said}");
+                    let looked_at: u32 = said.lines().filter_map(|l| l.split_once(": the first ")?.1.split(' ').next()?.parse::<u32>().ok()).sum();
+                    assert!(*whole > 0 || looked_at >= *most, "{file}, {test}: {looked_at} of {most}\n{said}");
                 }
             });
         }
@@ -323,7 +335,8 @@ fn missed(copy: &Path, (file, test, right, wrong, wanted): (&str, &str, &str, &s
     assert!(text.contains(right), "{file}: {right}");
     std::fs::write(&place, text.replacen(right, wrong, 1)).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_dream"))
-        .args(["test", "--orders=30", "--cache", env!("CARGO_TARGET_TMPDIR")])
+        .args(["test", "--orders=0", "--cache", env!("CARGO_TARGET_TMPDIR")])
+        .env("DREAM_ORDERS_AT_MOST", "8000000")
         .arg(copy.join(if file == "std/sync" { "std/thread.dream" } else { &name }))
         .arg(test)
         .env("DREAM_STD", copy.join("std"))
@@ -380,13 +393,13 @@ fn a_queue_that_others_steal_from_needs_each_of_its_fences() {
 #[test]
 fn what_threads_of_dgrep_give_is_seen_in_turn_in_all_orders() {
     let turns = "apps/dgrep/turns.dream";
-    let (said, passed) = orders(turns, &["--orders"]);
+    let (said, passed) = orders_up_to(Some(1_500_000), turns, &["--orders=0"]);
     assert!(passed, "{said}");
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(turns)).unwrap();
     let mistaken = text.replace("s.turn == turn && !s.is_full", "!s.is_full");
     assert_ne!(text, mistaken);
     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mistaken_turns.dream");
     std::fs::write(&file, mistaken).unwrap();
-    let (said, passed) = orders(file.to_str().unwrap(), &["--orders"]);
+    let (said, passed) = orders_up_to(Some(1_500_000), file.to_str().unwrap(), &["--orders=0"]);
     assert!(!passed && said.contains("FAILED what is given too early waits for its turn"), "{said}");
 }

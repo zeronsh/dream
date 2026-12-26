@@ -221,6 +221,7 @@ struct Engine {
     looks_again: bool = false
     newest_cell: u32 = NONE
     begun: usize = 0
+    most: u32 = 0
 }
 
 const RUNNING: u8 = 0
@@ -653,6 +654,7 @@ struct Exchange {
     stopped: u32 = 0
     failed: u32 = 0
     count: u32 = 0
+    looked_at: u32 = 0
 }
 
 const MOST_OFFERED: usize = 32
@@ -2521,6 +2523,8 @@ fn explore(e: ptr<Engine>, code: usize, arg: usize, shown: Shown)
         ptr_copy(int_to_ptr<u8>(shown.from), int_to_ptr<u8>(shown.copy), shown.len)
         run_once(e, code, arg)
         e.place().runs = e.peek().runs + 1
+        let is_shared = x.peek().workers > 1
+        if e.peek().outcome == COMPLETE { atomic_add(addr_of(x.place().looked_at), 1u32) }
         match e.peek().outcome {
             COMPLETE => e.place().orders = e.peek().orders + 1
             TOO_LONG => e.place().cut = e.peek().cut + 1
@@ -2529,7 +2533,6 @@ fn explore(e: ptr<Engine>, code: usize, arg: usize, shown: Shown)
         }
         if e.peek().is_failing != 0 { exit(FOUND) }
         if atomic_load(addr_of(x.place().stopped)) != 0 { return }
-        let is_shared = x.peek().workers > 1
         if !take_waiting(e) && !(is_shared && take_from_others(e)) {
             e.place().is_whole = atomic_load(addr_of(x.place().stopped)) == 0
             return
@@ -2539,7 +2542,9 @@ fn explore(e: ptr<Engine>, code: usize, arg: usize, shown: Shown)
         } else if e.peek().runs == ALONE {
             return
         }
-        if e.peek().runs % 64 == 0 && time_worked() > e.peek().until {
+        if atomic_load(addr_of(x.place().looked_at)) >= e.peek().most ||
+            e.peek().runs % 64 == 0 && time_worked() > e.peek().until
+        {
             atomic_store(addr_of(x.place().stopped), 1u32)
             return
         }
@@ -2833,6 +2838,7 @@ pub fn every_order<E>(body: fn() fails E) {
     let at = e.address()
     e.store(Engine {
         until: if seconds == 0 { u64.MAX } else { seconds * 1_000_000_000 },
+        most: min(number_of("DREAM_ORDERS_AT_MOST=").or(u64.MAX), u32.MAX as u64) as u32,
         exchange: at + EXCHANGE_AT,
         graph: Graph {
             events: int_to_ptr<Event>(at + EVENTS_AT)
