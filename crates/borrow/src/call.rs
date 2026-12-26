@@ -344,7 +344,9 @@ impl<'a> Checker<'a> {
         let wide = self.props(self.ty(e)) & props::HOLDS_RUNS != 0 || (first..self.pending.len()).any(|i| self.pending[i].mode != Mode::Read && self.props(self.pending[i].ty) & props::HOLDS_RUNS != 0);
         let homes = self.homes_given(callee, &contract, sig, targs, list, first, wide);
         let known = self.diags.len();
-        let out = self.finish_call(e, callee, &contract, sig, targs, first, thrown, homes);
+        let of_arguments = if matches!(callee, Callee::Fn { .. }) && !homes.is_empty() { self.homes_of_arguments(callee, sig, list, first, wide) } else { homes };
+        let shared = if of_arguments != homes && self.fills_cells_on_its_own(callee) { of_arguments } else { homes };
+        let out = self.finish_call(e, callee, &contract, sig, targs, first, thrown, (homes, shared));
         self.note_whether_lent(e, callee, sig, list, first);
         let span = self.span(e);
         if self.diags.len() == known && !self.reported.iter().any(|r| r.1 == span) {
@@ -1078,7 +1080,7 @@ impl<'a> Checker<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn finish_call(&mut self, e: ExprId, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys, first: usize, thrown: Val, homes: Set) -> (Val, Val) {
+    fn finish_call(&mut self, e: ExprId, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys, first: usize, thrown: Val, (homes, shared): (Set, Set)) -> (Val, Val) {
         let t = self.ty(e);
         let k = self.props(t);
         let needs = self.handed_over(callee, sig);
@@ -1263,7 +1265,7 @@ impl<'a> Checker<'a> {
             let op = self.pending[i];
             let is_new = !self.diags.iter().any(|d| d.span == self.span(e));
             if !homes.is_empty() && self.shares_grown(op.ty) && (op.mode != Mode::Read || !self.only_shows_it(callee, sig, i - first, first) && self.may_fill_cells(callee)) {
-                self.rehome_shared(&op, homes, is_new);
+                self.rehome_shared(&op, if op.mode == Mode::Read { shared } else { homes }, is_new);
             }
             if let (Some(sig), Some(sink)) = (sig, contract.params.get(i - first))
                 && self.writes_in_places(sig, contract, i - first)
