@@ -531,6 +531,9 @@ impl Builder<'_> {
         self.gather_beside_refs(t, 0, &mut views, &mut cells);
         let mut next = 0;
         while let Some(cell) = cells.get(next).copied() {
+            if next == MOST_TYPES {
+                return true;
+            }
             next += 1;
             let (mut inner, mut own) = (vec![], vec![]);
             self.gather_beside_refs(cell, 0, &mut own, &mut inner);
@@ -538,22 +541,25 @@ impl Builder<'_> {
                 views.extend(&own);
             }
             kept.extend(own);
-            cells.extend(inner.into_iter().filter(|c| next < 64 && !cells.contains(c)).collect::<Vec<_>>());
+            cells.extend(inner.into_iter().filter(|c| !cells.contains(c)).collect::<Vec<_>>());
         }
         views.iter().any(|v| kept.contains(v))
     }
-    pub fn contents_of_cells(&mut self, t: Ty) -> Vec<Ty> {
+    pub fn contents_of_cells(&mut self, t: Ty) -> Option<Vec<Ty>> {
         let mut cells = vec![];
         self.gather_beside_refs(t, 0, &mut vec![], &mut cells);
         let mut next = 0;
-        while next < cells.len().min(64) {
+        while next < cells.len() {
+            if next == MOST_TYPES {
+                return None;
+            }
             let mut inner = vec![];
             self.gather_beside_refs(cells[next], 0, &mut vec![], &mut inner);
             inner.retain(|c| !cells.contains(c));
             cells.extend(inner);
             next += 1;
         }
-        cells
+        Some(cells)
     }
     pub fn has_cells_with_views(&mut self, t: Ty) -> bool {
         let p = self.p;

@@ -161,7 +161,9 @@ impl Checker<'_> {
         if lent.is_empty() {
             return Set::EMPTY;
         }
-        let cells = Builder { p: self.p, props: &mut self.s.props }.contents_of_cells(ty);
+        let Some(cells) = (Builder { p: self.p, props: &mut self.s.props }.contents_of_cells(ty)) else {
+            return self.s.sets.intern(&lent);
+        };
         let cells: Vec<Ty> = cells.into_iter().filter(|c| self.props(*c) & (props::V0 | props::V1) != 0).collect();
         let seen: Vec<std::sync::Arc<flow::Viewed>> = cells.into_iter().map(|c| self.viewed(c)).collect();
         let mut kept = lent;
