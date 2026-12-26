@@ -1,0 +1,113 @@
+error[E0507]: `iter_mut` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:21:56
+   |
+21 | fn in_a_loop(mut all: Vec<[usize]>) { for mut v in mut all.iter_mut() { v[0] = 9 } }
+   |                                                        ^^^^^^^^^^^^^^
+   = `iter_mut` gives a place for every slice: read them with `iter()`, put others there with `for mut x in mut ..`, or keep a type that owns the elements, like `Vec`
+
+error[E0507]: `iter_mut` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:22:43
+   |
+22 | fn read(mut all: Vec<[usize]>) -> usize { all.iter_mut().map(|v| v.len).sum() }
+   |                                           ^^^^^^^^^^^^^^
+   = `iter_mut` gives a place for every slice: read them with `iter()`, put others there with `for mut x in mut ..`, or keep a type that owns the elements, like `Vec`
+
+error[E0507]: `iter_mut` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:27:36
+   |
+27 |     let places: Vec<mut [usize]> = all.iter_mut().collect()
+   |                                    ^^^^^^^^^^^^^^
+   = `iter_mut` gives a place for every slice: read them with `iter()`, put others there with `for mut x in mut ..`, or keep a type that owns the elements, like `Vec`
+
+error[E0507]: `iter_mut` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:32:14
+   |
+32 |     var it = all.iter_mut()
+   |              ^^^^^^^^^^^^^^
+   = `iter_mut` gives a place for every slice: read them with `iter()`, put others there with `for mut x in mut ..`, or keep a type that owns the elements, like `Vec`
+
+error[E0507]: `iter_mut` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:37:27
+   |
+37 |     for (_, mut v) in mut m.iter_mut() { v[0] = 9 }
+   |                           ^^^^^^^^^^^^
+   = `iter_mut` gives a place for every slice: read them with `iter()`, put others there with `for mut x in mut ..`, or keep a type that owns the elements, like `Vec`
+
+error[E0507]: `values_mut` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:38:22
+   |
+38 |     for mut v in mut m.values_mut() { v[0] = 9 }
+   |                      ^^^^^^^^^^^^^^
+   = `values_mut` gives a place for every slice: read them with `iter()`, put others there with `for mut x in mut ..`, or keep a type that owns the elements, like `Vec`
+
+error[E0507]: `iter_mut` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:41:68
+   |
+41 | fn of_a_tree(mut m: BTree<usize, [usize]>) { for (_, mut v) in mut m.iter_mut() { v[0] = 9 } }
+   |                                                                    ^^^^^^^^^^^^
+   = `iter_mut` gives a place for every slice: read them with `iter()`, put others there with `for mut x in mut ..`, or keep a type that owns the elements, like `Vec`
+
+error[E0507]: `iter_mut` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:42:60
+   |
+42 | fn of_a_slab(mut m: Slab<[usize]>) { for (_, mut v) in mut m.iter_mut() { v[0] = 9 } }
+   |                                                            ^^^^^^^^^^^^
+   = `iter_mut` gives a place for every slice: read them with `iter()`, put others there with `for mut x in mut ..`, or keep a type that owns the elements, like `Vec`
+
+error[E0507]: `options` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:43:49
+   |
+43 | fn in_options(mut all: Vec<[usize]>) -> usize { options(mut all).map(|_| 1).sum() }
+   |                                                 ^^^^^^^^^^^^^^^^
+   = `options` gives a place for every slice: read them with `iter()`, put others there with `for mut x in mut ..`, or keep a type that owns the elements, like `Vec`
+
+error[E0507]: `pairs` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:44:61
+   |
+44 | fn in_pairs(mut all: Vec<[usize]>) { for (_, (_, mut v)) in pairs(mut all) { v[0] = 9 } }
+   |                                                             ^^^^^^^^^^^^^^
+   = `pairs` gives a place for every slice: read them with `iter()`, put others there with `for mut x in mut ..`, or keep a type that owns the elements, like `Vec`
+
+error[E0507]: `iter_mut` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:45:49
+   |
+45 | fn of_elements<U>(mut all: Vec<[U]>) -> usize { all.iter_mut().map(|v| v.len).sum() }
+   |                                                 ^^^^^^^^^^^^^^
+   = `iter_mut` gives a place for every slice: read them with `iter()`, put others there with `for mut x in mut ..`, or keep a type that owns the elements, like `Vec`
+
+error[E0507]: `get` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:46:42
+   |
+46 | fn by_a_trait(mut w: Walk<[usize]>) { if w.get() is Some(mut v) { v[0] = 9 } }
+   |                                          ^^^^^^^
+   = `get` changes values of any type through `mut`: use it with the elements, or with a type that owns them, like `Vec`
+
+error[E0507]: `take` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:47:42
+   |
+47 | fn by_a_bound(mut w: Walk<[usize]>) { if take(mut w) is Some(mut v) { v[0] = 9 } }
+   |                                          ^^^^^^^^^^^
+   = `take` changes values of any type through `mut`: use it with the elements, or with a type that owns them, like `Vec`
+
+error[E0507]: `Source` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:48:53
+   |
+48 | fn behind_a_trait(mut w: Walk<[usize]>) { write(mut w) }
+   |                                                     ^
+   = `Source` changes values of any type through `mut`: use it with the elements, or with a type that owns them, like `Vec`
+
+error[E0507]: `Source` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:53:5
+   |
+53 |     w
+   |     ^
+   = `Source` changes values of any type through `mut`: use it with the elements, or with a type that owns them, like `Vec`
+
+error[E0507]: `each` could replace a slice as a whole, but `mut` lends the elements of a slice only
+  --> tests/fail/places_of_slices_from_iterators.dream:56:54
+   |
+56 | fn of_an_array(mut all: [[usize]; 2]) { for mut v in each(mut all[..]) { v[0] = 9 } }
+   |                                                      ^^^^^^^^^^^^^^^^^
+   = `each` gives a place for every slice: read them with `iter()`, put others there with `for mut x in mut ..`, or keep a type that owns the elements, like `Vec`
+
+16 errors; `dream explain E0507` tells more

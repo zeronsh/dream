@@ -451,6 +451,7 @@ impl<'a> Checker<'a> {
     fn coerce(&mut self, e: ExprId, c: Coercion, a: ExprId) -> Val {
         if matches!(c, Coercion::Boxed | Coercion::Behind) {
             self.check_starts_behind(self.ty(a), self.ty(e), self.span(a));
+            self.check_slices_behind(self.ty(a), self.ty(e), a);
         }
         if c == Coercion::Reveal {
             self.check_made_by_hand(self.ty(a), self.span(a));
@@ -1205,7 +1206,9 @@ impl<'a> Checker<'a> {
             }
             IterSource::Generator | IterSource::Next { .. } => {
                 if let IterSource::Next { method, args } = source {
-                    self.check_starts(Callee::Fn { def: method, args }, u64::MAX, self.span(iter));
+                    let callee = Callee::Fn { def: method, args };
+                    self.check_starts(callee, u64::MAX, self.span(iter));
+                    self.check_slices_kept(callee, self.p.sig(method), args, self.span(iter));
                 }
                 let v = if mode == Mode::Mut {
                     let pl = self.place_or_temp(iter);
