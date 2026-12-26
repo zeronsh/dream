@@ -5,7 +5,7 @@ use std.intrinsics.{
     int_to_ptr, is_associative, on_libc, on_macos, on_wasm, on_windows, pause, publish, size_of,
     slice_ptr, switch_stack, thread_ptr
 }
-use std.alloc.{empty_cache, share_cache}
+use std.alloc.{before_a_rest, empty_cache, forget_the_peak, share_cache}
 use std.crowd
 use std.crowd.Crowd
 use std.option.Option
@@ -584,6 +584,7 @@ fn join_all<E>(mut started: Threads<E>) {
     }
     let beside = thread_ptr().add(BESIDE_WORD)
     beside.store(beside.load() - 1)
+    if beside.load() == 0 { forget_the_peak() }
 }
 
 pub fn threads<T, E, F>(body: once fn(mut Threads<E>) -> T fails F) -> T
@@ -797,7 +798,7 @@ fn work(arg: usize) -> usize {
                 continue
             }
             atomic_add(sleeping, 1u32)
-            futex_wait(round, seen)
+            sys.wait_on_for(round.address(), seen, before_a_rest(u64.MAX))
             if atomic_sub(sleeping, 1u32) > 1 && is_open(p) { futex_wake(round, WOKEN_BY_ONE) }
             spins = 0
         }

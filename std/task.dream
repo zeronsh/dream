@@ -5,6 +5,7 @@ use std.intrinsics.{
     on_macos, on_wasm, on_windows, on_x64, pause as hold_on, prefetch, publish, size_of, slice_ptr,
     stack_need, switch_stack, thread_ptr, unlikely, waits_elsewhere
 }
+use std.alloc.before_a_rest
 use std.bare
 use std.cells.close_cells
 use std.dice.{has_order_at, next_number_at, order_at, rank_of, roll_at}
@@ -631,6 +632,7 @@ impl Loop {
             if limit != 0 && !self.hear_bells() { bare.rest(limit) }
             return self.hear_bells() || self.ready.first != 0
         }
+        let limit = if limit == 0 || self.is_virtual { limit } else { before_a_rest(limit) }
         if self.watching == 0 {
             if self.inbox == 0 {
                 var never = 0u32

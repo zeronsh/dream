@@ -1,8 +1,8 @@
 use std.host.gives_memory
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_cas, atomic_load, atomic_store, for_size, int_to_ptr, on_bsd,
-    on_cores, on_bare, on_macos, on_wasm, on_windows, ptr_set, size_of, slice_ptr, thread_ptr,
-    watch_table
+    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_store,
+    atomic_sub, for_size, int_to_ptr, on_bsd, on_cores, on_bare, on_macos, on_wasm, on_windows,
+    ptr_set, size_of, slice_ptr, thread_ptr, watch_table
 }
 use std.rt.{
     ReleaseAtEnd, forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory
@@ -80,6 +80,10 @@ const REST_SLOT: usize = 64
 const COUNTS_SLOT: usize = 66
 const GIVEN_SLOT: usize = 80
 const TURN_SLOT: usize = 160
+const OWNERS_SLOT: usize = 168
+const QUIET_SLOT: usize = 170
+const LARGEST_UNMINDED: usize = 1048576
+const LONGEST_QUIET: u64 = 1_000_000_000
 const KEPT_BESIDE: usize = 2097152
 const LARGEST_BESIDE: usize = 1048576
 const MOST_KEPT: usize = 33554432
@@ -233,6 +237,7 @@ fn grow_dedicated(found: Linked, new: usize) -> ptr<u8>
     if new > LARGEST { out_of_memory(new) }
     let bytes = dedicated_size_for(new + CHUNK_HEADER) + (had & SMALL_PAGE)
     let moved = remap_memory(chunk.at, had, bytes)
+    note_use(bytes, had)
     addr_of(int_to_ptr<Header>(moved).place().bytes).store(bytes)
     int_to_ptr<Chunk>(found.link).store(Chunk { at: moved })
     int_to_ptr<u8>(moved + CHUNK_HEADER)
@@ -628,7 +633,8 @@ fn room_for(size: usize) -> usize
 
 @inline
 fn stands_alone(size: usize, align: usize) -> bool {
-    size +% align +% CHUNK_HEADER >= if on_wasm() || on_windows() || on_bare() { DEDICATED } else { ALONE }
+    size +% align +% CHUNK_HEADER >=
+        if on_wasm() || on_windows() || on_bare() { DEDICATED } else { ALONE }
 }
 
 @inline
@@ -693,6 +699,19 @@ struct Counts {
     kept: usize
     learned: usize
     chunks_taken: usize
+    in_use: usize
+    most_in_use: usize
+}
+
+struct Quiet {
+    since: u64
+    taken: usize
+    kept: usize
+}
+
+struct Leavings {
+    lists: [Spare; 11]
+    rest: Rest
 }
 
 const NOTHING: Rest = Rest { at: 0, bytes: 0 }
@@ -743,12 +762,35 @@ impl Cache {
     {
         self.slot<u32>(TURN_SLOT)
     }
+    fn owners(self) -> ptr<u32>
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+        ensures lasting(result, 1)
+    {
+        self.slot<u32>(OWNERS_SLOT)
+    }
     fn has_room(self, bytes: usize) -> bool
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
     {
         let counts = self.counts().peek()
         let sure = if bytes > LARGEST_KEPT { 0 } else { MOST_KEPT }
-        counts.kept +% bytes <= sure +% counts.learned
+        let missing = counts.most_in_use -| counts.in_use
+        counts.kept +% bytes <= sure +% min(counts.learned, missing)
+    }
+    @inline
+    fn count_more(self, bytes: usize)
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+    {
+        let counts = self.counts()
+        let in_use = counts.peek().in_use +% bytes
+        addr_of(counts.place().in_use).store(in_use)
+        if in_use > counts.peek().most_in_use { addr_of(counts.place().most_in_use).store(in_use) }
+    }
+    @inline
+    fn count_less(self, bytes: usize)
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+    {
+        let in_use = addr_of(self.counts().place().in_use)
+        in_use.store(in_use.load() -| bytes)
     }
     fn count_kept(self, bytes: usize)
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
@@ -765,8 +807,38 @@ impl Cache {
             counts.peek().learned
         )
         let forgets = taken / TIMES_REMEMBERED > (MOST_KEPT +% learned) / FIRST_CHUNK
-        if forgets { addr_of(counts.place().learned).store(learned - learned / 4) }
+        if forgets {
+            let (most, in_use) = (counts.peek().most_in_use, counts.peek().in_use)
+            addr_of(counts.place().learned).store(learned - learned / 4)
+            addr_of(counts.place().most_in_use).store(max(most - most / 4, in_use))
+        }
         addr_of(counts.place().chunks_taken).store(if forgets { 0 } else { taken })
+    }
+    fn quiet_left(self, limit: u64) -> u64
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+    {
+        let (taken, kept) = (self.counts().peek().chunks_taken, self.counts().peek().kept)
+        if kept <= LARGEST_UNMINDED { return limit }
+        let quiet = self.slot<Quiet>(QUIET_SLOT)
+        let (now, before) = (sys.nanos(Steady), quiet.peek())
+        if before.taken != taken || before.kept != kept {
+            quiet.store(Quiet { since: now, taken, kept })
+            return min(limit, LONGEST_QUIET)
+        }
+        min(limit, LONGEST_QUIET -| (now -| before.since))
+    }
+    fn clear_out(self) -> Leavings
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+    {
+        let rest = self.take_rest()
+        let lists = self.slot<[Spare; 11]>(0)
+        let left = lists.load()
+        lists.store([Spare { at: 0 }; 11])
+        let counts = self.counts()
+        addr_of(counts.place().kept).store(0)
+        addr_of(counts.place().learned).store(0)
+        addr_of(counts.place().most_in_use).store(counts.peek().in_use)
+        Leavings { lists: left, rest }
     }
     @cold
     @noinline
@@ -859,21 +931,31 @@ fn cache_in(word: ptr<usize>) -> Cache
 
 @inline
 fn cache_of_all() -> Cache {
-    if on_cores() { cache_in(first_block().add(SHARED_CACHE_WORD)) } else { Cache { at: 0 } }
+    var at = 0usize
+    find_shared_cache(mut at)
+    Cache { at }
 }
+
+@only_with(share_cache)
+@inline
+fn find_shared_cache(mut at: usize) { at = first_block().add(SHARED_CACHE_WORD).load() }
 
 @cold
 @noinline
 fn cache_or_new() -> Cache
     ensures result.at != 0 && within(int_to_ptr<u8>(result.at), 0)
 {
-    if cache_here().at == 0 { thread_ptr().add(CACHE_WORD).store(map_memory(CACHE_BYTES)) }
+    if cache_here().at == 0 {
+        thread_ptr().add(CACHE_WORD).store(map_memory(CACHE_BYTES))
+        let shared = cache_of_all()
+        if shared.at != 0 { atomic_add(shared.owners(), 1u32) }
+    }
     cache_here()
 }
 
 @internal
 pub fn share_cache() {
-    if !on_cores() { return }
+    if on_wasm() || on_bare() { return }
     let shared = first_block().add(SHARED_CACHE_WORD)
     if shared.load() != 0 { return }
     shared.store(cache_or_new().at)
@@ -886,12 +968,16 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
     ensures aligned_to(result.0, CHUNK_HEADER) && result.1 >= bytes
     ensures result.0 != 0 && mine(int_to_ptr<u8>(result.0), result.1)
 {
-    var (found, rested) = cache_here().take(bytes, wide)
-    let shared = cache_of_all()
+    let (own, shared) = (cache_here(), cache_of_all())
+    var (found, rested) = own.take(bytes, wide)
     if found.at == 0 && shared.at != 0 {
         take_turn(shared.turn())
         (found, rested) = shared.take(bytes, wide)
+        shared.count_more(if rested { bytes } else { found.bytes })
         end_turn(shared.turn())
+    }
+    if shared.at == 0 && own.at != 0 {
+        own.count_more(if rested { bytes } else { found.bytes })
     }
     if found.at != 0 {
         if !rested && found.bytes >= bytes { return (found.taken(), found.bytes) }
@@ -940,6 +1026,23 @@ fn enter_cache() -> Cache
     shared
 }
 
+@noinline
+fn note_use(more: usize, less: usize) {
+    let shared = cache_of_all()
+    if shared.at == 0 {
+        let own = cache_here()
+        if own.at != 0 {
+            own.count_less(less)
+            own.count_more(more)
+        }
+        return
+    }
+    take_turn(shared.turn())
+    shared.count_less(less)
+    shared.count_more(more)
+    end_turn(shared.turn())
+}
+
 fn lay_to_rest(chunk: usize, bytes: usize)
     requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && aligned_to(chunk, CHUNK_HEADER)
 {
@@ -964,6 +1067,7 @@ fn keep_chunk(chunk: usize, bytes: usize)
     requires aligned_to(chunk, CHUNK_HEADER)
 {
     if bytes > LARGEST_KEPT && has_chunk(bytes) {
+        note_use(0, bytes)
         unmap_memory(chunk, bytes)
     } else {
         give_chunk(chunk, bytes)
@@ -992,13 +1096,17 @@ fn give_chunk(chunk: usize, bytes: usize)
     if cache_slot(bytes) >= CACHED_CLASSES || !bytes.is_power_of_two() {
         return lay_to_rest(chunk, bytes)
     }
-    if cache_of_all().at != 0 && bytes <= LARGEST_BESIDE {
+    let (own, shared) = (cache_here(), cache_of_all())
+    if shared.at == 0 {
+        if own.at != 0 && bytes <= LARGEST_KEPT && own.counts().peek().kept +% bytes <= MOST_KEPT {
+            own.count_less(bytes)
+            return own.put(chunk, bytes)
+        }
+    } else if bytes <= LARGEST_BESIDE {
         let own = cache_or_new()
-        if own.counts().peek().kept +% bytes <= KEPT_BESIDE { return own.put(chunk, bytes) }
-    }
-    let cache = cache_here()
-    if cache.at != 0 && cache_of_all().at == 0 && cache.has_room(bytes) {
-        return cache.put(chunk, bytes)
+        let owners = atomic_peek(shared.owners()) as usize
+        let share = min(KEPT_BESIDE, MOST_KEPT / max(owners, 1))
+        if own.counts().peek().kept +% bytes <= share { return own.put(chunk, bytes) }
     }
     share_chunk(chunk, bytes, true)
 }
@@ -1009,8 +1117,11 @@ fn share_chunk(chunk: usize, bytes: usize, in_lists: bool)
     requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && aligned_to(chunk, CHUNK_HEADER)
 {
     var unwanted = Rest { at: chunk, bytes }
-    if in_lists || can_rest(bytes) {
+    if !in_lists && !can_rest(bytes) {
+        note_use(0, bytes)
+    } else {
         let cache = enter_cache()
+        cache.count_less(bytes)
         let has_room = cache.has_room(bytes)
         if !has_room {
             if in_lists { unwanted = cache.exchange(chunk, bytes) }
@@ -1038,9 +1149,10 @@ pub fn empty_cache_of(block: ptr<usize>)
     requires lasting(block, 256)
 {
     let own = cache_of(block)
-    if on_cores() && block.add(FIRST_WORD).load() == 0 {
+    if cache_of_all().at != 0 && block.add(FIRST_WORD).load() == 0 {
         empty_cache_in(block.add(SHARED_CACHE_WORD))
     } else if own.at != 0 && cache_of_all().at != 0 {
+        atomic_sub(cache_of_all().owners(), 1u32)
         for class in 0..CACHED_CLASSES {
             loop {
                 let chunk = own.take_first(class)
@@ -1056,19 +1168,65 @@ fn empty_cache_in(word: ptr<usize>)
     requires lasting(word, 1)
 {
     let cache = cache_in(word)
-    let table = cache.at
-    if table == 0 { return }
+    if cache.at == 0 { return }
+    unmap_leavings(cache.clear_out())
+    unmap_memory(cache.at, CACHE_BYTES)
+    word.store(0)
+}
+
+@noinline
+fn unmap_leavings(left: Leavings) {
     for class in 0..CACHED_CLASSES {
-        loop {
-            let chunk = cache.take_first(class)
-            if chunk.at == 0 { break }
-            unmap_memory(chunk.taken(), chunk.bytes)
+        var chunk = left.lists[class]
+        while chunk.at != 0 {
+            let next = int_to_ptr<Spare>(chunk.at).load()
+            unmap_memory(chunk.at, FIRST_CHUNK << class)
+            chunk = next
         }
     }
-    let rest = cache.rest().load()
-    if rest.at != 0 { unmap_memory(rest.taken(), rest.bytes) }
-    unmap_memory(table, CACHE_BYTES)
-    word.store(0)
+    if left.rest.at != 0 { unmap_memory(left.rest.taken(), left.rest.bytes) }
+}
+
+@internal
+pub fn until_given_back(word: ptr<usize>, for_all: bool, limit: u64) -> u64
+    requires lasting(word, 1)
+{
+    let (own, shared) = (cache_in(word), cache_of_all())
+    var left = limit
+    if own.at != 0 {
+        left = own.quiet_left(limit)
+        if left == 0 {
+            if shared.at != 0 { note_use(0, own.counts().peek().kept) }
+            unmap_leavings(own.clear_out())
+        }
+    }
+    if !for_all || shared.at == 0 { return left }
+    take_turn(shared.turn())
+    let of_shared = shared.quiet_left(limit)
+    if of_shared != 0 {
+        end_turn(shared.turn())
+        return min(left, of_shared)
+    }
+    let leavings = shared.clear_out()
+    end_turn(shared.turn())
+    unmap_leavings(leavings)
+    0
+}
+
+@internal
+pub fn before_a_rest(limit: u64) -> u64 {
+    let block = thread_ptr()
+    until_given_back(block.add(CACHE_WORD), block.add(FIRST_WORD).load() == 0, limit)
+}
+
+@internal
+pub fn forget_the_peak() {
+    let shared = cache_of_all()
+    if shared.at == 0 || atomic_peek(addr_of(shared.counts().place().kept)) <= MOST_KEPT { return }
+    take_turn(shared.turn())
+    let leavings = shared.clear_out()
+    end_turn(shared.turn())
+    unmap_leavings(leavings)
 }
 
 @raw
@@ -1081,7 +1239,10 @@ pub fn take_bytes(size: usize) -> usize
     if size > LARGEST { out_of_memory(size) }
     let wanted = chunk_size_for(size)
     let (chunk, bytes) = take_chunk(wanted, size, false)
-    if bytes > wanted { unmap_memory(chunk + wanted, bytes - wanted) }
+    if bytes > wanted {
+        note_use(0, bytes - wanted)
+        unmap_memory(chunk + wanted, bytes - wanted)
+    }
     chunk
 }
 
@@ -1467,6 +1628,7 @@ impl SharedArena {
             let step = max(slot.peek().step, FIRST_CHUNK)
             let whole = max(step, (room + CHUNK_HEADER + 4095) & ~4095)
             let chunk = map_memory(whole)
+            note_use(whole, 0)
             let turn = addr_of(self.table.place().turn)
             let first = addr_of(self.table.place().first)
             take_turn(turn)
@@ -1509,6 +1671,7 @@ impl SharedArena {
         requires lasting(self.table, 1)
     {
         let moved = remap_memory(chunk.at, had, wanted)
+        note_use(wanted, had)
         self.keep_apart(moved, wanted)
         moved
     }
@@ -2187,6 +2350,7 @@ impl Heap {
             return q
         }
         let moved = remap_memory(chunk.at, bytes, wanted)
+        note_use(wanted, bytes)
         self.link(moved, wanted)
         int_to_ptr<u8>(moved + offset)
     }
