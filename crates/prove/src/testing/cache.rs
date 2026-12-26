@@ -1,4 +1,4 @@
-use super::program::{load, root};
+use super::program::{load, load_with, root};
 use crate::shared::Shared;
 use crate::{Options, ProofCache, Prover, prove_all};
 use dream_base::{Diag, FxHashMap, Hash128, par::par_map};
@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Default)]
-struct Memory {
+pub struct Memory {
     proofs: Mutex<FxHashMap<Hash128, Vec<u8>>>,
     found: AtomicUsize,
 }
@@ -38,11 +38,12 @@ fn proven_beside(cache: &Memory, text: &str, std_is_built_in: bool) -> Option<Pr
 }
 
 fn told_beside(cache: &Memory, text: &str, std_is_built_in: bool) -> Option<(Program, Vec<String>)> {
-    let (mut p, sm, diags) = load("main", text, false);
+    let (mut p, sm, diags) = if std_is_built_in { load("main", text, false) } else { load_with("main", text, false, |_, text| text) };
     p.std_is_built_in = std_is_built_in;
+    let options = Options { std_when_asked: std_is_built_in, ..OPTIMIZE };
     diags.is_empty().then(|| {
         let own = |d: &Diag| sm.loc(d.span.lo).is_some_and(|l| l.file.module == "main");
-        let told = prove_all(&mut p, OPTIMIZE, Some(cache)).0.iter().filter(|d| own(d)).map(told).collect();
+        let told = prove_all(&mut p, options, Some(cache)).0.iter().filter(|d| own(d)).map(told).collect();
         (p, told)
     })
 }

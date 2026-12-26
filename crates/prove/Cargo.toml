@@ -9,6 +9,7 @@ dream-lower.workspace = true
 dream-sema.workspace = true
 dream-thir.workspace = true
 [dev-dependencies]
+dream-ast.workspace = true
 dream-expand.workspace = true
 dream-parse.workspace = true
 [lints]

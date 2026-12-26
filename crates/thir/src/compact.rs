@@ -5,11 +5,12 @@ use crate::ty::{FnKind, Mode, Origin, Ty, Tys};
 use dream_base::compact::{Compact, Listed, Reader, Writer};
 use dream_base::image::Zone;
 use dream_base::{Opened, Span, compact_cases, compact_fields, compact_numbers};
+use std::sync::Arc;
 
 #[derive(Clone, Default)]
 pub struct Bodies {
     starts: Vec<u32>,
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
 }
 
 static OPENED: Opened<Body> = Opened::new();
@@ -25,7 +26,7 @@ impl Bodies {
             }
             starts.push(u32::try_from(w.out.len()).expect("the bodies of std take less than 4 GiB"));
         }
-        Bodies { starts, bytes: w.done() }
+        Bodies { starts, bytes: Arc::new(w.done()) }
     }
     pub fn len(&self) -> usize {
         self.starts.len().saturating_sub(1)

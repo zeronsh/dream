@@ -8,15 +8,58 @@ use dream_base::{Diag, SourceMap};
 use dream_thir::*;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-pub fn load(name: &str, text: &str, all: bool) -> (Program, SourceMap, Vec<Diag>) {
-    load_with(name, text, all, |_, text| text)
+struct Std {
+    sources: SourceMap,
+    asts: Vec<dream_ast::Sheet>,
+    names: dream_expand::Known,
+    checked: dream_sema::Known,
 }
-fn load_with(name: &str, text: &str, all: bool, change: impl Fn(&str, String) -> String) -> (Program, SourceMap, Vec<Diag>) {
+
+static STD: LazyLock<Std> = LazyLock::new(|| {
+    let mut sources = SourceMap::default();
+    add_std(&mut sources, |_, text| text);
+    let (mut asts, diags) = parsed(&sources, 0);
+    let expanded = dream_expand::expand_with(&mut asts, &mut sources, &Default::default(), dream_expand::Options::default());
+    let (mut checked, found) = dream_sema::check_after(Default::default(), &asts, &sources, dream_sema::Options { check_all: true, hashes: true, ..Default::default() });
+    let wrong: String = [diags, expanded.diags, found].iter().flatten().filter(|d| d.is_error()).map(|d| d.render(&sources, false)).collect();
+    assert!(wrong.is_empty(), "{wrong}");
+    checked.prepare_for_more(&asts, &sources);
+    Std { names: dream_expand::Known::new(&asts, &sources), sources, asts, checked }
+});
+
+pub fn load(name: &str, text: &str, all: bool) -> (Program, SourceMap, Vec<Diag>) {
+    if all {
+        return load_with(name, text, all, |_, text| text);
+    }
+    let mut sources = STD.sources.copied();
+    let mut asts = STD.asts.clone();
+    sources.add(name, "main", text);
+    let (own, mut diags) = parsed(&sources, asts.len());
+    asts.extend(own);
+    diags.extend(dream_expand::expand_with(&mut asts, &mut sources, &STD.names, dream_expand::Options::default()).diags);
+    let (mut known, found) = dream_sema::check_after(STD.checked.clone(), &asts, &sources, dream_sema::Options { hashes: true, ..Default::default() });
+    diags.extend(found);
+    diags.retain(|d| d.is_error());
+    (std::mem::take(known.program_mut()), sources, diags)
+}
+fn parsed(sm: &SourceMap, first: usize) -> (Vec<dream_ast::Sheet>, Vec<Diag>) {
+    let mut diags = vec![];
+    let sheet = |i: usize| {
+        let id = dream_base::FileId(i as u32);
+        let (a, d) = dream_parse::parse_file(id, sm.file(id));
+        diags.extend(d);
+        a.into()
+    };
+    let asts = (first..sm.files.len()).map(sheet).collect();
+    (asts, diags)
+}
+pub fn load_with(name: &str, text: &str, all: bool, change: impl Fn(&str, String) -> String) -> (Program, SourceMap, Vec<Diag>) {
     let mut sm = SourceMap::default();
     sm.add(name, "main", text);
     add_std(&mut sm, change);
@@ -32,15 +75,7 @@ fn add_std(sm: &mut SourceMap, change: impl Fn(&str, String) -> String) {
     }
 }
 fn checked(mut sm: SourceMap, all: bool) -> (Program, SourceMap, Vec<Diag>) {
-    let mut diags = vec![];
-    let mut asts: Vec<_> = (0..sm.files.len() as u32)
-        .map(|i| {
-            let id = dream_base::FileId(i);
-            let (a, d) = dream_parse::parse_file(id, sm.file(id));
-            diags.extend(d);
-            a.into()
-        })
-        .collect::<Vec<_>>();
+    let (mut asts, mut diags) = parsed(&sm, 0);
     let expanded = dream_expand::expand_with(&mut asts, &mut sm, &Default::default(), dream_expand::Options::default());
     diags.extend(expanded.diags);
     let (p, d) = dream_sema::check(&asts, &sm, dream_sema::Options { check_all: all, hashes: true, ..Default::default() });
@@ -265,7 +300,7 @@ fn show_file() {
 fn slowest() {
     let file = std::env::var("PROVE_FILE");
     let text = file.as_ref().map_or("fn main() {}".into(), |f| std::fs::read_to_string(f).unwrap());
-    let (p, _, _) = load("program", &text, file.is_err());
+    let (p, _, _) = load_with("program", &text, file.is_err(), |_, text| text);
     let only = std::env::var("PROVE_ONLY").ok();
     let sh = crate::shared::Shared::new(&p);
     let mut prover = crate::Prover::new(&sh, Options { optimize: std::env::var_os("PROVE_FAST").is_none(), ..Options::default() });
@@ -451,11 +486,12 @@ const MISTAKES: [(&str, &str, &str); 46] = [
 
 #[test]
 fn a_mistake_in_std_leaves_a_condition_open() {
+    let proofs = super::cache::Memory::default();
     let open = |module: &str, change: &dyn Fn(String) -> String| {
         let (mut p, sm, diags) = load_with("empty", "fn main() {}", true, |m, text| if m == module { change(text) } else { text });
         assert!(diags.is_empty(), "{}", diags.iter().map(|d| d.render(&sm, false)).collect::<String>());
         let mut open: Vec<String> = crate::conditions(&p, |d| p.path(d).starts_with(module)).assumed.iter().map(|a| format!("{}: {}", p.path(a.owner), a.what)).collect();
-        let (diags, ..) = prove_all(&mut p, Options { optimize: true, ..Options::default() }, None);
+        let (diags, ..) = prove_all(&mut p, Options { optimize: true, ..Options::default() }, Some(&proofs));
         open.extend(diags.iter().map(|d| d.msg.to_string()));
         open.sort();
         open
@@ -482,7 +518,7 @@ fn key_speed() {
     for optimize in [true, false] {
         let file = std::env::var("PROVE_FILE");
         let text = file.as_ref().map_or("fn main() {}".into(), |f| std::fs::read_to_string(f).unwrap());
-        let (mut p, _, _) = load("program", &text, file.is_err());
+        let (mut p, _, _) = load_with("program", &text, file.is_err(), |_, text| text);
         let sh = Shared::new(&p);
         let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.is_some() && (optimize || !sh.is_std(b.0))).map(|b| b.0).collect();
         let exprs: usize = work.iter().map(|d| p.body(*d).unwrap().exprs.len()).sum();
