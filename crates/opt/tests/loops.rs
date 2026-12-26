@@ -273,7 +273,7 @@ fn narrow_results_are_computed_in_narrow_lanes() {
 #[test]
 fn long_loops_that_look_for_a_record_are_vectorized() {
     let m = parse::parse_module(include_str!("loops/records.ir")).unwrap();
-    for (name, wanted) in [("argmin", true), ("running_max", true), ("farthest", true), ("overwritten", false), ("shifted", false), ("largest", true), ("smallest", true), ("place_of_the_largest", true), ("largest_or_not_a_number", false), ("last_lowest", true), ("first_highest_word", true), ("last_highest_byte", true)] {
+    for (name, wanted) in [("argmin", true), ("running_max", true), ("running_count", true), ("farthest", true), ("overwritten", false), ("shifted", false), ("largest", true), ("smallest", true), ("place_of_the_largest", true), ("largest_or_not_a_number", false), ("last_lowest", true), ("first_highest_word", true), ("last_highest_byte", true)] {
         let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
         dream_opt::loops::optimize(&mut f, &m);
         f.compact();

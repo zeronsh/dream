@@ -463,7 +463,7 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
         }
     }
     let chain = p.reds.iter().map(|r| if r.bits.is_some_and(|b| b.shifts()) { 2 } else { r.terms.len() });
-    let chain = chain.chain(p.scans.values().map(|s| s.terms.len())).max().unwrap_or(0) as f64;
+    let chain = chain.chain(p.scans.values().map(|s| s.steps.len())).max().unwrap_or(0) as f64;
     let scalar_cycles = scalar.cycles().max(chain * cpu.latency(Kind::Alu, Width::B16) as f64).max(added_in_order(cpu, p)).max(1.0) + branches;
     let (small, big) = widths(f, p);
     let most = pl.most_turns(&p.trip).min(pl.s.most_turns_in_a_slot(p.l).unwrap_or(u64::MAX));
@@ -759,7 +759,8 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
         let n = r.split(vf, bytes);
         let steps = (vf.min(r.width.bytes() / bytes)).ilog2() as f64;
         r.shuffle((steps + 1.0 + (r.width == Width::B32) as u32 as f64) * n);
-        r.alu((steps + 1.0 + s.terms.len() as f64) * n);
+        let gates = s.steps.iter().filter(|x| x.gate.is_some()).count();
+        r.alu((steps + 1.0 + (s.steps.len() + gates) as f64) * n);
     }
     for (h, param) in p.headers.iter().zip(&f.blocks[p.shape.header].params) {
         if let Header::Rec(v) = h

@@ -78,7 +78,13 @@ pub struct Red {
 pub struct Scan {
     pub param: Value,
     pub op: RedOp,
-    pub terms: Vec<(Value, bool)>,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Clone, Copy)]
+enum Link {
+    Step(Value, RedOp, Value, bool),
+    Gated(Value, Value, Gate),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -178,6 +184,7 @@ pub struct Plan {
     pub headers: Vec<Header>,
     pub reds: Vec<Red>,
     pub scans: FxHashMap<Value, Scan>,
+    pub stay_small: FxHashSet<Value>,
     pub sums: Vec<Sum>,
     pub mem: FxHashMap<InstId, MemOp>,
     pub stores: Vec<InstId>,
@@ -402,6 +409,7 @@ impl<'a> Planner<'a, '_> {
             headers: vec![],
             reds: vec![],
             scans: FxHashMap::default(),
+            stay_small: FxHashSet::default(),
             sums: vec![],
             mem: FxHashMap::default(),
             stores: vec![],
@@ -681,7 +689,8 @@ impl<'a> Planner<'a, '_> {
                 p.headers.push(Header::Doubled);
                 continue;
             }
-            if let Some(s) = self.scan(p, v, next) {
+            if let Some((s, met)) = self.scan(p, v, next) {
+                self.scan_overflow(p, &s, start, &met);
                 p.scans.insert(next, s);
             }
             p.headers.push(Header::Rec(next));
@@ -696,43 +705,110 @@ impl<'a> Planner<'a, '_> {
         Some(())
     }
 
-    fn scan(&self, p: &Plan, v: Value, next: Value) -> Option<Scan> {
+    fn scan(&self, p: &Plan, v: Value, next: Value) -> Option<(Scan, Vec<Value>)> {
         let f = self.f();
         if !f.ty(v).is_int() {
             return None;
         }
-        let mut links: FxHashMap<Value, (Value, RedOp, Value, bool)> = FxHashMap::default();
-        for &b in p.blocks.iter().filter(|b| self.unconditional(p, **b)) {
-            let params = if b == p.shape.header { &[][..] } else { &f.blocks[b].params[..] };
-            for x in params.iter().copied().chain(f.blocks[b].insts.iter().map(|i| f.insts[*i].first)).filter(|x| x.is_some()) {
+        let mut links: FxHashMap<Value, Link> = FxHashMap::default();
+        let before = |links: &FxHashMap<Value, Link>, x: Value| match links.get(&x) {
+            Some(Link::Step(b, ..) | Link::Gated(_, b, _)) => Some(*b),
+            None => None,
+        };
+        let comes_from = |links: &FxHashMap<Value, Link>, mut x: Value, first: Value| {
+            while x != first {
+                let Some(b) = before(links, x) else { return false };
+                x = b;
+            }
+            true
+        };
+        for &b in &p.blocks {
+            if b != p.shape.header {
+                for (k, &q) in f.blocks[b].params.iter().enumerate() {
+                    let args: Vec<Value> = self.s.n.cfg.preds[b].iter().map(|x| edge_args(f, *x, b)[k]).collect();
+                    let Some(&first) = args.iter().find(|x| args.iter().all(|y| comes_from(&links, *y, **x))) else { continue };
+                    let Some(&last) = args.iter().find(|x| **x != first) else { continue };
+                    if (first == v || links.contains_key(&first)) && args.iter().all(|x| *x == first || *x == last) && chosen(f, first, last).is_none() {
+                        links.insert(q, Link::Gated(last, first, Gate::Edge(b, k as u32, first)));
+                    }
+                }
+            }
+            for x in f.blocks[b].insts.iter().map(|i| f.insts[*i].first).filter(|x| x.is_some()) {
+                let follows = |x: Value| x == v || links.contains_key(&x);
                 let (o, a, t) = match (p.minmax.get(&x), f.def_inst(x)) {
                     (Some(m), _) => *m,
                     (None, Some(Inst::Bin(o, a, t))) => (o, a, t),
                     (None, Some(Inst::Ck(o, a, t))) => (o.wrapping(), a, t),
+                    (None, Some(Inst::Select(c, a, t))) if a != t && self.inside(c) && follows(a) && follows(t) => {
+                        if comes_from(&links, a, t) {
+                            links.insert(x, Link::Gated(a, t, Gate::Cond(c, true)));
+                        } else if comes_from(&links, t, a) {
+                            links.insert(x, Link::Gated(t, a, Gate::Cond(c, false)));
+                        }
+                        continue;
+                    }
                     _ => continue,
                 };
-                let follows = |x: Value| x == v || links.contains_key(&x);
                 let (o, neg) = if o == BinOp::Sub { (BinOp::Add, true) } else { (o, false) };
                 let link = match (follows(a), follows(t), red_of(o)) {
-                    (true, false, Some(o)) => (a, o, t, neg),
-                    (false, true, Some(o)) if !neg => (t, o, a, false),
+                    (true, false, Some(o)) => Link::Step(a, o, t, neg),
+                    (false, true, Some(o)) if !neg => Link::Step(t, o, a, false),
                     _ => continue,
                 };
                 links.insert(x, link);
             }
         }
-        let (_, op, ..) = *links.get(&next)?;
-        let mut terms = vec![];
+        let mut op = None;
+        let (mut steps, mut met) = (vec![], vec![]);
         let mut at = next;
         while at != v {
-            let &(before, o, term, neg) = links.get(&at)?;
-            if o != op {
-                return None;
+            let (mut x, to, gate) = match *links.get(&at)? {
+                Link::Step(b, ..) => (at, b, None),
+                Link::Gated(last, first, gate) => (last, first, Some(gate)),
+            };
+            while x != to {
+                let &Link::Step(b, o, term, neg) = links.get(&x)? else { return None };
+                if *op.get_or_insert(o) != o {
+                    return None;
+                }
+                steps.push(Step { term, neg, gate });
+                met.push(x);
+                x = b;
             }
-            terms.push((term, neg));
-            at = before;
+            at = to;
         }
-        Some(Scan { param: v, op, terms })
+        Some((Scan { param: v, op: op?, steps }, met))
+    }
+
+    fn scan_overflow(&mut self, p: &mut Plan, scan: &Scan, start: Value, met: &[Value]) {
+        let f = self.f();
+        let mut checked = met.iter().filter_map(|x| if let Some(Inst::Ck(c, ..)) = f.def_inst(*x) { Some(signed_ck(c)) } else { None });
+        let Some(signed) = checked.next() else { return };
+        if scan.op != RedOp::Add || checked.any(|x| x != signed) || !signed && scan.steps.iter().any(|t| t.neg) {
+            return;
+        }
+        let mut most = 0i128;
+        for t in &scan.steps {
+            let x = self.s.range(t.term, signed);
+            most += x.0.abs().max(x.1.abs());
+        }
+        if self.stays_small(p, start, f.ty(scan.param), signed, most) {
+            p.stay_small.extend(met);
+        }
+    }
+
+    fn stays_small(&mut self, p: &mut Plan, start: Value, ty: Type, signed: bool, most: i128) -> bool {
+        let quarter = 1i128 << (ty.scalar_bits() - signed as u32 - 1);
+        if most << 20 > quarter {
+            return false;
+        }
+        let known = self.s.range(start, signed);
+        let cap = (quarter / most.max(1)).min(TRIP_CLAMP as i128) as u64;
+        p.clamp = Some(p.clamp.unwrap_or(u64::MAX).min(cap));
+        if known.0 < -quarter || known.1 >= quarter {
+            p.start_checks.push((start, signed));
+        }
+        true
     }
 
     fn is_doubled(&self, v: Value, next: Value) -> bool {
@@ -1045,12 +1121,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
         let known = self.s.range(r.start, signed);
         let quarter = 1i128 << (bits - 1);
         let small_start = known.0 >= -quarter && known.1 < quarter;
-        if most << 20 <= quarter {
-            let cap = (quarter / most.max(1)).min(TRIP_CLAMP as i128) as u64;
-            p.clamp = Some(p.clamp.unwrap_or(u64::MAX).min(cap));
-            if !small_start {
-                p.start_checks.push((r.start, signed));
-            }
+        if self.stays_small(p, r.start, ty, signed, most) {
             return Some(Overflow::Bounded);
         }
         if r.terms.len() > 4 {
@@ -1383,7 +1454,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                     }
                     Inst::Ck(op, x, y) => {
                         let r = f.insts[i].first;
-                        if p.reds.iter().any(|k| k.chain.contains(&r)) {
+                        if p.stay_small.contains(&r) || p.reds.iter().any(|k| k.chain.contains(&r)) {
                             continue;
                         }
                         let safe = stays_exact(self.s, self.l, x, y, op, Some(&trip));
@@ -1509,17 +1580,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
             }
         }
         for x in p.sums.iter().flat_map(|s| &s.steps) {
-            work.push(x.term);
-            match x.gate {
-                Some(Gate::Cond(c, _)) => work.push(c),
-                Some(Gate::Edge(b, ..)) => {
-                    for &q in &self.s.n.cfg.preds[b] {
-                        self.edge_cond(q, &mut work);
-                        self.mask_conds(p, q, &mut work);
-                    }
-                }
-                None => {}
-            }
+            self.asked_by(p, x, &mut work);
         }
         for h in &p.headers {
             if let Header::Rec(n) = h {
@@ -1557,7 +1618,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                 continue;
             }
             if let Some(s) = p.scans.get(&v) {
-                work.extend(s.terms.iter().map(|t| t.0));
+                s.steps.iter().for_each(|x| self.asked_by(p, x, &mut work));
                 let checked = |i: &InstId| f.insts[*i].first == v;
                 if let Some(Inst::Ck(_, a, _)) = f.def_inst(v).filter(|_| p.flagged.iter().any(checked)) {
                     work.push(a);
@@ -1631,6 +1692,19 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
             }
         }
         Some(())
+    }
+    fn asked_by(&self, p: &Plan, x: &Step, work: &mut Vec<Value>) {
+        work.push(x.term);
+        match x.gate {
+            Some(Gate::Cond(c, _)) => work.push(c),
+            Some(Gate::Edge(b, ..)) => {
+                for &q in &self.s.n.cfg.preds[b] {
+                    self.edge_cond(q, work);
+                    self.mask_conds(p, q, work);
+                }
+            }
+            None => {}
+        }
     }
     fn narrow_operands(&mut self, p: &mut Plan, v: Value, op: &Inst) {
         let f = self.f();
@@ -1764,7 +1838,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                     continue;
                 }
                 if let Some(s) = p.scans.get(&x) {
-                    work.extend(s.terms.iter().map(|t| t.0));
+                    s.steps.iter().for_each(|x| self.asked_by(p, x, &mut work));
                     continue;
                 }
                 match f.values[x].def {

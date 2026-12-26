@@ -14,9 +14,9 @@ LANGUAGES = ["dream", "clang", "rustc"]
 def builds(name, out, dream, cpu):
     dream_cpu = [] if cpu == "x86-64-v3" else [f"--cpu={cpu}"]
     return {
-        "dream": [dream, "build", "-O", "--no-cache", *dream_cpu, f"{name}.dream", "-o", f"{out}/{name}.dream"],
-        "clang": ["clang", "-O3", f"-march={cpu}", "-ffp-contract=off", "-pthread", f"{name}.c", "-lm", "-o", f"{out}/{name}.clang"],
-        "rustc": ["rustc", "--edition=2024", "-Copt-level=3", "-Ccodegen-units=1", f"-Ctarget-cpu={cpu}", f"{name}.rs", "-o", f"{out}/{name}.rustc"],
+        "dream": [dream, "build", "-O", "--no-cache", *dream_cpu, f"{name}.dream", "-o", f"{out}/{name}-dream"],
+        "clang": ["clang", "-O3", f"-march={cpu}", "-ffp-contract=off", "-pthread", f"{name}.c", "-lm", "-o", f"{out}/{name}-clang"],
+        "rustc": ["rustc", "--edition=2024", "-Copt-level=3", "-Ccodegen-units=1", f"-Ctarget-cpu={cpu}", f"{name}.rs", "-o", f"{out}/{name}-rustc"],
     }
 
 
@@ -90,7 +90,7 @@ def main():
         for name in names:
             fcntl.flock(lock, fcntl.LOCK_EX)
             core = "all" if name in ON_ALL_CORES else chosen.core
-            rows = measure({who: f"{out}/{name}.{who}" for who in LANGUAGES}, chosen.frames or FRAMES.get(name, 60), chosen.runs, core, counting)
+            rows = measure({who: f"{out}/{name}-{who}" for who in LANGUAGES}, chosen.frames or FRAMES.get(name, 60), chosen.runs, core, counting)
             fcntl.flock(lock, fcntl.LOCK_UN)
             for who, (text, counted_here, mean, worst, memory) in rows.items():
                 by_cycles = counting and core != "all"

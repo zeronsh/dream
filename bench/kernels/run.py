@@ -31,14 +31,14 @@ def compile_all(groups, out, dream):
     jobs = []
     for g in groups:
         made = [
-            [dream, "build", "--release", "--no-cache", f"{g}.dream", "-o", f"{out}/{g}.dream"],
-            [dream, "build", "--release", "--no-cache", "--cpu=native", f"{g}.dream", "-o", f"{out}/{g}.native"],
-            ["clang", "-O3", CPU, "-ffp-contract=off", f"{g}.c", "-o", f"{out}/{g}.clang"],
-            ["clang", "-O3", "-march=x86-64-v3", "-ffp-contract=off", f"{g}.c", "-o", f"{out}/{g}.avx2"],
-            ["rustc", "--edition", "2024", "-O", "-Ctarget-cpu=native", "--crate-name", f"{g}_native", f"{g}.rs", "-o", f"{out}/{g}.rustc"],
-            ["rustc", "--edition", "2024", "-O", "-Ctarget-cpu=x86-64-v3", "--crate-name", f"{g}_v3", f"{g}.rs", "-o", f"{out}/{g}.rust3"],
+            [dream, "build", "--release", "--no-cache", f"{g}.dream", "-o", f"{out}/{g}-dream"],
+            [dream, "build", "--release", "--no-cache", "--cpu=native", f"{g}.dream", "-o", f"{out}/{g}-native"],
+            ["clang", "-O3", CPU, "-ffp-contract=off", f"{g}.c", "-o", f"{out}/{g}-clang"],
+            ["clang", "-O3", "-march=x86-64-v3", "-ffp-contract=off", f"{g}.c", "-o", f"{out}/{g}-avx2"],
+            ["rustc", "--edition", "2024", "-O", "-Ctarget-cpu=native", "--crate-name", f"{g}_native", f"{g}.rs", "-o", f"{out}/{g}-rustc"],
+            ["rustc", "--edition", "2024", "-O", "-Ctarget-cpu=x86-64-v3", "--crate-name", f"{g}_v3", f"{g}.rs", "-o", f"{out}/{g}-rust3"],
         ]
-        jobs += [j for j in made if j[-1].rpartition(".")[2] in LANGUAGES and not (j[0] != dream and up_to_date(g, j))]
+        jobs += [j for j in made if j[-1].rpartition("-")[2] in LANGUAGES and not (j[0] != dream and up_to_date(g, j))]
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         for job, done in zip(jobs, pool.map(lambda j: subprocess.run(j, cwd=HERE, capture_output=True, text=True), jobs)):
             if done.returncode:
@@ -91,7 +91,7 @@ def main():
         compile_all(sorted({g for g, _ in wanted}), out, options.dream)
         wrong = 0
         for g, k in wanted:
-            results = {x: run(f"{out}/{g}.{x}", k, 5, options.size) for x in LANGUAGES}
+            results = {x: run(f"{out}/{g}-{x}", k, 5, options.size) for x in LANGUAGES}
             if len(set(results.values())) != 1:
                 wrong += 1
                 print(f"{g}/{k}: results differ: {results}")
@@ -105,7 +105,7 @@ def main():
             core = cores.pop()
             try:
                 g, k = job
-                return measure(perf, [f"{out}/{g}.{x}" for x in LANGUAGES], k, options, core)
+                return measure(perf, [f"{out}/{g}-{x}" for x in LANGUAGES], k, options, core)
             finally:
                 cores.append(core)
 

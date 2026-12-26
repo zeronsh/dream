@@ -296,16 +296,20 @@ impl Gen<'_> {
         }
     }
     fn scanned(&mut self, next: Value) -> Parts {
-        let Scan { param, op, terms } = self.p.scans[&next].clone();
+        let Scan { param, op, steps } = self.p.scans[&next].clone();
         let ty = self.f.ty(next);
         let (count, lanes) = self.split(ty.scalar_bytes());
         let idempotent = !matches!(op, RedOp::Add | RedOp::Mul | RedOp::Xor);
         let none = (!idempotent).then(|| self.splat_const(ty, lanes, identity(op, ty)));
         let mut sums: Option<Parts> = None;
-        for (t, neg) in terms {
-            let mut x = self.vec(t);
-            if neg {
+        for t in steps {
+            let mut x = self.vec(t.term);
+            if t.neg {
                 x = x.into_iter().map(|x| self.ins(Inst::Un(UnOp::Neg, x))).collect();
+            }
+            if let Some(gate) = self.gate(t.gate, param, ty.scalar_bytes()) {
+                let same = self.splat_const(ty, lanes, identity(op, ty));
+                x = x.into_iter().zip(gate).map(|(x, g)| self.ins(Inst::Select(g, x, same))).collect();
             }
             sums = Some(match sums {
                 None => x,
@@ -1371,6 +1375,12 @@ impl Gen<'_> {
             }
         }
     }
+    fn gate(&mut self, gate: Option<Gate>, param: Value, bytes: u32) -> Option<Parts> {
+        match gate? {
+            Gate::Cond(c, when) => self.count_mask(CountSrc::Cond(c, when), param, bytes),
+            Gate::Edge(b, k, before) => self.count_mask(CountSrc::Edge(b, k), before, bytes),
+        }
+    }
     fn count_mask(&mut self, src: CountSrc, param: Value, w: u32) -> Option<Parts> {
         match src {
             CountSrc::Cond(c, when) => {
@@ -1448,11 +1458,7 @@ impl Gen<'_> {
             };
             let mut terms: Vec<Parts> = vec![];
             for x in &s.steps {
-                let gate = match x.gate {
-                    Some(Gate::Cond(c, when)) => self.count_mask(CountSrc::Cond(c, when), s.param, bytes),
-                    Some(Gate::Edge(b, k, before)) => self.count_mask(CountSrc::Edge(b, k), before, bytes),
-                    None => None,
-                };
+                let gate = self.gate(x.gate, s.param, bytes);
                 let same = self.splat_const(ty, lanes, nothing(x.neg));
                 let term = self.vec(x.term);
                 terms.push(
