@@ -1346,11 +1346,22 @@ fn two_words(low: u64, high: u64) -> Simd<u8, 16> {
     Simd<u64, 2>.splat(low).with_lane(1, high).view_as()
 }
 
+@inline
+fn four_words_are_ascii(b: [u8]) -> bool
+    requires b.len >= 4 && b.len <= 16
+{
+    let n = b.len
+    let inner = n / 8 * 4
+    let ends = b.read<u32>(0) | b.read<u32>(n - 4)
+    (ends | b.read<u32>(inner) | b.read<u32>(n - 4 - inner)) & 0x8080_8080 == 0
+}
+
 @noinline
 fn is_short_utf8(b: [u8]) -> bool
     requires b.len <= 16
 {
     let n = b.len
+    if n >= 4 && four_words_are_ascii(b) { return true }
     let (low, high) = if n < 8 {
         (few_bytes(b), 0u64)
     } else if n == 8 {
@@ -1988,6 +1999,19 @@ fn is_wrong(end: [u8]) -> bool
         if slow_prefix(whole) > 0 { return false }
     }
     true
+}
+
+test "one wrong byte is seen at every place of a short text" {
+    for len in 1..=40usize {
+        for at in 0..len {
+            for wrong in [0x80u8, 0xbf, 0xc3, 0xe9, 0xf0, 0xff] {
+                var text = [b'k'; 40]
+                text[at] = wrong
+                expect !is_utf8(text[..len]) && utf8_prefix(text[..len]) == at
+                expect is_utf8(text[..at])
+            }
+        }
+    }
 }
 
 test "validation looks at every sequence" {

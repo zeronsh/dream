@@ -471,37 +471,37 @@ impl<M: Machine> Expander<'_, M> {
         self.b.switch_to(small);
     }
 
-    fn in_few_steps(&mut self, n: Value, large: Option<Block>, done: Block, none: &[Value], f: &mut dyn FnMut(&mut Self, Type, &[Option<(Value, i32)>]) -> Vec<Value>) {
+    fn in_few_steps(&mut self, by_words: i64, n: Value, large: Option<Block>, done: Block, none: &[Value], f: &mut dyn FnMut(&mut Self, Type, &[Option<(Value, i32)>]) -> Vec<Value>) {
         let [middle, few, half, less, some] = std::array::from_fn(|_| self.b.block());
         if let Some(large) = large {
             let short = self.b.block();
             self.at_least(n, 32, large, short);
             self.b.switch_to(short);
         }
-        self.at_least(n, 8, middle, few);
+        let one = self.b.i64(1);
+        let half_way = self.b.bin(BinOp::LShr, n, one);
+        self.at_least(n, by_words, middle, few);
         self.b.switch_to(middle);
-        let four = self.four_words(n);
+        let four = self.four_words(n, half_way);
         let given = f(self, Type::I64, &four);
         self.b.jump(done, &given);
         self.b.switch_to(few);
         self.at_least(n, 4, half, less);
         self.b.switch_to(half);
-        let given = f(self, Type::I32, &[None, Some((n, -4))]);
+        let words = [None, Some((n, -4)), Some((half_way, -2))];
+        let given = f(self, Type::I32, if by_words > 8 { &words } else { &words[..2] });
         self.b.jump(done, &given);
         self.b.switch_to(less);
         let zero = self.b.i64(0);
         let c = self.b.cmp(Cc::Ne, n, zero);
         self.b.br(c, some, &[], done, none);
         self.b.switch_to(some);
-        let one = self.b.i64(1);
-        let second = self.b.bin(BinOp::LShr, n, one);
-        let given = f(self, Type::I8, &[None, Some((second, 0)), Some((n, -1))]);
+        let given = f(self, Type::I8, &[None, Some((half_way, 0)), Some((n, -1))]);
         self.b.jump(done, &given);
     }
-    fn four_words(&mut self, n: Value) -> [Option<(Value, i32)>; 4] {
-        let (one, eight) = (self.b.i64(1), self.b.i64(8));
-        let second = self.b.bin(BinOp::LShr, n, one);
-        let second = self.b.bin(BinOp::And, second, eight);
+    fn four_words(&mut self, n: Value, half_way: Value) -> [Option<(Value, i32)>; 4] {
+        let eight = self.b.i64(8);
+        let second = self.b.bin(BinOp::And, half_way, eight);
         let third = self.b.bin(BinOp::Sub, n, second);
         [None, Some((second, 0)), Some((third, -8)), Some((n, -8))]
     }
@@ -548,7 +548,7 @@ impl<M: Machine> Expander<'_, M> {
         let large = (self.short != Some(n)).then(|| self.b.block());
         let zero = self.b.i64(0);
         if M::MASKS {
-            self.in_few_steps(n, large, done, &[], &mut |e, ty, at| {
+            self.in_few_steps(13, n, large, done, &[], &mut |e, ty, at| {
                 e.copy_places(ty, d, s, at);
                 vec![]
             });
@@ -726,7 +726,7 @@ impl<M: Machine> Expander<'_, M> {
             e.b.ins(Inst::Extract(lanes, 0))
         };
         if M::MASKS {
-            self.in_few_steps(n, large, done, &[], &mut |e, ty, at| {
+            self.in_few_steps(8, n, large, done, &[], &mut |e, ty, at| {
                 let part = if ty == Type::I8 { c } else { part_of(e, ty) };
                 e.places(d, at).into_iter().for_each(|p| e.put(part, p));
                 vec![]
@@ -792,7 +792,7 @@ impl<M: Machine> Expander<'_, M> {
                 let same = e.b.cmp(Cc::Eq, differ, zero);
                 e.b.br(same, done, &[yes], done, &[no]);
             });
-            self.in_few_steps(n, None, done, &[yes], &mut |e, ty, at| {
+            self.in_few_steps(8, n, None, done, &[yes], &mut |e, ty, at| {
                 let (a, c) = (e.read_places(ty, p, at), e.read_places(ty, q, at));
                 let differ: Vec<Value> = a.into_iter().zip(c).map(|(a, c)| e.b.bin(BinOp::Xor, a, c)).collect();
                 let any = differ.into_iter().reduce(|x, y| e.b.bin(BinOp::Or, x, y)).unwrap();
@@ -1006,7 +1006,9 @@ impl<M: Machine> Expander<'_, M> {
         self.copy(r)
     }
     fn order_of_words(&mut self, p: Value, q: Value, n: Value, equal: Value, done: Block) {
-        let [first, others @ ..] = self.four_words(n);
+        let one = self.b.i64(1);
+        let half_way = self.b.bin(BinOp::LShr, n, one);
+        let [first, others @ ..] = self.four_words(n, half_way);
         let (a, c) = (self.read_places(Type::I64, p, &[first])[0], self.read_places(Type::I64, q, &[first])[0]);
         let same = self.b.cmp(Cc::Eq, a, c);
         let (found, next) = (self.b.block(), self.b.block());
