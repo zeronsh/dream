@@ -15,8 +15,10 @@ KEEP = pathlib.Path(tempfile.gettempdir()) / "dreamfuzz-filled"
 CASES = 40
 BAD = ("failed", "accepted", "only accepted now")
 HEAD = """use std.alloc.{Arena, Heap}
+use std.box.Box
 use std.lock.Lock
-use std.refs.Ref
+use std.refs.{Cells, Key, Ref, Slots}
+use std.task.{Channel, TaskIo}
 
 struct Node { n: usize, tag: Ref<usize>, next: Ref<Node>? = None }
 
@@ -26,14 +28,27 @@ fn list(n: usize) -> Lock<Vec<String>> needs Alloc { Lock.new([text(n)]) }
 fn part(n: usize) -> Ref<[usize]> needs Alloc { Ref.new([n, n + 1, n + 2].to_vec().leak()) }
 struct Shelf { p: [usize], n: usize }
 fn shelf(n: usize) -> Ref<Shelf> needs Alloc { Ref.new(Shelf { p: [n, n + 1, n + 2].to_vec().leak(), n: 3 }) }
+struct Two { x: Ref<Node>, y: Ref<Node> }
+struct Three { d: Ref<Two>, n: usize }
+struct Row { x: view Ref<Shelf>, rows: [usize] }
+struct Duo<T> { x: T, y: T }
+fn deep(n: usize) -> Ref<Two> needs Alloc { Ref.new(Two { x: node(n), y: node(n + 20) }) }
+fn deeper(n: usize) -> Ref<Three> needs Alloc { Ref.new(Three { d: deep(n), n }) }
+fn cross(r: Ref<Two>) -> usize { r.x.next = Some(r.y); r.x.n }
+fn cross_back(r: Ref<Two>) -> usize { r.y.next = Some(r.x); r.y.n }
+fn round(r: Ref<Node>) -> usize { if r.next is Some(a) { a.next = Some(r); a.n } else { 0 } }
+fn rows_in(r: Ref<Row>) -> usize { r.x.p = r.rows; r.x.p[0] }
+fn made_of<T: Copy>(v: T) -> Ref<T> needs Alloc { Ref.new(v) }
 fn sum_of(s: str) -> usize { var t = 0usize; for b in s.bytes() { t = t *% 3 +% b as usize }; t % 1000 }
 fn junk() -> usize { provide Alloc = Arena.new(1000); let a = "zzzzzzzzzzzzzzzzzzzzzzzzzz{7usize}"; let b = [99usize, 98, 97, 96].to_vec(); let c = "yyyyyyyyyyyyyyyyyyyyyyyy{a.len}"; a.len + b.len + c.len }
 fn seen_node(x: Ref<Node>) -> usize { x.n + x.tag.get() + if x.next is Some(y) { y.n * 7 + y.tag.get() } else { 0 } }
 fn seen_part(x: Ref<[usize]>) -> usize { let p = x.get(); var s = p.len; for v in p { s = s * 5 + v }; s }
 fn seen_shelf(x: Ref<Shelf>) -> usize { var s = x.n; for v in x.p { s = s * 5 + v }; s }
+fn seen_deep(x: Ref<Two>) -> usize { seen_node(x.x) * 3 + seen_node(x.y) }
+fn seen_deeper(x: Ref<Three>) -> usize { seen_deep(x.d) + x.n }
 fn seen_list(x: Lock<Vec<String>>) -> usize { x.read(|v| { var s = v.len; for t in v { s += sum_of(t) }; s }) }
 """
-TYPES = {"node": "Ref<Node>", "list": "Lock<Vec<String>>", "part": "Ref<[usize]>", "shelf": "Ref<Shelf>"}
+TYPES = {"node": "Ref<Node>", "list": "Lock<Vec<String>>", "part": "Ref<[usize]>", "shelf": "Ref<Shelf>", "deep": "Ref<Two>", "deeper": "Ref<Three>"}
 
 
 def number(n):
@@ -49,8 +64,16 @@ JUNK = 27 + 4 + 26
 class Cell:
     def __init__(self, kind, n):
         self.kind, self.n, self.tag, self.next, self.texts = kind, n, n, None, [n]
+        if kind == "deep":
+            self.x, self.y = Cell("node", n), Cell("node", n + 20)
+        if kind == "deeper":
+            self.d = Cell("deep", n)
 
     def seen(self):
+        if self.kind == "deep":
+            return self.x.seen() * 3 + self.y.seen()
+        if self.kind == "deeper":
+            return self.d.seen() + self.n
         if self.kind in ("part", "shelf"):
             s = 3
             for n in self.texts:
@@ -78,6 +101,17 @@ def put_as(cell, texts):
     return texts[0]
 
 
+def linked(a, b):
+    a.next = b
+    return a.n
+
+
+def deep_put(cell, **what):
+    for k, v in what.items():
+        setattr(cell, k, v)
+    return 0
+
+
 def whole(cell, n):
     cell.n, cell.tag, cell.next = n, n, None
     return n
@@ -101,6 +135,8 @@ MADE = {
         ("{ x.set(Node { n: 4, tag: Ref.new(40) }); x.n }", True, True, lambda x, y: whole(x, 4)),
         ("{ x.next = Some(y); x.n }", False, None, lambda x, y: set_to(x, next=y)),
         ("{ if x.next is None { x.next = Some(y) }; x.n }", False, None, lambda x, y: set_to(x, next=x.next or y)),
+        ("{ y.next = Some(x); round(y) }", False, None, lambda x, y: linked(y, x) * 0 + linked(x, y)),
+        ("{ let z = node(8); z.next = Some(x); round(z) }", True, True, lambda x, y: linked(x, Cell("node", 8))),
     ],
     "list": [
         ("x.read(|v| v.len)", False, False, lambda x, y: len(x.texts)),
@@ -127,12 +163,40 @@ MADE = {
         ("{ let c = x.p.to_vec(); c[2] + y.n }", True, False, lambda x, y: x.texts[0] + 5),
         ("{ y.p = x.p; y.p[0] }", False, False, lambda x, y: put_as(y, x.texts)),
         ("{ x.p = [5usize, 6, 7].to_vec().leak(); x.p[0] }", True, True, lambda x, y: put_as(x, [5])),
+        ("rows_in(Ref.new(Row { x, rows: y.p }))", True, None, lambda x, y: put_as(x, y.texts)),
+        ("{ let own = [5usize, 6, 7]; rows_in(Ref.new(Row { x, rows: own })) }", True, True, lambda x, y: put_as(x, [5])),
     ],
 }
+DEEP = [
+    ("X.x.n + X.y.tag.get()", False, False, lambda x, y: x.x.n + x.y.tag * 10),
+    ("cross(X)", False, False, lambda x, y: linked(x.x, x.y)),
+    ("{ X.x.next = Some(X.y); X.x.n }", False, False, lambda x, y: linked(x.x, x.y)),
+    ("{ X.x.next = Some(Y.y); X.x.n }", False, None, lambda x, y: linked(x.x, y.y)),
+    ("{ X.y = Y.x; 0 }", False, None, lambda x, y: deep_put(x, y=y.x)),
+    ("{ Y.x = X.x; cross(Y) }", False, None, lambda x, y: deep_put(y, x=x.x) + linked(y.x, y.y)),
+    ("{ Y.x = X.x; Y.x.n }", False, False, lambda x, y: deep_put(y, x=x.x) + x.x.n),
+    ("{ X.set(Y.get()); 0 }", False, None, lambda x, y: deep_put(x, x=y.x, y=y.y)),
+    ("{ X.y = node(5); 0 }", True, True, lambda x, y: deep_put(x, y=Cell("node", 5))),
+    ("{ X.x.next = Some(node(5)); 0 }", True, True, lambda x, y: linked(x.x, Cell("node", 5)) * 0),
+    ("cross(Ref.new(Two { x: X.x, y: Y.y }))", True, None, lambda x, y: linked(x.x, y.y)),
+    ("{ let r = Ref.new(Two { x: X.x, y: Y.y }); r.x.next = Some(r.y); r.x.n }", True, None, lambda x, y: linked(x.x, y.y)),
+    ("cross(Ref.new(Two { x: X.x, y: node(5) }))", True, True, lambda x, y: linked(x.x, Cell("node", 5))),
+    ("cross(Ref.new(Two { x: Y.x, y: X.y }))", True, False, lambda x, y: linked(y.x, x.y)),
+    ("cross_back(Ref.new(Two { x: Y.x, y: X.y }))", True, None, lambda x, y: linked(x.y, y.x)),
+]
+MADE["deep"] = [(body.replace("X", "x").replace("Y", "y"), *rest) for body, *rest in DEEP]
+MADE["deeper"] = [(body.replace("X", "x.d").replace("Y", "y.d"), *rest[:-1], lambda x, y, does=rest[-1]: does(x.d, y.d)) for body, *rest in DEEP] + [
+    ("{ x.d = y.d; x.n }", False, None, lambda x, y: deep_put(x, d=y.d) + x.n),
+    ("{ x.d = Ref.new(Two { x: x.d.x, y: x.d.y }); x.n }", True, True, lambda x, y: x.n),
+]
 SHAPES = ["plain", "loop", "closure", "moved", "each", "method", "changing", "option", "tuple", "list", "slice", "record", "generic", "again", "each_other", "any", "service", "way", "given", "caught", "fold", "lazily", "yielded", "kept", "default", "failed"]
-KINDS = [k for k in ["node", "node", "list", "part", "part", "shelf"] if k not in os.environ.get("WITHOUT", "").split()]
+CARRIERS = ["in_struct", "in_tuple", "in_enum", "in_option", "in_array", "in_slice", "in_duo", "in_ref", "in_box", "in_cells", "in_slots", "in_channel", "in_lock", "in_lock_list", "in_lock_map", "in_lock_pushed"]
+LOCKS = ["in_lock", "in_lock_list", "in_lock_map", "in_lock_pushed"]
+MAKERS = ["here", "here", "named", "later", "helper", "generic", "method", "service"]
+WAYS_ON = ["on", "on_closure", "on_generic", "on_cell", "on_cell", "on_list", "on_option", "on_record", "on_lock", "on_service", "on_any", "on_error", "on_yielded", "on_loop"]
+KINDS = [k for k in ["node", "node", "node", "list", "part", "part", "shelf", "deep", "deeper"] if k not in os.environ.get("WITHOUT", "").split()]
 QUIET = ["shown", "equal", "less", "added"]
-SHAPES = [s for s in (SHAPES + QUIET) if s not in os.environ.get("WITHOUT", "").split()]
+SHAPES = [s for s in (SHAPES + QUIET + CARRIERS) if s not in os.environ.get("WITHOUT", "").split()]
 
 
 class Case:
@@ -147,8 +211,9 @@ class Case:
         self.out.append(f"fn {f}(x: {self.t}, y: {self.t}) -> usize{self.needs(needs)} {{ {body} }}")
         self.after = []
         self.call, self.allocates = lambda x, y: f"{f}({x}, {y})", needs
-        self.shapes = [r.choice(SHAPES) for _ in range(r.randint(0, 4))]
-        for shape in self.shapes:
+        self.one, self.shapes = None, []
+        for shape in [r.choice(SHAPES) for _ in range(r.randint(0, 4))]:
+            self.shapes.append(shape)
             self.wrap(shape)
 
     def name(self, stem):
@@ -160,12 +225,27 @@ class Case:
         return f" needs {', '.join(all_)}" if all_ else ""
 
     def wrap(self, shape):
-        if shape in QUIET and self.allocates:
+        if shape in [*QUIET, "failed"] and self.allocates:
             shape = "plain"
+        if shape == "list" and self.kind == "list":
+            shape = "slice"
+        if shape in LOCKS and self.held() != self.t:
+            shape = "in_slots"
+        if shape in ("in_slice", "in_array", "in_tuple", "in_duo") and self.kind == "list":
+            shape = "in_struct"
+        if shape == "moved" and self.kind == "list":
+            shape = "closure"
+        if shape == "moved":
+            self.allocates = True
+        if shape != self.shapes[-1]:
+            self.shapes[-1] = shape
         f, t, before, n = self.name("go"), self.t, self.call, self.needs(self.allocates)
         inner, both = before("x", "y"), f"x: {t}, y: {t}"
         call = lambda x, y: f"{f}({x}, {y})"
         add = self.out.append
+        self.one = None
+        if shape in CARRIERS:
+            return self.carry(shape, f, before, n)
         if shape == "plain":
             add(f"fn {f}({both}) -> usize{n} {{ {inner} }}")
         elif shape == "loop":
@@ -203,7 +283,7 @@ class Case:
             add(f"fn {f}(p: {s}) -> usize{n} {{ {before('p.x', 'p.y')} }}")
             call = lambda x, y: f"{f}({s} {{ x: {x}, y: {y} }})"
         elif shape == "generic":
-            add(f"fn {f}_with<T>(x: T, y: T, f: fn(T, T) -> usize{n}) -> usize{n} {{ f(x, y) }}")
+            add(f"fn {f}_with<T>(x: T, y: T, f: fn(T, T) -> usize) -> usize{n} {{ f(x, y) }}")
             add(f"fn {f}({both}) -> usize{n} {{ {f}_with(x, y, |x, y| {inner}) }}")
         elif shape == "again":
             add(f"fn {f}_down({both}, n: usize) -> usize{n} {{ if n == 0 {{ {inner} }} else {{ {f}_down(x, y, n - 1) }} }}")
@@ -230,7 +310,7 @@ class Case:
             add(f"fn {f}({both}, n: usize) -> usize{n} {{ match n {{ 0 => 0, 1 => {inner}, _ => 9 }} }}")
             call = lambda x, y: f"{f}({x}, {y}, 1)"
         elif shape == "given":
-            add(f"fn {f}_same(x: {t}) -> {t} {{ x }}" if self.kind == "node" else f"fn {f}_same(x: {t}) -> view {t} {{ x }}")
+            add(f"fn {f}_same(x: {t}) -> {t} {{ x }}" if self.kind in ("node", "deep", "deeper") else f"fn {f}_same(x: {t}) -> view {t} {{ x }}")
             add(f"fn {f}({both}) -> usize{n} {{ {before(f'{f}_same(x)', 'y')} }}")
         elif shape == "caught":
             add(f"fn {f}_may({both}) -> usize{n} fails usize {{ let r = {inner}; if r == 77777 {{ fail r }}; r }}")
@@ -280,16 +360,189 @@ class Case:
                 self.after.append(1)
         self.call = call
 
+    def carry(self, shape, f, before, n):
+        h, t, add, r = self.held(), self.t, self.out.append, self.r
+        s = self.name("Held")
+        two = f"struct {s} {{ x: {h}, y: {h} }}"
+        pair = lambda x, y: f"{s} {{ x: {x}, y: {y} }}"
+        fields = lambda p: before(f"{p}.x", f"{p}.y")
+        cell, value, copied = f"Ref<{s}>", pair, True
+        make, run = None, fields
+        if shape == "in_struct":
+            add(two)
+        elif shape == "in_tuple":
+            cell, value, run = f"Ref<({h}, {h})>", lambda x, y: f"({x}, {y})", lambda p: before(f"{p}.0", f"{p}.1")
+        elif shape == "in_enum":
+            add(f"enum {s} {{ Pair({h}, {h}), Not }}")
+            value, run = lambda x, y: f"{s}.Pair({x}, {y})", lambda p: f"match {p}.get() {{ Pair(a, b) => {before('a', 'b')}, Not => 0 }}"
+        elif shape == "in_option":
+            add(f"struct {s} {{ x: {h}?, y: {h}? }}")
+            value, run = lambda x, y: f"{s} {{ x: Some({x}), y: Some({y}) }}", lambda p: f"if {p}.x is Some(a) && {p}.y is Some(b) {{ {before('a', 'b')} }} else {{ 0 }}"
+        elif shape == "in_array":
+            cell, value, run = f"Ref<[{h}; 2]>", lambda x, y: f"[{x}, {y}]", lambda p: f"{{ let c = {p}.get(); {before('c[0]', 'c[1]')} }}"
+        elif shape == "in_slice":
+            add(f"struct {s} {{ all: [{h}] }}")
+            value, run = lambda x, y: f"{s} {{ all: [{x}, {y}].to_vec().leak() }}", lambda p: before(f"{p}.all[0]", f"{p}.all[1]")
+        elif shape == "in_duo":
+            cell, value = f"Ref<Duo<{h}>>", lambda x, y: f"Duo {{ x: {x}, y: {y} }}"
+        elif shape == "in_ref":
+            add(two)
+            cell, value, run = f"Ref<Ref<{s}>>", lambda x, y: f"Ref.new({pair(x, y)})", lambda p: f"{{ let d = {p}.get(); {fields('d')} }}"
+        elif shape == "in_box":
+            add(two)
+            cell, copied, make, run = f"Box<{s}>", False, lambda v: f"Box.new({v})", lambda p: f"{{ let d = {p}.contents(); {fields('d')} }}"
+        elif shape == "in_cells":
+            add(two)
+            cell, make, run = f"Cells<{s}>", lambda v: f"Cells.new(1, {v})", lambda p: f"{{ let d = {p}.at(0); {fields('d')} }}"
+        elif shape == "in_slots":
+            add(two)
+            add(f"struct {s}In {{ all: Slots<{s}>, key: Key<{s}> }}")
+            cell, copied, make = f"{s}In", False, lambda v: f"{{ var all: Slots<{s}> = Slots.new(); let key = all.insert({v}); {s}In {{ all: move all, key }} }}"
+            run = lambda p: f"if {p}.all.get({p}.key) is Some(d) {{ {fields('d')} }} else {{ 0 }}"
+        elif shape == "in_channel":
+            add(two)
+            n = self.needs(self.allocates, "Io")
+            cell, make, run = f"Channel<{s}>", lambda v: f"{{ let c: Channel<{s}> = Channel.new(1); c.send({v}) catch {{ _ => {{}} }}; c }}", lambda p: f"if {p}.receive_now() is Some(d) {{ {fields('d')} }} else {{ 0 }}"
+        elif shape == "in_lock":
+            add(two)
+            cell, copied, make, run = f"Lock<{s}>", False, lambda v: f"Lock.new({v})", lambda p: f"{p}.read(|d| {fields('d')})"
+        elif shape == "in_lock_map":
+            cell, copied = f"Lock<Map<usize, {h}>>", False
+            value = lambda x, y: f"{{ var m: Map<usize, {h}> = Map.new(); m.insert(0, {x}); m.insert(1, {y}); move m }}"
+            make, run = lambda v: f"Lock.new({v})", lambda p: f"{p}.read(|m| if m.get(0) is Some(a) && m.get(1) is Some(b) {{ {before('a', 'b')} }} else {{ 0 }})"
+        else:
+            cell, copied, value, run = f"Lock<Vec<{h}>>", False, lambda x, y: f"[{x}, {y}].to_vec()", lambda p: f"{p}.read(|v| {before('v[0]', 'v[1]')})"
+            make = lambda v: f"Lock.new({v})"
+        add(f"fn {f}(p: {cell}) -> usize{n} {{ {run('p')} }}")
+        maker = r.choice(MAKERS)
+        whole = lambda x, y: make(value(x, y)) if make else f"Ref.new({value(x, y)})"
+        if shape == "in_lock_pushed":
+            whole = lambda x, y: f"{{ let l: {cell} = Lock.new([{x}].to_vec()); l.change(|mut v| v.push({y})); l }}"
+        if maker == "later" and shape in ("in_struct", "in_duo", "in_cells"):
+            first = whole
+            at = ".at(0)" if shape == "in_cells" else ""
+            whole = lambda x, y: f"{{ let a = {x}; let c = {first('a', 'a')}; c{at}.y = {y}; c }}"
+        elif maker == "generic" and make is None:
+            whole = lambda x, y: f"made_of({value(x, y)})"
+        needs = self.needs(True, "Io" if shape == "in_channel" else "")
+        given = f"x: {t}, y: {t}"
+        if maker == "helper":
+            inner, helper = whole("x", "y"), self.name("mk")
+            add(f"fn {helper}({given}) -> {cell}{needs} {{ {inner} }}")
+            whole = lambda x, y: f"{helper}({x}, {y})"
+        elif maker == "method":
+            inner, g = whole("self.x", "self.y"), self.name("Makes")
+            add(f"trait {g}T {{ fn make(self) -> {cell}{needs} }}")
+            add(f"struct {g} {{ x: {h}, y: {h} }}")
+            add(f"impl {g}T for {g} {{ fn make(self) -> {cell}{needs} {{ {inner} }} }}")
+            whole = lambda x, y: f"{g} {{ x: {x}, y: {y} }}.make()"
+        elif maker == "service" and shape != "in_channel":
+            inner, g = whole("x", "y"), self.name("Makes")
+            add(f"service {g} {{ fn make({given}) -> {cell}{needs} }}")
+            add(f"struct {g}By {{}}")
+            add(f"impl {g} for {g}By {{ fn make(self, {given}) -> {cell}{needs} {{ {inner} }} }}")
+            whole = lambda x, y: f"{{ provide {g} = {g}By {{}}; {g}.make({x}, {y}) }}"
+        ways = [r.choice(WAYS_ON) for _ in range(r.choice([0, 0, 1, 1, 2, 3]))] if shape != "in_channel" else []
+        for i, way in enumerate(ways):
+            if way == "on_lock" and h != t:
+                ways[i] = way = "on_cell"
+            if not copied:
+                ways[i] = r.choice(["on", "on_loop", "on_closure", "on_generic", "on_service"])
+            copied = copied and way != "on_lock"
+        runs = lambda p: f"{f}({p})"
+        for way in ways:
+            whole, runs, cell = self.go_on(way, whole, runs, cell, n)
+        self.shapes[-1] = " ".join([shape, maker, *ways])
+        named = maker == "named" or shape == "in_channel"
+        if shape == "in_channel":
+            go = self.name("go")
+            add(f"fn {go}({given}) -> usize needs Alloc {{ provide Io = TaskIo.with_fake_time(); let p = {whole('x', 'y')}; {runs('p')} }}")
+            self.call = lambda x, y: f"{go}({x}, {y})"
+        else:
+            self.call = lambda x, y: f"{{ let p = {whole(x, y)}; {runs('p')} }}" if named else runs(whole(x, y))
+            self.one = cell, whole, runs
+        self.allocates = True
+
+    def go_on(self, way, whole, runs, cell, n):
+        add, g = self.out.append, self.name("on")
+        call = lambda p: f"{g}({p})"
+        s = self.name("Way")
+        if way == "on":
+            add(f"fn {g}(p: {cell}) -> usize{n} {{ {runs('p')} }}")
+        elif way == "on_loop":
+            add(f"fn {g}(p: {cell}) -> usize{n} {{ var r = 0usize; for i in 0..1usize {{ r += {runs('p')} + i }}; r }}")
+        elif way == "on_closure":
+            add(f"fn {g}(p: {cell}) -> usize{n} {{ let f = || {{ {runs('p')} }}; f() }}")
+        elif way == "on_generic":
+            add(f"fn {g}_with<T>(p: T, f: fn(T) -> usize) -> usize{n} {{ f(p) }}")
+            add(f"fn {g}(p: {cell}) -> usize{n} {{ {g}_with(p, |p| {runs('p')}) }}")
+        elif way == "on_cell":
+            add(f"struct {s} {{ d: {cell} }}")
+            add(f"fn {g}(p: Ref<{s}>) -> usize{n} {{ {runs('p.d')} }}")
+            return (lambda x, y: f"Ref.new({s} {{ d: {whole(x, y)} }})"), call, f"Ref<{s}>"
+        elif way == "on_list":
+            many = "Vec<%s>" if n else "[%s]"
+            add(f"fn {g}(p: {many % cell}) -> usize{n} {{ {runs('p[0]')} }}")
+            return whole, (lambda p: f"{g}([{p}]{'.to_vec()' if n else ''})"), cell
+        elif way == "on_option":
+            add(f"fn {g}(p: {cell}?) -> usize{n} {{ if p is Some(p) {{ {runs('p')} }} else {{ 0 }} }}")
+            return whole, (lambda p: f"{g}(Some({p}))"), cell
+        elif way == "on_record":
+            add(f"struct {s} {{ d: {cell}, n: usize = 0 }}")
+            add(f"fn {g}(p: {s}) -> usize{n} {{ {runs('p.d')} + p.n }}")
+            return whole, (lambda p: f"{g}({s} {{ d: {p} }})"), cell
+        elif way == "on_lock":
+            add(f"struct {s} {{ d: {cell} }}")
+            add(f"fn {g}(p: Lock<{s}>) -> usize{n} {{ p.read(|l| {runs('l.d')}) }}")
+            return (lambda x, y: f"Lock.new({s} {{ d: {whole(x, y)} }})"), call, f"Lock<{s}>"
+        elif way == "on_service":
+            add(f"service {s} {{ fn go(p: {cell}) -> usize{n} }}")
+            add(f"struct {s}By {{}}")
+            add(f"impl {s} for {s}By {{ fn go(self, p: {cell}) -> usize{n} {{ {runs('p')} }} }}")
+            add(f"fn {g}(p: {cell}) -> usize{n} {{ provide {s} = {s}By {{}}; {s}.go(p) }}")
+        elif way == "on_any":
+            add(f"trait {s}T {{ fn go(self) -> usize{n} }}")
+            add(f"struct {s} {{ d: {cell} }}")
+            add(f"impl {s}T for {s} {{ fn go(self) -> usize{n} {{ {runs('self.d')} }} }}")
+            add(f"fn {g}_any(a: any {s}T) -> usize{n} {{ a.go() }}")
+            add(f"fn {g}(p: {cell}) -> usize{n} {{ let s = {s} {{ d: p }}; {g}_any(s) }}")
+        elif way == "on_error":
+            add(f"enum {s} {{ Bad({cell}), Other }}")
+            add(f"fn {g}_fails(p: {cell}) -> usize fails {s} {{ fail {s}.Bad(p) }}")
+            add(f"fn {g}(p: {cell}) -> usize{n} {{ {g}_fails(p) catch {{ Bad(p) => {runs('p')}, Other => 0 }} }}")
+        elif way == "on_yielded":
+            add(f"fn {g}_all(p: {cell}) -> Iter<{cell}> {{ yield p }}")
+            add(f"fn {g}(p: {cell}) -> usize{n} {{ var r = 0usize; for q in {g}_all(p) {{ r += {runs('q')} }}; r }}")
+        return whole, call, cell
+
     def held(self):
-        return self.t if self.kind == "node" else f"view {self.t}"
+        return self.t if self.kind in ("node", "deep", "deeper") else f"view {self.t}"
 
     def text(self):
         k, t, made = self.k, self.t, self.kind
         near = f"let y = {made}(3); " if self.near else ""
         short = "Arena.new(1000)" if self.r.random() < 0.8 else "Heap {}"
         self.expected = self.value()
+        if self.one and self.r.random() < 0.6:
+            return self.text_of_one(short)
         self.out.append(f"fn case{k}_short(x: {t}, far: {t}) -> usize {{ provide Alloc = {short}; {near}{self.call('x', 'y' if self.near else 'far')} }}")
         self.out.append(f"fn case{k}() -> usize needs Alloc {{ let x = {made}(1); let far = {made}(2); let r = case{k}_short(x, far); let j = junk(); r + j + seen_{made}(x) + seen_{made}(far) }}")
+        return self.out
+
+    def text_of_one(self, short):
+        k, t, made = self.k, self.t, self.kind
+        cell, whole, runs = self.one
+        seen = f"let j = junk(); r + j + seen_{made}(x) + seen_{made}(far) }}"
+        before = f"fn case{k}() -> usize needs Alloc {{ let x = {made}(1); let far = {made}(2); let r = case{k}_short"
+        if self.near:
+            self.shapes.append("made within")
+            self.out.append(f"fn within{k}(x: {t}) -> {cell} needs Alloc {{ {whole('x', f'{made}(3)')} }}")
+            self.out.append(f"fn case{k}_short(x: {t}) -> usize {{ provide Alloc = {short}; {runs(f'within{k}(x)')} }}")
+            self.out.append(f"{before}(x); {seen}")
+        else:
+            self.shapes.append("made before")
+            self.out.append(f"fn case{k}_short(p: {cell}) -> usize {{ provide Alloc = {short}; {runs('p')} }}")
+            self.out.append(f"{before}({whole('x', 'far')}); {seen}")
         return self.out
 
     def value(self):
@@ -326,6 +579,11 @@ def asked(dream, path, cases):
         refused |= more
         left = [c for c in left if c not in more]
     return ran, refused, left
+
+
+def last_of(case):
+    shape = case.shapes[-1] if case.shapes else "-"
+    return shape.split()[0] if shape.startswith("in_") else shape
 
 
 def judge(seed):
@@ -367,10 +625,10 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         results = list(pool.map(judge, range(first, first + count)))
     print(dict(collections.Counter(how for _, found in results for how, _, _ in found)))
-    whys = collections.Counter((re.sub(r"`[^`]*`|\d+", "#", why)[:110], c.shapes[-1] if c.shapes else "-") for _, found in results for how, c, why in found if how == "refused")
+    whys = collections.Counter((re.sub(r"`[^`]*`|\d+", "#", why)[:110], last_of(c)) for _, found in results for how, c, why in found if how == "refused")
     for (why, shape), n in whys.most_common(12):
         print(f"{n} right ones refused, last {shape}: {why}")
-    for (why, shape), n in collections.Counter((re.sub(r"`[^`]*`|\d+", "#", why)[:110], c.shapes[-1] if c.shapes else "-") for _, found in results for how, c, why in found if how == "only refused now").most_common(12):
+    for (why, shape), n in collections.Counter((re.sub(r"`[^`]*`|\d+", "#", why)[:110], last_of(c)) for _, found in results for how, c, why in found if how == "only refused now").most_common(12):
         print(f"{n} right ones refused only now, last {shape}: {why}")
     bad = [(seed, how, c, why) for seed, found in results for how, c, why in found if how in BAD]
     for seed, how, c, why in bad[:12]:
