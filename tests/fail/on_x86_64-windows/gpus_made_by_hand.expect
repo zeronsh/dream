@@ -1,78 +1,85 @@
 error[E0103]: only the package `gpu` can build `Buffer` from its fields
- --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:3:49
+ --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:5:49
   |
-3 | fn buffer(move x: Buffer<u32>) -> Buffer<u32> { Buffer { .. move x } }
+5 | fn buffer(move x: Buffer<u32>) -> Buffer<u32> { Buffer { .. move x } }
   |                                                 ^^^^^^
   = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Commands` from its fields
- --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:5:45
+ --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:7:45
   |
-5 | fn commands(move x: Commands) -> Commands { Commands { .. move x } }
+7 | fn commands(move x: Commands) -> Commands { Commands { .. move x } }
   |                                             ^^^^^^^^
   = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Draws` from its fields
- --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:7:36
+ --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:9:36
   |
-7 | fn draws(move x: Draws) -> Draws { Draws { .. move x } }
+9 | fn draws(move x: Draws) -> Draws { Draws { .. move x } }
   |                                    ^^^^^
   = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Gpu` from its fields
- --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:9:30
-  |
-9 | fn gpu(move x: Gpu) -> Gpu { Gpu { .. move x } }
-  |                              ^^^
-  = use one of its functions, such as `new`
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:11:30
+   |
+11 | fn gpu(move x: Gpu) -> Gpu { Gpu { .. move x } }
+   |                              ^^^
+   = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Kernel` from its fields
-  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:11:39
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:13:39
    |
-11 | fn kernel(move x: Kernel) -> Kernel { Kernel { .. move x } }
+13 | fn kernel(move x: Kernel) -> Kernel { Kernel { .. move x } }
    |                                       ^^^^^^
    = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Layer` from its fields
-  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:13:36
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:15:36
    |
-13 | fn layer(move x: Layer) -> Layer { Layer { .. move x } }
+15 | fn layer(move x: Layer) -> Layer { Layer { .. move x } }
    |                                    ^^^^^
    = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Pass` from its fields
-  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:15:33
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:17:33
    |
-15 | fn pass(move x: Pass) -> Pass { Pass { .. move x } }
+17 | fn pass(move x: Pass) -> Pass { Pass { .. move x } }
    |                                 ^^^^
    = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Picture` from its fields
-  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:17:42
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:19:42
    |
-17 | fn picture(move x: Picture) -> Picture { Picture { .. move x } }
+19 | fn picture(move x: Picture) -> Picture { Picture { .. move x } }
    |                                          ^^^^^^^
    = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Pipeline` from its fields
-  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:19:45
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:21:45
    |
-19 | fn pipeline(move x: Pipeline) -> Pipeline { Pipeline { .. move x } }
+21 | fn pipeline(move x: Pipeline) -> Pipeline { Pipeline { .. move x } }
    |                                             ^^^^^^^^
    = use one of its functions, such as `new`
 
-error[E0103]: only the package `gpu` can build `Texture` from its fields
-  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:21:42
+error[E0103]: only the package `gpu` can build `Reading` from its fields
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:23:52
    |
-21 | fn texture(move x: Texture) -> Texture { Texture { .. move x } }
+23 | fn reading(move x: Reading<u32>) -> Reading<u32> { Reading { .. move x } }
+   |                                                    ^^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only the package `gpu` can build `Texture` from its fields
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:25:42
+   |
+25 | fn texture(move x: Texture) -> Texture { Texture { .. move x } }
    |                                          ^^^^^^^
    = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Work` from its fields
-  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:23:33
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:27:33
    |
-23 | fn work(move x: Work) -> Work { Work { .. move x } }
+27 | fn work(move x: Work) -> Work { Work { .. move x } }
    |                                 ^^^^
    = use one of its functions, such as `new`
 
-11 errors; `dream explain E0103` tells more
+12 errors; `dream explain E0103` tells more

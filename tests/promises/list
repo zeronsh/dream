@@ -14,7 +14,7 @@ address actor.roster.Span.free by packages/actor/src/actor/roster.dream
 address gpu.SharedBytes.at by packages/gpu/src/gpu.dream
 address gpu.direct.Chunk.at by packages/gpu/src/gpu/direct.dream
 address gpu.direct.Core.filling by packages/gpu/src/gpu/direct.dream
-address gpu.direct.Filling.back by packages/gpu/src/gpu/direct.dream
+address gpu.direct.Filling.answers by packages/gpu/src/gpu/direct.dream
 address gpu.metal.Block.at by packages/gpu/src/gpu/metal.dream
 address gpu.metal.Chunk.at by packages/gpu/src/gpu/metal.dream
 address gpu.metal.Commands.used by packages/gpu/src/gpu/metal.dream
@@ -513,6 +513,7 @@ sealed gpu.direct.Layer by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
 sealed gpu.direct.Pass by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
 sealed gpu.direct.Picture by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
 sealed gpu.direct.Pipeline by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
+sealed gpu.direct.Reading by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
 sealed gpu.direct.Texture by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
 sealed gpu.direct.Work by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
 sealed gpu.metal.Buffer by tests/fail/on_aarch64-macos/work_for_the_gpu_made_by_hand.dream
