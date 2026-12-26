@@ -4,6 +4,7 @@ import os
 import pathlib
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -333,12 +334,18 @@ def judge(seed, gen, keep):
     return seed, told, ""
 
 
+def looked_at(seed, gen, keep):
+    found = judge(seed, gen, keep)
+    shutil.rmtree(keep / str(seed) / ".dream", ignore_errors=True)
+    return found
+
+
 def main(gen=Gen, keep=KEEP, tests=TESTS):
     if len(sys.argv) < 3:
         sys.exit(f"usage: {pathlib.Path(sys.argv[0]).name} FIRST_SEED COUNT [JOBS]")
     first, count, jobs = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else os.cpu_count()
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        results = list(pool.map(lambda seed: judge(seed, gen, keep), range(first, first + count)))
+        results = list(pool.map(lambda seed: looked_at(seed, gen, keep), range(first, first + count)))
     of = collections.Counter(how for _, how, _ in results)
     print(f"{count} programs of {tests} tests: {of['agreed']} agreed, {of['rejected']} rejected, {of['told']} leave what they tell of, {of['silent']} leave more, {of['failed']} failed")
     for said, n in collections.Counter(re.sub(r"\d+", "#", said)[:200] for _, how, said in results if how == "rejected").most_common(5):
