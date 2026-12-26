@@ -286,9 +286,13 @@ impl<'a> Cx<'a> {
     pub fn owns(&self, t: Ty) -> Owns {
         cached(&self.turns.owns, t, || self.owned_by(t, &mut vec![]))
     }
+    pub fn owned_captures(&self, d: DefId, id: u32, args: Tys) -> Vec<(u32, Ty)> {
+        let captures = &self.bodies.body(d).unwrap().closures[ClosureId(id)].captures;
+        captures.iter().zip(self.closure_fields(d, id, args)).zip(0..).filter(|((c, _), _)| c.mode == Mode::Move && !c.ghost).map(|((_, t), k)| (k, t)).collect()
+    }
     pub fn owns_in_place(&self, t: Ty) -> bool {
         match t.kind() {
-            TyKind::Closure(d, id, args) if d.is_some() => self.closure_fields(d, id, args).iter().any(|t| self.owns_in_place(*t)),
+            TyKind::Closure(d, id, args) if d.is_some() => self.owned_captures(d, id, args).into_iter().any(|(_, t)| self.owns_in_place(t)),
             _ => self.owns(t) != Owns::Nothing,
         }
     }

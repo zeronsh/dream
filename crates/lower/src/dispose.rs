@@ -646,11 +646,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         r
     }
     pub fn dispose_in_place(&mut self, place: Place, lay: Lay) {
-        let TyKind::Closure(d, ..) = lay.ty.kind() else { return self.dispose(place, lay) };
+        let TyKind::Closure(d, id, args) = lay.ty.kind() else { return self.dispose(place, lay) };
         if d.is_none() || !self.frees_all() || !self.cx.owns_in_place(lay.ty) {
             return;
         }
-        for k in 0..lay.fields().len() as u32 {
+        for (k, _) in self.cx.owned_captures(d, id, args) {
             let (place, lay) = self.field(place, lay, k);
             self.dispose_in_place(place, lay);
         }

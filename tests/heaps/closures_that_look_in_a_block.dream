@@ -1,0 +1,228 @@
+use std.alloc.Heap
+
+struct Pair { left: String, right: Vec<usize> }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that is number {n}"
+}
+
+fn run(f: fn() -> usize) -> usize { f() + f() }
+
+fn hold<F: move fn() -> usize>(move f: F) -> usize { f() }
+
+test "a var closure looks at an outer text in a block" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    let n = {
+        var f = || { v.len }
+        f()
+    }
+    let w = text(2)
+    expect n == 23
+    expect v == "a text that is number 1"
+    expect w == "a text that is number 2"
+}
+
+test "called twice, and the block is a statement" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    {
+        var f = || { v.len }
+        expect f() + f() == 46
+    }
+    let w = text(2)
+    expect v == "a text that is number 1"
+    expect w == "a text that is number 2"
+}
+
+test "never called" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    {
+        var f = || { v.len }
+    }
+    let w = text(2)
+    expect v == "a text that is number 1"
+    expect w == "a text that is number 2"
+}
+
+test "blocks in blocks, the result moved out" {
+    provide Alloc = Heap {}
+    let v: Vec<[usize; 1]> = [[6usize]]
+    let a = {
+        let b: Option<usize> = {
+            var f = || { Some(v.len) }
+            f()
+        }
+        move b
+    }
+    let w: Vec<[usize; 1]> = [[7usize]]
+    expect a == Some(1)
+    expect v[0][0] == 6
+    expect w[0][0] == 7
+}
+
+test "in every round of a loop" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    var sum = 0
+    for i in 0..4 {
+        var f = || { v.len + i }
+        sum += f()
+        let w = text(i)
+        expect w.len == 23
+    }
+    expect sum == 98
+    expect v == "a text that is number 1"
+}
+
+test "it changes the outer value" {
+    provide Alloc = Heap {}
+    var v = text(1)
+    {
+        var f = || { v.push_str("!") }
+        f()
+        f()
+    }
+    let w = text(2)
+    expect v == "a text that is number 1!!"
+    expect w == "a text that is number 2"
+}
+
+test "it puts another value in the place of the outer one" {
+    provide Alloc = Heap {}
+    var v = text(1)
+    {
+        var f = || { v = text(3) }
+        f()
+        f()
+    }
+    let w = text(2)
+    expect v == "a text that is number 3"
+    expect w == "a text that is number 2"
+}
+
+test "it owns what it holds and gives it back once" {
+    provide Alloc = Heap {}
+    let n = {
+        let v = text(1)
+        var f = move || { v.len }
+        f() + f()
+    }
+    let w = text(2)
+    expect n == 46
+    expect w == "a text that is number 2"
+}
+
+test "it owns one and looks at another" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    {
+        let own = text(3)
+        var g = move || { own.len }
+        var f = || { v.len + g() }
+        expect f() + f() == 92
+    }
+    let w = text(2)
+    expect v == "a text that is number 1"
+    expect w == "a text that is number 2"
+}
+
+test "a closure that looks at a closure that looks" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    {
+        var g = || { v.len }
+        {
+            var f = || { g() + v.len }
+            expect f() == 46
+        }
+        expect g() == 23
+    }
+    let w = text(2)
+    expect v == "a text that is number 1"
+    expect w == "a text that is number 2"
+}
+
+test "a closure that looks at a closure that owns" {
+    provide Alloc = Heap {}
+    {
+        let v = text(1)
+        var g = move || { v.len }
+        {
+            var f = || { g() + 1 }
+            expect f() == 24
+        }
+        let w = text(2)
+        expect g() == 23
+        expect w == "a text that is number 2"
+    }
+}
+
+test "it looks at a part" {
+    provide Alloc = Heap {}
+    let p = Pair { left: text(1), right: [1, 2, 3] }
+    {
+        var f = || { p.left.len + p.right.len }
+        expect f() == 26
+    }
+    let w = text(2)
+    let u: Vec<usize> = [4, 5, 6]
+    expect p.left == "a text that is number 1"
+    expect p.right == [1, 2, 3]
+    expect w.len + u.len == 26
+}
+
+test "it is lent to a function" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    {
+        var f = || { v.len }
+        expect run(f) == 46
+    }
+    let w = text(2)
+    expect v == "a text that is number 1"
+    expect w == "a text that is number 2"
+}
+
+test "one of two that both look" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    {
+        var f = || { v.len }
+        var g = || { v.len + 1 }
+        expect f() + g() == 47
+    }
+    let w = text(2)
+    expect v == "a text that is number 1"
+    expect w == "a text that is number 2"
+}
+
+test "a closure of its own type that is handed on" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    let n = {
+        let own = text(3)
+        hold(move || { own.len })
+    }
+    let w = text(2)
+    expect n == 23
+    expect v == "a text that is number 1"
+    expect w == "a text that is number 2"
+}
+
+test "the block ends early" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    for i in 0..3 {
+        var f = || { v.len + i }
+        if f() == 24 { continue }
+        let w = text(i)
+        expect w.len == 23
+    }
+    let w = text(2)
+    expect v == "a text that is number 1"
+    expect w == "a text that is number 2"
+}

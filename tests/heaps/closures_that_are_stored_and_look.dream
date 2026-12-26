@@ -1,0 +1,129 @@
+use std.alloc.Heap
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that is number {n}"
+}
+
+struct Kept<F> { f: F, name: String }
+
+fn kept(f: fn() -> usize, name: String) -> usize { f() + name.len }
+
+fn taken(move s: String) -> usize { s.len }
+
+fn twice<F: move fn() -> usize>(move f: F) -> usize { f() + f() }
+
+fn lengths(of: String, times: usize) -> Iter<usize> {
+    for i in 0..times { yield of.len + i }
+}
+
+test "in a tuple" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    {
+        var both = (|| { v.len }, 5usize)
+        let five = both.1
+        expect (both.0)() + five == 28
+    }
+    let w = text(2)
+    expect v == "a text that is number 1"
+    expect w == "a text that is number 2"
+}
+
+test "in a struct beside a text that it owns" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    {
+        var k = Kept { f: || { v.len }, name: text(3) }
+        expect kept(k.f, k.name) == 46
+    }
+    let w = text(2)
+    expect v == "a text that is number 1"
+    expect w == "a text that is number 2"
+}
+
+test "handed on in one of two ways" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    for i in 0..4 {
+        let own = text(i)
+        var f = move || { own.len + i }
+        let n = if i % 2 == 0 { twice(move f) } else { f() }
+        expect n == if i % 2 == 0 { 46 + 2 * i } else { 23 + i }
+    }
+    let w = text(2)
+    expect v == "a text that is number 1"
+    expect w == "a text that is number 2"
+}
+
+test "it uses up what it owns" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    for i in 0..3 {
+        let own = text(i)
+        let size = v.len
+        let f = move || { taken(move own) + size }
+        if i != 1 { expect f() == 46 }
+    }
+    let w = text(2)
+    expect w == "a text that is number 2"
+}
+
+test "an iterator whose closure looks" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    let sum = {
+        var it = (0..3usize).iter().map(|i| v.len + i)
+        let first = it.next().unwrap()
+        first + it.next().unwrap()
+    }
+    let w = text(2)
+    expect sum == 47
+    expect v == "a text that is number 1"
+    expect w == "a text that is number 2"
+}
+
+test "a generator that looks at a text" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    let sum = {
+        var it = lengths(v, 5)
+        let first = it.next().unwrap()
+        first + it.next().unwrap()
+    }
+    let w = text(2)
+    expect sum == 47
+    expect v == "a text that is number 1"
+    expect w == "a text that is number 2"
+}
+
+test "a pattern takes one part of what a closure gave" {
+    provide Alloc = Heap {}
+    let v = text(1)
+    let n = {
+        var f = || { (text(3), v.len) }
+        let (_, n) = f()
+        let (own, m) = f()
+        n + m + own.len
+    }
+    let w = text(2)
+    expect n == 69
+    expect v == "a text that is number 1"
+    expect w == "a text that is number 2"
+}
+
+test "a list and a map that are looked at together" {
+    provide Alloc = Heap {}
+    let list: Vec<String> = [text(1), text(2)]
+    var map: Map<usize, String> = Map.new()
+    map.insert(1, text(3))
+    {
+        var f = |i: usize| { list[i].len + map.get(1).unwrap().len }
+        expect f(0) + f(1) == 92
+    }
+    let w = text(4)
+    expect list == ["a text that is number 1", "a text that is number 2"]
+    expect map.get(1) == Some("a text that is number 3")
+    expect w == "a text that is number 4"
+}
