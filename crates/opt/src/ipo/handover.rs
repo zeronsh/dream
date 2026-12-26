@@ -307,6 +307,39 @@ struct State {
     free: u16,
 }
 
+struct NewClaim {
+    f: u32,
+    before: u32,
+    claim: Claim,
+}
+struct NewClaims {
+    all: Vec<NewClaim>,
+    last: Vec<u32>,
+}
+impl NewClaims {
+    fn push(&mut self, f: u32, claim: Claim) {
+        let before = std::mem::replace(&mut self.last[f as usize], self.all.len() as u32);
+        self.all.push(NewClaim { f, before, claim });
+    }
+    fn of(&self, f: u32) -> impl Iterator<Item = &Claim> {
+        let mut at = self.last[f as usize];
+        std::iter::from_fn(move || {
+            let c = self.all.get(at as usize)?;
+            at = c.before;
+            Some(&c.claim)
+        })
+    }
+    fn take(&mut self) -> Vec<NewClaim> {
+        self.all.iter().for_each(|c| self.last[c.f as usize] = NONE);
+        std::mem::take(&mut self.all)
+    }
+    fn clear(&mut self) {
+        let mut all = self.take();
+        all.clear();
+        self.all = all;
+    }
+}
+
 struct Planner<'a> {
     m: &'a Module,
     scans: Vec<Option<&'a Scan>>,
@@ -325,7 +358,7 @@ struct Planner<'a> {
     uses: Vec<Use>,
     entered: Vec<u64>,
     states: Vec<State>,
-    new_claims: Vec<(u32, Claim)>,
+    new_claims: NewClaims,
     new_foreign: Vec<u32>,
 }
 
@@ -358,7 +391,7 @@ pub fn plan<'a>(m: &'a Module, arch: Arch, functions: &[u32], open: &[bool], sma
         uses: vec![],
         entered: vec![ONCE as u64; n],
         states: vec![State::default(); n],
-        new_claims: vec![],
+        new_claims: NewClaims { all: vec![], last: vec![NONE; n] },
         new_foreign: vec![],
     };
     p.lay_out(open);
@@ -666,10 +699,10 @@ impl Planner<'_> {
 
     fn home(&self, f: u32, value: u32) -> Option<u8> {
         let known = self.states[f as usize].claims.iter().find(|c| c.value == value);
-        known.or_else(|| self.new_claims.iter().find(|c| c.0 == f && c.1.value == value).map(|c| &c.1)).map(|c| c.slot)
+        known.or_else(|| self.new_claims.of(f).find(|c| c.value == value)).map(|c| c.slot)
     }
     fn is_taken(&self, f: u32, claim: &Claim) -> bool {
-        self.states[f as usize].claims.iter().any(|c| c.meets(claim)) || self.new_claims.iter().any(|c| c.0 == f && c.1.meets(claim))
+        self.states[f as usize].claims.iter().any(|c| c.meets(claim)) || self.new_claims.of(f).any(|c| c.meets(claim))
     }
     fn to_scratch(&self, u: &Use, r: u8) -> i64 {
         let costs = match u.comes {
@@ -691,7 +724,7 @@ impl Planner<'_> {
                     let life = self.life(u.caller, value);
                     let all = Claim { slot, value, from: life.from, to: life.to.max(life.from + 2) };
                     if life.crosses && !self.is_taken(u.caller, &all) {
-                        self.new_claims.push((u.caller, all));
+                        self.new_claims.push(u.caller, all);
                         self.new_foreign.push(u.caller);
                         return 0;
                     }
@@ -704,7 +737,7 @@ impl Planner<'_> {
         } else {
             if u.crowd as usize >= self.registers.kept.len() { self.prices.crowded } else { 0 }
         };
-        self.new_claims.push((u.caller, visit));
+        self.new_claims.push(u.caller, visit);
         self.new_foreign.push(u.caller);
         copies as i64 * self.prices.copy + evicts
     }
@@ -743,7 +776,7 @@ impl Planner<'_> {
                 }
             }
             if before.is_none() {
-                self.new_claims.push((f, arrives));
+                self.new_claims.push(f, arrives);
             }
             let state = &self.states[f as usize];
             let after = State { claims: vec![], free: state.free | (life.crosses as u16) << slot, foreign: state.foreign & !(before.is_some() as u16 * (1 << slot)) };
@@ -801,8 +834,8 @@ impl Planner<'_> {
         for f in std::mem::take(&mut self.new_foreign) {
             self.states[f as usize].foreign |= 1 << slot;
         }
-        for (f, c) in std::mem::take(&mut self.new_claims) {
-            self.states[f as usize].claims.push(c);
+        for NewClaim { f, claim, .. } in self.new_claims.take() {
+            self.states[f as usize].claims.push(claim);
         }
     }
 
