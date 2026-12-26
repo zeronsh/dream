@@ -144,6 +144,9 @@ const LARGE: usize = 1 << 22
 const LEAST_POOL: usize = 1 << 20
 const MOST_POOL: usize = 1 << 26
 const RESTS: u64 = 600
+const SOON: u64 = 64
+const MOST_LASTING: usize = 1 << 28
+const MOST_TOLD: usize = 1 << 26
 const GIVEN_PLACES: u32 = 2
 const SETS: u32 = 64
 const FACES: usize = 4
@@ -301,6 +304,15 @@ struct Pool {
     free: Vec<Home>
     held: usize = 0
     since: u64 = 0
+    buffer: VkBuffer = VkBuffer {}
+    room: usize
+}
+
+impl Pool {
+    fn is_own(self) -> bool { self.memory.at != 0 && !self.is_shared }
+    fn is_near(self, bytes: usize) -> bool {
+        bytes <= self.room && self.room - bytes <= self.room / 4
+    }
 }
 
 struct Chunk {
@@ -522,6 +534,7 @@ struct Can {
     blend_apart: bool = false
     count_draws: bool = false
     nanoseconds: f32 = 0.0
+    most_objects: usize = 0
     targets: usize = 0
     is_near_and_seen: bool = false
     is_guessing: bool = false
@@ -549,6 +562,9 @@ struct Core {
     serial: u64 = 0
     alive: usize = 1
     pools: Vec<Pool> = []
+    again: usize = 0
+    most_used: usize = 0
+    for_buffers: u32 = 0
     dying: Vec<Dying> = []
     made: Vec<Made> = []
     uploads: Vec<Upload> = []
@@ -1024,6 +1040,7 @@ fn start(core: usize) -> bool
         min(about.limits.maxComputeWorkGroupInvocations, about.limits.maxComputeWorkGroupSize[0])
     can.most_groups = about.limits.maxComputeWorkGroupCount[0]
     can.nanoseconds = about.limits.timestampPeriod
+    can.most_objects = about.limits.maxMemoryAllocationCount as usize
     let push = VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME
     can.push_bindings = has_name(known, push.as_bytes())
     if can.push_bindings { names.push(push) }
@@ -1362,8 +1379,10 @@ fn chunk_of(c: usize, bytes: usize, wishes: [u32]) -> (Chunk, u32)
     needs Foreign
 {
     let (calls, device) = (calls_of(c), look(c).device)
+    if bytes >= LARGE && resting_chunk(c, bytes, wishes) is Some(chunk) { return chunk }
+    let room = if bytes >= LARGE { room_that_lasts(c, bytes) } else { bytes }
     let plan = VkBufferCreateInfo {
-        size: bytes as u64,
+        size: room as u64,
         usage: VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
             VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
             VK_BUFFER_USAGE_TRANSFER_DST_BIT |
@@ -1380,14 +1399,14 @@ fn chunk_of(c: usize, bytes: usize, wishes: [u32]) -> (Chunk, u32)
         buffer.at as usize,
         addr_of_mut(mut needs_).address()
     )
+    change(c, |mut c| c.for_buffers = needs_.memoryTypeBits)
     var found: Home? = None
     for wish in wishes {
         let Some(kind) = kind_that_has(c, needs_.memoryTypeBits, wish) else { continue }
-        found = home_for(c, needs_, kind, false)
+        found = home_for(c, needs_, kind, false, buffer, room)
         if found is Some(_) { break }
     }
     let Some(home) = found else { no_memory(bytes) }
-    let kind = look(c).pools[home.pool].kind
     let memory = look(c).pools[home.pool].memory
     must(
         rarely(
@@ -1399,9 +1418,23 @@ fn chunk_of(c: usize, bytes: usize, wishes: [u32]) -> (Chunk, u32)
         ),
         "memory of a buffer"
     )
-    let whole = look(c).pools[home.pool].at
+    chunk_at(c, buffer, home, bytes)
+}
+
+fn chunk_at(c: usize, buffer: VkBuffer, home: Home, bytes: usize) -> (Chunk, u32) {
+    let (kind, whole) = (look(c).pools[home.pool].kind, look(c).pools[home.pool].at)
     let at = if whole == 0 { 0 } else { whole + home.from }
     (Chunk { buffer, home, at, bytes }, look(c).memory.memoryTypes[kind as usize].propertyFlags)
+}
+
+fn resting_chunk(c: usize, bytes: usize, wishes: [u32]) -> (Chunk, u32)? {
+    for wish in wishes {
+        let Some(kind) = kind_that_has(c, look(c).for_buffers, wish) else { continue }
+        let home = resting(look(c).pools, bytes, kind, false)?
+        take_home(c, home)
+        return Some(chunk_at(c, look(c).pools[home.pool].buffer, home, bytes))
+    }
+    None
 }
 
 @noinline
@@ -1409,10 +1442,42 @@ fn no_memory(bytes: usize) -> never { panic("the GPU has no memory for {bytes} m
 
 fn end_of(edge: usize, at: usize) -> usize { at + edge - 1 & ~(edge - 1) }
 
+fn resting(pools: [Pool], bytes: usize, kind: u32, has_images: bool) -> Home? {
+    var (best, least) = (None, usize.MAX)
+    for p in 0..pools.len {
+        let pool = pools[p]
+        if !pool.is_own() || pool.held != 0 || pool.kind != kind || pool.has_images != has_images {
+            continue
+        }
+        if pool.is_near(bytes) && pool.room < least {
+            least = pool.room
+            best = Some(Home { pool: p, from: 0, bytes: pool.bytes })
+        }
+    }
+    best
+}
+
+fn room_that_lasts(c: usize, bytes: usize) -> usize {
+    for pool in look(c).pools {
+        if pool.is_shared || pool.has_images || pool.held != 0 { continue }
+        if look(c).serial >= pool.since + SOON { continue }
+        let apart = max(pool.room, bytes) - min(pool.room, bytes)
+        if apart != 0 && apart <= bytes / 4 {
+            let room = end_of((bytes / 2 + 1).next_power_of_two() / 4, bytes)
+            return if room <= min(look(c).can.most_bytes, MOST_LASTING) { room } else { bytes }
+        }
+    }
+    bytes
+}
+
 fn home_in(pools: [Pool], bytes: usize, edge: usize, kind: u32, has_images: bool) -> Home? {
     var (best, least) = (None, usize.MAX)
     for p in 0..pools.len {
-        if pools[p].memory.at == 0 || pools[p].kind != kind || pools[p].has_images != has_images {
+        if pools[p].memory.at == 0 ||
+            !pools[p].is_shared ||
+            pools[p].kind != kind ||
+            pools[p].has_images != has_images
+        {
             continue
         }
         for span in pools[p].free {
@@ -1426,16 +1491,42 @@ fn home_in(pools: [Pool], bytes: usize, edge: usize, kind: u32, has_images: bool
     best
 }
 
-fn home_for(c: usize, needs_: VkMemoryRequirements, kind: u32, has_images: bool) -> Home?
+fn is_shared(c: usize, bytes: usize) -> bool {
+    if bytes < LARGE || bytes >= MOST_POOL { return bytes < LARGE }
+    var own = 0
+    for pool in look(c).pools { if pool.is_own() { own += 1 } }
+    own >= look(c).can.most_objects / 2
+}
+
+fn home_for(
+    c: usize,
+    needs_: VkMemoryRequirements,
+    kind: u32,
+    has_images: bool,
+    buffer: VkBuffer = VkBuffer {},
+    room: usize = 0
+) -> Home?
     needs Foreign
 {
     let (bytes, edge) = (needs_.size as usize, needs_.alignment as usize)
-    var home = home_in(look(c).pools, bytes, edge, kind, has_images)
-    if home is None {
-        if !new_pool(c, bytes, kind, has_images) { return None }
-        home = home_in(look(c).pools, bytes, edge, kind, has_images)
+    let is_shared = is_shared(c, bytes)
+    var home = if is_shared {
+        home_in(look(c).pools, bytes, edge, kind, has_images)
+    } else if has_images {
+        resting(look(c).pools, bytes, kind, true)
+    } else {
+        None
     }
-    let Some(own) = home else { return None }
+    if home is None {
+        let pool = new_pool(c, bytes, kind, has_images, is_shared, buffer, room)?
+        home = Some(Home { pool, from: 0, bytes })
+    }
+    let own = home?
+    take_home(c, own)
+    Some(own)
+}
+
+fn take_home(c: usize, own: Home) {
     provide Alloc = in_heap(heap_of(c))
     change(c, |mut c| {
         let at = c.pools[own.pool].free.lower_bound(|s| s.from <= own.from) - 1
@@ -1453,29 +1544,50 @@ fn home_for(c: usize, needs_: VkMemoryRequirements, kind: u32, has_images: bool)
         }
         c.pools[own.pool].held += own.bytes
     })
-    Some(own)
 }
 
-fn new_pool(c: usize, bytes: usize, kind: u32, has_images: bool) -> bool
+fn new_pool(
+    c: usize,
+    bytes: usize,
+    kind: u32,
+    has_images: bool,
+    is_shared: bool,
+    buffer: VkBuffer,
+    room: usize
+) -> usize?
     needs Foreign
 {
     let (calls, device) = (calls_of(c), look(c).device)
-    var (all, place) = (0usize, look(c).pools.len)
+    let room = if room == 0 { bytes } else { room }
+    var (all, used, place, again) = (0usize, bytes, look(c).pools.len, false)
     for p in 0..look(c).pools.len {
         let pool = look(c).pools[p]
-        if pool.memory.at == 0 {
+        if pool.memory.at != 0 {
+            used += pool.held
+            if pool.kind == kind && pool.has_images == has_images && pool.is_shared {
+                all += pool.bytes
+            }
+        } else if !again {
             place = p
-        } else if pool.kind == kind && pool.has_images == has_images && pool.is_shared {
-            all += pool.bytes
+            again = !is_shared && pool.is_near(room) && look(c).serial < pool.since + SOON
         }
     }
-    let is_shared = bytes < LARGE
+    change(c, |mut c| {
+        c.most_used = max(c.most_used, used)
+        if again { c.again = min(c.again + bytes, c.most_used) }
+    })
     let bytes = if !is_shared {
         bytes
     } else {
         max(bytes, (all / 2).max(LEAST_POOL).min(MOST_POOL)).next_power_of_two()
     }
-    let plan = VkMemoryAllocateInfo { allocationSize: bytes as u64, memoryTypeIndex: kind }
+    let is_kept = !is_shared && !has_images
+    let own = VkMemoryDedicatedAllocateInfo { buffer }
+    let plan = VkMemoryAllocateInfo {
+        pNext: if is_kept && bytes <= MOST_TOLD { addr_of(own).address() } else { 0 },
+        allocationSize: bytes as u64,
+        memoryTypeIndex: kind
+    }
     var memory = VkDeviceMemory {}
     if rarely(
         calls.vkAllocateMemory,
@@ -1492,7 +1604,7 @@ fn new_pool(c: usize, bytes: usize, kind: u32, has_images: bool) -> bool
             0,
             addr_of_mut(mut memory).address()
         ) < 0 {
-            return false
+            return None
         }
     }
     var at: ptr<u8>? = None
@@ -1517,14 +1629,54 @@ fn new_pool(c: usize, bytes: usize, kind: u32, has_images: bool) -> bool
         is_shared,
         bytes,
         at: if at is Some(at) { at.address() } else { 0 },
-        free: [Home { pool: place, from: 0, bytes }]
+        free: [Home { pool: place, from: 0, bytes }],
+        buffer: if is_kept { buffer } else { VkBuffer {} },
+        room
     }
     change(c, |mut c| if place == c.pools.len {
         c.pools.push(move made)
     } else {
         c.pools[place] = move made
     })
-    true
+    Some(place)
+}
+
+fn free_pool(c: usize, p: usize)
+    needs Foreign
+{
+    let pool = look(c).pools[p]
+    if pool.buffer.at != 0 { destroy(c, Buffer(pool.buffer)) }
+    destroy(c, Memory(pool.memory))
+    change(c, |mut c| {
+        c.pools[p].memory = VkDeviceMemory {}
+        c.pools[p].buffer = VkBuffer {}
+        c.pools[p].free.clear()
+    })
+}
+
+fn free_some(c: usize)
+    needs Foreign
+{
+    var (all, rests) = (0usize, 0usize)
+    for pool in look(c).pools {
+        if pool.memory.at == 0 { continue }
+        all += pool.bytes
+        if pool.is_own() && pool.held == 0 { rests += pool.bytes }
+    }
+    while rests > max(all / 4, look(c).again) {
+        var (oldest, since) = (0, FOREVER)
+        for p in 0..look(c).pools.len {
+            let pool = look(c).pools[p]
+            if pool.is_own() && pool.held == 0 && pool.since < since {
+                (oldest, since) = (p, pool.since)
+            }
+        }
+        if since == FOREVER { return }
+        let bytes = look(c).pools[oldest].bytes
+        free_pool(c, oldest)
+        rests -= bytes
+        all -= bytes
+    }
 }
 
 fn free_pools(c: usize, rests: u64)
@@ -1533,15 +1685,19 @@ fn free_pools(c: usize, rests: u64)
     for p in 0..look(c).pools.len {
         let pool = look(c).pools[p]
         if pool.memory.at == 0 || pool.held != 0 || look(c).serial < pool.since + rests { continue }
-        destroy(c, Memory(pool.memory))
-        change(c, |mut c| {
-            c.pools[p].memory = VkDeviceMemory {}
-            c.pools[p].free.clear()
-        })
+        if pool.is_own() {
+            change(c, |mut c| {
+                c.again = 0
+                c.most_used = 0
+            })
+        }
+        free_pool(c, p)
     }
 }
 
-fn give_home(c: usize, home: Home) {
+fn give_home(c: usize, home: Home)
+    needs Foreign
+{
     if home.bytes == 0 { return }
     provide Alloc = in_heap(heap_of(c))
     change(c, |mut c| {
@@ -1559,6 +1715,7 @@ fn give_home(c: usize, home: Home) {
         c.pools[p].held -= home.bytes
         c.pools[p].since = c.serial
     })
+    if look(c).pools[home.pool].is_own() { free_some(c) }
 }
 
 fn make_chunk(c: usize, bytes: usize) -> Chunk
@@ -1618,7 +1775,7 @@ fn destroy_chunk(core: usize, chunk: Chunk)
     needs Foreign
 {
     if chunk.buffer.at == 0 { return }
-    destroy(core, Buffer(chunk.buffer))
+    if look(core).pools[chunk.home.pool].buffer.at == 0 { destroy(core, Buffer(chunk.buffer)) }
     destroy(core, Home(chunk.home))
 }
 
@@ -3346,7 +3503,7 @@ impl<T> Buffer<T> {
         let Buffer { block, core, len, of, .. } = move self
         forget(core, block)
         let b = block_at(block)
-        drop_later(core, Buffer(b.buffer))
+        if look(core).pools[b.home.pool].buffer.at == 0 { drop_later(core, Buffer(b.buffer)) }
         drop_later(core, Home(b.home))
         drop_later(core, Block(block))
         is_closed(core)

@@ -1,0 +1,75 @@
+use std.c.Foreign
+use std.shader
+use std.shader.At
+use gpu.vulkan.{Buffer, Gpu}
+
+const MANY: usize = 8
+const LARGE: usize = 8 << 20
+
+@shader.kernel(64)
+fn fills(at: At, seed: u32, mut here: u32) { here = at.index ^ seed }
+
+@shader.kernel(64)
+fn adds(at: At, from: [u32], mut here: u32) {
+    if at.index < from.len as u32 { here +%= from[at.index as usize] }
+}
+
+fn resident() -> usize
+    needs Fs, Alloc
+{
+    let file = Fs.open("/proc/self/statm") else { return 0 }
+    defer Fs.close(move file)
+    let bytes = Fs.read_bytes(file) else { return 0 }
+    var (field, pages) = (0, 0usize)
+    for b in bytes {
+        if b == ' ' as u8 { field += 1 } else if field == 1 { pages = pages * 10 + (b - '0' as u8) as usize }
+    }
+    pages / 256
+}
+
+fn wrong_in(gpu: Gpu, count: usize, seed: u32) -> usize
+    needs Foreign, Alloc
+{
+    var a: Buffer<u32> = gpu.zeros(count)
+    var b: Buffer<u32> = gpu.zeros(count)
+    gpu.run(fills.with(seed, mut a))
+    gpu.run(adds.with(a, mut b))
+    a.close()
+    var back: Vec<u32> = []
+    for _ in 0..count { back.push(1) }
+    gpu.read(b, mut back)
+    b.close()
+    var wrong = 0
+    for (i, x) in back.iter().enumerate() { if x != i as u32 ^ seed { wrong += 1 } }
+    wrong
+}
+
+fn main()
+    needs Foreign, Out, Alloc, Fs
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: no GPU")
+        return
+    }
+    defer gpu.close()
+    var wrong = 0
+    for turn in 0usize..40 { wrong += wrong_in(gpu, 1200000 + turn % 7 * 50000, turn as u32) }
+    for turn in 0usize..12 { wrong += wrong_in(gpu, 1048576, turn as u32) + wrong_in(gpu, 1048575, 7) }
+    Out.println("{wrong} wrong")
+    var many: Vec<Buffer<u32>> = []
+    for _ in 0..MANY { many.push(gpu.zeros(LARGE)) }
+    for i in 0..many.len { gpu.run(fills.with(i as u32, mut many[i])) }
+    gpu.wait()
+    let most = resident()
+    for b in move many { b.close() }
+    var small: Vec<Buffer<u32>> = []
+    for i in 0..64 {
+        var b: Buffer<u32> = gpu.zeros(5000 + i * 700)
+        gpu.run(fills.with(i as u32, mut b))
+        small.push(move b)
+        gpu.wait()
+    }
+    let left = resident()
+    Out.println(if left <= most / 2 || most < MANY * LARGE / 262144 { "closed memory goes back" } else { "{left} of {most} MB are still held" })
+    for b in move small { b.close() }
+}
