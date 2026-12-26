@@ -1,0 +1,248 @@
+use std.shader
+use std.shader.{At, Corner, Draws, Placed, Scatter, Shadow}
+use gpu.Mesh
+
+@ordered
+pub struct Object { at: [f32; 3], size: f32, speed: [f32; 3], color: u32 }
+
+@ordered
+pub struct Eye {
+    right: [f32; 4]
+    up: [f32; 4]
+    ahead: [f32; 4]
+    sides: [f32; 4]
+}
+
+@ordered
+pub struct Sun { right: [f32; 4], up: [f32; 4], ahead: [f32; 4] }
+
+@ordered
+pub struct Times { step: f32, far: f32, shade: f32 }
+
+pub struct Seen { normal: [f32; 3], color: [f32; 3], shade: [f32; 3] }
+
+pub const BOX: [f32; 3] = [120.0, 20.0, 120.0]
+pub const MESHES: u32 = 4
+
+pub fn dot(a: [f32; 3], b: [f32; 3]) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+pub fn over(row: [f32; 4], p: [f32; 3]) -> f32 { row.x * p.x + row.y * p.y + row.z * p.z + row.w }
+
+@shader.kernel(64)
+pub fn step(
+    at: At,
+    mut object: Object,
+    eye: Eye,
+    sun: Sun,
+    times: Times,
+    near: Draws,
+    dark: Draws,
+    seen: Scatter<u32>,
+    cast: Scatter<u32>
+) {
+    var p = object.at + object.speed * times.step
+    for i in 0..3usize {
+        if p[i] > BOX[i] || p[i] < -BOX[i] { object.speed[i] = -object.speed[i] }
+        p[i] = p[i].max(-BOX[i]).min(BOX[i])
+    }
+    object.at = p
+    let size = object.size
+    let (x, y, z) = (over(eye.right, p).abs(), over(eye.up, p).abs(), over(eye.ahead, p))
+    let s = eye.sides
+    if z > -size && z < times.far && x * s[0] - z * s[1] < size && y * s[2] - z * s[3] < size {
+        let part = size / z.max(0.5)
+        let mesh = if part > 0.06 {
+            0u32
+        } else if part > 0.02 {
+            1
+        } else if part > 0.008 {
+            2
+        } else {
+            3
+        }
+        seen.put(mesh * at.count + near.take(mesh), at.index)
+    }
+    let edge = 1.0 + size * times.shade
+    if over(sun.right, p).abs() < edge && over(sun.up, p).abs() < edge {
+        let mesh = if size > 0.6 { 0u32 } else { 1 }
+        cast.put(mesh * at.count + dark.take(mesh), at.index)
+    }
+}
+
+pub fn shaded(sun: Sun, p: [f32; 3]) -> [f32; 3] {
+    [over(sun.right, p), over(sun.up, p), over(sun.ahead, p)]
+}
+
+pub fn seen_by(eye: Eye, lens: [f32; 4], p: [f32; 3]) -> [f32; 4] {
+    let z = over(eye.ahead, p)
+    [over(eye.right, p) * lens[0], over(eye.up, p) * lens[1], z * lens[2] + lens[3], z]
+}
+
+pub fn color_of(c: u32) -> [f32; 3] {
+    [(c & 255) as f32 / 255.0, (c >> 8 & 255) as f32 / 255.0, (c >> 16 & 255) as f32 / 255.0]
+}
+
+@shader.vertex
+pub fn ball(
+    c: Corner,
+    corners: [[f32; 4]],
+    seen: [u32],
+    objects: [Object],
+    eye: Eye,
+    lens: [f32; 4],
+    sun: Sun
+) -> Placed<Seen> {
+    let object = objects[seen[c.instance]]
+    let normal = corners[c.vertex].xyz
+    let p = object.at + normal * object.size
+    Placed {
+        at: seen_by(eye, lens, p)
+        seen: Seen { normal, color: color_of(object.color), shade: shaded(sun, p) }
+    }
+}
+
+@shader.vertex
+pub fn ground(c: Corner, eye: Eye, lens: [f32; 4], sun: Sun) -> Placed<Seen> {
+    let x = if c.vertex & 1 == 0 { -150.0f32 } else { 150.0 }
+    let z = if c.vertex & 2 == 0 { 150.0f32 } else { -150.0 }
+    let p = [x, -BOX.y - 1.0, z]
+    Placed {
+        at: seen_by(eye, lens, p)
+        seen: Seen { normal: [0.0, 1.0, 0.0], color: [0.5, 0.5, 0.5], shade: shaded(sun, p) }
+    }
+}
+
+@shader.vertex
+pub fn cast(
+    c: Corner,
+    corners: [[f32; 4]],
+    seen: [u32],
+    objects: [Object],
+    sun: Sun
+) -> Placed<f32> {
+    let object = objects[seen[c.instance]]
+    let p = object.at + corners[c.vertex].xyz * object.size
+    Placed { at: [..shaded(sun, p), 1.0], seen: 0.0 }
+}
+
+@shader.fragment
+pub fn lit(seen: Seen, shades: Shadow, sun: [f32; 3], texel: f32) -> [f32; 4] {
+    let at = [seen.shade.x * 0.5 + 0.5, 0.5 - seen.shade.y * 0.5]
+    var light = 1.0f32
+    if at.x > 0.0 && at.x < 1.0 && at.y > 0.0 && at.y < 1.0 {
+        light = 0.0
+        for y in 0..3i32 {
+            for x in 0..3i32 {
+                let shift = [(x - 1) as f32, (y - 1) as f32] * texel
+                light += shades.compare(at + shift, seen.shade.z - 0.002)
+            }
+        }
+        light = light / 9.0
+    }
+    let n = seen.normal / dot(seen.normal, seen.normal).sqrt()
+    let strength = 0.25 + 0.75 * light * (-dot(n, sun)).max(0.0)
+    [..seen.color * strength, 1.0]
+}
+
+pub fn balls(mut corners: Vec<[f32; 4]>, mut indices: Vec<u32>, n: u32) -> Mesh
+    needs Alloc
+{
+    let first = indices.len as u32
+    for face in 0..8u32 {
+        let sign = [
+            1.0 - (face & 1) as f32 * 2.0,
+            1.0 - (face & 2) as f32,
+            1.0 - (face & 4) as f32 / 2.0
+        ]
+        let start = corners.len as u32
+        for i in 0..n + 1 {
+            for j in 0..n + 1 - i {
+                let p = [i as f32, j as f32, (n - i - j) as f32] * sign
+                let long = dot(p, p).sqrt()
+                corners.push([p.x / long, p.y / long, p.z / long, 0.0])
+            }
+        }
+        let turns = (face ^ face >> 1 ^ face >> 2) & 1 == 1
+        for i in 0..n {
+            for j in 0..n - i {
+                let row = start + i * (2 * n + 3 - i) / 2
+                let next = start + (i + 1) * (2 * n + 2 - i) / 2
+                let (a, b, c, d) = (row + j, next + j, row + j + 1, next + j + 1)
+                indices.extend(if turns { [a, c, b] } else { [a, b, c] })
+                if j + 1 < n - i { indices.extend(if turns { [b, c, d] } else { [b, d, c] }) }
+            }
+        }
+    }
+    Mesh { first, count: indices.len as u32 - first }
+}
+
+pub fn next(mut seed: u32) -> f32 {
+    seed ^= seed << 13
+    seed ^= seed >> 17
+    seed ^= seed << 5
+    (seed >> 8) as f32 / 16777216.0
+}
+
+pub fn thrown(count: usize) -> Vec<Object>
+    needs Alloc
+{
+    var all = Vec<Object>.with_capacity(count)
+    var seed = 88172645u32
+    for _ in 0..count {
+        let at = [
+            next(mut seed) * 2.0 - 1.0,
+            next(mut seed) * 2.0 - 1.0,
+            next(mut seed) * 2.0 - 1.0
+        ]
+        let size = 0.3 + 0.9 * next(mut seed)
+        let speed = [
+            next(mut seed) * 2.0 - 1.0,
+            next(mut seed) * 2.0 - 1.0,
+            next(mut seed) * 2.0 - 1.0
+        ]
+        let color = (next(mut seed) * 16777215.0) as u32
+        all.push(Object { at: at * BOX, size, speed: speed * 6.0, color })
+    }
+    all
+}
+
+pub fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x]
+}
+
+pub fn unit(a: [f32; 3]) -> [f32; 3] { a / dot(a, a).sqrt() }
+
+pub fn row(axis: [f32; 3], from: [f32; 3], by: f32, shift: f32) -> [f32; 4] {
+    [..axis * by, shift - dot(axis, from) * by]
+}
+
+pub const FAR: f32 = 400.0
+pub const WIDE: f32 = 60.0
+pub const SHADES: usize = 2048
+
+pub fn eye_at(frame: usize, lens: [f32; 4]) -> (Eye, Sun, [f32; 3]) {
+    let u = (frame % 240) as f32 / 240.0
+    let from = [-60.0 + 120.0 * u, 12.0, 60.0 - 30.0 * u]
+    let ahead = unit([0.0 - from.x, -4.0 - from.y, 0.0 - from.z])
+    let right = unit(cross(ahead, [0.0, 1.0, 0.0]))
+    let up = cross(right, ahead)
+    let (wide, high) = ((1.0 + lens[0] * lens[0]).sqrt(), (1.0 + lens[1] * lens[1]).sqrt())
+    let down = unit([0.5, -0.8, 0.3])
+    let side = unit(cross(down, [0.0, 1.0, 0.0]))
+    let top = cross(side, down)
+    let middle = from + ahead * 50.0
+    (
+        Eye {
+            right: row(right, from, 1.0, 0.0)
+            up: row(up, from, 1.0, 0.0)
+            ahead: row(ahead, from, 1.0, 0.0)
+            sides: [lens[0] / wide, 1.0 / wide, lens[1] / high, 1.0 / high]
+        },
+        Sun {
+            right: row(side, middle, 1.0 / WIDE, 0.0)
+            up: row(top, middle, 1.0 / WIDE, 0.0)
+            ahead: row(down, middle, 1.0 / 300.0, 0.5)
+        },
+        down
+    )
+}

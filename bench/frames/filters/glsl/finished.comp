@@ -1,0 +1,14 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "shared.glsl"
+layout(binding = 0) uniform sampler2D full;
+layout(binding = 1) uniform sampler2D glow;
+layout(binding = 2, rgba8) uniform writeonly image2D target;
+
+void main() {
+    ivec2 spot = ivec2(gl_GlobalInvocationID.xy), size = imageSize(target), last = size - 1;
+    vec3 sides = texelFetch(full, ivec2(max(spot.x - 1, 0), spot.y), 0).xyz + texelFetch(full, ivec2(min(spot.x + 1, last.x), spot.y), 0).xyz
+        + texelFetch(full, ivec2(spot.x, max(spot.y - 1, 0)), 0).xyz + texelFetch(full, ivec2(spot.x, min(spot.y + 1, last.y)), 0).xyz;
+    vec3 color = max(texelFetch(full, spot, 0).xyz * 1.8 - sides * 0.2, 0) + textureLod(glow, middle(size), 0).xyz * 0.25;
+    imageStore(target, spot, vec4(sqrt(color / (color + 1)), 1));
+}

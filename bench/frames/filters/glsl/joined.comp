@@ -1,0 +1,16 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "shared.glsl"
+layout(binding = 0) uniform sampler2D small;
+layout(binding = 1) uniform sampler2D own;
+layout(binding = 2, rgba16f) uniform writeonly image2D target;
+
+vec4 of(vec2 at) { return textureLod(small, at, 0); }
+
+void main() {
+    ivec2 spot = ivec2(gl_GlobalInvocationID.xy);
+    vec2 at = middle(imageSize(target)), by = 1.0 / vec2(textureSize(small, 0)), near = by * 0.5;
+    vec4 sides = of(at - vec2(by.x, 0)) + of(at + vec2(by.x, 0)) + of(at - vec2(0, by.y)) + of(at + vec2(0, by.y));
+    vec4 corners = of(at - near) + of(at + vec2(near.x, -near.y)) + of(at + vec2(-near.x, near.y)) + of(at + near);
+    imageStore(target, spot, (sides + corners * 2) / 12 + texelFetch(own, spot, 0) * 0.5);
+}

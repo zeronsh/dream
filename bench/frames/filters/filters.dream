@@ -1,0 +1,82 @@
+use std.c.Foreign
+use gpu.vulkan.{Gpu, Texture}
+use shared.{PHOTO, SPAN, finished, halved, joined, lifted, photo}
+
+linear struct Pictures { full: Texture, down: [Texture; 5], up: [Texture; 4], shown: Texture }
+
+fn pictures(gpu: Gpu, width: usize, height: usize) -> Pictures
+    needs Foreign, Alloc
+{
+    let level = |i: usize| {
+        let by = 2usize << i
+        gpu.texture(max(width / by, 1), max(height / by, 1), Wide, painted: true)
+    }
+    Pictures {
+        full: gpu.texture(width, height, Wide, painted: true)
+        down: [level(0), level(1), level(2), level(3), level(4)]
+        up: [level(0), level(1), level(2), level(3)]
+        shown: gpu.texture(width, height, painted: true)
+    }
+}
+
+impl Pictures {
+    fn close(move self)
+        needs Foreign
+    {
+        let Pictures { full, down, up, shown } = move self
+        full.close()
+        shown.close()
+        for t in move down { t.close() }
+        for t in move up { t.close() }
+    }
+}
+
+fn main(args: [str])
+    needs Foreign, Out, Alloc, Clock, Fs
+    fails IoError
+{
+    let number = |i: usize, other: usize| if i < args.len {
+        args[i].to_usize().or(other)
+    } else {
+        other
+    }
+    let (most_wide, most_high, frames) = (number(1, 1920), number(2, 1080), number(3, 600))
+    let begun = Clock.now()
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    let source = gpu.texture(PHOTO, PHOTO)
+    defer source.close()
+    source.write(0, 0, PHOTO, PHOTO, photo())
+
+    var all = pictures(gpu, most_wide, most_high)
+    for frame in 0..frames {
+        if frame > 0 && frame % SPAN == 0 {
+            let parts = [4, 3, 2, 3][frame / SPAN % 4]
+            all.close()
+            all = pictures(gpu, most_wide * parts / 4, most_high * parts / 4)
+        }
+        let turn = (frame % 240) as f32 / 240.0
+        var work = gpu.begin().compute()
+        work.run(lifted.with(mut all.full, source, [turn * 0.25, 0.25 - turn * 0.25], 0.75))
+        work.run(halved.with(mut all.down[0], all.full))
+        for i in 1..5usize { work.run(halved.with(mut all.down[i], all.down[i - 1])) }
+        let [mut a, mut b, mut c, mut d] = mut all.up
+        work.run(joined.with(mut d, all.down[4], all.down[3]))
+        work.run(joined.with(mut c, d, all.down[2]))
+        work.run(joined.with(mut b, c, all.down[1]))
+        work.run(joined.with(mut a, b, all.down[0]))
+        work.run(finished.with(mut all.shown, all.full, all.up[0]))
+        work.end().send()
+        if frame == 0 {
+            gpu.wait()
+            Out.println("first {Clock.now().since(begun).as_micros()}")
+        }
+    }
+    gpu.wait()
+    let last = gpu.read_texture(all.shown)
+    all.close()
+    if args.len > 4 { Fs.replace(args[4], last)? }
+}

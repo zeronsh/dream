@@ -1,0 +1,71 @@
+use gpu.web.{Gpu, GpuError, Texture, compute, wait}
+use shared.{PHOTO, SPAN, finished, halved, joined, lifted, photo}
+
+linear struct Pictures { full: Texture, down: [Texture; 5], up: [Texture; 4], shown: Texture }
+
+fn pictures(width: usize, height: usize) -> Pictures
+    needs Gpu
+{
+    let level = |i: usize| {
+        let by = 2usize << i
+        Texture.new(max(width / by, 1), max(height / by, 1), Wide, painted: true)
+    }
+    Pictures {
+        full: Texture.new(width, height, Wide, painted: true)
+        down: [level(0), level(1), level(2), level(3), level(4)]
+        up: [level(0), level(1), level(2), level(3)]
+        shown: Texture.new(width, height, painted: true)
+    }
+}
+
+impl Pictures {
+    fn destroy(move self)
+        needs Gpu
+    {
+        let Pictures { full, down, up, shown } = move self
+        full.destroy()
+        shown.destroy()
+        for t in move down { t.destroy() }
+        for t in move up { t.destroy() }
+    }
+}
+
+fn main(args: [str])
+    needs Gpu, Io, Alloc, Out
+    fails GpuError
+{
+    let number = |i: usize, other: usize| if i < args.len {
+        args[i].to_usize().or(other)
+    } else {
+        other
+    }
+    let (most_wide, most_high, frames) = (number(1, 1920), number(2, 1080), number(3, 600))
+    Gpu.open()?
+    let source = Texture.of_pixels(PHOTO as u32, PHOTO as u32, photo())
+    defer source.destroy()
+    var all = pictures(most_wide, most_high)
+    defer all.destroy()
+    for frame in 0..frames {
+        if frame > 0 && frame % SPAN == 0 {
+            let parts = [4, 3, 2, 3][frame / SPAN % 4]
+            all.destroy()
+            all = pictures(most_wide * parts / 4, most_high * parts / 4)
+        }
+        let turn = (frame % 240) as f32 / 240.0
+        compute(|mut pass| {
+            pass.run(lifted.with(mut all.full, source, [turn * 0.25, 0.25 - turn * 0.25], 0.75))
+            pass.run(halved.with(mut all.down[0], all.full))
+            for i in 1..5usize { pass.run(halved.with(mut all.down[i], all.down[i - 1])) }
+            let [mut a, mut b, mut c, mut d] = mut all.up
+            pass.run(joined.with(mut d, all.down[4], all.down[3]))
+            pass.run(joined.with(mut c, d, all.down[2]))
+            pass.run(joined.with(mut b, c, all.down[1]))
+            pass.run(joined.with(mut a, b, all.down[0]))
+            pass.run(finished.with(mut all.shown, all.full, all.up[0]))
+        })
+        wait(2)?
+    }
+    wait()?
+    if args.len > 4 { Out.println("{all.shown.read()?:?}") }
+    Out.println("end")
+}

@@ -1,0 +1,105 @@
+use gpu.Mesh
+use gpu.web.{Buffer, Draws, Gpu, GpuError, Texture, compute, draw_depth, draw_with, wait}
+use shared.{FAR, SHADES, Times, WIDE, ball, balls, cast, eye_at, ground, lit, step, thrown}
+
+fn main(args: [str])
+    needs Gpu, Io, Alloc, Out
+    fails GpuError
+{
+    let number = |i: usize, other: usize| if i < args.len {
+        args[i].to_usize().or(other)
+    } else {
+        other
+    }
+    let (count, width, height, frames) = (
+        number(1, 100000),
+        number(2, 1920),
+        number(3, 1080),
+        number(4, 600)
+    )
+    Gpu.open()?
+    var (corners, indices) = (Vec<[f32; 4]>.new(), Vec<u32>.new())
+    let meshes = [
+        balls(mut corners, mut indices, 8),
+        balls(mut corners, mut indices, 4),
+        balls(mut corners, mut indices, 2),
+        balls(mut corners, mut indices, 1)
+    ]
+    let placed = |from: usize, k: usize| Mesh {
+        first: meshes[from + k].first,
+        count: meshes[from + k].count,
+        first_copy: (k * count) as u32
+    }
+    let corners = Buffer.storage(corners)
+    let indices = Buffer.indices(indices)
+    var objects = Buffer.storage(thrown(count))
+    var near = Draws.new([placed(0, 0), placed(0, 1), placed(0, 2), placed(0, 3)])
+    var dark = Draws.new([placed(2, 0), placed(2, 1)])
+    let zeros: Vec<u32> = [0; count * 4]
+    var seen = Buffer.storage(zeros)
+    var shading = Buffer.storage(zeros[..count * 2])
+    let picture = Texture.new(width, height)
+    let depths = Texture.new(width, height, Deep)
+    let shades = Texture.new(SHADES, SHADES, Deep)
+    defer {
+        corners.destroy()
+        indices.destroy()
+        objects.destroy()
+        near.destroy()
+        dark.destroy()
+        seen.destroy()
+        shading.destroy()
+        picture.destroy()
+        depths.destroy()
+        shades.destroy()
+    }
+
+    let flat = 0.5f32
+    let lens = [
+        1.5 * height as f32 / width as f32,
+        1.5,
+        FAR / (FAR - flat),
+        -FAR * flat / (FAR - flat)
+    ]
+    for frame in 0..frames {
+        let (eye, sun, down) = eye_at(frame, lens)
+        let times = Times { step: 1.0 / 60.0, far: FAR, shade: 1.0 / WIDE }
+        compute(|mut pass| {
+            pass.clear(mut near)
+            pass.clear(mut dark)
+            pass.run(step.with(
+                mut objects,
+                eye,
+                sun,
+                times,
+                mut near,
+                mut dark,
+                mut seen,
+                mut shading
+            ))
+        })
+        draw_depth(shades, |mut pass| {
+            pass.paint_depth_meshes(
+                cast.with(corners, shading, objects, sun),
+                indices,
+                dark,
+                culls: true
+            )
+        })
+        draw_with(picture, depths, Some([0.4, 0.6, 0.9, 1.0]), false, |mut pass| {
+            let light = lit.with(shades, down, 1.0 / SHADES as f32)
+            pass.paint_meshes(
+                ball.with(corners, seen, objects, eye, lens, sun),
+                light,
+                indices,
+                near,
+                culls: true
+            )
+            pass.paint(ground.with(eye, lens, sun), light, 4, shape: Strip)
+        })
+        wait(2)?
+    }
+    wait()?
+    if args.len > 5 { Out.println("{picture.read()?:?}") }
+    Out.println("end")
+}

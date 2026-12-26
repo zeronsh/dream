@@ -1,0 +1,38 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "shared.glsl"
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) buffer Objects { Object objects[]; };
+layout(std430, binding = 1) buffer Near { uint nears[]; };
+layout(std430, binding = 2) buffer Dark { uint darks[]; };
+layout(std430, binding = 3) writeonly buffer Seen { uint seen[]; };
+layout(std430, binding = 4) writeonly buffer Cast { uint casts[]; };
+layout(push_constant) uniform Given {
+    vec4 right, up, ahead, sides, sun_right, sun_up;
+    float step, far, shade;
+    uint count;
+};
+const vec3 BOX = vec3(120, 20, 120);
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= count) return;
+    Object o = objects[i];
+    vec3 speed = vec3(o.u, o.v, o.w);
+    vec3 p = vec3(o.x, o.y, o.z) + speed * step;
+    speed = mix(speed, -speed, greaterThan(abs(p), BOX));
+    p = clamp(p, -BOX, BOX);
+    objects[i].x = p.x; objects[i].y = p.y; objects[i].z = p.z;
+    objects[i].u = speed.x; objects[i].v = speed.y; objects[i].w = speed.z;
+    float x = abs(over(right, p)), y = abs(over(up, p)), z = over(ahead, p);
+    if (z > -o.size && z < far && x * sides.x - z * sides.y < o.size && y * sides.z - z * sides.w < o.size) {
+        float part = o.size / max(z, 0.5);
+        uint mesh = part > 0.06 ? 0 : part > 0.02 ? 1 : part > 0.008 ? 2 : 3;
+        seen[mesh * count + atomicAdd(nears[mesh * 5 + 1], 1)] = i;
+    }
+    float edge = 1.0 + o.size * shade;
+    if (abs(over(sun_right, p)) < edge && abs(over(sun_up, p)) < edge) {
+        uint mesh = o.size > 0.6 ? 0 : 1;
+        casts[mesh * count + atomicAdd(darks[mesh * 5 + 1], 1)] = i;
+    }
+}

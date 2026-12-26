@@ -1,0 +1,85 @@
+use gpu.web.{Buffer, Gpu, GpuError, Texture, draw_into, wait}
+use shared.{CLIPS, Clip, Piece, Shape, Sheet, colored, next, piece}
+
+fn main(args: [str])
+    needs Gpu, Io, Alloc, Out
+    fails GpuError
+{
+    let number = |i: usize, other: usize| if i < args.len {
+        args[i].to_usize().or(other)
+    } else {
+        other
+    }
+    let (count, width, height, frames, moves) = (
+        number(1, 40000),
+        number(2, 1920),
+        number(3, 1080),
+        number(4, 600),
+        number(6, 40)
+    )
+    Gpu.open()?
+    var seed = 88172645u32
+    let (w, h) = (width as f32, height as f32)
+    var clips = Vec<Clip>.with_capacity(CLIPS)
+    for _ in 0..CLIPS {
+        let at = [next(mut seed) * w, next(mut seed) * h]
+        let half = [60.0 + next(mut seed) * 200.0, 60.0 + next(mut seed) * 200.0]
+        clips.push(Clip { at, half })
+    }
+    var sheet = Sheet.new(width, height)
+    var all = Vec<Shape>.with_capacity(count)
+    sheet.begin()
+    for i in 0..count as u32 {
+        let clip = (next(mut seed) * CLIPS as f32) as u32
+        let k = clips[clip as usize]
+        let at = [
+            k.at.x + (next(mut seed) * 2.0 - 1.0) * k.half.x,
+            k.at.y + (next(mut seed) * 2.0 - 1.0) * k.half.y
+        ]
+        let half = [3.0 + next(mut seed) * 12.0, 3.0 + next(mut seed) * 12.0]
+        let radius = next(mut seed) * half.x.min(half.y)
+        let color = (next(mut seed) * 16777215.0) as u32 | (100 + i % 156) << 24
+        let shape = Shape { at, half, radius, clip, color, unused: 0 }
+        sheet.insert(i, shape)
+        all.push(shape)
+    }
+
+    let shapes = Buffer.storage(all)
+    defer shapes.destroy()
+    let held = Buffer.storage(clips)
+    defer held.destroy()
+    let picture = Texture.new(width, height)
+    defer picture.destroy()
+
+    let scale = [2.0 / w, 2.0 / h]
+    var pieces = Vec<Piece>.new()
+    for frame in 0..frames {
+        if frame > 0 {
+            sheet.begin()
+            for _ in 0..moves {
+                let i = (next(mut seed) * count as f32) as usize
+                sheet.remove(i as u32, all[i])
+                all[i].at.x += (next(mut seed) * 2.0 - 1.0) * 20.0
+                all[i].at.y += (next(mut seed) * 2.0 - 1.0) * 20.0
+                all[i].color = (next(mut seed) * 16777215.0) as u32 | all[i].color & 0xff000000
+                sheet.insert(i as u32, all[i])
+                shapes.write(all[i..i + 1], at: i)
+            }
+        }
+        sheet.pieces(mut pieces)
+        draw_into(picture, None, |mut pass| {
+            pass.paint(
+                piece.with(pieces, shapes, held, scale),
+                colored.with(shapes, held),
+                4,
+                copies: pieces.len,
+                shape: Strip,
+                blend: Over
+            )
+        })
+        wait(2)?
+    }
+    wait()?
+    if args.len > 5 && args[5] != "-" { Out.println("{picture.read()?:?}") }
+    Out.println("end")
+}

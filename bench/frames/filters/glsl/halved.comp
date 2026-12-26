@@ -1,0 +1,11 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "shared.glsl"
+layout(binding = 0) uniform sampler2D from;
+layout(binding = 2, rgba16f) uniform writeonly image2D target;
+
+void main() {
+    vec2 at = middle(imageSize(target)), by = 1.0 / vec2(textureSize(from, 0));
+    vec4 corners = textureLod(from, at - by, 0) + textureLod(from, at + vec2(by.x, -by.y), 0) + textureLod(from, at + vec2(-by.x, by.y), 0) + textureLod(from, at + by, 0);
+    imageStore(target, ivec2(gl_GlobalInvocationID.xy), (textureLod(from, at, 0) * 4 + corners) / 8);
+}

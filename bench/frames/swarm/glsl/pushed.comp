@@ -1,0 +1,36 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "shared.glsl"
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Others { vec4 others[]; };
+layout(std430, binding = 1) readonly buffer Counts { uint counts[]; };
+layout(std430, binding = 2) readonly buffer Starts { uint starts[]; };
+layout(std430, binding = 3) writeonly buffer Out { vec4 moved[]; };
+layout(push_constant) uniform Given { uint count; float step; };
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= count) return;
+    vec4 me = others[i];
+    uint x = cell_of(me.x), y = cell_of(me.y);
+    vec2 force = vec2(0);
+    for (uint row = max(y, 1) - 1; row < min(y + 2, SIDE); row++) {
+        uint first = row * SIDE + max(x, 1) - 1, last = row * SIDE + min(x + 1, SIDE - 1);
+        uint end = starts[last] + counts[last];
+        for (uint k = starts[first]; k < end; k++) {
+            vec4 other = others[k];
+            vec2 away = me.xy - other.xy;
+            float square = dot(away, away);
+            if (square < 1 && square > 0) {
+                float far = sqrt(square), near = 1 - far;
+                force += away * (60 * near / far) + (other.zw - me.zw) * (2 * near);
+            }
+        }
+    }
+    vec2 middle = me.xy - vec2(SIDE / 2);
+    force += vec2(-middle.y, middle.x) * 0.06 - middle * 0.03;
+    vec2 speed = me.zw + force * step, at = me.xy + speed * step;
+    bvec2 is_out = bvec2(at.x < 0 || at.x > SIDE, at.y < 0 || at.y > SIDE);
+    speed = mix(speed, -speed * 0.5, is_out);
+    moved[i] = vec4(clamp(at, vec2(0), vec2(SIDE)), speed);
+}

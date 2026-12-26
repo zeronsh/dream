@@ -1,0 +1,150 @@
+use std.shader
+use std.shader.{Corner, Pixel, Placed}
+
+@ordered
+pub struct Shape { at: [f32; 2], half: [f32; 2], radius: f32, clip: u32, color: u32, unused: u32 }
+
+@ordered
+pub struct Clip { at: [f32; 2], half: [f32; 2] }
+
+@ordered
+pub struct Piece { shape: u32, tile: u32 }
+
+pub const TILE: usize = 32
+pub const GROUND: u32 = u32.MAX
+pub const CLIPS: usize = 256
+pub const ROUND: f32 = 12.0
+
+@shader.vertex
+pub fn piece(
+    c: Corner,
+    pieces: [Piece],
+    shapes: [Shape],
+    clips: [Clip],
+    scale: [f32; 2]
+) -> Placed<u32> {
+    let p = pieces[c.instance]
+    let size = TILE as f32
+    var low = [(p.tile & 0xffff) as f32 * size, (p.tile >> 16) as f32 * size]
+    var high = low + size
+    if p.shape != GROUND {
+        let s = shapes[p.shape]
+        let k = clips[s.clip]
+        for i in 0..2usize {
+            low[i] = low[i].max(s.at[i] - s.half[i] - 1.0).max(k.at[i] - k.half[i] - 1.0)
+            high[i] = high[i].min(s.at[i] + s.half[i] + 1.0).min(k.at[i] + k.half[i] + 1.0)
+            high[i] = high[i].max(low[i])
+        }
+    }
+    let x = if c.vertex & 1 == 0 { low.x } else { high.x }
+    let y = if c.vertex & 2 == 0 { low.y } else { high.y }
+    Placed { at: [x * scale.x - 1.0, 1.0 - y * scale.y, 0.0, 1.0], seen: p.shape }
+}
+
+@inline
+pub fn inside(p: [f32; 2], half: [f32; 2], radius: f32) -> f32 {
+    let (x, y) = (p.x.abs() - half.x + radius, p.y.abs() - half.y + radius)
+    let (u, v) = (x.max(0.0), y.max(0.0))
+    let away = (u * u + v * v).sqrt() + x.max(y).min(0.0) - radius
+    (0.5 - away).max(0.0).min(1.0)
+}
+
+@shader.fragment
+pub fn colored(seen: u32, pixel: Pixel, shapes: [Shape], clips: [Clip]) -> [f32; 4] {
+    if seen == GROUND { return [0.95, 0.95, 0.96, 1.0] }
+    let s = shapes[seen]
+    let k = clips[s.clip]
+    let p = [pixel.x, pixel.y]
+    let covered = inside(p - s.at, s.half, s.radius) * inside(p - k.at, k.half, ROUND)
+    let c = s.color
+    let part = |shift: u32| (c >> shift & 255) as f32 / 255.0
+    [part(0), part(8), part(16), part(24) * covered]
+}
+
+pub fn next(mut seed: u32) -> f32 {
+    seed ^= seed << 13
+    seed ^= seed >> 17
+    seed ^= seed << 5
+    (seed >> 8) as f32 / 16777216.0
+}
+
+pub struct Sheet {
+    across: usize
+    down: usize
+    tiles: Vec<Vec<u32>>
+    marks: Vec<u32>
+    now: u32 = 0
+    changed: Vec<u32> = []
+}
+
+pub struct Area { left: usize, right: usize, top: usize, bottom: usize }
+
+impl Sheet {
+    pub fn new(width: usize, height: usize) -> Sheet
+        needs Alloc
+    {
+        let (across, down) = (width.div_ceil(TILE), height.div_ceil(TILE))
+        var (tiles, marks) = (Vec<Vec<u32>>.new(), Vec<u32>.new())
+        for _ in 0..across * down {
+            tiles.push([])
+            marks.push(0)
+        }
+        Sheet { across, down, move tiles, move marks }
+    }
+    fn area_of(self, s: Shape) -> Area {
+        let place = |at: f32, count: usize| min((at.max(0.0) / TILE as f32) as usize, count - 1)
+        Area {
+            left: place(s.at.x - s.half.x - 1.0, self.across)
+            right: place(s.at.x + s.half.x + 1.0, self.across)
+            top: place(s.at.y - s.half.y - 1.0, self.down)
+            bottom: place(s.at.y + s.half.y + 1.0, self.down)
+        }
+    }
+    fn mark(mut self, tile: usize)
+        needs Alloc
+    {
+        if self.marks[tile] == self.now { return }
+        self.marks[tile] = self.now
+        self.changed.push(tile as u32)
+    }
+    pub fn insert(mut self, index: u32, s: Shape)
+        needs Alloc
+    {
+        let a = self.area_of(s)
+        for y in a.top..=a.bottom {
+            for x in a.left..=a.right {
+                let tile = y * self.across + x
+                let at = self.tiles[tile].lower_bound(|i| i < index)
+                self.tiles[tile].insert(at, index)
+                self.mark(tile)
+            }
+        }
+    }
+    pub fn remove(mut self, index: u32, s: Shape)
+        needs Alloc
+    {
+        let a = self.area_of(s)
+        for y in a.top..=a.bottom {
+            for x in a.left..=a.right {
+                let tile = y * self.across + x
+                let at = self.tiles[tile].lower_bound(|i| i < index)
+                self.tiles[tile].remove(at)
+                self.mark(tile)
+            }
+        }
+    }
+    pub fn begin(mut self) {
+        self.now += 1
+        self.changed.clear()
+    }
+    pub fn pieces(self, mut all: Vec<Piece>)
+        needs Alloc
+    {
+        all.clear()
+        for tile in self.changed {
+            let place = tile % self.across as u32 | tile / self.across as u32 << 16
+            all.push(Piece { shape: GROUND, tile: place })
+            for shape in self.tiles[tile as usize] { all.push(Piece { shape, tile: place }) }
+        }
+    }
+}

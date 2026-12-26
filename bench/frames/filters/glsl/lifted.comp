@@ -1,0 +1,11 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "shared.glsl"
+layout(binding = 0) uniform sampler2D photo;
+layout(binding = 2, rgba16f) uniform writeonly image2D target;
+layout(push_constant) uniform Given { vec2 shift; float zoom; };
+
+void main() {
+    vec3 color = textureLod(photo, middle(imageSize(target)) * zoom + shift, 0).xyz;
+    imageStore(target, ivec2(gl_GlobalInvocationID.xy), vec4(color * color * 4, 1));
+}
