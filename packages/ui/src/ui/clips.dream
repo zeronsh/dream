@@ -88,7 +88,7 @@ pub fn put_into(mut clip: Clip, kind: str, move bytes: Vec<u8>)
     if kind == PNG {
         clip.png = Some(move bytes)
     } else if kind == FILES {
-        for line in str.from_utf8_lossy(bytes).lines() {
+        for line in String.from_utf8_lossy(move bytes).lines() {
             if link_as_place(line.trim()) is Some(place) { clip.files.push(move place) }
         }
     } else {

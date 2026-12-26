@@ -1420,7 +1420,7 @@ pub macro jni(input: Tokens) -> Code
                     span: t.span
                 }
             }
-            package = t.text.replace(".", "/")
+            package = "{t.text.replace(".", "/")}"
             continue
         }
         all.push(class_of_java(mut p, package)?)

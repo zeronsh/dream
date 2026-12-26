@@ -716,7 +716,7 @@ fn main(args: [str])
         }
         chosen.add(glob.bytes()) catch { e => refuse("error parsing glob '{text}': {e}") }
     }
-    let excludes = if flags.no_global_rules { "" } else { git_excludes_file().or("") }
+    let excludes = if flags.no_global_rules { String.new() } else { git_excludes_file().or("") }
     let rule_files: Vec<str> = if flags.no_rule_files {
         []
     } else {

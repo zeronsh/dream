@@ -728,20 +728,20 @@ comptime fn spot(text: str) -> Option<Spot> {
     match count {
         "1" => Some(Spot { name: inner, format: kind, align: 4, size: 4 })
         "2" => Some(Spot {
-            name: "vec2{letter}".to_string(),
-            format: "{kind}x2".to_string(),
+            name: "vec2{letter}",
+            format: "{kind}x2",
             align: 8,
             size: 8
         })
         "3" => Some(Spot {
-            name: "vec3{letter}".to_string(),
-            format: "{kind}x3".to_string(),
+            name: "vec3{letter}",
+            format: "{kind}x3",
             align: 16,
             size: 12
         })
         "4" => Some(Spot {
-            name: "vec4{letter}".to_string(),
-            format: "{kind}x4".to_string(),
+            name: "vec4{letter}",
+            format: "{kind}x4",
             align: 16,
             size: 16
         })

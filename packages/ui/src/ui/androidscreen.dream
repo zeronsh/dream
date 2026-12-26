@@ -1538,7 +1538,7 @@ fn show_question(q: Question)
         }
     } else {
         provide Alloc = Arena {}
-        let title = if q.about.len > 0 { "{q.question}\n{q.about}" } else { q.question.to_string() }
+        let title = if q.about.len > 0 { "{q.question}\n{q.about}" } else { q.question }
         b.setTitle(title).release()
         let rows = ListOfRows.new(cast<Main, Context>(activity_object()), SIMPLE_ROW)
         for title in q.answers {
