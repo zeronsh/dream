@@ -1738,13 +1738,13 @@ impl Walk {
         }
         let fd = open_far(path, true)
         if fd < 0 { return root }
-        var wide = place_of(fd)
-        sys.close(fd as usize)
-        root.top = self.outside(wide)
         if only_git {
-            let in_git = root.top != 0 && int_to_ptr<Level>(root.top).peek().in_git
-            leave_level(root.top)
-            root.top = 0
+            let place = place_of(fd)
+            sys.close(fd as usize)
+            let top = self.outside(place)
+            place.free()
+            let in_git = top != 0 && int_to_ptr<Level>(top).peek().in_git
+            leave_level(top)
             if in_git {
                 let level = new_level(0, 0)
                 level.place().in_git = true
@@ -1752,6 +1752,9 @@ impl Walk {
             }
             return root
         }
+        var wide = place_of(fd)
+        sys.close(fd as usize)
+        root.top = self.outside(wide)
         var at = root.top
         while at != 0
             invariant at == 0 || aligned<Level>(at) && lasting(int_to_ptr<Level>(at), 1)
@@ -2695,4 +2698,12 @@ test "facts that come with the entries are those of a look at each" {
     }
     let (all, right) = (states.iter().map(|n| n.0).sum(), states.iter().map(|n| n.1).sum())
     expect all == wanted && right == wanted
+}
+
+test "what the root of a walk holds is given back" {
+    provide Alloc = Heap {}
+    let walk = Walk { roots: ["/tmp"], parents: false }
+    let r = walk.root(b"/tmp")
+    if r.top != 0 { leave_level(r.top) }
+    expect r.wide.len == 0
 }
