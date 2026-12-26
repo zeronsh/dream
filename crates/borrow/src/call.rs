@@ -974,7 +974,8 @@ impl<'a> Checker<'a> {
             self.link_through_values(e, callee, contract, first, &site);
         }
         let places = contract.places_as_views || is_view(t) || exclusive;
-        let mut ok = if k & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&contract.result, t, &site, places) };
+        let result = if k & props::SLOTS == 0 { None } else { self.only_what_its_body_shows(callee, contract, first, false) }.unwrap_or(contract.result);
+        let mut ok = if k & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&result, t, &site, places) };
         if let Some(item) = self.item_of(t) {
             let each = self.gather_all(&contract.item, item, &site, places);
             let shares = self.props(item) & props::SHARED_OWNERS != 0;
@@ -1016,7 +1017,8 @@ impl<'a> Checker<'a> {
         }
         let mut err = thrown;
         if fails_with_views {
-            let mut v = self.gather_all(&contract.error, fails, &site, contract.places_as_views);
+            let error = self.only_what_its_body_shows(callee, contract, first, true).unwrap_or(contract.error);
+            let mut v = self.gather_all(&error, fails, &site, contract.places_as_views);
             if lends {
                 v.top = self.union(v.top, site.services);
             }
@@ -1649,7 +1651,7 @@ impl<'a> Checker<'a> {
             }
             let seen = if slot == OWNED { None } else { self.all_it_views(out) };
             if let Some(t) = self.s.sets.get(set).iter().copied().find(|t| !self.permitted(*t, mask, false) && !self.lies_where_none_is_viewed(*t, seen.as_deref())) {
-                return if failing { self.report_error_escape(t, slot, e) } else { self.report_escape(t, slot, self.result_span(e), "the result") };
+                return if failing { self.report_error_escape(t, slot, e) } else { self.report_result_escape(t, slot, e) };
             }
         }
     }

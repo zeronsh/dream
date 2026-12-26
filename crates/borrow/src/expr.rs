@@ -42,7 +42,7 @@ impl<'a> Checker<'a> {
                 Val::NONE
             }
             ExprKind::Comptime(e) => {
-                self.expr(e);
+                self.at_compile_time(e);
                 Val::NONE
             }
             ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. } => self.place_value(e),
@@ -717,7 +717,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             if let Some(e) = self.temps.iter().find(|t| *t.1 == root).map(|t| *t.0)
-                && self.owns_nothing(self.ty(e))
+                && (self.shown_behind.contains(&root) || self.owns_nothing(self.ty(e)))
             {
                 kept.push(self.locals.remove(k));
             }
@@ -1516,6 +1516,7 @@ impl<'a> Checker<'a> {
                 let n = self.pending.len() - 1;
                 self.leave_with_value(0, 0, n, span);
                 self.note_skipped_callbacks();
+                self.note_shown(v, failing);
                 self.check_handed_by_handler(v, e);
                 if let Some(f) = self.flow
                     && (failing || self.when == Leaving::Anyhow)

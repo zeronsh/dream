@@ -46,9 +46,9 @@ impl Debug for JsonError { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
 pub trait Json {
     fn write(self, mut out: Writer)
         needs Alloc
-    fn read(mut from: Reader) -> Self
+    fn read(mut from: Reader from Alloc) -> Self
         needs Alloc
-        fails JsonError
+        fails JsonError from ()
     fn absent() -> Option<Self> {
         None
     }
@@ -70,7 +70,7 @@ pub trait Json {
 
 pub fn parse<T: Json>(text: str) -> T
     needs Alloc
-    fails JsonError
+    fails JsonError from ()
 {
     var from = Reader.over(text.bytes(), usize.MAX)
     let value = T.read(mut from)?
@@ -80,7 +80,7 @@ pub fn parse<T: Json>(text: str) -> T
 
 pub fn parse_bytes<T: Json>(bytes: [u8]) -> T
     needs Alloc
-    fails JsonError
+    fails JsonError from ()
 {
     var from = Reader.over(bytes, 0)
     let value = T.read(mut from)?
@@ -1524,7 +1524,7 @@ pub fn or_absent<T: Json>(move value: Option<T>, name: str, from: Reader) -> T
 impl Value {
     pub fn parse(text: str) -> Value from (text, Alloc)
         needs Alloc
-        fails JsonError
+        fails JsonError from ()
     {
         parse<Value>(text)?
     }

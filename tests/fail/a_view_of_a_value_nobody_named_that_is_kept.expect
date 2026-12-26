@@ -1,0 +1,544 @@
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:70:9
+   |
+69 |         let s = names(k)[0].as_str()
+   |                 ----------- `kept` points into `this temporary value` since here
+70 |         kept.push(s)
+   |         ^^^^-------- `this temporary value` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:73:27
+   |
+69 |         let s = names(k)[0].as_str()
+   |                 ----------- `kept` points into `this temporary value` since here
+70 |         kept.push(s)
+   |         ------------ `this temporary value` ends with this block
+...
+73 |     Out.println("let_idx {kept:?}")
+   |                           ^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:83:9
+   |
+82 |         let s = nums(k)[0..1]
+   |                 ------------- `kept` points into `this temporary value` since here
+83 |         kept.push(s)
+   |         ^^^^-------- `this temporary value` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:86:30
+   |
+82 |         let s = nums(k)[0..1]
+   |                 ------------- `kept` points into `this temporary value` since here
+83 |         kept.push(s)
+   |         ------------ `this temporary value` ends with this block
+...
+86 |     Out.println("let_slice2 {kept:?}")
+   |                              ^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:96:9
+   |
+95 |         let s = name(k).trim()
+   |                 ------- `kept` points into `this temporary value` since here
+96 |         kept.push(s)
+   |         ^^^^-------- `this temporary value` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:99:28
+   |
+95 |         let s = name(k).trim()
+   |                 ------- `kept` points into `this temporary value` since here
+96 |         kept.push(s)
+   |         ------------ `this temporary value` ends with this block
+...
+99 |     Out.println("let_trim {kept:?}")
+   |                            ^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:109:24
+    |
+108 |         let s = name(k).trim()
+    |                 ------- `kept` points into `this temporary value` since here
+109 |         if s.len > 0 { kept.push(s) }
+    |         ---------------^^^^---------- `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:112:31
+    |
+108 |         let s = name(k).trim()
+    |                 ------- `kept` points into `this temporary value` since here
+109 |         if s.len > 0 { kept.push(s) }
+    |         ----------------------------- `this temporary value` ends with this block
+...
+112 |     Out.println("let_trim_if {kept:?}")
+    |                               ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:123:9
+    |
+121 |         let s = name(k).trim()
+    |                 ------- `kept` points into `this temporary value` since here
+122 |         let t = s
+123 |         kept.push(t)
+    |         ^^^^-------- `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:126:27
+    |
+121 |         let s = name(k).trim()
+    |                 ------- `kept` points into `this temporary value` since here
+122 |         let t = s
+123 |         kept.push(t)
+    |         ------------ `this temporary value` ends with this block
+...
+126 |     Out.println("let_two {kept:?}")
+    |                           ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:147:57
+    |
+147 |     for k in 0..3u32 { if names(k).first() is Some(s) { kept.push(s.as_str()) } }
+    |                        ---------------------------------^^^^-------------------
+    |                        |  |
+    |                        |  `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:149:25
+    |
+147 |     for k in 0..3u32 { if names(k).first() is Some(s) { kept.push(s.as_str()) } }
+    |                        --------------------------------------------------------
+    |                        |  |
+    |                        |  `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+148 |     dirt()
+149 |     Out.println("if_is {kept:?}")
+    |                         ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:157:63
+    |
+157 |     for k in 0..3u32 { if names(k).iter().last() is Some(s) { kept.push(s.as_str()) } }
+    |                        ---------------------------------------^^^^-------------------
+    |                        |  |
+    |                        |  `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:159:27
+    |
+157 |     for k in 0..3u32 { if names(k).iter().last() is Some(s) { kept.push(s.as_str()) } }
+    |                        --------------------------------------------------------------
+    |                        |  |
+    |                        |  `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+158 |     dirt()
+159 |     Out.println("if_last {kept:?}")
+    |                           ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:169:24
+    |
+168 |         match names(k).first() {
+    |         ------------------------
+    |         |     |
+    |         |     `kept` points into `this temporary value` since here
+    |         `this temporary value` ends with this block
+169 |             Some(s) => kept.push(s.as_str())
+    |                        ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:174:25
+    |
+168 |         match names(k).first() {
+    |         ------------------------
+    |         |     |
+    |         |     `kept` points into `this temporary value` since here
+    |         `this temporary value` ends with this block
+...
+174 |     Out.println("match {kept:?}")
+    |                         ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:182:44
+    |
+182 |     for k in 0..3u32 { for s in names(k) { kept.push(s.as_str()) } }
+    |                        --------------------^^^^-------------------
+    |                        |        |
+    |                        |        `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:184:27
+    |
+182 |     for k in 0..3u32 { for s in names(k) { kept.push(s.as_str()) } }
+    |                        -------------------------------------------
+    |                        |        |
+    |                        |        `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+183 |     dirt()
+184 |     Out.println("for_vec {kept:?}")
+    |                           ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:192:51
+    |
+192 |     for k in 0..3u32 { for s in names(k).iter() { kept.push(s.as_str()) } }
+    |                        ---------------------------^^^^-------------------
+    |                        |        |
+    |                        |        `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:194:28
+    |
+192 |     for k in 0..3u32 { for s in names(k).iter() { kept.push(s.as_str()) } }
+    |                        --------------------------------------------------
+    |                        |        |
+    |                        |        `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+193 |     dirt()
+194 |     Out.println("for_iter {kept:?}")
+    |                            ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:202:50
+    |
+202 |     for k in 0..3u32 { for s in names(k)[0..1] { kept.push(s.as_str()) } }
+    |                        --------------------------^^^^-------------------
+    |                        |        |
+    |                        |        `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:204:29
+    |
+202 |     for k in 0..3u32 { for s in names(k)[0..1] { kept.push(s.as_str()) } }
+    |                        -------------------------------------------------
+    |                        |        |
+    |                        |        `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+203 |     dirt()
+204 |     Out.println("for_slice {kept:?}")
+    |                             ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:212:54
+    |
+212 |     for k in 0..3u32 { for s in name(k).split(",") { kept.push(s) } }
+    |                        ------------------------------^^^^----------
+    |                        |        |
+    |                        |        `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:214:29
+    |
+212 |     for k in 0..3u32 { for s in name(k).split(",") { kept.push(s) } }
+    |                        --------------------------------------------
+    |                        |        |
+    |                        |        `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+213 |     dirt()
+214 |     Out.println("for_split {kept:?}")
+    |                             ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:222:51
+    |
+222 |     for k in 0..3u32 { for s in name(k).lines() { kept.push(s) } }
+    |                        ---------------------------^^^^----------
+    |                        |        |
+    |                        |        `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:224:29
+    |
+222 |     for k in 0..3u32 { for s in name(k).lines() { kept.push(s) } }
+    |                        -----------------------------------------
+    |                        |        |
+    |                        |        `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+223 |     dirt()
+224 |     Out.println("for_lines {kept:?}")
+    |                             ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:233:64
+    |
+233 |         for (i, s) in names(k).iter().enumerate() { if i < 9 { kept.push(s.as_str()) } }
+    |         -------------------------------------------------------^^^^---------------------
+    |         |             |
+    |         |             `kept` points into `this temporary value` since here
+    |         `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:236:28
+    |
+233 |         for (i, s) in names(k).iter().enumerate() { if i < 9 { kept.push(s.as_str()) } }
+    |         --------------------------------------------------------------------------------
+    |         |             |
+    |         |             `kept` points into `this temporary value` since here
+    |         `this temporary value` ends with this block
+...
+236 |     Out.println("for_enum {kept:?}")
+    |                            ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:244:44
+    |
+244 |     for k in 0..3u32 { for s in lists(k) { kept.push(s.as_slice()) } }
+    |                        --------------------^^^^---------------------
+    |                        |        |
+    |                        |        `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:246:28
+    |
+244 |     for k in 0..3u32 { for s in lists(k) { kept.push(s.as_slice()) } }
+    |                        ---------------------------------------------
+    |                        |        |
+    |                        |        `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+245 |     dirt()
+246 |     Out.println("for_nums {kept:?}")
+    |                            ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:254:53
+    |
+254 |     for k in 0..3u32 { for s in nums(k).chunks(1) { kept.push(s) } }
+    |                        -----------------------------^^^^----------
+    |                        |        |
+    |                        |        `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:256:30
+    |
+254 |     for k in 0..3u32 { for s in nums(k).chunks(1) { kept.push(s) } }
+    |                        -------------------------------------------
+    |                        |        |
+    |                        |        `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+255 |     dirt()
+256 |     Out.println("for_chunks {kept:?}")
+    |                              ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:266:9
+    |
+265 |         let v: Vec<str> = names(k).iter().map(|x| x.as_str()).collect()
+    |                           -------- `kept` points into `this temporary value` since here
+266 |         kept.push(move v)
+    |         ^^^^------------- `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:269:27
+    |
+265 |         let v: Vec<str> = names(k).iter().map(|x| x.as_str()).collect()
+    |                           -------- `kept` points into `this temporary value` since here
+266 |         kept.push(move v)
+    |         ----------------- `this temporary value` ends with this block
+...
+269 |     Out.println("collect {kept:?}")
+    |                           ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:277:24
+    |
+277 |     for k in 0..3u32 { kept.push(name(k).split(",").collect()) }
+    |                        ^^^^-----------------------------------
+    |                        |         |
+    |                        |         `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:279:33
+    |
+277 |     for k in 0..3u32 { kept.push(name(k).split(",").collect()) }
+    |                        ---------------------------------------
+    |                        |         |
+    |                        |         `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+278 |     dirt()
+279 |     Out.println("collect_split {kept:?}")
+    |                                 ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:287:24
+    |
+287 |     for k in 0..3u32 { kept.push(longest(name(k), "z")) }
+    |                        ^^^^----------------------------
+    |                        |                 |
+    |                        |                 `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:289:28
+    |
+287 |     for k in 0..3u32 { kept.push(longest(name(k), "z")) }
+    |                        --------------------------------
+    |                        |                 |
+    |                        |                 `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+288 |     dirt()
+289 |     Out.println("text_arg {kept:?}")
+    |                            ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:299:9
+    |
+298 |         let s = longest(name(k), "z")
+    |                         ------- `kept` points into `this temporary value` since here
+299 |         kept.push(s)
+    |         ^^^^-------- `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:302:32
+    |
+298 |         let s = longest(name(k), "z")
+    |                         ------- `kept` points into `this temporary value` since here
+299 |         kept.push(s)
+    |         ------------ `this temporary value` ends with this block
+...
+302 |     Out.println("text_arg_let {kept:?}")
+    |                                ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:310:24
+    |
+310 |     for k in 0..3u32 { kept.push(names(k).first().map(|x| x.as_str()).or("z")) }
+    |                        ^^^^---------------------------------------------------
+    |                        |         |
+    |                        |         `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:312:22
+    |
+310 |     for k in 0..3u32 { kept.push(names(k).first().map(|x| x.as_str()).or("z")) }
+    |                        -------------------------------------------------------
+    |                        |         |
+    |                        |         `kept` points into `this temporary value` since here
+    |                        `this temporary value` ends with this block
+311 |     dirt()
+312 |     Out.println("or {kept:?}")
+    |                      ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:322:9
+    |
+321 |         let s = names(k).first().map(|x| x.as_str()).or("z")
+    |                 -------- `kept` points into `this temporary value` since here
+322 |         kept.push(s)
+    |         ^^^^-------- `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:325:26
+    |
+321 |         let s = names(k).first().map(|x| x.as_str()).or("z")
+    |                 -------- `kept` points into `this temporary value` since here
+322 |         kept.push(s)
+    |         ------------ `this temporary value` ends with this block
+...
+325 |     Out.println("let_or {kept:?}")
+    |                          ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:338:9
+    |
+336 |             name(k + t - 1).trim()
+    |             --------------- `kept` points into `this temporary value` since here
+337 |         }
+338 |         kept.push(s)
+    |         ^^^^-------- `this temporary value` ends with this block
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:341:29
+    |
+336 |             name(k + t - 1).trim()
+    |             --------------- `kept` points into `this temporary value` since here
+337 |         }
+338 |         kept.push(s)
+    |         ------------ `this temporary value` ends with this block
+...
+341 |     Out.println("block_val {kept:?}")
+    |                             ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the result would point into `this temporary value`, which ends here
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:397:5
+    |
+397 |     s.to_upper()
+    |     ^^^^^^^^^^^^
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `this temporary value`, which ends here
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:403:5
+    |
+403 |     longest(name(n), "z")
+    |     ^^^^^^^^^^^^^^^^^^^^^
+    |             |
+    |             borrowed here
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `this temporary value`, which ends here
+   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:419:5
+    |
+419 |     t.find(name(n))
+    |     ^^^^^^^^^^^^^^^
+    |            |
+    |            borrowed here
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+    = or say in the signature of `find` that its result looks at nothing but its object: `from self`
+
+49 errors; `dream explain E0502` tells more

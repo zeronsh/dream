@@ -1,0 +1,173 @@
+use crate::check::{Checker, Shared};
+use crate::flow::{Flow, Flows, Sink, callback_type, narrowed};
+use crate::linear::is_by_hand;
+use crate::state::Val;
+use crate::token::{NOWHERE, Token};
+use dream_base::{FxHashMap, Symbol};
+use dream_thir::reads::tracked;
+use dream_thir::*;
+use std::cell::RefCell;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Shown {
+    pub result: u32,
+    pub error: u32,
+}
+
+const ALL: Shown = Shown { result: u32::MAX, error: u32::MAX };
+
+#[derive(Default)]
+struct Round {
+    open: Vec<(DefId, usize)>,
+    found: FxHashMap<DefId, Shown>,
+    seen: Vec<(DefId, usize)>,
+    has_grown: bool,
+}
+
+thread_local! {
+    static ROUND: RefCell<Round> = RefCell::default();
+}
+
+impl Round {
+    fn is_empty(&self) -> bool {
+        self.open.is_empty()
+    }
+    fn met(&mut self, def: DefId) -> Option<Shown> {
+        let at = self.open.iter().position(|o| o.0 == def).or_else(|| self.seen.iter().find(|s| s.0 == def).map(|s| s.1))?;
+        self.leads_back_to(at);
+        Some(self.found[&def])
+    }
+    fn leads_back_to(&mut self, at: usize) {
+        if let Some(o) = self.open.last_mut() {
+            o.1 = o.1.min(at);
+        }
+    }
+    fn start(&mut self, def: DefId) {
+        self.found.entry(def).or_default();
+        self.open.push((def, usize::MAX));
+    }
+    fn note(&mut self, def: DefId, shown: Shown) {
+        let known = self.found.get_mut(&def).unwrap();
+        self.has_grown |= shown.with(*known) != *known;
+        *known = shown.with(*known);
+    }
+}
+
+impl Shown {
+    fn with(self, other: Shown) -> Shown {
+        Shown { result: self.result | other.result, error: self.error | other.error }
+    }
+}
+
+pub fn tells_by_its_body(p: &Program, def: DefId) -> bool {
+    let parent = p.defs[def].parent;
+    let is_declared = p.traits.contains_key(&parent) || p.services.contains_key(&parent) || Flows::contract(p, def).0 != def;
+    let is_plain = |s: &FnSig| s.flavor == FnFlavor::Normal && s.has_body && s.generator.is_none() && !s.keeps;
+    !is_declared && p.fns.get(&def).is_some_and(is_plain)
+}
+
+fn left_open(p: &Program, def: DefId, body: &Body) -> Shown {
+    let sig = p.sig(def);
+    let hides_the_result = is_by_hand(p, def, body) || sig.ret.has(flags::OPAQUE | flags::CLOSURE);
+    let gives_what_it_makes = |t: Ty| callback_type(t, &sig.generics).is_some() || t.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::Any(_) | TyKind::Opaque(..) | TyKind::Closure(..)));
+    let of_callbacks = sig.params.iter().enumerate().take(Origin::MOST).filter(|(_, q)| gives_what_it_makes(q.ty)).fold(0, |a, (i, _)| a | 1 << i);
+    Shown { result: if hides_the_result { ALL.result } else { of_callbacks }, error: of_callbacks }
+}
+
+impl Flows<'_> {
+    pub fn shown_by(&self, p: &Program, def: DefId) -> Shown {
+        if !tells_by_its_body(p, def) {
+            return ALL;
+        }
+        if let Some(known) = self.shown(def) {
+            return known;
+        }
+        if let Some(assumed) = ROUND.with_borrow_mut(|r| r.met(def)) {
+            return assumed;
+        }
+        let Some(body) = self.bodies.body(def).filter(|b| p.is_std(def) || !is_by_hand(p, def, b)) else { return ALL };
+        let (at, first) = ROUND.with_borrow_mut(|r| {
+            r.start(def);
+            (r.open.len() - 1, r.seen.len())
+        });
+        let (leads_out, reads) = tracked(|| {
+            self.bodies.body(def);
+            loop {
+                let had_grown = ROUND.with_borrow_mut(|r| std::mem::take(&mut r.has_grown));
+                let found = crate::check_body(p, self, &mut Shared::default(), def, body).shown.with(left_open(p, def, body));
+                let back = ROUND.with_borrow_mut(|r| {
+                    r.note(def, found);
+                    let back = r.open[at].1;
+                    let is_settled = back != at || !r.has_grown;
+                    if !is_settled {
+                        r.seen.truncate(first);
+                    }
+                    r.has_grown |= had_grown;
+                    is_settled.then_some(back)
+                });
+                if let Some(back) = back {
+                    return back < at;
+                }
+            }
+        });
+        ROUND.with_borrow_mut(|r| {
+            let (_, back) = r.open.pop().unwrap();
+            let shown = r.found[&def];
+            if leads_out {
+                r.seen.push((def, back));
+                r.leads_back_to(back);
+                return shown;
+            }
+            for (member, _) in r.seen.split_off(first) {
+                self.set_shown(member, r.found.remove(&member).unwrap(), reads.clone());
+            }
+            r.found.remove(&def);
+        self.set_shown(def, shown, reads);
+            shown
+        })
+    }
+}
+
+impl Checker<'_> {
+    pub fn note_shown(&mut self, v: Val, failing: bool) {
+        if v.top.is_empty() && v.deep.is_empty() {
+            return;
+        }
+        let of_params = (0..self.b.params.len().min(Origin::MOST)).map(|i| 1 << i).filter(|from| self.unlisted([v.top, v.deep], !from).is_some());
+        let of_alloc = [v.top, v.deep].into_iter().flat_map(|set| self.s.sets.get(set)).any(|t| matches!(self.s.tokens.all[*t as usize], Token::Caller { .. } | Token::Region { .. }));
+        let found = of_params.fold(if of_alloc { Origin::ALLOC } else { 0 }, |a, from| a | from);
+        *(if failing { &mut self.shown.error } else { &mut self.shown.result }) |= found;
+    }
+    fn dies_here(&self, t: u32) -> bool {
+        matches!(self.s.tokens.all[t as usize], Token::Loan { root, .. } if self.is_of_this_body(root))
+    }
+    fn is_of_this_body(&self, root: u32) -> bool {
+        root != NOWHERE && ((root as usize) >= self.b.locals.len() || self.param_index(LocalId(root)).is_none())
+    }
+    pub fn only_what_its_body_shows(&mut self, callee: Callee, contract: &Flow, first: usize, failing: bool) -> Option<Sink> {
+        let Callee::Fn { def, .. } = callee else { return None };
+        let (into, declared) = if failing { (Origin::ERROR, contract.error) } else { (Origin::RESULT, contract.result) };
+        if contract.sources(into).is_some() || !failing && (self.p.is_std(def) && !self.p.is_std(self.def) || contract.views_from(into) == 0) {
+            return None;
+        }
+        let is_asked = self.flow.is_some_and(|f| !f.from.is_empty()) || ROUND.with_borrow(|r| !r.is_empty());
+        let matters = is_asked || self.pending[first..].iter().any(|op| op.place.is_some_and(|pl| self.is_of_this_body(pl.root)) || [op.val.top, op.val.deep].iter().any(|s| self.s.sets.get(*s).iter().any(|t| self.dies_here(*t))));
+        if !matters {
+            return None;
+        }
+        let shown = self.flows.shown_by(self.p, def);
+        let shown = if failing { shown.error } else { shown.result };
+        (shown != u32::MAX).then(|| narrowed(declared, shown, false, 0))
+    }
+}
+
+pub fn names_shown(p: &Program, flows: &Flows, props: &mut crate::props::Props, def: DefId, into: u32) -> Vec<Symbol> {
+    let contract = flows.of(p, props, def);
+    let declared = contract.views_from(into);
+    if contract.sources(into).is_some() || declared == 0 {
+        return vec![];
+    }
+    let shown = flows.shown_by(p, def);
+    let shown = declared & if into == Origin::ERROR { shown.error } else { shown.result };
+    p.sig(def).params.iter().enumerate().take(Origin::MOST).filter(|(i, _)| shown >> i & 1 != 0).map(|(_, q)| q.name).collect()
+}

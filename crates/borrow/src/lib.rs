@@ -29,6 +29,7 @@ mod report;
 mod runs;
 mod sets;
 mod shared;
+mod shown;
 mod slices;
 mod starts;
 mod state;
@@ -105,6 +106,9 @@ impl<'p> Borrow<'p> {
         let found = self.flows.found_beside(self.program, def);
         let named = |(k, how): (usize, &Callbacks)| Some((self.program.sig(def).generics.params.get(k)?.name, *how));
         found.iter().flat_map(|f| f.iter().enumerate()).filter(|x| *x.1 != Callbacks::IN_TURN).filter_map(named).collect()
+    }
+    pub fn shown_in(&self, def: DefId, into: u32) -> Vec<Symbol> {
+        shown::names_shown(self.program, &self.flows, &mut props::Props::default(), def, into)
     }
     pub fn check_all(&self) -> Vec<Diag> {
         self.check_from(0)
@@ -189,6 +193,7 @@ struct Outcome {
     moves: Vec<Span>,
     generator: pin::Generator,
     skipped: u64,
+    shown: shown::Shown,
     outlived: Option<u32>,
     homes: Option<regions::Homes>,
     undisturbed: Undisturbed,
@@ -249,5 +254,5 @@ fn run(mut c: Checker<'_>, asks: Asks) -> Outcome {
     }
     c.announce();
     c.warn_unused();
-    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before), parts: c.parts.that_stay() }
+    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, shown: c.shown, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before), parts: c.parts.that_stay() }
 }

@@ -2,6 +2,7 @@ use crate::beside::{Beside, Hands};
 use crate::handlers::Handlers;
 use crate::pin::Generator;
 use crate::props::{self, LENDS, Props, is_scalar};
+use crate::shown::Shown;
 use dream_base::{FxHashMap, FxHashSet, Slots, Symbol, sym};
 use dream_sema::resolve::{self, is_plain};
 use dream_thir::reads::{Reads, replay};
@@ -931,7 +932,7 @@ pub fn sources_of(params: u32) -> Sources {
 fn listed(set: u32) -> Sources {
     SERVICES | if set & Origin::ALLOC != 0 { ALLOC } else { 0 }
 }
-fn narrowed(sink: Sink, set: u32, in_callback: bool, grown: Sources) -> Sink {
+pub fn narrowed(sink: Sink, set: u32, in_callback: bool, grown: Sources) -> Sink {
     let views = |from: Sources| {
         let from = from & !sources_of(!set);
         if in_callback || set & Origin::ALLOC != 0 || from & grown != 0 { from } else { from & !ALLOC }
@@ -1122,6 +1123,7 @@ pub struct Flows<'p> {
     of_def: Slots<Box<Flow>>,
     generators: Slots<(Generator, Reads)>,
     skipped: Slots<(u64, Reads)>,
+    shown: Slots<(Shown, Reads)>,
     beside: Slots<(Option<Beside>, Reads)>,
     hands: Slots<(Arc<Hands>, Reads)>,
     handlers: OnceLock<Handlers>,
@@ -1133,7 +1135,7 @@ pub struct Flows<'p> {
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         let n = p.defs.len();
-        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n) }
+        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), shown: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n) }
     }
     pub fn tell_more(&self, p: &Program, bounds: &[Bound]) -> bool {
         let tells = |t: &DefId| dream_sema::owned::asks(p, *t) || crate::shared::may_reach_channels(p, *t) || Props::default().of_traits(p, vec![*t]) != 0;
@@ -1165,6 +1167,15 @@ impl<'p> Flows<'p> {
             replay(reads);
             *skipped
         })
+    }
+    pub fn shown(&self, d: DefId) -> Option<Shown> {
+        self.shown.get(d.0 as usize).map(|(shown, reads)| {
+            replay(reads);
+            *shown
+        })
+    }
+    pub fn set_shown(&self, d: DefId, shown: Shown, reads: Reads) {
+        self.shown.set(d.0 as usize, (shown, reads));
     }
     pub fn known_beside(&self, d: DefId) -> Option<Option<Beside>> {
         self.beside.get(d.0 as usize).map(|(found, reads)| {

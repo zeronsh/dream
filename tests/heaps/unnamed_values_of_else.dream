@@ -1,0 +1,176 @@
+use std.alloc.Heap
+
+fn n(k: u32) -> String
+    needs Alloc
+{
+    "a text that is long enough for a block {k}".to_string()
+}
+
+fn o(k: u32) -> String?
+    needs Alloc
+{
+    if k % 2 == 0 { None } else { Some(n(k)) }
+}
+
+fn r(k: u32) -> String
+    needs Alloc
+    fails str
+{
+    if k % 2 == 0 { fail "none" };
+    n(k)
+}
+
+fn a(k: u32) -> usize
+    needs Alloc
+{
+    let t: str = o(k) else { n(3) };
+    t.len
+}
+
+fn b(k: u32) -> usize
+    needs Alloc
+{
+    let t: str = r(k) catch { _ => n(3) };
+    t.len
+}
+
+fn c(k: u32) -> usize
+    needs Alloc
+{
+    let t: str = o(k) else { return 1 };
+    t.len
+}
+
+fn d(k: u32) -> usize
+    needs Alloc
+{
+    let t: str = r(k) else { return 1 };
+    t.len
+}
+
+fn e(k: u32) -> usize
+    needs Alloc
+    fails str
+{
+    let t: str = r(k)?;
+    t.len
+}
+
+fn f(k: u32) -> usize
+    needs Alloc
+{
+    let t: str = { let m = n(k); if m.len < 4 { return 1 }; o(k) else { m.to_string() } };
+    t.len
+}
+
+fn g(k: u32) -> usize
+    needs Alloc
+{
+    let t: str = match k { 0 => "x", _ => o(k) else { n(3) } };
+    t.len
+}
+
+fn h(k: u32) -> usize
+    needs Alloc
+{
+    let t: str = o(k).or(n(3));
+    t.len
+}
+
+test "a" {
+    provide Alloc = Heap {}
+    for k in 0..4u32 { expect a(k) > 0 }
+}
+
+test "b" {
+    provide Alloc = Heap {}
+    for k in 0..4u32 { expect b(k) > 0 }
+}
+
+test "c" {
+    provide Alloc = Heap {}
+    for k in 0..4u32 { expect c(k) > 0 }
+}
+
+test "d" {
+    provide Alloc = Heap {}
+    for k in 0..4u32 { expect d(k) > 0 }
+}
+
+test "e" {
+    provide Alloc = Heap {}
+    for k in 0..4u32 { _ = e(k) else { 0 } }
+}
+
+test "f" {
+    provide Alloc = Heap {}
+    for k in 0..4u32 { expect f(k) > 0 }
+}
+
+test "g" {
+    provide Alloc = Heap {}
+    for k in 0..4u32 { expect g(k) > 0 }
+}
+
+test "h" {
+    provide Alloc = Heap {}
+    for k in 0..4u32 { expect h(k) > 0 }
+}
+
+struct Q { s: String, o: String? }
+
+fn i2(k: u32) -> usize
+    needs Alloc
+{
+    let x = n(k).len;
+    x + { let m = n(k); m }.len + longer({ let m = n(k); m }, n(4))
+}
+
+fn longer(a: str, b: str) -> usize { a.len + b.len }
+
+fn j(k: u32) -> usize
+    needs Alloc
+{
+    let p = n(9);
+    let t: str = if k == 1 { p } else { n(k) };
+    t.len
+}
+
+fn l(k: u32) -> usize
+    needs Alloc
+{
+    let q = Q { s: n(1), o: o(k) };
+    let t: str = match k { 1 => q.s, 2 => { q.s }, _ => n(k) };
+    let u: str = q.o else { n(3) };
+    t.len + u.len + q.s.len
+}
+
+fn m(k: u32) -> usize
+    needs Alloc
+{
+    let w = o(k);
+    let t: str = w else { n(3) };
+    let v = o(k);
+    let z = longer(v else { "gone".to_string() }, "x");
+    t.len + z
+}
+
+test "i" {
+    provide Alloc = Heap {}
+    for k in 0..4u32 { expect i2(k) > 0 }
+}
+
+test "j" {
+    provide Alloc = Heap {}
+    for k in 0..4u32 { expect j(k) > 0 }
+}
+
+test "l" {
+    provide Alloc = Heap {}
+    for k in 0..4u32 { expect l(k) > 0 }
+}
+
+test "m" {
+    provide Alloc = Heap {}
+    for k in 0..4u32 { expect m(k) > 0 }
+}

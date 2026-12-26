@@ -104,7 +104,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         }
         self.close_branches(branches, true);
-        self.keep_for_the_branch(e, r, l);
+        if let Some(kept) = self.keep_for_the_branch(e, &r, l, dst.is_some()) {
+            return kept;
+        }
         if dst.is_none() && let Some(until) = self.loose_whole(e) && self.lasts_less(until) && self.is_ours(e, l) {
             let place = if l.ssa { Place::Val(self.read(r, l)) } else { self.settle(r, l) };
             self.loosen(until, Action::Dispose(Bind { place, lay: l }));
@@ -419,7 +421,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.claim_all(&body.expr_lists[invariants]);
                 let cont = self.b.join(0);
                 self.await_held(cond);
+                let from = self.made_in_branches.len();
+                let held = self.prepare_to_hold(cond);
                 let enter = self.b.join(0);
+                let whole = self.scopes.len();
+                held.iter().for_each(|a| self.defer(*a));
+                let out = if held.is_empty() { brk } else { self.b.join(0) };
                 let texts = self.uses_scratch(cond).then(|| (self.scratch_mark(), self.texts_apart(e)));
                 if let Some((start, apart)) = texts {
                     let leave = self.b.join(0);
@@ -432,13 +439,23 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     }
                     self.b.seal(leave);
                     self.end_texts(start, apart);
-                    self.b.goto(brk, &[]);
+                    self.b.goto(out, &[]);
                 } else {
-                    self.cond(cond, enter, brk);
+                    self.cond(cond, enter, out);
+                }
+                self.made_in_branches.truncate(from);
+                self.forget_scopes(whole);
+                if !held.is_empty() {
+                    self.b.seal(out);
+                    if !self.b.dead() {
+                        held.iter().rev().for_each(|a| self.run_action(self.fr, self.frames[self.fr].env, *a));
+                        self.b.goto(brk, &[]);
+                    }
                 }
                 self.b.seal(enter);
                 self.push_scope(Scope::Loop { frame: self.fr, id, brk: Some(brk), cont: Some(cont), dst: None, lay: l });
                 let depth = self.scopes.len();
+                held.iter().for_each(|a| self.defer(*a));
                 self.scopes.extend(texts.map(|(start, apart)| Scope::Scratch { start, apart }));
                 let held = self.held_by_condition(cond);
                 self.with_scratch(inner, |s| s.while_owned(held, l, None, |s, d| s.eval_turn(inner, d)));
@@ -1199,7 +1216,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             StmtKind::Let { pat, .. } => self.may_start(pat) || !self.dropped(s).is_empty() || self.viewer(s).is_some(),
             StmtKind::Expect(_) => !self.dropped(s).is_empty(),
             _ => false,
-        });
+        }) || !self.frames[self.fr].info.held.is_empty() && {
+            let mut holds = tail.is_some() && self.holds_something(tail);
+            body.stmts[stmts].iter().for_each(|s| scan::stmt_children(s, &mut |e| holds = holds || self.holds_something(e)));
+            holds
+        };
         let d = if deferred { self.error_dst(l, dst) } else { dst };
         let built = if deferred { None } else { self.built_in_place(stmts, tail, l, dst) };
         for (i, s) in body.stmts[stmts].iter().enumerate() {
@@ -1208,7 +1229,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             self.enter(s.span);
             self.reach(s.span.lo, Event::Step);
-            let loose = self.loose.len();
+            let (loose, held) = (self.loose.len(), self.made_in_branches.len());
+            scan::stmt_children(s, &mut |e| self.hold_until_the_end(e));
             match built {
                 Some((at, init, local, d)) if at == i => {
                     self.with_scratch(init, |s| {
@@ -1221,6 +1243,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 _ => self.stmt(s),
             }
+            self.made_in_branches.truncate(held);
             if !self.b.dead() {
                 let is_set = !matches!(s.kind, StmtKind::Let { init: ExprId::NONE, .. });
                 self.dropped(s).into_iter().for_each(|l| self.defer_drop(l, is_set));
@@ -1233,18 +1256,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             self.loose.truncate(loose);
         }
-        let loose = self.loose.len();
-        let mut r = if tail.is_some() && !self.b.dead() { if self.lay_of(tail).zero() || scan::holds_no_text(body.exprs[tail].ty) { self.with_scratch(tail, |s| s.eval(tail, d)) } else { self.eval(tail, d) } } else if self.b.dead() { self.dead_place(l) } else { Self::unit() };
-        self.loose.truncate(loose);
-        if self.scopes.len() > depth {
-            if !self.b.dead() {
-                r = self.settle(r, l);
-                if l.ssa && !matches!(r, Place::Mem(_)) {
-                    r = Place::Val(self.read(r, l));
-                }
-            }
-            self.close_scopes(depth);
+        let (loose, held) = (self.loose.len(), self.made_in_branches.len());
+        if tail.is_some() {
+            self.hold_until_the_end(tail);
         }
+        let r = if tail.is_some() && !self.b.dead() { if self.lay_of(tail).zero() || scan::holds_no_text(body.exprs[tail].ty) { self.with_scratch(tail, |s| s.eval(tail, d)) } else { self.eval(tail, d) } } else if self.b.dead() { self.dead_place(l) } else { Self::unit() };
+        self.loose.truncate(loose);
+        self.made_in_branches.truncate(held);
+        let r = self.close_with(depth, r, l);
         self.frames[self.fr].env = env;
         self.frames[self.fr].names.truncate(names);
         if self.b.dead() { self.dead_place(l) } else { r }

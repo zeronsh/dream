@@ -69,29 +69,22 @@ error[E0504]: the result holds memory of `Alloc`, which `from` does not list
    = the signature has to say it: `from (self, Alloc)` after the type of the result
    = try: fn step(mut self) -> str from (self, Alloc)
 
-warning[W0521]: `self` is `mut` but never changed
-  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:64:17
-   |
-64 |     fn list(mut self) -> usize
-   |                 ^^^^
-   = a plain parameter `self` lets callers keep using it
-
 error[E0504]: the error uses memory that is freed when this `provide` block ends
-  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:77:5
+  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:86:5
    |
-75 |     provide Alloc = Arena.new(4096)
+84 |     provide Alloc = Arena.new(4096)
    |                     --------------- the block's memory comes from here
-76 |     var l = Lexer { src, last: "" }
-77 |     l.list()?
+85 |     var l = Lexer { src, last: "" }
+86 |     l.list()?
    |     ^^^^^^^^^
    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
    = or say in the signature of `list` what its error looks at, as in `fails .. from self`: then it holds nothing from `Alloc`
 
 error[E0254]: there is no parameter `Alloc`
-  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:81:20
+  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:90:20
    |
-81 |     fails Bad from Alloc
+90 |     fails Bad from Alloc
    |                    ^^^^^
    = a function that does not say `needs Alloc` makes no memory that something could look at: leave the `Alloc` out here
 
-11 errors, 1 warning; `dream explain E0504` tells more
+11 errors; `dream explain E0504` tells more

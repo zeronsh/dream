@@ -4,7 +4,7 @@ fn make() -> Vec<u32>
     [1, 2, 3]
 }
 
-fn upper(s: str) -> str
+fn upper(s: str) -> String
     needs Alloc
 {
     s.to_upper()

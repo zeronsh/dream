@@ -220,6 +220,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let (ptr, n, _) = self.elements(p, al);
                 Place::Val(self.pair(ptr, n))
             }
+            ExprKind::Field(..) if self.is_part_of_what_is_held(e) => {
+                let p = self.place(e);
+                if self.b.dead() { self.dead_place(l) } else { self.own(p, l) }
+            }
             _ => {
                 let p = self.eval(e, None);
                 self.own(p, l)

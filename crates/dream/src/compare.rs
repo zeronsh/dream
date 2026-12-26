@@ -128,6 +128,11 @@ impl Reader<'_> {
         if f.callbacks != Default::default() {
             out.add(Rule::Asks, format!("callbacks run {}", f.callbacks.told()), "");
         }
+        for (into, what) in [(Origin::RESULT, "the result"), (Origin::ERROR, "the error")] {
+            for name in self.borrow.shown_in(d, into) {
+                out.add(Rule::Asks, format!("{what} looks into `{name}`"), "");
+            }
+        }
         for (name, how) in self.borrow.runs_beside(d) {
             out.add(Rule::Asks, format!("`{name}` runs {}", how.told()), "");
         }

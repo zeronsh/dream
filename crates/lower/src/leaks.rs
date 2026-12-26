@@ -126,9 +126,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         !allocates && !sig.params.iter().any(|p| p.mode == Mode::Move && holds(self.cx.mono(p.ty, args)))
     }
     pub fn tell_kept_temporary(&mut self, e: ExprId, l: Lay) {
-        if self.frames[self.fr].info.lent.contains(e.0 as usize) && self.tells_leaks() && !self.only_shows(e, 0) {
+        if self.frames[self.fr].info.lent.contains(e.0 as usize) && self.tells_leaks() && !self.only_shows(e, 0) && !self.is_held(e, l) {
             self.tell_kept(self.body().exprs[e].span, "this value", l.ty);
         }
+    }
+    fn is_held(&mut self, e: ExprId, l: Lay) -> bool {
+        let info = self.frames[self.fr].info;
+        let ends_with_the_heap = self.loose_whole(e).is_some_and(|until| !self.lasts_less(until));
+        (ends_with_the_heap || info.held.values().any(|h| h.iter().any(|h| h.value == e))) && self.is_ours(e, l)
     }
     fn only_shows(&mut self, e: ExprId, depth: u32) -> bool {
         match self.kind(e) {

@@ -145,7 +145,21 @@ impl Checker<'_> {
         let homes = self.homes.as_mut().unwrap();
         if is_lent { homes.lending.insert(e.0 as usize) } else { homes.keeping.insert(e.0 as usize) };
     }
+    fn is_made_for_this(&self, e: ExprId, pl: &Place) -> bool {
+        self.temps.get(&e) == Some(&pl.root) && pl.path.is_root() && !pl.behind && pl.lent.is_empty()
+    }
+    pub fn note_filled(&mut self, root: u32, homes: Set) {
+        if self.homes.is_none() || !self.reach {
+            return;
+        }
+        if let Some(e) = self.temps.iter().find(|t| *t.1 == root).map(|t| *t.0) {
+            self.note(e, true, homes);
+        }
+    }
     pub fn note_changed(&mut self, e: ExprId, pl: &Place) {
+        if self.is_made_for_this(e, pl) {
+            return self.note(e, true, pl.val.home);
+        }
         let is_local = self.is_body_local(pl.root);
         let home = if is_local { self.s.state.cells[pl.root as usize].val.home } else { pl.val.home };
         if !is_local || !home.is_empty() {

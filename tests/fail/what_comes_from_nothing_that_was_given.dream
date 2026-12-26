@@ -21,18 +21,25 @@ service Names {
     fn name(of: str) -> str from ()
 }
 
-fn unsaid(name: str, n: i32) -> i32
-    fails Bad
-{
-    if n > 3 { fail Bad.Damaged("too many") }
-    n
+trait Reads {
+    fn unsaid(self, name: str, n: i32) -> i32
+        fails Bad
+}
+
+impl Reads for i32 {
+    fn unsaid(self, name: str, n: i32) -> i32
+        fails Bad
+    {
+        if n > self { fail Bad.Damaged("too many") }
+        n
+    }
 }
 
 fn both(n: i32) -> i32
     needs Alloc
     fails Bad
 {
-    unsaid("a{n}.bin", n)?
+    n.unsaid("a{n}.bin", n)?
 }
 
 fn main()

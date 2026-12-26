@@ -64,10 +64,10 @@ fn let_idx()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
+    var kept: Vec<String> = []
     for k in 0..3u32 {
         let s = names(k)[0].as_str()
-        kept.push(s)
+        kept.push(s.to_string())
     }
     dirt()
     Out.println("let_idx {kept:?}")
@@ -77,10 +77,10 @@ fn let_slice2()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<[u32]> = []
+    var kept: Vec<Vec<u32>> = []
     for k in 0..3u32 {
         let s = nums(k)[0..1]
-        kept.push(s)
+        kept.push(s.to_vec())
     }
     dirt()
     Out.println("let_slice2 {kept:?}")
@@ -90,10 +90,10 @@ fn let_trim()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
+    var kept: Vec<String> = []
     for k in 0..3u32 {
         let s = name(k).trim()
-        kept.push(s)
+        kept.push(s.to_string())
     }
     dirt()
     Out.println("let_trim {kept:?}")
@@ -103,10 +103,10 @@ fn let_trim_if()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
+    var kept: Vec<String> = []
     for k in 0..3u32 {
         let s = name(k).trim()
-        if s.len > 0 { kept.push(s) }
+        if s.len > 0 { kept.push(s.to_string()) }
     }
     dirt()
     Out.println("let_trim_if {kept:?}")
@@ -116,11 +116,11 @@ fn let_two()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
+    var kept: Vec<String> = []
     for k in 0..3u32 {
         let s = name(k).trim()
         let t = s
-        kept.push(t)
+        kept.push(t.to_string())
     }
     dirt()
     Out.println("let_two {kept:?}")
@@ -130,10 +130,10 @@ fn let_interp()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
+    var kept: Vec<String> = []
     for k in 0..3u32 {
         let s = "a{k}"
-        kept.push(s)
+        kept.push(s.to_string())
     }
     dirt()
     Out.println("let_interp {kept:?}")
@@ -143,8 +143,8 @@ fn if_is()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
-    for k in 0..3u32 { if names(k).first() is Some(s) { kept.push(s.as_str()) } }
+    var kept: Vec<String> = []
+    for k in 0..3u32 { if names(k).first() is Some(s) { kept.push(s.to_string()) } }
     dirt()
     Out.println("if_is {kept:?}")
 }
@@ -153,8 +153,8 @@ fn if_last()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
-    for k in 0..3u32 { if names(k).iter().last() is Some(s) { kept.push(s.as_str()) } }
+    var kept: Vec<String> = []
+    for k in 0..3u32 { if names(k).iter().last() is Some(s) { kept.push(s.to_string()) } }
     dirt()
     Out.println("if_last {kept:?}")
 }
@@ -163,10 +163,10 @@ fn match_it()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
+    var kept: Vec<String> = []
     for k in 0..3u32 {
         match names(k).first() {
-            Some(s) => kept.push(s.as_str())
+            Some(s) => kept.push(s.to_string())
             None => {}
         }
     }
@@ -178,8 +178,8 @@ fn for_vec()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
-    for k in 0..3u32 { for s in names(k) { kept.push(s.as_str()) } }
+    var kept: Vec<String> = []
+    for k in 0..3u32 { for s in names(k) { kept.push(s.to_string()) } }
     dirt()
     Out.println("for_vec {kept:?}")
 }
@@ -188,8 +188,8 @@ fn for_iter()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
-    for k in 0..3u32 { for s in names(k).iter() { kept.push(s.as_str()) } }
+    var kept: Vec<String> = []
+    for k in 0..3u32 { for s in names(k).iter() { kept.push(s.to_string()) } }
     dirt()
     Out.println("for_iter {kept:?}")
 }
@@ -198,8 +198,8 @@ fn for_slice()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
-    for k in 0..3u32 { for s in names(k)[0..1] { kept.push(s.as_str()) } }
+    var kept: Vec<String> = []
+    for k in 0..3u32 { for s in names(k)[0..1] { kept.push(s.to_string()) } }
     dirt()
     Out.println("for_slice {kept:?}")
 }
@@ -208,8 +208,8 @@ fn for_split()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
-    for k in 0..3u32 { for s in name(k).split(",") { kept.push(s) } }
+    var kept: Vec<String> = []
+    for k in 0..3u32 { for s in name(k).split(",") { kept.push(s.to_string()) } }
     dirt()
     Out.println("for_split {kept:?}")
 }
@@ -218,8 +218,8 @@ fn for_lines()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
-    for k in 0..3u32 { for s in name(k).lines() { kept.push(s) } }
+    var kept: Vec<String> = []
+    for k in 0..3u32 { for s in name(k).lines() { kept.push(s.to_string()) } }
     dirt()
     Out.println("for_lines {kept:?}")
 }
@@ -228,9 +228,9 @@ fn for_enum()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
+    var kept: Vec<String> = []
     for k in 0..3u32 {
-        for (i, s) in names(k).iter().enumerate() { if i < 9 { kept.push(s.as_str()) } }
+        for (i, s) in names(k).iter().enumerate() { if i < 9 { kept.push(s.to_string()) } }
     }
     dirt()
     Out.println("for_enum {kept:?}")
@@ -240,8 +240,8 @@ fn for_nums()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<[u32]> = []
-    for k in 0..3u32 { for s in lists(k) { kept.push(s.as_slice()) } }
+    var kept: Vec<Vec<u32>> = []
+    for k in 0..3u32 { for s in lists(k) { kept.push(s.to_vec()) } }
     dirt()
     Out.println("for_nums {kept:?}")
 }
@@ -250,8 +250,8 @@ fn for_chunks()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<[u32]> = []
-    for k in 0..3u32 { for s in nums(k).chunks(1) { kept.push(s) } }
+    var kept: Vec<Vec<u32>> = []
+    for k in 0..3u32 { for s in nums(k).chunks(1) { kept.push(s.to_vec()) } }
     dirt()
     Out.println("for_chunks {kept:?}")
 }
@@ -260,9 +260,9 @@ fn collect()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<Vec<str>> = []
+    var kept: Vec<Vec<String>> = []
     for k in 0..3u32 {
-        let v: Vec<str> = names(k).iter().map(|x| x.as_str()).collect()
+        let v: Vec<String> = names(k).iter().map(|x| x.to_string()).collect()
         kept.push(move v)
     }
     dirt()
@@ -273,8 +273,8 @@ fn collect_split()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<Vec<str>> = []
-    for k in 0..3u32 { kept.push(name(k).split(",").collect()) }
+    var kept: Vec<Vec<String>> = []
+    for k in 0..3u32 { kept.push(name(k).split(",").map(|x| x.to_string()).collect()) }
     dirt()
     Out.println("collect_split {kept:?}")
 }
@@ -283,8 +283,8 @@ fn text_arg()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
-    for k in 0..3u32 { kept.push(longest(name(k), "z")) }
+    var kept: Vec<String> = []
+    for k in 0..3u32 { kept.push(longest(name(k), "z").to_string()) }
     dirt()
     Out.println("text_arg {kept:?}")
 }
@@ -293,10 +293,10 @@ fn text_arg_let()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
+    var kept: Vec<String> = []
     for k in 0..3u32 {
         let s = longest(name(k), "z")
-        kept.push(s)
+        kept.push(s.to_string())
     }
     dirt()
     Out.println("text_arg_let {kept:?}")
@@ -306,8 +306,8 @@ fn or()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
-    for k in 0..3u32 { kept.push(names(k).first().map(|x| x.as_str()).or("z")) }
+    var kept: Vec<String> = []
+    for k in 0..3u32 { kept.push(names(k).first().map(|x| x.as_str()).or("z").to_string()) }
     dirt()
     Out.println("or {kept:?}")
 }
@@ -316,10 +316,10 @@ fn let_or()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
+    var kept: Vec<String> = []
     for k in 0..3u32 {
         let s = names(k).first().map(|x| x.as_str()).or("z")
-        kept.push(s)
+        kept.push(s.to_string())
     }
     dirt()
     Out.println("let_or {kept:?}")
@@ -329,13 +329,13 @@ fn block_val()
     needs Out
 {
     provide Alloc = Heap {}
-    var kept: Vec<str> = []
+    var kept: Vec<String> = []
     for k in 0..3u32 {
         let s = {
             let t = 1
-            name(k + t - 1).trim()
+            name(k + t - 1).trim().to_string()
         }
-        kept.push(s)
+        kept.push(move s)
     }
     dirt()
     Out.println("block_val {kept:?}")
@@ -362,25 +362,25 @@ fn through_type_parameters()
     needs Out
 {
     provide Alloc = Heap {}
+    let made: Vec<String> = [name(1), name(2), name(3), name(4), name(5), name(6), name(7)]
+    let (eight, nine) = (names(8), names(9))
     var kept: Vec<str> = []
     var (one, two, three, four, five) = ("", "", "", "", "")
-    put(mut kept, [name(1).as_str(), "x"])
-    put_one(mut kept, name(2).as_str())
-    put_one(mut kept, name(3))
-    kept.push(name(4).as_str())
-    set(mut one, name(5).as_str())
-    each_of([name(6).as_str()], |x| { two = x })
-    [name(7).as_str(), "x"].each_x(|x| { if x.len > 1 { three = x } })
-    names(8).iter().each(|x| kept.push(x.as_str()))
-    let n = names(9)
-        .iter()
+    put(mut kept, [made[0].as_str(), "x"])
+    put_one(mut kept, made[1].as_str())
+    put_one(mut kept, made[2])
+    kept.push(made[3].as_str())
+    set(mut one, made[4].as_str())
+    each_of([made[5].as_str()], |x| { two = x })
+    [made[6].as_str(), "x"].each_x(|x| { if x.len > 1 { three = x } })
+    eight.iter().each(|x| kept.push(x.as_str()))
+    let n = nine.iter()
         .map(|x| {
             four = x.as_str()
             x.len
         })
         .sum()
-    let last = names(9)
-        .iter()
+    let last = nine.iter()
         .map(|x| x.as_str())
         .filter(|x| {
             five = x

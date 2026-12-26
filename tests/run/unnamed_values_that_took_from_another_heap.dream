@@ -1,0 +1,62 @@
+use std.alloc.{Heap, Arena}
+
+struct One { t: String }
+impl One { fn put(mut self, move x: String) -> usize { self.t = move x; self.t.len } }
+
+fn one(k: u32) -> One
+    needs Alloc
+{
+    One { t: "one text that is long enough {k}".to_string() }
+}
+
+fn boxed(k: u32) -> Box<One>
+    needs Alloc
+{
+    Box.new(one(k))
+}
+
+fn grown(mut v: Vec<String>, move x: String) -> usize
+    needs Alloc
+{
+    v.push(move x);
+    v.len
+}
+
+fn names(n: u32) -> Vec<String>
+    needs Alloc
+{
+    ["a text that is long enough {n}".to_string(), "b text that is long enough {n}".to_string()]
+}
+
+fn text(k: u32) -> String
+    needs Alloc
+{
+    "an outer text that is long enough {k}".to_string()
+}
+
+fn go()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<String> = []
+    for k in 0..200u32 {
+        let (a, b, c) = (text(k), text(k + 1), text(k + 2))
+        {
+            provide Alloc = Heap {}
+            let n = one(k).put(move a) + boxed(k).put(move b) + c.len
+            if n < 10 { Out.println("{n}") }
+        }
+        kept.push(text(k))
+    }
+    var sum = 0
+    for (k, t) in kept.iter().enumerate() {
+        if t != "an outer text that is long enough {k}" { sum += 1 }
+    }
+    Out.println("{sum}")
+}
+
+fn main()
+    needs Out
+{
+    go()
+}

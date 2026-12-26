@@ -550,6 +550,8 @@ impl<'a> Checker<'a> {
             let mut val = c.val;
             val.home = self.union(val.home, homes);
             self.s.state.set(root as usize, Cell { val, ..c });
+        } else if root != NOWHERE {
+            self.note_filled(root, homes);
         }
         if lent.is_empty() {
             return;

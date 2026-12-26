@@ -7,6 +7,7 @@ use crate::props::{self, LENDS, Props, is_scalar};
 use crate::regions::Leaving;
 use crate::runs::once_params;
 use crate::sets::{Set, Sets};
+use crate::shown::Shown;
 use crate::state::{Cell, Delta, Mark, State, Val};
 use crate::token::{Death, Event, Gone, ITSELF, NOWHERE, Token, Tokens};
 use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Span};
@@ -199,6 +200,9 @@ pub struct Checker<'a> {
     pub once_params: u64,
     pub ran: Vec<Span>,
     pub skipped: u64,
+    pub shown: Shown,
+    pub lasts_forever: bool,
+    pub shown_behind: FxHashSet<u32>,
     pub callee: DefId,
     pub diags: Vec<Diag>,
     pub moves: Vec<Span>,
@@ -314,6 +318,9 @@ impl<'a> Checker<'a> {
             once_params: once_params(sig),
             ran: vec![],
             skipped: 0,
+            shown: Shown::default(),
+            shown_behind: FxHashSet::default(),
+            lasts_forever: sig.is_some_and(|s| matches!(s.flavor, FnFlavor::Comptime | FnFlavor::Macro)),
             callee: DefId::NONE,
             diags: vec![],
             moves: vec![],

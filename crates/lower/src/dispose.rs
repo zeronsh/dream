@@ -263,9 +263,35 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 continue;
             }
             let (made, at) = (self.flag(false), self.temp(lay));
-            self.made_in_branches.push(MadeInBranch { frame: self.fr, e: *x, made, value: Bind { place: Place::Mem(at), lay } });
+            self.made_in_branches.push(MadeInBranch { frame: self.fr, e: *x, made, value: Bind { place: Place::Mem(at), lay }, changes: false });
         }
         Some((*until, from))
+    }
+    pub fn holds_something(&self, root: ExprId) -> bool {
+        self.frees_here() && self.frames[self.fr].info.held.contains_key(&root)
+    }
+    pub fn hold_until_the_end(&mut self, root: ExprId) {
+        for action in self.prepare_to_hold(root) {
+            self.defer(action);
+        }
+    }
+    pub fn prepare_to_hold(&mut self, root: ExprId) -> Vec<Action> {
+        if self.b.dead() || !self.holds_something(root) {
+            return vec![];
+        }
+        let info = self.frames[self.fr].info;
+        let mut actions = vec![];
+        for held in info.held.get(&root).into_iter().flatten() {
+            let lay = self.lay_of(held.value);
+            if held.is_last && !self.cx.opts.leaks || lay.ty.has(flags::OPAQUE | flags::CLOSURE) || !self.is_ours(held.value, lay) {
+                continue;
+            }
+            let (made, at) = (self.flag(false), self.temp(lay));
+            let value = Bind { place: Place::Mem(at), lay };
+            self.made_in_branches.push(MadeInBranch { frame: self.fr, e: held.value, made, value, changes: held.changes });
+            actions.push(Action::EndIfMade { made, value });
+        }
+        actions
     }
     pub fn close_branches(&mut self, opened: Option<(Until, usize)>, goes_on: bool) {
         let Some((until, from)) = opened else { return };
@@ -275,12 +301,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
     }
-    pub fn keep_for_the_branch(&mut self, e: ExprId, r: Place, l: Lay) {
-        let Some(x) = self.made_in_branches.iter().rev().find(|x| x.frame == self.fr && x.e == e).copied() else { return };
-        let Place::Mem(at) = x.value.place else { return };
-        self.put(at, r, l);
+    pub fn is_part_of_what_is_held(&self, mut e: ExprId) -> bool {
+        while let ExprKind::Field(x, _) = self.kind(e) {
+            e = x;
+        }
+        self.made_in_branches.iter().any(|x| x.frame == self.fr && x.e == e && x.changes)
+    }
+    pub fn keep_for_the_branch(&mut self, e: ExprId, r: &Place, l: Lay, goes_elsewhere: bool) -> Option<Place> {
+        let x = self.made_in_branches.iter().rev().find(|x| x.frame == self.fr && x.e == e && !(x.changes && goes_elsewhere)).copied()?;
+        let Place::Mem(at) = x.value.place else { return None };
+        self.put(at, r.clone(), l);
         let yes = self.b.iconst(Type::B1, 1);
         self.b.set(x.made, yes);
+        x.changes.then_some(x.value.place)
     }
     pub fn hold_in_hand(&mut self, e: ExprId, place: Place, lay: Lay) {
         if self.b.dead() || self.cx.owns(lay.ty) == Owns::Nothing || matches!(place, Place::Known(_)) || !self.frees_here() || self.is_seen_by_a_pointer(e) {
@@ -413,7 +446,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn eval_with(&mut self, owned: Vec<LocalId>, e: ExprId, dst: Option<Addr>) -> Place {
         let l = self.lay_of(e);
-        self.while_owned(owned, l, dst, |s, d| s.eval_turn(e, d))
+        if !self.holds_something(e) {
+            return self.while_owned(owned, l, dst, |s, d| s.eval_turn(e, d));
+        }
+        let (depth, from) = (self.scopes.len(), self.made_in_branches.len());
+        let d = self.error_dst(l, dst);
+        let r = self.while_owned(owned, l, d, |s, d| {
+            s.hold_until_the_end(e);
+            s.eval_turn(e, d)
+        });
+        self.made_in_branches.truncate(from);
+        self.close_with(depth, r, l)
     }
     pub fn eval_closure(&mut self, c: &Closure, dst: Option<Addr>) -> Place {
         let params: Vec<LocalId> = c.params.iter().map(|p| p.local).collect();
@@ -484,14 +527,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let depth = self.scopes.len();
         let d = self.error_dst(l, dst);
         owned.into_iter().for_each(|l| self.defer_drop(l, true));
-        let mut r = run(self, d);
-        if !self.b.dead() {
-            r = self.settle(r, l);
-            if l.ssa && !matches!(r, Place::Mem(_)) {
-                r = Place::Val(self.read(r, l));
+        let r = run(self, d);
+        self.close_with(depth, r, l)
+    }
+    pub fn close_with(&mut self, depth: usize, mut r: Place, l: Lay) -> Place {
+        if self.scopes.len() > depth {
+            if !self.b.dead() {
+                r = self.settle(r, l);
+                if l.ssa && !matches!(r, Place::Mem(_)) {
+                    r = Place::Val(self.read(r, l));
+                }
             }
+            self.close_scopes(depth);
         }
-        self.close_scopes(depth);
         if self.b.dead() { self.dead_place(l) } else { r }
     }
     pub fn dispose_of(&mut self, place: Place, lay: Lay) {

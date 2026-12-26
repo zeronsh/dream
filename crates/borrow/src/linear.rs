@@ -17,7 +17,7 @@ pub struct Lost {
     pub at: Option<(Span, String)>,
 }
 
-fn is_by_hand(p: &Program, f: DefId, body: &Body) -> bool {
+pub fn is_by_hand(p: &Program, f: DefId, body: &Body) -> bool {
     (p.is_trusted(f) || p.is_std(f)) && body.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_)) || matches!(x.kind, ExprKind::Field(b, _) if keeps_memory(p, p.is_std(f), body.exprs[b].ty)))
 }
 

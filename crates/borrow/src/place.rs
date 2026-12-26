@@ -41,7 +41,7 @@ impl<'a> Checker<'a> {
             ExprKind::Local(l) => self.local_place(l, e),
             ExprKind::Const(..) => self.static_place(e),
             ExprKind::Comptime(x) => {
-                self.expr(x);
+                self.at_compile_time(x);
                 self.static_place(e)
             }
             ExprKind::Field(b, i) => {
@@ -247,13 +247,21 @@ impl<'a> Checker<'a> {
         let pl = self.elements_of(e);
         Place { sliced: matches!(self.ty(e).kind(), TyKind::Slice(_) | TyKind::Str), ..pl }
     }
+    pub fn at_compile_time(&mut self, e: ExprId) {
+        let was = std::mem::replace(&mut self.lasts_forever, true);
+        self.expr(e);
+        self.lasts_forever = was;
+    }
     fn elements_of(&mut self, e: ExprId) -> Place {
         match (self.b.exprs[e].kind, self.ty(e).kind()) {
             (ExprKind::Coerce(c @ (Coercion::VecToSlice | Coercion::StringToStr | Coercion::ArrayToSlice), b), _) => {
                 let mut pl = self.place_or_temp(b);
                 if c != Coercion::ArrayToSlice && self.temps.get(&b) == Some(&pl.root) {
-                    pl.root = NOWHERE;
-                    pl.reach = Reach::Exclusive;
+                    if self.lasts_forever {
+                        (pl.root, pl.reach) = (NOWHERE, Reach::Exclusive);
+                    } else {
+                        self.shown_behind.insert(pl.root);
+                    }
                 }
                 let mut pl = self.through_view(pl, b);
                 if c != Coercion::ArrayToSlice {

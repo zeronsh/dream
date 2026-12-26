@@ -61,6 +61,15 @@ impl Lexer {
         self.last = "{self.src}!"
         self.src
     }
+}
+
+trait Lists {
+    fn list(mut self) -> usize
+        needs Alloc
+        fails Bad
+}
+
+impl Lists for Lexer {
     fn list(mut self) -> usize
         needs Alloc
         fails Bad

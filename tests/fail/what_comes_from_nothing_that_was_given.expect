@@ -30,19 +30,19 @@ error[E0254]: a function of a service hands out what its handler gives it, so it
    = `from self` says that it looks at nothing but the handler
 
 error[E0504]: the error would point into `this temporary value`, which ends here
-  --> tests/fail/what_comes_from_nothing_that_was_given.dream:35:5
+  --> tests/fail/what_comes_from_nothing_that_was_given.dream:42:5
    |
-35 |     unsaid("a{n}.bin", n)?
-   |     ^^^^^^^^^^^^^^^^^^^^^^
-   |            |
-   |            borrowed here
+42 |     n.unsaid("a{n}.bin", n)?
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   |              |
+   |              borrowed here
    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
    = or say in the signature of `unsaid` what its error looks at: `fails .. from ()` when it only holds texts that are written in the program
 
 error[E0504]: the closure's result would keep a view of `s`, which only lives during this call of the closure
-  --> tests/fail/what_comes_from_nothing_that_was_given.dream:45:18
+  --> tests/fail/what_comes_from_nothing_that_was_given.dream:52:18
    |
-45 |     _ = told(|s| s)
+52 |     _ = told(|s| s)
    |                  ^
    = return an owned copy (`.clone()`, `.to_string()`)
 

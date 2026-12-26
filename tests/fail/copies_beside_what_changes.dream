@@ -7,6 +7,7 @@ fn f(mut a: Big, b: Big) -> [i64] {
 }
 
 fn g(mut m: M, b: Big) -> [i64] { b.a }
+fn h(mut m: M, b: Big) -> [i64] { if b.n > 1 { b.a } else { m.b.a } }
 fn k(mut m: M, b: [i64]) {}
 
 fn outer(mut m: M) -> [i64] { g(mut m, m.b) }
@@ -19,7 +20,7 @@ fn main()
     f(mut m.b, m.b)
     f(mut m.v[0], m.v[1])
     k(mut m, m.b.a)
-    let s = g(mut m, m.b)
+    let s = h(mut m, m.b)
     m.b.a[0] = 9
     Out.println("{s[0]}")
 }

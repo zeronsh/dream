@@ -16,6 +16,13 @@ pub enum Until {
     Used,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Held {
+    pub value: ExprId,
+    pub is_last: bool,
+    pub changes: bool,
+}
+
 #[derive(Default, PartialEq, Eq, Debug)]
 pub struct Info {
     pub closure_env: Vec<Vec<(Ty, EnvSource)>>,
@@ -34,6 +41,7 @@ pub struct Info {
     pub loose: FxHashMap<ExprId, Until>,
     pub loose_whole: FxHashMap<ExprId, Until>,
     pub loose_in_branches: FxHashMap<ExprId, (Until, Vec<ExprId>)>,
+    pub held: FxHashMap<ExprId, Vec<Held>>,
     pub lent: BitSet,
     pub viewing: BitSet,
     pub made_here: BitSet,
@@ -249,6 +257,10 @@ struct Scan<'a> {
     target: Target,
     card: bool,
     unused: BitSet,
+    root: ExprId,
+    is_last: bool,
+    held: Vec<(ExprId, Held)>,
+    changed: BitSet,
     info: Info,
 }
 
@@ -274,10 +286,10 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     let writer = p.lang.get("Fmt.write").unwrap_or(DefId::NONE);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
     let facts = if b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. })) { bodies.facts(d) } else { &[] };
-    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
+    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, writer, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_last: false, held: vec![], changed: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
     s.settle(b);
     if b.value.0.is_some() {
-        s.expr(b.value.0);
+        s.from_here(b.value.0, false);
     }
     s.pin_what_holds_pinned_parts();
     s.info.plain = s.info.yields == 0 && !is_by_hand(b);
@@ -324,6 +336,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
         loose.retain(|_, until| !matches!(until, Until::EndOf(l) if !viewing.contains(l.0 as usize)));
     }
     s.info.loose_in_branches.retain(|_, (until, _)| !matches!(until, Until::EndOf(l) if !viewing.contains(l.0 as usize)));
+    s.hold_until_the_end();
     s.info.refilled = crate::refill::refilled(p, b);
     s.info.emptied_closures = crate::refill::emptied_closures(p, b);
     s.info.face = Face { passed_on: crate::parts::passed_on(p, b, d), ..s.info.seen_from_outside(b) };
@@ -865,6 +878,119 @@ impl Scan<'_> {
             self.info.lent.insert(x.0 as usize);
         }
     }
+    fn below(&self, x: ExprId) -> Option<ExprId> {
+        match self.b.exprs[x].kind {
+            ExprKind::Coerce(c, y) if !matches!(c, Coercion::Closure | Coercion::Boxed) => Some(y),
+            ExprKind::Field(y, _) | ExprKind::Index(y, _) | ExprKind::Slice { base: y, .. } => Some(y),
+            _ => None,
+        }
+    }
+    fn change(&mut self, mut x: ExprId) {
+        let mut lies_behind = false;
+        while let Some(y) = self.below(x) {
+            lies_behind |= self.shows_what_lies_behind(x);
+            x = y;
+        }
+        if lies_behind {
+            self.hold_what_is_made(x, false);
+        } else {
+            self.changed.insert(x.0 as usize);
+        }
+    }
+    fn shows_what_lies_behind(&self, x: ExprId) -> bool {
+        matches!(self.b.exprs[x].kind, ExprKind::Coerce(Coercion::VecToSlice | Coercion::Through, _))
+    }
+    fn lend_to_change(&mut self, e: ExprId) {
+        let mut x = e;
+        while let ExprKind::Field(y, _) = self.b.exprs[x].kind {
+            x = y;
+        }
+        if self.below(x).is_some() { self.change(x) } else { self.hold_what_is_made(x, true) }
+    }
+    fn hold(&mut self, x: ExprId) {
+        let mut at = x;
+        while let Some(y) = self.below(at) {
+            at = y;
+        }
+        self.hold_what_is_made(at, false);
+    }
+    fn hold_below(&mut self, x: ExprId) {
+        if let Some(y) = self.below(x) {
+            self.hold(y);
+        }
+    }
+    fn hold_what_is_made(&mut self, x: ExprId, changes: bool) {
+        let b = self.b;
+        let is_made = matches!(b.exprs[x].kind, ExprKind::Array(_) | ExprKind::Coerce(Coercion::Boxed, _)) || self.is_made_in_every_way(x);
+        if is_made && self.root.is_some() && !self.stores_no_memory(b.exprs[x].ty) {
+            self.held.push((self.root, Held { value: x, is_last: self.is_last, changes }));
+        }
+    }
+    fn is_made_in_every_way(&self, x: ExprId) -> bool {
+        let b = self.b;
+        let of_arms = |arms: dream_base::List<Arm>| b.arms[arms].iter().all(|a| self.is_made_in_every_way(a.body));
+        match b.exprs[x].kind {
+            _ if b.exprs[x].ty == Ty::NEVER => true,
+            ExprKind::Coerce(Coercion::NeverToAny, _) => true,
+            ExprKind::If { then, els, .. } => els.is_some() && [then, els].into_iter().all(|x| self.is_made_in_every_way(x)),
+            ExprKind::Match { arms, .. } => of_arms(arms),
+            ExprKind::PropagateOption(_) | ExprKind::PropagateResult { .. } => true,
+            ExprKind::Block { tail, .. } => tail.is_none() && never_ends(b, x) || tail.is_some() && (matches!(b.exprs[tail].kind, ExprKind::Local(_)) || self.is_made_in_every_way(tail)),
+            ExprKind::ElseFail { block, .. } | ExprKind::ElseOption { block, .. } | ExprKind::ElseResult { block, .. } => never_ends(b, block) || self.is_made_in_every_way(block),
+            ExprKind::Catch { arms, .. } | ExprKind::CatchResult { arms, .. } => of_arms(arms),
+            _ => self.is_made_there(x),
+        }
+    }
+    fn stores_no_memory(&self, t: Ty) -> bool {
+        self.lends_nothing(t, false) || t.has(flags::OPAQUE | flags::CLOSURE) || matches!(t.kind(), TyKind::Str | TyKind::Slice(_) | TyKind::View(_) | TyKind::MutRef(_) | TyKind::Ptr(_))
+    }
+    fn hold_until_the_end(&mut self) {
+        if !self.info.plain {
+            return;
+        }
+        let mut seen = BitSet::default();
+        for (root, held) in std::mem::take(&mut self.held) {
+            let x = held.value;
+            let is_seen = self.info.raw.as_ref().is_some_and(|r| r.has(x));
+            let is_loose = self.info.loose.contains_key(&x) || self.info.loose_whole.contains_key(&x) || self.info.loose_in_branches.values().any(|l| l.1.contains(&x));
+            if !is_seen && !is_loose && !self.changed.contains(x.0 as usize) && seen.insert(x.0 as usize) {
+                self.info.held.entry(root).or_default().push(held);
+            }
+        }
+    }
+    fn from_here(&mut self, root: ExprId, is_last: bool) -> bool {
+        let outside = (std::mem::replace(&mut self.root, root), std::mem::replace(&mut self.is_last, is_last));
+        let text = self.expr(root);
+        (self.root, self.is_last) = outside;
+        text
+    }
+    fn ends_after_the_block(&self, block: ExprId, stmts: dream_base::List<Stmt>, tail: ExprId) -> bool {
+        let b = self.b;
+        self.root.is_some() && self.root != block && !b.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Provide { .. })) && !self.holds_no_view(b.exprs[tail].ty, &mut vec![])
+    }
+    fn hold_operands(&mut self, e: ExprId) {
+        let b = self.b;
+        match b.exprs[e].kind {
+            ExprKind::Coerce(Coercion::StringToStr | Coercion::VecToSlice | Coercion::ArrayToSlice, x) | ExprKind::Slice { base: x, .. } | ExprKind::Len(x) => self.hold(x),
+            ExprKind::Field(x, _) | ExprKind::Index(x, _) if dream_sema::resolve::is_copy(self.program, b.exprs[e].ty) => self.hold(x),
+            ExprKind::Binary(_, _, x, y) => [x, y].into_iter().for_each(|x| self.hold(x)),
+            ExprKind::Interp { parts, .. } => {
+                for p in &b.interp[parts] {
+                    if let InterpPart::Expr { value, .. } = p {
+                        self.hold(*value);
+                    }
+                }
+            }
+            ExprKind::Call { args, .. } => b.args[args].iter().filter(|a| a.mode == Mode::Read).for_each(|a| self.hold(a.value)),
+            ExprKind::Is(x, Mode::Read, _) | ExprKind::Match { scrut: x, mode: Mode::Read, .. } | ExprKind::For { iter: x, mode: Mode::Read, .. } => self.hold_below(x),
+            ExprKind::Is(x, Mode::Mut, _) | ExprKind::Match { scrut: x, mode: Mode::Mut, .. } | ExprKind::For { iter: x, mode: Mode::Mut, .. } => self.change(x),
+            ExprKind::Assign { place: x, .. } | ExprKind::AssignOp { place: x, .. } => self.change(x),
+            _ => {}
+        }
+        if let ExprKind::Call { args, .. } = b.exprs[e].kind {
+            b.args[args].iter().filter(|a| a.mode == Mode::Mut).for_each(|a| self.lend_to_change(a.value));
+        }
+    }
     fn look_at_operands(&mut self, e: ExprId) {
         let b = self.b;
         match b.exprs[e].kind {
@@ -1027,6 +1153,11 @@ impl Scan<'_> {
         };
         crate::expr::on_target(op, self.target, self.card)
     }
+    fn all_apart(&mut self, e: ExprId) {
+        let outside = std::mem::replace(&mut self.root, ExprId::NONE);
+        self.all(e);
+        self.root = outside;
+    }
     fn all(&mut self, e: ExprId) -> bool {
         let mut text = false;
         children(self.b, e, &mut |c| text |= self.expr(c));
@@ -1064,6 +1195,10 @@ impl Scan<'_> {
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Const(..) | ExprKind::FnItem(..) => return false,
             _ => {}
         }
+        if let ExprKind::Call { jumps: true, .. } = b.exprs[e].kind {
+            self.root = ExprId::NONE;
+        }
+        self.hold_operands(e);
         self.look_at_operands(e);
         self.keep_buffers(e);
         if let ExprKind::If { cond, then, els } = b.exprs[e].kind
@@ -1098,6 +1233,7 @@ impl Scan<'_> {
                     {
                         if mode == Mode::Mut {
                             self.stir(init);
+                            self.change(init);
                         }
                         if !self.takes(pat) {
                             self.look(init, false);
@@ -1123,7 +1259,11 @@ impl Scan<'_> {
                     }
                     let (size, loops) = (self.info.size, self.info.loops);
                     stmt_children(s, &mut |e| {
+                        let root = if matches!(s.kind, StmtKind::Defer(_)) { ExprId::NONE } else { e };
+                        let outside = std::mem::replace(&mut self.root, root);
+                        let was_last = std::mem::replace(&mut self.is_last, dies);
                         self.expr(e);
+                        (self.root, self.is_last) = (outside, was_last);
                     });
                     if let StmtKind::Assert { cond, .. } = s.kind
                         && holds(self.facts, cond, fact::HOLDS)
@@ -1140,15 +1280,16 @@ impl Scan<'_> {
                         self.provides.push((service, b.locals[handler].ty));
                     }
                 }
-                let text = tail.is_some() && self.expr(tail) && !holds_no_text(b.exprs[tail].ty);
+                let text = tail.is_some() && (if self.ends_after_the_block(e, stmts, tail) { self.expr(tail) } else { self.from_here(tail, dies) }) && !holds_no_text(b.exprs[tail].ty);
                 self.provides.truncate(depth);
                 self.owned.truncate(owned);
                 return text;
             }
             ExprKind::Comptime(x) => {
                 let outside = std::mem::replace(&mut self.provides, while_compiling(self.program));
+                let root = std::mem::replace(&mut self.root, ExprId::NONE);
                 let text = self.expr(x);
-                self.provides = outside;
+                (self.provides, self.root) = (outside, root);
                 return text;
             }
             ExprKind::Closure(c) => {
@@ -1173,7 +1314,10 @@ impl Scan<'_> {
                 let (depth, within) = (self.provides.len(), self.given);
                 self.provides.extend(given.iter().zip(0..).map(|(g, k)| (g.0, Ty::new(TyKind::ConstInt(k)))));
                 self.given = if given.is_empty() { within } else { given.len() as u32 };
-                self.all(e);
+                let outside = std::mem::replace(&mut self.root, ExprId::NONE);
+                b.closures[c].copies.iter().for_each(|x| _ = self.expr(x.1));
+                self.from_here(b.closures[c].body, false);
+                self.root = outside;
                 self.provides.truncate(depth);
                 self.given = within;
                 return false;
@@ -1181,18 +1325,26 @@ impl Scan<'_> {
             ExprKind::Adt { fields, .. } => {
                 for i in b.field_inits[fields].iter().filter(|i| i.mode == Mode::Mut) {
                     self.pin(i.value);
+                    self.change(i.value);
                     self.replace(i.value);
                 }
             }
-            ExprKind::Coerce(Coercion::Behind, x) if !matches!(b.exprs[e].ty.kind(), TyKind::View(_)) => self.pin(x),
+            ExprKind::Coerce(Coercion::Behind, x) if !matches!(b.exprs[e].ty.kind(), TyKind::View(_)) => {
+                self.pin(x);
+                self.change(x);
+            }
             ExprKind::Coerce(Coercion::ToMut, x) => {
                 self.pin(x);
+                self.change(x);
                 self.replace(x);
             }
             ExprKind::Assign { place, .. } => self.replace(place),
             ExprKind::Match { scrut, mode: Mode::Mut, .. } | ExprKind::Is(scrut, Mode::Mut, _) => self.replace(scrut),
             ExprKind::Yield(_) => self.info.yields += 1,
-            ExprKind::Intrinsic { op: Intrinsic::AddrOf | Intrinsic::AddrOfMut, args, .. } => b.expr_lists[args].iter().for_each(|a| self.pin(*a)),
+            ExprKind::Intrinsic { op: Intrinsic::AddrOf | Intrinsic::AddrOfMut, args, .. } => b.expr_lists[args].iter().for_each(|a| {
+                self.pin(*a);
+                self.change(*a);
+            }),
             ExprKind::Call { callee, args, jumps, .. } => {
                 self.info.calls += 1;
                 self.info.jumps += jumps as u32;
@@ -1206,7 +1358,10 @@ impl Scan<'_> {
                 if let Callee::Fn { def, .. } = callee {
                     let sig = self.program.fns.get(&def);
                     if sig.is_some_and(|s| s.intrinsic.is_some_and(Intrinsic::is_address)) {
-                        b.args[args].iter().for_each(|a| self.pin(a.value));
+                        b.args[args].iter().for_each(|a| {
+                            self.pin(a.value);
+                            self.change(a.value);
+                        });
                     }
                     if let Some(&Arg { value, mode: Mode::Move }) = b.args[args].first()
                         && let ExprKind::Local(l) = b.exprs[value].kind
@@ -1242,25 +1397,26 @@ impl Scan<'_> {
             ExprKind::Loop { body, .. } => {
                 self.info.turns.insert(body.0 as usize);
                 self.info.loops += 1;
-                self.all(e);
+                self.all_apart(e);
                 return false;
             }
             ExprKind::Quant { .. } => {
                 self.info.loops += 1;
-                self.all(e);
+                self.all_apart(e);
                 return false;
             }
-            ExprKind::While { body, .. } => {
+            ExprKind::While { cond, body, .. } => {
                 self.info.turns.insert(body.0 as usize);
                 self.info.loops += 1;
-                self.all(e);
+                self.from_here(cond, false);
+                self.from_here(body, false);
                 return false;
             }
             ExprKind::For { iter, body, .. } => {
                 self.lend(iter);
                 self.info.turns.insert(body.0 as usize);
                 self.info.loops += 1;
-                self.expr(body);
+                self.from_here(body, false);
                 return self.expr(iter);
             }
             ExprKind::Return(_) => self.info.returns += 1,

@@ -1,0 +1,217 @@
+use std.alloc.Heap
+
+fn nums(n: u32) -> Vec<u32>
+    needs Alloc
+{
+    [n + 10, n + 20]
+}
+
+test "slice" {
+    provide Alloc = Heap {}
+    let s = nums(1)[0..1]
+    expect s.len == 1
+}
+
+test "two" {
+    provide Alloc = Heap {}
+    for k in 0..3u32 {
+        let s = nums(k)[0..1]
+        expect s.to_vec().len == 1
+    }
+}
+
+test "three" {
+    provide Alloc = Heap {}
+    expect nums(3)[0..1].len == 1
+}
+
+fn first_of(a: [u8], b: [u8]) -> [u8] { if a[0] == b[0] { a } else { a[1..] } }
+
+fn names(n: u32) -> Vec<String>
+    needs Alloc
+{
+    ["a text that is long enough {n}".to_string(), "b text that is long enough {n}".to_string()]
+}
+
+struct Held { s: str, n: u32 }
+
+test "bytes" {
+    provide Alloc = Heap {}
+    let a = [1u8, 2, 3, 4].to_vec()
+    let i = first_of(a, [3u8, 4].to_vec())
+    expect i.len > 1
+}
+
+test "a view" {
+    provide Alloc = Heap {}
+    let s: view String = names(1)[0]
+    let t = names(2)[1].as_str()
+    let u = names(2)[1..][0].as_str()
+    expect s.len + t.len + u.len > 1
+}
+
+test "in a struct" {
+    provide Alloc = Heap {}
+    let h = Held { s: names(1)[0], n: 1 }
+    let k = (names(1)[0].as_str(), names(3)[0..1])
+    let l = [names(1)[0].as_str(), names(2)[1]]
+    expect h.s.len + k.0.len + l[0].len > 1
+}
+
+test "mutable slices" {
+    provide Alloc = Heap {}
+    for x in mut names(3)[0..] { x.push_str("!") }
+    names(3)[0..].sort()
+    expect names(3)[0..].len == 2
+}
+
+struct Box2 { all: Vec<String>, n: u32 = 0 }
+
+impl Box2 {
+    fn add(mut self, k: u32)
+        needs Alloc
+    {
+        self.all.push("another long text for this list {k}".to_string());
+        self.n += 1
+    }
+    fn with(mut self, k: u32) -> u32
+        needs Alloc
+    {
+        self.add(k);
+        self.n
+    }
+    fn first(mut self) -> str { self.n += 1; self.all[0] }
+    fn clear(mut self)
+        needs Alloc
+    {
+        self.all = []
+    }
+}
+
+fn made(n: u32) -> Box2
+    needs Alloc
+{
+    Box2 { all: names(n) }
+}
+
+struct One { t: String }
+
+impl One {
+    fn change(mut self, k: u32) -> usize
+        needs Alloc
+    {
+        self.t = "a wholly other long text {k}".to_string();
+        self.t.len
+    }
+}
+
+fn one(k: u32) -> One
+    needs Alloc
+{
+    One { t: "one text that is long enough {k}".to_string() }
+}
+
+fn boxed(k: u32) -> Box<One>
+    needs Alloc
+{
+    Box.new(one(k))
+}
+
+fn grown(mut v: Vec<String>, k: u32) -> usize
+    needs Alloc
+{
+    for i in 0..k { v.push("grown by {i} texts of some length".to_string()) };
+    v.len
+}
+
+fn filled(mut v: Option<String>, k: u32) -> bool
+    needs Alloc
+{
+    let was = v.is_some();
+    v = Some("a text in an option {k}".to_string());
+    was
+}
+
+test "changed" {
+    provide Alloc = Heap {}
+    made(1).add(2)
+    made(1).clear()
+    expect made(1).with(3) == 1
+    expect made(1).first().len > 5
+    expect one(1).change(2) > 5
+    expect boxed(1).change(2) > 5
+    expect grown(mut names(3), 20) == 22
+    expect grown(mut { names(3) }, 20) == 22
+    expect grown(mut if names(1).len > 1 { names(3) } else { [] }, 9) == 11
+    expect filled(mut Some("some long text for an option".to_string()), 4)
+    expect !filled(mut None, 4)
+    for k in 0..4u32 { if made(k).with(k) == 2 { break } }
+    while made(1).with(2) == 2 {}
+    var u = 0
+    while names(u)[0..].len == 2 && grown(mut names(u), u) < 5 { u += 1 }
+    expect u == 3
+}
+
+fn fails_at(k: u32) -> u32
+    fails str
+{
+    if k == 1 { fail "no" };
+    k
+}
+
+fn tried(k: u32) -> usize
+    needs Alloc
+    fails str
+{
+    grown(mut names(k), fails_at(k)?)
+}
+
+test "fails" {
+    provide Alloc = Heap {}
+    for k in 0..3u32 {
+        match try tried(k) { Ok(n) => { expect n == 2 + k as usize }, Err(_) => { expect k == 1 } }
+    }
+}
+
+trait Named {
+    fn name(self) -> str;
+    fn rename(mut self, k: u32) -> usize
+        needs Alloc
+}
+
+impl Named for One {
+    fn name(self) -> str { self.t }
+    fn rename(mut self, k: u32) -> usize
+        needs Alloc
+    {
+        self.change(k)
+    }
+}
+
+fn any_of(k: u32) -> Box<any Named>
+    needs Alloc
+{
+    Box.new(one(k))
+}
+
+fn len_of(o: One) -> usize { o.t.len }
+struct Deep { inner: Box<One>, all: Vec<Box<One>> }
+
+fn deep(k: u32) -> Deep
+    needs Alloc
+{
+    Deep { inner: boxed(k), all: [boxed(k), boxed(k + 1)] }
+}
+
+test "boxes" {
+    provide Alloc = Heap {}
+    expect boxed(1).t.len > 3
+    expect len_of(boxed(2)) > 3
+    expect any_of(1).name().len > 3
+    expect any_of(1).rename(3) > 3
+    expect deep(1).inner.change(3) > 3
+    expect deep(1).all[1].change(3) > 3
+    expect deep(1).all[0].t.len > 3
+    let t = deep(2).all[1].t.as_str()
+    expect t.len > 3
+}

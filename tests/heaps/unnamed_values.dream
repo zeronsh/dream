@@ -1,0 +1,433 @@
+use std.json.{Json, JsonError, parse}
+use std.alloc.Heap
+
+fn name_of(k: str) -> String
+    needs Alloc
+{
+    var s = String.new();
+    s.push_str("a text that is long enough for a block ");
+    s.push_str(k);
+    s
+}
+
+fn names(k: str) -> Vec<String>
+    needs Alloc
+{
+    [name_of(k), name_of("b")]
+}
+
+fn find(all: Vec<String>, k: str) -> str? { for a in all { if a == k { return Some(a) } }; None }
+
+fn find_from(all: Vec<String>, k: str) -> str? from all {
+    for a in all { if a == k { return Some(a) } };
+    None
+}
+
+fn view(all: Vec<String>) -> str?
+    needs Alloc
+{
+    find(all, name_of("x"))
+}
+
+fn view_from(all: Vec<String>) -> str? from all
+    needs Alloc
+{
+    find_from(all, name_of("x"))
+}
+
+fn pick(a: str, b: str) -> str from a { if b.len > 3 { a } else { a } }
+struct Shown { t: str, n: usize }
+fn shown(a: str, b: str) -> Shown from a { Shown { t: a, n: b.len } }
+fn has(all: Vec<String>, k: str) -> bool { find(all, k) is Some(_) }
+struct Table { all: Vec<String> }
+
+impl Table {
+    fn get(self, k: str) -> str? { find(self.all, k) }
+    fn first(self) -> str { self.all[0] }
+    fn set(mut self, k: str)
+        needs Alloc
+    {
+        self.all.push(k.to_string())
+    }
+}
+
+fn table() -> Table
+    needs Alloc
+{
+    Table { all: names("x") }
+}
+
+fn look(t: Table) -> str?
+    needs Alloc
+{
+    t.get(name_of("x"))
+}
+
+fn look_early(t: Table, yes: bool) -> str?
+    needs Alloc
+{
+    if yes { return t.get(name_of("x")) };
+    None
+}
+
+fn look_question(t: Table) -> usize?
+    needs Alloc
+{
+    Some(t.get(name_of("x"))?.len)
+}
+
+fn look_match(t: Table) -> str
+    needs Alloc
+{
+    match t.get(name_of("x")) { Some(s) => s, None => "" }
+}
+
+fn look_let(t: Table) -> str
+    needs Alloc
+{
+    let s = t.get(name_of("x")) else { return "" };
+    s
+}
+
+fn look_if(t: Table) -> str
+    needs Alloc
+{
+    if t.get(name_of("x")) is Some(s) { s } else { "" }
+}
+
+test "view" {
+    provide Alloc = Heap {}
+    let all: Vec<String> = [name_of("x")]
+    expect view(all) is Some(_)
+}
+
+test "view from" {
+    provide Alloc = Heap {}
+    let all: Vec<String> = [name_of("x")]
+    expect view_from(all) is Some(_)
+}
+
+test "let of a view" {
+    provide Alloc = Heap {}
+    let all: Vec<String> = [name_of("x")]
+    let v = find(all, name_of("x"))
+    expect v is Some(_)
+}
+
+test "in a condition" {
+    provide Alloc = Heap {}
+    let all: Vec<String> = [name_of("x")]
+    if find(all, name_of("x")) is Some(s) { expect s.len > 3 }
+}
+
+test "in a condition of a while" {
+    provide Alloc = Heap {}
+    let all: Vec<String> = [name_of("x")]
+    var n = 0
+    while find(all, name_of("x")) is Some(s) && n < 5 { n += 1 }
+    expect n == 5
+}
+
+test "head of a match" {
+    provide Alloc = Heap {}
+    let all: Vec<String> = [name_of("x")]
+    let n = match find(all, name_of("x")) { Some(s) => s.len, None => 0 }
+    expect n > 3
+}
+
+test "else" {
+    provide Alloc = Heap {}
+    let all: Vec<String> = [name_of("x")]
+    let s = find(all, name_of("y")) else { "none" }
+    expect s == "none"
+}
+
+test "in a loop" {
+    provide Alloc = Heap {}
+    let all: Vec<String> = [name_of("x")]
+    var last = ""
+    for i in 0..4 { last = find(all, name_of("x")) else { "" } }
+    expect last.len > 3
+}
+
+test "pick" {
+    provide Alloc = Heap {}
+    let a = name_of("a")
+    let s = pick(a, name_of("b"))
+    expect s.len > 3
+    expect pick(a, name_of("c")).len > 3
+}
+
+test "nested pick" {
+    provide Alloc = Heap {}
+    let a = name_of("a")
+    let s = pick(pick(a, name_of("b")), name_of("c"))
+    expect s.len > 3
+}
+
+test "shown" {
+    provide Alloc = Heap {}
+    let a = name_of("a")
+    let s = shown(a, name_of("b"))
+    expect s.n > 3
+}
+
+test "struct literal" {
+    provide Alloc = Heap {}
+    let a = name_of("a")
+    let s = Shown { t: pick(a, name_of("b")), n: name_of("c").len }
+    expect s.n > 3
+}
+
+test "methods" {
+    provide Alloc = Heap {}
+    let t = table()
+    expect look(t) is Some(_)
+    expect look_early(t, true) is Some(_)
+    expect look_early(t, false) is None
+    expect look_question(t) is Some(_)
+    expect look_match(t).len > 3
+    expect look_let(t).len > 3
+    expect look_if(t).len > 3
+}
+
+test "chain" {
+    provide Alloc = Heap {}
+    let t = table()
+    expect (t.get(name_of("x")) else { "" }).len > 3
+    expect table().first().len > 3
+    expect table().get(name_of("x")) is Some(_)
+}
+
+test "a temporary table" {
+    provide Alloc = Heap {}
+    let n = (table().get(name_of("x")) else { "" }).len
+    expect n > 3
+}
+
+test "mut" {
+    provide Alloc = Heap {}
+    var t = table()
+    t.set(name_of("q"))
+    expect has(t.all, name_of("q"))
+}
+
+test "slices" {
+    provide Alloc = Heap {}
+    let a = [1u8, 2, 3, 4].to_vec()
+    let i = first_of(a, [3u8, 4].to_vec())
+    expect i.len == 1
+}
+
+fn first_of(a: [u8], b: [u8]) -> [u8] {
+    for i in 0..a.len { if a[i] == b[0] { return a[i..i + 1] } };
+    a[0..0]
+}
+
+struct Node { name: String, rest: Vec<Node> }
+
+fn lookup(n: Node, k: str) -> str? {
+    if n.name == k { return Some(n.name) };
+    for r in n.rest { if lookup(r, k) is Some(s) { return Some(s) } };
+    None
+}
+
+fn even(all: Vec<String>, k: str, n: i64) -> str {
+    if n == 0 { all[0] } else { odd(all, k, n - 1) }
+}
+
+fn odd(all: Vec<String>, k: str, n: i64) -> str {
+    if n == 0 { all[0] } else { even(all, k, n - 1) }
+}
+
+fn fixed(a: str, b: str) -> str { if a.len > b.len { "longer" } else { "shorter" } }
+
+fn found(n: Node) -> str?
+    needs Alloc
+{
+    lookup(n, name_of("x"))
+}
+
+fn told(a: str) -> str
+    needs Alloc
+{
+    fixed(a, name_of("x"))
+}
+
+fn each(n: i64) -> str
+    needs Alloc
+{
+    let all = [name_of("x")];
+    var last = "";
+    for i in 0..n { let k = name_of("x"); last = fixed(k, "") };
+    last
+}
+
+test "a function that calls itself" {
+    provide Alloc = Heap {}
+    let n = Node { name: name_of("a"), rest: [Node { name: name_of("x"), rest: [] }] }
+    expect found(n) is Some(_)
+    expect told("a") == "shorter"
+    expect each(3) == "longer"
+}
+
+test "in a closure and in a branch" {
+    provide Alloc = Heap {}
+    let all: Vec<String> = [name_of("x")]
+    let f = |k: str| find(all, name_of(k)) is Some(_)
+    expect f("x")
+    expect !f("y")
+    for i in 0..3 {
+        if i == 1 { continue }
+        let v = if i == 2 { find(all, name_of("x")) } else { find(all, name_of("z")) }
+        expect (v is Some(_)) == (i == 2)
+        if find(all, name_of("x")) is Some(s) && s.len > 1000 { break }
+    }
+}
+
+fn leaves(all: Vec<String>, n: i64) -> i64
+    needs Alloc
+    fails str
+{
+    let a = picked(find(all, name_of("x")), n)? + picked(find(all, name_of("y")), n - 1)?
+    a
+}
+
+fn picked(v: str?, n: i64) -> i64
+    fails str
+{
+    if n == 0 { fail "no" };
+    if v is Some(s) { s.len as i64 } else { 0 }
+}
+
+test "a way out in the middle" {
+    provide Alloc = Heap {}
+    let all: Vec<String> = [name_of("x")]
+    expect (leaves(all, 5) catch { _ => 0 }) > 3
+    expect (leaves(all, 0) catch { _ => 7 }) == 7
+    expect (leaves(all, 1) catch { _ => 7 }) == 7
+}
+
+struct Row { id: u32, name: String }
+
+enum Mistake { Missing { what: str }, Late { at: usize } }
+
+fn row(text: str) -> Row
+    needs Alloc
+    fails Mistake
+{
+    let id = text.len as u32
+    if text.ends_with("0") { fail Missing { what: "a name" } }
+    item(text, 3)?
+    Row { id, name: text.to_string() }
+}
+
+fn item(text: str, deep: u32) -> u32
+    fails Mistake
+{
+    if deep == 0 { return leaf(text)? }
+    list(text, deep - 1)?
+}
+
+fn list(text: str, deep: u32) -> u32
+    fails Mistake
+{
+    if text.ends_with("1") { fail Late { at: text.len } }
+    item(text, deep)?
+}
+
+fn leaf(text: str) -> u32
+    fails Mistake
+{
+    if text.ends_with("2") { fail Missing { what: "a leaf" } }
+    7
+}
+
+fn kind_of(text: str) -> str { if text.ends_with("1") { "one" } else { "other" } }
+
+fn row_of(k: u32) -> Row
+    needs Alloc
+    fails Mistake
+{
+    row(name_of("{k}"))?
+}
+
+test "errors that look at nothing" {
+    provide Alloc = Heap {}
+    var told: Vec<str> = []
+    for k in 0..4u32 {
+        match try row_of(k) {
+            Ok(r) => told.push(if r.name.len as u32 == r.id { "fine" } else { "wrong" })
+            Err(Missing { what }) => told.push(what)
+            Err(Late { at }) => told.push(if at > 9 { "late" } else { "wrong" })
+        }
+    }
+    expect told == ["a name", "late", "a leaf", "fine"]
+    let kind = kind_of(name_of("1"))
+    expect kind == "one"
+}
+
+@derive(Json)
+struct Written { id: u32, name: String }
+
+fn written(k: u32) -> String
+    needs Alloc
+{
+    if k == 1 {
+        "[1, 2, 3, 4, 5, 6, 7, 8, 9]".to_string()
+    } else {
+        (Written { id: k, name: name_of("w") }).to_json()
+    }
+}
+
+fn read_back(k: u32) -> Written
+    needs Alloc
+    fails JsonError
+{
+    parse<Written>(written(k))?
+}
+
+test "json that is read out of what was just written" {
+    provide Alloc = Heap {}
+    var ids = 0
+    for k in 0..3u32 {
+        match try read_back(k) {
+            Ok(w) => ids += w.id
+            Err(e) => { expect e is Unexpected { .. } && k == 1 }
+        }
+    }
+    expect ids == 2
+}
+
+fn of_branches(n: u32) -> usize
+    needs Alloc
+{
+    let t = if n % 3 == 0 { "none" } else if n % 3 == 1 { name_of("one") } else { names("two")[1] }
+    let u = match n % 4 {
+        0 => "nought"
+        1 => {
+            let m = name_of("own")
+            if m.len == n as usize { return 0 }
+            find(names("three"), m).map(|s| s.to_string()) else { name_of("else") }
+        }
+        2 => { { name_of("deep").trim() } }
+        _ => "other"
+    }
+    let v = {
+        provide Alloc = Heap {}
+        let inner = name_of("inner")
+        if inner.len > 3 { "long" } else { "short" }
+    }
+    t.len + u.len + v.len
+}
+
+test "values of branches" {
+    provide Alloc = Heap {}
+    var sum = 0
+    for n in 0..12u32 { sum += of_branches(n) }
+    let shown = if sum > 3 { name_of("shown") } else { "" }
+    expect shown.ends_with("shown")
+    var k = 0
+    while (if k % 2 == 0 { name_of("even") } else { "odd" }).len > k * 9 { k += 1 }
+    expect k > 0
+}

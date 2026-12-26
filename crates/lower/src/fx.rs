@@ -225,6 +225,7 @@ pub struct MadeInBranch {
     pub e: ExprId,
     pub made: Var,
     pub value: Bind,
+    pub changes: bool,
 }
 
 pub enum Scope {

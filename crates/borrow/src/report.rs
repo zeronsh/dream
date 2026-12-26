@@ -362,14 +362,37 @@ impl<'a> Checker<'a> {
         }
         if let Token::Loan { .. } = self.s.tokens.all[t as usize]
             && let Some(callee) = self.fails_from_anywhere(e)
+            && self.is_told_by_its_signature(e)
             && let [d] = &mut self.diags[known..]
         {
             d.notes.push(format!("or say in the signature of `{callee}` what its error looks at: `fails .. from ()` when it only holds texts that are written in the program"));
         }
     }
-    fn fails_from_anywhere(&self, e: ExprId) -> Option<Symbol> {
-        let ExprKind::Propagate { call, .. } = self.b.exprs[e].kind else { return None };
+    pub fn report_result_escape(&mut self, t: u32, slot: usize, e: ExprId) {
+        let known = self.diags.len();
+        self.report_escape(t, slot, self.result_span(e), "the result");
+        if let Token::Loan { root, .. } = self.s.tokens.all[t as usize]
+            && !self.is_body_local(root)
+            && let Some(def) = self.callee_of(self.value_of(e))
+            && self.is_told_by_its_signature(e)
+            && self.p.sig(def).params.first().is_some_and(|q| q.name == sym::SELF_VALUE)
+            && Origin::of(&self.p.sig(def).from, Origin::RESULT).is_none()
+            && let [d] = &mut self.diags[known..]
+        {
+            d.notes.push(format!("or say in the signature of `{}` that its result looks at nothing but its object: `from self`", self.p.defs[def].name));
+        }
+    }
+    fn callee_of(&self, e: ExprId) -> Option<DefId> {
+        let call = if let ExprKind::Propagate { call, .. } = self.b.exprs[e].kind { call } else { e };
         let ExprKind::Call { callee: Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. }, .. } = self.b.exprs[call].kind else { return None };
+        Some(def)
+    }
+    fn is_told_by_its_signature(&self, e: ExprId) -> bool {
+        self.callee_of(self.value_of(e)).is_some_and(|def| !crate::shown::tells_by_its_body(self.p, def))
+    }
+    fn fails_from_anywhere(&self, e: ExprId) -> Option<Symbol> {
+        let ExprKind::Propagate { .. } = self.b.exprs[e].kind else { return None };
+        let def = self.callee_of(e)?;
         let sig = self.p.sig(def);
         let has_views = sig.params.iter().any(|q| q.ty.any(&mut |t| matches!(t.kind(), TyKind::Str | TyKind::Slice(_) | TyKind::View(_) | TyKind::Adt(..))));
         (has_views && Origin::of(&sig.from, Origin::ERROR).is_none()).then(|| self.p.defs[def].name)

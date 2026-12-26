@@ -638,6 +638,32 @@ fn a_callback_that_a_package_begins_to_run_on_another_thread_is_judged_where_it_
 }
 
 #[test]
+fn a_result_that_begins_to_look_into_another_argument_is_judged_where_the_function_is_called() {
+    let p = Place::new("looks-into");
+    let core = |result: &str, error: &str| p.package("core", &format!("pub fn pick(all: str, key: str) -> str fails str {{\n    if key.len == 0 {{ fail {error} }}\n    {result}\n}}\n\n{CORE}"));
+    p.package("web", &format!("use core.pick\n\npub fn picked(all: str, key: str) -> str fails str {{ pick(all, key)? }}\n\n{WEB}"));
+    p.write("apps/desk/main.dream", "use web.picked\nuse std.alloc.Heap\n\nfn key(n: u32) -> String\n    needs Alloc\n{\n    \"key {n}\".to_string()\n}\n\nfn found(all: str) -> str\n    needs Alloc\n    fails str\n{\n    picked(all, key(1))?\n}\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    Out.println(try found(\"all\") catch e { e })\n}\n");
+    git(&p.folder, &["init", "-q"]);
+    p.write(".gitignore", ".dream\n");
+    core("all", "\"none\"");
+    git(&p.folder, &["add", "-A"]);
+    git(&p.folder, &["commit", "-q", "-m", "x"]);
+    git(&p.folder, &["tag", "core-v0.1.0"]);
+    git(&p.folder, &["tag", "web-v0.1.0"]);
+    for _ in 0..2 {
+        core("all", "\"none\"");
+        p.succeeds("", &["build", "."]);
+        assert_eq!(p.runs("desk"), "all\n");
+        p.succeeds("", &["compare"]);
+        for (result, error, what) in [("if all.len > key.len { all } else { key }", "\"none\"", "the result"), ("all", "key", "the error")] {
+            core(result, error);
+            p.fails("", &["build", "."], &["E0504", "apps/desk/main.dream:14:", &format!("{what} would point into `this temporary value`")]);
+            p.fails("", &["compare"], &["fn core.pick", "fn web.picked", &format!("{what} looks into `key`")]);
+        }
+    }
+}
+
+#[test]
 fn types_of_two_modules_with_one_name_are_not_taken_for_each_other() {
     let p = Place::new("two-of-a-name");
     p.package("core", &format!("use std.pack.Pack\n\n@derive(Pack)\npub struct Price {{ pub cents: u32 }}\n\n{CORE}"));
