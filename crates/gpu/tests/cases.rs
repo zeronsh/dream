@@ -1579,3 +1579,37 @@ b0:
 ",
     );
 }
+
+#[test]
+fn a_known_place_below_nothing_is_counted_in_bytes() {
+    agrees(
+        "func @main(v0: ptr align 4) -> i64 export {
+  slot s0 128 align 4
+b0:
+  v1 = slotaddr s0+0
+  v2 = iconst.i64 128
+  memcopy v1, v0, v2 align 4
+  v3 = iconst.i32 -38
+  jump b1(v3)
+b1(v4: i32):
+  v5 = iconst.i32 31
+  v6 = and v4, v5
+  v7 = sext.i64 v6
+  v8 = sext.i64 v4
+  v9 = sub v8, v7
+  v10 = addr v1 + v9 * 1 + 152
+  v11 = load.i32 v10 + 0 align 4
+  v12 = add v11, v4
+  store v12, v10 + 0 align 4
+  v13 = iconst.i32 1
+  v14 = add v4, v13
+  v15 = iconst.i32 -32
+  v16 = cmp.ne v14, v15
+  br v16, b1(v14), b2
+b2:
+  v17 = load.i64 v1 + 88 align 4
+  ret v17
+}
+",
+    );
+}

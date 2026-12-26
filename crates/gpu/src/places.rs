@@ -26,10 +26,6 @@ pub struct Places {
     pub lost: IndexVec<Value, bool>,
 }
 
-fn whole_words(f: &Function, index: Value, scale: u32) -> bool {
-    scale % 4 == 0 || f.as_iconst(index).is_some_and(|k| k.wrapping_mul(scale as i64) % 4 == 0)
-}
-
 impl Places {
     pub fn find(f: &Function) -> Places {
         Places::among(f, &[])
@@ -84,7 +80,7 @@ impl Places {
                 let v = node.first;
                 changed |= match node.op {
                     Inst::Addr { base, index, scale, disp } => {
-                        let words = disp % 4 == 0 && (index.is_none() || whole_words(f, index, scale));
+                        let words = disp % 4 == 0 && (index.is_none() || scale % 4 == 0);
                         self.join(v, base, !words)
                     }
                     Inst::Select(_, x, y) => self.join(v, x, false) | self.join(v, y, false),

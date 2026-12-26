@@ -214,10 +214,6 @@ impl Words<'_> {
             }
         }
     }
-    pub fn shift_pair(&mut self, op: BinOp, a: Pair, by: i64) -> Pair {
-        let by = self.int(by);
-        self.shift64(op, a, by)
-    }
     pub fn shift64(&mut self, op: BinOp, a: Pair, by: Value) -> Pair {
         let five = self.with(BinOp::And, by, 31);
         let rest = self.with(BinOp::Xor, five, 31);

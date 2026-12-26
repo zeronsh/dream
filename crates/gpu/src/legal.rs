@@ -781,13 +781,7 @@ impl Legal<'_> {
         let mut own = self.place_as(base, r);
         if index.is_some() {
             let k = self.low(index);
-            let step = if in_bytes || scale % 4 == 0 {
-                self.s.with(BinOp::Mul, k, unit(scale as i64))
-            } else {
-                let (index, zero, scale) = (self.pair(index), self.s.int(0), self.s.int(scale as i64));
-                let whole = self.s.mul64(index, (scale, zero));
-                self.s.shift_pair(BinOp::LShr, whole, 2).0
-            };
+            let step = self.s.with(BinOp::Mul, k, unit(scale as i64));
             own.lo = self.s.add(own.lo, step);
         }
         if disp != 0 {
