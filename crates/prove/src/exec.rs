@@ -2703,7 +2703,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         let info = self.o.sh.info(def);
         if !info.deterministic || !self.o.runs(def, targs) {
-            return self.o.fresh(ty, sym::EMPTY);
+            return if self.o.gives_the_same_again(def, targs) { self.o.call(def, targs, vals, ty) } else { self.o.fresh(ty, sym::EMPTY) };
         }
         if let Some((t, im)) = self.o.sh.comparison_impl(def)
             && let Some(v) = self.o.comparison(t, p.defs[def].name, im.ty.subst(targs), vals)

@@ -45,6 +45,7 @@ pub struct FnInfo {
     pub acts: bool,
     pub varies: bool,
     pub still: bool,
+    pub steady_in_all: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -292,7 +293,8 @@ impl<'p> Shared<'p> {
             let touch = touch(op);
             return FnInfo { deterministic: steady(op), acts: touch == Touch::Acts, varies: matches!(touch, Touch::Acts | Touch::Varies), still: !changes_contents(op), ..FnInfo::default() };
         }
-        let Some(b) = self.p.body(d) else { return FnInfo::default() };
+        let others_are_steady = self.others_are_steady(d);
+        let Some(b) = self.p.body(d) else { return FnInfo { steady_in_all: others_are_steady, ..FnInfo::default() } };
         let mut reach = Reach { sh: self, target: d, seen: FxHashSet::default(), recursive: false, doing: Doing::default() };
         reach.visit(d);
         let doing = reach.doing;
@@ -308,7 +310,11 @@ impl<'p> Shared<'p> {
         let heavy = !folded && cost > HEAVY && self.comparison_impl(d).is_none();
         let acts = doing.acts || doing.shared && doing.writes;
         let steps = inline && sig.flavor != FnFlavor::Ghost && b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. } | StmtKind::Expr(_)));
-        FnInfo { deterministic, inline, steps, recursive: reach.recursive, heavy, folded, cost: if steps { 0 } else if heavy || folded { 1 } else { cost as u32 }, acts, varies: acts || doing.varies || doing.shared && doing.reads, still: !doing.stirs }
+        FnInfo { deterministic, inline, steps, recursive: reach.recursive, heavy, folded, cost: if steps { 0 } else if heavy || folded { 1 } else { cost as u32 }, acts, varies: acts || doing.varies || doing.shared && doing.reads, still: !doing.stirs, steady_in_all: others_are_steady && deterministic }
+    }
+    fn others_are_steady(&self, method: DefId) -> bool {
+        let trait_ = self.p.defs[method].parent;
+        self.p.traits.contains_key(&trait_) && ![self.ids.eq, self.ids.ord].contains(&trait_) && self.in_all_impls(method, true).iter().all(|d| *d == method || self.info(*d).deterministic)
     }
     fn shows_what_is_made_early(&self, d: DefId, b: &Body) -> bool {
         let mut reach = Reach { sh: self, target: d, seen: FxHashSet::default(), recursive: false, doing: Doing::default() };
@@ -501,8 +507,12 @@ impl<'p> Shared<'p> {
         if [self.ids.eq, self.ids.ord].contains(&trait_) {
             return Arc::new([]);
         }
-        note(Read::around(trait_));
         let any = !matches!(args[0].kind(), TyKind::Param(..) | TyKind::Assoc { .. }) || !dream_sema::resolve::is_operator(self.p, trait_);
+        self.in_all_impls(method, any)
+    }
+    fn in_all_impls(&self, method: DefId, any: bool) -> Arc<[DefId]> {
+        let trait_ = self.p.defs[method].parent;
+        note(Read::around(trait_));
         if let Some(known) = self.runs.read().unwrap().get(&(method, any)) {
             return known.clone();
         }

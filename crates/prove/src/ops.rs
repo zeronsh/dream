@@ -1476,16 +1476,20 @@ impl<'p> Ops<'p> {
         self.order(t, true)?;
         Some(self.ordered(op, a[0], a[1], t))
     }
+    fn compares_steadily_with(&self, def: DefId, targs: Tys) -> bool {
+        let Some(sig) = self.sh.p.fns.get(&def).filter(|_| !targs.is_empty()) else { return true };
+        self.orders_given(&sig.generics.bounds, targs).is_some_and(|all| all.into_iter().all(|(t, _)| self.sh.compares_steadily(self.bare(t))))
+    }
+    pub fn gives_the_same_again(&self, method: DefId, targs: Tys) -> bool {
+        !self.raw && !self.sh.p.services.contains_key(&self.sh.p.defs[method].parent) && self.sh.info(method).steady_in_all && self.compares_steadily_with(method, targs)
+    }
     pub fn runs(&self, def: DefId, targs: Tys) -> bool {
         let p = self.sh.p;
         let (parent, name) = (p.defs[def].parent, p.defs[def].name);
         if p.services.contains_key(&parent) {
             return false;
         }
-        if let Some(sig) = p.fns.get(&def)
-            && !targs.is_empty()
-            && !self.orders_given(&sig.generics.bounds, targs).is_some_and(|all| all.into_iter().all(|(t, _)| self.sh.compares_steadily(self.bare(t))))
-        {
+        if !self.compares_steadily_with(def, targs) {
             return false;
         }
         let Some(t) = p.traits.get(&parent) else { return true };

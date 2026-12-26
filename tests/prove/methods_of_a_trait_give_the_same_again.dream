@@ -1,0 +1,57 @@
+trait Tree { fn next(self, n: u32) -> u32 }
+struct Doc<T> { tree: view T }
+
+impl<T: Tree> Doc<T> {
+    fn walk(self, n: u32) -> u32
+        ensures self.tree.next(n) == 0 implies result == 0
+    {
+        let next = self.tree.next(n)
+        if next != 0 { return next }
+        0
+    }
+}
+
+struct Own<T> { tree: T }
+
+fn direct<T: Tree>(t: T, n: u32) -> u32
+    ensures t.next(n) == 0 implies result == 0
+{
+    let next = t.next(n)
+    if next != 0 { return next }
+    0
+}
+
+impl<T: Tree> Own<T> {
+    fn walk(self, n: u32) -> u32
+        ensures self.tree.next(n) == 0 implies result == 0
+    {
+        let next = self.tree.next(n)
+        if next != 0 { return next }
+        0
+    }
+}
+
+fn seen<T: Tree>(t: view T, n: u32) -> u32
+    ensures t.next(n) == 0 implies result == 0
+{
+    let next = t.next(n)
+    if next != 0 { return next }
+    0
+}
+
+fn twice<T: Tree>(t: view T, n: u32) {
+    let a = t.next(n)
+    let b = t.next(n)
+    assert a == b
+}
+
+struct Three {}
+impl Tree for Three { fn next(self, n: u32) -> u32 { n / 3 } }
+
+fn of_doc(d: Doc<Three>, n: u32) -> u32
+    ensures result == d.tree.next(n)
+{
+    d.tree.next(n)
+}
+
+fn main() {}

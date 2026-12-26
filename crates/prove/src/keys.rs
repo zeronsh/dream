@@ -280,7 +280,7 @@ fn close(sh: &Shared, paths: &[Hash128], own: &[(Node, Own, Reads)], nodes: &[(N
             return Alone { hash: *hash, met };
         }
         let info = sh.info(n.0);
-        let known = info.deterministic as u32 | (info.inline as u32) << 1 | (info.recursive as u32) << 2 | (info.acts as u32) << 3 | (info.varies as u32) << 4 | (info.heavy as u32) << 5 | (info.folded as u32) << 6 | (info.still as u32) << 7 | (info.steps as u32) << 8;
+        let known = info.deterministic as u32 | (info.inline as u32) << 1 | (info.recursive as u32) << 2 | (info.acts as u32) << 3 | (info.varies as u32) << 4 | (info.heavy as u32) << 5 | (info.folded as u32) << 6 | (info.still as u32) << 7 | (info.steps as u32) << 8 | (info.steady_in_all as u32) << 9;
         Alone { hash: StableHasher::default().hash(*hash).u32(known).finish(), met }
     });
     const CLOSED: u32 = u32::MAX;

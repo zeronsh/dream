@@ -39,6 +39,7 @@ false_bits_that_add_up 4373
 false_calls_in_places 4009
 false_changes 8837
 false_choices_bits_and_places 6074
+false_methods_that_give_something_else 3233
 false_numbers_lists_and_variants 4386
 false_products 47027646
 false_quotients_and_bits 2360
@@ -60,6 +61,7 @@ loops 560946
 loops_change_vectors_in_fields 82
 many_invariants_in_a_loop 11240
 masks_of_one_word 140222
+methods_of_a_trait_give_the_same_again 0
 names_in_laws 7721
 numbers_that_fit_no_word 89387
 on_another_path 3170
