@@ -301,13 +301,15 @@ impl Evaluator<'_> {
             return t.clone();
         }
         let names: Vec<(usize, Symbol)> = (t.lo as usize..t.hi as usize)
-            .filter(|&i| {
+            .filter_map(|i| {
                 let x = &t.rc.tokens[i];
-                let is_inner = i > t.lo as usize && t.rc.tokens[i - 1].kind == TokenKind::Dot;
+                if x.kind != TokenKind::Ident || i > t.lo as usize && t.rc.tokens[i - 1].kind == TokenKind::Dot {
+                    return None;
+                }
                 let name = x.sym();
-                x.kind == TokenKind::Ident && !is_inner && !name.as_str().contains('#') && !crate::settle::primitive(name.as_str()) && !scope.generics.contains(&name) && self.world.lookup(home, name).is_some()
+                let is_of_home = !name.as_str().contains('#') && !crate::settle::primitive(name.as_str()) && !scope.generics.contains(&name) && self.world.lookup(home, name).is_some();
+                is_of_home.then_some((i, name))
             })
-            .map(|i| (i, t.rc.tokens[i].sym()))
             .collect();
         if names.is_empty() {
             return t.clone();
