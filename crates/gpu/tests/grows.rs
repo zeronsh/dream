@@ -344,3 +344,62 @@ fn random_loops_that_grow_leave_nothing_open() {
 fn random_loops_that_grow_run_on_a_card() {
     loops_agree(&[Engine::Vulkan, Engine::Direct], 150);
 }
+
+fn blended(sink: &str) -> String {
+    format!(
+        "func @main(v0: ptr) -> i64 export {{
+b0:
+  v40 = load.i32 v0 + 8 align 4
+  v41 = iconst.i32 1
+  v42 = and v40, v41
+  v43 = zext.i64 v42
+  v44 = addr v0 + v43 * 4
+  v1 = load.f32 v44 + 0 align 4
+  v2 = load.f32 v0 + 4 align 4
+  v3 = ffloor v1
+  v4 = fsub v1, v3
+  v5 = fptosi.i32 v3
+  v6 = iconst.i32 31
+  v7 = mul v5, v6
+  v8 = iconst.i32 1
+  v9 = and v7, v8
+  v10 = iconst.i32 0
+  v11 = cmp.eq v9, v10
+  v12 = fneg v4
+  v13 = select v11, v4, v12
+  v14 = sitofp.f32 v7
+  v15 = fmul v14, v4
+  v16 = fadd v13, v15
+{sink}  v30 = addr v0 + 80
+  store v16, v30 + 0 align 4
+  v31 = zext.i64 v40
+  ret v31
+}}
+"
+    )
+}
+
+#[test]
+fn whether_it_is_a_number_is_not_asked_where_the_result_is_none_anyway() {
+    const U_LESS_EQUAL: u32 = 178;
+    let sinks = [
+        ("", false),
+        ("  v20 = addr v0 + 64\n  store v7, v20 + 0 align 4\n", true),
+        ("  v20 = fadd v14, v2\n  v21 = addr v0 + 64\n  store v20, v21 + 0 align 4\n", true),
+        ("  v19 = fcmp.olt v15, v2\n  v20 = select v19, v8, v10\n  v21 = addr v0 + 64\n  store v20, v21 + 0 align 4\n", false),
+        ("  v19 = fcmp.olt v14, v4\n  v20 = select v19, v8, v10\n  v21 = addr v0 + 64\n  store v20, v21 + 0 align 4\n", true),
+        ("  v20 = select v11, v4, v2\n  v21 = addr v0 + 64\n  store v20, v21 + 0 align 4\n", true),
+        ("  v20 = addr v0 + 128\n  v21 = zext.i64 v9\n  v22 = addr v20 + v21 * 4\n  v23 = load.i32 v22 + 0 align 4\n  v24 = addr v0 + 64\n  store v23, v24 + 0 align 4\n", true),
+    ];
+    for (sink, is_asked) in sinks {
+        let text = blended(sink);
+        let m = read(&text);
+        let Code::Words(made) = common::written(&text, &Target::Vulkan(Vulkan::default()), Way::Optimized) else { unreachable!() };
+        assert_eq!(common::orders(&made).filter(|o| *o == U_LESS_EQUAL).count(), is_asked as usize, "{text}");
+        let all: Vec<[f32; 4]> = edges().iter().flat_map(|x| [[*x, 3.0, 0.0, 0.0], [*x, -0.5, 0.0, 0.0]]).collect();
+        agrees_for(&text, &m, &all, &[Engine::Strict, Engine::Vulkan]);
+        if sink.is_empty() {
+            agrees_for(&text, &m, &all, &[Engine::Chrome]);
+        }
+    }
+}

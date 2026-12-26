@@ -1636,7 +1636,11 @@ impl Writer<'_> {
                             Wgsl if signed => {
                                 let near = format!("u32(i32({x}))");
                                 let near = if s.whole.at_most.contains(&i) { near } else { format!("select({near}, 2147483647u, {x} >= 2147483648.0f)") };
-                                format!("select({near}, 0u, (bitcast<u32>({x}) & 2147483647u) > 2139095040u)")
+                                if s.whole.numbers.contains(&i) {
+                                    near
+                                } else {
+                                    format!("select({near}, 0u, (bitcast<u32>({x}) & 2147483647u) > 2139095040u)")
+                                }
                             }
                             Wgsl if s.whole.at_most.contains(&i) => format!("u32(max({x}, 0.0f))"),
                             Wgsl => format!("select(u32(max({x}, 0.0f)), 4294967295u, {x} >= 4294967296.0f)"),

@@ -3,6 +3,7 @@ use crate::module::{Does, Kind, Module, Note, O, Shape as Of, V};
 use crate::sealed::{Part, container};
 use crate::shader::{Access, Home, How, Input, Output, Seat, Shader, Stage, no_such};
 use crate::shapes::At;
+use crate::sure::Fit;
 use dream_base::{FxHashMap, Span};
 use dream_ir::{BinOp, Block, CastOp, Cc, Def, Fcc, Function, Inst, InstId, RmwOp, Term, Type, UnOp, Value};
 
@@ -953,7 +954,7 @@ impl Writer<'_> {
                     CastOp::Bitcast => self.seen_as(x, from, to),
                     CastOp::UiToFp => self.cast(5, x, Type::F32),
                     CastOp::SiToFp => self.cast(6, x, Type::F32),
-                    CastOp::FpToSi | CastOp::FpToUi => self.whole(x, o == CastOp::FpToSi),
+                    CastOp::FpToSi | CastOp::FpToUi => self.whole(x, s.whole.fit(i, o)),
                     _ => return Err(no_such(&node.op)),
                 }
             }
@@ -988,16 +989,24 @@ impl Writer<'_> {
         let size = self.binary(10, bits, most);
         self.compare(if is { 37 } else { 34 }, size, endless)
     }
-    fn whole(&mut self, x: V, signed: bool) -> V {
+    fn whole(&mut self, x: V, fit: Fit) -> V {
+        let signed = fit.signed;
         let how = if signed { 4 } else { 3 };
+        if fit.is_proven {
+            return self.cast(how, x, Type::I32);
+        }
         let (low, high, limit, most) = if signed { (-2147483648.0f32, 2147483520.0f32, 2147483648.0f32, i32::MAX as u32) } else { (0.0, 4294967040.0, 4294967296.0, u32::MAX) };
         let (low, high, limit, most) = (self.m.number(low.to_bits()), self.m.number(high.to_bits()), self.m.number(limit.to_bits()), self.m.word(most));
         let near = self.either(op::FMAX, x, low);
         let near = self.either(op::FMIN, near, high);
         let r = self.cast(how, near, Type::I32);
-        let over = self.compare(3, x, limit);
-        let r = self.choose(over, most, r);
-        if !signed {
+        let r = if fit.is_below {
+            r
+        } else {
+            let over = self.compare(3, x, limit);
+            self.choose(over, most, r)
+        };
+        if !signed || fit.is_number {
             return r;
         }
         let same = self.is_number(x, true);

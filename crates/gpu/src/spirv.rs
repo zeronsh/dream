@@ -2,6 +2,7 @@ use crate::legal::Refusal;
 use crate::near::{Join, Near};
 use crate::shader::{Access, Home, How, Input, Output, Seat, Shader, Stage, no_such};
 use crate::shapes::{At, Shape};
+use crate::sure::Fit;
 use crate::past::heads_that_may_begin_at_the_last_numbers;
 use crate::tree::{Cond, Step};
 use dream_base::FxHashMap;
@@ -1452,7 +1453,7 @@ impl Writer<'_> {
     fn wholes(&mut self, i: InstId) -> Result<(), Refusal> {
         let s = self.s;
         let of = |i: InstId| match s.f.insts[i].op {
-            Inst::Cast(o @ (CastOp::FpToSi | CastOp::FpToUi), _, x) => Some((s.f.insts[i].first, x, o == CastOp::FpToSi, s.whole.words.contains(&i))),
+            Inst::Cast(o @ (CastOp::FpToSi | CastOp::FpToUi), _, x) => Some((s.f.insts[i].first, x, s.whole.fit(i, o))),
             _ => None,
         };
         let insts = &s.f.blocks[self.run].insts;
@@ -1462,16 +1463,17 @@ impl Writer<'_> {
         let (word, bit, real) = (self.ty(Type::I32), self.ty(Type::B1), self.ty(Type::F32));
         let mut asked = vec![];
         let mut fits = 0;
-        for (v, x, signed, is_proven) in all {
+        for (v, x, fit) in all {
+            let signed = fit.signed;
             self.whole_already.push(v);
             let mut x = self.value(x)?;
-            if is_proven {
+            if fit.is_proven {
                 let r = self.make(if signed { op::CONVERT_F_TO_S } else { op::CONVERT_F_TO_U }, word, &[x]);
                 self.bind(v, r);
                 continue;
             }
             if s.f.blocks[self.run].cold {
-                let r = self.whole(x, signed, word, bit, real);
+                let r = self.whole(x, fit, word, bit, real);
                 self.bind(v, r);
                 continue;
             }
@@ -1485,7 +1487,7 @@ impl Writer<'_> {
             let limit = self.real(limit.to_bits());
             let is_near = self.make(op::F_LESS, bit, &[size, limit]);
             fits = if fits == 0 { is_near } else { self.make(op::LOGICAL_AND, bit, &[fits, is_near]) };
-            asked.push((v, x, signed));
+            asked.push((v, x, fit));
         }
         if asked.is_empty() {
             return Ok(());
@@ -1494,10 +1496,10 @@ impl Writer<'_> {
         self.code(op::SELECTION_MERGE, &[after, 0]);
         self.end(op::BRANCH_CONDITIONAL, &[fits, near, far]);
         self.start(near);
-        let quick: Vec<Id> = asked.iter().map(|(_, x, signed)| self.make(if *signed { op::CONVERT_F_TO_S } else { op::CONVERT_F_TO_U }, word, &[*x])).collect();
+        let quick: Vec<Id> = asked.iter().map(|(_, x, fit)| self.make(if fit.signed { op::CONVERT_F_TO_S } else { op::CONVERT_F_TO_U }, word, &[*x])).collect();
         self.end(op::BRANCH, &[after]);
         self.start(far);
-        let slow: Vec<Id> = asked.iter().map(|(_, x, signed)| self.whole(*x, *signed, word, bit, real)).collect();
+        let slow: Vec<Id> = asked.iter().map(|(_, x, fit)| self.whole(*x, *fit, word, bit, real)).collect();
         self.end(op::BRANCH, &[after]);
         self.start(after);
         let made: Vec<Id> = quick.iter().zip(&slow).map(|(a, b)| self.make(op::PHI, word, &[*a, near, *b, far])).collect();
@@ -1506,14 +1508,19 @@ impl Writer<'_> {
         }
         Ok(())
     }
-    fn whole(&mut self, x: Id, signed: bool, word: Id, bit: Id, real: Id) -> Id {
+    fn whole(&mut self, x: Id, fit: Fit, word: Id, bit: Id, real: Id) -> Id {
+        let signed = fit.signed;
         let (low, high, limit, most) = if signed { (-2147483648.0f32, 2147483520.0f32, 2147483648.0f32, i32::MAX as u32) } else { (0.0, 4294967040.0, 4294967296.0, u32::MAX) };
         let (low, high, limit, most) = (self.real(low.to_bits()), self.real(high.to_bits()), self.real(limit.to_bits()), self.word(most));
         let near = self.lib(ext::N_CLAMP, real, &[x, low, high]);
         let r = self.make(if signed { op::CONVERT_F_TO_S } else { op::CONVERT_F_TO_U }, word, &[near]);
-        let over = self.make(op::F_GREATER_EQUAL, bit, &[x, limit]);
-        let r = self.make(op::SELECT, word, &[over, most, r]);
-        if !signed {
+        let r = if fit.is_below {
+            r
+        } else {
+            let over = self.make(op::F_GREATER_EQUAL, bit, &[x, limit]);
+            self.make(op::SELECT, word, &[over, most, r])
+        };
+        if !signed || fit.is_number {
             return r;
         }
         let same = if self.v.keeps_nan { self.make(op::F_EQUAL, bit, &[x, x]) } else { self.is_number(x, true, word, bit) };

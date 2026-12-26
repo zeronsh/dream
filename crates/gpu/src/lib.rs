@@ -25,6 +25,7 @@ mod module;
 mod lent;
 mod near;
 mod numbers;
+mod odd;
 mod once;
 mod own;
 mod past;
@@ -399,6 +400,9 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
     past::ask_what_ends_past_the_words(f);
     numbers::carry_as_numbers(f);
     ends::end_where_it_is_left(f);
+    if !matches!(to, Target::Text(_)) {
+        ends::end_where_nothing_follows(f);
+    }
     sure::ask_before_the_sum(f);
     checks::either(f, bounds::asks_the_same_values);
     bounds::ask_once(f);

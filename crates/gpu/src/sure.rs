@@ -1,6 +1,7 @@
 use crate::drops::{BAD, DROP};
 use crate::grows;
 use crate::legal::TROUBLE;
+use crate::odd::{self, Users};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::floats::{self, Span};
@@ -187,6 +188,21 @@ pub fn answer_what_is_sure(m: &Module, f: &mut Function) {
 pub struct Whole {
     pub words: FxHashSet<InstId>,
     pub at_most: FxHashSet<InstId>,
+    pub numbers: FxHashSet<InstId>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Fit {
+    pub signed: bool,
+    pub is_proven: bool,
+    pub is_below: bool,
+    pub is_number: bool,
+}
+
+impl Whole {
+    pub fn fit(&self, i: InstId, o: CastOp) -> Fit {
+        Fit { signed: o == CastOp::FpToSi, is_proven: self.words.contains(&i), is_below: self.at_most.contains(&i), is_number: self.numbers.contains(&i) }
+    }
 }
 
 fn asked_at_the_end(m: &Module, f: &Function, t: Target) -> Option<Vec<Value>> {
@@ -255,6 +271,7 @@ pub fn whole(m: &Module, f: &Function) -> Whole {
     }
     let cfg = Cfg::compute(f);
     let loops = Loops::compute(f, &cfg);
+    let users = Users::new(f);
     walk(m, f, &cfg, Some(&loops), &mut |s, b| {
         let past = past_the_check(m, f, b).map(|(told, free)| {
             let mut later = s.again();
@@ -267,8 +284,13 @@ pub fn whole(m: &Module, f: &Function) -> Whole {
             let (of, signed) = (s.of(x, floats::DEPTH), o == CastOp::FpToSi);
             if crate::known::is_a_word(of, signed) {
                 found.words.insert(*i);
-            } else if of.hi < if signed { 2147483648.0 } else { 4294967296.0 } {
+                continue;
+            }
+            if of.hi < if signed { 2147483648.0 } else { 4294967296.0 } {
                 found.at_most.insert(*i);
+            }
+            if signed && (!of.nan || odd::is_lost_where_it_is_odd(f, &users, *i, x)) {
+                found.numbers.insert(*i);
             }
         }
     });

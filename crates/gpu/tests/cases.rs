@@ -1189,6 +1189,33 @@ b8:
 }
 
 #[test]
+fn a_kernel_ends_where_nothing_follows() {
+    let ask = |k: u32| format!("b{k}:\n  v{0} = iconst.i32 {k}\n  v{1} = and v1, v{0}\n  v{2} = cmp.ugt v{1}, v2\n  br v{2}, b9, b{3}\n", k * 10, k * 10 + 1, k * 10 + 2, k + 1);
+    let asks: String = (1..8).map(ask).collect();
+    let text = format!(
+        "func @main(v0: ptr) export {{
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = load.i32 v0 + 4 align 4
+  jump b1
+{asks}b8:
+  v99 = addr v0 + 64
+  store v1, v99 + 0 align 4
+  jump b9
+b9:
+  ret
+}}
+"
+    );
+    agrees(&text);
+    let Code::Words(made) = common::written(&text, &Target::Vulkan(Vulkan::default()), Way::Optimized) else { unreachable!() };
+    let all: Vec<u32> = common::orders(&made).collect();
+    const PHI: u32 = 245;
+    const RETURN: u32 = 253;
+    assert!(!all.contains(&PHI) && all.iter().filter(|o| **o == RETURN).count() > 4, "{all:?}");
+}
+
+#[test]
 fn stores_under_one_condition_stand_under_it_once() {
     let text = "func @main(v0: ptr) export {
 b0:

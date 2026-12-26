@@ -25,6 +25,38 @@ fn may_stand_twice(op: &Inst) -> bool {
     op.is_pure() || matches!(op, Inst::Load(..) | Inst::Store(..))
 }
 
+fn nothing_follows(f: &Function, end: Block) -> bool {
+    let Term::Ret(all) = f.blocks[end].term else { return false };
+    let is_const = |v: &Value| f.def_inst(*v).is_some_and(|op| op.is_const());
+    end != Function::ENTRY && f.blocks[end].params.is_empty() && f.blocks[end].insts.iter().all(|i| f.insts[*i].op.is_const()) && f.vals[all].iter().all(is_const)
+}
+
+pub fn end_where_nothing_follows(f: &mut Function) {
+    let all: Vec<Block> = f.blocks.ids().filter(|b| nothing_follows(f, *b)).collect();
+    if all.is_empty() {
+        return;
+    }
+    for by in f.blocks.ids().collect::<Vec<_>>() {
+        let mut term = f.blocks[by].term;
+        match &mut term {
+            Term::Jump(t) if all.contains(&t.block) => {
+                repeated(f, t.block, by, &[]);
+                continue;
+            }
+            Term::Br { then, els, .. } if then.block != els.block => {
+                for t in [then, els].into_iter().filter(|t| all.contains(&t.block)) {
+                    let own = f.blocks.push(Default::default());
+                    f.blocks[own].cold = f.blocks[t.block].cold;
+                    repeated(f, t.block, own, &[]);
+                    t.block = own;
+                }
+            }
+            _ => continue,
+        }
+        f.blocks[by].term = term;
+    }
+}
+
 pub fn end_where_it_is_left(f: &mut Function) {
     let cfg = Cfg::compute(f);
     let loops = Loops::compute(f, &cfg);
