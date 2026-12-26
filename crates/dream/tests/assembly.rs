@@ -77,7 +77,7 @@ fn what_would_break_the_code_around_is_refused() {
 
 #[test]
 fn newer_instructions_are_refused_before_avx_and_accepted_behind_a_question() {
-    let runs_here = cfg!(all(target_arch = "x86_64", target_os = "linux")) || Path::new("/proc/sys/fs/binfmt_misc/qemu-x86_64").exists();
+    let runs_here = cfg!(all(target_arch = "x86_64", any(target_os = "linux", windows))) || Path::new("/proc/sys/fs/binfmt_misc/qemu-x86_64").exists();
     let all = cases("before_avx");
     par_map(all.len() * 2, 1, |i| {
         let (source, mode) = (&all[i / 2], MODES[i % 2]);
