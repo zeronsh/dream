@@ -43,6 +43,7 @@ pub struct Info {
     pub loose_whole: FxHashMap<ExprId, Until>,
     pub loose_in_branches: FxHashMap<ExprId, (Until, Vec<ExprId>)>,
     pub held: FxHashMap<ExprId, Vec<Held>>,
+    pub copied_for_closures: FxHashMap<ExprId, Vec<(ExprId, LocalId)>>,
     pub lent: BitSet,
     pub viewing: BitSet,
     pub made_here: BitSet,
@@ -1372,6 +1373,13 @@ impl Scan<'_> {
                 self.given = if given.is_empty() { within } else { given.len() as u32 };
                 let outside = std::mem::replace(&mut self.root, ExprId::NONE);
                 b.closures[c].copies.iter().for_each(|x| _ = self.expr(x.1));
+                for &(pat, init) in b.closures[c].copies.iter().filter(|_| outside.is_some()) {
+                    if let PatKind::Bind { local, .. } = b.pats[pat].kind
+                        && !dream_sema::resolve::is_copy(self.program, b.exprs[init].ty)
+                    {
+                        self.info.copied_for_closures.entry(outside).or_default().push((init, local));
+                    }
+                }
                 self.from_here(b.closures[c].body, false);
                 self.root = outside;
                 self.provides.truncate(depth);

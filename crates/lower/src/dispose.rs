@@ -417,11 +417,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         Some((*until, from))
     }
     pub fn holds_something(&self, root: ExprId) -> bool {
-        self.frees_here() && self.frames[self.fr].info.held.contains_key(&root)
+        let info = self.frames[self.fr].info;
+        self.frees_here() && info.held.contains_key(&root) || info.copied_for_closures.contains_key(&root)
     }
     pub fn hold_until_the_end(&mut self, root: ExprId) {
         for action in self.prepare_to_hold(root) {
             self.defer(action);
+        }
+        let info = self.frames[self.fr].info;
+        for &(init, local) in info.copied_for_closures.get(&root).into_iter().flatten() {
+            if self.b.dead() || !self.homes_here().as_ref().as_ref().is_some_and(|h| h.stays_beside_a_closure(local)) || !self.dies(local) {
+                continue;
+            }
+            self.beside_its_alloc(local, |s| {
+                let lay = s.lay_of(init);
+                let (made, at) = (s.flag(false), s.temp(lay).kept());
+                let value = Bind { place: Place::Mem(at), lay };
+                s.made_in_branches.push(MadeInBranch { frame: s.fr, e: init, made, value, changes: true });
+                s.defer(Action::EndIfMade { made, value });
+            });
         }
     }
     pub fn prepare_to_hold(&mut self, root: ExprId) -> Vec<Action> {

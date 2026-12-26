@@ -1275,7 +1275,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             StmtKind::Let { pat, .. } => self.may_start(pat) || !self.dropped(s).is_empty() || self.viewer(s).is_some(),
             StmtKind::Expect(_) => !self.dropped(s).is_empty(),
             _ => false,
-        }) || !self.frames[self.fr].info.held.is_empty() && {
+        }) || !(self.frames[self.fr].info.held.is_empty() && self.frames[self.fr].info.copied_for_closures.is_empty()) && {
             let mut holds = tail.is_some() && self.holds_something(tail);
             body.stmts[stmts].iter().for_each(|s| scan::stmt_children(s, &mut |e| holds = holds || self.holds_something(e)));
             holds
@@ -2099,7 +2099,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let p = self.eval(init, None);
             let adopts = self.adopts(init, Mode::Move, p);
             if !self.b.dead() {
-                let p = if matches!(self.kind(init), ExprKind::Local(_)) { self.own_copy(p, l) } else { p };
+                let p = match self.keep_for_the_branch(init, &p, l, false) {
+                    Some(kept) => kept,
+                    None if matches!(self.kind(init), ExprKind::Local(_)) => self.own_copy(p, l),
+                    None => p,
+                };
                 self.bind(pat, p, l, adopts, &[]);
             }
         }
