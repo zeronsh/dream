@@ -25,6 +25,7 @@
 .set WORD_LIBRARY, 1304
 .set WORD_RESCUE, 1312
 .set TELLER, 128
+.set NAMES_LIBRARIES, 152
 .set SIZE_OF_CALL, 5
 
 .macro ADDRESS_OF param, wide, narrow
@@ -770,6 +771,24 @@ dream_start_last_slot:
     call .Lput_text
     mov rax, rbp
     call .Lput_hex
+.if FORM == 1 && !BSD
+    ADDRESS_OF .Lthread_block, rax, eax
+    mov rax, qword ptr [rax + NAMES_LIBRARIES]
+    test rax, rax
+    jz .Llibrary_is_named
+    push rbx
+    push r13
+    mov rsi, rdi
+    mov rdi, rbp
+    mov rbp, rsp
+    and rsp, -16
+    call rax
+    mov rsp, rbp
+    pop r13
+    pop rbx
+    mov rdi, rax
+.Llibrary_is_named:
+.endif
     lea rsi, [rip + .Lat_address]
     call .Lput_text
     mov rax, r13

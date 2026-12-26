@@ -280,6 +280,7 @@ outside std.sys: lseek
 outside std.sys: mach_host_self
 outside std.sys: mach_task_self
 outside std.sys: madvise
+outside std.sys: memcpy
 outside std.sys: minherit
 outside std.sys: mkdir
 outside std.sys: mkostemp
@@ -358,7 +359,9 @@ outside std.sys: socket
 outside std.sys: socketpair
 outside std.sys: stat
 outside std.sys: statfs
+outside std.sys: strlcpy
 outside std.sys: strlen
+outside std.sys: strrchr
 outside std.sys: switch_stack
 outside std.sys: symlinkat
 outside std.sys: sys_icache_invalidate

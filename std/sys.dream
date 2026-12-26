@@ -551,19 +551,40 @@ impl Told {
             self.say([if digit < 10 { 48 + digit } else { 87 + digit }])
         }
     }
+    @cold
+    @noinline
+    fn say_distance(mut self, x: usize) {
+        var shift = 60usize
+        while shift != 0 && x >> shift == 0 { shift -= 4 }
+        loop {
+            let digit = (x >> shift & 15) as u8
+            self.say([if digit < 10 { 48 + digit } else { 87 + digit }])
+            if shift == 0 { return }
+            shift -= 4
+        }
+    }
     fn show(mut self) {
         write(2, slice_ptr(self.bytes).address(), self.len)
         self.len = 0
     }
 }
 
+const PLACES: str = "/proc/self/maps\0"
+const NAMES_LIBRARIES_WORD: usize = 19
+
 struct Place {
     from: usize = 0
     to: usize = 0
+    offset: usize = 0
+    file: usize = 0
+    runs: bool = false
+    is_file: bool = false
     is_past: bool = false
     words: u32 = 0
     was_space: bool = true
 }
+
+fn digit_of(b: u8) -> usize { (if b < 58 { b - 48 } else { b - 87 }) as usize }
 
 impl Place {
     fn holds(self, address: usize) -> bool { self.from <= address && address < self.to }
@@ -572,7 +593,7 @@ impl Place {
             if b == b'-' {
                 self.is_past = true
             } else {
-                let digit = (if b < 58 { b - 48 } else { b - 87 }) as usize
+                let digit = digit_of(b)
                 if self.is_past {
                     self.to = self.to << 4 | digit
                 } else {
@@ -580,6 +601,10 @@ impl Place {
                 }
             }
         }
+        if self.words == 1 && b == b'x' { self.runs = true }
+        if self.words == 2 && b != b' ' { self.offset = self.offset << 4 | digit_of(b) }
+        if self.words == 4 && b != b' ' { self.file = self.file *% 10 +% digit_of(b) }
+        if self.words == 5 && self.was_space && b == b'/' { self.is_file = true }
         if b == b' ' && !self.was_space { self.words += 1 }
         self.was_space = b == b' '
     }
@@ -591,7 +616,6 @@ impl Place {
 @cold
 @noinline
 fn say_file_at(mut told: Told, address: usize) -> bool {
-    const PLACES: str = "/proc/self/maps\0"
     let fd = linux(257, HERE, slice_ptr(PLACES.bytes()).address(), 0, 0, 0, 0)
     if fd < 0 { return false }
     var piece = [0u8; 512]
@@ -618,6 +642,93 @@ fn say_file_at(mut told: Told, address: usize) -> bool {
 
 @cold
 @noinline
+fn say_library_of_maps(mut told: Told, pc: usize) {
+    const LIBRARY: usize = 2
+    let own = fn_addr(say_library)
+    let fd = linux(257, HERE, slice_ptr(PLACES.bytes()).address(), 0, 0, 0, 0)
+    if fd < 0 { return }
+    defer close(fd as usize)
+    var piece = [0u8; 512]
+    var place = Place {}
+    var (first, first_of) = (0usize, 0usize)
+    told.say(b" (")
+    loop {
+        let n = linux(0, fd as usize, addr_of_mut(mut piece).address(), piece.len, 0, 0, 0)
+        if n <= 0 { break }
+        for b in piece[..min(n as usize, piece.len)] {
+            if b == 10 {
+                if place.is_file && place.offset == 0 {
+                    (first, first_of) = (place.from, place.file)
+                }
+                if !place.holds(pc) {
+                    place = Place {}
+                    continue
+                }
+                if place.holds(own) || told.len == LIBRARY && !place.runs {
+                    told.len = 0
+                    return
+                }
+                if told.len > LIBRARY {
+                    told.say(b" + 0x")
+                    told.say_distance(if place.is_file && place.file == first_of && first <= pc {
+                        pc - first
+                    } else {
+                        pc - place.from +% place.offset
+                    })
+                } else {
+                    told.say(b"code of no file")
+                }
+                told.say(b")")
+                return
+            }
+            if place.is_name(b) && place.holds(pc) {
+                if b == b'/' { told.len = LIBRARY } else { told.say([b]) }
+            }
+            place.take(b)
+        }
+    }
+    told.len = 0
+}
+
+fn say_library_of_dyld(mut told: Told, pc: usize) {
+    const LONGEST: usize = 256
+    var about = [0usize; 4]
+    let into = addr_of_mut(mut about)
+    if c_call("dladdr", pc, into.address(), 0, 0, 0, 0) as i32 == 0 { return }
+    let [path, first, _, _] = into.load()
+    if first == image_around(fn_addr(say_library)) || first > pc { return }
+    let slash = c_call("strrchr", path, b'/' as usize, 0, 0, 0, 0) as usize
+    var name = [0u8; LONGEST]
+    let place = addr_of_mut(mut name)
+    let from = if slash == 0 { path } else { slash +% 1 }
+    let n = c_call("strlcpy", place.address(), from, LONGEST, 0, 0, 0) as usize
+    told.say(b" (")
+    told.say(place.load()[..min(n, LONGEST - 1)])
+    told.say(b" + 0x")
+    told.say_distance(pc - first)
+    told.say(b")")
+}
+
+fn say_library(mut told: Told, pc: usize) {
+    if on_macos() { say_library_of_dyld(mut told, pc) } else { say_library_of_maps(mut told, pc) }
+}
+
+@cold
+@noinline
+fn name_library_at(pc: usize, room: usize) -> usize {
+    var told = Told {}
+    say_library(mut told, pc)
+    c_call("memcpy", room, slice_ptr(told.bytes).address(), told.len, 0, 0, 0)
+    room +% told.len
+}
+
+@lang("sys.tell_of_libraries")
+pub fn tell_of_libraries() {
+    thread_ptr().add(NAMES_LIBRARIES_WORD).store(fn_addr(name_library_at))
+}
+
+@cold
+@noinline
 fn end_over_cut_file(signal: usize, about: ptr<usize>, context: ptr<usize>)
     requires lasting(about, 3) && lasting(context, PC_OF_CUT + 1)
 {
@@ -627,7 +738,9 @@ fn end_over_cut_file(signal: usize, about: ptr<usize>, context: ptr<usize>)
         told.say(b"` was cut while the program had it mapped, or could not be read any more\n")
     } else {
         told.say(b"fatal: signal 7 at pc 0x")
-        told.say_address(context.add(PC_OF_CUT).load())
+        let pc = context.add(PC_OF_CUT).load()
+        told.say_address(pc)
+        if on_libc() { say_library(mut told, pc) }
         told.say(b", address 0x")
         told.say_address(address)
         told.say(b"\n")

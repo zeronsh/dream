@@ -63,6 +63,7 @@ dream_start_begin:
 .set ACTION, 0x08000004
 .set IS_ATTACHED, 8
 .set TELLER, 128
+.set NAMES_LIBRARIES, 152
 .set WORD_LIBRARY, 1304
 .set WORD_RESCUE, 1312
 .set GUARD, 0x10000
@@ -838,6 +839,27 @@ Lnot_stack_overflow:
     jal Lput_text
     mv a0, s5
     jal Lput_hex
+.if FORM == 1
+    lw t0, THREAD_BLOCK(s8)
+    add t0, s7, t0
+    ld t0, NAMES_LIBRARIES(t0)
+    beqz t0, Llibrary_is_named
+    addi sp, sp, -32
+    sd s2, 0(sp)
+    sd s3, 8(sp)
+    sd s8, 16(sp)
+    sd s11, 24(sp)
+    mv a0, s5
+    mv a1, s9
+    jalr t0
+    mv s9, a0
+    ld s2, 0(sp)
+    ld s3, 8(sp)
+    ld s8, 16(sp)
+    ld s11, 24(sp)
+    addi sp, sp, 32
+Llibrary_is_named:
+.endif
     lla a1, Lat_address
     jal Lput_text
     mv a0, s3

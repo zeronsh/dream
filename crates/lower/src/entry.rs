@@ -437,6 +437,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let Some(main) = main else { return self.tests_entry(never) };
         self.enters_the_program = true;
         self.bare_frame(main);
+        self.tell_of_libraries();
         if self.cx.opts.target.is_bare() {
             self.begin_without_system(main);
         }
@@ -465,6 +466,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.forget_scopes(depth);
         }
     }
+    fn tell_of_libraries(&mut self) {
+        let os = self.cx.built_for.os;
+        if self.cx.built_for.form == Form::Hosted && (os.is_apple() || matches!(os, Os::Linux | Os::Android)) {
+            let unit = self.lay(Ty::UNIT);
+            self.call_def(self.cx.lang.tell_of_libraries, &[], vec![], unit, None, 0);
+        }
+    }
     fn begin_without_system(&mut self, main: DefId) {
         let Some(image) = self.cx.p.image(main) else {
             let msg = "a program without a system says how its image looks: `const IMAGE: Image = Image { .. }` stands beside `main`";
@@ -481,6 +489,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn tests_entry(&mut self, never: Lay) {
         self.bare_frame(self.cx.lang.run_tests);
+        self.tell_of_libraries();
         let sl = self.lay(Ty::STR);
         let tests = self.cx.tests();
         let word = self.cx.word() as usize;

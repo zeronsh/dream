@@ -51,7 +51,7 @@ const WINDOW_SIZES: [(&str, &str, &str, u64); 12] = [
     ("tests/sizes/window", MACOS, "-O", 120_500),
     ("tests/sizes/window", WINDOWS, "--small", 82_000),
     ("tests/sizes/window", WINDOWS, "-O", 116_400),
-    ("tests/sizes/window", LINUX, "--small", 288_100),
+    ("tests/sizes/window", LINUX, "--small", 292_200),
     ("tests/sizes/window", LINUX, "-O", 341_300),
     ("tests/sizes/text", MACOS, "--small", 122_400),
     ("tests/sizes/text", WINDOWS, "-O", 327_500),

@@ -60,6 +60,7 @@ dream_start_begin:
 .set SLOT_ALWAYS_EMPTY, 48
 .set IS_ATTACHED, 8
 .set TELLER, 128
+.set NAMES_LIBRARIES, 152
 .set WORD_LIBRARY, 1304
 .set WORD_RESCUE, 1312
 
@@ -114,7 +115,7 @@ Lmain:
     mov x30, #0
     adr x0, Lmain
 .endif
-.if FORM == 1 && LINUX
+.if FORM == 1 && LINUX && !ANDROID
     adr x9, Lparams
     ldrsw x9, [x9, #IMPORTS]
     adr x16, Lstart
@@ -945,6 +946,23 @@ Lnot_stack_overflow:
     bl Lput_text
     mov x0, x22
     bl Lput_hex
+.if FORM == 1 && !BSD
+    ldrsw x9, [x26, #THREAD_BLOCK]
+    add x9, x25, x9
+    ldr x9, [x9, #NAMES_LIBRARIES]
+    cbz x9, Llibrary_is_named
+    stp x19, x20, [sp, #-48]!
+    stp x25, x26, [sp, #16]
+    str x27, [sp, #32]
+    mov x0, x22
+    mov x1, x28
+    blr x9
+    mov x28, x0
+    ldr x27, [sp, #32]
+    ldp x25, x26, [sp, #16]
+    ldp x19, x20, [sp], #48
+Llibrary_is_named:
+.endif
     adr x1, Lat_address
     bl Lput_text
     mov x0, x20
