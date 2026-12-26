@@ -1097,11 +1097,11 @@ impl<const N: usize> Group<N> {
         }
         var own: [[T; EACH]; N] = blank()
         for i in 0..EACH {
-            own[0][i] = part(items, self.own.all.index as usize * EACH + i, 1).load()
+            own[0][i] = part(items, self.own.all.index as usize + i * N, 1).load()
         }
         start()
         for i in 0..EACH {
-            if self.own.all.index *% EACH as u32 +% (i as u32) < many {
+            if self.own.all.index +% i as u32 *% N as u32 < many {
                 digits[0][i] = digit(own[0][i]) & (DIGITS as u32 -% 1)
             }
         }
@@ -1409,28 +1409,15 @@ impl<T: Plain, const N: usize, const EACH: usize, const DIGITS: usize> Sorted<T,
         meet()
         let claimed = claim()
         start()
-        let mine = me *% EACH as u32
-        if EACH as u32 <= self.many && mine <= self.many -% EACH as u32 {
-            var from = [0u32; EACH]
-            for i in 0..EACH {
+        for i in 0..EACH {
+            let here = me +% i as u32 *% N as u32
+            if here < self.many {
                 let d = self.digits.all[0][i]
-                self.is_still(d, mine +% i as u32)
-                from[i] = part(bases, d as usize, 1).load()
-            }
-            for i in 0..EACH {
-                run(placed(claimed, from[i] +% mine +% i as u32, len), self.items.all[0][i])
-            }
-        } else {
-            for i in 0..EACH {
-                let here = mine +% i as u32
-                if here < self.many {
-                    let d = self.digits.all[0][i]
-                    self.is_still(d, here)
-                    run(
-                        placed(claimed, part(bases, d as usize, 1).load() +% here, len),
-                        self.items.all[0][i]
-                    )
-                }
+                self.is_still(d, here)
+                run(
+                    placed(claimed, part(bases, d as usize, 1).load() +% here, len),
+                    self.items.all[0][i]
+                )
             }
         }
         meet()
