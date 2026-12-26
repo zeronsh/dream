@@ -1174,8 +1174,10 @@ impl<'a> Checker<'a> {
             let given_out = (k | self.props(fails)) & (props::GROWS | props::GENERIC) != 0 && !self.is_made_from_views(callee, sig, first);
             self.note_cells_filled(callee, sig, contract, first, links, given_out);
         }
-        let given = self.pending[first..].to_vec();
-        self.check_mixed(callee, sig, targs, &given, self.span(e));
+        if self.may_mix(callee, sig) {
+            let given = self.pending[first..].to_vec();
+            self.check_mixed(callee, sig, targs, &given, self.span(e));
+        }
         let hands_out = (first..self.pending.len()).any(|i| self.puts_what_it_gets_in(callee, sig, contract, first, i));
         let changes_places = (first..self.pending.len()).any(|i| self.pending[i].mode == Mode::Move && contract.sources((i - first) as u32).is_some());
         if k & props::SLOTS == 0 && !writes && !shares && !fails_with_views && !links && !hands_out && !changes_places {

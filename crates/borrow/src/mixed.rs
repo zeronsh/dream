@@ -67,6 +67,12 @@ impl Checker<'_> {
     fn holds_cells(&mut self, t: Ty) -> bool {
         self.props(t) & (props::REFS | props::CHANNELS) != 0
     }
+    pub fn may_mix(&self, callee: Callee, sig: Option<&FnSig>) -> bool {
+        match (callee, sig) {
+            (Callee::Fn { def, .. }, Some(sig)) => !sig.generics.params.is_empty() || !sig.generics.bounds.is_empty() || self.is_a_contract(def),
+            _ => true,
+        }
+    }
     pub fn check_mixed(&mut self, callee: Callee, sig: Option<&FnSig>, targs: Tys, given: &[Operand], span: Span) {
         if !self.reach {
             return;
