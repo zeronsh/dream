@@ -4446,21 +4446,22 @@ fn send_values(core: usize, slot: usize)
 }
 
 fn give_raw(raw: Given, mut given: Given, mut uses: Uses, is_work: bool) {
+    let side = if is_work { BY_COMPUTE } else { BY_ANY }
     for i in 0..PLACES {
         if raw.buffers[i].buffer.at != 0 {
             given.set_buffer(i, raw.buffers[i], raw.blocks[i])
-            uses.add(raw.blocks[i], BY_ANY, true)
+            uses.add(raw.blocks[i], side, true)
         }
         if raw.shown[i] != 0 {
             given.set_image(i, raw.shown[i])
-            uses.add(raw.shown[i], BY_ANY, false)
+            uses.add(raw.shown[i], side, false)
         }
     }
     if !is_work { return }
     for i in 0..DRAWN_PLACES {
         if raw.drawn[i] != 0 {
             given.set_canvas(i, raw.drawn[i])
-            uses.add(raw.drawn[i], BY_ANY, true)
+            uses.add(raw.drawn[i], side, true)
         }
     }
 }
