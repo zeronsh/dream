@@ -104,7 +104,8 @@ pub fn go_where_it_leads(f: &mut Function) {
         if x.is_none() && y.is_none() {
             continue;
         }
-        let (then, els) = (x.unwrap_or(then), y.unwrap_or(els));
+        let mut own = |t: Target| Target { args: f.vals.extend(f.vals[t.args].to_vec()), ..t };
+        let (then, els) = (x.map_or(then, &mut own), y.map_or(els, &mut own));
         f.blocks[b].term = Term::Br { cond, then, els, hint };
         if then.block != els.block {
             continue;
@@ -125,5 +126,49 @@ pub fn go_where_it_leads(f: &mut Function) {
         let to = e.target(then.block, &args);
         e.append_to(b);
         f.blocks[b].term = Term::Jump(to);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dream_ir::{Block, FuncId, parse::parse_module, verify};
+
+    #[test]
+    fn a_way_that_others_still_take_keeps_what_it_carries() {
+        let mut m = parse_module("func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = load.i32 v0 + 4 align 4
+  v3 = iconst.i32 1
+  v4 = iconst.i32 7
+  v5 = iconst.i64 0
+  v6 = add v1, v2
+  v7 = cmp.ult v1, v2
+  br v7, b1, b4
+b1:
+  store v4, v0 + 68 align 4
+  v8 = and v2, v3
+  v9 = cmp.eq v8, v3
+  br v9, b2, b4
+b2:
+  store v2, v0 + 72 align 4
+  v10 = cmp.eq v1, v3
+  br v10, b3, b4
+b3:
+  store v1, v0 + 76 align 4
+  jump b5(v4, v1)
+b4:
+  jump b5(v6, v2)
+b5(v11: i32, v12: i32):
+  store v11, v0 + 64 align 4
+  store v12, v0 + 80 align 4
+  ret v5
+}
+").unwrap();
+        let mut f = m.bodies[FuncId(0)].take().unwrap();
+        let before = f.blocks[Block(2)].term;
+        super::go_where_it_leads(&mut f);
+        assert_ne!(before, f.blocks[Block(2)].term);
+        verify::function(&m, &f).unwrap();
     }
 }

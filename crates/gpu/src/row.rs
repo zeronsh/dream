@@ -136,7 +136,7 @@ impl Rows<'_> {
             _ => return None,
         };
         let whole_j = j;
-        let known = |v: Value| self.f.as_iconst(v).filter(|k| k.abs() <= FARTHEST);
+        let known = |v: Value| self.f.as_iconst(v).filter(|k| (-FARTHEST..=FARTHEST).contains(k));
         let whole = self.f.ty(j);
         if ![Type::I32, Type::I64].contains(&whole) {
             return None;

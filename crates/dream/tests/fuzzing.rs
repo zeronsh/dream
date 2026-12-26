@@ -190,6 +190,9 @@ fn no_more_tests_and_cases_run_at_once_than_asked_for() {
         let (said, passed) = ran(&dir, args);
         assert!(passed && said.contains("passed, 0 failed"), "{args:?}: {said}");
     }
+    if std::thread::available_parallelism().is_ok_and(|n| n.get() == 1) {
+        return println!("SKIPPED: two cases at once: there is one core");
+    }
     let (said, passed) = ran(&dir, &["test", "-j", "2", "--fuzz=5", "alone.dream"]);
     assert!(!passed && said.contains("a number"), "two at once are not seen: {said}");
 }

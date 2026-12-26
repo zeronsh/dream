@@ -1291,3 +1291,33 @@ b5(v15: i32):
     assert!(!made.contains("way"), "{made}");
     assert_eq!(made.matches("if (").count(), 2, "{made}");
 }
+
+#[test]
+fn a_place_that_is_as_far_as_can_be_is_not_near() {
+    for far in ["-9223372036854775808", "9223372036854775807", "-9223372036854775807"] {
+        agrees(&format!("func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = load.i64 v0 + 8 align 8
+  v3 = iconst.i64 {far}
+  v4 = iconst.i64 1
+  v5 = iconst.i32 7
+  v6 = add v1, v3
+  v7 = cmp.ult v6, v2
+  br v7, b1, b2
+b1:
+  store v5, v0 + 64 align 4
+  jump b2
+b2:
+  v8 = add v6, v4
+  v9 = cmp.ult v8, v2
+  br v9, b3, b4
+b3:
+  store v5, v0 + 68 align 4
+  jump b4
+b4:
+  ret v4
+}}
+"));
+    }
+}
