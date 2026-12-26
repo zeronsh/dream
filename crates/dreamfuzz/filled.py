@@ -10,8 +10,10 @@ import sys
 import tempfile
 
 DREAM = os.environ.get("DREAM") or str(pathlib.Path(__file__).resolve().parents[2] / "target/fastrel/dream")
+OLD = os.environ.get("OLD", "")
 KEEP = pathlib.Path(tempfile.gettempdir()) / "dreamfuzz-filled"
 CASES = 40
+BAD = ("failed", "accepted", "only accepted now")
 HEAD = """use std.alloc.{Arena, Heap}
 use std.lock.Lock
 use std.refs.Ref
@@ -128,6 +130,7 @@ MADE = {
     ],
 }
 SHAPES = ["plain", "loop", "closure", "moved", "each", "method", "changing", "option", "tuple", "list", "slice", "record", "generic", "again", "each_other", "any", "service", "way", "given", "caught", "fold", "lazily", "yielded", "kept", "default", "failed"]
+KINDS = [k for k in ["node", "node", "list", "part", "part", "shelf"] if k not in os.environ.get("WITHOUT", "").split()]
 QUIET = ["shown", "equal", "less", "added"]
 SHAPES = [s for s in (SHAPES + QUIET) if s not in os.environ.get("WITHOUT", "").split()]
 
@@ -135,7 +138,7 @@ SHAPES = [s for s in (SHAPES + QUIET) if s not in os.environ.get("WITHOUT", "").
 class Case:
     def __init__(self, r, k):
         self.r, self.k, self.count, self.out = r, k, 0, []
-        self.kind = r.choice(["node", "node", "list", "part", "part", "shelf"])
+        self.kind = r.choice(KINDS)
         self.t = TYPES[self.kind]
         body, needs, short, self.does = r.choice(MADE[self.kind])
         self.near = r.random() < 0.5
@@ -307,6 +310,24 @@ def written(path, cases):
     return of
 
 
+def asked(dream, path, cases):
+    left, refused = list(cases), {}
+    for _ in range(12):
+        of, more = written(path, left), {}
+        ran = subprocess.run([dream, "check", "--no-cache", str(path)], capture_output=True, text=True, timeout=120)
+        for said in re.split(r"\n(?=\S*main\.dream:\d+:\d+: )", ran.stderr):
+            if m := re.match(r"\S*main\.dream:(\d+):\d+: error (E\d+): ([^\n]*)", said):
+                also = re.search(r"\n  also at ([\d:, ]+)", said)
+                for line in [m[1], *(re.findall(r"(\d+):", also[1]) if also else [])]:
+                    if int(line) in of:
+                        more.setdefault(of[int(line)], f"{m[2]} {m[3]}")
+        if not more:
+            break
+        refused |= more
+        left = [c for c in left if c not in more]
+    return ran, refused, left
+
+
 def judge(seed):
     home = KEEP / str(seed)
     home.mkdir(parents=True, exist_ok=True)
@@ -314,21 +335,14 @@ def judge(seed):
     cases = [Case(r, k) for k in range(CASES)]
     for c in cases:
         c.lines = c.text()
-    found, left = [], list(cases)
-    for _ in range(8):
-        of = written(path, left)
-        ran = subprocess.run([DREAM, "check", "--no-cache", str(path)], capture_output=True, text=True, timeout=120)
-        refused = {}
-        for said in re.split(r"\n(?=\S*main\.dream:\d+:\d+: )", ran.stderr):
-            if m := re.match(r"\S*main\.dream:(\d+):\d+: error (E\d+): ([^\n]*)", said):
-                more = re.search(r"\n  also at ([\d:, ]+)", said)
-                for line in [m[1], *(re.findall(r"(\d+):", more[1]) if more else [])]:
-                    if int(line) in of:
-                        refused.setdefault(of[int(line)], f"{m[2]} {m[3]}")
-        if not refused:
-            break
-        found += [("stopped" if c.wrong else "refused", c, why) for c, why in refused.items()]
-        left = [c for c in left if c not in refused]
+    ran, refused, left = asked(DREAM, path, cases)
+    found = [("stopped" if c.wrong else "refused", c, why) for c, why in refused.items()]
+    if OLD:
+        before = asked(OLD, path, cases)
+        found += [("only accepted now", c, before[1][c]) for c in left if c in before[1] and c.wrong]
+        found += [("only refused now", c, why) for c, why in refused.items() if c in before[2] and not c.wrong and not before[0].returncode]
+        found += [("no longer refused", c, "") for c in left if c in before[1] and not c.wrong]
+        written(path, left)
     if ran.returncode:
         return seed, [("failed", None, ran.stderr[-300:])]
     found += [("accepted", c, "") for c in left if c.wrong]
@@ -341,7 +355,7 @@ def judge(seed):
         if ran.returncode and not failed:
             found.append(("failed", None, said[-300:]))
     found += [("agreed", c, "") for c in left if not c.wrong]
-    if not any(f[0] in ("failed", "accepted") for f in found):
+    if not any(f[0] in BAD for f in found):
         shutil.rmtree(home)
     return seed, found
 
@@ -356,7 +370,9 @@ def main():
     whys = collections.Counter((re.sub(r"`[^`]*`|\d+", "#", why)[:110], c.shapes[-1] if c.shapes else "-") for _, found in results for how, c, why in found if how == "refused")
     for (why, shape), n in whys.most_common(12):
         print(f"{n} right ones refused, last {shape}: {why}")
-    bad = [(seed, how, c, why) for seed, found in results for how, c, why in found if how in ("failed", "accepted")]
+    for (why, shape), n in collections.Counter((re.sub(r"`[^`]*`|\d+", "#", why)[:110], c.shapes[-1] if c.shapes else "-") for _, found in results for how, c, why in found if how == "only refused now").most_common(12):
+        print(f"{n} right ones refused only now, last {shape}: {why}")
+    bad = [(seed, how, c, why) for seed, found in results for how, c, why in found if how in BAD]
     for seed, how, c, why in bad[:12]:
         print(KEEP / str(seed), how, f"case {c.k} {c.shapes} wrong={c.wrong}" if c else "", why)
 
