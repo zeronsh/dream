@@ -105,6 +105,32 @@ fn a_clause_that_names_too_much_leaves_no_wider_promise_behind() {
 }
 
 #[test]
+fn programs_of_older_versions_are_brought_up_to_date() {
+    let shown = "use std.json.{Value, parse}\n\nstruct Record { inner: Option<Value>, name: Option<String> }\n\nfn told(r: Record) -> i64\n    needs Out\n{\n    let inner = r.inner else { return 0 }\n    let name = r.name else {\n        Out.println(\"nobody\")\n        return 1\n    }\n    Out.println(\"{name}\")\n    if inner is Int(n) { n } else { 2 }\n}\n\nstruct Deep { record: Option<Record> }\n\nfn deep(all: [Deep]) -> usize {\n    var n = 0\n    for d in all.iter() {\n        let record = d.record else { continue }\n        let name = record.name else { continue }\n        n += name.len\n    }\n    n\n}\n\nfn sum(all: [Record]) -> i64 {\n    var sum = 0\n    for r in all.iter() {\n        let inner = r.inner else { continue }\n        if inner is Int(n) { sum += n }\n    }\n    sum\n}\n\nfn main()\n    needs Out, Alloc\n{\n    Out.println(\"{sum([])} {deep([])}\")\n    let inner = parse<Value>(\"7\") else { panic(\"no number\") }\n    Out.println(\"{told(Record { inner: Some(inner), name: Some(\"x\") })}\")\n}\n";
+    let owned = "fn upper(s: str) -> str\n    needs Alloc\n{\n    s.to_upper()\n}\n\nfn twice(all: [u32]) -> [u32]\n    needs Alloc\n{\n    copied(all)\n}\n\nfn copied(all: [u32]) -> [u32]\n    needs Alloc\n{\n    all.to_vec()\n}\n\nfn main()\n    needs Out, Alloc\n{\n    Out.println(\"{upper(\"q\")} {twice([4]):?}\")\n}\n";
+    let card = "use std.shader\nuse std.shader.At\n\n@shader.kernel(4)\nfn moved_by(at: At, s: f32) { let x = s }\n\nfn main()\n    needs Out, Alloc\n{\n    let ready = MovedBy.with(2, 2.5)\n    Out.println(\"{ready.count}\")\n}\n";
+    let programs = [
+        ("card", card, &["let ready = moved_by.times(2, 2.5)\n"][..], "2\n"),
+        ("shown", shown, &["let Some(inner) = r.inner else { return 0 }", "let Some(name) = r.name else {\n", "let Some(inner) = r.inner else { continue }", "let Some(name) = record.name else { continue }"][..], "0 0\nx\n7\n"),
+        ("owned", owned, &["fn upper(s: str) -> String\n", "fn copied(all: [u32]) -> Vec<u32>\n", "fn twice(all: [u32]) -> Vec<u32>\n"], "Q [4]\n"),
+    ];
+    for (name, text, parts, says) in programs {
+        let dir = with(name, text);
+        let o = dream(&dir, &["fix", "main.dream"]);
+        let fixed = std::fs::read_to_string(dir.join("main.dream")).unwrap();
+        assert_eq!(o.status.code(), Some(0), "{}{}{fixed}", stdout(&o), stderr(&o));
+        for part in parts {
+            assert!(fixed.contains(part), "{part}: {fixed}");
+        }
+        assert_eq!(stdout(&dream(&dir, &["run", "main.dream"])), says);
+    }
+    let part = "fn first(s: str, plain: bool) -> str\n    needs Alloc\n{\n    if plain { s } else { s.to_upper() }\n}\n\nfn cut(s: str) -> str\n    needs Alloc\n{\n    s.to_upper().trim()\n}\n\nfn main() {}\n";
+    let dir = with("part", part);
+    assert_ne!(dream(&dir, &["fix", "main.dream"]).status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), part);
+}
+
+#[test]
 fn a_signature_is_told_where_its_views_come_from() {
     let dir = with(
         "from",

@@ -40,6 +40,7 @@ pub struct Body {
 pub struct SinkAt {
     pub into: u32,
     pub at: Span,
+    pub lends: Span,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct CopyAt {

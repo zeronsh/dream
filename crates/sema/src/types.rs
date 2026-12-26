@@ -331,6 +331,14 @@ impl Cx<'_> {
         if let Some(word) = vocabulary::ty(name.sym.as_str()) {
             return foreign_word(d, word);
         }
+        let with = Span::new(name.span.hi, name.span.hi + ".with(".len() as u32);
+        let function = Symbol::intern(&dream_expand::snake(name.sym.as_str()));
+        let known = self.lookup(env.scope, function, VAL).val;
+        if known.is_some() && self.sm.text(with) == ".with(" {
+            let attributes = &self.ast(known).attrs[self.item(known).attrs];
+            let is_kernel = attributes.iter().any(|a| self.sm.text(a.span).starts_with("@shader.kernel"));
+            return if is_kernel { d.note(format!("a function for the graphics card has its own name now, and `times` says how often it runs: `{function}.times(count, ..)`")).replace(name.span.to(Span::new(with.lo, with.hi - 1)), format!("{function}.times")) } else { did_you_mean(d, Some(function)) };
+        }
         let d = match self.import_missing(d, env.scope, name.sym, TY) {
             Ok(d) => return d,
             Err(d) => d,

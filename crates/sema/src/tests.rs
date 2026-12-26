@@ -282,6 +282,7 @@ fn rejects_names() {
         ("use std.nothing.X", &[("E0101", 1, "nothing")]),
         ("use std.vec.Vek", &[("E0101", 1, "did you mean `Vec`")]),
         ("fn f(x: Strin) {}", &[("E0110", 1, "did you mean `String`")]),
+        ("fn moved_far(x: i32) {}\nfn f() { MovedFar.with(1) }", &[("E0110", 2, "did you mean `moved_far`")]),
         ("fn f() -> i32 { let count = 1\n coutn }", &[("E0111", 2, "did you mean `count`")]),
         ("struct P { width: i32 }\nfn f(p: P) -> i32 { p.widht }", &[("E0112", 2, "did you mean `width`")]),
         ("struct P { x: i32 }\nfn f(p: P) { p.go() }", &[("E0112", 2, "`P` has no")]),

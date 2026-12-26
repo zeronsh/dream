@@ -1748,7 +1748,7 @@ impl<'a> Fcx<'a> {
         }
         let d = Diag::error("E0304", span, format!("`?` needs a call that can fail, an `Option` or a `Result`, found {}", self.quoted(t)));
         let inside = self.looks_inside(t);
-        self.diags.push(if let Some(inside) = inside { d.note(inside) } else { d });
+        self.diags.push(if let Some((inside, _)) = inside { d.note(inside) } else { d });
         self.error(span)
     }
 
@@ -1806,7 +1806,7 @@ impl<'a> Fcx<'a> {
             let k = if is_option { ExprKind::ElseOption { value: v, block: b } } else { ExprKind::ElseResult { value: v, block: b } };
             return self.push(k, to, span);
         }
-        self.expr(block, NO);
+        let block_value = self.expr(block, NO);
         if t != Ty::ERROR {
             let at = self.span_of(v);
             let d = Diag::error("E0304", at, format!("`else` needs a call that can fail, an `Option` or a `Result`, found {}", self.quoted(t)));
@@ -1817,20 +1817,36 @@ impl<'a> Fcx<'a> {
                 _ => false,
             };
             let inside = self.looks_inside(t);
+            let ends = self.s.infer.shallow(self.body.exprs[block_value].ty) == Ty::NEVER;
+            let named = inside.as_ref().filter(|_| ends).and_then(|i| Some((self.named_by(at)?, i.1)));
             self.diags.push(if let Some(inside) = inside {
-                d.note(inside)
+                let d = d.note(inside.0);
+                match named {
+                    Some((name, found)) => d.insert_before(name, format!("{found}(")).insert_after(name, ")"),
+                    None => d,
+                }
             } else if undeclared {
                 d.note("the function that is called uses `fail` or `?`, but does not declare its errors with `fails`")
             } else if unneeded { d.note("the value is always there, so nothing comes after it").replace(rest, "") } else { d });
         }
         self.error(span)
     }
-    fn looks_inside(&mut self, t: Ty) -> Option<String> {
+    fn named_by(&self, value: Span) -> Option<Span> {
+        let settled = self.cx.sm.settled_span(value).lo;
+        let file = self.cx.sm.file(self.cx.sm.file_at(settled)?);
+        let all = file.text.get(..(settled - file.base) as usize)?;
+        let before = all.trim_end().strip_suffix('=')?.trim_end();
+        let name = before.rsplit(|c: char| !c.is_alphanumeric() && c != '_').next().filter(|n| !n.is_empty())?;
+        let is_plain = before[..before.len() - name.len()].trim_end().rsplit(char::is_whitespace).next() == Some("let");
+        let end = value.lo - (all.len() - before.len()) as u32;
+        is_plain.then(|| Span::new(end - name.len() as u32, end))
+    }
+    fn looks_inside(&mut self, t: Ty) -> Option<(String, &'static str)> {
         let TyKind::View(of) = t.kind() else { return None };
         let of = self.s.infer.shallow(of);
         let is_option = self.is_lang(of, self.cx.lang.option);
         let found = if is_option { "Some" } else { "Ok" };
-        (is_option || self.is_lang(of, self.cx.lang.result)).then(|| format!("it is owned elsewhere and only looked at here: `let {found}(x) = .. else {{ .. }}` and `is {found}(x)` look at what is inside"))
+        (is_option || self.is_lang(of, self.cx.lang.result)).then(|| (format!("it is owned elsewhere and only looked at here: `let {found}(x) = .. else {{ .. }}` and `is {found}(x)` look at what is inside"), found))
     }
     fn ends_with_an_error(&self, def: DefId) -> bool {
         if self.cx.in_std(def) {

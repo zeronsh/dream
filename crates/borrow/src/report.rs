@@ -372,6 +372,13 @@ impl<'a> Checker<'a> {
         let known = self.diags.len();
         self.report_escape(t, slot, self.result_span(e), "the result");
         if let Token::Loan { root, .. } = self.s.tokens.all[t as usize]
+            && let Some((at, fix)) = self.owned_result(e, root)
+            && let [d] = &mut self.diags[known..]
+        {
+            d.labels.push((at, "a value that is made here is handed out whole, so the type that owns it".into()));
+            d.fix = fix;
+        }
+        if let Token::Loan { root, .. } = self.s.tokens.all[t as usize]
             && !self.is_body_local(root)
             && let Some(def) = self.callee_of(self.value_of(e))
             && self.is_told_by_its_signature(e)
@@ -381,6 +388,20 @@ impl<'a> Checker<'a> {
         {
             d.notes.push(format!("or say in the signature of `{}` that its result looks at nothing but its object: `from self`", self.p.defs[def].name));
         }
+    }
+    fn owned_result(&self, e: ExprId, root: u32) -> Option<(Span, Vec<(Span, String)>)> {
+        let value = self.value_of(e);
+        let at = self.b.sinks.iter().find(|s| s.into == Origin::RESULT && !s.lends.is_none())?.lends;
+        let is_whole = self.runs.is_empty() && self.value_of(self.b.value.0) == value && self.temps.get(&value) == Some(&root) && Flows::contract(self.p, self.def).0 == self.def;
+        let returns = self.b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Return(_)));
+        let TyKind::Adt(d, args) = self.ty(value).kind() else { return None };
+        let is = |name: Symbol| self.p.lang.items.get(&name) == Some(&d);
+        let fix = match self.p.sig(self.def).ret.kind() {
+            TyKind::Str if is(sym::STRING) => vec![(at, "String".into())],
+            TyKind::Slice(t) if is(sym::VEC) && args.first() == Some(&t) => vec![(Span::new(at.lo, at.lo + 1), "Vec<".into()), (Span::new(at.hi - 1, at.hi), ">".into())],
+            _ => return None,
+        };
+        (is_whole && !returns).then_some((at, fix))
     }
     fn callee_of(&self, e: ExprId) -> Option<DefId> {
         let call = if let ExprKind::Propagate { call, .. } = self.b.exprs[e].kind { call } else { e };
@@ -689,6 +710,20 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn named_behind_else(&self, moved: Span) -> Option<(LocalId, &'static str)> {
+        self.b.stmts.raw.iter().find_map(|s| {
+            let StmtKind::Let { pat, init, .. } = s.kind else { return None };
+            let (value, block, found) = match self.b.exprs[init].kind {
+                ExprKind::ElseOption { value, block } => (value, block, "Some"),
+                ExprKind::ElseResult { value, block } => (value, block, "Ok"),
+                _ => return None,
+            };
+            let PatKind::Bind { local, sub } = self.b.pats[pat].kind else { return None };
+            let is_plain = sub.is_none() && !self.b.locals[local].mutable && moved.lo.checked_sub(self.b.locals[local].span.hi) == Some(" = ".len() as u32) && self.b.exprs[self.value_of(block)].ty == Ty::NEVER;
+            (is_plain && self.span(value) == moved).then_some((local, found))
+        })
+    }
+
     fn is_constant(&self, e: ExprId) -> bool {
         e.is_some()
             && match self.b.exprs[e].kind {
@@ -716,6 +751,11 @@ impl<'a> Checker<'a> {
                 LocalKind::Borrow | LocalKind::MutBorrow => d.label(l.span, "borrowed by this pattern"),
                 _ => d,
             };
+        }
+        if let Some((name, found)) = self.named_behind_else(span) {
+            d = d.note(format!("only to look at it: `let {found}({}) = .. else {{ .. }}`", self.b.locals[name].name));
+            let at = self.b.locals[name].span;
+            d = d.insert_before(at, format!("{found}(")).insert_after(at, ")");
         }
         d = d.note(if pl.behind {
             "take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`"

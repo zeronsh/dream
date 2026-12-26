@@ -384,12 +384,15 @@ impl<'a> Fcx<'a> {
         self.body.asks = crate::owned::asked(self.cx, self.owner, sig, d.generics);
         let end = |t: ast::TyId, name: Span| if t.is_some() { self.ast.tys[t].span } else { name };
         let filled = self.ast.params[d.params].iter().zip(0..).zip(&sig.params).filter(|(_, q)| q.mode != Mode::Move && crate::from::may_store(q.mode, q.ty)).map(|(p, _)| p);
-        self.body.sinks = filled.map(|(p, into)| SinkAt { into, at: crate::from::sink_at(self.ast, end(p.ty, p.name.span), p.from) }).collect();
+        self.body.sinks = filled.map(|(p, into)| SinkAt { into, at: crate::from::sink_at(self.ast, end(p.ty, p.name.span), p.from), lends: Span::NONE }).collect();
         if d.ret.is_some() {
-            self.body.sinks.push(SinkAt { into: Origin::RESULT, at: crate::from::sink_at(self.ast, end(d.ret, Span::NONE), d.from) });
+            let ret = self.ast.tys[d.ret].span;
+            let text = self.cx.sm.text(ret);
+            let is_lent = d.from.is_empty() && (text == "str" || text.starts_with('[') && text.ends_with(']'));
+            self.body.sinks.push(SinkAt { into: Origin::RESULT, at: crate::from::sink_at(self.ast, ret, d.from), lends: if is_lent { ret } else { Span::NONE } });
         }
         if let Some(last) = self.ast.ty_lists[d.fails].last() {
-            self.body.sinks.push(SinkAt { into: Origin::ERROR, at: crate::from::sink_at(self.ast, self.ast.tys[*last].span, d.fails_from) });
+            self.body.sinks.push(SinkAt { into: Origin::ERROR, at: crate::from::sink_at(self.ast, self.ast.tys[*last].span, d.fails_from), lends: Span::NONE });
         }
         let needed = &self.ast.ty_lists[d.needs];
         if needed.len() == sig.needs.len() {

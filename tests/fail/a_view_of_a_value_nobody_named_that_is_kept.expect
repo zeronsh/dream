@@ -518,9 +518,13 @@ error[E0502]: `kept` points into memory that no longer exists
 error[E0504]: the result would point into `this temporary value`, which ends here
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:397:5
     |
+394 | fn upper(s: str) -> str
+    |                     --- a value that is made here is handed out whole, so the type that owns it
+...
 397 |     s.to_upper()
     |     ^^^^^^^^^^^^
     = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+    = try: fn upper(s: str) -> String
 
 error[E0504]: the result would point into `this temporary value`, which ends here
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:403:5

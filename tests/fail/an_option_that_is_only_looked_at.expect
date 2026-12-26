@@ -4,6 +4,7 @@ error[E0304]: `else` needs a call that can fail, an `Option` or a `Result`, foun
 8 |         let i = o.inner else { continue }
   |                 ^^^^^^^
   = it is owned elsewhere and only looked at here: `let Some(x) = .. else { .. }` and `is Some(x)` look at what is inside
+  = try: let Some(i) = o.inner else { continue }
 
 error[E0304]: `?` needs a call that can fail, an `Option` or a `Result`, found `view Option<Inner>`
   --> tests/fail/an_option_that_is_only_looked_at.dream:15:13
@@ -18,5 +19,6 @@ error[E0304]: `else` needs a call that can fail, an `Option` or a `Result`, foun
 20 |     let i = o.read else { return 0 }
    |             ^^^^^^
    = it is owned elsewhere and only looked at here: `let Ok(x) = .. else { .. }` and `is Ok(x)` look at what is inside
+   = try: let Ok(i) = o.read else { return 0 }
 
 3 errors; `dream explain E0304` tells more

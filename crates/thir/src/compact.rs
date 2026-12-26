@@ -166,7 +166,7 @@ compact_fields! {
     Ask { bound, at, cut }
     Bound { ty, trait_ }
     TraitRef { def, args }
-    SinkAt { into, at }
+    SinkAt { into, at, lends }
     CopyAt { local, from, at }
 }
 impl Compact for Local {
