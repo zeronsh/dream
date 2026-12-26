@@ -1760,6 +1760,7 @@ impl Writer<'_> {
             let text = match self.s.f.def_inst(*a) {
                 _ if !numbers.get(k).is_some_and(|is| *is) => self.value(*a, LOOSE)?,
                 Some(Inst::Cast(CastOp::Bitcast, _, x)) if self.s.how[*a] == How::Inline && self.s.f.ty(x) == Type::F32 => self.value(x, LOOSE)?,
+                Some(Inst::Iconst(_, k)) => self.number(k as u32, false),
                 _ => {
                     let bits = self.value(*a, LOOSE)?;
                     self.seen_as(bits, Type::I32, Type::F32)

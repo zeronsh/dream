@@ -118,6 +118,14 @@ fn lighted(uv: [f32; 2], lamps: [Lamp]) -> [f32; 4] {
     [first, lit(lamps, uv.y, first), lit(lamps, uv.x * 0.5, uv.y * 0.5), 1.0]
 }
 
+@noinline
+fn or_else(x: f32, y: f32) -> f32 { if x.is_nan() || x > 1e38 { y } else { x * 0.5 } }
+
+@shader.fragment
+fn missing(uv: [f32; 2]) -> [f32; 4] {
+    [or_else(f32.NAN, uv.x), or_else(uv.x, 0.0), or_else(f32.INFINITY, uv.y), 1.0]
+}
+
 @shader.vertex
 fn corner(c: Corner) -> Placed<[f32; 2]> {
     let uv = [(c.vertex & 1) as f32 * 2.0, (c.vertex >> 1) as f32 * 2.0]
@@ -169,6 +177,7 @@ fn main()
     shape("whole", whole.code().code)
     shape("listed", listed.code().code)
     shape("lighted", lighted.code().code)
+    shape("missing", missing.code().code)
     let picture = Texture.new(SIDE, SIDE)
     defer picture.destroy()
     let clear = Some([0.0f64, 0.0, 0.0, 0.0])
@@ -202,5 +211,7 @@ fn main()
     defer given.destroy()
     draw_into(picture, clear, |mut pass| pass.paint(corner.with(), lighted.with(given), 3))
     compared("lighted", picture.read()?, |uv| Some(lighted(uv, lamps)))
+    draw_into(picture, clear, |mut pass| pass.paint(corner.with(), missing.with(), 3))
+    compared("missing", picture.read()?, |uv| Some(missing(uv)))
     Out.println("kept")
 }
