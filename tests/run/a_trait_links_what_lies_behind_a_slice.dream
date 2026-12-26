@@ -1,0 +1,190 @@
+use std.alloc.Arena
+use std.lock.Lock
+use std.refs.Ref
+
+struct Node { n: usize, next: Ref<Node>? = None }
+struct Many { all: [Ref<Node>], n: usize }
+struct Listed { all: view Vec<Ref<Node>>, n: usize }
+struct Pair { x: Ref<Node>, y: Ref<Node> }
+struct Room { names: view Lock<Vec<String>> }
+
+enum Way {
+    Start,
+    Through([Ref<Node>]),
+}
+
+fn node(n: usize) -> Ref<Node>
+    needs Alloc
+{
+    Ref.new(Node { n })
+}
+
+fn link(m: Many) { m.all[0].next = Some(m.all[1]) }
+fn link_pair(m: ([Ref<Node>], usize)) { m.0[0].next = Some(m.0[1]) }
+fn link_some(m: [Ref<Node>]?) { if m is Some(all) { all[0].next = Some(all[1]) } }
+fn link_way(m: Way) { if m is Through(all) { all[0].next = Some(all[1]) } }
+fn link_all(m: [[Ref<Node>]]) { m[0][0].next = Some(m[0][1]) }
+fn link_listed(m: Listed) { m.all[0].next = Some(m.all[1]) }
+fn count(m: Many) -> usize { m.all[0].n + m.all[1].n }
+
+fn grow(r: Ref<Room>)
+    needs Alloc
+{
+    r.names.change(|mut all| all.push("a text that is number {9}"))
+}
+
+fn grow_some(r: Ref<Room>?)
+    needs Alloc
+{
+    if r is Some(r) { grow(r) }
+}
+
+fn grow_lock(r: Ref<view Lock<Vec<String>>>)
+    needs Alloc
+{
+    r.get().change(|mut all| all.push("a text that is number {9}"))
+}
+
+fn size(r: Ref<Room>) -> usize { r.names.read(|all| all.len) }
+
+trait InAStruct { fn go_inastruct(mut self) }
+
+impl InAStruct for Pair {
+    fn go_inastruct(mut self) {
+        link(Many { all: [self.x, self.y], n: 1 })
+    }
+}
+
+trait InATuple { fn go_inatuple(mut self) }
+
+impl InATuple for Pair {
+    fn go_inatuple(mut self) {
+        link_pair(([self.x, self.y], 1))
+    }
+}
+
+trait InAnOption { fn go_inanoption(mut self) }
+
+impl InAnOption for Pair {
+    fn go_inanoption(mut self) {
+        link_some(Some([self.x, self.y]))
+    }
+}
+
+trait InAnEnum { fn go_inanenum(mut self) }
+
+impl InAnEnum for Pair {
+    fn go_inanenum(mut self) {
+        link_way(Way.Through([self.x, self.y]))
+    }
+}
+
+trait InASlice { fn go_inaslice(mut self) }
+
+impl InASlice for Pair {
+    fn go_inaslice(mut self) {
+        link_all([[self.x, self.y][..]])
+    }
+}
+
+trait Grows {
+    fn go_grows(mut self)
+        needs Alloc
+}
+
+impl Grows for Room {
+    fn go_grows(mut self)
+        needs Alloc
+    {
+        grow(Ref.new(Room { names: self.names }))
+    }
+}
+
+trait GrowsSome {
+    fn go_growssome(mut self)
+        needs Alloc
+}
+
+impl GrowsSome for Room {
+    fn go_growssome(mut self)
+        needs Alloc
+    {
+        grow_some(Some(Ref.new(Room { names: self.names })))
+    }
+}
+
+trait GrowsLock {
+    fn go_growslock(mut self)
+        needs Alloc
+}
+
+impl GrowsLock for Room {
+    fn go_growslock(mut self)
+        needs Alloc
+    {
+        grow_lock(Ref.new(self.names))
+    }
+}
+
+trait Shows { fn shown(self) -> usize }
+impl Shows for Pair { fn shown(self) -> usize { count(Many { all: [self.x, self.y], n: 1 }) } }
+
+trait Sizes {
+    fn sized(self) -> usize
+        needs Alloc
+}
+
+impl Sizes for Room {
+    fn sized(self) -> usize
+        needs Alloc
+    {
+        size(Ref.new(Room { names: self.names }))
+    }
+}
+
+impl Pair { fn own(self) { link(Many { all: [self.y, self.x], n: 1 }) } }
+fn plain(x: Ref<Node>, y: Ref<Node>) { link(Many { all: [x, y], n: 1 }) }
+fn next(x: Ref<Node>) -> usize { if x.next is Some(y) { y.n } else { 0 } }
+fn seen(s: any Shows) -> usize { s.shown() }
+
+fn main()
+    needs Alloc, Out
+{
+    {
+        var p = Pair { x: node(1), y: node(3) }
+        p.go_inastruct()
+        Out.println("{next(p.x)} {seen(p)}")
+    }
+    {
+        var p = Pair { x: node(1), y: node(3) }
+        p.go_inatuple()
+        Out.println("{next(p.x)} {seen(p)}")
+    }
+    {
+        var p = Pair { x: node(1), y: node(3) }
+        p.go_inanoption()
+        Out.println("{next(p.x)} {seen(p)}")
+    }
+    {
+        var p = Pair { x: node(1), y: node(3) }
+        p.go_inanenum()
+        Out.println("{next(p.x)} {seen(p)}")
+    }
+    {
+        var p = Pair { x: node(1), y: node(3) }
+        p.go_inaslice()
+        Out.println("{next(p.x)} {seen(p)}")
+    }
+    let p = Pair { x: node(5), y: node(7) }
+    p.own()
+    Out.println("{next(p.y)}")
+    plain(p.x, p.y)
+    Out.println("{next(p.x)}")
+    let names: Lock<Vec<String>> = Lock.new(["one".to_string()])
+    var room = Room { names }
+    room.go_grows()
+    room.go_growssome()
+    room.go_growslock()
+    Out.println("{room.sized()}")
+    names.read(|all| { for n in all { Out.println(n) } })
+}

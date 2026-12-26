@@ -1,0 +1,144 @@
+use std.alloc.Arena
+use std.lock.Lock
+use std.refs.Ref
+
+struct Node { n: usize, next: Ref<Node>? = None }
+struct Many { all: [Ref<Node>], n: usize }
+struct Listed { all: view Vec<Ref<Node>>, n: usize }
+struct Pair { x: Ref<Node>, y: Ref<Node> }
+struct Room { names: view Lock<Vec<String>> }
+
+enum Way {
+    Start,
+    Through([Ref<Node>]),
+}
+
+fn node(n: usize) -> Ref<Node>
+    needs Alloc
+{
+    Ref.new(Node { n })
+}
+
+fn link(m: Many) { m.all[0].next = Some(m.all[1]) }
+fn link_pair(m: ([Ref<Node>], usize)) { m.0[0].next = Some(m.0[1]) }
+fn link_some(m: [Ref<Node>]?) { if m is Some(all) { all[0].next = Some(all[1]) } }
+fn link_way(m: Way) { if m is Through(all) { all[0].next = Some(all[1]) } }
+fn link_all(m: [[Ref<Node>]]) { m[0][0].next = Some(m[0][1]) }
+fn link_listed(m: Listed) { m.all[0].next = Some(m.all[1]) }
+fn count(m: Many) -> usize { m.all[0].n + m.all[1].n }
+
+fn grow(r: Ref<Room>)
+    needs Alloc
+{
+    r.names.change(|mut all| all.push("a text that is number {9}"))
+}
+
+fn grow_some(r: Ref<Room>?)
+    needs Alloc
+{
+    if r is Some(r) { grow(r) }
+}
+
+fn grow_lock(r: Ref<view Lock<Vec<String>>>)
+    needs Alloc
+{
+    r.get().change(|mut all| all.push("a text that is number {9}"))
+}
+
+fn size(r: Ref<Room>) -> usize { r.names.read(|all| all.len) }
+
+trait InAStruct { fn go(self) }
+
+impl InAStruct for Pair {
+    fn go(self) {
+        link(Many { all: [self.x, self.y], n: 1 })
+    }
+}
+
+trait InATuple { fn go(self) }
+
+impl InATuple for Pair {
+    fn go(self) {
+        link_pair(([self.x, self.y], 1))
+    }
+}
+
+trait InAnOption { fn go(self) }
+
+impl InAnOption for Pair {
+    fn go(self) {
+        link_some(Some([self.x, self.y]))
+    }
+}
+
+trait InAnEnum { fn go(self) }
+
+impl InAnEnum for Pair {
+    fn go(self) {
+        link_way(Way.Through([self.x, self.y]))
+    }
+}
+
+trait InASlice { fn go(self) }
+
+impl InASlice for Pair {
+    fn go(self) {
+        link_all([[self.x, self.y][..]])
+    }
+}
+
+trait InAList { fn go(self) }
+
+impl InAList for Pair {
+    fn go(self) {
+        provide Alloc = Arena.new(100)
+        let all = [self.x, self.y].to_vec()
+        link_listed(Listed { all, n: 1 })
+    }
+}
+
+trait Grows {
+    fn go(self)
+        needs Alloc
+}
+
+impl Grows for Room {
+    fn go(self)
+        needs Alloc
+    {
+        grow(Ref.new(Room { names: self.names }))
+    }
+}
+
+trait GrowsSome {
+    fn go(self)
+        needs Alloc
+}
+
+impl GrowsSome for Room {
+    fn go(self)
+        needs Alloc
+    {
+        grow_some(Some(Ref.new(Room { names: self.names })))
+    }
+}
+
+trait GrowsLock {
+    fn go(self)
+        needs Alloc
+}
+
+impl GrowsLock for Room {
+    fn go(self)
+        needs Alloc
+    {
+        grow_lock(Ref.new(self.names))
+    }
+}
+
+fn beside(names: Lock<Vec<String>>) {
+    provide Alloc = Arena.new(1000)
+    grow(Ref.new(Room { names }))
+}
+
+fn main() {}

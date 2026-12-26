@@ -165,8 +165,9 @@ impl Props {
                     r = r & !STORES_LINEAR | LINEAR;
                 }
                 if p.lang.items.get(&sym::REF) == Some(&d) {
-                    r = r & !(GROWS | CHANNELS) | REFS;
-                    r |= if self.of(p, args[0]) & (REFS | GENERIC) != 0 { LINKS } else { 0 };
+                    let content = self.of(p, args[0]);
+                    r = r & !(GROWS | CHANNELS) | REFS | if content & CHANNELS != 0 { content & (GROWS | CHANNELS) } else { 0 };
+                    r |= if content & (REFS | GENERIC) != 0 { LINKS } else { 0 };
                 } else if handle && !exclusive && self.keeps_only_cells(p, a) {
                     r = r & !(GROWS | CHANNELS) | REFS | LINKS;
                 }

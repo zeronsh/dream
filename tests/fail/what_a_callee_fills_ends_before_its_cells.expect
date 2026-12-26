@@ -97,7 +97,7 @@ error[E0505]: this stores memory of `Alloc` in `self`, which the caller keeps
    |
 72 | impl AppGWrongAny for HGWrongAny { fn pass(self) needs Alloc { self.r.set(Ref.new(1)) } }
    |                                                                ^^^^^^^^^^^^^^^^^^^^^^
-   = the signature has to say it: `from Alloc` after the type of `self`
+   = a caller who only knows the trait cannot see that memory of its `Alloc` goes into something `self` leads to: write `mut self` in the trait and here, take what is filled as a parameter of its own, or do it in a method of the type itself, which is called directly
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<u32>>`, and both may not live equally long
   --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:80:3
@@ -160,7 +160,7 @@ error[E0505]: this stores memory of `Alloc` in `self`, which the caller keeps
     |
 107 | impl PutMWrongGeneric for Ref<Ref<u32>> { fn put(self) needs Alloc { self.set(Ref.new(1)) } }
     |                                                                      ^^^^^^^^^^^^^^^^^^^^
-    = the signature has to say it: `from Alloc` after the type of `self`
+    = a caller who only knows the trait cannot see that memory of its `Alloc` goes into something `self` leads to: write `mut self` in the trait and here, take what is filled as a parameter of its own, or do it in a method of the type itself, which is called directly
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `TNWrongIndex`, and both may not live equally long
    --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:117:3

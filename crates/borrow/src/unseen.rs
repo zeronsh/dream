@@ -101,7 +101,12 @@ impl Checker<'_> {
             let mut b = Builder { p: self.p, props: &mut self.s.props };
             (b.may_mix_cells(ty), k & props::V1 != 0 && b.has_views_for_cells(ty))
         };
-        let parts = if mixes || puts_views { self.parts_in_one_argument(op.val) } else { Val::NONE };
+        let mut parts = if mixes || puts_views { self.parts_in_one_argument(op.val) } else { Val::NONE };
+        if mixes && k & props::VIEWS_OWNED != 0 {
+            let behind = parts.views(&mut self.s.sets);
+            let behind = self.regions(behind);
+            parts.owned = self.union(parts.owned, behind);
+        }
         let mixes = mixes || self.leads_to_any(ty);
         if !mixes && !puts_views {
             return;
