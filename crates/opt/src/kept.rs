@@ -321,9 +321,14 @@ impl Stages<'_> {
         let given = handover::plan(m, self.opts.cpu.arch, &functions, &open, small, |i| new[i].as_ref());
         if let Some(b) = before {
             let mut places: Vec<[&[u8]; 2]> = vec![[&[]; 2]; of.len()];
-            b.given.iter().filter(|g| (g.0 as usize) < of.len()).for_each(|(f, at)| places[*f as usize][0] = at);
-            given.iter().for_each(|(f, at)| places[*f as usize][1] = at);
-            let changed: Vec<usize> = (0..of.len()).filter(|i| places[*i][0] != places[*i][1]).collect();
+            let mut either: Vec<usize> = vec![];
+            for (which, given) in [&b.given, &given].into_iter().enumerate() {
+                for (f, at) in given.iter().filter(|g| (g.0 as usize) < of.len()) {
+                    places[*f as usize][which] = at;
+                    either.push(*f as usize);
+                }
+            }
+            let changed: Vec<usize> = either.into_iter().filter(|i| places[*i][0] != places[*i][1]).collect();
             self.resign(changed.into_iter());
         }
         self.m.decls.iter_mut().for_each(|d| d.given.clear());
