@@ -120,6 +120,9 @@ impl<'a> Checker<'a> {
         let homes = self.union(op.val.owned, behind);
         let views = v.views(&mut self.s.sets);
         let held = op.val.all(&mut self.s.sets);
+        if op.mode == Mode::Mut && homes.is_empty() && held.is_empty() {
+            return;
+        }
         if let Some(t) = self.never_expected(op.ty, views, held, homes) {
             self.report_never_expected(t, op.ty, span);
         }
@@ -271,7 +274,7 @@ impl<'a> Checker<'a> {
         let tokens = &self.s.tokens;
         self.s.sets.filter(views, |t| !matches!(tokens.all[t as usize], Token::Param { slot, .. } if slot as usize == flow::PLACE))
     }
-    fn outlives_cell(&self, view: u32, cell: u32) -> bool {
+    pub fn outlives_cell(&self, view: u32, cell: u32) -> bool {
         let home = self.region_of(cell);
         if !matches!(home, Region::Caller | Region::Provided(_)) {
             return false;

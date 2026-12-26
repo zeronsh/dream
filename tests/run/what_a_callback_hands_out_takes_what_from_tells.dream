@@ -1,0 +1,83 @@
+use std.refs.Ref
+use std.task.Channel
+
+struct S { v: str }
+
+fn text(n: usize) -> String needs Alloc { "text number {n}" }
+
+fn lines() -> [Channel<str>] needs Alloc {
+    var all: Vec<Channel<str>> = []
+    all.push(Channel.new(4))
+    all.leak()
+}
+
+fn each_line() -> Iter<Channel<str>> needs Alloc {
+    yield Channel.new(4)
+    yield Channel.new(4)
+}
+
+fn each_cell() -> Iter<Ref<S>> needs Alloc {
+    yield Ref.new(S { v: "x" })
+    yield Ref.new(S { v: "y" })
+}
+
+fn into(t: str, make: (fn() -> Ref<S>) from (t, Alloc)) -> str from (t, make, Alloc) needs Alloc {
+    let p = make()
+    p.v = t
+    p.v
+}
+
+fn sent(t: str, make: (fn() -> Iter<Channel<str>>) from (t, Alloc)) -> str from (t, make)
+    needs Alloc, Io
+{
+    var r = "o"
+    for q in make() {
+        q.send(t) else {}
+        r = if q.receive_now() is Some(g) { g } else { "o" }
+    }
+    r
+}
+
+fn put(t: str, make: (fn() -> Iter<Ref<S>>) from (t, Alloc)) -> str from (t, make)
+    needs Alloc
+{
+    var r = "o"
+    for q in make() {
+        q.v = t
+        r = q.v
+    }
+    make().each(|q| { q.v = t })
+    r
+}
+
+fn filled(t: str, fill: (fn(mut Ref<S>?)) from (t, Alloc)) needs Alloc {
+    var a: Ref<S>? = None
+    fill(mut a)
+    if a is Some(p) { p.v = t }
+}
+
+fn first_of<T>(move u: T, make: fn() -> T, is_new: bool) -> T from (u, make) {
+    if is_new { make() } else { u }
+}
+
+fn first_line(u: str, make: fn() -> Iter<str>) -> str from (u, make) {
+    for s in make() { return s }
+    u
+}
+
+fn main() needs Alloc, Io, Out {
+    let t = text(1)
+    Out.println(into(t[..], || Ref.new(S { v: "x" })))
+    let old = Ref.new(S { v: "x" })
+    Out.println(into("lasts", || old))
+    Out.println(old.v)
+    filled("longer", |mut a| { a = Some(old) })
+    Out.println(old.v)
+    Out.println(sent(t[..], || each_line()))
+    Out.println(put(t[..], || each_cell()))
+    Out.println(first_of("u", || t[..], true))
+    Out.println(first_line("u", || t.split(" ")))
+    let all = lines()
+    all[0].send("constant") else {}
+    if all[0].receive_now() is Some(s) { Out.println(s) }
+}

@@ -1223,9 +1223,9 @@ impl<'a> Checker<'a> {
                 self.runs_within(v, self.ty(iter), iter);
                 held.val = v;
                 item.val = self.items_for(pat, v, self.ty(iter));
-                let held = v.all(&mut self.s.sets);
+                let made = item.val.all(&mut self.s.sets);
                 if let Some(given) = self.item_given_by(self.ty(iter)).filter(|t| self.props(*t) & (props::REFS | props::CHANNELS) != 0)
-                    && !self.are_of_params(held)
+                    && self.may_be_made_by_a_callback(made)
                 {
                     item.val = self.with_what_cells_may_get(item.val, given);
                 }
@@ -1277,6 +1277,10 @@ impl<'a> Checker<'a> {
             self.iterated.pop();
         }
         v
+    }
+    pub fn may_be_made_by_a_callback(&self, homes: Set) -> bool {
+        let is_known = |t: u32| matches!(self.s.tokens.all[t as usize], Token::Param { local, .. } if !self.is_callback(self.b.locals[local].ty));
+        self.s.sets.get(homes).iter().any(|t| !is_known(*t))
     }
     pub fn item_given_by(&self, t: Ty) -> Option<Ty> {
         if !matches!(t.kind(), TyKind::Param(..)) {
