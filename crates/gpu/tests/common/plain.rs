@@ -98,14 +98,17 @@ fn converted(text: &str, name: &str) -> String {
 }
 
 fn called(text: &str, k: usize, a: &Ask) -> String {
-    let from = text.find("kernel void ").expect("a kernel") + "kernel void ".len();
+    let picture = text.find("fragment half4 ").map(|at| at + "fragment half4 ".len());
+    let from = picture.unwrap_or_else(|| text.find("kernel void ").expect("a kernel") + "kernel void ".len());
     let (name, rest) = text[from..].split_once('(').unwrap();
+    let nowhere = if text.contains("float4 at [[position]];") { "{}" } else { "" };
     let args: Vec<String> = rest[..rest.find(") {").unwrap()]
         .split(", ")
         .filter(|a| !a.is_empty())
         .map(|p| {
             let own = p.split_once("[[").unwrap().1.trim_end_matches("]]");
             match own {
+                "stage_in" => format!("k{k}::In{{{nowhere}}}"),
                 "thread_position_in_grid" => "index".into(),
                 "threadgroup_position_in_grid" => "group".into(),
                 "thread_index_in_threadgroup" => "lane".into(),
@@ -118,6 +121,9 @@ fn called(text: &str, k: usize, a: &Ask) -> String {
             }
         })
         .collect();
+    if picture.is_some() {
+        return format!("static void run{k}(const Given &g, uint index, uint group, uint lane) {{ dropped = false; half4 got = k{k}::{name}({}); uint is_dropped = dropped; memcpy(g.places[0].p, &got, sizeof got); memcpy(g.places[1].p, &is_dropped, 4); }}\n", args.join(", "));
+    }
     format!("static void run{k}(const Given &g, uint index, uint group, uint lane) {{ k{k}::{name}({}); }}\n", args.join(", "))
 }
 

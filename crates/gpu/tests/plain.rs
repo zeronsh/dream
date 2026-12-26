@@ -1,4 +1,5 @@
 mod common;
+use common::functions;
 use common::slices::{Said, generate, plainly, two_places};
 use common::{Programs, Engine, Way, can_run, elements_fill_words, plain, run_on, singled, tamed};
 use dream_interp::diff::{Campaign, check_native};
@@ -92,6 +93,34 @@ fn kernels_over_slices_as_metal_do_what_is_defined() {
     });
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     assert!(ran > 0);
+}
+
+const CALLED_ONLY_FOR_ITS_CHECKS: [u64; 2] = [1196, 1675];
+
+fn functions_do_what_is_defined(name: &str, is_picture: bool) {
+    let (own, go_on) = (AtomicU64::new(0), AtomicU64::new(0));
+    let (ran, failed) = failures(name, 600, 60, &|seed| {
+        let seed = CALLED_ONLY_FOR_ITS_CHECKS.get(seed as usize).copied().unwrap_or(seed);
+        let got = functions::plainly(seed, is_picture)?;
+        if let Some((many, goes_on)) = got {
+            own.fetch_add(many as u64, Relaxed);
+            go_on.fetch_add(goes_on as u64, Relaxed);
+        }
+        Ok(got.is_some())
+    });
+    println!("{name}: {} functions, {} go on after a trouble", own.load(Relaxed), go_on.load(Relaxed));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(ran > 0);
+}
+
+#[test]
+fn functions_of_kernels_as_metal_do_what_is_defined() {
+    functions_do_what_is_defined("functions", false);
+}
+
+#[test]
+fn functions_of_pictures_as_metal_do_what_is_defined() {
+    functions_do_what_is_defined("pictures", true);
 }
 
 #[test]

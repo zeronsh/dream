@@ -1,0 +1,179 @@
+use std.shader
+use std.shader.{Corner, Placed}
+use gpu.web.{Gpu, GpuError, Texture, draw_into}
+
+const NEAR: [f32; 12] = [0.1, 0.7, 0.3, 0.9, 0.2, 0.8, 0.55, 0.15, 0.35, 0.65, 0.45, 0.05]
+const SIDE: usize = 32
+
+fn deep(x: f32) -> f32 {
+    var v = x
+    for k in 0..24 {
+        v = v * v + k as f32 * 0.37
+        if v > 2.0 { v = v - v.floor() }
+    }
+    v
+}
+
+fn sum_of<const N: usize>(x: f32) -> [f32; 4] {
+    var sum = 0.0f32
+    for k in 0..N { sum += deep(x + k as f32) }
+    [sum, sum, sum, 1.0]
+}
+
+@shader.fragment
+fn deep_once(uv: [f32; 2]) -> [f32; 4] { sum_of<1>(uv.x) }
+
+@shader.fragment
+fn deep_four(uv: [f32; 2]) -> [f32; 4] { sum_of<4>(uv.x) }
+
+@shader.fragment
+fn deep_sixteen(uv: [f32; 2]) -> [f32; 4] { sum_of<16>(uv.x) }
+
+@noinline
+fn half_of(x: f32) -> f32 { x * 0.5 + 0.25 }
+
+@shader.fragment
+fn insisted(uv: [f32; 2]) -> [f32; 4] { [half_of(uv.x), uv.y, 0.0, 1.0] }
+
+fn some(a: f32, b: f32) -> f32? { if a < b { None } else { Some(a - b) } }
+
+@shader.fragment
+fn left_early(uv: [f32; 2]) -> [f32; 4]? {
+    let x = some(uv.x, uv.y)?
+    let y = some(uv.y, 0.25)?
+    Some([x, y, 0.0, 1.0])
+}
+
+fn hash(x: i32, y: i32) -> f32 {
+    let k = x as u32 *% 374761393 +% y as u32 *% 668265263
+    ((k ^ k >> 13) *% 1274126177 >> 8) as f32 / 16777216.0
+}
+
+fn rough(p: [f32; 2], rounds: u32) -> f32 {
+    var (sum, part, at) = (0.0f32, 0.5f32, p)
+    for _ in 0..rounds {
+        let (x, y) = (at.x.floor() as i32, at.y.floor() as i32)
+        let f = at - [x as f32, y as f32]
+        let low = hash(x, y) + (hash(x + 1, y) - hash(x, y)) * f.x
+        let high = hash(x, y + 1) + (hash(x + 1, y + 1) - hash(x, y + 1)) * f.x
+        sum += (low + (high - low) * f.y) * part
+        at = at * 2.0
+        part *= 0.5
+    }
+    sum
+}
+
+@shader.fragment
+fn steep(uv: [f32; 2], far: f32) -> [f32; 4] {
+    let at = [uv.x * far, uv.y * 8.0]
+    let a = rough(at, 4)
+    let b = rough(at + 3.5, 3)
+    [a, b, rough([a, b] * 4.0, 5), 1.0]
+}
+
+fn whole_at(x: f32) -> f32 {
+    let k = x as u32
+    let up = if x > 0.0 { k + 1 } else { k }
+    (up % 251) as f32 / 251.0
+}
+
+@shader.fragment
+fn whole(uv: [f32; 2], wide: f32) -> [f32; 4] {
+    let x = (uv.x - 0.25) * wide
+    let nothing = (uv.x - uv.x) / (uv.y - uv.y)
+    [whole_at(x), whole_at(x * 0.5), whole_at(if uv.y > 0.5 { x } else { nothing }), 1.0]
+}
+
+fn looked(x: f32, by: u32) -> f32 {
+    var held = [0.0f32; 12]
+    for k in 0..12usize { held[k] = NEAR[(k * 5 + 3) % 12] * x }
+    var v = x
+    for k in 0..9u32 {
+        let j = (k * by + 1) % 12
+        v = v * 0.5 + held[j as usize] * NEAR[((j + by) % 12) as usize]
+    }
+    v
+}
+
+@shader.fragment
+fn listed(uv: [f32; 2], by: u32) -> [f32; 4] {
+    [looked(uv.x, by), looked(uv.y, by + 2), looked(uv.x * uv.y, by + 4), 1.0]
+}
+
+@shader.vertex
+fn corner(c: Corner) -> Placed<[f32; 2]> {
+    let uv = [(c.vertex & 1) as f32 * 2.0, (c.vertex >> 1) as f32 * 2.0]
+    Placed { at: [uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0], seen: uv }
+}
+
+fn shape(name: str, code: [u8])
+    needs Out
+{
+    let text = str.from_utf8_prefix(code)
+    let count = |s: str| text.split(s).count() - 1
+    Out.println("{name}: {count("fn ")} fn, {count("discard")} discard, {count("var ")} var, {count("select(")} select, {(text.len + 99) / 100} hundred letters")
+}
+
+fn compared(name: str, all: [u8], mine: fn([f32; 2]) -> [f32; 4]?)
+    needs Out
+{
+    var (apart, dropped) = (0u32, 0u32)
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let uv = [(x as f32 + 0.5) / SIDE as f32, (y as f32 + 0.5) / SIDE as f32]
+            let seen = all[(y * SIDE + x) * 4..][..4]
+            let known = mine(uv)
+            if known is None { dropped += 1 }
+            let known = known else { [0.0, 0.0, 0.0, 0.0] }
+            for c in 0..4 {
+                let here = (known[c].clamp(0.0, 1.0) * 255.0 + 0.5) as i32
+                if (here - seen[c] as i32).abs() > 2 {
+                    apart += 1
+                    break
+                }
+            }
+        }
+    }
+    Out.println("{name}: {apart} apart, {dropped} dropped")
+}
+
+fn main()
+    needs Gpu, Io, Alloc, Out
+    fails GpuError
+{
+    Gpu.open()?
+    shape("deep_once", deep_once.code().code)
+    shape("deep_four", deep_four.code().code)
+    shape("deep_sixteen", deep_sixteen.code().code)
+    shape("insisted", insisted.code().code)
+    shape("left_early", left_early.code().code)
+    shape("steep", steep.code().code)
+    shape("whole", whole.code().code)
+    shape("listed", listed.code().code)
+    let picture = Texture.new(SIDE, SIDE)
+    defer picture.destroy()
+    let clear = Some([0.0f64, 0.0, 0.0, 0.0])
+    draw_into(picture, clear, |mut pass| pass.paint(corner.with(), deep_four.with(), 3))
+    compared("deep_four", picture.read()?, |uv| Some(deep_four(uv)))
+    draw_into(picture, clear, |mut pass| pass.paint(corner.with(), left_early.with(), 3))
+    compared("left_early", picture.read()?, |uv| left_early(uv))
+    for far in [64.0f32, 536870912.0] {
+        draw_into(picture, clear, |mut pass| pass.paint(corner.with(), steep.with(far), 3))
+        compared(
+            "steep",
+            picture.read()?,
+            |uv| if uv.x * far >= 268435456.0 { None } else { Some(steep(uv, far)) }
+        )
+    }
+    for wide in [1000.0f32, 4294967296.0, 8589934592.0] {
+        draw_into(picture, clear, |mut pass| pass.paint(corner.with(), whole.with(wide), 3))
+        compared(
+            "whole",
+            picture.read()?,
+            |uv| if (uv.x - 0.25) * wide >= 4294967296.0 { None } else { Some(whole(uv, wide)) }
+        )
+    }
+    draw_into(picture, clear, |mut pass| pass.paint(corner.with(), listed.with(3), 3))
+    compared("listed", picture.read()?, |uv| Some(listed(uv, 3)))
+    Out.println("kept")
+}

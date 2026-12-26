@@ -28,8 +28,7 @@ fn fits(f: &Function, x: Value, signed: bool) -> bool {
     reach.holds(signed, 32)
 }
 
-pub fn is_a_word(f: &Function, x: Value, signed: bool) -> bool {
-    let reach = floats::span(f, x);
+pub fn is_a_word(reach: floats::Span, signed: bool) -> bool {
     reach.holds(signed, 31) && (signed || reach.lo >= -0.5)
 }
 

@@ -1,6 +1,6 @@
 use crate::*;
 
-const DEPTH: u32 = 12;
+pub const DEPTH: u32 = 12;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Span {
@@ -12,6 +12,9 @@ pub struct Span {
 impl Span {
     pub const ANY: Span = Span { lo: f64::NEG_INFINITY, hi: f64::INFINITY, nan: true };
 
+    pub fn cut(self, o: Span) -> Span {
+        Span { lo: self.lo.max(o.lo), hi: self.hi.min(o.hi), nan: self.nan && o.nan }
+    }
     fn exact(c: f64) -> Span {
         if c.is_nan() { Span::ANY } else { Span { lo: c, hi: c, nan: false } }
     }
@@ -47,15 +50,18 @@ pub fn of_bits(ty: Type, bits: u64) -> f64 {
 }
 
 pub fn span(f: &Function, v: Value) -> Span {
-    within(f, v, DEPTH)
+    within(f, v, DEPTH, &|_, _| None)
 }
 
-fn within(f: &Function, v: Value, depth: u32) -> Span {
+pub fn within(f: &Function, v: Value, depth: u32, told: &dyn Fn(Value, u32) -> Option<Span>) -> Span {
+    if let Some(s) = told(v, depth) {
+        return s;
+    }
     let (Some(op), true) = (f.def_inst(v), depth > 0) else { return Span::ANY };
     let ty = f.ty(v);
     let single = ty.scalar() == Type::F32;
     let fit = |x: f64| if single { x as f32 as f64 } else { x };
-    let at = |x: Value| within(f, x, depth - 1);
+    let at = |x: Value| within(f, x, depth - 1, told);
     match op {
         Inst::Fconst(t, bits) => Span::exact(of_bits(t, bits)),
         Inst::Vconst(t, c) if t.is_float() => {

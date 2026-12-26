@@ -1,4 +1,3 @@
-use crate::known::is_a_word;
 use crate::legal::Refusal;
 use crate::near::{Join, Near};
 use crate::shader::{Access, Home, How, Input, Output, Seat, Shader, Stage, no_such};
@@ -731,7 +730,7 @@ impl Writer<'_> {
                         self.make(op::LOAD, ty, &[at])
                     }
                 }
-                Input::Buffer { .. } | Input::Shared { .. } | Input::Given | Input::Picture { .. } | Input::Shadow { .. } | Input::Numbers { .. } | Input::Canvas { .. } | Input::Own(_) => 0,
+                Input::Buffer { .. } | Input::Shared { .. } | Input::Given | Input::Picture { .. } | Input::Shadow { .. } | Input::Numbers { .. } | Input::Canvas { .. } | Input::Own(_) | Input::Lent(_) => 0,
             };
             self.ids[v.0 as usize] = id;
         }
@@ -1437,19 +1436,18 @@ impl Writer<'_> {
     fn wholes(&mut self, i: InstId) -> Result<(), Refusal> {
         let s = self.s;
         let of = |i: InstId| match s.f.insts[i].op {
-            Inst::Cast(o @ (CastOp::FpToSi | CastOp::FpToUi), _, x) => Some((s.f.insts[i].first, x, o == CastOp::FpToSi)),
+            Inst::Cast(o @ (CastOp::FpToSi | CastOp::FpToUi), _, x) => Some((s.f.insts[i].first, x, o == CastOp::FpToSi, s.whole.words.contains(&i))),
             _ => None,
         };
         let insts = &s.f.blocks[self.run].insts;
         let at = insts.iter().position(|j| *j == i).unwrap();
         let is_known = |x: Value| !matches!(s.f.values[x].def, Def::Inst(j, _) if insts[at..].contains(&j));
-        let all: Vec<_> = insts[at..].iter().filter_map(|j| of(*j)).filter(|(v, x, _)| is_known(*x) && !matches!(s.how[*v], How::Unused | How::Inline)).collect();
+        let all: Vec<_> = insts[at..].iter().filter_map(|j| of(*j)).filter(|(v, x, ..)| is_known(*x) && !matches!(s.how[*v], How::Unused | How::Inline)).collect();
         let (word, bit, real) = (self.ty(Type::I32), self.ty(Type::B1), self.ty(Type::F32));
         let mut asked = vec![];
         let mut fits = 0;
-        for (v, x, signed) in all {
+        for (v, x, signed, is_proven) in all {
             self.whole_already.push(v);
-            let is_proven = is_a_word(s.f, x, signed);
             let mut x = self.value(x)?;
             if is_proven {
                 let r = self.make(if signed { op::CONVERT_F_TO_S } else { op::CONVERT_F_TO_U }, word, &[x]);

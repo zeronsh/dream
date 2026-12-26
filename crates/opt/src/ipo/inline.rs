@@ -274,7 +274,9 @@ pub fn write_out_call(f: &mut Function, call: InstId, g: &Function) {
         unreachable!("a known function is written out")
     };
     let (block, at) = f.blocks.iter_enumerated().find_map(|(b, d)| d.insts.iter().position(|i| *i == call).map(|at| (b, at))).unwrap();
-    splice(f, g, &Site { block, at, callee, depth: 0 }, false);
+    let mut g = g.clone();
+    g.compact();
+    splice(f, &g, &Site { block, at, callee, depth: 0 }, false);
 }
 
 fn join_into(m: &Module, id: FuncId, told: Told, stays: &dyn Fn(FuncId) -> bool, above: &mut Vec<FuncId>, done: &mut FxHashMap<FuncId, Function>) -> Result<(), Endless> {

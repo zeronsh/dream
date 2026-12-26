@@ -1,0 +1,17 @@
+deep_once: 1 fn, 0 discard, 2 var, 1 select, 4 hundred letters
+deep_four: 1 fn, 0 discard, 4 var, 1 select, 5 hundred letters
+deep_sixteen: 1 fn, 0 discard, 4 var, 1 select, 5 hundred letters
+insisted: 2 fn, 0 discard, 0 var, 0 select, 3 hundred letters
+left_early: 1 fn, 1 discard, 0 var, 0 select, 3 hundred letters
+steep: 2 fn, 1 discard, 7 var, 2 select, 21 hundred letters
+whole: 1 fn, 1 discard, 6 var, 4 select, 16 hundred letters
+listed: 1 fn, 0 discard, 9 var, 0 select, 24 hundred letters
+deep_four: 0 apart, 0 dropped
+left_early: 0 apart, 724 dropped
+steep: 0 apart, 0 dropped
+steep: 0 apart, 512 dropped
+whole: 0 apart, 0 dropped
+whole: 0 apart, 0 dropped
+whole: 0 apart, 256 dropped
+listed: 0 apart, 0 dropped
+kept

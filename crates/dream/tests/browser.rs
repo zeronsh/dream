@@ -76,6 +76,11 @@ fn a_shader_is_written_as_a_person_writes_it() {
 }
 
 #[test]
+fn a_function_of_a_shader_stays_a_function() {
+    says("kept", "kept");
+}
+
+#[test]
 fn the_gpu_draws_what_kernels_count_and_reads_its_depths() {
     says("meshes", "drawn");
 }

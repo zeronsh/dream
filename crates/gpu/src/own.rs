@@ -1,18 +1,24 @@
-use crate::legal::Refusal;
+use crate::legal::{Refusal, TROUBLE, Trouble};
 use crate::shader::{Input, Interface, Shader, Stage};
 use crate::text::{self, Helps, Tongue};
 use crate::{KNOWN, Ready, tree};
 use dream_base::{FxHashMap, Span};
-use dream_ir::{Callee, CastOp, Def, FuncId, Function, Inst, InstId, Mem, Module, Param, Sig, SlotData, Term, Type, Value};
+use dream_ir::cfg::{Cfg, Loops};
+use dream_ir::{Block, Callee, CastOp, Cc, Def, FuncId, Function, GlobalId, Inline, Inst, InstId, Mem, Module, Param, Sig, SlotData, Term, Type, Value};
 use dream_opt::edit::rename_all;
 use dream_opt::ipo::inline::{self, Told};
+use dream_opt::summary::calculates;
 use dream_opt::{Opts, optimize_with};
 
 pub const OWN: &str = "gpu.own";
+pub const DROPS: &str = ":d";
+pub const GOES_ON: &str = ":e";
 const LEAST_SAVED: usize = 24;
 const LEAST: usize = 12;
 const MOST_TAKEN: usize = 16;
-const MOST_GIVEN: usize = 4;
+const MOST_GIVEN: usize = 8;
+const MOST_TROUBLES: usize = 8;
+const TURNS: usize = 4;
 const MOST_BYTES: u32 = 32;
 
 pub fn is_own(m: &Module, op: &Inst) -> Option<FuncId> {
@@ -20,6 +26,86 @@ pub fn is_own(m: &Module, op: &Inst) -> Option<FuncId> {
         Inst::Call(Callee::Func(g), _) if m.decls[*g].name.starts_with(OWN) => Some(*g),
         _ => None,
     }
+}
+
+const READS: [&str; 6] = ["gpu.sample", "gpu.fetch", "gpu.size", "gpu.compare", "gpu.depth", "gpu.gather"];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Bound {
+    Picture(u32),
+    Shadow(u32),
+    Numbers(u32),
+    Given(u32),
+}
+
+pub fn number_of(name: &str) -> &str {
+    name.trim_start_matches(OWN).trim_start_matches("own").split(':').next().unwrap()
+}
+
+pub fn bound_to(name: &str) -> impl Iterator<Item = Bound> {
+    name.split(':').skip(1).filter(|part| ![&DROPS[1..], &GOES_ON[1..]].contains(part)).map(|part| {
+        let k = part[1..].parse().unwrap();
+        match &part[..1] {
+            "p" => Bound::Picture(k),
+            "s" => Bound::Shadow(k),
+            "n" => Bound::Numbers(k),
+            _ => Bound::Given(k),
+        }
+    })
+}
+
+fn named(k: usize, all: &[Bound]) -> String {
+    let mut name = format!("{OWN}{k}");
+    for b in all {
+        name += &match b {
+            Bound::Picture(k) => format!(":p{k}"),
+            Bound::Shadow(k) => format!(":s{k}"),
+            Bound::Numbers(k) => format!(":n{k}"),
+            Bound::Given(k) => format!(":g{k}"),
+        };
+    }
+    name
+}
+
+type Binds = FxHashMap<(FuncId, usize), Option<Bound>>;
+
+fn moved(b: Bound, by: i64) -> Option<Bound> {
+    match b {
+        Bound::Given(at) => Some(Bound::Given(u32::try_from(at as i64 + by).ok().filter(|at| at.is_multiple_of(4))?)),
+        _ => (by == 0).then_some(b),
+    }
+}
+
+fn binds(m: &Module, id: FuncId, inputs: &[Input], order: &[FuncId]) -> Binds {
+    let mut all = Binds::default();
+    for h in order.iter().rev() {
+        let Some(f) = &m.bodies[*h] else { continue };
+        for (g, args) in f.blocks.iter().flat_map(|b| &b.insts).filter_map(|i| if let Inst::Call(Callee::Func(g), args) = f.insts[*i].op { Some((g, args)) } else { None }) {
+            for (k, v) in f.vals[args].iter().enumerate().filter(|(_, v)| f.ty(**v).is_ptr()) {
+                let (mut p, mut by) = (*v, 0);
+                while let Some(Inst::Addr { base, index: Value::NONE, disp, .. }) = f.def_inst(p) {
+                    (p, by) = (base, by + disp as i64);
+                }
+                let root = match f.values[p].def {
+                    Def::Param(Function::ENTRY, j) if *h == id => match inputs.get(j as usize) {
+                        Some(Input::Picture { place }) => Some(Bound::Picture(*place)),
+                        Some(Input::Shadow { place }) => Some(Bound::Shadow(*place)),
+                        Some(Input::Numbers { place }) => Some(Bound::Numbers(*place)),
+                        Some(Input::Given) => Some(Bound::Given(0)),
+                        _ => None,
+                    },
+                    Def::Param(Function::ENTRY, j) => all.get(&(*h, j as usize)).copied().flatten(),
+                    _ => None,
+                };
+                let to = root.and_then(|b| moved(b, by));
+                let known = all.entry((g, k)).or_insert(to);
+                if *known != to {
+                    *known = None;
+                }
+            }
+        }
+    }
+    all
 }
 
 fn words(ty: Type) -> Option<(Type, usize)> {
@@ -32,7 +118,7 @@ fn words(ty: Type) -> Option<(Type, usize)> {
 
 fn all_words(all: impl Iterator<Item = Type>) -> Option<Vec<Type>> {
     let mut out = vec![];
-    for ty in all {
+    for ty in all.filter(|ty| !ty.is_ptr()) {
         let (one, n) = words(ty)?;
         out.extend(std::iter::repeat_n(one, n));
     }
@@ -41,8 +127,7 @@ fn all_words(all: impl Iterator<Item = Type>) -> Option<Vec<Type>> {
 
 fn fits(sig: &Sig) -> bool {
     let (Some(taken), Some(given)) = (all_words(sig.params.iter().map(|p| p.ty)), all_words(sig.rets.iter().copied())) else { return false };
-    let is_vector = matches!(given[..], [Type::F32 | Type::I32, ..]) && given.iter().all(|ty| *ty == given[0]);
-    sig.errs.is_none() && taken.len() <= MOST_TAKEN && (given.len() == 1 || (2..=MOST_GIVEN).contains(&given.len()) && is_vector)
+    sig.errs.is_none() && taken.len() <= MOST_TAKEN && (1..=MOST_GIVEN).contains(&given.len())
 }
 
 struct Lent {
@@ -50,15 +135,15 @@ struct Lent {
     is_changed: bool,
 }
 
-fn lent(sig: &Sig) -> Option<Vec<Option<Lent>>> {
-    let one = |p: &Param| match p.ty.is_ptr() {
+fn lent(sig: &Sig, bound: impl Fn(usize) -> bool) -> Option<Vec<Option<Lent>>> {
+    let one = |(k, p): (usize, &Param)| match p.ty.is_ptr() {
         false => Some(None),
         true if (4..=MOST_BYTES).contains(&p.deref) && p.deref.is_multiple_of(4) && p.align_log2 >= 2 && (p.has(Param::READONLY) || p.has(Param::NOALIAS)) => {
             Some(Some(Lent { words: vec![Type::I32; p.deref as usize / 4], is_changed: !p.has(Param::READONLY) }))
         }
-        true => None,
+        true => bound(k).then_some(None),
     };
-    if sig.errs.is_some() { None } else { sig.params.iter().map(one).collect() }
+    if sig.errs.is_some() { None } else { sig.params.iter().enumerate().map(one).collect() }
 }
 
 fn by_value(mut f: Function, all: &[Option<Lent>]) -> Function {
@@ -164,7 +249,35 @@ fn drop_unused(f: &mut Function) -> Vec<bool> {
     kept
 }
 
-fn call_by_value(f: &mut Function, g: FuncId, all: &[Option<Lent>], kept: &[bool], rets: &[Type]) {
+fn also_tells(f: &mut Function) {
+    let none = f.make_inst(Inst::Iconst(Type::I32, 0), &[Type::I32], Span::NONE);
+    f.blocks[Function::ENTRY].insts.insert(0, none);
+    let none = f.insts[none].first;
+    for b in f.blocks.ids().collect::<Vec<_>>() {
+        if let Term::Ret(l) = f.blocks[b].term {
+            let given: Vec<Value> = f.vals[l].iter().copied().chain([none]).collect();
+            f.blocks[b].term = Term::Ret(f.vals.extend(given));
+        }
+    }
+    f.sig.rets.push(Type::I32);
+}
+
+pub fn give_troubles_back(m: &mut Module) -> Result<(), Refusal> {
+    let mut f = m.bodies[FuncId(0)].take().unwrap();
+    for b in f.blocks.ids().collect::<Vec<_>>() {
+        let told = f.blocks[b].insts.iter().position(|i| matches!(f.insts[*i].op, Inst::Call(Callee::Func(g), _) if m.decls[g].name == TROUBLE));
+        let Some(at) = told else { continue };
+        let i = f.blocks[b].insts.remove(at);
+        let (Inst::Call(_, args), Term::Ret(l)) = (f.insts[i].op, f.blocks[b].term) else { return Err(Refusal { message: "goes on after a trouble".into(), span: f.spans[i] }) };
+        let mut given = f.vals[l].to_vec();
+        *given.last_mut().unwrap() = f.vals[args][0];
+        f.blocks[b].term = Term::Ret(f.vals.extend(given));
+    }
+    m.bodies[FuncId(0)] = Some(f);
+    Ok(())
+}
+
+fn call_by_value(f: &mut Function, g: FuncId, all: &[Option<Lent>], kept: &[bool], rets: &[Type], troubles: &[Trouble]) {
     let mut now: Vec<Value> = f.values.ids().collect();
     for b in f.blocks.ids() {
         if !f.blocks[b].insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(Callee::Func(x), _) if x == g)) {
@@ -206,6 +319,14 @@ fn call_by_value(f: &mut Function, g: FuncId, all: &[Option<Lent>], kept: &[bool
             let first = f.insts[call].first.0;
             for (k, v) in node.results().enumerate() {
                 now[v.0 as usize] = Value(first + k as u32);
+            }
+            let told = Value(first + rets.len() as u32 - 1);
+            let is_one = troubles.len() == 1;
+            for (k, t) in troubles.iter().enumerate() {
+                let one = f.make_inst(Inst::Iconst(Type::I32, if is_one { 0 } else { k as i64 + 1 }), &[Type::I32], t.span);
+                let fine = f.make_inst(Inst::Cmp(if is_one { Cc::Eq } else { Cc::Ne }, told, f.insts[one].first), &[Type::B1], t.span);
+                let check = f.make_inst(Inst::Check(f.insts[fine].first, t.code), &[], t.span);
+                insts.extend([one, fine, check]);
             }
             for (k, (place, at, ty)) in places.into_iter().enumerate() {
                 insts.push(f.make_inst(Inst::Store(Value(first + node.count + k as u32), place, at, Mem::natural(ty)), &[], span));
@@ -263,26 +384,52 @@ fn asks_what_is_known(m: &Module, f: &Function) -> bool {
     })
 }
 
-fn only_calculates(m: &Module, f: &Function) -> bool {
-    let is_free = |op: &Inst| match op {
-        Inst::Call(Callee::Func(g), _) => m.decls[*g].attrs.pure_ && !["gpu.dfdx", "gpu.dfdy"].contains(&&m.decls[*g].name[..]) && f.sig.params.iter().all(|p| !p.ty.is_ptr()),
-        Inst::SlotAddr(..) | Inst::GlobalAddr(..) => false,
-        Inst::Assume(_) | Inst::Nop => true,
-        op => op.is_pure(),
+fn may_stand_apart(m: &Module, f: &Function) -> bool {
+    let from = |mut p: Value| {
+        while let Some(Inst::Addr { base, .. }) = f.def_inst(p) {
+            p = base;
+        }
+        p
     };
-    f.blocks.iter().all(|b| matches!(b.term, Term::Jump(_) | Term::Br { .. } | Term::Switch { .. } | Term::Ret(_)) && b.insts.iter().all(|i| is_free(&f.insts[*i].op)))
+    let is_local = |p: Value| matches!(f.def_inst(from(p)), Some(Inst::SlotAddr(..)));
+    let is_taken = |p: Value| is_local(p) || matches!(f.def_inst(from(p)), Some(Inst::GlobalAddr(..))) || matches!(f.values[from(p)].def, Def::Param(Function::ENTRY, _));
+    let is_told = |g: GlobalId| !m.globals[g].writable && m.globals[g].relocs.is_empty();
+    let is_free = |op: &Inst| match op {
+        Inst::Call(Callee::Func(g), _) => {
+            let d = &m.decls[*g];
+            calculates(&d.name) || READS.contains(&&d.name[..]) || d.attrs.pure_ && !["gpu.dfdx", "gpu.dfdy"].contains(&&d.name[..]) && f.sig.params.iter().all(|p| !p.ty.is_ptr())
+        }
+        Inst::Load(_, p, ..) => is_taken(*p),
+        Inst::Store(v, p, ..) => is_local(*p) && !f.ty(*v).is_ptr(),
+        Inst::GlobalAddr(g, _) => is_told(*g),
+        Inst::MemSet(p, ..) => is_local(*p),
+        Inst::MemCopy(p, from, ..) | Inst::MemMove(p, from, ..) => is_local(*p) && is_taken(*from),
+        Inst::Assume(_) | Inst::Nop => true,
+        op => op.is_pure() || op.may_trap(),
+    };
+    f.blocks.iter().all(|b| !matches!(b.term, Term::None | Term::Fail(_) | Term::Invoke { .. } | Term::TailCall(..)) && b.insts.iter().all(|i| is_free(&f.insts[*i].op)))
 }
 
-pub fn leave_apart(m: &mut Module, id: FuncId, told: Told, to: Tongue) -> Vec<(FuncId, Function)> {
+fn size_of(f: &Function) -> usize {
+    let loops = Loops::compute(f, &Cfg::compute(f));
+    let size = |b: Block| f.blocks[b].insts.iter().filter(|i| !f.insts[**i].op.is_const()).count() * if loops.of[b].is_some() { TURNS } else { 1 };
+    f.blocks.ids().map(size).sum()
+}
+
+pub fn leave_apart(m: &mut Module, id: FuncId, inputs: &[Input], told: Told, to: Tongue, tells: bool) -> Vec<(FuncId, Function, usize)> {
     let (mut times, mut order) = (FxHashMap::default(), vec![]);
     reached(m, id, &mut times, &mut order);
-    let mut kept: Vec<(FuncId, Function)> = vec![];
+    let binds = binds(m, id, inputs, &order);
+    let mut kept: Vec<(FuncId, Function, usize)> = vec![];
     for g in order {
         let copies = times.get(&g).copied().unwrap_or(0);
-        if copies < 2 || g == id || told(m.decls[g].span, Span::NONE).is_none() || !is_only_called(m, g) {
+        let insists = m.decls[g].attrs.inline == Inline::Never;
+        if copies < 2 && !insists || g == id || told(m.decls[g].span, Span::NONE).is_none() || !is_only_called(m, g) {
             continue;
         }
-        let Some(mut all) = lent(&m.decls[g].sig) else { continue };
+        let bound = |k: usize| binds.get(&(g, k)).copied().flatten();
+        let Some(mut all) = lent(&m.decls[g].sig, |k| bound(k).is_some()) else { continue };
+        let of_params: Vec<Option<Bound>> = all.iter().enumerate().flat_map(|(k, lent)| lent.as_ref().map_or_else(|| vec![m.decls[g].sig.params[k].ty.is_ptr().then(|| bound(k).unwrap())], |lent| vec![None; lent.words.len()])).collect();
         let Ok(f) = inline::joined_but(m, g, told, &|h| kept.iter().any(|k| k.0 == h)) else { continue };
         let tidy = |f: Function| {
             let mut own = alone(m, g, f);
@@ -306,23 +453,45 @@ pub fn leave_apart(m: &mut Module, id: FuncId, told: Told, to: Tongue) -> Vec<(F
         let used = drop_unused(own.bodies[g].as_mut().unwrap());
         own.decls[g].sig = own.bodies[g].as_ref().unwrap().sig.clone();
         let f = own.bodies[g].as_ref().unwrap();
-        let size = f.blocks.iter().map(|b| b.insts.iter().filter(|i| !f.insts[**i].op.is_const()).count()).sum::<usize>();
-        if size < LEAST || size * (copies - 1) < LEAST_SAVED || !only_calculates(&own, f) {
+        if !may_stand_apart(&own, f) {
             continue;
         }
-        let Ok(ready) = crate::ready(&own, g, to == Tongue::Metal) else { continue };
-        if !ready.troubles.is_empty() || !only_calculates(&ready.module, ready.function()) || written(&ready, to, "f").is_err() {
+        let size = size_of(f);
+        let Ok(mut ready) = crate::ready(&own, g, to == Tongue::Metal) else { continue };
+        let size = size.max(size_of(ready.function()));
+        if !insists && (size < LEAST || size * (copies - 1) < LEAST_SAVED) {
+            continue;
+        }
+        let mut troubles = std::mem::take(&mut ready.troubles);
+        if !tells {
+            troubles.truncate(1);
+        }
+        if troubles.len() > MOST_TROUBLES {
+            continue;
+        }
+        let of_params: Vec<Bound> = of_params.iter().zip(&used).filter_map(|(b, is_used)| b.filter(|_| *is_used)).collect();
+        let name = named(kept.len(), &of_params);
+        if !troubles.is_empty() {
+            also_tells(own.bodies[g].as_mut().unwrap());
+            own.decls[g].sig = own.bodies[g].as_ref().unwrap().sig.clone();
+            own.decls[g].name = name.clone();
+            match crate::ready(&own, g, to == Tongue::Metal) {
+                Ok(now) if fits(&own.decls[g].sig) => ready = now,
+                _ => continue,
+            }
+        }
+        if !may_stand_apart(&ready.module, ready.function()) || written(&ready, &name, to, &numbers_of(&ready.own)).is_err() {
             continue;
         }
         let f = own.bodies[g].take().unwrap();
         for h in m.bodies.iter_mut().flatten() {
-            call_by_value(h, g, &all, &used, &f.sig.rets);
+            call_by_value(h, g, &all, &used, &f.sig.rets, &troubles);
         }
         let d = &mut m.decls[g];
-        d.name = format!("{OWN}{}", kept.len());
+        d.name = name;
         d.attrs.pure_ = true;
         d.sig = f.sig.clone();
-        kept.push((g, f));
+        kept.push((g, f, troubles.len()));
     }
     kept
 }
@@ -347,7 +516,7 @@ fn is_told(m: &Module, f: &Function, v: Value) -> bool {
     all
 }
 
-pub fn write_out_what_is_told(m: &mut Module, id: FuncId, kept: &[(FuncId, Function)]) -> bool {
+pub fn write_out_what_is_told(m: &mut Module, id: FuncId, kept: &[(FuncId, Function, usize)]) -> bool {
     let mut f = m.bodies[id].take().unwrap();
     let mut any = false;
     loop {
@@ -366,24 +535,63 @@ pub fn write_out_what_is_told(m: &mut Module, id: FuncId, kept: &[(FuncId, Funct
     any
 }
 
-fn written(ready: &Ready, to: Tongue, name: &str) -> Result<(String, Helps), Refusal> {
+pub type Numbers = FxHashMap<u32, Vec<bool>>;
+
+pub fn only_numbers(f: &Function) -> Vec<bool> {
+    let mut all: FxHashMap<Value, bool> = f.blocks[Function::ENTRY].params.iter().filter(|v| f.ty(**v) == Type::I32).map(|v| (*v, true)).collect();
+    let mut asked = FxHashMap::default();
+    for b in f.blocks.iter() {
+        for i in &b.insts {
+            let op = &f.insts[*i].op;
+            let is_number = matches!(op, Inst::Cast(CastOp::Bitcast, Type::F32, _));
+            f.operands(op, |v| {
+                asked.insert(v, ());
+                all.entry(v).and_modify(|x| *x &= is_number);
+            });
+        }
+        f.term_operands(&b.term, |v| {
+            all.remove(&v);
+        });
+    }
+    f.blocks[Function::ENTRY].params.iter().filter(|v| !f.ty(**v).is_ptr()).map(|v| asked.contains_key(v) && all.get(v) == Some(&true)).collect()
+}
+
+fn numbers_of(own: &[(u32, Ready)]) -> Numbers {
+    own.iter().map(|(k, r)| (*k, only_numbers(r.function()))).collect()
+}
+
+fn written(ready: &Ready, name: &str, to: Tongue, numbers: &Numbers) -> Result<(String, Helps), Refusal> {
     let f = ready.function();
-    let face = Interface { stage: Stage::Own, group: 0, down: 0, inputs: (0..f.sig.params.len() as u32).map(Input::Own).collect(), outputs: vec![], given: 0, given_at: 0, count_at: None, trouble: None };
+    let (mut bound, mut k) = (bound_to(name), 0);
+    let inputs = f.sig.params.iter().map(|p| {
+        if p.ty.is_ptr() {
+            return match bound.next().expect("each address is bound") {
+                Bound::Picture(place) => Input::Picture { place },
+                Bound::Shadow(place) => Input::Shadow { place },
+                Bound::Numbers(place) => Input::Numbers { place },
+                Bound::Given(at) => Input::Lent(at),
+            };
+        }
+        k += 1;
+        Input::Own(k - 1)
+    }).collect();
+    let face = Interface { stage: Stage::Own, group: 0, down: 0, inputs, outputs: vec![], given: 0, given_at: 0, count_at: None, trouble: None };
     let tree = tree::tree(f);
     if tree::depth(&tree.steps) > crate::DEEPEST_IN_BROWSERS / 2 {
         return Err(Refusal { message: "is too deep".into(), span: Span::NONE });
     }
     let s = Shader::new(&ready.module, f, &face, tree, &text::repeats, true, to == Tongue::Metal)?;
-    text::print_own(&s, to, name)
+    text::print_own(&s, to, name, numbers)
 }
 
-pub fn all_written(own: &[(u32, Ready)], main: &Ready, to: Tongue) -> Result<(String, Helps), Refusal> {
+pub fn all_written(own: &[(u32, Ready)], main: &Ready, to: Tongue) -> Result<(String, Helps, Numbers), Refusal> {
+    let numbers = numbers_of(own);
     let mut wanted = vec![];
     let note = |r: &Ready, wanted: &mut Vec<u32>| {
         let f = r.function();
         for i in f.blocks.iter().flat_map(|b| &b.insts) {
             if let Some(g) = is_own(&r.module, &f.insts[*i].op) {
-                wanted.push(r.module.decls[g].name[OWN.len()..].parse().unwrap());
+                wanted.push(number_of(&r.module.decls[g].name).parse().unwrap());
             }
         }
     };
@@ -394,10 +602,10 @@ pub fn all_written(own: &[(u32, Ready)], main: &Ready, to: Tongue) -> Result<(St
         }
     }
     let (mut out, mut helps) = (String::new(), Helps::default());
-    for (k, r) in own.iter().filter(|(k, _)| wanted.contains(k)) {
-        let (text, own) = written(r, to, &format!("f{k}"))?;
+    for (_, r) in own.iter().filter(|(k, _)| wanted.contains(k)) {
+        let (text, own) = written(r, &r.module.decls[FuncId(0)].name, to, &numbers)?;
         out.push_str(&text);
         helps.join(own);
     }
-    Ok((out, helps))
+    Ok((out, helps, numbers))
 }

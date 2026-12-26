@@ -358,7 +358,9 @@ impl<'a> Cx<'a> {
             }
         }
         let shader = self.entry(&mut module, own, sig, params, &seen, to, &made, sort, group);
-        let mut joined = dream_gpu::joined(&module, shader, &inputs, &|own, site| self.told(moved, own, site), &by)?;
+        let is_free = matches!(by, Target::Vulkan(_) | Target::Direct) || !self.opts.contracts;
+        let may_tell = matches!(sort, Sort::Kernel) || is_free && !(matches!(sort, Sort::Vertex) && by == Target::Text(Tongue::Wgsl));
+        let mut joined = dream_gpu::joined(&module, shader, &inputs, &|own, site| self.told(moved, own, site), &by, if may_tell { dream_gpu::Fails::Tells } else if matches!(sort, Sort::Fragment) { dream_gpu::Fails::Drops } else { dream_gpu::Fails::Stops })?;
         let least = dream_gpu::take_least(&mut joined).max(LEAST_NEAR) as u8;
         let shared = joined.bodies[shader].as_ref().unwrap().sig.params[inputs.len()..].iter();
         inputs.extend(shared.enumerate().map(|(k, p)| Input::Shared { place: k as u32, access: Access::Reads, size: p.deref }).collect::<Vec<_>>());
@@ -408,12 +410,7 @@ impl<'a> Cx<'a> {
             let settled = ready.settled(&mut inputs)?;
             let ready = settled.as_ref().unwrap_or(ready);
             let given_at = GIVEN + matches!(sort, Sort::Fragment) as u32;
-            let is_free = matches!(by, Target::Vulkan(_) | Target::Direct) || !self.opts.contracts;
-            let tells = match sort {
-                Sort::Kernel => true,
-                Sort::Vertex => is_free && by != Target::Text(Tongue::Wgsl),
-                Sort::Fragment => is_free && ready.colors_all(0) && !outputs.contains(&Output::Depth),
-            };
+            let tells = may_tell && (!matches!(sort, Sort::Fragment) || ready.colors_all(0) && !outputs.contains(&Output::Depth));
             let trouble = (tells && ready.stops() > 0).then_some(match (sort, by) {
                 (Sort::Kernel, _) => TROUBLE,
                 (_, Target::Direct) => TROUBLE_DIRECT + matches!(sort, Sort::Fragment) as u32,

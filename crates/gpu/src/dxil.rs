@@ -426,7 +426,7 @@ impl Writer<'_> {
                 }
                 Input::Pixel(k) => self.taken("SV_Position", 0, k),
                 Input::Seen { location, part } => self.taken("TEXCOORD", location, part),
-                Input::Buffer { .. } | Input::Shared { .. } | Input::Given | Input::Picture { .. } | Input::Shadow { .. } | Input::Numbers { .. } | Input::Canvas { .. } | Input::Column | Input::Row | Input::Own(_) => continue,
+                Input::Buffer { .. } | Input::Shared { .. } | Input::Given | Input::Picture { .. } | Input::Shadow { .. } | Input::Numbers { .. } | Input::Canvas { .. } | Input::Column | Input::Row | Input::Own(_) | Input::Lent(_) => continue,
             };
             self.ids[v.0 as usize] = Some(id);
         }

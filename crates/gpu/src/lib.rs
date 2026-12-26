@@ -8,6 +8,8 @@ mod ends;
 mod brief;
 mod capped;
 mod chosen;
+mod dropped;
+mod drops;
 mod early;
 mod few;
 mod fetched;
@@ -32,6 +34,7 @@ mod slim;
 mod spirv;
 mod steps;
 mod sums;
+mod sure;
 mod text;
 mod top;
 mod tree;
@@ -51,7 +54,7 @@ pub use text::Tongue;
 use dream_ir::{Block, Builder, Callee, FuncId, Function, Inst, InstId, Module, Term, Type, Value};
 use dream_opt::ipo::inline::{self, Told};
 use dream_opt::pm::Change;
-use dream_opt::{Opts, Pass, control, dce, memory, optimize_with, promote, ranges, simplify};
+use dream_opt::{Opts, Pass, calls, control, dce, memory, optimize_with, promote, ranges, simplify};
 use shader::Shader;
 use std::sync::Arc;
 
@@ -82,6 +85,8 @@ const MIDDLE: &[Pass] = &[
     promote::PROMOTE,
     dream_opt::words::SHORTEN_WORDS,
     simplify::SIMPLIFY,
+    calls::CALLS,
+    calls::HOIST_CALLS,
 ];
 const AFTER: &[Pass] = &[
     promote::PROMOTE,
@@ -139,11 +144,18 @@ pub struct Ready {
     pub own: Arc<Vec<(u32, Ready)>>,
 }
 
-pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target) -> Result<Module, Refusal> {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fails {
+    Tells,
+    Drops,
+    Stops,
+}
+
+pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target, fails: Fails) -> Result<Module, Refusal> {
     let mut calls;
     let (m, kept) = if let Target::Text(tongue) = to {
         calls = m.clone();
-        let kept = own::leave_apart(&mut calls, id, told, *tongue);
+        let kept = own::leave_apart(&mut calls, id, inputs, told, *tongue, fails == Fails::Tells);
         (&calls, kept)
     } else {
         (m, vec![])
@@ -180,7 +192,11 @@ pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target)
         if own::write_out_what_is_told(&mut out, id, &kept) {
             optimize_with(&mut out, &Opts::default(), BEFORE);
         }
-        kept.into_iter().for_each(|(g, f)| out.bodies[g] = Some(f));
+        let own: Vec<(FuncId, usize)> = kept.iter().map(|k| (k.0, k.2)).collect();
+        kept.into_iter().for_each(|(g, f, _)| out.bodies[g] = Some(f));
+        if let (Fails::Drops, Target::Text(tongue)) = (fails, to) {
+            drops::drop_where_it_fails(&mut out, id, &own, *tongue);
+        }
     }
     Ok(out)
 }
@@ -230,6 +246,15 @@ fn write_out_what_works_together(m: &mut Module) {
     }
 }
 
+fn answer_what_is_sure(m: &mut Module) {
+    for id in m.bodies.ids().collect::<Vec<_>>() {
+        if let Some(mut f) = m.bodies[id].take() {
+            sure::answer_what_is_sure(m, &mut f);
+            m.bodies[id] = Some(f);
+        }
+    }
+}
+
 pub fn simplified(m: &mut Module) {
     m.bodies.iter_mut().flatten().for_each(|f| f.attrs.near = true);
     for id in m.bodies.ids().collect::<Vec<_>>() {
@@ -256,6 +281,7 @@ pub fn simplified(m: &mut Module) {
         }
     }
     m.bodies.iter_mut().flatten().for_each(|f| lent::read_in_place(f, &[]));
+    answer_what_is_sure(m);
     optimize_with(m, &Opts::default(), CHOOSING);
     m.bodies.iter_mut().flatten().for_each(whole::parts_at_once);
     for _ in 0..near::LEVELS_TOGETHER {
@@ -271,6 +297,7 @@ pub fn simplified(m: &mut Module) {
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
     m.bodies.iter_mut().flatten().for_each(|f| later::store_after_checks(f, false));
     m.bodies.iter_mut().flatten().for_each(turn::ask_at_the_end);
+    answer_what_is_sure(m);
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
 }
 
@@ -291,7 +318,7 @@ pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> 
     let mut own = vec![];
     for (g, d) in m.decls.iter_enumerated().filter(|(g, _)| *g != id && !m.decls[id].name.starts_with(own::OWN) && m.bodies.get(*g).is_some_and(|f| f.is_some())) {
         if let Some(k) = d.name.strip_prefix(own::OWN) {
-            own.push((k.parse().unwrap(), ready(m, g, for_metal)?));
+            own.push((k.split(':').next().unwrap().parse().unwrap(), ready(m, g, for_metal)?));
         }
     }
     own.sort_by_key(|x: &(u32, Ready)| x.0);
@@ -333,12 +360,24 @@ pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> 
     let mut f = module.bodies[FuncId(0)].take().unwrap();
     past::nothing_lies_outside(&module, &mut f);
     module.bodies[FuncId(0)] = Some(f);
+    if m.decls[id].name.starts_with(own::OWN) && !troubles.is_empty() {
+        let name = &m.decls[id].name;
+        if name.ends_with(own::DROPS) || name.ends_with(own::GOES_ON) {
+            drops::drop_in_trouble(&mut module);
+            if name.ends_with(own::GOES_ON) {
+                drops::go_on_after_trouble(&mut module);
+            }
+        } else {
+            own::give_troubles_back(&mut module)?;
+        }
+    }
     without_unused(&mut module);
     let f = module.bodies[FuncId(0)].as_mut().unwrap();
     past::ask_for_the_last_past_the_end(f);
     past::ask_what_ends_past_the_words(f);
     numbers::carry_as_numbers(f);
     ends::end_where_it_is_left(f);
+    sure::ask_before_the_sum(f);
     tree::settle_edges(f);
     f.compact();
     Ok(Ready { module, troubles, own: Arc::new(own) })
@@ -359,6 +398,7 @@ impl Ready {
     pub fn leaves_early(&mut self, kept: usize) {
         let f = self.module.bodies[FuncId(0)].as_mut().unwrap();
         while f.blocks.ids().collect::<Vec<_>>().into_iter().any(|b| leaves_at_once(f, b, kept)) {}
+        dropped::colors_only_where_kept(f, kept);
         f.compact();
     }
     pub fn colors_all(&self, kept: usize) -> bool {
@@ -403,6 +443,11 @@ impl Ready {
         let f = self.function();
         let mut read = 0;
         for i in f.blocks.iter().flat_map(|b| &b.insts) {
+            if let Inst::Call(_, args) = f.insts[*i].op
+                && f.vals[args].iter().any(|v| f.values[*v].def == dream_ir::Def::Param(Function::ENTRY, param as u32))
+            {
+                return all;
+            }
             let Inst::Load(ty, mut p, off, _) = f.insts[*i].op else { continue };
             let mut end = ty.bytes() as u64 + off as u64;
             let mut is_known = true;

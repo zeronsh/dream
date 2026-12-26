@@ -97,6 +97,8 @@ fn programs_for_a_card_compile_for_a_mac() {
 
 #[test]
 fn whole_programs_for_a_card_are_understood() {
+    let page_only = folder("card-frames-passes", &repository().join("bench/frames/passes"));
+    good(dream(&page_only, &["check", "--target=wasm32-web", "page.dream"]), "passes/page.dream for wasm32-web");
     for name in ["damage", "filters", "scene", "swarm"] {
         let dir = folder(&format!("card-frames-{name}"), &repository().join("bench/frames").join(name));
         for (file, target) in [(name, "x86_64-linux"), (name, "aarch64-macos"), (name, "x86_64-windows"), ("page", "wasm32-web")] {

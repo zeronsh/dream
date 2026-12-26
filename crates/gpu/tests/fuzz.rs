@@ -121,6 +121,20 @@ fn programs_in_chrome() {
 fn kernels_in_chrome() {
     in_chrome(Programs::kernels(first(), count(40)), Way::Optimized);
 }
+#[test]
+fn functions_in_chrome() {
+    if !has_card(Engine::Chrome) {
+        return;
+    }
+    let (mut ran, mut own) = (0, 0);
+    for seed in first()..first() + count(80) {
+        let got = common::functions::in_chrome(seed).unwrap_or_else(|e| panic!("functions {seed}: {e}"));
+        ran += got.is_some() as u64;
+        own += got.unwrap_or(0);
+    }
+    println!("{ran} ran, {own} functions");
+    assert!(own > 0);
+}
 const NESTED_DEEP: [u64; 5] = [70021, 70524, 1500161, 1500202, 1500346];
 const TOO_LONG_FOR_SWIFTSHADER: u64 = 1500202;
 

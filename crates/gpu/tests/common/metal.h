@@ -18,6 +18,7 @@ typedef std::thread Thread;
 #define constant const
 #define threadgroup static
 #define kernel static
+#define fragment
 
 template <class T, int N> struct Parts;
 template <class T> struct Parts<T, 2> { T x, y; };
@@ -156,6 +157,13 @@ struct Any {
     void *p;
     template <class T> operator T *() const { return (T *)p; }
 };
+struct half4 {
+    float x, y, z, w;
+    half4(float x, float y, float z, float w) : x(x), y(y), z(z), w(w) {}
+};
+static thread_local bool dropped;
+static void discard_fragment() { dropped = true; }
+
 struct Given {
     std::vector<Any> places;
     uint runs, group;

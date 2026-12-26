@@ -1,6 +1,8 @@
+use crate::drops::{BAD, DROP};
 use crate::legal::{PUT, Refusal, TROUBLE};
 use crate::shapes::{At, Part, Shape, Whole, Wholes};
 use crate::tree::{Step, Tree};
+use crate::sure;
 use dream_base::{FxHashMap, IndexVec, Span};
 use dream_ir::{BinOp, Block, Callee, CastOp, Def, Function, GlobalId, Inst, InstId, Module, Slot, Term, Type, Value};
 
@@ -32,6 +34,7 @@ pub enum Input {
     Front,
     Seen { location: u32, part: u8 },
     Own(u32),
+    Lent(u32),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -102,6 +105,7 @@ pub struct Shader<'a> {
     pub seen_in: Vec<Seat>,
     pub seen_out: Vec<Seat>,
     pub targets: Vec<Seat>,
+    pub whole: sure::Whole,
 }
 
 const DEEPEST: u32 = 20;
@@ -113,7 +117,7 @@ pub fn writes(op: &Inst) -> bool {
 impl<'a> Shader<'a> {
     pub fn new(m: &'a Module, f: &'a Function, face: &'a Interface, tree: Tree, repeats: &dyn Fn(&Inst) -> bool, inlines: bool, packs: bool) -> Result<Shader<'a>, Refusal> {
         let n = f.values.len();
-        let mut s = Shader { m, f, face, tree, how: IndexVec::from_elem(How::Unused, n), at: IndexVec::from_elem(None, n), homes: vec![], wholes: vec![], whole_of: FxHashMap::default(), seen_in: vec![], seen_out: vec![], targets: vec![] };
+        let mut s = Shader { m, f, face, tree, how: IndexVec::from_elem(How::Unused, n), at: IndexVec::from_elem(None, n), homes: vec![], wholes: vec![], whole_of: FxHashMap::default(), seen_in: vec![], seen_out: vec![], targets: vec![], whole: sure::whole(m, f) };
         s.addresses(packs, inlines)?;
         s.uses(repeats, inlines);
         s.scopes();
@@ -141,6 +145,7 @@ impl<'a> Shader<'a> {
                 Some(Input::Buffer { place, .. }) => Some(At::start(Home::Buffer(place), 0)),
                 Some(Input::Shared { place, .. }) => Some(At::start(Home::Shared(place), 0)),
                 Some(Input::Given) => Some(At::start(Home::Given, 0)),
+                Some(Input::Lent(at)) => Some(At::start(Home::Given, at as i32 / 4)),
                 _ => None,
             },
         }
@@ -494,6 +499,18 @@ impl<'a> Shader<'a> {
         let mut met: FxHashMap<Value, Vec<Value>> = FxHashMap::default();
         f.blocks.ids().flat_map(|b| self.moves(b)).for_each(|(p, v)| met.entry(p).or_default().push(v));
         by_order || met.values().any(|own| both(own))
+    }
+    pub fn goes_bad(&self, i: InstId) -> Option<Value> {
+        match self.f.insts[i].op {
+            Inst::Call(Callee::Func(g), args) if self.m.decls[g].name == BAD => Some(self.f.vals[args][0]),
+            _ => None,
+        }
+    }
+    pub fn may_drop(&self, op: &Inst) -> bool {
+        !self.is_pure_call(op) && self.called(op).is_some_and(|name| name.starts_with("own"))
+    }
+    pub fn drops(&self, i: InstId) -> bool {
+        matches!(self.f.insts[i].op, Inst::Call(Callee::Func(g), _) if self.m.decls[g].name == DROP)
     }
     pub fn tells(&self, i: InstId) -> bool {
         matches!(self.f.insts[i].op, Inst::Call(Callee::Func(g), _) if self.m.decls[g].name == TROUBLE)
