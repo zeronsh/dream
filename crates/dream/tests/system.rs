@@ -6,6 +6,7 @@ use std::ffi::{CStr, CString};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const TRACE_ME: i64 = 0;
 const PEEK_TEXT: i64 = 1;
@@ -380,7 +381,29 @@ enum Refusal {
     Short,
 }
 
-fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(usize, Refusal)>, counts: Counts) -> (String, Vec<(i64, String)>) {
+struct Refused {
+    said: String,
+    calls: Vec<(i64, String)>,
+    lacked_a_ring: bool,
+}
+
+fn with_a_ring(run: impl Fn() -> Refused) -> Refused {
+    static GIVES_NONE: AtomicBool = AtomicBool::new(false);
+    for _ in 0..100 {
+        let ran = run();
+        if !ran.lacked_a_ring || GIVES_NONE.load(Ordering::Relaxed) {
+            return ran;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    if !GIVES_NONE.swap(true, Ordering::Relaxed) {
+        println!("NOT CHECKED: calls beside a ring: this system gives none");
+    }
+    run()
+}
+
+fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(usize, Refusal)>, counts: Counts) -> Refused {
+    const SET_UP_A_RING: i64 = 425;
     const WITH_THREADS: usize = 1 << 3 | 1 << 20;
     const SET_OPTIONS: i64 = 0x4200;
     const EVERY_CHILD_OF_THIS_THREAD: i32 = 0x6000_0000;
@@ -397,7 +420,7 @@ fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(
     let first = command.spawn().unwrap().id() as i32;
     let (mut inside, mut calls, mut answered): (BTreeMap<i32, Option<i64>>, Vec<(i64, String)>, _) = (BTreeMap::new(), vec![], false);
     let mut turned: Option<(i32, usize, i64)> = None;
-    let mut between = false;
+    let (mut between, mut lacked_a_ring) = (false, false);
     loop {
         let mut raw = 0;
         let pid = if inside.is_empty() { first } else { -1 };
@@ -408,7 +431,7 @@ fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(
             if pid == first {
                 let text = std::fs::read_to_string(&said).unwrap();
                 std::fs::remove_file(&said).unwrap();
-                return (if status.success() { text } else { format!("{text} {status}") }, calls);
+                return Refused { said: if status.success() { text } else { format!("{text} {status}") }, calls, lacked_a_ring };
             }
             continue;
         };
@@ -424,7 +447,8 @@ fn refusing_once(program: &Path, args: &[&str], folder: &Path, refused: Option<(
         if stopped != TRAP && !(stopped == STOP && !known) {
             signal = stopped as usize;
         } else if stopped == TRAP && known && !is_event {
-            if state.take().is_some() {
+            if let Some(number) = state.take() {
+                lacked_a_ring |= number == SET_UP_A_RING && word(RESULT) < 0;
                 if let Some((_, register, value)) = turned.filter(|t| t.0 == pid) {
                     set(register, value);
                     turned = None;
@@ -533,8 +557,10 @@ fn a_refusal_in_the_middle_of_writing_is_told_or_the_file_is_whole() {
     for what in works {
         for way in ways {
             let place = folder.join("whole");
-            set_up(&place);
-            let (said, calls) = refusing_once(&program, &[what, way], &place, None, counts);
+            let Refused { said, calls, .. } = with_a_ring(|| {
+                set_up(&place);
+                refusing_once(&program, &[what, way], &place, None, counts)
+            });
             assert!(said == "done" && !calls.is_empty(), "{what} {way}: {said} {calls:?}");
             judge(&place, what, &said).unwrap();
             for (k, (number, file)) in calls.into_iter().enumerate() {
@@ -548,8 +574,13 @@ fn a_refusal_in_the_middle_of_writing_is_told_or_the_file_is_whole() {
     let wrong: Vec<String> = par_map(cases.len(), 1, |i| {
         let (what, way, k, number, ref file, name, how) = cases[i];
         let place = folder.join(i.to_string());
-        set_up(&place);
-        let said = refusing_once(&program, &[what, way], &place, Some((k, how)), counts).0;
+        let Refused { said, calls, .. } = with_a_ring(|| {
+            set_up(&place);
+            refusing_once(&program, &[what, way], &place, Some((k, how)), counts)
+        });
+        let Some(&(number, ref file)) = calls.get(k) else {
+            return format!("{what} {way}, call {k} ({} of {file:?}) with {name}: only {} calls were made", named(&BTreeMap::from([(number, 1)])), calls.len());
+        };
         let is_written = ["file", "log"].contains(&file.as_str()) || file.contains('.') || what == "copy_over" && file == "old";
         let is_the_last_word = [74, 75].contains(&number) || number == 3 && is_written;
         let is_done_again = name == "signal" && ![3, 74, 75].contains(&number);
@@ -600,8 +631,10 @@ fn a_refusal_in_the_middle_of_reading_of_folders_and_of_programs_is_told_and_not
     for what in works {
         for way in ["alone", "ring", "epoll"] {
             let place = folder.join("whole");
-            set_up(&place);
-            let (said, calls) = refusing_once(&program, &[what, way], &place, None, counts);
+            let Refused { said, calls, .. } = with_a_ring(|| {
+                set_up(&place);
+                refusing_once(&program, &[what, way], &place, None, counts)
+            });
             let expected = if what == "missing" { "told " } else { "done " };
             assert!(said.starts_with(expected) && !said.contains("were open") && !calls.is_empty(), "{what} {way}: {said} {calls:?}");
             for (k, (number, _)) in calls.into_iter().enumerate() {
@@ -612,8 +645,10 @@ fn a_refusal_in_the_middle_of_reading_of_folders_and_of_programs_is_told_and_not
     let wrong: Vec<String> = par_map(cases.len(), 1, |i| {
         let (what, way, k, number, (name, error), ref whole) = cases[i];
         let place = folder.join(i.to_string());
-        set_up(&place);
-        let said = refusing_once(&program, &[what, way], &place, Some((k, Refusal::Error(error))), counts).0;
+        let Refused { said, .. } = with_a_ring(|| {
+            set_up(&place);
+            refusing_once(&program, &[what, way], &place, Some((k, Refusal::Error(error))), counts)
+        });
         let _ = std::fs::remove_dir_all(&place);
         let is_told = said.starts_with("told ") && !said.contains("exit status") && !said.contains("signal:");
         if (said == *whole || is_told) && !said.contains("were open") { String::new() } else { format!("{what} {way}, call {k} ({}) with {name}: {said:?}", named(&BTreeMap::from([(number, 1)]))) }
