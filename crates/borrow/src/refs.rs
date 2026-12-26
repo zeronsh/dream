@@ -1,5 +1,5 @@
 use crate::check::{Checker, Operand};
-use crate::flow::{self, Flows};
+use crate::flow::{self, Builder, Flows};
 use crate::props;
 use crate::sets::Set;
 use crate::state::Val;
@@ -128,9 +128,18 @@ impl<'a> Checker<'a> {
         }
         let found = self.reached_by(op);
         let k = self.props(op.ty);
-        let shows_cells = k & props::LINKS != 0 && k & props::VIEWS_OWNED != 0 && !matches!(op.ty.kind(), TyKind::Any(_));
-        let views = if shows_cells { op.val.views(&mut self.s.sets) } else { Set::EMPTY };
+        let shows_cells = k & props::VIEWS_OWNED != 0 && !matches!(op.ty.kind(), TyKind::Any(_)) && (k & props::LINKS != 0 || k & props::REFS != 0 && Builder { p: self.p, props: &mut self.s.props }.has_cells_with_views(op.ty));
+        let shows_owners = k & props::LINKS == 0 && matches!(op.ty.kind(), TyKind::Slice(x) | TyKind::View(x) if self.props(x) & (props::O | props::VIEWS_OWNED) == props::O);
+        let views = match shows_cells {
+            true if shows_owners => op.val.top,
+            true => op.val.views(&mut self.s.sets),
+            false => Set::EMPTY,
+        };
         let mut homes = self.regions(views);
+        if k & props::LINKS == 0 {
+            homes = self.without_slot_of_cells(homes, flow::DEEP);
+            homes = self.without_the_outer_alloc(homes);
+        }
         for l in found.locals.into_iter().chain(found.passed) {
             if self.is_body_local(l) && self.keeps_owners_in_cells(self.b.locals[LocalId(l)].ty) {
                 let own = self.regions(self.s.state.cells[l as usize].val.owned);

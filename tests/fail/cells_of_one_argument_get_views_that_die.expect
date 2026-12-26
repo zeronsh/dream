@@ -1,0 +1,120 @@
+error[E0505]: this stores a view from `t` in `x`, which the caller keeps
+  --> tests/fail/cells_of_one_argument_get_views_that_die.dream:34:5
+   |
+34 |     link(v[..])
+   |     ^^^^^^^^^^^
+   = the signature has to say it: `from t` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn a_slice_of_a_list(x: Ref<Shelf> from t, t: [usize])
+
+error[E0505]: this stores a view from `t` in `x`, which the caller keeps
+  --> tests/fail/cells_of_one_argument_get_views_that_die.dream:41:5
+   |
+41 |     link([x, far].to_vec().leak())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from t` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn a_leaked_list(x: Ref<Shelf> from t, t: [usize])
+
+error[E0505]: this stores a view from `t` in `x`, which the caller keeps
+  --> tests/fail/cells_of_one_argument_get_views_that_die.dream:49:5
+   |
+49 |     link_many(Many { all: v[..], n: 1 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from t` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn a_slice_in_a_struct(x: Ref<Shelf> from t, t: [usize])
+
+error[E0505]: this stores a view from `t` in `x`, which the caller keeps
+  --> tests/fail/cells_of_one_argument_get_views_that_die.dream:57:5
+   |
+57 |     a.run()
+   |     ^^^^^^^
+   = the signature has to say it: `from t` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = `any Runs` may hide something that is shared, which would keep this: `trait Runs: Owned` says that it never does
+   = try: fn behind_any(x: Ref<Shelf> from t, t: [usize])
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/cells_of_one_argument_get_views_that_die.dream:64:5
+   |
+64 |     link(v[..])
+   |     ^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `t` in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/cells_of_one_argument_get_views_that_die.dream:72:5
+   |
+72 |     link([x, far])
+   |     ^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `t` lives as long as the cell, do this in a function that takes `t` as a parameter
+
+error[E0520]: this puts a view into `t` in a cell behind a `Vec<Ref<Shelf>>`, and both may not live equally long
+  --> tests/fail/cells_of_one_argument_get_views_that_die.dream:73:5
+   |
+73 |     link_vec([x, far].to_vec())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `t` lives as long as the cell, do this in a function that takes `t` as a parameter
+
+error[E0520]: this puts a view into `t` in a cell behind a `Two`, and both may not live equally long
+  --> tests/fail/cells_of_one_argument_get_views_that_die.dream:74:5
+   |
+74 |     link_two(Two { x, y: far })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `t` lives as long as the cell, do this in a function that takes `t` as a parameter
+
+error[E0520]: this puts a view into `t` in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/cells_of_one_argument_get_views_that_die.dream:75:5
+   |
+75 |     1u32.link([x, far])
+   |     ^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `t` lives as long as the cell, do this in a function that takes `t` as a parameter
+
+error[E0520]: this puts a view into `t` in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/cells_of_one_argument_get_views_that_die.dream:76:5
+   |
+76 |     hand([x, far], |all| link(all))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `t` lives as long as the cell, do this in a function that takes `t` as a parameter
+
+error[E0520]: this puts a view into `t` in a cell behind a `Two`, and both may not live equally long
+  --> tests/fail/cells_of_one_argument_get_views_that_die.dream:78:5
+   |
+78 |     two.run()
+   |     ^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `t` lives as long as the cell, do this in a function that takes `t` as a parameter
+
+error[E0520]: this puts a view into `t` in a cell behind a `any Runs`, and both may not live equally long
+  --> tests/fail/cells_of_one_argument_get_views_that_die.dream:80:5
+   |
+80 |     a.run()
+   |     ^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `t` lives as long as the cell, do this in a function that takes `t` as a parameter
+
+error[E0520]: this puts a view into `t` in a cell behind a `any Runs`, and both may not live equally long
+  --> tests/fail/cells_of_one_argument_get_views_that_die.dream:81:5
+   |
+81 |     run_it(mut a)
+   |     ^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `t` lives as long as the cell, do this in a function that takes `t` as a parameter
+
+error[E0520]: this puts a view into `t` in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/cells_of_one_argument_get_views_that_die.dream:82:16
+   |
+82 |     let f = || link([x, far])
+   |                ^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `r.nums` in a cell behind a `Ref<Shelf>`, and both may not live equally long
+  --> tests/fail/cells_of_one_argument_get_views_that_die.dream:91:5
+   |
+91 |     link([r.all[0], far])
+   |     ^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `r` lives as long as the cell, do this in a function that takes `r` as a parameter
+
+15 errors; `dream explain E0505` tells more

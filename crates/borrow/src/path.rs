@@ -22,6 +22,9 @@ impl Path {
     pub fn is_root(self) -> bool {
         self.0 >> 8 == 0
     }
+    pub fn is_known(self) -> bool {
+        self.0 & SEALED == 0
+    }
     pub fn is_exact(self) -> bool {
         self.0 & (SEALED | INDEXED) == 0
     }

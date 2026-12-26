@@ -26,6 +26,7 @@ error[E0520]: this puts a view into `a` in a cell behind a `Beside`, and both ma
 36 |     put(Beside { x, t })
    |     ^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `a` lives as long as the cell, do this in a function that takes `a` as a parameter
 
 error[E0520]: this puts a view into `a` in a cell behind a `Beside`, and both may not live equally long
   --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:38:5
@@ -33,6 +34,7 @@ error[E0520]: this puts a view into `a` in a cell behind a `Beside`, and both ma
 38 |     put(s)
    |     ^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `a` lives as long as the cell, do this in a function that takes `a` as a parameter
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`, and both may not live equally long
   --> tests/fail/a_view_beside_a_ref_goes_into_its_cell.dream:43:5

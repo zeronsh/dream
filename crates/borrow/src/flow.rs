@@ -542,6 +542,26 @@ impl Builder<'_> {
         }
         views.iter().any(|v| kept.contains(v))
     }
+    pub fn contents_of_cells(&mut self, t: Ty) -> Vec<Ty> {
+        let mut cells = vec![];
+        self.gather_beside_refs(t, 0, &mut vec![], &mut cells);
+        let mut next = 0;
+        while next < cells.len().min(64) {
+            let mut inner = vec![];
+            self.gather_beside_refs(cells[next], 0, &mut vec![], &mut inner);
+            inner.retain(|c| !cells.contains(c));
+            cells.extend(inner);
+            next += 1;
+        }
+        cells
+    }
+    pub fn has_cells_with_views(&mut self, t: Ty) -> bool {
+        let p = self.p;
+        let (mut others, mut cells) = (vec![], vec![]);
+        self.gather_beside_refs(t, 0, &mut others, &mut cells);
+        others.retain(|x| !matches!(x.kind(), TyKind::Ptr(_)));
+        others.into_iter().any(|x| self.props.of(p, x) & props::REFS != 0) || cells.into_iter().any(|x| self.props.of(p, x) & (props::V0 | props::V1) != 0)
+    }
     fn gather_beside_refs(&mut self, t: Ty, depth: usize, views: &mut Vec<Ty>, cells: &mut Vec<Ty>) {
         let p = self.p;
         let k = self.props.of(p, t);

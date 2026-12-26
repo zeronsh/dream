@@ -622,7 +622,15 @@ impl<'a> Checker<'a> {
             Token::Caller { .. } => "memory of a service".into(),
         };
         let holder = self.p.ty_str(crate::shared::content(holder));
-        self.report(Diag::error("E0520", span, format!("this puts {what} in a cell behind a `{holder}`, and both may not live equally long")).note("cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables"));
+        let d = Diag::error("E0520", span, format!("this puts {what} in a cell behind a `{holder}`, and both may not live equally long")).note("cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables");
+        let local = match self.s.tokens.all[t as usize] {
+            Token::Loan { root, .. } if self.is_body_local(root) && self.runs.is_empty() => Some(&self.b.locals[LocalId(root)]).filter(|l| l.name != sym::EMPTY),
+            _ => None,
+        };
+        self.report(match local {
+            Some(l) => d.note(format!("if `{0}` lives as long as the cell, do this in a function that takes `{0}` as a parameter", l.name)),
+            None => d,
+        });
     }
     pub fn report_stored(&mut self, t: u32, l: LocalId, slot: usize, span: Span) {
         let own = self.param_index(l);

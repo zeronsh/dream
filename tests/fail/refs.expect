@@ -55,6 +55,7 @@ error[E0520]: this puts a view into `s` in a cell behind a `Ref<Node>`, and both
 54 |     n.name = s
    |     ^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `s` lives as long as the cell, do this in a function that takes `s` as a parameter
 
 error[E0520]: this puts a view into `s` in a cell behind a `Ref<Node>`, and both may not live equally long
   --> tests/fail/refs.dream:62:5
@@ -62,6 +63,7 @@ error[E0520]: this puts a view into `s` in a cell behind a `Ref<Node>`, and both
 62 |     n.name = s
    |     ^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `s` lives as long as the cell, do this in a function that takes `s` as a parameter
 
 error[E0208]: a field behind a `Ref` is read as a copy, so changing it here would change only the copy
   --> tests/fail/refs.dream:67:5

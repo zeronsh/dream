@@ -1,0 +1,109 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Shelf { p: [usize], n: usize }
+struct Two { x: Ref<Shelf>, y: Ref<Shelf> }
+struct Many { all: [Ref<Shelf>], n: usize }
+struct Room { all: Vec<Ref<Shelf>>, nums: Vec<usize> }
+
+fn link(all: [Ref<Shelf>]) { all[0].p = all[1].p }
+fn link_vec(all: Vec<Ref<Shelf>>) { all[0].p = all[1].p }
+fn link_two(t: Two) { t.x.p = t.y.p }
+fn link_many(m: Many) { m.all[0].p = m.all[1].p }
+
+trait Links { fn link(self, all: [Ref<Shelf>]) }
+
+impl Links for u32 {
+    fn link(self, all: [Ref<Shelf>]) { all[0].p = all[1].p }
+}
+
+trait Runs { fn run(mut self) }
+
+impl Runs for Two {
+    fn run(mut self) { self.x.p = self.y.p }
+}
+
+fn run_it(mut r: any Runs) { r.run() }
+fn hand(all: [Ref<Shelf>], f: fn([Ref<Shelf>])) { f(all) }
+
+fn a_slice_of_a_list(x: Ref<Shelf>, t: [usize])
+    needs Alloc
+{
+    let far = Ref.new(Shelf { p: t, n: 1 })
+    let v = [x, far].to_vec()
+    link(v[..])
+}
+
+fn a_leaked_list(x: Ref<Shelf>, t: [usize])
+    needs Alloc
+{
+    let far = Ref.new(Shelf { p: t, n: 1 })
+    link([x, far].to_vec().leak())
+}
+
+fn a_slice_in_a_struct(x: Ref<Shelf>, t: [usize])
+    needs Alloc
+{
+    let far = Ref.new(Shelf { p: t, n: 1 })
+    let v = [x, far].to_vec()
+    link_many(Many { all: v[..], n: 1 })
+}
+
+fn behind_any(x: Ref<Shelf>, t: [usize])
+    needs Alloc
+{
+    let far = Ref.new(Shelf { p: t, n: 1 })
+    var a: any Runs = Two { x, y: far }
+    a.run()
+}
+
+fn a_shorter_arena(x: Ref<Shelf>) {
+    provide Alloc = Arena.new(1000)
+    let far = Ref.new(Shelf { p: [3usize, 3].to_vec().leak(), n: 1 })
+    let v = [x, far].to_vec()
+    link(v[..])
+}
+
+fn of_a_local(x: Ref<Shelf>)
+    needs Alloc
+{
+    let t = [3usize, 3].to_vec()
+    let far = Ref.new(Shelf { p: t[..], n: 1 })
+    link([x, far])
+    link_vec([x, far].to_vec())
+    link_two(Two { x, y: far })
+    1u32.link([x, far])
+    hand([x, far], |all| link(all))
+    var two = Two { x, y: far }
+    two.run()
+    var a: any Runs = Two { x, y: far }
+    a.run()
+    run_it(mut a)
+    let f = || link([x, far])
+    f()
+}
+
+fn beside_the_list(x: Ref<Shelf>)
+    needs Alloc
+{
+    let r = Room { all: [x].to_vec(), nums: [3usize, 3].to_vec() }
+    let far = Ref.new(Shelf { p: r.nums[..], n: 1 })
+    link([r.all[0], far])
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let x = Ref.new(Shelf { p: [1usize, 2].to_vec().leak(), n: 1 })
+    {
+        let t = [3usize, 3].to_vec()
+        a_slice_of_a_list(x, t[..])
+        a_leaked_list(x, t[..])
+        a_slice_in_a_struct(x, t[..])
+        behind_any(x, t[..])
+    }
+    a_shorter_arena(x)
+    of_a_local(x)
+    beside_the_list(x)
+    Out.println("{x.p[0]}")
+}

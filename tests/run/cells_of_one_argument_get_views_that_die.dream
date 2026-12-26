@@ -1,0 +1,90 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Shelf { p: [usize], n: usize }
+struct Two { x: Ref<Shelf>, y: Ref<Shelf>, n: usize }
+struct Many { all: [Ref<Shelf>], n: usize }
+struct Room { all: Vec<Ref<Shelf>>, nums: Vec<usize> }
+
+fn link(all: [Ref<Shelf>]) { all[0].p = all[1].p }
+fn link_vec(all: Vec<Ref<Shelf>>) { all[0].p = all[1].p }
+fn link_twos(all: [Two]) { all[0].x.p = all[0].y.p }
+fn link_many(m: Many) { m.all[0].p = m.all[1].p }
+fn link_room(r: Room) { r.all[0].p = r.all[1].p }
+fn sum(all: [Ref<Shelf>]) -> usize { all[0].p[0] + all[1].p[0] }
+
+trait Runs { fn run(mut self) }
+
+impl Runs for Two {
+    fn run(mut self) { self.x.p = self.y.p }
+}
+
+trait Sums { fn sum(self) -> usize }
+
+impl Sums for Two {
+    fn sum(self) -> usize { self.x.p[0] + self.y.p[0] }
+}
+
+fn shelf(n: usize) -> Ref<Shelf>
+    needs Alloc
+{
+    Ref.new(Shelf { p: [n, n + 1].to_vec().leak(), n })
+}
+
+fn two_of_the_caller(x: Ref<Shelf>, y: Ref<Shelf>)
+    needs Alloc
+{
+    let v = [x, y].to_vec()
+    link(v[..])
+}
+
+fn of_the_same_text(t: [usize]) -> usize
+    needs Alloc
+{
+    let x = Ref.new(Shelf { p: t[1..], n: 1 })
+    let y = Ref.new(Shelf { p: t, n: 1 })
+    let v = [x, y].to_vec()
+    link(v[..])
+    link_vec(v)
+    x.p[0]
+}
+
+fn only_read(x: Ref<Shelf>) -> usize
+    needs Alloc
+{
+    let t = [3usize, 3].to_vec()
+    let y = Ref.new(Shelf { p: t[..], n: 1 })
+    let v = [x, y].to_vec()
+    let a: any Sums = Two { x, y, n: 1 }
+    sum(v[..]) + sum([x, y]) + a.sum()
+}
+
+fn in_one_arena() -> usize {
+    provide Alloc = Arena.new(1000)
+    let v = [shelf(1), shelf(20)].to_vec()
+    link(v[..])
+    v[0].p[1]
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let x = shelf(1)
+    two_of_the_caller(x, shelf(5))
+    Out.println("{x.p[0]}")
+    let twos = [Two { x, y: shelf(6), n: 1 }].to_vec()
+    link_twos(twos[..])
+    Out.println("{x.p[0]}")
+    let v = [x, shelf(7)].to_vec()
+    link_many(Many { all: v[..], n: 2 })
+    Out.println("{x.p[0]}")
+    let r = Room { all: [x, shelf(8)].to_vec(), nums: [1usize].to_vec() }
+    link(r.all[..])
+    Out.println("{x.p[0]}")
+    link_room(r)
+    var a: any Runs = Two { x, y: shelf(9), n: 1 }
+    a.run()
+    Out.println("{x.p[0]} {only_read(x)}")
+    let t = [30usize, 31].to_vec()
+    Out.println("{of_the_same_text(t[..])} {in_one_arena()}")
+}

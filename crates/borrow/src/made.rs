@@ -200,6 +200,41 @@ impl Checker<'_> {
         }
         self.s.sets.filter(v, |t| t != caller)
     }
+    pub fn without_the_outer_alloc(&mut self, v: Set) -> Set {
+        let caller = self.token(Token::Caller { alloc: true });
+        let [caller] = *self.s.sets.get(caller) else { return v };
+        if self.s.sets.get(v).len() < 2 || !self.s.sets.get(v).contains(&caller) || self.makes_cells_before_a_provide() {
+            return v;
+        }
+        self.s.sets.filter(v, |t| t != caller)
+    }
+    fn makes_cells_before_a_provide(&mut self) -> bool {
+        if let Some(known) = self.makes_outside {
+            return known;
+        }
+        let (p, b) = (self.p, self.b);
+        let mut inner = FxHashSet::default();
+        for (_, x) in b.exprs.iter_enumerated() {
+            let ExprKind::Block { stmts, tail } = x.kind else { continue };
+            let mut work = vec![];
+            self.see_block(&b.stmts[stmts], tail, false, &mut work);
+            work.retain(|w| w.1);
+            while let Some((e, _)) = work.pop() {
+                let is_given_its_own = matches!(b.exprs[e].kind, ExprKind::Closure(c) if !b.closures[c].needs.is_empty());
+                if !is_given_its_own && inner.insert(e) {
+                    children(b, e, &mut |x| work.push((x, true)));
+                }
+            }
+        }
+        let mut asked = Asked::default();
+        for (e, _) in b.exprs.iter_enumerated() {
+            asked.is_inner = inner.contains(&e);
+            asked.see(p, &mut self.s.props, self.sig, b, e);
+        }
+        let makes = self.any_makes_cells(asked);
+        self.makes_outside = Some(makes);
+        makes
+    }
     fn may_make_cells(&mut self, handler: LocalId) -> bool {
         if let Some(known) = self.makers.iter().find(|m| m.0 == handler) {
             return known.1;

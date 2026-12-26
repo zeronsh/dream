@@ -1,8 +1,11 @@
 use crate::check::{Checker, Operand};
+use crate::path::{Path, Step};
 use crate::flow::{self, Builder, Flow, Flows};
 use crate::props;
+use crate::sets::Set;
 use crate::state::Val;
-use dream_base::Span;
+use crate::token::Token;
+use dream_base::{Span, sym};
 use dream_sema::resolve::candidates;
 use dream_thir::reads::{Read, note};
 use dream_thir::*;
@@ -101,13 +104,25 @@ impl Checker<'_> {
             let mut b = Builder { p: self.p, props: &mut self.s.props };
             (b.may_mix_cells(ty), k & props::V1 != 0 && b.has_views_for_cells(ty))
         };
-        let mut parts = if mixes || puts_views { self.parts_in_one_argument(op.val) } else { Val::NONE };
+        let hides = self.leads_to_any(ty);
+        let mut parts = match mixes || puts_views {
+            true => self.parts_in_one_argument(op.val),
+            false if hides => Val { deep: self.views_of_plain_params(op.val), ..Val::NONE },
+            false => Val::NONE,
+        };
+        if mixes || hides {
+            let lent = self.locals_seen_by_parts(ty, op.val);
+            parts.deep = self.union(parts.deep, lent);
+        }
         if mixes && k & props::VIEWS_OWNED != 0 {
             let behind = parts.views(&mut self.s.sets);
             let behind = self.regions(behind);
             parts.owned = self.union(parts.owned, behind);
         }
-        let mixes = mixes || self.leads_to_any(ty);
+        if k & props::LINKS == 0 && op.val.owned.is_empty() {
+            parts = self.apart_from_smears(parts);
+        }
+        let mixes = mixes || hides;
         if !mixes && !puts_views {
             return;
         }
@@ -127,6 +142,77 @@ impl Checker<'_> {
                 return;
             }
         }
+    }
+    fn views_of_plain_params(&mut self, v: Val) -> Set {
+        let views = v.views(&mut self.s.sets);
+        let mut kept = self.s.sets.get(views).to_vec();
+        kept.retain(|t| match self.s.tokens.all[*t as usize] {
+            Token::Param { local, slot } if self.param_index(local).is_some() && [flow::TOP, flow::DEEP].contains(&(slot as usize)) => {
+                let t = self.b.locals[local].ty;
+                self.props(t) & (props::REFS | props::GENERIC) == 0 && !self.leads_to_any(t)
+            }
+            _ => false,
+        });
+        self.s.sets.intern(&kept)
+    }
+    fn locals_seen_by_parts(&mut self, ty: Ty, v: Val) -> Set {
+        let views = v.views(&mut self.s.sets);
+        let lent: Vec<u32> = self.s.sets.get(views).iter().copied().filter(|t| matches!(self.s.tokens.all[*t as usize], Token::Loan { .. })).collect();
+        if lent.is_empty() {
+            return Set::EMPTY;
+        }
+        let cells = Builder { p: self.p, props: &mut self.s.props }.contents_of_cells(ty);
+        let cells: Vec<Ty> = cells.into_iter().filter(|c| self.props(*c) & (props::V0 | props::V1) != 0).collect();
+        let seen: Vec<std::sync::Arc<flow::Viewed>> = cells.into_iter().map(|c| self.viewed(c)).collect();
+        let mut kept = lent;
+        if self.leads_to_any(ty) {
+            return self.s.sets.intern(&kept);
+        }
+        kept.retain(|t| {
+            let owners: Vec<Ty> = match self.s.tokens.all[*t as usize] {
+                Token::Loan { root, path, .. } if self.is_body_local(root) => vec![self.type_at(self.b.locals[LocalId(root)].ty, path)],
+                Token::Loan { site, .. } => self.b.exprs.iter().filter(|x| x.span == site).map(|x| x.ty).collect(),
+                _ => vec![],
+            };
+            owners.is_empty() || owners.into_iter().any(|t| seen.iter().any(|v| self.may_look_into(v, t, 0)))
+        });
+        self.s.sets.intern(&kept)
+    }
+    fn type_at(&self, root: Ty, path: Path) -> Ty {
+        path.steps().filter(|_| path.is_known()).try_fold(root, |t, step| match (step, t.kind()) {
+            (Step::Field(i), TyKind::Tuple(ts)) => ts.get(i as usize).copied(),
+            (Step::Field(i), TyKind::Adt(d, args)) => self.p.adts.get(&d).filter(|a| a.variants.len() == 1).and_then(|a| a.variants[0].fields.get(i as usize)).map(|f| f.ty.subst(args)),
+            (Step::Index(_), TyKind::Array(x, _)) => Some(x),
+            _ => None,
+        }).unwrap_or(root)
+    }
+    fn may_look_into(&mut self, seen: &flow::Viewed, owner: Ty, depth: usize) -> bool {
+        let p = self.p;
+        if seen.never_looks_into(p, owner) {
+            return false;
+        }
+        match owner.kind() {
+            TyKind::Adt(d, _) if p.lang.items.get(&sym::REF) == Some(&d) => false,
+            TyKind::Array(x, _) | TyKind::Slice(x) | TyKind::View(x) | TyKind::MutRef(x) | TyKind::Ptr(x) if self.props(x) & props::REFS != 0 => self.may_look_into(seen, x, depth + 1),
+            TyKind::Tuple(ts) => ts.iter().any(|x| self.may_look_into(seen, *x, depth + 1)),
+            TyKind::Adt(d, args) if depth < 8 && self.props(owner) & props::REFS != 0 && p.adts.contains_key(&d) => p.adts[&d].variants.iter().flat_map(|v| &v.fields).any(|f| self.may_look_into(seen, f.ty.subst(args), depth + 1)),
+            _ => true,
+        }
+    }
+    fn apart_from_smears(&mut self, v: Val) -> Val {
+        let [owned, top, deep] = [(v.owned, flow::DEEP), (v.top, flow::OWNED), (v.deep, flow::OWNED)].map(|(set, slot)| self.without_slot_of_cells(set, slot));
+        Val { owned, top, deep, home: v.home }
+    }
+    pub fn without_slot_of_cells(&mut self, set: Set, slot: usize) -> Set {
+        let mut kept = self.s.sets.get(set).to_vec();
+        kept.retain(|t| match self.s.tokens.all[*t as usize] {
+            Token::Param { local, slot: of } if of as usize == slot => {
+                let k = self.props(self.b.locals[local].ty);
+                k & props::REFS == 0 || k & (props::VIEWS_OWNED | props::GROWS | props::CHANNELS | props::GENERIC | props::V0) != 0
+            }
+            _ => true,
+        });
+        self.s.sets.intern(&kept)
     }
     fn leads_to_any(&self, t: Ty) -> bool {
         flow::leads_to_one(self.p, t, &|t| matches!(t.kind(), TyKind::Any(_)))
