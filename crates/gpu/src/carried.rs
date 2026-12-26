@@ -157,8 +157,7 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, inputs: &[Input], stops: &[bool]
     let is_apart = within.iter().any(|b| leaves(*b) && !always[b.0 as usize] && !stops[b.0 as usize]);
     let sure = stored_behind(f, cfg, home, &own, true);
     let is_mixed = |b: Block| some[b.0 as usize] && !sure[b.0 as usize];
-    let fills = own.iter().any(|t| t.stores && is_in_part(t));
-    if is_apart && (fills || within.iter().any(|b| is_mixed(*b) && next_of(f, *b).iter().any(|t| cfg.dominates(home, *t) && !is_mixed(*t)))) {
+    if is_apart && within.iter().any(|b| is_mixed(*b) && next_of(f, *b).iter().any(|t| cfg.dominates(home, *t) && !is_mixed(*t))) {
         return None;
     }
     let stored = if is_apart { &sure } else { &some };

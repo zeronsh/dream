@@ -693,15 +693,15 @@ b2:
 b3:
   store v9, v7 + 4 align 4
   jump b9";
-    for (body, size, wanted) in [(whole_on_some_ways, 16, (1, 1)), (&more_behind, 32, (2, 2)), (&whole_twice, 16, (4, 2)), (on_some_ways, 16, (1, 1)), (&once_more, 16, (3, 1)), (&on_some_ways_again, 16, (1, 2)), (read_on_one_way, 16, (1, 2)), (one, 16, (1, 1)), (one, 20, (1, 1)), (only_put, 16, (0, 1)), (leaves, 32, (2, 2)), (stops, 16, (1, 1))] {
+    for (body, size, wanted) in [(whole_on_some_ways, 16, (1, 1)), (&more_behind, 32, (2, 2)), (&whole_twice, 16, (4, 2)), (on_some_ways, 16, (3, 1)), (&once_more, 16, (3, 1)), (&on_some_ways_again, 16, (1, 2)), (read_on_one_way, 16, (1, 2)), (one, 16, (1, 1)), (one, 20, (1, 1)), (only_put, 16, (0, 1)), (leaves, 32, (2, 2)), (stops, 16, (1, 1))] {
         let k = own_element(size, body);
         assert_eq!(loads_and_stores(&k), wanted, "{size} bytes\n{body}");
         stays_inside(k);
     }
     let whole_ones = |size: u32, body: &str| common::slices::stores_of_four(&whole(&own_element(size, body)).unwrap());
     let all = [whole_ones(16, one), whole_ones(20, one), whole_ones(16, only_put), whole_ones(32, leaves), whole_ones(16, stops)];
-    assert_eq!(all, [1, 0, 0, 1, 1]);
-    assert_eq!([on_some_ways, &once_more, &on_some_ways_again, read_on_one_way].map(|body| whole_ones(16, body)), [0, 1, 0, 0]);
+    assert_eq!(all, [1, 0, 0, 2, 1]);
+    assert_eq!([on_some_ways, &once_more, &on_some_ways_again, read_on_one_way].map(|body| whole_ones(16, body)), [1, 1, 0, 0]);
 }
 
 #[test]
