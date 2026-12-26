@@ -204,6 +204,32 @@ fn grids(f: &Function, n: &Nest, top: LoopId, indices: &[Value]) -> Vec<Value> {
     indices.iter().copied().filter(|v| far(&mut s, *v)).collect()
 }
 
+pub fn in_versions(f: &mut Function, n: &Nest, l: LoopId, fits: &[Value]) -> Vec<Vec<Block>> {
+    let shape = n.shape[l].clone().unwrap();
+    let span = f.blocks[shape.latch].term_span;
+    let entry = edge_args(f, shape.pre, shape.header).to_vec();
+    let blocks = &n.loops.loops[l].blocks;
+    let mut asks = shape.pre;
+    let mut all = vec![];
+    for fits in fits {
+        let mut twin = Cloner::default();
+        twin.region(f, blocks);
+        let (fast, other) = (f.add_block(), f.add_block());
+        let args = f.vals.extend(entry.iter().copied());
+        f.blocks[fast].term = Term::Jump(Target { block: twin.block(shape.header), args });
+        f.blocks[fast].term_span = span;
+        let to = |block| Target { block, args: dream_base::List::EMPTY };
+        f.blocks[asks].term = Term::Br { cond: *fits, then: to(fast), els: to(other), hint: Hint::None };
+        f.blocks[asks].term_span = span;
+        all.push(blocks.iter().map(|b| twin.block(*b)).collect());
+        asks = other;
+    }
+    let args = f.vals.extend(entry.iter().copied());
+    f.blocks[asks].term = Term::Jump(Target { block: shape.header, args });
+    f.blocks[asks].term_span = span;
+    all
+}
+
 pub fn in_two_versions(f: &mut Function, n: &Nest, l: LoopId, fits: Value) -> Block {
     let shape = n.shape[l].clone().unwrap();
     let span = f.blocks[shape.latch].term_span;
