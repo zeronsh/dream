@@ -1,0 +1,206 @@
+struct S { n: usize, name: String }
+struct C { a: usize, b: [usize; 3] }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of some length {n}"
+}
+
+fn run(f: fn() -> usize) -> usize { f() }
+fn run_with(f: fn() -> usize, k: usize) -> usize { f() * 10_000 + k }
+
+fn change(mut n: usize) -> usize
+    needs Alloc
+{
+    let g = move || { n };
+    n = 50;
+    g()
+}
+
+fn plain(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    {
+        let g = move || { o.len }
+        let n = g()
+        o = text(k + n)
+    }
+    let a = text(700)
+    let b = text(800)
+    "{o} | {a.len + b.len}"
+}
+
+fn plain_var(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    {
+        var g = move || { o.len }
+        let n = g() + g()
+        o = text(k + n)
+    }
+    let a = text(700)
+    let b = text(800)
+    "{o} | {a.len + b.len}"
+}
+
+fn called_after(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    let g = move || { o.len }
+    o = text(k + 1000)
+    let n = g()
+    "{o} | {n}"
+}
+
+fn called_after_var(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var g = move || { o.len }
+    o = text(k + 1000)
+    let n = g()
+    "{o} | {n}"
+}
+
+fn inside(k: usize) -> String
+    needs Alloc
+{
+    var o = text(k)
+    var f = || {
+        let g = move || { o.len }
+        let n = g()
+        o = text(k + 1)
+        n
+    }
+    let n = f() + f()
+    let a = text(700)
+    let b = text(800)
+    "{o} | {a.len + b.len} {n}"
+}
+
+fn numbers_and_parts()
+    needs Alloc, Out
+{
+    var n = 5
+    let g = move || { n }
+    n = 9
+    Out.println("{n} {g()}")
+    var l = [1, 2, 3]
+    let h = move || { l[0] }
+    l = [7, 8, 9]
+    Out.println("{l[0]} {h()}")
+    var m = [1, 2, 3]
+    let i = move || { m[0] + m[1] }
+    m[0] = 7
+    m[1] += 5
+    Out.println("{m[0]} {i()}")
+    var c = C { a: 1, b: [1, 2, 3] }
+    let j = move || { c.a + c.b[1] }
+    c.a = 10
+    c.b[1] = 20
+    Out.println("{c.a + c.b[1]} {j()}")
+    var p = [1usize, 2]
+    let q: Vec<usize> = [1, 2]
+    var r = move q
+    let s = move || { r.len }
+    r = [5]
+    r.push(6)
+    r.push(7)
+    r.push(8)
+    r[0] = 70
+    Out.println("{r.len} {s()}")
+    var u = S { n: 1, name: text(1) }
+    let v = move || { u.n + u.name.len }
+    u = S { n: 2, name: text(1000) }
+    u.name = text(10000)
+    u.n = 7
+    Out.println("{u.n + u.name.len} {v()}")
+    var total = 0
+    var w = 0
+    for k in 0..5 {
+        let x = move || { w * 10 }
+        w += 1
+        total += x() + k
+    }
+    Out.println("{total}")
+    var y = 1usize
+    let z = run_with(move || { y }, { y = 7; y })
+    Out.println("{z}")
+    let a = run(move || { y })
+    y = 9
+    Out.println("{a} {y}")
+    var b = 3
+    let d = move || { b }
+    let e = move || { d() + b }
+    b = 100
+    Out.println("{e()} {b}")
+    var f = text(1)
+    let o = move || { f.len }
+    f = text(1000)
+    let was = replace(mut f, text(10000))
+    f.push_str("!!!")
+    Out.println("{was.len} {f.len} {o()}")
+    var num = 4
+    Out.println("{change(mut num)} {num}")
+    var str = "abc"
+    let t = move || { str.len }
+    str = "a"
+    Out.println("{t()} {str.len}")
+}
+
+fn on_the_way()
+    needs Alloc, Out
+{
+    var o = text(1)
+    let r = run_with(move || { o.len }, { o = text(1001); o.len })
+    Out.println("args {r}")
+    var p = text(1)
+    let t = (move || { p.len }, { p = text(1001); p.len })
+    Out.println("pair {(t.0)()} {t.1} {p.len}")
+    var n = 1usize
+    let g = move || { n }
+    n = 5
+    Out.println("copied {g()} {n}")
+    var q = text(1)
+    let h = move || { q.len }
+    q = text(1001)
+    Out.println("chosen {h()} {q.len}")
+    var s = text(1)
+    let i = { let j = move || { s.len }; move j }
+    s = text(1001)
+    Out.println("through a block {i()} {s.len}")
+    var u = text(1)
+    let v = move || { u.len }
+    let w = || { u = text(1001); u.len }
+    Out.println("by another closure {w()} {v()}")
+    var x = text(1)
+    let y = move || { x.len }
+    let z = move || { y() }
+    x = text(1001)
+    Out.println("closure in a closure {z()} {x.len}")
+    var a = text(1)
+    let b = move || { a.len }
+    a = text(1001)
+    Out.println("changed {b()} {a.len}")
+    var c = text(1)
+    let d = move || { let e = move c; e.len }
+    c = text(1001)
+    Out.println("taken {d()} {c.len}")
+}
+
+fn main()
+    needs Alloc, Out
+{
+    provide Alloc = Heap {}
+    numbers_and_parts()
+    on_the_way()
+    Out.println(plain(1))
+    Out.println(plain_var(1))
+    Out.println(called_after(1))
+    Out.println(called_after_var(1))
+    Out.println(inside(1))
+}

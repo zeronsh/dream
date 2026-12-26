@@ -2099,8 +2099,23 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let p = self.eval(init, None);
             let adopts = self.adopts(init, Mode::Move, p);
             if !self.b.dead() {
+                let p = if matches!(self.kind(init), ExprKind::Local(_)) { self.own_copy(p, l) } else { p };
                 self.bind(pat, p, l, adopts, &[]);
             }
+        }
+    }
+    fn own_copy(&mut self, p: Place, l: Lay) -> Place {
+        match self.settle(p, l) {
+            Place::Mem(a) => {
+                let t = self.temp(l).kept();
+                self.copy(t, a, l, false);
+                Place::Mem(t)
+            }
+            p @ (Place::Vars(_) | Place::Packed(..)) => {
+                let v = self.read(p, l);
+                Place::Val(v)
+            }
+            p => p,
         }
     }
 

@@ -81,3 +81,8 @@ fn large_values_that_blocks_give_are_what_their_model_gives() {
 fn every_kind_of_value_does_in_generic_and_in_written_out_code_what_its_model_does() {
     model("kinds", 60);
 }
+
+#[test]
+fn closures_that_take_and_fill_again_give_what_their_model_gives() {
+    model("refilled", 8);
+}

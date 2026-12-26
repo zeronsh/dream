@@ -97,6 +97,7 @@ impl<'a> Fcx<'a> {
         let ghosts: Vec<(u32, u32)> = self.spec_code.iter().filter(|s| s.ghost).map(|s| s.range()).collect();
         let read = self.capture_copied_fields(&marks, &ghosts);
         marks.resize(self.body.exprs.len(), Mode::Read);
+        let read = self.capture_what_changes_later(&mut marks, read);
         let b = &self.body;
         let mut all = vec![];
         for c in b.closures.ids() {
@@ -134,6 +135,74 @@ impl<'a> Fcx<'a> {
             c.captures = f;
         }
         self.check_spec_code(&marks);
+    }
+    fn capture_what_changes_later(&mut self, marks: &mut Vec<Mode>, mut read: Vec<(ExprId, ClosureId)>) -> Vec<(ExprId, ClosureId)> {
+        for c in self.body.closures.ids() {
+            if !self.body.closures[c].moves {
+                continue;
+            }
+            let (from, to) = self.closure_ranges[c.0 as usize];
+            let b = &self.body;
+            let mut taken: Vec<LocalId> = vec![];
+            for i in from..to {
+                if let ExprKind::Local(l) = b.exprs[ExprId(i)].kind
+                    && !taken.contains(&l)
+                    && !self.inside(self.owners[l.0 as usize], c)
+                    && !matches!(b.locals[l].ty.kind(), TyKind::MutRef(_))
+                {
+                    taken.push(l);
+                }
+            }
+            if taken.is_empty() {
+                continue;
+            }
+            let at = b.exprs[b.closures[c].body].span.lo;
+            let end = self.call_that_only_runs(c).map_or(b.exprs.len() as u32, |e| e.0);
+            let mut changed: Vec<LocalId> = vec![];
+            for (e, x) in b.exprs.iter_enumerated() {
+                if let ExprKind::Local(l) = x.kind
+                    && marks[e.0 as usize] == Mode::Mut
+                    && (e.0 >= to && e.0 < end || e.0 < from && x.span.lo > at)
+                {
+                    changed.push(l);
+                }
+            }
+            taken.retain(|l| changed.contains(l));
+            for l in taken {
+                let span = self.body.exprs[ExprId((from..to).find(|i| matches!(self.body.exprs[ExprId(*i)].kind, ExprKind::Local(x) if x == l)).unwrap())].span;
+                let of = &self.body.locals[l];
+                let (name, ty) = (of.name, of.ty);
+                let own = Local { name, ty, mutable: false, kind: LocalKind::Var, span: of.span };
+                self.owners.push(self.closure_parents[c.0 as usize]);
+                let own = self.body.locals.push(own);
+                for i in from..to {
+                    if matches!(self.body.exprs[ExprId(i)].kind, ExprKind::Local(x) if x == l) {
+                        self.body.exprs[ExprId(i)].kind = ExprKind::Local(own);
+                    }
+                }
+                let init = self.body.exprs.push(Expr { kind: ExprKind::Local(l), ty, span });
+                marks.push(if self.is_copy(ty) { Mode::Read } else { Mode::Move });
+                read.push((init, self.closure_parents[c.0 as usize]));
+                let pat = self.body.pats.push(Pat { kind: PatKind::Bind { local: own, sub: PatId::NONE }, ty, span });
+                self.body.closures[c].copies.push((pat, init));
+            }
+        }
+        read
+    }
+    fn call_that_only_runs(&self, c: ClosureId) -> Option<ExprId> {
+        let b = &self.body;
+        b.exprs.iter_enumerated().skip(self.closure_ranges[c.0 as usize].1 as usize).find_map(|(e, x)| {
+            let ExprKind::Call { callee, args, .. } = x.kind else { return None };
+            if !b.args[args].iter().any(|a| a.mode == Mode::Read && matches!(b.exprs[a.value].kind, ExprKind::Closure(k) if k == c)) {
+                return None;
+            }
+            let def = match callee {
+                Callee::Fn { def, .. } => def,
+                Callee::Trait { method, .. } | Callee::Service { method, .. } => method,
+                Callee::Value(_) => return None,
+            };
+            self.cx.p.fns.get(&def).filter(|s| !s.keeps && s.generator.is_none() && !s.ret.has(flags::OPAQUE)).map(|_| e)
+        })
     }
     fn capture_copied_fields(&mut self, marks: &[Mode], ghosts: &[(u32, u32)]) -> Vec<(ExprId, ClosureId)> {
         let mut read = vec![];
