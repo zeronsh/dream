@@ -3610,11 +3610,23 @@ fn part(launch: ptr<Launch>, stack: usize) -> isize {
     child
 }
 
+fn ignores_ended_children() -> bool {
+    var answer = [AS_USUAL, 0, 0, 0]
+    let now = addr_of_mut(mut answer).address()
+    if on_bsd() {
+        c_call("sigaction", 20, 0, now, 0, 0, 0)
+    } else {
+        linux(13, 17, 0, now, 8, 0, 0)
+    }
+    answer[0] == IGNORED
+}
+
 fn keep_ended_children() {
-    if on_libc() { return }
+    if in_library() { return }
     let settled = thread_ptr().add(SETTLED_SIGNALS_WORD)
     if settled.load() & CHILDREN_ARE_KEPT != 0 { return }
     settled.store(settled.load() | CHILDREN_ARE_KEPT)
+    if on_libc() && !ignores_ended_children() { return }
     let as_usual = [AS_USUAL, 0, 0, 0]
     let answer = slice_ptr(as_usual).address()
     if on_freebsd() {

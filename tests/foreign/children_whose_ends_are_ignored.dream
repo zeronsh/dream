@@ -1,0 +1,24 @@
+@trusted
+
+use std.alloc.Heap
+use std.c.Foreign
+use std.intrinsics.on_bsd
+use std.process.OsProc
+
+foreign "c" {
+    fn signal(number: i32, answer: usize) -> usize
+}
+
+const IGNORED: usize = 1
+
+fn main()
+    needs Out, Foreign
+    fails IoError
+{
+    provide Alloc = Heap {}
+    provide Proc = OsProc {}
+    signal(if on_bsd() { 20 } else { 17 }, IGNORED)
+    Out.println("run: {Proc.run(["sh", "-c", "exit 7"])?.code}")
+    Out.println("wait: {Proc.wait(Proc.start(["sh", "-c", "exit 3"])?)?:?}")
+    Out.println("stop: {Proc.stop(Proc.start(["sleep", "30"])?):?}")
+}
