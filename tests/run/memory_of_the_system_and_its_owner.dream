@@ -1,0 +1,44 @@
+use std.code.{Code, CodeError, Foreign}
+
+struct Kept { code: Code }
+impl Kept { fn all(self) -> [u8] { self.code.bytes() } }
+
+fn first(code: Code, most: usize) -> [u8] { code.bytes()[..most] }
+fn name(code: Code) -> str { if code.len() > 0 { "code" } else { "nothing" } }
+
+fn read(text: str) -> String
+    needs Foreign, Alloc
+    fails CodeError
+{
+    let kept = Kept { code: Code.from(text.bytes())? }
+    let own = str.from_utf8_prefix(kept.all()[..text.len]).to_string()
+    let Kept { code } = move kept
+    code.free()
+    own
+}
+
+fn names() -> str
+    needs Out, Foreign
+    fails CodeError
+{
+    var code = Code.from(b"one two three")?
+    defer code.free()
+    let what = name(code)
+    Out.println(str.from_utf8_prefix(first(code, 7)))
+    code.change(|mut to| to[..3].copy_from(b"six"))?
+    let more = Code.from(first(code, 7))?
+    defer more.free()
+    Out.println(str.from_utf8_prefix(first(more, 7)))
+    what
+}
+
+fn main()
+    needs Out, Foreign
+    fails CodeError
+{
+    provide Alloc = Heap {}
+    let text = read("read before it was freed")?
+    Out.println(text)
+    let what = names()?
+    Out.println(what)
+}

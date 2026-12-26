@@ -1,0 +1,81 @@
+use std.code.{Code, CodeError, Foreign}
+
+struct Kept { code: Code }
+impl Kept { fn all(self) -> [u8] { self.code.bytes() } }
+struct Part { bytes: [u8] }
+
+fn show(bytes: [u8])
+    needs Out
+{
+    Out.println(str.from_utf8_prefix(bytes[..4]))
+}
+fn through(code: Code) -> [u8] { code.bytes() }
+fn part(code: Code) -> Part { Part { bytes: code.bytes()[1..] } }
+
+fn freed()
+    needs Out, Foreign
+    fails CodeError
+{
+    let code = Code.from(b"good good")?
+    let bytes = code.bytes()
+    code.free()
+    show(bytes)
+}
+fn freed_through_a_function()
+    needs Out, Foreign
+    fails CodeError
+{
+    let code = Code.from(b"good good")?
+    let bytes = through(code)
+    code.free()
+    show(bytes)
+}
+fn freed_with_a_part()
+    needs Out, Foreign
+    fails CodeError
+{
+    let code = Code.from(b"good good")?
+    let some = part(code)
+    code.free()
+    show(some.bytes)
+}
+fn freed_out_of_a_struct()
+    needs Out, Foreign
+    fails CodeError
+{
+    let kept = Kept { code: Code.from(b"good good")? }
+    let bytes = kept.all()
+    let Kept { code } = move kept
+    code.free()
+    show(bytes)
+}
+fn freed_at_the_end()
+    needs Out, Foreign
+    fails CodeError
+{
+    var bytes: [u8] = []
+    {
+        let code = Code.from(b"good good")?
+        defer code.free()
+        bytes = code.bytes()
+    }
+    show(bytes)
+}
+fn freed_behind_a_text()
+    needs Out, Foreign
+    fails CodeError
+{
+    let code = Code.from(b"good good")?
+    let text = str.from_utf8_prefix(code.bytes())
+    code.free()
+    Out.println(text)
+}
+fn handed_out() -> [u8]
+    needs Foreign
+    fails CodeError
+{
+    let code = Code.from(b"good good")?
+    defer code.free()
+    code.bytes()
+}
+fn main() {}

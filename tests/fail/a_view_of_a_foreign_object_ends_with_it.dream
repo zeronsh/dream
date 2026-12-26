@@ -1,0 +1,120 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+use std.objc.{NSError, NSString, Own}
+
+foreign "c" {
+    type Base
+    fn base_open() -> ptr<Base>
+    fn base_close(base: ptr<Base>)
+    fn base_name(base: view Base) -> CStr
+    fn base_first(base: view Base) -> ptr<Base>
+    fn base_same(base: view Base, other: view Base) -> view Base
+}
+
+linear struct Opened { at: ptr<Base> }
+
+impl Opened {
+    fn new() -> Opened
+        needs Foreign
+    {
+        Opened { at: base_open() }
+    }
+    fn get(self) -> view Base { self.at.peek() }
+    fn close(move self)
+        needs Foreign
+    {
+        let Opened { at } = move self
+        base_close(at)
+    }
+}
+
+impl Base {
+    fn name(self) -> CStr
+        needs Foreign
+    {
+        base_name(self)
+    }
+    fn first(self) -> view Base
+        needs Foreign
+    {
+        base_first(self).peek()
+    }
+}
+
+fn head(all: [view Base]) -> view Base
+    needs Foreign
+{
+    base_first(all[0]).peek()
+}
+
+fn a_name() -> usize
+    needs Foreign
+{
+    let base = Opened.new()
+    let name = base.get().name()
+    base.close()
+    name.len()
+}
+
+fn a_part() -> usize
+    needs Foreign
+{
+    let base = Opened.new()
+    let part = base.get().first()
+    base.close()
+    part.name().len()
+}
+
+fn one_of_a_list() -> usize
+    needs Foreign
+{
+    let base = Opened.new()
+    let part = head([base.get()])
+    base.close()
+    part.name().len()
+}
+
+fn one_of_two() -> usize
+    needs Foreign
+{
+    let base = Opened.new()
+    let other = Opened.new()
+    let part = base_same(base.get(), other.get())
+    other.close()
+    let len = part.name().len()
+    base.close()
+    len
+}
+
+fn a_text_of_an_object(move error: Own<NSError>) -> usize
+    needs Foreign
+{
+    let domain = error.get().domain()
+    error.release()
+    domain.length()
+}
+
+fn bytes_of_an_object(move text: Own<NSString>) -> CStr?
+    needs Foreign
+{
+    let bytes = text.get().UTF8String()
+    text.release()
+    bytes
+}
+
+fn right(move error: Own<NSError>) -> usize
+    needs Foreign
+{
+    let base = Opened.new()
+    let other = Opened.new()
+    let part = base_same(base.get(), other.get())
+    let len =
+        part.name().len() + head([base.get()]).first().name().len() + error.get().domain().length()
+    base.close()
+    other.close()
+    error.release()
+    len
+}
+
+fn main() {}

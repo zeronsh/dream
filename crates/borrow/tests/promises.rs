@@ -104,6 +104,17 @@ fn callbacks_that_outlive_a_call_are_announced() {
 }
 
 #[test]
+fn what_is_said_to_come_from_nothing_is_listed() {
+    let (p, ..) = common::compile_with_packages();
+    let has_addresses = |d: DefId| p.body(d).is_some_and(|b| b.exprs.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_))));
+    let by_hand = |d: DefId| p.is_trusted(d) || p.is_std(d) && has_addresses(d);
+    let is_nothing = |o: &Origin| o.from == 0 || o.into < 31 && o.from == 1 << o.into;
+    let found = p.fns.iter().filter(|(d, sig)| by_hand(**d) && sig.from.iter().any(is_nothing)).map(|(d, _)| p.path(*d)).collect();
+    let wrong = differences("functions that say that something comes from nothing", &found, &listed("nothing"));
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+#[test]
 fn sealed_types_show_what_they_hold() {
     let (p, ..) = common::compile_with_packages();
     let mut hidden = BTreeSet::new();

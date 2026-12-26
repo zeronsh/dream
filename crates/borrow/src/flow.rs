@@ -985,6 +985,11 @@ impl Builder<'_> {
         for (i, q) in sig.params.iter().enumerate() {
             let offered = Viewed::of(self.p, q.1);
             let is_named = i < 32 && named >> i & 1 != 0;
+            if !is_named && is_an_address(self.p, out) && props::is_of_c(self.p, crate::place::content_of(q.1)) {
+                r[TOP] |= sources_of(1 << i);
+                r[DEEP] |= sources_of(1 << i);
+                continue;
+            }
             if !hides_addresses && wanted.never_looks_into(self.p, q.1) {
                 r[TOP] |= source(i, OWNED);
                 r[DEEP] |= source(i, OWNED);
@@ -1729,6 +1734,64 @@ pub fn keeps_own_address(p: &Program, t: Ty) -> bool {
 fn leads_nowhere(p: &Program, t: Ty) -> bool {
     t.as_adt().is_some_and(|(d, _)| p.is_address_of_c(d)) || is_plain(p, t) && !keeps_an_address(p, t)
 }
+pub fn is_an_address(p: &Program, t: Ty) -> bool {
+    match t.kind() {
+        TyKind::Ptr(_) => true,
+        TyKind::Adt(d, args) => p.lang.items.get(&sym::OPTION) == Some(&d) && is_an_address(p, args[0]),
+        _ => false,
+    }
+}
+pub fn may_know_a_place(p: &Program, t: Ty) -> bool {
+    if props::is_of_c(p, t) {
+        return true;
+    }
+    let Some((d, _)) = t.as_adt() else { return false };
+    let Some(a) = p.adts.get(&d) else { return false };
+    let is_an_owner = if a.linear { p.is_trusted(d) || p.is_std(d) } else { p.is_trusted(d) && (p.defs[d].sealed || p.own_clone.contains(&d)) };
+    if !is_an_owner || p.is_address_of_c(d) || dream_sema::resolve::is_copy(p, t) {
+        return false;
+    }
+    let (mut work, mut next, mut knows_a_number) = (vec![t], 0, false);
+    while let Some(&t) = work.get(next) {
+        if work.len() > MOST_TYPES {
+            return true;
+        }
+        knows_a_number |= matches!(t.kind(), TyKind::Int(_));
+        if !a.linear && matches!(t.kind(), TyKind::Str | TyKind::Slice(_) | TyKind::View(_) | TyKind::MutRef(_)) {
+            return false;
+        }
+        if behind_address(p, t).is_none() {
+            parts(p, t, &mut |x| if !work.contains(&x) {
+                work.push(x);
+            });
+        }
+        next += 1;
+    }
+    knows_a_number
+}
+pub fn known_places(p: &Program, t: Ty) -> Vec<usize> {
+    let (mut work, mut next, mut found) = (vec![(t, PLACE)], 0, vec![]);
+    while let Some(&(t, slot)) = work.get(next) {
+        if work.len() > MOST_TYPES {
+            return vec![PLACE, TOP, DEEP];
+        }
+        if may_know_a_place(p, t) && !found.contains(&slot) {
+            found.push(slot);
+        }
+        let mut add = |x: Ty, slot: usize| {
+            if !work.contains(&(x, slot)) {
+                work.push((x, slot));
+            }
+        };
+        match t.kind() {
+            TyKind::Slice(x) | TyKind::View(x) | TyKind::MutRef(x) => add(x, if slot == PLACE { TOP } else { DEEP }),
+            _ if behind_address(p, t).is_none() => parts(p, t, &mut |x| add(x, slot)),
+            _ => {}
+        }
+        next += 1;
+    }
+    found
+}
 fn keeps_an_address(p: &Program, t: Ty) -> bool {
     let mut keeps = behind_address(p, t).is_some();
     if !keeps {
@@ -1869,11 +1932,11 @@ fn contains_in(p: &Program, memory: Ty, wanted: Ty, recasts: bool, ends_at: &dyn
             TyKind::Array(x, _) | TyKind::Ptr(x) | TyKind::Simd(x, _) => recast(x),
             _ => next == 0 && matches!(memory.kind(), TyKind::Slice(_)) && recast(t),
         };
-        if found || recast || !inner && is_open(t) || behind_address(p, t) == Some(Ty::UNIT) || work.len() > MOST_TYPES {
+        if found || recast || !inner && is_open(t) || may_know_a_place(p, t) || behind_address(p, t) == Some(Ty::UNIT) || work.len() > MOST_TYPES {
             return true;
         }
         let mut add = |x: Ty| {
-            if !work.contains(&x) && (of_numbers || x == item || !leads_nowhere(p, x)) {
+            if !work.contains(&x) && (of_numbers || x == item || !leads_nowhere(p, x) || may_know_a_place(p, x)) {
                 work.push(x);
             }
         };

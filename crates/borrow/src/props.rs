@@ -171,6 +171,9 @@ impl Props {
                 } else if handle && !exclusive && self.keeps_only_cells(p, a) {
                     r = r & !(GROWS | CHANNELS) | REFS | LINKS;
                 }
+                if crate::flow::may_know_a_place(p, t) {
+                    r |= LENDS;
+                }
                 if r & O != 0 && dream_sema::resolve::is_copy(p, t) {
                     r |= RAW;
                 }

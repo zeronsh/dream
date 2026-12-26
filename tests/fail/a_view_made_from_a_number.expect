@@ -1,0 +1,74 @@
+error[E0505]: this stores a view from `self` in `into`, which the caller keeps
+  --> tests/fail/a_view_made_from_a_number.dream:26:9
+   |
+26 |         into.push(slice_from_raw(int_to_ptr<u8>(self.place), 16))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from self` after the type of `into`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn put(self, mut into: Vec<[u8]> from self)
+
+error[E0505]: this stores a view from `self` in `into`, which the caller keeps
+  --> tests/fail/a_view_made_from_a_number.dream:31:9
+   |
+31 |         into.push(bytes_at(self.place))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from self` after the type of `into`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn put_through_a_function(self, mut into: Vec<[u8]> from self)
+
+error[E0505]: this stores a view from `self` in `into`, which the caller keeps
+  --> tests/fail/a_view_made_from_a_number.dream:36:9
+   |
+36 |         into.push(int_to_ptr<Page>(self.place).peek())
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from self` after the type of `into`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn put_a_page(self, mut into: Vec<view Page> from self)
+
+warning[W0523]: nothing stores in `into` a view of `self` and `Alloc`
+  --> tests/fail/a_view_made_from_a_number.dream:38:39
+   |
+38 |     fn said(self, mut into: Vec<[u8]> from (self, Alloc))
+   |                                       ^^^^^^^^^^^^^^^^^^
+   = callers have to keep what `from` lists unchanged as long as they use the result
+   = try: fn said(self, mut into: Vec<[u8]> from into)
+
+error[E0505]: this stores a view from `own` in `self`, which the caller keeps
+  --> tests/fail/a_view_made_from_a_number.dream:45:42
+   |
+45 | impl Seen { fn see(mut self, own: Own) { self.bytes = bytes_at(own.place) } }
+   |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from own` after the type of `self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: impl Seen { fn see(mut self from own, own: Own) { self.bytes = bytes_at(own.place) } }
+
+error[E0502]: `bytes` points into a value that has moved
+  --> tests/fail/a_view_made_from_a_number.dream:50:5
+   |
+48 |     let bytes = own.bytes()
+   |                 --- `bytes` points into `own` since here
+49 |     own.end()
+   |     --- `own` is moved away here
+50 |     bytes.len
+   |     ^^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `page` points into a value that has moved
+  --> tests/fail/a_view_made_from_a_number.dream:55:5
+   |
+53 |     let page = own.page()
+   |                --- `page` points into `own` since here
+54 |     own.end()
+   |     --- `own` is moved away here
+55 |     page.words.len
+   |     ^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `all` points into a value that has moved
+  --> tests/fail/a_view_made_from_a_number.dream:63:5
+   |
+61 |     own.said(mut all)
+   |     --- `all` points into `own` since here
+62 |     own.end()
+   |     --- `own` is moved away here
+63 |     all[0].len
+   |     ^^^^^^
+   = finish using the view before the move, or keep an owned copy
+
+7 errors, 1 warning; `dream explain E0505` tells more

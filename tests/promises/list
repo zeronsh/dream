@@ -421,6 +421,7 @@ never_loses std.vec.Vec<T>.with_capacity T by tests/run/promises/linear_values_i
 never_loses std.vec.vec_with_len T by std/vec.dream
 open std.alloc.Fixed.used by std/alloc.dream
 open ui.fonts.Font.number by packages/ui/src/ui/fonts.dream
+nothing actor.Turn<A>.apply by packages/actor/src/actor.dream
 overlapping actor.host_actors by packages/actor/src/actor.dream
 overlapping actor.ring_all by packages/actor/src/actor.dream
 overlapping http.converse by packages/http/src/http.dream

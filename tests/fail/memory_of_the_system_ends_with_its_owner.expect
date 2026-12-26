@@ -1,0 +1,80 @@
+error[E0502]: `bytes` points into a value that has moved
+  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:22:10
+   |
+20 |     let bytes = code.bytes()
+   |                 ---- `bytes` points into `code` since here
+21 |     code.free()
+   |     ---- `code` is moved away here
+22 |     show(bytes)
+   |          ^^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `bytes` points into a value that has moved
+  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:31:10
+   |
+29 |     let bytes = through(code)
+   |                         ---- `bytes` points into `code` since here
+30 |     code.free()
+   |     ---- `code` is moved away here
+31 |     show(bytes)
+   |          ^^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `some` points into a value that has moved
+  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:40:10
+   |
+38 |     let some = part(code)
+   |                     ---- `some` points into `code` since here
+39 |     code.free()
+   |     ---- `code` is moved away here
+40 |     show(some.bytes)
+   |          ^^^^^^^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `bytes` points into a value that has moved
+  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:50:10
+   |
+47 |     let bytes = kept.all()
+   |                 ---- `bytes` points into `kept` since here
+48 |     let Kept { code } = move kept
+   |                              ---- `kept` is moved away here
+49 |     code.free()
+50 |     show(bytes)
+   |          ^^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `bytes` points into a value that has moved
+  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:62:10
+   |
+59 |         defer code.free()
+   |               ---- `code` is moved away here
+60 |         bytes = code.bytes()
+   |                 ---- `bytes` points into `code` since here
+61 |     }
+62 |     show(bytes)
+   |          ^^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `text` points into a value that has moved
+  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:71:17
+   |
+69 |     let text = str.from_utf8_prefix(code.bytes())
+   |                                     ---- `text` points into `code` since here
+70 |     code.free()
+   |     ---- `code` is moved away here
+71 |     Out.println(text)
+   |                 ^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0503]: this value changes while the expression around it is still being evaluated
+  --> tests/fail/memory_of_the_system_ends_with_its_owner.dream:79:5
+   |
+78 |     defer code.free()
+   |           ---- `code` is moved away here
+79 |     code.bytes()
+   |     ^^^^^^^^^^^^
+   |     |
+   |     this value points into `code` since here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+7 errors; `dream explain E0502` tells more
