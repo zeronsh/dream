@@ -1,6 +1,6 @@
 use std.shader
 use std.shader.{Corner, Placed}
-use gpu.web.{Gpu, GpuError, Texture, draw_into}
+use gpu.web.{Buffer, Gpu, GpuError, Texture, draw_into}
 
 const NEAR: [f32; 12] = [0.1, 0.7, 0.3, 0.9, 0.2, 0.8, 0.55, 0.15, 0.35, 0.65, 0.45, 0.05]
 const SIDE: usize = 32
@@ -100,6 +100,24 @@ fn listed(uv: [f32; 2], by: u32) -> [f32; 4] {
     [looked(uv.x, by), looked(uv.y, by + 2), looked(uv.x * uv.y, by + 4), 1.0]
 }
 
+@ordered
+struct Lamp { at: [f32; 2], power: f32, wide: f32 }
+
+fn lit(lamps: [Lamp], x: f32, y: f32) -> f32 {
+    var sum = 0.0f32
+    for l in lamps {
+        let far = ((l.at.x - x) * (l.at.x - x) + (l.at.y - y) * (l.at.y - y)).sqrt()
+        if far < l.wide { sum += l.power * (1.0 - far / l.wide) }
+    }
+    sum
+}
+
+@shader.fragment
+fn lighted(uv: [f32; 2], lamps: [Lamp]) -> [f32; 4] {
+    let first = lit(lamps, uv.x, uv.y)
+    [first, lit(lamps, uv.y, first), lit(lamps, uv.x * 0.5, uv.y * 0.5), 1.0]
+}
+
 @shader.vertex
 fn corner(c: Corner) -> Placed<[f32; 2]> {
     let uv = [(c.vertex & 1) as f32 * 2.0, (c.vertex >> 1) as f32 * 2.0]
@@ -150,6 +168,7 @@ fn main()
     shape("steep", steep.code().code)
     shape("whole", whole.code().code)
     shape("listed", listed.code().code)
+    shape("lighted", lighted.code().code)
     let picture = Texture.new(SIDE, SIDE)
     defer picture.destroy()
     let clear = Some([0.0f64, 0.0, 0.0, 0.0])
@@ -175,5 +194,13 @@ fn main()
     }
     draw_into(picture, clear, |mut pass| pass.paint(corner.with(), listed.with(3), 3))
     compared("listed", picture.read()?, |uv| Some(listed(uv, 3)))
+    let lamps: Vec<Lamp> = (0..5)
+        .map(|k| k as f32)
+        .map(|k| Lamp { at: [k * 0.2, k * k * 0.05], power: 0.2 + k * 0.05, wide: 0.6 })
+        .collect()
+    let given = Buffer.storage(lamps)
+    defer given.destroy()
+    draw_into(picture, clear, |mut pass| pass.paint(corner.with(), lighted.with(given), 3))
+    compared("lighted", picture.read()?, |uv| Some(lighted(uv, lamps)))
     Out.println("kept")
 }

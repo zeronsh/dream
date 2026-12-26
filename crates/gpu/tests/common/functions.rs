@@ -31,6 +31,7 @@ enum Taken {
 #[derive(Clone)]
 struct Cells {
     parts: Vec<Type>,
+    is_written: bool,
 }
 
 impl Cells {
@@ -533,7 +534,7 @@ fn helper(m: &mut Module, r: &mut Rng, tables: &[(GlobalId, u32)], known: &[Help
     for (v, p) in taken.iter().zip(&params) {
         match p {
             Taken::One(ty) => vals.push((*ty, *v)),
-            Taken::Cells => at_cells = Some((*v, false)),
+            Taken::Cells => at_cells = Some((*v, cells.is_written && r.chance(30))),
             Taken::Fields(fields, n, is_changed) => {
                 lists.extend(r.chance(40).then_some((*v, *n as u32, *is_changed)));
                 for (k, ty) in fields[..*n].iter().enumerate() {
@@ -583,8 +584,8 @@ pub fn generate(seed: u64, is_picture: bool) -> Program {
             (m.globals.push(Global { name: format!("table{k}"), data, zeroed: 0, align_log2: 2, writable: false, relocs: vec![] }), len)
         })
         .collect();
-    let cells = Cells { parts: (0..r.pick(&[1, 1, 2, 4])).map(|_| r.pick(&[Type::I32, Type::F32])).collect() };
-    let writes_cells = r.chance(12);
+    let cells = Cells { parts: (0..r.pick(&[1, 1, 2, 4])).map(|_| r.pick(&[Type::I32, Type::F32])).collect(), is_written: r.chance(12) };
+    let writes_cells = cells.is_written;
     let (mut helpers, mut spans) = (vec![], 0);
     for _ in 0..r.range(1, 4) {
         let h = helper(&mut m, &mut r, &tables, &helpers, &cells, &mut spans);

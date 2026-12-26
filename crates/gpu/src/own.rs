@@ -112,43 +112,52 @@ fn binds(m: &Module, id: FuncId, inputs: &[Input], order: &[FuncId]) -> Binds {
     all
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Memory {
+    Of(u32),
+    Own,
+    Any,
+}
+
 fn forget_what_is_written(m: &Module, id: FuncId, inputs: &[Input], order: &[FuncId], binds: &mut Binds) {
-    let mut written: Vec<Option<u32>> = vec![];
-    for h in order {
+    let mut given: FxHashMap<(FuncId, usize), Vec<Memory>> = FxHashMap::default();
+    let mut written = vec![];
+    for h in order.iter().rev() {
         let Some(f) = &m.bodies[*h] else { continue };
-        let mut note = |mut p: Value| {
-            while let Some(Inst::Addr { base, .. }) = f.def_inst(p) {
-                p = base;
-            }
-            written.extend(match f.values[p].def {
-                Def::Param(Function::ENTRY, j) if *h == id => match inputs.get(j as usize) {
-                    Some(Input::Buffer { place, .. }) => Some(Some(*place)),
-                    _ => None,
-                },
-                Def::Param(Function::ENTRY, j) => match binds.get(&(*h, j as usize)).copied().flatten() {
-                    Some(Bound::Buffer(place)) => Some(Some(place)),
-                    Some(_) => None,
-                    None => Some(None),
-                },
-                Def::Inst(..) if matches!(f.def_inst(p), Some(Inst::SlotAddr(..) | Inst::GlobalAddr(..))) => None,
-                _ => Some(None),
-            });
+        let memory = |given: &FxHashMap<(FuncId, usize), Vec<Memory>>, p: Value| -> Vec<Memory> {
+            let one = |p: Value| match (f.def_inst(p), f.values[p].def) {
+                (Some(Inst::SlotAddr(..) | Inst::GlobalAddr(..)), _) => vec![Memory::Own],
+                (None, Def::Param(Function::ENTRY, j)) if *h == id => vec![match inputs.get(j as usize) {
+                    Some(Input::Buffer { place, .. }) => Memory::Of(*place),
+                    _ => Memory::Own,
+                }],
+                (None, Def::Param(Function::ENTRY, j)) => given.get(&(*h, j as usize)).cloned().unwrap_or(vec![Memory::Any]),
+                _ => vec![Memory::Any],
+            };
+            roots(f, p).into_iter().flat_map(one).collect()
         };
         for i in f.blocks.iter().flat_map(|b| &b.insts) {
             match f.insts[*i].op {
-                Inst::Load(..) => {}
-                Inst::Call(Callee::Func(g), _) if m.bodies[g].is_some() || READS.contains(&&m.decls[g].name[..]) || calculates(&m.decls[g].name) => {}
-                Inst::MemCopy(p, ..) | Inst::MemMove(p, ..) | Inst::MemSet(p, ..) | Inst::Store(_, p, ..) => note(p),
+                Inst::Load(..) | Inst::Valid(..) => {}
+                Inst::Call(Callee::Func(g), args) if m.bodies[g].is_some() => {
+                    for (k, v) in f.vals[args].iter().enumerate().filter(|(_, v)| f.ty(**v).is_ptr()) {
+                        let from = memory(&given, *v);
+                        let known = given.entry((g, k)).or_default();
+                        from.into_iter().for_each(|x| if !known.contains(&x) { known.push(x) });
+                    }
+                }
+                Inst::Call(Callee::Func(g), _) if READS.contains(&&m.decls[g].name[..]) || calculates(&m.decls[g].name) => {}
+                Inst::MemCopy(p, ..) | Inst::MemMove(p, ..) | Inst::MemSet(p, ..) | Inst::Store(_, p, ..) => written.extend(memory(&given, p)),
                 op if op.has_effect() => f.operands(&op, |v| {
                     if f.ty(v).is_ptr() {
-                        note(v);
+                        written.extend(memory(&given, v));
                     }
                 }),
                 _ => {}
             }
         }
     }
-    let is_written = |place: u32| written.iter().any(|w| w.is_none_or(|w| w == place));
+    let is_written = |place: u32| written.iter().any(|w| *w == Memory::Any || *w == Memory::Of(place));
     binds.values_mut().filter(|b| matches!(b, Some(Bound::Buffer(place)) if is_written(*place))).for_each(|b| *b = None);
 }
 
@@ -428,20 +437,34 @@ fn asks_what_is_known(m: &Module, f: &Function) -> bool {
     })
 }
 
-fn may_stand_apart(m: &Module, f: &Function) -> bool {
-    let from = |mut p: Value| {
-        while let Some(Inst::Addr { base, .. }) = f.def_inst(p) {
-            p = base;
+fn roots(f: &Function, p: Value) -> Vec<Value> {
+    let (mut seen, mut next, mut roots) = (vec![], vec![p], vec![]);
+    while let Some(p) = next.pop() {
+        if seen.contains(&p) {
+            continue;
         }
-        p
-    };
-    let is_local = |p: Value| matches!(f.def_inst(from(p)), Some(Inst::SlotAddr(..)));
-    let is_taken = |p: Value| is_local(p) || matches!(f.def_inst(from(p)), Some(Inst::GlobalAddr(..))) || matches!(f.values[from(p)].def, Def::Param(Function::ENTRY, _));
+        seen.push(p);
+        match (f.def_inst(p), f.values[p].def) {
+            (Some(Inst::Addr { base, .. }), _) => next.push(base),
+            (Some(Inst::Select(_, a, b)), _) => next.extend([a, b]),
+            (None, Def::Param(b, k)) if b != Function::ENTRY => {
+                f.blocks.ids().for_each(|from| f.successors(from, |t| next.extend((t.block == b).then(|| f.vals[t.args][k as usize]))));
+            }
+            _ => roots.push(p),
+        }
+    }
+    roots
+}
+
+fn may_stand_apart(m: &Module, f: &Function) -> bool {
+    let is_slot = |p: Value| matches!(f.def_inst(p), Some(Inst::SlotAddr(..)));
+    let is_local = |p: Value| roots(f, p).into_iter().all(is_slot);
+    let is_taken = |p: Value| roots(f, p).into_iter().all(|p| is_slot(p) || matches!(f.def_inst(p), Some(Inst::GlobalAddr(..))) || matches!(f.values[p].def, Def::Param(Function::ENTRY, _)));
     let is_told = |g: GlobalId| !m.globals[g].writable && m.globals[g].relocs.is_empty();
     let is_free = |op: &Inst| match op {
         Inst::Call(Callee::Func(g), _) => {
             let d = &m.decls[*g];
-            calculates(&d.name) || READS.contains(&&d.name[..]) || d.attrs.pure_ && !["gpu.dfdx", "gpu.dfdy"].contains(&&d.name[..]) && f.sig.params.iter().all(|p| !p.ty.is_ptr())
+            calculates(&d.name) || READS.contains(&&d.name[..]) || d.name.starts_with(OWN) || d.attrs.pure_ && !["gpu.dfdx", "gpu.dfdy"].contains(&&d.name[..]) && f.sig.params.iter().all(|p| !p.ty.is_ptr())
         }
         Inst::Load(_, p, ..) => is_taken(*p),
         Inst::Store(v, p, ..) => is_local(*p) && !f.ty(*v).is_ptr(),
