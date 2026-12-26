@@ -29,7 +29,7 @@ pub struct Done {
 pub fn share(part: &Part, times: &Times, all_cores: usize, all_work: f64) -> usize {
     let goal = (all_work / all_cores as f64 / SHARES_OF_A_ROUND).max(1.0);
     let wanted = (part.work / goal).ceil() as usize;
-    let useful = times.parts.get(&part.name).filter(|t| t.lasted > 1.0).map_or(MOST_CORES_OF_A_PART, |t| {
+    let useful = times.parts.get(&part.name).filter(|t| t.lasted > 1.0 && t.cores > 1).map_or(MOST_CORES_OF_A_PART, |t| {
         let busy = t.worked / t.lasted;
         if busy < t.cores as f64 * 0.7 { busy.ceil() as usize } else { t.cores * 2 }
     });
@@ -161,6 +161,19 @@ fn finish(seat: &Seat, how: Result<(), String>, took: Took) -> Done {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_part_gets_the_cores_that_it_can_use() {
+        let program = crate::parts::Program { name: "k.long".into(), krate: "k".into(), folder: "k".into(), source: "k/a.rs".into(), file: "a".into() };
+        let part = Part { name: "k.long".into(), program, tests: vec![], is_whole: true, is_alone: false, work: 600.0 };
+        let given = |worked, lasted, cores| {
+            let mut times = Times::default();
+            times.parts.insert("k.long".into(), Took { worked, lasted, cores });
+            share(&part, &times, 26, 10_400.0)
+        };
+        assert_eq!([given(600.0, 610.0, 1), given(600.0, 155.0, 4), given(600.0, 310.0, 2), given(600.0, 600.0, 4)], [6, 6, 4, 1]);
+        assert_eq!(share(&part, &Times::default(), 2, 10_400.0), 1);
+    }
 
     #[test]
     fn what_a_program_said_is_read() {
