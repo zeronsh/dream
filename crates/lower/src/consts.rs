@@ -10,7 +10,6 @@ use dream_base::{Diag, FxHashMap, List, SourceMap, Span, Symbol};
 use dream_interp::comptime::{self, Case, Count, Field, Shape};
 use dream_interp::{Host, HostMem, Limits, NoHost, Stop, Val, Vm};
 use dream_ir::{BinOp as B, Cc, Global, Hint, Inst, Sym, Type, Value};
-use dream_obj::Target;
 use crate::Assembled;
 use dream_thir::reads::{Reads, What, replay, tracked};
 use dream_thir::*;
@@ -253,7 +252,7 @@ fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool) -> Result<C
     if let Some(known) = known_of_std(cx, key) {
         return Ok(known);
     }
-    if let Some(known) = key.1.is_empty().then(|| cx.p.worked_out(key.0)).flatten().filter(|_| key.2 == WHOLE && is_usual(&cx.opts) && cx.opts.target.has_libc() == Target::for_comptime(false).has_libc()) {
+    if let Some(known) = key.1.is_empty().then(|| cx.p.worked_out(key.0)).flatten().filter(|_| key.2 == WHOLE && is_usual(&cx.opts)) {
         replay(&known.reads);
         return Ok(image_from(&known.constant.pieces));
     }
