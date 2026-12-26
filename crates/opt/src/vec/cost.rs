@@ -63,6 +63,18 @@ pub fn has_masks(cpu: &Cpu) -> bool {
     cpu.supports(Kind::KLogic, Width::B32)
 }
 
+pub fn is_before_avx(cpu: &Cpu) -> bool {
+    cpu.arch == Arch::X64 && !cpu.has_avx()
+}
+
+pub fn fuses_sums(cpu: &Cpu) -> bool {
+    cpu.supports(Kind::Fma, Width::B16)
+}
+
+pub fn fused_sum(cpu: &Cpu) -> Kind {
+    if fuses_sums(cpu) { Kind::Fma } else { Kind::FDivS64 }
+}
+
 pub fn converts_long(cpu: &Cpu) -> bool {
     has_masks(cpu) || matches!(cpu.arch, Arch::A64 | Arch::Rv64)
 }
@@ -349,7 +361,7 @@ fn scalar_op(r: &mut Work, f: &Function, op: &Inst, w: f64) {
         Inst::Bin(BinOp::FMul, ..) => r.scalar(Kind::FMul, w),
         Inst::Bin(BinOp::FMin | BinOp::FMax, ..) => r.scalar(Kind::FMinMax, w),
         Inst::Bin(o, ..) if o.is_float() => r.scalar(Kind::FAdd, w),
-        Inst::Fma(..) => r.scalar(Kind::Fma, w),
+        Inst::Fma(..) => r.scalar(fused_sum(r.cpu), w),
         Inst::Fcmp(..) => r.scalar(Kind::FComi, w),
         Inst::Un(UnOp::FSqrt, a) => r.scalar(if wide(a) { Kind::FSqrtS64 } else { Kind::FSqrt32 }, w),
         Inst::Un(UnOp::FFloor | UnOp::FCeil | UnOp::FTrunc | UnOp::FRound, _) => r.scalar(Kind::FRound, w),
@@ -372,6 +384,11 @@ fn scalar_op(r: &mut Work, f: &Function, op: &Inst, w: f64) {
         Inst::Iconst(..) | Inst::Fconst(..) | Inst::Addr { .. } | Inst::Assume(_) | Inst::Valid(..) | Inst::Nop | Inst::Vconst(..) => {}
         Inst::Cast(CastOp::Zext | CastOp::Trunc, ..) => r.scalar(Kind::Extend, 0.5 * w),
         Inst::Cast(CastOp::SiToFp, ..) => r.scalar(Kind::IntToFloat, w),
+        Inst::Cast(CastOp::UiToFp, _, a) if wide(a) && is_before_avx(r.cpu) => {
+            r.scalar(Kind::IntToFloat, w);
+            r.scalar(Kind::VShufB, 2.0 * w);
+            r.scalar(Kind::FAdd, 2.0 * w);
+        }
         Inst::Cast(CastOp::FpExt | CastOp::FpTrunc, ..) => r.scalar(Kind::FConvert, w),
         Inst::Select(..) => r.scalar(Kind::Cmov, w),
         _ => r.scalar(Kind::Alu, w),
@@ -423,6 +440,8 @@ pub fn epilogue(cpu: &Cpu, f: &Function, p: &Plan) -> Option<u32> {
 }
 
 const SEARCHED: u64 = 4;
+const MOST_FOR_A_SUM: f64 = 4.0;
+const MOST_FOR_A_CHECKED_SUM: f64 = 6.0;
 const SHORT_SEARCH: u64 = 32;
 
 pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)> {
@@ -448,6 +467,7 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
     let scalar_cycles = scalar.cycles().max(chain * cpu.latency(Kind::Alu, Width::B16) as f64).max(added_in_order(cpu, p)).max(1.0) + branches;
     let (small, big) = widths(f, p);
     let most = pl.most_turns(&p.trip).min(pl.s.most_turns_in_a_slot(p.l).unwrap_or(u64::MAX));
+    let before_avx = is_before_avx(cpu);
     let search = p.trip.known.is_none() && pl.searches(p);
     if search && most <= SHORT_SEARCH {
         if std::env::var_os("DREAM_VEC_DEBUG").is_some() {
@@ -489,10 +509,11 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
         let held = |x: &Red| match x.count.map(|c| counted(f, p, c)) {
             Some(1..4) => 0.0,
             Some(w) => r.split(vf, w),
-            None => r.split(vf, f.ty(x.param).scalar_bytes()),
+            None => r.split(vf, f.ty(x.param).scalar_bytes()) + if before_avx && matches!(x.overflow, Overflow::AbsSum) { r.split(vf, 8) } else { 0.0 },
         };
         let regs = p.reds.iter().map(held).sum::<f64>() + p.sums.iter().map(waiting).sum::<f64>();
-        if regs <= cpu.registers_of_a_loop().1 as f64 * 0.8 {
+        let is_busy = |x: &Red| before_avx && held(x) > if matches!(x.overflow, Overflow::AbsSum) { MOST_FOR_A_CHECKED_SUM } else { MOST_FOR_A_SUM };
+        if regs <= cpu.registers_of_a_loop().1 as f64 * 0.8 && !p.reds.iter().any(is_busy) {
             let mut cycles = if p.disappears_at(vf) { r.cycles() } else { (r.cycles().max(slowest(cpu, p, r.width)) + LOOP_OVERHEAD).max(added_in_order(cpu, p) * vf as f64) };
             if let Some(k) = p.trip.known {
                 let whole = k / vf as u64;
@@ -861,7 +882,7 @@ fn delay(cpu: &Cpu, f: &Function, op: &Inst, ty: Type) -> f64 {
         Inst::Bin(BinOp::FMul, ..) => Kind::FMul,
         Inst::Bin(BinOp::FMin | BinOp::FMax, ..) => Kind::FMinMax,
         Inst::Bin(o, ..) if o.is_float() => Kind::FAdd,
-        Inst::Fma(..) => Kind::Fma,
+        Inst::Fma(..) => fused_sum(cpu),
         Inst::Un(UnOp::FSqrt, _) => match (ty.is_vector(), wide) {
             (true, true) => Kind::FSqrt64,
             (false, true) => Kind::FSqrtS64,

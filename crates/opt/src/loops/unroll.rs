@@ -436,7 +436,7 @@ fn latency(f: &Function, i: InstId, cpu: &Cpu) -> usize {
         Inst::Bin(BinOp::FMin | BinOp::FMax, ..) => Kind::FMinMax,
         Inst::Bin(o, ..) if o.is_float() => Kind::FAdd,
         Inst::Bin(BinOp::SMin | BinOp::SMax | BinOp::UMin | BinOp::UMax | BinOp::SAddSat | BinOp::SSubSat | BinOp::UAddSat | BinOp::USubSat, a, _) if f.ty(a).is_gpr() => return 2,
-        Inst::Fma(..) => Kind::Fma,
+        Inst::Fma(..) => crate::vec::cost::fused_sum(cpu),
         Inst::Un(UnOp::FSqrt, a) => if f.ty(a).bytes() == 8 { Kind::FSqrtS64 } else { Kind::FSqrt32 },
         Inst::Un(UnOp::Popcnt, _) => Kind::Popcnt,
         Inst::Digest(DigestOp::ExtractBits | DigestOp::DepositBits, ..) => Kind::Pdep,

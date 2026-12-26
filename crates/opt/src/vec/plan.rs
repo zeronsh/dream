@@ -1620,7 +1620,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                         continue;
                     }
                     self.narrow_operands(p, v, &op);
-                    if !p.of_i32.contains_key(&v) && !cost::supported(f, &op) {
+                    if !p.of_i32.contains_key(&v) && !cost::supported(f, &op) || matches!(op, Inst::Fma(..)) && !cost::fuses_sums(self.cpu) {
                         no!("{op:?} has no vector form");
                     }
                     match op {
