@@ -1,6 +1,7 @@
 mod ahead;
 mod alike;
 mod apart;
+mod beside;
 mod bits;
 mod bounds;
 mod checks;
@@ -412,6 +413,9 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
     checks::either(f, bounds::asks_the_same_values);
     bounds::ask_once(f);
     bounds::add_before_loops(f);
+    if for_metal {
+        beside::ask_beside_a_way_out(f);
+    }
     bounds::leave_loops_straight(f);
     tree::settle_edges(f);
     f.compact();

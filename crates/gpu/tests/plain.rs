@@ -208,3 +208,46 @@ fn a_function_stops_only_where_it_is_called() {
     });
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+const ASKED_BESIDE_THE_END: &str = "
+func @shader(v0: ptr noalias nonnull align 4, v1: ptr noalias readonly nonnull align 4, v2: ptr noalias nonnull deref 24 align 16) {
+b0:
+  v3 = load.i32 v2 + 0 align 4
+  v4 = load.i32 v2 + 4 align 4
+  v5 = iconst.i32 0
+  v6 = iconst.i32 1
+  v7 = iconst.i32 15
+  v8 = and v3, v7
+  v15 = load.i32 v2 + 8 align 4
+  jump b1(v5, v5)
+b1(v9: i32, v10: i32):
+  v16 = cmp.ne v10, v4
+  check.bounds v16
+  v11 = cmp.ult v9, v8
+  br v11, b2, b3
+b2:
+  v17 = xor v10, v9
+  v18 = cmp.ne v17, v15
+  check.assert v18
+  v13 = add v10, v9
+  v14 = add v9, v6
+  jump b1(v14, v13)
+b3:
+  store v10, v0 + 0 align 4
+  store v8, v0 + 4 align 4
+  store v5, v0 + 8 align 4
+  store v5, v0 + 12 align 4
+  ret
+}
+";
+
+#[test]
+fn a_check_beside_the_end_of_a_loop_tells_what_came_first() {
+    let given = [[0, 9, 9], [0, 0, 9], [0, 9, 0], [5, 99, 99], [5, 10, 99], [5, 6, 99], [5, 99, 2], [5, 99, 5], [5, 3, 1], [15, 105, 99], [15, 99, 77]];
+    let (ran, failed) = failures("beside", 1, 1, &|_| {
+        let p = functions::kernel_of(ASKED_BESIDE_THE_END, &given.map(|g| [g[0], g[1], g[2], 0, 0, 0]));
+        functions::plainly_of(&p).map(|_| true)
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert_eq!(ran, 1);
+}

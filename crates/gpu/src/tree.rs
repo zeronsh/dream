@@ -159,11 +159,14 @@ fn last_in_loops(f: &Function, cfg: &Cfg, loops: &Loops) -> FxHashSet<Block> {
         }
         for (own, ways) in left.into_iter().filter(|l| l.1.len() > 1) {
             let is_free = |b: Block| matches!(cfg.preds[b][..], [_]) && !cfg.preds[b].iter().any(|p| cfg.order[*p] >= cfg.order[b]);
+            let is_end = |b: Block| is_free(b) && matches!(f.blocks[b].term, Term::Ret(_));
             let on = |b: Block| match f.blocks[b].term {
                 Term::Jump(t) if is_free(b) => t.block,
+                Term::Br { then, els, .. } if is_free(b) && is_end(then.block) => els.block,
+                Term::Br { then, els, .. } if is_free(b) && is_end(els.block) => then.block,
                 _ => b,
             };
-            let ends: Vec<Block> = ways.iter().copied().filter(|b| is_free(*b) && matches!(f.blocks[*b].term, Term::Ret(_))).collect();
+            let ends: Vec<Block> = ways.iter().copied().filter(|b| is_end(*b)).collect();
             let mut others: Vec<Block> = ways.iter().copied().filter(|b| !ends.contains(b)).collect();
             let mut after: Vec<Block> = others.iter().map(|b| on(*b)).collect();
             after.sort_unstable_by_key(|b| b.0);
@@ -253,6 +256,7 @@ pub fn depth(steps: &[Step]) -> usize {
 }
 
 const DEEP: usize = 24;
+const DEEPEST_JUMP: usize = 3;
 
 struct Region {
     own: Label,
@@ -313,6 +317,19 @@ fn goes(items: &[Item], to: Label) -> usize {
     items.iter().map(of).sum()
 }
 
+fn deepest_way(items: &[Item], to: Label) -> usize {
+    let of = |i: &Item| match i {
+        Item::If(_, a, b) => match deepest_way(a, to).max(deepest_way(b, to)) {
+            0 => 0,
+            k => k + 1,
+        },
+        Item::Held(_, a) => deepest_way(a, to),
+        Item::Go(l) => (*l == to) as usize,
+        _ => 0,
+    };
+    items.iter().map(of).max().unwrap_or(0)
+}
+
 fn last_joined(items: &[Item], own: Label) -> Option<Block> {
     if let [.., Item::Held(Label::After(l), _), Item::Run(b), Item::Go(to)] = items
         && l == b
@@ -348,6 +365,7 @@ impl Shaper<'_> {
             return;
         }
         if self.jumps != Jumps::None
+            && !(r.way.is_some() && r.exits.contains(&to))
             && let Some(k) = self.around()
             && self.inside[k + 1..].iter().all(|r| r.own != to)
         {
@@ -412,7 +430,8 @@ impl Shaper<'_> {
                         && !is_left
                         && let Some(k) = self.around()
                     {
-                        all.retain(|l| *l == own || self.inside[k + 1..].iter().any(|r| r.own == *l));
+                        let is_far = |l: Label| self.jumps == Jumps::Written && deepest_way(&inside, l) > DEEPEST_JUMP + 1;
+                        all.retain(|l| *l == own || is_far(*l) || self.inside[k + 1..].iter().any(|r| r.own == *l));
                     }
                     let way = (all.len() > 1).then(|| {
                         self.ways += 1;

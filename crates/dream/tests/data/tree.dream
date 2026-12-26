@@ -72,8 +72,24 @@ fn sifted(at: At, places: [[f32; 4]], mut here: u32) {
     here = at.index as u32 + 1
 }
 
+@shader.kernel(64)
+fn gathered(at: At, mut here: u32, spots: [[f32; 4]], planes: [[f32; 4]; 4]) {
+    var held = 0u32
+    for k in 0..spots.len() {
+        let p = spots[k]
+        if p.x + p.w < 0.0 { continue }
+        if p.dot(planes[0]) < -p.w { continue }
+        if p.dot(planes[1]) < -p.w { continue }
+        if p.dot(planes[2]) < -p.w { continue }
+        if p.dot(planes[3]) < -p.w { continue }
+        if held == 63 { break }
+        held += 1
+    }
+    here = held + at.index as u32
+}
+
 fn main()
     needs Out
 {
-    Out.println("{traced.code().code.len} {sifted.code().code.len}")
+    Out.println("{traced.code().code.len} {sifted.code().code.len} {gathered.code().code.len}")
 }
