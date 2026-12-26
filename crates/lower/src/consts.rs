@@ -39,15 +39,17 @@ pub type ConstImage = Vec<ConstBlob>;
 
 pub const READ_PACKAGE: i64 = 1 << 30;
 
+#[derive(Clone)]
 pub struct Failure {
     pub code: &'static str,
     pub span: Span,
     pub stopped_at: Span,
     pub message: String,
+    pub inside: Vec<Diag>,
 }
 impl Failure {
     fn plain(message: String) -> Failure {
-        Failure { code: "E0903", span: Span::NONE, stopped_at: Span::NONE, message }
+        Failure { code: "E0903", span: Span::NONE, stopped_at: Span::NONE, message, inside: vec![] }
     }
 }
 struct Sandbox<'a> {
@@ -78,7 +80,7 @@ impl Sandbox<'_> {
                 Ok(0)
             }
             Err(message) => {
-                *self.refused.borrow_mut() = Some(Failure { code: "E0318", span: Span::new(a[5] as u32, a[6] as u32), stopped_at: Span::NONE, message: message.clone() });
+                *self.refused.borrow_mut() = Some(Failure { code: "E0318", span: Span::new(a[5] as u32, a[6] as u32), ..Failure::plain(message.clone()) });
                 Err(Stop::Unsupported(message))
             }
         }
@@ -318,8 +320,8 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool, only_n
     bodies.iter().for_each(|b| replay(&b.1.reads));
     let failed = std::mem::take(&mut *child.diags.lock().unwrap());
     if !failed.is_empty() || child.lacks_a_constant.load(Ordering::Relaxed) {
-        cx.diags.lock().unwrap().extend(failed);
-        return Err(Failure::plain(String::new()));
+        cx.diags.lock().unwrap().extend(failed.iter().cloned());
+        return Err(Failure { inside: failed, ..Failure::plain(String::new()) });
     }
     let Assembled { module, order, numbering } = crate::assemble(&child, bodies, root);
     let mut hidden = child.t.behind.lock().unwrap().hidden();
@@ -384,38 +386,34 @@ fn image_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span) -> 
         return None;
     }
     let ((image, reads), is_known) = cx.shared.images.get_or_make(cx.within.as_deref(), key, |is_owner| {
-        let (r, reads) = tracked(|| evaluate(cx, key, ty, is_owner));
-        let image = match r {
-            Ok(i) => Some(Arc::new(i)),
-            Err(f) => {
-                if !f.message.is_empty() {
-                    cx.tell(f, span);
-                }
-                None
-            }
-        };
-        (image, Arc::new(reads))
+        let (image, reads) = tracked(|| evaluate(cx, key, ty, is_owner));
+        (image.map(Arc::new).map_err(Arc::new), Arc::new(reads))
     });
     if is_known {
         replay(&reads);
     }
+    if let Err(f) = &image {
+        cx.lacks_a_constant.store(true, Ordering::Relaxed);
+        cx.tell(f, cx.shared.places.get().and_then(|p| p.get(&key)).copied().unwrap_or(span));
+    }
     Some((image, reads))
 }
 pub fn global_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span) -> Option<dream_ir::GlobalId> {
-    if let Some(r) = cx.cached_const(key) {
-        return r;
+    if let Some(known @ Some(_)) = cx.cached_const(key) {
+        return known;
     }
     let (image, reads) = image_of(cx, key, ty, span)?;
-    if image.is_none() {
-        cx.lacks_a_constant.store(true, Ordering::Relaxed);
-    }
-    let (id, more) = tracked(|| image.map(|i| import(cx, &i)));
+    let (id, more) = tracked(|| image.ok().map(|i| import(cx, &i)));
     let reads = if more.is_empty() { reads } else { Arc::new([&reads[..], &more].concat().into()) };
     cx.store_const(key, id, reads)
 }
 impl Cx<'_> {
-    fn tell(&self, f: Failure, span: Span) {
-        let mut d = Diag::error(f.code, if f.span.is_none() { span } else { f.span }, f.message);
+    fn tell(&self, f: &Failure, span: Span) {
+        self.diags.lock().unwrap().extend(f.inside.iter().cloned());
+        if f.message.is_empty() {
+            return;
+        }
+        let mut d = Diag::error(f.code, if f.span.is_none() { span } else { f.span }, f.message.clone());
         let file = if f.stopped_at.is_none() { None } else { self.sources.file_of(f.stopped_at.lo) };
         let is_of_std = |module: &str| module == "std" || module.starts_with("std.");
         if file.is_some_and(|i| !is_of_std(&self.sources.file(i).module)) && !self.sources.holds(d.span, f.stopped_at.lo) {
@@ -534,10 +532,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let (d, args) = self.cx.given(d, self.mono_list(args));
                 let ty = self.mono(x.ty);
                 let (image, _) = image_of(self.cx, (d, args, WHOLE), ty, x.span)?;
-                if image.is_none() {
-                    self.cx.lacks_a_constant.store(true, Ordering::Relaxed);
-                }
-                Some((image?, 0))
+                Some((image.ok()?, 0))
             }
             ExprKind::Field(of, i) => {
                 let (image, at) = self.image_behind(of)?;
@@ -571,11 +566,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if l.zero() {
             return if l.ssa { Self::unit() } else { Place::Mem(Addr::ptr(self.b.iconst(self.b.pointer(), l.align as i64))) };
         }
-        let Some(g) = global_of(self.cx, key, l.ty, self.b.span) else {
+        let g = global_of(self.cx, key, l.ty, self.b.span).unwrap_or_else(|| {
             self.errors += 1;
-            self.b.trap(dream_ir::TrapCode::Unreachable);
-            return self.dead_place(l);
-        };
+            self.cx.global(Global { zeroed: l.size, align_log2: l.align.trailing_zeros() as u8, ..Global::default() })
+        });
         let a = Addr::global(g);
         if l.ssa { Place::Val(self.load_all(a, l)) } else { Place::Mem(a) }
     }

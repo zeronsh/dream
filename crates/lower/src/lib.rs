@@ -289,6 +289,7 @@ pub(crate) fn constants_of(p: &Program, sources: &SourceMap, of: impl Iterator<I
 const CONSTANTS_PER_TASK: usize = 8;
 
 pub(crate) fn check_constants(cx: &Cx, constants: &[Constant], at_once: bool) {
+    cx.shared.places.get_or_init(|| constants.iter().map(|&(d, part, _, span)| ((d, &[][..], part), span)).collect());
     let check = |i: usize| {
         let (d, part, ty, span) = constants[i];
         if let Err(why) = dream_base::crash::catch(|| consts::global_of(cx, (d, &[], part), ty, span)) {

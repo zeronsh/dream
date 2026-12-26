@@ -139,7 +139,7 @@ impl Shared {
 pub const TEST_TABLE: u32 = 1;
 
 pub type ConstKey = (DefId, Tys, u32);
-pub type Image = Option<Arc<crate::consts::ConstImage>>;
+pub type Image = Result<Arc<crate::consts::ConstImage>, Arc<crate::consts::Failure>>;
 
 pub struct Shared {
     pub(crate) layouts: [Mutex<FxHashMap<Ty, Lay>>; SHARDS],
@@ -153,6 +153,7 @@ pub struct Shared {
     pub(crate) hands: OnceLock<crate::hands::Hands>,
     pub(crate) stops: dream_base::Slots<crate::stops::Stops>,
     pub images: crate::made::Images,
+    pub(crate) places: OnceLock<FxHashMap<ConstKey, Span>>,
     pub(crate) notes: crate::notes::Notes,
 }
 
@@ -380,6 +381,7 @@ impl<'a> Cx<'a> {
             hands: OnceLock::new(),
             stops: dream_base::Slots::new(p.defs.len()),
             images: Default::default(),
+            places: OnceLock::new(),
             notes: Default::default(),
         };
         Cx::with(p, bodies, sources, opts, LangIds::load(p), Roles::of(p), Arc::new(shared), Tables::default())

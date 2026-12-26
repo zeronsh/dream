@@ -119,7 +119,7 @@ mod tests {
         (DefId(n), &[], 0)
     }
     fn nothing() -> Made {
-        (None, Arc::default())
+        (Ok(Arc::default()), Arc::default())
     }
 
     #[test]
@@ -147,7 +147,7 @@ mod tests {
             if is_within(within.map(|w| &**w), key(n)) {
                 return;
             }
-            images.get_or_make(within.map(|w| &**w), key(n), |is_owner| {
+            _ = images.get_or_make(within.map(|w| &**w), key(n), |is_owner| {
                 let here = Arc::new(Within { key: key(n), is_owner, above: within.cloned() });
                 std::thread::yield_now();
                 std::thread::scope(|s| _ = s.spawn(|| make(images, Some(&here), (n + 1) % 5)));
@@ -164,7 +164,7 @@ mod tests {
     #[test]
     fn a_long_chain_is_known_by_its_last_link_only() {
         fn make(images: &Images, within: Option<&Arc<Within>>, n: u32) {
-            images.get_or_make(within.map(|w| &**w), key(n), |is_owner| {
+            _ = images.get_or_make(within.map(|w| &**w), key(n), |is_owner| {
                 assert!(images.state.lock().unwrap().needs.values().all(|n| n.len() < 2));
                 let here = Arc::new(Within { key: key(n), is_owner, above: within.cloned() });
                 if n < 60 {
