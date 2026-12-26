@@ -286,8 +286,8 @@ const MISTAKES: [(&str, &str, &str, &str, &str); 23] = [
     (
         "std/cores",
         "two cores while one is given a task",
-        "while atomic_load(bell) == NAPS && !has_reason(w, f) { futex_wait(bell, NAPS) }",
-        "while atomic_load(bell) == NAPS { futex_wait(bell, NAPS) }",
+        "while atomic_load(bell) == NAPS && !has_reason(w, f) {",
+        "while atomic_load(bell) == NAPS {",
         "all threads wait",
     ),
     (

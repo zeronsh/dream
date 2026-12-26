@@ -1,0 +1,53 @@
+use std.lock.Lock
+use std.process.{OsProc, Proc}
+use std.task.TaskIo
+use std.thread.threads
+use std.time.millis
+
+fn has_a_peak(bytes: usize) -> usize {
+    provide Alloc = Heap {}
+    var blocks: Vec<Vec<u8>> = []
+    for _ in 0..bytes / 100000 { blocks.push([7; 100000]) }
+    blocks.len
+}
+
+fn grown_since(before: u64) -> u64
+    needs Proc
+{
+    (Proc.memory() -| before) >> 20
+}
+
+test "threads that had their peaks in turn keep one of them together" {
+    provide Proc = OsProc {}
+    let turn = Lock.new(0usize)
+    let before = Proc.memory()
+    var kept = 0u64
+    threads(|mut all| {
+        for me in 0..8usize {
+            all.start(|| {
+                turn.change_when(|t| t == me, |mut t| {})
+                for _ in 0..3 { has_a_peak(24.mib) }
+                turn.change(|mut t| { t += 1 })
+                turn.change_when(|t| t == 9, |mut t| {})
+            })
+        }
+        turn.change_when(|t| t == 8, |mut t| {})
+        kept = grown_since(before)
+        turn.change(|mut t| { t += 1 })
+    })
+    expect kept <= 80
+    expect grown_since(before) <= 40
+}
+
+test "a program that rests gives back what its threads keep" {
+    provide Io = TaskIo.new()
+    provide Proc = OsProc {}
+    let before = Proc.memory()
+    let numbers = (0..32usize).iter().collect()
+    for _ in 0..3 {
+        let made = numbers.par_map(|_| has_a_peak(24.mib))
+        expect made.len == 32
+    }
+    Io.sleep(millis(1200))?
+    expect grown_since(before) <= 24
+}

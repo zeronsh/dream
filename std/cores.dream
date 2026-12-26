@@ -1,4 +1,4 @@
-use std.alloc.{SharedArena, empty_cache}
+use std.alloc.{SharedArena, empty_cache, until_given_back}
 use std.cells.close_cells
 use std.crew.{Errand, Slip, break_off, close_inbox, new_inbox_of_cores, send_errand, take_back}
 use std.dice.{Dice, roll_at}
@@ -1495,7 +1495,10 @@ fn nap(w: ptr<Worker>, f: ptr<Floor>)
     requires lasting(w, 1) && lasting(f, 1)
 {
     let bell = addr_of(w.place().bell)
-    while atomic_load(bell) == NAPS && !has_reason(w, f) { futex_wait(bell, NAPS) }
+    while atomic_load(bell) == NAPS && !has_reason(w, f) {
+        let limit = until_given_back(addr_of(w.place().cache), false, FOREVER)
+        sys.wait_on_for(bell.address(), NAPS, limit)
+    }
 }
 
 fn watch(w: ptr<Worker>, f: ptr<Floor>)
@@ -1504,10 +1507,11 @@ fn watch(w: ptr<Worker>, f: ptr<Floor>)
     let bell = addr_of(w.place().bell)
     let until = addr_of(f.place().watch_until)
     while atomic_load(bell) == WATCHES && !has_reason(w, f) {
+        let most = until_given_back(addr_of(w.place().cache), true, FOREVER)
         let first = earliest(f)
         atomic_store(until, first)
         if earliest(f) < first { continue }
-        let limit = if first == FOREVER { FOREVER } else { first -| now_nanos() }
+        let limit = if first == FOREVER { most } else { min(first -| now_nanos(), most) }
         if first == FOREVER && is_stuck(f) { end_of_work(f) }
         look(f, limit)
         if ring_alarms(f) { return }
@@ -3454,7 +3458,9 @@ impl Cores {
         if on_wasm() {
             refuse(ONE_CORE)
         }
-        if !on_cores() { panic("`Cores` runs tasks on several threads, and `--interp` has only one: run the program without it") }
+        if !on_cores() {
+            panic("`Cores` runs tasks on several threads, and `--interp` has only one: run the program without it")
+        }
         let at = map_memory(FLOOR_BYTES + 2 * MOST_CORES * 128)
         let f = floor_at(at)
         let block = thread_ptr()
