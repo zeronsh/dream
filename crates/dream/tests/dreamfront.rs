@@ -39,21 +39,47 @@ fn dream_files() -> Vec<String> {
     found
 }
 
+const AT_ONCE: usize = 48;
+
+fn asked(command: &str, files: &[&String]) -> (bool, String, String) {
+    let o = Command::new(front()).arg(command).args(files).current_dir(repository()).output().unwrap();
+    (o.status.success(), String::from_utf8(o.stdout).unwrap(), String::from_utf8_lossy(&o.stderr).into_owned())
+}
+
+fn told_together(command: &str, all: &[(&String, String)]) -> String {
+    let head = |file: &str| if ["tokens", "tree", "fmt"].contains(&command) { format!("== {file}\n") } else { String::new() };
+    all.iter().map(|(file, wanted)| head(file) + wanted).collect()
+}
+
 fn answers(command: &str, files: &[String], wanted: impl Fn(FileId, &SourceMap) -> Option<String> + Sync) {
-    let program = front();
-    let wrong = par_map(files.len(), 1, |i| {
-        let file = &files[i];
-        let mut sources = SourceMap::default();
-        let id = sources.add(file, "module", std::fs::read_to_string(repository().join(file)).unwrap());
-        let wanted = wanted(id, &sources)?;
-        let o = Command::new(program).args([command, file]).current_dir(repository()).output().unwrap();
-        let got = String::from_utf8(o.stdout).unwrap();
-        if o.status.success() && got == wanted {
+    let alone = |file: &String, wanted: &str| {
+        let (ended_well, got, errors) = asked(command, &[file]);
+        if ended_well && got == wanted {
             return None;
         }
         let line = got.lines().zip(wanted.lines()).position(|(a, b)| a != b).unwrap_or(got.lines().count().min(wanted.lines().count()));
         let show = |s: &str| s.lines().nth(line).unwrap_or("nothing").to_owned();
-        Some(format!("{file}, line {}: `{}` instead of `{}` {}", line + 1, show(&got), show(&wanted), String::from_utf8_lossy(&o.stderr)))
+        Some(format!("{file}, line {}: `{}` instead of `{}` {errors}", line + 1, show(&got), show(wanted)))
+    };
+    let groups: Vec<&[String]> = files.chunks(AT_ONCE).collect();
+    let wrong = par_map(groups.len(), 1, |i| {
+        let of = |file: &'_ String| {
+            let mut sources = SourceMap::default();
+            let id = sources.add(file, "module", std::fs::read_to_string(repository().join(file)).unwrap());
+            wanted(id, &sources)
+        };
+        let all: Vec<(&String, String)> = groups[i].iter().filter_map(|file| Some((file, of(file)?))).collect();
+        if let [_, _, ..] = all[..] {
+            let (ended_well, got, errors) = asked(command, &all.iter().map(|a| a.0).collect::<Vec<_>>());
+            if ended_well && errors.is_empty() && got == told_together(command, &all) {
+                return all.first().and_then(|(file, wanted)| alone(file, wanted)).into_iter().collect();
+            }
+        }
+        let mut wrong: Vec<String> = all.iter().filter_map(|(file, wanted)| alone(file, wanted)).collect();
+        if wrong.is_empty() && all.len() > 1 {
+            wrong.push(format!("{} and the {} files after it are right one by one and wrong together", all[0].0, all.len() - 1));
+        }
+        wrong
     });
     let wrong: Vec<String> = wrong.into_iter().flatten().collect();
     assert!(wrong.is_empty(), "`dreamfront {command}` is wrong for {} of {} files\n{}", wrong.len(), files.len(), wrong[..wrong.len().min(12)].join("\n"));
@@ -165,24 +191,54 @@ fn programs(dirs: &[&str]) -> Vec<String> {
         let text = std::fs::read_to_string(repository().join(f)).unwrap();
         text.lines().filter_map(|l| l.strip_prefix("use ")).any(|m| packages.iter().any(|p| m.strip_prefix(&p[..]).is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', ' ']))))
     };
-    let folder = |f: &String| f.rsplit_once('/').unwrap().0.to_owned();
+    let folder = |f: &String| folder_of(f).to_owned();
     let with_packages: std::collections::HashSet<String> = files.iter().filter(|f| f.starts_with("examples/") && takes_a_package(f)).map(folder).collect();
     files.iter().filter(|f| is_program(f) && !with_packages.contains(&folder(f))).cloned().collect()
 }
 
-fn unresolved(root: &Path, file: &str) -> Vec<String> {
+fn folder_of(file: &str) -> &str {
+    file.rsplit_once('/').unwrap().0
+}
+
+fn module_of(file: &str) -> &str {
+    file.rsplit_once('/').unwrap().1.strip_suffix(".dream").unwrap()
+}
+
+fn names(root: &Path, file: &str) -> Vec<String> {
     let o = Command::new(front()).arg("names").arg(repository().join("std")).arg(file).current_dir(root).output().unwrap();
     assert!(o.status.success(), "{file}: {}", String::from_utf8_lossy(&o.stderr));
-    String::from_utf8(o.stdout).unwrap().lines().map(|l| l.split_once(": error[").unwrap_or_else(|| panic!("{file}: {l}")).1.replacen("]: ", " ", 1)).collect()
+    String::from_utf8(o.stdout).unwrap().lines().map(str::to_owned).collect()
+}
+
+fn unresolved(root: &Path, file: &str) -> Vec<String> {
+    names(root, file).iter().map(|l| l.split_once(": error[").unwrap_or_else(|| panic!("{file}: {l}")).1.replacen("]: ", " ", 1)).collect()
 }
 
 #[test]
 fn every_name_of_a_valid_program_resolves() {
     let files = programs(&["tests/run/", "tests/foreign/", "examples/"]);
     assert!(files.len() > 100);
-    let wrong = par_map(files.len(), 1, |i| {
-        let found = unresolved(&repository(), &files[i]);
-        (!found.is_empty()).then(|| format!("{}: {}", files[i], found.join(", ")))
+    let is_a_name = |file: &String| {
+        let mut sources = SourceMap::default();
+        let id = sources.add("a", "a", format!("use {}\n", module_of(file)));
+        is_accepted(id, &sources)
+    };
+    let (together, alone): (Vec<&String>, Vec<&String>) = files.iter().partition(|f| folder_of(f) == "tests/run" && is_a_name(f));
+    assert!(together.len() > 100);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("valid");
+    let _ = std::fs::remove_dir_all(&dir);
+    copy_sources(&repository().join("tests/run"), &dir.join("tests/run"));
+    let groups: Vec<(PathBuf, String)> = (together.chunks(AT_ONCE).enumerate())
+        .map(|(i, group)| {
+            let all = format!("tests/run/all_of_group_{i}.dream");
+            std::fs::write(dir.join(&all), group.iter().map(|f| format!("use {}\n", module_of(f))).collect::<String>()).unwrap();
+            (dir.clone(), all)
+        })
+        .chain(alone.into_iter().map(|f| (repository(), f.clone())))
+        .collect();
+    let wrong = par_map(groups.len(), 1, |i| {
+        let found = names(&groups[i].0, &groups[i].1);
+        (!found.is_empty()).then(|| found.join("\n"))
     });
     let wrong: Vec<String> = wrong.into_iter().flatten().collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
