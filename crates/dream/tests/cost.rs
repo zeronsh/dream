@@ -14,15 +14,15 @@ const LEAST_OF_BUDGET: f64 = 0.9;
 const SIZES: [(&str, &str, &str, u64); 24] = [
     ("tests/run/hello", LINUX, "-O", 5_600),
     ("tests/run/hello", LINUX, "--small", 5_500),
-    ("bench/programs/binary_trees", LINUX, "-O", 17_600),
-    ("bench/programs/matmul", LINUX, "-O", 28_400),
-    ("bench/programs/sort_ints", LINUX, "-O", 33_000),
-    ("bench/programs/sort_ints", LINUX, "--small", 13_700),
-    ("bench/programs/word_count", LINUX, "-O", 40_200),
+    ("bench/programs/binary_trees", LINUX, "-O", 17_900),
+    ("bench/programs/matmul", LINUX, "-O", 28_800),
+    ("bench/programs/sort_ints", LINUX, "-O", 33_600),
+    ("bench/programs/sort_ints", LINUX, "--small", 14_100),
+    ("bench/programs/word_count", LINUX, "-O", 40_500),
     ("bench/programs/word_count", LINUX, "--small", 27_300),
     ("bench/programs/json", LINUX, "-O", 107_900),
     ("bench/programs/json", LINUX, "--small", 57_500),
-    ("bench/expert/records", LINUX, "-O", 20_500),
+    ("bench/expert/records", LINUX, "-O", 21_100),
     ("bench/large/database", LINUX, "-O", 304_000),
     ("bench/large/database", LINUX, "--small", 194_000),
     ("bench/bare/ticks", BARE, "-O", 14_700),
@@ -45,7 +45,7 @@ const WINDOWS: &str = "x86_64-windows";
 const MACOS: &str = "aarch64-macos";
 const WINDOW_SIZES: [(&str, &str, &str, u64); 12] = [
     ("tests/sizes/alone", MACOS, "-O", 119_500),
-    ("tests/sizes/alone", WINDOWS, "-O", 81_000),
+    ("tests/sizes/alone", WINDOWS, "-O", 82_000),
     ("tests/sizes/alone", LINUX, "-O", 284_500),
     ("tests/sizes/window", MACOS, "--small", 87_000),
     ("tests/sizes/window", MACOS, "-O", 120_500),
@@ -55,7 +55,7 @@ const WINDOW_SIZES: [(&str, &str, &str, u64); 12] = [
     ("tests/sizes/window", LINUX, "-O", 341_300),
     ("tests/sizes/text", MACOS, "--small", 122_400),
     ("tests/sizes/text", WINDOWS, "-O", 327_500),
-    ("tests/sizes/text", LINUX, "-O", 570_600),
+    ("tests/sizes/text", LINUX, "-O", 574_700),
 ];
 const TURNS: [u64; 2] = [1_000, 21_000];
 const SCRIPTS: [(&str, &str, f64); 4] = [

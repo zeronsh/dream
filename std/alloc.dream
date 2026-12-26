@@ -92,6 +92,8 @@ const LARGEST_SPARE: usize = 67108864
 const LARGEST_AT_REST: usize = 1073741824
 const LARGEST_WARM: usize = 134217728
 const MOST_TIMES_LARGER: usize = 8
+const LARGER_TO_GROW: usize = 4
+const BESIDE_A_BLOCK: usize = 1280
 const REST_SLOT: usize = 64
 const COUNTS_SLOT: usize = 66
 const GIVEN_SLOT: usize = 80
@@ -491,14 +493,26 @@ impl Arena {
         {
             let offset = max((p.address() -% found.chunk.at) & FARTHEST * 2 - LINE, CHUNK_HEADER)
             let bytes = dedicated_size_for(new + offset)
-            if bytes <= found.chunk.bytes() || bytes > LARGEST_KEPT || !has_chunk(bytes) {
+            if bytes <= found.chunk.bytes() || larger_kept(bytes) == 0 {
                 return grow_dedicated(found, offset, new)
             }
         }
-        let q = self.alloc(new, align)
+        let size = self.size_to_grow(new, align)
+        let aside = lay_rest_aside(size)
+        let q = self.alloc(size, align)
+        take_rest_back(aside)
         q.copy_from(p, old)
         self.free(p, old, align)
         q
+    }
+    fn size_to_grow(self, new: usize, align: usize) -> usize
+        requires new <= LARGEST
+        ensures result >= new && room_for(result) >= room_for(new)
+    {
+        if !stands_alone(new, align) || self.chunk.at == 0 || self.extra() != 0 { return new }
+        let larger = larger_kept(dedicated_size_for(new + BESIDE_A_BLOCK)) -| BESIDE_A_BLOCK
+        if larger < new || room_for(larger) < room_for(new) { return new }
+        larger
     }
     @noinline
     fn free_apart(mut self, p: ptr<u8>, taken: usize)
@@ -943,17 +957,20 @@ impl Cache {
             }
         }
         let rest = self.take_rest()
-        if rest.at == 0 || !can_rest(bytes) {
-            let given_back = self.given_back(bytes)
-            if given_back.load() >= bytes {
-                given_back.store(given_back.load() -% bytes)
-                let learned = addr_of(self.counts().place().learned)
-                learned.store(learned.load() +% bytes)
-            } else {
-                count_missed(self, bytes)
-            }
-        }
+        if rest.at == 0 || !can_rest(bytes) { self.learn(bytes) }
         (rest, true)
+    }
+    fn learn(self, bytes: usize)
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+    {
+        let given_back = self.given_back(bytes)
+        if given_back.load() >= bytes {
+            given_back.store(given_back.load() -% bytes)
+            let learned = addr_of(self.counts().place().learned)
+            learned.store(learned.load() +% bytes)
+        } else {
+            count_missed(self, bytes)
+        }
     }
     fn put(self, chunk: usize, bytes: usize)
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
@@ -1271,6 +1288,38 @@ fn lay_to_rest(chunk: usize, bytes: usize)
 {
     if watch_table().address() != 0 { forget(chunk, bytes) }
     share_chunk(chunk, bytes, false)
+}
+
+@cold
+@noinline
+fn larger_kept(bytes: usize) -> usize {
+    let own = cache_here()
+    if own.at == 0 { return 0 }
+    if bytes.is_power_of_two() {
+        let first = cache_slot(bytes)
+        for class in first..min(first + LARGER_TO_GROW, CACHED_CLASSES) {
+            if int_to_ptr<Spare>(own.at).add(class).load().at != 0 {
+                return FIRST_CHUNK << (class % 64)
+            }
+        }
+    }
+    let rest = own.rest().load().bytes
+    if rest >= bytes && rest / MOST_TIMES_LARGER <= bytes { return rest }
+    if bytes > LARGEST_KEPT { own.learn(bytes) }
+    0
+}
+
+fn lay_rest_aside(bytes: usize) -> Rest {
+    let own = cache_here()
+    if own.at == 0 || bytes > LARGEST_KEPT { return NOTHING }
+    let rest = own.rest().load()
+    own.rest().store(NOTHING)
+    rest
+}
+
+fn take_rest_back(aside: Rest) {
+    let own = cache_here()
+    if own.at != 0 && aside.at != 0 { own.rest().store(aside) }
 }
 
 fn has_chunk(bytes: usize) -> bool {
@@ -2636,7 +2685,12 @@ impl Heap {
     {
         if size > LARGEST || align > 4096 { out_of_memory(size) }
         let needed = size + max(align, FARTHEST)
-        self.take_long(chunk_size_to_grow(needed), needed, align)
+        let wanted = chunk_size_to_grow(needed)
+        let bytes = max(wanted, larger_kept(wanted))
+        let aside = lay_rest_aside(bytes)
+        let p = self.take_long(bytes, needed, align)
+        take_rest_back(aside)
+        p
     }
     fn take_long(mut self, wanted: usize, needed: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
@@ -2694,8 +2748,9 @@ impl Heap {
         let needed = new + max(align, FARTHEST)
         let wanted = chunk_size_to_grow(needed)
         self.unlink(chunk)
-        if has_chunk(wanted) {
-            let q = self.take_long(wanted, needed, align)
+        let larger = larger_kept(wanted)
+        if larger != 0 {
+            let q = self.take_long(larger, needed, align)
             q.copy_from(p, old)
             keep_chunk(chunk.at, bytes)
             return q
