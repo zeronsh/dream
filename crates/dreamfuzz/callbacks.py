@@ -259,10 +259,13 @@ def case(k, r):
         go = f'{P}go(c)'
     right = r.random() < 0.12
     if right:
-        go = f'let own = {mv}; {t}'
         death = 'right'
         H = [h for h in H if f'{P}go(' not in h]
-    H.append(f'fn {P}case() -> usize needs Alloc, Io {{ let c = {mk % init}; {go}; churn(); {read % 'c'} }}' if not right else f'fn {P}case() -> usize needs Alloc, Io {{ let own = {mv}; let c = {mk % init}; {t}; churn(); {read % 'c'} }}')
+    if right:
+        H.append(f'fn {P}show(own: {vt}) -> usize needs Alloc, Io {{ let c = {mk % init}; {t.replace('own.as_slice()', 'own[..]')}; churn(); {read % 'c'} }}')
+        H.append(f'fn {P}case() -> usize needs Alloc, Io {{ let own = {mv}; {P}show(own[..]) }}')
+    else:
+        H.append(f'fn {P}case() -> usize needs Alloc, Io {{ let c = {mk % init}; {go}; churn(); {read % 'c'} }}')
     want = f'look({view.replace('own', 'own')})'
     H.append(f'fn {P}want() -> usize needs Alloc {{ let own = {mv}; {want} }}')
     tag = (form, kind.strip() or 'fn', mode.strip() or 'read', ct, vt, use if used == use or (used == 'plain' and use == 'passon') else used, death, 'from' if ' from ' in ' '.join((h for h in H if 'put' in h)) else '-')
