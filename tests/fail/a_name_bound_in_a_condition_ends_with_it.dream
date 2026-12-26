@@ -1,0 +1,200 @@
+use std.refs.Ref
+
+fn text(k: usize) -> String
+    needs Alloc
+{
+    "text {k}"
+}
+
+fn some(k: usize) -> Option<String>
+    needs Alloc
+{
+    if k == 0 { None } else { Some(text(k)) }
+}
+
+fn told(b: bool, s: str) -> str from s { s }
+
+fn plain(k: usize)
+    needs Out, Alloc
+{
+    var p = ""
+    if some(k) is Some(s) { p = s.as_str() }
+    Out.println(p)
+}
+
+fn behind_another(k: usize)
+    needs Out, Alloc
+{
+    var p = ""
+    if k > 0 && some(k) is Some(s) && s.len > 2 { p = s.as_str() }
+    Out.println(p)
+}
+
+fn else_if(k: usize)
+    needs Out, Alloc
+{
+    var p = ""
+    if k > 5 {} else if some(k) is Some(s) { p = s.as_str() } else {}
+    Out.println(p)
+}
+
+fn chain_of_three(k: usize)
+    needs Out, Alloc
+{
+    var p = ""
+    if some(k) is Some(s) && some(k) is Some(t) && some(k) is Some(u) { p = t.as_str() }
+    Out.println(p)
+}
+
+fn into_a_list(k: usize)
+    needs Out, Alloc
+{
+    var all: Vec<str> = []
+    if some(k) is Some(s) { all.push(s.as_str()) }
+    Out.println(all[0])
+}
+
+fn into_a_cell(k: usize)
+    needs Out, Alloc
+{
+    let c: Ref<str> = Ref.new("")
+    if some(k) is Some(s) { c.set(s.as_str()) }
+    Out.println(c.get())
+}
+
+fn the_value(k: usize)
+    needs Out, Alloc
+{
+    let p = if some(k) is Some(s) { s.as_str() } else { "" }
+    Out.println(p)
+}
+
+fn in_the_else(k: usize)
+    needs Out, Alloc
+{
+    var p = ""
+    if some(k) is Some(s) && {
+        p = s.as_str()
+        false
+    } {} else {
+        Out.println(p)
+    }
+}
+
+fn in_the_last_else(k: usize)
+    needs Out, Alloc
+{
+    var p = ""
+    if some(k) is Some(s) && {
+        p = s.as_str()
+        false
+    } {} else if k == 7 {} else {
+        Out.println(p)
+    }
+}
+
+fn behind_or(k: usize)
+    needs Out, Alloc
+{
+    var p = ""
+    if some(k) is Some(s) && {
+        p = s.as_str()
+        false
+    } || p.len > 3 {
+        Out.println("long")
+    }
+}
+
+fn behind_not(k: usize)
+    needs Out, Alloc
+{
+    var p = ""
+    if !(some(k) is Some(s) && {
+        p = s.as_str()
+        false
+    }) {
+        Out.println(p)
+    }
+}
+
+fn a_value(k: usize)
+    needs Out, Alloc
+{
+    var p = ""
+    let b = some(k) is Some(s) && {
+        p = s.as_str()
+        true
+    }
+    Out.println(p)
+}
+
+fn an_argument(k: usize)
+    needs Out, Alloc
+{
+    var p = ""
+    let q = told(
+        some(k) is Some(s) && {
+            p = s.as_str()
+            true
+        },
+        ""
+    )
+    Out.println(p)
+}
+
+fn a_guard_that_is_false(k: usize)
+    needs Out, Alloc
+{
+    var p = ""
+    match k {
+        1 if some(k) is Some(s) && {
+            p = s.as_str()
+            false
+        } => {}
+        _ => Out.println(p)
+    }
+}
+
+fn a_guard(k: usize)
+    needs Out, Alloc
+{
+    var p = ""
+    match k {
+        1 if some(k) is Some(s) => { p = s.as_str() }
+        _ => {}
+    }
+    Out.println(p)
+}
+
+fn a_while(k: usize)
+    needs Out, Alloc
+{
+    var p = ""
+    while p.len == 0 && some(k) is Some(s) { p = s.as_str() }
+    Out.println(p)
+}
+
+fn an_assert(k: usize)
+    needs Out, Alloc
+{
+    var p = ""
+    {
+        assert some(k) is Some(s)
+        p = s.as_str()
+    }
+    Out.println(p)
+}
+
+fn a_closure(k: usize)
+    needs Out, Alloc
+{
+    var p = ""
+    let f = || some(k) is Some(s) && {
+        p = s.as_str()
+        true
+    }
+    let b = f()
+    Out.println(p)
+}
+
+fn main() {}
