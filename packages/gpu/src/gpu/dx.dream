@@ -819,3 +819,46 @@ pub fn graphics_command_list_ia_set_vertex_buffers(
     let f: Function<(usize, u32, u32, usize), ()> = com_method(this, 44)
     f.call((this, start_slot, view_count, views))
 }
+
+@internal
+pub const QUERY_HEAP: [u32; 4] = [0x0d9658ae, 0x469eed45, 0x0e971da6, 0xb4ca83c5]
+
+@internal
+pub fn device_create_query_heap(this: usize, desc: usize, riid: usize, heap: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, usize, usize, usize), i32> = com_method(this, 39)
+    f.call((this, desc, riid, heap))
+}
+
+@internal
+pub fn command_queue_get_timestamp_frequency(this: usize, into: usize) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, usize), i32> = com_method(this, 16)
+    f.call((this, into))
+}
+
+@internal
+pub fn graphics_command_list_end_query(this: usize, heap: usize, kind: i32, index: u32)
+    needs Foreign
+{
+    let f: Function<(usize, usize, i32, u32), ()> = com_method(this, 53)
+    f.call((this, heap, kind, index))
+}
+
+@internal
+pub fn graphics_command_list_resolve_query_data(
+    this: usize,
+    heap: usize,
+    kind: i32,
+    first: u32,
+    count: u32,
+    into: usize,
+    at: u64
+)
+    needs Foreign
+{
+    let f: Function<(usize, usize, i32, u32, u32, usize, u64), ()> = com_method(this, 54)
+    f.call((this, heap, kind, first, count, into, at))
+}

@@ -1,0 +1,100 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Corner, Placed}
+use gpu.vulkan.{Gpu, Reading}
+
+@shader.kernel(64)
+fn counted(at: At, mut here: u32, more: u32) { here += at.index * 3 + more }
+
+@shader.vertex
+fn whole(c: Corner, depth: f32) -> Placed<[f32; 2]> {
+    let at = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32] * 2.0
+    Placed { at: [at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, depth, 1.0], seen: at }
+}
+
+@shader.fragment
+fn plain(at: [f32; 2], blue: f32) -> [f32; 4] {
+    let [x, y] = (at * [37.0, 5.0]).floor()
+    [x, y, blue, 255.0] / 255.0
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    Out.println("no list was timed: {gpu.last_time() is None}")
+    gpu.times(true)
+
+    var items = gpu.buffer([7u32; 100_000])
+    defer items.close()
+    var few = gpu.buffer([9u32; 3])
+    defer few.close()
+    let picture = gpu.texture(37, 5)
+    defer picture.close()
+    let depths = gpu.texture(37, 5, Deep)
+    defer depths.close()
+
+    for round in 0..8u32 {
+        var work = gpu.begin().compute()
+        let before = work.read(items)
+        work.zero(mut items)
+        work.run(counted.with(mut items, round))
+        let after = work.read(items)
+        work.run(counted.with(mut items, 1))
+        let later = work.read(items)
+        work.zero(mut few)
+        let none = work.read(few)
+        var pass = work.end().draw_with(picture, depths, Some([0.0; 4]))
+        pass.paint(whole.with(0.25 + round as f32 / 16.0), plain.with(round as f32 * 20.0), 3)
+        var work = pass.end().compute()
+        let seen = work.read_texture(picture)
+        let deep = work.read_texture(depths)
+        work.end().send()
+
+        var got = [1u32; 3]
+        none.take(mut got)
+        var all: Vec<u32> = [0; later.len()]
+        later.take(mut all)
+        var right = got == [0; 3]
+        for (i, n) in all.iter().enumerate() { right = right && n == i as u32 * 6 + round + 1 }
+        before.take(mut all)
+        for (i, n) in all.iter().enumerate() {
+            right = right && n == (if round == 0 { 7 } else { i as u32 * 6 + round })
+        }
+        right = right && after.is_ready()
+        after.take(mut all)
+        for (i, n) in all.iter().enumerate() { right = right && n == i as u32 * 3 + round }
+        var bytes: Vec<u8> = [0; deep.len()]
+        deep.take(mut bytes)
+        var is_deep = bytes.len == 37 * 5 * 4
+        for (i, b) in bytes.iter().enumerate() { is_deep = is_deep && b == bytes[i % 4] }
+        var colors: Vec<u8> = [0; seen.len()]
+        seen.take(mut colors)
+        Out.println("{round}: numbers {right}, depths {is_deep} {bytes[..4]:?}, colors {colors.len} {colors == gpu.read_texture(picture)} {colors[..8]:?} {colors[colors.len - 4..]:?}")
+    }
+    let took = gpu.last_time() else { return }
+    Out.println("the last list took some time: {took.nanos > 0 && took.nanos < 10_000_000_000}")
+
+    var waiting: Vec<Reading<u32>> = []
+    for i in 0..12u32 {
+        var work = gpu.begin().compute()
+        work.zero(mut few)
+        work.run(counted.with(mut few, i))
+        waiting.push(work.read(few))
+        work.end().send()
+    }
+    gpu.wait()
+    var ready = 0
+    for r in waiting { if r.is_ready() { ready += 1 } }
+    var got = [0u32; 3]
+    var all = 0u32
+    for r in move waiting {
+        r.take(mut got)
+        all = all * 3 + got[0] + got[2]
+    }
+    Out.println("{ready} of 12 are ready, {all}")
+}

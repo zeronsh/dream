@@ -15,6 +15,7 @@ use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use gpu.{Mesh, Surface, told_by}
 use std.shader
+use std.time.Duration
 use std.shader.{
     Canvas, Colors, Drawn, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown, Started,
     WORDS_OF_DRAW, bytes_at, put_word, trouble_of
@@ -70,6 +71,8 @@ const FEW: usize = 1 << 16
 const BLANKS: usize = 1 << 18
 const MOST_WAITING: usize = 1 << 26
 const MOST_KEPT: usize = 1 << 24
+const SPARES: usize = 6
+const TIMESTAMP: i32 = 2
 const EVERY_PART: u32 = 0xffff_ffff
 const AT_ONCE: u32 = 0
 const LATENCY_OBJECT: u32 = 0x40
@@ -454,8 +457,16 @@ struct Filling {
     fills: Vec<Fill> = [],
     waiting: usize = 0,
     blank: usize = 0,
-    back: Chunk = Chunk {}
+    backs: Vec<Chunk> = [],
+    queries: usize = 0,
+    answers: Chunk = Chunk {},
+    is_timed: bool = false,
+    timed: [bool; IN_FLIGHT] = [false; IN_FLIGHT],
+    took: u64? = None,
+    nanoseconds: f64 = 0.0
 }
+
+foreign struct QueriesWish { kind: i32 = 1, count: u32 = 2 * IN_FLIGHT as u32, nodes: u32 = 0 }
 
 struct Core {
     heap: Heap = Heap {}
@@ -504,6 +515,18 @@ pub linear struct Buffer<T> {
     chunk: Chunk
     core: usize
     len: usize
+    of: [T; 0]
+    thread: Confined = Confined {}
+}
+
+@sealed
+pub linear struct Reading<T> {
+    chunk: Chunk
+    core: usize
+    serial: u64
+    len: usize
+    row: usize
+    pitch: usize = 0
     of: [T; 0]
     thread: Confined = Confined {}
 }
@@ -913,6 +936,98 @@ fn await_number(c: usize, number: u64)
     if dx.fence_get_completed_value(fence) == 0xffff_ffff_ffff_ffff { lost(c, REMOVED) }
 }
 
+fn finish(c: usize, slot: usize) {
+    tell(c, slot)
+    read_time(c, slot)
+}
+
+fn wait_until(c: usize, number: u64)
+    needs Foreign
+{
+    await_number(c, number)
+    for step in 1..IN_FLIGHT + 1 {
+        let i = (look(c).at + step) % IN_FLIGHT
+        if !look(c).slots[i].is_open && look(c).slots[i].sent <= number { finish(c, i) }
+    }
+}
+
+fn measure(c: usize, wanted: bool) {
+    _ = filling(c)
+    fill_up(c, |mut f| f.is_timed = wanted)
+}
+
+@only_with(measure)
+fn make_times(c: usize)
+    needs Foreign
+{
+    let wish = QueriesWish {}
+    var (queries, pace) = (0usize, 0u64)
+    let id = dx.QUERY_HEAP
+    must(
+        dx.device_create_query_heap(
+            look(c).device,
+            addr_of(wish).address(),
+            id_of(id),
+            addr_of_mut(mut queries).address()
+        ),
+        "room for times"
+    )
+    owns(c, queries)
+    let queue = look(c).queue
+    must(
+        dx.command_queue_get_timestamp_frequency(queue, addr_of_mut(mut pace).address()),
+        "the pace of times"
+    )
+    let answers = make_chunk(c, 16 * IN_FLIGHT, Memory { kind: FROM_CARD }, COPIED_TO, 0)
+    owns(c, answers.resource)
+    fill_up(c, |mut f| {
+        f.queries = queries
+        f.answers = answers
+        f.nanoseconds = 1e9 / pace as f64
+    })
+}
+
+@only_with(measure)
+fn begin_time(c: usize, slot: usize)
+    needs Foreign
+{
+    if !filling(c).is_timed { return }
+    if filling(c).queries == 0 { make_times(c) }
+    fill_up(c, |mut f| f.timed[slot] = true)
+    let list = look(c).slots[slot].list
+    dx.graphics_command_list_end_query(list, filling(c).queries, TIMESTAMP, 2 * slot as u32)
+}
+
+@only_with(measure)
+fn end_time(c: usize, slot: usize)
+    needs Foreign
+{
+    if !filling(c).timed[slot] { return }
+    let (list, queries, first) = (look(c).slots[slot].list, filling(c).queries, 2 * slot as u32)
+    dx.graphics_command_list_end_query(list, queries, TIMESTAMP, first + 1)
+    let into = filling(c).answers.resource
+    dx.graphics_command_list_resolve_query_data(
+        list,
+        queries,
+        TIMESTAMP,
+        first,
+        2,
+        into,
+        slot as u64 * 16
+    )
+}
+
+@only_with(measure)
+fn read_time(c: usize, slot: usize) {
+    if !filling(c).timed[slot] { return }
+    let got = slice_from_raw(int_to_ptr<u64>(filling(c).answers.at), 2 * IN_FLIGHT)
+    let took = got[2 * slot + 1] -% got[2 * slot]
+    fill_up(c, |mut f| {
+        f.timed[slot] = false
+        f.took = Some(took)
+    })
+}
+
 fn lost(c: usize, code: i32) -> never
     needs Foreign
 {
@@ -1030,14 +1145,7 @@ fn put_fills(c: usize, slot: usize, mut opened: usize)
                 copy_bytes(list, now, f.to, resource, 0, f.bytes)
                 drop_later(c, resource)
             }
-            Blank => {
-                var to = f.to
-                while to < end {
-                    let part = min(end - to, BLANKS)
-                    copy_bytes(list, now, to, filling(c).blank, 0, part)
-                    to += part
-                }
-            }
+            Blank => blank_out(c, list, now, f.to, end)
         }
     }
     change_state(list, now, COPIED_TO, AT_REST)
@@ -1045,6 +1153,30 @@ fn put_fills(c: usize, slot: usize, mut opened: usize)
         f.fills.clear()
         f.waiting = 0
     })
+}
+
+fn blank_of(c: usize) -> usize
+    needs Foreign
+{
+    if filling(c).blank == 0 {
+        let blank = make_chunk(c, BLANKS, Memory { kind: TO_CARD }, UPLOADED, 0)
+        mut_slice_from_raw(int_to_ptr<u8>(blank.at), BLANKS).fill(0)
+        fill_up(c, |mut f| f.blank = blank.resource)
+        owns(c, blank.resource)
+    }
+    filling(c).blank
+}
+
+fn blank_out(c: usize, list: usize, into: usize, from: usize, end: usize)
+    needs Foreign
+{
+    let blank = blank_of(c)
+    var to = from
+    while to < end {
+        let part = min(end - to, BLANKS)
+        copy_bytes(list, into, to, blank, 0, part)
+        to += part
+    }
 }
 
 fn copy_bytes(list: usize, into: usize, to: usize, resource: usize, from: usize, bytes: usize)
@@ -1145,6 +1277,7 @@ fn send_slot(core: usize, slot: usize)
     needs Foreign
 {
     let c = core
+    end_time(c, slot)
     must(dx.graphics_command_list_close(look(c).slots[slot].list), "a list of commands")
     var opened = 0usize
     put_uploads(core, slot, mut opened)
@@ -1190,12 +1323,20 @@ fn is_closed(core: usize)
     if alive == 0 { end(core) }
 }
 
+@only_with(keep_back)
+fn release_backs(c: usize)
+    needs Foreign
+{
+    for chunk in filling(c).backs { com_release(chunk.resource) }
+}
+
 fn end(c: usize)
     needs Foreign
 {
     await_number(c, look(c).sent)
     for d in look(c).dying { com_release(d.thing) }
     for thing in look(c).owned { com_release(thing) }
+    release_backs(c)
     for s in look(c).slots {
         for chunk in s.chunks { com_release(chunk.resource) }
         for thing in [s.views, s.uploads, s.list, s.allocator] { com_release(thing) }
@@ -1236,9 +1377,7 @@ impl Gpu {
     pub fn wait(self)
         needs Foreign
     {
-        let c = self.core
-        await_number(c, look(c).sent)
-        for i in 0..IN_FLIGHT { if !look(c).slots[i].is_open { tell(c, i) } }
+        wait_until(self.core, look(self.core).sent)
     }
     pub fn close(move self)
         needs Foreign
@@ -1370,13 +1509,6 @@ impl Gpu {
         needs Foreign
     {
         let buffer = self.room<T>(count)
-        let c = self.core
-        if filling(c).blank == 0 {
-            let blank = make_chunk(c, BLANKS, Memory { kind: TO_CARD }, UPLOADED, 0)
-            mut_slice_from_raw(int_to_ptr<u8>(blank.at), BLANKS).fill(0)
-            fill_up(c, |mut f| f.blank = blank.resource)
-            owns(c, blank.resource)
-        }
         let resource = buffer.chunk.resource
         needs_filling(self, Fill { resource, to: 0, bytes: bytes_for<T>(count), source: Blank })
         buffer
@@ -1392,29 +1524,11 @@ impl Gpu {
     pub fn read<T: Plain>(self, buffer: Buffer<T>, mut into: [T])
         needs Foreign
     {
-        let c = self.core
-        belongs(buffer.core, c)
-        let bytes = buffer.len * size_of<T>()
-        if bytes == 0 {
-            self.wait()
-            return
-        }
-        if filling(c).back.bytes < bytes {
-            forget_back(c)
-            let room = max(bytes, FEW).next_power_of_two()
-            let back = make_chunk(c, room, Memory { kind: FROM_CARD }, COPIED_TO, 0)
-            fill_up(c, |mut f| f.back = back)
-            owns(c, back.resource)
-        }
-        let commands = self.begin()
-        let list = commands.list()
-        change_state(list, buffer.chunk.resource, AT_REST, COPIED_FROM)
-        copy_bytes(list, filling(c).back.resource, 0, buffer.chunk.resource, 0, bytes)
-        change_state(list, buffer.chunk.resource, COPIED_FROM, AT_REST)
-        commands.send()
-        self.wait()
-        into.copy_from(slice_from_raw(int_to_ptr<T>(filling(c).back.at), buffer.len))
-        if filling(c).back.bytes > MOST_KEPT { forget_back(c) }
+        belongs(buffer.core, self.core)
+        var work = self.begin().compute()
+        let answer = work.read(buffer)
+        work.end().send()
+        answer.take(mut into)
     }
     fn fill(self, resource: usize, to: usize, items: [u8])
         needs Foreign
@@ -1441,6 +1555,11 @@ impl Gpu {
             panic("{items.len} items do not fit into {buffer.len} places from {at}")
         }
         self.fill(filled(mut buffer), at * size_of<T>(), items.as_bytes())
+    }
+    pub fn times(self, wanted: bool) { measure(self.core, wanted) }
+    pub fn last_time(self) -> Duration? {
+        let f = filling(self.core)
+        f.took.map(|n| Duration { nanos: (n as f64 * f.nanoseconds) as i64 })
     }
     pub fn texture(
         self,
@@ -1488,41 +1607,12 @@ impl Gpu {
     pub fn read_texture(self, texture: Texture) -> Vec<u8>
         needs Foreign, Alloc
     {
-        let c = self.core
-        belongs(texture.core, c)
-        let commands = self.begin()
-        let list = commands.list()
-        let row = texture.width * texture.format.bytes()
-        let pitch = pitch_of(texture.width, texture.format)
-        let chunk = make_chunk(c, pitch * texture.height, Memory { kind: 3 }, COPIED_TO, 0)
-        change_state(list, texture.resource, GIVEN, COPIED_FROM)
-        let target = Spot {
-            resource: chunk.resource,
-            kind: 1,
-            format: texture.format.number(),
-            width: texture.width as u32,
-            height: texture.height as u32,
-            depth: 1,
-            pitch: pitch as u32
-        }
-        let source = Spot { resource: texture.resource }
-        dx.graphics_command_list_copy_texture_region(
-            list,
-            addr_of(target).address(),
-            0,
-            0,
-            0,
-            addr_of(source).address(),
-            0
-        )
-        change_state(list, texture.resource, COPIED_FROM, GIVEN)
-        commands.send()
-        self.wait()
-        var out: Vec<u8> = Vec.with_capacity(row * texture.height)
-        for y in 0..texture.height {
-            out.extend(slice_from_raw(int_to_ptr<u8>(chunk.at + pitch * y), row))
-        }
-        com_release(chunk.resource)
+        belongs(texture.core, self.core)
+        var work = self.begin().compute()
+        let answer = work.read_texture(texture)
+        work.end().send()
+        var out: Vec<u8> = [0; answer.len()]
+        answer.take(mut out)
         out
     }
     pub fn layer(self, surface: Surface) -> Layer
@@ -1574,7 +1664,7 @@ impl Gpu {
         }
         if look(c).slots[at].list == 0 { make_slot(c, at) }
         await_number(c, look(c).slots[at].sent)
-        tell(c, at)
+        finish(c, at)
         bury(c)
         while look(c).slots[at].chunks.len > 1 {
             let old = change(c, |mut c| c.slots[at].chunks.remove(0))
@@ -1593,17 +1683,70 @@ impl Gpu {
             c.slots[at].view_count = 0
         })
         if look(c).slots[at].views == 0 { grow_views(c, at) } else { use_views(c, at) }
+        begin_time(c, at)
         Commands { gpu: self, slot: at }
     }
 }
 
-fn forget_back(c: usize)
+fn take_back(c: usize, bytes: usize) -> Chunk
     needs Foreign
 {
-    let old = filling(c).back.resource
-    fill_up(c, |mut f| f.back = Chunk {})
-    change(c, |mut c| c.owned.retain(|thing| thing != old))
-    com_release(old)
+    for i in 0..filling(c).backs.len {
+        let room = filling(c).backs[i].bytes
+        if room >= bytes && room / 4 <= bytes { return fill_up(c, |mut f| f.backs.swap_remove(i)) }
+    }
+    let room = max(bytes, 256).next_power_of_two()
+    make_chunk(c, room, Memory { kind: FROM_CARD }, COPIED_TO, 0)
+}
+
+fn keep_back(c: usize, chunk: Chunk)
+    needs Foreign
+{
+    if chunk.bytes > MOST_KEPT {
+        com_release(chunk.resource)
+        return
+    }
+    provide Alloc = in_heap(heap_of(c))
+    fill_up(c, |mut f| f.backs.push(chunk))
+    if filling(c).backs.len > SPARES {
+        com_release(fill_up(c, |mut f| f.backs.remove(0)).resource)
+    }
+}
+
+impl<T: Plain> Reading<T> {
+    pub fn is_ready(self) -> bool
+        needs Foreign
+    {
+        let c = self.core
+        for s in look(c).slots {
+            if s.serial == self.serial {
+                return !s.is_open && dx.fence_get_completed_value(look(c).fence) >= s.sent
+            }
+        }
+        true
+    }
+    pub fn len(self) -> usize { self.len }
+    pub fn take(move self, mut into: [T])
+        needs Foreign
+    {
+        let Reading { chunk, core, serial, len, row, pitch, .. } = move self
+        if into.len != len { panic("{len} items were read, there is room for {into.len}") }
+        var number = 0u64
+        for s in look(core).slots {
+            if s.serial != serial { continue }
+            if s.is_open { panic("what is read comes after its list was sent") }
+            number = s.sent
+        }
+        wait_until(core, number)
+        var (from, done) = (chunk.at, 0usize)
+        while done < len {
+            into[done..][..row].copy_from(slice_from_raw(int_to_ptr<T>(from), row))
+            done += row
+            from += pitch
+        }
+        keep_back(core, chunk)
+        is_closed(core)
+    }
 }
 
 fn needs_filling(gpu: Gpu, fill: Fill)
@@ -2986,15 +3129,72 @@ impl Work {
             }
         }
     }
+    pub fn zero<T: Plain>(mut self, mut buffer: Buffer<T>)
+        needs Foreign
+    {
+        let (c, slot) = (self.commands.gpu.core, self.commands.slot)
+        let list = orders(mut self.commands)
+        belongs(buffer.core, c)
+        let (bytes, resource) = (buffer.chunk.bytes, filled(mut buffer))
+        turn(c, slot, resource, COPIED_TO, AT_REST)
+        blank_out(c, list, resource, 0, bytes)
+    }
+    pub fn read<T: Plain>(mut self, buffer: Buffer<T>) -> Reading<T>
+        needs Foreign
+    {
+        let (c, slot) = (self.commands.gpu.core, self.commands.slot)
+        let list = orders(mut self.commands)
+        belongs(buffer.core, c)
+        let (len, resource) = (buffer.len, buffer.chunk.resource)
+        let chunk = take_back(c, buffer.chunk.bytes)
+        turn(c, slot, resource, COPIED_FROM, AT_REST)
+        copy_bytes(list, chunk.resource, 0, resource, 0, buffer.chunk.bytes)
+        is_made(c)
+        Reading { chunk, core: c, serial: look(c).slots[slot].serial, len, row: len, of: [] }
+    }
+    pub fn read_texture(mut self, texture: Texture) -> Reading<u8>
+        needs Foreign
+    {
+        let (c, slot) = (self.commands.gpu.core, self.commands.slot)
+        let list = orders(mut self.commands)
+        belongs(texture.core, c)
+        let row = texture.width * texture.format.bytes()
+        let pitch = pitch_of(texture.width, texture.format)
+        let chunk = take_back(c, pitch * texture.height)
+        turn(c, slot, texture.resource, COPIED_FROM, GIVEN)
+        let target = Spot {
+            resource: chunk.resource,
+            kind: 1,
+            format: texture.format.number(),
+            width: texture.width as u32,
+            height: texture.height as u32,
+            depth: 1,
+            pitch: pitch as u32
+        }
+        let source = Spot { resource: texture.resource }
+        dx.graphics_command_list_copy_texture_region(
+            list,
+            addr_of(target).address(),
+            0,
+            0,
+            0,
+            addr_of(source).address(),
+            0
+        )
+        is_made(c)
+        let (serial, len) = (look(c).slots[slot].serial, row * texture.height)
+        Reading { chunk, core: c, serial, len, row, pitch, of: [] }
+    }
     pub fn clear(mut self, mut draws: Draws)
         needs Foreign
     {
         let (c, slot) = (self.commands.gpu.core, self.commands.slot)
+        let list = orders(mut self.commands)
         belongs(draws.words.core, c)
-        let (words, whole) = (draws.words.chunk.resource, draws.whole.chunk.resource)
+        let (words, whole) = (filled(mut draws.words), draws.whole.chunk.resource)
         turn(c, slot, words, COPIED_TO, 0)
         turn(c, slot, whole, COPIED_FROM, 0)
-        copy_bytes(self.commands.list(), words, 0, whole, 0, draws.len * WORDS_OF_DRAW * 4)
+        copy_bytes(list, words, 0, whole, 0, draws.len * WORDS_OF_DRAW * 4)
     }
     pub fn dispatch(mut self, kernel: Kernel, count: usize)
         needs Foreign

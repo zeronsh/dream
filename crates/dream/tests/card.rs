@@ -7,9 +7,7 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 32] = ["gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes"];
-
-const NOT_FOR_DIRECT3D: [&str; 1] = ["gpu_frames"];
+const PROGRAMS: [&str; 33] = ["gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list"];
 
 #[test]
 fn functions_run_on_a_card() {
@@ -177,10 +175,6 @@ fn programs_for_a_card_compile_for_windows() {
         std::fs::write(dir.join(&there), text.replace("gpu.vulkan", "gpu.direct")).unwrap();
         let program = format!("{}.exe", PROGRAMS[i]);
         let built = dream(&dir, &["build", "--accept-assume", "--target=x86_64-windows", &there, "-o", &program]);
-        if NOT_FOR_DIRECT3D.contains(&PROGRAMS[i]) {
-            assert!(!built.status.success(), "{there} compiles: it belongs to the programs for Direct3D now");
-            return;
-        }
         good(built, &there);
         if let Some(tool) = std::env::var_os("DREAM_DXV") {
             assert!(checked_by_microsoft(&tool, &dir.join(&program)) > 0, "{there} holds no shader");

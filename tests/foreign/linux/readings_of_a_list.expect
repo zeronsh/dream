@@ -1,0 +1,11 @@
+no list was timed: true
+0: numbers true, depths true [0, 0, 128, 62], colors 740 true [0, 0, 0, 255, 0, 0, 1, 255] [0, 4, 36, 255]
+1: numbers true, depths true [0, 0, 160, 62], colors 740 true [20, 0, 0, 255, 20, 0, 1, 255] [20, 4, 36, 255]
+2: numbers true, depths true [0, 0, 192, 62], colors 740 true [40, 0, 0, 255, 40, 0, 1, 255] [40, 4, 36, 255]
+3: numbers true, depths true [0, 0, 224, 62], colors 740 true [60, 0, 0, 255, 60, 0, 1, 255] [60, 4, 36, 255]
+4: numbers true, depths true [0, 0, 0, 63], colors 740 true [80, 0, 0, 255, 80, 0, 1, 255] [80, 4, 36, 255]
+5: numbers true, depths true [0, 0, 16, 63], colors 740 true [100, 0, 0, 255, 100, 0, 1, 255] [100, 4, 36, 255]
+6: numbers true, depths true [0, 0, 32, 63], colors 740 true [120, 0, 0, 255, 120, 0, 1, 255] [120, 4, 36, 255]
+7: numbers true, depths true [0, 0, 48, 63], colors 740 true [140, 0, 0, 255, 140, 0, 1, 255] [140, 4, 36, 255]
+the last list took some time: true
+12 of 12 are ready, 1860028
