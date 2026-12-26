@@ -51,6 +51,7 @@ const NEXT_WORD: usize = 203
 const ROOMS_WORD: usize = 206
 const ROOMS_COUNT_WORD: usize = 207
 const STACK_SIZE_WORD: usize = 208
+const END_WORD: usize = 209
 const MOST_ROOMS: usize = 16
 const WARM_BYTES: usize = 65536
 const MOST_WORKERS: usize = 256
@@ -363,6 +364,7 @@ fn give_room(room: Room)
     }
     take_turn(turn)
     let rooms = room_kept_at(first.add(ROOMS_WORD))
+    first.add(END_WORD).store(fn_addr(end_threads))
     room.next().store(rooms.load())
     rooms.store(room)
     atomic_put(count, count.load() + 1)
@@ -370,7 +372,13 @@ fn give_room(room: Room)
 }
 
 @internal
+@inline
 pub fn give_up_threads() {
+    let end = first_block().add(END_WORD).load()
+    if end != 0 { call_addr(end, 0) }
+}
+
+fn end_threads(_: usize) -> usize {
     let first = first_block()
     if in_library() || is_at_rest(first) { give_up_pool(first) }
     let rooms = room_kept_at(first.add(ROOMS_WORD))
@@ -382,6 +390,7 @@ pub fn give_up_threads() {
         next = room.next().load()
         room.unmap()
     }
+    0
 }
 
 const INHERITED: [usize; 10] = [
@@ -709,7 +718,10 @@ fn shared_pool() -> usize {
     let turn = first.add(POOL_TURN_WORD).cast<u32>()
     let word = first.add(SHARED_POOL_WORD)
     take_turn(turn)
-    if word.load() == 0 { word.store(new_pool()) }
+    if word.load() == 0 {
+        first.add(END_WORD).store(fn_addr(end_threads))
+        word.store(new_pool())
+    }
     let at = word.load()
     end_turn(turn)
     at
