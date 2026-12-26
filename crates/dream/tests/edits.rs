@@ -1152,7 +1152,7 @@ fn a_type_that_gets_another_name_while_a_question_about_it_is_kept_is_built_as_i
 
 #[test]
 fn an_invariant_is_checked_again_when_a_function_it_calls_is_declared_in_another_way() {
-    let dir = fresh("edits-invariant");
+    let dir = fresh("edits-invariant-proven");
     let text = "struct Total {\n    sum: i64\n    invariant self.sum == total_of(self.sum)\n}\n\n{total}\n\nfn main()\n    needs Out\n{\n    var t = Total { sum: 1 }\n    t.sum = 2\n    Out.println(\"{t.sum}\")\n}\n";
     let right = "fn total_of(v: i64) -> i64 { v }";
     let steps = [(right, true), ("fn total_of(v: i64) -> i32 { v as i32 }", false), (right, true), ("fn total_of(v: i64) -> i64 requires v > 5 { v }", false), (right, true), ("fn total_of(v: i64) -> i64 { v +% 1 }", false), (right, true), ("fn total_of(v: i64, w: i64) -> i64 { v }", false), (right, true)];
