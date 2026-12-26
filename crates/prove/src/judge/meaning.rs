@@ -243,11 +243,12 @@ impl<'a> Model<'a> {
         coefs.iter().zip(vals).try_fold(k, |s, (c, v)| s.checked_add(c.checked_mul((*v)?.int()?)?)).map(V::Int)
     }
 
+    fn told_here(&self, t: T, l: &Local) -> Option<&V> {
+        let (turn, v) = &self.given.at[t.0 as usize];
+        v.as_ref().filter(|_| l.lowest.is_some() && *turn == self.given.turn)
+    }
     pub fn eval(&mut self, t: T, l: &mut Local) -> Option<V> {
-        if l.lowest.is_some()
-            && let (turn, Some(v)) = &self.given.at[t.0 as usize]
-            && *turn == self.given.turn
-        {
+        if let Some(v) = self.told_here(t, l) {
             return Some(v.clone());
         }
         let free = self.ar.node(t).free as u32;
@@ -298,19 +299,44 @@ impl<'a> Model<'a> {
         if kinds.len() > 3 || first as usize + kinds.len() > MOST_NESTED {
             return None;
         }
+        let body = self.ar.arg(f, 0);
+        let split = self.ar.op(body) == Op::Or && self.told_here(body, l).is_none();
+        let parts = if split { self.ar.args(body) } else { &[body] };
+        let from = |t: T| (self.ar.node(t).free as usize).saturating_sub(first as usize).min(kinds.len());
+        let mut by = vec![vec![]; kinds.len() + 1];
+        parts.iter().for_each(|t| by[from(*t)].push(*t));
+        let domains: Vec<Vec<V>> = kinds.iter().map(|k| self.domain(*k)).collect();
+        let deep = l.bound.len();
         let mut unsure = false;
-        for t in self.tuples(&kinds) {
-            let deep = l.bound.len();
-            l.bound.extend(t.iter().enumerate().map(|(i, v)| (first + i as u32, v.clone())));
-            let r = self.eval(self.ar.arg(f, 0), l).and_then(|v| v.truth());
-            l.bound.truncate(deep);
-            match r {
-                Some(false) => return Some(Some(t)),
-                None => unsure = true,
-                Some(true) => {}
-            }
+        if self.is_false_for(&by, &domains, first, true, l, &mut unsure) {
+            return Some(Some(l.bound.drain(deep..).map(|b| b.1).collect()));
         }
         (!unsure).then_some(None)
+    }
+    fn is_false_for(&mut self, by: &[Vec<T>], domains: &[Vec<V>], next: u32, sure: bool, l: &mut Local, unsure: &mut bool) -> bool {
+        let mut sure = sure;
+        for t in &by[0] {
+            match self.eval(*t, l).and_then(|v| v.truth()) {
+                Some(true) => return false,
+                Some(false) => {}
+                None => sure = false,
+            }
+        }
+        let Some((domain, domains)) = domains.split_first() else {
+            *unsure |= !sure;
+            return sure;
+        };
+        for v in domain {
+            if !sure && *unsure {
+                return false;
+            }
+            l.bound.push((next, v.clone()));
+            if self.is_false_for(&by[1..], domains, next + 1, sure, l, unsure) {
+                return true;
+            }
+            l.bound.pop();
+        }
+        false
     }
 
     fn rank(&self, key: u64, v: &V) -> i128 {
