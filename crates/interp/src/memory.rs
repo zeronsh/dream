@@ -1,5 +1,6 @@
 use crate::val::*;
 use dream_base::FxHashMap;
+use dream_base::alloc::zeros;
 use dream_ir::{FuncId, GlobalId, Param, Type};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -188,7 +189,7 @@ impl Table {
                 *old = Alloc { data, undef: held, ..new };
             }
             old => {
-                let new = Alloc { data: vec![0; size], undef: vec![undef; size], ..new };
+                let new = Alloc { data: zeros(size), undef: if undef == 0 { zeros(size) } else { vec![undef; size] }, ..new };
                 match old {
                     Some(old) => *old = new,
                     None => self.all.push(new),

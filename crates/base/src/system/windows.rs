@@ -1,9 +1,11 @@
 use super::Facts;
 use crate::image::Zone;
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::{OsStr, OsString, c_void};
 use std::fs::File;
 use std::io::{Error, ErrorKind, Result};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
@@ -124,6 +126,7 @@ const NOT_A_FILE: Handle = -1isize as Handle;
 const NO_ACCESS: u32 = 1;
 const COMMIT: u32 = 0x1000;
 const RESERVE: u32 = 0x2000;
+const RELEASE: u32 = 0x8000;
 const READ_WRITE: u32 = 4;
 const READ_ONLY: u32 = 2;
 const COPY_WHEN_WRITTEN: u32 = 8;
@@ -300,13 +303,75 @@ fn open_to_write(at: usize) -> bool {
     }
 }
 
+const PART: usize = 1 << 20;
+const PLACES: usize = 512;
+struct Reserved {
+    start: AtomicUsize,
+    end: AtomicUsize,
+}
+static ALL_RESERVED: AtomicUsize = AtomicUsize::new(0);
+static RESERVED: [Reserved; PLACES] = [const { Reserved { start: AtomicUsize::new(0), end: AtomicUsize::new(0) } }; PLACES];
+
+pub(crate) unsafe fn zeroed_when_touched(layout: Layout) -> *mut u8 {
+    const IS_TAKEN: usize = 1;
+    static IS_COMMITTED_WHEN_TOUCHED: LazyLock<bool> = LazyLock::new(handle_faults);
+    let is_large = layout.size() >= PART && *IS_COMMITTED_WHEN_TOUCHED;
+    let place = if is_large { RESERVED.iter().find(|r| r.start.compare_exchange(0, IS_TAKEN, Ordering::Relaxed, Ordering::Relaxed).is_ok()) } else { None };
+    let Some(place) = place else { return unsafe { System.alloc_zeroed(layout) } };
+    ALL_RESERVED.fetch_add(1, Ordering::Relaxed);
+    let start = unsafe { VirtualAlloc(null_mut(), layout.size(), RESERVE, READ_WRITE) };
+    place.start.store(start as usize, Ordering::Relaxed);
+    if start.is_null() {
+        ALL_RESERVED.fetch_sub(1, Ordering::Relaxed);
+    } else {
+        place.end.store(start as usize + layout.size(), Ordering::Release);
+    }
+    start.cast()
+}
+fn reserved(start: *mut u8) -> Option<&'static Reserved> {
+    if ALL_RESERVED.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+    RESERVED.iter().find(|r| r.start.load(Ordering::Relaxed) == start as usize)
+}
+pub(crate) unsafe fn give_back(start: *mut u8, layout: Layout) {
+    let Some(place) = reserved(start) else { return unsafe { System.dealloc(start, layout) } };
+    place.end.store(0, Ordering::Relaxed);
+    unsafe { VirtualFree(start.cast(), 0, RELEASE) };
+    place.start.store(0, Ordering::Release);
+    ALL_RESERVED.fetch_sub(1, Ordering::Relaxed);
+}
+pub(crate) unsafe fn resize(start: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+    if reserved(start).is_none() {
+        return unsafe { System.realloc(start, layout, size) };
+    }
+    unsafe {
+        let to = System.alloc(Layout::from_size_align_unchecked(size, layout.align()));
+        if !to.is_null() {
+            to.copy_from_nonoverlapping(start, size.min(layout.size()));
+            give_back(start, layout);
+        }
+        to
+    }
+}
+fn commit_touched(at: usize) -> bool {
+    let holds = |r: &&Reserved| at < r.end.load(Ordering::Acquire) && at >= r.start.load(Ordering::Relaxed);
+    let Some(place) = RESERVED.iter().find(holds) else { return false };
+    let from = place.start.load(Ordering::Relaxed).max(at & !(PART - 1));
+    let to = place.end.load(Ordering::Relaxed).min((at | (PART - 1)) + 1);
+    if !commit(from, to - from) {
+        std::alloc::handle_alloc_error(Layout::from_size_align(to - from, PAGE).unwrap());
+    }
+    true
+}
+
 unsafe extern "system" fn on_exception(what: *const *const Exception) -> i32 {
     const NOT_ALLOWED: u32 = 0xc000_0005;
     const TRY_AGAIN: i32 = -1;
     const NOT_OURS: i32 = 0;
     let e = unsafe { &**what };
     const TO_WRITE: usize = 1;
-    let is_handled = e.code == NOT_ALLOWED && (e.facts[0] == TO_WRITE && open_to_write(e.facts[1]) || crate::kept::on_fault(e.facts[1]) || crate::kept::on_forbidden(e.facts[1]));
+    let is_handled = e.code == NOT_ALLOWED && (e.facts[0] == TO_WRITE && open_to_write(e.facts[1]) || crate::kept::on_fault(e.facts[1]) || crate::kept::on_forbidden(e.facts[1]) || e.facts[0] <= TO_WRITE && commit_touched(e.facts[1]));
     if is_handled { TRY_AGAIN } else { NOT_OURS }
 }
 fn handle_faults() -> bool {
@@ -331,7 +396,6 @@ pub(crate) struct Faults {
 }
 impl Faults {
     pub fn within(regions: &[(usize, usize)]) -> Option<Faults> {
-        const RELEASE: u32 = 0x8000;
         const VIEW_TO_WRITE: u32 = 2;
         let (start, len) = regions[0];
         unsafe {

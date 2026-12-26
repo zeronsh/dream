@@ -363,21 +363,18 @@ impl Host for Terminal {
             CLOSE | SEEK | GETPID | FLOCK | FCHMOD | FCHOWN | FCNTL | FSYNC | FDATASYNC | FTRUNCATE | FALLOCATE => really(n, &[a, b, c, d]),
             MMAP => {
                 let at = mem.alloc(b as u64, PAGE)?;
-                let mut bytes = vec![0; b as usize];
                 if e as i32 != -1 {
-                    really(PREAD, &[e, bytes.as_mut_ptr() as i64, b, f]);
+                    into(mem, at as i64, b, |to| really(PREAD, &[e, to, b, f]))?;
                 } else if d & MAP_SHARED != 0 {
                     let mut shared = self.shared.borrow_mut();
-                    shared.bytes.resize(bytes.len(), 0);
-                    bytes.copy_from_slice(&shared.bytes);
+                    shared.bytes.resize(b as usize, 0);
+                    mem.write(at, &shared.bytes)?;
                     shared.at = at;
                 }
-                mem.write(at, &bytes)?;
                 at as i64
             }
             MREMAP => {
                 let at = mem.alloc(c as u64, PAGE)?;
-                mem.write(at, &vec![0; c as usize])?;
                 mem.carry(a as u64, at, b.min(c) as u64)?;
                 mem.free(a as u64)?;
                 at as i64

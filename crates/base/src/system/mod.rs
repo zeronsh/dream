@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::Write as _;
 
 #[cfg(not(target_os = "linux"))]
@@ -24,6 +26,19 @@ mod windows;
 pub use windows::*;
 #[cfg(any(target_os = "macos", target_os = "freebsd"))]
 mod without_faults;
+
+#[cfg(unix)]
+pub(crate) unsafe fn zeroed_when_touched(layout: Layout) -> *mut u8 {
+    unsafe { System.alloc_zeroed(layout) }
+}
+#[cfg(unix)]
+pub(crate) unsafe fn give_back(start: *mut u8, layout: Layout) {
+    unsafe { System.dealloc(start, layout) }
+}
+#[cfg(unix)]
+pub(crate) unsafe fn resize(start: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+    unsafe { System.realloc(start, layout, size) }
+}
 
 pub fn leave(status: i32) -> ! {
     let _ = std::io::stdout().flush();

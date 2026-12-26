@@ -251,6 +251,33 @@ fn the_status_that_the_system_gives_is_handed_on_whole() {
 
 #[test]
 #[cfg(windows)]
+fn the_compiler_takes_the_memory_it_touches_and_no_more() {
+    use std::os::windows::io::AsRawHandle;
+    const MOST: usize = 160 << 20;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn K32GetProcessMemoryInfo(process: *mut std::ffi::c_void, counts: *mut [usize; 9], size: u32) -> i32;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("touched");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("squares.dream");
+    std::fs::write(&source, "fn main()\n    needs Out, Alloc\n{\n    var v: Vec<u64> = []\n    for i in 0..400000u64 { v.push(i * i) }\n    var sum = 0u64\n    for x in v { sum = sum +% x }\n    Out.println(\"{sum}\")\n}\n").unwrap();
+    let std_is_made = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--no-cache"]).arg(&source).env("DREAM_WAITS_FOR_STD", "1").status().unwrap();
+    assert!(std_is_made.success());
+    for command in [&["run", "--interp"][..], &["run"], &["check"], &["build", "-O", "-o", "NUL"]] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dream")).args(command).arg("--no-cache").arg(&source).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut said = String::new();
+        std::io::Read::read_to_string(child.stdout.as_mut().unwrap(), &mut said).unwrap();
+        assert!(child.wait().unwrap().success(), "{command:?}");
+        assert_eq!(said, if command[0] == "run" { "21333253333400000\n" } else { "" }, "{command:?}");
+        let mut counts = [0; 9];
+        assert!(unsafe { K32GetProcessMemoryInfo(child.as_raw_handle().cast(), &mut counts, size_of_val(&counts) as u32) } != 0);
+        assert!(counts[8] < MOST, "{command:?} had {} MB from the system", counts[8] >> 20);
+    }
+}
+
+#[test]
+#[cfg(windows)]
 fn a_limit_of_work_leaves_time_to_a_program_that_waits() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("limits");
     std::fs::create_dir_all(&dir).unwrap();

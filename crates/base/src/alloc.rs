@@ -1,7 +1,8 @@
 use crate::image::{self, Zone};
 use crate::lock::Lock;
+use crate::system;
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::UnsafeCell;
+use std::cell::{Cell, UnsafeCell};
 use std::ptr::null_mut;
 
 pub struct ThreadHeap;
@@ -144,6 +145,15 @@ pub(crate) unsafe fn wipe_list(list: &mut *mut u8, size: usize) {
     }
 }
 
+thread_local!(static IS_FOR_ZEROS: Cell<bool> = const { Cell::new(false) });
+
+pub fn zeros(len: usize) -> Vec<u8> {
+    IS_FOR_ZEROS.set(true);
+    let all = vec![0; len];
+    IS_FOR_ZEROS.set(false);
+    all
+}
+
 #[inline]
 unsafe fn alloc_large(zone: Zone, l: Layout) -> *mut u8 {
     if zone == Zone::System { unsafe { System.alloc(l) } } else { image::alloc_large(zone, l).0 }
@@ -231,7 +241,7 @@ unsafe impl GlobalAlloc for ThreadHeap {
         let p = without_its_size(p);
         if !small(l) {
             if Zone::of(p) == Zone::System {
-                unsafe { System.dealloc(p, l) };
+                unsafe { system::give_back(p, l) };
             } else {
                 image::free_large(p, l.size());
             }
@@ -249,6 +259,9 @@ unsafe impl GlobalAlloc for ThreadHeap {
     }
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
         if !small(l) {
+            if IS_FOR_ZEROS.get() {
+                return unsafe { system::zeroed_when_touched(l) };
+            }
             let zone = zone_of_thread();
             if zone == Zone::System {
                 return unsafe { System.alloc_zeroed(l) };
@@ -274,7 +287,7 @@ unsafe impl GlobalAlloc for ThreadHeap {
         let p = without_its_size(p);
         let new = unsafe { Layout::from_size_align_unchecked(size, l.align()) };
         match (small(l), small(new)) {
-            (false, false) if Zone::of(p) == Zone::System => return unsafe { System.realloc(p, l, size) },
+            (false, false) if Zone::of(p) == Zone::System => return unsafe { system::resize(p, l, size) },
             (false, false) if Zone::of(p) != Zone::Library => {
                 let (now, wanted) = (image::large_class(l.size()).1, image::large_class(size).1);
                 if now == wanted || now < wanted && image::extend(p, now, wanted) {
@@ -303,7 +316,7 @@ unsafe impl Send for Transient {}
 impl Transient {
     pub fn zeroed(size: usize) -> Transient {
         let layout = Layout::from_size_align(size.max(1), STEP).expect("a buffer fits in memory");
-        let start = unsafe { if small(layout) { ThreadHeap.alloc_zeroed(layout) } else { System.alloc_zeroed(layout) } };
+        let start = unsafe { if small(layout) { ThreadHeap.alloc_zeroed(layout) } else { system::zeroed_when_touched(layout) } };
         if start.is_null() {
             std::alloc::handle_alloc_error(layout);
         }
@@ -315,13 +328,66 @@ impl Transient {
 }
 impl Drop for Transient {
     fn drop(&mut self) {
-        unsafe { if small(self.layout) { ThreadHeap.dealloc(self.start, self.layout) } else { System.dealloc(self.start, self.layout) } }
+        unsafe { if small(self.layout) { ThreadHeap.dealloc(self.start, self.layout) } else { system::give_back(self.start, self.layout) } }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_buffer_is_zero_wherever_it_is_touched_first_and_keeps_what_is_written() {
+        const PART: usize = 1 << 20;
+        for size in [LARGEST + 1, PART, 3 * PART + 5000, 512 << 20] {
+            let all = Transient::zeroed(size);
+            let start = all.start() as usize;
+            let places: Vec<usize> = [0, 4093, PART - 3, PART, 2 * PART - 5, 3 * PART - 1, size / 2 + 1, size - 8].into_iter().filter(|at| at + 8 <= size).collect();
+            std::thread::scope(|s| {
+                for turn in 0..4 {
+                    let places = &places;
+                    s.spawn(move || {
+                        for i in 0..places.len() {
+                            let at = (start + places[(i + turn * 2) % places.len()]) as *const u64;
+                            assert_eq!(unsafe { at.read_unaligned() }, 0);
+                        }
+                    });
+                }
+            });
+            for (i, at) in places.iter().enumerate() {
+                unsafe { all.start().add(*at).cast::<u64>().write_unaligned(i as u64 + 1) };
+            }
+            let last = |i: usize| places.iter().skip(i + 1).all(|p| p.abs_diff(places[i]) >= 8);
+            for (i, at) in places.iter().enumerate().filter(|p| last(p.0)) {
+                assert_eq!(unsafe { all.start().add(*at).cast::<u64>().read_unaligned() }, i as u64 + 1, "{size} {at}");
+            }
+        }
+        let many: Vec<Transient> = (0..700).map(|_| Transient::zeroed(PART)).collect();
+        many.iter().enumerate().for_each(|(i, b)| unsafe { b.start().add(PART - 1).write(i as u8) });
+        assert!(many.iter().enumerate().all(|(i, b)| unsafe { b.start().read() == 0 && b.start().add(PART - 1).read() == i as u8 }));
+    }
+
+    #[test]
+    fn a_vector_of_zeros_is_grown_cut_and_given_back_like_any_other() {
+        const PART: usize = 1 << 20;
+        for size in [100, LARGEST + 1, PART, 3 * PART + 5000, 300 << 20] {
+            let layout = Layout::array::<u8>(size).unwrap();
+            for wanted in [50, LARGEST + 9, 2 * PART + 7, 5 * PART] {
+                unsafe {
+                    IS_FOR_ZEROS.set(true);
+                    let start = ThreadHeap.alloc_zeroed(layout);
+                    IS_FOR_ZEROS.set(false);
+                    assert_eq!((start.read(), start.add(size - 1).read()), (0, 0));
+                    start.write(7);
+                    start.add(size.min(wanted) - 1).write(9);
+                    let moved = ThreadHeap.realloc(start, layout, wanted);
+                    assert_eq!((moved.read(), moved.add(size.min(wanted) - 1).read()), (7, 9), "{size} {wanted}");
+                    ThreadHeap.dealloc(moved, Layout::array::<u8>(wanted).unwrap());
+                }
+            }
+        }
+        assert!(zeros(3 * PART).iter().all(|b| *b == 0));
+    }
 
     #[test]
     fn classes_are_tight() {
