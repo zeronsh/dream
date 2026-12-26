@@ -4,13 +4,21 @@ use crate::program::{Bound, Capture, DefId, TraitRef};
 use crate::ty::{FnKind, Mode, Origin, Ty, Tys};
 use dream_base::compact::{Compact, Listed, Reader, Writer};
 use dream_base::image::Zone;
+use dream_base::hash::FxHasher;
 use dream_base::{Opened, Span, compact_cases, compact_fields, compact_numbers};
-use std::sync::Arc;
+use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Default)]
 pub struct Bodies {
     starts: Vec<u32>,
-    bytes: Arc<Vec<u8>>,
+    bytes: Vec<u8>,
+    content: usize,
+}
+
+fn hash_of(content: &impl Hash) -> usize {
+    let mut hasher = FxHasher::default();
+    content.hash(&mut hasher);
+    hasher.finish() as usize
 }
 
 static OPENED: Opened<Body> = Opened::new();
@@ -26,7 +34,9 @@ impl Bodies {
             }
             starts.push(u32::try_from(w.out.len()).expect("the bodies of std take less than 4 GiB"));
         }
-        Bodies { starts, bytes: Arc::new(w.done()) }
+        let bytes = w.done();
+        let content = hash_of(&(&starts, &bytes));
+        Bodies { starts, bytes, content }
     }
     pub fn len(&self) -> usize {
         self.starts.len().saturating_sub(1)
@@ -44,7 +54,7 @@ impl Bodies {
             return None;
         }
         let i = d.0 as usize;
-        Some(OPENED.get(self.bytes.as_ptr() as usize, self.len(), i, || unpack(&self.bytes[self.starts[i] as usize..])))
+        Some(OPENED.get(self.content, self.len(), i, || unpack(&self.bytes[self.starts[i] as usize..])))
     }
 }
 
