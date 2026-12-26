@@ -78,7 +78,7 @@ struct Held {
 }
 
 fn run(body: &mut Body) -> Change {
-    let mut changed = false;
+    let mut changed = copy_what_is_apart(body);
     for _ in 0..ROUNDS {
         if !fills_a_slot(&body.f) || !once(body) {
             break;
@@ -86,6 +86,30 @@ fn run(body: &mut Body) -> Change {
         changed = true;
     }
     Change::insts(changed)
+}
+
+fn copy_what_is_apart(body: &mut Body) -> bool {
+    let f = &body.f;
+    let moves: Vec<InstId> = f.blocks.iter().flat_map(|b| &b.insts).copied().filter(|i| matches!(f.insts[*i].op, Inst::MemMove(to, from, _, _) if slot_of(f, to).is_some() && slot_of(f, from).is_some())).collect();
+    if moves.is_empty() {
+        return false;
+    }
+    let cfg = body.cfg();
+    let f = &body.f;
+    let pointers = Pointers::compute(f, &cfg, body.cx);
+    let apart: Vec<InstId> = moves
+        .into_iter()
+        .filter(|i| {
+            let Inst::MemMove(to, from, n, _) = f.insts[*i].op else { unreachable!() };
+            let [to, from] = [to, from].map(|p| f.as_iconst(n).and_then(|n| u64::try_from(n).ok()).map_or(pointers.anywhere(f, p), |n| pointers.place(f, p, 0, n, Mem::align(1))));
+            !meet(f, &to, &from)
+        })
+        .collect();
+    for i in &apart {
+        let Inst::MemMove(to, from, n, align_log2) = body.f.insts[*i].op else { unreachable!() };
+        body.f.insts[*i].op = Inst::MemCopy(to, from, n, align_log2);
+    }
+    !apart.is_empty()
 }
 
 pub fn fills_a_slot(f: &Function) -> bool {
@@ -106,7 +130,7 @@ fn once(body: &mut Body) -> bool {
             let fits = is_alone && !uses.is_empty() && (whole || uses.iter().all(|u| u.range.is_inside(copied.to))) && held.align_log2 <= copied.align_log2;
             if fits
                 && keeps_promises(f, &pointers, copied, &held.calls, &chosen)
-                && lasts(f, &cfg, &pointers, copied, &uses)
+                && (lasts(f, &cfg, &pointers, copied, &uses) || held.copies.len() == 1 && held.writes.is_empty() && whole && lasts_where_it_is_filled(f, &cfg, &pointers, copied, &uses))
                 && held.writes.iter().filter(|w| w.2.meets(copied.to)).all(|w| is_never_read(f, (w.0, w.1), copied, &uses))
             {
                 chosen.push((Slot(s as u32), *copied));
@@ -213,7 +237,7 @@ fn readers(f: &Function, cfg: &Cfg, pointers: &Pointers) -> Vec<Held> {
                 }
                 Inst::Call(c, args) => given(f, pointers, c, args, &owner, (b, pos, Reader::Inst(i)), &mut slots),
                 Inst::Valid(..) => {}
-                Inst::Check(cond, _) | Inst::Assume(cond) => limits.learn(f, cond, true, b),
+                Inst::Check(cond, _) | Inst::Assume(cond) => limits.learn(f, cfg, cond, true, b),
                 ref op => f.operands(op, |v| lose(&owner, v, &mut slots)),
             }
         }
@@ -341,6 +365,54 @@ fn lasts(f: &Function, cfg: &Cfg, pointers: &Pointers, copied: &Copied, uses: &[
         }
     }
     true
+}
+
+fn lasts_where_it_is_filled(f: &Function, cfg: &Cfg, pointers: &Pointers, copied: &Copied, uses: &[Use]) -> bool {
+    let bytes = copied.to.hi - copied.to.lo;
+    let Some(Inst::SlotAddr(slot, o)) = f.def_inst(copied.from) else { return false };
+    let is_inside = u64::try_from(o).is_ok_and(|o| o + bytes <= f.slots[slot].size as u64);
+    let Def::Inst(def, _) = f.values[copied.from].def else { return false };
+    let Some(home) = f.blocks[Function::ENTRY].insts.iter().position(|i| *i == def) else { return false };
+    let is_known = uses.iter().all(|u| u.block != Function::ENTRY || home < u.pos);
+    let is_term = uses.iter().any(|u| matches!(u.by, Reader::Term));
+    if !is_inside || !is_known || is_term || f.blocks.iter().any(|b| matches!(b.term, Term::Invoke { .. })) || f.blocks.iter().map(|b| b.insts.len()).sum::<usize>() > MOST_SCANNED {
+        return false;
+    }
+    let read = pointers.read_at(pointers.place(f, copied.from, 0, bytes, Mem::align(1)));
+    let is_at = |b: Block, n: usize| b == copied.block && n == copied.pos;
+    let mut after: Vec<Option<usize>> = vec![None; f.blocks.len()];
+    let mut work = vec![(copied.block, copied.pos + 1)];
+    while let Some((b, from)) = work.pop() {
+        if after[b.0 as usize].is_some_and(|old| old <= from) {
+            continue;
+        }
+        after[b.0 as usize] = Some(from);
+        if from > copied.pos || b != copied.block {
+            f.successors(b, |t| work.push((t.block, 0)));
+        }
+    }
+    let changes = |b: Block, from: usize, to: usize| {
+        let Some(first) = after[b.0 as usize] else { return false };
+        (from.max(first)..to).any(|n| !is_at(b, n) && pointers.written_by(f, &f.insts[f.blocks[b].insts[n]].op).changes(f, &read))
+    };
+    let mut seen = vec![false; f.blocks.len()];
+    let mut work: Vec<(Block, usize)> = uses.iter().map(|u| (u.block, u.pos + 1)).collect();
+    let mut is_whole = false;
+    while let Some((b, to)) = work.pop() {
+        let is_all = to >= f.blocks[b].insts.len();
+        if is_all && std::mem::replace(&mut seen[b.0 as usize], true) {
+            continue;
+        }
+        let from = if b == copied.block && copied.pos < to { copied.pos + 1 } else { 0 };
+        is_whole |= from > 0;
+        if changes(b, from, to) {
+            return false;
+        }
+        if from == 0 {
+            work.extend(cfg.preds[b].iter().map(|p| (*p, f.blocks[*p].insts.len())));
+        }
+    }
+    is_whole
 }
 
 fn is_never_read(f: &Function, written: (Block, usize), copied: &Copied, uses: &[Use]) -> bool {

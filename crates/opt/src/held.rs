@@ -171,7 +171,7 @@ fn plan(f: &Function, n: &Nest, slot: Slot) -> Option<Plan> {
                 Inst::Valid(p, ..) if ours(p) => others.push(spot),
                 Inst::Cmp(_, x, y) if ours(x) && ours(y) => others.push(spot),
                 Inst::Fence(Order::Relaxed) => ends.push(spot),
-                Inst::Check(cond, _) | Inst::Assume(cond) => limits.learn(f, cond, true, b),
+                Inst::Check(cond, _) | Inst::Assume(cond) => limits.learn(f, &n.cfg, cond, true, b),
                 ref op => {
                     let mut is_kept = true;
                     f.operands(op, |v| is_kept &= !ours(v));

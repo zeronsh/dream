@@ -55,7 +55,7 @@ pub use text::Tongue;
 use dream_ir::{Block, Builder, Callee, FuncId, Function, Inst, InstId, Module, Term, Type, Value};
 use dream_opt::ipo::inline::{self, Told};
 use dream_opt::pm::Change;
-use dream_opt::{Opts, Pass, calls, control, dce, memory, optimize_with, promote, ranges, simplify};
+use dream_opt::{Opts, Pass, calls, control, dce, memory, optimize_with, promote, ranges, simplify, views};
 use shader::Shader;
 use std::sync::Arc;
 
@@ -63,6 +63,8 @@ const BEFORE: &[Pass] = &[
     promote::PROMOTE,
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
+    views::READ_IN_PLACE,
+    promote::PROMOTE,
     memory::MEMORY,
     ranges::RANGES,
     simplify::SIMPLIFY,
@@ -76,6 +78,7 @@ const CHOOSING: &[Pass] = &[
     control::CLEAN_CFG,
 ];
 const MIDDLE: &[Pass] = &[
+    views::READ_IN_PLACE,
     dream_opt::loops::WRITE_OUT,
     control::CLEAN_CFG,
     promote::PROMOTE,

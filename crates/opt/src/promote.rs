@@ -204,7 +204,7 @@ impl Promoter<'_> {
                             self.sets.push((s, lo, lo + len));
                         }
                     }
-                    Inst::Check(cond, _) | Inst::Assume(cond) => self.limits.learn(self.f, cond, true, b),
+                    Inst::Check(cond, _) | Inst::Assume(cond) => self.limits.learn(self.f, cfg, cond, true, b),
                     Inst::MemEq(x, y, _) | Inst::MemCmp(x, y, _) => {
                         self.range(b, x, 0, u32::MAX, true);
                         self.range(b, y, 0, u32::MAX, true);

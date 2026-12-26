@@ -54,9 +54,10 @@ enum Danger {
     Release,
     EndOfPage,
     SourceInSlot,
+    OneWayOnly,
 }
 use Danger::*;
-const DANGERS: [Danger; 6] = [OtherPointer, CallThatWrites, HiddenWrite, Release, EndOfPage, SourceInSlot];
+const DANGERS: [Danger; 7] = [OtherPointer, CallThatWrites, HiddenWrite, Release, EndOfPage, SourceInSlot, OneWayOnly];
 
 struct Releases;
 impl Host for Releases {
@@ -76,6 +77,8 @@ struct Text {
     seen: usize,
     turn: Option<usize>,
     released: bool,
+    ways: usize,
+    start: String,
     met: [bool; DANGERS.len()],
 }
 
@@ -135,7 +138,57 @@ impl Text {
     fn copy(&mut self, of: usize, lo: usize, from: usize, len: usize) {
         let d = self.slot(of, lo);
         let n = self.number(len);
-        self.say(format!("memcopy v{d}, v{from}, v{n} align 1"));
+        let how = if self.next % 5 < 2 { "memmove" } else { "memcopy" };
+        self.say(format!("{how} v{d}, v{from}, v{n} align 1"));
+    }
+    fn chosen(&mut self, r: &mut Rng) -> usize {
+        let bit = self.number(r.below(20));
+        let by = self.turn.filter(|_| r.below(3) > 0).map_or(bit, |t| self.put(format!("add v{bit}, v{t}")));
+        let shifted = self.put(format!("lshr v2, v{by}"));
+        let one = self.number(1);
+        let low = self.put(format!("and v{shifted}, v{one}"));
+        self.put(format!("cmp.eq v{low}, v{one}"))
+    }
+    fn one_way_only(&mut self, r: &mut Rng) {
+        let (size, k) = (8 * (4 + r.below(9)), self.ways);
+        self.ways += 2;
+        let from = self.filled_slot(r);
+        let (of, told) = (self.slots.len(), self.slots.len() + 1);
+        self.slots.extend([size, 8]);
+        let hit = |t: &mut Text, r: &mut Rng| {
+            let s = t.slot(from, 0);
+            t.say(format!("store v2, v{s} + {} align 1", r.below(size - 7)));
+        };
+        let body = std::mem::take(&mut self.text);
+        let zero = self.number(0);
+        let flag = self.slot(told, 0);
+        self.say(format!("store v{zero}, v{flag} + 0 align 8"));
+        let start = std::mem::replace(&mut self.text, body);
+        self.start += &start;
+        let c = self.chosen(r);
+        writeln!(self.text, " br v{c}, b{k}, b{}\nb{k}:", k + 1).unwrap();
+        if r.below(2) == 0 {
+            hit(self, r);
+        }
+        let s = self.slot(from, 0);
+        self.copy(of, 0, s, size);
+        let (all, flag) = (self.put("iconst.i64 -1".into()), self.slot(told, 0));
+        self.say(format!("store v{all}, v{flag} + 0 align 8"));
+        if r.below(5) == 0 {
+            hit(self, r);
+        }
+        writeln!(self.text, " jump b{}\nb{}:", k + 1, k + 1).unwrap();
+        if r.below(5) == 0 {
+            hit(self, r);
+        }
+        for _ in 0..1 + r.below(3) {
+            let (s, flag) = (self.slot(of, 0), self.slot(told, 0));
+            let v = self.put(format!("load.i64 v{s} + {} align 1", r.below(size - 7)));
+            let is = self.put(format!("load.i64 v{flag} + 0 align 8"));
+            let v = self.put(format!("and v{v}, v{is}"));
+            self.show(v);
+        }
+        self.met[OneWayOnly as usize] = true;
     }
     fn any_copy(&mut self, r: &mut Rng) {
         let of = r.below(2);
@@ -181,6 +234,9 @@ impl Text {
         of
     }
     fn danger(&mut self, r: &mut Rng, kind: Danger) {
+        if kind == OneWayOnly {
+            return self.one_way_only(r);
+        }
         let size = 8 * (4 + r.below(9));
         let half = size / 16 * 8;
         let (lo, len) = [(0, size), (0, half), (half, size - half)][r.below(3)];
@@ -216,6 +272,7 @@ impl Text {
         let mut again = None;
         let hit = if r.below(3) > 0 { off + r.below(len - 7) } else { r.below(SOURCE - 7) };
         match kind {
+            OneWayOnly => unreachable!(),
             OtherPointer => {
                 let other = if from == HIDDEN { self.put("load.ptr v4 + 0 align 8".into()) } else { 1 - from };
                 self.say(format!("store v2, v{other} + {hit} align 1"));
@@ -262,7 +319,7 @@ impl Text {
     fn step(&mut self, r: &mut Rng) {
         let of = r.below(2);
         let size = self.slots[of];
-        match r.below(21) {
+        match r.below(23) {
             0..=4 => self.any_copy(r),
             5..=10 => self.read(r, of, 0, size),
             11 | 12 => {
@@ -285,7 +342,13 @@ impl Text {
                 let v = self.put(format!("call @look(v{})", SLOTS + of));
                 self.show(v);
             }
-            k => self.danger(r, [OtherPointer, CallThatWrites, HiddenWrite, EndOfPage, SourceInSlot][k - 16]),
+            16 => {
+                let len = 1 + r.below(size);
+                let [a, b] = [0, 1].map(|_| r.below(size - len + 1)).map(|off| self.slot(of, off));
+                let n = self.number(len);
+                self.say(format!("memmove v{a}, v{b}, v{n} align 1"));
+            }
+            k => self.danger(r, [OtherPointer, CallThatWrites, HiddenWrite, EndOfPage, SourceInSlot, OneWayOnly][k - 17]),
         }
     }
 }
@@ -294,7 +357,7 @@ fn function(r: &mut Rng, same: bool) -> Text {
     let slots = vec![8 * (4 + r.below(9)), 8 * (4 + r.below(5))];
     let written = [0, 1].map(|_| same || r.below(3) == 0);
     let kind = |k: usize| if written[k] { "" } else { "readonly " };
-    let mut t = Text { text: String::new(), next: HIDDEN + 1, slots, written, same, seen: 0, turn: None, released: false, met: [false; DANGERS.len()] };
+    let mut t = Text { text: String::new(), next: HIDDEN + 1, slots, written, same, seen: 0, turn: None, released: false, ways: 100, start: String::new(), met: [false; DANGERS.len()] };
     t.text += "b0:\n v5 = slotaddr s0+0\n v6 = slotaddr s1+0\n v7 = load.ptr v4 + 0 align 8\n";
     for (s, size) in t.slots.clone().into_iter().enumerate() {
         if r.below(3) == 0 {
@@ -310,6 +373,7 @@ fn function(r: &mut Rng, same: bool) -> Text {
     let one = t.number(1);
     let turns = t.number(1 + r.below(TURNS));
     let turn = t.next;
+    let first = t.text.len();
     writeln!(t.text, " jump b1(v{zero})\nb1(v{turn}: i64):").unwrap();
     t.next += 1;
     t.turn = Some(turn);
@@ -343,6 +407,7 @@ fn function(r: &mut Rng, same: bool) -> Text {
     for (s, size) in t.slots.iter().enumerate() {
         writeln!(head, " slot s{s} {size} align 8").unwrap();
     }
+    t.text.insert_str(first, &t.start);
     t.text = head + &t.text + " ret\n}\n";
     t
 }
@@ -370,7 +435,7 @@ fn read_in_place_only_while_it_stands(is_narrow: bool) {
     let (first, count) = (setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1500));
     let cpu = if is_narrow { dream_cpu::CpuName::WASM.get() } else { Opts::default().cpu };
     let opts = Opts { verify: true, cpu, ..Opts::default() };
-    let copies = |m: &Module| m.to_string().matches("memcopy").count();
+    let copies = |m: &Module| ["memcopy", "memmove"].map(|n| m.to_string().matches(n).count()).iter().sum::<usize>();
     let slots = |m: &Module| m.bodies.iter().flatten().map(|f| f.slots.len()).sum::<usize>();
     let (mut in_place, mut in_one_home, mut beyond, mut met) = (0, 0, 0, [(0, 0); DANGERS.len()]);
     for seed in first..first + count {
