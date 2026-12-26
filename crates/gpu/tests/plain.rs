@@ -146,6 +146,21 @@ fn natives_as_metal_do_what_is_defined() {
 }
 
 #[test]
+fn places_counted_from_below_nothing_as_metal_do_what_is_defined() {
+    let (ran, failed) = failures("places", 200, 50, &|seed| {
+        let mut c = common::signs::generate(seed);
+        elements_fill_words(&mut c.module, c.entry, seed % 4 != 0);
+        let way = if seed % 2 == 0 { Way::Plain } else { Way::Optimized };
+        if !can_run(&c, way) {
+            return Ok(false);
+        }
+        check_native(&c, &|m, f, mem| run_on(Engine::Plain, m, f, mem, way)).map(|_| true)
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(ran > 0);
+}
+
+#[test]
 fn an_element_is_read_again_after_a_byte_of_it_is_written() {
     let (_, failed) = failures("bytes", 192, 80, &|seed| {
         let (byte, before, twice) = (seed % 16, (seed / 16 % 4) as usize, seed / 64 % 3);

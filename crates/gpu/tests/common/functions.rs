@@ -731,7 +731,10 @@ pub fn fitted(seed: u64, is_picture: bool, which: Engine) -> Program {
 pub fn agrees(w: &Written, is_picture: bool, wanted: &Expected, got: &[u8], trouble: u32) -> Result<(), String> {
     match wanted {
         Drops | Traps(..) if is_picture && trouble != 0 => Ok(()),
-        Traps(code, at) if !is_picture && trouble != 0 && w.troubles[trouble as usize - 1] == (*code, *at) => Ok(()),
+        Traps(code, at) if !is_picture && trouble != 0 => {
+            let (told, place) = w.troubles[trouble as usize - 1];
+            if told == *code && (place == *at || !code.tells_its_place()) { Ok(()) } else { Err(format!("expected {wanted:?}, got {told:?} at {place:?}")) }
+        }
         Gives(all) if trouble == 0 && all == got => Ok(()),
         _ => Err(format!("expected {wanted:?}, got {got:?} with trouble {trouble}")),
     }

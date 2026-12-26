@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 
-const PROGRAMS: [&str; 10] = ["groups", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "gpu_lives", "gpu_of_another", "gpu_quiet", "gpu_quiet_trouble", "gpu_turns"];
+const PROGRAMS: [&str; 11] = ["groups", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "gpu_lives", "gpu_of_another", "gpu_quiet", "gpu_quiet_trouble", "gpu_turns", "places_from_below_nothing"];
 const EACH: u64 = 24;
 
 static CARD: LazyLock<PathBuf> = LazyLock::new(|| {

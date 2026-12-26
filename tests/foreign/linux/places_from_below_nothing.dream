@@ -1,0 +1,47 @@
+use std.c.Foreign
+use std.shader
+use std.shader.At
+use gpu.vulkan.{Buffer, Gpu}
+
+@shader.kernel(4)
+fn local(at: At, mut here: u32, by: [i32], from: [u32]) {
+    var kept = [0u32; 32]
+    for i in 0usize..32 { kept[i] = from[i] }
+    let x = by[at.index as usize]
+    kept[(x + 16) as usize] = 1000
+    kept[(x + 17) as usize] = kept[3]
+    here = kept[3] + kept[(x + 17) as usize] * 2
+}
+
+@shader.kernel(4)
+fn bytes(at: At, mut here: u32, by: [i8], from: [u32]) {
+    var kept = [0u32; 32]
+    for i in 0usize..32 { kept[i] = from[i] }
+    let x = by[at.index as usize]
+    kept[(x as i32 + 16) as usize] = 1000
+    let y = kept[(x as u8 >> 5) as usize]
+    kept[(x as i32 + 16) as usize] = y
+    here = kept[3] + y * 7
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return }
+    defer gpu.close()
+    let by = gpu.buffer([-13i32, -13, -14, -12, -16, 5, 0, -11])
+    let small = gpu.buffer([-13i8, -9, -14, -12, -16, 5, 0, -11])
+    let from = gpu.buffer([100u32, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131])
+    var out: Buffer<u32> = gpu.zeros(8)
+    var got = [0u32; 8]
+    gpu.run(local.with(mut out, by, from))
+    gpu.read(out, mut got)
+    Out.println("{got:?}")
+    gpu.run(bytes.with(mut out, small, from))
+    gpu.read(out, mut got)
+    Out.println("{got:?}")
+    by.close()
+    small.close()
+    from.close()
+    out.close()
+}

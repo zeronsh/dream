@@ -114,6 +114,29 @@ fn natives_leave_nothing_open() {
 }
 
 #[test]
+fn places_counted_from_below_nothing_leave_nothing_open() {
+    if !has_card(Engine::Strict) {
+        return;
+    }
+    let ran = dream_base::par::par_map(count(400) as usize, 1, |k| {
+        let seed = first() + k as u64;
+        let mut c = common::signs::generate(seed);
+        elements_fill_words(&mut c.module, c.entry, seed % 4 != 0);
+        verify::module(&c.module).unwrap_or_else(|e| panic!("{seed}: {e}\n{}", c.module));
+        let before = dream_interp::diff::run(&c.module, c.entry, &c.mem, dream_interp::diff::FUZZ_LIMITS);
+        assert!(matches!(before.outcome, dream_interp::Outcome::Returned(_)), "{seed}: {:?}\n{}", before.outcome, c.module);
+        let ways: Vec<Way> = [Way::Plain, Way::Optimized].into_iter().filter(|way| can_run(&c, *way)).collect();
+        for way in &ways {
+            check_native(&c, &|m, f, mem| run_on(Engine::Strict, m, f, mem, *way)).unwrap_or_else(|e| panic!("places {seed} {way:?}: {e}\n{}", c.module));
+        }
+        ways.len()
+    });
+    let ran: usize = ran.iter().sum();
+    println!("places: {ran} ran");
+    assert!(ran > 0);
+}
+
+#[test]
 fn programs_in_chrome() {
     in_chrome(Programs::new(first(), count(80)), Way::Optimized);
 }
