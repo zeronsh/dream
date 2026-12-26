@@ -239,6 +239,69 @@ pub fn step(pid: i32) -> Stepped {
     }
 }
 
+fn let_go(mut processes: Vec<i32>) {
+    let (mut free, mut asked) = (HashSet::new(), HashSet::new());
+    loop {
+        let mut left = vec![];
+        for process in &processes {
+            let listed = std::fs::read_dir(format!("/proc/{process}/task")).into_iter().flatten().flatten();
+            let threads = listed.filter_map(|t| t.file_name().to_str()?.parse().ok());
+            left.extend(threads.filter(|t: &i32| !free.contains(t)).map(|t| (*process, t)));
+        }
+        if left.is_empty() {
+            break;
+        }
+        for (process, thread) in left {
+            match said_by(thread) {
+                Said::Stop(how) => {
+                    let (signal, event) = (how >> 8 & 0xff, how >> 16);
+                    if event == 1 || event == 2 {
+                        let mut child = 0u64;
+                        unsafe { ptrace(EVENT_MESSAGE, thread, 0, &raw mut child as usize) };
+                        processes.push(child as i32);
+                    }
+                    let its_own = event == 0 && ![STOP, TRAP].contains(&signal);
+                    resume(DETACH, thread, if its_own { signal } else { 0 });
+                    free.insert(thread);
+                }
+                Said::End => {
+                    free.insert(thread);
+                }
+                Said::Nothing if asked.insert(thread) => {
+                    unsafe { syscall(SIGNAL_THREAD, process, thread, STOP) };
+                }
+                Said::Nothing => std::thread::yield_now(),
+            }
+        }
+    }
+    for process in processes {
+        kill(process, 18);
+    }
+}
+
+enum Said {
+    Stop(i32),
+    End,
+    Nothing,
+}
+
+fn said_by(thread: i32) -> Said {
+    let mut waiting = WAITING.lock().unwrap();
+    let mut status = 0;
+    let told = match waiting.iter().position(|w| w.0 == thread).and_then(|at| waiting.remove(at)) {
+        Some((_, how)) => {
+            status = how;
+            thread
+        }
+        None => unsafe { waitpid(thread, &mut status, ANY_KIND | AT_ONCE) },
+    };
+    match told {
+        0 if !has_ended(thread) => Said::Nothing,
+        n if n > 0 && status & 0xff == 0x7f => Said::Stop(status),
+        _ => Said::End,
+    }
+}
+
 pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Option<End> {
     let mut command = crate::process::command(program, args);
     unsafe {
@@ -280,29 +343,8 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
                 continue;
             }
             PROGRAM.store(0, Ordering::Relaxed);
-            for p in children {
-                let mut last = 0;
-                let mut stopped = false;
-                WAITING.lock().unwrap().retain(|&(who, how)| {
-                    if who == p {
-                        (last, stopped) = (how, how & 0xff == 0x7f);
-                    }
-                    who != p
-                });
-                if last != 0 && !stopped {
-                    continue;
-                }
-                if !stopped {
-                    kill(p, STOP);
-                    if unsafe { waitpid(p, &mut last, ANY_KIND) } != p || last & 0xff != 0x7f {
-                        continue;
-                    }
-                }
-                let (signal, event) = (last >> 8 & 0xff, last >> 16);
-                let its_own = event == 0 && ![STOP, TRAP].contains(&signal);
-                resume(DETACH, p, if its_own { signal } else { 0 });
-                kill(p, 18);
-            }
+            children.extend(known.process.values().filter(|p| **p != main));
+            let_go(children);
             return Some(match status & 0x7f {
                 0 => End::Exit(status >> 8 & 0xff),
                 signal => End::Signal(signal),

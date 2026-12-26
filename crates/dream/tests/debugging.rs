@@ -492,3 +492,52 @@ fn tests_that_are_stopped_from_outside_leave_no_program_behind() {
         }
     }
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_run_ends_when_only_the_first_thread_of_a_child_has_ended() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("first-thread-of-a-child");
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = r#"
+@trusted
+
+use std.intrinsics.fn_addr
+use std.intrinsics.slice_ptr
+use std.sys
+use std.sys.fork
+use std.thread.start_thread
+
+fn nap(milli: usize) {
+    let time = [0, milli * 1_000_000]
+    sys.sleep(slice_ptr(time).address(), 0)
+}
+
+fn rest(_: usize) -> usize {
+    nap(900)
+    sys.linux(231, 0, 0, 0, 0, 0, 0)
+    0
+}
+
+fn main() needs Out {
+    if fork() == 0 {
+        start_thread(fn_addr(rest), 0)
+        nap(50)
+        sys.linux(60, 0, 0, 0, 0, 0, 0)
+    }
+    nap(400)
+    Out.println("ends")
+}
+"#;
+    std::fs::write(dir.join("a.dream"), program).unwrap();
+    let mut run = Command::new(env!("CARGO_BIN_EXE_dream")).args(["run", "a.dream"]).current_dir(&dir).stdout(Stdio::piped()).spawn().unwrap();
+    let begun = Instant::now();
+    while run.try_wait().unwrap().is_none() {
+        if begun.elapsed() > Duration::from_secs(60) {
+            run.kill().unwrap();
+            panic!("the run stands still after its program has ended");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let o = run.wait_with_output().unwrap();
+    assert_eq!((String::from_utf8_lossy(&o.stdout).as_ref(), o.status.code()), ("ends\n", Some(0)));
+}
