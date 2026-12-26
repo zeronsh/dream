@@ -4,7 +4,7 @@ use crate::term::{Arena, INF, Lin, NEG_INF, Op, Sort, T, gcd};
 use dream_base::{FxHashMap, FxHashSet};
 
 const MOST_PLACES: usize = 16;
-const CANDIDATES: usize = 56;
+const CANDIDATES: usize = 48;
 const ENTRY_FACTS: usize = 24;
 const PATHS: usize = 12;
 const PAIRED: usize = 5;

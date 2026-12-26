@@ -139,13 +139,13 @@ struct Edited {
 }
 
 const EDITED: [Edited; 7] = [
-    Edited { name: "hello", mode: "--debug", cold: 6_430, after_an_edit: 3_850 },
-    Edited { name: "hello", mode: "--release", cold: 20_200, after_an_edit: 6_800 },
-    Edited { name: "dgrep", mode: "--debug", cold: 2_110_000, after_an_edit: 67_000 },
-    Edited { name: "dgrep", mode: "--release", cold: 17_100_000, after_an_edit: 390_000 },
-    Edited { name: "many_functions", mode: "--debug", cold: 950_000, after_an_edit: 39_000 },
+    Edited { name: "hello", mode: "--debug", cold: 6_430, after_an_edit: 3_200 },
+    Edited { name: "hello", mode: "--release", cold: 20_200, after_an_edit: 5_800 },
+    Edited { name: "dgrep", mode: "--debug", cold: 2_110_000, after_an_edit: 45_000 },
+    Edited { name: "dgrep", mode: "--release", cold: 17_100_000, after_an_edit: 340_000 },
+    Edited { name: "many_functions", mode: "--debug", cold: 950_000, after_an_edit: 30_000 },
     Edited { name: "many_functions", mode: "--release", cold: 4_280_000, after_an_edit: 352_000 },
-    Edited { name: "curve", mode: "--debug", cold: 444_000, after_an_edit: 11_300 },
+    Edited { name: "curve", mode: "--debug", cold: 444_000, after_an_edit: 9_000 },
 ];
 
 fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) -> String) {
