@@ -3,6 +3,7 @@ use crate::abi::{self, FnAbi, Pass};
 use crate::cx::{Returning, InstKey, Part};
 use crate::fx::*;
 use crate::layout::*;
+use crate::lent::MADE_WITH_THIS_ALLOC;
 use crate::scan::{self, ParamFace, Size};
 use crate::ssa::*;
 use dream_base::{Diag, FxHashMap};
@@ -421,7 +422,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let needs = self.cx.needs(def, targs);
         let mut env: Vec<EnvNode> = needs.iter().map(|n| self.env_find(*n)).collect();
         if lends_alloc {
-            env.push(self.env_find(Ty::new(TyKind::Service(self.cx.lang.alloc, &[]))));
+            let is_known = needs.iter().any(|n| self.cx.is_alloc(*n));
+            env.push(if is_known { EnvNode { service: MADE_WITH_THIS_ALLOC, ty: MADE_WITH_THIS_ALLOC, addr: None, parent: NO_ENV } } else { self.env_find(self.cx.alloc_service()) });
         }
         self.call_with(def, targs, ops, env, l, dst, on_fail)
     }

@@ -1,0 +1,451 @@
+use std.alloc.{Heap, Arena}
+
+fn name_of(k: str) -> String
+    needs Alloc
+{
+    var s = String.new();
+    s.push_str("a text that is long enough for a block ");
+    s.push_str(k);
+    s
+}
+
+fn drops<T>(move it: T)
+    needs Alloc
+{}
+
+fn drops_text(move it: String)
+    needs Alloc
+{}
+
+fn drops_without<T>(move it: T) {}
+fn find(all: Vec<String>, k: str) -> str? { for a in all { if a == k { return Some(a) } }; None }
+
+fn view(all: Vec<String>) -> str?
+    needs Alloc
+{
+    find(all, name_of("x"))
+}
+
+enum Tree<T> { Leaf(T), Two(T, T), Empty }
+struct Pair<A, B> { a: A, b: B }
+struct Held<T> { it: T, n: i64 }
+
+fn drops_pair<T>(move a: T, move b: T)
+    needs Alloc
+{
+    let p = Pair { a: move a, b: move b }
+}
+
+fn drops_early<T>(move a: T, early: bool) -> i64
+    needs Alloc
+{
+    if early { return 1 };
+    let b = move a;
+    2
+}
+
+fn drops_early_local<T>(move a: T, early: bool) -> i64
+    needs Alloc
+{
+    let b = move a;
+    if early { return 1 };
+    2
+}
+
+fn may_fail(yes: bool) -> i64
+    fails str
+{
+    if yes { fail "no" };
+    1
+}
+
+fn drops_by_question<T>(move a: T, yes: bool) -> i64
+    needs Alloc
+    fails str
+{
+    let b = move a;
+    let n = may_fail(yes)?;
+    n + 1
+}
+
+fn overwrites<T>(move a: T, move b: T)
+    needs Alloc
+{
+    var x = move a;
+    x = move b
+}
+
+fn overwrites_field<T>(move a: T, move b: T)
+    needs Alloc
+{
+    var x = Held { it: move a, n: 1 };
+    x.it = move b
+}
+
+fn overwrites_mut<T>(mut x: T, move b: T)
+    needs Alloc
+{
+    x = move b
+}
+
+fn drops_enum<T>(move t: Tree<T>)
+    needs Alloc
+{}
+
+fn drops_vec<T>(move t: Vec<T>)
+    needs Alloc
+{}
+
+fn drops_option<T>(move t: T?)
+    needs Alloc
+{}
+
+fn matched<T>(move t: Tree<T>) -> i64
+    needs Alloc
+{
+    match move t { Tree.Leaf(a) => 1, Tree.Two(a, b) => 2, Tree.Empty => 0 }
+}
+
+fn in_loop<T: Clone>(a: T, n: i64)
+    needs Alloc
+{
+    for i in 0..n { let c = a.clone() }
+}
+
+fn ignores<T: Clone>(a: T)
+    needs Alloc
+{
+    let _ = a.clone();
+    _ = a.clone()
+}
+
+test "as a T" {
+    provide Alloc = Heap {}
+    drops(name_of("x"))
+}
+
+test "as what it is" {
+    provide Alloc = Heap {}
+    drops_text(name_of("x"))
+}
+
+test "without alloc" {
+    provide Alloc = Heap {}
+    drops_without(name_of("x"))
+}
+
+test "a temporary" {
+    provide Alloc = Heap {}
+    let all: Vec<String> = [name_of("x")]
+    expect view(all) is Some(_)
+}
+
+test "a pair of T" {
+    provide Alloc = Heap {}
+    drops_pair(name_of("x"), name_of("y"))
+}
+
+test "early" {
+    provide Alloc = Heap {}
+    expect drops_early(name_of("x"), true) == 1
+    expect drops_early(name_of("x"), false) == 2
+}
+
+test "early local" {
+    provide Alloc = Heap {}
+    expect drops_early_local(name_of("x"), true) == 1
+    expect drops_early_local(name_of("x"), false) == 2
+}
+
+test "question" {
+    provide Alloc = Heap {}
+    expect (drops_by_question(name_of("x"), true) else { 9 }) == 9
+    expect (drops_by_question(name_of("x"), false) else { 9 }) == 2
+}
+
+test "overwrites" {
+    provide Alloc = Heap {}
+    overwrites(name_of("x"), name_of("y"))
+}
+
+test "overwrites field" {
+    provide Alloc = Heap {}
+    overwrites_field(name_of("x"), name_of("y"))
+}
+
+test "overwrites mut" {
+    provide Alloc = Heap {}
+    var a = name_of("x")
+    overwrites_mut(mut a, name_of("y"))
+    expect a.ends_with("y")
+}
+
+test "enum" {
+    provide Alloc = Heap {}
+    drops_enum(Tree.Two(name_of("x"), name_of("y")))
+    drops_enum(Tree.Leaf(name_of("x")))
+}
+
+test "vec" {
+    provide Alloc = Heap {}
+    drops_vec([name_of("x"), name_of("y")])
+}
+
+test "option" {
+    provide Alloc = Heap {}
+    drops_option(Some(name_of("x")))
+}
+
+test "matched" {
+    provide Alloc = Heap {}
+    expect matched(Tree.Two(name_of("x"), name_of("y"))) == 2
+    expect matched(Tree.Leaf(name_of("x"))) == 1
+}
+
+test "loop" {
+    provide Alloc = Heap {}
+    let a = name_of("x")
+    in_loop(a, 5)
+}
+
+test "ignored" {
+    provide Alloc = Heap {}
+    let a = name_of("x")
+    ignores(a)
+}
+
+trait Eats {
+    fn eat(mut self, move it: String)
+        needs Alloc;
+    fn count(self) -> usize
+}
+
+struct Plain { n: usize }
+
+impl Eats for Plain {
+    fn eat(mut self, move it: String)
+        needs Alloc
+    {
+        self.n += it.len
+    }
+    fn count(self) -> usize { self.n }
+}
+
+trait Consumes {
+    fn consume<T>(mut self, move it: T)
+        needs Alloc
+    {}
+}
+
+struct Nobody { n: usize }
+
+impl Consumes for Nobody {
+    fn consume<T>(mut self, move it: T)
+        needs Alloc
+    {
+        self.n += 1
+    }
+}
+
+struct Usual { n: usize }
+impl Consumes for Usual {}
+struct Slot<T> { it: T? }
+
+impl<T> Slot<T> {
+    fn put(mut self, move it: T)
+        needs Alloc
+    {
+        self.it = Some(move it)
+    }
+    fn clear(mut self)
+        needs Alloc
+    {
+        self.it = None
+    }
+    fn swap(mut self, move it: T) -> T?
+        needs Alloc
+    {
+        let old = self.it.take();
+        self.it = Some(move it);
+        old
+    }
+    fn into(move self) -> T?
+        needs Alloc
+    {
+        self.it
+    }
+}
+
+fn eats_by<T: Eats>(mut e: T, move a: String)
+    needs Alloc
+{
+    e.eat(move a)
+}
+
+fn through<T>(move it: T)
+    needs Alloc
+{
+    drops(move it)
+}
+
+fn through_two<T>(move it: T, n: i64)
+    needs Alloc
+{
+    if n > 0 { through_two(move it, n - 1) } else { through(move it) }
+}
+
+fn keeps<T>(move it: T) -> T
+    needs Alloc
+{
+    it
+}
+
+fn keeps_one<T>(move a: T, move b: T, first: bool) -> T
+    needs Alloc
+{
+    if first { a } else { b }
+}
+
+fn in_closure<T>(move it: T)
+    needs Alloc
+{
+    let f = || { let x = move it; 1i64 };
+    let n = f()
+}
+
+fn with_callback<T>(move it: T, f: once fn(move T) -> i64) -> i64
+    needs Alloc
+{
+    f(move it)
+}
+
+fn two_kinds<A, B>(move a: A, move b: B) -> A
+    needs Alloc
+{
+    a
+}
+
+fn pushes<T>(mut all: Vec<T>, move it: T)
+    needs Alloc
+{
+    all.push(move it)
+}
+
+fn replaces<T>(mut all: Vec<T>, move it: T)
+    needs Alloc
+{
+    all[0] = move it
+}
+
+fn takes_tuple<T>(move it: (T, T)) -> T
+    needs Alloc
+{
+    let (a, b) = move it;
+    a
+}
+
+fn loops<T: Clone>(move it: T, n: i64)
+    needs Alloc
+{
+    var x = move it;
+    for i in 0..n { x = x.clone() }
+}
+
+fn uses_arena<T>(move it: T) -> i64
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    let n = [1i64, 2].to_vec()
+    n[1]
+}
+
+fn arena_kept<T: Clone>(it: T) -> i64
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    drops(it.clone())
+    3
+}
+
+test "a method of a trait" {
+    provide Alloc = Heap {}
+    var p = Plain { n: 0 }
+    eats_by(mut p, name_of("x"))
+    p.eat(name_of("y"))
+    expect p.count() > 40
+}
+
+test "a trait object" {
+    provide Alloc = Heap {}
+    var p = Plain { n: 0 }
+    look(mut p)
+    expect p.n == 40
+}
+
+fn look(mut e: any Eats)
+    needs Alloc
+{
+    e.eat(name_of("z"))
+}
+
+test "a generic method of a trait" {
+    provide Alloc = Heap {}
+    var p = Nobody { n: 0 }
+    p.consume(name_of("x"))
+    var q = Usual { n: 0 }
+    q.consume(name_of("x"))
+}
+
+test "a slot" {
+    provide Alloc = Heap {}
+    var s = Slot { it: Some(name_of("a")) }
+    s.put(name_of("b"))
+    s.put(name_of("c"))
+    let old = s.swap(name_of("d"))
+    expect old is Some(_)
+    s.clear()
+    s.put(name_of("c"))
+    expect s.into() is Some(_)
+}
+
+test "through" {
+    provide Alloc = Heap {}
+    through(name_of("a"))
+    through_two(name_of("a"), 3)
+    let k = keeps(name_of("a"))
+    expect k.len > 3
+    let o = keeps_one(name_of("a"), name_of("b"), true)
+    expect o.ends_with("a")
+    let t = two_kinds(name_of("a"), name_of("b"))
+    expect t.ends_with("a")
+}
+
+test "in a closure" {
+    provide Alloc = Heap {}
+    in_closure(name_of("a"))
+}
+
+test "a callback" {
+    provide Alloc = Heap {}
+    expect with_callback(name_of("a"), |x| x.len as i64) > 3
+}
+
+test "lists" {
+    provide Alloc = Heap {}
+    var all: Vec<String> = []
+    pushes(mut all, name_of("a"))
+    replaces(mut all, name_of("b"))
+    expect all[0].ends_with("b")
+    expect takes_tuple((name_of("a"), name_of("b"))).ends_with("a")
+}
+
+test "loops" {
+    provide Alloc = Heap {}
+    loops(name_of("a"), 5)
+}
+
+test "an arena inside" {
+    provide Alloc = Heap {}
+    expect uses_arena(name_of("a")) == 2
+    expect arena_kept(name_of("a")) == 3
+}

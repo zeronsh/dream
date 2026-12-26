@@ -958,7 +958,7 @@ impl<'a> Cx<'a> {
                 if held.is_empty() && !self.runs_with_handlers(d, id) {
                     return Ty::new(TyKind::Closure(d, id, full));
                 }
-                let handlers = if args.len() == n { &[] } else { &args[n..n + self.needs(d, args).len()] };
+                let handlers = if args.len() == n { &[] } else { &args[n..n + self.count_of_handlers(d, args)] };
                 let within = self.info(d).given_within[id as usize] as usize;
                 let handed = args.len().checked_sub(within).filter(|at| *at >= n + handlers.len()).map_or(&[][..], |at| &args[at..]);
                 Ty::new(TyKind::Closure(d, id, intern_tys(&[full, handlers, &held, handed].concat())))
@@ -1050,7 +1050,7 @@ impl<'a> Cx<'a> {
         self.mono_with(t, args, &|iterator, generics| held.iter().find(|h| h.0 == (iterator, generics)).map(|h| h.1))
     }
     pub fn held_in_closure(&self, d: DefId, id: u32, args: Tys) -> Vec<((DefId, Tys), Tys)> {
-        let mut handlers = args.get(self.generic_count(d) + self.needs(d, args).len()..).unwrap_or(&[]);
+        let mut handlers = args.get(self.generic_count(d) + self.count_of_handlers(d, args)..).unwrap_or(&[]);
         let mut out = vec![];
         if handlers.is_empty() {
             return out;

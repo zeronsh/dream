@@ -299,7 +299,7 @@ impl<'a> Checker<'a> {
         None
     }
     pub fn note_whether_lent(&mut self, e: ExprId, callee: Callee, sig: Option<&FnSig>, list: &[Arg], first: usize) {
-        if self.homes.is_none() || !self.reach || !matches!(callee, Callee::Fn { .. } | Callee::Trait { .. }) || self.hands_alloc(callee, sig) {
+        if self.homes.is_none() || !self.reach || !matches!(callee, Callee::Fn { .. } | Callee::Trait { .. }) || self.hands_alloc(callee, sig) && !takes_what_it_does_not_know(sig) {
             return;
         }
         let is_lent = self.of_another_alloc(callee, sig, list, first, true).is_none();
@@ -588,4 +588,8 @@ impl<'a> Checker<'a> {
             self.report_foreign_handler(service, value, foreign);
         }
     }
+}
+
+fn takes_what_it_does_not_know(sig: Option<&FnSig>) -> bool {
+    sig.is_some_and(|s| s.params.iter().any(|q| q.mode != Mode::Read && q.ty.has(flags::PARAM)))
 }
