@@ -1,5 +1,6 @@
 use crate::sem;
 use crate::val::*;
+use crate::wide;
 use dream_ir::*;
 
 pub fn eval(f: &Function, op: &Inst, ty: Type, get: impl Fn(Value) -> Val) -> Res<(Val, Val)> {
@@ -65,7 +66,7 @@ pub fn eval(f: &Function, op: &Inst, ty: Type, get: impl Fn(Value) -> Val) -> Re
         }
         Splat(ty, a) => {
             let a = get(a);
-            Val::build(ty, |_| (a.w[0], a.undef[0]))
+            wide::splat(ty, a.w[0], a.undef[0])
         }
         Extract(a, l) => {
             let a = get(a);
@@ -87,6 +88,9 @@ pub fn eval(f: &Function, op: &Inst, ty: Type, get: impl Fn(Value) -> Val) -> Re
         }
         ShuffleBytes(a, ix) => {
             let (a, ix) = (get(a), get(ix));
+            if let Some(v) = wide::shuffle_bytes(ty, &a, &ix) {
+                return Ok((v, second));
+            }
             Val::build(ty, |i| {
                 let (k, u) = (ix.lane(i), ix.lane_undef(i));
                 let from = i & !15 | (k & 15) as u32;
@@ -235,6 +239,11 @@ pub fn bin(op: BinOp, a: Val, b: Val) -> Res<Val> {
             }
         }
     }
+    if ty.is_vector()
+        && let Some(v) = wide::bin(op, &a, &b)
+    {
+        return Ok(v);
+    }
     Ok(Val::build(ty, |i| {
         let (x, y) = (a.lane(i), b.lane(i));
         (sem::bin(op, ty, x, y).unwrap_or(0), sem::bin_undef(op, ty, x, a.lane_undef(i), y, b.lane_undef(i)))
@@ -257,6 +266,11 @@ pub fn cast(op: CastOp, to: Type, a: Val) -> Val {
 pub fn cmp(cc: Cc, ty: Type, a: Val, b: Val) -> Val {
     let m = sem::mask(ty.scalar_bits());
     let bits = a.ty.scalar_bits();
+    if ty.is_vector()
+        && let Some(v) = wide::cmp(cc, ty, &a, &b)
+    {
+        return v;
+    }
     Val::build(ty, |i| {
         let (x, y) = (a.lane(i), b.lane(i));
         let u = sem::cmp_undef(cc, bits, x, a.lane_undef(i), y, b.lane_undef(i));
@@ -276,6 +290,9 @@ pub fn select(c: Val, a: Val, b: Val) -> Res<Val> {
             return Ok(Val::build(a.ty, |i| either(&a, &b, i)));
         }
         return Ok(if c.w[0] != 0 { a } else { b });
+    }
+    if let Some(v) = wide::select(&c, &a, &b) {
+        return Ok(v);
     }
     let m = sem::mask(c.ty.scalar_bits());
     if (0..c.ty.lanes()).any(|i| c.lane_undef(i) == 0 && c.lane(i) != 0 && c.lane(i) != m) {

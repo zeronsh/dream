@@ -26,6 +26,7 @@ mod tv;
 pub mod val;
 pub mod validate;
 pub mod wasm;
+mod wide;
 
 pub use fast::Vm;
 pub use machine::{Event, Host, Machine, NoHost};
