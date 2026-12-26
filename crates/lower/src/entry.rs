@@ -126,7 +126,6 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
     if fx.starts_over {
         return None;
     }
-    fx.tell_kept_texts();
     let mut record = fx.record();
     let Fx { b, sigs, .. } = fx;
     let (f, forward) = b.take();

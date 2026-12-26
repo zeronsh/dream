@@ -121,7 +121,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return place;
         }
         if dst.is_none() && let Some(until) = self.frames[self.fr].info.loose.get(&e).copied() && self.lasts_less(until) && self.gives_back_what(self.frames[self.fr].info.fresh.contains(e.0 as usize)) {
-            self.note_owned_text(e);
             let place = Place::Val(self.read(r, l));
             self.loosen(until, Action::GiveBack(Bind { place, lay: l }));
             return place;
@@ -183,16 +182,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.goto(j, &[]);
         }
     }
-    pub fn let_fall(&mut self, value: ExprId, p: Place, from: Lay, into: Lay, ours: bool) {
-        if into.ty != Ty::UNIT || from.ty == Ty::UNIT || self.b.dead() || self.is_place(value) {
-            return;
-        }
-        if ours {
-            self.dispose_of(p, from);
-        } else if self.loose_whole(value).is_none() {
-            self.tell_kept(self.body().exprs[value].span, "what is ignored here", from.ty);
-        }
-    }
     pub fn merge_args(l: Lay) -> usize {
         if l.ssa { l.n() } else { 0 }
     }
@@ -227,7 +216,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Str(s) => Place::Val(self.str_value(s.as_str())),
             ExprKind::Bytes(s) => Place::Val(self.bytes_value(&latin(s.as_str()))),
             ExprKind::Wide(s) => Place::Val(self.wide_value(s.as_str())),
-            ExprKind::Field(..) if self.takes_from_what_nobody_named(e) => self.take_part(e, l),
             ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. } | ExprKind::Coerce(Coercion::Through, _) => {
                 let lent = self.lent.len();
                 if l.ssa {
@@ -255,7 +243,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.fn_item(d, args, l)
             }
             ExprKind::Interp { parts, scratch } => {
-                self.note_text(e, scratch);
+                self.tell_kept_text(e, scratch);
                 let loose = self.loose.len();
                 let r = self.interp(parts, scratch, l, dst);
                 self.give_back_loose(e, loose, r, l, dst)
@@ -413,11 +401,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let loose = self.loose.len();
                 let lent = self.lent.len();
                 let stays = self.lend_to_a_match(e);
-                let (p, sl) = match mode {
-                    Mode::Move => self.moved(scrut),
-                    Mode::Mut => self.operand_to_change(scrut),
-                    Mode::Read => self.operand(scrut),
-                };
+                let (p, sl) = if mode == Mode::Move { self.moved(scrut) } else { self.operand(scrut) };
                 self.lent.truncate(lent);
                 let p = self.apart_from_what_comes(mode, p, sl);
                 let adopts = self.adopts(scrut, mode, p);
@@ -573,7 +557,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.switch_variant(p, vl, &[(0, ok)], Some(err));
                 self.b.seal(ok);
                 let (v, vfl) = self.variant_field(p, vl, 0, 0);
-                self.let_fall(value, v, vfl, l, ours);
                 self.deliver_success(end, v, vfl, l, d);
                 self.b.seal(err);
                 let (ep, el) = self.variant_field(p, vl, 1, 0);
@@ -586,11 +569,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let end = self.b.join(Self::merge_args(l));
                 let (join, scope) = self.push_catch(value);
                 let (el, _) = self.caught(scope);
-                let (vl, loose) = (self.lay_of(value), self.loose.len());
                 let p = self.failing(value, if l.ty == Ty::UNIT { None } else { d }, scope);
                 self.scopes.pop();
-                let ours = !p.is_refilled() && self.is_left_to_us(value, vl, loose);
-                self.let_fall(value, p, vl, l, ours);
                 self.deliver_success(end, p, l, l, d);
                 self.b.seal(join);
                 if self.tells_all() {
@@ -603,11 +583,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::ElseOption { value, block } => self.else_variant(value, 1, block, l, dst),
             ExprKind::ElseResult { value, block } => self.else_variant(value, 0, block, l, dst),
             ExprKind::Closure(id) => {
-                self.tell_given_up(e);
                 if !self.frames[self.fr].alive.is_empty() {
-                    let homes = self.homes_here();
-                    let stays = |l: LocalId| homes.as_ref().as_ref().is_some_and(|h| h.stays_beside_a_closure(l));
-                    body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !stays(c.local)).for_each(|c| self.note_alive(c.local, false));
+                    body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move).for_each(|c| self.note_alive(c.local, false));
                 }
                 body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move).for_each(|c| self.keep_alive(c.local, crate::homes::Presence::Moved));
                 self.copy_for(id);
@@ -656,7 +633,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.switch_variant(p, vl, &[(good, ok)], Some(bad));
         self.b.seal(ok);
         let (v, vfl) = self.variant_field(p, vl, good, 0);
-        self.let_fall(value, v, vfl, l, ours);
         self.deliver_success(end, v, vfl, l, d);
         self.b.seal(bad);
         if ours {
@@ -720,13 +696,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return (self.dead_place(l), l);
         }
         self.through(p, l)
-    }
-    fn operand_to_change(&mut self, e: ExprId) -> (Place, Lay) {
-        if !self.is_part_of_what_is_held(e) {
-            return self.operand(e);
-        }
-        let (p, l) = (self.place(e), self.lay_of(e));
-        if self.b.dead() { (self.dead_place(l), l) } else { self.through(p, l) }
     }
     pub fn moved(&mut self, e: ExprId) -> (Place, Lay) {
         let l = self.lay_of(e);
@@ -1219,7 +1188,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         match self.kind(e) {
             ExprKind::Is(x, mode, pat) => {
                 let loose = self.loose.len();
-                let (p, l) = if mode == Mode::Mut { self.operand_to_change(x) } else { self.operand(x) };
+                let (p, l) = self.operand(x);
                 let p = if mode == Mode::Mut || self.is_place(x) { p } else { self.apart_from_what_comes(Mode::Move, p, l) };
                 let ours = !p.is_refilled() && !self.is_place(x) && self.splits(pat) && self.is_left_to_us(x, l, loose);
                 self.b.keeps_ways = self.keeps_ways_of(x);
@@ -1430,20 +1399,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if let StmtKind::Expect(cond) = s.kind {
             return self.held_by_condition(cond);
         }
-        let StmtKind::Let { pat, init, .. } = s.kind else { return vec![] };
+        let StmtKind::Let { pat, .. } = s.kind else { return vec![] };
         let dying = self.dying(pat);
         if !dying.is_empty() {
             return dying;
         }
         let PatKind::Bind { local, .. } = self.body().pats[pat].kind else { return vec![] };
         let info = &self.frames[self.fr].info;
-        let is_released = info.released.contains(local.0 as usize);
-        if is_released && (!self.ends_early(local) || self.gives_back_what(info.made_here.contains(local.0 as usize))) {
-            self.note_owned_text(init);
-        } else {
-            return vec![];
-        }
-        if self.ends_early(local) { vec![local] } else { vec![] }
+        if info.released.contains(local.0 as usize) && self.ends_early(local) && self.gives_back_what(info.made_here.contains(local.0 as usize)) { vec![local] } else { vec![] }
     }
     fn give_back(&mut self, b: Bind) {
         let Bind { mut place, mut lay } = b;
@@ -1856,7 +1819,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     vals[i.field as usize] = Some(v);
                     return;
                 }
-                let (p, bl) = self.operand_to_empty(x, inits);
+                let (p, bl) = self.operand(x);
                 for k in 0..count {
                     if vals[k].is_none() {
                         let (q, ql) = self.field(p, bl, k as u32);
@@ -1882,7 +1845,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let (p, bl) = self.operand(base);
             self.put(d, p, bl);
             done.fill(true);
-            self.note_rest_taken(base, inits);
         }
         let loose = self.loose.len();
         order::turns(body, e, &mut |k, turn, x| {
@@ -1896,7 +1858,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 done[i.field as usize] = true;
             } else if !base_first {
-                let (p, bl) = self.operand_to_empty(x, inits);
+                let (p, bl) = self.operand(x);
                 for (k, done) in done.iter_mut().enumerate().filter(|(_, done)| !**done) {
                     let (q, ql) = self.field(p, bl, k as u32);
                     self.put(place_of(k), q, ql);
@@ -1912,26 +1874,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.set_tag(d, l, variant);
         }
         Place::Mem(d)
-    }
-    fn operand_to_empty(&mut self, base: ExprId, given: &[FieldInit]) -> (Place, Lay) {
-        if self.is_place(base) {
-            let r = self.operand(base);
-            self.note_rest_taken(base, given);
-            return r;
-        }
-        let loose = self.loose.len();
-        let outer = self.takes_apart.replace((self.fr, base));
-        let (p, l) = self.operand(base);
-        self.takes_apart = outer;
-        if self.b.dead() || p.is_refilled() || !self.is_left_to_us(base, l, loose) {
-            return (p, l);
-        }
-        let p = self.settle(p, l);
-        for i in given {
-            let (p, l) = self.field(p, l, i.field);
-            self.dispose_of(p, l);
-        }
-        (p, l)
     }
     fn is_plain_place(&self, e: ExprId) -> bool {
         match self.kind(e) {

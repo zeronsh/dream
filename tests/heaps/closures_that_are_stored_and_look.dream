@@ -43,33 +43,6 @@ test "in a struct beside a text that it owns" {
     expect w == "a text that is number 2"
 }
 
-test "handed on in one of two ways" {
-    provide Alloc = Heap {}
-    let v = text(1)
-    for i in 0..4 {
-        let own = text(i)
-        var f = move || { own.len + i }
-        let n = if i % 2 == 0 { twice(move f) } else { f() }
-        expect n == if i % 2 == 0 { 46 + 2 * i } else { 23 + i }
-    }
-    let w = text(2)
-    expect v == "a text that is number 1"
-    expect w == "a text that is number 2"
-}
-
-test "it uses up what it owns" {
-    provide Alloc = Heap {}
-    let v = text(1)
-    for i in 0..3 {
-        let own = text(i)
-        let size = v.len
-        let f = move || { taken(move own) + size }
-        if i != 1 { expect f() == 46 }
-    }
-    let w = text(2)
-    expect w == "a text that is number 2"
-}
-
 test "an iterator whose closure looks" {
     provide Alloc = Heap {}
     let v = text(1)

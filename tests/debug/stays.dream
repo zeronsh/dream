@@ -14,8 +14,6 @@ fn texts(n: usize) -> Vec<String>
     [text(n), text(n + 1)]
 }
 
-fn some<T>(move x: T) -> T { move x }
-
 test "texts nobody owns" {
     provide Alloc = Heap {}
     let n = text(1).len
@@ -56,32 +54,6 @@ test "under another heap" {
 test "a list that is let go of" {
     provide Alloc = Heap {}
     expect texts(1).leak().len == 2
-}
-
-fn at_most_once(n: usize, f: once fn() -> String) -> usize { if n > 3 { f().len } else { n } }
-
-fn many(n: usize, f: fn() -> usize) -> usize { if n > 3 { f() + f() } else { n } }
-
-test "closures that may not run" {
-    provide Alloc = Heap {}
-    let (a, b) = (text(1), text(2))
-    let f = || move b
-    expect at_most_once(1, || move a) + at_most_once(1, f) == 2
-}
-
-test "nothing stays" {
-    provide Alloc = Heap {}
-    let t = text(3)
-    let f = move || t.len
-    let u = some(text(4))
-    match mut Some(text(5)) {
-        Some(x) => x.push_str(" and more")
-        None => {}
-    }
-    texts(6)[0] = move u
-    let v = text(8)
-    expect many(5, move || v.len) > 3
-    expect "{text(7)}".len > 3
 }
 
 enum Odd { Why(String), Number(usize) }

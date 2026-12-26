@@ -2,7 +2,6 @@ use crate::call::Operand;
 use crate::cx::{Cx, Returning, Told};
 use crate::fx::*;
 use crate::layout::Lay;
-use crate::scan::Until;
 use crate::ssa::*;
 use crate::turns::Owns;
 use dream_base::{Diag, Span};
@@ -89,13 +88,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         !self.cx.p.is_std(d) || self.cx.p.defs[d].kind == DefKind::Test || self.cx.bodies.body(d).is_some_and(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { service, .. } if matches!(service.kind(), TyKind::Service(d, _) if d == self.cx.lang.alloc))))
     }
     pub fn tell_kept(&mut self, span: Span, what: &str, ty: Ty) {
-        if self.b.dead() || self.is_never_owned(ty) || !self.tells_leaks() || !self.is_of_the_user(self.frames[self.fr].def) {
+        if self.b.dead() || self.cx.owns(ty) == Owns::Nothing || !self.tells_leaks() || !self.is_of_the_user(self.frames[self.fr].def) {
+            return;
+        }
+        if self.holds_nothing(ty) {
             return;
         }
         let f = &self.frames[self.fr];
-        if self.holds_nothing(ty) || self.may_be_lent_an_alloc() {
-            return;
-        }
         if self.cx.opts.tells_leaks == Told::WhatStays && f.info.raw.as_ref().is_some_and(|r| r.is_freed_by_hand()) {
             return;
         }
@@ -121,22 +120,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         !f.is_lent && self.cx.lets_go(f.def, intern_tys(&f.args[..own]))
     }
     pub fn tell_not_lent(&mut self, call: ExprId, def: DefId) {
-        let is_heap = match self.current_alloc() {
-            Some(record) => self.cx.takes_single_values_back(record),
-            None => self.cx.provides_heaps() && !self.may_be_lent_an_alloc(),
-        };
-        let ExprKind::Call { args, .. } = self.kind(call) else { return };
-        let is_heap = is_heap && self.body().args[args].iter().any(|a| a.mode != Mode::Read && self.holds_memory(a.value));
-        let f = &self.frames[self.fr];
-        if !is_heap || !self.tells_leaks() || self.b.dead() || !self.is_of_the_user(f.def) {
+        if !self.tells_leaks() || self.b.dead() || !self.is_of_the_user(self.frames[self.fr].def) {
             return;
         }
         let head = format!("what `{}` drops here is not given back to the `Heap` before that ends", self.cx.p.defs[def].name);
         crate::told::tell(Diag::warning("W0526", self.body().exprs[call].span, head).note("it is not certain that all of it was made with the `Alloc` of this place"));
-    }
-    fn holds_memory(&mut self, e: ExprId) -> bool {
-        let ty = self.type_of(e);
-        self.cx.owns_in_place(ty) && !self.holds_nothing(ty)
     }
     fn holds_nothing(&self, ty: Ty) -> bool {
         let TyKind::Opaque(d, args) = ty.kind() else { return false };
@@ -146,7 +134,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         !allocates && !sig.params.iter().any(|p| p.mode == Mode::Move && holds(self.cx.mono(p.ty, args)))
     }
     pub fn tell_kept_temporary(&mut self, e: ExprId, l: Lay) {
-        if self.takes_apart != Some((self.fr, e)) && self.frames[self.fr].info.lent.contains(e.0 as usize) && self.tells_leaks() && !self.only_shows(e, 0) && !self.is_held(e, l) {
+        if self.frames[self.fr].info.lent.contains(e.0 as usize) && self.tells_leaks() && !self.only_shows(e, 0) && !self.is_held(e, l) {
             self.tell_kept(self.body().exprs[e].span, "this value", l.ty);
         }
     }
@@ -220,11 +208,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let ty = self.type_of(e);
-        if self.cx.opts.tells_leaks == Told::WhatMayStay && self.makes_what_is_copied(def) && self.needs_alloc(def) {
-            let shown = self.cx.p.ty_str(ty);
-            let head = format!("the memory of this `{shown}` is not given back to the `Heap` before that ends");
-            return crate::told::tell(Diag::warning("W0526", self.body().exprs[e].span, head).note(format!("a `{shown}` can be known elsewhere as well and stays until the allocator ends")));
-        }
         let is_shown = self.cx.shows_what_it_does_not_own(ty, &mut vec![]);
         let may_be_a_text = !is_shown && self.cx.may_be_a_text(ty) && matches!(self.kind(e), ExprKind::Call { args, .. } if self.body().args[args].first().is_some_and(|a| self.only_shows(a.value, 0)));
         if !is_shown && !may_be_a_text || !self.cx.makes_what_nobody_owns(def) {
@@ -239,38 +222,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         crate::told::tell(Diag::warning("W0526", self.body().exprs[e].span, head).note(note));
     }
-    pub fn note_text(&mut self, e: ExprId, scratch: bool) {
-        if scratch || self.type_of(e) != Ty::STR || !self.tells_leaks() || !self.frees_all() || !self.is_of_the_user(self.frames[self.fr].def) {
+    pub fn tell_kept_text(&mut self, e: ExprId, scratch: bool) {
+        if scratch || self.type_of(e) != Ty::STR || !self.tells_leaks() || !self.frees_all() {
             return;
         }
-        let ends_with_the_heap = |(until, made): &(Until, Vec<ExprId>)| made.contains(&e) && !self.lasts_less(*until);
-        let info = self.frames[self.fr].info;
-        if self.loose_whole(e).is_some_and(|until| !self.lasts_less(until)) || info.loose_in_branches.values().any(ends_with_the_heap) {
+        let (b, info) = (self.body(), self.frames[self.fr].info);
+        let is_let = |s: &Stmt| matches!(s.kind, StmtKind::Let { pat, init, .. } if init == e && matches!(b.pats[pat].kind, PatKind::Bind { local, .. } if info.released.contains(local.0 as usize) || info.lasting.contains(local.0 as usize)));
+        if info.loose.contains_key(&e) || info.loose_in_branches.values().any(|x| x.1.contains(&e)) || b.stmts.raw.iter().any(is_let) || !self.is_of_the_user(self.frames[self.fr].def) {
             return;
         }
-        self.texts.push((self.fr, e));
-    }
-    pub fn note_owned_text(&mut self, e: ExprId) {
-        self.texts.retain(|x| *x != (self.fr, e));
-    }
-    pub fn tell_kept_texts(&mut self) {
-        for (frame, e) in std::mem::take(&mut self.texts) {
-            let head = "the memory of this text is not given back to the `Heap` before that ends";
-            let span = self.frames[frame].body.exprs[e].span;
-            crate::told::tell(Diag::warning("W0526", span, head).note("a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies"));
-        }
-    }
-    pub fn tell_given_up(&mut self, e: ExprId) {
-        if self.body().closures.raw.is_empty() || !self.tells_leaks() || self.b.dead() {
-            return;
-        }
-        let homes = self.homes_here();
-        let key = if let ExprKind::Closure(id) = self.kind(e) { self.body().closures[id].body } else { e };
-        for (_, l) in homes.iter().flat_map(|h| h.given_up()).filter(|g| g.0 == key) {
-            let (name, ty) = (self.body().locals[*l].name, self.body().locals[*l].ty);
-            let ty = self.mono(ty);
-            self.tell_kept(self.body().exprs[e].span, &format!("`{name}`"), ty);
-        }
+        let head = "the memory of this text is not given back to the `Heap` before that ends";
+        crate::told::tell(Diag::warning("W0526", b.exprs[e].span, head).note("a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies"));
     }
     pub fn tell_what_a_closure_puts(&mut self, e: ExprId, l: LocalId, ty: Ty) {
         let f = &self.frames[self.fr];
@@ -291,19 +253,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if self.tells_all() && !matches!(ty.kind(), TyKind::Closure(..)) && self.cx.keeps_a_closure_that_owns(ty, &mut vec![]) {
                 self.tell_kept_closure(*l);
             }
-            if self.is_never_owned(ty) {
+            if self.cx.owns(ty) == Owns::Nothing {
                 continue;
             }
             let is_left = matches!(local.kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && self.homes_here().as_ref().as_ref().is_none_or(|h| h.is_left(*l));
-            let ends_with_the_heap = !is_test && self.frames[self.fr].info.lasting.contains(l.0 as usize) && !self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_be_from_elsewhere(*l));
-            if !is_left || ends_with_the_heap {
+            if !is_left || !is_test && self.frames[self.fr].info.lasting.contains(l.0 as usize) {
                 continue;
             }
             if self.is_handed_on(*l, ty) {
                 continue;
             }
             if !self.may_die(*l) {
-                if self.is_only_shown(*l, 0) {
+                if self.cx.owns(ty) == Owns::Nothing || self.is_only_shown(*l, 0) {
                     continue;
                 }
                 self.tell_kept(local.span, &format!("`{}`", local.name), ty);
@@ -331,7 +292,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn tell_kept_place(&mut self, e: ExprId, ty: Ty) {
         let place = if let ExprKind::Assign { place, .. } = self.kind(e) { place } else { e };
-        if self.tells_leaks() && !self.is_never_owned(ty) && !crate::scan::root_local(self.body(), place).is_some_and(|l| self.is_freed_by_hand(l)) && !matches!(self.kind(place), ExprKind::Local(l) if self.is_only_shown(l, 0)) {
+        if self.tells_leaks() && self.cx.owns(ty) != Owns::Nothing && !crate::scan::root_local(self.body(), place).is_some_and(|l| self.is_freed_by_hand(l)) && !matches!(self.kind(place), ExprKind::Local(l) if self.is_only_shown(l, 0)) {
             self.tell_kept(self.body().exprs[e].span, "what is replaced here", ty);
         }
     }
@@ -353,17 +314,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let goes = |i: usize| b.exprs.iter_enumerated().any(|(e, x)| matches!(x.kind, ExprKind::Field(of, k) if k as usize == i && matches!(b.exprs[of].kind, ExprKind::Local(m) if m == l)) && homes.takes_a_part(e));
         let owns = |t: Ty| self.cx.owns(self.cx.mono(t, args)) != Owns::Nothing;
         adt.variants.iter().flat_map(|v| &v.fields).enumerate().all(|(i, f)| !owns(f.ty) || goes(i))
-    }
-    fn needs_alloc(&self, def: DefId) -> bool {
-        self.cx.p.sig(def).needs.iter().any(|n| matches!(n.kind(), TyKind::Service(d, _) if d == self.cx.lang.alloc))
-    }
-    fn makes_what_is_copied(&self, def: DefId) -> bool {
-        let p = self.cx.p;
-        let has_an_address = |d: DefId| p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| matches!(f.ty.kind(), TyKind::Ptr(_))));
-        p.fns.get(&def).is_some_and(|s| matches!(s.ret.kind(), TyKind::Adt(d, _) if has_an_address(d) && dream_sema::resolve::is_copy(p, s.ret)))
-    }
-    fn is_never_owned(&self, ty: Ty) -> bool {
-        self.cx.owns(ty) == Owns::Nothing || dream_sema::resolve::is_copy(self.cx.p, ty)
     }
     fn makes_a_handle(&self, def: DefId) -> bool {
         self.cx.p.fns.get(&def).is_some_and(|s| matches!(s.ret.kind(), TyKind::Adt(d, _) if self.cx.p.is_handle(d) && dream_sema::resolve::is_copy(self.cx.p, s.ret)))

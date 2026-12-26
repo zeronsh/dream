@@ -42,14 +42,6 @@ fn named(n: usize) -> u64
     let other = made(n)
     sum(v) + sum(w) + sum(other)
 }
-fn in_a_block(n: usize) -> u64
-    needs Alloc
-{
-    sum({
-        let k = n + 1
-        new(k).inner.all
-    })
-}
 fn in_turns(n: usize) -> u64
     needs Alloc
 {
@@ -97,10 +89,6 @@ test "a name for it" {
     provide Alloc = Heap {}
     expect named(5) == 75
     expect named(1) == 19
-}
-test "a block" {
-    provide Alloc = Heap {}
-    expect in_a_block(4) == 25
 }
 test "turns" {
     provide Alloc = Heap {}

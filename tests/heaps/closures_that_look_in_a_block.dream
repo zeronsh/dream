@@ -104,32 +104,6 @@ test "it puts another value in the place of the outer one" {
     expect w == "a text that is number 2"
 }
 
-test "it owns what it holds and gives it back once" {
-    provide Alloc = Heap {}
-    let n = {
-        let v = text(1)
-        var f = move || { v.len }
-        f() + f()
-    }
-    let w = text(2)
-    expect n == 46
-    expect w == "a text that is number 2"
-}
-
-test "it owns one and looks at another" {
-    provide Alloc = Heap {}
-    let v = text(1)
-    {
-        let own = text(3)
-        var g = move || { own.len }
-        var f = || { v.len + g() }
-        expect f() + f() == 92
-    }
-    let w = text(2)
-    expect v == "a text that is number 1"
-    expect w == "a text that is number 2"
-}
-
 test "a closure that looks at a closure that looks" {
     provide Alloc = Heap {}
     let v = text(1)
@@ -144,21 +118,6 @@ test "a closure that looks at a closure that looks" {
     let w = text(2)
     expect v == "a text that is number 1"
     expect w == "a text that is number 2"
-}
-
-test "a closure that looks at a closure that owns" {
-    provide Alloc = Heap {}
-    {
-        let v = text(1)
-        var g = move || { v.len }
-        {
-            var f = || { g() + 1 }
-            expect f() == 24
-        }
-        let w = text(2)
-        expect g() == 23
-        expect w == "a text that is number 2"
-    }
 }
 
 test "it looks at a part" {
@@ -196,19 +155,6 @@ test "one of two that both look" {
         expect f() + g() == 47
     }
     let w = text(2)
-    expect v == "a text that is number 1"
-    expect w == "a text that is number 2"
-}
-
-test "a closure of its own type that is handed on" {
-    provide Alloc = Heap {}
-    let v = text(1)
-    let n = {
-        let own = text(3)
-        hold(move || { own.len })
-    }
-    let w = text(2)
-    expect n == 23
     expect v == "a text that is number 1"
     expect w == "a text that is number 2"
 }

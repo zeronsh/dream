@@ -37,7 +37,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return false;
         }
         let ty = self.mono(local.ty);
-        self.cx.owns_in_place(ty) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.dies(l))
+        self.cx.owns(ty) != Owns::Nothing && self.homes_here().as_ref().as_ref().is_some_and(|h| h.dies(l))
     }
     pub fn homes_here(&self) -> Arc<Option<Homes>> {
         let f = &self.frames[self.fr];
@@ -185,19 +185,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.set(alive, now);
         }
     }
-    pub fn note_rest_taken(&mut self, base: ExprId, given: &[FieldInit]) {
-        let ExprKind::Local(root) = self.kind(self.owner_of_part(base)) else { return };
-        if self.b.dead() || self.frames[self.fr].parts.is_empty() {
-            return;
-        }
-        let (path, l) = (self.fields_to(base), self.lay_of(base));
-        for k in (0..l.fields().len() as u32).filter(|k| !given.iter().any(|i| i.field == *k)) {
-            let ty = l.fields()[k as usize].lay.ty;
-            if !dream_sema::resolve::is_copy(self.cx.p, ty) {
-                self.note_path(root, &[&path[..], &[k]].concat(), false);
-            }
-        }
-    }
     fn parts_left(&self, l: LocalId) -> Vec<(Vec<u32>, Var)> {
         self.frames[self.fr].parts.iter().filter(|p| p.local == l).map(|p| (p.path.clone(), p.alive)).collect()
     }
@@ -212,11 +199,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn drop_local(&mut self, l: LocalId) {
         let parts = self.parts_left(l);
         let b = self.bind_of(l);
-        if let TyKind::Closure(d, ..) = b.lay.ty.kind()
-            && d.is_some()
-        {
-            return self.dispose_closure(b.place, b.lay);
-        }
         self.dispose_kept(b.place, b.lay, &[], &parts);
     }
     fn dispose_kept(&mut self, place: Place, lay: Lay, at: &[u32], parts: &[(Vec<u32>, Var)]) {
@@ -330,7 +312,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn keep_for_the_branch(&mut self, e: ExprId, r: &Place, l: Lay, goes_elsewhere: bool) -> Option<Place> {
         let x = self.made_in_branches.iter().rev().find(|x| x.frame == self.fr && x.e == e && !(x.changes && goes_elsewhere)).copied()?;
-        self.note_owned_text(e);
         let Place::Mem(at) = x.value.place else { return None };
         self.put(at, r.clone(), l);
         let yes = self.b.iconst(Type::B1, 1);
@@ -360,7 +341,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         !self.b.dead() && self.loose.len() == loose && self.loose_whole(e).is_none() && self.is_ours(e, lay) && !self.is_part_of_what_goes_later(e)
     }
     fn is_part_of_what_goes_later(&self, e: ExprId) -> bool {
-        let whole = self.owner_of_part(e);
+        let mut whole = e;
+        while let ExprKind::Field(x, _) = self.kind(whole) {
+            whole = x;
+        }
         whole != e && self.goes_later(whole)
     }
     fn goes_later(&self, whole: ExprId) -> bool {
@@ -594,71 +578,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn hand_to(&mut self, def: DefId, args: Tys, place: Place, lay: Lay) {
         let (unit, out, mode) = (self.lay(Ty::UNIT), self.frames[self.fr].out, self.cx.p.sig(def).params[0].mode);
         self.call_def(def, args, vec![Operand { place, lay, mode }], unit, None, out);
-    }
-    fn dispose_closure(&mut self, place: Place, lay: Lay) {
-        let Place::Known(k) = place else { return self.dispose_in_place(place, lay) };
-        let Known::Closure { frame, id, .. } = self.known[k as usize].clone() else { return };
-        let here = self.fr;
-        for c in self.frames[frame].body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !c.ghost) {
-            self.go(frame);
-            let b = self.bind_of(c.local);
-            self.go(here);
-            if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) { self.dispose_closure(b.place, b.lay) } else { self.dispose(b.place, b.lay) }
-        }
-    }
-    fn owner_of_part(&self, mut e: ExprId) -> ExprId {
-        while let ExprKind::Field(x, _) = self.kind(e) {
-            e = x;
-        }
-        e
-    }
-    pub fn takes_from_what_nobody_named(&mut self, e: ExprId) -> bool {
-        let ty = self.body().exprs[e].ty;
-        if self.is_place(e) || dream_sema::resolve::is_copy(self.cx.p, ty) {
-            return false;
-        }
-        let whole = self.owner_of_part(e);
-        if self.goes_later(whole) {
-            return false;
-        }
-        let mut at = e;
-        while let ExprKind::Field(x, _) = self.kind(at) {
-            let l = self.lay_of(x);
-            if l.is_enum() || !matches!(l.ty.kind(), TyKind::Tuple(_) | TyKind::Adt(..)) || matches!(l.ty.kind(), TyKind::Adt(d, _) if self.cx.p.gives_back.contains_key(&d)) {
-                return false;
-            }
-            at = x;
-        }
-        true
-    }
-    pub fn take_part(&mut self, e: ExprId, want: Lay) -> Place {
-        let whole = self.owner_of_part(e);
-        let (mut l, loose) = (self.lay_of(whole), self.loose.len());
-        let outer = self.takes_apart.replace((self.fr, whole));
-        let p = self.eval(whole, None);
-        self.takes_apart = outer;
-        if self.b.dead() {
-            self.loose.truncate(loose);
-            return self.dead_place(want);
-        }
-        let is_refilled = p.is_refilled();
-        let ours = !is_refilled && self.is_left_to_us(whole, l, loose);
-        let (mut p, mut left) = (self.settle(p, l), vec![]);
-        for i in self.fields_to(e) {
-            for k in (0..l.fields().len() as u32).filter(|k| *k != i) {
-                left.push(self.field(p, l, k));
-            }
-            (p, l) = self.field(p, l, i);
-        }
-        let r = self.fit(p, l, want);
-        for (p, l) in left {
-            if ours {
-                self.dispose_of(p, l);
-            } else if !is_refilled {
-                self.tell_kept(self.body().exprs[whole].span, "what is left of this value", l.ty);
-            }
-        }
-        r
     }
     pub fn dispose_in_place(&mut self, place: Place, lay: Lay) {
         let TyKind::Closure(d, id, args) = lay.ty.kind() else { return self.dispose(place, lay) };

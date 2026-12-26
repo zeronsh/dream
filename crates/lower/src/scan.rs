@@ -211,13 +211,6 @@ pub fn root_local(b: &Body, mut e: ExprId) -> Option<LocalId> {
     }
 }
 
-fn root_of_fields(b: &Body, mut e: ExprId) -> ExprId {
-    while let ExprKind::Field(x, _) = b.exprs[e].kind {
-        e = x;
-    }
-    e
-}
-
 pub fn may_be_nobodys(b: &Body, mut e: ExprId) -> bool {
     loop {
         match b.exprs[e].kind {
@@ -269,6 +262,7 @@ struct Scan<'a> {
     is_of_a_statement: bool,
     is_last: bool,
     held: Vec<(ExprId, Held)>,
+    changed: BitSet,
     info: Info,
 }
 
@@ -293,7 +287,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
     let facts = if b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. })) { bodies.facts(d) } else { &[] };
-    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], info: Info { closure_env: vec![vec![]; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
+    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], changed: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
     s.settle(b);
     if b.value.0.is_some() {
         s.from_here(b.value.0, false);
@@ -905,7 +899,11 @@ impl Scan<'_> {
             lies_behind |= self.shows_what_lies_behind(x);
             x = y;
         }
-        self.hold_what_is_made(x, !lies_behind);
+        if lies_behind {
+            self.hold_what_is_made(x, false);
+        } else {
+            self.changed.insert(x.0 as usize);
+        }
     }
     fn shows_what_lies_behind(&self, x: ExprId) -> bool {
         matches!(self.b.exprs[x].kind, ExprKind::Coerce(Coercion::VecToSlice | Coercion::Through, _))
@@ -958,25 +956,17 @@ impl Scan<'_> {
     }
     fn is_made_in_every_way(&self, x: ExprId) -> bool {
         let b = self.b;
-        let of_arms = |arms: dream_base::List<Arm>| b.arms[arms].iter().all(|a| self.is_handed_out(a.body));
+        let of_arms = |arms: dream_base::List<Arm>| b.arms[arms].iter().all(|a| self.is_made_in_every_way(a.body));
         match b.exprs[x].kind {
             _ if b.exprs[x].ty == Ty::NEVER => true,
             ExprKind::Coerce(Coercion::NeverToAny, _) => true,
-            ExprKind::If { then, els, .. } => els.is_some() && [then, els].into_iter().all(|x| self.is_handed_out(x)),
+            ExprKind::If { then, els, .. } => els.is_some() && [then, els].into_iter().all(|x| self.is_made_in_every_way(x)),
             ExprKind::Match { arms, .. } => of_arms(arms),
             ExprKind::PropagateOption(_) | ExprKind::PropagateResult { .. } => true,
-            ExprKind::Block { tail, .. } => tail.is_none() && never_ends(b, x) || tail.is_some() && self.is_handed_out(tail),
-            ExprKind::ElseFail { block, .. } | ExprKind::ElseOption { block, .. } | ExprKind::ElseResult { block, .. } => never_ends(b, block) || self.is_handed_out(block),
+            ExprKind::Block { tail, .. } => tail.is_none() && never_ends(b, x) || tail.is_some() && (matches!(b.exprs[tail].kind, ExprKind::Local(_)) || self.is_made_in_every_way(tail)),
+            ExprKind::ElseFail { block, .. } | ExprKind::ElseOption { block, .. } | ExprKind::ElseResult { block, .. } => never_ends(b, block) || self.is_made_in_every_way(block),
             ExprKind::Catch { arms, .. } | ExprKind::CatchResult { arms, .. } => of_arms(arms),
             _ => self.is_made_there(x),
-        }
-    }
-    fn is_handed_out(&self, x: ExprId) -> bool {
-        let b = self.b;
-        match b.exprs[x].kind {
-            ExprKind::Local(_) => true,
-            ExprKind::Field(..) => !dream_sema::resolve::is_copy(self.program, b.exprs[x].ty) && (root_local(b, x).is_some() || self.is_made_in_every_way(root_of_fields(b, x))),
-            _ => self.is_made_in_every_way(x),
         }
     }
     fn stores_no_memory(&self, t: Ty) -> bool {
@@ -987,19 +977,15 @@ impl Scan<'_> {
             return;
         }
         let mut seen = BitSet::default();
-        let all = std::mem::take(&mut self.held);
-        let mut changed = BitSet::default();
-        all.iter().filter(|h| h.1.changes).for_each(|h| _ = changed.insert(h.1.value.0 as usize));
-        let mut loose = BitSet::default();
-        if !all.is_empty() {
+        let mut loose = std::mem::take(&mut self.changed);
+        if !self.held.is_empty() {
             let info = &self.info;
             for x in info.loose.keys().chain(info.loose_whole.keys()).chain(info.loose_in_branches.values().flat_map(|l| &l.1)) {
                 self.ends_of(*x).into_iter().for_each(|x| _ = loose.insert(x.0 as usize));
             }
         }
-        for (root, held) in all {
+        for (root, held) in std::mem::take(&mut self.held) {
             let x = held.value;
-            let held = Held { changes: changed.contains(x.0 as usize), ..held };
             let is_seen = self.info.raw.as_ref().is_some_and(|r| r.has(x));
             let mut ends = self.ends_of(x);
             ends.push(x);

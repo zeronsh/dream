@@ -69,12 +69,6 @@ impl Borrow<'_> {
     }
 }
 
-pub(crate) struct Look {
-    pub l: LocalId,
-    pub may_stay: bool,
-    was: [bool; 2],
-}
-
 #[derive(Default, Debug)]
 pub struct Homes {
     pub(crate) lasting: BitSet,
@@ -92,9 +86,6 @@ pub struct Homes {
     unsure: BitSet,
     lending: BitSet,
     keeping: BitSet,
-    looked_at: BitSet,
-    elsewhere: BitSet,
-    given_up: Vec<(ExprId, LocalId)>,
     refilled: BitSet,
     pub(crate) moving: bool,
 }
@@ -103,9 +94,6 @@ pub const VARIANT: u32 = 1 << 31;
 impl Homes {
     pub fn dies(&self, l: LocalId) -> bool {
         self.alive.contains(l.0 as usize) && !self.lasting.contains(l.0 as usize)
-    }
-    pub fn may_be_from_elsewhere(&self, l: LocalId) -> bool {
-        self.elsewhere.contains(l.0 as usize)
     }
     pub fn is_left(&self, l: LocalId) -> bool {
         self.alive.contains(l.0 as usize)
@@ -128,44 +116,8 @@ impl Homes {
     pub fn emptied_by(&self, pat: PatId) -> impl Iterator<Item = (LocalId, &Vec<u32>)> {
         self.emptied.iter().filter(move |p| p.0 == pat).map(|p| (p.1, &p.2))
     }
-    pub fn stays_beside_a_closure(&self, l: LocalId) -> bool {
-        self.looked_at.contains(l.0 as usize)
-    }
-    pub fn given_up(&self) -> impl Iterator<Item = &(ExprId, LocalId)> {
-        self.given_up.iter()
-    }
     pub fn fills_what_was_taken_outside(&self, e: ExprId) -> bool {
         self.refilled.contains(e.0 as usize)
-    }
-    pub(crate) fn give_up(&mut self, e: ExprId, l: LocalId) {
-        if !self.given_up.contains(&(e, l)) {
-            self.given_up.push((e, l));
-        }
-    }
-    pub(crate) fn begin_to_look(&mut self, l: LocalId, may_stay: bool) -> Look {
-        let i = l.0 as usize;
-        let was = [&self.left, &self.lasting].map(|set| set.contains(i));
-        self.left.remove(i);
-        if may_stay {
-            self.moving = true;
-            self.lasting.remove(i);
-        }
-        Look { l, may_stay, was }
-    }
-    pub(crate) fn end_look(&mut self, Look { l, may_stay, was }: Look) -> bool {
-        let i = l.0 as usize;
-        let is_taken = self.left.contains(i) || may_stay && self.lasting.contains(i);
-        if may_stay && !is_taken {
-            self.looked_at.insert(i);
-        } else {
-            self.lasting.insert(i);
-        }
-        for (set, was) in [&mut self.left, &mut self.lasting].into_iter().zip(was) {
-            if was {
-                set.insert(i);
-            }
-        }
-        is_taken
     }
     pub fn is_ours_if_alive(&self, e: ExprId) -> bool {
         self.unsure.contains(e.0 as usize) && self.is_ours(e)
@@ -220,9 +172,6 @@ impl Checker<'_> {
         }
     }
     pub fn note_written(&mut self, e: ExprId, pl: &Place, shared: bool) {
-        if !shared && pl.lent.is_empty() && !pl.val.home.is_empty() && self.temps.values().any(|r| *r == pl.root) {
-            return self.note(e, true, pl.val.home);
-        }
         if shared || !self.is_body_local(pl.root) {
             return self.note(e, false, Set::EMPTY);
         }
@@ -239,7 +188,6 @@ impl Checker<'_> {
         if !gone.is_empty() && is_named && !is_lasting && gone.iter().all(|p| self.is_followed(pl.root as usize, *p)) {
             let homes = self.homes.as_mut().unwrap();
             homes.unsure.insert(e.0 as usize);
-            homes.alive.insert(pl.root as usize);
             if gone.iter().any(|p| p.is_root()) {
                 homes.away.insert(pl.root as usize);
             }
@@ -261,18 +209,6 @@ impl Checker<'_> {
             homes.moved.insert(e.0 as usize);
         } else if homes.parted.insert(e.0 as usize) {
             homes.parts.push((LocalId(pl.root), path, fields_in(path)));
-        }
-    }
-    pub fn note_part_moving(&mut self, part: &Place) {
-        if !self.is_body_local(part.root) || part.path.is_root() || !part.path.is_exact() {
-            return;
-        }
-        let Some(homes) = self.homes.as_mut() else { return };
-        let (root, way) = (LocalId(part.root), fields_in(part.path));
-        homes.moving = true;
-        homes.left.insert(part.root as usize);
-        if !homes.parts.iter().any(|p| p.0 == root && p.2 == way) {
-            homes.parts.push((root, part.path, way));
         }
     }
     pub fn note_emptying(&mut self, pl: &Place) {
@@ -347,7 +283,7 @@ impl Checker<'_> {
         if !is_followed {
             homes.lasting.insert(l);
         }
-        if !is_over || homes.looked_at.contains(l) {
+        if !is_over {
             homes.alive.insert(l);
         }
         if gone.iter().any(|p| p.is_root()) {
@@ -362,11 +298,7 @@ impl Checker<'_> {
             }
             let c = self.s.state.cells[l];
             if !self.is_home(c.val.home) {
-                let homes = self.homes.as_mut().unwrap();
-                homes.lasting.insert(l);
-                if !c.val.home.is_empty() {
-                    homes.elsewhere.insert(l);
-                }
+                self.homes.as_mut().unwrap().lasting.insert(l);
             }
             self.note_end(l);
         }

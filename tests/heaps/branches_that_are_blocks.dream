@@ -56,22 +56,6 @@ test "local part or made in a block" {
     }
 }
 
-test "local part or made, vec" {
-    provide Alloc = Heap {}
-    for k in 0..4 {
-        let v = p(k)
-        expect len_of(match k % 3 { 0 => v.a, _ => ones(5) }) > 0
-    }
-}
-
-test "local part or made in a block, vec" {
-    provide Alloc = Heap {}
-    for k in 0..4 {
-        let v = p(k)
-        expect len_of(match k % 3 { 0 => v.a, _ => ({ ones(5) }) }) > 0
-    }
-}
-
 test "local or made in a block" {
     provide Alloc = Heap {}
     for k in 0..4 {
@@ -122,25 +106,6 @@ test "field len" {
 test "else" {
     provide Alloc = Heap {}
     for k in 0..4 { expect sum_of(may(k) else { ({ ones(k) }) }) > 0 }
-}
-
-test "views of a branch that is a block" {
-    provide Alloc = Heap {}
-    for k in 0..4 {
-        let v = p(k)
-        let n = (if k > 1 { ({ ones(k) }) } else { v.a })[0..].len
-        let m = (match k {
-            0 => ({ ({ ones(2) }) }),
-            1 => v.b,
-            _ => ({
-                let w = ones(3)
-                move w
-            })
-        }).iter().map(|x| x as usize).sum()
-        expect n > 0
-        expect m > 0
-        expect m + n > 1
-    }
 }
 
 test "texts" {

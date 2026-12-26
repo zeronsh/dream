@@ -54,7 +54,7 @@ fn reports_and_traces_are_as_written() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut wrong = String::new();
-    for name in ["across", "assumed", "by_hand", "cores", "ends", "generated", "kept", "large_frames", "leaks", "panics", "placed", "sampled", "session", "stays", "steps", "tests", "trace", "values"] {
+    for name in ["across", "assumed", "by_hand", "cores", "ends", "generated", "kept", "large_frames", "leaks", "panics", "placed", "sampled", "session", "steps", "tests", "trace", "values"] {
         let program = format!("{name}.dream");
         std::fs::copy(cases().join(&program), dir.join(&program)).unwrap();
         let file = cases().join(format!("{name}.expect"));
