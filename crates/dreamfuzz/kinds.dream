@@ -41,6 +41,15 @@ struct Aligned { k: u8, w: u64 }
 
 struct Packed { k: u8, w: u64, h: u16 }
 struct Empty {}
+
+foreign struct Bits {
+    @bits(4) a: u8
+    @bits(11) b: i16
+    @bits(1) c: bool
+    d: u32
+    @bits(5) e: u32
+}
+
 struct Lanes { k: u8, v: Simd<u8, 16> }
 enum Kind { No, Text(str), Many { k: u8, v: [usize] }, Wide([u64; 5]), Bit(bool) }
 enum Plain { P0, P1, P2, P3, P4, P5, P6, P7, P8, P9 }
@@ -224,6 +233,22 @@ impl V for Aligned {
 impl V for Packed {
     fn mk(n: usize) -> Packed { Packed { k: n as u8, w: n as u64, h: n as u16 } }
     fn id(self) -> usize { same(same(self.k as usize, self.w as usize), self.h as usize) }
+}
+
+impl V for Bits {
+    fn mk(n: usize) -> Bits {
+        let k = n % 10
+        var x = Bits.new(a: k as u8, b: 0, c: k % 2 == 1, d: k as u32, e: k as u32 + 20)
+        x.set_b(-(k as i16) * 100)
+        x
+    }
+    fn id(self) -> usize {
+        if self.c() != (self.a() % 2 == 1) { return 930 }
+        same(
+            same(self.a() as usize, (-self.b() / 100) as usize),
+            same(self.d as usize, self.e() as usize - 20)
+        )
+    }
 }
 
 impl V for Lanes {

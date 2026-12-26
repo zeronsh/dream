@@ -4,15 +4,17 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 from kinds_blocks import BLOCKS
-from kinds_parts import DREAM, HANDLES, KEEP, MODES, TRUSTED, inner, parts, whole
+from kinds_parts import DREAM, HANDLES, HEAD, KEEP, MODES, TRUSTED, inner, parts, whole
 from kinds_written import FORMS, TYPES as WRITTEN, code, may_be_refused, refusal
 TYPES = 16
+LAID_OUT = ['Tx', 'Small', 'Wide', 'Heavy', 'Slice', 'Mixed', 'Aligned', 'Lanes', 'Mid', 'Shut']
 EARLY = ('E0200', 'E0208')
 LENT = 12
-LEAVES = [('usize', 1, lambda n: n), ('u8', 1, lambda n: n), ('i16', 1, lambda n: n), ('u64', 1, lambda n: n), ('bool', 1, lambda n: n % 2), ('char', 1, lambda n: n), ('f32', 1, lambda n: n), ('f64', 1, lambda n: n), ('()', 1, lambda n: 0), ('Empty', 1, lambda n: 0), ('str', 1, lambda n: n), ('String', 0, lambda n: n), ('any Area', 0, lambda n: n), ('move fn() -> usize', 0, lambda n: n), ('static fn() -> usize', 1, lambda n: n % 4), ('Small', 1, lambda n: n), ('Wide', 1, lambda n: n), ('Slice', 1, lambda n: n), ('Mixed', 1, lambda n: n), ('Aligned', 1, lambda n: n), ('Packed', 1, lambda n: n), ('Lanes', 1, lambda n: n), ('Simd<f32, 4>', 1, lambda n: n), ('Simd<u8, 32>', 1, lambda n: n), ('Simd<i64, 8>', 1, lambda n: n), ('Kind', 1, lambda n: n if n % 5 else 0), ('Plain', 1, lambda n: n)]
+LEAVES = [('usize', 1, lambda n: n), ('u8', 1, lambda n: n), ('i16', 1, lambda n: n), ('u64', 1, lambda n: n), ('bool', 1, lambda n: n % 2), ('char', 1, lambda n: n), ('f32', 1, lambda n: n), ('f64', 1, lambda n: n), ('()', 1, lambda n: 0), ('Empty', 1, lambda n: 0), ('str', 1, lambda n: n), ('String', 0, lambda n: n), ('any Area', 0, lambda n: n), ('move fn() -> usize', 0, lambda n: n), ('static fn() -> usize', 1, lambda n: n % 4), ('Small', 1, lambda n: n), ('Wide', 1, lambda n: n), ('Slice', 1, lambda n: n), ('Mixed', 1, lambda n: n), ('Aligned', 1, lambda n: n), ('Packed', 1, lambda n: n), ('Lanes', 1, lambda n: n), ('Bits', 1, lambda n: n), ('Simd<f32, 4>', 1, lambda n: n), ('Simd<u8, 32>', 1, lambda n: n), ('Simd<i64, 8>', 1, lambda n: n), ('Kind', 1, lambda n: n if n % 5 else 0), ('Plain', 1, lambda n: n)]
 WRAPS = [('[{}]', 'yes', lambda f: f), ('[{}; 3]', 'same', lambda f: f), ('[{}; 1]', 'same', lambda f: f), ('Option<{}>', 'same', lambda f: lambda n: f(n) if n % 4 else 100), ('Vec<{}>', 'no', lambda f: f), ('Box<{}>', 'no', lambda f: f), ('(u8, {})', 'same', lambda f: lambda n: f(n) * 10 + n), ('({0}, bool, {0})', 'same', lambda f: lambda n: f(n) * 2 + n % 2), ('Duo<{}>', 'same', lambda f: f), ('Mid<{}>', 'same', lambda f: lambda n: f(n) * 10 + n), ('En<{}>', 'same', lambda f: lambda n: 200 if n % 3 == 0 else 300 + f(n) if n % 3 == 1 else 400 + f(n) * 10 + n), ('any Gives<{}>', 'no', lambda f: f)]
 NOT_COPIED = ['String', 'Vec<usize>', 'Heavy', '[String; 3]', '(any Area)', 'Option<String>', '(u8, String)', 'Duo<String>', 'Vec<str>', 'Box<usize>', 'En<String>', '[Vec<u8>; 1]', '(move fn() -> usize)', 'Mid<Heavy>', 'Option<Box<str>>', '(any Gives<str>)']
 IMAGES = {'Option<String>': lambda n: n if n % 4 else 100, '(u8, String)': lambda n: n * 11, 'En<String>': lambda n: 200 if n % 3 == 0 else 300 + n if n % 3 == 1 else 400 + n * 11, 'Mid<Heavy>': lambda n: n * 11, 'Option<Box<str>>': lambda n: n if n % 4 else 100}
@@ -322,10 +324,11 @@ def of_trait(text):
     return ids(re.sub('\\bMK\\(', 'mk<T>(', text), lambda a: f'id_of<T>({a})')
 
 
-def operations(seed):
+def operations(seed, more=0, others=''):
     r = random.Random(seed)
     g = Gen(seed)
-    g.make(r.randrange(5, 14))
+    g.make(r.randrange(5, 14) + more)
+    r = random.Random(f'{seed} {others}') if others else r
     text = of_trait('\n'.join(g.body).replace('SEEN(', 'seen('))
     parts, calls, want = ([f'@noinline\nfn go<T: V>(tag: usize) needs Alloc, Out {{\n{text}\n}}'], [], [])
     for i in range(TYPES):
@@ -400,6 +403,48 @@ def lent(seed):
     return whole(parts, calls, want)
 
 
+def compiled(seed):
+    text, want = operations(seed)
+    text = text[text.index(HEAD) + len(HEAD):]
+    text = text.replace('needs Alloc, Out', 'needs Alloc').replace('(tag: usize)', '(tag: usize, mut out: String)')
+    text = re.sub(r'Out\.println\((".*?")\)(?=\s*(?:\}|\n|$))', lambda m: f'out.push_str({m[1][:-1]}\\n")', text)
+    main = text.index('fn main()')
+    calls = ''.join(f'    {name}({i}, mut out)\n' for name, i in re.findall(r'^    (go.*)\((\d+)\)$', text[main:], re.M))
+    said = f'comptime fn said() -> String {{\n    var out = String.new()\n{calls}    out\n}}\nconst SAID: String = comptime said()\n'
+    return (HEAD + text[:main] + said + 'fn main() needs Out { Out.print("{SAID}") }\n', want)
+
+
+def another_layout(head, r):
+    for name in r.sample(LAID_OUT, r.randrange(1, 5)):
+        pad = r.choice(['pad: u8 = 1', 'pad: [u64; 5] = [7; 5]', 'pad: str = "pad"', 'pad: Option<u16> = Some(3)'])
+        said = r'\1 ' + pad + r', \2 }' if r.random() < 0.5 else r'\1 \2, ' + pad + ' }'
+        head, n = re.subn(r'(struct ' + name + r'(?:<T>)? \{) (.*?) \}', said, head, count=1)
+        assert n == 1
+    return head
+
+
+def edited(seed):
+    r = random.Random(f'edited {seed}')
+    folder = KEEP / f'edited_{seed}'
+    uses = ''.join(line + '\n' for line in HEAD.split('\n') if line.startswith('use '))
+    names = ', '.join(re.findall(r'(?m)^(?:(?:foreign )?struct|enum|trait|service|fn|const) (\w+)', HEAD))
+    steps = [operations(seed)] + [operations(seed, r.randrange(4), r.choice(['', 'other'])) for _ in range(3)] + [operations(seed)]
+    laid = [HEAD] + [another_layout(HEAD, r) if r.random() < 0.7 else HEAD for _ in range(3)] + [HEAD]
+    for mode in MODES[:2]:
+        at = folder / mode.strip('-')
+        at.mkdir(parents=True, exist_ok=True)
+        for i, ((text, want), head) in enumerate(zip(steps, laid)):
+            (at / 'shared.dream').write_text(re.sub(r'(?m)^(foreign struct|struct|enum|trait|service|fn|const) ', r'pub \1 ', head))
+            (at / 'main.dream').write_text(f'{uses}use shared.{{{names}}}\n{text[text.index(HEAD) + len(HEAD):]}')
+            code_of_it, said, errors = call('run', mode, str(at / 'main.dream'))
+            if (code_of_it, said) != (0, want):
+                more = [x for x in errors.splitlines() if 'error' in x or 'panic' in x or 'fatal' in x]
+                _, clean, _ = call('run', mode, '--no-cache', str(at / 'main.dream'))
+                return (f'edited_{seed}/{mode.strip("-")}/main', f'failed: {mode} differs after edit {i}', '\n'.join([f'without the cache it is {"right" if clean == want else "wrong too"}'] + more)[:900])
+    shutil.rmtree(folder)
+    return (f'edited_{seed}', 'agreed after edits', '')
+
+
 def call(*args):
     try:
         ran = subprocess.run([DREAM, *args], capture_output=True, text=True, errors='replace', timeout=300)
@@ -467,6 +512,7 @@ def main():
     work += [(refused, t, early) for t in WRITTEN for early in (True, False)]
     for seed in range(first, first + count):
         work += [(lambda make, seed: runs_right(f'{make.__name__}_{seed}', *make(seed)), make, seed) for make in (operations, in_std, lent)]
+        work += [(edited, seed)] if seed % 4 == 0 else [(lambda seed: runs_right(f'compiled_{seed}', *compiled(seed)), seed)] if seed % 4 == 2 else []
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         results = [x for some in pool.map(lambda w: w[0](*w[1:]), work) for x in (some if isinstance(some, list) else [some])]
     for said, n in collections.Counter((x[1] for x in results)).most_common():
