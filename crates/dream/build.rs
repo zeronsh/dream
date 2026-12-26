@@ -94,6 +94,24 @@ fn official(packages: &Path) -> String {
     table + "];\n"
 }
 
+fn version(root: &Path, out: &Path) -> String {
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap();
+    let is_shown = version.contains('-') && out.components().any(|c| c.as_os_str() == "release") && root.join(".git").exists();
+    let git = |args: &[&str]| {
+        let done = std::process::Command::new("git").arg("-C").arg(root).args(args).output().ok().filter(|done| done.status.success())?;
+        Some(String::from_utf8(done.stdout).ok()?.trim().to_owned())
+    };
+    let commit = || {
+        let moves = root.join(git(&["rev-parse", "--git-path", "logs/HEAD"])?);
+        moves.is_file().then(|| println!("cargo::rerun-if-changed={}", moves.display()))?;
+        git(&["rev-parse", "--short=8", "HEAD"])
+    };
+    match is_shown.then(commit).flatten() {
+        Some(commit) => format!("{version} ({commit})"),
+        None => version,
+    }
+}
+
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=../base/src/sha256.rs");
@@ -130,6 +148,7 @@ fn main() {
     let whole = sha256(texts.collect::<Vec<_>>().join("\0").as_bytes());
     writeln!(table, "pub const DIGEST_OF_STD: u64 = {};", u64::from_le_bytes(whole[..8].try_into().unwrap())).unwrap();
     let directory = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    println!("cargo::rustc-env=VERSION_OF_DREAM={}", version(&root, &directory));
     std::fs::write(directory.join("std_modules.rs"), table).unwrap();
     std::fs::write(directory.join("official.rs"), official(&root.join("packages"))).unwrap();
 }

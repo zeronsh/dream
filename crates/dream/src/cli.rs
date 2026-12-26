@@ -437,7 +437,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             return Ok(asked);
         }
         MAKER => return Ok(Request::Make { bits: if args.next().is_some_and(|b| b == "32") { 32 } else { 64 } }),
-        "version" | "--version" | "-V" => return Ok(Request::Print(format!("dream {}\n", env!("CARGO_PKG_VERSION")))),
+        "version" | "--version" | "-V" => return Ok(Request::Print(format!("dream {}\n", env!("VERSION_OF_DREAM")))),
         _ => {}
     }
     let command = command_named(&first)?;

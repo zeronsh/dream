@@ -378,7 +378,7 @@ impl<W: Write> Server<W> {
             ("executeCommandProvider", Json::object([("commands", vec![runs::COMMAND].into())])),
             ("completionProvider", Json::object([("triggerCharacters", vec!["."].into())])),
         ]);
-        let info = Json::object([("name", "dream".into()), ("version", env!("CARGO_PKG_VERSION").into())]);
+        let info = Json::object([("name", "dream".into()), ("version", env!("VERSION_OF_DREAM").into())]);
         Json::object([("capabilities", capabilities), ("serverInfo", info)])
     }
     fn units_name(&self) -> &'static str {

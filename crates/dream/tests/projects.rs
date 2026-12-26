@@ -721,6 +721,15 @@ fn a_command_line_that_names_too_little_or_too_much_ends_with_2() {
 }
 
 #[test]
+fn a_compiler_between_two_releases_says_its_commit_and_a_release_only_its_number() {
+    let said = succeeds(&fresh("version"), &["--version"]);
+    let rest = said.strip_prefix(concat!("dream ", env!("CARGO_PKG_VERSION"))).unwrap_or_else(|| panic!("{said}")).trim_end();
+    let commit = rest.strip_prefix(" (").and_then(|r| r.strip_suffix(')'));
+    let is_between = env!("CARGO_PKG_VERSION").contains('-');
+    assert!(rest.is_empty() || is_between && commit.is_some_and(|c| c.len() >= 8 && c.bytes().all(|b| b.is_ascii_hexdigit())), "{said}");
+}
+
+#[test]
 fn what_new_writes_is_formatted() {
     let dir = fresh("new_is_formatted");
     succeeds(&dir, &["new", "hello"]);
