@@ -1,9 +1,12 @@
 use super::{BEFORE_AVX, MInst, Op, X64};
 use crate::isel::*;
 use crate::mir::*;
-use dream_ir::{Fcc, UnOp, Value};
+use dream_ir::{BinOp, Block, Cc, Fcc, Function, Inst, Term, UnOp, Value};
 use dream_x64::abi::Reg;
-use dream_x64::asm::{Alu, Cond, Shift, Un1, vop};
+use dream_x64::asm::{Alu, Cond, Shift, Un1};
+
+const FARTHEST_ABOVE: u32 = 12;
+const PARAMS_ABOVE: u32 = 2;
 
 impl Isel<'_, X64> {
     pub fn is_before_avx(&self) -> bool {
@@ -18,7 +21,10 @@ impl Isel<'_, X64> {
         if i.op != Op::V3 || !self.is_before_avx() || matches!(s, Src::R(b) if *b == first.v) {
             return None;
         }
-        let commutes = i.vop.commutes() || matches!(i.vop, vop::VADDPS | vop::VADDPD | vop::VMULPS | vop::VMULPD | vop::VADDSS | vop::VADDSD | vop::VMULSS | vop::VMULSD);
+        let commutes = i.vop.commutes_for_numbers();
+        if commutes && i.vop.wants_alignment() && matches!(s, Src::M(_)) {
+            return None;
+        }
         Some(Opnd::tied(d.v, if commutes && matches!(s, Src::R(_)) { 3 } else { 1 }))
     }
     pub fn turned(&self, k: Fcc, a: Value, b: Value) -> (Fcc, Value, Value) {
@@ -56,6 +62,54 @@ impl Isel<'_, X64> {
         let flags = if matches!(y, Src::M(_)) { MInst::READS } else { 0 };
         let i = MInst { sub: Un1::Mul as u8, flags, ..MInst::new(Op::Mul1, 8) };
         self.push_rm(i, &[Opnd::fixed(lo, Reg::RAX), Opnd::fixed(hi, Reg::RDX)], &[Opnd::fixed(x, Reg::RAX)], y);
+    }
+    pub fn is_never_zero(&self, v: Value) -> bool {
+        self.is_not_zero_in(v, self.cur, PARAMS_ABOVE)
+    }
+    fn is_not_zero_in(&self, v: Value, mut b: Block, params: u32) -> bool {
+        let f = self.f;
+        if let Some(Inst::Bin(BinOp::Or, _, k)) = f.def_inst(v)
+            && f.as_iconst(k).is_some_and(|k| k != 0)
+        {
+            return true;
+        }
+        for _ in 0..FARTHEST_ABOVE {
+            let preds = &self.cfg.preds[b];
+            if let Some(at) = f.blocks[b].params.iter().position(|p| *p == v) {
+                return params != 0
+                    && b != Function::ENTRY
+                    && preds.iter().all(|&p| {
+                        let mut all = true;
+                        f.successors(p, |t| {
+                            if t.block != b {
+                                return;
+                            }
+                            let given = &f.vals[t.args];
+                            let x = if given.len() == f.blocks[b].params.len() { given[at] } else { Value::NONE };
+                            all = all && x != Value::NONE && (self.is_not_zero_between(x, p, b) || self.is_not_zero_in(x, p, params - 1));
+                        });
+                        all
+                    });
+            }
+            if let [p] = preds[..]
+                && self.is_not_zero_between(v, p, b)
+            {
+                return true;
+            }
+            let above = self.cfg.idom[b];
+            if b == Function::ENTRY || above == b {
+                return false;
+            }
+            b = above;
+        }
+        false
+    }
+    fn is_not_zero_between(&self, v: Value, from: Block, to: Block) -> bool {
+        let Term::Br { cond, then, els, .. } = self.f.blocks[from].term else { return false };
+        let Some(Inst::Cmp(cc, x, y)) = self.f.def_inst(cond) else { return false };
+        let zero = |v: Value| self.f.as_iconst(v) == Some(0);
+        let cc = if then.block == to { cc } else { cc.negate() };
+        then.block != els.block && (x == v && zero(y) && matches!(cc, Cc::Ne | Cc::Ugt) || y == v && zero(x) && matches!(cc, Cc::Ne | Cc::Ult))
     }
     pub fn search(&mut self, o: UnOp, size: u8, d: VReg, x: Src, never_zero: bool) {
         let bits = size as i64 * 8;

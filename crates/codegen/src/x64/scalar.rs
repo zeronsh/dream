@@ -1870,8 +1870,9 @@ impl Isel<'_, X64> {
             }
             UnOp::Clz | UnOp::Ctz if self.is_before_avx() => {
                 if bits >= 32 {
+                    let never_zero = self.is_never_zero(a);
                     let x = self.rm(a);
-                    return self.search(o, size, d, x, false);
+                    return self.search(o, size, d, x, never_zero);
                 }
                 let t = self.gpr();
                 if o == UnOp::Ctz {

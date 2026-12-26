@@ -1,0 +1,77 @@
+@noinline
+fn places(words: [u64]) -> u64 {
+    var sum = 0u64
+    for i in 0..words.len {
+        var x = words[i]
+        while x != 0 {
+            sum = sum *% 31 +% (i as u64 * 64 + x.trailing_zeros() as u64)
+            x = x & (x - 1)
+        }
+    }
+    sum
+}
+
+@noinline
+fn from_above(words: [u32]) -> u64 {
+    var sum = 0u64
+    for w in words {
+        var x = w
+        while x != 0 {
+            let top = 31 - x.leading_zeros()
+            sum = sum *% 37 +% top as u64
+            x = x ^ 1 << top
+        }
+    }
+    sum
+}
+
+@noinline
+fn one_way_may_bring_none(x: u32, y: u32, takes_y: bool) -> u32 {
+    var z = x
+    if x == 0 {
+        if takes_y { z = y } else { z = 8 }
+    }
+    z.trailing_zeros() * 100 + z.leading_zeros()
+}
+
+@noinline
+fn known_on_the_other_way(x: u64) -> u32 {
+    if x != 0 { return x.trailing_zeros() }
+    x.trailing_zeros() + x.leading_zeros()
+}
+
+@noinline
+fn changed_after_the_question(x: u32) -> u32 {
+    var y = x
+    var turns = 0u32
+    while y != 0 {
+        y = y >> 4
+        turns += y.trailing_zeros()
+    }
+    turns
+}
+
+@noinline
+fn with_a_bit(x: u32) -> u32 { (x | 256).trailing_zeros() * 100 + (x | 1).leading_zeros() }
+
+@noinline
+fn above_none(x: u64) -> u32 {
+    if x > 0 { x.leading_zeros() } else { x.leading_zeros() + 1000 }
+}
+
+fn main()
+    needs Out
+{
+    let words = [0u64, 1, 1 << 63, 0xf0f0, 0, u64.MAX, 0x8000_0000_0000_0001]
+    Out.println("{places(words)}")
+    Out.println("{from_above([0u32, 1, 1 << 31, 0xf0f0, u32.MAX, 0])}")
+    for (x, y) in [(0u32, 0u32), (0, 16), (2, 0), (1 << 31, 5)] {
+        Out.println("{one_way_may_bring_none(x, y, true)} {one_way_may_bring_none(x, y, false)}")
+    }
+    for x in [0u64, 1, 96, 1 << 63] {
+        Out.println("{known_on_the_other_way(x)} {above_none(x)}")
+    }
+    for x in [0u32, 1, 0x10, 0x8000_0000, 0x1010_0000] {
+        Out.println("{changed_after_the_question(x)} {with_a_bit(x)}")
+    }
+}

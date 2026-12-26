@@ -413,7 +413,17 @@ impl Emit<X64> for Emitter<'_> {
                 if i.has(MInst::HAS_IMM) { self.asm.v3i(i.vop, l, d, d, y, i.imm as u8) } else { self.asm.v3(i.vop, l, d, d, y) }
             }
             V3 => {
-                let (d, x, y) = (self.r(0), self.r(1), self.rm(i, 2));
+                let (d, mut x, mut y) = (self.r(0), self.r(1), self.rm(i, 2));
+                if self.f.way == BEFORE_AVX && x != d && i.vop.commutes_for_numbers() {
+                    match y {
+                        Rm::R(r) if r == d => (x, y) = (d, Rm::R(x)),
+                        Rm::M(m) if i.vop.wants_alignment() && !self.asm.is_aligned(m) => {
+                            self.asm.v2(vop::VMOVUPS, l, d, m);
+                            (x, y) = (d, Rm::R(x));
+                        }
+                        _ => {}
+                    }
+                }
                 if i.has(MInst::HAS_IMM) { self.asm.v3i(i.vop, l, d, x, y, i.imm as u8) } else { self.asm.v3(i.vop, l, d, x, y) }
             }
             V4 if ops[0].con == Con::Tied => {

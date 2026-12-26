@@ -194,6 +194,10 @@ impl Vop {
                 | VPMAXUD | VPAND | VPOR | VPXOR | VPCMPEQB | VPCMPEQW | VPCMPEQD | VPCMPEQQ
         )
     }
+    pub fn commutes_for_numbers(self) -> bool {
+        use vop::*;
+        self.commutes() || matches!(self, VADDPS | VADDPD | VMULPS | VMULPD | VADDSS | VADDSD | VMULSS | VMULSD)
+    }
     pub const fn before_avx(self) -> Vop {
         match self {
             vop::VPBLENDVB => Vop(0x610),

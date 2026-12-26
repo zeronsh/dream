@@ -1807,7 +1807,11 @@ impl Asm {
         }
         assert!(o.is_before_avx(), "{o:?} has no form before AVX");
         let rm = match rm {
-            Rm::M(_) if o.wants_alignment() => {
+            Rm::M(m) if o.wants_alignment() && !self.is_aligned(m) => {
+                if first.is_vec() && first != reg && o.commutes() {
+                    self.sse_op(VMOVUPS, reg, rm, 0, 0);
+                    return self.sse_op(o, reg, Rm::R(first), imm, imm_len);
+                }
                 let through = if first.is_vec() || matches!(o, VPTEST) { spare } else { reg };
                 self.sse_op(VMOVUPS, through, rm, 0, 0);
                 Rm::R(through)
@@ -1833,6 +1837,9 @@ impl Asm {
         }
         self.sse_copy(reg, first);
         self.sse_op(o, reg, rm, imm, imm_len);
+    }
+    pub fn is_aligned(&self, m: Mem) -> bool {
+        m.link == Link::Rodata && m.base == RIP && self.rodata_align >= 16 && (m.target as i32 + m.disp) % 16 == 0
     }
     fn sse_copy(&mut self, dst: Reg, src: Reg) {
         if dst != src {

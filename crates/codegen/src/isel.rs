@@ -128,7 +128,7 @@ pub struct Isel<'a, M: Machine> {
     next_block: u32,
     built: Vec<Built>,
     loops: Loops,
-    cfg: Cfg,
+    pub cfg: Cfg,
 }
 
 fn needs_thread(m: &Module, f: &Function) -> bool {
