@@ -667,7 +667,11 @@ impl Verifier<'_> {
             PatKind::Error => self.bad(x.span, "an error pattern"),
             PatKind::Wild => {}
             PatKind::Bind { local, sub } => {
-                self.exact(self.b.locals[local].ty, x.ty, x.span, "a binding");
+                let held = match self.norm(x.ty).kind() {
+                    TyKind::MutRef(of) if !matches!(self.b.locals[local].kind, LocalKind::Var) => of,
+                    _ => x.ty,
+                };
+                self.exact(self.b.locals[local].ty, held, x.span, "a binding");
                 if sub.is_some() {
                     self.pat(sub, x.ty);
                 }
