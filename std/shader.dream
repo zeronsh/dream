@@ -1617,8 +1617,21 @@ fn can_run_near(widths: u32, least: u32, group: u32) -> bool {
 
 @internal
 @inline
+pub fn in_full_groups(count: u32, group: u32) -> usize
+    requires group > 0
+{
+    let rest = count % group
+    if rest == 0 { count as usize } else { count as usize + (group - rest) as usize }
+}
+
+@internal
+@inline
+pub fn least_of(least: [u8]) -> u32 { if least is [n, ..] { n as u32 } else { 0 } }
+
+@internal
+@inline
 pub fn runs_near(code: [u8], least: [u8], group: u32) -> bool {
-    code.len > 0 && can_run_near(widths_near().load(), least[0] as u32, group)
+    code.len > 0 && can_run_near(widths_near().load(), least_of(least), group)
 }
 
 @raw
@@ -2144,7 +2157,7 @@ comptime fn made_near(thing: Code, glue: Code, group: i64, code: str, facts: str
             troubles: text_of(card_made($glue, "near", $(Code.int(group)), "troubles")),
             group: $(Code.int(group)),
             down: 1,
-            least: card_made($glue, "near", $(Code.int(group)), "least")[0] as u32,
+            least: least_of(card_made($glue, "near", $(Code.int(group)), "least")),
             apart: Some($thing.apart)
         }
     }
@@ -2214,7 +2227,7 @@ pub macro kernel(args: Tokens, item: Item) -> Item
         }
     }
     let whole_groups = if is_grouped {
-        quote { count.div_ceil($(Code.int(group as i64))) * $(Code.int(group as i64)) }
+        quote { in_full_groups(given.count, $(Code.int(group as i64))) }
     } else {
         quote { count }
     }
