@@ -1814,7 +1814,7 @@ fn behind_address(p: &Program, t: Ty) -> Option<Ty> {
         _ => None,
     }
 }
-fn parts(p: &Program, t: Ty, f: &mut dyn FnMut(Ty)) {
+pub fn parts(p: &Program, t: Ty, f: &mut dyn FnMut(Ty)) {
     if let Some(x) = behind_address(p, t) {
         return f(x);
     }

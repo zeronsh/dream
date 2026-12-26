@@ -27,9 +27,12 @@ impl<'a> Checker<'a> {
     }
 
     pub fn known_when_shared(&mut self, t: Ty) -> Val {
-        self.known_to_cells(t, true)
+        self.known_to_cells(t, true, false)
     }
-    pub fn known_to_cells(&mut self, t: Ty, only_what_may_leave: bool) -> Val {
+    pub fn kept_by_a_new_cell(&mut self, t: Ty) -> Val {
+        self.known_to_cells(t, true, true)
+    }
+    fn known_to_cells(&mut self, t: Ty, only_what_may_leave: bool, only_what_goes_in: bool) -> Val {
         let mut v = Val::NONE;
         let mut params = vec![];
         for (r, run) in self.runs.iter().enumerate() {
@@ -44,12 +47,19 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let k = self.props(self.b.locals[l].ty);
+            if only_what_goes_in && run.is_none() && k & props::SLOTS != 0 && self.never_goes_into_a_cell(l, t) {
+                continue;
+            }
             let is_callback = run.is_none() && self.is_callback(self.b.locals[l].ty);
             for (slot, bit) in [(OWNED, props::O), (TOP, props::V0), (DEEP, props::V1), (PLACE, props::SLOTS)] {
                 if k & bit == 0 || is_callback && matches!(slot, TOP | PLACE) {
                     continue;
                 }
+                let kept = t;
                 let t = self.token(Token::Param { local: l, slot: slot as u8 });
+                if slot == OWNED && only_what_goes_in && run.is_none() && self.props(kept) & props::LINKS != 0 && self.its_cells_go_into_a_cell(l, kept) {
+                    v.deep = self.union(v.deep, t);
+                }
                 let mask = self.flow.map_or(0, |f| f.result[if slot == OWNED { OWNED } else { DEEP }]);
                 if leaves && only_what_may_leave && self.first_forbidden(t, mask, false).is_some() {
                     continue;
@@ -249,6 +259,7 @@ impl<'a> Checker<'a> {
             return;
         }
         self.shown.fills_cells = true;
+        self.note_put_into_a_cell(&op, v);
         if self.props(op.ty) & props::REFS != 0 && !self.link(&op, v, span) || self.props(op.ty) & props::CHANNELS == 0 {
             return;
         }
@@ -472,6 +483,7 @@ impl<'a> Checker<'a> {
     fn put_behind_a_generic(&mut self, op: &Operand, v: Val, span: Span) {
         let known = self.diags.len();
         self.shown.fills_cells = true;
+        self.note_put_into_a_cell(op, v);
         let v = Val { deep: v.all(&mut self.s.sets), ..Val::NONE };
         for l in self.lenders(op, &[]) {
             if !v.is_none() && self.param_index(l).is_some() && self.diags.len() == known {
@@ -482,6 +494,7 @@ impl<'a> Checker<'a> {
     pub fn puts_in(&mut self, op: &Operand, v: Val, span: Span) -> bool {
         let known = self.diags.len();
         self.shown.fills_cells = true;
+        self.note_put_into_a_cell(op, v);
         if self.props(op.ty) & (props::REFS | props::GENERIC) != 0 && !self.link(op, v, span) {
             return false;
         }
@@ -497,6 +510,7 @@ impl<'a> Checker<'a> {
             return;
         }
         self.shown.fills_cells = true;
+        self.note_put_into_a_cell(&op, v);
         let mut found = Reached::default();
         let held = op.val.all(&mut self.s.sets);
         self.reach_shared(held, &mut found);
@@ -573,7 +587,7 @@ impl<'a> Checker<'a> {
         if !self.diags.is_empty() || of_params {
             return None;
         }
-        let all = self.known_to_cells(t, false).all(&mut self.s.sets);
+        let all = self.known_to_cells(t, false, false).all(&mut self.s.sets);
         let all = self.that_cells_may_keep(homes, all);
         let sets = &self.s.sets;
         sets.get(given).iter().copied().find(|t| sets.get(all).contains(t) && !sets.get(held).contains(t))

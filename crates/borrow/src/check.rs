@@ -230,7 +230,10 @@ pub struct Checker<'a> {
     pub outlived: Option<u32>,
     pub homes: Option<crate::regions::Homes>,
     pub lent_alloc: bool,
+    pub in_cells: InCells,
 }
+
+use crate::in_cells::InCells;
 
 pub const NOT_A_PARAM: u8 = u8::MAX;
 
@@ -360,6 +363,7 @@ impl<'a> Checker<'a> {
             outlived: None,
             homes: None,
             lent_alloc: false,
+            in_cells: InCells::default(),
         }
     }
 

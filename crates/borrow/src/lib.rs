@@ -12,6 +12,7 @@ mod flow;
 mod given;
 mod handlers;
 mod homes;
+mod in_cells;
 mod inner;
 mod jump;
 mod kept;
@@ -45,6 +46,7 @@ use dream_base::par::par_map;
 use dream_thir::reads::{Read, Reads, separately};
 use dream_thir::*;
 use flow::Flows;
+use in_cells::InCells;
 use state::Cell;
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -223,6 +225,7 @@ struct Outcome {
     undisturbed: Undisturbed,
     copied_before: BitSet,
     parts: BitSet,
+    not_assumed: Option<Vec<in_cells::Entered>>,
 }
 #[derive(Clone, Copy, Default)]
 struct Asks {
@@ -239,10 +242,29 @@ fn check_with(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
     if p.fns.get(&def).is_some_and(|f| f.flavor == FnFlavor::Ghost) || p.defs[def].kind == DefKind::Law {
         return Outcome::default();
     }
-    run(Checker::new(p, flows, s, def, b, None), asks)
+    settled(p, def, b, |known| {
+        let mut c = Checker::new(p, flows, s, def, b, None);
+        c.in_cells = known;
+        run(c, asks)
+    })
 }
 fn check_instance(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body, instance: &starts::Instance) -> Vec<Diag> {
-    run(Checker::new(p, flows, s, def, b, Some(instance)), Asks::default()).diags
+    settled(p, def, b, |known| {
+        let mut c = Checker::new(p, flows, s, def, b, Some(instance));
+        c.in_cells = known;
+        run(c, Asks::default())
+    })
+    .diags
+}
+fn settled(p: &Program, def: DefId, b: &Body, mut check: impl FnMut(InCells) -> Outcome) -> Outcome {
+    let mut assumed = (!linear::is_by_hand(p, def, b)).then(Vec::new);
+    loop {
+        let found = check(InCells::assuming(assumed));
+        match found.not_assumed {
+            None => return found,
+            more => assumed = more,
+        }
+    }
 }
 fn run(mut c: Checker<'_>, asks: Asks) -> Outcome {
     let b = c.b;
@@ -281,5 +303,5 @@ fn run(mut c: Checker<'_>, asks: Asks) -> Outcome {
     c.announce();
     c.check_clauses_that_nothing_keeps();
     c.warn_unused();
-    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, shown: c.shown, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before), parts: c.parts.that_stay() }
+    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, shown: c.shown, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before), parts: c.parts.that_stay(), not_assumed: c.in_cells.not_assumed() }
 }

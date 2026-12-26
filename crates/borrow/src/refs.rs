@@ -40,6 +40,7 @@ impl<'a> Checker<'a> {
         }
         self.shown.fills_cells = true;
         self.shown.links = true;
+        self.note_put_into_a_cell(op, v);
         let v = match op.place {
             Some(pl) if pl.root != NOWHERE => self.taken_out(v, pl.root),
             _ => v,

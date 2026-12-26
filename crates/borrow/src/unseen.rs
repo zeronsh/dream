@@ -10,7 +10,7 @@ use dream_sema::resolve::candidates;
 use dream_thir::reads::{Read, note};
 use dream_thir::*;
 
-fn is_open(t: Ty) -> bool {
+pub fn is_open(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Any(_) | TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..))
 }
 

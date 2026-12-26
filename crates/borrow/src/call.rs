@@ -916,6 +916,7 @@ impl<'a> Checker<'a> {
         let cx = &Site { texts: shows_only_what_it_holds(t), ..*cx };
         let mut slot = |i: usize, bit: u32| if k & bit != 0 { self.gather(sink[i], i, k & props::SHARED_OWNERS != 0, cx, places, seen.as_deref().filter(|_| i != OWNED)) } else { Set::EMPTY };
         let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY };
+        let v = if k & props::REFS != 0 { self.out_of_cells(v, sink[OWNED], t, cx.first) } else { v };
         let v = if k & props::VIEWS_BEHIND == 0 { Val { deep: self.regions(v.deep), ..v } } else { v };
         let v = if v.top.is_empty() && v.deep.is_empty() || flow::holds_callable(self.p, self.sig.map_or(&Generics::default(), |s| &s.generics), t) { v } else { self.without_callables(v) };
         let v = if self.s.tokens.has_ties() { self.without_ties(v, k) } else { v };
@@ -1159,6 +1160,7 @@ impl<'a> Checker<'a> {
                 self.service_views(s.subst(targs));
             }
         }
+        self.note_moved_between_cells(callee, first);
         let writes = (first..self.pending.len()).any(|i| self.pending[i].mode == Mode::Mut && self.pending[i].place.is_some());
         let shares = (first..self.pending.len()).any(|i| self.props(self.pending[i].ty) & (props::REFS | props::CHANNELS) != 0);
         let fails = match self.b.exprs[e].kind {
@@ -1269,7 +1271,7 @@ impl<'a> Checker<'a> {
         let makes_none = k & props::CHANNELS != 0 && matches!(callee, Callee::Fn { .. }) && !sig.is_none_or(may_make);
         if tells_all || makes_none {
         } else if k & props::SHARED != 0 && k & props::O != 0 && !matches!(t.kind(), TyKind::Opaque(..)) {
-            let mut known = self.known_when_shared(t);
+            let mut known = self.kept_by_a_new_cell(t);
             if k & props::CHANNELS == 0 {
                 known.deep = self.kept_in_cells_of(ok.owned, known.deep);
             }
@@ -1450,7 +1452,7 @@ impl<'a> Checker<'a> {
         self.with_what_cells_may_get(v, t)
     }
     pub fn with_what_cells_may_get(&mut self, v: Val, t: Ty) -> Val {
-        let known = self.known_when_shared(t);
+        let known = self.kept_by_a_new_cell(t);
         let known = self.union(known.deep, known.owned);
         let cells = v.all(&mut self.s.sets);
         let of_params = !cells.is_empty() && self.are_of_params(cells);
@@ -2340,6 +2342,7 @@ impl<'a> Checker<'a> {
         let all = self.collect(base);
         let t = self.ty(e);
         if op == RefPlace {
+            let first = self.behind_a_cell(first, self.ty(list[0]), content_of(t));
             return self.mask(Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY }, content_of(t));
         }
         let v = match op {

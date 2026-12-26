@@ -1,0 +1,50 @@
+use std.refs.{Cells, Ref}
+use std.alloc.Heap
+
+struct Node {
+    name: str,
+    next: Ref<Node>?,
+}
+
+fn push(list: Ref<Node> from (name, Alloc), name: str, log: Ref<Node>) -> usize
+    needs Alloc
+{
+    list.next = Some(Ref.new(Node { name, next: list.next }))
+    log.name.len
+}
+
+fn fill(c: Ref<Ref<str>> from (text, Alloc), text: str, other: Ref<str>) -> usize
+    needs Alloc
+{
+    c.set(Ref.new(text))
+    other.get().len
+}
+
+fn put_through(c: Ref<str> from text, text: str)
+    needs Alloc
+{
+    let own = Ref.new(Ref.new("x"))
+    own.set(c)
+    own.get().set(text)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let list = Ref.new(Node { name: "first", next: None })
+    let c = Ref.new(Ref.new("empty"))
+    var n = 0
+    let log = Ref.new(Node { name: "a log", next: None })
+    n += push(list, "second", log)
+    n += push(list, "third", log)
+    n += fill(c, "filled", Ref.new("beside"))
+    var at = Some(list)
+    while at is Some(node) {
+        Out.println(node.name)
+        at = node.next
+    }
+    let plain = Ref.new("before")
+    put_through(plain, "after")
+    Out.println("{n} {c.get().get()} {plain.get()}")
+}

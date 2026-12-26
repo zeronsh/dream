@@ -1,0 +1,97 @@
+use std.refs.{Cells, Ref}
+
+struct Shelf {
+    name: str,
+    side: Ref<str>,
+}
+
+struct Two {
+    a: Ref<str>,
+    b: Ref<str>,
+}
+
+fn filled_and_put_in(c: Ref<str>, text: str)
+    needs Alloc
+{
+    let own = Ref.new(Ref.new("x"))
+    own.set(c)
+    own.get().set(text)
+}
+
+fn made_with_it(c: Ref<str>, text: str)
+    needs Alloc
+{
+    let own = Ref.new(c)
+    own.get().set(text)
+}
+
+fn in_a_field(c: Ref<str>, text: str)
+    needs Alloc
+{
+    let own = Ref.new(Shelf { name: "x", side: Ref.new("y") })
+    own.side = c
+    own.side.set(text)
+}
+
+fn in_an_option(c: Ref<str>, text: str)
+    needs Alloc
+{
+    let own: Ref<Ref<str>?> = Ref.new(None)
+    own.set(Some(c))
+    if own.get() is Some(found) { found.set(text) }
+}
+
+fn by_another_name(c: Ref<str>, text: str)
+    needs Alloc
+{
+    let own = Ref.new(Ref.new("x"))
+    let same = own
+    own.set(c)
+    same.get().set(text)
+}
+
+fn of_a_struct(two: Two, text: str)
+    needs Alloc
+{
+    let own = Ref.new(Ref.new("x"))
+    own.set(two.b)
+    own.get().set(text)
+}
+
+fn of_a_slice(all: [Ref<str>], text: str)
+    needs Alloc
+{
+    let own = Ref.new(Ref.new("x"))
+    own.set(all[0])
+    own.get().set(text)
+}
+
+fn of_a_callback(give: fn() -> Ref<str>, text: str)
+    needs Alloc
+{
+    let own = Ref.new(Ref.new("x"))
+    own.set(give())
+    own.get().set(text)
+}
+
+struct Maker {
+    make: move fn() -> Ref<str>,
+}
+
+fn of_a_callback_in_a_field(maker: Maker, text: str)
+    needs Alloc
+{
+    let own = Ref.new(Ref.new("x"))
+    own.set(maker.make())
+    own.get().set(text)
+}
+
+fn of_a_callback_that_is_taken(move give: move fn() -> Ref<str>, text: str)
+    needs Alloc
+{
+    let own = Ref.new(Ref.new("x"))
+    own.set(give())
+    own.get().set(text)
+}
+
+fn main() {}

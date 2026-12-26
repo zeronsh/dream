@@ -1,0 +1,81 @@
+error[E0505]: this stores a view from `text` in `c`, which the caller keeps
+  --> tests/fail/a_cell_of_the_caller_in_a_cell_of_ones_own.dream:18:5
+   |
+18 |     own.get().set(text)
+   |     ^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn filled_and_put_in(c: Ref<str> from text, text: str)
+
+error[E0505]: this stores a view from `text` in `c`, which the caller keeps
+  --> tests/fail/a_cell_of_the_caller_in_a_cell_of_ones_own.dream:25:5
+   |
+25 |     own.get().set(text)
+   |     ^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn made_with_it(c: Ref<str> from text, text: str)
+
+error[E0505]: this stores a view from `text` in `c`, which the caller keeps
+  --> tests/fail/a_cell_of_the_caller_in_a_cell_of_ones_own.dream:33:5
+   |
+33 |     own.side.set(text)
+   |     ^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn in_a_field(c: Ref<str> from text, text: str)
+
+error[E0505]: this stores a view from `text` in `c`, which the caller keeps
+  --> tests/fail/a_cell_of_the_caller_in_a_cell_of_ones_own.dream:41:35
+   |
+41 |     if own.get() is Some(found) { found.set(text) }
+   |                                   ^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn in_an_option(c: Ref<str> from text, text: str)
+
+error[E0505]: this stores a view from `text` in `c`, which the caller keeps
+  --> tests/fail/a_cell_of_the_caller_in_a_cell_of_ones_own.dream:50:5
+   |
+50 |     same.get().set(text)
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn by_another_name(c: Ref<str> from text, text: str)
+
+error[E0505]: this stores a view from `text` in `two`, which the caller keeps
+  --> tests/fail/a_cell_of_the_caller_in_a_cell_of_ones_own.dream:58:5
+   |
+58 |     own.get().set(text)
+   |     ^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of `two`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn of_a_struct(two: Two from text, text: str)
+
+error[E0505]: this stores a view from `text` in `all`, which the caller keeps
+  --> tests/fail/a_cell_of_the_caller_in_a_cell_of_ones_own.dream:66:5
+   |
+66 |     own.get().set(text)
+   |     ^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of `all`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn of_a_slice(all: [Ref<str>] from text, text: str)
+
+error[E0505]: this stores a view from `text` in `give`, which the caller keeps
+  --> tests/fail/a_cell_of_the_caller_in_a_cell_of_ones_own.dream:74:5
+   |
+74 |     own.get().set(text)
+   |     ^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of `give`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn of_a_callback(give: (fn() -> Ref<str>) from text, text: str)
+
+error[E0505]: this stores a view from `text` in `maker`, which the caller keeps
+  --> tests/fail/a_cell_of_the_caller_in_a_cell_of_ones_own.dream:86:5
+   |
+86 |     own.get().set(text)
+   |     ^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of `maker`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn of_a_callback_in_a_field(maker: Maker from text, text: str)
+
+error[E0505]: this stores a view from `text` in `give`, which the caller keeps
+  --> tests/fail/a_cell_of_the_caller_in_a_cell_of_ones_own.dream:94:5
+   |
+94 |     own.get().set(text)
+   |     ^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of `give`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn of_a_callback_that_is_taken(move give: (move fn() -> Ref<str>) from text, text: str)
+
+10 errors; `dream explain E0505` tells more
