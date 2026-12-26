@@ -36,9 +36,6 @@ pub struct Solver {
 }
 
 impl Solver {
-    pub fn new() -> Solver {
-        Solver { bump: 1.0, ..Solver::default() }
-    }
     pub fn again(mut self) -> Solver {
         let watched = self.value.len() * 2;
         self.watches[..watched].iter_mut().for_each(Vec::clear);
@@ -353,7 +350,7 @@ mod tests {
             let clauses: Vec<Vec<Lit>> = (0..r.range(1, 40)).map(|_| (0..r.range(1, 3)).map(|_| r.below(2 * n) as Lit).collect()).collect();
             let holds = |bits: u32| clauses.iter().all(|c| c.iter().any(|l| (bits >> (l / 2) & 1) ^ (l & 1) == 1));
             let expect = (0..1 << n).any(holds);
-            let mut s = Solver::new();
+            let mut s = Solver::default().again();
             (0..n).for_each(|_| {
                 s.var();
             });
@@ -368,7 +365,7 @@ mod tests {
 
     #[test]
     fn pigeons() {
-        let mut s = Solver::new();
+        let mut s = Solver::default().again();
         let v: Vec<Vec<Lit>> = (0..6).map(|_| (0..5).map(|_| s.var()).collect()).collect();
         v.iter().for_each(|p| s.add(p));
         for h in 0..5 {
