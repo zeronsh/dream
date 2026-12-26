@@ -1,0 +1,65 @@
+error[E0103]: `first_place` is internal to std
+ --> tests/fail/a_handler_does_not_open_what_its_service_closes.dream:7:46
+  |
+7 | fn first<T: Eq>(a: T, all: [T]) -> usize { a.first_place(all) }
+  |                                              ^^^^^^^^^^^
+
+error[E0103]: `forget` works on raw memory
+  --> tests/fail/a_handler_does_not_open_what_its_service_closes.dream:12:23
+   |
+12 |     SharedArena.new().forget(4096, 8192)
+   |                       ^^^^^^
+   = only a module that begins with the line `@trusted` may use it
+
+error[E0103]: `forget` works on raw memory
+  --> tests/fail/a_handler_does_not_open_what_its_service_closes.dream:13:13
+   |
+13 |     Heap {}.forget(4096, 8192)
+   |             ^^^^^^
+   = only a module that begins with the line `@trusted` may use it
+
+error[E0103]: `forget` works on raw memory
+  --> tests/fail/a_handler_does_not_open_what_its_service_closes.dream:14:20
+   |
+14 |     Arena.new(100).forget(4096, 8192)
+   |                    ^^^^^^
+   = only a module that begins with the line `@trusted` may use it
+
+error[E0103]: `forget` works on raw memory
+  --> tests/fail/a_handler_does_not_open_what_its_service_closes.dream:15:11
+   |
+15 |     Alloc.forget(4096, 8192)
+   |           ^^^^^^
+   = only a module that begins with the line `@trusted` may use it
+
+error[E0103]: `relent` is internal to std
+  --> tests/fail/a_handler_does_not_open_what_its_service_closes.dream:16:18
+   |
+16 |     OsSignals {}.relent(4096)
+   |                  ^^^^^^
+
+error[E0103]: `unguessable` is internal to std
+  --> tests/fail/a_handler_does_not_open_what_its_service_closes.dream:17:26
+   |
+17 |     let number = OsFs {}.unguessable()
+   |                          ^^^^^^^^^^^
+
+error[E0103]: `first_place` is internal to std
+  --> tests/fail/a_handler_does_not_open_what_its_service_closes.dream:18:21
+   |
+18 |     let place = "a".first_place(["a"])
+   |                     ^^^^^^^^^^^
+
+error[E0103]: `first_place` is internal to std
+  --> tests/fail/a_handler_does_not_open_what_its_service_closes.dream:19:31
+   |
+19 |     let mine = Mine { at: 1 }.first_place([Mine { at: 1 }])
+   |                               ^^^^^^^^^^^
+
+error[E0103]: `first_place` is internal to std
+  --> tests/fail/a_handler_does_not_open_what_its_service_closes.dream:20:20
+   |
+20 |     let named = Eq.first_place(1, [1])
+   |                    ^^^^^^^^^^^
+
+10 errors; `dream explain E0103` tells more

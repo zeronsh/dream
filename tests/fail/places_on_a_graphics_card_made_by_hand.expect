@@ -5,6 +5,13 @@ error[E0103]: `read_on_card` works on raw memory
    |        ^^^^^^^^^^^^
    = only a module that begins with the line `@trusted` may use it
 
+error[E0103]: `read_on_card` works on raw memory
+  --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:10:47
+   |
+10 |     fn read_on_card(self) -> Place { self.all.read_on_card() }
+   |                                               ^^^^^^^^^^^^
+   = only a module that begins with the line `@trusted` may use it
+
 error[E0103]: `count_on_card` works on raw memory
   --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:11:8
    |
@@ -119,4 +126,4 @@ error[E0103]: only std can build `Seats` from its fields
    |                               ^^^^^
    = use one of its functions, such as `new`
 
-17 errors; `dream explain E0103` tells more
+18 errors; `dream explain E0103` tells more
