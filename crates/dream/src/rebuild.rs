@@ -580,6 +580,10 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
         let in_region = |d: &Diag| taken.regions.iter().any(|r| r.lo <= d.span.lo && (d.span.lo < r.hi || d.span.lo == r.hi && before.files.iter().any(|f| f.base + f.text.len() as u32 == r.hi)));
         found.parsed.retain(|d| !in_region(d));
         found.parsed.extend(std::mem::take(&mut taken.parsed));
+        let owned = [&found.headers, &found.checked, &found.borrowed, &found.proven].into_iter().flatten().map(|d| &d.1);
+        if found.parsed.iter().chain(&found.expanded).chain(owned).any(|d| state.loaded.sources.would_add_a_use_elsewhere(d)) {
+            return None;
+        }
         if must_see_everything(&state.loaded.sources.unread, found) {
             return None;
         }

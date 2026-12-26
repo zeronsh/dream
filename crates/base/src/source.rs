@@ -301,6 +301,14 @@ impl SourceMap {
         let (at, end) = (self.unsettled(file.base + at as u32), file.end_of_line());
         d.insert_before(Span::new(at, at + 1), format!("use {path}{end}{}", if is_use { "" } else { end }))
     }
+    pub fn would_add_a_use_elsewhere(&self, d: &Diag) -> bool {
+        d.fix.iter().filter(|(at, new)| at.lo == at.hi && new.starts_with("use ")).any(|(at, new)| {
+            let at = self.settled(at.lo);
+            let Some(file) = self.file_of(at).map(|f| self.file(f)) else { return true };
+            let (place, is_use) = SourceFile { text: self.whole_text(file).clone(), ..file.clone() }.place_of_uses();
+            file.base + place as u32 != at || new.trim_end_matches(['\r', '\n']).len() + file.end_of_line().len() * if is_use { 1 } else { 2 } != new.len()
+        })
+    }
     pub fn writer(&self, position: u32) -> Option<FileId> {
         let mut at = position;
         while let Some(f) = self.fragment_of(at) {

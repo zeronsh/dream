@@ -1102,6 +1102,26 @@ fn a_place_of_nobody_that_is_lent_and_an_index_that_changes_what_is_assigned_are
 }
 
 #[test]
+fn what_a_missing_import_would_be_written_before_is_told_as_in_a_clean_build() {
+    let dir = fresh("edits-place-of-an-import");
+    let of_a_header = "fn main()\n    needs Out, Users\n{\n    Out.println(\"a\")\n}\n";
+    let of_a_body = "fn main()\n    needs Out\n{\n    let all: HashMap<u32, u32>? = none\n    Out.println(\"a\")\n}\n";
+    let heads = ["// one\n\n", "*/ one\n\n", "// one\n\n", "// one\n", "// one\n\n// two\n", "/* one */\n\n", "", "use std.math\n\n", "// one\n\nuse std.math\n\n", "// one\n\n"];
+    for text in [of_a_header, of_a_body] {
+        for (i, head) in heads.iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), format!("{head}{text}"))]);
+            let mut again = command(&COMPILER, &dir, &[]);
+            again.env("DREAM_REFRESH", "always");
+            let (clean, reused) = (build(&dir, MODES[2], "--no-cache", "clean"), build_with(again, &dir, MODES[2], "--cache=store", "program"));
+            assert!(clean.code == Some(1), "{}", clean.describe());
+            assert!(reused == clean, "step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_trait_that_gains_and_loses_an_impl_that_waits_is_built_as_in_a_clean_build() {
     let dir = fresh("edits-impls-that-wait");
     let trusted = |name: &str| std::fs::read_to_string(repository().join("tests/programs/trusted/coroutines_that_wait_behind_any").join(name)).unwrap();
