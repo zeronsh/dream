@@ -19,7 +19,7 @@ error[E0505]: this stores a view from `v` in `v`, which the caller keeps
    |
 25 |     for i in 0..3 { into.push(give(v)) }
    |                               ^^^^^^^
-   = the signature has to say it: `from v` after the type of `v`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a caller cannot see that one part of `v` is stored in another: write `mut v`, or take the two as parameters of their own; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
    = `any Shown` may hide something that is shared, which would keep this: `trait Shown: Owned` says that it never does
    = a `A` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Shown` and borrows
 

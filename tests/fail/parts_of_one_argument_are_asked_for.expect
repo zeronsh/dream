@@ -80,21 +80,21 @@ error[E0505]: this stores a view from `s` in `s`, which the caller keeps
    |
 62 | fn of_a_bound<S: Gives>(s: S) { pair((s.first(), s.other())) }
    |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = a caller cannot see that one part of `s` is stored in another: take the two as parameters of their own; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a caller cannot see that one part of `s` is stored in another: write `mut s`, or take the two as parameters of their own; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0505]: this stores a view from `s` in `s`, which the caller keeps
   --> tests/fail/parts_of_one_argument_are_asked_for.dream:63:52
    |
 63 | fn of_two_bounds<S: Gives, T: Gives>(s: S, t: T) { pair((s.first(), t.other())) }
    |                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = a caller cannot see that one part of `s` is stored in another: take the two as parameters of their own; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a caller cannot see that one part of `s` is stored in another: write `mut s`, or take the two as parameters of their own; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0505]: this stores a view from `s` in `s`, which the caller keeps
   --> tests/fail/parts_of_one_argument_are_asked_for.dream:64:27
    |
 64 | fn of_any(s: any Gives) { pair((s.first(), s.other())) }
    |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = a caller cannot see that one part of `s` is stored in another: take the two as parameters of their own; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a caller cannot see that one part of `s` is stored in another: write `mut s`, or take the two as parameters of their own; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0520]: this puts memory of a service in a cell behind a `(Ref<Node>, Ref<Node>)`, and both may not live equally long
   --> tests/fail/parts_of_one_argument_are_asked_for.dream:65:31

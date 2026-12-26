@@ -2058,6 +2058,9 @@ impl<'a> Checker<'a> {
             }
         }
         let checked_at_the_end = self.kind_of(l.0) == Some(LocalKind::Param(Mode::Mut));
+        if checked_at_the_end && !in_closure && [v.owned, v.top, v.deep].iter().any(|set| self.s.sets.get(*set).iter().any(|t| matches!(self.s.tokens.all[*t as usize], Token::Param { local, .. } if local == l))) && self.must_be_mut_to_link(self.b.locals[l].ty) {
+            self.mutated.insert(l.0 as usize);
+        }
         let of_handler = !in_closure && self.is_handler_self(l);
         let any = (sink[TOP] | sink[DEEP]) & !PARAMETRIC | sink[TOP] & sink[DEEP] & PARAMETRIC | if own < flow::MAX_PARAMS { source(own, OWNED) } else { 0 };
         let home = if in_closure && self.props(self.b.locals[l].ty) & props::GROWS != 0 { self.alloc_region() } else { Set::EMPTY };
@@ -2083,6 +2086,9 @@ impl<'a> Checker<'a> {
                 return self.report_stored(*t, l, if is_owned { OWNED } else { DEEP }, span);
             }
         }
+    }
+    fn must_be_mut_to_link(&mut self, t: Ty) -> bool {
+        self.props(t) & props::GENERIC != 0 || flow::leads_to_one(self.p, t, &|t| matches!(t.kind(), TyKind::Any(_)))
     }
     fn is_of_a_closure_inside(&self, t: u32, r: usize) -> bool {
         if r + 1 == self.runs.len() {
