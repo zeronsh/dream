@@ -262,3 +262,30 @@ test "a variable that holds memory of one Alloc and then of another" {
     provide Alloc = Heap {}
     expect of_one_and_then_of_another(1) + of_one_and_then_of_another(2) == 3
 }
+
+fn apart<T>(run: once fn() -> T) -> T { run() }
+
+fn a_closure_that_gives_of_either(n: usize) -> usize
+    needs Alloc
+{
+    let outer = numbers(n)
+    provide Alloc = Heap {}
+    let either = apart(|| if n == 1 { move outer } else { numbers(n) })
+    either.len
+}
+
+fn nobody_names_what_is_of_either(n: usize) -> usize
+    needs Alloc
+{
+    var names = [text(n)]
+    provide Alloc = Heap {}
+    if n == 1 { names[0] = text(n + 1) }
+    let _ = take(mut names[0])
+    names.len
+}
+
+test "of either Alloc" {
+    provide Alloc = Heap {}
+    expect a_closure_that_gives_of_either(1) + a_closure_that_gives_of_either(2) == 4
+    expect nobody_names_what_is_of_either(1) + nobody_names_what_is_of_either(2) == 2
+}

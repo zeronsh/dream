@@ -2,7 +2,6 @@ $ check --leaks stays.dream
 stays.dream:24:16: warning W0526: the memory of this text is not given back to the `Heap` before that ends
   also at 25:23, 26:28, 28:17, 34:14
 stays.dream:40:17: warning W0526: the memory of this `Ref<Link>` is not given back to the `Heap` before that ends
-stays.dream:53:9: warning W0526: the memory of what is ignored here, a `Option<String>`, is not given back to the `Heap` before that ends
 stays.dream:60:12: warning W0526: what `leak` may make for this `[String]` is not given back to the `Heap` before that ends
 stays.dream:71:28: warning W0526: the memory of `a`, a `String`, is not given back to the `Heap` before that ends
 stays.dream:71:57: warning W0526: the memory of `b`, a `String`, is not given back to the `Heap` before that ends
@@ -14,12 +13,14 @@ stays.dream:135:9: warning W0526: the memory of what `a` gets here, a `String`, 
 stays.dream:140:13: warning W0526: the memory of what `b` gets here, a `String`, is not given back to the `Heap` before that ends
 stays.dream:158:5: warning W0526: what the items of this list own, each a `String`, is not given back to the `Heap` before that ends
   also at 160:11, 170:5
-20 warnings
+stays.dream:255:9: warning W0526: the memory of `both`, a `Vec<usize>`, is not given back to the `Heap` before that ends
+stays.dream:273:9: warning W0526: the memory of `either`, a `Vec<usize>`, is not given back to the `Heap` before that ends
+stays.dream:280:9: warning W0526: the memory of `names`, a `[String; 1]`, is not given back to the `Heap` before that ends
+22 warnings
 --- exit status 0
 $ check stays.dream
 stays.dream:24:16: warning W0526: the memory of this text is not given back to the `Heap` before that ends
   also at 25:23, 26:28, 28:17, 34:14
-stays.dream:53:9: warning W0526: the memory of what is ignored here, a `Option<String>`, is not given back to the `Heap` before that ends
 stays.dream:60:12: warning W0526: what `leak` may make for this `[String]` is not given back to the `Heap` before that ends
 stays.dream:71:28: warning W0526: the memory of `a`, a `String`, is not given back to the `Heap` before that ends
 stays.dream:71:57: warning W0526: the memory of `b`, a `String`, is not given back to the `Heap` before that ends
@@ -27,7 +28,10 @@ stays.dream:135:9: warning W0526: the memory of what `a` gets here, a `String`, 
 stays.dream:140:13: warning W0526: the memory of what `b` gets here, a `String`, is not given back to the `Heap` before that ends
 stays.dream:158:5: warning W0526: what the items of this list own, each a `String`, is not given back to the `Heap` before that ends
   also at 160:11
-13 warnings
+stays.dream:255:9: warning W0526: the memory of `both`, a `Vec<usize>`, is not given back to the `Heap` before that ends
+stays.dream:273:9: warning W0526: the memory of `either`, a `Vec<usize>`, is not given back to the `Heap` before that ends
+stays.dream:280:9: warning W0526: the memory of `names`, a `[String; 1]`, is not given back to the `Heap` before that ends
+15 warnings
 --- exit status 0
 $ test stays.dream
 FAILED texts nobody owns
@@ -38,8 +42,6 @@ FAILED texts nobody owns
   stays.dream:34: 1 block made here and never given back, 9 bytes
 FAILED what others can know
   stays.dream:40: 1 block made here and never given back, 24 bytes
-FAILED under another heap
-  stays.dream:10: 1 block made here and never given back, 19 bytes
 FAILED a list that is let go of
   stays.dream:10: 2 blocks made here and never given back, 38 bytes
   stays.dream:16: 1 block made here and never given back, 48 bytes
@@ -53,5 +55,13 @@ FAILED what a closure puts where something was taken
   stays.dream:10: 2 blocks made here and never given back, 38 bytes
 FAILED a list that is freed while texts lie in it
   stays.dream:10: 4 blocks made here and never given back, 76 bytes
-5 passed, 9 failed
+FAILED a variable that holds memory of one Alloc and then of another
+  stays.dream:176: 1 block made here and never given back, 16 bytes
+  stays.dream:176: 1 block made here and never given back, 16 bytes
+FAILED of either Alloc
+  stays.dream:176: 1 block made here and never given back, 16 bytes
+  stays.dream:10: 1 block made here and never given back, 19 bytes
+  stays.dream:10: 1 block made here and never given back, 19 bytes
+  stays.dream:176: 2 blocks made here and never given back, 32 bytes
+6 passed, 10 failed
 --- exit status 1

@@ -574,6 +574,12 @@ impl<'a> Checker<'a> {
     pub fn takes_no_memory(&self, c: ClosureId) -> bool {
         self.b.closures[c].captures.is_empty() && self.b.closures[c].needs.is_empty()
     }
+    fn home_of_what_it_gives(&self, op: &Operand) -> Set {
+        match self.closure_in(op.expr).map(|(c, _)| self.made_by[c.0 as usize]) {
+            Some(home) if !home.is_empty() => home,
+            _ => op.val.home,
+        }
+    }
     pub fn closure_in(&self, e: ExprId) -> Option<(ClosureId, bool)> {
         match self.b.exprs[e].kind {
             ExprKind::Closure(c) => Some((c, false)),
@@ -1275,7 +1281,10 @@ impl<'a> Checker<'a> {
             ok = self.join(ok, known);
         }
         if k & (props::GROWS | props::HOLDS_RUNS) != 0 {
-            let of_result = makers.as_ref().map_or(homes, |all| all.iter().fold(Set::EMPTY, |a, op| self.union(a, op.val.home)));
+            let of_result = makers.as_ref().map_or(homes, |all| all.iter().fold(Set::EMPTY, |a, op| {
+                let home = self.home_of_what_it_gives(op);
+                self.union(a, home)
+            }));
             ok.home = self.union(ok.home, of_result);
         }
         if fails_with_views && self.props(fails) & (props::GROWS | props::HOLDS_RUNS) != 0 {
@@ -1838,6 +1847,7 @@ impl<'a> Checker<'a> {
             self.stateful.insert(c.0 as usize);
         }
         let produced = self.outside_closure(value, c);
+        self.made_by[c.0 as usize] = produced.home;
         let error = self.outside_closure(error, c);
         for k in 0..self.served.len() {
             let (user, service) = self.served[k];

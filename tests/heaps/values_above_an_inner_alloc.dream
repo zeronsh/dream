@@ -729,3 +729,81 @@ test "lost in turns" {
     provide Alloc = Heap {}
     expect lost_in_turns(1) + lost_in_turns(2) + lost_in_turns(3) > 0
 }
+
+fn apart<T>(run: once fn() -> T) -> T { run() }
+
+fn nobody_names(n: usize) -> usize
+    needs Alloc
+{
+    var held = texts(n)
+    var more = word(n)
+    provide Alloc = Heap {}
+    let _ = held.pop()
+    take(mut more.parts)
+    if n > 1 { held.pop() }
+    let _ = take(mut more.name)
+    let _ = text(n)
+    held.len
+}
+
+fn nobody_names_in_a_turn(n: usize) -> usize
+    needs Alloc
+{
+    var held: Vec<String> = [text(n), text(n + 1), text(n + 2), text(n + 3)]
+    for i in 0..n {
+        provide Alloc = Arena {}
+        let own = text(i)
+        if own.len % 2 == 0 { continue }
+        held.pop()
+    }
+    held.len + 1
+}
+
+fn a_closure_gives(n: usize) -> usize
+    needs Alloc
+{
+    let held = texts(n)
+    let more = word(n)
+    let third = text(n)
+    provide Alloc = Heap {}
+    var all = apart(|| move held)
+    let named = apart(|| move more)
+    apart(|| move third)
+    all = texts(n + 1)
+    all.len + named.parts.len
+}
+
+fn closures_give_of_three(n: usize) -> usize
+    needs Alloc
+{
+    let first = texts(n)
+    provide Alloc = Heap {}
+    let second = texts(n + 1)
+    provide Alloc = Heap {}
+    let third = texts(n + 2)
+    let a = apart(|| move first)
+    let b = apart(|| move second)
+    let c = apart(|| move third)
+    let again = apart(|| move b)
+    a.len + again.len + c.len
+}
+
+test "nobody names" {
+    provide Alloc = Heap {}
+    expect nobody_names(1) + nobody_names(2) == 1
+}
+
+test "nobody names in a turn" {
+    provide Alloc = Heap {}
+    expect nobody_names_in_a_turn(1) + nobody_names_in_a_turn(3) > 2
+}
+
+test "a closure gives" {
+    provide Alloc = Heap {}
+    expect a_closure_gives(1) + a_closure_gives(2) == 8
+}
+
+test "closures give of three" {
+    provide Alloc = Heap {}
+    expect closures_give_of_three(1) == 6
+}

@@ -61,6 +61,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.frames[self.fr].env = env;
         frees.then_some(of)
     }
+    pub fn env_of_the_unnamed(&mut self, e: ExprId, lay: Lay) -> Option<u32> {
+        let whose = self.homes_here().as_ref().as_ref()?.whose_made(e)?;
+        let of = self.env_with(whose)?;
+        let env = std::mem::replace(&mut self.frames[self.fr].env, of);
+        let frees = self.frees_here() && !self.is_seen_by_a_pointer(e) && self.cx.owns(lay.ty) != Owns::Nothing;
+        self.frames[self.fr].env = env;
+        frees.then_some(of)
+    }
+    pub fn beside<R>(&mut self, of: Option<u32>, run: impl FnOnce(&mut Self) -> R) -> R {
+        let env = self.frames[self.fr].env;
+        self.frames[self.fr].env = of.unwrap_or(env);
+        let r = run(self);
+        self.frames[self.fr].env = env;
+        r
+    }
     pub fn beside_its_alloc<R>(&mut self, l: LocalId, run: impl FnOnce(&mut Self) -> R) -> Option<R> {
         let of = self.env_of(l)?;
         let env = std::mem::replace(&mut self.frames[self.fr].env, of);
@@ -437,7 +452,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         });
     }
     pub fn is_left_to_us(&mut self, e: ExprId, lay: Lay, loose: usize) -> bool {
-        !self.b.dead() && self.loose.len() == loose && self.loose_whole(e).is_none() && self.is_ours(e, lay) && !self.is_part_of_what_goes_later(e)
+        self.is_left(e, loose) && self.is_ours(e, lay)
+    }
+    pub fn is_left(&self, e: ExprId, loose: usize) -> bool {
+        !self.b.dead() && self.loose.len() == loose && self.loose_whole(e).is_none() && !self.is_part_of_what_goes_later(e)
     }
     fn is_part_of_what_goes_later(&self, e: ExprId) -> bool {
         let whole = self.owner_of_part(e);

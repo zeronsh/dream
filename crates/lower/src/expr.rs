@@ -1541,7 +1541,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     let p = s.eval(e, None);
                     let l = s.lay_of(e);
                     if !s.b.dead() && !s.is_place(e) {
-                        if s.is_ours(e, l) { s.dispose_of(p, l) } else { s.tell_kept(s.body().exprs[e].span, "what is ignored here", l.ty) }
+                        let of = s.env_of_the_unnamed(e, l);
+                        if of.is_some() || s.is_ours(e, l) {
+                            s.beside(of, |s| s.dispose_of(p, l));
+                        } else if s.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(e)) {
+                            s.tell_kept(s.body().exprs[e].span, "what is ignored here", l.ty);
+                        } else {
+                            s.beside_an_alloc_that_takes_back(|s| s.tell_kept(s.body().exprs[e].span, "what is ignored here", l.ty));
+                        }
                     }
                     Self::unit()
                 });
@@ -1559,14 +1566,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         let p = s.apart_from_what_comes(mode, p, l);
                         let adopts = s.adopts(init, mode, p) || s.lies_still(pat, init, l);
                         if !s.b.dead() {
-                            let ours = adopts && s.is_left_to_us(init, l, loose);
+                            let of = if s.is_left(init, loose) && adopts { s.env_of_the_unnamed(init, l) } else { None };
+                            let ours = of.is_some() || adopts && s.is_left_to_us(init, l, loose);
                             let p = if ours { s.settle(p, l) } else { p };
                             s.bind(pat, p, l, adopts, &[]);
                             s.note_emptied(pat);
                             if mode == Mode::Mut {
                                 s.name_a_place(pat, init, false);
                             }
-                            s.drop_unbound(ours, pat, p, l, &[]);
+                            s.beside(of, |s| s.drop_unbound(ours, pat, p, l, &[]));
                         }
                         return Self::unit();
                     }
