@@ -2,6 +2,7 @@ mod common;
 
 use common::cases::*;
 use common::modes;
+use dream_base::par::par_map;
 use std::path::{Path, PathBuf};
 
 const UNFINISHED: &str = "not part of this compiler yet";
@@ -272,6 +273,22 @@ fn every_proof_holds_before_an_independent_checker() {
     });
 }
 
+fn modules_that_fail_together(mode: &str) -> Vec<PathBuf> {
+    let modules = cases("std", "dream", false);
+    let texts: Vec<String> = modules.iter().map(|m| std::fs::read_to_string(m).unwrap()).collect();
+    let output = scratch().join(format!("std{mode}-together"));
+    let ran = compiler(&["test", "std", mode, "--locked", "--no-cache", "-o", output.to_str().unwrap()]);
+    let _ = std::fs::remove_file(&output);
+    let count = |what: &str| ran.stderr.lines().last()?.split(", ").find_map(|part| part.strip_suffix(what)?.parse::<usize>().ok());
+    let all: usize = texts.iter().map(|t| t.lines().filter(|l| l.starts_with("test \"")).count()).sum();
+    if count(" passed").zip(count(" failed")).is_none_or(|(passed, failed)| passed + failed != all) {
+        return modules;
+    }
+    let failed: Vec<&str> = ran.stderr.lines().filter_map(|l| l.strip_prefix("FAILED ")).collect();
+    let is_there = |text: &str| failed.iter().any(|name| text.contains(&format!("\ntest \"{name}\"")));
+    modules.into_iter().zip(texts).filter(|(_, text)| is_there(text)).map(|(m, _)| m).collect()
+}
+
 fn tests_pass(path: &Path) -> Verdict {
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
     for mode in &modes(&["--debug", "--release"]) {
@@ -298,15 +315,21 @@ fn tests_pass(path: &Path) -> Verdict {
 fn std_modules() {
     let ledger = repository().join("std/dream.assume");
     let recorded = std::fs::read_to_string(&ledger).unwrap();
-    let modules = ["std", "tests/std", "tests/heaps", "packages", "tests/packages"].map(|d| cases(d, "dream", false)).concat();
-    summarize("modules of std", &once_per_circle(modules, 1), tests_pass);
+    let modes = modes(&["--debug", "--release"]);
+    let alone = par_map(modes.len(), 1, |i| modules_that_fail_together(&modes[i])).concat();
+    let modules = ["tests/std", "tests/heaps", "packages", "tests/packages"].map(|d| cases(d, "dream", false)).concat();
+    let mut all = [alone, once_per_circle(modules, 1)].concat();
+    all.sort();
+    all.dedup();
+    summarize("modules of std", &all, tests_pass);
     assert_eq!(recorded, std::fs::read_to_string(&ledger).unwrap(), "running the tests of std changed its ledger");
 }
 
 #[test]
 fn std_is_built_for_freebsd() {
-    let modules = ["std", "tests/std", "packages", "tests/packages"].map(|d| cases(d, "dream", false)).concat();
-    summarize("modules of std for FreeBSD", &once_per_circle(modules, 1), |path| {
+    let modules = ["tests/std", "packages", "tests/packages"].map(|d| cases(d, "dream", false)).concat();
+    let all = [vec![repository().join("std")], once_per_circle(modules, 1)].concat();
+    summarize("modules of std for FreeBSD", &all, |path| {
         let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
         let output = scratch().join(format!("{}-freebsd", relative.replace('/', "-")));
         let built = compiler(&["test", "--no-run", "--debug", "--target=x86_64-freebsd", relative, "-o", output.to_str().unwrap()]);
