@@ -141,6 +141,17 @@ class Gen(kept.Gen):
         named = [x[0] for x in self.live if x[1] is t]
         return r.choice(named + inside + [self.make(t, 1)])
 
+    def chosen(self, t, deep):
+        r = self.r
+        ways = [lambda: self.scrutinee(t), lambda: self.scrutinee(t)]
+        if deep > 0:
+            ways += [
+                lambda: f"(if {self.n()} > 3 {{ {self.chosen(t, deep - 1)} }} else {{ {self.chosen(t, deep - 1)} }})",
+                lambda: f"(match {self.n()} % 3 {{ 0 => {self.chosen(t, deep - 1)}, 1 => {self.chosen(t, deep - 1)}, _ => {self.scrutinee(t)} }})",
+                lambda: f"({{ {self.chosen(t, deep - 1)} }})",
+            ]
+        return r.choice(ways)()
+
     def opened(self, t, deep=1):
         r = self.r
         shown, names = [], []
@@ -210,7 +221,7 @@ class Gen(kept.Gen):
     def statement(self, deep):
         r = self.r
         t, x = self.some(), self.fresh("v")
-        how = r.randrange(20 if deep > 0 else 15) if self.live else 0
+        how = r.randrange(21 if deep > 0 else 16) if self.live else 0
         if how < 4:
             shown = self.make(t, 2)
             self.bind(x, t)
@@ -244,15 +255,18 @@ class Gen(kept.Gen):
         if how == 14:
             return self.passed()
         if how == 15:
-            return self.line(f"if {self.n()} > 4 {{\n", *self.inner(deep), "} else {\n", *self.inner(deep), "}")
+            of = self.some()
+            return self.line(f"sum +%= {of.seen.format(self.chosen(of, 2))}")
         if how == 16:
+            return self.line(f"if {self.n()} > 4 {{\n", *self.inner(deep), "} else {\n", *self.inner(deep), "}")
+        if how == 17:
             i = self.fresh("i")
             return self.line(f"for {i} in 0..3 {{\nif {self.n()} == {i} {{ {r.choice(['continue', 'break', 'sum +%= 1'])} }}\n", *self.inner(deep), "}")
-        if how == 17:
+        if how == 18:
             of = r.choice(self.types)
             p, names = self.opened(of)
             return self.line(f"match {self.scrutinee(of)} {{\n{p} => {{\n", *self.inner(deep, names), "}\n}")
-        if how == 18:
+        if how == 19:
             body = self.inner(deep)
             y = self.make(t, 2)
             self.bind(x, t)

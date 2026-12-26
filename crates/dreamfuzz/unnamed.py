@@ -16,7 +16,7 @@ KEEP = pathlib.Path(tempfile.gettempdir()) / "dreamfuzz-unnamed"
 TESTS = 10
 REPAIRS = 30
 DAMAGE = re.compile(r"panic|fatal|expected |given back before|a second time")
-GUARD = "@trusted\n\nuse std.alloc.Heap\nuse std.rt.panic\n\n" + re.sub(r"^(const|struct)", r"pub \1", kept.GUARD.strip(), flags=re.M) + "\n"
+GUARD = "@trusted\n\nuse std.alloc.Heap\nuse std.intrinsics.ptr_set\nuse std.rt.panic\n\n" + re.sub(r"^(const|struct)", r"pub \1", kept.GUARD.strip(), flags=re.M).replace("        self.heap.free(", "        ptr_set(p, 0xDD, size)\n        self.heap.free(") + "\n"
 
 PRELUDE = """use std.alloc.{Arena, Heap}
 use guard.Guard
@@ -315,12 +315,22 @@ def judge(seed, gen, keep):
             return seed, "rejected", " ".join(places)[:300]
     else:
         return seed, "rejected", "too often"
+    lines, lines_of = {d["location"]["line"] for d in said if d["code"] == "W0526"}, leaves.reached(facts.shown(tree)[0])
+    told = "agreed"
     for how in [["test"], ["test", "-O"]]:
         ran = subprocess.run([leaves.DREAM, *how, str(path)], capture_output=True, text=True, timeout=120)
         said = ran.stdout + ran.stderr
-        if ran.returncode != 0 or "0 failed" not in said:
-            return seed, "failed" if DAMAGE.search(said) or "never given back" not in said else "leaking", " ".join(how) + ": " + "\n".join(x for x in said.split("\n") if "warning" not in x and "also at" not in x)[:600]
-    return seed, "agreed", ""
+        if ran.returncode == 0 and "0 failed" in said:
+            continue
+        shown = " ".join(how) + ": " + "\n".join(x for x in said.split("\n") if "warning" not in x and "also at" not in x)[:600]
+        leaks = leaves.left(said)
+        if DAMAGE.search(said) or not leaks:
+            return seed, "failed", shown
+        silent = [t for t in leaks if not lines & lines_of(t)]
+        if silent:
+            return seed, "silent", f"test {silent[0]}: {leaks[silent[0]][0]}"
+        told = "told"
+    return seed, told, ""
 
 
 def main(gen=Gen, keep=KEEP, tests=TESTS):
@@ -330,10 +340,10 @@ def main(gen=Gen, keep=KEEP, tests=TESTS):
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         results = list(pool.map(lambda seed: judge(seed, gen, keep), range(first, first + count)))
     of = collections.Counter(how for _, how, _ in results)
-    print(f"{count} programs of {tests} tests: {of['agreed']} agreed, {of['rejected']} rejected, {of['leaking']} leaking, {of['failed']} failed")
+    print(f"{count} programs of {tests} tests: {of['agreed']} agreed, {of['rejected']} rejected, {of['told']} leave what they tell of, {of['silent']} leave more, {of['failed']} failed")
     for said, n in collections.Counter(re.sub(r"\d+", "#", said)[:200] for _, how, said in results if how == "rejected").most_common(5):
         print(f"{n} times {said}")
-    bad = [x for how in ("failed", "leaking") for x in results if x[1] == how]
+    bad = [x for how in ("failed", "silent") for x in results if x[1] == how]
     for seed, how, said in bad[:12]:
         print(f"{keep / str(seed)}/main.dream {how}: {said[:300]}")
     sys.exit(bool(bad))
