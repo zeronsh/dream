@@ -287,7 +287,7 @@ fn build_one(j: &Job, program: &mut Program, all_sources: &SourceMap, asts: &[Sh
     if is_made { 0 } else { EXIT_FAILURE.into() }
 }
 
-fn narrow(p: &mut Program, main: Option<DefId>, modules: &FxHashSet<String>) {
+pub fn narrow(p: &mut Program, main: Option<DefId>, modules: &FxHashSet<String>) {
     let library = p.library.defs;
     let all: Vec<DefId> = p.defs.ids().skip(library).filter(|d| p.defs[*d].kind == DefKind::Module && !p.is_std(*d)).collect();
     let others: FxHashSet<DefId> = all.iter().copied().filter(|d| !modules.contains(&p.path(*d))).collect();
@@ -309,6 +309,8 @@ fn narrow(p: &mut Program, main: Option<DefId>, modules: &FxHashSet<String>) {
     p.fns.remove_all(&of_c);
     let laws: Vec<DefId> = p.laws.keys().copied().filter(|d| is_other(p, *d)).collect();
     p.laws.remove_all(&laws);
+    let lengths: Vec<_> = p.lengths.iter().copied().filter(|l| !is_other(p, l.0)).collect();
+    p.lengths = lengths;
     p.trusting.retain(|m| !others.contains(m));
     (p.main, p.mains, p.tests) = (main, vec![], vec![]);
     (p.homes, p.worlds) = Default::default();

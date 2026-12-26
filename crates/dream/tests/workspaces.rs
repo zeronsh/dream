@@ -563,6 +563,16 @@ fn members_for_another_system_are_built_for_it() {
 }
 
 #[test]
+fn a_length_that_an_implementation_of_one_program_says_is_not_asked_for_in_the_others() {
+    let p = Place::new("lengths");
+    p.write("apps/desk/main.dream", "trait Wide { const WIDE: usize }\n\nimpl Wide for i32 { const WIDE: usize = 4 }\n\nfn main() needs Out {\n    let k = [0u8; i32.WIDE]\n    Out.println(\"{k.len}\")\n}\n");
+    for how in [vec![], vec!["--release"], vec!["--no-cache"]] {
+        p.succeeds("", &[vec!["build", "."], how].concat());
+        assert_eq!((p.runs("shop"), p.runs("desk")), ("shop 3 1\n".into(), "4\n".into()));
+    }
+}
+
+#[test]
 fn a_program_is_the_same_whether_it_is_built_alone_or_with_all_others() {
     let p = Place::new("alone");
     p.write("packages/core/src/core.proof.dream", "ghost fn nothing() {}\n");
