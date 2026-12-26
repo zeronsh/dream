@@ -3,6 +3,7 @@ use crate::fx::*;
 use crate::layout::Lay;
 use crate::scan;
 use crate::ssa::*;
+use dream_base::List;
 use dream_sema::{any, resolve};
 use dream_thir::*;
 
@@ -87,6 +88,10 @@ impl Cx<'_> {
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
+    #[inline]
+    pub fn ends_here(&self, e: ExprId) -> bool {
+        !self.frames[self.fr].ends.is_empty() && self.end_here(e).is_some()
+    }
     pub fn end_here(&self, e: ExprId) -> Option<End> {
         self.frames[self.fr].ends.iter().find(|x| matches!(x, End::Part(at) | End::Around(at) if *at == e)).copied()
     }
@@ -107,16 +112,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn is_lent(&self, call: ExprId) -> bool {
         self.lent.contains(&(self.fr, call))
     }
-    fn lending_call(&mut self, mut e: ExprId) -> Option<ExprId> {
-        let args = loop {
+    fn call_it_is_a_part_of(&self, mut e: ExprId) -> Option<(ExprId, List<Arg>)> {
+        loop {
             match self.kind(e) {
                 ExprKind::Field(x, _) | ExprKind::Coerce(Coercion::ToView | Coercion::ArrayToSlice, x) => e = x,
                 ExprKind::Index(x, i) if self.only_names(i) => e = x,
                 ExprKind::Slice { base, lo, hi, .. } if [lo, hi].into_iter().all(|i| i.is_none() || self.only_names(i)) => e = base,
-                ExprKind::Call { args, .. } => break args,
+                ExprKind::Call { args, .. } => return Some((e, args)),
                 _ => return None,
             }
-        };
+        }
+    }
+    fn lending_call(&mut self, e: ExprId) -> Option<ExprId> {
+        let (e, args) = self.call_it_is_a_part_of(e)?;
         let l = self.lay_of(e);
         if l.ssa || l.zero() || l.lazy() || !resolve::is_copy(self.cx.p, l.ty) || !self.body().args[args].iter().all(|a| a.mode == Mode::Read && self.lies_in_a_variable(a.value)) {
             return None;
@@ -155,7 +163,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn lend_to_a_read(&mut self, e: ExprId) {
-        if matches!(self.kind(e), ExprKind::Field(..) | ExprKind::Index(..)) && self.may_read_there()
+        if matches!(self.kind(e), ExprKind::Field(..) | ExprKind::Index(..)) && self.call_it_is_a_part_of(e).is_some() && self.may_read_there()
             && let Some(call) = self.lending_call(e)
         {
             self.lent.push((self.fr, call));

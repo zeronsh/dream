@@ -196,7 +196,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn node(&mut self, e: ExprId, l: Lay, dst: Option<Addr>) -> Place {
         let body = self.body();
         let one = |v: Value| Place::Val(Vals::of(&[v]));
-        if self.end_here(e) == Some(crate::parts::End::Part(e)) {
+        if self.ends_here(e) && self.end_here(e) == Some(crate::parts::End::Part(e)) {
             return self.give_address(e, l);
         }
         match body.exprs[e].kind {

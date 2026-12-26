@@ -424,10 +424,11 @@ where
             true => self.cx.opts.check_facts.then_some(TrapCode::Unreachable),
         }
     }
+    #[inline]
     pub fn mono(&mut self, t: Ty) -> Ty {
-        if !t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE) {
-            return t;
-        }
+        if t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE | flags::CLOSURE) { self.mono_of(t) } else { t }
+    }
+    fn mono_of(&mut self, t: Ty) -> Ty {
         if let Some(m) = self.frames[self.fr].mono.get(&t) {
             return *m;
         }
@@ -478,7 +479,7 @@ where
     pub fn type_of(&mut self, e: ExprId) -> Ty {
         let t = self.body().exprs[e].ty;
         let t = self.mono(t);
-        if self.end_here(e).is_some() { Ty::new(TyKind::View(t)) } else { t }
+        if self.ends_here(e) { Ty::new(TyKind::View(t)) } else { t }
     }
     pub fn lay_of(&mut self, e: ExprId) -> Lay {
         let t = self.type_of(e);

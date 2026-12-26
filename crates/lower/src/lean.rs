@@ -28,7 +28,7 @@ impl<'a> Lean<'a> {
             _ => names_a_ghost(b, s).is_some(),
         };
         let left_out = all_of(b.stmts.raw.iter().enumerate().filter(|(_, s)| is_left_out(s)).map(|(i, _)| i));
-        let states = left_out.count() > 0 || !b.requires.is_empty() || !b.ensures.is_empty() || b.exprs.iter().any(|x| !contracts_of(b, x.kind).is_empty());
+        let states = left_out.count() > 0 || !b.requires.is_empty() || !b.ensures.is_empty() || b.exprs.iter().any(|x| contracts_of(b, x.kind).next().is_some());
         states.then(|| Box::new(without(b, left_out)))
     }
 }
@@ -67,12 +67,13 @@ fn names_a_ghost(b: &Body, s: &Stmt) -> Option<LocalId> {
     }
 }
 
-fn contracts_of(b: &Body, k: ExprKind) -> Vec<ExprId> {
-    match k {
-        ExprKind::Loop { invariants, decreases, .. } | ExprKind::While { invariants, decreases, .. } => [&b.expr_lists[invariants], &b.expr_lists[decreases]].concat(),
-        ExprKind::For { invariants, .. } => b.expr_lists[invariants].to_vec(),
-        _ => vec![],
-    }
+fn contracts_of(b: &Body, k: ExprKind) -> impl Iterator<Item = ExprId> + '_ {
+    let (invariants, decreases) = match k {
+        ExprKind::Loop { invariants, decreases, .. } | ExprKind::While { invariants, decreases, .. } => (invariants, decreases),
+        ExprKind::For { invariants, .. } => (invariants, List::EMPTY),
+        _ => (List::EMPTY, List::EMPTY),
+    };
+    b.expr_lists[invariants].iter().chain(&b.expr_lists[decreases]).copied()
 }
 
 #[derive(Default)]
