@@ -1751,12 +1751,18 @@ pub fn may_know_a_place(p: &Program, t: Ty) -> bool {
     if !is_an_owner || p.is_address_of_c(d) || dream_sema::resolve::is_copy(p, t) {
         return false;
     }
+    if a.linear && a.variants.iter().flat_map(|v| &v.fields).any(|f| matches!(f.ty.kind(), TyKind::Int(_))) {
+        return true;
+    }
     let (mut work, mut next, mut knows_a_number) = (vec![t], 0, false);
     while let Some(&t) = work.get(next) {
         if work.len() > MOST_TYPES {
             return true;
         }
         knows_a_number |= matches!(t.kind(), TyKind::Int(_));
+        if knows_a_number && a.linear {
+            return true;
+        }
         if !a.linear && matches!(t.kind(), TyKind::Str | TyKind::Slice(_) | TyKind::View(_) | TyKind::MutRef(_)) {
             return false;
         }
