@@ -178,6 +178,23 @@ pub fn either(f: &mut Function) {
     }
 }
 
+pub fn sure_way_first(f: &mut Function) {
+    let cfg = Cfg::compute(f);
+    for &b in &cfg.rpo {
+        let Term::Br { cond, then, els, hint } = f.blocks[b].term else { continue };
+        let Some(Inst::Bin(BinOp::Or, x, y)) = f.def_inst(cond) else { continue };
+        let inner = &f.blocks[then.block];
+        let is_own = cfg.preds[then.block].len() == 1 && then.block != b && inner.params.is_empty() && !inner.cold;
+        let Term::Br { cond: again, then: sure, els: rest, .. } = inner.term else { continue };
+        let is_free = inner.insts.iter().all(|i| f.insts[*i].op.is_pure() && !f.insts[*i].op.may_ub()) && inner.insts.iter().filter(|i| !f.insts[**i].op.is_const()).count() <= CHEAP;
+        let Some(other) = [(x, y), (y, x)].into_iter().find(|p| p.0 == again).map(|p| p.1).filter(|_| is_own && is_free) else { continue };
+        let insts = std::mem::take(&mut f.blocks[then.block].insts);
+        f.blocks[b].insts.extend(insts);
+        f.blocks[b].term = Term::Br { cond: again, then: sure, els: Target { block: then.block, args: then.args }, hint };
+        f.blocks[then.block].term = Term::Br { cond: other, then: rest, els, hint: Hint::None };
+    }
+}
+
 fn told(f: &Function, b: Block) -> Option<(Callee, Value)> {
     let mut found = None;
     for i in &f.blocks[b].insts {

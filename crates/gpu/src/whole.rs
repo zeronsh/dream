@@ -23,10 +23,18 @@ fn most_of(f: &Function, n: &Nest, v: Value, depth: u32) -> Option<i64> {
             Inst::Iconst(_, k) => (0..=MOST_TURNS).contains(&k).then_some(k),
             Inst::Cast(CastOp::Zext, _, x) => all(&[x]),
             Inst::Bin(BinOp::UMin, a, b) => [a, b].into_iter().filter_map(|x| f.as_iconst(x)).min(),
+            Inst::Bin(BinOp::And, _, k) => f.as_iconst(k).filter(|k| (0..=MOST_TURNS).contains(k)),
+            Inst::Bin(BinOp::URem, _, k) => f.as_iconst(k).filter(|k| (1..=MOST_TURNS).contains(k)).map(|k| k - 1),
             Inst::Select(_, a, b) => all(&[a, b]),
             _ => None,
         },
     }
+}
+
+fn asked_already(f: &Function, n: &Nest, v: Value, most: i64) -> Option<Value> {
+    let v = if let Some(Inst::Cast(CastOp::Zext, _, x)) = f.def_inst(v) { x } else { v };
+    let Some(Inst::Select(c, all, rest)) = f.def_inst(v) else { return None };
+    (f.as_iconst(all) == Some(most) && most_of(f, n, rest, MOST_LOOKS)? < most).then_some(c)
 }
 
 fn most_turns(f: &Function, n: &Nest, l: LoopId) -> Option<(Value, i64)> {
@@ -53,13 +61,13 @@ pub fn parts_at_once(f: &mut Function) {
     }
     canon::run(f, &mut k);
     let n = k.take(f);
-    let found: Vec<(LoopId, Value, i64)> = n.loops.loops.ids().filter_map(|l| most_turns(f, &n, l).map(|(v, most)| (l, v, most))).collect();
-    for (l, v, most) in found {
+    let found: Vec<(LoopId, Value, i64, Option<Value>)> = n.loops.loops.ids().filter_map(|l| most_turns(f, &n, l).map(|(v, most)| (l, v, most, asked_already(f, &n, v, most)))).collect();
+    for (l, v, most, asked) in found {
         let pre = n.shape[l].as_ref().unwrap().pre;
         let ty = f.ty(v);
         let mut e = Emit::new(f, Span::NONE);
         let all = e.ins(Inst::Iconst(ty, most));
-        let fits = e.ins(Inst::Cmp(Cc::Eq, v, all));
+        let fits = asked.unwrap_or_else(|| e.ins(Inst::Cmp(Cc::Eq, v, all)));
         e.append_to(pre);
         in_two_versions(f, &n, l, fits);
         for &b in &n.loops.loops[l].blocks {

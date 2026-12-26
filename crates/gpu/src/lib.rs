@@ -341,6 +341,7 @@ pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> 
     if for_metal {
         checks::near_loads_are_sure(&mut f);
     }
+    checks::sure_way_first(&mut f);
     checks::together(&module, &mut f);
     f.blocks.iter_mut().for_each(|b| {
         if let Term::Br { then, els, .. } = b.term

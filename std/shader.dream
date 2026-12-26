@@ -705,7 +705,8 @@ impl<const N: usize> Lane<N> {
     {
         let len = values.len as u32
         let first = self.run *% each
-        let some = if self.run > len / each { 0 } else { (len -% first).min(each) }
+        let whole = len / each
+        let some = if self.run < whole { each } else if self.run > whole { 0 } else { len % each }
         slice_from_raw(
             part(
                 slice_ptr(values),

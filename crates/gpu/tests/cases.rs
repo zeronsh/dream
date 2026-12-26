@@ -1217,3 +1217,39 @@ b5:
     let Code::Text(made) = common::written(text, &Target::Text(Tongue::Wgsl), Way::Optimized) else { unreachable!() };
     assert_eq!(made.matches("if (").count(), 1, "{made}");
 }
+
+#[test]
+fn a_way_that_is_sure_is_asked_for_before_the_others() {
+    for (sure, other) in [("cmp.ult v1, v2", "cmp.ult v10, v1"), ("cmp.ugt v1, v2", "cmp.eq v2, v10"), ("cmp.eq v1, v1", "cmp.ugt v1, v10"), ("cmp.ne v1, v1", "cmp.ult v1, v10")] {
+        let text = format!(
+            "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = load.i32 v0 + 4 align 4
+  v10 = load.i32 v0 + 8 align 4
+  v3 = {sure}
+  v4 = {other}
+  v5 = or v4, v3
+  v6 = add v1, v2
+  br v5, b1, b4(v1)
+b1:
+  v7 = xor v1, v2
+  br v3, b2, b3
+b2:
+  store v7, v0 + 64 align 4
+  jump b4(v2)
+b3:
+  store v6, v0 + 68 align 4
+  jump b4(v7)
+b4(v8: i32):
+  v9 = zext.i64 v8
+  ret v9
+}}
+"
+        );
+        agrees(&text);
+        if !sure.ends_with("v1, v1") {
+            stands(&text, Tongue::Wgsl, Way::Optimized, &["{\n    b0[", "} else {\n    if ("]);
+        }
+    }
+}
