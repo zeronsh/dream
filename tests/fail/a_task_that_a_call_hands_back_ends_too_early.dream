@@ -120,4 +120,34 @@ fn under_an_own_io(mut out: Vec<Task<i32, never>>)
     out.push(waited(|| Io.spawn(|| 1)))
 }
 
+trait Edits {
+    fn edit(mut self from f, f: fn(mut Vec<Task<(), never>>))
+        needs Io, Alloc
+}
+
+impl Edits for Kept {
+    fn edit(mut self from f, f: fn(mut Vec<Task<(), never>>))
+        needs Io, Alloc
+    {
+        f(mut self.all)
+    }
+}
+
+fn begin<E: Edits>(mut e: E)
+    needs Io, Log, Alloc
+{
+    e.edit(|mut all| all.push(started()))
+}
+
+fn begun(move kept: Kept) -> Kept
+    needs Io, Alloc
+{
+    var kept = move kept
+    {
+        provide Log = Sum { all: [1] }
+        begin(mut kept)
+    }
+    kept
+}
+
 fn main() {}

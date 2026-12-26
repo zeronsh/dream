@@ -70,6 +70,57 @@ fn beside<T>(f: once fn() -> T, g: once fn() -> T) -> (T, T)
     Io.both(f, g)
 }
 
+trait Makes<T> {
+    fn make(move self) -> T
+        needs Log
+}
+
+struct Holds<T> { x: T }
+
+impl<T> Makes<T> for Holds<T> {
+    fn make(move self) -> T
+        needs Log
+    {
+        Log.put(4)
+        let Holds { x } = move self
+        x
+    }
+}
+
+fn made<T, M: Makes<T>>(move m: M) -> T
+    needs Log
+{
+    (move m).make()
+}
+
+fn back<T>(move x: T, mut to: Vec<T>) -> T
+    needs Log, Alloc
+{
+    if to.pop() is Some(y) { to.push(made(Holds { x: move y })) }
+    made(Holds { x: move x })
+}
+
+trait Edits {
+    fn edit(mut self from f, f: fn(mut Vec<Task<i32, never>>))
+        needs Io
+}
+
+struct Kept { all: Vec<Task<i32, never>> }
+
+impl Edits for Kept {
+    fn edit(mut self from f, f: fn(mut Vec<Task<i32, never>>))
+        needs Io
+    {
+        f(mut self.all)
+    }
+}
+
+fn begin<E: Edits>(mut e: E)
+    needs Io, Alloc
+{
+    e.edit(|mut all| all.push(Io.spawn(|| 9)))
+}
+
 fn late(n: i32) -> i32
     fails Late
 {
@@ -105,6 +156,13 @@ fn main()
     let by = both(|| late(1)?, || late(5)?) catch { Late.By(n) => n * 100 }
     provide Log = Sum { all: [7] }
     Out.println("{sum} {by} {waited(|| sum + by)}")
+    var texts: Vec<str> = ["x"]
+    Out.println("{back("y", mut texts)}{texts[0]}")
+    var kept = Kept { all: [] }
+    begin(mut kept)
+    begin(mut kept)
+    let Kept { all: begun } = move kept
+    for task in move begun { Out.print("{Io.wait(move task)} ") }
     let two = beside(|| in_a_task(|| "a"), || "b")
     Out.println("{two.0}{two.1} {in_a_task(|| sum)}")
     let other: Vec<i32> = [1, 2, 3]
