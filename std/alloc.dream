@@ -236,7 +236,7 @@ fn add_dedicated(
     let (at, bytes) = take_chunk(dedicated_size_for(needed) + extra, needed, false)
     let chunk = write_header(at, first.load(), bytes, 1, added)
     first.store(chunk)
-    int_to_ptr<u8>(place_in(chunk.at, align))
+    int_to_ptr<u8>((chunk.at + CHUNK_HEADER + align - 1) & ~(align - 1))
 }
 
 @cold
@@ -308,18 +308,21 @@ impl Arena {
         ensures aligned_to(result.address(), align) && within(result, 0)
         ensures mine(result, room_for(size)) && result.address() % 8 == 0
     {
-        if size > LARGEST || align > 4096 { out_of_memory(size) }
+        if align > PAGE { out_of_memory(size) }
+        if size >= PAGE {
+            if size > LARGEST { out_of_memory(size) }
+            if is_long(size, align) { return self.refill_far(size) }
+        }
         let taken = room_for(size)
         let edge = max(align, if size >= LONG { LINE } else { 16 })
         var line = (self.pos +% (edge - 1)) & ~(edge - 1)
         if line != self.pos && line -% self.pos < SMALLEST_HOLE { line += edge }
-        if is_long(size, align) { line +%= LINE }
         if line <= self.end && taken <= self.end -% line {
             if line != self.pos { self.bury(self.pos, line) }
             self.pos = line +% taken
             return int_to_ptr<u8>(line)
         }
-        let needed = size + max(align, FARTHEST) + CHUNK_HEADER
+        let needed = size + align + CHUNK_HEADER
         if stands_alone(size, align) && self.chunk.at != 0 {
             self.added += 1
             return add_dedicated(self.chunk.link(), needed, align, self.extra(), self.added)
@@ -331,13 +334,22 @@ impl Arena {
         self.added += 1
         let chunk = write_header(at, self.chunk, bytes, 0, self.added)
         self.enter(chunk, bytes)
-        let p = if size >= PAGE {
-            place_in(chunk.at, align)
-        } else {
-            (chunk.at + CHUNK_HEADER + align - 1) & ~(align - 1)
-        }
+        let p = (chunk.at + CHUNK_HEADER + align - 1) & ~(align - 1)
         self.pos = p + taken
         int_to_ptr<u8>(p)
+    }
+    @cold
+    @noinline
+    fn refill_far(mut self, size: usize) -> ptr<u8>
+        requires size >= PAGE && size <= LARGEST
+        ensures aligned_to(result.address(), LINE) && within(result, 0)
+        ensures mine(result, room_for(size)) && result.address() % 8 == 0
+    {
+        let taken = room_for(size)
+        let p = self.refill(taken + FARTHEST, 2 * LINE)
+        let q = p.add((p.address() / FIRST_CHUNK % PLACES + 1) * LINE)
+        if p.address() +% taken +% FARTHEST == self.pos { self.pos = q.address() +% taken }
+        q
     }
     @lang("Arena.mark")
     @internal
@@ -1276,7 +1288,7 @@ fn wipe_block(chunk: usize, p: ptr<u8>, size: usize)
     let tries = before == 0 && count % 64 == 63
     let from = if tries { sixteenth *% (count / 64 % 16) } else { 0 }
     let renewed = if before == ALL_UNUSED { size } else if tries { sixteenth } else { 0 }
-    let used = wipe_memory(p.address(), size, from, renewed)
+    let used = wipe_memory(p, size, from, renewed)
     words.add(WIPED_MARK).store(count +% 1)
     words.add(TRIED_MARK).store(if tries {
         max(used, ALL_UNUSED + 1)
@@ -1576,6 +1588,7 @@ fn take_first(bin: ptr<Bin>, first: Spare) -> usize
 fn header_of(p: ptr<u8>) -> Large
     ensures result.at != 0 && lasting(int_to_ptr<LargeHeader>(result.at), 1)
     ensures lasting(int_to_ptr<usize>(result.at), 8)
+    ensures aligned_to(result.at, CHUNK_HEADER)
 {
     large_at((p.address() - 1) & ~(PAGE - 1))
 }
@@ -2062,9 +2075,10 @@ impl Alloc for SharedArena {
         let p = self.alloc(size, align)
         if !is_apart(size, align) {
             ptr_set(p, 0, size)
-        } else if header_of(p).mark_of_use().load() != 0 {
-            wipe_block(header_of(p).at, p, size)
+            return p
         }
+        let chunk = header_of(p)
+        if chunk.mark_of_use().load() != 0 { wipe_block(chunk.at, p, size) }
         p
     }
     fn forget(self, from: usize, to: usize) -> usize { forget_memory(from, to) }
@@ -2621,9 +2635,10 @@ impl Alloc for Heap {
         let p = self.alloc(size, align)
         if size_class(size, align) < SIZE_CLASSES {
             ptr_set(p, 0, size)
-        } else if !begins_new(self.large.at, p) {
-            wipe_block(self.large.at, p, size)
+            return p
         }
+        let chunk = header_of(p)
+        if chunk.mark_of_use().load() != 0 { wipe_block(chunk.at, p, size) }
         p
     }
     fn forget(mut self, from: usize, to: usize) -> usize { forget_memory(from, to) }
@@ -2796,15 +2811,16 @@ fn places_in_pages(size: usize) -> usize
     needs Alloc
 {
     var places = [false; 64]
-    var blocks = [0usize; 16]
-    for i in 0..16 {
-        let p = Alloc.alloc(size, 4)
-        ptr_set(p, 1, size)
-        blocks[i] = p.address()
-        places[blocks[i] / LINE % 64] = true
-        expect p.address() % LINE == 0
+    var blocks: Vec<Vec<u8>> = []
+    for i in 0..16usize {
+        let block: Vec<u8> = [i as u8 + 1; size]
+        let at = slice_ptr(block).address()
+        places[at / LINE % 64] = true
+        expect at % LINE == 0
+        blocks.push(move block)
     }
-    for at in blocks { Alloc.free(int_to_ptr<u8>(at), size, 4) }
+    while blocks.pop() is Some(block) { block.free() }
+    blocks.free()
     var n = 0usize
     for taken in places { n += taken as usize }
     n
