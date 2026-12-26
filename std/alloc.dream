@@ -82,6 +82,7 @@ const GIVEN_SLOT: usize = 80
 const TURN_SLOT: usize = 160
 const BOOK_SLOT: usize = 168
 const LEAST_TOLD: usize = 1048576
+const ALWAYS_KEPT: usize = FIRST_CHUNK
 const LARGEST_UNMINDED: usize = 1048576
 const LONGEST_QUIET: u64 = 1_000_000_000
 const KEPT_BESIDE: usize = 2097152
@@ -237,7 +238,7 @@ fn grow_dedicated(found: Linked, new: usize) -> ptr<u8>
     if new > LARGEST { out_of_memory(new) }
     let bytes = dedicated_size_for(new + CHUNK_HEADER) + (had & SMALL_PAGE)
     let moved = remap_memory(chunk.at, had, bytes)
-    note(bytes -% had, bytes -% had)
+    note(bytes, had)
     addr_of(int_to_ptr<Header>(moved).place().bytes).store(bytes)
     int_to_ptr<Chunk>(found.link).store(Chunk { at: moved })
     int_to_ptr<u8>(moved + CHUNK_HEADER)
@@ -551,7 +552,7 @@ impl Arena {
         var chunk = self.chunk
         while chunk.at != 0 {
             let (next, bytes) = (chunk.next(), chunk.bytes())
-            if chunk.kind() == 1 {
+            if chunk.kind() == 1 && bytes > LARGEST_KEPT {
                 give_large(chunk.at, bytes)
             } else {
                 give_chunk(chunk.at, bytes)
@@ -699,9 +700,9 @@ struct Counts {
     kept: usize
     learned: usize
     chunks_taken: usize
-    untold_use: usize
     untold_held: usize
-    untold_taken: usize
+    told_kept: usize
+    told_taken: usize
     quiet_since: u64
     quiet_taken: usize
     quiet_kept: usize
@@ -775,12 +776,15 @@ impl Cache {
         requires all.at != 0 && within(int_to_ptr<u8>(all.at), 0)
     {
         let (counts, book) = (self.counts(), all.book())
-        let in_use = add_to(addr_of(book.place().in_use), counts.peek().untold_use)
-        _ = add_to(addr_of(book.place().held), counts.peek().untold_held)
-        let taken = add_to(addr_of(book.place().taken), counts.peek().untold_taken)
-        addr_of(counts.place().untold_use).store(0)
+        let (held, kept) = (counts.peek().untold_held, counts.peek().kept)
+        let used = held -% (kept -% counts.peek().told_kept)
+        let chunks = counts.peek().chunks_taken -% counts.peek().told_taken
+        let in_use = add_to(addr_of(book.place().in_use), used)
+        _ = add_to(addr_of(book.place().held), held)
+        let taken = add_to(addr_of(book.place().taken), chunks *% FIRST_CHUNK)
         addr_of(counts.place().untold_held).store(0)
-        addr_of(counts.place().untold_taken).store(0)
+        addr_of(counts.place().told_kept).store(kept)
+        addr_of(counts.place().told_taken).store(counts.peek().chunks_taken)
         let most = addr_of(book.place().most_in_use)
         let before = atomic_peek(most)
         if taken / TIMES_REMEMBERED > MOST_KEPT +% before {
@@ -845,7 +849,10 @@ impl Cache {
             counts.peek().learned
         )
         let forgets = taken / TIMES_REMEMBERED > (MOST_KEPT +% learned) / FIRST_CHUNK
-        if forgets { addr_of(counts.place().learned).store(learned - learned / 4) }
+        if forgets {
+            addr_of(counts.place().learned).store(learned - learned / 4)
+            forget_taken(self, taken)
+        }
         addr_of(counts.place().chunks_taken).store(if forgets { 0 } else { taken })
     }
     @cold
@@ -958,21 +965,22 @@ fn book_keeper() -> Cache {
 
 @only_with(share_cache)
 @noinline
-fn note(used: usize, held: usize) {
+fn note(now: usize, before: usize) {
     let all = book_keeper()
     if all.at == 0 { return }
     let own = cache_or_new()
     let counts = own.counts()
-    let use_now = counts.peek().untold_use +% used
-    let held_now = counts.peek().untold_held +% held
-    addr_of(counts.place().untold_use).store(use_now)
-    addr_of(counts.place().untold_held).store(held_now)
-    if used as isize > 0 {
-        addr_of(counts.place().untold_taken).store(counts.peek().untold_taken +% used)
-    }
-    if use_now +% LEAST_TOLD > 2 * LEAST_TOLD || held_now +% LEAST_TOLD > 2 * LEAST_TOLD {
-        own.tell(all)
-    }
+    let held = counts.peek().untold_held +% (now -% before)
+    addr_of(counts.place().untold_held).store(held)
+    if held +% LEAST_TOLD > 2 * LEAST_TOLD { own.tell(all) }
+}
+
+@only_with(share_cache)
+fn forget_taken(own: Cache, chunks: usize)
+    requires own.at != 0 && within(int_to_ptr<u8>(own.at), 0)
+{
+    let told = addr_of(own.counts().place().told_taken)
+    told.store(told.load() -% chunks)
 }
 
 @only_with(share_cache)
@@ -993,6 +1001,9 @@ fn close_account(block: ptr<usize>)
     own.tell(all)
     count_owners(0 -% 1)
 }
+
+@only_with(share_cache)
+fn look_at_the_book(kept: usize, mut has_room: bool) { has_room = kept <= ALWAYS_KEPT }
 
 @only_with(share_cache)
 @noinline
@@ -1032,6 +1043,12 @@ pub fn share_cache() {
     if !on_cores() {
         shared.store(map_memory(CACHE_BYTES))
         count_owners(1)
+        let own = cache_here()
+        if own.at != 0 {
+            let counts = own.counts()
+            addr_of(counts.place().untold_held).store(counts.peek().kept)
+            addr_of(counts.place().told_taken).store(counts.peek().chunks_taken)
+        }
         return
     }
     shared.store(cache_or_new().at)
@@ -1052,18 +1069,11 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
         end_turn(shared.turn())
     }
     if found.at != 0 {
-        if !rested && found.bytes >= bytes {
-            note(found.bytes, 0)
-            return (found.taken(), found.bytes)
-        }
+        if !rested && found.bytes >= bytes { return (found.taken(), found.bytes) }
         let (chunk, all) = fitted(found, bytes)
-        if chunk != 0 {
-            note(all, all -% found.bytes)
-            return (chunk, all)
-        }
-        note(0, 0 -% found.bytes)
+        if chunk != 0 { return (chunk, all) }
     }
-    note(bytes, bytes)
+    note(bytes, found.bytes)
     let last = used % LARGE_PAGE
     let plain = bytes <= LARGEST_KEPT && last > SMALL_PAGE && last < MOSTLY_USED
     (if plain { map_plain(bytes) } else { map_memory(bytes) }, bytes)
@@ -1084,6 +1094,7 @@ fn fitted(found: Rest, bytes: usize) -> (usize, usize)
 {
     let (chunk, size) = (found.taken(), found.bytes)
     if can_rest(bytes) && size != bytes && !on_bsd() {
+        note(bytes, size)
         let moved = remap_memory(chunk, size, bytes)
         mark_used(moved)
         return (moved, bytes)
@@ -1125,12 +1136,13 @@ fn give_large(chunk: usize, bytes: usize)
     if bytes <= LARGEST_KEPT { give_chunk(chunk, bytes) } else { lay_to_rest(chunk, bytes) }
 }
 
+@noinline
 fn keep_chunk(chunk: usize, bytes: usize)
     requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && bytes >= FIRST_CHUNK
     requires aligned_to(chunk, CHUNK_HEADER)
 {
     if bytes > LARGEST_KEPT && has_chunk(bytes) {
-        note(0 -% bytes, 0 -% bytes)
+        note(0, bytes)
         unmap_memory(chunk, bytes)
     } else {
         give_chunk(chunk, bytes)
@@ -1164,13 +1176,10 @@ fn give_chunk(chunk: usize, bytes: usize)
         if own.counts().peek().kept +% bytes <= KEPT_BESIDE { return own.put(chunk, bytes) }
     }
     let cache = cache_here()
-    if cache.at != 0 && cache_of_all().at == 0 && cache.has_room(bytes) {
-        var has_room = true
-        ask_for_room(cache, bytes, mut has_room)
-        if has_room {
-            note(0 -% bytes, 0)
-            return cache.put(chunk, bytes)
-        }
+    if cache.at != 0 && cache_of_all().at == 0 {
+        var has_room = cache.has_room(bytes)
+        look_at_the_book(cache.counts().peek().kept +% bytes, mut has_room)
+        if has_room { return cache.put(chunk, bytes) }
     }
     share_chunk(chunk, bytes, true)
 }
@@ -1200,8 +1209,10 @@ fn share_chunk(chunk: usize, bytes: usize, in_lists: bool)
         }
         if cache_of_all().at != 0 { end_turn(cache.turn()) }
     }
-    note(0 -% bytes, 0 -% unwanted.bytes)
-    if unwanted.at != 0 { unmap_memory(unwanted.taken(), unwanted.bytes) }
+    if unwanted.at != 0 {
+        note(0, unwanted.bytes)
+        unmap_memory(unwanted.taken(), unwanted.bytes)
+    }
 }
 
 @internal
@@ -1275,7 +1286,7 @@ pub fn take_bytes(size: usize) -> usize
     let wanted = chunk_size_for(size)
     let (chunk, bytes) = take_chunk(wanted, size, false)
     if bytes > wanted {
-        note(wanted -% bytes, wanted -% bytes)
+        note(wanted, bytes)
         unmap_memory(chunk + wanted, bytes - wanted)
     }
     chunk
@@ -1663,7 +1674,7 @@ impl SharedArena {
             let step = max(slot.peek().step, FIRST_CHUNK)
             let whole = max(step, (room + CHUNK_HEADER + 4095) & ~4095)
             let chunk = map_memory(whole)
-            note(whole, whole)
+            note(whole, 0)
             let turn = addr_of(self.table.place().turn)
             let first = addr_of(self.table.place().first)
             take_turn(turn)
@@ -1706,7 +1717,7 @@ impl SharedArena {
         requires lasting(self.table, 1)
     {
         let moved = remap_memory(chunk.at, had, wanted)
-        note(wanted -% had, wanted -% had)
+        note(wanted, had)
         self.keep_apart(moved, wanted)
         moved
     }
@@ -2385,7 +2396,7 @@ impl Heap {
             return q
         }
         let moved = remap_memory(chunk.at, bytes, wanted)
-        note(wanted -% bytes, wanted -% bytes)
+        note(wanted, bytes)
         self.link(moved, wanted)
         int_to_ptr<u8>(moved + offset)
     }
