@@ -1,0 +1,214 @@
+func @eights_below(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 8
+ v30 = iconst.i64 15
+ v5 = and v1, v30
+ v31 = iconst.i64 0
+ jump b1(v5, v31)
+b1(v6: i64, v7: i64):
+ v8 = cmp.ult v6, v2
+ br v8, b2, b3
+b2:
+ v10 = cmp.ult v6, v3
+ check.bounds v10
+ v20 = addr v0 + v6 * 1 + 0
+ v21 = load.i8 v20 + 0 align 1
+ v22 = zext.i64 v21
+ v23 = add v7, v22
+ v24 = add v6, v4
+ jump b1(v24, v23)
+b3:
+ ret v7
+}
+func @threes_below(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 3
+ v30 = iconst.i64 15
+ v5 = and v1, v30
+ v31 = iconst.i64 0
+ jump b1(v5, v31)
+b1(v6: i64, v7: i64):
+ v8 = cmp.ult v6, v2
+ br v8, b2, b3
+b2:
+ v10 = cmp.ult v6, v3
+ check.bounds v10
+ v20 = addr v0 + v6 * 1 + 0
+ v21 = load.i8 v20 + 0 align 1
+ v22 = zext.i64 v21
+ v23 = add v7, v22
+ v24 = add v6, v4
+ jump b1(v24, v23)
+b3:
+ ret v7
+}
+func @sevens_below(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 7
+ v30 = iconst.i64 15
+ v5 = and v1, v30
+ v31 = iconst.i64 0
+ jump b1(v5, v31)
+b1(v6: i64, v7: i64):
+ v8 = cmp.ult v6, v2
+ br v8, b2, b3
+b2:
+ v10 = cmp.ult v6, v3
+ check.bounds v10
+ v20 = addr v0 + v6 * 1 + 0
+ v21 = load.i8 v20 + 0 align 1
+ v22 = zext.i64 v21
+ v23 = add v7, v22
+ v24 = add v6, v4
+ jump b1(v24, v23)
+b3:
+ ret v7
+}
+func @eights_that_fit(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 8
+ v30 = iconst.i64 15
+ v5 = and v1, v30
+ v31 = iconst.i64 0
+ jump b1(v5, v31)
+b1(v6: i64, v7: i64):
+ v8 = cmp.ult v6, v2
+ br v8, b2, b3
+b2:
+ v9 = iconst.i64 8
+ v11 = add v6, v9
+ v10 = cmp.ule v11, v3
+ check.bounds v10
+ v20 = addr v0 + v6 * 1 + 0
+ v21 = load.i8 v20 + 0 align 1
+ v22 = zext.i64 v21
+ v23 = add v7, v22
+ v24 = add v6, v4
+ jump b1(v24, v23)
+b3:
+ ret v7
+}
+func @fives_that_fit(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 5
+ v30 = iconst.i64 15
+ v5 = and v1, v30
+ v31 = iconst.i64 0
+ jump b1(v5, v31)
+b1(v6: i64, v7: i64):
+ v8 = cmp.ult v6, v2
+ br v8, b2, b3
+b2:
+ v9 = iconst.i64 8
+ v11 = add v6, v9
+ v10 = cmp.ule v11, v3
+ check.bounds v10
+ v20 = addr v0 + v6 * 1 + 0
+ v21 = load.i8 v20 + 0 align 1
+ v22 = zext.i64 v21
+ v23 = add v7, v22
+ v24 = add v6, v4
+ jump b1(v24, v23)
+b3:
+ ret v7
+}
+func @fours_below_a_number(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 4
+ v30 = iconst.i64 15
+ v5 = and v1, v30
+ v31 = iconst.i64 0
+ jump b1(v5, v31)
+b1(v6: i64, v7: i64):
+ v8 = cmp.ult v6, v2
+ br v8, b2, b3
+b2:
+ v9 = iconst.i64 20
+ v10 = cmp.ult v6, v9
+ check.bounds v10
+ v20 = addr v0 + v6 * 1 + 0
+ v21 = load.i8 v20 + 0 align 1
+ v22 = zext.i64 v21
+ v23 = add v7, v22
+ v24 = add v6, v4
+ jump b1(v24, v23)
+b3:
+ ret v7
+}
+func @eights_below_two(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 8
+ v30 = iconst.i64 15
+ v5 = and v1, v30
+ v31 = iconst.i64 0
+ jump b1(v5, v31)
+b1(v6: i64, v7: i64):
+ v8 = cmp.ult v6, v2
+ br v8, b2, b3
+b2:
+ v10 = cmp.ult v6, v3
+ check.bounds v10
+ v12 = iconst.i64 100
+ v13 = cmp.ult v6, v12
+ check.bounds v13
+ v20 = addr v0 + v6 * 1 + 0
+ v21 = load.i8 v20 + 0 align 1
+ v22 = zext.i64 v21
+ v23 = add v7, v22
+ v24 = add v6, v4
+ jump b1(v24, v23)
+b3:
+ ret v7
+}
+func @fours_down(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 -4
+ v30 = iconst.i64 15
+ v5 = and v1, v30
+ v31 = iconst.i64 0
+ jump b1(v2, v31)
+b1(v6: i64, v7: i64):
+ v8 = cmp.sgt v6, v5
+ br v8, b2, b3
+b2:
+ v10 = cmp.sge v6, v31
+ check.bounds v10
+ v12 = iconst.i64 3
+ v13 = and v3, v12
+ v14 = cmp.sgt v6, v13
+ check.bounds v14
+ v20 = addr v0 + v6 * 1 + 0
+ v21 = load.i8 v20 + 0 align 1
+ v22 = zext.i64 v21
+ v23 = add v7, v22
+ v24 = add v6, v4
+ jump b1(v24, v23)
+b3:
+ ret v7
+}
+func @threes_down(v0: ptr readonly nonnull, v1: i64, v2: i64, v3: i64) -> i64 {
+b0:
+ v4 = iconst.i64 -3
+ v30 = iconst.i64 15
+ v5 = and v1, v30
+ v31 = iconst.i64 0
+ jump b1(v2, v31)
+b1(v6: i64, v7: i64):
+ v8 = cmp.sgt v6, v5
+ br v8, b2, b3
+b2:
+ v10 = cmp.sge v6, v31
+ check.bounds v10
+ v12 = iconst.i64 3
+ v13 = and v3, v12
+ v14 = cmp.sgt v6, v13
+ check.bounds v14
+ v20 = addr v0 + v6 * 1 + 0
+ v21 = load.i8 v20 + 0 align 1
+ v22 = zext.i64 v21
+ v23 = add v7, v22
+ v24 = add v6, v4
+ jump b1(v24, v23)
+b3:
+ ret v7
+}

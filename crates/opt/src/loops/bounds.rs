@@ -180,6 +180,18 @@ fn conditions(f: &mut Function, pre: Block, safe: &Safe, trip: Option<&Trip>, sp
             };
             list.push((Cc::Ult, trip.num.plus(-1), room));
         }
+        (Safe::First(Trip { num, den, clamp: Some(starts), known: None }), Some(trip)) if trip.den == *den && trip.clamp.is_none() && trip.known.is_none() => {
+            let end = emit_int(&mut e, &trip.num.plus(-1));
+            let last = if den.is_power_of_two() {
+                e.bini(BinOp::And, end, (*den as i64).wrapping_neg())
+            } else {
+                let turns = e.bini(BinOp::UDiv, end, *den as i64);
+                e.bini(BinOp::Mul, turns, *den as i64)
+            };
+            let room = emit_int(&mut e, &num.plus(-1));
+            out.push(e.cmp(Cc::Ule, last, room));
+            list.push(*starts);
+        }
         (Safe::First(t), Some(trip)) => {
             let last = emit_trip(&mut e, trip);
             let last = e.bini(BinOp::Add, last, -1);
