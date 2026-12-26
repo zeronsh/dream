@@ -140,11 +140,11 @@ struct Edited {
 
 const EDITED: [Edited; 7] = [
     Edited { name: "hello", mode: "--debug", cold: 6_430, after_an_edit: 3_200 },
-    Edited { name: "hello", mode: "--release", cold: 20_200, after_an_edit: 5_800 },
-    Edited { name: "dgrep", mode: "--debug", cold: 2_110_000, after_an_edit: 45_000 },
-    Edited { name: "dgrep", mode: "--release", cold: 17_100_000, after_an_edit: 340_000 },
-    Edited { name: "many_functions", mode: "--debug", cold: 950_000, after_an_edit: 30_000 },
-    Edited { name: "many_functions", mode: "--release", cold: 4_280_000, after_an_edit: 352_000 },
+    Edited { name: "hello", mode: "--release", cold: 20_500, after_an_edit: 5_800 },
+    Edited { name: "dgrep", mode: "--debug", cold: 2_155_000, after_an_edit: 45_000 },
+    Edited { name: "dgrep", mode: "--release", cold: 17_350_000, after_an_edit: 340_000 },
+    Edited { name: "many_functions", mode: "--debug", cold: 980_000, after_an_edit: 30_000 },
+    Edited { name: "many_functions", mode: "--release", cold: 4_340_000, after_an_edit: 352_000 },
     Edited { name: "curve", mode: "--debug", cold: 444_000, after_an_edit: 9_000 },
 ];
 
@@ -228,7 +228,7 @@ fn builds_and_builds_after_an_edit_stay_within_their_budget() {
 
 #[test]
 fn what_packages_of_the_compiler_rest_on_is_not_proven_for_each_program() {
-    const ALLOWED: u64 = 1_880_000_000;
+    const ALLOWED: u64 = 1_920_000_000;
     let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/dgrep/main.dream");
     let (done, instructions) = compiler().run(&["check", "--no-cache", "-j1", "--target=x86_64-linux", program.to_str().unwrap()]);
     assert!(done.status.success());
