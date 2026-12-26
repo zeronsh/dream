@@ -1922,8 +1922,8 @@ fn distill(shared: Shared, enter: Entered) -> never {
     for i in order {
         let e = shared.entry(i)
         if e.peek().ready == 0 { continue }
-        sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
         w.set(shared.known(i).at, e.peek().len, false)
+        sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
         w.clear()
         w.play()
         if w.news() > 0 { addr_of(e.place().kept).store(1) }

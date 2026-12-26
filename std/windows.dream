@@ -163,7 +163,8 @@ const LIBRARY_WORD: usize = 163
 const RESCUE_WORD: usize = 164
 const UNLOADER: usize = 177
 const RESERVATIONS: usize = 280
-const MOST_RESERVATIONS: usize = 8159
+const MOST_RESERVATIONS: usize = 8158
+const JOB_OF_ITS_OWN: usize = RESERVATIONS + MOST_RESERVATIONS + 1
 
 @inline
 fn first_block() -> ptr<usize>
@@ -229,6 +230,7 @@ pub fn become(fd: usize, other: usize) -> isize {
 }
 
 const ENDED_BY_ALARM: u32 = 0xe000_000e
+const ENDED_BY_LIMIT_OF_WORK: u32 = 0xc000_0044
 
 pub fn alarm(seconds: usize) {
     const ONCE: usize = 8
@@ -252,6 +254,52 @@ pub fn alarm(seconds: usize) {
         0,
         ONCE
     ])
+}
+
+pub fn limit_work(seconds: usize, asleep: usize) {
+    alarm(if may_work_until(own_work() + seconds as u64 * 10_000_000) { asleep } else { seconds })
+}
+
+fn own_work() -> u64 {
+    var times = [0u64; 4]
+    let at = addr_of_mut(mut times)
+    let first = at.address()
+    windows_call("GetProcessTimes@kernel32", [
+        THIS_PROCESS,
+        first,
+        first + 8,
+        first + 16,
+        first + 24
+    ])
+    at.load()[3]
+}
+
+fn may_work_until(end: u64) -> bool {
+    const LIMITS: usize = 9
+    const TIME_OF_A_PROCESS: u64 = 2
+    const OTHERS_STAY_OUT: u64 = 0x1000
+    let word = word_of_process(JOB_OF_ITS_OWN)
+    let known = word.load()
+    let job = if known != 0 {
+        known
+    } else {
+        windows_call("CreateJobObjectW@kernel32", [0, 0]) as usize
+    }
+    if job == 0 { return false }
+    var limits = [0u64; 18]
+    limits[0] = end
+    limits[2] = TIME_OF_A_PROCESS | OTHERS_STAY_OUT
+    let is_set = windows_call("SetInformationJobObject@kernel32", [
+        job,
+        LIMITS,
+        slice_ptr(limits).address(),
+        144
+    ])
+    if known != 0 { return is_set as i32 != 0 }
+    let is_in = is_set as i32 != 0 &&
+        windows_call("AssignProcessToJobObject@kernel32", [job, THIS_PROCESS]) as i32 != 0
+    if is_in { word.store(job) } else { close(job) }
+    is_in
 }
 
 pub fn end_process(code: usize) -> isize {
@@ -3715,6 +3763,7 @@ fn as_a_signal(code: u32) -> i32 {
     match code {
         0 => 0
         ENDED_BY_ALARM => 14
+        ENDED_BY_LIMIT_OF_WORK => 27
         0xc000_0005 | 0xc000_0006 | 0xc000_00fd => 11
         0xc000_001d | 0xc000_0096 => 4
         0xc000_0094 | 0xc000_0095 => 8

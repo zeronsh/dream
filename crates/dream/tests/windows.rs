@@ -251,6 +251,25 @@ fn the_status_that_the_system_gives_is_handed_on_whole() {
 
 #[test]
 #[cfg(windows)]
+fn a_limit_of_work_leaves_time_to_a_program_that_waits() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("limits");
+    std::fs::create_dir_all(&dir).unwrap();
+    let wait = "@trusted\n\nuse std.sys\nuse std.time.seconds\n\nfn main()\n    needs Io\n    fails Cancelled\n{\n    sys.limit_work(1, LONGEST)\n    Io.sleep(seconds(3))?\n}\n";
+    let work = "@trusted\n\nuse std.sys\n\nfn main() {\n    sys.limit_work(1, 40)\n    var n = 1u64\n    loop { n = n *% 3 }\n}\n";
+    let (by_its_work, by_the_clock) = (0xc000_0044u32 as i32, 0xe000_000eu32 as i32);
+    let cases = [("waits", wait.replace("LONGEST", "20"), 0), ("sleeps", wait.replace("LONGEST", "2"), by_the_clock), ("works", work.into(), by_its_work)];
+    par_for(cases.len(), 1, |i| {
+        let (name, text, status) = &cases[i];
+        let (source, out) = (dir.join(format!("{name}.dream")), dir.join(format!("{name}.exe")));
+        std::fs::write(&source, text).unwrap();
+        let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--accept-assume", "-o"]).args([&out, &source]).output().unwrap();
+        assert!(built.status.success(), "{name}: {built:?}");
+        assert_eq!(Command::new(&out).status().unwrap().code(), Some(*status), "{name}");
+    });
+}
+
+#[test]
+#[cfg(windows)]
 fn a_file_that_another_program_reads_is_written_once_it_is_free() {
     use std::os::windows::fs::OpenOptionsExt;
     const MAY_BE_READ_AND_WRITTEN_BUT_NOT_REPLACED: u32 = 3;

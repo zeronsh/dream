@@ -932,7 +932,8 @@ pub fn alarm(seconds: usize) {
 }
 
 pub fn limit_work(seconds: usize, asleep: usize) {
-    if on_wasm() || on_windows() { return alarm(seconds) }
+    if on_wasm() { return }
+    if on_windows() { return windows.limit_work(seconds, asleep) }
     set_timer(OF_THE_PROCESSOR, seconds)
     alarm(asleep)
 }

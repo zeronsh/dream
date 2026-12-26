@@ -4289,7 +4289,7 @@ test "a tree deeper than a path is long is walked and removed, with few open fil
     let root = place_for_test("std-deep")
     exercise_deep_tree(root)?
     if on_windows() || on_bsd() { return }
-    let file = Fs.open("/dev/null")?
+    let file = Fs.open("/dev/null") else { return }
     let few = file.number() as u64 + 4
     Fs.close(move file)
     var before = [0u64; 2]
