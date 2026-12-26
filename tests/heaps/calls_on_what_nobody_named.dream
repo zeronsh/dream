@@ -1,0 +1,93 @@
+use std.alloc.Heap
+
+struct S { all: Vec<u64> = [], id: usize = 0 }
+
+impl S {
+    fn new(n: usize) -> S
+        needs Alloc
+    {
+        S { all: [1; n] }
+    }
+    fn seen(self) -> usize { self.all.len }
+    fn step(mut self) -> usize {
+        self.id += 1
+        self.id
+    }
+    fn grow(mut self) -> usize
+        needs Alloc
+    {
+        self.all.push(2)
+        self.all.len
+    }
+}
+
+trait Step {
+    fn go(mut self) -> usize
+}
+
+impl Step for S {
+    fn go(mut self) -> usize {
+        self.id += 1
+        self.id
+    }
+}
+
+fn opt(n: usize) -> S?
+    needs Alloc
+{
+    if n > 0 { Some(S.new(n)) } else { None }
+}
+
+test "mut self" {
+    provide Alloc = Heap {}
+    expect S.new(100).step() == 1
+}
+
+test "self" {
+    provide Alloc = Heap {}
+    expect S.new(100).seen() == 100
+}
+
+test "with a name" {
+    provide Alloc = Heap {}
+    var s = S.new(100)
+    expect s.step() == 1
+}
+
+test "needs alloc" {
+    provide Alloc = Heap {}
+    expect S.new(100).grow() == 101
+}
+
+test "through a trait" {
+    provide Alloc = Heap {}
+    expect S.new(100).go() == 1
+}
+
+test "in a loop" {
+    provide Alloc = Heap {}
+    var sum = 0usize
+    for i in 0..10 {
+        sum += S.new(100 + i).step()
+    }
+    expect sum == 10
+}
+
+test "literal" {
+    provide Alloc = Heap {}
+    expect S { all: [1; 50] }.step() == 1
+}
+
+test "out of an option" {
+    provide Alloc = Heap {}
+    expect (opt(5) else { panic("no") }).step() == 1
+}
+
+test "in an if" {
+    provide Alloc = Heap {}
+    if S.new(100).step() == 1 {
+        expect true
+    } else {
+        expect false
+    }
+}
