@@ -185,6 +185,9 @@ impl Flows<'_> {
                 self.set_shown(member, r.found.remove(&member).unwrap(), reads.clone());
             }
             r.found.remove(&def);
+            if r.open.is_empty() {
+                r.found.clear();
+            }
             self.set_shown(def, shown, reads);
             shown
         })
