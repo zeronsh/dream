@@ -349,7 +349,7 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
     w.locals();
     w.prologue();
     let steps = &s.tree.steps;
-    w.steps(steps, 0)?;
+    w.steps(steps, 0, 0)?;
     if !w.ended {
         w.end(op::RETURN, &[]);
     }
@@ -745,7 +745,7 @@ impl Writer<'_> {
         }
     }
 
-    fn steps(&mut self, steps: &[Step], out: Id) -> Result<(), Refusal> {
+    fn steps(&mut self, steps: &[Step], out: Id, again: Id) -> Result<(), Refusal> {
         for step in steps {
             if self.ended {
                 return Ok(());
@@ -772,9 +772,15 @@ impl Writer<'_> {
                     self.code(op::STORE, &[self.ways[*way as usize], k]);
                 }
                 Step::Leave => self.end(op::BRANCH, &[out]),
+                Step::Again => self.end(op::BRANCH, &[again]),
+                Step::Next(_) => unreachable!("what comes before the next round is written there"),
                 Step::Never => self.back(None)?,
                 Step::Return(b) => self.back(Some(*b))?,
-                Step::Loop(inner) => {
+                Step::Loop(all) => {
+                    let (inner, last) = match &all[..] {
+                        [inner @ .., Step::Next(last)] => (inner, &last[..]),
+                        _ => (&all[..], &[][..]),
+                    };
                     let (head, body, next, after) = (self.id(), self.id(), self.id(), self.id());
                     self.end(op::BRANCH, &[head]);
                     self.start(head);
@@ -782,11 +788,12 @@ impl Writer<'_> {
                     self.code(op::LOOP_MERGE, &[after, next, if stays { DONT_UNROLL } else { 0 }]);
                     self.end(op::BRANCH, &[body]);
                     self.start(body);
-                    self.steps(inner, after)?;
+                    self.steps(inner, after, next)?;
                     if !self.ended {
                         self.end(op::BRANCH, &[next]);
                     }
                     self.start(next);
+                    self.steps(last, 0, 0)?;
                     self.end(op::BRANCH, &[head]);
                     self.start(after);
                     if !leaves(inner) {
@@ -819,7 +826,7 @@ impl Writer<'_> {
                             continue;
                         }
                         self.start(label);
-                        self.steps(side, out)?;
+                        self.steps(side, out, again)?;
                         if !self.ended {
                             arrives = true;
                             self.end(op::BRANCH, &[after]);

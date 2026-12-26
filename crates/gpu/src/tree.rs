@@ -2,7 +2,7 @@ use dream_base::FxHashSet;
 use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::entries::block_that_jumps;
 use dream_ir::nest::{Label, Nesting, Plan, nest};
-use dream_ir::{Block, Function, Term, Value};
+use dream_ir::{BinOp, Block, Function, Inst, Term, Value};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Cond {
@@ -28,6 +28,8 @@ pub enum Step {
     If(Cond, Vec<Step>, Vec<Step>),
     Loop(Vec<Step>),
     Leave,
+    Again,
+    Next(Vec<Step>),
     Go(u32, u32),
     Return(Block),
     Never,
@@ -109,7 +111,7 @@ impl Nesting for Writer<'_> {
     }
 }
 
-pub fn tree(f: &Function) -> Tree {
+pub fn tree(f: &Function, jumps: bool) -> Tree {
     let cfg = Cfg::compute(f);
     let loops = Loops::compute(f, &cfg);
     let mut out = Out::default();
@@ -119,7 +121,7 @@ pub fn tree(f: &Function) -> Tree {
     };
     let last_in_loops = last_in_loops(f, &cfg, &loops);
     nest(Plan::leaving_inside(&cfg, &loops, |_| vec![], |b| passes_on(b) || last_in_loops.contains(&b)), &mut Writer { f }, &mut out);
-    let mut s = Shaper { ways: 0, inside: vec![] };
+    let mut s = Shaper { f, jumps, ways: 0, inside: vec![] };
     let steps = flat(s.steps(out.items));
     Tree { steps, ways: s.ways }
 }
@@ -175,7 +177,7 @@ fn last_in_loops(f: &Function, cfg: &Cfg, loops: &Loops) -> FxHashSet<Block> {
 
 fn leaves(steps: &[Step]) -> bool {
     match steps.last() {
-        Some(Step::Leave | Step::Return(_) | Step::Never) => true,
+        Some(Step::Leave | Step::Again | Step::Return(_) | Step::Never) => true,
         Some(Step::If(_, yes, no)) => leaves(yes) && leaves(no),
         _ => false,
     }
@@ -205,9 +207,11 @@ fn flat(steps: Vec<Step>) -> Vec<Step> {
     let mut out = vec![];
     for s in steps {
         match s {
-            Step::Loop(inside) => {
+            Step::Loop(mut inside) => {
+                let next = inside.pop_if(|s| matches!(s, Step::Next(_)));
                 let mut inside = flat(inside);
                 let after = last_words(&mut inside);
+                inside.extend(next);
                 out.push(Step::Loop(inside));
                 out.extend(after);
             }
@@ -245,11 +249,14 @@ const DEEP: usize = 24;
 
 struct Region {
     own: Label,
+    next: Option<Block>,
     is_left: bool,
     exits: Vec<Label>,
     way: Option<u32>,
 }
-struct Shaper {
+struct Shaper<'a> {
+    f: &'a Function,
+    jumps: bool,
     ways: u32,
     inside: Vec<Region>,
 }
@@ -289,10 +296,63 @@ fn exits(items: &[Item], out: &mut Vec<Label>) {
     }
 }
 
-impl Shaper {
+fn goes(items: &[Item], to: Label) -> usize {
+    let of = |i: &Item| match i {
+        Item::Go(l) => (*l == to) as usize,
+        Item::If(_, a, b) => goes(a, to) + goes(b, to),
+        Item::Held(_, a) => goes(a, to),
+        _ => 0,
+    };
+    items.iter().map(of).sum()
+}
+
+fn last_joined(items: &[Item], own: Label) -> Option<Block> {
+    if let [.., Item::Held(Label::After(l), _), Item::Run(b), Item::Go(to)] = items
+        && l == b
+        && *to == own
+    {
+        return Some(*b);
+    }
+    items.iter().find_map(|i| match i {
+        Item::If(_, a, b) => last_joined(a, own).or_else(|| last_joined(b, own)),
+        Item::Held(_, a) => last_joined(a, own),
+        _ => None,
+    })
+}
+
+fn is_light(op: &Inst) -> bool {
+    matches!(op, Inst::Iconst(..) | Inst::Fconst(..) | Inst::Bin(BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor, ..))
+}
+
+impl Shaper<'_> {
+    fn next_of(&self, own: Label, inside: &[Item]) -> Option<Block> {
+        if !self.jumps || !matches!(own, Label::Loop(_)) || goes(inside, own) != 1 {
+            return None;
+        }
+        last_joined(inside, own).filter(|b| self.f.blocks[*b].insts.iter().all(|i| is_light(&self.f.insts[*i].op)))
+    }
+    fn around(&self) -> Option<usize> {
+        self.inside.iter().rposition(|r| r.is_left)
+    }
+
     fn go(&mut self, to: Label, out: &mut Vec<Step>) {
         let r = self.inside.last().expect("a jump goes to a place around it");
         if matches!(r.own, Label::Loop(_)) && to == r.own {
+            return;
+        }
+        if self.jumps
+            && let Some(k) = self.around()
+            && self.inside[k + 1..].iter().all(|r| r.own != to)
+        {
+            let around = &self.inside[k];
+            if matches!(around.own, Label::Loop(_)) && (to == around.own || around.next.is_some_and(|b| to == Label::After(b))) {
+                out.push(Step::Again);
+                return;
+            }
+            if let Some(way) = around.way {
+                out.push(Step::Go(way, around.exits.iter().position(|x| *x == to).unwrap() as u32));
+            }
+            out.push(Step::Leave);
             return;
         }
         if let Some(way) = r.way {
@@ -319,21 +379,38 @@ impl Shaper {
                 Item::Go(l) => self.go(l, &mut out),
                 Item::Return(b) => out.push(Step::Return(b)),
                 Item::Never => out.push(Step::Never),
+                Item::Held(Label::After(l), inside) if self.inside.iter().any(|r| r.next == Some(l)) => {
+                    out.extend(self.steps(inside));
+                    return out;
+                }
                 Item::Held(own, inside) => {
                     let mut all = vec![];
                     exits(&inside, &mut all);
+                    let next = self.next_of(own, &inside);
+                    if let Some(b) = next {
+                        all.retain(|l| *l != Label::After(b));
+                    }
                     if let Label::Loop(_) = own {
                         all.retain(|l| *l != own);
                     } else {
                         all.sort_by_key(|l| *l != own);
                     }
+                    let is_left = matches!(own, Label::Loop(_)) || levels(&inside) > DEEP;
+                    if self.jumps
+                        && !is_left
+                        && let Some(k) = self.around()
+                    {
+                        all.retain(|l| *l == own || self.inside[k + 1..].iter().any(|r| r.own == *l));
+                    }
                     let way = (all.len() > 1).then(|| {
                         self.ways += 1;
                         self.ways - 1
                     });
-                    let is_left = matches!(own, Label::Loop(_)) || levels(&inside) > DEEP;
-                    self.inside.push(Region { own, is_left, exits: all.clone(), way });
-                    let inner = self.steps(inside);
+                    self.inside.push(Region { own, next, is_left, exits: all.clone(), way });
+                    let mut inner = self.steps(inside);
+                    if let Some(b) = next {
+                        inner.push(Step::Next(vec![Step::Run(b), Step::Give(b)]));
+                    }
                     self.inside.pop();
                     if is_left {
                         out.push(Step::Loop(inner));
@@ -361,7 +438,7 @@ impl Shaper {
                                 if last.is_empty() && there.is_empty() {
                                     continue;
                                 }
-                                if matches!(there[..], [.., Step::Leave]) {
+                                if matches!(there[..], [.., Step::Leave | Step::Again]) {
                                     leaves.push(Step::If(c, there, vec![]));
                                     continue;
                                 }

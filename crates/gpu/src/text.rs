@@ -703,6 +703,7 @@ impl Writer<'_> {
                 }
                 Step::Go(way, k) => self.line(&format!("way{way} = {k}u;")),
                 Step::Leave => self.line("break;"),
+                Step::Again | Step::Next(_) => unreachable!("text is written without straight jumps"),
                 Step::Never => self.back(None, true)?,
                 Step::Return(b) => self.back(Some(*b), true)?,
                 Step::Loop(inner) => {

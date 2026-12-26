@@ -671,7 +671,7 @@ fn face_of(ready: &Ready, name: &str, all: &[Input]) -> Interface {
 fn written(ready: &Ready, name: &str, to: Tongue, numbers: &Numbers, inputs: &[Input], reads: &Reads) -> Result<(String, Helps), Refusal> {
     let f = ready.function();
     let face = face_of(ready, name, inputs);
-    let tree = tree::tree(f);
+    let tree = tree::tree(f, false);
     if tree::depth(&tree.steps) > crate::DEEPEST_IN_BROWSERS / 2 {
         return Err(Refusal { message: "is too deep".into(), span: Span::NONE });
     }
@@ -706,7 +706,7 @@ pub fn reads(own: &[(u32, Ready)], main: &Ready, to: Tongue, inputs: &[Input]) -
             continue;
         }
         let face = face_of(r, name, inputs);
-        let s = Shader::new(&r.module, r.function(), &face, tree::tree(r.function()), &text::repeats, true, to == Tongue::Metal, &vec![])?;
+        let s = Shader::new(&r.module, r.function(), &face, tree::tree(r.function(), false), &text::repeats, true, to == Tongue::Metal, &vec![])?;
         for (place, more) in s.reads {
             match all.iter_mut().find(|x| x.0 == place) {
                 Some(x) => x.1.extend(more),

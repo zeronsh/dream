@@ -494,7 +494,7 @@ impl Ready {
         near::meet_once(&self.module, &mut f);
         sooner::wait_once(&self.module, &mut f, &face.inputs, &self.counts);
         let f = &f;
-        let tree = tree::tree(f);
+        let tree = tree::tree(f, matches!(to, Target::Vulkan(_)));
         let deepest = if *to == Target::Text(Tongue::Wgsl) { DEEPEST_IN_BROWSERS } else { DEEPEST };
         if text && tree::depth(&tree.steps) > deepest {
             let decl = &self.module.decls[FuncId(0)];

@@ -42,6 +42,8 @@ fn has_orders(text: &str, wanted: &[u32]) {
 const BITCAST: u32 = 124;
 const LOGICAL_AND: u32 = 167;
 const U_LESS_EQUAL: u32 = 178;
+const LOOP_MERGE: u32 = 246;
+const SELECTION_MERGE: u32 = 247;
 const BIT_FIELD_U_EXTRACT: u32 = 203;
 const NEVER: &str = "(index == 4294967295u)";
 
@@ -1320,4 +1322,55 @@ b4:
 }}
 "));
     }
+}
+
+#[test]
+fn a_loop_goes_on_and_ends_straight_from_inside_of_conditions() {
+    let text = "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i32 0
+  v2 = iconst.i32 1
+  v3 = iconst.i32 40
+  v4 = iconst.i32 7
+  v5 = iconst.i32 90
+  v6 = iconst.i32 3
+  jump b1(v1, v1)
+b1(v10: i32, v11: i32):
+  v12 = cmp.ult v10, v3
+  br v12, b2, b9
+b2:
+  v13 = zext.i64 v10
+  v14 = addr v0 + v13 * 4 + 0
+  v15 = load.i32 v14 + 0 align 4
+  v16 = and v15, v4
+  v17 = cmp.eq v16, v6
+  br v17, b8(v11), b3
+b3:
+  v18 = lshr v15, v4
+  v19 = and v18, v4
+  v20 = cmp.eq v19, v2
+  br v20, b8(v11), b4
+b4:
+  v21 = cmp.eq v11, v4
+  br v21, b9, b5
+b5:
+  v22 = zext.i64 v11
+  v23 = addr v0 + v22 * 4 + 192
+  store v10, v23 + 0 align 4
+  v24 = add v11, v2
+  v25 = cmp.eq v18, v5
+  br v25, b9, b8(v24)
+b8(v26: i32):
+  v27 = add v10, v2
+  jump b1(v27, v26)
+b9:
+  store v11, v0 + 252 align 4
+  v28 = zext.i64 v11
+  ret v28
+}
+";
+    agrees(text);
+    let Code::Words(made) = common::written(text, &Target::Vulkan(Vulkan::default()), Way::Optimized) else { unreachable!() };
+    let count = |op: u32| common::orders(&made).filter(|o| *o == op).count();
+    assert_eq!((count(LOOP_MERGE), count(SELECTION_MERGE)), (1, 4));
 }

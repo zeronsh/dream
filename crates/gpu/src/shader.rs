@@ -392,6 +392,7 @@ impl<'a> Shader<'a> {
                             walk(side, k, parents, of);
                         }
                     }
+                    Step::Next(a) => walk(a, own, parents, of),
                     Step::Loop(a) => {
                         parents.push(own);
                         let k = parents.len() as u32 - 1;
