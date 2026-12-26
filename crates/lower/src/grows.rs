@@ -3,7 +3,7 @@ use crate::fx::Fx;
 use crate::notes::Question;
 use crate::turns::{Owns, bound_in, never_ends, turn_of, within};
 use dream_base::{Diag, Span};
-use dream_borrow::{Homes, Leaving};
+use dream_borrow::Leaving;
 use dream_thir::*;
 
 const GROWS: &str = "GROWS";
@@ -11,8 +11,13 @@ const STAYS: &str = "what the turns of this loop drop stays until the program en
 
 #[derive(Default, PartialEq)]
 pub(crate) struct Drops {
-    values: Vec<Ty>,
+    values: Vec<(Ty, Ends)>,
     calls: Vec<(DefId, Tys)>,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Ends {
+    Local(LocalId),
+    Value(ExprId),
 }
 
 pub fn is_growth(d: &Diag) -> bool {
@@ -63,25 +68,30 @@ impl Cx<'_> {
         }
         let bound = part.map(|e| bound_in(b, e));
         let is_let_go = |l: &LocalId| matches!(b.locals[*l].kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && self.may_own(b.locals[*l].ty);
-        let locals: Vec<LocalId> = b.locals.ids().filter(|l| bound.as_ref().is_none_or(|all| all.contains(l.0 as usize)) && is_let_go(l)).collect();
+        let locals = b.locals.ids().filter(|l| bound.as_ref().is_none_or(|all| all.contains(l.0 as usize)) && is_let_go(l));
+        found.values.extend(locals.map(|l| (b.locals[l].ty, Ends::Local(l))));
         let runs = |e: &ExprId| matches!(b.exprs[*e].kind, ExprKind::Call { callee: Callee::Fn { .. } | Callee::Trait { .. }, .. } | ExprKind::Assign { .. });
-        if locals.is_empty() && !nodes.iter().any(runs) {
+        if found.values.is_empty() && !nodes.iter().any(runs) {
             return found;
         }
-        let homes = self.homes(d);
-        let Some(homes) = homes.as_ref() else { return found };
         let info = self.info(d);
-        found.values.extend(locals.into_iter().filter(|l| homes.dies(*l)).map(|l| b.locals[l].ty));
-        let is_ours = |x: ExprId, homes: &Homes| x.is_some() && self.may_own(b.exprs[x].ty) && homes.is_ours(x);
+        let mut ends = |t: Ty, x: ExprId| {
+            if self.may_own(t) {
+                found.values.push((t, Ends::Value(x)));
+            }
+        };
         for e in nodes {
             let mut ended = vec![];
             match b.exprs[e].kind {
-                ExprKind::Assign { place, .. } if self.may_own(b.exprs[place].ty) && homes.is_ours(e) => found.values.push(b.exprs[place].ty),
+                ExprKind::Assign { place, .. } => ends(b.exprs[place].ty, e),
                 ExprKind::Match { scrut, .. } | ExprKind::Is(scrut, ..) => ended.push(scrut),
                 ExprKind::For { iter, .. } => ended.push(iter),
                 ExprKind::Call { callee: Callee::Fn { def, args, .. } | Callee::Trait { method: def, args, .. }, args: given, .. } => {
                     if self.roles.freeing.contains_key(&def) {
-                        found.values.extend(args.iter().copied().filter(|t| self.may_own(*t) && is_ours(b.args[given][0].value, homes)));
+                        let value = b.args[given][0].value;
+                        if value.is_some() && self.may_own(b.exprs[value].ty) {
+                            args.iter().for_each(|t| ends(*t, value));
+                        }
                     } else if !found.calls.contains(&(def, args)) {
                         found.calls.push((def, args));
                     }
@@ -101,11 +111,28 @@ impl Cx<'_> {
                 ended.push(e);
             }
             ended.extend(info.held.get(&e).into_iter().flatten().map(|h| h.value));
-            found.values.extend(ended.into_iter().filter(|x| is_ours(*x, homes)).map(|x| b.exprs[x].ty));
+            ended.into_iter().filter(|x| x.is_some()).for_each(|x| ends(b.exprs[x].ty, x));
         }
-        found.values.sort_unstable();
-        found.values.dedup();
         found
+    }
+    fn lets_go_of(&self, d: DefId, values: &[(Ty, Ends)], mut mono: impl FnMut(Ty) -> Ty) -> bool {
+        let mut known: Vec<(Ty, bool)> = vec![];
+        let mut goes = |t: Ty| match known.iter().find(|k| k.0 == t) {
+            Some(k) => k.1,
+            None => {
+                known.push((t, self.goes_back_alone(mono(t), &mut vec![])));
+                known[known.len() - 1].1
+            }
+        };
+        let mut left = values.iter().filter(|v| goes(v.0)).peekable();
+        if left.peek().is_none() {
+            return false;
+        }
+        let homes = self.homes(d);
+        homes.as_ref().as_ref().is_some_and(|homes| left.any(|v| match v.1 {
+            Ends::Local(l) => homes.dies(l),
+            Ends::Value(x) => homes.is_ours(x),
+        }))
     }
     pub(crate) fn find_what_it_drops(&self, d: DefId) -> Drops {
         self.p.changeable.note(d);
@@ -124,7 +151,7 @@ impl Cx<'_> {
             if found.values.is_empty() && found.calls.is_empty() || self.is_so(Question::CleansUp(d)) {
                 continue;
             }
-            if found.values.iter().any(|t| self.goes_back_alone(self.mono(*t, args), &mut vec![])) {
+            if self.lets_go_of(d, &found.values, |t| self.mono(t, args)) {
                 return true;
             }
             for (callee, given) in &found.calls {
@@ -143,12 +170,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn runs_again_and_again(&self, e: ExprId) -> bool {
         self.is_turn_of_a_loop(e) || self.body().closures.iter().any(|c| c.body == e && c.kind != FnKind::Once)
     }
-    pub fn note_growth(&mut self, e: ExprId) {
+    pub fn note_growth(&mut self, e: ExprId, record: Ty, has_a_turn: bool) {
         let (cx, def, b) = (self.cx, self.frames[self.fr].def, self.body());
         if cx.opts.returning == Returning::Never || cx.is_child || cx.opts.tests || cx.lang.heap.is_none() || cx.p.is_std(def) || cx.p.defs[def].span.is_made() || !self.runs_again_and_again(e) {
             return;
         }
-        let Some(record) = self.env_type(cx.alloc_service()) else { return };
+        if has_a_turn && cx.ends_with(def, e, Leaving::Anyhow) {
+            return;
+        }
         if !cx.is_own_arena(record) && !(cx.opts.heap == OwnHeap::Always && cx.is_heap(record)) || crate::scan::is_by_hand(b) || cx.p.frees_by_hand(def) || !self.drops_something(def, e) {
             return;
         }
@@ -178,15 +207,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn drops_something(&mut self, def: DefId, e: ExprId) -> bool {
         let found = self.cx.drops_in(def, self.body(), Some(e));
-        for t in found.values {
-            let t = self.mono(t);
-            if self.cx.goes_back_alone(t, &mut vec![]) {
-                return true;
-            }
-        }
-        found.calls.into_iter().any(|(d, args)| {
+        let calls = found.calls.into_iter().any(|(d, args)| {
             let args = self.mono_list(args);
             self.cx.runs_in_place_of(d, args).is_some_and(|(d, args)| self.cx.is_so(Question::Drops(d, args)))
-        })
+        });
+        calls || self.cx.lets_go_of(def, &found.values, |t| self.mono(t))
     }
 }
