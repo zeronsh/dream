@@ -335,6 +335,11 @@ fn drop_it<T>(move x: T) {}
 fn drop_word(move w: Word) -> usize { w.sum() }
 fn keep_in<K: Keeps>(mut k: K, move w: Word) { k.keep(move w) }
 fn part_of<K: Keeps>(move k: K, i: usize) -> Word? { k.parted(i) }
+fn let_go<T>(move all: Vec<T>)
+    needs Alloc
+{
+    all.free()
+}
 fn shrink(mut all: Vec<String>, n: usize) -> usize { if n > 0 && all.pop() is Some(t) { t.sum() +% shrink(mut all, n - 1) } else { 0 } }
 fn either(move a: Vec<String>, move b: Vec<String>, i: usize) -> Vec<String> { if i % 2 == 0 { move a } else { move b } }
 fn early(move a: Word, move b: Vec<String>, i: usize) -> Vec<String>
@@ -800,6 +805,8 @@ class Gen:
             return self.unnamed()
         if r.random() < 0.1:
             return self.chosen()
+        if r.random() < 0.08:
+            return self.freed()
         self.may_fail = True
         kind = r.choice(list(KINDS))
         k = r.random()
@@ -881,6 +888,22 @@ class Gen:
             return self.line(f"defer {{ sum = sum *% 3 +% {self.text()}.sum() }}")
         shown_kind = self.of(kind)
         return self.line(f"sum = sum *% 31 +% {shown_kind or self.text()}.sum()")
+
+    def freed(self):
+        r = self.r
+        kind = r.choice(["String", "String", "Vec<String>", "Word", "Shape", "Option<Vec<String>>", "Holder", "Map<String, Vec<String>>"])
+        own = self.of("Vec<String>", True) if kind == "String" and r.random() < 0.6 else None
+        if own:
+            self.owned = [x for x in self.owned if x[0] != own]
+            lead = ""
+        elif r.random() < 0.15:
+            return self.line(f"{self.make('Vec<String>')}.free()")
+        else:
+            own = self.fresh("v")
+            lead = f"var {own}: Vec<{kind}> = [{', '.join(self.make(kind) for _ in range(r.randrange(1, 4)))}]\n"
+        lead += r.choice(["", "", f"if {own}.pop() is Some(last) {{ sum +%= last.sum() }}\n", f"for x in {own} {{ sum +%= x.sum() }}\n", f"{own}.push({KINDS[kind]}({self.number()}))\n", f"while {own}.pop() is Some(last) {{ sum = sum *% 3 +% last.sum() }}\n"])
+        last = r.choice([f"{own}.free()"] * 4 + [f"let_go(move {own})", f"if {self.number()} % 3 == 1 {{ {own}.free() }}", f"defer {own}.free()", f"if {self.number()} % 3 == 1 {{ let_go(move {own}) }} else {{ {own}.free() }}"])
+        return self.line(lead + last)
 
     def parted(self, kind):
         r = self.r

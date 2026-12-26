@@ -638,7 +638,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let Some(freeing) = self.cx.roles.freeing.get(&def).copied() else { return def };
         let owns = targs.iter().any(|t| self.cx.owns(*t) != Owns::Nothing);
         let frees = owns && self.frees_here() && !self.is_seen_by_a_pointer(args[0].value) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(args[0].value));
-        if !frees && owns {
+        let info = &self.frames[self.fr].info;
+        let is_by_hand = args[0].mode == Mode::Move && !info.plain && (info.yields == 0 || self.cx.p.is_trusted(self.frames[self.fr].def));
+        if !frees && owns && !is_by_hand {
             let (span, ty) = (self.b.span, self.type_of(args[0].value));
             self.tell_kept(span, &format!("what `{}` takes out", self.cx.p.defs[def].name), ty);
         }

@@ -1,0 +1,102 @@
+use std.lock.Lock
+
+struct Shelf { items: Vec<String>, n: i32 }
+
+fn names() -> Vec<String>
+    needs Alloc
+{
+    var v = Vec<String>.new()
+    for i in 0..3usize { v.push("a text of some length {i}".to_string()) }
+    v
+}
+
+fn taken<T>(move v: Vec<T>)
+    needs Alloc
+{
+    v.free()
+}
+
+fn perhaps(move v: Vec<String>, by_hand: bool)
+    needs Alloc
+{
+    if by_hand { v.free() }
+}
+
+test "the items go with the list" {
+    provide Alloc = Heap {}
+    let v = names()
+    v.free()
+    var w = Vec<Vec<String>>.new()
+    w.push(names())
+    w.push(names())
+    w.free()
+    names().free()
+}
+
+test "options, pairs and locks" {
+    provide Alloc = Heap {}
+    var v = Vec<(i32, Option<String>)>.new()
+    v.push((1, Some("a text of some length {1}".to_string())))
+    v.push((2, None))
+    v.free()
+    var locks = Vec<Lock<Vec<String>>>.new()
+    locks.push(Lock.new(names()))
+    locks.free()
+}
+
+test "a part of a struct, and one that is freed at the end" {
+    provide Alloc = Heap {}
+    let shelf = Shelf { items: names(), n: 1 }
+    let Shelf { items, .. } = move shelf
+    items.free()
+    var v = names()
+    defer v.free()
+    v.push("one more text of some length {v.len}".to_string())
+}
+
+test "in functions" {
+    provide Alloc = Heap {}
+    taken(names())
+    taken([1, 2, 3])
+    perhaps(names(), true)
+    perhaps(names(), false)
+}
+
+test "what was taken out before stays" {
+    provide Alloc = Heap {}
+    var v = names()
+    let last = v.pop() else { "".to_string() }
+    v.free()
+    expect last == "a text of some length 2"
+    var w = names()
+    while w.pop() is Some(s) { s.free() }
+    w.free()
+}
+
+test "what a list only looks at stays" {
+    provide Alloc = Heap {}
+    let v = names()
+    var w = Vec<str>.new()
+    for s in v { w.push(s) }
+    w.free()
+    expect v[2] == "a text of some length 2"
+}
+
+test "each heap gets back its own" {
+    provide Alloc = Heap {}
+    let v = names()
+    let n = {
+        provide Alloc = Heap {}
+        names().free()
+        v.len
+    }
+    expect n == 3 && v[0] == "a text of some length 0"
+    v.free()
+}
+
+test "in an arena" {
+    provide Alloc = Arena {}
+    names().free()
+    let w = names()
+    expect w[0] == "a text of some length 0"
+}
