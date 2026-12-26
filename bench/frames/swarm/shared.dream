@@ -59,9 +59,14 @@ pub fn spread(group: Group<256>, counts: [u32], before: [u32], starts: Scatter<u
 }
 
 @shader.kernel(64)
-pub fn sorted(at: At, particles: [Particle], seats: [Seat], starts: [u32], out: Scatter<Particle>) {
+pub fn listed(at: At, seats: [Seat], starts: [u32], order: Atomics<u32>) {
     let seat = seats[at.index]
-    out.put(starts[seat.cell] + seat.place, particles[at.index])
+    order.at((starts[seat.cell] + seat.place) as usize).store(at.index)
+}
+
+@shader.kernel(64)
+pub fn sorted(at: At, order: [u32], particles: [Particle], mut own: Particle) {
+    own = particles[order[at.index]]
 }
 
 @shader.kernel(64)

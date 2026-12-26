@@ -8,6 +8,7 @@ use dream_ir::{Builder, Callee, CastOp, Cc, FuncAttrs, FuncId, Function, Inst, M
 use dream_obj::{Arch, Os};
 use dream_thir::reads::{Read, Reads, What, note, replay, tracked};
 use dream_thir::{DefId, DefKind, FloatTy, IntTy, Ty, TyKind};
+use std::cell::RefCell;
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -16,8 +17,10 @@ pub struct Made {
     pub facts: Vec<u8>,
 }
 
+#[derive(Default)]
 pub struct Card {
     pub made: Made,
+    pub least: u8,
     pub otherwise: Option<(u32, Made)>,
     pub troubles: String,
     pub early: Option<Function>,
@@ -26,6 +29,8 @@ pub struct Card {
 
 const DONE_EARLY: usize = 4;
 
+const NEAR: &str = "near";
+const LEAST_NEAR: i64 = 4;
 const REFUSED: &str = "E0911";
 const PICTURES: u32 = 8;
 const CANVAS: u32 = 24;
@@ -47,6 +52,15 @@ pub(crate) struct Leaf {
     pub at: u32,
 }
 
+const OR: &str = ", or ";
+const MOVED: u32 = 1;
+
+type Moved = RefCell<Vec<(Span, Span)>>;
+
+fn before_the_move(moved: &Moved, span: Span) -> (Span, Span) {
+    if span.hi != MOVED { (span, span) } else { moved.borrow().get((u32::MAX - span.lo) as usize).copied().unwrap_or((span, span)) }
+}
+
 #[derive(Clone, Copy)]
 enum Sort {
     Kernel,
@@ -63,6 +77,7 @@ fn told(code: TrapCode) -> &'static str {
         TrapCode::Shift => "shift amount out of range",
         TrapCode::Cast => "value does not fit the target type",
         TrapCode::Expect => "expected a value",
+        TrapCode::Unfit => "two runs could write one place",
         _ => "panic",
     }
 }
@@ -149,11 +164,18 @@ impl<'a> Cx<'a> {
                 return None;
             }
         };
-        let opts = Opts { target, laws: self.opts.laws, contracts: self.opts.contracts, inline: self.opts.inline, card: true, returning: Returning::Never, ..Opts::default() };
+        let near = stage == NEAR;
+        if near && to == Target::Direct {
+            return Some(Card::default());
+        }
+        let opts = Opts { near, target, laws: self.opts.laws, contracts: self.opts.contracts, inline: self.opts.inline, card: true, returning: Returning::Never, ..Opts::default() };
         let child = Cx::new(self.p, self.bodies, self.sources, opts);
         let (root, _) = child.inst(InstKey { def: glue, part: Part::Fn, args: &[] });
         let bodies = crate::run_queue(&child);
         child.note_all(&bodies);
+        if near && !child.asked_near.load(std::sync::atomic::Ordering::Relaxed) {
+            return Some(Card::default());
+        }
         let found = std::mem::take(&mut *child.diags.lock().unwrap());
         if !found.is_empty() {
             self.diags.lock().unwrap().extend(found);
@@ -182,11 +204,42 @@ impl<'a> Cx<'a> {
         self.error_once(if at == span { d } else { d.label(span, "the function for the graphics card") });
     }
 
+    pub(crate) fn say_on_card(&self, at: Span, text: String) {
+        let mut said = self.said_on_card.lock().unwrap();
+        let all = said.entry(at).or_default();
+        if all.is_empty() {
+            *all = text;
+        } else if !all.split(OR).any(|x| x == text) {
+            *all = [std::mem::take(all), text].join(OR);
+        }
+    }
+
     fn is_told(&self, span: Span) -> bool {
         !span.is_none() && !self.sources.file_of(span.lo).is_some_and(|f| self.sources.file(f).module.starts_with("std."))
     }
 
-    fn translated(&self, mut module: Module, glue: DefId, sort: Sort, group: u32, by: Target) -> Result<Card, Refusal> {
+    fn translated(&self, module: Module, glue: DefId, sort: Sort, group: u32, by: Target) -> Result<Card, Refusal> {
+        let moved = RefCell::new(vec![]);
+        self.translated_with(module, glue, sort, group, by, &moved).map_err(|r| Refusal { span: before_the_move(&moved, r.span).1, ..r })
+    }
+
+    fn told(&self, moved: &Moved, own: Span, site: Span) -> Span {
+        let (from, now) = before_the_move(moved, own);
+        if self.is_told(now) {
+            return own;
+        }
+        if site.is_none() || !self.said_on_card.lock().unwrap().contains_key(&from) {
+            return site;
+        }
+        let mut all = moved.borrow_mut();
+        let k = all.iter().position(|x| *x == (from, site)).unwrap_or_else(|| {
+            all.push((from, site));
+            all.len() - 1
+        });
+        Span { lo: u32::MAX - k as u32, hi: MOVED }
+    }
+
+    fn translated_with(&self, mut module: Module, glue: DefId, sort: Sort, group: u32, by: Target, moved: &Moved) -> Result<Card, Refusal> {
         let (group, down) = (group & 0xffff, (group >> 16).max(1));
         let wrong = |message: String| Refusal { message, span: Span::NONE };
         let own = module.entry.unwrap();
@@ -305,7 +358,8 @@ impl<'a> Cx<'a> {
             }
         }
         let shader = self.entry(&mut module, own, sig, params, &seen, to, &made, sort, group);
-        let joined = dream_gpu::joined(&module, shader, &|s| self.is_told(s), &by)?;
+        let mut joined = dream_gpu::joined(&module, shader, &inputs, &|own, site| self.told(moved, own, site), &by)?;
+        let least = dream_gpu::take_least(&mut joined).max(LEAST_NEAR) as u8;
         let shared = joined.bodies[shader].as_ref().unwrap().sig.params[inputs.len()..].iter();
         inputs.extend(shared.enumerate().map(|(k, p)| Input::Shared { place: k as u32, access: Access::Reads, size: p.deref }).collect::<Vec<_>>());
         let mut ready = dream_gpu::ready(&joined, shader, by_metal)?;
@@ -351,7 +405,7 @@ impl<'a> Cx<'a> {
                 facts.extend(kinds);
                 facts.push(outputs.contains(&Output::Depth) as u8);
             }
-            let settled = ready.settled(&inputs)?;
+            let settled = ready.settled(&mut inputs)?;
             let ready = settled.as_ref().unwrap_or(ready);
             let given_at = GIVEN + matches!(sort, Sort::Fragment) as u32;
             let is_free = matches!(by, Target::Vulkan(_) | Target::Direct) || !self.opts.contracts;
@@ -399,13 +453,14 @@ impl<'a> Cx<'a> {
             .troubles
             .iter()
             .map(|t| {
-                let place = self.place_of(self.sources.called(t.span));
-                let said = self.said_on_card.lock().unwrap().get(&t.span).filter(|_| t.code == TrapCode::Panic).map(|s| s.replace('\n', " "));
+                let (own, site) = before_the_move(moved, t.span);
+                let place = self.place_of(self.sources.called(site));
+                let said = self.said_on_card.lock().unwrap().get(&own).filter(|_| t.code == TrapCode::Panic).map(|s| s.replace('\n', " "));
                 let what = said.unwrap_or_else(|| told(t.code).to_string());
                 if place.is_empty() { what } else { format!("{place}: {what}") }
             })
             .collect();
-        Ok(Card { made, otherwise, troubles: troubles.join("\n"), early, reads: Reads::default() })
+        Ok(Card { made, least, otherwise, troubles: troubles.join("\n"), early, reads: Reads::default() })
     }
 
     fn painted_by(&self, l: Lay, outputs: &mut Vec<Output>, made: &mut Vec<Leaf>) -> Result<(), String> {

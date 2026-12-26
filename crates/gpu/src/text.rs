@@ -7,6 +7,7 @@ use crate::rounds::{Round, Up, rounds};
 use crate::shapes::{At, Shape};
 use crate::tree::{Cond, Step};
 use crate::meet::read_by_all;
+use crate::near::{Join, Near};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::{BinOp, Block, CastOp, Cc, Def, Fcc, Inst, InstId, RmwOp, Type, UnOp, Value};
@@ -41,6 +42,9 @@ struct Writer<'a> {
     is_anew: bool,
     is_apart: bool,
     needs_group: bool,
+    asks_near: bool,
+    needs_rank: bool,
+    needs_whole: bool,
     past_the_words: Vec<Value>,
     read_by_all: FxHashSet<InstId>,
 }
@@ -87,7 +91,7 @@ fn writer<'a>(s: &'a Shader<'a>, to: Tongue) -> Writer<'a> {
             next += 1;
         }
     }
-    Writer { s, to, out: String::new(), names, lanes: if to == Metal { carried_together(s) } else { Default::default() }, helps: Helps::default(), needs_never: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], unsaid: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() } }
+    Writer { s, to, out: String::new(), names, lanes: if to == Metal { carried_together(s) } else { Default::default() }, helps: Helps::default(), needs_never: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], unsaid: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, asks_near: s.asks_near(), needs_rank: false, needs_whole: false, past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() } }
 }
 
 pub fn print(s: &Shader, to: Tongue, name: &str, own: (String, Helps)) -> Result<String, Refusal> {
@@ -240,6 +244,19 @@ impl Writer<'_> {
         if to == Wgsl && s.f.insts.ids().any(|i| matches!(s.called(&s.f.insts[i].op), Some("dfdx" | "dfdy"))) {
             o.insert_str(0, "diagnostic(off, derivative_uniformity);\n");
         }
+        if self.asks_near && to == Wgsl {
+            o.insert_str(0, "enable subgroups;\n");
+            o.push_str("var<workgroup> nears: atomic<u32>;\n");
+        }
+        if self.needs_rank {
+            o.push_str(match to {
+                Wgsl => "fn rank(votes: vec4<u32>, lane: u32) -> u32 {\n  let own = (vec4<u32>(lane) >> vec4<u32>(5u)) == vec4<u32>(0u, 1u, 2u, 3u);\n  let past = vec4<u32>(lane >> 5u) > vec4<u32>(0u, 1u, 2u, 3u);\n  let part = select(vec4<u32>(0u), vec4<u32>((1u << (lane & 31u)) - 1u), own);\n  let all = countOneBits(votes & select(part, vec4<u32>(4294967295u), past));\n  return all.x + all.y + all.z + all.w;\n}\n",
+                Metal => "static uint rank(uint4 votes, uint lane) {\n  return popcount(votes.x & ((1u << lane) - 1u));\n}\n",
+            });
+        }
+        if self.needs_whole {
+            o.push_str("var<workgroup> same: u32;\nfn everywhere(own: u32, puts: bool) -> u32 {\n  if (puts) {\n    same = own;\n  }\n  return workgroupUniformLoad(&same);\n}\n");
+        }
         if self.helps.odd && to == Wgsl {
             o.push_str("var<private> odd: u32 = 2139095040u;\n");
         }
@@ -380,7 +397,15 @@ impl Writer<'_> {
         if has(Input::Group) || self.needs_group {
             entry.push(if to == Wgsl { "@builtin(workgroup_id) group_id: vec3<u32>".into() } else { "uint group [[threadgroup_position_in_grid]]".into() });
         }
-        builtin(Input::Lane, "@builtin(local_invocation_index) lane: u32", "uint lane [[thread_index_in_threadgroup]]", &mut entry);
+        if self.asks_near {
+            let all: &[&str] = match to {
+                Wgsl => &["@builtin(subgroup_invocation_id) near_lane: u32"],
+                Metal => &["uint near_lane [[thread_index_in_simdgroup]]", "uint near_index [[simdgroup_index_in_threadgroup]]", "uint near_groups [[simdgroups_per_threadgroup]]"],
+            };
+            entry.extend(all.iter().map(|x| x.to_string()));
+        } else {
+            builtin(Input::Lane, "@builtin(local_invocation_index) lane: u32", "uint lane [[thread_index_in_threadgroup]]", &mut entry);
+        }
         let entry = entry.join(", ");
         match (to, s.face.stage) {
             (Wgsl, Stage::Kernel(n)) => {
@@ -391,7 +416,7 @@ impl Writer<'_> {
                 }
             }
             (Metal, Stage::Kernel(n)) => {
-                if s.face.inputs.contains(&Input::Lane) {
+                if has(Input::Lane) || has(Input::Group) || self.asks_near || self.needs_group || !shared.is_empty() {
                     _ = writeln!(o, "[[max_total_threads_per_threadgroup({n})]]");
                 }
                 _ = writeln!(o, "kernel void {name_of}({entry}) {{");
@@ -407,6 +432,15 @@ impl Writer<'_> {
         }
         if to == Wgsl && (has(Input::Group) || self.needs_group) {
             _ = writeln!(o, "  let group = group_id.x + group_id.y * {MOST_GROUPS}u;");
+        }
+        if self.asks_near {
+            o.push_str(match to {
+                Wgsl => "  let near_many = subgroupAdd(1u);\n  var near_place = 0u;\n  if subgroupElect() {\n    near_place = atomicAdd(&nears, near_many + 65536u);\n  }\n  near_place = subgroupBroadcastFirst(near_place);\n  let near_first = near_place & 65535u;\n  let near_index = near_place >> 16u;\n  let lane = near_first + near_lane;\n",
+                Metal => "  const uint near_many = 32u;\n  const uint near_first = near_index * near_many;\n  const uint lane = near_first + near_lane;\n",
+            });
+        }
+        if to == Wgsl && s.asks_how_many_near() {
+            o.push_str("  workgroupBarrier();\n  let near_groups = atomicLoad(&nears) >> 16u;\n");
         }
         shared.iter().for_each(|x| o.push_str(x));
         for (h, shape) in &s.homes {
@@ -855,8 +889,21 @@ impl Writer<'_> {
                 });
                 return Ok(());
             }
+            Inst::Call(..) if s.near(&node.op) == Some(Near::Meet) => {
+                if self.to == Metal {
+                    self.line("simdgroup_barrier(mem_flags::mem_threadgroup);");
+                }
+                return Ok(());
+            }
             Inst::Call(..) if s.meets(&node.op) => {
-                self.line(if self.to == Wgsl { "workgroupBarrier();" } else { "threadgroup_barrier(mem_flags::mem_threadgroup);" });
+                self.line(match (self.to, s.meets_far(&node.op)) {
+                    (Wgsl, _) => "workgroupBarrier();",
+                    (Metal, false) => "threadgroup_barrier(mem_flags::mem_threadgroup);",
+                    (Metal, true) => "threadgroup_barrier(mem_flags::mem_threadgroup | mem_flags::mem_device);",
+                });
+                if self.to == Wgsl && s.meets_far(&node.op) {
+                    self.line("storageBarrier();");
+                }
                 return Ok(());
             }
             Inst::Call(..) if s.called(&node.op) == Some("paint") => {
@@ -1393,6 +1440,14 @@ impl Writer<'_> {
             Inst::Call(..) => {
                 let mut args = vec![];
                 s.f.operands(&node.op, |v| args.push(v));
+                if let Some(near) = s.near(&node.op) {
+                    let own = self.near(near, &args)?;
+                    if !self.read_by_all.contains(&i) {
+                        return Ok((own, TIGHT));
+                    }
+                    self.needs_whole = true;
+                    return Ok((format!("everywhere({own}, lane == 0u)"), TIGHT));
+                }
                 let name = s.called(&node.op).unwrap_or("").to_string();
                 if matches!(&name[..], "compare" | "depth") {
                     let mut a = vec![];
@@ -1426,6 +1481,48 @@ impl Writer<'_> {
         })
     }
 
+    fn near(&mut self, near: Near, args: &[Value]) -> Result<String, Refusal> {
+        let mut a = vec![];
+        for v in args {
+            a.push(self.value(*v, LOOSE)?);
+        }
+        let to = self.to;
+        Ok(match near {
+            Near::Lane => "near_lane".into(),
+            Near::Many => "near_many".into(),
+            Near::First => "near_first".into(),
+            Near::Index => "near_index".into(),
+            Near::Groups => "near_groups".into(),
+            Near::Fold(join) => {
+                let (wgsl, metal) = match join {
+                    Join::Add => ("subgroupAdd", "simd_sum"),
+                    Join::And => ("subgroupAnd", "simd_and"),
+                    Join::Or => ("subgroupOr", "simd_or"),
+                    Join::Xor => ("subgroupXor", "simd_xor"),
+                    Join::UMin | Join::SMin => ("subgroupMin", "simd_min"),
+                    Join::UMax | Join::SMax => ("subgroupMax", "simd_max"),
+                };
+                let x = &a[1];
+                match (to, matches!(join, Join::SMin | Join::SMax)) {
+                    (Wgsl, false) => format!("{wgsl}({x})"),
+                    (Metal, false) => format!("{metal}({x})"),
+                    (Wgsl, true) => format!("bitcast<u32>({wgsl}(bitcast<i32>({x})))"),
+                    (Metal, true) => format!("uint({metal}(int({x})))"),
+                }
+            }
+            Near::Before if to == Wgsl => format!("subgroupExclusiveAdd({})", a[0]),
+            Near::Before => format!("simd_prefix_exclusive_sum({})", a[0]),
+            Near::Rank => {
+                self.needs_rank = true;
+                let four = vector(to, Type::I32, 4);
+                format!("rank({four}({}), near_lane)", a.join(", "))
+            }
+            Near::Voters if to == Wgsl => format!("dot(countOneBits(vec4u({})), vec4u(1u))", a.join(", ")),
+            Near::Voters => format!("(popcount({}) + popcount({}) + popcount({}) + popcount({}))", a[0], a[1], a[2], a[3]),
+            Near::Votes | Near::Meet => unreachable!(),
+        })
+    }
+
     fn many(&mut self, i: InstId) -> Result<String, Refusal> {
         let s = self.s;
         let op = s.f.insts[i].op;
@@ -1434,6 +1531,12 @@ impl Writer<'_> {
         let mut a = vec![];
         for v in &args {
             a.push(self.value(*v, LOOSE)?);
+        }
+        if s.near(&op) == Some(Near::Votes) {
+            return Ok(match self.to {
+                Wgsl => format!("subgroupBallot({})", a[0]),
+                Metal => format!("uint4(uint(ulong(simd_vote::vote_t(simd_ballot({})))), 0u, 0u, 0u)", a[0]),
+            });
         }
         Ok(match (s.called(&op), self.to) {
             (Some("fetch"), Wgsl) => format!("textureLoad({}, vec2<u32>({}, {}), 0)", a[0], a[1], a[2]),

@@ -1,0 +1,65 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{Group, Scatter}
+use gpu.vulkan.{Buffer, Gpu, Work}
+use sums.{BLOCK, Sums, empty}
+
+const EACH: usize = 16
+const PART: usize = 256 * EACH
+
+@inline
+fn keeps(x: u32) -> bool { x & 3 == 0 }
+
+@shader.kernel(256)
+fn found(group: Group<256>, values: [u32], counts: Scatter<u32>) {
+    let own = group.each(|k| {
+        var many = 0u32
+        for x in k.part_of(values, EACH as u32) { many += keeps(x) as u32 }
+        many
+    })
+    let all = group.sum(own)
+    group.run(|k| if k.index == 0 { counts.put(group.index, all) })
+}
+
+@shader.kernel(256)
+fn packed(group: Group<256>, values: [u32], starts: [u32], out: Scatter<u32>) {
+    let mine = group.part_of(values, PART as u32)
+    let kept = group.packed<u32, EACH>(mine.len as u32, |j| mine[j], |x| keeps(x))
+    kept.move_to(starts, out.len(), |place, x| out.put(place, x))
+}
+
+pub struct Packer {
+    groups: usize
+    counts: Buffer<u32>
+    starts: Buffer<u32>
+    sums: Sums
+}
+
+impl Packer {
+    pub fn new(gpu: Gpu, count: usize) -> Packer
+        requires count <= BLOCK * BLOCK
+        needs Foreign, Alloc
+    {
+        let groups = count.div_ceil(PART)
+        Packer {
+            groups,
+            counts: empty(gpu, groups),
+            starts: empty(gpu, groups),
+            sums: Sums.new(gpu, groups)
+        }
+    }
+    pub fn close(move self)
+        needs Foreign
+    {
+        self.counts.close()
+        self.starts.close()
+        self.sums.close()
+    }
+    pub fn pack(mut self, mut work: Work, values: Buffer<u32>, mut out: Buffer<u32>)
+        needs Foreign, Alloc
+    {
+        work.run(found.times(self.groups * 256, values, mut self.counts))
+        self.sums.scan(mut work, self.counts, mut self.starts)
+        work.run(packed.times(self.groups * 256, values, self.starts, mut out))
+    }
+}

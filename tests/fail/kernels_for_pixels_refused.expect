@@ -22,7 +22,7 @@ error[E0311]: a kernel for pixels changes nothing but the color it returns
 14 | fn changes(at: Spot, mut all: [u32]) -> [f32; 4] {
    |                          ^^^
 
-error[E0311]: `Draws` are changed through their method `take`: take them without `mut`
+error[E0311]: `Draws` are changed through their methods `take` and `put`: take them without `mut`
   --> tests/fail/kernels_for_pixels_refused.dream:20:31
    |
 20 | fn counted(at: shader.At, mut draws: Draws, mut here: u32) { here = draws.take(0) }

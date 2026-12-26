@@ -1,0 +1,57 @@
+use std.shader
+use std.shader.{Group, Scatter}
+use std.c.Foreign
+use gpu.vulkan.Gpu
+
+@shader.kernel(64)
+fn k(group: Group<64>, values: [u32], out: Scatter<u32>) {
+    let some = group.any(|k| values[k.run] % 7 == 3)
+    let every = group.all(|k| values[k.run] > 1)
+    let first = group.first(|k| values[k.run] % 7 == 3) else { 99 }
+    let (before, many) = group.count(|k| values[k.run] % 7 == 3)
+    let (sums, all) = group.scan(group.each(|k| values[k.run] % 1000), 5u32, |a, b| a + b)
+    let most = group.fold(
+        group.each(|k| [values[k.run], values[k.run] ^ 77]),
+        |a, b| [a[0].max(b[0]), a[1].max(b[1])]
+    )
+    let low = group.fold(group.each(|k| values[k.run] as i32), |a, b| a.min(b))
+    group.run(|k| {
+        let extra = if some { 1u32 } else { 0 } + if every { 2u32 } else { 0 }
+        out.put(
+            k.run,
+            before.at(k) *% 31 +%
+                    many *% 1000 +%
+                    first *% 7919 +%
+                    sums.at(k) *% 65537 +%
+                    all *% 257 ^ most[0] ^ most[1] ^ low as u32 ^ extra
+        )
+    })
+}
+
+@shader.kernel(64)
+fn over(group: Group<64>, values: [u32], out: Scatter<u32>) {
+    let all = group.fold(group.each(|k| values[k.run]), |a, b| a + b)
+    group.run(|k| out.put(k.run, all))
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    var all: Vec<u32> = []
+    for i in 0u32..1024 { all.push(i *% i *% 77777) }
+    let v = gpu.buffer(all)
+    defer v.close()
+    var s = gpu.buffer([0u32; 1024])
+    defer s.close()
+    gpu.run(k.times(1024, v, mut s))
+    var got = [0u32; 1024]
+    gpu.read(s, mut got)
+    var own = [0u32; 1024]
+    for i in 0u32..16 { k(Group.of(i, 1024), all, Scatter.into(mut own)) }
+    Out.println("{got == own} {got[0..4]:?}")
+    gpu.run(over.times(1024, v, mut s))
+    gpu.read(s, mut got)
+    Out.println("no panic {got[0..4]:?}")
+}

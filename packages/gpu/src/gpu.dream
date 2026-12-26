@@ -6,6 +6,15 @@ use std.sys
 
 pub struct Mesh { first: u32, count: u32, first_copy: u32 = 0 }
 
+@raw
+pub fn must_ascend(meshes: [Mesh]) {
+    for k in 1..meshes.len {
+        if meshes[k].first_copy < meshes[k - 1].first_copy {
+            panic("the copies of a mesh begin before those of the mesh in front of it: name the meshes in the order of `first_copy`")
+        }
+    }
+}
+
 pub struct Files {
     pub has_layout: static fn(usize, u32, u64) -> bool
     pub of_card: static fn(usize, [(i32, u32, u32)], u32, u32, u32, u64) -> u32

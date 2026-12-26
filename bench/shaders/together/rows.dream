@@ -1,0 +1,73 @@
+use std.c.Foreign
+use gpu.vulkan.{Gpu, Kernel, Work}
+
+pub fn by_hand(gpu: Gpu, folder: str, name: str) -> Kernel
+    needs Foreign, Fs, Alloc
+{
+    let file = Fs.open("{folder}/{name}.spv") else { panic("there is no {folder}/{name}.spv") }
+    defer Fs.close(move file)
+    let bytes = Fs.read_bytes(file) else { panic("{name}.spv cannot be read") }
+    var words: Vec<u32> = []
+    for four in bytes.chunks(4) {
+        words.push(
+            four[0] as u32 | four[1] as u32 << 8 | four[2] as u32 << 16 | four[3] as u32 << 24
+        )
+    }
+    let shaders = gpu.shaders(words) else { panic("{name}.spv is not taken by this card") }
+    defer shaders.close()
+    let kernel = gpu.kernel(shaders) else { panic("{name}.spv does not become a kernel") }
+    kernel
+}
+
+pub struct Row {
+    name: str
+    count: usize
+    least: [u64; 2]
+    is_right: [bool; 2]
+    only: str
+}
+
+impl Row {
+    pub fn new(name: str, count: usize, only: str) -> Row {
+        Row { name, count, least: [u64.MAX; 2], is_right: [true; 2], only }
+    }
+    pub fn skips(self, turn: usize) -> bool {
+        let way = if turn & 1 == 0 { "dream" } else { "hand" }
+        self.only != "" && !self.only.contains(way) && !self.only.contains(self.name) ||
+            self.only.contains("only") && !self.only.contains(way)
+    }
+    pub fn take(mut self, gpu: Gpu, turn: usize, mut run: fn(mut Work))
+        needs Foreign, Alloc, Clock
+    {
+        let start = Clock.now()
+        var work = gpu.begin().compute()
+        run(mut work)
+        work.end().send()
+        gpu.wait()
+        let time = Clock.now().since(start).as_micros() as u64
+        if turn > 1 { self.least[turn & 1] = self.least[turn & 1].min(time) }
+    }
+    pub fn check(mut self, turn: usize, holds: bool) {
+        if !holds { self.is_right[turn & 1] = false }
+    }
+    pub fn show(self)
+        needs Out
+    {
+        if self.least[0] == u64.MAX && self.least[1] == u64.MAX { return }
+        let said = |holds: bool| if holds { "right" } else { "WRONG" }
+        let ratio = self.least[0] as f64 / self.least[1] as f64
+        Out.println("{self.name:<12} {self.count:>9} {self.least[0]:>9} {self.least[1]:>9} {ratio:>7.3}  {said(self.is_right[0])} {said(self.is_right[1])}")
+    }
+}
+
+pub fn values_of(count: usize) -> Vec<u32>
+    needs Alloc
+{
+    var values: Vec<u32> = []
+    var x = 1u32
+    for _ in 0..count {
+        x = x *% 1664525 +% 1013904223
+        values.push(x ^ x >> 13)
+    }
+    values
+}

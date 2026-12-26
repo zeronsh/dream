@@ -243,7 +243,7 @@ pub fn wrapped(m: &Module, entry: FuncId) -> Result<Module, String> {
     }
     b.ret(&[]);
     m.define(id, f);
-    let mut f = inline::joined(&m, id, &|_| true).map_err(|_| "calls itself".to_string())?;
+    let mut f = inline::joined(&m, id, &|own, _| own).map_err(|_| "calls itself".to_string())?;
     at_home(&m, &mut f);
     first_loads_are_given(&mut f);
     m.define(id, f);

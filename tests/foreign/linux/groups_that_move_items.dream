@@ -1,0 +1,95 @@
+use std.shader
+use std.shader.{Group, Scatter}
+use std.c.Foreign
+use gpu.vulkan.Gpu
+
+@inline
+fn digit(x: u32, shift: u32) -> u32 { x >> (shift & 31) & 255 }
+
+@shader.kernel(256)
+fn counted(group: Group<256>, shift: u32, keys: [u32], counts: Scatter<u32>) {
+    let found =
+        group.tally<256>(|k, tally| for x in k.part_of(keys, 8) { tally.add(digit(x, shift), 1) })
+    group.run(|k| counts.put(k.index * group.groups() + group.index, found.at(k.index)))
+}
+
+@shader.kernel(256)
+fn moved(group: Group<256>, shift: u32, keys: [u32], starts: [u32], out: Scatter<u32>) {
+    let mine = group.part_of(keys, 2048)
+    let sorted = group.sorted<u32, 8, 256>(mine.len as u32, |j| mine[j], |x| digit(x, shift))
+    sorted.move_to(starts, out.len(), |place, x| out.put(place, x))
+}
+
+@shader.kernel(64)
+fn kept(group: Group<64>, keys: [u32], counts: Scatter<u32>) {
+    let mine = group.part_of(keys, 256)
+    let packed = group.packed<u32, 4>(mine.len as u32, |j| mine[j], |x| x % 3 == 0)
+    group.run(|k| if k.index == 0 { counts.put(group.index, packed.count) })
+}
+
+@shader.kernel(64)
+fn packed(group: Group<64>, keys: [u32], starts: [u32], out: Scatter<u32>) {
+    let mine = group.part_of(keys, 256)
+    let packed = group.packed<u32, 4>(mine.len as u32, |j| mine[j], |x| x % 3 == 0)
+    packed.move_to(starts, out.len(), |place, x| out.put(place, x))
+}
+
+fn summed(counts: [u32]) -> Vec<u32>
+    needs Alloc
+{
+    var all: Vec<u32> = []
+    var sum = 0u32
+    for c in counts {
+        all.push(sum)
+        sum += c
+    }
+    all
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    for many in [8192usize, 5000, 2049, 2048, 1] {
+        var all: Vec<u32> = []
+        var x = 1u32
+        for _ in 0..many {
+            x = x *% 1664525 +% 1013904223
+            all.push(x ^ x >> 13)
+        }
+        let v = gpu.buffer(all)
+        defer v.close()
+        var s = gpu.buffer([0u32; 8192])
+        defer s.close()
+        var out = gpu.buffer(all)
+        defer out.close()
+        let groups = many.div_ceil(2048)
+        var counts = [0u32; 8192]
+        gpu.run(counted.times(many.div_ceil(8), 24, v, mut s))
+        gpu.read(s, mut counts)
+        let starts = gpu.buffer(summed(counts[..groups * 256]))
+        defer starts.close()
+        gpu.run(moved.times(many.div_ceil(8), 24, v, starts, mut out))
+        var got = all.clone()
+        gpu.read(out, mut got)
+        var own = all.clone()
+        let given = summed(counts[..groups * 256])
+        for i in 0..groups as u32 {
+            moved(Group.of(i, many.div_ceil(8)), 24, all, given, Scatter.into(mut own))
+        }
+        var falls = 0
+        for i in 1..many { if got[i] >> 24 < got[i - 1] >> 24 { falls += 1 } }
+        Out.println("{got == own} {falls}")
+        let parts = many.div_ceil(256)
+        gpu.run(kept.times(many.div_ceil(4), v, mut s))
+        gpu.read(s, mut counts)
+        let begins = gpu.buffer(summed(counts[..parts]))
+        defer begins.close()
+        gpu.run(packed.times(many.div_ceil(4), v, begins, mut out))
+        gpu.read(out, mut got)
+        var expected: Vec<u32> = []
+        for x in all { if x % 3 == 0 { expected.push(x) } }
+        Out.println("{got[..expected.len] == expected[..]} {expected.len}")
+    }
+}

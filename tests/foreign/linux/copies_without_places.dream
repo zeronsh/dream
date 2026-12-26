@@ -1,0 +1,47 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Draws, Scatter}
+use gpu.Mesh
+use gpu.vulkan.Gpu
+
+@shader.kernel(64)
+fn chosen(at: At, draws: Draws, seen: Scatter<u32>, kept: Scatter<u32>) {
+    if at.index < 6 { draws.put(at.index / 4, seen, at.index + 1) } else { draws.put(2, seen, 9) }
+    kept.put(at.index, 7)
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped") }
+    defer gpu.close()
+    var draws = gpu.draws([
+        Mesh { first: 0, count: 6 },
+        Mesh { first: 0, count: 6, first_copy: 4 },
+        Mesh { first: 0, count: 6, first_copy: 6 }
+    ])
+    defer draws.close()
+    var seen = gpu.buffer([0u32; 7])
+    defer seen.close()
+    var kept = gpu.buffer([0u32; 8])
+    defer kept.close()
+    var got = [0u32; 7]
+    var work = gpu.begin().compute()
+    work.clear(mut draws)
+    work.run(chosen.times(7, mut draws, mut seen, mut kept))
+    work.end().send()
+    gpu.read(seen, mut got)
+    mut_sorted(mut got)
+    Out.println("{got:?}")
+    var work = gpu.begin().compute()
+    work.clear(mut draws)
+    work.run(chosen.times(8, mut draws, mut seen, mut kept))
+    work.end().send()
+    gpu.read(seen, mut got)
+    Out.println("{got:?}")
+}
+
+fn mut_sorted(mut all: [u32]) {
+    all[..4].sort()
+    all[4..6].sort()
+}

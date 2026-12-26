@@ -1,0 +1,77 @@
+use std.shader
+use std.shader.{Group, Scatter}
+use std.c.Foreign
+use gpu.vulkan.Gpu
+
+const PART: u32 = 2048
+
+@shader.kernel(256)
+fn bytes(group: Group<256>, shift: u32, keys: [u32], out: Scatter<u32>, firsts: Scatter<u32>) {
+    let mine = group.part_of(keys, PART)
+    let sorted =
+        group.sorted<u32, 8, 256>(mine.len as u32, |j| mine[j], |x| x >> (shift & 31) & 255)
+    group.run(|k| {
+        for i in 0u32..8 { out.put(k.run * 8 + i, sorted.item(k.index * 8 + i)) }
+        firsts.put(k.run, sorted.first(k.index))
+    })
+}
+
+@shader.kernel(64)
+fn few(group: Group<64>, shift: u32, keys: [u32], out: Scatter<u32>, firsts: Scatter<u32>) {
+    let sorted = group.sorted<[u32; 2], 4, 16>(
+        256,
+        |j| [keys[group.index * 256 + j], j],
+        |x| x[0] >> (shift & 31) & 15
+    )
+    group.run(|k| {
+        for i in 0u32..4 {
+            out.put(
+                k.run * 4 + i,
+                sorted.item(k.index * 4 + i)[0] ^ sorted.item(k.index * 4 + i)[1] *% 65537
+            )
+        }
+        firsts.put(k.run, sorted.first(k.index & 15))
+    })
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    var all: Vec<u32> = []
+    var x = 1u32
+    for _ in 0..8192 {
+        x = x *% 1664525 +% 1013904223
+        all.push(x ^ x >> 13)
+    }
+    let v = gpu.buffer(all)
+    defer v.close()
+    var s = gpu.buffer([0u32; 8192])
+    defer s.close()
+    var f = gpu.buffer([0u32; 8192])
+    defer f.close()
+    var got = [0u32; 8192]
+    var told = [0u32; 8192]
+    for shift in [0u32, 5, 24] {
+        gpu.run(bytes.times(1024, shift, v, mut s, mut f))
+        gpu.read(s, mut got)
+        gpu.read(f, mut told)
+        var own = [0u32; 8192]
+        var first = [0u32; 1024]
+        for i in 0u32..4 {
+            bytes(Group.of(i, 1024), shift, all, Scatter.into(mut own), Scatter.into(mut first))
+        }
+        var falls = 0
+        for i in 1..2048 { if own[i] >> shift & 255 < own[i - 1] >> shift & 255 { falls += 1 } }
+        Out.println("{got == own} {told[..1024] == first[..]} {falls}")
+        gpu.run(few.times(2048, shift, v, mut s, mut f))
+        gpu.read(s, mut got)
+        gpu.read(f, mut told)
+        var firsts = [0u32; 2048]
+        for i in 0u32..32 {
+            few(Group.of(i, 2048), shift, all, Scatter.into(mut own), Scatter.into(mut firsts))
+        }
+        Out.println("{got == own} {told[..2048] == firsts[..]}")
+    }
+}

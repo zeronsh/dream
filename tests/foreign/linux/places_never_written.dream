@@ -1,0 +1,32 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Scatter}
+use gpu.vulkan.Gpu
+
+@shader.kernel(64)
+fn nothing(run: At, n: u32, m: u32, out: Scatter<u32>) {
+    if m == 1 { for j in 0..n { out.put(run.index * n + j, 5) } }
+}
+
+@shader.kernel(64)
+fn few(run: At, n: u32, out: Scatter<u32>) {
+    if n > 0 && n < 10 { out.put(run.index * n, 1) }
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped") }
+    defer gpu.close()
+    var into = gpu.buffer([7u32; 64])
+    defer into.close()
+    gpu.run(nothing.times(64, 4000000000, 0, mut into))
+    gpu.run(few.times(64, 4000000000, mut into))
+    var got = [0u32; 64]
+    gpu.read(into, mut got)
+    Out.println("{got:?}")
+    gpu.run(few.times(7, 9, mut into))
+    gpu.run(nothing.times(4, 2, 1, mut into))
+    gpu.read(into, mut got)
+    Out.println("{got:?}")
+}

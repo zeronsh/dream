@@ -1,0 +1,211 @@
+use std.c.Foreign
+use gpu.vulkan.{Buffer, Gpu}
+use sort.Sorter
+use sums.{BLOCK, Sums, empty, summed}
+use counts.{PART, counted_all}
+use rows.{Row, by_hand, values_of}
+use whole.{neighbours, packing, pictures, transforms}
+
+fn sums_and_counts(gpu: Gpu, folder: str, times: usize, count: usize, only: str)
+    requires count <= BLOCK * BLOCK
+    needs Foreign, Fs, Out, Alloc, Clock
+{
+    let values = values_of(count)
+    let from = gpu.buffer(values)
+    defer from.close()
+    var into = gpu.buffer(values)
+    defer into.close()
+    var got = values.clone()
+    var sums = Sums.new(gpu, count)
+    defer sums.close()
+    let reduce = by_hand(gpu, folder, "rts_Reduce")
+    defer reduce.close()
+    let scan = by_hand(gpu, folder, "rts_Scan")
+    defer scan.close()
+    let spread = by_hand(gpu, folder, "rts_PropagateExclusive")
+    defer spread.close()
+    let histogram = by_hand(gpu, folder, "onesweep_histogram")
+    defer histogram.close()
+    let parts = (count / 4).div_ceil(768)
+    let told = gpu.buffer([(count / 4) as u32, parts as u32, 0, 0])
+    defer told.close()
+    var few = empty(gpu, parts.max(count.div_ceil(BLOCK)))
+    defer few.close()
+    var expected: Vec<u32> = []
+    var all = 0u32
+    for v in values {
+        expected.push(all)
+        all +%= v
+    }
+    var held: Vec<u32> = []
+    for _ in 0..parts.max(count.div_ceil(BLOCK)) { held.push(0) }
+    var reduce_row = Row.new("reduce", count, only)
+    for turn in 0..times * 2 + 2 {
+        if reduce_row.skips(turn) { continue }
+        gpu.write(mut few, held)
+        reduce_row.take(gpu, turn, mut |work| {
+            if turn & 1 == 0 {
+                work.run(summed.times(count.div_ceil(BLOCK) * 256, from, mut few))
+                return
+            }
+            work.give_buffer(0, from)
+            work.give_buffer(2, few)
+            work.give_buffer(7, told)
+            work.dispatch(reduce, parts * 256)
+        })
+        var seen = held.clone()
+        gpu.read(few, mut seen)
+        var sum = 0u32
+        for s in seen { sum +%= s }
+        reduce_row.check(turn, sum == all)
+    }
+    reduce_row.show()
+    var scan_row = Row.new("scan", count, only)
+    for turn in 0..times * 2 + 2 {
+        if scan_row.skips(turn) { continue }
+        scan_row.take(gpu, turn, mut |work| {
+            if turn & 1 == 0 {
+                sums.scan(mut work, from, mut into)
+                return
+            }
+            work.give_buffer(0, from)
+            work.give_buffer(1, into)
+            work.give_buffer(2, few)
+            work.give_buffer(7, told)
+            work.dispatch(reduce, parts * 256)
+            work.dispatch(scan, 256)
+            work.dispatch(spread, parts * 256)
+        })
+        gpu.read(into, mut got)
+        scan_row.check(turn, got == expected)
+    }
+    scan_row.show()
+    var found = [0u32; 1024]
+    for v in values { for d in 0u32..4 { found[(d * 256 + (v >> d * 8 & 255)) as usize] += 1 } }
+    let pieces = count.div_ceil(32768)
+    let told_counts = gpu.buffer([count as u32, 0, pieces as u32, 0])
+    defer told_counts.close()
+    var bins = empty(gpu, 1024)
+    defer bins.close()
+    let zero = [0u32; 1024]
+    var histogram_row = Row.new("histogram", count, only)
+    for turn in 0..times * 2 + 2 {
+        if histogram_row.skips(turn) { continue }
+        gpu.write(mut bins, zero)
+        histogram_row.take(gpu, turn, mut |work| {
+            if turn & 1 == 0 {
+                work.run(counted_all.times(count.div_ceil(PART) * 256, from, mut bins))
+                return
+            }
+            work.give_buffer(0, from)
+            work.give_buffer(4, bins)
+            work.give_buffer(7, told_counts)
+            work.dispatch(histogram, pieces * 128)
+        })
+        var seen = zero
+        gpu.read(bins, mut seen)
+        histogram_row.check(turn, seen == found)
+    }
+    histogram_row.show()
+}
+
+fn sorts(gpu: Gpu, folder: str, times: usize, count: usize, only: str)
+    requires count <= BLOCK * BLOCK
+    needs Foreign, Fs, Out, Alloc, Clock
+{
+    let values = values_of(count)
+    var sorted = values.clone()
+    sorted.sort()
+    var got = values.clone()
+    var keys = gpu.buffer(values)
+    defer keys.close()
+    let other = gpu.buffer(values)
+    defer other.close()
+    var sorter = Sorter.new(gpu, count)
+    defer sorter.close()
+    var globals = empty(gpu, 1024)
+    defer globals.close()
+    let zero = [0u32; 1024]
+    let is_wide = only.contains("wide")
+    let names: [str; 3] = if is_wide {
+        ["vrdx_upsweep", "vrdx_spine", "vrdx_downsweep"]
+    } else {
+        ["drs_Upsweep", "drs_Scan", "drs_Downsweep"]
+    }
+    let up = by_hand(gpu, folder, names[0])
+    defer up.close()
+    let scan = by_hand(gpu, folder, names[1])
+    defer scan.close()
+    let down = by_hand(gpu, folder, names[2])
+    defer down.close()
+    let parts = count.div_ceil(if is_wide { 4096 } else { 1792 })
+    let held = empty(gpu, parts * 256)
+    defer held.close()
+    let told = gpu.buffer([count as u32])
+    defer told.close()
+    let lanes = if is_wide { 512 } else { 128 }
+    var passes: Vec<Buffer<u32>> = []
+    for k in 0u32..4 {
+        passes.push(gpu.buffer(
+            if is_wide { [k, 0, 0, 0] } else { [count as u32, k * 8, parts as u32, 0] }
+        ))
+    }
+    var sort_row = Row.new(if is_wide { "sort wide" } else { "sort" }, count, only)
+    for turn in 0..times * 2 + 2 {
+        if sort_row.skips(turn) { continue }
+        gpu.write(mut keys, values)
+        gpu.write(mut globals, zero)
+        sort_row.take(gpu, turn, mut |work| {
+            if turn & 1 == 0 {
+                sorter.sort(mut work, mut keys)
+                return
+            }
+            for pass in 0usize..4 {
+                work.give_buffer(7, passes[pass])
+                if is_wide {
+                    work.give_buffer(0, told)
+                    work.give_buffer(1, globals)
+                    work.give_buffer(2, held)
+                    work.give_buffer(3, if pass & 1 == 0 { keys } else { other })
+                    work.give_buffer(4, if pass & 1 == 0 { other } else { keys })
+                } else {
+                    work.give_buffer(0, if pass & 1 == 0 { keys } else { other })
+                    work.give_buffer(1, if pass & 1 == 0 { other } else { keys })
+                    work.give_buffer(4, globals)
+                    work.give_buffer(5, held)
+                }
+                work.dispatch(up, parts * lanes)
+                work.dispatch(scan, 256 * lanes)
+                work.dispatch(down, parts * if is_wide { 512 } else { 256 })
+            }
+        })
+        gpu.read(keys, mut got)
+        sort_row.check(turn, got == sorted)
+    }
+    sort_row.show()
+    for p in move passes { p.close() }
+}
+
+fn main(args: [str])
+    needs Foreign, Fs, Out, Alloc, Clock
+{
+    let folder = if args.len > 1 { args[1] } else { "." }
+    let times = (if args.len > 2 { args[2] } else { "5" }).to_usize() else { return }
+    let most = (if args.len > 3 { args[3] } else { "16777216" }).to_usize() else { return }
+    let only = if args.len > 4 { args[4] } else { "" }
+    let gpu = Gpu.open() else { return Out.println("this machine has no card that Vulkan reaches") }
+    defer gpu.close()
+    Out.println("{gpu.name()}, the shortest of {times} in microseconds")
+    Out.println("program       elements     dream      hand   ratio")
+    for count in [65536usize, 1048576, 4194304, 16777216] {
+        if count > most { continue }
+        sums_and_counts(gpu, folder, times, count, only)
+        sorts(gpu, folder, times, count, only)
+        packing(gpu, folder, times, count, only)
+        if count <= 1048576 { neighbours(gpu, folder, times, count, only) }
+        if count == 1048576 {
+            transforms(gpu, folder, times, only)
+            pictures(gpu, folder, times, only)
+        }
+    }
+}

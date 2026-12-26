@@ -33,6 +33,7 @@ struct Touch {
     run: u32,
     group: u32,
     epoch: u32,
+    near: (u32, u32),
     kind: Kind,
 }
 
@@ -53,7 +54,17 @@ struct Lane {
     vals: Vec<V>,
     own: HashMap<u32, Room>,
     epoch: u32,
-    is_done: bool,
+    near: (u32, u32),
+    turn: u32,
+    stands: Stands,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Stands {
+    Goes,
+    Near(usize),
+    Met,
+    Done,
 }
 
 pub struct Buffer {
@@ -90,7 +101,14 @@ pub fn places(words: &[u32]) -> Vec<(u32, bool)> {
 }
 
 pub fn run(words: &[u32], pushed: &[u8], buffers: &mut [Buffer], groups: [u32; 2]) -> Result<(), String> {
+    run_near(words, pushed, buffers, groups, 4)
+}
+
+pub fn run_near(words: &[u32], pushed: &[u8], buffers: &mut [Buffer], groups: [u32; 2], width: u32) -> Result<(), String> {
     let code = Code::read(words)?;
+    if code.builtin.values().any(|b| matches!(b, 36 | 38 | 40 | 41)) && code.size % width != 0 {
+        return Err(format!("a group of {} runs in parts of {width}", code.size));
+    }
     let mut shared: HashMap<u32, Room> = HashMap::new();
     let mut touched: HashMap<(u32, u64), Vec<Touch>> = HashMap::new();
     for &(id, ty, class, start) in &code.vars {
@@ -123,7 +141,9 @@ pub fn run(words: &[u32], pushed: &[u8], buffers: &mut [Buffer], groups: [u32; 2
         }
         let mut lanes: Vec<Lane> = (0..code.size)
             .map(|k| {
-                let mut lane = Lane { run: group * code.size + k, at: code.start, from: 0, block: 0, vals: code.consts.clone(), own: private.iter().cloned().collect(), epoch: 0, is_done: false };
+                let turned = code.size - 1 - k;
+                let near = (turned / width, turned % width);
+                let mut lane = Lane { near, turn: 0, stands: Stands::Goes, run: group * code.size + k, at: code.start, from: 0, block: 0, vals: code.consts.clone(), own: private.iter().cloned().collect(), epoch: 0 };
                 for (id, which) in &code.builtin {
                     let (x, y) = (group % groups[0], group / groups[0]);
                     let w = match which {
@@ -132,6 +152,10 @@ pub fn run(words: &[u32], pushed: &[u8], buffers: &mut [Buffer], groups: [u32; 2
                         27 => [k, 0, 0, 0],
                         28 => [x * code.size + k, y, 0, 0],
                         29 => [k, 0, 0, 0],
+                        36 => [width, 0, 0, 0],
+                        38 => [code.size / width, 0, 0, 0],
+                        40 => [near.0, 0, 0, 0],
+                        41 => [near.1, 0, 0, 0],
                         k => panic!("an unknown input {k}"),
                     };
                     lane.own.insert(*id, Room { class: 1, bytes: 16, words: w.to_vec(), no: vec![0; 4], is_fixed: true });
@@ -140,22 +164,24 @@ pub fn run(words: &[u32], pushed: &[u8], buffers: &mut [Buffer], groups: [u32; 2
             })
             .collect();
         loop {
-            let mut met: Option<usize> = None;
-            let mut ended = 0;
-            for lane in &mut lanes {
+            for lane in lanes.iter_mut().filter(|l| l.stands == Stands::Goes) {
                 code.go(lane, group, &mut shared, &mut touched).map_err(|e| format!("run {} of group {group}: {e}", lane.run % code.size))?;
-                if lane.is_done {
-                    ended += 1;
-                } else if *met.get_or_insert(lane.at) != lane.at {
-                    return Err("runs of a group wait at different barriers".into());
-                }
             }
+            if lanes.iter().any(|l| matches!(l.stands, Stands::Near(_))) {
+                code.near(&mut lanes, width).map_err(|e| format!("group {group}: {e}"))?;
+                continue;
+            }
+            let ended = lanes.iter().filter(|l| l.stands == Stands::Done).count();
             if ended == lanes.len() {
                 break;
             }
             if ended > 0 {
                 return Err("a run of a group ends while others wait at a barrier".into());
             }
+            if lanes.iter().any(|l| l.at != lanes[0].at) {
+                return Err("runs of a group wait at different barriers".into());
+            }
+            lanes.iter_mut().for_each(|l| l.stands = Stands::Goes);
         }
     }
     for b in buffers {
@@ -188,7 +214,7 @@ impl<'a> Code<'a> {
         while at < w.len() {
             let (n, op) = ((w[at] >> 16) as usize, w[at] & 0xffff);
             let a = &w[at + 1..at + n];
-            if matches!(op, 1 | 12 | 41..=44 | 46 | 59 | 61 | 65 | 79..=103 | 109..=215 | 227 | 229..=242 | 245) {
+            if matches!(op, 1 | 12 | 41..=44 | 46 | 59 | 61 | 65 | 79..=103 | 109..=215 | 227 | 229..=242 | 245 | 333..=366) {
                 c.ty_of[a[1] as usize] = a[0];
             }
             match op {
@@ -275,9 +301,6 @@ impl<'a> Code<'a> {
 
     fn go(&self, l: &mut Lane, group: u32, shared: &mut HashMap<u32, Room>, touched: &mut HashMap<(u32, u64), Vec<Touch>>) -> Result<(), String> {
         let mut steps = 0;
-        if l.is_done {
-            return Ok(());
-        }
         loop {
             let (n, op) = ((self.w[l.at] >> 16) as usize, self.w[l.at] & 0xffff);
             let a = &self.w[l.at + 1..l.at + n];
@@ -319,7 +342,7 @@ impl<'a> Code<'a> {
                     l.at = self.labels[&to];
                 }
                 253 => {
-                    l.is_done = true;
+                    l.stands = Stands::Done;
                     return Ok(());
                 }
                 255 => return Err("reaches what cannot be reached".into()),
@@ -336,6 +359,10 @@ impl<'a> Code<'a> {
                 }
                 224 => {
                     let [scope, memory, how] = [0, 1, 2].map(|k| l.vals[a[k] as usize].w[0]);
+                    if scope == 3 && memory == 3 && how & 0x108 == 0x108 {
+                        l.stands = Stands::Near(l.at);
+                        return Ok(());
+                    }
                     if scope != 2 || memory != 2 && memory != 1 {
                         return Err(format!("a barrier of scope {scope} and {memory}"));
                     }
@@ -343,6 +370,7 @@ impl<'a> Code<'a> {
                         return Err(format!("a barrier that orders nothing: {how:x}"));
                     }
                     l.epoch += if how & 0x40 != 0 { 0x1_0001 } else { 1 };
+                    l.stands = Stands::Met;
                     return Ok(());
                 }
                 65 => {
@@ -425,6 +453,10 @@ impl<'a> Code<'a> {
                     self.touch(l, group, shared, touched, a[2], 4, Kind::Atomic, Some(V { w: [new, 0, 0, 0], no: [x.no[0], 0, 0, 0] }))?;
                     l.vals[a[1] as usize] = old;
                 }
+                333..=366 => {
+                    l.stands = Stands::Near(l.at);
+                    return Ok(());
+                }
                 _ => {
                     let v = self.made(op, a, &l.vals)?;
                     l.vals[a[1] as usize] = v;
@@ -454,18 +486,18 @@ impl<'a> Code<'a> {
                 let epoch = if room.class == 4 { l.epoch & 0xffff } else { l.epoch >> 16 };
                 let all = touched.entry((id, w as u64)).or_default();
                 let kinds = |a: Kind, b: Kind| (a == Kind::Write || b == Kind::Write) || (a != b && (a == Kind::Atomic || b == Kind::Atomic) && new.is_some());
-                let told = all.iter().find(|t| t.run != l.run && (t.group != group || t.epoch == epoch) && kinds(t.kind, kind));
+                let told = all.iter().find(|t| t.run != l.run && (t.group != group || t.epoch == epoch && (t.near.0 != l.near.0 || t.near.1 == l.turn)) && kinds(t.kind, kind));
                 if let Some(t) = told {
                     return Err(format!("race: {kind:?} of run {} and {:?} of run {} at word {w} of {}", l.run, t.kind, t.run, self.called(id)));
                 }
-                let same = all.iter().filter(|t| t.group == group && t.epoch == epoch && t.kind == kind);
+                let same = all.iter().filter(|t| t.group == group && t.epoch == epoch && t.near == (l.near.0, l.turn) && t.kind == kind);
                 if same.clone().count() < 2 && !same.clone().any(|t| t.run == l.run) {
-                    all.push(Touch { run: l.run, group, epoch, kind });
+                    all.push(Touch { run: l.run, group, epoch, near: (l.near.0, l.turn), kind });
                 }
             }
             match new {
                 Some(v) => {
-                    if v.no[k] != 0 && is_shared {
+                    if v.no[k] != 0 && is_shared && room.class != 4 {
                         return Err(format!("writes to {} what nobody wrote", self.called(id)));
                     }
                     (room.words[w], room.no[w]) = (v.w[k], v.no[k]);
@@ -474,6 +506,65 @@ impl<'a> Code<'a> {
             }
         }
         Ok(out)
+    }
+    fn near(&self, lanes: &mut [Lane], width: u32) -> Result<(), String> {
+        for part in 0..self.size / width {
+            let mut own: Vec<&mut Lane> = lanes.iter_mut().filter(|l| l.near.0 == part).collect();
+            own.sort_by_key(|l| l.near.1);
+            let Some(Stands::Near(end)) = own.iter().map(|l| l.stands).find(|s| matches!(s, Stands::Near(_))) else { continue };
+            if let Some(l) = own.iter().find(|l| l.stands != Stands::Near(end)) {
+                return Err(format!("run {} is not there when the runs near it work together: {:?} and not {end}", l.run % self.size, l.stands));
+            }
+            let at = (5..end).rev().find(|k| (self.w[*k] >> 16) as usize == end - k && matches!(self.w[*k] & 0xffff, 224 | 333..=366)).ok_or("no such work")?;
+            let (op, a) = (self.w[at] & 0xffff, &self.w[at + 1..end]);
+            own.iter_mut().for_each(|l| l.stands = Stands::Goes);
+            if op == 224 {
+                own.iter_mut().for_each(|l| l.turn += 1);
+                continue;
+            }
+            let scope = self.consts[a[2] as usize].w[0];
+            if scope != 3 {
+                return Err(format!("work together of scope {scope}"));
+            }
+            let x = *a.last().unwrap() as usize;
+            if let Some(l) = own.iter().find(|l| l.vals[x].no != [0; 4]) {
+                return Err(format!("run {} gives what nobody wrote to the runs near it", l.run % self.size));
+            }
+            let given: Vec<[u32; 4]> = own.iter().map(|l| l.vals[x].w).collect();
+            for (k, l) in own.iter_mut().enumerate() {
+                let at_lane = k;
+                let many = match if op == 339 { 0 } else { a[3] } {
+                    0 => given.len(),
+                    2 => k,
+                    h => return Err(format!("work together of the kind {h}")),
+                };
+                let w = match op {
+                    339 => {
+                        let mut all = [0; 4];
+                        given.iter().enumerate().for_each(|(k, g)| all[k / 32] |= (g[0] & 1) << (k % 32));
+                        all
+                    }
+                    342 => [(0..many as u32).map(|k| given[at_lane][k as usize / 32] >> (k % 32) & 1).sum(), 0, 0, 0],
+                    _ => {
+                        let all = given[..many].iter().map(|g| g[0]);
+                        let one = match op {
+                            349 => all.fold(0, u32::wrapping_add),
+                            353 => all.map(|x| x as i32).min().unwrap_or(i32::MAX) as u32,
+                            354 => all.min().unwrap_or(u32::MAX),
+                            356 => all.map(|x| x as i32).max().unwrap_or(i32::MIN) as u32,
+                            357 => all.max().unwrap_or(0),
+                            359 => all.fold(u32::MAX, |x, y| x & y),
+                            360 => all.fold(0, |x, y| x | y),
+                            361 => all.fold(0, |x, y| x ^ y),
+                            _ => return Err(format!("does not know the work together {op}")),
+                        };
+                        [one, 0, 0, 0]
+                    }
+                };
+                l.vals[a[1] as usize] = V { w, no: [0; 4] };
+            }
+        }
+        Ok(())
     }
     fn called(&self, id: u32) -> String {
         self.binding.get(&id).map_or_else(|| format!("%{id}"), |b| format!("buffer {b}"))

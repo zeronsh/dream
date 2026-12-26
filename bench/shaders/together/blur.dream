@@ -1,0 +1,33 @@
+use std.shader
+use std.shader.{Group, Scatter}
+
+type Pixel = [f32; 4]
+
+pub const REACH: u32 = 10
+
+@shader.kernel(256)
+pub fn blurred(
+    group: Group<256>,
+    pixels: [Pixel],
+    width: u32,
+    height: u32,
+    weights: [f32; 11],
+    out: Scatter<Pixel>
+) {
+    let first = group.index % width.div_ceil(236) * 236
+    let row = group.index / width.div_ceil(236)
+    let near = group.share(
+        |k| pixels[row * width + (first + k.index).max(REACH).min(width + REACH - 1) - REACH]
+    )
+    group.run(|k| {
+        let x = first + k.index
+        if k.index < 236 && x < width && row < height {
+            var sum = near.at(k.index + REACH) * weights[0]
+            for i in 1u32..REACH + 1 {
+                sum =
+                    sum + (near.at(k.index + REACH - i) + near.at(k.index + REACH + i)) * weights[i]
+            }
+            out.put(x * height + row, sum)
+        }
+    })
+}

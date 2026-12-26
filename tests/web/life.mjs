@@ -76,7 +76,7 @@ await browse(process.env.DREAM_CHROME ?? "google-chrome", "400,300", async page 
   await missing("undefined", /^no GPU: this browser has no WebGPU/)
   await missing("({ requestAdapter: async () => null })", /^no GPU: the browser finds none that it may use/)
   await missing("({ requestAdapter: async () => { throw new Error('the adapter is asleep') } })", /^no GPU: the adapter is asleep/)
-  await missing("({ requestAdapter: async () => ({ limits: {}, requestDevice: async () => { throw new Error('no device today') } }) })", /^no GPU: no device today/)
+  await missing("({ requestAdapter: async () => ({ limits: {}, features: new Set, requestDevice: async () => { throw new Error('no device today') } }) })", /^no GPU: no device today/)
   await run("asks", ["const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind) { return kind === 'webgpu' ? null : get.call(this, kind) }"], async () => {
     await says("over")
     assert.match(lines()[0], /^no GPU: the canvas is already used/)

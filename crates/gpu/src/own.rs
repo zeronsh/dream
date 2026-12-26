@@ -5,7 +5,7 @@ use crate::{KNOWN, Ready, tree};
 use dream_base::{FxHashMap, Span};
 use dream_ir::{Callee, CastOp, Def, FuncId, Function, Inst, InstId, Mem, Module, Param, Sig, SlotData, Term, Type, Value};
 use dream_opt::edit::rename_all;
-use dream_opt::ipo::inline;
+use dream_opt::ipo::inline::{self, Told};
 use dream_opt::{Opts, optimize_with};
 
 pub const OWN: &str = "gpu.own";
@@ -273,17 +273,17 @@ fn only_calculates(m: &Module, f: &Function) -> bool {
     f.blocks.iter().all(|b| matches!(b.term, Term::Jump(_) | Term::Br { .. } | Term::Switch { .. } | Term::Ret(_)) && b.insts.iter().all(|i| is_free(&f.insts[*i].op)))
 }
 
-pub fn leave_apart(m: &mut Module, id: FuncId, tells: &dyn Fn(Span) -> bool, to: Tongue) -> Vec<(FuncId, Function)> {
+pub fn leave_apart(m: &mut Module, id: FuncId, told: Told, to: Tongue) -> Vec<(FuncId, Function)> {
     let (mut times, mut order) = (FxHashMap::default(), vec![]);
     reached(m, id, &mut times, &mut order);
     let mut kept: Vec<(FuncId, Function)> = vec![];
     for g in order {
         let copies = times.get(&g).copied().unwrap_or(0);
-        if copies < 2 || g == id || !tells(m.decls[g].span) || !is_only_called(m, g) {
+        if copies < 2 || g == id || told(m.decls[g].span, Span::NONE).is_none() || !is_only_called(m, g) {
             continue;
         }
         let Some(mut all) = lent(&m.decls[g].sig) else { continue };
-        let Ok(f) = inline::joined_but(m, g, tells, &|h| kept.iter().any(|k| k.0 == h)) else { continue };
+        let Ok(f) = inline::joined_but(m, g, told, &|h| kept.iter().any(|k| k.0 == h)) else { continue };
         let tidy = |f: Function| {
             let mut own = alone(m, g, f);
             own.decls[g].sig = own.bodies[g].as_ref().unwrap().sig.clone();

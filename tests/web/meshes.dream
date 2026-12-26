@@ -8,12 +8,10 @@ use gpu.web
 struct Thing { at: [f32; 2], size: f32, depth: f32, color: [f32; 4] }
 
 @shader.kernel(64)
-fn chosen(at: At, thing: [Thing], places: [u32], draws: Draws, seen: Scatter<u32>) {
+fn chosen(at: At, thing: [Thing], draws: Draws, seen: Scatter<u32>) {
     let t = thing[at.index]
     if t.at.x < -1.0 || t.at.x > 1.0 { return }
-    let mesh = at.index % 2
-    let k = draws.take(mesh)
-    seen.put(places[mesh] + k, at.index)
+    draws.put(at.index % 2, seen, at.index)
 }
 
 @shader.vertex
@@ -83,7 +81,7 @@ fn main()
         compute(|mut pass| {
             pass.zero(mut seen)
             pass.clear(mut draws)
-            pass.run(chosen.times(5, things, [0u32, 4], mut draws, mut seen))
+            pass.run(chosen.times(5, things, mut draws, mut seen))
         })
         draw_with(picture, depths, Some([0.0, 0.0, 0.0, 1.0]), false, |mut pass| {
             pass.paint_meshes(corner.with(corners, seen, things), plain.with(), indices, draws)

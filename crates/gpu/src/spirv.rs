@@ -1,5 +1,6 @@
 use crate::known::is_a_word;
 use crate::legal::Refusal;
+use crate::near::{Join, Near};
 use crate::shader::{Access, Home, How, Input, Output, Seat, Shader, Stage, no_such};
 use crate::shapes::{At, Shape};
 use crate::past::heads_that_may_begin_at_the_last_numbers;
@@ -127,6 +128,16 @@ pub(crate) mod op {
     pub const KILL: u16 = 252;
     pub const RETURN: u16 = 253;
     pub const UNREACHABLE: u16 = 255;
+    pub const NEAR_BALLOT: u16 = 339;
+    pub const NEAR_BIT_COUNT: u16 = 342;
+    pub const NEAR_ADD: u16 = 349;
+    pub const NEAR_S_MIN: u16 = 353;
+    pub const NEAR_U_MIN: u16 = 354;
+    pub const NEAR_S_MAX: u16 = 356;
+    pub const NEAR_U_MAX: u16 = 357;
+    pub const NEAR_AND: u16 = 359;
+    pub const NEAR_OR: u16 = 360;
+    pub const NEAR_XOR: u16 = 361;
 }
 
 pub(crate) mod ext {
@@ -184,6 +195,10 @@ const BUILTIN_DEPTH: u32 = 22;
 const BUILTIN_GROUP: u32 = 26;
 const BUILTIN_GLOBAL: u32 = 28;
 const BUILTIN_LANE: u32 = 29;
+const BUILTIN_NEAR_SIZE: u32 = 36;
+const BUILTIN_NEAR_GROUPS: u32 = 38;
+const BUILTIN_NEAR_INDEX: u32 = 40;
+const BUILTIN_NEAR_LANE: u32 = 41;
 const BUILTIN_VERTEX: u32 = 42;
 const BUILTIN_INSTANCE: u32 = 43;
 
@@ -198,6 +213,13 @@ const DECORATE_BINDING: u32 = 33;
 const DECORATE_SET: u32 = 34;
 const DECORATE_OFFSET: u32 = 35;
 const DECORATE_NO_CONTRACTION: u32 = 42;
+
+const TAKES_NEAR: u32 = 61;
+const COUNTS_NEAR: u32 = 63;
+const ASKS_NEAR: u32 = 64;
+const ALL_OF_THEM: u32 = 0;
+const THOSE_BEFORE: u32 = 2;
+const NEAR_SCOPE: u32 = 3;
 
 const KEEPS_NAN: u32 = 4466;
 const WRITES_ANY_FORMAT: u32 = 56;
@@ -256,6 +278,8 @@ struct Writer<'a> {
     whole_already: Vec<Value>,
     queries: bool,
     stay_loops: Vec<Block>,
+    near: Option<[Id; 4]>,
+    near_kinds: Vec<u32>,
 }
 
 pub(crate) fn put(to: &mut Vec<u32>, op: u16, words: &[u32]) {
@@ -303,6 +327,8 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
         whole_already: vec![],
         queries: false,
         stay_loops: heads_that_may_begin_at_the_last_numbers(s.f),
+        near: None,
+        near_kinds: vec![],
     };
     w.lib = w.id();
     let main = w.id();
@@ -329,6 +355,8 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
     if w.writes_pictures {
         put(&mut all, op::CAPABILITY, &[WRITES_ANY_FORMAT]);
     }
+    w.near_kinds.sort();
+    w.near_kinds.iter().for_each(|k| put(&mut all, op::CAPABILITY, &[*k]));
     if v.keeps_nan {
         put(&mut all, op::CAPABILITY, &[KEEPS_NAN]);
         put(&mut all, op::EXTENSION, &text("SPV_KHR_float_controls"));
@@ -627,10 +655,24 @@ impl Writer<'_> {
         let id = self.face(CLASS_INPUT, ty, DECORATE_BUILTIN, which);
         self.make(op::LOAD, ty, &[id])
     }
+    fn needs_near(&mut self, kind: u32) {
+        if !self.near_kinds.contains(&kind) {
+            self.near_kinds.push(kind);
+        }
+    }
+    fn first_near(&mut self) -> Id {
+        let [_, size, index, _] = self.near.unwrap();
+        let word = self.ty(Type::I32);
+        self.make(op::I_MUL, word, &[index, size])
+    }
     fn prologue(&mut self) {
         let s = self.s;
         let word = self.ty(Type::I32);
         let (mut pixel, mut spot) = (0, 0);
+        if s.asks_near() {
+            self.needs_near(TAKES_NEAR);
+            self.near = Some([BUILTIN_NEAR_LANE, BUILTIN_NEAR_SIZE, BUILTIN_NEAR_INDEX, BUILTIN_NEAR_GROUPS].map(|b| self.builtin(b, Type::I32, 1)));
+        }
         for (v, i) in s.f.blocks[dream_ir::Function::ENTRY].params.iter().zip(&s.face.inputs) {
             if s.how[*v] != How::Input {
                 continue;
@@ -654,6 +696,10 @@ impl Writer<'_> {
                         spot = self.builtin(BUILTIN_GLOBAL, Type::I32, 3);
                     }
                     self.make(op::COMPOSITE_EXTRACT, word, &[spot, matches!(i, Input::Row) as u32])
+                }
+                Input::Lane if self.near.is_some() => {
+                    let (first, own) = (self.first_near(), self.near.unwrap()[0]);
+                    self.make(op::I_ADD, word, &[first, own])
                 }
                 Input::Lane => self.builtin(BUILTIN_LANE, Type::I32, 1),
                 Input::Group => {
@@ -1020,8 +1066,13 @@ impl Writer<'_> {
                 }
                 return Ok(());
             }
+            Inst::Call(..) if s.near(&node.op) == Some(Near::Meet) => {
+                let (near, how) = (self.word(NEAR_SCOPE), self.word(0x108));
+                self.code(op::CONTROL_BARRIER, &[near, near, how]);
+                return Ok(());
+            }
             Inst::Call(..) if s.meets(&node.op) => {
-                let (group, how) = (self.word(2), self.word(0x108));
+                let (group, how) = (self.word(2), self.word(if s.meets_far(&node.op) { 0x148 } else { 0x108 }));
                 self.code(op::CONTROL_BARRIER, &[group, group, how]);
                 return Ok(());
             }
@@ -1334,6 +1385,9 @@ impl Writer<'_> {
             Inst::Call(..) => {
                 let mut args = vec![];
                 s.f.operands(&node.op, |v| args.push(v));
+                if let Some(near) = s.near(&node.op) {
+                    return self.near(near, &args, own);
+                }
                 let which = match s.called(&node.op).unwrap_or("") {
                     "sin" => ext::SIN,
                     "cos" => ext::COS,
@@ -1470,6 +1524,53 @@ impl Writer<'_> {
         self.make(op::LOAD, kind, &[id])
     }
 
+    fn near(&mut self, near: Near, args: &[Value], own: Id) -> Result<Id, Refusal> {
+        let [lane, size, index, groups] = self.near.unwrap();
+        let scope = self.word(NEAR_SCOPE);
+        Ok(match near {
+            Near::Lane => lane,
+            Near::Many => size,
+            Near::Index => index,
+            Near::First => self.first_near(),
+            Near::Groups => groups,
+            Near::Fold(join) => {
+                self.needs_near(COUNTS_NEAR);
+                let x = self.value(args[1])?;
+                let which = match join {
+                    Join::Add => op::NEAR_ADD,
+                    Join::And => op::NEAR_AND,
+                    Join::Or => op::NEAR_OR,
+                    Join::Xor => op::NEAR_XOR,
+                    Join::UMin => op::NEAR_U_MIN,
+                    Join::UMax => op::NEAR_U_MAX,
+                    Join::SMin => op::NEAR_S_MIN,
+                    Join::SMax => op::NEAR_S_MAX,
+                };
+                self.make(which, own, &[scope, ALL_OF_THEM, x])
+            }
+            Near::Before => {
+                self.needs_near(COUNTS_NEAR);
+                let x = self.value(args[0])?;
+                self.make(op::NEAR_ADD, own, &[scope, THOSE_BEFORE, x])
+            }
+            Near::Rank => {
+                self.needs_near(ASKS_NEAR);
+                let all = args.iter().map(|a| self.value(*a)).collect::<Result<Vec<Id>, _>>()?;
+                let four = self.vector(Type::I32, 4);
+                let votes = self.make(op::COMPOSITE_CONSTRUCT, four, &all);
+                self.make(op::NEAR_BIT_COUNT, own, &[scope, THOSE_BEFORE, votes])
+            }
+            Near::Voters => {
+                self.needs_near(ASKS_NEAR);
+                let all = args.iter().map(|a| self.value(*a)).collect::<Result<Vec<Id>, _>>()?;
+                let four = self.vector(Type::I32, 4);
+                let votes = self.make(op::COMPOSITE_CONSTRUCT, four, &all);
+                self.make(op::NEAR_BIT_COUNT, own, &[scope, ALL_OF_THEM, votes])
+            }
+            Near::Votes | Near::Meet => unreachable!(),
+        })
+    }
+
     fn many(&mut self, i: InstId) -> Result<(), Refusal> {
         let s = self.s;
         let node = s.f.insts[i];
@@ -1478,6 +1579,17 @@ impl Writer<'_> {
         }
         let mut args = vec![];
         s.f.operands(&node.op, |v| args.push(v));
+        if s.near(&node.op) == Some(Near::Votes) {
+            self.needs_near(ASKS_NEAR);
+            let (four, word, scope) = (self.vector(Type::I32, 4), self.ty(Type::I32), self.word(NEAR_SCOPE));
+            let x = self.value(args[0])?;
+            let all = self.make(op::NEAR_BALLOT, four, &[scope, x]);
+            for (k, r) in node.results().enumerate().filter(|(_, r)| s.how[*r] != How::Unused) {
+                let x = self.make(op::COMPOSITE_EXTRACT, word, &[all, k as u32]);
+                self.bind(r, x);
+            }
+            return Ok(());
+        }
         let name = s.called(&node.op).unwrap_or("").to_string();
         let kind = s.kind_of_picture(args[0]);
         let (real, one) = (self.ty(Type::F32), self.ty(kind));

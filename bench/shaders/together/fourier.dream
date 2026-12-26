@@ -1,0 +1,88 @@
+use std.shader
+use std.shader.{Group, Lane, Scatter, Shared}
+
+type Complex = [f32; 2]
+type Four = [Complex; 4]
+
+@inline
+fn times(a: Complex, b: Complex) -> Complex {
+    [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
+}
+
+@inline
+fn turned(a: Complex) -> Complex { [a[1], -a[0]] }
+
+@inline
+fn four(x: Four) -> Four {
+    let (a, b, c, d) = (x[0] + x[2], x[0] - x[2], x[1] + x[3], turned(x[1] - x[3]))
+    [a + c, b + d, a - c, b - d]
+}
+
+@inline
+fn step<const SPAN: u32>(lane: u32, x: Four, roots: [Complex]) -> Four
+    requires SPAN > 0 && SPAN <= 256
+{
+    let k = lane % SPAN * (256 / SPAN)
+    four([x[0], times(x[1], roots[k]), times(x[2], roots[k * 2]), times(x[3], roots[k * 3])])
+}
+
+type Held = Shared<Complex, 1024>
+
+@inline
+@parallel
+fn next<const SPAN: u32>(group: Group<256>, x: fn(Lane<256>) -> Four) -> Held
+    requires SPAN > 0 && SPAN <= 64
+{
+    group.deal<Complex, 1024>(|k, own| {
+        let y = x(k)
+        for i in 0u32..4 { own.put(k.index / SPAN * SPAN * 4 + k.index % SPAN + i * SPAN, y[i]) }
+    })
+}
+
+@inline
+fn stage<const SPAN: u32>(k: Lane<256>, held: Held, roots: [Complex]) -> Four
+    requires SPAN > 0 && SPAN <= 256
+{
+    step<SPAN>(
+        k.index,
+        [held.at(k.index), held.at(k.index + 256), held.at(k.index + 512), held.at(k.index + 768)],
+        roots
+    )
+}
+
+@inline
+@parallel
+fn transformed(group: Group<256>, roots: [Complex], x: fn(u32) -> Complex, put: fn(u32, Complex)) {
+    let a =
+        next<1>(group, |k| four([x(k.index), x(k.index + 256), x(k.index + 512), x(k.index + 768)]))
+    let b = next<4>(group, |k| stage<4>(k, a, roots))
+    let c = next<16>(group, |k| stage<16>(k, b, roots))
+    let d = next<64>(group, |k| stage<64>(k, c, roots))
+    group.run(|k| {
+        let y = stage<256>(k, d, roots)
+        for i in 0u32..4 { put(k.index + i * 256, y[i]) }
+    })
+}
+
+@shader.kernel(256)
+pub fn columns(
+    group: Group<256>,
+    values: [Complex],
+    roots: [Complex],
+    fine: [Complex],
+    out: Scatter<Complex>
+) {
+    let c = group.index
+    transformed(
+        group,
+        roots,
+        |j| values[c + j * 1024],
+        |j, x| out.put(c + j * 1024, times(x, times(roots[c * j >> 10], fine[c * j & 1023])))
+    )
+}
+
+@shader.kernel(256)
+pub fn rows(group: Group<256>, values: [Complex], roots: [Complex], out: Scatter<Complex>) {
+    let r = group.index
+    transformed(group, roots, |j| values[r * 1024 + j], |j, x| out.put(r + j * 1024, x))
+}

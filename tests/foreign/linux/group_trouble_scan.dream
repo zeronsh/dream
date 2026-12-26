@@ -1,0 +1,28 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Group, Scatter}
+use gpu.vulkan.Gpu
+
+@shader.kernel(16)
+fn folded(group: Group<16>, values: [u32], out: Scatter<u32>) {
+    let (_, all) = group.scan(group.each(|k| values[k.run]), 0u32, |a, b| {
+        if b == 30 { panic("thirty") }
+        a +% b
+    })
+    group.run(|k| out.put(k.run, all))
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped") }
+    defer gpu.close()
+    let from = gpu.buffer([30u32; 16])
+    defer from.close()
+    var into = gpu.buffer([0u32; 16])
+    defer into.close()
+    gpu.run(folded.times(16, from, mut into))
+    var got = [0u32; 16]
+    gpu.read(into, mut got)
+    Out.println("{got[0]}")
+}

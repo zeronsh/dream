@@ -1,0 +1,235 @@
+use std.c.Foreign
+use gpu.vulkan.Gpu
+use fourier.{columns, rows}
+use grid.Grid
+use blur.blurred
+use sort.Sorter
+use sums.{Sums, empty}
+use counts.{PART, counted_all}
+use packs.Packer
+
+fn told(is_right: bool) -> str { if is_right { "right" } else { "WRONG" } }
+
+fn circle(k: u32, of: u32) -> [f32; 2] {
+    let a = -2.0 * 3.141592653589793 * k as f64 / of as f64
+    [a.cos() as f32, a.sin() as f32]
+}
+
+fn whole(mut re: [f64], mut im: [f64]) {
+    let n = re.len
+    var j = 0usize
+    for i in 1..n {
+        var bit = n >> 1
+        while j & bit != 0 {
+            j ^= bit
+            bit >>= 1
+        }
+        j ^= bit
+        if i < j {
+            re.swap(i, j)
+            im.swap(i, j)
+        }
+    }
+    var len = 2usize
+    while len <= n {
+        let half = len / 2
+        for k in 0..half {
+            let a = -2.0 * 3.141592653589793 * k as f64 / len as f64
+            let (c, s) = (a.cos(), a.sin())
+            var i = k
+            while i < n {
+                let (x, y) = (
+                    re[i + half] * c - im[i + half] * s,
+                    re[i + half] * s + im[i + half] * c
+                )
+                re[i + half] = re[i] - x
+                im[i + half] = im[i] - y
+                re[i] += x
+                im[i] += y
+                i += len
+            }
+        }
+        len *= 2
+    }
+}
+
+fn whole_numbers(gpu: Gpu)
+    needs Foreign, Out, Alloc
+{
+    for count in [1usize, 4096, 5000, 100003, 1048577] {
+        var values: Vec<u32> = []
+        var x = 1u32
+        for _ in 0..count {
+            x = x *% 1664525 +% 1013904223
+            values.push(x ^ x >> 13)
+        }
+        let from = gpu.buffer(values)
+        defer from.close()
+        var into = gpu.buffer(values)
+        defer into.close()
+        var got = values.clone()
+
+        var sums = Sums.new(gpu, count)
+        defer sums.close()
+        var work = gpu.begin().compute()
+        sums.scan(mut work, from, mut into)
+        work.end().send()
+        gpu.read(into, mut got)
+        var sum = 0u32
+        var right = true
+        for (i, v) in values.iter().enumerate() {
+            right &= got[i] == sum
+            sum +%= v
+        }
+        Out.println("{count} scanned: {told(right)}")
+
+        var packer = Packer.new(gpu, count)
+        defer packer.close()
+        var pack = gpu.begin().compute()
+        packer.pack(mut pack, from, mut into)
+        pack.end().send()
+        gpu.read(into, mut got)
+        var many = 0usize
+        right = true
+        for v in values {
+            if v & 3 == 0 {
+                right &= got[many] == v
+                many += 1
+            }
+        }
+        Out.println("{count} packed: {told(right)}")
+
+        var bins = empty(gpu, 1024)
+        defer bins.close()
+        gpu.run(counted_all.times(count.div_ceil(PART) * 256, from, mut bins))
+        var found = [0u32; 1024]
+        gpu.read(bins, mut found)
+        var all = [0u32; 1024]
+        for v in values { for d in 0u32..4 { all[(d * 256 + (v >> d * 8 & 255)) as usize] += 1 } }
+        Out.println("{count} counted: {told(found == all)}")
+
+        var keys = gpu.buffer(values)
+        defer keys.close()
+        var sorter = Sorter.new(gpu, count)
+        defer sorter.close()
+        var sort = gpu.begin().compute()
+        sorter.sort(mut sort, mut keys)
+        sort.end().send()
+        gpu.read(keys, mut got)
+        values.sort()
+        Out.println("{count} sorted: {told(got == values)}")
+    }
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped") }
+    defer gpu.close()
+    whole_numbers(gpu)
+    var x = 7u32
+    let next = || {
+        x = x *% 1664525 +% 1013904223
+        (x >> 8) as f32 / 16777216.0
+    }
+    const MANY: usize = 1048576
+    var signal: Vec<[f32; 2]> = []
+    var re: Vec<f64> = []
+    var im: Vec<f64> = []
+    for _ in 0..MANY {
+        let one = [next() - 0.5, next() - 0.5]
+        signal.push(one)
+        re.push(one[0] as f64)
+        im.push(one[1] as f64)
+    }
+    var roots: Vec<[f32; 2]> = []
+    var fine: Vec<[f32; 2]> = []
+    for k in 0u32..1024 {
+        roots.push(circle(k, 1024))
+        fine.push(circle(k, 1048576))
+    }
+    let from = gpu.buffer(signal)
+    defer from.close()
+    var between = gpu.buffer(signal)
+    defer between.close()
+    var into = gpu.buffer(signal)
+    defer into.close()
+    let big = gpu.buffer(roots)
+    defer big.close()
+    let small = gpu.buffer(fine)
+    defer small.close()
+    var work = gpu.begin().compute()
+    work.run(columns.times(1024 * 256, from, big, small, mut between))
+    work.run(rows.times(1024 * 256, between, big, mut into))
+    work.end().send()
+    gpu.read(into, mut signal)
+    whole(mut re, mut im)
+    var worst = 0.0
+    for i in 0..MANY {
+        worst =
+            worst.max((signal[i][0] as f64 - re[i]).abs()).max((signal[i][1] as f64 - im[i]).abs())
+    }
+    Out.println("transformed: {told(worst < 0.01)}")
+
+    const POINTS: usize = 20000
+    var points: Vec<[f32; 4]> = []
+    for _ in 0..POINTS { points.push([next() * 14 - 7, next() * 14 - 7, next() * 14 - 7, 1]) }
+    let loose = gpu.buffer(points)
+    defer loose.close()
+    var sorted = gpu.buffer(points)
+    defer sorted.close()
+    var weights: Vec<f32> = []
+    for _ in 0..POINTS { weights.push(0) }
+    var summed = gpu.buffer(weights)
+    defer summed.close()
+    var grid = Grid.new(gpu, POINTS)
+    defer grid.close()
+    var build = gpu.begin().compute()
+    grid.build(mut build, loose, mut sorted)
+    grid.weigh(mut build, sorted, mut summed)
+    build.end().send()
+    gpu.read(summed, mut weights)
+    gpu.read(sorted, mut points)
+    var off = 0.0f32
+    for i in 0..500 {
+        var sum = 0.0f32
+        for p in points {
+            let by = p - points[i]
+            let far = by[0] * by[0] + by[1] * by[1] + by[2] * by[2]
+            if far < 1 { sum += (1 - far) * (1 - far) * (1 - far) }
+        }
+        off = off.max((sum - weights[i]).abs())
+    }
+    Out.println("neighbours: {told(off < 0.001)}")
+
+    let (width, height) = (700usize, 300usize)
+    var picture: Vec<[f32; 4]> = []
+    for _ in 0..width * height { picture.push([next(), next(), next(), 1]) }
+    let seen = gpu.buffer(picture)
+    defer seen.close()
+    var soft = gpu.buffer(picture)
+    defer soft.close()
+    var parts = [0.0f32; 11]
+    for i in 0..11 { parts[i] = 1 / 21.0 }
+    gpu.run(blurred.times(
+        width.div_ceil(236) * height * 256,
+        seen,
+        width as u32,
+        height as u32,
+        parts,
+        mut soft
+    ))
+    var got = picture.clone()
+    gpu.read(soft, mut got)
+    off = 0
+    for y in 0..height {
+        for at in 0..width {
+            var sum = 0.0f32
+            for i in 0..21 {
+                sum += picture[y * width + (at + i).max(10).min(width + 9) - 10][0] / 21
+            }
+            off = off.max((sum - got[at * height + y][0]).abs())
+        }
+    }
+    Out.println("blurred: {told(off < 0.0001)}")
+}

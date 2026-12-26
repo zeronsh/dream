@@ -7,6 +7,7 @@ pub enum Root {
     Param(u32),
     Slot(Slot),
     Global(GlobalId),
+    Room(Value),
 }
 impl Root {
     pub fn is_own(self) -> bool {
@@ -31,6 +32,9 @@ fn whole_words(f: &Function, index: Value, scale: u32) -> bool {
 
 impl Places {
     pub fn find(f: &Function) -> Places {
+        Places::among(f, &[])
+    }
+    pub fn among(f: &Function, rooms: &[Value]) -> Places {
         let n = f.values.len();
         let mut p = Places { of: IndexVec::from_elem(Place::default(), n), lost: IndexVec::from_elem(false, n) };
         for (k, v) in f.blocks[Function::ENTRY].params.iter().enumerate() {
@@ -39,7 +43,7 @@ impl Places {
             }
         }
         let rpo = reverse_postorder(f);
-        while p.round(f, &rpo) {}
+        while p.round(f, &rpo, rooms) {}
         p
     }
 
@@ -69,7 +73,7 @@ impl Places {
         changed
     }
 
-    fn round(&mut self, f: &Function, rpo: &[dream_ir::Block]) -> bool {
+    fn round(&mut self, f: &Function, rpo: &[dream_ir::Block], rooms: &[Value]) -> bool {
         let mut changed = false;
         for &b in rpo {
             for &i in &f.blocks[b].insts {
@@ -88,6 +92,7 @@ impl Places {
                     Inst::GlobalAddr(g, o) => self.at(v, Root::Global(g), o),
                     Inst::Cast(CastOp::IntToPtr, _, a) if f.as_iconst(a).is_some() => false,
                     Inst::BlackBox(a) => self.join(v, a, false),
+                    _ if rooms.contains(&v) => self.at(v, Root::Room(v), 0),
                     _ => self.lose(v),
                 };
             }

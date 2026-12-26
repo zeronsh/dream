@@ -4,8 +4,8 @@ use std.shader.{Group, Scatter}
 use gpu.vulkan.{Buffer, Gpu, Kernel}
 
 const LANES: u32 = 256
-const EACH: u32 = 4
-const PART: u32 = LANES * EACH
+const EACH: usize = 4
+const PART: u32 = LANES * EACH as u32
 const MANY: u32 = 16
 
 @inline
@@ -36,73 +36,23 @@ fn spread(group: Group<256>, values: [u32], before: [u32], out: Scatter<u32>) {
 }
 
 @inline
-fn one(digit: u32) -> [u32; 2] {
-    let by = 1u32 << (digit & 1) * 16
-    if digit < 2 { [by, 0] } else { [0, by] }
-}
-
-@inline
-fn of(all: [u32; 2], digit: u32) -> u32 { all[digit >> 1 & 1] >> (digit & 1) * 16 & 0xffff }
-
-@inline
-fn below(all: [u32; 2], digit: u32) -> u32 {
-    let sums = [0, of(all, 0), of(all, 0) +% of(all, 1), of(all, 0) +% of(all, 1) +% of(all, 2)]
-    sums[digit & 3]
-}
-
-@inline
 fn digit(key: u32, shift: u32) -> u32 { key >> (shift & 31) & 15 }
 
 @shader.kernel(256)
-fn counted(group: Group<256>, shift: u32, groups: u32, keys: [u32], counts: Scatter<u32>) {
+fn counted(group: Group<256>, shift: u32, keys: [u32], counts: Scatter<u32>) {
     let found = group.tally<16>(|k, tally| {
-        for key in k.part_of(keys, EACH) { tally.add(digit(key, shift), 1) }
+        for key in k.part_of(keys, EACH as u32) { tally.add(digit(key, shift), 1) }
     })
-    group.run(|k| if k.index < 16 { counts.put(k.index * groups + group.index, found.at(k.index)) })
+    group.run(|k| if k.index < 16 {
+        counts.put(k.index * group.groups() + group.index, found.at(k.index))
+    })
 }
 
 @shader.kernel(256)
-fn moved(group: Group<256>, shift: u32, groups: u32, keys: [u32], starts: [u32], out: Scatter<u32>) {
-    var own = group.each(|k| {
-        var own = [u32.MAX; 4]
-        for (i, key) in k.part_of(keys, EACH).iter().enumerate() { own[i] = key }
-        own
-    })
-    for turn in 0u32..2 {
-        let at = shift + turn * 2
-        let found = group.each(|k| {
-            var all = [0u32; 2]
-            for key in own.at(k) { all = all +% one(key >> (at & 31) & 3) }
-            all
-        })
-        let (before, all) = group.scan(found, [0u32; 2], |a, b| a +% b)
-        let dealt = group.deal<u32, 1024>(|k, out| {
-            var next = before.at(k)
-            for key in own.at(k) {
-                let two = key >> (at & 31) & 3
-                out.put(below(all, two) +% of(next, two), key)
-                next = next +% one(two)
-            }
-        })
-        own = group.each(|k| {
-            var own = [0u32; 4]
-            for i in 0u32..4 { own[i] = dealt.at(k.index * 4 + i) }
-            own
-        })
-    }
-    let firsts = group.tally<16>(|k, tally| for key in own.at(k) { tally.add(digit(key, shift), 1) })
-    let places = group.share(|k| {
-        if k.index < 16 {
-            var before = 0u32
-            for d in 0..k.index { before +%= firsts.at(d) }
-            starts[k.index * groups + group.index] -% before
-        } else { 0 }
-    })
-    group.run(|k| {
-        let mine = own.at(k)
-        let here = k.index * 4
-        for i in 0u32..k.part_of(keys, EACH).len as u32 { out.put(places.at(digit(mine[i & 3], shift)) +% here +% i, mine[i & 3]) }
-    })
+fn moved(group: Group<256>, shift: u32, keys: [u32], starts: [u32], out: Scatter<u32>) {
+    let mine = group.part_of(keys, PART)
+    let sorted = group.sorted<u32, EACH, 16>(mine.len as u32, |j| mine[j], |x| digit(x, shift))
+    sorted.move_to(starts, out.len(), |place, x| out.put(place, x))
 }
 
 const TIMES: usize = 5
@@ -114,7 +64,11 @@ fn by_hand(gpu: Gpu, folder: str, name: str) -> Kernel?
     defer Fs.close(move file)
     let bytes = Fs.read_bytes(file) else { return None }
     var words: Vec<u32> = []
-    for four in bytes.chunks(4) { words.push(four[0] as u32 | four[1] as u32 << 8 | four[2] as u32 << 16 | four[3] as u32 << 24) }
+    for four in bytes.chunks(4) {
+        words.push(
+            four[0] as u32 | four[1] as u32 << 8 | four[2] as u32 << 16 | four[3] as u32 << 24
+        )
+    }
     let shaders = gpu.shaders(words) else { return None }
     defer shaders.close()
     let kernel = gpu.kernel(shaders) else { return None }
@@ -142,6 +96,7 @@ fn main(args: [str])
     defer from.close()
     var into = gpu.buffer(values)
     defer into.close()
+    let blank: Vec<u32> = values.iter().map(|_| 0u32).collect()
     let parts = count.div_ceil(4096)
     let blocks = count.div_ceil(PART as usize)
     var few: Vec<u32> = []
@@ -152,7 +107,7 @@ fn main(args: [str])
     defer told.close()
     let sorted = gpu.buffer([0u32, blocks as u32, count as u32])
     defer sorted.close()
-    gpu.run(counted.times(blocks * 256, 0, blocks as u32, from, mut held))
+    gpu.run(counted.times(blocks * 256, 0, from, mut held))
     gpu.read(held, mut few)
     var at = 0u32
     for c in mut few {
@@ -174,6 +129,9 @@ fn main(args: [str])
         for _ in 0..TIMES {
             for way in 0usize..2 {
                 if alone == "dream" && way == 1 || alone == "hand" && way == 0 { continue }
+                gpu.write(mut into, blank)
+                gpu.write(mut held, blank[..few.len.min(blank.len)])
+                gpu.read(into, mut ends[way])
                 let start = Clock.now()
                 var work = gpu.begin().compute()
                 for _ in 0..runs {
@@ -181,8 +139,8 @@ fn main(args: [str])
                         match name {
                             "summed" => work.run(summed.times(parts * 256, from, mut held))
                             "spread" => work.run(spread.times(parts * 256, from, starts, mut into))
-                            "counted" => work.run(counted.times(blocks * 256, 0, blocks as u32, from, mut held))
-                            _ => work.run(moved.times(blocks * 256, 0, blocks as u32, from, starts, mut into))
+                            "counted" => work.run(counted.times(blocks * 256, 0, from, mut held))
+                            _ => work.run(moved.times(blocks * 256, 0, from, starts, mut into))
                         }
                     } else {
                         work.give_buffer(0, from)
@@ -192,14 +150,25 @@ fn main(args: [str])
                         } else {
                             work.give_buffer(1, held)
                         }
-                        work.give_buffer(3, if name == "summed" || name == "spread" { told } else { sorted })
-                        work.dispatch(kernel, (if name == "summed" || name == "spread" { parts } else { blocks }) * 256)
+                        work.give_buffer(
+                            3,
+                            if name == "summed" || name == "spread" { told } else { sorted }
+                        )
+                        work.dispatch(
+                            kernel,
+                            (if name == "summed" || name == "spread" { parts } else { blocks }) *
+                                256
+                        )
                     }
                 }
                 work.end().send()
                 gpu.wait()
                 least[way] = least[way].min(Clock.now().since(start).as_micros() as u64)
-                if name == "spread" || name == "moved" { gpu.read(into, mut ends[way]) } else { gpu.read(held, mut ends[way][..few.len]) }
+                if name == "spread" || name == "moved" {
+                    gpu.read(into, mut ends[way])
+                } else {
+                    gpu.read(held, mut ends[way][..few.len])
+                }
             }
         }
         let per = [least[0] as f64 / runs as f64, least[1] as f64 / runs as f64]

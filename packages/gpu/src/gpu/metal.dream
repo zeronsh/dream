@@ -12,10 +12,10 @@ use std.objc.{NSString, Object, Own, Problem, Selector, keep, objc, seen_as}
 use std.rt.panic
 use std.sync.Confined
 use std.time.Duration
-use gpu.{Mesh, Surface}
+use gpu.{Mesh, Surface, must_ascend}
 use std.shader.{
     Blend, Canvas, Colors, Drawn, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shape, Shown,
-    Started, WORDS_OF_DRAW, bytes_at, put_word, trouble_of, word_at
+    Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, trouble_of, word_at
 }
 
 foreign struct Extent { width: f64, height: f64 }
@@ -26,6 +26,8 @@ foreign struct Range { from: usize, count: usize }
 foreign struct Scissor { x: usize, y: usize, width: usize, height: usize }
 
 const RELAXED: isize = 1
+const APPLE_7: isize = 1007
+const WIDTH_NEAR: u32 = 32
 
 foreign "objc" {
     fn sel_registerName(name: CStr) -> ptr<Selector>
@@ -40,6 +42,7 @@ objc! {
 
     protocol MTLDevice {
         fn name(self) -> Own<NSString>
+        fn supportsFamily(self, family: isize) -> bool
         fn newLibraryWithSource(self, source: view NSString, options: view MTLCompileOptions) -> Own<MTLLibrary>
             fails Problem
         @selector("newLibraryWithSource:options:error:")
@@ -926,6 +929,8 @@ impl Gpu {
             device: addr_of(device.get()).address(),
             queue: addr_of(queue.get()).address()
         })
+        let near = if device.supportsFamily(APPLE_7) { WIDTH_NEAR } else { 0 }
+        keeps_near(near, near)
         Some(Gpu { device: move device, queue: move queue, core: at.address() })
     }
     pub fn name(self) -> String
@@ -1076,6 +1081,7 @@ impl Gpu {
     pub fn draws(self, meshes: [Mesh]) -> Draws
         needs Foreign, Alloc
     {
+        must_ascend(meshes)
         var (words, end) = (Vec<u32>.new(), 0usize)
         for m in meshes {
             words.extend([m.count, 0, m.first, 0, m.first_copy])
@@ -1786,6 +1792,14 @@ fn kernel_of(gpu: Gpu, shader: Shader) -> view MTLComputePipelineState from gpu
     object<MTLComputePipelineState>(state)
 }
 
+fn fits(gpu: Gpu, shader: Shader) -> bool
+    needs Foreign
+{
+    if !shader.keeps_together() { return true }
+    let width = kernel_of(gpu, shader).threadExecutionWidth() as u32
+    width == WIDTH_NEAR && shader.runs_with(width, width)
+}
+
 fn pipeline_of(
     gpu: Gpu,
     points: Shader,
@@ -2289,7 +2303,16 @@ impl Work {
     {
         if what.count == 0 { return }
         what.rows()
-        let facts = what.shader.facts
+        if self.set.first == what.shader.key() || fits(self.commands.gpu, what.shader) {
+            return self.run_as(what.shader, what)
+        }
+        keeps_near(0, 0)
+        self.run_as(what.shader.kept_apart(), what)
+    }
+    fn run_as<G>(mut self, shader: Shader, what: Run<G>)
+        needs Foreign
+    {
+        let facts = shader.facts
         let encoder = object<MTLComputeCommandEncoder>(self.computing())
         let give_bytes = |bytes: [u8], at: usize| {
             if is_ready(bytes) { return encoder.setBytes(slice_ptr(bytes), bytes.len, at) }
@@ -2297,13 +2320,13 @@ impl Work {
             let all = padded<BY_VALUE>(bytes)
             encoder.setBytes(slice_ptr(all), max(bytes.len + 15 & ~15, 16), at)
         }
-        if self.set.takes_shaders(what.shader.key(), 0, Replace) {
-            let state = kernel_of(self.commands.gpu, what.shader)
+        if self.set.takes_shaders(shader.key(), 0, Replace) {
+            let state = kernel_of(self.commands.gpu, shader)
             encoder.setComputePipelineState(state)
             let most = state.maxTotalThreadsPerThreadgroup()
-            self.set.width = min(what.shader.group as usize, most)
-            self.set.down = if what.shader.group as usize * what.shader.down as usize <= most {
-                what.shader.down as usize
+            self.set.width = min(shader.group as usize, most)
+            self.set.down = if shader.group as usize * shader.down as usize <= most {
+                shader.down as usize
             } else {
                 1
             }
@@ -2331,7 +2354,7 @@ impl Work {
         for i in 0..pictures {
             let block = what.places[buffers + i].first
             if self.set.takes(PICTURES + 8 + i, block_at(block).object) {
-                must_fit_kind(what.shader, buffers, i, block)
+                must_fit_kind(shader, buffers, i, block)
                 encoder.setTexture(object<MTLTexture>(self.shown(block)), 8 + i)
             }
         }
@@ -2343,14 +2366,11 @@ impl Work {
             }
         }
         if facts[1] != 255 {
-            let (bytes, at) = (
-                what.shader.read_of(bytes_at(addr_of(what.given))),
-                facts[1] as usize
-            )
+            let (bytes, at) = (shader.read_of(bytes_at(addr_of(what.given))), facts[1] as usize)
             if self.set.takes_values(0, at, bytes) { give_bytes(bytes, at) }
         }
         if facts[2] != 255 {
-            let (room, from) = self.commands.watch(what.shader)
+            let (room, from) = self.commands.watch(shader)
             if self.set.takes(TROUBLE, from + 1) { encoder.setBuffer(room, from, TROUBLE) }
         }
         let threads = if what.canvas.width > 0 {

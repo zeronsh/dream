@@ -60,12 +60,12 @@ pub fn step(
         } else {
             3
         }
-        seen.put(mesh * at.count + near.take(mesh), at.index)
+        near.put(mesh, seen, at.index)
     }
     let edge = 1.0 + size * times.shade
     if over(sun.right, p).abs() < edge && over(sun.up, p).abs() < edge {
         let mesh = if size > 0.6 { 0u32 } else { 1 }
-        cast.put(mesh * at.count + dark.take(mesh), at.index)
+        dark.put(mesh, cast, at.index)
     }
 }
 

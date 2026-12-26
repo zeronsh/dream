@@ -1,5 +1,6 @@
 mod ahead;
 mod alike;
+mod apart;
 mod bits;
 mod checks;
 mod dxil;
@@ -17,6 +18,7 @@ mod legal;
 mod meet;
 mod module;
 mod lent;
+mod near;
 mod numbers;
 mod once;
 mod own;
@@ -34,9 +36,11 @@ mod text;
 mod top;
 mod tree;
 mod turn;
+mod walk;
 mod whole;
 mod words;
 
+pub use near::take_least;
 pub use early::{Early, done_early};
 pub use few::choose_among_few;
 pub use legal::{Refusal, TROUBLE, Trouble};
@@ -44,9 +48,8 @@ pub use shader::{Access, Input, Interface, Output, Stage};
 pub use spirv::Vulkan;
 pub use text::Tongue;
 
-use dream_base::Span;
 use dream_ir::{Block, Builder, Callee, FuncId, Function, Inst, InstId, Module, Term, Type, Value};
-use dream_opt::ipo::inline;
+use dream_opt::ipo::inline::{self, Told};
 use dream_opt::pm::Change;
 use dream_opt::{Opts, Pass, control, dce, memory, optimize_with, promote, ranges, simplify};
 use shader::Shader;
@@ -136,28 +139,41 @@ pub struct Ready {
     pub own: Arc<Vec<(u32, Ready)>>,
 }
 
-pub fn joined(m: &Module, id: FuncId, tells: &dyn Fn(Span) -> bool, to: &Target) -> Result<Module, Refusal> {
+pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target) -> Result<Module, Refusal> {
     let mut calls;
     let (m, kept) = if let Target::Text(tongue) = to {
         calls = m.clone();
-        let kept = own::leave_apart(&mut calls, id, tells, *tongue);
+        let kept = own::leave_apart(&mut calls, id, told, *tongue);
         (&calls, kept)
     } else {
         (m, vec![])
     };
-    let whole = inline::joined_but(m, id, tells, &|g| kept.iter().any(|k| k.0 == g)).map_err(|endless| Refusal { message: format!("calls `{}`, which calls itself", m.decls[endless.0].name), span: m.decls[endless.0].span })?;
+    let whole = inline::joined_but(m, id, told, &|g| kept.iter().any(|k| k.0 == g)).map_err(|endless| Refusal { message: format!("calls `{}`, which calls itself", m.decls[endless.0].name), span: m.decls[endless.0].span })?;
     let mut out = Module { narrow: m.narrow, globals: m.globals.clone(), decls: m.decls.clone(), sigs: m.sigs.clone(), ..Module::default() };
     let mut whole = whole;
     let shares = meet::takes_rooms(m, &whole) || meet::meets(m, &whole);
     if shares {
         meet::let_phases_be_skipped(&mut out, &mut whole)?;
+        near::write_out_joins(&mut out, &mut whole);
     }
     out.bodies = dream_base::IndexVec::from_raw(m.bodies.iter().map(|_| None).collect());
     out.bodies[id] = Some(whole);
     if shares {
         optimize_with(&mut out, &Opts::default(), BEFORE);
-        brief::copy_what_is_read(out.bodies[id].as_mut().unwrap());
+        let mut whole = out.bodies[id].take().unwrap();
+        let settled = near::settle_joins(&out, &mut whole);
+        out.bodies[id] = Some(whole);
+        if settled {
+            optimize_with(&mut out, &Opts::default(), BEFORE);
+            without_unused(&mut out);
+        }
+        tell_runs_apart(&mut out, id, inputs)?;
+        let mut whole = out.bodies[id].take().unwrap();
+        brief::copy_what_is_read(&out, &mut whole);
+        out.bodies[id] = Some(whole);
         meet::give_rooms(&mut out, id)?;
+    } else {
+        tell_runs_apart(&mut out, id, inputs)?;
     }
     simplified(&mut out);
     if !kept.is_empty() {
@@ -169,11 +185,60 @@ pub fn joined(m: &Module, id: FuncId, tells: &dyn Fn(Span) -> bool, to: &Target)
     Ok(out)
 }
 
+fn tell_runs_apart(m: &mut Module, id: FuncId, inputs: &[Input]) -> Result<(), Refusal> {
+    if !apart::asks(m, m.bodies[id].as_ref().unwrap()) {
+        return Ok(());
+    }
+    optimize_with(m, &Opts::default(), BEFORE);
+    let mut whole = m.bodies[id].take().unwrap();
+    let rooms = meet::rooms(m, &whole);
+    lent::read_in_place(&mut whole, &rooms);
+    apart::say_what_is_exact(m, &mut whole);
+    let settled = apart::settle(m, &mut whole, inputs);
+    m.bodies[id] = Some(whole);
+    settled?;
+    optimize_with(m, &Opts::default(), BEFORE);
+    Ok(())
+}
+
+fn without_unused(m: &mut Module) {
+    let mut drops = true;
+    while drops {
+        optimize_with(m, &Opts::default(), &[dce::DCE]);
+        drops = false;
+        for id in m.bodies.ids().collect::<Vec<_>>() {
+            if let Some(mut f) = m.bodies[id].take() {
+                drops |= near::drop_unused(m, &mut f);
+                m.bodies[id] = Some(f);
+            }
+        }
+    }
+}
+
+fn write_out_what_works_together(m: &mut Module) {
+    let mut is_any = false;
+    for id in m.bodies.ids().collect::<Vec<_>>() {
+        let Some(mut f) = m.bodies[id].take() else { continue };
+        is_any |= near::asks(m, &f) && near::write_out(m, &mut f);
+        m.bodies[id] = Some(f);
+    }
+    if is_any {
+        optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
+    }
+}
+
 pub fn simplified(m: &mut Module) {
     m.bodies.iter_mut().flatten().for_each(|f| f.attrs.near = true);
+    for id in m.bodies.ids().collect::<Vec<_>>() {
+        if let Some(mut f) = m.bodies[id].take() {
+            near::ask_once(m, &mut f);
+            m.bodies[id] = Some(f);
+        }
+    }
     optimize_with(m, &Opts::default(), BEFORE);
     let sizes: Vec<bool> = m.decls.iter().map(|d| d.name == SIZE).collect();
     m.bodies.iter_mut().flatten().for_each(|f| once::ask_for_a_size_once(f, &sizes));
+    without_unused(m);
     let limits: Vec<ahead::Limits> = m.bodies.iter().flatten().map(ahead::limits).collect();
     let known: Vec<bool> = m.decls.iter().map(|d| d.name == KNOWN).collect();
     for f in m.bodies.iter_mut().flatten() {
@@ -187,9 +252,12 @@ pub fn simplified(m: &mut Module) {
             }
         }
     }
-    m.bodies.iter_mut().flatten().for_each(lent::read_in_place);
+    m.bodies.iter_mut().flatten().for_each(|f| lent::read_in_place(f, &[]));
     optimize_with(m, &Opts::default(), CHOOSING);
     m.bodies.iter_mut().flatten().for_each(whole::parts_at_once);
+    for _ in 0..near::LEVELS_TOGETHER {
+        write_out_what_works_together(m);
+    }
     optimize_with(m, &Opts::default(), MIDDLE);
     m.bodies.iter_mut().flatten().zip(&limits).for_each(|(f, l)| ahead::ask_for_all(f, l));
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
@@ -209,6 +277,10 @@ pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> 
     let m = if for_metal {
         changed = m.clone();
         changed.bodies.iter_mut().flatten().for_each(|f| later::store_after_checks(f, true));
+        if let Some(mut f) = changed.bodies[id].take() {
+            near::settle_for_metal(&changed, &mut f);
+            changed.bodies[id] = Some(f);
+        }
         &changed
     } else {
         m
@@ -258,7 +330,7 @@ pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> 
     let mut f = module.bodies[FuncId(0)].take().unwrap();
     past::nothing_lies_outside(&module, &mut f);
     module.bodies[FuncId(0)] = Some(f);
-    optimize_with(&mut module, &Opts::default(), &[dce::DCE]);
+    without_unused(&mut module);
     let f = module.bodies[FuncId(0)].as_mut().unwrap();
     past::ask_for_the_last_past_the_end(f);
     past::ask_what_ends_past_the_words(f);
@@ -270,13 +342,14 @@ pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> 
 }
 
 impl Ready {
-    pub fn settled(&self, inputs: &[Input]) -> Result<Option<Ready>, Refusal> {
-        if !meet::meets(&self.module, self.function()) {
+    pub fn settled(&self, inputs: &mut [Input]) -> Result<Option<Ready>, Refusal> {
+        if !meet::meets(&self.module, self.function()) && !near::asks(&self.module, self.function()) && !inputs.iter().any(|i| matches!(i, Input::Shared { .. })) {
             return Ok(None);
         }
         let mut module = self.module.clone();
         let mut f = module.bodies[FuncId(0)].take().unwrap();
-        meet::settle(&module, &mut f, inputs)?;
+        meet::settle(&mut module, &mut f, inputs)?;
+        meet::share_rooms(&module, &mut f, inputs)?;
         module.bodies[FuncId(0)] = Some(f);
         Ok(Some(Ready { module, troubles: self.troubles.clone(), own: self.own.clone() }))
     }

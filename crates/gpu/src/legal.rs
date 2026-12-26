@@ -826,6 +826,7 @@ impl Legal<'_> {
             Root::Param(k) => self.parameter(k),
             Root::Slot(s) => self.s.b.ins(Inst::SlotAddr(s, 0)),
             Root::Global(g) => self.s.b.ins(Inst::GlobalAddr(g, 0)),
+            Root::Room(v) => v,
         }
     }
     fn at_place(&mut self, p: Value, spot: Spot, gives: &[Type], mut f: impl FnMut(&mut Words, Value, Root) -> Vec<Value>) -> Answer<Vec<Value>> {

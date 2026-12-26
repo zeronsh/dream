@@ -1,0 +1,89 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{Group, Scatter}
+use gpu.vulkan.{Buffer, Gpu, Work}
+
+const EACH: usize = 16
+pub const BLOCK: usize = 256 * EACH
+
+@inline
+fn sum_of(values: [u32]) -> u32 {
+    var sum = 0u32
+    for x in values { sum +%= x }
+    sum
+}
+
+@shader.kernel(256)
+pub fn summed(group: Group<256>, values: [u32], sums: Scatter<u32>) {
+    let all = group.fold(group.each(|k| sum_of(k.part_of(values, EACH as u32))), |a, b| a +% b)
+    group.run(|k| if k.index == 0 { sums.put(group.index, all) })
+}
+
+@ordered
+struct Kept { before: [u32; EACH], sum: u32 }
+
+@inline
+@parallel
+fn scanned(group: Group<256>, values: [u32], first: u32, out: Scatter<u32>) {
+    let own = group.each(|k| {
+        var kept = Kept { before: [0; EACH], sum: 0 }
+        for (i, x) in k.part_of(values, EACH as u32).iter().enumerate() {
+            kept.before[i] = kept.sum
+            kept.sum +%= x
+        }
+        kept
+    })
+    let (starts, _) = group.scan(group.each(|k| own.at(k).sum), first, |a, b| a +% b)
+    group.run(
+        |k| for i in 0..k.part_of(values, EACH as u32).len {
+            out.put(k.run * EACH as u32 + i as u32, starts.at(k) +% own.at(k).before[i])
+        }
+    )
+}
+
+@shader.kernel(256)
+fn begun(group: Group<256>, values: [u32], out: Scatter<u32>) {
+    scanned(group, values, 0, out)
+}
+
+@shader.kernel(256)
+fn spread(group: Group<256>, values: [u32], before: [u32], out: Scatter<u32>) {
+    scanned(group, values, before[group.index], out)
+}
+
+pub fn empty(gpu: Gpu, count: usize) -> Buffer<u32>
+    needs Foreign, Alloc
+{
+    var all: Vec<u32> = []
+    for _ in 0..count { all.push(0) }
+    gpu.buffer(all)
+}
+
+pub struct Sums {
+    blocks: usize
+    sums: Buffer<u32>
+    before: Buffer<u32>
+}
+
+impl Sums {
+    pub fn new(gpu: Gpu, count: usize) -> Sums
+        requires count <= BLOCK * BLOCK
+        needs Foreign, Alloc
+    {
+        let blocks = count.div_ceil(BLOCK)
+        Sums { blocks, sums: empty(gpu, blocks), before: empty(gpu, blocks) }
+    }
+    pub fn close(move self)
+        needs Foreign
+    {
+        self.sums.close()
+        self.before.close()
+    }
+    pub fn scan(mut self, mut work: Work, values: Buffer<u32>, mut out: Buffer<u32>)
+        needs Foreign, Alloc
+    {
+        work.run(summed.times(self.blocks * 256, values, mut self.sums))
+        work.run(begun.times(256, self.sums, mut self.before))
+        work.run(spread.times(self.blocks * 256, values, self.before, mut out))
+    }
+}

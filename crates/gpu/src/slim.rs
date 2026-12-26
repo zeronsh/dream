@@ -50,7 +50,7 @@ fn names(op: u16, k: usize) -> bool {
         op::CONSTANT | op::TYPE_VECTOR | op::TYPE_IMAGE => k < 2,
         op::TYPE_INT | op::TYPE_FLOAT => k < 1,
         op::TYPE_POINTER => k != 1,
-        op::EXT_INST => k != 3,
+        op::EXT_INST | op::NEAR_BIT_COUNT..=op::NEAR_XOR => k != 3,
         op::COMPOSITE_EXTRACT => k < 3,
         op::VECTOR_SHUFFLE => k < 4,
         op::SELECTION_MERGE => k < 1,

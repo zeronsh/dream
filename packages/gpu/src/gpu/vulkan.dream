@@ -15,7 +15,7 @@ use std.rt.{map_memory, panic}
 use std.shader.{Blend, Shape}
 use std.shader.{
     Canvas, Colors, Drawn, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown, Started,
-    WORDS_OF_DRAW, bytes_at, put_word, trouble_of, word_at
+    WORDS_OF_DRAW, bytes_at, keeps_near, put_word, trouble_of, word_at
 }
 use std.sync.Confined
 use gpu.vk.{
@@ -32,13 +32,13 @@ use gpu.vk.{
     VK_BLEND_FACTOR_SRC_ALPHA, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
     VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
     VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-    VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-    VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, VkPhysicalDeviceUniformBufferStandardLayoutFeatures,
-    VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, VK_COMPARE_OP_LESS, VK_COMPARE_OP_LESS_OR_EQUAL,
-    VK_CULL_MODE_BACK_BIT, VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
-    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-    VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_SCISSOR,
-    VK_DYNAMIC_STATE_VIEWPORT, VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID,
+    VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+    VK_COMPARE_OP_LESS, VK_COMPARE_OP_LESS_OR_EQUAL, VK_CULL_MODE_BACK_BIT,
+    VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+    VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+    VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY,
+    VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_VIEWPORT,
+    VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID,
     VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
     VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
     VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
@@ -58,7 +58,8 @@ use gpu.vk.{
     VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
     VK_MEMORY_PROPERTY_HOST_CACHED_BIT, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, VK_PHYSICAL_DEVICE_TYPE_CPU,
-    VK_PIPELINE_BIND_POINT_COMPUTE, VK_PIPELINE_BIND_POINT_GRAPHICS,
+    VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, VK_PIPELINE_BIND_POINT_COMPUTE,
+    VK_PIPELINE_BIND_POINT_GRAPHICS, VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT,
     VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
     VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
@@ -70,27 +71,30 @@ use gpu.vk.{
     VK_QUEUE_FAMILY_FOREIGN_EXT, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_GRAPHICS_BIT,
     VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLE_COUNT_1_BIT, VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,
     VK_SHADER_STAGE_COMPUTE_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_VERTEX_BIT,
+    VK_SUBGROUP_FEATURE_ARITHMETIC_BIT, VK_SUBGROUP_FEATURE_BALLOT_BIT,
+    VK_SUBGROUP_FEATURE_BASIC_BIT, VK_SUBGROUP_FEATURE_SHUFFLE_BIT,
     VkAndroidHardwareBufferPropertiesANDROID, VkApplicationInfo, VkBuffer, VkBufferCopy,
-    VkBufferCreateInfo, VkBufferImageCopy, VkCommandBuffer, VkCommandBufferAllocateInfo,
-    VkCommandBufferBeginInfo, VkCommandBufferSubmitInfo, VkCommandPool, VkCommandPoolCreateInfo,
-    VkComputePipelineCreateInfo, VkDependencyInfo, VkDescriptorBufferInfo, VkDescriptorImageInfo,
-    VkDescriptorPool, VkDescriptorPoolCreateInfo, VkDescriptorPoolSize, VkDescriptorSet,
-    VkDescriptorSetAllocateInfo, VkDescriptorSetLayout, VkDescriptorSetLayoutBinding,
-    VkDescriptorSetLayoutCreateInfo, VkDevice, VkDeviceCreateInfo, VkDeviceMemory,
-    VkDeviceQueueCreateInfo, VkDrmFormatModifierPropertiesEXT, VkDrmFormatModifierPropertiesListEXT,
-    VkExportMemoryAllocateInfo, VkExportSemaphoreCreateInfo, VkExtensionProperties, VkExtent2D,
-    VkExtent3D, VkExternalMemoryBufferCreateInfo, VkExternalMemoryImageCreateInfo, VkFence,
-    VkFenceCreateInfo, VkFormatProperties2, VkGraphicsPipelineCreateInfo, VkImage,
-    VkImageCreateInfo, VkImageDrmFormatModifierListCreateInfoEXT,
-    VkImageDrmFormatModifierPropertiesEXT, VkImageMemoryBarrier2, VkImageSubresource,
-    VkImageSubresourceLayers, VkImageSubresourceRange, VkImageView, VkImageViewCreateInfo,
-    VkImportAndroidHardwareBufferInfoANDROID, VkImportMemoryHostPointerInfoEXT,
-    VkImportSemaphoreFdInfoKHR, VkInstance, VkInstanceCreateInfo, VkMemoryAllocateInfo,
-    VkMemoryBarrier2, VkMemoryDedicatedAllocateInfo, VkMemoryGetFdInfoKHR,
+    VkBufferCreateInfo, VkBufferImageCopy, VkClearColorValue, VkCommandBuffer,
+    VkCommandBufferAllocateInfo, VkCommandBufferBeginInfo, VkCommandBufferSubmitInfo, VkCommandPool,
+    VkCommandPoolCreateInfo, VkComputePipelineCreateInfo, VkDependencyInfo, VkDescriptorBufferInfo,
+    VkDescriptorImageInfo, VkDescriptorPool, VkDescriptorPoolCreateInfo, VkDescriptorPoolSize,
+    VkDescriptorSet, VkDescriptorSetAllocateInfo, VkDescriptorSetLayout,
+    VkDescriptorSetLayoutBinding, VkDescriptorSetLayoutCreateInfo, VkDevice, VkDeviceCreateInfo,
+    VkDeviceMemory, VkDeviceQueueCreateInfo, VkDrmFormatModifierPropertiesEXT,
+    VkDrmFormatModifierPropertiesListEXT, VkExportMemoryAllocateInfo, VkExportSemaphoreCreateInfo,
+    VkExtensionProperties, VkExtent2D, VkExtent3D, VkExternalMemoryBufferCreateInfo,
+    VkExternalMemoryImageCreateInfo, VkFence, VkFenceCreateInfo, VkFormatProperties2,
+    VkGraphicsPipelineCreateInfo, VkImage, VkImageCreateInfo,
+    VkImageDrmFormatModifierListCreateInfoEXT, VkImageDrmFormatModifierPropertiesEXT,
+    VkImageMemoryBarrier2, VkImageSubresource, VkImageSubresourceLayers, VkImageSubresourceRange,
+    VkImageView, VkImageViewCreateInfo, VkImportAndroidHardwareBufferInfoANDROID,
+    VkImportMemoryHostPointerInfoEXT, VkImportSemaphoreFdInfoKHR, VkInstance, VkInstanceCreateInfo,
+    VkMemoryAllocateInfo, VkMemoryBarrier2, VkMemoryDedicatedAllocateInfo, VkMemoryGetFdInfoKHR,
     VkMemoryHostPointerPropertiesEXT, VkMemoryRequirements, VkOffset2D, VkOffset3D,
     VkPhysicalDevice, VkPhysicalDeviceExternalMemoryHostPropertiesEXT, VkPhysicalDeviceFeatures,
     VkPhysicalDeviceFloatControlsProperties, VkPhysicalDeviceMemoryProperties,
-    VkPhysicalDeviceProperties, VkPhysicalDeviceProperties2, VkPhysicalDeviceVulkan13Features,
+    VkPhysicalDeviceProperties, VkPhysicalDeviceProperties2, VkPhysicalDeviceSubgroupProperties,
+    VkPhysicalDeviceUniformBufferStandardLayoutFeatures, VkPhysicalDeviceVulkan13Features,
     VkPipeline, VkPipelineCache, VkPipelineColorBlendAttachmentState,
     VkPipelineColorBlendStateCreateInfo, VkPipelineDepthStencilStateCreateInfo,
     VkPipelineDynamicStateCreateInfo, VkPipelineInputAssemblyStateCreateInfo, VkPipelineLayout,
@@ -103,7 +107,7 @@ use gpu.vk.{
     VkSemaphoreSubmitInfo, VkShaderModule, VkShaderModuleCreateInfo, VkSubmitInfo2,
     VkSubresourceLayout, VkViewport, VkWriteDescriptorSet
 }
-use gpu.{Mesh, SharedBytes, Surface, close_file, copy_of_file}
+use gpu.{Mesh, SharedBytes, Surface, close_file, copy_of_file, must_ascend}
 
 const IN_FLIGHT: usize = 3
 const MOST_TARGETS: usize = 8
@@ -497,6 +501,11 @@ struct Shared {
     is_seen: bool = false
 }
 
+const NEAR_WORK: u32 = VK_SUBGROUP_FEATURE_BASIC_BIT |
+    VK_SUBGROUP_FEATURE_ARITHMETIC_BIT |
+    VK_SUBGROUP_FEATURE_BALLOT_BIT |
+    VK_SUBGROUP_FEATURE_SHUFFLE_BIT
+
 struct Can {
     share_files: bool = false
     choose_layouts: bool = false
@@ -515,6 +524,7 @@ struct Can {
     targets: usize = 0
     is_near_and_seen: bool = false
     is_guessing: bool = false
+    near: u32 = 0
 }
 
 struct Core {
@@ -997,9 +1007,14 @@ fn start(core: usize) -> bool
         minImportedHostPointerAlignment: can.host_alignment
     }
     let more = if can.share_host_memory { addr_of_mut(mut limits).address() } else { 0 }
-    var floats = VkPhysicalDeviceFloatControlsProperties { pNext: more }
+    var near = VkPhysicalDeviceSubgroupProperties { pNext: more }
+    var floats = VkPhysicalDeviceFloatControlsProperties { pNext: addr_of_mut(mut near).address() }
     let about = what_it_says(c, look(c).physical, addr_of_mut(mut floats).address())
     can.host_alignment = limits.minImportedHostPointerAlignment
+    let works_near = near.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT != 0 &&
+        near.supportedOperations & NEAR_WORK == NEAR_WORK
+    if works_near && near.subgroupSize <= 128 { can.near = near.subgroupSize }
+    keeps_near(can.near, can.near)
     can.keep_nan = floats.shaderSignedZeroInfNanPreserveFloat32 != 0
     can.is_guessing = about.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
     can.most_bytes = about.limits.maxStorageBufferRange as usize
@@ -1032,6 +1047,7 @@ fn start(core: usize) -> bool
     }
     let modern = VkPhysicalDeviceVulkan13Features {
         pNext: addr_of(packed).address(),
+        computeFullSubgroups: 1,
         dynamicRendering: 1,
         synchronization2: 1
     }
@@ -2720,7 +2736,7 @@ impl Gpu {
         fails Problem
     {
         belongs(shaders.core, self.core)
-        let at = kernel_from(self.core, shaders.module_, name)?
+        let at = kernel_from(self.core, shaders.module_, name, false)?
         is_made(self.core)
         Kernel { at, core: self.core, group: shaders.group }
     }
@@ -2734,6 +2750,7 @@ impl Gpu {
     pub fn draws(self, meshes: [Mesh]) -> Draws
         needs Foreign, Alloc
     {
+        must_ascend(meshes)
         var (words, end) = (Vec<u32>.new(), 0usize)
         for m in meshes {
             words.extend([m.count, 0, m.first, 0, m.first_copy])
@@ -3199,13 +3216,24 @@ fn pipeline_from(
     at
 }
 
-fn kernel_from(core: usize, module_: VkShaderModule, name: CStr, layout: usize = 0) -> VkPipeline
+fn kernel_from(
+    core: usize,
+    module_: VkShaderModule,
+    name: CStr,
+    together: bool,
+    layout: usize = 0
+) -> VkPipeline
     needs Foreign
     fails Problem
 {
     let c = core
     let plan = VkComputePipelineCreateInfo {
         stage: VkPipelineShaderStageCreateInfo {
+            flags: if together {
+                VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT
+            } else {
+                0
+            },
             stage: VK_SHADER_STAGE_COMPUTE_BIT,
             module: module_,
             pName: name.address()
@@ -4553,9 +4581,10 @@ fn kernel_of(core: usize, shader: Shader) -> Ready
     if shader.group > most {
         panic("this graphics card runs groups of up to {most}, not of {shader.group}")
     }
+    if !shader.runs_with(look(core).can.near, look(core).can.near) { refused() }
     let code = made_for(core, shader)
     let layout = layout_for(core, code.places)
-    let made = try kernel_from(core, code.at, "main", layout)
+    let made = try kernel_from(core, code.at, "main", shader.keeps_together(), layout)
     gone(look(core).calls.vkDestroyShaderModule.address(), look(core).device, code.at.at)
     let Ok(at) = made else { refused() }
     let at = Ready { at, layout }

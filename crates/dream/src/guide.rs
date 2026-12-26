@@ -372,7 +372,8 @@ A kernel runs once for each element of its first parameter that is one element o
 A vertex function gives `Placed { at, seen }`, its fragment function gets `seen` and gives `[f32; 4]`, `[f32; 3]` or an `Option`: None leaves the pixel.
 A struct with a field for each texture draws into several at once (`draw_all`), `[u32; 4]` into whole numbers; a field `far: shader.Depth` sets the depth. `Flat` hands on an `f32` that is not blended between the corners.
 Runs that work together take `group: Group<N>` first. `group.each(|k| ..)` lets every lane `k` do its part (`k.index` counts in the group, `k.run` over all, `k.part_of(values, 4)` are its values) and goes on when all are done.
-`sum`, `fold` and `scan` join what `each` gave; `share`, `tally` and `deal` make memory that the whole group reads after that step. Results go to computed places of a `Scatter<T>`: `out.put(i, x)`. No step sees half of another, and
+`sum`, `fold`, `scan`, `any`, `all`, `first` and `count` join what the lanes gave; `share`, `tally` and `deal` make memory that the whole group reads after that step. Results go to places of a `Scatter<T>` that tell the runs
+apart: `out.put(k.run, x)`, `out.put(k.run * 4 + i, x)` with `i < 4`. `sorted` and `packed` put items in order in a group, and their `move_to(starts, out.len(), |place, x| out.put(place, x))` writes them. No step sees half of another, and
 `Group.of(i, n)` runs the same kernel on the processor.
 Overflow, bad indices and `panic` stop a shader, and the program panics with the place. Nothing is said, and the pixel stays as it was, by vertex functions in browsers, by fragment functions that may give None and, built with `-O`, by
 all fragment functions in browsers and by all that draws on Metal. What a card cannot do (texts, services, allocation) is an error at compile time.", [

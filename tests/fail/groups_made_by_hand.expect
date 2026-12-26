@@ -46,4 +46,18 @@ error[E0103]: the fields of `Own` are private to its package
 15 | fn inside(x: Scatter<u32>) -> usize { x.places.all.len }
    |                                                ^^^
 
-7 errors; `dream explain E0103` tells more
+error[E0103]: only std can build `Packed` from its fields
+  --> tests/fail/groups_made_by_hand.dream:17:58
+   |
+17 | fn packed(x: Packed<u32, 16, 4>) -> Packed<u32, 16, 4> { Packed { count: 9, .. x } }
+   |                                                          ^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Sorted` from its fields
+  --> tests/fail/groups_made_by_hand.dream:19:66
+   |
+19 | fn sorted(x: Sorted<u32, 16, 4, 16>) -> Sorted<u32, 16, 4, 16> { Sorted { many: 9, .. x } }
+   |                                                                  ^^^^^^
+   = use one of its functions, such as `new`
+
+9 errors; `dream explain E0103` tells more

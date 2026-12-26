@@ -1,0 +1,90 @@
+use std.shader
+use std.shader.{At, Draws, Group, Scatter}
+
+@shader.kernel(64)
+fn one_place(at: At, out: Scatter<u32>) { out.put(3, at.index) }
+
+@shader.kernel(64)
+fn by_the_data(at: At, places: [u32], out: Scatter<u32>) { out.put(places[at.index], at.index) }
+
+@shader.kernel(64)
+fn halved(at: At, out: Scatter<u32>) { out.put(at.index / 2, at.index) }
+
+@shader.kernel(64)
+fn turned_round(at: At, out: Scatter<u32>) { out.put(at.index % 1000, at.index) }
+
+@shader.kernel(64)
+fn beside(at: At, out: Scatter<u32>) {
+    out.put(at.index, 1)
+    out.put(at.index + 1, 2)
+}
+
+@shader.kernel(64)
+fn one_too_many(group: Group<64>, out: Scatter<u32>) {
+    group.run(|k| for i in 0u32..5 { out.put(k.run * 4 + i, i) })
+}
+
+@shader.kernel(64)
+fn all_lanes(group: Group<64>, out: Scatter<u32>) { group.run(|k| out.put(group.index, k.index)) }
+
+@shader.kernel(64)
+fn two_lanes(group: Group<64>, out: Scatter<u32>) {
+    group.run(|k| if k.index < 2 { out.put(group.index, k.index) })
+}
+
+@shader.kernel(64)
+fn in_two_phases(group: Group<64>, out: Scatter<u32>) {
+    group.run(|k| out.put(k.run, 1))
+    group.run(|k| out.put(k.run ^ 1, 2))
+}
+
+@shader.kernel(64)
+fn outside_of_a_phase(group: Group<64>, out: Scatter<u32>) { out.put(group.index, 1) }
+
+@shader.kernel(64)
+fn in_the_group(group: Group<64>, places: [u32], out: Scatter<u32>) {
+    let dealt = group.deal<u32, 64>(|k, own| own.put(places[k.run] % 64, k.index))
+    group.run(|k| out.put(k.run, dealt.at(k.index)))
+}
+
+@shader.kernel(64)
+fn moved_twice(group: Group<64>, keys: [u32], starts: [u32], out: Scatter<u32>) {
+    let sorted = group.sorted<u32, 1, 16>(64, |j| keys[j], |x| x & 15)
+    sorted.move_to(starts, out.len(), |place, x| out.put(place, x))
+    sorted.move_to(starts, out.len(), |place, x| out.put(place, x + 1))
+}
+
+@shader.kernel(64)
+fn moved_and_halved(group: Group<64>, keys: [u32], starts: [u32], out: Scatter<u32>) {
+    let sorted = group.sorted<u32, 1, 16>(64, |j| keys[j], |x| x & 15)
+    sorted.move_to(starts, out.len(), |place, x| out.put(place / 2, x))
+}
+
+@shader.kernel(64)
+fn counted_by_hand(at: At, places: [u32], draws: Draws, out: Scatter<u32>) {
+    out.put(places[at.index % 2] + draws.take(at.index % 2), at.index)
+}
+
+@shader.kernel(64)
+fn two_kinds_of_copies(at: At, one: Draws, other: Draws, out: Scatter<u32>) {
+    one.put(0, out, at.index)
+    other.put(0, out, at.index)
+}
+
+fn main() {
+    _ = one_place.code()
+    _ = by_the_data.code()
+    _ = halved.code()
+    _ = turned_round.code()
+    _ = beside.code()
+    _ = one_too_many.code()
+    _ = all_lanes.code()
+    _ = two_lanes.code()
+    _ = in_two_phases.code()
+    _ = outside_of_a_phase.code()
+    _ = in_the_group.code()
+    _ = moved_twice.code()
+    _ = moved_and_halved.code()
+    _ = counted_by_hand.code()
+    _ = two_kinds_of_copies.code()
+}

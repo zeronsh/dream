@@ -1,5 +1,5 @@
 const gpu = d => {
-  let device, context, format, commands, pass, patches, said = encoder.encode("")
+  let device, context, format, commands, pass, patches, near = 0, said = encoder.encode("")
   const COPIES = 12, READS_BACK = 9, DRAWN_ON = 16, PICTURE = 22, GIVEN = 192 | 8, WATCHED = 128 | 12
   const PLACE = 256, SLOTS = 256, NONE = 255, BY_WORDS = 1024, MOST_GROUPS = 4096, CANVAS = 24, SHADED = 22, QUIET = 16, SOON = 250
   const FORMATS = ["rgba8unorm", "r8unorm", "rgba16float", "depth32float", "rgba32float", "r32uint", "rgba32uint"], BYTES = { rgba8unorm: 4, r8unorm: 1, rgba16float: 8, depth32float: 4, rgba32float: 16, r32uint: 4, rgba32uint: 16 }
@@ -334,8 +334,10 @@ const gpu = d => {
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" })
     if (!adapter) throw new Error("the browser finds none that it may use: turn on graphics acceleration in its settings, chrome://gpu says what is missing; without a window or a GPU Chrome needs --enable-unsafe-webgpu --use-webgpu-adapter=swiftshader --use-angle=swiftshader")
     const { maxStorageBufferBindingSize, maxBufferSize, maxTextureDimension2D, maxColorAttachmentBytesPerSample } = adapter.limits
-    const requiredFeatures = ["indirect-first-instance", "float32-filterable"].filter(name => adapter.features?.has(name))
+    const requiredFeatures = ["indirect-first-instance", "float32-filterable", "subgroups"].filter(name => adapter.features?.has(name))
     tells_first = requiredFeatures[0] === "indirect-first-instance"
+    const { subgroupMinSize: least, subgroupMaxSize: most } = adapter.info ?? {}
+    near = requiredFeatures.includes("subgroups") && least > 3 && most < 129 ? least | most << 8 : 0
     return adapter.requestDevice({ requiredFeatures, requiredLimits: { maxStorageBufferBindingSize, maxBufferSize, maxTextureDimension2D, maxColorAttachmentBytesPerSample } })
   }
   let opening = opened()
@@ -421,6 +423,9 @@ const gpu = d => {
         found?.destroy()
         d.wake(ticket, fail(problem))
       }
+    },
+    gpu_near() {
+      return near
     },
     gpu_problem(at) {
       if (at !== 0) d.bytes(at, said.length).set(said)

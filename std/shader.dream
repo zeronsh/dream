@@ -2,12 +2,12 @@
 
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_change, blank, card_call, card_early, card_made, int_to_ptr,
-    mut_slice_from_raw, on_card, size_of, slice_from_raw, slice_ptr, str_bytes, str_from_bytes,
-    trap_elsewhere
+    mut_slice_from_raw, on_card, own_place, size_of, slice_from_raw, slice_ptr, str_bytes,
+    str_from_bytes, trap_elsewhere, unreachable
 }
 use std.macros.{Code, Item, MacroError, Param, Span, Tokens, Type}
 use std.mem.{Plain, dangling}
-use std.memory.{aligned, lasting, ready}
+use std.memory.{aligned, inside, lasting, ready}
 use std.num.Num
 use std.rt.{panic, report}
 pub use std.sync.Atomics
@@ -134,7 +134,10 @@ impl Flat {
 pub struct Spot { x: u32, y: u32, width: u32, height: u32 }
 
 @sealed
-pub struct Draws { words: Atomics<u32> }
+pub struct Draws {
+    words: Atomics<u32>
+    claimed: u32
+}
 
 @raw
 pub const WORDS_OF_DRAW: usize = 5
@@ -145,16 +148,35 @@ impl Draws {
     @inline
     @checked
     pub fn take(self, mesh: u32) -> u32
-        requires (mesh as usize) * WORDS_OF_DRAW + 1 < self.words.len
+        requires mesh < self.len()
     {
         self.words.at(mesh as usize * WORDS_OF_DRAW + 1).add(1, Relaxed)
+    }
+    @inline
+    fn first(self, mesh: u32) -> u32
+        requires mesh < self.len()
+    {
+        self.words.at(mesh as usize * WORDS_OF_DRAW + 4).peek()
+    }
+    @inline
+    @checked
+    pub fn put<T: Plain>(self, mesh: u32, seen: Scatter<T>, value: T)
+        requires mesh < self.len()
+    {
+        let (first, len) = (self.first(mesh), seen.len())
+        let end = if mesh +% 1 < self.len() { self.first(mesh +% 1).min(len) } else { len }
+        let k = self.take(mesh)
+        if first >= end || k >= end - first {
+            panic("more copies of a mesh than places for them: the next mesh begins there, or the places end")
+        }
+        seen.put(placed(self.claimed, first + k, len), value)
     }
 }
 
 @internal
 @inline
 pub fn draws_at(room: Room<u32>, len: u32) -> Draws from room {
-    Draws { words: shared(room, len) }
+    Draws { words: shared(room, len), claimed: claim() }
 }
 
 @internal
@@ -281,10 +303,34 @@ pub struct Lanes<T, const N: usize> { of: Own<[T; N]> }
 
 @sealed
 @shared
+struct Common<T> { first: ptr<T> }
+
+@sealed
 pub struct Shared<T, const N: usize> {
-    first: ptr<T>
+    common: Common<T>
     of: Own<[T; N]>
-    invariant !on_card() || lasting(first, N)
+    invariant !on_card() || lasting(common.first, N)
+}
+
+@sealed
+pub struct Sorted<T, const N: usize, const EACH: usize, const DIGITS: usize> {
+    group: Own<Group<N>>
+    pub many: u32
+    items: Own<[[T; EACH]; N]>
+    digits: Own<[[u32; EACH]; N]>
+    places: Common<T>
+    firsts: Common<u32>
+    own: Own<[u32; DIGITS]>
+    invariant !on_card() || lasting(firsts.first, DIGITS)
+}
+
+@sealed
+pub struct Packed<T, const N: usize, const EACH: usize> {
+    pub count: u32
+    group: Own<Group<N>>
+    items: Own<[[T; EACH]; N]>
+    kept: Own<[u32; N]>
+    before: Own<[u32; N]>
 }
 
 @sealed
@@ -314,7 +360,280 @@ fn meet() { card_call<(), ()>("gpu.meet", ()) }
 fn room<T, const N: usize>() -> ptr<T>
     ensures lasting(result, N)
 {
-    card_call<(usize, usize), ptr<T>>("gpu.room", (N * size_of<T>(), size_of<T>()))
+    rooms<T>(N)
+}
+
+@internal
+@inline
+fn nears() -> bool { card_call<(), bool>("gpu.is_near", ()) }
+
+@internal
+@inline
+fn near_lane() -> u32 { card_call<(), u32>("gpu.near_lane", ()) }
+
+@internal
+@inline
+fn near_many() -> u32 { card_call<(), u32>("gpu.near_many", ()) }
+
+@internal
+@inline
+fn near_index() -> u32 { card_call<(), u32>("gpu.near_index", ()) }
+
+@internal
+@inline
+fn near_groups() -> u32 { card_call<(), u32>("gpu.near_groups", ()) }
+
+@internal
+@inline
+fn near_votes(vote: bool) -> [u32; 4] { card_call<(bool,), [u32; 4]>("gpu.near_votes", (vote,)) }
+
+@internal
+@inline
+fn near_rank(votes: [u32; 4]) -> u32 {
+    card_call<(u32, u32, u32, u32), u32>("gpu.near_rank", (votes[0], votes[1], votes[2], votes[3]))
+}
+
+@internal
+@inline
+fn near_first() -> u32 { card_call<(), u32>("gpu.near_first", ()) }
+
+@internal
+@inline
+fn near_look(place: ptr<u32>) -> u32 { card_call<(ptr<u32>,), u32>("gpu.near_look", (place,)) }
+
+@internal
+@inline
+fn near_held(place: ptr<u32>, by: u32) -> u32 {
+    card_call<(ptr<u32>, u32), u32>("gpu.near_held", (place, by))
+}
+
+@internal
+@inline
+fn near_meet() { card_call<(), ()>("gpu.near_meet", ()) }
+
+@internal
+@inline
+fn needs_width(lanes: usize) { card_call<(usize,), ()>("gpu.near_least", (lanes,)) }
+
+@internal
+@inline
+fn claim() -> u32 { card_call<(), u32>("gpu.claim", ()) }
+
+@internal
+@inline
+fn placed(claimed: u32, place: u32, len: u32) -> u32 {
+    let to = card_call<(u32, u32), u32>("gpu.place", (claimed, place))
+    if to >= len { unreachable() }
+    to
+}
+
+@internal
+@inline
+fn is_filled<T>(first: ptr<T>, count: usize) -> bool {
+    card_call<(ptr<T>, usize), bool>("gpu.is_filled", (first, count))
+}
+
+@internal
+@inline
+fn is_exact() -> bool { card_call<(), bool>("gpu.is_exact", ()) }
+
+@internal
+@inline
+fn wrong_starts() {
+    panic("`starts` does not hold, one after another, where the items of each group begin")
+}
+
+@internal
+@inline
+fn rooms<T>(many: usize) -> ptr<T>
+    ensures lasting(result, many)
+{
+    card_call<(usize, usize), ptr<T>>("gpu.room", (many * size_of<T>(), size_of<T>()))
+}
+
+@internal
+@inline
+fn width_for(lanes: usize, bytes: usize) -> usize {
+    if lanes / 4 * bytes <= 4096 { return 4 }
+    if lanes / 8 * bytes <= 4096 { return 8 }
+    if lanes / 16 * bytes <= 4096 { return 16 }
+    32
+}
+
+@internal
+@inline
+fn votes_in(votes: [u32; 4]) -> u32 {
+    card_call<(u32, u32, u32, u32), u32>("gpu.near_voters", (
+        votes[0],
+        votes[1],
+        votes[2],
+        votes[3]
+    ))
+}
+
+const NO_JOIN: u32 = 0
+const ADDS: u32 = 1
+const ANDS: u32 = 2
+const ORS: u32 = 3
+const XORS: u32 = 4
+const LEAST: u32 = 5
+const MOST: u32 = 6
+const LEAST_SIGNED: u32 = 7
+const MOST_SIGNED: u32 = 8
+const ADDS_CHECKED: u32 = 9
+
+@internal
+@inline
+fn known_join<T: Plain>(join: fn(T, T) -> T) -> u32 {
+    let asked = card_call<(), u32>("gpu.join_asked", ())
+    if card_call<(u32,), bool>("gpu.join_unknown", (asked,)) {
+        var a: T = blank()
+        var b: T = blank()
+        card_call<(ptr<u8>, usize, u32), ()>("gpu.join_given", (
+            addr_of_mut(mut a).cast<u8>(),
+            size_of<T>(),
+            0
+        ))
+        card_call<(ptr<u8>, usize, u32), ()>("gpu.join_given", (
+            addr_of_mut(mut b).cast<u8>(),
+            size_of<T>(),
+            1
+        ))
+        var made = join(a, b)
+        card_call<(u32, ptr<u8>, usize), ()>("gpu.join_made", (
+            asked,
+            addr_of_mut(mut made).cast<u8>(),
+            size_of<T>()
+        ))
+    }
+    asked
+}
+
+@internal
+@inline
+fn joined_words(kind: u32, a: u32, b: u32) -> u32 {
+    match kind {
+        ADDS => a +% b
+        ANDS => a & b
+        ORS => a | b
+        XORS => a ^ b
+        LEAST => a.min(b)
+        MOST => a.max(b)
+        LEAST_SIGNED => (a as i32).min(b as i32) as u32
+        _ => (a as i32).max(b as i32) as u32
+    }
+}
+
+@internal
+@inline
+fn nothing_joined(kind: u32) -> u32 {
+    match kind {
+        ANDS => u32.MAX
+        LEAST => u32.MAX
+        LEAST_SIGNED => i32.MAX as u32
+        MOST_SIGNED => i32.MIN as u32
+        _ => 0
+    }
+}
+
+@inline
+fn word_within<T>(value: ptr<T>, k: usize) -> ptr<u32>
+    requires k < size_of<T>() / 4
+    ensures ready(result, 1) && inside(result, 1)
+{
+    value.cast<u32>().add(k)
+}
+
+@internal
+@inline
+fn word_of<T>(value: T, k: usize) -> u32
+    requires k < size_of<T>() / 4
+{
+    word_within(addr_of(value), k).load()
+}
+
+@internal
+@inline
+fn put_part<T>(mut value: T, k: usize, word: u32)
+    requires k < size_of<T>() / 4
+{
+    word_within(addr_of_mut(mut value), k).store(word)
+}
+
+@internal
+@inline
+fn one_of_four(four: u32) -> [u32; 2] {
+    let by = 1u32 << (four & 1) * 16
+    if four < 2 { [by, 0] } else { [0, by] }
+}
+
+@internal
+@inline
+fn of_four(all: [u32; 2], four: u32) -> u32 {
+    all[(four >> 1 & 1) as usize] >> (four & 1) * 16 & 0xffff
+}
+
+@internal
+@inline
+fn below_of_four(all: [u32; 2], four: u32) -> u32 {
+    let two = of_four(all, 0) +% of_four(all, 1)
+    let sums = [0, of_four(all, 0), two, two +% of_four(all, 2)]
+    sums[(four & 3) as usize]
+}
+
+@internal
+@inline
+fn only_digit(is_one: bool) { if !is_one { panic("a digit is not below the number of digits") } }
+
+@internal
+@inline
+fn both_halves<T: Plain>(halves: [T; 2]) -> T {
+    var whole = halves[0]
+    for k in 0..size_of<T>() / 4 {
+        put_part(mut whole, k, word_of(halves[0], k) +% (word_of(halves[1], k) << 16))
+    }
+    whole
+}
+
+@internal
+@inline
+fn near_word(kind: u32, word: u32) -> u32 {
+    card_call<(u32, u32), u32>("gpu.near_fold", (kind -% 1, word))
+}
+
+@internal
+@inline
+fn whole_word(kind: u32, word: u32) -> u32 {
+    card_call<(u32, u32), u32>("gpu.near_whole", (kind -% 1, word))
+}
+
+@internal
+@inline
+fn near_all<T: Plain>(kind: u32, value: T) -> T {
+    var all = value
+    for k in 0..size_of<T>() / 4 { put_part(mut all, k, near_word(kind, word_of(value, k))) }
+    all
+}
+
+@internal
+@inline
+fn near_sums_before<T: Plain>(value: T) -> T {
+    var all = value
+    for k in 0..size_of<T>() / 4 {
+        put_part(mut all, k, card_call<(u32,), u32>("gpu.near_before", (word_of(value, k),)))
+    }
+    all
+}
+
+@internal
+@inline
+fn begin_of(starts: [u32], len: u32, own: u32, count: u32) -> u32? {
+    if own as usize >= starts.len { return None }
+    let from = starts[own]
+    let to = from +% count
+    if to < from || to > len { return None }
+    if own as usize + 1 < starts.len && starts[own as usize + 1] != to { return None }
+    Some(from)
 }
 
 impl<const N: usize> Lane<N> {
@@ -326,7 +645,11 @@ impl<const N: usize> Lane<N> {
         let first = self.run *% each
         let some = if self.run > len / each { 0 } else { (len -% first).min(each) }
         slice_from_raw(
-            slice_ptr(values).add(if on_card() || some > 0 { first as usize } else { 0 }),
+            part(
+                slice_ptr(values),
+                if on_card() || some > 0 { first as usize } else { 0 },
+                some as usize
+            ),
             some as usize
         )
     }
@@ -337,6 +660,18 @@ impl<const N: usize> Group<N> {
         requires N > 0
     {
         own_group<N>(index, length(count), 0)
+    }
+    @inline
+    pub fn groups(self) -> u32
+        requires N > 0
+    {
+        self.count / N as u32 + (self.count % N as u32 != 0) as u32
+    }
+    @inline
+    pub fn part_of<T>(self, values: [T], each: u32) -> [T] from values
+        requires each > 0
+    {
+        Lane<1> { index: 0, run: self.index }.part_of(values, each)
     }
     @inline
     fn lane_at(self, k: usize) -> Lane<N>
@@ -369,9 +704,9 @@ impl<const N: usize> Group<N> {
             start()
             first.add(self.own.all.index as usize).store(own)
             meet()
-            return Shared { first, of: Own { all: blank() } }
+            return Shared { common: Common { first }, of: Own { all: blank() } }
         }
-        Shared { first: dangling(), of: self.each(run).of }
+        Shared { common: Common { first: dangling() }, of: self.each(run).of }
     }
     @inline
     @parallel
@@ -379,7 +714,7 @@ impl<const N: usize> Group<N> {
         if on_card() {
             meet()
             start()
-            run(self.own.all, mut shared.first.add(self.own.all.index as usize).place())
+            run(self.own.all, mut shared.common.first.add(self.own.all.index as usize).place())
             meet()
         } else {
             for k in 0..N { run(self.lane_at(k), mut shared.of.all[k]) }
@@ -412,21 +747,118 @@ impl<const N: usize> Group<N> {
             start()
             run(self.own.all, Tally { places: Own { all: slice_from_raw(first, M) } })
             meet()
-            return Shared { first, of: Own { all: blank() } }
+            return Shared { common: Common { first }, of: Own { all: blank() } }
         }
         var all = [0u32; M]
         for k in 0..N { run(self.lane_at(k), Tally<M> { places: Own { all } }) }
-        Shared { first: dangling(), of: Own { all } }
+        Shared { common: Common { first: dangling() }, of: Own { all } }
     }
 }
 
 impl<const N: usize> Group<N> {
+    @inline
+    fn joined_near<T: Plain>(self, kind: u32, near: T) -> (T, T) {
+        let first = room<T, N>()
+        meet()
+        start()
+        if near_lane() == 0 { part(first, near_index() as usize, 1).store(near) }
+        meet()
+        var below: T = blank()
+        var all: T = blank()
+        for k in 0..size_of<T>() / 4 {
+            put_part(mut below, k, nothing_joined(kind))
+            put_part(mut all, k, nothing_joined(kind))
+        }
+        let (own, many, each) = (near_index(), near_groups(), near_many())
+        var i = near_lane()
+        while i < many {
+            let given = part(first, i as usize, 1).load()
+            for k in 0..size_of<T>() / 4 {
+                let word = word_of(given, k)
+                put_part(mut all, k, joined_words(kind, word_of(all, k), word))
+                if i < own { put_part(mut below, k, joined_words(kind, word_of(below, k), word)) }
+            }
+            i +%= each
+        }
+        let mine = near_all(kind, below)
+        for k in 0..size_of<T>() / 4 { put_part(mut all, k, whole_word(kind, word_of(all, k))) }
+        (mine, all)
+    }
+    @inline
+    fn near_sums<T: Plain>(self, is_checked: bool, first: T, own: T) -> (T, T) {
+        if !is_checked { return self.joined_near(ADDS, near_all(ADDS, own)) }
+        var halves = [own; 2]
+        for k in 0..size_of<T>() / 4 {
+            put_part(mut halves[0], k, word_of(own, k) & 0xffff)
+            put_part(mut halves[1], k, word_of(own, k) >> 16)
+        }
+        let (below, all) = self.joined_near(ADDS, near_all(ADDS, halves))
+        start()
+        for k in 0..size_of<T>() / 4 {
+            let some = word_of(first, k)
+            let low = word_of(all[0], k) +% (some & 0xffff)
+            only_plain((word_of(all[1], k) +% (some >> 16) +% (low >> 16)) * 65536)
+        }
+        meet()
+        (both_halves(below), both_halves(all))
+    }
+    @inline
+    @parallel
+    pub fn any(self, vote: fn(Lane<N>) -> bool) -> bool
+        requires N > 0
+    {
+        self.fold(self.each(|k| vote(k) as u32), |a, b| a | b) != 0
+    }
+    @inline
+    @parallel
+    pub fn all(self, vote: fn(Lane<N>) -> bool) -> bool
+        requires N > 0
+    {
+        self.fold(self.each(|k| vote(k) as u32), |a, b| a & b) != 0
+    }
+    @inline
+    @parallel
+    pub fn first(self, vote: fn(Lane<N>) -> bool) -> u32?
+        requires N > 0
+    {
+        let least =
+            self.fold(self.each(|k| if vote(k) { k.index } else { u32.MAX }), |a, b| a.min(b))
+        if least == u32.MAX { None } else { Some(least) }
+    }
+    @inline
+    @parallel
+    pub fn count(self, vote: fn(Lane<N>) -> bool) -> (Lanes<u32, N>, u32)
+        requires N > 0
+    {
+        if on_card() && nears() {
+            let own = near_votes(self.each(|k| vote(k) as u32).at(self.own.all) != 0)
+            let (below, all) = self.joined_near(ADDS, votes_in(own))
+            var before: [u32; N] = blank()
+            before[0] = below +% near_rank(own)
+            return (Lanes { of: Own { all: before } }, all)
+        }
+        self.scan(self.each(|k| vote(k) as u32), 0u32, |a, b| a +% b)
+    }
     @inline
     @parallel
     pub fn fold<T: Plain>(self, parts: Lanes<T, N>, join: fn(T, T) -> T) -> T
         requires N > 0
     {
         if on_card() {
+            if nears() {
+                let kind = known_join<T>(join)
+                if kind != NO_JOIN {
+                    let own = parts.at(self.own.all)
+                    if kind == ADDS_CHECKED {
+                        var nothing = own
+                        for k in 0..size_of<T>() / 4 { put_part(mut nothing, k, 0) }
+                        let (_, all) = self.near_sums(true, nothing, own)
+                        return all
+                    }
+                    let (_, all) = self.joined_near(kind, near_all(kind, own))
+                    return all
+                }
+            }
             let first = room<T, N>()
             let me = self.own.all.index as usize
             meet()
@@ -461,24 +893,44 @@ impl<const N: usize> Group<N> {
         var all: [T; N] = blank()
         var sum = first
         if on_card() {
+            if nears() {
+                let kind = known_join<T>(join)
+                if kind == ADDS || kind == ADDS_CHECKED {
+                    let own = parts.at(self.own.all)
+                    let before = near_sums_before(own)
+                    let (below, total) = self.near_sums(kind == ADDS_CHECKED, first, own)
+                    var mine = own
+                    for k in 0..size_of<T>() / 4 {
+                        let some = word_of(first, k)
+                        put_part(mut mine, k, some +% word_of(below, k) +% word_of(before, k))
+                        put_part(mut sum, k, some +% word_of(total, k))
+                    }
+                    all[0] = mine
+                    return (Lanes { of: Own { all } }, sum)
+                }
+            }
             let place = room<T, N>()
             let me = self.own.all.index as usize
             meet()
             start()
-            place.add(me).store(parts.at(self.own.all))
+            place.add(me).store(
+                if me == 0 { join(first, parts.at(self.own.all)) } else { parts.at(self.own.all) }
+            )
             meet()
             var step = 1usize
             while step < N {
                 start()
                 let from = me & (0 -% step)
                 if from & step != 0 {
-                    place.add(me).store(join(place.add(from -% 1).load(), place.add(me).load()))
+                    place
+                        .add(me)
+                        .store(join(part(place, from -% 1, 1).load(), place.add(me).load()))
                 }
                 meet()
                 step *= 2
             }
-            all[0] = if me == 0 { first } else { join(first, place.add(me -% 1).load()) }
-            sum = join(first, place.add(N - 1).load())
+            all[0] = if me == 0 { first } else { place.add(me -% 1).load() }
+            sum = place.add(N - 1).load()
         } else {
             for k in 0..N {
                 all[k] = sum
@@ -509,22 +961,438 @@ impl<const N: usize> Group<N> {
     ) -> Shared<T, M> {
         if on_card() {
             let first = room<T, M>()
-            var k = self.own.all.index as usize
             meet()
-            start()
-            while k < M {
-                first.add(k).store(T.default())
-                k += N
+            if !is_filled(first, M) {
+                var k = self.own.all.index as usize
+                start()
+                while k < M {
+                    first.add(k).store(T.default())
+                    k += N
+                }
+                meet()
             }
-            meet()
             start()
             run(self.own.all, Scatter { places: Own { all: slice_from_raw(first, M) } })
             meet()
-            return Shared { first, of: Own { all: blank() } }
+            return Shared { common: Common { first }, of: Own { all: blank() } }
         }
         var all = [T.default(); M]
         for k in 0..N { run(self.lane_at(k), Scatter { places: Own { all } }) }
-        Shared { first: dangling(), of: Own { all } }
+        Shared { common: Common { first: dangling() }, of: Own { all } }
+    }
+    @inline
+    @parallel
+    pub fn sorted<T: Plain, const EACH: usize, const DIGITS: usize>(
+        self,
+        many: u32,
+        item: fn(u32) -> T,
+        digit: fn(T) -> u32
+    ) -> Sorted<T, N, EACH, DIGITS>
+        requires N > 0 && EACH > 0 && N * EACH < 65536 && DIGITS > 1 && DIGITS & (DIGITS - 1) == 0
+    {
+        if many as usize > N * EACH { panic("{many} items are more than the lanes hold") }
+        var digits: [[u32; EACH]; N] = blank()
+        if !on_card() {
+            var items: [[T; EACH]; N] = blank()
+            var firsts = [0u32; DIGITS]
+            for j in 0..many {
+                let d = digit(item(j)) as usize
+                if d + 1 < DIGITS { firsts[d + 1] += 1 } else { only_digit(d < DIGITS) }
+            }
+            for d in 1..DIGITS { firsts[d] += firsts[d - 1] }
+            var next = firsts
+            for j in 0..many {
+                let one = item(j)
+                let d = digit(one)
+                let to = next[d as usize] as usize
+                items[to / EACH][to % EACH] = one
+                digits[to / EACH][to % EACH] = d
+                next[d as usize] += 1
+            }
+            return Sorted {
+                group: Own { all: own_group<N>(self.index, self.count, self.own.all.index) },
+                many,
+                items: Own { all: items },
+                digits: Own { all: digits },
+                places: Common { first: dangling() },
+                firsts: Common { first: dangling() },
+                own: Own { all: firsts }
+            }
+        }
+        let firsts = rooms<u32>(DIGITS)
+        let items = rooms<T>(N * EACH)
+        if nears() {
+            self.sorted_near<T, EACH, DIGITS>(items, firsts, many, item, digit)
+        } else {
+            self.sorted_by_twos<T, EACH, DIGITS>(items, firsts, many, item, digit)
+        }
+        var own: [[T; EACH]; N] = blank()
+        for i in 0..EACH {
+            own[0][i] = part(items, self.own.all.index as usize * EACH + i, 1).load()
+        }
+        start()
+        for i in 0..EACH {
+            if self.own.all.index *% EACH as u32 +% (i as u32) < many {
+                digits[0][i] = digit(own[0][i]) & (DIGITS as u32 -% 1)
+            }
+        }
+        meet()
+        Sorted {
+            group: Own { all: own_group<N>(self.index, self.count, self.own.all.index) },
+            many,
+            items: Own { all: own },
+            digits: Own { all: digits },
+            places: Common { first: items },
+            firsts: Common { first: firsts },
+            own: Own { all: blank() }
+        }
+    }
+    @inline
+    @parallel
+    pub fn packed<T: Plain, const EACH: usize>(
+        self,
+        many: u32,
+        item: fn(u32) -> T,
+        keeps: fn(T) -> bool
+    ) -> Packed<T, N, EACH>
+        requires N > 0 && EACH > 0 && EACH <= 32 && N * EACH < 65536
+    {
+        if many as usize > N * EACH { panic("{many} items are more than the lanes hold") }
+        let items = self.each(|k| {
+            var items: [T; EACH] = blank()
+            for i in 0..EACH {
+                let j = k.index *% EACH as u32 +% i as u32
+                if j < many { items[i] = item(j) }
+            }
+            items
+        })
+        let kept = self.each(|k| {
+            let mine = items.at(k)
+            var kept = 0u32
+            for i in 0..EACH {
+                if k.index *% EACH as u32 +% (i as u32) < many && keeps(mine[i]) {
+                    kept |= 1 << i as u32
+                }
+            }
+            kept
+        })
+        let (before, count) = self.scan(self.each(|k| kept.at(k).count_ones()), 0u32, |a, b| a +% b)
+        Packed {
+            count,
+            group: Own { all: own_group<N>(self.index, self.count, self.own.all.index) },
+            items: items.of,
+            kept: kept.of,
+            before: before.of
+        }
+    }
+    @inline
+    @parallel
+    fn sorted_by_twos<T: Plain, const EACH: usize, const DIGITS: usize>(
+        self,
+        items: ptr<T>,
+        firsts: ptr<u32>,
+        many: u32,
+        item: fn(u32) -> T,
+        digit: fn(T) -> u32
+    ) {
+        let me = self.own.all.index
+        meet()
+        start()
+        for i in 0..EACH {
+            let j = me *% EACH as u32 +% i as u32
+            if j < many {
+                let one = item(j)
+                only_digit(digit(one) as usize < DIGITS)
+                part(items, j as usize, 1).store(one)
+            }
+        }
+        meet()
+        let last_digit = DIGITS as u32 -% 1
+        let digit_at = |j: u32, one: T| if j < many { digit(one) & last_digit } else { last_digit }
+        var shift = 0u32
+        while 1usize << shift < DIGITS {
+            var own: [T; EACH] = blank()
+            for i in 0..EACH { own[i] = part(items, me as usize * EACH + i, 1).load() }
+            let found = self.each(|k| {
+                var found = [0u32; 2]
+                for i in 0..EACH {
+                    found = found +%
+                        one_of_four(digit_at(me *% EACH as u32 +% i as u32, own[i]) >> shift & 3)
+                }
+                found
+            })
+            let (before, all) = self.scan(found, [0u32; 2], |a, b| a +% b)
+            var next = before.at(self.own.all)
+            meet()
+            start()
+            for i in 0..EACH {
+                let four = digit_at(me *% EACH as u32 +% i as u32, own[i]) >> shift & 3
+                part(
+                    items,
+                    ((below_of_four(all, four) +% of_four(next, four)) as usize).min(N * EACH - 1),
+                    1
+                ).store(own[i])
+                next = next +% one_of_four(four)
+            }
+            meet()
+            shift += 2
+        }
+        meet()
+        start()
+        var last = 0u32
+        if me != 0 {
+            let j = me *% EACH as u32 -% 1
+            last = digit_at(j, part(items, j as usize, 1).load()) +% 1
+        }
+        for i in 0..EACH {
+            let j = me *% EACH as u32 +% i as u32
+            let d = digit_at(j, part(items, j as usize, 1).load())
+            while last <= d {
+                part(firsts, last as usize, 1).store(j)
+                last +%= 1
+            }
+        }
+        if me as usize + 1 == N {
+            while last < DIGITS as u32 {
+                part(firsts, last as usize, 1).store((N * EACH) as u32)
+                last +%= 1
+            }
+        }
+        meet()
+    }
+    @inline
+    @parallel
+    fn sorted_near<T: Plain, const EACH: usize, const DIGITS: usize>(
+        self,
+        items: ptr<T>,
+        firsts: ptr<u32>,
+        many: u32,
+        item: fn(u32) -> T,
+        digit: fn(T) -> u32
+    ) {
+        let words = DIGITS / 2
+        let width = width_for(N, DIGITS * 2)
+        needs_width(width)
+        let most = (N / width).max(1)
+        let counts = rooms<u32>(most * words)
+        let (me, row, rows) = (
+            self.own.all.index as usize,
+            near_index() as usize,
+            near_groups() as usize
+        )
+        meet()
+        start()
+        if rows > most { panic("the lanes of a group do not fill the subgroups of this card") }
+        var k = me
+        while k < most * words {
+            part(counts, k, 1).store(0)
+            k += N
+        }
+        meet()
+        var own: [T; EACH] = blank()
+        var digits = [0u32; EACH]
+        var places = [0u32; EACH]
+        start()
+        for i in 0..EACH {
+            let j = near_first() *% EACH as u32 +% i as u32 *% near_many() +% near_lane()
+            digits[i] = DIGITS as u32 -% 1
+            if j < many {
+                own[i] = item(j)
+                let d = digit(own[i])
+                only_digit((d as usize) < DIGITS)
+                digits[i] = d & (DIGITS as u32 -% 1)
+            }
+        }
+        meet()
+        for i in 0..EACH {
+            let d = digits[i]
+            var same = near_votes(true)
+            for bit in 0..(DIGITS as u32).trailing_zeros() {
+                let is_set = d >> bit & 1 != 0
+                let votes = near_votes(is_set)
+                for w in 0..4 { same[w] &= if is_set { votes[w] } else { ~votes[w] } }
+            }
+            let below = near_rank(same)
+            let half = (d & 1) * 16
+            let count = part(counts, row *% words +% (d >> 1) as usize, 1)
+            places[i] = (near_look(count) >> half & 0xffff) +% below
+            near_meet()
+            let voters = votes_in(same)
+            if below == 0 { near_held(count, voters << half) }
+            near_meet()
+        }
+        meet()
+        let each = words.div_ceil(N)
+        var all = 0u32
+        for p in 0..each {
+            let w = me * each + p
+            if w < words {
+                for r in 0..rows {
+                    let both = part(counts, r * words + w, 1).load()
+                    all +%= (both & 0xffff) +% (both >> 16)
+                }
+            }
+        }
+        let before = near_sums_before(all)
+        let (below, _) = self.joined_near(ADDS, near_all(ADDS, all))
+        var base = below +% before
+        meet()
+        start()
+        for p in 0..each {
+            let w = me * each + p
+            if w < words {
+                var both = 0u32
+                for r in 0..rows { both +%= part(counts, r * words + w, 1).load() }
+                let second = base +% (both & 0xffff)
+                let start_of = base
+                part(firsts, w * 2, 1).store(base)
+                part(firsts, w * 2 + 1, 1).store(second)
+                base = second +% (both >> 16)
+                var next = second << 16 | start_of
+                for r in 0..rows {
+                    let place = part(counts, r * words + w, 1)
+                    let here = place.load()
+                    place.store(next)
+                    next +%= here
+                }
+            }
+        }
+        meet()
+        start()
+        for i in 0..EACH {
+            let d = digits[i]
+            let first =
+                part(counts, row *% words +% (d >> 1) as usize, 1).load() >> (d & 1) * 16 & 0xffff
+            part(items, (first +% places[i]) as usize, 1).store(own[i])
+        }
+        meet()
+    }
+}
+
+impl<T: Plain, const N: usize, const EACH: usize, const DIGITS: usize> Sorted<T, N, EACH, DIGITS> {
+    @inline
+    @checked
+    pub fn item(self, index: u32) -> T
+        requires index < self.many && EACH > 0
+    {
+        if on_card() {
+            part(self.places.first, index as usize, 1).load()
+        } else {
+            self.items.all[index as usize / EACH][index as usize % EACH]
+        }
+    }
+    @inline
+    @checked
+    pub fn first(self, digit: u32) -> u32
+        requires digit as usize < DIGITS
+    {
+        if on_card() { self.firsts.first.add(digit as usize).load() } else { self.own.all[digit] }
+    }
+    @inline
+    @checked
+    pub fn count(self, digit: u32) -> u32
+        requires digit as usize < DIGITS
+    {
+        (if digit as usize + 1 < DIGITS { self.first(digit +% 1) } else { self.many }) -%
+            self.first(digit)
+    }
+    @inline
+    @checked
+    fn is_still(self, digit: u32, here: u32)
+        requires digit as usize < DIGITS
+    {
+        if !is_exact() && here -% self.first(digit) >= self.count(digit) {
+            panic("the digit of an item changed while the group sorted it")
+        }
+    }
+    @inline
+    @parallel
+    pub fn move_to(self, starts: [u32], len: u32, run: fn(u32, T))
+        requires N > 0 && EACH > 0 && DIGITS > 1
+    {
+        let group = self.group.all
+        let groups = group.groups()
+        if starts.len as u64 != groups as u64 *% DIGITS as u64 { wrong_starts() }
+        if !on_card() {
+            for d in 0..DIGITS as u32 {
+                let from = begin_of(starts, len, d * groups + group.index, self.count(d)) else {
+                    return wrong_starts()
+                }
+                for i in 0..self.count(d) {
+                    let here = (self.first(d) + i) as usize
+                    run(from + i, self.items.all[here / EACH][here % EACH])
+                }
+            }
+            return
+        }
+        let bases = rooms<u32>(DIGITS)
+        let me = group.own.all.index
+        meet()
+        let is_right = group.all(|k| {
+            var is_right = true
+            for t in 0..(DIGITS + N - 1) / N {
+                let d = t as u32 *% N as u32 +% k.index
+                if (d as usize) < DIGITS {
+                    let from = begin_of(starts, len, d *% groups +% group.index, self.count(d))
+                    is_right = is_right && from.is_some()
+                    bases.add(d as usize).store((from else { 0 }) -% self.first(d))
+                }
+            }
+            is_right
+        })
+        if !is_right { wrong_starts() }
+        meet()
+        let claimed = claim()
+        start()
+        let mine = me *% EACH as u32
+        if EACH as u32 <= self.many && mine <= self.many -% EACH as u32 {
+            var from = [0u32; EACH]
+            for i in 0..EACH {
+                let d = self.digits.all[0][i]
+                self.is_still(d, mine +% i as u32)
+                from[i] = part(bases, d as usize, 1).load()
+            }
+            for i in 0..EACH {
+                run(placed(claimed, from[i] +% mine +% i as u32, len), self.items.all[0][i])
+            }
+        } else {
+            for i in 0..EACH {
+                let here = mine +% i as u32
+                if here < self.many {
+                    let d = self.digits.all[0][i]
+                    self.is_still(d, here)
+                    run(
+                        placed(claimed, part(bases, d as usize, 1).load() +% here, len),
+                        self.items.all[0][i]
+                    )
+                }
+            }
+        }
+        meet()
+    }
+}
+
+impl<T: Plain, const N: usize, const EACH: usize> Packed<T, N, EACH> {
+    @inline
+    @parallel
+    pub fn move_to(self, starts: [u32], len: u32, run: fn(u32, T))
+        requires N > 0 && EACH > 0
+    {
+        let group = self.group.all
+        if starts.len as u64 != group.groups() as u64 { wrong_starts() }
+        let from = begin_of(starts, len, group.index, self.count) else { return wrong_starts() }
+        let claimed = if on_card() { claim() } else { 0 }
+        group.run(|k| {
+            let items = Lanes<[T; EACH], N> { of: self.items }.at(k)
+            let kept = Lanes<u32, N> { of: self.kept }.at(k)
+            var to = from +% Lanes<u32, N> { of: self.before }.at(k)
+            for i in 0..EACH {
+                if kept >> i as u32 & 1 != 0 {
+                    run(if on_card() { placed(claimed, to, len) } else { to }, items[i])
+                    to +%= 1
+                }
+            }
+        })
     }
 }
 
@@ -541,7 +1409,7 @@ impl<T: Plain, const N: usize> Shared<T, N> {
     pub fn at(self, index: u32) -> T
         requires index as usize < N
     {
-        if on_card() { self.first.add(index as usize).load() } else { self.of.all[index] }
+        if on_card() { self.common.first.add(index as usize).load() } else { self.of.all[index] }
     }
 }
 
@@ -575,7 +1443,9 @@ impl<T: Plain> Scatter<T> {
     pub fn put(self, index: u32, value: T)
         requires index as usize < self.places.all.len
     {
-        slice_ptr(self.places.all).add(index as usize).store(value)
+        let first = slice_ptr(self.places.all)
+        if on_card() { card_call<(ptr<T>, u32), ()>("gpu.apart", (first, index)) }
+        first.add(index as usize).store(value)
     }
 }
 
@@ -652,7 +1522,43 @@ pub struct Shader {
     troubles: str
     group: u32
     down: u32
+    least: u32 = 0
+    apart: Option<static fn() -> Shader> = None
 }
+
+fn widths_near() -> ptr<u32>
+    ensures lasting(result, 1)
+{
+    own_place<u32>("|dream_gpu_near||||", 0)
+}
+
+@raw
+pub fn keeps_near(least: u32, most: u32) {
+    let before = widths_near().load()
+    let now = if least < 4 || most > 128 { NOT_NEAR } else { least | most << 8 }
+    widths_near().store(match before {
+        0 => now
+        NOT_NEAR => NOT_NEAR
+        _ if now == NOT_NEAR => NOT_NEAR
+        _ => (before & 0xff).min(least) | (before >> 8).max(most) << 8
+    })
+}
+
+const NOT_NEAR: u32 = 1
+
+fn can_run_near(widths: u32, least: u32, group: u32) -> bool {
+    let most = widths >> 8
+    most > 0 && widths & 0xff >= least && group % most == 0
+}
+
+@internal
+@inline
+pub fn runs_near(code: [u8], least: [u8], group: u32) -> bool {
+    code.len > 0 && can_run_near(widths_near().load(), least[0] as u32, group)
+}
+
+@raw
+pub fn has_near(widths: u32) { widths_near().store(widths) }
 
 pub enum Holder {
     Nothing
@@ -704,10 +1610,23 @@ pub fn trouble_of(troubles: str, number: u32) -> never {
 impl Shader {
     @raw
     pub fn words(self) -> [u32] {
-        slice_from_raw(slice_ptr(self.code).cast<u32>(), self.code.len / 4)
+        slice_from_raw(part(word(self.key()), 0, self.code.len / 4), self.code.len / 4)
     }
     @raw
     pub fn key(self) -> usize { slice_ptr(self.code).address() }
+    @raw
+    pub fn keeps_together(self) -> bool { self.least > 0 }
+    @raw
+    pub fn runs_with(self, least: u32, most: u32) -> bool {
+        self.least == 0 || can_run_near(least | most << 8, self.least, self.group)
+    }
+    @raw
+    pub fn kept_apart(self) -> Shader {
+        let Some(of) = self.apart else {
+            panic("this graphics card runs a function in other groups than it was made for")
+        }
+        of()
+    }
     @raw
     @inline
     pub fn takes(self) -> usize { min((self.facts[3] + self.facts[4]) as usize, MOST_PLACES) }
@@ -994,7 +1913,7 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
     if is_ours(ty, "Draws") {
         if !(p.mode is Read) {
             fail wrong(
-                "`Draws` are changed through their method `take`: take them without `mut`",
+                "`Draws` are changed through their methods `take` and `put`: take them without `mut`",
                 p.span
             )
         }
@@ -1153,6 +2072,20 @@ comptime fn made(glue: Code, stage: str, group: i64, code: str, facts: str) -> C
     }
 }
 
+comptime fn made_near(thing: Code, glue: Code, group: i64, code: str, facts: str) -> Code {
+    quote {
+        OwnShader {
+            code: card_made($glue, "near", $(Code.int(group)), $code),
+            facts: card_made($glue, "near", $(Code.int(group)), $facts),
+            troubles: text_of(card_made($glue, "near", $(Code.int(group)), "troubles")),
+            group: $(Code.int(group)),
+            down: 1,
+            least: card_made($glue, "near", $(Code.int(group)), "least")[0] as u32,
+            apart: Some($thing.apart)
+        }
+    }
+}
+
 comptime fn joined(parts: [Part], of: fn(Part) -> Code) -> Code {
     let all: Vec<Code> = parts.iter().map(|p| of(p)).filter(|c| !c.is_empty()).collect()
     all.join(" ")
@@ -1195,6 +2128,7 @@ pub macro kernel(args: Tokens, item: Item) -> Item
         fail wrong("a kernel returns nothing: it changes what it takes as `mut`", r.span)
     }
     let (thing, given, glue) = names(item)
+    let glue_near = Code.ident("{item.name}_near")
     var parts: Vec<Part> = []
     var passed: Vec<Code> = []
     let is_grouped = item.params.iter().any(|p| is_ours(p.ty.unwrap(), "Group"))
@@ -1202,7 +2136,7 @@ pub macro kernel(args: Tokens, item: Item) -> Item
     let unused = if is_grouped {
         quote {
             if lane >= $(Code.int(group as i64)) { return }
-            if group >= g.count / $(Code.int(group as i64)) + min(g.count % $(Code.int(group as i64)), 1) { return }
+            if group >= g.count / $(Code.int(group as i64)) + (g.count % $(Code.int(group as i64)) != 0) as u32 { return }
         }
     } else {
         quote { if index >= g.count { return } }
@@ -1257,13 +2191,35 @@ pub macro kernel(args: Tokens, item: Item) -> Item
             $unused
             $(Code.ident(item.name))($(passed.join(", ")))
         }
+        $if is_grouped {
+            fn $glue_near(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) $first) {
+                let g = whole(given)
+                $unused
+                $(Code.ident(item.name))($(passed.join(", ")))
+            }
+        }
         pub struct $thing {}
         impl $thing {
             pub fn code() -> OwnShader { $(made(glue, "kernel", group as i64, "code", "facts")) }
+            $if is_grouped {
+                fn apart() -> OwnShader { $(made(glue, "kernel", group as i64, "code_otherwise", "facts_otherwise")) }
+            }
             $whole
             pub fn times$(generics(parts))(count: usize, $(joined(parts, |p| p.param))) -> OwnRun<$given> $(borrowed(parts)) {
                 $for p in parts { $if !p.has.is_empty() { enough($(p.has), count) } }
                 var given = $given { count: length(count), $(joined(parts, |p| p.value)) }
+                $if is_grouped {
+                    let near = card_made($glue_near, "near", $(Code.int(group as i64)), "code")
+                    let least = card_made($glue_near, "near", $(Code.int(group as i64)), "least")
+                    if runs_near(near, least, $(Code.int(group as i64))) {
+                        let shader = if card_early($glue_near, "near", $(Code.int(group as i64)), given_at(mut given)) {
+                            $(made_near(thing, glue_near, group as i64, "code", "facts"))
+                        } else {
+                            $(made_near(thing, glue_near, group as i64, "code_otherwise", "facts_otherwise"))
+                        }
+                        return OwnRun { shader: move shader, count: $whole_groups, places: $(places(parts)), given: move given }
+                    }
+                }
                 let shader = if card_early($glue, "kernel", $(Code.int(group as i64)), given_at(mut given)) {
                     $thing.code()
                 } else {

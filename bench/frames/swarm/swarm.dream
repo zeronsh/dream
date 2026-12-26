@@ -1,8 +1,8 @@
 use std.c.Foreign
 use gpu.vulkan.Gpu
 use shared.{
-    CELLS, EACH, PART, Particle, Seat, added, glow, pushed, seated, sorted, spark, spread, summed,
-    thrown
+    CELLS, EACH, PART, Particle, Seat, added, glow, listed, pushed, seated, sorted, spark, spread,
+    summed, thrown
 }
 
 fn main(args: [str])
@@ -33,6 +33,8 @@ fn main(args: [str])
     defer others.close()
     var seats = gpu.zeros<Seat>(count)
     defer seats.close()
+    var order = gpu.zeros<u32>(count)
+    defer order.close()
     var counts = gpu.zeros<u32>(CELLS as usize)
     defer counts.close()
     var starts = gpu.zeros<u32>(CELLS as usize)
@@ -53,7 +55,8 @@ fn main(args: [str])
         work.run(summed.times((CELLS / EACH) as usize, counts, mut sums))
         work.run(added.times((CELLS / PART) as usize, sums, mut before))
         work.run(spread.times((CELLS / EACH) as usize, counts, before, mut starts))
-        work.run(sorted.times(count, particles, seats, starts, mut others))
+        work.run(listed.times(count, seats, starts, mut order))
+        work.run(sorted.with(order, particles, mut others))
         work.run(pushed.with(others, counts, starts, mut particles, 1.0 / 120.0))
         var pass = work.end().draw(picture, Some([0.0, 0.0, 0.0, 1.0]))
         pass.paint(spark.with(particles, scale, size), glow.with(), count * 3, blend: Add)

@@ -174,7 +174,7 @@ fn describe(diags: &[Diag], sources: &SourceMap, text: &mut String) -> bool {
     };
     let mut told = FxHashSet::default();
     let repeats: Vec<bool> = diags.iter().map(|d| s.style == Style::Brief && !told.insert((d.code, &d.msg, &d.notes))).collect();
-    let mut blocks = s.errors + s.warnings;
+    let mut blocks = [s.errors + s.warnings, s.errors];
     let failed = s.style == Style::Brief && diags.iter().any(|d| d.is_error());
     for (i, d) in diags.iter().enumerate() {
         if d.is_error() {
@@ -192,11 +192,12 @@ fn describe(diags: &[Diag], sources: &SourceMap, text: &mut String) -> bool {
         if repeats[i] {
             continue;
         }
-        if blocks >= most {
+        if blocks[d.is_error() as usize] >= most {
             s.hidden += 1;
             continue;
         }
-        blocks += 1;
+        blocks[0] += 1;
+        blocks[1] += d.is_error() as usize;
         match s.style {
             Style::Json => out += &d.json(sources),
             Style::Text => out += &d.render(sources, s.color),
@@ -355,5 +356,20 @@ mod tests {
         assert_eq!(first, ["main.dream:1", "main.dream:5", "other.dream:1", "other.dream:5", "std/a.dream:1", "std/a.dream:5", "std/z.dream:1", "std/z.dream:5"]);
         assert_eq!(told([2, 3, 1, 0]), first);
         assert_eq!(told([1, 2, 0, 3]), first);
+    }
+
+    #[test]
+    fn errors_are_shown_behind_more_warnings_than_are_shown() {
+        let mut sources = SourceMap::default();
+        let file = sources.add("main.dream", "main", "let a = 1\n".repeat(2 * MOST_SHOWN));
+        let base = sources.file(file).base;
+        let at = |k: usize| Span::new(base + 10 * k as u32, base + 10 * k as u32 + 1);
+        let warnings: Vec<Diag> = (0..MOST_SHOWN + 1).map(|k| Diag::warning("W0520", at(k), format!("warning {k}"))).collect();
+        let (mut before, mut after) = (String::new(), String::new());
+        assert!(!describe(&warnings, &sources, &mut before));
+        assert!(describe(&[Diag::error("E0911", at(MOST_SHOWN + 5), "refused")], &sources, &mut after));
+        assert!(before.contains("warning 1") && !before.contains(&format!("warning {MOST_SHOWN}")));
+        assert!(after.contains("refused"), "{after}");
+        count_anew();
     }
 }

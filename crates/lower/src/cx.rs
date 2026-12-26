@@ -48,13 +48,14 @@ pub struct Opts {
     pub points: Option<&'static crate::Points>,
     pub returning: Returning,
     pub card: bool,
+    pub near: bool,
     pub without_program: bool,
     pub exports_of_std: bool,
     pub before_avx: bool,
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, without_program: false, exports_of_std: false, before_avx: false }
+        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false }
     }
 }
 
@@ -229,6 +230,7 @@ pub struct Cx<'a> {
     pub(crate) everywhere: bool,
     pub(crate) fuel: u64,
     pub(crate) cards: Mutex<FxHashMap<DefId, Option<Arc<crate::card::Card>>>>,
+    pub(crate) asked_near: std::sync::atomic::AtomicBool,
     pub(crate) said_on_card: Mutex<FxHashMap<dream_base::Span, String>>,
     pub(crate) omits: Omits,
     has_heaps: std::sync::OnceLock<bool>,
@@ -416,6 +418,7 @@ impl<'a> Cx<'a> {
             everywhere: false,
             fuel: crate::consts::FUEL,
             cards: Mutex::default(),
+            asked_near: Default::default(),
             said_on_card: Mutex::default(),
             omits: Omits::default(),
             has_heaps: std::sync::OnceLock::new(),

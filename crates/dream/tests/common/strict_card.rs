@@ -482,7 +482,8 @@ fn done(step: Step) {
                 buffers.push(strict::Buffer { place: *place, bytes: unsafe { seen(at) }.to_vec() });
             }
             wrong_if(groups[2] != 1, "groups in three directions");
-            if let Err(e) = strict::run(&words, &pushed, &mut buffers, [groups[0], groups[1]]) {
+            let width = std::env::var("LP_NATIVE_VECTOR_WIDTH").map_or(8, |bits| bits.parse::<u32>().unwrap() / 32);
+            if let Err(e) = strict::run_near(&words, &pushed, &mut buffers, [groups[0], groups[1]], width) {
                 if let Ok(to) = std::env::var("DREAM_KEEP_SHADERS") {
                     _ = std::fs::write(std::path::Path::new(&to).join("strict.spv"), words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>());
                 }

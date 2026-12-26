@@ -1532,7 +1532,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(bad);
         match broken {
             Some(why) if self.cx.opts.card && !self.b.dead() => {
-                self.cx.said_on_card.lock().unwrap().insert(self.b.span, why.to_string());
+                self.cx.say_on_card(self.b.span, why.to_string());
                 self.b.trap(TrapCode::Panic);
             }
             Some(why) if !self.b.dead() => {

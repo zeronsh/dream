@@ -5,18 +5,19 @@ use std.macros.{Code, Field, MacroError, Type}
 use std.mem.Plain
 use std.shader.{
     Canvas, Colors, Drawn, Held, Holder, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown,
-    Started, WORDS_OF_DRAW
+    Started, WORDS_OF_DRAW, has_near
 }
 pub use std.shader.{Blend, Shape}
 use std.rt.panic
 use std.task.wait_for_page
-use gpu.Mesh
+use gpu.{Mesh, must_ascend}
 use web.{Color, open_screen}
 
 foreign "dream"
     needs ()
 {
     fn gpu_open(screen: i32, ticket: u32)
+    fn gpu_near() -> u32
     fn gpu_problem(at: usize) -> usize
     fn gpu_buffer(size: usize, kind: u32, name: ptr<u8>, len: usize) -> i32
     fn gpu_write(buffer: i32, offset: usize, at: ptr<u8>, size: usize)
@@ -188,6 +189,7 @@ impl Gpu for PageGpu {
         if self.is_open { return }
         let screen = open_screen()
         if wait_for_page(|ticket| gpu_open(screen, ticket)) == 0 { fail Missing(problem()) }
+        has_near(gpu_near())
         self.is_open = true
     }
     fn buffer(self, size: usize, kind: u32, name: str) -> i32 {
@@ -580,6 +582,7 @@ impl Draws {
     pub fn new(meshes: [Mesh]) -> Draws
         needs Gpu, Alloc
     {
+        must_ascend(meshes)
         if meshes.len == 0 { panic("there is no mesh to draw") }
         var (words, end) = (Vec<u32>.new(), 0usize)
         let counts_on = if meshes.iter().any(|m| m.first_copy > 0) { FROM_ANY } else { 0 }

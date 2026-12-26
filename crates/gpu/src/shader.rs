@@ -471,7 +471,10 @@ impl<'a> Shader<'a> {
         found
     }
     pub fn meets(&self, op: &Inst) -> bool {
-        self.called(op) == Some("meet")
+        matches!(self.called(op), Some("meet" | "meet_far"))
+    }
+    pub fn meets_far(&self, op: &Inst) -> bool {
+        self.called(op) == Some("meet_far")
     }
     pub fn shared_words(&self, place: u32) -> u32 {
         self.face.inputs.iter().find_map(|i| if let Input::Shared { place: own, size, .. } = i { (*own == place).then_some(size.div_ceil(4).max(1)) } else { None }).unwrap()

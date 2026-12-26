@@ -243,9 +243,14 @@ checked std.range.Range<T>.step_by by tests/promises/broken_requirements.dream
 checked std.refs.Cells<T>.at by tests/promises/broken_requirements.dream
 checked std.room.Room<T, N>.extend by tests/promises/broken_requirements.dream
 checked std.room.Room<T, N>.push by tests/promises/broken_requirements.dream
-checked std.shader.Draws.take by tests/web/meshes.dream, tests/foreign/linux/gpu_meshes.dream
+checked std.shader.Draws.put by tests/web/meshes.dream, tests/foreign/linux/gpu_meshes.dream
+checked std.shader.Draws.take by tests/foreign/linux/gpu_quiet.dream
 checked std.shader.Scatter<T>.put by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
 checked std.shader.Shared<T, N>.at by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
+checked std.shader.Sorted<T, N, EACH, DIGITS>.count by tests/foreign/linux/groups_that_move_items.dream
+checked std.shader.Sorted<T, N, EACH, DIGITS>.first by tests/foreign/linux/groups_that_sort.dream
+checked std.shader.Sorted<T, N, EACH, DIGITS>.is_still by std/shader.dream
+checked std.shader.Sorted<T, N, EACH, DIGITS>.item by tests/foreign/linux/groups_that_sort.dream
 checked std.shader.Tally<N>.add by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
 checked std.slice.[T].chunks by tests/promises/broken_requirements.dream
 checked std.slice.[T].copy_from by tests/promises/broken_requirements.dream
@@ -436,16 +441,26 @@ overlapping std.task.Io.race_each by std/task.dream
 overlapping std.task.Io.spawn by std/task.dream
 overlapping std.task.Tasks<E>.spawn by std/task.dream
 parallel std.bare.Lines.on by tests/bare/handlers.dream, tests/fail/on_x86_64-none/handlers.dream
+parallel std.shader.Group<N>.all by tests/foreign/linux/groups_that_vote.dream
+parallel std.shader.Group<N>.any by tests/foreign/linux/groups_that_vote.dream
 parallel std.shader.Group<N>.change by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
-parallel std.shader.Group<N>.deal by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
+parallel std.shader.Group<N>.count by tests/foreign/linux/groups_that_vote.dream
+parallel std.shader.Group<N>.deal by tests/run/groups_of_a_kernel.dream
 parallel std.shader.Group<N>.each by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
+parallel std.shader.Group<N>.first by tests/foreign/linux/groups_that_vote.dream
 parallel std.shader.Group<N>.fold by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
+parallel std.shader.Group<N>.packed by tests/foreign/linux/groups_that_move_items.dream
 parallel std.shader.Group<N>.run by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
 parallel std.shader.Group<N>.scan by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
 parallel std.shader.Group<N>.share by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
+parallel std.shader.Group<N>.sorted by tests/foreign/linux/groups_that_sort.dream, tests/foreign/linux/groups_that_move_items.dream
+parallel std.shader.Group<N>.sorted_by_twos by std/shader.dream
+parallel std.shader.Group<N>.sorted_near by std/shader.dream
 parallel std.shader.Group<N>.sum by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
 parallel std.shader.Group<N>.sums_before by tests/foreign/linux/groups.dream
 parallel std.shader.Group<N>.tally by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
+parallel std.shader.Packed<T, N, EACH>.move_to by tests/foreign/linux/groups_that_move_items.dream
+parallel std.shader.Sorted<T, N, EACH, DIGITS>.move_to by tests/foreign/linux/groups_that_move_items.dream, tests/foreign/linux/groups.dream
 parallel std.thread.[T].par_change by std/thread.dream
 parallel std.thread.[T].par_each by std/thread.dream
 parallel std.thread.[T].par_map by std/thread.dream
@@ -626,6 +641,7 @@ sealed std.room.Room by tests/fail/room_made_by_hand.dream, tests/run/room.dream
 sealed std.room.Space by std/room.dream
 sealed std.shader.Canvas by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Colors by tests/fail/places_on_a_graphics_card_made_by_hand.dream
+sealed std.shader.Common by std/shader.dream
 sealed std.shader.Draws by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Flat by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Group by tests/fail/groups_made_by_hand.dream
@@ -633,6 +649,7 @@ sealed std.shader.Lane by tests/fail/groups_made_by_hand.dream
 sealed std.shader.Lanes by tests/fail/groups_made_by_hand.dream
 sealed std.shader.Numbers by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Own by std/shader.dream
+sealed std.shader.Packed by tests/fail/groups_made_by_hand.dream
 sealed std.shader.Picture by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Place by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Points by tests/fail/places_on_a_graphics_card_made_by_hand.dream
@@ -642,6 +659,7 @@ sealed std.shader.Scatter by tests/fail/groups_made_by_hand.dream
 sealed std.shader.Shader by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Shadow by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Shared by tests/fail/groups_made_by_hand.dream
+sealed std.shader.Sorted by tests/fail/groups_made_by_hand.dream
 sealed std.shader.Tally by tests/fail/groups_made_by_hand.dream
 sealed std.shared.Shared by std/shared.dream
 sealed std.signal.Watched by std/signal.dream

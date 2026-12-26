@@ -27,14 +27,17 @@ fn setting(name: &str, default: u64) -> u64 {
     std::env::var(name).map_or(default, |s| s.parse().unwrap())
 }
 
-fn ran(dir: &Path, file: &str, optimized: bool) -> (String, String, bool) {
+fn built(dir: &Path, file: &str, optimized: bool) {
     let mode: &[&str] = if optimized { &["-O"] } else { &[] };
     good(dream(dir, &[&["build", "--accept-assume"], mode, &[file, "-o", "program"]].concat()), file);
+}
+
+fn ran(dir: &Path, width: &str, optimized: bool) -> (String, String, bool) {
     let mut program = Command::new(dir.join("program"));
     if !optimized {
         program.env("STRICT_CARD_WITHOUT_PUSHES", "1");
     }
-    let o = program.current_dir(dir).env("LD_LIBRARY_PATH", &*CARD).output().unwrap();
+    let o = program.current_dir(dir).env("LD_LIBRARY_PATH", &*CARD).env("LP_NATIVE_VECTOR_WIDTH", width).output().unwrap();
     (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned(), o.status.success())
 }
 
@@ -43,7 +46,8 @@ fn programs_leave_nothing_open_on_a_card() {
     let wrong = par_map_large(PROGRAMS.len() * 2, |i| {
         let name = PROGRAMS[i / 2];
         let dir = folder(&format!("strict-{i}"), &repository().join("tests/foreign/linux"));
-        let (said, wrong, good) = ran(&dir, &format!("{name}.dream"), i % 2 == 1);
+        built(&dir, &format!("{name}.dream"), i % 2 == 1);
+        let (said, wrong, good) = ran(&dir, "256", i % 2 == 1);
         if is_skipped(name, &said) {
             return String::new();
         }
@@ -61,13 +65,17 @@ fn groups_leave_nothing_open_on_a_card() {
     let wrong = par_map_large(count.div_ceil(EACH) as usize, |i| {
         let from = first + i as u64 * EACH;
         let dir = folder(&format!("strict-groups-{from}"), &repository().join("tests/foreign/linux"));
-        std::fs::write(dir.join("made.dream"), groups::program(from, EACH.min(first + count - from))).unwrap();
-        let (said, wrong, good) = ran(&dir, "made.dream", i % 2 == 0);
-        if is_skipped("groups on a card", &said) || said.is_empty() && good {
-            _ = std::fs::remove_dir_all(&dir);
-            return String::new();
+        let near = i % 4 != 3;
+        std::fs::write(dir.join("made.dream"), groups::program(from, EACH.min(first + count - from), near)).unwrap();
+        built(&dir, "made.dream", i % 2 == 0);
+        for width in if near { &["128", "256", "512"][..] } else { &["256"] } {
+            let (said, wrong, good) = ran(&dir, width, i % 2 == 0);
+            if !is_skipped("groups on a card", &said) && !(said.is_empty() && good) {
+                return format!("{width} bits, groups from {from}: {said}{wrong}");
+            }
         }
-        format!("groups from {from}: {said}{wrong}")
+        _ = std::fs::remove_dir_all(&dir);
+        String::new()
     });
     let wrong: Vec<String> = wrong.into_iter().filter(|w| !w.is_empty()).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

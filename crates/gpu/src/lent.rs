@@ -16,12 +16,12 @@ fn steady(f: &Function, mut p: Value) -> Option<(Value, i32)> {
     }
 }
 
-pub fn read_in_place(f: &mut Function) {
-    while !f.slots.is_empty() && read_copies_in_place(f) {}
+pub fn read_in_place(f: &mut Function, rooms: &[Value]) {
+    while !f.slots.is_empty() && read_copies_in_place(f, rooms) {}
 }
 
-fn read_copies_in_place(f: &mut Function) -> bool {
-    let places = Places::find(f);
+fn read_copies_in_place(f: &mut Function, rooms: &[Value]) -> bool {
+    let places = Places::among(f, rooms);
     let slots_of = |p: Value| places.of[p].roots.iter().filter_map(|r| if let Root::Slot(s) = r { Some(*s) } else { None }).collect::<Vec<_>>();
     let mut from: FxHashMap<Slot, Option<(Value, i32)>> = FxHashMap::default();
     let mut written: Vec<Root> = vec![];

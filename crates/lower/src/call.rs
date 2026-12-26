@@ -243,7 +243,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         if self.cx.opts.card && def == self.cx.lang.rt_panic {
             let text = self.cx.sources.text(self.body().exprs[args[0].value].span).trim_matches('"').to_string();
-            self.cx.said_on_card.lock().unwrap().insert(self.b.span, text);
+            self.cx.say_on_card(self.b.span, text);
             self.b.trap(TrapCode::Panic);
             return self.dead_place(l);
         }

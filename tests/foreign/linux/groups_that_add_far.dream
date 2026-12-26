@@ -1,0 +1,32 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{Atomics, Group, Scatter}
+use gpu.vulkan.Gpu
+
+@shader.kernel(32)
+fn passed(group: Group<32>, sums: Atomics<u32>, out: Scatter<u32>) {
+    group.run(|k| sums.at(k.run as usize).add(k.index + 1))
+    group.run(|k| out.put(k.run, sums.at((k.run ^ 1) as usize).load()))
+}
+
+@shader.kernel(32)
+fn alone(group: Group<32>, sums: Atomics<u32>) {
+    let some = group.share(|k| k.index)
+    group.run(|k| sums.at(k.run as usize).add(some.at(k.index ^ 1)))
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    var v = gpu.buffer([0u32; 256])
+    defer v.close()
+    var s = gpu.buffer([0u32; 256])
+    defer s.close()
+    gpu.run(passed.times(256, mut v, mut s))
+    gpu.run(alone.times(256, mut v))
+    var got = [0u32; 256]
+    gpu.read(s, mut got)
+    Out.println("{got[..40]:?}")
+}

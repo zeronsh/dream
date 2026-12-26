@@ -1,4 +1,4 @@
-use std.shader.{Group, Lane, Lanes, Scatter, Shared, Tally}
+use std.shader.{Group, Lane, Lanes, Packed, Scatter, Shared, Sorted, Tally}
 
 fn group(x: Group<64>) -> Group<64> { Group { count: 1000000, .. x } }
 
@@ -13,5 +13,9 @@ fn tally(x: Tally<16>) -> Tally<16> { Tally { .. x } }
 fn scatter(x: Scatter<u32>) -> Scatter<u32> { Scatter { .. x } }
 
 fn inside(x: Scatter<u32>) -> usize { x.places.all.len }
+
+fn packed(x: Packed<u32, 16, 4>) -> Packed<u32, 16, 4> { Packed { count: 9, .. x } }
+
+fn sorted(x: Sorted<u32, 16, 4, 16>) -> Sorted<u32, 16, 4, 16> { Sorted { many: 9, .. x } }
 
 fn main() {}

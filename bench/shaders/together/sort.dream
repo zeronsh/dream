@@ -1,0 +1,80 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{Group, Scatter}
+use gpu.vulkan.{Buffer, Gpu, Work}
+use sums.{BLOCK, Sums, empty}
+
+const EACH: usize = 8
+const PART: usize = 256 * EACH
+const DIGITS: usize = 256
+
+@inline
+fn digit(key: u32, shift: u32) -> u32 { key >> (shift & 31) & 255 }
+
+@shader.kernel(256)
+pub fn counted(group: Group<256>, shift: u32, keys: [u32], counts: Scatter<u32>) {
+    let found = group.tally<256>(
+        |k, tally| for key in k.part_of(keys, EACH as u32) { tally.add(digit(key, shift), 1) }
+    )
+    group.run(|k| counts.put(k.index * group.groups() + group.index, found.at(k.index)))
+}
+
+@shader.kernel(256)
+pub fn moved(group: Group<256>, shift: u32, keys: [u32], starts: [u32], out: Scatter<u32>) {
+    let mine = group.part_of(keys, PART as u32)
+    let sorted =
+        group.sorted<u32, EACH, DIGITS>(mine.len as u32, |j| mine[j], |key| digit(key, shift))
+    sorted.move_to(starts, out.len(), |place, key| out.put(place, key))
+}
+
+pub struct Sorter {
+    count: usize
+    counts: Buffer<u32>
+    starts: Buffer<u32>
+    other: Buffer<u32>
+    sums: Sums
+}
+
+impl Sorter {
+    pub fn new(gpu: Gpu, count: usize) -> Sorter
+        requires count <= BLOCK * BLOCK
+        needs Foreign, Alloc
+    {
+        let counts = count.div_ceil(PART) * DIGITS
+        Sorter {
+            count,
+            counts: empty(gpu, counts),
+            starts: empty(gpu, counts),
+            other: empty(gpu, count),
+            sums: Sums.new(gpu, counts)
+        }
+    }
+    pub fn close(move self)
+        needs Foreign
+    {
+        self.counts.close()
+        self.starts.close()
+        self.other.close()
+        self.sums.close()
+    }
+    pub fn sort(mut self, mut work: Work, mut keys: Buffer<u32>)
+        needs Foreign, Alloc
+    {
+        let runs = self.count.div_ceil(PART) * 256
+        for shift in [0u32, 8, 16, 24] {
+            let is_even = shift & 8 == 0
+            work.run(counted.times(
+                runs,
+                shift,
+                if is_even { keys } else { self.other },
+                mut self.counts
+            ))
+            self.sums.scan(mut work, self.counts, mut self.starts)
+            if is_even {
+                work.run(moved.times(runs, shift, keys, self.starts, mut self.other))
+            } else {
+                work.run(moved.times(runs, shift, self.other, self.starts, mut keys))
+            }
+        }
+    }
+}

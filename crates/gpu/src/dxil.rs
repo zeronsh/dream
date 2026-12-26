@@ -649,7 +649,7 @@ impl Writer<'_> {
                 return Ok(());
             }
             Inst::Call(..) if s.meets(&node.op) => {
-                let how = self.m.word(9);
+                let how = self.m.word(if s.meets_far(&node.op) { 11 } else { 9 });
                 self.tell("dx.op.barrier", Does::Meets, op::BARRIER, &[how]);
                 return Ok(());
             }

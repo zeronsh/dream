@@ -37,6 +37,8 @@ fn order_of(t: Ty) -> Order {
     Order::ALL[number_of(t).min(Order::SeqCst as usize)]
 }
 
+const ASKS_NEAR: &str = "gpu.is_near";
+
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn has_no_instruction(&self, op: Intrinsic, ty: Type) -> bool {
         let arm = self.cx.opts.target.arch == Arch::A64;
@@ -136,8 +138,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.emit(Inst::Fence(Order::Relaxed));
                 return Place::Mem(d);
             }
-            I::Blank => return if l.ssa { self.dead_place(l) } else { Place::Mem(dst.unwrap_or_else(|| self.temp(l))) },
-            I::Zeroed => {
+            I::Blank if !l.ssa => return Place::Mem(dst.unwrap_or_else(|| self.temp(l))),
+            I::Blank | I::Zeroed => {
                 if self.b.dead() {
                     return self.dead_place(l);
                 }
@@ -1146,6 +1148,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.unsupported("a function of the graphics card whose name is not written out");
             return self.dead_place(l);
         };
+        if name.as_str() == ASKS_NEAR {
+            self.cx.asked_near.store(true, std::sync::atomic::Ordering::Relaxed);
+            let near = self.cx.opts.near as i64;
+            return Place::Val(Vals::of(&[self.b.iconst(Type::B1, near)]));
+        }
         let words = self.words_of(args[1]);
         let given: Vec<Value> = words.iter().flat_map(|w| self.value(*w).to_vec()).collect();
         if self.b.dead() {
@@ -1183,6 +1190,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         Place::Val(match what.as_str() {
             "code" => self.aligned_bytes_value(&card.made.code),
             "facts" => self.bytes_value(&card.made.facts),
+            "least" => self.bytes_value(&[card.least]),
             "code_otherwise" => self.aligned_bytes_value(card.otherwise.as_ref().map_or(&[], |o| &o.1.code)),
             "facts_otherwise" => self.bytes_value(card.otherwise.as_ref().map_or(&[], |o| &o.1.facts)),
             _ => self.bytes_value(card.troubles.as_bytes()),

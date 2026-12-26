@@ -1,0 +1,114 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Atomics, Scatter}
+use gpu.vulkan.{Buffer, Gpu, Work}
+use sums.{Sums, empty}
+
+type Point = [f32; 4]
+
+@inline
+fn cell(p: Point) -> [u32; 3] {
+    [p[0].floor() as i32 as u32, p[1].floor() as i32 as u32, p[2].floor() as i32 as u32]
+}
+
+@inline
+fn bucket(c: [u32; 3], bits: u32) -> u32 {
+    let mask = (1u32 << (bits & 7)) - 1
+    c[0] & mask | (c[1] & mask) << (bits & 7) | (c[2] & mask) << (bits & 7) * 2
+}
+
+@shader.kernel(64)
+fn emptied(at: At, mut count: u32) { count = 0 }
+
+@shader.kernel(64)
+fn counted(at: At, points: [Point], bits: u32, counts: Atomics<u32>, mut slot: u32) {
+    slot = counts.at(bucket(cell(points[at.index]), bits) as usize).add(1)
+}
+
+@shader.kernel(64)
+fn ordered(at: At, points: [Point], slots: [u32], starts: [u32], bits: u32, order: Atomics<u32>) {
+    order
+        .at((starts[bucket(cell(points[at.index]), bits)] + slots[at.index]) as usize)
+        .store(at.index)
+}
+
+@shader.kernel(64)
+fn gathered(at: At, points: [Point], order: [u32], mut out: Point) { out = points[order[at.index]] }
+
+@shader.kernel(64)
+pub fn weighed(at: At, points: [Point], starts: [u32], bits: u32, mut out: f32) {
+    let me = points[at.index]
+    let home = cell(me)
+    var sum = 0.0f32
+    for i in 0u32..27 {
+        let b =
+            bucket([home[0] +% i % 3 -% 1, home[1] +% i / 3 % 3 -% 1, home[2] +% i / 9 -% 1], bits)
+        for j in starts[b]..starts[b + 1] {
+            let by = points[j] - me
+            let far = by[0] * by[0] + by[1] * by[1] + by[2] * by[2]
+            if far < 1 { sum += (1 - far) * (1 - far) * (1 - far) }
+        }
+    }
+    out = sum
+}
+
+pub struct Grid {
+    count: usize
+    buckets: usize
+    bits: u32
+    counts: Buffer<u32>
+    starts: Buffer<u32>
+    slots: Buffer<u32>
+    order: Buffer<u32>
+    sums: Sums
+}
+
+impl Grid {
+    pub fn new(gpu: Gpu, count: usize) -> Grid
+        needs Foreign, Alloc
+    {
+        var bits = 2u32
+        while bits < 7 && 1usize << bits * 3 < count { bits += 1 }
+        let buckets = (1usize << bits * 3).min(2097152)
+        Grid {
+            count,
+            buckets,
+            bits,
+            counts: empty(gpu, buckets + 1),
+            starts: empty(gpu, buckets + 1),
+            slots: empty(gpu, count),
+            order: empty(gpu, count),
+            sums: Sums.new(gpu, buckets + 1)
+        }
+    }
+    pub fn close(move self)
+        needs Foreign
+    {
+        self.counts.close()
+        self.starts.close()
+        self.slots.close()
+        self.order.close()
+        self.sums.close()
+    }
+    pub fn build(mut self, mut work: Work, points: Buffer<Point>, mut sorted: Buffer<Point>)
+        needs Foreign, Alloc
+    {
+        work.run(emptied.times(self.buckets + 1, mut self.counts))
+        work.run(counted.times(self.count, points, self.bits, mut self.counts, mut self.slots))
+        self.sums.scan(mut work, self.counts, mut self.starts)
+        work.run(ordered.times(
+            self.count,
+            points,
+            self.slots,
+            self.starts,
+            self.bits,
+            mut self.order
+        ))
+        work.run(gathered.times(self.count, points, self.order, mut sorted))
+    }
+    pub fn weigh(self, mut work: Work, sorted: Buffer<Point>, mut out: Buffer<f32>)
+        needs Foreign, Alloc
+    {
+        work.run(weighed.times(self.count, sorted, self.starts, self.bits, mut out))
+    }
+}

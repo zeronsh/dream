@@ -254,13 +254,15 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
 
 pub struct Endless(pub FuncId);
 
-pub fn joined(m: &Module, root: FuncId, tells: &dyn Fn(Span) -> bool) -> Result<Function, Endless> {
-    joined_but(m, root, tells, &|_| false)
+pub type Told<'a> = &'a dyn Fn(Span, Span) -> Span;
+
+pub fn joined(m: &Module, root: FuncId, told: Told) -> Result<Function, Endless> {
+    joined_but(m, root, told, &|_| false)
 }
 
-pub fn joined_but(m: &Module, root: FuncId, tells: &dyn Fn(Span) -> bool, stays: &dyn Fn(FuncId) -> bool) -> Result<Function, Endless> {
+pub fn joined_but(m: &Module, root: FuncId, told: Told, stays: &dyn Fn(FuncId) -> bool) -> Result<Function, Endless> {
     let mut all = FxHashMap::default();
-    join_into(m, root, tells, stays, &mut vec![], &mut all)?;
+    join_into(m, root, told, stays, &mut vec![], &mut all)?;
     Ok(all.remove(&root).unwrap())
 }
 
@@ -275,7 +277,7 @@ pub fn write_out_call(f: &mut Function, call: InstId, g: &Function) {
     splice(f, g, &Site { block, at, callee, depth: 0 }, false);
 }
 
-fn join_into(m: &Module, id: FuncId, tells: &dyn Fn(Span) -> bool, stays: &dyn Fn(FuncId) -> bool, above: &mut Vec<FuncId>, done: &mut FxHashMap<FuncId, Function>) -> Result<(), Endless> {
+fn join_into(m: &Module, id: FuncId, told: Told, stays: &dyn Fn(FuncId) -> bool, above: &mut Vec<FuncId>, done: &mut FxHashMap<FuncId, Function>) -> Result<(), Endless> {
     if above.contains(&id) {
         return Err(Endless(id));
     }
@@ -309,14 +311,14 @@ fn join_into(m: &Module, id: FuncId, tells: &dyn Fn(Span) -> bool, stays: &dyn F
     }
     above.push(id);
     for s in &sites {
-        join_into(m, s.callee, tells, stays, above, done)?;
+        join_into(m, s.callee, told, stays, above, done)?;
     }
     above.pop();
     for s in sites.iter().rev() {
         let site = f.blocks[s.block].insts.get(s.at).map_or(f.blocks[s.block].term_span, |i| f.spans[*i]);
         let g = done.get_mut(&s.callee).unwrap();
         let own = g.clone();
-        g.spans.iter_mut().chain(g.blocks.iter_mut().map(|b| &mut b.term_span)).filter(|x| !tells(**x)).for_each(|x| *x = site);
+        g.spans.iter_mut().chain(g.blocks.iter_mut().map(|b| &mut b.term_span)).for_each(|x| *x = told(*x, site));
         splice(&mut f, g, s, claims_hold);
         *g = own;
     }

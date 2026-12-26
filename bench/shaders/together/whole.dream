@@ -1,0 +1,426 @@
+use std.c.Foreign
+use gpu.vulkan.{Buffer, Gpu, Kernel, Work}
+use fourier.{columns, rows}
+use grid.Grid
+use blur.blurred
+use packs.Packer
+use sums.{BLOCK, Sums, empty}
+use rows.{Row, by_hand, values_of}
+
+fn circle(k: u32, of: u32) -> [f32; 2] {
+    let a = -2.0 * 3.141592653589793 * k as f64 / of as f64
+    [a.cos() as f32, a.sin() as f32]
+}
+
+pub fn transforms(gpu: Gpu, folder: str, times: usize, only: str)
+    needs Foreign, Fs, Out, Alloc, Clock
+{
+    const MANY: usize = 1048576
+    var signal: Vec<[f32; 2]> = []
+    for i in 0..MANY { signal.push(if i == 5 { [1, 0] } else { [0, 0] }) }
+    var expected: Vec<[f32; 2]> = []
+    for i in 0u32..MANY as u32 { expected.push(circle(5 * i % MANY as u32, MANY as u32)) }
+    var roots: Vec<[f32; 2]> = []
+    var fine: Vec<[f32; 2]> = []
+    for k in 0u32..1024 {
+        roots.push(circle(k, 1024))
+        fine.push(circle(k, 1048576))
+    }
+    var values = gpu.buffer(signal)
+    defer values.close()
+    var between = gpu.buffer(signal)
+    defer between.close()
+    let big = gpu.buffer(roots)
+    defer big.close()
+    let small = gpu.buffer(fine)
+    defer small.close()
+    let is_large = only.contains("large")
+    let names: [str; 3] = if is_large {
+        ["vkfft_nv_fft1", "vkfft_nv_fft0", "vkfft_nv_fft0"]
+    } else {
+        ["vkfft_amd_fft2", "vkfft_amd_fft1", "vkfft_amd_fft0"]
+    }
+    let first = by_hand(gpu, folder, names[0])
+    defer first.close()
+    let second = by_hand(gpu, folder, names[1])
+    defer second.close()
+    let third = by_hand(gpu, folder, names[2])
+    defer third.close()
+    var got = signal.clone()
+    var row = Row.new(if is_large { "fft large" } else { "fft" }, MANY, only)
+    for turn in 0..times * 2 + 2 {
+        if row.skips(turn) { continue }
+        gpu.write(mut values, signal)
+        row.take(gpu, turn, mut |work| {
+            if turn & 1 == 0 {
+                work.run(columns.times(1024 * 256, values, big, small, mut between))
+                work.run(rows.times(1024 * 256, between, big, mut values))
+                return
+            }
+            work.give_buffer(0, values)
+            work.give_buffer(1, between)
+            work.dispatch(first, 256 * 512)
+            work.give_buffer(0, between)
+            if is_large {
+                work.give_buffer(1, values)
+                work.dispatch(second, 256 * 512)
+                return
+            }
+            work.give_buffer(1, between)
+            work.dispatch(second, 256 * 512)
+            work.give_buffer(1, values)
+            work.dispatch(third, 512 * 256)
+        })
+        gpu.read(values, mut got)
+        var worst = 0.0f32
+        for i in 0..MANY {
+            worst = worst
+                .max((got[i][0] - expected[i][0]).abs())
+                .max((got[i][1] - expected[i][1]).abs())
+        }
+        row.check(turn, worst < 0.001)
+    }
+    row.show()
+}
+
+pub fn packing(gpu: Gpu, folder: str, times: usize, count: usize, only: str)
+    requires count <= BLOCK * BLOCK
+    needs Foreign, Fs, Out, Alloc, Clock
+{
+    let values = values_of(count)
+    let from = gpu.buffer(values)
+    defer from.close()
+    var into = gpu.buffer(values)
+    defer into.close()
+    var expected: Vec<u32> = []
+    for v in values { if v & 3 == 0 { expected.push(v) } }
+    var packer = Packer.new(gpu, count)
+    defer packer.close()
+    let groups = count.div_ceil(BLOCK)
+    let counts = empty(gpu, groups)
+    defer counts.close()
+    var starts = empty(gpu, groups)
+    defer starts.close()
+    var sums = Sums.new(gpu, groups)
+    defer sums.close()
+    let told = gpu.buffer([count as u32])
+    defer told.close()
+    let found = by_hand(gpu, folder, "hand_found")
+    defer found.close()
+    let packed = by_hand(gpu, folder, "hand_packed")
+    defer packed.close()
+    var got = values.clone()
+    var row = Row.new("pack", count, only)
+    for turn in 0..times * 2 + 2 {
+        if row.skips(turn) { continue }
+        row.take(gpu, turn, mut |work| {
+            if turn & 1 == 0 {
+                packer.pack(mut work, from, mut into)
+                return
+            }
+            work.give_buffer(0, from)
+            work.give_buffer(1, counts)
+            work.give_buffer(7, told)
+            work.dispatch(found, groups * 256)
+            sums.scan(mut work, counts, mut starts)
+            work.give_buffer(0, from)
+            work.give_buffer(1, into)
+            work.give_buffer(2, starts)
+            work.give_buffer(7, told)
+            work.dispatch(packed, groups * 256)
+        })
+        gpu.read(into, mut got)
+        var is_right = true
+        for i in 0..expected.len { is_right = is_right && got[i] == expected[i] }
+        row.check(turn, is_right)
+    }
+    row.show()
+}
+
+struct Level {
+    count: usize
+    told: Buffer<u32>
+    sums: Buffer<u32>
+}
+
+struct Lague {
+    count: usize
+    kernels: Vec<Kernel>
+    told: Buffer<u32>
+    keys: Buffer<u32>
+    order: Buffer<u32>
+    spare_order: Buffer<u32>
+    spare_keys: Buffer<u32>
+    counts: Buffer<u32>
+    offsets: Buffer<u32>
+    levels: Vec<Level>
+}
+
+impl Lague {
+    fn new(gpu: Gpu, folder: str, count: usize) -> Lague
+        needs Foreign, Fs, Alloc
+    {
+        let names: [str; 11] = [
+            "hash", "clear", "counts", "scan", "combine", "scatter", "back", "none", "offsets",
+            "reorder", "weigh"
+        ]
+        var kernels: Vec<Kernel> = []
+        for name in names { kernels.push(by_hand(gpu, folder, "lague_{name}")) }
+        var levels: Vec<Level> = []
+        var left = count
+        while true {
+            let sums = left.div_ceil(512)
+            levels.push(Level {
+                count: left,
+                told: gpu.buffer([left as u32]),
+                sums: empty(gpu, sums)
+            })
+            if sums <= 1 { break }
+            left = sums
+        }
+        Lague {
+            count,
+            kernels: move kernels,
+            told: gpu.buffer([count as u32]),
+            keys: empty(gpu, count),
+            order: empty(gpu, count),
+            spare_order: empty(gpu, count),
+            spare_keys: empty(gpu, count),
+            counts: empty(gpu, count),
+            offsets: empty(gpu, count),
+            levels: move levels
+        }
+    }
+    fn close(move self)
+        needs Foreign, Alloc
+    {
+        let Lague {
+            kernels,
+            told,
+            keys,
+            order,
+            spare_order,
+            spare_keys,
+            counts,
+            offsets,
+            levels,
+            ..
+        } = move self
+        for k in move kernels { k.close() }
+        for l in move levels {
+            let Level { told, sums, .. } = move l
+            told.close()
+            sums.close()
+        }
+        told.close()
+        keys.close()
+        order.close()
+        spare_order.close()
+        spare_keys.close()
+        counts.close()
+        offsets.close()
+    }
+    fn build(self, mut work: Work, points: Buffer<[f32; 4]>, sorted: Buffer<[f32; 4]>)
+        needs Foreign
+    {
+        work.give_buffer(7, self.told)
+        work.give_buffer(0, points)
+        work.give_buffer(1, self.keys)
+        work.dispatch(self.kernels[0], self.count)
+        work.give_buffer(0, self.order)
+        work.give_buffer(2, self.spare_order)
+        work.give_buffer(3, self.spare_keys)
+        work.give_buffer(4, self.counts)
+        work.dispatch(self.kernels[1], self.count)
+        work.dispatch(self.kernels[2], self.count)
+        for (i, l) in self.levels.iter().enumerate() {
+            work.give_buffer(7, l.told)
+            work.give_buffer(0, if i == 0 { self.counts } else { self.levels[i - 1].sums })
+            work.give_buffer(1, l.sums)
+            work.dispatch(self.kernels[3], l.count.div_ceil(512) * 256)
+        }
+        for i in (0..self.levels.len - 1).rev() {
+            let l = self.levels[i]
+            work.give_buffer(7, l.told)
+            work.give_buffer(0, if i == 0 { self.counts } else { self.levels[i - 1].sums })
+            work.give_buffer(1, l.sums)
+            work.dispatch(self.kernels[4], l.count.div_ceil(512) * 256)
+        }
+        work.give_buffer(7, self.told)
+        work.give_buffer(0, self.order)
+        work.give_buffer(1, self.keys)
+        work.dispatch(self.kernels[5], self.count)
+        work.dispatch(self.kernels[6], self.count)
+        work.give_buffer(0, self.keys)
+        work.give_buffer(1, self.offsets)
+        work.dispatch(self.kernels[7], self.count)
+        work.dispatch(self.kernels[8], self.count)
+        work.give_buffer(0, points)
+        work.give_buffer(1, self.keys)
+        work.give_buffer(2, self.order)
+        work.give_buffer(3, self.offsets)
+        work.give_buffer(4, sorted)
+        work.dispatch(self.kernels[9], self.count)
+    }
+    fn weigh(self, mut work: Work, sorted: Buffer<[f32; 4]>, into: Buffer<f32>)
+        needs Foreign
+    {
+        work.give_buffer(7, self.told)
+        work.give_buffer(1, self.keys)
+        work.give_buffer(3, self.offsets)
+        work.give_buffer(4, sorted)
+        work.give_buffer(5, into)
+        work.dispatch(self.kernels[10], self.count)
+    }
+}
+
+pub fn neighbours(gpu: Gpu, folder: str, times: usize, count: usize, only: str)
+    needs Foreign, Fs, Out, Alloc, Clock
+{
+    let side = (count as f64 / 8).cbrt().min(48.0) as f32
+    var x = 7u32
+    let next = || {
+        x = x *% 1664525 +% 1013904223
+        (x >> 8) as f32 / 16777216.0 - 0.5
+    }
+    var points: Vec<[f32; 4]> = []
+    var weights: Vec<f32> = []
+    for _ in 0..count {
+        points.push([next() * side, next() * side, next() * side, 1])
+        weights.push(0)
+    }
+    let loose = gpu.buffer(points)
+    defer loose.close()
+    var sorted = gpu.buffer(points)
+    defer sorted.close()
+    var told = gpu.buffer(weights)
+    defer told.close()
+    var grid = Grid.new(gpu, count)
+    defer grid.close()
+    let lague = Lague.new(gpu, folder, count)
+    defer lague.close()
+    var expected = 0.0
+    for is_whole in [false, true] {
+        var row = Row.new(if is_whole { "neighbours" } else { "grid" }, count, only)
+        for turn in 0..times * 2 + 2 {
+            if row.skips(turn) { continue }
+            row.take(gpu, turn, mut |work| {
+                if turn & 1 == 0 {
+                    grid.build(mut work, loose, mut sorted)
+                    if is_whole { grid.weigh(mut work, sorted, mut told) }
+                } else {
+                    lague.build(mut work, loose, sorted)
+                    if is_whole { lague.weigh(mut work, sorted, told) }
+                }
+            })
+            if !is_whole { continue }
+            gpu.read(told, mut weights)
+            var sum = 0.0
+            for w in weights { sum += w as f64 }
+            if expected == 0 { expected = sum }
+            row.check(turn, (sum - expected).abs() < expected * 0.0001 && sum > count as f64)
+        }
+        row.show()
+    }
+}
+
+pub fn pictures(gpu: Gpu, folder: str, times: usize, only: str)
+    needs Foreign, Fs, Out, Alloc, Clock
+{
+    let (width, height) = (1920usize, 1080usize)
+    let own: [f32; 11] = [
+        0.1003459368, 0.0972744146, 0.0886125226, 0.0758558594, 0.0610211779, 0.0461284934,
+        0.0327683775, 0.0218744576, 0.0137219546, 0.008088921, 0.0044808529
+    ]
+    var x = 7u32
+    let next = || {
+        x = x *% 1664525 +% 1013904223
+        (x >> 8) as f32 / 16777216.0
+    }
+    var picture: Vec<[f32; 4]> = []
+    for _ in 0..width * height { picture.push([next(), next(), next(), 1]) }
+    let seen = gpu.buffer(picture)
+    defer seen.close()
+    var half = gpu.buffer(picture)
+    defer half.close()
+    var into = gpu.buffer(picture)
+    defer into.close()
+    let size = gpu.buffer([width as u32, height as u32])
+    defer size.close()
+    let told = |w: usize, h: usize| {
+        var all: Vec<u32> = [w as u32, h as u32]
+        for o in own { all.push(o.to_bits()) }
+        gpu.buffer(all)
+    }
+    let across = told(width, height)
+    defer across.close()
+    let down = told(height, width)
+    defer down.close()
+    var got = picture.clone()
+    var expected: Vec<f32> = []
+    for i in 0..64usize {
+        let (cx, cy) = (i * 30, i * 17 % height)
+        var sum = 0.0f32
+        for dy in 0..21usize {
+            for dx in 0..21usize {
+                let (px, py) = (
+                    (cx + dx).max(10).min(width + 9) - 10,
+                    (cy + dy).max(10).min(height + 9) - 10
+                )
+                sum += picture[py * width + px][0] *
+                    own[if dx < 10 { 10 - dx } else { dx - 10 }] *
+                    own[if dy < 10 { 10 - dy } else { dy - 10 }]
+            }
+        }
+        expected.push(sum)
+    }
+    for (name, file) in [("blur", "ffx_blur"), ("blur (own)", "hand_blur")] {
+        let kernel = by_hand(gpu, folder, file)
+        defer kernel.close()
+        var row = Row.new(name, width * height, only)
+        for turn in 0..times * 2 + 2 {
+            if row.skips(turn) { continue }
+            row.take(gpu, turn, mut |work| {
+                if turn & 1 == 0 {
+                    work.run(blurred.times(
+                        width.div_ceil(236) * height * 256,
+                        seen,
+                        width as u32,
+                        height as u32,
+                        own,
+                        mut half
+                    ))
+                    work.run(blurred.times(
+                        height.div_ceil(236) * width * 256,
+                        half,
+                        height as u32,
+                        width as u32,
+                        own,
+                        mut into
+                    ))
+                } else if name == "blur" {
+                    work.give_buffer(0, seen)
+                    work.give_buffer(1, into)
+                    work.give_buffer(7, size)
+                    work.dispatch(kernel, width.div_ceil(8) * 8 * 64)
+                } else {
+                    work.give_buffer(0, seen)
+                    work.give_buffer(1, half)
+                    work.give_buffer(7, across)
+                    work.dispatch(kernel, width.div_ceil(236) * height * 256)
+                    work.give_buffer(0, half)
+                    work.give_buffer(1, into)
+                    work.give_buffer(7, down)
+                    work.dispatch(kernel, height.div_ceil(236) * width * 256)
+                }
+            })
+            gpu.read(into, mut got)
+            var worst = 0.0f32
+            for i in 0..64usize {
+                worst = worst.max((got[i * 17 % height * width + i * 30][0] - expected[i]).abs())
+            }
+            row.check(turn, worst < 0.002)
+        }
+        row.show()
+    }
+}

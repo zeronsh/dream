@@ -55,8 +55,8 @@ struct Maker<'d> {
     loops: usize,
 }
 
-const JOINS: [&str; 6] = ["a +% b", "a ^ b", "a.max(b)", "a.min(b)", "a", "b"];
-const FIRSTS: [&str; 6] = ["0", "0", "0", "u32.MAX", "7", "7"];
+const JOINS: [&str; 11] = ["a +% b", "a ^ b", "a.max(b)", "a.min(b)", "a", "b", "a & b", "a | b", "b +% a", "(a as i32).max(b as i32) as u32", "(a as i32).min(b as i32) as u32"];
+const FIRSTS: [&str; 11] = ["0", "0", "0", "u32.MAX", "7", "7", "u32.MAX", "0", "9", "0x80000000", "0x7fffffff"];
 
 impl Maker<'_> {
     fn name(&mut self, kind: &str) -> String {
@@ -181,7 +181,7 @@ impl Maker<'_> {
     }
     fn statement(&mut self) {
         let n = self.n;
-        match self.dice.below(20) {
+        match self.dice.below(29) {
             0 | 1 => {
                 let changes = self.dice.one_in(2);
                 let (name, value) = (self.name("l"), self.value(3, true, ""));
@@ -246,9 +246,14 @@ impl Maker<'_> {
                 if self.dice.one_in(2) {
                     put = format!("{{ {put} if {} {{ out.put(k.index * 2 + {}, {}) }} }}", self.condition(1, true, ""), 1 - at, self.value(2, true, "")).replace(") if", ")\n        if");
                 }
-                if self.dice.one_in(6) {
-                    let (one, place, times) = (self.dice.below(n), self.dice.below(2 * n), 1 + self.dice.below(4));
-                    put = format!("for i in 0u32..{times} {{ if k.index == {one} {{ out.put({place}, {} ^ i) }} }}", self.value(2, true, ""));
+                let turn = self.dice.below(n);
+                match self.dice.below(8) {
+                    0 => put = format!("for i in 0u32..2 {{ out.put((k.index +% {turn}) % {n} +% i *% {n}, {}) }}", self.value(2, true, "")),
+                    1 => put = format!("for i in 0u32..2 {{ out.put(({} -% k.index) *% 2 +% i, {} +% i) }}", n - 1, self.value(2, true, "")),
+                    2 => put = format!("out.put((k.index +% {turn}) % {n} *% 2 +% (k.index & 1), {})", self.value(2, true, "")),
+                    3 => put = format!("for i in 0u32..2 {{ if k.index +% i != {turn} {{ out.put(k.index +% i *% {n}, {}) }} }}", self.value(2, true, "")),
+                    4 => put = format!("for i in 0u32..{} {{ if k.index == {turn} {{ out.put({}, {} ^ i) }} }}", 1 + self.dice.below(4), self.dice.below(2 * n), self.value(2, true, "")),
+                    _ => {}
                 }
                 self.line(&format!("let {name} = group.deal<u32, {}>(|k, out| {put})", 2 * n));
                 self.keep().rooms.push(Room { name, len: 2 * n, changes: false });
@@ -322,6 +327,40 @@ impl Maker<'_> {
                     }
                 }
             }
+            20 => {
+                let (name, vote) = (self.name("u"), self.condition(2, true, ""));
+                let how = self.dice.of(&["either(group.any(|k| {}), 1, 0)", "either(group.all(|k| {}), 1, 0)", "group.first(|k| {}) else { 77 }"]).replace("{}", &vote);
+                self.line(&format!("var {name}: u32 = {how}"));
+                self.keep().numbers.push(name);
+            }
+            21 if self.takes(n) => {
+                let (name, whole, vote) = (self.name("l"), self.name("u"), self.condition(2, true, ""));
+                self.line(&format!("let ({name}, {whole}) = group.count(|k| {vote})"));
+                let k = self.keep();
+                k.lanes.push((name, false));
+                k.kept.push(whole);
+            }
+            22 if self.takes(2 * n) => {
+                let (name, value, most) = (self.name("u"), self.value(2, true, ""), 1 + self.dice.below(9000));
+                if self.dice.one_in(2) {
+                    self.line(&format!("let {name} = group.fold(group.each(|k| {value} % {most}), |a, b| a + b)"));
+                } else {
+                    let lanes = self.name("l");
+                    self.line(&format!("let ({lanes}, {name}) = group.scan(group.each(|k| {value} % {most}), {most}, |a, b| b + a)"));
+                    self.keep().lanes.push((lanes, false));
+                }
+                self.keep().kept.push(name);
+            }
+            23 | 24 => {
+                let words = *self.dice.of(&[2, 4, 3]);
+                if self.takes(2 * words * n) {
+                    let (name, all) = (self.name("w"), self.words(words, ""));
+                    let join = *self.dice.of(&["a +% b", "a ^ b", "a & b", "a | b"]);
+                    self.line(&format!("let {name} = group.fold(group.each(|k| {all}), |a, b| {join})"));
+                    self.line(&format!("let {name} = group.each(|k| {name})"));
+                    self.keep().wide.push(Wide { name, len: n, words, is_lanes: true, changes: false });
+                }
+            }
             14 | 15 if self.depth < 4 => {
                 let when = self.condition(2, false, "");
                 self.line(&format!("if {when} {{"));
@@ -334,6 +373,30 @@ impl Maker<'_> {
                 }
                 self.line("}");
             }
+            25 | 26 => {
+                let (each, digits) = (1 + self.dice.below(6), 2usize << self.dice.below(8));
+                if self.takes(n * each + 4 * digits + 2 * n) {
+                    let (name, most) = (self.name("s"), n * each);
+                    let many = if self.dice.one_in(3) { format!("{} % {}", self.value(1, false, ""), most + 1) } else { format!("{}", most - self.dice.below(most.min(3))) };
+                    let (times, more, by, shift) = (self.dice.below(300), self.number(), self.number(), self.dice.below(33 - digits.trailing_zeros() as usize));
+                    self.line(&format!("let {name} = group.sorted<u32, {each}, {digits}>({many}, |j| values[(j *% {times} +% {more}) % 256] ^ {by}, |x| x >> {shift} & {})", digits - 1));
+                    let lanes = self.name("l");
+                    self.line(&format!("let {lanes} = group.each(|k| (if k.index * {each} < {name}.many {{ {name}.item(k.index * {each}) }} else {{ 3 }}) +% {name}.first(k.index % {digits}) *% 5 +% {name}.count(k.index % {digits}) *% 7001)"));
+                    self.keep().lanes.push((lanes, false));
+                    if self.dice.one_in(2) {
+                        let last = self.name("l");
+                        self.line(&format!("let {last} = group.each(|k| if (k.index + 1) * {each} <= {name}.many {{ {name}.item(k.index * {each} + {}) }} else {{ k.run }})", each - 1));
+                        self.keep().lanes.push((last, false));
+                    }
+                }
+            }
+            27 if self.takes(2 * n) => {
+                let (name, each) = (self.name("p"), 1 + self.dice.below(8));
+                let many = if self.dice.one_in(3) { format!("{} % {}", self.value(1, false, ""), n * each + 1) } else { format!("{}", n * each) };
+                let (times, more, of) = (self.dice.below(300), self.number(), 1 + self.dice.below(5));
+                self.line(&format!("let {name} = group.packed<u32, {each}>({many}, |j| values[(j *% {times} +% {more}) % 256], |x| x % {of} == 0).count"));
+                self.keep().kept.push(name);
+            }
             _ => {}
         }
     }
@@ -341,7 +404,7 @@ impl Maker<'_> {
 
 pub fn kernel(seed: u64) -> (String, usize) {
     let mut dice = Dice(seed.wrapping_mul(0x1234_5678_9abc_def1));
-    let n = *dice.of(&[1, 2, 5, 8, 16, 64]);
+    let n = *dice.of(&[1, 2, 5, 8, 16, 24, 32, 64, 64]);
     let count = 2 + dice.below(12);
     let mut m = Maker { dice: &mut dice, n, text: String::new(), depth: 1, names: 0, known: vec![Known::default()], room_left: 3000, loops: 0 };
     m.line("var seen = group.each(|k| k.run)");
@@ -353,7 +416,8 @@ pub fn kernel(seed: u64) -> (String, usize) {
     (format!("@shader.kernel({n})\nfn made{seed}(group: Group<{n}>, values: [u32], out: Scatter<u32>) {{\n{}}}\n", m.text), n)
 }
 
-pub fn program(first: u64, count: u64) -> String {
+pub fn program(first: u64, count: u64, near: bool) -> String {
+    let apart = if near { "" } else { "    shader.keeps_near(0, 0)\n" };
     let mut text = String::from("use std.c.Foreign\nuse std.shader\nuse std.shader.{Group, Scatter}\nuse gpu.vulkan.Gpu\n\n@inline\nfn either(first: bool, a: u32, b: u32) -> u32 { if first { a } else { b } }\n\n");
     let mut runs = String::new();
     for seed in first..first + count {
@@ -363,6 +427,21 @@ pub fn program(first: u64, count: u64) -> String {
         let all = n * 3;
         _ = write!(runs, "    gpu.write(mut there, [0u32; 256])\n    gpu.run(made{seed}.times({all}, from, mut there))\n    gpu.read(there, mut card)\n    var own{seed} = [0u32; 256]\n    for i in 0u32..3 {{ made{seed}(Group.of(i, {all}), values, Scatter.into(mut own{seed})) }}\n    if card != own{seed} {{ Out.println(\"seed {seed}: {{card[..{all}]:?}} on the card, {{own{seed}[..{all}]:?}} on the processor\") }}\n");
     }
-    text += &format!("fn main()\n    needs Foreign, Out, Alloc\n{{\n    let gpu = Gpu.open() else {{\n        Out.println(\"skipped: this machine has no GPU\")\n        return\n    }}\n    defer gpu.close()\n    var values = [0u32; 256]\n    var x = 1u32\n    for v in mut values {{\n        x = x *% 1664525 +% 1013904223\n        v = x ^ x >> 13\n    }}\n    let from = gpu.buffer(values)\n    defer from.close()\n    var there = gpu.buffer(values)\n    defer there.close()\n    var card = [0u32; 256]\n{runs}}}\n");
-    text
+    text += &format!("fn main()\n    needs Foreign, Out, Alloc\n{{\n    let gpu = Gpu.open() else {{\n        Out.println(\"skipped: this machine has no GPU\")\n        return\n    }}\n    defer gpu.close()\n{apart}    var values = [0u32; 256]\n    var x = 1u32\n    for v in mut values {{\n        x = x *% 1664525 +% 1013904223\n        v = x ^ x >> 13\n    }}\n    let from = gpu.buffer(values)\n    defer from.close()\n    var there = gpu.buffer(values)\n    defer there.close()\n    var card = [0u32; 256]\n{runs}}}\n");
+    if near { text } else { format!("@trusted\n\n{text}") }
+}
+
+pub fn page(first: u64, count: u64, near: bool) -> String {
+    let mut text = String::from("use std.shader\nuse std.shader.{Group, Scatter}\nuse gpu.web.{Buffer, Gpu, GpuError, compute}\n\n@inline\nfn either(first: bool, a: u32, b: u32) -> u32 { if first { a } else { b } }\n\n");
+    let mut runs = String::new();
+    for seed in first..first + count {
+        let (kernel, n) = kernel(seed);
+        text += &kernel;
+        text += "\n";
+        let all = n * 3;
+        _ = write!(runs, "    there.write([0u32; 256])\n    compute(|mut pass| pass.run(made{seed}.times({all}, values, mut there)))\n    there.read(mut card)?\n    var own{seed} = [0u32; 256]\n    for i in 0u32..3 {{ made{seed}(Group.of(i, {all}), values, Scatter.into(mut own{seed})) }}\n    if card != own{seed} {{ Out.println(\"seed {seed}: {{card[..{all}]:?}} on the card, {{own{seed}[..{all}]:?}} on the processor\") }}\n");
+    }
+    let apart = if near { "" } else { "    shader.keeps_near(0, 0)\n" };
+    text += &format!("fn main()\n    needs Gpu, Io, Alloc, Out\n    fails GpuError\n{{\n    Gpu.open()?\n{apart}    var values = [0u32; 256]\n    var x = 1u32\n    for v in mut values {{\n        x = x *% 1664525 +% 1013904223\n        v = x ^ x >> 13\n    }}\n    var there = Buffer.storage(values)\n    defer there.destroy()\n    var card = [0u32; 256]\n{runs}    Out.println(\"done\")\n}}\n");
+    if near { text } else { format!("@trusted\n\n{text}") }
 }

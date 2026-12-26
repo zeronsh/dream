@@ -161,11 +161,11 @@ pub fn follow(f: &mut Function, b: Block, taken: impl Fn(Block) -> bool) {
 }
 
 pub fn full(f: &mut Function, k: &mut Known, done: &FxHashSet<Block>) -> bool {
-    full_within(f, k, |_| true, |h| !done.contains(&h), |_| FULL_SIZE, usize::MAX, |_, _, _, _| true)
+    full_within(f, k, |_| true, |h| !done.contains(&h), |_| FULL_SIZE, FULL_CALL_SIZE, usize::MAX, |_, _, _, _| true)
 }
 
 pub fn full_on_a_card(f: &mut Function, k: &mut Known) -> bool {
-    full_within(f, k, |_| true, |_| true, |turns| if turns <= FEW_ON_A_CARD { FEW_SIZE } else { FULL_SIZE }, MOST_LEFT_EARLY, may_leave_so_often())
+    full_within(f, k, |_| true, |_| true, |turns| if turns <= FEW_ON_A_CARD { FEW_SIZE } else { FULL_SIZE }, FULL_CALL_SIZE, MOST_LEFT_EARLY, may_leave_so_often())
 }
 
 pub fn size(f: &Function) -> usize {
@@ -185,7 +185,7 @@ pub fn has_known_turns(f: &Function, known: &mut Known) -> bool {
 }
 
 pub fn full_where(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool) -> bool {
-    full_within(f, known, wanted, |_| false, |_| FULL_SIZE, usize::MAX, |_, _, _, _| true)
+    full_within(f, known, wanted, |_| false, |_| FULL_SIZE, FULL_CALL_SIZE, usize::MAX, |_, _, _, _| true)
 }
 
 pub fn slanted_nests(f: &mut Function, known: &mut Known) -> bool {
@@ -210,7 +210,7 @@ pub fn slanted_nests(f: &mut Function, known: &mut Known) -> bool {
     }
     known.blocks();
     super::canon::run(f, known);
-    full_within(f, known, |h| inside.contains(&h), |_| false, |_| FULL_NEST_SIZE, usize::MAX, |_, _, _, _| true);
+    full_within(f, known, |h| inside.contains(&h), |_| false, |_| FULL_NEST_SIZE, FULL_CALL_SIZE, usize::MAX, |_, _, _, _| true);
     super::canon::run(f, known);
     true
 }
@@ -353,7 +353,11 @@ fn may_leave_so_often() -> impl FnMut(&Function, &Nest, LoopId, usize) -> bool {
 }
 
 pub fn full_up_to(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool, size: usize) -> bool {
-    full_within(f, known, wanted, |_| false, |_| size, MOST_WAYS_OUT, may_leave_so_often())
+    full_within(f, known, wanted, |_| false, |_| size, FULL_CALL_SIZE, MOST_WAYS_OUT, may_leave_so_often())
+}
+
+pub fn full_with_calls(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool, size: usize) -> bool {
+    full_within(f, known, wanted, |_| false, |_| size, size, usize::MAX, |_, _, _, _| true)
 }
 
 pub fn few_turns(f: &Function, n: &Nest, s: &mut Scev, l: LoopId) -> Option<(Block, usize)> {
@@ -368,7 +372,7 @@ pub fn few_turns(f: &Function, n: &Nest, s: &mut Scev, l: LoopId) -> Option<(Blo
     turns.into_iter().chain(in_a_slot).min_by_key(|t| t.1).filter(|(_, k)| (2..=MOST_TURNS as usize).contains(k) && size * *k <= MOST_TURNS_SIZE)
 }
 
-fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool, may_be_short: impl Fn(Block) -> bool, plain: impl Fn(u64) -> usize, most_left: usize, mut fits: impl FnMut(&Function, &Nest, LoopId, usize) -> bool) -> bool {
+fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool, may_be_short: impl Fn(Block) -> bool, plain: impl Fn(u64) -> usize, with_calls: usize, most_left: usize, mut fits: impl FnMut(&Function, &Nest, LoopId, usize) -> bool) -> bool {
     super::canon::simplify(f, known);
     let n = known.nest(f);
     let mut work: Vec<(LoopId, Block, usize, bool)> = vec![];
@@ -398,7 +402,7 @@ fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bo
             let limit = if is_rare {
                 0
             } else if calls {
-                FULL_CALL_SIZE
+                with_calls
             } else if vector {
                 FULL_VECTOR_SIZE
             } else if insts().any(|i| matches!(f.insts[*i].op, Inst::Carry(..))) {

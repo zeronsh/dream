@@ -7,9 +7,9 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 22] = ["pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "gpu_surfaces", "gpu_surfaces_wrong"];
+const PROGRAMS: [&str; 26] = ["copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong"];
 
-const NOT_FOR_DIRECT3D: [&str; 4] = ["gpu_rooms", "gpu_quiet", "gpu_frames", "gpu_meshes"];
+const NOT_FOR_DIRECT3D: [&str; 5] = ["copies_without_places", "gpu_rooms", "gpu_quiet", "gpu_frames", "gpu_meshes"];
 
 #[test]
 fn functions_run_on_a_card() {

@@ -1,0 +1,22 @@
+use std.shader
+use std.shader.{Atomics, Group}
+
+const EACH: u32 = 128
+pub const PART: usize = 256 * EACH as usize
+
+@shader.kernel(256)
+pub fn counted_all(group: Group<256>, keys: [u32], counts: Atomics<u32>) {
+    let mine = group.part_of(keys, PART as u32)
+    let found = group.tally<1024>(
+        |k, tally| for i in 0u32..EACH {
+            let at = (i * 256 + k.index) as usize
+            if at >= mine.len { return }
+            for d in 0u32..4 { tally.add(d * 256 + (mine[at] >> d * 8 & 255), 1) }
+        }
+    )
+    group.run(
+        |k| for d in 0u32..4 {
+            counts.at((d * 256 + k.index) as usize).add(found.at(d * 256 + k.index))
+        }
+    )
+}
