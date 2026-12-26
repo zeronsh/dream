@@ -371,12 +371,13 @@ impl<'a> Checker<'a> {
     pub fn report_result_escape(&mut self, t: u32, slot: usize, e: ExprId) {
         let known = self.diags.len();
         self.report_escape(t, slot, self.result_span(e), "the result");
-        if let Token::Loan { root, .. } = self.s.tokens.all[t as usize]
-            && let Some((at, fix)) = self.owned_result(e, root)
+        if let Token::Loan { .. } = self.s.tokens.all[t as usize]
+            && let Some((way, fix)) = self.owned_result(e)
             && let [d] = &mut self.diags[known..]
         {
-            d.labels.push((at, "a value that is made here is handed out whole, so the type that owns it".into()));
+            d.notes = vec![way];
             d.fix = fix;
+            return;
         }
         if let Token::Loan { root, .. } = self.s.tokens.all[t as usize]
             && !self.is_body_local(root)
@@ -389,19 +390,44 @@ impl<'a> Checker<'a> {
             d.notes.push(format!("or say in the signature of `{}` that its result looks at nothing but its object: `from self`", self.p.defs[def].name));
         }
     }
-    fn owned_result(&self, e: ExprId, root: u32) -> Option<(Span, Vec<(Span, String)>)> {
-        let value = self.value_of(e);
+    fn results(&self, mut waiting: Vec<ExprId>) -> Vec<ExprId> {
+        let mut found = vec![];
+        while let Some(e) = waiting.pop() {
+            let e = self.value_of(e);
+            match self.b.exprs[e].kind {
+                ExprKind::If { then, els, .. } if els.is_some() => waiting.extend([then, els]),
+                ExprKind::Match { arms, .. } => waiting.extend(self.b.arms[arms].iter().map(|a| a.body)),
+                _ if self.ty(e) == Ty::NEVER => {}
+                _ => found.push(e),
+            }
+        }
+        found
+    }
+    fn owned_result(&self, e: ExprId) -> Option<(String, Vec<(Span, String)>)> {
+        let is_made = |t: &Ty| matches!(t.kind(), TyKind::Adt(d, _) if [sym::STRING, sym::VEC].iter().any(|n| self.p.lang.items.get(n) == Some(&d)));
+        let made = self.results(vec![e]).into_iter().map(|e| self.ty(e)).find(is_made)?;
         let at = self.b.sinks.iter().find(|s| s.into == Origin::RESULT && !s.lends.is_none())?.lends;
-        let is_whole = self.runs.is_empty() && self.value_of(self.b.value.0) == value && self.temps.get(&value) == Some(&root) && Flows::contract(self.p, self.def).0 == self.def;
-        let returns = self.b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Return(_)));
-        let TyKind::Adt(d, args) = self.ty(value).kind() else { return None };
+        let TyKind::Adt(d, args) = made.kind() else { return None };
         let is = |name: Symbol| self.p.lang.items.get(&name) == Some(&d);
-        let fix = match self.p.sig(self.def).ret.kind() {
-            TyKind::Str if is(sym::STRING) => vec![(at, "String".into())],
-            TyKind::Slice(t) if is(sym::VEC) && args.first() == Some(&t) => vec![(Span::new(at.lo, at.lo + 1), "Vec<".into()), (Span::new(at.hi - 1, at.hi), ">".into())],
+        let (fix, copy) = match self.p.sig(self.def).ret.kind() {
+            TyKind::Str if is(sym::STRING) => (vec![(at, "String".into())], ".to_string()"),
+            TyKind::Slice(t) if is(sym::VEC) && args.first() == Some(&t) => (vec![(Span::new(at.lo, at.lo + 1), "Vec<".into()), (Span::new(at.hi - 1, at.hi), ">".into())], ".to_vec()"),
             _ => return None,
         };
-        (is_whole && !returns).then_some((at, fix))
+        if !self.runs.is_empty() || Flows::contract(self.p, self.def).0 != self.def {
+            return None;
+        }
+        let is_owned = |e: ExprId| {
+            let is_ours = match self.b.exprs[e].kind {
+                ExprKind::Local(l) => !matches!(self.b.locals[l].kind, LocalKind::Param(Mode::Read | Mode::Mut) | LocalKind::Borrow | LocalKind::MutBorrow),
+                _ => !self.is_place(e),
+            };
+            self.ty(e) == made && is_ours
+        };
+        let whole = self.p.ty_str(made);
+        let returned = self.b.exprs.iter().filter_map(|e| if let ExprKind::Return(v) = e.kind { Some(v) } else { None });
+        let all = self.results(returned.chain([self.b.value.0]).filter(|e| e.is_some()).collect());
+        Some(if all.into_iter().all(is_owned) { (format!("write `-> {whole}`: what is made here belongs to the caller then"), fix) } else { (format!("write `-> {whole}`, and `{copy}` where the result is only lent"), vec![]) })
     }
     fn callee_of(&self, e: ExprId) -> Option<DefId> {
         let call = if let ExprKind::Propagate { call, .. } = self.b.exprs[e].kind { call } else { e };

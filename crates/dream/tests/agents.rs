@@ -131,6 +131,22 @@ fn programs_of_older_versions_are_brought_up_to_date() {
 }
 
 #[test]
+fn a_result_that_is_made_owned_is_taken_back_where_a_caller_does_not_fit() {
+    let text = |ret: &str, from: &str, twice: &str| format!("fn upper(s: str) -> {ret}\n    needs Alloc\n{{\n    s.to_upper()\n}}\n\nfn joined(parts: [str]) -> String\n    needs Alloc\n{{\n    parts.join(\", \")\n}}\n\nfn told(n: i32) -> String\n    needs Alloc\n{{\n    if n == 0 {{ return \"none\".to_string() }}\n    match n {{\n        1 => {{\n            let one = \"one\".to_string()\n            one\n        }}\n        _ => if n < 0 {{ \"less\".to_upper() }} else {{ \"more\".to_upper() }}\n    }}\n}}\n\nfn add(mut all: Vec<str> from {from}, s: str)\n    needs Alloc\n{{\n    all.push({twice})\n}}\n\nfn main()\n    needs Out, Alloc\n{{\n    var all: Vec<str> = []\n    add(mut all, \"a\")\n    Out.println(\"{{all:?}} {{joined([\"b\", \"c\"])}} {{told(0)}} {{told(1)}} {{told(-1)}} {{told(2)}}\")\n}}\n");
+    let old = |t: String| t.replace("(parts: [str]) -> String", "(parts: [str]) -> str").replace("(n: i32) -> String", "(n: i32) -> str");
+    let dir = with("fits", &old(text("str", "s", "s")));
+    let o = dream(&dir, &["fix", "main.dream"]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), stderr(&o));
+    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), text("String", "s", "s"));
+    assert_eq!(stdout(&dream(&dir, &["run", "main.dream"])), "[\"a\"] b, c none one LESS MORE\n");
+    let dir = with("fits_not", &old(text("str", "Alloc", "upper(s)")));
+    let o = dream(&dir, &["fix", "main.dream"]);
+    assert_ne!(o.status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), text("str", "Alloc", "upper(s)"), "{}{}", stdout(&o), stderr(&o));
+    assert!(stdout(&o).contains("E0504 taken back, its caller at main.dream:29 ") && stderr(&o).contains("write `-> String`") && !stderr(&o).contains("repairs"), "{}{}", stdout(&o), stderr(&o));
+}
+
+#[test]
 fn a_signature_is_told_where_its_views_come_from() {
     let dir = with(
         "from",

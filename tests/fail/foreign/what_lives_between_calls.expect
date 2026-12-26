@@ -89,7 +89,7 @@ error[E0504]: the result would point into `g.names[0]`, which ends here
    |                                 -                 ^^^^^^^^^^
    |                                 |
    |                                 owned by this function
-   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+   = write `-> String`, and `.to_string()` where the result is only lent
 
 error[E0718]: C has no type like `Good`
   --> tests/fail/foreign/what_lives_between_calls.dream:50:26

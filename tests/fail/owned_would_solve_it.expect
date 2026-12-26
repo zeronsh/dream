@@ -121,6 +121,7 @@ error[E0504]: the result would point into `line`, which ends here
     |         ---- local variable
 104 |     line
     |     ^^^^
-    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+    = write `-> String`: what is made here belongs to the caller then
+    = try: fn first(all: Vec<String>) -> String
 
 9 errors; `dream explain E0504` tells more
