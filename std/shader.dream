@@ -185,7 +185,7 @@ impl At {
     pub fn seats(self, starts: [u32], counts: Atomics<u32>) -> Seats from (starts, counts) {
         same_for_all(starts)
         if on_card() {
-            card_call<(u32, u32), ()>("gpu.own_run", (self.index, self.count))
+            card_call<(u32, u32), ()>("gpu.this_run", (self.index, self.count))
             card_call<(ptr<u32>,), ()>("gpu.counts_down", (counts.first,))
         }
         if counts.len < starts.len { panic("there are more starts than counts") }

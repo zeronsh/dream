@@ -12,7 +12,7 @@ const CLAIM: &str = "gpu.claim";
 const EXACT: &str = "gpu.is_exact";
 const FILLED: &str = "gpu.is_filled";
 const SAME: &str = "gpu.same_for_all";
-const OWN_RUN: &str = "gpu.own_run";
+const THIS_RUN: &str = "gpu.this_run";
 const COUNTS_DOWN: &str = "gpu.counts_down";
 const BEYOND: &str = "gpu.beyond";
 const ALL_WORDS: i128 = 1 << 32;
@@ -224,7 +224,7 @@ pub fn forget_what_is_beyond(m: &Module, f: &mut Function) {
 }
 
 pub fn asks(m: &Module, f: &Function) -> bool {
-    f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(name(m, &f.insts[*i].op), Some(APART | PLACE | CLAIM | EXACT | FILLED | SAME | OWN_RUN | COUNTS_DOWN)))
+    f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(name(m, &f.insts[*i].op), Some(APART | PLACE | CLAIM | EXACT | FILLED | SAME | THIS_RUN | COUNTS_DOWN)))
 }
 
 fn constant(ty: Type, k: i64) -> Option<i128> {
@@ -376,7 +376,7 @@ impl<'a> Look<'a> {
         }
         true
     }
-    fn is_own_run(&mut self, index: Value, count: Value) -> bool {
+    fn is_this_run(&mut self, index: Value, count: Value) -> bool {
         let is_count = self.f.def_inst(self.bare(count)).is_some_and(|op| self.field(&op) == Some(0));
         self.input(self.bare(index)) == Some(Input::Index) && is_count && !self.inputs.iter().any(|i| matches!(i, Input::Column | Input::Row | Input::Lane))
     }
@@ -973,11 +973,11 @@ pub fn settle(m: &Module, f: &mut Function, inputs: &[Input]) -> Result<(), Refu
                         });
                     }
                 }
-                if let (Some(asked @ (OWN_RUN | COUNTS_DOWN)), Inst::Call(_, args)) = (name(m, &f.insts[i].op), f.insts[i].op) {
+                if let (Some(asked @ (THIS_RUN | COUNTS_DOWN)), Inst::Call(_, args)) = (name(m, &f.insts[i].op), f.insts[i].op) {
                     gone.insert(i);
                     let args = f.vals[args].to_vec();
                     let (holds, wrong) = match asked {
-                        OWN_RUN => (l.is_own_run(args[0], args[1]), "every run looks at a part of `starts` that its own `At` tells it: take the seats from the `At` that the kernel is given"),
+                        THIS_RUN => (l.is_this_run(args[0], args[1]), "every run looks at a part of `starts` that its own `At` tells it: take the seats from the `At` that the kernel is given"),
                         _ => (l.is_same_place(args[0]) && l.is_only_counted_down(args[0]), "the counts that seats are handed out from change only by handing out seats: use them for something else in another kernel"),
                     };
                     if !holds {

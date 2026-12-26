@@ -59,7 +59,7 @@ impl Summary {
         if !name.starts_with(ON_A_CARD) || m.bodies.get(f).is_some_and(|f| f.is_some()) {
             return None;
         }
-        calculates(name).then_some(Summary::CALCULATES).or_else(|| (name.starts_with("gpu.own") && drops(name)).then_some(Summary::CALCULATES_OR_DROPS))
+        calculates(name).then_some(Summary::CALCULATES).or_else(|| (is_own(name) && drops(name)).then_some(Summary::CALCULATES_OR_DROPS))
     }
     pub fn of_machine(name: &str) -> Option<Summary> {
         let reads = match Template::touches(name)? {
@@ -76,7 +76,10 @@ const ON_A_CARD: &str = "gpu.";
 const CALCULATES: [&str; 20] = ["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "exp2", "log", "log2", "pow", "min", "max"];
 
 pub fn calculates(name: &str) -> bool {
-    name.strip_prefix(ON_A_CARD).is_some_and(|name| CALCULATES.contains(&name) || name.starts_with("own") && !drops(name))
+    name.strip_prefix(ON_A_CARD).is_some_and(|name| CALCULATES.contains(&name)) || is_own(name) && !drops(name)
+}
+fn is_own(name: &str) -> bool {
+    name.strip_prefix(ON_A_CARD).and_then(|name| name.strip_prefix("own")).is_some_and(|k| k.starts_with(|c: char| c.is_ascii_digit()))
 }
 fn drops(name: &str) -> bool {
     name.ends_with(":d") || name.ends_with(":e")
