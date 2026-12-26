@@ -59,7 +59,12 @@ pub const SMOOTH: u32 = 17;
 pub const SHADED: u32 = 22;
 const METAL_NEAR: &str = "sampler(filter::nearest, address::clamp_to_edge)";
 const MOST_FORGOTTEN: u32 = 32;
-pub const MOST_GROUPS: u32 = 65535;
+const MOST_OF_A_ROW: u32 = 1 << 15;
+const RUNS_OF_A_ROW: u32 = 1 << 17;
+
+pub fn groups_of_a_row(each: u32) -> u32 {
+    RUNS_OF_A_ROW.div_ceil(each.max(1)).min(MOST_OF_A_ROW)
+}
 
 pub fn repeats(op: &Inst) -> bool {
     matches!(op, Inst::Bin(BinOp::FMin | BinOp::FMax | BinOp::Rotl | BinOp::Rotr | BinOp::SRem, ..) | Inst::Cast(CastOp::FpToSi | CastOp::FpToUi, ..) | Inst::CmpXchg(..))
@@ -540,7 +545,7 @@ impl Writer<'_> {
                 o.push_str("override whole: bool = false;\n");
                 _ = writeln!(o, "@compute @workgroup_size({n}{})\nfn {name_of}({entry}) {{", if s.face.down > 1 { format!(", {}", s.face.down) } else { String::new() });
                 if !by_spot && (has(Input::Index) || is_told) {
-                    _ = writeln!(o, "  let index = id.x + id.y * {}u;", n * MOST_GROUPS);
+                    _ = writeln!(o, "  let index = id.x + id.y * {}u;", n * groups_of_a_row(n));
                 }
             }
             (Metal, Stage::Kernel(n)) => {
@@ -558,8 +563,8 @@ impl Writer<'_> {
                 _ = writeln!(o, "{first}fragment {} {name_of}({entry}) {{", if self.gives_several() { "Drawn" } else { "half4" });
             }
         }
-        if to == Wgsl && (has(Input::Group) || self.needs_group) {
-            _ = writeln!(o, "  let group = group_id.x + group_id.y * {MOST_GROUPS}u;");
+        if let (Wgsl, Stage::Kernel(n)) = (to, s.face.stage) && (has(Input::Group) || self.needs_group) {
+            _ = writeln!(o, "  let group = group_id.x + group_id.y * {}u;", groups_of_a_row(n));
         }
         if self.asks_near {
             o.push_str(match to {
@@ -750,7 +755,7 @@ impl Writer<'_> {
         let k = inner.iter().skip(1).position(|s| !matches!(s, Step::Give(b) if self.s.moves(*b).is_empty()))? + 1;
         matches!(&inner[k], Step::If(Cond::Is(c) | Cond::Not(c), yes, no) if r.first == Some(*c) && no.is_empty() && yes[..] == [Step::Leave]).then_some(k)
     }
-    fn asked_last(&self, inner: &[Step], r: &Round) -> Option<(usize, Option<Value>)> {
+    fn asked_last(&self, inner: &[Step], r: &Round) -> Option<(usize, [Option<Value>; 2])> {
         let last = r.last?;
         let is_quiet = |s: &Step| matches!(s, Step::Give(b) if self.s.moves(*b).is_empty());
         let k = inner.iter().position(|s| match s {

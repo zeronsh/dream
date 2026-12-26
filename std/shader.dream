@@ -1837,6 +1837,8 @@ pub struct Run<G> {
 }
 
 const MOST_GROUPS: usize = 65535
+const RUNS_OF_A_ROW: usize = 131072
+const MOST_OF_A_ROW: usize = 32768
 const MOST_RUNS: u64 = 4294967296
 
 impl<G> Run<G> {
@@ -1848,9 +1850,10 @@ impl<G> Run<G> {
         }
         let each = self.shader.group as usize
         let groups = self.count.div_ceil(each)
-        let across = min(groups, MOST_GROUPS)
+        if groups <= MOST_GROUPS { return (groups as u32, 1) }
+        let across = min(RUNS_OF_A_ROW.div_ceil(each), MOST_OF_A_ROW)
         let down = groups.div_ceil(across)
-        if down > MOST_GROUPS || (across * each) as u64 * down as u64 > MOST_RUNS {
+        if down > MOST_GROUPS || (across * each) as u64 * down as u64 >= MOST_RUNS {
             panic("{self.count} runs are more than a graphics card counts")
         }
         (across as u32, down as u32)

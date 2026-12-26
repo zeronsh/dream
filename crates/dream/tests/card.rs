@@ -7,7 +7,7 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 27] = ["copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells"];
+const PROGRAMS: [&str; 28] = ["copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups"];
 
 const NOT_FOR_DIRECT3D: [&str; 5] = ["copies_without_places", "gpu_rooms", "gpu_quiet", "gpu_frames", "gpu_meshes"];
 
@@ -82,6 +82,20 @@ fn samplers_are_pushed_before_they_are_used() {
         let text = std::fs::read_to_string(&told).unwrap();
         assert!(text.contains("\"unpushed_samplers\":0}"), "{name}: {text}");
     }
+}
+
+#[test]
+#[cfg(not(target_os = "macos"))]
+fn more_groups_than_a_card_starts_are_refused() {
+    let dir = folder("card-too-many-groups", &repository().join("tests/foreign/linux"));
+    let wanted = |kind: &str| std::fs::read_to_string(dir.join(format!("too_many_groups.{kind}"))).unwrap();
+    good(dream(&dir, &["build", "--accept-assume", "too_many_groups.dream", "-o", "program"]), "too_many_groups.dream");
+    let o = Command::new(dir.join("program")).current_dir(&dir).output().unwrap();
+    let (said, wrong) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    if said.starts_with("skipped") {
+        return println!("too_many_groups: {said}");
+    }
+    assert!(said == wanted("expect") && !o.status.success() && wrong.contains(wanted("panic").trim()), "{said}{wrong}");
 }
 
 #[test]

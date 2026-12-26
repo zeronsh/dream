@@ -32,6 +32,7 @@ const PLACES: usize = 8
 const DRAWN_PLACES: usize = 4
 const FIRST_VIEWS: u32 = 256
 const TABLE: u32 = 8
+const MOST_GROUPS: usize = 65535
 const COUNT: u32 = 9
 const WRITTEN: u32 = 10
 const FOR_VALUES: usize = 256
@@ -2727,6 +2728,10 @@ impl Work {
     {
         if count == 0 { return }
         belongs(kernel.core, self.commands.gpu.core)
+        let groups = count.div_ceil(kernel.group as usize)
+        if count > u32.MAX as usize || groups > MOST_GROUPS {
+            panic("{groups} groups are more than this graphics card starts at once")
+        }
         self.by_hand()
         let (core, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
         for i in 0..PLACES {
@@ -2743,12 +2748,7 @@ impl Work {
             slice_ptr(told).address(),
             0
         )
-        dx.graphics_command_list_dispatch(
-            list,
-            (count as u32 + kernel.group - 1) / kernel.group,
-            1,
-            1
-        )
+        dx.graphics_command_list_dispatch(list, groups as u32, 1, 1)
     }
     pub fn end(move self) -> Commands from self
         needs Foreign

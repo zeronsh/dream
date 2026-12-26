@@ -516,6 +516,7 @@ struct Can {
     host_alignment: u64 = 4096
     most_bytes: usize = 0
     most_lanes: u32 = 0
+    most_groups: u32 = 0
     push_bindings: bool = false
     write_any_format: bool = false
     blend_apart: bool = false
@@ -1021,6 +1022,7 @@ fn start(core: usize) -> bool
     can.targets = about.limits.maxColorAttachments as usize
     can.most_lanes =
         min(about.limits.maxComputeWorkGroupInvocations, about.limits.maxComputeWorkGroupSize[0])
+    can.most_groups = about.limits.maxComputeWorkGroupCount[0]
     can.nanoseconds = about.limits.timestampPeriod
     let push = VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME
     can.push_bindings = has_name(known, push.as_bytes())
@@ -5223,6 +5225,10 @@ impl Work {
         if count == 0 { return }
         let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
         belongs(kernel.core, c)
+        let groups = count.div_ceil(kernel.group as usize)
+        if count > u32.MAX as usize || groups > look(c).can.most_groups as usize {
+            panic("{groups} groups are more than this graphics card starts at once")
+        }
         bring(c, slot)
         self.given.layout = 0
         var uses = Uses {}
@@ -5232,12 +5238,7 @@ impl Work {
         let told = [count as u32, 0, 0, 0]
         push_values(c, slot, 0, bytes_at(addr_of(told)))
         bind(c, slot, mut self.given, true)
-        calls_of(c).vkCmdDispatch.call((
-            list,
-            (count as u32 + kernel.group - 1) / kernel.group,
-            1u32,
-            1u32
-        ))
+        calls_of(c).vkCmdDispatch.call((list, groups as u32, 1u32, 1u32))
     }
     pub fn zero<T: Plain>(mut self, mut buffer: Buffer<T>)
         needs Foreign

@@ -413,9 +413,12 @@ impl Writer<'_> {
             let id = match *i {
                 Input::Index => {
                     let Stage::Kernel(n) = s.face.stage else { continue };
-                    row(self, "dx.op.threadId.i32", op::THREAD_ID, n * crate::text::MOST_GROUPS)
+                    row(self, "dx.op.threadId.i32", op::THREAD_ID, n * crate::text::groups_of_a_row(n))
                 }
-                Input::Group => row(self, "dx.op.groupId.i32", op::GROUP_ID, crate::text::MOST_GROUPS),
+                Input::Group => {
+                    let Stage::Kernel(n) = s.face.stage else { continue };
+                    row(self, "dx.op.groupId.i32", op::GROUP_ID, crate::text::groups_of_a_row(n))
+                }
                 Input::Lane => self.ask("dx.op.flattenedThreadIdInGroup.i32", Does::Nothing, word, op::LANE_ID, &[]),
                 Input::Vertex => self.taken("SV_VertexID", 0, 0),
                 Input::Instance => self.taken("SV_InstanceID", 0, 0),

@@ -684,7 +684,7 @@ impl Writer<'_> {
                         let id = self.builtin(BUILTIN_GLOBAL, Type::I32, 3);
                         let x = self.make(op::COMPOSITE_EXTRACT, word, &[id, 0]);
                         let y = self.make(op::COMPOSITE_EXTRACT, word, &[id, 1]);
-                        let row = self.word(n * crate::text::MOST_GROUPS);
+                        let row = self.word(n * crate::text::groups_of_a_row(n));
                         let down = self.make(op::I_MUL, word, &[y, row]);
                         self.index = self.make(op::I_ADD, word, &[x, down]);
                     }
@@ -702,10 +702,11 @@ impl Writer<'_> {
                 }
                 Input::Lane => self.builtin(BUILTIN_LANE, Type::I32, 1),
                 Input::Group => {
+                    let Stage::Kernel(n) = s.face.stage else { continue };
                     let id = self.builtin(BUILTIN_GROUP, Type::I32, 3);
                     let x = self.make(op::COMPOSITE_EXTRACT, word, &[id, 0]);
                     let y = self.make(op::COMPOSITE_EXTRACT, word, &[id, 1]);
-                    let row = self.word(crate::text::MOST_GROUPS);
+                    let row = self.word(crate::text::groups_of_a_row(n));
                     let down = self.make(op::I_MUL, word, &[y, row]);
                     self.make(op::I_ADD, word, &[x, down])
                 }

@@ -1,0 +1,83 @@
+@trusted
+
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Atomics, Group, Run}
+use gpu.vulkan.Gpu
+
+const COUNTS: [usize; 6] = [65535, 65536, 65537, 65539, 131073, 300007]
+
+fn started<G>(run: Run<G>) -> usize {
+    let (across, down) = run.rows()
+    across as usize * down as usize
+}
+
+fn wanted(n: usize) -> [u32; 3] {
+    var all = 0u32
+    for i in 0..n as u32 { all = all +% i }
+    [n as u32, all, 1]
+}
+
+@shader.kernel(1)
+fn one(group: Group<1>, sums: Atomics<u32>) {
+    group.run(|_| {
+        sums.at(0).add(1)
+        sums.at(1).add(group.index)
+        if group.index == group.groups() - 1 { sums.at(2).add(1) }
+    })
+}
+
+@shader.kernel(4)
+fn four(group: Group<4>, sums: Atomics<u32>) {
+    group.run(|k| {
+        sums.at(0).add(1)
+        if k.index == 1 { sums.at(1).add(group.index) }
+        if k.run == group.groups() * 4 - 1 { sums.at(2).add(1) }
+    })
+}
+
+@shader.kernel(64)
+fn many(at: At, sums: Atomics<u32>) {
+    if at.index % 64 == 5 {
+        sums.at(0).add(1)
+        sums.at(1).add(at.index / 64)
+    }
+    if at.index == at.count - 1 { sums.at(2).add(1) }
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    var sums = gpu.buffer([0u32; 3])
+    defer sums.close()
+    for n in COUNTS {
+        Out.print("{n}:")
+        for which in 0..3 {
+            gpu.write(mut sums, [0u32; 3])
+            let groups = match which {
+                0 => {
+                    gpu.run(one.times(n, mut sums))
+                    started(one.times(n, mut sums))
+                }
+                1 => {
+                    gpu.run(four.times(n * 4, mut sums))
+                    started(four.times(n * 4, mut sums))
+                }
+                _ => {
+                    gpu.run(many.times(n * 64, mut sums))
+                    started(many.times(n * 64, mut sums))
+                }
+            }
+            var got = [0u32; 3]
+            gpu.read(sums, mut got)
+            let right = if which == 1 { [n as u32 * 4, wanted(n)[1], 1] } else { wanted(n) }
+            Out.print(" {groups} {got == right}")
+        }
+        Out.println("")
+    }
+}
