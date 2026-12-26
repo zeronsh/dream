@@ -478,9 +478,10 @@ impl Ready {
             let decl = &self.module.decls[FuncId(0)];
             return Err(Refusal { message: format!("has more than {deepest} conditions and loops inside of each other, browsers do not take that"), span: decl.span });
         }
-        let s = Shader::new(&self.module, f, face, tree, if text { &text::repeats } else if *to == Target::Direct { &dxil::repeats } else { &spirv::repeats }, text, *to == Target::Text(Tongue::Metal))?;
+        let by_own = if let Target::Text(tongue) = to { own::reads(&self.own, self, *tongue, &face.inputs)? } else { vec![] };
+        let s = Shader::new(&self.module, f, face, tree, if text { &text::repeats } else if *to == Target::Direct { &dxil::repeats } else { &spirv::repeats }, text, *to == Target::Text(Tongue::Metal), &by_own)?;
         Ok(match to {
-            Target::Text(tongue) => Code::Text(text::print(&s, *tongue, name, own::all_written(&self.own, self, *tongue)?)?),
+            Target::Text(tongue) => Code::Text(text::print(&s, *tongue, name, own::all_written(&self.own, self, *tongue, &face.inputs, &s.reads)?)?),
             Target::Vulkan(v) => Code::Words(spirv::print(&s, v, name)?),
             Target::Direct => Code::Bytes(dxil::print(&s)?),
         })

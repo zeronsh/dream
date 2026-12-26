@@ -127,11 +127,11 @@ pub fn print_own(s: &Shader, to: Tongue, own: &str, numbers: &own::Numbers) -> R
     w.taken = own::only_numbers(s.f);
     w.gives = format!("{name}_gives");
     w.body()?;
-    if w.needs_never || w.needs_group || !w.alike.told_apart.is_empty() || s.homes.iter().any(|h| !matches!(h.0, Home::Given | Home::Slot(_) | Home::Global(_))) {
+    if w.needs_never || w.needs_group || !w.alike.told_apart.is_empty() || s.homes.iter().any(|h| !matches!(h.0, Home::Given | Home::Buffer(_) | Home::Slot(_) | Home::Global(_))) {
         return Err(Refusal { message: "is no function of its own".into(), span: dream_base::Span::NONE });
     }
     w.sees_pictures();
-    let bound = if to == Metal { taken_with(own) } else { vec![] };
+    let bound = if to == Metal { taken_with(own, &|place| w.element_name(place)) } else { vec![] };
     let bound = bound.into_iter().map(|(ty, name)| format!("{ty} {name}"));
     let taken = s.f.sig.params.iter().filter(|p| !p.ty.is_ptr()).enumerate().map(|(k, p)| {
         let ty = w.ty(if w.taken[k] { Type::F32 } else { p.ty });
@@ -191,14 +191,15 @@ fn given<T>(rets: &[Type], mut each: impl FnMut(usize, Type, u8) -> T) -> Vec<T>
     out
 }
 
-fn taken_with(name: &str) -> Vec<(&'static str, String)> {
+fn taken_with(name: &str, element: &dyn Fn(u32) -> String) -> Vec<(String, String)> {
     let mut all = vec![];
     for b in own::bound_to(name) {
         let one = match b {
-            own::Bound::Picture(place) => ("texture2d<float>", format!("p{place}")),
-            own::Bound::Shadow(place) => ("depth2d<float>", format!("p{place}")),
-            own::Bound::Numbers(place) => ("texture2d<uint>", format!("p{place}")),
-            own::Bound::Given(_) => ("constant uint4*", "g".into()),
+            own::Bound::Picture(place) => ("texture2d<float>".into(), format!("p{place}")),
+            own::Bound::Shadow(place) => ("depth2d<float>".into(), format!("p{place}")),
+            own::Bound::Numbers(place) => ("texture2d<uint>".into(), format!("p{place}")),
+            own::Bound::Buffer(place) => (format!("const device {}*", element(place)), format!("b{place}")),
+            own::Bound::Given(_) => ("constant uint4*".into(), "g".into()),
         };
         if !all.contains(&one) {
             all.push(one);
@@ -386,16 +387,16 @@ impl Writer<'_> {
         for (turn, _) in TURNS.iter().zip(self.helps.turns).filter(|(_, is_used)| *is_used) {
             _ = writeln!(o, "static inline float {turn}_of(float x) {{ return abs(x) < INFINITY ? {turn}(x) : NAN; }}");
         }
-        o.push_str(own);
-        if to == Wgsl {
-            o.push_str(&self.samplers());
-        }
         for (h, shape) in &s.homes {
             if let Home::Buffer(place) = h
                 && !shape.is_one()
             {
                 o.push_str(&self.element(*place, shape));
             }
+        }
+        o.push_str(own);
+        if to == Wgsl {
+            o.push_str(&self.samplers());
         }
         let mut entry: Vec<String> = vec![];
         let mut shared = vec![];
@@ -1753,7 +1754,7 @@ impl Writer<'_> {
         }
     }
     fn own_call(&mut self, name: &str, args: &[Value]) -> Result<String, Refusal> {
-        let mut texts = if self.to == Metal { taken_with(name).into_iter().map(|t| t.1).collect() } else { vec![] };
+        let mut texts = if self.to == Metal { taken_with(name, &|_| String::new()).into_iter().map(|t| t.1).collect() } else { vec![] };
         let numbers = self.numbers.get(&own::number_of(name).parse().unwrap()).cloned().unwrap_or_default();
         for (k, a) in args.iter().filter(|a| !self.s.f.ty(**a).is_ptr()).enumerate() {
             let text = match self.s.f.def_inst(*a) {

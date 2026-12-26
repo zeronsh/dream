@@ -8,6 +8,7 @@ use dream_ir::*;
 const FUEL: u64 = 40_000;
 const WORDS: usize = 6;
 const COLORS: usize = 4;
+const CELLS: u32 = 6;
 const KINDS: [Type; 7] = [Type::I32, Type::I32, Type::I32, Type::F32, Type::F32, Type::I64, Type::B1];
 
 #[derive(Clone)]
@@ -16,12 +17,35 @@ pub struct Program {
     pub entry: FuncId,
     pub is_picture: bool,
     pub given: Vec<Vec<u8>>,
+    pub cells: Vec<u8>,
+    writes_cells: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Taken {
+    One(Type),
+    Fields([Type; 5], usize, bool),
+    Cells,
+}
+
+#[derive(Clone)]
+struct Cells {
+    parts: Vec<Type>,
+}
+
+impl Cells {
+    fn stride(&self) -> u32 {
+        self.parts.len() as u32 * 4
+    }
+    fn size(&self) -> usize {
+        (CELLS as usize + 1) * self.stride() as usize
+    }
 }
 
 #[derive(Clone)]
 struct Helper {
     id: FuncId,
-    params: Vec<Result<Type, (Vec<Type>, bool)>>,
+    params: Vec<Taken>,
     rets: Vec<Type>,
 }
 
@@ -32,11 +56,14 @@ struct Make<'a> {
     vals: Vec<(Type, Value)>,
     vars: Vec<(Type, Value, i32)>,
     lists: Vec<(Value, u32, bool)>,
+    cells: &'a Cells,
+    at_cells: Option<(Value, bool)>,
     tables: &'a [(GlobalId, u32)],
     helpers: &'a [Helper],
     lent: Vec<(Value, i32, Type)>,
     left: i32,
     depth: u32,
+    is_entry: bool,
     loops: u32,
     spans: &'a mut u32,
 }
@@ -229,6 +256,20 @@ impl Make<'_> {
         let v = self.b().load(ty, p, 0);
         self.keep(v);
     }
+    fn cell(&mut self) {
+        let Some((p, may_write)) = self.at_cells else { return };
+        let at = self.place(CELLS);
+        let part = self.r.below(self.cells.parts.len());
+        let ty = if self.r.chance(90) { self.cells.parts[part] } else { self.r.pick(&[Type::I32, Type::F32]) };
+        let stride = self.cells.stride();
+        let p = self.b().addr(p, at, stride, part as i32 * 4);
+        if may_write && self.r.chance(30) {
+            let v = self.value(ty);
+            self.b().store(v, p, 0);
+        }
+        let v = self.b().load(ty, p, 0);
+        self.keep(v);
+    }
     fn write(&mut self) {
         let Some((p, len, _)) = self.any(|m| m.lists.iter().filter(|l| l.2).copied().collect()) else { return };
         let at = self.place(len);
@@ -265,17 +306,24 @@ impl Make<'_> {
         self.vars.push((ty, p, 0));
     }
     fn call(&mut self) {
-        if self.helpers.is_empty() {
+        let known = self.helpers.iter().filter(|h| self.at_cells.is_some() || !h.params.iter().any(|p| matches!(p, Taken::Cells))).collect::<Vec<_>>();
+        if known.is_empty() {
             return;
         }
-        let h = self.helpers[self.r.below(self.helpers.len())].clone();
+        let h = known[self.r.below(known.len())].clone();
         let (mut args, mut back) = (vec![], vec![]);
         for p in &h.params {
             match p {
-                Ok(ty) => args.push(self.value(*ty)),
-                Err((fields, is_changed)) => {
-                    let p = self.home(fields.len() as u32 * 4, 4);
-                    for (k, ty) in fields.iter().enumerate() {
+                Taken::One(ty) => args.push(self.value(*ty)),
+                Taken::Cells => {
+                    let p = self.at_cells.unwrap().0;
+                    let stride = self.cells.stride() as i32;
+                    let is_moved = self.is_entry && self.r.chance(8);
+                    args.push(if is_moved { self.b().ins(Inst::Addr { base: p, index: Value::NONE, scale: 1, disp: stride }) } else { p });
+                }
+                Taken::Fields(fields, n, is_changed) => {
+                    let p = self.home(*n as u32 * 4, 4);
+                    for (k, ty) in fields[..*n].iter().enumerate() {
                         let v = self.value(*ty);
                         self.b().store(v, p, k as i32 * 4);
                         back.extend(is_changed.then_some((*ty, p, k as i32 * 4)));
@@ -395,7 +443,8 @@ impl Make<'_> {
                     }
                 }
                 19 if self.depth < 3 => self.list(),
-                20 | 21 => self.listed(),
+                20 => self.listed(),
+                21 => if self.at_cells.is_some() { self.cell() } else { self.listed() },
                 22 => self.write(),
                 23 | 24 if self.depth < 3 => self.choice(),
                 25 if self.depth < 3 && self.loops < 2 => self.turns(),
@@ -457,17 +506,21 @@ impl Make<'_> {
     }
 }
 
-fn helper(m: &mut Module, r: &mut Rng, tables: &[(GlobalId, u32)], known: &[Helper], spans: &mut u32) -> Helper {
-    let mut params: Vec<Result<Type, (Vec<Type>, bool)>> = (0..r.range(1, 6)).map(|_| Ok(r.pick(&KINDS))).collect();
+fn helper(m: &mut Module, r: &mut Rng, tables: &[(GlobalId, u32)], known: &[Helper], cells: &Cells, spans: &mut u32) -> Helper {
+    let mut params: Vec<Taken> = (0..r.range(1, 6)).map(|_| Taken::One(r.pick(&KINDS))).collect();
     if r.chance(30) {
-        let fields = (0..r.range(1, 5)).map(|_| r.pick(&[Type::I32, Type::F32])).collect();
-        params.insert(r.below(params.len() + 1), Err((fields, r.chance(60))));
+        let (n, fields) = (r.range(1, 5), std::array::from_fn(|_| r.pick(&[Type::I32, Type::F32])));
+        params.insert(r.below(params.len() + 1), Taken::Fields(fields, n, r.chance(60)));
+    }
+    if r.chance(40) {
+        params.insert(r.below(params.len() + 1), Taken::Cells);
     }
     let rets: Vec<Type> = (0..r.pick(&[1, 1, 1, 2, 3])).map(|_| r.pick(&KINDS)).collect();
-    let of = |p: &Result<Type, (Vec<Type>, bool)>| match p {
-        Ok(ty) => Param::new(*ty),
-        Err((fields, is_changed)) => {
-            Param { flags: Param::NONNULL | if *is_changed { Param::NOALIAS } else { Param::NOALIAS | Param::READONLY }, align_log2: 2, deref: fields.len() as u32 * 4, ..Param::new(Type::PTR) }
+    let of = |p: &Taken| match p {
+        Taken::One(ty) => Param::new(*ty),
+        Taken::Cells => Param { flags: Param::NONNULL, align_log2: 2, ..Param::new(Type::PTR) },
+        Taken::Fields(_, n, is_changed) => {
+            Param { flags: Param::NONNULL | if *is_changed { Param::NOALIAS } else { Param::NOALIAS | Param::READONLY }, align_log2: 2, deref: *n as u32 * 4, ..Param::new(Type::PTR) }
         }
     };
     let sig = Sig { params: params.iter().map(of).collect(), rets: rets.clone(), ..Sig::default() };
@@ -476,13 +529,14 @@ fn helper(m: &mut Module, r: &mut Rng, tables: &[(GlobalId, u32)], known: &[Help
     let mut f = Function { sig, attrs, ..Function::default() };
     Builder::start(&mut f);
     let taken = f.blocks[Function::ENTRY].params.clone();
-    let (mut vals, mut vars, mut lists, mut lent) = (vec![], vec![], vec![], vec![]);
+    let (mut vals, mut vars, mut lists, mut lent, mut at_cells) = (vec![], vec![], vec![], vec![], None);
     for (v, p) in taken.iter().zip(&params) {
         match p {
-            Ok(ty) => vals.push((*ty, *v)),
-            Err((fields, is_changed)) => {
-                lists.extend(r.chance(40).then_some((*v, fields.len() as u32, *is_changed)));
-                for (k, ty) in fields.iter().enumerate() {
+            Taken::One(ty) => vals.push((*ty, *v)),
+            Taken::Cells => at_cells = Some((*v, false)),
+            Taken::Fields(fields, n, is_changed) => {
+                lists.extend(r.chance(40).then_some((*v, *n as u32, *is_changed)));
+                for (k, ty) in fields[..*n].iter().enumerate() {
                     if *is_changed {
                         vars.push((*ty, *v, k as i32 * 4));
                         lent.push((*v, k as i32 * 4, *ty));
@@ -495,8 +549,9 @@ fn helper(m: &mut Module, r: &mut Rng, tables: &[(GlobalId, u32)], known: &[Help
         }
     }
     let left = r.pick(&[4, 8, 12, 20, 30]);
-    let mut x = Make { r, f, cur: Function::ENTRY, vals, vars, lists, tables, helpers: known, lent, left, depth: 0, loops: 0, spans };
+    let mut x = Make { r, f, cur: Function::ENTRY, vals, vars, lists, cells, at_cells, tables, helpers: known, lent, left, depth: 0, is_entry: false, loops: 0, spans };
     x.lend_tables();
+    x.cell();
     if x.steps(30) {
         x.ends();
     }
@@ -528,14 +583,17 @@ pub fn generate(seed: u64, is_picture: bool) -> Program {
             (m.globals.push(Global { name: format!("table{k}"), data, zeroed: 0, align_log2: 2, writable: false, relocs: vec![] }), len)
         })
         .collect();
+    let cells = Cells { parts: (0..r.pick(&[1, 1, 2, 4])).map(|_| r.pick(&[Type::I32, Type::F32])).collect() };
+    let writes_cells = r.chance(12);
     let (mut helpers, mut spans) = (vec![], 0);
     for _ in 0..r.range(1, 4) {
-        let h = helper(&mut m, &mut r, &tables, &helpers, &mut spans);
+        let h = helper(&mut m, &mut r, &tables, &helpers, &cells, &mut spans);
         helpers.push(h);
     }
     let given = Param { flags: Param::NOALIAS | Param::NONNULL, align_log2: 4, deref: WORDS as u32 * 4, ..Param::new(Type::PTR) };
     let out = Param { flags: Param::NOALIAS | Param::NONNULL, align_log2: 2, ..Param::new(Type::PTR) };
-    let sig = Sig { params: if is_picture { vec![given] } else { vec![out, given] }, rets: if is_picture { [vec![Type::B1], vec![Type::F32; COLORS]].concat() } else { vec![] }, ..Sig::default() };
+    let read = Param { flags: Param::NOALIAS | Param::NONNULL | if writes_cells { 0 } else { Param::READONLY }, align_log2: 2, ..Param::new(Type::PTR) };
+    let sig = Sig { params: if is_picture { vec![read, given] } else { vec![out, read, given] }, rets: if is_picture { [vec![Type::B1], vec![Type::F32; COLORS]].concat() } else { vec![] }, ..Sig::default() };
     let attrs = FuncAttrs::default();
     let entry = m.declare("shader", sig.clone(), attrs.clone());
     let mut f = Function { sig, attrs, ..Function::default() };
@@ -543,7 +601,7 @@ pub fn generate(seed: u64, is_picture: bool) -> Program {
     let taken = f.blocks[Function::ENTRY].params.clone();
     let given = *taken.last().unwrap();
     let left = r.range(6, 24) as i32;
-    let mut x = Make { r: &mut r, f, cur: Function::ENTRY, vals: vec![], vars: vec![], lists: vec![], tables: &tables, helpers: &helpers, lent: vec![], left, depth: 1, loops: 0, spans: &mut spans };
+    let mut x = Make { r: &mut r, f, cur: Function::ENTRY, vals: vec![], vars: vec![], lists: vec![], cells: &cells, at_cells: Some((taken[taken.len() - 2], writes_cells)), tables: &tables, helpers: &helpers, lent: vec![], left, depth: 1, is_entry: true, loops: 0, spans: &mut spans };
     let mut read = |ty: Type, k: usize| {
         let v = x.b().load(ty, given, k as i32 * 4);
         x.keep(v);
@@ -581,15 +639,17 @@ pub fn generate(seed: u64, is_picture: bool) -> Program {
         _ => r.float_bits(true) as u32,
     };
     let given = (0..4).map(|_| (0..WORDS).flat_map(|k| word(&mut r, k).to_le_bytes()).collect()).collect();
-    Program { module: m, entry, is_picture, given }
+    let cells = (0..cells.size() / 4).flat_map(|k| word(&mut r, if cells.parts[k % cells.parts.len()] == Type::I32 { 0 } else { 3 }).to_le_bytes()).collect();
+    Program { module: m, entry, is_picture, given, cells, writes_cells }
 }
 
 impl Make<'_> {
     fn within_the_entry(&mut self) {
         let many = self.r.range(1, 4);
         for _ in 0..many {
-            match self.r.below(3) {
+            match self.r.below(4) {
                 0 => self.keep_going(),
+                3 => self.cell(),
                 1 => {
                     let v = self.changed();
                     self.keep(v);
@@ -617,7 +677,8 @@ pub struct Written {
 
 pub fn written(p: &Program, to: Tongue) -> Result<Written, String> {
     let given = Input::Given;
-    let inputs = if p.is_picture { vec![given] } else { vec![Input::Buffer { place: 0, access: Access::Writes, size: 4 }, given] };
+    let cells = Input::Buffer { place: 1, access: if p.writes_cells { Access::Writes } else { Access::Reads }, size: p.cells.len() as u32 / (CELLS + 1) };
+    let inputs = if p.is_picture { vec![cells, given] } else { vec![Input::Buffer { place: 0, access: Access::Writes, size: 4 }, cells, given] };
     let target = Target::Text(to);
     let m = joined(&p.module, p.entry, &inputs, &|own, _| own, &target, if p.is_picture { Fails::Drops } else { Fails::Tells }).map_err(|e| e.message)?;
     verify::module(&m).unwrap_or_else(|e| panic!("joined, it is malformed: {e}\n{}\nfrom\n{}", m, p.module));
@@ -628,7 +689,7 @@ pub fn written(p: &Program, to: Tongue) -> Result<Written, String> {
     let trouble = (!p.is_picture && now.stops() > 0).then_some(2);
     let stage = if p.is_picture { Stage::Fragment } else { Stage::Kernel(1) };
     let outputs = if p.is_picture { [Output::Keeps].into_iter().chain((0..COLORS as u8).map(|part| Output::Color { target: 0, part })).collect() } else { vec![] };
-    let face = Interface { stage, down: 1, group: 0, inputs, outputs, given: now.reads_of(!p.is_picture as usize, WORDS as u32 * 4).next_multiple_of(16), given_at: 3, count_at: None, trouble };
+    let face = Interface { stage, down: 1, group: 0, inputs, outputs, given: now.reads_of(1 + !p.is_picture as usize, WORDS as u32 * 4).next_multiple_of(16), given_at: 3, count_at: None, trouble };
     let Code::Text(text) = now.write(&face, if to == Tongue::Metal { "shader" } else { "main" }, &target).map_err(|e| e.message)? else { unreachable!() };
     if let Some(dir) = std::env::var_os("DREAM_KEEP_SHADERS") {
         std::fs::write(std::path::Path::new(&dir).join("last.text"), format!("{text}\n{}\n=== joined\n{m}\n=== ready\n{}\n=== own\n{}", p.module, now.module, now.own.iter().map(|o| o.1.module.to_string()).collect::<String>())).unwrap();
@@ -649,7 +710,8 @@ pub fn expected(p: &Program, given: &[u8]) -> Result<Expected, String> {
     let mut x = Machine::with(&p.module, Limits { fuel: FUEL, ..Limits::default() }, Box::new(NoHost)).map_err(|e| format!("{e:?}"))?;
     let given = x.buffer(given, 16).unwrap();
     let out = x.buffer(&[0; COLORS * 4], 16).unwrap();
-    let args = if p.is_picture { vec![given] } else { vec![out, given] };
+    let cells = x.buffer(&p.cells, 16).unwrap();
+    let args = if p.is_picture { vec![cells, given] } else { vec![out, cells, given] };
     match x.call(p.entry, &args) {
         Outcome::Returned(all) if p.is_picture => Ok(if all[0].bits() & 1 == 0 { Drops } else { Gives(all[1..].iter().flat_map(|v| (v.bits() as u32).to_le_bytes()).collect()) }),
         Outcome::Returned(_) => Ok(Gives(x.read(out, COLORS as u64 * 4).unwrap().0)),
@@ -680,7 +742,7 @@ pub fn plainly(seed: u64, is_picture: bool) -> Result<Option<(usize, bool)>, Str
     let mut later = None;
     for given in &p.given {
         let Ok(wanted) = expected(&p, given) else { return Ok(None) };
-        let ask = plain::Ask { text: w.text.clone(), runs: 1, group: 1, given: Some((3, given.clone())), buffers: vec![(0, vec![0; COLORS * 4]), (2, vec![0; 4])] };
+        let ask = plain::Ask { text: w.text.clone(), runs: 1, group: 1, given: Some((3, given.clone())), buffers: vec![(0, vec![0; COLORS * 4]), (2, vec![0; 4]), (1, p.cells.clone())] };
         match plain::answer(ask) {
             Ok(got) => agrees(&w, is_picture, &wanted, &got[0], u32::from_le_bytes(got[1][..].try_into().unwrap()))?,
             Err(e) => later = Some(e),
@@ -699,7 +761,7 @@ pub fn in_chrome(seed: u64) -> Result<Option<usize>, String> {
         let Ok(wanted) = expected(&p, given) else { return Ok(None) };
         let mut given = given.clone();
         given.resize(if w.text.contains("@binding(3)") { given.len().next_multiple_of(16) } else { 0 }, 0);
-        let mut buffers = [vec![0; COLORS * 4], vec![0; 8], vec![0; 4]];
+        let mut buffers = [vec![0; COLORS * 4], p.cells.clone(), vec![0; 4]];
         on_card(Engine::Chrome, &code, &given, [1, 1, 1], &mut buffers).map_err(|e| format!("{e}\n{}", w.text))?;
         agrees(&w, false, &wanted, &buffers[0], u32::from_le_bytes(buffers[2][..].try_into().unwrap()))?;
     }

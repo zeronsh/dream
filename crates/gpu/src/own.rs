@@ -1,5 +1,5 @@
 use crate::legal::{Refusal, TROUBLE, Trouble};
-use crate::shader::{Input, Interface, Shader, Stage};
+use crate::shader::{Access, Input, Interface, Reads, Shader, Stage};
 use crate::text::{self, Helps, Tongue};
 use crate::{KNOWN, Ready, tree};
 use dream_base::{FxHashMap, Span};
@@ -35,6 +35,7 @@ pub enum Bound {
     Picture(u32),
     Shadow(u32),
     Numbers(u32),
+    Buffer(u32),
     Given(u32),
 }
 
@@ -49,6 +50,7 @@ pub fn bound_to(name: &str) -> impl Iterator<Item = Bound> {
             "p" => Bound::Picture(k),
             "s" => Bound::Shadow(k),
             "n" => Bound::Numbers(k),
+            "b" => Bound::Buffer(k),
             _ => Bound::Given(k),
         }
     })
@@ -61,6 +63,7 @@ fn named(k: usize, all: &[Bound]) -> String {
             Bound::Picture(k) => format!(":p{k}"),
             Bound::Shadow(k) => format!(":s{k}"),
             Bound::Numbers(k) => format!(":n{k}"),
+            Bound::Buffer(k) => format!(":b{k}"),
             Bound::Given(k) => format!(":g{k}"),
         };
     }
@@ -91,6 +94,7 @@ fn binds(m: &Module, id: FuncId, inputs: &[Input], order: &[FuncId]) -> Binds {
                         Some(Input::Picture { place }) => Some(Bound::Picture(*place)),
                         Some(Input::Shadow { place }) => Some(Bound::Shadow(*place)),
                         Some(Input::Numbers { place }) => Some(Bound::Numbers(*place)),
+                        Some(Input::Buffer { place, .. }) => Some(Bound::Buffer(*place)),
                         Some(Input::Given) => Some(Bound::Given(0)),
                         _ => None,
                     },
@@ -106,6 +110,46 @@ fn binds(m: &Module, id: FuncId, inputs: &[Input], order: &[FuncId]) -> Binds {
         }
     }
     all
+}
+
+fn forget_what_is_written(m: &Module, id: FuncId, inputs: &[Input], order: &[FuncId], binds: &mut Binds) {
+    let mut written: Vec<Option<u32>> = vec![];
+    for h in order {
+        let Some(f) = &m.bodies[*h] else { continue };
+        let mut note = |mut p: Value| {
+            while let Some(Inst::Addr { base, .. }) = f.def_inst(p) {
+                p = base;
+            }
+            written.extend(match f.values[p].def {
+                Def::Param(Function::ENTRY, j) if *h == id => match inputs.get(j as usize) {
+                    Some(Input::Buffer { place, .. }) => Some(Some(*place)),
+                    _ => None,
+                },
+                Def::Param(Function::ENTRY, j) => match binds.get(&(*h, j as usize)).copied().flatten() {
+                    Some(Bound::Buffer(place)) => Some(Some(place)),
+                    Some(_) => None,
+                    None => Some(None),
+                },
+                Def::Inst(..) if matches!(f.def_inst(p), Some(Inst::SlotAddr(..) | Inst::GlobalAddr(..))) => None,
+                _ => Some(None),
+            });
+        };
+        for i in f.blocks.iter().flat_map(|b| &b.insts) {
+            match f.insts[*i].op {
+                Inst::Load(..) => {}
+                Inst::Call(Callee::Func(g), _) if m.bodies[g].is_some() || READS.contains(&&m.decls[g].name[..]) || calculates(&m.decls[g].name) => {}
+                Inst::MemCopy(p, ..) | Inst::MemMove(p, ..) | Inst::MemSet(p, ..) | Inst::Store(_, p, ..) => note(p),
+                op if op.has_effect() => f.operands(&op, |v| {
+                    if f.ty(v).is_ptr() {
+                        note(v);
+                    }
+                }),
+                _ => {}
+            }
+        }
+    }
+    let is_written = |place: u32| written.iter().any(|w| w.is_none_or(|w| w == place));
+    binds.values_mut().filter(|b| matches!(b, Some(Bound::Buffer(place)) if is_written(*place))).for_each(|b| *b = None);
 }
 
 fn words(ty: Type) -> Option<(Type, usize)> {
@@ -419,7 +463,8 @@ fn size_of(f: &Function) -> usize {
 pub fn leave_apart(m: &mut Module, id: FuncId, inputs: &[Input], told: Told, to: Tongue, tells: bool) -> Vec<(FuncId, Function, usize)> {
     let (mut times, mut order) = (FxHashMap::default(), vec![]);
     reached(m, id, &mut times, &mut order);
-    let binds = binds(m, id, inputs, &order);
+    let mut binds = binds(m, id, inputs, &order);
+    forget_what_is_written(m, id, inputs, &order, &mut binds);
     let mut kept: Vec<(FuncId, Function, usize)> = vec![];
     for g in order {
         let copies = times.get(&g).copied().unwrap_or(0);
@@ -480,7 +525,7 @@ pub fn leave_apart(m: &mut Module, id: FuncId, inputs: &[Input], told: Told, to:
                 _ => continue,
             }
         }
-        if !may_stand_apart(&ready.module, ready.function()) || written(&ready, &name, to, &numbers_of(&ready.own)).is_err() {
+        if !may_stand_apart(&ready.module, ready.function()) || written(&ready, &name, to, &numbers_of(&ready.own), inputs, &vec![]).is_err() {
             continue;
         }
         let f = own.bodies[g].take().unwrap();
@@ -560,7 +605,7 @@ fn numbers_of(own: &[(u32, Ready)]) -> Numbers {
     own.iter().map(|(k, r)| (*k, only_numbers(r.function()))).collect()
 }
 
-fn written(ready: &Ready, name: &str, to: Tongue, numbers: &Numbers) -> Result<(String, Helps), Refusal> {
+fn face_of(ready: &Ready, name: &str, all: &[Input]) -> Interface {
     let f = ready.function();
     let (mut bound, mut k) = (bound_to(name), 0);
     let inputs = f.sig.params.iter().map(|p| {
@@ -569,23 +614,28 @@ fn written(ready: &Ready, name: &str, to: Tongue, numbers: &Numbers) -> Result<(
                 Bound::Picture(place) => Input::Picture { place },
                 Bound::Shadow(place) => Input::Shadow { place },
                 Bound::Numbers(place) => Input::Numbers { place },
+                Bound::Buffer(place) => Input::Buffer { place, access: Access::Reads, size: all.iter().find_map(|i| if let Input::Buffer { place: own, size, .. } = i { (*own == place).then_some(*size) } else { None }).unwrap_or(0) },
                 Bound::Given(at) => Input::Lent(at),
             };
         }
         k += 1;
         Input::Own(k - 1)
     }).collect();
-    let face = Interface { stage: Stage::Own, group: 0, down: 0, inputs, outputs: vec![], given: 0, given_at: 0, count_at: None, trouble: None };
+    Interface { stage: Stage::Own, group: 0, down: 0, inputs, outputs: vec![], given: 0, given_at: 0, count_at: None, trouble: None }
+}
+
+fn written(ready: &Ready, name: &str, to: Tongue, numbers: &Numbers, inputs: &[Input], reads: &Reads) -> Result<(String, Helps), Refusal> {
+    let f = ready.function();
+    let face = face_of(ready, name, inputs);
     let tree = tree::tree(f);
     if tree::depth(&tree.steps) > crate::DEEPEST_IN_BROWSERS / 2 {
         return Err(Refusal { message: "is too deep".into(), span: Span::NONE });
     }
-    let s = Shader::new(&ready.module, f, &face, tree, &text::repeats, true, to == Tongue::Metal)?;
+    let s = Shader::new(&ready.module, f, &face, tree, &text::repeats, true, to == Tongue::Metal, reads)?;
     text::print_own(&s, to, name, numbers)
 }
 
-pub fn all_written(own: &[(u32, Ready)], main: &Ready, to: Tongue) -> Result<(String, Helps, Numbers), Refusal> {
-    let numbers = numbers_of(own);
+fn wanted<'a>(own: &'a [(u32, Ready)], main: &Ready) -> Vec<&'a Ready> {
     let mut wanted = vec![];
     let note = |r: &Ready, wanted: &mut Vec<u32>| {
         let f = r.function();
@@ -601,9 +651,33 @@ pub fn all_written(own: &[(u32, Ready)], main: &Ready, to: Tongue) -> Result<(St
             note(r, &mut wanted);
         }
     }
+    own.iter().filter(|(k, _)| wanted.contains(k)).map(|(_, r)| r).collect()
+}
+
+pub fn reads(own: &[(u32, Ready)], main: &Ready, to: Tongue, inputs: &[Input]) -> Result<Reads, Refusal> {
+    let mut all: Reads = vec![];
+    for r in wanted(own, main) {
+        let name = &r.module.decls[FuncId(0)].name;
+        if !bound_to(name).any(|b| matches!(b, Bound::Buffer(_))) {
+            continue;
+        }
+        let face = face_of(r, name, inputs);
+        let s = Shader::new(&r.module, r.function(), &face, tree::tree(r.function()), &text::repeats, true, to == Tongue::Metal, &vec![])?;
+        for (place, more) in s.reads {
+            match all.iter_mut().find(|x| x.0 == place) {
+                Some(x) => x.1.extend(more),
+                None => all.push((place, more)),
+            }
+        }
+    }
+    Ok(all)
+}
+
+pub fn all_written(own: &[(u32, Ready)], main: &Ready, to: Tongue, inputs: &[Input], reads: &Reads) -> Result<(String, Helps, Numbers), Refusal> {
+    let numbers = numbers_of(own);
     let (mut out, mut helps) = (String::new(), Helps::default());
-    for (_, r) in own.iter().filter(|(k, _)| wanted.contains(k)) {
-        let (text, own) = written(r, &r.module.decls[FuncId(0)].name, to, &numbers)?;
+    for r in wanted(own, main) {
+        let (text, own) = written(r, &r.module.decls[FuncId(0)].name, to, &numbers, inputs, reads)?;
         out.push_str(&text);
         helps.join(own);
     }

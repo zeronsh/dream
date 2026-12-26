@@ -92,6 +92,8 @@ pub struct Seat {
     pub ty: Type,
 }
 
+pub type Reads = Vec<(u32, Vec<(At, Type)>)>;
+
 pub struct Shader<'a> {
     pub m: &'a Module,
     pub f: &'a Function,
@@ -106,6 +108,7 @@ pub struct Shader<'a> {
     pub seen_out: Vec<Seat>,
     pub targets: Vec<Seat>,
     pub whole: sure::Whole,
+    pub reads: Reads,
 }
 
 const DEEPEST: u32 = 20;
@@ -115,10 +118,10 @@ pub fn writes(op: &Inst) -> bool {
 }
 
 impl<'a> Shader<'a> {
-    pub fn new(m: &'a Module, f: &'a Function, face: &'a Interface, tree: Tree, repeats: &dyn Fn(&Inst) -> bool, inlines: bool, packs: bool) -> Result<Shader<'a>, Refusal> {
+    pub fn new(m: &'a Module, f: &'a Function, face: &'a Interface, tree: Tree, repeats: &dyn Fn(&Inst) -> bool, inlines: bool, packs: bool, by_others: &Reads) -> Result<Shader<'a>, Refusal> {
         let n = f.values.len();
-        let mut s = Shader { m, f, face, tree, how: IndexVec::from_elem(How::Unused, n), at: IndexVec::from_elem(None, n), homes: vec![], wholes: vec![], whole_of: FxHashMap::default(), seen_in: vec![], seen_out: vec![], targets: vec![], whole: sure::whole(m, f) };
-        s.addresses(packs, inlines)?;
+        let mut s = Shader { m, f, face, tree, how: IndexVec::from_elem(How::Unused, n), at: IndexVec::from_elem(None, n), homes: vec![], wholes: vec![], whole_of: FxHashMap::default(), seen_in: vec![], seen_out: vec![], targets: vec![], whole: sure::whole(m, f), reads: vec![] };
+        s.addresses(packs, inlines, by_others)?;
         s.uses(repeats, inlines);
         s.scopes();
         s.seats();
@@ -150,7 +153,7 @@ impl<'a> Shader<'a> {
             },
         }
     }
-    fn addresses(&mut self, packs: bool, joins_shared: bool) -> Result<(), Refusal> {
+    fn addresses(&mut self, packs: bool, joins_shared: bool, by_others: &Reads) -> Result<(), Refusal> {
         let f = self.f;
         let mut found: Vec<(Home, Vec<(At, Type)>)> = vec![];
         for b in f.blocks.iter() {
@@ -174,6 +177,14 @@ impl<'a> Shader<'a> {
                 }
             }
         }
+        for (place, more) in by_others {
+            match found.iter_mut().find(|h| h.0 == Home::Buffer(*place)) {
+                Some(h) if self.face.stage == Stage::Own => h.1.clone_from(more),
+                Some(h) => h.1.extend(more),
+                None => found.push((Home::Buffer(*place), more.clone())),
+            }
+        }
+        self.reads = found.iter().filter_map(|(h, all)| if let Home::Buffer(place) = h { Some((*place, all.clone())) } else { None }).collect();
         found.sort_by_key(|v| v.0);
         self.homes = found
             .into_iter()
