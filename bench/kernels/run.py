@@ -3,8 +3,8 @@ import argparse, concurrent.futures, contextlib, glob, math, os, pathlib, platfo
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 MACOS = sys.platform == "darwin"
-LANGUAGES = ["dream", "clang", "rustc"] if MACOS else ["native", "clang", "rustc", "dream", "avx2", "rust3"]
-PAIRS = [("dream", "clang"), ("dream", "rustc")] if MACOS else [("native", "clang"), ("native", "rustc"), ("dream", "avx2"), ("dream", "rust3")]
+LANGUAGES = ["dream", "clang", "rustc"] if MACOS else ["native", "clang", "gcc", "rustc", "dream", "avx2", "gcc3", "rust3"]
+PAIRS = [("dream", "clang"), ("dream", "rustc")] if MACOS else [("native", "clang"), ("native", "gcc"), ("native", "rustc"), ("dream", "avx2"), ("dream", "gcc3"), ("dream", "rust3")]
 CPU = "-mcpu=native" if platform.machine() == "arm64" else "-march=native"
 
 
@@ -35,6 +35,8 @@ def compile_all(groups, out, dream):
             [dream, "build", "--release", "--no-cache", "--cpu=native", f"{g}.dream", "-o", f"{out}/{g}-native"],
             ["clang", "-O3", CPU, "-ffp-contract=off", f"{g}.c", "-o", f"{out}/{g}-clang"],
             ["clang", "-O3", "-march=x86-64-v3", "-ffp-contract=off", f"{g}.c", "-o", f"{out}/{g}-avx2"],
+            ["gcc", "-O3", "-march=native", "-ffp-contract=off", f"{g}.c", "-lm", "-o", f"{out}/{g}-gcc"],
+            ["gcc", "-O3", "-march=x86-64-v3", "-ffp-contract=off", f"{g}.c", "-lm", "-o", f"{out}/{g}-gcc3"],
             ["rustc", "--edition", "2024", "-O", "-Ctarget-cpu=native", "--crate-name", f"{g}_native", f"{g}.rs", "-o", f"{out}/{g}-rustc"],
             ["rustc", "--edition", "2024", "-O", "-Ctarget-cpu=x86-64-v3", "--crate-name", f"{g}_v3", f"{g}.rs", "-o", f"{out}/{g}-rust3"],
         ]
