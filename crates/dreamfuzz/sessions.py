@@ -174,6 +174,8 @@ class Server:
         self.tell("textDocument/didOpen", self.about(name, languageId="dream", version=1, text=text))
 
     def workers(self):
+        if not pathlib.Path("/proc/self/task").exists():
+            return [int(child) for child in subprocess.run(["pgrep", "-P", str(self.process.pid)], capture_output=True, text=True).stdout.split()]
         found = []
         for task in pathlib.Path(f"/proc/{self.process.pid}/task").glob("*/children"):
             try:
