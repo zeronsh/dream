@@ -108,6 +108,8 @@ const BROKEN: &[(&str, &str, &str)] = &[
     ("way.dream", "steps[steps.len - 1].m == m &&", "steps[steps.len - 1].m != m &&"),
 ];
 
+const SEEN_IN_THEIR_FILE: [&str; 8] = ["lanes.dream", "lines.dream", "look.dream", "names.dream", "parts.dream", "pool.dream", "reach.dream", "turn.dream"];
+
 #[test]
 fn a_mistake_in_the_engine_is_not_proven() {
     let place = |name: &str| place("mistakes").join(name);
@@ -115,10 +117,10 @@ fn a_mistake_in_the_engine_is_not_proven() {
     let _ = std::fs::remove_dir_all(place(""));
     copy_all(&example(), &right);
     let store = place("store");
-    let check = |folder: &Path| compiler(&["check", "--cache", store.to_str().unwrap()], &folder.join("layout.dream"));
+    let check = |program: PathBuf| compiler(&["check", "--cache", store.to_str().unwrap()], &program);
     let ((passed, told), executed) = counted(|| {
         let _ = std::fs::remove_dir_all(&store);
-        check(&right)
+        check(right.join("layout.dream"))
     });
     assert!(passed, "{told}");
     println!("{executed:?} instructions of {MOST_INSTRUCTIONS}");
@@ -130,7 +132,7 @@ fn a_mistake_in_the_engine_is_not_proven() {
         let text = std::fs::read_to_string(folder.join(file)).unwrap();
         assert!(text.contains(from), "the example has changed: {from}");
         std::fs::write(folder.join(file), text.replacen(from, to, 1)).unwrap();
-        let (passed, told) = check(&folder);
+        let (passed, told) = check(folder.join(if SEEN_IN_THEIR_FILE.contains(&file) { file } else { "layout.dream" }));
         (passed || !told.contains("error E07")).then(|| format!("{from}\n->\n{to}\n{told}"))
     });
     let wrong: Vec<String> = wrong.into_iter().flatten().collect();
