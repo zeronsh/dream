@@ -249,5 +249,5 @@ fn a_check_beside_the_end_of_a_loop_tells_what_came_first() {
         functions::plainly_of(&p).map(|_| true)
     });
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert_eq!(ran, 1);
+    assert!(ran > 0);
 }

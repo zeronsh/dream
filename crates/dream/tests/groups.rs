@@ -211,8 +211,11 @@ fn metal_goes_on_leaves_and_returns_where_it_happens() {
     let count = |text: &str, part: &str| text.matches(part).count();
     let within = &grid[0][grid[0].find("while (true)").unwrap()..];
     assert_eq!((count(within, "b0[index] = "), count(within, " + 1u;\n      return;")), (2, 1), "{within}");
-    let asked = within.split_once("127u;").and_then(|x| x.1.split_once("if (")).unwrap_or_else(|| panic!("whether a place lies outside is asked alone:\n{within}")).1;
-    assert!(asked.split_once('{').unwrap().0.contains(" | "), "the check of the list is not asked with it:\n{within}");
+    let lines: Vec<&str> = within.lines().map(str::trim).collect();
+    let at = lines.iter().position(|l| l.contains("> 127u) | (")).unwrap_or_else(|| panic!("the check of the list is not asked with the edge:\n{within}"));
+    let place = lines[at].strip_prefix("if (((").and_then(|l| l.split_once(") > 127u")).unwrap_or_else(|| panic!("the edge has a name:\n{within}")).0;
+    let wanted = [format!("if (({place}) <= 127u) {{"), "atomic_store_explicit(trouble, 2u, memory_order_relaxed);".into(), "return;".into(), "}".into(), "break;".into()];
+    assert_eq!(lines[at + 1..][..5], wanted, "{within}");
     assert_eq!(count(tree, "continue;"), 1, "{tree}");
     assert_eq!((count(gathered, "way0 = 1u;"), count(gathered, "if (way0 == 1u) {")), (1, 1), "a way out below many conditions is told behind them:\n{gathered}");
 }
