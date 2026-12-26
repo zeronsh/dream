@@ -12,3 +12,6 @@ rustflags = ["-Crelocation-model=static"]
 
 [env]
 DREAM_WAITS_FOR_STD = "1"
+
+[alias]
+round = "run -q -p round --"

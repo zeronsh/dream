@@ -1,0 +1,174 @@
+use crate::children::Running;
+use crate::cores::{self, Cores};
+use crate::parts::Part;
+use crate::times::{Times, Took};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const SHARES_OF_A_ROUND: f64 = 4.0;
+const MOST_CORES_OF_A_PART: usize = 8;
+const LEAST_LIMIT: f64 = 900.0;
+const LIMIT_OF_UNKNOWN: f64 = 3600.0;
+const RUNS_TWO_AT_ONCE: &str = "dream.fuzzing";
+const TIMES_AS_LONG: f64 = 5.0;
+const LOOKS_EVERY: Duration = Duration::from_millis(10);
+
+pub struct Done {
+    pub part: Part,
+    pub how: Result<(), String>,
+    pub took: Took,
+    pub red: Vec<String>,
+    pub ignored: usize,
+    pub skipped: BTreeSet<String>,
+    pub tests: Vec<(String, f64)>,
+    pub log: PathBuf,
+}
+
+pub fn share(part: &Part, times: &Times, all_cores: usize, all_work: f64) -> usize {
+    let goal = (all_work / all_cores as f64 / SHARES_OF_A_ROUND).max(1.0);
+    let wanted = (part.work / goal).ceil() as usize;
+    let useful = times.parts.get(&part.name).filter(|t| t.lasted > 1.0).map_or(MOST_CORES_OF_A_PART, |t| {
+        let busy = t.worked / t.lasted;
+        if busy < t.cores as f64 * 0.7 { busy.ceil() as usize } else { t.cores * 2 }
+    });
+    let least = if part.program.name == RUNS_TWO_AT_ONCE { 2.min(all_cores) } else { 1 };
+    wanted.min(useful).clamp(least, MOST_CORES_OF_A_PART.min(all_cores))
+}
+
+fn command_of(part: &Part, tests: Option<&BTreeSet<String>>, cores: &[usize], log: &Path) -> std::io::Result<Command> {
+    let mut command = Command::new(&part.program.file);
+    let threads = cores.len().max(2).to_string();
+    command.args(["--test-threads", &threads, "-Zunstable-options", "--report-time"]);
+    match tests {
+        Some(some) => _ = command.arg("--exact").args(some),
+        None if !part.is_whole => _ = command.arg("--exact").args(&part.tests),
+        None => {}
+    }
+    let file = std::fs::File::create(log)?;
+    command.stdin(Stdio::null()).stdout(file.try_clone()?).stderr(file).current_dir(&part.program.folder).env("CARGO_MANIFEST_DIR", &part.program.folder).env("RUSTC_BOOTSTRAP", "1");
+    cores::stay_on(&mut command, cores);
+    Ok(command)
+}
+
+pub fn read(said: &str, tests: &BTreeSet<String>) -> (BTreeSet<String>, usize, Vec<(String, f64)>) {
+    let mut missing = tests.clone();
+    let (mut ignored, mut times) = (0, vec![]);
+    for line in said.lines() {
+        let Some((name, how)) = line.strip_prefix("test ").and_then(|l| l.split_once(" ... ")) else { continue };
+        let name = name.split(" - should panic").next().unwrap_or(name);
+        if how.starts_with("ignored") {
+            ignored += 1;
+        } else if !how.starts_with("ok") {
+            continue;
+        }
+        missing.remove(name);
+        if let Some(seconds) = how.split_once('<').and_then(|t| t.1.strip_suffix("s>")?.parse().ok()) {
+            times.push((name.to_owned(), seconds));
+        }
+    }
+    (missing, ignored, times)
+}
+
+pub struct Round<'a> {
+    pub logs: PathBuf,
+    pub times: &'a Times,
+    pub limit: Option<f64>,
+    pub until: Option<f64>,
+}
+
+struct Seat {
+    part: Part,
+    tests: BTreeSet<String>,
+    cores: Vec<usize>,
+    running: Running,
+    log: PathBuf,
+}
+
+impl Round<'_> {
+    fn limit(&self, part: &Part) -> Duration {
+        let known = self.times.parts.get(&part.name).map_or(LIMIT_OF_UNKNOWN, |t| (t.worked.max(t.lasted) * TIMES_AS_LONG).max(LEAST_LIMIT));
+        Duration::from_secs_f64(self.limit.unwrap_or(known))
+    }
+
+    fn seat(&self, part: Part, only: Option<BTreeSet<String>>, cores: Vec<usize>, suffix: &str) -> Result<Seat, String> {
+        let log = self.logs.join(format!("{}{suffix}", part.name.replace(['/', ':', '<', '>'], "_")));
+        let running = command_of(&part, only.as_ref(), &cores, &log).and_then(|c| Running::start(c, self.limit(&part)));
+        let running = running.map_err(|e| format!("{} does not start: {e}", part.name))?;
+        let tests = only.unwrap_or_else(|| part.tests.iter().cloned().collect());
+        Ok(Seat { part, tests, cores, running, log })
+    }
+
+    pub fn together(&self, mut parts: Vec<Part>, mut cores: Cores, began: Instant, left_out: &mut Vec<String>, mut tell: impl FnMut(&Done)) -> Result<Vec<Done>, String> {
+        let (all_cores, all_work) = (cores.free(), parts.iter().map(|p| p.work).sum());
+        let mut shares: Vec<usize> = parts.iter().map(|p| share(p, self.times, all_cores, all_work)).collect();
+        let mut order: Vec<usize> = (0..parts.len()).collect();
+        if self.until.is_none() {
+            order.sort_by(|a, b| (parts[*b].work / shares[*b] as f64).total_cmp(&(parts[*a].work / shares[*a] as f64)));
+        }
+        parts = order.iter().map(|i| parts[*i].clone()).collect();
+        shares = order.iter().map(|i| shares[*i]).collect();
+        let (mut seats, mut done): (Vec<Seat>, Vec<Done>) = (vec![], vec![]);
+        while !parts.is_empty() || !seats.is_empty() {
+            if self.until.is_some_and(|s| began.elapsed().as_secs_f64() > s) {
+                left_out.extend(parts.drain(..).map(|p| format!("{} (no time)", p.name)));
+                shares.clear();
+            }
+            while let Some(next) = shares.iter().position(|s| *s <= cores.free()).filter(|_| cores.free() > 0) {
+                let (part, share) = (parts.remove(next), shares.remove(next));
+                seats.push(self.seat(part, None, cores.take(share), "")?);
+            }
+            std::thread::sleep(LOOKS_EVERY);
+            let mut i = 0;
+            while i < seats.len() {
+                let lasted = seats[i].running.seconds();
+                let Some(ended) = seats[i].running.ended() else {
+                    i += 1;
+                    continue;
+                };
+                let seat = seats.swap_remove(i);
+                let ended = finish(&seat, ended.how, Took { worked: ended.worked, lasted, cores: seat.cores.len() });
+                cores.give_back(seat.cores);
+                tell(&ended);
+                done.push(ended);
+            }
+        }
+        Ok(done)
+    }
+
+    pub fn alone(&self, part: &Part, only: Option<BTreeSet<String>>, cores: Vec<usize>, suffix: &str) -> Result<Done, String> {
+        let mut seat = self.seat(part.clone(), only, cores, suffix)?;
+        loop {
+            std::thread::sleep(LOOKS_EVERY);
+            let lasted = seat.running.seconds();
+            if let Some(ended) = seat.running.ended() {
+                return Ok(finish(&seat, ended.how, Took { worked: ended.worked, lasted, cores: seat.cores.len() }));
+            }
+        }
+    }
+}
+
+fn finish(seat: &Seat, how: Result<(), String>, took: Took) -> Done {
+    let said = String::from_utf8_lossy(&std::fs::read(&seat.log).unwrap_or_default()).into_owned();
+    let (missing, ignored, tests) = read(&said, &seat.tests);
+    let how = if how.is_ok() && !missing.is_empty() { Err(format!("ended without {} of its tests", missing.len())) } else { how };
+    let red = if how.is_ok() { vec![] } else { missing.into_iter().collect() };
+    let skipped = said.lines().filter_map(|l| l.strip_prefix("SKIPPED: ").or(l.starts_with("NOT MEASURED: ").then_some(l))).map(str::to_owned).collect();
+    Done { part: seat.part.clone(), how, took, red, ignored, skipped, tests, log: seat.log.clone() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_program_said_is_read() {
+        let tests: BTreeSet<String> = ["a", "b::c", "d", "e"].map(str::to_owned).into();
+        let said = "\nrunning 4 tests\ntest a ... ok <1.250s>\ntest b::c - should panic ... ok <0.001s>\ntest d ... FAILED <3.000s>\ntest e ... ignored, long\n";
+        let (red, ignored, times) = read(said, &tests);
+        assert_eq!((red.into_iter().collect::<Vec<_>>(), ignored), (vec!["d".to_owned()], 1));
+        assert_eq!(times, [("a".to_owned(), 1.25), ("b::c".to_owned(), 0.001)]);
+        assert_eq!(read("test a ... ok\n", &tests).0.len(), 3);
+    }
+}
