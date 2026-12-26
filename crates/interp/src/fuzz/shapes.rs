@@ -1212,9 +1212,21 @@ impl Gen<'_> {
         let mut held = 0;
         for _ in 0..1 + self.r.below(6) {
             let ty = s.vec(lanes);
-            v = match self.r.below(12) {
+            v = match self.r.below(14) {
+                12 | 13 => {
+                    let ends = [0.0, 0.0, 1.0, -1.0, 0.5, 255.0, exact - 1.0];
+                    let (k, c) = (self.r.pick(&ends), self.r.pick(&ends));
+                    let (k, c) = (self.float_const(ty, k), self.float_const(ty, c));
+                    let (x, y) = if self.r.chance(50) { (c, v) } else { (v, c) };
+                    let below = self.raw(Inst::Fcmp(Fcc::Lt, x, y));
+                    let op = self.r.pick(&[BinOp::FMin, BinOp::FMax]);
+                    let inner = if self.r.chance(80) { Inst::Bin(op, k, v) } else { Inst::Bin(op, v, k) };
+                    let inner = self.raw(inner);
+                    let (a, b) = if self.r.chance(80) { (inner, c) } else { (c, inner) };
+                    self.raw(Inst::Select(below, a, b))
+                }
                 0..=2 => {
-                    let op = self.r.pick(&[UnOp::FNeg, UnOp::FAbs, UnOp::FFloor, UnOp::FCeil, UnOp::FTrunc, UnOp::FRound]);
+                    let op = self.r.pick(&[UnOp::FNeg, UnOp::FAbs, UnOp::FFloor, UnOp::FCeil, UnOp::FTrunc, UnOp::FRound, UnOp::FSqrt]);
                     self.raw(Inst::Un(op, v))
                 }
                 3 => {
@@ -1233,7 +1245,7 @@ impl Gen<'_> {
                         6 | 7 => near,
                         _ => self.r.pick(&[1e30, -1e30, edge * 1.0001]),
                     };
-                    let op = if k < 6 { self.r.pick(&[BinOp::FAdd, BinOp::FSub, BinOp::FMul]) } else { [BinOp::FMax, BinOp::FMin][held] };
+                    let op = if k < 6 { self.r.pick(&[BinOp::FAdd, BinOp::FSub, BinOp::FMul, BinOp::FMul, BinOp::FDiv]) } else { [BinOp::FMax, BinOp::FMin][held] };
                     let c = self.float_const(ty, c);
                     let (a, b) = if self.r.chance(50) { (v, c) } else { (c, v) };
                     self.raw(Inst::Bin(op, a, b))

@@ -865,3 +865,45 @@ fn a_lane_of_memory_is_given_to_each_by_the_operation_itself() {
         }
     }
 }
+
+#[test]
+fn a_limit_takes_what_is_no_number_only_where_nothing_shows_it() {
+    const NUMBERS: [f64; 16] = [f64::NAN, -0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.5, -0.5, -1.0, -3.5, 255.0, 1e20, -1e20, f64::INFINITY, f64::NEG_INFINITY];
+    const LIMITS: [(f64, f64); 6] = [(0.0, 1.0), (-0.0, 1.0), (0.5, 255.0), (-1.0, 1.0), (-255.0, 0.0), (1.0, 0.0)];
+    let hex = |one: &str, x: f64| if one == "f32" { format!("{:#x}", (x as f32).to_bits()) } else { format!("{:#x}", x.to_bits()) };
+    for (one, size) in [("f32", 4), ("f64", 8)] {
+        let bytes: Vec<u8> = NUMBERS.iter().flat_map(|x| if size == 4 { (*x as f32).to_le_bytes().to_vec() } else { x.to_le_bytes().to_vec() }).collect();
+        for lanes in [1, 16 / size, 32 / size] {
+            let (ty, ints) = if lanes == 1 { (one.to_owned(), "i32".to_owned()) } else { (format!("{one}x{lanes}"), format!("i32x{lanes}")) };
+            for (low, high) in LIMITS {
+                for (scale, more) in [(255.0, 0.5), (255.0, -0.5), (1.0, 0.0), (-3.0, 0.75), (1.0, 1.0)] {
+                    for form in ["limits", "low by hand", "high by hand"] {
+                        let clamped = match form {
+                            "limits" => "  v20 = fmax v11, v4\n  v21 = fmin v12, v20\n",
+                            "low by hand" => "  v22 = fcmp.olt v11, v4\n  v20 = fmin v12, v4\n  v21 = select v22, v20, v11\n",
+                            _ => "  v22 = fcmp.olt v4, v12\n  v20 = fmax v11, v4\n  v21 = select v22, v20, v12\n",
+                        };
+                        let mut text = format!("func @main(v0: ptr) -> i64 export {{\nb0:\n");
+                        let numbers = [low, high, scale, more];
+                        for (k, x) in numbers.iter().enumerate() {
+                            text += &if lanes == 1 { format!("  v{} = fconst.{one} {}\n", 11 + k, hex(one, *x)) } else { format!("  v{} = fconst.{one} {}\n  v{} = splat.{ty} v{}\n", 31 + k, hex(one, *x), 11 + k, 31 + k) };
+                        }
+                        text += &format!("  jump b1\nb1:\n  v4 = load.{ty} v0 + AT align 1\n{clamped}  v23 = fmul v21, v13\n  v24 = fadd v23, v14\n  v25 = fptosi.{ints} v24\n  store v25, v0 + 128 align 1\n  v26 = iconst.i64 0\n  ret v26\n}}\n");
+                        for at in 0..NUMBERS.len() / lanes {
+                            let text = text.replace("AT", &(at * lanes * size).to_string());
+                            let m = parse_module(&text).unwrap_or_else(|e| panic!("{e:?}\n{text}"));
+                            let mut better = m.clone();
+                            dream_opt::optimize(&mut better, &common::options());
+                            for m in [m, better] {
+                                let id = m.find("main").unwrap();
+                                let mut memory = bytes.clone();
+                                memory.resize(256, 0);
+                                common::agree(m, id, memory).unwrap_or_else(|e| panic!("{ty} {low} {high} {scale} {more} {form} {at}: {e}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -15,7 +15,7 @@ impl Span {
     pub fn cut(self, o: Span) -> Span {
         Span { lo: self.lo.max(o.lo), hi: self.hi.min(o.hi), nan: self.nan && o.nan }
     }
-    fn exact(c: f64) -> Span {
+    pub fn exact(c: f64) -> Span {
         if c.is_nan() { Span::ANY } else { Span { lo: c, hi: c, nan: false } }
     }
     pub fn join(self, o: Span) -> Span {
@@ -99,6 +99,19 @@ pub fn within(f: &Function, v: Value, depth: u32, told: &dyn Fn(Value, u32) -> O
                 }
             };
             Span::of(&[with(x.lo, y.lo), with(x.lo, y.hi), with(x.hi, y.lo), with(x.hi, y.hi)], x.nan || y.nan)
+        }
+        Inst::Bin(BinOp::FDiv, x, y) => {
+            let (x, y) = (at(x), at(y));
+            if !x.bounded() || !y.bounded() || y.lo <= 0.0 && y.hi >= 0.0 {
+                return Span::ANY;
+            }
+            let with = |a: f64, b: f64| if single { (a as f32 / b as f32) as f64 } else { a / b };
+            Span::of(&[with(x.lo, y.lo), with(x.lo, y.hi), with(x.hi, y.lo), with(x.hi, y.hi)], x.nan || y.nan)
+        }
+        Inst::Un(UnOp::FSqrt, x) => {
+            let x = at(x);
+            let root = |x: f64| if single { (x.max(0.0) as f32).sqrt() as f64 } else { x.max(0.0).sqrt() };
+            Span { lo: root(x.lo), hi: root(x.hi), nan: x.nan || x.lo < 0.0 }
         }
         Inst::Un(o @ (UnOp::FNeg | UnOp::FAbs | UnOp::FFloor | UnOp::FCeil | UnOp::FTrunc | UnOp::FRound), x) => {
             let x = at(x);

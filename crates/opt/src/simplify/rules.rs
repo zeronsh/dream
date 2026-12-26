@@ -1535,8 +1535,51 @@ impl Simplifier<'_> {
                 _ => None,
             },
             FpToUi if to.scalar_bits() >= 32 && floats::span(&self.f, a).holds(true, to.scalar_bits()) && floats::span(&self.f, a).lo > -1.0 => Some(self.cast(FpToSi, to, a)),
-            FpExt | FpToSi | FpToUi | Bitcast => None,
+            FpToSi | FpToUi => {
+                let x = self.with_a_limit_for_nan(o == FpToSi, to, a)?;
+                Some(self.cast(o, to, x))
+            }
+            FpExt | Bitcast => None,
         }
+    }
+
+    fn with_a_limit_for_nan(&mut self, signed: bool, to: Type, whole: Value) -> Option<Value> {
+        use BinOp::*;
+        const MOST_STEPS: usize = 8;
+        let is_zero_from = |s: &Self, at: Value, k: Value| {
+            let limit = floats::Span::exact(floats::of_bits(s.f.ty(k), s.kf(k).unwrap()));
+            floats::within(&s.f, whole, floats::DEPTH, &|v, _| (v == at).then_some(limit)).whole(signed, to.scalar_bits()) == Some((0, 0))
+        };
+        let mut above: Vec<(Inst, Value)> = vec![];
+        let mut at = whole;
+        while above.len() < MOST_STEPS {
+            let op = self.def(at);
+            let next = match op {
+                Inst::Bin(FMin | FMax, k, x) if self.kf(k).is_some() => {
+                    if is_zero_from(self, at, k) && floats::span(&self.f, x).nan {
+                        let Inst::Bin(o, ..) = op else { unreachable!() };
+                        let mut now = self.bin(o, x, k);
+                        for (op, from) in above.into_iter().rev() {
+                            let next = |v: Value| if v == from { now } else { v };
+                            now = match op {
+                                Inst::Bin(o, x, y) => self.bin(o, next(x), next(y)),
+                                Inst::Un(o, _) => self.un(o, now),
+                                _ => unreachable!(),
+                            };
+                        }
+                        return Some(now);
+                    }
+                    x
+                }
+                Inst::Bin(FAdd | FSub | FMul, x, k) if self.kf(k).is_some() => x,
+                Inst::Bin(FAdd | FSub | FMul, k, x) if self.kf(k).is_some() => x,
+                Inst::Un(UnOp::FNeg | UnOp::FAbs | UnOp::FFloor | UnOp::FCeil | UnOp::FTrunc | UnOp::FRound, x) => x,
+                _ => return None,
+            };
+            above.push((op, next));
+            at = next;
+        }
+        None
     }
 
     fn distribute(&mut self, o: CastOp, to: Type, p: BinOp, ck: CkOp, x: Value, c: Value) -> Option<Value> {
@@ -1987,6 +2030,12 @@ impl Simplifier<'_> {
         let Inst::Fcmp(Fcc::Lt, x, y) = self.def(c) else { return None };
         let number = |v: Value| self.kf(v).map(|k| if self.f.ty(v).scalar() == Type::F32 { f32::from_bits(k as u32) as f64 } else { f64::from_bits(k) });
         let within = |low: Value, high: Value| number(low).zip(number(high)).is_some_and(|(l, h)| l <= h);
+        let below = |low: Value, high: Value| number(low).zip(number(high)).is_some_and(|(l, h)| l < h);
+        match self.def(a) {
+            Inst::Bin(FMin, k, v) if b == x && v == y && below(x, k) => return Some(self.bin(FMax, a, b)),
+            Inst::Bin(FMax, k, v) if b == y && v == x && below(k, y) => return Some(self.bin(FMin, a, b)),
+            _ => {}
+        }
         match self.def(b) {
             Inst::Bin(FMin, k, v) if a == y && v == x && within(y, k) => Some(self.bin(FMax, a, b)),
             Inst::Bin(FMax, k, v) if a == x && v == y && within(k, x) => Some(self.bin(FMin, a, b)),

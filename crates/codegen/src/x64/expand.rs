@@ -228,14 +228,15 @@ const MOST_TOGETHER: u32 = 8;
 
 fn converts(f: &Function, i: InstId) -> Option<(Type, Type)> {
     match f.insts[i].op {
-        Inst::Cast(CastOp::FpToSi, to, v) if to.is_vector() && to.scalar() == Type::I32 => Some((f.ty(v), to)),
+        Inst::Cast(CastOp::FpToSi, to, v) if to.is_vector() && to.scalar() == Type::I32 && !floats::span(f, v).below(32) => Some((f.ty(v), to)),
         _ => None,
     }
 }
 
 fn check_conversions_together(f: &Function, wide: bool) -> Option<Function> {
     let registers = |f: &Function, i: InstId| f.ty(f.insts[i].first).bytes().div_ceil(if wide { 64 } else { 32 });
-    let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| !d.cold && d.insts.iter().filter(|i| converts(f, **i).is_some()).map(|i| registers(f, *i)).sum::<u32>() > 1).map(|b| b.0).collect();
+    let least = if wide { 1 } else { 2 };
+    let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| !d.cold && d.insts.iter().filter(|i| converts(f, **i).is_some()).map(|i| registers(f, *i)).sum::<u32>() >= least).map(|b| b.0).collect();
     let mut new: Option<Function> = None;
     for b in work {
         let f = new.get_or_insert_with(|| f.clone());
@@ -264,7 +265,7 @@ fn check_conversions_together(f: &Function, wide: bool) -> Option<Function> {
                     waiting.extend(f.insts[i].results());
                 }
             }
-            if count < 2 {
+            if count < least {
                 f.blocks[cur].insts.extend(rest);
                 break;
             }
