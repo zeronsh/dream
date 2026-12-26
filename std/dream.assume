@@ -278,7 +278,9 @@ outside std.sys: listen
 outside std.sys: listxattr
 outside std.sys: lseek
 outside std.sys: mach_host_self
+outside std.sys: mach_port_deallocate
 outside std.sys: mach_task_self
+outside std.sys: mach_thread_self
 outside std.sys: madvise
 outside std.sys: memcpy
 outside std.sys: minherit
@@ -386,6 +388,7 @@ outside std.sys: tcsetattr
 outside std.sys: thr_exit
 outside std.sys: thr_self
 outside std.sys: thr_set_name
+outside std.sys: thread_info
 outside std.sys: uname
 outside std.sys: unlink
 outside std.sys: unlinkat
@@ -403,7 +406,6 @@ outside std.task: call_code
 outside std.task: switch_stack
 outside std.thread: call_addr
 outside std.thread: call_code
-outside std.thread: switch_stack
 outside std.vdso: call_system
 outside std.wasi: fd_allocate@wasi_snapshot_preview1
 outside std.wasi: fd_close@wasi_snapshot_preview1
@@ -3371,7 +3373,6 @@ std.thread.end_later: lasting(int_to_ptr(at), 1)
 std.thread.end_of_thread: Room keeps `aligned_to(at, 4096)` when built
 std.thread.end_of_thread: Room keeps `at == 0 || lasting(int_to_ptr(at), ROOM_WORDS)` when built
 std.thread.enter_thread: aligned(arg - GIVEN_WORD * 8)
-std.thread.enter_thread: aligned_to(ptr_to_int(block), 16) && inside(int_to_ptr(ptr_to_int(block) - 192), 24)
 std.thread.enter_thread: inside(ptr_add(block, i), 1)
 std.thread.enter_thread: ready(ptr_add(prepared, i), 1)
 std.thread.enter_thread: within(block, i)

@@ -21,6 +21,15 @@ fn is_on_the_stack_of_the_system() -> bool
     at < end && at >= end - pthread_get_stacksize_np(pthread_self())
 }
 
+@noinline
+fn fills_its_stack(n: u64) -> u64 {
+    var room = [0u64; 512]
+    for i in 0..512 { room[i] = black_box(n + i as u64) }
+    var sum = 0u64
+    for x in room { sum += x }
+    sum
+}
+
 fn main()
     needs Out, Foreign, Alloc
 {
@@ -37,4 +46,16 @@ fn main()
     var sum = 0u64
     for i in 0..2000u64 { sum += outside(|| i) }
     Out.println("{sum}")
+    var turns = 1u64
+    var right = 0u64
+    for _ in 0..3000 {
+        let all = Lock.new(0u64)
+        threads(|mut group| {
+            for k in 0..3u64 { group.start(|| { let x = fills_its_stack(k); all.change(|mut n| n += x) }) }
+            turns = turns *% 6364136223846793005 +% 1442695040888963407
+            for i in 0..(turns >> 33) % 30000 { black_box(i) }
+        })
+        if all.read(|n| n) == 3 * 130816 + 512 * 3 { right += 1 }
+    }
+    Out.println("ended before and after somebody waited: {right}")
 }

@@ -3,7 +3,7 @@ use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put,
     atomic_store, atomic_sub, black_box, call_addr, call_code, entered_by_c, fn_addr, in_library,
     int_to_ptr, is_associative, on_libc, on_macos, on_wasm, on_windows, pause, publish, size_of,
-    slice_ptr, switch_stack, thread_ptr
+    slice_ptr, thread_ptr
 }
 use std.alloc.{before_a_rest, empty_cache, forget_what_others_kept, share_cache, turn_of_pool}
 use std.crowd
@@ -37,7 +37,6 @@ const CLOCK_WORD: usize = 18
 const CORE_WORD: usize = 221
 const TELLER_WORD: usize = 222
 const PIECE_WORD: usize = 15
-const LEFT_WORD: usize = 20
 const GIVEN_WORD: usize = 24
 const BESIDE_WORD: usize = 27
 const LIBRARY_WORD: usize = 163
@@ -121,20 +120,10 @@ fn enter_thread(arg: usize) -> usize {
         }
         tell_its_library(block, prepared)
     }
-    if on_macos() {
-        let first = sys.prepare_stack(block.address(), 0, 0, fn_addr(work_in_its_room))
-        switch_stack(block.add(LEFT_WORD), first, 0)
-        return 0
-    }
+    sys.know_its_end(block)
     do_what_was_given(block)
+    if on_macos() { sys.give_up_signal_stack() }
     sys.end_thread()
-}
-
-fn work_in_its_room(_: usize) -> usize {
-    let block = thread_ptr()
-    do_what_was_given(block)
-    sys.give_up_signal_stack()
-    switch_stack(block.add(LEFT_WORD + 1), block.add(LEFT_WORD).load(), 0)
 }
 
 @inline
