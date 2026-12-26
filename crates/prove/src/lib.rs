@@ -928,6 +928,8 @@ pub fn prove_and_keep(p: &mut Program, options: Options, asked: Asks<'_>, cache:
     let trusted: Vec<_> = conditions_each(&several, &asking).into_iter().map(|(d, c, reads)| (d, c.assumed, reads)).collect();
     let assumed = trusted.iter().flat_map(|t| &t.1).copied().chain(if p.trusts() { believed(p, &|d| asked(p, d)) } else { vec![] }).collect();
     let mut kept = Kept { trusted, orders: found, summaries: several.summaries(), closures, ..Kept::default() };
+    let worked_out = wide.values.get().map_or(vec![], |v| v.take_worked_out());
+    p.keep_worked_out(worked_out);
     p.unlawful = unlawful;
     let (mut diags, mut assumptions, mut stats) = (vec![], vec![], Stats::default());
     for (d, r, evidence) in results {

@@ -510,6 +510,12 @@ pub struct Constant {
     pub pieces: Vec<Bytes>,
 }
 
+#[derive(Clone, Debug)]
+pub struct WorkedOut {
+    pub constant: Constant,
+    pub reads: reads::Reads,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bytes {
     pub data: Vec<u8>,
@@ -550,6 +556,7 @@ pub struct Program {
     pub std_is_built_in: bool,
     pub left_out: FxHashSet<DefId>,
     pub changeable: Changeable,
+    pub worked_out: Vec<WorkedOut>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Changeable {
@@ -755,6 +762,18 @@ impl Program {
     }
     fn gives_back_in(&self, d: DefId) -> GivesBack {
         self.giving_back.get(&self.module_of(d)).copied().unwrap_or(GivesBack::Nothing)
+    }
+    pub fn keep_worked_out(&mut self, new: Vec<WorkedOut>) {
+        self.worked_out.extend(new);
+        self.worked_out.sort_by_key(|w| w.constant.def.0);
+        self.worked_out.dedup_by_key(|w| w.constant.def);
+    }
+    pub fn worked_out(&self, d: DefId) -> Option<&WorkedOut> {
+        self.worked_out.binary_search_by_key(&d.0, |w| w.constant.def.0).ok().map(|i| &self.worked_out[i])
+    }
+    pub fn forget_what_rests_on(&mut self, changed: &[DefId], is_reshaped: bool) {
+        let stays = |r: &Read| matches!(r.what(), reads::What::Body(d) if changed.binary_search(&d).is_err());
+        self.worked_out.retain(|w| !is_reshaped && w.reads.iter().all(stays));
     }
     pub fn may_keep_by_hand(&self, d: DefId) -> bool {
         self.is_trusted(d) && !self.is_std(d) && self.gives_back_in(d) != GivesBack::All

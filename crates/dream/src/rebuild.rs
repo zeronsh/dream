@@ -760,6 +760,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     let mut stale: FxHashSet<DefId> = FxHashSet::default();
     let mut trusted = vec![];
     let looked_at = with(unfinished);
+    program.forget_what_rests_on(&looked_at, is_reshaped);
     let judged = judge.bodies(
         program,
         found,

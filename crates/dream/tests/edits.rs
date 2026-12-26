@@ -930,6 +930,35 @@ fn a_table_whose_functions_become_the_same_and_differ_again_is_linked_as_a_clean
 }
 
 #[test]
+fn a_constant_table_follows_what_it_is_worked_out_from() {
+    let dir = fresh("edits-worked-out");
+    let start = "const STEP: u32 = 3\n\nstruct Pair { a: u32, b: u32 }\n\nfn half(k: u32) -> u32 { k / 2 }\n\nfn squares() -> [u32; 64] {\n    var out = [0u32; 64]\n    for i in 0..64 { out[i] = (i as u32) * STEP + half(1) }\n    out\n}\n\nfn pairs() -> [Pair; 8] {\n    var out = [Pair { a: 0, b: 0 }; 8]\n    for i in 0..8 { out[i] = Pair { a: i as u32, b: SQUARES[i] } }\n    out\n}\n\nconst SQUARES: [u32; 64] = squares()\nconst PAIRS: [Pair; 8] = pairs()\n\nfn at(k: u32) -> u32 { SQUARES[(k % 64) as usize] +% PAIRS[(k % 8) as usize].b }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{at(3)} {at(9)} {PAIRS[5].a}\")\n}\n";
+    let steps: [&[(&str, &str)]; 9] = [
+        &[],
+        &[("at(3)", "at(4)")],
+        &[("k / 2", "k * 2")],
+        &[("STEP: u32 = 3", "STEP: u32 = 5")],
+        &[("{ a: u32, b: u32 }", "{ b: u32, a: u32 }")],
+        &[("fn half", "const BEFORE: u32 = 1\n\nfn half")],
+        &[("] = squares()", "] = [7u32; 64]")],
+        &[("k / 2", "k / 0")],
+        &[],
+    ];
+    for how in &MODES[..2] {
+        for step in steps {
+            let text = step.iter().fold(start.to_string(), |t, (from, to)| t.replace(from, to));
+            assert!(step.is_empty() || text != start);
+            save(&dir, &vec![("main.dream".into(), text.clone())]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(clean.code == Some(text.contains("k / 0") as i32), "{}", clean.describe());
+            assert!(reused == clean, "{how:?} of {text}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn an_edit_of_a_small_function_does_not_lower_what_calls_it() {
     const CALLERS: usize = 30;
     let dir = fresh("edits-below-many");

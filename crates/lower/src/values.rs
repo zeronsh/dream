@@ -1,10 +1,10 @@
-use crate::consts::{ConstImage, ConstLink, WHOLE, value_everywhere};
+use crate::consts::{ConstImage, ConstLink, value_everywhere};
 use crate::cx::{Cx, LangIds, Opts, Roles, Shared, Tables};
 use crate::layout::*;
 use dream_base::{FxHashMap, SourceMap, sym};
 use dream_obj::Target;
 use dream_thir::*;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 const FUEL: u64 = 1 << 26;
 const MOST: usize = 1 << 20;
@@ -25,23 +25,28 @@ pub struct Values {
     lang: LangIds,
     roles: Arc<Roles>,
     shared: Arc<Shared>,
+    worked_out: Mutex<Vec<WorkedOut>>,
 }
 
 impl Values {
     pub fn new(p: &Program) -> Values {
         let opts = Opts { target: Target::for_comptime(dream_base::word::bits() == 32), without_program: p.main.is_none(), ..Opts::default() };
         let cx = Cx::new(p, p, nowhere(), opts);
-        Values { opts, lang: cx.lang, roles: cx.roles.clone(), shared: cx.shared.clone() }
+        Values { opts, lang: cx.lang, roles: cx.roles.clone(), shared: cx.shared.clone(), worked_out: Mutex::default() }
     }
     pub fn of(&self, p: &Program, d: DefId, ty: Ty) -> Option<Known> {
         let made = dream_base::crash::catch(|| {
             let mut cx = Cx::with(p, p, nowhere(), self.opts, self.lang, self.roles.clone(), self.shared.clone(), Tables::default());
             (cx.everywhere, cx.fuel) = (true, FUEL);
-            let image = value_everywhere(&cx, (d, &[], WHOLE), ty)?;
+            let (image, new) = value_everywhere(&cx, d, ty)?;
+            self.worked_out.lock().unwrap().extend(new);
             let links = (0..).zip(image.iter()).flat_map(|(k, b)| b.links.iter().map(move |(at, to, add)| ((k, *at as u64), (*to, *add)))).collect();
             Reader { cx: &cx, image: &image, links, left: MOST }.read(0, 0, ty, cx.layout(ty))
         });
         made.ok().flatten()
+    }
+    pub fn take_worked_out(&self) -> Vec<WorkedOut> {
+        std::mem::take(&mut self.worked_out.lock().unwrap())
     }
 }
 

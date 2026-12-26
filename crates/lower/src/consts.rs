@@ -245,7 +245,24 @@ fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool) -> Result<C
     if let Some(known) = known_of_std(cx, key) {
         return Ok(known);
     }
+    if let Some(known) = key.1.is_empty().then(|| cx.p.worked_out(key.0)).flatten().filter(|_| key.2 == WHOLE && is_usual(&cx.opts)) {
+        replay(&known.reads);
+        return Ok(image_from(&known.constant.pieces));
+    }
     evaluate_now(cx, key, ty, is_owner).map(|e| e.0)
+}
+
+fn image_from(pieces: &[program::Bytes]) -> ConstImage {
+    let piece = |p: &program::Bytes| ConstBlob { data: p.data.clone(), align_log2: p.align_log2, links: p.links.iter().map(|(o, to, add)| (*o, ConstLink::Blob(*to as usize), *add)).collect() };
+    pieces.iter().map(piece).collect()
+}
+fn pieces_of(image: &ConstImage) -> Option<Vec<program::Bytes>> {
+    let link = |(o, to, add): &(u32, ConstLink, i64)| if let ConstLink::Blob(k) = to { Some((*o, *k as u32, *add)) } else { None };
+    let piece = |b: &ConstBlob| Some(program::Bytes { data: b.data.clone(), align_log2: b.align_log2, links: b.links.iter().map(link).collect::<Option<_>>()? });
+    image.iter().map(piece).collect()
+}
+fn is_quiet(cx: &Cx) -> bool {
+    cx.diags.lock().unwrap().is_empty() && cx.t.behind.lock().unwrap().is_empty()
 }
 fn evaluate_now(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool) -> Result<(ConstImage, u64), Failure> {
     let mut ran = Ran::default();
@@ -265,8 +282,7 @@ fn is_usual(o: &Opts) -> bool {
 fn known_of_std(cx: &Cx, (def, args, part): (DefId, Tys, u32)) -> Option<ConstImage> {
     let all = &cx.p.library.constants;
     let at = if part == WHOLE && args.is_empty() { all.binary_search_by_key(&def.0, |c| c.def.0).ok()? } else { return None };
-    let piece = |p: &program::Bytes| ConstBlob { data: p.data.clone(), align_log2: p.align_log2, links: p.links.iter().map(|(o, to, add)| (*o, ConstLink::Blob(*to as usize), *add)).collect() };
-    is_usual(&cx.opts).then(|| all[at].pieces.iter().map(piece).collect())
+    is_usual(&cx.opts).then(|| image_from(&all[at].pieces))
 }
 
 fn is_literal(b: &Body, e: ExprId) -> bool {
@@ -303,14 +319,11 @@ fn constants_everywhere_the_same(p: &Program, sources: &SourceMap, opts: Opts) -
         if reads.iter().any(|r| if let What::Body(d) | What::Summary(d) = r.what() { asks_for_the_target(&cx, d) } else { false }) {
             return None;
         }
-        let is_quiet = cx.diags.lock().unwrap().is_empty() && cx.t.behind.lock().unwrap().is_empty();
         let size: usize = image.iter().map(|b| b.data.len()).sum();
-        if !is_quiet || steps < WORTH_KEEPING && size > LITTLE || size > MOST_KEPT {
+        if !is_quiet(&cx) || steps < WORTH_KEEPING && size > LITTLE || size > MOST_KEPT {
             return None;
         }
-        let link = |(o, to, add): &(u32, ConstLink, i64)| if let ConstLink::Blob(k) = to { Some((*o, *k as u32, *add)) } else { None };
-        let piece = |b: &ConstBlob| Some(program::Bytes { data: b.data.clone(), align_log2: b.align_log2, links: b.links.iter().map(link).collect::<Option<_>>()? });
-        Some(Constant { def, pieces: image.iter().map(piece).collect::<Option<_>>()? })
+        Some(Constant { def, pieces: pieces_of(&image)? })
     };
     dream_base::par::par_map(all.len(), 4, one).into_iter().flatten().collect()
 }
@@ -381,10 +394,14 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool, only_n
     Ok(out)
 }
 
-pub(crate) fn value_everywhere(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Option<Arc<ConstImage>> {
-    let (image, _) = image_of(cx, key, ty, Span::NONE)?;
+pub(crate) fn value_everywhere(cx: &Cx, def: DefId, ty: Ty) -> Option<(Arc<ConstImage>, Option<WorkedOut>)> {
+    let (image, reads) = image_of(cx, (def, &[], WHOLE), ty, Span::NONE)?;
+    let is_quiet = is_quiet(cx);
     cx.diags.lock().unwrap().clear();
-    image.ok()
+    let image = image.ok()?;
+    let is_new = !cx.p.is_std(def) && cx.p.worked_out(def).is_none();
+    let pieces = if is_quiet && is_new { pieces_of(&image) } else { None };
+    Some((image, pieces.map(|pieces| WorkedOut { constant: Constant { def, pieces }, reads: (*reads).clone() })))
 }
 
 fn image_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span) -> Option<(Image, Arc<Reads>)> {
