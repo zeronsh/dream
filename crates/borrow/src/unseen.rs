@@ -1,6 +1,6 @@
 use crate::check::{Checker, Operand};
 use crate::path::{Path, Step};
-use crate::flow::{self, Builder, Flow, Flows};
+use crate::flow::{self, Builder, Flows};
 use crate::props;
 use crate::sets::Set;
 use crate::state::Val;
