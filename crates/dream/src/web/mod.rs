@@ -5,6 +5,7 @@ mod watch;
 
 use crate::cli::{Engine, Options};
 use crate::driver::Project;
+use crate::own_program;
 use dream_cpu::CpuName;
 use dream_ir::Module;
 use dream_obj::{Os, extern_of};
@@ -61,7 +62,7 @@ pub fn write_beside(program: &Program, module: &Module, output: &Path, cpu: CpuN
         std::fs::create_dir_all(folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     }
     for (path, text) in places_beside(output).into_iter().zip([loader::write(&name, &own, &glue, cpu), glue.types()]) {
-        std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        own_program::write_beside(&path, text.as_bytes())?;
     }
     Ok(())
 }

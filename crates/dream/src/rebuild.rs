@@ -890,7 +890,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         generate::link(o, &made, pieces, output, timings)
     };
     let made = link();
-    if made.is_ok() && std::fs::metadata(output).is_ok_and(|m| generate::may_be_smaller_as_fast(o, m.len() as usize)) {
+    if made.as_ref().is_ok_and(|m| std::fs::metadata(&m.path).is_ok_and(|m| generate::may_be_smaller_as_fast(o, m.len() as usize))) {
         return whole.lower(program, sources, first, timings).map(|b| Some(b.0));
     }
     tell(lowered.warnings);

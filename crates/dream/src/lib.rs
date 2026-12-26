@@ -35,6 +35,7 @@ mod compare;
 mod manage;
 pub mod modules;
 pub mod outline;
+mod own_program;
 pub mod packages;
 mod programs;
 pub mod process;

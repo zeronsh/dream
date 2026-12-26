@@ -1,7 +1,7 @@
-use crate::{apk, backend, bundle, debugger, engine, web};
+use crate::{apk, backend, bundle, debugger, engine, own_program, web};
 use crate::foreign::{Linked, is_archive, is_library};
 use crate::cli::{Command, Emit, Engine, Options, Style};
-use crate::modules::{FileState, Stamp};
+use crate::modules::Stamp;
 use crate::process;
 use crate::timing::Timings;
 use dream_base::SourceMap;
@@ -149,15 +149,15 @@ pub fn made_with(o: &Options, program: &Path) -> Vec<Stamp> {
     if o.target.os == Os::Web {
         all.extend(web::places_beside(program));
     }
-    all.iter().map(|p| Stamp::of(p)).collect()
+    all.iter().map(|p| own_program::stamp_beside(p)).collect()
 }
 
 pub fn web_assembly(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
     let map = place_of_map(o, output);
     let written = web_module(o, module, sources, map.as_deref(), timings)?;
-    let stamp = write_image(output, &written.module, timings)?;
-    if let (Some(path), Some(map)) = (map, written.map) {
-        std::fs::write(&path, map).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    let stamp = write_image(o, output, &written.module, timings)?;
+    if let (Some(path), Some(map)) = (place_of_map(o, &stamp.path), written.map) {
+        own_program::write_beside(&path, map.as_bytes())?;
     }
     Ok(stamp)
 }
@@ -185,7 +185,7 @@ fn has_debug_info(o: &Options) -> bool {
 pub fn link(o: &Options, program: &Program<'_>, pieces: &Pieces, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
     let image = image(o, program, pieces, output, timings)?;
     let image = if apk::is_app(o) { timings.phase("package", || apk::package(o, &program.needs, &image, output))? } else { image };
-    let stamp = write_image(output, &image, timings)?;
+    let stamp = write_image(o, output, &image, timings)?;
     if o.emit.contains(&Emit::Asm) {
         print!("{}", process::disassemble(output)?);
     }
@@ -208,13 +208,13 @@ fn is_module(output: &Path) -> bool {
     output.extension().is_some_and(|e| e == "wasm")
 }
 
-fn write_image(output: &Path, image: &[u8], timings: &mut Timings) -> Result<Stamp, String> {
+fn write_image(o: &Options, output: &Path, image: &[u8], timings: &mut Timings) -> Result<Stamp, String> {
     let cannot_write = |e: std::io::Error| format!("cannot write {}: {e}", output.display());
     let written = timings.phase("write", || {
         if let Some(directory) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(directory)?;
         }
-        if is_library(output) || is_module(output) || apk::is_package(output) { dream_link::write_library(output, image) } else { dream_link::write_executable(output, image) }
+        own_program::write(o, output, image, is_library(output) || is_module(output) || apk::is_package(output))
     }).map_err(cannot_write)?;
-    Ok(Stamp { path: output.into(), state: FileState::from(&written) })
+    Ok(written)
 }

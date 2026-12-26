@@ -398,7 +398,7 @@ fn spawn(command: &mut std::process::Command, port: u32) -> Option<i32> {
         if task_swap_exception_ports(mach_task_self_, WATCHED, port, IDENTITY_AND_LONG_CODES, NO_STATE, masks.as_mut_ptr(), &mut count, ports.as_mut_ptr(), behaviors.as_mut_ptr(), flavors.as_mut_ptr()) != 0 {
             return None;
         }
-        let child = command.spawn();
+        let child = crate::process::start(command);
         for i in 0..count as usize {
             task_set_exception_ports(mach_task_self_, masks[i], ports[i], behaviors[i], flavors[i]);
         }

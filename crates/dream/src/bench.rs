@@ -17,7 +17,7 @@ struct Run {
 
 fn measure(command: &mut Command) -> Result<Run, String> {
     let start = Instant::now();
-    let child = command.spawn().map_err(|e| format!("cannot run {}: {e}", command.get_program().display()))?;
+    let child = process::when_written(|| command.spawn()).map_err(|e| format!("cannot run {}: {e}", command.get_program().display()))?;
     let Used { user, system, peak_kilobytes } = process::wait_and_measure(child)?;
     Ok(Run { wall: start.elapsed(), user, system, peak_kilobytes })
 }

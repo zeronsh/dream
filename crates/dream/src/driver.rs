@@ -1,3 +1,4 @@
+use crate::own_program;
 use crate::programs::Programs;
 use crate::analysis::{Texts, module_name, program_around};
 use crate::damage::Damage;
@@ -238,9 +239,9 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
         Command::Query => query::run(o),
         Command::Trust => trust::run(o),
         Command::New => manage::new(o),
-        Command::Add => manage::add(o),
-        Command::Remove => manage::remove(o),
-        Command::Update => manage::update(o),
+        Command::Add => manage::alone(|| manage::add(o)),
+        Command::Remove => manage::alone(|| manage::remove(o)),
+        Command::Update => manage::alone(|| manage::update(o)),
         Command::Compare => compare::run(o),
         Command::Highlight => highlight::run(o),
         Command::Lsp => lsp::run(),
@@ -439,15 +440,20 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     let programs = project.merged().filter(|_| builds_programs).map(|merged| Programs { o: asked, merged });
     let (always, refresh) = refresh_asked();
     if let (Some(store), Some(key), None) = (&store, if builds_programs { programs_key } else { build_key }, &refresh)
-        && let Some(shown) = fingerprint::current(store, key)
+        && let Some((shown, made)) = fingerprint::current(store, key)
         && (o.command != Command::Fix || shown.text.is_empty())
+        && (shown.failed || !own_program::is_started(o) || made.as_ref().is_some_and(|m| own_program::hold(o, m)))
     {
         diagnostics::show_again(&shown);
         programs.iter().for_each(|p| p.tell(0));
         return Ok(match (o.command, shown.failed) {
             (_, true) => Built::Nothing,
             (Command::Check | Command::Fix, _) => Built::Printed,
-            _ => Built::Program(Stamp::of(&output)),
+            _ => {
+                let made = made.unwrap_or_else(|| Stamp::of(&output));
+                own_program::clear_beside(&output, &made.path);
+                Built::Program(made)
+            }
         });
     }
 
@@ -975,17 +981,17 @@ impl Whole<'_> {
             return Ok((Built::Program(made), Lowered::Nothing));
         }
         if let Some(coverage) = coverage {
-            generate::executable(o, &module, sources, None, output, timings)?;
+            let made = generate::executable(o, &module, sources, None, output, timings)?.0;
             if o.no_run {
                 return Ok((Built::Printed, Lowered::Nothing));
             }
             tell_tests(o, &Project::locate(o)?.directory);
-            return Ok((Built::Counted(coverage.run(output, &o.program_args, sources, o.diagnostics == Some(Style::Json))?), Lowered::Nothing));
+            return Ok((Built::Counted(coverage.run(&made.path, &o.program_args, sources, o.diagnostics == Some(Style::Json))?), Lowered::Nothing));
         }
         if o.count_checks {
             let counters = checks::Counters::insert(&mut module);
-            generate::executable(o, &module, sources, None, output, timings)?;
-            return Ok((Built::Counted(counters.run(output, &o.program_args, sources)?), Lowered::Nothing));
+            let made = generate::executable(o, &module, sources, None, output, timings)?.0;
+            return Ok((Built::Counted(counters.run(&made.path, &o.program_args, sources)?), Lowered::Nothing));
         }
         if o.only_prints() {
             if o.emit.contains(&Emit::Asm) {
@@ -1005,9 +1011,9 @@ impl Whole<'_> {
             _ if o.target.form == Form::Library => {
                 let path = header::path(output);
                 let text = header::write(program, sources, o.target, &path);
-                std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+                let header = own_program::write_beside(&path, text.as_bytes())?;
                 let beside = foreign::written_beside(o, output)?;
-                return Ok((Built::Library([made, Stamp::of(&path)].into_iter().chain(beside).collect()), Lowered::Nothing));
+                return Ok((Built::Library([made, header].into_iter().chain(beside).collect()), Lowered::Nothing));
             }
             Some(lowered) if keep => Lowered::Program(Box::new(Generated { module, code, pieces, lowered, optimized })),
             lowered => {

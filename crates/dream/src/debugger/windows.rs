@@ -260,7 +260,7 @@ fn leave(process: u32, watcher: &mut dyn Watcher) {
 
 pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Option<End> {
     crate::process::leave_interrupts_to_the_program();
-    let mut child = crate::process::command(program, args).creation_flags(WITH_ITS_CHILDREN).spawn().ok()?;
+    let mut child = crate::process::start(crate::process::command(program, args).creation_flags(WITH_ITS_CHILDREN)).ok()?;
     let main = child.id();
     let mut begun = vec![];
     while let Some(event) = next() {

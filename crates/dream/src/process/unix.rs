@@ -24,6 +24,7 @@ struct Usage {
 }
 
 unsafe extern "C" {
+    fn dup(file: i32) -> i32;
     fn dup2(from: i32, to: i32) -> i32;
     fn waitpid(process: i32, status: *mut i32, options: i32) -> i32;
     fn wait4(process: i32, status: *mut i32, options: i32, usage: *mut Usage) -> i32;
@@ -32,6 +33,18 @@ unsafe extern "C" {
 
 pub fn become_program(command: &mut Command) -> Error {
     command.exec()
+}
+
+pub fn is_being_written(e: &Error) -> bool {
+    e.kind() == ErrorKind::ExecutableFileBusy
+}
+
+pub fn file_to_lock(folder: &std::path::Path) -> Result<File> {
+    File::open(folder)
+}
+
+pub fn leave_open(file: &File) -> Result<()> {
+    if unsafe { dup(file.as_raw_fd()) } < 0 { Err(Error::last_os_error()) } else { Ok(()) }
 }
 
 pub fn status_of(status: ExitStatus) -> i32 {
@@ -114,6 +127,9 @@ pub fn wait_for_any() -> Option<(i32, i32)> {
 
 pub fn go_on_apart(file: File, process_goes_on: bool, run: impl FnOnce(File)) {
     let child = dream_base::par::fork();
+    if child == 0 {
+        crate::own_program::let_go();
+    }
     if child > 0 && process_goes_on {
         unsafe { waitpid(child, std::ptr::null_mut(), 0) };
     }

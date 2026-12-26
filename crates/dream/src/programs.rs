@@ -3,7 +3,7 @@ use crate::driver::{Built, Whole, cache_of, folder_of};
 use crate::modules::{Loaded, Stamp, imports};
 use crate::space::Merged;
 use crate::timing::Timings;
-use crate::{EXIT_FAILURE, diagnostics, fingerprint, foreign, process};
+use crate::{EXIT_FAILURE, diagnostics, fingerprint, foreign, own_program, process};
 use dream_base::packages::Reach;
 use dream_base::system::{FORKS, leave};
 use dream_ast::Sheet;
@@ -100,6 +100,15 @@ pub struct Programs<'a> {
 
 impl Programs<'_> {
     pub fn build(&self, program: &mut Program, loaded: &Loaded, first_file: usize, timings: &mut Timings) -> Result<Built, String> {
+        if !self.merged.parts.iter().any(|p| p.is_program()) {
+            return self.build_alone(program, loaded, first_file, timings);
+        }
+        let folder = folder(self.o, &self.merged.space.root);
+        std::fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
+        own_program::alone_in(&folder, || self.build_alone(program, loaded, first_file, timings))
+    }
+
+    fn build_alone(&self, program: &mut Program, loaded: &Loaded, first_file: usize, timings: &mut Timings) -> Result<Built, String> {
         let sources = &loaded.sources;
         let (asts, jobs) = timings.phase("plan", || {
             let asts = as_they_are_now(loaded, first_file);
@@ -194,7 +203,7 @@ impl Programs<'_> {
             for (j, failed) in jobs.iter().zip(&mut failed) {
                 let inputs: Vec<_> = self.o.inputs.iter().map(|i| i.as_os_str()).collect();
                 let args = std::env::args_os().skip(1).filter(|a| !inputs.contains(&&a[..])).chain([self.merged.space.root.join(&j.step).into()]);
-                let status = std::process::Command::new(&compiler).args(args).env(crate::space::STEP, &j.step).status().map_err(|e| format!("cannot start {}: {e}", compiler.display()))?;
+                let status = own_program::tell_who_holds(std::process::Command::new(&compiler).args(args).env(crate::space::STEP, &j.step)).status().map_err(|e| format!("cannot start {}: {e}", compiler.display()))?;
                 *failed = !status.success();
             }
             return Ok(failed);

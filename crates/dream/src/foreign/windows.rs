@@ -36,8 +36,7 @@ pub fn written_beside(o: &Options, output: &Path) -> Result<Option<Stamp>, Strin
     let file = output.file_name().and_then(|f| f.to_str()).ok_or("the file of a library needs a name in UTF-8")?;
     let library = std::fs::read(output).map_err(|e| format!("cannot read {}: {e}", output.display()))?;
     let imports = dream_link::import_library(file, &library).ok_or_else(|| format!("{} is no library", output.display()))?;
-    std::fs::write(&path, imports).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    Ok(Some(Stamp::of(&path)))
+    crate::own_program::write_beside(&path, imports.as_ref()).map(Some)
 }
 
 fn is_only_a_name(name: &str) -> bool {

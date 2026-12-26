@@ -220,7 +220,7 @@ pub fn prepare(o: &Options, program: &Path) -> Result<Option<Seal>, String> {
 
     let seal_folder = bundle.join(SEAL_FOLDER);
     std::fs::create_dir_all(&seal_folder).map_err(cannot(&seal_folder))?;
-    let put = |at: PathBuf, bytes: &[u8]| std::fs::write(&at, bytes).map_err(cannot(&at));
+    let put = |at: PathBuf, bytes: &[u8]| crate::own_program::write_beside(&at, bytes).map(|_| ());
     put(bundle.join(DESCRIPTION), written.as_bytes())?;
     let place_of_icon = bundle.join(ICON_IN_BUNDLE);
     match &icon {

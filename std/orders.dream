@@ -2848,7 +2848,7 @@ pub fn every_order<E>(body: fn() fails E) {
     exchange(e).store(Exchange {})
     let child = sys.fork()
     if child == 0 { look_at_all(e, fn_addr(run), addr_of(run).address()) }
-    if child < 0 { return run() }
+    if child < 0 { panic("the system starts no more processes, so nobody looks at all orders") }
     let code = wait_for(child)
     report(e, code, (sys.nanos(Steady) - start) / 1_000_000)
     sys.unmap(at, SHARED_BYTES)

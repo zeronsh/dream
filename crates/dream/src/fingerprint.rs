@@ -78,39 +78,48 @@ pub fn bytes_of(s: &Stamp) -> Vec<u8> {
     out
 }
 
-fn shown_if_unchanged(data: &[u8]) -> Option<Shown> {
+fn shown_if_unchanged(data: &[u8]) -> Option<(Shown, Option<Stamp>)> {
     let (failed, data) = data.split_first()?;
     let (len, data) = data.split_at_checked(8)?;
     let (text, stamps) = data.split_at_checked(u64::from_le_bytes(len.try_into().unwrap()) as usize)?;
-    unchanged(stamps)?.then(|| Shown { failed: *failed != 0, text: String::from_utf8_lossy(text).into_owned() })
+    let made = first(stamps);
+    unchanged(stamps)?.then(|| (Shown { failed: *failed != 0, text: String::from_utf8_lossy(text).into_owned() }, made))
+}
+
+fn take_stamp(data: &mut &[u8]) -> Option<Stamp> {
+    let mut word = || {
+        let (head, rest) = data.split_at_checked(8)?;
+        *data = rest;
+        Some(u64::from_le_bytes(head.try_into().unwrap()))
+    };
+    let len = word()? as usize;
+    let words = [word()?, word()?, word()?, word()?, word()?, word()?];
+    let (path, rest) = data.split_at_checked(len)?;
+    *data = rest;
+    let state = match words {
+        [0, _, _, _, u64::MAX, _] => None,
+        [1, _, _, _, u64::MAX, _] => Some(FileState::Unreadable),
+        [2, a, b, _, u64::MAX, _] => Some(FileState::Folder(Hash128(a, b))),
+        [_, a, b, _, u64::MAX, _] => Some(FileState::Modules(Hash128(a, b))),
+        [seconds, nanos, changed, changed_nanos, size, inode] => Some(FileState::File { modified: (seconds as i64, nanos as i64), changed: (changed as i64, changed_nanos as i64), size, inode }),
+    };
+    Some(Stamp { path: process::path_from_bytes(path.to_vec()), state })
+}
+
+fn first(mut stamps: &[u8]) -> Option<Stamp> {
+    take_stamp(&mut stamps)
 }
 
 fn unchanged(mut data: &[u8]) -> Option<bool> {
     while !data.is_empty() {
-        let mut word = || {
-            let (head, rest) = data.split_at_checked(8)?;
-            data = rest;
-            Some(u64::from_le_bytes(head.try_into().unwrap()))
-        };
-        let len = word()? as usize;
-        let words = [word()?, word()?, word()?, word()?, word()?, word()?];
-        let (path, rest) = data.split_at_checked(len)?;
-        data = rest;
-        let state = match words {
-            [0, _, _, _, u64::MAX, _] => None,
-            [1, _, _, _, u64::MAX, _] => Some(FileState::Unreadable),
-            [2, a, b, _, u64::MAX, _] => Some(FileState::Folder(Hash128(a, b))),
-            [_, a, b, _, u64::MAX, _] => Some(FileState::Modules(Hash128(a, b))),
-            [seconds, nanos, changed, changed_nanos, size, inode] => Some(FileState::File { modified: (seconds as i64, nanos as i64), changed: (changed as i64, changed_nanos as i64), size, inode }),
-        };
-        if !(Stamp { path: process::path_from_bytes(path.to_vec()), state }).is_current() {
+        if !take_stamp(&mut data)?.is_current() {
             return Some(false);
         }
     }
     Some(true)
 }
 
-pub fn current(store: &Store, key: Hash128) -> Option<Shown> {
+pub fn current(store: &Store, key: Hash128) -> Option<(Shown, Option<Stamp>)> {
     store.get(key).and_then(shown_if_unchanged)
 }
 
@@ -121,7 +130,7 @@ pub fn record(store: &Store, key: Hash128, began: Duration, shown: &Shown, sourc
     let mut data = vec![shown.failed as u8];
     data.extend((shown.text.len() as u64).to_le_bytes());
     data.extend(shown.text.as_bytes());
-    sources.iter().chain(written).for_each(|s| put_stamp(&mut data, s));
+    written.iter().chain(sources).for_each(|s| put_stamp(&mut data, s));
     store.put(key, &data);
 }
 
@@ -161,8 +170,8 @@ mod tests {
         let id = Hash128(5, 6);
         let shown = Shown { failed: false, text: "two warnings".into() };
         let current = || match current(&Store::open(dir.join("store"), id), id) {
-            Some(again) => {
-                assert_eq!(again, shown);
+            Some((again, first)) => {
+                assert_eq!((again, first), (shown.clone(), Some(Stamp::of(&output))));
                 true
             }
             None => false,

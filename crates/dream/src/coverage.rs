@@ -275,7 +275,7 @@ impl Coverage {
         std::fs::remove_file(&path).map_err(failed)?;
         file.set_len(self.points.bytes() as u64).map_err(failed)?;
         crate::process::give_file(&file, POINTS_FILE).map_err(failed)?;
-        let status = crate::process::when_written(|| crate::process::command(program, args).env("DREAM_POINTS", self.points.bytes().to_string()).status()).map_err(failed)?;
+        let status = crate::process::run_to_its_end(crate::process::command(program, args).env("DREAM_POINTS", self.points.bytes().to_string())).map_err(failed)?;
         let mut data = vec![];
         file.read_to_end(&mut data).map_err(failed)?;
         print!("{}", self.report(&data, sources, json));

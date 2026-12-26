@@ -206,7 +206,7 @@ impl Counters {
         let mut file = std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&path).map_err(failed)?;
         std::fs::remove_file(&path).map_err(failed)?;
         crate::process::give_file(&file, COUNTS_FILE).map_err(failed)?;
-        let status = crate::process::command(program, args).status().map_err(failed)?;
+        let status = crate::process::run_to_its_end(&mut crate::process::command(program, args)).map_err(failed)?;
         let mut data = vec![];
         file.rewind().and_then(|()| file.read_to_end(&mut data)).map_err(failed)?;
         let mut merged: BTreeMap<(Span, &str), u64> = BTreeMap::new();

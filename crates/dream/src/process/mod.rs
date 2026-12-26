@@ -12,8 +12,7 @@ use dream_base::kept::Restart;
 use std::convert::Infallible;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::io::ErrorKind;
-use std::process::{Command, ExitCode};
+use std::process::{Child, Command, ExitCode, ExitStatus};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -45,6 +44,7 @@ pub fn number_of(code: ExitCode) -> i32 {
 
 pub fn command(program: &Path, args: &[OsString]) -> Command {
     if crate::engine::is_module(program) {
+        let _ = crate::own_program::keep_for_engine();
         return crate::engine::command(program, args);
     }
     let mut command = Command::new(dream_base::system::to_start(with_directory(program)));
@@ -59,10 +59,20 @@ pub fn when_written<T>(mut start: impl FnMut() -> std::io::Result<T>) -> std::io
     let begin = Instant::now();
     loop {
         match start() {
-            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy && begin.elapsed() < PATIENCE => std::thread::sleep(Duration::from_millis(1)),
+            Err(e) if is_being_written(&e) && begin.elapsed() < PATIENCE => std::thread::sleep(Duration::from_millis(1)),
             other => return other,
         }
     }
+}
+
+pub fn start(command: &mut Command) -> std::io::Result<Child> {
+    let started = when_written(|| command.spawn());
+    crate::own_program::has_started();
+    started
+}
+
+pub fn run_to_its_end(command: &mut Command) -> std::io::Result<ExitStatus> {
+    start(command)?.wait()
 }
 
 pub fn replace_with(program: &Path, args: &[OsString]) -> String {
@@ -74,12 +84,13 @@ pub fn passing_place(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("dream-{name}-{}", std::process::id()))
 }
 
-fn is_passing(o: &Options, program: &Path) -> bool {
+pub fn is_passing(o: &Options, program: &Path) -> bool {
     o.output.is_none() && program.parent() == Some(&std::env::temp_dir()) && program.to_string_lossy().trim_end_matches(".exe").ends_with(&format!("-{}", std::process::id()))
 }
 
 pub fn forget_program(o: &Options, program: &Path) {
     if is_passing(o, program) {
+        crate::own_program::let_go();
         let _ = after_its_end(|| std::fs::remove_file(program));
     }
 }
@@ -150,7 +161,8 @@ pub fn disassemble(program: &Path) -> Result<String, String> {
 }
 
 pub fn run_once(program: &Path, args: &[OsString]) -> Result<ExitCode, String> {
-    let status = when_written(|| command(program, args).status());
+    let status = run_to_its_end(&mut command(program, args));
+    crate::own_program::let_go();
     after_its_end(|| std::fs::remove_file(program)).map_err(|e| format!("cannot remove {}: {e}", program.display()))?;
     let status = status.map_err(|e| format!("cannot run {}: {e}", program.display()))?;
     Ok(ExitCode::from(status_of(status) as u8))

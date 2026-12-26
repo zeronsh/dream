@@ -247,7 +247,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
     for s in FORWARDED {
         set_handler(s, forward as *const () as usize, SA_SIGINFO);
     }
-    let Ok(child) = command.spawn() else {
+    let Ok(child) = crate::process::start(&mut command) else {
         FORWARDED.iter().for_each(|s| set_handler(*s, 0, 0));
         return None;
     };

@@ -54,10 +54,26 @@ pub fn leave_interrupts_to_the_program() {
 
 pub fn become_program(command: &mut Command) -> Error {
     leave_interrupts_to_the_program();
-    match command.status() {
+    match super::run_to_its_end(command) {
         Ok(status) => dream_base::system::leave(status_of(status)),
         Err(e) => e,
     }
+}
+
+pub fn is_being_written(e: &Error) -> bool {
+    const IN_USE: i32 = 32;
+    e.raw_os_error() == Some(IN_USE)
+}
+
+pub fn file_to_lock(folder: &std::path::Path) -> Result<File> {
+    let mut h = dream_base::StableHasher::default();
+    h.bytes(dream_base::system::whole(folder)?.as_os_str().as_encoded_bytes());
+    let name = format!("dream-folder-{:?}", h.finish());
+    File::options().read(true).write(true).create(true).truncate(false).open(std::env::temp_dir().join(name))
+}
+
+pub fn leave_open(_: &File) -> Result<()> {
+    Ok(())
 }
 
 pub fn status_of(status: ExitStatus) -> i32 {

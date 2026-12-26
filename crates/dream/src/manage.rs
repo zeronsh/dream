@@ -137,6 +137,10 @@ fn some(version: String) -> String {
     if version.is_empty() { "none".into() } else { version }
 }
 
+pub fn alone(change: impl FnOnce() -> Result<ExitCode, String>) -> Result<ExitCode, String> {
+    crate::own_program::alone_in(&Home::of_here()?.folder, change)
+}
+
 pub fn add(o: &Options) -> Result<ExitCode, String> {
     let what = &o.words[0];
     let fetcher = packages::fetcher(o.access());
