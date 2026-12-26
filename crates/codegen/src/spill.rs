@@ -1,4 +1,4 @@
-use crate::flow::Flow;
+use crate::flow::{Flow, LoopSpan};
 use crate::homes::Homes;
 use crate::live::{CALL, LOOP_EXIT, Live, NEVER};
 use crate::machine::Bits;
@@ -41,6 +41,11 @@ const WORTH_IT: f32 = 1.05;
 const LOOSE: usize = 8;
 const WORTH_SPLITTING: f32 = 0.9;
 const MOST_WAYS: usize = 1024;
+const MOST_LOOKED_AT: usize = 1 << 26;
+
+fn is_too_much(l: &LoopSpan, values: usize, fl: &Flow) -> bool {
+    (l.end - l.start + 1) as usize * values * fl.loops.len() > MOST_LOOKED_AT
+}
 
 impl Plan {
     fn let_go_early<M: Machine>(&mut self, f: &MFunc<M>) {
@@ -89,6 +94,9 @@ impl Plan {
         let mut idle = vec![];
         for l in &fl.loops {
             let header = MBlock(l.start);
+            if is_too_much(l, self.entry[header.0 as usize].len(), fl) {
+                continue;
+            }
             let latches: Vec<(MBlock, f32)> = fl.preds(header).iter().filter(|(p, _)| *p >= header).map(|&(p, s)| (p, f.blocks[p].freq * f.succs.raw[s as usize].prob)).collect();
             let holds = |b: MBlock, v: VReg| self.exit[b.0 as usize].iter().any(|e| e.0 == v);
             for &(v, _) in &self.entry[header.0 as usize] {
@@ -384,6 +392,9 @@ impl<M: Machine> Spiller<'_, M> {
             return vec![];
         }
         let blocks = (l.end - l.start + 1) as usize;
+        if is_too_much(l, known.len(), self.fl) {
+            return vec![];
+        }
         let mut used = vec![0.0f32; blocks * known.len()];
         let mark = |row: &mut [f32], v: VReg, share: f32| {
             if let Ok(k) = known.binary_search(&v) {
