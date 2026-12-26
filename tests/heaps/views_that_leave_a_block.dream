@@ -1,0 +1,176 @@
+use std.alloc.Heap
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    " a text that needs a block {n} "
+}
+
+fn texts(n: usize) -> Vec<String>
+    needs Alloc
+{
+    [text(n), text(n + 1)]
+}
+
+fn may(n: usize) -> String?
+    needs Alloc
+{
+    if n % 2 == 0 { Some(text(n)) } else { None }
+}
+
+fn failing(n: usize) -> String
+    needs Alloc
+    fails usize
+{
+    if n % 2 == 0 { fail n }
+    text(n)
+}
+
+fn noise(n: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..40usize {
+        all.push(" a sound that takes it {n} ")
+        if i % 3 == 0 { all.push("zzzzzz{i}") }
+    }
+    all.len
+}
+
+fn is_text(v: str, n: usize) -> bool
+    needs Alloc
+{
+    noise(n) > 40 && v == "a text that needs a block {n}"
+}
+
+test "a block" {
+    provide Alloc = Heap {}
+    let a = { "a word".to_string().trim() }
+    let b = { text(1).trim() }
+    let c = {
+        let k = 2
+        text(k).trim()
+    }
+    let d = { { { text(3).trim() } } }
+    let e = { texts(4)[0].trim() }
+    let f = { texts(5)[1..2] }
+    expect noise(1) > 40
+    expect a == "a word"
+    expect is_text(b, 1) && is_text(c, 2) && is_text(d, 3) && is_text(e, 4)
+    expect is_text(f[0].trim(), 6)
+}
+
+test "a branch" {
+    provide Alloc = Heap {}
+    for n in 0..4usize {
+        let a = if n > 1 { text(n).trim() } else { "x" }
+        let b = match n { 0 => "n", _ => { text(n).trim() } }
+        let c = {
+            if n > 1 { text(n).trim() } else { { text(n + 1).trim() } }
+        }
+        expect noise(n) > 40
+        expect if n > 1 { is_text(a, n) } else { a == "x" }
+        expect if n > 0 { is_text(b, n) } else { b == "n" }
+        expect is_text(c, if n > 1 { n } else { n + 1 })
+    }
+}
+
+test "what may not be there" {
+    provide Alloc = Heap {}
+    for n in 0..4usize {
+        let a = { (may(n) else { text(n + 7) }).trim() }
+        let b = { (failing(n) catch { e => text(e + 7) }).trim() }
+        let c = { (may(n) else { continue }).trim() }
+        expect is_text(a, if n % 2 == 0 { n } else { n + 7 })
+        expect is_text(b, if n % 2 == 0 { n + 7 } else { n })
+        expect is_text(c, n)
+    }
+}
+
+service Tone { fn tone() -> usize }
+
+struct Deep { by: usize }
+
+impl Tone for Deep {
+    fn tone(self) -> usize { self.by }
+}
+
+fn toned() -> String
+    needs Alloc, Tone
+{
+    text(Tone.tone())
+}
+
+test "a block that provides something" {
+    provide Alloc = Heap {}
+    for n in 0..3usize {
+        let a = {
+            provide Tone = Deep { by: n }
+            toned().trim()
+        }
+        let b = if n > 0 {
+            provide Tone = Deep { by: n + 1 }
+            toned().trim()
+        } else {
+            "x"
+        }
+        expect is_text(a, n)
+        expect if n > 0 { is_text(b, n + 1) } else { b == "x" }
+    }
+}
+
+fn first(n: usize) -> usize?
+    needs Alloc
+{
+    let v = { may(n)?.trim() }
+    if !is_text(v, n) { return Some(0) }
+    Some(v.len)
+}
+
+fn second(n: usize) -> usize
+    needs Alloc
+    fails usize
+{
+    let v = {
+        let k = n
+        failing(k)?.trim()
+    }
+    if is_text(v, n) { v.len } else { 0 }
+}
+
+test "a way out in the block" {
+    provide Alloc = Heap {}
+    for n in 0..4usize {
+        expect first(n) == if n % 2 == 0 { Some(27) } else { None }
+        expect (second(n) catch { e => e + 100 }) == if n % 2 == 0 { n + 100 } else { 27 }
+    }
+}
+
+test "in an argument, a list and a closure" {
+    provide Alloc = Heap {}
+    expect is_text({ text(1).trim() }, 1)
+    let all = [{ text(2).trim() }, { text(3).trim() }]
+    expect is_text(all[0], 2) && is_text(all[1], 3)
+    let f = |n: usize| {
+        let v = { text(n).trim() }
+        is_text(v, n)
+    }
+    expect f(4) && f(5)
+    let pair = ({ text(6).trim() }, { let k = 7; text(k).trim() })
+    expect is_text(pair.0, 6) && is_text(pair.1, 7)
+}
+
+test "in a loop" {
+    provide Alloc = Heap {}
+    var n = 0usize
+    while n < 5 {
+        let v = {
+            n += 1
+            text(n).trim()
+        }
+        if n == 3 { continue }
+        expect is_text(v, n)
+        if n == 4 { break }
+    }
+    expect n == 4
+}

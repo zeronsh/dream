@@ -259,6 +259,7 @@ struct Scan<'a> {
     card: bool,
     unused: BitSet,
     root: ExprId,
+    is_of_a_statement: bool,
     is_last: bool,
     held: Vec<(ExprId, Held)>,
     changed: BitSet,
@@ -286,7 +287,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
     let facts = if b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. })) { bodies.facts(d) } else { &[] };
-    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_last: false, held: vec![], changed: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
+    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], changed: BitSet::default(), info: Info { closure_env: vec![vec![]; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
     s.settle(b);
     if b.value.0.is_some() {
         s.from_here(b.value.0, false);
@@ -963,14 +964,14 @@ impl Scan<'_> {
         }
     }
     fn from_here(&mut self, root: ExprId, is_last: bool) -> bool {
-        let outside = (std::mem::replace(&mut self.root, root), std::mem::replace(&mut self.is_last, is_last));
+        let outside = (std::mem::replace(&mut self.root, root), std::mem::take(&mut self.is_of_a_statement), std::mem::replace(&mut self.is_last, is_last));
         let text = self.expr(root);
-        (self.root, self.is_last) = outside;
+        (self.root, self.is_of_a_statement, self.is_last) = outside;
         text
     }
     fn ends_after_the_block(&self, block: ExprId, stmts: dream_base::List<Stmt>, tail: ExprId) -> bool {
         let b = self.b;
-        self.root.is_some() && self.root != block && !b.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Provide { .. })) && !self.holds_no_view(b.exprs[tail].ty, &mut vec![])
+        self.root.is_some() && (self.root != block || self.is_of_a_statement) && !b.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Provide { service, .. } if matches!(service.kind(), TyKind::Service(d, _) if self.program.lang.get("Alloc") == Some(d)))) && !self.holds_no_view(b.exprs[tail].ty, &mut vec![])
     }
     fn hold_operands(&mut self, e: ExprId) {
         let b = self.b;
@@ -1264,10 +1265,9 @@ impl Scan<'_> {
                     let (size, loops) = (self.info.size, self.info.loops);
                     stmt_children(s, &mut |e| {
                         let root = if matches!(s.kind, StmtKind::Defer(_)) { ExprId::NONE } else { e };
-                        let outside = std::mem::replace(&mut self.root, root);
-                        let was_last = std::mem::replace(&mut self.is_last, dies);
+                        let outside = (std::mem::replace(&mut self.root, root), std::mem::replace(&mut self.is_of_a_statement, true), std::mem::replace(&mut self.is_last, dies));
                         self.expr(e);
-                        (self.root, self.is_last) = (outside, was_last);
+                        (self.root, self.is_of_a_statement, self.is_last) = outside;
                     });
                     if let StmtKind::Assert { cond, .. } = s.kind
                         && holds(self.facts, cond, fact::HOLDS)
