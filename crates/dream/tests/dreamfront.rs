@@ -210,30 +210,52 @@ fn names(root: &Path, file: &str) -> Vec<String> {
     String::from_utf8(o.stdout).unwrap().lines().map(str::to_owned).collect()
 }
 
+fn without_place(line: &str) -> String {
+    line.split_once(": error[").unwrap_or_else(|| panic!("{line}")).1.replacen("]: ", " ", 1)
+}
+
 fn unresolved(root: &Path, file: &str) -> Vec<String> {
-    names(root, file).iter().map(|l| l.split_once(": error[").unwrap_or_else(|| panic!("{file}: {l}")).1.replacen("]: ", " ", 1)).collect()
+    names(root, file).iter().map(|l| without_place(l)).collect()
+}
+
+fn unresolved_together(root: &Path, name: &str, files: &[&String]) -> Vec<Vec<String>> {
+    let is_read = |file: &String| {
+        let mut sources = SourceMap::default();
+        let id = sources.add(file, "module", std::fs::read_to_string(root.join(file)).unwrap());
+        is_accepted(id, &sources) && is_a_name(file)
+    };
+    let (together, alone): (Vec<&String>, Vec<&String>) = files.iter().partition(|f| is_read(f));
+    let said = if together.is_empty() { vec![] } else { names(root, &all_of(root, name, &together)) };
+    let of = |file: &String| said.iter().filter(|l| l.strip_prefix(&file[..]).is_some_and(|rest| rest.starts_with(':'))).map(|l| without_place(l)).collect::<Vec<_>>();
+    let told: Vec<Vec<String>> = files.iter().map(|f| if alone.contains(f) { unresolved(root, f) } else { of(f) }).collect();
+    let of_the_group: usize = files.iter().zip(&told).filter(|(f, _)| !alone.contains(f)).map(|(_, t)| t.len()).sum();
+    assert_eq!(of_the_group, said.len(), "{name}: {}", said.join("\n"));
+    told
+}
+
+fn is_a_name(file: &String) -> bool {
+    let mut sources = SourceMap::default();
+    let id = sources.add("a", "a", format!("use {}\n", module_of(file)));
+    is_accepted(id, &sources)
+}
+
+fn all_of(root: &Path, name: &str, files: &[&String]) -> String {
+    let all = format!("tests/run/{name}.dream");
+    std::fs::write(root.join(&all), files.iter().map(|f| format!("use {}\n", module_of(f))).collect::<String>()).unwrap();
+    all
 }
 
 #[test]
 fn every_name_of_a_valid_program_resolves() {
     let files = programs(&["tests/run/", "tests/foreign/", "examples/"]);
     assert!(files.len() > 100);
-    let is_a_name = |file: &String| {
-        let mut sources = SourceMap::default();
-        let id = sources.add("a", "a", format!("use {}\n", module_of(file)));
-        is_accepted(id, &sources)
-    };
     let (together, alone): (Vec<&String>, Vec<&String>) = files.iter().partition(|f| folder_of(f) == "tests/run" && is_a_name(f));
     assert!(together.len() > 100);
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("valid");
     let _ = std::fs::remove_dir_all(&dir);
     copy_sources(&repository().join("tests/run"), &dir.join("tests/run"));
     let groups: Vec<(PathBuf, String)> = (together.chunks(AT_ONCE).enumerate())
-        .map(|(i, group)| {
-            let all = format!("tests/run/all_of_group_{i}.dream");
-            std::fs::write(dir.join(&all), group.iter().map(|f| format!("use {}\n", module_of(f))).collect::<String>()).unwrap();
-            (dir.clone(), all)
-        })
+        .map(|(i, group)| (dir.clone(), all_of(&dir, &format!("all_of_group_{i}"), group)))
         .chain(alone.into_iter().map(|f| (repository(), f.clone())))
         .collect();
     let wrong = par_map(groups.len(), 1, |i| {
@@ -283,17 +305,28 @@ fn renamed_names_are_reported_like_the_compiler_does() {
     copy_sources(&repository().join("tests/run"), &dir.join("tests/run"));
     let rounds: usize = std::env::var("DREAM_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(1);
     let files = programs(&["tests/run/"]);
-    let results = par_map(files.len() * rounds, 1, |i| {
-        let file = &files[i % files.len()];
+    let all: Vec<String> = (0..files.len() * rounds).map(|i| files[i % files.len()].replacen("tests/run/", "", 1)).enumerate().map(|(i, f)| match f.rsplit_once('/') {
+        Some((parent, name)) => format!("tests/run/{parent}/renamed_{i}_{name}"),
+        None => format!("tests/run/renamed_{i}_{f}"),
+    }).collect();
+    par_map(all.len(), 1, |i| {
         let mut r = Random(0x9e37_79b9_7f4a_7c15 ^ (i as u64 + 1) << 20);
-        let (parent, name) = file.rsplit_once('/').unwrap();
-        let changed = format!("{parent}/renamed_{i}_{name}");
-        std::fs::write(dir.join(&changed), renamed(&std::fs::read_to_string(repository().join(file)).unwrap(), &mut r)).unwrap();
-        let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--diagnostics=text", &changed]).current_dir(&dir).output().unwrap();
+        std::fs::write(dir.join(&all[i]), renamed(&std::fs::read_to_string(repository().join(&files[i % files.len()])).unwrap(), &mut r)).unwrap();
+    });
+    let (together, alone): (Vec<&String>, Vec<&String>) = all.iter().partition(|f| folder_of(f) == "tests/run");
+    let groups: Vec<&[&String]> = together.chunks(AT_ONCE).chain(alone.chunks(1)).collect();
+    let found = par_map(groups.len(), 1, |i| match groups[i] {
+        [one] => vec![unresolved(&dir, one)],
+        group => unresolved_together(&dir, &format!("all_of_group_{i}"), group),
+    });
+    let found: std::collections::HashMap<&String, Vec<String>> = groups.concat().into_iter().zip(found.into_iter().flatten()).collect();
+    let results = par_map(all.len(), 1, |i| {
+        let changed = &all[i];
+        let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--diagnostics=text", changed]).current_dir(&dir).output().unwrap();
         let text = String::from_utf8_lossy(&o.stderr).into_owned() + &String::from_utf8_lossy(&o.stdout);
         let said: Vec<String> = text.lines().filter_map(|l| l.strip_prefix("error[")).map(|l| l.replacen("]: ", " ", 1)).collect();
         let mut wanted: Vec<String> = said.iter().filter(|l| NAMING.iter().any(|c| l.starts_with(c))).cloned().collect();
-        let mut got = unresolved(&dir, &changed);
+        let mut got = found[changed].clone();
         got.sort();
         got.dedup();
         wanted.sort();

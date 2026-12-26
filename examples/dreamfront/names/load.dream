@@ -16,6 +16,7 @@ struct Loader {
     std_root: String
     wanted: Vec<Vec<Symbol>>
     asked: Set<Symbol>
+    missing: Set<Symbol>
 }
 
 impl Loader {
@@ -44,6 +45,9 @@ impl Loader {
         for len in (1..=path.len).rev() {
             let parts = path[..len].iter().map(|s| Names.text(s)).collect()
             let module: String = parts.join(".")
+            let name = Names.intern(module)
+            if self.asked.contains(name) { return None }
+            if self.missing.contains(name) { continue }
             let in_std = parts[0] == "std"
             let (root, below) = if in_std {
                 (self.std_root[..], parts[1..])
@@ -51,12 +55,12 @@ impl Loader {
                 (self.root[..], parts[..])
             }
             let file: String = "{root}/{below.join("/")}.dream"
-            if !Fs.exists(file) || !is_spelled_so(root, below) { continue }
-            return if self.asked.insert(Names.intern(module)) {
-                Some((move file, move module))
-            } else {
-                None
+            if !Fs.exists(file) || !is_spelled_so(root, below) {
+                self.missing.insert(name)
+                continue
             }
+            self.asked.insert(name)
+            return Some((move file, move module))
         }
         None
     }
@@ -85,7 +89,8 @@ pub fn load(std_root: str, path: str) -> Loaded
         root: folder.to_string(),
         std_root: std_root.to_string(),
         wanted: [],
-        asked: Set.new()
+        asked: Set.new(),
+        missing: Set.new()
     }
     var sources = Sources.new()
     var trees: Vec<Ast> = []
