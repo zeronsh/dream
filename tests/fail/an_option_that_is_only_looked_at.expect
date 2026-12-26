@@ -1,0 +1,22 @@
+error[E0304]: `else` needs a call that can fail, an `Option` or a `Result`, found `view Option<Inner>`
+ --> tests/fail/an_option_that_is_only_looked_at.dream:8:17
+  |
+8 |         let i = o.inner else { continue }
+  |                 ^^^^^^^
+  = it is owned elsewhere and only looked at here: `let Some(x) = .. else { .. }` and `is Some(x)` look at what is inside
+
+error[E0304]: `?` needs a call that can fail, an `Option` or a `Result`, found `view Option<Inner>`
+  --> tests/fail/an_option_that_is_only_looked_at.dream:15:13
+   |
+15 |     let i = o.inner?
+   |             ^^^^^^^^
+   = it is owned elsewhere and only looked at here: `let Some(x) = .. else { .. }` and `is Some(x)` look at what is inside
+
+error[E0304]: `else` needs a call that can fail, an `Option` or a `Result`, found `view Result<Inner, Inner>`
+  --> tests/fail/an_option_that_is_only_looked_at.dream:20:13
+   |
+20 |     let i = o.read else { return 0 }
+   |             ^^^^^^
+   = it is owned elsewhere and only looked at here: `let Ok(x) = .. else { .. }` and `is Ok(x)` look at what is inside
+
+3 errors; `dream explain E0304` tells more

@@ -1,0 +1,34 @@
+struct Inner { bytes: Vec<u8> }
+
+struct Outer { inner: Option<Inner>, read: Result<Inner, Inner> }
+
+fn unwrapped(all: [Outer]) -> usize {
+    var n = 0
+    for o in all.iter() {
+        let i = o.inner else { continue }
+        n += i.bytes.len
+    }
+    n
+}
+
+fn handed_on(o: view Outer) -> Option<usize> {
+    let i = o.inner?
+    Some(i.bytes.len)
+}
+
+fn read(o: view Outer) -> usize {
+    let i = o.read else { return 0 }
+    i.bytes.len
+}
+
+fn looked_at(all: [Outer]) -> usize {
+    var n = 0
+    for o in all.iter() {
+        let Some(i) = o.inner else { continue }
+        n += i.bytes.len
+        if o.read is Ok(x) { n += x.bytes.len }
+    }
+    n
+}
+
+fn main() {}

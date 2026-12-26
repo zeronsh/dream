@@ -1746,7 +1746,9 @@ impl<'a> Fcx<'a> {
             };
             return self.push(ExprKind::PropagateResult { value: v, map }, args[0], span);
         }
-        self.diags.push(Diag::error("E0304", span, format!("`?` needs a call that can fail, an `Option` or a `Result`, found {}", self.quoted(t))));
+        let d = Diag::error("E0304", span, format!("`?` needs a call that can fail, an `Option` or a `Result`, found {}", self.quoted(t)));
+        let inside = self.looks_inside(t);
+        self.diags.push(if let Some(inside) = inside { d.note(inside) } else { d });
         self.error(span)
     }
 
@@ -1814,11 +1816,21 @@ impl<'a> Fcx<'a> {
                 ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => self.ends_with_an_error(def),
                 _ => false,
             };
-            self.diags.push(if undeclared {
+            let inside = self.looks_inside(t);
+            self.diags.push(if let Some(inside) = inside {
+                d.note(inside)
+            } else if undeclared {
                 d.note("the function that is called uses `fail` or `?`, but does not declare its errors with `fails`")
             } else if unneeded { d.note("the value is always there, so nothing comes after it").replace(rest, "") } else { d });
         }
         self.error(span)
+    }
+    fn looks_inside(&mut self, t: Ty) -> Option<String> {
+        let TyKind::View(of) = t.kind() else { return None };
+        let of = self.s.infer.shallow(of);
+        let is_option = self.is_lang(of, self.cx.lang.option);
+        let found = if is_option { "Some" } else { "Ok" };
+        (is_option || self.is_lang(of, self.cx.lang.result)).then(|| format!("it is owned elsewhere and only looked at here: `let {found}(x) = .. else {{ .. }}` and `is {found}(x)` look at what is inside"))
     }
     fn ends_with_an_error(&self, def: DefId) -> bool {
         if self.cx.in_std(def) {
