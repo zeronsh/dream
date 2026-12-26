@@ -279,10 +279,18 @@ pub fn bin_undef(op: BinOp, ty: Type, a: u64, ua: u64, b: u64, ub: u64) -> u64 {
         Or => (ua | ub) & (!a | ua) & (!b | ub) & m,
         AndNot => (ua | ub) & (a | ua) & (!b | ub),
         Xor => ua | ub,
-        Mul | UMin if ua == 0 && a & m == 0 || ub == 0 && b & m == 0 => 0,
         Shl | LShr | AShr | Rotl | Rotr if ua == 0 && (a & m == 0 || a & m == m && matches!(op, AShr | Rotl | Rotr)) => 0,
-        Add | Sub | Mul => left(ua | ub, m),
+        Add | Sub => left(ua | ub, m),
+        Mul => {
+            let from = |u: u64, by: u64| if u == 0 { u64::BITS } else { u.trailing_zeros() + by.trailing_zeros() };
+            u64::MAX.checked_shl(from(ua, b & m | ub).min(from(ub, a & m | ua))).unwrap_or(0) & m
+        }
         Shl | LShr | AShr | Rotl | Rotr if ub & (n - 1) as u64 == 0 => bin(op, ty, ua, b).unwrap(),
+        SMin | SMax | UMax => (ua | ub | a ^ b) & m,
+        UMin | UMulHi => {
+            let below = m & u64::MAX.checked_shr(((a | ua) & m).min((b | ub) & m).leading_zeros()).unwrap_or(0);
+            if op == UMin { (ua | ub | a ^ b) & below } else { below }
+        }
         FCopysign => ua & (m >> 1) | ub & !(m >> 1) & m,
         _ => m,
     }
@@ -298,6 +306,7 @@ pub fn un_undef(op: UnOp, ty: Type, ua: u64) -> u64 {
         FAbs => ua & m >> 1,
         Bswap | Bitrev => un(op, ty, ua),
         Neg => left(ua, m),
+        Popcnt | Clz | Ctz => mask(ty.scalar_bits().ilog2() + 1) & m,
         _ => m,
     }
 }

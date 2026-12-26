@@ -606,14 +606,14 @@ fn generate(seed: u64, slots: &[u32], renews: bool) -> Module {
     m
 }
 
-fn run(m: &Module, f: FuncId, args: &[u64; 4], data: &[u8]) -> (Outcome, Vec<u8>, Vec<u8>) {
+fn run(m: &Module, f: FuncId, args: &[u64; 4], data: &[u8]) -> (Outcome, Vec<u8>, Vec<u8>, bool) {
     let limits = Limits { fuel: 1 << 20, memory: 1 << 24, depth: 64, ..Limits::default() };
     let mut machine = Machine::with(m, limits, Box::new(NoCalls)).unwrap();
     let p = machine.buffer(data, 16).unwrap();
     let a = [Val::i64(args[0] as i64), Val::i64(args[1] as i64), Val::i32(args[2] as i32), Val::f64(f64::from_bits(args[3])), p];
     let r = machine.call(f, &a);
     let (bytes, undef) = machine.read(p, data.len() as u64).unwrap();
-    (r, bytes, undef)
+    (r, bytes, undef, machine.mem.loaded_undefined)
 }
 
 fn agree(a: &Val, b: &Val) -> bool {
@@ -640,12 +640,15 @@ fn compare(before: &Module, after: &Module, seed: u64) -> Result<bool, String> {
         let edge = |r: &mut Rng| r.pick(&[0, 1, 2, 7, u64::MAX, 1 << 63, 1 << 31, 0xffff_ffff, 100]);
         let args = [0; 4].map(|_: u64| if r.chance(50) { edge(&mut r) } else { r.next() >> r.below(64) });
         let data: Vec<u8> = (0..BUFFER).map(|_| if r.chance(50) { 0 } else { r.next() as u8 }).collect();
-        let (x, mx, ux) = run(before, f, &args, &data);
+        let (x, mx, ux, reads_what_nothing_wrote) = run(before, f, &args, &data);
         if x.is_ub() || x.is_inconclusive() {
             continue;
         }
+        let (y, my, ..) = run(after, f, &args, &data);
+        if reads_what_nothing_wrote && matches!(&y, Outcome::UndefinedBehaviour(why) if A_CHOICE_MAY_BECOME.iter().any(|w| why.starts_with(w))) {
+            continue;
+        }
         conclusive = true;
-        let (y, my, _) = run(after, f, &args, &data);
         let same = match (&x, &y) {
             (Outcome::Returned(p), Outcome::Returned(q)) => p.iter().zip(q).all(|(p, q)| agree(p, q)) && same_bytes(&mx, &my, &ux),
             (Outcome::Failed(p), Outcome::Failed(q)) => p.iter().zip(q).all(|(p, q)| agree(p, q)),
@@ -701,6 +704,7 @@ fn optimized_programs_behave_the_same() {
     assert!(conclusive * 10 > n as usize * 7, "only {conclusive} of {n} programs were conclusive");
 }
 
+const A_CHOICE_MAY_BECOME: [&str; 3] = ["branch on an uninitialized value", "switch on an uninitialized value", "check of an uninitialized value"];
 const MANY_SLOTS: [u32; 9] = [16, BUFFER, 16, 32, 16, BUFFER, 32, 16, 8];
 
 #[test]

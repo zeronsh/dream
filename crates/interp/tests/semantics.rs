@@ -505,6 +505,38 @@ fn a_comparison_is_undefined_only_if_the_undefined_bits_decide_it() {
 }
 
 #[test]
+fn bits_that_no_undefined_bit_reaches_are_known() {
+    use dream_interp::sem::{bin, bin_undef, un, un_undef};
+    use dream_ir::{BinOp, UnOp};
+    let mut r = dream_interp::rng::Rng::new(7);
+    let mut byte = || r.next() & r.next() & 0xff;
+    let ty = Type::I8;
+    let mut open_from = [0; 8];
+    for _ in 0..30_000 {
+        let (a, ua, b, ub) = (byte(), byte(), byte(), if byte() & 1 == 0 { 0 } else { byte() });
+        let filled = |known: u64, open: u64, by: u64| known & !open | by & open;
+        let tried: Vec<(u64, u64)> = (0..12).map(|_| (filled(a, ua, byte()), filled(b, ub, byte()))).collect();
+        let known = !bin_undef(BinOp::Mul, ty, a, ua, b, ub);
+        assert!(tried.iter().all(|(x, y)| (bin(BinOp::Mul, ty, *x, *y).unwrap() ^ bin(BinOp::Mul, ty, a, b).unwrap()) & known & 0xff == 0), "{a:08b}?{ua:08b} * {b:08b}?{ub:08b}");
+        if known & 0xff != 0xff {
+            open_from[known.trailing_ones() as usize] += 1;
+        }
+        for op in [BinOp::UMulHi, BinOp::UMin, BinOp::UMax, BinOp::SMin, BinOp::SMax] {
+            let known = !bin_undef(op, ty, a, ua, b, ub);
+            assert!(tried.iter().all(|(x, y)| (bin(op, ty, *x, *y).unwrap() ^ bin(op, ty, a, b).unwrap()) & known & 0xff == 0), "{op:?} {a:08b}?{ua:08b} {b:08b}?{ub:08b}");
+        }
+        for op in [UnOp::Popcnt, UnOp::Clz, UnOp::Ctz, UnOp::Neg, UnOp::Not, UnOp::Bitrev] {
+            let known = !un_undef(op, ty, ua);
+            assert!(tried.iter().all(|(x, _)| (un(op, ty, *x) ^ un(op, ty, a)) & known & 0xff == 0), "{op:?} {a:08b}?{ua:08b}");
+        }
+    }
+    assert!(open_from.iter().all(|n| *n > 50), "{open_from:?}");
+    assert_eq!(bin_undef(BinOp::Mul, Type::I64, 9, !0, 3 << 10, 0), !0 << 10);
+    assert_eq!(bin_undef(BinOp::UMulHi, Type::I64, 5, 0, 9, 0xffff), 7);
+    assert_eq!(un_undef(UnOp::Popcnt, Type::I64, 1), 127);
+}
+
+#[test]
 fn what_an_exclusive_parameter_covers_does_not_come_from_a_readonly_one() {
     let src = |given: &str, body: &str, count: i64| {
         format!(
