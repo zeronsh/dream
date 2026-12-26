@@ -1,4 +1,6 @@
+use std.cores.Cores
 use std.refs.Ref
+use std.time.Duration
 
 struct Link { word: str, next: Ref<Link>? }
 
@@ -166,4 +168,55 @@ test "a list that is freed when nothing is left in it" {
     var all: Vec<String> = [text(1), text(2)]
     while all.pop() is Some(last) { expect last.len > 0 }
     all.free()
+}
+
+fn numbers(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    [n, n + 1]
+}
+
+fn above_an_arena(n: usize) -> usize
+    needs Alloc
+{
+    let first = numbers(n)
+    provide Alloc = Arena {}
+    let second = numbers(n + 1)
+    first.len + second.len
+}
+
+fn left_from_an_arena(n: usize) -> usize
+    needs Alloc
+{
+    let outer = numbers(n)
+    if n > 0 {
+        provide Alloc = Arena {}
+        return numbers(n).len
+    }
+    outer.len
+}
+
+fn above_a_heap_that_ends_first(n: usize) -> usize
+    needs Alloc
+{
+    let kept = numbers(n)
+    let inner = {
+        provide Alloc = Heap {}
+        numbers(n + 1).len
+    }
+    kept.len + inner
+}
+
+test "lists above an inner Alloc" {
+    provide Alloc = Heap {}
+    expect above_an_arena(1) + left_from_an_arena(1) + above_a_heap_that_ends_first(1) == 10
+}
+
+test "a task that is waited for" {
+    provide Alloc = Heap {}
+    provide Io = Cores.with_fake_time(2)
+    let slow = Io.spawn(|| { Io.sleep(Duration { nanos: 5000 })?; [1u64; 40] })
+    let quick = Io.spawn(|| 2u8)
+    let n = Io.wait(move quick)
+    expect Io.wait(move slow)?[39] == 1 && n == 2
 }

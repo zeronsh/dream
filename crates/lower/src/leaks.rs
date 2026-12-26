@@ -380,7 +380,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let Some(adt) = self.cx.p.adts.get(&d).filter(|a| !a.is_enum) else { return false };
         let goes = |i: usize| b.exprs.iter_enumerated().any(|(e, x)| matches!(x.kind, ExprKind::Field(of, k) if k as usize == i && matches!(b.exprs[of].kind, ExprKind::Local(m) if m == l)) && homes.takes_a_part(e));
         let owns = |t: Ty| self.cx.owns(self.cx.mono(t, args)) != Owns::Nothing;
-        adt.variants.iter().flat_map(|v| &v.fields).enumerate().all(|(i, f)| !owns(f.ty) || goes(i))
+        let fields = || adt.variants.iter().flat_map(|v| &v.fields).enumerate();
+        adt.linear || fields().any(|(_, f)| owns(f.ty)) && fields().all(|(i, f)| !owns(f.ty) || goes(i))
     }
     fn needs_alloc(&self, def: DefId) -> bool {
         self.cx.p.sig(def).needs.iter().any(|n| matches!(n.kind(), TyKind::Service(d, _) if d == self.cx.lang.alloc))

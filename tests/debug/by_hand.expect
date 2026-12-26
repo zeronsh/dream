@@ -7,10 +7,12 @@ $ test -O --accept-assume by_hand.dream
 4 passed, 0 failed
 --- exit status 0
 $ check --accept-assume by_hand.dream
+by_hand.dream:35:13: warning W0526: the memory of `v`, a `Vec<u8>`, is not given back to the `Heap` before that ends
+by_hand.dream:43:9: warning W0526: the memory of `names`, a `Vec<String>`, is not given back to the `Heap` before that ends
 by_hand.dream:45:13: warning W0526: the memory of `a`, a `String`, is not given back to the `Heap` before that ends
 by_hand.dream:46:13: warning W0526: the memory of `b`, a `String`, is not given back to the `Heap` before that ends
 by_hand.dream:47:40: warning W0526: the memory of this value, a `String`, is not given back to the `Heap` before that ends
 by_hand.dream:49:9: warning W0526: the memory of `c`, a `String`, is not given back to the `Heap` before that ends
 by_hand.dream:50:5: warning W0526: what `look_into` drops here is not given back to the `Heap` before that ends
-5 warnings
+7 warnings
 --- exit status 0
