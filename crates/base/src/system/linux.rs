@@ -37,6 +37,15 @@ unsafe extern "C" {
     fn __errno_location() -> *mut i32;
 }
 
+#[cfg(target_env = "gnu")]
+mod in_its_folder {
+    unsafe extern "C" {
+        fn posix_spawn_file_actions_addchdir_np(actions: *mut u8, path: *const u8) -> i32;
+    }
+    #[used]
+    static KEPT_IN_A_STATIC_PROGRAM: unsafe extern "C" fn(*mut u8, *const u8) -> i32 = posix_spawn_file_actions_addchdir_np;
+}
+
 pub(crate) fn prefer_huge_pages(at: usize, len: usize) {
     unsafe { madvise(at as *mut u8, len, HUGE_PAGES) };
 }
