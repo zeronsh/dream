@@ -650,8 +650,8 @@ impl Writer<'_> {
                         self.line(&format!("  if {never} {{ break; }}"));
                     }
                     match self.asked_last(inner, &r) {
-                        Some((k, next)) if k >= left => {
-                            self.unsaid.extend(next);
+                        Some((k, unsaid)) if k >= left => {
+                            self.unsaid.extend(unsaid.into_iter().flatten());
                             self.inner(&inner[left..k])?;
                             self.inner(&inner[k + 1..])?;
                         }
@@ -760,7 +760,7 @@ impl Writer<'_> {
             }
             _ => false,
         })?;
-        inner[k + 1..].iter().all(|s| matches!(s, Step::Give(_)) || matches!(s, Step::Run(b) if self.s.f.blocks[*b].insts.is_empty())).then_some((k, last.next))
+        inner[k + 1..].iter().all(|s| matches!(s, Step::Give(_)) || matches!(s, Step::Run(b) if self.s.f.blocks[*b].insts.is_empty())).then_some((k, last.unsaid))
     }
     fn round(&self, steps: &[Step], at: usize) -> Option<Round> {
         let Some(Step::Loop(inner)) = steps.get(at) else { return None };

@@ -22,7 +22,7 @@ pub struct Round {
 #[derive(Clone, Copy)]
 pub struct Last {
     pub asked: Value,
-    pub next: Option<Value>,
+    pub unsaid: [Option<Value>; 2],
 }
 
 const LAST: u32 = u32::MAX;
@@ -90,8 +90,9 @@ fn round(s: &Shader, cfg: &Cfg, l: &Loop) -> Option<Round> {
                 Some(until) if x != index && init.is_some_and(|i| i < until) => {
                     let is_last = again.len() == 1 && ends_alone(f, l, b, head) && out.args.is_empty() && matches!(f.def_inst(cond), Some(Inst::Cmp(..)));
                     let is_left = is_last && f.blocks[head].params.iter().all(|p| !is_read_after(s, cfg, l, *p));
-                    let next = (uses(f, x) == 2).then_some(x);
-                    Round { index, until, up, first: None, is_whole: false, last: is_left.then_some(Last { asked: cond, next }) }
+                    let is_alone = uses(f, cond) == 1;
+                    let unsaid = [is_alone.then_some(cond), (is_alone && uses(f, x) == 2).then_some(x)];
+                    Round { index, until, up, first: None, is_whole: false, last: is_left.then_some(Last { asked: cond, unsaid }) }
                 }
                 Some(_) if x == index && init.is_some_and(|i| i < LAST) => Round { index, until: LAST, up, first: None, is_whole: false, last: None },
                 None if is_plain => Round { index, until: LAST, up, first: Some(cond), is_whole: false, last: None },
