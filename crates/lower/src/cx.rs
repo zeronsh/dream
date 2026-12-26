@@ -843,7 +843,7 @@ impl<'a> Cx<'a> {
         out.extend(self.closure_handlers(d, id, args).iter().map(|h| if self.layout(*h).zero() { Ty::UNIT } else { Ty::mut_ref(*h) }));
         out
     }
-    fn capture_type(&self, d: DefId, id: u32, c: &Capture, args: Tys) -> Ty {
+    pub fn capture_type(&self, d: DefId, id: u32, c: &Capture, args: Tys) -> Ty {
         if c.ghost {
             return Ty::UNIT;
         }

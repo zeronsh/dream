@@ -288,7 +288,7 @@ impl<'a> Cx<'a> {
     }
     pub fn owned_captures(&self, d: DefId, id: u32, args: Tys) -> Vec<(u32, Ty)> {
         let captures = &self.bodies.body(d).unwrap().closures[ClosureId(id)].captures;
-        captures.iter().zip(self.closure_fields(d, id, args)).zip(0..).filter(|((c, _), _)| c.mode == Mode::Move && !c.ghost).map(|((_, t), k)| (k, t)).collect()
+        captures.iter().zip(0..).filter(|(c, _)| c.mode == Mode::Move && !c.ghost).map(|(c, k)| (k, self.capture_type(d, id, c, args))).collect()
     }
     pub fn owns_in_place(&self, t: Ty) -> bool {
         match t.kind() {
