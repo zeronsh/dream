@@ -7,7 +7,7 @@ use crate::rebuild::{Pretended, Typical};
 use dream_base::alloc::with_room;
 use dream_base::{Diag, FxHashSet, Hash128, Span, Symbol};
 use dream_base::image::{self, Zone};
-use dream_base::kept::{self, Unpacked, Belongs, Restart};
+use dream_base::kept::{self, Belongs, Restart, Unpacked};
 use dream_base::system::FORKS;
 use dream_base::unread::NotChecked;
 use dream_ir::Module;
