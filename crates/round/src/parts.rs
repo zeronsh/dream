@@ -26,8 +26,9 @@ pub struct Part {
     pub work: f64,
 }
 
-pub fn build(root: &Path, which: &[String]) -> Result<Vec<Program>, String> {
+pub fn build(root: &Path, which: &[String], profile: Option<&str>) -> Result<Vec<Program>, String> {
     let mut args: Vec<&str> = vec!["test", "--quiet", "--tests", "--locked", "--no-run", "--message-format=json-render-diagnostics"];
+    args.extend(profile.iter().flat_map(|p| ["--profile", *p]));
     if which.is_empty() { args.push("--workspace") } else { args.extend(which.iter().map(String::as_str)) }
     let cargo = std::env::var_os("CARGO").unwrap_or("cargo".into());
     let built = Command::new(cargo).args(args).current_dir(root).stderr(Stdio::piped()).output().map_err(|e| format!("cargo does not start: {e}"))?;

@@ -14,6 +14,8 @@ mod system {
 
     const LATER: i32 = 1;
     const KILL: i32 = 9;
+    const IGNORED_IN_THE_BACKGROUND: [i32; 3] = [1, 2, 3];
+    const AS_USUAL: usize = 0;
 
     #[repr(C)]
     #[derive(Default)]
@@ -26,10 +28,17 @@ mod system {
     unsafe extern "C" {
         fn wait4(pid: i32, status: *mut i32, options: i32, usage: *mut Usage) -> i32;
         fn kill(pid: i32, signal: i32) -> i32;
+        fn signal(number: i32, handler: usize) -> usize;
     }
 
     pub fn alone(command: &mut Command) {
         command.process_group(0);
+        unsafe {
+            command.pre_exec(|| {
+                IGNORED_IN_THE_BACKGROUND.iter().for_each(|s| _ = signal(*s, AS_USUAL));
+                Ok(())
+            });
+        }
     }
 
     pub fn ended(child: &mut Child) -> Option<Ended> {

@@ -13,9 +13,10 @@ use std::process::ExitCode;
 use std::time::Instant;
 use times::Times;
 
-const USAGE: &str = "usage: cargo round [--cores N] [--part K[-L]/N] [--changed[=COMMIT]] [--seconds N] [--limit SECONDS] [--list] [--keep-times] [NAME..]
+const USAGE: &str = "usage: cargo round [--profile NAME] [--cores N] [--part K[-L]/N] [--changed[=COMMIT]] [--seconds N] [--limit SECONDS] [--list] [--keep-times] [NAME..]
 
 Builds all tests, runs them side by side, each part on cores of its own, and repeats alone what is red.
+  --profile NAME     build the tests and the compiler with this profile of cargo
   --cores N          use N cores (default: all this process may use)
   --part K-L/N       only the parts K to L of N, for several machines on the same commit
   --changed=COMMIT   only what the files changed since COMMIT (default origin/main) can reach; says what is left out
@@ -27,6 +28,7 @@ Builds all tests, runs them side by side, each part on cores of its own, and rep
 
 #[derive(Default)]
 struct Wanted {
+    profile: Option<String>,
     cores: Option<usize>,
     machine: Option<(usize, usize, usize)>,
     changed: Option<String>,
@@ -56,6 +58,7 @@ fn wanted(args: impl Iterator<Item = String>) -> Result<Wanted, String> {
             "--cores" => w.cores = Some(number()? as usize),
             "--seconds" => w.seconds = Some(number()?),
             "--limit" => w.limit = Some(number()?),
+            "--profile" => w.profile = Some(args.next().ok_or("`--profile` needs a name")?),
             "--part" => w.machine = Some(args.next().as_deref().and_then(machine).ok_or("`--part` needs K/N or K-L/N")?),
             "--changed" => w.changed = Some("origin/main".into()),
             "--list" => w.lists = true,
@@ -85,7 +88,7 @@ fn round(w: Wanted) -> Result<bool, String> {
         println!("no test is reached");
         return Ok(true);
     }
-    let programs = parts::build(&root, &which)?;
+    let programs = parts::build(&root, &which, w.profile.as_deref())?;
     println!("built in {:.0} s", began.elapsed().as_secs_f64());
     let target = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.to_owned())).unwrap_or(root.join("target"));
     let place = target.join("round");
