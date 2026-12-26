@@ -1330,6 +1330,45 @@ impl<'a> Checker<'a> {
         })
     }
 
+    pub fn check_clauses_that_nothing_keeps(&mut self) {
+        let Some(sig) = self.sig.filter(|_| !self.checks_contract && self.p.is_trusted(self.def)) else { return };
+        self.reach = true;
+        for o in &sig.from {
+            let Some(at) = self.b.sinks.iter().find(|s| s.into == o.into).map(|s| s.at).filter(|at| at.hi > at.lo) else { continue };
+            let targets = match o.into {
+                Origin::RESULT => vec![sig.generator.unwrap_or(sig.ret)],
+                Origin::ERROR => sig.fails.to_vec(),
+                into => vec![sig.params[into as usize].ty],
+            };
+            if targets.iter().any(|t| self.may_keep_a_view(*t)) {
+                continue;
+            }
+            let own = if o.is_given_back() { 0 } else { 1 << o.into };
+            let copies_owners = targets.iter().any(|t| self.props(*t) & props::SHARED_OWNERS != 0);
+            let named = flow::bits((o.from & !own & !Origin::ALLOC) as u64).find(|i| {
+                let q = &sig.params[*i];
+                let is_pointer = matches!(q.ty.kind(), TyKind::Ptr(_));
+                let is_copied = is_pointer || copies_owners && self.props(q.ty) & props::SHARED_OWNERS != 0;
+                !is_pointer && self.may_keep_a_view(q.ty) || !is_copied && q.mode != Mode::Move && !q.ty.always_copy()
+            });
+            let Some(named) = named else { continue };
+            let q = &sig.params[named];
+            let kept = match q.ty.kind() {
+                _ if q.ty.any(&mut |t| matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. })) => "..".into(),
+                _ if q.mode == Mode::Move => self.p.ty_str(q.ty),
+                TyKind::Str | TyKind::Slice(_) | TyKind::View(_) => self.p.ty_str(q.ty),
+                _ => format!("view {}", self.p.ty_str(q.ty)),
+            };
+            let shown = targets.iter().map(|t| format!("`{}`", self.p.ty_str(*t))).collect::<Vec<_>>().join(" or ");
+            let d = Diag::error("E0254", Span::new(at.lo + 1, at.hi), format!("{} keeps no view of `{}` for its callers: nothing in {shown} says that it can hold one", self.holder_name(o.into), self.root_text(self.b.params[named].0)));
+            let d = d.note(format!("a type that keeps by hand what it is given says so with a field: `keeps: Keeps<{kept}>` (`use std.memory.Keeps`)"));
+            self.report(d.note("if only a copy is stored, leave the `from` out"));
+        }
+    }
+    fn may_keep_a_view(&mut self, t: Ty) -> bool {
+        const VIEWS: u32 = props::V0 | props::V1 | props::GENERIC | props::VIEWS_OWNED | props::VIEWS_BEHIND | props::MAY_BE_TASKS;
+        self.props(t) & VIEWS != 0 || t.any(&mut |x| matches!(x.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Any(_) | TyKind::Fn(_) | TyKind::Opaque(..) | TyKind::Error))
+    }
     fn warn_wide_clauses(&mut self) {
         let in_interface = matches!(self.p.defs[self.p.defs[self.def].parent].kind, DefKind::Trait | DefKind::Service);
         if self.checks_contract || in_interface || self.b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_) | TyKind::Error)) {
