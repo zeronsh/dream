@@ -295,7 +295,7 @@ class Found:
         return said
 
 
-filled.HEAD, filled.Case, filled.KEEP = HEAD, Found, filled.KEEP.with_name("dreamfuzz-found")
+filled.HEAD, filled.Case, filled.RETURNED, filled.KEEP = HEAD, Found, 0, filled.KEEP.with_name("dreamfuzz-found")
 
 if __name__ == "__main__":
     filled.main()

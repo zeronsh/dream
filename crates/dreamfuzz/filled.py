@@ -15,9 +15,10 @@ RETURNED = float(os.environ.get("RETURNED", "0.3"))
 KEEP = pathlib.Path(tempfile.gettempdir()) / "dreamfuzz-filled"
 CASES = 40
 BAD = ("failed", "accepted", "only accepted now")
-HEAD = """use std.alloc.{Arena, Heap}
+HEAD = """use std.alloc.{Arena, Heap, SharedArena}
 use std.box.Box
 use std.lock.Lock
+use std.room.Room
 use std.refs.{Cells, Key, Ref, Slots}
 use std.task.{Channel, TaskIo}
 
@@ -606,8 +607,9 @@ VIEWS = {
     "part": ("[usize]", "OLD_ROWS", "rows({})", "{}[..]", "sum_in({})"),
     "name": ("Name", 'Name {{ t: "old" }}', "text({})", "Name {{ t: {}[..] }}", "sum_of({}.t)"),
 }
-CELLS = chosen(["ref"] * 6 + ["channel"])
-CONTAINERS = ["none", "none", "slice", "slice", "list", "option", "tuple", "struct", "array", "map", "cell", "box", "duo", "iterator", "cells", "slices"]
+CELLS = chosen(["ref"] * 6 + ["channel", "cells", "lock"])
+COPIES = {"str": ("{}.to_string()", "{}.leak()"), "part": ("{}.to_vec()", "{}.leak()"), "name": ("{}.t.to_string()", "Name {{ t: {}.leak() }}")}
+CONTAINERS = ["room", "none", "none", "slice", "slice", "list", "option", "tuple", "struct", "array", "map", "cell", "box", "duo", "iterator", "cells", "slices"]
 GIVERS = chosen(["here", "function", "function", "method", "trait", "any", "service", "callback", "generic", "closure", "parameter", "lent", "error", "filling"])
 RESULTS = ["bare", "bare", "bare", "maybe", "pair", "out", "many", "cell", "cell", "whole", "whole", "holder", "holder", "before"]
 HOLDERS = ["slice", "list", "option", "tuple", "struct", "array", "map", "duo", "cell", "box", "cells"]
@@ -637,9 +639,18 @@ class Returned:
         self.out.append(f"fn put{k}(to: Ref<{self.s}> from t, t: {self.v}) {{ to.v = t }}")
         self.out.append(f"fn read{k}(c: Ref<{self.s}>) -> {self.v} {{ c.v }}")
         self.out.append(f"fn fill{k}<T: Copy>(to: Ref<T> from t, t: T) {{ to.set(t) }}")
-        self.channel = r.choice(CELLS) == "channel"
-        self.t = f"Channel<{self.v}>" if self.channel else f"Ref<{self.s}>"
-        self.fresh = "Channel.new(4)" if self.channel else f"Ref.new({self.s} {{ v: {self.old}, w: {self.old} }})"
+        cell = r.choice(CELLS)
+        self.channel, self.lock, self.owned = cell == "channel", cell == "lock", cell in ("channel", "lock")
+        self.copy, self.kept = COPIES[self.kind]
+        self.at = ".at(0)" if cell == "cells" else ""
+        slot = f"{self.s} {{ v: {self.old}, w: {self.old} }}"
+        kept = "Vec<usize>" if self.kind == "part" else "String"
+        self.t, self.fresh = {
+            "ref": (f"Ref<{self.s}>", f"Ref.new({slot})"),
+            "channel": (f"Channel<{self.v}>", "Channel.new(4)"),
+            "cells": (f"Cells<{self.s}>", f"Cells.new(1, {slot})"),
+            "lock": (f"Lock<Vec<{kept}>>", f"{{ let first = {self.copy.format(self.old)}; let l: Lock<Vec<{kept}>> = Lock.new([move first]); l }}"),
+        }[cell]
         if self.channel:
             self.services.append("Io")
         value, self.call = "t", None
@@ -672,6 +683,8 @@ class Returned:
             return s, f"{s} {{ c: {made} }}", lambda p, body: body(f"{p}.c"), True
         if how == "array":
             return f"[{t}; 2]", f"[{made}, {made}]", lambda p, body: body(f"{p}[1]"), True
+        if how == "room":
+            return f"Room<{t}, 4>", f"{{ var all: Room<{t}, 4> = Room.new(); all.push({made}); move all }}", lambda p, body: body(f"{p}.as_slice()[0]"), False
         if how == "map":
             return f"Map<usize, {t}>", f"{{ var m: Map<usize, {t}> = Map.new(); m.insert(7, {made}); move m }}", lambda p, body: f"if {p}.get(7) is Some(q) {{ {body('q')} }} else {{ NONE }}", False
         if how == "duo":
@@ -697,13 +710,32 @@ class Returned:
         text = f"if {cell}.receive_now() is Some(got) {{ got }} else {{ {self.old} }}"
         return says, r.choice([text, f"{{ let f = || {text}; f() }}"]), {"v": now, "w": None}, now
 
+    def body_of_lock(self, cell, given, came):
+        r, says, now = self.r, [], "ao"
+        for i in range(r.choice([1, 1, 2])):
+            what, now = (given, f"a{(came or 'o')[-1]}") if i == 0 else r.choice([("t", "at"), ("u", "au"), (self.old, "ao")])
+            copy = self.copy.format(what)
+            says.append(r.choice([
+                f"{cell}.change(|mut v| {{ v[0] = {copy} }})",
+                f"{{ let c = {copy}; {cell}.change(|mut v| {{ v.clear(); v.push(move c) }}) }}",
+                f"{{ let f = || {cell}.change(|mut v| {{ v[0] = {copy} }}); f() }}",
+                f"for i in 0..2usize {{ {cell}.change(|mut v| {{ v.clear(); v.push({copy}) }}) }}",
+            ]))
+        return says, f"{{ let c = {cell}.read(|v| v[0].clone()); {self.kept.format('c')} }}", {"v": now, "w": None}, now
+
     def body(self, cell, given, came):
         if self.channel:
             return self.body_of_channel(cell, given, came)
+        if self.lock:
+            return self.body_of_lock(cell, given, came)
+        cell += self.at
         r, k, now = self.r, self.k, {"v": None, "w": None}
         old, says = self.old, []
 
         def write(what, value):
+            if r.random() < 0.2:
+                copy = self.copy.format(what)
+                what, value = f"{{ let c = {copy}; {self.kept.format('c')} }}", f"a{(value or 'o')[-1]}"
             how = r.choice(["field", "field", "set", "put", "again", "closure", "if", "loop", "fill", "other", "both"])
             whole = f"{self.s} {{ v: {what}, w: {old} }}"
             text = {
@@ -746,13 +778,13 @@ class Returned:
     def stage(self, came, i, stages):
         r, k, v = self.r, self.k, self.v
         last = i == stages - 1
-        t, made, uses, copied = self.t, self.fresh, [], not self.channel
+        t, made, uses, copied = self.t, self.fresh, [], not self.owned
         for _ in range(r.choice([0, 1, 1, 1, 2])):
             how = r.choice(CONTAINERS)
             if how != "none" and (copied or uses and uses[-1][0] != "iterator" and how in ("list", "option", "tuple", "struct")
-                or self.channel and not uses and how in ("slice", "iterator", "box", "map")):
+                or self.owned and not uses and how in ("slice", "iterator", "box", "map", "room")):
                 t, made, use, still = self.held_in(how, t, made, copied)
-                copied = still if self.channel and not copied and how == "slice" else copied and still
+                copied = still if self.owned and not copied and how == "slice" else copied and still
                 uses.append((how, use))
         giver = r.choice(GIVERS)
         reads_all = any(how == "iterator" for how, _ in uses)
@@ -761,9 +793,9 @@ class Returned:
         if giver in ("error", "filling") and (reads_all or not copied):
             giver = "function"
         result = r.choice(RESULTS) if last else "bare"
-        if self.channel and (result == "before" or result in ("cell", "holder") and uses or result == "whole" and uses and not copied):
+        if self.owned and (result == "before" or result in ("cell", "holder") and uses or result == "whole" and uses and not copied):
             result = "bare"
-        if result == "whole" and (not copied and not self.channel or not uses):
+        if result == "whole" and (not copied and not self.owned or not uses):
             result = "cell"
         if result in ("cell", "holder", "before") and reads_all:
             result = "bare"
@@ -772,12 +804,12 @@ class Returned:
         out = self.name("Out")
         kinds = {"bare": v, "maybe": f"{v}?", "pair": f"({v}, usize)", "out": out, "many": f"Vec<{v}>", "cell": self.t, "whole": t, "nothing": "usize", "before": f"({self.t}, {v})"}
         if result == "holder":
-            holder = r.choice(["slice", "list", "option", "tuple", "struct", "box"] if self.channel else HOLDERS)
+            holder = r.choice(["slice", "list", "option", "tuple", "struct", "box"] if self.owned else HOLDERS)
             kinds["holder"], around, self.hold, _ = self.held_in(holder, self.t, "HELD", copied)
         kind = kinds[result]
         if result == "out":
             self.out.append(f"struct {out} {{ v: {v}, n: usize = 0 }}")
-        given_away = lambda c: "move p" if self.channel and c == "p" else c
+        given_away = lambda c: "move p" if self.owned and c == "p" else c
         give = {
             "bare": lambda e, c: e, "maybe": lambda e, c: f"Some({e})", "pair": lambda e, c: f"({e}, 1)", "out": lambda e, c: f"{out} {{ v: {e} }}",
             "many": lambda e, c: f"[{e}].to_vec()", "cell": lambda e, c: given_away(c), "whole": lambda e, c: "p", "holder": lambda e, c: around.replace("HELD", given_away(c)),
@@ -794,7 +826,7 @@ class Returned:
             what = give(text, cell)
             if result == "before":
                 other = r.choice(["u", None])
-                says += [f"let seen = {text}", f"{cell}.v = {other or self.old}"]
+                says += [f"let seen = {text}", f"{cell}{self.at}.v = {other or self.old}"]
                 now["v"], what = other, f"({cell}, seen)"
             read["text"] = f"{{ {'; '.join(says)}; {what} }}"
             return read["text"]
@@ -809,7 +841,7 @@ class Returned:
         value = read["value"] if result != "nothing" else None
         sig = "" if result == "nothing" else r.choice(["", "", "", "", "", " from (t, u, Alloc)", " from (t, u, Alloc)", " from (u, Alloc)", " from (t, Alloc)"])
         allowed = {"": "tu", " from (u, Alloc)": "u", " from (t, Alloc)": "t"}.get(sig, "tu")
-        if value and value not in allowed:
+        if value and value[0] != "a" and value not in allowed:
             self.lies = True
         f, g = self.name("show"), self.name("Gives" if giver == "service" else "gives")
         add, both = self.out.append, f"t: {v}, u: {v}"
@@ -859,7 +891,7 @@ class Returned:
         if giver in ("parameter", "lent"):
             tells = r.random() < 0.75
             now = read["now"]
-            if not tells and (now["v"] or now["w"]):
+            if not tells and any(n and n[0] != "a" for n in now.values()):
                 self.lies = True
             self.given = t, made, now
             self.changed = "mut " if t.startswith("[") and giver == "parameter" else ""
@@ -890,7 +922,7 @@ class Returned:
             how = "failing"
         if how in ("into", "failing"):
             sig = r.choice(["", " from (t, u, Alloc)", " from (t, u, Alloc)", " from (t, u, Alloc)", " from (u, Alloc)"])
-            self.lies = self.lies or bool(value and f"{value}," not in sig and (sig or how == "into"))
+            self.lies = self.lies or bool(value and value[0] != "a" and f"{value}," not in sig and (sig or how == "into"))
             self.shapes.append(how + (sig or " without from"))
         if how == "into":
             add(f"fn {g}({both}, mut o: {kind}{sig}){needs()} {{ o = {f}(t, u) }}")
@@ -918,15 +950,17 @@ class Returned:
         result, kind = self.result
         lives = {"t": r.random() < 0.5, "u": r.random() < 0.7}
         if self.ends_early:
-            lives[self.value] = False
+            lives[self.value[-1]] = lives.get(self.value[-1], True) and self.value[0] == "a"
             self.shapes.append("ends early")
         numbers = {"t": 5, "u": 6}
-        own_alloc = r.random() < 0.25
+        number = lambda came: numbers.get((came or "o")[-1])
+        own_alloc = r.random() < 0.25 or self.ends_early and self.value[0] == "a"
+        lives |= dict.fromkeys(["at", "au", "ao"], not own_alloc)
         before = "".join(f"let own_{n} = {make.format(numbers[n])}; " for n in "tu" if lives[n])
         within = "".join(f"let own_{n} = {make.format(numbers[n])}; " for n in "tu" if not lives[n])
         holds_cell = result in ("cell", "whole", "holder", "many", "before")
         if own_alloc:
-            within = f"provide Alloc = {r.choice(['Arena.new(1000)', 'Heap {}'])}; " + within
+            within = f"provide Alloc = {r.choice(['Arena.new(1000)', 'Heap {}', 'SharedArena.new()'])}; " + within
         self.wrong = self.lies or bool(self.value and not lives[self.value]) or own_alloc and holds_cell
         if self.given:
             t, made, now = self.given
@@ -938,17 +972,17 @@ class Returned:
         provided = "".join(f"provide {s} = {'TaskIo.with_fake_time()' if s == 'Io' else s + 'By {}'}; " for s in self.services)
         self.expected, more = 0, ""
         show = lambda e: seen.format(e)
-        inside = lambda c: f"if {c}.receive_now() is Some(got) {{ {show('got')} }} else {{ 0 }}" if self.channel else show(f"{c}.v")
+        inside = lambda c: f"{c}.read(|v| {(show('v[0]') if self.kind != 'name' else seen.replace('.t', '').format('v[0]'))})" if self.lock else f"if {c}.receive_now() is Some(got) {{ {show('got')} }} else {{ 0 }}" if self.channel else show(f"{c}{self.at}.v")
         look = {
             "bare": lambda: show("r"), "maybe": lambda: f"if r is Some(q) {{ {show('q')} }} else {{ 0 }}", "pair": lambda: show("r.0"), "out": lambda: show("r.v"),
             "many": lambda: show("r[0]"), "cell": lambda: inside("r"), "holder": lambda: self.hold("r", inside).replace("NONE", "0usize"), "whole": lambda: self.through("r", inside, "0usize"),
             "before": lambda: show("r.1"), "nothing": lambda: "r",
         }[result]()
-        if self.given and not self.channel:
+        if self.given and (not self.channel or result == "nothing"):
             more = f"let after = {self.through('g', inside, '0usize')}; after * 1000 + "
-            self.expected = seen_as(self.kind, self.seen_after and numbers[self.seen_after]) * 1000
+            self.expected = seen_as(self.kind, number(self.seen_after)) * 1000
         self.out.append(f"fn case{k}() -> usize needs Alloc {{ {provided}{before}let r = {{ {within}{self.call(*both)} }}; let j = junk(); let s = {look}; {more}s + j }}")
-        self.expected += (seen_as(self.kind, self.value and numbers[self.value]) if result != "nothing" else 0) + JUNK
+        self.expected += (seen_as(self.kind, number(self.value)) if result != "nothing" else 0) + JUNK
         return self.out
 
 
