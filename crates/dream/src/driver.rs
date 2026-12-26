@@ -15,7 +15,7 @@ use dream_base::image::{self, Zone};
 use dream_base::package::modules_below;
 use dream_base::system::FORKS;
 use dream_base::unread::Unread;
-use dream_base::{Diag, Hash128, SourceMap, Span};
+use dream_base::{Diag, Hash128, SourceMap, Span, StableHasher};
 use dream_obj::{Form, Os, Target};
 use dream_prove::ledger::{Ledger, Seen};
 use dream_prove::trails::Trails;
@@ -189,6 +189,29 @@ impl Project {
     pub fn is_of_all(&self) -> bool {
         self.merged.is_some() || self.place.is_some()
     }
+    fn folder_of_its_own(&self, o: &Options) -> PathBuf {
+        let mut h = StableHasher::default();
+        let mut is_told = false;
+        let mut tell = |bytes: &[u8]| {
+            h.bytes(bytes);
+            is_told = true;
+        };
+        let whole = |path: &Path| dream_base::system::whole(&Path::new(".").join(path)).unwrap_or_else(|_| path.to_owned());
+        if matches!(o.cache, Cache::At(_)) {
+            tell(whole(&self.directory).as_os_str().as_encoded_bytes());
+        }
+        let within = match (&self.place, self.file.strip_prefix(&self.directory)) {
+            (Some(place), _) => place.clone(),
+            (None, Ok(file)) => file.parent().filter(|p| self.module != "main" || *p != Path::new("src")).unwrap_or(Path::new("")).to_owned(),
+            (None, Err(_)) => {
+                tell(whole(&self.file).as_os_str().as_encoded_bytes());
+                PathBuf::new()
+            }
+        };
+        fingerprint::what_makes_it_another_program(o).iter().for_each(|part| tell(part.as_bytes()));
+        let within: PathBuf = within.components().filter(|c| matches!(c, Component::Normal(_))).collect();
+        if is_told { within.join(format!("{:016x}", h.finish().0)) } else { within }
+    }
     pub fn output(&self, o: &Options) -> PathBuf {
         let suffix = match o.target {
             _ if o.engine == Engine::Interpreter => "",
@@ -198,7 +221,7 @@ impl Project {
         };
         match (&o.output, self.cache_directory(o)) {
             (Some(out), _) => bundle::program_in(o, out.clone()),
-            (None, Some(cache)) if o.command != Command::Build || self.merged.is_some() => cache.join(if o.fuzz { "fuzzing" } else if o.orders { "orders" } else if o.coverage { "coverage" } else { o.command.name() }).join(self.place.as_deref().unwrap_or(Path::new(""))).join(&self.name).with_added_extension(suffix),
+            (None, Some(cache)) if o.command != Command::Build || self.merged.is_some() => cache.join(if o.fuzz { "fuzzing" } else if o.orders { "orders" } else if o.coverage { "coverage" } else { o.command.name() }).join(self.folder_of_its_own(o)).join(&self.name).with_added_extension(suffix),
             (None, None) if o.command != Command::Build => process::passing_place(&self.name).with_added_extension(suffix),
             (None, _) => PathBuf::from(&self.name).with_added_extension(suffix),
         }

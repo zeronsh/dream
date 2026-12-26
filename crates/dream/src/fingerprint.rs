@@ -1,8 +1,9 @@
-use crate::cli::{Command, Options};
+use crate::cli::{Command, Engine, Options};
 use crate::diagnostics::{self, Shown};
 use crate::process;
 use crate::modules::{FileState, Stamp};
 use dream_base::{Hash128, StableHasher};
+use dream_obj::Target;
 use dream_store::{Kind, Store, key};
 use std::ffi::OsStr;
 use std::path::Path;
@@ -38,6 +39,23 @@ pub fn build_key(o: &Options, root: &Path, output: &Path) -> Option<Hash128> {
         h.str(&path).bytes(&bytes);
     }
     Some(key(Kind::Build, h.finish()))
+}
+
+pub fn what_makes_it_another_program(o: &Options) -> Vec<String> {
+    let usual = if o.command == Command::Bench { Engine::Optimizing } else { Engine::Fast };
+    let of_target = if o.target.is_wasm() { o.target.name() } else { Target::host().name() };
+    let chosen = [
+        (o.engine != usual, format!("{:?}", o.engine)),
+        (o.target.name() != of_target, o.target.name().to_string()),
+        (o.cpu != o.target.baseline_name(), o.cpu.as_str().to_string()),
+        (o.debug_info.is_some(), format!("{:?}", o.debug_info)),
+        (o.strip, "strip".into()),
+        (o.small, "small".into()),
+        (o.validate, "validate".into()),
+        (!o.library_path.is_empty(), format!("{:?}", o.library_path)),
+        (!o.rpath.is_empty(), format!("{:?}", o.rpath)),
+    ];
+    chosen.into_iter().filter(|c| c.0).map(|c| c.1).collect()
 }
 
 fn put_stamp(out: &mut Vec<u8>, s: &Stamp) {

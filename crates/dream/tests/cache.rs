@@ -183,3 +183,41 @@ fn a_cache_that_cannot_be_used_or_written_does_not_stop_a_build() {
     std::fs::set_permissions(&cache, PermissionsExt::from_mode(0o755)).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+fn programs_below(folder: &Path) -> Vec<PathBuf> {
+    let all = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path());
+    all.flat_map(|p| if p.is_dir() { programs_below(&p) } else { vec![p] }).filter(|p| p.file_stem().is_some_and(|n| n == "same")).collect()
+}
+
+#[test]
+fn programs_of_two_runs_at_the_same_time_never_take_the_place_of_each_other() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("same-names");
+    let _ = std::fs::remove_dir_all(&root);
+    let package = root.join("pk");
+    for (folder, says) in [("one", "one"), ("two", "two"), ("pk/src/pk", "whole"), ("pk/src/pk/part", "part")] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+        let text = format!("fn main()\n    needs Out\n{{\n    Out.println(\"{says}\")\n}}\n\ntest \"of {says}\" {{ expect false }}\n");
+        std::fs::write(root.join(folder).join("same.dream"), text).unwrap();
+    }
+    std::fs::write(package.join("dream.toml"), "[package]\nname = \"pk\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(package.join("src/pk.dream"), "pub fn one() -> i32 { 1 }\n").unwrap();
+    let start = |folder: &Path, args: &[&str]| _ = Command::new(env!("CARGO_BIN_EXE_dream")).current_dir(folder).args(args).output().unwrap();
+    for folder in ["one", "two", "one"] {
+        for option in ["--debug", "-O", "--small"] {
+            start(&root.join(folder), &["run", option, "--cache", "../cache", "same.dream"]);
+        }
+    }
+    start(&package, &["test", "src/pk/same.dream"]);
+    start(&package, &["test", "src/pk/part/same.dream"]);
+    let told = |folder: &Path| {
+        let mut said: Vec<String> = vec![];
+        for program in programs_below(folder) {
+            let o = Command::new(program).output().unwrap();
+            said.extend(String::from_utf8([o.stdout, o.stderr].concat()).unwrap().lines().filter_map(|l| l.split(' ').next_back()).filter(|w| ["one", "two", "whole", "part"].contains(w)).map(str::to_owned));
+        }
+        said.sort_unstable();
+        said
+    };
+    assert_eq!(told(&root.join("cache")), ["one", "one", "one", "two", "two", "two"]);
+    assert_eq!(told(&package.join(".dream")), ["part", "whole"]);
+}
