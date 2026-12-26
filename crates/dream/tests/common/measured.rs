@@ -3,6 +3,8 @@ use std::process::{Command, Output};
 
 const WITHOUT_LOOPS_IN_ONE_INSTRUCTION: &str = "glibc.cpu.x86_rep_movsb_threshold=1000000000:glibc.cpu.x86_rep_stosb_threshold=1000000000";
 
+const COUNTING: [&str; 4] = ["--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null", "--vex-iropt-register-updates=allregs-at-mem-access"];
+
 #[derive(Clone, Copy, PartialEq)]
 enum Counts {
     Processor,
@@ -19,6 +21,12 @@ fn has_valgrind() -> bool {
     Command::new("valgrind").arg("--version").output().is_ok_and(|v| v.status.success())
 }
 
+fn counted_by_valgrind(line: &str) -> Option<u64> {
+    let (before, count) = line.split_once("refs:")?;
+    let is_of_instructions = before.trim_end().ends_with(" I");
+    is_of_instructions.then(|| count.trim().replace(',', "").parse().ok())?
+}
+
 impl Compiler {
     pub fn with_std_prepared(path: &Path, place: &Path) -> Compiler {
         let counts = match () {
@@ -32,7 +40,7 @@ impl Compiler {
         let program = place.join("nothing.dream");
         std::fs::write(&program, "fn main() {}\n").unwrap();
         let prepared = |compiler: Compiler| {
-            let done = compiler.command(&["--instr-atstart=no"], &["check", "--no-cache", program.to_str().unwrap()]).env("DREAM_WAITS_FOR_STD", "1").output().unwrap();
+            let done = compiler.command(&["check", "--no-cache", program.to_str().unwrap()]).env("DREAM_WAITS_FOR_STD", "1").output().unwrap();
             assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
             compiler
         };
@@ -45,11 +53,11 @@ impl Compiler {
         prepared(Compiler { path: own, counts })
     }
 
-    fn command(&self, how: &[&str], args: &[&str]) -> Command {
+    fn command(&self, args: &[&str]) -> Command {
         let mut command = match self.counts {
             Counts::Valgrind => {
                 let mut c = Command::new("valgrind");
-                c.args(["--tool=callgrind", "--callgrind-out-file=/dev/null"]).args(how).arg(&self.path);
+                c.args(COUNTING).arg(&self.path).env("DREAM_UNPACKED_ON_SIGNALS", "1");
                 c
             }
             _ => Command::new(&self.path),
@@ -65,7 +73,7 @@ impl Compiler {
         let args = [args, &["--time"]].concat();
         let mut run = || {
             prepare();
-            self.command(&[], &args).output().unwrap()
+            self.command(&args).output().unwrap()
         };
         let (done, processor) = if self.counts == Counts::Processor { super::instructions::counted(&mut run) } else { (run(), None) };
         let told = String::from_utf8_lossy(&done.stderr);
@@ -75,7 +83,7 @@ impl Compiler {
         }
         let count = match self.counts {
             Counts::Processor => processor,
-            Counts::Valgrind => Some(told.lines().find_map(|l| l.split_once("Collected :")?.1.trim().parse().ok()).unwrap_or_else(|| panic!("valgrind counts nothing\n{told}"))),
+            Counts::Valgrind => Some(told.lines().find_map(counted_by_valgrind).unwrap_or_else(|| panic!("valgrind counts nothing\n{told}"))),
             Counts::Nothing => None,
         };
         (done, count)
