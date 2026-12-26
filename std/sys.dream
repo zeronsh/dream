@@ -825,8 +825,6 @@ pub fn end_of_hardly_used(first: usize, at: usize) -> usize {
 pub fn lend_pages(at: usize, bytes: usize) {
     if on_wasm() || on_bare() { return }
     if on_windows() { return }
-    let (at, bytes) = whole_pages(at, bytes)
-    if bytes == 0 { return }
     if on_bsd() {
         c_call("madvise", at, bytes, 5, 0, 0, 0)
     } else {

@@ -85,6 +85,7 @@ const GIVEN_SLOT: usize = 80
 const TURN_SLOT: usize = 160
 const BOOK_SLOT: usize = 168
 const POOL_TURN_SLOT: usize = 176
+const UNUSED_SLOT: usize = 16
 const LEAST_TOLD: usize = 1048576
 const ALWAYS_KEPT: usize = FIRST_CHUNK
 const LARGEST_UNMINDED: usize = 1048576
@@ -93,6 +94,8 @@ const KEPT_BESIDE: usize = 2097152
 const LARGEST_BESIDE: usize = 1048576
 const MOST_KEPT: usize = 33554432
 const TIMES_REMEMBERED: usize = 32
+const CHUNKS_REMEMBERED: usize = 65536
+const TIMES_TO_LEARN: usize = 4
 const LARGEST_WITH_ROOM: usize = 1048576
 const FIRST_GATHERED: usize = 524288
 const SMALLEST_RUN: usize = 1024
@@ -711,6 +714,8 @@ struct Counts {
     quiet_taken: usize
     quiet_kept: usize
     account_in: usize
+    turned_away: usize
+    times_missed: usize
 }
 
 struct Book {
@@ -763,6 +768,13 @@ impl Cache {
         ensures lasting(result, 1)
     {
         self.slot<Rest>(REST_SLOT)
+    }
+    fn unused(self, class: usize) -> ptr<Spare>
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+        requires class < CACHED_CLASSES
+        ensures lasting(result, 1)
+    {
+        self.slot<Spare>(UNUSED_SLOT + class)
     }
     fn turn(self) -> ptr<u32>
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
@@ -834,6 +846,8 @@ impl Cache {
         let rest = self.take_rest()
         if rest.at != 0 { unmap_memory(rest.taken(), rest.bytes) }
         addr_of(counts.place().learned).store(0)
+        addr_of(counts.place().turned_away).store(0)
+        addr_of(counts.place().times_missed).store(0)
     }
     fn has_room(self, bytes: usize) -> bool
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
@@ -848,17 +862,30 @@ impl Cache {
         let kept = addr_of(self.counts().place().kept)
         kept.store(kept.load() +% bytes)
     }
+    fn give_unused(self)
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+    {
+        for class in 0..CACHED_CLASSES {
+            let head = int_to_ptr<Spare>(self.at).add(class)
+            var unused = self.unused(class).load()
+            while unused.at != 0 {
+                unused = int_to_ptr<Spare>(unused.at).load()
+                let chunk = self.take_first(class)
+                if chunk.at == 0 { break }
+                forget_kept(self, chunk.bytes)
+                unmap_memory(chunk.taken(), chunk.bytes)
+            }
+            self.unused(class).store(head.load())
+        }
+    }
     fn count_taken(self, bytes: usize)
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
     {
         let counts = self.counts()
-        let (taken, learned) = (
-            counts.peek().chunks_taken +% bytes / FIRST_CHUNK,
-            counts.peek().learned
-        )
-        let forgets = taken / TIMES_REMEMBERED > (MOST_KEPT +% learned) / FIRST_CHUNK
+        let taken = counts.peek().chunks_taken +% bytes / FIRST_CHUNK
+        let forgets = taken > CHUNKS_REMEMBERED
         if forgets {
-            addr_of(counts.place().learned).store(learned - learned / 4)
+            self.give_unused()
             forget_taken(self, taken)
         }
         addr_of(counts.place().chunks_taken).store(if forgets { 0 } else { taken })
@@ -882,6 +909,8 @@ impl Cache {
                 given_back.store(given_back.load() -% bytes)
                 let learned = addr_of(self.counts().place().learned)
                 learned.store(learned.load() +% bytes)
+            } else {
+                count_missed(self, bytes)
             }
         }
         (rest, true)
@@ -912,13 +941,16 @@ impl Cache {
         Rest { at: chunk, bytes }
     }
     fn take_first(self, class: usize) -> Rest
-        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0) && class < CACHED_CLASSES
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+        requires class < CACHED_CLASSES
     {
         let head = int_to_ptr<Spare>(self.at).add(class)
         let chunk = head.load().at
         if chunk == 0 { return NOTHING }
-        let bytes = FIRST_CHUNK << class
+        let bytes = FIRST_CHUNK << (class % 64)
         head.store(int_to_ptr<Spare>(chunk).load())
+        let unused = self.unused(class)
+        if unused.load().at == chunk { unused.store(head.load()) }
         let kept = addr_of(self.counts().place().kept)
         kept.store(kept.load() -% bytes)
         Rest { at: chunk, bytes }
@@ -995,6 +1027,27 @@ fn forget_taken(own: Cache, chunks: usize)
 }
 
 @only_with(share_cache)
+fn count_missed(own: Cache, bytes: usize)
+    requires own.at != 0 && within(int_to_ptr<u8>(own.at), 0)
+{
+    let counts = own.counts()
+    let away = counts.peek().turned_away
+    if away == 0 { return }
+    addr_of(counts.place().turned_away).store(away -| 2 * bytes)
+    if away <= 2 * bytes {
+        addr_of(counts.place().times_missed).store(counts.peek().times_missed +% 1)
+    }
+}
+
+@only_with(share_cache)
+fn forget_kept(own: Cache, bytes: usize)
+    requires own.at != 0 && within(int_to_ptr<u8>(own.at), 0)
+{
+    let untold = addr_of(own.counts().place().untold_held)
+    untold.store(untold.load() -% bytes)
+}
+
+@only_with(share_cache)
 fn open_account(own: Cache, all: Cache)
     requires own.at != 0 && within(int_to_ptr<u8>(own.at), 0)
     requires all.at != 0 && within(int_to_ptr<u8>(all.at), 0)
@@ -1051,11 +1104,16 @@ fn ask_for_room(own: Cache, bytes: usize, mut has_room: bool)
     if own.counts().peek().kept +% bytes <= share { return }
     open_account(own, all)
     own.tell(all)
+    if own.counts().peek().times_missed >= TIMES_TO_LEARN { return }
     let most = max(
         atomic_peek(addr_of(book.place().most_in_use)) as isize,
         atomic_peek(addr_of(book.place().most_before)) as isize
     )
     has_room = atomic_peek(addr_of(book.place().held)) as isize <= most +% MOST_KEPT as isize
+    if !has_room {
+        let away = addr_of(own.counts().place().turned_away)
+        away.store(away.load() +% bytes)
+    }
 }
 
 @cold
@@ -1143,13 +1201,14 @@ fn fitted(found: Rest, bytes: usize) -> (usize, usize)
     ensures result.0 == 0 || mine(int_to_ptr<u8>(result.0), result.1)
 {
     let (chunk, size) = (found.taken(), found.bytes)
-    if can_rest(bytes) && size != bytes && !on_bsd() {
+    let rests = can_rest(bytes)
+    if rests && size != bytes && !on_bsd() {
         note(bytes, size)
         let moved = remap_memory(chunk, size, bytes)
         mark_used(moved)
         return (moved, bytes)
     }
-    if !can_rest(bytes) || size < bytes || size / MOST_TIMES_LARGER > bytes {
+    if !rests || size < bytes || size / MOST_TIMES_LARGER > bytes {
         unmap_memory(chunk, size)
         return (0, bytes)
     }
@@ -1242,12 +1301,15 @@ fn share_chunk(chunk: usize, bytes: usize, in_lists: bool)
     var unwanted = Rest { at: chunk, bytes }
     if in_lists || can_rest(bytes) {
         let cache = enter_cache()
-        var has_room = cache.has_room(bytes)
+        let would_keep = cache.has_room(bytes)
+        var has_room = would_keep
         if has_room { ask_for_room(cache, bytes, mut has_room) }
         if !has_room {
             if in_lists { unwanted = cache.exchange(chunk, bytes) }
-            let given_back = cache.given_back(unwanted.bytes)
-            given_back.store(given_back.load() +% unwanted.bytes)
+            if !would_keep {
+                let given_back = cache.given_back(unwanted.bytes)
+                given_back.store(given_back.load() +% unwanted.bytes)
+            }
         } else if in_lists {
             cache.put(chunk, bytes)
             unwanted = NOTHING
@@ -3838,4 +3900,48 @@ test "what a thread gives back when it rests is no longer held in the book" {
         expect book_here().held == 0 && before_a_rest(u64.MAX) == u64.MAX
         expect is_balanced()
     })
+}
+
+fn turn_of_chunks(count: usize) {
+    if count == 0 { return }
+    let chunk = take_bytes(1.mib)
+    turn_of_chunks(count - 1)
+    give_bytes(chunk, 1.mib)
+}
+
+test "chunks that nobody needed while many others were taken go back" {
+    if on_wasm() { return }
+    open_new_book()
+    turn_of_chunks(8)
+    let counts = cache_or_new().counts()
+    expect counts.peek().kept == 8.mib
+    for _ in 0..CHUNKS_REMEMBERED / 20 { turn_of_chunks(3) }
+    expect counts.peek().kept == 3.mib && is_balanced()
+    empty_cache()
+}
+
+test "a thread keeps what it needed again and again, until it rests" {
+    if on_wasm() { return }
+    open_new_book()
+    let (own, all) = (cache_or_new(), book_keeper())
+    expect all.at != 0
+    if all.at == 0 { return }
+    let held = addr_of(all.book().place().held)
+    atomic_add(held, 1.gib)
+    let counts = own.counts()
+    for _ in 0..TIMES_TO_LEARN {
+        turn_of_chunks(8)
+        expect counts.peek().kept <= KEPT_BESIDE
+    }
+    turn_of_chunks(8)
+    turn_of_chunks(8)
+    expect counts.peek().kept == 8.mib
+    expect before_a_rest(u64.MAX) == LONGEST_QUIET
+    addr_of(counts.place().quiet_since).store(0)
+    expect before_a_rest(u64.MAX) == 0 && counts.peek().kept == 0
+    turn_of_chunks(8)
+    expect counts.peek().kept <= KEPT_BESIDE
+    atomic_sub(held, 1.gib)
+    expect is_balanced()
+    empty_cache()
 }
