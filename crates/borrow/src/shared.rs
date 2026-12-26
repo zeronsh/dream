@@ -1,6 +1,7 @@
 use crate::check::{Checker, NOT_A_PARAM, Operand};
 use crate::flow::{Builder, DEEP, OWNED, PLACE, TOP};
 use crate::props::{self, Props};
+use crate::refs::Region;
 use crate::sets::Set;
 use crate::state::Val;
 use crate::token::Token;
@@ -8,10 +9,10 @@ use dream_base::{Span, sym};
 use dream_thir::*;
 
 #[derive(Default)]
-struct Reached {
-    locals: Vec<u32>,
-    params: Vec<LocalId>,
-    passed: Vec<u32>,
+pub struct Reached {
+    pub locals: Vec<u32>,
+    pub params: Vec<LocalId>,
+    pub passed: Vec<u32>,
 }
 
 impl<'a> Checker<'a> {
@@ -126,11 +127,11 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn reached_by(&mut self, op: &Operand) -> Reached {
+    pub fn reached_by(&mut self, op: &Operand) -> Reached {
         let mut found = Reached::default();
         let held = op.val.all(&mut self.s.sets);
         self.reach_shared(held, &mut found);
-        if let (Some(pl), Mode::Read) = (op.place, op.mode) {
+        if let (Some(pl), Mode::Read | Mode::Mut) = (op.place, op.mode) {
             self.reach_shared(pl.lent, &mut found);
             let is_param = self.is_body_local(pl.root) && matches!(self.b.locals[LocalId(pl.root)].kind, LocalKind::Param(Mode::Read | Mode::Mut));
             let mut work = vec![];
@@ -145,7 +146,7 @@ impl<'a> Checker<'a> {
         }
         found
     }
-    fn hands_owners(&mut self, t: Ty) -> bool {
+    pub fn hands_owners(&mut self, t: Ty) -> bool {
         let k = self.props(t);
         let content = storable(self.p, self.props_for(t), t);
         k & props::CHANNELS != 0 && (content == t || self.props(content) & props::O != 0)
@@ -253,6 +254,9 @@ impl<'a> Checker<'a> {
         }
     }
     fn props_in_cells(&mut self, t: Ty) -> u32 {
+        if !self.is_shared(t) {
+            return self.props(t);
+        }
         let kept = storable(self.p, self.props_for(t), t);
         if kept == content(t) {
             return self.props(t);
@@ -260,7 +264,7 @@ impl<'a> Checker<'a> {
         let k = self.props(kept);
         k | if k & (props::V0 | props::V1) != 0 { props::V1 } else { 0 }
     }
-    fn accepted(&mut self, v: Val, t: Ty) -> Val {
+    pub fn accepted(&mut self, v: Val, t: Ty) -> Val {
         let k = self.props_in_cells(t);
         let views = v.views(&mut self.s.sets);
         let keep = |s: Set, bits: u32| if k & bits != 0 { s } else { Set::EMPTY };
@@ -289,6 +293,9 @@ impl<'a> Checker<'a> {
         }
         for (i, (known, holder)) in holders.into_iter().enumerate() {
             let first = i < locals;
+            if first && known.is_empty() {
+                continue;
+            }
             let aliases = |c: &Self| c.s.sets.get(known).iter().any(|t| matches!(c.s.tokens.all[*t as usize], Token::Loan { root, .. } if roots.contains(&root)));
             if !first && (!aliases(self) || self.props(holder) & (props::SHARED | props::CONFINED) == 0 && !matches!(holder.kind(), TyKind::Closure(..))) {
                 continue;
@@ -297,7 +304,9 @@ impl<'a> Checker<'a> {
             let given = given.all(&mut self.s.sets);
             let tokens = &self.s.tokens;
             let known = self.s.sets.get(known);
-            let late = self.s.sets.get(given).iter().copied().find(|t| matches!(tokens.all[*t as usize], Token::Loan { .. }) || !known.contains(t));
+            let of_caller = |t: &u32| self.region_of(*t) == Region::Caller;
+            let is_kept = |t: &u32| known.contains(t) || of_caller(t) && known.iter().any(of_caller);
+            let late = self.s.sets.get(given).iter().copied().find(|t| matches!(tokens.all[*t as usize], Token::Loan { .. }) || !is_kept(t));
             if let Some(token) = late {
                 return self.report_shared_store(token, t, span);
             }

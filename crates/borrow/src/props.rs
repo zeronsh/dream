@@ -48,7 +48,7 @@ pub struct Props {
     guessed: bool,
     pub linear_param: Option<u32>,
     pub linear_runs_to_its_end: bool,
-    pub hidden: Vec<Ty>,
+    pub asked: Vec<DefId>,
     bounds: Vec<Bound>,
 }
 
@@ -78,7 +78,7 @@ fn behind_ptr(content: u32) -> u32 {
 
 impl Props {
     pub fn within(&self, bounds: Vec<Bound>) -> Props {
-        Props { linear_param: self.linear_param, linear_runs_to_its_end: self.linear_runs_to_its_end, hidden: self.hidden.clone(), bounds, ..Props::default() }
+        Props { linear_param: self.linear_param, linear_runs_to_its_end: self.linear_runs_to_its_end, asked: self.asked.clone(), bounds, ..Props::default() }
     }
     #[inline]
     pub fn of(&mut self, p: &Program, t: Ty) -> u32 {
@@ -131,6 +131,7 @@ impl Props {
     fn shallow(&mut self, p: &Program, t: Ty) -> u32 {
         match t.kind() {
             TyKind::Str => V0,
+            TyKind::View(x) if self.of(p, x) & REFS != 0 && dream_sema::resolve::is_copy(p, x) => self.of(p, x),
             TyKind::Slice(x) | TyKind::View(x) => {
                 let content = self.of(p, x);
                 V0 | behind_view(content) | if content & SHARED != 0 { content & GROWS } else { 0 }
@@ -186,7 +187,7 @@ impl Props {
             TyKind::Opaque(f, args) => {
                 let item = p.opaque.get(&f).map_or(UNKNOWN_CONTENT, |o| self.of(p, dream_sema::resolve::normalize(p, o.item.subst(args))));
                 let unviewed = if item & (V0 | V1) == 0 { V1 } else { 0 } | if item & (O | VIEWS_OWNED) == 0 { VIEWS_OWNED } else { 0 };
-                (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed & !(!item & GROWS) | item & (LINEAR | HOLDS_RUNS) | self.takes_over(p, f, args) & LINEAR
+                (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed & !(!item & GROWS) | item & (LINEAR | HOLDS_RUNS | REFS | LINKS | CHANNELS) | if item & (REFS | CHANNELS) != 0 { SHARED } else { 0 } | self.takes_over(p, f, args) & LINEAR
             }
             TyKind::Assoc { .. } if let known = dream_sema::resolve::normalize_in(p, &self.bounds, t) && known != t => self.of(p, known),
             TyKind::Param(..) | TyKind::Assoc { .. } => {

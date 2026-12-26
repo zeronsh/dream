@@ -26,4 +26,17 @@ fn keeps_nothing(gpu: Gpu, mut all: Vec<Buffer> from gpu) {
     if gpu.core.len > 1 { all.clear() }
 }
 
+struct Row { cells: Vec<str>, text: String }
+
+fn kept_beside(a: Row, mut o: Row from Alloc) -> str from a
+    needs Alloc
+{
+    o.text = "x".to_string()
+    a.text.as_str()
+}
+
+fn kept_alone(mut o: Row from Alloc)
+    needs Alloc
+{ o.text = "x".to_string() }
+
 fn main() {}

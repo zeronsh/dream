@@ -494,42 +494,110 @@ impl Builder<'_> {
     }
     fn put_in_by_methods(&mut self, t: Ty) -> Option<Sink> {
         let TyKind::Any(ts) = t.kind() else { return None };
-        if self.props.hidden.contains(&t) {
-            return Some([0; 3]);
+        self.put_in_through(dream_sema::any::parts(ts).map(|x| x.0).collect())
+    }
+    pub fn put_in_cells(&mut self, t: Ty) -> Sink {
+        let mut into = Some([0; 3]);
+        self.gather_put_in(t, &mut into, &mut vec![]);
+        into.unwrap_or([!0; 3]).map(|s| if s & !(ALLOC | SERVICES | PARAMETRIC) != 0 { !0 } else { s })
+    }
+    fn gather_put_in(&mut self, t: Ty, into: &mut Option<Sink>, seen: &mut Vec<Ty>) {
+        let p = self.p;
+        if into.is_none() || seen.contains(&t) || self.props.of(p, t) & (props::REFS | props::GENERIC) == 0 {
+            return;
         }
-        let mut traits: Vec<DefId> = dream_sema::any::parts(ts).map(|x| x.0).collect();
+        seen.push(t);
+        match t.kind() {
+            TyKind::Any(_) => {
+                let put = self.put_in_by_methods(t);
+                *into = into.zip(put).map(|(a, b)| [0, 1, 2].map(|k| a[k] | b[k]));
+            }
+            TyKind::View(x) | TyKind::Slice(x) | TyKind::MutRef(x) | TyKind::Array(x, _) | TyKind::Ptr(x) => self.gather_put_in(x, into, seen),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().for_each(|x| self.gather_put_in(*x, into, seen)),
+            TyKind::Adt(d, args) if p.lang.items.get(&sym::REF) != Some(&d) && !(p.is_handle(d) && !p.defs[d].exclusive) && seen.len() < 64 && p.adts.contains_key(&d) => {
+                let fields: Vec<Ty> = p.adts[&d].variants.iter().flat_map(|v| &v.fields).map(|f| f.ty.subst(args)).collect();
+                args.iter().copied().chain(fields).for_each(|x| self.gather_put_in(x, into, seen));
+            }
+            _ => *into = None,
+        }
+    }
+    pub fn put_in_by_bounds(&mut self, t: Ty, g: &Generics) -> Option<Sink> {
+        let traits = self.traits_named(t, g);
+        self.put_in_through(traits)
+    }
+    fn traits_named(&mut self, t: Ty, g: &Generics) -> Vec<DefId> {
+        let of = |t: Ty| {
+            let mut found = vec![];
+            t.any(&mut |x| {
+                if let TyKind::Param(i, _) = x.kind() {
+                    found.push(i);
+                }
+                false
+            });
+            found
+        };
+        let mut named = of(t);
+        let mut next = 0;
+        while let Some(i) = named.get(next).copied() {
+            next += 1;
+            if let Some(GenericKind::Implicit(b)) = g.params.get(i as usize).map(|q| q.kind) {
+                named.extend(of(b).into_iter().filter(|j| !named.contains(j)).collect::<Vec<_>>());
+            }
+        }
+        self.with_promises(&g.bounds).into_iter().filter(|b| of(b.ty).iter().any(|i| named.contains(i))).map(|b| b.trait_.def).collect()
+    }
+    pub fn hands_itself_out(&mut self, t: Ty, g: &Generics) -> bool {
+        let p = self.p;
+        let copy = p.lang.items.get(&sym::COPY).copied();
+        let open = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(..) | TyKind::Assoc { .. }));
+        self.traits_named(t, g).into_iter().any(|d| {
+            Some(d) == copy
+                || p.traits.get(&d).is_none_or(|t| {
+                    t.methods.iter().map(|(_, m)| p.sig(*m)).any(|sig| {
+                        let shown = sig.params.iter().filter_map(|q| callback_type(q.ty, &sig.generics)).flat_map(|ft| ft.params).map(|q| q.1);
+                        std::iter::once(sig.ret).chain(sig.generator).chain(sig.fails.iter().copied()).chain(shown).any(open)
+                    })
+                })
+        })
+    }
+    fn put_in_through(&mut self, mut traits: Vec<DefId>) -> Option<Sink> {
+        let p = self.p;
         let mut next = 0;
         while let Some(d) = traits.get(next).copied() {
             next += 1;
-            let t = self.p.traits.get(&d)?;
+            let t = p.traits.get(&d)?;
             for d in t.supers.iter().map(|s| s.def).chain(t.promises.iter().map(|q| q.1.def)) {
                 if !traits.contains(&d) {
                     traits.push(d);
                 }
             }
         }
-        self.props.hidden.push(t);
-        let p = self.p;
         let mut into = [0; 3];
         for (_, m) in traits.iter().filter_map(|d| p.traits.get(d)).flat_map(|t| &t.methods) {
             let sig = p.sig(*m);
-            if sig.has_self {
-                let tells = self.tells(*m);
-                let given = self.of_fn(sig, &sig.from, None, false, tells).params[0];
-                into = [0, 1, 2].map(|k| into[k] | given[k] & !sources_of(1) & !PARAMETRIC);
-                for t in self.places_handed_out(sig) {
-                    let holds = self.props.of(p, t);
-                    if holds & props::O != 0 {
-                        into[OWNED] |= !sources_of(1) & !PARAMETRIC & !SERVICES;
-                    }
-                    if holds & (props::V0 | props::V1 | props::GENERIC) != 0 {
-                        into[TOP] |= !sources_of(1) & !PARAMETRIC;
-                        into[DEEP] |= !sources_of(1) & !PARAMETRIC;
-                    }
+            if !sig.has_self || self.props.asked.contains(m) {
+                continue;
+            }
+            self.props.asked.push(*m);
+            let tells = self.tells(*m);
+            let given = self.of_fn(sig, &sig.from, None, false, tells).params[0];
+            into = [0, 1, 2].map(|k| into[k] | given[k] & !sources_of(1) & !PARAMETRIC);
+            let given: Vec<Ty> = std::iter::once(sig.ret).chain(sig.generator).chain(sig.fails.iter().copied()).collect();
+            if given.into_iter().any(|t| self.props.of(p, t) & (props::REFS | props::CHANNELS) != 0) {
+                into = into.map(|s| s | !sources_of(1) & !PARAMETRIC);
+            }
+            for t in self.places_handed_out(sig) {
+                let holds = self.props.of(p, t);
+                if holds & props::O != 0 {
+                    into[OWNED] |= !sources_of(1) & !PARAMETRIC & !SERVICES;
+                }
+                if holds & (props::V0 | props::V1 | props::GENERIC) != 0 {
+                    into[TOP] |= !sources_of(1) & !PARAMETRIC;
+                    into[DEEP] |= !sources_of(1) & !PARAMETRIC;
                 }
             }
+            self.props.asked.pop();
         }
-        self.props.hidden.pop();
         Some(into)
     }
     fn places_handed_out(&self, sig: &FnSig) -> Vec<Ty> {
@@ -797,7 +865,7 @@ impl Builder<'_> {
     }
     fn carries_nothing(&mut self, sig: &Signature) -> bool {
         let mut plain = |t: Ty| self.props.of(self.p, t) & props::SLOTS == 0;
-        sig.from.is_empty() && sig.item.is_none() && plain(sig.ret) && sig.fails.iter().all(|t| plain(*t)) && sig.params.iter().all(|q| q.0 != Mode::Mut && callback_type(q.1, &Generics::default()).is_none() || plain(q.1)) && !sig.params.iter().any(|q| self.props.of(self.p, q.1) & props::SHARED != 0)
+        sig.from.is_empty() && sig.item.is_none() && plain(sig.ret) && sig.fails.iter().all(|t| plain(*t)) && sig.params.iter().all(|q| q.0 != Mode::Mut && callback_type(q.1, &Generics::default()).is_none() || plain(q.1)) && !sig.params.iter().any(|q| self.props.of(self.p, q.1) & (props::SHARED | props::REFS) != 0)
     }
     fn of_signature(&mut self, sig: &Signature, generics: &Generics) -> Flow {
         let n = sig.params.len();
@@ -1008,6 +1076,13 @@ impl Builder<'_> {
             }
             for slot in [OWNED, DEEP] {
                 params[i][slot] |= linked[slot];
+            }
+        }
+        for i in bits(refs as u64).filter(|i| sig.ambient & ALLOC != 0 && sig.params[*i].0 != Mode::Mut) {
+            let t = sig.params[i].1;
+            if self.props.of(self.p, t) & props::SHARED == 0 {
+                let put = self.put_in_cells(t);
+                params[i] = [0, 1, 2].map(|slot| params[i][slot] | put[slot] & ALLOC);
             }
         }
         if let Some(kept) = sig.handler {

@@ -458,8 +458,12 @@ impl<'a> Checker<'a> {
         {
             return self.report_unlisted(into, t, span);
         }
-        if helps && what == "the result" && self.flow.and_then(|f| f.sources(Origin::RESULT)).is_none() && self.source_of(t).is_some() && self.may_be_a_view_unsaid() {
-            return self.report_unlisted(Origin::RESULT, t, span);
+        if let Some(into) = into
+            && helps
+            && self.flow.and_then(|f| f.sources(into)).is_none()
+            && self.source_of(t).is_some()
+        {
+            return self.report_unlisted(into, t, span);
         }
         let d = match self.s.tokens.all[t as usize] {
             Token::Loan { root, site, .. } if self.temps.iter().any(|(e, r)| *r == root && matches!(self.b.exprs[*e].kind, ExprKind::Coerce(Coercion::Behind, x) if self.is_place(x))) => {
@@ -571,6 +575,9 @@ impl<'a> Checker<'a> {
                 None if self.closure_param(l).is_some_and(|(r, i)| !self.runs[r].body.shows_captured(i as u32)) => d.note(KEEPS_CAPTURED),
                 None if runs && matches!(self.s.tokens.all[t as usize], Token::Loan { .. }) => d.note("a task may still run when this function has returned: `move ||` gives the task what it uses"),
                 None if runs => d.note("a task may still run when the service has ended, and the caller cannot see that from the signature").note("write a function that takes `mut tasks: Tasks<..>` as its own parameter instead of a method of a trait, a service or a callback, or start the tasks in a scope of their own with `Io.scope(|mut tasks| ..)`, which waits for them"),
+                None if slot == flow::OWNED && !self.has_alloc() && matches!(self.s.tokens.all[t as usize], Token::Param { local, .. } if self.closure_param(local).is_some()) => {
+                    d.note(format!("nothing says that both have their memory from the same `Alloc`: write `needs Alloc` at `{}`", self.p.defs[self.def].name))
+                }
                 None => d.note("the caller cannot see from the signature that the two are connected").note("store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter"),
             },
         };
@@ -628,15 +635,6 @@ impl<'a> Checker<'a> {
         {
             self.unannounced.push((known, into, source));
         }
-    }
-    fn may_be_a_view_unsaid(&self) -> bool {
-        self.sig.is_some_and(|s| {
-            let hidden = match s.ret.kind() {
-                TyKind::Opaque(f, args) => self.p.opaque.get(&f).map(|o| o.item.subst(args)),
-                _ => None,
-            };
-            hidden.unwrap_or(s.ret).any(&mut |t| matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. }))
-        })
     }
     pub fn report_unlisted(&mut self, into: u32, t: u32, span: Span) {
         let Some(source) = self.source_bit(t) else { return };
@@ -983,9 +981,18 @@ impl<'a> Checker<'a> {
         let d = self.label_regions(Diag::error("E0519", self.span(op.expr), msg), foreign);
         self.report(d.note(if is_callback {
             "an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller".into()
+        } else if self.is_of_a_service(foreign) {
+            format!("the value that {name} got from a service has its memory from the `Alloc` of the handler: write `needs Alloc` at the method of the service, then it is from the `Alloc` of its caller, or put in a copy (`.clone()`)")
         } else {
             format!("an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create {name} inside of it, or go on with a copy (`.clone()`)")
         }));
+    }
+    fn is_of_a_service(&self, t: u32) -> bool {
+        match self.s.tokens.all[t as usize] {
+            Token::Caller { alloc } => !alloc,
+            Token::Region { handler } => !self.is_alloc_handler(handler),
+            _ => false,
+        }
     }
     pub fn report_foreign_letter(&mut self, op: &Operand, foreign: u32) {
         let name = self.text(op.expr).map_or("this value".into(), |t| format!("`{t}`"));
@@ -1222,7 +1229,8 @@ impl<'a> Checker<'a> {
         self.promised(into, None) != self.promised(into, Some(1 << into))
     }
     fn promised(&mut self, into: u32, sources: Option<u32>) -> Option<flow::Sink> {
-        let from: Vec<Origin> = sources.map(|from| Origin { into, from }).into_iter().collect();
+        let others = self.sig?.from.iter().filter(|o| o.into != into).copied();
+        let from: Vec<Origin> = others.chain(sources.map(|from| Origin { into, from })).collect();
         let tells = self.flow.map_or(flow::Tells::ALL, |f| f.tells);
         let flow = flow::Builder { p: self.p, props: &mut self.s.props }.of_fn(self.sig?, &from, None, false, tells);
         match into {

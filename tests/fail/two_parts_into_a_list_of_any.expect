@@ -1,9 +1,22 @@
-error[E0505]: this stores memory of `Alloc` in `parts`, which the caller keeps
-  --> tests/fail/two_parts_into_a_list_of_any.dream:16:5
+error[E0519]: `both` may grow or free the memory of `store`, but it is from the `Alloc` around the current one
+  --> tests/fail/two_parts_into_a_list_of_any.dream:31:18
    |
-16 |     put(mut store, move b)
-   |     ^^^^^^^^^^^^^^^^^^^^^^
-   = the signature has to say it: `from Alloc` after the type of `parts`
-   = `any Part` may hide something that is shared, which would keep this: `trait Part: Owned` says that it never does
+30 |         provide Alloc = Arena.new(1000)
+   |                         --------------- the current `Alloc`
+31 |         both(mut store, (Text { s: "c".to_string() }, Text { s: "d".to_string() }))
+   |                  ^^^^^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `store` inside of it, or go on with a copy (`.clone()`)
 
-1 error; `dream explain E0505` tells more
+error[E0502]: `store` points into memory that no longer exists
+  --> tests/fail/two_parts_into_a_list_of_any.dream:33:13
+   |
+30 |         provide Alloc = Arena.new(1000)
+   |                         --------------- the memory belongs to this `provide` block
+31 |         both(mut store, (Text { s: "c".to_string() }, Text { s: "d".to_string() }))
+   |         --------------------------------------------------------------------------- `the block's memory` ends with this block
+32 |     }
+33 |     let _ = store.parts.len
+   |             ^^^^^^^^^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+2 errors; `dream explain E0519` tells more

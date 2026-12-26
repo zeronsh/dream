@@ -810,6 +810,28 @@ impl<'a> Checker<'a> {
         }
         out
     }
+    fn put_in_what_is_generic(&mut self, callee: Callee, sig: &FnSig, contract: &Flow, i: usize, first: usize) -> Option<Sink> {
+        let q = sig.params.get(i)?;
+        let def = match callee {
+            Callee::Fn { def, .. } | Callee::Trait { method: def, .. } => def,
+            _ => DefId::NONE,
+        };
+        let put = if sig.has_self && i == 0 && def != DefId::NONE && self.p.traits.contains_key(&self.p.defs[Flows::contract(self.p, def).0].parent) {
+            contract.params.first().copied()?
+        } else if self.props(q.ty) & (props::CHANNELS | props::REFS) != 0 || self.props(q.ty) & props::GENERIC == 0 {
+            return None;
+        } else {
+            let mut b = Builder { p: self.p, props: &mut self.s.props };
+            if q.mode == Mode::Read && !b.hands_itself_out(q.ty, &sig.generics) {
+                return Some([0; 3]);
+            }
+            b.put_in_by_bounds(q.ty, &sig.generics).unwrap_or([!0; 3])
+        };
+        let given = (0..self.pending.len() - first).filter(|j| *j != i && *j < flow::MAX_PARAMS && self.props(self.pending[first + j].ty) & props::REFS != 0);
+        let given = given.collect::<Vec<_>>().into_iter().fold(0, |a, j| a | source(j, OWNED) | source(j, TOP) | source(j, DEEP));
+        let sink = put.map(|s| s & (ALLOC | SERVICES) | if s & !(ALLOC | SERVICES | PARAMETRIC) != 0 { given } else { 0 });
+        Some(sink)
+    }
     fn without_who_owns_nothing(&mut self, s: Set) -> Set {
         let lends_owners = |c: &mut Self, services: &[Ty]| services.iter().any(|s| Builder { p: c.p, props: &mut c.s.props }.lends_owners(*s));
         let is_owner = |c: &mut Self, t: u32| match c.s.tokens.all[t as usize] {
@@ -850,6 +872,15 @@ impl<'a> Checker<'a> {
         Val { owned: self.s.sets.filter(owned, stays), ..v }
     }
 
+    fn gather_linked(&mut self, sink: &Sink, t: Ty, cx: &Site) -> Val {
+        let t = crate::shared::content(t);
+        let v = self.gather_all(sink, t, cx, false);
+        if self.props(t) & props::O != 0 || self.props(t) & props::LINKS == 0 {
+            return v;
+        }
+        let owned = self.gather(sink[OWNED], OWNED, true, cx, false, None);
+        Val { owned: self.regions(owned), ..v }
+    }
     fn without_callables(&mut self, v: Val) -> Val {
         let (tokens, b, none) = (&self.s.tokens, self.b, Generics::default());
         let generics = self.sig.map_or(&none, |s| &s.generics);
@@ -986,7 +1017,7 @@ impl<'a> Checker<'a> {
             }
         }
         let writes = (first..self.pending.len()).any(|i| self.pending[i].mode == Mode::Mut && self.pending[i].place.is_some());
-        let shares = contract.params.iter().enumerate().any(|(i, s)| *s != [0; 3] && self.pending.get(first + i).copied().is_some_and(|op| self.is_shared(op.ty)));
+        let shares = (first..self.pending.len()).any(|i| self.props(self.pending[i].ty) & (props::REFS | props::CHANNELS) != 0);
         let fails = match self.b.exprs[e].kind {
             ExprKind::Call { fails, .. } => fails,
             _ => Ty::error_set(&[]),
@@ -1067,7 +1098,7 @@ impl<'a> Checker<'a> {
             v = self.without_what_none_gave(v, fails);
             err = self.join(err, v);
         }
-        if k & props::SHARED != 0 && k & props::O != 0 {
+        if k & props::SHARED != 0 && k & props::O != 0 && !matches!(t.kind(), TyKind::Opaque(..)) {
             let mut known = self.known_when_shared(t);
             if k & props::CHANNELS == 0 {
                 known.deep = self.kept_in_cells_of(ok.owned, known.deep);
@@ -1097,18 +1128,32 @@ impl<'a> Checker<'a> {
             err.home = self.union(err.home, homes);
         }
         let names_refs = |i: usize| contract.refs.checked_shr((i - first) as u32).is_some_and(|r| r & 1 != 0);
-        for i in (first..self.pending.len()).filter(|_| shares) {
-            let t = self.pending[i].ty;
-            if !names_refs(i) && self.props(t) & props::CHANNELS == 0 {
+        for i in first..self.pending.len() {
+            let op = self.pending[i];
+            if self.props(op.ty) & (props::REFS | props::CHANNELS) == 0 {
                 continue;
             }
-            let sink = contract.params.get(i - first).copied().filter(|s| *s != [0; 3]);
-            if let Some(sink) = sink && self.is_shared(t) {
-                let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
-                let sink = sink.map(|s| s & !own);
-                let stored = crate::shared::storable(self.p, self.props_for(t), t);
-                let v = if self.props(stored) & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&sink, crate::shared::content(t), &site, false) };
+            let is_told = names_refs(i) || self.props(op.ty) & props::CHANNELS != 0;
+            let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
+            let hidden = sig.and_then(|sig| self.put_in_what_is_generic(callee, sig, contract, i - first, first));
+            let told = match contract.params.get(i - first) {
+                Some(s) if is_told && op.mode != Mode::Mut => s.map(|s| s & !own),
+                Some(s) if is_told => {
+                    let [owned, top, deep] = hidden.unwrap_or([ALLOC, s[TOP], s[DEEP]]);
+                    let put = if self.props(op.ty) & props::CHANNELS != 0 { [ALLOC; 3] } else { Builder { p: self.p, props: &mut self.s.props }.put_in_cells(op.ty) };
+                    [owned & ALLOC & put[OWNED], top & ALLOC & put[TOP], deep & ALLOC & put[DEEP]]
+                }
+                _ => [0; 3],
+            };
+            let hidden = hidden.filter(|_| self.props(op.ty) & props::REFS != 0).unwrap_or_default();
+            if told != [0; 3] {
+                let stored = if self.is_shared(op.ty) { crate::shared::storable(self.p, self.props_for(op.ty), op.ty) } else { op.ty };
+                let v = if self.props(stored) & props::SLOTS == 0 { Val::NONE } else { self.gather_all(&told, stored, &site, false) };
                 self.share(i, v, self.span(e));
+            }
+            if hidden != [0; 3] {
+                let v = self.gather_linked(&hidden, op.ty, &site);
+                self.link(&op, v, self.span(e));
             }
         }
         for i in first..self.pending.len() {
@@ -1129,8 +1174,9 @@ impl<'a> Checker<'a> {
             }
             if names_refs(i) && self.props(op.ty) & props::REFS != 0 && let Some(sink) = contract.params.get(i - first) {
                 let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
-                let sink = sink.map(|s| s & !own);
-                let v = self.gather_all(&sink, op.ty, &site, false);
+                let put = Builder { p: self.p, props: &mut self.s.props }.put_in_cells(op.ty);
+                let sink = [0, 1, 2].map(|slot| sink[slot] & put[slot] & !own);
+                let v = self.gather_linked(&sink, op.ty, &site);
                 self.link(&op, v, self.span(e));
             }
             if self.grows(op.ty, Mode::Mut) {
@@ -1686,6 +1732,7 @@ impl<'a> Checker<'a> {
             return;
         }
         let untold = self.flow.is_some_and(|f| !f.tells.result);
+        let mut first = None;
         for (slot, set) in [v.owned, v.top, v.deep].into_iter().enumerate() {
             let shown = if sink[slot] & PARAMETRIC != 0 && !self.checks_contract { sink[TOP] } else { 0 };
             let mask = sink[slot] | shown;
@@ -1694,9 +1741,16 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let seen = if slot == OWNED { None } else { self.all_it_views(out) };
-            if let Some(t) = self.s.sets.get(set).iter().copied().find(|t| !may_leave(self, *t) && !self.lies_where_none_is_viewed(*t, seen.as_deref())) {
-                return if failing { self.report_error_escape(t, slot, e) } else { self.report_result_escape(t, slot, e) };
+            let left: Vec<u32> = self.s.sets.get(set).iter().copied().filter(|t| !may_leave(self, *t) && !self.lies_where_none_is_viewed(*t, seen.as_deref())).collect();
+            let told_by_no_from = left.iter().copied().find(|t| self.source_bit(*t).is_none()).map(|t| (t, slot));
+            if told_by_no_from.is_some() {
+                first = told_by_no_from;
+                break;
             }
+            first = first.or(left.first().map(|t| (*t, slot)));
+        }
+        if let Some((t, slot)) = first {
+            if failing { self.report_error_escape(t, slot, e) } else { self.report_result_escape(t, slot, e) }
         }
     }
     fn is_unlisted(&self, t: u32, sources: u32) -> bool {

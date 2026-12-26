@@ -1,0 +1,43 @@
+use std.alloc.Arena
+
+trait Part { fn size(self) -> usize }
+
+struct Store { parts: Vec<any Part> }
+
+fn put<T: Owned + Part>(mut store: Store, move part: T)
+    needs Alloc
+{
+    store.parts.push(move part)
+}
+
+fn both<A: Owned + Part, B: Owned + Part>(mut store: Store, move parts: (A, B))
+    needs Alloc
+{
+    let (a, b) = move parts
+    put(mut store, move a)
+    put(mut store, move b)
+}
+
+fn chained<A: Owned + Part, B: Owned + Part>(mut store: Store, move a: A, move b: B) -> usize
+    needs Alloc
+{
+    both(mut store, (move a, move b))
+    var sum = 0
+    for p in store.parts { sum += p.size() }
+    sum
+}
+struct Text { s: String }
+impl Part for Text { fn size(self) -> usize { self.s.len } }
+struct Room { n: usize }
+impl Part for Room { fn size(self) -> usize { self.n } }
+
+fn main()
+    needs Alloc, Out
+{
+    var store = Store { parts: [] }
+    both(mut store, (Text { s: "abc".to_string() }, Room { n: 4 }))
+    Out.println("{chained(mut store, Room { n: 5 }, Text { s: "de".to_string() })}")
+    provide Alloc = Arena.new(1000)
+    var own = Store { parts: [] }
+    Out.println("{chained(mut own, Room { n: 5 }, Text { s: "de".to_string() })} {store.parts.len} {own.parts.len}")
+}

@@ -57,7 +57,7 @@ error[E0519]: `push` may grow or free the memory of `s`, but it belongs to a ser
 ...
 95 |         s.push('x')
    |         ^
-   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `s` inside of it, or go on with a copy (`.clone()`)
+   = the value that `s` got from a service has its memory from the `Alloc` of the handler: write `needs Alloc` at the method of the service, then it is from the `Alloc` of its caller, or put in a copy (`.clone()`)
 
 error[E0519]: `push` may grow or free the memory of `all`, but it belongs to a service
    --> tests/fail/handler_hands_out_its_own_memory.dream:106:29
@@ -68,7 +68,7 @@ error[E0519]: `push` may grow or free the memory of `all`, but it belongs to a s
     |                         ----------------- the memory is from here
 106 |         Quiet.take(|move s| all.push(move s))
     |                             ^^^
-    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `all` inside of it, or go on with a copy (`.clone()`)
+    = the value that `all` got from a service has its memory from the `Alloc` of the handler: write `needs Alloc` at the method of the service, then it is from the `Alloc` of its caller, or put in a copy (`.clone()`)
 
 error[E0502]: `all` points into memory that no longer exists
    --> tests/fail/handler_hands_out_its_own_memory.dream:108:19

@@ -156,7 +156,7 @@ error[E0519]: `push` may grow or free the memory of `name`, but it belongs to a 
  99 |     var name = Pages.lend(|mut q| taken(mut q))
 100 |     name.push('b')
     |     ^^^^
-    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `name` inside of it, or go on with a copy (`.clone()`)
+    = the value that `name` got from a service has its memory from the `Alloc` of the handler: write `needs Alloc` at the method of the service, then it is from the `Alloc` of its caller, or put in a copy (`.clone()`)
 
 error[E0504]: the result needs a handler that ends with this `provide` block
    --> tests/fail/a_callback_returns_memory_of_an_arena.dream:101:10

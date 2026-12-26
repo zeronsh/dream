@@ -1,3 +1,5 @@
+use std.alloc.Arena
+
 trait Part { fn size(self) -> usize }
 
 struct Store { parts: Vec<any Part> }
@@ -16,4 +18,17 @@ fn both<A: Owned + Part, B: Owned + Part>(mut store: Store, move parts: (A, B))
     put(mut store, move b)
 }
 
-fn main() {}
+struct Text { s: String }
+impl Part for Text { fn size(self) -> usize { self.s.len } }
+
+fn main()
+    needs Alloc
+{
+    var store = Store { parts: [] }
+    both(mut store, (Text { s: "a".to_string() }, Text { s: "b".to_string() }))
+    {
+        provide Alloc = Arena.new(1000)
+        both(mut store, (Text { s: "c".to_string() }, Text { s: "d".to_string() }))
+    }
+    let _ = store.parts.len
+}

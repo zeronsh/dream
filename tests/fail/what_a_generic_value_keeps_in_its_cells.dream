@@ -1,0 +1,204 @@
+use std.alloc.Arena
+use std.lock.{Lock, Once}
+use std.refs.Ref
+
+trait App {
+    fn pass(mut self)
+        needs Alloc
+}
+struct Linked { r: Ref<Ref<u32>> }
+impl App for Linked {
+    fn pass(mut self)
+        needs Alloc
+    { self.r.set(Ref.new(7)) }
+}
+struct Locked { l: view Lock<Vec<u32>> }
+impl App for Locked {
+    fn pass(mut self)
+        needs Alloc
+    { self.l.change(|mut x| x = [7, 7, 7]) }
+}
+struct Known { o: view Once<Vec<u32>> }
+impl App for Known {
+    fn pass(mut self)
+        needs Alloc
+    { let _ = self.o.get(|| [7u32].to_vec()) }
+}
+struct Both<A> { a: A }
+impl<A: App> App for Both<A> {
+    fn pass(mut self)
+        needs Alloc
+    { self.a.pass() }
+}
+trait Has {
+    type In: App
+    fn inner(self) -> Self.In
+    fn cell(mut self) -> Ref<Ref<u32>>
+}
+struct Outer { r: Ref<Ref<u32>> }
+impl Has for Outer {
+    type In = Linked
+    fn inner(self) -> Linked { Linked { r: self.r } }
+    fn cell(mut self) -> Ref<Ref<u32>> { self.r }
+}
+trait Joins { fn join(mut self, other: Self) }
+impl Joins for Linked {
+    fn join(mut self, other: Linked) { self.r.set(other.r.get()) }
+}
+struct Shows { h: view Linked }
+struct Hides { a: any App }
+
+fn lent<A: App>(mut a: A)
+    needs Alloc
+{ a.pass() }
+fn moved<A: App>(move a: A)
+    needs Alloc
+{
+    var b = move a
+    b.pass()
+}
+fn inside<A: App>(mut all: [A])
+    needs Alloc
+{ for mut a in mut all { a.pass() } }
+fn from_items<A: App>(move all: Iter<A>)
+    needs Alloc
+{
+    for a in move all {
+        var b = move a
+        b.pass()
+    }
+}
+fn copied<A: Has>(a: A)
+    needs Alloc
+{
+    var b = a.inner()
+    b.pass()
+}
+fn handed_out<A: Has>(mut a: A)
+    needs Alloc
+{ a.cell().set(Ref.new(7)) }
+fn joined<A: Joins>(mut a: A, b: A) { a.join(b) }
+fn locked(mut a: Locked)
+    needs Alloc
+{ a.l.change(|mut x| x = [7]) }
+fn shown(s: Shows)
+    needs Alloc
+{ s.h.r.set(Ref.new(7)) }
+fn hidden(mut a: any App)
+    needs Alloc
+{ a.pass() }
+fn items(r: Ref<Ref<u32>>) -> Iter<Linked> { yield Linked { r } }
+
+fn linked(r: Ref<Ref<u32>>)
+    needs Alloc
+{
+    let r = Ref.new(r.get())
+    provide Alloc = Arena.new(1000)
+    var a = Linked { r }
+    a.pass()
+    lent(mut a)
+    moved(Linked { r })
+    lent(mut Both { a: Both { a: Linked { r } } })
+    var all = [Linked { r }]
+    inside(mut all)
+    from_items(items(r))
+    copied(Outer { r })
+    handed_out(mut Outer { r })
+    joined(mut a, Linked { r: Ref.new(Ref.new(7)) })
+    shown(Shows { h: a })
+}
+fn in_locks()
+    needs Alloc
+{
+    let l: Lock<Vec<u32>> = Lock.new([1])
+    let o: Once<Vec<u32>> = Once.new()
+    provide Alloc = Arena.new(1000)
+    var a = Locked { l }
+    a.pass()
+    locked(mut a)
+    lent(mut a)
+    hidden(mut a)
+    lent(mut Known { o })
+    var h = Hides { a: Locked { l } }
+    h.a.pass()
+}
+fn seen_later()
+    needs Alloc
+{
+    var s = Shows { h: Linked { r: Ref.new(Ref.new(1)) } }
+    {
+        provide Alloc = Arena.new(1000)
+        let h = Linked { r: Ref.new(Ref.new(7)) }
+        s = Shows { h }
+    }
+    let _ = s.h.r.get().get()
+}
+struct Kept { all: Vec<any App> = [] }
+impl Kept {
+    fn act(mut self, move a: any App)
+        needs Alloc
+    {
+        var b = move a
+        b.pass()
+        self.all.push(move b)
+    }
+}
+struct Holds { a: any App }
+fn act_all(move all: Vec<any App>)
+    needs Alloc
+{
+    var all = move all
+    for mut a in mut all { a.pass() }
+}
+fn act_in(move h: Holds)
+    needs Alloc
+{
+    var h = move h
+    h.a.pass()
+}
+fn given_away(r: Ref<Ref<u32>>) {
+    provide Alloc = Arena.new(1000)
+    var k = Kept {}
+    k.act(Linked { r })
+    act_all([Linked { r }])
+    act_in(Holds { a: Linked { r } })
+}
+trait Adds {
+    fn add(mut self, x: Ref<u32>)
+    fn one(self) -> Ref<u32>
+}
+impl Adds for Linked {
+    fn add(mut self, x: Ref<u32>) { self.r.set(x) }
+    fn one(self) -> Ref<u32> { self.r.get() }
+}
+struct Adders { all: Vec<any Adds> = [] }
+impl Adders {
+    fn act(mut self, move a: any Adds)
+        needs Alloc
+    {
+        for mut b in mut self.all { b.add(a.one()) }
+        self.all.push(move a)
+    }
+    fn give(mut self, x: Ref<u32>) { for mut a in mut self.all { a.add(x) } }
+}
+fn between(move a: any Adds, move b: any Adds) {
+    var a = move a
+    a.add(b.one())
+}
+fn in_a_list(r: Ref<Ref<u32>>)
+    needs Alloc
+{
+    var u = Adders { all: [Linked { r }] }
+    provide Alloc = Arena.new(1000)
+    u.give(Ref.new(7))
+    u.act(Linked { r: Ref.new(Ref.new(7)) })
+}
+fn main()
+    needs Alloc
+{
+    in_a_list(Ref.new(Ref.new(1)))
+    linked(Ref.new(Ref.new(1)))
+    given_away(Ref.new(Ref.new(1)))
+    in_locks()
+    seen_later()
+}

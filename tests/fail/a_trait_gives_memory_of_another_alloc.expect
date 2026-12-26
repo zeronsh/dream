@@ -157,15 +157,17 @@ error[E0519]: `parted` may grow or free the memory of `own`, but it is from the 
     |                ^^^
     = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `own` inside of it, or go on with a copy (`.clone()`)
 
-error[E0519]: `changed` may grow or free the memory of `locked`, but it is from the `Alloc` around the current one
+error[E0519]: this puts memory into `locked` that is not from the `Alloc` it was made with
    --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:347:13
     |
 329 |     provide Alloc = Heap {}
     |                     ------- the current `Alloc`
+    |                     |
+    |                     the memory is from here
 ...
 347 |     changed(locked)
     |             ^^^^^^
-    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `locked` inside of it, or go on with a copy (`.clone()`)
+    = whoever takes a value out of a `Locked` grows and frees it with the `Alloc` the `Locked` came from: make both under the same one, or put in a copy that was made there
 
 error[E0519]: `put_in` may grow or free the memory of `own`, but it is from the `Alloc` around the current one
    --> tests/fail/a_trait_gives_memory_of_another_alloc.dream:348:16

@@ -1,0 +1,192 @@
+warning[W0521]: `a` is `mut` but never changed
+  --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:81:15
+   |
+81 | fn locked(mut a: Locked)
+   |               ^
+   = a plain parameter `a` lets callers keep using it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Linked`, and both may not live equally long
+  --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:98:5
+   |
+98 |     a.pass()
+   |     ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Linked`, and both may not live equally long
+  --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:99:5
+   |
+99 |     lent(mut a)
+   |     ^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Linked`, and both may not live equally long
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:100:5
+    |
+100 |     moved(Linked { r })
+    |     ^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Both<Both<Linked>>`, and both may not live equally long
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:101:5
+    |
+101 |     lent(mut Both { a: Both { a: Linked { r } } })
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Linked`, and both may not live equally long
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:103:5
+    |
+103 |     inside(mut all)
+    |     ^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Iter from items`, and both may not live equally long
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:104:5
+    |
+104 |     from_items(items(r))
+    |     ^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Outer`, and both may not live equally long
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:105:5
+    |
+105 |     copied(Outer { r })
+    |     ^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Outer`, and both may not live equally long
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:106:5
+    |
+106 |     handed_out(mut Outer { r })
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Linked`, and both may not live equally long
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:107:5
+    |
+107 |     joined(mut a, Linked { r: Ref.new(Ref.new(7)) })
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Shows`, and both may not live equally long
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:108:5
+    |
+108 |     shown(Shows { h: a })
+    |     ^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of this `provide` block in a `Locked`, where it could be read after it ends
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:117:5
+    |
+117 |     a.pass()
+    |     ^^^^^^^^
+    = everyone who can reach the channel may take it out later: send a value that owns its memory, from the same `Alloc` as the channel
+
+error[E0520]: this puts memory of this `provide` block in a `Locked`, where it could be read after it ends
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:118:5
+    |
+118 |     locked(mut a)
+    |     ^^^^^^^^^^^^^
+    = everyone who can reach the channel may take it out later: send a value that owns its memory, from the same `Alloc` as the channel
+
+error[E0520]: this puts memory of this `provide` block in a `Locked`, where it could be read after it ends
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:119:5
+    |
+119 |     lent(mut a)
+    |     ^^^^^^^^^^^
+    = everyone who can reach the channel may take it out later: send a value that owns its memory, from the same `Alloc` as the channel
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `any App`, and both may not live equally long
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:120:5
+    |
+120 |     hidden(mut a)
+    |     ^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of this `provide` block in a `Known`, where it could be read after it ends
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:121:5
+    |
+121 |     lent(mut Known { o })
+    |     ^^^^^^^^^^^^^^^^^^^^^
+    = everyone who can reach the channel may take it out later: send a value that owns its memory, from the same `Alloc` as the channel
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `any App`, and both may not live equally long
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:123:5
+    |
+123 |     h.a.pass()
+    |     ^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0502]: `s` points into memory that no longer exists
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:134:13
+    |
+130 |         provide Alloc = Arena.new(1000)
+    |                         --------------- the memory belongs to this `provide` block
+131 |         let h = Linked { r: Ref.new(Ref.new(7)) }
+132 |         s = Shows { h }
+    |         --------------- `the block's memory` ends with this block
+133 |     }
+134 |     let _ = s.h.r.get().get()
+    |             ^^^^^
+    = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `any App`, and both may not live equally long
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:162:5
+    |
+162 |     k.act(Linked { r })
+    |     ^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Vec<any App>`, and both may not live equally long
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:163:5
+    |
+163 |     act_all([Linked { r }])
+    |     ^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Holds`, and both may not live equally long
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:164:5
+    |
+164 |     act_in(Holds { a: Linked { r } })
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0505]: this stores a view from `x` in `self`, which the caller keeps
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:171:37
+    |
+171 |     fn add(mut self, x: Ref<u32>) { self.r.set(x) }
+    |                                     ^^^^^^^^^^^^^
+    = the declaration of the method has to say that `self` may hold views of it: `from x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `x` in `self`, which the caller keeps
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:182:66
+    |
+182 |     fn give(mut self, x: Ref<u32>) { for mut a in mut self.all { a.add(x) } }
+    |                                                                  ^^^^^^^^
+    = the signature has to say it: `from x` after the type of `self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = `any Adds` may hide something that is shared, which would keep this: `trait Adds: Owned` says that it never does
+    = try: fn give(mut self from x, x: Ref<u32>) { for mut a in mut self.all { a.add(x) } }
+
+error[E0505]: this stores a view from `b` in `a`, which the caller keeps
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:186:5
+    |
+186 |     a.add(b.one())
+    |     ^^^^^^^^^^^^^^
+    = the signature has to say it: `from b` after the type of `a`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = `any Adds` may hide something that is shared, which would keep this: `trait Adds: Owned` says that it never does
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Adders`, and both may not live equally long
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:193:5
+    |
+193 |     u.give(Ref.new(7))
+    |     ^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Adders`, and both may not live equally long
+   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:194:5
+    |
+194 |     u.act(Linked { r: Ref.new(Ref.new(7)) })
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+25 errors, 1 warning; `dream explain E0520` tells more

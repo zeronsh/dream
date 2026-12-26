@@ -1,0 +1,159 @@
+use std.alloc.Arena
+use std.lock.Lock
+use std.refs.Ref
+
+trait App {
+    fn rest(mut self) {}
+    fn pass(mut self)
+        needs Alloc
+    fn size(self) -> u32
+        needs Alloc
+}
+struct Linked { r: Ref<Ref<u32>> }
+impl App for Linked {
+    fn pass(mut self)
+        needs Alloc
+    { self.r.set(Ref.new(self.r.get().get() + 1)) }
+    fn size(self) -> u32
+        needs Alloc
+    {
+        let all = [self.r.get().get()].to_vec()
+        all[0]
+    }
+}
+struct Counted { n: view Lock<u32>, own: Vec<u32> = [] }
+impl App for Counted {
+    fn pass(mut self)
+        needs Alloc
+    {
+        self.n.change(|mut n| n += 1)
+        self.own = [1]
+    }
+    fn size(self) -> u32
+        needs Alloc
+    { self.n.read(|n| n) }
+}
+struct Listed { all: view Lock<Vec<u32>> }
+impl App for Listed {
+    fn pass(mut self)
+        needs Alloc
+    { self.all.change(|mut x| x.push(3)) }
+    fn size(self) -> u32
+        needs Alloc
+    { self.all.read(|x| x.len as u32) }
+}
+struct Seen { h: view Linked, n: u32 }
+
+fn twice<A: App>(mut a: A) -> u32
+    needs Alloc
+{
+    a.pass()
+    a.pass()
+    a.size()
+}
+fn through(mut a: any App) -> u32
+    needs Alloc
+{
+    a.pass()
+    a.size()
+}
+fn asked<A: App>(a: A) -> u32 {
+    provide Alloc = Arena.new(1000)
+    a.size()
+}
+fn own<A: App>(move a: A) -> u32
+    needs Alloc
+{
+    var b = move a
+    twice(mut b)
+}
+struct Undo { done: Vec<any App> = [], undone: Vec<any App> = [] }
+impl Undo {
+    fn act(mut self, move a: any App)
+        needs Alloc
+    {
+        var a = move a
+        a.pass()
+        self.done.push(move a)
+        self.undone.clear()
+    }
+    fn undo(mut self) -> bool
+        needs Alloc
+    {
+        if self.done.pop() is Some(a) {
+            var a = move a
+            a.pass()
+            self.undone.push(move a)
+            return true
+        }
+        false
+    }
+}
+fn act_all(move all: Vec<any App>) -> u32
+    needs Alloc
+{
+    var all = move all
+    var sum = 0
+    for mut a in mut all {
+        a.pass()
+        sum += a.size()
+    }
+    sum
+}
+fn changed_by(move a: any App, f: fn(mut any App)) -> u32
+    needs Alloc
+{
+    var a = move a
+    f(mut a)
+    a.pass()
+    a.size()
+}
+fn as_any<A: App>(move a: A) -> u32
+    needs Alloc
+{
+    var b = move a
+    through(mut b)
+}
+fn both(move a: any App, move b: any App) -> u32
+    needs Alloc
+{
+    var u = Undo {}
+    u.act(move a)
+    u.act(move b)
+    u.undo()
+    u.done.len as u32 * 10 + u.undone.len as u32
+}
+fn undone(r: Ref<Ref<u32>>, all: Lock<Vec<u32>>)
+    needs Alloc, Out
+{
+    var u = Undo {}
+    u.act(Linked { r })
+    u.act(Listed { all })
+    let first = u.undo()
+    Out.println("{first} {u.undo()} {u.undo()} {u.undone.len} {r.get().get()} {all.read(|x| x.len)}")
+    Out.println("{both(Linked { r }, Listed { all })}")
+    Out.println("{act_all([Linked { r }, Listed { all }])} {changed_by(Linked { r }, |mut a| a.rest())} {as_any(Linked { r })}")
+}
+fn main()
+    needs Alloc, Out
+{
+    undone(Ref.new(Ref.new(1)), Lock.new([]))
+    let r = Ref.new(Ref.new(1u32))
+    let n = Lock.new(5u32)
+    let all: Lock<Vec<u32>> = Lock.new([])
+    var a = Linked { r }
+    var c = Counted { n }
+    var l = Listed { all }
+    Out.println("{twice(mut a)} {through(mut a)} {asked(a)} {own(Linked { r })}")
+    Out.println("{twice(mut c)} {through(mut c)} {asked(c)}")
+    Out.println("{twice(mut l)} {through(mut l)} {asked(l)} {own(Listed { all })}")
+    let s = Seen { h: a, n: 2 }
+    Out.println("{s.h.r.get().get()} {s.n}")
+    {
+        provide Alloc = Arena.new(1000)
+        Out.println("{twice(mut Counted { n })} {through(mut Counted { n })}")
+        var own = Linked { r: Ref.new(Ref.new(1)) }
+        Out.println("{twice(mut own)} {through(mut own)}")
+    }
+    Out.println("{r.get().get()} {all.read(|x| x.len)} {n.read(|n| n)}")
+}

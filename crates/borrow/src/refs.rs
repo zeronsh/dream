@@ -9,7 +9,7 @@ use dream_thir::*;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Region {
+pub enum Region {
     Caller,
     Provided(usize),
     Closure(usize),
@@ -17,7 +17,7 @@ enum Region {
 }
 
 impl<'a> Checker<'a> {
-    fn region_of(&self, token: u32) -> Region {
+    pub fn region_of(&self, token: u32) -> Region {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
         match self.s.tokens.all[token as usize] {
             Token::Region { handler } => {
@@ -42,8 +42,17 @@ impl<'a> Checker<'a> {
             Some(pl) if pl.root != NOWHERE => self.taken_out(v, pl.root),
             _ => v,
         };
+        let mut from = op.expr;
+        while from.is_some() && let ExprKind::Coerce(Coercion::Behind | Coercion::Boxed, x) = self.b.exprs[from].kind {
+            from = x;
+        }
+        if from.is_some() && !matches!(self.ty(from).kind(), TyKind::Any(_)) && matches!(op.ty.kind(), TyKind::Any(_)) && self.props(self.ty(from)) & (props::REFS | props::CHANNELS) == 0 {
+            return true;
+        }
         let known = self.diags.len();
-        let homes = self.s.sets.get(op.val.owned).to_vec();
+        let behind = self.homes_behind(op);
+        let homes = self.union(op.val.owned, behind);
+        let homes = self.s.sets.get(homes).to_vec();
         if self.props(op.ty) & props::LINKS != 0
             && let Some(first) = homes.first()
         {
@@ -74,7 +83,8 @@ impl<'a> Checker<'a> {
                 && self.param_index(local).is_some()
                 && self.may_lend_cells(local)
             {
-                self.check_param_store(local, Val { top: Set::EMPTY, deep, ..v }, span);
+                let held = self.accepted(Val { top: Set::EMPTY, deep, ..v }, self.b.locals[local].ty);
+                self.check_param_store(local, Val { top: Set::EMPTY, ..held }, span);
             }
         }
         if self.diags.len() > known
@@ -84,6 +94,32 @@ impl<'a> Checker<'a> {
             d.notes.push(format!("`any {name}` may hide something that is shared, which would keep this: `trait {name}: Owned` says that it never does"));
         }
         self.diags.len() == known
+    }
+    fn homes_behind(&mut self, op: &Operand) -> Set {
+        if self.props(op.ty) & (props::V0 | props::V1) == 0 || matches!(op.ty.kind(), TyKind::Ptr(_)) {
+            return Set::EMPTY;
+        }
+        let found = self.reached_by(op);
+        let k = self.props(op.ty);
+        let shows_cells = k & props::LINKS != 0 && k & props::VIEWS_OWNED != 0 && !matches!(op.ty.kind(), TyKind::Any(_));
+        let views = if shows_cells { op.val.views(&mut self.s.sets) } else { Set::EMPTY };
+        let mut homes = self.regions(views);
+        for l in found.locals.into_iter().chain(found.passed) {
+            if self.is_body_local(l) && self.keeps_owners_in_cells(self.b.locals[LocalId(l)].ty) {
+                let own = self.regions(self.s.state.cells[l as usize].val.owned);
+                homes = self.union(homes, own);
+            }
+        }
+        for local in found.params {
+            if self.keeps_owners_in_cells(self.b.locals[local].ty) {
+                let own = self.token(Token::Param { local, slot: flow::OWNED as u8 });
+                homes = self.union(homes, own);
+            }
+        }
+        homes
+    }
+    fn keeps_owners_in_cells(&mut self, t: Ty) -> bool {
+        self.props(t) & props::LINKS != 0 || self.hands_owners(t)
     }
     fn may_lend_cells(&mut self, param: LocalId) -> bool {
         let t = self.b.locals[param].ty;

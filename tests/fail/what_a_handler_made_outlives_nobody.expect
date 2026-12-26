@@ -18,7 +18,7 @@ error[E0519]: `push_str` may grow or free the memory of `s`, but it belongs to a
 25 |     var s = Shelf.label(1)
 26 |     s.push_str("more")
    |     ^
-   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `s` inside of it, or go on with a copy (`.clone()`)
+   = the value that `s` got from a service has its memory from the `Alloc` of the handler: write `needs Alloc` at the method of the service, then it is from the `Alloc` of its caller, or put in a copy (`.clone()`)
 
 error[E0504]: the result uses memory that is freed when this `provide` block ends
   --> tests/fail/what_a_handler_made_outlives_nobody.dream:35:5

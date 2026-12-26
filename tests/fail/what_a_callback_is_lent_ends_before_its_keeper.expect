@@ -342,14 +342,14 @@ error[E0519]: `view` may grow or free the memory of `pages`, but it belongs to a
     |
 316 |     Drawer.with() |mut ui| { pages.view(mut ui) }
     |                              ^^^^^
-    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `pages` inside of it, or go on with a copy (`.clone()`)
+    = the value that `pages` got from a service has its memory from the `Alloc` of the handler: write `needs Alloc` at the method of the service, then it is from the `Alloc` of its caller, or put in a copy (`.clone()`)
 
 error[E0519]: `view` may grow or free the memory of `ui`, but it belongs to a service
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:316:45
     |
 316 |     Drawer.with() |mut ui| { pages.view(mut ui) }
     |                                             ^^
-    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `ui` inside of it, or go on with a copy (`.clone()`)
+    = the value that `ui` got from a service has its memory from the `Alloc` of the handler: write `needs Alloc` at the method of the service, then it is from the `Alloc` of its caller, or put in a copy (`.clone()`)
 
 error[E0519]: `inside` and this call would grow or free the same memory with different `Alloc`s: it is from the `Alloc` of the handler, and the method declares `needs Alloc`, so callers expect memory from their own
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:329:9

@@ -322,7 +322,7 @@ impl<'a> Checker<'a> {
             skipped: 0,
             shown: Shown::default(),
             shown_behind: FxHashSet::default(),
-            lasts_forever: sig.is_some_and(|s| matches!(s.flavor, FnFlavor::Comptime | FnFlavor::Macro)),
+            lasts_forever: p.defs[def].kind == DefKind::Const || sig.is_some_and(|s| matches!(s.flavor, FnFlavor::Comptime | FnFlavor::Macro)),
             callee: DefId::NONE,
             diags: vec![],
             moves: vec![],

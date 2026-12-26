@@ -42,12 +42,15 @@ error[E0504]: the result uses memory that is freed when this `provide` block end
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
 
-error[E0504]: the error keeps memory of a service that may end earlier
+error[E0504]: the error uses memory that is freed when this `provide` block ends
   --> tests/fail/a_text_from_a_channel_of_an_ended_arena.dream:61:5
    |
+58 |     provide Alloc = Arena(65536)
+   |                     ------------ the block's memory comes from here
+...
 61 |     body(open)?
    |     ^^^^^^^^^^^
-   = copy it, or store it in memory from the same `Alloc`
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
 
 error[E0519]: this puts memory into `open` that is not from the `Alloc` it was made with
   --> tests/fail/a_text_from_a_channel_of_an_ended_arena.dream:61:10

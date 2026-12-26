@@ -1,30 +1,31 @@
-error[E0504]: the result takes a view from `words` that the signature does not announce
+error[E0504]: the result holds a view from `words`, which the signature does not say
  --> tests/fail/text_from_numbers_that_change.dream:9:34
   |
 9 | fn unsaid(words: [u32]) -> str { text(words) }
   |                                  ^^^^^^^^^^^
-  = callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `words` shares with others is given away only by a signature that says `from words` (for a method of a trait, the one in the trait)
+  = the signature has to say it: `from words` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+  = try: fn unsaid(words: [u32]) -> str from words { text(words) }
 
-error[E0504]: the result takes a view from `words` that the signature does not announce
+error[E0504]: the result holds a view from `words`, which the signature does not say
   --> tests/fail/text_from_numbers_that_change.dream:20:44
    |
 20 |     fn unsaid(self, words: [u32]) -> str { text(words) }
    |                                            ^^^^^^^^^^^
-   = callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `words` shares with others is given away only by a signature that says `from words` (for a method of a trait, the one in the trait)
+   = the declaration of the method has to say that the result may hold views of it: `from words`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
-error[E0504]: the result takes a view from `words` that the signature does not announce
+error[E0504]: the result holds a view from `words`, which the signature does not say
   --> tests/fail/text_from_numbers_that_change.dream:24:9
    |
 24 |         [text(words)]
    |         ^^^^^^^^^^^^^
-   = callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `words` shares with others is given away only by a signature that says `from words` (for a method of a trait, the one in the trait)
+   = the declaration of the method has to say that the result may hold views of it: `from words`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
-error[E0504]: the result takes a view from `words` that the signature does not announce
+error[E0504]: the result holds a view from `words`, which the signature does not say
   --> tests/fail/text_from_numbers_that_change.dream:40:52
    |
 40 |     fn unsaid(self, words: [u32]) -> Option<str> { Some(text(words)) }
    |                                                    ^^^^^^^^^^^^^^^^^
-   = callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `words` shares with others is given away only by a signature that says `from words` (for a method of a trait, the one in the trait)
+   = the declaration of the method has to say that the result may hold views of it: `from words`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0502]: `t` points into something that has changed
   --> tests/fail/text_from_numbers_that_change.dream:55:17

@@ -14,4 +14,20 @@ warning[W0523]: nothing stores in `all` a view of `gpu`
    = callers have to keep what `from` lists unchanged as long as they use the result
    = try: fn keeps_nothing(gpu: Gpu, mut all: Vec<Buffer>) {
 
-1 error, 1 warning; `dream explain E0505` tells more
+warning[W0523]: nothing stores in `o` a view of `Alloc`
+  --> tests/fail/a_clause_that_an_error_asks_for_is_needed.dream:31:35
+   |
+31 | fn kept_beside(a: Row, mut o: Row from Alloc) -> str from a
+   |                                   ^^^^^^^^^^
+   = callers have to keep what `from` lists unchanged as long as they use the result
+   = try: fn kept_beside(a: Row, mut o: Row) -> str from a
+
+warning[W0523]: nothing stores in `o` a view of `Alloc`
+  --> tests/fail/a_clause_that_an_error_asks_for_is_needed.dream:38:26
+   |
+38 | fn kept_alone(mut o: Row from Alloc)
+   |                          ^^^^^^^^^^
+   = callers have to keep what `from` lists unchanged as long as they use the result
+   = try: fn kept_alone(mut o: Row from o)
+
+1 error, 3 warnings; `dream explain E0505` tells more

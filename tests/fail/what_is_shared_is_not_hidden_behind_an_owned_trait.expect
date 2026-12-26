@@ -6,12 +6,13 @@ error[E0505]: `Held` cannot be hidden behind `any Part`
    = it leads to something that others share; `trait Part: Owned` says that `any Part` never hides that, so nobody who has one needs to ask where it lives
    = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
 
-error[E0504]: the result takes a view from `x` that the signature does not announce
+error[E0504]: the result holds a view from `x`, which the signature does not say
   --> tests/fail/what_is_shared_is_not_hidden_behind_an_owned_trait.dream:19:5
    |
 19 |     One { value: x.out() }
    |     ^^^^^^^^^^^^^^^^^^^^^^
-   = callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `x` shares with others is given away only by a signature that says `from x` (for a method of a trait, the one in the trait)
+   = the signature has to say it: `from x` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn made<T: Made>(x: T) -> any Part from x
 
 error[E0505]: `One<T.Out>` cannot be hidden behind `any Part`
   --> tests/fail/what_is_shared_is_not_hidden_behind_an_owned_trait.dream:19:5

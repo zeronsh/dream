@@ -16,6 +16,14 @@ const TOTAL: u32 = {
     n
 }
 
+const SHOWN: u32 = {
+    let v = {
+        let all: ([u32],) = ([],)
+        all
+    }
+    7 + v.0.len as u32
+}
+
 fn main()
     needs Out
 {
@@ -26,4 +34,5 @@ fn main()
         xs
     }
     Out.println("{v:?}")
+    Out.println("{SHOWN}")
 }

@@ -114,7 +114,7 @@ error[E0519]: `push` may grow or free the memory of `all`, but it belongs to a s
     |                     ---------------- the memory is from here
 137 |         from_service(|move s| all.push(move s))
     |                               ^^^
-    = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `all` inside of it, or go on with a copy (`.clone()`)
+    = the value that `all` got from a service has its memory from the `Alloc` of the handler: write `needs Alloc` at the method of the service, then it is from the `Alloc` of its caller, or put in a copy (`.clone()`)
 
 error[E0502]: `all` points into memory that no longer exists
    --> tests/fail/given_values_and_other_allocs.dream:139:19
