@@ -188,7 +188,7 @@ fn readers(f: &Function, cfg: &Cfg, pointers: &Pointers) -> Vec<Held> {
                 let lo = u64::try_from(f.wrapped(s.at?.checked_add(off)?)).ok()?;
                 let last = if s.index.is_some() { limits.at_most(f, cfg, s.index, b).checked_mul(s.scale as u64)? } else { 0 };
                 let hi = lo.checked_add(last)?.checked_add(size?)?;
-                (!f.attrs.narrow || hi < REACH_OF_SHORT_POINTERS).then_some(Range { lo, hi })
+                (!f.counts_in_words() || hi < REACH_OF_SHORT_POINTERS).then_some(Range { lo, hi })
             };
             let reads = |through: Value, off: i64, size: Option<u64>, slots: &mut [Held]| {
                 let Some(s) = whose(through) else { return };

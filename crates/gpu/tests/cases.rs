@@ -1524,3 +1524,58 @@ fn an_array_is_not_filled_when_each_place_is_written_before_it_is_read() {
         assert_eq!(made.contains("s0[0u] = 0u;"), how != Stack::Whole, "{how:?}\n{made}");
     }
 }
+
+#[test]
+fn an_index_below_nothing_leads_to_what_lies_before() {
+    agrees(
+        "func @main(v0: ptr) export {
+b0:
+  v90 = addr v0 + 0
+  v91 = iconst.i16 0
+  v16 = iconst.i8 -128
+  v17 = iconst.i8 -80
+  jump b1(v16)
+b1(v18: i8):
+  v19 = sext.i64 v18
+  v20 = addr v90 + v19 * 2 + 0
+  store v91, v20 + 260 align 2
+  v21 = iconst.i8 11
+  v22 = lshr v18, v21
+  v23 = sext.i64 v22
+  v24 = addr v90 + v23 * 2 + -24
+  v25 = load.i16 v24 + 0 align 2
+  store v25, v20 + 260 align 2
+  v28 = iconst.i8 1
+  v29 = add v18, v28
+  v30 = cmp.ult v29, v17
+  br v30, b1(v29), b2
+b2:
+  ret
+}
+",
+    );
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+  slot s0 128 align 4
+b0:
+  v1 = slotaddr s0+0
+  v2 = iconst.i64 128
+  memcopy v1, v0, v2 align 4
+  v3 = load.i8 v0 + 200 align 1
+  v4 = iconst.i8 15
+  v5 = and v3, v4
+  v6 = iconst.i8 16
+  v7 = sub v5, v6
+  v8 = sext.i64 v7
+  v9 = iconst.i32 77
+  v10 = addr v1 + v8 * 4 + 64
+  store v9, v10 align 4
+  v16 = zext.i64 v5
+  v17 = addr v1 + v16 * 4 + 0
+  v11 = load.i32 v17 align 4
+  v12 = zext.i64 v11
+  ret v12
+}
+",
+    );
+}

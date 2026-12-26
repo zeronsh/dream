@@ -421,7 +421,7 @@ impl<'a> Pointers<'a> {
             at += disp as i64;
         }
         let from_root = self.offset(ptr);
-        let narrow = f.attrs.narrow;
+        let narrow = f.counts_in_words();
         let span = from_root.and_then(|o| o.checked_add(off)).filter(|o| !narrow || (-NEAR..NEAR).contains(o)).and_then(|o| Some((o, o.checked_add(i64::try_from(size).ok()?)?)));
         Place { ptr, off, size, alias: mem.alias, frozen, private: self.private(root), apart: mem.has(Mem::APART), context: self.is_context(root), noalias: self.is_noalias(root), fixed: from_root.is_some(), narrow, scale, root, base, index, at, from_root: from_root.unwrap_or(0) + off, span }
     }
