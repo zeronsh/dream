@@ -23,6 +23,7 @@ impl<'a> Checker<'a> {
     fn evaluate(&mut self, e: ExprId) -> Val {
         let x = self.b.exprs[e];
         let must_hold = std::mem::take(&mut self.must_hold);
+        let names_stay = std::mem::replace(&mut self.names_stay, ExprId::NONE) == e;
         match x.kind {
             ExprKind::Error | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Wide(_) => Val::NONE,
             ExprKind::Const(..) | ExprKind::Comptime(_) if !self.is_copy(x.ty) => self.place_value(e),
@@ -60,14 +61,19 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Logic(op, a, b) => {
                 let both_hold = must_hold && op == LogicOp::And;
+                let from = self.locals.len();
                 self.must_hold = both_hold;
-                self.expr(a);
+                self.condition(a, op == LogicOp::And);
                 self.must_hold = both_hold;
-                self.maybe(|c| c.expr(b));
+                self.maybe(|c| c.condition(b, op == LogicOp::And));
+                if !names_stay {
+                    self.end_named(from..self.locals.len(), x.span);
+                }
                 Val::NONE
             }
             ExprKind::Coerce(c, a) => self.coerce(e, c, a),
             ExprKind::Is(a, mode, pat) => {
+                let from = self.locals.len();
                 self.scrutinee(a, if self.b.steps(pat) { Mode::Mut } else { mode }, |c, pl, owned| {
                     if c.b.steps(pat) && !owned {
                         c.start_iterator(&pl, a);
@@ -78,6 +84,9 @@ impl<'a> Checker<'a> {
                         c.report_dropped(a);
                     }
                 });
+                if !names_stay {
+                    self.end_named(from..self.locals.len(), x.span);
+                }
                 Val::NONE
             }
             ExprKind::Range { .. } => {
@@ -116,18 +125,22 @@ impl<'a> Checker<'a> {
             ExprKind::Intrinsic { op, args, .. } => self.intrinsic(e, op, args),
             ExprKind::Block { stmts, tail } => self.block(e, stmts, tail),
             ExprKind::If { cond, then, els } => {
-                self.expr(cond);
+                let from = self.locals.len();
+                self.condition(cond, true);
+                let named = from..self.locals.len();
                 let m = self.s.state.mark();
                 let before = self.reach;
                 let known = self.facts.len();
                 self.learn(cond, true);
                 self.forget_unmatched(cond, true);
                 let a = self.expr(then);
+                let a = self.end_named_beside(named.clone(), a, then);
                 self.facts.truncate(known);
                 self.passed = (self.reach || els.is_some()).then_some(ExprId::NONE).unwrap_or(e);
                 let left = self.leave_branch(m, before);
                 self.learn(cond, false);
                 self.forget_unmatched(cond, false);
+                self.end_named(named, self.span(cond));
                 let b = if els.is_some() { self.expr(els) } else { Val::NONE };
                 self.facts.truncate(known);
                 let right = self.leave_branch(m, before);
@@ -162,7 +175,7 @@ impl<'a> Checker<'a> {
                 c.stated_at_the_head(decreases);
                 c.open();
                 let from = c.scratch.len();
-                c.expr(cond);
+                c.condition(cond, true);
                 let ended = c.s.state.mark();
                 c.free_text(from, c.span(cond));
                 c.forget_unmatched(cond, false);
@@ -775,14 +788,14 @@ impl<'a> Checker<'a> {
             StmtKind::Assert { cond, .. } | StmtKind::Expect(cond) => {
                 self.must_hold = true;
                 self.only_states = if matches!(s.kind, StmtKind::Assert { .. }) { cond } else { ExprId::NONE };
-                self.expr(cond);
+                self.condition(cond, true);
                 self.only_states = ExprId::NONE;
                 self.must_hold = false;
                 self.learn(cond, true);
             }
             StmtKind::Assume(cond) => {
                 self.must_hold = true;
-                self.expr(cond);
+                self.condition(cond, true);
                 self.must_hold = false;
             }
         }
@@ -985,6 +998,28 @@ impl<'a> Checker<'a> {
         }
         self.end_locals(locals..*alive, results, span);
         *alive = locals;
+    }
+    fn condition(&mut self, e: ExprId, names_stay: bool) {
+        self.names_stay = if names_stay { e } else { ExprId::NONE };
+        self.expr(e);
+    }
+    fn end_named(&mut self, named: std::ops::Range<usize>, span: Span) {
+        for k in named {
+            let l = self.locals[k];
+            if self.s.tokens.is_lent(l) && self.kind_of(l).is_some_and(|k| k != LocalKind::MutBorrow) {
+                self.end_local(l, true, span);
+            }
+        }
+    }
+    fn end_named_beside(&mut self, named: std::ops::Range<usize>, v: Val, e: ExprId) -> Val {
+        if named.is_empty() || !self.reach {
+            return v;
+        }
+        self.hold(v, e);
+        self.end_named(named, self.span(e));
+        let op = self.pending.pop().unwrap();
+        self.check_operand(&op);
+        if op.poison != 0 { Val::NONE } else { v }
     }
     fn end_locals(&mut self, locals: std::ops::Range<usize>, results: bool, span: Span) {
         for k in locals {
@@ -1410,12 +1445,17 @@ impl<'a> Checker<'a> {
                 self.hold_place(pl, Mode::Read, pl.expr);
                 self.siblings = self.pending.len();
                 let bound = self.scopes.last().unwrap().locals as usize..self.locals.len();
-                self.expr(arm.guard);
+                let from = self.locals.len();
+                self.condition(arm.guard, true);
                 self.siblings = siblings;
                 self.check_guard_kept(bound);
                 let matched = self.pending.pop().unwrap();
                 self.check_operand(&matched);
+                let holds = self.s.state.mark();
+                self.end_named(from..self.locals.len(), self.span(arm.guard));
                 fell = self.reach.then(|| self.s.state.capture(m));
+                self.s.state.undo(holds);
+                self.s.state.unmark();
             }
             let from = self.locals.len();
             let v = self.expr(arm.body);

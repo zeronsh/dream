@@ -1,0 +1,67 @@
+struct Two { a: String, b: usize }
+
+fn text(k: usize) -> String
+    needs Alloc
+{
+    "text {k}"
+}
+
+fn some(k: usize) -> Option<String>
+    needs Alloc
+{
+    if k == 0 { None } else { Some(text(k)) }
+}
+
+fn same(s: str) -> str from s { s }
+
+fn longest(all: [Option<String>]) -> str from all {
+    var p = ""
+    for x in all { if x is Some(s) && s.len > p.len { p = s.as_str() } }
+    p
+}
+
+fn first(o: Option<String>) -> str from o { if o is Some(s) { s.as_str() } else { "none" } }
+fn of_two(t: Two) -> str from t { if t is Two { a, b: 2 } { same(a.as_str()) } else { "other" } }
+
+fn by_assert(k: usize) -> usize
+    needs Alloc
+{
+    assert some(k) is Some(s)
+    let p = s.as_str()
+    p.len + s.len
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let o = some(1)
+    var p = ""
+    if o is Some(s) { p = s.as_str() }
+    Out.println(p)
+    if p.len > 9 {} else if o is Some(s) && s.len == 6 { p = same(s.as_str()) } else {}
+    Out.println(p)
+    if text(2).as_str() is s && s.len > 3 { p = s }
+    Out.println(p)
+    if some(3) is Some(s) && some(4) is Some(t) { Out.println("{s} {t}") }
+    if some(0) is Some(s) { Out.println(s) } else { Out.println(p) }
+    let n = if some(5) is Some(s) { s.len } else { 0 }
+    Out.println("{n}")
+    let kept = if some(6) is Some(s) { move s } else { text(7) }
+    Out.println(kept)
+    var left = 3usize
+    while left > 0 && some(left) is Some(s) {
+        p = "turn"
+        Out.println(s)
+        left -= 1
+    }
+    let is_long = some(8) is Some(s) && s.len > 3
+    let is_short = !(some(8) is Some(s) && s.len > 3)
+    Out.println("{is_long} {is_short} {p}")
+    match left {
+        0 if some(9) is Some(s) && s.len == 6 => Out.println("nine")
+        _ => Out.println("other")
+    }
+    let all = [some(1), some(22), some(0)]
+    Out.println("{longest(all)} {first(o)} {of_two(Two { a: text(5), b: 2 })} {by_assert(3)}")
+}
