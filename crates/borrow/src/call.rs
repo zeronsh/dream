@@ -347,7 +347,10 @@ impl<'a> Checker<'a> {
         let known = self.diags.len();
         let of_arguments = if matches!(callee, Callee::Fn { .. }) && !homes.is_empty() { self.homes_of_arguments(callee, sig, list, first, wide) } else { homes };
         let shared = if of_arguments != homes && self.fills_cells_on_its_own(callee) { of_arguments } else { homes };
-        let out = self.finish_call(e, callee, &contract, sig, targs, first, thrown, (homes, shared));
+        let mut out = self.finish_call(e, callee, &contract, sig, targs, first, thrown, (homes, shared));
+        if let Some(places) = self.known_places_behind(e, callee, sig, out.0) {
+            out.0 = Val { top: places, ..out.0 };
+        }
         self.note_whether_lent(e, callee, sig, list, first);
         let span = self.span(e);
         if self.diags.len() == known && !self.reported.iter().any(|r| r.1 == span) {
@@ -1095,6 +1098,33 @@ impl<'a> Checker<'a> {
                 self.report_beyond_the_last(i - first + 1, self.span(op.expr));
             }
         }
+    }
+    fn known_places_behind(&mut self, e: ExprId, callee: Callee, sig: Option<&FnSig>, v: Val) -> Option<Set> {
+        let (Callee::Fn { def, .. }, Some(sig)) = (callee, sig) else { return None };
+        if !self.reach || !v.is_none() || flow::is_an_address(self.p, self.ty(e)) || self.props(self.ty(e)) & props::V0 == 0 || !sig.params.iter().any(|q| matches!(q.ty.kind(), TyKind::Int(_) | TyKind::Ptr(_))) {
+            return None;
+        }
+        let places = self.places_known_here();
+        let is_by_hand = !places.is_empty() && sig.params.iter().all(|q| matches!(q.ty.kind(), TyKind::Ptr(_)) || self.props(q.ty) & props::SLOTS == 0) && self.is_made_by_hand(def);
+        is_by_hand.then_some(places)
+    }
+    fn is_made_by_hand(&self, def: DefId) -> bool {
+        if self.p.is_std(def) { self.flows.shown_by(self.p, def).by_hand } else { self.flows.bodies.body(def).is_some_and(|b| crate::linear::is_by_hand(self.p, def, b)) }
+    }
+    pub fn places_known_here(&mut self) -> Set {
+        if let Some(known) = self.known_places {
+            return known;
+        }
+        let is_left_open = (self.p.is_trusted(self.def) || self.p.is_std(self.def)) && self.sig.is_some_and(|s| s.from.is_empty());
+        let is_lent = |l: LocalId| !matches!(self.b.locals[l].kind, LocalKind::Param(Mode::Move));
+        let given = self.b.params.iter().copied().filter(|l| is_left_open && is_lent(*l));
+        let known: Vec<(LocalId, usize)> = given.flat_map(|l| flow::known_places(self.p, self.b.locals[l].ty).into_iter().map(move |slot| (l, slot))).collect();
+        let places = known.into_iter().fold(Set::EMPTY, |all, (local, slot)| {
+            let place = self.token(Token::Param { local, slot: slot as u8 });
+            self.union(all, place)
+        });
+        self.known_places = Some(places);
+        places
     }
     fn finish_call(&mut self, e: ExprId, callee: Callee, contract: &Flow, sig: Option<&FnSig>, targs: Tys, first: usize, thrown: Val, (homes, shared): (Set, Set)) -> (Val, Val) {
         let t = self.ty(e);
@@ -2242,6 +2272,9 @@ impl<'a> Checker<'a> {
                 if pl.reach == Reach::Shared && pl.lent == Set::EMPTY && pl.root != NOWHERE && is_scalar(content_of(self.ty(list[0]))) {
                     pl.reach = Reach::Owned;
                 }
+                if matches!(self.ty(e).kind(), TyKind::Ptr(x) if props::is_of_c(self.p, x)) {
+                    return Val::NONE;
+                }
                 let v = self.as_view(&pl, self.ty(list[0]), false);
                 return Val { owned: pl.val.owned, ..v };
             }
@@ -2263,6 +2296,7 @@ impl<'a> Checker<'a> {
         }
         let v = match op {
             TableBehind => Val::NONE,
+            SliceFromRaw | MutSliceFromRaw | PtrPeek | PtrLoad if self.reach && first.is_none() && !flow::is_an_address(self.p, t) && self.props(t) & props::V0 != 0 => Val { top: self.places_known_here(), ..Val::NONE },
             PtrLoad | PtrPeek | AtomicLoad | AtomicPeek | AtomicObserve | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad | HeldLoad => Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY },
             SliceFromRaw | MutSliceFromRaw => Val { owned: Set::EMPTY, top: self.union(first.top, first.owned), deep: first.deep, home: Set::EMPTY },
             _ => all,

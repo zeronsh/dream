@@ -1,0 +1,65 @@
+@trusted
+
+use std.intrinsics.{int_to_ptr, slice_from_raw}
+use std.memory.lasting
+
+struct Page { words: Vec<u64> }
+
+linear struct Own {
+    place: usize
+    invariant lasting(int_to_ptr<Page>(place), 1)
+}
+struct Seen { bytes: [u8] }
+
+fn bytes_at(at: usize) -> [u8]
+    requires lasting(int_to_ptr<Page>(at), 1)
+{
+    slice_from_raw(int_to_ptr<u8>(at), 16)
+}
+
+impl Own {
+    fn bytes(self) -> [u8] { bytes_at(self.place) }
+    fn page(self) -> view Page { int_to_ptr<Page>(self.place).peek() }
+    fn put(self, mut into: Vec<[u8]>)
+        needs Alloc
+    {
+        into.push(slice_from_raw(int_to_ptr<u8>(self.place), 16))
+    }
+    fn put_through_a_function(self, mut into: Vec<[u8]>)
+        needs Alloc
+    {
+        into.push(bytes_at(self.place))
+    }
+    fn put_a_page(self, mut into: Vec<view Page>)
+        needs Alloc
+    {
+        into.push(int_to_ptr<Page>(self.place).peek())
+    }
+    fn said(self, mut into: Vec<[u8]> from (self, Alloc))
+        needs Alloc
+    {
+        into.push(bytes_at(self.place))
+    }
+    fn end(move self) { let Own { .. } = move self }
+}
+impl Seen { fn see(mut self, own: Own) { self.bytes = bytes_at(own.place) } }
+
+fn of_the_result(move own: Own) -> usize {
+    let bytes = own.bytes()
+    own.end()
+    bytes.len
+}
+fn of_a_view(move own: Own) -> usize {
+    let page = own.page()
+    own.end()
+    page.words.len
+}
+fn of_what_is_said(move own: Own) -> usize
+    needs Alloc
+{
+    var all: Vec<[u8]> = []
+    own.said(mut all)
+    own.end()
+    all[0].len
+}
+fn main() {}

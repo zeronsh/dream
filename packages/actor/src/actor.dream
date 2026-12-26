@@ -1248,7 +1248,7 @@ impl<A: Actor> Turn<A> {
     @inline
     pub fn state(self) -> view A from self { state_of<A>(self.card).peek() }
     pub fn name(self) -> str { name_of(self.card) }
-    pub fn apply(mut self, event: A.Event) {
+    pub fn apply(mut self from (), event: A.Event) {
         let (s, c, is_carried) = (self.shard, self.card, self.is_carried)
         if !is_carried { enter(s) }
         defer if !is_carried { leave(s) }

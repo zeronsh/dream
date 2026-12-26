@@ -1,0 +1,80 @@
+error[E0502]: `name` points into a value that has moved
+  --> tests/fail/a_view_of_a_foreign_object_ends_with_it.dream:57:5
+   |
+55 |     let name = base.get().name()
+   |                ---- `name` points into `base` since here
+56 |     base.close()
+   |     ---- `base` is moved away here
+57 |     name.len()
+   |     ^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `part` points into a value that has moved
+  --> tests/fail/a_view_of_a_foreign_object_ends_with_it.dream:66:5
+   |
+64 |     let part = base.get().first()
+   |                ---- `part` points into `base` since here
+65 |     base.close()
+   |     ---- `base` is moved away here
+66 |     part.name().len()
+   |     ^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `part` points into a value that has moved
+  --> tests/fail/a_view_of_a_foreign_object_ends_with_it.dream:75:5
+   |
+73 |     let part = head([base.get()])
+   |                      ---- `part` points into `base` since here
+74 |     base.close()
+   |     ---- `base` is moved away here
+75 |     part.name().len()
+   |     ^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `part` points into a value that has moved
+  --> tests/fail/a_view_of_a_foreign_object_ends_with_it.dream:85:15
+   |
+83 |     let part = base_same(base.get(), other.get())
+   |                                      ----- `part` points into `other` since here
+84 |     other.close()
+   |     ----- `other` is moved away here
+85 |     let len = part.name().len()
+   |               ^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `domain` points into a value that has moved
+  --> tests/fail/a_view_of_a_foreign_object_ends_with_it.dream:95:5
+   |
+93 |     let domain = error.get().domain()
+   |                  ----- `domain` points into `error` since here
+94 |     error.release()
+   |     ----- `error` is moved away here
+95 |     domain.length()
+   |     ^^^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `bytes` points into a value that has moved
+   --> tests/fail/a_view_of_a_foreign_object_ends_with_it.dream:103:5
+    |
+101 |     let bytes = text.get().UTF8String()
+    |                 ---- `bytes` points into `text` since here
+102 |     text.release()
+    |     ---- `text` is moved away here
+103 |     bytes
+    |     ^^^^^
+    = finish using the view before the move, or keep an owned copy
+
+error[E0504]: the result would point into `text`, which ends here
+   --> tests/fail/a_view_of_a_foreign_object_ends_with_it.dream:103:5
+    |
+ 98 | fn bytes_of_an_object(move text: Own<NSString>) -> CStr?
+    |                            ---- owned by this function
+...
+101 |     let bytes = text.get().UTF8String()
+    |                 ---- borrowed here
+102 |     text.release()
+103 |     bytes
+    |     ^^^^^
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+7 errors; `dream explain E0502` tells more
