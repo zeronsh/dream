@@ -1032,8 +1032,12 @@ impl Ranges<'_> {
         }
     }
 
+    fn is_fixed(&self, v: Value) -> bool {
+        self.f.def_inst(v).is_some_and(|o| o.is_const())
+    }
+
     fn link(&mut self, lo: Value, hi: Value, slack: i128, signed: bool) {
-        if lo == hi || [lo, hi].into_iter().any(|v| self.f.def_inst(v).is_some_and(|o| o.is_const())) {
+        if lo == hi || self.is_fixed(lo) || self.is_fixed(hi) {
             return;
         }
         for (v, other, up) in [(lo, hi, 0), (hi, lo, 1)] {
@@ -1045,9 +1049,15 @@ impl Ranges<'_> {
     }
 
     fn order(&mut self, lo: Value, hi: Value, slack: i128, signed: bool) {
+        if self.is_fixed(lo) || self.is_fixed(hi) {
+            return;
+        }
         let both = self.fact(lo).nonnegative() && self.fact(hi).nonnegative();
         for signed in if both { &[false, true][..] } else if signed { &[true][..] } else { &[false][..] } {
             self.link(lo, hi, slack, *signed);
+            if !self.apply {
+                continue;
+            }
             let ((low, above_low), (high, above_high)) = (self.base(lo, *signed), self.base(hi, *signed));
             if (low, high) != (lo, hi) {
                 self.link(low, high, slack + above_high - above_low, *signed);
