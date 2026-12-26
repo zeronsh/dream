@@ -7,6 +7,7 @@ use dream_thir::*;
 pub struct Undisturbed {
     pub names: BitSet,
     pub given: BitSet,
+    stated: Vec<(LocalId, ExprId)>,
     late: BitSet,
 }
 impl Undisturbed {
@@ -19,7 +20,7 @@ impl Undisturbed {
                 late.insert(local.0 as usize);
             }
         }
-        Undisturbed { names: left.names, given: left.given, late }
+        Undisturbed { names: left.names, given: left.given, stated: left.stated, late }
     }
 }
 
@@ -105,9 +106,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let elements = !item && matches!(self.kind(place), ExprKind::Slice { .. });
+        let known = names.names.contains(local.0 as usize) && names.stated.iter().filter(|s| s.0 == local).all(|s| self.fact(s.1, fact::HOLDS) && !self.cx.opts.check_facts);
         let (domain, depth) = (self.domains, self.b.loops_around());
         self.domains += 1;
-        self.frames[self.fr].names.push(Name { local, domain, depth, known: names.names.contains(local.0 as usize), elements, within: way.within });
+        self.frames[self.fr].names.push(Name { local, domain, depth, known, elements, within: way.within });
     }
     pub fn name_what_a_call_gives(&mut self, local: LocalId) {
         if self.b.dead() || !self.cx.opts.contracts || self.body().locals[local].kind != LocalKind::MutBorrow || self.type_of_local(local).has(flags::OPAQUE) {

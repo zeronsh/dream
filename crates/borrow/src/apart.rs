@@ -34,6 +34,7 @@ pub struct Named {
 pub struct Undisturbed {
     pub names: BitSet,
     pub given: BitSet,
+    pub stated: Vec<(LocalId, ExprId)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -205,7 +206,10 @@ impl Checker<'_> {
             (0..self.b.locals.len()).filter(|l| all.contains(*l) && !self.disturbed.contains(*l)).for_each(|l| _ = left.insert(l));
             left
         };
-        Undisturbed { names: left(&self.names), given: left(&self.given) }
+        let mut stated = self.stated.clone();
+        stated.sort_unstable();
+        stated.dedup();
+        Undisturbed { names: left(&self.names), given: left(&self.given), stated }
     }
     pub fn untouched(&self, mut name: Named, mut steps: Vec<PlaceStep>, touched: Touched, root: u32) -> Option<u32> {
         let (Touched::Place(e) | Touched::WhereElementsAre(e)) = touched else { return None };

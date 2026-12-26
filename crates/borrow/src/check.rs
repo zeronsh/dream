@@ -147,7 +147,8 @@ pub struct Checker<'a> {
     pub quits_test: bool,
     pub must_hold: bool,
     pub only_reads: bool,
-    pub only_states: bool,
+    pub only_states: ExprId,
+    pub stated: Vec<(LocalId, ExprId)>,
     pub stored_through: (ExprId, Option<Operand>),
     pub addressed: ExprId,
     pub events: Vec<Event>,
@@ -260,7 +261,8 @@ impl<'a> Checker<'a> {
             quits_test: false,
             must_hold: false,
             only_reads: false,
-            only_states: false,
+            only_states: ExprId::NONE,
+            stated: vec![],
             stored_through: (ExprId::NONE, None),
             addressed: ExprId::NONE,
             events: vec![Event { death: Death::Read, span: Span::NONE, token: 0, callee: DefId::NONE, in_content: false, of_a_part: false }],
@@ -617,9 +619,9 @@ impl<'a> Checker<'a> {
         let ends_with_the_body = death == Death::ScopeEnd && b.locals.raw.get(root as usize).is_some_and(|l| matches!(l.kind, LocalKind::Param(Mode::Read | Mode::Mut)));
         let known_apart = self.touched != Touched::Unknown && !self.named.is_empty();
         let mut spared: Vec<(u32, u32)> = if known_apart { self.holders[..holders].iter().filter_map(|h| Some((*h, self.untouched(*self.named.get(h)?, vec![], self.touched, root)?))).collect() } else { vec![] };
-        if self.only_states && death == Death::Read {
+        if self.only_states.is_some() && death == Death::Read {
             let seen: Vec<(u32, u32)> = self.holders[..holders].iter().flat_map(|h| self.loans_that_proofs_follow(*h).into_iter().map(|t| (*h, t))).collect();
-            seen.iter().for_each(|x| _ = self.disturbed.insert(x.0 as usize));
+            self.stated.extend(seen.iter().map(|x| (LocalId(x.0), self.only_states)));
             spared.splice(0..0, seen);
         }
         let spared_operands: Vec<Option<u32>> = if known_apart { self.pending.iter().map(|op| self.untouched_operand(&op.place?, self.touched, root)).collect() } else { vec![] };
