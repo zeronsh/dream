@@ -1,0 +1,35 @@
+error[E0502]: `m` points into something that has changed
+  --> tests/fail/a_text_beside_a_place_still_points_into_its_vec.dream:13:19
+   |
+11 |     for (mut a, b) in mut m.iter_mut().zip(l.iter()) { a = b[..] }
+   |                                            - `m` points into `l` since here
+12 |     l.clear()
+   |     - `clear` may change `l` here
+13 |     Out.println("{m:?}")
+   |                   ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `n` points into something that has changed
+  --> tests/fail/a_text_beside_a_place_still_points_into_its_vec.dream:21:19
+   |
+16 |     for (mut a, Named { name, len }) in mut n.iter_mut().zip(texts.iter().map(|x| Named { name: x[0][..], len: x.len })) {
+   |                                                              ----- `n` points into `texts` since here
+...
+20 |     texts[0].clear()
+   |     -------- `clear` may change `texts` here
+21 |     Out.println("{n[0].name}")
+   |                   ^^^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `bytes` points into something that has changed
+  --> tests/fail/a_text_beside_a_place_still_points_into_its_vec.dream:25:19
+   |
+23 |     let (bytes, count) = (numbers[..].as_bytes(), numbers.len)
+   |                           ----------- `bytes` points into `numbers` since here
+24 |     numbers.push(3)
+   |     ------- `push` may change `numbers` here
+25 |     Out.println("{bytes:?} {count}")
+   |                   ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+3 errors; `dream explain E0502` tells more

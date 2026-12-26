@@ -1,6 +1,7 @@
 use crate::check::{Access, Checker, Place, Reach};
 use crate::path::{Path, Step};
 use crate::place::{content_of, is_view};
+use crate::props;
 use crate::regions::VARIANT;
 use crate::sets::Set;
 use crate::state::{Cell, Val};
@@ -244,7 +245,8 @@ impl<'a> Checker<'a> {
                     let val = self.inside(pl.val);
                     self.as_view(&Place { val, ..*pl }, content_of(t), false)
                 } else if owned || self.is_copy(t) {
-                    self.mask(pl.val, t)
+                    let v = self.mask(pl.val, t);
+                    if self.props(t) & props::ITERATOR != 0 { v } else { self.only_what_fits(v, t) }
                 } else {
                     self.note_emptying(pl);
                     let val = self.move_out(pl, t, span);

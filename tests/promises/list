@@ -565,6 +565,7 @@ sealed std.alloc.Arena by std/alloc.dream
 sealed std.alloc.Heap by std/alloc.dream
 sealed std.alloc.InHeap by std/alloc.dream
 sealed std.alloc.SharedArena by std/alloc.dream
+sealed std.alloc.SharedHeap by std/alloc.dream
 sealed std.bare.Bell by examples/kernel/main.dream
 sealed std.bare.Guards by tests/bare/plain.dream
 sealed std.bare.Held by tests/bare/handlers.dream, tests/fail/on_x86_64-none/values.dream

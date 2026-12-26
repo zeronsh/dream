@@ -1,0 +1,25 @@
+struct Named {
+    name: str
+    len: usize
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var l: Vec<str> = ["a", "b", "c"]
+    let k: Vec<str> = ["d", "e"]
+    for (mut a, b) in mut l.iter_mut().zip(k.iter()) { a = b[..0] }
+    l.push("x")
+    Out.println("{l:?}")
+    for (mut a, b) in mut l.iter_mut().zip(k.into_iter()) { a = b }
+    l.push("y")
+    Out.println("{l:?}")
+    var m: Vec<Named> = [Named { name: "", len: 0 }]
+    let made = "m{l.len}"
+    for (mut a, Named { name, len }) in mut m.iter_mut().zip([Named { name: made, len: 2 }].into_iter()) {
+        a.name = name
+        a.len = len
+    }
+    m.push(Named { name: "last", len: 4 })
+    for x in m { Out.println("{x.name} {x.len}") }
+}
