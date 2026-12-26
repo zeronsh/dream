@@ -252,11 +252,20 @@ impl<'a> Checker<'a> {
         self.expr(e);
         self.lasts_forever = was;
     }
+    fn owner_of(&self, mut e: ExprId) -> ExprId {
+        while !self.temps.contains_key(&e) {
+            e = match self.b.exprs[e].kind {
+                ExprKind::Field(x, _) | ExprKind::Index(x, _) | ExprKind::Slice { base: x, .. } | ExprKind::Coerce(_, x) => x,
+                _ => break,
+            };
+        }
+        e
+    }
     fn elements_of(&mut self, e: ExprId) -> Place {
         match (self.b.exprs[e].kind, self.ty(e).kind()) {
             (ExprKind::Coerce(c @ (Coercion::VecToSlice | Coercion::StringToStr | Coercion::ArrayToSlice), b), _) => {
                 let mut pl = self.place_or_temp(b);
-                if c != Coercion::ArrayToSlice && self.temps.get(&b) == Some(&pl.root) {
+                if c != Coercion::ArrayToSlice && self.temps.get(&self.owner_of(b)) == Some(&pl.root) {
                     if self.lasts_forever {
                         (pl.root, pl.reach) = (NOWHERE, Reach::Exclusive);
                     } else {

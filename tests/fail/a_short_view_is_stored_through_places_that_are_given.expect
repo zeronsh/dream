@@ -9,7 +9,7 @@ error[E0502]: `last` points into memory that no longer exists
 17 |     }
 18 |     Out.println(last)
    |                 ^^^^
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `last` a `String` and keep a copy in it (`.to_string()`)
 
 error[E0502]: `last` points into memory that no longer exists
   --> tests/fail/a_short_view_is_stored_through_places_that_are_given.dream:27:17
@@ -22,7 +22,7 @@ error[E0502]: `last` points into memory that no longer exists
 26 |     }
 27 |     Out.println(last)
    |                 ^^^^
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `last` a `String` and keep a copy in it (`.to_string()`)
 
 error[E0502]: `last` points into memory that no longer exists
   --> tests/fail/a_short_view_is_stored_through_places_that_are_given.dream:35:17
@@ -35,7 +35,7 @@ error[E0502]: `last` points into memory that no longer exists
 34 |     }
 35 |     Out.println(last)
    |                 ^^^^
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `last` a `String` and keep a copy in it (`.to_string()`)
 
 error[E0502]: `last` points into memory that no longer exists
   --> tests/fail/a_short_view_is_stored_through_places_that_are_given.dream:44:17
@@ -47,7 +47,7 @@ error[E0502]: `last` points into memory that no longer exists
 43 |     }
 44 |     Out.println(last)
    |                 ^^^^
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `last` a `String` and keep a copy in it (`.to_string()`)
 
 error[E0502]: `last` points into memory that no longer exists
   --> tests/fail/a_short_view_is_stored_through_places_that_are_given.dream:53:17
@@ -60,7 +60,7 @@ error[E0502]: `last` points into memory that no longer exists
 52 |     }
 53 |     Out.println(last)
    |                 ^^^^
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `last` a `String` and keep a copy in it (`.to_string()`)
 
 error[E0502]: `all` points into memory that no longer exists
   --> tests/fail/a_short_view_is_stored_through_places_that_are_given.dream:61:19
@@ -86,7 +86,7 @@ error[E0502]: `last` points into memory that no longer exists
 69 |     }
 70 |     Out.println(last)
    |                 ^^^^
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `last` a `String` and keep a copy in it (`.to_string()`)
 
 error[E0502]: `last` points into memory that no longer exists
   --> tests/fail/a_short_view_is_stored_through_places_that_are_given.dream:80:17
@@ -99,6 +99,6 @@ error[E0502]: `last` points into memory that no longer exists
 79 |     }
 80 |     Out.println(last)
    |                 ^^^^
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `last` a `String` and keep a copy in it (`.to_string()`)
 
 8 errors; `dream explain E0502` tells more

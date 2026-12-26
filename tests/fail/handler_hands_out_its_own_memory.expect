@@ -148,7 +148,7 @@ error[E0502]: `all` points into memory that no longer exists
     |                      |        |
     |                      |        `all` points into `s` since here
     |                      `s` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `all` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `all` points into memory that no longer exists
    --> tests/fail/handler_hands_out_its_own_memory.dream:165:19
@@ -160,6 +160,6 @@ error[E0502]: `all` points into memory that no longer exists
     |                      `s` ends with this block
 165 |     Out.println("{all:?}")
     |                   ^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `all` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 17 errors; `dream explain E0519` tells more

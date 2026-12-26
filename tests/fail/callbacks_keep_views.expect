@@ -40,7 +40,7 @@ error[E0502]: `v` points into memory that no longer exists
    |         -------- `v` points into `made` since here
    |         |
    |         `made` ends with this block
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `v` a `String` and keep a copy in it (`.to_string()`)
 
 error[E0504]: the result would point into `copy`, which ends here
   --> tests/fail/callbacks_keep_views.dream:47:5

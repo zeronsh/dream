@@ -67,6 +67,6 @@ error[E0502]: `seen` points into memory that no longer exists
 ...
 75 |     seen[0]
    |     ^^^^
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `seen` a `Vec<u64>` and keep a copy in it (`.to_vec()`)
 
 6 errors; `dream explain E0502` tells more

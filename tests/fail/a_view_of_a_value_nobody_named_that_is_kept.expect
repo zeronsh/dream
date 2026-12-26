@@ -5,7 +5,7 @@ error[E0502]: `kept` points into memory that no longer exists
    |                 ----------- `kept` points into `this temporary value` since here
 70 |         kept.push(s)
    |         ^^^^-------- `this temporary value` ends with this block
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:73:27
@@ -17,7 +17,7 @@ error[E0502]: `kept` points into memory that no longer exists
 ...
 73 |     Out.println("let_idx {kept:?}")
    |                           ^^^^
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:83:9
@@ -26,7 +26,7 @@ error[E0502]: `kept` points into memory that no longer exists
    |                 ------------- `kept` points into `this temporary value` since here
 83 |         kept.push(s)
    |         ^^^^-------- `this temporary value` ends with this block
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `kept` a `Vec<Vec<u32>>` and keep copies in it (`.to_vec()`)
 
 error[E0502]: `kept` points into memory that no longer exists
   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:86:30
@@ -38,7 +38,7 @@ error[E0502]: `kept` points into memory that no longer exists
 ...
 86 |     Out.println("let_slice2 {kept:?}")
    |                              ^^^^
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `kept` a `Vec<Vec<u32>>` and keep copies in it (`.to_vec()`)
 
 error[E0502]: `kept` points into memory that no longer exists
   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:96:9
@@ -47,7 +47,7 @@ error[E0502]: `kept` points into memory that no longer exists
    |                 ------- `kept` points into `this temporary value` since here
 96 |         kept.push(s)
    |         ^^^^-------- `this temporary value` ends with this block
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
   --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:99:28
@@ -59,7 +59,7 @@ error[E0502]: `kept` points into memory that no longer exists
 ...
 99 |     Out.println("let_trim {kept:?}")
    |                            ^^^^
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:109:24
@@ -68,7 +68,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                 ------- `kept` points into `this temporary value` since here
 109 |         if s.len > 0 { kept.push(s) }
     |         ---------------^^^^---------- `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:112:31
@@ -80,7 +80,7 @@ error[E0502]: `kept` points into memory that no longer exists
 ...
 112 |     Out.println("let_trim_if {kept:?}")
     |                               ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:123:9
@@ -90,7 +90,7 @@ error[E0502]: `kept` points into memory that no longer exists
 122 |         let t = s
 123 |         kept.push(t)
     |         ^^^^-------- `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:126:27
@@ -103,7 +103,7 @@ error[E0502]: `kept` points into memory that no longer exists
 ...
 126 |     Out.println("let_two {kept:?}")
     |                           ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:147:57
@@ -113,7 +113,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                        |  |
     |                        |  `kept` points into `this temporary value` since here
     |                        `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:149:25
@@ -126,7 +126,7 @@ error[E0502]: `kept` points into memory that no longer exists
 148 |     dirt()
 149 |     Out.println("if_is {kept:?}")
     |                         ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:157:63
@@ -136,7 +136,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                        |  |
     |                        |  `kept` points into `this temporary value` since here
     |                        `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:159:27
@@ -149,7 +149,7 @@ error[E0502]: `kept` points into memory that no longer exists
 158 |     dirt()
 159 |     Out.println("if_last {kept:?}")
     |                           ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:169:24
@@ -161,7 +161,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |         `this temporary value` ends with this block
 169 |             Some(s) => kept.push(s.as_str())
     |                        ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:174:25
@@ -174,7 +174,7 @@ error[E0502]: `kept` points into memory that no longer exists
 ...
 174 |     Out.println("match {kept:?}")
     |                         ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:182:44
@@ -184,7 +184,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                        |        |
     |                        |        `kept` points into `this temporary value` since here
     |                        `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:184:27
@@ -197,7 +197,7 @@ error[E0502]: `kept` points into memory that no longer exists
 183 |     dirt()
 184 |     Out.println("for_vec {kept:?}")
     |                           ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:192:51
@@ -207,7 +207,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                        |        |
     |                        |        `kept` points into `this temporary value` since here
     |                        `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:194:28
@@ -220,7 +220,7 @@ error[E0502]: `kept` points into memory that no longer exists
 193 |     dirt()
 194 |     Out.println("for_iter {kept:?}")
     |                            ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:202:50
@@ -230,7 +230,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                        |        |
     |                        |        `kept` points into `this temporary value` since here
     |                        `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:204:29
@@ -243,7 +243,7 @@ error[E0502]: `kept` points into memory that no longer exists
 203 |     dirt()
 204 |     Out.println("for_slice {kept:?}")
     |                             ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:212:54
@@ -253,7 +253,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                        |        |
     |                        |        `kept` points into `this temporary value` since here
     |                        `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:214:29
@@ -266,7 +266,7 @@ error[E0502]: `kept` points into memory that no longer exists
 213 |     dirt()
 214 |     Out.println("for_split {kept:?}")
     |                             ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:222:51
@@ -276,7 +276,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                        |        |
     |                        |        `kept` points into `this temporary value` since here
     |                        `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:224:29
@@ -289,7 +289,7 @@ error[E0502]: `kept` points into memory that no longer exists
 223 |     dirt()
 224 |     Out.println("for_lines {kept:?}")
     |                             ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:233:64
@@ -299,7 +299,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |         |             |
     |         |             `kept` points into `this temporary value` since here
     |         `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:236:28
@@ -312,7 +312,7 @@ error[E0502]: `kept` points into memory that no longer exists
 ...
 236 |     Out.println("for_enum {kept:?}")
     |                            ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:244:44
@@ -322,7 +322,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                        |        |
     |                        |        `kept` points into `this temporary value` since here
     |                        `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<Vec<u32>>` and keep copies in it (`.to_vec()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:246:28
@@ -335,7 +335,7 @@ error[E0502]: `kept` points into memory that no longer exists
 245 |     dirt()
 246 |     Out.println("for_nums {kept:?}")
     |                            ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<Vec<u32>>` and keep copies in it (`.to_vec()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:254:53
@@ -345,7 +345,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                        |        |
     |                        |        `kept` points into `this temporary value` since here
     |                        `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<Vec<u32>>` and keep copies in it (`.to_vec()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:256:30
@@ -358,7 +358,7 @@ error[E0502]: `kept` points into memory that no longer exists
 255 |     dirt()
 256 |     Out.println("for_chunks {kept:?}")
     |                              ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<Vec<u32>>` and keep copies in it (`.to_vec()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:266:9
@@ -412,7 +412,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                        |                 |
     |                        |                 `kept` points into `this temporary value` since here
     |                        `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:289:28
@@ -425,7 +425,7 @@ error[E0502]: `kept` points into memory that no longer exists
 288 |     dirt()
 289 |     Out.println("text_arg {kept:?}")
     |                            ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:299:9
@@ -434,7 +434,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                         ------- `kept` points into `this temporary value` since here
 299 |         kept.push(s)
     |         ^^^^-------- `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:302:32
@@ -446,7 +446,7 @@ error[E0502]: `kept` points into memory that no longer exists
 ...
 302 |     Out.println("text_arg_let {kept:?}")
     |                                ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:310:24
@@ -456,7 +456,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                        |         |
     |                        |         `kept` points into `this temporary value` since here
     |                        `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:312:22
@@ -469,7 +469,7 @@ error[E0502]: `kept` points into memory that no longer exists
 311 |     dirt()
 312 |     Out.println("or {kept:?}")
     |                      ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:322:9
@@ -478,7 +478,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                 -------- `kept` points into `this temporary value` since here
 322 |         kept.push(s)
     |         ^^^^-------- `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:325:26
@@ -490,7 +490,7 @@ error[E0502]: `kept` points into memory that no longer exists
 ...
 325 |     Out.println("let_or {kept:?}")
     |                          ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:338:9
@@ -500,7 +500,7 @@ error[E0502]: `kept` points into memory that no longer exists
 337 |         }
 338 |         kept.push(s)
     |         ^^^^-------- `this temporary value` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:341:29
@@ -513,7 +513,7 @@ error[E0502]: `kept` points into memory that no longer exists
 ...
 341 |     Out.println("block_val {kept:?}")
     |                             ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = name the value that it shows outside of this block, or make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0504]: the result would point into `this temporary value`, which ends here
    --> tests/fail/a_view_of_a_value_nobody_named_that_is_kept.dream:397:5

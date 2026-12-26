@@ -77,7 +77,7 @@ error[E0502]: `held` points into memory that no longer exists
 74 |     }
 75 |     let n = held.len
    |             ^^^^^^^^
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = name the value that it shows outside of this block, or make `held` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0504]: the result would point into `v`, which ends here
   --> tests/fail/a_tree_of_json_is_gone.dream:82:5
