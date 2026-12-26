@@ -146,7 +146,6 @@ const MOST_POOL: usize = 1 << 26
 const RESTS: u64 = 600
 const SOON: u64 = 64
 const MOST_LASTING: usize = 1 << 28
-const MOST_TOLD: usize = 1 << 26
 const GIVEN_PLACES: u32 = 2
 const SETS: u32 = 64
 const FACES: usize = 4
@@ -1584,7 +1583,7 @@ fn new_pool(
     let is_kept = !is_shared && !has_images
     let own = VkMemoryDedicatedAllocateInfo { buffer }
     let plan = VkMemoryAllocateInfo {
-        pNext: if is_kept && bytes <= MOST_TOLD { addr_of(own).address() } else { 0 },
+        pNext: if is_kept { addr_of(own).address() } else { 0 },
         allocationSize: bytes as u64,
         memoryTypeIndex: kind
     }
