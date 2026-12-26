@@ -839,3 +839,182 @@ fn random_elements_end_as_the_reference_says() {
     println!("{whole_ones} of {count} store a piece as a whole");
     assert!(whole_ones * 5 > count, "only {whole_ones} of {count} kernels store a piece as a whole");
 }
+
+const EDGES: [i32; 16] = [i32::MIN, i32::MIN + 1, -128, -2, -1, 0, 1, 2, 63, 64, 126, 127, 128, 255, i32::MAX - 1, i32::MAX];
+
+fn asks_ranges(body: &str) -> Kernel {
+    let text = format!("func @shader(v0: i32, v1: ptr noalias nonnull, v2: ptr noalias nonnull align 4, v3: ptr noalias nonnull align 4) {{
+b0:
+  v4 = load.i32 v1 + 0 align 4
+  v5 = cmp.ult v0, v4
+  br v5, b1, b9
+b1:
+  v6 = zext.i64 v0
+  v7 = addr v2 + v6 * 4 + 0
+  v8 = iconst.i32 15
+  v9 = iconst.i32 4
+  v10 = lshr v0, v9
+  v11 = lshr v10, v9
+  v12 = and v0, v8
+  v13 = and v10, v8
+  v14 = and v11, v8
+  v15 = zext.i64 v12
+  v16 = zext.i64 v13
+  v17 = zext.i64 v14
+  v18 = addr v3 + v15 * 4 + 0
+  v19 = addr v3 + v16 * 4 + 0
+  v20 = addr v3 + v17 * 4 + 0
+  v21 = load.i32 v18 + 0 align 4
+  v22 = load.i32 v19 + 0 align 4
+  v23 = load.i32 v20 + 0 align 4
+  v24 = iconst.i32 1
+  v25 = iconst.i32 2
+{body}
+b8:
+  store v24, v7 + 0 align 4
+  jump b9
+b7:
+  store v25, v7 + 0 align 4
+  jump b9
+b9:
+  ret
+}}
+");
+    let edges: Vec<u8> = EDGES.iter().flat_map(|k| k.to_le_bytes()).collect();
+    kernel(&text, 4096, 8, &[(Use::Own, 4, &[0; 4 * 4096]), (Use::Read, 4, &edges)], &[])
+}
+
+fn compares(k: &Kernel) -> usize {
+    let w = whole(k).unwrap();
+    let (s, _) = w.given(&k.given).unwrap();
+    common::orders(&s.words).filter(|o| (170..=179).contains(o)).count()
+}
+
+#[test]
+fn a_cell_is_asked_once_whether_it_lies_in_the_grid() {
+    let grid = |low: &str, high: i32, meet: &str, out: &str, on: &str| {
+        format!("  v30 = iconst.i32 0
+  v31 = iconst.i32 {high}
+  v32 = cmp.{low} v21, v30
+  v33 = cmp.{low} v22, v30
+  v34 = cmp.{low} v23, v30
+  v35 = {meet} v32, v33
+  v36 = {meet} v35, v34
+  br v36, {out}
+b2:
+  v37 = cmp.{on} v21, v31
+  v38 = cmp.{on} v22, v31
+  v39 = cmp.{on} v23, v31
+  v40 = {meet} v37, v38
+  v41 = {meet} v40, v39
+  br v41, {}", if meet == "or" { "b7, b8" } else { "b8, b7" })
+    };
+    let outside = |high: i32| asks_ranges(&grid("slt", high, "or", "b7, b2", "sge"));
+    let inside = |high: i32| asks_ranges(&grid("sge", high, "and", "b2, b7", "slt"));
+    for high in [1, 2, 64, 100, 128, i32::MAX] {
+        stays_inside(outside(high));
+        stays_inside(inside(high));
+    }
+    assert_eq!([compares(&outside(128)), compares(&inside(128)), compares(&outside(100)), compares(&inside(100))], [2, 2, 4, 4], "one of them counts the runs");
+}
+
+#[test]
+fn random_ranges_are_asked_as_the_reference_says() {
+    fn tree(r: &mut Rng, text: &mut String, next: &mut u32, op: &str, depth: u32) -> String {
+        *next += 2;
+        let v = format!("v{next}");
+        if depth == 0 || r.chance(20) {
+            let near = EDGES[r.below(EDGES.len())].wrapping_add(r.below(3) as i32 - 1);
+            let k = r.pick(&[0, 0, 0, -1, 63, 127, 127, 127, 128, 1, near]);
+            let x = r.pick(&["v21", "v22", "v23"]);
+            let cc = r.pick(&["slt", "slt", "sle", "sgt", "sge", "sge", "ult", "ule", "ugt", "uge", "eq"]);
+            *text += &format!("  v{} = iconst.i32 {k}\n  {v} = cmp.{cc} {x}, v{}\n", *next + 1, *next + 1);
+        } else {
+            let own = if r.chance(85) { op } else { r.pick(&["or", "and"]) };
+            let (a, b) = (tree(r, text, next, own, depth - 1), tree(r, text, next, own, depth - 1));
+            *text += &format!("  v{} = {own} {a}, {b}\n", *next + 2);
+            *next += 2;
+            return format!("v{next}");
+        }
+        v
+    }
+    let (first, count) = (setting("OWN_FIRST", 0), setting("OWN_COUNT", 1500));
+    let next_seed = AtomicU64::new(first);
+    std::thread::scope(|s| {
+        for _ in 0..setting("FUZZ_THREADS", std::thread::available_parallelism().map_or(4, |n| n.get() as u64)) {
+            s.spawn(|| {
+                loop {
+                    let seed = next_seed.fetch_add(1, Relaxed);
+                    if seed >= first + count {
+                        return;
+                    }
+                    let mut r = Rng::new(seed ^ 0x7a9e_0001);
+                    let (mut text, mut next) = (String::new(), 100);
+                    let op = r.pick(&["or", "and"]);
+                    let depth = r.range(1, 3) as u32;
+                    let one = tree(&mut r, &mut text, &mut next, op, depth);
+                    if r.chance(50) {
+                        text += &format!("  br {one}, {}\nb2:\n", r.pick(&["b7, b2", "b2, b7", "b8, b2", "b2, b8"]));
+                        let two = tree(&mut r, &mut text, &mut next, op, depth);
+                        text += &format!("  br {two}, {}", r.pick(&["b7, b8", "b8, b7"]));
+                    } else {
+                        text += &format!("  br {one}, b7, b8");
+                    }
+                    let mut k = asks_ranges(&text);
+                    let from = r.below(16) as u32 * 256;
+                    k.count = 256;
+                    k.given[..4].copy_from_slice(&256u32.to_le_bytes());
+                    k.slices[1].bytes.rotate_left((from as usize / 256 * 4) % 64);
+                    assert!(matches!(strictly(&k), Ok(Said::Same)), "seed {seed}: {:?}\n{}", strictly(&k), k.module);
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn a_loop_adds_once_what_it_never_changes() {
+    const LOOP_MERGE: u32 = 246;
+    const ADD: u32 = 128;
+    let body = "  v30 = iconst.i32 0
+  v31 = iconst.i32 -1
+  v32 = iconst.i32 384
+  v33 = iconst.i32 127
+  v34 = shl v13, v24
+  jump b2(v30, v12, v13)
+b2(v40: i32, v41: i32, v42: i32):
+  v43 = cmp.ult v40, v32
+  br v43, b3, b10
+b3:
+  v44 = cmp.ugt v41, v33
+  br v44, b10, b4
+b4:
+  v45 = and v41, v8
+  v46 = zext.i64 v45
+  v47 = addr v3 + v46 * 4 + 0
+  v48 = load.i32 v47 + 0 align 4
+  v49 = cmp.eq v48, v42
+  br v49, b5, b6
+b5:
+  v50 = add v40, v24
+  jump b11(v50)
+b6:
+  v51 = add v41, v34
+  v52 = add v51, v31
+  v53 = add v42, v41
+  v54 = add v53, v14
+  v55 = add v54, v13
+  v56 = add v40, v24
+  jump b2(v56, v52, v55)
+b10:
+  jump b11(v30)
+b11(v60: i32):
+  store v60, v7 + 0 align 4
+  jump b9";
+    let k = asks_ranges(body);
+    let w = whole(&k).unwrap();
+    let (s, _) = w.given(&k.given).unwrap();
+    let sums = common::orders(&s.words).skip_while(|o| *o != LOOP_MERGE).filter(|o| *o == ADD).count();
+    stays_inside(k);
+    assert_eq!(sums, 4);
+}

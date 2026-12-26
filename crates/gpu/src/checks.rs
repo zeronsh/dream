@@ -136,7 +136,11 @@ pub fn twins(f: &mut Function) {
 
 const CHEAP: usize = 4;
 
-pub fn either(f: &mut Function) {
+pub fn is_cheap(f: &Function, _: Value, next: Block) -> bool {
+    f.blocks[next].insts.iter().filter(|i| !f.insts[**i].op.is_const()).count() <= CHEAP
+}
+
+pub fn either(f: &mut Function, may: impl Fn(&Function, Value, Block) -> bool) {
     let cfg = Cfg::compute(f);
     for &b in cfg.rpo.iter().rev() {
         while let Term::Br { cond, then, els, hint } = f.blocks[b].term {
@@ -144,7 +148,7 @@ pub fn either(f: &mut Function) {
             let inner = |f: &Function, t: Target| {
                 let d = &f.blocks[t.block];
                 let is_own = t.block != b && t.args.is_empty() && d.params.is_empty() && !d.cold && cfg.preds[t.block].len() == 1;
-                let is_cheap = d.insts.iter().all(|i| f.insts[*i].op.is_pure() && !f.insts[*i].op.may_ub()) && d.insts.iter().filter(|i| !f.insts[**i].op.is_const()).count() <= CHEAP;
+                let is_cheap = d.insts.iter().all(|i| f.insts[*i].op.is_pure() && !f.insts[*i].op.may_ub()) && may(f, cond, t.block);
                 if is_own && is_cheap { Some(d.term) } else { None }
             };
             let (next, op, first, then, els) = if let Some(Term::Br { cond: second, then: x, els: y, .. }) = inner(f, els)

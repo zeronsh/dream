@@ -2,6 +2,7 @@ mod ahead;
 mod alike;
 mod apart;
 mod bits;
+mod bounds;
 mod checks;
 mod dxil;
 mod ends;
@@ -343,7 +344,7 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
     few::choose_among_few(f);
     capped::cap_before_it_is_whole(f);
     checks::twins(f);
-    checks::either(f);
+    checks::either(f, checks::is_cheap);
     if !matches!(to, Target::Text(_)) {
         let mut f = module.bodies[FuncId(0)].take().unwrap();
         grows::ask_before_loops(&module, &mut f);
@@ -399,6 +400,10 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
     numbers::carry_as_numbers(f);
     ends::end_where_it_is_left(f);
     sure::ask_before_the_sum(f);
+    checks::either(f, bounds::asks_the_same_values);
+    bounds::ask_once(f);
+    bounds::add_before_loops(f);
+    bounds::leave_loops_straight(f);
     tree::settle_edges(f);
     f.compact();
     Ok(Ready { module, troubles, own: Arc::new(own), counts: vec![] })

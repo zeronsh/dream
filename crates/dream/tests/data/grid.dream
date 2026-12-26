@@ -1,0 +1,50 @@
+use std.shader
+use std.shader.At
+
+const EDGE: u32 = 128
+
+fn is_full(cells: [u32], x: i32, y: i32, z: i32) -> bool {
+    let k = (z as u32 * EDGE + y as u32) * EDGE + x as u32
+    cells[(k / 32) as usize] >> (k % 32) & 1 != 0
+}
+
+@shader.kernel(64)
+fn walked(at: At, mut here: u32, cells: [u32], from: [f32; 3], wide: u32, high: u32) {
+    let x = ((at.index % wide) as f32 + 0.5) / wide as f32 * 2.0 - 1.0
+    let y = ((at.index / wide) as f32 + 0.5) / high as f32 * 2.0 - 1.0
+    let way = [x * 0.8, y * 0.8, 1.0].normalized()
+    let over = 1.0 / way.abs().at_least(0.000001)
+    var cell = from.floor().map(|v| v as i32)
+    let step = way.map(|v| if v < 0.0 { -1 } else { 1 })
+    let part = from - from.floor()
+    var next = [
+        (if way.x < 0.0 { part.x } else { 1.0 - part.x }) * over.x,
+        (if way.y < 0.0 { part.y } else { 1.0 - part.y }) * over.y,
+        (if way.z < 0.0 { part.z } else { 1.0 - part.z }) * over.z
+    ]
+    let edge = EDGE as i32
+    for turn in 0u32..EDGE * 3 {
+        if cell.x < 0 || cell.y < 0 || cell.z < 0 || cell.x >= edge || cell.y >= edge || cell.z >= edge { break }
+        if is_full(cells, cell.x, cell.y, cell.z) {
+            here = turn + 1
+            return
+        }
+        if next.x < next.y && next.x < next.z {
+            cell.x += step.x
+            next.x += over.x
+        } else if next.y < next.z {
+            cell.y += step.y
+            next.y += over.y
+        } else {
+            cell.z += step.z
+            next.z += over.z
+        }
+    }
+    here = 0
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{walked.code().code.len}")
+}
