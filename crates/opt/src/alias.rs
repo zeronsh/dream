@@ -69,12 +69,58 @@ struct Group {
     members: Vec<u64>,
 }
 
+const FEW: usize = 64;
+
+#[derive(Default)]
+struct Line {
+    sorted: Vec<(i64, u32)>,
+    longest: u64,
+    members: Vec<u64>,
+}
+fn on_the_line(narrow: bool, at: i64) -> i64 {
+    if narrow { at as u32 as i64 } else { at }
+}
+impl Line {
+    fn push(&mut self, p: &Place, at: i64, l: u32) {
+        self.sorted.push((on_the_line(p.narrow, at), l));
+        self.longest = self.longest.max(p.size);
+    }
+    fn settle(&mut self, words: usize) {
+        if self.sorted.len() > FEW {
+            self.sorted.sort_unstable();
+            self.members.resize(words, 0);
+            self.sorted.iter().for_each(|(_, l)| put(&mut self.members, *l, true));
+        }
+    }
+    fn near(&self, p: &Place, at: i64) -> impl Iterator<Item = u32> {
+        let (at, all) = (on_the_line(p.narrow, at) as i128, &self.sorted[..]);
+        let within = |from: i128, to: i128| &all[all.partition_point(|a| (a.0 as i128) < from)..all.partition_point(|a| a.0 as i128 <= to)];
+        let is_long = p.narrow && (p.size as u128 + self.longest as u128) >= WORDS as u128 / 2;
+        let turn = WORDS as i128;
+        let parts = if self.members.is_empty() || is_long {
+            [all, &[], &[]]
+        } else {
+            let (from, to) = (at - self.longest as i128, at + p.size as i128);
+            if p.narrow { [within(from, to), within(from + turn, to + turn), within(from - turn, to - turn)] } else { [within(from, to), &[], &[]] }
+        };
+        parts.into_iter().flatten().map(|a| a.1)
+    }
+    fn leave(&self, row: &mut [u64]) {
+        if self.members.is_empty() {
+            self.sorted.iter().for_each(|(_, l)| put(row, *l, false));
+        } else {
+            row.iter_mut().zip(&self.members).for_each(|(r, m)| *r &= !m);
+        }
+    }
+}
+
 pub struct Overlaps {
     pub words: usize,
     places: Vec<Place>,
     groups: Vec<Group>,
-    by_root: FxHashMap<Root, Vec<u32>>,
-    by_base: FxHashMap<Value, Vec<u32>>,
+    fixed: FxHashMap<Root, Line>,
+    loose: FxHashMap<Root, Vec<u32>>,
+    by_base: FxHashMap<(Value, Value, u32), Line>,
     frozen: Vec<u64>,
     shared: Vec<u64>,
 }
@@ -87,7 +133,7 @@ fn put(row: &mut [u64], l: u32, on: bool) {
 impl Overlaps {
     pub fn new(places: Vec<Place>) -> Overlaps {
         let words = places.len().div_ceil(64);
-        let mut o = Overlaps { words, places, groups: vec![], by_root: FxHashMap::default(), by_base: FxHashMap::default(), frozen: vec![0; words], shared: vec![0; words] };
+        let mut o = Overlaps { words, places, groups: vec![], fixed: FxHashMap::default(), loose: FxHashMap::default(), by_base: FxHashMap::default(), frozen: vec![0; words], shared: vec![0; words] };
         let mut groups: FxHashMap<(Root, AliasId, bool), usize> = FxHashMap::default();
         for (l, p) in o.places.iter().enumerate() {
             let g = *groups.entry((p.root, p.alias, p.apart)).or_insert_with(|| {
@@ -99,10 +145,15 @@ impl Overlaps {
             put(&mut o.frozen, l, p.frozen);
             put(&mut o.shared, l, !p.private);
             if p.span.is_some() && p.root != Root::Unknown {
-                o.by_root.entry(p.root).or_default().push(l);
+                if p.fixed {
+                    o.fixed.entry(p.root).or_default().push(p, p.from_root, l);
+                } else {
+                    o.loose.entry(p.root).or_default().push(l);
+                }
             }
-            o.by_base.entry(p.base).or_default().push(l);
+            o.by_base.entry((p.base, p.index, p.scale)).or_default().push(p, p.at, l);
         }
+        o.fixed.values_mut().chain(o.by_base.values_mut()).for_each(|line| line.settle(words));
         o
     }
     pub fn shared(&self) -> &[u64] {
@@ -122,18 +173,29 @@ impl Overlaps {
         for g in self.groups.iter().filter(|g| may_meet(f, p, &g.like)) {
             own.iter_mut().zip(&g.members).for_each(|(o, m)| *o |= m);
         }
-        for &l in self.by_base.get(&p.base).map_or(&[][..], |v| v) {
-            let q = &self.places[l as usize];
-            if p.index == q.index && p.scale == q.scale && apart(p.narrow, p.at, p.size, q.at, q.size) {
-                put(own, l, false);
-            }
+        if let Some(line) = self.by_base.get(&(p.base, p.index, p.scale)) {
+            let meets = |l: &u32| {
+                let q = &self.places[*l as usize];
+                own[*l as usize / 64] >> (l % 64) & 1 != 0 && !apart(p.narrow, p.at, p.size, q.at, q.size)
+            };
+            let met: Vec<u32> = line.near(p, p.at).filter(meets).collect();
+            line.leave(own);
+            met.into_iter().for_each(|l| put(own, l, true));
         }
         if p.span.is_some() {
-            for &l in self.by_root.get(&p.root).map_or(&[][..], |v| v) {
-                let q = &self.places[l as usize];
-                if p.fixed && q.fixed {
-                    put(own, l, !apart(p.narrow, p.from_root, p.size, q.from_root, q.size));
-                } else if p.beyond(q) {
+            if let Some(line) = self.fixed.get(&p.root) {
+                if p.fixed {
+                    line.leave(own);
+                    for l in line.near(p, p.from_root) {
+                        let q = &self.places[l as usize];
+                        put(own, l, !apart(p.narrow, p.from_root, p.size, q.from_root, q.size));
+                    }
+                } else {
+                    line.sorted.iter().filter(|(_, l)| p.beyond(&self.places[*l as usize])).for_each(|(_, l)| put(own, *l, false));
+                }
+            }
+            for &l in self.loose.get(&p.root).map_or(&[][..], |v| v) {
+                if p.beyond(&self.places[l as usize]) {
                     put(own, l, false);
                 }
             }
@@ -440,5 +502,74 @@ impl<'a> Pointers<'a> {
             Root::Global(g) => self.cx.m.globals[g].data.len() as u64 + self.cx.m.globals[g].zeroed,
         };
         o + off >= 0 && (o + off) as u64 + size <= limit
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_places_meet_as_each_two_do() {
+        let mut x = 88172645463325252u64;
+        let mut next = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 11) % n
+        };
+        let mut m = Module::default();
+        let sig = Sig { params: vec![Param::new(Type::PTR); 3], rets: vec![], errs: None, conv: Conv::Dream };
+        let id = m.declare("main", sig.clone(), FuncAttrs::default());
+        let mut f = Function { sig, ..Default::default() };
+        Builder::start(&mut f).ret(&[]);
+        m.define(id, f);
+        let f = m.bodies[id].as_ref().unwrap();
+        let (mut met, mut all) = (0, 0);
+        for turn in 0..60 {
+            let narrow = turn % 2 == 0;
+            let wide = turn % 3 == 0;
+            let mut place = || {
+                let root = [Root::Unknown, Root::Param(0), Root::Slot(Slot(0)), Root::Slot(Slot(1))][next(4) as usize];
+                let at = match next(30) {
+                    0 => i64::MAX - next(40) as i64,
+                    1 => i64::MIN + next(40) as i64,
+                    2 => WORDS as i64 - 20 + next(40) as i64,
+                    3 => -(next(4000) as i64),
+                    _ => next(if wide { 40_000 } else { 900 }) as i64,
+                };
+                let size = [0, 1, 2, 4, 8, 16, 32, 100, 1 << 31, UNBOUNDED / 2, UNBOUNDED][next(if turn % 5 == 0 { 11 } else { 8 }) as usize];
+                let fixed = root != Root::Unknown && next(4) > 0;
+                let from_root = at.wrapping_add(next(3) as i64 * 8);
+                let span = (fixed || next(2) == 0).then(|| (from_root, from_root.saturating_add_unsigned(size)));
+                Place { ptr: Value(0), off: 0, size, alias: AliasId::NONE, frozen: next(5) == 0, private: next(2) == 0, apart: false, context: false, noalias: false, fixed, narrow, scale: 1 << next(2), root, base: Value(next(2) as u32), index: if next(3) == 0 { Value(2) } else { Value::NONE }, at, from_root, span }
+            };
+            let places: Vec<Place> = (0..700).map(|_| place()).collect();
+            let table = Overlaps::new(places.clone());
+            for p in places.iter().step_by(7) {
+                let mut row = vec![0; table.words];
+                table.add(f, p, &mut row);
+                for (l, q) in places.iter().enumerate() {
+                    let mut meets = may_meet(f, p, q_like(&places, q));
+                    if p.base == q.base && p.index == q.index && p.scale == q.scale && super::apart(narrow, p.at, p.size, q.at, q.size) {
+                        meets = false;
+                    }
+                    if p.span.is_some() && q.span.is_some() && q.root != Root::Unknown && p.root == q.root {
+                        if p.fixed && q.fixed {
+                            meets = !super::apart(narrow, p.from_root, p.size, q.from_root, q.size);
+                        } else if p.beyond(q) {
+                            meets = false;
+                        }
+                    }
+                    assert_eq!(row[l / 64] >> (l % 64) & 1 != 0, meets, "{p:?} {q:?}");
+                    met += meets as u32;
+                    all += 1;
+                }
+            }
+        }
+        assert!(met > all / 20 && met < all / 2, "{met} of {all}");
+    }
+    fn q_like<'a>(places: &'a [Place], q: &Place) -> &'a Place {
+        places.iter().find(|p| (p.root, p.alias, p.apart) == (q.root, q.alias, q.apart)).unwrap()
     }
 }
