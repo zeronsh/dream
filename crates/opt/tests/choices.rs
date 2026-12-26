@@ -82,3 +82,132 @@ fn a_match_that_becomes_a_choice_keeps_its_answers() {
     }
     assert!(chosen[0] > 350 && chosen[1] > 100, "{chosen:?}");
 }
+
+struct Named {
+    text: String,
+    first: u64,
+    count: u64,
+    is_told: bool,
+}
+
+fn named_cases(r: &mut Rng) -> Named {
+    let (key, bits) = [("i8", 8), ("i16", 16), ("i32", 32), ("i64", 64)][r.below(4)];
+    let all = u64::MAX >> (64 - bits);
+    let (count, narrow) = (2 + r.below(8) as u64, r.below(3) == 0);
+    let count = if narrow { 2 } else { count };
+    let first = [0, 0, 1, 5, all, all - 1, all / 2, all / 2 + 1 - count / 2][r.below(8)] & all;
+    let (ty, width) = if narrow { ("b1", 1) } else { [("i8", 8), ("i16", 16), ("i32", 32), ("i64", 64)][r.below(4)] };
+    let mask = u64::MAX >> (64 - width);
+    let apart = [0, 0, 1, 100, u64::MAX, r.int(64)][r.below(6)];
+    let wrong = r.below(4) == 0;
+    let key_of = |k: u64| first.wrapping_add(k) & all;
+    let mut answers: Vec<u64> = (0..count).map(|k| key_of(k).wrapping_add(apart) & mask).collect();
+    if wrong {
+        let at = r.below(count as usize);
+        answers[at] ^= 1 << r.below(width as usize);
+    }
+    let shown = |v: u64, bits: u64| (v << (64 - bits)) as i64 >> (64 - bits);
+    let shared = r.below(5) == 0;
+    let one = r.below(3) == 0;
+    let joins = r.below(3) == 0;
+    let mut t = format!("func @f(v0: ptr, v1: i64, v8: i64, v9: i64) -> i64 export {{\nb0:\n  v10 = load.{key} v0 + 0 align 1\n  switch v10 [");
+    let mut order: Vec<u64> = (0..count).collect();
+    for k in (1..count as usize).rev() {
+        order.swap(k, r.below(k + 1));
+    }
+    let arm = |k: u64| if shared { 20 + k / 2 } else { 20 + k };
+    let cases: Vec<String> = order.iter().map(|k| format!("{}: b{}", shown(key_of(*k), bits), arm(*k))).collect();
+    t.push_str(&format!("{}, else b1]\n", cases.join(", ")));
+    for k in (0..count).filter(|k| !shared || k % 2 == 0) {
+        let own = if one { "v1".to_string() } else { format!("v{}", 200 + k) };
+        let made = if one { String::new() } else { format!("  {own} = iconst.i64 77\n") };
+        t.push_str(&format!("b{}:\n  v{} = iconst.{ty} {}\n{made}  jump b2(v{}, {own})\n", arm(k), 100 + k, if narrow { answers[k as usize] as i64 } else { shown(answers[k as usize], width) }, 100 + k));
+    }
+    t.push_str(if joins { "" } else { "b1:\n  v3 = iconst.i64 -12345\n  ret v3\n" });
+    if joins {
+        t.push_str(&format!("b1:\n  v3 = iconst.{ty} 1\n  jump b2(v3, v1)\n"));
+    }
+    let wide = if ty == "i64" { "  v6 = xor v4, v5\n" } else { "  v7 = zext.i64 v4\n  v6 = xor v7, v5\n" };
+    t.push_str(&format!("b2(v4: {ty}, v5: i64):\n{wide}  ret v6\n}}\n"));
+    let wraps = first.checked_add(count - 1).is_none_or(|last| last > all);
+    let told = answers.windows(2).all(|w| w[1] == if narrow { w[0] ^ 1 } else { w[0].wrapping_add(1) & mask });
+    Named { text: t, first, count, is_told: told && !shared && !wraps }
+}
+
+#[test]
+fn cases_whose_answer_is_the_number_itself_are_one_test() {
+    let r = &mut Rng::new(5);
+    let mut told = 0;
+    for turn in 0..4000 {
+        let n = named_cases(r);
+        let before = parse_module(&n.text).unwrap_or_else(|e| panic!("{e}\n{}", n.text));
+        let mut after = before.clone();
+        let opts = Opts { verify: true, ..Opts::default() };
+        if turn % 2 == 0 {
+            optimize_with(&mut after, &opts, &[pass_named("if-convert-late").unwrap()]);
+        } else {
+            optimize(&mut after, &opts);
+        }
+        let last = after.to_string();
+        if n.is_told && turn % 2 == 0 {
+            told += 1;
+            assert!(!last.contains("switch"), "{}\n{last}", n.text);
+        }
+        let near = (0..n.count + 2).map(|k| n.first.wrapping_add(k).wrapping_sub(1));
+        for key in near.chain([0, 255, u64::MAX, r.int(64)]) {
+            let (x, y) = (run(&before, key, [9, 0, 0]), run(&after, key, [9, 0, 0]));
+            assert_eq!(format!("{x:?}"), format!("{y:?}"), "key {key}\n{}\n{last}", n.text);
+        }
+    }
+    assert!(told > 400, "{told}");
+}
+
+fn fields_by_kind(r: &mut Rng) -> (String, bool) {
+    let far = r.below(3) == 0;
+    let called = r.below(4) == 0;
+    let first = r.below(3);
+    let mut t = String::from("func @f(v0: ptr, v1: i64, v2: i64, v3: i64) -> i64 export {\nb0:\n  v4 = addr v0 + 64\n  v5 = load.i8 v0 + 0 align 1\n");
+    t.push_str(&format!("  v6 = load.i32 v0 + {} align 1\n  v7 = load.i32 v4 + 0 align 1\n  v8 = load.i32 v4 + {} align 1\n  v9 = add v6, v7\n  v10 = add v9, v8\n", if far { 4 } else { 24 }, if far { 4 } else { 24 }));
+    if called {
+        t.push_str("  call @touch(v0)\n");
+    }
+        let test = |t: &mut String, at: usize, k: usize, ty: &str| {
+        t.push_str(&format!("  v{at} = load.{ty} v0 + {k} align 1\n  v{} = load.{ty} v4 + {k} align 1\n  v{} = cmp.eq v{at}, v{}\n", at + 1, at + 2, at + 1));
+    };
+    t.push_str(["  switch v5 [0: b5, 1: b2, else b3]\n", "  switch v5 [0: b6, 1: b2, else b3]\n", "  switch v5 [1: b2, 2: b3, else b5]\n"][first]);
+    t.push_str("b2:\n");
+    test(&mut t, 20, 8, "i32");
+    t.push_str("  jump b4(v22)\nb3:\n");
+    test(&mut t, 40, 16, "i64");
+    t.push_str("  jump b4(v42)\nb4(v51: b1):\n  br v51, b5, b6\nb5:\n  ret v1\nb6:\n  ret v2\n}\n");
+    if called {
+        t.push_str("func @touch(v0: ptr) noinline {\nb0:\n  v1 = iconst.i8 3\n  store v1, v0 + 9 align 1\n  ret\n}\n");
+    }
+    (t, !far && !called)
+}
+
+#[test]
+fn what_each_kind_compares_is_read_ahead_only_between_fields_that_were_read() {
+    let r = &mut Rng::new(3);
+    let mut ahead = 0;
+    for turn in 0..400 {
+        let (text, is_between) = fields_by_kind(r);
+        let before = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let mut after = before.clone();
+        optimize_with(&mut after, &Opts { verify: true, ..Opts::default() }, &[pass_named("if-convert-late").unwrap()]);
+        let last = after.to_string();
+        assert_eq!(!last.contains("switch"), is_between, "{text}\n{last}");
+        ahead += is_between as u32;
+        for _ in 0..12 {
+            let mut bytes: Vec<u8> = (0..96).map(|k| if (8..24).contains(&(k % 64)) { r.below(2) as u8 * (k % 3 == 0) as u8 } else { 0 }).collect();
+            bytes[0] = r.below(4) as u8;
+            let run = |m: &Module| {
+                let mut machine = Machine::with(m, Limits::default(), Box::new(NoHost)).unwrap();
+                let place = machine.buffer(&bytes, 8).unwrap();
+                machine.call(m.find("f").unwrap(), &[place, Val::i64(1), Val::i64(2), Val::i64(3)])
+            };
+            assert_eq!(format!("{:?}", run(&before)), format!("{:?}", run(&after)), "{turn} {bytes:?}\n{text}\n{last}");
+        }
+    }
+    assert!(ahead > 100, "{ahead}");
+}

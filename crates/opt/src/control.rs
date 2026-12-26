@@ -2,6 +2,7 @@ use crate::clone::Cloner;
 use crate::edit::rename;
 use crate::fan::Fans;
 use crate::fold;
+use crate::loops::licm::speculative;
 use crate::pm::{Body, Change, ModCx, Pass};
 use crate::simplify::is_leaf;
 use crate::ssa;
@@ -364,9 +365,11 @@ fn on_every_way(f: &Function, cfg: &Cfg) -> Option<BitSet> {
     Some(every)
 }
 
+const FEW_AT_ONCE: i64 = 64;
+
 fn mark_cold(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
     let cold_call = |c: Callee| matches!(c, Callee::Func(g) if cx.m.decls[g].attrs.cold);
-    let grows_for_many = |f: &Function, c: Callee, args: List<Value>| matches!(c, Callee::Func(g) if cx.m.decls[g].attrs.grows != 0) && f.vals[args].last().is_some_and(|v| f.as_iconst(*v) != Some(1));
+    let grows_for_many = |f: &Function, c: Callee, args: List<Value>| matches!(c, Callee::Func(g) if cx.m.decls[g].attrs.grows != 0) && f.vals[args].last().is_some_and(|v| !f.as_iconst(*v).is_some_and(|k| (1..=FEW_AT_ONCE).contains(&k)));
     let before: Vec<bool> = cfg.rpo.iter().map(|b| f.blocks[*b].cold).collect();
     let every_way: std::cell::OnceCell<Option<BitSet>> = std::cell::OnceCell::new();
     for &b in cfg.rpo.iter().rev() {
@@ -825,26 +828,26 @@ fn stores_then_selects(f: &Function, claims: &Asked, cfg: &Cfg, b: Block) -> boo
 }
 
 fn speculation_cost(f: &Function, claims: &Claims, b: Block) -> Option<u32> {
-    let mut cost = 0;
-    for i in claims.work(f, b) {
-        let op = &f.insts[i].op;
-        if !op.is_pure() || op.may_ub() || f.insts[i].count != 1 {
-            return None;
-        }
-        cost += match op {
-            _ if is_leaf(op) => 0,
-            Inst::Cast(CastOp::Trunc | CastOp::Zext | CastOp::Bitcast | CastOp::PtrToInt | CastOp::IntToPtr, ..) => 0,
-            Inst::Bin(BinOp::Mul, a, k) if f.ty(*a).is_int() && matches!(f.as_iconst(*k), Some(3 | 5 | 9)) => 1,
-            Inst::Bin(BinOp::Mul | BinOp::SMulHi | BinOp::UMulHi, ..) => 3,
-            Inst::Bin(BinOp::FDiv, ..) | Inst::Un(UnOp::FSqrt, _) => 12,
-            Inst::Bin(o, ..) if o.is_float() => 3,
-            Inst::Fma(..) | Inst::Un(UnOp::FFloor | UnOp::FCeil | UnOp::FRound | UnOp::FTrunc, _) => 4,
-            Inst::MulWide(..) | Inst::Reduce(..) => 4,
-            Inst::Carry(..) => 1,
-            _ => 1,
-        };
+    claims.work(f, b).try_fold(0, |cost, i| Some(cost + cost_of(f, i)?))
+}
+
+fn cost_of(f: &Function, i: InstId) -> Option<u32> {
+    let op = &f.insts[i].op;
+    if !op.is_pure() || op.may_ub() || f.insts[i].count != 1 {
+        return None;
     }
-    Some(cost)
+    Some(match op {
+        _ if is_leaf(op) => 0,
+        Inst::Cast(CastOp::Trunc | CastOp::Zext | CastOp::Bitcast | CastOp::PtrToInt | CastOp::IntToPtr, ..) => 0,
+        Inst::Bin(BinOp::Mul, a, k) if f.ty(*a).is_int() && matches!(f.as_iconst(*k), Some(3 | 5 | 9)) => 1,
+        Inst::Bin(BinOp::Mul | BinOp::SMulHi | BinOp::UMulHi, ..) => 3,
+        Inst::Bin(BinOp::FDiv, ..) | Inst::Un(UnOp::FSqrt, _) => 12,
+        Inst::Bin(o, ..) if o.is_float() => 3,
+        Inst::Fma(..) | Inst::Un(UnOp::FFloor | UnOp::FCeil | UnOp::FRound | UnOp::FTrunc, _) => 4,
+        Inst::MulWide(..) | Inst::Reduce(..) => 4,
+        Inst::Carry(..) => 1,
+        _ => 1,
+    })
 }
 
 fn counts_without_branch(f: &mut Function, claims: &Claims, cfg: &Cfg, b: Block) -> Option<Block> {
@@ -1087,16 +1090,135 @@ fn branches_to_ranges(f: &mut Function, cfg: &Cfg, claims: &Asked) -> bool {
     changed
 }
 
+#[derive(Clone, Copy)]
+enum Answer {
+    Same(Value),
+    Constant(Type, u64),
+    Key(Type, u64),
+    Is(u64),
+}
+
+fn answer(f: &Function, cases: &[(u64, Value)]) -> Option<Answer> {
+    let (k, first) = cases[0];
+    let ty = f.ty(first);
+    if cases.iter().all(|c| c.1 == first) && f.as_iconst(first).is_none() {
+        return Some(Answer::Same(first));
+    }
+    if !ty.is_int() || ty.is_vector() {
+        return None;
+    }
+    let all = u64::MAX >> (64 - ty.scalar_bits());
+    let given: Option<Vec<(u64, u64)>> = cases.iter().map(|c| Some((c.0, f.as_iconst(c.1)? as u64 & all))).collect();
+    let given = given?;
+    let c = given[0].1;
+    if given.iter().all(|g| g.1 == c) {
+        return Some(Answer::Constant(ty, c));
+    }
+    if ty == Type::B1 {
+        let [(a, x), (b, _)] = given[..] else { return None };
+        return Some(Answer::Is(if x == 1 { a } else { b }));
+    }
+    let apart = c.wrapping_sub(k) & all;
+    given.iter().all(|g| g.0.wrapping_add(apart) & all == g.1).then_some(Answer::Key(ty, apart))
+}
+
+fn cases_that_are_the_answer(f: &mut Function, cfg: &Cfg, claims: &Asked) -> bool {
+    let mut changed = false;
+    for &b in &cfg.rpo {
+        let Term::Switch { val, cases, default } = f.blocks[b].term else { continue };
+        let key = f.ty(val);
+        if !key.is_int() || key == Type::B1 {
+            continue;
+        }
+        let all = u64::MAX >> (64 - key.scalar_bits());
+        let mut ways: Vec<(u64, Target)> = f.cases[cases].iter().map(|c| (c.0 as u64 & all, c.1)).collect();
+        ways.sort_by_key(|w| w.0);
+        if ways.len() < 2 || ways.last().unwrap().0 - ways[0].0 != ways.len() as u64 - 1 {
+            continue;
+        }
+        let claims = claims.about(f);
+        let mut made = vec![];
+        for w in &mut ways {
+            if let Term::Jump(on) = f.blocks[w.1.block].term
+                && w.1.args.is_empty()
+                && claims.work(f, w.1.block).all(|i| is_leaf(&f.insts[i].op))
+            {
+                made.extend(f.blocks[w.1.block].insts.iter().map(|i| f.insts[*i].first));
+                w.1 = on;
+            }
+        }
+        let to = ways[0].1.block;
+        if to == b || ways.iter().any(|w| w.1.block != to || w.1.args.len() != f.blocks[to].params.len()) {
+            continue;
+        }
+        let told = |k: usize| answer(f, &ways.iter().map(|w| (w.0, f.vals[w.1.args][k])).collect::<Vec<_>>());
+        let Some(answers) = (0..ways[0].1.args.len()).map(told).collect::<Option<Vec<Answer>>>() else { continue };
+        let far = |a: &Answer| matches!(a, Answer::Same(v) if made.contains(v));
+        if answers.iter().any(far) || answers.iter().filter(|a| matches!(a, Answer::Key(..) | Answer::Is(_))).count() > MAX_SELECTS {
+            continue;
+        }
+        let span = f.blocks[b].term_span;
+        let mut put = |op: Inst, ty: Type| {
+            let i = f.make_inst(op, &[ty], span);
+            f.blocks[b].insts.push(i);
+            f.insts[i].first
+        };
+        let mut args = vec![];
+        for a in answers {
+            args.push(match a {
+                Answer::Same(v) => v,
+                Answer::Constant(ty, c) => put(fold::iconst(ty, c), ty),
+                Answer::Is(k) => {
+                    let k = put(fold::iconst(key, k), key);
+                    put(Inst::Cmp(Cc::Eq, val, k), Type::B1)
+                }
+                Answer::Key(ty, apart) => {
+                    let v = match ty.scalar_bits().cmp(&key.scalar_bits()) {
+                        std::cmp::Ordering::Equal => val,
+                        std::cmp::Ordering::Less => put(Inst::Cast(CastOp::Trunc, ty, val), ty),
+                        std::cmp::Ordering::Greater => put(Inst::Cast(CastOp::Zext, ty, val), ty),
+                    };
+                    match apart {
+                        0 => v,
+                        _ => {
+                            let apart = put(fold::iconst(ty, apart), ty);
+                            put(Inst::Bin(BinOp::Add, v, apart), ty)
+                        }
+                    }
+                }
+            });
+        }
+        let (first, more) = (ways[0].0, ways.len() as u64 - 1);
+        let mut at = val;
+        if first != 0 {
+            let k = put(fold::iconst(key, first.wrapping_neg()), key);
+            at = put(Inst::Bin(BinOp::Add, val, k), key);
+        }
+        let k = put(fold::iconst(key, more), key);
+        let cond = put(Inst::Cmp(Cc::Ule, at, k), Type::B1);
+        let args = f.vals.extend(args);
+        f.blocks[b].term = Term::Br { cond, then: Target { block: to, args }, els: default, hint: Hint::None };
+        changed = true;
+    }
+    changed
+}
+
 fn if_convert(body: &mut Body, last: bool) -> Change {
-    let cfg = body.cfg();
     let mut claims = Asked::default();
+    let cfg = body.cfg();
+    let named = last && cases_that_are_the_answer(&mut body.f, &cfg, &claims);
+    if named {
+        claims = Asked::default();
+        body.invalidate(Change::Cfg);
+    }
+    let cfg = body.cfg();
     let split = last && split_returns(&mut body.f, &cfg, &claims);
     if split {
         claims = Asked::default();
         body.invalidate(Change::Cfg);
     }
     let cfg = body.cfg();
-    let joined = branches_to_ranges(&mut body.f, &cfg, &claims) | split;
+    let joined = branches_to_ranges(&mut body.f, &cfg, &claims) | split | named;
     if joined {
         claims = Asked::default();
         body.invalidate(Change::Cfg);
@@ -1213,6 +1335,12 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
 
 const MOST_ARMS_AT_ONCE: usize = 4;
 const MOST_FOR_ALL_ARMS: u32 = 6;
+const MOST_BLOCKS_BACK: usize = 8;
+
+enum Way {
+    Given(Vec<Value>),
+    Known(bool),
+}
 
 fn from_memory(f: &Function, v: Value) -> bool {
     match f.def_inst(v) {
@@ -1227,6 +1355,52 @@ fn key_test(f: &Function, b: Block) -> Option<(Value, i64, Target, Target)> {
     let Some(Inst::Cmp(cc @ (Cc::Eq | Cc::Ne), x, k)) = f.def_inst(cond) else { return None };
     let k = f.as_iconst(k).filter(|_| f.ty(x).is_int() && f.ty(x) != Type::B1)?;
     Some(if cc == Cc::Eq { (x, k, then, els) } else { (x, k, els, then) })
+}
+
+fn lies_between(f: &Function, cfg: &Cfg, claims: &Claims, mut b: Block, p: Value, at: i64, size: i64) -> bool {
+    let (mut low, mut high) = (i64::MAX, i64::MIN);
+    for _ in 0..MOST_BLOCKS_BACK {
+        for &i in f.blocks[b].insts.iter().rev().filter(|i| !claims.has(**i)) {
+            let (q, off, ty) = match f.insts[i].op {
+                Inst::Load(ty, q, off, mem) if !mem.has(Mem::VOLATILE) && !mem.has(Mem::AHEAD) && !mem.has(Mem::IN_PAGE) => (q, off, ty),
+                Inst::Store(v, q, off, mem) if !mem.has(Mem::VOLATILE) => (q, off, f.ty(v)),
+                op if op.is_pure() || matches!(op, Inst::Load(..)) => continue,
+                _ => return false,
+            };
+            if q == p {
+                low = low.min(off as i64);
+                high = high.max(off as i64 + ty.bytes() as i64);
+                if low <= at && at + size <= high {
+                    return true;
+                }
+            }
+        }
+        match cfg.preds[b][..] {
+            [up] if up != b && !matches!(f.blocks[up].term, Term::Invoke { .. }) => b = up,
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn cost_with_loads(f: &Function, cfg: &Cfg, claims: &Claims, b: Block, arm: Block) -> Option<u32> {
+    let is_load = |i: InstId| matches!(f.insts[i].op, Inst::Load(..));
+    let mut cost = 0;
+    for i in claims.work(f, arm) {
+        cost += match f.insts[i].op {
+            Inst::Load(ty, p, off, mem) if !mem.has(Mem::VOLATILE) && ty != Type::B1 && lies_between(f, cfg, claims, b, p, off as i64, ty.bytes() as i64) => 1,
+            _ if is_load(i) => return None,
+            _ => cost_of(f, i)?,
+        };
+    }
+    Some(cost)
+}
+
+fn test_alone(f: &Function, claims: &Claims, j: Block) -> Option<(Target, Target)> {
+    let [p] = f.blocks[j].params[..] else { return None };
+    let Term::Br { cond, then, els, .. } = f.blocks[j].term else { return None };
+    let told = |t: Target| f.vals[t.args].contains(&p);
+    (cond == p && then.block != els.block && !told(then) && !told(els) && claims.work(f, j).next().is_none()).then_some((then, els))
 }
 
 fn choose_arms(f: &mut Function, claims: &Claims, cfg: &Cfg, b: Block, steering: &[Value], consumed: &mut BitSet) -> bool {
@@ -1263,7 +1437,7 @@ fn choose_arms(f: &mut Function, claims: &Claims, cfg: &Cfg, b: Block, steering:
         let alone = matches!(cfg.preds[t.block], [_]) && t.args.is_empty() && f.blocks[t.block].params.is_empty() && t.block != b && !consumed.contains(t.block.0 as usize) && !tests.contains(&t.block);
         match f.blocks[t.block].term {
             Term::Jump(j) if alone && !arms.contains(&t.block) => {
-                let Some(more) = speculation_cost(f, claims, t.block) else { return false };
+                let Some(more) = cost_with_loads(f, cfg, claims, b, t.block) else { return false };
                 cost += more;
                 arms.push(t.block);
                 ways.push(j);
@@ -1271,21 +1445,40 @@ fn choose_arms(f: &mut Function, claims: &Claims, cfg: &Cfg, b: Block, steering:
             _ => ways.push(t),
         }
     }
-    let to = ways[0].block;
-    if cost > MOST_FOR_ALL_ARMS || arms.is_empty() || to == b || arms.contains(&to) || tests.contains(&to) || ways.iter().any(|w| w.block != to) || f.blocks[to].params.len() != ways[0].args.len() {
+    let tested = ways.iter().find_map(|w| test_alone(f, claims, w.block).map(|t| (w.block, t)));
+    let to = tested.map_or(ways[0].block, |t| t.0);
+    if cost > MOST_FOR_ALL_ARMS || arms.is_empty() || to == b || arms.contains(&to) || tests.contains(&to) {
         return false;
     }
-    let given: Vec<Vec<Value>> = ways.iter().map(|w| f.vals[w.args].to_vec()).collect();
-    let differing: Vec<usize> = (0..given[0].len()).filter(|k| given.iter().any(|g| g[*k] != given[0][*k])).collect();
+    let same = |a: Target, b: Target| a.block == b.block && f.vals[a.args] == f.vals[b.args];
+    let mut given: Vec<Way> = vec![];
+    for w in &ways {
+        given.push(match tested {
+            _ if w.block == to && w.args.len() == f.blocks[to].params.len() => Way::Given(f.vals[w.args].to_vec()),
+            Some((_, (then, _))) if same(*w, then) => Way::Known(true),
+            Some((_, (_, els))) if same(*w, els) => Way::Known(false),
+            _ => return false,
+        });
+    }
+    let arg = |w: &Way, k: usize| match w {
+        Way::Given(args) => Ok(args[k]),
+        Way::Known(is) => Err(*is),
+    };
+    let differing: Vec<usize> = (0..f.blocks[to].params.len()).filter(|k| given.iter().any(|g| arg(g, *k) != arg(&given[0], *k))).collect();
     let [k] = differing[..] else { return false };
-    let ty = f.ty(given[0][k]);
-    if !ty.is_int() || ty == Type::B1 || steers(f, steering, to, k, 3) {
+    let ty = f.ty(f.blocks[to].params[k]);
+    if !ty.is_int() || ty == Type::B1 && tested.is_none() || steers(f, steering, to, k, 3) {
         return false;
     }
     for a in tests.into_iter().chain(arms) {
         let insts = std::mem::take(&mut f.blocks[a].insts);
         f.blocks[a].term = Term::Unreachable;
-        f.blocks[b].insts.extend(insts.into_iter().filter(|i| !claims.has(*i)));
+        for i in insts.into_iter().filter(|i| !claims.has(*i)) {
+            if let Inst::Load(_, _, _, mem) = &mut f.insts[i].op {
+                *mem = speculative(*mem);
+            }
+            f.blocks[b].insts.push(i);
+        }
         consumed.insert(a.0 as usize);
     }
     let span = f.blocks[b].term_span;
@@ -1294,11 +1487,26 @@ fn choose_arms(f: &mut Function, claims: &Claims, cfg: &Cfg, b: Block, steering:
         f.blocks[b].insts.push(i);
         f.insts[i].first
     };
-    let mut args = given[cases.len()].clone();
+    let mut args = match &given[cases.len()] {
+        Way::Given(args) => args.clone(),
+        Way::Known(is) => vec![add(f, fold::iconst(ty, *is as u64), ty)],
+    };
     for (case, own) in cases.iter().zip(&given).rev() {
         let key = add(f, fold::iconst(f.ty(x), case.0 as u64), f.ty(x));
-        let hit = add(f, Inst::Cmp(Cc::Eq, x, key), Type::B1);
-        args[k] = add(f, Inst::Select(hit, own[k], args[k]), ty);
+        args[k] = match own {
+            Way::Given(own) => {
+                let hit = add(f, Inst::Cmp(Cc::Eq, x, key), Type::B1);
+                add(f, Inst::Select(hit, own[k], args[k]), ty)
+            }
+            Way::Known(true) => {
+                let hit = add(f, Inst::Cmp(Cc::Eq, x, key), Type::B1);
+                add(f, Inst::Bin(BinOp::Or, hit, args[k]), ty)
+            }
+            Way::Known(false) => {
+                let other = add(f, Inst::Cmp(Cc::Ne, x, key), Type::B1);
+                add(f, Inst::Bin(BinOp::And, other, args[k]), ty)
+            }
+        };
     }
     let args = f.vals.extend(args);
     f.blocks[b].term = Term::Jump(Target { block: to, args });
