@@ -18,15 +18,19 @@ impl Image {
         let mut image = Image { bytes, sections: vec![] };
         assert!(image.bytes.starts_with(b"MZ") && &image.bytes[0x40..0x44] == b"PE\0\0" && image.half(0x44) == 0x8664);
         assert_eq!(image.word(0x48), 0, "the time of the link is in the file");
+        let mut end = 4096;
         for i in 0..image.half(0x46) {
             let at = 0x58 + 240 + i * 40;
             let name = String::from_utf8(image.bytes[at..at + 8].iter().copied().take_while(|b| *b != 0).collect()).unwrap();
-            let (address, size, offset) = (image.word(at + 12), image.word(at + 16), image.word(at + 20));
+            let (room, address, size, offset) = (image.word(at + 8), image.word(at + 12), image.word(at + 16), image.word(at + 20));
+            assert!(room > 0 && address == end, "{name} is empty or lies apart, Windows starts no such program");
+            end = (address + room).next_multiple_of(4096);
             assert!(address % 4096 == 0 && offset % 512 == 0 && offset + size <= image.bytes.len(), "{name}");
             let writes_code = 0xa000_0000;
             assert_ne!(image.word(at + 36) & writes_code, writes_code, "{name}");
             image.sections.push((name, address, size, offset));
         }
+        assert_eq!(image.word(0x90), end, "the size of the program in memory");
         image
     }
     fn half(&self, at: usize) -> usize {
@@ -152,6 +156,34 @@ fn programs_for_windows_are_what_its_loader_expects() {
         }
         image.check_relocations();
         image.check_unwinding();
+    });
+}
+
+#[test]
+fn programs_that_do_next_to_nothing_start_on_windows() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("next-to-nothing");
+    std::fs::create_dir_all(&dir).unwrap();
+    let programs = [
+        ("empty", "fn main() {}\n", 0, ""),
+        ("asserts", "fn main() {\n    var n = 1\n    assert n == 5\n}\n", 101, "panic: assertion failed at "),
+        ("reads", "fn main() {\n    let xs = [1, 2]\n    var i = 5\n    let _ = xs[i]\n}\n", 101, "panic: index out of bounds at "),
+        ("panics", "fn main() { panic(\"no\") }\n", 101, "panic: no at "),
+        ("leaves", "fn main()\n    needs Proc\n{\n    Proc.exit(7)\n}\n", 7, ""),
+    ];
+    let modes: [&[&str]; 7] = [&["--debug"], &["--release"], &["--small"], &["--release", "-g"], &["--debug", "--strip"], &["--release", "--strip"], &["--small", "--strip"]];
+    par_for(programs.len() * modes.len(), 1, |i| {
+        let ((name, text, status, says), mode) = (programs[i / modes.len()], modes[i % modes.len()]);
+        let (source, out) = (dir.join(format!("{name}-{i}.dream")), dir.join(format!("{name}-{i}.exe")));
+        std::fs::write(&source, text).unwrap();
+        let done = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--no-cache", "--target=x86_64-windows"]).args(mode).arg(&source).arg("-o").arg(&out).output().unwrap();
+        assert!(done.status.success(), "{name} {mode:?}\n{}", String::from_utf8_lossy(&done.stderr));
+        let image = Image::read(std::fs::read(&out).unwrap());
+        image.check_relocations();
+        assert!(image.imports().iter().any(|(_, name)| name == "TerminateProcess"));
+        if cfg!(windows) {
+            let ran = Command::new(&out).output().unwrap();
+            assert!(ran.status.code() == Some(status) && ran.stdout.is_empty() && String::from_utf8_lossy(&ran.stderr).starts_with(says), "{name} {mode:?}: {ran:?}");
+        }
     });
 }
 

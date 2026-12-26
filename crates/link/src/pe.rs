@@ -85,8 +85,10 @@ struct Layout {
 impl Layout {
     fn add(&mut self, name: [u8; 8], flags: u32, size: u64, in_file: u64) -> Position {
         let at = Position { address: self.address, offset: self.offset };
-        self.sections.push(Section { name, flags, address: at.address, size, offset: if in_file == 0 { 0 } else { at.offset }, in_file: in_file.next_multiple_of(SECTOR) });
-        self.address = (at.address + size.max(1)).next_multiple_of(PAGE);
+        if size > 0 {
+            self.sections.push(Section { name, flags, address: at.address, size, offset: if in_file == 0 { 0 } else { at.offset }, in_file: in_file.next_multiple_of(SECTOR) });
+        }
+        self.address = (at.address + size).next_multiple_of(PAGE);
         self.offset = at.offset + in_file.next_multiple_of(SECTOR);
         at
     }
@@ -306,7 +308,7 @@ fn put_headers(out: &mut Vec<u8>, sections: &[Section], entry: u64, directories:
     out.extend(base(form).to_le_bytes());
     out.extend([PAGE as u32, SECTOR as u32].map(u32::to_le_bytes).concat());
     out.extend([LEAST_VERSION, 0, 0, 0, LEAST_VERSION, 0].map(u16::to_le_bytes).concat());
-    out.extend([0, size as u32, size_of_headers(sections.len()) as u32, 0].map(u32::to_le_bytes).concat());
+    out.extend([0, size as u32, sections[0].offset as u32, 0].map(u32::to_le_bytes).concat());
     let characteristics = NO_CODE_IN_DATA | MOVABLE | if is_library { LIES_ANYWHERE } else { KNOWS_TERMINAL_SERVERS };
     out.extend([CONSOLE, characteristics].map(u16::to_le_bytes).concat());
     out.extend([STACK_RESERVED, STACK_AT_ONCE, 1 << 20, PAGE].map(u64::to_le_bytes).concat());
@@ -346,8 +348,8 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let exports = ExportTable::new(p, &plan);
     let (writable_size, zeroed_size) = (plan.globals.size(Home::Writable), plan.globals.size(Home::Zeroed));
     assert!(1 << text_alignment(live, pieces) <= PAGE && largest_alignment(p, live) <= PAGE);
-    let count_of_sections = 6 + if options.debug_info { DEBUG_SECTIONS.len() } else { 0 };
-    let mut layout = Layout { sections: vec![], address: PAGE, offset: size_of_headers(count_of_sections) };
+    let most_sections = 6 + if options.debug_info { DEBUG_SECTIONS.len() } else { 0 };
+    let mut layout = Layout { sections: vec![], address: PAGE, offset: size_of_headers(most_sections) };
     assert!(layout.offset <= PAGE);
 
     let at_text = layout.add(short_name(".text"), CODE, text.size, text.size);
@@ -359,7 +361,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let all_readonly = at_exports + exports.size();
     let readonly = layout.add(short_name(".rdata"), READONLY, all_readonly, all_readonly);
     let own_template = writable_size.next_multiple_of(16);
-    let (all_writable, writable_in_file) = if is_library { (own_template + SIZE_OF_THREAD_BLOCKS, own_template + FILLED_IN_THREAD_BLOCK) } else { (writable_size.max(1), writable_size) };
+    let (all_writable, writable_in_file) = if is_library { (own_template + SIZE_OF_THREAD_BLOCKS, own_template + FILLED_IN_THREAD_BLOCK) } else { (writable_size, writable_size) };
     let writable = layout.add(short_name(".data"), WRITABLE, all_writable, writable_in_file);
     let zeroed = layout.add(short_name(".bss"), ONLY_ZEROS, zeroed_size, 0);
     if zeroed.address + zeroed_size >= ADDRESS_LIMIT - (16 << 20) {
@@ -428,7 +430,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
             debug_blobs.push((layout.add(field, DISCARDED, size, size).offset as usize, start));
         }
     }
-    assert_eq!(layout.sections.len(), count_of_sections);
+    assert!(layout.sections.len() <= most_sections);
     let count_of_symbols = if has_symbols { text.functions.len() + 1 } else { 0 };
     let symbols_offset = layout.offset as usize;
     let names_offset = symbols_offset + count_of_symbols * SYMBOL_SIZE + 4;
