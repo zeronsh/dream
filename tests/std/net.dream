@@ -1,7 +1,7 @@
 use std.address.{Address, Ip}
 use std.fakenet.{FakeNet, Step, Weather}
 use std.net.{Letters, Listener, Net, OsNet, Socket}
-use std.os.{Fs, IoError, OsFs}
+use std.os.{Env, Fs, IoError, OsEnv, OsFs}
 use std.task.{Channel, SendError, TaskIo}
 use std.time.{Duration, millis, seconds}
 
@@ -175,7 +175,15 @@ fn refused(at: Address, limit: Duration = seconds(30)) -> IoError
 
 fn ends_without_reset() -> bool { OsFs {}.exists("/boot/kernel") }
 
-fn exercise_errors()
+fn of_a_closed_port() -> IoError {
+    provide Env = OsEnv {}
+    match Env.get("DREAM_CLOSED_PORT").and_then(|code| code.to_i32()) {
+        Some(code) => IoError.from_errno(code)
+        None => ConnectionRefused
+    }
+}
+
+fn exercise_errors(closed: IoError = ConnectionRefused)
     needs Net, Io, Alloc
     fails IoError, Cancelled
 {
@@ -189,7 +197,8 @@ fn exercise_errors()
     let (near, far) = pair(listener) else { panic("no connection") }
     Net.unlisten(move listener)
     defer Net.close(move near)
-    expect refused(at) is ConnectionRefused
+    let limit = if closed is TimedOut { seconds(2) } else { seconds(30) }
+    expect "{refused(at, limit):?}" == "{closed:?}"
     Net.write_all(near, b"unread") else { expect false }
     Io.sleep(millis(5)) else {}
     Net.close(move far)
@@ -315,14 +324,14 @@ fn exercise_formatted_text()
     })?
 }
 
-fn exercise_all()
+fn exercise_all(closed: IoError = ConnectionRefused)
     needs Net, Io, Alloc
     fails IoError, Cancelled
 {
     for size in [10usize, 70000, 3000000] { exercise_relays(size)? }
     exercise_streams(60)?
     exercise_cancelling()?
-    exercise_errors()?
+    exercise_errors(closed)?
     exercise_posts()?
     exercise_letters()?
 }
@@ -342,7 +351,7 @@ test "the network of the system over its queue of operations" {
     {
         provide Io = TaskIo.new()
         provide Net = OsNet {}
-        exercise_all()?
+        exercise_all(of_a_closed_port())?
         exercise_a_greedy_task()?
     }
     expect open_files() == before
@@ -353,7 +362,7 @@ test "the network of the system over epoll" {
     {
         provide Io = TaskIo.on_epoll()
         provide Net = OsNet {}
-        exercise_all()?
+        exercise_all(of_a_closed_port())?
         exercise_a_greedy_task()?
     }
     expect open_files() == before
@@ -374,10 +383,10 @@ test "schedulers of both kinds share sockets" {
     provide Io = TaskIo.on_epoll()
     provide Net = OsNet {}
     for _ in 0..3 {
-        exercise_errors()?
+        exercise_errors(of_a_closed_port())?
         provide Io = TaskIo.new()
         provide Net = OsNet {}
-        exercise_errors()?
+        exercise_errors(of_a_closed_port())?
         exercise_cancelling()?
     }
     exercise_streams(10)?

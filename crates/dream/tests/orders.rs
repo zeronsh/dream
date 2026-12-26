@@ -396,10 +396,26 @@ fn what_threads_of_dgrep_give_is_seen_in_turn_in_all_orders() {
     let (said, passed) = orders_up_to(Some(1_500_000), turns, &["--orders=0"]);
     assert!(passed, "{said}");
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(turns)).unwrap();
-    let mistaken = text.replace("s.turn == turn && !s.is_full", "!s.is_full");
-    assert_ne!(text, mistaken);
-    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mistaken_turns.dream");
-    std::fs::write(&file, mistaken).unwrap();
-    let (said, passed) = orders_up_to(Some(1_500_000), file.to_str().unwrap(), &["--orders=0"]);
-    assert!(!passed && said.contains("FAILED what is given too early waits for its turn"), "{said}");
+    let early = r#"
+test "what is given too early is not seen before its turn" {
+    every_order(|| {
+        let turns = Turns<usize>.new(2, 1, || 9)
+        threads(|mut t| {
+            t.start(|| turns.give(1, |mut held| held = 1))
+            expect turns.look_at(0, false, |_| true) == None
+            turns.close()
+        })
+    })
+}
+"#;
+    let right = text[..text.find("\ntest ").unwrap()].to_owned() + early;
+    let mistaken = right.replace("s.turn == turn && !s.is_full", "!s.is_full");
+    assert_ne!(right, mistaken);
+    for (name, text, is_right) in [("right", right, true), ("mistaken", mistaken, false)] {
+        let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}_turns.dream"));
+        std::fs::write(&file, text).unwrap();
+        let (said, passed) = orders_up_to(Some(100_000), file.to_str().unwrap(), &["--orders=0"]);
+        assert_eq!(passed, is_right, "{name}: {said}");
+        assert!(is_right || said.contains("FAILED what is given too early is not seen before its turn"), "{said}");
+    }
 }

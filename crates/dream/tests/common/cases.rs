@@ -74,6 +74,24 @@ pub struct Ran {
     pub stderr: String,
 }
 
+fn answer_of_a_closed_port() -> Option<i32> {
+    use std::net::{TcpListener, TcpStream};
+    const TIMED_OUT: i32 = 110;
+    static ANSWER: std::sync::OnceLock<Option<i32>> = std::sync::OnceLock::new();
+    *ANSWER.get_or_init(|| {
+        if !cfg!(target_os = "linux") {
+            return None;
+        }
+        let at = TcpListener::bind("127.0.0.1:0").ok()?.local_addr().ok()?;
+        let e = TcpStream::connect_timeout(&at, std::time::Duration::from_secs(10)).err()?;
+        if e.kind() == std::io::ErrorKind::ConnectionRefused {
+            return None;
+        }
+        println!("a closed port of this machine does not refuse, so tests of the net expect what it says: {e}");
+        Some(e.raw_os_error().unwrap_or(TIMED_OUT))
+    })
+}
+
 pub fn execute(program: &Path, args: &[&str], stdin: &str) -> Ran {
     execute_with(program, args, stdin, |_| ())
 }
@@ -88,6 +106,7 @@ pub fn execute_with(program: &Path, args: &[&str], stdin: &str, prepare: impl Fn
         command.env("QEMU_LD_PREFIX", place);
     }
     command.args(args).current_dir(repository()).stdin(Stdio::from(input)).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text");
+    command.envs(answer_of_a_closed_port().map(|code| ("DREAM_CLOSED_PORT", code.to_string())));
     prepare(&mut command);
     let output = loop {
         match command.output() {
