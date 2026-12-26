@@ -37,6 +37,7 @@ impl Kept {
         self.n = 1
     }
     fn alone(mut self from self, s: [u8]) { self.n = s.len }
+    fn number(mut self from (s, t), s: [u8], t: Lost) { self.p.cast<view Lost>().store(t) }
 }
 
 struct Of<T> { p: ptr<T> }
