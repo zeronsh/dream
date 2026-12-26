@@ -208,8 +208,8 @@ impl Known {
             let item = &asts[r.ast].items[r.item];
             s.src[r.def].ast = r.ast as u32;
             s.src[r.def].item = r.item;
-            s.item_defs[r.ast].insert(r.item, r.def);
             if s.src[r.def].thunk.is_none() {
+                s.item_defs[r.ast].insert(r.item, r.def);
                 s.p.defs[r.def].span = if item.name.span.is_none() { item.span } else { item.name.span };
             }
         }

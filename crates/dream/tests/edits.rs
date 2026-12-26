@@ -1606,6 +1606,30 @@ fn only_what_an_edit_touches_is_proven_again() {
 }
 
 #[test]
+fn an_invariant_is_checked_again_when_a_function_it_calls_is_declared_differently() {
+    let dir = fresh("edits-invariant");
+    let program = |inside: bool, of: &str, gives: &str| -> Sources {
+        let (function, call) = if inside { (format!("impl Total {{\n    pub fn sum_of({of}) -> {gives} {{ 0 }}\n}}\n"), "Total.sum_of") } else { (format!("pub fn sum_of({of}) -> {gives} {{ 0 }}\n"), "sum_of") };
+        vec![("main.dream".into(), format!("struct Total {{\n    values: Vec<i64>\n    sum: i64\n\n    invariant self.sum == {call}(self.values)\n}}\n{function}fn main()\n    needs Alloc, Out\n{{\n    let t = Total {{ values: [], sum: 0 }}\n    Out.println(\"{{t.sum}}\")\n}}\n"))]
+    };
+    let right = ("values: [i64]", "i64");
+    let wrong = [("values: [i64]", "i32"), ("values: [i64]", "i64 needs Out"), ("values: [i32]", "i64"), ("values: [i64], n: i64", "i64"), ("mut values: [i64]", "i64")];
+    for inside in [false, true] {
+        for how in [MODES[0], MODES[2]] {
+            let cache = format!("--cache=store{inside}{}", how.len());
+            for (of, gives) in wrong.into_iter().flat_map(|w| [right, w]).chain([right]) {
+                save(&dir, &program(inside, of, gives));
+                let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, &cache, "program"));
+                assert!(reused == clean, "{how:?} of ({of}) -> {gives}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+                assert_eq!(clean.code, Some(((of, gives) != right) as i32), "{how:?} of ({of}) -> {gives}\n{}", clean.describe());
+                wait_for_new_states(&dir);
+            }
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn nothing_is_proven_that_rests_on_a_damaged_function() {
     let law = "law sealed {\n    any n: u32\n    open(seal(n)) == n\n}\n";
     let check = "fn sealed(n: u32) {\n    assert open(seal(n)) == n\n}\n";
