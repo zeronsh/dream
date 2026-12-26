@@ -42,7 +42,6 @@ const TELLING_WORD: usize = 170
 const TELLER_IN_LIBRARY: usize = 16
 const SEATS_AT_ONCE: usize = 65536
 const EMPTY_BEFORE_REUSE: usize = 1024
-const FREE_BYTES: usize = 4096
 
 foreign let teller: usize = 0
 
@@ -56,7 +55,7 @@ foreign let has_memory: bool = false
 
 foreign let blocks: usize = 0
 
-foreign let free_seats: usize = 0
+foreign let free_seats: ptr<Free>? = None
 
 struct Seat {
     state: u64
@@ -64,6 +63,7 @@ struct Seat {
 }
 
 struct Free {
+    next: usize
     turn: u32
     unused: usize
     unused_end: usize
@@ -96,14 +96,19 @@ fn seat_at(place: usize) -> ptr<Seat> { int_to_ptr<Seat>(place) }
 fn free_now() -> ptr<Free>
     ensures lasting(result, 1)
 {
-    let known = atomic_load(free_seats())
-    if known != 0 { return int_to_ptr<Free>(known) }
-    let fresh = map_memory(FREE_BYTES)
-    sys.wipe_on_fork(fresh, FREE_BYTES)
-    let (before, is_first) = atomic_cas(free_seats(), 0usize, fresh)
-    if is_first { return int_to_ptr<Free>(fresh) }
-    unmap_memory(fresh, FREE_BYTES)
-    int_to_ptr<Free>(before)
+    loop {
+        if atomic_load(free_seats()) is Some(free) { return free }
+        make_free_seats()
+    }
+}
+
+@cold
+@noinline
+fn make_free_seats() {
+    let fresh = map_memory(SEATS_AT_ONCE)
+    sys.wipe_on_fork(fresh, SEATS_AT_ONCE)
+    let (_, is_first) = atomic_cas(free_seats(), None, Some(int_to_ptr<Free>(fresh)))
+    if !is_first { unmap_memory(fresh, SEATS_AT_ONCE) }
 }
 
 fn take_turn(turn: ptr<u32>)
@@ -129,7 +134,8 @@ fn sit(state: u64, home: usize) -> usize {
         place = unused.load()
         if place == end.load() {
             let block = map_memory(SEATS_AT_ONCE)
-            int_to_ptr<usize>(block).store(blocks().load())
+            let before = blocks().load()
+            int_to_ptr<usize>(block).store(if before == 0 { free.address() } else { before })
             blocks().store(block)
             place = block +% size_of<Seat>()
             end.store(block +% SEATS_AT_ONCE)
@@ -172,10 +178,8 @@ pub fn give_up_seats() {
         unmap_memory(block, SEATS_AT_ONCE)
         block = next
     }
-    let free = free_seats().load()
-    if free != 0 { unmap_memory(free, FREE_BYTES) }
     blocks().store(0)
-    free_seats().store(0)
+    free_seats().store(None)
 }
 
 @cold

@@ -13,7 +13,7 @@ use std.crowd.Crowd
 use std.option.Option
 use std.orders
 use std.rt.{cpu_count, exit, map_memory, patience, refuse, unmap_memory, write_pending_output}
-use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
+use std.sync.{Atomic, end_turn, futex_wait, futex_wake, take_turn}
 use std.crew.{Slip, drop_in, is_let_go}
 use std.os.{IoError, check}
 use std.sys
@@ -1316,10 +1316,11 @@ fn works_in_a_child(child: isize) -> bool {
         let turn = turn_of_pool()
         take_turn(turn)
         end_turn(turn)
-        var seen = [0u32; 2]
-        let at = addr_of_mut(mut seen).cast<u32>()
-        par_workers(2, |i| at.add(i).store(1))
-        exit(if seen == [1, (most_workers() > 1) as u32] { 0 } else { 1 })
+        provide Alloc = Arena(1.kib)
+        let (first, second) = (Atomic.new(0u32), Atomic.new(0u32))
+        par_workers(2, |i| { let _ = if i == 0 { first.add(1) } else { second.add(1) } })
+        let theirs = (most_workers() > 1) as u32
+        exit(if first.load() == 1 && second.load() == theirs { 0 } else { 1 })
     }
     var code = 1i32
     while sys.wait_for_child(child as usize, addr_of_mut(mut code).address()) == sys.INTERRUPTED {}

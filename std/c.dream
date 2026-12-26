@@ -504,11 +504,26 @@ struct Helper {
 }
 
 @inline
+fn helper_at(at: usize) -> ptr<Helper>
+    requires lasting(int_to_ptr<Helper>(at), 1)
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Helper>(at)
+}
+
+@inline
 fn idle_helper() -> usize
     ensures result == 0 || lasting(int_to_ptr<Helper>(result), 1)
 {
-    let at = thread_ptr().add(HELPER_WORD).load()
-    if at != 0 && int_to_ptr<Helper>(at).peek().is_there == 0 { 0 } else { at }
+    thread_ptr().add(HELPER_WORD).load()
+}
+
+fn helper_that_is_there() -> usize
+    ensures result == 0 || lasting(int_to_ptr<Helper>(result), 1)
+{
+    let at = idle_helper()
+    if at == 0 { return 0 }
+    if helper_at(at).peek().is_there == 0 { 0 } else { at }
 }
 
 @internal
@@ -533,10 +548,10 @@ pub fn beside(code: usize, env: usize, pointers: usize, deeper: usize) -> bool {
 
 fn call_beside(code: usize, env: usize) {
     let list = thread_ptr().add(HELPER_WORD)
-    let idle = idle_helper()
+    let idle = helper_that_is_there()
     let at = if idle == 0 { new_helper() } else { idle }
     if at == 0 { panic("the system gives no thread for a function of C that may wait") }
-    let helper = int_to_ptr<Helper>(at)
+    let helper = helper_at(at)
     list.store(helper.peek().next)
     addr_of(helper.place().code).store(code)
     addr_of(helper.place().env).store(env)
@@ -591,7 +606,7 @@ fn close_counter(counter: usize, bell: usize) {
 fn help(at: usize) -> usize
     requires lasting(int_to_ptr<Helper>(at), 1)
 {
-    let helper = int_to_ptr<Helper>(at)
+    let helper = helper_at(at)
     let turn = addr_of(helper.place().turn)
     var seen = 0u32
     let one = [1u64]
@@ -611,11 +626,11 @@ fn help(at: usize) -> usize
 
 @internal
 pub fn dismiss_helpers() {
-    var at = idle_helper()
+    var at = helper_that_is_there()
     while at != 0
         invariant at == 0 || lasting(int_to_ptr<Helper>(at), 1)
     {
-        let helper = int_to_ptr<Helper>(at)
+        let helper = helper_at(at)
         at = helper.peek().next
         addr_of(helper.place().code).store(0)
         let turn = addr_of(helper.place().turn)
