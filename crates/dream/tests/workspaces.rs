@@ -1,7 +1,10 @@
 #[path = "common/places.rs"]
 mod places;
+#[path = "common/states.rs"]
+mod states;
 
 use places::{address_of, whole};
+use states::wait_for_new_states;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -367,8 +370,8 @@ fn a_remark_or_a_file_that_nobody_reads_starts_no_whole_check() {
         std::fs::remove_dir_all(p.folder.join(".dream")).unwrap();
     }
     std::fs::remove_dir_all(p.folder.join(".dream")).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(40));
     p.succeeds("", &["check", "."]);
+    wait_for_new_states(&p.folder);
     let web = p.read("packages/web/src/web.dream");
     let steps = [
         ("packages/web/dream.toml", format!("# a remark\n\n{}", p.read("packages/web/dream.toml"))),
@@ -381,6 +384,7 @@ fn a_remark_or_a_file_that_nobody_reads_starts_no_whole_check() {
         p.write(path, &text);
         std::thread::sleep(std::time::Duration::from_millis(40));
         let told = p.succeeds("", &["check", ".", "--time"]);
+        wait_for_new_states(&p.folder);
         assert!(told.contains("\ncompare "), "{path}: {told}");
         assert!(!p.succeeds("", &["check", ".", "--time"]).contains("\ncheck "), "{path}: it is known by now");
     }

@@ -159,7 +159,7 @@ impl Project {
     pub fn part(&self) -> Option<String> {
         let within = dream_package::workspace::root_around(package_of(&self.modules_root)).ok()??.2;
         let file = self.file.strip_prefix(package_of(&self.modules_root)).ok()?;
-        Some(Path::new(&within).join(file).to_str()?.to_owned())
+        Some(dream_base::system::shown(&Path::new(&within).join(file)).to_str()?.to_owned())
     }
     pub fn files(&self, o: &Options) -> Result<Vec<(PathBuf, String)>, String> {
         if let Some(m) = &self.merged {
