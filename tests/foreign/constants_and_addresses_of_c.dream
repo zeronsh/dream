@@ -1,0 +1,61 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+
+foreign "c" {
+    fn getenv(name: CStr) -> ptr<u8>?
+}
+
+enum Shape {
+    Named(str)
+    Sized { least: usize, most: usize }
+    Scaled(f64)
+    Listed(Vec<Shape>)
+    Raw(Vec<u8>)
+}
+
+comptime fn shapes() -> Shape
+    needs Alloc
+{
+    var bytes: Vec<u8> = []
+    for i in 0..5u8 { bytes.push(i) }
+    Listed([
+        Named("corner"),
+        Sized { least: 1, most: 9 },
+        Scaled(2.5),
+        Listed([Named("inner"), Raw(move bytes)])
+    ])
+}
+
+const ALL: Shape = comptime shapes()
+
+comptime fn lists() -> [Option<Vec<u8>>; 3]
+    needs Alloc
+{
+    [Some([1, 2, 3]), None, Some([4])]
+}
+
+const LISTS: [Option<Vec<u8>>; 3] = comptime lists()
+
+fn weight(s: Shape) -> usize {
+    match s {
+        Named(n) => n.len
+        Sized { least, most } => most - least
+        Scaled(by) => (by * 2.0) as usize
+        Listed(parts) => {
+            var sum = 100usize
+            for p in parts { sum += weight(p) }
+            sum
+        }
+        Raw(bytes) => 1000 * bytes.len
+    }
+}
+
+fn length(l: Option<Vec<u8>>) -> usize { if l is Some(v) { v.len } else { 77 } }
+
+fn main()
+    needs Out, Foreign
+{
+    Out.println("{weight(ALL)} {length(LISTS[0])} {length(LISTS[1])} {length(LISTS[2])}")
+    Out.println(if getenv("NOBODY_HAS_SET_THIS_NAME") is None { "nothing" } else { "something" })
+}

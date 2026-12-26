@@ -143,6 +143,12 @@ struct Shapes<'c, 'a> {
     list: Vec<Shape>,
     index: FxHashMap<Ty, usize>,
     hidden: &'c [(Content, Option<Ty>, dream_ir::GlobalId)],
+    varies: bool,
+}
+fn varies(cx: &Cx, ty: Ty) -> bool {
+    let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), hidden: &[], varies: false };
+    shapes.of(ty);
+    shapes.varies
 }
 impl Shapes<'_, '_> {
     fn of(&mut self, ty: Ty) -> usize {
@@ -162,6 +168,7 @@ impl Shapes<'_, '_> {
         if l.zero() {
             return;
         }
+        self.varies |= l.varies();
         let elements = |s: &mut Self, t: Ty, d: i64| Field::Ptr { to: s.of(t), count: Count::At(d) };
         let handed_as = match l.ty.kind() {
             TyKind::Fn(f) if f.kind == FnKind::Owned => Some(Some(l.ty)),
@@ -320,7 +327,7 @@ fn constants_everywhere_the_same(p: &Program, sources: &SourceMap, opts: Opts) -
             return None;
         }
         let size: usize = image.iter().map(|b| b.data.len()).sum();
-        if !is_quiet(&cx) || steps < WORTH_KEEPING && size > LITTLE || size > MOST_KEPT {
+        if !is_quiet(&cx) || varies(&cx, ty) || steps < WORTH_KEEPING && size > LITTLE || size > MOST_KEPT {
             return None;
         }
         Some(Constant { def, pieces: pieces_of(&image)? })
@@ -341,7 +348,7 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool, only_n
     let mut hidden = child.t.behind.lock().unwrap().hidden();
     child.t.behind.lock().unwrap().shown().into_iter().for_each(|(of, to)| cx.show_as(of, to));
     hidden.iter_mut().for_each(|t| t.2 = numbering.global[t.2.0 as usize]);
-    let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), hidden: &hidden };
+    let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), hidden: &hidden, varies: false };
     let shape = shapes.of(ty);
     let run = |stack: u64| {
         let limits = Limits { fuel: cx.fuel, stack, ..Limits::default() };
@@ -400,7 +407,7 @@ pub(crate) fn value_everywhere(cx: &Cx, def: DefId, ty: Ty) -> Option<(Arc<Const
     cx.diags.lock().unwrap().clear();
     let image = image.ok()?;
     let is_new = !cx.p.is_std(def) && cx.p.worked_out(def).is_none();
-    let pieces = if is_quiet && is_new { pieces_of(&image) } else { None };
+    let pieces = if is_quiet && is_new && !varies(cx, ty) { pieces_of(&image) } else { None };
     Some((image, pieces.map(|pieces| WorkedOut { constant: Constant { def, pieces }, reads: (*reads).clone() })))
 }
 

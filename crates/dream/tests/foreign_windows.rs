@@ -7,6 +7,7 @@ use dream_base::par::par_map;
 use shared::*;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::LazyLock;
 
 const MODES: [&[&str]; 3] = [&[], &["-O"], &["--small"]];
 const USE_THE_SCREEN_OR_THE_GRAPHICS_CARD: [&str; 7] = ["buffers_on_the_card.dream", "direct.dream", "frames.dream", "gpu_surfaces.dream", "paint.dream", "pictures_many.dream", "window_by_hand.dream"];
@@ -52,17 +53,46 @@ fn on_windows(program: &str, words: &[&str], dir: &Path) -> Output {
     c.args(words).current_dir(dir).output().unwrap()
 }
 
+fn has(c: &str) -> bool {
+    Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+fn runs_windows() -> bool {
+    static RUNS: LazyLock<bool> = LazyLock::new(|| {
+        let is_wine = !cfg!(windows) && has("wine");
+        if is_wine {
+            good(on_windows("cmd", &["/c", "exit"], &repository()), "wine");
+        }
+        cfg!(windows) || is_wine
+    });
+    *RUNS
+}
+
+#[test]
+fn constants_are_laid_out_as_programs_for_windows_read_them() {
+    if !runs_windows() {
+        return skipped("constants on Windows", "this system has no wine");
+    }
+    let programs = ["constant_variants", "comptime_values_are_read_where_they_lie"];
+    par_map(programs.len() * MODES.len(), 1, |i| {
+        let (name, mode) = (programs[i / MODES.len()], MODES[i % MODES.len()]);
+        let (from, dir) = (repository().join("tests/run"), Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("foreign/{name}-{}", i % MODES.len())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = from.join(format!("{name}.dream"));
+        good(dream(&dir, &[&["build", "--no-cache", "--target=x86_64-windows"], mode, &[source.to_str().unwrap(), "-o", "program.exe"]].concat()), name);
+        let ran = good(on_windows("program.exe", &[], &dir), name);
+        assert_eq!(ran, std::fs::read_to_string(from.join(format!("{name}.expect"))).unwrap(), "{name} {mode:?}");
+    });
+}
+
 #[test]
 fn programs_of_c_use_libraries_for_windows() {
-    let has = |c: &str| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success());
     if !has(C) {
         return skipped("libraries for Windows", "this system has no C compiler of MinGW");
     }
-    let is_run = cfg!(windows) || has("wine");
+    let is_run = runs_windows();
     if !is_run {
         skipped("runs of libraries for Windows", "this system has no wine");
-    } else if !cfg!(windows) {
-        good(on_windows("cmd", &["/c", "exit"], &repository()), "wine");
     }
     const LIBRARIES: [(&str, &str); 6] = [("tests/foreign/library", "carried"), ("tests/foreign/library", "shapes"), ("tests/foreign/windows_library", "guest"), ("tests/foreign/library", "tally"), ("tests/foreign/library", "given"), ("examples/quill", "quill")];
     par_map(MODES.len() * LIBRARIES.len(), 1, |i| {

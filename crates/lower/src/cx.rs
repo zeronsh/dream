@@ -703,7 +703,10 @@ impl<'a> Cx<'a> {
             TyKind::MutRef(t) if matches!(t.kind(), TyKind::Slice(_)) => fat(ty, self.pointer()),
             TyKind::MutRef(t) if t.is_lent_behind() => code_and_env(ty, self.pointer()),
             TyKind::MutRef(_) => pointer(NONNULL),
-            TyKind::Ptr(_) => pointer(if self.opts.target.has_libc() { NONNULL } else { RAW }),
+            TyKind::Ptr(_) => {
+                let l = pointer(if self.built_for.has_libc() { NONNULL } else { RAW });
+                Layout { niche: l.niche.map(|n| Niche { is_raw: true, ..n }), ..l }
+            }
             TyKind::View(t) => {
                 let l = self.layout(t);
                 if !l.ssa {
@@ -742,11 +745,11 @@ impl<'a> Cx<'a> {
                 let vs: Vec<Vec<Lay>> = a.variants.iter().map(|v| v.fields.iter().map(|f| self.layout(self.mono(f.ty, args))).collect()).collect();
                 let is_address = [sym::CSTR, sym::WSTR, sym::C_FUNCTION].iter().any(|s| self.p.lang.items.get(s) == Some(&d));
                 match a.is_enum {
-                    false if is_address => Layout { niche: NONNULL.map(|(first, step, count)| Niche { ty: Type::int_of_bytes(self.word() as u32), off: 0, first, step, count }), ..structure(ty, &vs[0]) },
+                    false if is_address => Layout { niche: NONNULL.map(|(first, step, count)| Niche { ty: Type::int_of_bytes(self.word() as u32), off: 0, first, step, count, is_raw: false }), ..structure(ty, &vs[0]) },
                     true => enumeration(ty, &vs, Tagging::Any),
                     false if d == self.lang.vec => holding(Holds::Header, structure(ty, &vs[0])),
                     false if let Some(kind) = a.c => {
-                        if self.opts.target.os == dream_obj::Os::Windows && a.variants[0].fields.iter().any(|f| f.name.as_str().ends_with(dream_base::word::OTHER_BITS_ON_WINDOWS)) {
+                        if self.built_for.os == dream_obj::Os::Windows && a.variants[0].fields.iter().any(|f| f.name.as_str().ends_with(dream_base::word::OTHER_BITS_ON_WINDOWS)) {
                             let d = &self.p.defs[d];
                             self.error("E0718", d.span, format!("C on Windows puts the bits of `{}` elsewhere than C on other systems, and the compiler only knows the others", d.name));
                         }

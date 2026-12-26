@@ -29,6 +29,7 @@ pub struct Niche {
     pub first: i64,
     pub step: i64,
     pub count: u32,
+    pub is_raw: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -123,6 +124,14 @@ impl Layout {
             k => panic!("{:?} has no variants: {k:?}", self.ty),
         }
     }
+    pub fn varies(&self) -> bool {
+        let is_raw = |f: &FieldLay| f.lay.niche.map(|n| n.is_raw);
+        match &self.kind {
+            Kind::Struct(fields) => fields.iter().any(|f| is_raw(f) == Some(true)) && fields.iter().any(|f| is_raw(f) == Some(false)),
+            Kind::Enum { variants, .. } => variants.iter().flat_map(|v| &v.fields).any(|f| is_raw(f) == Some(true)),
+            _ => false,
+        }
+    }
     pub fn is_enum(&self) -> bool {
         matches!(self.kind, Kind::Enum { .. })
     }
@@ -140,7 +149,7 @@ fn registers(comps: &[Comp]) -> usize {
 }
 
 pub fn scalar(ty: Ty, t: Type, niche: Option<(i64, i64, u32)>) -> Layout {
-    let niche = niche.map(|(first, step, count)| Niche { ty: t, off: 0, first, step, count });
+    let niche = niche.map(|(first, step, count)| Niche { ty: t, off: 0, first, step, count, is_raw: false });
     Layout { ty, size: t.bytes() as u64, align: t.bytes(), ssa: true, dead: false, comps: Box::new([Comp { ty: t, off: 0, holds: Holds::Anything }]), niche, kind: Kind::Scalar, reads: Reads::default(), endless: false }
 }
 
@@ -164,7 +173,7 @@ fn round_up(v: u64, a: u32) -> u64 {
 }
 
 pub fn fat(ty: Ty, pointer: Type) -> Layout {
-    let n = NONNULL.map(|(first, step, count)| Niche { ty: pointer, off: 0, first, step, count });
+    let n = NONNULL.map(|(first, step, count)| Niche { ty: pointer, off: 0, first, step, count, is_raw: false });
     let word = pointer.bytes();
     Layout { ty, size: 2 * word as u64, align: word, ssa: true, dead: false, comps: Box::new([Comp { ty: pointer, off: 0, holds: Holds::Header }, Comp { ty: Type::int_of_bytes(word), off: word, holds: Holds::Header }]), niche: n, kind: Kind::Scalar, reads: Reads::default(), endless: false }
 }
@@ -429,7 +438,7 @@ pub fn enumeration(ty: Ty, variants: &[Vec<Lay>], tagging: Tagging) -> Layout {
     let niche = match tagging {
         Tagging::Any => {
             let count = if tag_ty == Type::I32 { 1 << 16 } else { (1 << tag_ty.scalar_bits()) - n as u32 };
-            (count > 0).then_some(Niche { ty: tag_ty, off: 0, first: n as i64, step: 1, count })
+            (count > 0).then_some(Niche { ty: tag_ty, off: 0, first: n as i64, step: 1, count, is_raw: false })
         }
         Tagging::Fixed(_) => None,
     };
