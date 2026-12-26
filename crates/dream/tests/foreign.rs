@@ -162,7 +162,7 @@ fn functions_of_another_system_are_looked_up_in_no_mode_of_dream_test() {
 
 #[test]
 fn a_crash_in_a_library_names_the_library() {
-    let text = "@trusted\n\nuse std.c.Foreign\nuse std.intrinsics.slice_ptr\n\nforeign \"c\" {\n    fn strlen(at: usize) -> usize\n    fn dlsym(from: usize, name: usize) -> usize\n    fn pthread_create(thread: usize, how: usize, start: usize, with: usize) -> i32\n    fn sleep(seconds: u32) -> u32\n}\n\nfn main(args: [str])\n    needs Out, Foreign\n{\n    if args.len == 1 { Out.println(\"{strlen(1)}\") }\n    let start = dlsym(NEXT_OR_ALL, slice_ptr(\"strlen\\0\".bytes()).address())\n    let thread = [0usize]\n    pthread_create(slice_ptr(thread).address(), 0, start, 1)\n    sleep(10)\n}\n";
+    let text = "@trusted\n\nuse std.c.Foreign\nuse std.intrinsics.slice_ptr\n\nforeign \"c\" {\n    fn strlen(at: usize) -> usize\n    fn dlsym(from: usize, name: usize) -> usize\n    fn pthread_create(thread: usize, how: usize, start: usize, with: usize) -> i32\n    fn sleep(seconds: u32) -> u32\n}\n\nfn main(args: [str])\n    needs Out, Foreign\n{\n    if args.len == 1 { Out.println(\"{strlen(64)}\") }\n    let start = dlsym(NEXT_OR_ALL, slice_ptr(\"strlen\\0\".bytes()).address())\n    let thread = [0usize]\n    pthread_create(slice_ptr(thread).address(), 0, start, 64)\n    sleep(10)\n}\n";
     let text = text.replace("NEXT_OR_ALL", if cfg!(target_os = "linux") { "0" } else { "0xffff_ffff_ffff_fffe" });
     par_map(ALL_MODES.len(), 1, |i| {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign").join(format!("crashed-{i}"));
@@ -173,7 +173,7 @@ fn a_crash_in_a_library_names_the_library() {
         for args in [&[][..], &["thread"]] {
             let o = run("./program", args, &dir);
             let said = String::from_utf8_lossy(&o.stderr).into_owned();
-            let rest = said.strip_prefix("fatal: signal 11 at pc 0x").and_then(|r| r.strip_suffix(", address 0x0000000000000001\n"));
+            let rest = said.strip_prefix("fatal: signal 11 at pc 0x").and_then(|r| r.strip_suffix(", address 0x0000000000000040\n"));
             let place = rest.and_then(|r| r.get(16..)).unwrap_or_else(|| panic!("{args:?} {said}"));
             let is_named = place.strip_prefix(" (").and_then(|p| p.strip_suffix(")")).and_then(|p| p.split_once(" + 0x"));
             let is_right = is_named.is_some_and(|(name, at)| (name.starts_with("lib") || name.starts_with("ld-")) && !name.contains('/') && usize::from_str_radix(at, 16).is_ok_and(|n| n != 0));
