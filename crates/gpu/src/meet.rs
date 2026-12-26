@@ -553,7 +553,7 @@ impl Look<'_> {
     fn find(&mut self) {
         self.writes_until_here();
         let entry = self.f.blocks[Function::ENTRY].params.iter().zip(self.inputs);
-        entry.for_each(|(v, i)| self.varies[v.0 as usize] = !matches!(i, Input::Group | Input::Given | Input::Buffer { .. } | Input::Shared { .. } | Input::Picture { .. }));
+        entry.for_each(|(v, i)| self.varies[v.0 as usize] = !matches!(i, Input::Group | Input::Given | Input::Buffer { .. } | Input::Shared { .. } | Input::Picture { .. } | Input::Shadow { .. } | Input::Canvas { .. }));
         loop {
             let (before, apart) = (self.varies.clone(), self.apart.clone());
             for b in self.cfg.rpo.clone() {

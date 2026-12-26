@@ -6,7 +6,8 @@ use std.c.{CStr, Foreign, Function, Library}
 use std.win32.com_release
 use gpu.dx
 use std.intrinsics.{
-    addr_of, addr_of_mut, int_to_ptr, size_of, slice_from_raw, slice_ptr, windows_call
+    addr_of, addr_of_mut, int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw, slice_ptr,
+    windows_call
 }
 use std.mem.Plain
 use std.memory.agreed
@@ -931,6 +932,8 @@ fn end_slot(core: usize, slot: usize)
     })
 }
 
+fn bytes_for<T>(count: usize) -> usize { max(count * size_of<T>() + 3 & ~3, 4) }
+
 fn is_made(core: usize) { change(core, |mut c| c.alive += 1) }
 
 fn is_closed(core: usize)
@@ -1100,11 +1103,24 @@ impl Gpu {
     pub fn buffer<T: Plain>(self, items: [T]) -> Buffer<T>
         needs Foreign
     {
-        let bytes = max(items.len * size_of<T>() + 3 & ~3, 4)
+        let buffer = self.room<T>(items.len)
+        int_to_ptr<T>(buffer.chunk.at).copy_from(slice_ptr(items), items.len)
+        buffer
+    }
+    pub fn zeros<T: Plain>(self, count: usize) -> Buffer<T>
+        needs Foreign
+    {
+        let buffer = self.room<T>(count)
+        mut_slice_from_raw(int_to_ptr<u8>(buffer.chunk.at), bytes_for<T>(count)).fill(0)
+        buffer
+    }
+    fn room<T: Plain>(self, count: usize) -> Buffer<T>
+        needs Foreign
+    {
+        let bytes = bytes_for<T>(count)
         let chunk = make_chunk(self.core, bytes, Memory { kind: 4, page: 3, pool: 1 }, 0, 4)
-        int_to_ptr<T>(chunk.at).copy_from(slice_ptr(items), items.len)
         is_made(self.core)
-        Buffer { chunk, core: self.core, len: items.len, of: [] }
+        Buffer { chunk, core: self.core, len: count, of: [] }
     }
     pub fn read<T: Plain>(self, buffer: Buffer<T>, mut into: [T])
         needs Foreign
@@ -1113,13 +1129,15 @@ impl Gpu {
         self.wait()
         into.copy_from(slice_from_raw(int_to_ptr<T>(buffer.chunk.at), buffer.len))
     }
-    pub fn write<T: Plain>(self, mut buffer: Buffer<T>, items: [T])
+    pub fn write<T: Plain>(self, mut buffer: Buffer<T>, items: [T], at: usize = 0)
         needs Foreign
     {
         belongs(buffer.core, self.core)
-        if items.len > buffer.len { panic("{items.len} items do not fit into {buffer.len} places") }
+        if at > buffer.len || items.len > buffer.len - at {
+            panic("{items.len} items do not fit into {buffer.len} places from {at}")
+        }
         self.wait()
-        int_to_ptr<T>(buffer.chunk.at).copy_from(slice_ptr(items), items.len)
+        int_to_ptr<T>(buffer.chunk.at + at * size_of<T>()).copy_from(slice_ptr(items), items.len)
     }
     pub fn texture(self, width: usize, height: usize, format: Format = Color) -> Texture
         needs Foreign
@@ -1223,14 +1241,11 @@ impl Gpu {
         needs Foreign
     {
         let c = self.core
-        if look(c).slots.iter().all(|s| s.is_open) {
-            panic("more than {IN_FLIGHT} lists of commands were begun and not sent")
+        change(c, |mut c| c.at = (c.at + 1) % IN_FLIGHT)
+        let at = look(c).at
+        if look(c).slots[at].is_open {
+            panic("too many lists of commands were begun and not sent")
         }
-        let at = change(c, |mut c| {
-            c.at = (c.at + 1) % IN_FLIGHT
-            while c.slots[c.at].is_open { c.at = (c.at + 1) % IN_FLIGHT }
-            c.at
-        })
         if look(c).slots[at].list == 0 { make_slot(c, at) }
         await_number(c, look(c).slots[at].sent)
         tell(c, at)

@@ -398,6 +398,23 @@ fn a_symbol_that_one_system_asks_for_is_exported_there_only() {
     }
 }
 
+#[test]
+fn a_program_for_macos_names_the_version_that_a_framework_has() {
+    const VERSIONS: [(&str, &str, char); 4] = [("Foundation", "NSHomeDirectory", 'C'), ("AppKit", "NSBeep", 'C'), ("Metal", "MTLCreateSystemDefaultDevice", 'A'), ("CoreFoundation", "CFRunLoopGetMain", 'A')];
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign").join("versions-of-frameworks");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let declared: String = VERSIONS.iter().map(|(framework, function, _)| format!("foreign \"{framework}.framework\" {{\n    fn {function}() -> usize\n}}\n\n")).collect();
+    let called: String = VERSIONS.iter().map(|(_, function, _)| format!("    Out.println(\"{{{function}() != 0}}\")\n")).collect();
+    std::fs::write(dir.join("p.dream"), format!("@trusted\n\nuse std.c.Foreign\n\n{declared}fn main()\n    needs Out, Foreign\n{{\n{called}}}\n")).unwrap();
+    good(dream(&dir, &["build", "--accept-assume", "p.dream", "-o", "p", "--target=aarch64-macos"]), "p");
+    let program = std::fs::read(dir.join("p")).unwrap();
+    for (framework, _, version) in VERSIONS {
+        let file = format!("/System/Library/Frameworks/{framework}.framework/Versions/{version}/{framework}\0");
+        assert!(program.windows(file.len()).any(|w| w == file.as_bytes()), "{framework} is not looked for in version {version}");
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn a_library_leaves_nothing_behind_when_it_is_unloaded() {

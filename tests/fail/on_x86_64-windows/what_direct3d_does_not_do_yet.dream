@@ -1,0 +1,13 @@
+use std.shader
+use std.shader.{At, Shadow, Spot}
+
+@shader.kernel(8, 8)
+fn striped(at: Spot) -> [f32; 4] { [(at.x % 2) as f32, 0.0, 0.0, 1.0] }
+
+@shader.kernel(8)
+fn shaded(at: At, depths: Shadow, mut here: f32) { here = depths.compare([0.5, 0.5], 0.5) }
+
+fn main() {
+    striped.code()
+    shaded.code()
+}

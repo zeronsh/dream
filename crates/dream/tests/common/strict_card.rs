@@ -13,13 +13,39 @@ unsafe extern "C" {
 }
 
 const STORAGE_BUFFER: u32 = 7;
+const UNIFORM_BUFFER: u32 = 6;
 const COMPUTE: u32 = 1;
 const PUSHED: usize = 128;
-const WRITES: u64 = 0x1_0000;
-const READS: u64 = 0x8000;
-const HOST: u64 = 0x4000;
-const HOST_READS: u64 = 0x2000;
+const TROUBLE: u32 = 7;
+const HIDDEN: &str = "VK_KHR_push_descriptor";
+const POISON: u32 = 0x9d3b_a6c5;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Work,
+    Copy,
+    Counts,
+    Host,
+}
+struct Rule {
+    side: Side,
+    stages: u64,
+    reads: u64,
+    writes: u64,
+}
 const ALL: u64 = 0x1_0000;
+const MEMORY_READ: u64 = 0x8000;
+const MEMORY_WRITE: u64 = 0x1_0000;
+const RULES: [Rule; 4] = [
+    Rule { side: Side::Work, stages: ALL | 0x800, reads: MEMORY_READ | 0x20 | 0x2_0000_0000, writes: MEMORY_WRITE | 0x40 | 0x4_0000_0000 },
+    Rule { side: Side::Copy, stages: ALL | 0x1000, reads: MEMORY_READ | 0x800, writes: MEMORY_WRITE | 0x1000 },
+    Rule { side: Side::Counts, stages: ALL | 0x2, reads: MEMORY_READ | 0x1, writes: 0 },
+    Rule { side: Side::Host, stages: 0x4000, reads: MEMORY_READ | 0x2000, writes: MEMORY_WRITE | 0x4000 },
+];
+
+fn bit(side: Side, writes: bool) -> u32 {
+    1 << (side as u32 * 2 + writes as u32)
+}
 
 #[derive(Clone, Copy, Default)]
 struct Range {
@@ -28,17 +54,40 @@ struct Range {
     bytes: u64,
 }
 
-enum Step {
-    Works { code: u64, set: u64, pushed: [u8; PUSHED], groups: [u32; 3] },
-    Orders { before: bool, host: bool },
+enum Groups {
+    Known([u32; 3]),
+    At(u64, u64),
 }
+enum Step {
+    Works { code: u64, set: u64, bound: HashMap<u32, Range>, pushed: [u8; PUSHED], groups: Groups },
+    Orders([u64; 4]),
+    Copies { from: Range, to: Range },
+    Fills { to: Range, with: u32 },
+}
+
+type Pool = (u32, HashMap<u32, u32>);
 
 #[derive(Default)]
 struct List {
     code: u64,
     set: u64,
+    bound: HashMap<u32, Range>,
     pushed: Option<[u8; PUSHED]>,
     steps: Vec<Step>,
+}
+
+#[derive(Clone, Copy)]
+struct Spot {
+    at: u64,
+    bytes: u64,
+    memory: u64,
+}
+struct Use {
+    place: Spot,
+    side: Side,
+    writes: bool,
+    unready: u32,
+    kept: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -47,12 +96,13 @@ struct State {
     codes: HashMap<u64, Vec<u32>>,
     kernels: Vec<Vec<u32>>,
     sets: HashMap<u64, HashMap<u32, Range>>,
-    buffers: HashMap<u64, (u64, u64)>,
+    layouts: HashMap<u64, HashMap<u32, u32>>,
+    pools: HashMap<u64, Pool>,
+    fresh_pools: HashMap<u64, Pool>,
+    buffers: HashMap<u64, (u64, u64, u64)>,
     mapped: HashMap<u64, u64>,
     lists: HashMap<u64, List>,
-    written: Vec<(u64, u64)>,
-    read: Vec<(u64, u64)>,
-    unseen: Vec<(u64, u64)>,
+    uses: Vec<Use>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -63,6 +113,11 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 fn wrong(what: &str) -> ! {
     eprintln!("the strict card: {what}");
     std::process::abort()
+}
+fn wrong_if(is: bool, what: &str) {
+    if is {
+        wrong(what)
+    }
 }
 fn real(name: &str) -> usize {
     with(|s| s.real[name])
@@ -108,7 +163,10 @@ unsafe extern "C" fn destroy_pipeline(device: u64, what: u64, own: u64) {
     }
 }
 unsafe extern "C" fn bind_memory(device: u64, buffer: u64, memory: u64, at: u64) -> i32 {
-    with(|s| s.buffers.insert(buffer, (memory, at)));
+    with(|s| {
+        let b = s.buffers.get_mut(&buffer).unwrap();
+        (b.0, b.1) = (memory, at);
+    });
     passed_on!("vkBindBufferMemory", (device, buffer, memory, at) : (u64, u64, u64, u64) -> i32)
 }
 unsafe extern "C" fn map_memory(device: u64, memory: u64, at: u64, size: u64, flags: u32, out: *mut u64) -> i32 {
@@ -118,25 +176,112 @@ unsafe extern "C" fn map_memory(device: u64, memory: u64, at: u64, size: u64, fl
     }
     done
 }
-unsafe extern "C" fn update_sets(device: u64, count: u32, all: Place, copies: u32, from: u64) {
-    if copies != 0 {
-        wrong("copies of descriptors");
+unsafe extern "C" fn free_memory(device: u64, memory: u64, own: u64) {
+    with(|s| {
+        s.uses.retain(|u| u.place.memory != memory);
+        s.mapped.remove(&memory);
+    });
+    passed_on!("vkFreeMemory", (device, memory, own) : (u64, u64, u64) -> ())
+}
+unsafe extern "C" fn create_buffer(device: u64, plan: Place, own: u64, out: *mut u64) -> i32 {
+    let done = passed_on!("vkCreateBuffer", (device, plan, own, out) : (u64, Place, u64, *mut u64) -> i32);
+    if done == 0 {
+        with(|s| s.buffers.insert(unsafe { *out }, (0, 0, unsafe { long(plan, 24) })));
     }
+    done
+}
+unsafe extern "C" fn list_extensions(card: u64, layer: u64, count: *mut u32, out: *mut u8) -> i32 {
+    let done = passed_on!("vkEnumerateDeviceExtensionProperties", (card, layer, count, out) : (u64, u64, *mut u32, *mut u8) -> i32);
+    if !out.is_null() && std::env::var("STRICT_CARD_WITHOUT_PUSHES").is_ok() {
+        for k in 0..unsafe { *count } as usize {
+            let name = unsafe { out.add(k * 260) };
+            if unsafe { CStr::from_ptr(name.cast()) }.to_bytes() == HIDDEN.as_bytes() {
+                unsafe { *name = b'-' };
+            }
+        }
+    }
+    done
+}
+unsafe extern "C" fn create_layout(device: u64, plan: Place, own: u64, out: *mut u64) -> i32 {
+    let done = passed_on!("vkCreateDescriptorSetLayout", (device, plan, own, out) : (u64, Place, u64, *mut u64) -> i32);
+    if done == 0 {
+        let (count, all) = unsafe { (word(plan, 20), long(plan, 24) as Place) };
+        let mut kinds: HashMap<u32, u32> = HashMap::new();
+        for k in 0..count as usize {
+            let b = unsafe { all.add(k * 24) };
+            *kinds.entry(unsafe { word(b, 4) }).or_default() += unsafe { word(b, 8) };
+        }
+        with(|s| s.layouts.insert(unsafe { *out }, kinds));
+    }
+    done
+}
+unsafe extern "C" fn create_pool(device: u64, plan: Place, own: u64, out: *mut u64) -> i32 {
+    let done = passed_on!("vkCreateDescriptorPool", (device, plan, own, out) : (u64, Place, u64, *mut u64) -> i32);
+    if done == 0 {
+        let room = unsafe { room_in(plan) };
+        with(|s| s.fresh_pools.insert(unsafe { *out }, room.clone()));
+        with(|s| s.pools.insert(unsafe { *out }, room));
+    }
+    done
+}
+unsafe extern "C" fn reset_pool(device: u64, pool: u64, flags: u32) -> i32 {
+    with(|s| s.pools.insert(pool, s.fresh_pools[&pool].clone()));
+    passed_on!("vkResetDescriptorPool", (device, pool, flags) : (u64, u64, u32) -> i32)
+}
+unsafe fn room_in(plan: Place) -> Pool {
+    let (sets, count, all) = unsafe { (word(plan, 20), word(plan, 24), long(plan, 32) as Place) };
+    let mut kinds: HashMap<u32, u32> = HashMap::new();
+    for k in 0..count as usize {
+        *kinds.entry(unsafe { word(all, k * 8) }).or_default() += unsafe { word(all, k * 8 + 4) };
+    }
+    (sets, kinds)
+}
+unsafe extern "C" fn allocate_sets(device: u64, plan: Place, out: *mut u64) -> i32 {
+    let (pool, count, all) = unsafe { (long(plan, 16), word(plan, 24), long(plan, 32) as Place) };
+    let is_enough = with(|s| {
+        let State { pools, layouts, .. } = s;
+        let (sets, room) = pools.get_mut(&pool).unwrap();
+        (0..count as usize).all(|k| {
+            let kinds = &layouts[&unsafe { long(all, k * 8) }];
+            let is_enough = *sets > 0 && kinds.iter().all(|(kind, n)| room.get(kind).is_some_and(|r| r >= n));
+            if is_enough {
+                *sets -= 1;
+                kinds.iter().for_each(|(kind, n)| *room.get_mut(kind).unwrap() -= n);
+            }
+            is_enough
+        })
+    });
+    wrong_if(!is_enough, "a pool of descriptors has no room for a set");
+    passed_on!("vkAllocateDescriptorSets", (device, plan, out) : (u64, Place, *mut u64) -> i32)
+}
+unsafe fn named(count: u32, all: Place, mut to: impl FnMut(u64, u32, Range)) {
     for k in 0..count as usize {
         let w = unsafe { all.add(k * 64) };
         unsafe {
-            if word(w, 36) != STORAGE_BUFFER {
+            if !matches!(word(w, 36), STORAGE_BUFFER | UNIFORM_BUFFER) {
                 continue;
             }
             let infos = long(w, 48) as Place;
             for n in 0..word(w, 32) {
                 let i = infos.add(n as usize * 24);
-                let range = Range { buffer: long(i, 0), from: long(i, 8), bytes: long(i, 16) };
-                with(|s| s.sets.entry(long(w, 16)).or_default().insert(word(w, 24) + n, range));
+                to(long(w, 16), word(w, 24) + n, Range { buffer: long(i, 0), from: long(i, 8), bytes: long(i, 16) });
             }
         }
     }
+}
+unsafe extern "C" fn update_sets(device: u64, count: u32, all: Place, copies: u32, from: u64) {
+    wrong_if(copies != 0, "copies of descriptors");
+    with(|s| unsafe { named(count, all, |set, place, r| _ = s.sets.entry(set).or_default().insert(place, r)) });
     passed_on!("vkUpdateDescriptorSets", (device, count, all, copies, from) : (u64, u32, Place, u32, u64) -> ())
+}
+unsafe extern "C" fn push_set(list: u64, point: u32, layout: u64, set: u32, count: u32, all: Place) {
+    if point == COMPUTE {
+        with(|s| {
+            let bound = &mut s.lists.get_mut(&list).unwrap().bound;
+            unsafe { named(count, all, |_, place, r| _ = bound.insert(place, r)) }
+        });
+    }
+    passed_on!("vkCmdPushDescriptorSetKHR", (list, point, layout, set, count, all) : (u64, u32, u64, u32, u32, Place) -> ())
 }
 unsafe extern "C" fn begin(list: u64, plan: Place) -> i32 {
     with(|s| s.lists.insert(list, List::default()));
@@ -164,26 +309,43 @@ unsafe extern "C" fn push(list: u64, layout: u64, stages: u32, at: u32, size: u3
     });
     passed_on!("vkCmdPushConstants", (list, layout, stages, at, size, from) : (u64, u64, u32, u32, u32, Place) -> ())
 }
-unsafe extern "C" fn dispatch(list: u64, x: u32, y: u32, z: u32) {
+fn works(list: u64, groups: Groups) {
     with(|s| {
         let l = s.lists.get_mut(&list).unwrap();
-        let step = Step::Works { code: l.code, set: l.set, pushed: l.pushed.unwrap_or([0xab; PUSHED]), groups: [x, y, z] };
+        let step = Step::Works { code: l.code, set: l.set, bound: l.bound.clone(), pushed: l.pushed.unwrap_or([0xab; PUSHED]), groups };
         l.steps.push(step);
+    });
+}
+unsafe extern "C" fn dispatch(list: u64, x: u32, y: u32, z: u32) {
+    works(list, Groups::Known([x, y, z]))
+}
+unsafe extern "C" fn dispatch_counted(list: u64, buffer: u64, at: u64) {
+    works(list, Groups::At(buffer, at))
+}
+unsafe extern "C" fn copy(list: u64, from: u64, to: u64, count: u32, parts: Place) {
+    for k in 0..count as usize {
+        let [a, b, bytes] = [0, 8, 16].map(|at| unsafe { long(parts, k * 24 + at) });
+        let step = Step::Copies { from: Range { buffer: from, from: a, bytes }, to: Range { buffer: to, from: b, bytes } };
+        with(|s| s.lists.get_mut(&list).unwrap().steps.push(step));
+    }
+}
+unsafe extern "C" fn fill(list: u64, buffer: u64, from: u64, bytes: u64, with_what: u32) {
+    with(|s| {
+        let bytes = if bytes == u64::MAX { s.buffers[&buffer].2 - from & !3 } else { bytes };
+        s.lists.get_mut(&list).unwrap().steps.push(Step::Fills { to: Range { buffer, from, bytes }, with: with_what });
     });
 }
 unsafe extern "C" fn order(list: u64, what: Place) {
     let (count, all) = unsafe { (word(what, 20), long(what, 24) as Place) };
     for k in 0..count as usize {
         let b = unsafe { all.add(k * 48) };
-        let [from, wrote, to, sees] = [16, 24, 32, 40].map(|at| unsafe { long(b, at) });
-        if from & ALL != 0 && wrote & WRITES != 0 {
-            let step = Step::Orders { before: to & ALL != 0 && sees & WRITES != 0 && sees & READS != 0, host: to & HOST != 0 && sees & HOST_READS != 0 };
-            with(|s| s.lists.get_mut(&list).unwrap().steps.push(step));
-        }
+        let step = Step::Orders([16, 24, 32, 40].map(|at| unsafe { long(b, at) }));
+        with(|s| s.lists.get_mut(&list).unwrap().steps.push(step));
     }
     passed_on!("vkCmdPipelineBarrier2", (list, what) : (u64, Place) -> ())
 }
 unsafe extern "C" fn submit(queue: u64, count: u32, plans: Place, fence: u64) -> i32 {
+    with(give_back);
     for k in 0..count as usize {
         let p = unsafe { plans.add(k * 64) };
         let (n, lists) = unsafe { (word(p, 32), long(p, 40) as Place) };
@@ -193,64 +355,147 @@ unsafe extern "C" fn submit(queue: u64, count: u32, plans: Place, fence: u64) ->
             steps.into_iter().for_each(done);
         }
     }
-    if with(|s| !s.unseen.is_empty()) {
-        wrong("what a shader wrote is never made visible to the processor");
-    }
-    passed_on!("vkQueueSubmit2", (queue, count, plans, fence) : (u64, u32, Place, u64) -> i32)
+    let done = passed_on!("vkQueueSubmit2", (queue, count, plans, fence) : (u64, u32, Place, u64) -> i32);
+    let idle = passed_on!("vkQueueWaitIdle", (queue) : (u64) -> i32);
+    wrong_if(done != 0 || idle != 0, "the card does not end");
+    with(take_away);
+    done
 }
 
-fn meet(a: &[(u64, u64)], b: (u64, u64)) -> bool {
-    a.iter().any(|r| r.0 < b.0 + b.1 && b.0 < r.0 + r.1)
+unsafe fn seen(p: Spot) -> &'static mut [u8] {
+    unsafe { std::slice::from_raw_parts_mut(p.at as *mut u8, p.bytes as usize) }
+}
+fn poison(at: u64) -> u8 {
+    POISON.wrapping_mul(at as u32 >> 2 | 1).to_le_bytes()[at as usize & 3]
+}
+
+fn take_away(s: &mut State) {
+    for u in s.uses.iter_mut().filter(|u| u.writes && u.unready & bit(Side::Host, false) != 0) {
+        let now = unsafe { seen(u.place) };
+        u.kept = now.to_vec();
+        now.iter_mut().zip(u.place.at..).for_each(|(b, at)| *b = poison(at));
+    }
+}
+
+fn give_back(s: &mut State) {
+    for u in s.uses.iter_mut().rev().filter(|u| !u.kept.is_empty()) {
+        let now = unsafe { seen(u.place) };
+        let kept = std::mem::take(&mut u.kept);
+        for ((now, kept), k) in now.chunks_mut(4).zip(kept.chunks(4)).zip(0u64..) {
+            let at = u.place.at + k * 4;
+            if now.iter().zip(at..).all(|(b, at)| *b == poison(at)) {
+                now.copy_from_slice(kept);
+            }
+        }
+    }
+}
+
+fn spot(s: &State, r: Range) -> Spot {
+    let (memory, at, size) = s.buffers[&r.buffer];
+    wrong_if(r.from + r.bytes > size, "a place outside of its buffer");
+    Spot { at: s.mapped[&memory] + at + r.from, bytes: r.bytes, memory }
+}
+
+fn meet(a: Spot, b: Spot) -> bool {
+    a.at < b.at + b.bytes && b.at < a.at + a.bytes
+}
+
+fn used(s: &mut State, place: Spot, side: Side, reads: bool, writes: bool, what: &str) {
+    for u in s.uses.iter().filter(|u| meet(u.place, place)) {
+        let asks = if reads && u.writes { bit(side, false) } else { 0 } | if writes { bit(side, true) } else { 0 };
+        wrong_if(u.unready & asks != 0, &format!("no barrier stands between two uses of {what}"));
+    }
+    if writes {
+        s.uses.retain(|u| u.place.at < place.at || u.place.at + u.place.bytes > place.at + place.bytes);
+    }
+}
+fn note(s: &mut State, place: Spot, side: Side, writes: bool) {
+    let all = [Side::Work, Side::Copy, Side::Counts, Side::Host];
+    let unready = all.iter().map(|o| bit(*o, true) | if writes { bit(*o, false) } else { 0 }).fold(0, |a, b| a | b);
+    if writes || !s.uses.iter().any(|u| !u.writes && u.side == side && u.unready == unready && (u.place.at, u.place.bytes) == (place.at, place.bytes)) {
+        s.uses.push(Use { place, side, writes, unready, kept: vec![] });
+    }
+}
+
+fn ordered(s: &mut State, [from, wrote, to, sees]: [u64; 4]) {
+    for u in &mut s.uses {
+        let own = RULES.iter().find(|r| r.side == u.side).unwrap();
+        let is_own = own.stages & from != 0 && (!u.writes || own.writes & wrote != 0);
+        let is_after = |r: &Rule| r.stages & from != 0 && r.side != Side::Host && u.unready & bit(r.side, !u.writes) == 0;
+        if !is_own && !RULES.iter().any(is_after) {
+            continue;
+        }
+        for r in RULES.iter().filter(|r| r.stages & to != 0) {
+            if r.reads & sees != 0 {
+                u.unready &= !bit(r.side, false);
+            }
+            u.unready &= !bit(r.side, true);
+        }
+    }
+    let host = bit(Side::Host, false);
+    s.uses.retain(|u| u.unready & if u.writes { !bit(Side::Host, true) } else { !(host | bit(Side::Host, true)) } != 0);
 }
 
 fn done(step: Step) {
     with(|s| match step {
-        Step::Orders { before, host } => {
-            if before {
-                s.written.clear();
-                s.read.clear();
-            }
-            if host {
-                s.unseen.clear();
-            }
+        Step::Orders(all) => ordered(s, all),
+        Step::Copies { from, to } => {
+            let (from, to) = (spot(s, from), spot(s, to));
+            wrong_if(meet(from, to), "a copy into itself");
+            used(s, from, Side::Copy, true, false, "what is copied");
+            used(s, to, Side::Copy, false, true, "where a copy goes");
+            unsafe { seen(to).copy_from_slice(seen(from)) };
+            note(s, from, Side::Copy, false);
+            note(s, to, Side::Copy, true);
         }
-        Step::Works { code, set, pushed, groups } => {
-            let words = &s.kernels[code as usize - 1];
-            let places = strict::places(words);
-            let none = HashMap::new();
-            let set = s.sets.get(&set).unwrap_or(&none);
-            let mut all: Vec<(u64, u64, bool)> = vec![];
+        Step::Fills { to, with } => {
+            let to = spot(s, to);
+            used(s, to, Side::Copy, false, true, "what is filled");
+            unsafe { seen(to) }.chunks_mut(4).for_each(|c| c.copy_from_slice(&with.to_le_bytes()));
+            note(s, to, Side::Copy, true);
+        }
+        Step::Works { code, set, bound, pushed, groups } => {
+            let groups = match groups {
+                Groups::Known(all) => all,
+                Groups::At(buffer, from) => {
+                    let at = spot(s, Range { buffer, from, bytes: 12 });
+                    used(s, at, Side::Counts, true, false, "a count of groups");
+                    note(s, at, Side::Counts, false);
+                    [0, 4, 8].map(|k| unsafe { word(at.at as Place, k) })
+                }
+            };
+            let words = s.kernels[code as usize - 1].clone();
+            let places = strict::places(&words);
+            let set = if set == 0 { bound } else { s.sets.get(&set).cloned().unwrap_or_default() };
+            let mut all: Vec<(Spot, bool)> = vec![];
             let mut buffers = vec![];
             for (place, writes) in &places {
                 let Some(r) = set.get(place) else { wrong(&format!("nothing is bound at {place}")) };
-                let (memory, at) = s.buffers[&r.buffer];
-                let at = s.mapped[&memory] + at + r.from;
-                if all.iter().any(|o| (o.2 || *writes) && meet(&[(o.0, o.1)], (at, r.bytes))) {
+                let at = spot(s, *r);
+                if all.iter().any(|o| (o.1 || *writes) && meet(o.0, at)) {
                     wrong(&format!("the buffer at {place} is a part of another one, and one of them is changed"));
                 }
-                if meet(&s.written, (at, r.bytes)) || *writes && meet(&s.read, (at, r.bytes)) {
-                    wrong(&format!("no barrier stands between two kernels that use the buffer at {place}"));
+                if *place != TROUBLE {
+                    used(s, at, Side::Work, true, *writes, &format!("the buffer at {place}"));
                 }
-                all.push((at, r.bytes, *writes));
-                buffers.push(strict::Buffer { place: *place, bytes: unsafe { std::slice::from_raw_parts(at as Place, r.bytes as usize) }.to_vec() });
+                all.push((at, *writes));
+                buffers.push(strict::Buffer { place: *place, bytes: unsafe { seen(at) }.to_vec() });
             }
-            if groups[2] != 1 {
-                wrong("groups in three directions");
-            }
-            if let Err(e) = strict::run(words, &pushed, &mut buffers, [groups[0], groups[1]]) {
+            wrong_if(groups[2] != 1, "groups in three directions");
+            if let Err(e) = strict::run(&words, &pushed, &mut buffers, [groups[0], groups[1]]) {
                 if let Ok(to) = std::env::var("DREAM_KEEP_SHADERS") {
                     _ = std::fs::write(std::path::Path::new(&to).join("strict.spv"), words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>());
                 }
                 wrong(&e);
             }
-            for ((at, bytes, writes), b) in all.into_iter().zip(buffers) {
-                if writes {
-                    unsafe { std::ptr::copy_nonoverlapping(b.bytes.as_ptr(), at as *mut u8, bytes as usize) };
-                    s.written.push((at, bytes));
-                    s.unseen.push((at, bytes));
-                } else {
-                    s.read.push((at, bytes));
+            for ((at, writes), b) in all.into_iter().zip(buffers) {
+                if b.place == TROUBLE && *unsafe { seen(at) } == b.bytes[..] {
+                    continue;
                 }
+                if writes {
+                    unsafe { seen(at) }.copy_from_slice(&b.bytes);
+                }
+                note(s, at, Side::Work, writes);
             }
         }
     });
@@ -276,6 +521,17 @@ unsafe extern "C" fn vkGetInstanceProcAddr(instance: u64, name: *const c_char) -
         "vkDestroyPipeline" => destroy_pipeline as *const () as usize,
         "vkBindBufferMemory" => bind_memory as *const () as usize,
         "vkMapMemory" => map_memory as *const () as usize,
+        "vkFreeMemory" => free_memory as *const () as usize,
+        "vkCreateBuffer" => create_buffer as *const () as usize,
+        "vkEnumerateDeviceExtensionProperties" => list_extensions as *const () as usize,
+        "vkCreateDescriptorSetLayout" => create_layout as *const () as usize,
+        "vkCreateDescriptorPool" => create_pool as *const () as usize,
+        "vkResetDescriptorPool" => reset_pool as *const () as usize,
+        "vkAllocateDescriptorSets" => allocate_sets as *const () as usize,
+        "vkCmdPushDescriptorSetKHR" => push_set as *const () as usize,
+        "vkCmdDispatchIndirect" => dispatch_counted as *const () as usize,
+        "vkCmdCopyBuffer" => copy as *const () as usize,
+        "vkCmdFillBuffer" => fill as *const () as usize,
         "vkUpdateDescriptorSets" => update_sets as *const () as usize,
         "vkBeginCommandBuffer" => begin as *const () as usize,
         "vkCmdBindPipeline" => bind_pipeline as *const () as usize,
@@ -289,6 +545,10 @@ unsafe extern "C" fn vkGetInstanceProcAddr(instance: u64, name: *const c_char) -
     if at == 0 {
         return 0;
     }
-    with(|s| s.real.insert(called, at));
+    let idle = unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(u64, *const c_char) -> usize>(find)(instance, c"vkQueueWaitIdle".as_ptr()) };
+    with(|s| {
+        s.real.insert(called, at);
+        s.real.insert("vkQueueWaitIdle".into(), idle);
+    });
     own
 }

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 
-const PROGRAMS: [&str; 7] = ["groups", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "gpu_lives", "gpu_of_another"];
+const PROGRAMS: [&str; 10] = ["groups", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "gpu_lives", "gpu_of_another", "gpu_quiet", "gpu_quiet_trouble", "gpu_turns"];
 const EACH: u64 = 24;
 
 static CARD: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -30,7 +30,11 @@ fn setting(name: &str, default: u64) -> u64 {
 fn ran(dir: &Path, file: &str, optimized: bool) -> (String, String, bool) {
     let mode: &[&str] = if optimized { &["-O"] } else { &[] };
     good(dream(dir, &[&["build", "--accept-assume"], mode, &[file, "-o", "program"]].concat()), file);
-    let o = Command::new(dir.join("program")).current_dir(dir).env("LD_LIBRARY_PATH", &*CARD).output().unwrap();
+    let mut program = Command::new(dir.join("program"));
+    if !optimized {
+        program.env("STRICT_CARD_WITHOUT_PUSHES", "1");
+    }
+    let o = program.current_dir(dir).env("LD_LIBRARY_PATH", &*CARD).output().unwrap();
     (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned(), o.status.success())
 }
 

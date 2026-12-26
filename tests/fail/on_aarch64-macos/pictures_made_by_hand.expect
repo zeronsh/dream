@@ -8,7 +8,7 @@ error[E0103]: only the package `ui` can build `Fonts` from its fields
 error[E0103]: only the package `gpu` can change the fields of a `Gpu`
  --> tests/fail/on_aarch64-macos/pictures_made_by_hand.dream:6:26
   |
-6 | fn moved(mut gpu: Gpu) { gpu.ring = 4096 }
+6 | fn moved(mut gpu: Gpu) { gpu.core = 4096 }
   |                          ^^^^^^^^
   = use one of its methods
 

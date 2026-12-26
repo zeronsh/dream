@@ -1,0 +1,13 @@
+error[E0911]: this function runs on the graphics card, but it paints a picture from a kernel, which is not made for Direct3D yet
+ --> tests/fail/on_x86_64-windows/what_direct3d_does_not_do_yet.dream:4:1
+  |
+4 | @shader.kernel(8, 8)
+  | ^^^^^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but it compares with the depths of a picture, which is not made for Direct3D yet
+ --> tests/fail/on_x86_64-windows/what_direct3d_does_not_do_yet.dream:7:1
+  |
+7 | @shader.kernel(8)
+  | ^^^^^^^^^^^^^^^^^
+
+2 errors; `dream explain E0911` tells more

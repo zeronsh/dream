@@ -7,7 +7,7 @@ use dream_gpu::{Access, Code, Input, Interface, Output, Ready, Refusal, Stage, T
 use dream_ir::{Builder, Callee, CastOp, Cc, FuncAttrs, FuncId, Function, Inst, Module, Param, Sig, TrapCode, Type, Value};
 use dream_obj::{Arch, Os};
 use dream_thir::reads::{Read, Reads, What, note, replay, tracked};
-use dream_thir::{DefId, Ty, TyKind};
+use dream_thir::{DefId, DefKind, Ty, TyKind};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -28,6 +28,7 @@ const DONE_EARLY: usize = 4;
 
 const REFUSED: &str = "E0911";
 const PICTURES: u32 = 8;
+const CANVAS: u32 = 24;
 const GIVEN: u32 = 18;
 const TROUBLE: u32 = 7;
 const TROUBLE_DRAWN: u32 = 20;
@@ -139,7 +140,8 @@ impl<'a> Cx<'a> {
         let to = match target.os {
             Os::Web => Target::Text(Tongue::Wgsl),
             os if os.is_apple() => Target::Text(Tongue::Metal),
-            Os::Windows => Target::Direct,
+            Os::Windows if !self.draws_with_vulkan() => Target::Direct,
+            Os::Windows => Target::Vulkan(Vulkan::default()),
             Os::Linux | Os::Android | Os::FreeBsd if target.arch != Arch::Wasm32 => Target::Vulkan(Vulkan::default()),
             _ => {
                 self.error(REFUSED, span, format!("functions for graphics cards are not made for {target} yet"));
@@ -165,6 +167,11 @@ impl<'a> Cx<'a> {
         child.translated(module, glue, sort, group, to).map_err(|r| self.refuse(span, r)).ok()
     }
 
+    fn draws_with_vulkan(&self) -> bool {
+        let has = |name: &str| self.p.defs.iter().any(|d| d.kind == DefKind::Module && d.name.as_str() == name && d.parent.is_some() && self.p.defs[d.parent].name.as_str() == "gpu");
+        has("vulkan") && !has("direct")
+    }
+
     fn refuse(&self, span: Span, r: Refusal) {
         let at = if r.span.is_none() { span } else { self.sources.called(r.span) };
         let d = Diag::error(REFUSED, at, format!("this function runs on the graphics card, but {}", r.message));
@@ -176,6 +183,7 @@ impl<'a> Cx<'a> {
     }
 
     fn translated(&self, mut module: Module, glue: DefId, sort: Sort, group: u32, by: Target) -> Result<Card, Refusal> {
+        let (group, down) = (group & 0xffff, (group >> 16).max(1));
         let wrong = |message: String| Refusal { message, span: Span::NONE };
         let own = module.entry.unwrap();
         let k = sort as usize;
@@ -211,6 +219,14 @@ impl<'a> Cx<'a> {
                     });
                     sig.params.push(Param::new(Type::I32));
                 }
+                "column" | "row" => {
+                    inputs.push(if name == "column" { Input::Column } else { Input::Row });
+                    sig.params.push(Param::new(Type::I32));
+                }
+                "canvas" => {
+                    inputs.push(Input::Canvas { place: CANVAS });
+                    sig.params.push(pointer);
+                }
                 "lane" | "group" => {
                     inputs.push(if name == "lane" { Input::Lane } else { Input::Group });
                     sig.params.push(Param::new(Type::I32));
@@ -231,8 +247,9 @@ impl<'a> Cx<'a> {
                     }
                 }
                 "to" => to = Some(pointee(p.ty)),
-                _ if name.starts_with("picture") => {
-                    inputs.push(Input::Picture { place: first_picture + pictures });
+                _ if name.starts_with("picture") || name.starts_with("shadow") => {
+                    let place = first_picture + pictures;
+                    inputs.push(if name.starts_with("shadow") { Input::Shadow { place } } else { Input::Picture { place } });
                     sig.params.push(pointer);
                     pictures += 1;
                 }
@@ -243,6 +260,15 @@ impl<'a> Cx<'a> {
                     buffers += 1;
                 }
             }
+        }
+        if by == Target::Direct
+            && let Some(what) = inputs.iter().find_map(|i| match i {
+                Input::Shadow { .. } => Some("compares with the depths of a picture"),
+                Input::Canvas { .. } => Some("paints a picture from a kernel"),
+                _ => None,
+            })
+        {
+            return Err(wrong(format!("it {what}, which is not made for Direct3D yet")));
         }
         if buffers > MOST_BUFFERS[k] {
             return Err(wrong(format!("it takes {buffers} buffers; it can take {}", MOST_BUFFERS[k])));
@@ -312,6 +338,7 @@ impl<'a> Cx<'a> {
                     *access = used.unwrap_or(Access::Reads);
                 }
             }
+            facts.extend(inputs.iter().filter(|i| matches!(i, Input::Picture { .. } | Input::Shadow { .. })).map(|i| matches!(i, Input::Shadow { .. }) as u8));
             let settled = ready.settled(&inputs)?;
             let ready = settled.as_ref().unwrap_or(ready);
             let given_at = GIVEN + matches!(sort, Sort::Fragment) as u32;
@@ -335,12 +362,13 @@ impl<'a> Cx<'a> {
                     Sort::Vertex => Stage::Vertex,
                     Sort::Fragment => Stage::Fragment,
                 },
+                down,
                 group: 0,
                 inputs,
                 outputs: outputs.clone(),
                 given,
                 given_at,
-                count_at: matches!(sort, Sort::Kernel).then_some(0),
+                count_at: (matches!(sort, Sort::Kernel) && down == 1).then_some(0),
                 trouble,
             };
             let code = match ready.write(&face, name, &to)? {

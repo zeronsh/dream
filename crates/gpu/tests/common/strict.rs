@@ -82,9 +82,9 @@ pub fn places(words: &[u32]) -> Vec<(u32, bool)> {
     let code = Code::read(words).unwrap();
     let buffers = code.vars.iter().filter(|v| matches!(v.2, 12 | 2));
     buffers
-        .map(|&(id, ty, ..)| {
+        .map(|&(id, ty, class, _)| {
             let Ty::Pointer(_, to) = code.types[ty as usize] else { unreachable!() };
-            (code.binding[&id], !code.locked.contains_key(&to))
+            (code.binding[&id], class != 2 && !code.locked.contains_key(&to))
         })
         .collect()
 }
@@ -99,7 +99,7 @@ pub fn run(words: &[u32], pushed: &[u8], buffers: &mut [Buffer], groups: [u32; 2
             12 | 2 => {
                 let place = code.binding[&id];
                 let b = buffers.iter().find(|b| b.place == place).ok_or(format!("nothing is bound at {place}"))?;
-                filled(class, &b.bytes, code.locked.contains_key(&to))
+                filled(class, &b.bytes, class == 2 || code.locked.contains_key(&to))
             }
             9 => filled(class, pushed, true),
             6 => {

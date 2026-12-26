@@ -7,7 +7,9 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 14] = ["shaders", "gpu_lives", "gpu_pictures", "pictures_many", "gpu_of_another", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_requires", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_lists"];
+const PROGRAMS: [&str; 20] = ["pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists"];
+
+const NOT_FOR_DIRECT3D: [&str; 4] = ["gpu_rooms", "gpu_quiet", "gpu_frames", "gpu_meshes"];
 
 #[test]
 fn functions_run_on_a_card() {
@@ -45,6 +47,44 @@ fn functions_run_on_a_card() {
 }
 
 #[test]
+fn programs_for_windows_carry_the_code_their_host_takes() {
+    let dir = folder("card-windows", &repository().join("tests/foreign/linux"));
+    let has = |bytes: &[u8], what: &[u8]| bytes.windows(what.len()).any(|w| w == what);
+    let vulkan = std::fs::read_to_string(dir.join("shaders.dream")).unwrap();
+    let direct = std::fs::read_to_string(repository().join("tests/foreign/windows/direct.dream")).unwrap();
+    for (text, is_spirv) in [(&vulkan, true), (&direct, false), (&vulkan, true)] {
+        std::fs::write(dir.join("turn.dream"), text).unwrap();
+        good(dream(&dir, &["build", "--accept-assume", "--target=x86_64-windows", "turn.dream", "-o", "turn.exe"]), "turn.dream");
+        let made = std::fs::read(dir.join("turn.exe")).unwrap();
+        assert_eq!((has(&made, &0x0723_0203u32.to_le_bytes()) && !has(&made, b"DXBC"), has(&made, b"DXBC")), (is_spirv, !is_spirv));
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn samplers_are_pushed_before_they_are_used() {
+    if !std::path::Path::new("/usr/include/vulkan/vk_layer.h").exists() {
+        return println!("SKIPPED: samplers: the headers of Vulkan are not here");
+    }
+    let dir = folder("card-samplers", &repository().join("tests/foreign/linux"));
+    let hand = repository().join("bench/frames/hand");
+    std::fs::copy(hand.join("measure.json"), dir.join("measure.json")).unwrap();
+    good(Command::new("cc").args(["-O1", "-shared", "-fPIC", "-o"]).arg(dir.join("libmeasure.so")).arg(hand.join("measure.c")).arg("-lpthread").output().unwrap(), "measure.c");
+    for name in ["shaders", "gpu_frames", "gpu_meshes"] {
+        good(dream(&dir, &["build", "--accept-assume", &format!("{name}.dream"), "-o", "program"]), name);
+        let told = dir.join(format!("{name}.told"));
+        let mut run = Command::new(dir.join("program"));
+        run.current_dir(&dir).env("VK_ADD_LAYER_PATH", &dir).env("VK_INSTANCE_LAYERS", "VK_LAYER_DREAM_measure").env("MEASURE", &told).env("MEASURE_COUNTS", "1");
+        let said = good(run.output().unwrap(), name);
+        if said.starts_with("skipped") {
+            return println!("{name}: {said}");
+        }
+        let text = std::fs::read_to_string(&told).unwrap();
+        assert!(text.contains("\"unpushed_samplers\":0}"), "{name}: {text}");
+    }
+}
+
+#[test]
 fn programs_for_a_card_compile_for_a_mac() {
     let dir = folder("card-of-a-mac", &repository().join("tests/foreign/linux"));
     par_map(PROGRAMS.len(), 3, |i| {
@@ -77,7 +117,12 @@ fn programs_for_a_card_compile_for_windows() {
         let text = std::fs::read_to_string(dir.join(&file)).unwrap();
         std::fs::write(dir.join(&there), text.replace("gpu.vulkan", "gpu.direct")).unwrap();
         let program = format!("{}.exe", PROGRAMS[i]);
-        good(dream(&dir, &["build", "--accept-assume", "--target=x86_64-windows", &there, "-o", &program]), &there);
+        let built = dream(&dir, &["build", "--accept-assume", "--target=x86_64-windows", &there, "-o", &program]);
+        if NOT_FOR_DIRECT3D.contains(&PROGRAMS[i]) {
+            assert!(!built.status.success(), "{there} compiles: it belongs to the programs for Direct3D now");
+            return;
+        }
+        good(built, &there);
         if let Some(tool) = std::env::var_os("DREAM_DXV") {
             assert!(checked_by_microsoft(&tool, &dir.join(&program)) > 0, "{there} holds no shader");
         }

@@ -1,20 +1,21 @@
 const gpu = d => {
   let device, context, format, commands, pass, patches, said = encoder.encode("")
   const COPIES = 12, READS_BACK = 9, DRAWN_ON = 16, PICTURE = 22, GIVEN = 192 | 8, WATCHED = 128 | 12
-  const PLACE = 256, SLOTS = 256, NONE = 255, BY_WORDS = 1024, MOST_GROUPS = 4096
+  const PLACE = 256, SLOTS = 256, NONE = 255, BY_WORDS = 1024, MOST_GROUPS = 4096, CANVAS = 24, SHADED = 22, QUIET = 16, SOON = 250
+  const FORMATS = ["rgba8unorm", "r8unorm", "rgba16float", "depth32float"], BYTES = { rgba8unorm: 4, r8unorm: 1, rgba16float: 8, depth32float: 4 }
   const PATCH = 64
   const PATCHES = `@group(0) @binding(0) var<storage, read_write> all: array<u32>;
 @group(0) @binding(1) var<storage> given: array<u32>;
 @compute @workgroup_size(1) fn main() {
   all[given[0]] = (all[given[0]] & ~given[1]) | given[2];
 }`
-  const kernels = new Map(), painters = new Map(), with_groups = [], pages = [], leaving = [], batch = [null], multis = new Map(), depths = new Map()
+  const kernels = new Map(), kernels_on = [new Map(), new Map(), new Map()], painters = new Map(), with_groups = [], pages = [], leaving = [], batch = [null], multis = new Map(), depths = new Map()
   const color = { view: null, resolveTarget: undefined, storeOp: "store", clearValue: [0, 0, 0, 1], loadOp: "clear" }
   const deep = { view: null, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" }
-  const picture = { colorAttachments: [color], depthStencilAttachment: undefined }
+  const picture = { colorAttachments: [color], depthStencilAttachment: undefined }, one_color = picture.colorAttachments, no_color = [], sky = new Float32Array(4), sky_words = new Uint32Array(sky.buffer)
   const offsets = new Uint32Array(2), wanted = new Uint32Array(33)
-  let stopped = null, looking = 0, idle = null, is_late = false, reads = 0, samples = 1, has_depth = 0, samplers, watched = [], slots = 0, names = 0, asked = Promise.resolve()
-  let staged = new Uint8Array(1 << 16), staged_words = new Uint32Array(staged.buffer), used = 0, sent = 0, ring, current = null
+  let stopped = null, looking = 0, idle = null, is_late = false, reads = 0, samples = 1, drawn_on, depth_of = null, is_computing = false, tells_first = false, behind_us = [], samplers, shaded, quiet = 0, most_quiet = 1, timer = 0, is_busy = false, watched = [], slots = 0, names = 0, asked = Promise.resolve()
+  let staged = new Uint8Array(1 << 16), staged_words = new Uint32Array(staged.buffer), used = 0, fresh = Infinity, stale = 0, sure = Infinity, ring, current = null
   const fail = problem => {
     said = encoder.encode(String(problem?.message ?? problem))
     return 0
@@ -50,22 +51,25 @@ const gpu = d => {
     throw new Panic("the GPU is used before it is open: `Gpu.open()?` comes first")
   }
   const send = () => {
-    if (used > sent) device.queue.writeBuffer(ring, sent, staged, sent, used - sent)
-    sent = used
+    if (stale > fresh) device.queue.writeBuffer(ring, fresh, staged, fresh, stale - fresh)
+    fresh = Infinity
+    stale = 0
   }
   const submit = (must_look = false) => {
     if (!commands) return
-    if (pass) {
+    if (pass || is_computing) {
       is_late = true
       return
     }
     send()
-    const looks = watched.length > 0 && (looking === 0 || must_look) ? look_after() : null
+    const looks = watched.length > 0 && (must_look || looking === 0 && ++quiet >= most_quiet) ? look_after() : null
     batch[0] = commands.finish()
     device.queue.submit(batch)
     batch[0] = null
     commands = undefined
-    used = sent = 0
+    used = 0
+    is_busy = true
+    if (watched.length > 0) timer ||= setTimeout(look, SOON)
     while (leaving.length > 0) leaving.pop().destroy()
     if (looks) {
       asked = Promise.all([asked, looks()])
@@ -73,6 +77,18 @@ const gpu = d => {
     }
   }
   const submit_soon = () => submit()
+  const look = () => {
+    timer = 0
+    if (watched.length === 0 || stopped || d.ended) return
+    if (is_busy) timer = setTimeout(look, SOON)
+    else look_now()
+    is_busy = false
+  }
+  const look_now = () => {
+    if (watched.length === 0) return
+    recorded()
+    submit(true)
+  }
   const look_after = () => {
     const found = watched, size = slots * PLACE
     let copy = idle
@@ -83,6 +99,8 @@ const gpu = d => {
     }
     pages.forEach((page, i) => commands.copyBufferToBuffer(page, 0, copy, i * SLOTS * PLACE, Math.min(slots - i * SLOTS, SLOTS) * PLACE))
     watched = []
+    quiet = 0
+    most_quiet = Math.min(most_quiet * 2, QUIET)
     looking++
     found.forEach(kernel => kernel.is_watched = false)
     return async () => {
@@ -98,12 +116,13 @@ const gpu = d => {
       idle?.destroy()
       idle = copy
       looking--
-      if (watched.length === 0 || looking > 0 || stopped) return
-      commands ??= device.createCommandEncoder()
-      submit()
     }
   }
   const up_to_place = size => Math.max(size, 1) + PLACE - 1 & -PLACE
+  const changed = (from, to) => {
+    if (fresh > from) fresh = from
+    if (stale < to) stale = to
+  }
   const reserve = room => {
     if (ring && used + room <= staged.length) return
     send()
@@ -113,45 +132,59 @@ const gpu = d => {
       staged_words = new Uint32Array(staged.buffer)
     }
     ring = device.createBuffer({ size: staged.length, usage: GIVEN })
-    used = sent = 0
+    used = 0
+    sure = staged.length >>> 2
     for (const made of with_groups) made.forget()
   }
   const lent = (at, size) => {
     const from = used, is_whole = ((at | size) & 3) === 0
     used += up_to_place(size)
     if (size > BY_WORDS && is_whole) {
-      const until = used
-      used = from
       send()
       device.queue.writeBuffer(ring, from, d.memory.buffer, at, size)
-      used = sent = until
+      sure = Math.min(sure, from >>> 2)
     } else if (is_whole) {
       const u32 = d.see().u32
-      for (let to = from >>> 2, i = at >>> 2, end = i + (size >>> 2); i < end; i++, to++) staged_words[to] = u32[i]
-    } else staged.set(d.bytes(at, size), from)
+      let first = Infinity, last = 0
+      for (let to = from >>> 2, i = at >>> 2, end = i + (size >>> 2); i < end; i++, to++) {
+        const value = u32[i]
+        if (to < sure && staged_words[to] === value) continue
+        staged_words[to] = value
+        if (first > to) first = to
+        last = to + 1
+      }
+      if (last > 0) changed(first << 2, last << 2)
+    } else {
+      staged.set(d.bytes(at, size), from)
+      changed(from, from + size + 3 & ~3)
+    }
     return from
   }
   const facts_at = at => d.bytes(d.see().u32[(at >>> 2) + 2], 14)
   const entries = (facts, side, visibility) => {
     const all = []
     for (let i = 0; i < facts[3]; i++) if (facts[6 + i] > 0) all.push({ binding: side * 4 + i, visibility, buffer: { type: facts[6 + i] === 1 ? "read-only-storage" : "storage" } })
-    for (let i = 0; i < facts[4]; i++) all.push({ binding: 8 + side * 4 + i, visibility, texture: {} })
+    for (let i = 0; i < facts[4]; i++) all.push({ binding: 8 + side * 4 + i, visibility, texture: { sampleType: facts[6 + facts[3] + i] === 1 ? "depth" : "float" } })
     if (facts[1] !== NONE) all.push({ binding: 18 + side, visibility, buffer: { type: "uniform", hasDynamicOffset: true } })
     if (facts[2] !== NONE) all.push({ binding: facts[2], visibility, buffer: { type: "storage" } })
     return all
   }
-  const laid_out = (all, sides) => {
-    const visibility = all.reduce((v, e) => e.texture ? v | e.visibility : v, 0)
+  const laid_out = (all, sides, paints = "") => {
+    const seen_by = kind => all.reduce((v, e) => e.texture?.sampleType === kind ? v | e.visibility : v, 0)
+    const visibility = seen_by("float"), shades = seen_by("depth")
     if (visibility > 0) for (const binding of [16, 17]) all.push({ binding, visibility, sampler: {} })
+    if (shades > 0) all.push({ binding: SHADED, visibility: shades, sampler: { type: "comparison" } })
+    if (paints) all.push({ binding: CANVAS, visibility: 4, storageTexture: { format: paints } })
     const layout = device.createBindGroupLayout({ entries: all })
     const plan = [], given = []
     sides.forEach((facts, side) => {
       for (let i = 0; i < facts[3] + facts[4]; i++) if (i >= facts[3] || facts[6 + i] > 0) plan.push({ side, word: 7 + i * 3, binding: side * 4 + (i < facts[3] ? i : 8 + i - facts[3]) })
       if (facts[1] !== NONE) given.push(side)
     })
+    if (paints) plan.push({ side: 0, word: 32, binding: CANVAS })
     let groups = new Map(), count = 0
     const made = {
-      layout, plan, given, reads: visibility > 0, whole: device.createPipelineLayout({ bindGroupLayouts: [layout] }), troubles: undefined, slot: 0, place: NONE, is_watched: false,
+      layout, plan, given, reads: visibility > 0, shades: shades > 0, whole: device.createPipelineLayout({ bindGroupLayouts: [layout] }), troubles: undefined, slot: 0, place: NONE, is_watched: false,
       forget() {
         groups.clear()
         count = 0
@@ -172,9 +205,9 @@ const gpu = d => {
     with_groups.push(made)
     return made
   }
-  const translated = at => {
-    const u32 = d.see().u32, i = at >>> 2
-    return device.createShaderModule({ code: d.text(u32[i], u32[i + 1]) })
+  const translated = (at, paints = "") => {
+    const u32 = d.see().u32, i = at >>> 2, code = d.text(u32[i], u32[i + 1])
+    return device.createShaderModule({ code: paints && paints !== FORMATS[0] ? code.replaceAll(`texture_storage_2d<${FORMATS[0]}`, `texture_storage_2d<${paints}`) : code })
   }
   const watch = (made, at) => {
     const u32 = d.see().u32, i = at >>> 2, place = facts_at(at)[2]
@@ -191,13 +224,14 @@ const gpu = d => {
   }
   const kernel_of = at => {
     const u32 = d.see().u32, i = at >>> 2, whole = u32[i + 31], code = whole ? -u32[i] : u32[i]
-    const known = kernels.get(code)
+    const paints = u32[i + 32] === 0 ? "" : d.objects[u32[i + 33]].format, all = paints ? kernels_on[FORMATS.indexOf(paints)] : kernels
+    const known = all.get(code)
     if (known) return known
     const facts = facts_at(at)
-    const made = laid_out(entries(facts, 0, 4), [facts])
-    made.pipeline = device.createComputePipeline({ layout: made.whole, compute: { module: translated(at), entryPoint: "main", constants: { whole } } })
+    const made = laid_out(entries(facts, 0, 4), [facts], paints)
+    made.pipeline = device.createComputePipeline({ layout: made.whole, compute: { module: translated(at, paints), entryPoint: "main", constants: { whole } } })
     watch(made, at)
-    kernels.set(code, made)
+    all.set(code, made)
     return made
   }
   const mixed = (operation, from, to) => ({ operation, srcFactor: from, dstFactor: to })
@@ -210,33 +244,34 @@ const gpu = d => {
   ]
   const SHAPES = ["triangle-list", "triangle-strip", "line-list", "point-list"]
   const painter_of = (at, by, how) => {
-    const u32 = d.see().u32, first = u32[at >>> 2], second = u32[by >>> 2], kind = how | has_depth << 5 | samples << 6
+    const u32 = d.see().u32, first = u32[at >>> 2], second = u32[by >>> 2], kind = how | (depth_of === null ? 0 : depth_of === FORMATS[3] ? 2 : 1) << 7 | samples << 9 | (drawn_on ? FORMATS.indexOf(drawn_on) + 1 : 7) << 13, mode = how >> 5 & 3
     let all = painters.get(first)
     if (!all) painters.set(first, all = new Map())
     let kinds = all.get(second)
     if (!kinds) all.set(second, kinds = new Map())
     const known = kinds.get(kind)
     if (known) return known
-    const points = facts_at(at), colors = facts_at(by)
-    const made = laid_out([...entries(points, 0, 1), ...entries(colors, 1, 2)], [points, colors])
+    const points = facts_at(at), colors = second === 0 ? null : facts_at(by)
+    const made = laid_out(colors ? [...entries(points, 0, 1), ...entries(colors, 1, 2)] : entries(points, 0, 1), colors ? [points, colors] : [points])
     made.pipeline = device.createRenderPipeline({
       layout: made.whole,
       vertex: { module: translated(at), entryPoint: "main" },
-      fragment: { module: translated(by), entryPoint: "main", targets: [{ format, blend: BLENDS[how >> 2 & 3] }] },
-      primitive: { topology: SHAPES[how & 3], cullMode: how >> 4 ? "back" : "none" },
+      fragment: colors ? { module: translated(by), entryPoint: "main", targets: [{ format: drawn_on, blend: BLENDS[how >> 2 & 3] }] } : undefined,
+      primitive: { topology: SHAPES[how & 3], cullMode: how >> 4 & 1 ? "back" : "none" },
       multisample: { count: samples },
-      depthStencil: has_depth ? { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" } : undefined,
+      depthStencil: depth_of ? { format: depth_of, depthWriteEnabled: mode === 0, depthCompare: mode === 2 ? "always" : "less" } : undefined,
     })
-    watch(made, by)
+    watch(made, colors ? by : at)
     kinds.set(kind, made)
     return made
   }
+  const view_of = texture => texture.view_here ??= texture.createView()
   const group_of = (made, starts) => {
     const u32 = d.see().u32
     const all = made.plan.map(({ side, word, binding }, i) => {
       if (wanted[2 * i + 1] > 0) return { binding, resource: { buffer: ring, offset: wanted[2 * i], size: wanted[2 * i + 1] } }
       const object = d.objects[u32[starts[side] + word + 1]]
-      return { binding, resource: object instanceof GPUTexture ? object.createView() : { buffer: object } }
+      return { binding, resource: object instanceof GPUTexture ? view_of(object) : { buffer: object } }
     })
     for (const side of made.given) all.push({ binding: 18 + side, resource: { buffer: ring, size: u32[starts[side] + 6] + 15 & ~15 } })
     if (made.troubles !== undefined) all.push({ binding: made.place, resource: { buffer: pages[Math.floor(made.slot / SLOTS)], offset: made.slot % SLOTS * PLACE, size: 4 } })
@@ -244,6 +279,7 @@ const gpu = d => {
       samplers ??= ["nearest", "linear"].map(f => device.createSampler({ magFilter: f, minFilter: f }))
       samplers.forEach((sampler, i) => all.push({ binding: 16 + i, resource: sampler }))
     }
+    if (made.shades) all.push({ binding: SHADED, resource: shaded ??= device.createSampler({ magFilter: "linear", minFilter: "linear", compare: "less-equal" }) })
     return device.createBindGroup({ layout: made.layout, entries: all })
   }
   const give = (made, at, by) => {
@@ -288,7 +324,8 @@ const gpu = d => {
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" })
     if (!adapter) throw new Error("the browser finds none that it may use: turn on graphics acceleration in its settings, chrome://gpu says what is missing; without a window or a GPU Chrome needs --enable-unsafe-webgpu --use-webgpu-adapter=swiftshader --use-angle=swiftshader")
     const { maxStorageBufferBindingSize, maxBufferSize, maxTextureDimension2D } = adapter.limits
-    return adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize, maxTextureDimension2D } })
+    tells_first = adapter.features?.has("indirect-first-instance") === true
+    return adapter.requestDevice({ requiredFeatures: tells_first ? ["indirect-first-instance"] : [], requiredLimits: { maxStorageBufferBindingSize, maxBufferSize, maxTextureDimension2D } })
   }
   let opening = opened()
   opening.catch(() => {})
@@ -296,6 +333,32 @@ const gpu = d => {
     if (commands) return commands
     queueMicrotask(submit_soon)
     return commands = ready().createCommandEncoder()
+  }
+  const computing = () => {
+    if (pass) return pass
+    current = null
+    return pass = recorded().beginComputePass()
+  }
+  const between = () => {
+    if (pass && !is_computing) throw new Panic("a buffer is cleared before or after what is drawn, not between")
+    pass?.end()
+    pass = null
+    return recorded()
+  }
+  const paints = (at, by, how) => {
+    const made = painter_of(at, by, how)
+    give(made, at, by)
+    looks_at(made)
+  }
+  const brought = async (copy, ticket, make) => {
+    reads++
+    try {
+      await Promise.all([copy.mapAsync(1), asked])
+      d.wake(ticket, stopped ? fail(stopped) : d.put(make()))
+    } catch (problem) {
+      d.wake(ticket, fail(await is_lost(problem)))
+    }
+    reads--
   }
   const write_part = (target, word, bytes, first) => {
     const given = new Uint8Array(12)
@@ -353,7 +416,8 @@ const gpu = d => {
       return said.length
     },
     gpu_buffer(size, kind, at, length) {
-      const uses = kind | COPIES
+      const uses = kind & 0xffff | COPIES
+      if (kind >> 16 && device && !tells_first) throw new Panic("this browser counts copies of meshes only from the first: `first_copy` has to be 0")
       return d.put(ready().createBuffer({ size: size + 3 & ~3, usage: uses, label: d.text(at, length) }))
     },
     gpu_write(buffer, offset, at, size) {
@@ -371,8 +435,7 @@ const gpu = d => {
       const copy = device.createBuffer({ size: whole, usage: READS_BACK })
       recorded().copyBufferToBuffer(d.objects[buffer], offset - skipped, copy, 0, whole)
       submit(true)
-      reads++
-      Promise.all([copy.mapAsync(1), asked]).then(() => d.wake(ticket, stopped ? fail(stopped) : d.put({ copy, skipped })), async problem => d.wake(ticket, fail(await is_lost(problem)))).finally(() => reads--)
+      brought(copy, ticket, () => ({ copy, skipped }))
     },
     gpu_take(handle, at, size) {
       const { copy, skipped } = d.take(handle)
@@ -420,7 +483,8 @@ const gpu = d => {
     gpu_begin(red, green, blue, alpha, count, deepens) {
       ready()
       samples = count
-      has_depth = deepens
+      drawn_on = format
+      depth_of = deepens ? "depth24plus" : null
       const target = context.getCurrentTexture().createView(), clear = color.clearValue
       clear[0] = red
       clear[1] = green
@@ -429,20 +493,46 @@ const gpu = d => {
       color.view = samples > 1 ? kept(multis, format, samples) : target
       color.resolveTarget = samples > 1 ? target : undefined
       color.storeOp = samples > 1 ? "discard" : "store"
-      if (has_depth) deep.view = kept(depths, "depth24plus", samples)
-      picture.depthStencilAttachment = has_depth ? deep : undefined
+      color.loadOp = "clear"
+      if (deepens) deep.view = kept(depths, "depth24plus", samples)
+      deep.depthStoreOp = "discard"
+      picture.colorAttachments = one_color
+      picture.depthStencilAttachment = deepens ? deep : undefined
+      current = null
+      pass = recorded().beginRenderPass(picture)
+    },
+    gpu_begin_in(to, deeper, at, how) {
+      ready()
+      samples = 1
+      drawn_on = to === 0 ? "" : d.objects[to].format
+      depth_of = deeper === 0 ? null : d.objects[deeper].format
+      if (to !== 0) {
+        const u32 = d.see().u32
+        sky_words.set(u32.subarray(at >>> 2, (at >>> 2) + 4))
+        for (let i = 0; i < 4; i++) color.clearValue[i] = sky[i]
+        color.view = view_of(d.objects[to])
+        color.resolveTarget = undefined
+        color.storeOp = "store"
+        color.loadOp = how & 1 ? "clear" : "load"
+      }
+      if (deeper !== 0) deep.view = view_of(d.objects[deeper])
+      deep.depthStoreOp = how & 2 ? "store" : "discard"
+      picture.colorAttachments = to === 0 ? no_color : one_color
+      picture.depthStencilAttachment = deeper === 0 ? undefined : deep
       current = null
       pass = recorded().beginRenderPass(picture)
     },
     gpu_begin_computing() {
-      current = null
-      pass = recorded().beginComputePass()
+      recorded()
+      is_computing = true
     },
     gpu_pipeline(pipeline) {
+      if (is_computing) computing()
       current = null
       pass.setPipeline(d.objects[pipeline])
     },
     gpu_bindings(group, bindings) {
+      if (is_computing) computing()
       pass.setBindGroup(group, d.objects[bindings])
     },
     gpu_vertices(slot, buffer) {
@@ -458,26 +548,65 @@ const gpu = d => {
       pass.drawIndexed(indices, instances, first_index, base, first_instance)
     },
     gpu_dispatch(x, y, z) {
+      computing()
       pass.dispatchWorkgroups(x, y, z)
     },
     gpu_run(at, across, down) {
       const made = kernel_of(at)
+      computing()
       give(made, at, at)
       looks_at(made)
       pass.dispatchWorkgroups(across, down)
     },
     gpu_paint(at, by, how, vertices, instances) {
-      const made = painter_of(at, by, how)
-      give(made, at, by)
-      looks_at(made)
+      paints(at, by, how)
       pass.draw(vertices, instances)
     },
+    gpu_paint_told(at, by, how, indices, draws, count) {
+      paints(at, by, how)
+      pass.setIndexBuffer(d.objects[indices], "uint32")
+      for (let i = 0; i < count; i++) pass.drawIndexedIndirect(d.objects[draws], i * 20)
+    },
     gpu_end() {
-      pass.end()
+      pass?.end()
       pass = null
+      is_computing = false
       if (!is_late) return
       is_late = false
       queueMicrotask(submit_soon)
+    },
+    gpu_picture(width, height, kind, painted) {
+      return d.put(ready().createTexture({ size: [width, height], format: FORMATS[kind], usage: PICTURE | 1 | (painted ? 8 : 0) }))
+    },
+    gpu_read_picture(handle, ticket) {
+      const texture = d.objects[handle], { width, height } = texture, bytesPerRow = width * BYTES[texture.format] + 255 & -256
+      const copy = device.createBuffer({ size: bytesPerRow * height, usage: READS_BACK })
+      recorded().copyTextureToBuffer({ texture }, { buffer: copy, bytesPerRow }, [width, height])
+      submit(true)
+      brought(copy, ticket, () => copy)
+    },
+    gpu_take_picture(copy, at, row, height) {
+      const buffer = d.take(copy), from = new Uint8Array(buffer.getMappedRange()), each = from.length / height, to = d.bytes(at, row * height)
+      for (let y = 0; y < height; y++) to.set(from.subarray(y * each, y * each + row), y * row)
+      buffer.destroy()
+    },
+    async gpu_wait(behind, ticket) {
+      if (behind === 0) look_now()
+      submit()
+      behind_us.push(ready().queue.onSubmittedWorkDone())
+      try {
+        while (behind_us.length > behind) await behind_us.shift()
+        if (behind === 0) await asked
+        d.wake(ticket, stopped ? fail(stopped) : 1)
+      } catch (problem) {
+        d.wake(ticket, fail(await is_lost(problem)))
+      }
+    },
+    gpu_zero(buffer) {
+      between().clearBuffer(d.objects[buffer])
+    },
+    gpu_copy(from, to, size) {
+      between().copyBufferToBuffer(d.objects[from], 0, d.objects[to], 0, size)
     },
   }
 }

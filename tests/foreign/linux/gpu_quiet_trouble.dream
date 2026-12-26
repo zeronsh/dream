@@ -1,0 +1,32 @@
+use std.c.Foreign
+use std.shader
+use std.shader.At
+use gpu.vulkan.Gpu
+
+@shader.kernel(1)
+fn divided(at: At, mut here: u32, by: [u32]) {
+    if by[at.index] == 9 { panic("nine is not a divisor") }
+    here = 100 / by[at.index]
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    var some = gpu.buffer([7u32; 5])
+    defer some.close()
+    var other = gpu.buffer([7u32; 5])
+    defer other.close()
+    for k in 0..45 {
+        gpu.run(divided.with(mut some, [1u32, 2, if k == 44 { 9 } else { 3 }, 4, 5]))
+        if k == 20 { Out.println("the first half is done") }
+    }
+    gpu.run(divided.with(mut other, [1u32, 2, 3, 4, 5]))
+    var got = [0u32; 5]
+    gpu.read(other, mut got)
+    Out.println("nobody reaches this: {got:?}")
+}

@@ -71,13 +71,32 @@ fn functions_of_dream_run_on_the_card_as_on_the_processor() {
 }
 
 #[test]
-fn a_panic_on_the_card_ends_the_program() {
+fn the_gpu_draws_what_kernels_count_and_reads_its_depths() {
+    says("meshes", "drawn");
+}
+
+fn ends(name: &str, line: usize) {
     let Some(_held) = chrome() else { return };
-    let dir = scratch("shader_trouble");
-    let site = Site::start(&dir, &repository().join("tests/web/shader_trouble.dream"));
-    node("shader_trouble.mjs", &[Path::new(&site.address)]);
+    let dir = scratch(name);
+    let site = Site::start(&dir, &repository().join(format!("tests/web/{name}.dream")));
+    node("shader_trouble.mjs", &[Path::new(&site.address), Path::new(&format!("{name}.dream:{line}"))]);
     drop(site);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_panic_on_the_card_ends_the_program() {
+    ends("shader_trouble", 7);
+}
+
+#[test]
+fn a_panic_on_the_card_is_told_when_nothing_is_read() {
+    ends("quiet_trouble", 8);
+}
+
+#[test]
+fn the_gpu_is_given_values_of_all_sizes() {
+    says("given", "given");
 }
 
 #[test]

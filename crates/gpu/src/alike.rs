@@ -44,7 +44,7 @@ fn differing(s: &Shader, cfg: &Cfg) -> IndexVec<Value, bool> {
     let f = s.f;
     let mut differs = IndexVec::from_elem(false, f.values.len());
     for (v, i) in f.blocks[Function::ENTRY].params.iter().zip(&s.face.inputs) {
-        differs[*v] = !matches!(i, Input::Buffer { .. } | Input::Given | Input::Picture { .. });
+        differs[*v] = !matches!(i, Input::Buffer { .. } | Input::Given | Input::Picture { .. } | Input::Shadow { .. } | Input::Canvas { .. });
     }
     let mut again = true;
     while again {

@@ -47,7 +47,9 @@ mod op {
     pub const COMPOSITE_EXTRACT: u16 = 81;
     pub const SAMPLED_IMAGE: u16 = 86;
     pub const IMAGE_SAMPLE_EXPLICIT_LOD: u16 = 88;
+    pub const IMAGE_COMPARE_EXPLICIT_LOD: u16 = 90;
     pub const IMAGE_FETCH: u16 = 95;
+    pub const IMAGE_WRITE: u16 = 99;
     pub const IMAGE_QUERY_SIZE_LOD: u16 = 103;
     pub const CONVERT_F_TO_U: u16 = 109;
     pub const CONVERT_F_TO_S: u16 = 110;
@@ -185,6 +187,7 @@ const DECORATE_STRIDE: u32 = 6;
 const DECORATE_BUILTIN: u32 = 11;
 const DECORATE_FLAT: u32 = 14;
 const DECORATE_NON_WRITABLE: u32 = 24;
+const DECORATE_NEVER_READ: u32 = 25;
 const DECORATE_LOCATION: u32 = 30;
 const DECORATE_BINDING: u32 = 33;
 const DECORATE_SET: u32 = 34;
@@ -192,6 +195,7 @@ const DECORATE_OFFSET: u32 = 35;
 const DECORATE_NO_CONTRACTION: u32 = 42;
 
 const KEEPS_NAN: u32 = 4466;
+const WRITES_ANY_FORMAT: u32 = 56;
 const MODE_KEEPS_NAN: u32 = 4461;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -230,7 +234,8 @@ struct Writer<'a> {
     homes: FxHashMap<Home, (Id, Id)>,
     wholes: FxHashMap<usize, Id>,
     pictures: FxHashMap<u32, Id>,
-    samplers: FxHashMap<bool, Id>,
+    samplers: FxHashMap<u32, Id>,
+    writes_pictures: bool,
     inputs: FxHashMap<u32, Id>,
     seats_out: Vec<(Seat, Id)>,
     position: Id,
@@ -276,6 +281,7 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
         wholes: FxHashMap::default(),
         pictures: FxHashMap::default(),
         samplers: FxHashMap::default(),
+        writes_pictures: false,
         inputs: FxHashMap::default(),
         seats_out: vec![],
         position: 0,
@@ -313,6 +319,9 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
     if w.queries {
         put(&mut all, op::CAPABILITY, &[50]);
     }
+    if w.writes_pictures {
+        put(&mut all, op::CAPABILITY, &[WRITES_ANY_FORMAT]);
+    }
     if v.keeps_nan {
         put(&mut all, op::CAPABILITY, &[KEEPS_NAN]);
         put(&mut all, op::EXTENSION, &text("SPV_KHR_float_controls"));
@@ -331,7 +340,7 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
     entry.extend(&w.faces);
     put(&mut all, op::ENTRY_POINT, &entry);
     match s.face.stage {
-        Stage::Kernel(n) => put(&mut all, op::EXECUTION_MODE, &[main, 17, n, 1, 1]),
+        Stage::Kernel(n) => put(&mut all, op::EXECUTION_MODE, &[main, 17, n, s.face.down, 1]),
         Stage::Fragment => {
             put(&mut all, op::EXECUTION_MODE, &[main, 7]);
             if s.face.trouble.is_some() {
@@ -490,19 +499,22 @@ impl Writer<'_> {
                 Input::Given if s.homes.iter().any(|x| x.0 == Home::Given) => {
                     let one = self.ty(Type::I32);
                     let words = s.face.given.div_ceil(4);
-                    let (class, from) = if self.v.given_is_pushed { (CLASS_PUSH, self.v.given_offset) } else { (CLASS_STORAGE, 0) };
-                    let id = self.block_of(one, 4, Some(words), !self.v.given_is_pushed, from, class);
+                    let (class, from) = if self.v.given_is_pushed { (CLASS_PUSH, self.v.given_offset) } else { (CLASS_UNIFORM, 0) };
+                    let id = self.block_of(one, 4, Some(words), false, from, class);
                     if !self.v.given_is_pushed {
                         self.bound(id, s.face.given_at);
                     }
                     self.homes.insert(Home::Given, (id, class));
                 }
-                Input::Picture { place } => {
-                    let real = self.ty(Type::F32);
-                    let image = self.global(op::TYPE_IMAGE, &[real, 1, 0, 0, 0, 1, 0]);
+                Input::Picture { place } | Input::Shadow { place } | Input::Canvas { place } => {
+                    let image = self.image(*i);
                     let id = self.variable(CLASS_UNIFORM_CONSTANT, image);
                     self.bound(id, place);
                     self.pictures.insert(place, id);
+                    if matches!(i, Input::Canvas { .. }) {
+                        self.mark(id, &[DECORATE_NEVER_READ]);
+                        self.writes_pictures = true;
+                    }
                 }
                 _ => {}
             }
@@ -534,6 +546,12 @@ impl Writer<'_> {
             Stage::Fragment => self.color = self.face(CLASS_OUTPUT, four, DECORATE_LOCATION, 0),
             Stage::Kernel(_) => {}
         }
+    }
+
+    fn image(&mut self, i: Input) -> Id {
+        let real = self.ty(Type::F32);
+        let (depth, used) = (matches!(i, Input::Shadow { .. }) as u32, if matches!(i, Input::Canvas { .. }) { 2 } else { 1 });
+        self.global(op::TYPE_IMAGE, &[real, 1, depth, 0, 0, used, 0])
     }
 
     fn locals(&mut self) {
@@ -592,7 +610,7 @@ impl Writer<'_> {
     fn prologue(&mut self) {
         let s = self.s;
         let word = self.ty(Type::I32);
-        let mut pixel = 0;
+        let (mut pixel, mut spot) = (0, 0);
         for (v, i) in s.f.blocks[dream_ir::Function::ENTRY].params.iter().zip(&s.face.inputs) {
             if s.how[*v] != How::Input {
                 continue;
@@ -610,6 +628,12 @@ impl Writer<'_> {
                         self.index = self.make(op::I_ADD, word, &[x, down]);
                     }
                     self.index
+                }
+                Input::Column | Input::Row => {
+                    if spot == 0 {
+                        spot = self.builtin(BUILTIN_GLOBAL, Type::I32, 3);
+                    }
+                    self.make(op::COMPOSITE_EXTRACT, word, &[spot, matches!(i, Input::Row) as u32])
                 }
                 Input::Lane => self.builtin(BUILTIN_LANE, Type::I32, 1),
                 Input::Group => {
@@ -641,7 +665,7 @@ impl Writer<'_> {
                         self.make(op::LOAD, ty, &[at])
                     }
                 }
-                Input::Buffer { .. } | Input::Shared { .. } | Input::Given | Input::Picture { .. } => 0,
+                Input::Buffer { .. } | Input::Shared { .. } | Input::Given | Input::Picture { .. } | Input::Shadow { .. } | Input::Canvas { .. } => 0,
             };
             self.ids[v.0 as usize] = id;
         }
@@ -967,6 +991,45 @@ impl Writer<'_> {
             Inst::Call(..) if s.meets(&node.op) => {
                 let (group, how) = (self.word(2), self.word(0x108));
                 self.code(op::CONTROL_BARRIER, &[group, group, how]);
+                return Ok(());
+            }
+            Inst::Call(..) if s.called(&node.op) == Some("paint") => {
+                let mut args = vec![];
+                s.f.operands(&node.op, |v| args.push(v));
+                let (picture, _) = self.picture(args[0], &node.op)?;
+                let mut all = vec![];
+                for v in &args[1..] {
+                    all.push(self.value(*v)?);
+                }
+                let (two, four) = (self.vector(Type::I32, 2), self.vector(Type::F32, 4));
+                let at = self.make(op::COMPOSITE_CONSTRUCT, two, &all[..2]);
+                let color = self.make(op::COMPOSITE_CONSTRUCT, four, &all[2..]);
+                self.code(op::IMAGE_WRITE, &[picture, at, color]);
+                return Ok(());
+            }
+            Inst::Call(..) if matches!(s.called(&node.op), Some("compare" | "depth")) => {
+                if s.how[first] == How::Unused {
+                    return Ok(());
+                }
+                let mut args = vec![];
+                s.f.operands(&node.op, |v| args.push(v));
+                let (picture, image) = self.picture(args[0], &node.op)?;
+                let (x, y) = (self.value(args[1])?, self.value(args[2])?);
+                let id = if s.called(&node.op) == Some("depth") {
+                    let (two, four, zero) = (self.vector(Type::I32, 2), self.vector(Type::F32, 4), self.word(0));
+                    let at = self.make(op::COMPOSITE_CONSTRUCT, two, &[x, y]);
+                    let all = self.make(op::IMAGE_FETCH, four, &[picture, at, 2, zero]);
+                    self.make(op::COMPOSITE_EXTRACT, real, &[all, 0])
+                } else {
+                    let sampler = self.sampler(crate::text::SHADED);
+                    let both = self.global(op::TYPE_SAMPLED_IMAGE, &[image]);
+                    let both = self.make(op::SAMPLED_IMAGE, both, &[picture, sampler]);
+                    let two = self.vector(Type::F32, 2);
+                    let at = self.make(op::COMPOSITE_CONSTRUCT, two, &[x, y]);
+                    let (depth, zero) = (self.value(args[3])?, self.real(0));
+                    self.make(op::IMAGE_COMPARE_EXPLICIT_LOD, real, &[both, at, depth, 2, zero])
+                };
+                self.bind(first, id);
                 return Ok(());
             }
             Inst::Call(..) if node.count != 1 => return self.many(i),
@@ -1356,6 +1419,28 @@ impl Writer<'_> {
         self.make(op::SELECT, word, &[same, r, zero])
     }
 
+    fn picture(&mut self, v: Value, op: &Inst) -> Result<(Id, Id), Refusal> {
+        let s = self.s;
+        let Def::Param(_, k) = s.f.values[v].def else { return Err(no_such(op)) };
+        let i = s.face.inputs[k as usize];
+        let (Input::Picture { place } | Input::Shadow { place } | Input::Canvas { place }) = i else { return Err(no_such(op)) };
+        let image = self.image(i);
+        Ok((self.make(op::LOAD, image, &[self.pictures[&place]]), image))
+    }
+    fn sampler(&mut self, place: u32) -> Id {
+        let kind = self.global(op::TYPE_SAMPLER, &[]);
+        let id = match self.samplers.get(&place) {
+            Some(id) => *id,
+            None => {
+                let id = self.variable(CLASS_UNIFORM_CONSTANT, kind);
+                self.bound(id, place);
+                self.samplers.insert(place, id);
+                id
+            }
+        };
+        self.make(op::LOAD, kind, &[id])
+    }
+
     fn many(&mut self, i: InstId) -> Result<(), Refusal> {
         let s = self.s;
         let node = s.f.insts[i];
@@ -1365,30 +1450,17 @@ impl Writer<'_> {
         let mut args = vec![];
         s.f.operands(&node.op, |v| args.push(v));
         let name = s.called(&node.op).unwrap_or("").to_string();
-        let Def::Param(_, k) = s.f.values[args[0]].def else { return Err(no_such(&node.op)) };
-        let Input::Picture { place } = s.face.inputs[k as usize] else { return Err(no_such(&node.op)) };
         let real = self.ty(Type::F32);
-        let image = self.global(op::TYPE_IMAGE, &[real, 1, 0, 0, 0, 1, 0]);
         let four = self.vector(Type::F32, 4);
         let word = self.ty(Type::I32);
-        let picture = self.make(op::LOAD, image, &[self.pictures[&place]]);
+        let (picture, image) = self.picture(args[0], &node.op)?;
         let (all, one) = match &name[..] {
             "sample" => {
                 let Some(smooth) = s.f.as_iconst(args[3]).map(|k| k & 1 != 0) else {
                     return Err(Refusal { message: "chooses while it runs how a picture is read".into(), span: s.f.spans[i] });
                 };
-                let kind = self.global(op::TYPE_SAMPLER, &[]);
-                let sampler = match self.samplers.get(&smooth) {
-                    Some(id) => *id,
-                    None => {
-                        let id = self.variable(CLASS_UNIFORM_CONSTANT, kind);
-                        self.bound(id, if smooth { self.v.smooth } else { self.v.near });
-                        self.samplers.insert(smooth, id);
-                        id
-                    }
-                };
+                let sampler = self.sampler(if smooth { self.v.smooth } else { self.v.near });
                 let both = self.global(op::TYPE_SAMPLED_IMAGE, &[image]);
-                let sampler = self.make(op::LOAD, kind, &[sampler]);
                 let both = self.make(op::SAMPLED_IMAGE, both, &[picture, sampler]);
                 let (x, y) = (self.value(args[1])?, self.value(args[2])?);
                 let two = self.vector(Type::F32, 2);

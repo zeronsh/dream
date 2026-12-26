@@ -353,7 +353,7 @@ pub fn interface(ready: &Ready) -> Interface {
     let uses = ready.uses();
     let place = |place: usize, size| Input::Buffer { place: place as u32, access: if uses[place] == Some(Access::Shares) { Access::Shares } else { Access::Writes }, size };
     let size = SIZES[ready.function().insts.len() % SIZES.len()];
-    Interface { stage: Stage::Kernel(1), group: 0, inputs: vec![place(0, size), place(1, 8), Input::Given], outputs: vec![], given: if is_given(ready) { ALL_GIVEN as u32 } else { 0 }, given_at: 3, count_at: None, trouble: Some(2) }
+    Interface { stage: Stage::Kernel(1), down: 1, group: 0, inputs: vec![place(0, size), place(1, 8), Input::Given], outputs: vec![], given: if is_given(ready) { ALL_GIVEN as u32 } else { 0 }, given_at: 3, count_at: None, trouble: Some(2) }
 }
 
 pub struct Prepared {

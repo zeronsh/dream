@@ -50,6 +50,7 @@ struct Writer<'a> {
 pub const NEAR: u32 = 16;
 const GREATEST: &str = "0x1.fffffep+127f";
 pub const SMOOTH: u32 = 17;
+pub const SHADED: u32 = 22;
 const MOST_FORGOTTEN: u32 = 32;
 pub const MOST_GROUPS: u32 = 65535;
 
@@ -66,7 +67,7 @@ pub fn print(s: &Shader, to: Tongue, name: &str) -> Result<String, Refusal> {
             next += 1;
         }
     }
-    let mut w = Writer { s, to, out: String::new(), names, lanes: if to == Metal { carried_together(s) } else { Default::default() }, needs_product: false, needs_odd: false, needs_never: false, needs_quotients: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), turns: vec![], hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() } };
+    let mut w = Writer { s, to, out: String::new(), names, lanes: if to == Metal { carried_together(s) } else { Default::default() }, needs_product: false, needs_odd: false, turns: vec![], needs_never: false, needs_quotients: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() } };
     w.body()?;
     let body = std::mem::take(&mut w.out);
     w.head(name);
@@ -220,7 +221,6 @@ impl Writer<'_> {
         let mut entry: Vec<String> = vec![];
         let mut shared = vec![];
         let group = s.face.group;
-        let mut pictures = vec![];
         for i in &s.face.inputs {
             match i {
                 Input::Buffer { place, access, .. } => {
@@ -250,12 +250,16 @@ impl Writer<'_> {
                         shared.push(format!("  threadgroup {} w{place}[{n}];\n", if *access == Access::Shares { "atomic_uint" } else { &plain }));
                     }
                 }
-                Input::Picture { place } => {
-                    pictures.push(*place);
+                Input::Picture { place } | Input::Shadow { place } | Input::Canvas { place } => {
+                    let (wgsl, metal) = match i {
+                        Input::Shadow { .. } => ("texture_depth_2d", "depth2d<float>"),
+                        Input::Canvas { .. } => ("texture_storage_2d<rgba8unorm, write>", "texture2d<float, access::write>"),
+                        _ => ("texture_2d<f32>", "texture2d<float>"),
+                    };
                     if to == Wgsl {
-                        _ = writeln!(o, "@group({group}) @binding({place}) var p{place}: texture_2d<f32>;");
+                        _ = writeln!(o, "@group({group}) @binding({place}) var p{place}: {wgsl};");
                     } else {
-                        entry.push(format!("texture2d<float> p{place} [[texture({place})]]"));
+                        entry.push(format!("{metal} p{place} [[texture({place})]]"));
                     }
                 }
                 _ => {}
@@ -312,7 +316,10 @@ impl Writer<'_> {
         builtin(Input::Vertex, "@builtin(vertex_index) vertex: u32", "uint vertex_ [[vertex_id]]", &mut entry);
         builtin(Input::Instance, "@builtin(instance_index) instance: u32", "uint instance [[instance_id]]", &mut entry);
         builtin(Input::Front, "@builtin(front_facing) front: bool", "bool front [[front_facing]]", &mut entry);
-        if has(Input::Index) || is_told && matches!(s.face.stage, Stage::Kernel(_)) {
+        let by_spot = s.face.inputs.contains(&Input::Column);
+        if by_spot {
+            entry.push(if to == Wgsl { "@builtin(global_invocation_id) id: vec3<u32>".into() } else { "uint2 id [[thread_position_in_grid]]".into() });
+        } else if has(Input::Index) || is_told && matches!(s.face.stage, Stage::Kernel(_)) {
             entry.push(if to == Wgsl { "@builtin(global_invocation_id) id: vec3<u32>".into() } else { "uint index [[thread_position_in_grid]]".into() });
         }
         if has(Input::Group) || self.needs_group {
@@ -323,8 +330,8 @@ impl Writer<'_> {
         match (to, s.face.stage) {
             (Wgsl, Stage::Kernel(n)) => {
                 o.push_str("override whole: bool = false;\n");
-                _ = writeln!(o, "@compute @workgroup_size({n})\nfn {name_of}({entry}) {{");
-                if has(Input::Index) || is_told {
+                _ = writeln!(o, "@compute @workgroup_size({n}{})\nfn {name_of}({entry}) {{", if s.face.down > 1 { format!(", {}", s.face.down) } else { String::new() });
+                if !by_spot && (has(Input::Index) || is_told) {
                     _ = writeln!(o, "  let index = id.x + id.y * {}u;", n * MOST_GROUPS);
                 }
             }
@@ -612,6 +619,7 @@ impl Writer<'_> {
     fn never(&self) -> &'static str {
         match self.s.face.stage {
             Stage::Kernel(_) if self.asks_by_group() => "(group == 4294967295u)",
+            Stage::Kernel(_) if self.s.face.inputs.contains(&Input::Column) => "(id.x == 4294967295u)",
             Stage::Kernel(_) => "(index == 4294967295u)",
             Stage::Vertex => "(vertex_ == 4294967295u)",
             Stage::Fragment => "(seen.at.x == -1.0f)",
@@ -624,6 +632,8 @@ impl Writer<'_> {
                 let Def::Param(_, k) = self.s.f.values[v].def else { unreachable!() };
                 Ok(match self.s.face.inputs[k as usize] {
                     Input::Index => "index".into(),
+                    Input::Column => "id.x".into(),
+                    Input::Row => "id.y".into(),
                     Input::Group => "group".into(),
                     Input::Lane => "lane".into(),
                     Input::Vertex => if self.to == Wgsl { "vertex".into() } else { "vertex_".into() },
@@ -634,7 +644,7 @@ impl Writer<'_> {
                         let l = self.s.seen_in.iter().find(|l| l.location == location).unwrap();
                         if l.parts == 1 { format!("seen.l{location}") } else { format!("seen.l{location}.{}", letters(part as usize)) }
                     }
-                    Input::Picture { place } => format!("p{place}"),
+                    Input::Picture { place } | Input::Shadow { place } | Input::Canvas { place } => format!("p{place}"),
                     Input::Buffer { .. } | Input::Shared { .. } | Input::Given => return Err(no_such(&Inst::Nop)),
                 })
             }
@@ -739,6 +749,20 @@ impl Writer<'_> {
             }
             Inst::Call(..) if s.meets(&node.op) => {
                 self.line(if self.to == Wgsl { "workgroupBarrier();" } else { "threadgroup_barrier(mem_flags::mem_threadgroup);" });
+                return Ok(());
+            }
+            Inst::Call(..) if s.called(&node.op) == Some("paint") => {
+                let mut args = vec![];
+                s.f.operands(&node.op, |v| args.push(v));
+                let mut a = vec![];
+                for v in args {
+                    a.push(self.value(v, LOOSE)?);
+                }
+                let (at, color) = (format!("{}, {}", a[1], a[2]), a[3..].join(", "));
+                self.line(&match self.to {
+                    Wgsl => format!("textureStore({}, vec2<u32>({at}), vec4<f32>({color}));", a[0]),
+                    Metal => format!("{}.write(float4({color}), uint2({at}));", a[0]),
+                });
                 return Ok(());
             }
             Inst::Call(..) if node.count != 1 => {
@@ -1258,6 +1282,20 @@ impl Writer<'_> {
                 let mut args = vec![];
                 s.f.operands(&node.op, |v| args.push(v));
                 let name = s.called(&node.op).unwrap_or("").to_string();
+                if matches!(&name[..], "compare" | "depth") {
+                    let mut a = vec![];
+                    for v in &args {
+                        a.push(self.value(*v, LOOSE)?);
+                    }
+                    return Ok(whole(
+                        match (&name[..], self.to) {
+                            ("depth", Wgsl) => format!("textureLoad({}, vec2<u32>({}, {}), 0)", a[0], a[1], a[2]),
+                            ("depth", Metal) => format!("{}.read(uint2({}, {}))", a[0], a[1], a[2]),
+                            (_, Wgsl) => format!("textureSampleCompareLevel({}, shaded, vec2<f32>({}, {}), {})", a[0], a[1], a[2], a[3]),
+                            (_, Metal) => format!("{}.sample_compare(sampler(filter::linear, address::clamp_to_edge, compare_func::less_equal), float2({}, {}), {}, level(0.0f))", a[0], a[1], a[2], a[3]),
+                        },
+                    ));
+                }
                 match (&name[..], self.to) {
                     ("dfdx", Wgsl) => self.call("dpdx", &args)?,
                     ("dfdy", Wgsl) => self.call("dpdy", &args)?,
@@ -1292,7 +1330,7 @@ impl Writer<'_> {
             (Some("size"), Metal) => format!("uint2({0}.get_width(), {0}.get_height())", a[0]),
             (Some("sample"), _) if s.f.as_iconst(args[3]).is_none() => return Err(Refusal { message: "chooses while it runs how a picture is read".into(), span: s.f.spans[i] }),
             (Some("sample"), Wgsl) => format!("textureSampleLevel({}, {}, vec2<f32>({}, {}), 0.0)", a[0], self.sampler(args[3]), a[1], a[2]),
-            (Some("sample"), Metal) => format!("{}.sample({}, float2({}, {}))", a[0], self.sampler(args[3]), a[1], a[2]),
+            (Some("sample"), Metal) => format!("{}.sample({}, float2({}, {}), level(0.0f))", a[0], self.sampler(args[3]), a[1], a[2]),
             _ => return Err(no_such(&op)),
         })
     }
@@ -1304,6 +1342,9 @@ impl Writer<'_> {
             if f.blocks.iter().flat_map(|b| &b.insts).any(uses) {
                 _ = writeln!(out, "@group({}) @binding({place}) var {name}: sampler;", self.s.face.group);
             }
+        }
+        if f.blocks.iter().flat_map(|b| &b.insts).any(|i| self.s.called(&f.insts[*i].op) == Some("compare")) {
+            _ = writeln!(out, "@group({}) @binding({SHADED}) var shaded: sampler_comparison;", self.s.face.group);
         }
         out
     }

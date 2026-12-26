@@ -1,0 +1,31 @@
+error[E0311]: write `@shader.kernel(8, 8)`: how many pixels a graphics card starts together, across and down, 256 at most
+ --> tests/fail/kernels_for_pixels_refused.dream:4:16
+  |
+4 | @shader.kernel(32, 16)
+  |                ^^
+
+error[E0311]: write `@shader.kernel(8, 8)`: how many pixels a graphics card starts together, across and down, 256 at most
+ --> tests/fail/kernels_for_pixels_refused.dream:7:16
+  |
+7 | @shader.kernel(0, 8)
+  |                ^
+
+error[E0311]: a kernel for pixels returns their color, `-> [f32; 4]` or `-> [f32; 3]`, or `-> [f32; 4]?` where `None` leaves the pixel as it is
+  --> tests/fail/kernels_for_pixels_refused.dream:11:4
+   |
+11 | fn colorless(at: Spot, all: [u32]) {}
+   |    ^^^^^^^^^
+
+error[E0311]: a kernel for pixels changes nothing but the color it returns
+  --> tests/fail/kernels_for_pixels_refused.dream:14:26
+   |
+14 | fn changes(at: Spot, mut all: [u32]) -> [f32; 4] {
+   |                          ^^^
+
+error[E0311]: `Draws` are changed through their method `take`: take them without `mut`
+  --> tests/fail/kernels_for_pixels_refused.dream:20:31
+   |
+20 | fn counted(at: shader.At, mut draws: Draws, mut here: u32) { here = draws.take(0) }
+   |                               ^^^^^
+
+5 errors; `dream explain E0311` tells more

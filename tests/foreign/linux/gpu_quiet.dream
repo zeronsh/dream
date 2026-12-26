@@ -1,0 +1,213 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Corner, Draws, Placed}
+use gpu.Mesh
+use gpu.vulkan.{Buffer, Gpu}
+
+@ordered
+struct Plan { numbers: [u32; 80], first: u32 }
+
+@shader.kernel(64)
+fn picked(at: At, mut here: u32, by: [u32], plan: Plan) {
+    here = here / by[at.index as usize % by.len()] + plan.numbers[(at.index + plan.first) as usize % 80]
+}
+
+@shader.kernel(4)
+fn turned(at: At, mut here: u32, from: [u32], by: u32, draws: Draws) {
+    here = from[(at.index + by) as usize % 6]
+    if at.index == 0 { let _ = draws.take(0) }
+}
+
+@ordered
+struct Shades { all: [[f32; 4]; 12], at: [f32; 2] }
+
+@shader.vertex
+fn placed(c: Corner, corners: [[f32; 2]], shades: Shades, depth: f32) -> Placed<[f32; 4]> {
+    let at = corners[c.vertex]
+    Placed { at: [at.x, at.y, depth, 1.0], seen: shades.all[c.vertex % 12] }
+}
+
+@shader.fragment
+fn shaded(seen: [f32; 4], shades: Shades, which: u32) -> [f32; 4] {
+    seen + shades.all[which as usize % 12]
+}
+
+@shader.kernel(4)
+fn grown(at: At, mut here: u32, by: u32) { here = here * 3 + by }
+
+@shader.kernel(4)
+fn mixed(at: At, mut here: u32, all: [u32; 25]) { here = here + all[(at.index + 18) as usize % 25] }
+
+@shader.fragment
+fn tinted(seen: [f32; 4], color: [f32; 4]) -> [f32; 4] { color }
+
+fn plan_of(k: u32) -> Plan {
+    var numbers = [0u32; 80]
+    for i in 0..80usize { numbers[i] = i as u32 * 3 + k }
+    Plan { numbers, first: k }
+}
+
+fn wanted(at: usize, was: u32, k: u32) -> u32 {
+    was / (at as u32 % 3 + 1) + (at as u32 + k) % 80 * 3 + k
+}
+
+fn numbers(gpu: Gpu) -> usize
+    needs Foreign, Alloc
+{
+    var some = gpu.zeros<u32>(200)
+    defer some.close()
+    var known: Vec<u32> = [0; 200]
+    var got: Vec<u32> = [0; 200]
+    var wrong = 0
+    for k in 0..90u32 {
+        gpu.run(picked.with(mut some, [1u32, 2, 3], plan_of(k)))
+        for i in 0..200usize { known[i] = wanted(i, known[i], k) }
+        if k == 40 {
+            known.fill(5)
+            gpu.write(mut some, known)
+        }
+        if k % 37 == 5 || k > 80 {
+            gpu.read(some, mut got)
+            if got != known { wrong += 1 }
+        }
+        if k % 29 == 3 { gpu.wait() }
+    }
+    wrong
+}
+
+fn beside(gpu: Gpu) -> usize
+    needs Foreign, Alloc
+{
+    var one = gpu.zeros<u32>(200)
+    defer one.close()
+    var other = gpu.zeros<u32>(200)
+    defer other.close()
+    var got: Vec<u32> = [0; 200]
+    var wrong = 0
+    for k in 0..40u32 {
+        var first = gpu.begin().compute()
+        first.run(picked.with(mut one, [1u32, 2, 3], plan_of(k)))
+        var second = gpu.begin().compute()
+        second.run(picked.with(mut other, [1u32, 2, 3], plan_of(k + 1)))
+        first.end().send()
+        second.end().send()
+        if k % 7 != 6 { continue }
+        for (b, more) in [(0, 0u32), (1, 1)] {
+            if b == 0 { gpu.read(one, mut got) } else { gpu.read(other, mut got) }
+            for i in 0..200usize {
+                var was = 0u32
+                for j in 0..k + 1 { was = wanted(i, was, j + more) }
+                if got[i] != was { wrong += 1 }
+            }
+        }
+    }
+    wrong
+}
+
+fn pictures(gpu: Gpu) -> usize
+    needs Foreign, Alloc
+{
+    let corners = gpu.buffer([
+        [-1.0f32, -1.0],
+        [1.0, -1.0],
+        [-1.0, 1.0],
+        [1.0, 1.0],
+        [-1.0, 1.0],
+        [1.0, -1.0]
+    ])
+    defer corners.close()
+    let order = gpu.buffer([0u32, 1, 2, 3, 4, 5])
+    defer order.close()
+    var turning = gpu.zeros<u32>(6)
+    defer turning.close()
+    var draws = gpu.draws([Mesh { first: 0, count: 6 }])
+    defer draws.close()
+    let picture = gpu.texture(16, 16)
+    defer picture.close()
+    let depths = gpu.texture(16, 16, Deep)
+    defer depths.close()
+    var wrong = 0
+    for k in 0..24u32 {
+        var shades = Shades { all: [[0.0; 4]; 12], at: [0.0; 2] }
+        shades.all[k as usize % 6 + 6] = [0.0, 1.0, 0.0, 1.0]
+        var work = gpu.begin().compute()
+        work.clear(mut draws)
+        work.run(turned.with(mut turning, order, k * 3, mut draws))
+        var pass = work.end().draw_with(picture, depths, Some([0.0; 4]), keeps_depth: false)
+        pass.paint(
+            placed.with(corners, shades, 0.5),
+            shaded.with(shades, if k % 2 == 0 { k % 6 + 6 } else { 0 }),
+            3
+        )
+        if k % 3 != 0 {
+            pass.paint_meshes(
+                placed.with(corners, shades, 0.75),
+                shaded.with(shades, k % 6 + 6),
+                turning,
+                draws
+            )
+        }
+        pass.end().send()
+        let got = gpu.read_texture(picture)
+        let (low, high) = (got[(16 * 14 + 1) * 4 + 1], got[(16 + 14) * 4 + 1])
+        let first = if k % 2 == 0 { 255u8 } else { 0 }
+        let second = if k % 3 != 0 { 255u8 } else { 0 }
+        if low != first || high != second { wrong += 1 }
+    }
+    wrong
+}
+
+fn values(gpu: Gpu) -> usize
+    needs Foreign, Alloc
+{
+    let corners = gpu.buffer([[-1.0f32, -1.0], [3.0, -1.0], [-1.0, 3.0]])
+    defer corners.close()
+    var some = gpu.zeros<u32>(5)
+    defer some.close()
+    let pictures = [gpu.texture(2, 2), gpu.texture(2, 2)]
+    var known = [0u32; 5]
+    let shades = Shades { all: [[0.0; 4]; 12], at: [0.0; 2] }
+    let color = [0.2f32, 0.4, 0.6, 1.0]
+    var wrong = 0
+    for turn in 0..3u32 {
+        var numbers = [7u32; 25]
+        for i in 0..25usize { numbers[i] = i as u32 * 5 + turn }
+        var commands = gpu.begin()
+        for p in pictures {
+            var work = (move commands).compute()
+            for by in [1u32, 1, 2, 1, 2, 2] {
+                work.run(grown.with(mut some, by))
+                for i in 0..5usize { known[i] = known[i] * 3 + by }
+            }
+            work.run(mixed.with(mut some, numbers))
+            work.run(mixed.with(mut some, numbers))
+            work.run(grown.with(mut some, 2))
+            for i in 0..5usize { known[i] = (known[i] + numbers[(i + 18) % 25] * 2) * 3 + 2 }
+            var pass = work.end().draw(p, Some([0.0; 4]))
+            pass.paint(placed.with(corners, shades, 0.5), tinted.with(color), 3)
+            commands = pass.end()
+        }
+        (move commands).send()
+        var got = [0u32; 5]
+        gpu.read(some, mut got)
+        if got != known { wrong += 1 }
+        for p in pictures {
+            if gpu.read_texture(p)[..4] != [153u8, 102, 51, 255] { wrong += 1 }
+        }
+        known.fill(turn)
+        gpu.write(mut some, known)
+    }
+    for p in move pictures { (move p).close() }
+    wrong
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    Out.println("{numbers(gpu)} readings, {beside(gpu)} numbers of lists side by side, {pictures(gpu)} pictures, {values(gpu)} values are wrong")
+}

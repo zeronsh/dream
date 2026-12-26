@@ -1,7 +1,8 @@
 @trusted
 
 use std.c.{CStr, Foreign, Function}
-use std.intrinsics.int_to_ptr
+use std.intrinsics.{addr_of, int_to_ptr, on_android, size_of}
+use std.rt.panic
 
 pub const VK_ACCESS_2_HOST_READ_BIT: u64 = 8192
 pub const VK_ACCESS_2_MEMORY_READ_BIT: u64 = 32768
@@ -37,6 +38,7 @@ pub const VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME: CStr = "VK_EXT_external
 pub const VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME: CStr = "VK_EXT_external_memory_host"
 pub const VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME: CStr = "VK_EXT_image_drm_format_modifier"
 pub const VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME: CStr = "VK_EXT_queue_family_foreign"
+pub const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2: i32 = 1000059001
 pub const VK_FILTER_LINEAR: i32 = 1
 pub const VK_FILTER_NEAREST: i32 = 0
 pub const VK_FORMAT_B8G8R8A8_UNORM: i32 = 44
@@ -65,6 +67,7 @@ pub const VK_MEMORY_PROPERTY_HOST_CACHED_BIT: u32 = 8
 pub const VK_MEMORY_PROPERTY_HOST_COHERENT_BIT: u32 = 4
 pub const VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT: u32 = 2
 pub const VK_PHYSICAL_DEVICE_TYPE_CPU: i32 = 4
+pub const VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: i32 = 1
 pub const VK_PIPELINE_BIND_POINT_COMPUTE: i32 = 1
 pub const VK_PIPELINE_BIND_POINT_GRAPHICS: i32 = 0
 pub const VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT: u64 = 65536
@@ -81,6 +84,52 @@ pub const VK_SEMAPHORE_IMPORT_TEMPORARY_BIT: u32 = 1
 pub const VK_SHADER_STAGE_COMPUTE_BIT: u32 = 32
 pub const VK_SHADER_STAGE_FRAGMENT_BIT: u32 = 16
 pub const VK_SHADER_STAGE_VERTEX_BIT: u32 = 1
+
+pub const VK_ACCESS_2_SHADER_STORAGE_READ_BIT: u64 = 8589934592
+pub const VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT: u64 = 17179869184
+pub const VK_ACCESS_2_SHADER_SAMPLED_READ_BIT: u64 = 4294967296
+pub const VK_ACCESS_2_UNIFORM_READ_BIT: u64 = 8
+pub const VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT: u64 = 1
+pub const VK_ACCESS_2_INDEX_READ_BIT: u64 = 2
+pub const VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT: u64 = 128
+pub const VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT: u64 = 256
+pub const VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT: u64 = 512
+pub const VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT: u64 = 1024
+pub const VK_ACCESS_2_TRANSFER_READ_BIT: u64 = 2048
+pub const VK_ACCESS_2_TRANSFER_WRITE_BIT: u64 = 4096
+pub const VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT: u64 = 2048
+pub const VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT: u64 = 8
+pub const VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT: u64 = 128
+pub const VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT: u64 = 1024
+pub const VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT: u64 = 256
+pub const VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT: u64 = 512
+pub const VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT: u64 = 2
+pub const VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT: u64 = 68719476736
+pub const VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT: u64 = 4096
+pub const VK_PIPELINE_STAGE_2_NONE: u64 = 0
+pub const VK_FORMAT_R16G16B16A16_SFLOAT: i32 = 97
+pub const VK_FORMAT_D32_SFLOAT: i32 = 126
+pub const VK_IMAGE_ASPECT_DEPTH_BIT: u32 = 2
+pub const VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT: u32 = 32
+pub const VK_BUFFER_USAGE_INDEX_BUFFER_BIT: u32 = 64
+pub const VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT: u32 = 16
+pub const VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: i32 = 6
+pub const VK_COMPARE_OP_LESS: i32 = 1
+pub const VK_COMPARE_OP_LESS_OR_EQUAL: i32 = 3
+pub const VK_COMPARE_OP_ALWAYS: i32 = 7
+pub const VK_CULL_MODE_BACK_BIT: u32 = 2
+pub const VK_FRONT_FACE_COUNTER_CLOCKWISE: i32 = 0
+pub const VK_FRONT_FACE_CLOCKWISE: i32 = 1
+pub const VK_INDEX_TYPE_UINT32: i32 = 1
+pub const VK_QUERY_TYPE_TIMESTAMP: i32 = 2
+pub const VK_QUERY_RESULT_64_BIT: u32 = 1
+pub const VK_QUERY_RESULT_WITH_AVAILABILITY_BIT: u32 = 4
+pub const VK_NOT_READY: i32 = 1
+pub const VK_ERROR_OUT_OF_DEVICE_MEMORY: i32 = -2
+pub const VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR: u32 = 1
+pub const VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME: CStr = "VK_KHR_push_descriptor"
+pub const VK_ATTACHMENT_STORE_OP_DONT_CARE: i32 = 1
+pub const VK_ATTACHMENT_LOAD_OP_DONT_CARE: i32 = 2
 
 @derive(Eq, Debug)
 pub foreign struct VkBuffer { at: u64 = 0 }
@@ -983,7 +1032,7 @@ pub foreign struct VkPhysicalDeviceProperties {
 }
 
 pub foreign struct VkPhysicalDeviceProperties2 {
-    sType: i32 = 1000059001
+    sType: i32 = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2
     pNext: usize = 0
     properties: VkPhysicalDeviceProperties = VkPhysicalDeviceProperties {}
 }
@@ -1008,6 +1057,12 @@ pub foreign struct VkPhysicalDeviceFloatControlsProperties {
     shaderRoundingModeRTZFloat16: u32 = 0
     shaderRoundingModeRTZFloat32: u32 = 0
     shaderRoundingModeRTZFloat64: u32 = 0
+}
+
+pub foreign struct VkPhysicalDeviceUniformBufferStandardLayoutFeatures {
+    sType: i32 = 1000253000
+    pNext: usize = 0
+    uniformBufferStandardLayout: u32 = 0
 }
 
 pub foreign struct VkPhysicalDeviceVulkan13Features {
@@ -1198,6 +1253,37 @@ pub foreign struct VkCopyDescriptorSet {
     descriptorCount: u32 = 0
 }
 
+@derive(Eq, Debug)
+pub foreign struct VkQueryPool { at: u64 = 0 }
+
+pub foreign struct VkBufferCopy {
+    srcOffset: u64 = 0
+    dstOffset: u64 = 0
+    size: u64 = 0
+}
+
+pub foreign struct VkClearDepthStencilValue {
+    depth: f32 = 0.0
+    stencil: u32 = 0
+}
+
+pub foreign struct VkQueryPoolCreateInfo {
+    sType: i32 = 11
+    pNext: usize = 0
+    flags: u32 = 0
+    queryType: i32 = 0
+    queryCount: u32 = 0
+    pipelineStatistics: u32 = 0
+}
+
+pub foreign struct VkPipelineCacheCreateInfo {
+    sType: i32 = 17
+    pNext: usize = 0
+    flags: u32 = 0
+    initialDataSize: usize = 0
+    pInitialData: usize = 0
+}
+
 pub struct Calls {
     vkAllocateCommandBuffers: Function<(VkDevice, ptr<VkCommandBufferAllocateInfo>, ptr<VkCommandBuffer>), i32>
     vkAllocateDescriptorSets: Function<(VkDevice, ptr<VkDescriptorSetAllocateInfo>, ptr<VkDescriptorSet>), i32>
@@ -1207,18 +1293,29 @@ pub struct Calls {
     vkBindImageMemory: Function<(VkDevice, VkImage, VkDeviceMemory, u64), i32>
     vkCmdBeginRendering: Function<(VkCommandBuffer, ptr<VkRenderingInfo>), ()>
     vkCmdBindDescriptorSets: Function<(VkCommandBuffer, i32, VkPipelineLayout, u32, u32, ptr<VkDescriptorSet>, u32, usize), ()>
+    vkCmdBindIndexBuffer: Function<(VkCommandBuffer, VkBuffer, u64, i32), ()>
     vkCmdBindPipeline: Function<(VkCommandBuffer, i32, VkPipeline), ()>
     vkCmdClearColorImage: Function<(VkCommandBuffer, VkImage, i32, ptr<VkClearColorValue>, u32, ptr<VkImageSubresourceRange>), ()>
+    vkCmdClearDepthStencilImage: Function<(VkCommandBuffer, VkImage, i32, ptr<VkClearDepthStencilValue>, u32, ptr<VkImageSubresourceRange>), ()>
+    vkCmdCopyBuffer: Function<(VkCommandBuffer, VkBuffer, VkBuffer, u32, ptr<VkBufferCopy>), ()>
     vkCmdCopyBufferToImage: Function<(VkCommandBuffer, VkBuffer, VkImage, i32, u32, ptr<VkBufferImageCopy>), ()>
     vkCmdCopyImageToBuffer: Function<(VkCommandBuffer, VkImage, i32, VkBuffer, u32, ptr<VkBufferImageCopy>), ()>
     vkCmdDispatch: Function<(VkCommandBuffer, u32, u32, u32), ()>
+    vkCmdDispatchIndirect: Function<(VkCommandBuffer, VkBuffer, u64), ()>
     vkCmdDraw: Function<(VkCommandBuffer, u32, u32, u32, u32), ()>
+    vkCmdDrawIndexed: Function<(VkCommandBuffer, u32, u32, u32, i32, u32), ()>
+    vkCmdDrawIndexedIndirect: Function<(VkCommandBuffer, VkBuffer, u64, u32, u32), ()>
+    vkCmdDrawIndirect: Function<(VkCommandBuffer, VkBuffer, u64, u32, u32), ()>
     vkCmdEndRendering: Function<(VkCommandBuffer,), ()>
+    vkCmdFillBuffer: Function<(VkCommandBuffer, VkBuffer, u64, u64, u32), ()>
     vkCmdPipelineBarrier2: Function<(VkCommandBuffer, ptr<VkDependencyInfo>), ()>
     vkCmdPushConstants: Function<(VkCommandBuffer, VkPipelineLayout, u32, u32, u32, ptr<u8>), ()>
+    vkCmdPushDescriptorSetKHR: Function<(VkCommandBuffer, i32, VkPipelineLayout, u32, u32, ptr<VkWriteDescriptorSet>), ()>
+    vkCmdResetQueryPool: Function<(VkCommandBuffer, VkQueryPool, u32, u32), ()>
     vkCmdSetPrimitiveTopology: Function<(VkCommandBuffer, i32), ()>
     vkCmdSetScissor: Function<(VkCommandBuffer, u32, u32, ptr<VkRect2D>), ()>
     vkCmdSetViewport: Function<(VkCommandBuffer, u32, u32, ptr<VkViewport>), ()>
+    vkCmdWriteTimestamp2: Function<(VkCommandBuffer, u64, VkQueryPool, u32), ()>
     vkCreateBuffer: Function<(VkDevice, ptr<VkBufferCreateInfo>, usize, ptr<VkBuffer>), i32>
     vkCreateCommandPool: Function<(VkDevice, ptr<VkCommandPoolCreateInfo>, usize, ptr<VkCommandPool>), i32>
     vkCreateComputePipelines: Function<(VkDevice, VkPipelineCache, u32, ptr<VkComputePipelineCreateInfo>, usize, ptr<VkPipeline>), i32>
@@ -1230,7 +1327,9 @@ pub struct Calls {
     vkCreateImage: Function<(VkDevice, ptr<VkImageCreateInfo>, usize, ptr<VkImage>), i32>
     vkCreateImageView: Function<(VkDevice, ptr<VkImageViewCreateInfo>, usize, ptr<VkImageView>), i32>
     vkCreateInstance: Function<(ptr<VkInstanceCreateInfo>, usize, ptr<VkInstance>), i32>
+    vkCreatePipelineCache: Function<(VkDevice, ptr<VkPipelineCacheCreateInfo>, usize, ptr<VkPipelineCache>), i32>
     vkCreatePipelineLayout: Function<(VkDevice, ptr<VkPipelineLayoutCreateInfo>, usize, ptr<VkPipelineLayout>), i32>
+    vkCreateQueryPool: Function<(VkDevice, ptr<VkQueryPoolCreateInfo>, usize, ptr<VkQueryPool>), i32>
     vkCreateSampler: Function<(VkDevice, ptr<VkSamplerCreateInfo>, usize, ptr<VkSampler>), i32>
     vkCreateSemaphore: Function<(VkDevice, ptr<VkSemaphoreCreateInfo>, usize, ptr<VkSemaphore>), i32>
     vkCreateShaderModule: Function<(VkDevice, ptr<VkShaderModuleCreateInfo>, usize, ptr<VkShaderModule>), i32>
@@ -1244,7 +1343,9 @@ pub struct Calls {
     vkDestroyImageView: Function<(VkDevice, VkImageView, usize), ()>
     vkDestroyInstance: Function<(VkInstance, usize), ()>
     vkDestroyPipeline: Function<(VkDevice, VkPipeline, usize), ()>
+    vkDestroyPipelineCache: Function<(VkDevice, VkPipelineCache, usize), ()>
     vkDestroyPipelineLayout: Function<(VkDevice, VkPipelineLayout, usize), ()>
+    vkDestroyQueryPool: Function<(VkDevice, VkQueryPool, usize), ()>
     vkDestroySampler: Function<(VkDevice, VkSampler, usize), ()>
     vkDestroySemaphore: Function<(VkDevice, VkSemaphore, usize), ()>
     vkDestroyShaderModule: Function<(VkDevice, VkShaderModule, usize), ()>
@@ -1255,6 +1356,7 @@ pub struct Calls {
     vkGetAndroidHardwareBufferPropertiesANDROID: Function<(VkDevice, usize, ptr<VkAndroidHardwareBufferPropertiesANDROID>), i32>
     vkGetBufferMemoryRequirements: Function<(VkDevice, VkBuffer, ptr<VkMemoryRequirements>), ()>
     vkGetDeviceQueue: Function<(VkDevice, u32, u32, ptr<VkQueue>), ()>
+    vkGetFenceStatus: Function<(VkDevice, VkFence), i32>
     vkGetImageDrmFormatModifierPropertiesEXT: Function<(VkDevice, VkImage, ptr<VkImageDrmFormatModifierPropertiesEXT>), i32>
     vkGetImageMemoryRequirements: Function<(VkDevice, VkImage, ptr<VkMemoryRequirements>), ()>
     vkGetImageSubresourceLayout: Function<(VkDevice, VkImage, ptr<VkImageSubresource>, ptr<VkSubresourceLayout>), ()>
@@ -1263,9 +1365,9 @@ pub struct Calls {
     vkGetPhysicalDeviceFeatures: Function<(VkPhysicalDevice, ptr<VkPhysicalDeviceFeatures>), ()>
     vkGetPhysicalDeviceFormatProperties2: Function<(VkPhysicalDevice, i32, ptr<VkFormatProperties2>), ()>
     vkGetPhysicalDeviceMemoryProperties: Function<(VkPhysicalDevice, ptr<VkPhysicalDeviceMemoryProperties>), ()>
-    vkGetPhysicalDeviceProperties: Function<(VkPhysicalDevice, ptr<VkPhysicalDeviceProperties>), ()>
     vkGetPhysicalDeviceProperties2: Function<(VkPhysicalDevice, ptr<VkPhysicalDeviceProperties2>), ()>
     vkGetPhysicalDeviceQueueFamilyProperties: Function<(VkPhysicalDevice, ptr<u32>, usize), ()>
+    vkGetQueryPoolResults: Function<(VkDevice, VkQueryPool, u32, u32, usize, ptr<u8>, u64, u32), i32>
     vkGetSemaphoreFdKHR: Function<(VkDevice, ptr<VkSemaphoreGetFdInfoKHR>, ptr<i32>), i32>
     vkImportSemaphoreFdKHR: Function<(VkDevice, ptr<VkImportSemaphoreFdInfoKHR>), i32>
     vkMapMemory: Function<(VkDevice, VkDeviceMemory, u64, u64, u32, ptr<ptr<u8>>), i32>
@@ -1279,13 +1381,19 @@ pub struct Calls {
 
 pub type Finder = Function<(usize, CStr), usize>
 
-fn none<A, R>() -> Function<A, R> { Function.at(int_to_ptr<u8>(1)) }
+const CALLS: usize = 92
 
 fn called<A, R>(find: Finder, of: usize, name: CStr) -> Function<A, R>
     needs Foreign
 {
-    let at = find.call((of, name))
-    Function.at(int_to_ptr<u8>(if at == 0 { 1 } else { at }))
+    Function.at(int_to_ptr<u8>(place_of(find, of, name)))
+}
+
+@noinline
+fn place_of(find: Finder, of: usize, name: CStr) -> usize
+    needs Foreign
+{
+    max(find.call((of, name)), 1)
 }
 
 fn is_there<A, R>(function: Function<A, R>) -> bool { function.address() != 1 }
@@ -1300,200 +1408,118 @@ impl Calls {
     pub fn new(find: Finder) -> Calls
         needs Foreign
     {
-        Calls {
-            vkAllocateCommandBuffers: none(),
-            vkAllocateDescriptorSets: none(),
-            vkAllocateMemory: none(),
-            vkBeginCommandBuffer: none(),
-            vkBindBufferMemory: none(),
-            vkBindImageMemory: none(),
-            vkCmdBeginRendering: none(),
-            vkCmdBindDescriptorSets: none(),
-            vkCmdBindPipeline: none(),
-            vkCmdClearColorImage: none(),
-            vkCmdCopyBufferToImage: none(),
-            vkCmdCopyImageToBuffer: none(),
-            vkCmdDispatch: none(),
-            vkCmdDraw: none(),
-            vkCmdEndRendering: none(),
-            vkCmdPipelineBarrier2: none(),
-            vkCmdPushConstants: none(),
-            vkCmdSetPrimitiveTopology: none(),
-            vkCmdSetScissor: none(),
-            vkCmdSetViewport: none(),
-            vkCreateBuffer: none(),
-            vkCreateCommandPool: none(),
-            vkCreateComputePipelines: none(),
-            vkCreateDescriptorPool: none(),
-            vkCreateDescriptorSetLayout: none(),
-            vkCreateDevice: none(),
-            vkCreateFence: none(),
-            vkCreateGraphicsPipelines: none(),
-            vkCreateImage: none(),
-            vkCreateImageView: none(),
-            vkCreateInstance: called(find, 0, "vkCreateInstance"),
-            vkCreatePipelineLayout: none(),
-            vkCreateSampler: none(),
-            vkCreateSemaphore: none(),
-            vkCreateShaderModule: none(),
-            vkDestroyBuffer: none(),
-            vkDestroyCommandPool: none(),
-            vkDestroyDescriptorPool: none(),
-            vkDestroyDescriptorSetLayout: none(),
-            vkDestroyDevice: none(),
-            vkDestroyFence: none(),
-            vkDestroyImage: none(),
-            vkDestroyImageView: none(),
-            vkDestroyInstance: none(),
-            vkDestroyPipeline: none(),
-            vkDestroyPipelineLayout: none(),
-            vkDestroySampler: none(),
-            vkDestroySemaphore: none(),
-            vkDestroyShaderModule: none(),
-            vkEndCommandBuffer: none(),
-            vkEnumerateDeviceExtensionProperties: none(),
-            vkEnumeratePhysicalDevices: none(),
-            vkFreeMemory: none(),
-            vkGetAndroidHardwareBufferPropertiesANDROID: none(),
-            vkGetBufferMemoryRequirements: none(),
-            vkGetDeviceQueue: none(),
-            vkGetImageDrmFormatModifierPropertiesEXT: none(),
-            vkGetImageMemoryRequirements: none(),
-            vkGetImageSubresourceLayout: none(),
-            vkGetMemoryFdKHR: none(),
-            vkGetMemoryHostPointerPropertiesEXT: none(),
-            vkGetPhysicalDeviceFeatures: none(),
-            vkGetPhysicalDeviceFormatProperties2: none(),
-            vkGetPhysicalDeviceMemoryProperties: none(),
-            vkGetPhysicalDeviceProperties: none(),
-            vkGetPhysicalDeviceProperties2: none(),
-            vkGetPhysicalDeviceQueueFamilyProperties: none(),
-            vkGetSemaphoreFdKHR: none(),
-            vkImportSemaphoreFdKHR: none(),
-            vkMapMemory: none(),
-            vkQueueSubmit2: none(),
-            vkResetCommandPool: none(),
-            vkResetDescriptorPool: none(),
-            vkResetFences: none(),
-            vkUpdateDescriptorSets: none(),
-            vkWaitForFences: none(),
-        }
+        if size_of<Calls>() != CALLS * size_of<usize>() { panic("one word for each function") }
+        let words = [1usize; CALLS]
+        var calls = addr_of(words).cast<Calls>().load()
+        calls.vkCreateInstance = called(find, 0, "vkCreateInstance")
+        calls
     }
-    pub fn of_instance(self, find: Finder, of: usize) -> Calls
+    pub fn find_of_instance(mut self, find: Finder, of: usize)
         needs Foreign
     {
-        Calls {
-            vkCreateDevice: called(find, of, "vkCreateDevice"),
-            vkDestroyInstance: called(find, of, "vkDestroyInstance"),
-            vkEnumerateDeviceExtensionProperties: called(
-                find,
-                of,
-                "vkEnumerateDeviceExtensionProperties"
-            ),
-            vkEnumeratePhysicalDevices: called(find, of, "vkEnumeratePhysicalDevices"),
-            vkGetPhysicalDeviceFormatProperties2: called(
-                find,
-                of,
-                "vkGetPhysicalDeviceFormatProperties2"
-            ),
-            vkGetPhysicalDeviceMemoryProperties: called(
-                find,
-                of,
-                "vkGetPhysicalDeviceMemoryProperties"
-            ),
-            vkGetPhysicalDeviceFeatures: called(find, of, "vkGetPhysicalDeviceFeatures"),
-            vkGetPhysicalDeviceProperties: called(find, of, "vkGetPhysicalDeviceProperties"),
-            vkGetPhysicalDeviceProperties2: called(find, of, "vkGetPhysicalDeviceProperties2"),
-            vkGetPhysicalDeviceQueueFamilyProperties: called(
-                find,
-                of,
-                "vkGetPhysicalDeviceQueueFamilyProperties"
-            ),
-            ..self
-        }
+        self.vkCreateDevice = called(find, of, "vkCreateDevice")
+        self.vkDestroyInstance = called(find, of, "vkDestroyInstance")
+        self.vkEnumerateDeviceExtensionProperties =
+            called(find, of, "vkEnumerateDeviceExtensionProperties")
+        self.vkEnumeratePhysicalDevices = called(find, of, "vkEnumeratePhysicalDevices")
+        self.vkGetPhysicalDeviceFormatProperties2 =
+            called(find, of, "vkGetPhysicalDeviceFormatProperties2")
+        self.vkGetPhysicalDeviceMemoryProperties =
+            called(find, of, "vkGetPhysicalDeviceMemoryProperties")
+        self.vkGetPhysicalDeviceFeatures = called(find, of, "vkGetPhysicalDeviceFeatures")
+        self.vkGetPhysicalDeviceProperties2 = called(find, of, "vkGetPhysicalDeviceProperties2")
+        self.vkGetPhysicalDeviceQueueFamilyProperties =
+            called(find, of, "vkGetPhysicalDeviceQueueFamilyProperties")
     }
-    pub fn of_device(self, find: Finder, of: usize) -> Calls
+    pub fn find_of_device(mut self, find: Finder, of: usize)
         needs Foreign
     {
-        Calls {
-            vkAllocateCommandBuffers: called(find, of, "vkAllocateCommandBuffers"),
-            vkAllocateDescriptorSets: called(find, of, "vkAllocateDescriptorSets"),
-            vkAllocateMemory: called(find, of, "vkAllocateMemory"),
-            vkBeginCommandBuffer: called(find, of, "vkBeginCommandBuffer"),
-            vkBindBufferMemory: called(find, of, "vkBindBufferMemory"),
-            vkBindImageMemory: called(find, of, "vkBindImageMemory"),
-            vkCmdBeginRendering: called(find, of, "vkCmdBeginRendering"),
-            vkCmdBindDescriptorSets: called(find, of, "vkCmdBindDescriptorSets"),
-            vkCmdBindPipeline: called(find, of, "vkCmdBindPipeline"),
-            vkCmdClearColorImage: called(find, of, "vkCmdClearColorImage"),
-            vkCmdCopyBufferToImage: called(find, of, "vkCmdCopyBufferToImage"),
-            vkCmdCopyImageToBuffer: called(find, of, "vkCmdCopyImageToBuffer"),
-            vkCmdDispatch: called(find, of, "vkCmdDispatch"),
-            vkCmdDraw: called(find, of, "vkCmdDraw"),
-            vkCmdEndRendering: called(find, of, "vkCmdEndRendering"),
-            vkCmdPipelineBarrier2: called(find, of, "vkCmdPipelineBarrier2"),
-            vkCmdPushConstants: called(find, of, "vkCmdPushConstants"),
-            vkCmdSetPrimitiveTopology: called(find, of, "vkCmdSetPrimitiveTopology"),
-            vkCmdSetScissor: called(find, of, "vkCmdSetScissor"),
-            vkCmdSetViewport: called(find, of, "vkCmdSetViewport"),
-            vkCreateBuffer: called(find, of, "vkCreateBuffer"),
-            vkCreateCommandPool: called(find, of, "vkCreateCommandPool"),
-            vkCreateComputePipelines: called(find, of, "vkCreateComputePipelines"),
-            vkCreateDescriptorPool: called(find, of, "vkCreateDescriptorPool"),
-            vkCreateDescriptorSetLayout: called(find, of, "vkCreateDescriptorSetLayout"),
-            vkCreateFence: called(find, of, "vkCreateFence"),
-            vkCreateGraphicsPipelines: called(find, of, "vkCreateGraphicsPipelines"),
-            vkCreateImage: called(find, of, "vkCreateImage"),
-            vkCreateImageView: called(find, of, "vkCreateImageView"),
-            vkCreatePipelineLayout: called(find, of, "vkCreatePipelineLayout"),
-            vkCreateSampler: called(find, of, "vkCreateSampler"),
-            vkCreateSemaphore: called(find, of, "vkCreateSemaphore"),
-            vkCreateShaderModule: called(find, of, "vkCreateShaderModule"),
-            vkDestroyBuffer: called(find, of, "vkDestroyBuffer"),
-            vkDestroyCommandPool: called(find, of, "vkDestroyCommandPool"),
-            vkDestroyDescriptorPool: called(find, of, "vkDestroyDescriptorPool"),
-            vkDestroyDescriptorSetLayout: called(find, of, "vkDestroyDescriptorSetLayout"),
-            vkDestroyDevice: called(find, of, "vkDestroyDevice"),
-            vkDestroyFence: called(find, of, "vkDestroyFence"),
-            vkDestroyImage: called(find, of, "vkDestroyImage"),
-            vkDestroyImageView: called(find, of, "vkDestroyImageView"),
-            vkDestroyPipeline: called(find, of, "vkDestroyPipeline"),
-            vkDestroyPipelineLayout: called(find, of, "vkDestroyPipelineLayout"),
-            vkDestroySampler: called(find, of, "vkDestroySampler"),
-            vkDestroySemaphore: called(find, of, "vkDestroySemaphore"),
-            vkDestroyShaderModule: called(find, of, "vkDestroyShaderModule"),
-            vkEndCommandBuffer: called(find, of, "vkEndCommandBuffer"),
-            vkFreeMemory: called(find, of, "vkFreeMemory"),
-            vkGetAndroidHardwareBufferPropertiesANDROID: called(
-                find,
-                of,
-                "vkGetAndroidHardwareBufferPropertiesANDROID"
-            ),
-            vkGetBufferMemoryRequirements: called(find, of, "vkGetBufferMemoryRequirements"),
-            vkGetDeviceQueue: called(find, of, "vkGetDeviceQueue"),
-            vkGetImageDrmFormatModifierPropertiesEXT: called(
-                find,
-                of,
-                "vkGetImageDrmFormatModifierPropertiesEXT"
-            ),
-            vkGetImageMemoryRequirements: called(find, of, "vkGetImageMemoryRequirements"),
-            vkGetImageSubresourceLayout: called(find, of, "vkGetImageSubresourceLayout"),
-            vkGetMemoryFdKHR: called(find, of, "vkGetMemoryFdKHR"),
-            vkGetMemoryHostPointerPropertiesEXT: called(
-                find,
-                of,
-                "vkGetMemoryHostPointerPropertiesEXT"
-            ),
-            vkGetSemaphoreFdKHR: called(find, of, "vkGetSemaphoreFdKHR"),
-            vkImportSemaphoreFdKHR: called(find, of, "vkImportSemaphoreFdKHR"),
-            vkMapMemory: called(find, of, "vkMapMemory"),
-            vkQueueSubmit2: called(find, of, "vkQueueSubmit2"),
-            vkResetCommandPool: called(find, of, "vkResetCommandPool"),
-            vkResetDescriptorPool: called(find, of, "vkResetDescriptorPool"),
-            vkResetFences: called(find, of, "vkResetFences"),
-            vkUpdateDescriptorSets: called(find, of, "vkUpdateDescriptorSets"),
-            vkWaitForFences: called(find, of, "vkWaitForFences"),
-            ..self
+        self.vkCmdCopyBuffer = called(find, of, "vkCmdCopyBuffer")
+        self.vkCmdClearDepthStencilImage = called(find, of, "vkCmdClearDepthStencilImage")
+        self.vkCmdDrawIndirect = called(find, of, "vkCmdDrawIndirect")
+        self.vkCmdDrawIndexed = called(find, of, "vkCmdDrawIndexed")
+        self.vkCmdDrawIndexedIndirect = called(find, of, "vkCmdDrawIndexedIndirect")
+        self.vkCmdBindIndexBuffer = called(find, of, "vkCmdBindIndexBuffer")
+        self.vkCmdDispatchIndirect = called(find, of, "vkCmdDispatchIndirect")
+        self.vkCreateQueryPool = called(find, of, "vkCreateQueryPool")
+        self.vkDestroyQueryPool = called(find, of, "vkDestroyQueryPool")
+        self.vkCmdWriteTimestamp2 = called(find, of, "vkCmdWriteTimestamp2")
+        self.vkCmdResetQueryPool = called(find, of, "vkCmdResetQueryPool")
+        self.vkGetQueryPoolResults = called(find, of, "vkGetQueryPoolResults")
+        self.vkCmdPushDescriptorSetKHR = called(find, of, "vkCmdPushDescriptorSetKHR")
+        self.vkCmdFillBuffer = called(find, of, "vkCmdFillBuffer")
+        self.vkGetFenceStatus = called(find, of, "vkGetFenceStatus")
+        self.vkCreatePipelineCache = called(find, of, "vkCreatePipelineCache")
+        self.vkDestroyPipelineCache = called(find, of, "vkDestroyPipelineCache")
+        self.vkAllocateCommandBuffers = called(find, of, "vkAllocateCommandBuffers")
+        self.vkAllocateDescriptorSets = called(find, of, "vkAllocateDescriptorSets")
+        self.vkAllocateMemory = called(find, of, "vkAllocateMemory")
+        self.vkBeginCommandBuffer = called(find, of, "vkBeginCommandBuffer")
+        self.vkBindBufferMemory = called(find, of, "vkBindBufferMemory")
+        self.vkBindImageMemory = called(find, of, "vkBindImageMemory")
+        self.vkCmdBeginRendering = called(find, of, "vkCmdBeginRendering")
+        self.vkCmdBindDescriptorSets = called(find, of, "vkCmdBindDescriptorSets")
+        self.vkCmdBindPipeline = called(find, of, "vkCmdBindPipeline")
+        self.vkCmdClearColorImage = called(find, of, "vkCmdClearColorImage")
+        self.vkCmdCopyBufferToImage = called(find, of, "vkCmdCopyBufferToImage")
+        self.vkCmdCopyImageToBuffer = called(find, of, "vkCmdCopyImageToBuffer")
+        self.vkCmdDispatch = called(find, of, "vkCmdDispatch")
+        self.vkCmdDraw = called(find, of, "vkCmdDraw")
+        self.vkCmdEndRendering = called(find, of, "vkCmdEndRendering")
+        self.vkCmdPipelineBarrier2 = called(find, of, "vkCmdPipelineBarrier2")
+        self.vkCmdPushConstants = called(find, of, "vkCmdPushConstants")
+        self.vkCmdSetPrimitiveTopology = called(find, of, "vkCmdSetPrimitiveTopology")
+        self.vkCmdSetScissor = called(find, of, "vkCmdSetScissor")
+        self.vkCmdSetViewport = called(find, of, "vkCmdSetViewport")
+        self.vkCreateBuffer = called(find, of, "vkCreateBuffer")
+        self.vkCreateCommandPool = called(find, of, "vkCreateCommandPool")
+        self.vkCreateComputePipelines = called(find, of, "vkCreateComputePipelines")
+        self.vkCreateDescriptorPool = called(find, of, "vkCreateDescriptorPool")
+        self.vkCreateDescriptorSetLayout = called(find, of, "vkCreateDescriptorSetLayout")
+        self.vkCreateFence = called(find, of, "vkCreateFence")
+        self.vkCreateGraphicsPipelines = called(find, of, "vkCreateGraphicsPipelines")
+        self.vkCreateImage = called(find, of, "vkCreateImage")
+        self.vkCreateImageView = called(find, of, "vkCreateImageView")
+        self.vkCreatePipelineLayout = called(find, of, "vkCreatePipelineLayout")
+        self.vkCreateSampler = called(find, of, "vkCreateSampler")
+        self.vkCreateSemaphore = called(find, of, "vkCreateSemaphore")
+        self.vkCreateShaderModule = called(find, of, "vkCreateShaderModule")
+        self.vkDestroyBuffer = called(find, of, "vkDestroyBuffer")
+        self.vkDestroyCommandPool = called(find, of, "vkDestroyCommandPool")
+        self.vkDestroyDescriptorPool = called(find, of, "vkDestroyDescriptorPool")
+        self.vkDestroyDescriptorSetLayout = called(find, of, "vkDestroyDescriptorSetLayout")
+        self.vkDestroyDevice = called(find, of, "vkDestroyDevice")
+        self.vkDestroyFence = called(find, of, "vkDestroyFence")
+        self.vkDestroyImage = called(find, of, "vkDestroyImage")
+        self.vkDestroyImageView = called(find, of, "vkDestroyImageView")
+        self.vkDestroyPipeline = called(find, of, "vkDestroyPipeline")
+        self.vkDestroyPipelineLayout = called(find, of, "vkDestroyPipelineLayout")
+        self.vkDestroySampler = called(find, of, "vkDestroySampler")
+        self.vkDestroySemaphore = called(find, of, "vkDestroySemaphore")
+        self.vkDestroyShaderModule = called(find, of, "vkDestroyShaderModule")
+        self.vkEndCommandBuffer = called(find, of, "vkEndCommandBuffer")
+        self.vkFreeMemory = called(find, of, "vkFreeMemory")
+        if on_android() {
+            self.vkGetAndroidHardwareBufferPropertiesANDROID =
+                called(find, of, "vkGetAndroidHardwareBufferPropertiesANDROID")
         }
+        self.vkGetBufferMemoryRequirements = called(find, of, "vkGetBufferMemoryRequirements")
+        self.vkGetDeviceQueue = called(find, of, "vkGetDeviceQueue")
+        self.vkGetImageDrmFormatModifierPropertiesEXT =
+            called(find, of, "vkGetImageDrmFormatModifierPropertiesEXT")
+        self.vkGetImageMemoryRequirements = called(find, of, "vkGetImageMemoryRequirements")
+        self.vkGetImageSubresourceLayout = called(find, of, "vkGetImageSubresourceLayout")
+        self.vkGetMemoryFdKHR = called(find, of, "vkGetMemoryFdKHR")
+        self.vkGetMemoryHostPointerPropertiesEXT =
+            called(find, of, "vkGetMemoryHostPointerPropertiesEXT")
+        self.vkGetSemaphoreFdKHR = called(find, of, "vkGetSemaphoreFdKHR")
+        self.vkImportSemaphoreFdKHR = called(find, of, "vkImportSemaphoreFdKHR")
+        self.vkMapMemory = called(find, of, "vkMapMemory")
+        self.vkQueueSubmit2 = called(find, of, "vkQueueSubmit2")
+        self.vkResetCommandPool = called(find, of, "vkResetCommandPool")
+        self.vkResetDescriptorPool = called(find, of, "vkResetDescriptorPool")
+        self.vkResetFences = called(find, of, "vkResetFences")
+        self.vkUpdateDescriptorSets = called(find, of, "vkUpdateDescriptorSets")
+        self.vkWaitForFences = called(find, of, "vkWaitForFences")
     }
 }

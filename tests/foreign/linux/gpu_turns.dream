@@ -1,0 +1,153 @@
+use std.c.Foreign
+use std.shader
+use std.shader.At
+use gpu.vulkan.{Buffer, Gpu, Work}
+
+const BLOCKS: usize = 6
+const LONG: usize = 96
+
+@shader.kernel(8)
+fn grown(at: At, mut here: u32, by: u32) { here = here *% 3 +% by +% at.index }
+
+@shader.kernel(8)
+fn joined(at: At, mut here: u32, other: [u32]) { here = here ^ other[at.index] *% 5 }
+
+struct Dice { seed: u32 }
+
+impl Dice {
+    fn below(mut self, end: usize) -> usize {
+        self.seed ^= self.seed << 13
+        self.seed ^= self.seed >> 17
+        self.seed ^= self.seed << 5
+        (self.seed >> 8) as usize % end
+    }
+}
+
+struct Model { known: [[u32; LONG]; BLOCKS], held: [bool; BLOCKS], wrong: usize, turns: usize }
+
+fn write(gpu: Gpu, mut all: Vec<Buffer<u32>>, mut model: Model, mut dice: Dice)
+    needs Foreign, Alloc
+{
+    let block = dice.below(BLOCKS)
+    if model.held[block] { return }
+    let from = dice.below(LONG)
+    let count = 1 + dice.below(LONG - from)
+    var items: Vec<u32> = []
+    for _ in 0..count {
+        items.push(dice.below(1 << 20) as u32)
+    }
+    gpu.write(mut all[block], items, at: from)
+    for i in 0..count { model.known[block][from + i] = items[i] }
+}
+
+fn work(
+    mut work: Work,
+    mut all: Vec<Buffer<u32>>,
+    mut model: Model,
+    mut dice: Dice,
+    mut own: [bool; BLOCKS]
+)
+    needs Foreign, Alloc
+{
+    let (block, other) = (dice.below(BLOCKS), dice.below(BLOCKS))
+    if model.held[block] && !own[block] { return }
+    own[block] = true
+    model.held[block] = true
+    if dice.below(2) == 0 || other == block || model.held[other] && !own[other] {
+        let by = dice.below(1000) as u32
+        work.run(grown.with(mut all[block], by))
+        for i in 0..LONG {
+            model.known[block][i] = model.known[block][i] *% 3 +% by +% i as u32
+        }
+        return
+    }
+    own[other] = true
+    model.held[other] = true
+    let from = all.remove(other)
+    work.run(joined.with(mut all[if block > other { block - 1 } else { block }], from))
+    all.insert(other, move from)
+    for i in 0..LONG {
+        model.known[block][i] ^= model.known[other][i] *% 5
+    }
+}
+
+fn look(gpu: Gpu, all: Vec<Buffer<u32>>, mut model: Model, block: usize)
+    needs Foreign
+{
+    if model.held[block] { return }
+    var got = [0u32; LONG]
+    gpu.read(all[block], mut got)
+    model.turns += 1
+    if got != model.known[block] { model.wrong += 1 }
+}
+
+fn give_back(own: [bool; BLOCKS], mut model: Model) {
+    for i in 0..BLOCKS { if own[i] { model.held[i] = false } }
+}
+
+fn beside(gpu: Gpu, mut all: Vec<Buffer<u32>> from gpu, mut model: Model, mut dice: Dice)
+    needs Foreign, Alloc
+{
+    var second = gpu.begin().compute()
+    var own = [false; BLOCKS]
+    for _ in 0..dice.below(4) { work(mut second, mut all, mut model, mut dice, mut own) }
+    if dice.below(2) == 0 { write(gpu, mut all, mut model, mut dice) }
+    second.end().send()
+    give_back(own, mut model)
+}
+
+fn turns(gpu: Gpu, seed: u32) -> Model
+    needs Foreign, Alloc
+{
+    var dice = Dice { seed }
+    var model = Model {
+        known: [[0; LONG]; BLOCKS],
+        held: [false; BLOCKS],
+        wrong: 0,
+        turns: 0
+    }
+    var all: Vec<Buffer<u32>> = []
+    for _ in 0..BLOCKS { all.push(gpu.zeros<u32>(LONG)) }
+    for _ in 0..400 {
+        for _ in 0..dice.below(5) { write(gpu, mut all, mut model, mut dice) }
+        var first = gpu.begin().compute()
+        var own = [false; BLOCKS]
+        for _ in 0..1 + dice.below(5) {
+            match dice.below(6) {
+                0 | 1 | 2 => work(mut first, mut all, mut model, mut dice, mut own)
+                3 => write(gpu, mut all, mut model, mut dice)
+                4 => beside(gpu, mut all, mut model, mut dice)
+                _ => look(gpu, all, mut model, dice.below(BLOCKS))
+            }
+        }
+        if dice.below(8) == 0 {
+            let last = BLOCKS - 1
+            if !model.held[last] {
+                if all.pop() is Some(old) { old.close() }
+                all.push(gpu.buffer([7u32; LONG]))
+                model.known[last] = [7; LONG]
+            }
+        }
+        first.end().send()
+        give_back(own, mut model)
+        look(gpu, all, mut model, dice.below(BLOCKS))
+    }
+    for i in 0..BLOCKS { look(gpu, all, mut model, i) }
+    for one in move all { one.close() }
+    model
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    for seed in [20261225u32, 7919, 15838, 23757, 31676] {
+        let model = turns(gpu, seed)
+        let many = if model.turns > 400 { "many" } else { "few" }
+        Out.println("{model.wrong} readings were wrong of {many}")
+    }
+}

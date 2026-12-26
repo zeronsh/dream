@@ -1,0 +1,41 @@
+use std.shader
+use std.shader.At
+use gpu.web.{Buffer, Gpu, GpuError, compute}
+
+@ordered
+struct Given { times: u32, more: u32 }
+
+@shader.kernel(16)
+fn added(at: At, mut here: u32, few: [u32], many: [u32], g: Given) {
+    here += few[at.index % few.len as u32] * g.times + many[at.index % many.len as u32] + g.more
+}
+
+const ITEMS: usize = 40
+
+fn main()
+    needs Gpu, Io, Alloc, Out
+    fails GpuError
+{
+    Gpu.open()?
+    var (sums, wanted) = (Buffer.storage([0u32; ITEMS]), [0u32; ITEMS])
+    defer sums.destroy()
+    for turn in 0..60u32 {
+        let sizes = [(1 + turn % 3) as usize, [3usize, 700, 40, 3, 9000][turn as usize / 2 % 5]]
+        let few: Vec<u32> = (0..sizes[0]).iter().map(|i| i as u32 + turn / 4).collect()
+        let many: Vec<u32> = (0..sizes[1]).iter().map(|i| i as u32 * 7 + turn / 5).collect()
+        compute(|mut pass| {
+            for part in 0..3u32 {
+                let g = Given { times: part + turn / 7, more: turn / 9 }
+                pass.run(added.with(mut sums, few, many, g))
+                for i in 0..ITEMS {
+                    wanted[i] += few[i % few.len] * g.times + many[i % many.len] + g.more
+                }
+            }
+        })
+        if turn % 11 != 10 { continue }
+        var got = [0u32; ITEMS]
+        sums.read(mut got)?
+        Out.println("turn {turn}: {(0..ITEMS).iter().filter(|i| got[i] != wanted[i]).count()} of {ITEMS} are wrong")
+    }
+    Out.println("given")
+}

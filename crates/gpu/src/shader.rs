@@ -17,6 +17,10 @@ pub enum Input {
     Shared { place: u32, access: Access, size: u32 },
     Given,
     Picture { place: u32 },
+    Shadow { place: u32 },
+    Canvas { place: u32 },
+    Column,
+    Row,
     Index,
     Group,
     Lane,
@@ -45,6 +49,7 @@ pub enum Output {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Interface {
     pub stage: Stage,
+    pub down: u32,
     pub group: u32,
     pub inputs: Vec<Input>,
     pub outputs: Vec<Output>,

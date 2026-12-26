@@ -1237,7 +1237,7 @@ impl Whole {
                 }
             }
             let trouble = (ready.stops() > 0).then_some(9);
-            let face = Interface { stage: Stage::Kernel(k.group), group: 0, inputs, outputs: vec![], given: k.given.len() as u32, given_at: 8, count_at: Some(0), trouble };
+            let face = Interface { stage: Stage::Kernel(k.group), down: 1, group: 0, inputs, outputs: vec![], given: k.given.len() as u32, given_at: 8, count_at: Some(0), trouble };
             let name = if *to == Target::Text(Tongue::Metal) { "shader" } else { "main" };
             let (words, text) = match ready.write(&face, name, to).map_err(|e| e.message)? {
                 Code::Words(w) => (w, String::new()),

@@ -1,0 +1,22 @@
+use std.shader
+use std.shader.{Draws, Spot}
+
+@shader.kernel(32, 16)
+fn many(at: Spot) -> [f32; 4] { [at.x as f32, 0.0, 0.0, 1.0] }
+
+@shader.kernel(0, 8)
+fn none(at: Spot) -> [f32; 4] { [at.x as f32, 0.0, 0.0, 1.0] }
+
+@shader.kernel(8, 8)
+fn colorless(at: Spot, all: [u32]) {}
+
+@shader.kernel(8, 8)
+fn changes(at: Spot, mut all: [u32]) -> [f32; 4] {
+    all[0] = at.x
+    [0.0; 4]
+}
+
+@shader.kernel(8)
+fn counted(at: shader.At, mut draws: Draws, mut here: u32) { here = draws.take(0) }
+
+fn main() {}

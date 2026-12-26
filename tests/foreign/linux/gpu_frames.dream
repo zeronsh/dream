@@ -1,0 +1,142 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Corner, Picture, Placed, Shadow}
+use gpu.vulkan.{Gpu, Reading}
+
+@shader.kernel(64)
+fn doubled(at: At, mut here: u32, from: [u32], more: u32) { here = from[at.index] * 2 + more }
+
+@shader.kernel(64)
+fn turned(at: At, mut here: u32, from: [u32]) { here += from[from.len - 1 - at.index as usize] }
+
+@ordered
+struct Flat { rect: [f32; 4], depth: f32, color: [f32; 4] }
+
+fn flat(rect: [f32; 4], depth: f32, color: [f32; 4]) -> Flat { Flat { rect, depth, color } }
+
+@shader.vertex
+fn corner(c: Corner, all: [Flat]) -> Placed<[f32; 4]> {
+    let f = all[c.instance]
+    let x = if c.vertex & 1 == 0 { f.rect[0] } else { f.rect[2] }
+    let y = if c.vertex & 2 == 0 { f.rect[1] } else { f.rect[3] }
+    Placed { at: [x, y, f.depth, 1.0], seen: f.color }
+}
+
+@shader.fragment
+fn plain(color: [f32; 4]) -> [f32; 4] { color }
+
+@shader.vertex
+fn whole(c: Corner) -> Placed<[f32; 2]> {
+    let at = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32] * 2.0
+    Placed { at: [at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.5, 1.0], seen: at }
+}
+
+@shader.fragment
+fn added(at: [f32; 2], first: Picture, second: Picture) -> [f32; 4] {
+    first.sample_nearest(at) + second.sample_nearest(at)
+}
+
+@shader.fragment
+fn deep(at: [f32; 2], depths: Shadow, second: Picture) -> [f32; 4] {
+    let depth = depths.texel((at.x * 4.0) as u32, (at.y * 4.0) as u32)
+    [depth, 0.0, 0.0, 1.0] + second.sample_nearest(at)
+}
+
+@shader.vertex
+fn numbered(c: Corner, from: [u32]) -> Placed<f32> {
+    let at = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32] * 4.0 - 1.0
+    Placed { at: [..at, 0.0, 1.0], seen: from[c.vertex] as f32 / 255.0 }
+}
+
+@shader.fragment
+fn gray(seen: f32) -> [f32; 4] { [seen, seen, seen, 1.0] }
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+
+    var first = gpu.buffer([1u32; 256])
+    defer first.close()
+    var second = gpu.zeros<u32>(256)
+    defer second.close()
+    var third = gpu.zeros<u32>(256)
+    defer third.close()
+    var own = [0u32; 256]
+    var copied = [0u32; 256]
+    var sum = [0u32; 256]
+    var waiting: Vec<(Reading<u32>, Vec<u32>)> = []
+    for frame in 0..9u32 {
+        for i in 0..256usize { own[i] = i as u32 * frame + 7 }
+        gpu.write(mut first, own[..100])
+        gpu.write(mut first, own[100..], at: 100)
+        if frame % 3 == 1 { gpu.write(mut first, [frame], at: 5) }
+        if frame % 3 == 1 { own[5] = frame }
+        var work = gpu.begin().compute()
+        work.run(doubled.with(mut second, first, frame))
+        work.run(turned.with(mut third, second))
+        work.run(doubled.with(mut second, third, 1))
+        work.run(turned.with(mut third, first))
+        let answer = work.read(third)
+        work.end().send()
+        for i in 0..256usize { copied[i] = own[i] * 2 + frame }
+        for i in 0..256usize { sum[i] += copied[255 - i] }
+        for i in 0..256usize { sum[i] += own[255 - i] }
+        waiting.push((move answer, sum.to_vec()))
+    }
+    var right = 0
+    for (answer, wanted) in move waiting {
+        var got = [0u32; 256]
+        answer.take(mut got)
+        if got == wanted { right += 1 }
+    }
+    Out.println("{right} of 9 frames")
+
+    let picture = gpu.texture(4, 4)
+    defer picture.close()
+    let depths = gpu.texture(4, 4, Deep)
+    defer depths.close()
+    let red = flat([-1.0, -1.0, 0.0, 1.0], 0.25, [1.0, 0.0, 0.0, 1.0])
+    let green = flat([-1.0, -1.0, 1.0, 1.0], 0.5, [0.0, 1.0, 0.0, 1.0])
+    let blue = flat([-1.0, 0.0, 1.0, 1.0], 0.75, [0.0, 0.0, 1.0, 1.0])
+    var pass = gpu.begin().draw_with(picture, depths, Some([0.0, 0.0, 0.0, 0.0]))
+    pass.paint(corner.with([red, green]), plain.with(), 4, 2, Strip)
+    pass.paint(corner.with([blue]), plain.with(), 4, 1, Strip)
+    pass.paint(corner.with([blue]), plain.with(), 4, 1, Strip, depth: Ignores, blend: Add)
+    pass.end().send()
+    Out.println("{gpu.read_texture(picture):?}")
+
+    let blank = gpu.texture(4, 4)
+    defer blank.close()
+    let part = gpu.texture(4, 4)
+    defer part.close()
+    part.write(1, 1, 2, 1, [8, 8, 8, 8, 16, 16, 16, 16])
+    let out = gpu.texture(4, 4)
+    defer out.close()
+    var pass = gpu.begin().draw_depth(depths)
+    pass.paint_depth(corner.with([red]), 4, 1, Strip)
+    pass.paint_depth(corner.with([blue]), 4, 1, Strip)
+    var pass = pass.end().draw(out, Some([0.0; 4]))
+    pass.paint(whole.with(), deep.with(depths, blank), 3)
+    pass.paint(whole.with(), added.with(part, blank), 3, blend: Add)
+    pass.end().send()
+    Out.println("{gpu.read_texture(out):?}")
+
+    let one = gpu.begin()
+    var two = gpu.begin().compute()
+    two.run(doubled.with(mut second, first, 90))
+    two.end().send()
+    var pass = one.draw(out)
+    pass.paint(numbered.with([9, 9, 9]), gray.with(), 3)
+    pass.end().send()
+    var pass = gpu.begin().draw(out)
+    pass.only_in(0, 0, 2, 2)
+    gpu.write(mut first, [51, 51, 51])
+    pass.paint(numbered.with(first), gray.with(), 3)
+    pass.end().send()
+    Out.println("{gpu.read_texture(out)[..12]:?}")
+}

@@ -1,0 +1,26 @@
+use std.shader
+use std.shader.At
+use gpu.web.{Buffer, Gpu, GpuError, compute, wait}
+use std.time.millis
+
+@shader.kernel(4)
+fn divided(at: At, mut here: u32, by: [u32]) {
+    if by[at.index] == 9 { panic("nine is not a divisor") }
+    here = 100 / by[at.index]
+}
+
+fn main()
+    needs Gpu, Io, Alloc, Out
+    fails GpuError
+{
+    Gpu.open()?
+    var some = Buffer.storage([7u32; 5])
+    defer some.destroy()
+    for turn in 0..7u32 {
+        let last = if turn == 6 { 9 } else { 5 }
+        compute(|mut pass| pass.run(divided.with(mut some, [1u32, 2, 3, 4, last])))
+        wait(1)?
+    }
+    Io.sleep(millis(5000)) else {}
+    Out.println("the trouble was never told")
+}

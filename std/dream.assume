@@ -2830,6 +2830,8 @@ std.sample.new_trial: Trial keeps `lasting(block, WORDS)` when built
 std.sample.new_trial: aligned(shared)
 std.seal.read_block: ready(ptr_add(p, at), N)
 std.seal.read_block: within(p, at)
+std.shader.Draws: several threads may use it at once
+std.shader.Draws.take: ready(ptr_add(slice_ptr(self.words.all), mesh as usize * WORDS_OF_DRAW + 1), 1) && inside(ptr_add(slice_ptr(self.words.all), mesh as usize * WORDS_OF_DRAW + 1), 1)
 std.shader.Group<N>.change: alone(ptr_add(shared.first, self.own.all.index as usize), 1)
 std.shader.Group<N>.scan: ready(ptr_add(place, from -% 1), 1)
 std.shader.Group<N>.scan: within(place, from -% 1)

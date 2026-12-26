@@ -53,6 +53,84 @@ impl Picture {
     }
 }
 
+@sealed
+pub struct Shadow { texels: [u8] }
+
+impl Shadow {
+    @inline
+    fn place(self) -> ptr<u8> { slice_ptr(self.texels) }
+    @inline
+    pub fn compare(self, at: [f32; 2], depth: f32) -> f32 {
+        card_call<(ptr<u8>, f32, f32, f32), f32>("gpu.compare", (self.place(), at[0], at[1], depth))
+    }
+    @inline
+    pub fn texel(self, x: u32, y: u32) -> f32 {
+        let size = self.size()
+        if x >= size[0] || y >= size[1] { return 0.0 }
+        card_call<(ptr<u8>, u32, u32), f32>("gpu.depth", (self.place(), x, y))
+    }
+    @inline
+    pub fn size(self) -> [u32; 2] {
+        card_call<(ptr<u8>,), [u32; 2]>("gpu.size", (self.place(),))
+    }
+}
+
+pub struct Spot { x: u32, y: u32, width: u32, height: u32 }
+
+@sealed
+@shared
+pub struct Draws { words: Own<[u32]> }
+
+@raw
+pub const WORDS_OF_DRAW: usize = 5
+
+impl Draws {
+    @inline
+    pub fn len(self) -> u32 { (self.words.all.len / WORDS_OF_DRAW) as u32 }
+    @inline
+    @checked
+    pub fn take(self, mesh: u32) -> u32
+        requires (mesh as usize) * WORDS_OF_DRAW + 1 < self.words.all.len
+    {
+        atomic_change<u32, 0, 0>(
+            slice_ptr(self.words.all).add(mesh as usize * WORDS_OF_DRAW + 1),
+            1
+        )
+    }
+}
+
+@internal
+@inline
+pub fn draws_at(room: Room<u32>, len: u32) -> Draws from room {
+    Draws { words: Own { all: all_of(room, len) } }
+}
+
+@internal
+@inline
+pub fn shadow_at(room: Room<u8>) -> Shadow from room {
+    Shadow { texels: slice_from_raw(room.first, 0) }
+}
+
+@internal
+@inline
+pub fn own_spot(x: u32, y: u32, width: u32, height: u32) -> Spot { Spot { x, y, width, height } }
+
+@internal
+@inline
+pub fn paint_at<C: Color>(canvas: Room<u8>, x: u32, y: u32, color: C) {
+    if color.shown() is Some(c) {
+        card_call<(ptr<u8>, u32, u32, f32, f32, f32, f32), ()>("gpu.paint", (
+            canvas.first,
+            x,
+            y,
+            c[0],
+            c[1],
+            c[2],
+            c[3]
+        ))
+    }
+}
+
 @inline
 pub fn slope_x(value: f32) -> f32 { card_call<(f32,), f32>("gpu.dfdx", (value,)) }
 
@@ -462,7 +540,14 @@ pub enum Blend {
 pub trait Color {
     @internal
     fn paint(self, to: Room<[f32; 4]>) -> bool
+    @internal
+    fn shown(self) -> [f32; 4]?
+    @internal
+    fn is_whole() -> bool
 }
+
+@internal
+pub fn colors_all<C: Color>() -> bool { C.is_whole() }
 
 @internal
 @inline
@@ -474,6 +559,9 @@ impl Color for [f32; 4] {
         put(to, self)
         true
     }
+    @inline
+    fn shown(self) -> [f32; 4]? { Some(self) }
+    fn is_whole() -> bool { true }
 }
 
 impl Color for [f32; 3] {
@@ -482,6 +570,9 @@ impl Color for [f32; 3] {
         put(to, [..self, 1.0])
         true
     }
+    @inline
+    fn shown(self) -> [f32; 4]? { Some([..self, 1.0]) }
+    fn is_whole() -> bool { true }
 }
 
 impl Color for Option<[f32; 4]> {
@@ -498,6 +589,9 @@ impl Color for Option<[f32; 4]> {
             }
         }
     }
+    @inline
+    fn shown(self) -> [f32; 4]? { self }
+    fn is_whole() -> bool { false }
 }
 
 type OwnRoom<T> = Room<T>
@@ -505,6 +599,7 @@ type OwnShader = Shader
 type OwnPlace = Place
 type OwnRun<G> = Run<G>
 type OwnPoints<S, G> = Points<S, G>
+type OwnCanvas = Canvas
 type OwnColors<S, G> = Colors<S, G>
 
 @sealed
@@ -513,6 +608,7 @@ pub struct Shader {
     facts: [u8]
     troubles: str
     group: u32
+    down: u32
 }
 
 pub enum Holder {
@@ -604,6 +700,30 @@ pub trait Shown {
     fn picture_on_card(self) -> Place
 }
 
+pub trait Drawn {
+    @raw
+    fn canvas_on_card(mut self) -> Canvas
+}
+
+pub trait Started {
+    @raw
+    fn draws_on_card(mut self) -> Place
+}
+
+@sealed
+pub struct Canvas {
+    place: Place = Place {}
+    width: u32 = 0
+    height: u32 = 0
+}
+
+impl Canvas {
+    @raw
+    pub fn on_card(first: usize, width: usize, height: usize) -> Canvas {
+        Canvas { place: Place.on_card(first, 0), width: length(width), height: length(height) }
+    }
+}
+
 @internal
 pub fn held_by<T, H: Held<T>>(held: H) -> Place from held { held.read_on_card() }
 
@@ -612,6 +732,15 @@ pub fn count_in<T, H: Held<T>>(held: H) -> usize { held.count_on_card() }
 
 @internal
 pub fn changed_by<T, H: Kept<T>>(mut held: H) -> Place from held { held.changed_on_card() }
+
+@internal
+pub fn canvas_in<H: Drawn>(mut drawn: H) -> Canvas from drawn { drawn.canvas_on_card() }
+
+@internal
+pub fn started_by<H: Started>(mut draws: H) -> Place from draws { draws.draws_on_card() }
+
+@internal
+pub fn words_in(place: Place) -> u32 { length(place.bytes / 4) }
 
 @internal
 pub fn picture_in<H: Shown>(shown: H) -> Place from shown { shown.picture_on_card() }
@@ -637,6 +766,8 @@ pub struct Run<G> {
     count: usize
     places: [Place; 8]
     given: G
+    canvas: Canvas = Canvas {}
+    paints_all: bool = false
 }
 
 const MOST_GROUPS: usize = 65535
@@ -645,6 +776,10 @@ const MOST_RUNS: u64 = 4294967296
 impl<G> Run<G> {
     @raw
     pub fn rows(self) -> (u32, u32) {
+        if self.canvas.width > 0 {
+            let (across, down) = (self.shader.group, self.shader.down)
+            return (self.canvas.width.div_ceil(across), self.canvas.height.div_ceil(down))
+        }
         let each = self.shader.group as usize
         let groups = self.count.div_ceil(each)
         let across = min(groups, MOST_GROUPS)
@@ -734,12 +869,17 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
     let nothing = Code.empty()
     let len = Code.ident("n{number}")
     let holds = Code.ident("H{number}")
-    if is_ours(ty, "Picture") {
+    if is_ours(ty, "Picture") || is_ours(ty, "Shadow") {
         if !(p.mode is Read) { fail wrong("a picture can only be read", p.span) }
-        let room = Code.ident("picture{number}")
+        let is_shadow = is_ours(ty, "Shadow")
+        let room = Code.ident(if is_shadow { "shadow{number}" } else { "picture{number}" })
         return Part {
             room: quote { $room: OwnRoom<u8>, },
-            passed: quote { picture_at($room) },
+            passed: if is_shadow {
+                quote { shadow_at($room) }
+            } else {
+                quote { picture_at($room) }
+            },
             field: nothing,
             value: nothing,
             generic: quote { $holds: Shown },
@@ -773,6 +913,29 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             param: quote { mut $name: $holds, },
             again: quote { mut $name },
             place: quote { changed_by<$of, $holds>(mut $name) },
+            is_picture: false,
+            from: name,
+            has: nothing
+        }
+    }
+    if is_ours(ty, "Draws") {
+        if !(p.mode is Read) {
+            fail wrong(
+                "`Draws` are changed through their method `take`: take them without `mut`",
+                p.span
+            )
+        }
+        if !is_kernel { fail wrong("only a `@shader.kernel` changes what lies in buffers", p.span) }
+        let of = quote { u32 }
+        return Part {
+            room: quote { $room: OwnRoom<$of>, },
+            passed: quote { draws_at($room, g.$len) },
+            field: quote { $len: u32, },
+            value: quote { $len: words_in(started_by<$holds>(mut $name)), },
+            generic: quote { $holds: Started },
+            param: quote { mut $name: $holds, },
+            again: quote { mut $name },
+            place: quote { started_by<$holds>(mut $name) },
             is_picture: false,
             from: name,
             has: nothing
@@ -911,7 +1074,8 @@ comptime fn made(glue: Code, stage: str, group: i64, code: str, facts: str) -> C
             code: card_made($glue, $stage, $(Code.int(group)), $code),
             facts: card_made($glue, $stage, $(Code.int(group)), $facts),
             troubles: text_of(card_made($glue, $stage, $(Code.int(group)), "troubles")),
-            group: $(Code.int(group))
+            group: $(Code.int(group & 0xffff)),
+            down: $(Code.int(max(group >> 16, 1)))
         }
     }
 }
@@ -927,6 +1091,18 @@ comptime fn generics(parts: [Part]) -> Code {
     quote { <$(all.join(", "))> }
 }
 
+comptime fn among(first: Code, parts: [Part]) -> Code {
+    var all: Vec<Code> = [first]
+    for p in parts { if !p.generic.is_empty() { all.push(p.generic) } }
+    quote { <$(all.join(", "))> }
+}
+
+comptime fn lent(first: Code, parts: [Part]) -> Code {
+    var all: Vec<Code> = [first]
+    for p in parts { if !p.from.is_empty() { all.push(p.from) } }
+    quote { from ($(all.join(", "))) }
+}
+
 comptime fn borrowed(parts: [Part]) -> Code {
     let all: Vec<Code> = parts.iter().map(|p| p.from).filter(|c| !c.is_empty()).collect()
     if all.len == 0 { return Code.empty() }
@@ -937,6 +1113,7 @@ pub macro kernel(args: Tokens, item: Item) -> Item
     fails MacroError
 {
     check_function(item, "kernel")?
+    if args.len == 3 { return painter(args, item)? }
     let how = "write `@shader.kernel(64)`: how many runs a graphics card starts together, 1 to 256"
     let [size] = args else { fail wrong(how, item.span) }
     let group = size.text.to_u64() else { fail wrong(how, size.span) }
@@ -1020,6 +1197,72 @@ pub macro kernel(args: Tokens, item: Item) -> Item
                     $(made(glue, "kernel", group as i64, "code_otherwise", "facts_otherwise"))
                 }
                 OwnRun { shader: move shader, count: $whole_groups, places: $(places(parts)), given: move given }
+            }
+        }
+    }
+    item.beside(beside)
+}
+
+comptime fn painter(args: Tokens, item: Item) -> Item
+    fails MacroError
+{
+    let how =
+        "write `@shader.kernel(8, 8)`: how many pixels a graphics card starts together, across and down, 256 at most"
+    let [across, comma, down] = args else { fail wrong(how, item.span) }
+    let wide = across.text.to_u64() else { fail wrong(how, across.span) }
+    let high = down.text.to_u64() else { fail wrong(how, down.span) }
+    if comma.text != "," ||
+        wide == 0 ||
+        high == 0 ||
+        wide > 256 ||
+        high > 256 ||
+        wide * high > 256
+    {
+        fail wrong(how, across.span)
+    }
+    if item.result is None {
+        fail wrong(
+            "a kernel for pixels returns their color, `-> [f32; 4]` or `-> [f32; 3]`, or `-> [f32; 4]?` where `None` leaves the pixel as it is",
+            item.span
+        )
+    }
+    let group = (wide | (high << 16)) as i64
+    let result = item.result.unwrap()
+    let (thing, given, glue) = names(item)
+    var parts: Vec<Part> = []
+    var passed: Vec<Code> = []
+    for (i, p) in item.params.iter().enumerate() {
+        if is_ours(p.ty.unwrap(), "Spot") {
+            passed.push(quote { own_spot(column, row, g.width, g.height) })
+            continue
+        }
+        if !(p.mode is Read) {
+            fail wrong("a kernel for pixels changes nothing but the color it returns", p.span)
+        }
+        let part = part_of(p, i, true)?
+        passed.push(part.passed)
+        parts.push(part)
+    }
+    let beside = quote {
+        @ordered
+        pub struct $given { width: u32, height: u32, $(joined(parts, |p| p.field)) early: [u32; 4] = [0; 4] }
+        fn $glue(given: OwnRoom<$given>, canvas: OwnRoom<u8>, $(joined(parts, |p| p.room)) column: u32, row: u32) {
+            let g = whole(given)
+            if column >= g.width || row >= g.height { return }
+            paint_at(canvas, column, row, $(Code.ident(item.name))($(passed.join(", "))))
+        }
+        pub struct $thing {}
+        impl $thing {
+            pub fn code() -> OwnShader { $(made(glue, "kernel", group, "code", "facts")) }
+            pub fn with$(among(quote { Into: Drawn }, parts))(mut target: Into, $(joined(parts, |p| p.param))) -> OwnRun<$given> $(lent(quote { target }, parts)) {
+                let canvas = canvas_in<Into>(mut target)
+                var given = $given { width: canvas.width, height: canvas.height, $(joined(parts, |p| p.value)) }
+                let shader = if card_early($glue, "kernel", $(Code.int(group)), given_at(mut given)) {
+                    $thing.code()
+                } else {
+                    $(made(glue, "kernel", group, "code_otherwise", "facts_otherwise"))
+                }
+                OwnRun { shader: move shader, count: canvas.width as usize, places: $(places(parts)), given: move given, canvas: move canvas, paints_all: colors_all<$result>() }
             }
         }
     }

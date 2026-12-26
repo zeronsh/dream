@@ -1,0 +1,98 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Spot}
+use gpu.vulkan.{Buffer, Gpu, Texture}
+
+@shader.kernel(64)
+fn mixed(at: At, mut here: u32, times: u32) {
+    var x = here
+    for _ in 0..times { x = x *% 1664525 +% 1013904223 }
+    here = x
+}
+
+@shader.kernel(8, 8)
+fn filled(spot: Spot, color: f32) -> [f32; 4] { [color, color, color, 1.0] }
+
+@shader.kernel(8, 8)
+fn dotted(spot: Spot, color: f32) -> [f32; 4]? {
+    if (spot.x + spot.y) % 2 == 0 { Some([color, color, color, 1.0]) } else { None }
+}
+
+fn next(mut seed: u32) -> usize {
+    seed ^= seed << 13
+    seed ^= seed >> 17
+    seed ^= seed << 5
+    (seed >> 8) as usize
+}
+
+fn shade(id: usize) -> u8 { (id % 250 + 3) as u8 }
+
+fn is_right(gpu: Gpu, texture: Texture, id: usize, across: usize) -> bool
+    needs Foreign, Alloc
+{
+    let got = gpu.read_texture(texture)
+    for i in 0..got.len / 4 {
+        let is_set = id % 2 == 0 || (i % across + i / across) % 2 == 0
+        if got[i * 4] != (if is_set { shade(id) } else { 0 }) { return false }
+    }
+    true
+}
+
+linear struct Kept { id: usize, across: usize, numbers: Buffer<u32>, picture: Texture }
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+
+    var first = gpu.zeros<u32>(1 << 22)
+    var other = gpu.zeros<u32>(64)
+    let ones: Vec<u32> = [1; 1 << 22]
+    var got: Vec<u32> = [0; 1 << 22]
+    var stale = 0
+    for _ in 0..4 {
+        gpu.run(mixed.with(mut first, 20))
+        gpu.write(mut first, ones)
+        gpu.run(mixed.with(mut other, 1))
+        gpu.read(first, mut got)
+        if got.iter().any(|x| x != 1) { stale += 1 }
+    }
+    first.close()
+    other.close()
+    Out.println("{stale} readings were older than what was written before them")
+
+    var seed = 88172645u32
+    var kept: Vec<Kept> = []
+    var (wrong, spoiled) = (0, 0)
+    for id in 0..300usize {
+        let count = 1 << next(mut seed) % 17
+        let (across, down) = (1 + next(mut seed) % 200, 1 + next(mut seed) % 90)
+        let numbers = gpu.buffer([id as u32; 1][..].repeat(count))
+        var picture = gpu.texture(across, down, painted: true)
+        let color = shade(id) as f32 / 255.0
+        if id % 2 == 0 {
+            gpu.run(filled.with(mut picture, color))
+        } else {
+            gpu.run(dotted.with(mut picture, color))
+        }
+        kept.push(Kept { id, across, move numbers, move picture })
+        if kept.len < 12 { continue }
+        let Kept { id, across, numbers, picture } = kept.swap_remove(next(mut seed) % kept.len)
+        var got: Vec<u32> = [0; numbers.len()]
+        gpu.read(numbers, mut got)
+        if got.iter().any(|x| x != id as u32) { wrong += 1 }
+        if !is_right(gpu, picture, id, across) { spoiled += 1 }
+        numbers.close()
+        picture.close()
+    }
+    for k in move kept {
+        let Kept { numbers, picture, .. } = move k
+        numbers.close()
+        picture.close()
+    }
+    Out.println("{wrong} buffers and {spoiled} pictures were changed by others")
+}
