@@ -204,18 +204,8 @@ impl Checker<'_> {
     pub fn check_closed(&mut self, l: LocalId, span: Span) {
         let c = self.s.state.cells[l.0 as usize];
         let ty = self.b.locals[l].ty;
-        if !c.started || !self.reach || c.poison == 0 && c.val.is_none() || !self.may_close(ty) {
-            return;
-        }
-        if c.poison != 0 {
-            return self.report_closed(self.b.locals[l].span, c.poison, span);
-        }
-        let after = self.locals.iter().position(|x| *x == l.0).map_or(&[][..], |i| &self.locals[i + 1..]);
-        let views = c.val.all(&mut self.s.sets);
-        let later = self.s.sets.get(views).iter().copied().find(|t| matches!(self.s.tokens.all[*t as usize], Token::Loan { root, .. } if after.contains(&root)));
-        if let Some(token) = later {
-            self.events.push(Event { death: Death::ScopeEnd, span, token, callee: DefId::NONE, in_content: false, of_a_part: false });
-            self.report_closed(self.b.locals[l].span, self.events.len() as u32 - 1, span);
+        if c.started && self.reach && c.poison != 0 && self.may_close(ty) {
+            self.report_closed(self.b.locals[l].span, c.poison, span);
         }
     }
     pub fn check_replaced(&mut self, pl: &Place, t: Ty, span: Span) {

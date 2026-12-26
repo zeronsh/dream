@@ -771,7 +771,7 @@ impl<'a> Checker<'a> {
                 self.declare(handler, Cell { val, ..Cell::default() });
                 self.provide(service, handler);
             }
-            StmtKind::Defer(e) => self.defers.push(Deferred { what: Late::Run(e), provided: self.provides.len() as u32 }),
+            StmtKind::Defer(e) => self.wait_for_the_end(Late::Run(e)),
             StmtKind::Assert { cond, .. } | StmtKind::Expect(cond) => {
                 self.must_hold = true;
                 self.only_states = if matches!(s.kind, StmtKind::Assert { .. }) { cond } else { ExprId::NONE };
@@ -921,6 +921,9 @@ impl<'a> Checker<'a> {
         self.holders.truncate(s.holders as usize);
         self.provides.truncate(s.provides as usize);
     }
+    pub fn wait_for_the_end(&mut self, what: Late) {
+        self.defers.push(Deferred { what, locals: self.locals.len() as u32, provided: self.provides.len() as u32 });
+    }
     fn finish_scope(&mut self, i: usize, kill: bool, results: bool, span: Span) {
         let s = self.scopes[i];
         let upper = |v: fn(&Scope) -> u32, len: usize, c: &Self| c.scopes.get(i + 1).map_or(len, |n| v(n) as usize);
@@ -928,12 +931,14 @@ impl<'a> Checker<'a> {
         let ended = if self.homes.is_some() && self.reach { self.note_ending(ending.clone()) } else { vec![] };
         let defers = upper(|s| s.defers, self.defers.len(), self);
         let provided = upper(|s| s.provides, self.provides.len(), self);
+        let kill = kill || defers + provided > 0;
+        let mut alive = ending.end;
         if defers > s.defers as usize || provided > s.provides as usize {
             let all = self.provides.clone();
             self.provides.truncate(provided);
             for d in (s.defers as usize..defers).rev() {
-                let Deferred { what, provided } = self.defers[d];
-                self.end_provides(provided, results, span);
+                let Deferred { what, locals, provided } = self.defers[d];
+                self.end_down_to(&mut alive, locals as usize, provided, results, span);
                 let e = match what {
                     Late::Run(e) => e,
                     Late::Close(l) => {
@@ -947,8 +952,8 @@ impl<'a> Checker<'a> {
                 self.end_text(from, self.span(e));
                 self.defers.extend(tail);
             }
-            self.note_deferred(ending, &ended);
-            self.end_provides(s.provides, results, span);
+            self.note_deferred(ending.clone(), &ended);
+            self.end_down_to(&mut alive, ending.start, s.provides, results, span);
             self.provides = all;
         }
         let linears = upper(|s| s.linears, self.linears.len(), self);
@@ -958,13 +963,34 @@ impl<'a> Checker<'a> {
                 self.check_consumed(l, span);
             }
         }
-        if kill || s.defers + s.provides > 0 {
-            let locals = upper(|s| s.locals, self.locals.len(), self);
-            for k in s.locals as usize..locals {
-                let r = self.locals[k];
-                if self.s.tokens.is_lent(r) && self.kind_of(r) != Some(LocalKind::MutBorrow) {
-                    self.end_local(r, results, span);
-                }
+        if kill {
+            self.end_locals(ending.start..alive, results, span);
+        }
+    }
+    fn end_down_to(&mut self, alive: &mut usize, locals: usize, provided: u32, results: bool, span: Span) {
+        while self.provides.len() > provided as usize {
+            let handler = self.provides.last().unwrap().1;
+            if !self.s.state.cells[handler.0 as usize].val.is_none()
+                && self.releases(self.b.locals[handler].ty)
+                && let Some(at) = self.locals[locals..*alive].iter().rposition(|l| *l == handler.0)
+            {
+                self.end_locals(locals + at + 1..*alive, results, span);
+                *alive = locals + at;
+            }
+            self.release_handler(handler, span);
+            self.provides.pop();
+            if self.s.tokens.is_lent(handler.0) {
+                self.end_local(handler.0, results, span);
+            }
+        }
+        self.end_locals(locals..*alive, results, span);
+        *alive = locals;
+    }
+    fn end_locals(&mut self, locals: std::ops::Range<usize>, results: bool, span: Span) {
+        for k in locals {
+            let r = self.locals[k];
+            if self.s.tokens.is_lent(r) && self.kind_of(r) != Some(LocalKind::MutBorrow) {
+                self.end_local(r, results, span);
             }
         }
     }
@@ -975,16 +1001,6 @@ impl<'a> Checker<'a> {
         }
         self.kill(r, Path::ROOT, Death::ScopeEnd, span);
         self.floor = floor;
-    }
-    fn end_provides(&mut self, down_to: u32, results: bool, span: Span) {
-        while self.provides.len() > down_to as usize {
-            let h = self.provides.last().unwrap().1;
-            self.release_handler(h, span);
-            self.provides.pop();
-            if self.s.tokens.is_lent(h.0) {
-                self.end_local(h.0, results, span);
-            }
-        }
     }
     fn leave_scopes(&mut self, down_to: usize, pending: usize, (value, e): (Val, ExprId), leaves: bool, span: Span) {
         self.hold(value, e);
@@ -1638,6 +1654,23 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn may_end_here(&mut self, span: Span) {
+        if self.defers.is_empty() && self.provides.is_empty() && self.iterated.is_empty() || self.is_run_to_its_end() {
+            return;
+        }
+        self.maybe(|c| {
+            let floor = std::mem::replace(&mut c.floor, c.pending.len());
+            let quits = std::mem::replace(&mut c.quits_test, true);
+            for i in (0..c.scopes.len()).rev() {
+                c.finish_scope(i, false, false, span);
+                c.check_iterated(i, span);
+            }
+            c.check_handed_out();
+            c.quits_test = quits;
+            c.floor = floor;
+            c.reach = false;
+        });
+    }
     fn yields(&mut self, v: ExprId) -> Val {
         let val = if self.is_place(v) && !self.is_copy(self.ty(v)) { self.place_value(v) } else { self.expr(v) };
         let known = self.diags.len();
@@ -1654,6 +1687,7 @@ impl<'a> Checker<'a> {
             self.note_suspension();
             self.check_filled(self.span(v));
             self.check_held_across_yield(self.span(v));
+            self.may_end_here(self.span(v));
         }
         if let Some(handler) = self.p.handler_that_waits(self.def)
             && self.changes_between_items(handler)

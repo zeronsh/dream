@@ -1,0 +1,249 @@
+use std.lock.Lock
+
+struct Wrong {}
+service Log { fn put(n: usize) }
+struct Lines { n: usize }
+impl Log for Lines { fn put(mut self, n: usize) { self.n += n } }
+
+fn text(k: usize) -> String
+    needs Alloc
+{
+    "text {k}"
+}
+
+fn may(k: usize) -> usize
+    fails Wrong
+{
+    if k == 3 { fail Wrong {} } else { k }
+}
+
+fn eat(move s: String) -> usize { s.len }
+
+fn at_the_end(k: usize)
+    needs Out, Alloc
+{
+    var p = "good"
+    defer Out.println(p)
+    let t = text(k)
+    p = t.as_str()
+}
+
+fn by_return(k: usize)
+    needs Out, Alloc
+{
+    var p = "good"
+    defer Out.println(p)
+    let t = text(k)
+    p = t.as_str()
+    if k == 1 { return }
+    p = "good"
+}
+
+fn by_a_result(k: usize) -> usize
+    needs Out, Alloc
+{
+    var p = "good"
+    defer Out.println(p)
+    let t = text(k)
+    p = t.as_str()
+    t.len
+}
+
+fn by_fail(k: usize)
+    needs Out, Alloc
+    fails Wrong
+{
+    var p = "good"
+    defer Out.println(p)
+    let t = text(k)
+    p = t.as_str()
+    if k == 1 { fail Wrong {} }
+    p = "good"
+}
+
+fn by_a_failure_passed_on(k: usize)
+    needs Out, Alloc
+    fails Wrong
+{
+    var p = "good"
+    defer Out.println(p)
+    let t = text(k)
+    p = t.as_str()
+    let n = may(k)?
+    p = "good"
+}
+
+fn by_break()
+    needs Out, Alloc
+{
+    for k in 0..3usize {
+        var p = "good"
+        defer Out.println(p)
+        let t = text(k)
+        p = t.as_str()
+        if k == 1 { break }
+        p = "good"
+    }
+}
+
+fn by_continue()
+    needs Out, Alloc
+{
+    for k in 0..3usize {
+        var p = "good"
+        defer Out.println(p)
+        let t = text(k)
+        p = t.as_str()
+        if k == 1 { continue }
+        p = "good"
+    }
+}
+
+fn at_the_end_of_a_turn()
+    needs Out, Alloc
+{
+    for k in 0..3usize {
+        var p = "good"
+        defer Out.println(p)
+        let t = text(k)
+        p = t.as_str()
+    }
+}
+
+fn from_a_block_within(k: usize)
+    needs Out, Alloc
+{
+    var p = "good"
+    defer Out.println(p)
+    if k > 0 {
+        let t = text(k)
+        p = t.as_str()
+        if k == 1 { return }
+        p = "good"
+    }
+}
+
+fn from_a_loop_within(k: usize)
+    needs Out, Alloc
+    fails Wrong
+{
+    var p = "good"
+    defer Out.println(p)
+    for i in 0..k {
+        let t = text(i)
+        p = t.as_str()
+        let n = may(i)?
+        p = "good"
+    }
+}
+
+fn the_first_of_three(k: usize)
+    needs Out, Alloc
+{
+    var p = "good"
+    defer Out.println(p)
+    let t = text(k)
+    defer Out.println(t)
+    let u = text(k)
+    defer Out.println(u)
+    p = t.as_str()
+}
+
+fn the_second_of_three(k: usize)
+    needs Out, Alloc
+{
+    var p = "good"
+    defer Out.println("done")
+    let t = text(k)
+    defer Out.println(p)
+    let u = text(k)
+    defer Out.println(p)
+    p = u.as_str()
+}
+
+fn after_a_move(k: usize)
+    needs Out, Alloc
+{
+    var p = "good"
+    defer Out.println(p)
+    let t = text(k)
+    p = t.as_str()
+    let n = eat(move t)
+}
+
+fn strings(k: usize)
+    needs Out, Alloc
+{
+    var p: [String] = []
+    defer { for x in p { Out.println(x) } }
+    let t: Vec<String> = [text(k)]
+    p = t[..]
+}
+
+fn beside_a_provide(k: usize)
+    needs Out, Alloc
+{
+    var p = "good"
+    defer Out.println(p)
+    let t = text(k)
+    provide Log = Lines { n: 0 }
+    Log.put(k)
+    p = t.as_str()
+}
+
+fn what_a_provide_makes(k: usize)
+    needs Out
+{
+    var p = "good"
+    defer Out.println(p)
+    provide Alloc = Arena {}
+    let t = text(k)
+    p = t.as_str()
+}
+
+fn what_a_lock_holds(k: usize)
+    needs Out, Alloc
+{
+    var p: [usize] = []
+    defer Out.println("{p.len}")
+    let l: Lock<Vec<usize>> = Lock.new([k])
+    l.read(|v| { p = v[..] })
+}
+
+fn beside_a_lock(k: usize)
+    needs Out, Alloc
+{
+    var p = "good"
+    defer Out.println(p)
+    let l: Lock<Vec<usize>> = Lock.new([k])
+    defer l.change(|mut v| v.push(k))
+    let t = text(k)
+    p = t.as_str()
+}
+
+fn in_a_closure(k: usize)
+    needs Out, Alloc
+{
+    let f = || {
+        var p = "good"
+        defer Out.println(p)
+        let t = text(k)
+        p = t.as_str()
+        if k == 1 { return }
+        p = "good"
+    }
+    f()
+}
+
+fn by_turns(k: usize) -> Iter<usize>
+    needs Out, Alloc
+{
+    var p = "good"
+    defer Out.println(p)
+    let t = text(k)
+    p = t.as_str()
+    yield k
+    p = "good"
+}
+
+fn main() {}

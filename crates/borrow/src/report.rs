@@ -1298,7 +1298,7 @@ impl<'a> Checker<'a> {
         let d = Diag::error("E0502", local.span, "this handler may change between two items of this iterator, but `self` is taken as if it stayed the same");
         self.report(d.note("whoever goes through the iterator may use the handler after every `yield`").insert_before(local.span, "mut "));
     }
-    fn is_run_to_its_end(&mut self) -> bool {
+    pub fn is_run_to_its_end(&mut self) -> bool {
         let Some(item) = self.sig.and_then(|s| s.generator) else {
             return false;
         };

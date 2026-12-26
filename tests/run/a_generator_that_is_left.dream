@@ -1,0 +1,101 @@
+service Log { fn put(n: usize) }
+struct Last { at: String, n: usize }
+impl Log for Last { fn put(mut self, n: usize) { self.n += n } }
+
+impl Release for Last {
+    fn release(mut self)
+        needs Out
+    {
+        Out.println("{self.at} {self.n}")
+    }
+}
+
+fn text(k: usize) -> String
+    needs Alloc
+{
+    "text {k}"
+}
+
+fn eat(move s: String) -> usize
+    needs Alloc
+{
+    s.len
+}
+
+fn turns(k: usize) -> Iter<usize>
+    needs Out, Alloc
+{
+    var t = text(k)
+    defer Out.println(t)
+    for i in 0..k {
+        let n = eat(move t)
+        t = text(n + i)
+        yield i
+    }
+}
+
+fn passed_on(k: usize) -> Iter<usize>
+    needs Out, Alloc
+{
+    let t = text(k + 100)
+    defer Out.println(t)
+    for x in turns(k) { yield x }
+}
+
+fn by_kind(o: Option<usize>) -> Iter<usize>
+    needs Out, Alloc
+{
+    var p = "nothing"
+    let t = text(7)
+    defer Out.println(p)
+    match o {
+        Some(k) => {
+            p = t.as_str()
+            yield k
+            p = "some"
+            yield k + 1
+        }
+        None => yield 0
+    }
+}
+
+fn with_a_handler(k: usize) -> Iter<usize>
+    needs Out, Alloc
+{
+    let t = text(k)
+    provide Log = Last { at: text(k), n: 0 }
+    defer Log.put(t.len)
+    for i in 0..k {
+        Log.put(i)
+        yield i
+    }
+}
+
+fn taken_whole(move v: Vec<String>) -> Iter<String>
+    needs Out, Alloc
+{
+    defer Out.println("left")
+    for x in move v { yield move x }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    for x in turns(3) { if x == 1 { break } }
+    for x in turns(2) {}
+    for x in passed_on(3) { if x == 1 { break } }
+    for x in by_kind(Some(4)) { break }
+    for x in by_kind(Some(4)) {}
+    for x in by_kind(None) { break }
+    for x in with_a_handler(4) { if x == 2 { break } }
+    { let never = turns(4) }
+    Out.println("not begun")
+    for x in turns(5).take(2) { Out.println("{x}") }
+    for (a, b) in turns(5).zip(turns(2)) { Out.println("{a} {b}") }
+    for x in turns(1).chain(turns(2)) { if x == 1 { break } }
+    for x in taken_whole([text(1), text(2), text(3)]) {
+        Out.println(x)
+        break
+    }
+}

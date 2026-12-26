@@ -1,0 +1,113 @@
+struct Wrong {}
+service Log { fn put(n: usize) }
+struct Lines { n: usize }
+impl Log for Lines { fn put(mut self, n: usize) { self.n += n } }
+linear struct Door { n: usize }
+
+fn close(move d: Door) -> usize {
+    let Door { n } = move d
+    n
+}
+
+fn text(k: usize) -> String
+    needs Alloc
+{
+    "text {k}"
+}
+
+fn may(k: usize) -> usize
+    fails Wrong
+{
+    if k == 3 { fail Wrong {} } else { k }
+}
+
+fn back_before_the_end(k: usize)
+    needs Out, Alloc
+{
+    var p = "good"
+    defer Out.println(p)
+    let t = text(k)
+    p = t.as_str()
+    Out.println(p)
+    p = "set back"
+}
+
+fn declared_before(k: usize)
+    needs Out, Alloc
+{
+    let t = text(k)
+    var p = "good"
+    defer Out.println(p)
+    p = t.as_str()
+    if k == 1 { return }
+    let u = text(k + 10)
+    defer Out.println(u)
+    let v = text(k + 20)
+    p = "end"
+    Out.println(v)
+}
+
+fn moved_into_what_lasts(k: usize)
+    needs Out, Alloc
+{
+    var all: Vec<String> = []
+    defer { for x in all { Out.println(x) } }
+    for i in 0..k {
+        let t = text(i)
+        all.push(move t)
+    }
+    let last = text(k)
+    all.push(move last)
+}
+
+fn in_a_failure(k: usize)
+    needs Out, Alloc
+    fails Wrong
+{
+    var n = 0usize
+    defer Out.println("{n}")
+    let t = text(k)
+    n = t.len
+    let door = Door { n: k }
+    defer n += close(move door)
+    let m = may(k)?
+    n += m
+}
+
+fn beside_a_provide(k: usize)
+    needs Out, Alloc
+{
+    var n = 0usize
+    defer Out.println("{n}")
+    provide Log = Lines { n: 0 }
+    Log.put(k)
+    let t = text(k)
+    defer Log.put(t.len)
+    let u = text(k)
+    defer Log.put(u.len)
+    n = u.len
+}
+
+fn a_result_beside(k: usize) -> usize
+    needs Out, Alloc
+{
+    var n = 1usize
+    defer { n += 1 }
+    let t = text(k)
+    defer { n += t.len }
+    n + t.len
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    back_before_the_end(1)
+    declared_before(1)
+    declared_before(2)
+    moved_into_what_lasts(2)
+    in_a_failure(2) catch { e => Out.println("failed") }
+    in_a_failure(3) catch { e => Out.println("failed") }
+    beside_a_provide(4)
+    Out.println("{a_result_beside(5)}")
+}
