@@ -1,8 +1,10 @@
-use gpu.direct.{Buffer, Commands, Gpu, Kernel, Layer, Pass, Picture, Pipeline, Texture, Work}
+use gpu.direct.{Buffer, Commands, Draws, Gpu, Kernel, Layer, Pass, Picture, Pipeline, Texture, Work}
 
 fn buffer(move x: Buffer<u32>) -> Buffer<u32> { Buffer { .. move x } }
 
 fn commands(move x: Commands) -> Commands { Commands { .. move x } }
+
+fn draws(move x: Draws) -> Draws { Draws { .. move x } }
 
 fn gpu(move x: Gpu) -> Gpu { Gpu { .. move x } }
 

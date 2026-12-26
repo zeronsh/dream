@@ -12,60 +12,67 @@ error[E0103]: only the package `gpu` can build `Commands` from its fields
   |                                             ^^^^^^^^
   = use one of its functions, such as `new`
 
-error[E0103]: only the package `gpu` can build `Gpu` from its fields
- --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:7:30
+error[E0103]: only the package `gpu` can build `Draws` from its fields
+ --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:7:36
   |
-7 | fn gpu(move x: Gpu) -> Gpu { Gpu { .. move x } }
+7 | fn draws(move x: Draws) -> Draws { Draws { .. move x } }
+  |                                    ^^^^^
+  = use one of its functions, such as `new`
+
+error[E0103]: only the package `gpu` can build `Gpu` from its fields
+ --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:9:30
+  |
+9 | fn gpu(move x: Gpu) -> Gpu { Gpu { .. move x } }
   |                              ^^^
   = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Kernel` from its fields
- --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:9:39
-  |
-9 | fn kernel(move x: Kernel) -> Kernel { Kernel { .. move x } }
-  |                                       ^^^^^^
-  = use one of its functions, such as `new`
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:11:39
+   |
+11 | fn kernel(move x: Kernel) -> Kernel { Kernel { .. move x } }
+   |                                       ^^^^^^
+   = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Layer` from its fields
-  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:11:36
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:13:36
    |
-11 | fn layer(move x: Layer) -> Layer { Layer { .. move x } }
+13 | fn layer(move x: Layer) -> Layer { Layer { .. move x } }
    |                                    ^^^^^
    = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Pass` from its fields
-  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:13:33
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:15:33
    |
-13 | fn pass(move x: Pass) -> Pass { Pass { .. move x } }
+15 | fn pass(move x: Pass) -> Pass { Pass { .. move x } }
    |                                 ^^^^
    = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Picture` from its fields
-  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:15:42
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:17:42
    |
-15 | fn picture(move x: Picture) -> Picture { Picture { .. move x } }
+17 | fn picture(move x: Picture) -> Picture { Picture { .. move x } }
    |                                          ^^^^^^^
    = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Pipeline` from its fields
-  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:17:45
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:19:45
    |
-17 | fn pipeline(move x: Pipeline) -> Pipeline { Pipeline { .. move x } }
+19 | fn pipeline(move x: Pipeline) -> Pipeline { Pipeline { .. move x } }
    |                                             ^^^^^^^^
    = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Texture` from its fields
-  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:19:42
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:21:42
    |
-19 | fn texture(move x: Texture) -> Texture { Texture { .. move x } }
+21 | fn texture(move x: Texture) -> Texture { Texture { .. move x } }
    |                                          ^^^^^^^
    = use one of its functions, such as `new`
 
 error[E0103]: only the package `gpu` can build `Work` from its fields
-  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:21:33
+  --> tests/fail/on_x86_64-windows/gpus_made_by_hand.dream:23:33
    |
-21 | fn work(move x: Work) -> Work { Work { .. move x } }
+23 | fn work(move x: Work) -> Work { Work { .. move x } }
    |                                 ^^^^
    = use one of its functions, such as `new`
 
-10 errors; `dream explain E0103` tells more
+11 errors; `dream explain E0103` tells more

@@ -506,6 +506,7 @@ sealed gpu.SharedBytes by packages/gpu/src/gpu.dream
 sealed gpu.Surface by packages/ui/src/ui/surface.dream
 sealed gpu.direct.Buffer by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
 sealed gpu.direct.Commands by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
+sealed gpu.direct.Draws by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
 sealed gpu.direct.Gpu by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
 sealed gpu.direct.Kernel by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
 sealed gpu.direct.Layer by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
