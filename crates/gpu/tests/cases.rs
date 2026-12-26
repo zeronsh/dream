@@ -1126,3 +1126,94 @@ b4:
     let Code::Words(made) = common::written(text, &Target::Vulkan(Vulkan::default()), Way::Optimized) else { unreachable!() };
     assert!(made.len() < MOST_WORDS, "{} words", made.len());
 }
+
+#[test]
+fn stores_in_a_row_are_asked_for_once() {
+    let text = "func @main(v0: ptr) export {
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = load.i32 v0 + 4 align 4
+  v3 = iconst.i32 7
+  v4 = and v1, v3
+  v6 = iconst.i32 2
+  v5 = shl v4, v6
+  v10 = iconst.i32 0
+  v11 = add v5, v10
+  v12 = cmp.ult v11, v2
+  br v12, b1, b2
+b1:
+  v13 = zext.i64 v11
+  v14 = addr v0 + v13 * 4 + 64
+  store v11, v14 + 0 align 4
+  jump b2
+b2:
+  v20 = iconst.i32 1
+  v21 = add v5, v20
+  v22 = cmp.ult v21, v2
+  br v22, b3, b4
+b3:
+  v23 = zext.i64 v21
+  v24 = addr v0 + v23 * 4 + 64
+  store v21, v24 + 0 align 4
+  jump b4
+b4:
+  v30 = iconst.i32 2
+  v31 = add v5, v30
+  v32 = cmp.ult v31, v2
+  br v32, b5, b6
+b5:
+  v33 = zext.i64 v31
+  v34 = addr v0 + v33 * 4 + 64
+  store v31, v34 + 0 align 4
+  jump b6
+b6:
+  v40 = iconst.i32 3
+  v41 = add v5, v40
+  v42 = cmp.ult v41, v2
+  br v42, b7, b8
+b7:
+  v43 = zext.i64 v41
+  v44 = addr v0 + v43 * 4 + 64
+  store v41, v44 + 0 align 4
+  jump b8
+b8:
+  ret
+}
+";
+    agrees(text);
+    let Code::Text(made) = common::written(text, &Target::Text(Tongue::Wgsl), Way::Optimized) else { unreachable!() };
+    let first: Vec<&str> = made.split_once("  if (").unwrap().1.lines().skip(1).take(5).map(str::trim_start).collect();
+    assert!(first[..4].iter().all(|l| l.starts_with("b0[")) && first[4] == "} else {", "{made}");
+}
+
+#[test]
+fn stores_under_one_condition_stand_under_it_once() {
+    let text = "func @main(v0: ptr) export {
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = load.i32 v0 + 4 align 4
+  v3 = cmp.ult v1, v2
+  br v3, b1, b2
+b1:
+  store v1, v0 + 64 align 4
+  jump b2
+b2:
+  v4 = mul v1, v2
+  v5 = add v4, v2
+  v6 = xor v5, v1
+  br v3, b3, b4
+b3:
+  store v6, v0 + 68 align 4
+  jump b5
+b4:
+  store v5, v0 + 72 align 4
+  jump b5
+b5:
+  store v4, v0 + 76 align 4
+  ret
+}
+";
+    agrees(text);
+    let Code::Text(made) = common::written(text, &Target::Text(Tongue::Wgsl), Way::Optimized) else { unreachable!() };
+    assert_eq!(made.matches("if (").count(), 1, "{made}");
+}

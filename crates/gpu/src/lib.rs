@@ -27,6 +27,7 @@ mod own;
 mod past;
 mod places;
 mod rounds;
+mod row;
 mod sealed;
 mod shader;
 mod shapes;
@@ -292,6 +293,9 @@ pub fn simplified(m: &mut Module) {
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
     for _ in 0..ahead::LEVELS_WRITTEN_OUT {
         optimize_with(m, &Opts::default(), &[WRITTEN_OUT, simplify::SIMPLIFY, control::CLEAN_CFG, memory::MEMORY, ranges::RANGES, simplify::SIMPLIFY, control::CLEAN_CFG]);
+    }
+    if m.bodies.iter_mut().flatten().fold(false, |any, f| row::ask_once_for_a_row(f) | any) {
+        optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG, memory::MEMORY, simplify::SIMPLIFY, control::CLEAN_CFG]);
     }
     m.bodies.iter_mut().flatten().for_each(ahead::ask_before_loops);
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);

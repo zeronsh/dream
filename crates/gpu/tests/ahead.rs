@@ -177,12 +177,65 @@ impl Made<'_, '_> {
         self.pool.truncate(mark);
         self.b.switch_to(end);
     }
+    fn row(&mut self) {
+        let (mut x, n) = (self.leaf(), self.leaf());
+        let shift = self.r.below(4) as i64;
+        if shift > 0 {
+            let by = self.int(shift);
+            x = self.b.bin(BinOp::Shl, x, by);
+        }
+        let (first, step) = (self.one_of(&[0, 0, 0, 1, -1]), self.one_of(&[1, 1, 1, 0, 2, -1]));
+        let (is_same, is_wide, is_turned) = (self.chance(3), self.chance(4), self.chance(4));
+        let away = self.leaf();
+        let end = self.b.cast(CastOp::Zext, Type::I64, n);
+        let end = if self.chance(3) {
+            let more = self.b.iconst(Type::I64, u32::MAX as i64);
+            self.b.bin(BinOp::Add, end, more)
+        } else {
+            end
+        };
+        for k in 0..2 + self.r.below(4) as i64 {
+            let far = if self.chance(9) { away } else { self.int(first + k * step) };
+            let j = match self.r.below(6) {
+                0 => self.b.bin(BinOp::Or, x, far),
+                1 => self.b.ins(Inst::Ck(CkOp::UAdd, x, far)),
+                _ => self.b.bin(BinOp::Add, x, far),
+            };
+            let asked = if is_same { x } else { j };
+            let turned = is_turned && self.chance(2);
+            let cc = if turned { Cc::Uge } else { Cc::Ult };
+            let c = if is_wide {
+                let j = self.b.cast(CastOp::Zext, Type::I64, asked);
+                self.b.cmp(cc, j, end)
+            } else {
+                self.b.cmp(cc, asked, n)
+            };
+            let (yes, end) = (self.b.block(), self.b.block());
+            let v = self.b.f.add_param(end, Type::I32);
+            let other = self.leaf();
+            if turned { self.b.br(c, end, &[other], yes, &[]) } else { self.b.br(c, yes, &[], end, &[other]) };
+            self.b.switch_to(yes);
+            let mark = self.pool.len();
+            self.pool.push(j);
+            for _ in 0..1 + self.r.below(2) {
+                self.statement(0);
+            }
+            let own = self.leaf();
+            self.pool.truncate(mark);
+            self.b.jump(end, &[own]);
+            self.b.switch_to(end);
+            self.pool.push(v);
+            if self.chance(4) {
+                self.statement(0);
+            }
+        }
+    }
     fn statement(&mut self, depth: u32) {
         if self.left == 0 {
             return;
         }
         self.left -= 1;
-        match self.r.below(if depth == 0 { 7 } else { 12 }) {
+        match self.r.below(if depth == 0 { 7 } else { 15 }) {
             0..=2 => {
                 let x = self.expr(2);
                 let p = self.b.ins(Inst::SlotAddr(self.sum, 0));
@@ -226,6 +279,10 @@ impl Made<'_, '_> {
                 }
                 self.b.switch_to(end);
                 self.pool.push(v);
+            }
+            9..=11 => {
+                self.left += 6;
+                self.row();
             }
             _ => self.loops(depth - 1),
         }
@@ -338,6 +395,7 @@ fn check(seed: u64) -> Result<u32, String> {
     verify::module(&before).unwrap();
     let mut after = before.clone();
     simplified(&mut after);
+    verify::module(&after).unwrap();
     let shader = after.find("shader").unwrap();
     let mut chosen = before.clone();
     choose_among_few(chosen.bodies[shader].as_mut().unwrap());
