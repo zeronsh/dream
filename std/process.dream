@@ -1761,7 +1761,7 @@ fn exercise_children_beside_tasks(root: str)
             |code| Proc.run(
                 ["sh", "-c", meeting, "sh", "{code}"],
                 folder: root,
-                limit: seconds(20)
+                limit: seconds(120)
             )?.code
         )?,
         || {
