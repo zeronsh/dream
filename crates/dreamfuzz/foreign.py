@@ -748,7 +748,7 @@ def judge(seed):
         failed = attempt(folder, s)
         if failed:
             return seed, failed
-    shutil.rmtree(folder)
+    shutil.rmtree(folder, ignore_errors=True)
     return seed, None
 
 

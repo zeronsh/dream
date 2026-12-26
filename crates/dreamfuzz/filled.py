@@ -1066,7 +1066,7 @@ def judge(seed):
             found.append(("failed", None, said[-300:]))
     found += [("agreed", c, "") for c in left if not c.wrong]
     if not any(f[0] in BAD for f in found):
-        shutil.rmtree(home)
+        shutil.rmtree(home, ignore_errors=True)
     return seed, found
 
 

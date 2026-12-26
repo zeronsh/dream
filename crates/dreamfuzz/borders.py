@@ -205,7 +205,7 @@ def judge(seed):
             return seed, f"{folder}: no end {way}"
         if ran.returncode:
             return seed, f"{folder}: {way}: {ran.stdout[:900]} {ran.stderr[:600]}"
-    shutil.rmtree(folder)
+    shutil.rmtree(folder, ignore_errors=True)
     return seed, None
 
 

@@ -441,7 +441,7 @@ def edited(seed):
                 more = [x for x in errors.splitlines() if 'error' in x or 'panic' in x or 'fatal' in x]
                 _, clean, _ = call('run', mode, '--no-cache', str(at / 'main.dream'))
                 return (f'edited_{seed}/{mode.strip("-")}/main', f'failed: {mode} differs after edit {i}', '\n'.join([f'without the cache it is {"right" if clean == want else "wrong too"}'] + more)[:900])
-    shutil.rmtree(folder)
+    shutil.rmtree(folder, ignore_errors=True)
     return (f'edited_{seed}', 'agreed after edits', '')
 
 

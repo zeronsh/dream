@@ -365,7 +365,7 @@ def judge(seed):
         silent = silent or left_silently(path, said)
     if silent:
         return seed, 'silent', f'tests {silent}'
-    shutil.rmtree(home)
+    shutil.rmtree(home, ignore_errors=True)
     return seed, 'agreed', ''
 
 
