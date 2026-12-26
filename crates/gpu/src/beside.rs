@@ -14,7 +14,7 @@ struct Way {
     is_check: bool,
 }
 
-fn tells(f: &Function, t: Target) -> bool {
+pub fn tells(f: &Function, t: Target) -> bool {
     let b = &f.blocks[t.block];
     let calls = b.insts.iter().filter(|i| matches!(f.insts[**i].op, Inst::Call(..))).count();
     let is_rest_free = b.insts.iter().map(|i| f.insts[*i].op).all(|op| matches!(op, Inst::Call(..)) || op.is_pure() && !op.may_ub());

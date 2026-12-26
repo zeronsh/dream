@@ -6,7 +6,7 @@ use dream_interp::{Limits, Machine, NoHost, Outcome};
 use dream_ir::*;
 
 const FUEL: u64 = 40_000;
-const WORDS: usize = 6;
+pub const WORDS: usize = 6;
 const COLORS: usize = 4;
 const CELLS: u32 = 6;
 const KINDS: [Type; 7] = [Type::I32, Type::I32, Type::I32, Type::F32, Type::F32, Type::I64, Type::B1];
@@ -677,7 +677,7 @@ pub struct Written {
 }
 
 fn inputs_of(p: &Program) -> Vec<Input> {
-    let cells = Input::Buffer { place: 1, access: if p.writes_cells { Access::Writes } else { Access::Reads }, size: p.cells.len() as u32 / (CELLS + 1) };
+    let cells = Input::Buffer { place: 1, access: if p.writes_cells { Access::Writes } else { Access::Reads }, size: (p.cells.len() as u32 / (CELLS + 1)).next_multiple_of(4).max(4) };
     if p.is_picture { vec![cells, Input::Given] } else { vec![Input::Buffer { place: 0, access: Access::Writes, size: 4 }, cells, Input::Given] }
 }
 

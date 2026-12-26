@@ -14,6 +14,7 @@ use dream_gpu::simplified;
 use dream_opt::ipo::inline;
 
 pub mod functions;
+pub mod lists;
 pub mod plain;
 pub mod signs;
 pub mod slices;

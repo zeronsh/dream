@@ -282,3 +282,76 @@ fn a_check_beside_the_end_of_a_loop_tells_what_came_first() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     assert!(ran > 0);
 }
+
+const LISTED: &str = "
+func @shader(v0: ptr noalias nonnull align 4, v1: ptr noalias readonly nonnull align 4, v2: ptr noalias nonnull deref 24 align 16) {
+b0:
+  v3 = load.i32 v2 + 0 align 4
+  v4 = load.i32 v2 + 4 align 4
+  v5 = iconst.i32 0
+  v6 = iconst.i32 1
+  v7 = iconst.i32 15
+  v8 = and v3, v7
+  v9 = addr v1 + 128
+  jump b1(v5, v5)
+b1(v10: i32, v11: i32):
+  v12 = cmp.ult v10, v8
+  br v12, b2, b3
+b2:
+  v13 = zext.i64 v10
+  v14 = addr v9 + v13 * 4 + 0
+  v15 = load.i32 v14 + 0 align 4
+  v16 = cmp.ult v15, v4
+  check.bounds v16
+  v17 = zext.i64 v15
+  v18 = addr v1 + v17 * 8 + 0
+  v19 = load.i32 v18 + 4 align 4
+  v20 = xor v11, v19
+  v21 = add v20, v15
+  v22 = add v10, v6
+  jump b1(v22, v21)
+b3:
+  store v11, v0 + 0 align 4
+  store v8, v0 + 4 align 4
+  store v5, v0 + 8 align 4
+  store v5, v0 + 12 align 4
+  ret
+}
+";
+
+#[test]
+fn a_loop_over_a_list_ends_at_its_end_and_tells_behind_it() {
+    let given = [[0, 16], [0, 0], [1, 0], [9, 0], [15, 16], [15, 15], [15, 14], [15, 6], [15, 5], [5, 6], [4, 5], [3, 1], [1, 5], [1, 6]];
+    let mut p = functions::kernel_of(LISTED, &given.map(|g| [g[0], g[1], 0, 0, 0, 0]));
+    let places = [5u32, 0, 3, 5, 15, 2, 9, 14, 1, 6, 0, 13, 7, 4, 15, u32::MAX];
+    p.cells = (0..32).map(|k| k * 0x0101_6f35).chain(places).chain([0; 16]).flat_map(u32::to_le_bytes).collect();
+    let text = functions::written(&p, Tongue::Metal).unwrap().text;
+    let (within, behind) = text[text.find("while (true)").unwrap()..].split_once("break;").unwrap();
+    let turn = &behind[..behind.find("\n    }\n").unwrap()];
+    assert!(within.contains(" | ") && turn.contains("min(") && !turn.contains("return;"), "{text}");
+    let (ran, failed) = failures("listed", 1, 1, &|_| functions::plainly_of(&p).map(|_| true));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(ran > 0);
+}
+
+fn ends_at_its_end(text: &str) -> bool {
+    text.split_once("while (true) {").is_some_and(|(before, rest)| {
+        let deep = before.len() - before.rfind('\n').unwrap() - 1;
+        let within = &rest[..rest.find(&format!("\n{}}}\n", " ".repeat(deep))).unwrap()];
+        within.contains(" | ") && within.contains("min(") && !within.contains("return;")
+    })
+}
+
+#[test]
+fn loops_over_lists_tell_what_is_defined() {
+    let behind = AtomicU64::new(0);
+    let (ran, failed) = failures("lists", 300, 60, &|seed| {
+        let p = common::lists::generate(seed);
+        let got = functions::plainly_of(&p)?;
+        behind.fetch_add((got.is_some() && ends_at_its_end(&functions::written(&p, Tongue::Metal)?.text)) as u64, Relaxed);
+        Ok(got.is_some())
+    });
+    println!("lists: {} end at their end", behind.load(Relaxed));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(ran > 0 && behind.load(Relaxed) * 10 > ran, "too few loops of lists end at their end");
+}

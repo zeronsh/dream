@@ -1,6 +1,7 @@
 mod ahead;
 mod alike;
 mod apart;
+mod behind;
 mod beside;
 mod bits;
 mod bounds;
@@ -526,6 +527,9 @@ impl Ready {
         let mut f = self.with_own_elements_at_once(face, &by_own).unwrap_or_else(|| self.function().clone());
         sums::ask_once_for_a_sum(&mut f, *to == Target::Text(Tongue::Metal));
         top::ask_at_the_top(&mut f);
+        if *to == Target::Text(Tongue::Metal) {
+            behind::tell_behind_loops(&self.module, &mut f);
+        }
         fetched::elements_at_once(&mut f, &face.inputs);
         near::meet_once(&self.module, &mut f);
         sooner::wait_once(&self.module, &mut f, &face.inputs, &self.counts);
