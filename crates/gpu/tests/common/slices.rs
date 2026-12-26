@@ -1227,7 +1227,7 @@ impl Whole {
         let m = joined(&k.module, k.entry, &[], &|own, _| own, to, dream_gpu::Fails::Tells).map_err(|e| e.message)?;
         let mut now = ready(&m, k.entry, *to == Target::Text(Tongue::Metal)).map_err(|e| e.message)?;
         let room = k.given.len() - ROOM * 4;
-        let early = now.done_early(1, room as u32, ROOM, false);
+        let early = now.done_early(1, room as u32, ROOM, false, true);
         let write = |ready: Ready| {
             let mut inputs = vec![Input::Index, Input::Given];
             inputs.extend(k.slices.iter().enumerate().map(|(n, s)| Input::Buffer { place: n as u32, access: Access::Reads, size: s.size }));

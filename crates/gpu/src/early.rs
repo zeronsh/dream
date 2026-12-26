@@ -111,9 +111,9 @@ fn turned_around(f: &mut Function, k: usize) {
 }
 
 impl Ready {
-    pub fn done_early(&mut self, given: usize, at: u32, room: usize, narrow: bool) -> Option<Early> {
+    pub fn done_early(&mut self, given: usize, at: u32, room: usize, narrow: bool, splits: bool) -> Option<Early> {
         let (mut f, now) = done_early(self.module.bodies[FuncId(0)].as_mut().unwrap(), given, at, room, narrow)?;
-        let otherwise = now.iter().enumerate().find_map(|(k, v)| {
+        let otherwise = now.iter().enumerate().filter(|_| splits).find_map(|(k, v)| {
             let [yes, no] = [true, false].map(|is| self.answered(*v, is));
             let (yes, no) = (yes?, no?);
             match yes.stops().cmp(&no.stops()) {

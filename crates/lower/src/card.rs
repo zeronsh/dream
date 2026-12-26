@@ -369,9 +369,11 @@ impl<'a> Cx<'a> {
             ready.leaves_early(0);
         }
         let given_param = params.iter().position(|p| base_name(p.name) == "given").unwrap_or(0);
-        let early = ready.done_early(given_param, early_at, DONE_EARLY, self.opts.target.is_narrow());
+        let stands_in = matches!(by, Target::Vulkan(_) | Target::Text(Tongue::Metal)) && !self.opts.near && self.asked_near.load(std::sync::atomic::Ordering::Relaxed);
+        let early = ready.done_early(given_param, early_at, DONE_EARLY, self.opts.target.is_narrow(), !stands_in);
         let (early, other) = early.map_or((None, None), |e| (Some(e.f), e.otherwise));
         let name = if by_metal { "shader" } else { "main" };
+        let touched = [Some(&ready), other.as_ref().map(|o| &o.1)].map(|r| r.map(Ready::uses));
         let made = |ready: &Ready| -> Result<Made, Refusal> {
             let given = ready.reads_of(given_param, given as u32).next_multiple_of(16).min(given as u32);
             let pushed = given <= MOST_PUSHED[k];
@@ -381,15 +383,16 @@ impl<'a> Cx<'a> {
             };
             let mut inputs = inputs.clone();
             let mut facts = vec![0, NOWHERE, NOWHERE, buffers as u8, pictures as u8, given.div_ceil(16).min(255) as u8];
-            for (i, used) in inputs.iter_mut().zip(ready.uses()) {
+            for (k, (i, used)) in inputs.iter_mut().zip(ready.uses()).enumerate() {
                 if let Input::Buffer { access, .. } = i {
                     *access = used.unwrap_or(Access::Reads);
-                    facts.push(match used {
+                    let told = |used: Option<Access>| match used {
                         None => 0,
                         Some(Access::Reads) => 1,
                         Some(Access::Writes) => 2,
                         Some(Access::Shares) => 3,
-                    });
+                    };
+                    facts.push(touched.iter().flatten().map(|all| told(all[k])).max().unwrap());
                 }
                 if let Input::Shared { access, .. } = i {
                     *access = used.unwrap_or(Access::Reads);

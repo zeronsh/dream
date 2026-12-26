@@ -7,7 +7,7 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 28] = ["copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups"];
+const PROGRAMS: [&str; 29] = ["groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups"];
 
 const NOT_FOR_DIRECT3D: [&str; 5] = ["copies_without_places", "gpu_rooms", "gpu_quiet", "gpu_frames", "gpu_meshes"];
 
@@ -107,6 +107,19 @@ fn programs_for_a_card_compile_for_a_mac() {
         std::fs::write(dir.join(&on_mac), text.replace("gpu.vulkan", "gpu.metal")).unwrap();
         good(dream(&dir, &["build", "--accept-assume", "--target=aarch64-macos", &on_mac, "-o", PROGRAMS[i]]), &on_mac);
     });
+}
+
+#[test]
+fn a_kernel_that_stands_in_for_one_with_subgroups_is_whole() {
+    let dir = folder("card-stands-in", &repository().join("tests/foreign/linux"));
+    let text = std::fs::read_to_string(dir.join("groups_that_know_early.dream")).unwrap();
+    std::fs::write(dir.join("on_a_mac.dream"), text.replace("gpu.vulkan", "gpu.metal")).unwrap();
+    good(dream(&dir, &["build", "--accept-assume", "--target=aarch64-macos", "on_a_mac.dream", "-o", "on_a_mac"]), "on_a_mac.dream");
+    let program = std::fs::read(dir.join("on_a_mac")).unwrap();
+    let texts = program.split(|b| *b == 0).map(String::from_utf8_lossy).filter(|t| t.contains("kernel void"));
+    let without: Vec<_> = texts.filter(|t| !t.contains("simd_") && t.contains("= lane;")).collect();
+    assert_eq!(without.len(), 1, "{without:?}");
+    assert_eq!(without[0].matches("= b0[").count(), 2, "{}", without[0]);
 }
 
 #[test]

@@ -1,0 +1,43 @@
+use std.shader
+use std.shader.{Group, Scatter}
+use std.c.Foreign
+use gpu.vulkan.Gpu
+
+@shader.kernel(64)
+fn chooses(group: Group<64>, limit: u32, values: [u32], out: Scatter<u32>) {
+    let is_far = limit *% 3 > group.groups() *% 16
+    let own = group.each(|k| if is_far { k.index } else { values[k.index + limit] })
+    let sum = group.fold(own, |a, b| a +% b)
+    group.run(|k| out.put(k.run, if is_far { sum } else { sum + 7 }))
+}
+
+@shader.kernel(64)
+fn stops(group: Group<64>, values: [u32], more: [u32], out: Scatter<u32>) {
+    if more.len as u64 != group.groups() as u64 *% 16 { panic("not as many as there should be") }
+    let sum = group.sum(group.each(|k| values[k.run % 64]))
+    group.run(|k| out.put(k.run, sum +% more[k.index % 16]))
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    let values = gpu.buffer([1u32; 128])
+    defer values.close()
+    var into = gpu.buffer([0u32; 128])
+    defer into.close()
+    var got = [0u32; 128]
+    for limit in [1u32, 1000] {
+        gpu.run(chooses.times(128, limit, values, mut into))
+        gpu.read(into, mut got)
+        Out.println("{got[0]} {got[127]}")
+    }
+    for many in [32usize, 31] {
+        let more = gpu.buffer([1u32; 32][..many])
+        defer more.close()
+        gpu.run(stops.times(128, values, more, mut into))
+        gpu.read(into, mut got)
+        Out.println("{got[0]} {got[127]}")
+    }
+}

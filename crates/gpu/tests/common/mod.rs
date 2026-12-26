@@ -402,7 +402,7 @@ pub fn prepared(c: &Module, entry: FuncId, puts_bytes: bool, way: Way) -> Result
         hide_constants(m.bodies[id].as_mut().unwrap());
     }
     let mut ready = ready(&m, id, puts_bytes).map_err(|e| e.message)?;
-    let early = ready.done_early(2, GIVEN as u32, EARLY, false);
+    let early = ready.done_early(2, GIVEN as u32, EARLY, false, true);
     let (early, otherwise) = early.map_or((None, None), |e| (Some(e.f), e.otherwise));
     let early = early.map(|f| {
         let mut m = Module::default();

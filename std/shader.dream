@@ -2162,7 +2162,7 @@ comptime fn made_near(thing: Code, glue: Code, group: i64, code: str, facts: str
             group: $(Code.int(group)),
             down: 1,
             least: least_of(card_made($glue, "near", $(Code.int(group)), "least")),
-            apart: Some($thing.apart)
+            apart: Some($thing.code)
         }
     }
 }
@@ -2290,13 +2290,6 @@ pub macro kernel(args: Tokens, item: Item) -> Item
         pub struct $thing {}
         impl $thing {
             pub fn code() -> OwnShader { $(made(glue, "kernel", group as i64, "code", "facts")) }
-            $if is_grouped {
-                fn apart() -> OwnShader {
-                    let otherwise = card_made($glue, "kernel", $(Code.int(group as i64)), "code_otherwise")
-                    if otherwise.len == 0 { return $thing.code() }
-                    $(made(glue, "kernel", group as i64, "code_otherwise", "facts_otherwise"))
-                }
-            }
             $whole
             pub fn times$(generics(parts))(count: usize, $(joined(parts, |p| p.param))) -> OwnRun<$given> $(borrowed(parts)) {
                 $for p in parts { $if !p.has.is_empty() { enough($(p.has), count) } }
