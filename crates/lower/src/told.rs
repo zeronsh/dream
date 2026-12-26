@@ -22,6 +22,10 @@ pub fn tell(d: Diag) {
     });
 }
 
+pub fn was_told(code: &str) -> bool {
+    TOLD.with_borrow(|told| told.iter().flatten().any(|x| x.code == code))
+}
+
 pub fn apart<T>(f: impl FnOnce() -> T) -> (T, Vec<Diag>) {
     let _before = Before(TOLD.replace(Some(vec![])));
     let out = f();

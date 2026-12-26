@@ -179,18 +179,23 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let has_turns = !cx.is_shared(record);
-        if !cx.grows_by_itself(record) || crate::scan::is_by_hand(b) || cx.p.frees_by_hand(def) || !self.drops_something(def, e, has_turns) {
-            return;
-        }
-        let goes_back = cx.ends_with(def, e, Leaving::Anyhow) && (has_turns && self.turn_in(e, true).is_some() || !self.leaves_garbage(e, has_turns));
-        if goes_back {
+        if !cx.grows_by_itself(record) || crate::scan::is_by_hand(b) || cx.p.frees_by_hand(def) {
             return;
         }
         let by = cx.who_keeps();
-        if by.is_none() && cx.opts.heap != OwnHeap::Never {
+        let wants_a_heap = by.is_none() && cx.opts.heap != OwnHeap::Never && !crate::told::was_told(GROWS);
+        let may_warn = cx.is_arena(record) && self.is_turn_of_a_loop(e) && (by.is_some() || never_ends(b, e));
+        if !wants_a_heap && !may_warn || !self.drops_something(def, e, has_turns) {
+            return;
+        }
+        let goes_back = (has_turns || !self.leaves_garbage(e, false)) && cx.ends_with(def, e, Leaving::Anyhow) && (!has_turns || self.turn_in(e, true).is_some() || !self.leaves_garbage(e, true));
+        if goes_back {
+            return;
+        }
+        if wants_a_heap {
             crate::told::tell(Diag::warning(GROWS, Span::NONE, ""));
         }
-        if cx.is_arena(record) && self.is_turn_of_a_loop(e) && (by.is_some() || never_ends(b, e)) {
+        if may_warn {
             self.warn_of_growth(def, e, by, has_turns);
         }
     }
