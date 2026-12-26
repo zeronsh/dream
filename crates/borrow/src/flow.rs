@@ -138,6 +138,9 @@ impl Flow {
         through_what_is_filled(sink, &self.from, self.filled)
     }
     pub fn told_to_callers(&self) -> Option<Flow> {
+        if self.from.is_empty() {
+            return None;
+        }
         let [result, error, item] = [self.result, self.error, self.item].map(|s| self.with_what_goes_in(s));
         let params: Vec<Sink> = self.params.iter().enumerate().map(|(i, s)| if self.sources(i as u32).is_some() { through_what_is_filled(*s, &self.from, self.filled & !1u32.checked_shl(i as u32).unwrap_or(0)) } else { *s }).collect();
         let is_more = result != self.result || error != self.error || item != self.item || params != self.params;
