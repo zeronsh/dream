@@ -1032,16 +1032,16 @@ fn a_warning_of_lowering_is_told_after_each_edit_and_only_what_was_edited_is_low
     let (twice, once, none) = ("Out.println(\"{shown(7u8)} {shown(true)}\")", "Out.println(\"{shown(true)}\")", "{}");
     let above = "fn above() -> usize { 1 }\n\n";
     let steps = [
-        (main("", kept, "n * 2", "Heap", twice), 3, false),
-        (main("", kept, "n * 3", "Heap", twice), 3, true),
-        (main(above, kept, "n * 3", "Heap", twice), 3, true),
-        (main(above, given_back, "n * 3", "Heap", twice), 2, true),
-        (main("", kept, "n * 3", "Heap", once), 3, true),
-        (main("", kept, "n * 3", "Heap", none), 2, true),
-        (main("", kept, "n * 3", "Heap", twice), 3, true),
+        (main("", kept, "n * 2", "Heap", twice), 2, false),
+        (main("", kept, "n * 3", "Heap", twice), 2, true),
+        (main(above, kept, "n * 3", "Heap", twice), 2, true),
+        (main(above, given_back, "n * 3", "Heap", twice), 1, true),
+        (main("", kept, "n * 3", "Heap", once), 2, true),
+        (main("", kept, "n * 3", "Heap", none), 1, true),
+        (main("", kept, "n * 3", "Heap", twice), 2, true),
         (main("", kept, "n * 3", "Arena", twice), 0, true),
         (main("", kept, "n * 2", "Arena", twice), 0, true),
-        (main("", kept, "n * 2", "Heap", twice), 3, true),
+        (main("", kept, "n * 2", "Heap", twice), 2, true),
     ];
     for how in [MODES[0], MODES[1], MODES[2], &["test", "--no-run", "--debug"][..]] {
         for (i, (text, warnings, is_edit)) in steps.iter().enumerate() {
@@ -1052,7 +1052,7 @@ fn a_warning_of_lowering_is_told_after_each_edit_and_only_what_was_edited_is_low
             assert!(clean.code == Some(0), "{}", clean.describe());
             assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
             assert!(reused.quick == *is_edit, "{how:?}, step {i}: {}", reused.describe());
-            assert!(how[0] == "test" || clean.diagnostics.contains("W0526") == (*warnings > 0) && (*warnings == 0 || clean.diagnostics.contains(&format!("{warnings} warnings"))), "{how:?}, step {i}: {}", clean.describe());
+            assert!(how[0] == "test" || clean.diagnostics.matches("W0526").count() == *warnings, "{how:?}, step {i}: {}", clean.describe());
             wait_for_new_states(&dir);
         }
     }

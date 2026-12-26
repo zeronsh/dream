@@ -1,0 +1,47 @@
+fn lines(n: usize) -> Iter<usize>
+    needs Alloc
+{
+    for i in 0..n {
+        let names: Vec<String> = ["{i}", "two"]
+        yield names.len
+    }
+}
+
+fn ended(n: usize) -> Iter<usize>
+    needs Alloc
+{
+    let names: Vec<String> = ["{n}", "two"]
+    for i in 0..n { yield names.len }
+}
+
+test "whole" {
+    provide Alloc = Heap {};
+    var n = 0usize;
+    for x in lines(3) { n += x };
+    expect n == 6
+}
+
+test "left" {
+    provide Alloc = Heap {};
+    var n = 0usize;
+    for x in lines(3) { n += x; if n > 3 { break } };
+    expect n == 4
+}
+
+test "returned" {
+    provide Alloc = Heap {};
+    let f = || { for x in lines(3) { if x == 2 { return 5usize } }; 0 };
+    expect f() == 5
+}
+
+test "chain" { provide Alloc = Heap {}; expect lines(3).map(|x| x + 1).sum() == 9 }
+
+test "whole outer" {
+    provide Alloc = Heap {};
+    var n = 0usize;
+    for x in ended(3) { n += x };
+    expect n == 6
+}
+
+test "left outer" { provide Alloc = Heap {}; for x in ended(3) { if x == 2 { break } } }
+test "taken" { provide Alloc = Heap {}; expect lines(3).take(1).count() == 1 }
