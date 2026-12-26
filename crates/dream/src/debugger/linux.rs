@@ -12,6 +12,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::time::{Duration, Instant};
 
 unsafe extern "C" {
     fn ptrace(request: i32, pid: i32, address: usize, data: usize) -> i64;
@@ -48,6 +49,7 @@ const ANY_KIND: i32 = 0x4000_0000;
 const AT_ONCE: i32 = 1;
 pub const TRAP: i32 = 5;
 const STOP: i32 = 19;
+const LONGEST_GOODBYE: Duration = Duration::from_secs(1);
 const SIGNAL_THREAD: i64 = if cfg!(target_arch = "x86_64") { 234 } else { 131 };
 const SA_SIGINFO: i32 = 4;
 const FORWARDED: [i32; 6] = [1, 2, 3, 10, 12, 15];
@@ -241,6 +243,7 @@ pub fn step(pid: i32) -> Stepped {
 
 fn let_go(mut processes: Vec<i32>) {
     let (mut free, mut asked) = (HashSet::new(), HashSet::new());
+    let end = Instant::now() + LONGEST_GOODBYE;
     loop {
         let mut left = vec![];
         for process in &processes {
@@ -248,7 +251,7 @@ fn let_go(mut processes: Vec<i32>) {
             let threads = listed.filter_map(|t| t.file_name().to_str()?.parse().ok());
             left.extend(threads.filter(|t: &i32| !free.contains(t)).map(|t| (*process, t)));
         }
-        if left.is_empty() {
+        if left.is_empty() || Instant::now() > end {
             break;
         }
         for (process, thread) in left {
