@@ -64,7 +64,7 @@ fn model(name: &str, programs: usize) {
 
 #[test]
 fn places_out_of_lists_that_change_give_what_their_model_gives() {
-    model("places", 8);
+    model("lists", 8);
 }
 
 #[test]
