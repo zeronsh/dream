@@ -187,6 +187,9 @@ pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target)
 
 fn tell_runs_apart(m: &mut Module, id: FuncId, inputs: &[Input]) -> Result<(), Refusal> {
     if !apart::asks(m, m.bodies[id].as_ref().unwrap()) {
+        let mut whole = m.bodies[id].take().unwrap();
+        apart::forget_what_is_beyond(m, &mut whole);
+        m.bodies[id] = Some(whole);
         return Ok(());
     }
     optimize_with(m, &Opts::default(), BEFORE);

@@ -4,9 +4,6 @@ use std.shader.{At, Atomics, Corner, Group, Placed, Scatter}
 @ordered
 pub struct Particle { at: [f32; 2], speed: [f32; 2] }
 
-@ordered
-pub struct Seat { cell: u32, place: u32 }
-
 pub struct Spark { at: [f32; 2], color: [f32; 3] }
 
 pub const SIDE: u32 = 512
@@ -19,11 +16,12 @@ pub fn dot(a: [f32; 2], b: [f32; 2]) -> f32 { a.x * b.x + a.y * b.y }
 @inline
 pub fn cell_of(at: f32) -> u32 { min(at as u32, SIDE - 1) }
 
+@inline
+pub fn cell_at(at: [f32; 2]) -> u32 { cell_of(at.y) * SIDE + cell_of(at.x) }
+
 @shader.kernel(64)
-pub fn seated(at: At, particles: [Particle], mut seat: Seat, counts: Atomics<u32>) {
-    let p = particles[at.index].at
-    let cell = cell_of(p.y) * SIDE + cell_of(p.x)
-    seat = Seat { cell, place: counts.at(cell as usize).add(1) }
+pub fn counted(at: At, particles: [Particle], counts: Atomics<u32>) {
+    counts.at(cell_at(particles[at.index].at) as usize).add(1)
 }
 
 @inline
@@ -59,32 +57,28 @@ pub fn spread(group: Group<256>, counts: [u32], before: [u32], starts: Scatter<u
 }
 
 @shader.kernel(64)
-pub fn listed(at: At, seats: [Seat], starts: [u32], order: Atomics<u32>) {
-    let seat = seats[at.index]
-    order.at((starts[seat.cell] + seat.place) as usize).store(at.index)
-}
-
-@shader.kernel(64)
-pub fn sorted(at: At, order: [u32], particles: [Particle], mut own: Particle) {
-    own = particles[order[at.index]]
-}
-
-@shader.kernel(64)
-pub fn pushed(
+pub fn sorted(
     at: At,
-    others: [Particle],
-    counts: [u32],
+    particles: [Particle],
     starts: [u32],
-    mut own: Particle,
-    step: f32
+    counts: Atomics<u32>,
+    out: Scatter<Particle>
 ) {
+    let seats = at.seats(starts, counts)
+    let own = particles[at.index]
+    seats.put(cell_at(own.at), out, own)
+}
+
+@shader.kernel(64)
+pub fn pushed(at: At, others: [Particle], starts: [u32], mut own: Particle, step: f32) {
     let me = others[at.index]
     let (x, y) = (cell_of(me.at.x), cell_of(me.at.y))
     var force = [0.0f32; 2]
     for row in y.max(1) - 1..min(y + 2, SIDE) {
         let first = row * SIDE + x.max(1) - 1
-        let last = row * SIDE + min(x + 1, SIDE - 1)
-        for other in others[starts[first]..starts[last] + counts[last]] {
+        let next = row * SIDE + min(x + 2, SIDE)
+        let end = if next < CELLS { starts[next] } else { at.count }
+        for other in others[starts[first]..end] {
             let away = me.at - other.at
             let square = dot(away, away)
             if square < 1.0 && square > 0.0 {

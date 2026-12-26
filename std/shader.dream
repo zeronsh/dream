@@ -173,6 +173,56 @@ impl Draws {
     }
 }
 
+@sealed
+pub struct Seats {
+    starts: [u32]
+    taken: view Atomics<u32>
+    claimed: u32
+}
+
+impl At {
+    @inline
+    pub fn seats(self, starts: [u32], counts: Atomics<u32>) -> Seats from (starts, counts) {
+        same_for_all(starts)
+        if on_card() {
+            card_call<(u32, u32), ()>("gpu.own_run", (self.index, self.count))
+            card_call<(ptr<u32>,), ()>("gpu.counts_down", (counts.first,))
+        }
+        if counts.len < starts.len { panic("there are more starts than counts") }
+        let last = (starts.len -| 1) as u32
+        var k = self.index
+        while k < last {
+            if starts[k] > starts[k + 1] { panic("`starts` go down from one cell to the next") }
+            if last - k <= self.count { break }
+            k += self.count.max(1)
+        }
+        Seats {
+            starts,
+            taken: counts,
+            claimed: if on_card() { claim() } else { 0 }
+        }
+    }
+}
+
+impl Seats {
+    @inline
+    pub fn len(self) -> u32 { self.starts.len as u32 }
+    @inline
+    @checked
+    pub fn put<T: Plain>(self, cell: u32, out: Scatter<T>, value: T)
+        requires cell < self.len()
+    {
+        let (first, len) = (self.starts[cell], out.len())
+        let end = if cell +% 1 < self.len() { self.starts[cell +% 1].min(len) } else { len }
+        let k = self.taken.at(cell as usize).sub(1, Relaxed) -% 1
+        if first >= end || k >= end - first {
+            panic("more items of a cell than places for them: the next cell begins there, or the places end")
+        }
+        let place = first + k
+        out.put(if on_card() { placed(self.claimed, place, len) } else { place }, value)
+    }
+}
+
 @internal
 @inline
 pub fn draws_at(room: Room<u32>, len: u32) -> Draws from room {
@@ -264,6 +314,10 @@ pub fn put<T>(room: Room<T>, move value: T) { part(room.first, 0, 1).store(move 
 pub fn picture_at(room: Room<u8>) -> Picture from room {
     Picture { texels: slice_from_raw(room.first, 0) }
 }
+
+@internal
+@inline
+pub fn beyond() { card_call<(), ()>("gpu.beyond", ()) }
 
 @internal
 @inline
@@ -2146,10 +2200,18 @@ pub macro kernel(args: Tokens, item: Item) -> Item
     let unused = if is_grouped {
         quote {
             if lane >= $(Code.int(group as i64)) { return }
-            if group >= g.count / $(Code.int(group as i64)) + (g.count % $(Code.int(group as i64)) != 0) as u32 { return }
+            if group >= g.count / $(Code.int(group as i64)) + (g.count % $(Code.int(group as i64)) != 0) as u32 {
+                beyond()
+                return
+            }
         }
     } else {
-        quote { if index >= g.count { return } }
+        quote {
+            if index >= g.count {
+                beyond()
+                return
+            }
+        }
     }
     let whole_groups = if is_grouped {
         quote { count.div_ceil($(Code.int(group as i64))) * $(Code.int(group as i64)) }

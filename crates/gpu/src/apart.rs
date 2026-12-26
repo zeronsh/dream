@@ -3,7 +3,7 @@ use crate::meet::{ROOM, SKIPS};
 use crate::shader::Input;
 use crate::walk;
 use dream_base::{FxHashMap, FxHashSet, Span};
-use dream_ir::{BinOp, Block, Builder, Callee, CastOp, Cc, CkOp, Def, Function, Inst, InstId, Module, Target, Term, TrapCode, Type, Value, visit_direct};
+use dream_ir::{BinOp, Block, Builder, Callee, CastOp, Cc, CkOp, Def, Function, Inst, InstId, Module, RmwOp, Target, Term, TrapCode, Type, Value, visit_direct};
 use dream_opt::loops::scev::{Fact, Nest, Scev};
 
 const APART: &str = "gpu.apart";
@@ -12,6 +12,9 @@ const CLAIM: &str = "gpu.claim";
 const EXACT: &str = "gpu.is_exact";
 const FILLED: &str = "gpu.is_filled";
 const SAME: &str = "gpu.same_for_all";
+const OWN_RUN: &str = "gpu.own_run";
+const COUNTS_DOWN: &str = "gpu.counts_down";
+const BEYOND: &str = "gpu.beyond";
 const ALL_WORDS: i128 = 1 << 32;
 const MOST_TERMS: usize = 12;
 const MOST_DEPTH: u32 = 40;
@@ -215,8 +218,13 @@ fn name<'a>(m: &'a Module, op: &Inst) -> Option<&'a str> {
     Some(&m.decls[*g].name)
 }
 
+pub fn forget_what_is_beyond(m: &Module, f: &mut Function) {
+    let Function { blocks, insts, .. } = f;
+    blocks.iter_mut().for_each(|b| b.insts.retain(|i| name(m, &insts[*i].op) != Some(BEYOND)));
+}
+
 pub fn asks(m: &Module, f: &Function) -> bool {
-    f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(name(m, &f.insts[*i].op), Some(APART | PLACE | CLAIM | EXACT | FILLED | SAME)))
+    f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(name(m, &f.insts[*i].op), Some(APART | PLACE | CLAIM | EXACT | FILLED | SAME | OWN_RUN | COUNTS_DOWN)))
 }
 
 fn constant(ty: Type, k: i64) -> Option<i128> {
@@ -354,6 +362,44 @@ impl<'a> Look<'a> {
             Some(Inst::Select(c, a, b)) => self.is_same(c) && self.is_same_place(a) && self.is_same_place(b),
             _ => matches!(self.input(p), Some(Input::Buffer { .. })),
         }
+    }
+    fn is_met_by_all(&self, b: Block) -> bool {
+        let (mut seen, mut next) = (FxHashSet::default(), vec![Function::ENTRY]);
+        while let Some(x) = next.pop() {
+            let is_beyond = self.f.blocks[x].insts.iter().any(|i| name(self.m, &self.f.insts[*i].op) == Some(BEYOND));
+            if x != b && !is_beyond && seen.insert(x) {
+                if matches!(self.f.blocks[x].term, Term::Ret(_)) {
+                    return false;
+                }
+                self.f.successors(x, |t| next.push(t.block));
+            }
+        }
+        true
+    }
+    fn is_own_run(&mut self, index: Value, count: Value) -> bool {
+        let is_count = self.f.def_inst(self.bare(count)).is_some_and(|op| self.field(&op) == Some(0));
+        self.input(self.bare(index)) == Some(Input::Index) && is_count && !self.inputs.iter().any(|i| matches!(i, Input::Column | Input::Row | Input::Lane))
+    }
+    fn is_only_counted_down(&self, place: Value) -> bool {
+        let f = self.f;
+        let (counts, _) = self.root(place);
+        let is_other = |p: Value| {
+            let (root, _) = self.root(p);
+            root != counts && (self.input(root).is_some() || matches!(f.def_inst(root), Some(Inst::SlotAddr(..) | Inst::GlobalAddr(..))) || f.def_inst(root).is_some_and(|op| name(self.m, &op) == Some(ROOM)))
+        };
+        let steps_down = |op: RmwOp, v: Value| matches!((op, f.as_iconst(v)), (RmwOp::Sub, Some(1)) | (RmwOp::Add, Some(-1)));
+        f.blocks.iter().flat_map(|b| &b.insts).all(|i| match f.insts[*i].op {
+            Inst::AtomicRmw(op, p, v, _) => steps_down(op, v) || is_other(p),
+            ref op @ Inst::Call(..) if name(self.m, op) == Some(COUNTS_DOWN) => true,
+            Inst::Load(..) | Inst::AtomicLoad(..) | Inst::MaskLoad(..) | Inst::Addr { .. } => true,
+            Inst::MemCopy(p, ..) | Inst::MemMove(p, ..) => is_other(p),
+            op if op.has_effect() => {
+                let mut is = true;
+                f.operands(&op, |v| is = is && (!f.ty(v).is_ptr() || is_other(v)));
+                is
+            }
+            _ => true,
+        })
     }
     fn bare(&self, mut v: Value) -> Value {
         while let Some(Inst::Cast(CastOp::Zext, Type::I64, x)) = self.f.def_inst(v) {
@@ -908,14 +954,34 @@ pub fn settle(m: &Module, f: &mut Function, inputs: &[Input]) -> Result<(), Refu
         let mut places: Vec<(Value, i64, Vec<Site>)> = vec![];
         for &b in &nest.cfg.rpo {
             for &i in &f.blocks[b].insts {
+                if name(m, &f.insts[i].op) == Some(BEYOND) {
+                    gone.insert(i);
+                }
                 if name(m, &f.insts[i].op) == Some(SAME) {
                     gone.insert(i);
                     let Inst::Call(_, args) = f.insts[i].op else { unreachable!() };
-                    if !f.vals[args].iter().all(|v| if f.ty(*v).is_ptr() { l.is_same_place(*v) } else { l.is_same(*v) }) {
+                    if !l.is_met_by_all(b) {
                         return Err(Refusal {
-                            message: "each group looks only at its own part of `starts`, so all of them have to be given the same one: a buffer, or a part of one that no group chooses for itself".to_string(),
+                            message: "each group or run looks only at its own part of `starts`, so every one of them has to come here: not behind a condition, and not after some have returned".to_string(),
                             span: f.spans[i],
                         });
+                    }
+                    if !f.vals[args].iter().all(|v| if f.ty(*v).is_ptr() { l.is_same_place(*v) } else { l.is_same(*v) }) {
+                        return Err(Refusal {
+                            message: "each group or run looks only at its own part of `starts`, so all of them have to be given the same one: a buffer, or a part of one that none of them chooses for itself".to_string(),
+                            span: f.spans[i],
+                        });
+                    }
+                }
+                if let (Some(asked @ (OWN_RUN | COUNTS_DOWN)), Inst::Call(_, args)) = (name(m, &f.insts[i].op), f.insts[i].op) {
+                    gone.insert(i);
+                    let args = f.vals[args].to_vec();
+                    let (holds, wrong) = match asked {
+                        OWN_RUN => (l.is_own_run(args[0], args[1]), "every run looks at a part of `starts` that its own `At` tells it: take the seats from the `At` that the kernel is given"),
+                        _ => (l.is_same_place(args[0]) && l.is_only_counted_down(args[0]), "the counts that seats are handed out from change only by handing out seats: use them for something else in another kernel"),
+                    };
+                    if !holds {
+                        return Err(Refusal { message: wrong.to_string(), span: f.spans[i] });
                     }
                 }
                 if name(m, &f.insts[i].op) != Some(APART) {

@@ -1,8 +1,5 @@
 use gpu.web.{Buffer, Gpu, GpuError, Texture, compute, draw_into, wait}
-use shared.{
-    CELLS, EACH, PART, Seat, added, glow, listed, pushed, seated, sorted, spark, spread, summed,
-    thrown
-}
+use shared.{CELLS, EACH, PART, added, counted, glow, pushed, sorted, spark, spread, summed, thrown}
 
 fn main(args: [str])
     needs Gpu, Io, Alloc, Out
@@ -23,11 +20,7 @@ fn main(args: [str])
     let first = thrown(count)
     var particles = Buffer.storage(first)
     var others = Buffer.storage(first)
-    let none: Vec<Seat> = [Seat { cell: 0, place: 0 }; count]
-    var seats = Buffer.storage(none)
     let zeros: Vec<u32> = [0; CELLS as usize]
-    let places: Vec<u32> = [0; count]
-    var order = Buffer.storage(places)
     var counts = Buffer.storage(zeros)
     var starts = Buffer.storage(zeros)
     var sums = Buffer.storage(zeros[..(CELLS / PART) as usize])
@@ -36,8 +29,6 @@ fn main(args: [str])
     defer {
         particles.destroy()
         others.destroy()
-        seats.destroy()
-        order.destroy()
         counts.destroy()
         starts.destroy()
         sums.destroy()
@@ -49,14 +40,12 @@ fn main(args: [str])
     let size = [2.0 / width as f32, 2.0 / height as f32]
     for _ in 0..frames {
         compute(|mut pass| {
-            pass.zero(mut counts)
-            pass.run(seated.with(particles, mut seats, mut counts))
+            pass.run(counted.times(count, particles, mut counts))
             pass.run(summed.times((CELLS / EACH) as usize, counts, mut sums))
             pass.run(added.times((CELLS / PART) as usize, sums, mut before))
             pass.run(spread.times((CELLS / EACH) as usize, counts, before, mut starts))
-            pass.run(listed.times(count, seats, starts, mut order))
-            pass.run(sorted.with(order, particles, mut others))
-            pass.run(pushed.with(others, counts, starts, mut particles, 1.0 / 120.0))
+            pass.run(sorted.times(count, particles, starts, mut counts, mut others))
+            pass.run(pushed.with(others, starts, mut particles, 1.0 / 120.0))
         })
         draw_into(picture, Some([0.0, 0.0, 0.0, 1.0]), |mut pass| {
             pass.paint(spark.with(particles, scale, size), glow.with(), count * 3, blend: Add)

@@ -1,5 +1,6 @@
 use std.shader.{
-    Canvas, Colors, Draws, Flat, Held, Numbers, Picture, Place, Points, Room, Run, Shader, Shadow
+    Canvas, Colors, Draws, Flat, Held, Numbers, Picture, Place, Points, Room, Run, Seats, Shader,
+    Shadow
 }
 use std.shader
 
@@ -39,5 +40,7 @@ fn code(x: Shader) -> Shader { Shader { group: 1, ..x } }
 fn numbers(x: Numbers) -> Numbers { Numbers { ..x } }
 
 fn flat(x: Flat) -> Flat { Flat { ..x } }
+
+fn seats(x: Seats) -> Seats { Seats { claimed: 7, ..x } }
 
 fn main() {}

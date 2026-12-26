@@ -1,0 +1,91 @@
+error[E0911]: this function runs on the graphics card, but the counts that seats are handed out from change only by handing out seats: use them for something else in another kernel
+ --> tests/fail/seats_that_two_runs_could_share.dream:6:17
+  |
+4 | @shader.kernel(64)
+  | ------------------ the function for the graphics card
+5 | fn also_set(at: At, cells: [u32], starts: [u32], counts: Atomics<u32>, out: Scatter<u32>) {
+6 |     let seats = at.seats(starts, counts)
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but the counts that seats are handed out from change only by handing out seats: use them for something else in another kernel
+  --> tests/fail/seats_that_two_runs_could_share.dream:13:17
+   |
+11 | @shader.kernel(64)
+   | ------------------ the function for the graphics card
+12 | fn also_counted(at: At, cells: [u32], starts: [u32], counts: Atomics<u32>, out: Scatter<u32>) {
+13 |     let seats = at.seats(starts, counts)
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but each group or run looks only at its own part of `starts`, so all of them have to be given the same one: a buffer, or a part of one that none of them chooses for itself
+  --> tests/fail/seats_that_two_runs_could_share.dream:20:17
+   |
+18 | @shader.kernel(64)
+   | ------------------ the function for the graphics card
+19 | fn of_two_lists(at: At, a: [u32], b: [u32], counts: Atomics<u32>, out: Scatter<u32>) {
+20 |     let seats = at.seats(if at.index % 2 == 0 { a } else { b }, counts)
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but every run looks at a part of `starts` that its own `At` tells it: take the seats from the `At` that the kernel is given
+  --> tests/fail/seats_that_two_runs_could_share.dream:26:17
+   |
+24 | @shader.kernel(64)
+   | ------------------ the function for the graphics card
+25 | fn of_a_run_made_up(at: At, starts: [u32], counts: Atomics<u32>, out: Scatter<u32>) {
+26 |     let seats = At { index: at.index / 2, count: at.count }.seats(starts, counts)
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but every run looks at a part of `starts` that its own `At` tells it: take the seats from the `At` that the kernel is given
+  --> tests/fail/seats_that_two_runs_could_share.dream:32:17
+   |
+30 | @shader.kernel(64)
+   | ------------------ the function for the graphics card
+31 | fn of_more_runs(at: At, starts: [u32], counts: Atomics<u32>, out: Scatter<u32>) {
+32 |     let seats = At { index: at.index, count: at.count + 1 }.seats(starts, counts)
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but each group or run looks only at its own part of `starts`, so every one of them has to come here: not behind a condition, and not after some have returned
+  --> tests/fail/seats_that_two_runs_could_share.dream:38:28
+   |
+36 | @shader.kernel(64)
+   | ------------------ the function for the graphics card
+37 | fn behind_a_condition(at: At, starts: [u32], counts: Atomics<u32>, out: Scatter<u32>) {
+38 |     if at.index % 2 == 0 { at.seats(starts, counts).put(0, out, at.index) }
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but each group or run looks only at its own part of `starts`, so every one of them has to come here: not behind a condition, and not after some have returned
+  --> tests/fail/seats_that_two_runs_could_share.dream:50:5
+   |
+41 | @shader.kernel(64)
+   | ------------------ the function for the graphics card
+...
+50 |     at.seats(starts, counts).put(cells[at.index], out, at.index)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but two runs could write one place, and which of them is last is not said: the place has to tell the runs apart, as in `out.put(k.run, …)` or `out.put(k.run * 4 + i, …)` with `i < 4`. Where the data choose the place, let the group sort or pack its items and move them (`group.sorted`, `group.packed`), and add to one place through `Atomics` or `group.tally`
+  --> tests/fail/seats_that_two_runs_could_share.dream:56:5
+   |
+53 | @shader.kernel(64)
+   | ------------------ the function for the graphics card
+...
+56 |     seats.put(0, out, at.index)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but two runs could write one place, and which of them is last is not said: the place has to tell the runs apart, as in `out.put(k.run, …)` or `out.put(k.run * 4 + i, …)` with `i < 4`. Where the data choose the place, let the group sort or pack its items and move them (`group.sorted`, `group.packed`), and add to one place through `Atomics` or `group.tally`
+  --> tests/fail/seats_that_two_runs_could_share.dream:63:5
+   |
+60 | @shader.kernel(64)
+   | ------------------ the function for the graphics card
+...
+63 |     first.put(0, out, at.index)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but each group or run looks only at its own part of `starts`, so every one of them has to come here: not behind a condition, and not after some have returned
+  --> tests/fail/seats_that_two_runs_could_share.dream:70:31
+   |
+67 | @shader.kernel(64)
+   | ------------------ the function for the graphics card
+...
+70 |     if group.index % 2 == 0 { sorted.move_to(starts, out.len(), |place, x| out.put(place, x)) }
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+10 errors; `dream explain E0911` tells more

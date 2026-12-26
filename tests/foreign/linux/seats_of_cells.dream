@@ -1,0 +1,72 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Atomics, Scatter}
+use gpu.vulkan.Gpu
+
+const CELLS: usize = 37
+
+@shader.kernel(64)
+fn counted(at: At, cells: [u32], counts: Atomics<u32>) {
+    counts.at(cells[at.index] as usize).add(1)
+}
+
+@shader.kernel(64)
+fn seated(at: At, cells: [u32], starts: [u32], counts: Atomics<u32>, out: Scatter<u32>) {
+    let seats = at.seats(starts, counts)
+    seats.put(cells[at.index], out, at.index)
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped") }
+    defer gpu.close()
+    for many in [1usize, 20, 64, 1000, 5000] {
+        let cells: Vec<u32> = (0..many).map(|i| (i * i % CELLS) as u32).collect()
+        var wanted: Vec<u32> = [0; CELLS]
+        for c in cells { wanted[c as usize] += 1 }
+        var starts: Vec<u32> = []
+        var sum = 0u32
+        for n in wanted {
+            starts.push(sum)
+            sum += n
+        }
+        let (from, begin) = (gpu.buffer(cells), gpu.buffer(starts))
+        defer from.close()
+        defer begin.close()
+        var counts = gpu.zeros<u32>(CELLS)
+        defer counts.close()
+        var out = gpu.zeros<u32>(many)
+        defer out.close()
+        for turn in 0..2 {
+            var work = gpu.begin().compute()
+            work.run(counted.times(many, from, mut counts))
+            work.run(seated.times(many, from, begin, mut counts, mut out))
+            work.end().send()
+            var got: Vec<u32> = [0; many]
+            var left: Vec<u32> = [1; CELLS]
+            gpu.read(out, mut got)
+            gpu.read(counts, mut left)
+            var fits = left.iter().all(|n| n == 0)
+            for (c, first) in starts.iter().enumerate() {
+                let own = mut got[first as usize..][..wanted[c] as usize]
+                fits = fits && own.iter().all(|i| cells[i as usize] == c as u32)
+                own.sort()
+                for k in 1..own.len { fits = fits && own[k - 1] < own[k] }
+            }
+            Out.println("{many} items, turn {turn}: {if fits { "each has a seat in its cell" } else { "WRONG" }}")
+        }
+    }
+    let falling = gpu.buffer([0u32, 5, 2, 9])
+    defer falling.close()
+    let cells = gpu.buffer([0u32; 3])
+    defer cells.close()
+    var counts = gpu.buffer([3u32, 0, 0, 0])
+    defer counts.close()
+    var out = gpu.zeros<u32>(16)
+    defer out.close()
+    gpu.run(seated.times(3, cells, falling, mut counts, mut out))
+    var got = [0u32; 16]
+    gpu.read(out, mut got)
+    Out.println("{got:?}")
+}

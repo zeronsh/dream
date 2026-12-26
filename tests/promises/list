@@ -246,6 +246,7 @@ checked std.room.Room<T, N>.push by tests/promises/broken_requirements.dream
 checked std.shader.Draws.put by tests/web/meshes.dream, tests/foreign/linux/gpu_meshes.dream
 checked std.shader.Draws.take by tests/foreign/linux/gpu_quiet.dream
 checked std.shader.Scatter<T>.put by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
+checked std.shader.Seats.put by tests/foreign/linux/seats_of_cells.dream
 checked std.shader.Shared<T, N>.at by tests/run/groups_of_a_kernel.dream, tests/foreign/linux/groups.dream
 checked std.shader.Sorted<T, N, EACH, DIGITS>.count by tests/foreign/linux/groups_that_move_items.dream
 checked std.shader.Sorted<T, N, EACH, DIGITS>.first by tests/foreign/linux/groups_that_sort.dream
@@ -656,6 +657,7 @@ sealed std.shader.Points by tests/fail/places_on_a_graphics_card_made_by_hand.dr
 sealed std.shader.Room by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Run by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Scatter by tests/fail/groups_made_by_hand.dream
+sealed std.shader.Seats by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Shader by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Shadow by tests/fail/places_on_a_graphics_card_made_by_hand.dream
 sealed std.shader.Shared by tests/fail/groups_made_by_hand.dream

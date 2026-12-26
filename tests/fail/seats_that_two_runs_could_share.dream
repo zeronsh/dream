@@ -1,0 +1,84 @@
+use std.shader
+use std.shader.{At, Atomics, Group, Scatter}
+
+@shader.kernel(64)
+fn also_set(at: At, cells: [u32], starts: [u32], counts: Atomics<u32>, out: Scatter<u32>) {
+    let seats = at.seats(starts, counts)
+    counts.at(0).store(9)
+    seats.put(cells[at.index] % 4, out, at.index)
+}
+
+@shader.kernel(64)
+fn also_counted(at: At, cells: [u32], starts: [u32], counts: Atomics<u32>, out: Scatter<u32>) {
+    let seats = at.seats(starts, counts)
+    counts.at(1).add(1)
+    seats.put(cells[at.index] % 4, out, at.index)
+}
+
+@shader.kernel(64)
+fn of_two_lists(at: At, a: [u32], b: [u32], counts: Atomics<u32>, out: Scatter<u32>) {
+    let seats = at.seats(if at.index % 2 == 0 { a } else { b }, counts)
+    seats.put(0, out, at.index)
+}
+
+@shader.kernel(64)
+fn of_a_run_made_up(at: At, starts: [u32], counts: Atomics<u32>, out: Scatter<u32>) {
+    let seats = At { index: at.index / 2, count: at.count }.seats(starts, counts)
+    seats.put(0, out, at.index)
+}
+
+@shader.kernel(64)
+fn of_more_runs(at: At, starts: [u32], counts: Atomics<u32>, out: Scatter<u32>) {
+    let seats = At { index: at.index, count: at.count + 1 }.seats(starts, counts)
+    seats.put(0, out, at.index)
+}
+
+@shader.kernel(64)
+fn behind_a_condition(at: At, starts: [u32], counts: Atomics<u32>, out: Scatter<u32>) {
+    if at.index % 2 == 0 { at.seats(starts, counts).put(0, out, at.index) }
+}
+
+@shader.kernel(64)
+fn after_some_have_left(
+    at: At,
+    cells: [u32],
+    starts: [u32],
+    counts: Atomics<u32>,
+    out: Scatter<u32>
+) {
+    if cells[at.index] > 3 { return }
+    at.seats(starts, counts).put(cells[at.index], out, at.index)
+}
+
+@shader.kernel(64)
+fn beside_others(at: At, starts: [u32], counts: Atomics<u32>, out: Scatter<u32>) {
+    let seats = at.seats(starts, counts)
+    seats.put(0, out, at.index)
+    out.put(at.index, 1)
+}
+
+@shader.kernel(64)
+fn of_two(at: At, starts: [u32], a: Atomics<u32>, b: Atomics<u32>, out: Scatter<u32>) {
+    let (first, other) = (at.seats(starts, a), at.seats(starts, b))
+    first.put(0, out, at.index)
+    other.put(0, out, at.index)
+}
+
+@shader.kernel(64)
+fn some_groups_move(group: Group<64>, keys: [u32], starts: [u32], out: Scatter<u32>) {
+    let sorted = group.sorted<u32, 1, 16>(64, |j| keys[j], |x| x & 15)
+    if group.index % 2 == 0 { sorted.move_to(starts, out.len(), |place, x| out.put(place, x)) }
+}
+
+fn main() {
+    _ = also_set.code()
+    _ = also_counted.code()
+    _ = of_two_lists.code()
+    _ = of_a_run_made_up.code()
+    _ = of_more_runs.code()
+    _ = behind_a_condition.code()
+    _ = after_some_have_left.code()
+    _ = beside_others.code()
+    _ = of_two.code()
+    _ = some_groups_move.code()
+}
