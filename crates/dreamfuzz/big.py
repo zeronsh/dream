@@ -1,6 +1,7 @@
 import sys; sys.path.pop(0)
 import math,os,pathlib,random,struct,subprocess,tempfile
 
+sys.set_int_max_str_digits(0)
 HERE=pathlib.Path(__file__).resolve()
 DREAM=os.environ.get('DREAM') or str(HERE.parents[2]/'target/fastrel/dream')
 W=1<<64
@@ -140,7 +141,6 @@ def part(job):
 
 if __name__=='__main__':
     if len(sys.argv)<3: sys.exit('usage: big.py FIRST_SEED COUNT [MOST_LIMBS] [JOBS], a thousand cases for each seed; WIDE=1 for std.wide')
-    sys.set_int_max_str_digits(0)
     first,count=int(sys.argv[1]),int(sys.argv[2]); most=int(sys.argv[3]) if len(sys.argv)>3 else 130; jobs=int(sys.argv[4]) if len(sys.argv)>4 else os.cpu_count()
     program=os.environ.get('PROGRAM')
     if not program:
