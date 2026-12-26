@@ -46,7 +46,11 @@ pub fn write(o: &Options, output: &Path, image: &[u8], as_library: bool) -> Resu
             return Some(made);
         }
         let again = Stamp::of(&made.path);
-        (hold(o, &again) && std::fs::read(&made.path).is_ok_and(|bytes| bytes == image)).then_some(again)
+        if hold(o, &again) && std::fs::read(&made.path).is_ok_and(|bytes| bytes == image) {
+            return Some(again);
+        }
+        *HELD.lock().unwrap() = None;
+        None
     };
     if !has_places(o, output) {
         loop {

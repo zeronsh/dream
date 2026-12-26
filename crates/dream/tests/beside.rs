@@ -146,6 +146,43 @@ fn runs_at_the_same_time_each_give_their_own_answer() {
 }
 
 #[test]
+fn runs_that_write_one_named_program_never_wait_for_themselves() {
+    const WORKERS: usize = 8;
+    const ROUNDS: usize = 30;
+    const STANDS_STILL: std::time::Duration = std::time::Duration::from_secs(60);
+    let place = folder("one_name");
+    let wrong: Vec<String> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..WORKERS).map(|w| {
+            let place = &place;
+            s.spawn(move || {
+                let of = format!("w{w}/app");
+                for round in 0..ROUNDS {
+                    let word = format!("w{w}r{round}");
+                    write(&place.join(&of).join("main.dream"), &says(&word));
+                    let mut run = dream(place, &["run", "--debug", "-o", "named", "--cache", "kept", &of]).spawn().unwrap();
+                    let begin = std::time::Instant::now();
+                    while run.try_wait().unwrap().is_none() {
+                        if begin.elapsed() > STANDS_STILL {
+                            run.kill().unwrap();
+                            run.wait().unwrap();
+                            return Some(format!("{word} stands still"));
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                    let said = text(&run.wait_with_output().unwrap());
+                    if said != format!("{word}\n") {
+                        return Some(format!("{word}: {said}"));
+                    }
+                }
+                None
+            })
+        }).collect();
+        workers.into_iter().filter_map(|w| w.join().unwrap()).collect()
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
 fn a_run_after_a_change_never_answers_for_the_text_before_it() {
     const WORKERS: usize = 6;
     const ROUNDS: usize = 40;
