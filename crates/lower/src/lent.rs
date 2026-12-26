@@ -4,6 +4,7 @@ use crate::notes::Question;
 use crate::turns::Owns;
 use dream_borrow::Homes;
 use dream_sema::{any, resolve};
+use dream_thir::reads::{Read, note};
 use dream_thir::*;
 
 #[derive(Default, PartialEq)]
@@ -33,6 +34,7 @@ impl Cx<'_> {
     }
     fn can_be_lent_an_alloc(&self, d: DefId, args: Tys) -> bool {
         let p = self.p;
+        p.changeable.note(d);
         let Some(sig) = p.fns.get(&d) else { return false };
         let is_plain = sig.flavor == FnFlavor::Normal && sig.generator.is_none() && sig.intrinsic.is_none() && sig.c.is_none() && !sig.ret.has(flags::OPAQUE);
         if !is_plain || p.is_main(d) || args.len() != self.generic_count(d) || self.needs(d, args).contains(&self.alloc_service()) {
@@ -76,6 +78,7 @@ impl Cx<'_> {
         if !self.p.traits.contains_key(&self.p.defs[callee].parent) {
             return Some((callee, args));
         }
+        note(Read::around(self.p.defs[callee].parent));
         if any::dispatches(self.p, callee, args) {
             return None;
         }

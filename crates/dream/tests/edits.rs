@@ -1898,7 +1898,11 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 36] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 37] = [(
+    "a function that drops what it replaces has no allocator of its own any more",
+    "fn replace<T>(mut at: T, move v: T)\n    needs Alloc\n{\n    at = move v\n}\n\nfn blocks(n: u64) -> Vec<Vec<u64>>\n    needs Alloc\n{\n    var more: Vec<Vec<u64>> = []\n    for i in 0..n { more.push([i; 200]) }\n    more\n}\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    let some = blocks(4)\n    for x in move some {\n        provide Alloc = Heap {}\n        var y: Vec<u64> = [1; 200]\n        replace(mut y, move x)\n    }\n    Out.println(\"done\")\n}\n",
+    "fn replace<T>(mut at: T, move v: T)\n{\n    at = move v\n}\n\nfn blocks(n: u64) -> Vec<Vec<u64>>\n    needs Alloc\n{\n    var more: Vec<Vec<u64>> = []\n    for i in 0..n { more.push([i; 200]) }\n    more\n}\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    let some = blocks(4)\n    for x in move some {\n        provide Alloc = Heap {}\n        var y: Vec<u64> = [1; 200]\n        replace(mut y, move x)\n    }\n    Out.println(\"done\")\n}\n",
+), (
     "a result comes from one more argument, and a caller has changed that one",
     "fn pick(a: str, b: str) -> str from a { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
     "fn pick(a: str, b: str) -> str from (a, b) { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",

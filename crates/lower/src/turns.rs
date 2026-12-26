@@ -421,6 +421,7 @@ impl<'a> Cx<'a> {
     }
 
     pub(crate) fn find_habits(&self, d: DefId) -> Habits {
+        self.p.changeable.note(d);
         let needs_alloc = self.p.fns.get(&d).is_some_and(|sig| sig.needs.iter().any(|n| self.is_alloc(*n)));
         match self.bodies.body(d).filter(|b| needs_alloc && b.value.0.is_some() && !scan::is_by_hand(b)) {
             Some(b) => self.leaves(b, self.info(d), b.value.0, true, &mut AsWritten),
@@ -457,8 +458,9 @@ impl<'a> Cx<'a> {
             Some(t) if t.erase_views() != *t => intern_tys(&[&[t.erase_views()], &args[1..]].concat()),
             _ => args,
         };
+        note(Read::around(p.defs[method].parent));
         if let Some((d, _)) = resolve::resolve_method(p, method, args) {
-            self.p.changeable.note(d);
+            p.changeable.note(d);
             return out.to((d, None));
         }
         out.to((method, None));
@@ -546,6 +548,7 @@ impl<'a> Cx<'a> {
     pub(crate) fn find_paths(&self, code: Code, asked: Asked) -> Paths {
         let mut out = Paths { asked, ..Paths::default() };
         let (d, closure) = code;
+        self.p.changeable.note(d);
         if asked == Asked::Waits && self.p.fns.get(&d).is_some_and(|sig| matches!(sig.ret.kind(), TyKind::Never)) {
             return out;
         }
@@ -579,6 +582,7 @@ impl<'a> Cx<'a> {
     }
     pub(crate) fn finds_some_that_keep(&self) -> bool {
         let p = self.p;
+        p.trusting.iter().for_each(|m| note(Read::around(*m)));
         let all = p.fns.iter_from(p.library.fns).map(|f| *f.0).chain(p.tests.iter().copied());
         all.filter(|d| p.may_keep_by_hand(*d)).any(|d| self.keeps_by_hand(d))
     }
@@ -636,7 +640,10 @@ impl<'a> Cx<'a> {
             ExprKind::Call { callee, args, .. } => {
                 let all: Vec<ExprId> = b.args[args].iter().map(|a| a.value).collect();
                 let sig = match callee {
-                    Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. } => self.p.fns.get(&def),
+                    Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. } => {
+                        self.p.changeable.note(def);
+                        self.p.fns.get(&def)
+                    }
                     Callee::Value(_) => None,
                 };
                 let gives_an_address = || all.iter().any(|x| is_pointer(*x)) && sig.is_some_and(|s| matches!(s.ret.kind(), TyKind::Int(_)));
@@ -720,6 +727,7 @@ impl<'a> Cx<'a> {
         let makes = match x.kind {
             ExprKind::Call { callee: c, args, .. } => {
                 let to = at.callee(c);
+                to.into_iter().for_each(|d| self.p.changeable.note(d));
                 let sig = to.and_then(|d| self.p.fns.get(&d));
                 if let Some(d) = to
                     && !found.calls.contains(&d)
