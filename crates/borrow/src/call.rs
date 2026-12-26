@@ -1247,10 +1247,16 @@ impl<'a> Checker<'a> {
             if self.props(op.ty) & (props::LINKS | props::GENERIC) == props::LINKS
                 && names_refs(i)
                 && (Builder { p: self.p, props: &mut self.s.props }).may_mix_cells(op.ty)
-                && let Some(homes) = self.cells_of_two(&op)
                 && self.fills_cells_on_its_own(callee)
             {
-                self.link(&op, Val { owned: homes, ..Val::NONE }, self.span(e));
+                let known = self.diags.len();
+                if let Some(homes) = self.cells_of_two(&op) {
+                    self.link(&op, Val { owned: homes, ..Val::NONE }, self.span(e));
+                }
+                if self.diags.len() == known {
+                    let parts = self.parts_in_one_argument(op.val);
+                    self.link(&op, parts, self.span(e));
+                }
             }
             if hidden != [0; 3] {
                 let v = self.gather_linked(&hidden, op.ty, &site);

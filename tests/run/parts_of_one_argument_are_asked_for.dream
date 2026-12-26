@@ -1,0 +1,64 @@
+use std.alloc.Arena
+use std.fmt.Fmt
+use std.refs.Ref
+
+struct Node { n: usize, next: Ref<Node>? = None }
+struct Two { x: Ref<Node>, y: Ref<Node> }
+struct All { all: Vec<Ref<Node>> }
+
+fn pair(p: (Ref<Node>, Ref<Node>)) { p.0.next = Some(p.1) }
+fn first_two(all: [Ref<Node>]) { all[0].next = Some(all[1]) }
+fn sum(all: [Ref<Node>]) -> usize { all.iter().map(|x| x.n).sum() }
+fn raise(p: (Ref<Node>, Ref<Node>)) { p.0.n += p.1.n }
+
+trait Looks {
+    fn first(self) -> Ref<Node>
+    fn other(self) -> Ref<Node>
+    fn total(self) -> usize { sum([self.first(), self.other()]) }
+    fn build(self) -> usize
+        needs Alloc
+    {
+        let a = Ref.new(Node { n: self.first().n })
+        let b = Ref.new(Node { n: self.other().n })
+        pair((a, b))
+        if a.next is Some(z) { a.n + z.n } else { 0 }
+    }
+}
+impl Looks for Two {
+    fn first(self) -> Ref<Node> { self.x }
+    fn other(self) -> Ref<Node> { self.y }
+}
+impl Display for Two {
+    fn fmt(self, mut out: Fmt) {
+        raise((self.x, self.y))
+        out.write("{sum([self.x, self.y])}")
+    }
+}
+impl Two { fn go(self) { pair((self.x, self.y)) } }
+impl All { fn go(self) { first_two(self.all) } }
+
+fn seen(all: any Looks) -> usize { all.total() }
+fn of_a_callback(x: Ref<Node>, b: fn() -> Ref<Node>) -> usize { sum([x, b()]) }
+fn handed(t: Two, f: fn([Ref<Node>])) { f([t.x, t.y]) }
+fn turned(root: Ref<Node>) -> usize {
+    provide Alloc = Arena.new(1000)
+    let inner = Ref.new(Node { n: 3 })
+    let t = Two { x: root, y: inner }
+    let shown = "{t}"
+    let built = t.build()
+    seen(t) + of_a_callback(root, || inner) + built + shown.len
+}
+fn next(x: Ref<Node>) -> usize { if x.next is Some(y) { y.n } else { 0 } }
+
+fn main() needs Alloc, Out {
+    let x = Ref.new(Node { n: 1 })
+    let y = Ref.new(Node { n: 5 })
+    Out.println("{turned(x)} {x.n} {next(x)}")
+    Two { x, y }.go()
+    Out.println("{next(x)}")
+    All { all: [y, x].to_vec() }.go()
+    Out.println("{next(y)}")
+    let z = Ref.new(Node { n: 7 })
+    handed(Two { x, y: z }, |all| first_two(all))
+    Out.println("{next(x)}")
+}

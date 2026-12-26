@@ -106,6 +106,21 @@ impl<'a> Checker<'a> {
         let homes = self.s.sets.get(all);
         homes.first().filter(|first| homes.iter().any(|t| self.region_of(*t) != self.region_of(**first))).map(|_| all)
     }
+    pub fn parts_in_one_argument(&mut self, v: Val) -> Val {
+        let [owned, top, deep] = [v.owned, v.top, v.deep].map(|set| {
+            let all = self.s.sets.get(set).to_vec();
+            let of_others: Vec<u32> = all.into_iter().filter(|t| self.is_of_others(*t)).collect();
+            self.s.sets.intern(&of_others)
+        });
+        Val { owned, top, deep, home: Set::EMPTY }
+    }
+    fn is_of_others(&self, t: u32) -> bool {
+        match self.s.tokens.all[t as usize] {
+            Token::Param { local, slot } => slot as usize != flow::PLACE && self.param_index(local).is_some(),
+            Token::Region { .. } | Token::Caller { .. } => !self.s.tokens.is_room(t) && self.region_of(t) == Region::Unknown,
+            Token::Loan { .. } => false,
+        }
+    }
     fn homes_behind(&mut self, op: &Operand) -> Set {
         if self.props(op.ty) & (props::V0 | props::V1) == 0 || matches!(op.ty.kind(), TyKind::Ptr(_)) {
             return Set::EMPTY;

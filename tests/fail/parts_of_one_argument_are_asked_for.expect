@@ -1,0 +1,107 @@
+error[E0505]: this stores a view from `self` in `self`, which the caller keeps
+  --> tests/fail/parts_of_one_argument_are_asked_for.dream:19:21
+   |
+19 |     fn both(self) { pair((self.first(), self.other())) }
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from self` after the type of `self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `self` in `self`, which the caller keeps
+  --> tests/fail/parts_of_one_argument_are_asked_for.dream:29:33
+   |
+29 | impl Go for Two { fn go(self) { first_two([self.x, self.y]) } }
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the declaration of the method has to say that `self` may hold views of it: `from self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `self` in `self`, which the caller keeps
+  --> tests/fail/parts_of_one_argument_are_asked_for.dream:30:33
+   |
+30 | impl Go for All { fn go(self) { first_two(self.all) } }
+   |                                 ^^^^^^^^^^^^^^^^^^^
+   = the declaration of the method has to say that `self` may hold views of it: `from self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0520]: this puts what `self` holds in a cell behind a `Two`, and both may not live equally long
+  --> tests/fail/parts_of_one_argument_are_asked_for.dream:32:35
+   |
+32 | impl Ties for Two { fn go(self) { tie(self) } }
+   |                                   ^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0505]: this stores a view from `self` in `self`, which the caller keeps
+  --> tests/fail/parts_of_one_argument_are_asked_for.dream:36:9
+   |
+36 |         pair((self.x, self.y))
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+   = the declaration of the method has to say that `self` may hold views of it: `from self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `e` in `e`, which the caller keeps
+  --> tests/fail/parts_of_one_argument_are_asked_for.dream:42:9
+   |
+42 |         pair((e.x, e.y))
+   |         ^^^^^^^^^^^^^^^^
+   = the declaration of the method has to say that `e` may hold views of it: `from e`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `self` in `self`, which the caller keeps
+  --> tests/fail/parts_of_one_argument_are_asked_for.dream:48:9
+   |
+48 |         pair((self.x, other.x))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^
+   = the declaration of the method has to say that `self` may hold views of it: `from self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `self` in `self`, which the caller keeps
+  --> tests/fail/parts_of_one_argument_are_asked_for.dream:54:9
+   |
+54 |         first_two([self.x, other.x])
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the declaration of the method has to say that `self` may hold views of it: `from self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `b` in `x`, which the caller keeps
+  --> tests/fail/parts_of_one_argument_are_asked_for.dream:59:56
+   |
+59 | fn of_a_callback(x: Ref<Node>, b: fn() -> Ref<Node>) { pair((x, b())) }
+   |                                                        ^^^^^^^^^^^^^^
+   = the signature has to say it: `from b` after the type of `x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn of_a_callback(x: Ref<Node> from b, b: fn() -> Ref<Node>) { pair((x, b())) }
+
+error[E0505]: this stores a view from `a` in `a`, which the caller keeps
+  --> tests/fail/parts_of_one_argument_are_asked_for.dream:60:67
+   |
+60 | fn of_two_callbacks(a: fn() -> Ref<Node>, b: fn() -> Ref<Node>) { first_two([a(), b()]) }
+   |                                                                   ^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from a` after the type of `a`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `b` in `b`, which the caller keeps
+  --> tests/fail/parts_of_one_argument_are_asked_for.dream:61:49
+   |
+61 | fn of_one_callback(b: fn(usize) -> Ref<Node>) { tie(Two { x: b(0), y: b(1) }) }
+   |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from b` after the type of `b`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `s` in `s`, which the caller keeps
+  --> tests/fail/parts_of_one_argument_are_asked_for.dream:62:33
+   |
+62 | fn of_a_bound<S: Gives>(s: S) { pair((s.first(), s.other())) }
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from s` after the type of `s`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `s` in `s`, which the caller keeps
+  --> tests/fail/parts_of_one_argument_are_asked_for.dream:63:52
+   |
+63 | fn of_two_bounds<S: Gives, T: Gives>(s: S, t: T) { pair((s.first(), t.other())) }
+   |                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from s` after the type of `s`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `s` in `s`, which the caller keeps
+  --> tests/fail/parts_of_one_argument_are_asked_for.dream:64:27
+   |
+64 | fn of_any(s: any Gives) { pair((s.first(), s.other())) }
+   |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from s` after the type of `s`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0520]: this puts memory of a service in a cell behind a `(Ref<Node>, Ref<Node>)`, and both may not live equally long
+  --> tests/fail/parts_of_one_argument_are_asked_for.dream:65:31
+   |
+65 | fn of_a_service() needs Src { pair((Src.first(), Src.other())) }
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+15 errors; `dream explain E0505` tells more

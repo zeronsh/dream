@@ -1,0 +1,67 @@
+use std.alloc.Arena
+use std.fmt.Fmt
+use std.refs.Ref
+
+struct Node { n: usize, next: Ref<Node>? = None }
+struct Two { x: Ref<Node>, y: Ref<Node> }
+struct Of { x: Ref<Node> }
+struct All { all: Vec<Ref<Node>> }
+struct So {}
+
+fn pair(p: (Ref<Node>, Ref<Node>)) { p.0.next = Some(p.1) }
+fn first_two(all: [Ref<Node>]) { all[0].next = Some(all[1]) }
+fn tie(t: Two) { t.x.next = Some(t.y) }
+
+trait Go { fn go(self) }
+trait Gives {
+    fn first(self) -> Ref<Node>
+    fn other(self) -> Ref<Node>
+    fn both(self) { pair((self.first(), self.other())) }
+}
+service Src {
+    fn first() -> Ref<Node>
+    fn other() -> Ref<Node>
+}
+service Ties {
+    fn go()
+}
+
+impl Go for Two { fn go(self) { first_two([self.x, self.y]) } }
+impl Go for All { fn go(self) { first_two(self.all) } }
+impl Go for So { fn go(self) {} }
+impl Ties for Two { fn go(self) { tie(self) } }
+
+impl Display for Two {
+    fn fmt(self, mut out: Fmt) {
+        pair((self.x, self.y))
+        out.write("a")
+    }
+}
+impl From<Two> for So {
+    fn from(move e: Two) -> So {
+        pair((e.x, e.y))
+        So {}
+    }
+}
+impl Add for Of {
+    fn add(self, other: Of) -> Of {
+        pair((self.x, other.x))
+        self
+    }
+}
+impl Eq for Of {
+    fn eq(self, other: Of) -> bool {
+        first_two([self.x, other.x])
+        true
+    }
+}
+
+fn of_a_callback(x: Ref<Node>, b: fn() -> Ref<Node>) { pair((x, b())) }
+fn of_two_callbacks(a: fn() -> Ref<Node>, b: fn() -> Ref<Node>) { first_two([a(), b()]) }
+fn of_one_callback(b: fn(usize) -> Ref<Node>) { tie(Two { x: b(0), y: b(1) }) }
+fn of_a_bound<S: Gives>(s: S) { pair((s.first(), s.other())) }
+fn of_two_bounds<S: Gives, T: Gives>(s: S, t: T) { pair((s.first(), t.other())) }
+fn of_any(s: any Gives) { pair((s.first(), s.other())) }
+fn of_a_service() needs Src { pair((Src.first(), Src.other())) }
+
+fn main() {}
