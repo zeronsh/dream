@@ -1,0 +1,178 @@
+mod children;
+mod cores;
+mod parts;
+mod reach;
+mod run;
+mod times;
+
+use cores::Cores;
+use parts::Part;
+use run::{Done, Round};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Instant;
+use times::Times;
+
+const USAGE: &str = "usage: cargo round [--cores N] [--part K[-L]/N] [--changed[=COMMIT]] [--seconds N] [--limit SECONDS] [--list] [--keep-times] [NAME..]
+
+Builds all tests, runs them side by side, each part on cores of its own, and repeats alone what is red.
+  --cores N          use N cores (default: all this process may use)
+  --part K-L/N       only the parts K to L of N, for several machines on the same commit
+  --changed=COMMIT   only what the files changed since COMMIT (default origin/main) can reach; says what is left out
+  --seconds N        begin nothing more after N seconds; says what is left out
+  --limit SECONDS    end a part after so long (default: five times what it took before)
+  --list             show the parts and run nothing
+  --keep-times       write the times of this round into crates/round/times
+  NAME               only parts whose names have NAME in them";
+
+#[derive(Default)]
+struct Wanted {
+    cores: Option<usize>,
+    machine: Option<(usize, usize, usize)>,
+    changed: Option<String>,
+    seconds: Option<f64>,
+    limit: Option<f64>,
+    lists: bool,
+    keeps_times: bool,
+    names: Vec<String>,
+}
+
+fn machine(text: &str) -> Option<(usize, usize, usize)> {
+    let (which, of) = text.split_once('/')?;
+    let (first, last) = which.split_once('-').unwrap_or((which, which));
+    let (first, last, of) = (first.parse().ok()?, last.parse().ok()?, of.parse().ok()?);
+    (0 < first && first <= last && last <= of).then_some((first, last, of))
+}
+
+fn wanted(args: impl Iterator<Item = String>) -> Result<Wanted, String> {
+    let mut w = Wanted::default();
+    let mut args = args.flat_map(|a| match a.split_once('=') {
+        Some((name, value)) if a.starts_with("--") && name != "--changed" => vec![name.to_owned(), value.to_owned()],
+        _ => vec![a],
+    });
+    while let Some(arg) = args.next() {
+        let mut number = || args.next().and_then(|n| n.parse::<f64>().ok()).filter(|n| *n > 0.0).ok_or(format!("`{arg}` needs a number"));
+        match &*arg {
+            "--cores" => w.cores = Some(number()? as usize),
+            "--seconds" => w.seconds = Some(number()?),
+            "--limit" => w.limit = Some(number()?),
+            "--part" => w.machine = Some(args.next().as_deref().and_then(machine).ok_or("`--part` needs K/N or K-L/N")?),
+            "--changed" => w.changed = Some("origin/main".into()),
+            "--list" => w.lists = true,
+            "--keep-times" => w.keeps_times = true,
+            _ if arg.starts_with("--changed=") => w.changed = Some(arg["--changed=".len()..].into()),
+            _ if arg.starts_with('-') => return Err(format!("`{arg}` is unknown\n{USAGE}")),
+            _ => w.names.push(arg),
+        }
+    }
+    Ok(w)
+}
+
+fn told(done: &Done) -> String {
+    let how = done.how.as_ref().map_or_else(|why| format!("RED ({why})"), |_| "ok".into());
+    format!("{how:3} {:7.1} s on {} {:8.1} s of work  {} ({} tests)", done.took.lasted, done.took.cores, done.took.worked, done.part.name, done.part.tests.len())
+}
+
+fn round(w: Wanted) -> Result<bool, String> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().map_err(|e| e.to_string())?;
+    let began = Instant::now();
+    let reach = w.changed.as_deref().map(|since| reach::Reach::since(&root, since)).transpose()?;
+    if let Some(reach) = &reach {
+        println!("{}", reach.told());
+    }
+    let which = reach.as_ref().map(|r| r.to_build()).unwrap_or_default();
+    if reach.as_ref().is_some_and(|r| r.is_nothing()) {
+        println!("no test is reached");
+        return Ok(true);
+    }
+    let programs = parts::build(&root, &which)?;
+    println!("built in {:.0} s", began.elapsed().as_secs_f64());
+    let target = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.to_owned())).unwrap_or(root.join("target"));
+    let place = target.join("round");
+    let logs = place.join("logs");
+    _ = std::fs::remove_dir_all(&logs);
+    std::fs::create_dir_all(&logs).map_err(|e| format!("{}: {e}", logs.display()))?;
+    let times = if w.machine.is_some() { Times::of_the_repository() } else { Times::at(&place.join("times")) };
+    let mut all = parts::parts(&programs, &times);
+    let count = all.len();
+    if let Some((first, last, of)) = w.machine {
+        let listed: String = all.iter().flat_map(|p| [&*p.name, "\n"]).collect();
+        let list = dream_base::content::hex(&dream_base::sha256::sha256(listed.as_bytes()));
+        all = parts::of_machine(all, first, last, of);
+        println!("parts {first} to {last} of {of}: {} of {count}, list {}", all.len(), &list[..8]);
+    }
+    let mut left_out: Vec<String> = vec![];
+    if let Some(reach) = &reach {
+        all.retain(|p| reach.reaches(&p.program) || { left_out.push(format!("{} (not reached)", p.name)); false });
+        all.sort_by_key(|p| reach.distance(&p.program));
+    }
+    if !w.names.is_empty() {
+        all.retain(|p| w.names.iter().any(|n| p.name.contains(&**n)) || { left_out.push(format!("{} (not named)", p.name)); false });
+    }
+    if w.lists {
+        all.iter().for_each(|p| println!("{:8.1} s of work  {} ({} tests)", p.work, p.name, p.tests.len()));
+        return Ok(true);
+    }
+    let cores = Cores::first(w.cores);
+    let every = Cores::first(w.cores).take(cores.free());
+    let (alone, together): (Vec<Part>, Vec<Part>) = all.into_iter().partition(|p| p.is_alone);
+    let run = Round { logs, times: &times, limit: w.limit, until: w.seconds };
+    let started = Instant::now();
+    let mut done = run.together(together, cores, started, &mut left_out, |d| println!("{}", told(d)))?;
+    for part in alone {
+        if w.seconds.is_some_and(|s| started.elapsed().as_secs_f64() > s) {
+            left_out.push(format!("{} (no time)", part.name));
+            continue;
+        }
+        let ended = run.alone(&part, None, every.clone(), "")?;
+        println!("{}", told(&ended));
+        done.push(ended);
+    }
+    let lasted = started.elapsed().as_secs_f64();
+    let mut newer = Times::default();
+    for d in done.iter().filter(|d| d.how.is_ok()) {
+        newer.parts.insert(d.part.name.clone(), d.took);
+        newer.tests.extend(d.tests.iter().map(|(t, s)| (format!("{}@{t}", d.part.program.name), *s)));
+    }
+    let mut kept = Times::at(&place.join("times"));
+    kept.forget(&newer);
+    kept.add(newer);
+    _ = std::fs::write(place.join("times"), kept.render());
+    if w.keeps_times {
+        std::fs::write(root.join("crates/round/times"), kept.render()).map_err(|e| e.to_string())?;
+    }
+    let mut red = vec![];
+    for d in done.iter().filter(|d| d.how.is_err()) {
+        let again = run.alone(&d.part, Some(d.red.iter().cloned().collect()).filter(|_| !d.red.is_empty()), every.clone(), ".again")?;
+        for test in if d.red.is_empty() { vec!["?".to_owned()] } else { d.red.clone() } {
+            let still = again.how.is_err() && (again.red.contains(&test) || again.red.is_empty());
+            let why = |d: &Done| d.how.as_ref().err().cloned().unwrap_or_default();
+            red.push(format!("RED {} {test}: {} in the round, {}; {}", d.part.program.name, why(d), if still { format!("{} alone", why(&again)) } else { "ok alone".into() }, if still { again.log.display() } else { d.log.display() }));
+        }
+    }
+    let (tests, ignored) = (done.iter().map(|d| d.part.tests.len()).sum::<usize>(), done.iter().map(|d| d.ignored).sum::<usize>());
+    let skipped: std::collections::BTreeSet<&String> = done.iter().flat_map(|d| &d.skipped).collect();
+    skipped.iter().for_each(|s| println!("SKIPPED {s}"));
+    if !left_out.is_empty() {
+        println!("LEFT OUT {} parts:\n  {}", left_out.len(), left_out.join("\n  "));
+    }
+    red.iter().for_each(|r| println!("{r}"));
+    let worked: f64 = done.iter().map(|d| d.took.worked).sum();
+    println!("{} parts, {tests} tests: {} ok, {} red, {ignored} ignored; {lasted:.0} s on {} cores, {worked:.0} s of work", done.len(), tests - ignored - red.len(), red.len(), every.len());
+    Ok(red.is_empty())
+}
+
+fn main() -> ExitCode {
+    if std::env::args().skip(1).any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    match wanted(std::env::args().skip(1)).and_then(round) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(why) => {
+            eprintln!("{why}");
+            ExitCode::from(2)
+        }
+    }
+}

@@ -264,8 +264,10 @@ fn is_beside_a_link_kept_as_text(path: &Path) -> bool {
 fn every_proof_holds_before_an_independent_checker() {
     let all = ["tests", "examples", "bench"].into_iter().flat_map(|d| cases(d, "dream", false));
     let all: Vec<PathBuf> = all.filter(|p| ["tests/prove", "tests/fail"].iter().all(|d| !p.starts_with(repository().join(d))) && !belongs_to_a_program(p) && !(cfg!(windows) && is_beside_a_link_kept_as_text(p))).collect();
+    let kept = scratch().join("checked-proofs");
+    let _ = std::fs::remove_dir_all(&kept);
     summarize("programs with checked proofs", &all, |path| {
-        let checked = |flags: &[&str]| compiler(&[&["check", "--release", "--no-cache", "--locked", path.to_str().unwrap()], flags].concat());
+        let checked = |flags: &[&str]| compiler(&[&["check", "--release", "--cache", kept.to_str().unwrap(), "--locked", path.to_str().unwrap()], flags].concat());
         let (plain, proven) = (checked(&[]), checked(&["--check-proofs"]));
         if plain.exit == proven.exit && plain.stderr == proven.stderr {
             return Verdict::Passed;

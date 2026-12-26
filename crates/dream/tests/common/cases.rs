@@ -92,6 +92,18 @@ fn answer_of_a_closed_port() -> Option<i32> {
     })
 }
 
+const LONGEST: std::time::Duration = std::time::Duration::from_secs(600);
+
+fn late(program: &Path, args: &[&str]) -> String {
+    format!("{} {} was still running after {} s and was ended; tests of the network wait for ever where a packet filter cuts closed connections", program.display(), args.join(" "), LONGEST.as_secs())
+}
+
+fn end_with_its_children(id: u32) -> bool {
+    let mut end = if cfg!(windows) { Command::new("taskkill") } else { Command::new("kill") };
+    if cfg!(windows) { end.args(["/T", "/F", "/PID", &id.to_string()]) } else { end.args(["-KILL", "--", &format!("-{id}")]) };
+    end.output().is_ok_and(|o| o.status.success())
+}
+
 pub fn execute(program: &Path, args: &[&str], stdin: &str) -> Ran {
     execute_with(program, args, stdin, |_| ())
 }
@@ -107,13 +119,24 @@ pub fn execute_with(program: &Path, args: &[&str], stdin: &str, prepare: impl Fn
     }
     command.args(args).current_dir(repository()).stdin(Stdio::from(input)).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text");
     command.envs(answer_of_a_closed_port().map(|code| ("DREAM_CLOSED_PORT", code.to_string())));
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     prepare(&mut command);
-    let output = loop {
-        match command.output() {
+    let child = loop {
+        match command.spawn() {
             Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => std::thread::yield_now(),
             r => break r.unwrap(),
         }
     };
+    let (ended, waits) = std::sync::mpsc::channel::<()>();
+    let id = child.id();
+    let (output, is_late) = std::thread::scope(|s| {
+        let late = s.spawn(move || waits.recv_timeout(LONGEST) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) && end_with_its_children(id));
+        let output = child.wait_with_output().unwrap();
+        drop(ended);
+        (output, late.join().unwrap())
+    });
     #[cfg(unix)]
     let signal = std::os::unix::process::ExitStatusExt::signal(&output.status);
     #[cfg(windows)]
@@ -121,7 +144,7 @@ pub fn execute_with(program: &Path, args: &[&str], stdin: &str, prepare: impl Fn
     Ran {
         exit: output.status.code().unwrap_or_else(|| 128 + signal.unwrap()),
         stdout: String::from_utf8_lossy(&output.stdout).into(),
-        stderr: String::from_utf8_lossy(&output.stderr).into(),
+        stderr: if is_late { format!("{}\n{}", String::from_utf8_lossy(&output.stderr), late(program, args)) } else { String::from_utf8_lossy(&output.stderr).into() },
     }
 }
 

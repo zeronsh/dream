@@ -750,7 +750,12 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (ast
     Ok(diags)
 }
 
-pub struct Proofs<'s>(pub &'s Store);
+pub struct Proofs<'s>(&'s Store);
+impl<'s> Proofs<'s> {
+    pub fn known(o: &Options, store: Option<&'s Store>) -> Option<Proofs<'s>> {
+        store.filter(|_| !o.check_proofs || matches!(o.cache, Cache::At(_))).map(Proofs)
+    }
+}
 impl dream_prove::ProofCache for Proofs<'_> {
     fn get(&self, key: Hash128) -> Option<Vec<u8>> {
         self.0.get(dream_store::key(Kind::Proof, key)).map(<[u8]>::to_vec)
@@ -864,7 +869,7 @@ impl Whole<'_> {
                     tell(program, moves.take());
                 }
                 let mut t = timings.borrow_mut();
-                let cache = store.map(Proofs);
+                let cache = Proofs::known(o, store);
                 let proven = t.phase("prove", || dream_prove::prove_and_keep(program, prove_options(o, loaded, first), &|p, d| asks_what_it_trusts(o, sources, p, d), cache.as_ref().map(|c| c as _), self.trails));
                 t.work(proven.stats.checks as usize, "checks");
                 if o.emit.contains(&Emit::Checks) {

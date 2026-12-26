@@ -779,7 +779,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             let changed = with(left_out);
             stale.extend(&changed);
             let mut t = timings.borrow_mut();
-            let redone = t.phase("prove", || proofs.redo(program, &[&changed[..], left_out_before].concat(), is_reshaped.then_some(&around), prove_options(o, loaded, first), &|p, d| asks_what_it_trusts(o, sources, p, d), store.map(Proofs).as_ref().map(|p| p as _), Some(trails)))?;
+            let redone = t.phase("prove", || proofs.redo(program, &[&changed[..], left_out_before].concat(), is_reshaped.then_some(&around), prove_options(o, loaded, first), &|p, d| asks_what_it_trusts(o, sources, p, d), Proofs::known(o, store).as_ref().map(|p| p as _), Some(trails)))?;
             t.work(redone.stats.checks as usize, "checks");
             trusted = redone.trusted;
             if let Some(unlawful) = redone.unlawful {

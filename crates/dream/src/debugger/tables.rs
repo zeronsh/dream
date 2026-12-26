@@ -103,7 +103,7 @@ impl Tables {
         program.std_is_built_in = loaded.std_is_built_in;
         let users: Vec<DefId> = program.defs.ids().skip(first).collect();
         dream_borrow::check_tracked(program, &users);
-        let proofs = store.as_ref().map(Proofs);
+        let proofs = Proofs::known(o, store.as_ref());
         dream_prove::prove_and_keep(program, prove_options(o, loaded, first), &|_, _| false, proofs.as_ref().map(|c| c as _), None);
         let program: &'static Program = program;
         let recorded = dream_lower::lower_recorded(program, Box::leak(Box::new(dream_prove::OnDemand::new(program))), sources, lower_options(o, program))?;

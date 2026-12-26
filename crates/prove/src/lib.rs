@@ -655,9 +655,9 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
     let p = several.wide.p;
     let owed = par_map(defs.len(), 256, |i| if p.is_std(defs[i]) { options.optimize && (!options.std_when_asked || p.laws.contains_key(&defs[i])) } else if options.optimize { several.of(defs[i]).may_owe_proof(defs[i]) } else { several.of(defs[i]).owes_proof(defs[i]) });
     let work: Vec<DefId> = defs.iter().zip(owed).filter(|(_, owed)| *owed).map(|(d, _)| *d).collect();
-    let cache = cache.filter(|_| !options.check_proofs && !work.is_empty());
+    let cache = cache.filter(|_| !work.is_empty());
     let mark = 1 << options.optimize as u8;
-    let keys_of = |some: &[usize]| separately(|| keys::keys(several, &some.iter().map(|i| work[*i]).collect::<Vec<_>>(), options.optimize as u64)).0;
+    let keys_of = |some: &[usize]| separately(|| keys::keys(several, &some.iter().map(|i| work[*i]).collect::<Vec<_>>(), options.optimize as u64 | (options.check_proofs as u64) << 1)).0;
     let guarded: Vec<usize> = match trails {
         _ if cache.is_some() => (0..work.len()).collect(),
         Some(t) => par_map(work.len(), 64, |i| t.of(p, work[i]).has_course_for(mark)).into_iter().enumerate().filter(|g| g.1).map(|g| g.0).collect(),

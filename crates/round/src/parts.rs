@@ -1,0 +1,142 @@
+use crate::times::{Times, UNKNOWN};
+use dream_base::json::Json;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const MOST_WORK_OF_A_PART: f64 = 60.0;
+const ALONE: [&str; 3] = ["dream.budget", "dream.growth", "dream.linear"];
+
+#[derive(Clone, Debug)]
+pub struct Program {
+    pub name: String,
+    pub krate: String,
+    pub folder: PathBuf,
+    pub source: PathBuf,
+    pub file: PathBuf,
+}
+
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub name: String,
+    pub program: Program,
+    pub tests: Vec<String>,
+    pub is_whole: bool,
+    pub is_alone: bool,
+    pub work: f64,
+}
+
+pub fn build(root: &Path, which: &[String]) -> Result<Vec<Program>, String> {
+    let mut args: Vec<&str> = vec!["test", "--quiet", "--tests", "--locked", "--no-run", "--message-format=json-render-diagnostics"];
+    if which.is_empty() { args.push("--workspace") } else { args.extend(which.iter().map(String::as_str)) }
+    let cargo = std::env::var_os("CARGO").unwrap_or("cargo".into());
+    let built = Command::new(cargo).args(args).current_dir(root).stderr(Stdio::piped()).output().map_err(|e| format!("cargo does not start: {e}"))?;
+    if !built.status.success() {
+        return Err(format!("{}\nthe tests do not compile", String::from_utf8_lossy(&built.stderr)));
+    }
+    let mut programs = vec![];
+    for line in String::from_utf8_lossy(&built.stdout).lines() {
+        let Ok(said) = Json::parse(line) else { continue };
+        let (Some(file), true) = (said.get("executable").text(), matches!(said.at("profile.test"), Json::Bool(true))) else { continue };
+        let folder = Path::new(said.get("manifest_path").text().unwrap_or("")).parent().unwrap_or(root).to_owned();
+        let krate = folder.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let (kind, name) = (said.at("target.kind").list().first().and_then(Json::text).unwrap_or(""), said.at("target.name").text().unwrap_or(""));
+        let name = match kind {
+            "test" => format!("{krate}.{name}"),
+            "bin" => format!("{krate}.main"),
+            _ => format!("{krate}.lib"),
+        };
+        let source = said.at("target.src_path").text().unwrap_or("").into();
+        programs.push(Program { name, krate, folder, source, file: file.into() });
+    }
+    programs.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(programs)
+}
+
+fn tests_of(program: &Program) -> Vec<String> {
+    let said = Command::new(&program.file).args(["--list", "--format=terse"]).current_dir(&program.folder).stdin(Stdio::null()).output();
+    let said = said.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    said.lines().filter_map(|l| l.strip_suffix(": test")).map(|t| t.split(" - should panic").next().unwrap_or(t).to_owned()).collect()
+}
+
+pub fn cut(program: &Program, tests: Vec<String>, times: &Times) -> Vec<Part> {
+    let is_alone = ALONE.contains(&&*program.name);
+    let pieces_before = || times.parts.iter().filter(|(name, _)| name.strip_prefix(&*program.name).is_some_and(|rest| rest.starts_with('/'))).map(|t| t.1.worked).sum::<f64>();
+    let whole = times.parts.get(&program.name).map_or_else(pieces_before, |t| t.worked);
+    let whole = if whole > 0.0 { whole } else { UNKNOWN };
+    let count = if is_alone { 1 } else { ((whole / MOST_WORK_OF_A_PART).ceil() as usize).clamp(1, tests.len().max(1)) };
+    let mut by_time: Vec<(f64, String)> = tests.into_iter().map(|t| (times.of_test(&program.name, &t), t)).collect();
+    by_time.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut pieces: Vec<(f64, Vec<String>)> = vec![(0.0, vec![]); count];
+    for (time, test) in by_time {
+        let least = (0..count).min_by(|a, b| pieces[*a].0.total_cmp(&pieces[*b].0)).unwrap_or(0);
+        pieces[least].0 += time;
+        pieces[least].1.push(test);
+    }
+    let all: f64 = pieces.iter().map(|p| p.0).sum::<f64>().max(1e-9);
+    pieces.into_iter().filter(|p| !p.1.is_empty()).map(|(time, tests)| {
+        let name = if count == 1 { program.name.clone() } else { format!("{}/{}", program.name, tests[0]) };
+        let work = times.parts.get(&name).map_or(whole * time / all, |t| t.worked);
+        Part { name, program: program.clone(), tests, is_whole: count == 1, is_alone, work }
+    }).collect()
+}
+
+pub fn parts(programs: &[Program], times: &Times) -> Vec<Part> {
+    let listed: BTreeMap<usize, Vec<String>> = dream_base::par::par_map(programs.len(), 1, |i| tests_of(&programs[i])).into_iter().enumerate().collect();
+    let mut parts: Vec<Part> = programs.iter().zip(listed.into_values()).flat_map(|(p, tests)| cut(p, tests, times)).collect();
+    parts.sort_by(|a, b| b.work.total_cmp(&a.work).then_with(|| a.name.cmp(&b.name)));
+    parts
+}
+
+pub fn of_machine(parts: Vec<Part>, first: usize, last: usize, of: usize) -> Vec<Part> {
+    let mut given = vec![0.0f64; of];
+    parts.into_iter().filter(|p| {
+        let least = (0..of).min_by(|a, b| given[*a].total_cmp(&given[*b])).unwrap_or(0);
+        given[least] += p.work.max(0.1);
+        (first..=last).contains(&(least + 1))
+    }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::times::Took;
+
+    fn program(name: &str) -> Program {
+        Program { name: name.into(), krate: "k".into(), folder: "k".into(), source: "k/a.rs".into(), file: "a".into() }
+    }
+
+    fn some_parts() -> Vec<Part> {
+        let mut times = Times::default();
+        times.parts.insert("k.long".into(), Took { worked: 300.0, lasted: 100.0, cores: 4 });
+        times.tests.insert("k.long@t3".into(), 50.0);
+        let tests: Vec<String> = (0..20).map(|i| format!("t{i}")).collect();
+        [cut(&program("k.long"), tests.clone(), &times), cut(&program("k.short"), tests, &times)].concat()
+    }
+
+    #[test]
+    fn every_test_is_in_exactly_one_part() {
+        let parts = some_parts();
+        assert_eq!(parts.len(), 6);
+        for name in ["k.long", "k.short"] {
+            let mut tests: Vec<&String> = parts.iter().filter(|p| p.program.name == name).flat_map(|p| &p.tests).collect();
+            tests.sort();
+            tests.dedup();
+            assert_eq!(tests.len(), 20);
+        }
+        let longest = parts.iter().find(|p| p.tests.contains(&"t3".to_owned())).unwrap();
+        assert_eq!((longest.tests.len(), &*longest.name), (1, "k.long/t3"));
+    }
+
+    #[test]
+    fn machines_together_have_every_part_once() {
+        for of in 1..7 {
+            let mut names: Vec<String> = (1..=of).flat_map(|k| of_machine(some_parts(), k, k, of)).map(|p| p.name).collect();
+            names.sort();
+            let mut all: Vec<String> = some_parts().into_iter().map(|p| p.name).collect();
+            all.sort();
+            assert_eq!(names, all);
+        }
+        assert_eq!(of_machine(some_parts(), 1, 3, 4).len() + of_machine(some_parts(), 4, 4, 4).len(), some_parts().len());
+    }
+}

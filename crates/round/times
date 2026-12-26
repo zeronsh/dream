@@ -1,0 +1,1167 @@
+a64.arguments 0.0 0.0 1
+a64.decoder 2.6 2.8 1
+a64.encoder 0.8 0.8 1
+a64.interrupt 0.4 0.4 1
+a64.lib 0.0 0.0 1
+a64.reach 0.7 0.7 1
+a64.threads 0.0 0.0 1
+a64.turns 0.0 0.0 1
+asm.lib 0.0 0.0 2
+asm.reference 0.4 0.5 1
+ast.lib 0.0 0.0 2
+base.leaving 0.0 0.0 1
+base.lib 3.2 3.3 1
+bench.main 0.0 0.0 1
+borrow.cases 2.1 2.2 1
+borrow.lib 0.5 0.7 1
+borrow.promises 2.8 3.0 1
+codegen.arm 5.0 5.2 1
+codegen.asked 1.4 1.5 1
+codegen.before_avx 0.0 0.1 1
+codegen.copies 7.7 8.0 1
+codegen.diamonds 7.1 7.4 1
+codegen.dispatch 6.5 7.2 1
+codegen.elsewhere 1.6 1.8 1
+codegen.foreign 0.0 0.0 1
+codegen.foreign_arm 0.0 0.0 2
+codegen.frames 0.2 0.2 1
+codegen.fuzz 214.5 216.5 1
+codegen.handlers 0.1 0.1 1
+codegen.held 0.0 0.0 1
+codegen.hosted 0.7 2.4 1
+codegen.lanes 3.3 3.4 1
+codegen.lib 0.0 0.0 1
+codegen.moves 0.0 0.0 1
+codegen.operations/masks_of_which_some_lanes_count 55.0 55.8 1
+codegen.operations/memory_blocks 54.3 55.0 1
+codegen.orders 3.9 4.1 1
+codegen.places 0.0 0.1 1
+codegen.programs/functions_beyond_the_reach_of_short_branches 52.6 54.1 1
+codegen.programs/one_of_two_threads_sees_the_store_of_the_other 54.6 55.5 1
+codegen.quarters 0.3 0.4 1
+codegen.records 4.6 4.7 1
+codegen.registers 24.2 26.5 1
+codegen.riscv 0.0 0.0 2
+codegen.second_byte 0.0 0.0 1
+codegen.stores 2.0 2.3 1
+codegen.targets 5.0 5.3 1
+codegen.turns 0.0 0.1 1
+codegen.unframed 0.0 0.0 1
+codegen.walks 1.8 1.8 1
+codegen.ways 8.3 8.7 1
+cpu.lib 0.0 0.0 1
+dream.agents 7.3 8.8 1
+dream.android/a_library_is_what_the_loader_of_android_takes 1.2 1.3 1
+dream.android/a_program_is_what_the_loader_of_android_takes 70.0 80.1 1
+dream.android_app 0.0 0.0 1
+dream.apk 11.7 11.8 1
+dream.apps/ember_runs_scripts_as_recorded 54.8 65.4 1
+dream.apps/modules_of_apps 67.9 80.4 1
+dream.arm_cost 9.8 11.1 1
+dream.assembly 1.0 1.9 1
+dream.bare 19.6 19.8 1
+dream.before_avx/programs_run_before_avx 178.8 210.6 1
+dream.before_avx/programs_to_debug_run_before_avx 13.8 17.5 1
+dream.before_avx/small_programs_run_before_avx 37.7 55.7 1
+dream.before_avx/std_runs_before_avx 352.3 460.8 1
+dream.before_avx/the_start_names_what_a_processor_lacks 0.1 0.1 1
+dream.browser 49.2 236.4 1
+dream.budget 4.0 2.0 2
+dream.cache 4.4 5.0 1
+dream.card/functions_run_on_a_card 48.5 57.9 1
+dream.card/programs_for_a_card_compile_for_windows 10.7 13.6 1
+dream.companions 3.2 6.1 1
+dream.cost/chains_cost_what_loops_cost 29.3 31.1 1
+dream.cost/handlers_of_an_interpreter_stay_short 115.2 119.0 1
+dream.cost/programs_do_not_grow 51.9 55.1 1
+dream.cost/shaders_do_not_grow 0.1 0.2 1
+dream.coverage 1.9 2.0 1
+dream.debug_information 2.9 6.9 1
+dream.debugging 127.6 133.2 1
+dream.dreamfront/damaged_files_get_the_same_verdict_and_trees 30.3 31.1 1
+dream.dreamfront/renamed_names_are_reported_like_the_compiler_does 99.3 123.8 1
+dream.edits/a_bracket_that_closes_nothing_silences_the_end_of_the_file_after_any_edit 11.0 16.3 1
+dream.edits/a_proof_is_only_reused_while_everything_it_rests_on_is_the_same 115.7 119.5 1
+dream.edits/an_editor_sees_the_same_errors_and_colors_with_and_without_the_last_state 58.4 72.0 1
+dream.edits/builds_after_edits_of_declarations_of_c_equal_clean_builds 67.7 112.8 1
+dream.edits/builds_after_edits_of_files_mostly_look_at_what_changed_and_equal_clean_builds 40.6 75.5 1
+dream.edits/builds_after_edits_of_items_mostly_look_at_what_changed_and_equal_clean_builds 70.7 107.3 1
+dream.edits/builds_after_edits_of_packages_equal_clean_builds 14.6 22.2 1
+dream.edits/builds_after_edits_of_programs_that_give_memory_back_equal_clean_builds 33.5 52.6 1
+dream.edits/builds_after_edits_of_programs_with_shaders_equal_clean_builds 14.1 23.5 1
+dream.edits/builds_after_edits_of_several_modules_equal_clean_builds 13.7 21.5 1
+dream.edits/builds_after_edits_of_the_corpus_equal_clean_builds 602.6 975.3 1
+dream.edits/builds_after_edits_of_trusted_modules_equal_clean_builds 18.1 31.4 1
+dream.edits/builds_after_edits_that_only_far_code_feels_equal_clean_builds 19.7 30.4 1
+dream.edits/builds_for_processors_before_avx_equal_clean_builds_after_edits 18.1 26.0 1
+dream.edits/builds_made_for_size_equal_clean_builds_after_edits 16.6 27.7 1
+dream.edits/checks_after_edits_mostly_look_at_what_changed_and_equal_clean_checks 28.3 48.1 1
+dream.edits/debug_builds_after_edits_mostly_compile_what_changed_and_equal_clean_builds 29.6 51.6 1
+dream.edits/edits_of_items_take_over_the_last_build_and_equal_clean_builds 18.4 23.3 1
+dream.edits/edits_that_once_differed_equal_clean_builds 21.2 27.2 1
+dream.edits/optimized_builds_after_edits_mostly_compile_what_changed_and_equal_clean_builds 40.1 60.5 1
+dream.edits/what_is_fixed_does_not_depend_on_the_last_state 11.1 14.5 1
+dream.edits/work_after_an_edit_does_not_look_at_code_that_is_gone 8.7 10.9 1
+dream.edits/work_on_a_workspace_after_edits_equals_clean_work 10.1 14.3 1
+dream.flexbox/a_broken_engine_is_not_proven 41.2 43.2 1
+dream.flexbox/a_macro_that_writes_a_broken_engine_is_not_believed 37.8 38.9 1
+dream.foreign/a_panic_in_parallel_work_of_a_library_reaches_the_call_that_waits 15.4 24.9 1
+dream.foreign/bits_lie_where_c_puts_them 43.7 45.1 1
+dream.foreign/programs_and_libraries_for_arm_linux_meet_c 137.5 148.1 1
+dream.foreign/programs_and_libraries_for_riscv_linux_meet_c 138.3 147.5 1
+dream.foreign/programs_use_libraries_of_c 19.7 29.6 1
+dream.foreign/random_signatures_agree_with_c 41.3 41.8 1
+dream.foreign_windows/programs_of_c_use_libraries_for_windows 84.7 227.1 1
+dream.foreign_windows/programs_use_libraries_of_windows 15.8 23.8 1
+dream.format 0.0 0.0 1
+dream.fuzzing/a_case_that_ends_the_program_or_never_ends_is_told 30.2 33.0 1
+dream.fuzzing/a_kept_case_counts_as_one_that_meets_the_requires 8.9 9.2 1
+dream.fuzzing/a_right_program_passes_and_keeps_what_reaches_new_code 3.7 3.8 1
+dream.generated 23.8 26.4 1
+dream.groups/groups_do_in_a_browser_what_they_do_on_a_processor 28.1 53.7 1
+dream.groups/groups_do_on_a_card_what_they_do_on_a_processor 42.9 46.2 1
+dream.growth 15.5 5.7 8
+dream.hardware 38.9 40.2 1
+dream.highlight 0.1 0.1 1
+dream.install 58.8 68.5 1
+dream.install_windows 0.0 0.0 2
+dream.ios 0.7 1.8 1
+dream.lib/incremental::tests::checking_on_demand_lowers_to_the_same_program 218.1 255.9 1
+dream.lib/library::tests::constants_that_are_kept_are_the_same_wherever_a_program_runs 5.4 5.4 1
+dream.lib/rights::tests::no_public_function_of_std_takes_an_address_as_a_number 6.2 6.2 1
+dream.lib/spared::a_function_is_copied_into_its_callers_whatever_is_proven_in_it 13.2 13.3 1
+dream.lib/spared::a_proof_leaves_nothing_in_the_benchmarks 36.9 38.8 1
+dream.lib/spared::a_proof_leaves_nothing_in_the_examples 17.6 20.9 1
+dream.lib/spared::a_proof_leaves_nothing_in_the_tests 129.6 137.6 1
+dream.library/a_compiler_in_a_folder_that_cannot_be_written_keeps_its_image_elsewhere 55.0 66.8 1
+dream.library/a_maker_that_is_killed_holds_nobody_back 18.6 45.5 1
+dream.library/an_image_that_cannot_be_written_is_left_out 54.9 95.7 1
+dream.linear 2.7 0.4 8
+dream.lsp 4.1 10.7 1
+dream.main 0.0 0.0 2
+dream.memory 22.8 23.5 1
+dream.mistakes 47.6 78.9 1
+dream.orders 411.5 416.1 1
+dream.output 1.3 1.4 1
+dream.outside 4.8 5.0 1
+dream.packages/every_package_in_the_repository_holds_its_own_tests 90.4 106.7 1
+dream.packages/programs_mean_the_same_when_their_code_is_in_a_package 10.4 13.1 1
+dream.packages/tests_of_a_package_follow_edits_of_each_of_its_modules 13.1 16.5 1
+dream.programs/an_optional_instruction_nobody_asked_for_is_noticed 0.1 0.1 1
+dream.programs/emitted_code 3.4 3.6 1
+dream.programs/every_program_to_run_says_what_it_prints 0.0 0.0 1
+dream.programs/every_proof_holds_before_an_independent_checker 1244.8 224.2 6
+dream.programs/every_word_of_the_block_of_a_thread_has_one_use 0.0 0.0 1
+dream.programs/example_tests 147.8 179.5 1
+dream.programs/expansions 0.0 0.0 1
+dream.programs/expansions_of_one_line 0.1 0.1 1
+dream.programs/ir_programs 0.1 0.1 1
+dream.programs/nothing_of_std_lends_a_text_to_a_thread 0.0 0.0 1
+dream.programs/programs 435.7 444.8 2
+dream.programs/programs_and_std_run_on_arm_linux 878.4 1013.6 1
+dream.programs/programs_and_std_run_on_riscv_linux 695.2 406.3 2
+dream.programs/programs_and_std_run_on_riscv_linux_with_vectors 0.0 0.0 1
+dream.programs/programs_for_macos_have_no_system_calls_by_number 0.3 0.3 1
+dream.programs/programs_hold_what_was_proven_and_never_see_what_died 107.0 118.7 1
+dream.programs/rejected_programs 29.6 31.6 1
+dream.programs/std_is_built_for_freebsd 40.8 60.1 1
+dream.programs/std_modules 362.2 229.7 2
+dream.programs/what_std_asks_of_linux_has_a_side_for_macos 0.0 0.0 1
+dream.programs/what_std_rests_on_is_recorded 16.4 16.5 1
+dream.projects/a_test_that_fails_and_then_panics_shows_both 3.7 3.8 1
+dream.projects/cached_programs_are_byte_identical_to_clean_ones 214.0 311.6 1
+dream.projects/files_read_while_compiling_are_followed_and_lie_in_the_program_once 2.2 3.5 1
+dream.projects/generated_code_is_validated_on_request 5.1 5.5 1
+dream.promises/a_broken_requirement_of_std_stops_the_program 0.3 0.3 1
+dream.promises/std_does_nothing_undefined_in_its_tests 172.2 197.9 1
+dream.proofs/a_project_keeps_what_was_found_and_builds_the_same_along_it 39.7 43.2 1
+dream.proofs/proofs_for_addresses_of_32_and_of_64_bits_stand_side_by_side 7.6 8.1 1
+dream.reached/a_mistake_that_is_not_reached_is_never_silent 0.3 0.3 1
+dream.reached/a_program_is_the_same_when_all_of_its_modules_are_looked_at 228.8 271.9 1
+dream.reached/an_error_knows_what_was_not_reached 0.1 0.1 1
+dream.reached/what_is_not_reached_is_only_left_out_where_that_saves_more_than_it_costs 1.3 1.7 1
+dream.screens 32.2 38.9 1
+dream.small/no_example_is_larger_with_small 54.9 57.8 1
+dream.small/nothing_lies_between_the_functions_of_a_program_made_for_size 3.2 3.3 1
+dream.spineless/a_mistake_in_the_engine_is_not_proven 172.8 111.4 2
+dream.spineless/no_check_is_left_in_the_engine 0.6 0.6 1
+dream.spineless/no_check_is_left_in_the_machine_code_of_the_engine 1.1 1.1 1
+dream.spineless/the_engine_lays_out_what_the_plain_layout_does 59.1 135.7 1
+dream.strict/groups_leave_nothing_open_on_a_card 13.5 14.1 1
+dream.strict/programs_leave_nothing_open_on_a_card 60.4 66.7 1
+dream.system/a_call_that_was_interrupted_or_not_ready_is_made_again_and_nothing_is_done_twice 16.2 17.1 1
+dream.system/a_file_that_is_cut_while_it_is_mapped_is_named 4.1 5.7 1
+dream.trusted 12.1 22.0 1
+dream.waiting 10.5 10.8 1
+dream.wasm/a_made_up_case_that_fails_is_shown 0.7 0.7 1
+dream.wasm/a_program_runs_in_the_upper_half_of_the_memory 1.1 1.2 1
+dream.wasm/a_proven_layout_engine_runs 79.1 114.3 1
+dream.wasm/every_test_that_dies_is_counted 0.8 0.9 1
+dream.wasm/levels_of_processors_change_no_result 1.3 1.5 1
+dream.wasm/many_pauses_with_many_values_stay_small 0.5 0.6 1
+dream.wasm/modules_with_tests_pass_on_wasm 137.5 162.7 1
+dream.wasm/programs_run_on_wasm 188.5 210.9 1
+dream.wasm/the_streams_of_a_program_are_opened_by_their_names 0.4 0.4 1
+dream.web 2.6 2.6 1
+dream.windows 46.3 49.7 1
+dream.workspaces/a_member_may_be_named_beside_a_folder 13.8 16.5 1
+dream.workspaces/only_tests_that_an_edit_reaches_run_again 18.9 24.7 1
+dreamfuzz.campaigns/damaged_programs_get_a_clean_error 245.3 321.9 1
+dreamfuzz.campaigns/valid_programs_print_the_same_on_other_processors 38.3 39.4 1
+dreamfuzz.campaigns/valid_programs_print_what_the_reference_expects 83.5 84.9 1
+dreamfuzz.main 0.0 0.0 1
+expand.lib 9.0 9.1 1
+fast.alone 0.0 0.1 1
+fast.arm 0.0 0.0 1
+fast.fuzz/optimized_rings 24.2 25.2 1
+fast.fuzz/proofs::proven_native_programs 26.7 28.1 1
+fast.lib 0.0 0.0 2
+fast.operations 31.8 32.6 1
+fast.origins 0.0 0.0 1
+fast.programs 41.0 41.8 1
+fmt.lib 10.4 10.4 1
+gpu.ahead 1.0 1.0 1
+gpu.apart 3.5 3.6 1
+gpu.cases 15.0 53.2 1
+gpu.fuzz/a_loop_is_not_left_at_too_many_places 31.6 51.8 1
+gpu.fuzz/edge_cases 54.0 72.8 1
+gpu.fuzz/edges_by_direct 58.3 77.7 1
+gpu.lib 0.0 0.0 1
+gpu.plain/functions_of_kernels_as_metal_do_what_is_defined 61.2 65.1 1
+gpu.plain/functions_of_pictures_as_metal_do_what_is_defined 69.0 79.9 1
+gpu.slices/what_is_asked_ahead_is_as_strict_as_what_it_replaces 66.1 69.9 1
+gpu.together 0.0 0.0 1
+highlight.grammars 20.7 21.0 1
+highlight.lib 1.5 1.6 1
+index.lib 0.0 0.0 2
+interp.comptime 0.0 0.0 1
+interp.engines 1.7 1.7 1
+interp.fuzz 12.8 12.9 1
+interp.lib 1.4 1.5 1
+interp.main 0.0 0.0 2
+interp.quick 0.4 0.4 1
+interp.semantics 0.6 0.7 1
+interp.validate 2.0 2.5 1
+ir.lib 0.0 0.0 1
+link.lib 1.9 2.8 1
+link.start_bare 0.0 0.0 1
+link.start_bare_on_arm 0.0 0.0 2
+link.start_hosted 0.0 0.0 1
+link.start_hosted_on_android 0.0 0.0 1
+link.start_hosted_on_arm 0.0 0.0 2
+link.start_hosted_on_arm_android 0.0 0.0 2
+link.start_hosted_on_arm_freebsd 0.0 0.0 2
+link.start_hosted_on_arm_linux 0.0 0.0 2
+link.start_hosted_on_freebsd 0.0 0.0 1
+link.start_hosted_on_riscv 0.0 0.0 2
+link.start_library 0.0 0.0 1
+link.start_library_on_android 0.0 0.0 1
+link.start_library_on_arm 0.0 0.0 2
+link.start_library_on_arm_android 0.0 0.0 2
+link.start_library_on_arm_freebsd 0.0 0.0 2
+link.start_library_on_arm_linux 0.0 0.0 2
+link.start_library_on_freebsd 0.0 0.0 1
+link.start_library_on_riscv 0.0 0.0 2
+link.start_on_arm_freebsd 0.0 0.0 2
+link.start_on_freebsd 0.0 0.0 1
+link.start_windows 0.0 0.0 1
+link.start_windows_library 0.0 0.0 1
+lower.lib 0.0 0.0 1
+obj.lib 0.0 0.0 1
+opt.abreast 0.9 1.0 1
+opt.alike 2.9 3.0 1
+opt.appended 1.8 1.8 1
+opt.campaign/memory_that_others_change_is_read_once 61.1 63.8 1
+opt.campaign/work_on_a_lent_copy_is_done_in_place 70.6 72.1 1
+opt.choices 0.4 0.4 1
+opt.chosen 1.8 1.8 1
+opt.claims 1.1 1.3 1
+opt.columns 7.7 8.2 1
+opt.copies 4.2 4.3 1
+opt.counts 0.1 0.2 1
+opt.doubles 0.0 0.1 1
+opt.edits 5.6 6.0 1
+opt.falling 0.3 0.4 1
+opt.fields 0.8 0.8 1
+opt.fuzz 5.9 6.0 1
+opt.guards 9.2 9.2 1
+opt.handed 1.7 1.7 1
+opt.handover 1.2 1.3 1
+opt.homes 0.0 0.0 1
+opt.interrupt 0.0 0.1 1
+opt.lib 0.1 0.1 1
+opt.loops/canonical_form_preserves_behaviour 49.8 50.0 1
+opt.loops/early_passes_preserve_behaviour 21.8 21.9 1
+opt.loops/full_pipeline_for_arm_preserves_behaviour 51.3 51.6 1
+opt.loops/full_pipeline_run_twice_preserves_behaviour 23.9 23.9 1
+opt.moves 0.6 0.6 1
+opt.orders 0.8 0.8 1
+opt.pairs 1.0 1.1 1
+opt.passes 0.1 0.2 1
+opt.pauses 0.0 0.0 1
+opt.pieces 1.5 1.6 1
+opt.places 1.4 1.4 1
+opt.positions 0.0 0.0 1
+opt.quotients 0.4 0.5 1
+opt.records 7.5 7.6 1
+opt.residues 0.4 0.4 1
+opt.rows 1.0 1.1 1
+opt.shares 4.7 4.8 1
+opt.shifts 8.0 8.3 1
+opt.short 0.7 0.7 1
+opt.soundness 1.8 2.0 1
+opt.standing 1.4 1.4 1
+opt.stores 1.3 1.3 1
+opt.sums 0.3 0.4 1
+opt.verdicts 4.9 5.0 1
+opt.words 0.2 0.2 1
+package.lib 0.0 0.0 1
+package.repositories 1.2 1.6 1
+parse.fuzz 1.6 1.7 1
+parse.glance 0.4 0.4 1
+parse.images 0.0 0.1 1
+parse.lib 0.2 0.2 1
+parse.pieces 1.5 1.6 1
+prove.lib/rat::tests::numbers_past_two_words 3.2 4.0 1
+prove.lib/testing::cache::cached_proofs_agree_with_fresh_ones_after_edits 458.8 487.2 1
+prove.lib/testing::cache::what_a_raw_function_says_of_a_lent_place_is_not_kept 5.9 6.1 1
+prove.lib/testing::claims::what_is_proven_of_numbers_is_true_for_all_of_them 9.2 9.6 1
+prove.lib/testing::claims::what_is_proven_of_numbers_is_true_where_words_have_32_bits 11.5 12.9 1
+prove.lib/testing::fuzz::agrees_with_brute_force 5.6 6.1 1
+prove.lib/testing::fuzz::every_rule_is_true_in_every_model 4.7 4.8 1
+prove.lib/testing::fuzz::the_quick_tier_agrees_with_brute_force 3.1 3.2 1
+prove.lib/testing::ghosts::nothing_false_rests_on_itself 4.0 4.3 1
+prove.lib/testing::huge::numbers_past_all_words_are_never_proven_wrong 17.1 18.5 1
+prove.lib/testing::judged::every_step_of_every_proof_is_true_in_every_model 127.9 131.4 1
+prove.lib/testing::laws::no_false_law_is_proven 83.1 84.1 1
+prove.lib/testing::program::a_mistake_in_std_leaves_a_condition_open 73.4 75.3 1
+prove.lib/testing::program::a_packed_body_is_read_as_it_was 7.5 7.7 1
+prove.lib/testing::program::no_program_hands_an_address_to_a_package 7.2 7.2 1
+prove.lib/testing::program::no_program_hands_an_address_to_std 3.5 3.6 1
+prove.lib/testing::program::programs 116.6 122.5 1
+prove.lib/testing::program::proofs_take_no_more_work 16.8 17.1 1
+prove.lib/testing::program::std_is_proven_up_to_its_ledger 12.0 13.8 1
+prove.lib/testing::trails::a_damaged_file_hides_no_error 92.8 94.6 1
+prove.lib/testing::trails::a_file_of_another_program_proves_nothing 75.1 77.7 1
+prove.lib/testing::trails::a_wrong_course_hides_no_error 91.6 96.2 1
+prove.lib/testing::trails::programs_are_the_same_along_their_trails 65.3 66.1 1
+prove.lib/testing::trails::what_is_found_along_a_trail_holds_before_the_checker 324.6 350.7 1
+prove.lib/testing::wide::nothing_false_is_proven_about_numbers_of_any_width 7.8 7.9 1
+round.main 0.0 0.0 1
+rv64.encoder 7.3 7.8 1
+rv64.lib 0.0 0.0 1
+rv64.relax 0.0 0.0 1
+sema.lib/tests::lengths_that_are_computed_have_hashes 3.6 3.7 1
+sema.lib/tests::programs_and_examples 214.8 234.9 1
+sema.lib/tests::rejects_specifications_that_change_things 5.6 5.7 1
+sema.lib/tests::rejects_wrong_ranges_and_ambiguous_cases 4.0 4.1 1
+store.lib 0.1 0.1 1
+thir.lib 0.0 0.0 1
+validate.injected/a_division_needs_the_sign_of_its_own_number 29.6 29.8 1
+validate.injected/a_function_of_windows_gives_back_two_more_registers_and_half_of_ten_vectors 15.9 16.3 1
+validate.lib 0.0 0.0 2
+wasm.fuzz/edge_cases 70.3 70.7 1
+wasm.fuzz/loop_kernels 109.4 114.9 1
+wasm.lib 0.0 0.0 2
+wasm.modules 1.1 1.2 1
+wasm.operations 46.4 46.7 1
+wasm.relaxed 31.0 32.3 1
+x64.before_avx 1.4 1.5 1
+x64.interrupt 0.0 0.1 1
+x64.lib 0.0 0.0 2
+x64.loops 0.0 0.0 1
+x64.objdump 6.9 7.3 1
+x64.spread 0.0 0.0 1
+x64.stack 0.0 0.0 1
+x64.tails 0.0 0.0 1
+a64.decoder@any_word_reads_like_objdump_or_not_at_all 1.3
+a64.decoder@every_shape_reads_like_objdump 2.8
+a64.reach@branches_and_literals_reach_across_islands 0.7
+base.lib@par::tests::a_forked_process_can_start_threads_whatever_helpers_were_starting 3.1
+base.lib@symbol::tests::eight_threads_agree_about_names_while_tables_grow 1.0
+borrow.cases@cases 2.1
+borrow.cases@std_is_clean 2.0
+borrow.lib@agree::what_is_owned_holds_no_view 0.6
+borrow.promises@a_module_becomes_public_on_purpose 1.0
+borrow.promises@callbacks_that_outlive_a_call_are_announced 1.6
+borrow.promises@every_promise_of_std_has_its_test 1.7
+borrow.promises@sealed_types_show_what_they_hold 1.3
+codegen.arm@a_table_is_found_from_the_far_end_of_a_long_loop 1.2
+codegen.arm@frames_and_calls_are_what_the_code_says_of_itself 3.5
+codegen.arm@what_is_prepared_for_this_machine_is_sound 3.9
+codegen.asked@what_was_asked_is_still_known 1.5
+codegen.copies@bytes_are_compared_up_to_the_last_one_before_the_end_of_memory 2.5
+codegen.copies@copies_and_fills_touch_what_they_should_wherever_they_begin 4.9
+codegen.copies@what_is_shorter_than_a_vector_needs_no_code_for_more 5.4
+codegen.diamonds@both_ways_round_a_diamond_keep_their_registers 7.3
+codegen.dispatch@loops_that_dispatch_reload_what_their_rare_ways_change 7.1
+codegen.elsewhere@random_programs_are_compiled_for_every_machine 1.8
+codegen.fuzz@corners 5.6
+codegen.fuzz@edge_cases 3.6
+codegen.fuzz@loop_kernels 4.0
+codegen.fuzz@native_programs 45.6
+codegen.fuzz@optimized_corners 5.0
+codegen.fuzz@optimized_edge_cases 3.5
+codegen.fuzz@optimized_loop_kernels 6.5
+codegen.fuzz@optimized_native_programs 9.1
+codegen.fuzz@optimized_random_programs 8.4
+codegen.fuzz@optimized_rings 18.2
+codegen.fuzz@optimized_tangled_programs 7.9
+codegen.fuzz@proofs::a_copy_of_any_length_may_have_ways_that_leave_the_slot_and_never_run 0.8
+codegen.fuzz@proofs::bytes_are_compared_up_to_the_end_of_a_page_also_beside_vectors_too_wide_to_lift 1.4
+codegen.fuzz@proofs::proven_edge_cases 3.9
+codegen.fuzz@proofs::proven_loop_kernels 3.6
+codegen.fuzz@proofs::proven_native_programs 22.8
+codegen.fuzz@proofs::proven_optimized_edge_cases 2.4
+codegen.fuzz@proofs::proven_optimized_loop_kernels 2.7
+codegen.fuzz@proofs::proven_optimized_random_programs 2.8
+codegen.fuzz@proofs::proven_random_programs 13.6
+codegen.fuzz@random_programs 98.7
+codegen.fuzz@rings 12.7
+codegen.fuzz@tangled_programs 117.8
+codegen.hosted@c_programs_link_a_static_library 2.3
+codegen.lanes@masks_of_lanes_mean_what_their_bits_say 3.4
+codegen.lanes@what_is_prepared_for_a_machine_is_a_sound_program 2.2
+codegen.operations@a_checked_word_is_whole_when_it_is_extended 11.5
+codegen.operations@arrays_that_are_walked_at_several_places 0.9
+codegen.operations@binary 18.1
+codegen.operations@casts 4.5
+codegen.operations@compares 4.5
+codegen.operations@comparisons_of_whole_vectors 3.0
+codegen.operations@counters_that_only_find_places 5.0
+codegen.operations@differences_that_stop_at_zero 0.9
+codegen.operations@digests 1.7
+codegen.operations@digests_among_more_values_than_registers 2.9
+codegen.operations@lanes 7.6
+codegen.operations@lanes_that_come_from_memory_and_go_there 0.5
+codegen.operations@long_fills 1.9
+codegen.operations@masks_of_which_some_lanes_count 33.5
+codegen.operations@memory_blocks 48.8
+codegen.operations@moves_of_moved_lanes 6.4
+codegen.operations@places_in_rows 3.7
+codegen.operations@products_of_lower_halves 0.8
+codegen.operations@products_with_constants_at_their_limits 1.1
+codegen.operations@quotients_of_integers 0.5
+codegen.operations@rows_of_three_are_joined 3.1
+codegen.operations@rows_of_three_are_taken_apart 2.2
+codegen.operations@scalar_arithmetic 0.8
+codegen.operations@selects 1.1
+codegen.operations@shifts_into_narrow_lanes 1.0
+codegen.operations@shuffles 20.2
+codegen.operations@slides_beside_zeros 1.4
+codegen.operations@sums_of_widened_lanes 3.6
+codegen.operations@tables_of_blocks 2.4
+codegen.operations@unary 5.0
+codegen.orders@keys_compared_one_after_the_other_are_in_order 4.1
+codegen.programs@a_long_product_with_lanes_of_a_splat_and_others 0.9
+codegen.programs@a_reduced_condition_is_one_bit 1.7
+codegen.programs@a_result_of_a_call_meets_a_mask_and_is_walked_bit_by_bit 0.9
+codegen.programs@addresses_that_walk_with_a_counter 0.5
+codegen.programs@call_targets_survive_calls_with_many_results 4.1
+codegen.programs@chains_go_round_without_growing_the_stack 1.7
+codegen.programs@checked_words_whose_value_is_widened 2.1
+codegen.programs@copies_and_fills_of_every_size_over_themselves 0.5
+codegen.programs@equal_splats_of_two_sizes_are_kept_whole_across_a_call 0.6
+codegen.programs@far_places_of_a_global_go_through_memory 36.1
+codegen.programs@functions_beyond_the_reach_of_short_branches 27.9
+codegen.programs@half_of_a_mask_is_stored_without_the_other_half 0.5
+codegen.programs@halves_that_are_narrowed_and_widened 0.5
+codegen.programs@lanes_of_single_bits_are_compared_with_one_bit 2.3
+codegen.programs@members_of_records_in_one_wide_vector 1.3
+codegen.programs@more_wide_vectors_than_groups_of_registers 5.8
+codegen.programs@one_of_two_threads_sees_the_store_of_the_other 36.4
+codegen.programs@products_of_widened_lanes_with_one_factor 2.4
+codegen.programs@results_are_widened_whatever_stood_above_their_operands 32.3
+codegen.programs@shuffles_of_shuffles 3.3
+codegen.programs@sums_of_counted_bits 0.9
+codegen.programs@switches 1.3
+codegen.programs@truths_side_by_side 1.2
+codegen.programs@walks_over_the_bits_of_a_mask 9.0
+codegen.programs@wide_masks_are_joined_and_counted_only_where_they_are_wanted 15.7
+codegen.records@pairs_of_records_are_visited_as_often_as_before 4.7
+codegen.registers@any_register_may_hold_a_parameter 26.5
+codegen.registers@many_registers_and_tail_calls_are_tried 1.2
+codegen.stores@sums_in_memory_that_may_not_fit 2.1
+codegen.targets@a_truth_waits_for_nothing_that_its_register_held 1.0
+codegen.targets@every_cpu_computes_the_same 1.7
+codegen.targets@no_cpu_gets_instructions_it_does_not_have 3.6
+codegen.targets@numbers_become_a_wide_vector_by_quarters 0.5
+codegen.targets@shuffles_beside_zeros 1.6
+codegen.walks@a_walk_through_records_visits_each_of_them 1.8
+codegen.ways@trees_of_comparisons_know_less_equal_and_more 8.7
+dream.agents@certain_guesses_are_repaired 1.0
+dream.agents@programs_of_older_versions_are_brought_up_to_date 0.6
+dream.agents@signatures_are_shown_by_name_and_by_words 3.4
+dream.agents@what_nobody_proved_is_counted_apart_from_what_the_system_promises 6.3
+dream.android@a_library_is_what_the_loader_of_android_takes 1.3
+dream.android@a_program_is_what_the_loader_of_android_takes 80.0
+dream.android@what_ends_an_app_is_an_error_that_names_it 0.9
+dream.apk@a_manifest_and_an_icon_of_its_own_go_into_the_package 11.8
+dream.apk@an_app_is_a_signed_package 9.2
+dream.apk@what_makes_no_app_is_an_error 0.9
+dream.apps@dawk_answers_as_recorded 14.2
+dream.apps@dawk_gives_back_what_it_no_longer_needs 15.3
+dream.apps@dawk_tells_times_of_the_zone_or_of_greenwich 1.3
+dream.apps@ddu_answers_as_recorded 9.5
+dream.apps@ddu_counts_blocks_and_reads_what_it_writes 0.9
+dream.apps@dfd_answers_as_recorded 12.6
+dream.apps@dgrep_answers_as_recorded 20.5
+dream.apps@dgrep_holds_little_of_many_matching_lines 16.8
+dream.apps@dgrep_prints_a_file_alike_whatever_it_read_before 7.0
+dream.apps@dgrep_prints_sorted_files_alike_with_any_threads 9.8
+dream.apps@dgrep_shares_a_large_file_among_threads 26.0
+dream.apps@djq_answers_as_recorded 23.5
+dream.apps@djq_keeps_of_a_list_what_is_asked_for 12.4
+dream.apps@djq_reads_a_long_list_one_item_at_a_time 7.6
+dream.apps@djq_reads_one_big_document_in_pieces 8.8
+dream.apps@djq_streams_in_constant_memory 13.5
+dream.apps@ember_runs_scripts_as_recorded 18.0
+dream.apps@gzip_of_every_level_is_read_by_another_program_and_the_other_way 7.9
+dream.apps@modules_of_apps 36.6
+dream.arm_cost@programs_for_arm_execute_no_more_instructions_than_allowed 11.0
+dream.assembly@newer_instructions_are_refused_before_avx_and_accepted_behind_a_question 1.3
+dream.assembly@programs_that_only_people_of_c_wrote_are_accepted 0.8
+dream.assembly@what_would_break_the_code_around_is_refused 0.6
+dream.bare@programs_without_a_system_run_on_their_own 19.7
+dream.bare@the_kernel_of_the_examples_answers_the_network 9.6
+dream.before_avx@programs_run_before_avx 210.6
+dream.before_avx@programs_to_debug_run_before_avx 17.5
+dream.before_avx@small_programs_run_before_avx 55.7
+dream.before_avx@std_runs_before_avx 460.8
+dream.browser@a_debugger_stops_at_lines_and_names_functions 15.3
+dream.browser@a_function_of_a_shader_stays_a_function 5.3
+dream.browser@a_page_asks_a_program_to_read_a_large_file 17.5
+dream.browser@a_page_asks_for_its_module_and_the_card_side_by_side 13.3
+dream.browser@a_page_outlives_a_lost_card_other_sizes_and_too_many_events 23.9
+dream.browser@a_page_shows_why_its_program_ended 20.7
+dream.browser@a_panic_on_the_card_ends_the_program 7.0
+dream.browser@a_panic_on_the_card_is_told_when_nothing_is_read 9.0
+dream.browser@a_program_reaches_what_a_page_offers 9.3
+dream.browser@a_run_of_many_groups_starts_hardly_more_than_it_needs 9.2
+dream.browser@a_shader_is_written_as_a_person_writes_it 7.8
+dream.browser@a_socket_of_a_page_loses_nothing_and_ends_with_its_program 16.8
+dream.browser@every_function_for_the_card_reads_several_pictures 19.2
+dream.browser@frames_that_repeat_make_nothing_new_on_the_card 11.2
+dream.browser@functions_of_dream_run_on_the_card_as_on_the_processor 9.5
+dream.browser@moving_shapes_follow_the_mouse 16.8
+dream.browser@players_of_one_server_see_each_other 26.1
+dream.browser@the_gpu_counts_paints_and_names_mistakes 18.2
+dream.browser@the_gpu_draws_numbers_colors_and_depths_at_once 8.6
+dream.browser@the_gpu_draws_what_kernels_count_and_reads_its_depths 7.6
+dream.browser@the_gpu_is_given_values_of_all_sizes 7.7
+dream.browser@the_gpu_moves_and_draws_many_stars 98.3
+dream.cache@a_changed_ledger_or_proof_option_is_never_answered_by_an_earlier_build 0.8
+dream.cache@an_answer_is_only_repeated_for_the_same_question_while_all_that_was_written_is_there 1.9
+dream.cache@cached_builds_are_byte_identical_to_clean_ones 4.2
+dream.cache@code_for_one_cpu_is_never_used_for_another 0.9
+dream.card@functions_run_on_a_card 57.9
+dream.card@more_groups_than_a_card_starts_are_refused 0.9
+dream.card@programs_for_a_card_compile_for_a_mac 6.4
+dream.card@programs_for_a_card_compile_for_windows 9.0
+dream.card@programs_for_windows_carry_the_code_their_host_takes 2.6
+dream.card@whole_programs_for_a_card_are_understood 4.6
+dream.companions@a_library_holds_what_stands_with_the_functions_it_exports 3.2
+dream.companions@tasks_keep_time_however_the_program_reaches_what_waits 5.1
+dream.companions@what_a_trait_hides_brings_along_only_what_stands_with_it 0.5
+dream.companions@what_stands_with_a_function_is_there_however_the_program_reaches_it 2.4
+dream.cost@chains_cost_what_loops_cost 31.1
+dream.cost@handlers_of_an_interpreter_stay_short 119.0
+dream.cost@programs_do_not_grow 55.1
+dream.coverage@many_can_measure_the_same_file_at_once 1.4
+dream.coverage@modules_of_std_and_threads_and_conditions_of_memory_are_covered 1.8
+dream.debug_information@frames_are_told_at_every_instruction 6.8
+dream.debugging@a_library_that_is_not_the_one_of_the_compiler_is_named 0.9
+dream.debugging@a_module_of_std_is_checked_when_it_is_named 0.9
+dream.debugging@a_panic_in_a_function_of_std_that_takes_another_names_the_line_of_the_program 3.5
+dream.debugging@a_program_beside_c_and_one_on_all_cores_tell_where_they_stop 0.7
+dream.debugging@a_program_built_before_std_was_laid_aside_is_explained_after 11.2
+dream.debugging@a_program_is_shrunk_while_it_fails_the_same_way 1.0
+dream.debugging@a_test_of_std_that_fails_is_reported_like_any_other 9.6
+dream.debugging@a_test_that_fails_shows_its_variables_also_while_others_begin 18.0
+dream.debugging@a_thread_that_ends_a_traced_program_while_another_is_stepped_ends_it 17.9
+dream.debugging@a_trace_misses_no_call_of_other_threads 7.7
+dream.debugging@a_trace_misses_no_turn_of_a_long_loop 7.6
+dream.debugging@interpreted_programs_use_the_files_of_this_system 3.0
+dream.debugging@reports_and_traces_are_as_written 92.4
+dream.debugging@tests_go_on_after_more_crashes_than_there_are_workers 3.9
+dream.debugging@tests_that_are_stopped_from_outside_leave_no_program_behind 2.0
+dream.dreamfront@damaged_files_get_the_same_verdict_and_trees 8.3
+dream.dreamfront@every_file_of_the_repository_reads_alike 16.5
+dream.dreamfront@every_name_of_a_valid_program_resolves 22.8
+dream.dreamfront@renamed_names_are_reported_like_the_compiler_does 123.8
+dream.edits@a_bracket_that_closes_nothing_silences_the_end_of_the_file_after_any_edit 14.9
+dream.edits@a_callback_that_begins_and_ends_to_free_what_it_is_lent_is_built_as_in_a_clean_build 5.1
+dream.edits@a_closure_that_begins_and_ceases_to_change_what_it_is_given_is_built_as_in_a_clean_build 1.4
+dream.edits@a_constant_table_follows_what_it_is_worked_out_from 1.7
+dream.edits@a_damaged_state_is_not_used 5.0
+dream.edits@a_function_that_begins_and_ends_to_free_what_it_is_lent_is_built_as_in_a_clean_build 4.9
+dream.edits@a_place_of_nobody_that_is_lent_and_an_index_that_changes_what_is_assigned_are_built_as_in_clean_builds 1.9
+dream.edits@a_program_that_begins_and_ends_to_move_tasks_is_built_as_a_clean_one 1.8
+dream.edits@a_program_that_c_begins_and_ceases_to_enter_is_built_as_a_clean_one 3.0
+dream.edits@a_program_that_no_longer_speaks_c_is_linked_as_a_clean_one 0.9
+dream.edits@a_proof_is_only_reused_while_everything_it_rests_on_is_the_same 119.5
+dream.edits@a_text_that_begins_and_ends_to_reach_a_thread_is_built_as_in_a_clean_build 1.7
+dream.edits@a_trait_that_gains_and_loses_an_impl_that_waits_is_built_as_in_a_clean_build 1.2
+dream.edits@a_type_that_becomes_and_ceases_to_be_unlawful_is_built_as_in_a_clean_build 6.5
+dream.edits@a_warning_of_lowering_is_told_after_each_edit_and_only_what_was_edited_is_lowered_again 7.6
+dream.edits@an_edit_of_a_small_function_does_not_lower_what_calls_it 2.3
+dream.edits@an_editor_sees_the_same_errors_and_colors_with_and_without_the_last_state 72.0
+dream.edits@an_impl_that_an_attribute_replaces_is_read_as_a_whole_after_an_edit_below_it 1.0
+dream.edits@another_compiler_takes_nothing_from_the_store 13.8
+dream.edits@builds_after_edits_of_declarations_of_c_equal_clean_builds 112.8
+dream.edits@builds_after_edits_of_files_mostly_look_at_what_changed_and_equal_clean_builds 75.5
+dream.edits@builds_after_edits_of_items_mostly_look_at_what_changed_and_equal_clean_builds 107.3
+dream.edits@builds_after_edits_of_packages_equal_clean_builds 22.2
+dream.edits@builds_after_edits_of_programs_that_give_memory_back_equal_clean_builds 52.6
+dream.edits@builds_after_edits_of_programs_with_shaders_equal_clean_builds 23.0
+dream.edits@builds_after_edits_of_several_modules_equal_clean_builds 21.5
+dream.edits@builds_after_edits_of_the_corpus_equal_clean_builds 975.3
+dream.edits@builds_after_edits_of_trusted_modules_equal_clean_builds 31.4
+dream.edits@builds_after_edits_that_only_far_code_feels_equal_clean_builds 30.4
+dream.edits@builds_for_processors_before_avx_equal_clean_builds_after_edits 22.0
+dream.edits@builds_made_for_size_equal_clean_builds_after_edits 27.7
+dream.edits@builds_that_share_a_store_and_builds_that_are_killed_disturb_no_other 7.9
+dream.edits@builds_that_write_the_same_program_leave_the_whole_result_of_one_of_them 1.1
+dream.edits@builds_with_a_damaged_store_equal_clean_builds 11.3
+dream.edits@checks_after_edits_mostly_look_at_what_changed_and_equal_clean_checks 48.1
+dream.edits@debug_builds_after_edits_mostly_compile_what_changed_and_equal_clean_builds 51.6
+dream.edits@edits_of_files_that_once_differed_equal_clean_builds 2.5
+dream.edits@edits_of_items_take_over_the_last_build_and_equal_clean_builds 23.3
+dream.edits@edits_that_once_differed_equal_clean_builds 23.2
+dream.edits@functions_of_std_that_are_the_same_are_one_after_an_edit_too 1.2
+dream.edits@optimized_builds_after_edits_mostly_compile_what_changed_and_equal_clean_builds 60.5
+dream.edits@programs_with_shaders_are_rebuilt_as_clean_ones 3.8
+dream.edits@small_edits_take_over_the_last_build_and_equal_clean_builds 1.5
+dream.edits@small_edits_take_over_the_last_check_and_equal_clean_checks 0.8
+dream.edits@small_edits_take_over_the_last_optimized_build_and_equal_clean_builds 1.7
+dream.edits@what_a_function_leads_to_is_asked_again_when_one_far_below_it_changes 0.7
+dream.edits@what_is_fixed_does_not_depend_on_the_last_state 9.5
+dream.edits@what_is_gone_answers_no_question_of_the_editor 13.0
+dream.edits@what_stands_only_with_a_function_comes_and_goes_with_it_as_in_a_clean_build 0.8
+dream.edits@what_std_asks_about_size_is_answered_after_an_edit_too 1.3
+dream.edits@work_after_an_edit_does_not_look_at_code_that_is_gone 4.2
+dream.edits@work_on_a_workspace_after_edits_equals_clean_work 13.4
+dream.flexbox@a_broken_engine_is_not_proven 43.2
+dream.flexbox@a_macro_that_writes_a_broken_engine_is_not_believed 38.9
+dream.flexbox@an_engine_is_proven_for_quite_different_rules 26.8
+dream.flexbox@contracts_and_ghosts_leave_no_instruction_behind 10.9
+dream.flexbox@every_proof_of_the_engines_is_checked_again 9.3
+dream.foreign@a_host_that_goes_on_after_a_panic_sees_every_write_before_it 2.0
+dream.foreign@a_library_is_made_for_every_system_that_has_them 1.1
+dream.foreign@a_library_is_made_from_the_text_of_std 1.1
+dream.foreign@a_library_leaves_nothing_behind_when_it_is_unloaded 0.8
+dream.foreign@a_library_leaves_the_signals_of_its_host_alone 2.0
+dream.foreign@a_library_shows_c_the_bits_that_it_takes 0.6
+dream.foreign@a_library_takes_its_memory_from_its_host_and_gives_it_what_it_prints 2.7
+dream.foreign@a_lock_is_only_taken_apart_from_threads_of_c_when_c_can_call_the_program 0.8
+dream.foreign@a_panic_in_parallel_work_of_a_library_reaches_the_call_that_waits 23.7
+dream.foreign@a_panic_reaches_whoever_hears_the_output_in_one_piece 0.8
+dream.foreign@a_program_in_c_defines_what_is_weak_and_finds_the_sections 0.5
+dream.foreign@a_type_of_a_library_lives_between_the_calls_of_others 18.5
+dream.foreign@bits_lie_where_c_puts_them 42.0
+dream.foreign@c_and_rust_use_a_library_of_dream 15.8
+dream.foreign@functions_run_when_a_library_is_loaded_and_unloaded 0.6
+dream.foreign@programs_and_libraries_for_arm_linux_meet_c 148.1
+dream.foreign@programs_and_libraries_for_riscv_linux_meet_c 147.5
+dream.foreign@programs_in_other_languages_run_the_scripts_of_quill 15.6
+dream.foreign@programs_use_libraries_of_c 29.5
+dream.foreign@random_signatures_agree_with_c 39.9
+dream.foreign@tests_of_a_program_beside_a_library_run_and_fail_one_by_one 22.8
+dream.foreign_windows@constants_are_laid_out_as_programs_for_windows_read_them 13.8
+dream.foreign_windows@programs_of_c_use_libraries_for_windows 227.1
+dream.foreign_windows@programs_use_libraries_of_windows 23.8
+dream.fuzzing@a_case_that_ends_the_program_or_never_ends_is_told 33.0
+dream.fuzzing@a_kept_case_counts_as_one_that_meets_the_requires 8.9
+dream.fuzzing@a_right_program_passes_and_keeps_what_reaches_new_code 3.8
+dream.fuzzing@mistakes_in_tests_with_parameters_are_explained 9.2
+dream.fuzzing@what_was_found_is_told_as_json 1.8
+dream.fuzzing@wrong_programs_are_found_out_and_the_case_is_made_small 16.1
+dream.generated@large_values_that_blocks_give_are_what_their_model_gives 10.9
+dream.generated@moved_loops_and_places_that_functions_give_do_what_their_model_does 13.5
+dream.generated@packages_of_many_modules_give_what_their_model_gives 15.5
+dream.generated@places_out_of_lists_that_change_give_what_their_model_gives 11.8
+dream.groups@groups_do_in_a_browser_what_they_do_on_a_processor 53.7
+dream.groups@groups_do_on_a_card_what_they_do_on_a_processor 46.2
+dream.groups@what_groups_sort_sum_transform_and_blur_is_right 41.1
+dream.growth@a_constant_of_hundreds_of_thousands_of_texts 1.0
+dream.growth@a_hundred_thousand_errors_in_calls_of_macros_and_in_the_code_they_make 1.3
+dream.growth@a_loop_that_goes_on_from_ten_thousand_places 1.8
+dream.growth@a_structure_with_hundreds_of_fields_as_json 5.6
+dream.growth@a_text_that_a_derive_takes_apart_token_by_token 0.5
+dream.growth@a_thousand_arms_that_change_a_value_with_an_invariant 1.1
+dream.growth@an_expression_has_at_most_four_thousand_links 0.9
+dream.growth@thousands_of_structures_that_derive_and_a_store_of_their_proofs 0.6
+dream.hardware@arm_takes_the_ways_of_its_hardware 36.4
+dream.hardware@the_newest_x86_64_takes_the_ways_of_its_hardware 5.1
+dream.hardware@x86_64_with_avx2_takes_the_ways_of_its_hardware 35.0
+dream.install@a_release_is_installed_once_and_a_damaged_one_never 68.5
+dream.ios@what_an_app_must_not_do_is_an_error_that_names_it 1.4
+dream.lib@incremental::tests::checking_on_demand_lowers_to_the_same_program 255.8
+dream.lib@library::tests::constants_that_are_kept_are_the_same_wherever_a_program_runs 5.4
+dream.lib@lsp::text::tests::a_word_replaced_everywhere_takes_no_time 0.8
+dream.lib@modules::tests::follows_uses_to_files 1.6
+dream.lib@rights::tests::no_public_function_of_std_takes_an_address_as_a_number 5.3
+dream.lib@spared::a_function_is_copied_into_its_callers_whatever_is_proven_in_it 5.1
+dream.lib@spared::a_proof_leaves_nothing_in_the_benchmarks 38.7
+dream.lib@spared::a_proof_leaves_nothing_in_the_examples 20.9
+dream.lib@spared::a_proof_leaves_nothing_in_the_tests 137.5
+dream.lib@spared::what_the_prover_worked_out_is_what_each_system_holds 13.1
+dream.library@a_command_that_reads_std_a_second_time_reserves_no_place_for_an_image 18.0
+dream.library@a_compiler_in_a_folder_that_cannot_be_written_keeps_its_image_elsewhere 41.4
+dream.library@a_compiler_that_takes_the_place_of_another_makes_its_image_at_once 43.3
+dream.library@a_library_is_made_before_the_image_is_there 1.5
+dream.library@a_maker_that_is_killed_holds_nobody_back 45.5
+dream.library@a_mistake_is_told_alike_before_the_image_is_there 10.3
+dream.library@a_module_of_std_is_checked_by_itself 1.4
+dream.library@a_program_is_the_same_byte_for_byte_with_and_without_the_image 22.8
+dream.library@all_of_std_is_proven_where_addresses_have_32_bits 1.8
+dream.library@an_image_that_cannot_be_written_is_left_out 76.2
+dream.library@compilers_that_start_at_once_make_one_image 5.7
+dream.library@many_commands_right_after_a_compiler_was_replaced_make_one_image 17.6
+dream.library@programs_are_the_same_when_std_is_checked_along_with_them 10.0
+dream.library@the_first_programs_are_made_before_the_image_is_there 31.9
+dream.library@the_image_is_made_anew_when_it_does_not_fit 25.3
+dream.lsp@a_file_that_is_gone_is_named_by_nothing 0.9
+dream.lsp@any_sequence_of_edits_ends_in_what_the_compiler_says 0.9
+dream.lsp@completion_knows_names_while_another_file_has_changed_too 1.1
+dream.lsp@completion_offers_what_was_written 3.2
+dream.lsp@tests_run_from_the_editor 6.5
+dream.lsp@the_server_does_not_grow_while_it_is_asked 1.6
+dream.memory@a_checked_program_holds_back_no_more_than_a_share_of_its_room 0.8
+dream.memory@a_checked_program_may_hold_more_than_can_be_watched 3.2
+dream.memory@a_checked_program_reserves_much_and_keeps_little 0.7
+dream.memory@a_heap_gets_back_all_of_a_value 4.2
+dream.memory@a_server_of_the_package_http_stays_small 2.6
+dream.memory@a_sort_that_does_not_fit_beside_the_texts_has_room_of_its_own 3.2
+dream.memory@a_stable_sort_has_room_aside_for_half_of_the_values 1.4
+dream.memory@a_text_without_room_ends_the_program_before_it_reaches_another 2.3
+dream.memory@a_turn_beside_c_gives_back_what_c_cannot_keep 5.8
+dream.memory@many_threads_meet_memory_that_was_never_watched 2.4
+dream.memory@threads_and_ended_heaps_keep_little_of_what_was_freed 2.4
+dream.memory@what_dies_gives_its_memory_back 4.6
+dream.memory@what_dies_inside_of_something_goes_back_at_the_end_of_a_turn 7.9
+dream.memory@what_nobody_named_goes_back_at_the_end_of_each_turn 0.7
+dream.memory@what_runs_in_little_room_runs_in_more 3.6
+dream.mistakes@a_made_up_world_finds_every_mistake_of_the_examples 31.8
+dream.mistakes@a_made_up_world_finds_every_mistake_of_the_packages 78.9
+dream.orders@a_queue_that_others_steal_from_needs_each_of_its_fences 3.7
+dream.orders@every_order_is_looked_at_once 1.3
+dream.orders@mistakes_in_what_std_does_without_locks_are_found 59.7
+dream.orders@orders_are_told_as_json 1.1
+dream.orders@orders_that_fail_are_found_and_shown_step_by_step 8.8
+dream.orders@orders_without_an_end_are_told 2.0
+dream.orders@random_programs_have_as_many_orders_as_the_model_of_memory_allows 2.8
+dream.orders@what_std_does_without_locks_is_right_in_all_orders 397.6
+dream.orders@what_threads_of_dgrep_give_is_seen_in_turn_in_all_orders 260.0
+dream.output@a_constant_that_fails_is_told_at_each_use_whichever_thread_needs_it_first 1.2
+dream.output@a_task_runs_only_on_its_own_handler 1.3
+dream.outside@programs_of_other_suites_write_what_the_suites_expect 5.0
+dream.outside@the_benchmarks_of_are_we_fast_yet_find_their_results_right 1.4
+dream.packages@a_program_accepts_what_a_package_may_do_once_and_again_when_it_wants_more 1.3
+dream.packages@an_edit_that_wants_more_is_seen_like_in_a_clean_build 7.4
+dream.packages@an_older_program_is_repaired_however_its_imports_are_written 7.2
+dream.packages@calls_of_an_older_std_are_written_as_today 2.5
+dream.packages@every_package_in_the_repository_holds_its_own_tests 106.5
+dream.packages@packages_that_come_with_the_compiler_need_no_network_and_dream_fix_lists_them 1.9
+dream.packages@programs_mean_the_same_when_their_code_is_in_a_package 7.8
+dream.packages@programs_of_an_older_dream_are_repaired_and_only_their_imports_change 4.8
+dream.packages@tests_of_a_package_follow_edits_of_each_of_its_modules 9.4
+dream.packages@the_next_version_follows_from_what_changed_for_users 1.4
+dream.packages@the_tests_of_packages_run_alone_together_and_as_part_of_a_program 1.0
+dream.packages@what_is_accepted_and_listed_holds_from_the_very_next_build 1.1
+dream.programs@emitted_code 3.6
+dream.programs@every_proof_holds_before_an_independent_checker 224.2
+dream.programs@example_tests 179.5
+dream.programs@programs 444.7
+dream.programs@programs_and_std_run_on_arm_linux 1013.6
+dream.programs@programs_and_std_run_on_riscv_linux 406.3
+dream.programs@programs_hold_what_was_proven_and_never_see_what_died 118.7
+dream.programs@rejected_programs 31.6
+dream.programs@std_is_built_for_freebsd 60.1
+dream.programs@std_modules 229.7
+dream.programs@what_std_rests_on_is_recorded 16.5
+dream.projects@a_table_of_marked_functions_follows_every_change_of_the_modules_it_lists 0.7
+dream.projects@a_test_that_fails_and_then_panics_shows_both 3.8
+dream.projects@assumptions_count_once_they_are_accepted 0.7
+dream.projects@cached_programs_are_byte_identical_to_clean_ones 311.6
+dream.projects@files_read_while_compiling_are_followed_and_lie_in_the_program_once 2.2
+dream.projects@generated_code_is_validated_on_request 5.0
+dream.projects@reduce_works_beside_folders_that_nobody_may_read_and_in_the_folder_for_passing_files 0.7
+dream.projects@the_proofs_of_a_module_stand_in_a_file_of_their_own 0.7
+dream.projects@what_is_only_shown_leaves_no_program 0.8
+dream.promises@std_does_nothing_undefined_in_its_tests 197.9
+dream.proofs@a_package_brings_its_own_and_a_program_keeps_those_of_others 7.6
+dream.proofs@a_project_keeps_what_was_found_and_builds_the_same_along_it 43.2
+dream.proofs@proofs_for_addresses_of_32_and_of_64_bits_stand_side_by_side 8.0
+dream.reached@a_program_is_the_same_when_all_of_its_modules_are_looked_at 271.8
+dream.reached@what_is_not_reached_is_only_left_out_where_that_saves_more_than_it_costs 1.6
+dream.screens@a_program_holds_the_windows_of_its_own_system_only 11.6
+dream.screens@a_program_that_found_no_free_picture_gets_another_frame 9.7
+dream.screens@a_window_alone_brings_nothing_that_draws 4.7
+dream.screens@a_window_at_rest_costs_nothing 4.7
+dream.screens@a_window_of_wayland_shows 11.8
+dream.screens@a_window_of_x11_shows_and_hears 10.9
+dream.screens@programs_draw_with_vulkan 6.8
+dream.screens@shaders_of_ui_are_their_sources 0.8
+dream.screens@std_draws_with_direct3d_and_compiles_no_shader 10.9
+dream.screens@without_a_screen_there_is_an_error 1.8
+dream.small@a_function_that_calls_itself_with_a_closure_without_captures_is_there_once 0.6
+dream.small@a_released_program_does_not_say_where_it_was_made 2.0
+dream.small@no_example_is_larger_with_small 57.8
+dream.small@nothing_lies_between_the_functions_of_a_program_made_for_size 2.4
+dream.spineless@a_mistake_in_the_engine_is_not_proven 111.4
+dream.spineless@no_check_is_left_in_the_engine 0.6
+dream.spineless@no_check_is_left_in_the_machine_code_of_the_engine 1.1
+dream.spineless@the_engine_lays_out_what_the_plain_layout_does 135.7
+dream.strict@groups_leave_nothing_open_on_a_card 14.1
+dream.strict@programs_leave_nothing_open_on_a_card 66.6
+dream.system@a_call_that_was_interrupted_or_not_ready_is_made_again_and_nothing_is_done_twice 0.8
+dream.system@a_file_that_is_cut_while_it_is_mapped_is_named 0.5
+dream.system@a_refusal_in_the_middle_of_reading_of_folders_and_of_programs_is_told_and_nothing_stays_open 16.1
+dream.system@a_refusal_in_the_middle_of_writing_is_told_or_the_file_is_whole 5.7
+dream.system@nothing_is_read_beside_a_text 2.5
+dream.system@what_reaches_the_system_stays_within_its_budget 16.3
+dream.trusted@a_module_whose_conditions_are_all_proven_never_stops 21.7
+dream.trusted@a_value_of_many_parts_is_known_to_be_whole 0.5
+dream.trusted@a_wrong_module_is_refused_and_stops_when_its_conditions_are_accepted 10.7
+dream.waiting@programs_that_wait_anywhere_do_the_same_on_wasm 10.8
+dream.wasm@a_made_up_case_that_fails_is_shown 0.7
+dream.wasm@a_program_runs_in_the_upper_half_of_the_memory 1.2
+dream.wasm@a_proven_layout_engine_runs 114.2
+dream.wasm@every_test_that_dies_is_counted 0.9
+dream.wasm@levels_of_processors_change_no_result 1.5
+dream.wasm@many_pauses_with_many_values_stay_small 0.6
+dream.wasm@modules_with_tests_pass_on_wasm 162.7
+dream.wasm@programs_run_on_wasm 210.9
+dream.web@a_page_calls_a_program_and_is_called 1.2
+dream.web@a_page_calls_the_closures_that_it_is_given 0.5
+dream.web@a_type_of_a_program_lives_between_the_calls_of_a_page 1.7
+dream.web@nothing_goes_on_after_a_panic_that_a_page_caught 0.6
+dream.windows@a_library_for_windows_may_lie_anywhere 0.6
+dream.windows@programs_for_windows_are_what_its_loader_expects 49.7
+dream.windows@programs_that_do_next_to_nothing_start_on_windows 1.9
+dream.workspaces@a_callback_that_a_package_begins_to_run_on_another_thread_is_judged_where_it_is_given 1.2
+dream.workspaces@a_file_that_a_package_shares_with_the_program_beside_it_is_read_again_by_both 0.8
+dream.workspaces@a_member_is_named_once_when_another_process_changes_what_was_noted 0.9
+dream.workspaces@a_member_may_be_named_beside_a_folder 15.6
+dream.workspaces@a_program_is_built_again_when_a_file_it_holds_changes 1.1
+dream.workspaces@a_program_that_is_built_is_there_whatever_was_chosen_before 0.7
+dream.workspaces@a_result_that_begins_to_look_into_another_argument_is_judged_where_the_function_is_called 0.9
+dream.workspaces@all_members_are_checked_built_and_tested_at_once 0.6
+dream.workspaces@commands_that_look_at_a_new_workspace_at_once_say_what_one_says 9.1
+dream.workspaces@members_that_would_disturb_each_other_are_worked_on_alone 2.9
+dream.workspaces@names_are_looked_up_in_all_members 0.6
+dream.workspaces@only_tests_that_an_edit_reaches_run_again 19.5
+dream.workspaces@what_dies_in_a_trusted_module_is_given_back_unless_its_package_frees_by_hand 0.6
+dream.workspaces@what_was_noted_of_a_member_holds_only_as_long_as_it_is_true 6.2
+dreamfuzz.campaigns@a_program_that_sleeps_for_weeks_is_no_compiler_that_hangs 20.2
+dreamfuzz.campaigns@damaged_programs_get_a_clean_error 13.7
+dreamfuzz.campaigns@programs_behave_the_same_everywhere 308.2
+dreamfuzz.campaigns@valid_programs_print_the_same_on_other_processors 39.4
+dreamfuzz.campaigns@valid_programs_print_what_the_reference_expects 84.9
+expand.lib@tests::macros_expand_into_macros 1.8
+expand.lib@tests::stops_runaway_macros 4.8
+expand.lib@tests::the_same_input_makes_the_same_output 5.5
+expand.lib@tests::useful_errors 0.9
+fast.fuzz@corners 4.0
+fast.fuzz@edge_cases 0.7
+fast.fuzz@loop_kernels 2.6
+fast.fuzz@native_programs 5.2
+fast.fuzz@optimized_corners 4.4
+fast.fuzz@optimized_edge_cases 2.8
+fast.fuzz@optimized_loop_kernels 4.6
+fast.fuzz@optimized_native_programs 7.0
+fast.fuzz@optimized_random_programs 5.0
+fast.fuzz@optimized_rings 12.3
+fast.fuzz@optimized_tangled_programs 5.9
+fast.fuzz@proofs::proven_edge_cases 3.3
+fast.fuzz@proofs::proven_loop_kernels 2.9
+fast.fuzz@proofs::proven_native_programs 12.4
+fast.fuzz@proofs::proven_optimized_edge_cases 2.1
+fast.fuzz@proofs::proven_optimized_loop_kernels 1.3
+fast.fuzz@proofs::proven_optimized_random_programs 3.3
+fast.fuzz@proofs::proven_random_programs 7.0
+fast.fuzz@random_programs 9.2
+fast.fuzz@rings 3.5
+fast.fuzz@tangled_programs 4.4
+fast.operations@a_checked_word_is_whole_when_it_is_extended 9.6
+fast.operations@binary 4.7
+fast.operations@casts 1.0
+fast.operations@compares 1.5
+fast.operations@comparisons_of_whole_vectors 0.6
+fast.operations@lanes 1.2
+fast.operations@masks_of_which_some_lanes_count 22.5
+fast.operations@memory_blocks 0.6
+fast.operations@moves_of_moved_lanes 0.9
+fast.operations@shuffles 3.2
+fast.operations@unary 0.7
+fast.programs@a_long_product_with_lanes_of_a_splat_and_others 2.6
+fast.programs@a_reduced_condition_is_one_bit 0.9
+fast.programs@call_targets_survive_calls_with_many_results 2.7
+fast.programs@chains_go_round_without_growing_the_stack 1.5
+fast.programs@far_places_of_a_global_go_through_memory 3.7
+fast.programs@functions_beyond_the_reach_of_short_branches 3.4
+fast.programs@half_of_a_mask_is_stored_without_the_other_half 0.6
+fast.programs@halves_that_are_narrowed_and_widened 0.6
+fast.programs@lanes_of_single_bits_are_compared_with_one_bit 2.8
+fast.programs@members_of_records_in_one_wide_vector 0.9
+fast.programs@more_wide_vectors_than_groups_of_registers 7.5
+fast.programs@one_of_two_threads_sees_the_store_of_the_other 3.4
+fast.programs@products_of_widened_lanes_with_one_factor 2.1
+fast.programs@results_are_widened_whatever_stood_above_their_operands 1.2
+fast.programs@shuffles_of_shuffles 3.0
+fast.programs@switches 0.8
+fast.programs@truths_side_by_side 1.1
+fast.programs@walks_over_the_bits_of_a_mask 16.3
+fast.programs@wide_masks_are_joined_and_counted_only_where_they_are_wanted 20.3
+fmt.lib@tests::damaged_files_are_formatted_or_left_alone 5.4
+fmt.lib@tests::every_file_keeps_its_tokens_and_formats_the_same_twice 8.4
+fmt.lib@tests::large_files_are_formatted_in_pieces_like_whole_ones 1.0
+fmt.lib@tests::whitespace_does_not_change_the_result 3.9
+gpu.ahead@shaders_that_ask_ahead_do_the_same 1.0
+gpu.apart@runs_told_apart_never_write_one_place 3.5
+gpu.cases@a_byte_beside_a_number_that_all_runs_change_is_read_by_a_sum 15.7
+gpu.cases@a_choice_between_a_smaller_and_a_larger_is_no_list_of_types 24.1
+gpu.cases@a_choice_of_the_larger_float_is_told_apart_from_a_max 5.1
+gpu.cases@a_clamped_sum_beside_other_bytes_leaves_them 0.7
+gpu.cases@a_count_that_starts_past_its_end_goes_round_through_nothing 1.3
+gpu.cases@a_float_past_the_words_becomes_the_nearest_word 0.8
+gpu.cases@a_float_that_is_known_and_past_the_words_becomes_the_nearest_word 1.9
+gpu.cases@a_known_array_moves_within_itself 1.4
+gpu.cases@a_long_array_keeps_what_is_written_after_it_was_filled 1.3
+gpu.cases@a_long_search_that_ends_early_stays_a_loop 0.6
+gpu.cases@a_loop_reads_what_its_last_round_wrote 1.2
+gpu.cases@a_loop_that_begins_at_the_last_number_goes_round_past_it 0.7
+gpu.cases@a_loop_that_is_the_same_for_all_runs_keeps_each_of_three_choices 0.7
+gpu.cases@a_loop_whose_questions_depend_on_what_it_reads_stays_a_loop 0.5
+gpu.cases@a_number_is_kept_between_two_bounds_at_once_only_in_the_order_that_means_it 0.7
+gpu.cases@a_pair_read_at_once_stays_when_two_vectors_are_made_of_it 0.5
+gpu.cases@a_table_keeps_what_is_no_plain_number 1.4
+gpu.cases@a_table_of_one_byte_is_read_as_the_word_it_fills 0.8
+gpu.cases@numbers_that_go_round_are_read_after_their_loop 0.6
+gpu.cases@the_greatest_and_the_least_floats_are_written_as_they_are 1.6
+gpu.cases@the_least_number_is_taken_away_as_it_is 0.6
+gpu.cases@the_low_bits_of_a_sum_need_only_the_low_bits_of_what_is_added 0.6
+gpu.cases@the_upper_half_of_a_number_is_divided_as_a_whole 15.9
+gpu.cases@what_is_left_of_a_number_below_zero_is_below_zero 0.6
+gpu.cases@words_and_bytes_at_one_place_keep_their_order 0.8
+gpu.cases@zero_divided_by_what_is_no_number_is_no_number 2.7
+gpu.fuzz@edge_cases 29.2
+gpu.fuzz@edges_in_chrome 18.9
+gpu.fuzz@edges_leave_nothing_open 3.0
+gpu.fuzz@functions_in_chrome 23.4
+gpu.fuzz@kernels_in_chrome 2.9
+gpu.fuzz@kernels_leave_nothing_open 3.8
+gpu.fuzz@kernels_that_nested_deep_run_in_chrome 8.1
+gpu.fuzz@loop_kernels 12.4
+gpu.fuzz@many_programs_are_run 74.6
+gpu.fuzz@native_programs 43.5
+gpu.fuzz@natives_in_chrome 13.3
+gpu.fuzz@natives_leave_nothing_open 42.5
+gpu.fuzz@optimized_random_programs 11.5
+gpu.fuzz@programs_in_chrome 25.4
+gpu.fuzz@programs_leave_nothing_open 2.4
+gpu.fuzz@programs_whose_loops_were_left_often_run_in_chrome 0.7
+gpu.fuzz@random_programs 6.2
+gpu.plain@an_element_is_read_again_after_a_byte_of_it_is_written 8.4
+gpu.plain@edges_as_metal_do_what_is_defined 106.3
+gpu.plain@functions_of_kernels_as_metal_do_what_is_defined 65.1
+gpu.plain@functions_of_pictures_as_metal_do_what_is_defined 79.9
+gpu.plain@kernels_as_metal_do_what_is_defined 99.9
+gpu.plain@kernels_over_slices_as_metal_do_what_is_defined 27.2
+gpu.plain@natives_as_metal_do_what_is_defined 40.4
+gpu.plain@programs_as_metal_do_what_is_defined 22.1
+gpu.slices@a_number_below_a_sum_that_wraps_is_not_known_to_be_small 4.1
+gpu.slices@kernels_over_slices_stay_inside_and_leave_nothing_open 15.4
+gpu.slices@what_is_asked_ahead_is_as_strict_as_what_it_replaces 69.9
+gpu.slices@what_is_known_of_a_widened_number_is_known_of_that_widening_only 7.9
+highlight.grammars@the_textmate_grammar_agrees_with_the_compiler 20.7
+highlight.grammars@the_tree_sitter_grammar_agrees_with_the_compiler 10.8
+highlight.lib@tests::every_character_of_every_file_has_one_class 1.5
+interp.engines@wide_vectors_split_into_halves 1.6
+interp.fuzz@both_engines_agree 3.2
+interp.fuzz@fast_engine_survives_broken_programs 2.2
+interp.fuzz@generated_programs_are_defined 3.5
+interp.fuzz@loops_and_edges_without_vectors_mean_the_same 5.9
+interp.fuzz@miscompiles_are_found_and_reduced 1.7
+interp.fuzz@native_programs_are_defined 4.9
+interp.fuzz@programs_without_vectors_mean_the_same 2.0
+interp.lib@narrow::tests::programs_with_short_pointers_are_well_defined_as_often 0.9
+interp.lib@tv::blast::tests::circuits_agree_with_the_evaluator 1.4
+interp.semantics@a_large_place_that_is_claimed_again_and_again_costs_its_size_once 0.6
+interp.validate@unchanged_functions_are_proven_and_mutants_are_not 2.3
+link.lib@tests::endings::programs_that_share_their_endings_do_the_same 0.6
+link.lib@tests::x86_64::a_million_small_functions_fit 2.1
+opt.abreast@rows_of_vectors_joined_keep_what_they_store 0.9
+opt.alike@members_that_are_computed_alike_are_computed_side_by_side 3.0
+opt.appended@what_a_loop_keeps_is_written_one_after_the_other 1.8
+opt.campaign@generated_corners_are_worth_running 16.1
+opt.campaign@generated_corners_survive_the_optimizer 13.3
+opt.campaign@generated_edge_cases_survive_the_optimizer 4.7
+opt.campaign@generated_kernels_are_worth_running 1.0
+opt.campaign@generated_kernels_survive_the_loop_passes 2.7
+opt.campaign@generated_kernels_survive_the_optimizer 3.3
+opt.campaign@generated_loops_with_arms_are_computed_in_vectors 1.0
+opt.campaign@generated_programs_survive_the_loop_passes 1.6
+opt.campaign@generated_programs_survive_the_optimizer 3.1
+opt.campaign@generated_programs_survive_the_optimizer_for_arm 11.3
+opt.campaign@generated_programs_survive_the_optimizer_for_wasm32_and_risc_v 27.0
+opt.campaign@generated_reductions_by_lawful_functions_survive_the_optimizer 14.2
+opt.campaign@generated_reductions_by_lawful_functions_use_every_law 4.4
+opt.campaign@memory_that_others_change_is_read_once 55.0
+opt.campaign@variants_of_hard_programs_survive_the_optimizer 6.2
+opt.campaign@work_on_a_lent_copy_is_done_in_place 36.4
+opt.campaign@writes_before_a_trap_are_seen_in_corners 7.0
+opt.campaign@writes_before_a_trap_are_seen_in_edge_cases 3.8
+opt.campaign@writes_before_a_trap_are_seen_in_kernels 4.0
+opt.campaign@writes_before_a_trap_are_seen_in_programs 5.4
+opt.campaign@writes_before_a_trap_are_seen_in_variants_of_hard_programs 2.9
+opt.chosen@a_value_loaded_before_is_chosen_and_never_a_stale_one 1.8
+opt.claims@a_claim_that_says_nothing_changes_nothing 1.3
+opt.columns@columns_and_records_behind_short_pointers_are_written_as_one_after_the_other 8.1
+opt.columns@columns_and_records_that_may_overlap_are_written_as_one_after_the_other 8.0
+opt.copies@a_copy_is_read_where_it_stood_only_while_nothing_else_lives_there 4.3
+opt.copies@what_was_copied_to_the_stack_is_read_where_it_stood_only_while_it_stands 3.9
+opt.edits@optimizing_again_after_an_edit_equals_optimizing_afresh 6.0
+opt.fields@fields_compared_at_once_are_equal_when_each_of_them_is 0.8
+opt.fuzz@optimized_programs_behave_the_same 0.9
+opt.fuzz@slots_that_share_a_place_never_meet 6.0
+opt.guards@joined_guards_trap_like_each_of_them 4.3
+opt.guards@joined_neighbours_stop_at_the_same_check_with_the_same_memory 9.2
+opt.handed@small_records_arrive_whole_in_registers_and_come_back 1.7
+opt.handover@a_tail_call_never_changes_a_register_that_has_to_be_preserved 1.2
+opt.loops@canonical_form_preserves_behaviour 49.7
+opt.loops@early_passes_preserve_behaviour 21.8
+opt.loops@full_pipeline_for_arm_preserves_behaviour 51.4
+opt.loops@full_pipeline_preserves_behaviour 51.5
+opt.loops@full_pipeline_run_twice_preserves_behaviour 23.9
+opt.loops@loops_for_wide_vectors_and_masks_preserve_behaviour 50.0
+opt.moves@what_moves_side_by_side_arrives_unchanged 0.6
+opt.orders@a_joined_decision_is_the_one_that_was_taken_in_steps 0.8
+opt.pairs@values_that_go_round_in_pairs_stay_what_they_are 1.0
+opt.pieces@pieces_of_a_word_arrive_where_they_were_stored 1.5
+opt.pieces@rows_of_zeros_arrive_where_they_were_stored 1.2
+opt.places@what_guards_say_about_an_index_holds_where_it_is_used 1.4
+opt.records@records_behind_short_pointers_are_equal_when_every_field_is 7.6
+opt.records@records_compared_in_wide_pieces_are_equal_when_every_field_is 6.7
+opt.rows@rows_side_by_side_become_wider_rows 1.1
+opt.shares@an_element_that_several_turns_share_is_read_once_for_all 4.8
+opt.shifts@a_shifted_number_is_compared_before_its_shift 4.0
+opt.shifts@two_choices_by_one_comparison_become_one 5.5
+opt.shifts@what_is_added_below_a_shift_is_lost 4.3
+opt.short@loops_of_few_turns_are_laid_out_flat 0.7
+opt.soundness@every_pass_keeps_the_meaning_of_hard_programs 1.9
+opt.standing@a_word_of_records_that_change_places_is_known_where_every_write_agrees 1.4
+opt.standing@a_word_of_records_with_short_pointers_is_known_where_every_write_agrees 1.2
+opt.stores@stores_behind_short_pointers_are_made_once_and_leave_the_same_bytes 1.3
+opt.stores@stores_made_on_every_way_are_made_once_and_leave_the_same_bytes 1.2
+opt.verdicts@comparisons_joined_by_one_word_are_made_at_once 5.0
+package.repositories@links_submodules_and_other_folders_are_refused 0.5
+parse.fuzz@deep_nesting_is_an_error 1.5
+parse.fuzz@token_soup 1.2
+parse.pieces@a_file_parsed_in_pieces_is_the_file_parsed_as_a_whole 1.6
+prove.lib@rat::tests::numbers_past_two_words 4.0
+prove.lib@testing::cache::a_method_is_no_part_of_what_its_neighbours_say 2.0
+prove.lib@testing::cache::a_type_that_compares_belongs_to_the_proofs_that_speak_of_it 4.0
+prove.lib@testing::cache::cached_proofs_agree_with_fresh_ones_after_edits 487.1
+prove.lib@testing::cache::claims_about_a_loop_and_a_table_are_proven_again_when_what_makes_them_changes 0.8
+prove.lib@testing::cache::clauses_of_an_endless_loop_belong_to_its_proof 0.8
+prove.lib@testing::cache::only_changed_functions_are_proven_again 0.9
+prove.lib@testing::cache::what_a_program_adds_to_a_trait_of_std_belongs_to_the_proofs_beside_std 0.6
+prove.lib@testing::cache::what_a_raw_function_says_of_a_lent_place_is_not_kept 6.0
+prove.lib@testing::cache::what_makes_a_type_copyable_belongs_to_the_proofs_that_repeat_it 1.0
+prove.lib@testing::claims::claims_that_fail_at_few_numbers_are_not_proven 1.2
+prove.lib@testing::claims::what_is_proven_of_numbers_is_true_for_all_of_them 9.6
+prove.lib@testing::claims::what_is_proven_of_numbers_is_true_where_words_have_32_bits 12.9
+prove.lib@testing::fuzz::agrees_with_brute_force 5.1
+prove.lib@testing::fuzz::every_rule_is_true_in_every_model 4.1
+prove.lib@testing::fuzz::the_quick_tier_agrees_with_brute_force 2.6
+prove.lib@testing::fuzz::the_quick_tier_is_right_about_the_largest_numbers 3.6
+prove.lib@testing::ghosts::nothing_false_rests_on_itself 4.3
+prove.lib@testing::huge::numbers_past_all_words_are_never_proven_wrong 18.5
+prove.lib@testing::judged::every_step_of_every_proof_is_true_in_every_model 131.3
+prove.lib@testing::laws::no_false_law_is_proven 84.0
+prove.lib@testing::program::a_comparison_part_by_part_is_lawful_and_nothing_that_only_looks_like_one 1.4
+prove.lib@testing::program::a_mistake_in_std_leaves_a_condition_open 75.3
+prove.lib@testing::program::a_packed_body_is_read_as_it_was 7.7
+prove.lib@testing::program::a_pointer_is_what_was_stored_only_until_somebody_writes 1.4
+prove.lib@testing::program::no_program_hands_an_address_to_a_package 7.1
+prove.lib@testing::program::no_program_hands_an_address_to_std 2.8
+prove.lib@testing::program::ordinary_code_needs_few_checks 0.8
+prove.lib@testing::program::programs 122.5
+prove.lib@testing::program::proofs_take_no_more_work 17.1
+prove.lib@testing::program::std_is_proven_up_to_its_ledger 13.7
+prove.lib@testing::trails::a_course_is_followed_only_by_the_function_it_was_written_for 0.9
+prove.lib@testing::trails::a_damaged_file_hides_no_error 94.6
+prove.lib@testing::trails::a_file_of_another_program_proves_nothing 77.7
+prove.lib@testing::trails::a_wrong_course_hides_no_error 96.1
+prove.lib@testing::trails::programs_are_the_same_along_their_trails 66.1
+prove.lib@testing::trails::what_is_found_along_a_trail_holds_before_the_checker 350.7
+prove.lib@testing::wide::nothing_false_is_proven_about_numbers_of_any_width 7.9
+rv64.encoder@a_short_form_reads_as_the_long_one 0.9
+rv64.encoder@jumps_take_the_room_their_distance_asks_for 7.5
+sema.lib@tests::a_result_that_only_names_a_type_does_not_copy_it 0.8
+sema.lib@tests::accepts_text_and_literals 0.5
+sema.lib@tests::all_of_std 1.1
+sema.lib@tests::lengths_that_are_computed_have_hashes 3.2
+sema.lib@tests::prints_thir 0.9
+sema.lib@tests::programs_and_examples 234.9
+sema.lib@tests::rejects_changes_that_reach_only_a_view 0.9
+sema.lib@tests::rejects_impls_that_do_not_fit 0.8
+sema.lib@tests::rejects_specifications_that_change_things 4.6
+sema.lib@tests::rejects_what_main_cannot_be 1.2
+sema.lib@tests::rejects_wrong_ranges_and_ambiguous_cases 1.3
+validate.injected@mistakes_in_debug_code_are_never_proven 29.6
+validate.injected@mistakes_in_optimized_code_are_never_proven 16.2
+validate.injected@registers_exchanged_between_a_call_and_the_branch_on_its_failure 27.6
+wasm.fuzz@edge_cases 10.1
+wasm.fuzz@loop_kernels 10.8
+wasm.fuzz@most_programs_are_run 4.6
+wasm.fuzz@native_programs 41.2
+wasm.fuzz@optimized_edge_cases 7.3
+wasm.fuzz@optimized_loop_kernels 11.8
+wasm.fuzz@optimized_native_programs 7.9
+wasm.fuzz@optimized_programs_with_short_pointers 49.2
+wasm.fuzz@optimized_random_programs 15.7
+wasm.fuzz@optimized_tangled_programs 8.9
+wasm.fuzz@programs_that_change_stacks_are_run 6.8
+wasm.fuzz@programs_with_short_pointers 64.7
+wasm.fuzz@random_programs 45.6
+wasm.fuzz@tangled_programs 39.6
+wasm.operations@a_checked_word_is_whole_when_it_is_extended 1.9
+wasm.operations@arrays_that_are_walked_at_several_places 1.1
+wasm.operations@binary 9.8
+wasm.operations@casts 6.1
+wasm.operations@compares 3.7
+wasm.operations@comparisons_of_whole_vectors 0.7
+wasm.operations@counters_that_only_find_places 3.4
+wasm.operations@differences_that_stop_at_zero 1.6
+wasm.operations@distances 1.1
+wasm.operations@lanes 8.2
+wasm.operations@lanes_that_come_from_memory_and_go_there 0.6
+wasm.operations@long_fills 4.3
+wasm.operations@masks_of_which_some_lanes_count 3.9
+wasm.operations@memory_blocks 3.0
+wasm.operations@moves_of_moved_lanes 5.0
+wasm.operations@one_more_while_a_condition_holds 0.5
+wasm.operations@places_in_rows 1.3
+wasm.operations@products_of_lower_halves 0.9
+wasm.operations@products_with_constants_at_their_limits 1.5
+wasm.operations@quotients_of_integers 0.7
+wasm.operations@rows_of_three_are_joined 1.2
+wasm.operations@rows_of_three_are_taken_apart 1.2
+wasm.operations@scalar_arithmetic 1.0
+wasm.operations@selects 1.1
+wasm.operations@shifts_into_narrow_lanes 1.0
+wasm.operations@shuffles 13.1
+wasm.operations@sizes_of_widened_lanes 0.5
+wasm.operations@slides_beside_zeros 1.5
+wasm.operations@sums_of_widened_lanes 1.1
+wasm.operations@tables_of_blocks 2.6
+wasm.operations@unary 3.6
+wasm.relaxed@optimized_programs_with_relaxed_vectors 32.2
+wasm.relaxed@sums_of_products_of_bytes 5.2
+x64.before_avx@an_instruction_does_the_same_in_its_old_form 1.4
+x64.objdump@integer_alu 1.2
+x64.objdump@only_encodings_that_exist_are_decoded 6.9
+x64.objdump@relaxation_keeps_targets 0.7
