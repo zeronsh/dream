@@ -9,11 +9,11 @@ fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
-fn front() -> &'static Path {
-    static BUILT: OnceLock<PathBuf> = OnceLock::new();
-    BUILT.get_or_init(|| {
-        let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("dreamfront");
-        let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "examples/dreamfront/main.dream", "-o"]).arg(&out).current_dir(repository()).output().unwrap();
+fn front(mode: &str) -> &'static Path {
+    static BUILT: [OnceLock<PathBuf>; 2] = [const { OnceLock::new() }; 2];
+    BUILT[(mode == "--release") as usize].get_or_init(|| {
+        let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("dreamfront{mode}"));
+        let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "examples/dreamfront/main.dream", "-o"]).arg(&out).current_dir(repository()).output().unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         out
     })
@@ -42,7 +42,7 @@ fn dream_files() -> Vec<String> {
 const AT_ONCE: usize = 48;
 
 fn asked(command: &str, files: &[&String]) -> (bool, String, String) {
-    let o = Command::new(front()).arg(command).args(files).current_dir(repository()).output().unwrap();
+    let o = Command::new(front("--debug")).arg(command).args(files).current_dir(repository()).output().unwrap();
     (o.status.success(), String::from_utf8(o.stdout).unwrap(), String::from_utf8_lossy(&o.stderr).into_owned())
 }
 
@@ -205,7 +205,7 @@ fn module_of(file: &str) -> &str {
 }
 
 fn names(root: &Path, file: &str) -> Vec<String> {
-    let o = Command::new(front()).arg("names").arg(repository().join("std")).arg(file).current_dir(root).output().unwrap();
+    let o = Command::new(front("--release")).arg("names").arg(repository().join("std")).arg(file).current_dir(root).output().unwrap();
     assert!(o.status.success(), "{file}: {}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8(o.stdout).unwrap().lines().map(str::to_owned).collect()
 }
