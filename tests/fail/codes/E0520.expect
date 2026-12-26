@@ -3,6 +3,6 @@ error[E0520]: this puts a view into `word` in a `Channel<str>`, where it could b
   |
 9 |     words.send(word)?
   |     ^^^^^^^^^^^^^^^^
-  = everyone who can reach the channel or the lock may read it later: put in a value that owns its memory, made with the same `Alloc` as the channel or the lock, for example before this block
+  = everyone who can reach the channel or the lock may read it later: put in an owned copy, for a channel with a type such as `Channel<String>`, or make the channel in a function that takes `word` as a parameter
 
 1 error; `dream explain E0520` tells more
