@@ -454,6 +454,21 @@ impl Builder<'_> {
         self.p.lang.items.get(&sym::ALLOC) != Some(&d) && sv.methods.iter().any(|(_, m)| self.p.fns.get(m).is_none_or(|sig| self.method_lends(sig, args)))
     }
     pub fn method_lends(&mut self, sig: &FnSig, args: Tys) -> bool {
+        self.lends_in(sig, args, sig.ret)
+    }
+    fn lends_only_iterators(&mut self, service: Ty) -> bool {
+        let TyKind::Service(d, args) = service.kind() else { return false };
+        let Some(sv) = self.p.services.get(&d) else { return false };
+        sv.methods.iter().all(|(_, m)| {
+            let Some(sig) = self.p.fns.get(m) else { return false };
+            let gives = match sig.ret.kind() {
+                TyKind::Opaque(f, of) => sig.generator.or_else(|| self.p.opaque.get(&f).map(|o| o.item.subst(of))).unwrap_or(sig.ret),
+                _ => sig.ret,
+            };
+            !self.lends_in(sig, args, gives)
+        })
+    }
+    fn lends_in(&mut self, sig: &FnSig, args: Tys, ret: Ty) -> bool {
         let kept = if self.needs_alloc(sig) { props::V0 | props::V1 } else { props::SLOTS };
         let mut lent = |t: Ty| self.props.of(self.p, t) & kept != 0;
         let shown = sig.params.iter().skip(sig.has_self as usize).filter_map(|q| callback_type(q.ty, &sig.generics)).any(|ft| ft.params.iter().any(|q| lent(q.1.subst(args))));
@@ -463,7 +478,7 @@ impl Builder<'_> {
             let only_from_caller = !shown && matches!(q.kind, GenericKind::Type | GenericKind::Errors) && !sig.generics.bounds.iter().any(|b| b.ty == t);
             known.push(if only_from_caller { Ty::UNIT } else { t });
         }
-        lent(sig.ret.subst(&known)) || sig.fails.iter().any(|t| lent(t.subst(&known)))
+        lent(ret.subst(&known)) || sig.fails.iter().any(|t| lent(t.subst(&known)))
     }
     pub fn lends_owners(&mut self, service: Ty) -> bool {
         let TyKind::Service(d, args) = service.kind() else { return true };
@@ -829,12 +844,23 @@ impl Builder<'_> {
                 into(s);
             }
         }
+        if kept.is_none() && !gives_run && ambient & SERVICES != 0 && !(gives_task && sig.needs.iter().any(|s| self.hands_back(*s))) && self.keeps_no_iterator(sig) {
+            flow.params.iter_mut().for_each(|s| *s = s.map(|x| x & !SERVICES));
+        }
         if kept.is_none() && sig.params.len() <= MAX_PARAMS && ambient & SERVICES != 0 && !sig.needs.iter().any(|s| self.lends_owners(*s)) {
             let given = flow.callbacks.iter_mut().flatten().flat_map(|c| &mut c.params).map(|a| &mut a.from);
             let sinks = [&mut flow.result, &mut flow.error, &mut flow.item].into_iter().chain(&mut flow.params).chain(given);
             sinks.for_each(|s| s[OWNED] &= !SERVICES);
         }
         flow
+    }
+    fn keeps_no_iterator(&mut self, sig: &FnSig) -> bool {
+        let is_open = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Opaque(..) | TyKind::Any(_) | TyKind::Fn(_)));
+        let is_plain = |t: Ty| callback_type(t, &sig.generics).is_none_or(|ft| !ft.params.iter().any(|q| is_open(q.1)));
+        sig.params.iter().all(|q| is_plain(q.ty)) && {
+            let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
+            sig.needs.iter().all(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc) || self.lends_only_iterators(*s))
+        }
     }
     pub fn of_callback(&mut self, ft: &FnTy, generics: &Generics) -> Flow {
         let changed = ft.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1);

@@ -1,0 +1,241 @@
+use std.alloc.Arena
+use std.refs.{Cells, Ref}
+
+struct Node {
+    n: u32
+    next: Ref<Node>? = None
+}
+
+fn node(n: u32) -> Ref<Node>
+    needs Alloc
+{
+    Ref.new(Node { n })
+}
+
+fn nodes(n: u32) -> Iter<Ref<Node>>
+    needs Alloc
+{
+    for i in 0..n { yield node(i) }
+}
+
+struct Fresh {
+    n: u32
+}
+
+impl Iter<Ref<Node>> for Fresh {
+    fn next(mut self) -> Ref<Node>? { None }
+    fn collect(move self) -> Vec<Ref<Node>>
+        needs Alloc
+    {
+        [node(self.n)]
+    }
+}
+
+trait Fills {
+    fn one(self) -> Ref<Node>
+        needs Alloc
+    fn both(self) -> Vec<Ref<Node>>
+        needs Alloc
+    {
+        [self.one(), self.one()]
+    }
+}
+
+impl Fills for Fresh {
+    fn one(self) -> Ref<Node>
+        needs Alloc
+    {
+        node(self.n)
+    }
+}
+
+trait Numbered {
+    fn numbered(self) -> Vec<Ref<Node>>
+        needs Alloc
+}
+
+impl<T: Eq> Numbered for T {
+    fn numbered(self) -> Vec<Ref<Node>>
+        needs Alloc
+    {
+        [node(1)]
+    }
+}
+
+service Gives {
+    fn give() -> Ref<Node>
+}
+
+struct Giver {
+    n: u32
+}
+
+impl Gives for Giver {
+    fn give(self) -> Ref<Node>
+        needs Alloc
+    {
+        node(self.n)
+    }
+}
+
+service Lines {
+    fn lines() -> Iter<str>
+}
+
+struct Text {
+    of: str
+}
+
+impl Lines for Text {
+    fn lines(self) -> Iter<str> {
+        for i in 0..2 { yield self.of }
+    }
+}
+
+trait Reads {
+    fn read(mut self)
+        needs Lines
+}
+
+struct Last {
+    line: str
+}
+
+impl Reads for Last {
+    fn read(mut self)
+        needs Lines
+    {
+        for l in Lines.lines() { self.line = l }
+    }
+}
+
+fn read_all<R: Reads>(mut r: R)
+    needs Lines
+{
+    r.read()
+}
+
+fn keep<T>(mut all: Vec<T>, made: fn(str) -> T)
+    needs Lines, Alloc
+{
+    for l in Lines.lines() { all.push(made(l)) }
+}
+
+fn collected_by_its_own_method(root: Ref<Node>) -> Ref<Node>? {
+    provide Alloc = Arena.new(1000)
+    let all = Fresh { n: 1 }.collect()
+    Some(all[0])
+}
+
+fn filled_by_a_method_with_a_body(root: Ref<Node>) -> Ref<Node>? {
+    provide Alloc = Arena.new(1000)
+    let all = Fresh { n: 1 }.both()
+    Some(all[0])
+}
+
+fn filled_for_all_types(root: Ref<Node>) -> Ref<Node>? {
+    provide Alloc = Arena.new(1000)
+    let all = 5u32.numbered()
+    Some(all[0])
+}
+
+fn mapped_and_collected(root: Ref<Node>) -> Ref<Node>? {
+    provide Alloc = Arena.new(1000)
+    let all = [1u32, 2].iter().map(|n| node(n)).collect()
+    Some(all[0])
+}
+
+fn collected_from_a_generator(root: Ref<Node>) -> Ref<Node>? {
+    provide Alloc = Arena.new(1000)
+    let all = nodes(3).collect()
+    Some(all[0])
+}
+
+fn made_after_an_inner_arena(root: Ref<Node>) -> Ref<Node>? {
+    provide Alloc = Arena.new(1000)
+    var all = [root].to_vec()
+    {
+        provide Alloc = Arena.new(100)
+        let own = node(1)
+        if own.n == 2 { return None }
+    }
+    all.push(node(2))
+    all.pop()
+}
+
+fn made_for_an_inner_arena(root: Ref<Node>) -> Ref<Node>? {
+    provide Alloc = Arena.new(1000)
+    var all = [root].to_vec()
+    {
+        provide Alloc = Arena.new({
+            all.push(node(2))
+            100
+        })
+        let own = node(1)
+    }
+    all.pop()
+}
+
+fn given_by_a_handler_of_the_outer_arena(root: Ref<Node>) -> Ref<Node>? {
+    provide Alloc = Arena.new(1000)
+    provide Gives = Giver { n: 1 }
+    var all = [root].to_vec()
+    {
+        provide Alloc = Arena.new(100)
+        all[0] = Gives.give()
+    }
+    all.pop()
+}
+
+fn drawn_in_an_inner_arena(root: Ref<Node>) -> Ref<Node>? {
+    provide Alloc = Arena.new(1000)
+    let lazy = nodes(3)
+    var all = [root].to_vec()
+    {
+        provide Alloc = Arena.new(100)
+        for x in lazy { all[0] = x }
+    }
+    all.pop()
+}
+
+fn made_in_the_inner_arena(root: Ref<Node>) -> Ref<Node>? {
+    provide Alloc = Arena.new(1000)
+    var all = [root].to_vec()
+    {
+        provide Alloc = Arena.new(100)
+        all[0] = node(1)
+    }
+    all.pop()
+}
+
+fn collected_from_any(what: any Numbered) -> Ref<Node>? {
+    provide Alloc = Arena.new(1000)
+    let all = what.numbered()
+    Some(all[0])
+}
+
+fn a_line_outlives_its_service()
+    needs Alloc, Out
+{
+    var last = Last { line: "" }
+    {
+        let own = "a text".to_string()
+        provide Lines = Text { of: own }
+        read_all(mut last)
+    }
+    Out.println(last.line)
+}
+
+fn lines_outlive_their_service()
+    needs Alloc, Out
+{
+    var all: Vec<str> = []
+    {
+        let own = "a text".to_string()
+        provide Lines = Text { of: own }
+        keep(mut all, |l| "one of them")
+    }
+    Out.println(all[0])
+}
+
+fn main() {}

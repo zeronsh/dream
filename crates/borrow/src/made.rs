@@ -5,19 +5,24 @@ use crate::props::{self, Props};
 use crate::sets::Set;
 use crate::token::Token;
 use dream_base::{FxHashSet, sym};
+use dream_sema::resolve::candidates;
 use dream_thir::order::{children, stmt_children};
-use dream_thir::reads::tracked;
+use dream_thir::reads::{Read, note, tracked};
 use dream_thir::*;
 
 #[derive(Default)]
 struct Asked {
     makes: bool,
+    is_inner: bool,
     fns: Vec<DefId>,
 }
 
 impl Asked {
     fn see(&mut self, p: &Program, props: &mut Props, sig: Option<&FnSig>, b: &Body, e: ExprId) {
         let x = &b.exprs[e];
+        if self.is_inner && matches!(x.kind, ExprKind::Call { callee: Callee::Fn { def, .. } | Callee::Trait { method: def, .. }, .. } if p.fns.get(&def).is_some_and(|sig| needs_only_memory(p, sig))) {
+            return;
+        }
         let mut open = |t: Ty| props.of(p, t) & (props::REFS | props::GENERIC) != 0 || matches!(t.kind(), TyKind::Fn(_) | TyKind::Closure(..));
         match x.kind {
             ExprKind::Call { callee, args, fails, .. } => {
@@ -28,7 +33,7 @@ impl Asked {
                 args.iter().map(|a| b.exprs[a.value].ty).chain([x.ty]).for_each(|t| self.see_iterators(t));
                 match callee {
                     Callee::Fn { def, .. } => self.fns.push(def),
-                    Callee::Trait { method, .. } => self.makes |= !p.sig(method).needs.is_empty(),
+                    Callee::Trait { method, self_ty, .. } => self.see_method(p, method, self_ty),
                     Callee::Service { .. } => self.makes = true,
                     Callee::Value(f) => {
                         let none = Generics::default();
@@ -39,19 +44,45 @@ impl Asked {
             }
             ExprKind::FnItem(def, _) => {
                 if p.fns.get(&def).is_none_or(|sig| !sig.needs.is_empty()) {
-                    self.fns.push(def);
+                    self.see_fn(p, def);
                 }
             }
             ExprKind::For { iter, source, .. } if open(b.exprs[iter].ty) => {
                 self.see_iterators(b.exprs[iter].ty);
                 if let IterSource::Next { method, .. } = source {
-                    self.fns.push(method);
+                    self.see_fn(p, method);
                 }
             }
-            ExprKind::PropagateResult { map: ErrorMap::From { def, .. }, .. } | ExprKind::Propagate { map: ErrorMap::From { def, .. }, .. } => self.fns.push(def),
+            ExprKind::PropagateResult { map: ErrorMap::From { def, .. }, .. } | ExprKind::Propagate { map: ErrorMap::From { def, .. }, .. } => self.see_fn(p, def),
             ExprKind::Const(..) | ExprKind::Comptime(_) | ExprKind::Binary(..) | ExprKind::Unary(..) | ExprKind::AssignOp { .. } => self.makes |= open(x.ty),
             _ => {}
         }
+    }
+    fn see_fn(&mut self, p: &Program, def: DefId) {
+        if is_declared(p, def) {
+            self.makes |= p.fns.get(&def).is_none_or(|sig| !sig.needs.is_empty());
+        } else {
+            self.fns.push(def);
+        }
+    }
+    fn see_method(&mut self, p: &Program, method: DefId, of: Ty) {
+        if p.sig(method).needs.is_empty() {
+            return;
+        }
+        if matches!(of.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Any(_) | TyKind::Fn(_) | TyKind::Closure(..)) || !p.traits.contains_key(&p.defs[method].parent) {
+            self.makes = true;
+            return;
+        }
+        let trait_ = p.defs[method].parent;
+        note(Read::around(trait_));
+        let name = p.defs[method].name;
+        let of = if let TyKind::View(x) = of.kind() { x } else { of };
+        let known = self.fns.len();
+        self.fns.extend(candidates(p, trait_, of).map(|i| p.impls[&i].methods.get(&name).copied().unwrap_or(method)));
+        if matches!(of.kind(), TyKind::Opaque(..)) {
+            self.fns.push(method);
+        }
+        self.makes |= self.fns.len() == known;
     }
     fn see_iterators(&mut self, t: Ty) {
         t.any(&mut |t| {
@@ -61,6 +92,18 @@ impl Asked {
             false
         });
     }
+}
+
+fn is_declared(p: &Program, def: DefId) -> bool {
+    let parent = p.defs[def].parent;
+    p.traits.contains_key(&parent) || p.services.contains_key(&parent)
+}
+
+fn needs_only_memory(p: &Program, sig: &FnSig) -> bool {
+    !sig.needs.is_empty() && sig.needs.iter().all(|s| is_alloc(p, *s))
+}
+fn is_alloc(p: &Program, service: Ty) -> bool {
+    matches!(service.kind(), TyKind::Service(d, _) if p.lang.items.get(&sym::ALLOC) == Some(&d))
 }
 
 impl Flows<'_> {
@@ -94,9 +137,8 @@ impl Flows<'_> {
     }
     fn makes_on_its_own(&self, p: &Program, props: &mut Props, def: DefId, asked: &mut Asked) -> bool {
         let Some(sig) = p.fns.get(&def) else { return true };
-        let is_declared = |d: DefId| p.traits.contains_key(&d) || p.services.contains_key(&d);
         let needs_any = !sig.needs.is_empty() || matches!(sig.flavor, FnFlavor::Comptime | FnFlavor::Macro);
-        let Some(body) = self.bodies.body(def).filter(|_| !is_declared(p.defs[def].parent)) else { return needs_any || !p.fns.contains_key(&def) };
+        let Some(body) = self.bodies.body(def).filter(|_| !p.services.contains_key(&p.defs[def].parent)) else { return needs_any || !p.fns.contains_key(&def) };
         if needs_any && is_by_hand(p, def, body) {
             let mut shown = sig.params.iter().map(|q| q.ty).chain([sig.ret]).chain(sig.generator).chain(sig.fails.iter().copied());
             if !p.is_std(def) || shown.any(|t| t.any(&mut |t| props.of(p, t) & props::REFS != 0 && !matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. }))) {
@@ -179,17 +221,28 @@ impl Checker<'_> {
             _ => None,
         });
         let Some((stmts, at, tail)) = found else { return true };
-        let mut work = vec![];
-        b.stmts[stmts][at + 1..].iter().for_each(|s| stmt_children(s, &mut |e| work.push(e)));
-        if tail.is_some() {
-            work.push(tail);
-        }
         let mut asked = Asked::default();
-        while let Some(e) = work.pop() {
+        let mut work = vec![];
+        self.see_block(&b.stmts[stmts][at + 1..], tail, false, &mut work);
+        while let Some((e, is_inner)) = work.pop() {
+            asked.is_inner = is_inner;
             asked.see(p, &mut self.s.props, self.sig, b, e);
-            children(b, e, &mut |x| work.push(x));
+            if let ExprKind::Block { stmts, tail } = b.exprs[e].kind {
+                self.see_block(&b.stmts[stmts], tail, is_inner, &mut work);
+            } else {
+                children(b, e, &mut |x| work.push((x, is_inner)));
+            }
         }
         self.any_makes_cells(asked)
+    }
+    fn see_block(&self, stmts: &[Stmt], tail: ExprId, mut is_inner: bool, work: &mut Vec<(ExprId, bool)>) {
+        for s in stmts {
+            stmt_children(s, &mut |e| work.push((e, is_inner)));
+            is_inner |= matches!(s.kind, StmtKind::Provide { service, .. } if is_alloc(self.p, service));
+        }
+        if tail.is_some() {
+            work.push((tail, is_inner));
+        }
     }
     fn any_makes_cells(&mut self, mut asked: Asked) -> bool {
         asked.fns.sort_unstable();

@@ -1659,7 +1659,7 @@ fn e0520_a_list_with_one_pushed_in_an_arena()
 fn a_list_in_an_arena_links_what_it_was_given()
     needs Alloc
 {
-    var t = [n(1)].to_vec()
+    let t = [n(1)].to_vec()
     provide Alloc = Arena(4.kib())
     var u = [t[0]].to_vec()
     first_again(mut u)

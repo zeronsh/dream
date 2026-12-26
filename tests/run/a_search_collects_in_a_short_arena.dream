@@ -1,0 +1,122 @@
+use std.alloc.Arena
+use std.refs.{Cells, Ref}
+
+struct Node {
+    n: u32
+    left: Ref<Node>? = None
+    right: Ref<Node>? = None
+}
+
+struct Beside {
+    of: Ref<Node>?
+}
+
+impl Iter<Ref<Node>> for Beside {
+    fn next(mut self) -> Ref<Node>? {
+        let x = self.of
+        self.of = if x is Some(x) { x.right } else { None }
+        x
+    }
+}
+
+trait Under {
+    fn under(self) -> Vec<Ref<Node>>
+        needs Alloc
+}
+
+impl Under for Ref<Node> {
+    fn under(self) -> Vec<Ref<Node>>
+        needs Alloc
+    {
+        var all: Vec<Ref<Node>> = []
+        if self.left is Some(x) { all.push(x) }
+        if self.right is Some(x) { all.push(x) }
+        all
+    }
+}
+
+fn tree(n: u32) -> Ref<Node>
+    needs Alloc
+{
+    if n < 2 { return Ref.new(Node { n }) }
+    Ref.new(Node { n, left: Some(tree(n - 1)), right: Some(tree(n - 2)) })
+}
+
+fn last_of(root: Ref<Node>, n: u32) -> Ref<Node>? {
+    provide Alloc = Arena.new(4000)
+    var work: Vec<Ref<Node>> = [root]
+    var found: Vec<Ref<Node>> = []
+    while work.pop() is Some(x) {
+        found.push(x)
+        work.extend(x.under())
+        found = found.iter().filter(|x| x.n == n).collect()
+    }
+    found.pop()
+}
+
+fn farthest(root: Ref<Node>) -> Ref<Node> {
+    provide Alloc = Arena.new(4000)
+    let line = Beside { of: Some(root) }.collect()
+    line[line.len - 1]
+}
+
+fn first_with(root: Ref<Node>, sum: u32) -> Ref<Node>? {
+    provide Alloc = Arena.new(4000)
+    var work: Vec<Ref<Node>> = [root]
+    while work.pop() is Some(x) {
+        {
+            provide Alloc = Arena.new(1000)
+            let copy = tree(3)
+            if x.n + sum_of(copy.under()) == sum { return Some(x) }
+        }
+        work.extend(x.under())
+    }
+    None
+}
+
+fn sum_of(all: [Ref<Node>]) -> u32 {
+    var sum = 0u32
+    for x in all { sum += x.n }
+    sum
+}
+
+service Rows {
+    fn rows() -> Iter<u32>
+}
+
+struct Upto {
+    n: u32
+}
+
+impl Rows for Upto {
+    fn rows(self) -> Iter<u32> {
+        for i in 0..self.n { yield i }
+    }
+}
+
+fn fill<T>(mut all: Vec<T>, made: fn(u32) -> T)
+    needs Rows, Alloc
+{
+    for r in Rows.rows() { all.push(made(r)) }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let root = tree(6)
+    if last_of(root, 3) is Some(x) {
+        x.n = 30
+        Out.println("{x.n}")
+    }
+    let x = farthest(root)
+    x.right = Some(Ref.new(Node { n: 99 }))
+    Out.println("{farthest(root).n}")
+    if first_with(root, 8) is Some(x) { Out.println("{x.n}") }
+    var all: Vec<String> = []
+    {
+        provide Rows = Upto { n: 3 }
+        fill(mut all, |n| "row {n}".to_string())
+        fill(mut all, |n| "again {n}".to_string())
+    }
+    for s in all { Out.println(s) }
+}

@@ -1,0 +1,143 @@
+error[E0505]: this stores memory of a service in `self`, which the caller keeps
+   --> tests/fail/what_a_short_arena_made_stays_in_it.dream:108:34
+    |
+108 |         for l in Lines.lines() { self.line = l }
+    |                                  ^^^^^^^^^^^^^
+    = the caller cannot see from the signature that the two are connected
+    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/what_a_short_arena_made_stays_in_it.dream:127:5
+    |
+125 |     provide Alloc = Arena.new(1000)
+    |                     --------------- the block's memory comes from here
+126 |     let all = Fresh { n: 1 }.collect()
+127 |     Some(all[0])
+    |     ^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/what_a_short_arena_made_stays_in_it.dream:133:5
+    |
+131 |     provide Alloc = Arena.new(1000)
+    |                     --------------- the block's memory comes from here
+132 |     let all = Fresh { n: 1 }.both()
+133 |     Some(all[0])
+    |     ^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/what_a_short_arena_made_stays_in_it.dream:139:5
+    |
+137 |     provide Alloc = Arena.new(1000)
+    |                     --------------- the block's memory comes from here
+138 |     let all = 5u32.numbered()
+139 |     Some(all[0])
+    |     ^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/what_a_short_arena_made_stays_in_it.dream:145:5
+    |
+143 |     provide Alloc = Arena.new(1000)
+    |                     --------------- the block's memory comes from here
+144 |     let all = [1u32, 2].iter().map(|n| node(n)).collect()
+145 |     Some(all[0])
+    |     ^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/what_a_short_arena_made_stays_in_it.dream:151:5
+    |
+149 |     provide Alloc = Arena.new(1000)
+    |                     --------------- the block's memory comes from here
+150 |     let all = nodes(3).collect()
+151 |     Some(all[0])
+    |     ^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/what_a_short_arena_made_stays_in_it.dream:163:5
+    |
+155 |     provide Alloc = Arena.new(1000)
+    |                     --------------- the block's memory comes from here
+...
+163 |     all.pop()
+    |     ^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/what_a_short_arena_made_stays_in_it.dream:176:5
+    |
+167 |     provide Alloc = Arena.new(1000)
+    |                     --------------- the block's memory comes from here
+...
+176 |     all.pop()
+    |     ^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/what_a_short_arena_made_stays_in_it.dream:187:5
+    |
+180 |     provide Alloc = Arena.new(1000)
+    |                     --------------- the block's memory comes from here
+...
+187 |     all.pop()
+    |     ^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/what_a_short_arena_made_stays_in_it.dream:198:5
+    |
+191 |     provide Alloc = Arena.new(1000)
+    |                     --------------- the block's memory comes from here
+...
+198 |     all.pop()
+    |     ^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0502]: `all` points into memory that no longer exists
+   --> tests/fail/what_a_short_arena_made_stays_in_it.dream:208:5
+    |
+205 |         provide Alloc = Arena.new(100)
+    |                         -------------- the memory belongs to this `provide` block
+206 |         all[0] = node(1)
+    |         ---------------- `the block's memory` ends with this block
+207 |     }
+208 |     all.pop()
+    |     ^^^
+    = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/what_a_short_arena_made_stays_in_it.dream:208:5
+    |
+205 |         provide Alloc = Arena.new(100)
+    |                         -------------- the block's memory comes from here
+...
+208 |     all.pop()
+    |     ^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+   --> tests/fail/what_a_short_arena_made_stays_in_it.dream:214:5
+    |
+212 |     provide Alloc = Arena.new(1000)
+    |                     --------------- the block's memory comes from here
+213 |     let all = what.numbered()
+214 |     Some(all[0])
+    |     ^^^^^^^^^^^^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0502]: `all` points into memory that no longer exists
+   --> tests/fail/what_a_short_arena_made_stays_in_it.dream:238:17
+    |
+235 |         provide Lines = Text { of: own }
+    |                         ---------------- this handler serves only its `provide` block
+236 |         keep(mut all, |l| "one of them")
+    |         -------------------------------- `the handler` ends with this block
+237 |     }
+238 |     Out.println(all[0])
+    |                 ^^^^^^
+    = what needs the handler, or holds memory of it, has to end inside the block
+
+14 errors; `dream explain E0505` tells more
