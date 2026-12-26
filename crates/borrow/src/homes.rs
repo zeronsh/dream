@@ -305,7 +305,7 @@ impl<'a> Checker<'a> {
                 Some(ft) => ft.params.get(i).map(|q| q.1),
                 None => sig.and_then(|s| s.params.get(i)).map(|q| q.ty),
             };
-            let is_asked = holds_runs || is_lent || matches!(callee, Callee::Trait { .. }) || self.may_grow(declared.unwrap_or(Ty::ERROR), generics);
+            let is_asked = holds_runs || is_lent || matches!(callee, Callee::Trait { .. }) || self.may_grow(declared.unwrap_or(Ty::ERROR), generics) || self.may_grow_unseen(callee, sig, declared);
             if !is_asked || self.is_left_as_it_was(callee, &op, i) {
                 continue;
             }
@@ -440,6 +440,69 @@ impl<'a> Checker<'a> {
         self.s.sets.get(homes).iter().copied().find(|t| !here.contains(t))
     }
 
+    fn may_grow_unseen(&self, callee: Callee, sig: Option<&FnSig>, declared: Option<Ty>) -> bool {
+        let (Some(sig), Some(declared)) = (sig, declared) else { return false };
+        let named = |t: Ty| {
+            let mut named = vec![];
+            t.any(&mut |x| {
+                if let TyKind::Param(i, _) = x.kind() {
+                    named.push(i);
+                }
+                false
+            });
+            named
+        };
+        let open = named(declared);
+        let is_told = |t: Ty| named(t).iter().any(|i| open.contains(i));
+        if open.is_empty() {
+            return false;
+        }
+        if matches!(callee, Callee::Service { .. }) || sig.needs.iter().any(|s| is_told(*s)) {
+            return true;
+        }
+        let seen = &mut vec![];
+        sig.params.iter().any(|q| self.gives_who_grows(q.ty, &sig.generics, &is_told, seen)) || sig.generics.bounds.iter().any(|b| self.hands_out_who_grows(b.ty, b.trait_, &is_told, seen))
+    }
+    fn gives_who_grows(&self, t: Ty, g: &Generics, is_told: &dyn Fn(Ty) -> bool, seen: &mut Vec<Ty>) -> bool {
+        if seen.contains(&t) {
+            return false;
+        }
+        if seen.len() >= MOST_BOUNDS {
+            return true;
+        }
+        seen.push(t);
+        if let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {
+            return self.gives_who_grows(x, g, is_told, seen);
+        }
+        if let Some(ft) = flow::callback_type(t, g) {
+            return std::iter::once(ft.ret).chain(ft.fails.iter().copied()).chain(ft.params.iter().map(|q| q.1)).any(|x| self.gives_who_grows(x, g, is_told, seen));
+        }
+        let within = std::cell::RefCell::new(vec![]);
+        flow::leads_to_one(self.p, t, &|x| {
+            within.borrow_mut().push(x);
+            false
+        });
+        within.into_inner().into_iter().any(|x| match x.kind() {
+            TyKind::Any(_) => is_told(x),
+            TyKind::Assoc { .. } => resolve::promised(self.p, x).collect::<Vec<_>>().into_iter().any(|b| b.args.iter().any(|a| is_told(*a)) || self.hands_out_who_grows(x, b, is_told, seen)),
+            TyKind::Opaque(f, args) => self.p.opaque.get(&f).is_none_or(|o| self.gives_who_grows(o.item.subst(args), g, is_told, seen)),
+            TyKind::Fn(_) | TyKind::MutRef(_) => self.gives_who_grows(x, g, is_told, seen),
+            _ => false,
+        })
+    }
+    fn hands_out_who_grows(&self, of: Ty, b: TraitRef, is_told: &dyn Fn(Ty) -> bool, seen: &mut Vec<Ty>) -> bool {
+        resolve::with_supers(self.p, of, b).into_iter().any(|t| {
+            let full: Vec<Ty> = std::iter::once(of).chain(t.args.iter().copied()).collect();
+            let Some(tr) = self.p.traits.get(&t.def) else { return true };
+            tr.methods.iter().filter_map(|m| self.p.fns.get(&m.1)).any(|sig| {
+                let given = std::iter::once(sig.ret).chain(sig.fails.iter().copied());
+                let handed = sig.params.iter().filter_map(|q| flow::callback_type(q.ty, &sig.generics)).flat_map(|ft| ft.params.iter().map(|q| q.1));
+                let mut args = full.clone();
+                args.resize(sig.generics.params.len().max(full.len()), Ty::UNIT);
+                given.chain(handed).any(|x| self.gives_who_grows(x.subst(&args), &sig.generics, is_told, seen))
+            })
+        })
+    }
     fn may_grow(&mut self, declared: Ty, g: &Generics) -> bool {
         self.grows_in(declared, g, &mut vec![])
     }
