@@ -267,6 +267,16 @@ fn unmarked(f: &Function) -> Function {
     f
 }
 
+fn test(t: &Target, before: &Function, lifted: &Function) -> passes::Verdict {
+    let nowhere = |f: &Function| {
+        let mut f = f.clone();
+        f.spans.raw.fill(dream_base::Span::NONE);
+        f.blocks.iter_mut().for_each(|b| b.term_span = dream_base::Span::NONE);
+        f
+    };
+    passes::test(t.m, t.id, &nowhere(before), &nowhere(lifted))
+}
+
 pub fn lifted(t: &Target) -> Result<Function, Stop> {
     let mut last = Err(Stop::Unsupported("no way to match the calls".into()));
     for s in sites(t.f, t.code) {
@@ -346,7 +356,7 @@ fn test_with_garbage(t: &Target, sites: &Sites, why: String) -> Verdict {
             Err(Stop::Bad(why)) => return Verdict::Failed(why),
             Err(Stop::Unsupported(why) | Stop::PartlyDefined(why)) => return Verdict::Inconclusive(why),
         };
-        match passes::test(t.m, t.id, &before, &by_sign(&l.f)) {
+        match test(t, &before, &by_sign(&l.f)) {
             passes::Verdict::Failed(e) if !l.guessed => return Verdict::Failed(format!("{why}: {e}")),
             passes::Verdict::Failed(_) => return Verdict::Inconclusive(why),
             passes::Verdict::Tested(n) => runs = runs.min(n),
@@ -401,7 +411,7 @@ fn check_with(t: &Target, sites: &Sites) -> Verdict {
         if fits && passes::prove_same_slots(t.m, &before, &after).is_ok() {
             return Verdict::Proven;
         }
-        return match passes::test(t.m, t.id, &unmarked(&before), &unmarked(unpaired.as_ref().unwrap_or(&after))) {
+        return match test(t, &unmarked(&before), &unmarked(unpaired.as_ref().unwrap_or(&after))) {
             passes::Verdict::Failed(e) if !guessed => Verdict::Failed(e),
             _ => Verdict::Inconclusive("volatile or atomic accesses".into()),
         };
@@ -410,7 +420,7 @@ fn check_with(t: &Target, sites: &Sites) -> Verdict {
         Ok(()) => return Verdict::Proven,
         Err(why) => why,
     };
-    match passes::test(t.m, t.id, &before, &after) {
+    match test(t, &before, &after) {
         passes::Verdict::Tested(n) => Verdict::Tested(n, why),
         passes::Verdict::Failed(e) if !guessed => Verdict::Failed(e),
         passes::Verdict::Failed(_) => Verdict::Inconclusive("an indexed access whose slot had to be guessed".into()),

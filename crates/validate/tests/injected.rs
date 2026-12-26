@@ -509,6 +509,19 @@ fn texts_beside_wide_vectors_are_compared_to_the_end_of_a_page() {
 }
 
 #[test]
+fn machine_code_does_not_know_where_a_panic_was_written() {
+    let text = "func @f(v0: i8, v1: i8x32) -> i32, i8x32 {\n  slot s0 128 align 8\nb0:\n  v2 = slotaddr s0+0\n  v3 = iconst.i64 128\n  memset v2, v0, v3 align 8\n  v4 = iconst.i64 10\n  v5 = addr v2 + 118\n  v6 = memcmp v5, v5, v4\n  v7 = iconst.i8 0\n  v8 = cmp.slt v0, v7\n  br v8, b1, b2\nb1:\n  trap.panic\nb2:\n  ret v6, v1\n}\n";
+    let mut m = parse_module(text).unwrap_or_else(|e| panic!("{e}"));
+    let id = m.find("f").unwrap();
+    m.bodies[id].as_mut().unwrap().blocks.iter_mut().for_each(|b| b.term_span = dream_base::Span::new(5, 9));
+    let body = m.bodies[id].as_ref().unwrap();
+    let cpu = Cpu::named("x86-64-v3").unwrap();
+    let code = compile(&m, Some(cpu))[id.0 as usize].take().unwrap();
+    let v = check(&Target { m: &m, id, f: body, code: &code, clobbers: &|_| CALLER_SAVED, helpers: &[], system: SYSTEM, before_avx: false });
+    assert!(matches!(v, Verdict::Tested(n, _) if n > 0), "{v:?}");
+}
+
+#[test]
 fn a_volatile_vector_is_read_in_two_halves() {
     let text = "func @f(v0: ptr nonnull deref 128 align 64) -> i64 {\nb0:\n  v1 = load.i64x8 v0 + 0 align 64 volatile\n  store v1, v0 + 64 align 64 volatile\n  v2 = reduce.add v1\n  ret v2\n}\n";
     let m = parse_module(text).unwrap_or_else(|e| panic!("{e}"));
