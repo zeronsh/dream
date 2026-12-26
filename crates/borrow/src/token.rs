@@ -55,6 +55,7 @@ pub struct Tokens {
     pub paths: Vec<Path>,
     path_ids: FxHashMap<Path, u32>,
     ties: FxHashMap<(u32, bool), u32>,
+    rooms: FxHashMap<u32, u32>,
     kinds: Vec<Tie>,
 }
 
@@ -63,6 +64,7 @@ enum Tie {
     None,
     Handed,
     Run,
+    Room,
 }
 
 const LENT: u8 = 1;
@@ -85,6 +87,7 @@ impl Tokens {
         self.paths.clear();
         self.path_ids.clear();
         self.ties.clear();
+        self.rooms.clear();
         self.kinds.clear();
     }
     pub fn tie(&mut self, t: u32, of_run: bool) -> u32 {
@@ -100,9 +103,26 @@ impl Tokens {
         }
         id
     }
+    pub fn room(&mut self, t: u32) -> u32 {
+        if self.kinds.get(t as usize).is_some_and(|k| *k != Tie::None) {
+            return t;
+        }
+        let next = self.all.len() as u32;
+        let id = *self.rooms.entry(t).or_insert(next);
+        if id == next {
+            self.all.push(self.all[t as usize]);
+            self.kinds.resize(next as usize + 1, Tie::None);
+            self.kinds[next as usize] = Tie::Room;
+        }
+        id
+    }
+    #[inline]
+    pub fn is_room(&self, t: u32) -> bool {
+        self.kinds.get(t as usize) == Some(&Tie::Room)
+    }
     #[inline]
     pub fn is_tie(&self, t: u32) -> bool {
-        self.kinds.get(t as usize).is_some_and(|k| *k != Tie::None)
+        matches!(self.kinds.get(t as usize), Some(Tie::Handed | Tie::Run))
     }
     #[inline]
     pub fn is_tie_of_run(&self, t: u32) -> bool {

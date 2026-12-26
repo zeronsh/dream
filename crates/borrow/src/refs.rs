@@ -101,6 +101,8 @@ impl<'a> Checker<'a> {
         let behind = self.homes_behind(op);
         let all = self.union(op.val.owned, behind);
         let all = self.where_cells_are_linked(all);
+        let tokens = &self.s.tokens;
+        let all = self.s.sets.filter(all, |t| !tokens.is_room(t));
         let homes = self.s.sets.get(all);
         homes.first().filter(|first| homes.iter().any(|t| self.region_of(*t) != self.region_of(**first))).map(|_| all)
     }

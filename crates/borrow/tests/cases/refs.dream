@@ -1605,3 +1605,63 @@ fn handler_of_the_same_region() -> u64
     Spot.with(|r: Ref<N>| { sum += r.v })
     sum + Roots.last().v
 }
+
+fn follow_first(all: [Ref<N>]) { for x in all { x.next = all[0].next } }
+fn lend_list(mut t: Vec<Ref<N>>, f: fn(mut Vec<Ref<N>>)) { f(mut t) }
+fn first_again(mut t: Vec<Ref<N>>)
+    needs Alloc
+{
+    t.push(t[0])
+}
+fn one_more(mut t: Vec<Ref<N>>)
+    needs Alloc
+{
+    t.push(n(1))
+}
+
+fn a_list_that_grew_in_a_closure_links_its_own()
+    needs Alloc
+{
+    var t = [n(1)].to_vec()
+    lend_list(mut t) |mut t| {
+        t.push(t[0])
+        follow_first(t)
+        first_again(mut t)
+        follow_first(t)
+    }
+}
+
+fn e0520_a_list_with_one_of_an_arena()
+    needs Alloc
+{
+    var t = [n(1)].to_vec()
+    lend_list(mut t) |mut t| {
+        provide Alloc = Arena(4.kib())
+        var u = [t[0]].to_vec()
+        first_again(mut u)
+        one_more(mut u)
+        follow_first(u)
+    }
+}
+
+fn e0520_a_list_with_one_pushed_in_an_arena()
+    needs Alloc
+{
+    var t = [n(1)].to_vec()
+    lend_list(mut t) |mut t| {
+        provide Alloc = Arena(4.kib())
+        var u = [t[0]].to_vec()
+        u.push(n(2))
+        follow_first(u)
+    }
+}
+
+fn a_list_in_an_arena_links_what_it_was_given()
+    needs Alloc
+{
+    var t = [n(1)].to_vec()
+    provide Alloc = Arena(4.kib())
+    var u = [t[0]].to_vec()
+    first_again(mut u)
+    follow_first(u)
+}

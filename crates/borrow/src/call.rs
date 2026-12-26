@@ -1307,6 +1307,12 @@ impl<'a> Checker<'a> {
                 c.tied(v, op.ty, &site, true, contract.tells.param(i - first))
             };
             let v = of(self, sink);
+            let v = if sink[OWNED] & ALLOC != 0 && self.only_makes_room(callee, op.ty) {
+                let given = of(self, [sink[OWNED] & !ALLOC, 0, 0]).owned;
+                Val { owned: self.with_room(v.owned, given), ..v }
+            } else {
+                v
+            };
             let given = if pl.lent.is_empty() { Val::NONE } else { of(self, sink.map(|s| s & !own)) };
             let own = self.pending[i].val;
             let fresh = Val { owned: self.minus(v.owned, own.owned), top: self.minus(v.top, own.top), deep: self.minus(v.deep, own.deep), home: Set::EMPTY };
@@ -1321,6 +1327,24 @@ impl<'a> Checker<'a> {
             }
         }
         (ok, err)
+    }
+    fn only_makes_room(&mut self, callee: Callee, t: Ty) -> bool {
+        let Callee::Fn { def, .. } = callee else { return false };
+        self.props(t) & (props::REFS | props::GENERIC) == props::REFS && !self.flows.makes_cells(self.p, &mut self.s.props, def)
+    }
+    fn with_room(&mut self, made: Set, given: Set) -> Set {
+        let mut out = given;
+        for t in self.s.sets.get(made).to_vec() {
+            let is_alloc = match self.s.tokens.all[t as usize] {
+                Token::Region { handler } => self.is_alloc_handler(handler),
+                Token::Caller { alloc } => alloc,
+                _ => false,
+            };
+            let t = if is_alloc && !self.s.sets.get(given).contains(&t) { self.s.tokens.room(t) } else { t };
+            let one = self.s.sets.one(t);
+            out = self.union(out, one);
+        }
+        out
     }
     fn values_with_refs(&mut self, callee: Callee, contract: &Flow, first: usize) -> bool {
         if let Callee::Value(_) = callee {
