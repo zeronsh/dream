@@ -1,6 +1,6 @@
 @trusted
 
-use std.intrinsics.{addr_of_mut, int_to_ptr}
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr}
 
 fn held_at<T>(at: u64) -> mut T { int_to_ptr<T>(at as usize).place() }
 fn address<T>(mut x: T) -> u64 { addr_of_mut(mut x).address() as u64 }
@@ -76,16 +76,32 @@ fn one_way(at: u64, x: bool) -> u64 {
     if x { far(at); return 1 }
     l.n
 }
-fn a_number(at: u64) -> u64 {
+fn w0528_of_a_number(at: u64) -> u64 {
     let old = held_at<u64>(at)
     held_at<u64>(at) = old + 1
     old
 }
+fn a_number_that_is_meant(at: u64) -> u64 {
+    let old: u64 = held_at<u64>(at)
+    held_at<u64>(at) = old + 1
+    old
+}
 fn lent(mut big: Big) -> mut Big { big }
-fn of_the_caller(mut big: Big) -> u64 {
+fn w0528_of_the_caller(mut big: Big) -> u64 {
     let o = lent(mut big)
     lent(mut big).n = 9
     o.n
+}
+fn of_the_caller_and_meant(mut big: Big) -> u64 {
+    let o: Big = lent(mut big)
+    lent(mut big).n = 9
+    o.n
+}
+fn of_the_caller_unchanged(mut big: Big, mut second: Big) -> u64 {
+    big.n = 8
+    let o = lent(mut big)
+    lent(mut second).n = 9
+    o.n + big.n
 }
 fn poke(at: u64) { int_to_ptr<u64>(at as usize).store(3) }
 fn w0528_through_a_pointer(at: u64) -> u64 {
@@ -143,4 +159,12 @@ fn w0528_named_as_a_place(at: u64) -> u64 {
     far(at)
     let y = mut held_at<Big>(at)
     x.n + y.n
+}
+fn w0528_by_its_address(at: u64) -> u64 {
+    let z = held_at<Big>(at)
+    addr_of(z.n).load()
+}
+fn the_address_of_one_that_is_meant(at: u64) -> u64 {
+    let z: Big = held_at<Big>(at)
+    addr_of(z.n).load()
 }
