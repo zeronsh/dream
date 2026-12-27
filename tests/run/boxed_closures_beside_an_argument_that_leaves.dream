@@ -1,0 +1,92 @@
+use std.alloc.Heap
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that needs a block {n}"
+}
+
+fn call(move f: move fn(usize) -> usize, n: usize) -> usize { f(n) }
+
+fn both(move f: move fn(usize) -> usize, n: usize, move g: move fn(usize) -> usize) -> usize {
+    f(n) + g(n)
+}
+
+fn small(k: usize) -> usize
+    fails usize
+{
+    if k > 5 { fail k }
+    k
+}
+
+fn fails_beside(k: usize) -> usize
+    fails usize
+    needs Alloc
+{
+    let v = text(k)
+    call(move |n| v.len + n, small(k)?)
+}
+
+fn returns_beside(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    call(move |n| v.len + n, if k > 5 { return 0 } else { k })
+}
+
+fn leaves_between(k: usize) -> usize
+    fails usize
+    needs Alloc
+{
+    let (v, w) = (text(k), text(k + 1))
+    both(move |n| v.len + n, small(k)?, move |n| w.len + n)
+}
+
+fn in_a_loop(k: usize) -> usize
+    needs Alloc
+{
+    var sum = 0
+    for i in 0..k {
+        let v = text(i)
+        sum +=
+            call(move |n| v.len + n, if i % 3 == 1 { continue } else if i > 6 { break } else { i })
+    }
+    sum
+}
+
+fn fills_beside(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k)
+    let r = call(move |n| v.len + n, {
+        v = text(k * 1000 + 1000)
+        if k > 5 { return v.len }
+        k
+    })
+    r * 100 + v.len
+}
+
+fn show(n: usize)
+    needs Alloc, Out
+{
+    let a = text(n)
+    let b = text(n + 1)
+    let c = text(n + 2)
+    let d = text(n + 3)
+    Out.println("{n}: {a}, {b}, {c}, {d}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    for k in 4..8usize {
+        let a = fails_beside(k) else { 0 }
+        show(a)
+        show(returns_beside(k))
+        let b = leaves_between(k) else { 1 }
+        show(b)
+        show(in_a_loop(k * 2))
+        show(fills_beside(k))
+    }
+}

@@ -608,15 +608,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::ElseOption { value, block } => self.else_variant(value, 1, block, l, dst),
             ExprKind::ElseResult { value, block } => self.else_variant(value, 0, block, l, dst),
             ExprKind::Closure(id) => {
-                self.tell_given_up(e);
-                if !self.frames[self.fr].alive.is_empty() {
-                    let homes = self.homes_here();
-                    let stays = |l: LocalId| homes.as_ref().as_ref().is_some_and(|h| h.stays_beside_a_closure(l));
-                    body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !stays(c.local) && self.parts_it_took(id, c.local).iter().any(|w| w.is_empty())).collect::<Vec<_>>().into_iter().for_each(|c| self.note_alive(c.local, false));
-                }
-                self.tell_captured_from_elsewhere(id);
-                self.note_used_up(id);
-                body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move).for_each(|c| self.keep_alive(c.local, crate::homes::Presence::Moved));
+                self.note_what_a_closure_takes(e, id);
                 self.copy_for(id);
                 if l.is_owned_fn() {
                     return self.owned_closure(id, l.ty);
@@ -2120,6 +2112,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if l.is_owned_fn()
                     && let ExprKind::Closure(id) = self.kind(a)
                 {
+                    self.note_what_a_closure_takes(a, id);
                     self.copy_for(id);
                     return self.owned_closure(id, l.ty);
                 }
@@ -2132,6 +2125,22 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
+    fn note_what_a_closure_takes(&mut self, e: ExprId, id: ClosureId) {
+        self.tell_given_up(e);
+        let taken: Vec<&Capture> = self.body().closures[id].captures.iter().filter(|c| c.mode == Mode::Move).collect();
+        if !self.frames[self.fr].alive.is_empty() {
+            let homes = self.homes_here();
+            let stays = |l: LocalId| homes.as_ref().as_ref().is_some_and(|h| h.only_looks_at(id, l));
+            for c in taken.iter().filter(|c| !stays(c.local)) {
+                if self.parts_it_took(id, c.local).iter().any(|w| w.is_empty()) {
+                    self.note_alive(c.local, false);
+                }
+            }
+        }
+        self.tell_captured_from_elsewhere(id);
+        self.note_used_up(id);
+        taken.into_iter().for_each(|c| self.keep_alive(c.local, crate::homes::Presence::Moved));
+    }
     fn copy_for(&mut self, id: ClosureId) {
         for &(pat, init) in &self.body().closures[id].copies {
             let l = self.lay_of(init);

@@ -1,0 +1,314 @@
+use std.alloc.{Arena, Heap}
+
+struct Pair { a: String, b: String }
+struct Holds { f: move fn(usize) -> usize }
+trait Counts { fn count(self, n: usize) -> usize }
+struct Named { f: move fn(usize) -> usize }
+impl Counts for Named { fn count(self, n: usize) -> usize { (self.f)(n) } }
+struct Handlers { all: Vec<move fn(usize) -> usize> }
+
+impl Handlers {
+    fn add(mut self, move f: move fn(usize) -> usize, m: usize) -> usize
+        needs Alloc
+    {
+        self.all.push(move f)
+        m
+    }
+    fn run(self, n: usize) -> usize { self.all.iter().fold(0, |s, f| s + f(n)) }
+}
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that needs a block {n}"
+}
+
+fn two(n: usize) -> Pair
+    needs Alloc
+{
+    Pair { a: text(n), b: text(n + 100) }
+}
+
+fn call(move f: move fn(usize) -> usize, n: usize) -> usize { f(n) }
+
+fn both(move f: move fn(usize) -> usize, move g: move fn(usize) -> usize, n: usize) -> usize {
+    f(n) + g(n)
+}
+
+fn lost(move s: String) -> usize { s.len }
+
+fn small(k: usize) -> usize
+    fails usize
+{
+    if k > 7 { fail k }
+    k
+}
+
+fn before_the_let(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    if k > 7 { return 0 }
+    let f: move fn(usize) -> usize = move |n| v.len + n
+    f(k)
+}
+
+fn before_the_call(k: usize) -> usize
+    fails usize
+    needs Alloc
+{
+    let v = text(k)
+    let m = small(k)?
+    call(move |n| v.len + n, m)
+}
+
+fn beside_the_closure(k: usize) -> usize
+    fails usize
+    needs Alloc
+{
+    let v = text(k)
+    let r = call(move |n| v.len + n, small(k)?)
+    r + 1
+}
+
+fn returns_beside_the_closure(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    call(move |n| v.len + n, if k > 7 { return 0 } else { k })
+}
+
+fn after_the_closure(k: usize) -> usize
+    fails usize
+    needs Alloc
+{
+    let v = text(k)
+    let f: move fn(usize) -> usize = move |n| v.len + n
+    f(small(k)?)
+}
+
+fn in_a_loop(k: usize) -> usize
+    needs Alloc
+{
+    var sum = 0
+    for i in 0..k {
+        let v = text(i)
+        if i == 2 || i == 3 { continue }
+        sum += call(move |n| v.len + n, i)
+        let w = text(i)
+        if i == 5 { break }
+        sum += call(move |n| w.len + n, i)
+    }
+    sum
+}
+
+fn several(k: usize) -> usize
+    fails usize
+    needs Alloc
+{
+    let (u, v, w) = (text(k), text(k + 1), text(k + 2))
+    let m = small(k)?
+    let r = call(move |n| u.len + v.len + n, m)
+    r + small(m + 2)? + w.len
+}
+
+fn a_part(k: usize) -> usize
+    needs Alloc
+{
+    let p = two(k)
+    let first = if k % 2 == 0 { lost(move p.a) } else { 0 }
+    if k > 7 { return first }
+    let b = move p.b
+    first + call(move |n| b.len + n, k)
+}
+
+fn the_whole(k: usize) -> usize
+    needs Alloc
+{
+    let p = two(k)
+    if k > 7 { return 0 }
+    call(move |n| p.a.len + p.b.len + n, k)
+}
+
+fn with_a_flag(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k)
+    var sum = 0
+    if k % 2 == 0 {
+        sum += lost(move v)
+        v = text(k + 1)
+    }
+    if k > 7 { return sum }
+    sum += call(move |n| v.len + n, k)
+    v = text(k + 2)
+    sum + v.len
+}
+
+fn in_one_arm(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    match k % 3 {
+        0 => call(move |n| v.len + n, k),
+        1 => v.len,
+        _ => 0,
+    }
+}
+
+fn in_an_if(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    var all: Vec<move fn(usize) -> usize> = []
+    if k > 3 { all.push(move |n| v.len + n) }
+    if all.len > 0 { all[0](1) } else { 0 }
+}
+
+fn either(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    let f: move fn(usize) -> usize = if k > 3 { move |n| v.len + n } else { move |n| n }
+    f(1)
+}
+
+fn on_different_ways(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    var all: Vec<move fn(usize) -> usize> = []
+    if k % 3 == 0 {
+        all.push(move |n| v.len + n)
+    } else if k % 3 == 1 {
+        all.push(move |n| v.len + 2 * n)
+    }
+    all.iter().fold(0, |s, f| s + f(1))
+}
+
+fn by_methods(k: usize) -> usize
+    fails usize
+    needs Alloc
+{
+    var h = Handlers { all: [] }
+    let (v, w) = (text(k), text(k + 1))
+    let m = small(k)?
+    let r = h.add(move |n| v.len + n, m)
+    h.add(move |n| w.len + n, small(k + 1)?) + r + h.run(1)
+}
+
+fn in_literals(k: usize) -> usize
+    needs Alloc
+{
+    let (u, v, w) = (text(k), text(k + 1), text(k + 2))
+    if k > 7 { return 0 }
+    let h = Holds { f: move |n| u.len + n }
+    let all: [move fn(usize) -> usize; 2] = [
+        move |n| v.len + n,
+        if k > 5 { return 0 } else { move |n| n }
+    ]
+    let more: Vec<move fn(usize) -> usize> = [move |n| w.len + n]
+    (h.f)(1) + all[0](2) + more[0](3)
+}
+
+fn two_at_once(k: usize) -> usize
+    fails usize
+    needs Alloc
+{
+    let (v, w) = (text(k), text(k + 1))
+    let m = small(k)?
+    both(move |n| v.len + n, move |n| w.len + n, small(m + 1)?)
+}
+
+fn handed_out(k: usize) -> move fn(usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    if k > 7 { return move |n| n }
+    move |n| v.len + n
+}
+
+fn behind_any(k: usize) -> usize
+    fails usize
+    needs Alloc
+{
+    let v = text(k)
+    let m = small(k)?
+    let b: any Counts = Named { f: move |n| v.len + n }
+    b.count(m)
+}
+
+fn below(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    if k > 7 { return 0 }
+    provide Alloc = Arena {}
+    let w = text(k)
+    if k > 5 { return 1 }
+    call(move |n| w.len + n, k) + v.len
+}
+
+fn closures_in_closures(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    if k > 7 { return 0 }
+    let f: move fn(usize) -> usize = move |n| v.len + n
+    if k > 5 { return 1 }
+    let g: move fn(usize) -> usize = move |n| f(n) + 1
+    g(k)
+}
+
+fn filled_beside(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k)
+    if k > 7 { return 0 }
+    let r = call(move |n| v.len + n, {
+        v = text(k * 1000 + 1000)
+        k
+    })
+    r * 100 + v.len
+}
+
+test "values that a boxed closure takes on some ways" {
+    provide Alloc = Heap {}
+    for k in 0..10usize {
+        let left = k > 7
+        let len = "a text that needs a block {k}".len
+        expect before_the_let(k) == if left { 0 } else { len + k }
+        expect (before_the_call(k) else { 1000 }) == if left { 1000 } else { len + k }
+        if !left {
+            expect (beside_the_closure(k) else { 1000 }) == len + k + 1
+            expect returns_beside_the_closure(k) == len + k
+        }
+        expect (after_the_closure(k) else { 1000 }) == if left { 1000 } else { len + k }
+        expect the_whole(k) == if left { 0 } else { 2 * len + 2 + k }
+        expect in_an_if(k) == if k > 3 { len + 1 } else { 0 }
+        expect either(k) == if k > 3 { len + 1 } else { 1 }
+        expect in_one_arm(k) == [len + k, len, 0][k % 3]
+        expect on_different_ways(k) == [len + 1, len + 2, 0][k % 3]
+        expect (behind_any(k) else { 1000 }) == if left { 1000 } else { len + k }
+        expect handed_out(k)(1) == if left { 1 } else { len + 1 }
+        expect below(k) == if left { 0 } else if k > 5 { 1 } else { 2 * len + k }
+        expect closures_in_closures(k) == if left { 0 } else if k > 5 { 1 } else { len + k + 1 }
+        expect in_literals(k) == if k > 5 { 0 } else { 3 * len + 6 }
+        expect with_a_flag(k) >= if k == 9 { 0 } else { 27 }
+        expect a_part(k) >= if k == 9 { 0 } else { 27 }
+        expect filled_beside(k) == if left { 0 } else { (len + k) * 100 + len + 3 }
+    }
+    expect in_a_loop(1) == 54
+    expect in_a_loop(9) == 204
+}
+
+test "several of them" {
+    provide Alloc = Heap {}
+    for k in 0..10usize {
+        expect (several(k) else { 1000 }) == if k > 5 { 1000 } else { 3 * 27 + 2 * k + 2 }
+        expect k == 7 ||
+            (two_at_once(k) else { 1000 }) == if k > 6 { 1000 } else { 2 * 27 + 2 * k + 2 }
+        expect k == 7 ||
+            (by_methods(k) else { 1000 }) == if k > 6 { 1000 } else { 2 * 27 + 2 * k + 3 }
+    }
+}
