@@ -515,7 +515,8 @@ impl Emitter<'_> {
         {
             let step = 1 << form.log2();
             let is_load = is_load(form);
-            let clash = is_load && (first == t || first == b || b == Reg::SP || self.stored_apart(first_off) || self.stored_apart(off));
+            let waits = !self.small && (b == Reg::SP || self.stored_apart(first_off) || self.stored_apart(off));
+            let clash = is_load && (first == t || first == b || waits);
             let low = off.min(first_off);
             if !clash && (off - first_off).abs() == step && low % step == 0 && (-64..64).contains(&(low / step)) {
                 self.asm.buf.pop();

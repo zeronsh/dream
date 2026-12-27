@@ -661,3 +661,13 @@ fn programs_that_reach_what_random_ones_do_not_are_compiled_for_every_model() {
         }
     }
 }
+#[test]
+fn a_small_program_reads_neighbours_in_pairs_whatever_stored_them() {
+    let text = "func @main(v0: ptr) -> i64 {\nb0:\n  v1 = iconst.i64 7\n  store v1, v0 + 8\n  call @other()\n  v2 = load.i64 v0 + 8\n  v3 = load.i64 v0 + 16\n  v4 = mul v2, v3\n  ret v4\n}\nfunc @other() noinline {\nb0:\n  ret\n}\n";
+    let m = parse_module(text).unwrap();
+    let main = m.find("main").unwrap();
+    for (small, paired) in [(true, true), (false, false)] {
+        let all = text_of(&compile(&m, main, m.bodies[main].as_ref().unwrap(), &Ctx { cpu: Cpu::named("armv8-a").unwrap(), check: true, target: Target::A64_LINUX, small, ..Ctx::default() }));
+        assert_eq!(all.iter().any(|l| l.starts_with("ldp x") && l.contains("#0x8]")), paired, "{all:#?}");
+    }
+}
