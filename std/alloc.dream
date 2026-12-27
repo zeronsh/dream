@@ -2427,6 +2427,7 @@ fn large_at(at: usize) -> Large
 
 const SIZE_CLASSES: usize = 41
 const LARGEST_IN_LISTS: usize = 32768
+pub const LARGEST_TO_ADOPT: usize = LARGEST_IN_LISTS - 64
 const LARGE: usize = 41
 const LARGEST_IN_FIELD: usize = 1048576
 const LONGEST_IN_FIELD: usize = LARGEST_IN_FIELD / PAGE + 1
@@ -2902,7 +2903,18 @@ fn class_within(bytes: usize) -> usize
     min(8 + (top - 7) * 4 + (bytes >> (top - 2) & 3), SIZE_CLASSES - 1)
 }
 
+@cold
+@noinline
+fn not_to_adopt(at: usize, size: usize) {
+    panic("a Heap cannot adopt the {size} bytes at {at} of another: only blocks of up to {LARGEST_TO_ADOPT} bytes lie in lists")
+}
+
 impl Heap {
+    @raw
+    @inline
+    pub fn adopt(mut self, p: ptr<u8>, size: usize) {
+        if size > LARGEST_TO_ADOPT { not_to_adopt(p.address(), size) }
+    }
     @inline
     fn take_block(mut self, class: usize) -> ptr<u8>
         requires class < SIZE_CLASSES
@@ -3984,6 +3996,27 @@ test "lists that grow one after the other lie close together" {
         }
     }
     h.change(|mut h| h.release())
+}
+
+test "a Heap adopts blocks of another that lie in lists, and both end in any order" {
+    for is_first in [false, true] {
+        var (one, two) = (Heap {}, Heap {})
+        for size in [1usize, 24, 353, 4096, LARGEST_TO_ADOPT] {
+            for i in 0..4u8 {
+                let p = one.alloc(size, 8)
+                ptr_set(p, i + 1, size)
+                two.adopt(p, size)
+                two.free(p, size, 8)
+                let q = two.alloc(size, 8)
+                expect q.address() == p.address()
+                ptr_set(q, 9, size)
+                expect one.alloc(size, 8).address() != p.address()
+            }
+        }
+        if is_first { one.release() }
+        two.release()
+        if !is_first { one.release() }
+    }
 }
 
 fn tells_pages() -> bool {

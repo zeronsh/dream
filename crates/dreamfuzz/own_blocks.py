@@ -142,6 +142,14 @@ fn own_give(id: usize, p: usize, size: usize, what: str) {
 }
 
 @noinline
+fn own_adopt(id: usize, p: usize) {
+    let book = own_enter()
+    let place = own_place(book, p)
+    if place.load() == p && place.add(3).load() == 1 && own_lives(book, place.add(1).load()) { place.add(1).store(id) }
+    own_leave(book)
+}
+
+@noinline
 fn own_not_of_a_heap(p: usize, size: usize, what: str) {
     if size == 0 || atomic_load(first_block().add(OWN_BOOK_WORD)) == 0 { return }
     let book = own_enter()
@@ -222,6 +230,8 @@ def std_with_a_book(std, told):
     text = checked(text, "SharedArena", SHARED, "")
     text = once(text, "    fn release(mut self) {\n        while self.large.at != 0 {", "    fn release(mut self) {\n        own_end(self.own)\n        self.own = 0\n        while self.large.at != 0 {", "`Heap.release`")
     text = once(text, "        if self.table.address() == 0 { return }\n        give_all(", "        if self.table.address() == 0 { return }\n        own_end(own_shared(self.table.address()))\n        give_all(", "`SharedArena.release`")
+    adopts = "    pub fn adopt(mut self, p: ptr<u8>, size: usize) {\n"
+    text = once(text, adopts, adopts + "        own_adopt(self.own_id(), p.address())\n", "`Heap.adopt`")
     start = text.index("impl Alloc for Arena {\n")
     part = text[start:]
     for method, size, what in [("grow", "old", "growing "), ("free", "size", "freeing ")]:

@@ -1,6 +1,6 @@
 @trusted
 
-use std.alloc.{Alloc, Arena, Heap, SharedArena}
+use std.alloc.{Alloc, Arena, Heap, LARGEST_TO_ADOPT, SharedArena}
 use std.fmt.{Debug, Display, Fmt}
 use walk.ignore.{Rules, Verdict}
 use std.intrinsics.{
@@ -23,7 +23,7 @@ use std.time.Time
 use std.vec.Vec
 
 const BLOCK_BYTES: usize = 32768
-const MOST_OF_A_REST: usize = BLOCK_BYTES - size_of<Rest>()
+const MOST_OF_A_REST: usize = LARGEST_TO_ADOPT - size_of<Rest>()
 const LONGEST_NAME: usize = 256
 const LONGEST_PLACE: usize = 4096
 const ALONE: usize = 48
@@ -1073,6 +1073,7 @@ impl Worker {
             if atomic_sub(addr_of(node.place().users), 1u32) != 1 { return }
             let next = node.peek().parent
             leave_level(node.peek().level)
+            self.heap.adopt(node.cast<u8>(), 96 + node.peek().name_len as usize + 1)
             self.heap.free(node.cast<u8>(), 96 + node.peek().name_len as usize + 1, 8)
             at = next
         }
@@ -1180,6 +1181,7 @@ impl Worker {
         let rest = at.load()
         let (from, size) = (rest.from as usize, (rest.to - rest.from) as usize)
         int_to_ptr<u8>(self.block + from).copy_from(at.add(1).cast<u8>(), size)
+        self.heap.adopt(at.cast<u8>(), size_of<Rest>() + size)
         self.heap.free(at.cast<u8>(), size_of<Rest>() + size, 8)
         rest
     }

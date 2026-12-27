@@ -152,8 +152,9 @@ fn a_block_that_is_given_to_the_wrong_owner_is_found_at_every_size() {
 #[test]
 fn every_block_goes_back_to_its_own_heap() {
     let folder = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/heaps"));
-    let files: Vec<PathBuf> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|e| e == "dream")).collect();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|e| e == "dream")).collect();
     assert!(files.len() > 90);
+    files.push(folder.join("../../packages/walk/src/walk.dream"));
     let runs: Vec<(&PathBuf, String)> = files.iter().flat_map(|f| modes(&["--debug", "--release"]).into_iter().map(move |m| (f, m))).collect();
     let wrong = dream_base::par::par_map(runs.len(), 1, |i| {
         let ran = with_a_book_of_blocks(&["test", &runs[i].1, "--no-cache", runs[i].0.to_str().unwrap()]);
