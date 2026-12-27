@@ -272,12 +272,45 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.set(alive, now);
         }
     }
+    fn changes(&self, c: ClosureId, l: LocalId) -> bool {
+        self.body().closures[c].captures.iter().any(|q| q.local == l && q.mode == Mode::Mut && !q.ghost)
+    }
+    pub fn follow_what_it_changes(&mut self, c: ClosureId) {
+        if !self.frees_here() && !self.an_outer_alloc_takes_back() || !self.holds_what_owns(c, Mode::Mut) {
+            return;
+        }
+        let homes = self.homes_here();
+        let Some(homes) = homes.as_ref() else { return };
+        for q in self.body().closures[c].captures.iter().filter(|q| q.mode == Mode::Mut && !q.ghost && homes.is_here_when_it_begins(c, q.local)) {
+            self.follow(q.local, true);
+        }
+    }
+    pub fn note_run_elsewhere(&mut self, c: ClosureId) {
+        let f = &self.frames[self.fr];
+        let has_flags = !f.alive.is_empty() || !f.parts.is_empty();
+        if !has_flags && !self.tells_all() || !self.holds_what_owns(c, Mode::Mut) {
+            return;
+        }
+        let homes = self.homes_here();
+        let left: Vec<LocalId> = homes.as_ref().iter().flat_map(|h| h.may_leave_without(c)).map(|u| u.0).filter(|l| self.changes(c, *l)).collect();
+        for l in left {
+            let (span, what, ty) = (self.body().locals[l].span, format!("`{}`", self.body().locals[l].name), self.type_of_local(l));
+            self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, ty));
+        }
+        self.note_ways_used_up(c, true);
+    }
     pub fn note_used_up(&mut self, c: ClosureId) {
+        self.note_ways_used_up(c, false);
+    }
+    fn note_ways_used_up(&mut self, c: ClosureId, is_changed: bool) {
         if self.frames[self.fr].alive.is_empty() && self.frames[self.fr].parts.is_empty() {
             return;
         }
         let homes = self.homes_here();
         for (l, way) in homes.as_ref().iter().flat_map(|h| h.may_leave_without(c)) {
+            if self.changes(c, l) != is_changed {
+                continue;
+            }
             if way.is_empty() {
                 self.note_alive(l, false);
             }
@@ -832,6 +865,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             let b = self.bind_of(l);
             let (mut place, mut lay) = (b.place, b.lay);
+            if way.is_empty() && matches!(lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) {
+                if !self.cx.owns_in_place(lay.ty) {
+                    continue;
+                }
+                if is_ours && !is_seen && self.frees_here() {
+                    out.push((l, vec![], b));
+                } else {
+                    self.beside_an_alloc_that_takes_back(|s| s.tell_closure(l, "it goes into another closure that is used up when it runs"));
+                }
+                continue;
+            }
             if matches!(place, Place::Known(_)) || lay.ty.has(flags::CLOSURE | flags::OPAQUE) {
                 continue;
             }
@@ -1059,6 +1103,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let ExprKind::Closure(id) = self.kind(a.value) else { continue };
             for l in homes.stays_until_over(id) {
                 let b = self.bind_of(l);
+                if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) {
+                    if !self.cx.owns_in_place(b.lay.ty) {
+                        continue;
+                    }
+                    let mut held = vec![];
+                    if self.frees_here() && self.what_a_closure_holds(b.place, &mut held) {
+                        held.into_iter().for_each(|b| _ = self.leave_in(list, b));
+                    } else {
+                        self.tell_closure(l, "it goes into a thread or a task");
+                    }
+                    continue;
+                }
                 if self.cx.owns(b.lay.ty) == Owns::Nothing {
                     continue;
                 }
@@ -1077,12 +1133,29 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
     }
+    fn what_a_closure_holds(&mut self, place: Place, held: &mut Vec<Bind>) -> bool {
+        let Place::Known(k) = place else { return false };
+        let Known::Closure { frame, id, .. } = self.known[k as usize].clone() else { return false };
+        let homes = self.homes_here();
+        let (true, Some(homes)) = (frame == self.fr && self.body().closures[id].moves && !self.is_run_once(id), homes.as_ref()) else { return false };
+        self.body().closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !c.ghost).all(|c| {
+            let b = self.bind_of(c.local);
+            if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) {
+                return !self.cx.owns_in_place(b.lay.ty) || self.what_a_closure_holds(b.place, held);
+            }
+            if self.cx.owns(b.lay.ty) == Owns::Nothing {
+                return true;
+            }
+            held.push(b);
+            !b.lay.ty.has(flags::CLOSURE) && !homes.is_captured_from_elsewhere(id, c.local)
+        })
+    }
     fn may_leave_something(&mut self, c: ClosureId) -> bool {
         let b = self.body();
         b.closures[c].moves
             && b.closures[c].captures.iter().any(|q| {
                 let l = &b.locals[q.local];
-                !l.mutable && self.cx.owns(self.mono(l.ty)) != Owns::Nothing
+                !l.mutable && self.cx.owns_in_place(self.mono(l.ty))
             })
     }
     fn is_scope(&self, o: &Operand) -> bool {

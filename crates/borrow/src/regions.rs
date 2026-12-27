@@ -126,6 +126,7 @@ pub struct Homes {
     blank: BitSet,
     caught: FxHashMap<u32, (Ty, bool)>,
     given_up: Vec<(ExprId, LocalId)>,
+    absent: Vec<(ClosureId, LocalId)>,
     later: BitSet,
     refilled: BitSet,
     used_up: Vec<(ClosureId, LocalId, Vec<u32>)>,
@@ -220,6 +221,14 @@ impl Homes {
     }
     pub fn over_with(&self, c: ClosureId) -> impl Iterator<Item = (LocalId, &Vec<u32>, bool)> {
         self.over_with.iter().filter(move |u| u.0 == c && !self.only_looks_at(c, u.1)).map(|u| (u.1, &u.2, u.3))
+    }
+    pub fn is_here_when_it_begins(&self, c: ClosureId, l: LocalId) -> bool {
+        !self.absent.contains(&(c, l))
+    }
+    pub(crate) fn begins_without(&mut self, c: ClosureId, l: LocalId) {
+        if !self.absent.contains(&(c, l)) {
+            self.absent.push((c, l));
+        }
     }
     pub(crate) fn give_up(&mut self, e: ExprId, l: LocalId) {
         if !self.given_up.contains(&(e, l)) {
@@ -551,14 +560,27 @@ impl Checker<'_> {
     }
     fn shows_nobody(&mut self, c: ClosureId) -> bool {
         let closure = &self.b.closures[c];
-        let holds = |s: &mut Self, t: Ty, more: u32| s.props(t) & (props::SLOTS & !props::O | props::GENERIC | props::RAW | more) != 0 || t.has(flags::CLOSURE | flags::OPAQUE | flags::PARAM | flags::ASSOC);
-        let (cells, runs) = (props::MAY_HOLD_CELLS | props::SHARED, |t: Ty| matches!(t.erase_views().kind(), TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..)));
-        !holds(self, closure.ret, 0)
-            && closure.fails.iter().all(|t| !holds(self, *t, 0))
-            && closure.captures.iter().filter(|q| !q.ghost).all(|q| {
-                let t = self.b.locals[q.local].ty;
-                !runs(t) && if q.mode == Mode::Mut { !holds(self, t, cells) } else { self.props(t) & cells == 0 }
-            })
+        !self.may_show(closure.ret, 0) && closure.fails.iter().all(|t| !self.may_show(*t, 0)) && self.captures_keep_nothing(c, &mut vec![])
+    }
+    fn may_show(&mut self, t: Ty, more: u32) -> bool {
+        self.props(t) & (props::SLOTS & !props::O | props::GENERIC | props::RAW | more) != 0 || t.has(flags::CLOSURE | flags::OPAQUE | flags::PARAM | flags::ASSOC)
+    }
+    fn captures_keep_nothing(&mut self, c: ClosureId, open: &mut Vec<ClosureId>) -> bool {
+        if open.contains(&c) {
+            return false;
+        }
+        open.push(c);
+        let b = self.b;
+        b.closures[c].captures.iter().filter(|q| !q.ghost).all(|q| {
+            const CELLS: u32 = props::MAY_HOLD_CELLS | props::SHARED;
+            let t = b.locals[q.local].ty;
+            match t.erase_views().kind() {
+                TyKind::Closure(d, id, _) if d == self.def => self.captures_keep_nothing(ClosureId(id), open),
+                TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) => false,
+                _ if q.mode == Mode::Mut => !self.may_show(t, CELLS),
+                _ => self.props(t) & CELLS == 0,
+            }
+        })
     }
     pub fn note_used_up(&mut self, c: ClosureId, missing: &[(u32, u32)], over: &[u32]) {
         let shows_nobody = !missing.is_empty() && self.shows_nobody(c);
@@ -567,7 +589,7 @@ impl Checker<'_> {
             if *cell < self.b.locals.raw.len() as u32 && !(path.is_root() && over.contains(cell) && !self.homes.as_ref().unwrap().looked_at.contains(*cell as usize)) {
                 let home = self.s.state.cells[*cell as usize].val.home;
                 let (l, way) = (LocalId(*cell), fields_in(path));
-                let is_ours = shows_nobody && self.is_home(home) && (path.is_root() || path.is_exact() && way.len() == path.steps().count()) && !self.may_write(c, l);
+                let is_ours = shows_nobody && !matches!(self.b.locals[l].ty.kind(), TyKind::Closure(..)) && self.is_home(home) && (path.is_root() || path.is_exact() && way.len() == path.steps().count()) && !self.may_write(c, l);
                 let homes = self.homes.as_mut().unwrap();
                 match homes.over_with.iter_mut().find(|x| (x.0, x.1, &x.2) == (c, l, &way)) {
                     Some(x) => x.3 &= is_ours,
@@ -688,6 +710,14 @@ fn only_reads(b: &Body, e: ExprId, l: LocalId, looks: bool) -> bool {
         ExprKind::Match { scrut, mode: Mode::Read, arms } if !b.arms[arms].iter().any(|a| b.lends(a.pat)) => only_reads(b, scrut, l, true) && b.arms[arms].iter().all(|a| (a.guard.is_none() || only_reads(b, a.guard, l, false)) && only_reads(b, a.body, l, false)),
         ExprKind::For { pat, iter, mode: Mode::Read, ref invariants, body, .. } if !b.lends(pat) => only_reads(b, iter, l, true) && b.expr_lists[*invariants].iter().all(|x| only_reads(b, *x, l, false)) && only_reads(b, body, l, false),
         ExprKind::Closure(c) => !b.closures[c].captures.iter().any(|q| q.local == l),
+        ExprKind::Block { stmts, tail } => {
+            let goes = |s: &Stmt| matches!(s.kind, StmtKind::Let { init, mode: Mode::Move, .. } if init.is_some() && is_field_or_all_of(b, init, l));
+            let mut only = true;
+            for s in &b.stmts[stmts] {
+                order::stmt_children(s, &mut |x| only = only && (goes(s) && is_field_or_all_of(b, x, l) || only_reads(b, x, l, false)));
+            }
+            only && (tail.is_none() || only_reads(b, tail, l, false))
+        }
         ExprKind::Call { callee, args, .. } => {
             let of_callee = if let Callee::Value(f) = callee { only_reads(b, f, l, false) } else { true };
             of_callee && b.args[args].iter().all(|a| a.mode == Mode::Move && is_field_or_all_of(b, a.value, l) || only_reads(b, a.value, l, a.mode == Mode::Read))

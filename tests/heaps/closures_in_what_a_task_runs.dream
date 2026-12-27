@@ -1,0 +1,80 @@
+use std.cores.Cores
+use std.thread.threads
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n} that needs a block of its own"
+}
+
+fn a(k: usize) -> usize
+    needs Alloc, Io
+{
+    let v = text(k);
+    let h = move |n: usize| v.len + n;
+    let t = Io.spawn(move || h(3));
+    Io.wait(move t)
+}
+
+fn b(k: usize) -> usize
+    needs Alloc, Io
+{
+    var v = text(k);
+    let h = move |n: usize| v.len + n;
+    v = text(k + 1);
+    let t = Io.spawn(move || { _ = try Io.yield(); h(3) + v.len });
+    let r = Io.wait(move t);
+    v = text(7);
+    r + v.len
+}
+
+fn c(k: usize) -> usize
+    needs Alloc, Io
+{
+    let v = text(k);
+    let w = text(k + 2);
+    let g = move |n: usize| w.len + n;
+    let h = move |n: usize| v.len + g(n);
+    let t = Io.spawn(move || h(3) + h(4));
+    Io.wait(move t)
+}
+
+fn d(k: usize) -> usize
+    needs Alloc, Io
+{
+    let v = text(k);
+    let h = move |n: usize| v.len + n;
+    Io.scope |mut t| { t.spawn(move || { if h(k) == 0 { panic("no") } }) };
+    k
+}
+
+fn e(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k);
+    let h = move |n: usize| v.len + n;
+    threads(|mut t| { t.start(move || { if h(k) == 0 { panic("no") } }) });
+    k
+}
+
+fn f(k: usize) -> usize
+    needs Alloc, Io
+{
+    let v = text(k);
+    let h = move |n: usize| v.len + n;
+    let t = Io.spawn(move || h(3));
+    Io.wait(move t)
+}
+
+test "a task" { provide Alloc = Heap {}; for k in 0..4usize { let _ = a(k) } }
+test "a task beside a refilled var" { provide Alloc = Heap {}; for k in 0..4usize { let _ = b(k) } }
+test "closures in closures" { provide Alloc = Heap {}; for k in 0..4usize { let _ = c(k) } }
+test "a task of a scope" { provide Alloc = Heap {}; for k in 0..4usize { let _ = d(k) } }
+test "a thread" { provide Alloc = SharedHeap {}; for k in 0..4usize { let _ = e(k) } }
+test "a var that holds a closure" { provide Alloc = Heap {}; for k in 0..4usize { let _ = f(k) } }
+
+test "on cores" {
+    provide Alloc = SharedHeap {};
+    provide Io = Cores.new(3);
+    for k in 0..40usize { let _ = a(k) + b(k) + c(k) + d(k) }
+}

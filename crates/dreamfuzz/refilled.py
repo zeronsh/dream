@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 
+import leaves
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DREAM = os.environ.get("DREAM") or str(ROOT / "target/fastrel/dream")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix="dream-refilled-"))
@@ -631,6 +633,7 @@ def program(seed):
                 sum = f"ended by {e.args[0]}"
             expected.append(f"{k} {i} {sum}")
         calls.append(f"    for i in 0..3u64 {{ match try made{k}(i) {{ Ok(n) => Out.println(\"{k} {{i}} {{n}}\"), Err(Odd(n)) => Out.println(\"{k} {{i}} ended by {{n}}\") }} }}")
+    parts += [f'\ntest "{k}"\n{{\n    provide Alloc = Heap {{}}\n    for i in 0..3u64 {{ match try made{k}(i) {{ Ok(_) => {{}}, Err(_) => {{}} }} }}\n}}\n' for k in range(FUNCTIONS)]
     parts.append("\nfn main() needs Alloc, Out, Io {\n    provide Alloc = Heap {}\n" + "\n".join(calls) + "\n}\n")
     return "".join(parts), "\n".join(expected) + "\n"
 
@@ -652,6 +655,15 @@ def judge(seed):
         if done.returncode or done.stdout != expected:
             wrong = [f"{a!r} instead of {b!r}" for a, b in zip(done.stdout.splitlines(), expected.splitlines()) if a != b]
             return seed, f"failed: {'ends with ' + str(done.returncode) if done.returncode else 'something else'} with {mode}", "\n".join(wrong[:3]) + done.stderr[-300:]
+    ran = subprocess.run([DREAM, "test", "--no-cache", str(path)], capture_output=True, text=True, timeout=120)
+    if ran.returncode:
+        left = leaves.left(ran.stdout + ran.stderr)
+        lines, lines_of = {d["location"]["line"] for d in leaves.said_of(path) if d["code"] == "W0526"}, leaves.reached(text)
+        silent = [f"test {t}: {left[t][0]}" for t in left if not lines & lines_of(t)]
+        if silent or not left:
+            return seed, "failed: memory stays in a heap and nothing says so" if left else "failed: a test ends", "\n".join(silent[:3]) or (ran.stdout + ran.stderr)[-900:]
+        path.unlink()
+        return seed, "right, and memory stays as `check --leaks` says", ""
     path.unlink()
     return seed, "right", ""
 

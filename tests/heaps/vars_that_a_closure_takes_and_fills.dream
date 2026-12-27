@@ -1,0 +1,322 @@
+enum Bad { Odd(usize) }
+struct Two { a: String, b: String }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n} that needs a block of its own"
+}
+
+fn len(s: str) -> usize { s.len }
+
+fn risky(n: usize) -> usize
+    fails Bad
+{
+    if n % 4 == 3 { fail Bad.Odd(n) };
+    n
+}
+
+fn twice(f: once fn(usize) -> usize, n: usize) -> usize {
+    if n > 40 { twice(f, n - 1) } else { f(n % 4) }
+}
+
+fn maybe(f: once fn(usize) -> usize, n: usize) -> usize { if n % 2 == 0 { f(n) } else { 0 } }
+
+fn many(f: fn(usize) -> usize, n: usize) -> usize {
+    if n > 40 { many(f, n - 1) } else { f(n % 4) + f(n % 3) }
+}
+
+fn left_early_or_filled_on_some_ways(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k);
+    let f = |n: usize| {
+        let r = risky(n)?;
+        let lost = move v;
+        let m = len(lost);
+        if n % 2 == 0 { v = text(n) };
+        m + r
+    };
+    let r = f(k) catch { _ => 7 };
+    v = text(1);
+    r + v.len
+}
+
+fn left_early_or_always_filled(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k);
+    let f = |n: usize| {
+        let r = risky(n)?;
+        let lost = move v;
+        let m = len(lost);
+        v = text(n);
+        m + r
+    };
+    let r = f(k) catch { _ => 7 };
+    v = text(1);
+    r + v.len
+}
+
+fn left_after_the_value(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k);
+    let f = |n: usize| {
+        let lost = move v;
+        let m = len(lost);
+        let r = risky(n)?;
+        if n % 2 == 0 { v = text(n) };
+        m + r
+    };
+    let r = f(k) catch { _ => 7 };
+    v = text(1);
+    r + v.len
+}
+
+fn never_assigned_again(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k);
+    let f = |n: usize| {
+        let r = risky(n)?;
+        let lost = move v;
+        let m = len(lost);
+        if n % 2 == 0 { v = text(n) };
+        m + r
+    };
+    let r = f(k) catch { _ => 7 };
+    r
+}
+
+fn beside_a_closure_with_move(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k);
+    var w = text(k);
+    {
+        let h = move |n: usize| len(w) + n;
+        w = text(k + 1);
+        {
+            let f = |n: usize| {
+                let r = risky(n)?;
+                let lost = move v;
+                let m = len(lost);
+                if n % 2 == 0 { v = text(n) };
+                m + r
+            };
+            let _ = f(k) catch { _ => 7 }
+        };
+        v = text(1);
+        let _ = h(3)
+    };
+    v.len + w.len
+}
+
+fn left_by_return(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k);
+    let f = |n: usize| {
+        if n == 3 { return 1 };
+        let lost = move v;
+        let m = len(lost);
+        if n % 2 == 0 { v = text(n) };
+        m
+    };
+    let r = f(k);
+    v = text(1);
+    r + v.len
+}
+
+fn taken_in_a_branch_and_filled_on_some_ways(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k);
+    let f = |n: usize| {
+        if n != 3 {
+            let lost = move v;
+            let m = len(lost);
+            if n % 2 == 0 { v = text(n) };
+            m
+        } else {
+            1
+        }
+    };
+    let r = f(k);
+    v = text(1);
+    r + v.len
+}
+
+fn taken_in_a_branch(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k);
+    let f = |n: usize| { if n != 3 { let lost = move v; len(lost) } else { 1 } };
+    let r = f(k);
+    v = text(1);
+    r + v.len
+}
+
+fn left_by_an_error(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k);
+    let f = |n: usize| { let r = risky(n)?; let lost = move v; len(lost) + r };
+    let r = f(k) catch { _ => 7 };
+    v = text(1);
+    r + v.len
+}
+
+fn handed_to_one_that_may_not_call(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k);
+    let r = maybe(
+        |n: usize| { let lost = move v; let m = len(lost); if n % 4 == 0 { v = text(n) }; m },
+        k
+    );
+    v = text(1);
+    r + v.len
+}
+
+fn handed_to_one_that_calls_again(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k);
+    let r = many(
+        |n: usize| { if n % 2 == 0 { let lost = move v; _ = len(lost) }; v = text(n); n },
+        44 + k
+    );
+    r + v.len
+}
+
+fn a_field_on_some_ways(k: usize) -> usize
+    needs Alloc
+{
+    var v = Two { a: text(k), b: text(k + 1) };
+    let f = |n: usize| {
+        let r = risky(n)?;
+        let lost = move v.a;
+        let m = len(lost);
+        if n % 2 == 0 { v.a = text(n) };
+        m + r
+    };
+    let r = f(k) catch { _ => 7 };
+    v.a = text(1);
+    r + v.a.len + v.b.len
+}
+
+fn called_on_some_ways(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k);
+    let f = |n: usize| { let lost = move v; let m = len(lost); if n % 2 == 0 { v = text(n) }; m };
+    let r = if k > 1 { f(k) } else { 3 };
+    v = text(1);
+    r + v.len
+}
+
+fn made_in_a_loop(k: usize) -> usize
+    needs Alloc
+{
+    var r = 0usize;
+    for i in 0..4usize {
+        var v = text(k);
+        let f = |n: usize| {
+            let lost = move v;
+            let m = len(lost);
+            if n % 2 == 0 { v = text(n) };
+            m
+        };
+        if i == k { continue };
+        r += f(i)
+    };
+    r
+}
+
+fn made_again_in_each_turn(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k);
+    for j in 0..3usize {
+        let f = |n: usize| {
+            let lost = move v;
+            let m = len(lost);
+            if n % 2 == 0 { v = text(n) };
+            m
+        };
+        _ = f(j + k);
+        v = text(j)
+    };
+    v.len
+}
+
+test "left early or filled on some ways" {
+    provide Alloc = Heap {};
+    for k in 0..6usize { let _ = left_early_or_filled_on_some_ways(k) }
+}
+
+test "left early or always filled" {
+    provide Alloc = Heap {};
+    for k in 0..6usize { let _ = left_early_or_always_filled(k) }
+}
+
+test "left after the value" {
+    provide Alloc = Heap {};
+    for k in 0..6usize { let _ = left_after_the_value(k) }
+}
+
+test "never assigned again" {
+    provide Alloc = Heap {};
+    for k in 0..6usize { let _ = never_assigned_again(k) }
+}
+
+test "beside a closure with move" {
+    provide Alloc = Heap {};
+    for k in 0..6usize { let _ = beside_a_closure_with_move(k) }
+}
+
+test "left by return" { provide Alloc = Heap {}; for k in 0..6usize { let _ = left_by_return(k) } }
+
+test "taken in a branch and filled on some ways" {
+    provide Alloc = Heap {};
+    for k in 0..6usize { let _ = taken_in_a_branch_and_filled_on_some_ways(k) }
+}
+
+test "taken in a branch" {
+    provide Alloc = Heap {};
+    for k in 0..6usize { let _ = taken_in_a_branch(k) }
+}
+
+test "left by an error" {
+    provide Alloc = Heap {};
+    for k in 0..6usize { let _ = left_by_an_error(k) }
+}
+
+test "handed to one that may not call" {
+    provide Alloc = Heap {};
+    for k in 0..6usize { let _ = handed_to_one_that_may_not_call(k) }
+}
+
+test "handed to one that calls again" {
+    provide Alloc = Heap {};
+    for k in 0..6usize { let _ = handed_to_one_that_calls_again(k) }
+}
+
+test "a field on some ways" {
+    provide Alloc = Heap {};
+    for k in 0..6usize { let _ = a_field_on_some_ways(k) }
+}
+
+test "called on some ways" {
+    provide Alloc = Heap {};
+    for k in 0..6usize { let _ = called_on_some_ways(k) }
+}
+
+test "made in a loop" { provide Alloc = Heap {}; for k in 0..6usize { let _ = made_in_a_loop(k) } }
+
+test "made again in each turn" {
+    provide Alloc = Heap {};
+    for k in 0..6usize { let _ = made_again_in_each_turn(k) }
+}

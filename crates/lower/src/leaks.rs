@@ -345,6 +345,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         for (_, l) in homes.iter().flat_map(|h| h.given_up()).filter(|g| g.0 == key) {
             let (name, ty) = (self.body().locals[*l].name, self.body().locals[*l].ty);
             let ty = self.mono(ty);
+            if matches!(ty.kind(), TyKind::Closure(d, ..) if d.is_some()) && self.cx.owns_in_place(ty) {
+                self.tell_closure(*l, "it goes into another closure, and it is not certain when that is over");
+                continue;
+            }
             self.tell_kept(self.body().exprs[e].span, &format!("`{name}`"), ty);
         }
     }
@@ -403,15 +407,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn tell_kept_closure(&mut self, l: LocalId, may_run_later: bool) {
         let local = &self.body().locals[l];
         let is_left = matches!(local.kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && self.homes_here().as_ref().as_ref().is_none_or(|h| h.is_left(l));
+        if is_left {
+            self.tell_closure(l, if may_run_later { "it goes into a call that may run it later: a thread, a task, a handler or a function that is not known" } else { "a closure gives back what it owns when it lies in a variable of its own" });
+        }
+    }
+    pub fn tell_closure(&mut self, l: LocalId, why: &str) {
+        let local = &self.body().locals[l];
         let takes_back = match self.current_alloc() {
             Some(record) => self.cx.takes_single_values_back(record),
             None => self.cx.provides_heaps(),
         };
-        if !is_left || !takes_back || self.may_be_lent_an_alloc() || !self.is_of_the_user(self.frames[self.fr].def) {
+        if !takes_back || self.b.dead() || !self.tells_leaks() || self.may_be_lent_an_alloc() || !self.is_of_the_user(self.frames[self.fr].def) {
             return;
         }
         let head = format!("the memory of a closure in `{}` is not given back to the `Heap` before that ends", local.name);
-        crate::told::tell(Diag::warning("W0526", local.span, head).note(if may_run_later { "it goes into a call that may run it later: a thread, a task, a handler or a function that is not known" } else { "a closure gives back what it owns when it lies in a variable of its own" }));
+        crate::told::tell(Diag::warning("W0526", local.span, head).note(why.to_string()));
     }
     fn is_freed_by_hand(&self, l: LocalId) -> bool {
         self.cx.freed_by_hand(self.frames[self.fr].def, self.body()).contains(l.0 as usize)

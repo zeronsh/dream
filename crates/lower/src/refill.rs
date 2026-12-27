@@ -54,6 +54,12 @@ impl Refill<'_> {
     fn is_place(&self, e: ExprId) -> bool {
         matches!(self.b.exprs[e].kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..))
     }
+    fn shows_a_place(&self, mut e: ExprId) -> bool {
+        while let ExprKind::Coerce(Coercion::ArrayToSlice | Coercion::VecToSlice | Coercion::StringToStr, x) = self.b.exprs[e].kind {
+            e = x;
+        }
+        self.is_place(e)
+    }
     fn hand_over(&mut self, l: LocalId) {
         if self.assigned.contains(l.0 as usize) {
             self.moved.insert(l.0 as usize);
@@ -141,10 +147,11 @@ impl Refill<'_> {
             self.hand_over(l);
         }
         match b.exprs[e].kind {
-            ExprKind::Field(x, _) | ExprKind::Len(x) | ExprKind::Is(x, ..) => self.expr(x, self.is_place(x)),
+            ExprKind::Len(x) => self.expr(x, self.shows_a_place(x)),
+            ExprKind::Field(x, _) | ExprKind::Is(x, ..) => self.expr(x, self.is_place(x)),
             ExprKind::Coerce(_, x) => self.expr(x, viewed),
             ExprKind::Index(x, i) => {
-                self.expr(x, self.is_place(x));
+                self.expr(x, self.shows_a_place(x));
                 self.expr(i, false);
             }
             ExprKind::Assign { place, value } => {

@@ -1,0 +1,119 @@
+enum Bad { Odd(usize) }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n} that needs a block of its own"
+}
+
+fn len(s: str) -> usize { s.len }
+fn eat(move s: String) -> usize { s.len }
+fn once_with(f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
+fn later(f: fn(usize) -> usize, n: usize) -> usize { f(n) }
+
+fn risky(n: usize) -> usize
+    fails Bad
+{
+    if n % 4 == 3 { fail Bad.Odd(n) };
+    n
+}
+
+fn a(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k);
+    let h = move |n: usize| len(v) + n;
+    v = text(k + 1);
+    let f = move |n: usize| h(n) + eat(move v);
+    let r = once_with(f, 3);
+    v = text(1);
+    v.len + r
+}
+
+fn b(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k);
+    let w = text(k + 1);
+    let h = move |n: usize| len(v) + n;
+    let f = move |n: usize| h(n) + eat(move w);
+    once_with(f, 3)
+}
+
+fn c(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k);
+    let w = text(k + 1);
+    let h = move |n: usize| len(v) + n;
+    let f = move |n: usize| h(n) + len(w);
+    once_with(f, 3)
+}
+
+fn d(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k);
+    let w = text(k + 1);
+    let h = move |n: usize| len(v) + n;
+    let f = move |n: usize| h(n) + eat(move w);
+    f(3)
+}
+
+fn e(k: usize) -> usize
+    needs Alloc
+    fails Bad
+{
+    let v = text(k);
+    let h = move |n: usize| len(v) + n;
+    later(move |n: usize| h(n) + 1, risky(k)?)
+}
+
+fn g(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k);
+    let w = text(k + 1);
+    let h = move |n: usize| len(v) + n;
+    once_with(move |n: usize| h(n) + eat(move w), 3)
+}
+
+fn i(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k);
+    let w = text(k + 1);
+    let h = move |n: usize| len(v) + n;
+    let f = move |n: usize| if n > 2 { h(n) + eat(move w) } else { 2 };
+    once_with(f, k)
+}
+
+fn j(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k);
+    let h = move |n: usize| len(v) + n;
+    v = text(k + 1);
+    let f = move |n: usize| h(n) + eat(move v);
+    let r = f(3);
+    v = text(1);
+    v.len + r
+}
+
+test "refilled and used up" { provide Alloc = Heap {}; for k in 0..4usize { let _ = a(k) } }
+test "handed on and used up" { provide Alloc = Heap {}; for k in 0..4usize { let _ = b(k) } }
+test "only looks" { provide Alloc = Heap {}; for k in 0..4usize { let _ = c(k) } }
+test "called where it lies" { provide Alloc = Heap {}; for k in 0..4usize { let _ = d(k) } }
+
+test "beside an argument that leaves" {
+    provide Alloc = Heap {};
+    for k in 0..4usize { let _ = e(k) catch { _ => 1 } }
+}
+
+test "made in the argument" { provide Alloc = Heap {}; for k in 0..4usize { let _ = g(k) } }
+test "used up on one way" { provide Alloc = Heap {}; for k in 0..4usize { let _ = i(k) } }
+
+test "refilled and called where it lies" {
+    provide Alloc = Heap {};
+    for k in 0..4usize { let _ = j(k) }
+}

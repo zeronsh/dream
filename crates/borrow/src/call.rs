@@ -1858,6 +1858,9 @@ impl<'a> Checker<'a> {
         let knows_its_caller = given.is_some();
         let is_away = |l: &LocalId| !self.s.state.cells[l.0 as usize].gone.is_empty();
         let away: Vec<LocalId> = if owned || self.homes.is_none() { vec![] } else { closure.captures.iter().map(|q| q.local).filter(is_away).collect() };
+        if let Some(homes) = self.homes.as_mut() {
+            away.iter().for_each(|l| homes.begins_without(c, *l));
+        }
         let mut log = vec![];
         let mut value = Val::NONE;
         let mut error = Val::NONE;

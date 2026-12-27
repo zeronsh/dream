@@ -1222,6 +1222,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (fr, old) = (self.fr, self.frames[frame].env);
         self.go(frame);
         self.frames[frame].env = env;
+        self.note_run_elsewhere(id);
         let body = self.body();
         let c = &body.closures[id];
         let mut fields: Vec<(Place, Lay)> = vec![];
