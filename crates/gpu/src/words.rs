@@ -480,6 +480,13 @@ impl Words<'_> {
                 let bad = match op {
                     CkOp::UAdd => self.cmp(Cc::Ult, r, a.lo),
                     CkOp::USub => self.cmp(Cc::Ult, a.lo, b.lo),
+                    CkOp::UMul | CkOp::SMul if self.b.f.as_iconst(a.lo).or(self.b.f.as_iconst(b.lo)).is_some() => {
+                        let (x, k) = if self.b.f.as_iconst(b.lo).is_some() { (a.lo, b.lo) } else { (b.lo, a.lo) };
+                        let k = self.b.f.as_iconst(k).unwrap() as u32;
+                        let (least, most) = fitting(k, op == CkOp::SMul);
+                        let past = if least == 0 { x } else { self.with(BinOp::Sub, x, least as i64) };
+                        self.is(Cc::Ugt, past, most.wrapping_sub(least) as i64)
+                    }
                     CkOp::UMul => {
                         let hi = self.high_product(a.lo, b.lo);
                         self.is(Cc::Ne, hi, 0)
@@ -819,5 +826,36 @@ impl Words<'_> {
             self.select64(negative, (zero, zero), r)
         };
         self.select64(nan, (zero, zero), r)
+    }
+}
+
+fn fitting(k: u32, signed: bool) -> (u32, u32) {
+    if !signed {
+        return (0, u32::MAX.checked_div(k).unwrap_or(u32::MAX));
+    }
+    let k = k as i32 as i64;
+    if k == 0 {
+        return (i32::MIN as u32, i32::MAX as u32);
+    }
+    let (least, most) = if k > 0 { (i32::MIN as i64 / k, i32::MAX as i64 / k) } else { (-(i32::MAX as i64 / -k), (i32::MAX as i64 + 1) / -k) };
+    (least as i32 as u32, most.min(i32::MAX as i64) as i32 as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fitting;
+
+    #[test]
+    fn a_product_with_a_known_number_fits_where_the_range_says() {
+        let near = |k: i64| (k - 3..=k + 3).map(|k| k as u32);
+        let ks: Vec<u32> = [0, 12, 1 << 16, i32::MAX as i64, u32::MAX as i64, 0x5555_5555, 0xaaaa_aaaa].into_iter().flat_map(near).collect();
+        for &k in &ks {
+            let (low, high) = (fitting(k, false), fitting(k, true));
+            let edges = [low.0, low.1, high.0, high.1].into_iter().flat_map(|k| near(k as i64));
+            for x in edges.chain(ks.iter().copied()) {
+                assert_eq!(x.wrapping_sub(low.0) <= low.1.wrapping_sub(low.0), x.checked_mul(k).is_some(), "{x} {k}");
+                assert_eq!(x.wrapping_sub(high.0) <= high.1.wrapping_sub(high.0), (x as i32).checked_mul(k as i32).is_some(), "{} {}", x as i32, k as i32);
+            }
+        }
     }
 }
