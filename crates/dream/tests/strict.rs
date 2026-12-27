@@ -6,7 +6,7 @@ mod foreign;
 mod groups;
 
 use dream_base::par::par_map_large;
-use foreign::{dream, folder, good, is_skipped, repository};
+use foreign::{as_wide_as, dream, folder, good, is_skipped, repository};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
@@ -33,11 +33,11 @@ fn built(dir: &Path, file: &str, optimized: bool) {
 }
 
 fn ran(dir: &Path, width: &str, optimized: bool) -> (String, String, bool) {
-    let mut program = Command::new(dir.join("program"));
+    let mut program = as_wide_as(dir.join("program"), width);
     if !optimized {
         program.env("STRICT_CARD_WITHOUT_PUSHES", "1");
     }
-    let o = program.current_dir(dir).env("LD_LIBRARY_PATH", &*CARD).env("LP_NATIVE_VECTOR_WIDTH", width).output().unwrap();
+    let o = program.current_dir(dir).env("LD_LIBRARY_PATH", &*CARD).output().unwrap();
     (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned(), o.status.success())
 }
 

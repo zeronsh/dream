@@ -8,7 +8,7 @@ mod groups;
 mod page;
 
 use dream_base::par::par_map_large;
-use foreign::{dream, folder, good, repository};
+use foreign::{as_wide_as, dream, folder, good, on_a_card, repository};
 use std::path::Path;
 use std::process::Command;
 
@@ -27,14 +27,6 @@ fn widths() -> &'static [&'static str] {
     if cfg!(target_os = "macos") { &["the card's"] } else { &["128", "256", "512"] }
 }
 
-fn as_wide_as(program: &Path, width: &str) -> Command {
-    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("made_for_{width}"));
-    std::fs::create_dir_all(&cache).unwrap();
-    let mut program = Command::new(program);
-    program.env("LP_NATIVE_VECTOR_WIDTH", width).env("MESA_SHADER_CACHE_DIR", cache);
-    program
-}
-
 #[test]
 fn groups_do_on_a_card_what_they_do_on_a_processor() {
     let (first, count) = (setting("GROUPS_FIRST", 0), setting("GROUPS_COUNT", 4 * EACH));
@@ -47,7 +39,7 @@ fn groups_do_on_a_card_what_they_do_on_a_processor() {
         good(dream(&dir, &[&["build", "--accept-assume"], mode, &["made.dream", "-o", "program"]].concat()), &format!("groups from {from}"));
         let mut wrong = String::new();
         for width in widths() {
-            let o = as_wide_as(&dir.join("program"), width).current_dir(&dir).output().unwrap();
+            let o = as_wide_as(dir.join("program"), width).current_dir(&dir).output().unwrap();
             let said = String::from_utf8_lossy(&o.stdout).into_owned();
             if said.starts_with("skipped") {
                 println!("{said}");
@@ -109,7 +101,7 @@ fn groups_move_their_items_only_to_starts_that_hold() {
         }
     }
     let said = par_map_large(all.len(), |i| {
-        let o = Command::new(dir.join("starts")).args(all[i].0).env("NO_COLOR", "1").output().unwrap();
+        let o = on_a_card(dir.join("starts")).args(all[i].0).env("NO_COLOR", "1").output().unwrap();
         (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
     });
     for ((way, line), (ended, out, err)) in all.iter().zip(said) {
@@ -143,7 +135,7 @@ fn groups_count_the_digits_of_every_item_once() {
     for mode in [&["-O"][..], &[]] {
         good(dream(&dir, &[&["build", "--accept-assume"], mode, &["tallies.dream", "-o", "tallies"]].concat()), "tallies");
         for (most, ends) in [("300", true), ("301", false)] {
-            let o = Command::new(dir.join("tallies")).arg(most).env("NO_COLOR", "1").output().unwrap();
+            let o = on_a_card(dir.join("tallies")).arg(most).env("NO_COLOR", "1").output().unwrap();
             let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
             if out.starts_with("skipped") {
                 return println!("{out}");

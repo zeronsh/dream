@@ -53,7 +53,7 @@ fn built(name: &str, mode: usize) -> PathBuf {
 }
 
 fn on(program: &Path, server: &str) -> Command {
-    let mut c = Command::new(program);
+    let mut c = on_a_card(program);
     c.env_remove("WAYLAND_DISPLAY").env_remove("XAUTHORITY").env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nowhere").env("DISPLAY", server).current_dir(program.parent().unwrap());
     c
 }
@@ -228,10 +228,10 @@ fn a_window_of_wayland_shows() {
             std::thread::sleep(Duration::from_millis(20));
         }
         par_map(2, 1, |mode| {
-            let mut run = Command::new(built("window", 2 + mode));
+            let mut run = on_a_card(built("window", 2 + mode));
             run.arg("brief").env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nowhere").env("XDG_RUNTIME_DIR", &place).env("WAYLAND_DISPLAY", "dream-test").env_remove("DISPLAY");
             assert!(good(run.output().unwrap(), "a window of Wayland").contains("drawn\n"));
-            let mut run = Command::new(built("frames", 2 + mode));
+            let mut run = on_a_card(built("frames", 2 + mode));
             run.env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nowhere").env("XDG_RUNTIME_DIR", &place).env("WAYLAND_DISPLAY", "dream-test").env_remove("DISPLAY");
             draws_on_when_no_picture_was_free(run);
         });
@@ -256,7 +256,7 @@ fn under_wine(program: &Path, server: &str) -> Command {
     let (fonts, own) = (dir.join("Microsoft/Windows"), format!("set LOCALAPPDATA=Z:{}&&", dir.display()).replace('/', "\\"));
     std::fs::create_dir_all(&fonts).unwrap();
     let _ = std::os::unix::fs::symlink("/usr/share/fonts", fonts.join("Fonts"));
-    let mut c = Command::new("wine");
+    let mut c = on_a_card("wine");
     c.args(["cmd", "/c", &own]).arg(program.file_name().unwrap()).envs([("WINEDEBUG", "-all"), ("VKD3D_CONFIG", "virtual_heaps"), ("DISPLAY", server)]).env_remove("WAYLAND_DISPLAY").current_dir(dir);
     c
 }

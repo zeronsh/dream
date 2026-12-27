@@ -599,7 +599,9 @@ impl Card {
                 c
             }
         };
-        let mut child = start.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let cache = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("made_for_a_card");
+        std::fs::create_dir_all(&cache).unwrap();
+        let mut child = start.env("MESA_SHADER_CACHE_DIR", cache).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let mut one = [0];
         let answered = child.stdout.as_mut().unwrap().read_exact(&mut one).is_ok();
         assert!(answered || which != Engine::Chrome, "Chrome is on this system and did not open the page; why stands above");

@@ -4,7 +4,7 @@
 mod shared;
 
 use dream_base::par::par_map;
-use shared::{dream, folder, good, repository};
+use shared::{dream, folder, good, on_a_card, repository};
 use std::process::Command;
 
 const PROGRAMS: [&str; 35] = ["a_card_beside_what_owns_memory", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing"];
@@ -25,7 +25,7 @@ fn functions_run_on_a_card() {
         }
         let mode: &[&str] = if optimized { &["-O"] } else { &[] };
         good(dream(&dir, &[&["build", "--accept-assume"], mode, &[&file, "-o", "program"]].concat()), &file);
-        let mut run = Command::new(dir.join("program"));
+        let mut run = on_a_card(dir.join("program"));
         run.current_dir(&dir);
         if validates {
             run.env("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation").env("VK_LAYER_VALIDATE_SYNC", "1");
@@ -71,7 +71,7 @@ fn samplers_are_pushed_before_they_are_used() {
     for name in ["shaders", "gpu_frames", "gpu_meshes"] {
         good(dream(&dir, &["build", "--accept-assume", &format!("{name}.dream"), "-o", "program"]), name);
         let told = dir.join(format!("{name}.told"));
-        let mut run = Command::new(dir.join("program"));
+        let mut run = on_a_card(dir.join("program"));
         run.current_dir(&dir).env("VK_ADD_LAYER_PATH", &dir).env("VK_INSTANCE_LAYERS", "VK_LAYER_DREAM_measure").env("MEASURE", &told).env("MEASURE_COUNTS", "1");
         let said = good(run.output().unwrap(), name);
         if said.starts_with("skipped") {
@@ -88,7 +88,7 @@ fn more_groups_than_a_card_starts_are_refused() {
     let dir = folder("card-too-many-groups", &repository().join("tests/foreign/linux"));
     let wanted = |kind: &str| std::fs::read_to_string(dir.join(format!("too_many_groups.{kind}"))).unwrap();
     good(dream(&dir, &["build", "--accept-assume", "too_many_groups.dream", "-o", "program"]), "too_many_groups.dream");
-    let o = Command::new(dir.join("program")).current_dir(&dir).output().unwrap();
+    let o = on_a_card(dir.join("program")).current_dir(&dir).output().unwrap();
     let (said, wrong) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     if said.starts_with("skipped") {
         return println!("too_many_groups: {said}");
@@ -152,7 +152,7 @@ fn runs_in_wine(dir: &std::path::Path, direct3d: &std::path::Path, name: &str) {
             std::fs::copy(direct3d.join(part), dir.join(part)).unwrap();
         }
     }
-    let mut run = Command::new("wine");
+    let mut run = on_a_card("wine");
     run.current_dir(dir).arg(format!("{name}.exe")).env("WINEDEBUG", "-all").env("WINEDLLOVERRIDES", "d3d12,d3d12core=n;mscoree=;mshtml=").env("VKD3D_DEBUG", "none").env("VKD3D_SHADER_CACHE_PATH", "0");
     let o = run.output().unwrap();
     let (said, wrong) = (String::from_utf8_lossy(&o.stdout).replace('\r', ""), String::from_utf8_lossy(&o.stderr));

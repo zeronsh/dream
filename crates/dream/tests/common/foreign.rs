@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -29,6 +30,21 @@ pub fn folder(name: &str, from: &Path) -> PathBuf {
         std::fs::copy(&e, dir.join(e.file_name().unwrap())).unwrap();
     }
     dir
+}
+fn draws(program: impl AsRef<OsStr>, made_for: &str) -> Command {
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join(made_for);
+    std::fs::create_dir_all(&cache).unwrap();
+    let mut c = Command::new(program);
+    c.env("MESA_SHADER_CACHE_DIR", cache);
+    c
+}
+pub fn on_a_card(program: impl AsRef<OsStr>) -> Command {
+    draws(program, "made_for_a_card")
+}
+pub fn as_wide_as(program: impl AsRef<OsStr>, width: &str) -> Command {
+    let mut c = draws(program, &format!("made_for_{width}"));
+    c.env("LP_NATIVE_VECTOR_WIDTH", width);
+    c
 }
 pub fn run(program: &str, args: &[&str], dir: &Path) -> Output {
     Command::new(program).args(args).current_dir(dir).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").output().unwrap_or_else(|e| panic!("cannot run {program} {args:?} in {}: {e}", dir.display()))
