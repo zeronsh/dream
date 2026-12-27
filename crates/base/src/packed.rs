@@ -65,8 +65,47 @@ impl Packer {
     }
 }
 
-const WIDE_PLAIN: usize = 8;
-const WIDE_COPY: usize = 4;
+const LONG: usize = 16;
+const WIDE: usize = 8;
+
+#[inline(always)]
+unsafe fn copy_wide(source: *const u32, target: *mut u32, len: usize) {
+    unsafe {
+        target.copy_from_nonoverlapping(source, WIDE);
+        let mut done = WIDE;
+        while done < len {
+            target.add(done).copy_from_nonoverlapping(source.add(done), WIDE);
+            done += WIDE;
+        }
+    }
+}
+#[inline(always)]
+unsafe fn copy_apart(source: *const u32, target: *mut u32, len: usize) {
+    unsafe { if len > LONG { target.copy_from_nonoverlapping(source, len) } else { copy_wide(source, target, len) } }
+}
+#[inline(always)]
+unsafe fn repeat(target: *mut u32, back: usize, len: usize) {
+    unsafe {
+        let source = target.sub(back);
+        match back {
+            1 | 2 => {
+                let two = *source as u64 | (*source.add(back - 1) as u64) << 32;
+                for done in (0..len).step_by(WIDE) {
+                    target.add(done).cast::<[u64; WIDE / 2]>().write_unaligned([two; WIDE / 2]);
+                }
+            }
+            3 => (0..len).for_each(|i| *target.add(i) = *source.add(i)),
+            4..WIDE => {
+                target.copy_from_nonoverlapping(source, WIDE / 2);
+                target.add(WIDE / 2).copy_from_nonoverlapping(source.add(WIDE / 2), WIDE / 2);
+                if len > WIDE {
+                    copy_wide(target.add(WIDE).sub(2 * back), target.add(WIDE), len - WIDE);
+                }
+            }
+            _ => copy_wide(source, target, len),
+        }
+    }
+}
 
 pub fn unpack(packed: &[u32], out: &mut Block) -> bool {
     if packed.is_empty() {
@@ -79,37 +118,26 @@ pub fn unpack(packed: &[u32], out: &mut Block) -> bool {
     }
     let (mut from, mut to) = (0, 0);
     while let Some(&word) = packed.get(from) {
-        from += 1;
         let (plain, len, back) = ((word & 255) as usize, (word >> 8 & 255) as usize, (word >> 16) as usize);
-        let has_copy = len > 0;
-        if from + plain > packed.len() || to + plain + len > WORDS || has_copy && (back == 0 || back > to + plain) {
+        let [read, copied] = [from + 1 + plain, to + plain];
+        let is_roomy = read + WIDE <= packed.len() && copied + len + WIDE <= WORDS;
+        if !is_roomy && (read > packed.len() || copied + len > WORDS) || len > 0 && back.wrapping_sub(1) >= copied {
             return false;
         }
         unsafe {
-            let is_wide = plain <= WIDE_PLAIN && from + WIDE_PLAIN <= packed.len() && to + WIDE_PLAIN <= WORDS;
-            let (source, target) = (packed.as_ptr().add(from), out.as_mut_ptr().add(to));
-            if is_wide {
-                target.copy_from_nonoverlapping(source, WIDE_PLAIN);
+            let (plain_at, start) = (packed.as_ptr().add(from + 1), out.as_mut_ptr());
+            let target = start.add(copied);
+            if is_roomy {
+                copy_apart(plain_at, start.add(to), plain);
+                if len > 0 {
+                    if back >= len.max(WIDE) { copy_apart(target.sub(back), target, len) } else { repeat(target, back, len) }
+                }
             } else {
-                target.copy_from_nonoverlapping(source, plain);
+                start.add(to).copy_from_nonoverlapping(plain_at, plain);
+                (0..len).for_each(|i| *target.add(i) = *target.add(i).sub(back));
             }
-            from += plain;
-            to += plain;
-            if !has_copy {
-                continue;
-            }
-            let target = out.as_mut_ptr().add(to);
-            let source = target.sub(back);
-            if back >= WIDE_COPY && to + len + WIDE_COPY <= WORDS {
-                (0..len).step_by(WIDE_COPY).for_each(|i| target.add(i).copy_from_nonoverlapping(source.add(i), WIDE_COPY));
-            } else if back < 3 && to + len + WIDE_COPY <= WORDS {
-                let again = [*source, *source.add(back - 1), *source, *source.add(back - 1)];
-                (0..len).step_by(WIDE_COPY).for_each(|i| target.add(i).copy_from_nonoverlapping(again.as_ptr(), WIDE_COPY));
-            } else {
-                (0..len).for_each(|i| *target.add(i) = *source.add(i));
-            }
-            to += len;
         }
+        (from, to) = (read, copied + len);
     }
     to == WORDS
 }
@@ -168,5 +196,57 @@ mod tests {
             }
             unpack(&damaged, &mut block);
         }
+    }
+
+    fn word_by_word(packed: &[u32], out: &mut Block) -> bool {
+        let (mut from, mut to) = (0, 0);
+        while from < packed.len() {
+            let [plain, len, back] = [packed[from] & 255, packed[from] >> 8 & 255, packed[from] >> 16].map(|x| x as usize);
+            from += 1;
+            if from + plain > packed.len() || to + plain + len > WORDS || len > 0 && (back == 0 || back > to + plain) {
+                return false;
+            }
+            for _ in 0..plain {
+                (out[to], from, to) = (packed[from], from + 1, to + 1);
+            }
+            for _ in 0..len {
+                (out[to], to) = (out[to - back], to + 1);
+            }
+        }
+        to == WORDS
+    }
+
+    #[test]
+    fn a_block_is_unpacked_as_word_by_word() {
+        let mut x = 11;
+        let (mut wide, mut slow) = (Box::new([0; WORDS]), Box::new([0; WORDS]));
+        let mut whole = 0;
+        for round in 0..3000 {
+            let (mut packed, mut to) = (Vec::new(), 0);
+            while to < WORDS {
+                let most = [1, 9, 40, MOST][random(&mut x) as usize % 4];
+                let plain = (random(&mut x) as usize % (most + 1)).min(WORDS - to);
+                let reach = (to + plain).min([3, 8, 20, 65535][random(&mut x) as usize % 4]);
+                let len = if reach == 0 { 0 } else { (random(&mut x) as usize % (most + 1)).min(WORDS - to - plain) };
+                let back = if len == 0 { 0 } else { 1 + random(&mut x) as usize % reach };
+                packed.push((plain | len << 8 | back << 16) as u32);
+                packed.extend((0..plain).map(|_| random(&mut x)));
+                to += plain + len;
+            }
+            if packed.len() == WORDS {
+                continue;
+            }
+            if round % 3 == 0 {
+                let at = random(&mut x) as usize % packed.len();
+                packed[at] ^= 1 << (random(&mut x) % 32);
+            }
+            let same = unpack(&packed, &mut wide);
+            assert_eq!(same, word_by_word(&packed, &mut slow), "round {round}");
+            if same {
+                whole += 1;
+                assert!(wide == slow, "round {round}");
+            }
+        }
+        assert!(whole > 2000, "{whole}");
     }
 }
