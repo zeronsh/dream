@@ -114,7 +114,7 @@ pub struct Bind {
 #[derive(Clone, Debug)]
 pub enum Known {
     Closure { frame: usize, id: ClosureId, env: u32, ty: Ty },
-    Iter { def: DefId, args: Tys, params: Vec<(Bind, Mode)>, env: u32, ours: Option<(usize, u32)>, lent: Option<EnvNode> },
+    Iter { def: DefId, args: Tys, params: Vec<(Bind, Mode)>, env: u32, ours: Option<(usize, u32)>, lent: Option<EnvNode>, near: Option<EnvNode> },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -299,6 +299,7 @@ pub struct Fx<'a, 'c> {
     pub looks_ahead: bool,
     pub lending: bool,
     pub lent_to_a_generator: Option<EnvNode>,
+    pub near_a_generator: Option<EnvNode>,
     pub lent: Vec<(usize, ExprId)>,
     pub texts: Vec<(usize, ExprId)>,
     pub takes_apart: Option<(usize, ExprId)>,
@@ -360,6 +361,7 @@ where
             looks_ahead: false,
             lending: false,
             lent_to_a_generator: None,
+            near_a_generator: None,
             lent: vec![],
             texts: vec![],
             takes_apart: None,
