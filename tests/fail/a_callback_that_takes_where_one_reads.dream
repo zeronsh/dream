@@ -1,0 +1,47 @@
+struct Rule {
+    weight: move fn(u32) -> u32
+}
+
+fn read(s: String, f: fn(String) -> usize) -> usize {
+    f(s)
+}
+
+fn takes(s: String, f: fn(move String) -> usize) -> usize {
+    read(s, f)
+}
+
+fn changes(l: [u32], f: fn(mut u32) -> u32) -> u32 {
+    l.iter().map(f).sum()
+}
+
+fn of_texts(l: [u32], f: fn(str) -> u32) -> u32 {
+    l.iter().map(f).sum()
+}
+
+fn once_for_all(l: [u32], f: once fn(u32) -> u32) -> u32 {
+    l.iter().map(f).sum()
+}
+
+fn ruled(l: [u32], k: u32) -> Iter<u32> from l
+    needs Alloc
+{
+    let r = Rule { weight: move |n| n + k }
+    l.iter().map(r.weight)
+}
+
+fn over(l: [u32], f: fn(u32) -> str) -> Iter<str> from (l, f) {
+    l.iter().map(f)
+}
+
+fn kept(l: [u32]) -> usize
+    needs Alloc
+{
+    var last = "none"
+    {
+        let own: String = "of its own {l.len}"
+        for x in over(l, |n| own[..]) { last = x }
+    }
+    last.len
+}
+
+fn main() {}

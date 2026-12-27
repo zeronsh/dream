@@ -1,0 +1,60 @@
+error[E0200]: expected `fn(String) -> usize`, found `fn(move String) -> usize`
+  --> tests/fail/a_callback_that_takes_where_one_reads.dream:10:13
+   |
+10 |     read(s, f)
+   |             ^
+
+error[E0200]: expected `fn(move u32) -> _`, found `fn(mut u32) -> u32`
+  --> tests/fail/a_callback_that_takes_where_one_reads.dream:14:18
+   |
+14 |     l.iter().map(f).sum()
+   |                  ^
+
+error[E0200]: expected `fn(move u32) -> u32`, found `fn(str) -> u32`
+  --> tests/fail/a_callback_that_takes_where_one_reads.dream:18:18
+   |
+18 |     l.iter().map(f).sum()
+   |                  ^
+
+error[E0500]: this closure moves `f`, which it captured, so its next run would find nothing
+  --> tests/fail/a_callback_that_takes_where_one_reads.dream:22:18
+   |
+21 | fn once_for_all(l: [u32], f: once fn(u32) -> u32) -> u32 {
+   |                           - captured from here
+22 |     l.iter().map(f).sum()
+   |                  ^
+   = it is expected to run any number of times here: copy what it needs inside the closure, or take a `once fn`
+
+error[E0504]: the result would point into `r.weight`, which ends here
+  --> tests/fail/a_callback_that_takes_where_one_reads.dream:29:5
+   |
+28 |     let r = Rule { weight: move |n| n + k }
+   |         - local variable
+29 |     l.iter().map(r.weight)
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   |                  |
+   |                  borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+warning[W0523]: the result never holds a view of `l`
+  --> tests/fail/a_callback_that_takes_where_one_reads.dream:32:51
+   |
+32 | fn over(l: [u32], f: fn(u32) -> str) -> Iter<str> from (l, f) {
+   |                                                   ^^^^^^^^^^^
+   = callers have to keep what `from` lists unchanged as long as they use the result
+   = try: fn over(l: [u32], f: fn(u32) -> str) -> Iter<str> from f {
+
+error[E0502]: `last` points into memory that no longer exists
+  --> tests/fail/a_callback_that_takes_where_one_reads.dream:44:5
+   |
+42 |         for x in over(l, |n| own[..]) { last = x }
+   |         ------------------------------------------
+   |         |                    |
+   |         |                    `last` points into `own` since here
+   |         `own` ends with this block
+43 |     }
+44 |     last.len
+   |     ^^^^
+   = name the value that it shows outside of this block, or make `last` a `String` and keep a copy in it (`.to_string()`)
+
+6 errors, 1 warning; `dream explain E0200` tells more

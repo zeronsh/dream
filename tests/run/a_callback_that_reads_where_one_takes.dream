@@ -1,0 +1,88 @@
+use std.alloc.Heap
+
+struct Rule {
+    name: str
+    weight: move fn(u32) -> u32
+}
+
+struct Item {
+    n: u32
+}
+
+enum Bad {
+    Big(u32)
+}
+
+fn total(l: [u32], f: fn(u32) -> u32) -> u32 {
+    l.iter().map(f).sum()
+}
+
+fn over<T, U>(l: [T], f: fn(T) -> U) -> Iter<U> from (l, f) {
+    l.iter().map(f)
+}
+
+fn lengths(l: [String], f: fn(str) -> usize) -> usize {
+    l.iter().map(f).sum()
+}
+
+fn ruled(r: Rule, l: [u32]) -> Iter<u32> from (r, l) {
+    l.iter().map(r.weight)
+}
+
+fn plus(n: u32) -> u32 {
+    n + 1
+}
+
+fn minus(n: u32) -> u32 {
+    n - 1
+}
+
+fn picked(up: bool) -> static fn(u32) -> u32 {
+    if up { plus } else { minus }
+}
+
+fn tried(l: [u32], f: fn(u32) -> u32 fails Bad) -> u32
+    fails Bad
+{
+    var s = 0u32
+    for x in l.iter().map(f)? { s += x }
+    s
+}
+
+fn eaten(f: fn(move String) -> usize) -> usize
+    needs Alloc
+{
+    f("a text of its own {1u32}")
+}
+
+fn read(f: fn(String) -> usize) -> usize
+    needs Alloc
+{
+    eaten(f) + eaten(f)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let k = 3u32
+    Out.println("{total([1, 2, 9], |n| n * k)}")
+    for x in over(["one", "three"], |s| s.len) { Out.println("{x}") }
+    for x in over([Item { n: 4 }, Item { n: 5 }], |i| i.n + k) { Out.println("{x}") }
+    Out.println("{lengths(["ab {k}", "c {k}"], |s| s.len)}")
+    let r = Rule { name: "thrice", weight: move |n| n * k }
+    for x in ruled(r, [1, 2]) { Out.println("{r.name} {x}") }
+    let f = picked(false)
+    for x in (5..7u32).map(f) { Out.println("{x}") }
+    let g = |n: u32| n + k
+    for x in (0..2u32).map(g) { Out.println("{x}") }
+    for x in (0..2u32).map(g) { Out.println("{x}") }
+    for big in [9u32, 1] {
+        let s = tried([1, 2], |n| {
+            if n > big { fail Bad.Big(n) }
+            n
+        }) catch { Bad.Big(n) => 100 + n }
+        Out.println("{s}")
+    }
+    Out.println("{read(|s| s.len)}")
+}

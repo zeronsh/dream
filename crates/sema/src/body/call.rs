@@ -916,7 +916,7 @@ impl<'a> Fcx<'a> {
             TyKind::View(x) if matches!(x.kind(), TyKind::Fn(_)) => x,
             _ => t,
         };
-        let Some((params, ret, needs, mut fails)) = self.callable(seen) else {
+        let Some((params, ret, needs, fails)) = self.callable(seen) else {
             let d = Diag::error("E0204", self.span_of(f), format!("{} is not a function", self.quoted(t)));
             let listed = matches!(self.body.exprs[f].kind, ExprKind::Tuple(_));
             self.diags.push(if listed { d.note("two tuples in a row need a `,` between them") } else { d });
@@ -944,7 +944,10 @@ impl<'a> Fcx<'a> {
             let value = self.argument(*g, *m, *t, false);
             out.push(Arg { mode: *m, value });
         }
-        let args = self.body.args.extend(out);
+        self.call_of_value(f, out, ret, fails, span)
+    }
+    fn call_of_value(&mut self, f: ExprId, given: Vec<Arg>, ret: Ty, mut fails: Vec<Ty>, span: Span) -> ExprId {
+        let args = self.body.args.extend(given);
         fails.iter_mut().for_each(|f| *f = self.errors_in(*f));
         let mut flat = vec![];
         for f in fails {
@@ -1087,7 +1090,7 @@ impl<'a> Fcx<'a> {
             }
             _ => match self.function_value(e) {
                 Some(f) => self.eta(f, None, ft, span),
-                None => self.expr(e, NO),
+                None => self.callback_value(e, ft, span),
             },
         };
         let t = self.shallow_ty(v);
@@ -1181,18 +1184,58 @@ impl<'a> Fcx<'a> {
         }
     }
     pub fn eta(&mut self, f: Value, inst: Option<Vec<Ty>>, ft: &'static FnTy, span: Span) -> ExprId {
-        let before = self.diags.len();
-        let id = self.begin_closure(ft.kind, ft.kind == FnKind::Owned);
-        let mut params = vec![];
-        let mut ids = vec![];
-        for (m, t) in ft.params {
-            let local = self.local(sym::EMPTY, *t, false, LocalKind::Param(*m), span);
-            params.push(ClosureParam { mode: *m, local, pat: PatId::NONE });
-            ids.push(self.push(ExprKind::Local(local), *t, span));
+        self.eta_by(ft, span, |c, ids| c.called_by_eta(f, inst, ft, ids, span))
+    }
+    fn eta_of_a_value(&mut self, e: ast::ExprId, ft: &'static FnTy, span: Span) -> ExprId {
+        self.eta_by(ft, span, |c, ids| {
+            let f = c.expr(e, NO);
+            let t = c.shallow_ty(f);
+            let Some((params, ret, needs, fails)) = c.callable(c.behind_a_view(t)) else { return c.error(span) };
+            for s in needs {
+                c.use_service(s, span, None);
+            }
+            let given: Vec<Arg> = ids.into_iter().zip(params).map(|(v, (mode, t))| Arg { mode, value: if mode == Mode::Read { c.read_as(v, t) } else { c.coerce(v, t) } }).collect();
+            c.call_of_value(f, given, ret, fails, span)
+        })
+    }
+    fn callback_value(&mut self, e: ast::ExprId, ft: &'static FnTy, span: Span) -> ExprId {
+        let v = self.expr(e, NO);
+        let t = self.behind_a_view(self.shallow_ty(v));
+        match self.callable(t) {
+            Some((takes, ..)) if self.only_hands_over_otherwise(e, &takes, ft) => {
+                let before = self.diags.len();
+                let made = self.eta_of_a_value(e, ft, span);
+                if self.diags[before..].iter().any(|d| d.code == "E0200") {
+                    self.diags.truncate(before);
+                    return v;
+                }
+                made
+            }
+            _ => v,
         }
-        self.body.closures[id].from = ft.from.to_vec();
-        self.enter_closure(id, ft, ft.ret);
-        let v = match f {
+    }
+    fn behind_a_view(&self, t: Ty) -> Ty {
+        match t.kind() {
+            TyKind::View(x) => self.s.infer.shallow(x),
+            _ => t,
+        }
+    }
+    fn only_hands_over_otherwise(&self, e: ast::ExprId, takes: &[(Mode, Ty)], ft: &FnTy) -> bool {
+        let is_seen = |t: Ty| matches!(self.s.infer.shallow(t).kind(), TyKind::View(_));
+        let shows = |(a, b): (&(Mode, Ty), &(Mode, Ty))| a.0 == Mode::Read && (b.0 == Mode::Move || b.0 == Mode::Read && is_seen(b.1) && !is_seen(a.1));
+        let fits = |x: (&(Mode, Ty), &(Mode, Ty))| x.0.0 == x.1.0 || shows(x);
+        let pairs = || takes.iter().zip(ft.params);
+        ft.kind != FnKind::Owned && takes.len() == ft.params.len() && pairs().all(fits) && pairs().any(shows) && self.names_a_value(e)
+    }
+    fn names_a_value(&self, e: ast::ExprId) -> bool {
+        match self.ast.exprs[e].kind {
+            ast::ExprKind::Path(p) => self.ast.single_ident(p).is_some(),
+            ast::ExprKind::Field(b, _) => self.names_a_value(b),
+            _ => false,
+        }
+    }
+    fn called_by_eta(&mut self, f: Value, inst: Option<Vec<Ty>>, ft: &'static FnTy, mut ids: Vec<ExprId>, span: Span) -> ExprId {
+        match f {
             Value::Fn(d) => {
                 let sig = &self.cx.p.fns[&d];
                 let inst = inst.unwrap_or_else(|| self.fresh_args(&sig.generics));
@@ -1243,7 +1286,21 @@ impl<'a> Fcx<'a> {
                 }
             }
             _ => self.error(span),
-        };
+        }
+    }
+    fn eta_by(&mut self, ft: &'static FnTy, span: Span, call: impl FnOnce(&mut Self, Vec<ExprId>) -> ExprId) -> ExprId {
+        let before = self.diags.len();
+        let id = self.begin_closure(ft.kind, ft.kind == FnKind::Owned);
+        let mut params = vec![];
+        let mut ids = vec![];
+        for (m, t) in ft.params {
+            let local = self.local(sym::EMPTY, *t, false, LocalKind::Param(*m), span);
+            params.push(ClosureParam { mode: *m, local, pat: PatId::NONE });
+            ids.push(self.push(ExprKind::Local(local), *t, span));
+        }
+        self.body.closures[id].from = ft.from.to_vec();
+        self.enter_closure(id, ft, ft.ret);
+        let v = call(self, ids);
         let v = match self.fails_of(v) {
             Some(set) => self.propagate(v, set, span),
             None => v,
