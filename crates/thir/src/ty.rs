@@ -643,7 +643,10 @@ impl Ty {
             TyKind::Adt(d, ts) | TyKind::Service(d, ts) => app(d, ts),
             TyKind::Any(ts) => Ty::display_any(ts, name),
             TyKind::Closure(d, i, _) => format!("closure#{i} in {}", name.name(d)),
-            TyKind::Opaque(d, ts) => format!("Iter from {}", app(d, ts)),
+            TyKind::Opaque(d, ts) => {
+                let own: Vec<Ty> = ts.iter().copied().filter(|t| !matches!(t.kind(), TyKind::Service(..))).collect();
+                format!("Iter from {}", app(d, intern_tys(&own)))
+            }
             TyKind::MutRef(t) => format!("mut {}", t.display(name)),
             TyKind::View(t) => format!("view {}", t.display(name)),
             TyKind::Ptr(t) => format!("ptr<{}>", t.display(name)),

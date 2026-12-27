@@ -9,5 +9,6 @@ error[E0900]: keeping iterators of one function as values under different handle
    |
 16 |     var kept = Numbers.all().map(|n| n + 1)
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = one place holds iterators of one handler: loop over each of them where it is made, or collect their items into a `Vec`
 
 2 errors; `dream explain E0900` tells more

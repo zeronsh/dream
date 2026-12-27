@@ -1,0 +1,70 @@
+use std.alloc.Arena
+use std.alloc.Heap
+
+service Count { fn next() -> usize }
+struct Up { n: usize }
+impl Count for Up { fn next(mut self) -> usize { self.n += 1; self.n } }
+struct Two { n: usize }
+impl Count for Two { fn next(mut self) -> usize { self.n += 10; self.n } }
+
+fn counted(n: usize) -> Iter<String>
+    needs Count, Alloc
+{
+    for i in 0..n { yield "{i}:{Count.next()}".to_string() }
+}
+
+struct Holds<I> { it: I, n: usize }
+
+fn gives(n: usize) -> Iter<String>
+    needs Alloc
+{
+    for i in 0..n { yield "g{i}".to_string() }
+}
+
+fn told(move all: Iter<String>) -> String
+    needs Alloc
+{
+    var out = String.new()
+    for x in all { out.push_str(x); out.push(' ') }
+    out
+}
+
+fn work()
+    needs Alloc, Out
+{
+    provide Count = Up { n: 0 }
+    let a = counted(2)
+    let h = Holds { it: counted(3).map(|s| "{s}!".to_string()), n: 1 }
+    {
+        provide Count = Two { n: 5 }
+        let b = counted(2)
+        let g = Holds { it: counted(3).map(|s| "{s}!".to_string()), n: 1 }
+        {
+            provide Alloc = Arena {}
+            let c = counted(1)
+            var all = [counted(2), counted(1)]
+            for x in mut all { while x.next() is Some(t) { Out.println(t) } }
+            Out.println(told(move c))
+        }
+        Out.println("{told(move b)}{told(move g.it)}")
+    }
+    let late = [1usize, 2].iter().flat_map(|n| gives(n))
+    {
+        provide Alloc = Arena {}
+        let inner = [2usize, 2].iter().flat_map(|n| gives(n))
+        let a = gives(2)
+        Out.println("{gives(2).count()} {told(move inner)}{told(move a)}")
+    }
+    let b = gives(1)
+    for x in late { Out.println(x) }
+    Out.println(told(move b))
+    let k = || counted(1)
+    Out.println("{told(k())}{told(move a)}{told(move h.it)}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    work()
+}

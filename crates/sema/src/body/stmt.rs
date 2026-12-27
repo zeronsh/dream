@@ -65,7 +65,7 @@ impl<'a> Fcx<'a> {
             }
         }
         self.unbind(mark);
-        self.services.truncate(services);
+        self.leave_services(services);
         let ty = if diverges {
             Ty::NEVER
         } else if end.is_some() {
@@ -349,6 +349,7 @@ impl<'a> Fcx<'a> {
         let vspan = self.span_of(v);
         let handler = self.local(sym::EMPTY, t, true, LocalKind::Var, vspan);
         let TyKind::Service(d, args) = s.kind() else { return None };
+        let mut stands_alone = false;
         if t != Ty::ERROR {
             match self.select(t, TraitRef { def: d, args }) {
                 Sel::Impl(im, iargs) => {
@@ -365,6 +366,7 @@ impl<'a> Fcx<'a> {
                     }
                     let mut methods: Vec<DefId> = self.cx.p.impls[&im].methods.values().copied().collect();
                     methods.sort();
+                    stands_alone = releases.is_empty();
                     for m in methods {
                         let Some(sig) = self.cx.p.fns.get(&m) else { continue };
                         let declared = self.cx.p.services[&d].methods.iter().find(|x| x.0 == self.cx.p.defs[m].name);
@@ -372,6 +374,7 @@ impl<'a> Fcx<'a> {
                         for n in &sig.needs {
                             let n = n.subst(&iargs);
                             if !by_caller.contains(&n) {
+                                stands_alone = false;
                                 self.use_service(n, vspan, Some(m));
                             }
                         }
@@ -387,6 +390,7 @@ impl<'a> Fcx<'a> {
                 }
             }
         }
+        self.provides.push((self.services.len(), Some(t).filter(|_| stands_alone)));
         self.services.push(s);
         Some(StmtKind::Provide { service: s, handler, value: v })
     }

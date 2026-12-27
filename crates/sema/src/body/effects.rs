@@ -17,6 +17,33 @@ impl<'a> Fcx<'a> {
             self.services.push(alloc);
         }
     }
+    pub fn leave_services(&mut self, count: usize) {
+        self.services.truncate(count);
+        self.provides.retain(|p| p.0 < count);
+    }
+    pub fn with_its_handlers(&mut self, def: DefId, sig: &FnSig, inst: &[Ty], ret: Ty) -> Ty {
+        let TyKind::Opaque(d, args) = ret.kind() else { return ret };
+        if d != def || self.cx.p.services.contains_key(&self.cx.p.defs[def].parent) {
+            return ret;
+        }
+        let mut told = args.to_vec();
+        let mut names_one = false;
+        for s in &sig.needs {
+            let s = self.zonk(s.subst(inst));
+            let TyKind::Service(service, of) = s.kind() else { return ret };
+            let by = self.services.iter().rposition(|have| *have == s).and_then(|at| self.provides.iter().find(|p| p.0 == at));
+            told.push(match by {
+                None => s,
+                Some((_, None)) => return ret,
+                Some((_, Some(handler))) => {
+                    names_one = true;
+                    Ty::new(TyKind::Service(service, intern_tys(&[of, &[*handler]].concat())))
+                }
+            });
+        }
+        self.named_handlers |= names_one;
+        if names_one { Ty::new(TyKind::Opaque(d, intern_tys(&told))) } else { ret }
+    }
     pub fn use_service(&mut self, s: Ty, span: Span, by: Option<DefId>) {
         let want = self.zonk(s);
         if self.ghostly && matches!(want.kind(), TyKind::Service(d, _) if d == self.cx.lang.alloc) {

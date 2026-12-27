@@ -354,7 +354,7 @@ impl Fcx<'_> {
         args[first..].iter().zip(&sig.params[first..]).all(|(a, p)| self.is_given_as_told(a.value, p.ty, bound_of(p.ty).map(|b| b.1), (given, &now), plan)).then_some(())?;
         let now = intern_tys(&now);
         let ty = match x.ty.kind() {
-            TyKind::Opaque(o, _) if o == d => Ty::new(TyKind::Opaque(d, now)),
+            TyKind::Opaque(o, told) if o == d => Ty::new(TyKind::Opaque(d, intern_tys(&[now, &told[given.len()..]].concat()))),
             _ => sig.ret.subst(now),
         };
         let callee = match x.kind {

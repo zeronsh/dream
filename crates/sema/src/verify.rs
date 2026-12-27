@@ -231,7 +231,9 @@ impl Verifier<'_> {
                 self.bad(x.span, format!("a call of `{}` gives `{s}` for its callback `{}`", self.p.path(def), g.name));
             }
         }
-        self.exact(x.ty, sig.ret.subst(targs), x.span, &format!("the result of `{}`", self.p.path(def)));
+        let gives = sig.ret.subst(targs);
+        let made = if let (TyKind::Opaque(d, told), TyKind::Opaque(_, plain)) = (x.ty.kind(), gives.kind()) { Ty::new(TyKind::Opaque(d, &told[..plain.len().min(told.len())])) } else { x.ty };
+        self.exact(made, gives, x.span, &format!("the result of `{}`", self.p.path(def)));
     }
 
     fn takes_what(&self, t: Ty, want: &FnTy, targs: Tys) -> bool {

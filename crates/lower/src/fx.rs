@@ -506,7 +506,7 @@ where
         if let Some(full) = self.kept_iterator(d, generics) {
             return Some(full);
         }
-        let more: Option<Vec<Ty>> = self.cx.needs(d, generics).iter().map(|s| self.env_look(*s).map(|n| n.ty)).collect();
+        let more: Option<Vec<Ty>> = self.cx.needs_of_iterator(d, generics).iter().map(|s| self.env_look(*s).map(|n| n.ty)).collect();
         Some(dream_thir::intern_tys(&[generics, &more?].concat()))
     }
     fn keep_iterators_of(&self, t: Ty) {
@@ -532,7 +532,10 @@ where
     pub fn same_iterator(&mut self, made: Ty, l: Lay) {
         if matches!(l.ty.kind(), TyKind::Opaque(..) | TyKind::Closure(..)) && l.ty != made && !self.b.dead() {
             self.cx.parted.store(true, std::sync::atomic::Ordering::Relaxed);
-            self.unsupported("keeping iterators of one function as values under different handlers");
+            let what = "keeping iterators of one function as values under different handlers is not part of this compiler yet";
+            self.errors += 1;
+            self.cx.diags.lock().unwrap().push(dream_base::Diag::error("E0900", self.b.span, what).note("one place holds iterators of one handler: loop over each of them where it is made, or collect their items into a `Vec`"));
+            self.b.trap(TrapCode::Unreachable);
         }
     }
     pub fn lay(&mut self, t: Ty) -> Lay {

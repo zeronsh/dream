@@ -1675,7 +1675,7 @@ pub fn shows_owned_any(p: &Program, shown: Vec<Ty>) -> Option<Ty> {
             TyKind::Any(_) if dream_sema::owned::is_owned_in(p, &[], t) => return Some(t),
             TyKind::Slice(x) => add(x),
             TyKind::Fn(f) => f.params.iter().map(|q| q.1).chain([f.ret]).chain(f.fails.iter().copied()).chain(f.needs.iter().copied()).for_each(add),
-            TyKind::Opaque(f, args) => p.opaque.get(&f).map(|o| o.item.subst(args)).into_iter().chain(args.iter().copied()).for_each(add),
+            TyKind::Opaque(f, args) => p.opaque.get(&f).map(|o| o.item.subst(args)).into_iter().chain(args.iter().copied().filter(|t| !matches!(t.kind(), TyKind::Service(..)))).for_each(add),
             TyKind::Service(d, args) => {
                 let methods = p.services.get(&d).into_iter().flat_map(|s| &s.methods).filter_map(|m| p.fns.get(&m.1));
                 methods.flat_map(|sig| sig.params.iter().map(|q| q.ty).chain([sig.ret]).chain(sig.fails.iter().copied())).for_each(|x| add(x.subst(args)));

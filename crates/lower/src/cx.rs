@@ -1042,7 +1042,7 @@ impl<'a> Cx<'a> {
                 let a = self.mono_list_with(a, args, fill);
                 let (d, a) = self.iterator_of(d, a);
                 let open = a.len() == self.generic_count(d) && !self.needs(d, a).is_empty();
-                let a = if open { fill(d, a).unwrap_or(a) } else { a };
+                let a = if open { fill(d, a).unwrap_or(a) } else { self.below_what_is_told(d, a, fill) };
                 match self.bodies.hidden(d) {
                     Some(h) => self.mono_inside(d, h, a),
                     None => Ty::new(TyKind::Opaque(d, self.args_when_kept(d, a))),
@@ -1079,6 +1079,23 @@ impl<'a> Cx<'a> {
             TyKind::MutRef(x) if !x.lies_apart() => slot(self.mono_with(x, args, fill)),
             _ => t.map(&mut |t| self.mono_with(t, args, fill)),
         }
+    }
+    fn below_what_is_told(&self, d: DefId, args: Tys, fill: &Fill) -> Tys {
+        let n = self.generic_count(d);
+        let Some(told) = args.get(n..).filter(|t| t.first().is_some_and(|t| matches!(t.kind(), TyKind::Service(..)))) else { return args };
+        let own = intern_tys(&args[..n]);
+        let handler = |t: &Ty| {
+            let TyKind::Service(service, of) = t.kind() else { return None };
+            let k = self.p.services[&service].generics.params.len();
+            of.get(k).map(|h| self.handler_type(Ty::new(TyKind::Service(service, intern_tys(&of[..k]))), *h, &|_| None))
+        };
+        let known: Vec<Option<Ty>> = told.iter().map(handler).chain([None]).take(self.needs_of_iterator(d, args).len()).collect();
+        let others = if known.iter().any(|k| k.is_none()) { fill(d, args) } else { Some(args) };
+        let Some(others) = others else { return own };
+        intern_tys(&own.iter().copied().chain(known.iter().enumerate().map(|(i, k)| k.unwrap_or_else(|| others[args.len() + i]))).collect::<Vec<_>>())
+    }
+    pub fn needs_of_iterator(&self, d: DefId, args: Tys) -> Vec<Ty> {
+        self.needs(d, intern_tys(&args[..self.generic_count(d)]))
     }
     fn iterator_of(&self, d: DefId, args: Tys) -> (DefId, Tys) {
         if args.len() != self.generic_count(d) || !self.p.traits.contains_key(&self.p.defs[d].parent) {
@@ -1179,7 +1196,7 @@ impl<'a> Cx<'a> {
             return vec![];
         }
         let open = self.open_iterators(d, id, args);
-        let counts: Vec<usize> = open.iter().map(|(iterator, generics)| self.needs(*iterator, generics).len()).collect();
+        let counts: Vec<usize> = open.iter().map(|(iterator, generics)| self.needs_of_iterator(*iterator, generics).len()).collect();
         let handed = self.info(d).given_within[id as usize] as usize;
         let Some(mut at) = args.len().checked_sub(handed + counts.iter().sum::<usize>()).filter(|at| *at >= declared) else { return vec![] };
         let own = |(k, n): ((DefId, Tys), usize)| {

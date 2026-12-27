@@ -60,7 +60,7 @@ impl Checker<'_> {
                 seen.push(t);
                 let own = self.p.fns.get(&d).map_or(&[][..], |s| &s.needs);
                 out.extend(own.iter().map(|n| n.subst(args)));
-                args.iter().all(|x| self.needed_by(*x, out, seen))
+                args.iter().all(|x| matches!(x.kind(), TyKind::Service(..)) || self.needed_by(*x, out, seen))
             }
             TyKind::Closure(_, i, _) => {
                 out.extend(self.served.iter().filter(|x| x.0.0 == i).map(|x| x.1));

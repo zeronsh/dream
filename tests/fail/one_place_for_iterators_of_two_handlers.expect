@@ -1,0 +1,8 @@
+error[E0900]: keeping iterators of one function as values under different handlers is not part of this compiler yet
+  --> tests/fail/one_place_for_iterators_of_two_handlers.dream:18:30
+   |
+18 |         let c = if n > 100 { gives(1) } else { a }
+   |                              ^^^^^^^^
+   = one place holds iterators of one handler: loop over each of them where it is made, or collect their items into a `Vec`
+
+1 error; `dream explain E0900` tells more

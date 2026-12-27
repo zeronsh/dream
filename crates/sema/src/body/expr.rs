@@ -247,7 +247,7 @@ impl<'a> Fcx<'a> {
             }
             E::Comptime(x) => {
                 let early = self.early.replace(self.body.locals.len());
-                let services = std::mem::take(&mut self.services);
+                let (services, provides) = (std::mem::take(&mut self.services), std::mem::take(&mut self.provides));
                 let loops = self.loops.len();
                 self.frames.push(Frame { closure: ClosureId::NONE, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: 0, loops_base: loops, defer: None });
                 self.run_early();
@@ -256,7 +256,7 @@ impl<'a> Fcx<'a> {
                 let v = self.expr(x, want);
                 self.asserting = asserting;
                 self.frames.pop();
-                self.services = services;
+                (self.services, self.provides) = (services, provides);
                 self.early = early;
                 if early.is_some() {
                     return v;

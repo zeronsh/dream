@@ -836,6 +836,7 @@ impl<'a> Fcx<'a> {
         };
         let ret = sig.ret.subst(&inst);
         let ret = self.normalize(ret);
+        let ret = if trait_ || !self.tells_handlers { ret } else { self.with_its_handlers(def, sig, &inst, ret) };
         if let Some(op) = sig.intrinsic {
             let args = self.body.expr_lists.extend(ids.iter().copied());
             return self.push(ExprKind::Intrinsic { op, targs: intern_tys(&inst), args }, ret, span);
@@ -1472,7 +1473,7 @@ impl<'a> Fcx<'a> {
     fn end_closure(&mut self, id: ClosureId, kind: FnKind, params: Vec<ClosureParam>, body: ExprId, span: Span) -> ExprId {
         let f = self.frames.pop().unwrap();
         self.closure_ranges[id.0 as usize].1 = self.body.exprs.len() as u32;
-        self.services.truncate(f.services_base);
+        self.leave_services(f.services_base);
         if kind == FnKind::Owned && !self.in_place.contains(&id) && self.captures_anything(id) {
             self.need_alloc(span, "an owned callback that captures");
         }

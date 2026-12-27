@@ -88,6 +88,7 @@ pub struct Checked<'a> {
     pub refs: Vec<DefId>,
     pub hidden: Option<Ty>,
     pub needs: Vec<Ty>,
+    named_handlers: bool,
 }
 
 struct Frame {
@@ -151,6 +152,9 @@ pub struct Fcx<'a> {
     next_loop: u32,
     frames: Vec<Frame>,
     services: Vec<Ty>,
+    provides: Vec<(usize, Option<Ty>)>,
+    tells_handlers: bool,
+    named_handlers: bool,
     start_services: usize,
     pending: Vec<Obligation>,
     callbacks: Vec<(Ty, Ty, Span)>,
@@ -194,11 +198,15 @@ pub struct Fcx<'a> {
 }
 
 pub fn check_body<'a>(cx: &'a Cx<'a>, owner: DefId, s: &mut Scratch<'a>) -> Checked<'a> {
-    let mut c = read_by(Reader::Body(owner), || check(cx, owner, std::mem::take(s)));
+    let mut c = read_by(Reader::Body(owner), || {
+        let c = check(cx, owner, std::mem::take(s), true);
+        let is_in_doubt = c.named_handlers && c.diags.iter().any(|d| d.is_error());
+        if is_in_doubt { check(cx, owner, c.scratch, false) } else { c }
+    });
     *s = std::mem::take(&mut c.scratch);
     c
 }
-fn check<'a>(cx: &'a Cx<'a>, owner: DefId, s: Scratch<'a>) -> Checked<'a> {
+fn check<'a>(cx: &'a Cx<'a>, owner: DefId, s: Scratch<'a>, tells_handlers: bool) -> Checked<'a> {
     let src = cx.src[owner];
     let sig = cx.p.fns.get(&owner);
     let kind = cx.p.defs[owner].kind;
@@ -208,6 +216,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, s: Scratch<'a>) -> Checked<'a> {
         None => container.unwrap_or(&EMPTY),
     };
     let mut f = start(cx, owner, src, generics, self_ty, s);
+    f.tells_handlers = tells_handlers;
     let item = cx.item(owner);
     if src.thunk.is_some() && src.thunk_ty.is_none() {
         return f.invariants(sig.unwrap(), item.kind);
@@ -275,6 +284,9 @@ fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, sel
         next_loop: 0,
         frames: vec![],
         services: vec![],
+        provides: vec![],
+        tells_handlers: false,
+        named_handlers: false,
         start_services: 0,
         pending: vec![],
         callbacks: vec![],
@@ -336,7 +348,7 @@ impl<'a> Fcx<'a> {
         self.undo.clear();
         self.given.clear();
         let scratch = Scratch { body: self.body, owners: self.owners, undo: self.undo, given: self.given, ..self.s };
-        Checked { scratch, body: keep.then_some(body), diags: self.diags, refs, hidden: self.hidden, needs }
+        Checked { scratch, body: keep.then_some(body), diags: self.diags, refs, hidden: self.hidden, needs, named_handlers: self.named_handlers }
     }
 
     fn function(mut self, sig: &'a FnSig, d: ast::FnDecl) -> Checked<'a> {
@@ -351,6 +363,8 @@ impl<'a> Fcx<'a> {
         let ret = if sig.generator.is_some() { Ty::UNIT } else { sig.ret };
         self.enter(ret, intern_tys(&sig.fails), item);
         self.services.extend_from_slice(&sig.needs);
+        let written = &self.ast.tokens[d.body_tokens.start as usize..d.body_tokens.end as usize];
+        self.tells_handlers &= written.iter().filter(|t| t.kind == dream_ast::token::TokenKind::KwProvide).count() + !sig.needs.is_empty() as usize > 1;
         let parent = self.cx.p.defs[self.owner].parent;
         if let Some(s) = self.cx.p.services.get(&parent) {
             let args: Vec<Ty> = s.generics.params.iter().enumerate().map(|(i, p)| Ty::param(i as u32, p.name)).collect();
