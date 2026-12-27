@@ -240,6 +240,19 @@ fn a_read_beyond_a_picture_is_checked_where_nobody_promises_zero() {
         let reads = text.matches(".read(").count() + text.matches("textureLoad(").count();
         assert_eq!((reads, text.matches(asks).count()), found, "{text}");
     }
+    std::fs::write(dir.join("reads.dream"), READS_BEYOND.replace("HOST", "vulkan")).unwrap();
+    for how in ["-O", "--debug"] {
+        good(dream(&dir, &["build", how, "--accept-assume", "--target=x86_64-linux", "reads.dream", "-o", "reads"]), "vulkan");
+        let program = std::fs::read(dir.join("reads")).unwrap();
+        let begins = |b: &[u8]| b.starts_with(&0x0723_0203u32.to_le_bytes());
+        let at = (0..program.len()).step_by(4).find(|k| begins(&program[*k..])).unwrap();
+        let words: Vec<u32> = program[at..].as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect();
+        let orders = std::iter::successors(Some(5), |k| Some(k + (words[*k] >> 16) as usize).filter(|k| words[*k] >> 16 != 0 && words[*k] != 1 << 16 | 56));
+        let all: Vec<&[u32]> = orders.map(|k| &words[k..][..(words[k] >> 16) as usize]).collect();
+        let switch: Vec<u32> = all.iter().filter(|o| o[0] & 0xffff == 48).map(|o| o[2]).collect();
+        assert_eq!(switch.len(), 1, "{how}");
+        assert!(all.iter().any(|o| **o == [4 << 16 | 71, switch[0], 1, 0]), "{how}: the card cannot be told that reads beyond a picture give zero");
+    }
 }
 
 #[test]
