@@ -552,7 +552,10 @@ fn call_beside(code: usize, env: usize) {
     let list = thread_ptr().add(HELPER_WORD)
     let idle = helper_that_is_there()
     let at = if idle == 0 { new_helper() } else { idle }
-    if at == 0 { panic("the system gives no thread for a function of C that may wait") }
+    if at == 0 {
+        if stands_on_own_stack() { call_addr(code, env) } else { on_own_stack(code, env) }
+        return
+    }
     let helper = helper_at(at)
     list.store(helper.peek().next)
     addr_of(helper.place().code).store(code)

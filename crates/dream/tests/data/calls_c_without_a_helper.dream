@@ -1,0 +1,40 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+use std.cores.Cores
+use std.time.millis
+
+foreign "c" {
+    fn usleep(n: u32) -> i32
+    fn realpath(name: CStr, into: ptr<u8>?) -> ptr<u8>?
+}
+
+fn work() -> usize
+    needs Io, Foreign, shared Alloc
+    fails Cancelled
+{
+    let (all, _) = Io.both(
+        || {
+            var all = 0usize
+            for _ in 0..50 {
+                if usleep(200) == 0 { all += 1 }
+                if realpath("/usr/bin/../lib/../bin", None) is Some(_) { all += 1 }
+            }
+            all
+        },
+        || for _ in 0..20 { Io.sleep(millis(1))? }
+    )?
+    all
+}
+
+fn main(args: [str])
+    needs Io, Foreign, Out, shared Alloc
+    fails Cancelled
+{
+    if args[1] == "cores" {
+        provide Io = Cores.new(4)
+        Out.println("{work()?}")
+    } else {
+        Out.println("{work()?}")
+    }
+}

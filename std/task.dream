@@ -56,6 +56,7 @@ const ROOM: u32 = 4
 const ROOM_OR_END: isize = 0x1c
 pub const COMES_IN_PIECES: u32 = sys.COMES_IN_PIECES
 pub const COMES_WHOLE: u32 = 64
+const LONGEST_WITHOUT_BELL: u64 = 1_000_000
 const LONGEST_STREAK: u32 = 32
 const MOST_EARS: u32 = 512
 const LARGEST_KEPT: usize = 1048576
@@ -663,21 +664,29 @@ impl Loop {
         if self.inbox != 0 {
             if self.collect() { return true }
             if limit != 0 {
-                self.hear_bell()
+                if self.driver is Undecided || !self.hear_bell() {
+                    self.rest_for(min(limit, LONGEST_WITHOUT_BELL))
+                    self.look_at_events(0)
+                    self.collect()
+                    return true
+                }
                 if !falls_asleep(self.inbox, HEARS_BELL) {
                     self.collect()
                     return true
                 }
             }
         }
-        let any = if self.driver is Completion {
-            self.take_completions(limit)
-        } else {
-            self.take_events(limit)
-        }
+        let any = self.look_at_events(limit)
         if self.inbox == 0 { return any }
         wakes_up(self.inbox)
         self.collect() || any
+    }
+    fn look_at_events(mut self, limit: u64) -> bool {
+        match self.driver {
+            Completion => self.take_completions(limit)
+            Readiness => self.take_events(limit)
+            Undecided => false
+        }
     }
     fn listen(mut self) -> bool {
         for _ in 0..patience(self.ears) {
@@ -736,17 +745,17 @@ impl Loop {
     {
         if fiber_at(at).peek().resting && self.is_waiting(at) { self.wake(at) }
     }
-    fn hear_bell(mut self) {
-        if self.bell_is_heard { return }
-        self.bell_is_heard = true
-        if !has_bell(self.inbox, self.port) { panic("the system cannot wake a waiting thread") }
-        if on_windows() { return }
+    fn hear_bell(mut self) -> bool {
+        if self.bell_is_heard { return true }
+        if !has_bell(self.inbox, self.port) { return false }
         let bell = bell_of(self.inbox) as i32
-        if self.driver is Completion {
+        if self.driver is Completion && !on_windows() {
             self.ring.submit(Request { code: POLL, fd: bell, flags: 1 }, BELL)
-        } else if sys.watch_file(self.events - 1, bell as usize) < 0 {
-            panic("the system cannot wake a waiting thread")
+        } else if !on_windows() && sys.watch_file(self.events - 1, bell as usize) < 0 {
+            return false
         }
+        self.bell_is_heard = true
+        true
     }
     fn send_out(mut self, at: usize) -> bool {
         if self.inbox == 0 { self.inbox = new_inbox() }
@@ -851,6 +860,10 @@ impl Loop {
     @inline
     fn start_driver(mut self) {
         if self.driver is Undecided { choose_driver(mut self) }
+    }
+    fn has_driver(mut self) -> bool {
+        self.start_driver()
+        !(self.driver is Undecided)
     }
     fn watch_of(self, fd: usize) -> ptr<Watch>
         ensures lasting(result, 1)
@@ -1018,7 +1031,7 @@ fn choose_driver(mut me: Loop) {
     if on_wasm() { return }
     if on_windows() {
         let (port, number) = open_port()
-        if port < 0 { panic("the system has no more queues of events") }
+        if port < 0 { return }
         me.port = port as usize
         me.port_number = number
         me.driver = Completion
@@ -1031,7 +1044,7 @@ fn choose_driver(mut me: Loop) {
         }
     }
     let fd = sys.create_events()
-    if fd < 0 { panic("the system has no more queues of events") }
+    if fd < 0 { return }
     me.events = fd as usize + 1
     me.watches = reserve(HIGHEST_FD * 64)
     me.driver = Readiness
@@ -1528,6 +1541,9 @@ impl Loop {
         if self.waits_by_readiness(request) {
             return self.wait_until_ready(f, request)
         }
+        if self.driver is Undecided && request.waits_for_others() && !has_an_end(request) {
+            return self.complete(me, sys.NO_MORE_HANDLES)
+        }
         if !self.send_out(errand.address()) { self.complete(me, request.act()) }
     }
     fn use_kept_text(self, f: ptr<Fiber>, errand: ptr<Errand>)
@@ -2018,7 +2034,7 @@ pub fn wait_ready(fd: i32, writing: bool)
         if result < 0 { fail IoError.from_errno(-result as i32) }
         return
     }
-    work_on(l, |mut s| s.start_driver())
+    if !work_on(l, |mut s| s.has_driver()) { fail TooManyOpen }
     if on_windows() {
         let watched = [fd as u32 as u64 | 1 << 32]
         return wait_for_handles(slice_ptr(watched).address(), 1)?
@@ -2233,8 +2249,9 @@ fn attempt_alone(request: Request) -> isize {
 @noinline
 fn perform_beside_others(request: Request, after: Option<Request>) -> (isize, isize) {
     let l = active_loop()
-    work_on(l, |mut s| s.start_driver())
-    let outcome = if on_windows() {
+    let outcome = if !work_on(l, |mut s| s.has_driver()) {
+        (without_waiting(request), sys.again())
+    } else if on_windows() {
         (on_port(l, request), sys.again())
     } else if !(l.peek().driver is Completion) {
         (by_readiness(l, request), sys.again())
@@ -2245,6 +2262,13 @@ fn perform_beside_others(request: Request, after: Option<Request>) -> (isize, is
     }
     give_way_after_long_work(l)
     outcome
+}
+
+@cold
+fn without_waiting(request: Request) -> isize {
+    if on_windows() { return sys.NO_MORE_HANDLES }
+    let result = request.attempt()
+    if result == sys.again() || result == sys.in_progress() { sys.NO_MORE_HANDLES } else { result }
 }
 
 @inline
@@ -2349,7 +2373,7 @@ fn wait_for_handles(watched: usize, count: usize)
     let me = this_task()
     let f = fiber_at(me)
     let entries = int_to_ptr<u64>(watched)
-    work_on(l, |mut s| s.start_driver())
+    if !work_on(l, |mut s| s.has_driver()) { fail TooManyOpen }
     var operation = Operation { owner: me }
     let place = addr_of_mut(mut operation).address()
     var packets: [usize; 64] = [0; 64]
@@ -4007,7 +4031,7 @@ pub fn is_alone() -> bool {
 @internal
 pub fn wait_through(fd: usize) {
     let cut = hold_cancelling()
-    try wait_ready(fd as i32, false)
+    if try wait_ready(fd as i32, false) is Err(_) { try pause(LONGEST_WITHOUT_BELL) }
     resume_cancelling(cut)
 }
 
@@ -4064,8 +4088,7 @@ fn wake_for_others(mut me: Loop) {
 
 @only_with(new_inbox)
 fn sleep_beside_others(mut me: Loop, mut rests: bool) {
-    me.start_driver()
-    me.hear_bell()
+    if !me.has_driver() || !me.hear_bell() { panic("the system cannot wake a waiting thread") }
     if falls_asleep(me.inbox, HEARS_BELL) { return }
     me.collect()
     rests = false

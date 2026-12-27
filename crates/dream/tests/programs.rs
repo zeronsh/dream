@@ -863,6 +863,35 @@ fn many_are_served_with_few_handles_on_every_count_of_cores() {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn ran_after(limit: &str, name: &str, words: &[&str]) -> String {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/data/{name}.dream"));
+    let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}{}", words.concat()));
+    let made = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "-O", "--accept-assume"]).arg(source).arg("-o").arg(&program).output().unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let done = Command::new("sh").args(["-c", &format!("{limit} && exec \"$0\" \"$@\"")]).arg(&program).args(words).output().unwrap();
+    assert!(done.status.success(), "{name} {limit} {words:?}\n{}", String::from_utf8_lossy(&done.stderr));
+    String::from_utf8(done.stdout).unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_wait_without_a_queue_of_events_is_an_error_and_the_next_one_is_right() {
+    for words in ["loop", "cores"] {
+        assert_eq!(ran_after("ulimit -n 24", "waits_without_a_queue", &[words]), "4950\ntoo many open files\n4950\nread\n", "{words}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_gets_no_thread_does_its_work_with_those_it_has() {
+    const ONE_THREAD: &str = "{ ulimit -u 1 2>/dev/null || ulimit -p 1; }";
+    assert_eq!(ran_after(ONE_THREAD, "works_with_few_threads", &[]), "200 tasks, 499500\n");
+    for words in ["loop", "cores"] {
+        assert_eq!(ran_after(ONE_THREAD, "calls_c_without_a_helper", &[words]), "100\n", "{words}");
+    }
+}
+
 fn without_sequences(said: &str) -> String {
     let mut parts = said.split('\x1b');
     let mut plain = parts.next().unwrap().to_string();

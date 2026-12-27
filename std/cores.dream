@@ -85,7 +85,6 @@ const SHORTEST_ROUND: u64 = 100_000
 const NOWHERE: usize = MOST_CORES
 const NO_EVENTS: u32 = u32.MAX
 const HANDLES_PER_QUEUE: usize = 16
-const NO_MORE_HANDLES: isize = -24
 const MOST_AHEAD: usize = 16
 const MOST_LATE: u64 = 4
 const LONGEST_WAIT: u64 = 100
@@ -293,6 +292,7 @@ struct Worker {
 
 struct Floor {
     count: usize
+    most: usize
     dice: usize
     is_virtual: bool
     virtual_nanos: u64
@@ -1131,8 +1131,9 @@ fn wake_one(f: ptr<Floor>) -> bool
         ring(f, napping)
         return true
     }
-    if f.peek().started < f.peek().count && !is_over {
-        let index = f.peek().started
+    let most = cores_to_have(f)
+    let index = f.peek().started
+    if index < most && !is_over {
         let at = new_worker(f, index)
         atomic_store(addr_of(shelf_of(f, index).place().holder), at)
         addr_of(worker_at(at).place().is_searching).store(true)
@@ -1142,6 +1143,7 @@ fn wake_one(f: ptr<Floor>) -> bool
             end_turn(turn)
             return true
         }
+        do_with(f, index)
     }
     if watcher != 0 && !worker_at(watcher).peek().is_called && !is_asked && !is_over {
         addr_of(worker_at(watcher).place().is_called).store(true)
@@ -1153,6 +1155,28 @@ fn wake_one(f: ptr<Floor>) -> bool
     }
     end_turn(turn)
     false
+}
+
+fn do_with(f: ptr<Floor>, cores: usize)
+    requires lasting(f, 1) && cores < MOST_CORES
+{
+    atomic_store(addr_of(shelf_of(f, cores).place().holder), 0usize)
+    atomic_sub(addr_of(f.place().idle), (f.peek().most -| cores) as u32)
+    atomic_store(addr_of(f.place().most), cores)
+}
+
+fn cores_to_have(f: ptr<Floor>) -> usize
+    requires lasting(f, 1)
+    ensures result <= MOST_CORES
+{
+    min(atomic_load(addr_of(f.place().most)), MOST_CORES)
+}
+
+fn all_are_idle(f: ptr<Floor>) -> bool
+    requires lasting(f, 1)
+{
+    let most = cores_to_have(f)
+    atomic_load(addr_of(f.place().idle)) as usize == most
 }
 
 fn ring(f: ptr<Floor>, at: usize)
@@ -1251,9 +1275,8 @@ fn set_to_work(at: usize) -> bool
     requires at != 0 && lasting(worker_at(at), 1)
 {
     let thread = start_worker(fn_addr(serve), at)
-    if thread == 0 { panic("the system gives no more threads") }
     addr_of(worker_at(at).place().thread).store(thread)
-    true
+    thread != 0
 }
 
 fn serve(at: usize) -> usize
@@ -1557,7 +1580,7 @@ fn note_theft(w: ptr<Worker>, at: usize) -> usize
 fn has_neighbours(f: ptr<Floor>, core: usize) -> bool
     requires lasting(f, 1)
 {
-    if atomic_load(addr_of(f.place().idle)) as usize == f.peek().count { return false }
+    if all_are_idle(f) { return false }
     for i in 0..f.peek().count {
         if i != core && atomic_load(addr_of(shelf_of(f, i).place().watched)) != 0 { return true }
     }
@@ -1716,7 +1739,7 @@ fn is_stuck(f: ptr<Floor>) -> bool
 {
     let helped = atomic_load(addr_of(f.place().helped))
     if helped % 2 != 0 { return false }
-    if atomic_load(addr_of(f.place().idle)) as usize != f.peek().count { return false }
+    if !all_are_idle(f) { return false }
     let runs = runs_of_all(f)
     if all_watching(f) != 0 { return false }
     for i in 0..f.peek().count {
@@ -1728,7 +1751,7 @@ fn is_stuck(f: ptr<Floor>) -> bool
         !is_over(f) &&
         earliest(f) == FOREVER &&
         atomic_load(addr_of(f.place().homecoming)) == 0 &&
-        atomic_load(addr_of(f.place().idle)) as usize == f.peek().count &&
+        all_are_idle(f) &&
         atomic_load(addr_of(f.place().helped)) == helped &&
         runs_of_all(f) == runs
 }
@@ -1763,8 +1786,9 @@ fn all_watching(f: ptr<Floor>) -> isize
 fn is_refused(f: ptr<Floor>) -> bool
     requires lasting(f, 1)
 {
-    if !is_ordered(f) || f.peek().started < f.peek().count { return false }
-    for i in 0..f.peek().count {
+    let most = cores_to_have(f)
+    if !is_ordered(f) || f.peek().started < most { return false }
+    for i in 0..most {
         let holder = holder_of(f, i)
         if holder == 0 || !has_asked(worker_at(holder), f) { return false }
     }
@@ -2123,7 +2147,7 @@ fn wait_for_edge(fd: i32, writing: bool) -> isize {
             let core = place_to_watch(f)
             let events = events_of(f, core)
             let result = if events == 0 {
-                NO_MORE_HANDLES
+                sys.NO_MORE_HANDLES
             } else {
                 sys.watch_file(events - 1, fd as usize)
             }
@@ -3076,8 +3100,7 @@ fn start_minder(f: ptr<Floor>)
     let place = addr_of(f.place().minder)
     if !atomic_cas(place, 0usize, 1usize).1 { return }
     let thread = start_helper(fn_addr(mind), f.address())
-    if thread == 0 { panic("the system gives no more threads") }
-    atomic_store(place, thread)
+    if thread != 0 { atomic_store(place, thread) }
 }
 
 fn call_minder(f: ptr<Floor>)
@@ -3098,14 +3121,13 @@ fn mind(arg: usize) -> usize
     thread_ptr().add(BESIDE_WORD).store(1)
     let f = floor_at(arg)
     let minding = addr_of(f.place().minding)
-    let idle = addr_of(f.place().idle)
     var notes = Notes { runs: [0; 256], since: [0; 256] }
     let n = addr_of_mut(mut notes)
     var tick = SHORTEST_TICK
     while !is_over(f) {
-        if atomic_load(idle) as usize == f.peek().count {
+        if all_are_idle(f) {
             atomic_store(minding, ASLEEP)
-            if atomic_load(idle) as usize == f.peek().count && !is_over(f) {
+            if all_are_idle(f) && !is_over(f) {
                 futex_wait(minding, ASLEEP)
             }
             atomic_store(minding, 0u32)
@@ -3173,9 +3195,14 @@ fn hand_off(f: ptr<Floor>, core: usize, from: usize, runs: u64)
         end_turn(turn)
         return
     }
+    let spare = f.peek().spares
+    let fresh = if spare == 0 { new_worker(f, core) } else { spare }
+    if spare == 0 && !set_to_work(fresh) {
+        end_turn(turn)
+        return
+    }
     atomic_store(addr_of(w.place().is_off), 1u32)
     atomic_add(addr_of(f.place().off), 1u32)
-    let spare = f.peek().spares
     if spare != 0 {
         addr_of(f.place().spares).store(worker_at(spare).peek().next)
         addr_of(worker_at(spare).place().index).store(core)
@@ -3185,9 +3212,7 @@ fn hand_off(f: ptr<Floor>, core: usize, from: usize, runs: u64)
         ring(f, spare)
         return
     }
-    let fresh = new_worker(f, core)
     atomic_store(addr_of(s.place().holder), fresh)
-    set_to_work(fresh)
     end_turn(turn)
 }
 
@@ -3858,6 +3883,7 @@ impl Cores {
         for i in 0..words.len { before[i] = block.add(words[i]).load() }
         f.store(Floor {
             count: self.count,
+            most: self.count,
             dice: self.dice,
             is_virtual: self.is_virtual,
             virtual_nanos: 0,
@@ -4000,7 +4026,7 @@ fn dismiss(f: ptr<Floor>)
     }
     call_minder(f)
     let minding = addr_of(f.place().minding)
-    if f.peek().minder != 0 {
+    if f.peek().minder > 1 {
         futex_wake(minding, 1)
         end_of_thread(f.peek().minder)
     }
@@ -4070,6 +4096,7 @@ fn model(count: usize, tasks: usize) -> Model {
     let f = floor_at(at)
     f.store(Floor {
         count,
+        most: count,
         dice: 0,
         is_virtual: false,
         virtual_nanos: 0,

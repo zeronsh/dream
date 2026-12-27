@@ -1048,7 +1048,6 @@ fn stands_for_text(device: str) -> bool
     is_text && !is_same(device) && !is_same("/dev/null")
 }
 
-@noinline
 fn search_input(plan: Plan, mut runner: Runner)
     needs Alloc, In, Err, Clock, Out
 {

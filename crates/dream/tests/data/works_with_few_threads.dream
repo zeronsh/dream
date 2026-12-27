@@ -1,0 +1,41 @@
+use std.cores.Cores
+use std.sync.Atomic
+use std.task.Channel
+use std.time.millis
+
+fn burnt(rounds: u64) -> u64 {
+    var x = rounds | 1
+    for _ in 0..rounds {
+        x ^= x << 13
+        x ^= x >> 7
+        x ^= x << 17
+    }
+    x
+}
+
+fn main()
+    needs Out, shared Alloc
+    fails Cancelled
+{
+    provide Io = Cores.new(4)
+    let done = Atomic.new(0usize)
+    Io.each(0..200, 32, |i| {
+        if burnt(200_000 + i as u64) != 0 { done.add(1) }
+        if i % 3 == 0 { Io.sleep(millis(1))? }
+    })?
+    let line = Channel<usize>.new(1)
+    let (_, sum) = Io.both(
+        || {
+            for i in 0..1000usize { line.send(i) else {} }
+            line.close()
+        },
+        || {
+            var sum = 0usize
+            while line.receive()? is Some(n) { sum += n }
+            sum
+        }
+    )?
+    let (rest, _) = Io.both(|| burnt(200_000_000), || for _ in 0..20 { Io.sleep(millis(2))? })?
+    if rest == 0 { panic("the number is lost") }
+    Out.println("{done.load()} tasks, {sum}")
+}

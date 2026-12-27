@@ -1,0 +1,81 @@
+use std.cores.Cores
+use std.net.{Net, OsNet, Socket}
+use std.os.{File, Fs, IoError}
+use std.task.Channel
+use std.time.millis
+
+fn take_all_handles() -> Vec<File>
+    needs Fs, Alloc
+{
+    var all: Vec<File> = Vec.new()
+    loop { all.push(Fs.open("/dev/null") else { return move all }) }
+}
+
+fn turns(count: usize) -> usize
+    needs Io, Alloc
+    fails Cancelled
+{
+    let line = Channel<usize>.new(1)
+    let (_, sum) = Io.both(
+        || {
+            for i in 0..count {
+                if i % 10 == 0 { Io.sleep(millis(1))? }
+                line.send(i) else {}
+            }
+            line.close()
+        },
+        || {
+            var sum = 0usize
+            while line.receive()? is Some(n) { sum += n }
+            sum
+        }
+    )?
+    sum
+}
+
+fn told(near: Socket, far: Socket) -> str
+    needs Io, Net
+{
+    var room = [0u8; 1]
+    let read = try Io.both(|| Net.read(near, mut room)?, || {
+        Io.sleep(millis(20))?
+        Net.write_all(far, b"x")?
+    })
+    match read {
+        Ok((1, _)) => "read"
+        Ok(_) => "nothing"
+        Err(TooManyOpen) => "too many open files"
+        Err(_) => "another error"
+    }
+}
+
+fn waits(near: Socket, far: Socket)
+    needs Io, Net, Fs, Out, shared Alloc
+    fails IoError
+{
+    {
+        let taken = take_all_handles()
+        defer for file in move taken { Fs.close(move file) }
+        Out.println("{turns(100)?}")
+        Out.println(told(near, far))
+        Out.println("{turns(100)?}")
+    }
+    Out.println(told(near, far))
+}
+
+fn main(args: [str])
+    needs Io, Fs, Out, shared Alloc
+    fails IoError
+{
+    provide Net = OsNet {}
+    let (near, far) = Net.pair()?
+    defer Net.close(move near)
+    defer Net.close(move far)
+    if args[1] == "cores" {
+        provide Io = Cores.new(4)
+        provide Net = OsNet {}
+        waits(near, far)?
+    } else {
+        waits(near, far)?
+    }
+}
