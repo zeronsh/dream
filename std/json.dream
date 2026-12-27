@@ -897,7 +897,7 @@ impl Reader {
             fail wrong_escape(part)
         }
         self.names = Some(move names)
-        name
+        name.as_text()
     }
     @noinline
     fn kept_text(self, mut shelf: Shelf, from: usize, end: usize) -> str
@@ -908,9 +908,14 @@ impl Reader {
         if (for_size() || part.len > LONG_TEXT) && part.find(b'\\') is None {
             return plain(part)
         }
-        shelf.text(part.len + COPIED, true, |mut room| self.unescape(from, part, mut room)) else {
+        let text = shelf.text(
+            part.len + COPIED,
+            true,
+            |mut room| self.unescape(from, part, mut room)
+        ) else {
             fail wrong_escape(part)
         }
+        text.as_text()
     }
     fn unescape(self, from: usize, part: [u8], mut room: [u8]) -> Option<usize> {
         if for_size() {

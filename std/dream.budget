@@ -25,7 +25,7 @@ std.host 59
 std.io 26
 std.jni 49
 std.json 1
-std.jsonindex 19
+std.jsonindex 9
 std.leaks 27
 std.line 1
 std.lock 52

@@ -1353,22 +1353,22 @@ impl Cell {
     fn quoted(self) -> [u8]
         ensures result.len == (self.head >> 8) as usize + AFTER_PLAIN
     {
-        slice_from_raw(
-            int_to_ptr<u8>(self.body as usize -% 1),
-            (self.head >> 8) as usize + AFTER_PLAIN
-        )
+        let count = (self.head >> 8) as usize + AFTER_PLAIN
+        slice_from_raw(kept_at<u8>(self.body as usize -% 1, count), count)
     }
     @inline
     fn bytes(self) -> [u8]
         ensures result.len == (self.head >> 8) as usize
     {
-        slice_from_raw(int_to_ptr<u8>(self.body as usize), (self.head >> 8) as usize)
+        let count = (self.head >> 8) as usize
+        slice_from_raw(kept_at<u8>(self.body as usize, count), count)
     }
     @inline
     fn cells(self) -> [Cell]
         ensures result.len == (self.head >> 8) as usize
     {
-        slice_from_raw(int_to_ptr<Cell>(self.body as usize), (self.head >> 8) as usize)
+        let count = (self.head >> 8) as usize
+        slice_from_raw(kept_at<Cell>(self.body as usize, count), count)
     }
     @internal
     @inline
@@ -1611,10 +1611,16 @@ const OWNER: u64 = 32
 const USERS: u32 = 16
 const BEFORE_ROOT: usize = 2
 
+@inline
+fn kept_at<T>(address: usize, count: usize) -> ptr<T>
+    ensures lasting(result, count)
+{
+    int_to_ptr<T>(address)
+}
+
 struct Block {
     at: ptr<Room>
-    users: ptr<u64>
-    invariant lasting(at, 1) && lasting(users, 1)
+    invariant lasting(at, 1)
 }
 
 impl Copy for Block {}
@@ -1626,31 +1632,37 @@ impl Block {
         ensures inside(result.at, rooms)
     {
         let at = Alloc.alloc(rooms * size_of<Room>(), align_of<Room>()).cast<Room>()
-        let users = at.cast<u64>().add(1)
-        at.store(Room { head: before as u64, body: 0 })
-        users.store(rooms as u64 << USERS | 1)
-        Block { at, users }
+        at.store(Room { head: before as u64, body: rooms as u64 << USERS | 1 })
+        Block { at }
     }
-    fn found(address: usize) -> Block {
-        let at = int_to_ptr<Room>(address)
-        Block { at, users: int_to_ptr<u64>(address + size_of<u64>()) }
-    }
+    fn found(address: usize) -> Block { Block { at: kept_at<Room>(address, 1) } }
     fn before(self) -> usize { self.at.peek().head as usize }
-    fn join(self) {
-        let users = self.users
-        atomic_add(users, 1)
-    }
+    fn join(self) { join_at(self.at) }
     fn leave(self)
         needs Alloc
     {
-        let (at, users) = (self.at, self.users)
-        let seen = atomic_load(users)
-        if seen << (64 - USERS) >> (64 - USERS) != 1 {
-            if atomic_sub(users, 1) << (64 - USERS) >> (64 - USERS) != 1 { return }
-        }
-        let size = (seen >> USERS) as usize * size_of<Room>()
-        Alloc.free(at.cast<u8>(), size, align_of<Room>())
+        let rooms = left_by_all(self.at)
+        if rooms != 0 { Alloc.free(self.at.cast<u8>(), rooms * size_of<Room>(), align_of<Room>()) }
     }
+}
+
+@inline
+fn join_at(at: ptr<Room>)
+    requires lasting(at, 1)
+{
+    atomic_add(addr_of(at.place().body), 1)
+}
+
+@inline
+fn left_by_all(at: ptr<Room>) -> usize
+    requires lasting(at, 1)
+{
+    let users = addr_of(at.place().body)
+    let seen = atomic_load(users)
+    if seen << (64 - USERS) >> (64 - USERS) != 1 {
+        if atomic_sub(users, 1) << (64 - USERS) >> (64 - USERS) != 1 { return 0 }
+    }
+    (seen >> USERS) as usize
 }
 
 fn leave_blocks(newest: usize, count: usize)
@@ -1765,7 +1777,7 @@ impl Shelf {
         most: usize,
         may_share: bool,
         put: fn(mut [u8]) -> Option<usize>
-    ) -> Option<str> from (self, Alloc)
+    ) -> Option<Cell> from (self, Alloc)
         needs Alloc
     {
         let rooms = most / size_of<Room>() + 1
@@ -1779,7 +1791,7 @@ impl Shelf {
             self.next = to.add(used)
             self.left -= used
         }
-        Some(str_from_bytes(room[..count]))
+        Some(Cell { head: count as u64 << 8 | TEXT, body: to.address() as u64, of: [] })
     }
     fn copy_cells(mut self, mut stack: Vec<Cell> from (group, Alloc), group: Cell)
         needs Alloc
@@ -1792,7 +1804,7 @@ impl Shelf {
                         room[..from.len].copy_from(from)
                         Some(from.len)
                     })
-                    Cell.text(text else { "" }, false).led(c.head & AFTER_COLON)
+                    (text else { Cell.text("", false) }).led(c.head & AFTER_COLON)
                 }
                 LIST | OBJECT => {
                     let (first, is_object) = (stack.len, c.head & 7 == OBJECT)
@@ -1847,7 +1859,7 @@ impl Shelf {
         let is_alone = cells.len > self.left && cells.len >= LAST_SHELF / 4
         if cells.len > self.left && !is_alone { self.refill(cells.len) }
         let to = if is_alone { self.alone(cells.len) } else { self.next }
-        to.copy_from(slice_ptr(cells).cast<Room>(), cells.len)
+        for i in 0..cells.len { to.add(i).store(Room { head: cells[i].head, body: cells[i].body }) }
         if !is_alone {
             self.next = to.add(cells.len)
             self.left -= cells.len
