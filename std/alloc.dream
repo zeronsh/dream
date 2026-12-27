@@ -327,6 +327,7 @@ impl Arena {
         ensures aligned_to(result.address(), align) && within(result, 0)
         ensures mine(result, room_for(size)) && result.address() % 8 == 0
     {
+        if size < PAGE && size > self.end -% self.pos { return self.refill_anew(size, align) }
         if align > PAGE { out_of_memory(size) }
         let edge = max(align, if size >= LONG { LINE } else { 16 })
         var line = (self.pos +% (edge - 1)) & ~(edge - 1)
