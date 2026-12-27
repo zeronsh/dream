@@ -17,13 +17,15 @@ use gpu.{Mesh, Surface, told_by}
 use std.shader
 use std.time.Duration
 use std.shader.{
-    Canvas, Colors, Drawn, Firsts, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown,
-    Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, trouble_of
+    Canvas, Colors, Drawn, Firsts, Group, Held, Kept, PLACES_FROM, Place, Points, Run, Scatter,
+    Shader, Shown, Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, can_run_near, trouble_of
 }
 use std.sync.Confined
 use std.utf16.from_wide
 
 const IN_FLIGHT: usize = 3
+const SLOTS: usize = IN_FLIGHT + 1
+const WIDEST_GROUP: usize = 256
 const FACES: u32 = 3
 const FIRST_ROOM: usize = 1 << 18
 const FOR_ITEMS: usize = 64
@@ -461,7 +463,7 @@ struct Filling {
     queries: usize = 0,
     answers: Chunk = Chunk {},
     is_timed: bool = false,
-    timed: [bool; IN_FLIGHT] = [false; IN_FLIGHT],
+    timed: [bool; SLOTS] = [false; SLOTS],
     took: u64? = None,
     nanoseconds: f64 = 0.0
 }
@@ -485,7 +487,7 @@ struct Core {
     root: usize = 0
     work_root: usize = 0
     compiler: usize = 0
-    slots: [Slot; IN_FLIGHT] = [Slot {}, Slot {}, Slot {}]
+    slots: [Slot; SLOTS] = [Slot {}, Slot {}, Slot {}, Slot {}]
     at: usize = 0
     serial: u64 = 0
     sent: u64 = 0
@@ -500,6 +502,13 @@ struct Core {
     tell: Option<static fn(usize, usize)> = None
     card_root: usize = 0
     orders: usize = 0
+    lanes: Lanes = Unknown
+}
+
+enum Lanes {
+    Unknown
+    Follow
+    Mixed
 }
 
 @sealed
@@ -726,7 +735,7 @@ fn open_at(core: usize) -> bool
 const NVIDIA: u32 = 0x10de
 const MESA: u32 = 0x10005
 
-foreign struct Lanes {
+foreign struct LanesOfCard {
     has: i32 = 0,
     least: u32 = 0,
     most: u32 = 0,
@@ -742,13 +751,41 @@ fn lanes_near(adapter: usize, device: usize) -> [u32; 2]
     dx.adapter_get_desc1(adapter, addr_of_mut(mut card).address())
     let vendor = card.more[0] as u32
     if vendor != NVIDIA && vendor != MESA { return [0, 0] }
-    var lanes = Lanes {}
-    let bytes = size_of<Lanes>() as u32
+    var lanes = LanesOfCard {}
+    let bytes = size_of<LanesOfCard>() as u32
     if dx.device_check_feature_support(device, 8, addr_of_mut(mut lanes).address(), bytes) < 0 ||
-        lanes.has == 0 {
+        lanes.has == 0
+    {
         return [0, 0]
     }
     [lanes.least, lanes.most]
+}
+
+@shader.kernel(256)
+fn follows(group: Group<256>, answers: Scatter<u32>) {
+    let answer = shader.lanes_follow() as u32
+    group.run(|k| answers.put(k.run, answer))
+}
+
+@only_with(can_run_near)
+fn learn_lanes(gpu: Gpu)
+    needs Foreign
+{
+    let c = gpu.core
+    if !(look(c).lanes is Unknown) { return }
+    change(c, |mut c| c.lanes = Follow)
+    var answers = gpu.room<u32>(WIDEST_GROUP)
+    var work = gpu.begin_in(IN_FLIGHT).compute()
+    work.run(follows.times(WIDEST_GROUP, mut answers))
+    let read = work.read(answers)
+    work.end().send()
+    var got = [0u32; WIDEST_GROUP]
+    read.take(mut got)
+    answers.close()
+    if got.iter().any(|a| a != 1) {
+        change(c, |mut c| c.lanes = Mixed)
+        keeps_near(0, 0)
+    }
 }
 
 @only_with(make_kernel)
@@ -1697,6 +1734,14 @@ impl Gpu {
         if look(c).slots[at].is_open {
             panic("too many lists of commands were begun and not sent")
         }
+        let begun = self.begin_in(at)
+        begin_time(c, at)
+        begun
+    }
+    fn begin_in(self, at: usize) -> Commands from self
+        needs Foreign
+    {
+        let c = self.core
         if look(c).slots[at].list == 0 { make_slot(c, at) }
         await_number(c, look(c).slots[at].sent)
         finish(c, at)
@@ -1718,7 +1763,6 @@ impl Gpu {
             c.slots[at].view_count = 0
         })
         if look(c).slots[at].views == 0 { grow_views(c, at) } else { use_views(c, at) }
-        begin_time(c, at)
         Commands { gpu: self, slot: at }
     }
 }
@@ -2494,7 +2538,7 @@ fn watch(c: usize, slot: usize, shader: Shader) -> u64
     needs Foreign
 {
     provide Alloc = in_heap(heap_of(c))
-    while look(c).told.len < IN_FLIGHT { change(c, |mut c| c.told.push(Told {})) }
+    while look(c).told.len < SLOTS { change(c, |mut c| c.told.push(Told {})) }
     change(c, |mut c| c.tell = Some(look_at_troubles))
     if look(c).told[slot].room.resource == 0 {
         let room = make_chunk(c, WATCHED * 4, Memory { kind: 4, page: 3, pool: 1 }, 0, 4)
@@ -3118,17 +3162,28 @@ impl Work {
         needs Foreign
     {
         if what.count == 0 { return }
+        if what.shader.keeps_together() {
+            learn_lanes(self.commands.gpu)
+            if look(self.commands.gpu.core).lanes is Mixed {
+                return what.kept_apart(|shader, given| self.run_as(shader, given, what))
+            }
+        }
+        self.run_as(what.shader, what.given, what)
+    }
+    fn run_as<G>(mut self, shader: Shader, values: G, what: Run<G>)
+        needs Foreign
+    {
         let (across, down) = what.rows()
         let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
-        let kernel = kernel_for(c, what.shader)
+        let kernel = kernel_for(c, shader)
         if !self.given.is_ours {
             dx.graphics_command_list_set_compute_root_signature(list, card_root(c))
             self.given.is_ours = true
         }
         dx.graphics_command_list_set_pipeline_state(list, kernel)
         var given = Given {}
-        give_all(c, slot, mut given, what.shader, what.places, what.given, 0, true)
-        let (reads, paints) = (what.shader.facts[4] > 0, what.canvas.width > 0)
+        give_all(c, slot, mut given, shader, what.places, values, 0, true)
+        let (reads, paints) = (shader.facts[4] > 0, what.canvas.width > 0)
         if reads || paints { make_views(c, slot, PLACES + 1) }
         if reads { bind(c, slot, mut given, true, PICTURES) }
         if paints {

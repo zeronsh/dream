@@ -492,10 +492,14 @@ fn near_alike(digit: u32, bits: u32) -> [u32; 4] {
     card_call<(u32, u32), [u32; 4]>("gpu.near_alike", (digit, bits))
 }
 
+@raw
+@inline
+pub fn lanes_follow() -> bool { nears() && card_call<(), bool>("gpu.near_packed", ()) }
+
 @internal
 @inline
 fn near_packed() {
-    if !card_call<(), bool>("gpu.near_packed", ()) {
+    if !lanes_follow() {
         panic("the lanes of a group do not fill the subgroups of this card one after another")
     }
 }
@@ -1773,7 +1777,7 @@ pub struct Shader {
     group: u32
     down: u32
     least: u32 = 0
-    apart: Option<static fn() -> Shader> = None
+    apart: Option<static fn(usize) -> Shader> = None
 }
 
 fn widths_near() -> ptr<u32>
@@ -1796,7 +1800,8 @@ pub fn keeps_near(least: u32, most: u32) {
 
 const NOT_NEAR: u32 = 1
 
-fn can_run_near(widths: u32, least: u32, group: u32) -> bool {
+@raw
+pub fn can_run_near(widths: u32, least: u32, group: u32) -> bool {
     let most = widths >> 8
     most > 0 && widths & 0xff >= least && group % most == 0
 }
@@ -1882,13 +1887,6 @@ impl Shader {
     @raw
     pub fn runs_with(self, least: u32, most: u32) -> bool {
         self.least == 0 || can_run_near(least | most << 8, self.least, self.group)
-    }
-    @raw
-    pub fn kept_apart(self) -> Shader {
-        let Some(of) = self.apart else {
-            panic("this graphics card runs a function in other groups than it was made for")
-        }
-        of()
     }
     @raw
     @inline
@@ -2028,6 +2026,15 @@ const MOST_OF_A_ROW: usize = 32768
 const MOST_RUNS: u64 = 4294967296
 
 impl<G> Run<G> {
+    @raw
+    pub fn kept_apart(self, run: once fn(Shader, G)) {
+        let Some(shader_for) = self.shader.apart else {
+            panic("this graphics card runs a function in other groups than it was made for")
+        }
+        var given = addr_of(self.given).load()
+        let shader = shader_for(given_at(mut given))
+        run(shader, given)
+    }
     @raw
     pub fn rows(self) -> (u32, u32) {
         if self.canvas.width > 0 {
@@ -2339,7 +2346,7 @@ comptime fn made(glue: Code, stage: str, group: i64, code: str, facts: str) -> C
     }
 }
 
-comptime fn made_near(thing: Code, glue: Code, group: i64, code: str, facts: str) -> Code {
+comptime fn made_near(apart: Code, glue: Code, group: i64, code: str, facts: str) -> Code {
     quote {
         OwnShader {
             code: card_made($glue, "near", $(Code.int(group)), $code),
@@ -2348,7 +2355,7 @@ comptime fn made_near(thing: Code, glue: Code, group: i64, code: str, facts: str
             group: $(Code.int(group)),
             down: 1,
             least: least_of(card_made($glue, "near", $(Code.int(group)), "least")),
-            apart: Some($thing.code)
+            apart: Some($apart)
         }
     }
 }
@@ -2396,6 +2403,7 @@ pub macro kernel(args: Tokens, item: Item) -> Item
     }
     let (thing, given, glue) = names(item)
     let glue_near = Code.ident("{item.name}_near")
+    let apart = Code.ident("{item.name}_apart")
     var parts: Vec<Part> = []
     var passed: Vec<Code> = []
     let is_grouped = item.params.iter().any(|p| is_ours(p.ty.unwrap(), "Group"))
@@ -2473,6 +2481,13 @@ pub macro kernel(args: Tokens, item: Item) -> Item
                 $(Code.ident(item.name))($(passed.join(", ")))
             }
         }
+        fn $apart(given: usize) -> OwnShader {
+            if card_early($glue, "kernel", $(Code.int(group as i64)), given) {
+                $thing.code()
+            } else {
+                $(made(glue, "kernel", group as i64, "code_otherwise", "facts_otherwise"))
+            }
+        }
         pub struct $thing {}
         impl $thing {
             pub fn code() -> OwnShader { $(made(glue, "kernel", group as i64, "code", "facts")) }
@@ -2485,18 +2500,14 @@ pub macro kernel(args: Tokens, item: Item) -> Item
                     let least = card_made($glue_near, "near", $(Code.int(group as i64)), "least")
                     if runs_near(near, least, $(Code.int(group as i64))) {
                         let shader = if card_early($glue_near, "near", $(Code.int(group as i64)), given_at(mut given)) {
-                            $(made_near(thing, glue_near, group as i64, "code", "facts"))
+                            $(made_near(apart, glue_near, group as i64, "code", "facts"))
                         } else {
-                            $(made_near(thing, glue_near, group as i64, "code_otherwise", "facts_otherwise"))
+                            $(made_near(apart, glue_near, group as i64, "code_otherwise", "facts_otherwise"))
                         }
                         return OwnRun { shader: move shader, count: $whole_groups, places: $(places(parts)), given: move given }
                     }
                 }
-                let shader = if card_early($glue, "kernel", $(Code.int(group as i64)), given_at(mut given)) {
-                    $thing.code()
-                } else {
-                    $(made(glue, "kernel", group as i64, "code_otherwise", "facts_otherwise"))
-                }
+                let shader = $apart(given_at(mut given))
                 OwnRun { shader: move shader, count: $whole_groups, places: $(places(parts)), given: move given }
             }
         }

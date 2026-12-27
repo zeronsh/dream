@@ -2322,12 +2322,12 @@ impl Work {
         if what.count == 0 { return }
         what.rows()
         if self.set.first == what.shader.key() || fits(self.commands.gpu, what.shader) {
-            return self.run_as(what.shader, what)
+            return self.run_as(what.shader, what.given, what)
         }
         keeps_near(0, 0)
-        self.run_as(what.shader.kept_apart(), what)
+        what.kept_apart(|shader, given| self.run_as(shader, given, what))
     }
-    fn run_as<G>(mut self, shader: Shader, what: Run<G>)
+    fn run_as<G>(mut self, shader: Shader, given: G, what: Run<G>)
         needs Foreign
     {
         let facts = shader.facts
@@ -2384,7 +2384,7 @@ impl Work {
             }
         }
         if facts[1] != 255 {
-            let (bytes, at) = (shader.read_of(bytes_at(addr_of(what.given))), facts[1] as usize)
+            let (bytes, at) = (shader.read_of(bytes_at(addr_of(given))), facts[1] as usize)
             if self.set.takes_values(0, at, bytes) { give_bytes(bytes, at) }
         }
         if facts[2] != 255 {

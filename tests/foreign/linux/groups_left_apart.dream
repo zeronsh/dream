@@ -1,8 +1,9 @@
 @trusted
 
 use std.c.Foreign
+use std.intrinsics.addr_of
 use std.shader
-use std.shader.{Group, Scatter}
+use std.shader.{Group, Run, Scatter}
 use gpu.vulkan.Gpu
 
 @shader.kernel(64)
@@ -18,8 +19,25 @@ fn told(group: Group<64>, values: [u32], out: Scatter<u32>) {
     group.run(|k| if k.index == 0 { out.put(group.index, all) })
 }
 
-fn has_code(one: shader.Shader) -> bool {
-    !one.keeps_together() || one.kept_apart().words().len > 0
+@shader.kernel(64)
+fn chooses(group: Group<64>, limit: u32, values: [u32], out: Scatter<u32>) {
+    let is_far = limit *% 3 > group.groups() *% 16
+    let share = 1.0 / (limit as f32 * 7.0 + 3.0)
+    let own = group.each(|k| if is_far { k.index } else { values[k.index + limit] })
+    let sum = group.fold(own, |a, b| a +% b)
+    let scaled = (sum as f32 * share) as u32
+    group.run(|k| out.put(k.run, if is_far { sum } else { sum + scaled + (limit * 5 + 1) / 3 }))
+}
+
+fn is_alike<G>(one: Run<G>, other: Run<G>) -> bool {
+    if !one.shader.keeps_together() { return true }
+    var same = false
+    one.kept_apart(|apart, given| {
+        same = apart.key() == other.shader.key() &&
+            apart.words().len > 0 &&
+            shader.bytes_at(addr_of(given)) == shader.bytes_at(addr_of(other.given))
+    })
+    same
 }
 
 fn main()
@@ -31,10 +49,31 @@ fn main()
     for i in 0..256 { values.push(i as u32) }
     let from = gpu.buffer(values)
     defer from.close()
-    var to = gpu.buffer([0u32; 4])
+    var to = gpu.zeros<u32>(256)
     defer to.close()
-    let first = added.times(256, from, mut to)
-    Out.println("{has_code(first.shader)}")
-    let second = told.times(256, from, mut to)
-    Out.println("{has_code(second.shader)}")
+    var (a, b, c, d) = (
+        gpu.zeros<u32>(256),
+        gpu.zeros<u32>(256),
+        gpu.zeros<u32>(256),
+        gpu.zeros<u32>(256)
+    )
+    defer a.close()
+    defer b.close()
+    defer c.close()
+    defer d.close()
+    let first = added.times(256, from, mut a)
+    let second = told.times(256, from, mut b)
+    let low = chooses.times(256, 1, from, mut c)
+    let high = chooses.times(256, 1000, from, mut d)
+    shader.keeps_near(0, 0)
+    Out.println("{is_alike(first, added.times(256, from, mut to))}")
+    Out.println("{is_alike(second, told.times(256, from, mut to))}")
+    Out.println("{is_alike(low, chooses.times(256, 1, from, mut to))}")
+    Out.println("{is_alike(high, chooses.times(256, 1000, from, mut to))}")
+    var got = [0u32; 256]
+    for limit in [1u32, 1000] {
+        gpu.run(chooses.times(256, limit, from, mut to))
+        gpu.read(to, mut got)
+        Out.println("{got[0]} {got[255]}")
+    }
 }
