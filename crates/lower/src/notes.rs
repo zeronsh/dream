@@ -30,6 +30,7 @@ pub(crate) enum Question {
     LetsGo(DefId, Tys),
     WhatItDrops(DefId),
     Drops(DefId, Tys, bool),
+    ComesBack(DefId, Tys),
 }
 #[derive(Clone, PartialEq)]
 pub(crate) enum Answer {
@@ -131,6 +132,7 @@ impl Cx<'_> {
             Question::LetsGo(d, args) => Answer::Yes(self.finds_it_lets_go(d, args)),
             Question::WhatItDrops(d) => Answer::Drops(Arc::new(self.find_what_it_drops(d))),
             Question::Drops(d, args, has_turns) => Answer::Yes(self.finds_it_drops(d, args, has_turns)),
+            Question::ComesBack(d, args) => Answer::Yes(self.finds_it_comes_back(d, args)),
         }
     }
     pub(crate) fn is_so(&self, q: Question) -> bool {
@@ -165,7 +167,7 @@ impl Cx<'_> {
     }
 
     fn can_be_asked(&self, q: Question, changed: &[Read]) -> bool {
-        let (Question::LetsGo(d, args) | Question::Drops(d, args, _)) = q else { return true };
+        let (Question::LetsGo(d, args) | Question::Drops(d, args, _) | Question::ComesBack(d, args)) = q else { return true };
         let p = self.p;
         let is_changed = |d: DefId| changed.iter().any(|r| matches!(r.what(), What::Body(x) | What::Around(x) if x == d));
         let keep = |bounds: &[Bound], args: Tys| bounds.iter().all(|b| resolve::holds(p, &[], b.ty.subst(args), TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, args) }));

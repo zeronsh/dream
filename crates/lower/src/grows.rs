@@ -7,6 +7,7 @@ use dream_borrow::Leaving;
 use dream_thir::*;
 
 const GROWS: &str = "GROWS";
+const FEW: i128 = 8;
 const STAYS: &str = "what the turns of this loop drop stays until the program ends";
 
 #[derive(Default, PartialEq)]
@@ -143,16 +144,32 @@ impl Cx<'_> {
         }
     }
     pub(crate) fn finds_it_drops(&self, d: DefId, args: Tys, has_turns: bool) -> bool {
+        self.finds_in_what_it_calls(d, args, |d, args, found| {
+            if found.values.is_empty() && found.calls.is_empty() || has_turns && self.is_so(Question::CleansUp(d)) {
+                return Some(false);
+            }
+            self.lets_go_of(d, &found.values, |t| self.mono(t, args)).then_some(true)
+        })
+    }
+    pub(crate) fn finds_it_comes_back(&self, d: DefId, args: Tys) -> bool {
+        self.finds_in_what_it_calls(d, args, |_, args, found| {
+            let is_it = |(callee, given): &(DefId, Tys)| {
+                let given = intern_tys(&given.iter().map(|t| self.mono(*t, args)).collect::<Vec<_>>());
+                self.runs_in_place_of(*callee, given).is_some_and(|n| n.0 == d)
+            };
+            found.calls.iter().any(is_it).then_some(true)
+        })
+    }
+    fn finds_in_what_it_calls(&self, d: DefId, args: Tys, see: impl Fn(DefId, Tys, &Drops) -> Option<bool>) -> bool {
         let mut seen = vec![(d, args)];
         let mut at = 0;
         while let Some((d, args)) = seen.get(at).copied() {
             at += 1;
             let found = self.what_it_drops(d);
-            if found.values.is_empty() && found.calls.is_empty() || has_turns && self.is_so(Question::CleansUp(d)) {
-                continue;
-            }
-            if self.lets_go_of(d, &found.values, |t| self.mono(t, args)) {
-                return true;
+            match see(d, args, &found) {
+                Some(true) => return true,
+                Some(false) => continue,
+                None => {}
             }
             for (callee, given) in &found.calls {
                 let given = intern_tys(&given.iter().map(|t| self.mono(*t, args)).collect::<Vec<_>>());
@@ -185,7 +202,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let by = cx.who_keeps();
         let wants_a_heap = by.is_none() && cx.opts.heap != OwnHeap::Never && !crate::told::was_told(GROWS);
         let may_warn = cx.is_arena(record) && self.is_turn_of_a_loop(e) && (by.is_some() || never_ends(b, e));
-        if !wants_a_heap && !may_warn || !self.drops_something(def, e, has_turns) {
+        if !wants_a_heap && !may_warn || !self.drops_something(def, e, has_turns) || self.has_few_turns(e) && !cx.is_so(Question::ComesBack(def, self.frames[self.fr].args)) {
             return;
         }
         let goes_back = (has_turns || !self.leaves_garbage(e, false)) && cx.ends_with(def, e, Leaving::Anyhow) && (!has_turns || self.turn_in(e, true).is_some() || !self.leaves_garbage(e, true));
@@ -197,6 +214,35 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         if may_warn && (by.is_none() || cx.is_kept_in_a_program_with(def)) {
             self.warn_of_growth(def, e, by, has_turns);
+        }
+    }
+    fn has_few_turns(&mut self, e: ExprId) -> bool {
+        let b = self.body();
+        let mut all = None;
+        for x in b.exprs.iter() {
+            let ExprKind::For { iter, body, .. } = x.kind else { continue };
+            let mut is_around = false;
+            within(b, body, &mut |x| is_around |= x == e);
+            if !is_around {
+                continue;
+            }
+            match self.turns_known(iter).filter(|n| *n <= FEW) {
+                Some(n) => all = Some(all.unwrap_or(1) * n.max(1)),
+                None if body == e => return false,
+                None => {}
+            }
+        }
+        all.is_some_and(|n| n <= FEW) && b.exprs.iter().any(|x| matches!(x.kind, ExprKind::For { body, .. } if body == e))
+    }
+    fn turns_known(&mut self, iter: ExprId) -> Option<i128> {
+        let x = self.body().exprs[iter];
+        match (x.kind, self.mono(x.ty).kind()) {
+            (ExprKind::Range { lo, hi, inclusive }, _) => self.const_int(hi)?.checked_sub(self.const_int(lo)?)?.checked_add(inclusive as i128),
+            (_, TyKind::Array(_, n)) => match n.kind() {
+                TyKind::ConstInt(n) => Some(n),
+                _ => None,
+            },
+            _ => None,
         }
     }
     fn warn_of_growth(&mut self, def: DefId, e: ExprId, by: Option<DefId>, has_turns: bool) {

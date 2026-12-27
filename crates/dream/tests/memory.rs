@@ -393,3 +393,36 @@ fn a_server_of_the_package_http_stays_small() {
     assert!(peaks[2] <= MOST_KILOBYTES, "{peaks:?} KB");
     assert!(peaks[2] <= peaks[0] + 100, "{peaks:?} KB: it grows with every connection");
 }
+
+#[test]
+fn a_loop_of_a_few_fixed_turns_asks_for_no_heap() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("limited").join("few_turns");
+    std::fs::create_dir_all(&folder).unwrap();
+    let cases = [
+        ("array", "for name in [\"a\", \"b\", \"c\"] { kept.push(line(name.len)) }", false),
+        ("range", "for i in 5..=7usize { kept.push(line(i)) }", false),
+        ("nested", "for i in 0..2usize { for k in 0..4usize { kept.push(line(i * k)) } }", false),
+        ("constant", "for i in 0..TURNS { kept.push(line(i)) }", false),
+        ("many", "for i in 0..9usize { kept.push(line(i)) }", true),
+        ("nested_many", "for i in 0..3usize { for k in 0..4usize { kept.push(line(i * k)) } }", true),
+        ("unknown", "for i in 0..args.len { kept.push(line(i)) }", true),
+        ("around", "for i in 0..args.len { for k in 0..2usize { kept.push(line(i * k)) } }", true),
+        ("while", "while kept.len < 3 { kept.push(line(kept.len)) }", true),
+        ("called", "for i in 0..args.len { few(mut kept, i) }", true),
+        ("called_once", "few(mut kept, 3)", false),
+        ("recursion", "walk(mut kept, 3)", true),
+        ("recursion_beside", "beside(mut kept, 3)", true),
+    ];
+    let text = "const TURNS: usize = 3\n\nfn line(n: usize) -> String\n    needs Alloc\n{\n    var parts: Vec<String> = []\n    for i in 0..n + 1 { parts.push(\"part {i}\") }\n    let last = parts.len - 1\n    parts[last].clone()\n}\n\nfn few(mut kept: Vec<String>, n: usize)\n    needs Alloc\n{\n    for i in 0..3usize { kept.push(line(i + n)) }\n}\n\nfn walk(mut kept: Vec<String>, n: usize)\n    needs Alloc\n{\n    for i in 0..4usize {\n        kept.push(line(i))\n        if n > 0 { walk(mut kept, n - 1) }\n    }\n}\n\nfn beside(mut kept: Vec<String>, n: usize)\n    needs Alloc\n{\n    few(mut kept, n)\n    for i in 0..2usize { kept.push(line(i)) }\n    if n > 0 { beside(mut kept, n - 1) }\n}\n\nfn main(args: [str])\n    needs Alloc, Out\n{\n    var kept: Vec<String> = []\n    LOOP\n    Out.println(\"{kept.len} {args.len}\")\n}\n";
+    par_for(cases.len() * 2, 1, |i| {
+        let ((name, what, has_a_heap), mode) = (cases[i / 2], ["--debug", "--release"][i % 2]);
+        let (source, program) = (folder.join(format!("{name}{mode}.dream")), folder.join(format!("{name}{mode}")));
+        std::fs::write(&source, text.replace("LOOP", what)).unwrap();
+        let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "--no-cache", "--diagnostics=text"]).arg(&source).arg("-o").arg(&program).output().unwrap();
+        assert!(built.status.success() && built.stderr.is_empty(), "{mode} {name}: {}", String::from_utf8_lossy(&built.stderr));
+        let holds = std::fs::read(&program).unwrap().windows(15).any(|w| w == b"std.alloc.Heap.");
+        assert_eq!(holds, has_a_heap, "{mode} {name}");
+        let ran = Command::new(&program).output().unwrap();
+        assert!(ran.status.success(), "{mode} {name}: {}", String::from_utf8_lossy(&ran.stderr));
+    });
+}
