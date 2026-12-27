@@ -994,7 +994,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 args.push(self.pointer(n.addr.unwrap()));
             }
         }
-        let mut outs: Vec<(Place, Lay)> = vec![];
+        let mut outs: Vec<(Option<Place>, Lay)> = vec![];
         for (p, o) in abi.params.iter().zip(ops) {
             let place = match o.place {
                 Place::Known(_) => self.lend(o.place, p.lay),
@@ -1005,7 +1005,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 Pass::Value => args.extend(self.read(place, p.lay).iter()),
                 Pass::InOut => {
                     args.extend(self.read(place, p.lay).iter());
-                    outs.push((place, p.lay));
+                    let is_made_for_the_call = matches!(o.place, Place::Known(k) if matches!(self.known[k as usize], Known::Closure { .. }));
+                    outs.push(((!is_made_for_the_call).then_some(place), p.lay));
                 }
                 Pass::Pointer => {
                     let a = match place {
@@ -1075,9 +1076,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Known::Iter { def, args, .. } => Ty::new(TyKind::Opaque(*def, self.cx.args_when_kept(*def, args))),
         }
     }
-    fn write_outs(&mut self, outs: &[(Place, Lay)], mut v: &[Value]) {
+    fn write_outs(&mut self, outs: &[(Option<Place>, Lay)], mut v: &[Value]) {
         for (p, l) in outs {
-            self.write(*p, l, &v[..l.n()]);
+            if let Some(p) = p {
+                self.write(*p, l, &v[..l.n()]);
+            }
             v = &v[l.n()..];
         }
     }
