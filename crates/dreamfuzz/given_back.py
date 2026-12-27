@@ -15,6 +15,7 @@ import since
 ROOT = since.ROOT
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or ROOT / "target/given_back")
 MODES = ["--debug", "-O"]
+WAYS = float(os.environ.get("WAYS") or 0.5)
 WITHOUT = os.environ.get("WITHOUT")
 CHAINS = float(os.environ.get("CHAINS") or 0)
 FREES = rb"        if class >= SIZE_CLASSES \{ return self\.free_large\(p\) \}\n        self\.give_block\(class, p\)\n"
@@ -78,7 +79,7 @@ def compiler_that_fills(compiler, folder):
         start, end = places[0].span(places[0].lastindex or 0)
         text = text[:start] + new[:-1] + b" " * (end - start - len(new)) + b"\n" + text[end:]
 
-    put(FREES, f"if size > 3&&p.load()=={FILLED}&&p.add(size-1).load()=={FILLED}{{panic(\"twice\")}}\nptr_set(p,{FILLED},size)\n".encode())
+    put(FREES, f"if p.load()=={FILLED}&&p.add(size-1).load()=={FILLED}{{panic(\"twice\")}}\nptr_set(p,{FILLED},size)\n".encode())
     put(GROWS, f"        ptr_set(p, {FILLED}, old)\n".encode())
     for name in [b"keep_chunk", b"give_chunk", b"share_chunk"]:
         put(CHUNKS.replace(b"NAME", name), b"    sys.guard(chunk, bytes)\n")
@@ -447,6 +448,186 @@ class Chains:
         return f"{head}{body}fn main() needs Out{'' if memory else ', Alloc'} {{\n{memory}    {main}\n}}\n"
 
 
+WAYS_HEAD = """fn small(k: usize) -> usize? { if k == 1 { None } else { Some(k + 1) } }
+fn checked(k: usize) -> usize fails Bad { if k == 2 { fail Bad.Short }; k * 2 }
+fn look(s: str) -> usize { var h = 7; for b in s.bytes() { h = (h * 31 + b as usize) % 1000003 }; h }
+fn looks(l: Vec<String>) -> usize { var h = 5; for s in l { h = (h * 33 + look(s)) % 1000003 }; h }
+{a}fn moved(move f: move fn(usize) -> usize, n: usize) -> usize { f(n) }
+{b}fn onced(f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
+{c}fn moved_once(move f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
+{d}fn often(f: fn(usize) -> usize, n: usize) -> usize { f(n) + f(n + 1) }
+{e}fn rarely(f: fn(usize) -> usize, n: usize) -> usize { if n > 1000 { f(n) } else { n } }
+{f}fn rarely_once(f: once fn(usize) -> usize, n: usize) -> usize { if n % 2 == 0 { f(n) } else { n } }
+{g}fn rarely_moved(move f: move fn(usize) -> usize, n: usize) -> usize { if n % 2 == 0 { f(n) } else { n } }
+{h}fn fails_in(f: once fn(usize) -> usize fails Bad, n: usize) -> usize fails Bad { f(n)? }
+{i}fn first_none(f: fn(usize) -> usize?, n: usize) -> usize? { let a = f(n)?; Some(a + (f(n + 1) else { 3 })) }
+{j}fn takes(move s: String) -> usize { look(s) }
+fn packed(move a: String, move b: String) -> Vec<String> needs Alloc { [move a, move b] }
+fn takes_list(move l: Vec<String>) -> usize { looks(l) }
+fn takes_item(move i: Item) -> usize { look(i.name) + looks(i.all) }
+fn takes_maybe(move o: String?) -> usize { if o is Some(s) { look(s) } else { 1 } }
+fn takes_two(move a: String, n: usize, move b: String) -> usize { look(a) + n + look(b) }
+"""
+OWNED = {"S": ["made(\"{}\")", "\"{} and more\".to_string()", "String.new()"], "L": ["list(\"{}\")", "packed(made(\"{}\"), made(\"b\"))"], "I": ["item(\"{}\")"], "O": ["maybe(\"{}\")", "Some(made(\"{}\"))"]}
+LOOKED = {"S": ["look({v})", "{v}.len", "look({v}.as_str())"], "L": ["looks({v})", "{v}.len", "look({v}[0])"], "I": ["look({v}.name)", "looks({v}.all)", "{v}.n"], "O": ["(if {v} is Some(q) {{ look(q) }} else {{ 1 }})"]}
+TAKEN = {"S": "takes(move {v})", "L": "takes_list(move {v})", "I": "takes_item(move {v})", "O": "takes_maybe(move {v})"}
+NAMED = {"S": "String", "L": "Vec<String>", "I": "Item", "O": "String?"}
+
+
+class Ways:
+    def __init__(self, r):
+        self.r, self.n = r, 0
+        self.ends = r.choice(["?", "?", "fails", "plain", "plain"])
+
+    def name(self, of="v"):
+        self.n += 1
+        return f"{of}{self.n}"
+
+    def number(self):
+        return self.r.choice(["k", "k + 1", "n", "total % 7", "2", "k % 3"])
+
+    def owned(self, kind):
+        return self.r.choice(OWNED[kind]).replace("{}", self.r.choice(["a", "text {k}", "{n}", "a longer text of {k} and {n}"]))
+
+    def looked(self, v, kind):
+        return self.r.choice(LOOKED[kind]).replace("{v}", v).replace("{{", "{").replace("}}", "}")
+
+    def taken(self, v, kind):
+        return TAKEN[kind].replace("{v}", v)
+
+    def leave(self):
+        r = self.r
+        if self.ends == "?":
+            return r.choice(["return None", "return None", "return Some(total)"])
+        return r.choice(["fail Bad.Short", "return total", "fail Bad.Named(made(\"why\"))"]) if self.ends == "fails" else "return total"
+
+    def leaves(self, in_loop):
+        r = self.r
+        m = self.name("m")
+        test = r.choice(["k == 1", "k == 2", "n % 3 == 1", "k > 5", "total % 2 == 0"])
+        ways = [
+            f"if {test} {{ {self.leave()} }}",
+            f"let {m} = small({self.number()}) else {{ {self.leave()} }}\ntotal += {m}",
+            f"let {m} = match small({self.number()}) {{ Some(q) => q, None => {{ {self.leave()} }} }}\ntotal += {m}",
+            f"let {m} = checked({self.number()}) catch {{ _ => {{ {self.leave()} }} }}\ntotal += {m}",
+            f"let {m} = if {test} {{ {self.leave()} }} else {{ 4 }}\ntotal += {m}",
+        ]
+        if self.ends == "?":
+            ways += [f"let {m} = small({self.number()})?\ntotal += {m}", f"total += small({self.number()})?"] * 2
+        if self.ends == "fails":
+            ways += [f"let {m} = checked({self.number()})?\ntotal += {m}", f"total += checked({self.number()})?"] * 2
+        if in_loop:
+            ways += [f"if {test} {{ {r.choice(['break', 'continue'])} }}", f"let {m} = small({self.number()}) else {{ {r.choice(['break', 'continue'])} }}\ntotal += {m}"] * 3
+        return r.choice(ways)
+
+    def argument(self):
+        r = self.r
+        with_exit = {"?": [f"small({self.number()})?"], "fails": [f"checked({self.number()})?"], "plain": []}[self.ends]
+        return r.choice([self.number(), self.number(), f"(small({self.number()}) else {{ {self.leave()} }})", *with_exit * 3])
+
+    def closure(self, some, inside=0):
+        r = self.r
+        parts = []
+        for v, kind in some:
+            parts.append(self.taken(v, kind) if r.random() < 0.2 else self.looked(v, kind))
+        body = " + ".join([*parts, "x"])
+        x = r.random()
+        if x < 0.15:
+            body = f"{{ if x % 2 == 0 {{ return {r.choice(['x', '3'])} }}; {body} }}"
+        elif x < 0.25:
+            t = self.name("t")
+            body = f"{{ let {t} = made(\"in {{x}}\"); {body} + look({t}) }}"
+        elif x < 0.33:
+            body = f"{{ if x % 3 == 0 {{ {body} }} else {{ x }} }}"
+        elif x < 0.42 and not inside:
+            t = self.name("g")
+            body = f"{{ let {t} = {r.choice(['', 'move '])}|y: usize| {body.replace('x', 'x')} + y; {t}(x) }}"
+        elif x < 0.48:
+            body = f"often(|y| {body} + y, x)"
+        return f"{r.choice(['move ', 'move ', ''])}|x| {body}"
+
+    def step(self, here, d, in_loop):
+        r = self.r
+        x = r.random()
+        if not here or x < 0.2:
+            kind = r.choice("SSSLIO")
+            v = self.name()
+            here.append((v, kind))
+            return f"{r.choice(['let', 'let', 'var'])} {v} = {self.owned(kind)}"
+        if x < 0.42:
+            return self.leaves(in_loop)
+        v, kind = r.choice(here)
+        gone = lambda *vs: [here.remove(o) for o in vs]
+        if x < 0.68:
+            some = r.sample(here, min(len(here), r.choice([1, 1, 1, 2])))
+            f = self.closure(some)
+            called = r.choice(["moved", "moved", "onced", "moved_once", "often", "rarely", "rarely_once", "rarely_moved"])
+            if r.random() < 0.7 or f.startswith("move"):
+                gone(*some)
+            y = r.random()
+            if y < 0.55:
+                return f"total += {called}({f}, {self.argument()})"
+            g = self.name("f")
+            f = f.replace("|x|", "|x: usize|", 1)
+            between = self.leaves(in_loop) if r.random() < 0.7 else "noise(1)"
+            use = r.choice([f"total += {g}({self.argument()})", f"total += {called}({r.choice(['', 'move '])}{g}, {self.argument()})", "total += 1", f"if k % 2 == 0 {{ total += {g}(k) }}", f"let {g}k = Keeps {{ f: {r.choice(['', 'move '])}{g} }}\n{between}\ntotal += ({g}k.f)(n)"])
+            return f"let {g} = {f}\n{between}\n{use}"
+        if x < 0.73:
+            f = self.closure([(v, kind)])
+            gone((v, kind))
+            return r.choice([f"for q in [k, n, 3].iter().map(|x| x + 1).map({f}) {{ total += q }}", f"total += [k, n].iter().map({f}).sum()", f"total += small(k).map({f}) else {{ {self.leave()} }}", f"total += (Some(n).map({f}) else {{ 2 }})", f"for q in gives(\"g\").map(|s| s.len).map({f}) {{ {self.leaves(True)}\ntotal += q }}"])
+        if x < 0.8:
+            gone((v, kind))
+            y = r.random()
+            if y < 0.3:
+                return f"if {r.choice(['k == 1', 'n % 2 == 0'])} {{ total += {self.taken(v, kind)} }}"
+            if y < 0.5 and kind == "S":
+                return f"total += takes_two(move {v}, {self.argument()}, made(\"other\"))"
+            if y < 0.6 and kind == "S":
+                l = self.name()
+                here.append((l, "L"))
+                return f"let {l}: Vec<String> = [made(\"one\"), move {v}, {r.choice(['made("two")', '(maybe("abcd") else { ' + self.leave() + ' })'])}]"
+            if y < 0.7 and kind == "S":
+                l = self.name()
+                here.append((l, "I"))
+                return f"let {l} = Item {{ name: move {v}, all: list(\"l\"), n: {self.argument()} }}"
+            if y < 0.8:
+                l = self.name()
+                here.append((l, kind))
+                return f"let {l} = move {v}"
+            return f"total += {self.taken(v, kind)}"
+        if x < 0.84:
+            return f"total += {self.looked(v, kind)}"
+        if x < 0.87 and kind in "SL":
+            return f"var c{v} = {v}.clone()\n{self.leaves(in_loop)}\nc{v}.{'push_str("!")' if kind == 'S' else 'push(made("new"))'}\ntotal += c{v}.len"
+        if d <= 0:
+            return self.leaves(in_loop)
+        inner = list(here)
+        if x < 0.92:
+            body = self.steps([], d - 1, True)
+            return f"for {self.name('i')} in 0..{r.choice(['3usize', 'k'])} {{\n{body}\n}}"
+        if x < 0.95:
+            return f"{{\n{r.choice(['', 'provide Alloc = Heap {}', 'provide Alloc = Arena {}'])}\n{self.steps([], d - 1, in_loop)}\n}}"
+        body = self.steps(inner, d - 1, in_loop)
+        for o in list(here):
+            if o not in inner:
+                here.remove(o)
+        return f"if {r.choice(['k == 1', 'k > 1', 'n % 2 == 0'])} {{\n{body}\n}}"
+
+    def steps(self, here, d, in_loop):
+        return "\n".join(self.step(here, d, in_loop) for _ in range(self.r.randint(2, 6)))
+
+    def program(self):
+        r = self.r
+        head = HEAD + WAYS_HEAD
+        for k in "abcdefghij":
+            head = head.replace(f"{{{k}}}fn", r.choice(["", "@noinline\n"]) + "fn")
+        body = self.steps([], 2, False)
+        gives, last, use = {"?": ("usize?", "Some(total)", "(ways(k, n) else { 77 })"), "fails": ("usize", "total", "(ways(k, n) catch { Bad.Short => 78, Bad.Named(m) => look(m) })"), "plain": ("usize", "total", "ways(k, n)")}[self.ends]
+        memory = r.choice(["provide Alloc = Heap {}"] * 5 + ["provide Alloc = Arena {}"])
+        return f"{head}{r.choice(['', '@noinline' + chr(10)])}fn ways(k: usize, n: usize) -> {gives} needs Alloc{' fails Bad' if self.ends == 'fails' else ''} {{\nvar total = 0usize\n{body}\n{last}\n}}\nfn main() needs Out {{\n    {memory}\n    for k in 0..4usize {{ for n in 1..4usize {{\n        let r = {use}\n        let a = made(\"one {{k}}\"); let b = made(\"two {{n}}\"); let c = made(\"three\")\n        Out.println(\"{{r}} {{a}} {{b}} {{c}}\")\n    }} }}\n}}\n"
+
+
 ALONE = [(kind, at) for kind in "SVLIPOA" for at in range(80)]
 
 
@@ -454,6 +635,8 @@ def program_of(seed, n):
     r = random.Random(f"{seed}/{n}")
     if r.random() < CHAINS:
         return Chains(r).program()
+    if r.random() < WAYS:
+        return Ways(r).program()
     if n >= len(ALONE):
         return Forms(r).program()
     forms = Forms(r, ALONE[n][1])
@@ -488,7 +671,7 @@ def main():
             if same and first[0] == 101 and b"panic: twice" not in first[2]:
                 return "stops by itself", None
             if first[0] != 0 or bytes([FILLED]) in first[1] or "\ufffd".encode() in first[1]:
-                return "READS WHAT WAS GIVEN BACK", ways
+                return "GIVEN BACK TWICE" if b"panic: twice" in first[2] else "READS WHAT WAS GIVEN BACK", ways
             return ("right", None) if same else ("DIFFERS", ways)
 
         def work(k):
@@ -496,7 +679,7 @@ def main():
             while time.time() < ends:
                 path = home / f"p{k}.dream"
                 text = program_of(seed, n)
-                if WITHOUT and re.search(WITHOUT, text[text.index("    k\n}\n"):]):
+                if WITHOUT and re.search(WITHOUT, text[text.index("var total = 0usize" if "var total = 0usize" in text else "    k\n}\n"):]):
                     n += since.JOBS
                     continue
                 path.write_text(text)
