@@ -375,13 +375,39 @@ impl<K, V> BTree<K, V> {
         self.height = 0
         self.len = 0
     }
-    fn free_below(node: Node<K, V>, height: usize)
+    fn free_below(root: Node<K, V>, height: usize)
         needs Alloc
     {
-        if height > 0 {
-            for i in 0..node.count() + 1 { Self.free_below(node.below(i), height - 1) }
+        var (node, level, parent) = (root, height, 0usize)
+        loop {
+            while level > 1 {
+                let way = node.count()
+                let next = node.below(way)
+                node.child(way).store(parent)
+                parent = node.at
+                node = next
+                level -= 1
+            }
+            if level == 1 {
+                for i in 0..node.count() + 1 { node.below(i).free(true) }
+            }
+            node.free(level == 0)
+            loop {
+                if parent == 0 { return }
+                let above = Node<K, V> { at: parent }
+                let way = above.count()
+                let back = above.child(way).load()
+                if way > 0 {
+                    above.set_count(way - 1)
+                    node = above.below(way - 1)
+                    above.child(way - 1).store(back)
+                    break
+                }
+                above.free(false)
+                parent = back
+                level += 1
+            }
         }
-        node.free(height == 0)
     }
     fn dispose_items(self)
         needs Alloc

@@ -1,0 +1,56 @@
+use std.alloc.Heap
+use std.btree.BTree
+
+fn filled(count: usize) -> BTree<u64, u64>
+    needs Alloc
+{
+    var tree: BTree<u64, u64> = BTree.new()
+    for i in 0..count { tree.insert((i as u64 *% 0x9E37_79B9_7F4A_7C15) >> 20, i as u64) }
+    tree
+}
+
+fn of_texts(count: usize) -> BTree<String, Vec<usize>>
+    needs Alloc
+{
+    var tree: BTree<String, Vec<usize>> = BTree.new()
+    for i in 0..count { tree.insert("{i * 7919 % 100_003}", [i, i + 1]) }
+    tree
+}
+
+test "trees that are dropped" {
+    provide Alloc = Heap {}
+    for count in [0usize, 1, 4, 64, 65, 129, 2_000, 2_100, 70_000, 200_000] {
+        let tree = filled(count)
+        expect tree.len == count
+    }
+}
+
+test "trees that are cleared and filled again" {
+    provide Alloc = Heap {}
+    for count in [1usize, 65, 3_000, 90_000] {
+        var tree = filled(count)
+        tree.clear()
+        expect tree.len == 0 && tree.first() is None
+        for i in 0..count as u64 { tree.insert(i, i) }
+        expect tree.len == count
+    }
+}
+
+test "trees that lost most of their items" {
+    provide Alloc = Heap {}
+    for (count, step) in [(500usize, 2u64), (5_000, 7), (60_000, 50), (60_000, 3)] {
+        var tree: BTree<u64, u64> = BTree.new()
+        for i in 0..count as u64 { tree.insert(i, i) }
+        for i in 0..count as u64 { if i % step != 0 { tree.remove(i) } }
+        expect tree.len == (count - 1) / step as usize + 1
+    }
+}
+
+test "trees of texts and lists, and copies of them" {
+    provide Alloc = Heap {}
+    for count in [3usize, 70, 900, 20_000] {
+        let tree = of_texts(count)
+        let copy = tree.clone()
+        expect copy.len == count && tree.len == count
+    }
+}
