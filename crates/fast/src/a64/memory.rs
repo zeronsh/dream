@@ -208,6 +208,7 @@ impl Memory for Compiler64<'_> {
                 RmwOp::Or => Some(ORR),
                 RmwOp::Xor => Some(EOR),
                 RmwOp::Xchg => None,
+                RmwOp::SMin | RmwOp::SMax | RmwOp::UMin | RmwOp::UMax => unreachable!("written as a loop before"),
             };
             if let Some(alu) = alu {
                 self.a.alu(alu, Width::X, FAR, d, r);
@@ -234,6 +235,7 @@ impl Memory for Compiler64<'_> {
             RmwOp::Or => LDSET,
             RmwOp::Xor => LDEOR,
             RmwOp::Xchg => SWP,
+            RmwOp::SMin | RmwOp::SMax | RmwOp::UMin | RmwOp::UMax => unreachable!("written as a loop before"),
         };
         self.a.rmw(code, log2, acquire, release, r, d, b);
     }

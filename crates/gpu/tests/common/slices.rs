@@ -621,7 +621,7 @@ impl Make<'_> {
         }
     }
     fn shared(&mut self, k: usize, p: Value, v: Value) {
-        const ALL: [RmwOp; 6] = [RmwOp::Add, RmwOp::And, RmwOp::Or, RmwOp::Xor, RmwOp::Sub, RmwOp::Add];
+        const ALL: [RmwOp; 10] = [RmwOp::Add, RmwOp::And, RmwOp::Or, RmwOp::Xor, RmwOp::Sub, RmwOp::Add, RmwOp::UMin, RmwOp::UMax, RmwOp::SMin, RmwOp::SMax];
         let way = (self.slices[k].len + k as u32) as usize % ALL.len();
         self.b.ins(Inst::AtomicRmw(ALL[way], p, v, Order::Relaxed));
     }

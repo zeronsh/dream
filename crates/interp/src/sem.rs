@@ -257,6 +257,11 @@ pub fn rmw(op: RmwOp, bits: u32, old: u64, v: u64) -> u64 {
             RmwOp::Or => old | v,
             RmwOp::Xor => old ^ v,
             RmwOp::Xchg => v,
+            RmwOp::UMin => old.min(v),
+            RmwOp::UMax => old.max(v),
+            RmwOp::SMin if sx(v, bits) < sx(old, bits) => v,
+            RmwOp::SMax if sx(v, bits) > sx(old, bits) => v,
+            RmwOp::SMin | RmwOp::SMax => old,
         }
 }
 

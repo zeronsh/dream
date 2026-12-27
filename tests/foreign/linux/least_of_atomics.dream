@@ -1,0 +1,46 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Atomics}
+use gpu.vulkan.Gpu
+
+@shader.kernel(64)
+fn least_and_most(at: At, mut here: u32, values: [u32], all: Atomics<u32>, signs: Atomics<i32>) {
+    let v = values[at.index as usize % values.len]
+    all.at(at.index as usize % 4).lower_to(v, Relaxed)
+    here = all.at(4 + at.index as usize % 4).raise_to(v, Relaxed)
+    signs.at(0).lower_to(v as i32, Relaxed)
+    signs.at(1).raise_to(v as i32, Relaxed)
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    var v = [0u32; 1000]
+    for i in 0..1000u32 { v[i as usize] = i *% 2654435769 }
+    let from = gpu.buffer(v)
+    defer from.close()
+    var all = gpu.buffer([u32.MAX, u32.MAX, u32.MAX, u32.MAX, 0, 0, 0, 0])
+    defer all.close()
+    var signs = gpu.buffer([0i32, 0])
+    defer signs.close()
+    var there = gpu.buffer([0u32; 1000])
+    defer there.close()
+    gpu.run(least_and_most.with(mut there, from, mut all, mut signs))
+    var a = [0u32; 8]
+    var s = [0i32; 2]
+    gpu.read(all, mut a)
+    gpu.read(signs, mut s)
+    var (b, t) = ([u32.MAX, u32.MAX, u32.MAX, u32.MAX, 0, 0, 0, 0], [0i32, 0])
+    for i in 0..1000usize {
+        b[i % 4] = b[i % 4].min(v[i])
+        b[4 + i % 4] = b[4 + i % 4].max(v[i])
+        t[0] = t[0].min(v[i] as i32)
+        t[1] = t[1].max(v[i] as i32)
+    }
+    Out.println("{a == b} {s == t} {a[0]} {a[7]} {s[0]} {s[1]}")
+}

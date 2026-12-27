@@ -346,7 +346,7 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool, only_n
         cx.diags.lock().unwrap().extend(failed.iter().cloned());
         return Err(Failure { inside: failed, ..Failure::plain(String::new()) });
     }
-    let Assembled { module, order, numbering } = crate::assemble(&child, bodies, root);
+    let Assembled { module, order, numbering } = crate::assemble(&child, bodies, root, false);
     let mut hidden = child.t.behind.lock().unwrap().hidden();
     child.t.behind.lock().unwrap().shown().into_iter().for_each(|(of, to)| cx.show_as(of, to));
     hidden.iter_mut().for_each(|t| t.2 = numbering.global[t.2.0 as usize]);

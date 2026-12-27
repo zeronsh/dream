@@ -627,6 +627,7 @@ impl Legal<'_> {
                         RmwOp::Or => s.or(old, v),
                         RmwOp::Xor => s.xor(old, v),
                         RmwOp::Xchg => v,
+                        RmwOp::SMin | RmwOp::SMax | RmwOp::UMin | RmwOp::UMax => s.b.bin(o.chooses().unwrap(), old, v),
                     };
                     s.b.store(new, root, 0);
                     vec![old]

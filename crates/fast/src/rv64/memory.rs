@@ -182,6 +182,7 @@ impl Memory for CompilerRv<'_> {
             RmwOp::Or => AMOOR_W,
             RmwOp::Xor => AMOXOR_W,
             RmwOp::Xchg => AMOSWAP_W,
+            RmwOp::SMin | RmwOp::SMax | RmwOp::UMin | RmwOp::UMax => unreachable!("written as a loop before"),
         };
         if op == RmwOp::Sub {
             self.a.rrr(SUB, T, ZERO, r);

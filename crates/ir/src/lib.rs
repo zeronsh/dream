@@ -1,6 +1,7 @@
 
 pub mod blocks;
 pub mod build;
+pub mod chosen;
 pub mod cfg;
 pub mod claims;
 pub mod compact;
@@ -268,7 +269,24 @@ impl RedOp {
         }
     }
 }
-ops! { pub enum RmwOp { Add = "add", Sub = "sub", And = "and", Or = "or", Xor = "xor", Xchg = "xchg" } }
+ops! {
+    pub enum RmwOp {
+        Add = "add", Sub = "sub", And = "and", Or = "or", Xor = "xor", Xchg = "xchg",
+        SMin = "smin", SMax = "smax", UMin = "umin", UMax = "umax",
+    }
+}
+impl RmwOp {
+    pub const OF_PROCESSORS: &'static [RmwOp] = &[RmwOp::Add, RmwOp::Sub, RmwOp::And, RmwOp::Or, RmwOp::Xor, RmwOp::Xchg];
+    pub fn chooses(self) -> Option<BinOp> {
+        Some(match self {
+            RmwOp::SMin => BinOp::SMin,
+            RmwOp::SMax => BinOp::SMax,
+            RmwOp::UMin => BinOp::UMin,
+            RmwOp::UMax => BinOp::UMax,
+            _ => return None,
+        })
+    }
+}
 ops! { pub enum Order { Relaxed = "relaxed", Acquire = "acquire", Release = "release", AcqRel = "acqrel", SeqCst = "seqcst" } }
 ops! {
     pub enum TrapCode {

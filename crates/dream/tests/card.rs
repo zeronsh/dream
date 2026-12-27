@@ -7,7 +7,7 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, on_a_card, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 36] = ["a_card_beside_what_owns_memory", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing"];
+const PROGRAMS: [&str; 37] = ["a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing"];
 
 #[test]
 fn functions_run_on_a_card() {
@@ -131,6 +131,19 @@ fn work_that_a_mac_gave_up_is_told() {
     let waits = end.find("selector.waitUntilCompleted").unwrap();
     assert!(end[waits..].contains("selector.status+") && end[waits..].contains("call @gpu.metal.failed("), "{end}");
     assert!(of("gpu.metal.failed(").contains("iconst.i64 7\n"));
+}
+
+#[test]
+fn the_least_of_an_atomic_is_one_instruction_on_a_card() {
+    let dir = folder("card-least", &repository().join("tests/foreign/linux"));
+    let text = std::fs::read_to_string(dir.join("least_of_atomics.dream")).unwrap();
+    std::fs::write(dir.join("on_a_mac.dream"), text.replace("gpu.vulkan", "gpu.metal")).unwrap();
+    good(dream(&dir, &["build", "--accept-assume", "--target=aarch64-macos", "on_a_mac.dream", "-o", "on_a_mac"]), "on_a_mac.dream");
+    let made = std::fs::read(dir.join("on_a_mac")).unwrap();
+    let made = String::from_utf8_lossy(&made);
+    let count = |what: &str| made.matches(what).count();
+    let found = (count("atomic_fetch_min_explicit("), count("atomic_fetch_max_explicit("), count("atomic_compare_exchange"));
+    assert!(found.0 >= 2 && found.0 == found.1 && found.2 == 0, "{found:?}");
 }
 
 #[test]

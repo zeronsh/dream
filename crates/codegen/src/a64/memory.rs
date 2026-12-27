@@ -264,6 +264,7 @@ impl Isel<'_, A64> {
             RmwOp::Or => (self.reg(v), LDSET),
             RmwOp::Xor => (self.reg(v), LDEOR),
             RmwOp::Xchg => (self.reg(v), SWP),
+            RmwOp::SMin | RmwOp::SMax | RmwOp::UMin | RmwOp::UMax => unreachable!("written as a loop before"),
         };
         let b = self.exact(p);
         let d = if self.needed(r) { self.reg(r) } else { self.gpr() };

@@ -204,6 +204,7 @@ impl Isel<'_, Rv64> {
             RmwOp::Or => AMOOR_W,
             RmwOp::Xor => AMOXOR_W,
             RmwOp::Xchg => AMOSWAP_W,
+            RmwOp::SMin | RmwOp::SMax | RmwOp::UMin | RmwOp::UMax => unreachable!("written as a loop before"),
         };
         let x = match (o, self.iconst(v)) {
             (RmwOp::Sub, Some(c)) => self.int(c.wrapping_neg()),

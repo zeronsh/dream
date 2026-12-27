@@ -119,6 +119,17 @@ CHANGES(atomic_fetch_and_explicit, __atomic_fetch_and)
 CHANGES(atomic_fetch_or_explicit, __atomic_fetch_or)
 CHANGES(atomic_fetch_xor_explicit, __atomic_fetch_xor)
 CHANGES(atomic_exchange_explicit, __atomic_exchange_n)
+struct atomic_int { int v; };
+#define CHOOSES(NAME, KIND, ROOM, HOW) \
+    static KIND NAME(volatile ROOM *p, KIND v, int) { \
+        KIND old = __atomic_load_n(&p->v, __ATOMIC_RELAXED); \
+        while (!__atomic_compare_exchange_n(&p->v, &old, old HOW v ? old : v, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {} \
+        return old; \
+    }
+CHOOSES(atomic_fetch_min_explicit, uint, atomic_uint, <)
+CHOOSES(atomic_fetch_max_explicit, uint, atomic_uint, >)
+CHOOSES(atomic_fetch_min_explicit, int, atomic_int, <)
+CHOOSES(atomic_fetch_max_explicit, int, atomic_int, >)
 static uint atomic_load_explicit(const volatile atomic_uint *p, int) { return __atomic_load_n(&p->v, __ATOMIC_RELAXED); }
 static void atomic_store_explicit(volatile atomic_uint *p, uint v, int) { __atomic_store_n(&p->v, v, __ATOMIC_RELAXED); }
 static bool atomic_compare_exchange_weak_explicit(volatile atomic_uint *p, uint *e, uint v, int, int) {

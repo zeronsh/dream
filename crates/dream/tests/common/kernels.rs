@@ -337,6 +337,10 @@ fn fills(_seen: Seen, at: Pixel) -> [u32; 4] { filled(at.x as u32, at.y as u32) 
 fn there(text: &str) -> String {
     text.replace("AT(", "(").replace("KERNEL", "@shader.kernel").replace("PICTURE", "Picture").replace("NUMBERS", "Numbers")
 }
+fn all_seen_early(kernel: String) -> String {
+    let begins = "sums: Atomics<u32>) {\n    here = ";
+    kernel.replacen(begins, "sums: Atomics<u32>) {\n    if values[0] ^ textAT(small, 0, 0) ^ textAT(tall, 0, 0) ^ wholeAT(numbers, 0, 0, 0) ^ sums.at(0).load() == 0xdeadbeef { here = 1 }\n    here = ", 1)
+}
 fn here(text: &str) -> String {
     let kept: Vec<&str> = text.lines().filter(|l| !l.starts_with("KERNEL")).collect();
     (kept.join("\n") + "\n").replace("AT(", "_here(").replace("PICTURE", "Listed").replace("NUMBERS", "u32")
@@ -356,7 +360,8 @@ pub fn program(first: u64, count: u64, place: Place, near: bool) -> String {
         };
         text += &here(&kernel);
         if place != Place::Reference {
-            text += &there(&kernel);
+            let is_plain = matches!(place, Place::System("gpu.metal") | Place::Page);
+            text += &there(&if is_plain { kernel } else { all_seen_early(kernel) });
         }
         text += "\n";
         let given = "values, listed_small, listed_tall, 0u32";

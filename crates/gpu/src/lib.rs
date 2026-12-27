@@ -66,7 +66,7 @@ pub use sooner::Count;
 pub use spirv::Vulkan;
 pub use text::Tongue;
 
-use dream_ir::{Block, Builder, Callee, FuncId, Function, Inst, InstId, Module, Term, Type, Value};
+use dream_ir::{RmwOp, Block, Builder, Callee, FuncId, Function, Inst, InstId, Module, Term, Type, Value};
 use dream_opt::ipo::inline::{self, Told};
 use dream_opt::loops::canon;
 use dream_opt::pm::Change;
@@ -176,6 +176,9 @@ pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target,
     let mut calls;
     let (m, kept) = if let Target::Text(tongue) = to {
         calls = m.clone();
+        if *tongue == Tongue::Wgsl {
+            calls.bodies.iter_mut().flatten().for_each(|f| f.choose_in_loops(|o| matches!(o, RmwOp::SMin | RmwOp::SMax)));
+        }
         let kept = own::leave_apart(&mut calls, id, inputs, told, *tongue, fails == Fails::Tells);
         (&calls, kept)
     } else {

@@ -258,6 +258,7 @@ impl Isel<'_, X64> {
             RmwOp::And => Alu::And,
             RmwOp::Or => Alu::Or,
             RmwOp::Xor | RmwOp::Xchg => Alu::Xor,
+            RmwOp::SMin | RmwOp::SMax | RmwOp::UMin | RmwOp::UMax => unreachable!("written as a loop before"),
         };
         if o == RmwOp::Xchg {
             let x = self.atomic_operand(v);

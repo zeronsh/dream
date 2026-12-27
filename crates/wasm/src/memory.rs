@@ -354,6 +354,7 @@ impl Select<'_> {
             RmwOp::Or => self.put(plain(i32_or, i64_or)),
             RmwOp::Xor => self.put(plain(i32_xor, i64_xor)),
             RmwOp::Xchg => {}
+            RmwOp::SMin | RmwOp::SMax | RmwOp::UMin | RmwOp::UMax => unreachable!("written as a loop before"),
         }
         if ty == Type::B1 {
             self.i32(1);

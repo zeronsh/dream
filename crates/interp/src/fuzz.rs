@@ -1097,7 +1097,7 @@ impl Gen<'_> {
             }
             2 => {
                 let v = self.val(ty);
-                let op = self.r.pick(RmwOp::ALL);
+                let op = self.r.pick(RmwOp::OF_PROCESSORS);
                 self.ins(Inst::AtomicRmw(op, p, v, o));
             }
             3 => {

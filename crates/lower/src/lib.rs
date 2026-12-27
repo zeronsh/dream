@@ -116,7 +116,7 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, noticed: Answers, source
     if !errors.is_empty() {
         return (Module::default(), None, grows::told(in_order(errors.into_iter().chain(warnings.into_iter().map(|w| w.1)).collect())));
     }
-    let Assembled { mut module, numbering, .. } = assemble(&cx, bodies, root);
+    let Assembled { mut module, numbering, .. } = assemble(&cx, bodies, root, false);
     let warnings: Warnings = warnings.into_iter().map(|(f, d)| (numbering.func[f.0 as usize], d)).filter(|w| w.0.is_some()).collect();
     let told = grows::told(in_order(warnings.iter().map(|w| w.1.clone()).collect()));
     if cx.opts.target.is_bare() {
@@ -181,7 +181,7 @@ pub fn lower_recorded<'a>(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a S
     let def = if opts.tests { DefId::NONE } else { p.main? };
     let (root, mut bodies) = run_from(&mut cx, InstKey { def, part, args: &[] });
     let mut made: FxHashMap<FuncId, Option<Box<Record>>> = bodies.iter_mut().map(|(id, c)| (*id, c.record.take())).collect();
-    let Assembled { module, order, .. } = assemble(&cx, bodies, root);
+    let Assembled { module, order, .. } = assemble(&cx, bodies, root, false);
     let records = order.iter().map(|f| {
         let mut record = made.remove(f).flatten()?;
         record.wraps = !matches!(cx.inst_of(*f).key.part, Part::Fn | Part::Lent | Part::Chained | Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. });
@@ -571,7 +571,7 @@ pub(crate) fn say_who_enters(globals: &mut [Global], is_entered: bool) {
     }
 }
 
-pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
+pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId, for_card: bool) -> Assembled {
     let mut table: Vec<Option<Box<Compiled>>> = (0..cx.inst_count()).map(|_| None).collect();
     for (id, c) in bodies {
         table[id.0 as usize] = Some(c);
@@ -608,6 +608,9 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
         let decl = FuncDecl { name: cx.name_of(&inst.key), sig: inst.abi.sig.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES), attrs: dream_ir::FuncAttrs { narrow: m.narrow, ..cx.attrs_of(inst) }, span, given: vec![] };
         let Some(c) = c else { return (decl, None, Default::default()) };
         let Compiled { f: mut body, reads, .. } = *c;
+        if !for_card {
+            body.choose_in_loops(|_| true);
+        }
         renumber(&mut body, |s| {
             Some(match s {
                 Sym::Func(f) => Sym::Func(func[f.0 as usize]),

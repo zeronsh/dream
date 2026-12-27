@@ -118,6 +118,10 @@ pub(crate) mod op {
     pub const ATOMIC_COMPARE_EXCHANGE: u16 = 230;
     pub const ATOMIC_ADD: u16 = 234;
     pub const ATOMIC_SUB: u16 = 235;
+    pub const ATOMIC_S_MIN: u16 = 236;
+    pub const ATOMIC_U_MIN: u16 = 237;
+    pub const ATOMIC_S_MAX: u16 = 238;
+    pub const ATOMIC_U_MAX: u16 = 239;
     pub const ATOMIC_AND: u16 = 240;
     pub const ATOMIC_OR: u16 = 241;
     pub const ATOMIC_XOR: u16 = 242;
@@ -1199,6 +1203,10 @@ impl Writer<'_> {
                     RmwOp::Or => op::ATOMIC_OR,
                     RmwOp::Xor => op::ATOMIC_XOR,
                     RmwOp::Xchg => op::ATOMIC_EXCHANGE,
+                    RmwOp::SMin => op::ATOMIC_S_MIN,
+                    RmwOp::UMin => op::ATOMIC_U_MIN,
+                    RmwOp::SMax => op::ATOMIC_S_MAX,
+                    RmwOp::UMax => op::ATOMIC_U_MAX,
                 };
                 self.make(o, word, &[at, scope, relaxed, x])
             }

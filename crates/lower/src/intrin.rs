@@ -605,7 +605,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.ins(Inst::AtomicRmw(o, v[0], v[1], Order::SeqCst))
             }
             I::AtomicChange => {
-                let what = RmwOp::ALL[number_of(targs[1]) % RmwOp::ALL.len()];
+                let what = match number_of(targs[1]) {
+                    6 if signed(targs[0]) => RmwOp::SMin,
+                    6 => RmwOp::UMin,
+                    7 if signed(targs[0]) => RmwOp::SMax,
+                    7 => RmwOp::UMax,
+                    k => RmwOp::OF_PROCESSORS[k % RmwOp::OF_PROCESSORS.len()],
+                };
                 self.b.ins(Inst::AtomicRmw(what, v[0], v[1], order_of(targs[2])))
             }
             I::AtomicReplace => {

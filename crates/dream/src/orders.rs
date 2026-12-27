@@ -357,6 +357,7 @@ impl<'a, 'b> Watch<'a, 'b> {
                     RmwOp::Or => 3,
                     RmwOp::Xor => 4,
                     RmwOp::Xchg => 5,
+                    RmwOp::SMin | RmwOp::SMax | RmwOp::UMin | RmwOp::UMax => unreachable!("written as a loop before"),
                 };
                 let (at, how, v) = (self.word(at), self.how(ty, order, op)?, self.word(v));
                 let old = self.call(self.hooks.change, &[at, v, how]);

@@ -595,7 +595,7 @@ impl Gen<'_> {
         let order = self.r.pick(Order::ALL);
         if self.r.chance(70) {
             let v = self.operand(ty);
-            let op = self.r.pick(RmwOp::ALL);
+            let op = self.r.pick(RmwOp::OF_PROCESSORS);
             let v = self.raw(Inst::AtomicRmw(op, p, v, order));
             if self.r.chance(50) {
                 self.keep(v);

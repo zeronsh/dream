@@ -83,6 +83,7 @@ impl Memory for Compiler64<'_> {
                 self.release(p);
                 self.define(v, d);
             }
+            RmwOp::SMin | RmwOp::SMax | RmwOp::UMin | RmwOp::UMax => unreachable!("written as a loop before"),
             RmwOp::And | RmwOp::Or | RmwOp::Xor => {
                 let alu = match op {
                     RmwOp::And => Alu::And,

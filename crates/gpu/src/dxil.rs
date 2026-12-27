@@ -759,6 +759,10 @@ impl Writer<'_> {
                         RmwOp::And => 1,
                         RmwOp::Or => 2,
                         RmwOp::Xor => 3,
+                        RmwOp::SMin => 4,
+                        RmwOp::SMax => 5,
+                        RmwOp::UMin => 6,
+                        RmwOp::UMax => 7,
                         RmwOp::Xchg => 8,
                     };
                     let b = self.home(at.home);
@@ -773,6 +777,10 @@ impl Writer<'_> {
                     RmwOp::And => 3,
                     RmwOp::Or => 5,
                     RmwOp::Xor => 6,
+                    RmwOp::SMax => 7,
+                    RmwOp::SMin => 8,
+                    RmwOp::UMax => 9,
+                    RmwOp::UMin => 10,
                 };
                 let p = self.place(&at)?;
                 self.order(code::RMW, vec![O::Whole(p), O::Rel(x), O::Is(which), O::Is(0), O::Is(6), O::Is(1)], word)

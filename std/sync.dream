@@ -87,6 +87,8 @@ const AND: usize = 2
 const OR: usize = 3
 const XOR: usize = 4
 const SWAP: usize = 5
+const LEAST: usize = 6
+const MOST: usize = 7
 
 @inline
 fn changed<T: Int, const WHAT: usize>(cell: ptr<T>, value: T, order: Order) -> T
@@ -201,11 +203,11 @@ impl<T: Int> Atomic<T> {
     }
     @inline
     pub fn lower_to(self, value: T, order: Order = Strict) -> T {
-        self.update(order, |old| min(old, value))
+        changed<T, LEAST>(self.cell, value, order)
     }
     @inline
     pub fn raise_to(self, value: T, order: Order = Strict) -> T {
-        self.update(order, |old| max(old, value))
+        changed<T, MOST>(self.cell, value, order)
     }
     @inline
     pub fn observe(self) -> T { atomic_observe(self.cell) }
@@ -286,6 +288,26 @@ test "orders and what is seen instead" {
     fence(Acquire)
     compiler_fence()
     expect a.load() == 0
+}
+
+test "the least and the most" {
+    let small = Atomic.new(-5i8)
+    expect small.lower_to(100) == -5 &&
+        small.lower_to(-128, Relaxed) == -5 &&
+        small.raise_to(-1) == -128
+    expect small.raise_to(127, Release) == -1 && small.load() == 127
+    let far = Atomic.new(1u64 << 63)
+    expect far.raise_to(1) == 1 << 63 &&
+        far.lower_to(u64.MAX, Both) == 1 << 63 &&
+        far.lower_to(1) == 1 << 63
+    expect far.load() == 1
+    let part = Atomic.new(200u8)
+    expect part.lower_to(90) == 200 && part.raise_to(180) == 90 && part.load() == 180
+    let far = Atomic.new(-1i64)
+    expect far.raise_to(-2) == -1 &&
+        far.lower_to(1) == -1 &&
+        far.lower_to(i64.MIN) == -1 &&
+        far.load() == i64.MIN
 }
 
 test "atomics" {

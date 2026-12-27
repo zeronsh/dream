@@ -252,7 +252,7 @@ fn edit(f: &mut Function, i: InstId, r: &mut Rng) -> bool {
         Inst::MemSet(.., a) => *a = r.below(5) as u8,
         Inst::MemCmp(a, b, _) => std::mem::swap(a, b),
         Inst::SlotAddr(_, off) | Inst::GlobalAddr(_, off) => *off += r.pick(&[1, -1, 4, -4, 8, -8, 16, 32]),
-        Inst::AtomicRmw(op, ..) => *op = r.pick(RmwOp::ALL),
+        Inst::AtomicRmw(op, ..) => *op = r.pick(RmwOp::OF_PROCESSORS),
         Inst::Valid(_, _, size) => *size = r.pick(&[1, 2, 4, 8, 16]),
         _ => return false,
     }

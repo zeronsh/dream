@@ -1544,6 +1544,11 @@ impl Writer<'_> {
                     (RmwOp::Or, Wgsl) => "atomicOr",
                     (RmwOp::Xor, Wgsl) => "atomicXor",
                     (RmwOp::Xchg, Wgsl) => "atomicExchange",
+                    (RmwOp::UMin, Wgsl) => "atomicMin",
+                    (RmwOp::UMax, Wgsl) => "atomicMax",
+                    (RmwOp::SMin | RmwOp::SMax, Wgsl) => return Err(no_such(&node.op)),
+                    (RmwOp::SMin | RmwOp::UMin, Metal) => "atomic_fetch_min_explicit",
+                    (RmwOp::SMax | RmwOp::UMax, Metal) => "atomic_fetch_max_explicit",
                     (RmwOp::Add, Metal) => "atomic_fetch_add_explicit",
                     (RmwOp::Sub, Metal) => "atomic_fetch_sub_explicit",
                     (RmwOp::And, Metal) => "atomic_fetch_and_explicit",
@@ -1551,7 +1556,12 @@ impl Writer<'_> {
                     (RmwOp::Xor, Metal) => "atomic_fetch_xor_explicit",
                     (RmwOp::Xchg, Metal) => "atomic_exchange_explicit",
                 };
-                whole(if self.to == Wgsl { format!("{name}(&{place}, {v})") } else { format!("{name}(&{place}, {v}, memory_order_relaxed)") })
+                if matches!(op, RmwOp::SMin | RmwOp::SMax) {
+                    let room = if matches!(s.at[p].unwrap().home, Home::Buffer(_)) { "device" } else { "threadgroup" };
+                    whole(format!("uint({name}(({room} atomic_int*)&{place}, int({v}), memory_order_relaxed))"))
+                } else {
+                    whole(if self.to == Wgsl { format!("{name}(&{place}, {v})") } else { format!("{name}(&{place}, {v}, memory_order_relaxed)") })
+                }
             }
             Inst::Bin(op, a, b) if s.f.ty(a) == Type::B1 => match op {
                 And => self.infix(2, "&", a, b)?,
