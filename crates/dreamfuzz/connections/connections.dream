@@ -1,0 +1,275 @@
+use std.address.Address
+use std.alloc.SharedHeap
+use std.cores.Cores
+use std.net.{Net, OsNet, Socket}
+use std.os
+use std.os.IoError
+use std.sync.Atomic
+use std.task.Channel
+use std.time.{micros, millis, seconds}
+
+const HEAD: usize = 12
+
+struct Rnd { state: u64 }
+
+impl Rnd {
+    fn bits(mut self) -> u64 {
+        self.state = self.state +% 0x9e3779b97f4a7c15
+        var z = self.state
+        z = (z ^ (z >> 30)) *% 0xbf58476d1ce4e5b9
+        z = (z ^ (z >> 27)) *% 0x94d049bb133111eb
+        z ^ (z >> 31)
+    }
+    fn below(mut self, n: usize) -> usize {
+        if n == 0 { 0 } else { (self.bits() >> 1) as usize % n }
+    }
+}
+
+struct Book {
+    asked: Atomic<usize>,
+    answered: Atomic<usize>,
+    opened: Atomic<usize>,
+    served: Atomic<usize>,
+    late: Atomic<usize>
+}
+
+fn number(bytes: [u8], at: usize) -> u32
+    requires at + 4 <= bytes.len
+{
+    bytes[at] as u32 |
+        bytes[at + 1] as u32 << 8 |
+        bytes[at + 2] as u32 << 16 |
+        bytes[at + 3] as u32 << 24
+}
+
+fn put(mut all: Vec<u8>, n: u32)
+    needs Alloc
+{
+    for i in 0..4u32 { all.push((n >> (i * 8)) as u8) }
+}
+
+fn burn(n: usize) -> u64 {
+    var x = n as u64 | 1
+    for _ in 0..n {
+        x ^= x << 13
+        x ^= x >> 7
+        x ^= x << 17
+    }
+    x
+}
+
+fn turned(id: u32, mut bytes: [u8]) {
+    for i in 0..bytes.len { bytes[i] = bytes[i] ^ (id *% 7 +% i as u32) as u8 }
+}
+
+fn read_whole(socket: Socket, mut into: [u8]) -> bool
+    needs Net
+    fails IoError
+{
+    var at = 0usize
+    while at < into.len {
+        let n = Net.read(socket, mut into[at..])?
+        if n == 0 { return false }
+        at += n
+    }
+    true
+}
+
+fn serve(move socket: Socket)
+    needs Net, Io, Clock, shared Alloc
+    fails IoError
+{
+    defer Net.close(move socket)
+    var head = [0u8; HEAD]
+    loop {
+        if !read_whole(socket, mut head)? { return }
+        let (id, len, how) = (number(head, 0), number(head, 4) as usize, number(head, 8))
+        var bytes: Vec<u8> = [0; len]
+        if !read_whole(socket, mut bytes)? { return }
+        match how % 8 {
+            1 => Clock.pause(micros((how >> 3) as i64 % 3000))
+            2 => if burn((how >> 3) as usize % 2000000) == 0 { return }
+            3 => {
+                let line = Channel<Vec<u8>>.new(1)
+                let given = move bytes
+                let (_, came) = Io.both(
+                    || {
+                        var own = move given
+                        turned(id, mut own)
+                        line.send(move own) else {}
+                    },
+                    || line.receive()? else { panic("WRONG a line ended by itself") }
+                )?
+                bytes = move came
+            }
+            4 => {
+                let given = move bytes
+                bytes = Io.wait(Io.spawn(|| {
+                    var own = move given
+                    turned(id, mut own)
+                    move own
+                }))
+            }
+            _ => {}
+        }
+        if how % 8 != 3 && how % 8 != 4 { turned(id, mut bytes) }
+        Net.write_all(socket, head)?
+        Net.write_all(socket, bytes)?
+        if how % 8 == 5 { break }
+    }
+    Net.finish(socket)?
+}
+
+fn asked(mut r: Rnd, id: u32, most: usize, how: u32) -> Vec<u8>
+    needs Alloc
+{
+    let len = r.below([10, 300, 5000, most][r.below(4)] + 1)
+    var all: Vec<u8> = Vec.with_capacity(len + HEAD)
+    put(mut all, id)
+    put(mut all, len as u32)
+    put(mut all, how)
+    for i in 0..len { all.push((id as usize *% 31 +% i *% 7 +% i / 251) as u8) }
+    move all
+}
+
+fn sent(mut r: Rnd, socket: Socket, bytes: [u8])
+    needs Net, Clock
+    fails IoError
+{
+    if r.below(3) != 0 { return Net.write_all(socket, bytes)? }
+    var at = 0usize
+    while at < bytes.len {
+        let n = min(r.below([3, 40, 4000][r.below(3)]) + 1, bytes.len - at)
+        Net.write_all(socket, bytes[at..at + n])?
+        at += n
+        if r.below(20) == 0 { Clock.pause(micros(r.below(400) as i64)) }
+    }
+}
+
+fn checked(socket: Socket, wanted: [u8])
+    needs Net, Alloc
+    fails IoError
+{
+    var head = [0u8; HEAD]
+    if !read_whole(socket, mut head)? { panic("WRONG a connection ended before its answer") }
+    if head[..] != wanted[..HEAD] { panic("WRONG the answer belongs to another question") }
+    var bytes: Vec<u8> = [0; number(head, 4) as usize]
+    if !read_whole(socket, mut bytes)? { panic("WRONG a connection ended within its answer") }
+    turned(number(head, 0), mut bytes)
+    if bytes != wanted[HEAD..] { panic("WRONG the answer holds something else") }
+}
+
+fn client(seed: u64, to: Address, turns: usize, most: usize, is_quick: bool, book: Book)
+    needs Net, Io, Clock, shared Alloc
+    fails IoError
+{
+    var r = Rnd { state: seed }
+    var left = turns
+    while left > 0 {
+        let socket = Net.connect(to)?
+        defer Net.close(move socket)
+        book.opened.add(1)
+        loop {
+            if left == 0 { break }
+            left -= 1
+            let kind = if is_quick {
+                [0, 3, 4, 4][r.below(4)]
+            } else {
+                [0, 0, 1, 2, 3, 4, 5][r.below(7)]
+            }
+            let how = (r.bits() as u32 >> 3) * 8 + kind as u32
+            let id = r.bits() as u32
+            let start = Clock.now()
+            match if is_quick { 12 } else { r.below(12) } {
+                0 => {
+                    let count = r.below(6) + 1
+                    let all: Vec<Vec<u8>> =
+                        (0..count).iter().map(|k| asked(mut r, id +% k as u32, most, 0)).collect()
+                    var other = Rnd { state: r.bits() }
+                    let _ = Io.both(
+                        || for q in all { sent(mut other, socket, q)? },
+                        || for q in all { checked(socket, q)? }
+                    )?
+                    book.asked.add(count)
+                    book.answered.add(count)
+                }
+                1 => {
+                    let q = asked(mut r, id, most, how)
+                    sent(mut r, socket, q)?
+                    book.asked.add(1)
+                    let done =
+                        Io.within(micros(r.below(2500) as i64), || { checked(socket, q)?; true })?
+                    if done is Some(_) { book.answered.add(1) }
+                    break
+                }
+                2 => {
+                    let q = asked(mut r, id, most, how)
+                    Net.write_all(socket, q[..r.below(q.len)])?
+                    break
+                }
+                _ => {
+                    let q = asked(mut r, id, most, how)
+                    sent(mut r, socket, q)?
+                    book.asked.add(1)
+                    checked(socket, q)?
+                    book.answered.add(1)
+                    if how % 8 == 5 { break }
+                }
+            }
+            if (Clock.now() - start).as_millis() > 5000 { book.late.add(1) }
+            match if is_quick { 9 + r.below(200) / 199 * 6 } else { r.below(10) } {
+                15 => Clock.pause(micros(50))
+                0 => Clock.pause(micros(r.below(20000) as i64))
+                1 => if burn(r.below(3000000)) == 0 { break }
+                2 => Io.yield()?
+                3 => break
+                _ => {}
+            }
+        }
+    }
+}
+
+fn open_files() -> usize {
+    provide Alloc = Arena {}
+    provide Fs = os.OsFs {}
+    let all = Fs.list("/proc/self/fd") catch { _ => return 0 }
+    all.len
+}
+
+fn main(args: [str])
+    needs Out, Clock, Alloc
+    fails IoError
+{
+    let n = |i: usize| args[i].to_usize().unwrap()
+    let (seed, cores, clients, turns, most) = (n(1) as u64, max(n(2), 1), max(n(3), 1), n(4), n(5))
+    let before = open_files()
+    let book = Book {
+        asked: Atomic(0),
+        answered: Atomic(0),
+        opened: Atomic(0),
+        served: Atomic(0),
+        late: Atomic(0)
+    }
+    {
+        provide Alloc = SharedHeap {}
+        provide Io = Cores.new(cores)
+        provide Net = OsNet {}
+        let listener = Net.listen(Address.local(0))?
+        defer Net.unlisten(move listener)
+        let to = Net.listens_at(listener)?
+        Io.race(
+            || Io.each((0..usize.MAX).iter(), 2 * clients + 4, |_| {
+                let s = Net.accept(listener)?
+                serve(move s) catch { _ => {} }
+                book.served.add(1)
+            })?,
+            || Io.each(
+                (0..clients).iter(),
+                clients,
+                |k| client(seed +% k as u64 *% 7919, to, turns, most, args[6] == "quick", book)?
+            )?
+        )?
+    }
+    let left = open_files()
+    Out.println("right asked {book.asked.load()} answered {book.answered.load()} opened {book.opened.load()} served {book.served.load()} late {book.late.load()} files {left -| before}")
+}

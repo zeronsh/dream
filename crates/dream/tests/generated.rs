@@ -281,6 +281,19 @@ fn what_a_closure_carries_goes_back_to_the_alloc_it_came_from() {
 }
 
 #[cfg(target_os = "linux")]
+#[test]
+fn connections_on_several_cores_get_their_answers() {
+    let seed = seed_of_this_commit();
+    let programs = number("DREAM_FUZZ", 45);
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/connections.py")).arg(env!("CARGO_BIN_EXE_dream")).args(["1000000", &seed.to_string()]);
+    python.env("PROGRAMS", programs.to_string()).env("LONGEST", "300");
+    let done = run(python, &format!("a connection waits for ever or gets another answer, again with DREAM_FUZZ_FROM={seed}"));
+    let said = String::from_utf8(done.stdout).unwrap();
+    assert!(said.contains(&format!("seed {seed}: {programs} right")), "not all of {programs} programs ran: {said}");
+}
+
+#[cfg(target_os = "linux")]
 fn large_amounts(kinds: &str, programs: usize) {
     let seed = seed_of_this_commit();
     let programs = number("DREAM_FUZZ", programs);
@@ -302,7 +315,7 @@ fn large_amounts_are_what_their_model_holds() {
 #[cfg(target_os = "linux")]
 #[test]
 fn what_is_made_and_dropped_over_and_over_does_not_grow() {
-    large_amounts("over heap,over heaps,over arenas,over sharedheaps,over sharedarenas,over arenatogether", 45);
+    large_amounts("over heap,over heaps,over arenas,over shared,over sharedheaps,over sharedarenas,over together,over arenatogether,over sent", 60);
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
