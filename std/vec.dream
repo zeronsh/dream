@@ -363,7 +363,7 @@ impl<T> Vec<T> {
         ensures self.cap == old(self.cap)
         ensures self.len + result.len == self.cap
     {
-        mut_slice_from_raw(self.ptr.add(self.len), self.cap - self.len)
+        mut_slice_from_raw(self.ptr.add(self.len), self.cap -% self.len)
     }
     @lang("Vec.leak")
     @inline

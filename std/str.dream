@@ -1178,6 +1178,16 @@ pub fn utf8_prefix(b: [u8]) -> usize
     while i < b.len
         invariant i <= b.len
     {
+        if for_size() {
+            if b.len - i >= 8 && b.read<u64>(i) & HIGH_BITS == 0 {
+                i += 8
+                continue
+            }
+            if b[i] < 0x80 {
+                i += 1
+                continue
+            }
+        }
         let (_, n) = decode_char(b, i)
         if n == 1 && b[i] >= 0x80 { return i }
         i += n

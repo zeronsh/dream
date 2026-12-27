@@ -69,11 +69,11 @@ pub fn image_of<T>(are_whole: bool, sizes: usize, width: usize) -> Image<T> {
 
 @internal
 @inline
-pub fn has_image<T: Pack>() -> bool { T.image().is_whole }
+pub fn has_image<T: Pack>() -> bool { comptime T.image().is_whole }
 
 @internal
 @inline
-pub fn width_of<T: Pack>() -> usize { T.image().width }
+pub fn width_of<T: Pack>() -> usize { comptime T.image().width }
 
 fn is_flat<T: Pack>() -> bool { width_of<T>() > 8 && width_of<T>() <= WIDEST }
 
@@ -149,19 +149,32 @@ fn unpack_each<T: Pack>(count: usize, mut from: Unpacker) -> Vec<T>
 
 fn is_nothing<T>() -> bool { size_of<T>() == 0 && is_copy<T>() }
 
+@inline
 pub fn unpack_as<T: Pack>(mut from: Unpacker) -> T
     needs Alloc
     fails PackError
 {
-    if is_flat<T>() {
-        let start = from.at
-        var part = Unpacker { bytes: from.raw(width_of<T>())?, at: 0 }
-        return T.unpack(mut part) catch {
-            NoSuchValue { at } => fail NoSuchValue { at: start + at }
-            e => fail e
-        }
-    }
+    if is_flat<T>() { return unpack_flat(mut from)? }
     if is_copy<T>() { return T.unpack(mut from)? }
+    unpack_deep(mut from)?
+}
+
+fn unpack_flat<T: Pack>(mut from: Unpacker) -> T
+    needs Alloc
+    fails PackError
+{
+    let start = from.at
+    var part = Unpacker { bytes: from.raw(width_of<T>())?, at: 0 }
+    T.unpack(mut part) catch {
+        NoSuchValue { at } => fail NoSuchValue { at: start + at }
+        e => fail e
+    }
+}
+
+fn unpack_deep<T: Pack>(mut from: Unpacker) -> T
+    needs Alloc
+    fails PackError
+{
     if from.depth == DEEPEST { fail TooDeep { at: from.at } }
     from.depth += 1
     defer from.depth -= 1
@@ -209,7 +222,10 @@ impl Packer {
     pub fn put<T: Plain>(mut self, value: T)
         needs Alloc
     {
-        self.bytes.extend([value].as_bytes())
+        self.bytes.reserve(size_of<T>())
+        let place = slice_ptr(self.bytes.spare_slice())
+        self.bytes.set_len(self.bytes.len +% size_of<T>())
+        loose_cast<u8, T>(place).store(value)
     }
     pub fn count(mut self, count: usize)
         needs Alloc

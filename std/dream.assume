@@ -3457,8 +3457,8 @@ std.vdso.word: aligned(at)
 std.vdso.word: ready(int_to_ptr(at), 1)
 std.vec.Vec<T>.grow_to: cap * size >= self.cap *% size && within(ptr_cast(self.ptr), 0)
 std.vec.Vec<T>.set_len: Vec keeps `ready(ptr, len)` when left
-std.vec.Vec<T>.spare_slice: alone(ptr_add(self.ptr, self.len), self.cap - self.len)
-std.vec.Vec<T>.spare_slice: ready(ptr_add(self.ptr, self.len), self.cap - self.len)
+std.vec.Vec<T>.spare_slice: alone(ptr_add(self.ptr, self.len), self.cap -% self.len)
+std.vec.Vec<T>.spare_slice: ready(ptr_add(self.ptr, self.len), self.cap -% self.len)
 std.vec.Vec<T>.swap_remove: ready(ptr_add(self.ptr, self.len), 1)
 std.vec.vec_with_len: Vec keeps `ready(ptr, len)` when built
 std.vec.vec_zeroed: Vec keeps `ready(ptr, len)` when built
