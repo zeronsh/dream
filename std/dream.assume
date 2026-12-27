@@ -875,6 +875,7 @@ std.alloc.Arena.drop_added: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 =
 std.alloc.Arena.drop_added: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
 std.alloc.Arena.drop_added: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && chunk.bytes() >= FIRST_CHUNK
 std.alloc.Arena.drop_added: chunk.at + chunk.bytes() <= chunk.at + CHUNK_HEADER || inside(int_to_ptr(chunk.at + CHUNK_HEADER), chunk.at + chunk.bytes() - (chunk.at + CHUNK_HEADER))
+std.alloc.Arena.drop_added: chunk.at + there <= chunk.at + CHUNK_HEADER || inside(int_to_ptr(chunk.at + CHUNK_HEADER), chunk.at + there - (chunk.at + CHUNK_HEADER))
 std.alloc.Arena.drop_added: invariant ready(link, 1) && inside(link, 1)
 std.alloc.Arena.drop_added: oldest.at != 0 && mine(int_to_ptr(oldest.at), bytes) && bytes >= FIRST_CHUNK
 std.alloc.Arena.drop_added: oldest.at != 0 && mine(int_to_ptr(oldest.at), oldest.bytes()) && oldest.bytes() >= FIRST_CHUNK
@@ -987,6 +988,7 @@ std.alloc.bin_of: within(int_to_ptr(bins.at), class)
 std.alloc.block_at: ensures aligned_to(ptr_to_int(result), align) && within(result, 0)
 std.alloc.block_at: ensures inside(result, size)
 std.alloc.block_at: ensures owned(result, size)
+std.alloc.blocks_grow_in_part: power_of_two(8) && aligned_to(ptr_to_int(old.at), 8)
 std.alloc.cache_in: Cache keeps `aligned(at)` when built
 std.alloc.cache_in: Cache keeps `at == 0 || lasting(int_to_ptr(at), CACHE_BYTES / 8)` when built
 std.alloc.cache_or_new: ensures result.at != 0 && within(int_to_ptr(result.at), 0)
@@ -1012,6 +1014,9 @@ std.alloc.holds: ready(ptr_add(p, i), 1)
 std.alloc.holds: within(p, i)
 std.alloc.is_zero: ready(ptr_add(p, i), 1)
 std.alloc.is_zero: within(p, i)
+std.alloc.map_in_part: ensures aligned_to(result, CHUNK_HEADER)
+std.alloc.map_in_part: ensures result != 0 && mine(int_to_ptr(result), bytes)
+std.alloc.move_chunk: ready(int_to_ptr(chunk), count)
 std.alloc.next_batch: ensures lasting(result, 1)
 std.alloc.place_at: aligned(at)
 std.alloc.place_at: ensures lent(result, 1)

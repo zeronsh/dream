@@ -22,6 +22,7 @@ use std.thread.{first_block, threads}
 use std.traits.{Release, max, min}
 use std.vec.Vec
 use std.watch.forget
+use std.windows
 
 @lang("Alloc")
 @sealed
@@ -78,6 +79,8 @@ const POOL_TURN_WORD: usize = 202
 const CACHE_BYTES: usize = 4096
 const USED_MARK: usize = 7
 const GROWN_MARK: usize = 4
+const THERE_MARK: usize = 4
+const THERE_AT_ONCE: usize = 65536
 const WIPED_MARK: usize = 5
 const TRIED_MARK: usize = 6
 const MADE_ANEW: usize = 2
@@ -278,10 +281,13 @@ fn grow_dedicated(found: Linked, offset: usize, new: usize) -> ptr<u8>
 {
     let chunk = found.chunk
     let had = chunk.bytes()
-    if new <= had -% offset { return int_to_ptr<u8>(chunk.at + offset) }
+    if new <= had -% offset {
+        use_more_of(chunk.at, new + offset, had)
+        return int_to_ptr<u8>(chunk.at + offset)
+    }
     if new > LARGEST { out_of_memory(new) }
     let bytes = dedicated_size_for(new + offset) + (had & SMALL_PAGE)
-    let moved = remap_memory(chunk.at, had, bytes)
+    let moved = move_chunk(chunk.at, had, bytes, new + offset)
     mark_grown(moved)
     note(bytes, had)
     addr_of(int_to_ptr<Header>(moved).place().bytes).store(bytes)
@@ -436,9 +442,18 @@ impl Arena {
                 continue
             }
             link.store(chunk.next())
-            wipe_bytes(chunk.at + CHUNK_HEADER, chunk.at + chunk.bytes(), spoils)
-            if chunk.kind() == 0 {
-                if oldest.at != 0 { give_large(oldest.at, oldest.bytes()) }
+            let is_shared = chunk.kind() == 0
+            if is_shared || !on_windows() {
+                wipe_bytes(chunk.at + CHUNK_HEADER, chunk.at + chunk.bytes(), spoils)
+            } else {
+                let there = bytes_there(chunk.at, chunk.bytes())
+                wipe_bytes(chunk.at + CHUNK_HEADER, chunk.at + there, spoils)
+            }
+            if is_shared {
+                if oldest.at != 0 {
+                    mark_all_there(oldest.at)
+                    give_large(oldest.at, oldest.bytes())
+                }
                 oldest = chunk
             } else {
                 give_large(chunk.at, chunk.bytes())
@@ -456,7 +471,10 @@ impl Arena {
         self.pos = at
         if oldest.at == 0 { return }
         let bytes = oldest.bytes()
-        if bytes > DEDICATED { return give_large(oldest.at, bytes) }
+        if bytes > DEDICATED {
+            mark_all_there(oldest.at)
+            return give_large(oldest.at, bytes)
+        }
         self.added += 1
         addr_of(int_to_ptr<Header>(oldest.at).place().next).store(self.chunk)
         addr_of(int_to_ptr<Header>(oldest.at).place().added).store(self.added)
@@ -595,6 +613,7 @@ impl Arena {
         var chunk = self.chunk
         while chunk.at != 0 {
             let (next, bytes) = (chunk.next(), chunk.bytes())
+            if chunk.kind() == 0 { mark_all_there(chunk.at) }
             if chunk.kind() == 1 && bytes > LARGEST_KEPT {
                 give_large(chunk.at, bytes)
             } else {
@@ -712,7 +731,7 @@ fn dedicated_size_for(size: usize) -> usize
 }
 
 @inline
-fn is_only_reserved() -> bool { !on_windows() && !on_wasm() && !on_bare() && !gives_memory() }
+fn is_only_reserved() -> bool { !on_wasm() && !on_bare() && !gives_memory() }
 
 fn chunk_size_to_grow(needed: usize) -> usize
     ensures aligned<usize>(result) &&
@@ -795,10 +814,90 @@ impl Rest {
     }
 }
 
-fn mark_grown(chunk: usize) { place_at<usize>(chunk +% GROWN_MARK * 8).store(HAS_GROWN) }
+fn mark_grown(chunk: usize) {
+    let word = place_at<usize>(chunk +% GROWN_MARK * 8)
+    word.store(if on_windows() { word.load() | 1 } else { HAS_GROWN })
+}
 
 fn has_grown(chunk: usize) -> bool {
-    place_at<usize>(chunk +% GROWN_MARK * 8).load() == HAS_GROWN
+    let word = place_at<usize>(chunk +% GROWN_MARK * 8).load()
+    if on_windows() { word & 1 != 0 } else { word == HAS_GROWN }
+}
+
+@inline
+fn mark_all_there(chunk: usize) {
+    if on_windows() { place_at<usize>(chunk +% THERE_MARK * 8).store(0) }
+}
+
+fn bytes_there(chunk: usize, bytes: usize) -> usize
+    ensures result <= bytes
+{
+    if !on_windows() { return bytes }
+    let there = place_at<usize>(chunk +% THERE_MARK * 8).load() & ~(THERE_AT_ONCE - 1)
+    if there == 0 { bytes } else { min(there, bytes) }
+}
+
+@inline
+fn use_more_of(chunk: usize, needed: usize, bytes: usize) {
+    if on_windows() && needed > bytes_there(chunk, bytes) { commit_more(chunk, needed, bytes) }
+}
+
+@inline
+fn mark_there(chunk: usize, there: usize, bytes: usize) {
+    if on_windows() {
+        place_at<usize>(chunk +% THERE_MARK * 8).store(if there < bytes { there } else { 0 })
+    }
+}
+
+@cold
+@noinline
+fn commit_up_to(chunk: usize, had: usize, needed: usize, bytes: usize) -> usize {
+    let wanted = needed +% had / 8 +% (THERE_AT_ONCE - 1)
+    let to = min(wanted & ~(THERE_AT_ONCE - 1), bytes)
+    if windows.commit(chunk +% had, to -% had) < 0 { out_of_memory(needed) }
+    to
+}
+
+fn commit_field(field: usize, needed: usize) {
+    let f = place_at<Field>(field)
+    let there = commit_up_to(field, f.peek().there, needed, f.peek().whole.bytes)
+    addr_of(f.place().there).store(there)
+}
+
+fn commit_more(chunk: usize, needed: usize, bytes: usize) {
+    let to = commit_up_to(chunk, bytes_there(chunk, bytes), min(needed, bytes), bytes)
+    let word = place_at<usize>(chunk +% THERE_MARK * 8)
+    word.store(word.load() & 1 | if to == bytes { 0 } else { to })
+}
+
+@cold
+@noinline
+fn map_in_part(bytes: usize, used: usize) -> usize
+    ensures aligned_to(result, CHUNK_HEADER)
+    ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
+{
+    let there = (used +% (THERE_AT_ONCE - 1)) & ~(THERE_AT_ONCE - 1)
+    if there >= bytes || in_library() || gives_memory() { return map_memory(bytes) }
+    let at = sys.map_reserved(bytes)
+    if sys.failed(at) || windows.commit(at as usize, there) < 0 { out_of_memory(used) }
+    place_at<usize>(at as usize +% THERE_MARK * 8).store(there)
+    at as usize
+}
+
+fn move_chunk(chunk: usize, had: usize, wanted: usize, used: usize) -> usize
+    requires mine(int_to_ptr<u8>(chunk), had)
+    ensures aligned_to(result, CHUNK_HEADER)
+    ensures result != 0 && mine(int_to_ptr<u8>(result), wanted)
+{
+    if !on_windows() || gives_memory() { return remap_memory(chunk, had, wanted) }
+    let moved = map_in_part(wanted, used)
+    let mark = place_at<usize>(moved +% THERE_MARK * 8)
+    let there = mark.load()
+    let count = min(bytes_there(chunk, had), bytes_there(moved, wanted))
+    int_to_ptr<u8>(moved).copy_from(int_to_ptr<u8>(chunk), count)
+    mark.store(there)
+    sys.unmap(chunk, had)
+    moved
 }
 
 fn mark_used(chunk: usize)
@@ -1286,13 +1385,17 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
             end_turn(shared.turn())
         }
         if found.at != 0 {
-            if !rested && found.bytes >= bytes { return (found.taken(), found.bytes) }
+            if !rested && found.bytes >= bytes {
+                use_more_of(found.at, if wide { found.bytes } else { used }, found.bytes)
+                return (found.taken(), found.bytes)
+            }
             let (chunk, all) = fitted(found, bytes)
             if chunk != 0 { return (chunk, all) }
         }
         had = found.bytes
     }
     note(bytes, had)
+    if on_windows() && !wide { return (map_in_part(bytes, used), bytes) }
     (map_for(bytes, used), bytes)
 }
 
@@ -1321,7 +1424,7 @@ fn map_for(bytes: usize, used: usize) -> usize
 {
     if has_small_pages(bytes, used) { return map_plain(bytes) }
     let last = used % LARGE_PAGE
-    if for_size() || !is_only_reserved() || on_bsd() || last == 0 || last > ALONE {
+    if for_size() || !is_only_reserved() || on_windows() || on_bsd() || last == 0 || last > ALONE {
         return map_memory(bytes)
     }
     let room = map_memory(bytes + LARGE_PAGE)
@@ -1558,8 +1661,9 @@ fn made_anew(chunk: usize, bytes: usize) -> usize
         words.add(TRIED_MARK).store(0)
         return chunk
     }
+    let there = bytes_there(chunk, bytes)
     unmap_memory(chunk, bytes)
-    let fresh = map_memory(bytes)
+    let fresh = if there < bytes { map_in_part(bytes, there) } else { map_memory(bytes) }
     let marks = int_to_ptr<usize>(fresh)
     marks.add(WIPED_MARK).store(count)
     marks.add(TRIED_MARK).store(left - 1)
@@ -1699,7 +1803,7 @@ pub fn take_bytes(size: usize) -> usize
 {
     if size > LARGEST { out_of_memory(size) }
     let wanted = chunk_size_for(size)
-    let (chunk, bytes) = take_chunk(wanted, size, false)
+    let (chunk, bytes) = take_chunk(wanted, if on_windows() { wanted } else { size }, false)
     if bytes > wanted {
         note(wanted, bytes)
         unmap_memory(chunk + wanted, bytes - wanted)
@@ -1713,6 +1817,7 @@ pub fn give_bytes(at: usize, size: usize)
         aligned_to(at, CHUNK_HEADER) &&
         mine(int_to_ptr<u8>(at), chunk_size_for(size))
 {
+    mark_all_there(at)
     give_chunk(at, chunk_size_for(size))
 }
 
@@ -2127,16 +2232,17 @@ impl SharedArena {
             return place_in(chunk, align)
         }
         if had < needed {
-            let moved = self.move_apart(rested, had, wanted)
+            let moved = self.move_apart(rested, had, wanted, needed)
             return place_in(moved, align)
         }
+        use_more_of(rested.at, needed, had)
         self.keep_apart(rested.at, had)
         place_in(rested.at, align)
     }
-    fn move_apart(self, chunk: Large, had: usize, wanted: usize) -> usize
+    fn move_apart(self, chunk: Large, had: usize, wanted: usize, used: usize) -> usize
         requires lasting(self.table, 1)
     {
-        let moved = remap_memory(chunk.at, had, wanted)
+        let moved = move_chunk(chunk.at, had, wanted, used)
         note(wanted, had)
         self.keep_apart(moved, wanted)
         moved
@@ -2208,13 +2314,17 @@ impl SharedArena {
         let chunk = header_of(p)
         let offset = p.address() -% chunk.at
         let bytes = chunk.bytes()
-        if new <= bytes - offset { return p.address() }
+        if new <= bytes - offset {
+            use_more_of(chunk.at, new + offset, bytes)
+            return p.address()
+        }
         if new > LARGEST { out_of_memory(new) }
         let turn = addr_of(self.table.place().turn)
         take_turn(turn)
         remove_large(addr_of(self.table.place().long), chunk)
         end_turn(turn)
-        self.move_apart(chunk, bytes, dedicated_size_for(new + offset)) + offset
+        let wanted = dedicated_size_for(new + offset)
+        self.move_apart(chunk, bytes, wanted, new + offset) + offset
     }
     @noinline
     fn take(self, size: usize, align: usize) -> usize
@@ -2503,6 +2613,7 @@ struct Field {
     whole: Rest
     by_turns: usize
     outgrown: usize
+    there: usize
 }
 
 struct BlockHead {
@@ -2662,6 +2773,9 @@ impl Fields {
         flip_bits(field +% FIELD_BITS, from, count)
         addr_of(f.place().free).store(f.peek().free -% count)
         addr_of(f.place().fresh).store(max(f.peek().fresh, from +% count))
+        if on_windows() && (from +% count) *% PAGE > f.peek().there {
+            commit_field(field, (from +% count) *% PAGE)
+        }
         self.taken +%= count
     }
     fn count_idle(mut self, field: usize, count: usize) {
@@ -2731,14 +2845,20 @@ impl Fields {
             wanted = max(min(times *% count +% 1, LARGEST_FIELD / PAGE) *% PAGE, FIRST_CHUNK)
         }
         let is_wide = !apart && wanted >= LARGE_PAGE && self.fills_its_pages()
-        let (chunk, bytes) = take_chunk(wanted, if is_wide { wanted } else { FIRST_CHUNK }, false)
+        let (chunk, bytes) = take_chunk(
+            wanted,
+            if is_wide { wanted } else if on_windows() { (count + 1) * PAGE } else { FIRST_CHUNK },
+            false
+        )
         let f = place_at<Field>(chunk)
         let (pages, is_used) = (bytes / PAGE, f.peek().used != 0)
+        let there = bytes_there(chunk, bytes)
         addr_of(f.place().whole).store(Rest { at: chunk, bytes })
         addr_of(f.place().longest).store(pages -% 1)
         addr_of(f.place().free).store(pages -% 1)
         addr_of(f.place().fresh).store(if is_used { pages } else { 1 })
         addr_of(f.place().idle).store(0)
+        if on_windows() { addr_of(f.place().there).store(there) }
         if is_used {
             self.by_turns = max(self.by_turns, min(f.peek().by_turns, MOST_BY_TURNS))
             let outgrown = f.peek().outgrown -% chunk
@@ -2787,6 +2907,7 @@ impl Fields {
         if whole.at == 0 || whole.bytes < FIRST_CHUNK { return }
         addr_of(place_at<Field>(whole.at).place().by_turns).store(self.by_turns)
         addr_of(place_at<Field>(whole.at).place().outgrown).store(whole.at +% self.outgrown)
+        mark_there(whole.at, f.there, whole.bytes)
         keep_chunk(whole.taken(), whole.bytes)
     }
     @cold
@@ -3253,7 +3374,10 @@ impl Heap {
         let bytes = chunk.bytes()
         let is_in_field = !for_size() && bytes % 2 == 1
         if is_in_field && self.fields.grow(p, chunk.at, new) { return p }
-        if !is_in_field && new <= bytes - offset { return p }
+        if !is_in_field && new <= bytes - offset {
+            use_more_of(chunk.at, new + offset, bytes)
+            return p
+        }
         if new > LARGEST { out_of_memory(new) }
         let wanted = chunk_size_to_grow(new + max(align, FARTHEST))
         if is_in_field || larger_kept(wanted) != 0 {
@@ -3263,7 +3387,7 @@ impl Heap {
             return q
         }
         self.unlink(chunk)
-        let moved = remap_memory(chunk.at, bytes, wanted)
+        let moved = move_chunk(chunk.at, bytes, wanted, new + offset)
         mark_grown(moved)
         note(wanted, bytes)
         self.link(moved, wanted)
@@ -4118,6 +4242,76 @@ test "a zeroed block costs the pages that are touched, in each round" {
     }
 }
 
+fn blocks_grow_in_part()
+    needs Alloc
+{
+    var blocks: Vec<Block> = Vec.with_capacity(4)
+    for mark in 1..7u8 {
+        for first in [300000usize, 1.mib, 3_000_000, 5.mib] {
+            let at = Alloc.alloc(first, 8)
+            ptr_set(at, mark, first)
+            blocks.push(Block { at, size: first, mark })
+            for step in [1usize, 70000, 200000, 1.mib, 4.mib] {
+                let old = blocks.swap_remove(0)
+                let at = Alloc.grow(old.at, old.size, old.size + step, 8)
+                for i in (0..old.size).step_by(997) { expect at.add(i).load() == mark }
+                ptr_set(at, mark, old.size + step)
+                blocks.push(Block { at, size: old.size + step, mark })
+            }
+            while blocks.pop() is Some(b) { Alloc.free(b.at, b.size, 8) }
+            let q = Alloc.alloc_zeroed(first / 2 + 1000, 8)
+            expect is_zero(q, first / 2 + 1000)
+            Alloc.free(q, first / 2 + 1000, 8)
+        }
+    }
+    blocks.free()
+}
+
+test "blocks grow into what was only reserved for them" {
+    if on_wasm() { return }
+    {
+        provide Alloc = Heap {}
+        blocks_grow_in_part()
+    }
+    {
+        provide Alloc = Arena(1.kib)
+        Alloc.alloc(100, 8)
+        blocks_grow_in_part()
+    }
+    provide Alloc = SharedArena.new()
+    blocks_grow_in_part()
+}
+
+test "a block of a natural size commits little more than itself" {
+    if !on_windows() || for_size() || gives_memory() || in_library() { return }
+    empty_cache()
+    for size in [300000usize, 1.mib, 2.mib, 4.mib, 32.mib] {
+        var heap = Heap {}
+        let h = addr_of_mut(mut heap)
+        {
+            provide Alloc = in_heap(h.address())
+            let there = |p: ptr<u8>| {
+                let chunk = header_of(p)
+                if chunk.bytes() % 2 == 0 { return bytes_there(chunk.at, chunk.bytes()) }
+                place_at<Field>(place_at<BlockHead>(chunk.at).peek().field).peek().there
+            }
+            let p = Alloc.alloc(size, 8)
+            expect there(p) <= size + 2 * THERE_AT_ONCE
+            ptr_set(p, 1, size)
+            if size > LARGEST_IN_FIELD {
+                expect Alloc.grow(p, size, size + 100000, 8).address() == p.address()
+                expect there(p) <= size + size / 8 + 4 * THERE_AT_ONCE
+                ptr_set(p, 1, size + 100000)
+                Alloc.free(p, size + 100000, 8)
+            } else {
+                Alloc.free(p, size, 8)
+            }
+        }
+        h.change(|mut h| h.release())
+        empty_cache()
+    }
+}
+
 struct Place {
     at: ptr<u8>
     size: usize
@@ -4303,7 +4497,7 @@ test "only what is beyond the last whole large page of a block lies on small one
         for _ in 0..3 {
             let at = map_for(bytes, used)
             expect at % PAGE == 0
-            if is_moved { expect (at + used) % LARGE_PAGE >= LARGE_PAGE - PAGE }
+            if is_moved && !on_windows() { expect (at + used) % LARGE_PAGE >= LARGE_PAGE - PAGE }
             ptr_set(int_to_ptr<u8>(at), 7, bytes)
             unmap_memory(at, bytes)
         }
