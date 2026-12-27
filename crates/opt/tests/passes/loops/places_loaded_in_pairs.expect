@@ -1,0 +1,301 @@
+
+func @gather(v0: ptr noalias readonly nonnull, v1: ptr noalias readonly nonnull, v2: ptr noalias nonnull, v3: i64) export {
+b0:
+  v4 = iconst.i64 0
+  v5 = iconst.i64 1
+  v6 = cmp.ne v3, v4
+  br v6, b1, b16
+b1:
+  v7 = iconst.i64 -16
+  v8 = and v3, v7
+  v9 = iconst.i64 16
+  v10 = cmp.uge v3, v9
+  v11 = iconst.b1 0
+  br v10, b2, b5(v4, v11)
+b2:
+  v12 = iconst.i64 16
+  jump b3(v4)
+b3(v13: i64):
+  v14 = addr v1 + v13 * 4 + 0
+  v15 = load.i64 v14 + 0 align 4
+  v16 = trunc.i32 v15
+  v17 = zext.i64 v16
+  v18 = addr v0 + v17 * 4 + 0
+  v19 = load.f32 v18 + 0 align 4
+  v20 = iconst.i64 32
+  v21 = lshr v15, v20
+  v22 = trunc.i32 v21
+  v23 = zext.i64 v22
+  v24 = addr v0 + v23 * 4 + 0
+  v25 = load.f32 v24 + 0 align 4
+  v26 = load.i64 v14 + 8 align 4
+  v27 = trunc.i32 v26
+  v28 = zext.i64 v27
+  v29 = addr v0 + v28 * 4 + 0
+  v30 = load.f32 v29 + 0 align 4
+  v31 = iconst.i64 32
+  v32 = lshr v26, v31
+  v33 = trunc.i32 v32
+  v34 = zext.i64 v33
+  v35 = addr v0 + v34 * 4 + 0
+  v36 = load.f32 v35 + 0 align 4
+  v37 = load.i64 v14 + 16 align 4
+  v38 = trunc.i32 v37
+  v39 = zext.i64 v38
+  v40 = addr v0 + v39 * 4 + 0
+  v41 = load.f32 v40 + 0 align 4
+  v42 = iconst.i64 32
+  v43 = lshr v37, v42
+  v44 = trunc.i32 v43
+  v45 = zext.i64 v44
+  v46 = addr v0 + v45 * 4 + 0
+  v47 = load.f32 v46 + 0 align 4
+  v48 = load.i64 v14 + 24 align 4
+  v49 = trunc.i32 v48
+  v50 = zext.i64 v49
+  v51 = addr v0 + v50 * 4 + 0
+  v52 = load.f32 v51 + 0 align 4
+  v53 = iconst.i64 32
+  v54 = lshr v48, v53
+  v55 = trunc.i32 v54
+  v56 = zext.i64 v55
+  v57 = addr v0 + v56 * 4 + 0
+  v58 = load.f32 v57 + 0 align 4
+  v59 = splat.f32x4 v19
+  v60 = insert v59, v25, 1
+  v61 = insert v60, v30, 2
+  v62 = insert v61, v36, 3
+  v63 = splat.f32x4 v41
+  v64 = insert v63, v47, 1
+  v65 = insert v64, v52, 2
+  v66 = insert v65, v58, 3
+  v67 = shuffle v62, v66, x0001020304050607
+  v68 = load.i64 v14 + 32 align 4
+  v69 = trunc.i32 v68
+  v70 = zext.i64 v69
+  v71 = addr v0 + v70 * 4 + 0
+  v72 = load.f32 v71 + 0 align 4
+  v73 = iconst.i64 32
+  v74 = lshr v68, v73
+  v75 = trunc.i32 v74
+  v76 = zext.i64 v75
+  v77 = addr v0 + v76 * 4 + 0
+  v78 = load.f32 v77 + 0 align 4
+  v79 = load.i64 v14 + 40 align 4
+  v80 = trunc.i32 v79
+  v81 = zext.i64 v80
+  v82 = addr v0 + v81 * 4 + 0
+  v83 = load.f32 v82 + 0 align 4
+  v84 = iconst.i64 32
+  v85 = lshr v79, v84
+  v86 = trunc.i32 v85
+  v87 = zext.i64 v86
+  v88 = addr v0 + v87 * 4 + 0
+  v89 = load.f32 v88 + 0 align 4
+  v90 = load.i64 v14 + 48 align 4
+  v91 = trunc.i32 v90
+  v92 = zext.i64 v91
+  v93 = addr v0 + v92 * 4 + 0
+  v94 = load.f32 v93 + 0 align 4
+  v95 = iconst.i64 32
+  v96 = lshr v90, v95
+  v97 = trunc.i32 v96
+  v98 = zext.i64 v97
+  v99 = addr v0 + v98 * 4 + 0
+  v100 = load.f32 v99 + 0 align 4
+  v101 = load.i64 v14 + 56 align 4
+  v102 = trunc.i32 v101
+  v103 = zext.i64 v102
+  v104 = addr v0 + v103 * 4 + 0
+  v105 = load.f32 v104 + 0 align 4
+  v106 = iconst.i64 32
+  v107 = lshr v101, v106
+  v108 = trunc.i32 v107
+  v109 = zext.i64 v108
+  v110 = addr v0 + v109 * 4 + 0
+  v111 = load.f32 v110 + 0 align 4
+  v112 = splat.f32x4 v72
+  v113 = insert v112, v78, 1
+  v114 = insert v113, v83, 2
+  v115 = insert v114, v89, 3
+  v116 = splat.f32x4 v94
+  v117 = insert v116, v100, 1
+  v118 = insert v117, v105, 2
+  v119 = insert v118, v111, 3
+  v120 = shuffle v115, v119, x0001020304050607
+  v121 = addr v2 + v13 * 4 + 0
+  store v67, v121 + 0 align 4
+  store v120, v121 + 32 align 4
+  v122 = add v13, v12
+  v123 = cmp.ne v122, v8
+  br v123, b3(v122), b4(v122)
+b4(v124: i64):
+  v125 = cmp.eq v8, v3
+  v126 = iconst.b1 1
+  br v125, b15, b5(v124, v126)
+b5(v127: i64, v128: b1):
+  v129 = cmp.ult v127, v3
+  assume v129
+  v130 = sub v3, v127
+  v131 = iconst.i64 -8
+  v132 = and v130, v131
+  v133 = iconst.i64 8
+  v134 = cmp.uge v130, v133
+  v135 = iconst.i64 8
+  v136 = add v127, v132
+  v137 = iconst.i64 -8
+  v138 = add v130, v137
+  v139 = iconst.i64 1
+  v140 = add v127, v138
+  br v134, b6, b9
+b6:
+  jump b7(v127)
+b7(v141: i64):
+  v142 = addr v1 + v141 * 4 + 0
+  v143 = load.i64 v142 + 0 align 4
+  v144 = trunc.i32 v143
+  v145 = zext.i64 v144
+  v146 = addr v0 + v145 * 4 + 0
+  v147 = load.f32 v146 + 0 align 4
+  v148 = iconst.i64 32
+  v149 = lshr v143, v148
+  v150 = trunc.i32 v149
+  v151 = zext.i64 v150
+  v152 = addr v0 + v151 * 4 + 0
+  v153 = load.f32 v152 + 0 align 4
+  v154 = load.i64 v142 + 8 align 4
+  v155 = trunc.i32 v154
+  v156 = zext.i64 v155
+  v157 = addr v0 + v156 * 4 + 0
+  v158 = load.f32 v157 + 0 align 4
+  v159 = iconst.i64 32
+  v160 = lshr v154, v159
+  v161 = trunc.i32 v160
+  v162 = zext.i64 v161
+  v163 = addr v0 + v162 * 4 + 0
+  v164 = load.f32 v163 + 0 align 4
+  v165 = load.i64 v142 + 16 align 4
+  v166 = trunc.i32 v165
+  v167 = zext.i64 v166
+  v168 = addr v0 + v167 * 4 + 0
+  v169 = load.f32 v168 + 0 align 4
+  v170 = iconst.i64 32
+  v171 = lshr v165, v170
+  v172 = trunc.i32 v171
+  v173 = zext.i64 v172
+  v174 = addr v0 + v173 * 4 + 0
+  v175 = load.f32 v174 + 0 align 4
+  v176 = load.i64 v142 + 24 align 4
+  v177 = trunc.i32 v176
+  v178 = zext.i64 v177
+  v179 = addr v0 + v178 * 4 + 0
+  v180 = load.f32 v179 + 0 align 4
+  v181 = iconst.i64 32
+  v182 = lshr v176, v181
+  v183 = trunc.i32 v182
+  v184 = zext.i64 v183
+  v185 = addr v0 + v184 * 4 + 0
+  v186 = load.f32 v185 + 0 align 4
+  v187 = splat.f32x4 v147
+  v188 = insert v187, v153, 1
+  v189 = insert v188, v158, 2
+  v190 = insert v189, v164, 3
+  v191 = splat.f32x4 v169
+  v192 = insert v191, v175, 1
+  v193 = insert v192, v180, 2
+  v194 = insert v193, v186, 3
+  v195 = shuffle v190, v194, x0001020304050607
+  v196 = addr v2 + v141 * 4 + 0
+  store v195, v196 + 0 align 4
+  v197 = add v141, v135
+  v198 = cmp.ne v197, v136
+  br v198, b7(v197), b8
+b8:
+  v199 = cmp.eq v132, v130
+  br v199, b14, b10
+b9:
+  br v128, b10, b11
+b10:
+  v200 = addr v1 + v140 * 4 + 0
+  v201 = load.i64 v200 + 0 align 4
+  v202 = trunc.i32 v201
+  v203 = zext.i64 v202
+  v204 = addr v0 + v203 * 4 + 0
+  v205 = load.f32 v204 + 0 align 4
+  v206 = iconst.i64 32
+  v207 = lshr v201, v206
+  v208 = trunc.i32 v207
+  v209 = zext.i64 v208
+  v210 = addr v0 + v209 * 4 + 0
+  v211 = load.f32 v210 + 0 align 4
+  v212 = load.i64 v200 + 8 align 4
+  v213 = trunc.i32 v212
+  v214 = zext.i64 v213
+  v215 = addr v0 + v214 * 4 + 0
+  v216 = load.f32 v215 + 0 align 4
+  v217 = iconst.i64 32
+  v218 = lshr v212, v217
+  v219 = trunc.i32 v218
+  v220 = zext.i64 v219
+  v221 = addr v0 + v220 * 4 + 0
+  v222 = load.f32 v221 + 0 align 4
+  v223 = load.i64 v200 + 16 align 4
+  v224 = trunc.i32 v223
+  v225 = zext.i64 v224
+  v226 = addr v0 + v225 * 4 + 0
+  v227 = load.f32 v226 + 0 align 4
+  v228 = iconst.i64 32
+  v229 = lshr v223, v228
+  v230 = trunc.i32 v229
+  v231 = zext.i64 v230
+  v232 = addr v0 + v231 * 4 + 0
+  v233 = load.f32 v232 + 0 align 4
+  v234 = load.i64 v200 + 24 align 4
+  v235 = trunc.i32 v234
+  v236 = zext.i64 v235
+  v237 = addr v0 + v236 * 4 + 0
+  v238 = load.f32 v237 + 0 align 4
+  v239 = iconst.i64 32
+  v240 = lshr v234, v239
+  v241 = trunc.i32 v240
+  v242 = zext.i64 v241
+  v243 = addr v0 + v242 * 4 + 0
+  v244 = load.f32 v243 + 0 align 4
+  v245 = splat.f32x4 v205
+  v246 = insert v245, v211, 1
+  v247 = insert v246, v216, 2
+  v248 = insert v247, v222, 3
+  v249 = splat.f32x4 v227
+  v250 = insert v249, v233, 1
+  v251 = insert v250, v238, 2
+  v252 = insert v251, v244, 3
+  v253 = shuffle v248, v252, x0001020304050607
+  v254 = addr v2 + v140 * 4 + 0
+  store v253, v254 + 0 align 4
+  v255 = add v140, v135
+  v256 = cmp.ne v255, v136
+  jump b14
+b11:
+  v257 = cmp.ult v127, v3
+  assume v257
+  jump b12(v127)
+b12(v258: i64):
+  v259 = addr v1 + v258 * 4 + 0
+  v260 = load.i32 v259 + 0 align 4
+  v261 = zext.i64 v260
+  v262 = addr v0 + v261 * 4 + 0
+  v263 = load.f32 v262 + 0 align 4
+  v264 = addr v2 + v258 * 4 + 0
+  store v263, v264 + 0 align 4
+  v265 = add v258, v5
+  v266 = cmp.ult v265, v3
+  br v266, b12(v265), b13
+b13:
+  jump b14
+b14:
+  jump b15
+b15:
+  jump b16
+b16:
+  ret
+}

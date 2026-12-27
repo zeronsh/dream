@@ -187,6 +187,7 @@ pub struct Plan {
     pub in_steps: bool,
     pub converts: bool,
     pub grouped: bool,
+    pub in_pairs: bool,
     pub headers: Vec<Header>,
     pub reds: Vec<Red>,
     pub scans: FxHashMap<Value, Scan>,
@@ -275,6 +276,9 @@ impl Plan {
             Some(Inst::Addr { index, .. }) if m.shape == Shape::Gather && !m.masked => self.held.get(&index).copied(),
             _ => None,
         }
+    }
+    pub fn loaded_in_pairs(&self, m: &MemOp) -> bool {
+        self.in_pairs && m.ty == Type::I32 && m.shape == Shape::Consecutive
     }
     pub fn converts_directly(&self) -> bool {
         self.converts
@@ -413,6 +417,7 @@ impl<'a> Planner<'a, '_> {
             in_steps: self.cpu.arch == dream_cpu::Arch::A64,
             converts: cost::converts_long(self.cpu),
             grouped: cost::groups_registers(self.cpu),
+            in_pairs: self.cpu.arch == dream_cpu::Arch::X64,
             headers: vec![],
             reds: vec![],
             scans: FxHashMap::default(),

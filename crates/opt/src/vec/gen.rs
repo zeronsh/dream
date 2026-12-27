@@ -41,6 +41,7 @@ pub(super) struct Gen<'a> {
     rec_phi: FxHashMap<Value, Value>,
     overflow: FxHashMap<u32, Parts>,
     lanes: FxHashMap<(Value, u32), Value>,
+    pairs: FxHashMap<(Value, u32), Value>,
     left: Option<Value>,
     turns: Value,
     left_masks: FxHashMap<Lanes, Value>,
@@ -1058,6 +1059,18 @@ impl Gen<'_> {
                 let Def::Inst(i, _) = self.f.values[v].def else { unreachable!() };
                 let m = self.p.mem[&i];
                 let mem = self.mem_flags(&m);
+                if self.p.loaded_in_pairs(&m) {
+                    let (p, o) = self.part_addr(&m, m.stride * (k & !1) as i64);
+                    let both = match self.pairs.get(&(v, k / 2)) {
+                        Some(x) => *x,
+                        None => self.ins(Inst::Load(Type::I64, p, o, mem)),
+                    };
+                    self.pairs.insert((v, k / 2), both);
+                    return self.emit(|e| {
+                        let x = if k % 2 == 0 { both } else { e.bini(BinOp::LShr, both, 32) };
+                        e.cast(CastOp::Trunc, ty, x)
+                    });
+                }
                 let (p, o) = self.part_addr(&m, m.stride * k as i64);
                 self.ins(Inst::Load(ty, p, o, mem))
             }
@@ -2057,6 +2070,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         rec_phi: FxHashMap::default(),
         overflow: FxHashMap::default(),
         lanes: FxHashMap::default(),
+        pairs: FxHashMap::default(),
         left: None,
         turns: whole,
         left_masks: FxHashMap::default(),

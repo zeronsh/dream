@@ -1,0 +1,84 @@
+@noinline
+fn floats(a: [f32], at: [u32], mut b: [f32]) {
+    if at.len != b.len { return }
+    for i in 0..at.len { b[i] = a[at[i] as usize] }
+}
+
+@noinline
+fn wide(a: [u64], at: [u32], mut b: [u64]) {
+    if at.len != b.len { return }
+    for i in 0..at.len { b[i] = a[at[i] as usize] }
+}
+
+@noinline
+fn signed(a: [i32], at: [i32], mut b: [i32]) {
+    if at.len != b.len { return }
+    for i in 0..at.len { b[i] = a[(at[i] + 7) as usize] }
+}
+
+@noinline
+fn masked(a: [i32], at: [u32], mut b: [i32]) {
+    if at.len != b.len { return }
+    for i in 0..at.len { b[i] = a[(at[i] & 63) as usize] }
+}
+
+@noinline
+fn bytes(a: [u8], at: [u32], mut b: [u8]) {
+    if at.len != b.len { return }
+    for i in 0..at.len { b[i] = a[(at[i] >> 5) as usize & 255] }
+}
+
+@noinline
+fn sum_of(a: [u32], at: [u32]) -> u32 {
+    var s = 0u32
+    for i in 0..at.len { s = s +% a[at[i] as usize] }
+    s
+}
+
+@noinline
+fn from_the_end(a: [i32], at: [u32], mut b: [i32]) {
+    if at.len != b.len { return }
+    for i in 0..at.len { b[i] = a[at[at.len - 1 - i] as usize] }
+}
+
+@noinline
+fn one<T>(a: [T], i: usize) -> T { a[i] }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let a = (0..300usize).iter().map(|x| (x * 7919 % 1009) as i32 - 500).collect()
+    let f = a.iter().map(|x| x as f32 / 4).collect()
+    let u = a.iter().map(|x| x as i64 as u64 *% 0x9E3779B97F4A7C15).collect()
+    let w = u.iter().map(|x| (x >> 32) as u32).collect()
+    let y = u.iter().map(|x| (x >> 56) as u8).collect()
+    var wrong = 0usize
+    for n in 0..75usize {
+        let at = (0..n).iter().map(|i| ((i * 104729 + n * 31) % 300) as u32).collect()
+        let near = at.iter().map(|x| x as i32 % 290 - 7).collect()
+        let far = at.iter().map(|x| x *% 0x9E3779B1).collect()
+        var bf: Vec<f32> = at.iter().map(|_| 0f32).collect()
+        var bu: Vec<u64> = at.iter().map(|_| 0u64).collect()
+        var bi: Vec<i32> = at.iter().map(|_| 0i32).collect()
+        var by: Vec<u8> = at.iter().map(|_| 0u8).collect()
+        floats(f, at, mut bf)
+        wide(u, at, mut bu)
+        for i in 0..n {
+            wrong += (one(bf, i) != one(f, at[i] as usize)) as usize
+            wrong += (one(bu, i) != one(u, at[i] as usize)) as usize
+        }
+        signed(a, near, mut bi)
+        for i in 0..n { wrong += (one(bi, i) != one(a, (near[i] + 7) as usize)) as usize }
+        masked(a, far, mut bi)
+        for i in 0..n { wrong += (one(bi, i) != one(a, (far[i] % 64) as usize)) as usize }
+        from_the_end(a, at, mut bi)
+        for i in 0..n { wrong += (one(bi, i) != one(a, at[n - 1 - i] as usize)) as usize }
+        bytes(y, far, mut by)
+        for i in 0..n { wrong += (one(by, i) != one(y, (far[i] / 32 % 256) as usize)) as usize }
+        var s = 0u32
+        for i in 0..n { s = s +% one(w, at[i] as usize) }
+        wrong += (s != sum_of(w, at)) as usize
+    }
+    Out.println("{wrong} wrong")
+}
