@@ -106,7 +106,7 @@ pub fn grammar() -> Json {
         one("\\bout\\b(?=\\s+[a-z_]\\w*\\s*:)", Keyword),
         one("\\basm\\s+(?:x64|arm64|riscv64)\\b(?=\\s+fn\\b)", Keyword),
         one("\\bwhen\\b(?=\\s+result\\b)", Keyword),
-        one("(?<![-+*/%<>=&|^] )(?<! in )(?<!\\.\\.)(?<!\\.\\.=)\\bby\\b(?=\\s+[\\w{(])(?!\\s+(?:as|in|is)\\b)", Contract),
+        one("(?<![-+*/%<>=&|^,:;({\\[] |[-.=(\\[!&*|])(?<![^\\w]as |[^\\w]assert |[^\\w]assume |[^\\w]break |[^\\w]comptime |[^\\w]decreases |[^\\w]defer |[^\\w]else |[^\\w]ensures |[^\\w]fail |[^\\w]if |[^\\w]implies |[^\\w]in |[^\\w]invariant |[^\\w]is |[^\\w]match |[^\\w]move |[^\\w]mut |[^\\w]requires |[^\\w]return |[^\\w]try |[^\\w]while |[^\\w]yield )\\bby\\b(?=\\s+[\\w{(])(?!\\s+(?:as|in|is)\\b)", Contract),
         one("\\bshared\\b(?=\\s+[A-Z])", Keyword),
         one("\\bfrom\\b(?=\\s+(?:[a-z_(]|Alloc\\b))(?!\\s+(?:as|else|ensures|fails|implies|in|is|needs|requires|where)\\b)", Keyword),
         one("\\bexpect\\b(?=\\s+[^\\s.=})+*/%<>|&^])", Keyword),

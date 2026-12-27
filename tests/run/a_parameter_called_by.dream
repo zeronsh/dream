@@ -1,0 +1,30 @@
+fn half(n: u32) -> u32 { n / 2 }
+
+fn chosen(by: bool, n: u32) -> u32 {
+    if by { half(n) } else { n }
+}
+
+fn named(by: bool) -> str {
+    match by {
+        true => "by"
+        false => "beside"
+    }
+}
+
+fn steps(n: u32, by: bool) -> u32 {
+    var (k, by) = (n, by)
+    while by {
+        k += 1
+        by = k < 10
+    }
+    let all = [1u32, 2, 3]
+    let by = all[..]
+    for x in by { k += x }
+    k
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{chosen(true, 8)} {chosen(false, 8)} {named(true)} {named(false)} {steps(4, true)}")
+}

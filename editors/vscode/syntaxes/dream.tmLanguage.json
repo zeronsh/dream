@@ -351,7 +351,7 @@
         { "match": "\\basm\\s+(?:x64|arm64|riscv64)\\b(?=\\s+fn\\b)", "name": "keyword.control.dream" },
         { "match": "\\bwhen\\b(?=\\s+result\\b)", "name": "keyword.control.dream" },
         {
-          "match": "(?<![-+*/%<>=&|^] )(?<! in )(?<!\\.\\.)(?<!\\.\\.=)\\bby\\b(?=\\s+[\\w{(])(?!\\s+(?:as|in|is)\\b)",
+          "match": "(?<![-+*/%<>=&|^,:;({\\[] |[-.=(\\[!&*|])(?<![^\\w]as |[^\\w]assert |[^\\w]assume |[^\\w]break |[^\\w]comptime |[^\\w]decreases |[^\\w]defer |[^\\w]else |[^\\w]ensures |[^\\w]fail |[^\\w]if |[^\\w]implies |[^\\w]in |[^\\w]invariant |[^\\w]is |[^\\w]match |[^\\w]move |[^\\w]mut |[^\\w]requires |[^\\w]return |[^\\w]try |[^\\w]while |[^\\w]yield )\\bby\\b(?=\\s+[\\w{(])(?!\\s+(?:as|in|is)\\b)",
           "name": "keyword.other.contract.dream"
         },
         { "match": "\\bshared\\b(?=\\s+[A-Z])", "name": "keyword.control.dream" },
