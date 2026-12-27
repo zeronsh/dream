@@ -331,7 +331,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         for (frame, e) in std::mem::take(&mut self.texts) {
             let head = "the memory of this text is not given back to the `Heap` before that ends";
             let span = self.frames[frame].body.exprs[e].span;
-            crate::told::tell(Diag::warning("W0526", span, head).note("a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies"));
+            let is_walked_through = self.frames[frame].body.closures.iter().any(|c| matches!(c.ret.kind(), TyKind::Opaque(..)));
+            let d = Diag::warning("W0526", span, head).note("a `str` does not own what it shows: `.to_string()` here makes a `String`, which is given back when it dies. What keeps it or hands it on is a `String` then too, `best = t.to_string()` or `-> String`");
+            crate::told::tell(if is_walked_through { d.note("where a closure gives an iterator over the text, as for `flat_map`, go over the texts with a `for` instead: the iterator cannot own them") } else { d });
         }
     }
     pub fn tell_given_up(&mut self, e: ExprId) {

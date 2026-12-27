@@ -3,6 +3,6 @@ warning[W0526]: the memory of this text is not given back to the `Heap` before t
   |
 4 |     if n == 0 { "nobody" } else { "guest {n}" }
   |                                   ^^^^^^^^^^^
-  = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+  = a `str` does not own what it shows: `.to_string()` here makes a `String`, which is given back when it dies. What keeps it or hands it on is a `String` then too, `best = t.to_string()` or `-> String`
 
 1 warning

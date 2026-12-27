@@ -3,48 +3,49 @@ warning[W0526]: the memory of this text is not given back to the `Heap` before t
    |
 28 |     var p = l.iter().map(|n| "peeked {n}").peekable()
    |                              ^^^^^^^^^^^^
-   = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+   = a `str` does not own what it shows: `.to_string()` here makes a `String`, which is given back when it dies. What keeps it or hands it on is a `String` then too, `best = t.to_string()` or `-> String`
 
 warning[W0526]: the memory of this text is not given back to the `Heap` before that ends
   --> tests/fail/texts_that_are_kept_are_told.dream:39:22
    |
 39 |     l.iter().map(|n| "item {n}").flat_map(|t| t.bytes().iter().map(|b| b as usize)).sum()
    |                      ^^^^^^^^^^
-   = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+   = a `str` does not own what it shows: `.to_string()` here makes a `String`, which is given back when it dies. What keeps it or hands it on is a `String` then too, `best = t.to_string()` or `-> String`
+   = where a closure gives an iterator over the text, as for `flat_map`, go over the texts with a `for` instead: the iterator cannot own them
 
 warning[W0526]: the memory of this text is not given back to the `Heap` before that ends
   --> tests/fail/texts_that_are_kept_are_told.dream:45:22
    |
 45 |     l.iter().map(|n| "all {n}").collect()
    |                      ^^^^^^^^^
-   = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+   = a `str` does not own what it shows: `.to_string()` here makes a `String`, which is given back when it dies. What keeps it or hands it on is a `String` then too, `best = t.to_string()` or `-> String`
 
 warning[W0526]: the memory of this text is not given back to the `Heap` before that ends
   --> tests/fail/texts_that_are_kept_are_told.dream:53:34
    |
 53 |     let names = l.iter().map(|n| "name {n}").collect()
    |                                  ^^^^^^^^^^
-   = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+   = a `str` does not own what it shows: `.to_string()` here makes a `String`, which is given back when it dies. What keeps it or hands it on is a `String` then too, `best = t.to_string()` or `-> String`
 
 warning[W0526]: the memory of this text is not given back to the `Heap` before that ends
   --> tests/fail/texts_that_are_kept_are_told.dream:63:31
    |
 63 |     for t in l.iter().map(|n| "two {n}") {
    |                               ^^^^^^^^^
-   = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+   = a `str` does not own what it shows: `.to_string()` here makes a `String`, which is given back when it dies. What keeps it or hands it on is a `String` then too, `best = t.to_string()` or `-> String`
 
 warning[W0526]: the memory of this text is not given back to the `Heap` before that ends
   --> tests/fail/texts_that_are_kept_are_told.dream:75:31
    |
 75 |     for t in l.iter().map(|n| "seen {n} ") {
    |                               ^^^^^^^^^^^
-   = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+   = a `str` does not own what it shows: `.to_string()` here makes a `String`, which is given back when it dies. What keeps it or hands it on is a `String` then too, `best = t.to_string()` or `-> String`
 
 warning[W0526]: the memory of this text is not given back to the `Heap` before that ends
   --> tests/fail/texts_that_are_kept_are_told.dream:87:31
    |
 87 |     for t in l.iter().map(|n| "out {n}") { if t > best { best = t } }
    |                               ^^^^^^^^^
-   = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+   = a `str` does not own what it shows: `.to_string()` here makes a `String`, which is given back when it dies. What keeps it or hands it on is a `String` then too, `best = t.to_string()` or `-> String`
 
 7 warnings

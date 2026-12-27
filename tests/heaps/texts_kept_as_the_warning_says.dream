@@ -1,0 +1,92 @@
+use std.alloc.Heap
+
+fn first_byte(t: str) -> usize { t[0] as usize }
+
+fn seen_and_gone(l: [u32]) -> usize
+    needs Alloc
+{
+    var p = l.iter().map(|n| "peeked {n}".to_string()).peekable()
+    if p.peek() is Some(t) {
+        let kept = t.to_string()
+        p.next()
+        return first_byte(kept)
+    }
+    0
+}
+
+fn looks_into_its_item(l: [u32]) -> usize
+    needs Alloc
+{
+    var s = 0usize
+    for t in l.iter().map(|n| "item {n}") { s += t.bytes().iter().map(|b| b as usize).sum() }
+    s
+}
+
+fn all(l: [u32]) -> Vec<String>
+    needs Alloc
+{
+    l.iter().map(|n| "all {n}".to_string()).collect()
+}
+
+struct Named { name: String, n: usize }
+
+fn named(l: [u32]) -> usize
+    needs Alloc
+{
+    let names = l.iter().map(|n| "name {n}".to_string()).collect()
+    let one = Named { name: names[0].to_string(), n: names.len }
+    one.name.len + one.n
+}
+
+fn in_two_places(l: [u32]) -> usize
+    needs Alloc
+{
+    var best = String.new()
+    var last = String.new()
+    for t in l.iter().map(|n| "two {n}".to_string()) {
+        if t > best { best = t.to_string() }
+        last = t.to_string()
+    }
+    best.len + last.len
+}
+
+fn seen_after_it_is_kept(l: [u32]) -> usize
+    needs Alloc
+{
+    var best = String.new()
+    var n = 0
+    for t in l.iter().map(|n| "seen {n} ".to_string()) {
+        let short = t.trim()
+        if short > best { best = t.to_string() }
+        n += short.len
+    }
+    best.len + n
+}
+
+fn handed_out(l: [u32]) -> String
+    needs Alloc
+{
+    var best = String.new()
+    for t in l.iter().map(|n| "out {n}".to_string()) { if t > best { best = t.to_string() } }
+    best
+}
+
+fn label(n: u32) -> String
+    needs Alloc
+{
+    if n == 0 { "nobody".to_string() } else { "guest {n}".to_string() }
+}
+
+test "all" {
+    provide Alloc = Heap {}
+    let l: Vec<u32> = [3, 1, 4, 1, 5]
+    expect seen_and_gone(l) +
+        looks_into_its_item(l) +
+        all(l).len +
+        named(l) +
+        in_two_places(l) +
+        seen_after_it_is_kept(l) +
+        handed_out(l).len +
+        label(0).len +
+        label(7).len == 2762
+}
