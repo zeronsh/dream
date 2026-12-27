@@ -1,0 +1,72 @@
+fn first_byte(t: str) -> usize { if t.len > 0 { t[0] as usize } else { 0 } }
+
+fn best(l: [u32]) -> usize
+    needs Alloc
+{
+    var best = ""
+    for t in l.iter().map(|n| "best {n}") { if t > best { best = t } }
+    best.len
+}
+
+fn kept_by_a_closure(l: [u32]) -> usize
+    needs Alloc
+{
+    var seen = ""
+    let any = l.iter().map(|n| "seen {n}").any(|t| { seen = t; t.len > 6 })
+    seen.len + any as usize
+}
+
+fn folded(l: [u32]) -> usize
+    needs Alloc
+{
+    l.iter().map(|n| "folded {n}").fold("", |a, t| if t > a { t } else { a }).len
+}
+
+fn seen_and_gone(l: [u32]) -> usize
+    needs Alloc
+{
+    var p = l.iter().map(|n| "peeked {n}").peekable()
+    if p.peek() is Some(t) {
+        p.next()
+        return first_byte(t)
+    }
+    0
+}
+
+fn looks_into_its_item(l: [u32]) -> usize
+    needs Alloc
+{
+    l.iter().map(|n| "item {n}").flat_map(|t| t.bytes().iter().map(|b| b as usize)).sum()
+}
+
+fn all(l: [u32]) -> Vec<str>
+    needs Alloc
+{
+    l.iter().map(|n| "all {n}").collect()
+}
+
+struct Named { name: str, n: usize }
+
+fn named(l: [u32]) -> usize
+    needs Alloc
+{
+    let names = l.iter().map(|n| "name {n}").collect()
+    let one = Named { name: names[0], n: names.len }
+    one.name.len + one.n
+}
+
+fn best_as_a_string(l: [u32]) -> usize
+    needs Alloc
+{
+    var best = String.new()
+    for t in l.iter().map(|n| "string {n}") { if t > best { best = t.to_string() } }
+    best.len
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let l = [3, 1, 2u32]
+    Out.println("{best(l)} {kept_by_a_closure(l)} {folded(l)} {seen_and_gone(l)} {looks_into_its_item(l)} {all(l).len} {named(l)} {best_as_a_string(l)}")
+}

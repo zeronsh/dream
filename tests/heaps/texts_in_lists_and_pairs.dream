@@ -1,0 +1,456 @@
+use std.iter.unzip
+
+fn text(n: u32) -> str
+    needs Alloc
+{
+    "<{n}>"
+}
+
+struct K { t: str, n: usize }
+
+fn make(k: usize) -> Vec<str>
+    needs Alloc
+{
+    (0..k).iter().map(|n| "<{n}>").collect()
+}
+
+test "collect then join" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    expect l.iter().map(|n| "<{n}>").collect().join(",").len == 11
+}
+
+test "collect then join, named" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    let a = l.iter().map(|n| "<{n}>").collect()
+    let t = a.join(",")
+    expect t.len == 11
+}
+
+test "collect then join, typed str" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    let a: Vec<str> = l.iter().map(|n| "<{n}>").collect()
+    let t = a.join(",")
+    expect t.len == 11
+}
+
+test "collect then join, typed String" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    let a: Vec<String> = l.iter().map(|n| "<{n}>".to_string()).collect()
+    let t = a.join(",")
+    expect t.len == 11
+}
+
+test "collect count" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    let a = l.iter().map(|n| "<{n}>").collect()
+    expect a.len == 3
+}
+
+test "collect loop" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    let a = l.iter().map(|n| "<{n}>").collect()
+    var n = 0usize
+    for t in a { n += t.len }
+    expect n == 9
+}
+
+test "partition" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    let (a, b) = l.iter().map(|n| "<{n}>").partition(|t| t < "<2")
+    expect a.len + b.len == 3
+}
+
+test "partition strings" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    let (a, b) = l.iter().map(|n| "<{n}>".to_string()).partition(|t| t.len < 2)
+    expect a.len + b.len == 3
+}
+
+test "partition for one" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    let (a, _) = l.iter().map(|n| "<{n}>".to_string()).partition(|t| t.len < 2)
+    expect a.len == 0
+}
+
+test "unzip" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    let (a, b) = unzip(l.iter().map(|n| (n, "<{n}>")))
+    expect a.len + b.len == 6
+}
+
+test "unzip strings" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    let (a, b) = unzip(l.iter().map(|n| ("{n}".to_string(), "<{n}>".to_string())))
+    expect a.len + b.len == 6
+}
+
+test "peekable" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    var p = l.iter().map(|n| "<{n}>").peekable()
+    var n = 0usize
+    while p.next() is Some(t) { n += t.len; if p.peek() is Some(u) { n += u.len } }
+    expect n == 15
+}
+
+test "peekable strings" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    var p = l.iter().map(|n| "<{n}>".to_string()).peekable()
+    var n = 0usize
+    while p.next() is Some(t) { n += t.len; if p.peek() is Some(u) { n += u.len } }
+    expect n == 15
+}
+
+test "peekable left" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    var p = l.iter().map(|n| "<{n}>".to_string()).peekable()
+    var n = 0usize
+    if p.peek() is Some(u) { n += u.len }
+    expect n == 3
+}
+
+test "flat_map" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    expect l.iter().flat_map(|n| (0..n).iter().map(|k| "{n}{k}")).join(",").len == 17
+}
+
+test "flat_map strings" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    expect l.iter().flat_map(|n| (0..n).iter().map(|k| "{n}{k}".to_string())).join(",").len == 17
+}
+
+test "flat_map list" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    expect l.iter().flat_map(|n| ["{n}".to_string(), "b".to_string()].into_iter()).join(",").len ==
+        11
+}
+
+test "literal pattern" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    let n = match l.iter().map(|n| "<{n}>").last() { Some("<3>") => 1, Some(t) => t.len, None => 0 }
+    expect n == 1
+}
+
+test "literal pattern text" {
+    provide Alloc = Heap {}
+    let k = 3
+    let n = match "<{k}>" { "<3>" => 1, t => t.len }
+    expect n == 1
+}
+
+test "literal pattern for" {
+    provide Alloc = Heap {}
+    let l = [1, 2, 3u32]
+    var n = 0usize
+    for t in l.iter().map(|n| "<{n}>") { match t { "<2>" => n += 10, _ => n += 1 } }
+    expect n == 12
+}
+
+test "escapes" {
+    provide Alloc = Arena {}
+    expect make(3).len == 3
+}
+
+test "sort, contains, first, last, index" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    var a = l.iter().map(|n| "<{n}>").collect()
+    a.sort()
+    expect a.contains("<2>")
+    expect a[0] == "<1>"
+    expect a.first()?.len == 3
+    if a.last() is Some(t) { expect t == "<3>" }
+}
+
+test "iter over it" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    let a = l.iter().map(|n| "<{n}>").collect()
+    expect a.iter().map(|t| t.len).sum() == 9
+    expect a.iter().filter(|t| t > "<1>").count() == 2
+    expect a.iter().any(|t| t == "<3>")
+    expect a.iter().enumerate().map(|(i, t)| i + t.len).sum() == 12
+}
+
+test "move it" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    let a = l.iter().map(|n| "<{n}>").collect()
+    var n = 0usize
+    for t in move a { n += t.len }
+    expect n == 9
+}
+
+test "into_iter" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    let a = l.iter().map(|n| "<{n}>").collect()
+    expect a.into_iter().join("").len == 9
+}
+
+test "kept from a loop" {
+    provide Alloc = Arena {}
+    let l = [3, 2, 1u32]
+    let a = l.iter().map(|n| "<{n}>").collect()
+    var best = ""
+    for t in a { if t > best { best = t } }
+    expect best == "<3>"
+}
+
+test "kept by index" {
+    provide Alloc = Arena {}
+    let l = [3, 2, 1u32]
+    var a = l.iter().map(|n| "<{n}>").collect()
+    let b = a[0]
+    a.clear()
+    expect b == "<3>"
+}
+
+test "kept by a closure" {
+    provide Alloc = Arena {}
+    let l = [3, 2, 1u32]
+    let a = l.iter().map(|n| "<{n}>").collect()
+    let f = |i: usize| a[i].len
+    expect f(1) == 3
+}
+
+test "in a struct" {
+    provide Alloc = Arena {}
+    let l = [3, 2, 1u32]
+    let a = l.iter().map(|n| "<{n}>").collect()
+    let k = K { t: a[0], n: 1 }
+    expect k.t.len + k.n == 4
+}
+
+test "peek and next" {
+    provide Alloc = Arena {}
+    let l = [3, 2, 1u32]
+    var p = l.iter().map(|n| "<{n}>").peekable()
+    var n = 0usize
+    if p.peek() is Some(t) { p.next(); n += t.len }
+    expect n == 3
+}
+
+test "peek in a loop" {
+    provide Alloc = Arena {}
+    let l = [3, 2, 1u32]
+    var p = l.iter().map(|n| "<{n}>").peekable()
+    var n = 0usize
+    if p.peek() is Some(t) { while p.next() is Some(u) { n += t.len + u.len } }
+    expect n == 18
+}
+
+test "peekable for" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    var p = l.iter().map(|n| "<{n}>").peekable()
+    var n = 0usize
+    if p.peek() is Some(t) { n += t.len }
+    for t in move p { n += t.len }
+    expect n == 12
+}
+
+test "next_if" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    var p = l.iter().map(|n| "<{n}>").peekable()
+    var n = 0usize
+    if p.next_if(|t| t == "<3>") is Some(t) { n += t.len }
+    if p.next_if(|t| t == "<3>") is Some(t) { n += t.len }
+    expect n == 3
+}
+
+test "partition both" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    let (a, b) = l.iter().map(|n| "<{n}>").partition(|t| t < "<2")
+    expect a.join(",") == "<1>"
+    expect b.join(",") == "<3>,<2>"
+}
+
+test "partition one" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    let (a, _) = l.iter().map(|n| "<{n}>").partition(|t| t < "<2")
+    expect a.join(",") == "<1>"
+}
+
+test "partition field" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    let p = l.iter().map(|n| "<{n}>").partition(|t| t < "<2")
+    expect p.0.join(",") == "<1>"
+    expect p.1.len == 2
+}
+
+test "unzip two" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    let (a, b) = unzip(l.iter().map(|n| ("a{n}", "<{n}>")))
+    expect a.join("") == "a3a2a1"
+    expect b[1] == "<2>"
+}
+
+test "pairs collected" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    let a = l.iter().map(|n| (n, "<{n}>")).collect()
+    var n = 0usize
+    for (k, t) in a { n += k as usize + t.len }
+    expect n == 15
+    expect a[0].1 == "<3>"
+    for p in a { n += p.1.len }
+    expect n == 24
+}
+
+test "flat_map block" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    let t = l.iter()
+        .flat_map(|n| { let m = n + 1; (0..m).iter().filter(|k| k % 2 == 0).map(|k| "{m}{k}") })
+        .filter(|t| t.len > 1)
+        .join(",")
+    expect t == "40,42,30,32,20"
+}
+
+test "flat_map collect" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    let t = l.iter().flat_map(|n| (0..n).iter().map(|k| "{n}{k}")).collect()
+    expect t.len == 6
+}
+
+test "is literal" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    expect l.iter().map(|n| "<{n}>").first() is Some("<3>")
+    let k = 4
+    expect "a{k}" is "a4"
+    expect "a{k}" is "a4" | "b"
+}
+
+test "match literals" {
+    provide Alloc = Heap {}
+    for k in 0..4 {
+        let n = match "a{k}" { "a0" | "a1" => 10usize, "a2" => 3, t if t.len > 5 => 0, t => t.len };
+        expect n == [10, 10, 3, 2][k]
+    }
+}
+
+test "match text out" {
+    provide Alloc = Arena {}
+    let k = 3
+    let t = match "a{k}" { "a0" => "x", t => t }
+    expect t == "a3"
+}
+
+test "match pair" {
+    provide Alloc = Heap {}
+    let k = 3
+    let t = match ("a{k}", k) { ("a3", 3) => 1usize, (t, _) => t.len }
+    expect t == 1
+}
+
+test "match if" {
+    provide Alloc = Heap {}
+    let k = 3
+    let t = match if k > 2 { "a{k}" } else { "none" } { "a3" => 1usize, t => t.len }
+    expect t == 1
+}
+
+test "for literal in pair" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    var n = 0usize
+    for (k, t) in l.iter().map(|n| (n, "a{n}")) {
+        match (k, t) { (3, "a3") => n += 100, (_, t) => n += t.len }
+    }
+    expect n == 104
+}
+
+test "dedup, retain, pop" {
+    provide Alloc = Heap {}
+    let l = [3, 3, 1u32]
+    var a = l.iter().map(|n| "<{n}>").collect()
+    a.dedup()
+    expect a.len == 2
+    a.retain(|t| t != "<1>")
+    expect a.len == 1
+    if a.pop() is Some(t) { expect t.len == 3 }
+    expect a.is_empty()
+}
+
+test "reverse, swap" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    var a = l.iter().map(|n| "<{n}>").collect()
+    a.reverse()
+    a.swap(0, 1)
+    expect a.join("") == "<2><1><3>"
+}
+
+test "compared" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    expect l.iter().map(|n| "<{n}>").collect() == ["<3>", "<2>", "<1>"]
+}
+
+test "shown" {
+    provide Alloc = Heap {}
+    let l = [3, 2, 1u32]
+    let a = l.iter().map(|n| "<{n}>").collect()
+    expect "{a:?}".len > 9
+}
+
+trait Step {
+    fn map<T>(self, f: fn(i64) -> T) -> T { f(self.base()) }
+    fn base(self) -> i64 { 40 }
+}
+
+struct Short { n: i64 }
+struct Long { s: String }
+
+impl Step for Short {}
+
+impl Step for Long {
+    fn base(self) -> i64 { self.s.len as i64 }
+}
+
+fn of_any(s: any Step) -> usize
+    needs Alloc
+{
+    s.map(|x| "of any {x}").len
+}
+
+fn of_one<S: Step>(s: S) -> usize
+    needs Alloc
+{
+    s.map(|x| "of one {x}").len
+}
+
+test "a method of a trait that is given a closure" {
+    provide Alloc = Heap {}
+    let (a, b) = (Short { n: 3 }, Long { s: "abc".to_string() })
+    expect of_any(a) == 9
+    expect of_any(b) == 8
+    expect of_one(a) == 9
+    expect a.map(|x| "known {x}").len == 8
+    expect "{b.map(|x| "shown {x}")}" == "shown 3"
+}

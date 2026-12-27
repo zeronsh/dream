@@ -7,7 +7,7 @@ import unnamed
 
 KEEP = pathlib.Path(tempfile.gettempdir()) / "dreamfuzz-items"
 TESTS = 8
-PRELUDE = unnamed.PRELUDE + """
+PRELUDE = "use std.iter.unzip\n" + unnamed.PRELUDE + """
 fn size(n: usize) -> usize { n % 7 }
 fn told(n: usize) -> Iter<String> needs Alloc { for i in 0..n { yield "t{i % 3}" } }
 fn odd<T>(move it: Iter<T>) -> Iter<T> { var k = false; for t in move it { k = !k; if k { yield t } } }
@@ -86,7 +86,7 @@ class Gen:
 
     def step(self, chain, kind):
         r = self.r
-        k, x = r.randrange(16), self.fresh("x")
+        k, x = r.randrange(18), self.fresh("x")
         if k in (0, 1):
             return f"{chain}.filter(|{x}| {self.test(kind, x)})", kind
         if k == 2:
@@ -116,6 +116,13 @@ class Gen:
             return f"{chain}.filter_map(|{x}| if {self.test(kind, x)} {{ Some({self.make(to, self.count(kind, x))}) }} else {{ None }})", to
         if k == 14:
             return f"{chain}.enumerate().map(|({x}, y{x})| {x} +% {self.count(kind, 'y' + x)})", "N"
+        if k > 15:
+            to, y = r.choice("TTSPN"), self.fresh("y")
+            inner = f"(0..{self.count(kind, x)} % 4).iter()"
+            if r.random() < 0.4:
+                inner += r.choice([f".filter(|{y}| {y} != 1)", f".skip({r.randrange(2)})", f".take({r.randrange(1, 4)})"])
+            inner += f".map(|{y}| {self.make(to, y)})"
+            return f"{chain}.flat_map(|{x}| {r.choice([inner, f'{{ {inner} }}'])})", to
         return f"{chain}.scan(0usize, |mut a, {x}| {{ a = a *% 3 +% {self.count(kind, x)}; Some(a) }})", "N"
 
     def chain(self):
@@ -123,6 +130,67 @@ class Gen:
         for _ in range(self.r.randrange(4)):
             chain, kind = self.step(chain, kind)
         return chain, kind
+
+    def literal(self):
+        return f'"{self.r.choice(["", "<0>", "<1>", "<2>", "<3>", "a1", "a2", "s1", "1 ", "none", "t0"])}"'
+
+    def arms(self, kind, x, some):
+        r = self.r
+        wrap = (lambda p: f"Some({p})") if some else (lambda p: p)
+        lits = [r.choice([self.literal(), f"{self.literal()} | {self.literal()}"]) for _ in range(r.randrange(1, 3))]
+        if kind == "P":
+            lits = [f"({r.choice(['_', '1', '2'])}, {t})" for t in lits]
+        guard = [f"{wrap(x)} if {self.test(kind, x)} => 40"] if r.random() < 0.3 else []
+        rest = f"{wrap(x)} => {self.count(kind, x)}" if r.random() < 0.8 else f"{wrap('_')} => 6"
+        return [*(f"{wrap(f'({t})' if '|' in t and some else t)} => {20 + i}usize" for i, t in enumerate(lits)), *guard, rest, *(["None => 12"] if some else [])]
+
+    def listed(self, kind, v, n):
+        r = self.r
+        x, y = self.fresh("x"), self.fresh("y")
+        ways = ["len", "for", "iter", "index", "first", "last", "move", "pop", "shown", "reverse", "retain", "clear"]
+        if kind in "TS":
+            ways += ["join", "join", "join", "sort", "contains", "dedup", "best", "equal"]
+        lines = []
+        for _ in range(r.randrange(1, 4)):
+            way = r.choice(ways)
+            if way == "len":
+                lines.append(f"{n} = {n} *% 3 +% {v}.len")
+            elif way == "for":
+                lines.append(f"for {x} in {v} {{ {n} = {n} *% 3 +% {self.count(kind, x)} }}")
+            elif way == "iter":
+                lines.append(f"{n} = {n} *% 3 +% {v}.iter().{r.choice([f'filter(|{x}| {self.test(kind, x)}).count()', f'map(|{x}| {self.count(kind, x)}).fold(0usize, |a, b| a *% 3 +% b)', f'any(|{x}| {self.test(kind, x)}) as usize'])}")
+            elif way == "index":
+                lines.append(f"if {v}.len > 1 {{ {n} = {n} *% 3 +% {self.count(kind, f'{v}[1]')} }}")
+            elif way in ("first", "last"):
+                lines.append(f"if {v}.{way}() is Some({x}) {{ {n} = {n} *% 3 +% {self.count(kind, x)} }}")
+            elif way == "pop":
+                lines.append(f"if {v}.pop() is Some({x}) {{ {n} = {n} *% 3 +% {self.count(kind, x)} }}")
+            elif way == "shown":
+                lines.append(f'{n} = {n} *% 3 +% "{{{v}:?}}".len')
+            elif way == "retain":
+                lines.append(f"{v}.retain(|{x}| {self.test(kind, x)})")
+            elif way in ("reverse", "sort", "dedup", "clear"):
+                lines.append(f"{v}.{way}()")
+            elif way == "join":
+                lines.append(f'{n} = {n} *% 3 +% {v}.join("{r.choice(["", ","])}").len')
+            elif way == "contains":
+                lines.append(f"{n} = {n} *% 3 +% {v}.contains({self.literal() if kind == 'T' else self.literal() + '.to_string()'}) as usize")
+            elif way == "equal" and kind == "T":
+                lines.append(f"{n} = {n} *% 3 +% ({v} == [{self.literal()}, {self.literal()}]) as usize")
+            elif way == "best" and kind == "T":
+                lines.append(f'var {y} = ""\nfor {x} in {v} {{ if {x} > {y} {{ {y} = {x} }} }}\n{n} +%= {y}.len')
+        if r.random() < 0.3:
+            lines.append(f"for {x} in move {v} {{ {n} = {n} *% 3 +% {self.count(kind, x)} }}")
+        return "\n".join(lines)
+
+    def looked(self, chain, kind, n):
+        r = self.r
+        p, x, y = self.fresh("p"), self.fresh("x"), self.fresh("y")
+        look = f"if {p}.peek() is Some({y}) {{ {n} = {n} *% 3 +% {self.count(kind, y)} }}"
+        after = f"if {p}.peek() is Some({y}) {{ {p}.next(); {n} = {n} *% 3 +% {self.count(kind, y)} }}" if kind == "T" else look
+        given = f"if {p}.next_if(|{x}| {self.test(kind, x)}) is Some({y}) {{ {n} = {n} *% 3 +% {self.count(kind, y)} }}"
+        rest = r.choice([f"while {p}.next() is Some({x}) {{ {n} = {n} *% 3 +% {self.count(kind, x)}\n{r.choice([look, given])} }}", f"for {x} in move {p} {{ {n} = {n} *% 3 +% {self.count(kind, x)} }}", ""])
+        return f"var {p} = {chain}.peekable()\nvar {n} = 1usize\n{r.choice([look, given, after])}\n{rest}"
 
     def end(self):
         r = self.r
@@ -139,7 +207,34 @@ class Gen:
             ways += ["lengths", "set", "set", "map", "extend", "collect", "collect"]
         if kind == "L":
             ways += ["collect", "extend"]
+        ways += ["listed"] * 4 + ["partition"] * 2 + ["peek"] * 3
+        if kind in "PQ":
+            ways += ["unzip"] * 6
+        if kind == "P":
+            ways += ["literals"] * 3
+        if kind == "T":
+            ways += ["literals"] * 3 + ["literal"]
         way = r.choice(ways)
+        if way == "listed":
+            return f"var {y} = {chain}.collect()\nvar {n} = 1usize\n{self.listed(kind, y, n)}"
+        if way == "partition":
+            z = self.fresh("z")
+            both = r.random() < 0.7
+            return f"var ({y}, {z if both else '_'}) = {chain}.partition(|{x}| {self.test(kind, x)})\nvar {n} = 1usize\n{self.listed(kind, y, n)}\n{self.listed(kind, z, n) if both else ''}"
+        if way == "unzip":
+            z = self.fresh("z")
+            return f"var ({y}, {z}) = unzip({chain})\nvar {n} = 1usize\n{self.listed('N' if kind == 'P' else 'T', y, n)}\n{self.listed('T', z, n)}"
+        if way == "peek":
+            return self.looked(chain, kind, n)
+        if way == "literals":
+            some = r.random() < 0.6
+            made = "\n".join(self.arms(kind, x, some))
+            if some:
+                return f"let {n} = match {chain}.{r.choice(['last()', 'first()', 'nth(1)'])} {{\n{made}\n}}"
+            return f"var {n} = 1usize\nfor {y} in {chain} {{ {n} = {n} *% 5 +% match {y} {{\n{made}\n}} }}"
+        if way == "literal":
+            made = "\n".join(self.arms("T", x, False))
+            return f"let {n} = match {self.text('k')} {{\n{made}\n}} +% ({chain}.last() is Some({self.literal()})) as usize"
         if way == "count":
             return f"let {n} = {chain}.count()"
         if way == "counted":

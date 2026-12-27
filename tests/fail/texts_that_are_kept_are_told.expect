@@ -1,0 +1,50 @@
+warning[W0526]: the memory of this text is not given back to the `Heap` before that ends
+ --> tests/fail/texts_that_are_kept_are_told.dream:7:31
+  |
+7 |     for t in l.iter().map(|n| "best {n}") { if t > best { best = t } }
+  |                               ^^^^^^^^^^
+  = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+
+warning[W0526]: the memory of this text is not given back to the `Heap` before that ends
+  --> tests/fail/texts_that_are_kept_are_told.dream:15:32
+   |
+15 |     let any = l.iter().map(|n| "seen {n}").any(|t| { seen = t; t.len > 6 })
+   |                                ^^^^^^^^^^
+   = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+
+warning[W0526]: the memory of this text is not given back to the `Heap` before that ends
+  --> tests/fail/texts_that_are_kept_are_told.dream:22:22
+   |
+22 |     l.iter().map(|n| "folded {n}").fold("", |a, t| if t > a { t } else { a }).len
+   |                      ^^^^^^^^^^^^
+   = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+
+warning[W0526]: the memory of this text is not given back to the `Heap` before that ends
+  --> tests/fail/texts_that_are_kept_are_told.dream:28:30
+   |
+28 |     var p = l.iter().map(|n| "peeked {n}").peekable()
+   |                              ^^^^^^^^^^^^
+   = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+
+warning[W0526]: the memory of this text is not given back to the `Heap` before that ends
+  --> tests/fail/texts_that_are_kept_are_told.dream:39:22
+   |
+39 |     l.iter().map(|n| "item {n}").flat_map(|t| t.bytes().iter().map(|b| b as usize)).sum()
+   |                      ^^^^^^^^^^
+   = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+
+warning[W0526]: the memory of this text is not given back to the `Heap` before that ends
+  --> tests/fail/texts_that_are_kept_are_told.dream:45:22
+   |
+45 |     l.iter().map(|n| "all {n}").collect()
+   |                      ^^^^^^^^^
+   = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+
+warning[W0526]: the memory of this text is not given back to the `Heap` before that ends
+  --> tests/fail/texts_that_are_kept_are_told.dream:53:34
+   |
+53 |     let names = l.iter().map(|n| "name {n}").collect()
+   |                                  ^^^^^^^^^^
+   = a `str` does not own what it shows: `.to_string()` makes a `String`, which is given back when it dies
+
+7 warnings
