@@ -263,11 +263,17 @@ fn main(args: [str])
                 serve(move s) catch { _ => {} }
                 book.served.add(1)
             })?,
-            || Io.each(
-                (0..clients).iter(),
-                clients,
-                |k| client(seed +% k as u64 *% 7919, to, turns, most, args[6] == "quick", book)?
-            )?
+            || {
+                Io.each(
+                    (0..clients).iter(),
+                    clients,
+                    |k| client(seed +% k as u64 *% 7919, to, turns, most, args[6] == "quick", book)?
+                )?
+                for _ in 0..20000 {
+                    if book.served.load() >= book.opened.load() { break }
+                    Clock.pause(millis(1))
+                }
+            }
         )?
     }
     let left = open_files()
