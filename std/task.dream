@@ -1,9 +1,9 @@
 use std.memory.{lasting, lent}
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, atomic_publish, blank, by_cores, call_addr, call_code,
-    crosses_cores, cycle_count, dispose, fn_addr, int_to_ptr, on_bare, on_bsd, on_cores, on_libc,
-    on_macos, on_wasm, on_windows, on_x64, pause as hold_on, prefetch, publish, size_of, slice_ptr,
-    stack_need, switch_stack, thread_ptr, unlikely, waits_elsewhere
+    crosses_cores, cycle_count, dispose, fn_addr, for_debug, int_to_ptr, on_bare, on_bsd, on_cores,
+    on_libc, on_macos, on_wasm, on_windows, on_x64, pause as hold_on, prefetch, publish, size_of,
+    slice_ptr, stack_need, switch_stack, thread_ptr, unlikely, waits_elsewhere
 }
 use std.alloc.before_a_rest
 use std.bare
@@ -1292,6 +1292,7 @@ fn see_loops(mut are_there: bool) { are_there = true }
 @internal
 @inline
 pub fn has_loops() -> bool {
+    if for_debug() { return true }
     var are_there = on_cores()
     see_loops(mut are_there)
     are_there

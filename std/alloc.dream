@@ -1,9 +1,9 @@
 use std.host.gives_memory
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put,
-    atomic_store, atomic_sub, atomic_xchg, entered_by_c, for_size, in_library, int_to_ptr, on_bsd,
-    on_cores, on_bare, on_macos, on_wasm, on_windows, ptr_set, size_of, slice_ptr, thread_ptr,
-    watch_table
+    atomic_store, atomic_sub, atomic_xchg, entered_by_c, for_debug, for_size, in_library,
+    int_to_ptr, on_bsd, on_cores, on_bare, on_macos, on_wasm, on_windows, ptr_set, size_of,
+    slice_ptr, thread_ptr, watch_table
 }
 use std.rt.{
     ReleaseAtEnd, forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory,
@@ -649,7 +649,9 @@ impl Alloc for Arena {
         let is_apart = is_place_in(apart.at, p)
         let own = if is_apart { apart.at } else { last.at }
         let is_new = (is_apart || last.at != before.at) && begins_new(own, p)
-        if !is_new { wipe_block(own, p, size) }
+        if !is_new {
+            if keeps_chunks() { wipe_block(own, p, size) } else { ptr_set(p, 0, size) }
+        }
         p
     }
     fn forget(mut self, from: usize, to: usize) -> usize { forget_memory(from, to) }
@@ -1230,12 +1232,30 @@ pub fn forget_what_others_kept() {
     for i in 0..CACHE_BYTES / 8 { shared.slot<usize>(i).store(0) }
 }
 
+@only_with(share_chunk)
+fn see_kept_chunks(mut are_there: bool) { are_there = true }
+
+@inline
+fn keeps_chunks() -> bool {
+    if for_debug() { return true }
+    var are_there = false
+    see_kept_chunks(mut are_there)
+    are_there
+}
+
 @cold
 @noinline
 fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
     ensures aligned_to(result.0, CHUNK_HEADER) && result.1 >= bytes
     ensures result.0 != 0 && mine(int_to_ptr<u8>(result.0), result.1)
 {
+    if !keeps_chunks() {
+        note(bytes, 0)
+        return (
+            if has_small_pages(bytes, used) { map_plain(bytes) } else { map_memory(bytes) },
+            bytes
+        )
+    }
     var (found, rested) = cache_here().take(bytes, wide)
     let shared = cache_of_all()
     if found.at == 0 && shared.at != 0 {

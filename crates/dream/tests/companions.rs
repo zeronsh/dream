@@ -205,6 +205,24 @@ fn a_program_holds_what_waits_for_tasks_and_what_asks_the_processor_only_where_i
     });
 }
 
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn a_program_that_gives_no_chunk_back_asks_no_cache_for_one() {
+    let main = |body: &str| format!("fn dirty(turn: usize) -> usize\n    needs Alloc\n{{\n    var sum = 0usize\n    for size in [100usize, 70_000, 300_000, 1_500_000] {{\n        var block: Vec<u8> = [0; size]\n        for b in block {{ sum += b as usize }}\n        for i in 0..block.len {{ block[i] = (i + turn) as u8 | 1 }}\n        sum += block[size - 1] as usize & 1\n    }}\n    sum\n}}\n\nfn main()\n    needs Out, Alloc\n{{\n{body}}}\n");
+    let cases = [
+        ("kept", main("    let zeros: Vec<u8> = [0; 300_000]\n    let ones: Vec<u8> = [1; 5000]\n    Out.println(\"{zeros[299_999] + ones[4999]}\")\n"), "1\n", false),
+        ("given", main("    var sum = 0usize\n    for turn in 0..6usize {\n        provide Alloc = Arena {}\n        sum += dirty(turn)\n    }\n    Out.println(\"{sum}\")\n"), "24\n", true),
+    ];
+    par_for(cases.len() * 3, 1, |i| {
+        let ((name, main, says, gives), mode) = (&cases[i / 3], ["--small", "-O", "--debug"][i % 3]);
+        let dir = fresh(&format!("chunks-{name}-{}", i % 3), &[("main.dream", main)]);
+        succeeds(dream(&dir, &["build", mode, "main.dream", "-o", "main"]), name);
+        assert_eq!(succeeds(Command::new(dir.join("main")).output().unwrap(), name), *says, "{name} {mode}");
+        let holds = std::fs::read(dir.join("main")).unwrap().windows(21).any(|w| w == b"std.alloc.Cache.take\0");
+        assert_eq!(holds, *gives || mode == "--debug", "{name} {mode}");
+    });
+}
+
 #[cfg(unix)]
 #[test]
 fn a_library_holds_what_stands_with_the_functions_it_exports() {
