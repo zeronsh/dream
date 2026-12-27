@@ -4,9 +4,9 @@ use std.crew.{Errand, Slip, break_off, close_inbox, new_inbox_of_cores, send_err
 use std.dice.{Dice, roll_at}
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, atomic_add, atomic_and, atomic_cas, atomic_load, atomic_or,
-    atomic_publish, atomic_store, atomic_sub, atomic_xchg, blank, call_addr, crosses_cores,
-    cycle_count, fn_addr, int_to_ptr, on_cores, on_libc, on_wasm, on_windows, pause, prefetch,
-    publish, size_of, stack_need, switch_task, thread_ptr
+    atomic_peek, atomic_put, atomic_publish, atomic_store, atomic_sub, atomic_xchg, blank,
+    call_addr, crosses_cores, cycle_count, fn_addr, int_to_ptr, on_cores, on_libc, on_wasm,
+    on_windows, pause, prefetch, publish, size_of, stack_need, switch_task, thread_ptr
 }
 use std.line.{Line, call, first_in, is_called, line_up, waiting_here}
 use std.memory.{lasting, lent, ready}
@@ -79,6 +79,8 @@ const LONGEST_COUNT: usize = 65535
 const DONE_MASK: usize = usize.MAX >> 16
 const HIGHEST_FD: usize = 1048576
 const LONGEST_STREAK: u32 = 32
+const MOST_AHEAD: usize = 16
+const MOST_LATE: u64 = 4
 const LONGEST_WAIT: u64 = 100
 const STACK_FETCHED: usize = 12
 const MOST_HOPS: u32 = 16
@@ -133,6 +135,7 @@ struct Mover {
     tail: usize = 0
     over: usize = 0
     under: usize = 0
+    heap: usize = 0
     state: u32
     last: u32
     kind: u32 = 0
@@ -142,6 +145,7 @@ struct Mover {
     invariant (over == 0 || lasting(mover_at(over), 1)) &&
         (under == 0 || lasting(mover_at(under), 1))
     invariant tail == 0 || lasting(mover_at(tail), 1)
+    invariant heap == 0 || lasting(heap_at(heap), 1)
 }
 
 struct Party {
@@ -166,12 +170,6 @@ struct Offer {
     rank: u64
 }
 
-struct Alarm {
-    timer: Timer
-    heap: usize
-    invariant heap == 0 || lasting(int_to_ptr<Heap>(heap), 1)
-}
-
 struct Shelf {
     turn: u32
     streak: u32
@@ -192,6 +190,7 @@ struct Shelf {
 
 struct Heap {
     turn: u32
+    limits: u32
     first: usize
     early: u64
     padding: [usize; 13]
@@ -445,6 +444,17 @@ fn floor_at(at: usize) -> ptr<Floor> { int_to_ptr<Floor>(at) }
 
 @inline
 fn worker_at(at: usize) -> ptr<Worker> { int_to_ptr<Worker>(at) }
+
+@inline
+fn heap_at(at: usize) -> ptr<Heap> { int_to_ptr<Heap>(at) }
+
+@inline
+fn alarm_of(task: usize) -> usize
+    requires task != 0 && lasting(mover_at(task), 1)
+    ensures result != 0 && lasting(timer_at(result), 1)
+{
+    addr_of(mover_at(task).place().fiber.alarm).address()
+}
 
 @inline
 fn worker() -> ptr<Worker>
@@ -940,7 +950,20 @@ fn best_place(f: ptr<Floor>, at: usize) -> usize
     let here = worker().peek().index
     if last == here || f.peek().is_virtual { return last }
     let s = shelf_of(f, last)
-    if atomic_load(addr_of(s.place().is_awake)) != 0 && load_of(f, last) == 0 { last } else { here }
+    let is_soon = atomic_load(addr_of(s.place().is_awake)) != 0 &&
+        load_of(f, last) <= load_of(f, here) + MOST_AHEAD &&
+        has_looked_lately(f, last)
+    if is_soon { last } else { here }
+}
+
+@inline
+fn has_looked_lately(f: ptr<Floor>, i: usize) -> bool
+    requires lasting(f, 1) && i < MOST_CORES
+{
+    let holder = holder_of(f, i)
+    if holder == 0 { return false }
+    let looked_at = atomic_peek(addr_of(worker_at(holder).place().looked_at))
+    cycles_here() -% looked_at < MOST_LATE * sys.patience()
 }
 
 @internal
@@ -1022,6 +1045,7 @@ fn wake_one(f: ptr<Floor>) -> bool
     let idle = addr_of(f.place().idle)
     let is_over = atomic_load(addr_of(f.place().stopping)) != 0
     let watcher = f.peek().watcher
+    let is_asked = watcher != 0 && has_asked(worker_at(watcher), f)
     var napping = f.peek().sleepers
     while napping != 0 && has_asked(worker_at(napping), f) {
         napping = worker_at(napping).peek().next
@@ -1046,11 +1070,7 @@ fn wake_one(f: ptr<Floor>) -> bool
             return true
         }
     }
-    if watcher != 0 &&
-        !worker_at(watcher).peek().is_called &&
-        !has_asked(worker_at(watcher), f) &&
-        !is_over
-    {
+    if watcher != 0 && !worker_at(watcher).peek().is_called && !is_asked && !is_over {
         addr_of(worker_at(watcher).place().is_called).store(true)
         atomic_sub(idle, 1u32)
         addr_of(worker_at(watcher).place().is_searching).store(true)
@@ -1273,6 +1293,7 @@ fn carry_out(w: ptr<Worker>, f: ptr<Floor>, at: usize) -> usize
         YIELD => return trade(w, f, at)
         END => finish(w, f, at)
         HAND_OVER => {
+            drop_alarm(at)
             take_stack_back(w, f, at)
             let waiter = atomic_xchg(addr_of(mover_at(at).place().waiter), IS_DONE)
             if waiter != 0 { unpark(waiter) }
@@ -1292,6 +1313,7 @@ fn finish(w: ptr<Worker>, f: ptr<Floor>, at: usize)
     let p = party_at(mover_at(at).peek().party)
     let done = addr_of(p.place().done)
     let owner = p.peek().owner
+    drop_alarm(at)
     take_stack_back(w, f, at)
     var before = atomic_load(done)
     loop {
@@ -1335,7 +1357,7 @@ fn run_events(w: ptr<Worker>, f: ptr<Floor>)
 {
     let cycles = cycles_here()
     if cycles -% w.peek().looked_at <= sys.patience() { return }
-    addr_of(w.place().looked_at).store(cycles)
+    atomic_put(addr_of(w.place().looked_at), cycles)
     glance(f)
     ring_alarms(f)
 }
@@ -2088,7 +2110,8 @@ fn note_earliest(h: ptr<Heap>)
     requires lasting(h, 1)
 {
     let first = h.peek().first
-    let early = if first == 0 { FOREVER } else { timer_at(first).peek().deadline }
+    let is_quiet = first == 0 || h.peek().limits == 0
+    let early = if is_quiet { FOREVER } else { timer_at(first).peek().deadline }
     if early != h.peek().early { atomic_store(addr_of(h.place().early), early) }
 }
 
@@ -2113,24 +2136,102 @@ pub fn rough_clock() -> u64 {
     w.peek().clock
 }
 
-fn set_alarm(at: ptr<Alarm>)
+fn set_limit(at: ptr<Timer>)
     requires lasting(at, 1)
 {
-    let f = floor()
-    let h = heap_of(f, worker().peek().index)
-    addr_of(at.place().heap).store(h.address())
-    let deadline = at.peek().timer.deadline
+    let (f, task) = (floor(), this_task())
+    let m = mover_at(task)
+    let own = heap_of(f, worker().peek().index)
+    var h = if m.peek().heap == 0 { own } else { heap_at(m.peek().heap) }
     take_turn(addr_of(h.place().turn))
-    let top = meld(h.peek().first, addr_of(at.place().timer).address())
-    addr_of(timer_at(top).place().up).store(0)
-    addr_of(h.place().first).store(top)
+    if h.address() != own.address() && m.peek().fiber.alarm.deadline == 0 {
+        end_turn(addr_of(h.place().turn))
+        h = own
+        take_turn(addr_of(h.place().turn))
+    }
+    addr_of(m.place().heap).store(h.address())
+    add_limit(h, task, at)
     note_earliest(h)
+    let early = h.peek().early
     end_turn(addr_of(h.place().turn))
     if atomic_load(addr_of(f.place().watcher)) != 0 &&
-        deadline < atomic_load(addr_of(f.place().watch_until))
+        early < atomic_load(addr_of(f.place().watch_until))
     {
         sys.ring_bell(f.peek().bell_in)
     }
+}
+
+fn add_limit(h: ptr<Heap>, task: usize, at: ptr<Timer>)
+    requires lasting(h, 1) && lasting(at, 1)
+    requires task != 0 && lasting(mover_at(task), 1)
+{
+    let timed = addr_of(mover_at(task).place().fiber.timed)
+    addr_of(at.place().left).store(timed.load())
+    timed.store(at.address())
+    addr_of(h.place().limits).store(h.peek().limits + 1)
+    arm(h, task, at.peek().deadline)
+}
+
+fn arm(h: ptr<Heap>, task: usize, deadline: u64)
+    requires lasting(h, 1)
+    requires task != 0 && lasting(mover_at(task), 1)
+{
+    let at = alarm_of(task)
+    let armed = timer_at(at).peek().deadline
+    if armed != 0 && armed <= deadline { return }
+    if armed != 0 { take_out(h, at) }
+    timer_at(at).store(Timer { deadline, fiber: task })
+    let top = meld(h.peek().first, at)
+    if top != 0 { addr_of(timer_at(top).place().up).store(0) }
+    addr_of(h.place().first).store(top)
+}
+
+fn end_limit(h: ptr<Heap>, task: usize, at: usize)
+    requires lasting(h, 1)
+    requires task != 0 && lasting(mover_at(task), 1)
+    requires at != 0 && lasting(timer_at(at), 1)
+{
+    let timed = addr_of(mover_at(task).place().fiber.timed)
+    let after = timer_at(at).peek().left
+    var before = timed.load()
+    if before == at {
+        timed.store(after)
+    } else {
+        while before != 0 && timer_at(before).peek().left != at
+            invariant before == 0 || lasting(timer_at(before), 1)
+        {
+            before = timer_at(before).peek().left
+        }
+        if before != 0 { addr_of(timer_at(before).place().left).store(after) }
+    }
+    addr_of(h.place().limits).store(h.peek().limits -% 1)
+    atomic_store(addr_of(timer_at(at).place().deadline), 0u64)
+}
+
+fn go_off(h: ptr<Heap>, task: usize, now: u64) -> bool
+    requires lasting(h, 1)
+    requires task != 0 && lasting(mover_at(task), 1)
+{
+    let fiber = addr_of(mover_at(task).place().fiber)
+    let alarm = alarm_of(task)
+    if timer_at(alarm).peek().deadline != 0 { take_out(h, alarm) }
+    var (at, first, any) = (fiber.peek().timed, FOREVER, false)
+    while at != 0
+        invariant at == 0 || lasting(timer_at(at), 1)
+    {
+        let t = timer_at(at).peek()
+        let (deadline, depth, after) = (t.deadline, t.depth, t.left)
+        if deadline <= now {
+            end_limit(h, task, at)
+            if depth != NOT_CUT { cut(task, depth) }
+            any = true
+        } else {
+            first = min(first, deadline)
+        }
+        at = after
+    }
+    if fiber.peek().timed != 0 { arm(h, task, first) }
+    any
 }
 
 fn take_out(h: ptr<Heap>, at: usize)
@@ -2151,13 +2252,31 @@ fn take_out(h: ptr<Heap>, at: usize)
     addr_of(t.place().deadline).store(0)
 }
 
-fn drop_alarm(at: ptr<Alarm>)
-    requires lasting(at, 1)
+fn drop_limit(f: ptr<Floor>, task: usize, at: usize)
+    requires lasting(f, 1)
+    requires task != 0 && lasting(mover_at(task), 1)
+    requires at != 0 && lasting(timer_at(at), 1)
 {
-    let h = int_to_ptr<Heap>(at.peek().heap)
+    let h = heap_at(mover_at(task).peek().heap)
+    if h.address() == 0 { return }
     take_turn(addr_of(h.place().turn))
-    if at.peek().timer.deadline != 0 {
-        take_out(h, addr_of(at.place().timer).address())
+    if timer_at(at).peek().deadline != 0 {
+        end_limit(h, task, at)
+        if f.peek().is_virtual { go_off(h, task, 0) }
+        note_earliest(h)
+    }
+    end_turn(addr_of(h.place().turn))
+}
+
+fn drop_alarm(at: usize)
+    requires at != 0 && lasting(mover_at(at), 1)
+{
+    let h = heap_at(mover_at(at).peek().heap)
+    if h.address() == 0 { return }
+    take_turn(addr_of(h.place().turn))
+    let alarm = alarm_of(at)
+    if timer_at(alarm).peek().deadline != 0 {
+        take_out(h, alarm)
         note_earliest(h)
     }
     end_turn(addr_of(h.place().turn))
@@ -2176,12 +2295,11 @@ fn ring_alarms(f: ptr<Floor>) -> bool
         if early > now { continue }
         take_turn(addr_of(h.place().turn))
         while h.peek().first != 0 && timer_at(h.peek().first).peek().deadline <= now {
-            let t = timer_at(h.peek().first)
-            let (task, depth) = (t.peek().fiber, t.peek().depth)
-            take_out(h, h.peek().first)
-            if depth != NOT_CUT { cut(task, depth) }
-            unpark(task)
-            any = true
+            let task = timer_at(h.peek().first).peek().fiber
+            if go_off(h, task, now) {
+                unpark(task)
+                any = true
+            }
         }
         note_earliest(h)
         end_turn(addr_of(h.place().turn))
@@ -2191,15 +2309,12 @@ fn ring_alarms(f: ptr<Floor>) -> bool
 
 @internal
 pub fn sleep_for(wait: u64) {
-    var alarm = Alarm {
-        timer: Timer { deadline: clock() +| max(wait, 1), fiber: this_task() },
-        heap: 0
-    }
-    let at = place_until_called(mut alarm)
-    set_alarm(at)
-    let deadline = addr_of(at.place().timer.deadline)
+    var timer = Timer { deadline: clock() +| max(wait, 1), fiber: this_task() }
+    let at = place_until_called(mut timer)
+    set_limit(at)
+    let deadline = addr_of(at.place().deadline)
     while atomic_load(deadline) != 0 && !is_cancelled() { park() }
-    drop_alarm(at)
+    drop_limit(floor(), this_task(), at.address())
 }
 
 fn cut(at: usize, depth: u32)
@@ -3350,12 +3465,11 @@ pub fn scope<T, E, F>(body: once fn(mut Tasks<E>) -> T fails F) -> T
 pub fn with_limit(limit: u64, body: once fn()) -> bool {
     let start = if limit < 100_000_000 { clock() } else { rough_clock() }
     let depth = enter_scope()
-    let timer = Timer { deadline: start +| max(limit, 1), fiber: this_task(), depth }
-    var alarm = Alarm { timer: move timer, heap: 0 }
-    let at = place_until_called(mut alarm)
-    set_alarm(at)
+    var timer = Timer { deadline: start +| max(limit, 1), fiber: this_task(), depth }
+    let at = place_until_called(mut timer)
+    set_limit(at)
     body()
-    drop_alarm(at)
+    drop_limit(floor(), this_task(), at.address())
     leave_scope(depth)
 }
 
@@ -3904,21 +4018,53 @@ test "all orders of an alarm that rings while its task takes it back" {
         addr_of(f.place().is_virtual).store(true)
         addr_of(f.place().virtual_nanos).store(5)
         let h = heap_of(f, 0)
-        var alarm = Alarm {
-            timer: Timer { deadline: 3, fiber: m.task(0), depth: 1 },
-            heap: h.address()
-        }
-        let at = place_until_called(mut alarm)
-        addr_of(h.place().first).store(addr_of(at.place().timer).address())
+        var timer = Timer { deadline: 3, fiber: m.task(0), depth: 1 }
+        let at = place_until_called(mut timer)
+        addr_of(mover_at(m.task(0)).place().heap).store(h.address())
+        add_limit(h, m.task(0), at)
         note_earliest(h)
         threads(|t| {
             t.start(|| { ring_alarms(f) })
-            drop_alarm(at)
-            at.store(Alarm { timer: Timer { deadline: 9, fiber: 0 }, heap: 0 })
+            drop_limit(f, m.task(0), at.address())
+            at.store(Timer { deadline: 9, fiber: 0 })
         })
         let was_cut = atomic_load(addr_of(fiber_at(m.task(0)).place().cut)) == 1
         expect was_cut == (atomic_load(state_of(m.task(0))) == CALLED)
         expect h.peek().first == 0 && h.peek().early == FOREVER
+        m.close(1)
+    })
+}
+
+test "all orders of an alarm left by one limit that rings while its task sets the next and ends" {
+    orders.every_order(|| {
+        let m = model(1, 1)
+        let (f, task) = (m.floor, m.task(0))
+        let h = heap_of(f, 0)
+        var first = Timer { deadline: 3, fiber: task, depth: 1 }
+        var second = Timer { deadline: FOREVER - 1, fiber: task, depth: 1 }
+        let (a, b) = (place_until_called(mut first), place_until_called(mut second))
+        addr_of(mover_at(task).place().heap).store(h.address())
+        add_limit(h, task, a)
+        note_earliest(h)
+        threads(|t| {
+            t.start(|| { ring_alarms(f) })
+            drop_limit(f, task, a.address())
+            take_turn(addr_of(h.place().turn))
+            add_limit(h, task, b)
+            note_earliest(h)
+            end_turn(addr_of(h.place().turn))
+        })
+        let was_cut = atomic_load(addr_of(fiber_at(task).place().cut)) == 1
+        expect was_cut == (atomic_load(state_of(task)) == CALLED)
+        expect a.peek().deadline == 0 && b.peek().deadline == FOREVER - 1
+        expect h.peek().limits == 1 && h.peek().first == alarm_of(task)
+        threads(|t| {
+            t.start(|| { ring_alarms(f) })
+            drop_limit(f, task, b.address())
+            drop_alarm(task)
+        })
+        expect h.peek().limits == 0 && h.peek().first == 0 && h.peek().early == FOREVER
+        expect fiber_at(task).peek().timed == 0 && timer_at(alarm_of(task)).peek().deadline == 0
         m.close(1)
     })
 }
