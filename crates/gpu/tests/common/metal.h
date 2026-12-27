@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <unistd.h>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -173,12 +174,14 @@ typedef void (*Kernel)(const Given &, uint index, uint group, uint lane);
 static void take(void *to, size_t size) {
     if (size && fread(to, 1, size, stdin) != size) abort();
 }
+enum { MOST_SECONDS = 20 };
 static void run_all(const Kernel *all, const bool *meets) {
     uint many;
     take(&many, 4);
     for (uint n = 0; n < many; n++) {
         uint head[4];
         take(head, sizeof head);
+        alarm(MOST_SECONDS);
         fprintf(stderr, "\nkernel %u of ask %u\n", head[0], n);
         Given g;
         g.runs = head[1];

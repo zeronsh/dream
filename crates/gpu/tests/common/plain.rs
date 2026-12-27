@@ -187,7 +187,8 @@ let own = converted(&converted(own, "uint("), "int(");
             answers.push(Ok(each));
         }
         if ran < left.len() {
-            let what: Vec<&str> = said.lines().filter(|l| l.contains("rror") || l.contains("ERROR") || l.contains("all.cpp:")).take(4).collect();
+            let is_endless = std::os::unix::process::ExitStatusExt::signal(&out.status) == Some(14);
+            let what: Vec<&str> = is_endless.then_some("does not end").into_iter().chain(said.lines().filter(|l| l.contains("rror") || l.contains("ERROR") || l.contains("all.cpp:")).take(4)).collect();
             answers.push(Err(format!("{}: {}", from.display(), what.join("\n"))));
         }
     }

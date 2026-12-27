@@ -216,7 +216,9 @@ fn metal_goes_on_leaves_and_returns_where_it_happens() {
     let place = lines[at].strip_prefix("if (((").and_then(|l| l.split_once(") > 127u")).unwrap_or_else(|| panic!("the edge has a name:\n{within}")).0;
     let wanted = [format!("if (({place}) <= 127u) {{"), "atomic_store_explicit(trouble, 2u, memory_order_relaxed);".into(), "return;".into(), "}".into(), "break;".into()];
     assert_eq!(lines[at + 1..][..5], wanted, "{within}");
-    assert_eq!(count(tree, "continue;"), 1, "{tree}");
+    let turns: Vec<&str> = tree.split("\n  while (true) {").skip(1).map(|t| t.split_once("\n  }\n").map_or(t, |t| t.0)).collect();
+    assert_eq!(turns.iter().map(|t| count(t, "continue;")).collect::<Vec<_>>(), [1, 1], "a turn that is in doubt is done again by a loop of its own:\n{tree}");
+    assert_eq!((count(turns[0], "trouble"), count(turns[1], "trouble")), (1, 3), "only the turn done again tells of a node or a list that is full:\n{tree}");
     assert_eq!((count(gathered, "way0 = 1u;"), count(gathered, "if (way0 == 1u) {")), (1, 1), "a way out below many conditions is told behind them:\n{gathered}");
 }
 

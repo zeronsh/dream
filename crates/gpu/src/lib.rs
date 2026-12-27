@@ -12,6 +12,7 @@ mod brief;
 mod capped;
 mod carried;
 mod chosen;
+mod doubts;
 mod dropped;
 mod drops;
 mod early;
@@ -50,6 +51,7 @@ mod tree;
 mod turn;
 mod walk;
 mod whole;
+mod within;
 mod words;
 
 pub use near::take_least;
@@ -399,6 +401,7 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
         }
     }
     without_unused(&mut module);
+    let names: Vec<String> = module.decls.iter().map(|d| d.name.clone()).collect();
     let f = module.bodies[FuncId(0)].as_mut().unwrap();
     past::ask_for_the_last_past_the_end(f);
     past::ask_what_ends_past_the_words(f);
@@ -413,6 +416,16 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
     sure::ask_before_the_sum(f);
     checks::either(f, bounds::asks_the_same_values);
     bounds::ask_once(f);
+    if for_metal || !matches!(to, Target::Text(_)) {
+        within::ask_no_more_what_was_asked_before_it_was_kept(f);
+    }
+    if matches!(to, Target::Vulkan(_)) {
+        within::ask_the_first_and_the_last_at_once(f);
+    }
+    if for_metal && doubts::do_doubtful_turns_again(&names, f, &own) {
+        optimize_with(&mut module, &Opts::default(), &[promote::PROMOTE, dce::DCE]);
+    }
+    let f = module.bodies[FuncId(0)].as_mut().unwrap();
     bounds::add_before_loops(f);
     if for_metal || matches!(to, Target::Direct { .. }) {
         beside::ask_beside_a_way_out(f, for_metal);

@@ -355,3 +355,21 @@ fn loops_over_lists_tell_what_is_defined() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     assert!(ran > 0 && behind.load(Relaxed) * 10 > ran, "too few loops of lists end at their end");
 }
+
+fn does_turns_again(text: &str) -> bool {
+    text.matches("while (true) {").count() > 1 && text.contains("min(") && text.contains(" << ") && text.contains(" + 4294967295u))")
+}
+
+#[test]
+fn walks_through_trees_tell_what_is_defined() {
+    let again = AtomicU64::new(0);
+    let (ran, failed) = failures("trees", 300, 60, &|seed| {
+        let p = common::trees::generate(seed);
+        let got = functions::plainly_of(&p)?;
+        again.fetch_add((got.is_some() && does_turns_again(&functions::written(&p, Tongue::Metal)?.text)) as u64, Relaxed);
+        Ok(got.is_some())
+    });
+    println!("trees: {} do a turn again", again.load(Relaxed));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(ran > 0 && again.load(Relaxed) * 10 > ran, "too few walks do a turn again");
+}
