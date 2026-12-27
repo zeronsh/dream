@@ -2346,6 +2346,11 @@ const FIELD_ROWS: usize = 6
 const FIELD_BITS: usize = 128
 const MOST_FIELDS: usize = 8
 const MOST_TURNS_WIDE: usize = 8
+const TIMES_ROOM: usize = 4
+const MOST_ROOM: usize = 256
+const TIMES_FIELD: usize = 48
+const MOST_BY_TURNS: usize = 64
+const MOST_APART: usize = 768
 const MOST_IDLE: usize = 8192
 const LEAST_LENT: usize = 8
 
@@ -2379,6 +2384,7 @@ struct Field {
     used: usize
     idle: usize
     whole: Rest
+    by_turns: usize
 }
 
 struct BlockHead {
@@ -2395,6 +2401,8 @@ struct Fields {
     idle: usize = 0
     given: usize = 0
     asked: usize = 0
+    grown: usize = 0
+    by_turns: usize = 0
     turns_wide: usize = 0
 }
 
@@ -2459,8 +2467,29 @@ fn find_pages(field: usize, count: usize) -> (usize, usize) {
 }
 
 impl Fields {
-    fn take(mut self, size: usize) -> ptr<u8> {
+    fn take_to_grow(mut self, size: usize) -> ptr<u8> {
+        if self.bytes == 0 && is_only_reserved() {
+            let field = self.add((size +% LINE +% PAGE - 1) / PAGE, false)
+            if self.by_turns != 0 { self.end(field) }
+        }
+        let p = self.take(size, is_only_reserved() && self.by_turns != 0 && self.taken < MOST_APART)
+        self.grown = header_of(p).at
+        p
+    }
+    fn take(mut self, size: usize, apart: bool) -> ptr<u8> {
         let count = (size +% LINE +% PAGE - 1) / PAGE
+        let room = if apart { min(count *% TIMES_ROOM, MOST_ROOM) } else { 0 }
+        let (field, at) = self.find(count +% room)
+        if field != 0 {
+            return self.take_at(field, if at == 1 { 1 } else { at +% room }, count, size)
+        }
+        let field = self.add(
+            if apart { min(count *% TIMES_FIELD, LARGEST_FIELD / PAGE - 1) } else { count },
+            apart
+        )
+        self.take_at(field, 1, count, size)
+    }
+    fn find(mut self, count: usize) -> (usize, usize) {
         for row in row_of(count)..FIELD_ROWS {
             var field = self.rows[row]
             for _ in 0..MOST_FIELDS {
@@ -2468,14 +2497,13 @@ impl Fields {
                 let next = place_at<Field>(field).peek().next
                 if place_at<Field>(field).peek().longest >= count {
                     let (at, longest) = find_pages(field, count)
-                    if at != 0 { return self.take_at(field, at, count, size) }
+                    if at != 0 { return (field, at) }
                     self.set_longest(field, longest)
                 }
                 field = next
             }
         }
-        let field = self.add(count)
-        self.take_at(field, 1, count, size)
+        (0, 0)
     }
     fn take_at(mut self, field: usize, at: usize, count: usize, size: usize) -> ptr<u8> {
         let f = place_at<Field>(field)
@@ -2549,11 +2577,11 @@ impl Fields {
     }
     @cold
     @noinline
-    fn add(mut self, count: usize) -> usize {
+    fn add(mut self, count: usize, apart: bool) -> usize {
         let least = if is_only_reserved() { LEAST_FIELD } else { FIRST_CHUNK }
         let step = min(self.bytes / 2 + 1, LARGEST_FIELD).next_power_of_two()
         let wanted = max(max(step, least), (count *% PAGE +% PAGE).next_power_of_two())
-        let is_wide = wanted >= LARGE_PAGE && self.fills_its_pages()
+        let is_wide = !apart && wanted >= LARGE_PAGE && self.fills_its_pages()
         let (chunk, bytes) = take_chunk(wanted, if is_wide { wanted } else { FIRST_CHUNK }, false)
         let f = place_at<Field>(chunk)
         let (pages, is_used) = (bytes / PAGE, f.peek().used != 0)
@@ -2562,6 +2590,7 @@ impl Fields {
         addr_of(f.place().free).store(pages -% 1)
         addr_of(f.place().fresh).store(if is_used { pages } else { 1 })
         addr_of(f.place().idle).store(0)
+        if is_used { self.by_turns = max(self.by_turns, min(f.peek().by_turns, MOST_BY_TURNS)) }
         self.asked = if is_used || is_wide { 0 } else { chunk }
         ptr_set(int_to_ptr<u8>(chunk +% FIELD_BITS), 0, 128)
         flip_bits(chunk +% FIELD_BITS, 1, pages -% 1)
@@ -2600,6 +2629,7 @@ impl Fields {
         self.bytes -%= f.whole.bytes
         let whole = f.whole
         if whole.at == 0 || whole.bytes < FIRST_CHUNK { return }
+        addr_of(place_at<Field>(whole.at).place().by_turns).store(self.by_turns)
         keep_chunk(whole.taken(), whole.bytes)
     }
     @cold
@@ -2632,6 +2662,12 @@ impl Fields {
         let (field, had) = (head.peek().field, head.peek().bytes / PAGE)
         let count = (p.address() -% block +% new +% PAGE - 1) / PAGE
         if count <= had { return true }
+        self.by_turns = if self.grown == block {
+            self.by_turns -| 1
+        } else {
+            min(self.by_turns +% 16, MOST_BY_TURNS)
+        }
+        self.grown = block
         let at = (block -% field) / PAGE
         let (from, to) = (at +% had, at +% count)
         if new > LARGEST_IN_FIELD || to > place_at<Field>(field).peek().whole.bytes / PAGE {
@@ -2650,6 +2686,7 @@ impl Fields {
                 self.rows[row] = field.next
                 let whole = field.whole
                 if whole.at == 0 || whole.bytes < FIRST_CHUNK { return }
+                addr_of(place_at<Field>(whole.at).place().by_turns).store(self.by_turns)
                 give_chunk(whole.taken(), whole.bytes)
             }
         }
@@ -2979,7 +3016,7 @@ impl Heap {
         requires power_of_two(align)
     {
         if !for_size() && size <= LARGEST_IN_FIELD && align <= LINE {
-            return self.fields.take(size)
+            return self.fields.take(size, false)
         }
         if size > LARGEST || align > 4096 { out_of_memory(size) }
         let needed = size + max(align, FARTHEST)
@@ -3001,7 +3038,7 @@ impl Heap {
         requires power_of_two(align)
     {
         if !for_size() && size <= LARGEST_IN_FIELD && align <= LINE {
-            return self.fields.take(size)
+            return self.fields.take_to_grow(size)
         }
         if size > LARGEST || align > 4096 { out_of_memory(size) }
         let needed = size + max(align, FARTHEST)
@@ -3749,6 +3786,57 @@ test "neighbours in a field join when they are free" {
         Alloc.free(longer, 100000, 8)
         Alloc.free(third, 50000, 8)
         expect count_fields(h.peek().fields) == 0
+    }
+    h.change(|mut h| h.release())
+}
+
+test "lists that grow by turns get room behind them, in the next heap too" {
+    if for_size() || !is_only_reserved() { return }
+    empty_cache()
+    var moves = [0usize; 4]
+    for round in 0..4usize {
+        var heap = Heap {}
+        let h = addr_of_mut(mut heap)
+        {
+            provide Alloc = in_heap(h.address())
+            var blocks: [ptr<u8>; 8] = [int_to_ptr<u8>(16); 8]
+            for mut b in mut blocks { b = Alloc.alloc(30000, 8) }
+            for size in [60000usize, 120000, 240000] {
+                for mut b in mut blocks {
+                    let had = if size == 60000 { 30000 } else { size / 2 }
+                    let at = Alloc.grow(b, had, size, 8)
+                    moves[round] += (at.address() != b.address()) as usize
+                    b = at
+                }
+            }
+            count_fields(h.peek().fields)
+            expect h.peek().fields.by_turns != 0
+            for b in blocks { Alloc.free(b, 240000, 8) }
+        }
+        h.change(|mut h| h.release())
+    }
+    expect moves[0] > 12 && moves[1] <= 10 && moves[2] <= 10 && moves[3] <= 10
+}
+
+test "lists that grow one after the other lie close together" {
+    if for_size() || !is_only_reserved() { return }
+    empty_cache()
+    var heap = Heap {}
+    let h = addr_of_mut(mut heap)
+    {
+        provide Alloc = in_heap(h.address())
+        for _ in 0..4 {
+            var blocks: [ptr<u8>; 8] = [int_to_ptr<u8>(16); 8]
+            for mut b in mut blocks {
+                b = Alloc.alloc(30000, 8)
+                for size in [60000usize, 120000, 240000] {
+                    b = Alloc.grow(b, if size == 60000 { 30000 } else { size / 2 }, size, 8)
+                }
+            }
+            expect h.peek().fields.by_turns == 0 && h.peek().fields.bytes <= 4.mib
+            count_fields(h.peek().fields)
+            for b in blocks { Alloc.free(b, 240000, 8) }
+        }
     }
     h.change(|mut h| h.release())
 }
