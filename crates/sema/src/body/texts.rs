@@ -1,34 +1,44 @@
+use super::owners::Kept;
 use super::*;
 use crate::resolve;
 use dream_base::List;
 
 const MOST_NESTED: u32 = 6;
 
+pub(super) type Above = [ExprId];
+
 #[derive(Default)]
-struct Plan {
-    exprs: Vec<(ExprId, Ty)>,
-    callees: Vec<(ExprId, Callee)>,
-    rets: Vec<(ClosureId, Ty)>,
-    pats: Vec<(PatId, Ty)>,
-    locals: Vec<(LocalId, Ty, LocalKind)>,
-    literals: Vec<ExprId>,
-    allocs: Vec<(ClosureId, Ty)>,
-    moved: Vec<ExprId>,
-    owned: Vec<(ExprId, ExprId)>,
-    shown: Vec<(ExprId, Ty)>,
-    nexts: Vec<(ExprId, Tys)>,
-    parts: Vec<(ExprId, ExprId, Callee)>,
-    makes: usize,
-    ends_of: Option<ClosureId>,
-    sources: usize,
-    most_sources: usize,
+pub(super) struct Plan {
+    pub(super) exprs: Vec<(ExprId, Ty)>,
+    pub(super) callees: Vec<(ExprId, Callee)>,
+    pub(super) rets: Vec<(ClosureId, Ty)>,
+    pub(super) pats: Vec<(PatId, Ty)>,
+    pub(super) locals: Vec<(LocalId, Ty, LocalKind)>,
+    pub(super) literals: Vec<ExprId>,
+    pub(super) allocs: Vec<(ClosureId, Ty)>,
+    pub(super) moved: Vec<ExprId>,
+    pub(super) moved_last: Vec<(ExprId, ExprId, LocalId)>,
+    pub(super) owned: Vec<(ExprId, ExprId)>,
+    pub(super) shown: Vec<(ExprId, Ty)>,
+    pub(super) nexts: Vec<(ExprId, Tys)>,
+    pub(super) parts: Vec<(ExprId, ExprId, Callee)>,
+    pub(super) makes: usize,
+    pub(super) ends_of: Option<ClosureId>,
+    pub(super) sources: usize,
+    pub(super) most_sources: usize,
+    pub(super) grows: bool,
+    pub(super) keepers: Vec<LocalId>,
+    pub(super) kept: Vec<Kept>,
+    pub(super) asked: Vec<ExprId>,
+    pub(super) views: Vec<LocalId>,
+    pub(super) taken: Vec<(ExprId, ClosureId, usize)>,
 }
 
 impl Plan {
-    fn lengths(&self) -> [usize; 6] {
+    pub(super) fn lengths(&self) -> [usize; 6] {
         [self.exprs.len(), self.literals.len(), self.owned.len(), self.moved.len(), self.locals.len(), self.pats.len()]
     }
-    fn cut_to(&mut self, to: [usize; 6]) {
+    pub(super) fn cut_to(&mut self, to: [usize; 6]) {
         self.exprs.truncate(to[0]);
         self.literals.truncate(to[1]);
         self.owned.truncate(to[2]);
@@ -43,7 +53,7 @@ struct Stage {
     item: Ty,
 }
 
-fn is_kept_text(x: &Expr) -> bool {
+pub(super) fn is_kept_text(x: &Expr) -> bool {
     x.ty == Ty::STR && matches!(x.kind, ExprKind::Interp { scratch: false, .. })
 }
 
@@ -67,40 +77,60 @@ impl Fcx<'_> {
                 _ => {}
             }
         }
-        if !is_made || !is_asked || self.diags.iter().any(|d| d.is_error()) {
+        let may_own = if is_made { self.may_become_an_owner() } else { vec![] };
+        if !is_made || !is_asked && may_own.is_empty() || self.diags.iter().any(|d| d.is_error()) {
             return;
         }
-        let mut above = vec![ExprId::NONE; self.body.exprs.len()];
-        for (e, _) in self.body.exprs.iter_enumerated() {
-            dream_thir::order::children(&self.body, e, &mut |x| above[x.0 as usize] = e);
-        }
+        let mut done: Vec<LocalId> = vec![];
+        let mut above = self.what_is_above();
         let of_iterators = |s: &Self, e: ExprId, x: &Expr| by_closures && s.uses_up_an_iterator(e, x);
         let ends: Vec<(ExprId, bool)> = self.body.exprs.iter_enumerated().map(|(e, x)| (e, taken_apart(x))).filter(|(e, apart)| *apart || of_iterators(self, *e, &self.body.exprs[*e])).collect();
         for (e, is_taken_apart) in ends {
             if is_taken_apart {
                 let mut plan = Plan::default();
                 if self.plan_what_is_matched(e, &above, &mut plan).is_some() && plan.makes > 0 && self.follow_locals(&above, &mut plan).is_some() && self.lend_allocs(&above, &mut plan).is_some() {
+                    done.extend(plan.keepers.iter().copied());
                     self.change_to(plan, &mut above);
                 }
                 continue;
             }
-            for most_sources in (1..=self.sources_of(e)).rev() {
-                let mut plan = Plan { most_sources, ..Plan::default() };
+            let may_grow = self.grows(e);
+            let tries = (1..=self.sources_of(e)).rev().flat_map(|n| [(n, true), (n, false)]).filter(|t| may_grow || !t.1);
+            for (most_sources, grows) in tries {
+                let mut plan = Plan { most_sources, grows, ..Plan::default() };
                 if self.plan_the_end(e, &above, &mut plan).is_some() && plan.sources > 0 && self.follow_locals(&above, &mut plan).is_some() && self.lend_allocs(&above, &mut plan).is_some() {
+                    done.extend(plan.keepers.iter().copied());
                     self.change_to(plan, &mut above);
                     break;
                 }
             }
         }
+        for l in may_own {
+            if self.body.locals[l].kind != LocalKind::Var || done.contains(&l) {
+                continue;
+            }
+            let mut plan = Plan { keepers: vec![l], ..Plan::default() };
+            if self.follow_locals(&above, &mut plan).is_some() && plan.makes > 0 && self.lend_allocs(&above, &mut plan).is_some() {
+                done.extend(plan.keepers.iter().copied());
+                self.change_to(plan, &mut above);
+            }
+        }
     }
-    fn shows_what_is_made(&self, x: &Expr) -> bool {
+    pub(super) fn what_is_above(&self) -> Vec<ExprId> {
+        let mut above = vec![ExprId::NONE; self.body.exprs.len()];
+        for (e, _) in self.body.exprs.iter_enumerated() {
+            dream_thir::order::children(&self.body, e, &mut |x| above[x.0 as usize] = e);
+        }
+        above
+    }
+    pub(super) fn shows_what_is_made(&self, x: &Expr) -> bool {
         let of = |x: ExprId| self.body.exprs[x];
         matches!(x.kind, ExprKind::Coerce(Coercion::StringToStr, x) if matches!(of(x).kind, ExprKind::Call { .. } | ExprKind::Block { .. } | ExprKind::If { .. } | ExprKind::Match { .. }) && of(x).ty == self.string())
     }
     fn with_its_text(&self, t: Ty) -> Ty {
         if t == Ty::STR { self.string() } else { t.map(&mut |t| if matches!(t.kind(), TyKind::Str | TyKind::Tuple(_)) { self.with_its_text(t) } else { t }) }
     }
-    fn string(&self) -> Ty {
+    pub(super) fn string(&self) -> Ty {
         Ty::adt(self.cx.lang.string, &[])
     }
     fn takes_iterators(&self, x: ExprKind) -> Option<(DefId, Tys, List<Arg>)> {
@@ -110,13 +140,27 @@ impl Fcx<'_> {
         };
         (!given.is_empty() && !args.is_empty()).then_some((d, given, args))
     }
-    fn is_a_method_of_iterators(&self, d: DefId) -> bool {
+    pub(super) fn is_a_method_of_iterators(&self, d: DefId) -> bool {
         self.cx.p.lang.items.get(&sym::ITER) == Some(&self.cx.p.defs[d].parent)
     }
     fn uses_up_an_iterator(&self, e: ExprId, x: &Expr) -> bool {
         match x.kind {
             ExprKind::For { source, mode, .. } => mode != Mode::Mut && matches!(source, IterSource::Generator),
             _ => !matches!(x.ty.kind(), TyKind::Opaque(..)) && self.sources_of(e) > 0,
+        }
+    }
+    fn grown_by(&self, d: DefId, given: Tys) -> Vec<usize> {
+        let Some(sig) = self.cx.p.fns.get(&d).filter(|_| self.is_a_method_of_iterators(d)) else { return vec![] };
+        let returns = |i: usize| {
+            sig.generics.params.iter().any(|g| matches!(g.kind, GenericKind::Implicit(b) if matches!(b.kind(), TyKind::Fn(f) if matches!(f.ret.kind(), TyKind::Param(k, _) if k as usize == i) && f.params.iter().any(|p| p.0 == Mode::Move && p.1 == f.ret))))
+        };
+        let starts = |i: usize| sig.params.iter().any(|p| p.mode == Mode::Move && matches!(p.ty.kind(), TyKind::Param(k, _) if k as usize == i));
+        (2..given.len()).filter(|i| self.with_its_text(given[*i]) != given[*i] && matches!(given[*i].kind(), TyKind::Str | TyKind::Tuple(_)) && starts(*i) && returns(*i)).collect()
+    }
+    fn grows(&self, e: ExprId) -> bool {
+        match self.body.exprs[e].kind {
+            ExprKind::For { iter, .. } => self.grows(iter),
+            kind => self.takes_iterators(kind).is_some_and(|(d, given, args)| !self.grown_by(d, given).is_empty() || self.body.args[args].iter().any(|a| matches!(self.body.exprs[a.value].ty.kind(), TyKind::Opaque(..)) && self.grows(a.value))),
         }
     }
     fn sources_of(&self, e: ExprId) -> usize {
@@ -166,27 +210,32 @@ impl Fcx<'_> {
         self.follow_up(scrut, owned, above, plan)
     }
     fn follow_locals(&self, above: &[ExprId], plan: &mut Plan) -> Option<()> {
-        let mut k = 0;
-        while k < plan.locals.len() {
-            let (l, ty, _) = plan.locals[k];
-            k += 1;
-            if plan.locals[..k - 1].iter().any(|p| p.0 == l) {
-                continue;
-            }
-            let captured = self.body.closures.iter().any(|c| c.captures.iter().any(|x| x.local == l));
-            if captured || ty == self.string() && self.body.locals[l].mutable {
-                return None;
-            }
-            for e in self.uses_of(l) {
-                if !plan.moved.contains(&e) {
-                    self.follow(e, ty, above, plan)?;
+        let (mut k, mut owners) = (0, 0);
+        loop {
+            while k < plan.locals.len() {
+                let (l, ty, _) = plan.locals[k];
+                k += 1;
+                if plan.locals[..k - 1].iter().any(|p| p.0 == l) {
+                    continue;
+                }
+                let captured = self.body.closures.iter().any(|c| c.captures.iter().any(|x| x.local == l));
+                if captured || ty == self.string() && self.body.locals[l].mutable {
+                    return None;
+                }
+                for e in self.uses_of(l) {
+                    if !plan.moved.contains(&e) {
+                        self.follow(e, ty, above, plan)?;
+                    }
                 }
             }
+            let Some(&l) = plan.keepers.get(owners) else { break };
+            owners += 1;
+            self.plan_owner(l, above, plan)?;
         }
-        let is_right = plan.moved.iter().all(|e| self.is_used_no_more(*e, above)) && plan.locals.iter().all(|l| self.stays_as_long_as_it_is_seen(l, above, plan));
+        let is_right = (0..plan.moved.len()).all(|i| self.is_used_no_more(plan.moved[i], above, plan)) && plan.locals.iter().all(|l| self.stays_as_long_as_it_is_seen(l, above, plan)) && self.owners_hold(above, plan);
         is_right.then_some(())
     }
-    fn is_used_no_more(&self, moved: ExprId, above: &[ExprId]) -> bool {
+    fn is_used_no_more(&self, moved: ExprId, above: &[ExprId], plan: &mut Plan) -> bool {
         let ExprKind::Local(l) = self.body.exprs[moved].kind else { return true };
         let ways = |mut e: ExprId| {
             let mut way = vec![e];
@@ -203,8 +252,48 @@ impl Fcx<'_> {
             let together = gives.iter().zip(&other).take_while(|(x, y)| x == y).count();
             let is_put_off = other.windows(2).any(|w| if let ExprKind::Block { stmts, .. } = self.body.exprs[w[0]].kind { self.body.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Defer(d) if d == w[1])) } else { false });
             let side_by_side = together > 0 && matches!(self.body.exprs[gives[together - 1]].kind, ExprKind::Tuple(_) | ExprKind::Array(_) | ExprKind::Adt { .. });
-            !is_put_off && !(side_by_side && self.body.exprs[moved].span.lo < self.body.exprs[e].span.lo)
+            if is_put_off || !side_by_side || self.body.exprs[moved].span.lo >= self.body.exprs[e].span.lo {
+                return !is_put_off;
+            }
+            let whole = gives[together - 1];
+            let is_only_put_together = gives[together - 1..gives.len() - 1].iter().all(|x| matches!(self.body.exprs[*x].kind, ExprKind::Coerce(Coercion::StringToStr, _)) || !self.parts_put_together(*x).is_empty());
+            if !is_only_put_together || plan.moved.contains(&e) || !self.holds_no_view(self.body.exprs[other[together]].ty, 0) {
+                return false;
+            }
+            plan.moved_last.push((whole, gives[together], l));
+            true
         })
+    }
+    fn parts_put_together(&self, e: ExprId) -> Vec<ExprId> {
+        match self.body.exprs[e].kind {
+            ExprKind::Tuple(l) => self.body.expr_lists[l].to_vec(),
+            ExprKind::Adt { fields, base, .. } if base.is_none() && self.body.field_inits[fields].iter().all(|f| f.mode != Mode::Mut) => self.body.field_inits[fields].iter().map(|f| f.value).collect(),
+            _ => vec![],
+        }
+    }
+    fn move_last(&mut self, moved: Vec<(ExprId, ExprId, LocalId)>) {
+        let mut done: Vec<ExprId> = vec![];
+        for &(whole, _, of) in &moved {
+            if done.contains(&whole) {
+                continue;
+            }
+            done.push(whole);
+            let mut stmts = vec![];
+            for part in self.parts_put_together(whole) {
+                if moved.iter().any(|m| m.0 == whole && m.1 == part) {
+                    continue;
+                }
+                let x = self.body.exprs[part];
+                let asked = self.body.exprs.push(x);
+                let (l, made) = self.declare(of, x.ty, asked);
+                self.body.locals[l].mutable = false;
+                stmts.push(made);
+                self.body.exprs[part].kind = ExprKind::Local(l);
+            }
+            let x = self.body.exprs[whole];
+            let tail = self.body.exprs.push(x);
+            self.body.exprs[whole].kind = ExprKind::Block { stmts: self.body.stmts.extend(stmts), tail };
+        }
     }
     fn stays_as_long_as_it_is_seen(&self, &(l, ty, kind): &(LocalId, Ty, LocalKind), above: &[ExprId], plan: &Plan) -> bool {
         if !matches!(ty.kind(), TyKind::View(_)) && !matches!(kind, LocalKind::Borrow) {
@@ -234,13 +323,23 @@ impl Fcx<'_> {
         if was == now {
             return Some(());
         }
-        if was == Ty::STR && now == self.string() && !self.is_a_place(e) && self.names_the_value_of(above[e.0 as usize], e) {
+        if was == Ty::STR && now == self.string() && !self.is_a_place(e) && self.keeper_of(e, above).is_none() && self.names_the_value_of(above[e.0 as usize], e) {
             plan.exprs.push((e, now));
             return self.follow_up(e, now, above, plan);
         }
         if was == Ty::STR && (now == self.string() || matches!(now.kind(), TyKind::View(t) if t == self.string())) {
+            if now == self.string()
+                && matches!(self.body.exprs[e].kind, ExprKind::Local(_) | ExprKind::Call { .. })
+                && let Some(l) = self.keeper_of(e, above)
+            {
+                plan.asked.push(e);
+                if !plan.keepers.contains(&l) {
+                    plan.keepers.push(l);
+                }
+                return Some(());
+            }
             plan.shown.push((e, now));
-            return self.goes_nowhere(e, above).then_some(());
+            return self.goes_nowhere(e, above, &plan.keepers).then_some(());
         }
         plan.exprs.push((e, now));
         self.follow_up(e, now, above, plan)
@@ -278,11 +377,11 @@ impl Fcx<'_> {
                 plan.parts.push((up, e, Callee::Fn { def, args: intern_tys(&new) }));
                 Some(())
             }
-            ExprKind::For { pat, iter, source: IterSource::Next { .. }, mode, .. } if iter == e && mode == Mode::Move && let TyKind::Adt(d, args) = now.kind() && self.is_peekable(d) => {
+            ExprKind::For { pat, iter, source: IterSource::Next { .. }, mode, .. } if iter == e && mode != Mode::Mut && let TyKind::Adt(d, args) = now.kind() && self.is_peekable(d) => {
                 plan.nexts.push((up, args));
-                self.retype_pat(pat, args[0], mode, plan)
+                self.retype_pat(pat, args[0], Mode::Move, plan)
             }
-            ExprKind::For { pat, iter, source: IterSource::Generator, mode, .. } if iter == e && mode == Mode::Move && let TyKind::Opaque(d, args) = now.kind() => self.retype_pat(pat, self.item_after(d, args)?, mode, plan),
+            ExprKind::For { pat, iter, source: IterSource::Generator, mode, .. } if iter == e && mode != Mode::Mut && let TyKind::Opaque(d, args) = now.kind() => self.retype_pat(pat, self.item_after(d, args)?, Mode::Move, plan),
             ExprKind::PropagateOption(_) => self.follow(up, self.inside_an_option(now)?, above, plan),
             ExprKind::ElseOption { value, block } if value == e => {
                 let inner = self.inside_an_option(now)?;
@@ -357,10 +456,13 @@ impl Fcx<'_> {
         }
         let walked = now[..2 * first].to_vec();
         let bound_of = |t: Ty| if let TyKind::Param(i, _) = t.kind() { sig.generics.params.get(i as usize).and_then(|g| if let GenericKind::Implicit(b) = g.kind { Some((i as usize, b)) } else { None }) } else { None };
+        if plan.grows {
+            self.grown_by(d, given).into_iter().for_each(|i| now[i] = self.with_its_text(now[i]));
+        }
         for (a, p) in args[first..].iter().zip(&sig.params[first..]) {
             let bound = bound_of(p.ty);
             match bound {
-                Some((_, b)) if let TyKind::Fn(f) = b.kind() => self.plan_closure(a.value, f, given, &mut now, plan)?,
+                Some((_, b)) if let TyKind::Fn(f) = b.kind() => self.plan_closure((e, a.value), f, given, &mut now, plan)?,
                 Some((i, b)) => {
                     let of = *b.as_adt()?.1.first()?;
                     let other = self.stage(a.value, of.subst(given), plan)?;
@@ -431,26 +533,33 @@ impl Fcx<'_> {
         }
         Some(())
     }
-    fn plan_closure(&self, e: ExprId, f: &FnTy, given: Tys, now: &mut [Ty], plan: &mut Plan) -> Option<()> {
+    fn plan_closure(&self, (call, e): (ExprId, ExprId), f: &FnTy, given: Tys, now: &mut [Ty], plan: &mut Plan) -> Option<()> {
         let of = |t: Ty, args: &[Ty]| t.subst(args);
         let takes_others = f.params.iter().any(|p| of(p.1, given) != of(p.1, now));
         let Some(c) = self.closure_in(e) else {
             return (!takes_others && of(f.ret, given) == of(f.ret, now)).then_some(());
         };
         let closure = &self.body.closures[c];
-        for (p, (_, t)) in closure.params.iter().zip(f.params) {
+        for (i, (p, (_, t))) in closure.params.iter().zip(f.params).enumerate() {
             let t = of(*t, now);
             if t == self.body.locals[p.local].ty {
                 continue;
             }
-            plan.locals.push((p.local, t, self.body.locals[p.local].kind));
+            let is_taken = p.mode == Mode::Read && self.asks_each_item(call).is_some() && self.puts_away(p);
+            let (mode, kind) = if is_taken { (Mode::Move, LocalKind::Param(Mode::Move)) } else { (p.mode, self.body.locals[p.local].kind) };
+            if is_taken {
+                plan.taken.push((call, c, i));
+            }
+            plan.locals.push((p.local, t, kind));
             if p.pat.is_some() {
-                self.retype_pat(p.pat, t, p.mode, plan)?;
+                self.retype_pat(p.pat, t, mode, plan)?;
             }
         }
         let returned = of(f.ret, now);
         if returned != closure.ret {
+            let makes = (plan.makes, plan.owned.len());
             self.retype_results(closure.body, returned, plan)?;
+            plan.sources += (makes != (plan.makes, plan.owned.len())) as usize;
             plan.rets.push((c, returned));
             return Some(());
         }
@@ -525,7 +634,7 @@ impl Fcx<'_> {
         plan.exprs.push((e, ty));
         Some(ty)
     }
-    fn retype_pat(&self, pat: PatId, ty: Ty, mode: Mode, plan: &mut Plan) -> Option<()> {
+    pub(super) fn retype_pat(&self, pat: PatId, ty: Ty, mode: Mode, plan: &mut Plan) -> Option<()> {
         let p = &self.body.pats[pat];
         if p.ty == ty {
             return Some(());
@@ -539,7 +648,11 @@ impl Fcx<'_> {
                 }
             }
             (PatKind::Bind { local, sub }, _) if sub.is_none() => {
-                let kind = if mode == Mode::Read && !resolve::is_copy(&self.cx.p, ty) { LocalKind::Borrow } else { self.body.locals[local].kind };
+                let kind = match self.body.locals[local].kind {
+                    _ if mode == Mode::Read && !resolve::is_copy(&self.cx.p, ty) => LocalKind::Borrow,
+                    LocalKind::Borrow if mode == Mode::Move => LocalKind::Var,
+                    kind => kind,
+                };
                 plan.locals.push((local, ty, kind));
             }
             (PatKind::Tuple(l), TyKind::Tuple(ts)) => {
@@ -557,7 +670,7 @@ impl Fcx<'_> {
         plan.pats.push((pat, ty));
         Some(())
     }
-    fn retype_ends(&self, e: ExprId, ty: Ty, plan: &mut Plan) -> Option<()> {
+    pub(super) fn retype_ends(&self, e: ExprId, ty: Ty, plan: &mut Plan) -> Option<()> {
         let x = &self.body.exprs[e];
         if x.ty == ty {
             return Some(());
@@ -636,10 +749,10 @@ impl Fcx<'_> {
     fn is_given_to_a_closure(&self, l: LocalId) -> bool {
         self.body.closures.iter().any(|c| c.params.iter().any(|p| p.local == l && p.mode == Mode::Move))
     }
-    fn uses_of(&self, l: LocalId) -> Vec<ExprId> {
+    pub(super) fn uses_of(&self, l: LocalId) -> Vec<ExprId> {
         self.body.exprs.iter_enumerated().filter(|(_, x)| matches!(x.kind, ExprKind::Local(m) if m == l)).map(|x| x.0).collect()
     }
-    fn goes_nowhere(&self, shown: ExprId, above: &[ExprId]) -> bool {
+    pub(super) fn goes_nowhere(&self, shown: ExprId, above: &[ExprId], keepers: &[LocalId]) -> bool {
         let (b, mut e) = (&self.body, shown);
         loop {
             if e != shown && self.holds_no_view(b.exprs[e].ty, 0) {
@@ -655,11 +768,20 @@ impl Fcx<'_> {
                 ExprKind::Index(x, _) if x == e => {}
                 ExprKind::Slice { base, .. } if base == e => {}
                 ExprKind::Coerce(c, _) if !matches!(c, Coercion::Closure | Coercion::Boxed | Coercion::ToMut) => {}
-                ExprKind::Match { scrut, arms, .. } if scrut == e => return b.arms[arms].iter().all(|a| self.names_go_nowhere(a.pat, shown, above)),
-                ExprKind::Is(_, _, pat) => return self.names_go_nowhere(pat, shown, above),
+                ExprKind::Match { scrut, arms, .. } if scrut == e => return b.arms[arms].iter().all(|a| self.names_go_nowhere(a.pat, shown, above, keepers)),
+                ExprKind::Is(_, _, pat) => return self.names_go_nowhere(pat, shown, above, keepers),
+                ExprKind::Field(x, _) if x == e => {}
+                ExprKind::For { iter, pat, mode, .. } if iter == e => return mode != Mode::Mut && matches!(b.exprs[shown].kind, ExprKind::Local(_)) && self.names_go_nowhere(pat, shown, above, keepers),
+                ExprKind::Block { stmts, .. } => {
+                    let named = b.stmts[stmts].iter().find_map(|s| match s.kind {
+                        StmtKind::Let { pat, init, els, mode } if init == e => Some((pat, els.is_none() && mode != Mode::Mut)),
+                        _ => None,
+                    });
+                    return named.is_some_and(|(pat, is_plain)| is_plain && self.names_go_nowhere(pat, shown, above, keepers));
+                }
                 ExprKind::Tuple(_) if matches!(b.exprs[shown].kind, ExprKind::Local(_)) => {}
                 ExprKind::Call { callee: Callee::Fn { .. } | Callee::Trait { .. } | Callee::Service { .. }, args, .. } => {
-                    let stays_out = |a: &Arg| a.value == e || matches!(b.exprs[a.value].ty.kind(), TyKind::Str) || self.holds_no_view(b.exprs[a.value].ty, 0) || self.keeps_nothing(a.value);
+                    let stays_out = |a: &Arg| a.mode != Mode::Mut && (a.value == e || matches!(b.exprs[a.value].ty.kind(), TyKind::Str)) || self.holds_no_view(b.exprs[a.value].ty, 0) || self.keeps_nothing(a.value);
                     if !b.args[args].iter().all(stays_out) {
                         return false;
                     }
@@ -672,22 +794,22 @@ impl Fcx<'_> {
     fn keeps_nothing(&self, e: ExprId) -> bool {
         self.closure_in(e).is_some_and(|c| self.body.closures[c].captures.iter().all(|x| self.holds_no_view(self.body.locals[x.local].ty, 0) || !self.body.locals[x.local].may_change()))
     }
-    fn names_go_nowhere(&self, pat: PatId, shown: ExprId, above: &[ExprId]) -> bool {
-        let all = |l: List<PatId>| self.body.pat_lists[l].iter().all(|p| self.names_go_nowhere(*p, shown, above));
+    pub(super) fn names_go_nowhere(&self, pat: PatId, shown: ExprId, above: &[ExprId], keepers: &[LocalId]) -> bool {
+        let all = |l: List<PatId>| self.body.pat_lists[l].iter().all(|p| self.names_go_nowhere(*p, shown, above, keepers));
         match self.body.pats[pat].kind {
             PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => true,
             PatKind::Or(l) | PatKind::Tuple(l) => all(l),
-            PatKind::Variant { fields, .. } => self.body.field_pats[fields].iter().all(|p| self.names_go_nowhere(p.1, shown, above)),
+            PatKind::Variant { fields, .. } => self.body.field_pats[fields].iter().all(|p| self.names_go_nowhere(p.1, shown, above, keepers)),
             PatKind::Bind { local, sub } => {
                 let x = &self.body.locals[local];
-                let stays = matches!(self.body.exprs[shown].kind, ExprKind::Local(l) if !self.body.locals[l].mutable) && sub.is_none() && !x.mutable;
+                let stays = matches!(self.body.exprs[shown].kind, ExprKind::Local(l) if !self.body.locals[l].mutable || keepers.contains(&l)) && sub.is_none() && !x.mutable;
                 let captured = || self.body.closures.iter().any(|c| c.captures.iter().any(|x| x.local == local));
-                self.holds_no_view(x.ty, 0) || stays && !captured() && self.uses_of(local).into_iter().all(|e| self.goes_nowhere(e, above))
+                self.holds_no_view(x.ty, 0) || stays && !captured() && self.uses_of(local).into_iter().all(|e| self.goes_nowhere(e, above, keepers))
             }
             _ => false,
         }
     }
-    fn holds_no_view(&self, t: Ty, depth: u32) -> bool {
+    pub(super) fn holds_no_view(&self, t: Ty, depth: u32) -> bool {
         let inner = |t: Ty| self.holds_no_view(t, depth + 1);
         match t.kind() {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Never => true,
@@ -767,8 +889,21 @@ impl Fcx<'_> {
         for (l, ty, kind) in plan.locals {
             (self.body.locals[l].ty, self.body.locals[l].kind) = (ty, kind);
         }
+        let is_moved_around = !plan.kept.is_empty() || !plan.taken.is_empty() || !plan.moved_last.is_empty();
+        self.take_what_is_asked(&plan.taken);
+        let views = self.give_views(&plan.views);
         for (e, ty) in plan.shown {
-            self.show_as_text(e, ty, above);
+            match (self.body.exprs[e].kind, ty == self.string()) {
+                (ExprKind::Local(l), true) if let Some(v) = views.iter().find(|v| v.0 == l) => self.body.exprs[e].kind = ExprKind::Local(v.1),
+                _ => self.show_as_text(e, ty, above),
+            }
+        }
+        if !plan.kept.is_empty() || !plan.taken.is_empty() {
+            self.give_owners(plan.kept, &views);
+        }
+        if is_moved_around {
+            self.move_last(plan.moved_last);
+            *above = self.what_is_above();
         }
     }
     fn show_as_text(&mut self, e: ExprId, owner: Ty, above: &mut Vec<ExprId>) {

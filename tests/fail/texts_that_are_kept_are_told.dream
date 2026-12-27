@@ -55,6 +55,39 @@ fn named(l: [u32]) -> usize
     one.name.len + one.n
 }
 
+fn in_two_places(l: [u32]) -> usize
+    needs Alloc
+{
+    var best = ""
+    var last = ""
+    for t in l.iter().map(|n| "two {n}") {
+        if t > best { best = t }
+        last = t
+    }
+    best.len + last.len
+}
+
+fn seen_after_it_is_kept(l: [u32]) -> usize
+    needs Alloc
+{
+    var best = ""
+    var n = 0
+    for t in l.iter().map(|n| "seen {n} ") {
+        let short = t.trim()
+        if short > best { best = t }
+        n += short.len
+    }
+    best.len + n
+}
+
+fn handed_out(l: [u32]) -> str
+    needs Alloc
+{
+    var best = ""
+    for t in l.iter().map(|n| "out {n}") { if t > best { best = t } }
+    best
+}
+
 fn best_as_a_string(l: [u32]) -> usize
     needs Alloc
 {
@@ -68,5 +101,5 @@ fn main()
 {
     provide Alloc = Heap {}
     let l = [3, 1, 2u32]
-    Out.println("{best(l)} {kept_by_a_closure(l)} {folded(l)} {seen_and_gone(l)} {looks_into_its_item(l)} {all(l).len} {named(l)} {best_as_a_string(l)}")
+    Out.println("{best(l)} {kept_by_a_closure(l)} {folded(l)} {seen_and_gone(l)} {looks_into_its_item(l)} {all(l).len} {named(l)} {best_as_a_string(l)} {in_two_places(l)} {seen_after_it_is_kept(l)} {handed_out(l)}")
 }

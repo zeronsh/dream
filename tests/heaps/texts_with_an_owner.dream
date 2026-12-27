@@ -1,0 +1,400 @@
+use std.alloc.Heap
+
+fn made(s: str) -> String
+    needs Alloc
+{
+    "{s}."
+}
+
+struct Best { name: str, n: usize }
+
+fn best(l: [str]) -> String
+    needs Alloc
+{
+    var best = ""
+    for t in l.iter().map(|n| "{n}!") { if t > best { best = t } }
+    "{best}"
+}
+
+fn named_in_the_loop(l: [str]) -> String
+    needs Alloc
+{
+    var best = ""
+    for n in l { let t = "{n}!"; if t > best { best = t } }
+    "{best}"
+}
+
+fn looked_at_behind(l: [str]) -> String
+    needs Alloc
+{
+    var best = ""
+    var n = 0
+    for t in l.iter().map(|n| "{n}!") { if t > best { best = t }; n += t.len }
+    "{best}{n}"
+}
+
+fn starts_with_another(l: [str]) -> String
+    needs Alloc
+{
+    var best = l[0]
+    for t in l.iter().map(|n| "{n}!") { if t > best { best = t } }
+    "{best}"
+}
+
+fn chosen(l: [str]) -> String
+    needs Alloc
+{
+    var best = ""
+    for n in l { let t = "{n}!"; best = if t > best { t } else { best } }
+    "{best}"
+}
+
+fn trimmed(l: [str]) -> String
+    needs Alloc
+{
+    var best = ""
+    for t in l.iter().map(|n| "{n}! ") {
+        let k = t.trim();
+        if k.len > 100 { return "long" };
+        if k > best { best = t }
+    }
+    "{best}"
+}
+
+fn a_view_behind(l: [str]) -> String
+    needs Alloc
+{
+    var best = ""
+    for t in l.iter().map(|n| " {n}! ") { if t > best { best = t } }
+    let short = best.trim()
+    let two = (short, best.len)
+    "{two.0}{two.1}"
+}
+
+fn left_early(l: [str]) -> String
+    needs Alloc
+{
+    var best = ""
+    for t in l.iter().map(|n| "{n}!") {
+        if t.len > 5 { best = t; break };
+        if t.len > 50 { continue }
+    }
+    "{best}"
+}
+
+fn asked_by_a_closure(l: [str]) -> String
+    needs Alloc
+{
+    var best = ""
+    for t in l.iter().map(|n| "{n}!") { if l.iter().any(|n| n > best) { best = t } }
+    let n = l.iter().filter(|n| n.len < best.len).count()
+    "{best}{n}"
+}
+
+fn by_each(l: [str]) -> String
+    needs Alloc
+{
+    var best = ""
+    l.iter().map(|n| "{n}!").each(|t| { if t > best { best = t } })
+    "{best}"
+}
+
+fn the_last(l: [str]) -> String
+    needs Alloc
+{
+    var last = ""
+    for n in l { last = "{n}!" }
+    "{last}"
+}
+
+fn grown(l: [str]) -> String
+    needs Alloc
+{
+    var all = ""
+    for n in l { all = "{all}{n}," }
+    "{all}"
+}
+
+fn grown_twice(l: [str]) -> String
+    needs Alloc
+{
+    var line = ""
+    for n in l { if line.len > 0 { line = "{line}, " }; line = "{line}{n}" }
+    "{line}"
+}
+
+fn on_one_way(l: [str]) -> String
+    needs Alloc
+{
+    var label = "none"
+    if l.len > 1 { label = "{l.len} names" }
+    "{label}"
+}
+
+fn by_a_match(l: [str]) -> String
+    needs Alloc
+{
+    var best = ""
+    for n in l { best = match n { "ab" => "none", "c" => best, _ => "{n}{best}" } }
+    "{best}"
+}
+
+fn by_a_call(l: [str]) -> String
+    needs Alloc
+{
+    var best = ""
+    for n in l { if n > best { best = made(n) } }
+    "{best}"
+}
+
+fn second(l: [str]) -> String
+    needs Alloc
+{
+    var best = ""
+    var second = ""
+    for t in l.iter().map(|n| "{n}!") {
+        if t > best { second = best; best = t } else if t > second { second = t }
+    }
+    "{best} {second}"
+}
+
+fn some(l: [str]) -> String
+    needs Alloc
+{
+    var best: Option<str> = None
+    for t in l.iter().map(|n| "{n}!") {
+        if best is Some(b) { if t > b { best = Some(t) } } else { best = Some(t) }
+    }
+    if best is Some(b) { "{b}" } else { "no" }
+}
+
+fn pair(l: [str]) -> String
+    needs Alloc
+{
+    var best = ("", 0)
+    for t in l.iter().map(|n| "{n}!") { if t.len > best.1 { best = (t, t.len) } }
+    "{best.0}{best.1}"
+}
+
+fn two_in_a_pair(l: [str]) -> String
+    needs Alloc
+{
+    var best = ("", "")
+    for n in l { best = ("{n}1", if n.len > 2 { "{n}2" } else { "none" }) }
+    "{best.0} {best.1}"
+}
+
+fn in_a_struct(l: [str]) -> String
+    needs Alloc
+{
+    var best = Best { name: "", n: 0 }
+    for t in l.iter().map(|n| "{n}!") { if t.len > best.n { best = Best { name: t, n: t.len } } }
+    "{best.name}{best.n}"
+}
+
+fn any(l: [str]) -> String
+    needs Alloc
+{
+    var seen = ""
+    let any = l.iter().map(|n| "{n}!").any(|t| { seen = t; t.len > 6 })
+    "{seen}{any}"
+}
+
+fn any_on_one_way(l: [str]) -> String
+    needs Alloc
+{
+    var seen = ""
+    let any = l.iter().map(|n| "{n}!").any(|t| { if t > seen { seen = t }; t.len > 60 })
+    "{seen}{any}"
+}
+
+fn all(l: [str]) -> String
+    needs Alloc
+{
+    var seen = ""
+    let all = l.iter().map(|n| "{n}!").all(|t| { seen = t; t.len < 6 })
+    "{seen}{all}"
+}
+
+fn fold(l: [str]) -> String
+    needs Alloc
+{
+    "{l.iter().map(|n| "{n}!").fold("", |a, x| if x.len > a.len { x } else { a })}"
+}
+
+fn fold_pair(l: [str]) -> String
+    needs Alloc
+{
+    let p = l.iter().map(|n| "{n}!").fold(("", 0), |a, x| if x.len > a.1 { (x, x.len) } else { a })
+    "{p.0}{p.1}"
+}
+
+fn a_text_and_its_length(l: [str]) -> String
+    needs Alloc
+{
+    l.iter().map(|n| { let t = "{n}!"; (t, t.len) }).map(|(t, k)| "{t}{k}").join(",")
+}
+
+fn asked_in_order(l: [str]) -> String
+    needs Alloc
+{
+    var n = 0
+    l.iter()
+        .map(|x| { let t = "{x}!"; ({ n += 1; n }, t, { n *= 2; t.len + n }) })
+        .map(|(a, t, b)| "{a}{t}{b}")
+        .join(",")
+}
+
+fn fold_grown(l: [str]) -> String
+    needs Alloc
+{
+    "{l.iter().fold("", |a, x| "{a}{x}")}"
+}
+
+fn bytes(l: [str]) -> String
+    needs Alloc
+{
+    var n = 0
+    for t in l.iter().map(|n| "{n}!") { for b in t.bytes() { n += b as usize } }
+    "{n}"
+}
+
+fn split(l: [str]) -> String
+    needs Alloc
+{
+    var n = 0
+    for t in l.iter().map(|n| "{n} {n}!") { for b in t.split(' ') { n = n * 3 + b.len } }
+    "{n}"
+}
+
+fn lines(l: [str]) -> String
+    needs Alloc
+{
+    var n = 0
+    for t in l.iter().map(|n| "{n}\n!") { for b in t.lines() { n = n * 3 + b.len } }
+    "{n}"
+}
+
+fn chars(l: [str]) -> String
+    needs Alloc
+{
+    var n = 0
+    for t in l.iter().map(|n| "{n}!") {
+        for (i, c) in t.chars().enumerate() { if c == 'b' { n += i + 1 } }
+    }
+    "{n}"
+}
+
+fn named_bytes(l: [str]) -> String
+    needs Alloc
+{
+    var n = 0
+    for t in l.iter().map(|n| "{n}!") {
+        let b = t.bytes();
+        for i in 0..b.len { n = n * 3 + b[i] as usize }
+    }
+    "{n}"
+}
+
+fn words(l: [str]) -> String
+    needs Alloc
+{
+    var n = 0
+    for t in l.iter().map(|n| "{n} {n}!") {
+        let k = t.trim();
+        for w in k.split(' ') { let q = w.trim(); n = n * 2 + q.len }
+    }
+    "{n}"
+}
+
+fn peekable(l: [str]) -> String
+    needs Alloc
+{
+    var all = ""
+    for t in l.iter().map(|n| "{n}!").peekable() { all = "{all}{t}" }
+    "{all}"
+}
+
+fn view_beside_a_return(l: [str]) -> String
+    needs Alloc
+{
+    (l.iter().map(|x| {
+        let s = "k{x}";
+        let t = s.trim();
+        if x.len == 1 { return "one" };
+        if t.len > 5 { return s };
+        made(t)
+    })).join(",")
+}
+
+test "the best of a loop" {
+    provide Alloc = Heap {}
+    let l = ["ab", "abcdefg", "c", "bb"]
+    expect best(l) == "c!"
+    expect named_in_the_loop(l) == "c!"
+    expect looked_at_behind(l) == "c!16"
+    expect starts_with_another(l) == "c!"
+    expect chosen(l) == "c!"
+    expect trimmed(l) == "c! "
+    expect a_view_behind(l) == "c!4"
+    expect left_early(l) == "abcdefg!"
+    expect asked_by_a_closure(l) == "c!1"
+    expect by_each(l) == "c!"
+}
+
+test "texts that are set anew" {
+    provide Alloc = Heap {}
+    let l = ["ab", "abcdefg", "c", "bb"]
+    expect the_last(l) == "bb!"
+    expect grown(l) == "ab,abcdefg,c,bb,"
+    expect grown_twice(l) == "ab, abcdefg, c, bb"
+    expect on_one_way(l) == "4 names"
+    expect by_a_match(l) == "bbabcdefgnone"
+    expect by_a_call(l) == "c."
+}
+
+test "the best and the second" {
+    provide Alloc = Heap {}
+    let l = ["ab", "abcdefg", "c", "bb"]
+    expect second(l) == "c! bb!"
+}
+
+test "in an option, a pair, a struct" {
+    provide Alloc = Heap {}
+    let l = ["ab", "abcdefg", "c", "bb"]
+    expect some(l) == "c!"
+    expect pair(l) == "abcdefg!8"
+    expect two_in_a_pair(l) == "bb1 none"
+    expect in_a_struct(l) == "abcdefg!8"
+}
+
+test "kept by `any` and `all`" {
+    provide Alloc = Heap {}
+    let l = ["ab", "abcdefg", "c", "bb"]
+    expect any(l) == "abcdefg!true"
+    expect any_on_one_way(l) == "c!false"
+    expect all(l) == "abcdefg!false"
+}
+
+test "folded" {
+    provide Alloc = Heap {}
+    let l = ["ab", "abcdefg", "c", "bb"]
+    expect fold(l) == "abcdefg!"
+    expect fold_pair(l) == "abcdefg!8"
+    expect a_text_and_its_length(l) == "ab!3,abcdefg!8,c!2,bb!3"
+    expect asked_in_order(l) == "1ab!5,3abcdefg!14,7c!16,15bb!33"
+    expect fold_grown(l) == "ababcdefgcbb"
+}
+
+test "views of a text in a loop" {
+    provide Alloc = Heap {}
+    let l = ["ab", "abcdefg", "c", "bb"]
+    expect bytes(l) == "1322"
+    expect split(l) == "8964"
+    expect lines(l) == "6928"
+    expect chars(l) == "7"
+    expect named_bytes(l) == "1990890894"
+    expect words(l) == "823"
+    expect peekable(l) == "ab!abcdefg!c!bb!"
+    expect view_beside_a_return(l) == "kab.,kabcdefg,one,kbb."
+}
