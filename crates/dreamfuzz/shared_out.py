@@ -221,12 +221,12 @@ def ran(dream, way, path, times=1):
     return seen
 
 
-def judged(dream, seed, home, more):
+def judged(made, dream, seed, home, more):
     folder = home / str(seed)
     folder.mkdir()
     path = folder / "main.dream"
     shutil.copy(HERE / "counting.dream", folder / "counting.dream")
-    path.write_text(Beside(random.Random(seed)).program())
+    path.write_text(made(random.Random(seed)).program())
     first = ran(dream, ["--debug", *more], path)[0]
     if first[0] == "refused":
         code = re.search(rb"error\[(E\d+)", first[2])
@@ -242,6 +242,8 @@ def judged(dream, seed, home, more):
             continue
         if x[0] == 101 and b"given back twice" in x[2]:
             return "WRONG: given back twice", seed, way
+        if b"not what it should be" in x[2]:
+            return "WRONG: not what it should be", seed, way
         if b"reads what was given back" in x[2] or bytes([165]) in x[1] or bytes([201]) in x[1] or b"\xef\xbf\xbd" in x[1]:
             return "WRONG: reads what was given back", seed, way
         if x[0] != 0:
@@ -265,9 +267,9 @@ def knows(dream, home, more):
     shutil.rmtree(folder)
 
 
-def main():
+def main(made):
     if len(sys.argv) < 2:
-        sys.exit("usage: shared_out.py COMPILER [SECONDS] [SEED]")
+        sys.exit(f"usage: {pathlib.Path(sys.argv[0]).name} COMPILER [SECONDS] [SEED]")
     dream = str(pathlib.Path(sys.argv[1]).resolve())
     seconds, seed = float(sys.argv[2]) if len(sys.argv) > 2 else 60, int(sys.argv[3]) if len(sys.argv) > 3 else random.randrange(1 << 30)
     home = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix="dream-shared-out-"))
@@ -280,7 +282,7 @@ def main():
         waiting = set()
         while waiting or time.time() < until and next_seed < seed + count:
             while len(waiting) < 2 * jobs and time.time() < until and next_seed < seed + count:
-                waiting.add(pool.submit(judged, dream, next_seed, home, more))
+                waiting.add(pool.submit(judged, made, dream, next_seed, home, more))
                 next_seed += 1
             done, waiting = concurrent.futures.wait(waiting, return_when=concurrent.futures.FIRST_COMPLETED)
             for x in done:
@@ -294,4 +296,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(Beside)
