@@ -836,7 +836,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let op = self.pending[cx.first + i];
-            if slot == PLACE && !(places || self.lends(op.ty)) || into == OWNED && slot != OWNED && !self.views_owned_memory(op.ty) {
+            if slot == PLACE && !(places || self.lends(op.ty)) || into == OWNED && slot != OWNED && (!self.views_owned_memory(op.ty) || self.holds_what_gives_no_cell(op.ty)) {
                 continue;
             }
             if matches!(slot, OWNED | PLACE) && !op.sliced && seen.is_some_and(|v| v.never_looks_into(self.p, op.ty)) {

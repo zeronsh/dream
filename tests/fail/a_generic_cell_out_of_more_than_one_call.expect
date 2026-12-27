@@ -10,22 +10,41 @@ error[E0505]: this stores a view from `v` in `f`, which the caller keeps
   = try: fn of_a_callback<T: Copy + Owned>(f: fn() -> Ref<T>, v: T) { f().set(v) }
 
 error[E0505]: this stores a view from `v` in `v`, which the caller keeps
- --> tests/fail/a_generic_cell_out_of_more_than_one_call.dream:8:46
-  |
-8 | fn of_two_calls<T: Copy>(s: Slot<T>, v: T) { pass(cell_of(s)).set(v) }
-  |                 -------                      ^^^^^^^^^^^^^^^^^^^^^^^
-  |                 |
-  |                 add `+ Owned` here
-  = the cell comes out of a call here, and no `from` says that `v` may go into it: take the cell itself as a parameter, such as `cell: Ref<T>`, and let the caller find it
-  = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
-  = try: fn of_two_calls<T: Copy + Owned>(s: Slot<T>, v: T) { pass(cell_of(s)).set(v) }
+  --> tests/fail/a_generic_cell_out_of_more_than_one_call.dream:10:55
+   |
+10 | fn of_two_calls<T: Celled + Copy>(s: Slot<T>, v: T) { its_own(cell_of(s)).set(v) }
+   |                 ----------------                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                 |
+   |                 add `+ Owned` here
+   = a caller cannot see that one part of `v` is stored in another: write `mut v`, or take the two as parameters of their own; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn of_two_calls<T: Celled + Copy + Owned>(s: Slot<T>, v: T) { its_own(cell_of(s)).set(v) }
+
+error[E0505]: this stores a view from `v` in `v`, which the caller keeps
+  --> tests/fail/a_generic_cell_out_of_more_than_one_call.dream:11:58
+   |
+11 | fn of_a_cell_in_a_cell<T: Copy>(s: Slot<Ref<T>>, v: T) { cell_of(s).get().set(v) }
+   |                        -------                           ^^^^^^^^^^^^^^^^^^^^^^^
+   |                        |
+   |                        add `+ Owned` here
+   = the cell comes out of a call here, and no `from` says that `v` may go into it: take the cell itself as a parameter, such as `cell: Ref<T>`, and let the caller find it
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn of_a_cell_in_a_cell<T: Copy + Owned>(s: Slot<Ref<T>>, v: T) { cell_of(s).get().set(v) }
 
 error[E0505]: this stores a view from `v` in `f`, which the caller keeps
- --> tests/fail/a_generic_cell_out_of_more_than_one_call.dream:9:45
-  |
-9 | fn of_a_text(f: fn() -> Ref<str>, v: str) { f().set(v) }
-  |                                             ^^^^^^^^^^
-  = the signature has to say it: `from v` after the type of `f`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
-  = try: fn of_a_text(f: (fn() -> Ref<str>) from v, v: str) { f().set(v) }
+  --> tests/fail/a_generic_cell_out_of_more_than_one_call.dream:12:45
+   |
+12 | fn of_a_text(f: fn() -> Ref<str>, v: str) { f().set(v) }
+   |                                             ^^^^^^^^^^
+   = the signature has to say it: `from v` after the type of `f`, with brackets around the type; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn of_a_text(f: (fn() -> Ref<str>) from v, v: str) { f().set(v) }
 
-3 errors; `dream explain E0505` tells more
+error[E0520]: this puts a view into `text` in a cell behind a `Slot<str>`, and both may not live equally long
+  --> tests/fail/a_generic_cell_out_of_more_than_one_call.dream:21:9
+   |
+21 |         fills(one, two, text[..4])
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `text` as a parameter
+
+5 errors; `dream explain E0505` tells more

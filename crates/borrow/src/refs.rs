@@ -240,6 +240,15 @@ impl<'a> Checker<'a> {
     fn is_a_cell_of_something_generic(&mut self, t: Ty) -> bool {
         !matches!(t.kind(), TyKind::View(_)) && self.is_shared(t) && matches!(crate::shared::storable(self.p, self.props_for(t), t).kind(), TyKind::Tuple(ts) if ts.iter().all(|t| matches!(t.kind(), TyKind::Param(..))))
     }
+    pub fn holds_what_gives_no_cell(&mut self, t: Ty) -> bool {
+        if !self.is_a_cell_of_something_generic(t) {
+            return false;
+        }
+        let speaks_of_it = |b: Ty| b.any(&mut |x| matches!(x.kind(), TyKind::Param(..)) && t.any(&mut |y| x == y));
+        let is_a_callback = |x: Ty| matches!(x.kind(), TyKind::Param(i, _) if self.sig.is_none_or(|s| s.generics.params.get(i as usize).is_none_or(|q| matches!(q.kind, GenericKind::Implicit(_)))));
+        let bounds = self.p.bounds_of(self.def);
+        !t.any(&mut |x| is_a_callback(x)) && bounds.iter().all(|b| !speaks_of_it(b.ty) || b.trait_.args.is_empty() && self.p.is_std(b.trait_.def))
+    }
     fn keeps_owners_in_cells(&mut self, t: Ty) -> bool {
         self.props(t) & props::LINKS != 0 || self.hands_owners(t)
     }

@@ -168,7 +168,7 @@ impl Checker<'_> {
                 continue;
             }
             let cells = self.cells_of_params(op.val);
-            if !cells.is_empty() && self.may_lie_in_a_cell_of(op.ty, t) {
+            if !cells.is_empty() && self.may_lie_in_a_cell_of(op.ty, t) && !self.holds_what_gives_no_cell(op.ty) {
                 v.owned = self.union(v.owned, cells);
             }
         }

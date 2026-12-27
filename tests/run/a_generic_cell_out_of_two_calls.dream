@@ -1,0 +1,37 @@
+use std.refs.Ref
+
+struct Slot<T> { cell: Ref<T> }
+struct Many<T> { cells: Vec<Ref<T>> }
+
+fn cell_of<T>(s: Slot<T>) -> Ref<T> from s { s.cell }
+fn pass<T>(c: Ref<T>) -> Ref<T> from c { c }
+fn either<T>(a: Ref<T>, b: Ref<T>, first: bool) -> Ref<T> from (a, b) { if first { a } else { b } }
+
+impl<T: Copy> Many<T> {
+    fn at(self, i: usize) -> Ref<T> from self { self.cells[i] }
+    fn put(self, i: usize, v: T) { pass(self.at(i)).set(v) }
+}
+
+fn fills<T: Copy>(s: Slot<T>, v: T) { pass(pass(cell_of(s))).set(v) }
+
+fn fills_one<T: Copy>(s: Slot<T>, other: Slot<T>, first: bool, v: T) {
+    either(s.cell, cell_of(other), first).set(v)
+}
+
+fn filled(text: str) -> String
+    needs Alloc
+{
+    let (a, b) = (Slot { cell: Ref.new("a") }, Slot { cell: Ref.new("b") })
+    fills(a, text[..4])
+    fills_one(a, b, false, text[5..])
+    "{a.cell.get()} {b.cell.get()}".to_string()
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let many = Many { cells: [Ref.new(1u32), Ref.new(2u32)] }
+    many.put(1, 9)
+    Out.println("{filled("made {7u32}")} {many.cells[0].get()} {many.cells[1].get()}")
+}
