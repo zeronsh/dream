@@ -4,6 +4,8 @@ use common::modes;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+const SHARE_OF_PLACES: usize = 160;
+
 fn number(name: &str, otherwise: usize) -> usize {
     std::env::var(name).map_or(otherwise, |v| v.parse().unwrap())
 }
@@ -137,4 +139,16 @@ fn agrees(name: &str, seed: usize, words: &[usize]) {
 fn a_variable_that_two_closures_use_is_one_variable() {
     let seed = seed_of_this_commit();
     agrees("used_twice", seed, &[seed, number("DREAM_FUZZ", 120)]);
+}
+
+#[test]
+fn closures_that_are_kept_in_one_place_change_the_same_variable() {
+    let seed = seed_of_this_commit();
+    agrees("in_one_place", seed, &[seed % SHARE_OF_PLACES, SHARE_OF_PLACES]);
+}
+
+#[test]
+fn a_whole_and_its_part_in_one_call_are_one_variable() {
+    let seed = seed_of_this_commit();
+    agrees("whole_and_part", seed, &[]);
 }

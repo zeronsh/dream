@@ -60,8 +60,8 @@ KINDS = {
 PLACES = {
     "variable": ("var x: {t} = {i}", "x"),
     "parameter": (None, "x"),
-    "field": ("var s = S {{ v: {i}, n: 1 }}", "s.v"),
-    "deep field": ("var s = S {{ v: S {{ v: {i}, n: 1 }}, n: 2 }}", "s.v.v"),
+    "field": ("var s: S<{t}> = S {{ v: {i}, n: 1 }}", "s.v"),
+    "deep field": ("var s: S<S<{t}>> = S {{ v: S {{ v: {i}, n: 1 }}, n: 2 }}", "s.v.v"),
     "item": ("var s: Vec<{t}> = [{i}, {i}]", "s[1]"),
     "array": ("var s: [{t}; 2] = [{i}, {i}]", "s[1]"),
     "tuple": ("var s: ({t}, usize) = ({i}, 1usize)", "s.0"),
