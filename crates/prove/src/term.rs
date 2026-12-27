@@ -16,6 +16,7 @@ pub fn is_low_mask(k: i128) -> bool {
 const COEF_LIMIT: i128 = 1 << 100;
 const MOST_TERMS: usize = 64;
 const MOST_UNWRAPPED: usize = 64;
+const MOST_BITS: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
 #[repr(u8)]
@@ -244,6 +245,7 @@ pub struct Arena {
     pub made: Option<FxHashSet<(Made, T)>>,
     pub hold_parts: Vec<u64>,
     through: FxHashMap<(Op, u64, K, T), T>,
+    lengths: FxHashMap<(T, bool), T>,
 }
 
 #[derive(Clone, Copy)]
@@ -396,6 +398,7 @@ impl Arena {
         self.kinds.truncate(18);
         self.shapes.clear();
         self.through.clear();
+        self.lengths.clear();
         self.hold_parts.clear();
         self.bound.clear();
         self.patterns.clear();
@@ -1070,6 +1073,9 @@ impl Arena {
         }
         let (mut todo, mut all, mut constant) = (vec![a, b], vec![], None);
         while let Some(t) = todo.pop() {
+            if all.len() + todo.len() > MOST_BITS {
+                return self.bit_pair(op, a, b);
+            }
             if self.op(t) == op {
                 todo.extend_from_slice(self.args(t));
             } else if let Some(k) = self.as_int(t) {
@@ -1699,11 +1705,7 @@ impl Arena {
                 let a = self.arg(s, 0);
                 self.seq_len(a)
             }
-            Op::Cat => {
-                let (a, b) = (self.arg(s, 0), self.arg(s, 1));
-                let (a, b) = (self.seq_len(a), self.seq_len(b));
-                self.add(a, b)
-            }
+            Op::Cat => self.length_of_both(s, false),
             Op::Lit => self.int(self.args(s).len() as i128),
             Op::Str => {
                 let n = Symbol(self.payload(s) as u32).as_str().len();
@@ -1731,13 +1733,21 @@ impl Arena {
                 let a = self.arg(s, 0);
                 self.seq_len_valid(a)
             }
-            Op::Cat => {
-                let (a, b) = (self.arg(s, 0), self.arg(s, 1));
-                let (a, b) = (self.seq_len_valid(a), self.seq_len_valid(b));
-                self.add(a, b)
-            }
+            Op::Cat => self.length_of_both(s, true),
             _ => self.seq_len(s),
         }
+    }
+    fn length_of_both(&mut self, s: T, is_valid: bool) -> T {
+        if let Some(known) = self.lengths.get(&(s, is_valid)).filter(|_| self.made.is_none()) {
+            return *known;
+        }
+        let [a, b] = [0, 1].map(|i| {
+            let part = self.arg(s, i);
+            if is_valid { self.seq_len_valid(part) } else { self.seq_len(part) }
+        });
+        let both = self.add(a, b);
+        self.lengths.insert((s, is_valid), both);
+        both
     }
     pub fn is_seq(&self, t: T) -> bool {
         let k = self.node(t).k;

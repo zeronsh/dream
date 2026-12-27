@@ -1,7 +1,7 @@
 use crate::cx::{Cx, OwnHeap, Returning};
 use crate::fx::Fx;
 use crate::notes::Question;
-use crate::turns::{Owns, bound_in, never_ends, turn_of, within};
+use crate::turns::{Owns, bound_in, never_ends, within};
 use dream_base::{Diag, Span};
 use dream_borrow::Leaving;
 use dream_thir::*;
@@ -196,12 +196,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let has_turns = !cx.is_shared(record);
-        if !cx.grows_by_itself(record) || crate::scan::is_by_hand(b) || cx.p.frees_by_hand(def) {
+        if !cx.grows_by_itself(record) || self.frames[self.fr].info.by_hand || cx.p.frees_by_hand(def) {
             return;
         }
         let by = cx.who_keeps();
         let wants_a_heap = by.is_none() && cx.opts.heap != OwnHeap::Never && !crate::told::was_told(GROWS);
-        let may_warn = cx.is_arena(record) && self.is_turn_of_a_loop(e) && (by.is_some() || never_ends(b, e));
+        let may_warn = cx.is_arena(record) && self.is_turn_of_a_loop(e) && (by.is_some() || never_ends(b, &cx.rounds(def, b), e));
         if !wants_a_heap && !may_warn || !self.drops_something(def, e, has_turns) || self.has_few_turns(e) && !cx.is_so(Question::ComesBack(def, self.frames[self.fr].args)) {
             return;
         }
@@ -218,21 +218,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn has_few_turns(&mut self, e: ExprId) -> bool {
         let b = self.body();
+        let rounds = self.cx.rounds(self.frames[self.fr].def, b);
+        let Some(round) = rounds.get(&e) else { return false };
         let mut all = None;
-        for x in b.exprs.iter() {
-            let ExprKind::For { iter, body, .. } = x.kind else { continue };
-            let mut is_around = false;
-            within(b, body, &mut |x| is_around |= x == e);
-            if !is_around {
-                continue;
-            }
+        for at in &round.around {
+            let ExprKind::For { iter, body, .. } = b.exprs[*at].kind else { continue };
             match self.turns_known(iter).filter(|n| *n <= FEW) {
                 Some(n) => all = Some(all.unwrap_or(1) * n.max(1)),
                 None if body == e => return false,
                 None => {}
             }
         }
-        all.is_some_and(|n| n <= FEW) && b.exprs.iter().any(|x| matches!(x.kind, ExprKind::For { body, .. } if body == e))
+        all.is_some_and(|n| n <= FEW) && matches!(b.exprs[round.at].kind, ExprKind::For { .. })
     }
     fn turns_known(&mut self, iter: ExprId) -> Option<i128> {
         let x = self.body().exprs[iter];
@@ -247,7 +244,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn warn_of_growth(&mut self, def: DefId, e: ExprId, by: Option<DefId>, has_turns: bool) {
         let (cx, b) = (self.cx, self.body());
-        let (at, is_endless) = (b.exprs.iter_enumerated().find(|(_, x)| turn_of(x.kind) == Some(e)).map_or(b.exprs[e].span, |(_, x)| x.span), never_ends(b, e));
+        let rounds = cx.rounds(def, b);
+        let (at, is_endless) = (b.exprs[rounds.get(&e).map_or(e, |r| r.at)].span, never_ends(b, &rounds, e));
         let head = Span::new(at.lo, b.exprs[e].span.lo.max(at.lo + 1));
         let (arena, heap) = if has_turns { ("Arena", "Heap") } else { ("SharedArena", "SharedHeap") };
         let what = if is_endless { format!("this loop never ends and what its turns allocate stays: `provide Alloc = {heap} {{}}` before it gives back what is dropped or replaced") } else { STAYS.into() };

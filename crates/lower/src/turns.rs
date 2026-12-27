@@ -119,6 +119,7 @@ pub struct Turns<'a> {
     owns: Cached<Ty, Owns>,
     gives: Cached<Ty, bool>,
     freed_by_hand: Kept<BitSet>,
+    rounds: Kept<Rounds>,
 }
 
 pub(crate) type Code = (DefId, Option<u32>);
@@ -157,7 +158,7 @@ impl<'a> Turns<'a> {
         self.regions.stays(t)
     }
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), homes: Mutex::default(), homes_when_lent: Mutex::default(), beside: Mutex::default(), names: Mutex::default(), noticed: Mutex::default(), keeps_by_hand: Mutex::default(), owns: Mutex::default(), gives: Mutex::default(), freed_by_hand: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), homes: Mutex::default(), homes_when_lent: Mutex::default(), beside: Mutex::default(), names: Mutex::default(), noticed: Mutex::default(), keeps_by_hand: Mutex::default(), owns: Mutex::default(), gives: Mutex::default(), freed_by_hand: Mutex::default(), rounds: Mutex::default() }
     }
 }
 
@@ -247,13 +248,27 @@ pub(crate) fn turn_of(x: ExprKind) -> Option<ExprId> {
     }
 }
 
-pub(crate) fn never_ends(b: &Body, turn: ExprId) -> bool {
-    let of = |x: &Expr| match x.kind {
-        ExprKind::Loop { id, body, .. } if body == turn => Some(id),
-        ExprKind::While { id, cond, body, .. } if body == turn && matches!(b.exprs[cond].kind, ExprKind::Bool(true)) => Some(id),
-        _ => None,
+pub(crate) struct Round {
+    pub at: ExprId,
+    pub around: Vec<ExprId>,
+}
+pub(crate) type Rounds = FxHashMap<ExprId, Round>;
+
+fn rounds_of(b: &Body) -> Rounds {
+    let turns = || b.exprs.iter_enumerated().filter_map(|(e, x)| Some((e, turn_of(x.kind)?)));
+    let mut all: Rounds = turns().map(|(at, turn)| (turn, Round { at, around: vec![] })).collect();
+    for (at, turn) in turns() {
+        within(b, turn, &mut |x| all.get_mut(&x).into_iter().for_each(|r| r.around.push(at)));
+    }
+    all
+}
+
+pub(crate) fn never_ends(b: &Body, rounds: &Rounds, turn: ExprId) -> bool {
+    let id = match rounds.get(&turn).map(|r| b.exprs[r.at].kind) {
+        Some(ExprKind::Loop { id, .. }) => id,
+        Some(ExprKind::While { id, cond, .. }) if matches!(b.exprs[cond].kind, ExprKind::Bool(true)) => id,
+        _ => return false,
     };
-    let Some(id) = b.exprs.raw.iter().find_map(of) else { return false };
     let mut ends = false;
     within(b, turn, &mut |x| ends |= matches!(b.exprs[x].kind, ExprKind::Return(_)) || matches!(b.exprs[x].kind, ExprKind::Break { id: of, .. } if of == id));
     !ends
@@ -268,6 +283,10 @@ fn jumps_in(b: &Body, e: ExprId) -> bool {
 impl<'a> Cx<'a> {
     pub(crate) fn ends_with(&self, def: DefId, e: ExprId, when: Leaving) -> bool {
         cached(&self.turns.ends, (def, e, when), || self.turns.regions.ends_with(def, e, when))
+    }
+
+    pub(crate) fn rounds(&self, d: DefId, b: &Body) -> Arc<Rounds> {
+        once_for(&self.turns.rounds, d, || rounds_of(b))
     }
 
     pub fn freed_by_hand(&self, d: DefId, b: &Body) -> Arc<BitSet> {
@@ -1185,7 +1204,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let returning = self.cx.opts.returning;
         let def = self.frames[self.fr].def;
         let b = self.body();
-        if scan::is_by_hand(b) || self.cx.p.frees_by_hand(def) {
+        if self.frames[self.fr].info.by_hand || self.cx.p.frees_by_hand(def) {
             return None;
         }
         let is_body = e == b.value.0;
