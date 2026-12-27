@@ -1,0 +1,16 @@
+== release asm arguments_that_are_kept.mixed
+has shr
+lacks push
+lacks pop
+== release asm arguments_that_are_kept.steps
+has shl
+lacks push
+lacks pop
+== small asm arguments_that_are_kept.mixed
+has shr
+lacks push
+lacks pop
+== small asm arguments_that_are_kept.steps
+has shl
+lacks push
+lacks pop

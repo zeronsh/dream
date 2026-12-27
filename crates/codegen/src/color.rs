@@ -123,6 +123,7 @@ struct Colorer<'a, M: Machine> {
     stuck: Vec<u32>,
     halves_lost: Vec<(u32, Bits)>,
     calls: Vec<u32>,
+    clobbered: RegSet,
 }
 
 struct Resident {
@@ -168,6 +169,7 @@ fn find(p: &mut [u32], mut x: u32) -> u32 {
 }
 
 const FEW: u32 = 2;
+const NEW_TO_CALLERS: f32 = 0.75;
 
 fn leaves_few<M: Machine>(f: &MFunc<M>, i: u32) -> bool {
     let i = &f.insts[i as usize];
@@ -201,6 +203,7 @@ pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan, cpu: &Cpu, small: bo
         stuck: vec![],
         halves_lost: vec![],
         calls: if n == 0 { vec![] } else { (0..f.insts.len() as u32).filter(|i| leaves_few(f, *i)).map(|i| 2 * i + 1).collect() },
+        clobbered: RegSet::default(),
     };
     let aff = c.collect();
     c.coalesce(&aff);
@@ -209,6 +212,9 @@ pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan, cpu: &Cpu, small: bo
         c.mend()?;
     }
     c.out.pieces.sort_by_key(|p| (p.frag, p.start));
+    if !f.insts.iter().any(|i| i.op.enters_callee()) {
+        f.given.inter(f.kept()).inter(c.out.used).iter().for_each(|r| c.leave_arrival(r));
+    }
     turns::fewer(f, p, &mut c.out, &c.links, &c.fixed, &c.halves_lost, cpu);
     Some(c.out)
 }
@@ -230,6 +236,7 @@ impl<M: Machine> Colorer<'_, M> {
                 let base = ins.ops as usize;
                 let clobbers = f.clobbers(ins);
                 self.out.occ[2 * i as usize + 1] |= clobbers.minus(M::HALF_SAVED).0;
+                self.clobbered = self.clobbered.union(clobbers);
                 if !clobbers.inter(M::HALF_SAVED).is_empty() {
                     self.halves_lost.push((2 * i + 1, clobbers.inter(M::HALF_SAVED).0));
                 }
@@ -838,6 +845,38 @@ impl<M: Machine> Colorer<'_, M> {
         self.settle(&near, r);
         let rest_fixed = self.fixed_in(&rest, fixed);
         Some((rest, rest_fixed))
+    }
+
+    fn leave_arrival(&mut self, r: Reg) {
+        let is_foreign = |i: u32| !self.f.arrives_in(self.frag(i).v, r);
+        let written: Vec<u32> = (0..self.p.frags.len() as u32).filter(|&i| self.out.reg[i as usize] == r.0 && is_foreign(i)).collect();
+        if self.out.pieces.iter().any(|p| p.reg == r) || self.fixed.iter().any(|x| x.reg == r.0 && (x.frag == MEM || is_foreign(x.frag))) {
+            return;
+        }
+        let open = self.p.avail.minus(self.f.kept()).0;
+        let free = written.iter().fold(open, |m, &i| if m == 0 { 0 } else { m & self.class_mask(i) & !self.busy_for(i, self.frag(i).start, self.frag(i).end) });
+        if free == 0 {
+            return;
+        }
+        let mut score: Score = [0.0; MOST_REGS];
+        for &(j, w) in written.iter().flat_map(|&i| self.links.at(i)) {
+            if self.out.reg[j as usize] < UNSET && written.binary_search(&j).is_err() {
+                score[self.out.reg[j as usize] as usize] += w;
+            }
+        }
+        let known = self.out.used.union(self.clobbered);
+        RegSet(free).minus(known).iter().for_each(|r| score[r.0 as usize] -= NEW_TO_CALLERS);
+        let to = self.best(&score, free, None);
+        let gain = 2.0 * (written.iter().map(|&i| self.f.blocks[self.frag(i).block].freq).fold(0.0, f32::max).min(1.0) + self.room);
+        if score[r.0 as usize] - score[to.0 as usize] >= gain {
+            return;
+        }
+        for &i in &written {
+            let x = *self.frag(i);
+            self.out.occ[x.start as usize..x.end as usize].iter_mut().for_each(|o| *o &= !(1 << r.0));
+        }
+        self.settle(&written, to);
+        self.out.used = self.out.used.minus(RegSet(1 << r.0));
     }
 
     fn fixed_in(&self, frags: &[u32], fixed: &[u32]) -> Vec<u32> {

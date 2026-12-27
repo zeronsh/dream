@@ -1,0 +1,21 @@
+@noinline
+fn mixed(a: u64, b: u64) -> u64 { a *% b ^ b >> 3 }
+
+@noinline
+fn steps(a: u64, b: u64) -> u64 {
+    var (x, left) = (a, b)
+    while left > 0 {
+        x = x *% 31 +% left
+        left -= 1
+    }
+    x ^ a
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len as u64
+    let more = n + 5
+    Out.println("{mixed(n, more)} {steps(n, more)}")
+    Out.println("{mixed(n, more) ^ n} {steps(n, more) ^ more}")
+}
