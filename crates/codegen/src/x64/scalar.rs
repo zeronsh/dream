@@ -2130,8 +2130,9 @@ impl Isel<'_, X64> {
     fn syscall(&mut self, r: Value, l: dream_base::List<Value>) {
         const ARGS: [Reg; 8] = [Reg::RAX, Reg::RDI, Reg::RSI, Reg::RDX, Reg::R10, Reg::R8, Reg::R9, Reg::RCX];
         let vals = &self.f.vals[l];
+        let taken = self.iconst(vals[0]).and_then(|n| self.cx.target.arguments_of_system_call(n)).unwrap_or(ARGS.len());
         let mut uses = vec![];
-        for (&v, &p) in vals.iter().zip(&ARGS) {
+        for (&v, &p) in vals.iter().zip(&ARGS).take(1 + taken) {
             let x = self.reg(v);
             uses.push(Opnd::fixed(x, p));
         }

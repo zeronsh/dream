@@ -33,6 +33,9 @@ const MAX_KEYS: usize = 4;
 pub type Env = Vec<(Value, u64)>;
 
 fn run(body: &mut Body, way: Way) -> Change {
+    if body.is_small() {
+        return Change::None;
+    }
     let mut changed = false;
     for _ in 0..ROUNDS {
         let loops = body.loops();

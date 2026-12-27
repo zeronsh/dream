@@ -171,8 +171,9 @@ impl Isel<'_, Rv64> {
     fn syscall(&mut self, r: Value, l: List<Value>) {
         const ARGS: [R; 7] = [R::A7, R::A0, R::A1, R::A2, R::A3, R::A4, R::A5];
         let vals = &self.f.vals[l];
+        let taken = self.iconst(vals[0]).and_then(|n| self.cx.target.arguments_of_system_call(n)).unwrap_or(ARGS.len());
         let mut uses = vec![];
-        for (&v, &p) in vals.iter().zip(&ARGS) {
+        for (&v, &p) in vals.iter().zip(&ARGS).take(1 + taken) {
             let x = self.reg(v);
             uses.push(Opnd::fixed(x, p));
         }

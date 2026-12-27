@@ -86,7 +86,14 @@ const WITHOUT_SYSTEM: &[(&str, &str)] = &[
     ("Changes", "without a system nobody tells about changed files"),
 ];
 
+const NONE: i64 = -1;
+const ARGUMENTS_OF_SYSTEM_CALLS: [(i64, i64, usize); 57] = [(0, 63, 3), (1, 64, 3), (3, 57, 1), (5, 80, 2), (8, 62, 3), (10, 226, 3), (11, 215, 2), (13, 134, 4), (14, 135, 4), (24, 124, 0), (25, 216, 5), (27, 232, 3), (28, 233, 3), (39, 172, 0), (41, 198, 3), (48, 210, 2), (50, 201, 2), (60, 93, 1), (61, 260, 4), (62, 129, 2), (63, 160, 1), (74, 82, 1), (75, 83, 1), (77, 46, 2), (79, 17, 2), (82, NONE, 2), (83, NONE, 2), (84, NONE, 1), (87, NONE, 1), (91, 52, 2), (97, NONE, 2), (131, 132, 2), (158, NONE, 2), (186, 178, 0), (204, 123, 3), (217, 61, 3), (228, 113, 2), (231, 94, 1), (233, 21, 4), (234, 131, 3), (257, 56, 4), (262, 79, 4), (263, 35, 3), (265, 37, 5), (266, 36, 3), (267, 78, 4), (268, 53, 3), (269, 48, 3), (271, 73, 5), (280, 88, 4), (285, 47, 4), (290, 19, 2), (291, 20, 1), (293, 59, 2), (302, 261, 4), (318, 278, 3), (332, 291, 5)];
+
 impl Target {
+    pub fn arguments_of_system_call(&self, number: i64) -> Option<usize> {
+        let is_it = |c: &&(i64, i64, usize)| number >= 0 && number == if self.arch == Arch::X64 { c.0 } else { c.1 };
+        matches!(self.os, Os::Linux | Os::Android).then(|| ARGUMENTS_OF_SYSTEM_CALLS.iter().find(is_it))?.map(|c| c.2)
+    }
     pub const X64_LINUX: Target = Target { arch: Arch::X64, os: Os::Linux, form: Form::Static, moves_tasks: false };
     pub const A64_LINUX: Target = Target { arch: Arch::A64, os: Os::Linux, form: Form::Static, moves_tasks: false };
     pub const A64_MACOS: Target = Target { arch: Arch::A64, os: Os::MacOs, form: Form::Static, moves_tasks: false };
@@ -223,5 +230,24 @@ impl Target {
 impl fmt::Display for Target {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_calls_have_the_numbers_that_std_gives_them() {
+        let std = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/sys.dream")).unwrap();
+        let given = std.split_once("fn common_number").unwrap().1.split_once("\n}").unwrap().0;
+        let given: Vec<(i64, i64)> = given.lines().filter_map(|l| l.trim().split_once(" => ")).filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).collect();
+        assert!(given.len() > 60);
+        for (number, common, count) in ARGUMENTS_OF_SYSTEM_CALLS {
+            let known = given.iter().find(|g| g.0 == number).map(|g| g.1);
+            assert!(count <= 6 && known.is_none_or(|k| k == common), "{number}: {common} instead of {known:?}");
+            assert_eq!(ARGUMENTS_OF_SYSTEM_CALLS.iter().filter(|c| c.0 == number || common != NONE && c.1 == common).count(), 1, "{number}");
+        }
+        assert_eq!((Target::X64_LINUX.arguments_of_system_call(231), Target::A64_LINUX.arguments_of_system_call(231), Target::A64_MACOS.arguments_of_system_call(1)), (Some(1), None, None));
     }
 }

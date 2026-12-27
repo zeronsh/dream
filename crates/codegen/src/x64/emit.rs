@@ -114,6 +114,7 @@ impl Assembler for Asm {
 }
 
 impl Emit<X64> for Emitter<'_> {
+    const JUMPS_ARE_SHORTER_WHEN_NEAR: bool = true;
     fn begin(&mut self) {
         self.asm.knows_starts = true;
         self.asm.before_avx = (self.f.way == BEFORE_AVX).then_some(COPY_TEMP);

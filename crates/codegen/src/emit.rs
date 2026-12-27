@@ -50,6 +50,7 @@ pub struct Emitter<'a, M: Machine> {
     trap_labels: Vec<Label>,
     trap_of: Vec<u32>,
     trap_list: Vec<(u32, bool)>,
+    traps_laid: usize,
     pub framed: bool,
     pub loc: [Loc; 24],
     pub callees: Vec<FuncId>,
@@ -68,6 +69,7 @@ pub struct Emitter<'a, M: Machine> {
 }
 
 pub trait Emit<M: Machine> {
+    const JUMPS_ARE_SHORTER_WHEN_NEAR: bool = false;
     fn begin(&mut self);
     fn prologue(&mut self);
     fn prologue_again(&mut self) {
@@ -115,6 +117,7 @@ where
         trap_labels: vec![],
         trap_of: vec![u32::MAX; 2 * f.traps.len()],
         trap_list: vec![],
+        traps_laid: 0,
         framed: false,
         loc: [Loc::None; 24],
         callees: vec![],
@@ -201,8 +204,14 @@ where
             let n = lay.order[k];
             let node = &lay.nodes[n as usize];
             let next = lay.order.get(k + 1).copied();
-            if self.apart && k > 0 && !lay.falls_into(lay.order[k - 1], n) {
-                self.asm.gap();
+            if k > 0 && !lay.falls_into(lay.order[k - 1], n) {
+                let is_in_a_loop = !self.small && node.freq > 1.0 && lay.nodes[lay.order[k - 1] as usize].freq > 1.0;
+                if Self::JUMPS_ARE_SHORTER_WHEN_NEAR && !is_in_a_loop {
+                    self.lay_traps(&mut unframed);
+                }
+                if self.apart {
+                    self.asm.gap();
+                }
             }
             if node.leads && !self.small {
                 self.asm.align_ahead();
@@ -249,16 +258,20 @@ where
         }
         let mut tails = std::mem::take(&mut self.tails);
         self.asm.join_tails(&mut tails);
-        for k in 0..self.trap_list.len() {
+        self.lay_traps(&mut unframed);
+    }
+    fn lay_traps(&mut self, unframed: &mut bool) {
+        for k in self.traps_laid..self.trap_list.len() {
             let (t, framed) = self.trap_list[k];
             let (code, span) = self.f.traps[t as usize];
-            if framed == unframed {
-                unframed = !framed;
+            if framed == *unframed {
+                *unframed = !framed;
                 self.asm.mark_frame(framed);
             }
             self.asm.bind(self.trap_labels[k]);
             self.asm.trap(code, span);
         }
+        self.traps_laid = self.trap_list.len();
     }
     pub fn flags_stay(&self) -> bool {
         self.flags_are_live(self.rest.clone())
