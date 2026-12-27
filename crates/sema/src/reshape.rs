@@ -8,6 +8,8 @@ use dream_base::packages::GivesBack;
 use dream_base::{BitSet, FxHashMap, FxHashSet, SourceMap, Span, Symbol};
 use dream_thir::*;
 
+const FAR_AND_WIDE: usize = 8;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Was {
     Same(usize, ItemId),
@@ -733,6 +735,9 @@ impl Known {
         for u in shape.iter().flatten().flatten() {
             again.extend([u].into_iter().chain(&u.members).filter_map(|u| if let Was::Rewritten(d) = u.was { Some(d) } else { None }));
         }
+
+        let is_most = again.len() * FAR_AND_WIDE >= self.0.p.defs.len() - first.0 as usize;
+        let _unpacked = is_most.then(dream_base::kept::expect_everything);
 
         let lost = |ast: u32| plan.fates.iter().filter(move |(at, f)| at.0 == ast as usize && **f == Fate::Gone).map(|(at, _)| at.1);
         let lengths: Vec<DefId> = self.lengths_in(asts, sm, lost).collect();

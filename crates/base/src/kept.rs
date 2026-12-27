@@ -1,7 +1,7 @@
 use crate::hash::hash_bytes_seeded;
 use crate::image::{HUGE_PAGE, IS_LOADED, ORIGINAL, ZONE, Zone, bytes_of, memory, nonce, read, reserve, switch, within};
 use crate::packed::{BLOCK, Block, Packer, WORDS, unpack};
-use crate::par::par_for;
+use crate::par::{Aside, aside, par_for};
 pub use crate::system::Restart;
 use crate::system::{self, FAULTS_IN_THE_LIBRARY, FORKS, Facts, Faults, PAGE, Positioned, allow, boot, free_space, leave_at_once, map_over, prefer_huge_pages, watch};
 use crate::{Hash128, Mapping};
@@ -284,14 +284,15 @@ impl Loaded {
         let is_near = |b: usize| near[b / 8] >> (b % 8) & 1 != 0;
         let count = self.layout.count();
         let firsts: Vec<usize> = (0..count).step_by(NEIGHBORS).filter(|b| (*b..count.min(b + NEIGHBORS)).any(is_near)).collect();
-        par_for(firsts.len(), 4, |i| {
-            let mut buffer: Box<[Block; NEIGHBORS]> = unsafe { Box::new_zeroed().assume_init() };
-            let blocks: Vec<usize> = (firsts[i]..count.min(firsts[i] + NEIGHBORS)).filter(|b| is_near(*b) && self.claim(*b)).collect();
-            for run in blocks.chunk_by(|a, b| self.layout.address(*a) + BLOCK == self.layout.address(*b)) {
-                run.iter().zip(buffer.iter_mut()).for_each(|(b, into)| self.unpack(*b, into));
-                self.install(run[0], &buffer[..run.len()]);
-            }
-        });
+        par_for(firsts.len(), 4, |i| self.fill_neighbors(firsts[i], is_near));
+    }
+    fn fill_neighbors(&self, first: usize, is_near: impl Fn(usize) -> bool) {
+        let mut buffer: Box<[Block; NEIGHBORS]> = unsafe { Box::new_zeroed().assume_init() };
+        let blocks: Vec<usize> = (first..self.layout.count().min(first + NEIGHBORS)).filter(|b| is_near(*b) && self.claim(*b)).collect();
+        for run in blocks.chunk_by(|a, b| self.layout.address(*a) + BLOCK == self.layout.address(*b)) {
+            run.iter().zip(buffer.iter_mut()).for_each(|(b, into)| self.unpack(*b, into));
+            self.install(run[0], &buffer[..run.len()]);
+        }
     }
 }
 
@@ -312,6 +313,12 @@ pub fn expect_other_items() {
     if let Some(loaded) = unsafe { LOADED.load(Ordering::Acquire).as_ref() }.filter(|l| l.faults.is_some()) {
         loaded.fill_near(&loaded.near_items);
     }
+}
+
+#[must_use]
+pub fn expect_everything() -> Option<Aside> {
+    let loaded: &'static Loaded = unsafe { LOADED.load(Ordering::Acquire).as_ref() }.filter(|l| l.faults.is_some())?;
+    aside(loaded.layout.count().div_ceil(NEIGHBORS), |i| loaded.fill_neighbors(i * NEIGHBORS, |_| true))
 }
 
 pub fn load_the_rest() {

@@ -200,6 +200,57 @@ pub fn team(run: impl Fn(&Team) + Sync) {
     }
 }
 
+pub struct Aside {
+    id: usize,
+    _run: Box<Run<'static>>,
+}
+#[cfg(test)]
+impl Aside {
+    fn has_failed(&self) -> bool {
+        POOL.lock().unwrap().crew(self.id).unwrap().failure.is_some()
+    }
+}
+impl Drop for Aside {
+    fn drop(&mut self) {
+        let mut p = POOL.lock().unwrap();
+        p.crew(self.id).unwrap().invited = 0;
+        while p.crew(self.id).unwrap().active != 0 {
+            p = DONE.wait(p).unwrap();
+        }
+        let at = p.crews.iter().position(|c| c.id == self.id).unwrap();
+        let failure = p.crews.swap_remove(at).failure;
+        drop(p);
+        if let Some(why) = failure.filter(|_| !std::thread::panicking()) {
+            resume_unwind(why);
+        }
+    }
+}
+
+#[must_use]
+pub fn aside(tasks: usize, run: impl Fn(usize) + Sync + 'static) -> Option<Aside> {
+    if tasks == 0 || threads() == 1 || IN_POOL.get() {
+        return None;
+    }
+    let next = AtomicUsize::new(0);
+    let run: Box<Run<'static>> = Box::new(move |_: &Team| {
+        let _guard = Abandon(|| next.store(tasks, Ordering::Relaxed));
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= tasks {
+                return;
+            }
+            run(i);
+        }
+    });
+    let mut p = POOL.lock().unwrap();
+    p.founded += 1;
+    let id = p.founded;
+    p.crews.push(Crew { id, run: Posted(&raw const *run), inherited: inherited(), invited: tasks.min(threads() - 1), joined: 0, active: 0, failure: None });
+    drop(p);
+    rouse_one();
+    Some(Aside { id, _run: run })
+}
+
 struct Pace {
     start: Instant,
     done: u32,
@@ -521,6 +572,31 @@ mod tests {
             let (a, b, c) = super::par_unzip(items, 3, |i, s| (i, s.len(), s));
             assert!(a.len() == n && (0..n).all(|i| (a[i], b[i], &c[i]) == (i, i.to_string().len(), &i.to_string())));
         }
+    }
+
+    #[test]
+    fn work_aside_is_over_when_it_is_dropped() {
+        for tasks in [0, 1, 7, 300] {
+            let done: std::sync::Arc<Vec<AtomicUsize>> = std::sync::Arc::new((0..tasks).map(|_| AtomicUsize::new(0)).collect());
+            let theirs = done.clone();
+            let beside = super::aside(tasks, move |i| {
+                std::thread::sleep(std::time::Duration::from_micros(20));
+                theirs[i].fetch_add(1, Ordering::Relaxed);
+            });
+            assert_eq!(beside.is_some(), tasks > 0 && threads() > 1);
+            assert!(par_map(50, 1, |i| i + 1).iter().enumerate().all(|(i, x)| *x == i + 1));
+            drop(beside);
+            let before: Vec<usize> = done.iter().map(|n| n.load(Ordering::Relaxed)).collect();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            assert!(before.iter().all(|n| *n <= 1) && before.iter().enumerate().all(|(i, n)| *n == done[i].load(Ordering::Relaxed)));
+        }
+        let failing = super::aside(4, |_| panic!("on purpose")).map(|a| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            while !a.has_failed() {
+                std::thread::yield_now();
+            }
+            drop(a)
+        })));
+        assert!(failing.is_none_or(|f| f.is_err()));
     }
 
     #[test]
