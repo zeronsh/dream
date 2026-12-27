@@ -915,6 +915,25 @@ fn a_type_of_a_program_changes_nothing_in_a_package() {
 }
 
 #[test]
+fn a_function_that_gave_closures_away_is_replaced() {
+    let dir = fresh("edits-given-away");
+    let text = "struct Pair {\n    left: String\n    n: u32\n}\n\nfn long(p: Pair) -> bool { p.left.len + p.n as usize > 2 }\n\nfn main()\n    needs Alloc, Out\n{\n    let limit = \"a\".to_string()\n    var tests: Vec<move fn(Pair) -> bool> = [move |p| long(p)]\n    tests.push(move |p| p.left == limit)\n    for t in tests { Out.println(\"{t(Pair { left: \"abc\".to_string(), n: 1 })}\") }\n}\n";
+    let steps = [text.to_owned(), text.replace("needs Alloc, Out", "needs Out, Alloc"), text.replace("move |p| long(p)", "move |p| !long(p)"), text.replace("fn main()", "fn long2() {}\n\nfn main()"), text.to_owned()];
+    for how in MODES {
+        for (i, text) in steps.iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text.clone())]);
+            let clean = build(&dir, how, "--no-cache", "clean");
+            let mut compiler = command(&COMPILER, &dir, &[]);
+            compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
+            let reused = build_with(compiler, &dir, how, "--cache=store", "program");
+            assert!(reused == clean && clean.code == Some(0), "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_main_that_names_what_is_edited_is_built_as_in_a_clean_build() {
     let dir = fresh("edits-main");
     let text = "pub enum Trouble {\n    Refused\n    Late { by: u32 }\n}\n\nimpl Display for Trouble {\n    fn fmt(self, mut out: Fmt) { out.write(\"trouble\") }\n}\n\nfn work(n: u32) -> u32\n    fails Trouble\n{\n    if n > 40 { fail Trouble.Late { by: n } }\n    n +% 1\n}\n\nfn other(n: u32) -> u32 { n *% 3 }\n\n@noinline\nfn main()\n    needs Out\n    fails Trouble\n{\n    let n = work(7)?\n    Out.println(\"{other(n)}\")\n    let m = work(n +% 40)?\n    Out.println(\"{m}\")\n}\n";

@@ -281,7 +281,7 @@ impl Checked {
 
     pub fn redo(mut self, p: &Program, noticed: Answers, sources: &SourceMap, target: Target, bodies: &[DefId], headers: &[DefId], reads: &[Read], only_bodies: bool) -> Option<Vec<Diag>> {
         let behind = self.t.behind.get_mut().unwrap();
-        if !headers.is_empty() && !behind.is_empty() || behind.made_in(bodies) {
+        if !headers.is_empty() && !behind.is_empty() || behind.is_of_old_code(p, |d| bodies.contains(&d)) {
             return None;
         }
         let opts = Opts { target, without_program: crate::is_without_program(p), ..self.opts };
@@ -453,7 +453,7 @@ impl Kept {
         let known_behind = self.t.behind.get_mut().unwrap().count();
         let shown = self.t.behind.get_mut().unwrap().count_shown();
         self.t.crossings.get_mut().unwrap().go_on(shown);
-        if !headers.is_empty() && known_behind != (0, 0) {
+        if !headers.is_empty() && known_behind != (0, 0) || self.t.behind.get_mut().unwrap().is_of_old_code(p, |_| false) {
             return None;
         }
         let lean = Lean::new(p, bodies, &opts);

@@ -75,12 +75,12 @@ impl Behind {
     pub fn holds(&self, t: Ty) -> bool {
         self.tables.iter().any(|x| x.of == Content::Value(t))
     }
-    pub fn made_in(&self, bodies: &[DefId]) -> bool {
-        let is_new = |of: Content| match of {
-            Content::Value(t) => matches!(t.kind(), TyKind::Closure(d, ..) if bodies.contains(&d)),
-            Content::Item(d, _) => bodies.contains(&d),
+    pub fn is_of_old_code(&self, p: &Program, changed: impl Fn(DefId) -> bool) -> bool {
+        let is_old = |of: Content| match of {
+            Content::Value(t) => crate::kept::is_of_old_code(t, p, &changed),
+            Content::Item(d, args) => changed(d) || !p.fns.contains_key(&d) && !p.has_body(d) || args.iter().any(|t| crate::kept::is_of_old_code(*t, p, &changed)),
         };
-        self.tables.iter().any(|x| is_new(x.of))
+        self.tables.iter().any(|x| is_old(x.of))
     }
     pub fn renumber(&mut self, func: impl Fn(FuncId) -> Option<FuncId>, global: impl Fn(GlobalId) -> Option<GlobalId>) {
         self.tables = std::mem::take(&mut self.tables).into_iter().filter_map(|t| Some(Table { at: global(t.at)?, ..t })).collect();
