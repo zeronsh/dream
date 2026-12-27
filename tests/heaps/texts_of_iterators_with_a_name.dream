@@ -1,0 +1,92 @@
+use std.alloc.Heap
+
+fn made(s: str) -> String
+    needs Alloc
+{
+    "{s}."
+}
+
+fn long(s: str) -> String
+    needs Alloc
+{
+    "long {s}"
+}
+
+struct Bad { n: usize }
+
+fn tried(n: usize) -> String
+    needs Alloc
+    fails Bad
+{
+    if n % 3 == 0 { fail Bad { n: n } };
+    made("{n}")
+}
+
+test "a chain with a name" {
+    provide Alloc = Heap {}
+    let late = (0..4usize).map(|x| "<{x}>")
+    var all = String.new()
+    for t in late { all.push_str(t) }
+    expect all == "<0><1><2><3>"
+}
+
+test "a constant beside a text, in a chain with a name" {
+    provide Alloc = Heap {}
+    var late = (0..4usize).map(|x| { let k = tried(x) else { return ("early", 5) }; (long(k), x) })
+    var all = String.new()
+    for x in late { all.push_str("{x.0} {x.1},") }
+    expect all == "early 5,long 1. 1,long 2. 2,early 5,"
+}
+
+test "names behind names" {
+    provide Alloc = Heap {}
+    let first = (0..5usize).map(|x| if x % 2 == 0 { "even" } else { long("{x}") })
+    let second = first.filter(|t| t.len > 4)
+    let third = second.map(|t| "{t}{t.len}")
+    let all = third.join(",")
+    expect all == "long 16,long 36"
+}
+
+test "asked for one by one" {
+    provide Alloc = Heap {}
+    var late = (0..3usize).map(|x| if x == 1 { "one" } else { made("{x}") })
+    var n = 0
+    while late.next() is Some(t) { n += t.len }
+    expect n == 7
+}
+
+test "only some are taken" {
+    provide Alloc = Heap {}
+    var late = (0..9usize).map(|x| if x == 1 { "one" } else { made("{x}") })
+    var n = 0
+    for t in late.take(3) { n += t.len }
+    expect n == 7
+}
+
+test "asked at two places" {
+    provide Alloc = Heap {}
+    var late = (0..3usize).map(|x| made("{x}"))
+    let first = late.next() else { panic("none") }
+    var n = first.len
+    for t in late { n += t.len }
+    expect n == 6
+}
+
+test "made in each turn" {
+    provide Alloc = Heap {}
+    var n = 0
+    for k in 0..3usize {
+        let late = (0..k).map(|x| { if x == 1 { return "one" }; made("{x}{k}") })
+        if k == 1 { continue }
+        for t in late { if t.len > 5 { break }; n += t.len }
+    }
+    expect n == 6
+}
+
+test "beside another in a zip" {
+    provide Alloc = Heap {}
+    let left = (0..3usize).map(|x| "<{x}>")
+    let right = (0..3usize).map(|x| { if x == 1 { return "one" }; made("{x}") })
+    let all = left.zip(right).map(|(a, b)| "{a}{b}").join(",")
+    expect all == "<0>0.,<1>one,<2>2."
+}

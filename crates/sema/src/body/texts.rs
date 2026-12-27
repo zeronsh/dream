@@ -122,12 +122,20 @@ impl Fcx<'_> {
     fn sources_of(&self, e: ExprId) -> usize {
         match self.body.exprs[e].kind {
             ExprKind::For { iter, .. } => self.sources_of(iter),
+            ExprKind::Local(_) => self.named_chain(e).map_or(0, |c| self.sources_of(c.1)),
             kind => self.takes_iterators(kind).map_or(0, |(_, _, args)| {
                 let args = &self.body.args[args];
                 let of_a_closure = |e: ExprId| self.inner_iterator(e).map_or(0, |e| self.sources_of(e)).max(self.makes_a_text(e) as usize);
                 args.iter().map(|a| if matches!(self.body.exprs[a.value].ty.kind(), TyKind::Opaque(..)) { self.sources_of(a.value) } else { of_a_closure(a.value) }).sum::<usize>()
             }),
         }
+    }
+    fn named_chain(&self, e: ExprId) -> Option<(PatId, ExprId)> {
+        let x = &self.body.exprs[e];
+        let (ExprKind::Local(l), TyKind::Opaque(..)) = (x.kind, x.ty.kind()) else { return None };
+        let is_captured = self.body.closures.iter().any(|c| c.captures.iter().any(|x| x.local == l));
+        let (pat, init, mode) = self.let_of(l)?;
+        (mode != Mode::Mut && !is_captured && self.uses_of(l).len() == 1).then_some((pat, init))
     }
     fn closure_in(&self, mut e: ExprId) -> Option<ClosureId> {
         while let ExprKind::Coerce(Coercion::Closure, x) = self.body.exprs[e].kind {
@@ -327,6 +335,16 @@ impl Fcx<'_> {
         if let Some(&(_, ty)) = plan.exprs.iter().rfind(|p| p.0 == e) {
             let item = if let TyKind::Opaque(d, args) = ty.kind() { self.item_after(d, args)? } else { NO };
             return Some(Stage { ty, item });
+        }
+        if let (ExprKind::Local(l), Some((pat, init))) = (x.kind, self.named_chain(e)) {
+            let made = self.stage(init, item, plan)?;
+            if made.ty != x.ty {
+                plan.exprs.push((e, made.ty));
+                plan.pats.push((pat, made.ty));
+                plan.locals.push((l, made.ty, self.body.locals[l].kind));
+                plan.moved.push(e);
+            }
+            return Some(made);
         }
         let Some((d, given, args)) = self.takes_iterators(x.kind) else { return Some(Stage { ty: x.ty, item }) };
         let sig = self.cx.p.fns.get(&d)?;
