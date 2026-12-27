@@ -339,11 +339,12 @@ fn threads_that_parse_beside_each_other_write_first_into_fresh_memory() {
 #[test]
 fn tasks_that_keep_values_share_their_mappings() {
     const ALLOWED: usize = 2_000;
+    const MOST_MEGABYTES: usize = 4_000;
     let directory = compiler().place().join("tasks");
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
     let mut over = vec![];
-    for (heap, made, looked_at) in [("Heap", "Heap {}", 1), ("SharedHeap", "SharedHeap {}", 2), ("Arena", "Arena {}", 1), ("SharedArena", "SharedArena.new()", 2)] {
+    for (heap, made) in [("Heap", "Heap {}"), ("SharedHeap", "SharedHeap {}"), ("Arena", "Arena {}"), ("SharedArena", "SharedArena.new()")] {
         std::fs::write(directory.join("main.dream"), TASKS_AT_ONCE.replace("ALLOC", made)).unwrap();
         for (mode, name) in [("--debug", "in_debug"), ("--release", "in_release"), ("-O", "in_o")] {
             let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "--no-cache", "-o", name, "main.dream"]).current_dir(&directory).output().unwrap();
@@ -351,13 +352,14 @@ fn tasks_that_keep_values_share_their_mappings() {
             let ran = Command::new(directory.join(name)).output().unwrap();
             let said = String::from_utf8(ran.stdout).unwrap();
             println!("{heap} {mode}: {} of {ALLOWED}", said.trim());
-            let mappings: Vec<usize> = said.trim().strip_prefix("848890 848890 ").map_or(vec![], |all| all.split(' ').filter_map(|n| n.parse().ok()).collect());
-            if mappings.len() != 2 || !mappings.iter().take(looked_at).all(|n| (1..ALLOWED).contains(n)) {
+            let found: Vec<usize> = said.trim().strip_prefix("848890 848890 ").map_or(vec![], |all| all.split(' ').filter_map(|n| n.parse().ok()).collect());
+            let is_right = matches!(found[..], [kept, made, for_kept, for_made] if [kept, made].iter().all(|n| (1..ALLOWED).contains(n)) && for_kept.max(for_made) < MOST_MEGABYTES);
+            if !is_right {
                 over.push(format!("{heap} {mode}: `{}` {}", said.trim(), String::from_utf8_lossy(&ran.stderr)));
             }
         }
     }
-    assert!(over.is_empty(), "20,000 tasks at once that keep a text, and 20,000 that make one themselves: with more than {ALLOWED} mappings each lies on a stack of its own, since the depth of what they call is not known, and Linux allows 65,530\n{}", over.join("\n"));
+    assert!(over.is_empty(), "20,000 tasks at once that keep a text, and 20,000 that make one themselves: with more than {ALLOWED} mappings, or {MOST_MEGABYTES} MB of addresses, each lies on a stack for any depth, since that of what they call is not known, and Linux allows 65,530 mappings\n{}", over.join("\n"));
 }
 
 const TASKS_AT_ONCE: &str = r#"
@@ -367,10 +369,17 @@ fn mappings() -> usize
 {
     (Fs.read_text("/proc/self/maps") catch { _ => "" }).lines().count()
 }
-fn keep(done: view Atomic<u64>) -> usize
+fn megabytes() -> usize
+    needs Fs, Alloc
+{
+    let text = Fs.read_text("/proc/self/statm") catch { _ => "" }
+    (((text.split(" ").first() else { "" }).to_i64() else { 0 }) / 256) as usize
+}
+fn keep(done: view Atomic<u64>) -> (usize, usize)
     needs Io, Alloc, Fs
 {
-    var most = 0usize
+    let before = megabytes()
+    var most = (0usize, 0usize)
     Io.scope |mut tasks| {
         for i in 0..20000u32 {
             let name = "task {i} keeps this text until it is over".to_string()
@@ -378,14 +387,15 @@ fn keep(done: view Atomic<u64>) -> usize
                 if try Io.yield() is Ok(_) { _ = done.add(name.len as u64) }
             })
         }
-        most = mappings()
+        most = (mappings(), megabytes() - before)
     }
     most
 }
-fn make(done: view Atomic<u64>) -> usize
+fn make(done: view Atomic<u64>) -> (usize, usize)
     needs Io, Alloc, Fs
 {
-    var most = 0usize
+    let before = megabytes()
+    var most = (0usize, 0usize)
     Io.scope |mut tasks| {
         for i in 0..20000u32 {
             tasks.spawn(move || {
@@ -393,7 +403,7 @@ fn make(done: view Atomic<u64>) -> usize
                 if try Io.yield() is Ok(_) { _ = done.add(name.len as u64) }
             })
         }
-        most = mappings()
+        most = (mappings(), megabytes() - before)
     }
     most
 }
@@ -404,7 +414,7 @@ fn main()
     let (kept, made) = (Atomic(0u64), Atomic(0u64))
     let first = keep(kept)
     let second = make(made)
-    Out.println("{kept.load()} {made.load()} {first} {second}")
+    Out.println("{kept.load()} {made.load()} {first.0} {second.0} {first.1} {second.1}")
 }
 "#;
 

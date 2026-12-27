@@ -342,6 +342,16 @@ impl Arena {
             return int_to_ptr<u8>(line)
         }
         if size >= PAGE && is_long(size, align) { return self.refill_far(size) }
+        self.refill_anew(size, align)
+    }
+    @noinline
+    fn refill_anew(mut self, size: usize, align: usize) -> ptr<u8>
+        requires power_of_two(align)
+        ensures aligned_to(result.address(), align) && within(result, 0)
+        ensures mine(result, room_for(size)) && result.address() % 8 == 0
+    {
+        if size > LARGEST || align > PAGE { out_of_memory(size) }
+        let taken = room_for(size)
         let needed = size + align + CHUNK_HEADER
         if on_windows() && size > LARGEST_KEPT && self.chunk.at == 0 { self.enter_first() }
         if stands_alone(size, align) && self.chunk.at != 0 {
@@ -371,7 +381,7 @@ impl Arena {
         ensures mine(result, room_for(size)) && result.address() % 8 == 0
     {
         let taken = room_for(size)
-        let p = self.refill(taken + FARTHEST, 2 * LINE)
+        let p = self.refill_anew(taken + FARTHEST, 2 * LINE)
         let line = (p.address() / FIRST_CHUNK) as u32 % PLACES as u32
         let q = p.add((line as usize + 1) * LINE)
         if self.pos -% p.address() == taken + FARTHEST { self.pos = q.address() +% taken }
