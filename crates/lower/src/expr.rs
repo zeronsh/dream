@@ -615,6 +615,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     return self.owned_closure(id, l.ty);
                 }
                 let env = self.frames[self.fr].env;
+                self.frames[self.fr].closures_made.insert(id, env);
                 self.known.push(Known::Closure { frame: self.fr, id, env, ty: l.ty });
                 Place::Known(self.known.len() as u32 - 1)
             }

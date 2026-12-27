@@ -1,0 +1,100 @@
+use std.alloc.{Arena, SharedHeap}
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n} that needs a block of its own"
+}
+
+fn same<T>(move x: T) -> T { x }
+
+@noinline
+fn in_a_tuple(k: usize) -> usize
+    needs Alloc
+{
+    let a = text(k)
+    provide Alloc = Heap {}
+    let b = text(k)
+    let (f, n) = (move || a.len + b.len, 3)
+    if k == 2 { return n }
+    f() + n
+}
+
+@noinline
+fn in_an_option(k: usize) -> usize
+    needs Alloc
+{
+    let a = text(k)
+    provide Alloc = SharedHeap {}
+    let b = text(k)
+    provide Alloc = Heap {}
+    let c = text(k)
+    let f = move || a.len + b.len + c.len
+    let g = if k < 2 { Some(move f) } else { None }
+    if move g is Some(h) { return h() }
+    3
+}
+
+@noinline
+fn out_of_a_block(k: usize) -> usize
+    needs Alloc
+{
+    let a = text(k)
+    provide Alloc = Arena {}
+    let b = text(k)
+    provide Alloc = Heap {}
+    let c = text(k)
+    let inner: move fn() -> usize = move || c.len
+    let f = {
+        let d = text(k)
+        let g = move || a.len + b.len + inner()
+        if d.len == 0 { return 0 }
+        g
+    }
+    if k == 1 { f() } else { 5 }
+}
+
+@noinline
+fn returned(k: usize) -> usize
+    needs Alloc
+{
+    let a = text(k)
+    let c = text(k)
+    let first = move || c.len
+    provide Alloc = Heap {}
+    let b = text(k)
+    let f = move || a.len + b.len + first()
+    let g = same(move f)
+    if k == 1 { g() } else { 6 }
+}
+
+@noinline
+fn again(k: usize) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    for i in 0..k {
+        let a = text(i)
+        provide Alloc = Heap {}
+        let b = text(i)
+        let (f, _) = (move || a.len + b.len, i)
+        if i % 2 == 0 { continue }
+        n += f()
+    }
+    n
+}
+
+test "each goes back to its own" {
+    provide Alloc = Heap {}
+    let len = text(1).len
+    expect in_a_tuple(1) == 2 * len + 3
+    expect in_a_tuple(2) == 3
+    expect in_an_option(1) == 3 * len
+    expect in_an_option(2) == 3
+    expect out_of_a_block(1) == 3 * len
+    expect out_of_a_block(2) == 5
+    expect returned(1) == 3 * len
+    expect returned(2) == 6
+    expect again(6) == 6 * len
+}
