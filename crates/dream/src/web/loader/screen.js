@@ -110,7 +110,7 @@ const screen = d => {
       }
       fit(canvas)
       watch(canvas)
-      listen(canvas)
+      if (ASKED.screen_events) listen(canvas)
       canvas.focus({ preventScroll: true })
       return opened = d.put(canvas)
     },

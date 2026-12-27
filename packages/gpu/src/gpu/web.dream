@@ -1,7 +1,8 @@
 @trusted
 
 use std.intrinsics.{
-    addr_of, int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw, slice_ptr, str_bytes
+    addr_of, int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw, slice_ptr, str_bytes,
+    str_from_bytes
 }
 use std.macros.{Code, Field, MacroError, Type}
 use std.mem.Plain
@@ -302,7 +303,7 @@ fn problem() -> String
 {
     var bytes: Vec<u8> = [0; gpu_problem(0)]
     gpu_problem(slice_ptr(bytes).address())
-    String.from_utf8_lossy(move bytes)
+    str_from_bytes(bytes).to_string()
 }
 
 fn refused() -> GpuError

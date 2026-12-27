@@ -53,7 +53,7 @@ pub fn places_beside(output: &Path) -> [PathBuf; 2] {
     ["js", "d.ts"].map(|end| output.with_extension(end))
 }
 
-pub fn write_beside(program: &Program, module: &Module, output: &Path, cpu: CpuName) -> Result<(), String> {
+pub fn write_beside(program: &Program, module: &Module, output: &Path, cpu: CpuName, is_dense: bool) -> Result<(), String> {
     let asked: BTreeSet<(&str, &str)> = module.decls.iter().filter_map(|d| extern_of(&d.name)).map(|(name, of)| (of.unwrap_or(OWN_MODULE), name)).collect();
     let glue = Glue::of(program, |of, name| asked.contains(&(of, name)))?;
     let name = output.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -61,7 +61,7 @@ pub fn write_beside(program: &Program, module: &Module, output: &Path, cpu: CpuN
     if let Some(folder) = output.parent().filter(|f| !f.as_os_str().is_empty()) {
         std::fs::create_dir_all(folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     }
-    for (path, text) in places_beside(output).into_iter().zip([loader::write(&name, &own, &glue, cpu), glue.types()]) {
+    for (path, text) in places_beside(output).into_iter().zip([loader::write(&name, &own, &glue, cpu, is_dense), glue.types()]) {
         own_program::write_beside(&path, text.as_bytes())?;
     }
     Ok(())

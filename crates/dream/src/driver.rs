@@ -1001,7 +1001,7 @@ impl Whole<'_> {
                 return Ok((Built::Printed, Lowered::Nothing));
             }
             if o.target.os == Os::Web {
-                web::write_beside(program, &module, output, o.cpu)?;
+                web::write_beside(program, &module, output, o.cpu, o.engine == Engine::Optimizing)?;
             }
             let made = generate::web_assembly(o, &module, sources, output, timings)?;
             return Ok((Built::Program(made), Lowered::Nothing));

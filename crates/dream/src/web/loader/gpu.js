@@ -4,11 +4,7 @@ const gpu = d => {
   const PLACE = 256, SLOTS = 256, NONE = 255, MOST_GROUPS = 4096, CANVAS = 24, SHADED = 22, QUIET = 16, SOON = 250
   const FORMATS = ["rgba8unorm", "r8unorm", "rgba16float", "depth32float", "rgba32float", "r32uint", "rgba32uint"], BYTES = { rgba8unorm: 4, r8unorm: 1, rgba16float: 8, depth32float: 4, rgba32float: 16, r32uint: 4, rgba32uint: 16 }
   const PATCH = 64, ON_CANVAS = 10, NOTHING_DRAWN = 9, DEEPNESS = [undefined, "depth24plus", FORMATS[3]]
-  const PATCHES = `@group(0) @binding(0) var<storage, read_write> all: array<u32>;
-@group(0) @binding(1) var<storage> given: array<u32>;
-@compute @workgroup_size(1) fn main() {
-  all[given[0]] = (all[given[0]] & ~given[1]) | given[2];
-}`
+  const PATCHES = "@group(0) @binding(0) var<storage, read_write> all: array<u32>;\n@group(0) @binding(1) var<storage> given: array<u32>;\n@compute @workgroup_size(1) fn main() { all[given[0]] = (all[given[0]] & ~given[1]) | given[2]; }"
   const kernels = new Map(), kernels_on = FORMATS.map(() => new Map()), painters = new Map(), with_groups = [], pages = [], leaving = [], batch = [null], multis = new Map(), depths = new Map()
   const color = { view: null, resolveTarget: undefined, storeOp: "store", clearValue: [0, 0, 0, 1], loadOp: "clear" }
   const deep = { view: null, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" }
@@ -439,6 +435,16 @@ const gpu = d => {
     const made = kernel_of(i + 6), group = give(made, i + 6, 0)
     return { age, on: 0, made, group, first: offsets[0], second: 0 }
   }
+  const step_of_pipeline = (kind, [a, b, c, e]) => {
+    const to = passing()
+    if (kind === 9) to.setPipeline(d.objects[a])
+    else if (kind === 10) to.setBindGroup(a, d.objects[b])
+    else if (kind === 11) to.setVertexBuffer(a, d.objects[b])
+    else if (kind === 12) to.setIndexBuffer(d.objects[a], "uint32")
+    else if (kind === 13) to.draw(a, b, c, e)
+    else if (kind === 14) to.drawIndexed(a, b, c, 0, e)
+    else to.dispatchWorkgroups(a, b, c)
+  }
   const play = () => {
     const { u32 } = d.see(), { start, films } = areas[area], base = start >>> 2, end = u32[head] >>> 2
     let i = from, next = 0
@@ -489,30 +495,12 @@ const gpu = d => {
         case 8:
           between().copyBufferToBuffer(d.objects[u32[i + 1]], 0, d.objects[u32[i + 2]], 0, u32[i + 3])
           break
-        case 9:
-          passing().setPipeline(d.objects[u32[i + 1]])
-          break
-        case 10:
-          passing().setBindGroup(u32[i + 1], d.objects[u32[i + 2]])
-          break
-        case 11:
-          passing().setVertexBuffer(u32[i + 1], d.objects[u32[i + 2]])
-          break
-        case 12:
-          passing().setIndexBuffer(d.objects[u32[i + 1]], "uint32")
-          break
-        case 13:
-          passing().draw(u32[i + 1], u32[i + 2], u32[i + 3], u32[i + 4])
-          break
-        case 14:
-          passing().drawIndexed(u32[i + 1], u32[i + 2], u32[i + 3], 0, u32[i + 4])
-          break
-        case 15:
-          passing().dispatchWorkgroups(u32[i + 1], u32[i + 2], u32[i + 3])
-          break
         case 16:
           submit()
           device.queue.writeBuffer(d.objects[u32[i + 1]], u32[i + 2], u32.buffer, 4 * i + 12, 4 * (next - i - 3))
+          break
+        default:
+          if (ASKED.gpu_drawing) step_of_pipeline(kind, u32.subarray(i + 1, next))
       }
     }
   }

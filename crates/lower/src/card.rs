@@ -452,6 +452,9 @@ impl<'a> Cx<'a> {
             };
             let code = match ready.write(&face, name, &to)? {
                 Code::Text(mut t) => {
+                    if by == Target::Text(Tongue::Wgsl) {
+                        t = t.lines().flat_map(|l| [l.trim_start(), "\n"]).collect();
+                    }
                     t.extend(std::iter::repeat_n(' ', t.len().next_multiple_of(4) - t.len()));
                     t.into_bytes()
                 }
