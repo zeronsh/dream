@@ -1,0 +1,54 @@
+@trusted
+
+use std.alloc.Heap
+
+struct Counted { heap: Heap = Heap {}, made: usize = 0 }
+
+impl Alloc for Counted {
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
+        self.made += 1
+        self.heap.alloc(size, align)
+    }
+    fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
+        self.made += 1
+        self.heap.alloc_zeroed(size, align)
+    }
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        self.heap.grow(p, old, new, align)
+    }
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize) { self.heap.free(p, size, align) }
+}
+
+@noinline
+fn kept_in_a_handler(n: usize) -> usize {
+    provide Alloc = Counted {}
+    let t = "a text that stays {n}".to_string()
+    t.leak().len
+}
+
+@noinline
+fn in_a_heap(n: usize) -> usize {
+    provide Alloc = Heap {}
+    let t = "a text that goes back {n}".to_string()
+    t.len
+}
+
+@noinline
+fn deep(n: usize, m: usize, f: fn(usize) -> usize) -> usize {
+    if n == 0 { return deeper(m, f) }
+    deep(n - 1, m, f) + 1
+}
+
+@noinline
+fn deeper(n: usize, f: fn(usize) -> usize) -> usize {
+    if n == 0 { return f(n) }
+    let room = [n; 7]
+    deeper(n - 1, f) + room[n % 7] / n
+}
+
+test "a heap is not asked for what lies in another one that was there" {
+    expect deep(24, 24, |n| kept_in_a_handler(n)) == 67
+    for n in 0..48usize {
+        for m in 0..48usize { expect deep(n, m, |k| in_a_heap(k)) == 23 + n + m }
+    }
+}

@@ -1514,6 +1514,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 s.defer_drop(handler, true);
             }
         });
+        if let Some(at) = addr.filter(|_| self.cx.is_heap(record)) {
+            self.note_that_a_heap_begins(at);
+        }
         self.frames[self.fr].env = self.env_push_by(Provider::Handler(handler), env, service, record, addr);
     }
     pub fn env_type(&self, service: Ty) -> Option<Ty> {

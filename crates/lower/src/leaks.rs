@@ -487,6 +487,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.call_def(what, &[], ops, unit, None, 0);
     }
+    pub fn note_that_a_heap_begins(&mut self, at: Addr) {
+        if self.cx.opts.leaks && !self.b.dead() {
+            let (heap, is_told) = (self.pointer(at), self.b.size(0));
+            self.tell(self.cx.lang.leaks_ended, &[heap, is_told]);
+        }
+    }
     pub fn before_heap(&mut self, def: DefId, ops: &[Operand], env: &[EnvNode]) -> Kept {
         if !self.cx.opts.leaks || self.b.dead() {
             return Kept::Other;
