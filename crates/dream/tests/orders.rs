@@ -130,10 +130,10 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         (desk, "two who post at one desk", 0, 340_000),
         (desk, "letters of two threads through one place", 0, 300_000),
         (desk, "a close while others wait", 0, 670_000),
-        (desk, "an answer to an asker that may have gone", 1, 300_000),
-        (desk, "", 3, 50_000),
+        (desk, "", 4, 50_000),
         ("std/cores", "", 22, 8_000_000),
-        ("std/alloc", "", 6, 8_000_000),
+        ("std/alloc", "", 9, 8_000_000),
+        ("tests/orders/blocks_that_grow", "", 1, 8_000_000),
         ("tests/orders/pool_that_rests", "", 0, 300_000),
         ("std/lock", "", 5, 8_000_000),
         ("std/crew", "", 1, 8_000_000),
@@ -159,7 +159,35 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     });
 }
 
-const MISTAKES: [(&str, &str, &str, &str, &str); 31] = [
+const MISTAKES: [(&str, &str, &str, &str, &str); 35] = [
+    (
+        "std/alloc",
+        "a block grows while another thread gives one back",
+        "    take_turn(shared.turn())\n    let kept = if shared.counts().peek().kept <= KEPT_TO_GROW { 0 } else { shared.larger(bytes) }\n    end_turn(shared.turn())\n",
+        "    let kept = if shared.counts().peek().kept <= KEPT_TO_GROW { 0 } else { shared.larger(bytes) }\n",
+        "nothing orders the two",
+    ),
+    (
+        "std/alloc",
+        "all orders of a thread that takes what another sweeps",
+        "            atomic_store(addr_of(stock.place().first), 0)\n            let told",
+        "            let told",
+        "holds(",
+    ),
+    (
+        "std/alloc",
+        "all orders of a thread that leaves an arena while another sweeps it",
+        "        take_turn(turn)\n        let first = self.table.peek().first\n",
+        "        let first = self.table.peek().first\n",
+        "nothing orders the two",
+    ),
+    (
+        "std/alloc",
+        "all orders of an arena that ends while a thread leaves it",
+        "    take_turn(turn_of_arenas())\n    let (next, previous)",
+        "    let (next, previous)",
+        "nothing orders the two",
+    ),
     (
         "std/thread",
         "rooms that are taken and given back",
@@ -396,7 +424,7 @@ fn missed(copy: &Path, (file, test, right, wrong, wanted): (&str, &str, &str, &s
     let o = Command::new(env!("CARGO_BIN_EXE_dream"))
         .args(["test", "--orders=0", "--cache", env!("CARGO_TARGET_TMPDIR")])
         .env("DREAM_ORDERS_AT_MOST", "8000000")
-        .arg(copy.join(if file == "std/sync" { "std/thread.dream" } else { &name }))
+        .arg(if test.starts_with("a block grows") { copy.join("grow.dream") } else { copy.join(if file == "std/sync" { "std/thread.dream" } else { &name }) })
         .arg(test)
         .env("DREAM_STD", copy.join("std"))
         .env("DREAM_PACKAGES", copy.join("packages"))
@@ -418,6 +446,7 @@ fn mistakes_in_what_std_does_without_locks_are_found() {
             let copy = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("orders-std-{worker}"));
             let _ = std::fs::remove_dir_all(&copy);
             ["std", "packages"].iter().for_each(|d| copy_folder(&root.join(d), &copy.join(d)));
+            std::fs::copy(root.join("tests/orders/blocks_that_grow.dream"), copy.join("grow.dream")).unwrap();
             std::fs::write(copy.join("dream.toml"), "[workspace]\nmembers = [\"packages\"]\n").unwrap();
             std::iter::from_fn(|| MISTAKES.get(next.fetch_add(1, Ordering::Relaxed))).filter_map(|m| missed(&copy, *m)).collect::<Vec<_>>()
         };

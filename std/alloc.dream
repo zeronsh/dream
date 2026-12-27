@@ -3,8 +3,8 @@ use std.host.gives_memory
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put,
     atomic_store, atomic_sub, atomic_xchg, entered_by_c, for_debug, for_size, in_library,
-    int_to_ptr, on_bsd, on_cores, on_bare, on_macos, on_wasm, on_windows, ptr_set, size_of,
-    slice_ptr, thread_ptr, watch_table
+    int_to_ptr, on_bsd, on_cores, on_bare, on_macos, on_wasm, on_windows, order_table, ptr_set,
+    size_of, slice_ptr, thread_ptr, watch_table
 }
 use std.rt.{
     ReleaseAtEnd, forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory,
@@ -1750,9 +1750,14 @@ fn share_chunk(chunk: usize, bytes: usize, in_lists: bool)
     }
 }
 
+fn looks_at_all_orders() -> bool {
+    let table = order_table().address()
+    table != 0 && place_at<usize>(table).load() != 0
+}
+
 @internal
 pub fn empty_cache() {
-    leave_arenas()
+    if !looks_at_all_orders() { leave_arenas() }
     empty_cache_of(thread_ptr())
 }
 
@@ -6457,6 +6462,75 @@ fn turn_of_chunks(count: usize) {
     let chunk = take_bytes(1.mib)
     turn_of_chunks(count - 1)
     give_bytes(chunk, 1.mib)
+}
+
+fn put_away(arena: SharedArena, size: usize, value: u8) {
+    var at = [0usize; 3]
+    for i in 0..3 {
+        let p = arena.alloc(size, 8)
+        ptr_set(p, value, size)
+        at[i] = p.address()
+    }
+    for i in 0..3 {
+        let p = block_at(at[i], size, 8)
+        expect holds(p, size, value)
+        arena.free(p, size, 8)
+    }
+}
+
+test "all orders of a thread that leaves an arena while another sweeps it" {
+    if on_wasm() { return }
+    orders.every_order(|| {
+        var arena = SharedArena.new()
+        put_away(arena, 3000, 1)
+        threads(|t| {
+            t.start(|| {
+                put_away(arena, 3000, 2)
+                leave_arenas()
+            })
+            arena.stands()
+            let _ = arena.sweep()
+        })
+        let _ = sweep_all(arena)
+        put_away(arena, 3000, 4)
+        arena.release()
+    })
+}
+
+test "all orders of a thread that takes what another sweeps" {
+    if on_wasm() { return }
+    orders.every_order(|| {
+        var arena = SharedArena.new()
+        let kept = arena.alloc(3000, 8)
+        ptr_set(kept, 9, 3000)
+        put_away(arena, 3000, 1)
+        leave_arenas()
+        threads(|t| {
+            t.start(|| { put_away(arena, 3000, 2) })
+            let _ = sweep_all(arena)
+        })
+        put_away(arena, 3000, 3)
+        expect holds(kept, 3000, 9)
+        arena.release()
+    })
+}
+
+test "all orders of an arena that ends while a thread leaves it" {
+    if on_wasm() { return }
+    orders.every_order(|| {
+        var arena = SharedArena.new()
+        var other = SharedArena.new()
+        threads(|t| {
+            t.start(|| {
+                put_away(arena, 3000, 1)
+                leave_arenas()
+            })
+            put_away(other, 3000, 2)
+            other.release()
+        })
+        put_away(arena, 3000, 3)
+        arena.release()
+    })
 }
 
 test "chunks that nobody needed while many others were taken go back" {

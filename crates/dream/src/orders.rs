@@ -4,7 +4,7 @@ use dream_lower::ORDER_TABLE;
 use std::collections::HashMap;
 
 const NEVER: [&str; 14] = ["std.orders.", "std.rt.", "std.sys.", "std.windows.", "std.freebsd.", "std.watch.", "std.leaks.", "std.fuzz.", "std.tape.", "std.states.", "std.dice.", "start", "run_test", "dream."];
-const OF_ONE_THREAD: [&str; 2] = ["std.alloc.", "std.task."];
+const OF_ONE_THREAD: [&str; 1] = ["std.task."];
 const LONGEST_LINE: usize = 72;
 
 fn starts_with_any(name: &str, all: &[&str]) -> bool {

@@ -1,0 +1,40 @@
+@trusted
+
+use std.cores.Cores
+use std.intrinsics.{black_box, int_to_ptr, on_cores}
+use std.orders.every_order
+use std.thread.threads
+
+fn never() {
+    provide Io = Cores.new(2)
+    Io.scope |mut tasks| { tasks.spawn || { grows(3) } }
+}
+
+fn grows(value: u8) {
+    provide Alloc = Heap {}
+    let p = Alloc.alloc(70000, 8)
+    p.store(value)
+    let q = Alloc.grow(p, 70000, 1800000, 8)
+    q.add(1799999).store(value)
+    expect q.load() == value && q.add(1799999).load() == value
+    Alloc.free(q, 1800000, 8)
+}
+
+test "a block grows while another thread gives one back to the store of all" {
+    if black_box(false) { never() }
+    expect on_cores()
+    every_order(|| {
+        {
+            provide Alloc = Heap {}
+            var made = [0usize; 6]
+            for i in 0..6 { made[i] = Alloc.alloc(1900000, 8).address() }
+            for at in made { Alloc.free(int_to_ptr<u8>(at), 1900000, 8) }
+        }
+        provide Alloc = Heap {}
+        let mine = Alloc.alloc(1900000, 8)
+        threads(|t| {
+            t.start(|| grows(1))
+            Alloc.free(mine, 1900000, 8)
+        })
+    })
+}
