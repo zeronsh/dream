@@ -878,15 +878,15 @@ fn builds_after_edits_of_names_that_several_modules_have_equal_clean_builds() {
 }
 
 #[test]
-fn an_edit_of_a_function_that_keeps_the_least_of_an_atomic_builds() {
-    let text = "use std.alloc.Heap\nuse std.sync.Atomic\n\nfn least(xs: [i32]) -> i32 {\n    provide Alloc = Heap {}\n    let x: Atomic<i32> = Atomic.new(100)\n    for v in xs { x.lower_to(v + 1) }\n    x.load()\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{least([7, 3, 5])}\")\n}\n";
+fn an_edit_that_asks_for_the_least_of_an_atomic_builds() {
+    let text = "use std.alloc.Heap\nuse std.sync.Atomic\n\nfn least(xs: [i32]) -> i32 {\n    provide Alloc = Heap {}\n    let x: Atomic<i32> = Atomic.new(4)\n    for v in xs { x.OF }\n    x.load()\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{least([7, 3, 5])}\")\n}\n";
     let dir = fresh("least-of-an-atomic");
     for how in ["--debug", "-O"] {
-        for (added, result) in [(1, "4\n"), (2, "5\n"), (3, "6\n")] {
-            save(&dir, &[("main.dream".into(), text.replace("v + 1", &format!("v + {added}")))].into_iter().collect());
-            let built = command(&COMPILER, &dir, &["build", how, "--cache=store", "main.dream", "-o", "program"]).output().unwrap();
-            assert!(built.status.success(), "{how} {added}: {}", String::from_utf8_lossy(&built.stderr));
-            assert_eq!(String::from_utf8(Command::new(dir.join("program")).output().unwrap().stdout).unwrap(), result, "{how} {added}");
+        for (of, result) in [("add(v)", "19\n"), ("lower_to(v)", "3\n"), ("add(-v)", "-11\n"), ("raise_to(v)", "7\n")] {
+            save(&dir, &[("main.dream".into(), text.replace("OF", of))].into_iter().collect());
+            let built = command(&COMPILER, &dir, &["build", how, "--cache=store", "main.dream", "-o", "program"]).env("DREAM_SHOW_EVERY_CRASH", "1").output().unwrap();
+            assert!(built.status.success(), "{how} {of}: {}", String::from_utf8_lossy(&built.stderr));
+            assert_eq!(String::from_utf8(Command::new(dir.join("program")).output().unwrap().stdout).unwrap(), result, "{how} {of}");
             wait_for_new_states(&dir);
         }
     }
