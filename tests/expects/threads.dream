@@ -36,7 +36,7 @@ test "par_map" {
 }
 
 test "par_ranges" {
-    par_ranges(100_000, 10, |from, to| { expect from != 50_000 && !(from < 50_000 && to > 50_000) })
+    par_ranges(100_000, 10, |_, to| { expect to <= 50_000 })
 }
 
 test "par_each" {
