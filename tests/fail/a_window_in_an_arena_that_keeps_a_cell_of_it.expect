@@ -1,0 +1,43 @@
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Button`, and both may not live equally long
+  --> tests/fail/a_window_in_an_arena_that_keeps_a_cell_of_it.dream:38:5
+   |
+38 |     show(mut one)
+   |     ^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Button`, and both may not live equally long
+  --> tests/fail/a_window_in_an_arena_that_keeps_a_cell_of_it.dream:43:5
+   |
+43 |     all(mut one)
+   |     ^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Button`, and both may not live equally long
+  --> tests/fail/a_window_in_an_arena_that_keeps_a_cell_of_it.dream:48:41
+   |
+48 |     let inside: Vec<Box<any Widget>> = [Box.new(Button { state: shown, keep, hover: Ref.new(true), label: "two" })]
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Panel`, and both may not live equally long
+  --> tests/fail/a_window_in_an_arena_that_keeps_a_cell_of_it.dream:50:5
+   |
+50 |     show(mut panel)
+   |     ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Button`, and both may not live equally long
+  --> tests/fail/a_window_in_an_arena_that_keeps_a_cell_of_it.dream:55:41
+   |
+55 |     let inside: Vec<Box<any Widget>> = [Box.new(Button { state: shown, keep, hover: Ref.new(true), label: "two" })]
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Panel`, and both may not live equally long
+  --> tests/fail/a_window_in_an_arena_that_keeps_a_cell_of_it.dream:57:5
+   |
+57 |     paint(mut panel)
+   |     ^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+6 errors; `dream explain E0520` tells more

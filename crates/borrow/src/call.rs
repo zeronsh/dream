@@ -877,7 +877,7 @@ impl<'a> Checker<'a> {
     fn note_cells_filled(&mut self, callee: Callee, sig: Option<&FnSig>, contract: &Flow, first: usize, links: bool, given_out: bool) {
         let bound = |c: &mut Self, i: usize| c.props(c.pending[i].ty) & (props::REFS | props::CHANNELS | props::GENERIC) != 0 && sig.is_some_and(|sig| c.put_in_by_what_it_is_bound_to(callee, sig, contract, i - first).is_some_and(|put| put.iter().any(|s| s & !PARAMETRIC != 0)));
         if links || (first..self.pending.len()).any(|i| bound(self, i) || self.may_be_taken_out(contract, i, first, given_out)) {
-            self.shown.fills_cells = self.may_fill_cells(callee);
+            self.shown.fills_cells = self.may_fill_cells_by_its_bodies(callee);
         } else if (first..self.pending.len()).any(|i| self.shows_cells_to(contract, i, first)) {
             self.shown.fills_cells = self.fills_cells_on_its_own(callee);
         }

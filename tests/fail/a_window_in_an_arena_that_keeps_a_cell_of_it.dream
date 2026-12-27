@@ -1,0 +1,66 @@
+use std.refs.Ref
+use std.alloc.Arena
+struct State { n: usize, name: str }
+trait Widget {
+    fn draw(mut self) needs Out
+    fn twice(mut self) needs Out {
+        self.draw()
+        self.draw()
+    }
+}
+struct Button { state: Ref<State>, keep: Ref<Ref<bool>>, hover: Ref<bool>, label: String }
+impl Widget for Button {
+    fn draw(mut self) needs Out {
+        self.hover.set(true)
+        self.state.n += 1
+        self.keep.set(self.hover)
+        Out.println("{self.label} {self.state.n} {self.hover.get()}")
+    }
+}
+struct Panel { inside: Vec<Box<any Widget>>, shown: Ref<State> }
+impl Widget for Panel {
+    fn draw(mut self) needs Out {
+        self.shown.n += 1
+        for mut w in mut self.inside { show(mut w) }
+    }
+}
+service Screen { fn paint(mut w: any Widget) needs Out }
+struct Plain {}
+impl Screen for Plain {
+    fn paint(self, mut w: any Widget) needs Out { w.twice() }
+}
+fn show(mut w: any Widget) needs Out { w.draw() }
+fn paint(mut w: any Widget) needs Out, Screen { Screen.paint(mut w) }
+fn all<W: Widget>(mut w: W) needs Out { w.twice() }
+fn shown(keep: Ref<Ref<bool>>, state: Ref<State>) needs Out {
+    provide Alloc = Arena {}
+    var one = Button { state, keep, hover: Ref.new(false), label: "one" }
+    show(mut one)
+}
+fn twice(keep: Ref<Ref<bool>>, state: Ref<State>) needs Out {
+    provide Alloc = Arena {}
+    var one = Button { state, keep, hover: Ref.new(false), label: "one" }
+    all(mut one)
+}
+fn nested(keep: Ref<Ref<bool>>, shown: Ref<State>) needs Out {
+    provide Alloc = Arena {}
+    provide Screen = Plain {}
+    let inside: Vec<Box<any Widget>> = [Box.new(Button { state: shown, keep, hover: Ref.new(true), label: "two" })]
+    var panel = Panel { move inside, shown }
+    show(mut panel)
+}
+fn painted(keep: Ref<Ref<bool>>, shown: Ref<State>) needs Out {
+    provide Alloc = Arena {}
+    provide Screen = Plain {}
+    let inside: Vec<Box<any Widget>> = [Box.new(Button { state: shown, keep, hover: Ref.new(true), label: "two" })]
+    var panel = Panel { move inside, shown }
+    paint(mut panel)
+}
+fn main() needs Alloc, Out {
+    let state = Ref.new(State { n: 0, name: "state" })
+    let keep = Ref.new(Ref.new(false))
+    shown(keep, state)
+    twice(keep, state)
+    nested(keep, state)
+    painted(keep, state)
+}

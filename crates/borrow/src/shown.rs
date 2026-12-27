@@ -3,6 +3,7 @@ use crate::flow::{Flow, Flows, Sink, callback_type, narrowed};
 use crate::linear::is_by_hand;
 use crate::state::Val;
 use crate::token::{NOWHERE, Token};
+use crate::unseen::bodies_of;
 use crate::{Asks, Borrow};
 use dream_base::par::par_map;
 use dream_base::{FxHashMap, Symbol};
@@ -137,6 +138,9 @@ impl Flows<'_> {
         let shown = if p.fns.get(&def).is_some_and(is_plain) { self.shown_in_its_body(p, def) } else { ALL };
         shown.links && !shown.by_hand
     }
+    fn fills_by_its_body(&self, p: &Program, def: DefId) -> bool {
+        p.sig(def).has_body && if p.fns.get(&def).is_some_and(is_plain) { self.shown_in_its_body(p, def).fills_cells } else { true }
+    }
     pub fn mixes_by_its_body(&self, p: &Program, def: DefId) -> bool {
         p.fns.get(&def).is_some_and(|s| s.has_body && !s.generics.params.is_empty() && is_plain(s)) && {
             let shown = self.shown_in_its_body(p, def);
@@ -224,6 +228,14 @@ impl Checker<'_> {
     }
     pub fn may_fill_cells(&mut self, callee: Callee) -> bool {
         !matches!(callee, Callee::Fn { def, .. } if !self.flows.shown_by(self.p, def).fills_cells)
+    }
+    pub fn may_fill_cells_by_its_bodies(&mut self, callee: Callee) -> bool {
+        let of = match callee {
+            Callee::Trait { method, self_ty, .. } => bodies_of(self.p, method, Some(self_ty)),
+            Callee::Service { method, .. } => bodies_of(self.p, method, None),
+            _ => return self.may_fill_cells(callee),
+        };
+        of.is_empty() || of.into_iter().any(|d| self.flows.fills_by_its_body(self.p, d))
     }
     pub fn fills_cells_on_its_own(&mut self, callee: Callee) -> bool {
         matches!(callee, Callee::Fn { def, .. } if { let shown = self.flows.shown_by(self.p, def); shown.fills_cells && !shown.by_hand })
