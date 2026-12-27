@@ -7,6 +7,8 @@ use dream_ir::cfg::LoopId;
 use dream_ir::*;
 
 const ROUNDS: usize = 3;
+const MOST_PARTS: usize = 16;
+const FEW_WRITES: u64 = 32;
 
 enum Count {
     Trip(Trip),
@@ -126,7 +128,22 @@ fn repeated_byte(f: &Function, v: Value) -> Option<Option<u8>> {
     }
 }
 
-fn bulk(s: &mut Scev, alias: &Alias, l: LoopId, store: InstId) -> Option<(Bulk, u32, bool, u8)> {
+struct Part {
+    at: Poly,
+    size: u32,
+    step: i64,
+    to: Loc,
+    align: u8,
+    what: What,
+}
+
+#[derive(Clone)]
+enum What {
+    Byte(Value, Option<u8>),
+    Read(Poly, Loc),
+}
+
+fn part(s: &mut Scev, alias: &Alias, l: LoopId, store: InstId) -> Option<Part> {
     let f = s.f;
     let op = f.insts[store].op;
     let Inst::Store(v, _, _, mem) = op else { return None };
@@ -134,16 +151,15 @@ fn bulk(s: &mut Scev, alias: &Alias, l: LoopId, store: InstId) -> Option<(Bulk, 
     if mem.has(Mem::NONTEMPORAL) {
         return None;
     }
-    let size = f.ty(v).bytes();
     let to = alias.loc(s, &dst);
-    let (a, d) = to.addr.split_iter(l)?;
-    let down = d.as_const()? < 0;
-    if d.as_const()?.unsigned_abs() != size as u64 || !s.n.invariant(l, &a) {
+    let (at, d) = to.addr.split_iter(l)?;
+    let step = d.as_const()?;
+    if !s.n.invariant(l, &at) {
         return None;
     }
+    let (size, align) = (f.ty(v).bytes(), mem.align_log2);
     if !s.n.defined_in(l, v) {
-        let known = repeated_byte(f, v)?;
-        return (known.is_some() || f.ty(v) == Type::I8).then_some((Bulk::Set { to: a, byte: v, ty: f.ty(v) }, size, down, mem.align_log2));
+        return Some(Part { at, size, step, to, align, what: What::Byte(v, repeated_byte(f, v)?) });
     }
     let load = f.def_inst(v)?;
     let Inst::Load(_, _, _, from_mem) = load else { return None };
@@ -153,12 +169,68 @@ fn bulk(s: &mut Scev, alias: &Alias, l: LoopId, store: InstId) -> Option<(Bulk, 
     let Effect::Access([Some(src), _]) = effect_of(f, &load) else { return None };
     let from = alias.loc(s, &src);
     let (b, e) = from.addr.split_iter(l)?;
-    if e != d || !s.n.invariant(l, &b) {
+    if e.as_const() != Some(step) || !s.n.invariant(l, &b) {
         return None;
     }
-    let disjoint = alias.never_overlap(f, &from, &to);
-    let behind = b.distance_from(&a, f.pointer().scalar_bits()).is_some_and(|x| if down { x < 0 } else { x > 0 });
-    (disjoint || behind).then_some((Bulk::Copy { to: a, from: b, disjoint }, size, down, mem.align_log2.min(from_mem.align_log2)))
+    Some(Part { at, size, step, to, align: align.min(from_mem.align_log2), what: What::Read(b, from) })
+}
+
+fn bulk(s: &mut Scev, alias: &Alias, l: LoopId, stores: &[InstId], is_brief: bool) -> Option<(Bulk, u32, bool, u8)> {
+    let f = s.f;
+    let bits = f.pointer().scalar_bits();
+    let mut parts = vec![];
+    for i in stores {
+        let p = part(s, alias, l, *i)?;
+        let far = parts.first().map_or(Some(0), |(_, q): &(i64, Part)| p.at.distance_from(&q.at, bits))?;
+        parts.push((far, p));
+    }
+    let in_a_slot = |x: &Loc| matches!(x.root, Root::Slot(_));
+    if is_brief && parts.iter().any(|(_, p)| in_a_slot(&p.to) || matches!(&p.what, What::Read(_, from) if in_a_slot(from))) {
+        return None;
+    }
+    parts.sort_by_key(|x| x.0);
+    let (lowest, first) = &parts[0];
+    let step = first.step;
+    let size = u32::try_from(step.unsigned_abs()).ok()?;
+    let mut end = *lowest;
+    for (far, p) in &parts {
+        if *far != end || p.step != step {
+            return None;
+        }
+        end += p.size as i64;
+    }
+    if end - lowest != size as i64 {
+        return None;
+    }
+    let down = step < 0;
+    let one = parts.len() == 1;
+    let bulk = match &first.what {
+        What::Byte(v, known) => {
+            let same = |x: &(i64, Part)| matches!(x.1.what, What::Byte(_, k) if k == *known);
+            if !(known.is_some() || one) || !parts.iter().all(same) {
+                return None;
+            }
+            Bulk::Set { to: first.at, byte: *v, ty: f.ty(*v) }
+        }
+        What::Read(b, _) => {
+            let mut from = vec![];
+            for (far, p) in &parts {
+                let What::Read(at, loc) = &p.what else { return None };
+                if at.distance_from(b, bits)? != far - lowest {
+                    return None;
+                }
+                from.push(loc);
+            }
+            let disjoint = from.iter().all(|x| parts.iter().all(|(_, p)| alias.never_overlap(f, x, &p.to)));
+            let least = if one { 1 } else { size as i64 };
+            let behind = b.distance_from(&first.at, bits).is_some_and(|x| if down { x <= -least } else { x >= least });
+            if !disjoint && !behind {
+                return None;
+            }
+            Bulk::Copy { to: first.at, from: *b, disjoint }
+        }
+    };
+    Some((bulk, size, down, first.align))
 }
 
 fn recognize(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Form> {
@@ -168,12 +240,12 @@ fn recognize(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Form> {
     if at != shape.latch {
         return None;
     }
-    let mut store = None;
+    let mut stores = vec![];
     let mut fetches = false;
     for &b in &s.n.loops.loops[l].blocks {
         for &i in &f.blocks[b].insts {
             match f.insts[i].op {
-                Inst::Store(..) if store.is_none() && s.n.cfg.dominates(b, shape.latch) => store = Some(i),
+                Inst::Store(..) if stores.len() < MOST_PARTS && s.n.cfg.dominates(b, shape.latch) => stores.push(i),
                 Inst::Load(_, _, _, m) if !m.has(Mem::VOLATILE) => {}
                 Inst::Assume(_) | Inst::Valid(..) => {}
                 Inst::Prefetch(_) => fetches = true,
@@ -185,7 +257,7 @@ fn recognize(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Form> {
             return None;
         }
     }
-    if fetches && store.is_none() {
+    if fetches && stores.is_empty() {
         return None;
     }
     let count = match s.exit_trip(l, at) {
@@ -193,10 +265,9 @@ fn recognize(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Form> {
         None => ones_left(s, l, &shape)?,
     };
     let outs = edge_args(f, at, exit).to_vec().into_iter().map(|v| output(s, l, &shape, v)).collect::<Option<Vec<Out>>>()?;
-    let bulk = match store {
-        Some(i) => Some(bulk(s, alias, l, i)?),
-        None => None,
-    };
+    let turns = if let Count::Trip(t) = &count { t.known.or(t.num.as_const().filter(|_| t.den == 1 && t.clamp.is_none()).map(|n| n as u64)) } else { None };
+    let is_brief = stores.len() > 1 && turns.is_some_and(|n| n.saturating_mul(stores.len() as u64) <= FEW_WRITES);
+    let bulk = if stores.is_empty() { None } else { Some(bulk(s, alias, l, &stores, is_brief)?) };
     Some(Form { l, exit, count, outs, bulk })
 }
 

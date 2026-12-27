@@ -900,7 +900,8 @@ impl Gen<'_> {
                 if let Some(parts) = self.taken_apart(&raw, factor, member, group) {
                     return parts.into_iter().map(|x| self.recast(x, vty)).collect();
                 }
-                (0..count).map(|j| self.gather_member(&raw[(j * factor) as usize..((j + 1) * factor) as usize], factor, member, lanes)).collect()
+                let each: Parts = raw.chunks(factor as usize).map(|c| self.gather_member(c, factor, member, lanes)).collect();
+                each.into_iter().map(|x| self.recast(x, vty)).collect()
             }
             Shape::Table => super::cuts::looked_up(self, &self.p.tables[&i]),
             Shape::Gather if let Some(k) = self.p.held_for(self.f, &m) => self.load_held(&m, k, vty, mem),
@@ -954,7 +955,8 @@ impl Gen<'_> {
         let Shape::Strided { factor, member, group } = m.shape else { unreachable!("records are strided") };
         let size = m.ty.bytes() as i64;
         let (count, lanes) = self.split(m.ty.bytes());
-        let vty = if m.ty == Type::B1 { Type::I8 } else { m.ty }.vec(lanes);
+        let is_mixed = self.p.mem.values().any(|o| o.ty != m.ty && matches!(o.shape, Shape::Strided { group: g, .. } if g == group));
+        let vty = if is_mixed || m.ty == Type::B1 { Type::int_of_bytes(m.ty.bytes()) } else { m.ty }.vec(lanes);
         let mem = self.mem_flags(m);
         let mut raw = vec![];
         for j in 0..count * factor {
