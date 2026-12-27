@@ -210,8 +210,8 @@ pub fn on_a_lent_copy(c: &Case) -> Case {
 const BYTES_BY_OTHERS: [u8; 4] = [0x35, 0x01, 0x80, 0xfb];
 const MOST_STEPS_READ_ONCE: u64 = 20_000;
 pub fn check_reads_once(c: &Case, f: &dyn Fn(&mut Module)) -> Result<bool, String> {
-    let run = |m: &Module, shows: Shows| run_with(m, c.entry, &c.mem, Limits { fuel: MOST_STEPS_READ_ONCE * 4, ..FUZZ_LIMITS }, Lies::Shared(shows));
-    let before = run(&c.module, Shows::AnotherEachTime);
+    let run = |m: &Module, shows: Shows| run_with(m, c.entry, &c.mem, FUZZ_LIMITS, Lies::Shared(shows));
+    let before = run_with(&c.module, c.entry, &c.mem, Limits { fuel: MOST_STEPS_READ_ONCE * 4, ..FUZZ_LIMITS }, Lies::Shared(Shows::AnotherEachTime));
     if before.steps > MOST_STEPS_READ_ONCE || before.reads.iter().any(|n| *n > 1) || before.outcome.is_ub() || before.outcome.is_inconclusive() {
         return Ok(false);
     }
