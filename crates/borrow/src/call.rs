@@ -75,6 +75,9 @@ impl<'a> Checker<'a> {
             }
         };
         let sig = self.p.sig(d);
+        if self.cloned_by(callee).is_some_and(|t| self.clone_is_itself(t)) {
+            return (Contract::Callback(self.contract_of_a_copy(d, sig)), Some(sig), args);
+        }
         let declared = self.flows.of(self.p, &mut self.s.props, d);
         let contract = match self.copied_views(d, sig, args) {
             0 => match declared.told_to_callers() {
@@ -88,6 +91,37 @@ impl<'a> Checker<'a> {
             }
         };
         (contract, Some(sig), args)
+    }
+    fn cloned_by(&self, callee: Callee) -> Option<Ty> {
+        let clone = self.p.lang.items.get(&sym::CLONE)?;
+        match callee {
+            Callee::Trait { method, self_ty, .. } => (self.p.defs[method].parent == *clone).then_some(self_ty),
+            Callee::Fn { def, args } => {
+                let i = self.p.impls.get(&self.p.defs[def].parent)?;
+                matches!(i.of, ImplOf::Trait(t) if t.def == *clone).then(|| i.ty.subst(args))
+            }
+            _ => None,
+        }
+    }
+    fn clone_is_itself(&self, t: Ty) -> bool {
+        match t.kind() {
+            TyKind::Str | TyKind::Slice(_) => true,
+            TyKind::Adt(d, &[x]) => self.p.lang.items.get(&sym::OPTION) == Some(&d) && self.clone_is_itself(x),
+            TyKind::Tuple(ts) => ts.iter().all(|t| self.clone_is_itself(*t)),
+            TyKind::Array(x, _) => self.clone_is_itself(x),
+            _ => crate::props::is_scalar(t) && !matches!(t.kind(), TyKind::Ptr(_)),
+        }
+    }
+    fn contract_of_a_copy(&mut self, d: DefId, sig: &FnSig) -> Arc<Flow> {
+        const COPY: u64 = u64::MAX;
+        if let Some(known) = self.s.with_copies.get(&(d, COPY)) {
+            return known.clone();
+        }
+        let mut b = Builder { p: self.p, props: &mut self.s.props };
+        let tells = b.tells(d);
+        let made = Arc::new(b.of_fn(sig, &[Origin { into: Origin::RESULT, from: 1 }], None, false, tells));
+        self.s.with_copies.insert((d, COPY), made.clone());
+        made
     }
     fn copied_views(&self, d: DefId, sig: &FnSig, args: Tys) -> u64 {
         if args.is_empty() || Flows::contract(self.p, d) != (d, false) {

@@ -1,0 +1,35 @@
+struct Card { title: str from () }
+
+fn text(n: u64) -> str
+    needs Alloc
+{
+    let own = [n]
+    let shown = "{own:?}"
+    shown[..].clone()
+}
+fn list(n: u64) -> [u64]
+    needs Alloc
+{
+    let own = [n]
+    own[..].clone()
+}
+fn owned(a: String) -> str from ()
+    needs Alloc
+{
+    a.as_str().clone()
+}
+fn within(a: Vec<str>) -> str from Alloc
+    needs Alloc
+{
+    a[0].clone()
+}
+fn pair(a: str, b: str) -> (str, str) from a
+    needs Alloc
+{
+    (a, b).clone()
+}
+fn card(t: str) -> Card
+    needs Alloc
+{
+    Card { title: t.clone() }
+}

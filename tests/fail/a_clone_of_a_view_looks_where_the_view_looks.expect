@@ -1,0 +1,46 @@
+error[E0504]: the result would point into `own`, which ends here
+  --> tests/fail/a_clone_of_a_view_looks_where_the_view_looks.dream:14:5
+   |
+13 |     let own = [n]
+   |         --- local variable
+14 |     own[..].clone()
+   |     ^^^^^^^^^^^^^^^
+   |     |
+   |     borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result holds a view from `a`, which `from` does not list
+  --> tests/fail/a_clone_of_a_view_looks_where_the_view_looks.dream:19:5
+   |
+19 |     a.as_str().clone()
+   |     ^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from a` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn owned(a: String) -> str from a
+
+error[E0504]: the result holds a view from `a`, which `from` does not list
+  --> tests/fail/a_clone_of_a_view_looks_where_the_view_looks.dream:24:5
+   |
+24 |     a[0].clone()
+   |     ^^^^^^^^^^^^
+   = the signature has to say it: `from (a, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn within(a: Vec<str>) -> str from (a, Alloc)
+
+error[E0504]: the result holds a view from `b`, which `from` does not list
+  --> tests/fail/a_clone_of_a_view_looks_where_the_view_looks.dream:29:5
+   |
+29 |     (a, b).clone()
+   |     ^^^^^^^^^^^^^^
+   = the signature has to say it: `from (a, b)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn pair(a: str, b: str) -> (str, str) from (a, b)
+
+error[E0505]: field `title` of `Card` holds only what is written in the program, and this may look at `t`
+  --> tests/fail/a_clone_of_a_view_looks_where_the_view_looks.dream:34:19
+   |
+ 1 | struct Card { title: str from () }
+   |               ----- declared `from ()` here
+...
+34 |     Card { title: t.clone() }
+   |                   ^^^^^^^^^
+   = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+
+5 errors; `dream explain E0504` tells more
