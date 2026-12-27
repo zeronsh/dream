@@ -1,0 +1,162 @@
+use gpu.web.{Buffer, Gpu, GpuError, Texture, draw_into, run, wait}
+use std.shader
+use std.shader.{At, Corner, Placed}
+
+const LONG: usize = 64
+const SIDE: usize = 8
+const TURNS: usize = 400
+
+@shader.kernel(64)
+fn mixed(at: At, mut here: u32, list: [u32], other: [u32], by: [u32; 2]) {
+    let i = at.index as usize
+    here = here *% by[0] +% list[i % list.len] +% other[(i * 7 + 1) % other.len] +% by[1]
+}
+
+@shader.vertex
+fn part(c: Corner, from: f32) -> Placed<f32> {
+    let x = if c.vertex % 2 == 0 { from } else { 1.0 }
+    Placed { at: [x, if c.vertex < 2 { 1.0 } else { -1.0 }, 0.5, 1.0], seen: from }
+}
+
+@shader.fragment
+fn counted(_: f32, held: [u32], plus: u32) -> u32 { held[(plus % 16) as usize] +% plus }
+
+struct Numbers {
+    state: u64
+}
+
+impl Numbers {
+    fn next(mut self, below: usize) -> usize {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 7
+        self.state ^= self.state << 17
+        ((self.state >> 11) % below as u64) as usize
+    }
+}
+
+struct Step {
+    kind: usize
+    into: usize
+    from: usize
+    size: usize
+    by: u32
+}
+
+fn step_of(mut n: Numbers, is_large: bool) -> Step {
+    let sizes = [1usize, 3, 64, 255, 256, 257, 900]
+    Step {
+        kind: n.next(10),
+        into: n.next(3),
+        from: n.next(3),
+        size: if is_large { 20000 + n.next(3) * 9000 } else { sizes[n.next(sizes.len)] },
+        by: n.next(5) as u32
+    }
+}
+
+fn main()
+    needs Gpu, Io, Alloc, Out
+    fails GpuError
+{
+    Gpu.open()?
+    var n = Numbers { state: 88172645463325252 }
+    let list: Vec<u32> = (0..40000u32).map(|i| i *% 2654435761).collect()
+    var model: Vec<Vec<u32>> = [[1; LONG], [2; LONG], [3; LONG]]
+    var held = [Buffer.storage(model[0]), Buffer.storage(model[1]), Buffer.storage(model[2])]
+    let picture = Texture.new(SIDE, SIDE, Number)
+    defer {
+        picture.destroy()
+        let [a, b, c] = move held
+        a.destroy()
+        b.destroy()
+        c.destroy()
+    }
+    var shown = [0u32; SIDE * SIDE]
+    var steps: Vec<Step> = []
+    var paints: Vec<Step> = []
+    var swaps = false
+    for turn in 0..TURNS {
+        if n.next(6) == 0 {
+            steps.clear()
+            for _ in 0..n.next(5) { steps.push(step_of(mut n, n.next(12) == 0)) }
+        }
+        if steps.len > 0 && n.next(8) == 0 {
+            let i = n.next(steps.len)
+            steps[i] = step_of(mut n, false)
+        }
+        if turn == 0 {
+            steps = [
+                Step { kind: 5, into: 0, from: 1, size: 3, by: 1 },
+                Step { kind: 5, into: 1, from: 2, size: 20000, by: 2 }
+            ]
+        }
+        if n.next(8) == 0 || turn == 0 {
+            paints.clear()
+            for _ in 0..n.next(6) { paints.push(step_of(mut n, false)) }
+        }
+        if n.next(20) == 0 { swaps = !swaps }
+        if n.next(40) == 0 { for _ in 0..500 { steps.push(step_of(mut n, false)) } }
+        let shift = if swaps { turn % 2 } else { 0 }
+        for s in steps {
+            let (into, from) = ((s.into + shift) % 3, (s.from + shift) % 3)
+            if s.kind == 0 {
+                let old = replace(mut held[into], Buffer.storage([s.by; LONG]))
+                old.destroy()
+                model[into] = [s.by; LONG]
+            } else if s.kind == 1 {
+                let count = min(s.size, LONG - 1)
+                held[into].write(list[s.by as usize..][..count], at: 1)
+                model[into][1..][..count].copy_from(list[s.by as usize..][..count])
+            } else if into != from {
+                let given = list[..s.size]
+                let by = [s.by * 2 + 1, turn as u32 / 50]
+                let [mut a, mut b, mut c] = mut held
+                match into * 3 + from {
+                    1 => run(mixed.with(mut a, given, b, by))
+                    2 => run(mixed.with(mut a, given, c, by))
+                    3 => run(mixed.with(mut b, given, a, by))
+                    5 => run(mixed.with(mut b, given, c, by))
+                    6 => run(mixed.with(mut c, given, a, by))
+                    _ => run(mixed.with(mut c, given, b, by))
+                }
+                for i in 0..LONG {
+                    let sum =
+                        given[i % s.size] +% model[from][(i * 7 + 1) % LONG] +% turn as u32 / 50
+                    model[into][i] = model[into][i] *% (s.by * 2 + 1) +% sum
+                }
+            }
+        }
+        draw_into(picture, None, |mut pass| {
+            for p in paints {
+                let left = p.size % SIDE
+                let from = left as f32 * 2.0 / SIDE as f32 - 1.0
+                let of = held[p.into]
+                pass.paint(part.with(from), counted.with(of, p.by), 4, shape: Strip)
+            }
+        })
+        for p in paints {
+            for y in 0..SIDE {
+                for x in p.size % SIDE..SIDE {
+                    shown[y * SIDE + x] = model[p.into][(p.by % 16) as usize] +% p.by
+                }
+            }
+        }
+        if n.next(9) == 0 || turn == 0 {
+            var got = [0u32; LONG]
+            for k in 0..3usize {
+                held[k].read(mut got)?
+                if got != model[k][..] {
+                    panic("turn {turn}, buffer {k}: {got:?} is not {model[k]:?}")
+                }
+            }
+            let seen = picture.read()?
+            for i in 0..SIDE * SIDE {
+                let b = seen[i * 4..][..4]
+                let one = u32.from_le_bytes([b[0], b[1], b[2], b[3]])
+                if one != shown[i] { panic("turn {turn}, place {i}: {one} is not {shown[i]}") }
+            }
+        } else {
+            wait(n.next(3))?
+        }
+    }
+    Out.println("the same")
+}

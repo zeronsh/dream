@@ -115,6 +115,11 @@ fn a_panic_on_the_card_is_told_when_nothing_is_read() {
 }
 
 #[test]
+fn turns_that_repeat_change_and_swap_leave_what_the_processor_counts() {
+    says("turns", "the same");
+}
+
+#[test]
 fn the_gpu_is_given_values_of_all_sizes() {
     says("given", "given");
 }

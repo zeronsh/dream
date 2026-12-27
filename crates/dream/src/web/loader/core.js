@@ -37,6 +37,7 @@ class Program {
   refit = null
   sizes = 0
   lay = null
+  at_leaving = null
 
   constructor(given) {
     this.canvas = given.canvas ?? null
@@ -97,12 +98,15 @@ class Program {
     this.drop(handle)
     return object
   }
+  grow(pages) {
+    if (this.see().u8.byteLength + pages * PAGE > MOST_MEMORY) throw new RangeError("the memory of the program is full")
+    return this.memory.grow(pages) * PAGE
+  }
   lend(bytes) {
     let at = Math.ceil(this.used / 16) * 16
     if (at + bytes > this.room_end) {
       const pages = Math.ceil(Math.max(bytes, 2 * (this.room_end - this.room), PAGE) / PAGE)
-      if (this.see().u8.byteLength + pages * PAGE > MOST_MEMORY) throw new RangeError("the memory of the program is full")
-      this.room = at = this.memory.grow(pages) * PAGE
+      this.room = at = this.grow(pages)
       this.room_end = at + pages * PAGE
     }
     this.used = at + bytes
@@ -196,6 +200,7 @@ class Program {
       } finally {
         runs = false
         this.back(room, used)
+        this.left_program()
       }
     }
   }
@@ -222,6 +227,14 @@ class Program {
     if (this.ended) return
     try {
       return work()
+    } catch (problem) {
+      this.ends(problem)
+    }
+  }
+  left_program() {
+    if (this.at_leaving === null) return
+    try {
+      this.at_leaving()
     } catch (problem) {
       this.ends(problem)
     }
@@ -255,6 +268,8 @@ class Program {
       this.exports.wake(ticket, value)
     } catch (problem) {
       this.ends(problem)
+    } finally {
+      this.left_program()
     }
   }
   ring = () => {
@@ -264,10 +279,12 @@ class Program {
       this.exports.resume()
     } catch (problem) {
       this.ends(problem)
+    } finally {
+      this.left_program()
     }
   }
   ring_at(moment) {
-    if (moment < 0 || moment >= this.due - 0.5) return
+    if (moment >= this.due - 0.5) return
     clearTimeout(this.timer)
     this.due = moment
     this.timer = setTimeout(this.ring, Math.min(MOST_WAIT, Math.max(0, Math.ceil(moment - performance.now()))))

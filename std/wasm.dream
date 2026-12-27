@@ -335,12 +335,10 @@ fn wait_for_page(time: u64) {
     if words.add(NESTED_WORD).load() != 0 {
         panic("a function that the page calls cannot wait: the page stands still below it")
     }
-    let at = if time == FOREVER {
-        -1.0
-    } else {
-        host_call<(), f64>("now@dream", ()) + time as f64 / MILLIS
+    if time != FOREVER {
+        let at = host_call<(), f64>("now@dream", ()) + time as f64 / MILLIS
+        host_call<(f64,), ()>("wake_at@dream", (at,))
     }
-    host_call<(f64,), ()>("wake_at@dream", (at,))
     let limit = words.add(LIMIT_WORD).load()
     let (current, tasks) = (words.add(CURRENT_WORD).load(), words.add(LOOP_WORD).load())
     words.add(LIMIT_WORD).store(words.add(FLOOR_WORD).load())

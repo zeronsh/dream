@@ -12,5 +12,6 @@ export async function start(options = {}) {
   d.attach(await instantiated(options.module ?? new URL("./NAME.wasm", import.meta.url), imports))
   const app = exported(d, { done: d.done, memory: d.memory })
   d.call(() => d.exports.start())
+  d.left_program()
   return app
 }
