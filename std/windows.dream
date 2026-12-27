@@ -1798,10 +1798,18 @@ fn read_with(fd: usize, at: usize, len: usize, place: usize) -> isize {
 }
 
 fn write_with(fd: usize, at: usize, len: usize, place: usize) -> isize {
-    var count = [0u32; 2]
-    let into = addr_of_mut(mut count)
-    let ok = windows_call("WriteFile@kernel32", [fd, at, min(len, LONGEST), into.address(), place])
-    if ok as i32 == 0 { last_error() } else { into.load()[0] as isize }
+    const MOST_REFUSALS: usize = 100
+    for _ in 0..MOST_REFUSALS {
+        var count = [0u32; 2]
+        let into = addr_of_mut(mut count)
+        let ok =
+            windows_call("WriteFile@kernel32", [fd, at, min(len, LONGEST), into.address(), place])
+        if ok as i32 == 0 { return last_error() }
+        let written = into.load()[0] as isize
+        if written != 0 || len == 0 { return written }
+        windows_call("Sleep@kernel32", [1])
+    }
+    0
 }
 
 @inline
