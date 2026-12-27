@@ -8,6 +8,7 @@ mod times;
 use cores::Cores;
 use parts::Part;
 use run::{Done, Round};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -71,9 +72,18 @@ fn wanted(args: impl Iterator<Item = String>) -> Result<Wanted, String> {
     Ok(w)
 }
 
+fn skipped_tests(done: &Done) -> BTreeSet<&String> {
+    done.skipped.values().flatten().filter(|t| done.part.tests.contains(t)).collect()
+}
+
 fn told(done: &Done) -> String {
     let how = done.how.as_ref().map_or_else(|why| format!("RED ({why})"), |_| "ok".into());
-    format!("{how:3} {:7.1} s on {} {:8.1} s of work  {} ({} tests)", done.took.lasted, done.took.cores, done.took.worked, done.part.name, done.part.tests.len())
+    let skipped = match skipped_tests(done).len() {
+        0 if done.skipped.is_empty() => String::new(),
+        0 => ", some of it SKIPPED".into(),
+        n => format!(", {n} SKIPPED"),
+    };
+    format!("{how:3} {:7.1} s on {} {:8.1} s of work  {} ({} tests{skipped})", done.took.lasted, done.took.cores, done.took.worked, done.part.name, done.part.tests.len())
 }
 
 fn round(w: Wanted) -> Result<bool, String> {
@@ -154,14 +164,18 @@ fn round(w: Wanted) -> Result<bool, String> {
         }
     }
     let (tests, ignored) = (done.iter().map(|d| d.part.tests.len()).sum::<usize>(), done.iter().map(|d| d.ignored).sum::<usize>());
-    let skipped: std::collections::BTreeSet<&String> = done.iter().flat_map(|d| &d.skipped).collect();
-    skipped.iter().for_each(|s| println!("SKIPPED {s}"));
+    let mut skipped: BTreeMap<&String, Vec<String>> = BTreeMap::new();
+    for (d, (why, tests)) in done.iter().flat_map(|d| d.skipped.iter().map(move |s| (d, s))) {
+        skipped.entry(why).or_default().extend(tests.iter().map(|t| format!("{} {t}", d.part.program.name)));
+    }
+    skipped.iter().for_each(|(why, tests)| println!("SKIPPED {why}{}", tests.iter().map(|t| format!("\n  {t}")).collect::<String>()));
+    let left = done.iter().filter(|d| d.how.is_ok()).map(|d| skipped_tests(d).len()).sum::<usize>();
     if !left_out.is_empty() {
         println!("LEFT OUT {} parts:\n  {}", left_out.len(), left_out.join("\n  "));
     }
     red.iter().for_each(|r| println!("{r}"));
     let worked: f64 = done.iter().map(|d| d.took.worked).sum();
-    println!("{} parts, {tests} tests: {} ok, {} red, {ignored} ignored; {lasted:.0} s on {} cores, {worked:.0} s of work", done.len(), tests - ignored - red.len(), red.len(), every.len());
+    println!("{} parts, {tests} tests: {} ok, {} red, {left} SKIPPED at least in part, {ignored} ignored; {lasted:.0} s on {} cores, {worked:.0} s of work", done.len(), tests - ignored - red.len() - left, red.len(), every.len());
     Ok(red.is_empty())
 }
 

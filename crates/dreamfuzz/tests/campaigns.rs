@@ -1,5 +1,8 @@
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 
+#[path = "../../dream/tests/common/skipped.rs"]
+mod told;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -88,6 +91,7 @@ fn valid_programs_print_what_the_reference_expects() {
 fn valid_programs_print_the_same_on_other_processors() {
     for machine in ["aarch64", "riscv64"] {
         if !Path::new("/proc/sys/fs/binfmt_misc").join(format!("qemu-{machine}")).exists() {
+            told::skipped(&format!("programs for {machine}"), "this system runs none for it (the package qemu-user-binfmt does)");
             continue;
         }
         let words = ["run", "valid", "40", "1", "4", "1200", machine, "0"];

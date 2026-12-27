@@ -185,7 +185,7 @@ fn a_crash_in_a_library_names_the_library() {
 #[test]
 fn c_and_rust_use_a_library_of_dream() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     let from = repository().join("tests/foreign/library");
     let rust = has("rustc");
@@ -209,7 +209,7 @@ fn c_and_rust_use_a_library_of_dream() {
 #[test]
 fn a_library_shows_c_the_bits_that_it_takes() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     par_map(4, 1, |i| {
         let dir = folder(&format!("marked-{i}"), &repository().join("tests/foreign/library"));
@@ -226,7 +226,7 @@ fn a_library_shows_c_the_bits_that_it_takes() {
 #[test]
 fn a_type_of_a_library_lives_between_the_calls_of_others() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     let from = repository().join("tests/foreign/library");
     let (rust, python) = (has("rustc"), has("python3"));
@@ -265,7 +265,7 @@ fn a_type_of_a_library_lives_between_the_calls_of_others() {
 #[test]
 fn a_panic_in_parallel_work_of_a_library_reaches_the_call_that_waits() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     let (from, python) = (repository().join("tests/foreign/library"), has("python3"));
     par_map(4, 1, |i| {
@@ -301,7 +301,7 @@ fn a_panic_in_parallel_work_of_a_library_reaches_the_call_that_waits() {
 #[test]
 fn a_library_takes_its_memory_from_its_host_and_gives_it_what_it_prints() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     let from = repository().join("tests/foreign/library");
     par_map(4, 1, |i| {
@@ -323,7 +323,7 @@ fn a_library_takes_its_memory_from_its_host_and_gives_it_what_it_prints() {
 #[test]
 fn a_panic_reaches_whoever_hears_the_output_in_one_piece() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     const LIBRARY: &str = "@trusted\n\nuse std.host.on_output\n\npub foreign fn output_to(tell: foreign fn(i32, [u8], usize)?) { on_output(tell) }\n\npub foreign fn at(xs: [i32], i: usize) -> i32 { xs[i] }\n\npub foreign fn own(n: i32) -> i32 { if n > 3 { panic(\"own {n}\") } else { n } }\n";
     const PROGRAM: &str = "#include <stdio.h>\n#include \"a.h\"\nstatic void tell(int32_t to, const uint8_t *text, size_t len) { printf(\"[%d %.*s]\", to, (int)len, text); fflush(stdout); }\nint main(int count, char **args) {\n    int32_t x[2] = {1, 2};\n    (void)args;\n    output_to(tell);\n    return count > 1 ? at(x, 2, 5) : own(6);\n}\n";
@@ -344,7 +344,7 @@ fn a_panic_reaches_whoever_hears_the_output_in_one_piece() {
 #[test]
 fn a_library_leaves_the_signals_of_its_host_alone() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     let from = repository().join("tests/foreign/library");
     par_map(4, 1, |i| {
@@ -366,7 +366,7 @@ fn a_library_leaves_the_signals_of_its_host_alone() {
 #[test]
 fn a_sum_that_does_not_fit_leaves_the_memory_of_the_host_as_it_was() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     let from = repository().join("tests/foreign/library");
     par_map(ALL_MODES.len(), 1, |i| {
@@ -385,7 +385,7 @@ fn a_sum_that_does_not_fit_leaves_the_memory_of_the_host_as_it_was() {
 #[test]
 fn a_host_that_goes_on_after_a_panic_sees_every_write_before_it() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     let from = repository().join("tests/foreign/library");
     par_map(2 * ALL_MODES.len(), 1, |i| {
@@ -405,7 +405,7 @@ fn a_host_that_goes_on_after_a_panic_sees_every_write_before_it() {
 #[test]
 fn programs_in_other_languages_run_the_scripts_of_quill() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     let from = repository().join("examples/quill");
     let nodes = [Path::new("/usr/include/node"), Path::new("/usr/local/include/node")].into_iter().find(|p| p.join("node_api.h").exists()).filter(|_| has("node"));
@@ -442,7 +442,7 @@ fn programs_in_other_languages_run_the_scripts_of_quill() {
 #[test]
 fn a_program_in_c_defines_what_is_weak_and_finds_the_sections() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     const LIBRARY: &str = "@trusted\n\n@weak\npub foreign let level: i32 = 3\n\n@section(\"registry\")\npub foreign let one: str = \"one\"\n\n@section(\"registry\")\npub foreign let two: str = \"two\"\n\npub foreign fn level_here() -> i32 { level().load() }\n\n@weak\npub foreign fn hook() -> i32 { 1 }\n";
     const PROGRAM: &str = "#include <stdint.h>\n#include <stdio.h>\nint32_t level_here(void);\nextern int32_t level;\nint32_t hook(void);\nstruct entry { const char *text; size_t len; };\nextern struct entry __start_registry[], __stop_registry[];\n#ifdef OWN\nint32_t level = 77;\nint32_t hook(void) { return 99; }\n#endif\nint main() {\n    printf(\"%d %d %d\", level, level_here(), hook());\n    for (struct entry *e = __start_registry; e < __stop_registry; e++) printf(\" %.*s\", (int)e->len, e->text);\n}\n";
@@ -466,7 +466,7 @@ fn a_program_in_c_defines_what_is_weak_and_finds_the_sections() {
 #[test]
 fn functions_run_when_a_library_is_loaded_and_unloaded() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     const LIBRARY: &str = "@trusted\n\nforeign let state: i32 = 1\n\n@at_load\nforeign fn begin() { state().store(state().load() + 10) }\n\n@at_load\nforeign fn begin_too() { state().store(state().load() * 2) }\n\n@at_unload\nforeign fn finish()\n    needs Out\n{\n    Out.println(\"goes with {state().load()}\")\n}\n\npub foreign fn seen() -> i32 { state().load() }\n";
     const PROGRAM: &str = "#include <stdio.h>\nint seen(void);\nint main() {\n    printf(\"%d\\n\", seen());\n    fflush(stdout);\n}\n";
@@ -515,7 +515,7 @@ fn a_symbol_that_one_system_asks_for_is_exported_there_only() {
 #[test]
 fn a_library_leaves_nothing_behind_when_it_is_unloaded() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     const LIBRARY: &str = "@trusted\n\nforeign let state: i32 = 1\n\n@at_unload\nforeign fn finish()\n    needs Out\n{\n    Out.println(\"goes with {state().load()}\")\n}\n\n@thread\nforeign let calls: i32 = 6\n\npub foreign fn call() -> i32 {\n    state().store(2)\n    calls().store(calls().load() + 1)\n    calls().load()\n}\n";
     const PROGRAM: &str = "#include <dlfcn.h>\n#include <pthread.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <unistd.h>\nstatic long pages(void) { long n = 0; char asked[64]; sprintf(asked, \"ps -o vsz= -p %d\", (int)getpid()); FILE *f = popen(asked, \"r\"); if (!f || fscanf(f, \"%ld\", &n) != 1) abort(); pclose(f); return n / 4; }\nstatic void *run(void *f) { if (((int (*)(void))f)() != 7 || ((int (*)(void))f)() != 8) abort(); return 0; }\nstatic void *go(void *calls) {\n    void *l = dlopen(\"./libu.so\", RTLD_NOW);\n    if (!l) { puts(dlerror()); abort(); }\n    for (int i = 0; calls && i < 3; i++) {\n        pthread_t t[6];\n        for (int k = 0; k < 6; k++) pthread_create(&t[k], 0, run, dlsym(l, \"call\"));\n        for (int k = 0; k < 6; k++) pthread_join(t[k], 0);\n    }\n    dlclose(l);\n    if (dlopen(\"./libu.so\", RTLD_NOW | RTLD_NOLOAD)) abort();\n    fflush(stdout);\n    return 0;\n}\nint main() {\n    pthread_t t;\n    pthread_create(&t, 0, go, 0);\n    pthread_join(t, 0);\n    go(0);\n    go(\"\");\n    long before = pages();\n    for (int i = 0; i < 5; i++) go(\"\");\n    if (pages() - before > 100000) abort();\n}\n";
@@ -535,7 +535,7 @@ fn a_library_leaves_nothing_behind_when_it_is_unloaded() {
 #[test]
 fn the_threads_of_a_library_that_is_unloaded_give_back_what_they_kept() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     const LIBRARY: &str = "@trusted\n\nuse std.cores.Cores\nuse std.lock.Lock\n\nfn peak() -> usize {\n    provide Alloc = Heap {}\n    var blocks: Vec<Vec<u8>> = []\n    for _ in 0..240 { blocks.push([7; 100000]) }\n    blocks.len\n}\n\npub foreign fn call() -> i32 {\n    provide Alloc = Heap {}\n    WORK\n}\n";
     const ON_THREADS: &str = "let numbers = (0..32usize).iter().collect()\n    var sum = 0usize\n    for n in numbers.par_map(|_| peak()) { sum += n }\n    sum as i32";
@@ -556,7 +556,7 @@ fn the_threads_of_a_library_that_is_unloaded_give_back_what_they_kept() {
 #[test]
 fn a_host_that_forks_calls_the_library_in_its_children() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     const LIBRARY: &str = "@trusted\n\nuse std.lock.Lock\nuse std.thread.par_workers\n\npub foreign type Tally { n: i32 }\n\npub foreign fn tally_new(n: i32) -> Tally { Tally { n } }\n\npub foreign fn tally_count(t: Tally) -> i32 { t.n }\n\npub foreign fn tally_free(move t: Tally) {}\n\npub foreign fn many() -> i32 {\n    provide Alloc = Heap {}\n    let numbers = (0..64usize).iter().collect()\n    var sum = 0usize\n    for n in numbers.par_map(|x| {\n        provide Alloc = Arena(1.kib)\n        let v: Vec<u8> = [1; 1000000]\n        v.len / 1000000 + x\n    }) { sum += n }\n    sum as i32\n}\n\npub foreign fn everyone() -> i32 {\n    provide Alloc = Heap {}\n    let sum = Lock.new(0i32)\n    par_workers(2, |_| { sum.change(|mut s| { s += 1 }) })\n    sum.read(|s| s)\n}\n";
     const PROGRAM: &str = "#include <pthread.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <sys/wait.h>\n#include <unistd.h>\nint many(void);\nint everyone(void);\nvoid *tally_new(int n);\nint tally_count(const void *t);\nvoid tally_free(void *t);\nstatic volatile int done;\nstatic int kind;\nstatic int objects(int count) {\n    int right = 1;\n    void *t[300];\n    for (int r = 0; r < count; r++) {\n        for (int i = 0; i < 300; i++) t[i] = tally_new(i);\n        for (int i = 0; i < 300; i++) { right &= tally_count(t[i]) == i; tally_free(t[i]); }\n    }\n    return right;\n}\nstatic void *busy(void *x) { while (!done) if (kind & 8) objects(1); else many(); return x; }\nint main(int n, char **given) {\n    int beside = atoi(given[1]), rounds = atoi(given[2]), wrong = 0;\n    kind = atoi(given[3]);\n    void *old = tally_new(77);\n    many();\n    int all = everyone();\n    pthread_t t[4];\n    for (int k = 0; k < beside; k++) pthread_create(&t[k], 0, busy, 0);\n    for (int r = 0; r < rounds; r++) {\n        pid_t c = fork();\n        if (!c) {\n            alarm(20);\n            int right = (!(kind & 1) || many() == 2080) && (!(kind & 2) || everyone() == all);\n            if (kind & 8) right &= tally_count(old) == 77 && objects(20) && tally_count(old) == 77;\n            if (kind & 4) exit(!right);\n            _exit(!right);\n        }\n        int s = 1;\n        if (c < 0 || waitpid(c, &s, 0) != c || s != 0) { wrong++; break; }\n    }\n    done = 1;\n    for (int k = 0; k < beside; k++) pthread_join(t[k], 0);\n    printf(\"%d\", wrong);\n}\n";
@@ -671,7 +671,7 @@ fn programs_and_libraries_for_riscv_linux_meet_c() {
 #[test]
 fn random_signatures_agree_with_c() {
     if !IS_MACOS && !has("gcc") || !has("clang") || !has("python3") {
-        return;
+        return skipped("the bits of other compilers", "this system lacks gcc, clang or python3");
     }
     let root = repository();
     let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("signatures");
@@ -835,7 +835,7 @@ fn a_test_reaches_the_services_that_its_program_reaches() {
         good(dream(&dir, &[&["build", "--accept-assume", &file, "-o", "program"], mode].concat()), name);
         let said = good(run("./program", &[], &dir), name);
         if said == "without\n" {
-            return;
+            return skipped(name, "this system has no GPU for it");
         }
         assert_eq!(said, "answered\n", "{name} {mode:?}");
         let o = dream(&dir, &[&["test", "--again", "--accept-assume", &file], mode].concat());
@@ -870,7 +870,7 @@ fn a_program_with_a_window_is_tested_without_a_screen() {
 #[test]
 fn objective_c_uses_classes_of_dream() {
     if !has("cc") {
-        return;
+        return skipped("libraries and programs with C", "this system has no cc");
     }
     let from = repository().join("tests/foreign/objects");
     par_map(4, 1, |i| {

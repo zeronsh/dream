@@ -62,7 +62,7 @@ fn programs_for_windows_carry_the_code_their_host_takes() {
 #[cfg(target_os = "linux")]
 fn samplers_are_pushed_before_they_are_used() {
     if !std::path::Path::new("/usr/include/vulkan/vk_layer.h").exists() {
-        return println!("SKIPPED: samplers: the headers of Vulkan are not here");
+        return shared::skipped("samplers", "the headers of Vulkan are not here");
     }
     let dir = folder("card-samplers", &repository().join("tests/foreign/linux"));
     let hand = repository().join("bench/frames/hand");

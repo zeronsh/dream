@@ -2,7 +2,7 @@ use crate::children::Running;
 use crate::cores::{self, Cores};
 use crate::parts::Part;
 use crate::times::{Times, Took};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -21,7 +21,7 @@ pub struct Done {
     pub took: Took,
     pub red: Vec<String>,
     pub ignored: usize,
-    pub skipped: BTreeSet<String>,
+    pub skipped: BTreeMap<String, BTreeSet<String>>,
     pub tests: Vec<(String, f64)>,
     pub log: PathBuf,
 }
@@ -69,6 +69,16 @@ pub fn read(said: &str, tests: &BTreeSet<String>) -> (BTreeSet<String>, usize, V
         }
     }
     (missing, ignored, times)
+}
+
+pub fn left_out(said: &str) -> BTreeMap<String, BTreeSet<String>> {
+    let mut all: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for line in said.lines() {
+        let Some(told) = line.strip_prefix("SKIPPED: ").or(line.starts_with("NOT MEASURED: ").then_some(line)) else { continue };
+        let (why, test) = told.strip_suffix(']').and_then(|t| t.rsplit_once(" [")).map_or((told, None), |(why, test)| (why, Some(test)));
+        all.entry(why.to_owned()).or_default().extend(test.map(str::to_owned));
+    }
+    all
 }
 
 pub struct Round<'a> {
@@ -154,7 +164,7 @@ fn finish(seat: &Seat, how: Result<(), String>, took: Took) -> Done {
     let (missing, ignored, tests) = read(&said, &seat.tests);
     let how = if how.is_ok() && !missing.is_empty() { Err(format!("ended without {} of its tests", missing.len())) } else { how };
     let red = if how.is_ok() { vec![] } else { missing.into_iter().collect() };
-    let skipped = said.lines().filter_map(|l| l.strip_prefix("SKIPPED: ").or(l.starts_with("NOT MEASURED: ").then_some(l))).map(str::to_owned).collect();
+    let skipped = left_out(&said);
     Done { part: seat.part.clone(), how, took, red, ignored, skipped, tests, log: seat.log.clone() }
 }
 
@@ -183,5 +193,8 @@ mod tests {
         assert_eq!((red.into_iter().collect::<Vec<_>>(), ignored), (vec!["d".to_owned()], 1));
         assert_eq!(times, [("a".to_owned(), 1.25), ("b::c".to_owned(), 0.001)]);
         assert_eq!(read("test a ... ok\n", &tests).0.len(), 3);
+        let said = "\nSKIPPED: programs for ARM: there is no emulator [a]\ntest a ... ok\nSKIPPED: programs for ARM: there is no emulator [b::c]\nSKIPPED: a run: too old\n";
+        let told: Vec<(String, Vec<String>)> = left_out(said).into_iter().map(|(why, tests)| (why, tests.into_iter().collect())).collect();
+        assert_eq!(told, [("a run: too old".to_owned(), vec![]), ("programs for ARM: there is no emulator".to_owned(), vec!["a".to_owned(), "b::c".to_owned()])]);
     }
 }

@@ -1,4 +1,8 @@
 #![allow(dead_code)]
+#[path = "../../../dream/tests/common/skipped.rs"]
+mod told;
+pub use told::skipped;
+
 use dream_gpu::{Access, Code, Input, Interface, Ready, Stage, Target, Tongue, Vulkan, ready};
 use dream_interp::diff::{Campaign, Native};
 use dream_interp::fuzz::{self, Case, Family};

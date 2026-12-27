@@ -242,7 +242,7 @@ fn a_walk_through_a_grid_asks_once_a_turn_and_ends_with_its_answer() {
 fn groups_do_in_a_browser_what_they_do_on_a_processor() {
     let chrome = std::env::var("DREAM_CHROME").unwrap_or("google-chrome".into());
     if Command::new(&chrome).arg("--version").output().is_err() {
-        return eprintln!("no {chrome} here, and DREAM_CHROME names no other");
+        return foreign::skipped("groups in a browser", &format!("there is no {chrome} here, and DREAM_CHROME names no other"));
     }
     let (first, count) = (setting("GROUPS_FIRST", 0), setting("GROUPS_COUNT", 6 * ON_A_PAGE));
     for i in 0..count.div_ceil(ON_A_PAGE) {

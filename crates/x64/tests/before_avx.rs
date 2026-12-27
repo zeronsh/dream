@@ -1,5 +1,8 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
+#[path = "../../dream/tests/common/skipped.rs"]
+mod told;
+
 use dream_x64::shape::{G, Order, shape};
 use dream_x64::*;
 
@@ -120,14 +123,14 @@ fn agree(what: &str, one_number: Option<(Reg, usize)>, all: &[State], wrong: &mu
 fn an_instruction_does_the_same_in_its_old_form() {
     use vop::*;
     if !std::arch::is_x86_feature_detected!("avx2") {
-        return;
+        return told::skipped("the old forms of instructions", "this processor lacks AVX2");
     }
     let all = states();
     let rewritten = [VPBROADCASTB, VPBROADCASTW, VPBROADCASTD, VPBROADCASTQ, VBROADCASTSS, VPERMILPS, VPERMILPD, VPBLENDD];
     let behind_a_question = [VPCLMULQDQ, VAESENC, VAESENCLAST, VAESDEC, VAESDECLAST];
     let lacks_galois_fields = !std::arch::is_x86_feature_detected!("gfni");
     if lacks_galois_fields {
-        println!("SKIPPED: the old form of {}: this processor lacks GFNI", VGF2P8AFFINEQB.name().unwrap());
+        told::skipped(&format!("the old form of {}", VGF2P8AFFINEQB.name().unwrap()), "this processor lacks GFNI");
     }
     let (mut seen, mut wrong) = (0, vec![]);
     for o in Vop::ALL.iter().copied().filter(|o| !(lacks_galois_fields && *o == VGF2P8AFFINEQB)) {

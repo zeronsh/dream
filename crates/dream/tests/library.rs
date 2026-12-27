@@ -1,3 +1,6 @@
+#[path = "common/skipped.rs"]
+mod told;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -344,7 +347,7 @@ fn a_compiler_in_a_folder_that_cannot_be_written_keeps_its_image_elsewhere() {
     let closes = |folder: &str, mode: &str| assert!(Command::new("chmod").arg(mode).arg(at.dir.join(folder)).status().unwrap().success());
     closes("bin", "a-w");
     if std::fs::File::create(at.dir.join("bin/probe")).is_ok() {
-        return println!("skipped: this user may write everywhere");
+        return told::skipped("a folder that cannot be written", "this user may write everywhere");
     }
     let first = at.builds("", false);
     assert!(comes(|| at.dir.join("cache/dream/std").is_file()));

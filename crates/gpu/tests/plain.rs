@@ -22,7 +22,7 @@ fn setting(name: &str, default: u64) -> u64 {
 fn compiler() -> Option<&'static str> {
     let own = ["clang++", "g++"].into_iter().find(|c| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success()));
     if own.is_none() {
-        eprintln!("SKIPPED: the text for Metal as a plain program: there is no C++ compiler on this system");
+        common::skipped("the text for Metal as a plain program", "there is no C++ compiler on this system");
     }
     own.filter(|_| cfg!(all(target_os = "linux", target_arch = "x86_64")))
 }

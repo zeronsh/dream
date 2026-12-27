@@ -146,7 +146,7 @@ fn the_newest_x86_64_takes_the_ways_of_its_hardware() {
     let program = build("x86_64-linux", "newest");
     let count = |args: &[&str]| instructions::counted(|| assert!(Command::new(&program).args(args).stdout(std::process::Stdio::null()).status().unwrap().success())).1;
     if count(&["crc32", "1", SIZE]).is_none() {
-        return;
+        return skipped::skipped("the ways of the hardware on the newest x86-64", "this system lets nobody count instructions");
     }
     judge("the newest x86-64", false, |r| r.on_the_newest, |args| count(args).unwrap());
 }

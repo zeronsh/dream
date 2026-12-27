@@ -193,8 +193,7 @@ fn programs_run_on_a_device() {
 fn libraries_run_on_a_device() {
     let Some(device) = Device::given("library") else { return };
     let Ok(tools) = std::env::var("DREAM_NDK") else {
-        eprintln!("skipped: DREAM_NDK is not the folder with the clang of the NDK");
-        return;
+        return skipped("libraries on a device", "DREAM_NDK is not the folder with the clang of the NDK");
     };
     let dir = folder("library-on-a-device", &repository().join("tests/foreign/library"));
     for (target, machine) in device.runs() {
@@ -214,8 +213,7 @@ fn libraries_run_on_a_device() {
 fn java_loads_a_library_on_a_device() {
     let Some(device) = Device::given("java") else { return };
     let Ok(tools) = std::env::var("DREAM_ANDROID_TOOLS") else {
-        eprintln!("skipped: DREAM_ANDROID_TOOLS is not the folder with the d8 of the SDK");
-        return;
+        return skipped("Java on a device", "DREAM_ANDROID_TOOLS is not the folder with the d8 of the SDK");
     };
     let dir = folder("java-on-a-device", &repository().join("tests/foreign/android/host"));
     good(run("javac", &["--release", "11", "Host.java"], &dir), "Host.java");

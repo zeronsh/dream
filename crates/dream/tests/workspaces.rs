@@ -2,6 +2,8 @@
 mod places;
 #[path = "common/states.rs"]
 mod states;
+#[path = "common/skipped.rs"]
+mod told;
 
 use places::{address_of, whole};
 use states::wait_for_new_states;
@@ -248,7 +250,7 @@ fn closed(folder: &Path) -> std::fs::File {
 fn nobody_may_read(folder: &Path) -> bool {
     let is_so = std::fs::read_dir(folder).is_err();
     if !is_so {
-        println!("SKIPPED: folders that nobody may read: this user may read all");
+        told::skipped("folders that nobody may read", "this user may read all");
     }
     is_so
 }

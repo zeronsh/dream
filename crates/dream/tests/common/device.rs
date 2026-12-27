@@ -2,6 +2,9 @@
 use std::path::Path;
 use std::process::Command;
 
+#[path = "skipped.rs"]
+mod told;
+
 pub const TARGETS: [(&str, u16); 2] = [("--target=x86_64-android", 62), ("--target=aarch64-android", 183)];
 
 pub struct Device {
@@ -12,7 +15,7 @@ pub struct Device {
 impl Device {
     pub fn given(name: &str) -> Option<Device> {
         let Ok(serial) = std::env::var("DREAM_ANDROID") else {
-            eprintln!("skipped: DREAM_ANDROID does not name a device that `adb devices` lists");
+            told::skipped("programs on a device", "DREAM_ANDROID does not name a device that `adb devices` lists");
             return None;
         };
         let device = Device { serial, folder: format!("/data/local/tmp/dream-{name}") };

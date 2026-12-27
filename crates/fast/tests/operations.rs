@@ -1,6 +1,8 @@
 #![cfg(any(all(target_arch = "x86_64", target_os = "freebsd"), all(any(target_arch = "x86_64", target_arch = "riscv64"), target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
 
 mod common;
+#[path = "../../dream/tests/common/skipped.rs"]
+mod told;
 use common::{agree, agree_on_all, valid};
 use dream_interp::rng::Rng;
 use dream_ir::verify;
@@ -330,7 +332,7 @@ fn lanes() {
 #[test]
 fn digests() {
     if !dream_interp::fuzz::machine_digests() {
-        return;
+        return told::skipped("digests", "this processor has no instructions for them");
     }
     check("digests", 20, |go| {
         for ty in types() {
@@ -350,7 +352,7 @@ fn digests() {
 #[test]
 fn digests_among_more_values_than_registers() {
     if !dream_interp::fuzz::machine_digests() {
-        return;
+        return told::skipped("digests", "this processor has no instructions for them");
     }
     let ty = Type::I64.vec(4);
     for &op in DigestOp::ALL.iter().filter(|op| dream_interp::fuzz::machine_knows(**op, ty)) {

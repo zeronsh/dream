@@ -1,5 +1,4 @@
 mod common;
-use std::io::Write;
 use common::{Programs, Engine, can_run, elements_fill_words, has_floats, run_on, singled, tamed, Way};
 use dream_gpu::{Code, Target, Tongue, Vulkan};
 use dream_interp::diff::{Campaign, check_native};
@@ -46,7 +45,7 @@ fn check(which: Engine, c: &Case, way: Way) -> Result<(), String> {
 fn has_card(which: Engine) -> bool {
     let has = common::has_card(which);
     if !has {
-        _ = std::io::stderr().write_all(format!("\nSKIPPED: programs for the GPU by {which:?}: it is not on this system\n").as_bytes());
+        common::skipped(&format!("programs for the GPU by {which:?}"), "it is not on this system");
     }
     has
 }

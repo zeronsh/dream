@@ -1,8 +1,11 @@
 mod common;
+#[path = "common/skipped.rs"]
+mod told;
 
 use dream_base::par::par_map;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use told::skipped;
 
 const MODES: [&[&str]; 2] = [&[], &["-O"]];
 
@@ -45,14 +48,17 @@ fn agree(folder: &str, target: &str) {
 #[test]
 fn assembly_of_x64_does_what_it_says() {
     if cfg!(target_arch = "x86_64") {
-        agree("x64", HERE);
+        return agree("x64", HERE);
     }
+    skipped("assembly of x86-64", "this processor is another");
 }
 
 #[test]
 fn assembly_of_arm_does_what_it_says() {
     if cfg!(target_arch = "aarch64") || Path::new("/proc/sys/fs/binfmt_misc/qemu-aarch64").exists() {
         agree("arm64", if cfg!(target_os = "macos") { "--target=aarch64-macos" } else { "--target=aarch64-linux" });
+    } else {
+        skipped("assembly of ARM", "this system runs no programs for ARM (the package qemu-user-binfmt does)");
     }
 }
 
@@ -60,6 +66,8 @@ fn assembly_of_arm_does_what_it_says() {
 fn assembly_of_riscv_does_what_it_says() {
     if cfg!(target_arch = "riscv64") || Path::new("/proc/sys/fs/binfmt_misc/qemu-riscv64").exists() {
         agree("riscv64", "--target=riscv64-linux");
+    } else {
+        skipped("assembly of RISC-V", "this system runs no programs for RISC-V (the package qemu-user-binfmt does)");
     }
 }
 
@@ -78,6 +86,9 @@ fn what_would_break_the_code_around_is_refused() {
 #[test]
 fn newer_instructions_are_refused_before_avx_and_accepted_behind_a_question() {
     let runs_here = cfg!(all(target_arch = "x86_64", any(target_os = "linux", windows))) || Path::new("/proc/sys/fs/binfmt_misc/qemu-x86_64").exists();
+    if !runs_here {
+        skipped("runs of newer instructions", "this system runs no programs for x86-64");
+    }
     let all = cases("before_avx");
     par_map(all.len() * 2, 1, |i| {
         let (source, mode) = (&all[i / 2], MODES[i % 2]);

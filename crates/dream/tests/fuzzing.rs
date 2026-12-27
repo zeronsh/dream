@@ -1,5 +1,8 @@
 #![cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos", windows))]
 
+#[path = "common/skipped.rs"]
+mod told;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -146,7 +149,7 @@ fn a_program_for_windows_starts_itself_again_for_its_cases() {
         c
     };
     if wine().args(["cmd", "/c", "exit"]).output().is_err() {
-        return;
+        return told::skipped("cases of a program for Windows", "this system has no wine");
     }
     let world = "use std.sim\n\ntest \"worlds\" {\n    sim.each_seed(200, |w| { expect w.roll(50) != 7 })\n}\n";
     std::fs::write(dir.join("worlds.dream"), world).unwrap();
@@ -200,7 +203,7 @@ fn no_more_tests_and_cases_run_at_once_than_asked_for() {
         assert!(passed && said.contains("passed, 0 failed"), "{args:?}: {said}");
     }
     if std::thread::available_parallelism().is_ok_and(|n| n.get() == 1) {
-        return println!("SKIPPED: two cases at once: there is one core");
+        return told::skipped("two cases at once", "there is one core");
     }
     let (said, passed) = ran(&dir, &["test", "-j", "2", "--fuzz=5", "alone.dream"]);
     assert!(!passed && said.contains("a number"), "two at once are not seen: {said}");

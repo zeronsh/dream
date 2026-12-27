@@ -1,6 +1,8 @@
 #![cfg(all(target_arch = "x86_64", any(target_os = "linux", target_os = "freebsd")))]
 
 mod common;
+#[path = "../../dream/tests/common/skipped.rs"]
+mod told;
 use common::{compile_all, execute_on, run_code, runnable};
 use dream_fast::jit::Edge;
 use dream_codegen::{Ctx, estimate_loops};
@@ -32,7 +34,11 @@ fn disassembly(name: &str, bytes: &[u8]) -> Option<String> {
     std::fs::write(&path, bytes).unwrap();
     let out = Command::new("objdump").args(["-D", "-b", "binary", "-m", "i386:x86-64", "-M", "intel", "--no-show-raw-insn"]).arg(&path).output();
     std::fs::remove_file(&path).unwrap();
-    out.ok().map(|o| String::from_utf8(o.stdout).unwrap())
+    let Ok(out) = out else {
+        told::skipped("the reading of machine code", "this system has no objdump");
+        return None;
+    };
+    Some(String::from_utf8(out.stdout).unwrap())
 }
 
 fn wide_operations() -> Module {
@@ -624,7 +630,7 @@ fn digests_beside_more_vectors_than_registers_below_16() {
             }
         }
         if !Features::of_this_machine().has(needed) {
-            println!("SKIPPED: the run of {op} of {ty}: this processor lacks {}", needed.name());
+            told::skipped(&format!("the run of {op} of {ty}"), &format!("this processor lacks {}", needed.name()));
             continue;
         }
         common::agree(m.clone(), id, (0..1600u32).map(|k| (k * k * 37 >> 3) as u8).collect()).unwrap_or_else(|e| panic!("{op}: {e}"));
