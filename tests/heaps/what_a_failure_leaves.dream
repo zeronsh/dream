@@ -1,0 +1,118 @@
+use std.task.{Cancelled, TaskIo}
+use std.time.millis
+
+struct Stop {}
+
+fn make(n: usize) -> Vec<String>
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..n { all.push("number {i} of a list".to_string()) }
+    all
+}
+
+fn bytes(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var all: Vec<u8> = []
+    for i in 0..n { all.push(i as u8) }
+    all
+}
+
+test "one of many fails: map_or_drop" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    let numbers = [1usize, 2, 3, 4, 5, 6]
+    for bad in 0..8usize {
+        for limit in 1..7usize {
+            let made = try Io.map(numbers, limit, |i| {
+                if i % 2 == 0 { Io.yield()? }
+                if i == bad { fail Stop {} }
+                make(i)
+            })
+            if made is Ok(all) {
+                expect bad == 0 || bad == 7
+                for i in 0..6usize {
+                    expect all[i].len == i + 1 && all[i][i] == "number {i} of a list"
+                }
+            } else {
+                expect bad > 0 && bad < 7
+            }
+        }
+    }
+}
+
+fn all_of(numbers: [usize], bad: usize) -> usize
+    needs Alloc, Io
+    fails Cancelled, Stop
+{
+    let all = Io.map(numbers, 2, |i| {
+        if i == bad { fail Stop {} }
+        Io.sleep(millis(1))?
+        bytes(i)
+    })?
+    all.iter().map(|x| x.len).sum()
+}
+
+test "a failure among many is passed on" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    expect all_of([1, 2, 3], 9)? == 6
+    expect (try all_of([1, 2, 3], 2)) is Err(_)
+    expect (try all_of([1, 2, 3], 3)) is Err(_)
+}
+
+test "a task fails when the body is done: scope_or_drop" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    for fails_late in [false, true] {
+        let made = try Io.scope(|mut tasks| {
+            tasks.spawn(|| {
+                Io.sleep(millis(1))?
+                if fails_late { fail Stop {} }
+            })
+            make(3)
+        })
+        expect (made is Ok(_)) != fails_late
+        if made is Ok(all) { expect all[2] == "number 2 of a list" }
+    }
+}
+
+test "the body of a scope fails" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    for bad in [false, true] {
+        let made = try Io.scope(|mut tasks| {
+            tasks.spawn(|| Io.sleep(millis(1))?)
+            let some = bytes(9)
+            if bad { fail Stop {} }
+            some
+        })
+        expect (made is Ok(_)) != bad
+    }
+}
+
+test "what many and a scope make within others" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    let r = try Io.scope(|mut tasks| {
+        tasks.spawn(|| { Io.sleep(millis(3))?; fail Stop {} })
+        let lists = Io.map([1usize, 2, 3], 3, |i| make(i))?
+        Io.scope(|mut inner| {
+            inner.spawn(|| Io.yield()?)
+            lists.iter().map(|l| l.len).sum() + make(2).len
+        })?
+    })
+    expect r is Err(_)
+}
+
+test "texts of others are left alone" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    let kept = make(4)
+    let r = try Io.map([0usize, 1, 2, 3], 2, |i| { if i == 3 { fail Stop {} }; kept[i][..] })
+    expect r is Err(_)
+    let s = try Io.scope(|mut tasks| { tasks.spawn(|| { fail Stop {} }); kept[..] })
+    expect s is Err(_)
+    expect kept[2] == "number 2 of a list"
+}

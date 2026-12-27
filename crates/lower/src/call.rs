@@ -88,7 +88,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn drops_what_loses(&mut self, e: ExprId, method: DefId, l: Lay) -> Option<DefId> {
         let lang = self.cx.lang;
-        let to = [(lang.io_race, lang.race_and_drop), (lang.io_both, lang.both_or_drop), (lang.io_race_each, lang.race_each_and_drop)].into_iter().find(|x| x.0 == method)?.1;
+        let to = [(lang.io_race, lang.race_and_drop), (lang.io_both, lang.both_or_drop), (lang.io_race_each, lang.race_each_and_drop), (lang.io_map, lang.map_or_drop), (lang.io_scope, lang.scope_or_drop)].into_iter().find(|x| x.0 == method)?.1;
         (to.is_some() && self.frees_here() && self.cx.owns_in_place(l.ty) && !self.is_seen_by_a_pointer(e) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.hands_ours_out(e))).then_some(to)
     }
     fn type_arguments(&mut self, def: DefId, args: Tys) -> Tys {

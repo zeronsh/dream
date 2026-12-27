@@ -363,8 +363,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let homes = self.homes_here();
-        let key = if let ExprKind::Closure(id) = self.kind(e) { self.body().closures[id].body } else { e };
+        let closure = if let ExprKind::Closure(id) = self.kind(e) { Some(id) } else { None };
+        let key = closure.map_or(e, |id| self.body().closures[id].body);
         for (_, l) in homes.iter().flat_map(|h| h.given_up()).filter(|g| g.0 == key) {
+            if closure.is_some_and(|id| homes.iter().any(|h| h.is_used_up_by_a_task(id, *l) && !h.is_captured_from_elsewhere(id, *l)) && self.gets_our_alloc(id)) {
+                continue;
+            }
             let (name, ty) = (self.body().locals[*l].name, self.body().locals[*l].ty);
             let ty = self.mono(ty);
             if matches!(ty.kind(), TyKind::Closure(d, ..) if d.is_some()) && self.cx.owns_in_place(ty) {
@@ -373,6 +377,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             self.tell_kept(self.body().exprs[e].span, &format!("`{name}`"), ty);
         }
+    }
+    fn gets_our_alloc(&self, id: ClosureId) -> bool {
+        let f = &self.frames[self.fr];
+        let service = self.cx.alloc_service();
+        self.current_alloc().is_some_and(|ours| self.cx.takes_single_values_back(ours) && self.cx.closure_services(f.def, id.0, f.args).contains(&(service, ours)))
     }
     pub fn tell_what_a_closure_puts(&mut self, e: ExprId, l: LocalId, ty: Ty) {
         let f = &self.frames[self.fr];
@@ -430,7 +439,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let local = &self.body().locals[l];
         let is_left = matches!(local.kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && self.homes_here().as_ref().as_ref().is_none_or(|h| h.is_left(l));
         if is_left {
-            self.tell_closure(l, if may_run_later { "it goes into a call that may run it later: a thread, a task, a handler or a function that is not known" } else { "a closure gives back what it owns when it lies in a variable of its own" });
+            self.tell_closure(l, if may_run_later { "it goes into a call that may run it later: a thread, a task, a handler or a function that is not known. Where that is a thread or a task, write the closure in the call itself, as in `Io.spawn(move || ..)`: then it is given back when that is over" } else { "a closure gives back what it owns when it lies in a variable of its own" });
         }
     }
     pub fn tell_closure(&mut self, l: LocalId, why: &str) {

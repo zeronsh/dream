@@ -221,6 +221,9 @@ impl Homes {
     pub fn stays_until_over(&self, c: ClosureId) -> impl Iterator<Item = LocalId> + '_ {
         self.until_over.iter().filter(move |u| u.0 == c && !u.2).map(|u| u.1)
     }
+    pub fn is_used_up_by_a_task(&self, c: ClosureId, l: LocalId) -> bool {
+        self.until_over.contains(&(c, l, true))
+    }
     pub fn given_up(&self) -> impl Iterator<Item = &(ExprId, LocalId)> {
         self.given_up.iter()
     }

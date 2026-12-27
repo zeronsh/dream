@@ -1,5 +1,5 @@
 use std.memory.lent
-use std.task.Cancelled
+use std.task.{Cancelled, Tasks}
 use std.intrinsics.{
     addr_of, align_of, call_code, dispose, fn_addr, int_to_ptr, size_of, slice_ptr, stack_need
 }
@@ -174,3 +174,57 @@ pub fn race_each_and_drop<T, U, E>(items: [T], body: fn(T) -> U fails E) -> U
 fn drops<T>(move all: Vec<T>)
     needs Alloc
 {}
+
+@lang("map_or_drop")
+@internal
+@raw
+@overlapping
+pub fn map_or_drop<T, U, E>(items: [T], limit: usize, body: fn(T) -> U fails E) -> Vec<U>
+    needs Io, Alloc
+    requires limit > 0
+    fails E, Cancelled
+{
+    var found: Vec<Option<U>> = Vec.with_capacity(items.len)
+    for _ in 0..items.len { found.push(None) }
+    let (at, count) = (slice_ptr(found), found.len)
+    let done = try Io.each((0..count).iter(), limit, |i| {
+        if i < count { at.add(i).store(Some(body(items[i])?)) }
+    })
+    let results = all_of(move found)
+    match move done {
+        Ok(_) => results
+        Err(e) => {
+            drops(move results)
+            fail e
+        }
+    }
+}
+
+fn all_of<U>(move found: Vec<Option<U>>) -> Vec<U>
+    needs Alloc
+{
+    var results: Vec<U> = Vec.with_capacity(found.len)
+    for x in move found {
+        if (move x) is Some(v) { results.push(move v) }
+    }
+    results
+}
+
+enum Stopped { Here }
+
+@lang("scope_or_drop")
+@internal
+pub fn scope_or_drop<T, E, F>(body: once fn(mut Tasks<E>) -> T fails F) -> T
+    needs Io, Alloc
+    fails E, F
+{
+    var made: Option<Result<T, F>> = None
+    Io.scope(|mut tasks| {
+        made = Some(try body(mut tasks))
+        if made is Some(Err(_)) { fail Stopped.Here }
+    }) catch {
+        Stopped.Here => {}
+        e => fail e
+    }
+    (move made).unwrap()?
+}

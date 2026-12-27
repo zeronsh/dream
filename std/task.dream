@@ -2760,6 +2760,7 @@ pub service Io {
             Err(e) => fail e
         }
     }
+    @lang("Io.scope")
     fn scope<T, E, F>(body: once fn(mut Tasks<E>) -> T fails F) -> T
         fails E, F
     {
@@ -2861,6 +2862,7 @@ pub service Io {
         if slot.load() is Some(e) { fail e }
         stop_if_cancelled()?
     }
+    @lang("Io.map")
     @overlapping
     fn map<T, U, E>(items: [T], limit: usize, body: fn(T) -> U fails E) -> Vec<U>
         needs Alloc

@@ -105,6 +105,27 @@ class Received:
         x = self.name('x')
         return '|| {\n' + r.choice([before + fails + value, fails + before + value, f'let {x} = {value}\n{before}{fails}{x}']) + '\n}'
 
+    def many(self, c):
+        r, look, v = self.r, self.look, self.name('v')
+        x = self.name('x')
+        stop = f'if noise(5) == 0 {{ fail Cancelled {{}} }}\n'
+        if r.random() < .5:
+            waits = r.choice(['', 'Io.yield()?\n', 'if noise(3) == 0 { Io.sleep(millis(1))? }\n'])
+            value = r.choice([f'{self.make}(k + i)', f'{self.make}(k + i)', f'({c}.receive() else {{ None }}) else {{ {self.make}(i) }}'])
+            whole = f'Io.map([1usize, 2, 3, 4], {r.randint(1, 5)}, |i| {{ {waits}{stop}{value} }})'
+            use = f'for {x} in {v} {{ _ = {look}({x}) }}'
+        else:
+            late = r.choice(['', 'Io.yield()?\n', 'Io.sleep(millis(1))?\n'])
+            own = r.choice(['', stop, f'Io.yield()?\n{stop}'])
+            whole = f'Io.scope(|mut some| {{ some.spawn(|| {{ {late}{stop} }})\nlet {x} = {self.make}(k + 2)\n{own}{x} }})'
+            use = f'_ = {look}({v})'
+        return r.choice([
+            f'let {v} = {whole}?\n{use}',
+            f'let {v} = {whole} else {{ return }}\n{use}',
+            f'if (try {whole}) is Ok({v}) {{ {use} }}',
+            f'_ = try {whole}',
+        ])
+
     def raced(self, c):
         r, look, v = self.r, self.look, self.name('v')
         may_fail = r.random() < .6
@@ -128,8 +149,8 @@ class Received:
     def some(self, c):
         r, look = self.r, self.look
         v, t = self.name('v'), self.name('t')
-        if r.random() < .5:
-            return self.raced(c)
+        if r.random() < .6:
+            return self.raced(c) if r.random() < .5 else self.many(c)
         return r.choice([
             f'if {c}.receive()? is Some({v}) {{ _ = other_sum.add({look}({v})) }}',
             f'for _ in 0..2usize {{ let {v} = {c}.receive()? else {{ return }}\nif {look}({v}) % 3 == 0 {{ return }}\n_ = other_sum.add({look}({v})) }}',
