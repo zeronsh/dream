@@ -835,7 +835,8 @@ fn stands_alone(sig: Option<&FnSig>, at: usize) -> Option<Ty> {
     let q = sig.params.get(at)?;
     let TyKind::Param(own, _) = q.ty.kind() else { return None };
     let names_it = |t: Ty| t.any(&mut |t| matches!(t.kind(), TyKind::Param(i, _) if i == own));
-    let mut around = std::iter::once(sig.ret).chain(sig.fails.iter().chain(&sig.needs).copied()).chain(sig.params.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, q)| q.ty));
+    let callbacks = sig.generics.params.iter().filter_map(|q| if let GenericKind::Implicit(t) = q.kind { Some(t) } else { None });
+    let mut around = std::iter::once(sig.ret).chain(sig.fails.iter().chain(&sig.needs).copied()).chain(sig.params.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, q)| q.ty)).chain(callbacks);
     let is_type = own >= sig.generics.parent_count && matches!(sig.generics.params.get(own as usize).map(|q| q.kind), Some(GenericKind::Type));
     (q.mode == Mode::Mut && is_type && !around.any(names_it)).then_some(q.ty)
 }

@@ -1,0 +1,69 @@
+use std.alloc.Arena
+
+trait Parse {
+    fn parse(text: str) -> Self
+        needs Alloc
+    fn sum(self) -> i64
+}
+
+fn fill<T>(mut t: T, f: fn(mut T)) { f(mut t) }
+fn put<T>(mut t: T, f: fn() -> T) { t = f() }
+fn named<T, F: move fn(mut T)>(mut t: T, move f: F) { f(mut t) }
+fn both<T>(mut t: T, n: usize, f: fn(usize) -> T?) { t = f(n) else { return } }
+
+fn w1<T: Parse>(mut v: T, given: str)
+    needs Alloc
+{
+    provide Alloc = Arena(4.kib)
+    fill(mut v, |mut q| { q = T.parse(given) })
+}
+
+fn w2<T: Parse>(mut v: T, given: str)
+    needs Alloc
+{
+    provide Alloc = Arena(4.kib)
+    put(mut v, || T.parse(given))
+}
+
+fn w3(mut v: String, given: str)
+    needs Alloc
+{
+    provide Alloc = Arena(4.kib)
+    fill(mut v, |mut q| { q = given.to_string() })
+}
+
+fn w4(given: str) -> usize
+    needs Alloc
+{
+    var v = "".to_string()
+    if given.len > 3 {
+        provide Alloc = Arena(4.kib)
+        put(mut v, || given.to_string())
+    }
+    v.len
+}
+
+fn w5<T: Parse>(given: str) -> i64
+    needs Alloc
+{
+    var v = T.parse(given)
+    if given.len > 3 {
+        provide Alloc = Arena(4.kib)
+        fill(mut v, |mut q| { q = T.parse(given) })
+    }
+    v.sum()
+}
+
+fn w6(mut v: Vec<String>, given: str)
+    needs Alloc
+{
+    provide Alloc = Arena(4.kib)
+    named(mut v, move |mut q| { q = [given.to_string()] })
+}
+
+fn w7(mut v: String, given: str)
+    needs Alloc
+{
+    provide Alloc = Arena(4.kib)
+    both(mut v, 3, |n| Some("{given} {n}"))
+}

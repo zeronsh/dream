@@ -1,0 +1,70 @@
+error[E0505]: this stores memory of this `provide` block in `v`, which the caller keeps
+  --> tests/fail/a_callback_fills_an_open_type_below_a_provide.dream:18:5
+   |
+17 |     provide Alloc = Arena(4.kib)
+   |                     ------------ freed when this block ends
+18 |     fill(mut v, |mut q| { q = T.parse(given) })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `v` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `v`, which the caller keeps
+  --> tests/fail/a_callback_fills_an_open_type_below_a_provide.dream:25:5
+   |
+24 |     provide Alloc = Arena(4.kib)
+   |                     ------------ freed when this block ends
+25 |     put(mut v, || T.parse(given))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `v` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `v`, which the caller keeps
+  --> tests/fail/a_callback_fills_an_open_type_below_a_provide.dream:32:5
+   |
+31 |     provide Alloc = Arena(4.kib)
+   |                     ------------ freed when this block ends
+32 |     fill(mut v, |mut q| { q = given.to_string() })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `v` outside the `provide` block, or build a local value and copy the result
+
+error[E0502]: `v` points into memory that no longer exists
+  --> tests/fail/a_callback_fills_an_open_type_below_a_provide.dream:43:5
+   |
+40 |         provide Alloc = Arena(4.kib)
+   |                         ------------ the memory belongs to this `provide` block
+41 |         put(mut v, || given.to_string())
+   |         -------------------------------- `the block's memory` ends with this block
+42 |     }
+43 |     v.len
+   |     ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `v` points into memory that no longer exists
+  --> tests/fail/a_callback_fills_an_open_type_below_a_provide.dream:54:5
+   |
+51 |         provide Alloc = Arena(4.kib)
+   |                         ------------ the memory belongs to this `provide` block
+52 |         fill(mut v, |mut q| { q = T.parse(given) })
+   |         ------------------------------------------- `the block's memory` ends with this block
+53 |     }
+54 |     v.sum()
+   |     ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0505]: this stores memory of this `provide` block in `v`, which the caller keeps
+  --> tests/fail/a_callback_fills_an_open_type_below_a_provide.dream:61:5
+   |
+60 |     provide Alloc = Arena(4.kib)
+   |                     ------------ freed when this block ends
+61 |     named(mut v, move |mut q| { q = [given.to_string()] })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `v` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `v`, which the caller keeps
+  --> tests/fail/a_callback_fills_an_open_type_below_a_provide.dream:68:5
+   |
+67 |     provide Alloc = Arena(4.kib)
+   |                     ------------ freed when this block ends
+68 |     both(mut v, 3, |n| Some("{given} {n}"))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `v` outside the `provide` block, or build a local value and copy the result
+
+7 errors; `dream explain E0505` tells more
