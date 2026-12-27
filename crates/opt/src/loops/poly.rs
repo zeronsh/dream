@@ -115,6 +115,15 @@ impl Poly {
     pub fn terms(&self) -> &[Mono] {
         &self.t[..self.n as usize]
     }
+    pub fn single(&self) -> Option<Value> {
+        match self.terms() {
+            [Mono { a, b: Fac::ONE, k: 1 }] => match a.kind() {
+                FacKind::Val(v) => Some(v),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
     pub fn as_const(&self) -> Option<i64> {
         (self.n == 0).then_some(self.c)
     }

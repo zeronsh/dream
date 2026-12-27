@@ -23,7 +23,7 @@ fn run(body: &mut Body) -> Change {
             if !may_count_down(&body.f, &loops, l) {
                 return None;
             }
-            let claims = Claims::such(&body.f, |b, _| loops.contains(l, b));
+            let claims = Claims::within(&body.f, &loops.loops[l].blocks);
             if claims.are_none() {
                 return countdown(&body.f, &cfg, &loops, l);
             }

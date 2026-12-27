@@ -317,10 +317,10 @@ fn bind_params(f: &mut Function, p: Block, b: Block, repl: &mut FxHashMap<Value,
 
 const LONGEST_WAY: usize = 256;
 
-fn all_ways_lead_to(f: &Function, cfg: &Cfg, from: Block, to: Block) -> bool {
-    let (mut seen, mut way, mut k) = (BitSet::new(f.blocks.len()), vec![from], 0);
-    seen.insert(from.0 as usize);
-    seen.insert(to.0 as usize);
+fn all_ways_lead_to(f: &Function, cfg: &Cfg, from: Block, to: Block, seen: &mut [Block]) -> bool {
+    let (mut way, mut k) = (vec![from], 0);
+    seen[from.0 as usize] = to;
+    seen[to.0 as usize] = to;
     while k < way.len() {
         if way.len() > LONGEST_WAY || matches!(f.blocks[way[k]].term, Term::Ret(_) | Term::Fail(_) | Term::TailCall(..)) {
             return false;
@@ -328,7 +328,7 @@ fn all_ways_lead_to(f: &Function, cfg: &Cfg, from: Block, to: Block) -> bool {
         let mut stays = true;
         f.successors(way[k], |t| {
             stays &= t.block == to || cfg.dominates(from, t.block);
-            if stays && seen.insert(t.block.0 as usize) {
+            if stays && std::mem::replace(&mut seen[t.block.0 as usize], to) != to {
                 way.push(t.block);
             }
         });
@@ -386,18 +386,20 @@ fn mark_cold(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
         let ends = b != Function::ENTRY && matches!(bd.term, Term::Trap(_) | Term::Unreachable | Term::Fail(_)) || matches!(bd.term, Term::Invoke { callee: c, .. } | Term::TailCall(c, _) if cold_call(c));
         f.blocks[b].cold = b != Function::ENTRY && (n > 0 && all || calls && every_way.get_or_init(|| on_every_way(f, cfg)).as_ref().is_some_and(|e| !e.contains(b.0 as usize))) || ends;
     }
+    let mut seen = vec![Block::NONE; f.blocks.len()];
     for &b in &cfg.rpo[1..] {
         if f.blocks[b].cold || cfg.preds[b].iter().all(|p| f.blocks[*p].cold) {
-            let is_beside = f.blocks[cfg.idom[b]].cold || !all_ways_lead_to(f, cfg, cfg.idom[b], b);
+            let is_beside = f.blocks[cfg.idom[b]].cold || !all_ways_lead_to(f, cfg, cfg.idom[b], b, &mut seen);
             f.blocks[b].cold = is_beside && !every_way.get_or_init(|| on_every_way(f, cfg)).as_ref().is_some_and(|e| e.contains(b.0 as usize));
         }
     }
     let mut changed = cfg.rpo.iter().zip(before).any(|(b, was)| f.blocks[*b].cold != was);
+    seen.fill(Block::NONE);
     for &b in &cfg.rpo {
         if let Term::Br { then, els, hint, .. } = &f.blocks[b].term {
-            let is_passed = |t: Block| {
+            let mut is_passed = |t: Block| {
                 let every = || every_way.get_or_init(|| on_every_way(f, cfg)).as_ref().is_some_and(|e| e.contains(t.0 as usize));
-                cfg.preds[t].len() == 1 && (every() || all_ways_lead_to(f, cfg, b, t))
+                cfg.preds[t].len() == 1 && (every() || all_ways_lead_to(f, cfg, b, t, &mut seen))
             };
             let want = match (f.blocks[then.block].cold, f.blocks[els.block].cold, *hint) {
                 (true, false, _) => Hint::Unlikely,

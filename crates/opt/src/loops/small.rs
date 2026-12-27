@@ -5,7 +5,7 @@ use super::known::Known;
 use super::poly::{Fac, FacKind};
 use super::scev::*;
 use crate::clone::Cloner;
-use dream_base::FxHashSet;
+use dream_base::{BitSet, FxHashSet};
 use dream_ir::cfg::LoopId;
 use dream_ir::*;
 use std::rc::Rc;
@@ -29,16 +29,20 @@ struct World {
 pub fn run(f: &mut Function, k: &mut Known) -> bool {
     let n = k.nest(f);
     let mut worlds = vec![];
-    let mut taken: Vec<LoopId> = vec![];
+    let mut taken = BitSet::new(n.loops.loops.len());
+    let nesting = n.loops.with_loops_inside();
     for l in n.loops.loops.ids() {
         let parent = n.loops.loops[l].parent;
-        let nested = n.loops.loops.iter().any(|x| x.parent == l);
-        if parent.is_some() && (taken.iter().any(|t| n.within(l, *t)) || !nested && !f.counts_in_words()) {
+        if parent.is_some() && taken.contains(parent.0 as usize) {
+            taken.insert(l.0 as usize);
+            continue;
+        }
+        if parent.is_some() && !nesting.contains(l.0 as usize) && !f.counts_in_words() {
             continue;
         }
         if let Some(w) = world(f, &n, l) {
             worlds.push(w);
-            taken.push(l);
+            taken.insert(l.0 as usize);
         }
     }
     for w in &worlds {
@@ -283,7 +287,7 @@ fn enter(f: &mut Function, n: &Nest, w: &World) {
         e.ins(Inst::Assume(same));
         known.insert(v, masked);
     }
-    for &(b, ptr, count, size) in &n.valid {
+    for (b, ptr, count, size) in n.valid_with(w.small.iter().chain(&w.lengths)) {
         if let Some(count) = known.get(&count)
             && n.cfg.dominates(b, shape.pre)
         {

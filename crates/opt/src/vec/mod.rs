@@ -76,7 +76,7 @@ fn openings(f: &Function, n: &Nest) -> Vec<Opening> {
     let mut s = Scev::new(f, n);
     for l in n.loops.loops.ids() {
         let Some(shape) = n.shape[l].as_ref().filter(|x| !x.innermost) else { continue };
-        let children: Vec<_> = n.loops.loops.ids().filter(|c| n.loops.loops[*c].parent == l).collect();
+        let children: Vec<_> = n.loops.children(l).collect();
         if children.iter().any(|c| n.shape[*c].as_ref().is_none_or(|x| !x.innermost)) || n.loops.loops[l].blocks.iter().any(|b| never_vectorized(f, *b)) {
             continue;
         }

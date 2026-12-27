@@ -3,30 +3,17 @@ use dream_ir::*;
 
 #[derive(Default)]
 pub struct ValueMap {
-    map: Vec<Value>,
-    touched: Vec<Value>,
+    map: FxHashMap<Value, Value>,
 }
 impl ValueMap {
     pub fn get(&self, v: Value) -> Value {
-        match self.map.get(v.0 as usize) {
-            Some(n) if n.is_some() => *n,
-            _ => v,
-        }
+        self.map.get(&v).copied().unwrap_or(v)
     }
     pub fn set(&mut self, v: Value, to: Value) {
-        let i = v.0 as usize;
-        if i >= self.map.len() {
-            self.map.resize(i + 1, Value::NONE);
-        }
-        if self.map[i].is_none() {
-            self.touched.push(v);
-        }
-        self.map[i] = to;
+        self.map.insert(v, to);
     }
     pub fn clear(&mut self) {
-        for v in self.touched.drain(..) {
-            self.map[v.0 as usize] = Value::NONE;
-        }
+        self.map.clear();
     }
 }
 

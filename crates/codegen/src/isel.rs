@@ -496,7 +496,7 @@ where
         let mut at = 0;
         while at < seen.len() && seen.len() < LONGEST_CHAIN {
             match self.f.values[seen[at]].def {
-                Def::Param(b, k) if !self.loops.loops.iter().any(|l| l.header == b) => {
+                Def::Param(b, k) if !self.loops.is_header(b) => {
                     for &p in &self.cfg.preds[b] {
                         self.f.successors(p, |t| {
                             let given = &self.f.vals[t.args];

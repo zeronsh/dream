@@ -22,10 +22,18 @@ impl Claims {
         Claims::such(f, |_, _| true)
     }
 
-    pub fn such(f: &Function, mut wanted: impl FnMut(Block, InstId) -> bool) -> Claims {
+    pub fn such(f: &Function, wanted: impl FnMut(Block, InstId) -> bool) -> Claims {
+        Claims::made_in(f, f.blocks.ids(), wanted)
+    }
+
+    pub fn within(f: &Function, blocks: &[Block]) -> Claims {
+        Claims::made_in(f, blocks.iter().copied(), |_, _| true)
+    }
+
+    fn made_in(f: &Function, blocks: impl Iterator<Item = Block>, mut wanted: impl FnMut(Block, InstId) -> bool) -> Claims {
         let mut open: Vec<InstId> = vec![];
-        for (b, d) in f.blocks.iter_enumerated() {
-            for &i in &d.insts {
+        for b in blocks {
+            for &i in &f.blocks[b].insts {
                 if matches!(f.insts[i].op, Inst::Assume(_)) && wanted(b, i) {
                     open.push(i);
                 }
@@ -68,20 +76,23 @@ impl Claims {
         Claims::such(f, |_, i| speaks(i))
     }
 
-    pub fn that_speak_of<'a>(f: &'a Function, wanted: &'a [Value]) -> impl FnMut(InstId) -> bool + 'a {
-        let mut seen = BitSet::default();
-        let mut open = vec![];
+    pub fn that_speak_of<'a>(f: &'a Function, wanted: &[Value]) -> impl FnMut(InstId) -> bool + 'a {
+        let (mut asked, mut silent) = (BitSet::default(), BitSet::default());
+        wanted.iter().for_each(|v| _ = asked.insert(v.0 as usize));
+        let (mut open, mut walked) = (vec![], vec![]);
         move |i| {
-            seen.clear();
             open.clear();
+            walked.clear();
             f.operands(&f.insts[i].op, |v| open.push(v));
             while let Some(v) = open.pop() {
-                if wanted.contains(&v) {
+                if asked.contains(v.0 as usize) {
+                    walked.iter().for_each(|i| silent.remove(*i));
                     return true;
                 }
                 if let Def::Inst(from, _) = f.values[v].def
-                    && seen.insert(from.0 as usize)
+                    && silent.insert(from.0 as usize)
                 {
+                    walked.push(from.0 as usize);
                     f.operands(&f.insts[from].op, |v| open.push(v));
                 }
             }

@@ -1,7 +1,7 @@
 use crate::pm::{Body, Change, Pass};
 use crate::residues;
 use crate::{dce, members};
-use dream_base::BitSet;
+use dream_base::{BitSet, FxHashMap, FxHashSet, IndexVec};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::*;
 
@@ -28,10 +28,11 @@ fn run(body: &mut Body, divided: bool) -> Change {
         uses = count_uses(&body.f, &cfg);
     }
     let mut changed = joined | settled;
-    let long = if divided { vec![] } else { sums(&body.f, &cfg, &loops) };
-    for l in loops.loops.ids().filter(|l| divided || long.contains(l)) {
-        for group in carried(&body.f, &cfg, &loops, l, divided) {
-            changed |= balance(&mut body.f, &cfg, &loops, l, &uses, &group, divided);
+    let long = if divided { BitSet::new(0) } else { sums(&body.f, &cfg, &loops) };
+    let homes = homes(&body.f, &cfg);
+    for l in loops.loops.ids().filter(|l| divided || long.contains(l.0 as usize)) {
+        for group in carried(&body.f, &cfg, &loops, &homes, l, divided) {
+            changed |= balance(&mut body.f, &cfg, &loops, &homes, l, &uses, &group, divided);
         }
     }
     Change::insts(changed)
@@ -46,25 +47,46 @@ fn change_places_last(f: &mut Function, cfg: &Cfg) -> bool {
         return false;
     }
     let uses = count_uses(f, cfg);
+    let mut homes = homes(f, cfg);
     let mut changed = false;
     for &b in &cfg.rpo {
+        let mut moves = Moves::default();
         for i in f.blocks[b].insts.clone() {
             if joined(f, i) {
-                changed |= change_last(f, b, i, &uses);
+                change_last(f, b, i, &uses, &mut homes, &mut moves);
             }
+        }
+        if !moves.before.is_empty() {
+            let insts = std::mem::take(&mut f.blocks[b].insts);
+            f.blocks[b].insts = insts.into_iter().filter(|i| !moves.spare.contains(i)).flat_map(|i| moves.before.get(&i).copied().into_iter().chain([i])).collect();
+            changed = true;
         }
     }
     changed
 }
 
-fn change_last(f: &mut Function, b: Block, store: InstId, uses: &[u32]) -> bool {
-    let Inst::Store(root, to, off, _) = f.insts[store].op else { return false };
+#[derive(Default)]
+struct Moves {
+    before: FxHashMap<InstId, InstId>,
+    spare: FxHashSet<InstId>,
+}
+
+fn homes(f: &Function, cfg: &Cfg) -> IndexVec<InstId, Block> {
+    let mut homes = IndexVec::from_elem(Block::NONE, f.insts.len());
+    for &b in &cfg.rpo {
+        f.blocks[b].insts.iter().for_each(|i| homes[*i] = b);
+    }
+    homes
+}
+
+fn change_last(f: &mut Function, b: Block, store: InstId, uses: &[u32], homes: &mut IndexVec<InstId, Block>, moves: &mut Moves) {
+    let Inst::Store(root, to, off, _) = f.insts[store].op else { return };
     let here = |v: Value| match f.values[v].def {
-        Def::Inst(i, _) => f.blocks[b].insts.contains(&i),
+        Def::Inst(i, _) => homes.get(i) == Some(&b),
         Def::Param(..) => false,
     };
     let is_place = |v: Value| matches!(f.def_inst(v), Some(Inst::Load(_, p, o, m)) if p == to && o == off && !m.has(Mem::VOLATILE));
-    let Some((op, ..)) = joins(f, root).filter(|_| here(root)) else { return false };
+    let Some((op, ..)) = joins(f, root).filter(|_| here(root)) else { return };
     let inner = |v: Value| once(uses, v) && joins(f, v).is_some_and(|j| j.0 == op) && here(v);
     let mut open = vec![(root, vec![])];
     let mut found = None;
@@ -72,7 +94,7 @@ fn change_last(f: &mut Function, b: Block, store: InstId, uses: &[u32]) -> bool 
     while let Some((v, way)) = open.pop() {
         seen += 1;
         if seen > LONGEST {
-            return false;
+            return;
         }
         let (_, x, y) = joins(f, v).unwrap();
         for (a, other) in [(x, y), (y, x)] {
@@ -84,7 +106,7 @@ fn change_last(f: &mut Function, b: Block, store: InstId, uses: &[u32]) -> bool 
             }
         }
     }
-    let Some((place, way)) = found.filter(|x| x.1.len() > 1) else { return false };
+    let Some((place, way)) = found.filter(|x| x.1.len() > 1) else { return };
     let ((_, beside_root), rest) = way.split_first().unwrap();
     let ((spare, innermost), between) = rest.split_last().unwrap();
     let mut sum = *innermost;
@@ -97,9 +119,10 @@ fn change_last(f: &mut Function, b: Block, store: InstId, uses: &[u32]) -> bool 
     let whole = f.make_inst(Inst::Bin(op, sum, *beside_root), &[f.ty(root)], f.spans[last]);
     f.insts[last].op = Inst::Bin(op, place, f.insts[whole].first);
     let Def::Inst(spare, _) = f.values[*spare].def else { unreachable!() };
-    let insts = std::mem::take(&mut f.blocks[b].insts);
-    f.blocks[b].insts = insts.into_iter().filter(|i| *i != spare).flat_map(|i| (i == last).then_some(whole).into_iter().chain([i])).collect();
-    true
+    homes.raw.resize(f.insts.len(), b);
+    homes[spare] = Block::NONE;
+    moves.before.insert(last, whole);
+    moves.spare.insert(spare);
 }
 
 fn count_uses(f: &Function, cfg: &Cfg) -> Vec<u32> {
@@ -141,22 +164,37 @@ fn turns(op: &Inst) -> u32 {
     }
 }
 
-fn sums(f: &Function, cfg: &Cfg, loops: &Loops) -> Vec<LoopId> {
+fn sums(f: &Function, cfg: &Cfg, loops: &Loops) -> BitSet {
     let of = |v: Value, o: BinOp| joins(f, v).is_some_and(|j| j.0 == o);
     let three = |v: Value| joins(f, v).is_some_and(|(o, a, b)| of(a, o) || of(b, o) || o == BinOp::Add && matches!(f.def_inst(a), Some(Inst::Bin(BinOp::Sub, ..))));
-    let mut out = vec![];
+    let mut out = BitSet::new(loops.loops.len());
     for &b in &cfg.rpo {
         let l = loops.of[b];
-        if l != LoopId::NONE && !out.contains(&l) && f.blocks[b].insts.iter().any(|i| f.insts[*i].first.some().is_some_and(|v| three(v) || place(f, v).is_some())) {
-            out.push(l);
+        if l != LoopId::NONE && !out.contains(l.0 as usize) && f.blocks[b].insts.iter().any(|i| f.insts[*i].first.some().is_some_and(|v| three(v) || place(f, v).is_some())) {
+            out.insert(l.0 as usize);
         }
     }
     out
 }
 
+#[derive(Default)]
+struct Ready {
+    at: FxHashMap<Value, u32>,
+}
+impl Ready {
+    fn of(&self, v: Value) -> u32 {
+        self.at.get(&v).copied().unwrap_or(FREE)
+    }
+    fn set(&mut self, v: Value, when: u32) {
+        if when != FREE || self.at.contains_key(&v) {
+            self.at.insert(v, when);
+        }
+    }
+}
+
 type Carried = Vec<(Value, Vec<Value>)>;
 
-fn carried(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, together: bool) -> Vec<Carried> {
+fn carried(f: &Function, cfg: &Cfg, loops: &Loops, homes: &IndexVec<InstId, Block>, l: LoopId, together: bool) -> Vec<Carried> {
     let header = loops.loops[l].header;
     let counts = |p: Value, v: Value| matches!(f.def_inst(v), Some(Inst::Bin(BinOp::Add | BinOp::Sub, a, c)) if a == p && f.as_iconst(c).is_some());
     let mut all: Carried = f.blocks[header].params.iter().map(|p| (*p, vec![])).collect();
@@ -178,8 +216,8 @@ fn carried(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, together: bool) ->
     let mut needs: Vec<u32> = all
         .iter()
         .map(|x| {
-            let seen = returning(f, cfg, loops, l, x.1.clone());
-            all.iter().enumerate().filter(|(_, y)| seen.contains(y.0.0 as usize)).fold(0, |set, (k, _)| set | 1 << k)
+            let seen = returning(f, cfg, loops, homes, l, x.1.clone());
+            all.iter().enumerate().filter(|(_, y)| seen.contains(&y.0)).fold(0, |set, (k, _)| set | 1 << k)
         })
         .collect();
     for k in 0..needs.len() {
@@ -193,15 +231,15 @@ fn carried(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, together: bool) ->
     (0..needs.len()).map(|k| (k..needs.len()).filter(|j| *j == k || needs[k] >> j & needs[*j] >> k & 1 != 0).filter_map(|j| left[j].take()).collect()).filter(|g: &Carried| !g.is_empty()).collect()
 }
 
-fn returning(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, mut fed: Vec<Value>) -> BitSet {
+fn returning(f: &Function, cfg: &Cfg, loops: &Loops, homes: &IndexVec<InstId, Block>, l: LoopId, mut fed: Vec<Value>) -> FxHashSet<Value> {
     let header = loops.loops[l].header;
-    let mut returns = BitSet::new(f.values.len());
+    let mut returns = FxHashSet::default();
     while let Some(v) = fed.pop() {
-        if !returns.insert(v.0 as usize) {
+        if !returns.insert(v) {
             continue;
         }
         match f.values[v].def {
-            Def::Inst(i, _) => f.operands(&f.insts[i].op, |x| fed.push(x)),
+            Def::Inst(i, _) if homes.get(i).is_none_or(|b| loops.contains(l, *b)) => f.operands(&f.insts[i].op, |x| fed.push(x)),
             Def::Param(b, k) if b != header && loops.contains(l, b) => {
                 for p in &cfg.preds[b] {
                     f.successors(*p, |t| {
@@ -217,10 +255,11 @@ fn returning(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, mut fed: Vec<Val
     returns
 }
 
-fn balance(f: &mut Function, cfg: &Cfg, loops: &Loops, l: LoopId, uses: &[u32], group: &Carried, divided: bool) -> bool {
-    let mut ready = vec![FREE; f.values.len()];
-    group.iter().for_each(|x| ready[x.0.0 as usize] = 1);
-    let returns = returning(f, cfg, loops, l, group.iter().flat_map(|x| x.1.iter().copied()).collect());
+#[allow(clippy::too_many_arguments)]
+fn balance(f: &mut Function, cfg: &Cfg, loops: &Loops, homes: &IndexVec<InstId, Block>, l: LoopId, uses: &[u32], group: &Carried, divided: bool) -> bool {
+    let mut ready = Ready::default();
+    group.iter().for_each(|x| ready.set(x.0, 1));
+    let returns = returning(f, cfg, loops, homes, l, group.iter().flat_map(|x| x.1.iter().copied()).collect());
     let arrivals = |f: &Function, b: Block, k: u32| {
         let mut out = vec![];
         for p in &cfg.preds[b] {
@@ -233,16 +272,15 @@ fn balance(f: &mut Function, cfg: &Cfg, loops: &Loops, l: LoopId, uses: &[u32], 
         if out.len() > MOST_WAYS { vec![] } else { out }
     };
     let mut changed = false;
-    for &b in cfg.rpo.iter().filter(|b| loops.of[**b] == l) {
-        let mut inside = BitSet::new(f.insts.len());
-        let mut inner = BitSet::new(f.values.len());
+    for &b in loops.loops[l].blocks.iter().filter(|b| loops.of[**b] == l) {
+        let (mut inside, mut inner) = (FxHashSet::default(), FxHashSet::default());
         for &i in &f.blocks[b].insts {
-            inside.insert(i.0 as usize);
+            inside.insert(i);
             let Some((o, x, y)) = f.insts[i].first.some().and_then(|v| joins(f, v)) else { continue };
             for v in [x, y] {
                 let Def::Inst(d, _) = f.values[v].def else { continue };
-                if once(uses, v) && inside.contains(d.0 as usize) && joins(f, v).is_some_and(|j| j.0 == o) {
-                    inner.insert(v.0 as usize);
+                if once(uses, v) && inside.contains(&d) && joins(f, v).is_some_and(|j| j.0 == o) {
+                    inner.insert(v);
                 }
             }
         }
@@ -255,18 +293,17 @@ fn balance(f: &mut Function, cfg: &Cfg, loops: &Loops, l: LoopId, uses: &[u32], 
                 continue;
             }
             let mut when = FREE;
-            f.operands(&f.insts[i].op, |x| when = when.max(ready.get(x.0 as usize).copied().unwrap_or(FREE)));
+            f.operands(&f.insts[i].op, |x| when = when.max(ready.of(x)));
             let cost = turns(&f.insts[i].op);
             let direct = if when == FREE { FREE } else { when + cost };
-            f.insts[i].results().for_each(|r| ready[r.0 as usize] = direct);
+            f.insts[i].results().for_each(|r| ready.set(r, direct));
             if divided {
-                if direct == FREE || !returns.contains(v.0 as usize) || !matches!(f.insts[i].op, Inst::Bin(BinOp::URem, ..)) {
+                if direct == FREE || !returns.contains(&v) || !matches!(f.insts[i].op, Inst::Bin(BinOp::URem, ..)) {
                     at += 1;
                     continue;
                 }
-                let moves = |x: Value| ready.get(x.0 as usize).is_some_and(|r| *r != FREE);
+                let moves = |x: Value| ready.of(x) != FREE;
                 if let Some(made) = residues::hasten(f, &arrivals, i, &moves) {
-                    ready.resize(f.values.len(), FREE);
                     let grown = made.len();
                     f.blocks[b].insts.splice(at..at, made);
                     at += grown;
@@ -276,49 +313,46 @@ fn balance(f: &mut Function, cfg: &Cfg, loops: &Loops, l: LoopId, uses: &[u32], 
                 continue;
             }
             if direct != FREE
-                && returns.contains(v.0 as usize)
+                && returns.contains(&v)
                 && let Some(Inst::Bin(BinOp::Add, s, k)) = f.def_inst(v)
                 && f.as_iconst(k).is_some()
                 && once(uses, s)
                 && let Some(Inst::Bin(BinOp::Sub, x, y)) = f.def_inst(s)
-                && ready[y.0 as usize] > ready[x.0 as usize] + 1
+                && ready.of(y) > ready.of(x) + 1
             {
                 let earlier = f.make_inst(Inst::Bin(BinOp::Add, x, k), &[f.ty(v)], f.spans[i]);
                 f.insts[i].op = Inst::Bin(BinOp::Sub, f.insts[earlier].first, y);
-                ready.resize(f.values.len(), FREE);
-                ready[v.0 as usize] = ready[y.0 as usize] + 1;
+                ready.set(v, ready.of(y) + 1);
                 f.blocks[b].insts.insert(at, earlier);
                 at += 2;
                 changed = true;
                 continue;
             }
             if direct != FREE
-                && returns.contains(v.0 as usize)
+                && returns.contains(&v)
                 && let Some((Inst::Addr { base, index, scale, disp }, x, y)) = place(f, v)
                 && once(uses, index)
-                && ready[base.0 as usize] == FREE
-                && (ready[x.0 as usize] == FREE) != (ready[y.0 as usize] == FREE)
+                && ready.of(base) == FREE
+                && (ready.of(x) == FREE) != (ready.of(y) == FREE)
             {
-                let (early, late) = if ready[x.0 as usize] == FREE { (x, y) } else { (y, x) };
+                let (early, late) = if ready.of(x) == FREE { (x, y) } else { (y, x) };
                 let row = f.make_inst(Inst::Addr { base, index: early, scale, disp: 0 }, &[Type::PTR], f.spans[i]);
                 f.insts[i].op = Inst::Addr { base: f.insts[row].first, index: late, scale, disp };
-                ready.resize(f.values.len(), FREE);
-                ready[v.0 as usize] = ready[late.0 as usize] + 1;
+                ready.set(v, ready.of(late) + 1);
                 f.blocks[b].insts.insert(at, row);
                 at += 2;
                 changed = true;
                 continue;
             }
-            if let Some((o, ..)) = joins(f, v).filter(|_| direct != FREE && returns.contains(v.0 as usize) && !inner.contains(v.0 as usize)) {
+            if let Some((o, ..)) = joins(f, v).filter(|_| direct != FREE && returns.contains(&v) && !inner.contains(&v)) {
                 let mut leaves = vec![];
                 let mut nodes = vec![];
                 gather(f, v, o, &inner, &mut leaves, &mut nodes);
                 if leaves.len() > 2 && leaves.len() <= LONGEST {
                     let (steps, best) = plan(f, &leaves, &ready);
                     if best < direct {
-                        ready[v.0 as usize] = best;
+                        ready.set(v, best);
                         let made = rebuild(f, i, o, &leaves, &steps);
-                        ready.resize(f.values.len(), FREE);
                         let grown = made.len();
                         f.blocks[b].insts.splice(at..at, made);
                         at += grown;
@@ -332,11 +366,11 @@ fn balance(f: &mut Function, cfg: &Cfg, loops: &Loops, l: LoopId, uses: &[u32], 
     changed
 }
 
-fn gather(f: &Function, v: Value, o: BinOp, inner: &BitSet, leaves: &mut Vec<Value>, nodes: &mut Vec<Value>) {
+fn gather(f: &Function, v: Value, o: BinOp, inner: &FxHashSet<Value>, leaves: &mut Vec<Value>, nodes: &mut Vec<Value>) {
     let mut work = vec![v];
     while let Some(v) = work.pop() {
         match joins(f, v) {
-            Some((p, a, b)) if p == o && (nodes.is_empty() || inner.contains(v.0 as usize)) => {
+            Some((p, a, b)) if p == o && (nodes.is_empty() || inner.contains(&v)) => {
                 nodes.push(v);
                 work.extend([b, a]);
             }
@@ -345,9 +379,9 @@ fn gather(f: &Function, v: Value, o: BinOp, inner: &BitSet, leaves: &mut Vec<Val
     }
 }
 
-fn plan(f: &Function, leaves: &[Value], ready: &[u32]) -> (Vec<(usize, usize)>, u32) {
+fn plan(f: &Function, leaves: &[Value], ready: &Ready) -> (Vec<(usize, usize)>, u32) {
     let fixed = |k: usize| f.as_iconst(leaves[k]).is_some();
-    let when = |k: usize| ready[leaves[k].0 as usize];
+    let when = |k: usize| ready.of(leaves[k]);
     let mut steps = vec![];
     let mut next = leaves.len();
     let mut open: Vec<(u32, usize)> = vec![];

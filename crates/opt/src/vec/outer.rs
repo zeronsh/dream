@@ -134,7 +134,7 @@ fn reused(f: &mut Function, known: &mut Known, m: &Module, done: &mut Done) -> V
     let found: Vec<Nested> = {
         let mut alias = Alias::new(f, &n, m);
         let mut s = Scev::new(f, &n);
-        let outermost = n.loops.loops.ids().filter(|l| n.loops.loops.ids().any(|c| depth(c) == depth(*l) + 2 && n.within(c, *l)));
+        let outermost = n.loops.loops.ids().filter(|l| n.loops.inside(*l).any(|c| depth(c) == depth(*l) + 2));
         outermost
             .filter_map(|l| {
                 alias.depth = depth(l);
@@ -303,12 +303,12 @@ fn survey(s: &mut Scev, alias: &Alias, l: LoopId, levels: u32) -> Option<Nested>
     if n.cold.contains(shape.header.0 as usize) || blocks.len() > MAX_BLOCKS || n.is_larger(f, l, MAX_SIZE) {
         no!("{} is cold or too large", shape.header);
     }
-    let kids: Vec<LoopId> = n.loops.loops.ids().filter(|c| n.loops.loops[*c].parent == l).collect();
+    let kids: Vec<LoopId> = n.loops.children(l).collect();
     let [(from, exit)] = shape.exits[..] else { no!("several exits of {}", shape.header) };
     if from != shape.latch {
         no!("{} is not left at its end", shape.header);
     }
-    let below: Vec<LoopId> = n.loops.loops.ids().filter(|c| *c != l && n.within(*c, l)).collect();
+    let below: Vec<LoopId> = n.loops.inside(l).collect();
     if levels == 3 && (below.len() != 2 || kids.len() != 1) {
         no!("{} is not around two loops", shape.header);
     }

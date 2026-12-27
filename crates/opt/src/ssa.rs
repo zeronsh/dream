@@ -1,5 +1,5 @@
 use crate::edit::append_args;
-use dream_base::FxHashMap;
+use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::cfg::Cfg;
 use dream_ir::*;
 
@@ -7,7 +7,7 @@ pub fn repair(f: &mut Function, cfg: &Cfg, defs: &FxHashMap<Value, Vec<(Block, V
     if defs.is_empty() {
         return;
     }
-    let mut r = Repair { cfg, defs, params: FxHashMap::default(), order: vec![], seen: FxHashMap::default() };
+    let mut r = Repair { cfg, defs, joins: Joins::of(cfg), homes: FxHashMap::default(), params: FxHashMap::default(), order: vec![] };
     for &b in &cfg.rpo {
         for k in 0..f.blocks[b].insts.len() {
             let i = f.blocks[b].insts[k];
@@ -48,12 +48,51 @@ pub fn repair(f: &mut Function, cfg: &Cfg, defs: &FxHashMap<Value, Vec<(Block, V
     }
 }
 
+struct Joins {
+    first: Vec<u32>,
+    all: Vec<Block>,
+}
+impl Joins {
+    fn of(cfg: &Cfg) -> Joins {
+        let mut last = vec![Block::NONE; cfg.idom.len()];
+        let mut each = |found: &mut dyn FnMut(Block, Block)| {
+            last.fill(Block::NONE);
+            for &b in cfg.rpo.iter().filter(|b| cfg.preds[**b].len() > 1) {
+                for &p in &cfg.preds[b] {
+                    let mut at = p;
+                    while at != cfg.idom[b] && last[at.0 as usize] != b {
+                        last[at.0 as usize] = b;
+                        found(at, b);
+                        at = cfg.idom[at];
+                    }
+                }
+            }
+        };
+        let mut first = vec![0u32; cfg.idom.len() + 2];
+        each(&mut |at, _| first[at.0 as usize + 2] += 1);
+        for i in 2..first.len() {
+            first[i] += first[i - 1];
+        }
+        let mut all = vec![Block::NONE; first[first.len() - 1] as usize];
+        each(&mut |at, b| {
+            let next = &mut first[at.0 as usize + 1];
+            all[*next as usize] = b;
+            *next += 1;
+        });
+        Joins { first, all }
+    }
+    fn after(&self, b: Block) -> &[Block] {
+        &self.all[self.first[b.0 as usize] as usize..self.first[b.0 as usize + 1] as usize]
+    }
+}
+
 struct Repair<'a> {
     cfg: &'a Cfg,
     defs: &'a FxHashMap<Value, Vec<(Block, Value)>>,
+    joins: Joins,
+    homes: FxHashMap<Value, Vec<Block>>,
     params: FxHashMap<(Block, Value), Value>,
     order: Vec<(Block, Value)>,
-    seen: FxHashMap<(Block, Value), Value>,
 }
 impl Repair<'_> {
     fn resolve(&mut self, f: &mut Function, b: Block, each: impl Fn(&Function, &mut dyn FnMut(Value))) -> Vec<(Value, Value)> {
@@ -66,29 +105,29 @@ impl Repair<'_> {
         used.into_iter().map(|v| (v, self.at_end(f, b, v))).collect()
     }
     fn at_end(&mut self, f: &mut Function, b: Block, v: Value) -> Value {
-        if let Some(x) = self.seen.get(&(b, v)) {
-            return *x;
-        }
         let defs = &self.defs[&v];
-        let mut at = b;
-        let found = loop {
-            if let Some(d) = defs.iter().find(|d| d.0 == at) {
-                break d.1;
+        let homes = self.homes.entry(v).or_insert_with(|| {
+            let mut homes: Vec<Block> = defs.iter().map(|d| d.0).filter(|b| self.cfg.reachable(*b)).collect();
+            let mut seen: FxHashSet<Block> = homes.iter().copied().collect();
+            let mut k = 0;
+            while k < homes.len() {
+                homes.extend(self.joins.after(homes[k]).iter().filter(|b| seen.insert(**b)));
+                k += 1;
             }
-            match self.cfg.preds[at] {
-                [p] => at = p,
-                [] => unreachable!("{v} is not defined on a path to {b}"),
-                _ => {
-                    let ty = f.ty(v);
-                    break *self.params.entry((at, v)).or_insert_with(|| {
-                        self.order.push((at, v));
-                        f.add_param(at, ty)
-                    });
-                }
-            }
-        };
-        self.seen.insert((b, v), found);
-        found
+            homes.sort_unstable_by_key(|b| self.cfg.rank(*b));
+            homes
+        });
+        let before = homes.partition_point(|h| self.cfg.rank(*h) <= self.cfg.rank(b));
+        let home = homes[..before].iter().rev().copied().find(|h| self.cfg.dominates(*h, b));
+        let at = home.unwrap_or_else(|| unreachable!("{v} is not defined on a path to {b}"));
+        if let Some(d) = defs.iter().find(|d| d.0 == at) {
+            return d.1;
+        }
+        *self.params.entry((at, v)).or_insert_with(|| {
+            self.order.push((at, v));
+            let ty = f.ty(v);
+            f.add_param(at, ty)
+        })
     }
 }
 

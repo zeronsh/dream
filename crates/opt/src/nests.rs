@@ -33,7 +33,7 @@ fn continued(f: &Function, claims: &Claims, cfg: &Cfg, loops: &Loops, l: LoopId)
     if claims.size(f, &[h]) > 0 || t.block == h {
         return None;
     }
-    let inner = loops.loops.ids().find(|i| loops.loops[*i].parent == l && loops.loops[*i].header == t.block)?;
+    let inner = loops.children(l).find(|i| loops.loops[*i].header == t.block)?;
     let entered_once = cfg.preds[t.block].iter().all(|p| *p == h || loops.contains(inner, *p));
     let plain = |b: Block| cfg.preds[b].iter().all(|p| !matches!(f.blocks[*p].term, Term::Invoke { .. }));
     let from_header = |v: &Value| matches!(f.values[*v].def, Def::Param(b, _) if b == h);

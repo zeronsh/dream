@@ -262,6 +262,51 @@ fn what_the_types_of_a_module_hand_out_is_worked_out_once() {
     assert!(few.zip(many).is_none_or(|(few, many)| many < few * 5), "a module of 400 trusted types takes {many:?} instructions and one of 100 takes {few:?}");
 }
 
+const LARGE: [(&str, &str, &str, u64); 6] = [
+    ("branches", "", "    if a % {x} == 1 { b = b +% {y} } else { c = c ^ (a >> {z}) }\n    a = a *% {y} +% c\n", 100),
+    ("loops", "", "    for i in 0..{x} { a = a +% (b ^ i) *% {y} }\n    b = b ^ a\n", 108),
+    ("nests", "", "    for i in 0..{x} {\n        let t = a +% i\n        if t % {x} == 1 { b = b +% t } else {\n            for j in i..{x} { c = c ^ (t *% j) }\n        }\n        a = a +% c\n    }\n", 120),
+    ("lists", "", "    v.push(a ^ {y})\n    if v.len > {x} { b = b +% v[{x}] }\n    a = a +% b\n", 100),
+    ("sums", "", "    for x in v { a = a +% (x ^ {y}) }\n    v.push(a)\n", 115),
+    ("fields", "    var s = Sum {}\n", "    s.a = s.a + (a & {x})\n    s.b = s.b ^ s.a ^ {y}\n    if s.b % {x} == 1 { s.c = s.c +% s.a }\n    a = a +% s.c\n    b = b ^ s.b\n", 40),
+];
+
+fn one_large_function(begins: &str, step: &str, steps: usize) -> String {
+    let mut text = format!("struct Sum {{ a: u64 = 0, b: u64 = 0, c: u64 = 0 }}\n\npub fn all(seed: u64, mut v: Vec<u64>) -> u64\n    needs Alloc\n{{\n    var a = seed\n    var b = seed ^ 5\n    var c = 1u64\n{begins}");
+    for k in 0..steps {
+        let (x, y, z) = (k * 7 % 53 + 3, k * 7_919 % 9_000_000 + 1_001, k % 59 + 1);
+        text += &step.replace("{x}", &x.to_string()).replace("{y}", &y.to_string()).replace("{z}", &z.to_string());
+    }
+    text + "    a ^ b ^ c\n}\n\nfn main()\n    needs Alloc, Out\n{\n    var v: Vec<u64> = []\n    let n = all(3, mut v)\n    Out.println(\"{n} {v.len}\")\n}\n"
+}
+
+#[test]
+fn a_function_eight_times_as_long_takes_about_eight_times_the_work() {
+    const FEW: usize = 200;
+    let directory = compiler().place().join("large");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let spent = par_map(LARGE.len() * 3, 1, |i| {
+        let ((name, begins, step, _), steps) = (LARGE[i / 3], [0, FEW, 8 * FEW][i % 3]);
+        let [source, program] = ["dream", "out"].map(|end| directory.join(format!("{name}_{steps}.{end}")));
+        std::fs::write(&source, one_large_function(begins, step, steps)).unwrap();
+        let (done, instructions) = compiler().run(&["build", "--release", "--target=x86_64-linux", "-j1", "--no-cache", "-o", program.to_str().unwrap(), source.to_str().unwrap()]);
+        assert!(done.status.success(), "{name}\n{}", String::from_utf8_lossy(&done.stderr));
+        instructions
+    });
+    let mut table = format!("{:<10} {:>16} {:>16} {:>25}\n", "thousands", format!("{FEW} steps"), format!("{} steps", 8 * FEW), "per step, % / allowed");
+    let mut is_over = false;
+    for ((name, _, _, allowed), spent) in LARGE.iter().zip(spent.chunks(3)) {
+        let [Some(none), Some(few), Some(many)] = spent[..] else { continue };
+        let (few, many) = (few - none, many - none);
+        let grown = many * 100 / (8 * few);
+        writeln!(table, "{name:<10} {:>16} {:>16} {grown:>14} {allowed:>10}", few / 1000, many / 1000).unwrap();
+        is_over |= grown > *allowed;
+    }
+    println!("{table}");
+    assert!(!is_over, "something is walked again for each operation of a large function\n{table}");
+}
+
 #[cfg(unix)]
 fn pages_touched(compiler: &mut Command) -> u64 {
     unsafe extern "C" {

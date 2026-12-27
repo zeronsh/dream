@@ -114,7 +114,7 @@ fn trace(f: &Function, n: &Nest, l: LoopId, shape: &LoopShape, op: Op, at: Vec<u
     let mut tag: FxHashMap<Value, usize> = start.iter().enumerate().map(|(c, v)| (*v, c)).collect();
     let mut groups = vec![start.clone()];
     let mut calls = vec![];
-    let blocks = || n.cfg.rpo.iter().copied().filter(|b| n.loops.contains(l, *b));
+    let blocks = || n.loops.loops[l].blocks.iter().copied();
     for b in blocks() {
         if b != shape.header {
             let edges = incoming(f, &n.cfg, b);

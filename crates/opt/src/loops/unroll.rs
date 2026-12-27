@@ -231,7 +231,7 @@ fn slanted(f: &Function, n: &Nest, s: &mut Scev, l: LoopId) -> Option<(Block, us
     }
     let mut total = size(l) * turns as usize;
     let mut slants = false;
-    for c in n.loops.loops.ids().filter(|c| n.loops.loops[*c].parent == l) {
+    for c in n.loops.children(l) {
         let child = n.shape[c].as_ref().filter(|x| x.innermost)?;
         let trips: Vec<Trip> = child.exits.iter().filter_map(|e| s.exit_trip(c, e.0)).collect();
         let (first, step) = trips.iter().find_map(|t| {
@@ -468,7 +468,7 @@ fn growth_per_turn(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu, least: usize, j
     let next = edge_args(f, shape.latch, shape.header);
     let turn = |first: &[usize]| -> Vec<usize> {
         let mut depth: FxHashMap<Value, usize> = f.blocks[shape.header].params.iter().copied().zip(first.iter().copied()).collect();
-        for b in n.cfg.rpo.iter().filter(|b| n.loops.contains(l, **b)) {
+        for b in &n.loops.loops[l].blocks {
             for i in &f.blocks[*b].insts {
                 let mut d: Option<usize> = None;
                 f.operands(&f.insts[*i].op, |v| d = d.max(depth.get(&v).copied()));

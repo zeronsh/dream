@@ -2,7 +2,7 @@ use crate::flow::{Flow, NO_LOOP};
 use crate::frame::{Needs, Passage, Places, RARELY, is_short_tail, may_come_and_go, passages};
 use crate::mir::*;
 use crate::resolve::Allocation;
-use dream_base::{FxHashMap, FxHashSet};
+use dream_base::{BitSet, FxHashMap, FxHashSet};
 use dream_ir::FuncId;
 use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
@@ -725,11 +725,13 @@ fn own_ways<M: Machine>(f: &MFunc<M>, nodes: &mut Vec<Node>, target: &[u32], hea
 
 fn repeat_tests<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, target: &[u32]) {
     let size = |n: &Node| n.block.map_or(0, |b| f.blocks[b].insts.len());
+    let mut nesting = BitSet::new(fl.loops.len());
+    fl.loops.iter().filter(|x| x.parent != NO_LOOP).for_each(|x| _ = nesting.insert(x.parent as usize));
     let is_test = |n: &Node| {
         let Some(b) = n.block.filter(|_| matches!(n.term, Terminal::Branch(t, e) if t != e)) else { return false };
         let l = fl.loop_of[b];
         let goes_on = || f.succs.raw[f.blocks[b].succs.range()].iter().all(|s| fl.loop_of[s.block] == l && !fl.is_header(s.block));
-        n.enter.is_none() && n.frame != FrameState::Starts && size(n) <= LONGEST_TEST && l != NO_LOOP && fl.loops.iter().all(|x| x.parent != l) && goes_on()
+        n.enter.is_none() && n.frame != FrameState::Starts && size(n) <= LONGEST_TEST && l != NO_LOOP && !nesting.contains(l as usize) && goes_on()
     };
     let count = nodes.len();
     if !(1..count).any(|i| nodes[i].freq >= REPEAT_FREQUENCY && matches!(nodes[i].term, Terminal::Jump(t) if is_test(&nodes[t as usize]))) {

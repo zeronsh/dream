@@ -216,6 +216,9 @@ impl Cfg {
     pub fn closes_a_loop_with_several_entries(&self, b: Block) -> bool {
         self.preds[b].iter().any(|&p| self.order[p] >= self.order[b] && !self.dominates(b, p))
     }
+    pub fn rank(&self, b: Block) -> u32 {
+        self.below[b].0
+    }
     #[inline]
     pub fn dominates(&self, a: Block, b: Block) -> bool {
         let ((from, to), (at, _)) = (self.below[a], self.below[b]);
@@ -346,6 +349,20 @@ impl Loops {
             l.loops.push(Loop { header: h, parent, depth, latches, blocks });
         }
         l
+    }
+    pub fn is_header(&self, b: Block) -> bool {
+        self.of.get(b).and_then(|l| l.some()).is_some_and(|l| self.loops[l].header == b)
+    }
+    pub fn inside(&self, l: LoopId) -> impl Iterator<Item = LoopId> + '_ {
+        self.loops[l].blocks.iter().filter(|b| self.is_header(**b)).map(|b| self.of[*b]).filter(move |c| *c != l)
+    }
+    pub fn children(&self, l: LoopId) -> impl Iterator<Item = LoopId> + '_ {
+        self.inside(l).filter(move |c| self.loops[*c].parent == l)
+    }
+    pub fn with_loops_inside(&self) -> BitSet {
+        let mut all = BitSet::new(self.loops.len());
+        self.loops.iter().filter(|l| l.parent.is_some()).for_each(|l| _ = all.insert(l.parent.0 as usize));
+        all
     }
     pub fn absorb(&mut self, into: &[Block]) {
         for l in self.loops.iter_mut() {

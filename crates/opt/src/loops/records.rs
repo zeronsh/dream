@@ -366,7 +366,7 @@ fn plan(s: &mut Scev, alias: &mut Alias, l: LoopId, records: Records) -> Option<
     let record = |v: Value| records.updates.iter().any(|u| params[u.param] == v);
     let moving = |v: Value| steady.iter().any(|x| params[x.0] == v);
     let mut slice = vec![];
-    for b in n.cfg.rpo.iter().filter(|b| n.loops.contains(l, **b)) {
+    for b in &n.loops.loops[l].blocks {
         for &i in f.blocks[*b].insts.iter().filter(|i| wanted.contains(i)) {
             let op = f.insts[i].op;
             match op {
@@ -392,7 +392,7 @@ fn plan(s: &mut Scev, alias: &mut Alias, l: LoopId, records: Records) -> Option<
         let wanted = needed(records.updates.iter().map(|u| u.new).collect(), false)?;
         let compared = needed(vec![key], false)?;
         let keys: Vec<InstId> = slice.iter().filter(|i| compared.contains(i)).copied().collect();
-        let order = n.cfg.rpo.iter().filter(|b| n.loops.contains(l, **b)).flat_map(|b| &f.blocks[*b].insts);
+        let order = n.loops.loops[l].blocks.iter().flat_map(|b| &f.blocks[*b].insts);
         let places: Vec<InstId> = order.filter(|i| wanted.contains(i)).copied().collect();
         let plain = |i: &InstId| matches!(f.insts[*i].op, Inst::Load(_, _, _, m) if !m.has(Mem::VOLATILE | Mem::ONCE)) || f.insts[*i].op.is_pure();
         places.iter().chain(&keys).all(plain).then_some(Fold { cc, key, keys, places })

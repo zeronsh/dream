@@ -24,12 +24,86 @@ pub struct Nest {
     pub home: IndexVec<Value, Block>,
     pub facts: Vec<(Block, Value)>,
     pub valid: Vec<(Block, Value, Value, u32)>,
+    held: Held,
     pub cold: BitSet,
     claims: Asked,
     pub assumes: bool,
     pub callees: Rc<Callees>,
     trips: RefCell<FxHashMap<(LoopId, Block), Option<Trip>>>,
     entry: RefCell<FxHashMap<LoopId, Rc<Vec<Fact>>>>,
+}
+
+#[derive(Default)]
+struct Held {
+    by_count: FxHashMap<Value, Vec<u32>>,
+    by_sum: FxHashMap<(Value, i64), Vec<u32>>,
+    by_root: FxHashMap<Value, Vec<u32>>,
+    by_place: FxHashMap<Fac, Vec<u32>>,
+    made_counts: Vec<u32>,
+    made_places: Vec<u32>,
+    turning_counts: Vec<u32>,
+    turning_places: Vec<u32>,
+}
+
+enum Root {
+    Plain(FacKind, i64),
+    Turning(FacKind, i64),
+    Made,
+}
+
+impl Held {
+    fn of(f: &Function, loops: &Loops, valid: &[(Block, Value, Value, u32)]) -> Held {
+        let mut held = Held::default();
+        for (at, &(_, ptr, count, _)) in valid.iter().enumerate() {
+            let at = at as u32;
+            held.by_count.entry(count).or_default().push(at);
+            let root = root_of(f, loops, count);
+            if let Root::Plain(FacKind::Val(v), more) | Root::Turning(FacKind::Val(v), more) = root {
+                held.by_sum.entry((v, more)).or_default().push(at);
+                held.by_root.entry(v).or_default().push(at);
+            }
+            match root {
+                Root::Plain(FacKind::Val(_), _) => {}
+                _ if f.as_iconst(count).is_some() => {}
+                Root::Turning(..) => held.turning_counts.push(at),
+                _ => held.made_counts.push(at),
+            }
+            let root = root_of(f, loops, ptr);
+            if let Root::Plain(k, _) | Root::Turning(k, _) = root {
+                held.by_place.entry(Fac::new(k)).or_default().push(at);
+            }
+            match root {
+                Root::Plain(..) => {}
+                Root::Turning(..) => held.turning_places.push(at),
+                Root::Made => held.made_places.push(at),
+            }
+        }
+        held
+    }
+}
+
+fn root_of(f: &Function, loops: &Loops, mut v: Value) -> Root {
+    const LINKS: usize = 32;
+    let mut more = 0i64;
+    for _ in 0..LINKS {
+        match f.values[v].def {
+            Def::Param(b, _) if loops.of[b].some().is_some_and(|l| loops.loops[l].header == b) => return Root::Turning(FacKind::Val(v), more),
+            Def::Param(..) => return Root::Plain(FacKind::Val(v), more),
+            Def::Inst(i, 0) => match f.insts[i].op {
+                Inst::Load(..) | Inst::Call(..) => return Root::Plain(FacKind::Val(v), more),
+                Inst::SlotAddr(s, _) => return Root::Plain(FacKind::Slot(s), more),
+                Inst::GlobalAddr(g, _) => return Root::Plain(FacKind::Global(g), more),
+                Inst::Addr { base, .. } if f.ty(base).is_ptr() => v = base,
+                Inst::Bin(BinOp::Add, a, b) | Inst::Ck(CkOp::SAdd | CkOp::UAdd, a, b) if f.ty(v) == Type::I64 && f.as_iconst(b).is_some() => {
+                    more = more.wrapping_add(f.as_iconst(b).unwrap());
+                    v = a;
+                }
+                _ => return Root::Made,
+            },
+            Def::Inst(..) => return Root::Plain(FacKind::Val(v), more),
+        }
+    }
+    Root::Made
 }
 
 impl Nest {
@@ -80,7 +154,8 @@ impl Nest {
             }
         }
         let cold = cold_blocks(f, &cfg);
-        Nest { cfg, loops, shape, home, facts, valid, cold, claims: Asked::default(), assumes, callees, trips: RefCell::default(), entry: RefCell::default() }
+        let held = Held::of(f, &loops, &valid);
+        Nest { cfg, loops, shape, home, facts, valid, held, cold, claims: Asked::default(), assumes, callees, trips: RefCell::default(), entry: RefCell::default() }
     }
     pub fn size(&self, f: &Function, l: LoopId) -> usize {
         self.claims(f).size(f, &self.loops.loops[l].blocks)
@@ -90,6 +165,21 @@ impl Nest {
     }
     pub fn claims(&self, f: &Function) -> &Claims {
         self.claims.about(f)
+    }
+    pub fn valid_with<'a>(&self, counts: impl Iterator<Item = &'a Value>) -> Vec<(Block, Value, Value, u32)> {
+        let mut at: Vec<u32> = counts.filter_map(|v| self.held.by_count.get(v)).flatten().copied().collect();
+        at.sort_unstable();
+        at.dedup();
+        at.into_iter().map(|k| self.valid[k as usize]).collect()
+    }
+    fn size_of_count(&self, v: Value, at: Block) -> Option<u32> {
+        self.largest(self.held.by_count.get(&v)?, at)
+    }
+    fn size_of_sum(&self, v: Value, more: i64, at: Block) -> Option<u32> {
+        self.largest(self.held.by_sum.get(&(v, more))?, at)
+    }
+    fn largest(&self, among: &[u32], at: Block) -> Option<u32> {
+        among.iter().map(|&k| &self.valid[k as usize]).filter(|x| self.cfg.dominates(x.0, at)).map(|x| x.3).max()
     }
     fn shape_of(f: &Function, cfg: &Cfg, loops: &Loops, id: LoopId, header: Block) -> Option<LoopShape> {
         let ps = &cfg.preds[header];
@@ -456,8 +546,7 @@ impl<'a> Scev<'a> {
     }
     fn most_in_memory(&self, v: Value) -> Option<i128> {
         let pre = self.n.shape[self.only?].as_ref()?.pre;
-        let sizes = self.n.valid.iter().filter(|x| x.2 == v && self.n.cfg.dominates(x.0, pre)).map(|x| x.3);
-        sizes.max().filter(|size| *size > 0).map(|size| i64::MAX as i128 / size as i128)
+        self.n.size_of_count(v, pre).filter(|size| *size > 0).map(|size| i64::MAX as i128 / size as i128)
     }
     fn range_inner(&mut self, v: Value, signed: bool, ty: Type) -> Option<Range> {
         let all = full(ty, signed);
@@ -1091,7 +1180,9 @@ impl<'a> Scev<'a> {
         let (mut edges, mut spans) = (vec![], vec![]);
         let n = self.n;
         if let Some(shape) = &n.shape[l] {
-            for &(_, _, count, size) in n.valid.iter().filter(|v| n.cfg.dominates(v.0, shape.pre)) {
+            let turning = if self.only.is_none() || self.deeper { &n.held.turning_counts[..] } else { &[] };
+            let made = n.held.made_counts.iter().chain(turning).map(|&k| n.valid[k as usize]);
+            for (_, _, count, size) in made.filter(|v| n.cfg.dominates(v.0, shape.pre)) {
                 let count = self.poly(count);
                 edges.push((count, Poly::konst(i64::MAX / size as i64), false));
                 edges.push((Poly::konst(0), count, false));
@@ -1230,6 +1321,10 @@ impl<'a> Scev<'a> {
         let Reasons { edges, spans } = &*reasons;
         let mut seen: Vec<(Poly, bool)> = vec![(*a, false)];
         let mut at = 0;
+        let pre = self.n.shape[l].as_ref().map(|s| s.pre);
+        let (n, zero) = (self.n, Poly::konst(0));
+        let size_of = |p: &Poly| p.single().and_then(|v| n.size_of_sum(v, p.c, pre?));
+        let none_below = |p: &Poly| p.as_const().is_some_and(|c| if signed { c <= 0 } else { c == 0 });
         while at < seen.len() && seen.len() < 40 {
             let (x, s) = seen[at];
             at += 1;
@@ -1241,6 +1336,15 @@ impl<'a> Scev<'a> {
                 return true;
             }
             let mut next: Vec<(Poly, bool)> = vec![];
+            if let Some(size) = size_of(&x) {
+                next.push((Poly::konst(i64::MAX / size as i64), s));
+            }
+            if none_below(&x) {
+                let s = s || x != zero;
+                let froms = edges.iter().flat_map(|e| [Some(e.0), e.2.then(|| e.0.plus(1))]).flatten();
+                let ends = [*b, b.plus(b.c.wrapping_neg())].into_iter().chain(froms).chain(spans.iter().map(|e| e.0));
+                next.extend(ends.filter(|p| size_of(p).is_some()).map(|p| (p, s)));
+            }
             for (p, q, es) in edges {
                 if *p == x {
                     next.push((*q, s || *es));
@@ -1318,7 +1422,16 @@ impl<'a> Scev<'a> {
 
     pub fn mapped(&mut self, l: LoopId, lo: &Poly, hi: &Poly, run: Option<(u64, &Trip)>, bytes: u32) -> Option<Value> {
         let (n, Some(shape)) = (self.n, &self.n.shape[l]) else { return None };
-        let hit = n.valid.iter().find(|&&(b, ptr, count, size)| {
+        let mut near = n.held.made_places.clone();
+        if self.only.is_none() || self.deeper {
+            near.extend(&n.held.turning_places);
+        }
+        for x in lo.terms().iter().flat_map(|t| [t.a, t.b]) {
+            near.extend(n.held.by_place.get(&x).into_iter().flatten());
+        }
+        near.sort_unstable();
+        near.dedup();
+        let hit = near.iter().map(|&k| &n.valid[k as usize]).find(|&&(b, ptr, count, size)| {
             if !n.cfg.dominates(b, shape.pre) {
                 return false;
             }
@@ -1465,7 +1578,12 @@ impl<'a> Scev<'a> {
         let half = i64::MAX as i128;
         let n = self.n;
         let Some(shape) = n.shape[l].as_ref().filter(|_| !signed && top > half) else { return top };
-        for &(_, _, count, size) in n.valid.iter().filter(|v| n.cfg.dominates(v.0, shape.pre)) {
+        let same = p.single().and_then(|v| n.held.by_root.get(&v));
+        let turning = if self.only.is_none() || self.deeper { &n.held.turning_counts[..] } else { &[] };
+        let mut near: Vec<u32> = n.held.made_counts.iter().chain(turning).chain(same.into_iter().flatten()).copied().collect();
+        near.sort_unstable();
+        near.dedup();
+        for &(_, _, count, size) in near.iter().map(|&k| &n.valid[k as usize]).filter(|v| n.cfg.dominates(v.0, shape.pre)) {
             if let Some(more) = p.beyond(&self.poly(count)).filter(|d| *d >= 0) {
                 return half / size as i128 + more as i128;
             }
