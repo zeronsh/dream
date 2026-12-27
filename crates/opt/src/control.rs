@@ -1260,7 +1260,10 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
             };
             let arm = |f: &Function, t: Target| -> Option<(Target, u32)> {
                 match f.blocks[t.block].term {
-                    Term::Jump(j) if alone(f, t) => Some((j, speculation_cost(f, claims, t.block)?)),
+                    Term::Jump(j) if alone(f, t) => {
+                        let loads = || last && hint == Hint::None && !f.blocks[b].cold && has_one_load(f, claims, t.block);
+                        Some((j, speculation_cost(f, claims, t.block).or_else(|| if loads() { cost_with_loads(f, &cfg, claims, b, t.block) } else { None })?))
+                    }
                     _ => None,
                 }
             };
@@ -1297,6 +1300,9 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
             if differing.iter().any(|k| steers(f, &steering, x.block, *k, 3)) {
                 break;
             }
+            if differing.len() != 1 && arms.iter().any(|a| has_one_load(f, claims, *a)) {
+                break;
+            }
             let float = differing.iter().any(|k| !f.ty(f.vals[x.args][*k]).is_gpr());
             let allowed = if f.blocks[b].cold {
                 cost <= 1 && differing.len() <= 1
@@ -1322,7 +1328,12 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
             for a in &arms {
                 let insts = std::mem::take(&mut f.blocks[*a].insts);
                 f.blocks[*a].term = Term::Unreachable;
-                f.blocks[b].insts.extend(insts.into_iter().filter(|i| !claims.has(*i)));
+                for i in insts.into_iter().filter(|i| !claims.has(*i)) {
+                    if let Inst::Load(_, _, _, mem) = &mut f.insts[i].op {
+                        *mem = speculative(*mem);
+                    }
+                    f.blocks[b].insts.push(i);
+                }
                 consumed.insert(a.0 as usize);
             }
             let mut args = f.vals[x.args].to_vec();
@@ -1367,13 +1378,23 @@ fn key_test(f: &Function, b: Block) -> Option<(Value, i64, Target, Target)> {
 
 fn lies_between(f: &Function, cfg: &Cfg, claims: &Claims, mut b: Block, p: Value, at: i64, size: i64) -> bool {
     let (mut low, mut high) = (i64::MAX, i64::MIN);
+    let (mut above, mut readable) = (vec![], vec![]);
+    let is_told = |above: &[(Value, bool)], readable: &[(Value, Value, i64)]| readable.iter().any(|r| is_among(f, above, (p, at, size), *r));
     for _ in 0..MOST_BLOCKS_BACK {
-        for &i in f.blocks[b].insts.iter().rev().filter(|i| !claims.has(**i)) {
+        for &i in f.blocks[b].insts.iter().rev().filter(|i| !claims.has(**i) || matches!(f.insts[**i].op, Inst::Assume(_) | Inst::Valid(..))) {
             let (q, off, ty) = match f.insts[i].op {
                 Inst::Load(ty, q, off, mem) if !mem.has(Mem::VOLATILE) && !mem.has(Mem::AHEAD) && !mem.has(Mem::IN_PAGE) => (q, off, ty),
                 Inst::Store(v, q, off, mem) if !mem.has(Mem::VOLATILE) => (q, off, f.ty(v)),
                 op if op.is_pure() || matches!(op, Inst::Load(..)) => continue,
-                _ => return false,
+                Inst::Valid(q, n, one) => {
+                    readable.push((q, n, one as i64));
+                    continue;
+                }
+                Inst::Assume(c) => {
+                    above.push((c, true));
+                    continue;
+                }
+                _ => return is_told(&above, &readable),
             };
             if q == p {
                 low = low.min(off as i64);
@@ -1383,12 +1404,67 @@ fn lies_between(f: &Function, cfg: &Cfg, claims: &Claims, mut b: Block, p: Value
                 }
             }
         }
-        match cfg.preds[b][..] {
-            [up] if up != b && !matches!(f.blocks[up].term, Term::Invoke { .. }) => b = up,
-            _ => return false,
+        let up = match cfg.preds[b][..] {
+            [up] if up != b && !matches!(f.blocks[up].term, Term::Invoke { .. }) => Some(up),
+            _ => None,
+        };
+        if let Some(up) = up
+            && let Term::Br { cond, then, els, .. } = f.blocks[up].term
+            && then.block != els.block
+        {
+            above.push((cond, then.block == b));
         }
+        if is_told(&above, &readable) {
+            return true;
+        }
+        let Some(up) = up else { return false };
+        b = up;
     }
     false
+}
+
+fn has_one_load(f: &Function, claims: &Claims, b: Block) -> bool {
+    claims.work(f, b).filter(|i| matches!(f.insts[*i].op, Inst::Load(..))).count() == 1
+}
+
+fn is_among(f: &Function, above: &[(Value, bool)], (p, at, size): (Value, i64, i64), (from, n, one): (Value, Value, i64)) -> bool {
+    let plain = |v: Value| match f.def_inst(v) {
+        Some(Inst::Cast(CastOp::Zext, _, x)) => x,
+        _ => v,
+    };
+    let known = || {
+        above.iter().filter_map(|(c, truth)| match f.def_inst(*c) {
+            Some(Inst::Cmp(cc, x, y)) => Some((if *truth { cc } else { cc.negate() }, x, y)),
+            _ => None,
+        })
+    };
+    let has_more_than = |k: i64| {
+        let told = |cc: Cc, y: Value| {
+            let y = f.as_iconst(y).filter(|y| *y >= 0);
+            y.is_some_and(|y| match cc {
+                Cc::Ugt => y >= k,
+                Cc::Uge | Cc::Eq => y > k,
+                Cc::Ne => y == 0 && k == 0,
+                _ => false,
+            })
+        };
+        f.as_iconst(n).is_some_and(|n| n > k) || known().any(|(cc, x, y)| plain(x) == plain(n) && told(cc, y) || plain(y) == plain(n) && told(cc.swap(), x))
+    };
+    if one <= 0 || at < 0 {
+        return false;
+    }
+    if p == from {
+        return has_more_than((at + size - 1) / one);
+    }
+    let Some(Inst::Addr { base, index, scale, disp }) = f.def_inst(p) else { return false };
+    let at = at + disp as i64;
+    if base != from || at < 0 {
+        return false;
+    }
+    if index.is_none() {
+        return has_more_than((at + size - 1) / one);
+    }
+    scale as i64 == one && at + size <= one && known().any(|(cc, x, y)| cc == Cc::Ult && plain(x) == plain(index) && plain(y) == plain(n) || cc == Cc::Ugt && plain(y) == plain(index) && plain(x) == plain(n))
 }
 
 fn cost_with_loads(f: &Function, cfg: &Cfg, claims: &Claims, b: Block, arm: Block) -> Option<u32> {

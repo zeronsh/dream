@@ -1,0 +1,32 @@
+@noinline
+fn mixed(row: [u64], two: u64, own: u64) -> u64 {
+    if row.len < 4 { return 0 }
+    let base = if two & 1 << 31 == 0 { own } else { row[3] }
+    base *% 0x9e37_79b9_7f4a_7c15 ^ two >> 7
+}
+
+@inline
+fn stays(place: [f32], i: usize, next: f32) -> f32 {
+    if next < 0.0 || next > 100.0 { place[i] } else { next }
+}
+
+@noinline
+fn walk(mut place: [f32], speed: [f32]) {
+    for i in 0..min(place.len, speed.len) {
+        place[i] = stays(place, i, place[i] + speed[i])
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    var row = Vec<u64>.new()
+    for i in 0..args.len + 3 { row.push(i as u64) }
+    Out.println("{mixed(row, 1, 2)} {mixed(row, 1 << 31, 2)} {mixed(row[..1], 1, 2)}")
+    var place = Vec<f32>.new()
+    var speed = Vec<f32>.new()
+    for i in 0..40 { place.push(i as f32 * 2.5); speed.push(if i % 3 == 0 { -4.0 } else { 3.0 }) }
+    walk(mut place, speed)
+    for p in place { Out.print("{p} ") }
+    Out.println("")
+}

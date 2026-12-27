@@ -211,3 +211,89 @@ fn what_each_kind_compares_is_read_ahead_only_between_fields_that_were_read() {
     }
     assert!(ahead > 100, "{ahead}");
 }
+
+fn read_on_one_side(r: &mut Rng) -> String {
+    let size = [1u32, 2, 4, 8][r.below(4)];
+    let ty = ["i8", "i16", "i32", "i64"][size.trailing_zeros() as usize];
+    let short = r.below(3) == 0;
+    let mut t = String::from("func @f(v0: ptr, v1: i64, v2: i64, v3: i64) -> i64 export {\nb0:\n  v4 = trunc.i32 v1\n  v5 = zext.i64 v4\n");
+    let len = if short { "v5" } else { "v1" };
+    let claim = format!("  valid v0, {len} * {size}\n");
+    let tests = 1 + r.below(2);
+    let claimed = r.below(tests + 1);
+    for k in 0..tests {
+        if claimed == k {
+            t.push_str(&claim);
+        }
+        let cc = ["ult", "ule", "ugt", "uge", "eq", "ne", "slt", "sge"][r.below(8)];
+        let (x, y) = match r.below(4) {
+            0 => ("v2".to_string(), len.to_string()),
+            _ if short && r.below(2) == 0 => {
+                t.push_str(&format!("  v{} = iconst.i32 {}\n", 10 + k, r.below(6)));
+                ("v4".to_string(), format!("v{}", 10 + k))
+            }
+            _ => {
+                t.push_str(&format!("  v{} = iconst.i64 {}\n", 10 + k, r.below(6)));
+                (len.to_string(), format!("v{}", 10 + k))
+            }
+        };
+        let (x, y) = if r.below(2) == 0 { (x, y) } else { (y, x) };
+        let next = format!("b{}", k + 1);
+        let (a, b) = if r.below(2) == 0 { (next.as_str(), "b9") } else { ("b9", next.as_str()) };
+        t.push_str(&format!("  v{} = cmp.{cc} {x}, {y}\n  br v{}, {a}, {b}\n{next}:\n", 20 + k, 20 + k));
+    }
+    if claimed == tests {
+        t.push_str(&claim);
+    }
+    let (a, b) = if r.below(2) == 0 { ("b7", "b8(v2)") } else { ("b8(v2)", "b7") };
+    t.push_str(&format!("  v30 = iconst.i64 1\n  v31 = and v3, v30\n  v32 = cmp.eq v31, v30\n  br v32, {a}, {b}\nb7:\n"));
+    let at = r.below(5) as u32 * size + if r.below(4) == 0 { r.below(8) as u32 } else { 0 };
+    if r.below(2) == 0 {
+        t.push_str(&format!("  v40 = addr v0 + v2 * {size} + 0\n  v41 = load.{ty} v40 + {} align 1\n", if r.below(3) == 0 { at } else { 0 }));
+    } else {
+        t.push_str(&format!("  v41 = load.{ty} v0 + {at} align 1\n"));
+    }
+    let given = if size < 8 { t.push_str("  v42 = zext.i64 v41\n"); "v42" } else { "v41" };
+    t.push_str(&format!("  jump b8({given})\nb8(v50: i64):\n  v51 = xor v50, v3\n  ret v51\nb9:\n  v52 = iconst.i64 99\n  ret v52\n}}\n"));
+    t
+}
+
+#[test]
+fn what_one_side_reads_is_read_before_only_where_it_is_there() {
+    let r = &mut Rng::new(35);
+    let (mut ahead, mut stayed, mut ran) = (0, 0, 0);
+    for turn in 0..4000 {
+        let text = read_on_one_side(r);
+        let before = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let mut after = before.clone();
+        let opts = Opts { verify: true, ..Opts::default() };
+        if turn % 2 == 0 {
+            optimize_with(&mut after, &opts, &[pass_named("if-convert-late").unwrap()]);
+        } else {
+            optimize(&mut after, &opts);
+        }
+        let read = after.to_string().contains(" ahead");
+        ahead += read as u32;
+        stayed += (!read && after.to_string().contains("load.")) as u32;
+        let size: u64 = text.split("valid v0, ").nth(1).and_then(|t| t.split(" * ").nth(1)?.lines().next()?.parse().ok()).unwrap();
+        for len in 0..8u64 {
+            let bytes: Vec<u8> = (0..len * size).map(|k| k as u8 * 7 + 3).collect();
+            for at in 0..6u64 {
+                for way in [0, 1] {
+                    let run = |m: &Module| {
+                        let mut machine = Machine::with(m, Limits::default(), Box::new(NoHost)).unwrap();
+                        let place = machine.buffer(&bytes, 8).unwrap();
+                        machine.call(m.find("f").unwrap(), &[place, Val::i64(len as i64), Val::i64(at as i64), Val::i64(way)])
+                    };
+                    let x = run(&before);
+                    if !matches!(x, Outcome::Returned(_)) {
+                        continue;
+                    }
+                    ran += 1;
+                    assert_eq!(format!("{x:?}"), format!("{:?}", run(&after)), "{len} {at} {way}\n{text}\n{after}");
+                }
+            }
+        }
+    }
+    assert!(ahead > 300 && stayed > 300 && ran > 100_000, "{ahead} {stayed} {ran}");
+}

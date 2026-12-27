@@ -1,0 +1,5 @@
+== release asm read_by_one_side.mixed
+count 1 jae
+count 1 cmovae
+lacks jb 
+lacks bt edx, 31; j

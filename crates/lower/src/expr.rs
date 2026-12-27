@@ -397,6 +397,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let d = self.error_dst(l, dst);
                 let end = self.b.join(Self::merge_args(l));
                 self.await_held(cond);
+                [then, els].into_iter().for_each(|arm| self.claim_what_an_arm_reads(arm));
                 let (t, f) = (self.b.join(0), self.b.join(0));
                 self.cond(cond, t, f);
                 self.b.seal(t);
@@ -1012,6 +1013,27 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 (v.0, v.1, self.solid(e))
             }
             _ => panic!("{} is not a sequence", self.cx.p.ty_str(l.ty)),
+        }
+    }
+    fn claim_what_an_arm_reads(&mut self, arm: ExprId) {
+        let mut at = arm;
+        while at.is_some() {
+            at = match self.kind(at) {
+                ExprKind::Block { stmts, tail } if stmts.is_empty() => tail,
+                ExprKind::Field(x, _) => x,
+                ExprKind::Index(x, _) if matches!(self.kind(x), ExprKind::Local(_)) => {
+                    let l = self.lay_of(x);
+                    if matches!(l.ty.kind(), TyKind::Slice(_) | TyKind::Str) {
+                        let p = self.place(x);
+                        if matches!(p, Place::Val(_) | Place::Vars(_)) {
+                            let (ptr, n, el) = self.elements(p, l);
+                            self.assume_mapped(ptr, n, el);
+                        }
+                    }
+                    return;
+                }
+                _ => return,
+            };
         }
     }
     pub fn assume_mapped(&mut self, ptr: Value, n: Value, el: Lay) {
