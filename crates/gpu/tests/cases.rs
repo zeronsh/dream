@@ -470,7 +470,9 @@ b0:
   v4 = load.i8 v0 + 1 align 1
   v5 = zext.i64 v4
   v6 = iconst.i64 OFTEN
-  jump b1(v1, v1)
+  jump b9(v1, v1)
+b9(v40: i64, v41: i64):
+  jump b1(v1, v41)
 b1(v10: i64, v11: i64):
   jump b2(v10, v11)
 b2(v12: i64, v13: i64):
@@ -500,29 +502,37 @@ b6(v24: i64):
 b7:
   trap.bounds
 b8:
+  v42 = add v40, v2
+  v43 = cmp.ult v42, v3
+  br v43, b9(v42, v26), b10
+b10:
   ret v26
 }
 ";
 
 #[test]
-fn a_loop_in_a_loop_that_fails_is_left_at_its_end() {
+fn loops_in_a_loop_that_fail_are_left_at_their_end() {
+    let in_three = |often: &str| FAILS_INSIDE.replace("OFTEN", often);
+    let in_two = |often: &str| in_three(often).replace("br v43, b9(v42, v26), b10", "jump b10");
     for often in ["250", "900", "4000", "100000"] {
-        agrees(&FAILS_INSIDE.replace("OFTEN", often));
+        agrees(&in_three(often));
+        agrees(&in_two(often));
     }
-    let Code::Words(made) = common::written(&FAILS_INSIDE.replace("OFTEN", "900"), &Target::Vulkan(Vulkan::default()), Way::Optimized) else { unreachable!() };
-    let (mut ends, mut most) = (vec![], 0);
-    let mut at = 5;
-    while at < made.len() {
-        let (op, len) = (made[at] & 0xffff, (made[at] >> 16) as usize);
-        match op {
-            LABEL => ends.retain(|e| *e != made[at + 1]),
-            LOOP_MERGE => ends.push(made[at + 1]),
-            RETURN => most = most.max(ends.len()),
-            _ => {}
+    let left_at_once = |text: String| {
+        let Code::Words(made) = common::written(&text, &Target::Vulkan(Vulkan::default()), Way::Optimized) else { unreachable!() };
+        let (mut ends, mut most, mut at) = (vec![], 0, 5);
+        while at < made.len() {
+            match made[at] & 0xffff {
+                LABEL => ends.retain(|e| *e != made[at + 1]),
+                LOOP_MERGE => ends.push(made[at + 1]),
+                RETURN => most = most.max(ends.len()),
+                _ => {}
+            }
+            at += (made[at] >> 16) as usize;
         }
-        at += len;
-    }
-    assert!(most < 2, "a return leaves {most} loops at once");
+        most
+    };
+    assert_eq!((left_at_once(in_three("900")), left_at_once(in_two("900"))), (1, 2), "rays that bounce through a tree are left at one place, a single walk through a tree returns where it fails");
 }
 
 #[test]

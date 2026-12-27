@@ -3,6 +3,8 @@ use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::entries::zero;
 use dream_ir::{Block, Builder, Cc, Def, Function, Hint, Inst, InstId, Target, Term, Type, Value};
 
+const NESTS: u32 = 3;
+
 struct Left {
     own: LoopId,
     ends: Vec<Block>,
@@ -10,7 +12,9 @@ struct Left {
 }
 
 fn left_by_an_end(f: &Function, cfg: &Cfg, loops: &Loops, seen: &FxHashSet<Block>) -> Option<Left> {
-    let is_nested = |l: &LoopId| loops.loops[*l].parent.is_some() && !seen.contains(&loops.loops[*l].header);
+    let top = |l: LoopId| std::iter::successors(Some(l), |l| Some(loops.loops[*l].parent).filter(|l| l.is_some())).last().unwrap();
+    let deep: FxHashSet<LoopId> = loops.loops.ids().filter(|l| loops.loops[*l].depth >= NESTS).map(top).collect();
+    let is_nested = |l: &LoopId| loops.loops[*l].parent.is_some() && deep.contains(&top(*l)) && !seen.contains(&loops.loops[*l].header);
     let mut all: Vec<LoopId> = loops.loops.ids().filter(is_nested).collect();
     all.sort_by_key(|l| std::cmp::Reverse(loops.loops[*l].depth));
     all.into_iter().find_map(|own| {
