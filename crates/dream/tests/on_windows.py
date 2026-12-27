@@ -92,6 +92,154 @@ def keep_to_itself(cores):
         sys.exit(f"no job for the tests: {ctypes.get_last_error()}")
 
 
+class Known(ctypes.Structure):
+    _fields_ = [("next", ctypes.c_uint32), ("threads", ctypes.c_uint32), ("own", ctypes.c_int64), ("faults", ctypes.c_uint32 * 2), ("cycles", ctypes.c_uint64), ("began", ctypes.c_int64), ("worked", ctypes.c_int64 * 2), ("letters", ctypes.c_uint16 * 2), ("name", ctypes.c_void_p), ("priority", ctypes.c_int32), ("pid", ctypes.c_size_t), ("parent", ctypes.c_size_t), ("handles", ctypes.c_uint32 * 2), ("sizes", ctypes.c_size_t * 12), ("committed", ctypes.c_size_t)]
+
+
+class Memory(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [(name, ctypes.c_uint64) for name in ("all", "memory", "limit", "commit", "addresses", "free_addresses", "more")]
+
+
+class Room:
+    PAUSES, GOES_ON, MEMORY, WORTH_IT, EVERY = 1024, 2048, 2048, 200, 0.1
+
+    def __init__(self, folder, out, least):
+        self.folder, self.least = folder, least
+        self.is_low, self.ends, self.lowest, self.waited = False, 0, None, 0.0
+        self.programs, self.lock, self.goes_on = {}, threading.Lock(), threading.Event()
+        self.goes_on.set()
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        self.answer = ctypes.create_string_buffer(8 << 20)
+        self.takers = open(out / "takers.txt", "w", encoding="utf-8")
+        threading.Thread(target=self.watch, daemon=True).start()
+
+    def processes(self):
+        known, at = {}, ctypes.addressof(self.answer)
+        if ctypes.WinDLL("ntdll").NtQuerySystemInformation(5, self.answer, len(self.answer), None) != 0:
+            return known
+        while True:
+            p = Known.from_address(at)
+            known[p.pid] = (p.began, p.parent, p.committed >> 20, ctypes.wstring_at(p.name, p.letters[0] // 2) if p.name else "")
+            if p.next == 0:
+                return known
+            at += p.next
+
+    def below(self, pid, known):
+        found, at = [pid], 0
+        while at < len(found):
+            above = found[at]
+            found += [p for p, (began, parent, _, _) in known.items() if parent == above and p not in found and began >= known[above][0]]
+            at += 1
+        return found
+
+    def watch(self):
+        told = told_of_a_pause = paused_at = 0
+        while True:
+            m = Memory(ctypes.sizeof(Memory))
+            ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(m))
+            commit, memory, now = m.commit >> 20, m.memory >> 20, time.time()
+            self.lowest = min(commit, self.lowest or commit)
+            is_short = commit < self.least
+            if (commit < self.least + self.PAUSES or memory < self.MEMORY) and not self.is_low:
+                self.is_low, paused_at, told_of_a_pause = True, now, now
+                (self.folder / "wait").touch()
+                self.goes_on.clear()
+            elif commit > self.least + self.GOES_ON and memory > self.MEMORY + 1024 and self.is_low:
+                self.is_low, self.waited = False, self.waited + now - paused_at
+                (self.folder / "wait").unlink(missing_ok=True)
+                self.goes_on.set()
+            if now - told >= (1 if is_short else 5) or is_short:
+                known = self.processes()
+                if os.getpid() in known:
+                    own = set(self.below(os.getpid(), known))
+                    if now - told >= (1 if is_short else 5):
+                        told, largest = now, sorted(known.items(), key=lambda p: -p[1][2])[:6]
+                        text = ", ".join(f"{name}{'*' if pid in own else ''} {size}" for pid, (_, _, size, name) in largest)
+                        print(f"{time.strftime('%X')} free {commit} of {m.limit >> 20}, memory {memory}{', starts wait' if self.is_low else ''}; tests {sum(known[p][2] for p in own)} in {len(own)}; {text}", file=self.takers, flush=True)
+                        if self.is_low and now - told_of_a_pause >= 60:
+                            told_of_a_pause = now
+                            print(f"waits       since {now - paused_at:.0f} s, {commit} MB can be committed, {memory} MB of memory are free; {text}", flush=True)
+                    if is_short and self.end_the_newest(known, own):
+                        time.sleep(0.3)
+            time.sleep(self.EVERY)
+
+    def end_the_newest(self, known, own):
+        with self.lock:
+            taken = {int(f.name[6:]) for f in self.folder.glob("taken-*")}
+            for pid in taken - set(known):
+                (self.folder / f"taken-{pid}").unlink(missing_ok=True)
+            fresh = lambda pids: [p for p in pids & own if not (self.folder / f"ended-{p}").exists()]
+            holds = lambda pid: sum(known[p][2] for p in self.below(pid, known))
+            newest = max(fresh(taken) or [p for p in fresh(set(self.programs)) if holds(p) >= self.WORTH_IT], key=lambda p: known[p][0], default=None)
+            if newest is None:
+                return False
+            (self.folder / f"ended-{newest}").touch()
+            self.ends += 1
+            kernel = ctypes.WinDLL("kernel32")
+            kernel.OpenProcess.restype = ctypes.c_void_p
+            print(f"{time.strftime('%X')} ended {known[newest][3]} {newest}, it is repeated", file=self.takers, flush=True)
+            for pid in self.below(newest, known):
+                handle = ctypes.c_void_p(kernel.OpenProcess(1, False, pid))
+                if handle.value:
+                    kernel.TerminateProcess(handle, 1)
+                    kernel.CloseHandle(handle)
+            return True
+
+    def wait(self):
+        self.goes_on.wait()
+
+    def began(self, pid):
+        with self.lock:
+            self.programs[pid] = True
+
+    def was_ended(self, pid):
+        with self.lock:
+            del self.programs[pid]
+            mark = self.folder / f"ended-{pid}"
+            is_marked = mark.exists()
+            mark.unlink(missing_ok=True)
+            return is_marked
+
+    def tell(self):
+        print(f"memory      at least {self.lowest} MB could be committed, starts waited {self.waited:.0f} s, {self.ends} ended for want of it and repeated", flush=True)
+
+
+class NoRoom:
+    is_low = False
+
+    def wait(self):
+        pass
+
+    def began(self, pid):
+        pass
+
+    def was_ended(self, pid):
+        return False
+
+    def tell(self):
+        pass
+
+
+def said_by(command, room, limit, **options):
+    while True:
+        room.wait()
+        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **options)
+        room.began(child.pid)
+        worked, is_late = 0, False
+        while True:
+            try:
+                said = child.communicate(timeout=1)[0]
+                break
+            except subprocess.TimeoutExpired:
+                worked += 0 if room.is_low else 1
+                if worked >= limit and not is_late:
+                    is_late = True
+                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)], capture_output=True)
+        if not room.was_ended(child.pid):
+            return said.decode("utf-8", "replace").replace("\r\n", "\n"), "too late" if is_late else child.returncode
+
+
 LONGEST_FIRST = ["crates/dream/edits", "crates/dream/programs", "crates/dream/promises", "crates/dream/mistakes", "crates/dream/packages", "crates/prove/dream_prove", "crates/dream/dreamfront", "crates/dream/small", "crates/sema/dream_sema", "crates/dream/spineless", "crates/dream/trusted", "crates/dream/debugging", "crates/dream/apps"]
 GENERATORS = {"called_with": 1200, "closures": 700, "errors": 1500, "once": 1000, "texts": 1500}
 NEEDS_NODE = {"crates/dream/waiting", "crates/dream/wasm", "crates/dream/web", "crates/wasm/fuzz", "crates/wasm/modules", "crates/wasm/relaxed"}
@@ -106,18 +254,13 @@ def written(tree, test):
     return names
 
 
-def run_one(tree, test, threads, limit, more, environment, out):
+def run_one(tree, test, threads, limit, more, environment, out, room):
     program = tree / test["file"]
     start = time.time()
-    options = {"cwd": tree / test["crate"], "env": environment, "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
-    listed = subprocess.run([program, "--list"], **options).stdout.decode("utf-8", "replace")
+    options = {"cwd": tree / test["crate"], "env": environment}
+    listed = said_by([program, "--list"], room, limit, **options)[0]
     known = [l[: -len(": test")] for l in listed.splitlines() if l.endswith(": test")]
-    child = subprocess.Popen([program, f"--test-threads={threads}", *more], **options)
-    timer = threading.Timer(limit, lambda: subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)], capture_output=True))
-    timer.start()
-    said = child.communicate()[0].decode("utf-8", "replace").replace("\r\n", "\n")
-    is_late = not timer.is_alive()
-    timer.cancel()
+    said, ended = said_by([program, f"--test-threads={threads}", *more], room, limit, **options)
     (out / f"{test['crate'].replace('/', '-')}-{test['name']}-{test['kind']}.txt").write_text(said, "utf-8")
     verdicts = dict(re.findall(r"^test (\S+)(?: - should panic)? \.\.\. (?:[^\n]*\n(?!test ))*?.*?\b(ok|FAILED|ignored)\b", said, re.M))
     of = lambda verdict: [n for n in known if verdicts.get(n) == verdict]
@@ -129,27 +272,26 @@ def run_one(tree, test, threads, limit, more, environment, out):
         "failed": of("FAILED"),
         "ignored": of("ignored"),
         "without_an_answer": [] if is_whole else [n for n in known if n not in verdicts],
-        "ended": "too late" if is_late else child.returncode,
+        "ended": ended,
         "skipped": re.findall(r"^SKIPPED: (.*)$", said, re.M),
         "known": sorted({n.rsplit("::", 1)[-1] for n in known}),
     }
 
 
-def generate(tree, name, first, cores, environment, out):
+def generate(tree, name, first, cores, environment, out, room):
     keep = out / "kept" / name
     shutil.rmtree(keep, ignore_errors=True)
     keep.mkdir(parents=True)
     own = {"DREAM": str(tree / "target" / "fastrel" / "dream.exe"), "DREAM_FUZZ_KEEP": str(keep), "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
     command = [sys.executable, tree / "crates" / "dreamfuzz" / f"{name}.py", str(first), str(GENERATORS[name]), str(cores)]
     start = time.time()
-    done = subprocess.run(command, cwd=keep, env={**environment, **own}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    said = done.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+    said, ended = said_by(command, room, float("inf"), cwd=keep, env={**environment, **own})
     (out / f"generator-{name}.txt").write_text(said, "utf-8")
-    print(f"{'ok  ' if done.returncode == 0 else 'FAIL'} {time.time() - start:7.1f} s {GENERATORS[name]} programs from {first}  generator/{name}", flush=True)
-    return done.returncode == 0
+    print(f"{'ok  ' if ended == 0 else 'FAIL'} {time.time() - start:7.1f} s {GENERATORS[name]} programs from {first}  generator/{name}", flush=True)
+    return ended == 0
 
 
-def run(tree, only, cores, at_once, limit, out, with_screen, first_seed, more):
+def run(tree, only, cores, at_once, limit, least, out, with_screen, first_seed, more):
     if os.name == "nt":
         keep_to_itself(cores)
     listing = json.loads((tree / "tests-on-windows.json").read_text())
@@ -158,6 +300,10 @@ def run(tree, only, cores, at_once, limit, out, with_screen, first_seed, more):
     for own in ("temporary", "local"):
         (scratch / own).mkdir(parents=True, exist_ok=True)
     environment = {**os.environ, "DREAM_WAITS_FOR_STD": "1", "RUST_TEST_THREADS": str(cores), "TMP": str(scratch / "temporary"), "TEMP": str(scratch / "temporary"), "LOCALAPPDATA": str(scratch / "local")}
+    room = NoRoom()
+    if os.name == "nt":
+        environment["DREAM_ROOM"] = str(scratch / "room")
+        room = Room(scratch / "room", out, least)
     tools = Path(os.environ.get("ProgramFiles", "")) / "Git" / "usr" / "bin"
     if not with_screen:
         environment["DREAM_WITHOUT_A_SCREEN"] = "1"
@@ -176,14 +322,14 @@ def run(tree, only, cores, at_once, limit, out, with_screen, first_seed, more):
     first = {name: i for i, name in enumerate(LONGEST_FIRST)}
     chosen.sort(key=lambda t: (first.get(f"{t['crate']}/{t['name']}", len(first)), t["crate"] != "crates/dream"))
     beside_each_other = concurrent.futures.ThreadPoolExecutor(at_once)
-    for r in (f.result() for f in concurrent.futures.as_completed([beside_each_other.submit(run_one, tree, test, cores, limit, more, environment, out) for test in chosen])):
+    for r in (f.result() for f in concurrent.futures.as_completed([beside_each_other.submit(run_one, tree, test, cores, limit, more, environment, out, room) for test in chosen])):
         results.append(r)
         bad = r["failed"] + r["without_an_answer"]
         is_right = not bad and r["ended"] == 0
         if not is_right or r["known"]:
             print(f"{'ok  ' if is_right else 'FAIL'} {r['seconds']:7.1f} s {len(r['passed']):4} passed {len(bad):3} failed {len(r['skipped']):3} skipped {len(r['ignored']):3} ignored  {r['crate']}/{r['name']}" + ("" if is_right else f"  (ended with {r['ended']}): {' '.join(bad)}"), flush=True)
     generators = [g for g in GENERATORS if not only or any(o in f"generator/{g}" for o in only)]
-    are_wrong = [g for g in generators if not generate(tree, g, first_seed, cores, environment, out)]
+    are_wrong = [g for g in generators if not generate(tree, g, first_seed, cores, environment, out, room)]
     results = sorted(with_what_is_absent(results), key=lambda r: (r["crate"], r["kind"], r["name"]))
     (out / "results.json").write_text(json.dumps({"commit": listing["commit"], "results": results}, indent=1))
     for r in results:
@@ -195,6 +341,7 @@ def run(tree, only, cores, at_once, limit, out, with_screen, first_seed, more):
     print(f"left out    {' '.join(sorted(MADE_UP_PROGRAMS_FOR_CARDS))}: random programs reset the driver of a real card")
     for name in left_out:
         print(f"left out    {name}: this system has no node, which runs programs for WebAssembly")
+    room.tell()
     count = lambda key: sum(len(r[key]) for r in results)
     wrong = [r for r in results if r["failed"] or r["without_an_answer"] or r["ended"] != 0]
     print(f"{listing['commit']}: {count('passed')} passed, {count('failed') + count('without_an_answer')} failed, {count('skipped')} skipped, {count('ignored')} ignored, {count('absent')} not built for Windows, {len(left_out)} programs of tests left out, {len(generators) - len(are_wrong)} of {len(generators)} generators right, {round(time.time() - start)} s")
@@ -213,6 +360,7 @@ def main():
     running.add_argument("--cores", type=int, default=8)
     running.add_argument("--at-once", type=int, default=3, help="programs of tests that run beside each other")
     running.add_argument("--limit", type=float, default=1800, help="seconds for one of them")
+    running.add_argument("--least", type=int, default=2048, help="megabytes that can still be committed: below it the newest test is ended and repeated later, and 1024 above it nothing new starts")
     running.add_argument("--out", type=Path)
     running.add_argument("--with-screen", action="store_true", help="also what opens windows and uses the graphics card")
     running.add_argument("--first-seed", type=int, default=int(time.time()) // 86400 * 10000, help="of the programs that generators write, another one each day")
@@ -221,7 +369,7 @@ def main():
     if a.mode == "pack":
         pack(a.at, a.out)
     else:
-        run(a.tree.resolve(), a.only, a.cores, a.at_once, a.limit, a.out or a.tree.resolve() / "target" / "said", a.with_screen, a.first_seed, a.more)
+        run(a.tree.resolve(), a.only, a.cores, a.at_once, a.limit, a.least, a.out or a.tree.resolve() / "target" / "said", a.with_screen, a.first_seed, a.more)
 
 
 main()

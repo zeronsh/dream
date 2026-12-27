@@ -123,6 +123,22 @@ pub fn tests_that_can_run(module: &Path) -> Vec<String> {
     others
 }
 
+fn wait_for_room() {
+    while std::env::var_os("DREAM_ROOM").is_some_and(|room| Path::new(&room).join("wait").exists()) {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+fn output_unless_ended(command: &mut Command) -> std::io::Result<Option<std::process::Output>> {
+    let child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let Some(room) = std::env::var_os("DREAM_ROOM").map(PathBuf::from) else { return child.wait_with_output().map(Some) };
+    let [taken, ended] = ["taken", "ended"].map(|what| room.join(format!("{what}-{}", child.id())));
+    std::fs::write(&taken, "")?;
+    let output = child.wait_with_output()?;
+    let _ = std::fs::remove_file(taken);
+    Ok(std::fs::remove_file(ended).is_err().then_some(output))
+}
+
 pub fn execute(program: &Path, args: &[&str], stdin: &str) -> Ran {
     execute_with(program, args, stdin, |_| ())
 }
@@ -131,18 +147,23 @@ pub fn execute_with(program: &Path, args: &[&str], stdin: &str, prepare: impl Fn
     use std::io::{Seek, Write};
     let mut input = tempfile();
     input.write_all(stdin.as_bytes()).unwrap();
-    input.rewind().unwrap();
     let mut command = Command::new(program);
     if let Loader::At(place) = loader_of(program) {
         command.env("QEMU_LD_PREFIX", place);
     }
-    command.args(args).current_dir(repository()).stdin(Stdio::from(input)).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text");
+    command.args(args).current_dir(repository()).stdin(Stdio::from(input.try_clone().unwrap())).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text");
     command.envs(answer_of_a_closed_port().map(|code| ("DREAM_CLOSED_PORT", code.to_string())));
     prepare(&mut command);
     let output = loop {
-        match command.output() {
+        wait_for_room();
+        input.rewind().unwrap();
+        match output_unless_ended(&mut command) {
             Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => std::thread::yield_now(),
-            r => break r.unwrap(),
+            r => {
+                if let Some(output) = r.unwrap() {
+                    break output;
+                }
+            }
         }
     };
     #[cfg(unix)]
