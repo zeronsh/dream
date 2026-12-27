@@ -1,0 +1,112 @@
+error[E0504]: the result would point into `this temporary value`, which ends here
+  --> tests/fail/what_a_callback_makes_ends_too_early.dream:30:60
+   |
+30 | fn of_a_text_that_ends(y: str) -> str from y needs Alloc { three(y).iter().flat_map(|b| one(b)).last() else { "" } }
+   |                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                                            |
+   |                                                            borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `l`, which ends here
+  --> tests/fail/what_a_callback_makes_ends_too_early.dream:33:5
+   |
+32 |     let l = three(y)
+   |         - local variable
+33 |     l.iter().flat_map(|b| if b.len > 3 { one(b) } else { one(y) }).last() else { "" }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |     |
+   |     borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `k`, which ends here
+  --> tests/fail/what_a_callback_makes_ends_too_early.dream:37:5
+   |
+36 |     let k = three(y)
+   |         - local variable
+37 |     first_of([1], |b| shown(k)) else { "" }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                             |
+   |                             borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `o` points into memory that no longer exists
+  --> tests/fail/what_a_callback_makes_ends_too_early.dream:45:5
+   |
+43 |         put_all([1], mut o, |b| shown(k))
+   |         ---------------------------------
+   |         |                             |
+   |         |                             `o` points into `k` since here
+   |         `k` ends with this block
+44 |     }
+45 |     o[0]
+   |     ^^^^
+   = name the value that it shows outside of this block, or make `o` a `Vec<String>` and keep copies in it (`.to_string()`)
+
+error[E0504]: the result would point into `k`, which ends here
+  --> tests/fail/what_a_callback_makes_ends_too_early.dream:45:5
+   |
+42 |         let k = three(y)
+   |             - local variable
+43 |         put_all([1], mut o, |b| shown(k))
+   |                                       - borrowed here
+44 |     }
+45 |     o[0]
+   |     ^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/what_a_callback_makes_ends_too_early.dream:50:9
+   |
+50 |         iter_of([1], |b| counted(k)) else { return 0 }
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |                        |
+   |         |                        this value points into `k` since here
+   |         `k` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/what_a_callback_makes_ends_too_early.dream:57:9
+   |
+56 |         provide Alloc = Heap {}
+   |                         ------- the memory belongs to this `provide` block
+57 |         iter_of([1], |b| [y].to_vec().into_iter()) else { return }
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/what_a_callback_makes_ends_too_early.dream:64:9
+   |
+63 |         provide Alloc = Heap {}
+   |                         ------- the memory belongs to this `provide` block
+64 |         first_of([1], |b| refs(y).into_iter()) else { return }
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/what_a_callback_makes_ends_too_early.dream:71:9
+   |
+70 |         provide Alloc = Heap {}
+   |                         ------- the memory belongs to this `provide` block
+71 |         first_of([1], |b| three(y).into_iter()) else { return }
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/what_a_callback_makes_ends_too_early.dream:78:9
+   |
+77 |         provide Alloc = Heap {}
+   |                         ------- the memory belongs to this `provide` block
+78 |         each(l, move |b| y)
+   |         ^^^^^^^^^^^^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/what_a_callback_makes_ends_too_early.dream:85:9
+   |
+84 |         provide Alloc = Heap {}
+   |                         ------- the memory belongs to this `provide` block
+85 |         keep(move || y)
+   |         ^^^^^^^^^^^^^^^ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+11 errors; `dream explain E0504` tells more

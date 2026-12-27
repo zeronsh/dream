@@ -38,6 +38,10 @@ impl<T> Holder<T> {
     fn each<U>(self, f: fn(view T) -> U) -> Vec<U> needs Alloc { var out: Vec<U> = []; for x in self.l { out.push(f(x)) }; out }
     fn one<U>(self, f: fn(view T) -> U) -> U { f(self.l[0]) }
 }
+fn one(y: str) -> Iter<str> { yield y }
+fn first_of<T, U, I: Iter<U>>(l: [T], f: fn(view T) -> I) -> Option<U> { for x in l { for y in f(x) { return Some(move y) } }; None }
+fn each_of<T, U, I: Iter<U>>(l: [T], f: fn(view T) -> I) -> Iter<U> { for x in l { for y in f(x) { yield y } } }
+fn put_all<T, U, I: Iter<U>>(l: [T], mut out: Vec<U>, f: fn(view T) -> I) needs Alloc { for x in l { for y in f(x) { out.push(move y) } } }
 fn show(t: str) needs Out { Out.println("[{t}]") }
 '''
 LISTS = {'literal': ('', '[made(y, 1), made(y, 22), made(y, 333)]'), 'temporary': ('', 'mk(y)'), 'named': ('let l = mk(y)', 'l'), 'array': ('let l = [made(y, 1), made(y, 22)]', 'l'), 'of a Heap': ('provide Alloc = Heap {}\n    let l = mk(y)', 'l'), 'records': ('let l = ps(y)', 'l')}
@@ -93,6 +97,10 @@ FORMS = {
     'option result': 'over(L, |b0| Some((F)(b0)), |v| v) else { "" }',
     'list result': 'once_(L, |b0| [(F)(b0)].to_vec())[0]',
     'cell result': 'once_(L, |b0| Ref.new((F)(b0))).get()',
+    'first of': 'first_of(L, |b0| [(F)(b0)].to_vec().into_iter()) else { "" }',
+    'each of': 'each_of(L, |b0| one((F)(b0))).last() else { "" }',
+    'each of lists': 'each_of(L, |b0| [(F)(b0)].to_vec().into_iter()).last() else { "" }',
+    'put all': '{ var v: Vec<str> = []; put_all(L, mut v, |b0| one((F)(b0))); v[0] }',
     'closure result': '{ let g = turn(L, F); let h = || g[0]; h() }',
 }
 SHORT = {

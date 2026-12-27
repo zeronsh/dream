@@ -292,8 +292,19 @@ impl<'a> Checker<'a> {
             return None;
         }
         let is_type = |i: usize| sig.generics.params.get(i).is_some_and(|q| matches!(q.kind, GenericKind::Type));
-        let says = |t: Ty| flow::named_in(t).is_none_or(|n| n & named != 0);
-        let is_bound = sig.generics.bounds.iter().any(|b| says(b.ty) || b.trait_.args.iter().any(|t| says(*t)));
+        let iter = self.p.lang.items.get(&sym::ITER).copied();
+        let gives = |b: &Bound| match b.ty.kind() {
+            TyKind::Param(i, _) if i < 64 && Some(b.trait_.def) == iter => Some(1u64 << i),
+            _ => None,
+        };
+        let one_of = |named: u64, t: Ty| flow::named_in(t).is_none_or(|n| n & named != 0);
+        let mut found = named;
+        while let Some(more) = sig.generics.bounds.iter().filter(|b| b.trait_.args.iter().any(|t| one_of(found, *t))).filter_map(gives).find(|i| i & found == 0) {
+            found |= more;
+        }
+        let named = found;
+        let says = |t: Ty| one_of(named, t);
+        let is_bound = sig.generics.bounds.iter().any(|b| gives(b).is_none() && (says(b.ty) || b.trait_.args.iter().any(|t| says(*t))));
         if is_bound || !flow::bits(named).all(is_type) || sig.needs.iter().any(|t| says(*t)) {
             return None;
         }

@@ -1,0 +1,72 @@
+use std.alloc.Heap
+
+fn made(t: str, n: u64) -> String needs Alloc { "<{t} {n}>" }
+fn three(t: str) -> Vec<String> needs Alloc { [made(t, 1), made(t, 22), made(t, 333)] }
+fn boxed<T, U>(l: [T], f: move fn(view T) -> U) -> U { f(l[0]) }
+fn once_<T, U>(l: [T], f: once fn(view T) -> U) -> U { f(l[0]) }
+fn first_of<T, U, I: Iter<U>>(l: [T], f: fn(view T) -> I) -> Option<U> {
+    for x in l {
+        for y in f(x) { return Some(move y) }
+    }
+    None
+}
+fn each_of<T, U, I: Iter<U>>(l: [T], f: fn(view T) -> I) -> Iter<U> {
+    for x in l {
+        for y in f(x) { yield y }
+    }
+}
+fn put_all<T, U, I: Iter<U>>(l: [T], mut out: Vec<U>, f: fn(view T) -> I) needs Alloc {
+    for x in l {
+        for y in f(x) { out.push(move y) }
+    }
+}
+fn one(y: str) -> Iter<str> { yield y }
+fn as_often(l: [String], y: str) -> Iter<str> from y {
+    for x in l {
+        if x.len > 0 { yield y }
+    }
+}
+
+fn in_a_box(y: str) -> str from y needs Alloc { boxed(three(y), move |b| if b.len > 3 { y } else { "k" }) }
+fn in_a_named_box(y: str) -> str from y needs Alloc {
+    let c = move |b: view String| y
+    boxed(three(y), c)
+}
+fn in_a_list(y: str) -> str from y needs Alloc { once_(three(y), |b| [y, "k"].to_vec())[0] }
+fn in_a_list_of_its_own(y: str) -> str from y needs Alloc {
+    let g = || [y].to_vec()
+    g()[0]
+}
+fn of_many(y: str) -> str from y needs Alloc {
+    let l = three(y)
+    l.iter().flat_map(|b| [y].to_vec().into_iter()).last() else { "" }
+}
+fn of_one(y: str) -> str from y needs Alloc { three(y).iter().flat_map(|b| one(y)).last() else { "" } }
+fn of_the_first(y: str) -> str from y needs Alloc {
+    let l = three(y)
+    first_of(l, |b| [y].to_vec().into_iter()) else { "" }
+}
+fn of_each(y: str) -> str from y needs Alloc {
+    let l = three(y)
+    each_of(l, |b| as_often(l, y)).last() else { "" }
+}
+fn of_all(y: str) -> str from y needs Alloc {
+    var o: Vec<str> = []
+    {
+        let l = three(y)
+        put_all(l, mut o, |b| as_often(l, y))
+    }
+    o[o.len - 1]
+}
+fn of_an_ended_heap(y: str) -> str from y {
+    provide Alloc = Heap {}
+    let l = three(y)
+    l.iter().flat_map(|b| [y].to_vec().into_iter()).last() else { "" }
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    let y = made("y", 7)
+    let all = [in_a_box(y), in_a_named_box(y), in_a_list(y), in_a_list_of_its_own(y), of_many(y), of_one(y), of_the_first(y), of_each(y), of_all(y), of_an_ended_heap(y)]
+    for x in all { Out.println(x) }
+}

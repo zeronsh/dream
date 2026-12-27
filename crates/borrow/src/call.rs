@@ -985,6 +985,7 @@ impl<'a> Checker<'a> {
             for slot in [OWNED, DEEP] {
                 if from & PRODUCED & source(CALLEE, slot) != 0 && !keeps_its_own {
                     let s = self.slot(&op, slot, false, false);
+                    let s = self.only_what_may_be_seen(&op, (s, slot), seen);
                     out = self.union(out, s);
                 }
             }
@@ -1010,6 +1011,7 @@ impl<'a> Checker<'a> {
             }
             let s = self.slot(&op, slot, cx.wraps.checked_shr(i as u32).is_some_and(|w| w & 1 != 0), cx.exclusive);
             let s = if into == OWNED && slot != OWNED { self.without_who_owns_nothing(s) } else { s };
+            let s = self.only_what_may_be_seen(&op, (s, slot), seen);
             out = self.union(out, s);
         }
         if from & ALLOC != 0 {
@@ -1019,6 +1021,26 @@ impl<'a> Checker<'a> {
             out = self.union(out, cx.services);
         }
         out
+    }
+    fn only_what_may_be_seen(&mut self, op: &Operand, (held, slot): (Set, usize), seen: Option<&Viewed>) -> Set {
+        let Some(seen) = seen.filter(|v| v.knows_no_callback()) else { return held };
+        let Some(id) = self.closure_given_by(op.expr) else { return held };
+        if slot != OWNED {
+            let items = self.items_by[id.0 as usize].filter(|_| slot != PLACE && self.closure_in(op.expr).is_some());
+            return items.unwrap_or(held);
+        }
+        let c = &self.b.closures[id];
+        let changed = c.params.iter().filter(|q| q.mode == Mode::Mut).map(|q| self.b.locals[q.local].ty);
+        let given: Vec<Ty> = changed.chain([c.ret]).chain(c.fails.iter().copied()).collect();
+        let is_out_of_sight = |c: &mut Self, t: Ty| {
+            let owns_nothing = |c: &mut Self, item: Ty| c.props(item) & (props::O | props::SHARED_OWNERS) == 0;
+            t == Ty::NEVER || seen.never_looks_into(c.p, t) || c.item_of(t).is_some_and(|item| owns_nothing(c, item) || seen.never_looks_into(c.p, item))
+        };
+        if given.into_iter().all(|t| is_out_of_sight(self, t)) {
+            return Set::EMPTY;
+        }
+        let is_known = self.closure_in(op.expr).is_some() || self.shows[id.0 as usize] == [0; 2];
+        if is_known { self.owned_by[id.0 as usize] } else { held }
     }
     fn puts_what_it_gets_in(&mut self, callee: Callee, sig: Option<&FnSig>, contract: &Flow, first: usize, i: usize) -> bool {
         if !self.reach || contract.params.get(i - first).is_none_or(|s| *s == [0; 3]) {
@@ -2189,7 +2211,13 @@ impl<'a> Checker<'a> {
         }
         let produced = self.outside_closure(value, c);
         self.made_by[c.0 as usize] = produced.home;
+        if closure.fails.is_empty() && !closure.params.iter().any(|q| q.mode == Mode::Mut) && self.item_of(closure.ret).is_some() {
+            let known = self.items_by[c.0 as usize].unwrap_or(Set::EMPTY);
+            self.items_by[c.0 as usize] = Some(self.union(known, produced.deep));
+        }
         let error = self.outside_closure(error, c);
+        let owned_by_error = self.union(produced.owned, error.owned);
+        self.owned_by[c.0 as usize] = self.union(self.owned_by[c.0 as usize], owned_by_error);
         for k in 0..self.served.len() {
             let (user, service) = self.served[k];
             if user != c || service == Ty::ERROR {

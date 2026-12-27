@@ -1,0 +1,93 @@
+use std.alloc.Heap
+use std.refs.Ref
+
+struct Kept<U> { f: move fn() -> U }
+
+fn made(t: str, n: u64) -> String needs Alloc { "<{t} {n}>" }
+fn three(t: str) -> Vec<String> needs Alloc { [made(t, 1), made(t, 22), made(t, 333)] }
+fn refs(t: str) -> Vec<Ref<str>> needs Alloc { [Ref.new(t)] }
+fn each<T, U>(l: [T], f: move fn(view T) -> U) -> Iter<U> { for x in l { yield f(x) } }
+fn keep<U>(move f: move fn() -> U) -> Kept<U> { Kept { move f } }
+fn first_of<T, U, I: Iter<U>>(l: [T], f: fn(view T) -> I) -> Option<U> {
+    for x in l {
+        for y in f(x) { return Some(move y) }
+    }
+    None
+}
+fn iter_of<T, U, I: Iter<U>>(l: [T], f: fn(view T) -> I) -> Option<I> {
+    for x in l { return Some(f(x)) }
+    None
+}
+fn put_all<T, U, I: Iter<U>>(l: [T], mut out: Vec<U>, f: fn(view T) -> I) needs Alloc {
+    for x in l {
+        for y in f(x) { out.push(move y) }
+    }
+}
+fn one(y: str) -> Iter<str> { yield y }
+fn shown(l: [String]) -> Iter<str> from l { for x in l { yield x[..] } }
+fn counted(l: [String]) -> Iter<usize> { for x in l { yield x.len } }
+
+fn of_a_text_that_ends(y: str) -> str from y needs Alloc { three(y).iter().flat_map(|b| one(b)).last() else { "" } }
+fn of_a_list_that_ends(y: str) -> str from y needs Alloc {
+    let l = three(y)
+    l.iter().flat_map(|b| if b.len > 3 { one(b) } else { one(y) }).last() else { "" }
+}
+fn of_a_list_of_its_own(y: str) -> str from (y, Alloc) needs Alloc {
+    let k = three(y)
+    first_of([1], |b| shown(k)) else { "" }
+}
+fn of_a_list_put_elsewhere(y: str) -> str from (y, Alloc) needs Alloc {
+    var o: Vec<str> = []
+    {
+        let k = three(y)
+        put_all([1], mut o, |b| shown(k))
+    }
+    o[0]
+}
+fn as_an_iterator(y: str) -> usize needs Alloc {
+    var i = {
+        let k = three(y)
+        iter_of([1], |b| counted(k)) else { return 0 }
+    }
+    i.next() else { 0 }
+}
+fn as_an_iterator_with_its_list(y: str) needs Alloc, Out {
+    var i = {
+        provide Alloc = Heap {}
+        iter_of([1], |b| [y].to_vec().into_iter()) else { return }
+    }
+    Out.println(i.next() else { "" })
+}
+fn as_a_cell(y: str) needs Alloc, Out {
+    let r = {
+        provide Alloc = Heap {}
+        first_of([1], |b| refs(y).into_iter()) else { return }
+    }
+    Out.println(r.get())
+}
+fn as_a_text(y: str) needs Alloc, Out {
+    let r = {
+        provide Alloc = Heap {}
+        first_of([1], |b| three(y).into_iter()) else { return }
+    }
+    Out.println(r)
+}
+fn in_a_box(l: [String], y: str) needs Alloc, Out {
+    let i = {
+        provide Alloc = Heap {}
+        each(l, move |b| y)
+    }
+    for x in i { Out.println(x) }
+}
+fn in_a_box_that_is_kept(y: str) needs Alloc, Out {
+    let k = {
+        provide Alloc = Heap {}
+        keep(move || y)
+    }
+    Out.println((k.f)())
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    Out.println(of_a_text_that_ends("y"))
+}

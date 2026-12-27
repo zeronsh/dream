@@ -2123,6 +2123,10 @@ impl Viewed {
         v.walk(p, t, false, false);
         v
     }
+    pub fn knows_no_callback(&self) -> bool {
+        let is_known = |t: &Ty| !t.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Any(_) | TyKind::Opaque(..) | TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Error));
+        self.top.iter().chain(&self.deep).all(is_known) && self.open.iter().all(Vec::is_empty)
+    }
     pub fn never_looks_into(&self, p: &Program, owner: Ty) -> bool {
         let mut wanted = self.top.iter().chain(&self.deep).peekable();
         wanted.peek().is_some() && !wanted.any(|w| contains(p, owner, *w, true))
