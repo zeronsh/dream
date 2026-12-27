@@ -4,10 +4,11 @@ deep_sixteen: 1 fn, 0 discard, 7 var, 1 select, 6 hundred letters
 insisted: 2 fn, 0 discard, 0 var, 0 select, 3 hundred letters
 left_early: 1 fn, 1 discard, 0 var, 0 select, 3 hundred letters
 steep: 2 fn, 1 discard, 23 var, 0 select, 21 hundred letters
-whole: 1 fn, 1 discard, 6 var, 4 select, 16 hundred letters
+whole: 1 fn, 1 discard, 6 var, 1 select, 15 hundred letters
 listed: 1 fn, 0 discard, 18 var, 0 select, 25 hundred letters
 lighted: 2 fn, 0 discard, 7 var, 1 select, 10 hundred letters
 missing: 2 fn, 0 discard, 1 var, 1 select, 5 hundred letters
+stepped: 3 fn, 0 discard, 0 var, 2 select, 6 hundred letters
 always: 2 fn, 0 discard, 5 var, 1 select, 10 hundred letters
 always_drawn: 1 fn, 0 discard, 5 var, 1 select, 10 hundred letters
 deep_four: 0 apart, 0 dropped
@@ -20,6 +21,7 @@ whole: 0 apart, 256 dropped
 listed: 0 apart, 0 dropped
 lighted: 0 apart, 0 dropped
 missing: 0 apart, 0 dropped
+stepped: 0 apart, 0 dropped
 always: 0 apart, 0 dropped
 always_drawn: 0 apart, 0 dropped
 kept

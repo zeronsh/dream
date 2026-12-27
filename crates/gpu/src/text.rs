@@ -61,7 +61,6 @@ struct Writer<'a> {
     needs_rank: bool,
     needs_alike: Vec<i64>,
     needs_whole: bool,
-    needs_word: bool,
     fits: sure::Whole,
     past_the_words: Vec<Value>,
     numbers: own::Numbers,
@@ -117,20 +116,19 @@ pub struct Helps {
     even: bool,
     shaded: bool,
     bad: bool,
+    word: bool,
 }
 
 const TURNS: [&str; 3] = ["sin", "cos", "tan"];
 
 impl Helps {
     pub fn join(&mut self, o: Helps) {
-        self.product |= o.product;
-        self.odd |= o.odd;
-        self.quotients |= o.quotients;
-        self.near |= o.near;
-        self.even |= o.even;
-        self.shaded |= o.shaded;
-        self.bad |= o.bad;
-        for (own, other) in self.turns.iter_mut().zip(o.turns) {
+        let Helps { product, odd, quotients, turns, near, even, shaded, bad, word } = o;
+        let own = [&mut self.product, &mut self.odd, &mut self.quotients, &mut self.near, &mut self.even, &mut self.shaded, &mut self.bad, &mut self.word];
+        for (own, other) in own.into_iter().zip([product, odd, quotients, near, even, shaded, bad, word]) {
+            *own |= other;
+        }
+        for (own, other) in self.turns.iter_mut().zip(turns) {
             *own |= other;
         }
     }
@@ -151,7 +149,7 @@ fn writer<'a>(s: &'a Shader<'a>, to: Tongue) -> Writer<'a> {
     let counts = |v: Value| rounds.values().any(|r| r.index == v);
     let may_share = |v: Value| !counts(v) && !lanes.contains_key(&v) && (matches!(s.how[v], How::Param | How::Kept) || in_loops.contains(&v));
     names::shared(s, &may_share).into_iter().for_each(|(v, home)| names[v.0 as usize] = names[home.0 as usize]);
-    Writer { s, to, out: String::new(), gives: String::new(), names, lanes, helps: Helps::default(), needs_never: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds, counted: vec![], unsaid: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, asks_near: s.asks_near(), needs_rank: false, needs_alike: vec![], needs_whole: false, needs_word: false, fits: if to == Wgsl { sure::whole(s.m, s.f, Unfit::IsAWord) } else { Default::default() }, numbers: Default::default(), taken: vec![], past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() }, in_loops, rows: if to == Metal && s.is_exact { Rows::find(s) } else { Default::default() } }
+    Writer { s, to, out: String::new(), gives: String::new(), names, lanes, helps: Helps::default(), needs_never: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds, counted: vec![], unsaid: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, asks_near: s.asks_near(), needs_rank: false, needs_alike: vec![], needs_whole: false, fits: if to == Wgsl { sure::whole(s.m, s.f, Unfit::IsAWord) } else { Default::default() }, numbers: Default::default(), taken: vec![], past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() }, in_loops, rows: if to == Metal && s.is_exact { Rows::find(s) } else { Default::default() } }
 }
 
 pub fn print(s: &Shader, to: Tongue, name: &str, own: (String, Helps, own::Numbers)) -> Result<String, Refusal> {
@@ -463,7 +461,7 @@ impl Writer<'_> {
         if self.needs_whole {
             o.push_str("var<workgroup> same: u32;\nfn everywhere(own: u32, puts: bool) -> u32 {\n  if (puts) {\n    same = own;\n  }\n  return workgroupUniformLoad(&same);\n}\n");
         }
-        if self.needs_word {
+        if self.helps.word {
             o.push_str("fn word(x: f32) -> u32 {\n  let near = select(u32(i32(x)), 2147483647u, x >= 2147483648.0f);\n  return select(near, 0u, (bitcast<u32>(x) & 2147483647u) > 2139095040u);\n}\n");
         }
         if self.helps.odd && to == Wgsl {
@@ -1725,7 +1723,7 @@ impl Writer<'_> {
                         whole(match self.to {
                             Wgsl if self.fits.words.contains(&i) => if signed { format!("u32(i32({x}))") } else { format!("u32({x})") },
                             Wgsl if signed && !self.fits.at_most.contains(&i) && !self.fits.numbers.contains(&i) => {
-                                self.needs_word = true;
+                                self.helps.word = true;
                                 format!("word({x})")
                             }
                             Wgsl if signed => {

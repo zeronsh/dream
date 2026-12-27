@@ -127,6 +127,14 @@ fn missing(uv: [f32; 2]) -> [f32; 4] {
 }
 
 @noinline
+fn woven(x: f32, y: f32) -> f32 { (((x * 37.0) as i32 ^ (y * 53.0) as i32) & 15) as f32 / 16.0 }
+
+@shader.fragment
+fn stepped(uv: [f32; 2]) -> [f32; 4] {
+    [woven(uv.x, uv.y), woven(-uv.y, uv.x), woven(uv.x * 1e12, f32.NAN), 1.0]
+}
+
+@noinline
 fn told_at_last(x: f32, limit: u32, much: f32) -> f32 {
     let k = (x * 64.0) as u32
     var (turn, v) = (0u32, x)
@@ -213,6 +221,7 @@ fn main()
     shape("listed", listed.code().code)
     shape("lighted", lighted.code().code)
     shape("missing", missing.code().code)
+    shape("stepped", stepped.code().code)
     shape("always", always.code().code)
     shape("always_drawn", always_drawn.code().code)
     let picture = Texture.new(SIDE, SIDE)
@@ -250,6 +259,8 @@ fn main()
     compared("lighted", picture.read()?, |uv| Some(lighted(uv, lamps)))
     draw_into(picture, clear, |mut pass| pass.paint(corner.with(), missing.with(), 3))
     compared("missing", picture.read()?, |uv| Some(missing(uv)))
+    draw_into(picture, clear, |mut pass| pass.paint(corner.with(), stepped.with(), 3))
+    compared("stepped", picture.read()?, |uv| Some(stepped(uv)))
     draw_into(picture, clear, |mut pass| pass.paint(corner.with(), always.with(30), 3))
     compared("always", picture.read()?, |uv| Some(always(uv, 30)))
     draw_into(picture, clear, |mut pass| pass.paint(corner.with(), always_drawn.with(30), 3))
