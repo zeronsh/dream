@@ -113,7 +113,9 @@ pub fn configure(style: Option<Style>, color: Color) {
 }
 
 fn write(text: &str) {
-    let _ = std::io::stderr().write_all(text.as_bytes());
+    if !text.is_empty() {
+        crate::progress::tell(text);
+    }
 }
 
 pub fn failure(message: &str) {
@@ -235,6 +237,10 @@ fn describe(diags: &[Diag], sources: &SourceMap, text: &mut String) -> bool {
     diags.iter().any(|d| d.is_error())
 }
 
+pub fn is_for_programs() -> bool {
+    state().style == Style::Json
+}
+
 pub fn style() -> u64 {
     let s = state();
     s.style as u64 | (s.color as u64) << 2
@@ -246,7 +252,7 @@ pub fn is_holding() -> bool {
 
 pub fn shown(failed: bool) -> Shown {
     let s = state();
-    Shown { failed, text: format!("{}{}", s.shown, summary(&s)) }
+    Shown { failed, text: format!("{}{}", s.shown, summary(&s, "")) }
 }
 
 pub fn show_again(shown: &Shown) {
@@ -265,8 +271,9 @@ pub fn count_anew() {
 }
 
 pub fn summarize() {
-    let text = summary(&state());
-    write(&text);
+    let s = state();
+    let took = crate::progress::time_it_took().filter(|_| s.errors > 0).map_or(String::new(), |t| format!(" in {t}"));
+    write(&summary(&s, &took));
 }
 
 pub fn left_unchecked(left: NotChecked) {
@@ -283,7 +290,7 @@ fn told_of_the_rest(s: &State) -> String {
     if s.style == Style::Json { render::json_message("note", &told) + "\n" } else { format!("note: {told}\n") }
 }
 
-fn summary(s: &State) -> String {
+fn summary(s: &State, took: &str) -> String {
     let total = s.errors + s.warnings;
     let rest = told_of_the_rest(s);
     if s.style == Style::Json || total == 0 {
@@ -303,7 +310,7 @@ fn summary(s: &State) -> String {
     let more = s.first_error.map_or(String::new(), |code| format!("; `dream explain {code}` tells more"));
     let std = if s.std_fails || s.internal { other_std(s) } else { None }.map_or(String::new(), |told| format!("note: {told}\n"));
     let others: String = s.of_others.iter().map(|told| format!("note: {told}\n")).collect();
-    format!("{hidden}{counts}{fixes}{more}\n{others}{std}{rest}")
+    format!("{hidden}{counts}{took}{fixes}{more}\n{others}{std}{rest}")
 }
 
 pub fn std_is_at(directory: &Path, is_used: bool) {

@@ -26,6 +26,12 @@ mod windows;
 pub use windows::*;
 #[cfg(any(target_os = "macos", target_os = "freebsd"))]
 mod without_faults;
+#[cfg(unix)]
+#[path = "terminal_unix.rs"]
+pub mod terminal;
+#[cfg(windows)]
+#[path = "terminal_windows.rs"]
+pub mod terminal;
 
 #[cfg(unix)]
 pub(crate) unsafe fn zeroed_when_touched(layout: Layout) -> *mut u8 {

@@ -50,6 +50,11 @@ impl Merged {
         self.parts.iter().for_each(|p| _ = h.str(&p.file));
         h.finish()
     }
+    pub fn counted(&self) -> String {
+        let programs = self.parts.iter().filter(|p| p.is_program()).count();
+        let count = |n: usize, unit: &str| Some(format!("{n} {unit}{}", if n == 1 { "" } else { "s" })).filter(|_| n > 0);
+        [count(self.parts.len() - programs, "package"), count(programs, "program")].into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
     pub fn module_of(p: &Part) -> String {
         let stem = Path::new(&p.file).file_stem().and_then(|s| s.to_str()).unwrap_or("main");
         match p.kind {
@@ -488,6 +493,7 @@ fn run_all(o: &Options, Plan { steps: mut all, mut noted, .. }: Plan) -> Result<
             result => result,
         };
     }
+    crate::progress::stop();
     let program = std::env::current_exe().map_err(|e| format!("cannot find the compiler: {e}"))?;
     let (mut done, mut failed) = (vec![], vec![]);
     let mut times = times_planned();

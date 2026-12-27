@@ -3,6 +3,7 @@ use crate::official::Official;
 use crate::version::Line;
 use crate::{Content, DESCRIPTION, Source, Store, Version, name};
 use dream_base::content::hex;
+use dream_base::progress;
 use dream_base::sha256::Digest;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -50,7 +51,7 @@ impl Fetcher {
         })
     }
 
-    pub fn content(&self, name: &str, source: &Source, root: &Path, held: Option<Digest>) -> Result<Content, String> {
+    pub fn content(&self, name: &str, source: &Source, root: &Path, held: Option<Digest>, (number, of): (usize, usize)) -> Result<Content, String> {
         if let Source::Path(p) = source {
             return Ok(Content::Folder(below(root, Path::new(p))));
         }
@@ -84,8 +85,11 @@ impl Fetcher {
                     if !self.may_ask {
                         return Err(format!("`{name}` is not on this machine yet: `dream check` fetches it from {address}"));
                     }
-                    eprintln!("fetching {name} from {address}");
-                    repository.bring(commit)?;
+                    if !progress::is_told() {
+                        eprintln!("fetching {name} from {address}");
+                    }
+                    let what = if of > 1 { format!("{name} ({number}/{of})") } else { name.to_owned() };
+                    progress::meanwhile("Fetching", &what, || repository.bring(commit))?;
                 }
                 repository.files(commit, folder)?
             }

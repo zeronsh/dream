@@ -416,7 +416,7 @@ fn earlier(fetcher: &Fetcher, folder: &Path, name: &str, version: Option<&str>) 
             (tag, newest.commit)
         }
     };
-    match fetcher.content(name, &Source::Git { address, commit, folder: String::new() }, Path::new(""), None)? {
+    match fetcher.content(name, &Source::Git { address, commit, folder: String::new() }, Path::new(""), None, (1, 1))? {
         Content::Kept(k) => Ok(Some((shown, k.path(within.trim_end_matches('/'))))),
         Content::Folder(f) => Ok(Some((shown, f.join(within)))),
     }

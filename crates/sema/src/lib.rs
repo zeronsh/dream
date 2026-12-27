@@ -31,6 +31,7 @@ pub use reshape::{Reshaped, Shape, Unit, Was};
 pub use session::Session;
 pub use types::PRIMITIVES;
 use dream_ast::{Ast, Sheet};
+use dream_base::progress::{Work, counted};
 use dream_base::{BitSet, Diag, SourceMap, sym};
 use dream_thir::*;
 
@@ -225,10 +226,11 @@ impl Known {
         };
         let s = &mut self.0;
         let cx = Cx { asts, sm, uses, numbers: crate::cx::Numbers::new(false), known: std::mem::take(s) };
-        let checked = dream_base::par::par_map(bodies.len(), 1, |i| {
+        let checked = counted(Work::of(bodies.len(), "functions"), &|d| cx.p.path(DefId(d)), |count| dream_base::par::par_map(bodies.len(), 1, |i| {
+            let _busy = count.at(bodies[i].def.0);
             let c = body::check_body(&cx, bodies[i].def, &mut Default::default());
             (c.body, c.diags, c.hidden, c.needs)
-        });
+        }));
         let refused = cx.numbers.values.refused();
         *s = cx.known;
         let differs = |s: &State, d: DefId, hidden: Option<Ty>, needs: &Vec<Ty>| hidden != s.p.opaque.get(&d).and_then(|o| o.hidden) || s.p.defs[d].kind == DefKind::Test && **needs != *s.p.fns[&d].needs;
@@ -488,14 +490,18 @@ fn check_bodies(cx: &mut Cx, asts: &[Sheet], opts: Options, diags: &mut Vec<(Def
     let mut dispatched: Vec<(DefId, DefId)> = vec![];
     let mut called = BitSet::new(n);
     called.fill_below(cx.old.defs);
+    let mut checked = 0;
     while !work.is_empty() {
         work.sort();
         let this = &*cx;
+        let all = Work { before: checked, ..Work::of(checked + work.len(), "functions") };
+        checked = all.total;
         let chunk = 32;
-        let results = dream_base::par::par_map(work.len().div_ceil(chunk), 1, |i| {
+        let results = counted(all, &|d| this.p.path(DefId(d)), |count| dream_base::par::par_map(work.len().div_ceil(chunk), 1, |i| {
             let mut scratch = body::Scratch::default();
             let mut all = Several::default();
             for d in &work[i * chunk..work.len().min((i + 1) * chunk)] {
+                let _busy = count.at(d.0);
                 let c = body::check_body(this, *d, &mut scratch);
                 all.bodies.push((*d, c.body));
                 all.refs.extend(c.refs);
@@ -506,7 +512,7 @@ fn check_bodies(cx: &mut Cx, asts: &[Sheet], opts: Options, diags: &mut Vec<(Def
                 }
             }
             all
-        });
+        }));
         work.clear();
         let mut reveal = vec![];
         let mut needed = vec![];

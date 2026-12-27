@@ -96,7 +96,7 @@ impl Trailed {
         if unfit + missing > 0 {
             let named: Vec<String> = all.iter().take(NAMED_AT_MOST).map(|s| format!("`{}`", s.path)).collect();
             let more = if all.len() > NAMED_AT_MOST { format!(" and {} more", all.len() - NAMED_AT_MOST) } else { String::new() };
-            eprintln!("note: {unfit} records of `{FILE}` did not fit and {missing} proofs had none, so they were searched for: {}{more}", named.join(", "));
+            crate::progress::tell(&format!("note: {unfit} records of `{FILE}` did not fit and {missing} proofs had none, so they were searched for: {}{more}\n", named.join(", ")));
         }
     }
 
@@ -113,7 +113,7 @@ impl Trailed {
             Some(text) => {
                 crate::format::write_whole(&path, &text)?;
                 if before.is_empty() && !text.is_empty() && !matches!(o.diagnostics, Some(Style::Json)) {
-                    eprintln!("note: `{FILE}` is new: it says how the proofs were found that took long, so that nobody has to look for them again; it belongs into version control");
+                    crate::progress::tell(&format!("note: `{FILE}` is new: it says how the proofs were found that took long, so that nobody has to look for them again; it belongs into version control\n"));
                 }
                 Ok(())
             }

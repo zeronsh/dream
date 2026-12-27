@@ -9,7 +9,7 @@ use crate::modules::{Loaded, Loader, Partly, Stamp, package_of};
 use crate::timing::Timings;
 use crate::front::{Judge, Judged};
 use crate::state::{Found, Generated, Loading, Lowered, Made, State};
-use crate::{debugger, packages, EXIT_FAILURE, EXIT_INTERNAL, api, apk, bench, bundle, checks, compare, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, manage, process, proofs, query, rebuild, reduce, rights, space, state, tested, trust, web};
+use crate::{debugger, packages, progress, EXIT_FAILURE, EXIT_INTERNAL, api, apk, bench, bundle, checks, compare, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, manage, process, proofs, query, rebuild, reduce, rights, space, state, tested, trust, web};
 use crate::packages::Access;
 use crate::space::Merged;
 use dream_base::image::{self, Zone};
@@ -231,6 +231,13 @@ impl Project {
 }
 
 pub fn run(o: &Options) -> Result<ExitCode, String> {
+    progress::begin(o);
+    let result = run_command(o);
+    progress::stop();
+    result
+}
+
+fn run_command(o: &Options) -> Result<ExitCode, String> {
     match o.command {
         Command::Clean => clean(o),
         Command::Fmt => format::run(o),
@@ -258,6 +265,7 @@ pub fn is_package(folder: &Path) -> bool {
 }
 
 fn each_package(o: &Options) -> Result<ExitCode, String> {
+    progress::stop();
     let program = std::env::current_exe().map_err(|e| format!("cannot find the compiler: {e}"))?;
     let mut failed = vec![];
     for folder in &o.inputs {
@@ -335,14 +343,18 @@ pub fn check_that_no_source_is_lost(o: &Options, source: &Path, output: &Path) -
 pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> {
     if o.command == Command::Run && !o.no_run && web::is_for(o) {
         generate::check_target(o)?;
+        progress::stop();
         return web::run(o);
     }
     let mut timings = Timings::start(o.time);
-    let (home, is_of_all) = match &merged {
-        Some(m) => (m.space.root.clone(), true),
-        None => Project::locate(o).map(|p| (p.home().to_owned(), p.is_of_all())).unwrap_or_default(),
+    let (home, is_of_all, name) = match &merged {
+        Some(m) => (m.space.root.clone(), true, m.counted()),
+        None => Project::locate(o).map(|p| (p.home().to_owned(), p.is_of_all(), p.name)).unwrap_or_default(),
     };
     let result = compile_timed(o, merged, &mut timings);
+    if !matches!(result, Ok(Built::Apart)) {
+        progress::stop();
+    }
     if o.command == Command::Fix && refresh_asked().1.is_none() {
         fix::apply(&home, result.is_ok())?;
     }
@@ -358,11 +370,13 @@ pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> 
     foreign::add_folders_of_libraries(o);
     match (result, o.command) {
         (Built::Program(program), Command::Bench) => {
+            progress::before_running();
             let ended = bench::run(&program.path, &o.program_args);
             process::forget_program(o, &program.path);
             ended
         }
         (Built::Program(program), Command::Run | Command::Test) if !o.no_run => {
+            progress::before_running();
             if o.command == Command::Test {
                 tell_tests(o, &home);
             }
@@ -373,7 +387,15 @@ pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> 
         }
         (Built::Counted(status), _) => Ok(status),
         (Built::Nothing | Built::Apart, _) => Ok(ExitCode::from(if diagnostics::found_internal_error() { EXIT_INTERNAL } else { EXIT_FAILURE })),
-        _ => Ok(ExitCode::SUCCESS),
+        (built, _) => {
+            let made = match &built {
+                Built::Program(made) => Some(&made.path),
+                Built::Library(made) => made.first().map(|m| &m.path),
+                _ => None,
+            };
+            progress::finish(o, &name, made.map(|m| &**m));
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 
@@ -444,6 +466,7 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
         && (o.command != Command::Fix || shown.text.is_empty())
         && (shown.failed || !own_program::is_started(o) || made.as_ref().is_some_and(|m| own_program::hold(o, m)))
     {
+        progress::all_was_known();
         diagnostics::show_again(&shown);
         programs.iter().for_each(|p| p.tell(0));
         return Ok(match (o.command, shown.failed) {
@@ -968,6 +991,7 @@ impl Whole<'_> {
                 let path = program.path(program.defs.ids().skip(first).find(holds)?);
                 Some(path.split_once('.').map_or(path.clone(), |p| p.1.into()))
             };
+            progress::before_running();
             let status = interpret::run(&module, sources, &o.program_args, o.command == Command::Test, &around)?;
             return Ok((Built::Counted(status), Lowered::Nothing));
         }
@@ -986,12 +1010,14 @@ impl Whole<'_> {
             if o.no_run {
                 return Ok((Built::Printed, Lowered::Nothing));
             }
+            progress::before_running();
             tell_tests(o, &Project::locate(o)?.directory);
             return Ok((Built::Counted(coverage.run(&made.path, &o.program_args, sources, o.diagnostics == Some(Style::Json))?), Lowered::Nothing));
         }
         if o.count_checks {
             let counters = checks::Counters::insert(&mut module);
             let made = generate::executable(o, &module, sources, None, output, timings)?.0;
+            progress::before_running();
             return Ok((Built::Counted(counters.run(&made.path, &o.program_args, sources)?), Lowered::Nothing));
         }
         if o.only_prints() {

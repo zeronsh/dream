@@ -9,6 +9,7 @@ use dream_base::content::Kept;
 use dream_base::packages::{Member, Packages, Place, Reach};
 use dream_base::source::MADE;
 use dream_base::par::{par_map, par_map_large};
+use dream_base::progress::{Work, counted};
 use dream_sema::Unit;
 use dream_base::{Diag, FileId, FxHashSet, List, SourceMap, Span, StableHasher};
 use std::path::{Path, PathBuf};
@@ -95,6 +96,7 @@ pub struct Loader {
     opened: Option<Arc<Packages>>,
     pub whole_packages: bool,
     pub partly: Partly,
+    parsed: usize,
     #[cfg(test)]
     read: std::sync::Mutex<Vec<String>>,
 }
@@ -154,7 +156,7 @@ impl Loader {
         if !prebuilt && loaded.std_is_built_in {
             loaded.place_std();
         }
-        Loader { root: root.into(), std_override, prebuilt, requested: Default::default(), texts: Texts::default(), spellings: Spellings::default(), access: None, opened: None, whole_packages: false, partly: Partly::Never, #[cfg(test)] read: Default::default(), loaded }
+        Loader { root: root.into(), std_override, prebuilt, requested: Default::default(), texts: Texts::default(), spellings: Spellings::default(), access: None, opened: None, whole_packages: false, partly: Partly::Never, parsed: 0, #[cfg(test)] read: Default::default(), loaded }
     }
     pub fn with_packages(self, access: Access) -> Loader {
         Loader { access: Some(access), ..self }
@@ -382,14 +384,17 @@ impl Loader {
         let is_placed = !self.prebuilt && self.loaded.std_is_built_in;
         let place_of = |module: &str| index_of(module).filter(|_| is_placed).map(|i| FileId(i as u32));
         let files: Vec<FileId> = found.into_iter().map(|(module, f)| place_of(&module).unwrap_or_else(|| sources.add(f.path, module, f.text))).collect();
+        let all = Work { before: self.parsed, names_all: true, ..Work::of(self.parsed + files.len(), "files") };
+        self.parsed = all.total;
         let sources = &self.loaded.sources;
-        let parsed = par_map_large(files.len(), |i| {
+        let parsed = counted(all, &|i| sources.file(files[i as usize]).module.clone(), |count| par_map_large(files.len(), |i| {
+            let _busy = count.at(i as u32);
             let file = sources.file(files[i]);
             let (mut ast, diags) = dream_parse::parse_file(files[i], file);
             let paths = imports(&ast, &ast.root);
             ast.speaks_c &= !file.module.starts_with("std.");
             (ast, diags, reached(&sources.packages, &file.module, paths))
-        });
+        }));
         let mut all = vec![];
         for (file, (ast, diags, paths)) in files.into_iter().zip(parsed) {
             match self.loaded.asts.get_mut(file.0 as usize) {

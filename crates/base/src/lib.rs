@@ -20,6 +20,7 @@ pub mod package;
 pub mod packages;
 pub mod packed;
 pub mod par;
+pub mod progress;
 pub mod sha256;
 pub mod slots;
 pub mod source;

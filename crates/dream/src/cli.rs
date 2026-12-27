@@ -143,6 +143,14 @@ impl Color {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Progress {
+    Auto,
+    Always,
+    Never,
+    Plain,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Shape {
     Ansi,
     Html,
@@ -223,6 +231,7 @@ pub struct Options {
     pub cache: Cache,
     pub diagnostics: Option<Style>,
     pub color: Color,
+    pub progress: Progress,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -290,6 +299,8 @@ const MORE_OPTIONS: &str = "more options:
                     `build` writes a program beside it only with -o
   --diagnostics=KIND   brief (default when not on a terminal), text (with excerpts) or json (one object per line)
   --color=WHEN      auto (default: only on terminals, unless NO_COLOR is set), always or never
+  --progress=WHEN   what is worked on, in one line on stderr that is wiped at the end: auto (default: only on terminals),
+                    always, never, or plain (a line for each step, for logs)
   --cache DIR       keep the definition store in DIR instead of `.dream`
   --no-cache        neither read nor write the definition store
   --all             for `check`: also report errors in unused parts of std
@@ -526,6 +537,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         cache: Cache::Project,
         diagnostics: None,
         color: Color::Auto,
+        progress: Progress::Auto,
     };
     let runs_program = matches!(command, Command::Run | Command::Bench | Command::Ir);
     while let Some(arg) = args.next() {
@@ -577,7 +589,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             None if text.starts_with("-j") && text.len() > 2 => ("-j", Some(text[2..].to_owned())),
             None => (&text[..], None),
         };
-        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format" | "--trace" | "--limit" | "--says" | "--no-assume" | "--seed" | "--seeds" | "--library-path" | "--rpath" | "--fuzz" | "--corpus" | "--replay" | "--orders" | "--commit" | "--folder");
+        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--progress" | "--range" | "--format" | "--trace" | "--limit" | "--says" | "--no-assume" | "--seed" | "--seeds" | "--library-path" | "--rpath" | "--fuzz" | "--corpus" | "--replay" | "--orders" | "--commit" | "--folder");
         let mut value = || inline.clone().map(OsString::from).or_else(|| args.next()).ok_or_else(|| format!("`{name}` needs a value"));
         match name {
             "-O" | "--release" | "--opt" => o.engine = Engine::Optimizing,
@@ -646,6 +658,15 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
                     "always" => Color::Always,
                     "never" => Color::Never,
                     other => return Err(format!("`--color` is `auto`, `always` or `never`, not `{other}`")),
+                }
+            }
+            "--progress" => {
+                o.progress = match &*value()?.to_string_lossy() {
+                    "auto" => Progress::Auto,
+                    "always" => Progress::Always,
+                    "never" => Progress::Never,
+                    "plain" => Progress::Plain,
+                    other => return Err(format!("`--progress` is `auto`, `always`, `never` or `plain`, not `{other}`")),
                 }
             }
             "-h" | "--help" => return Ok(Request::Print(help_for(command))),
@@ -822,7 +843,7 @@ mod tests {
 
     #[test]
     fn rejects_mistakes() {
-        for line in ["bild", "build --fsat", "build -j 0", "build -j", "build --emit=foo", "build --time=3", "check --diagnostics=xml", "check --color=red", "explain E0001 E0002", "help bild", "fmt --range=3 a.dream", "fmt --range=0:2 a.dream", "fmt --range=4:2 a.dream", "check --range=1:2 a.dream", "test --coverage --fuzz a.dream", "test --coverage --interp a.dream"] {
+        for line in ["bild", "build --fsat", "build -j 0", "build -j", "build --emit=foo", "build --time=3", "check --diagnostics=xml", "check --color=red", "check --progress=red", "explain E0001 E0002", "help bild", "fmt --range=3 a.dream", "fmt --range=0:2 a.dream", "fmt --range=4:2 a.dream", "check --range=1:2 a.dream", "test --coverage --fuzz a.dream", "test --coverage --interp a.dream"] {
             assert!(parse(line.split(' ').map(OsString::from)).is_err(), "{line}");
         }
     }

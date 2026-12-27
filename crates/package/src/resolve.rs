@@ -135,10 +135,10 @@ impl Resolver<'_> {
         manifest.dependencies.iter().map(|d| Ok((d.name.clone(), seen_from(asker, &d.name, &d.source).map_err(|m| format!("{by}: {m}"))?))).collect()
     }
 
-    fn node(&self, name: &str, source: &Source, ask: &Ask) -> Result<Node, String> {
+    fn node(&self, name: &str, source: &Source, ask: &Ask, place: (usize, usize)) -> Result<Node, String> {
         let because = |m: String| format!("{m}\n  asked for by {}", ask.by);
         let held = self.lock.held(name, source).and_then(|l| l.content);
-        let content = self.fetcher.content(name, source, self.root, held).map_err(because)?;
+        let content = self.fetcher.content(name, source, self.root, held, place).map_err(because)?;
         let nothing = || because(format!("there is no {DESCRIPTION} in {source}, so it is no package"));
         let manifest = content.manifest().map_err(because)?.ok_or_else(nothing)?;
         match &manifest.name {
@@ -168,7 +168,7 @@ impl Resolver<'_> {
                 }
                 continue;
             }
-            let mut n = self.node(&key.0, &key.1, &ask)?;
+            let mut n = self.node(&key.0, &key.1, &ask, (nodes.len() + 1, nodes.len() + 1 + open.len()))?;
             n.asked.push(ask);
             let by = format!("{} {}", key.0, n.version);
             open.extend(n.asks.iter().map(|(m, s)| (m.clone(), s.clone(), Ask { by: by.clone(), source: s.clone() })));

@@ -64,6 +64,7 @@ pub use points::{Event, Point, Points};
 pub use show::{Memory, Recorded};
 pub use values::{Known as KnownValue, Values};
 use kept::{Known, Numbering};
+use dream_base::progress::{Work, counted};
 use dream_base::{BitSet, Diag, FxHashMap, IndexVec, SourceMap};
 use dream_ir::*;
 use dream_obj::{Form, OwnPlace, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START, Target};
@@ -389,10 +390,11 @@ pub(crate) fn run_queue(cx: &Cx) -> Lowered {
     all
 }
 fn run_all(cx: &Cx) -> Lowered {
-    let done = cx.queue.run(Default::default, |(out, cache): &mut (Lowered, fx::Cache), id| {
+    let done = counted(Work::of(Work::UNKNOWN, "functions"), &|f| cx.name_of(&cx.inst_of(FuncId(f)).key), |count| cx.queue.run(Default::default, |(out, cache): &mut (Lowered, fx::Cache), id| {
         if cx.is_left() {
             return;
         }
+        let _busy = count.at(id.0);
         let key = cx.inst_of(id).key;
         match dream_base::crash::catch(|| entry::compile(cx, cache, key)) {
             Ok(c) => {
@@ -409,7 +411,7 @@ fn run_all(cx: &Cx) -> Lowered {
                 cx.error("E0999", span, format!("internal compiler error while lowering `{}`: {why}", cx.name_of(&key)));
             }
         }
-    });
+    }));
     done.into_iter().flat_map(|(out, _)| out).collect()
 }
 

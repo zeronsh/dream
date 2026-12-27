@@ -19,6 +19,7 @@ impl Timings {
         Timings { start: Instant::now(), wanted, phases: vec![] }
     }
     pub fn phase<T>(&mut self, name: &'static str, run: impl FnOnce() -> T) -> T {
+        crate::progress::enter(name);
         let start = Instant::now();
         let result = run();
         self.phases.push(Phase { name, time: start.elapsed(), work: None, note: None });

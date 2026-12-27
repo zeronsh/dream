@@ -43,6 +43,7 @@ mod unseen;
 use check::{Checker, Shared};
 use dream_base::{BitSet, Diag, Span, Symbol};
 use dream_base::par::par_map;
+use dream_base::progress::{Work, counted};
 use dream_thir::reads::{Read, Reads, separately};
 use dream_thir::*;
 use flow::Flows;
@@ -178,7 +179,12 @@ impl Answers {
 
 pub fn check_tracked(program: &Program, defs: &[DefId]) -> Tracked {
     let borrow = Borrow::new(program);
-    let out = par_map(defs.len(), 16, |i| separately(|| borrow.check(defs[i])));
+    let out = counted(Work::of(defs.len(), "functions"), &|d| program.path(DefId(d)), |count| {
+        par_map(defs.len(), 16, |i| {
+            let _busy = count.at(defs[i].0);
+            separately(|| borrow.check(defs[i]))
+        })
+    });
     SHARED.with_borrow_mut(|s| s.0 = 0);
     let mut found = Tracked::default();
     found.kept.reads.reserve(defs.len());

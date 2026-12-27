@@ -18,6 +18,7 @@ fn run() -> ExitCode {
     dream_base::system::grow_heaps_in_large_steps();
     let shows_every_crash = std::env::var_os("DREAM_SHOW_EVERY_CRASH").is_some();
     std::panic::set_hook(Box::new(move |info| {
+        dream_base::progress::wipe();
         if let Some(why) = info.payload_as_str().and_then(diagnostics::why_nothing_is_written) {
             let reader_left = why.kind() == std::io::ErrorKind::BrokenPipe;
             if !reader_left {

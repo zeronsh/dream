@@ -101,7 +101,7 @@ pub fn end_as(o: &Options, program: &Path) -> Result<ExitCode, String> {
 
 pub fn restart_with(name: &str) -> Option<Restart> {
     let program = std::env::current_exe().ok()?;
-    let environment = std::env::vars_os().filter(|v| v.0 != name).chain([(name.into(), "1".into())]);
+    let environment = std::env::vars_os().filter(|v| v.0 != name).chain([(name.into(), "1".into())]).chain(crate::progress::for_a_restart(true).map(|(name, value)| (name.into(), value.into())));
     Restart::new(&program, std::env::args_os(), environment)
 }
 
@@ -145,7 +145,7 @@ pub fn start_over_as(name: &str, value: &str) -> String {
     use std::io::Write as _;
     let _ = std::io::stdout().flush();
     let program = std::env::current_exe().unwrap_or_default();
-    let error = become_program(Command::new(&program).args(std::env::args_os().skip(1)).env(name, value));
+    let error = become_program(Command::new(&program).args(std::env::args_os().skip(1)).env(name, value).envs(crate::progress::for_a_restart(dream_base::progress::has_a_line())));
     format!("cannot run {}: {error}", program.display())
 }
 

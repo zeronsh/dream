@@ -173,7 +173,7 @@ pub fn add(o: &Options) -> Result<ExitCode, String> {
         };
         let shown = Path::new(&folder).file_name().and_then(|n| n.to_str()).unwrap_or(address.last_name()).to_owned();
         let source = Source::Git { address, commit, folder };
-        (name_of(&fetcher.content(&shown, &source, &home.folder, None)?, what)?, source)
+        (name_of(&fetcher.content(&shown, &source, &home.folder, None, (1, 1))?, what)?, source)
     };
     let (text, manifest) = description(&home.folder)?;
     let new = with_dependency(&text, &Dependency { name: name.clone(), source: source.clone(), line: 0 }).map_err(|m| m.to_string())?;

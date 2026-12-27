@@ -74,8 +74,10 @@ pub fn threads() -> usize {
 
 pub fn fork() -> i32 {
     let _held = STARTED.wait_while(POOL.lock().unwrap(), |p| p.started < p.spawned).unwrap();
+    crate::progress::wait_for_the_writer();
     let child = crate::image::hold_spare(|| crate::system::fork());
     if child == 0 {
+        crate::progress::leave_it_to_the_parent();
         set_threads(1);
     }
     child
@@ -192,7 +194,7 @@ pub fn team(run: impl Fn(&Team) + Sync) {
     }
     if let Some(why) = theirs {
         let said = why.downcast_ref::<String>().map(String::as_str).or(why.downcast_ref::<&str>().copied());
-        eprintln!("a thread that helped panicked: {}", said.unwrap_or("it does not say why"));
+        crate::progress::tell(&format!("a thread that helped panicked: {}\n", said.unwrap_or("it does not say why")));
         resume_unwind(why);
     }
 }

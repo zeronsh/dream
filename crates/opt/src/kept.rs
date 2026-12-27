@@ -13,11 +13,13 @@ use crate::pm::{Finished, Inliner, ModCx, Read, Timing};
 use crate::summary::{Machines, Summaries, Summary};
 use crate::versions::{Version, Versions};
 use crate::Opts;
+use dream_base::progress::{Counter, Work, counted};
 use dream_base::{BitSet, IndexVec, StableHasher, par};
 use dream_ir::*;
 use std::sync::{Arc, Mutex, OnceLock};
 
 const SIGNATURE_ROUNDS: usize = 3;
+const STAGES: usize = 3;
 const HANDOVER: &str = "handover";
 
 #[derive(Clone, Default)]
@@ -411,7 +413,7 @@ impl Stages<'_> {
                 }
             }
         }
-        let component_again = |c: usize| {
+        let component_again = |count: &Counter, c: usize| {
             let members = comps.members(c);
             let mut again = false;
             for &id in members {
@@ -423,6 +425,7 @@ impl Stages<'_> {
                     continue;
                 }
                 again = true;
+                let _busy = count.at(id.0);
                 let f = match inputs.get(i) {
                     Some(f) => f.lock().unwrap().take().expect("a function is in one component"),
                     None => self.versions.copy(given[i]),
@@ -437,10 +440,11 @@ impl Stages<'_> {
                 let _ = progress.done[i].set(Some(Box::new(Done { f, summary, cost, reads: cx.into_reads(), same_body, same_summary, same_cost })));
             }
         };
-        match before {
-            Some(_) => schedule::bottom_up_some(comps, &wanted, component_again),
-            None => schedule::bottom_up(comps, component_again),
-        }
+        let work = self.work();
+        counted(work, &|f| self.name_of(f), |count| match before {
+            Some(_) => schedule::bottom_up_some(comps, &wanted, |c| component_again(count, c)),
+            None => schedule::bottom_up(comps, |c| component_again(count, c)),
+        });
         let mut made = vec![Version::NONE; n];
         let records = self.records();
         let filled = if records { n } else { 0 };
@@ -579,7 +583,7 @@ impl Stages<'_> {
                 self.reference = Some(with_bodies(self.m, all.into_iter()));
             }
             let mut reads: Vec<Vec<Read>> = vec![vec![]; if records { n } else { 0 }];
-            let bodies = self.each(&jobs, edited, &summaries, &mut reads, |cx, id, f| prepare(cx, id, f));
+            let bodies = self.each(1, &jobs, edited, &summaries, &mut reads, |cx, id, f| prepare(cx, id, f));
             self.put(&jobs, bodies, before.map(|b| &b.made[..]), &mut made);
             (0..n).filter(|i| made[*i].is_some()).for_each(|i| now[i] = made[i]);
             if records {
@@ -596,15 +600,25 @@ impl Stages<'_> {
         (rounds, prepared, summaries)
     }
 
-    fn each(&self, jobs: &[(FuncId, Version)], bodies: Vec<Function>, summaries: &Summaries, reads: &mut [Vec<Read>], run: impl Fn(&ModCx, FuncId, Function) -> Function + Sync) -> Vec<Function> {
+    fn work(&self) -> Work {
+        Work { rounds: STAGES, ..Work::of(STAGES * self.m.decls.len(), "functions") }
+    }
+    fn name_of(&self, f: u32) -> String {
+        self.m.decls[FuncId(f)].name.to_string()
+    }
+
+    fn each(&self, stage: usize, jobs: &[(FuncId, Version)], bodies: Vec<Function>, summaries: &Summaries, reads: &mut [Vec<Read>], run: impl Fn(&ModCx, FuncId, Function) -> Function + Sync) -> Vec<Function> {
         let bodies: Vec<Mutex<Option<Function>>> = bodies.into_iter().map(|b| Mutex::new(Some(b))).collect();
-        let work = |i: usize| {
+        let work = |count: &Counter, i: usize| {
+            let _busy = count.at(jobs[i].0.0);
             let cx = self.cx(summaries, None);
             let f = bodies[i].lock().unwrap().take().expect("a body is worked on once");
             let f = run(&cx, jobs[i].0, f);
             (f, cx.into_reads())
         };
-        let done = if self.before.is_some() { par::par_map_large(jobs.len(), work) } else { par::par_map(jobs.len(), 4, work) };
+        let n = self.m.decls.len();
+        let all = Work { before: stage * n + n.saturating_sub(jobs.len()), ..self.work() };
+        let done = counted(all, &|f| self.name_of(f), |count| if self.before.is_some() { par::par_map_large(jobs.len(), |i| work(count, i)) } else { par::par_map(jobs.len(), 4, |i| work(count, i)) });
         let mut out = Vec::with_capacity(done.len());
         for ((f, r), (id, _)) in done.into_iter().zip(jobs) {
             out.push(f);
@@ -631,7 +645,7 @@ impl Stages<'_> {
         }
         let bodies = self.versions.change(&jobs, |_, _, f| f);
         let mut reads: Vec<Vec<Read>> = vec![vec![]; if self.records() { n } else { 0 }];
-        let bodies = self.each(&jobs, bodies, &summaries, &mut reads, |cx, id, f| complete(cx, id, f, prepared[id.0 as usize]));
+        let bodies = self.each(2, &jobs, bodies, &summaries, &mut reads, |cx, id, f| complete(cx, id, f, prepared[id.0 as usize]));
         self.put(&jobs, bodies, before.map(|b| &b.made[..]), &mut made);
         Last { given: now, prepared, reads: Reads::new(reads.into_iter()), made }
     }

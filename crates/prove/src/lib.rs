@@ -37,7 +37,7 @@ use ctx::{Obligation, Why};
 use discharge::{Engine, Ground};
 pub use discharge::Stats;
 pub use keys::{ProofCache, rest_on};
-use dream_base::{Diag, Span, FxHashMap, FxHashSet, Hash128, par::{par_map, par_map_large}};
+use dream_base::{Diag, Span, FxHashMap, FxHashSet, Hash128, par::{par_map, par_map_large}, progress::{Counter, Work, counted}};
 use dream_thir::reads::{Read, Reads, What, replay, separately};
 use dream_thir::*;
 use exec::{Exec, model_of};
@@ -723,20 +723,22 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
     };
     let takes_long = work.len() >= GROUP || groups.first().is_some_and(|g| g.1.iter().map(|i| sizes[*i]).sum::<usize>() >= LARGE);
     let has_courses = cache.is_none() && !guarded.is_empty();
-    let each_group = |g: usize| {
+    let each_group = |count: &Counter, g: usize| {
         let Some(g) = g.checked_sub(has_courses as usize) else {
             find_courses();
             return vec![];
         };
         let mut prover = Prover::new(several.numbered(groups[g].0), options);
         let one = |&i: &usize| {
+            let _busy = count.at(work[i].0);
             let ((proof, closure), reads) = separately(|| known(&mut prover, i));
             let around = closure.or(keys.get(i).filter(|_| looks_for_what_is_left_out).map(|k| k.node));
             (i, (work[i], proof, Evidence { reads: if closure.is_some() { Default::default() } else { reads }, around }))
         };
         groups[g].1.iter().map(one).collect::<Vec<_>>()
     };
-    let results = if takes_long { par_map_large(groups.len() + has_courses as usize, each_group) } else { par_map(groups.len() + has_courses as usize, 1, each_group) };
+    let tasks = groups.len() + has_courses as usize;
+    let results = counted(Work::of(work.len(), "functions"), &|d| p.path(DefId(d)), |count| if takes_long { par_map_large(tasks, |g| each_group(count, g)) } else { par_map(tasks, 1, |g| each_group(count, g)) });
     let mut results: Vec<_> = results.into_iter().flatten().collect();
     results.sort_unstable_by_key(|r| r.0);
     let mut later = later.into_inner().unwrap();

@@ -80,7 +80,7 @@ pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings, keep: b
         (stats, kept) = timings.phase("optimize", || dream_opt::optimize_and_keep(module, &options, keep));
         timings.work(before, "insts");
         if options.time {
-            eprint!("{}", stats.timing);
+            crate::progress::tell(&stats.timing.to_string());
         }
     }
     if o.emit.contains(&Emit::Ir) {
@@ -147,7 +147,7 @@ pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Opti
     timings.measured(|| code.iter().flatten().map(|c| c.bytes.len()).sum(), "bytes");
     if o.validate {
         let report = timings.phase("validate", || backend::validate(module, o.target, o.engine, o.cpu.get(), &code))?;
-        eprint!("{report}");
+        crate::progress::tell(&report.to_string());
     }
     let program = Program { target: o.target, module, code: &code, cut: &[], sources, needs: linked.needs() };
     let pieces = timings.phase("index", || Pieces::new(&program, has_debug_info(o)));

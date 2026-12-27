@@ -5,6 +5,7 @@ use crate::space::Merged;
 use crate::timing::Timings;
 use crate::{EXIT_FAILURE, diagnostics, fingerprint, foreign, own_program, process};
 use dream_base::packages::Reach;
+use dream_base::progress::{Busy, Counter, Work, counted};
 use dream_base::system::{FORKS, leave};
 use dream_ast::Sheet;
 use dream_base::{BitSet, FileId, FxHashMap, FxHashSet, SourceMap, StableHasher, Symbol, par};
@@ -198,8 +199,9 @@ impl Programs<'_> {
     }
 
     fn each(&self, jobs: &[Job], program: &mut Program, sources: &SourceMap, asts: &[Sheet]) -> Result<Vec<bool>, String> {
-        let mut failed = vec![false; jobs.len()];
         if !FORKS {
+            let mut failed = vec![false; jobs.len()];
+            crate::progress::stop();
             let compiler = std::env::current_exe().map_err(|e| format!("cannot find the compiler: {e}"))?;
             for (j, failed) in jobs.iter().zip(&mut failed) {
                 let inputs: Vec<_> = self.o.inputs.iter().map(|i| i.as_os_str()).collect();
@@ -210,30 +212,39 @@ impl Programs<'_> {
             return Ok(failed);
         }
         diagnostics::release();
-        let processors = par::threads();
-        let at_once = processors.min(jobs.len()).max(1);
-        let mut running: Vec<(i32, usize)> = vec![];
+        let at_once = par::threads().min(jobs.len()).max(1);
+        let all = Work { names_all: true, ..Work::of(jobs.len(), "programs") };
+        counted(all, &|j| jobs[j as usize].step.clone(), |count| self.each_apart(jobs, program, sources, asts, at_once, count))
+    }
+
+    fn each_apart(&self, jobs: &[Job], program: &mut Program, sources: &SourceMap, asts: &[Sheet], at_once: usize, count: &Counter) -> Result<Vec<bool>, String> {
+        let mut failed = vec![false; jobs.len()];
+        let mut running: Vec<Option<(i32, usize, Busy)>> = (0..at_once).map(|_| None).collect();
         let mut next = 0;
-        while next < jobs.len() || !running.is_empty() {
-            if next < jobs.len() && running.len() < at_once {
-                match par::fork() {
-                    0 => {
-                        par::set_threads((processors / at_once).max(1));
-                        leave(build_one(&jobs[next], program, sources, asts, self))
-                    }
-                    child if child > 0 => running.push((child, next)),
-                    _ if running.is_empty() => return Err("cannot start a process for a program".into()),
-                    _ => {}
+        while next < jobs.len() || running.iter().any(Option::is_some) {
+            if next < jobs.len()
+                && let Some(place) = running.iter().position(Option::is_none)
+            {
+                let child = par::fork();
+                if child == 0 {
+                    par::set_threads((par::threads() / at_once).max(1));
+                    leave(build_one(&jobs[next], program, sources, asts, self))
                 }
-                next += 1;
-                continue;
+                if child > 0 {
+                    running[place] = Some((child, next, count.at_place(place, next as u32)));
+                    next += 1;
+                    continue;
+                }
+                if running.iter().all(Option::is_none) {
+                    return Err("cannot start a process for a program".into());
+                }
             }
             let Some((child, status)) = process::wait_for_any() else { return Err("a process that built a program is lost".into()) };
-            if let Some(at) = running.iter().position(|r| r.0 == child) {
-                let job = running.swap_remove(at).1;
+            let ended = running.iter_mut().find(|r| r.as_ref().is_some_and(|r| r.0 == child)).and_then(Option::take);
+            if let Some((_, job, _)) = ended {
                 failed[job] = status != 0;
                 if status & 0x7f != 0 {
-                    eprintln!("internal compiler error: the process that built {} was ended by signal {}", jobs[job].output.display(), status & 0x7f);
+                    crate::progress::tell(&format!("internal compiler error: the process that built {} was ended by signal {}\n", jobs[job].output.display(), status & 0x7f));
                 }
             }
         }

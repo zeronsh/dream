@@ -1,6 +1,7 @@
 use crate::cli::Engine;
 use dream_base::{BitSet, StableHasher};
 use dream_base::par::par_map;
+use dream_base::progress::{Work, counted};
 use dream_cpu::{Cpu, CpuName};
 use dream_ir::{FuncId, Function, Module};
 use dream_obj::{Arch, Form, Target};
@@ -19,12 +20,19 @@ pub fn is_before_avx(target: Target, cpu: CpuName) -> bool {
     cpu.is_before_avx() && target.arch == Arch::X64 && !target.is_wasm()
 }
 
+fn name_of(module: &Module, f: u32) -> String {
+    module.decls[FuncId(f)].name.to_string()
+}
+
 pub fn compile(module: &Module, target: Target, engine: Engine, cpu: CpuName, small: bool, store: Option<&Store>) -> Result<Vec<Option<Code>>, String> {
     let is_before_avx = is_before_avx(target, cpu);
     match engine {
-        Engine::Fast => Ok(par_map(module.bodies.len(), FUNCTIONS_PER_TASK, |i| {
-            let id = FuncId(i as u32);
-            module.bodies[id].as_ref().map(|f| dream_fast::compile_on(target, is_before_avx, module, id, f))
+        Engine::Fast => Ok(counted(Work::of(module.bodies.len(), "functions"), &|f| name_of(module, f), |count| {
+            par_map(module.bodies.len(), FUNCTIONS_PER_TASK, |i| {
+                let _busy = count.at(i as u32);
+                let id = FuncId(i as u32);
+                module.bodies[id].as_ref().map(|f| dream_fast::compile_on(target, is_before_avx, module, id, f))
+            })
         })),
         Engine::Optimizing => {
             let cpu = cpu.get();
@@ -61,7 +69,14 @@ pub fn validate(module: &Module, target: Target, engine: Engine, cpu: &Cpu, code
     };
     let halved = before_avx.then(|| module.halved_to(16));
     let machine = Machine { m: module, code, helpers: &dream_fast::helpers(before_avx), expand, system: target.os, halved: halved.as_ref() };
-    let failures: Vec<String> = par_map(module.bodies.len(), 1, |i| machine.check(&report, name, FuncId(i as u32)).err()).into_iter().flatten().collect();
+    let check = |i: usize| machine.check(&report, name, FuncId(i as u32)).err();
+    let checked = counted(Work::of(module.bodies.len(), "functions"), &|f| name_of(module, f), |count| {
+        par_map(module.bodies.len(), 1, |i| {
+            let _busy = count.at(i as u32);
+            check(i)
+        })
+    });
+    let failures: Vec<String> = checked.into_iter().flatten().collect();
     if failures.is_empty() { Ok(report) } else { Err(format!("{report}\nthe generated code is wrong\n{}", failures.join("\n"))) }
 }
 
@@ -94,7 +109,8 @@ pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut V
             members.iter().for_each(|f| _ = done[f.0 as usize].set(None));
         }
     }
-    bottom_up_some(components, &wanted, |c| {
+    let work = Work::of(wanted.iter().map(|c| components.members(c).len()).sum(), "functions");
+    counted(work, &|f| name_of(module, f), |count| bottom_up_some(components, &wanted, |c| {
         let mut anew = false;
         for &id in components.members(c) {
             let i = id.0 as usize;
@@ -104,10 +120,11 @@ pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut V
                 continue;
             }
             anew = true;
+            let _busy = count.at(id.0);
             let cx = dream_codegen::Ctx { clobbers: &clobbers, cpu, small, target, ..Default::default() };
             let _ = done[i].set(Some(dream_codegen::compile(module, id, kept.body(finished[i]), &cx)));
         }
-    });
+    }));
     let mut changed = vec![];
     for (i, d) in done.into_iter().enumerate() {
         match d.into_inner() {
@@ -126,13 +143,15 @@ fn callees_first(module: &Module, generate: impl Fn(FuncId, &Function, &(dyn Fn(
     let components = CallGraph::build(module).components();
     let done: Vec<OnceLock<Code>> = (0..module.bodies.len()).map(|_| OnceLock::new()).collect();
     let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(OnceLock::get).map(|c| c.clobbers);
-    bottom_up(&components, |c| {
+    let all = Work::of(module.bodies.iter().flatten().count(), "functions");
+    counted(all, &|f| name_of(module, f), |count| bottom_up(&components, |c| {
         for &id in components.members(c) {
+            let _busy = count.at(id.0);
             let f = module.bodies[id].as_ref().expect("components list functions with bodies");
             let first = done[id.0 as usize].set(generate(id, f, &clobbers));
             assert!(first.is_ok(), "a function is in one component");
         }
-    });
+    }));
     done.into_iter().map(OnceLock::into_inner).collect()
 }
 
