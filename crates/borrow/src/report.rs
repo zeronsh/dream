@@ -1094,7 +1094,11 @@ impl<'a> Checker<'a> {
             let at = self.b.locals[name].span;
             d = d.insert_before(at, format!("{found}(")).insert_after(at, ")");
         }
-        d = d.note(if self.runs_once(t) {
+        let runs_once = self.runs_once(t);
+        if runs_once && pl.root != NOWHERE && self.is_body_local(pl.root) && matches!(self.b.locals[LocalId(pl.root)].kind, LocalKind::Borrow) {
+            d = self.hand_over_what_was_matched(d, LocalId(pl.root));
+        }
+        d = d.note(if runs_once {
             "it uses up what it captured, so it runs only once and whoever runs it has to own it: `if move x is Some(f)`, `for f in move list` and `take()` hand it over"
         } else if pl.behind {
             "take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`"

@@ -248,6 +248,30 @@ fn a_clause_or_a_move_that_is_missing_is_written_once_and_where_it_counts() {
 }
 
 #[test]
+fn what_holds_a_closure_that_runs_once_is_handed_over_where_nobody_needs_it_afterwards() {
+    let once = "Some(move || eats(move x))";
+    let right = format!(
+        "use std.alloc.Heap\n\nstruct Has<F> {{ f: F, n: usize }}\n\nfn eats(move s: String) -> usize {{ s.len }}\n\nfn asked(move x: String) -> usize needs Alloc {{ let o = {once}; if o is Some(f) {{ f() }} else {{ 0 }} }}\n\nfn each(move x: String) -> usize needs Alloc {{ let l = [move || eats(move x)]; var n = 0; for f in l {{ n += f() }}; n }}\n\nfn matched(move x: String) -> usize needs Alloc {{ let o = {once}; match o {{ Some(f) => f(), None => 0 }} }}\n\nfn opened(move x: String) -> usize needs Alloc {{ let h = Has {{ f: move || eats(move x), n: 1 }}; let Has {{ f, n }} = h; f() + n }}\n\nfn or_not(move x: String) -> usize needs Alloc {{ let o = {once}; let Some(f) = o else {{ return 0 }}; f() }}\n\nfn main() needs Out {{\n    provide Alloc = Heap {{}}\n    let all = [asked(\"a{{1}}\"), each(\"bc{{1}}\"), matched(\"def{{1}}\"), opened(\"g{{1}}\"), or_not(\"hijkl{{1}}\")]\n    Out.println(\"{{all:?}}\")\n}}\n"
+    );
+    let dir = with("used_up", &right);
+    assert_eq!(stderr(&dream(&dir, &["check", "main.dream"])).matches(" error E0506").count(), 5);
+    let o = dream(&dir, &["fix", "main.dream"]);
+    let fixed = std::fs::read_to_string(dir.join("main.dream")).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}{}{fixed}", stdout(&o), stderr(&o));
+    for part in ["if move o is Some(f) {", "for f in move l {", "match move o {", "let Has { f, n } = move h;", "let Some(f) = move o else {"] {
+        assert!(fixed.contains(part), "{part}: {fixed}");
+    }
+    assert_eq!(stdout(&dream(&dir, &["run", "main.dream"])), "[2, 3, 4, 3, 6]\n");
+    let wrong = format!(
+        "fn eats(move s: String) -> usize {{ s.len }}\n\nfn later(move x: String) -> usize needs Alloc {{ let o = {once}; let n = if o is Some(f) {{ f() }} else {{ 0 }}; if o is Some(_) {{ n }} else {{ 0 }} }}\n\nfn turns(move x: String) -> usize needs Alloc {{ let o = {once}; var n = 0; for i in 0..2usize {{ if o is Some(f) {{ n += f() }} }}; n }}\n\nfn runs(move x: String) -> usize needs Alloc {{ let o = {once}; if o is Some(f) {{ f() + f() }} else {{ 0 }} }}\n\nfn main() {{}}\n"
+    );
+    let dir = with("needed_later", &wrong);
+    assert!(stderr(&dream(&dir, &["check", "main.dream"])).contains("error E0506"));
+    assert_ne!(dream(&dir, &["fix", "main.dream"]).status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), wrong);
+}
+
+#[test]
 fn a_bound_is_asked_for_once_and_added_up_to_the_last_caller() {
     let dir = with("owned", "fn sorted<T: Ord + Copy>(mut keys: [T] from scratch, mut scratch: [T], least: T) {\n    var turn = 0\n    while turn < 2 {\n        var i = 0\n        while i < keys.len && i < scratch.len { scratch[i] = keys[i]; i += 1 }\n        i = 0\n        while i < keys.len && i < scratch.len { keys[i] = if scratch[i] < least { least } else { scratch[i] }; i += 1 }\n        turn += 1\n    }\n    keys.sort()\n}\nfn twice<K: Ord + Copy, U>(mut keys: [K], mut scratch: [K], least: K, u: U) { sorted(mut keys, mut scratch, least); sorted(mut keys, mut scratch, least) }\nstruct By<K> { k: K }\nimpl<K: Ord + Copy> By<K> {\n    fn thrice(self, mut keys: [K], mut scratch: [K]) { twice(mut keys, mut scratch, self.k, 1u32) }\n}\nfn all<A: Ord + Copy>(mut keys: [A], mut scratch: [A], least: A) { By { k: least }.thrice(mut keys, mut scratch) }\nfn main() needs Out {\n    var c = [3, 1, 2]\n    var d = [0, 0, 0]\n    all(mut c, mut d, 2)\n    Out.println(\"{c:?}\")\n}\n");
     let told = stderr(&dream(&dir, &["check", "main.dream"]));
