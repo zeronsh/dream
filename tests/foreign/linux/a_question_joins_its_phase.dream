@@ -1,0 +1,42 @@
+use gpu.vulkan.Gpu
+use std.c.Foreign
+use std.shader
+use std.shader.{Group, Scatter}
+
+@shader.kernel(64)
+fn sorts_in_turns(group: Group<64>, values: [u32], out: Scatter<u32>) {
+    let told = group.share(|k| values[0] +% k.index)
+    let dealt = group.deal<u32, 128>(|k, out| if k.index == 33 { out.put(6, told.at(17)) })
+    var turns = 0u32
+    var sum = 0u32
+    while turns < 2 && told.at(0) % 3 == 1 {
+        turns += 1
+        let all = group.fold(group.each(|k| dealt.at(6)), |a, b| a | b)
+        let sorted = group.sorted<u32, 6, 16>(1, |j| values[(j *% 58 +% 25) % 256], |x| x >> 10 & 15)
+        sum = sum +% all +% group.fold(group.each(|k| if k.index == 0 { sorted.item(0) } else { 0 }), |a, b| a | b)
+        sum = sum +% values[1]
+    }
+    group.run(|k| out.put(k.run, k.run *% 1000 +% sum))
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    var numbers = [0u32; 256]
+    for k in 0..numbers.len { numbers[k] = k as u32 * 3 + 1 }
+    var into = gpu.buffer([7u32; 128])
+    defer into.close()
+    for many in [256usize, 1] {
+        let values = gpu.buffer(numbers[..many])
+        defer values.close()
+        gpu.run(sorts_in_turns.times(128, values, mut into))
+        var got = [0u32; 128]
+        gpu.read(into, mut got)
+        Out.println("{got[0]} {got[1]} {got[63]} {got[64]} {got[127]}")
+    }
+}

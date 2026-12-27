@@ -284,6 +284,10 @@ pub fn skip_what_failed(m: &Module, f: &mut Function) {
         let mut s = p;
         let found = loop {
             if let Some((to, body)) = phases.get(&s) {
+                if s == p && all.contains(body) {
+                    all.retain(|fail| fail == body);
+                    break Some(s);
+                }
                 let end = end_of(f, *to);
                 break (s != p && cfg.dominates(*body, p) && !cfg.dominates(end, p)).then_some(s);
             }
