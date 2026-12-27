@@ -334,14 +334,23 @@ pub fn map_private(bytes: usize) -> isize
 }
 
 @inline
+pub fn reserve(bytes: usize) -> isize
+    ensures result < 0 && result > -4096 ||
+        aligned_to(result as usize, 4096) &&
+            result != 0 &&
+            mine(int_to_ptr<u8>(result as usize), bytes)
+{
+    address_or_error(windows_call("VirtualAlloc@kernel32", [0, bytes, RESERVE, READ_WRITE]))
+}
+
+@inline
 pub fn map_reserved(bytes: usize) -> isize
     ensures result < 0 && result > -4096 ||
         aligned_to(result as usize, 4096) &&
             result != 0 &&
             mine(int_to_ptr<u8>(result as usize), bytes)
 {
-    let at =
-        address_or_error(windows_call("VirtualAlloc@kernel32", [0, bytes, RESERVE, READ_WRITE]))
+    let at = reserve(bytes)
     if !in_library() || at < 0 || keep_reservation(at as usize) { return at }
     windows_call("VirtualFree@kernel32", [at as usize, 0, RELEASE])
     NO_ROOM

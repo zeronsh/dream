@@ -443,7 +443,9 @@ impl Arena {
             }
             link.store(chunk.next())
             let is_shared = chunk.kind() == 0
-            let there = if is_shared { chunk.bytes() } else {
+            let there = if is_shared {
+                chunk.bytes()
+            } else {
                 bytes_there(chunk.at, chunk.bytes())
             }
             wipe_bytes(chunk.at + CHUNK_HEADER, chunk.at + there, spoils)
@@ -875,8 +877,8 @@ fn map_in_part(bytes: usize, used: usize) -> usize
     ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
 {
     let there = (used +% (THERE_AT_ONCE - 1)) & ~(THERE_AT_ONCE - 1)
-    if there >= bytes || in_library() || gives_memory() { return map_memory(bytes) }
-    let at = sys.map_reserved(bytes)
+    if there >= bytes || gives_memory() { return map_memory(bytes) }
+    let at = windows.reserve(bytes)
     if sys.failed(at) || windows.commit(at as usize, there) < 0 { out_of_memory(used) }
     place_at<usize>(at as usize +% THERE_MARK * 8).store(there)
     at as usize
@@ -4281,7 +4283,7 @@ test "blocks grow into what was only reserved for them" {
 }
 
 test "a block of a natural size commits little more than itself" {
-    if !on_windows() || for_size() || gives_memory() || in_library() { return }
+    if !on_windows() || for_size() || gives_memory() { return }
     empty_cache()
     for size in [300000usize, 1.mib, 2.mib, 4.mib, 32.mib] {
         var heap = Heap {}
