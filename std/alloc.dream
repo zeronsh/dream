@@ -1267,7 +1267,7 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
         let at = wasm.map(bytes, CHUNK_HEADER)
         if sys.failed(at) { out_of_memory(bytes) }
         note(bytes, 0)
-        let word = int_to_ptr<usize>(head_of(at as usize).at).add(wasm.USED_WORD)
+        let word = int_to_ptr<usize>(head_of(at as usize).at).add(wasm.USED_PLACE)
         if word.load() != 0 {
             word.store(0)
             mark_used(at as usize)

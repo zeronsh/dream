@@ -11,7 +11,7 @@ const MOST_PAGES: usize = 65535
 const STEP: usize = 4096
 const HEADER: usize = 64
 @internal
-pub const USED_WORD: usize = 2
+pub const USED_PLACE: usize = 2
 
 const NONE_LEFT: isize = -12
 const NOT_OFFERED: isize = -38
