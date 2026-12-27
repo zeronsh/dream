@@ -58,14 +58,13 @@ pub fn stores_zeros(body: &Body) -> bool {
     let (f, cpu) = (&body.f, body.cx.opts.cpu);
     let has_rows = cpu.arch == Arch::X64 && cpu.vector_bytes() >= ROW && !f.attrs.scalar;
     let zero = |i: &InstId| matches!(f.insts[*i].op, Inst::Store(v, ..) if stored(f, *i, What::Zeros) && is_zero(f, v));
-    has_rows && f.blocks.iter().any(|b| (b.cold || body.is_small()) && b.insts.iter().filter(|i| zero(i)).nth(1).is_some())
+    has_rows && f.blocks.iter().any(|b| b.insts.iter().filter(|i| zero(i)).nth(1).is_some())
 }
 fn several(f: &Function, what: What) -> bool {
     f.blocks.iter().any(|b| b.insts.iter().filter(|i| stored(f, **i, what)).nth(1).is_some())
 }
 
 fn run(body: &mut Body, what: What) -> Change {
-    let all_small = body.is_small();
     if what == What::Zeros && !stores_zeros(body) || !several(&body.f, what) {
         return Change::None;
     }
@@ -74,7 +73,7 @@ fn run(body: &mut Body, what: What) -> Change {
     let far = if f.attrs.narrow { FAR_IN_WORDS } else { FAR };
     let mut changed = false;
     for &b in &cfg.rpo {
-        if what == What::Zeros && !all_small && !f.blocks[b].cold || f.blocks[b].insts.iter().filter(|i| stored(f, **i, what)).nth(1).is_none() {
+        if f.blocks[b].insts.iter().filter(|i| stored(f, **i, what)).nth(1).is_none() {
             continue;
         }
         let mut found = vec![];

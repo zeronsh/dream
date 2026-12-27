@@ -15,7 +15,7 @@ b0:
   ret
 }
 
-func @not_small(v0: ptr) {
+func @in_code_that_runs_often(v0: ptr) {
 b0:
   v1 = iconst.i64 0
   store v1, v0 + 0 align 8
