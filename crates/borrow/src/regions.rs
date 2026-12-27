@@ -302,6 +302,9 @@ impl Checker<'_> {
         }
         let c = self.s.state.cells[pl.root as usize];
         let gone: Vec<Path> = self.s.sets.get(c.gone).iter().map(|g| self.s.tokens.gone[*g as usize].path).filter(|p| p.overlaps(pl.path)).collect();
+        if !gone.is_empty() {
+            self.note_closures_over(LocalId(pl.root));
+        }
         let is_named = matches!(self.b.exprs[e].kind, ExprKind::Assign { place, .. } if pl.path.is_exact() && self.is_field_of(place, pl.root));
         let is_lasting = self.homes.as_ref().unwrap().lasting.contains(pl.root as usize);
         if !gone.is_empty()
@@ -322,6 +325,13 @@ impl Checker<'_> {
         }
         self.note_replaced(e, gone.is_empty(), c.val.home);
         self.note(e, gone.is_empty(), c.val.home);
+    }
+    fn note_closures_over(&mut self, root: LocalId) {
+        let b = self.b;
+        let homes = self.homes.as_mut().unwrap();
+        for (l, _) in b.locals.iter_enumerated().filter(|(_, x)| matches!(x.ty.kind(), TyKind::Closure(d, id, _) if d.is_some() && homes.used_up.iter().any(|u| u.0.0 == id && u.1 == root))) {
+            homes.away.insert(l.0 as usize);
+        }
     }
     fn note_replaced(&mut self, e: ExprId, is_whole: bool, home: Set) {
         let is_ours = self.is_home(home);

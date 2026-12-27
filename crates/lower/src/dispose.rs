@@ -230,7 +230,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn follow_here(&mut self, l: LocalId, is_set: bool) {
         self.frames[self.fr].alive.remove(&l);
         self.frames[self.fr].parts.retain(|p| p.local != l);
-        if self.frees_local(l)
+        if (self.frees_local(l) || self.dies_in_parts(l) && self.frees_by_itself())
             && let Some(homes) = self.homes_here().as_ref()
         {
             if homes.may_be_away(l) {
@@ -813,7 +813,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             };
             let env = std::mem::replace(&mut self.frames[self.fr].env, of);
             if self.frees_here() {
-                self.dispose(b.place, b.lay);
+                self.dispose_what_it_took(id, c.local, b);
             }
             self.frames[self.fr].env = env;
         }
@@ -824,9 +824,55 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let here = self.fr;
         for c in self.frames[frame].body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !c.ghost) {
             self.go(frame);
-            let b = self.bind_of(c.local);
+            let (b, ways) = (self.bind_of(c.local), self.parts_it_took(id, c.local));
             self.go(here);
-            if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) { self.dispose_closure(b.place, b.lay) } else { self.dispose(b.place, b.lay) }
+            if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) { self.dispose_closure(b.place, b.lay) } else { self.dispose_only(b.place, b.lay, &[], &ways) }
+        }
+    }
+    pub fn end_closures_over(&mut self, e: ExprId) {
+        let ExprKind::Assign { place, .. } = self.kind(e) else { return };
+        let (Some(root), path) = (crate::scan::root_local(self.body(), place), self.fields_to(place)) else { return };
+        let over: Vec<(u32, LocalId)> = self.scopes.iter().rev().filter_map(|s| match s {
+            Scope::Defer { frame, env, action: Action::Drop(l), .. } if *frame == self.fr && self.is_closure_over(*l, root, &path) => Some((*env, *l)),
+            _ => None,
+        }).collect();
+        for (env, l) in over {
+            self.run_action(self.fr, env, Action::Drop(l));
+            self.note_alive(l, false);
+        }
+    }
+    fn is_closure_over(&self, l: LocalId, root: LocalId, path: &[u32]) -> bool {
+        let f = &self.frames[self.fr];
+        if !f.alive.contains_key(&l) {
+            return false;
+        }
+        let Some(Bind { place: Place::Known(k), .. }) = f.binds.get(l) else { return false };
+        let Known::Closure { frame, id, .. } = self.known[*k as usize] else { return false };
+        let takes = |c: &Capture| c.local == root && c.mode == Mode::Move && !c.ghost;
+        frame == self.fr && !self.body().closures[id].moves && self.body().closures[id].captures.iter().any(takes) && self.parts_it_took(id, root).iter().any(|w| w.starts_with(path) || path.starts_with(w))
+    }
+    pub fn parts_it_took(&self, c: ClosureId, l: LocalId) -> Vec<Vec<u32>> {
+        let homes = self.homes_here();
+        let ways: Vec<Vec<u32>> = if self.body().closures[c].moves { vec![] } else { homes.as_ref().iter().flat_map(|h| h.may_leave_without(c)).filter(|w| w.0 == l).map(|w| w.1.clone()).collect() };
+        if ways.is_empty() { vec![vec![]] } else { ways }
+    }
+    fn dispose_what_it_took(&mut self, c: ClosureId, l: LocalId, b: Bind) {
+        let ways = self.parts_it_took(c, l);
+        self.dispose_only(b.place, b.lay, &[], &ways);
+    }
+    fn dispose_only(&mut self, place: Place, lay: Lay, at: &[u32], ways: &[Vec<u32>]) {
+        if ways.iter().any(|w| w == at) {
+            return self.dispose(place, lay);
+        }
+        if self.b.dead() || !ways.iter().any(|w| w.starts_with(at)) {
+            return;
+        }
+        if matches!(lay.kind, Kind::Enum { .. }) {
+            return self.each_variant(place, lay, |s, v, i, place, lay| s.dispose_only(place, lay, &[at, &[VARIANT | v, i]].concat(), ways));
+        }
+        for i in 0..lay.fields().len() as u32 {
+            let (place, lay) = self.field(place, lay, i);
+            self.dispose_only(place, lay, &[at, &[i]].concat(), ways);
         }
     }
     pub fn let_go_of(&mut self, b: Bind) {

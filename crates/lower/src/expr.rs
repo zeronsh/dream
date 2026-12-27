@@ -612,7 +612,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if !self.frames[self.fr].alive.is_empty() {
                     let homes = self.homes_here();
                     let stays = |l: LocalId| homes.as_ref().as_ref().is_some_and(|h| h.stays_beside_a_closure(l));
-                    body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !stays(c.local)).for_each(|c| self.note_alive(c.local, false));
+                    body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !stays(c.local) && self.parts_it_took(id, c.local).iter().any(|w| w.is_empty())).collect::<Vec<_>>().into_iter().for_each(|c| self.note_alive(c.local, false));
                 }
                 self.note_used_up(id);
                 body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move).for_each(|c| self.keep_alive(c.local, crate::homes::Presence::Moved));
@@ -1840,6 +1840,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return;
         }
+        self.end_closures_over(e);
         if let Some(of) = self.env_of_the_replaced(e, l) {
             return self.beside(Some(of), |s| s.dispose_of(p, l));
         }
