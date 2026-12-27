@@ -55,6 +55,7 @@ pub struct Frame {
     pub region: usize,
     pub foreign: Option<usize>,
     pub calm: usize,
+    pub handing_over: usize,
     pub bounds: Vec<Bounds>,
     pub functions: usize,
     pub traits: usize,
@@ -102,7 +103,7 @@ impl Grow {
     }
     pub fn movable(&self, l: usize) -> bool {
         let x = &self.f.locals[l];
-        self.readable(l) && x.owned && x.frozen == 0 && self.f.calm == 0 && x.turn == self.f.turn && x.region <= self.f.region && !self.p.copies(&x.ty) && !self.viewed_from_outside(l)
+        self.readable(l) && x.owned && x.frozen == 0 && self.f.calm == 0 && x.turn == self.f.turn && x.region <= self.f.region && (x.region == self.f.region || self.f.handing_over == 0) && !self.p.copies(&x.ty) && !self.viewed_from_outside(l)
     }
     pub fn changed(&mut self, l: usize) {
         for x in &mut self.f.locals {
@@ -153,6 +154,12 @@ impl Grow {
         self.f.calm += 1;
         let r = run(self);
         self.f.calm -= 1;
+        r
+    }
+    pub fn handing_over<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        self.f.handing_over += 1;
+        let r = run(self);
+        self.f.handing_over -= 1;
         r
     }
     pub fn turning<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {

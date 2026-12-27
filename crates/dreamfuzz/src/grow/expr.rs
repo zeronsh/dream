@@ -918,7 +918,7 @@ impl Grow {
                     let annotated = self.d.chance(30);
                     Arg::Lambda(self.lambda(&ps, &[], annotated, (**r != Ty::Unit).then_some(&**r), d.min(2)))
                 }
-                (Mode::Move, t) => Arg::Move(self.own(t, true, d)),
+                (Mode::Move, t) => Arg::Move(self.handing_over(|g| g.own(t, true, d))),
                 (_, t) if method && i == 0 => Arg::Read(self.read(t, false, d)),
                 (_, t) => Arg::Read(self.read_or_text(t, d)),
             });
