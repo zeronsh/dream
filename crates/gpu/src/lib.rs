@@ -586,16 +586,12 @@ impl Ready {
             f.compact();
         }
         let f = &f;
-        let jumps = match to {
+        let tree = tree::tree(f, match to {
             Target::Vulkan(_) => tree::Jumps::Merged,
             Target::Text(tongue) => tongue.jumps(),
             Target::Direct { .. } => tree::Jumps::None,
-        };
-        let mut tree = tree::tree(f, jumps);
-        let deepest = if *to == Target::Text(Tongue::Metal) { DEEPEST } else { DEEPEST_IN_BROWSERS };
-        if (!text || matches!(face.stage, Stage::Kernel(_))) && tree::depth(&tree.steps) > deepest {
-            tree = tree::tree_that_asks_ways_in_a_row(f, jumps);
-        }
+        });
+        let deepest = if *to == Target::Text(Tongue::Wgsl) { DEEPEST_IN_BROWSERS } else { DEEPEST };
         if text && tree::depth(&tree.steps) > deepest {
             let decl = &self.module.decls[FuncId(0)];
             return Err(Refusal { message: format!("has more than {deepest} conditions and loops inside of each other, browsers do not take that"), span: decl.span });
