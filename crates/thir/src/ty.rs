@@ -474,6 +474,7 @@ impl Ty {
     pub fn is_unit(self) -> bool {
         self == Ty::UNIT
     }
+    #[inline]
     pub fn as_adt(self) -> Option<(DefId, Tys)> {
         match self.kind() {
             TyKind::Adt(d, a) => Some((d, a)),

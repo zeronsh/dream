@@ -560,7 +560,7 @@ impl<'a> Checker<'a> {
                 let v = self.expr(x);
                 let field = self.b.field_inits[fields].iter().find(|f| f.value == x).map(|f| f.field);
                 let written = field.and_then(|f| self.field_of(self.ty(e), variant, f));
-                if let Some(f) = field.and_then(|f| self.lasting_field(self.ty(e), variant, f)) {
+                if let Some(f) = field.filter(|_| written.is_some_and(|f| f.lasting)).and_then(|f| self.lasting_field(self.ty(e), variant, f)) {
                     self.check_lasts(v, f, x);
                     Val::NONE
                 } else if written.is_some_and(|f| holds_address(self.p, f.ty)) { self.kept_address(v, self.ty(x), self.span(x)) } else { v }
