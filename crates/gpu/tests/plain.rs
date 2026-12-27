@@ -341,6 +341,10 @@ fn a_loop_over_a_list_ends_at_its_end_and_tells_behind_it() {
     assert!(ran > 0);
 }
 
+fn written_as(count: u64, generate: fn(u64) -> functions::Program, is_so: fn(&str) -> bool) -> u64 {
+    (0..count).filter(|seed| is_so(&functions::written(&generate(*seed), Tongue::Metal).unwrap().text)).count() as u64
+}
+
 fn ends_at_its_end(text: &str) -> bool {
     text.split_once("while (true) {").is_some_and(|(before, rest)| {
         let deep = before.len() - before.rfind('\n').unwrap() - 1;
@@ -351,16 +355,13 @@ fn ends_at_its_end(text: &str) -> bool {
 
 #[test]
 fn loops_over_lists_tell_what_is_defined() {
-    let behind = AtomicU64::new(0);
-    let (ran, failed) = failures("lists", 300, 60, &|seed| {
-        let p = common::lists::generate(seed);
-        let got = functions::plainly_of(&p)?;
-        behind.fetch_add((got.is_some() && ends_at_its_end(&functions::written(&p, Tongue::Metal)?.text)) as u64, Relaxed);
-        Ok(got.is_some())
-    });
-    println!("lists: {} end at their end", behind.load(Relaxed));
+    const COUNT: u64 = 300;
+    let behind = written_as(COUNT, common::lists::generate, ends_at_its_end);
+    println!("lists: {behind} of {COUNT} end at their end");
+    assert!(behind * 10 > COUNT, "too few loops of lists end at their end");
+    let (ran, failed) = failures("lists", COUNT, 60, &|seed| functions::plainly_of(&common::lists::generate(seed)).map(|got| got.is_some()));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert!(ran > 0 && behind.load(Relaxed) * 10 > ran, "too few loops of lists end at their end");
+    assert!(ran > 0);
 }
 
 fn does_turns_again(text: &str) -> bool {
@@ -369,14 +370,11 @@ fn does_turns_again(text: &str) -> bool {
 
 #[test]
 fn walks_through_trees_tell_what_is_defined() {
-    let again = AtomicU64::new(0);
-    let (ran, failed) = failures("trees", 300, 60, &|seed| {
-        let p = common::trees::generate(seed);
-        let got = functions::plainly_of(&p)?;
-        again.fetch_add((got.is_some() && does_turns_again(&functions::written(&p, Tongue::Metal)?.text)) as u64, Relaxed);
-        Ok(got.is_some())
-    });
-    println!("trees: {} do a turn again", again.load(Relaxed));
+    const COUNT: u64 = 300;
+    let again = written_as(COUNT, common::trees::generate, does_turns_again);
+    println!("trees: {again} of {COUNT} do a turn again");
+    assert!(again * 10 > COUNT, "too few walks do a turn again");
+    let (ran, failed) = failures("trees", COUNT, 60, &|seed| functions::plainly_of(&common::trees::generate(seed)).map(|got| got.is_some()));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    assert!(ran > 0 && again.load(Relaxed) * 10 > ran, "too few walks do a turn again");
+    assert!(ran > 0);
 }
