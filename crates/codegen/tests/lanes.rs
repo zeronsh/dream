@@ -291,3 +291,50 @@ fn programs_that_reach_what_random_ones_do_not() {
     let all = move || include_str!("reaching.ir").split("\n===\n").for_each(one);
     std::thread::Builder::new().stack_size(1 << 26).spawn(all).unwrap().join().unwrap();
 }
+
+#[test]
+fn lanes_are_shifted_by_one_amount_of_any_size() {
+    for (scalar, bits) in [("i16", 16), ("i32", 32), ("i64", 64)] {
+        for lanes in [128 / bits, 256 / bits] {
+            for op in ["shl", "lshr", "ashr"] {
+                for cut in ["", "  v6 = iconst.SCALAR MOST\n  v5 = and v4, v6\n", "  v6 = iconst.SCALAR BITS\n  v5 = and v4, v6\n", "  v6 = iconst.SCALAR -1\n  v5 = and v4, v6\n"] {
+                    let text = format!(
+                        "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 32
+  v3 = iconst.i64 512
+  v4 = load.SCALAR v0 + 1000 align 1
+{cut}  v7 = splat.VECTOR {}
+  v8 = splat.VECTOR v4
+  jump b1(v1)
+b1(v9: i64):
+  v10 = addr v0 + v9 * 1 + 0
+  v11 = load.VECTOR v10 + 0 align 1
+  v12 = {op} v11, v7
+  v13 = {op} v12, v8
+  v14 = {op} v7, v8
+  v15 = xor v12, v13
+  v16 = add v15, v14
+  store v16, v10 + 512 align 1
+  v17 = add v9, v2
+  v18 = cmp.ult v17, v3
+  br v18, b1(v17), b2
+b2:
+  ret v1
+}}
+",
+                        if cut.is_empty() { "v4" } else { "v5" }
+                    );
+                    let text = text.replace("VECTOR", &format!("{scalar}x{lanes}")).replace("SCALAR", scalar).replace("MOST", &(bits - 1).to_string()).replace("BITS", &bits.to_string());
+                    let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+                    for amount in [0u64, 1, 5, bits - 1, bits, bits + 3, 2 * bits - 1, 255, 256, 0x7fff, 0x8001, u64::MAX, u64::MAX << 8, 1 << 40] {
+                        let mut mem: Vec<u8> = (0..1024u32).map(|k| (k.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+                        mem[1000..1008].copy_from_slice(&amount.to_le_bytes());
+                        agree(m.clone(), m.find("main").unwrap(), mem).unwrap_or_else(|e| panic!("{op} by {amount}: {e}\n{text}"));
+                    }
+                }
+            }
+        }
+    }
+}

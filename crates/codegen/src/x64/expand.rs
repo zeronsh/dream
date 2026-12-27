@@ -1,7 +1,7 @@
 use super::X64;
 use super::memory::{INLINE_COPY, INLINE_EQ};
 use super::judged::judge_after_the_loop;
-use super::places::{moved_out, scaled_first};
+use super::places::{amounts_cut_once, moved_out, scaled_first};
 use super::timing::feature;
 use super::vector::converts_directly;
 use super::wide::has_masks;
@@ -19,6 +19,7 @@ pub fn expand(f: &Function, cpu: &Cpu, masked: bool) -> Option<Function> {
     let walks = walked(f, REACH);
     let placed = scaled_first(walks.as_ref().unwrap_or(f)).or(walks);
     let placed = moved_out(placed.as_ref().unwrap_or(f)).or(placed);
+    let placed = if cpu.has_avx() { amounts_cut_once(placed.as_ref().unwrap_or(f)) } else { None }.or(placed);
     let placed = lanes_by_quarters(placed.as_ref().unwrap_or(f)).or(placed);
     let each = expand_each(placed.as_ref().unwrap_or(f), cpu, wide).or(placed);
     let (judged, done) = judge_after_the_loop(each.as_ref().unwrap_or(f), wide).unzip();

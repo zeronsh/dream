@@ -31,6 +31,20 @@ fn float_op(o: BinOp, ty: Type) -> Vop {
         _ => unreachable!(),
     }
 }
+fn shift_op(o: BinOp, sb: u32) -> Option<Vop> {
+    Some(match (o, sb) {
+        (BinOp::Shl, 2) => vop::VPSLLVW,
+        (BinOp::Shl, 4) => vop::VPSLLVD,
+        (BinOp::Shl, 8) => vop::VPSLLVQ,
+        (BinOp::LShr, 2) => vop::VPSRLVW,
+        (BinOp::LShr, 4) => vop::VPSRLVD,
+        (BinOp::LShr, 8) => vop::VPSRLVQ,
+        (BinOp::AShr, 2) => vop::VPSRAVW,
+        (BinOp::AShr, 4) => vop::VPSRAVD,
+        (BinOp::AShr, 8) => vop::VPSRAVQ,
+        _ => return None,
+    })
+}
 fn int_op(o: BinOp, sb: u32) -> Option<Vop> {
     use BinOp::*;
     let z = Vop(0);
@@ -407,6 +421,10 @@ impl Isel<'_, X64> {
                 continue;
             }
             let y = self.part(b, k);
+            if let Some(op) = shift_op(o, sb).filter(|_| super::places::shifts_as_said(self.f, b)) {
+                self.v3(op, w, d, x, y);
+                continue;
+            }
             if sb == 4 && matches!(o, BinOp::SMulHi | BinOp::UMulHi) {
                 let signed = o == BinOp::SMulHi;
                 match (self.splat_const(a), self.splat_const(b)) {
@@ -649,10 +667,6 @@ impl Isel<'_, X64> {
             (BinOp::UMax, 8) => self.v3(vop::VPMAXUQ, w, d, x, y),
             (BinOp::Rotl, _) => self.v3(if sb == 4 { vop::VPROLVD } else { vop::VPROLVQ }, w, d, x, y),
             (BinOp::Rotr, _) => self.v3(if sb == 4 { vop::VPRORVD } else { vop::VPRORVQ }, w, d, x, y),
-            (BinOp::Shl, 2) => self.masked_vshift(vop::VPSLLVW, 15, sb, w, d, x, y),
-            (BinOp::LShr, 2) => self.masked_vshift(vop::VPSRLVW, 15, sb, w, d, x, y),
-            (BinOp::AShr, 2) => self.masked_vshift(vop::VPSRAVW, 15, sb, w, d, x, y),
-            (BinOp::AShr, 8) => self.masked_vshift(vop::VPSRAVQ, 63, sb, w, d, x, y),
             (BinOp::AndNot, _) => self.v3(vop::VPANDN, w, d, y, x),
             (BinOp::FCopysign, _) => {
                 let (lo, hi) = if sb == 4 { (0x7fff_ffffu32.to_le_bytes().to_vec(), 0x8000_0000u32.to_le_bytes().to_vec()) } else { ((i64::MAX as u64).to_le_bytes().to_vec(), (1u64 << 63).to_le_bytes().to_vec()) };
@@ -662,11 +676,6 @@ impl Isel<'_, X64> {
                 self.v3(vop::VANDPS, w, u, y, hi);
                 self.v3(vop::VORPS, w, d, t, u);
             }
-            (BinOp::Shl, 4) => self.masked_vshift(vop::VPSLLVD, 31, sb, w, d, x, y),
-            (BinOp::Shl, 8) => self.masked_vshift(vop::VPSLLVQ, 63, sb, w, d, x, y),
-            (BinOp::LShr, 4) => self.masked_vshift(vop::VPSRLVD, 31, sb, w, d, x, y),
-            (BinOp::LShr, 8) => self.masked_vshift(vop::VPSRLVQ, 63, sb, w, d, x, y),
-            (BinOp::AShr, 4) => self.masked_vshift(vop::VPSRAVD, 31, sb, w, d, x, y),
             (BinOp::Mul, 1) => {
                 let (e, a1, b1, o1, em) = (self.vec(w), self.vec(w), self.vec(w), self.vec(w), self.vec(w));
                 let lo = self.splat_bytes(&[0xff, 0], w);
@@ -693,7 +702,10 @@ impl Isel<'_, X64> {
                 self.vshift(VShift::Qrl, w, odd, y, 32);
                 self.high_words(o == BinOp::SMulHi, w, d, x, [y, odd]);
             }
-            _ => panic!("vector {o} on {}-byte lanes must be expanded", sb),
+            _ => match shift_op(o, sb) {
+                Some(op) => self.masked_vshift(op, sb as u8 * 8 - 1, sb, w, d, x, y),
+                None => panic!("vector {o} on {}-byte lanes must be expanded", sb),
+            },
         }
     }
     fn masked_vshift(&mut self, op: Vop, m: u8, sb: u32, w: u8, d: VReg, x: VReg, n: VReg) {

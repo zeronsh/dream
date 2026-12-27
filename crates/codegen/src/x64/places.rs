@@ -83,6 +83,47 @@ pub fn scaled_first(f: &Function) -> Option<Function> {
     Some(new)
 }
 
+fn is_below(f: &Function, amount: Value, bits: u32) -> bool {
+    let small = |c: Value| f.as_iconst(c).is_some_and(|c| (0..bits as i64).contains(&c));
+    match f.def_inst(amount) {
+        Some(Inst::Splat(_, x)) => small(x) || matches!(f.def_inst(x), Some(Inst::Bin(BinOp::And, _, c)) if small(c)),
+        _ => false,
+    }
+}
+
+pub fn shifts_as_said(f: &Function, amount: Value) -> bool {
+    is_below(f, amount, f.ty(amount).scalar_bits())
+}
+
+pub fn amounts_cut_once(f: &Function) -> Option<Function> {
+    let mut found: Vec<InstId> = vec![];
+    for &i in f.blocks.iter().flat_map(|b| &b.insts) {
+        let Inst::Bin(BinOp::Shl | BinOp::LShr | BinOp::AShr, _, by) = f.insts[i].op else { continue };
+        let ty = f.ty(by);
+        if ty.is_vector() && ty.scalar_bits() > 8 && matches!(f.def_inst(by), Some(Inst::Splat(_, x)) if f.as_iconst(x).is_none()) && !shifts_as_said(f, by) {
+            found.push(i);
+        }
+    }
+    let mut new = (!found.is_empty()).then(|| f.clone())?;
+    let mut home: IndexVec<InstId, Block> = IndexVec::from_elem(Block::NONE, f.insts.len());
+    f.blocks.iter_enumerated().for_each(|(b, d)| d.insts.iter().for_each(|i| home[*i] = b));
+    let mut made: FxHashMap<Value, Value> = FxHashMap::default();
+    for i in found {
+        let Inst::Bin(op, x, by) = f.insts[i].op else { unreachable!() };
+        let cut = *made.entry(by).or_insert_with(|| {
+            let (Def::Inst(at, _), ty) = (f.values[by].def, f.ty(by)) else { unreachable!() };
+            let Inst::Splat(_, n) = f.insts[at].op else { unreachable!() };
+            Builder::before(&mut new, home[at], at, |e| {
+                let most = e.iconst(ty.scalar(), ty.scalar_bits() as i64 - 1);
+                let n = e.ins(Inst::Bin(BinOp::And, n, most));
+                e.ins(Inst::Splat(ty, n))
+            })
+        });
+        new.insts[i].op = Inst::Bin(op, x, cut);
+    }
+    Some(new)
+}
+
 pub fn moved_out(f: &Function) -> Option<Function> {
     #[derive(Clone, Copy, PartialEq)]
     enum Used {

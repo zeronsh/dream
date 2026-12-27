@@ -1144,6 +1144,13 @@ impl Gen<'_> {
                 let from = self.f.ty(a);
                 if from == Type::B1 {
                     let w = to.scalar_bytes();
+                    let own = self.natural(a);
+                    if o == CastOp::Zext && own < w && !self.p.masks && self.inside(a) && !self.masks.contains_key(&(a, w)) {
+                        let (ity, (_, per)) = (Type::int_of_bytes(own), self.split(own));
+                        let (m, one) = (self.mask(a, own), self.splat_const(ity, per, 1));
+                        let bits = m.into_iter().map(|x| self.ins(Inst::Bin(BinOp::And, x, one))).collect();
+                        return self.resize_int(bits, to, false);
+                    }
                     let m = self.mask(a, w);
                     if o == CastOp::Sext {
                         return m;
