@@ -43,6 +43,7 @@ pub const SELDOM: f32 = 0.25;
 const WORTH_IT: f32 = 1.05;
 const LOOSE: usize = 8;
 const WORTH_SPLITTING: f32 = 0.9;
+const MOST_IDLE: usize = 32;
 const MOST_WAYS: usize = 1024;
 const MOST_LOOKED_AT: usize = 1 << 26;
 
@@ -109,6 +110,80 @@ impl Plan {
             let back = fl.loops.iter().flat_map(|l| fl.preds(MBlock(l.start)).iter().map(|p| p.0).filter(|p| p.0 >= l.start));
             before = back.filter(|p| look_at(*p)).map(|p| p.0).max().unwrap_or(0);
         }
+    }
+
+    fn leave_to_exits<M: Machine>(&mut self, f: &MFunc<M>, fl: &Flow, live: &Live) -> bool {
+        let mut left = false;
+        for b in f.blocks.ids() {
+            let Some(l) = fl.loops.get(fl.loop_of[b] as usize) else { continue };
+            let inside = |b: MBlock| (l.start..=l.end).contains(&b.0);
+            for s in f.succs[f.blocks[b].succs].iter().filter(|s| !inside(s.block)) {
+                for k in 0..self.entry[s.block.0 as usize].len() {
+                    let v = self.entry[s.block.0 as usize][k].0;
+                    let is_held = (self.spilled[v.0 as usize] || f.vregs[v].is_remat()) && self.holds(b, v);
+                    if !is_held {
+                        continue;
+                    }
+                    if let Some(idle) = self.only_for_exits(f, fl, live, l, v, b) {
+                        for b in idle {
+                            self.entry[b.0 as usize].retain(|e| e.0 != v);
+                            self.exit[b.0 as usize].retain(|e| e.0 != v);
+                        }
+                        left = true;
+                    }
+                }
+            }
+        }
+        left
+    }
+
+    fn holds(&self, b: MBlock, v: VReg) -> bool {
+        self.exit[b.0 as usize].iter().any(|e| e.0 == v)
+    }
+
+    fn is_in_memory<M: Machine>(&self, f: &MFunc<M>, fl: &Flow, live: &Live, v: VReg, b: MBlock) -> bool {
+        f.vregs[v].is_remat() || self.born_in_memory[v.0 as usize] || f.in_homes.iter().any(|h| h.0 == v) || self.stores.iter().any(|(w, at)| {
+            let from = if let StoreAt::BlockStart(from) = at { *from } else { live.def_block[v.0 as usize] };
+            *w == v && from != b && fl.dominates(from, b)
+        })
+    }
+
+    fn only_for_exits<M: Machine>(&self, f: &MFunc<M>, fl: &Flow, live: &Live, l: &LoopSpan, v: VReg, b: MBlock) -> Option<Vec<MBlock>> {
+        let inside = |b: MBlock| (l.start..=l.end).contains(&b.0);
+        let passes = |b: MBlock| {
+            let Some(&(_, x)) = self.entry[b.0 as usize].iter().find(|e| e.0 == v) else { return false };
+            let is_read = || f.blocks[b].insts.clone().any(|i| f.insts[i as usize].range().any(|k| self.op_frag[k] == x));
+            self.exit[b.0 as usize].contains(&(v, x)) && !is_read() && !f.succs[f.blocks[b].succs].iter().any(|s| f.regs[s.args].contains(&v)) && self.is_in_memory(f, fl, live, v, b)
+        };
+        let mut idle: Vec<MBlock> = vec![];
+        let mut next = vec![b];
+        while let Some(b) = next.pop() {
+            if idle.contains(&b) || !passes(b) {
+                continue;
+            }
+            if idle.len() == MOST_IDLE {
+                return None;
+            }
+            idle.push(b);
+            next.extend(fl.preds(b).iter().map(|p| p.0).filter(|p| inside(*p) && self.holds(*p, v)));
+        }
+        loop {
+            let before = idle.len();
+            let wants = |s: MBlock| inside(s) && self.entry[s.0 as usize].iter().any(|e| e.0 == v);
+            let all = idle.clone();
+            idle.retain(|b| f.succs[f.blocks[*b].succs].iter().all(|s| !wants(s.block) || all.contains(&s.block)));
+            if idle.len() == before {
+                break;
+            }
+        }
+        let often = |p: MBlock, s: u32| f.blocks[p].freq * f.succs.raw[s as usize].prob;
+        let brought: f32 = idle.iter().flat_map(|b| fl.preds(*b)).filter(|(p, _)| !self.holds(*p, v)).map(|&(p, s)| often(p, s)).sum();
+        let leaves = idle.iter().flat_map(|b| f.blocks[*b].succs.range().map(move |s| (*b, s as u32)));
+        let taken: f32 = leaves.filter(|(_, s)| {
+            let to = f.succs.raw[*s as usize].block;
+            !inside(to) && self.entry[to.0 as usize].iter().any(|e| e.0 == v)
+        }).map(|(b, s)| often(b, s)).sum();
+        (brought > taken * WORTH_IT).then_some(idle)
     }
 
     pub fn worth_more_registers<M: Machine>(&self, f: &MFunc<M>, left: usize) -> bool {
@@ -395,6 +470,9 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
     }
     s.place_stores();
     s.plan.let_go_early(f, fl);
+    if s.plan.leave_to_exits(f, fl, live) {
+        s.plan.let_go_early(f, fl);
+    }
     Some(s.plan)
 }
 

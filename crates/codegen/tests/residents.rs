@@ -137,7 +137,7 @@ fn loops_with_more_values_than_registers_mean_the_same() {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn loop_with_arms(each_turn: usize, arms: [usize; 2], held: &str, likely: &str) -> Vec<u8> {
+fn loop_with_arms(each_turn: usize, arms: [usize; 2], held: &str, likely: &str, later: bool) -> Vec<u8> {
     let mut t = Text { text: "func @main(v0: ptr, v1: i64) -> i64 {\nb0:\n".into(), next: 2 };
     let load = |t: &mut Text, ty: &str, k: usize| t.put(format!("load.{ty} v0 + {} align 8", 8 * k));
     let often: Vec<usize> = (0..each_turn).map(|k| load(&mut t, "i64", k)).collect();
@@ -150,6 +150,7 @@ fn loop_with_arms(each_turn: usize, arms: [usize; 2], held: &str, likely: &str) 
     let x = t.put(format!("load.i64 v{at} + 0 align 8"));
     let on = t.put(format!("cmp.eq v{x}, v{zero}"));
     writeln!(t.text, "  br v{on}, b2, b3{likely}").unwrap();
+    let after = if later { of_arms.concat() } else { vec![] };
     for (arm, values) in of_arms.into_iter().enumerate() {
         writeln!(t.text, "b{}:", 2 + arm).unwrap();
         let read = |t: &mut Text, v: usize| if held == "ptr" { t.put(format!("load.i64 v{v} + 0 align 8")) } else { v };
@@ -162,7 +163,10 @@ fn loop_with_arms(each_turn: usize, arms: [usize; 2], held: &str, likely: &str) 
     let one = t.put("iconst.i64 1".into());
     let next = t.put(format!("add v{i}, v{one}"));
     let on = t.put(format!("cmp.ult v{next}, v1"));
-    writeln!(t.text, "  br v{on}, b1(v{next}, v{new}), b5\nb5:\n  ret v{new}\n}}").unwrap();
+    writeln!(t.text, "  br v{on}, b1(v{next}, v{new}), b5\nb5:").unwrap();
+    let after: Vec<usize> = after.into_iter().map(|v| if held == "ptr" { t.put(format!("ptrtoint.i64 v{v}")) } else { v }).collect();
+    let new = fold(&mut t, new, &after);
+    writeln!(t.text, "  ret v{new}\n}}").unwrap();
     let m = parse_module(&t.text).unwrap_or_else(|e| panic!("{e}\n{}", t.text));
     let id = m.find("main").unwrap();
     compile(&m, id, m.bodies[id].as_ref().unwrap(), &Ctx { check: true, ..Ctx::default() }).bytes
@@ -177,7 +181,7 @@ fn on_the_stack(code: &[u8], ops: &[u8]) -> usize {
 #[test]
 fn what_each_turn_needs_stays_in_registers() {
     const SELDOM: usize = 9;
-    let code = loop_with_arms(9, [SELDOM, 0], "i64", " unlikely");
+    let code = loop_with_arms(9, [SELDOM, 0], "i64", " unlikely", false);
     let end = code.windows(3).position(|w| w == [0x48, 0x83, 0xc4]).unwrap();
     let read = [0x33, 0x3b, 0xaf];
     assert_eq!(on_the_stack(&code[..end], &read), 0, "{code:02x?}");
@@ -189,8 +193,23 @@ fn what_each_turn_needs_stays_in_registers() {
 fn what_only_one_way_reads_is_not_fetched_on_the_other() {
     const ROOM: usize = 6;
     for (each_turn, more) in [3, 6].into_iter().flat_map(|a| (1..10).map(move |b| (a, b))) {
-        let code = loop_with_arms(each_turn, [ROOM + more; 2], "ptr", "");
+        let code = loop_with_arms(each_turn, [ROOM + more; 2], "ptr", "", false);
         let fetched = on_the_stack(&code, &[0x8b]);
         assert!(fetched <= 2 * more + 1, "{each_turn} {more}: {fetched} fetches {code:02x?}");
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn what_is_read_behind_a_loop_is_not_fetched_for_that_in_each_turn() {
+    for (each_turn, arm) in (2..8).flat_map(|a| (8..14).map(move |b| (a, b))) {
+        let fetches = |later: bool| {
+            let code = loop_with_arms(each_turn, [arm; 2], "ptr", "", later);
+            let far = |w: &[u8]| w[0] == 0x0f && w[1] & 0xf0 == 0x80 && w[4..] == [0xff, 0xff] || w[0] == 0xe9 && w[3..5] == [0xff, 0xff];
+            let goes_back = |w: &[u8]| far(w) || (w[0] & 0xf0 == 0x70 || w[0] == 0xeb) && w[1] >= 0x80;
+            let again = code.windows(6).rposition(goes_back).unwrap();
+            on_the_stack(&code[..again], &[0x8b])
+        };
+        assert_eq!(fetches(true), fetches(false), "{each_turn} {arm}");
     }
 }
