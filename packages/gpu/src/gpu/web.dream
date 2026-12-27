@@ -149,6 +149,7 @@ struct Head {
     fresh: u32
     stale: u32
     data: u32
+    changes: u32
 }
 
 const IS_NEW: u32 = 256
@@ -277,13 +278,18 @@ impl PageGpu {
         let (head, count) = (self.ready(), words.len + more.len + 1)
         let at = look(head).next
         let said = kind | (count as u32) << 16
-        change_words(at, count, |mut into| {
+        let is_new = change_words(at, count, |mut into| {
             let is_other = into[0] & ~IS_NEW != said
             let (_, first) = copy_changed(mut into[1..], words, words.len)
             let (_, second) = copy_changed(mut into[1 + words.len..], more, more.len)
-            into[0] = if is_other || first + second > 0 { said | IS_NEW } else { said }
+            let is_new = is_other || first + second > 0
+            into[0] = if is_new { said | IS_NEW } else { said }
+            is_new
         })
-        change(head, |mut h| h.next = at + count as u32 * 4)
+        change(head, |mut h| {
+            h.next = at + count as u32 * 4
+            h.changes += is_new as u32
+        })
     }
     @noinline
     fn paints(self, points: [u32; ASKED], colors: [u32; ASKED], how: [u32; 5]) {

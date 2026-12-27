@@ -4,7 +4,7 @@ use std.shader.{At, Corner, Placed}
 
 const LONG: usize = 64
 const SIDE: usize = 8
-const TURNS: usize = 400
+const TURNS: usize = 900
 
 @shader.kernel(64)
 fn mixed(at: At, mut here: u32, list: [u32], other: [u32], by: [u32; 2]) {
@@ -74,12 +74,25 @@ fn main()
     var steps: Vec<Step> = []
     var paints: Vec<Step> = []
     var swaps = false
+    var calm = 0usize
+    var hidden = 0usize
     for turn in 0..TURNS {
-        if n.next(6) == 0 {
+        if calm == 0 && n.next(20) == 0 {
+            calm = 12 + n.next(28)
+            for mut s in mut steps { s.kind = max(s.kind, 2) }
+        }
+        let stays = calm > 0
+        if calm == 1 {
+            for mut s in mut steps { s.into = (s.into + 1) % 3; s.from = (s.from + 1) % 3 }
+        }
+        calm -|= 1
+        hidden -|= 1
+        if stays && hidden == 0 && n.next(8) == 0 { hidden = 3 }
+        if !stays && n.next(6) == 0 {
             steps.clear()
             for _ in 0..n.next(5) { steps.push(step_of(mut n, n.next(12) == 0)) }
         }
-        if steps.len > 0 && n.next(8) == 0 {
+        if !stays && steps.len > 0 && n.next(8) == 0 {
             let i = n.next(steps.len)
             steps[i] = step_of(mut n, false)
         }
@@ -89,12 +102,20 @@ fn main()
                 Step { kind: 5, into: 1, from: 2, size: 20000, by: 2 }
             ]
         }
-        if n.next(8) == 0 || turn == 0 {
+        if !stays && n.next(8) == 0 || turn == 0 {
             paints.clear()
             for _ in 0..n.next(6) { paints.push(step_of(mut n, false)) }
         }
-        if n.next(20) == 0 { swaps = !swaps }
-        if n.next(40) == 0 { for _ in 0..500 { steps.push(step_of(mut n, false)) } }
+        if !stays && n.next(20) == 0 { swaps = !swaps }
+        if !stays && n.next(40) == 0 { for _ in 0..500 { steps.push(step_of(mut n, false)) } }
+        if stays && n.next(12) == 0 {
+            let (k, by) = (n.next(3), n.next(9) as u32)
+            for _ in 0..2 {
+                let old = replace(mut held[k], Buffer.storage([by; LONG]))
+                old.destroy()
+            }
+            model[k] = [by; LONG]
+        }
         let shift = if swaps { turn % 2 } else { 0 }
         for s in steps {
             let (into, from) = ((s.into + shift) % 3, (s.from + shift) % 3)
@@ -125,22 +146,25 @@ fn main()
                 }
             }
         }
-        draw_into(picture, None, |mut pass| {
-            for p in paints {
-                let left = p.size % SIDE
-                let from = left as f32 * 2.0 / SIDE as f32 - 1.0
-                let of = held[p.into]
-                pass.paint(part.with(from), counted.with(of, p.by), 4, shape: Strip)
-            }
-        })
-        for p in paints {
+        let draws = hidden == 0
+        if draws {
+            draw_into(picture, None, |mut pass| {
+                for p in paints {
+                    let left = p.size % SIDE
+                    let from = left as f32 * 2.0 / SIDE as f32 - 1.0
+                    let of = held[p.into]
+                    pass.paint(part.with(from), counted.with(of, p.by), 4, shape: Strip)
+                }
+            })
+        }
+        for p in if draws { paints[..] } else { [] } {
             for y in 0..SIDE {
                 for x in p.size % SIDE..SIDE {
                     shown[y * SIDE + x] = model[p.into][(p.by % 16) as usize] +% p.by
                 }
             }
         }
-        if n.next(9) == 0 || turn == 0 {
+        if hidden == 1 || turn == 0 || n.next(if stays { 40 } else { 9 }) == 0 {
             var got = [0u32; LONG]
             for k in 0..3usize {
                 held[k].read(mut got)?
