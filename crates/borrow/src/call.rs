@@ -591,7 +591,7 @@ impl<'a> Checker<'a> {
     pub fn takes_no_memory(&self, c: ClosureId) -> bool {
         self.b.closures[c].captures.is_empty() && self.b.closures[c].needs.is_empty()
     }
-    pub fn home_of_what_it_gives(&self, op: &Operand) -> Set {
+    fn home_of_what_it_gives(&self, op: &Operand) -> Set {
         match self.closure_in(op.expr).map(|(c, _)| self.made_by[c.0 as usize]) {
             Some(home) if !home.is_empty() => home,
             _ => op.val.home,

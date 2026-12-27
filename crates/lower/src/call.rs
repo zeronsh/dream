@@ -1160,9 +1160,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let v = self.pointer(a);
             fields.push((Place::Val(Vals::of(&[v])), fl));
         }
-        let TyKind::Closure(d, k, args) = cl.ty.kind() else { unreachable!() };
-        for (i, (need, _)) in self.cx.closure_services(d, k, args).into_iter().enumerate() {
+        for (i, need) in c.needs.iter().enumerate() {
             let fl = cl.fields()[c.captures.len() + i].lay;
+            let need = self.mono(*need);
             let n = self.env_find(need);
             let v = match n.addr {
                 Some(a) => Vals::of(&[self.pointer(a)]),
@@ -1202,8 +1202,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             };
             self.set_bind(cap.local, place, cl);
         }
+        let handlers = self.cx.closure_handlers(d, id, args);
         let mut e = self.frames[self.fr].env;
-        for (i, (service, ty)) in self.cx.closure_services(d, id, args).into_iter().enumerate() {
+        for (i, need) in c.needs.iter().enumerate() {
+            let service = self.cx.mono(*need, args);
+            let ty = handlers[i];
             let hl = self.lay(ty);
             let addr = if hl.zero() {
                 None

@@ -34,9 +34,6 @@ impl<'a> Checker<'a> {
             self.union(all, home)
         })
     }
-    fn home_when_lent(&mut self, op: &Operand) -> Set {
-        if self.closure_in(op.expr).is_some() && !self.changes_grown(op.ty) { self.home_of_what_it_gives(op) } else { self.home_of(op) }
-    }
     pub fn rehome_shared(&mut self, op: &Operand, homes: Set, is_new: bool) {
         if homes.is_empty() || op.mode != Mode::Read && !self.passes_on(op.ty) || !self.shares_grown(op.ty) {
             return;
@@ -116,7 +113,7 @@ impl<'a> Checker<'a> {
         }
         let (contract, is_handler) = Flows::contract(self.p, self.def);
         if holds_runs && !self.is_handler_self(l) {
-            let is_checked = (self.lent_alloc || self.needs_alloc(self.p.fns.get(&contract))) && self.hidden_runs(l) == 0;
+            let is_checked = self.needs_alloc(self.p.fns.get(&contract)) && self.hidden_runs(l) == 0;
             return self.token(if is_checked { Token::Caller { alloc: true } } else { Token::Param { local: l, slot: flow::OWNED as u8 } });
         }
         let declared = self.lent_alloc || self.needs_alloc(self.p.fns.get(&contract));
@@ -311,7 +308,7 @@ impl<'a> Checker<'a> {
             if !concerned || op.poison != 0 {
                 continue;
             }
-            let home = if is_lent { self.home_when_lent(&op) } else { self.home_of(&op) };
+            let home = self.home_of(&op);
             let Some(foreign) = self.outside(home, here) else { continue };
             let declared = match called {
                 Some(ft) => ft.params.get(i).map(|q| q.1),
@@ -341,12 +338,11 @@ impl<'a> Checker<'a> {
         let mut homes = Set::EMPTY;
         for (i, a) in list.iter().enumerate() {
             let op = self.pending.get(first + i).copied()?;
-            let is_callback = self.is_callback_operand(&op);
-            if op.poison != 0 || !is_callback && self.runs_of(op.ty) != 0 && self.runs_given(callee, sig, i) != 0 {
+            if op.poison != 0 || self.is_callback_operand(&op) || self.runs_of(op.ty) != 0 && self.runs_given(callee, sig, i) != 0 {
                 return None;
             }
-            if if is_callback { self.callback_reaches(op.ty) } else { self.hands_on(op.ty, a.mode) } {
-                let home = self.home_when_lent(&op);
+            if self.hands_on(op.ty, a.mode) {
+                let home = self.home_of(&op);
                 homes = self.union(homes, home);
             }
         }

@@ -112,7 +112,6 @@ pub struct Turns<'a> {
     noticed: Kept<Noticed>,
     keeps_by_hand: Cached<DefId, bool>,
     owns: Cached<Ty, Owns>,
-    gives: Cached<Ty, bool>,
     freed_by_hand: Kept<BitSet>,
 }
 
@@ -152,7 +151,7 @@ impl<'a> Turns<'a> {
         self.regions.stays(t)
     }
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), homes: Mutex::default(), homes_when_lent: Mutex::default(), names: Mutex::default(), noticed: Mutex::default(), keeps_by_hand: Mutex::default(), owns: Mutex::default(), gives: Mutex::default(), freed_by_hand: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), homes: Mutex::default(), homes_when_lent: Mutex::default(), names: Mutex::default(), noticed: Mutex::default(), keeps_by_hand: Mutex::default(), owns: Mutex::default(), freed_by_hand: Mutex::default() }
     }
 }
 
@@ -298,28 +297,6 @@ impl<'a> Cx<'a> {
             _ => self.owns(t) != Owns::Nothing,
         }
     }
-    pub fn gives_memory(&self, t: Ty) -> bool {
-        cached(&self.turns.gives, t, || self.finds_what_gives(t, &mut vec![]))
-    }
-    pub fn may_own_memory(&self, t: Ty) -> bool {
-        t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE) || self.owns_in_place(t)
-    }
-    fn finds_what_gives(&self, t: Ty, open: &mut Vec<Ty>) -> bool {
-        match t.kind() {
-            TyKind::Fn(f) => [f.ret].iter().chain(f.fails).any(|t| self.may_own_memory(*t)),
-            TyKind::Closure(d, id, _) if d.is_some() => {
-                let c = &self.bodies.body(d).unwrap().closures[ClosureId(id)];
-                [c.ret].iter().chain(&c.fails).any(|t| self.may_own_memory(*t))
-            }
-            TyKind::View(x) | TyKind::MutRef(x) | TyKind::Slice(x) | TyKind::Array(x, _) => self.finds_what_gives(x, open),
-            TyKind::Tuple(ts) => ts.iter().any(|t| self.finds_what_gives(*t, open)),
-            TyKind::Adt(d, args) if !open.contains(&t) && open.len() <= MOST_TYPES => {
-                open.push(t);
-                args.iter().any(|t| self.finds_what_gives(*t, open)) || self.p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| self.finds_what_gives(self.mono(f.ty, args), open)))
-            }
-            _ => false,
-        }
-    }
     pub fn keeps_a_closure_that_owns(&self, t: Ty, open: &mut Vec<Ty>) -> bool {
         if !t.has(flags::CLOSURE) || open.contains(&t) || open.len() > MOST_TYPES {
             return false;
@@ -407,7 +384,7 @@ impl<'a> Cx<'a> {
             TyKind::Closure(d, id, args) => {
                 open.push(t);
                 self.closure_fields(d, id, args).into_iter().for_each(|t| self.held_by(t, open, h));
-                self.closure_services(d, id, args).into_iter().for_each(|t| self.held_by(t.1, open, h));
+                self.closure_handlers(d, id, args).into_iter().for_each(|t| self.held_by(t, open, h));
             }
             TyKind::Opaque(_, args) => {
                 open.push(t);

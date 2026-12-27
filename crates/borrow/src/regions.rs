@@ -146,9 +146,6 @@ impl Homes {
     pub fn whose_made(&self, e: ExprId) -> Option<Whose> {
         self.unnamed.get(&e.0).copied().flatten()
     }
-    pub fn is_made_elsewhere(&self, e: ExprId) -> bool {
-        self.made.contains(e.0 as usize) && self.foreign.contains(e.0 as usize)
-    }
     pub fn fails_with_ours(&self, call: ExprId) -> bool {
         self.caught.get(&call.0).is_some_and(|x| x.1)
     }
