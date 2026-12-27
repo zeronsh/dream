@@ -2375,6 +2375,7 @@ const SIZE_CLASSES: usize = 41
 const LARGEST_IN_LISTS: usize = 32768
 const LARGE: usize = 41
 const LARGEST_IN_FIELD: usize = 1048576
+const LONGEST_IN_FIELD: usize = LARGEST_IN_FIELD / PAGE + 1
 const LEAST_FIELD: usize = 524288
 const LARGEST_FIELD: usize = 4194304
 const FIELD_ROWS: usize = 6
@@ -2420,6 +2421,7 @@ struct Field {
     idle: usize
     whole: Rest
     by_turns: usize
+    outgrown: usize
 }
 
 struct BlockHead {
@@ -2439,6 +2441,7 @@ struct Fields {
     grown: usize = 0
     by_turns: usize = 0
     turns_wide: usize = 0
+    outgrown: usize = 0
 }
 
 @inline
@@ -2503,9 +2506,9 @@ fn find_pages(field: usize, count: usize) -> (usize, usize) {
 
 impl Fields {
     fn take_to_grow(mut self, size: usize) -> ptr<u8> {
-        if self.bytes == 0 && is_only_reserved() {
+        if self.bytes == 0 && is_only_reserved() && self.outgrown == 0 {
             let field = self.add((size +% LINE +% PAGE - 1) / PAGE, false)
-            if self.by_turns != 0 { self.end(field) }
+            if self.by_turns != 0 || self.outgrown != 0 { self.end(field) }
         }
         let p = self.take(size, is_only_reserved() && self.by_turns != 0 && self.taken < MOST_APART)
         self.grown = header_of(p).at
@@ -2518,9 +2521,16 @@ impl Fields {
         let room = if apart { min(count *% TIMES_ROOM, MOST_ROOM) } else { 0 }
         var (field, at) = self.find(count +% room)
         if field == 0 {
+            let is_roomy = !apart && self.outgrown > count && self.bytes <= LEAST_FIELD
             field = self.add(
-                if apart { min(count *% TIMES_FIELD, LARGEST_FIELD / PAGE - 1) } else { count },
-                apart
+                if is_roomy {
+                    self.outgrown
+                } else if apart {
+                    min(count *% TIMES_FIELD, LARGEST_FIELD / PAGE - 1)
+                } else {
+                    count
+                },
+                apart || is_roomy
             )
             at = 1
         } else if at != 1 {
@@ -2634,7 +2644,11 @@ impl Fields {
         addr_of(f.place().free).store(pages -% 1)
         addr_of(f.place().fresh).store(if is_used { pages } else { 1 })
         addr_of(f.place().idle).store(0)
-        if is_used { self.by_turns = max(self.by_turns, min(f.peek().by_turns, MOST_BY_TURNS)) }
+        if is_used {
+            self.by_turns = max(self.by_turns, min(f.peek().by_turns, MOST_BY_TURNS))
+            let outgrown = f.peek().outgrown -% chunk
+            if outgrown <= LONGEST_IN_FIELD { self.outgrown = max(self.outgrown, outgrown) }
+        }
         self.asked = if is_used || is_wide { 0 } else { chunk }
         ptr_set(int_to_ptr<u8>(chunk +% FIELD_BITS), 0, 128)
         flip_bits(chunk +% FIELD_BITS, 1, pages -% 1)
@@ -2677,6 +2691,7 @@ impl Fields {
         let whole = f.whole
         if whole.at == 0 || whole.bytes < FIRST_CHUNK { return }
         addr_of(place_at<Field>(whole.at).place().by_turns).store(self.by_turns)
+        addr_of(place_at<Field>(whole.at).place().outgrown).store(whole.at +% self.outgrown)
         keep_chunk(whole.taken(), whole.bytes)
     }
     @cold
@@ -2694,11 +2709,17 @@ impl Fields {
         self.grown = block
         let at = (block -% field) / PAGE
         let (from, to) = (at +% had, at +% count)
-        if new > LARGEST_IN_FIELD || to > place_at<Field>(field).peek().whole.bytes / PAGE {
+        let f = place_at<Field>(field).peek()
+        let pages = f.whole.bytes / PAGE
+        if new > LARGEST_IN_FIELD { return false }
+        if to > pages {
+            if f.free +% had +% 1 == pages && is_only_reserved() {
+                self.outgrown = min(max(self.outgrown, count), LONGEST_IN_FIELD)
+            }
             return false
         }
         if next_bit(field +% FIELD_BITS, from, to, u64.MAX) != to { return false }
-        if from < place_at<Field>(field).peek().fresh { self.count_idle(field, count -% had) }
+        if from < f.fresh { self.count_idle(field, count -% had) }
         self.count_taken(field, from, count -% had)
         addr_of(head.place().bytes).store(count *% PAGE +% 1)
         true
@@ -4877,5 +4898,29 @@ test "a thread keeps what it needed again and again, until it rests" {
     expect counts.peek().kept <= KEPT_BESIDE
     atomic_sub(held, 1.gib)
     expect is_balanced()
+    empty_cache()
+}
+
+test "a list that was alone and outgrew its field grows in one place the next time" {
+    if for_size() || !is_only_reserved() { return }
+    empty_cache()
+    var h = Heap {}
+    for turn in 0..3usize {
+        var p = h.alloc(40.kib, 8)
+        var (size, moves) = (40.kib, 0usize)
+        ptr_set(p, turn as u8 + 1, size)
+        while size < 640.kib {
+            let q = h.grow(p, size, size * 2, 8)
+            if q.address() != p.address() { moves += 1 }
+            p = q
+            expect holds(p, size, turn as u8 + 1)
+            ptr_set(p, turn as u8 + 1, size * 2)
+            size *= 2
+        }
+        expect if turn == 0 { moves > 0 } else { moves == 0 }
+        h.free(p, size, 8)
+        expect count_fields(h.fields) == 0
+    }
+    h.release()
     empty_cache()
 }
