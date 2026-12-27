@@ -2,7 +2,7 @@ use crate::abi::Reg;
 use crate::obj::{Arch, Code, Form, Os, Reloc, RelocKind, RelocTarget, THREAD_SLOT, Target};
 use crate::obj::{End, Endings, Height, Jump, put_height};
 pub use crate::obj::{Label, Tail};
-use dream_base::{FxHashMap, Span};
+use dream_base::{FxHashMap, FxHashSet, Span};
 use dream_ir::{FuncId, PrivilegedOp, Sym, TrapCode, Type};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -580,6 +580,8 @@ const SCRAP: usize = 16;
 const BRIEF: usize = 32;
 const PLACES: usize = 4;
 const READ_AT_ONCE: u8 = 12;
+const JUMP: u32 = 5;
+const NEAR: u32 = 120;
 const MOST_KEPT: usize = 8;
 const LONGEST_ENDING: u32 = 96;
 
@@ -1561,7 +1563,7 @@ impl Asm {
         let at = self.buf.len() as u32;
         let to = self.labels[l.0 as usize];
         let mut c = self.begin();
-        let back = to != UNBOUND && to >= self.last_align && at - to <= 126;
+        let back = !self.knows_starts && to != UNBOUND && to >= self.last_align && at - to <= 126;
         unsafe {
             if back {
                 c.byte(short);
@@ -2014,11 +2016,65 @@ impl Asm {
         let (x, y) = (starts(a.1), starts(b.1));
         x.iter().find(|s| y.binary_search(&(*s + b.1 - a.1)).is_ok()).map_or(0, |s| a.1 - s)
     }
+    fn places_that_stay(&self) -> FxHashSet<u32> {
+        let read = self.label_relocs.iter().filter_map(|r| if let RelocTarget::Code(l) = self.relocs[*r as usize].target { Some(l) } else { None });
+        self.fixes.iter().filter(|f| f.kind == FixKind::ShortBack).map(|f| f.label).chain(read).collect()
+    }
+    fn unalign(&mut self, at: u32) {
+        let Some(from) = self.fixes.partition_point(|f| f.at < at).checked_sub(1) else { return };
+        let own = |f: &Fix| f.kind == FixKind::Align && f.extra >= 0 && f.at + f.label == at;
+        let Some(k) = self.fixes[from..].iter().take_while(|f| f.at <= at).position(own) else { return };
+        self.fixes[from + k].kind = FixKind::Cut;
+        self.loops.retain(|x| x.fix != (from + k) as u32);
+    }
+    fn jump_at(&self, at: u32) -> usize {
+        let first = self.fixes.partition_point(|f| f.at < at);
+        first + self.fixes[first..].iter().take_while(|f| f.at == at && matches!(f.kind, FixKind::Align | FixKind::Cut) && f.label == 0).count()
+    }
+    fn past_cuts(&self, mut at: u32, mut k: usize) -> (u32, usize) {
+        while let Some(f) = self.fixes.get(k).filter(|f| f.kind == FixKind::Cut && f.at == at) {
+            at += f.label;
+            k += 1;
+        }
+        (at, k)
+    }
+    fn skip_empty(&mut self, tails: &[Tail], gone: &mut Vec<(u32, u32)>) {
+        let stays = self.places_that_stay();
+        let mut moved: FxHashMap<u32, u32> = FxHashMap::default();
+        let last = |moved: &FxHashMap<u32, u32>, mut l: u32| {
+            while let Some(to) = moved.get(&l) {
+                l = *to;
+            }
+            l
+        };
+        for t in tails.iter().filter(|t| t.jumps) {
+            let Some(l) = t.alone.filter(|l| self.labels[l.0 as usize] == t.end && !stays.contains(&l.0)) else { continue };
+            let jump = self.jump_at(t.end);
+            let to = last(&moved, self.fixes[jump].label);
+            if self.fixes[jump].kind != FixKind::Jmp || to == l.0 {
+                continue;
+            }
+            moved.insert(l.0, to);
+            self.unalign(t.end);
+            self.fixes[jump] = Fix { at: t.end, label: JUMP, kind: FixKind::Cut, extra: 0, saved: 0 };
+            gone.push((t.end, JUMP));
+        }
+        if moved.is_empty() {
+            return;
+        }
+        for f in self.fixes.iter_mut().filter(|f| matches!(f.kind, FixKind::Jmp | FixKind::Jcc | FixKind::Rel32)) {
+            f.label = last(&moved, f.label);
+        }
+        self.tables.iter_mut().for_each(|x| x.1 = Label(last(&moved, x.1.0)));
+    }
     pub fn join_tails(&mut self, tails: &mut [Tail]) {
         tails.sort_by_key(|t| (t.target, t.jumps, t.end));
         let mut labels: Vec<u32> = self.labels.iter().copied().filter(|l| *l != UNBOUND).collect();
         labels.sort_unstable();
         let mut cuts: Vec<(u32, u32)> = vec![];
+        let mut gone: Vec<(u32, u32)> = vec![];
+        self.skip_empty(tails, &mut gone);
+        let stays = self.places_that_stay();
         for same in tails.chunk_by(|a, b| a.target == b.target).filter(|s| s.len() > 1) {
             let mut kept: Vec<(u32, u32, bool)> = vec![];
             for t in same {
@@ -2026,7 +2082,10 @@ impl Asm {
                 if plain >= t.end {
                     continue;
                 }
-                let jump = self.fixes.partition_point(|f| f.at < t.end);
+                let jump = self.jump_at(t.end);
+                if t.jumps && self.fixes[jump].kind == FixKind::Cut {
+                    continue;
+                }
                 let may_go = t.jumps && self.fixes[jump].kind == FixKind::Jmp;
                 let entered = labels.partition_point(|l| *l <= t.end).checked_sub(1).map_or(0, |k| labels[k]);
                 let own = (plain.max(entered), t.end);
@@ -2034,6 +2093,14 @@ impl Asm {
                 match best {
                     Some((n, end)) if n > 0 => {
                         cuts.push((t.end - n, n));
+                        if let Some(l) = t.alone.filter(|l| self.labels[l.0 as usize] == t.end - n && !stays.contains(&l.0)) {
+                            self.unalign(t.end - n);
+                            self.labels[l.0 as usize] = end - n;
+                            self.fixes[jump] = Fix { at: t.end, label: JUMP, kind: FixKind::Cut, extra: 0, saved: 0 };
+                            gone.push((t.end - n, n + JUMP));
+                            continue;
+                        }
+                        gone.push((t.end - n, n));
                         let to = self.label();
                         self.labels[to.0 as usize] = end - n;
                         self.fixes[jump].label = to.0;
@@ -2043,11 +2110,12 @@ impl Asm {
                 }
             }
         }
-        if cuts.is_empty() {
+        if gone.is_empty() {
             return;
         }
         cuts.sort_unstable();
-        let within = |p: u32| cuts.partition_point(|c| c.0 <= p).checked_sub(1).map(|k| cuts[k]).filter(|c| p < c.0 + c.1);
+        gone.sort_unstable();
+        let within = |p: u32| gone.partition_point(|c| c.0 <= p).checked_sub(1).map(|k| gone[k]).filter(|c| p < c.0 + c.1);
         self.starts.retain(|s| within(*s).is_none());
         for h in &mut self.heights {
             if let Some((at, n)) = within(h.0) {
@@ -2070,8 +2138,50 @@ impl Asm {
         self.fixes.extend(cuts.iter().map(|&(at, n)| Fix { at, label: n, kind: FixKind::Cut, extra: 0, saved: 0 }));
         self.fixes.sort_by_key(|f| f.at);
     }
+    pub fn go_straight(&mut self, far: bool) {
+        let from = |x: &Self, l: u32| {
+            let p = x.labels[l as usize];
+            let (at, k) = x.past_cuts(p, x.fixes.partition_point(|f| f.at < p));
+            x.fixes.get(k).filter(|f| f.kind == FixKind::Jmp && f.at == at).map(|f| f.label)
+        };
+        for k in 0..self.fixes.len() {
+            if !matches!(self.fixes[k].kind, FixKind::Jmp | FixKind::Jcc) {
+                continue;
+            }
+            for _ in 0..4 {
+                match from(self, self.fixes[k].label) {
+                    Some(to) if to != self.fixes[k].label && (far || self.labels[to as usize].abs_diff(self.fixes[k].at) < NEAR) => self.fixes[k].label = to,
+                    _ => break,
+                }
+            }
+        }
+    }
+    fn turn(&mut self) {
+        let over = |x: &Self, k: usize| {
+            let f = x.fixes[k];
+            let (at, jump) = x.past_cuts(f.at + 6, k + 1);
+            let is_over = f.kind == FixKind::Jcc && x.fixes.get(jump).is_some_and(|b| b.kind == FixKind::Jmp && b.at == at) && x.labels[f.label as usize] >= at + JUMP;
+            (is_over && x.past_cuts(x.labels[f.label as usize], x.fixes.partition_point(|b| b.at < x.labels[f.label as usize])).0 == x.past_cuts(at + JUMP, jump + 1).0).then_some((k, jump))
+        };
+        let all: Vec<(usize, usize)> = (0..self.fixes.len()).filter_map(|k| over(self, k)).collect();
+        if all.is_empty() {
+            return;
+        }
+        let read = self.label_relocs.iter().filter_map(|r| if let RelocTarget::Code(l) = self.relocs[*r as usize].target { Some(l) } else { None });
+        let branches = self.fixes.iter().filter(|f| !matches!(f.kind, FixKind::Align | FixKind::Cut)).map(|f| f.label);
+        let entered: FxHashSet<u32> = branches.chain(self.tables.iter().map(|x| x.1.0)).chain(read).map(|l| self.labels[l as usize]).collect();
+        for (k, j) in all {
+            let jump = self.fixes[j];
+            if self.fixes[k + 1..=j].iter().any(|f| entered.contains(&f.at)) {
+                continue;
+            }
+            self.buf[self.fixes[k].at as usize + 1] ^= 1;
+            self.fixes[k].label = jump.label;
+            self.fixes[j] = Fix { at: jump.at, label: JUMP, kind: FixKind::Cut, extra: 0, saved: 0 };
+        }
+    }
     pub fn finish(&mut self, relax: bool) -> Code {
-        let bytes = if relax { self.relaxed() } else { self.patched(0) };
+        let bytes = if relax { self.turn(); self.relaxed() } else { self.patched(0) };
         self.package(bytes)
     }
     pub fn finish_from(&mut self, skip: u32) -> Code {
@@ -2180,15 +2290,15 @@ impl Asm {
                 let to = labels[f.label as usize];
                 assert!(to != UNBOUND, "label {} was never bound", f.label);
                 let end = f.at + near;
-                let fits = if to >= end {
-                    let j = first_at(fixes, to);
-                    (to - end) as i32 - (slack[j] - slack[i + 1]) <= 127
+                let j = first_at(fixes, to);
+                let (fits, is_next) = if to >= end {
+                    let between = (to - end) as i32 - (slack[j] - slack[i + 1]);
+                    (between <= 127, between == 0)
                 } else {
-                    let j = first_at(fixes, to);
-                    (end - to) as i32 - (slack[i] - slack[j]) - save <= 128
+                    ((end - to) as i32 - (slack[i] - slack[j]) - save <= 128, false)
                 };
                 if fits {
-                    fixes[i].saved = if to == end { near as i8 } else { save as i8 };
+                    fixes[i].saved = if is_next { near as i8 } else { save as i8 };
                     changed = true;
                 }
             }

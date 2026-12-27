@@ -7,7 +7,7 @@ use crate::x64::timing::{USED, feature, load};
 use crate::x64::wide::has_masks;
 use dream_base::Span;
 use dream_cpu::Feature;
-use dream_ir::{GlobalId, PrivilegedOp, Sym, TrapCode};
+use dream_ir::{FuncId, GlobalId, PrivilegedOp, Sym, TrapCode};
 use dream_x64::abi::Reg;
 use dream_x64::asm::{self, Alu, Asm, Bls, Cond, L, Label, Masking, Mem, Rm, Shift, Sz, Tail, Un1, Vop, vop};
 use dream_x64::obj::{Code, Height, RelocTarget};
@@ -81,6 +81,9 @@ impl Assembler for Asm {
     }
     fn join_tails(&mut self, tails: &mut Vec<Tail>) {
         self.join_tails(tails);
+    }
+    fn go_straight(&mut self, far: bool) {
+        self.go_straight(far);
     }
     fn wall(&mut self) {
         self.wall();
@@ -662,28 +665,27 @@ impl Emit<X64> for Emitter<'_> {
     }
     fn branch(&mut self, last: &MInst, t: u32, e: u32, next: Option<u32>) {
         let c = last.sub;
-        let (lt, le) = (self.label(t), self.label(e));
         if c == cc::NE_UNO || c == cc::EQ_ORD {
-            let (t, lt, e, le) = if c == cc::NE_UNO { (t, lt, e, le) } else { (e, le, t, lt) };
-            self.asm.jcc(Cond::Ne, lt);
+            let (t, e) = if c == cc::NE_UNO { (t, e) } else { (e, t) };
+            self.branch_if(Cond::Ne, t);
             if next == Some(t) {
-                self.asm.jcc(Cond::Np, le);
+                self.branch_if(Cond::Np, e);
             } else {
-                self.asm.jcc(Cond::P, lt);
-                if next != Some(e) {
-                    self.asm.jmp(le);
-                }
+                self.branch_if(Cond::P, t);
+                self.jump(e, next);
             }
             return;
         }
         if next == Some(t) {
-            self.asm.jcc(cond(c).negate(), le);
+            self.branch_if(cond(c).negate(), e);
         } else {
-            self.asm.jcc(cond(c), lt);
-            if next != Some(e) {
-                self.asm.jmp(le);
-            }
+            self.branch_if(cond(c), t);
+            self.jump(e, next);
         }
+    }
+    fn jump_elsewhere(&mut self, id: FuncId) {
+        self.callees.push(id);
+        self.asm.jmp_sym(Sym::Func(id));
     }
 
     fn table(&mut self, x: crate::mir::Reg, targets: Vec<Label>) -> u32 {
@@ -711,6 +713,15 @@ impl Emit<X64> for Emitter<'_> {
 }
 
 impl Emitter<'_> {
+    fn branch_if(&mut self, c: Cond, n: u32) {
+        match self.elsewhere[n as usize] {
+            Some(id) => {
+                self.callees.push(id);
+                self.asm.jcc_sym(c, Sym::Func(id));
+            }
+            None => self.asm.jcc(c, self.label(n)),
+        }
+    }
     fn save_vectors(&mut self) {
         for &(r, at) in &self.frame.saved_vectors {
             self.asm.v_st(vop::VMOVAPS_ST, L::X, Mem::base(Reg::RSP, at as i32), Reg(r.0));

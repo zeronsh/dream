@@ -1,0 +1,38 @@
+@noinline
+fn mixed(a: u64, b: u64) -> u64 { a *% b ^ b >> 3 }
+
+@noinline
+fn if_odd(a: u64, b: u64) -> u64 {
+    if a & 7 != 0 { return mixed(a, b) }
+    a +% b
+}
+
+@noinline
+fn unless_even(a: u64, b: u64) -> u64 {
+    if a & 7 == 0 { return a +% b }
+    mixed(a, b)
+}
+
+@noinline
+fn half(a: f64, b: f64) -> f64 { a * 0.5 + b }
+
+@noinline
+fn unless_equal(a: f64, b: f64) -> f64 {
+    if a == b { return a + 1.0 }
+    half(a, b)
+}
+
+@noinline
+fn if_equal(a: f64, b: f64) -> f64 {
+    if a == b { return half(a, b) }
+    a - 1.0
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len as u64
+    Out.println("{if_odd(n, n + 5)} {unless_even(n, n + 5)}")
+    let x = n as f64
+    Out.println("{unless_equal(x, x + 1.0)} {if_equal(x, x)} {unless_equal(x, x)} {if_equal(x, x + 1.0)}")
+}

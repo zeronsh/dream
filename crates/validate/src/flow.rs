@@ -6,6 +6,7 @@ use dream_x64::decode::{Address, Arg, Decoded, Op, decode};
 use dream_x64::obj::{Code, Reloc, RelocKind, RelocTarget};
 
 const LONGEST_COPY: usize = 24;
+const LEAVES: u32 = 1 << 31;
 
 #[derive(Clone, Debug)]
 pub enum End {
@@ -197,10 +198,9 @@ pub fn build(code: &Code, fallible: &dyn Fn(&Decoded) -> bool) -> Result<Flow, S
             match d.op {
                 Op::Jcc(_) => {
                     let Arg::Code(to) = d.arg(0) else { unreachable!() };
-                    if relocs.contains_key(&d.imm_at) {
-                        return Err(Stop::Unsupported("a conditional tail call".into()));
+                    if !relocs.contains_key(&d.imm_at) {
+                        go(to)?;
                     }
-                    go(to)?;
                     go(d.end() as i64)?;
                     break;
                 }
@@ -257,6 +257,12 @@ pub fn build(code: &Code, fallible: &dyn Fn(&Decoded) -> bool) -> Result<Flow, S
             insts.push(d);
             let jump = |a: Arg| if let Arg::Code(to) = a { to as u32 } else { u32::MAX };
             match d.op {
+                Op::Jcc(c) if relocs.contains_key(&d.imm_at) => {
+                    let mut leaving = d;
+                    leaving.op = Op::Jmp;
+                    pieces.insert(d.at | LEAVES, Piece { insts: vec![leaving], end: End::Tail });
+                    break End::Cond(c, d.at | LEAVES, d.end());
+                }
                 Op::Jcc(c) => break End::Cond(c, jump(d.arg(0)), d.end()),
                 Op::Jmp => {
                     break match d.arg(0) {

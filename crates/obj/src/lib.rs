@@ -153,6 +153,7 @@ pub struct End {
 }
 
 pub struct Tail {
+    pub alone: Option<Label>,
     pub target: u32,
     pub end: u32,
     pub jumps: bool,

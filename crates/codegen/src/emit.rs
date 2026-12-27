@@ -25,6 +25,7 @@ pub trait Assembler: 'static {
     fn here(&self) -> u32;
     fn hold(&mut self) {}
     fn join_tails(&mut self, tails: &mut Vec<Tail>);
+    fn go_straight(&mut self, _: bool) {}
     fn wall(&mut self) {}
     fn ends_here(&mut self) {}
     fn gap(&mut self) {}
@@ -65,6 +66,8 @@ pub struct Emitter<'a, M: Machine> {
     asked: BitSet,
     tails: Vec<Tail>,
     apart: bool,
+    alone: Option<Label>,
+    pub elsewhere: Vec<Option<FuncId>>,
     returns: Vec<((u8, i32), Label)>,
 }
 
@@ -87,6 +90,9 @@ pub trait Emit<M: Machine> {
     fn jump_from(&mut self, x: Reg, table: Reg);
     fn lay_table(&mut self, at: Label, targets: Vec<Label>);
     fn finish(&mut self) -> Code;
+    fn jump_elsewhere(&mut self, _: FuncId) {
+        unreachable!("only a tail call leaves the function")
+    }
     fn plan(&mut self, _: &Layout) {}
     fn enter(&mut self, _: u32) {}
     fn leave(&mut self, _: u32, _: &Node, _: &Layout) {}
@@ -134,6 +140,8 @@ where
         rest: 0..0,
         asked: flags::repeated(f, fl, a, &lay),
         tails: vec![],
+        elsewhere: lay.elsewhere.clone(),
+        alone: None,
         apart: false,
         returns: vec![],
     };
@@ -254,6 +262,8 @@ where
                 self.asm.mark_frame(false);
             }
             self.enter(n);
+            let is_alone = k > 0 && !lay.falls_into(lay.order[k - 1], n) && !node.leads;
+            self.alone = is_alone.then(|| self.label(n));
             self.node(n, next, lay);
             for (_, end) in ends.extract_if(.., |x| x.0 == k as u32) {
                 self.asm.bind(end);
@@ -261,6 +271,7 @@ where
         }
         let mut tails = std::mem::take(&mut self.tails);
         self.asm.join_tails(&mut tails);
+        self.asm.go_straight(!self.small);
         self.lay_traps(&mut unframed);
     }
     fn lay_traps(&mut self, unframed: &mut bool) {
@@ -366,8 +377,9 @@ where
         match node.term {
             Terminal::None => {}
             Terminal::Jump(t) if next != Some(t) && self.only_returns(&lay.nodes[t as usize]) => self.node(t, None, lay),
+            Terminal::Jump(t) if next != Some(t) && self.elsewhere[t as usize].is_some() => self.jump(t, next),
             Terminal::Jump(t) => {
-                self.tails.push(Tail { target: t, end: self.asm.here(), jumps: next != Some(t), rare: self.small || node.freq <= RARE });
+                self.tails.push(Tail { alone: self.alone, target: t, end: self.asm.here(), jumps: next != Some(t), rare: self.small || node.freq <= RARE });
                 self.jump(t, next);
             }
             Terminal::Branch(t, e) if t == e => self.jump(t, next),
@@ -428,8 +440,10 @@ where
         d.insts.len() == 1 && self.f.insts[d.insts.start as usize].op == M::Op::RET && self.a.before.get(at).is_none_or(|x| x.0 != d.insts.start || x.1 == x.2)
     }
     pub fn jump(&mut self, t: u32, next: Option<u32>) {
-        if next != Some(t) {
-            self.asm.jump(self.label(t));
+        match self.elsewhere[t as usize] {
+            _ if next == Some(t) => {}
+            Some(id) => self.jump_elsewhere(id),
+            None => self.asm.jump(self.label(t)),
         }
     }
 

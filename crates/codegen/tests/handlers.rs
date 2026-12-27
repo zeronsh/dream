@@ -3,7 +3,9 @@
 mod common;
 use common::{agree, compile_all, valid};
 use dream_cpu::Cpu;
+use dream_ir::Sym;
 use dream_ir::parse::parse_module;
+use dream_obj::RelocTarget;
 
 const STEPS: &str = "
 sig 0 (i64, i64) chain -> i64
@@ -74,8 +76,9 @@ fn a_handler_goes_on_in_a_straight_line_where_nothing_overflows() {
     let code = compile_all(&m, Cpu::baseline(), 0)[m.find("add").unwrap().0 as usize].clone().unwrap();
     let at = |what: &[u8]| code.bytes.windows(what.len()).position(|w| w == what);
     let next = at(&[0x48, 0x83, 0xc3, 0x10, 0xff, 0x23]).unwrap_or_else(|| panic!("{:02x?}", code.bytes));
-    let large = at(&[0xe9]).unwrap_or_else(|| panic!("{:02x?}", code.bytes));
-    assert!(next < large, "{:02x?}", code.bytes);
+    let large = at(&[0x0f, 0x80]).unwrap_or_else(|| panic!("{:02x?}", code.bytes));
+    assert!(large < next && next + 6 == code.bytes.len(), "{:02x?}", code.bytes);
+    assert!(code.relocs.iter().any(|r| r.offset as usize == large + 2 && r.target == RelocTarget::Sym(Sym::Func(m.find("large").unwrap()))), "{:?}", code.relocs);
 }
 
 #[test]

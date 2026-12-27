@@ -3,6 +3,7 @@ use crate::frame::{Needs, Passage, Places, RARELY, is_short_tail, may_come_and_g
 use crate::mir::*;
 use crate::resolve::Allocation;
 use dream_base::{FxHashMap, FxHashSet};
+use dream_ir::FuncId;
 use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 
@@ -55,6 +56,7 @@ pub struct Layout {
     pub nodes: Vec<Node>,
     pub order: Vec<u32>,
     pub target: Vec<u32>,
+    pub elsewhere: Vec<Option<FuncId>>,
 }
 
 impl Layout {
@@ -178,15 +180,23 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
             _ => {}
         }
     }
-    let reached = reachable(&nodes, f, &target);
-    edges.retain(|e| reached[e.1 as usize]);
+    let mut reached = reachable(&nodes, f, &target);
+    let elsewhere: Vec<Option<FuncId>> = nodes.iter().enumerate().map(|(n, node)| if n == 0 { None } else { only_calls_on(f, a, node) }).collect();
+    let mut in_tables = vec![false; nodes.len()];
+    for b in f.blocks.ids().filter(|b| nodes[b.0 as usize].term == Terminal::Table) {
+        f.blocks[b].succs.range().for_each(|s| in_tables[target[s] as usize] = true);
+    }
+    for n in (0..nodes.len()).filter(|n| elsewhere[*n].is_some() && !in_tables[*n]) {
+        reached[n] = false;
+    }
+    edges.retain(|e| reached[e.1 as usize] && elsewhere[e.2 as usize].is_none());
     let mut enters = vec![0u32; nodes.len()];
     edges.iter().for_each(|e| enters[e.2 as usize] += 1);
     let shared = |n: u32| M::ONE_WAY_FIRST && enters[n as usize] > 1;
     edges.sort_by(|a, b| b.0.total_cmp(&a.0).then(shared(a.2).cmp(&shared(b.2))));
     let depth: Vec<u32> = nodes.iter().map(|n| if let (None, Terminal::Jump(t)) = (n.block, n.term) { t } else { NONE }).enumerate().map(|(i, t)| nodes[if t == NONE { i } else { t as usize }].block.map_or(0, |b| fl.depth(b))).collect();
     let order = place(&nodes, &edges, &reached, &depth);
-    let mut out = Layout { nodes, order, target };
+    let mut out = Layout { nodes, order, target, elsewhere };
     mark_aligned(&mut out, &edges, fl);
     tell_apart(&mut out);
     if M::TELLS_JUMPS_APART && !small && f.chained() {
@@ -391,6 +401,19 @@ fn place_frame<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, nodes: &mut 
             copies[t as usize]
         });
     }
+}
+
+fn only_calls_on<M: Machine>(f: &MFunc<M>, a: &Allocation, n: &Node) -> Option<FuncId> {
+    let b = n.block.filter(|_| M::BRANCHES_LEAVE && n.frame == FrameState::None && n.enter.is_none() && n.leave.is_none())?;
+    let d = &f.blocks[b];
+    let ins = &f.insts[d.insts.start as usize];
+    let at = a.before.partition_point(|x| x.0 < d.insts.start);
+    let quiet = a.before.get(at).is_none_or(|x| x.0 != d.insts.start || x.1 == x.2);
+    if d.insts.len() != 1 || ins.op != M::Op::TAIL_CALL || !quiet || ins.disp != 0 || ins.has(MInst::<M>::HAS_MEM) {
+        return None;
+    }
+    let call = &f.calls[ins.imm as usize];
+    call.target.filter(|_| !call.through_slot)
 }
 
 fn repeat_dispatch<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, target: &[u32]) {

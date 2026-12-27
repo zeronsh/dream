@@ -24,7 +24,7 @@ fn joined(first: impl Fn(&mut Asm, Label), second: impl Fn(&mut Asm), rare: bool
     a.jmp(join);
     a.bind(other);
     second(&mut a);
-    let mut tails = vec![Tail { target: JOIN, end, jumps: true, rare }, Tail { target: JOIN, end: a.pos(), jumps: false, rare: false }];
+    let mut tails = vec![Tail { alone: None, target: JOIN, end, jumps: true, rare }, Tail { alone: None, target: JOIN, end: a.pos(), jumps: false, rare: false }];
     a.bind(join);
     a.ret();
     a.join_tails(&mut tails);
@@ -172,7 +172,7 @@ fn two_that_jump_are_joined_only_where_seldom_run() {
         for at in [None, Some(other)] {
             at.into_iter().for_each(|l| a.bind(l));
             steps(&mut a, &[1, 2, 3]);
-            tails.push(Tail { target: JOIN, end: a.pos(), jumps: true, rare });
+            tails.push(Tail { alone: None, target: JOIN, end: a.pos(), jumps: true, rare });
             a.jmp(join);
         }
         a.ret();
@@ -182,4 +182,142 @@ fn two_that_jump_are_joined_only_where_seldom_run() {
         a.finish(true).bytes.len()
     };
     assert_eq!(both_jump(false) - both_jump(true), 12);
+}
+
+fn ways(all: &[&[i32]], jumps_on: &[(usize, usize)], rare: bool) -> Vec<u8> {
+    let mut a = Asm::default();
+    a.knows_starts = true;
+    let blocks: Vec<Label> = all.iter().map(|_| a.label()).collect();
+    blocks.iter().skip(1).for_each(|l| a.jcc(Cond::E, *l));
+    a.ret();
+    let mut tails = vec![];
+    for (k, steps_of) in all.iter().enumerate() {
+        a.bind(blocks[k]);
+        steps(&mut a, steps_of);
+        match jumps_on.iter().find(|x| x.0 == k) {
+            Some((_, to)) => {
+                tails.push(Tail { alone: Some(blocks[k]), target: *to as u32, end: a.pos(), jumps: true, rare });
+                a.jmp(blocks[*to]);
+            }
+            None => a.ret(),
+        }
+    }
+    a.join_tails(&mut tails);
+    a.go_straight(true);
+    a.finish(true).bytes
+}
+fn branches(to: &[usize], blocks: &[(&[i32], Option<usize>)]) -> Vec<u8> {
+    let mut a = Asm::default();
+    let labels: Vec<Label> = blocks.iter().map(|_| a.label()).collect();
+    to.iter().for_each(|k| a.jcc(Cond::E, labels[*k]));
+    a.ret();
+    for (k, (own, on)) in blocks.iter().enumerate() {
+        a.bind(labels[k]);
+        steps(&mut a, own);
+        match on {
+            Some(to) => a.jmp(labels[*to]),
+            None => a.ret(),
+        }
+    }
+    a.finish(true).bytes
+}
+
+#[test]
+fn a_block_that_is_somewhere_else_as_a_whole_is_entered_there() {
+    let found = ways(&[&[9], &[1, 2, 3], &[2, 3], &[4]], &[(1, 3), (2, 3)], true);
+    let mut a = Asm::default();
+    let (one, part, join) = (a.label(), a.label(), a.label());
+    a.jcc(Cond::E, one);
+    a.jcc(Cond::E, part);
+    a.jcc(Cond::E, join);
+    a.ret();
+    step(&mut a, 9);
+    a.ret();
+    a.bind(one);
+    step(&mut a, 1);
+    a.bind(part);
+    steps(&mut a, &[2, 3]);
+    a.jmp(join);
+    a.bind(join);
+    step(&mut a, 4);
+    a.ret();
+    assert_eq!(found, a.finish(true).bytes);
+}
+
+#[test]
+fn an_empty_block_is_not_there() {
+    let wished = branches(&[2, 2, 2], &[(&[9], None), (&[8], None), (&[7], None)]);
+    assert_eq!(ways(&[&[9], &[], &[8], &[7]], &[(1, 3)], false), branches(&[2, 1, 2], &[(&[9], None), (&[8], None), (&[7], None)]));
+    assert_eq!(ways(&[&[9], &[], &[8], &[], &[7]], &[(1, 3), (3, 4)], false), branches(&[2, 1, 2, 2], &[(&[9], None), (&[8], None), (&[7], None)]));
+    assert_ne!(ways(&[&[9], &[], &[8], &[7]], &[(1, 3)], false), wished);
+}
+
+#[test]
+fn blocks_that_jump_around_in_a_circle_stay_a_circle() {
+    let found = ways(&[&[9], &[], &[], &[]], &[(1, 2), (2, 3), (3, 1)], false);
+    assert_eq!(found, branches(&[1, 1, 1], &[(&[9], None), (&[], Some(1))]));
+}
+
+fn beside(entered: bool, jump_back: bool) -> Vec<u8> {
+    let mut a = Asm::default();
+    a.knows_starts = true;
+    let (far, on, jump) = (a.label(), a.label(), a.label());
+    if jump_back {
+        a.bind(far);
+        steps(&mut a, &[5, 6]);
+    }
+    if entered {
+        a.jcc(Cond::S, jump);
+    }
+    a.jcc(Cond::E, on);
+    a.bind(jump);
+    a.jmp(far);
+    a.bind(on);
+    step(&mut a, 1);
+    a.ret();
+    if !jump_back {
+        a.bind(far);
+        a.ret();
+    }
+    a.finish(true).bytes
+}
+
+#[test]
+fn a_branch_over_a_jump_is_the_other_branch() {
+    for jump_back in [false, true] {
+        let mut a = Asm::default();
+        let far = a.label();
+        if jump_back {
+            a.bind(far);
+            steps(&mut a, &[5, 6]);
+        }
+        a.jcc(Cond::Ne, far);
+        step(&mut a, 1);
+        a.ret();
+        if !jump_back {
+            a.bind(far);
+            a.ret();
+        }
+        assert_eq!(beside(false, jump_back), a.finish(true).bytes);
+        assert!(beside(true, jump_back).contains(&0xeb));
+    }
+}
+
+#[test]
+fn a_branch_goes_past_a_jump_that_others_fall_into() {
+    for far in [false, true] {
+        let mut a = Asm::default();
+        a.knows_starts = true;
+        let (jump, end) = (a.label(), a.label());
+        a.jcc(Cond::E, jump);
+        step(&mut a, 1);
+        a.bind(jump);
+        a.jmp(end);
+        steps(&mut a, &[2; 60]);
+        a.bind(end);
+        a.ret();
+        a.go_straight(far);
+        let bytes = a.finish(true).bytes;
+        assert_eq!(bytes[0] == 0x0f, far, "{bytes:02x?}");
+    }
 }

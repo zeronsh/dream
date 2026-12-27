@@ -1,0 +1,25 @@
+== release asm branches_that_leave.if_odd
+has jne
+has <branches_that_leave.mixed>
+lacks jmp
+== release asm branches_that_leave.unless_even
+has jne
+has <branches_that_leave.mixed>
+lacks jmp
+== release asm branches_that_leave.unless_equal
+has jne
+has jp
+count 2 <branches_that_leave.half>
+lacks jmp
+== release asm branches_that_leave.if_equal
+has jnp
+has <branches_that_leave.half>
+lacks jmp
+== small asm branches_that_leave.if_odd
+has jne
+has <branches_that_leave.mixed>
+lacks jmp
+== small asm branches_that_leave.unless_even
+has jne
+has <branches_that_leave.mixed>
+lacks jmp
