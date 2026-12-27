@@ -1155,16 +1155,42 @@ impl<'a> Cx<'a> {
         let handlers = self.closure_handlers(d, id, args);
         let info = self.scanned(d);
         let mut out: Vec<(Ty, Ty)> = info.closure_env[id as usize].iter().map(|e| self.mono(e.0, args)).zip(handlers).collect();
-        if let Some(src) = self.alloc_of_closure(d, id) {
+        if let Some(given) = self.alloc_of_closure(d, id) {
             let alloc = self.alloc_service();
-            out.extend(self.handler_in_closure((d, id, args), alloc, src).map(|h| (alloc, h)));
+            let record = self.handler_in_closure((d, id, args), alloc, &given.from);
+            out.extend(record.filter(|h| self.may_be_used_in_closure((d, id, args), *h, given)).map(|h| (alloc, h)));
         }
         out
     }
-    pub(crate) fn alloc_of_closure(&self, d: DefId, id: u32) -> Option<&crate::scan::EnvSource> {
-        let (src, across) = self.scanned(d).closure_alloc[id as usize].as_ref()?;
+    pub fn alloc_out_of_reach(&self, d: DefId, id: u32, args: Tys) -> Option<Ty> {
+        let given = self.alloc_of_closure(d, id)?;
+        let record = self.handler_in_closure((d, id, args), self.alloc_service(), &given.from)?;
+        (self.takes_single_values_back(record) && !self.may_be_used_in_closure((d, id, args), record, given)).then_some(record)
+    }
+    fn may_be_used_in_closure(&self, (d, id, args): (DefId, u32, Tys), alloc: Ty, given: &crate::scan::GivenAlloc) -> bool {
         let beside = self.closures_that_run_beside(d);
-        across.iter().all(|c| !beside.contains(c)).then_some(src)
+        let mut beside = beside.iter().filter(|r| given.across.contains(&r.closure)).peekable();
+        if beside.peek().is_none() {
+            return true;
+        }
+        let service = self.alloc_service();
+        if !self.takes_single_values_back(alloc) {
+            return false;
+        }
+        if crate::crossing::may_be_used_by_all(self, service, alloc) {
+            return true;
+        }
+        let stays_here = beside.all(|r| r.stays && !(r.is_named && given.may_change_io));
+        let io = || self.p.lang.items.get(&Symbol::intern("Io")).map(|io| Ty::new(TyKind::Service(*io, &[])));
+        stays_here && given.io.as_ref().zip(io()).and_then(|(src, io)| self.handler_in_closure((d, id, args), io, src)).is_some_and(|io| crate::crossing::keeps_tasks_here(self, io))
+    }
+    pub(crate) fn alloc_of_closure(&self, d: DefId, id: u32) -> Option<&crate::scan::GivenAlloc> {
+        let all = &self.scanned(d).closure_alloc;
+        let given = all[id as usize].as_ref()?;
+        let takes_out = |c: ClosureId| {
+            all[c.0 as usize].as_ref().is_some_and(|g| g.gets_memory) || self.bodies.body(d).is_some_and(|b| b.closures[c].captures.iter().any(|q| !q.ghost && self.hands_memory_out(b.locals[q.local].ty)))
+        };
+        given.across.iter().all(|c| takes_out(*c)).then_some(given)
     }
     fn handler_in_closure(&self, (d, id, args): (DefId, u32, Tys), want: Ty, src: &crate::scan::EnvSource) -> Option<Ty> {
         let n = self.generic_count(d);

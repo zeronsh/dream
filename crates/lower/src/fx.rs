@@ -140,6 +140,7 @@ pub struct Frame<'a> {
     pub info: &'a Info,
     pub args: Tys,
     pub is_lent: bool,
+    pub out_of_reach: Option<Ty>,
     pub holds_iterators: bool,
     pub binds: Binds,
     pub mono: FxHashMap<Ty, Ty>,
@@ -292,6 +293,7 @@ pub struct Fx<'a, 'c> {
     pub known: Vec<Known>,
     pub envs: Vec<EnvNode>,
     pub alloc_of_env: Cell<(u32, AllocOfEnv)>,
+    pub may_tell_leaks: bool,
     pub pieces: Vec<Piece>,
     pub abi: &'static FnAbi,
     pub outs: Vec<Bind>,
@@ -345,6 +347,7 @@ where
 {
     pub fn new(cx: &'c Cx<'a>, cache: &'c mut Cache, abi: &'static FnAbi) -> Self {
         Fx {
+            may_tell_leaks: cx.may_tell_leaks(),
             cx,
             b: Ssa::new(abi.sig.clone(), abi.attrs).widening_words(cx.opts.widens_words),
             cache,

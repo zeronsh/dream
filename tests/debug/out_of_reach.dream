@@ -1,0 +1,46 @@
+use std.lock.Lock
+use std.thread.threads
+
+fn made(n: usize) -> Vec<u64>
+    needs Alloc
+{
+    var v: Vec<u64> = []
+    for i in 0..n { v.push(i as u64) }
+    v
+}
+
+fn look(v: Vec<u64>) -> usize { v.len }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let l = Lock<Vec<Vec<u64>>>.new([])
+    for _ in 0..5usize { let v = made(3); l.change(|mut p| p.push(move v)) }
+    let seen = Lock.new(0usize)
+    threads(|mut t| {
+        t.start(|| {
+            while l.change(|mut p| p.pop()) is Some(v) { seen.change(|mut n| n += look(v)) }
+        })
+        t.start(|| {
+            let o = l.change(|mut p| p.pop());
+            if o is Some(v) { seen.change(|mut n| n += v.len) }
+        })
+        t.start(|| {
+            let v = l.change(|mut p| p.pop()) else { return };
+            seen.change(|mut n| n += v.len)
+        })
+    })
+    _ = other(l)
+    Out.println("{seen.read(|n| n)}")
+}
+
+fn pops(l: Lock<Vec<Vec<u64>>>) -> usize {
+    if l.change(|mut p| p.pop()) is Some(v) { v.len } else { 0 }
+}
+
+fn other(l: Lock<Vec<Vec<u64>>>) -> usize {
+    var n = 0usize
+    threads(|mut t| { t.start(|| { n = pops(l) }) })
+    n
+}

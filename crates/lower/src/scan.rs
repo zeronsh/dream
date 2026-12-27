@@ -11,6 +11,15 @@ pub enum EnvSource {
     Lent,
 }
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GivenAlloc {
+    pub from: EnvSource,
+    pub io: Option<EnvSource>,
+    pub across: Vec<ClosureId>,
+    pub gets_memory: bool,
+    pub may_change_io: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Until {
     After(ExprId),
@@ -28,7 +37,7 @@ pub struct Held {
 #[derive(Default, PartialEq, Eq, Debug)]
 pub struct Info {
     pub closure_env: Vec<Vec<(Ty, EnvSource)>>,
-    pub closure_alloc: Vec<Option<(EnvSource, Vec<ClosureId>)>>,
+    pub closure_alloc: Vec<Option<GivenAlloc>>,
     pub given_within: Vec<u32>,
     pub pinned: BitSet,
     pub kept: BitSet,
@@ -307,6 +316,10 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     s.pin_what_holds_pinned_parts();
     s.info.by_hand = is_by_hand(b);
     s.info.plain = !s.info.by_hand;
+    let is_io = |x: Ty| matches!(x.kind(), TyKind::Service(d, _) if p.lang.items.get(&dream_base::Symbol::intern("Io")) == Some(&d));
+    if s.info.closure_alloc.iter().any(Option::is_some) && b.stmts.raw.iter().any(|x| matches!(x.kind, StmtKind::Provide { service, .. } if is_io(service))) {
+        s.info.closure_alloc.iter_mut().flatten().for_each(|g| g.may_change_io = true);
+    }
     s.info.names_iterators = b.exprs.raw.iter().any(|x| x.ty.has(flags::OPAQUE | flags::ASSOC));
     let asks = crate::hands::is_ours(p, d) && !p.frees_by_hand(d) && !disposes(b);
     if asks {
@@ -656,8 +669,17 @@ impl Scan<'_> {
             None => EnvSource::Lent,
         }
     }
+    fn io_from_here(&self) -> Option<EnvSource> {
+        let is_io = |s: Ty| matches!(s.kind(), TyKind::Service(d, _) if self.program.lang.items.get(&dream_base::Symbol::intern("Io")) == Some(&d));
+        match self.provides.iter().rfind(|p| is_io(p.0)) {
+            Some(p) if matches!(p.1.kind(), TyKind::ConstInt(_)) => None,
+            Some(_) => Some(EnvSource::Local(self.provides.clone())),
+            None => self.needs.iter().position(|n| is_io(*n)).map(|k| EnvSource::Need(k as u32)),
+        }
+    }
     fn hand_the_alloc_to(&mut self, c: ClosureId) {
-        if !self.gets_memory(c) {
+        let gets_memory = self.gets_memory(c);
+        if !gets_memory && !self.may_take_memory_out(c) {
             return;
         }
         let mut across = vec![(c, self.alloc_from_here())];
@@ -666,17 +688,24 @@ impl Scan<'_> {
             if self.provides[*provided..].iter().any(|p| self.is_alloc(p.0)) || outer.needs.iter().any(|n| self.is_alloc(*n)) {
                 break;
             }
-            if outer.kind == FnKind::Owned && self.info.closure_alloc[e.0 as usize].is_none() {
+            if outer.kind == FnKind::Owned && !self.info.closure_alloc[e.0 as usize].as_ref().is_some_and(|g| g.gets_memory) {
                 return;
             }
             across.push((*e, src.clone()));
         }
+        let io = self.io_from_here();
         for i in 0..across.len() {
-            let at = across[i].0.0 as usize;
-            if self.info.closure_alloc[at].is_none() {
-                self.info.closure_alloc[at] = Some((across[i].1.clone(), across[i..].iter().map(|x| x.0).collect()));
+            let (at, from) = (across[i].0.0 as usize, across[i].1.clone());
+            match &mut self.info.closure_alloc[at] {
+                Some(g) => g.gets_memory |= gets_memory,
+                none => *none = Some(GivenAlloc { from, io: io.clone(), across: across[i..].iter().map(|x| x.0).collect(), gets_memory, may_change_io: false }),
             }
         }
+    }
+    fn may_take_memory_out(&self, c: ClosureId) -> bool {
+        let c = &self.b.closures[c];
+        let is_known = c.needs.iter().copied().chain(c.given.iter().map(|g| g.0)).any(|s| self.is_alloc(s));
+        !is_known && c.kind != FnKind::Owned && c.captures.iter().any(|q| !q.ghost && matches!(self.b.locals[q.local].ty.erase_views().kind(), TyKind::Adt(..) | TyKind::Tuple(..) | TyKind::Array(..) | TyKind::Slice(..)))
     }
     fn gets_memory(&self, c: ClosureId) -> bool {
         let b = self.b;

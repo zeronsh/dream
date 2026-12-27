@@ -1,0 +1,166 @@
+use std.lock.Lock
+use std.time.{millis, seconds}
+
+fn made(n: usize) -> Vec<u64>
+    needs Alloc
+{
+    var v: Vec<u64> = []
+    for i in 0..n { v.push(i as u64) }
+    v
+}
+
+fn takes(c: Channel<Vec<u64>>) -> usize
+    needs Io
+{
+    let o = c.receive() else { None }
+    if o is Some(v) { v.len } else { 0 }
+}
+
+fn plain(c: Channel<Vec<u64>>, l: Lock<usize>)
+    needs Io, Alloc
+    fails Cancelled
+{
+    Io.scope |mut tasks| {
+        tasks.spawn || { for _ in 0..100usize { c.send(made(50)) else {} }; c.close() }
+        tasks.spawn || { while c.receive()? is Some(v) { l.change(|mut n| n += v.len) } }
+    }?
+}
+
+fn many(c: Channel<Vec<u64>>, l: Lock<usize>)
+    needs Io, Alloc
+    fails Cancelled
+{
+    Io.scope |mut tasks| {
+        tasks.spawn || { for _ in 0..100usize { c.send(made(50)) else {} }; c.close() }
+        for _ in 0..3usize {
+            tasks.spawn || {
+                loop {
+                    let v = c.receive()? else { break }
+                    if v.len == 7 { return }
+                    let w = move v
+                    l.change(|mut n| n += w.len)
+                }
+            }
+        }
+    }?
+}
+
+fn by_function(c: Channel<Vec<u64>>, l: Lock<usize>)
+    needs Io, Alloc
+{
+    Io.scope |mut tasks| {
+        tasks.spawn || { for _ in 0..100usize { c.send(made(50)) else {} }; c.close() }
+        tasks.spawn || { loop { let n = takes(c); if n == 0 { break }; l.change(|mut a| a += n) } }
+    }
+}
+
+fn by_task(c: Channel<Vec<u64>>, l: Lock<usize>)
+    needs Io, Alloc
+    fails Cancelled
+{
+    let t = Io.spawn(|| { while c.receive()? is Some(v) { l.change(|mut n| n += v.len) } })
+    for _ in 0..100usize { c.send(made(50)) else {} }
+    c.close()
+    Io.wait(move t)?
+}
+
+fn cut_off(c: Channel<Vec<u64>>, l: Lock<usize>)
+    needs Io, Alloc
+{
+    let t = Io.spawn(|| {
+        while c.receive()? is Some(v) { l.change(|mut n| n += v.len); Io.sleep(seconds(60))? }
+    })
+    c.send(made(50)) else {}
+    c.send(made(50)) else {}
+    _ = try Io.sleep(millis(1))
+    Io.cancel(t)
+    Io.wait(move t) else {}
+    let o = Io.within(millis(1), || {
+        while c.receive()? is Some(v) { l.change(|mut n| n += v.len) }
+    }) else { None }
+    expect o is None
+}
+
+fn inside(c: Channel<Vec<u64>>, l: Lock<usize>)
+    needs Io, Alloc
+    fails Cancelled
+{
+    Io.scope |mut tasks| {
+        tasks.spawn || { for _ in 0..100usize { c.send(made(50)) else {} }; c.close() }
+        tasks.spawn || {
+            let t = Io.spawn(|| {
+                while c.receive()? is Some(v) { let w = move v; l.change(|mut n| n += w.len) }
+            })
+            while (c.receive() else { None }) is Some(v) { l.change(|mut n| n += v.len) }
+            Io.wait(move t)?
+        }
+    }?
+}
+
+fn passed_on(c: Channel<Vec<u64>>, l: Lock<usize>)
+    needs Io, Alloc
+    fails Cancelled
+{
+    let d = Channel<Vec<u64>>.new(2)
+    Io.scope |mut tasks| {
+        tasks.spawn || { for _ in 0..100usize { c.send(made(50)) else {} }; c.close() }
+        tasks.spawn || {
+            while c.receive()? is Some(v) { if v.len == 50 { d.send(move v) else {} } };
+            d.close()
+        }
+        tasks.spawn || {
+            var last: Option<Vec<u64>> = None
+            while d.receive()? is Some(v) { l.change(|mut n| n += v.len); last = Some(move v) }
+            if last is Some(v) { l.change(|mut n| n += v.len) }
+        }
+    }?
+}
+
+test "plain" {
+    provide Alloc = Heap {}
+    let (c, l) = (Channel<Vec<u64>>.new(3), Lock.new(0usize))
+    plain(c, l) else {}
+    expect l.read(|n| n) == 5000
+}
+
+test "many" {
+    provide Alloc = Heap {}
+    let (c, l) = (Channel<Vec<u64>>.new(3), Lock.new(0usize))
+    many(c, l) else {}
+    expect l.read(|n| n) == 5000
+}
+
+test "by function" {
+    provide Alloc = Heap {}
+    let (c, l) = (Channel<Vec<u64>>.new(3), Lock.new(0usize))
+    by_function(c, l)
+    expect l.read(|n| n) == 5000
+}
+
+test "by task" {
+    provide Alloc = Heap {}
+    let (c, l) = (Channel<Vec<u64>>.new(3), Lock.new(0usize))
+    by_task(c, l) else {}
+    expect l.read(|n| n) == 5000
+}
+
+test "cut off" {
+    provide Alloc = Heap {}
+    let (c, l) = (Channel<Vec<u64>>.new(3), Lock.new(0usize))
+    cut_off(c, l)
+    expect l.read(|n| n) == 100
+}
+
+test "inside" {
+    provide Alloc = Heap {}
+    let (c, l) = (Channel<Vec<u64>>.new(3), Lock.new(0usize))
+    inside(c, l) else {}
+    expect l.read(|n| n) == 5000
+}
+
+test "passed on" {
+    provide Alloc = Heap {}
+    let (c, l) = (Channel<Vec<u64>>.new(3), Lock.new(0usize))
+    passed_on(c, l) else {}
+    expect l.read(|n| n) == 5050
+}

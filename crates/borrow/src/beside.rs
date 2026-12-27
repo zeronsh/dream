@@ -304,41 +304,52 @@ pub fn is_scope(p: &Program, t: Ty) -> bool {
 fn starts_in_a_scope(p: &Program, d: DefId) -> bool {
     ["Threads.start", "Tasks.spawn"].iter().any(|name| p.lang.get(name) == Some(d))
 }
-pub fn closures_that_run_beside(p: &Program, flows: &Flows, def: DefId) -> Vec<ClosureId> {
-    let Some(b) = flows.bodies.body(def).filter(|b| !b.closures.is_empty()) else { return vec![] };
-    let mut out: Vec<ClosureId> = vec![];
-    let add = |t: Ty, out: &mut Vec<ClosureId>| {
-        t.any(&mut |x| {
-            if let TyKind::Closure(d, i, _) = x.kind()
-                && d == def
-                && !out.contains(&ClosureId(i))
-            {
-                out.push(ClosureId(i));
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RunsBeside {
+    pub closure: ClosureId,
+    pub stays: bool,
+    pub is_named: bool,
+}
+fn note_beside(out: &mut Vec<RunsBeside>, def: DefId, t: Ty, stays: bool, is_named: bool) {
+    t.any(&mut |x| {
+        if let TyKind::Closure(d, i, _) = x.kind()
+            && d == def
+        {
+            match out.iter_mut().find(|r| r.closure == ClosureId(i)) {
+                Some(r) => (r.stays, r.is_named) = (r.stays && stays, r.is_named || is_named),
+                None => out.push(RunsBeside { closure: ClosureId(i), stays, is_named }),
             }
-            false
-        });
-    };
+        }
+        false
+    });
+}
+pub fn closures_that_run_beside(p: &Program, flows: &Flows, def: DefId) -> Vec<RunsBeside> {
+    let Some(b) = flows.bodies.body(def).filter(|b| !b.closures.is_empty()) else { return vec![] };
+    let mut out: Vec<RunsBeside> = vec![];
     for x in b.exprs.raw.iter() {
         let ExprKind::Call { callee, args, .. } = x.kind else { continue };
         let given = flows.given(p, callee);
         let (Callee::Fn { def: d, .. } | Callee::Trait { method: d, .. } | Callee::Service { method: d, .. }) = callee else { continue };
         for (i, a) in b.args[args].iter().enumerate() {
-            let own = &mut vec![];
-            if a.value.is_some() {
-                add(b.exprs[a.value].ty, own);
-            }
-            if own.is_empty() {
+            let is_one_of_ours = |x: Ty| matches!(x.kind(), TyKind::Closure(d, ..) if d == def);
+            if a.value.is_none() || !b.exprs[a.value].ty.any(&mut |x| is_one_of_ours(x)) {
                 continue;
             }
-            if given.of_param(Some(p.sig(d)), i) != Callbacks::IN_TURN || a.mode != Mode::Move && crate::outlive::may_run_later(p, flows, callee, i).may_be() {
-                add(b.exprs[a.value].ty, &mut out);
+            let how = given.of_param(Some(p.sig(d)), i);
+            if how != Callbacks::IN_TURN || a.mode != Mode::Move && crate::outlive::may_run_later(p, flows, callee, i).may_be() {
+                let stays = how != Callbacks::IN_TURN && !how.crosses() && p.is_std(d);
+                note_beside(&mut out, def, b.exprs[a.value].ty, stays, !matches!(b.exprs[a.value].kind, ExprKind::Closure(_)));
             }
         }
     }
     let mut k = 0;
-    while let Some(c) = out.get(k).copied() {
+    while let Some(r) = out.get(k).copied() {
         k += 1;
-        b.closures[c].captures.iter().for_each(|q| add(b.locals[q.local].ty, &mut out));
+        let before = out.clone();
+        b.closures[r.closure].captures.iter().for_each(|q| note_beside(&mut out, def, b.locals[q.local].ty, r.stays, true));
+        if before.iter().zip(&out).take(k).any(|(a, b)| a != b) {
+            k = 0;
+        }
     }
     out
 }

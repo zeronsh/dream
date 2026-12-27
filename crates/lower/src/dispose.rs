@@ -860,7 +860,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         for (l, way, is_ours) in homes.over_with(id) {
             let is_captured = self.body().closures[id].captures.iter().any(|q| q.local == l && q.mode != Mode::Mut && !q.ghost);
             let is_seen = self.frames[self.fr].info.raw.as_ref().is_some_and(|r| r.has_local(l));
-            if !is_captured || self.stays_until_the_end(l) {
+            if !is_captured || self.stays_until_the_end(l) || homes.stays_until_over(id).any(|x| x == l) {
                 continue;
             }
             let b = self.bind_of(l);

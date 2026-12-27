@@ -55,6 +55,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use apart::Undisturbed;
+pub use beside::RunsBeside;
 pub use regions::{Homes, Leaving, Noticed, Outlives, VARIANT, Whose};
 
 pub fn is_linear(p: &Program, t: Ty) -> bool {
@@ -119,7 +120,7 @@ impl<'p> Borrow<'p> {
         let named = |(k, how): (usize, &Callbacks)| Some((self.program.sig(def).generics.params.get(k)?.name, *how));
         found.iter().flat_map(|f| f.iter().enumerate()).filter(|x| *x.1 != Callbacks::IN_TURN).filter_map(named).collect()
     }
-    pub fn closures_that_run_beside(&self, def: DefId) -> Vec<ClosureId> {
+    pub fn closures_that_run_beside(&self, def: DefId) -> Vec<RunsBeside> {
         beside::closures_that_run_beside(self.program, &self.flows, def)
     }
     pub fn shown_in(&self, def: DefId, into: u32) -> Vec<Symbol> {

@@ -2,7 +2,7 @@ use crate::Undisturbed;
 use crate::check::{Checker, Place};
 use crate::flow;
 use crate::path::{Path, Step};
-use crate::props::{self, Props};
+use crate::props;
 use crate::sets::Set;
 use crate::token::Token;
 use crate::{Asks, Borrow, Outcome};
@@ -53,16 +53,18 @@ impl Borrow<'_> {
         self.homes_in(def, self.flows.bodies.body(def)?, false)
     }
     pub fn hands_out_memory(&self, def: DefId) -> bool {
-        let flow = self.flows.of(self.program, &mut Props::default(), def);
+        let flow = self.flows.apart(|shared| self.flows.of(self.program, &mut shared.props, def));
         (flow.result[flow::TOP] | flow.result[flow::DEEP]) & flow::ALLOC != 0
     }
     pub fn shares_grown(&self, t: Ty) -> bool {
-        let props = &mut Props::default();
         const BOTH: u32 = props::SHARED | props::GROWS;
-        props.of(self.program, t) & BOTH == BOTH && {
-            let stored = crate::shared::storable(self.program, props, t);
-            props.of(self.program, stored) & props::GROWS != 0
-        }
+        self.flows.apart(|shared| {
+            let props = &mut shared.props;
+            props.of(self.program, t) & BOTH == BOTH && {
+                let stored = crate::shared::storable(self.program, props, t);
+                props.of(self.program, stored) & props::GROWS != 0
+            }
+        })
     }
     pub fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes> {
         self.homes_in(def, self.flows.bodies.body(def)?, true)

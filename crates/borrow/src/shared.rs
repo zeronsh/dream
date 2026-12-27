@@ -845,11 +845,13 @@ pub fn content(t: Ty) -> Ty {
     }
 }
 pub fn storable(p: &Program, props: &mut Props, t: Ty) -> Ty {
-    let mut parts = vec![];
-    if !gather_content(p, props, t, 0, &mut parts) {
-        return content(t);
+    if let Some(known) = props.stored.get(&t) {
+        return *known;
     }
-    Ty::tuple(&parts)
+    let mut parts = vec![];
+    let stored = if gather_content(p, props, t, 0, &mut parts) { Ty::tuple(&parts) } else { content(t) };
+    props.stored.insert(t, stored);
+    stored
 }
 fn gather_content(p: &Program, props: &mut Props, t: Ty, depth: u32, parts: &mut Vec<Ty>) -> bool {
     if props.of(p, t) & props::SHARED == 0 {

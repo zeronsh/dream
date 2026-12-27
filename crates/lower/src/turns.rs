@@ -7,7 +7,7 @@ use crate::scan;
 use crate::ssa::*;
 use dream_base::{BitSet, FxHashMap, FxHashSet, Symbol, par::par_map};
 use dream_sema::resolve;
-use dream_borrow::{Homes, Leaving, Noticed, Outlives, Whose};
+use dream_borrow::{Homes, Leaving, Noticed, Outlives, RunsBeside, Whose};
 use dream_ir::{Cc, Hint, Type, Value};
 use dream_thir::reads::{Read, Reads, What, note, replay, separately, tracked};
 use dream_thir::*;
@@ -56,7 +56,7 @@ pub trait Regions: Send + Sync {
     fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> bool;
     fn homes(&self, def: DefId) -> Option<Homes>;
     fn hands_out_memory(&self, def: DefId) -> bool;
-    fn closures_that_run_beside(&self, def: DefId) -> Vec<ClosureId>;
+    fn closures_that_run_beside(&self, def: DefId) -> Vec<RunsBeside>;
     fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes>;
     fn noticed(&self, def: DefId) -> Noticed;
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes>;
@@ -81,7 +81,7 @@ impl Regions for Lazily<'_> {
     fn homes(&self, def: DefId) -> Option<Homes> {
         self.checker().homes(def)
     }
-    fn closures_that_run_beside(&self, def: DefId) -> Vec<ClosureId> {
+    fn closures_that_run_beside(&self, def: DefId) -> Vec<RunsBeside> {
         self.checker().closures_that_run_beside(def)
     }
     fn hands_out_memory(&self, def: DefId) -> bool {
@@ -116,7 +116,7 @@ pub struct Turns<'a> {
     inside: Kept<Option<Homes>, (DefId, ExprId)>,
     homes: Kept<Option<Homes>>,
     homes_when_lent: Kept<Option<Homes>>,
-    beside: Kept<Vec<ClosureId>>,
+    beside: Kept<Vec<RunsBeside>>,
     names: Kept<Undisturbed>,
     noticed: Kept<Noticed>,
     keeps_by_hand: Cached<DefId, bool>,
@@ -487,7 +487,7 @@ impl<'a> Cx<'a> {
     pub fn homes(&self, d: DefId) -> Arc<Option<Homes>> {
         once_for(&self.turns.homes, d, || self.turns.regions.homes(d))
     }
-    pub fn closures_that_run_beside(&self, d: DefId) -> Arc<Vec<ClosureId>> {
+    pub fn closures_that_run_beside(&self, d: DefId) -> Arc<Vec<RunsBeside>> {
         once_for(&self.turns.beside, d, || self.turns.regions.closures_that_run_beside(d))
     }
     pub fn homes_with_a_lent_alloc(&self, d: DefId) -> Arc<Option<Homes>> {

@@ -77,14 +77,30 @@ impl<'a> Cx<'a> {
     }
 }
 
-impl<'a, 'c: 'a> Fx<'a, 'c> {
-    pub fn tells_leaks(&self) -> bool {
-        match self.cx.opts.tells_leaks {
+impl Cx<'_> {
+    pub fn may_tell_leaks(&self) -> bool {
+        match self.opts.tells_leaks {
             Told::Nothing => false,
-            Told::WhatStays if self.cx.opts.heap == OwnHeap::Always && !self.cx.provides_heaps() => false,
-            Told::WhatStays => self.cx.opts.returning != Returning::Never && self.alloc_of_std_takes_back(),
+            Told::WhatStays => self.opts.returning != Returning::Never && (self.opts.heap != OwnHeap::Always || self.provides_heaps()),
             Told::WhatMayStay => true,
         }
+    }
+}
+
+impl<'a, 'c: 'a> Fx<'a, 'c> {
+    #[inline(always)]
+    pub fn tells_leaks(&self) -> bool {
+        self.may_tell_leaks && (self.tells_all() || self.alloc_of_std_takes_back() || self.frames[self.fr].out_of_reach.is_some() && self.a_heap_of_std_is_out_of_reach())
+    }
+    #[cold]
+    fn a_heap_of_std_is_out_of_reach(&self) -> bool {
+        self.out_of_reach().and_then(|r| self.cx.allocator(r)).is_some_and(|d| self.cx.p.is_std(d))
+    }
+    fn out_of_reach(&self) -> Option<Ty> {
+        self.frames[self.fr].out_of_reach.filter(|_| self.current_alloc().is_none())
+    }
+    fn why_out_of_reach(&self) -> Option<String> {
+        self.out_of_reach().map(|_| "the `Heap` belongs to one thread and this runs on another: write `provide Alloc = SharedHeap {}`, or send the value back".to_string())
     }
     fn is_of_the_user(&self, d: DefId) -> bool {
         !self.cx.p.is_std(d) || self.cx.p.defs[d].kind == DefKind::Test || self.cx.bodies.body(d).is_some_and(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { service, .. } if matches!(service.kind(), TyKind::Service(d, _) if d == self.cx.lang.alloc))))
@@ -102,6 +118,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let name = self.cx.p.defs[f.def].name;
         let why = match self.current_alloc() {
+            None if self.out_of_reach().is_some() => self.why_out_of_reach().unwrap(),
             Some(record) if !self.cx.takes_single_values_back(record) => return,
             None if !self.cx.provides_heaps() => return,
             None => format!("`{name}` has no allocator to give it back to: add `needs Alloc`"),
@@ -127,16 +144,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn tell_dropped(&mut self, call: ExprId, who: &str, why: &str, is_of_this_alloc: bool) {
         let is_heap = !is_of_this_alloc && self.an_outer_alloc_takes_back() || match self.current_alloc() {
             Some(record) => self.cx.takes_single_values_back(record),
-            None => self.cx.provides_heaps() && !self.may_be_lent_an_alloc(),
+            None => self.out_of_reach().is_some() || self.cx.provides_heaps() && !self.may_be_lent_an_alloc(),
         };
         let ExprKind::Call { args, .. } = self.kind(call) else { return };
-        let is_heap = is_heap && self.body().args[args].iter().any(|a| a.mode != Mode::Read && self.holds_memory(a.value) || self.is_a_callback_that_gives_memory(a.value));
+        let is_heap = is_heap && self.body().args[args].iter().any(|a| a.mode != Mode::Read && self.holds_memory(a.value) || a.mode == Mode::Read && self.hands_memory_out(a.value) || self.is_a_callback_that_gives_memory(a.value));
         let f = &self.frames[self.fr];
         if !is_heap || !self.tells_leaks() || self.b.dead() || !self.is_of_the_user(f.def) {
             return;
         }
         let head = format!("what {who} drops here is not given back to the `Heap` before that ends");
         crate::told::tell(Diag::warning("W0526", self.body().exprs[call].span, head).note(why));
+    }
+    fn hands_memory_out(&mut self, e: ExprId) -> bool {
+        let ty = self.type_of(e);
+        self.cx.hands_memory_out(ty)
     }
     fn is_a_callback_that_gives_memory(&mut self, e: ExprId) -> bool {
         match self.type_of(e).erase_views().kind() {

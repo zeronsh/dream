@@ -90,6 +90,15 @@ pub fn is_of_cores(cx: &Cx<'_>, record: Ty) -> bool {
     is_lang(cx, record, "Cores") || is_simulated(cx, record)
 }
 
+pub fn keeps_tasks_here(cx: &Cx<'_>, io: Ty) -> bool {
+    matches!(io.kind(), TyKind::Closure(_, _, [handler, ..]) if handler.as_adt().is_some_and(|(d, _)| cx.p.is_std(d))) && !is_lang(cx, io, "Cores")
+}
+
+pub fn may_be_used_by_all(cx: &Cx<'_>, service: Ty, record: Ty) -> bool {
+    let mut walk = Walk { cx, seen: FxHashSet::default(), closure: None, hidden: None, asks: false };
+    walk.service(service, record).is_none() && !walk.asks
+}
+
 fn io_of(cx: &Cx<'_>, closure: Ty) -> Option<Ty> {
     let io = cx.p.lang.items.get(&Symbol::intern("Io"));
     let TyKind::Closure(d, id, args) = closure.kind() else { return None };

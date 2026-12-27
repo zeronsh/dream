@@ -1,5 +1,5 @@
 use crate::cx::Cx;
-use crate::scan::EnvSource;
+use crate::scan::{EnvSource, GivenAlloc};
 use crate::fx::{EnvNode, Fx, NO_ENV};
 use crate::notes::Question;
 use dream_borrow::Homes;
@@ -83,7 +83,7 @@ impl Cx<'_> {
         }
         self.bodies.body(d).is_some_and(|b| b.value.0.is_some()) && (self.info(d).plain || self.roles.empties_by_and_by.contains(&d)) && !self.face(d).jumps
     }
-    fn hands_memory_out(&self, t: Ty) -> bool {
+    pub(crate) fn hands_memory_out(&self, t: Ty) -> bool {
         let t = t.erase_views();
         matches!(t.kind(), TyKind::Adt(..) | TyKind::Tuple(..) | TyKind::Array(..) | TyKind::Slice(..)) && self.turns.hands_out(t)
     }
@@ -135,7 +135,7 @@ impl Cx<'_> {
         false
     }
     fn returns_a_closure_with_a_lent_alloc(&self, d: DefId) -> bool {
-        let is_one = |t: Ty| matches!(t.kind(), TyKind::Closure(of, id, _) if of == d && matches!(self.alloc_of_closure(d, id), Some(EnvSource::Lent)));
+        let is_one = |t: Ty| matches!(t.kind(), TyKind::Closure(of, id, _) if of == d && matches!(self.alloc_of_closure(d, id), Some(GivenAlloc { from: EnvSource::Lent, .. })));
         self.bodies.hidden(d).is_some_and(|t| t.any(&mut |t| is_one(t)))
     }
     fn may_never_start_with_what_it_got(&self, d: DefId, args: Tys) -> bool {

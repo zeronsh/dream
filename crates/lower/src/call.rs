@@ -1,6 +1,6 @@
 use crate::homes::Mark;
 use crate::abi::{self, FnAbi, Pass};
-use crate::cx::{Returning, InstKey, Part};
+use crate::cx::{InstKey, Part, Returning, Told};
 use crate::fx::*;
 use crate::layout::*;
 use crate::lent::{Lends, MADE_WITH_THIS_ALLOC};
@@ -762,7 +762,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let is_lent = self.cx.is_lent_an_alloc(def, args);
         let holds_iterators = info.names_iterators || args.iter().any(|t| t.has(flags::OPAQUE));
-        self.frames.push(Frame { is_lent, holds_iterators, alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], ends: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), mono_below: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), states, beyond: None, yields: None, given: None });
+        self.frames.push(Frame { is_lent, out_of_reach: None, holds_iterators, alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], ends: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), mono_below: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), states, beyond: None, yields: None, given: None });
         self.frames.len() - 1
     }
 
@@ -1309,6 +1309,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             e = self.env_push(e, service, ty, addr);
         }
         self.frames[self.fr].env = e;
+        if self.cx.opts.tells_leaks != Told::Nothing {
+            self.frames[self.fr].out_of_reach = self.cx.alloc_out_of_reach(d, id, args);
+        }
     }
 
     pub fn owned_closure(&mut self, id: ClosureId, to: Ty) -> Place {

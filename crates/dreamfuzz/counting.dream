@@ -1,7 +1,7 @@
 @trusted
 
 use std.alloc.SharedHeap
-use std.intrinsics.{atomic_cas, atomic_load, int_to_ptr, ptr_set}
+use std.intrinsics.{atomic_cas, atomic_load, int_to_ptr, ptr_set, thread_ptr}
 use std.rt.map_plain
 
 const PLACES: usize = 262144
@@ -75,4 +75,33 @@ impl Alloc for Counting {
         self.inner.free(p, size, align)
     }
     fn forget(self, from: usize, to: usize) -> usize { self.inner.forget(from, to) }
+}
+
+pub struct CountingHere { inner: Counting, by: usize }
+
+impl CountingHere {
+    pub fn new(book: Ledger) -> CountingHere {
+        CountingHere { inner: Counting.new(book), by: thread_ptr().address() }
+    }
+    fn look(self) { if thread_ptr().address() != self.by { panic("used by another thread") } }
+}
+
+impl Alloc for CountingHere {
+    fn alloc(mut self, size: usize, align: usize) -> ptr<u8> {
+        self.look()
+        self.inner.alloc(size, align)
+    }
+    fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
+        self.look()
+        self.inner.alloc_zeroed(size, align)
+    }
+    fn grow(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        self.look()
+        self.inner.grow(p, old, new, align)
+    }
+    fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
+        self.look()
+        self.inner.free(p, size, align)
+    }
+    fn forget(mut self, from: usize, to: usize) -> usize { self.inner.forget(from, to) }
 }
