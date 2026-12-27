@@ -930,6 +930,7 @@ impl Emitter<'_> {
             }
             (Some(b), None) => Mem::base(b, disp),
             (None, Some(x)) if i.mscale == 2 => Mem::base_index(x, x, 1, disp),
+            (None, Some(x)) if i.mscale == 1 => Mem::base(x, disp),
             (None, Some(x)) => Mem::index(x, i.mscale, disp),
             (None, None) => Mem::abs(disp),
         };
