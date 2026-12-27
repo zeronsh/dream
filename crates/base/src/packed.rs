@@ -102,6 +102,9 @@ pub fn unpack(packed: &[u32], out: &mut Block) -> bool {
             let source = target.sub(back);
             if back >= WIDE_COPY && to + len + WIDE_COPY <= WORDS {
                 (0..len).step_by(WIDE_COPY).for_each(|i| target.add(i).copy_from_nonoverlapping(source.add(i), WIDE_COPY));
+            } else if back < 3 && to + len + WIDE_COPY <= WORDS {
+                let again = [*source, *source.add(back - 1), *source, *source.add(back - 1)];
+                (0..len).step_by(WIDE_COPY).for_each(|i| target.add(i).copy_from_nonoverlapping(again.as_ptr(), WIDE_COPY));
             } else {
                 (0..len).for_each(|i| *target.add(i) = *source.add(i));
             }
