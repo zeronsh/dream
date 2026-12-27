@@ -111,6 +111,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.close_branches(branches, false);
             return self.dead_place(l);
         }
+        self.check_takers(e);
         self.close_branches(branches, true);
         if let Some(kept) = self.keep_for_the_branch(e, &r, l, dst.is_some()) {
             return kept;
@@ -2136,6 +2137,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.note_alive(c.local, false);
                 }
             }
+            self.note_cleared(e);
         }
         self.tell_captured_from_elsewhere(id);
         self.note_used_up(id);

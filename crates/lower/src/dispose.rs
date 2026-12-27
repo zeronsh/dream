@@ -296,6 +296,46 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn note_what_was_taken(&mut self, l: LocalId, e: ExprId) {
         if self.homes_here().as_ref().as_ref().is_some_and(|h| h.takes_away(e)) {
             self.note_alive(l, false);
+            self.note_cleared(e);
+        }
+    }
+    pub fn note_cleared(&mut self, taker: ExprId) {
+        if cfg!(debug_assertions) {
+            self.cleared.insert((self.fr, taker));
+        }
+    }
+    pub fn check_takers(&self, e: ExprId) {
+        if !cfg!(debug_assertions) || self.frames[self.fr].alive.is_empty() {
+            return;
+        }
+        use ExprKind::*;
+        let kind = self.kind(e);
+        if matches!(kind, Logic(..) | Loop { .. } | While { .. } | For { .. } | Closure(_) | Quant { .. } | Old(_) | Comptime(_)) {
+            return;
+        }
+        let runs_one = matches!(kind, If { .. } | Match { .. } | Catch { .. } | CatchResult { .. } | ElseFail { .. } | ElseOption { .. } | ElseResult { .. });
+        let mut takers = vec![];
+        crate::scan::children(self.body(), e, &mut |x| takers.push(x));
+        takers.truncate(if runs_one { 1 } else { takers.len() });
+        for x in takers {
+            let x = if let Coerce(Coercion::Closure | Coercion::Reveal, a) = self.kind(x) { a } else { x };
+            if let Some(l) = self.taken_by(x) {
+                let name = self.body().locals[l].name;
+                assert!(self.cleared.contains(&(self.fr, x)), "`{name}` is taken at {:?}, and what notes that it is still here was not told", self.body().exprs[x].span);
+            }
+        }
+    }
+    fn taken_by(&self, taker: ExprId) -> Option<LocalId> {
+        let homes = self.homes_here();
+        let homes = homes.as_ref().as_ref()?;
+        let is_followed = |l: LocalId| self.frames[self.fr].alive.contains_key(&l);
+        match self.kind(taker) {
+            ExprKind::Local(l) => (is_followed(l) && homes.takes_away(taker)).then_some(l),
+            ExprKind::Closure(id) => {
+                let captures = self.body().closures[id].captures.iter();
+                captures.filter(|q| q.mode == Mode::Move && is_followed(q.local) && !homes.only_looks_at(id, q.local)).map(|q| q.local).find(|l| self.parts_it_took(id, *l).iter().any(|w| w.is_empty()))
+            }
+            _ => None,
         }
     }
     pub fn note_part_taken(&mut self, e: ExprId) {
