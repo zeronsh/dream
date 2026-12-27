@@ -62,6 +62,7 @@ pub trait Regions: Send + Sync {
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes>;
     fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId>;
     fn stays(&self, t: Ty) -> bool;
+    fn shares_grown(&self, t: Ty) -> bool;
 }
 struct Lazily<'a> {
     p: &'a Program,
@@ -104,6 +105,9 @@ impl Regions for Lazily<'_> {
     fn stays(&self, t: Ty) -> bool {
         self.checker().stays(t)
     }
+    fn shares_grown(&self, t: Ty) -> bool {
+        self.checker().shares_grown(t)
+    }
 }
 
 pub struct Turns<'a> {
@@ -118,6 +122,7 @@ pub struct Turns<'a> {
     keeps_by_hand: Cached<DefId, bool>,
     owns: Cached<Ty, Owns>,
     gives: Cached<Ty, bool>,
+    hands_out: Cached<Ty, bool>,
     freed_by_hand: Kept<BitSet>,
     rounds: Kept<Rounds>,
 }
@@ -157,8 +162,11 @@ impl<'a> Turns<'a> {
     pub fn stays(&self, t: Ty) -> bool {
         self.regions.stays(t)
     }
+    pub fn hands_out(&self, t: Ty) -> bool {
+        cached(&self.hands_out, t, || self.regions.shares_grown(t))
+    }
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), homes: Mutex::default(), homes_when_lent: Mutex::default(), beside: Mutex::default(), names: Mutex::default(), noticed: Mutex::default(), keeps_by_hand: Mutex::default(), owns: Mutex::default(), gives: Mutex::default(), freed_by_hand: Mutex::default(), rounds: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), homes: Mutex::default(), homes_when_lent: Mutex::default(), beside: Mutex::default(), names: Mutex::default(), noticed: Mutex::default(), keeps_by_hand: Mutex::default(), owns: Mutex::default(), gives: Mutex::default(), hands_out: Mutex::default(), freed_by_hand: Mutex::default(), rounds: Mutex::default() }
     }
 }
 

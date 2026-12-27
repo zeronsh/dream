@@ -1,0 +1,127 @@
+use std.lock.Lock
+
+fn made(n: usize) -> Vec<u64>
+    needs Alloc
+{
+    var v: Vec<u64> = []
+    for i in 0..n { v.push(i as u64) }
+    v
+}
+
+fn takes(c: Channel<Vec<u64>>) -> usize
+    needs Io
+{
+    let o = c.receive() else { None };
+    if o is Some(v) { v.len } else { 0 }
+}
+
+fn takes_with(c: Channel<Vec<u64>>) -> usize
+    needs Io, Alloc
+{
+    let o = c.receive() else { None };
+    if o is Some(v) { v.len } else { 0 }
+}
+
+fn pops(l: Lock<Vec<Vec<u64>>>) -> usize {
+    if l.change(|mut p| { p.pop() }) is Some(v) { v.len } else { 0 }
+}
+
+fn pops_plain(mut p: Vec<Vec<u64>>) -> usize { if p.pop() is Some(v) { v.len } else { 0 } }
+
+test "what is received from a lent channel" {
+    provide Alloc = Heap {}
+    let c = Channel<Vec<u64>>.new(3)
+    for _ in 0..50 { c.send(made(10)) else {}; _ = takes(c) }
+}
+
+test "the same where the function needs the heap" {
+    provide Alloc = Heap {}
+    let c = Channel<Vec<u64>>.new(3)
+    for _ in 0..50 { c.send(made(10)) else {}; _ = takes_with(c) }
+}
+
+test "what is taken out of a lent lock" {
+    provide Alloc = Heap {}
+    let l = Lock<Vec<Vec<u64>>>.new([])
+    for _ in 0..50 { let v = made(10); l.change(|mut p| p.push(move v)); _ = pops(l) }
+}
+
+test "what is taken out of a list" {
+    provide Alloc = Heap {}
+    var l: Vec<Vec<u64>> = []
+    for _ in 0..50 { l.push(made(10)); _ = pops_plain(mut l) }
+}
+
+struct Item { name: String, all: Vec<String> }
+struct Desk { open: Channel<Item>, shut: Lock<Vec<Item>> }
+
+fn item(n: usize) -> Item
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..n { all.push("part {i} of {n}".to_string()) }
+    Item { name: "item {n}".to_string(), move all }
+}
+
+fn weigh(c: Channel<Item>) -> usize
+    needs Io
+{
+    let got = c.receive() else { None }
+    if got is Some(x) { x.name.len + x.all.len } else { 0 }
+}
+
+fn move_on(from: Channel<Item>, into: Lock<Vec<Item>> from from)
+    needs Io
+{
+    let got = from.receive() else { None }
+    if move got is Some(x) { into.change(|mut all| { if all.len > 0 { all[0] = move x } }) }
+}
+
+fn name_of(l: Lock<Vec<Item>>) -> Option<String> {
+    if l.change(|mut all| all.pop()) is Some(x) { Some(move x.name) } else { None }
+}
+
+fn of_desk(d: Desk) -> usize
+    needs Io
+{
+    let first = weigh(d.open)
+    first + if d.shut.change(|mut all| all.pop()) is Some(x) { x.all.len } else { 0 }
+}
+
+test "what a struct with handles hands out" {
+    provide Alloc = Heap {}
+    let (c, l) = (Channel<Item>.new(3), Lock<Vec<Item>>.new([item(1), item(2), item(3), item(4)]))
+    var sum = 0usize
+    for i in 0..60usize {
+        c.send(item(i % 5)) else {}
+        if i % 3 == 0 { sum += weigh(c) } else { move_on(c, l) }
+        if i % 4 == 0 && name_of(l) is Some(n) { sum += n.len }
+    }
+    let d = Desk { open: move c, shut: move l }
+    for i in 0..20usize { d.open.send(item(i % 4)) else {}; sum += of_desk(d) }
+    expect sum > 0
+}
+
+test "a handle of an outer heap" {
+    provide Alloc = Heap {}
+    let (c, l) = (Channel<Item>.new(3), Lock<Vec<Item>>.new([item(1), item(2), item(3), item(4)]))
+    var sum = 0usize
+    for i in 0..60usize {
+        c.send(item(i % 5)) else {}
+        {
+            provide Alloc = Heap {}
+            let own = Channel<Item>.new(3)
+            own.send(item(3)) else {}
+            sum += weigh(c) + weigh(own)
+            let more = Lock<Vec<Item>>.new([item(2), item(1)])
+            if name_of(more) is Some(n) { sum += n.len }
+        }
+        c.send(item(i % 5)) else {}
+        move_on(c, l)
+        {
+            provide Alloc = Arena.new(4096)
+            if name_of(l) is Some(n) { sum += n.len }
+        }
+    }
+    expect sum > 0
+}

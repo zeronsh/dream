@@ -56,6 +56,14 @@ impl Borrow<'_> {
         let flow = self.flows.of(self.program, &mut Props::default(), def);
         (flow.result[flow::TOP] | flow.result[flow::DEEP]) & flow::ALLOC != 0
     }
+    pub fn shares_grown(&self, t: Ty) -> bool {
+        let props = &mut Props::default();
+        const BOTH: u32 = props::SHARED | props::GROWS;
+        props.of(self.program, t) & BOTH == BOTH && {
+            let stored = crate::shared::storable(self.program, props, t);
+            props.of(self.program, stored) & props::GROWS != 0
+        }
+    }
     pub fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes> {
         self.homes_in(def, self.flows.bodies.body(def)?, true)
     }

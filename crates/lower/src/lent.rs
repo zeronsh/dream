@@ -74,7 +74,7 @@ impl Cx<'_> {
             let t = self.mono(q.ty, args);
             if matches!(t.kind(), TyKind::Opaque(..)) { self.may_have_to_end(t) } else { self.owns_in_place(t) }
         };
-        let is_given_memory = has_none && self.is_given_memory_by_callbacks(sig, args) || sig.params.iter().any(|q| q.mode != Mode::Read && (has_none || q.ty.has(flags::PARAM)) && takes_over(q));
+        let is_given_memory = has_none && self.is_given_memory_by_callbacks(sig, args) || sig.params.iter().any(|q| q.mode != Mode::Read && (has_none || q.ty.has(flags::PARAM)) && takes_over(q)) || has_none && sig.params.iter().any(|q| q.mode == Mode::Read && self.hands_memory_out(self.mono(q.ty, args)));
         if !is_given_memory {
             return false;
         }
@@ -82,6 +82,10 @@ impl Cx<'_> {
             return false;
         }
         self.bodies.body(d).is_some_and(|b| b.value.0.is_some()) && (self.info(d).plain || self.roles.empties_by_and_by.contains(&d)) && !self.face(d).jumps
+    }
+    fn hands_memory_out(&self, t: Ty) -> bool {
+        let t = t.erase_views();
+        matches!(t.kind(), TyKind::Adt(..) | TyKind::Tuple(..) | TyKind::Array(..) | TyKind::Slice(..)) && self.turns.hands_out(t)
     }
     fn is_given_memory_by_callbacks(&self, sig: &FnSig, args: Tys) -> bool {
         sig.params.iter().any(|q| self.gives_memory(self.mono(called(Some(&sig.generics), q.ty).unwrap_or(q.ty), args)))
