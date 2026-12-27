@@ -28,7 +28,7 @@ gpu.vulkan.family_of 32 AIJlQyCeAgAA
 gpu.vulkan.fill_blanks 32 AIJDhpJDEwIQmhMFCQEBAQAFAAEBAQEBAQE
 gpu.vulkan.free_some 32 AIJPp2hqFAMVdAAACboQBEUBAQEAAQEBAQEA
 gpu.vulkan.give_all 32 AILDC-o9LgIxAED_Pw8wMQBA_z8PMAEBAwEBAQEBAwEBBwEBAQMBAwMBAQMBAwEBAwMBAQE
-gpu.vulkan.give_home 32 AII4MnxkDwABAQcBBQQHAQcBAgMDAQ
+gpu.vulkan.give_home 32 AIIO2x-cDwABAQcBBQQHAQcBAgMDAQ
 gpu.vulkan.hear 32 AILbEXTcEQMLBAAX1AMACgMAAQEDAQMB
 gpu.vulkan.home_in 32 AIJbKKISDAIOEgkTtgAACQMBAQ
 gpu.vulkan.image_home 32 AIJne5tdBgABAQEBAQ
@@ -41,7 +41,7 @@ gpu.vulkan.room_of 32 AIIa4uLxDAABAQUFAQEBBQENAQ
 gpu.vulkan.see_host_memory 32 AIKpq3KYCwABAQEBAQEBAQEB
 gpu.vulkan.settle 32 AIJWE23WFwIMSgEaIgIAAAUFAwMHBQsLCAEBAgAB
 gpu.vulkan.start 32 AIIdc5q-DwAAAAAAAAAAAAAAAAAAAA
-gpu.vulkan.take_home 32 AII4bjWMCQABAQUBAQcFAw
+gpu.vulkan.take_home 32 AIKFWkaZCQABAQUBAQcFAw
 gpu.vulkan.takes_more 32 AIKBc45aDwIkNDBDAAADAQEFBwEDAQ
 gpu.vulkan.uses_more 32 AIKRVDUJCgEvQD8AAAALAQE
 gpu.vulkan.without_stores 32 AIIiY6EjDAExCQAAMMAAAQ8FBQ
