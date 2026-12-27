@@ -55,6 +55,11 @@ fn products_are_added_to_what_is_there_one_after_another() {
     let nothing = "  v9 = fconst.f32 0x0\n  v14 = fmul v6, v9\n";
     assert_eq!(costs(&format!("{own}{nothing}  v15 = fmul v14, v7\n  v16 = fadd v15, v12\n  v13 = fsub v16, v14\n{given}")), [5, 2]);
     assert_eq!(costs(&format!("{own}  v14 = fmul v6, v7\n  v13 = fadd v12, v14\n{given}")), [3, 3]);
+    let one = "  v9 = fconst.f32 0x3f800000\n";
+    assert_eq!(costs(&format!("{own}{one}  v13 = fadd v12, v9\n{given}")), [3, 3]);
+    let turns = "  v15 = iconst.i32 1\n  jump b1(v15)\nb1(v16: i32):\n";
+    let again = "  store v13, v0 + 0 align 4\n  v17 = load.i32 v0 + 4 align 4\n  v18 = cmp.ult v17, v16\n  br v18, b1(v17), b2\nb2:\n  ret\n";
+    assert_eq!(costs(&format!("{one}{turns}{own}  v13 = fadd v12, v9\n{again}")), [3, 2]);
 }
 
 #[test]
