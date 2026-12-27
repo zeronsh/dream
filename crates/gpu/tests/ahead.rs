@@ -230,6 +230,113 @@ impl Made<'_, '_> {
             }
         }
     }
+    fn counts(&mut self, limit: Value, is_leaf: bool, body: impl FnOnce(&mut Self, Value)) {
+        let (head, inside, end) = (self.b.block(), self.b.block(), self.b.block());
+        let i = self.b.f.add_param(head, Type::I32);
+        let from = if is_leaf && self.chance(4) { 1 + self.r.below(3) as i64 } else { 0 };
+        let from = self.int(from);
+        let changes = (is_leaf && self.chance(6)).then(|| self.small());
+        self.b.jump(head, &[from]);
+        self.b.switch_to(head);
+        let limit = match changes {
+            Some(by) => {
+                let (other, most) = (self.b.bin(BinOp::Xor, i, by), self.int(7));
+                let other = self.b.bin(BinOp::And, other, most);
+                self.b.bin(BinOp::UMin, limit, other)
+            }
+            None => limit,
+        };
+        let stays = self.b.cmp(Cc::Ult, i, limit);
+        self.b.br(stays, inside, &[], end, &[]);
+        self.b.switch_to(inside);
+        let mark = self.pool.len();
+        self.pool.push(i);
+        body(self, i);
+        if is_leaf && self.chance(5) {
+            let (c, on) = (self.cond(), self.b.block());
+            self.b.br(c, end, &[], on, &[]);
+            self.b.switch_to(on);
+        }
+        let one = self.int(1);
+        let next = self.b.bin(BinOp::Add, i, one);
+        self.b.jump(head, &[next]);
+        self.pool.truncate(mark);
+        self.b.switch_to(end);
+    }
+    fn some(&mut self, most: usize) {
+        for _ in 0..self.r.below(most + 1) {
+            self.left += 1;
+            self.statement(0);
+        }
+    }
+    fn from_data(&mut self, turn: Value, by: i64) -> Value {
+        if self.chance(6) {
+            return self.small();
+        }
+        let (by, len) = (self.int(by), self.given[0]);
+        let x = if self.chance(4) { self.leaf() } else { self.b.bin(BinOp::Add, turn, by) };
+        let one = self.int(1);
+        let some = self.b.bin(BinOp::UMax, len, one);
+        let x = self.b.bin(BinOp::URem, x, some);
+        self.read(x)
+    }
+    fn nest(&mut self) {
+        self.some(2);
+        let turns = self.small();
+        let is_kept = self.chance(2);
+        if is_kept {
+            let p = self.b.ins(Inst::SlotAddr(self.few, 0));
+            let zero = self.int(0);
+            self.b.store(zero, p, 0);
+            self.some(1);
+        }
+        self.counts(turns, false, |s, turn| {
+            if is_kept {
+                let p = s.b.ins(Inst::SlotAddr(s.few, 0));
+                let kept = s.b.load(Type::I32, p, 0);
+                let is_right = s.b.cmp(Cc::Eq, kept, turn);
+                s.b.emit(Inst::Check(is_right, TrapCode::DivZero));
+                let one = s.int(1);
+                let next = s.b.bin(BinOp::Add, kept, one);
+                s.b.store(next, p, 0);
+            }
+            s.some(1);
+            if s.chance(8) {
+                let (x, v) = (s.small(), s.leaf());
+                let p = s.place(s.out, s.given[0], x);
+                let old = s.b.ins(Inst::AtomicRmw(RmwOp::Add, p, v, Order::Relaxed));
+                s.pool.push(old);
+            }
+            let (first, count) = (s.from_data(turn, 0), s.from_data(turn, 1));
+            let most = s.given[7];
+            let count = s.b.bin(BinOp::UMin, count, most);
+            s.counts(count, true, |s, i| {
+                let by = if s.chance(4) { s.small() } else { s.int(1) };
+                let far = if s.chance(4) { s.b.ins(Inst::Ck(CkOp::UMul, i, by)) } else { i };
+                let j = if s.chance(3) { s.b.bin(BinOp::Add, first, far) } else { s.b.ins(Inst::Ck(CkOp::UAdd, first, far)) };
+                let v = s.read(j);
+                s.pool.push(v);
+                let p = s.b.ins(Inst::SlotAddr(s.sum, 0));
+                let old = s.b.load(Type::I32, p, 0);
+                let new = s.b.bin(BinOp::Add, old, v);
+                s.b.store(new, p, 0);
+                if s.chance(4) {
+                    s.some(1);
+                }
+            });
+            if s.chance(2) {
+                s.some(2);
+            }
+            if s.chance(5) {
+                let c = s.cond();
+                let (left, on) = (s.b.block(), s.b.block());
+                s.b.br(c, left, &[], on, &[]);
+                s.b.switch_to(left);
+                s.b.ret(&[]);
+                s.b.switch_to(on);
+            }
+        });
+    }
     fn statement(&mut self, depth: u32) {
         if self.left == 0 {
             return;
@@ -289,7 +396,7 @@ impl Made<'_, '_> {
     }
 }
 
-fn program(seed: u64) -> Module {
+fn program(seed: u64, nests: bool) -> Module {
     let mut m = Module::default();
     let pointer = Param { flags: Param::NOALIAS, ..Param::new(m.pointer()) };
     let sig = Sig { params: vec![pointer, pointer, pointer, Param::new(Type::I32)], ..Sig::default() };
@@ -337,8 +444,10 @@ fn program(seed: u64) -> Module {
         x.b.switch_to(end);
         x.pool.push(got);
     }
-    for _ in 0..3 {
-        x.statement(2);
+    if nests {
+        (0..1 + x.r.below(2)).for_each(|_| x.nest());
+    } else {
+        (0..3).for_each(|_| x.statement(2));
     }
     let p = x.b.ins(Inst::SlotAddr(sum, 0));
     let last = x.b.load(Type::I32, p, 0);
@@ -390,8 +499,8 @@ fn run(m: &Module, given: &[u32], data: &[u32], index: u32, fuel: u64) -> (Outco
     (out, k.read(c, data.len() as u64 * 4).unwrap().0)
 }
 
-fn check(seed: u64) -> Result<u32, String> {
-    let before = program(seed);
+fn check(seed: u64, nests: bool) -> Result<u32, String> {
+    let before = program(seed, nests);
     verify::module(&before).unwrap();
     let mut after = before.clone();
     simplified(&mut after);
@@ -413,7 +522,11 @@ fn check(seed: u64) -> Result<u32, String> {
     let mut looked = 0;
     for _ in 0..INPUTS {
         let given = values(&mut r);
-        let data: Vec<u32> = (0..given[0]).map(|_| if r.below(8) == 0 { r.next() as u32 } else { r.below(12) as u32 }).collect();
+        let data: Vec<u32> = (0..given[0]).map(|_| match r.below(16) {
+            0 => u32::MAX - r.below(4) as u32,
+            1 => r.next() as u32,
+            _ => r.below(12) as u32,
+        }).collect();
         let index = r.below(1 + given[4].min(64) as usize) as u32;
         let (want, all) = run(&before, &given, &data, index, FUEL);
         if want.is_inconclusive() || want.is_ub() {
@@ -435,8 +548,7 @@ fn check(seed: u64) -> Result<u32, String> {
     Ok(looked)
 }
 
-#[test]
-fn shaders_that_ask_ahead_do_the_same() {
+fn all_do_the_same(nests: bool) {
     let setting = |name: &str, default: u64| std::env::var(name).map_or(default, |s| s.parse().unwrap());
     let (first, count) = (setting("FUZZ_FIRST", 0), setting("FUZZ_COUNT", 300));
     let next = std::sync::atomic::AtomicU64::new(first);
@@ -449,7 +561,7 @@ fn shaders_that_ask_ahead_do_the_same() {
                     if seed >= first + count {
                         return;
                     }
-                    match check(seed) {
+                    match check(seed, nests) {
                         Ok(n) => _ = looked.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed),
                         Err(e) => panic!("{e}"),
                     }
@@ -460,4 +572,14 @@ fn shaders_that_ask_ahead_do_the_same() {
     let looked = looked.into_inner();
     println!("{looked} runs of {count} shaders");
     assert!(looked >= count, "too few shaders run to their end: {looked} runs");
+}
+
+#[test]
+fn shaders_that_ask_ahead_do_the_same() {
+    all_do_the_same(false);
+}
+
+#[test]
+fn shaders_that_ask_before_their_loops_do_the_same() {
+    all_do_the_same(true);
 }

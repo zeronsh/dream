@@ -60,12 +60,21 @@ pub fn generate(seed: u64) -> Program {
     t.put("b2:".into());
     let mut best = t.mixed("v10", "v12");
     if t.r.chance(50) {
-        let k = t.whole(3);
-        let turns = t.line(format!("and v13, {k}"));
+        let turns = if t.r.chance(50) {
+            "v13".into()
+        } else {
+            let k = t.whole(3);
+            t.line(format!("and v13, {k}"))
+        };
         t.put(format!("  jump b20(v41, {best})\nb20(v50: i32, v51: i32):"));
         let next = t.line("add v50, v43".into());
         let (wide, base) = (t.line("zext.i64 v12".into()), t.line("zext.i64 v50".into()));
-        let place = t.line(format!("add {wide}, {base}"));
+        let place = if t.r.chance(50) {
+            let sum = t.line("ck.uadd v12, v50".into());
+            t.line(format!("zext.i64 {sum}"))
+        } else {
+            t.line(format!("add {wide}, {base}"))
+        };
         if t.r.chance(70) {
             t.is_below(&place);
         } else {

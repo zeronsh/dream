@@ -1,0 +1,70 @@
+use std.c.Foreign
+use std.shader
+use std.shader.At
+use gpu.vulkan.Gpu
+
+const LAST: u32 = 99
+
+@ordered
+struct Row {
+    first: u32
+    count: u32
+    left: u32
+    right: u32
+}
+
+fn walk(from: u32, rows: [Row], cells: [u32]) -> u32 {
+    var waiting = [0u32; 8]
+    var held = 0usize
+    var turns = 0u32
+    var sum = from
+    var row = rows[from as usize % rows.len]
+    loop {
+        for k in 0..row.count {
+            sum = sum *% 31 +% cells[(row.first + k) as usize]
+        }
+        turns += 1
+        if row.right != LAST {
+            waiting[held] = row.right
+            held += 1
+        }
+        if row.left != LAST {
+            row = rows[row.left as usize]
+            continue
+        }
+        if held == 0 { break }
+        held -= 1
+        row = rows[waiting[held] as usize]
+    }
+    sum *% 31 +% turns
+}
+
+@shader.kernel(1)
+fn walked(at: At, mut here: u32, rows: [Row], cells: [u32]) { here = walk(at.index, rows, cells) }
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    var cells = [0u32; 40]
+    for k in 0..cells.len { cells[k] = k as u32 *% 2654435769 }
+    let last = Row { first: 0, count: 3, left: LAST, right: LAST }
+    var rows = [Row { first: 4, count: 0, left: 1, right: 2 }, Row { first: 7, count: 5, left: 3, right: 4 }, Row { first: 0, count: 40, left: LAST, right: 5 }, last, Row { first: 39, count: 1, left: LAST, right: LAST }, Row { first: 12, count: 9, left: LAST, right: LAST }]
+    var some = gpu.buffer([7u32; 12])
+    defer some.close()
+    for turn in 0..3 {
+        if turn == 1 { rows[4] = Row { first: u32.MAX, count: 0, left: LAST, right: LAST } }
+        if turn == 2 { rows[5] = Row { first: 30, count: 11, left: LAST, right: LAST } }
+        gpu.run(walked.with(mut some, rows, cells))
+        var got = [0u32; 12]
+        gpu.read(some, mut got)
+        for (k, own) in got.iter().enumerate() {
+            if own != walk(k as u32, rows, cells) { Out.println("{turn}: {k} is {own}") }
+        }
+        Out.println("turn {turn} is right")
+    }
+}
