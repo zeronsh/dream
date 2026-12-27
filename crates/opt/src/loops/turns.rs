@@ -77,6 +77,7 @@ pub fn size_written_out(f: &Function, n: &Nest, m: &Module, l: LoopId, most: usi
                 }
             };
             match &f.blocks[b].term {
+                Term::Invoke { .. } if !is_cold => return None,
                 Term::Br { cond, then, els, .. } => match t.bits(*cond) {
                     Some(c) => go(if c != 0 { then } else { els }),
                     None => {

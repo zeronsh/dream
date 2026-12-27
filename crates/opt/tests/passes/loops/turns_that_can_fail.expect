@@ -1,0 +1,39 @@
+global $lens align 8 x0300000000000000050000000000000007000000000000000900000000000000
+
+declare @change(ptr, i64) -> i64 fails i64
+
+func @all(v0: ptr readonly nonnull, v1: ptr nonnull) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i64 4
+  v5 = global $lens+0
+  jump b1(v2, v2)
+b1(v6: i64, v7: i64):
+  v8 = addr v5 + v6 * 8 + 0
+  v9 = load.i64 v8 + 0 align 8
+  invoke @change(v0, v9) ok b2 err b3
+b2(v10: i64):
+  v11 = add v7, v10
+  jump b4(v11)
+b3(v12: i64) cold:
+  v13 = load.i64 v1 + 0 align 8
+  v14 = add v13, v12
+  store v14, v1 + 0 align 8
+  v15 = load.i64 v1 + 8 align 8
+  v16 = xor v15, v14
+  store v16, v1 + 8 align 8
+  v17 = load.i64 v1 + 16 align 8
+  v18 = mul v17, v16
+  store v18, v1 + 16 align 8
+  v19 = load.i64 v1 + 24 align 8
+  v20 = sub v19, v18
+  store v20, v1 + 24 align 8
+  jump b4(v7)
+b4(v21: i64):
+  v22 = add v6, v3
+  v23 = cmp.ult v22, v4
+  br v23, b1(v22, v21), b5(v21)
+b5(v24: i64):
+  ret v24
+}
