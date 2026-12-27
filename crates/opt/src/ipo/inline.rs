@@ -82,7 +82,7 @@ fn run(body: &mut Body, only_heads: bool) -> Change {
                 return;
             }
             let cost = inliner.finished.cost(g);
-            if is_too_large(cx.m, g, cost) {
+            if is_too_large(cx.m, g, cost, inliner.graph.copies(g)) {
                 cx.read(Read::TooLarge(g));
                 return;
             }
@@ -174,9 +174,10 @@ fn fixed_size(m: &Module, g: FuncId, size: u32) -> i64 {
     size as i64 - 3 - sig.params.len() as i64 - sig.rets.len() as i64
 }
 
-pub fn is_too_large(m: &Module, g: FuncId, cost: &Cost) -> bool {
+pub fn is_too_large(m: &Module, g: FuncId, cost: &Cost, copies: u32) -> bool {
+    let limit = if copies > 1 { IN_LOOP } else { ONLY_SITE };
     let most: i64 = cost.gains.iter().map(|g| (g.constant + g.func).max(g.slot) as i64).sum();
-    cost.head.is_none() && m.decls[g].attrs.inline != Inline::Always && fixed_size(m, g, cost.size) - most > ONLY_SITE
+    cost.head.is_none() && m.decls[g].attrs.inline != Inline::Always && fixed_size(m, g, cost.size) - most > limit
 }
 
 fn copies_of(cx: &crate::pm::ModCx, g: FuncId) -> i64 {

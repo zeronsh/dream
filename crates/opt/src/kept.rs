@@ -376,16 +376,16 @@ impl Stages<'_> {
                 Read::Summary(g) | Read::Cost(g) | Read::TooLarge(g) | Read::Body(g) => *g,
             };
             let i = g.0 as usize;
-            let copied = !matches!(r, Read::Cost(_)) || as_often(b, g);
+            let copied = !matches!(r, Read::Cost(_) | Read::TooLarge(_)) || as_often(b, g);
             if component[i] == c as u32 {
                 return copied;
             }
             match progress.done[i].get() {
-                Some(None) => copied,
+                Some(None) => copied || matches!(r, Read::TooLarge(_)) && is_too_large(self.m, g, progress.cost(g), graph.copies(g)),
                 Some(Some(d)) => match r {
                     Read::Summary(_) => d.same_summary,
                     Read::Cost(_) => copied && d.same_cost,
-                    Read::TooLarge(_) => is_too_large(self.m, g, &d.cost),
+                    Read::TooLarge(_) => is_too_large(self.m, g, &d.cost, graph.copies(g)),
                     _ => d.same_body,
                 },
                 None => !given[i].is_some() && b.1.get(i).is_some_and(|v| !v.is_some()),
@@ -398,7 +398,7 @@ impl Stages<'_> {
                     Read::Global(g) => rehomed.contains(g.0 as usize),
                     Read::Summary(g) | Read::Cost(g) | Read::TooLarge(g) | Read::Body(g) => match component[g.0 as usize] {
                         u32::MAX => true,
-                        of => of != c as u32 && wanted.contains(of as usize) || matches!(r, Read::Cost(_)) && !as_often(b, *g),
+                        of => of != c as u32 && wanted.contains(of as usize) || matches!(r, Read::Cost(_) | Read::TooLarge(_)) && !as_often(b, *g),
                     },
                 };
                 let members = comps.members(c);
