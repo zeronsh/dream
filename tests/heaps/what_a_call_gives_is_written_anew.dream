@@ -1,0 +1,169 @@
+use std.alloc.Heap
+
+enum Bad { No }
+struct Named { name: String, other: String }
+struct Row { names: Vec<String>, one: Named, may: Option<String> }
+struct Pair<T> { v: T, w: T }
+
+impl<T> Pair<T> {
+    fn edit(mut self) -> mut T { self.v }
+}
+
+impl Named {
+    fn edit(mut self) -> mut String { self.name }
+    fn me(mut self) -> mut Named { self }
+    fn tried(mut self, ok: bool) -> mut String
+        fails Bad
+    {
+        if !ok { fail Bad.No }
+        self.name
+    }
+    fn may(mut self, ok: bool) -> Option<mut String> { if ok { Some(mut self.name) } else { None } }
+}
+
+impl Row {
+    fn list(mut self) -> mut Vec<String> { self.names }
+    fn inner(mut self) -> mut Named { self.one }
+    fn option(mut self) -> mut Option<String> { self.may }
+}
+
+fn through<T>(mut x: T) -> mut T { x }
+
+fn text(n: u32) -> String
+    needs Alloc
+{
+    "a text that is long enough for a block {n}"
+}
+
+fn longer(s: str) -> String
+    needs Alloc
+{
+    "{s} and more than it was"
+}
+
+fn text_until(n: u32) -> String
+    fails Bad
+    needs Alloc
+{
+    let t = text(n)
+    if n > 5 { fail Bad.No }
+    t
+}
+
+fn spot(ok: bool) -> usize
+    fails Bad
+{
+    if !ok { fail Bad.No }
+    1
+}
+
+fn named() -> Named
+    needs Alloc
+{
+    Named { name: text(1), other: text(2) }
+}
+
+fn row() -> Row
+    needs Alloc
+{
+    Row { names: [text(3), text(4)], one: named(), may: Some(text(5)) }
+}
+
+fn put<T>(mut b: Pair<T>, move x: T)
+    needs Alloc
+{
+    b.edit() = move x
+}
+
+fn put_tried(mut n: Named, k: u32)
+    fails Bad
+    needs Alloc
+{
+    n.edit() = text_until(k)?
+}
+
+fn put_where(mut n: Named, ok: bool)
+    fails Bad
+    needs Alloc
+{
+    n.tried(ok)? = text(8)
+}
+
+fn put_at(mut r: Row, ok: bool)
+    fails Bad
+    needs Alloc
+{
+    r.names[spot(ok)?] = text(8)
+}
+
+fn put_if(mut n: Named, ok: bool) -> Option<()>
+    needs Alloc
+{
+    n.may(ok)? = text(9)
+    Some(())
+}
+
+fn put_last(mut l: [String]) -> Option<()>
+    needs Alloc
+{
+    l.last_mut()? = text(9)
+    through(mut l[0]) = longer(l[1])
+    Some(())
+}
+
+test "a call, a chain of calls, a field and an index of what a call gives" {
+    provide Alloc = Heap {}
+    var r = row()
+    r.inner().edit() = text(10)
+    r.inner().me().edit() = longer(r.one.name)
+    r.inner().other = text(11)
+    r.list()[1] = longer(r.names[0])
+    through(mut r.one.other) = text(12)
+    expect r.one.name == "a text that is long enough for a block 10 and more than it was"
+    expect r.one.other == "a text that is long enough for a block 12"
+    expect r.names[1] == "a text that is long enough for a block 3 and more than it was"
+    r.inner() = named()
+    r.option() = Some(text(13))
+    r.option() = None
+    r.list() = [text(14)]
+    expect r.names.len == 1
+}
+
+test "in a loop, in a closure and in a generic function" {
+    provide Alloc = Heap {}
+    var a = named()
+    for i in 0..4 { a.edit() = text(i) }
+    let f = || { a.edit() = longer(a.other) }
+    f()
+    f()
+    expect a.name == "a text that is long enough for a block 2 and more than it was"
+    var b = Pair { v: text(1), w: text(2) }
+    put(mut b, text(3))
+    put(mut b, text(4))
+    expect b.v == "a text that is long enough for a block 4"
+    var n = Pair { v: 1, w: 2 }
+    put(mut n, 3)
+    expect n.v == 3
+}
+
+test "where the new value fails the old one stays, where the place fails the new one goes" {
+    provide Alloc = Heap {}
+    var a = named()
+    put_tried(mut a, 9) catch { _ => {} }
+    expect a.name == "a text that is long enough for a block 1"
+    put_tried(mut a, 3) catch { _ => {} }
+    expect a.name == "a text that is long enough for a block 3"
+    put_where(mut a, false) catch { _ => {} }
+    expect a.name == "a text that is long enough for a block 3"
+    put_where(mut a, true) catch { _ => {} }
+    expect a.name == "a text that is long enough for a block 8"
+    expect put_if(mut a, false) is None
+    expect put_if(mut a, true) is Some(_)
+    expect a.name == "a text that is long enough for a block 9"
+    var r = row()
+    put_at(mut r, false) catch { _ => {} }
+    put_at(mut r, true) catch { _ => {} }
+    expect r.names[1] == "a text that is long enough for a block 8"
+    expect put_last(mut r.names) is Some(_)
+    expect r.names[0] == "a text that is long enough for a block 9 and more than it was"
+}

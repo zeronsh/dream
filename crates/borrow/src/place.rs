@@ -21,7 +21,7 @@ impl<'a> Checker<'a> {
             _ => false,
         }
     }
-    fn gives_a_place(&self, e: ExprId) -> bool {
+    pub fn gives_a_place(&self, e: ExprId) -> bool {
         matches!(self.ty(e).kind(), TyKind::MutRef(t) if !matches!(t.kind(), TyKind::Slice(_))) && !matches!(self.b.exprs[e].kind, ExprKind::Intrinsic { op: Intrinsic::RefPlace, .. })
     }
     pub fn reborrows(&self, c: Coercion, e: ExprId, b: ExprId) -> bool {

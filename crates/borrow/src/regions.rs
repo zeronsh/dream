@@ -4,7 +4,7 @@ use crate::flow;
 use crate::path::{Path, Step};
 use crate::props;
 use crate::sets::Set;
-use crate::token::Token;
+use crate::token::{NOWHERE, Token};
 use crate::{Asks, Borrow, Outcome};
 use dream_base::{BitSet, Diag, FxHashMap, List, Symbol};
 use dream_thir::*;
@@ -414,6 +414,10 @@ impl Checker<'_> {
         if !shared && pl.lent.is_empty() && !pl.val.home.is_empty() && self.temps.values().any(|r| *r == pl.root) {
             return self.note(e, true, pl.val.home);
         }
+        if !shared && pl.root == NOWHERE && self.is_in_what_a_call_gives(e) {
+            self.note_replaced(e, true, pl.val.home);
+            return self.note(e, true, pl.val.home);
+        }
         if shared || !self.is_body_local(pl.root) {
             return self.note(e, false, Set::EMPTY);
         }
@@ -442,6 +446,13 @@ impl Checker<'_> {
         }
         self.note_replaced(e, gone.is_empty(), c.val.home);
         self.note(e, gone.is_empty(), c.val.home);
+    }
+    fn is_in_what_a_call_gives(&self, e: ExprId) -> bool {
+        let ExprKind::Assign { place: mut at, .. } = self.b.exprs[e].kind else { return false };
+        while let ExprKind::Field(x, _) | ExprKind::Index(x, _) | ExprKind::Coerce(_, x) = self.b.exprs[at].kind {
+            at = x;
+        }
+        self.gives_a_place(at) && !matches!(self.b.exprs[at].kind, ExprKind::Intrinsic { .. })
     }
     fn note_closures_over(&mut self, root: LocalId) {
         let b = self.b;

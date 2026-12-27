@@ -1787,14 +1787,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn assign(&mut self, e: ExprId, place: ExprId, value: ExprId) {
         let body = self.body();
-        let l = self.lay_of(place);
+        let (l, loose) = (self.lay_of(place), self.loose.len());
         if l.ssa {
             let mut p = matches!(self.kind(place), ExprKind::Local(_)).then(|| self.place(place));
             let mut v = Vals::EMPTY;
             order::turns(body, e, &mut |_, turn, x| match turn {
                 Turn::Place => p = Some(p.unwrap_or_else(|| self.place(x))),
-                _ => v = self.value(x),
+                _ => {
+                    v = self.value(x);
+                    self.hold_in_hand(x, Place::Val(v.clone()), l);
+                }
             });
+            self.let_go(loose);
             let p = p.unwrap();
             self.replace(e, p, l);
             return self.write(p, l, &v);
@@ -1802,7 +1806,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.closes(l) {
             let v = self.eval(value, None);
             let v = self.settle(v, l);
-            if let (Place::Mem(d), Place::Mem(s)) = (self.place(place), v) {
+            self.hold_in_hand(value, v, l);
+            let at = self.place(place);
+            self.let_go(loose);
+            if let (Place::Mem(d), Place::Mem(s)) = (at, v) {
                 self.close_iterator(l.ty, d);
                 self.replace(e, Place::Mem(d), l);
                 self.copy(d, s, l, !s.temp);
@@ -1822,10 +1829,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 _ => {
                     let v = self.eval(x, None);
                     let v = self.settle(v, l);
-                    self.kept_from_changes(x, v, l, place)
+                    let v = self.kept_from_changes(x, v, l, place);
+                    self.hold_in_hand(x, v, l);
+                    v
                 }
             }
         });
+        self.let_go(loose);
         if let [Place::Mem(d), Place::Mem(s)] = both {
             self.replace(e, both[0], l);
             self.copy(d, s, l, !s.temp);
