@@ -742,3 +742,27 @@ test "rooms are apart, keep what is written and come back" {
     give_back_rooms(r)
     drop_rooms(r)
 }
+
+test "rooms that were given back to the system can be taken again" {
+    var rooms = Rooms {}
+    let r = addr_of_mut(mut rooms).address()
+    for size in [200usize, 1500, 8000] {
+        for round in 0..3usize {
+            var held = [0usize; 40]
+            for i in 0..held.len {
+                held[i] = take_room(r, size)
+                for k in 0..size / 8 {
+                    int_to_ptr<usize>(held[i]).add(k).store(held[i] ^ k ^ round)
+                }
+            }
+            for at in held {
+                for k in 0..size / 8 {
+                    expect int_to_ptr<usize>(at).add(k).load() == at ^ k ^ round
+                }
+            }
+            for at in held { give_room(r, at, size) }
+            give_back_rooms(r)
+        }
+    }
+    drop_rooms(r)
+}

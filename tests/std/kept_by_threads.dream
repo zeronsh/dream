@@ -3,7 +3,7 @@ use std.machine.{Machine, OsMachine}
 use std.process.{OsProc, Proc}
 use std.task.TaskIo
 use std.thread.threads
-use std.time.millis
+use std.time.{millis, seconds}
 
 fn has_a_peak(bytes: usize) -> usize {
     provide Alloc = Heap {}
@@ -65,6 +65,7 @@ test "a program that rests gives back what its threads keep, or uses it again wh
     provide Proc = OsProc {}
     let before = Proc.memory()
     peaks(3)
-    Io.sleep(millis(1200))?
+    let ended = Io.now()
+    while grown_since(before) > 24 && Io.now().since(ended) < seconds(20) { Io.sleep(millis(300))? }
     expect grown_since(before) <= 24
 }

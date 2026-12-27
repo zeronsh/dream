@@ -4,7 +4,7 @@ use std.dns.{
     reverse_name
 }
 use std.fakenet.{FakeNet, Weather}
-use std.net.{Listener, Net, OsNet, Post}
+use std.net.{Listener, Net, OsNet, Post, Socket}
 use std.os.{Env, Fs, IoError, OsEnv, OsFs, temporary_folder}
 use std.rand.Random
 use std.task.{Task, TaskIo}
@@ -158,6 +158,7 @@ test "damaged replies are refused" {
 struct Zone {
     truncate: bool = false
     silent_for: usize = 0
+    late_streams: usize = 0
 }
 
 fn reply_for(question: [u8], over_stream: bool, zone: Zone) -> Vec<u8>
@@ -202,6 +203,21 @@ fn both_kinds() -> (Post, Listener)
     }
 }
 
+fn answer_stream(socket: Socket, zone: Zone, is_late: bool)
+    needs Net, Io, Alloc
+    fails IoError
+{
+    var size = [0u8; 2]
+    Net.read_exact(socket, mut size)?
+    var question: Vec<u8> = []
+    question.resize(size[1] as usize, 0)
+    Net.read_exact(socket, mut question)?
+    if is_late { Io.sleep(seconds(31))? }
+    let reply = reply_for(question, true, zone)
+    Net.write_all(socket, [0, reply.len as u8])?
+    Net.write_all(socket, reply)?
+}
+
 fn with_server(zone: Zone, body: once fn(Resolver) fails IoError, Failure)
     needs Net, Io, Alloc
     fails IoError, Failure, Cancelled
@@ -227,17 +243,13 @@ fn with_server(zone: Zone, body: once fn(Resolver) fails IoError, Failure)
         }
     })
     let streams: Task<(), IoError> = Io.spawn(|| {
+        var seen = 0usize
         loop {
             let socket = Net.accept(listener)?
-            defer Net.close(move socket)
-            var size = [0u8; 2]
-            Net.read_exact(socket, mut size)?
-            var question: Vec<u8> = []
-            question.resize(size[1] as usize, 0)
-            Net.read_exact(socket, mut question)?
-            let reply = reply_for(question, true, zone)
-            Net.write_all(socket, [0, reply.len as u8])?
-            Net.write_all(socket, reply)?
+            seen += 1
+            let answered = try answer_stream(socket, zone, seen <= zone.late_streams)
+            Net.close(move socket)
+            if answered is Err(Cancelled) { fail IoError.Cancelled }
         }
     })
     let outcome = try body(resolver)
@@ -287,6 +299,7 @@ test "questions are asked again when no answer comes" {
     exercise(Zone {})?
     exercise(Zone { silent_for: 2 })?
     exercise(Zone { truncate: true })?
+    exercise(Zone { truncate: true, late_streams: 2 })?
     let start = Io.now()
     let r = Resolver.parse("nameserver 10.0.0.1\nnameserver 10.0.0.2", "", 53)
     expect try r.lookup("example.org") is Err(Unanswered)
