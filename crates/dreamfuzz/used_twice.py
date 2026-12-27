@@ -12,8 +12,17 @@ DREAM = os.environ.get("DREAM", str(ROOT / "target/debug/dream"))
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP", ROOT / "target/used_twice"))
 MODES = ["--debug", "--release", "--small", "--interp"]
 FORMS = 6
+PARTS = {
+    "p": [("x", "beside", "P {{ x: mut {w}, .. }}"), ("q.y", "beside", "P {{ q: Q {{ y: mut {w}, .. }}, .. }}"), ("q.w", "beside_byte", "P {{ q: Q {{ w: mut {w}, .. }}, .. }}")],
+    "t": [("0", "beside", "(mut {w}, _)")],
+    "l": [("of", "beside_list", "L {{ of: mut {w}, .. }}"), ("n", "beside", "L {{ n: mut {w}, .. }}")],
+}
+CHANGED = {"beside": ("{w} += {c}", "{w}"), "beside_list": ("{w}.push({c}); {w}.push(1); {w}.push(2); {w}.push(3); {w}.push(4)", "({w}.len as i64)"), "beside_byte": ("{w} = {w} +% {c}", "({w} as i64)")}
 
 HEAD = """use std.alloc.Heap
+use std.thread.threads
+
+struct Held<F> { f: F, k: usize }
 
 struct Q { y: i64, w: u8 }
 struct P { x: i64, q: Q }
@@ -40,6 +49,13 @@ fn stops(n: i64, mut f: fn() -> i64) -> i64 fails Bad {
 fn may_stop(mut f: fn() -> i64 fails Bad) -> i64 fails Bad { let a = f()?; (a * 7 + f()?) % 1000003 }
 @noinline
 fn once_only(f: once fn() -> i64) -> i64 { f() }
+@noinline
+fn beside(mut x: i64, mut f: fn() -> i64) -> i64 { x += 1; let a = f(); x += 1; (a * 7 + f() + x) % 1000003 }
+@noinline
+fn beside_list(mut x: Vec<i64>, mut f: fn() -> i64) -> i64 needs Alloc { for i in 0..9i64 { x.push(i) }; let a = f(); x.push(a); (a * 7 + f() + x[0]) % 1000003 }
+@noinline
+fn beside_byte(mut x: u8, mut f: fn() -> i64) -> i64 { x = x +% 1; let a = f(); x = x +% 1; (a * 7 + f() + (x as i64)) % 1000003 }
+fn on_another(f: once fn()) { threads(|mut t| { t.start(|| f()) }) }
 fn each_of(n: i64, mut f: fn() -> i64) -> Iter<i64> { for _ in 0..n { yield f() } }
 
 """
@@ -60,7 +76,8 @@ KINDS = {
 class Gen:
     def __init__(self, seed):
         self.r = random.Random(seed)
-        self.in_heap = self.r.random() < 0.6
+        self.on_threads = self.r.random() < 0.25
+        self.in_heap = not self.on_threads and self.r.random() < 0.6
 
     def c(self):
         return self.r.randint(1, 9)
@@ -117,7 +134,7 @@ class Gen:
             lines.append(f"@{r.choice(['let', 'var'])} g{j} = || {body}")
             inner = f"g{j}"
             if r.random() < 0.3:
-                shape, name = r.choice([("[move {}]", "(q{}[0])"), ("(move {}, 1)", "(q{}.0)"), ("[|| {}()]", "(q{}[0])"), ("(1, || {}())", "(q{}.1)")])
+                shape, name = r.choice([("[move {}]", "(q{}[0])"), ("(move {}, 1)", "(q{}.0)"), ("[|| {}()]", "(q{}[0])"), ("(1, || {}())", "(q{}.1)"), ("Held {{ f: move {}, k: 1 }}", "(q{}.f)"), ("Held {{ f: || {}(), k: 1 }}", "(q{}.f)")])
                 shape = shape.replace("{}()", f"<{j}|{{}}>")
                 lines.append(f"@{r.choice(['let', 'var'])} q{j} = {shape.format(inner)}")
                 inner = name.format(j)
@@ -125,7 +142,7 @@ class Gen:
             inner = f"<{j}|{inner}>"
         lines.append("var out = 1")
         for _ in range(r.randint(1, 3)):
-            how = r.choice(["deep", "deep", "twice", "reads", "pair", "given", "stops", "may_stop", "once", "map", "each", "each_of", "next", "named", "named_kept", "loop", "taken"])
+            how = r.choice(["deep", "deep", "twice", "reads", "pair", "given", "stops", "may_stop", "once", "map", "each", "each_of", "next", "named", "named_kept", "loop", "taken", "part", "part", "bound", "bound", *["thread"] * 12 * self.on_threads])
             body = self.body(used, [inner], free)
             f = self.closure(body)
             match how:
@@ -173,6 +190,38 @@ class Gen:
                     lines.append("}")
                 case "loop":
                     lines.append(f"for i in 0..{r.randint(1, 3)} {{ {self.mixed('out', f'deep(i, mut {f})')} }}")
+                case "part" | "bound":
+                    whole = r.choice([v for v in used if v[0] in PARTS] or [f"p{i}"])
+                    if whole not in used:
+                        continue
+                    part, taker, pattern = r.choice(PARTS[whole[0]])
+                    name = "w" if how == "bound" else f"{whole}.{part}"
+                    others = [d.format(v=v) for v in used for d in KINDS[v[0]][3] if d.format(v=v) != f"{whole}.{part}"]
+                    writes = [x.format(v=v, c=self.c()) for v in used for x in KINDS[v[0]][2] if not x.startswith("{v} =")]
+                    steps = [self.mixed("k", r.choice(others)) if r.random() < 0.6 else r.choice(writes) for _ in range(r.randint(1, 3))]
+                    steps = [x for x in steps if f"{whole}.{part}" not in x]
+                    if r.random() < 0.4:
+                        steps.insert(r.randint(0, len(steps)), f"let _ = {inner}")
+                    if how == "bound":
+                        lines.append(f"match {whole} {{ {pattern.format(w='w')} => {{")
+                    if how == "bound" and r.random() < 0.7:
+                        does, shows = (x.format(w="w", c=self.c()) for x in CHANGED[taker])
+                        h = 9 + len(lines)
+                        self.bodies[h] = f"{{ {does}; {shows} }}"
+                        lines.append(f"@{r.choice(['let', 'var'])} h = || {self.bodies[h]}")
+                        steps.insert(r.randint(0, len(steps)), r.choice([f"let _ = <{h}|h>", self.mixed("k", f"<{h}|h>")]))
+                        if r.random() < 0.3:
+                            steps.append(self.mixed("k", KINDS[whole[0]][3][0].format(v=whole)))
+                        closure = self.closure(["var k = 1", *steps])
+                        lines.append(self.mixed("out", r.choice([f"deep(1, mut {closure})", f"once_only({closure})", f"twice(mut {closure})"])))
+                    else:
+                        closure = self.closure(["var k = 1", *steps])
+                        lines.append(self.mixed("out", f"{taker}(mut {name}, mut {closure})"))
+                    if how == "bound":
+                        lines.append("} }")
+                case "thread":
+                    whole = self.closure([*body, self.mixed("out", "k")], end="()")
+                    lines.append(r.choice([f"on_another({whole})", f"threads(|mut t| {{ t.start({whole}) }})"]))
                 case "taken":
                     whole = r.choice(used)
                     copied = self.closure(["var k = 1", self.mixed("k", self.digest(whole).replace(whole, "own"))], move=True)
@@ -199,10 +248,10 @@ class Gen:
             helper = ""
         body = "".join(f"    {x}\n" for x in [*lines, *end])
         whole = f"{helper}@noinline\nfn {at}() -> i64 needs Alloc {{\n{body}    out\n}}\n"
-        called = re.sub(r"(?m)^( *)@(let|var) ", r"\1\2 ", re.sub(r"<\d\|([^>]*)>", r"\1()", whole))
+        called = re.sub(r"(?m)^( *)@(let|var) ", r"\1\2 ", re.sub(r"<\d+\|([^>]*)>", r"\1()", whole))
         plain = re.sub(r"(?m)^ *@(let|var) .*\n", "", whole)
-        while re.search(r"<\d\|", plain):
-            plain = re.sub(r"<(\d)\|[^>]*>", lambda m: self.bodies[int(m.group(1))], plain)
+        while re.search(r"<\d+\|", plain):
+            plain = re.sub(r"<(\d+)\|[^>]*>", lambda m: self.bodies[int(m.group(1))], plain)
         return called, plain
 
     def text(self, forms):
@@ -210,7 +259,8 @@ class Gen:
         shown = "".join(f'    Out.println("{{form{i}()}}")\n' for i in forms)
         provide = "    provide Alloc = Heap {}\n" if self.in_heap else ""
         needs = "Out" if provide else "Out, Alloc"
-        return f"{HEAD}{copies}" + "\n".join(forms.values()) + f"\nfn main() needs {needs} {{\n{provide}{shown}}}\n"
+        whole = f"{HEAD}{copies}" + "\n".join(forms.values()) + f"\nfn main() needs {needs} {{\n{provide}{shown}}}\n"
+        return re.sub(r"(needs (?:Out, )?)Alloc", r"\1shared Alloc", whole) if self.on_threads else whole
 
 
 def ran(*args):
@@ -234,27 +284,28 @@ def judge(seed):
     gen = Gen(seed)
     both = {i: gen.form(i) for i in range(FORMS)}
     forms = {i: f[0] for i, f in both.items()}
-    path = KEEP / f"{seed}.dream"
-    while forms:
-        path.write_text(gen.text(forms))
-        code, out, err = ran("check", str(path))
-        if code == 0:
-            break
-        away = refused(path.read_text(), out + err)
-        if not away & set(forms):
-            return seed, f"failed: {(out + err)[:400]}", 0
-        forms = {i: f for i, f in forms.items() if i not in away}
+    path, twin = KEEP / f"{seed}.dream", KEEP / f"{seed}.plain.dream"
+    for at, which in [(path, 0), (twin, 1)]:
+        while forms:
+            at.write_text(gen.text({i: both[i][which] for i in forms}))
+            code, out, err = ran("check", str(at))
+            if code == 0:
+                break
+            away = refused(at.read_text(), out + err)
+            if not away & set(forms):
+                return seed, f"failed: {(out + err)[:400]}", 0
+            forms = {i: f for i, f in forms.items() if i not in away}
     if not forms:
         path.unlink()
+        twin.unlink(missing_ok=True)
         return seed, "refused", 0
+    path.write_text(gen.text(forms))
     said = {}
-    twin = KEEP / f"{seed}.plain.dream"
-    twin.write_text(gen.text({i: both[i][1] for i in forms}))
     code, out, err = ran("run", "--debug", "--no-cache", str(twin))
     if code != 0:
         return seed, f"failed: the twin ends with {code}: {err[:400]}", len(forms)
     said["twin"] = (code, out)
-    for mode in MODES:
+    for mode in MODES[:3] if gen.on_threads else MODES:
         code, out, err = ran("run", mode, "--no-cache", str(path))
         said[mode] = (code, out)
         if code != 0:
