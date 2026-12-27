@@ -46,6 +46,33 @@ fn several_modules() -> Sources {
     modules_in("tests/edit")
 }
 
+fn modules_with_the_same_names(with_macros: bool) -> Sources {
+    let mut all = modules_in("tests/names");
+    if !with_macros {
+        all.retain(|s| !["made.dream", "making.dream"].contains(&&s.0[..]));
+        all.iter_mut().filter(|s| s.0 == "main.dream").for_each(|s| s.1 = s.1.lines().filter(|l| !l.contains("made")).map(|l| format!("{l}\n")).collect());
+    }
+    all.extend(modules_in("tests/names/deep").into_iter().map(|(file, text)| (format!("deep/{file}"), text)));
+    all
+}
+
+fn packages_with_the_same_names() -> Sources {
+    const USES: [(&str, &[&str]); 6] = [("shapes", &[]), ("deep", &["shapes"]), ("hands", &["shapes", "deep"]), ("users", &["shapes", "deep", "hands"]), ("far", &["shapes", "deep", "hands"]), ("middle", &["far"])];
+    let listed = |names: &[&str], at: &str| names.iter().map(|n| format!("{n} = {{ path = \"{at}{n}\" }}\n")).collect::<String>();
+    let mut sources: Sources = vec![];
+    for (file, text) in modules_with_the_same_names(false) {
+        let package = file.split(['/', '.']).next().unwrap();
+        sources.push(if package == "main" { (file, text) } else { (format!("{package}/src/{file}"), text) });
+    }
+    for (name, uses) in USES {
+        let public = if name == "deep" { "public = [\"deep.shapes\"]\n" } else { "" };
+        sources.push((format!("{name}/dream.toml"), format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n{public}\n[dependencies]\n{}", listed(uses, "../"))));
+    }
+    let all: Vec<&str> = USES.iter().map(|u| u.0).collect();
+    sources.push(("dream.toml".into(), format!("[dependencies]\n{}", listed(&all, ""))));
+    sources
+}
+
 fn a_program_with_packages() -> Sources {
     let (main, modules): (Sources, Sources) = several_modules().into_iter().partition(|s| s.0 == "main.dream");
     let mut sources = main;
@@ -416,6 +443,61 @@ fn edit_items(r: &mut Rng, sources: &mut Sources) {
     }
 }
 
+fn with_one_more_parameter(text: &str, name: &str, param: &str) -> String {
+    let mut out = text.to_owned();
+    let places = words(text);
+    for (lo, hi) in places.into_iter().rev().filter(|(lo, hi)| text[*lo..*hi] == *name && text[*hi..].starts_with('(')) {
+        let mut open = 0;
+        let end = text[hi..].char_indices().find(|(_, c)| {
+            open += (*c == '(') as i32 - (*c == ')') as i32;
+            open == 0
+        });
+        let Some((end, _)) = end else { continue };
+        let more = if text[..lo].ends_with("fn ") { param } else { "7" };
+        out.insert_str(hi + end, &format!("{}{more}", if end == 1 { "" } else { ", " }));
+    }
+    out
+}
+
+fn edit_names(r: &mut Rng, sources: &mut Sources) {
+    let file = r.below(sources.len());
+    let text = sources[file].1.clone();
+    let everywhere: Vec<String> = sources.iter().flat_map(|s| declared_names(&s.1)).map(str::to_owned).collect();
+    let here = declared_names(&text);
+    match r.below(12) {
+        0..3 if !everywhere.is_empty() => {
+            let name = &everywhere[r.below(everywhere.len())];
+            let n = r.below(9);
+            sources[file].1 = match r.below(3) {
+                0 => format!("{text}\npub fn {name}(n: u32) -> u32 {{ n ^ {n} }}\n"),
+                1 => format!("{text}\npub const {name}: u32 = {n}\n"),
+                _ => format!("{text}\nfn uses_{name}_{n}() -> u32 {{\n    let {name} = {n}u32\n    {name}\n}}\n"),
+            };
+        }
+        3 | 4 if !everywhere.is_empty() => {
+            let name = &everywhere[r.below(everywhere.len())];
+            let param = format!("extra_{}: u32", r.below(1000));
+            sources.iter_mut().for_each(|s| s.1 = with_one_more_parameter(&s.1, name, &param));
+        }
+        5 | 6 => sources[file].1 = edit_body(r, &text),
+        7 if !here.is_empty() && !everywhere.is_empty() => {
+            let (from, to) = (here[r.below(here.len())], &everywhere[r.below(everywhere.len())]);
+            let places: Vec<_> = words(&text).into_iter().filter(|(lo, hi)| text[*lo..*hi] == *from).collect();
+            let (lo, hi) = places[r.below(places.len())];
+            sources[file].1 = if r.chance(40) { with_word(&text, from, to) } else { format!("{}{to}{}", &text[..lo], &text[hi..]) };
+        }
+        8 => sources[file].1 = edit_signature(r, &text),
+        9 if !everywhere.is_empty() => {
+            let from = &sources[r.below(sources.len())].0;
+            let name = &everywhere[r.below(everywhere.len())];
+            let alias = if r.chance(40) { format!(" as {}", everywhere[r.below(everywhere.len())]) } else { String::new() };
+            let first = if r.chance(30) { "pub use" } else { "use" };
+            sources[file].1 = format!("{first} {}.{name}{alias}\n{text}", module_of(from));
+        }
+        _ => edit_items(r, sources),
+    }
+}
+
 fn module_of(file: &str) -> String {
     file.trim_end_matches(".dream").replace('/', ".")
 }
@@ -761,6 +843,46 @@ fn builds_after_edits_of_packages_equal_clean_builds() {
     };
     let quick = campaign("edits-packages-items", 24, 12, &ITEM_MODES, in_modules, |_| a_program_with_packages());
     assert!(quick > 0.5, "{quick}");
+}
+
+#[test]
+fn builds_after_edits_of_names_that_several_modules_have_equal_clean_builds() {
+    let quick = campaign("edits-names", 24, 16, &ITEM_MODES, edit_names, |i| modules_with_the_same_names(i % 3 == 0));
+    assert!(quick > 0.4, "{quick}");
+    let in_modules = |r: &mut Rng, sources: &mut Sources| {
+        let (mut modules, others): (Sources, Sources) = std::mem::take(sources).into_iter().partition(|s| s.0.ends_with(".dream"));
+        edit_names(r, &mut modules);
+        modules.extend(others);
+        *sources = modules;
+    };
+    campaign("edits-names-packages", 16, 12, &ITEM_MODES, in_modules, |_| packages_with_the_same_names());
+}
+
+#[test]
+fn a_name_that_other_modules_have_too_is_looked_for_only_where_it_can_be_meant() {
+    let of_modules = |sources: Sources, name: &str| {
+        let dir = fresh(name);
+        save(&dir, &sources);
+        let check = || {
+            let out = command(&COMPILER, &dir, &["check", "--time", "main.dream"]).output().unwrap();
+            let said = String::from_utf8(out.stderr).unwrap();
+            assert!(out.status.success(), "{said}");
+            said.lines().filter(|l| l.starts_with("check ")).filter_map(|l| l.split(" bodies").next()?.split_whitespace().last()?.parse::<usize>().ok()).sum::<usize>()
+        };
+        let all = check();
+        wait_for_new_states(&dir);
+        let edited: Sources = sources.iter().map(|(file, text)| {
+            let text = if file.ends_with("users.dream") { text.replace("most(area: u32, more: u32)", "most(area: u32, more: u32, grow: u32)") } else { text.replace("most(1, 2)", "most(1, 2, 3)") };
+            (file.clone(), text)
+        }).collect();
+        assert_eq!(edited.iter().zip(&sources).filter(|(a, b)| a != b).count(), 2);
+        save(&dir, &edited);
+        let again = check();
+        remove(&dir);
+        assert!(all > 15 && again == 2, "{name}: {all} bodies at first, {again} after the edit");
+    };
+    of_modules(modules_with_the_same_names(true), "names-looked-for");
+    of_modules(packages_with_the_same_names(), "names-looked-for-in-packages");
 }
 
 #[test]

@@ -1,0 +1,8 @@
+use making.{doubled, limits}
+
+limits! {}
+
+pub fn grow(n: u32) -> u32 {
+    let area = n +% 1
+    area +% doubled! { area }
+}

@@ -1,0 +1,12 @@
+use shapes.{grow, MOST}
+
+pub macro doubled(input: Tokens) -> Code {
+    quote { (grow($input) +% grow($input)) }
+}
+
+pub macro limits(input: Tokens) -> Code {
+    quote {
+        fn limit() -> u32 { MOST }
+        pub fn more() -> u32 { grow(limit()) }
+    }
+}

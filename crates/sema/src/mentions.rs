@@ -1,7 +1,7 @@
-use crate::Known;
+use crate::{Known, PROOF};
 use dream_ast::token::TokenKind;
 use dream_ast::{Ast, Sheet, FnFlavor, ItemId, ItemKind, UseTree};
-use dream_base::{FxHashSet, Symbol, sym};
+use dream_base::{BitSet, FxHashMap, FxHashSet, SourceMap, Symbol, sym};
 use dream_thir::{DefId, DefKind};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -13,15 +13,27 @@ pub struct Mention {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct By(u32);
 impl By {
-    pub const STRAY: u32 = u32::MAX >> 1;
+    const STRAY: u32 = 1 << 29;
     fn new(node: u32, in_header: bool) -> By {
-        By(node << 1 | in_header as u32)
+        By(node << 2 | in_header as u32)
+    }
+    fn stray(ast: u32) -> By {
+        By::new(By::STRAY | ast, true)
+    }
+    fn written_by(self, elsewhere: bool) -> By {
+        By(self.0 | (elsewhere as u32) << 1)
     }
     pub fn node(self) -> u32 {
-        self.0 >> 1
+        self.0 >> 2
+    }
+    pub fn strays_in(self) -> Option<u32> {
+        (self.node() & By::STRAY != 0).then_some(self.node() & !By::STRAY)
     }
     pub fn in_header(self) -> bool {
         self.0 & 1 != 0
+    }
+    fn is_named_elsewhere(self) -> bool {
+        self.0 & 2 != 0
     }
 }
 
@@ -43,10 +55,56 @@ pub struct Mentions {
     pub nodes: Vec<Node>,
     pub of_c: Vec<(u32, ItemId, u32)>,
     pub hiding: Vec<u32>,
+    renamed: Vec<(Symbol, Symbol)>,
+    used: Vec<(Symbol, u32)>,
+    handed_on: FxHashSet<Symbol>,
+    pub introduced: Introduced,
+}
+
+#[derive(Clone, Default)]
+pub struct Introduced {
+    types: FxHashSet<Symbol>,
+    aliases: FxHashSet<Symbol>,
+    traits: FxHashMap<Symbol, Vec<Symbol>>,
+}
+impl Introduced {
+    pub fn add(&mut self, a: &Ast, item: ItemId) {
+        let it = &a.items[item];
+        match it.kind {
+            ItemKind::Struct { .. } | ItemKind::Enum { .. } | ItemKind::TypeAlias { .. } => _ = self.types.insert(plain(it.name.sym)),
+            ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } => {
+                let methods = a.item_lists[items].iter().map(|m| plain(a.items[*m].name.sym));
+                self.traits.entry(plain(it.name.sym)).or_default().extend(methods);
+            }
+            ItemKind::Use(u) => {
+                let mut all = vec![];
+                aliases(a, &u, &mut all);
+                self.aliases.extend(all);
+            }
+            ItemKind::Foreign { items, .. } => a.item_lists[items].iter().for_each(|i| self.add(a, *i)),
+            _ => {}
+        }
+    }
+    pub fn has_type(&self, s: Symbol) -> bool {
+        self.types.contains(&s)
+    }
+    pub fn has_alias(&self, s: Symbol) -> bool {
+        self.aliases.contains(&s)
+    }
+    pub fn methods_of(&self, of: Symbol) -> Option<&[Symbol]> {
+        self.traits.get(&of).map(|m| &m[..])
+    }
 }
 
 pub fn plain(name: Symbol) -> Symbol {
     name.as_str().split_once('#').map_or(name, |(base, _)| Symbol::intern(base))
+}
+
+fn is_named_elsewhere(name: Symbol) -> bool {
+    name.as_str().split_once('#').is_some_and(|(_, home)| {
+        let first = home.trim_start_matches(|c: char| !c.is_alphanumeric()).split('.').next().unwrap_or(home);
+        first != "std" && !first.starts_with(|c: char| c.is_ascii_digit())
+    })
 }
 
 fn expands(a: &Ast, item: ItemId) -> bool {
@@ -62,7 +120,7 @@ fn is_group(kind: &ItemKind) -> bool {
 impl Mentions {
     fn add(&mut self, a: &Ast, index: u32, def: impl Fn(ItemId) -> Option<DefId>) {
         let first = self.nodes.len() as u32;
-        let mut by: Vec<By> = vec![By::new(By::STRAY, true); a.tokens.len()];
+        let mut by: Vec<By> = vec![By::stray(index); a.tokens.len()];
         let mut items: Vec<ItemId> = a.items.iter_enumerated().filter(|(_, i)| !i.tokens.is_empty() && !matches!(i.kind, ItemKind::MacroCall { .. } | ItemKind::Error)).map(|(id, _)| id).collect();
         let is_foreign = |i: ItemId| matches!(a.items[i].kind, ItemKind::Foreign { .. });
         items.sort_by_key(|i| (a.items[*i].tokens.start, std::cmp::Reverse(a.items[*i].tokens.end), !is_foreign(*i)));
@@ -103,13 +161,106 @@ impl Mentions {
                 self.nodes[*member as usize].outer = group;
             }
         }
+        self.nodes[first as usize..].iter().filter(|n| n.outer == u32::MAX).for_each(|n| self.introduced.add(a, n.item));
         self.hiding.extend((first..self.nodes.len() as u32).filter(|n| self.nodes[*n as usize].hides));
-        self.all.extend(a.tokens.iter().zip(by).filter(|(t, _)| t.kind.can_be_a_name()).map(|(t, by)| Mention { name: plain(t.sym()), by }));
+        self.all.extend(a.tokens.iter().zip(by).filter(|(t, _)| t.kind.can_be_a_name()).map(|(t, by)| Mention { name: plain(t.sym()), by: by.written_by(is_named_elsewhere(t.sym())) }));
+        let is_of_std = |u: &UseTree| a.idents[u.path].first().is_some_and(|first| first.sym.as_str() == "std");
+        for (item, u) in a.items.iter().filter_map(|i| if let ItemKind::Use(u) = i.kind { Some((i, u)) } else { None }).filter(|(_, u)| !is_of_std(u)) {
+            let named = names_of_use(a, u, &mut self.renamed);
+            self.used.extend(named.iter().map(|n| (*n, index)));
+            self.handed_on.extend(named.into_iter().filter(|_| item.is_pub));
+        }
     }
 
     pub fn of(&self, name: Symbol) -> impl Iterator<Item = By> + '_ {
         let first = self.all.partition_point(|m| m.name < name);
         self.all[first..].iter().take_while(move |m| m.name == name).map(|m| m.by)
+    }
+
+    pub fn ast_of(&self, by: By) -> u32 {
+        by.strays_in().unwrap_or_else(|| self.nodes[by.node() as usize].ast)
+    }
+
+    fn sees(&self, module: &str, asts: &[Sheet], sm: &SourceMap) -> BitSet {
+        let packages = &sm.packages;
+        let (root, below) = module.split_once('.').unwrap_or((module, ""));
+        let mut way: Vec<Symbol> = below.split('.').rev().filter(|part| !part.is_empty()).map(Symbol::intern).collect();
+        let last = way.first().copied();
+        match packages.number_of(module) {
+            Some(n) => way.extend(packages.names_for(n, root).map(Symbol::intern)),
+            None => way.push(Symbol::intern(root)),
+        }
+        let is_handed_on = way.iter().any(|n| self.handed_on.contains(n));
+        let mut has_way = BitSet::new(asts.len());
+        for name in &way {
+            let first = self.used.partition_point(|u| u.0 < *name);
+            self.used[first..].iter().take_while(|u| u.0 == *name).for_each(|u| _ = has_way.insert(u.1 as usize));
+        }
+        let mut seen = BitSet::new(asts.len());
+        let of_module = packages.number_of(module).map(|n| n as u32);
+        for (i, home) in asts.iter().map(|a| module_of(a, sm)).enumerate() {
+            let of_home = packages.number_of(home).map(|n| n as u32);
+            if of_home.is_some() && of_module.is_none() || !sm.worlds.sees(of_home, of_module) {
+                has_way.remove(i);
+                continue;
+            }
+            if home == module {
+                seen.insert(i);
+            }
+            if is_handed_on || module.strip_prefix(home).is_some_and(|rest| rest.starts_with('.')) {
+                has_way.insert(i);
+            }
+        }
+        let mut names = last.map_or(way, |last| vec![last]);
+        let mut done = 0;
+        while let Some(name) = names.get(done).copied() {
+            done += 1;
+            self.of(name).map(|by| self.ast_of(by) as usize).filter(|ast| has_way.contains(*ast)).for_each(|ast| _ = seen.insert(ast));
+            let others: Vec<Symbol> = self.renamed.iter().filter(|r| r.0 == name && !names.contains(&r.1)).map(|r| r.1).collect();
+            names.extend(others);
+        }
+        seen
+    }
+}
+
+fn module_of<'s>(a: &Sheet, sm: &'s SourceMap) -> &'s str {
+    let name = if a.file().is_none() { "main" } else { &sm.file(a.file()).module[..] };
+    name.strip_suffix(PROOF).unwrap_or(name)
+}
+
+fn names_of_use(a: &Ast, u: UseTree, renamed: &mut Vec<(Symbol, Symbol)>) -> Vec<Symbol> {
+    let mut names: Vec<Symbol> = a.idents[u.path].iter().map(|i| plain(i.sym)).collect();
+    if u.braced {
+        a.uses[u.children].iter().for_each(|c| names.extend(names_of_use(a, *c, renamed)));
+        return names;
+    }
+    let alias = plain(u.alias.sym);
+    renamed.extend(names.last().filter(|last| **last != alias && alias != sym::SELF_VALUE).map(|last| (*last, alias)));
+    names.push(alias);
+    names
+}
+
+pub struct Sight<'a> {
+    mentions: &'a Mentions,
+    asts: &'a [Sheet],
+    sm: &'a SourceMap,
+    of: FxHashMap<&'a str, BitSet>,
+}
+impl<'a> Sight<'a> {
+    pub fn new(mentions: &'a Mentions, asts: &'a [Sheet], sm: &'a SourceMap) -> Sight<'a> {
+        Sight { mentions, asts, sm, of: FxHashMap::default() }
+    }
+    pub fn module_of(&self, ast: usize, item: ItemId) -> Option<&'a str> {
+        let a = &self.asts[ast];
+        let is_known_by_name = matches!(a.items[item].kind, ItemKind::Fn(f) if f.flavor == FnFlavor::Macro);
+        (!is_known_by_name).then(|| module_of(a, self.sm))
+    }
+    pub fn users(&mut self, name: Symbol, declared_in: Option<&'a str>) -> Vec<By> {
+        let Sight { mentions, asts, sm, of } = self;
+        let all = mentions.of(name);
+        let Some(module) = declared_in else { return all.collect() };
+        let seen = of.entry(module).or_insert_with(|| mentions.sees(module, asts, sm));
+        all.filter(|by| by.is_named_elsewhere() || seen.contains(mentions.ast_of(*by) as usize)).collect()
     }
 }
 
@@ -132,13 +283,18 @@ impl Known {
         }
         all.all.sort_unstable();
         all.all.dedup();
+        all.used.sort_unstable();
+        all.used.dedup();
         s.mentions = all;
     }
 
-    pub(crate) fn users(&self, d: DefId, is_as_it_was: bool) -> Option<Vec<DefId>> {
+    pub(crate) fn users(&self, sight: &mut Sight, d: DefId, is_as_it_was: bool) -> Option<Vec<DefId>> {
         let m = &self.0.mentions;
         let mut users = FxHashSet::default();
-        for by in m.of(plain(self.0.p.defs[d].name)) {
+        let (p, src) = (&self.0.p, self.0.src[d]);
+        let is_of_module = p.defs[p.defs[d].parent].kind == DefKind::Module && src.item.is_some();
+        let declared_in = if is_of_module { sight.module_of(src.ast as usize, src.item) } else { None };
+        for by in sight.users(plain(self.0.p.defs[d].name), declared_in) {
             let n = m.nodes.get(by.node() as usize)?;
             if n.def.is_none() {
                 if n.nests {

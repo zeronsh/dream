@@ -1,0 +1,3 @@
+pub fn grow(n: u32) -> u32 { shapes.grow(n) +% 5 }
+
+pub fn most() -> u32 { shapes.MOST }

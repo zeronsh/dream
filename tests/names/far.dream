@@ -1,0 +1,6 @@
+use hands
+use hands.inner as innermost
+
+pub fn away(n: u32) -> u32 { hands.inner.grow(n) }
+
+pub fn farther(n: u32) -> u32 { innermost.area(n) +% hands.whole.MOST }

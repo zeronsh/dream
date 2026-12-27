@@ -1,6 +1,6 @@
 use crate::collect::{Collector, Owned, PROOF, blocks_with_items};
 use crate::cx::*;
-use crate::mentions::{By, aliases, plain};
+use crate::mentions::{By, Introduced, Sight, aliases, plain};
 use crate::uses::Uses;
 use crate::{Known, Noted, body};
 use dream_ast::{Ast, Sheet, ItemId, ItemKind, TokenKind};
@@ -54,101 +54,100 @@ fn is_inherent(kind: ItemKind) -> bool {
 struct Spread<'a> {
     s: &'a State,
     asts: &'a [Sheet],
+    sight: Sight<'a>,
     node_of: FxHashMap<(u32, ItemId), u32>,
     inside: FxHashMap<u32, Vec<u32>>,
-    types: FxHashSet<Symbol>,
-    aliases: FxHashSet<Symbol>,
-    traits: FxHashMap<Symbol, Vec<Symbol>>,
-    names: FxHashSet<Symbol>,
+    fresh: Introduced,
+    names: FxHashSet<(Symbol, Option<&'a str>)>,
     members: FxHashSet<Symbol>,
-    work: Vec<(Symbol, bool)>,
+    work: Vec<Lost<'a>>,
     fates: Vec<Fate>,
     again: FxHashSet<DefId>,
-    strayed: bool,
+    strayed: FxHashSet<u32>,
     failed: bool,
 }
 
+struct Lost<'a> {
+    name: Symbol,
+    module: Option<&'a str>,
+    is_member: bool,
+}
+
 impl<'a> Spread<'a> {
-    fn new(s: &'a State, asts: &'a [Sheet]) -> Spread<'a> {
+    fn new(s: &'a State, asts: &'a [Sheet], sm: &'a SourceMap) -> Spread<'a> {
         let nodes = &s.mentions.nodes;
         let mut out = Spread {
             s,
             asts,
+            sight: Sight::new(&s.mentions, asts, sm),
             node_of: nodes.iter().enumerate().map(|(i, n)| ((n.ast, n.item), i as u32)).chain(s.mentions.of_c.iter().map(|(ast, item, node)| ((*ast, *item), *node))).collect(),
             inside: FxHashMap::default(),
-            types: FxHashSet::default(),
-            aliases: FxHashSet::default(),
-            traits: FxHashMap::default(),
+            fresh: Introduced::default(),
             names: FxHashSet::default(),
             members: FxHashSet::default(),
             work: vec![],
             fates: vec![Fate::Kept; nodes.len()],
             again: FxHashSet::default(),
-            strayed: false,
+            strayed: FxHashSet::default(),
             failed: false,
         };
         for (i, n) in nodes.iter().enumerate() {
             if n.outer != u32::MAX {
                 out.inside.entry(n.outer).or_default().push(i as u32);
-            } else {
-                out.introduce(&asts[n.ast as usize], n.item);
             }
         }
         out
     }
-    fn introduce(&mut self, a: &Ast, item: ItemId) {
-        let it = &a.items[item];
-        match it.kind {
-            ItemKind::Struct { .. } | ItemKind::Enum { .. } | ItemKind::TypeAlias { .. } => _ = self.types.insert(plain(it.name.sym)),
-            ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } => {
-                let methods = a.item_lists[items].iter().map(|m| plain(a.items[*m].name.sym));
-                self.traits.entry(plain(it.name.sym)).or_default().extend(methods);
-            }
-            ItemKind::Use(u) => {
-                let mut all = vec![];
-                aliases(a, &u, &mut all);
-                self.aliases.extend(all);
-            }
-            ItemKind::Foreign { items, .. } => a.item_lists[items].iter().for_each(|i| self.introduce(a, *i)),
-            _ => {}
-        }
+    fn introduced(&self) -> [&Introduced; 2] {
+        [&self.s.mentions.introduced, &self.fresh]
+    }
+    fn is_trait(&self, s: Symbol) -> bool {
+        self.introduced().iter().any(|i| i.methods_of(s).is_some())
     }
     fn name(&mut self, s: Symbol) {
         let s = plain(s);
-        if self.names.insert(s) {
-            self.work.push((s, true));
+        if self.names.insert((s, None)) {
+            self.work.push(Lost { name: s, module: None, is_member: false });
+        }
+    }
+    fn name_in(&mut self, ast: usize, item: ItemId, s: Symbol) {
+        let Some(module) = self.sight.module_of(ast, item) else { return self.name(s) };
+        let s = plain(s);
+        if !self.names.contains(&(s, None)) && self.names.insert((s, Some(module))) {
+            self.work.push(Lost { name: s, module: Some(module), is_member: false });
         }
     }
     fn member(&mut self, s: Symbol) {
         let s = plain(s);
-        if self.members.insert(s) && !self.names.contains(&s) {
-            self.work.push((s, false));
+        if self.members.insert(s) && !self.names.contains(&(s, None)) {
+            self.work.push(Lost { name: s, module: None, is_member: true });
         }
     }
 
-    fn declare(&mut self, a: &Ast, item: ItemId, is_member: bool) {
+    fn declare(&mut self, ast: usize, item: ItemId, is_member: bool) {
+        let a = &self.asts[ast];
         let it = a.items[item];
         match it.kind {
             ItemKind::Use(u) => {
                 let mut all = vec![];
                 aliases(a, &u, &mut all);
-                all.into_iter().for_each(|s| self.name(s));
+                all.into_iter().for_each(|s| self.name_in(ast, item, s));
             }
             ItemKind::Fn(_) if is_member => self.member(it.name.sym),
             ItemKind::Impl { of, items, .. } => {
                 if of.is_some() {
                     return self.implemented(a, item);
                 }
-                a.item_lists[items].iter().for_each(|m| self.declare(a, *m, true));
+                a.item_lists[items].iter().for_each(|m| self.declare(ast, *m, true));
             }
             ItemKind::Enum { variants, .. } => {
-                self.name(it.name.sym);
+                self.name_in(ast, item, it.name.sym);
                 a.variants[variants].iter().for_each(|v| self.member(v.name.sym));
             }
-            ItemKind::Foreign { items, .. } => a.item_lists[items].iter().for_each(|i| self.declare(a, *i, false)),
+            ItemKind::Foreign { items, .. } => a.item_lists[items].iter().for_each(|i| self.declare(ast, *i, false)),
             ItemKind::Test { .. } | ItemKind::Error => {}
             ItemKind::MacroCall { .. } => self.failed = true,
-            _ => self.name(it.name.sym),
+            _ => self.name_in(ast, item, it.name.sym),
         }
     }
 
@@ -157,17 +156,18 @@ impl<'a> Spread<'a> {
         let end = tokens.iter().position(|t| matches!(t.kind, TokenKind::LBrace | TokenKind::KwWhere)).unwrap_or(tokens.len());
         let middle = tokens[..end].iter().position(|t| t.kind == TokenKind::KwFor).unwrap_or(0);
         let names = |part: &[dream_ast::token::Token]| -> Vec<Symbol> { part.iter().filter(|t| t.kind.can_be_a_name()).map(|t| plain(t.sym())).collect() };
-        let of: Vec<Symbol> = names(&tokens[..middle]).into_iter().filter(|s| !self.traits.contains_key(s)).collect();
+        let of: Vec<Symbol> = names(&tokens[..middle]).into_iter().filter(|s| !self.is_trait(*s)).collect();
         for part in [names(&tokens[middle..end]), of] {
-            let types: Vec<Symbol> = part.into_iter().filter(|s| self.types.contains(s)).collect();
+            let types: Vec<Symbol> = part.into_iter().filter(|s| self.introduced().iter().any(|i| i.has_type(*s))).collect();
             if !types.is_empty() {
                 return types.into_iter().for_each(|s| self.name(s));
             }
         }
-        let traits: Vec<Symbol> = names(&tokens[..middle]).into_iter().filter(|s| self.traits.contains_key(s)).collect();
+        let traits: Vec<Symbol> = names(&tokens[..middle]).into_iter().filter(|s| self.is_trait(*s)).collect();
         for t in &traits {
             self.name(*t);
-            self.traits[t].clone().into_iter().for_each(|m| self.member(m));
+            let methods = self.introduced().iter().filter_map(|i| i.methods_of(*t)).collect::<Vec<_>>().concat();
+            methods.into_iter().for_each(|m| self.member(m));
         }
         if !traits.is_empty() {
             return;
@@ -179,7 +179,7 @@ impl<'a> Spread<'a> {
     }
 
     fn is_known(&self, s: Symbol) -> bool {
-        crate::types::primitive(s).is_some() || self.aliases.contains(&s) || self.s.p.defs.iter().any(|d| d.name == s)
+        crate::types::primitive(s).is_some() || self.introduced().iter().any(|i| i.has_alias(s)) || self.s.p.defs.iter().any(|d| d.name == s)
     }
 
     fn check_again(&mut self, i: u32) {
@@ -196,7 +196,6 @@ impl<'a> Spread<'a> {
             return;
         }
         let n = self.s.mentions.nodes[i as usize];
-        let a = &self.asts[n.ast as usize];
         if n.outer != u32::MAX {
             let outer = self.s.mentions.nodes[n.outer as usize];
             if !is_inherent(self.asts[outer.ast as usize].items[outer.item].kind) {
@@ -207,15 +206,16 @@ impl<'a> Spread<'a> {
             }
         }
         self.fates[i as usize] = Fate::Gone;
-        self.declare(a, n.item, n.outer != u32::MAX);
+        self.declare(n.ast as usize, n.item, n.outer != u32::MAX);
         for m in self.inside.get(&i).cloned().unwrap_or_default() {
             self.fates[m as usize] = Fate::Gone;
         }
     }
     fn on(&mut self, by: By, is_name: bool) {
-        if by.node() == By::STRAY {
-            if !std::mem::replace(&mut self.strayed, true) {
-                self.s.mentions.hiding.iter().for_each(|i| self.lose(*i));
+        if let Some(ast) = by.strays_in() {
+            if self.strayed.insert(ast) {
+                let mentions = &self.s.mentions;
+                mentions.hiding.iter().filter(|i| mentions.nodes[**i as usize].ast == ast).for_each(|i| self.lose(*i));
             }
             return;
         }
@@ -267,7 +267,7 @@ impl<'a> Spread<'a> {
             }
         }
         for (ast, item, _) in &fresh {
-            self.introduce(&self.asts[*ast], *item);
+            self.fresh.add(&self.asts[*ast], *item);
         }
         for i in 0..self.fates.len() {
             let n = self.s.mentions.nodes[i];
@@ -276,7 +276,7 @@ impl<'a> Spread<'a> {
             }
         }
         for (ast, item, is_member) in fresh {
-            self.declare(&self.asts[ast], item, is_member);
+            self.declare(ast, item, is_member);
         }
     }
 
@@ -295,9 +295,8 @@ impl<'a> Spread<'a> {
     }
 
     fn run(&mut self) {
-        while let Some((name, is_name)) = self.work.pop() {
-            let users: Vec<By> = self.s.mentions.of(name).collect();
-            users.into_iter().for_each(|by| self.on(by, is_name));
+        while let Some(lost) = self.work.pop() {
+            self.sight.users(lost.name, lost.module).into_iter().for_each(|by| self.on(by, !lost.is_member));
         }
     }
 
@@ -654,7 +653,7 @@ impl Known {
         if self.has_length(noted.bodies.iter().map(|b| b.0).chain(left_out.iter().copied())) {
             return None;
         }
-        let mut spread = Spread::new(&self.0, asts);
+        let mut spread = Spread::new(&self.0, asts, sm);
         spread.start(shape, first_file);
         spread.compare_modules(asts[first_file..first_file + shape.len()].iter().filter(|a| a.file.0.is_some()).map(|a| &sm.file(a.file.0).module[..]).map(|m| m.strip_suffix(PROOF).unwrap_or(m)), first);
         noted.headers.iter().map(|h| h.0).filter(|d| d.is_some()).chain(left_out.iter().copied()).filter_map(|d| spread.written_again(d)).collect::<Vec<_>>().into_iter().for_each(|i| spread.lose(i));

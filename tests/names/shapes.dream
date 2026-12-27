@@ -1,0 +1,23 @@
+pub struct Size {
+    pub w: u32
+    pub h: u32
+}
+
+impl Size {
+    pub fn area(self) -> u32 { self.w *% self.h }
+}
+
+pub const MOST: u32 = 8
+
+pub enum Kind {
+    Small
+    Large
+}
+
+pub fn grow(n: u32) -> u32 { n +% 1 }
+
+pub fn area(s: Size) -> u32 { s.area() }
+
+pub fn kind(n: u32) -> Kind {
+    if n > MOST { Large } else { Small }
+}

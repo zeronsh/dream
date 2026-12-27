@@ -1,0 +1,22 @@
+use deep
+use hands
+use hands.inner
+use hands.inner.{MOST as LIMIT}
+use shapes
+
+pub fn all(n: u32) -> u32 {
+    hands.more(n) +% inner.grow(n) +% deep.shapes.area(n) +% deep.grow(n) +% LIMIT
+}
+
+pub fn told(n: u32) -> bool {
+    hands.is_large(shapes.kind(hands.inner.area(n)))
+}
+
+pub fn grow(grow: u32) -> u32 {
+    let area = grow +% 1
+    area +% shapes.grow(area)
+}
+
+pub fn most(area: u32, more: u32) -> u32 {
+    if area > more { area } else { more }
+}

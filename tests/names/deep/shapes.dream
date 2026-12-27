@@ -1,0 +1,8 @@
+use shapes as flat
+use shapes.Size
+
+pub const MOST: u32 = 9
+
+pub fn grow(n: u32) -> u32 { flat.grow(n) +% 1 }
+
+pub fn area(n: u32) -> u32 { flat.area(Size { w: n, h: MOST }) }

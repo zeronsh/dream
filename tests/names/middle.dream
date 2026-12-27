@@ -1,0 +1,3 @@
+use far as distant
+
+pub fn passed(n: u32) -> u32 { distant.away(n) +% distant.farther(n) }

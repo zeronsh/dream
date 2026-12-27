@@ -214,6 +214,11 @@ impl Packages {
     pub fn member_of(&self, module: &str) -> Option<&Member> {
         self.number_of(module).map(|i| &self.members[i])
     }
+    pub fn names_for<'t>(&'t self, member: usize, module: &'t str) -> impl Iterator<Item = &'t str> {
+        let m = &self.members[member];
+        let uses = self.uses.iter().chain(self.members.iter().flat_map(|m| &m.uses));
+        uses.filter(move |u| u.1 as usize == member).map(|u| &u.0[..]).chain([&m.name[..], &m.global[..], module.split(OF_PROGRAM).next().unwrap_or(module)])
+    }
     pub fn files_of(&self, module: &str) -> &Package {
         self.member_of(module).map_or(&self.own, |m| &m.files)
     }

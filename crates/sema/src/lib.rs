@@ -196,7 +196,7 @@ impl Known {
         if self.has_length(left_out.iter().copied()) {
             return None;
         }
-        let bodies = &signatures::with_users(self, bodies, left_out)?;
+        let bodies = &signatures::with_users(self, asts, sm, bodies, left_out)?;
         if self.lengths_in(asts, sm, |ast| bodies.iter().map(|r| self.0.src[r.def]).filter(move |s| s.ast == ast).map(|s| s.item)).next().is_some() {
             return None;
         }

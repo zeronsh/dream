@@ -1,0 +1,7 @@
+pub use shapes.{grow as more, Kind}
+pub use deep.shapes as inner
+pub use shapes as whole
+
+pub fn grow(n: u32) -> u32 { more(n) }
+
+pub fn is_large(k: Kind) -> bool { k is Large }
