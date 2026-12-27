@@ -1,8 +1,8 @@
 use crate::shared::{FnInfo, Several, Shared};
 use crate::visit::children;
 use dream_sema::resolve;
-use dream_base::{FxHashMap, FxHashSet, Hash128, List, Pool, Slots, StableHasher, Symbol, par::par_map};
-use dream_thir::reads::{Read, Reads, What, note, replay, separately, tracked};
+use dream_base::{BitSet, FxHashMap, FxHashSet, Hash128, List, Pool, Slots, StableHasher, Symbol, par::par_map};
+use dream_thir::reads::{Read, Reads, What, note, separately, tracked};
 use dream_thir::*;
 use std::borrow::Cow;
 use std::sync::OnceLock;
@@ -108,6 +108,7 @@ pub struct Key {
     pub of_course: Hash128,
     pub mentions: Vec<DefId>,
     pub node: Node,
+    pub leads_there: bool,
 }
 type Shape = (Hash128, Vec<DefId>);
 
@@ -371,6 +372,18 @@ impl Within<'_, '_> {
         }
         *known - 1
     }
+    fn what_leads(&self, there: &FxHashSet<DefId>) -> BitSet {
+        let mut from: Vec<Vec<u32>> = vec![vec![]; self.nodes.len()];
+        self.to.iter().enumerate().for_each(|(i, to)| to.iter().for_each(|m| from[*m as usize].push(i as u32)));
+        let mut found = BitSet::new(self.nodes.len());
+        let mut open: Vec<u32> = (0..self.nodes.len() as u32).filter(|i| there.contains(&self.nodes[*i as usize].0.0)).collect();
+        while let Some(i) = open.pop() {
+            if found.insert(i as usize) {
+                open.extend(&from[i as usize]);
+            }
+        }
+        found
+    }
     fn whatever_others_implement(&self, belonging: &FxHashMap<DefId, Vec<DefId>>) -> Vec<Vec<u32>> {
         let tells = |d: DefId| d != OF_USERS_FOR_STD && self.sh.p.defs[d].kind != DefKind::Module;
         let to = |i: usize| {
@@ -494,42 +507,12 @@ impl Settled {
 
 pub fn rest_on(p: &Program, defs: impl Iterator<Item = DefId>, on: &FxHashSet<DefId>) -> FxHashSet<DefId> {
     let sh = Shared::new(p);
-    let known = Mentions::new(&sh);
-    defs.filter(|d| known.lead_to(*d, on)).collect()
+    let defs: Vec<DefId> = defs.collect();
+    let (keys, _) = keys(&Several::around(&sh), &defs, 0, false, on);
+    defs.into_iter().zip(keys).filter(|(_, key)| key.leads_there).map(|(d, _)| d).collect()
 }
 
-pub struct Mentions<'a, 'p> {
-    k: Keys<'a, 'p>,
-    of: Slots<(Vec<DefId>, Reads)>,
-}
-impl<'a, 'p> Mentions<'a, 'p> {
-    pub fn new(sh: &'a Shared<'p>) -> Mentions<'a, 'p> {
-        Mentions { k: Keys { sh, paths: Cow::Borrowed(&[]), types: Slots::new(Ty::known()) }, of: Slots::new((sh.p.defs.len() + 1) * 4) }
-    }
-    fn lead_to(&self, root: DefId, on: &FxHashSet<DefId>) -> bool {
-        let mut open = vec![self::root(self.k.sh, root)];
-        let mut seen: FxHashSet<Node> = open.iter().copied().collect();
-        while let Some(n) = open.pop() {
-            if on.contains(&n.0) {
-                return true;
-            }
-            let (mentions, reads) = self.of.get_or_init(place_of(n), || separately(|| self.k.own(n.0, n.1).all().collect()));
-            replay(reads);
-            open.extend(mentions.iter().map(|d| (*d, view(self.k.sh, *d, n.1, || true))).filter(|m| seen.insert(*m)));
-        }
-        false
-    }
-    pub fn lead_to_what_is_left_out(&self, d: DefId) -> bool {
-        let p = self.k.sh.p;
-        let do_so = self.lead_to(d, &p.left_out);
-        if do_so {
-            p.left_out.iter().for_each(|l| p.changeable.note(*l));
-        }
-        do_so
-    }
-}
-
-pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64, lead_courses: bool) -> (Vec<Key>, Closures) {
+pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64, lead_courses: bool, there: &FxHashSet<DefId>) -> (Vec<Key>, Closures) {
     let (wide, p) = (several.wide, several.wide.p);
     let k = Keys { sh: wide, paths: wide.settled().map_or_else(|| Cow::Owned(paths(p)), |s| Cow::Borrowed(&s.paths[..])), types: Slots::new(Ty::known()) };
     let roots: Vec<Node> = par_map(work.len(), 16, |i| root(several.of(work[i]), work[i]));
@@ -615,8 +598,9 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64, le
             hashes[*i] = (StableHasher::default().hash(settings).hash(around).hash(closed[*w as usize][at]).finish(), of_course.unwrap_or_default());
         }
     }
+    let lead_there: Vec<BitSet> = par_map(if there.is_empty() { 0 } else { worlds.len() }, 1, |w| worlds[w].what_leads(there));
     let own_of = |(w, i): (u32, u32)| &found.own[worlds[w as usize].nodes[i as usize].1 as usize].1;
-    let keys = roots.iter().zip(&starts).zip(hashes).map(|((r, start), (hash, of_course))| Key { hash, of_course, mentions: own_of(*start).mentions.clone(), node: *r }).collect();
+    let keys = roots.iter().zip(&starts).zip(hashes).map(|((r, start), (hash, of_course))| Key { hash, of_course, mentions: own_of(*start).mentions.clone(), node: *r, leads_there: lead_there.get(start.0 as usize).is_some_and(|l| l.contains(start.1 as usize)) }).collect();
     if let Cow::Owned(paths) = k.paths {
         found.paths = paths;
     }

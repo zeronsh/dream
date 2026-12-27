@@ -658,14 +658,15 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
     let work: Vec<DefId> = defs.iter().zip(owed).filter(|(_, owed)| *owed).map(|(d, _)| *d).collect();
     let cache = cache.filter(|_| !options.check_proofs && !work.is_empty());
     let mark = 1 << options.optimize as u8;
-    let keys_of = |some: &[usize]| separately(|| keys::keys(several, &some.iter().map(|i| work[*i]).collect::<Vec<_>>(), options.optimize as u64, trails.is_some())).0;
+    let keys_of = |some: &[usize]| separately(|| keys::keys(several, &some.iter().map(|i| work[*i]).collect::<Vec<_>>(), options.optimize as u64, trails.is_some(), &p.left_out)).0;
     let known_trails: Vec<Trail> = match trails {
         Some(t) if cache.is_none() => par_map(work.len(), 64, |i| t.of(p, work[i])),
         _ => vec![],
     };
     let guarded: Vec<usize> = (0..work.len()).filter(|i| cache.is_some() || known_trails.get(*i).is_some_and(|t| t.has_course_for(mark))).collect();
     let is_led = |i: usize| cache.is_none() && guarded.binary_search(&i).is_ok();
-    let (keys, closures) = if cache.is_some() { keys_of(&guarded) } else { Default::default() };
+    let looks_for_what_is_left_out = !p.left_out.is_empty() && !work.is_empty();
+    let (keys, closures) = if cache.is_some() || looks_for_what_is_left_out { keys_of(&(0..work.len()).collect::<Vec<_>>()) } else { Default::default() };
     let by_path = keys::ByPath::new(several.wide, &closures);
     let of_courses: OnceLock<Vec<keys::Key>> = OnceLock::new();
     let find_courses = || of_courses.get_or_init(|| keys_of(&guarded).0);
@@ -689,11 +690,10 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
         }
         None => prover.prove(work[i]),
     };
-    let of_worlds: Vec<keys::Mentions> = if p.left_out.is_empty() { vec![] } else { several.all().map(keys::Mentions::new).collect() };
     let known = |prover: &mut Prover<'p>, i: usize| {
         let d = work[i];
-        if of_worlds.get(several.number_of(d) as usize).is_some_and(|m| m.lead_to_what_is_left_out(d)) {
-            return (Proof { facts: vec![0; p.body(d).map_or(0, |b| b.exprs.len())], ..Proof::default() }, None);
+        if let Some(key) = keys.get(i).filter(|k| k.leads_there) {
+            return (Proof { facts: vec![0; p.body(d).map_or(0, |b| b.exprs.len())], ..Proof::default() }, Some(key.node));
         }
         let (Some(cache), Some(key)) = (cache, keys.get(i)) else { return (search(prover, i), None) };
         let found = cache.get(key.hash).and_then(|data| {
@@ -731,7 +731,8 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
         let mut prover = Prover::new(several.numbered(groups[g].0), options);
         let one = |&i: &usize| {
             let ((proof, closure), reads) = separately(|| known(&mut prover, i));
-            (i, (work[i], proof, closure.map_or(Evidence::Read(reads), Evidence::Closure)))
+            let around = closure.or(keys.get(i).filter(|_| looks_for_what_is_left_out).map(|k| k.node));
+            (i, (work[i], proof, Evidence { reads: if closure.is_some() { Default::default() } else { reads }, around }))
         };
         groups[g].1.iter().map(one).collect::<Vec<_>>()
     };
@@ -753,9 +754,9 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
 
 pub type Asks<'a> = &'a dyn Fn(&Program, DefId) -> bool;
 
-pub enum Evidence {
-    Read(Reads),
-    Closure(keys::Node),
+pub struct Evidence {
+    reads: Reads,
+    around: Option<keys::Node>,
 }
 
 #[derive(Default)]
@@ -952,10 +953,8 @@ pub fn prove_and_keep(p: &mut Program, options: Options, asked: Asks<'_>, cache:
     p.unlawful = unlawful;
     let (mut diags, mut assumptions, mut stats) = (vec![], vec![], Stats::default());
     for (d, r, evidence) in results {
-        match evidence {
-            Evidence::Read(reads) => kept.proofs.push((d, reads)),
-            Evidence::Closure(node) => kept.known.push((node, d)),
-        }
+        kept.proofs.push((d, evidence.reads));
+        kept.known.extend(evidence.around.map(|node| (node, d)));
         diags.extend(r.diags.into_iter().map(|x| (d, x)));
         assumptions.extend(r.assumptions);
         stats.add(&r.stats);

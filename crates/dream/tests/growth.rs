@@ -211,3 +211,16 @@ fn thousands_of_structures_that_derive_and_a_store_of_their_proofs() {
     std::fs::remove_dir_all(directory).unwrap();
     assert!(built.status.success(), "{built:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn one_error_among_thousands_of_implementations_that_many_functions_lead_to() {
+    let mut text = String::from("trait Area {\n    fn area(self) -> u32\n}\nfn twice<T: Area>(x: T) -> u32 { x.area() ^ 1 }\n");
+    (0..8000).for_each(|k| writeln!(text, "struct S{k} {{\n    n: u32\n}}\nimpl Area for S{k} {{\n    fn area(self) -> u32 {{ self.n ^ {k} }}\n}}\nfn g{k}(xs: [u32], x: u32) -> u32 {{\n    if x < 9 && xs.len > 9 {{ xs[x as usize] ^ twice(S{k} {{ n: x }}) }} else {{ 0 }}\n}}").unwrap());
+    let source = std::env::temp_dir().join(format!("dream-growth-{}-one-error.dream", std::process::id()));
+    std::fs::write(&source, text + "fn main() {\n    let x: u32 = \"\"\n}\n").unwrap();
+    let done = Command::new("sh").args(["-c", "ulimit -t $0; exec \"$@\"", PROCESSOR_SECONDS, env!("CARGO_BIN_EXE_dream"), "build", "--release", "--no-cache", "-o", "/dev/null"]).arg(&source).output().unwrap();
+    std::fs::remove_file(source).unwrap();
+    let told = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.code() == Some(1) && told.contains("\n1 error; "), "{:?}: {told}", done.status);
+}
