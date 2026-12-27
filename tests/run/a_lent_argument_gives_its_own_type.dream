@@ -1,0 +1,29 @@
+struct Cell<T> { value: T }
+impl<T> Cell<T> { fn get(self) -> view T { self.value } }
+
+trait Takes<T> { fn taken(x: T) -> Self needs Alloc }
+impl<T: Clone + Owned> Takes<T> for Cell<T> {
+    fn taken(x: T) -> Cell<T> needs Alloc { Cell { value: x.clone() } }
+}
+trait Named { fn name(self) -> str from self }
+impl Named for String { fn name(self) -> str from self { self } }
+
+fn given<T, U: Takes<T>>(x: T) -> U needs Alloc { U.taken(x) }
+fn joined<T: Named, U: Takes<T>>(x: T, y: T) -> (U, usize) needs Alloc { (U.taken(x), y.name().len) }
+fn same<T>(x: T) -> T { x }
+fn shown<T: Named>(x: T) -> str from x { x.name() }
+
+fn main() needs Alloc, Out {
+    let a: Cell<String> = Cell { value: "abc{1}" }
+    let b: Cell<String> = given(a.value)
+    let c: Cell<String> = given(a.get())
+    let k = a.get()
+    let d: Cell<String> = given(k)
+    let (e, n) : (Cell<String>, usize) = joined(a.get(), b.value)
+    let (f, m) : (Cell<String>, usize) = joined(b.value, a.get())
+    let g: Cell<String> = given(if n > 2 { a.get() } else { b.get() })
+    let h = given(a.get())
+    let i: Cell<String> = move h
+    Out.println("{b.value} {c.value} {d.value} {e.value} {n} {f.value} {m} {g.value} {i.value}")
+    Out.println("{same(a.get())} {same(k)} {shown(a.get())} {shown(k)}")
+}

@@ -282,6 +282,7 @@ impl<'a> Fcx<'a> {
         }
         match self.select(ty, trait_) {
             Sel::Unknown => self.pending.push(Obligation { ty, trait_, span, depth: 0 }),
+            Sel::None if self.owned_instead(ty, trait_) => {}
             Sel::None => self.unsatisfied(ty, trait_, span),
             Sel::Impl(d, _) if resolve::asks_more(&self.cx.p, d).is_some() => self.unsatisfied(ty, trait_, span),
             _ => {}
@@ -437,6 +438,7 @@ impl<'a> Fcx<'a> {
                         solved = true;
                         self.unsatisfied(ty, o.trait_, o.span);
                     }
+                    Sel::None if self.owned_instead(ty, o.trait_) => solved = true,
                     Sel::None => {
                         solved = true;
                         self.unsatisfied(ty, o.trait_, o.span);

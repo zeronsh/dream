@@ -177,6 +177,27 @@ impl<'a> Infer<'a> {
         }
         self.vars[i as usize] = v;
     }
+    pub fn open_var(&self, t: Ty) -> Option<u32> {
+        match self.shallow(t).kind() {
+            TyKind::Infer(i) if self.vars[i as usize].kind == Kind::Any => Some(i),
+            _ => None,
+        }
+    }
+    pub fn bound_to(&self, i: u32) -> bool {
+        let v = self.vars[i as usize].value;
+        v != OPEN && !matches!(v.kind(), TyKind::Infer(_))
+    }
+    pub fn leads_through(&self, t: Ty, i: u32) -> bool {
+        t.any(&mut |x| match x.kind() {
+            TyKind::Infer(j) => j == i || self.vars[j as usize].value != OPEN && self.leads_through(self.vars[j as usize].value, i),
+            _ => false,
+        })
+    }
+    pub fn rebind(&mut self, i: u32, value: Ty) -> Ty {
+        let was = self.vars[i as usize];
+        self.set(i, Var { value, ..was });
+        was.value
+    }
     pub fn snapshot(&mut self) -> Snapshot {
         self.probing += 1;
         Snapshot(self.trail.len())

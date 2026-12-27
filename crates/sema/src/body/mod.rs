@@ -10,6 +10,7 @@ mod finish;
 mod indexed;
 mod jump;
 mod lend;
+mod lent_types;
 mod method;
 mod offer;
 mod older;
@@ -160,6 +161,7 @@ pub struct Fcx<'a> {
     named_handlers: bool,
     start_services: usize,
     pending: Vec<Obligation>,
+    lent_types: Vec<lent_types::LentType>,
     callbacks: Vec<(Ty, Ty, Span)>,
     coverage: Vec<Coverage>,
     interps: Vec<ExprId>,
@@ -293,6 +295,7 @@ fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, sel
         named_handlers: false,
         start_services: 0,
         pending: vec![],
+        lent_types: vec![],
         callbacks: vec![],
         coverage: vec![],
         interps: vec![],

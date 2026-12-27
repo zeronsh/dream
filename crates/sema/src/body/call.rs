@@ -371,8 +371,12 @@ impl<'a> Fcx<'a> {
             }
         }
         let mut hidden: Vec<Ty> = vec![];
+        let mut open: Vec<(u32, u32)> = vec![];
         let receiver = recv.filter(|_| sig.params[0].mode == Mode::Mut);
         for pass in 0..2 {
+            if pass == 1 && !open.is_empty() {
+                self.settle_lent_types(sig, &inst, &ids, &open);
+            }
             for i in skip..sig.params.len() {
                 let at = if simple { i - skip } else { slots[i] as usize };
                 let p = &sig.params[i];
@@ -415,6 +419,13 @@ impl<'a> Fcx<'a> {
                     None => {
                         let pt = p.ty.subst(&inst);
                         let pt = self.normalize(pt);
+                        if let TyKind::Param(k, _) = p.ty.kind()
+                            && p.mode == Mode::Read
+                            && !sig.generics.bounds.is_empty()
+                            && let Some(var) = self.s.infer.open_var(pt)
+                        {
+                            open.push((k, var));
+                        }
                         let v = if p.mode == Mode::Read && sig.intrinsic.is_some_and(Intrinsic::is_address) && self.s.infer.is_open(pt) && !self.is_interp(g.value) {
                             let v = self.expr(g.value, NO);
                             self.read_as(v, pt)
