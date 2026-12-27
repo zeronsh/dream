@@ -827,10 +827,13 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     }
     changed = with(&stale.iter().copied().collect::<Vec<_>>());
     let whole = Whole { o, first_file: 0, tested: 0, loaded, store, output, keep: false, shows_at_once: false, project: None, lacks_std: false, trails: None };
-    if program.main != had_main {
+    if program.main.is_some() != had_main.is_some() {
         return whole.lower(program, noticed, sources, first, timings).map(|b| Some(b.0));
     }
     let mut reads: Vec<Read> = changed.iter().map(|d| Read::body(*d)).chain(around.iter().map(|d| Read::around(*d))).collect();
+    if program.main != had_main {
+        reads.extend(had_main.iter().flat_map(|d| [Read::body(*d), Read::around(*d)]));
+    }
     if program.tests != had_tests {
         reads.push(Read::tests());
     }

@@ -288,6 +288,9 @@ impl Checked {
             return None;
         }
         let opts = Opts { target, without_program: crate::is_without_program(p), ..self.opts };
+        if (crate::with_own_heap(p, opts).heap == OwnHeap::Never) != (opts.heap == OwnHeap::Never) {
+            return None;
+        }
         Arc::get_mut(&mut self.shared)?.take_in(p, noticed, sources, opts, only_bodies);
         let lean = Lean::new(p, p, &opts);
         let lang = self.lang.again(p);
@@ -312,6 +315,11 @@ impl Checked {
         if calls_what_is_gone(&cx) || opts.heap == OwnHeap::Always && cx.provides_heaps() {
             return None;
         }
+        let is_left = |f: &FuncId| {
+            let key = cx.inst_of(*f).key;
+            key.part == Part::Entry && p.main != Some(key.def) && !p.mains.contains(&key.def)
+        };
+        self.known.roots.iter().filter(|f| is_left(f)).for_each(|f| _ = gone.insert(f.0 as usize));
         let changed_defs: FxHashSet<DefId> = headers.iter().chain(bodies).copied().collect();
         let names_old = |i: &usize| {
             let key = cx.inst_of(FuncId(*i as u32)).key;
@@ -489,6 +497,15 @@ impl Kept {
             }
         }
         let root = module.entry?;
+        let entered = cx.inst_of(root).key;
+        if entered.part == Part::Entry && p.main != Some(entered.def) {
+            let main = p.main?;
+            if !cx.enter_by(root, main) {
+                return None;
+            }
+            stale.insert(root.0 as usize);
+            self.defs[root.0 as usize] = main;
+        }
         let mut made: FxHashMap<FuncId, Box<Compiled>> = FxHashMap::default();
         let mut seen: FxHashSet<GlobalId> = FxHashSet::default();
         let mut visited = BitSet::new(old);

@@ -459,12 +459,31 @@ fn with_one_more_parameter(text: &str, name: &str, param: &str) -> String {
     out
 }
 
+fn edit_a_type(r: &mut Rng, text: &str) -> String {
+    let (n, of) = (r.below(9), ["Size", "Kind"][r.below(2)]);
+    let method = ["area", "grow", "more", "told"][r.below(4)];
+    let added = match r.below(9) {
+        0 => format!("pub struct {of} {{ pub w: u32, pub h: u32 }}\n\nimpl {of} {{\n    pub fn {method}(self) -> u32 {{ self.w +% {n} }}\n}}\n"),
+        1 => format!("pub enum {of} {{\n    Small\n    Large\n    Other{n}\n}}\n"),
+        2 => format!("impl shapes.{of} {{\n    pub fn {method}(self) -> u32 {{ {n} }}\n}}\n"),
+        3 => format!("impl {of} {{\n    pub fn {method}(self) -> u32 {{ {n} }}\n}}\n"),
+        4 => format!("impl Display for {of} {{\n    fn fmt(self, mut out: Fmt) {{ out.write(\"{n}\") }}\n}}\n"),
+        5 => format!("fn uses_{method}_{n}(s: shapes.{of}) -> u32 {{ s.{method}() }}\n"),
+        6 => format!("fn shows_{n}(k: shapes.Kind) -> u32 {{\n    match k {{\n        Small => {n}\n        Large => 1\n    }}\n}}\n"),
+        7 => return format!("use shapes.{of}{}\n{text}", ["", " as Size", " as Kind"][r.below(3)]),
+        _ if text.contains("    Large\n}") => return text.replace("    Large\n}", &format!("    Large\n    Huge{n}\n}}")),
+        _ => return text.replace(&format!("    Huge{n}\n"), ""),
+    };
+    format!("{text}\n{added}")
+}
+
 fn edit_names(r: &mut Rng, sources: &mut Sources) {
     let file = r.below(sources.len());
     let text = sources[file].1.clone();
     let everywhere: Vec<String> = sources.iter().flat_map(|s| declared_names(&s.1)).map(str::to_owned).collect();
     let here = declared_names(&text);
-    match r.below(12) {
+    match r.below(15) {
+        12 | 13 => sources[file].1 = edit_a_type(r, &text),
         0..3 if !everywhere.is_empty() => {
             let name = &everywhere[r.below(everywhere.len())];
             let n = r.below(9);
@@ -856,6 +875,76 @@ fn builds_after_edits_of_names_that_several_modules_have_equal_clean_builds() {
         *sources = modules;
     };
     campaign("edits-names-packages", 16, 12, &ITEM_MODES, in_modules, |_| packages_with_the_same_names());
+}
+
+#[test]
+fn an_edit_reaches_what_a_macro_of_another_module_wrote() {
+    let sources = modules_with_the_same_names(true);
+    let dir = fresh("names-in-macros");
+    save(&dir, &sources);
+    let check = |cache: &str| String::from_utf8(command(&COMPILER, &dir, &["check", cache, "main.dream"]).output().unwrap().stderr).unwrap();
+    assert!(!check("--cache=store").contains("error"));
+    wait_for_new_states(&dir);
+    let edited: Sources = sources.iter().map(|(file, text)| (file.clone(), if file == "shapes.dream" { text.replace("fn grow(n: u32)", "fn grow(extra: u32, n: u32)") } else { text.clone() })).collect();
+    save(&dir, &edited);
+    let (again, clean) = (check("--cache=store"), check("--no-cache"));
+    assert!(clean.contains("made.dream:3") && clean.contains("made.dream:7"), "{clean}");
+    assert_eq!(again, clean);
+    remove(&dir);
+}
+
+#[test]
+fn a_type_of_a_program_changes_nothing_in_a_package() {
+    let own = |more: &str| format!("pub enum Kind {{\n    Small\n    Large\n{more}}}\n\nimpl Kind {{\n    pub fn area(self) -> u32 {{\n        match self {{\n            Small => 1\n            _ => 2\n        }}\n    }}\n}}\n\nimpl Display for Kind {{\n    fn fmt(self, mut out: Fmt) {{ out.write(\"{{self.area()}}\") }}\n}}\n\nfn own_area() -> u32 {{ Kind.Large.area() }}\n");
+    let mut sources = packages_with_the_same_names();
+    let main = sources.iter().position(|s| s.0 == "main.dream").unwrap();
+    let text = sources[main].1.replace("{\n    let s", "{\n    Out.println(\"{own_area()}\")\n    let s");
+    let dir = fresh("types-beside-packages");
+    let mut bodies = |more: &str| {
+        sources[main].1 = format!("{text}\n{}", own(more));
+        save(&dir, &sources);
+        let out = command(&COMPILER, &dir, &["check", "--time", "main.dream"]).output().unwrap();
+        let said = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.success(), "{said}");
+        wait_for_new_states(&dir);
+        said.lines().filter(|l| l.starts_with("check ")).filter_map(|l| l.split(" bodies").next()?.split_whitespace().last()?.parse::<usize>().ok()).sum::<usize>()
+    };
+    let (all, again) = (bodies(""), bodies("    Huge\n"));
+    remove(&dir);
+    assert!(all > 15 && again <= 4, "{all} bodies at first, {again} after the edit");
+}
+
+#[test]
+fn a_main_that_names_what_is_edited_is_built_as_in_a_clean_build() {
+    let dir = fresh("edits-main");
+    let text = "pub enum Trouble {\n    Refused\n    Late { by: u32 }\n}\n\nimpl Display for Trouble {\n    fn fmt(self, mut out: Fmt) { out.write(\"trouble\") }\n}\n\nfn work(n: u32) -> u32\n    fails Trouble\n{\n    if n > 40 { fail Trouble.Late { by: n } }\n    n +% 1\n}\n\nfn other(n: u32) -> u32 { n *% 3 }\n\n@noinline\nfn main()\n    needs Out\n    fails Trouble\n{\n    let n = work(7)?\n    Out.println(\"{other(n)}\")\n    let m = work(n +% 40)?\n    Out.println(\"{m}\")\n}\n";
+    let more = text.replace("    Refused\n", "    Refused\n    Huge { a: u64, b: u64, c: u64 }\n");
+    let allocates = text.replace("    needs Out\n", "    needs Out, Alloc\n").replace("{other(n)}", "{[n, 2].to_vec().len}");
+    let steps = [
+        text.to_owned(),
+        more.clone(),
+        text.replace("Late { by: u32 }", "Late { by: u64 }").replace("by: n }", "by: n as u64 }"),
+        text.replace("    fails Trouble\n{\n    let n", "{\n    let n").replace(")?\n", ") else { return }\n"),
+        more.replace("n *% 3", "n *% 5"),
+        allocates.clone(),
+        allocates.replace("    Refused\n", ""),
+        text.replace("Trouble", "Worry"),
+        text.replace("@noinline\n", ""),
+        text.replace("fn main()", "fn start()"),
+        text.to_owned(),
+    ];
+    let small: &[&str] = &["build", "--small", "--target=x86_64-linux"];
+    for how in ITEM_MODES.iter().chain([&small]) {
+        for (i, text) in steps.iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text.clone())]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            assert!(clean.code == Some(0) || i == 9, "{how:?}, step {i}\n{}", clean.describe());
+            assert!(i != 1 || reused.quick, "{how:?}\n{}", reused.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
 }
 
 #[test]

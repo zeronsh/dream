@@ -58,6 +58,7 @@ pub struct Mentions {
     renamed: Vec<(Symbol, Symbol)>,
     used: Vec<(Symbol, u32)>,
     handed_on: FxHashSet<Symbol>,
+    with_macros: FxHashSet<u32>,
     pub introduced: Introduced,
 }
 
@@ -65,6 +66,7 @@ pub struct Mentions {
 pub struct Introduced {
     types: FxHashSet<Symbol>,
     aliases: FxHashSet<Symbol>,
+    renamed: FxHashSet<Symbol>,
     traits: FxHashMap<Symbol, Vec<Symbol>>,
 }
 impl Introduced {
@@ -80,6 +82,7 @@ impl Introduced {
                 let mut all = vec![];
                 aliases(a, &u, &mut all);
                 self.aliases.extend(all);
+                renamings(a, &u, &mut self.renamed);
             }
             ItemKind::Foreign { items, .. } => a.item_lists[items].iter().for_each(|i| self.add(a, *i)),
             _ => {}
@@ -90,6 +93,9 @@ impl Introduced {
     }
     pub fn has_alias(&self, s: Symbol) -> bool {
         self.aliases.contains(&s)
+    }
+    pub fn is_renamed(&self, s: Symbol) -> bool {
+        self.renamed.contains(&s)
     }
     pub fn methods_of(&self, of: Symbol) -> Option<&[Symbol]> {
         self.traits.get(&of).map(|m| &m[..])
@@ -166,6 +172,9 @@ impl Mentions {
         self.all.extend(a.tokens.iter().zip(by).filter(|(t, _)| t.kind.can_be_a_name()).map(|(t, by)| Mention { name: plain(t.sym()), by: by.written_by(is_named_elsewhere(t.sym())) }));
         let is_of_std = |u: &UseTree| a.idents[u.path].first().is_some_and(|first| first.sym.as_str() == "std");
         for (item, u) in a.items.iter().filter_map(|i| if let ItemKind::Use(u) = i.kind { Some((i, u)) } else { None }).filter(|(_, u)| !is_of_std(u)) {
+            if u.alias.sym.as_str().contains('#') {
+                self.with_macros.insert(index);
+            }
             let named = names_of_use(a, u, &mut self.renamed);
             self.used.extend(named.iter().map(|n| (*n, index)));
             self.handed_on.extend(named.into_iter().filter(|_| item.is_pub));
@@ -200,7 +209,11 @@ impl Mentions {
         let of_module = packages.number_of(module).map(|n| n as u32);
         for (i, home) in asts.iter().map(|a| module_of(a, sm)).enumerate() {
             let of_home = packages.number_of(home).map(|n| n as u32);
-            if of_home.is_some() && of_module.is_none() || !sm.worlds.sees(of_home, of_module) {
+            if self.with_macros.contains(&(i as u32)) {
+                seen.insert(i);
+                continue;
+            }
+            if !sees(sm, of_home, of_module) {
                 has_way.remove(i);
                 continue;
             }
@@ -223,6 +236,10 @@ impl Mentions {
     }
 }
 
+fn sees(sm: &SourceMap, from: Option<u32>, to: Option<u32>) -> bool {
+    !(from.is_some() && to.is_none()) && sm.worlds.sees(from, to)
+}
+
 fn module_of<'s>(a: &Sheet, sm: &'s SourceMap) -> &'s str {
     let name = if a.file().is_none() { "main" } else { &sm.file(a.file()).module[..] };
     name.strip_suffix(PROOF).unwrap_or(name)
@@ -240,6 +257,13 @@ fn names_of_use(a: &Ast, u: UseTree, renamed: &mut Vec<(Symbol, Symbol)>) -> Vec
     names
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Reach<'a> {
+    Everywhere,
+    Package(Option<u32>),
+    Module(&'a str),
+}
+
 pub struct Sight<'a> {
     mentions: &'a Mentions,
     asts: &'a [Sheet],
@@ -255,10 +279,23 @@ impl<'a> Sight<'a> {
         let is_known_by_name = matches!(a.items[item].kind, ItemKind::Fn(f) if f.flavor == FnFlavor::Macro);
         (!is_known_by_name).then(|| module_of(a, self.sm))
     }
-    pub fn users(&mut self, name: Symbol, declared_in: Option<&'a str>) -> Vec<By> {
+    pub fn package_of(&self, ast: usize) -> Option<u32> {
+        self.sm.packages.number_of(module_of(&self.asts[ast], self.sm)).map(|n| n as u32)
+    }
+    pub fn users(&mut self, name: Symbol, declared_in: Reach<'a>) -> Vec<By> {
+        let all = self.mentions.of(name);
+        let module = match declared_in {
+            Reach::Everywhere => return all.collect(),
+            Reach::Package(of) => {
+                let is_meant = |by: &By| {
+                    let ast = self.mentions.ast_of(*by);
+                    by.is_named_elsewhere() || self.mentions.with_macros.contains(&ast) || sees(self.sm, self.package_of(ast as usize), of)
+                };
+                return all.filter(is_meant).collect();
+            }
+            Reach::Module(module) => module,
+        };
         let Sight { mentions, asts, sm, of } = self;
-        let all = mentions.of(name);
-        let Some(module) = declared_in else { return all.collect() };
         let seen = of.entry(module).or_insert_with(|| mentions.sees(module, asts, sm));
         all.filter(|by| by.is_named_elsewhere() || seen.contains(mentions.ast_of(*by) as usize)).collect()
     }
@@ -271,6 +308,12 @@ pub fn aliases(a: &Ast, u: &UseTree, out: &mut Vec<Symbol>) {
         let last = a.idents[u.path].last().map(|i| i.sym);
         out.extend(if u.alias.sym == sym::SELF_VALUE { last } else { Some(u.alias.sym).filter(|s| !s.as_str().contains('#')) });
     }
+}
+
+fn renamings(a: &Ast, u: &UseTree, out: &mut FxHashSet<Symbol>) {
+    a.uses[u.children].iter().filter(|_| u.braced).for_each(|c| renamings(a, c, out));
+    let last = a.idents[u.path].last().map(|i| plain(i.sym));
+    out.extend(Some(plain(u.alias.sym)).filter(|s| !u.braced && *s != sym::SELF_VALUE && last != Some(*s)));
 }
 
 impl Known {
@@ -293,7 +336,7 @@ impl Known {
         let mut users = FxHashSet::default();
         let (p, src) = (&self.0.p, self.0.src[d]);
         let is_of_module = p.defs[p.defs[d].parent].kind == DefKind::Module && src.item.is_some();
-        let declared_in = if is_of_module { sight.module_of(src.ast as usize, src.item) } else { None };
+        let declared_in = if is_of_module { sight.module_of(src.ast as usize, src.item) } else { None }.map_or(Reach::Everywhere, Reach::Module);
         for by in sight.users(plain(self.0.p.defs[d].name), declared_in) {
             let n = m.nodes.get(by.node() as usize)?;
             if n.def.is_none() {

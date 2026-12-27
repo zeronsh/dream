@@ -1,9 +1,9 @@
 use crate::collect::{Collector, Owned, PROOF, blocks_with_items};
 use crate::cx::*;
-use crate::mentions::{By, Introduced, Sight, aliases, plain};
+use crate::mentions::{By, Introduced, Reach, Sight, aliases, plain};
 use crate::uses::Uses;
 use crate::{Known, Noted, body};
-use dream_ast::{Ast, Sheet, ItemId, ItemKind, TokenKind};
+use dream_ast::{Sheet, ItemId, ItemKind, TokenKind, TyKind};
 use dream_base::packages::GivesBack;
 use dream_base::{BitSet, FxHashMap, FxHashSet, SourceMap, Span, Symbol};
 use dream_thir::*;
@@ -58,8 +58,10 @@ struct Spread<'a> {
     node_of: FxHashMap<(u32, ItemId), u32>,
     inside: FxHashMap<u32, Vec<u32>>,
     fresh: Introduced,
-    names: FxHashSet<(Symbol, Option<&'a str>)>,
-    members: FxHashSet<Symbol>,
+    names: FxHashSet<(Symbol, Reach<'a>)>,
+    members: FxHashSet<(Symbol, Reach<'a>)>,
+    homes: FxHashMap<Symbol, Home>,
+    declared: FxHashSet<(Symbol, &'a str)>,
     work: Vec<Lost<'a>>,
     fates: Vec<Fate>,
     again: FxHashSet<DefId>,
@@ -69,8 +71,14 @@ struct Spread<'a> {
 
 struct Lost<'a> {
     name: Symbol,
-    module: Option<&'a str>,
+    reach: Reach<'a>,
     is_member: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Home {
+    Package(Option<u32>),
+    Several,
 }
 
 impl<'a> Spread<'a> {
@@ -85,6 +93,8 @@ impl<'a> Spread<'a> {
             fresh: Introduced::default(),
             names: FxHashSet::default(),
             members: FxHashSet::default(),
+            homes: FxHashMap::default(),
+            declared: FxHashSet::default(),
             work: vec![],
             fates: vec![Fate::Kept; nodes.len()],
             again: FxHashSet::default(),
@@ -105,26 +115,72 @@ impl<'a> Spread<'a> {
         self.introduced().iter().any(|i| i.methods_of(s).is_some())
     }
     fn name(&mut self, s: Symbol) {
+        self.name_within(Reach::Everywhere, s);
+    }
+    fn name_within(&mut self, reach: Reach<'a>, s: Symbol) {
         let s = plain(s);
-        if self.names.insert((s, None)) {
-            self.work.push(Lost { name: s, module: None, is_member: false });
+        if !self.names.contains(&(s, Reach::Everywhere)) && self.names.insert((s, reach)) {
+            self.work.push(Lost { name: s, reach, is_member: false });
         }
     }
     fn name_in(&mut self, ast: usize, item: ItemId, s: Symbol) {
-        let Some(module) = self.sight.module_of(ast, item) else { return self.name(s) };
-        let s = plain(s);
-        if !self.names.contains(&(s, None)) && self.names.insert((s, Some(module))) {
-            self.work.push(Lost { name: s, module: Some(module), is_member: false });
-        }
+        let reach = self.sight.module_of(ast, item).map_or(Reach::Everywhere, Reach::Module);
+        self.name_within(reach, s);
     }
-    fn member(&mut self, s: Symbol) {
+    fn member(&mut self, reach: Reach<'a>, s: Symbol) {
         let s = plain(s);
-        if self.members.insert(s) && !self.names.contains(&(s, None)) {
-            self.work.push(Lost { name: s, module: None, is_member: true });
+        let is_known = [Reach::Everywhere, reach].iter().any(|r| self.members.contains(&(s, *r)) || self.names.contains(&(s, *r)));
+        if !is_known {
+            self.members.insert((s, reach));
+            self.work.push(Lost { name: s, reach, is_member: true });
         }
     }
 
-    fn declare(&mut self, ast: usize, item: ItemId, is_member: bool) {
+    fn note_home(&mut self, s: Symbol, home: Home, place: Option<(usize, ItemId)>) {
+        let module = place.filter(|_| home != Home::Several).and_then(|(ast, item)| self.sight.module_of(ast, item));
+        self.declared.extend(module.map(|m| (plain(s), m)));
+        let known = self.homes.entry(plain(s)).or_insert(home);
+        if *known != home {
+            *known = Home::Several;
+        }
+    }
+    fn find_homes(&mut self, fresh: &[(usize, ItemId, Option<(usize, ItemId)>)]) {
+        let is_type = |d: &DefId| matches!(self.s.p.defs[*d].kind, DefKind::Struct | DefKind::Enum | DefKind::Alias);
+        let of_ast: Vec<Home> = (0..self.asts.len()).map(|i| Home::Package(self.sight.package_of(i))).collect();
+        for d in self.s.p.defs.ids().filter(is_type) {
+            let src = &self.s.src[d];
+            let is_known = !self.s.p.is_std(d) && self.s.p.defs[d].kind != DefKind::Alias && src.item.is_some();
+            let is_of_a_module = is_known && self.s.p.defs[self.s.p.defs[d].parent].kind == DefKind::Module;
+            self.note_home(self.s.p.defs[d].name, if is_known { of_ast[src.ast as usize] } else { Home::Several }, is_of_a_module.then_some((src.ast as usize, src.item)));
+        }
+        for (ast, item, _) in fresh {
+            let it = &self.asts[*ast].items[*item];
+            match it.kind {
+                ItemKind::Struct { .. } | ItemKind::Enum { .. } => self.note_home(it.name.sym, of_ast[*ast], Some((*ast, *item))),
+                ItemKind::TypeAlias { .. } => self.note_home(it.name.sym, Home::Several, None),
+                _ => {}
+            }
+        }
+    }
+    fn reach_of_type(&self, (ast, item): (usize, ItemId), s: Symbol) -> Reach<'a> {
+        if s != plain(s) {
+            return Reach::Everywhere;
+        }
+        let of = self.sight.package_of(ast);
+        let is_own = self.sight.module_of(ast, item).is_some_and(|m| self.declared.contains(&(s, m))) || self.homes.get(&s) == Some(&Home::Package(of)) && !self.introduced().iter().any(|i| i.is_renamed(s));
+        if is_own { Reach::Package(of) } else { Reach::Everywhere }
+    }
+    fn reach_of_members(&self, (ast, group): (usize, ItemId)) -> Reach<'a> {
+        let a = &self.asts[ast];
+        let ItemKind::Impl { ty, .. } = a.items[group].kind else { return Reach::Everywhere };
+        let TyKind::Path(path) = a.tys[ty].kind else { return Reach::Everywhere };
+        match a.segs[path.segs] {
+            [only] => self.reach_of_type((ast, group), only.name.sym),
+            _ => Reach::Everywhere,
+        }
+    }
+
+    fn declare(&mut self, ast: usize, item: ItemId, group: Option<(usize, ItemId)>) {
         let a = &self.asts[ast];
         let it = a.items[item];
         match it.kind {
@@ -133,25 +189,27 @@ impl<'a> Spread<'a> {
                 aliases(a, &u, &mut all);
                 all.into_iter().for_each(|s| self.name_in(ast, item, s));
             }
-            ItemKind::Fn(_) if is_member => self.member(it.name.sym),
+            ItemKind::Fn(_) if let Some(group) = group => self.member(self.reach_of_members(group), it.name.sym),
             ItemKind::Impl { of, items, .. } => {
                 if of.is_some() {
-                    return self.implemented(a, item);
+                    return self.implemented(ast, item);
                 }
-                a.item_lists[items].iter().for_each(|m| self.declare(ast, *m, true));
+                a.item_lists[items].iter().for_each(|m| self.declare(ast, *m, Some((ast, item))));
             }
             ItemKind::Enum { variants, .. } => {
                 self.name_in(ast, item, it.name.sym);
-                a.variants[variants].iter().for_each(|v| self.member(v.name.sym));
+                let reach = Reach::Package(self.sight.package_of(ast));
+                a.variants[variants].iter().for_each(|v| self.member(reach, v.name.sym));
             }
-            ItemKind::Foreign { items, .. } => a.item_lists[items].iter().for_each(|i| self.declare(ast, *i, false)),
+            ItemKind::Foreign { items, .. } => a.item_lists[items].iter().for_each(|i| self.declare(ast, *i, None)),
             ItemKind::Test { .. } | ItemKind::Error => {}
             ItemKind::MacroCall { .. } => self.failed = true,
             _ => self.name_in(ast, item, it.name.sym),
         }
     }
 
-    fn implemented(&mut self, a: &Ast, item: ItemId) {
+    fn implemented(&mut self, ast: usize, item: ItemId) {
+        let a = &self.asts[ast];
         let tokens = &a.tokens[a.items[item].tokens.range()];
         let end = tokens.iter().position(|t| matches!(t.kind, TokenKind::LBrace | TokenKind::KwWhere)).unwrap_or(tokens.len());
         let middle = tokens[..end].iter().position(|t| t.kind == TokenKind::KwFor).unwrap_or(0);
@@ -160,14 +218,15 @@ impl<'a> Spread<'a> {
         for part in [names(&tokens[middle..end]), of] {
             let types: Vec<Symbol> = part.into_iter().filter(|s| self.introduced().iter().any(|i| i.has_type(*s))).collect();
             if !types.is_empty() {
-                return types.into_iter().for_each(|s| self.name(s));
+                let is_direct = !tokens[..end].iter().any(|t| t.kind == TokenKind::Dot || t.kind.can_be_a_name() && t.sym() != plain(t.sym()));
+                return types.into_iter().for_each(|s| self.name_within(if is_direct { self.reach_of_type((ast, item), s) } else { Reach::Everywhere }, s));
             }
         }
         let traits: Vec<Symbol> = names(&tokens[..middle]).into_iter().filter(|s| self.is_trait(*s)).collect();
         for t in &traits {
             self.name(*t);
             let methods = self.introduced().iter().filter_map(|i| i.methods_of(*t)).collect::<Vec<_>>().concat();
-            methods.into_iter().for_each(|m| self.member(m));
+            methods.into_iter().for_each(|m| self.member(Reach::Everywhere, m));
         }
         if !traits.is_empty() {
             return;
@@ -206,7 +265,8 @@ impl<'a> Spread<'a> {
             }
         }
         self.fates[i as usize] = Fate::Gone;
-        self.declare(n.ast as usize, n.item, n.outer != u32::MAX);
+        let group = (n.outer != u32::MAX).then(|| self.s.mentions.nodes[n.outer as usize]).map(|o| (o.ast as usize, o.item));
+        self.declare(n.ast as usize, n.item, group);
         for m in self.inside.get(&i).cloned().unwrap_or_default() {
             self.fates[m as usize] = Fate::Gone;
         }
@@ -233,10 +293,11 @@ impl<'a> Spread<'a> {
 
     fn start(&mut self, shape: &Shape, first_file: usize) {
         let mut stays = BitSet::new(self.fates.len());
-        let mut fresh: Vec<(usize, ItemId, bool)> = vec![];
+        let mut fresh: Vec<(usize, ItemId, Option<(usize, ItemId)>)> = vec![];
+        let mut lost: Vec<u32> = vec![];
         for u in shape.iter().flatten().flatten() {
             match u.was {
-                Was::New => fresh.push((u.ast, u.item, false)),
+                Was::New => fresh.push((u.ast, u.item, None)),
                 Was::Same(ast, old) => self.node(ast, old).iter().for_each(|i| _ = stays.insert(*i as usize)),
                 Was::Rewritten(d) => self.written_again(d).filter(|_| !self.s.p.opaque.contains_key(&d)).iter().for_each(|i| _ = stays.insert(*i as usize)),
                 Was::Extended(ast, old) => {
@@ -250,33 +311,35 @@ impl<'a> Spread<'a> {
                             _ => None,
                         };
                         if !was.is_some_and(|i| left.remove(&i)) {
-                            added.push((m.ast, m.item, true));
+                            added.push((m.ast, m.item, Some((u.ast, u.item))));
                         }
                     }
                     if !(left.is_empty() && added.is_empty()) {
                         if !is_inherent(self.asts[u.ast].items[u.item].kind) {
-                            fresh.push((u.ast, u.item, false));
+                            fresh.push((u.ast, u.item, None));
                             continue;
                         }
                         self.fates[group as usize] = Fate::Regrouped;
                     }
                     stays.insert(group as usize);
                     fresh.extend(added);
-                    left.into_iter().for_each(|i| self.lose(i));
+                    lost.extend(left);
                 }
             }
         }
         for (ast, item, _) in &fresh {
             self.fresh.add(&self.asts[*ast], *item);
         }
+        self.find_homes(&fresh);
+        lost.into_iter().for_each(|i| self.lose(i));
         for i in 0..self.fates.len() {
             let n = self.s.mentions.nodes[i];
             if n.outer == u32::MAX && !stays.contains(i) && shape[n.ast as usize - first_file].is_some() {
                 self.lose(i as u32);
             }
         }
-        for (ast, item, is_member) in fresh {
-            self.declare(ast, item, is_member);
+        for (ast, item, group) in fresh {
+            self.declare(ast, item, group);
         }
     }
 
@@ -296,7 +359,7 @@ impl<'a> Spread<'a> {
 
     fn run(&mut self) {
         while let Some(lost) = self.work.pop() {
-            self.sight.users(lost.name, lost.module).into_iter().for_each(|by| self.on(by, !lost.is_member));
+            self.sight.users(lost.name, lost.reach).into_iter().for_each(|by| self.on(by, !lost.is_member));
         }
     }
 

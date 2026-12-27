@@ -599,16 +599,15 @@ impl<'a> Cx<'a> {
             replay(&inst.reads);
             return (id, inst.abi);
         }
-        let (mut abi, reads) = tracked(|| abi::of(self, key));
-        abi.attrs.small = self.opts.small || key.def.is_some() && self.p.defs[self.p.module_of(key.def)].small;
-        let abi: &'static FnAbi = Box::leak(Box::new(abi));
+        let inst = self.made(key);
+        let abi = inst.abi;
         let mut s = shard.lock().unwrap();
         if let Some(id) = s.get(&key) {
             return (*id, self.inst_of(*id).abi);
         }
         let id = {
             let mut t = self.t.table.write().unwrap();
-            t.push(Box::leak(Box::new(Inst { key, abi, reads })));
+            t.push(inst);
             FuncId(t.len() as u32 - 1)
         };
         s.insert(key, id);
@@ -626,6 +625,19 @@ impl<'a> Cx<'a> {
             if self.omits.parks && self.leaves_out(&key) { self.omits.parked.lock().unwrap().push(id) } else { self.queue.push(id) }
         }
         (id, abi)
+    }
+    fn made(&self, key: InstKey) -> &'static Inst {
+        let (mut abi, reads) = tracked(|| abi::of(self, key));
+        abi.attrs.small = self.opts.small || key.def.is_some() && self.p.defs[self.p.module_of(key.def)].small;
+        Box::leak(Box::new(Inst { key, abi: Box::leak(Box::new(abi)), reads }))
+    }
+    pub(crate) fn enter_by(&self, entry: FuncId, main: DefId) -> bool {
+        let old = self.inst_of(entry);
+        let inst = self.made(InstKey { def: main, ..old.key });
+        self.t.table.write().unwrap()[entry.0 as usize] = inst;
+        self.t.insts[Tables::shard(&old.key)].lock().unwrap().remove(&old.key);
+        self.t.insts[Tables::shard(&inst.key)].lock().unwrap().insert(inst.key, entry);
+        inst.abi.attrs.small == old.abi.attrs.small
     }
     pub fn inst_of(&self, id: FuncId) -> &'static Inst {
         self.t.table.read().unwrap()[id.0 as usize]
