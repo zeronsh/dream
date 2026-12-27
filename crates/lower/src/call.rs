@@ -768,7 +768,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let is_lent = self.cx.is_lent_an_alloc(def, args);
         let holds_iterators = info.names_iterators || args.iter().any(|t| t.has(flags::OPAQUE));
-        self.frames.push(Frame { is_lent, out_of_reach: None, holds_iterators, alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], ends: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), mono_below: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), states, beyond: None, yields: None, given: None });
+        self.frames.push(Frame { is_lent, out_of_reach: None, holds_iterators, alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], closures_bound: FxHashMap::default(), ends: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), mono_below: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), states, beyond: None, yields: None, given: None });
         self.frames.len() - 1
     }
 

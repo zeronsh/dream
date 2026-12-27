@@ -2,7 +2,8 @@ use crate::beside::{Later, bodies_behind};
 use crate::flow::{self, Flows};
 use crate::regions::Homes;
 use crate::unseen::bodies_of;
-use dream_base::FxHashMap;
+use dream_base::{BitSet, FxHashMap};
+use dream_base::sym;
 use dream_sema::resolve;
 use dream_thir::*;
 
@@ -103,6 +104,54 @@ fn hand_on(p: &Program, flows: &Flows, to: Vec<DefId>, open: &mut Vec<DefId>) ->
     true
 }
 
+pub fn ends_with_a_scope(p: &Program, flows: &Flows, callee: Callee, param: usize) -> bool {
+    if matches!(callee, Callee::Service { method, .. } if p.lang.get("Io.spawn") == Some(method)) {
+        return param == 0;
+    }
+    let Callee::Fn { def, .. } = callee else { return false };
+    let s = p.sig(def);
+    let is_run = |q: &Param| q.mode == Mode::Read && flow::callback_type(q.ty, &s.generics).is_some_and(|f| f.kind != FnKind::Owned);
+    let is_scope = |t: Ty| t.any(&mut |x| crate::beside::is_scope(p, x));
+    let mut scopes = s.params.iter().filter(|q| is_scope(q.ty));
+    let has_one = scopes.next().is_some_and(|q| q.mode == Mode::Mut && crate::beside::is_scope(p, q.ty.erase_views())) && scopes.next().is_none();
+    has_one && s.params.get(param).is_some_and(is_run) && may_run_later(p, flows, callee, param) == crate::beside::Later::WithAScope
+}
+
+struct Held<'o, 'a, 'f> {
+    of: &'o Outlive<'a, 'f>,
+    known: FxHashMap<Ty, Vec<Ty>>,
+}
+
+impl Held<'_, '_, '_> {
+    fn within(&mut self, t: Ty) -> Vec<Ty> {
+        let of = self.of;
+        self.known.entry(t).or_insert_with(|| of.held_in(t)).clone()
+    }
+    fn holds(&mut self, t: Ty, some: &[Ty]) -> bool {
+        self.within(t).iter().any(|h| some.contains(h))
+    }
+    fn later(&mut self, is_left_out: impl Fn(ExprId) -> bool) -> Vec<Ty> {
+        let of = self.of;
+        let mut later = vec![];
+        for x in of.b.exprs.raw.iter() {
+            let ExprKind::Call { callee, args, .. } = x.kind else { continue };
+            for (i, a) in of.b.args[args].iter().enumerate().filter(|(_, a)| a.mode != Mode::Move && !is_left_out(a.value)) {
+                let mut held = self.within(of.b.exprs[a.value].ty);
+                let takes_all = |e: ExprId| matches!(of.b.exprs[e].kind, ExprKind::Closure(c) if of.b.closures[c].moves);
+                if held.is_empty() || takes_all(a.value) && ends_with_a_scope(of.p, of.flows, callee, i) {
+                    continue;
+                }
+                of.root(a.value).into_iter().for_each(|l| held.extend(self.within(of.b.locals[l].ty)));
+                held.retain(|t| !later.contains(t));
+                if !held.is_empty() && may_run_later(of.p, of.flows, callee, i).may_be() {
+                    later.extend(held);
+                }
+            }
+        }
+        later
+    }
+}
+
 pub struct Outlive<'a, 'f> {
     pub p: &'a Program,
     pub flows: &'a Flows<'f>,
@@ -111,30 +160,100 @@ pub struct Outlive<'a, 'f> {
 }
 
 impl Outlive<'_, '_> {
-    pub fn keep_in(&self, homes: &mut Homes) {
-        let mut later = vec![];
-        let mut known: FxHashMap<Ty, Vec<Ty>> = FxHashMap::default();
-        let mut held_in = |t: Ty| known.entry(t).or_insert_with(|| self.held_in(t)).clone();
+    pub fn given_to_a_scope(&self) -> Vec<ExprId> {
+        let mut given = vec![];
+        if !self.b.closures.iter().any(|c| self.is_a_whole(c)) {
+            return given;
+        }
         for x in self.b.exprs.raw.iter() {
             let ExprKind::Call { callee, args, .. } = x.kind else { continue };
-            for (i, a) in self.b.args[args].iter().enumerate().filter(|(_, a)| a.mode != Mode::Move) {
-                let mut held = held_in(self.b.exprs[a.value].ty);
-                if held.is_empty() {
-                    continue;
-                }
-                self.root(a.value).into_iter().for_each(|l| held.extend(held_in(self.b.locals[l].ty)));
-                held.retain(|t| !later.contains(t));
-                if !held.is_empty() && may_run_later(self.p, self.flows, callee, i).may_be() {
-                    later.extend(held);
+            for (i, a) in self.b.args[args].iter().enumerate().filter(|(_, a)| a.mode == Mode::Read && self.is_named_whole(a.value)) {
+                if ends_with_a_scope(self.p, self.flows, callee, i) {
+                    given.push(a.value);
                 }
             }
         }
+        self.without_what_another_gets(given)
+    }
+    pub fn over_where_they_begin(&self) -> BitSet {
+        let mut over = BitSet::default();
+        if !self.b.closures.iter().any(|c| self.is_a_whole(c)) {
+            return over;
+        }
+        let mut walked = BitSet::default();
+        for x in self.b.exprs.raw.iter() {
+            match x.kind {
+                ExprKind::For { iter, .. } => self.walk_to_its_begin(iter, &mut over, &mut walked),
+                ExprKind::Call { callee, args, .. } if !x.ty.any(&mut |t| matches!(t.kind(), TyKind::Opaque(..) | TyKind::Closure(..))) && self.is_of_iterators(callee) => {
+                    self.b.args[args].iter().for_each(|a| self.walk_to_its_begin(a.value, &mut over, &mut walked));
+                }
+                _ => {}
+            }
+        }
+        let lets = self.b.stmts.raw.iter().rev().filter_map(|s| if let StmtKind::Let { pat, init, .. } = s.kind { Some((pat, init)) } else { None });
+        for (pat, init) in lets {
+            if let PatKind::Bind { local, sub: PatId::NONE } = self.b.pats[pat].kind
+                && matches!(self.b.exprs[init].ty.kind(), TyKind::Opaque(..))
+                && self.b.exprs.iter_enumerated().all(|(e, x)| !matches!(x.kind, ExprKind::Local(l) if l == local) || walked.contains(e.0 as usize))
+            {
+                self.walk_to_its_begin(init, &mut over, &mut walked);
+            }
+        }
+        over
+    }
+    fn is_of_iterators(&self, callee: Callee) -> bool {
+        let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. }) = callee else { return false };
+        self.p.is_std(def) && self.p.lang.items.get(&sym::ITER) == Some(&self.p.defs[def].parent)
+    }
+    fn walk_to_its_begin(&self, e: ExprId, over: &mut BitSet, walked: &mut BitSet) {
+        match self.b.exprs[e].kind {
+            ExprKind::Local(_) => _ = walked.insert(e.0 as usize),
+            ExprKind::Coerce(_, x) => self.walk_to_its_begin(x, over, walked),
+            ExprKind::Call { callee, args, .. } if matches!(self.b.exprs[e].ty.kind(), TyKind::Opaque(..)) => {
+                for (i, a) in self.b.args[args].iter().enumerate() {
+                    if let ExprKind::Closure(c) = self.b.exprs[a.value].kind
+                        && may_run_later(self.p, self.flows, callee, i) == Later::InTheResult
+                    {
+                        over.insert(c.0 as usize);
+                    } else if a.mode == Mode::Move && self.is_of_iterators(callee) {
+                        self.walk_to_its_begin(a.value, over, walked);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    fn is_a_whole(&self, c: &Closure) -> bool {
+        c.moves && c.captures.iter().any(|q| q.mode == Mode::Move && !q.ghost && !resolve::is_copy_in(self.p, self.p.bounds_of(self.def), self.b.locals[q.local].ty))
+    }
+    fn is_named_whole(&self, mut e: ExprId) -> bool {
+        let TyKind::Closure(d, c, _) = self.b.exprs[e].ty.kind() else { return false };
+        if d != self.def || !self.b.closures.raw.get(c as usize).is_some_and(|c| self.is_a_whole(c)) {
+            return false;
+        }
+        while let ExprKind::Field(x, _) = self.b.exprs[e].kind {
+            e = x;
+        }
+        matches!(self.b.exprs[e].kind, ExprKind::Local(l) if matches!(self.b.locals[l].kind, LocalKind::Var | LocalKind::Param(Mode::Move)))
+    }
+    pub fn keep_in(&self, homes: &mut Homes) {
+        let mut held = Held { of: self, known: FxHashMap::default() };
+        let later = held.later(|e| homes.goes_with_a_task(e) || matches!(self.b.exprs[e].kind, ExprKind::Closure(c) if homes.is_over_where_it_begins(c)));
         if later.is_empty() {
             return;
         }
-        let mut holds = |t: Ty| held_in(t).iter().any(|h| later.contains(h));
-        self.b.locals.iter_enumerated().filter(|(_, l)| holds(l.ty)).for_each(|(l, _)| homes.stays(l));
-        self.b.exprs.iter_enumerated().filter(|(_, x)| holds(x.ty)).for_each(|(e, _)| homes.stays_unnamed(e));
+        self.b.locals.iter_enumerated().filter(|(_, l)| held.holds(l.ty, &later)).for_each(|(l, _)| homes.stays(l));
+        self.b.exprs.iter_enumerated().filter(|(_, x)| held.holds(x.ty, &later)).for_each(|(e, _)| homes.stays_unnamed(e));
+    }
+    pub fn without_what_another_gets(&self, mut given: Vec<ExprId>) -> Vec<ExprId> {
+        let mut held = Held { of: self, known: FxHashMap::default() };
+        let mut before = 0;
+        while before != given.len() {
+            before = given.len();
+            let later = held.later(|e| given.contains(&e));
+            given.retain(|e| !held.holds(self.b.exprs[*e].ty, &later));
+        }
+        given
     }
     fn held_in(&self, t: Ty) -> Vec<Ty> {
         let mut held = vec![];

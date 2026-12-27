@@ -165,6 +165,7 @@ pub struct Frame<'a> {
     pub parts: Vec<Kept>,
     pub names: Vec<crate::names::Name>,
     pub awaited: Vec<LocalId>,
+    pub closures_bound: FxHashMap<LocalId, u32>,
     pub ends: Vec<crate::parts::End>,
 }
 

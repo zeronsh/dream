@@ -492,7 +492,7 @@ impl<'a> Checker<'a> {
                     return v;
                 }
                 let region = self.allocate(self.span(e));
-                Val { owned: self.union(v.owned, region), ..v }
+                Val { owned: self.union(v.owned, region), home: if self.homes.is_some() { self.union(v.home, region) } else { v.home }, ..v }
             }
             Coercion::Boxed => {
                 let v = self.expr(a);

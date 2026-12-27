@@ -1,0 +1,141 @@
+use std.alloc.Arena
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n} that needs a block of its own"
+}
+
+@noinline
+fn noise(n: usize) -> usize
+    needs Alloc
+{
+    var k = 0usize
+    for i in 0..n { k += text(i + 77).len }
+    k
+}
+
+fn some(n: usize) -> Iter<usize> {
+    for i in 0..n { yield i }
+}
+
+fn each_twice(move it: Iter<usize>, f: fn(usize) -> usize) -> Iter<usize> {
+    for i in it {
+        yield f(i)
+        yield f(i)
+    }
+}
+
+@noinline
+fn ways(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    let all = [1usize, 2, 3].iter().map(move |i| i + v.len)
+    if k > 2 { return 7 }
+    var n = 0usize
+    for q in all {
+        n += q
+        if k == 1 { break }
+    }
+    n
+}
+
+fn shown(n: usize) -> Iter<usize>
+    needs Alloc
+{
+    let v = text(n)
+    for q in some(n).map(move |i| i + v.len) { yield q }
+}
+
+test "a loop, a sum, a list" {
+    provide Alloc = Heap {}
+    let (a, b, c) = (text(1), text(2), text(3))
+    let len = a.len
+    var n = 0usize
+    for q in some(3).map(move |i| i + a.len) { n += q }
+    expect n == 3 + 3 * len
+    expect some(3).map(move |i| i + b.len).sum() == 3 + 3 * len
+    let l = some(3).map(move |i| i + c.len).filter(|x| x != len).collect()
+    expect l == [len + 1, len + 2]
+}
+
+test "a name for it" {
+    provide Alloc = Heap {}
+    let len = text(1).len
+    expect ways(0) == 6 + 3 * len
+    expect ways(1) == 1 + len
+    expect ways(5) == 7
+    let v = text(4)
+    var it = some(4).map(move |i| i + v.len)
+    expect it.next() == Some(len)
+    expect noise(4) > 0
+    expect it.next() == Some(len + 1)
+}
+
+test "what comes out looks into what it took" {
+    provide Alloc = Heap {}
+    let v = text(4)
+    var last = ""
+    for s in some(5).map(move |i| v[i..]) { last = s }
+    expect noise(6) > 0
+    expect last == " number 4 that needs a block of its own"
+    let w = text(5)
+    let first = some(5).map(move |i| w[i..]).last()
+    expect noise(6) > 0
+    expect first == Some(" number 5 that needs a block of its own")
+}
+
+test "one in the other" {
+    provide Alloc = Heap {}
+    let (v, w, x) = (text(1), text(2), text(3))
+    let len = v.len
+    let f = move |i: usize| i + v.len
+    var n = 0usize
+    for q in some(4).map(move |i| f(i) + w.len).filter(move |i| i + x.len > 0) { n += q }
+    expect n == 6 + 8 * len
+    let y = text(4)
+    for q in each_twice(some(2), move |i| i + y.len) { n += q }
+    expect n == 8 + 12 * len
+    let z = text(5)
+    for q in some(2).flat_map(move |i| some(i + 1).map(|k| k + z.len)) { n += q }
+    expect n == 9 + 15 * len
+}
+
+test "a function that yields" {
+    provide Alloc = Heap {}
+    let len = text(3).len
+    var n = 0usize
+    for q in shown(3) { n += q }
+    for q in shown(3) {
+        n += q
+        break
+    }
+    expect n == 3 + 4 * len
+}
+
+test "below another one" {
+    provide Alloc = Heap {}
+    let (v, w) = (text(1), text(2))
+    let len = v.len
+    provide Alloc = Arena {}
+    let x = text(3)
+    var n = 0usize
+    for q in some(3).map(move |i| i + v.len + x.len) { n += q }
+    expect n == 3 + 6 * len
+    expect some(3).map(move |i| i + w.len).sum() == 3 + 3 * len
+}
+
+test "again and again" {
+    provide Alloc = Heap {}
+    var n = 0usize
+    for i in 0..5usize {
+        let v = text(i)
+        let it = some(3).map(move |i| i + v.len)
+        if i % 2 == 0 {
+            for q in it { n += q }
+        }
+    }
+    expect n == 9 + 9 * text(1).len
+}

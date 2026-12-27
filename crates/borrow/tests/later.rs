@@ -89,7 +89,8 @@ fn a_closure_stays_only_where_a_call_may_run_it_later() {
             }
             let homes = b.homes(d).unwrap();
             let waits = p.body(d).unwrap().closures.iter_enumerated().any(|(c, _)| homes.stays_until_over(c).next().is_some());
-            let stays = waits || homes.given_up().next().is_some() || p.body(d).unwrap().locals.iter_enumerated().any(|(l, _)| homes.may_run_later(l));
+            let goes = p.body(d).unwrap().exprs.iter_enumerated().any(|(e, _)| homes.goes_with_a_task(e));
+            let stays = waits || goes || homes.given_up().next().is_some() || p.body(d).unwrap().locals.iter_enumerated().any(|(l, _)| homes.may_run_later(l));
             if stays != is_later {
                 wrong += &format!("{name}, {side}: {}\n", if stays { "stays" } else { "is given back" });
             }

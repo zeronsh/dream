@@ -235,6 +235,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.frames[self.fr].awaited.contains(&l) {
             self.note_alive(l, true);
         }
+        if self.body().locals[l].ty.has(flags::CLOSURE) {
+            let env = self.frames[self.fr].env;
+            self.frames[self.fr].closures_bound.insert(l, env);
+        }
     }
     fn follow(&mut self, l: LocalId, is_set: bool) {
         self.beside_its_alloc(l, |s| s.follow_here(l, is_set));
@@ -1083,7 +1087,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn hands_what_ends_later(&mut self, args: &[Arg]) -> bool {
         let b = self.body();
-        args.iter().any(|a| matches!(b.exprs[a.value].kind, ExprKind::Closure(c) if self.may_leave_something(c)))
+        args.iter().any(|a| match b.exprs[a.value].kind {
+            ExprKind::Closure(c) => self.may_leave_something(c),
+            _ => matches!(b.exprs[a.value].ty.kind(), TyKind::Closure(..)) && self.homes_here().iter().any(|h| h.goes_with_a_task(a.value)),
+        })
     }
     pub fn leave_with_the_task(&mut self, args: &[Arg]) -> Option<Addr> {
         if !self.hands_what_ends_later(args) {
@@ -1091,7 +1098,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let homes = self.homes_here();
         let homes = homes.as_ref().as_ref().filter(|_| !self.b.dead())?;
-        let waits = |a: &Arg| matches!(self.kind(a.value), ExprKind::Closure(id) if homes.stays_until_over(id).next().is_some());
+        let waits = |a: &Arg| homes.goes_with_a_task(a.value) || matches!(self.kind(a.value), ExprKind::Closure(id) if homes.stays_until_over(id).next().is_some());
         if !args.iter().any(waits) {
             return None;
         }
@@ -1124,6 +1131,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let homes = self.homes_here();
         let Some(homes) = homes.as_ref().as_ref().filter(|_| !self.b.dead()) else { return };
         for a in args {
+            if homes.goes_with_a_task(a.value) {
+                self.leave_the_whole(list, a.value);
+                continue;
+            }
             let ExprKind::Closure(id) = self.kind(a.value) else { continue };
             for l in homes.stays_until_over(id) {
                 let b = self.bind_of(l);
@@ -1131,12 +1142,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     if !self.cx.owns_in_place(b.lay.ty) {
                         continue;
                     }
-                    let mut held = vec![];
-                    if self.what_a_closure_holds(b.place, &mut held) {
-                        for (b, of) in held {
-                            self.beside(Some(of), |s| _ = s.frees_here() && s.leave_in(list, b));
-                        }
-                    } else {
+                    let of = self.env_of_the_named(l);
+                    if !self.leave_a_closure(list, b, of) {
                         self.tell_closure(l, "it goes into a thread or a task");
                     }
                     continue;
@@ -1158,6 +1165,38 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             }
         }
+    }
+    fn leave_the_whole(&mut self, list: Addr, e: ExprId) {
+        let (place, lay) = (self.place(e), self.lay_of(e));
+        let TyKind::Closure(_, id, _) = lay.ty.kind() else { return };
+        if !self.is_run_once(ClosureId(id)) && self.cx.owns_in_place(lay.ty) {
+            let of = crate::scan::root_local(self.body(), e).and_then(|l| self.env_of_the_named(l));
+            if !self.leave_a_closure(list, Bind { place, lay }, of) {
+                self.tell_kept(self.body().exprs[e].span, "this closure", lay.ty);
+            }
+        }
+        if let ExprKind::Local(l) = self.kind(e) {
+            self.note_taken(l, e);
+        }
+        self.note_part_taken(e);
+    }
+    fn env_of_the_named(&mut self, l: LocalId) -> Option<u32> {
+        let homes = self.homes_here();
+        let homes = homes.as_ref().as_ref()?;
+        if homes.may_be_from_elsewhere(l) || homes.whose(l) == Some(Whose::Each) {
+            return None;
+        }
+        match homes.whose(l) {
+            Some(w) => self.env_with(w),
+            None => self.frames[self.fr].closures_bound.get(&l).copied(),
+        }
+    }
+    fn leave_a_closure(&mut self, list: Addr, b: Bind, of: Option<u32>) -> bool {
+        if !matches!(b.place, Place::Known(_)) {
+            return of.is_some() && self.beside(of, |s| !s.frees_here() || s.leave_in(list, b));
+        }
+        let mut held = vec![];
+        self.what_a_closure_holds(b.place, &mut held) && held.into_iter().all(|(b, of)| self.beside(Some(of), |s| !s.frees_here() || s.leave_in(list, b)))
     }
     fn what_a_closure_holds(&mut self, place: Place, held: &mut Vec<(Bind, u32)>) -> bool {
         let Place::Known(k) = place else { return false };
@@ -1192,7 +1231,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn leave_in(&mut self, list: Addr, b: Bind) -> bool {
         let def = self.cx.lang.kept_until_over;
-        if def.is_none() || b.lay.ty.has(flags::CLOSURE) {
+        if def.is_none() || b.lay.ty.has(flags::OPAQUE) {
             return false;
         }
         let list = self.pointer(list);
@@ -1323,6 +1362,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         match lay.ty.kind() {
             TyKind::Opaque(..) => self.end_iterator(place, lay),
             TyKind::Any(_) | TyKind::Fn(_) => self.hand_to(lang.dispose_apart, intern_tys(&[lay.ty]), place, lay),
+            TyKind::Closure(..) => self.dispose_in_place(place, lay),
             TyKind::Tuple(_) => self.dispose_fields(place, lay),
             TyKind::ErrorSet(_) => self.dispose_variants(place, lay),
             TyKind::Array(x, n) => {

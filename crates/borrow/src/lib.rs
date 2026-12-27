@@ -243,9 +243,11 @@ struct Outcome {
     not_assumed: Option<Vec<in_cells::Entered>>,
 }
 #[derive(Clone, Copy, Default)]
-struct Asks {
+struct Asks<'a> {
     region: Option<(LocalId, Leaving)>,
     homes: bool,
+    handed: Option<&'a BitSet>,
+    over: Option<&'a BitSet>,
     lent_alloc: bool,
     cells: bool,
 }
@@ -253,7 +255,7 @@ struct Asks {
 fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body) -> Outcome {
     check_with(p, flows, s, def, b, Asks::default())
 }
-fn check_with(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body, asks: Asks) -> Outcome {
+fn check_with(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body, asks: Asks<'_>) -> Outcome {
     if p.fns.get(&def).is_some_and(|f| f.flavor == FnFlavor::Ghost) || p.defs[def].kind == DefKind::Law {
         return Outcome::default();
     }
@@ -281,12 +283,12 @@ fn settled(mut check: impl FnMut(InCells) -> Outcome) -> Outcome {
         }
     }
 }
-fn run(mut c: Checker<'_>, asks: Asks) -> Outcome {
+fn run(mut c: Checker<'_>, asks: Asks<'_>) -> Outcome {
     let b = c.b;
     if let Some((region, when)) = asks.region {
         (c.region, c.when) = (region, when);
     }
-    c.homes = asks.homes.then(Default::default);
+    c.homes = asks.homes.then(|| regions::Homes::where_goes(asks.handed.cloned().unwrap_or_default(), asks.over.cloned().unwrap_or_default()));
     c.lent_alloc = asks.lent_alloc;
     c.tells_cells = asks.cells;
     c.open();

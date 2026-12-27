@@ -198,6 +198,13 @@ impl<'a> Checker<'a> {
         }
         flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.params.iter().any(|q| self.is_changed(q.1, q.0)))
     }
+    pub fn all_it_brought(&mut self, c: ClosureId) -> Option<Set> {
+        let brought = self.homes.as_ref()?.brought(c).filter(|b| !b.is_empty())?;
+        let closure = &self.b.closures[c];
+        let gives = self.grows(closure.ret, Mode::Read) || closure.fails.iter().any(|t| self.grows(*t, Mode::Read));
+        let changes = closure.params.iter().any(|q| self.is_changed(self.b.locals[q.local].ty, q.mode));
+        (!gives && !changes).then_some(brought)
+    }
     fn is_changed(&mut self, t: Ty, mode: Mode) -> bool {
         self.hands_on(t, mode) || self.runs_of(t) != 0
     }

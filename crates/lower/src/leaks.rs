@@ -365,8 +365,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let homes = self.homes_here();
         let closure = if let ExprKind::Closure(id) = self.kind(e) { Some(id) } else { None };
         let key = closure.map_or(e, |id| self.body().closures[id].body);
+        let to_a_task = match self.body().exprs[e].ty.kind() {
+            TyKind::Closure(_, id, _) if homes.iter().any(|h| h.goes_with_a_task(e)) => Some(ClosureId(id)),
+            _ => None,
+        };
         for (_, l) in homes.iter().flat_map(|h| h.given_up()).filter(|g| g.0 == key) {
-            if closure.is_some_and(|id| homes.iter().any(|h| h.is_used_up_by_a_task(id, *l) && !h.is_captured_from_elsewhere(id, *l)) && self.gets_our_alloc(id)) {
+            let is_used_up_there = |id: ClosureId| homes.iter().any(|h| (to_a_task.is_some() || h.is_used_up_by_a_task(id, *l)) && !h.is_captured_from_elsewhere(id, *l));
+            if to_a_task.or(closure).is_some_and(|id| is_used_up_there(id) && self.gets_our_alloc(id)) {
                 continue;
             }
             let (name, ty) = (self.body().locals[*l].name, self.body().locals[*l].ty);
@@ -375,7 +380,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.tell_closure(*l, "it goes into another closure, and it is not certain when that is over");
                 continue;
             }
-            self.tell_kept(self.body().exprs[e].span, &format!("`{name}`"), ty);
+            let (span, what) = (self.body().exprs[e].span, format!("`{name}`"));
+            let id = to_a_task.or(closure);
+            match id.and_then(|id| homes.iter().find_map(|h| h.whose_captured(id, *l))).and_then(|w| self.env_with(w)) {
+                Some(of) => self.beside(Some(of), |s| s.tell_kept(span, &what, ty)),
+                None if id.is_some_and(|id| homes.iter().any(|h| h.is_captured_from_elsewhere(id, *l))) => self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, ty)),
+                None => self.tell_kept(span, &what, ty),
+            }
         }
     }
     fn gets_our_alloc(&self, id: ClosureId) -> bool {
@@ -400,9 +411,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let local = &self.body().locals[*l];
             let ty = self.mono(local.ty);
             let may_run_later = self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_run_later(*l));
-            let is_closure = matches!(ty.kind(), TyKind::Closure(..));
-            if (may_run_later || !is_closure && self.tells_all()) && self.cx.keeps_a_closure_that_owns(ty, &mut vec![]) {
-                self.tell_kept_closure(*l, may_run_later);
+            if may_run_later && self.cx.keeps_a_closure_that_owns(ty, &mut vec![]) {
+                self.tell_kept_closure(*l);
+                continue;
             }
             if self.is_never_owned(ty) {
                 continue;
@@ -435,11 +446,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
     }
-    fn tell_kept_closure(&mut self, l: LocalId, may_run_later: bool) {
+    fn tell_kept_closure(&mut self, l: LocalId) {
         let local = &self.body().locals[l];
         let is_left = matches!(local.kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && self.homes_here().as_ref().as_ref().is_none_or(|h| h.is_left(l));
         if is_left {
-            self.tell_closure(l, if may_run_later { "it goes into a call that may run it later: a thread, a task, a handler or a function that is not known. Where that is a thread or a task, write the closure in the call itself, as in `Io.spawn(move || ..)`: then it is given back when that is over" } else { "a closure gives back what it owns when it lies in a variable of its own" });
+            self.tell_closure(l, "it goes into a call that may run it later: a thread, a task, a handler or a function that is not known. A thread or a task gives it back when it is over if it alone gets the closure: write it in the call itself, as in `Io.spawn(move || ..)`, or do not use the name for anything else");
         }
     }
     pub fn tell_closure(&mut self, l: LocalId, why: &str) {

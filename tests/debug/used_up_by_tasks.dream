@@ -1,5 +1,6 @@
 use std.alloc.Heap
 use std.task.TaskIo
+use std.time.millis
 
 fn look(x: [u8]) -> usize { x.len }
 
@@ -17,6 +18,23 @@ fn make(n: usize) -> Vec<u8>
     var v: Vec<u8> = []
     for i in 0..n { v.push(i as u8) }
     v
+}
+
+fn twice() -> bool
+    needs Alloc, Io
+{
+    let (x, y) = (make(70), make(80))
+    let f = move || {
+        Io.sleep(millis(2)) catch { _ => {} }
+        x[69] as usize
+    }
+    let t = Io.spawn(f)
+    let g = f
+    let u = Io.spawn(g)
+    let h = move || y[79] as usize
+    let v = Io.spawn(h)
+    let n = Io.wait(move u) + make(70).len
+    n + Io.wait(move v) + Io.wait(move t) == 69 + 70 + 79 + 69
 }
 
 fn main()
@@ -40,4 +58,5 @@ fn main()
         let fifth = Io.spawn(move || drops(move e) + look(other))
         Out.println("{Io.wait(move fifth)}")
     }
+    Out.println("{twice()}")
 }

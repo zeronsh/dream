@@ -1597,7 +1597,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                             let adopts = adopts && s.is_made_as(p, l);
                             let of = if s.is_left(init, loose) && adopts { s.env_of_the_unnamed(init, l) } else { None };
                             let ours = of.is_some() || adopts && s.is_left_to_us(init, l, loose);
-                            let p = if ours { s.settle(p, l) } else { p };
+                            let is_named_closure = matches!(l.ty.kind(), TyKind::Closure(..)) && matches!(s.body().pats[pat].kind, PatKind::Bind { sub: PatId::NONE, .. });
+                            let p = if ours && !is_named_closure { s.settle(p, l) } else { p };
                             if !ours && matches!(s.body().pats[pat].kind, PatKind::Wild) {
                                 s.tell_dropped_from_outside(init, l.ty);
                             }

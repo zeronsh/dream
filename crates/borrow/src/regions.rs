@@ -74,10 +74,29 @@ impl Borrow<'_> {
         Noticed::of(&mut self.with_shared(|shared| crate::check_body(self.program, &self.flows, shared, def, body)))
     }
     fn homes_in(&self, def: DefId, body: &Body, lent_alloc: bool) -> Option<Homes> {
-        let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { homes: true, lent_alloc, ..Asks::default() }));
-        let mut homes = out.homes.filter(|_| !out.diags.iter().any(|d| d.is_error() && d.code != "E0519"))?;
-        crate::outlive::Outlive { p: self.program, flows: &self.flows, def, b: body }.keep_in(&mut homes);
+        let outlive = crate::outlive::Outlive { p: self.program, flows: &self.flows, def, b: body };
+        let given = outlive.given_to_a_scope();
+        let over = outlive.over_where_they_begin();
+        let mut homes = self.homes_where_goes(def, body, lent_alloc, &given, &over).or_else(|| {
+            let mut sure = vec![];
+            if given.len() > 1 {
+                for e in given.iter().take(MOST_TRIED) {
+                    let more = outlive.without_what_another_gets([&sure[..], &[*e]].concat());
+                    if self.homes_where_goes(def, body, lent_alloc, &more, &over).is_some() {
+                        sure = more;
+                    }
+                }
+            }
+            if given.is_empty() { None } else { self.homes_where_goes(def, body, lent_alloc, &sure, &over) }
+        })?;
+        outlive.keep_in(&mut homes);
         Some(homes)
+    }
+    fn homes_where_goes(&self, def: DefId, body: &Body, lent_alloc: bool, given: &[ExprId], over: &BitSet) -> Option<Homes> {
+        let mut handed = BitSet::default();
+        given.iter().for_each(|e| _ = handed.insert(e.0 as usize));
+        let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { homes: true, lent_alloc, handed: Some(&handed), over: Some(over), ..Asks::default() }));
+        out.homes.filter(|_| !out.diags.iter().any(|d| d.is_error() && d.code != "E0519"))
     }
     pub fn stays(&self, t: Ty) -> bool {
         !crate::pin::Pins { p: self.program, flows: &self.flows, generics: None }.can_move_running(t)
@@ -88,6 +107,8 @@ impl Borrow<'_> {
         self.homes_in(def, &inside, false)
     }
 }
+
+const MOST_TRIED: usize = 16;
 
 pub(crate) struct Look {
     pub l: LocalId,
@@ -144,11 +165,19 @@ pub struct Homes {
     from_here: FxHashMap<(u32, u32), bool>,
     over_with: Vec<(ClosureId, LocalId, Vec<u32>, bool)>,
     brought: FxHashMap<u32, Set>,
+    pub(crate) handed: BitSet,
+    over_where_they_begin: BitSet,
     pub(crate) moving: bool,
 }
 pub const VARIANT: u32 = 1 << 31;
 
 impl Homes {
+    pub(crate) fn where_goes(handed: BitSet, over: BitSet) -> Homes {
+        Homes { handed, over_where_they_begin: over, ..Homes::default() }
+    }
+    pub(crate) fn brought(&self, c: ClosureId) -> Option<Set> {
+        self.brought.get(&c.0).copied()
+    }
     pub fn dies(&self, l: LocalId) -> bool {
         self.alive.contains(l.0 as usize) && !self.lasting.contains(l.0 as usize)
     }
@@ -218,6 +247,12 @@ impl Homes {
     }
     pub fn only_looks_at(&self, c: ClosureId, l: LocalId) -> bool {
         self.looks.contains(&(c, l)) && !self.takes.contains(&(c, l))
+    }
+    pub(crate) fn is_over_where_it_begins(&self, c: ClosureId) -> bool {
+        self.over_where_they_begin.contains(c.0 as usize)
+    }
+    pub fn goes_with_a_task(&self, e: ExprId) -> bool {
+        self.handed.contains(e.0 as usize)
     }
     pub fn stays_until_over(&self, c: ClosureId) -> impl Iterator<Item = LocalId> + '_ {
         self.until_over.iter().filter(move |u| u.0 == c && !u.2).map(|u| u.1)

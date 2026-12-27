@@ -47,6 +47,18 @@ fn got(f: once fn() -> String fails Bad) -> String fails Bad { var o: String? = 
 """
 
 
+def as_a_task(text, how):
+    out, at = "", 0
+    while (start := text.find("GIVEN(", at)) >= 0:
+        end, open_ones = start + 6, 1
+        while open_ones:
+            open_ones += {"(": 1, ")": -1}.get(text[end], 0)
+            end += 1
+        out += text[at:start] + how.format(text[start + 6 : end - 1])
+        at = end
+    return out + text[at:]
+
+
 class Beside(given_back.Ways):
     def __init__(self, r):
         super().__init__(r)
@@ -141,6 +153,9 @@ class Beside(given_back.Ways):
         f = self.name("f")
         way = r.choice(KEPT if "named" not in LEFT_OUT else KEPT[:4])
         given = r.choice([call + "(", "hands(mut t, ", "hands_on(mut t, "]) if on_a_thread else call + "("
+        if call == "Io.spawn":
+            t = self.name("t")
+            way = as_a_task(way, r.choice(["{{{{ let T = Io.spawn({})\nseen.add(Io.wait(move T)) }}}}", "{{{{ let T = Io.spawn({})\nnoise(3)\nIo.yield() catch {{{{ _ => {{{{}}}} }}}}\nseen.add(Io.wait(move T)) }}}}", "{{{{ let T = Io.spawn({})\nIo.cancel(T)\nseen.add(Io.wait(move T)) }}}}", "{{{{ let T = Io.spawn({})\nlet Tb = Io.spawn(|| {{{{ Io.yield() catch {{{{ _ => {{{{}}}} }}}}; 1 }}}})\nseen.add(Io.wait(move Tb) + Io.wait(move T)) }}}}"]).replace("{{{{", "{{").replace("}}}}", "}}").replace("T", t))
         begun = way.replace("GIVEN(", given).replace("DONE", "" if on_a_thread else "?").replace("MADE", f"move || {{ {work} }}").replace("f0", f)
         text = self.owned("S")
         turn = r.choice([
@@ -161,7 +176,7 @@ class Beside(given_back.Ways):
         leave = r.choice(["seen.add(3)", self.leave()])
         leaves = lambda: self.leaves(False) if r.random() < 0.6 else "noise(1)"
         io = r.choice(["TaskIo.new()"] * 3 + ["TaskIo.with_fake_time()"])
-        x = 8 if r.random() < KEPT_SHARE else r.choice([k for k in range(10) if f"t{k}" not in LEFT_OUT])
+        x = r.choice([8, 10]) if r.random() < KEPT_SHARE else r.choice([k for k in range(11) if f"t{k}" not in LEFT_OUT])
         if x <= 2:
             count, room = r.choice([1, 3, 6]), r.choice([1, 2, 8])
             sent = r.choice([made(), "move x"])
@@ -180,6 +195,9 @@ class Beside(given_back.Ways):
         if x == 8:
             work = f"Io.yield()?\n{self.ends_body()}let _ = seen.add({r.choice(['takes(move ' + a + ')', 'look(' + a + ')'])})"
             return f"{{\nprovide Io = {io}\n" + self.handed_on(f"Io.scope(|mut t| {{{{\n{{}}\n}}}}) catch {{{{ _ => {{{{ {leave} }}}} }}}}", "t.spawn", a, work, False) + "\n}"
+        if x == 10:
+            work = f"{r.choice(['', 'Io.yield() catch {{ _ => {{}} }}'.replace('{{', '{').replace('}}', '}')])}\n{r.choice(['', f'if {self.test()} {{ return 2 }}'])}\n{r.choice(['takes(move ' + a + ')', 'look(' + a + ')', a + '.len'])}"
+            return f"{{\nprovide Io = {io}\n" + self.handed_on("{}", "Io.spawn", a, work, True) + "\n}"
         return f"{{\nprovide Io = {io}\nlet {a}: Channel<Vec<String>> = Channel.new(3)\n{a}.send({self.owned('L')}) catch {{ _ => {{ {self.leave()} }} }}\n{a}.send({self.owned('L')}) catch {{ _ => {{}} }}\n{leaves()}\nlet {b} = {a}.receive() catch {{ _ => {{ {self.leave()} }} }}\nif {b} is Some(y) {{ seen.add(looks(y)) }}\n{r.choice(['', self.leaves(False)])}\n}}"
 
     def step(self, here, d, in_loop):

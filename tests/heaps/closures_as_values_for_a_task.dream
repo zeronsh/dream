@@ -1,0 +1,139 @@
+use std.task.{Task, TaskIo}
+use std.thread.threads
+use std.time.millis
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n} that needs a block of its own"
+}
+
+@noinline
+fn sum(s: str) -> usize {
+    var n = 7usize
+    for b in s.bytes() { n = (n * 31 + b as usize) % 1000003 }
+    n
+}
+
+@noinline
+fn noise(n: usize) -> usize
+    needs Alloc
+{
+    var k = 0usize
+    for i in 0..n { k += text(i + 77).len }
+    k
+}
+
+struct Has<F> {
+    f: F,
+    n: usize,
+}
+
+struct Late<F> {
+    f: F?,
+}
+
+fn same<F>(move f: F) -> F { f }
+
+test "a name" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    let x = text(1)
+    let want = sum(x)
+    let f = move || sum(x)
+    let t = Io.spawn(f)
+    expect Io.wait(move t) == want
+}
+
+test "a name that a task waits with" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    let x = text(1)
+    let want = sum(x)
+    let f = move || {
+        Io.sleep(millis(2)) catch { _ => {} }
+        sum(x)
+    }
+    let t = Io.spawn(f)
+    Io.yield() catch { _ => {} }
+    expect noise(5) > 0
+    expect Io.wait(move t) == want
+}
+
+test "a field, a part of a tuple, an item" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    let (x, y, z) = (text(1), text(2), text(3))
+    let want = sum(x) + sum(y) + sum(z)
+    let h = Has { f: move || sum(x), n: 1 }
+    let p = (move || sum(y), 3)
+    let l = [move || sum(z)]
+    let t = Io.spawn(h.f)
+    let u = Io.spawn(p.0)
+    var n = h.n - 1
+    for f in move l {
+        let v = Io.spawn(f)
+        n += Io.wait(move v)
+    }
+    expect Io.wait(move t) + Io.wait(move u) + n == want
+}
+
+test "a list of tasks, one of them cancelled" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    var all: Vec<_> = []
+    var want = 0usize
+    for i in 0..5usize {
+        let x = text(i)
+        want += sum(x)
+        let f = move || {
+            Io.yield() catch { _ => {} }
+            sum(x)
+        }
+        all.push(Io.spawn(f))
+    }
+    Io.cancel(all[2])
+    var n = 0usize
+    for t in move all { n += Io.wait(move t) }
+    expect n == want
+}
+
+test "on one way only" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    var n = 0usize
+    for i in 0..4usize {
+        let x = text(i)
+        let f = move || sum(x)
+        if i % 2 == 0 {
+            let t = Io.spawn(f)
+            n += Io.wait(move t)
+        }
+    }
+    expect n == sum(text(0)) + sum(text(2))
+}
+
+test "threads" {
+    provide Alloc = Heap {}
+    let (x, y) = (text(1), text(2))
+    let (a, b) = (sum(x), sum(y))
+    let f = move || { expect sum(x) == a }
+    let h = Has { f: move || { expect sum(y) == b }, n: 2 }
+    threads(|mut t| {
+        t.start(f)
+        t.start(h.f)
+    })
+    expect h.n == 2
+}
+
+test "never given to a task" {
+    provide Alloc = Heap {}
+    let (x, y, z) = (text(1), text(2), text(3))
+    let h = Has { f: move || sum(x), n: 1 }
+    var o = Late { f: Some(move || sum(y)) }
+    o.f = None
+    let g = same(move || sum(z))
+    expect h.n == 1 && o.f is None
+    expect g() == g()
+}

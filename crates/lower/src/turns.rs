@@ -377,6 +377,7 @@ impl<'a> Cx<'a> {
             TyKind::ErrorSet(ts) => nested(self.most(ts, open)),
             TyKind::Fn(f) if f.kind == FnKind::Owned => Owns::Nested,
             TyKind::Opaque(..) | TyKind::Any(_) => Owns::Nested,
+            TyKind::Closure(d, id, args) if d.is_some() => nested(self.owned_captures(d, id, args).into_iter().map(|(_, t)| self.owned_by(t, open)).max().unwrap_or(Owns::Nothing)),
             TyKind::Adt(d, args) => {
                 let l = &self.lang;
                 if d == l.string {
