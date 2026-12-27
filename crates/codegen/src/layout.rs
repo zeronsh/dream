@@ -195,7 +195,7 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
     out
 }
 
-fn each_next<M: Machine>(node: &Node, f: &MFunc<M>, target: &[u32], mut go: impl FnMut(u32)) {
+pub fn each_next<M: Machine>(node: &Node, f: &MFunc<M>, target: &[u32], mut go: impl FnMut(u32)) {
     match node.term {
         Terminal::None => {}
         Terminal::Jump(t) => go(t),

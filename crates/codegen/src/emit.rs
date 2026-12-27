@@ -92,13 +92,16 @@ pub trait Emit<M: Machine> {
     fn leave(&mut self, _: u32, _: &Node, _: &Layout) {}
 }
 
-pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, small: bool, cold: bool, asm: &mut M::Asm) -> Code
+pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, small: bool, cold: bool, check: bool, asm: &mut M::Asm) -> Code
 where
     for<'a> Emitter<'a, M>: Emit<M>,
 {
     let (written, halves_lost, needs) = frame::demands(f, a);
     let frame = Frame::plan(f, a, written);
     let lay = layout(f, fl, a, &needs, small);
+    if check {
+        crate::check::frames(f, a, &lay, &frame.saved).unwrap_or_else(|e| panic!("the frame comes and goes at the wrong places: {e}\n{}", crate::dump::dump(f, Some(a))));
+    }
     asm.clear();
     let blocks = asm.labels(lay.nodes.len());
     let mut e = Emitter {
