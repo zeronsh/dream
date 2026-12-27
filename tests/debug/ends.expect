@@ -45,6 +45,7 @@ sometimes returns 20
 Some(1) None 120 5
 --- exit status 0
 $ run ends.dream -O --trace sometimes
+note: `-O` and `--trace` stand after `ends.dream` and go to the program; `dream run -O --trace sometimes ends.dream` gives them to `dream`
 ends.dream:9:15: warning W0521: `left` is `mut` but never changed
   also at 24:15
 ends.dream:14:9: warning W0520: `turns` is never changed
