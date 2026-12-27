@@ -80,7 +80,7 @@ impl Cx<'_> {
         if p.services.contains_key(&p.defs[d].parent) || self.roles.manages.contains(&d) || p.frees_by_hand(d) || self.shared.laws.lawful(d) {
             return false;
         }
-        self.bodies.body(d).is_some_and(|b| b.value.0.is_some()) && self.info(d).plain && !self.face(d).jumps
+        self.bodies.body(d).is_some_and(|b| b.value.0.is_some()) && (self.info(d).plain || self.roles.empties_by_and_by.contains(&d)) && !self.face(d).jumps
     }
     fn is_given_memory_by_callbacks(&self, sig: &FnSig, args: Tys) -> bool {
         sig.params.iter().any(|q| self.gives_memory(self.mono(called(Some(&sig.generics), q.ty).unwrap_or(q.ty), args)))
@@ -101,6 +101,9 @@ impl Cx<'_> {
     pub(crate) fn finds_it_lets_go(&self, d: DefId, args: Tys) -> bool {
         if !self.can_be_lent_an_alloc(d, args) {
             return false;
+        }
+        if self.roles.empties_by_and_by.contains(&d) {
+            return true;
         }
         let mut seen = vec![(d, args)];
         let mut at = 0;

@@ -75,6 +75,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn env_of_the_unnamed(&mut self, e: ExprId, lay: Lay) -> Option<u32> {
         self.env_of_what_goes(e, lay, |h| h.whose_made(e))
     }
+    pub fn env_of_what_a_loop_gets(&mut self, iter: ExprId) -> Option<u32> {
+        if !self.an_outer_alloc_takes_back() || !self.frees_by_itself() || self.is_seen_by_a_pointer(iter) {
+            return None;
+        }
+        let whose = self.homes_here().as_ref().as_ref()?.whose_made(iter)?;
+        let of = self.env_with(whose)?;
+        self.beside(Some(of), |s| s.frees_here()).then_some(of)
+    }
     fn env_of_what_goes(&mut self, e: ExprId, lay: Lay, whose: impl FnOnce(&Homes) -> Option<Whose>) -> Option<u32> {
         if !self.an_outer_alloc_takes_back() || !self.frees_by_itself() || self.cx.owns(lay.ty) == Owns::Nothing || self.is_seen_by_a_pointer(e) {
             return None;
@@ -655,6 +663,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return;
         }
+        if let TyKind::Adt(d, args) = list.lay.ty.kind()
+            && let Some(rest) = self.cx.roles.lets_go_of_the_rest.get(&d).copied()
+        {
+            let (unit, out, size) = (self.lay(Ty::UNIT), self.frames[self.fr].out, self.lay(Ty::USIZE));
+            let from = self.b.get(from);
+            let ops = vec![Operand { place: list.place, lay: list.lay, mode: Mode::Move }, Operand { place: Place::Val(Vals::of(&[from])), lay: size, mode: Mode::Read }];
+            self.call_def(rest, args, ops, unit, None, out);
+            return;
+        }
         let of = match list.lay.ty.kind() {
             TyKind::Adt(_, args) => args[0],
             TyKind::Array(t, _) => t,
@@ -693,7 +710,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn eval_closure(&mut self, id: ClosureId, dst: Option<Addr>) -> Place {
         let c = &self.body().closures[id];
-        let left = if c.moves || !self.frees_here() && !self.tells_leaks() { vec![] } else { self.left_to_a_closure(id) };
+        let left = if !self.frees_here() && !self.tells_leaks() { vec![] } else { self.left_to_a_closure(id) };
         if left.is_empty() {
             return self.eval_closure_body(c, dst);
         }
@@ -718,10 +735,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         (f.alive, f.parts) = was;
         r
     }
+    fn is_run_once(&self, id: ClosureId) -> bool {
+        self.body().closures[id].kind == FnKind::Once || self.frames[self.fr].info.emptied_closures.contains(id.0 as usize)
+    }
     pub fn tell_captured_from_elsewhere(&mut self, id: ClosureId) {
         let c = &self.body().closures[id];
         let ret = self.mono(c.ret);
-        if !self.tells_all() || c.moves && c.kind != FnKind::Once || self.cx.owns_in_place(ret) {
+        if !self.tells_all() || c.moves && !self.is_run_once(id) || self.cx.owns_in_place(ret) {
             return;
         }
         let homes = self.homes_here();
@@ -801,15 +821,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => vec![],
         }
     }
-    pub fn freeing(&mut self, def: DefId, targs: Tys, args: &[Arg]) -> DefId {
-        let Some(freeing) = self.cx.roles.freeing.get(&def).copied() else { return def };
+    pub fn freeing(&mut self, def: DefId, targs: Tys, args: &[Arg]) -> (DefId, Option<u32>) {
+        let Some(freeing) = self.cx.roles.freeing.get(&def).copied() else { return (def, None) };
         let owns = targs.iter().any(|t| self.cx.owns(*t) != Owns::Nothing);
+        if owns && self.an_outer_alloc_takes_back() && args[1..].iter().all(|a| self.is_bare_number(a.value)) {
+            let list = self.lay_of(args[0].value);
+            let of = self.env_of_the_unnamed(args[0].value, list);
+            if of.is_some() {
+                return (freeing, of);
+            }
+        }
         let frees = owns && self.frees_here() && !self.is_seen_by_a_pointer(args[0].value) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(args[0].value));
         if !frees && owns && def != self.cx.lang.vec_free {
             let (span, ty) = (self.b.span, self.type_of(args[0].value));
             self.tell_kept(span, &format!("what `{}` takes out", self.cx.p.defs[def].name), ty);
         }
-        if frees { freeing } else { def }
+        (if frees { freeing } else { def }, None)
+    }
+    fn is_bare_number(&mut self, e: ExprId) -> bool {
+        matches!(self.kind(e), ExprKind::Int(_) | ExprKind::Local(_)) && self.type_of(e) == Ty::USIZE
     }
     pub fn note_whose_items(&mut self, def: DefId, args: &[Arg], r: Place) {
         let Place::Known(k) = r else { return };
@@ -817,10 +847,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let l = self.lay_of(args[0].value);
-        if !self.is_ours(args[0].value, l) {
+        let of = self.env_of_the_unnamed(args[0].value, l);
+        if of.is_none() && !self.is_ours(args[0].value, l) {
             return;
         }
-        let here = (self.fr, self.frames[self.fr].env);
+        let here = (self.fr, of.unwrap_or(self.frames[self.fr].env));
         if let Known::Iter { ours, .. } = &mut self.known[k as usize] {
             *ours = Some(here);
         }
@@ -880,7 +911,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let env = self.frames[self.fr].env;
             let Some(of) = homes.is_captured_from_here(id, c.local).then_some(env).or_else(|| homes.whose_captured(id, c.local).and_then(|w| self.env_with(w))) else {
                 let (span, what) = (self.body().locals[c.local].span, format!("`{}`", self.body().locals[c.local].name));
-                if self.body().closures[id].kind != FnKind::Once || !self.body().closures[id].moves {
+                if !self.is_run_once(id) || !self.body().closures[id].moves {
                     self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, b.lay.ty));
                 }
                 continue;

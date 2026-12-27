@@ -1,0 +1,100 @@
+use std.alloc.Heap
+
+struct Two { left: String, right: Vec<usize> }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of number {n}"
+}
+
+fn lost<T>(move x: T) -> usize { 3 }
+
+fn on_some_ways(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k)
+    v.push_str("!")
+    let run = || if k > 2 { lost(move v) } else { 5 }
+    run()
+}
+
+fn a_part_on_some_ways(k: usize) -> usize
+    needs Alloc
+{
+    var v = Two { left: text(k), right: [k; 4] }
+    v.right.push(1)
+    let run = || if k > 2 { lost(move v.left) } else { 5 }
+    run() + v.right.len
+}
+
+fn filled_again_outside(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k)
+    let run = || if k > 2 { lost(move v) } else { 5 }
+    let n = run()
+    v = text(k + 2)
+    n + v.len
+}
+
+fn filled_again_inside(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k)
+    let run = || {
+        let n = lost(move v)
+        if k > 2 { v = text(k + 1) }
+        n
+    }
+    run()
+}
+
+fn never_called_below_another(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k)
+    v.push_str("!")
+    provide Alloc = Heap {}
+    let run = || lost(move v)
+    let own = text(k)
+    if k > 9 { run() } else { own.len }
+}
+
+fn never_called_in_turns(n: usize) -> usize
+    needs Alloc
+{
+    var all = 0
+    for k in 0..n {
+        var v = Two { left: text(k), right: [k; 4] }
+        v.right.push(k)
+        provide Alloc = Heap {}
+        let run = move || lost(move v)
+        let own = text(k)
+        if k == 1 { continue }
+        all += own.len
+    }
+    all
+}
+
+test "on some ways" {
+    provide Alloc = Heap {}
+    expect on_some_ways(1) + on_some_ways(3) == 8
+}
+
+test "a part on some ways" {
+    provide Alloc = Heap {}
+    expect a_part_on_some_ways(1) + a_part_on_some_ways(3) == 18
+}
+
+test "filled again" {
+    provide Alloc = Heap {}
+    expect filled_again_outside(1) + filled_again_outside(3) == 44
+    expect filled_again_inside(1) + filled_again_inside(3) == 6
+}
+
+test "never called below another Alloc" {
+    provide Alloc = Heap {}
+    expect never_called_below_another(3) == 18
+    expect never_called_in_turns(3) == 36
+}

@@ -116,6 +116,7 @@ pub struct Homes {
     lent_from: FxHashMap<u32, Option<Whose>>,
     replaced: FxHashMap<u32, Option<Whose>>,
     unnamed: FxHashMap<u32, Option<Whose>>,
+    blank: BitSet,
     caught: FxHashMap<u32, (Ty, bool)>,
     given_up: Vec<(ExprId, LocalId)>,
     refilled: BitSet,
@@ -344,8 +345,15 @@ impl Checker<'_> {
         let is_ours = self.is_home(home);
         let of = if let (&[of], true, false) = (self.s.sets.get(home), is_whole, is_ours) { self.whose_region(of, self.provides.len()) } else { None };
         let homes = self.homes.as_mut().unwrap();
-        let was_ours = homes.made.contains(e.0 as usize) && !homes.replaced.contains_key(&e.0);
+        if home.is_empty() && is_whole {
+            if !homes.made.contains(e.0 as usize) {
+                homes.blank.insert(e.0 as usize);
+            }
+            return;
+        }
+        let was_ours = homes.made.contains(e.0 as usize) && !homes.replaced.contains_key(&e.0) && !homes.blank.contains(e.0 as usize);
         if is_ours && !homes.replaced.contains_key(&e.0) {
+            homes.blank.remove(e.0 as usize);
             return;
         }
         let known = homes.replaced.entry(e.0).or_insert(if was_ours { None } else { of });
@@ -495,6 +503,9 @@ impl Checker<'_> {
             known.insert(call.0, None);
         }
     }
+    fn may_write(&self, c: ClosureId, l: LocalId) -> bool {
+        self.b.locals[l].mutable && !only_reads(self.b, self.b.closures[c].body, l, false)
+    }
     fn shows_nobody(&mut self, c: ClosureId) -> bool {
         let closure = &self.b.closures[c];
         let holds = |s: &mut Self, t: Ty, more: u32| s.props(t) & (props::SLOTS & !props::O | props::GENERIC | props::RAW | more) != 0 || t.has(flags::CLOSURE | flags::OPAQUE | flags::PARAM | flags::ASSOC);
@@ -513,17 +524,38 @@ impl Checker<'_> {
             if *cell < self.b.locals.raw.len() as u32 && !(path.is_root() && over.contains(cell)) {
                 let home = self.s.state.cells[*cell as usize].val.home;
                 let (l, way) = (LocalId(*cell), fields_in(path));
-                let is_ours = shows_nobody && self.is_home(home) && (path.is_root() || path.is_exact() && way.len() == path.steps().count()) && !self.b.locals[l].mutable;
+                let is_ours = shows_nobody && self.is_home(home) && (path.is_root() || path.is_exact() && way.len() == path.steps().count()) && !self.may_write(c, l);
                 let homes = self.homes.as_mut().unwrap();
                 match homes.over_with.iter_mut().find(|x| (x.0, x.1, &x.2) == (c, l, &way)) {
                     Some(x) => x.3 &= is_ours,
                     None => homes.over_with.push((c, l, way, is_ours)),
                 }
             }
+            if self.b.closures[c].moves {
+                continue;
+            }
             let used = (c, LocalId(*cell), fields_in(self.s.tokens.gone[*gone as usize].path));
             let homes = self.homes.as_mut().unwrap();
             if self.b.locals.raw.len() > *cell as usize && !homes.used_up.contains(&used) {
                 homes.used_up.push(used);
+            }
+        }
+    }
+    pub fn note_never_taken(&mut self, c: ClosureId, missing: &[(u32, u32)]) {
+        let b = self.b;
+        let shows_nobody = self.shows_nobody(c);
+        for q in b.closures[c].captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost) {
+            let mut taken = missing.iter().filter(|m| m.0 == q.local.0).peekable();
+            let is_taken = taken.peek().is_some();
+            if self.is_copy(b.locals[q.local].ty) || taken.any(|m| self.s.tokens.gone[m.1 as usize].path.is_root()) {
+                continue;
+            }
+            let home = self.s.state.cells[q.local.0 as usize].val.home;
+            let is_ours = shows_nobody && !is_taken && self.is_home(home) && !self.may_write(c, q.local);
+            let homes = self.homes.as_mut().unwrap();
+            match homes.over_with.iter_mut().find(|x| (x.0, x.1, &x.2[..]) == (c, q.local, &[])) {
+                Some(x) => x.3 &= is_ours,
+                None => homes.over_with.push((c, q.local, vec![], is_ours)),
             }
         }
     }
@@ -545,7 +577,7 @@ impl Checker<'_> {
     }
     pub fn note_captured(&mut self, c: ClosureId, l: LocalId, home: Set) {
         let home = if home.is_empty() { self.alloc_region() } else { home };
-        let of = if let (&[of], false) = (self.s.sets.get(home), self.b.locals[l].mutable && !only_reads(self.b, self.b.closures[c].body, l, false)) { self.whose_region(of, self.provides.len()) } else { None };
+        let of = if let (&[of], false) = (self.s.sets.get(home), self.may_write(c, l)) { self.whose_region(of, self.provides.len()) } else { None };
         let homes = self.homes.as_mut().unwrap();
         if *homes.captured.entry((c.0, l.0)).or_insert(of) != of {
             homes.captured.insert((c.0, l.0), None);
@@ -585,6 +617,13 @@ impl Checker<'_> {
     }
 }
 
+fn is_field_or_all_of(b: &Body, mut e: ExprId, l: LocalId) -> bool {
+    while let ExprKind::Field(x, _) = b.exprs[e].kind {
+        e = x;
+    }
+    matches!(b.exprs[e].kind, ExprKind::Local(m) if m == l)
+}
+
 fn only_reads(b: &Body, e: ExprId, l: LocalId, looks: bool) -> bool {
     let (mut root, mut inside) = (e, vec![]);
     loop {
@@ -608,7 +647,7 @@ fn only_reads(b: &Body, e: ExprId, l: LocalId, looks: bool) -> bool {
         ExprKind::Closure(c) => !b.closures[c].captures.iter().any(|q| q.local == l),
         ExprKind::Call { callee, args, .. } => {
             let of_callee = if let Callee::Value(f) = callee { only_reads(b, f, l, false) } else { true };
-            of_callee && b.args[args].iter().all(|a| only_reads(b, a.value, l, a.mode == Mode::Read))
+            of_callee && b.args[args].iter().all(|a| a.mode == Mode::Move && is_field_or_all_of(b, a.value, l) || only_reads(b, a.value, l, a.mode == Mode::Read))
         }
         _ => {
             let mut only = true;

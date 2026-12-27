@@ -161,7 +161,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let sig = self.cx.p.sig(d);
         let holds = |t: Ty| self.cx.owns_in_place(t) && !matches!(t.kind(), TyKind::Opaque(..));
         let own = self.cx.generic_count(d).min(args.len());
-        !is_lent && self.cx.lets_go(d, intern_tys(&args[..own])) || self.cx.p.is_std(d) && !self.cx.info(d).plain && sig.params.iter().any(|p| p.mode == Mode::Move && holds(self.cx.mono(p.ty, args)))
+        !is_lent && self.cx.lets_go(d, intern_tys(&args[..own])) || self.cx.p.is_std(d) && !self.cx.info(d).plain && !(is_lent && self.cx.roles.empties_by_and_by.contains(&d)) && sig.params.iter().any(|p| p.mode == Mode::Move && holds(self.cx.mono(p.ty, args)))
     }
     #[inline]
     pub fn tell_kept_temporary(&mut self, e: ExprId, l: Lay) {
@@ -184,6 +184,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let head = format!("the memory of this value, a `{}`, is not given back to the `Heap` before that ends", self.cx.p.ty_str(ty));
         crate::told::tell(Diag::warning("W0526", self.body().exprs[e].span, head).note("it is made with an `Alloc` outside of this closure, which has another one"));
+    }
+    pub fn tell_dropped_from_outside(&mut self, e: ExprId, ty: Ty) {
+        if !self.alloc_takes_back() {
+            return self.tell_kept_from_outside(e, ty);
+        }
+        let is_made_elsewhere = self.tells_all() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_made_elsewhere(e));
+        if is_made_elsewhere && self.cx.owns(ty) != Owns::Nothing {
+            self.tell_kept(self.body().exprs[e].span, "this value", ty);
+        }
     }
     fn is_held(&mut self, e: ExprId, l: Lay) -> bool {
         let info = self.frames[self.fr].info;

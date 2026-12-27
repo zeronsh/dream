@@ -1,0 +1,196 @@
+use std.alloc.{Arena, Heap}
+use std.collections.Deque
+use std.map.{Map, Set}
+
+struct Two { left: String, right: Vec<usize> }
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of number {n}"
+}
+
+fn lost<T>(move x: T) -> usize { 3 }
+
+fn texts(n: usize) -> Vec<String>
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..n { all.push(text(i)) }
+    all
+}
+
+fn twos(n: usize) -> Vec<Two>
+    needs Alloc
+{
+    var all: Vec<Two> = []
+    for i in 0..n { all.push(Two { left: text(i), right: [i, n] }) }
+    all
+}
+
+fn table(n: usize) -> Map<usize, String>
+    needs Alloc
+{
+    var all: Map<usize, String> = Map.new()
+    for i in 0..n { all.insert(i, text(i)) }
+    all
+}
+
+fn row(n: usize) -> Deque<String>
+    needs Alloc
+{
+    var all: Deque<String> = Deque.new()
+    for i in 0..n { all.push_back(text(i)) }
+    all
+}
+
+test "each one taken" {
+    provide Alloc = Heap {}
+    let all = texts(3)
+    var n = 0
+    {
+        provide Alloc = Heap {}
+        for x in move all { n += lost(move x) }
+    }
+    expect n == 9
+}
+
+test "each one looked at" {
+    provide Alloc = Heap {}
+    let all = texts(3)
+    var n = 0
+    {
+        provide Alloc = Arena {}
+        for x in move all { n += x.len }
+    }
+    expect n == 54
+}
+
+test "nobody names them" {
+    provide Alloc = Heap {}
+    let (all, pairs, by) = (texts(3), twos(2), table(4))
+    var n = 0
+    {
+        provide Alloc = Heap {}
+        for _ in move all { n += 1 }
+        for Two { right, .. } in move pairs { n += right.len }
+        for (k, _) in by.into_iter() { n += k }
+    }
+    expect n == 13
+}
+
+test "left early" {
+    provide Alloc = Heap {}
+    let (all, pairs) = (texts(5), twos(4))
+    var n = 0
+    {
+        provide Alloc = Heap {}
+        for x in move all {
+            n += lost(move x)
+            if n == 6 { break }
+        }
+        for Two { left, .. } in move pairs {
+            n += left.len
+            if n > 40 { break }
+        }
+    }
+    expect n == 42
+}
+
+fn returns(n: usize) -> usize
+    needs Alloc
+{
+    let all = texts(4)
+    provide Alloc = Heap {}
+    let own = text(n)
+    for x in move all {
+        if x.len == 18 { return own.len + n }
+    }
+    0
+}
+
+test "left with return" {
+    provide Alloc = Heap {}
+    expect returns(1) == 19
+}
+
+test "in the turns of a loop" {
+    provide Alloc = Heap {}
+    var n = 0
+    for turn in 0..3 {
+        let all = texts(turn + 1)
+        provide Alloc = Heap {}
+        let own = text(turn)
+        if turn == 1 { continue }
+        for x in move all { n += x.len + own.len }
+    }
+    expect n == 144
+}
+
+test "by into_iter" {
+    provide Alloc = Heap {}
+    let (all, line, by) = (texts(3), row(5), table(3))
+    var set: Set<usize> = Set.new()
+    for i in 0..4 { set.insert(i) }
+    var n = 0
+    {
+        provide Alloc = Heap {}
+        n += all.into_iter().count()
+        n += line.into_iter().count()
+        for (k, v) in by.into_iter() { n += k + lost(move v) }
+        for x in set.into_iter() { n += x }
+    }
+    expect n == 26
+}
+
+test "what is kept stays with the outer one" {
+    provide Alloc = Heap {}
+    let all = texts(3)
+    var kept: String = ""
+    {
+        provide Alloc = Heap {}
+        for x in move all { if x.len > 0 { kept = move x } }
+    }
+    expect kept == "a text of number 2"
+}
+
+test "two of them inside of each other" {
+    provide Alloc = Heap {}
+    let first = texts(2)
+    provide Alloc = Heap {}
+    let second = texts(3)
+    provide Alloc = Arena {}
+    var n = 0
+    for x in move first { n += lost(move x) }
+    for x in move second { n += x.len }
+    expect n == 60
+}
+
+test "emptied and used again" {
+    provide Alloc = Heap {}
+    var (all, line, by) = (texts(4), row(3), table(3))
+    let own = {
+        provide Alloc = Heap {}
+        let own = text(1)
+        all.truncate(2)
+        line.clear()
+        by.clear()
+        own.len
+    }
+    all.push(text(9))
+    expect all.len + line.len + by.len() + own == 21
+    expect all[1] == "a text of number 1"
+}
+
+test "emptied in each turn" {
+    provide Alloc = Heap {}
+    var n = 0
+    for turn in 0..3 {
+        var all = texts(turn + 1)
+        provide Alloc = Arena {}
+        let own = text(turn)
+        all.clear()
+        n += all.len + own.len
+    }
+    expect n == 54
+}

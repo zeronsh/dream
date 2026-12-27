@@ -124,8 +124,14 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     let unit = fx.lay(Ty::UNIT);
     fx.push_scope(Scope::Body { join: Some(end), dst: None, lay: unit });
     fx.enter_machine(me, hl, true);
-    let body = fx.body();
+    let (body, depth) = (fx.body(), fx.scopes.len());
+    if fx.empties_what_is_ours() {
+        let list = fx.bind_of(body.params[0]);
+        let here = (fx.fr, fx.frames[fx.fr].env);
+        fx.frames[here.0].given = fx.let_go_of_what_is_not_given(list, here);
+    }
     fx.eval_owning(&body.params, body.value.0, None);
+    fx.close_scopes(depth);
     fx.b.goto(end, &[]);
     fx.b.seal(end);
     if fx.starts_over {
@@ -345,6 +351,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.leave_iterator(l, at, if may_be_new { Cc::Sge } else { Cc::Sgt });
         }
     }
+    fn empties_what_is_ours(&self) -> bool {
+        let f = &self.frames[self.fr];
+        self.cx.roles.empties_by_and_by.contains(&f.def) && f.env != NO_ENV && self.envs[f.env as usize].ty == self.cx.lent_record()
+    }
     fn end_what_never_started(&mut self, me: Addr, state_at: Addr, hl: Lay) -> Option<Block> {
         let from = self.b.fresh_block();
         self.enter_machine(me, hl, false);
@@ -354,7 +364,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if self.body().locals[l].kind != LocalKind::Param(Mode::Move) {
                 continue;
             }
-            if self.frees_here() && self.cx.owns_in_place(b.lay.ty) || matches!(b.lay.ty.kind(), TyKind::Opaque(..)) && self.ends(b.lay) {
+            if (self.frees_here() || self.empties_what_is_ours()) && self.cx.owns_in_place(b.lay.ty) || matches!(b.lay.ty.kind(), TyKind::Opaque(..)) && self.ends(b.lay) {
                 self.let_go_of(b);
                 found = true;
             }

@@ -189,6 +189,18 @@ pub fn deque_dispose<T>(move d: Deque<T>)
     deque_drop(d)
 }
 
+@lang("Deque.dispose_rest")
+@internal
+@noinline
+pub fn deque_dispose_rest<T>(move d: Deque<T>, from: usize)
+    needs Alloc
+{
+    if from < d.len {
+        for x in d.iter().skip(from) { dispose(x) }
+    }
+    deque_drop(d)
+}
+
 @lang("Deque.drop")
 @inline
 @internal

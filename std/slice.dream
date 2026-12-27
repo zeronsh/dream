@@ -399,6 +399,7 @@ impl<T: Hash> Hash for [T] {
 }
 
 impl<T, const N: usize> [T; N] {
+    @lang("Array.into_iter")
     @never_loses("T")
     pub fn into_iter(move self) -> Iter<T> {
         let p = slice_ptr(self)

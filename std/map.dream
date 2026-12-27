@@ -1024,6 +1024,21 @@ pub fn set_retain_freeing<K: Hash + Eq>(mut s: Set<K>, keep: fn(K) -> bool)
     map_retain_freeing(mut s.map, |k, _| keep(k))
 }
 
+@lang("Map.dispose_rest")
+@internal
+@noinline
+pub fn map_dispose_rest<K, V>(move m: Map<K, V>, from: usize)
+    needs Alloc
+{
+    if from < m.len() {
+        for (k, v) in m.iter().skip(from) {
+            dispose(k)
+            dispose(v)
+        }
+    }
+    map_drop(m)
+}
+
 @lang("Map.drop")
 @inline
 @internal
@@ -1100,7 +1115,6 @@ impl<K: Hash + Eq> Set<K> {
     pub fn contains_all(self, other: Set<K>) -> bool {
         other.len() <= self.len() && other.iter().all(|k| self.contains(k))
     }
-    @lang("Set.into_iter")
     pub fn into_iter(move self) -> Iter<K> {
         let Set { map } = move self
         for (k, _) in map.into_iter() { yield k }

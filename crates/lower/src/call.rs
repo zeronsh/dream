@@ -34,10 +34,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Callee::Fn { def, args: targs } => {
                 let targs = self.type_arguments(def, targs);
                 let unmet = self.unmet(e, def, targs);
-                let def = self.freeing(def, targs, args);
+                let (def, of) = self.freeing(def, targs, args);
                 let lends = if jumps { Lends::Nothing } else { self.lends_its_alloc(e, def, targs) };
                 self.tell_items_left(e, def, targs, args);
-                let r = self.call_fn(callee, def, targs, args, (jumps, lends, lending), unmet, l, dst, on_fail);
+                let r = self.beside(of, |s| s.call_fn(callee, def, targs, args, (jumps, lends, lending), unmet, l, dst, on_fail));
                 self.note_whose_items(def, args, r);
                 self.tell_made_without_an_owner(e, def);
                 r

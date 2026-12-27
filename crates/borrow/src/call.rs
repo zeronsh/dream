@@ -1920,15 +1920,18 @@ impl<'a> Checker<'a> {
             value.home = self.union(value.home, handed_on);
             self.s.state.undo(head);
             self.reach = before;
-            if !owned && self.homes.is_some() {
-                let missing = r.returns.as_ref().map_or(vec![], |d| self.s.state.newly_gone(d, r.born, &self.s.sets));
-                let over = r.returns.as_ref().map_or(vec![], |d| self.s.state.over_in(d, |p| self.s.tokens.paths[p as usize].is_root(), &self.s.sets));
-                self.note_used_up(c, &missing, &over);
-            }
             if given.is_none() && r.returns.as_ref().is_some_and(|d| self.s.state.moves_older(d, r.born, &self.s.sets)) {
                 self.single_use.insert(c.0 as usize);
             }
             let once = closure.kind == FnKind::Once || self.single_use.contains(c.0 as usize);
+            if (!owned || once) && self.homes.is_some() {
+                let missing = r.returns.as_ref().map_or(vec![], |d| self.s.state.newly_gone(d, r.born, &self.s.sets));
+                let over = r.returns.as_ref().map_or(vec![], |d| self.s.state.over_in(d, |p| self.s.tokens.paths[p as usize].is_root(), &self.s.sets));
+                self.note_used_up(c, &missing, &over);
+                if owned && passed.is_none() && r.returns.is_some() {
+                    self.note_never_taken(c, &missing);
+                }
+            }
             if closure.kind == FnKind::Once
                 && let Some(d) = &r.returns
                 && self.s.state.moves_older(d, r.born, &self.s.sets)

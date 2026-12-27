@@ -1,0 +1,80 @@
+use std.alloc.Heap
+
+fn ones(n: usize) -> Vec<u64>
+    needs Alloc
+{
+    [1; n]
+}
+
+fn lost(move l: Vec<u64>) -> usize { l.len }
+fn here(f: once fn() -> usize) -> usize { f() }
+@noinline
+fn apart(f: once fn() -> usize) -> usize { f() }
+
+fn some_ways(n: usize) -> usize
+    needs Alloc
+{
+    let v = ones(n)
+    let f = move || if n > 3 { lost(move v) } else { 5 }
+    f()
+}
+
+fn others(n: usize) -> usize
+    needs Alloc
+{
+    let (v, w, x) = (ones(n), ones(n), ones(n))
+    let f = move || lost(move v) + w.len + if n > 3 { lost(move x) } else { 0 }
+    f()
+}
+
+fn handed(n: usize) -> usize
+    needs Alloc
+{
+    let (v, w) = (ones(n), ones(n))
+    let (x, y) = (ones(n), ones(n))
+    here(move || if n > 3 { lost(move v) } else { w.len }) +
+        apart(move || if n > 3 { lost(move x) } else { y.len })
+}
+
+fn returned(n: usize) -> usize
+    needs Alloc
+{
+    let (v, w) = (ones(n), ones(n))
+    let f = move || if n > 3 { move v } else { move w }
+    let r = f()
+    r.len
+}
+
+fn unused(n: usize) -> usize
+    needs Alloc
+{
+    let (v, w) = (ones(n), ones(n))
+    let f = move || if n > 3 { lost(move v) } else { w.len }
+    if n == 2 { return 0 }
+    f()
+}
+
+test "a named one that takes on some ways" {
+    provide Alloc = Heap {}
+    expect some_ways(1) + some_ways(5) == 10
+}
+
+test "what it does not take" {
+    provide Alloc = Heap {}
+    expect others(1) + others(5) == 17
+}
+
+test "handed to a function" {
+    provide Alloc = Heap {}
+    expect handed(1) + handed(3) + handed(5) == 18
+}
+
+test "one of two is the result" {
+    provide Alloc = Heap {}
+    expect returned(1) + returned(5) == 6
+}
+
+test "not called on some ways" {
+    provide Alloc = Heap {}
+    expect unused(1) + unused(2) + unused(5) == 6
+}
