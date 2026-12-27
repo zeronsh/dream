@@ -22,7 +22,7 @@ pub mod choices;
 pub mod uses;
 #[cfg(test)]
 mod verify;
-pub mod vocabulary;
+pub use dream_base::vocabulary;
 
 use cx::{Cx, State};
 pub use collect::{PROOF, PROOF_FILE, blocks_with_items};

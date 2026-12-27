@@ -1,0 +1,26 @@
+use std.macros.{Code, MacroError, Tokens}
+
+macro bytes(input: Tokens) -> Code fails MacroError {
+    let text = "ab 1"
+    Code.int(text.as_bytes().len as i64)
+}
+
+macro letters(input: Tokens) -> Code fails MacroError {
+    var n = 0
+    for b in "ab 1".bytes() {
+        if b.is_ascii_alphanumeric() { n += 1 }
+    }
+    Code.int(n)
+}
+
+macro upper(input: Tokens) -> Code fails MacroError {
+    var n = 0
+    for b in "ab 1".bytes() {
+        if b.is_ascii_upper() { n += 1 }
+    }
+    Code.int(n)
+}
+
+fn main() needs Out {
+    Out.println("{bytes! {}} {letters! {}} {upper! {}}")
+}

@@ -1,0 +1,49 @@
+error[E0112]: `str` has no field or method `as_bytes`
+ --> tests/fail/names_of_other_languages_in_a_macro.dream:5:19
+  |
+5 |     Code.int(text.as_bytes().len as i64)
+  |                   ^^^^^^^^ write `bytes`
+  = try: Code.int(text.bytes().len as i64)
+
+error[E0112]: `u8` has no field or method `is_ascii_alphanumeric`
+  --> tests/fail/names_of_other_languages_in_a_macro.dream:11:14
+   |
+11 |         if b.is_ascii_alphanumeric() { n += 1 }
+   |              ^^^^^^^^^^^^^^^^^^^^^ write `is_alnum`
+   = try: if b.is_alnum() { n += 1 }
+
+error[E0112]: `u8` has no field or method `is_ascii_upper`
+  --> tests/fail/names_of_other_languages_in_a_macro.dream:19:14
+   |
+19 |         if b.is_ascii_upper() { n += 1 }
+   |              ^^^^^^^^^^^^^^ write `is_upper`
+   = try: if b.is_upper() { n += 1 }
+
+error[E0310]: `bytes!` stopped: a str has no `as_bytes` at compile time: write `bytes`
+  --> tests/fail/names_of_other_languages_in_a_macro.dream:25:19
+   |
+ 5 |     Code.int(text.as_bytes().len as i64)
+   |              --------------- while running this
+...
+25 |     Out.println("{bytes! {}} {letters! {}} {upper! {}}")
+   |                   ^^^^^^^^^
+
+error[E0310]: `letters!` stopped: u8 has no `is_ascii_alphanumeric` at compile time: write `is_alnum`
+  --> tests/fail/names_of_other_languages_in_a_macro.dream:25:31
+   |
+11 |         if b.is_ascii_alphanumeric() { n += 1 }
+   |            ------------------------- while running this
+...
+25 |     Out.println("{bytes! {}} {letters! {}} {upper! {}}")
+   |                               ^^^^^^^^^^^
+
+error[E0310]: `upper!` stopped: u8 has no `is_ascii_upper` at compile time: write `is_upper`
+  --> tests/fail/names_of_other_languages_in_a_macro.dream:25:45
+   |
+19 |         if b.is_ascii_upper() { n += 1 }
+   |            ------------------ while running this
+...
+25 |     Out.println("{bytes! {}} {letters! {}} {upper! {}}")
+   |                                             ^^^^^^^^^
+
+6 errors; `dream explain E0112` tells more

@@ -5,7 +5,7 @@ use crate::settle::MarkMap;
 use crate::value::*;
 use crate::world::{Head, ItemRef, ModId, World};
 use dream_ast::{BinOp, Mode};
-use dream_base::{Diag, FxHashMap, Span, Symbol, sym};
+use dream_base::{Diag, FxHashMap, Span, Symbol, sym, vocabulary};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -1530,7 +1530,7 @@ impl<'w> Evaluator<'w> {
         self.index(v, i).map(Some)
     }
 
-    pub fn find_method(&self, v: &Value, name: Symbol) -> Option<ItemRef> {
+    fn heads_of(&self, v: &Value) -> impl Iterator<Item = Head> + use<> {
         let known = &self.world.heads();
         let heads: [Option<Head>; 2] = match v {
             Value::Struct(r) => [Some(Head::Adt(r.adt)), None],
@@ -1557,13 +1557,16 @@ impl<'w> Evaluator<'w> {
             Value::Span(_) => [Some(known.span), None],
             Value::Func(_) | Value::Closure(_) | Value::Iter(_) | Value::At(_) => [None, None],
         };
+        heads.into_iter().flatten().chain([Head::Any])
+    }
+    pub fn find_method(&self, v: &Value, name: Symbol) -> Option<ItemRef> {
         let runs = |r: &ItemRef| matches!(self.world.item(*r).kind, dream_ast::ItemKind::Fn(f) if !f.body_tokens.is_empty());
-        for h in heads.into_iter().flatten().chain([Head::Any]) {
+        for h in self.heads_of(v) {
             if let Some(m) = self.world.find_methods(h, name).iter().find(|r| runs(r)) {
                 return Some(*m);
             }
         }
-        heads.into_iter().flatten().chain([Head::Any]).find_map(|h| self.world.trait_default(h, name))
+        self.heads_of(v).find_map(|h| self.world.trait_default(h, name))
     }
     pub fn is_builtin(v: &Value) -> bool {
         match v {
@@ -1686,7 +1689,23 @@ impl<'w> Evaluator<'w> {
             Value::Enum(e) => format!("`{}`", self.world.adt(e.adt).name),
             v => v.describe().to_owned(),
         };
-        self.trapped(format!("{what} has no `{name}` at compile time"))
+        let of = match v {
+            Value::Int(i) => i.ty.name(),
+            Value::Char(_) => "char",
+            Value::Str(_) => "str",
+            Value::List(_) => "Vec",
+            Value::Map(_) => "Map",
+            Value::Enum(e) if e.adt == AdtId::OPTION => "Option",
+            _ => "",
+        };
+        let is_there = |m: &str| self.heads_of(v).any(|h| !self.world.find_methods(h, Symbol::intern(m)).is_empty());
+        let word = vocabulary::member(of, name.as_str(), false).filter(|_| !of.is_empty());
+        let instead = match word {
+            Some((advice, _)) if !advice.is_empty() => format!(": {advice}"),
+            Some((_, Some(m))) if m == "len" || is_there(m) => format!(": write `{m}`"),
+            _ => String::new(),
+        };
+        self.trapped(format!("{what} has no `{name}` at compile time{instead}"))
     }
     fn write_back(&mut self, f: &Rc<Func>, args: &[ArgN], vals: Vec<Value>) -> R<()> {
         for (a, v) in args.iter().zip(vals) {

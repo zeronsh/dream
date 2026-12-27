@@ -1,0 +1,51 @@
+use std.macros.{Code, MacroError, Tokens}
+
+fn counted(text: str) -> String
+    needs Alloc
+{
+    var kinds = "".to_string()
+    for b in text.bytes() {
+        let kind = if b.is_digit() {
+            "1"
+        } else if b.is_upper() {
+            "A"
+        } else if b.is_lower() {
+            "a"
+        } else if b.is_space() {
+            "_"
+        } else if b.is_ascii() {
+            "."
+        } else {
+            "?"
+        }
+        kinds.push_str("{kind}{b.is_alpha() as i32}{b.is_alnum() as i32}{b.to_upper()}{b.to_lower()}{b.digit(16) else { 99 }} ")
+    }
+    kinds
+}
+
+fn chars(text: str) -> String
+    needs Alloc
+{
+    var kinds = "".to_string()
+    for c in text.chars() {
+        kinds.push_str("{c.is_ascii_alpha() as i32}{c.is_ascii_alnum() as i32}{c.is_ascii_upper() as i32}{c.is_ascii_lower() as i32}{c.is_digit() as i32}{c.is_ascii() as i32} ")
+    }
+    kinds
+}
+
+macro both(input: Tokens) -> Code
+    fails MacroError
+{
+    let (a, b) = (Code.str(counted("aZ 9.é")), Code.str(chars("aZ 9.é")))
+    quote { ($a, $b) }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let made = both! {}
+    expect made.0 == counted("aZ 9.é")
+    expect made.1 == chars("aZ 9.é")
+    Out.println(made.0)
+    Out.println(made.1)
+}
