@@ -1,9 +1,10 @@
 import collections, concurrent.futures, os, pathlib, random, re, shutil, subprocess, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).resolve().parent / "large"
-KINDS = os.environ["KINDS"].split(",") if os.environ.get("KINDS") else ["heap"] * 4 + ["arena"] * 2 + ["shared"] * 2 + ["sharedarena"] * 2 + ["together"] * 3 + ["apart"] * 2 + ["handed", "sent", "rounds", "sharedrounds"]
+KINDS = os.environ["KINDS"].split(",") if os.environ.get("KINDS") else ["heap"] * 4 + ["arena"] * 2 + ["shared"] * 2 + ["sharedarena"] * 2 + ["together"] * 3 + ["apart"] * 2 + ["handed", "sent", "rounds", "sharedrounds", "growing"]
 SIZES = [(300_000, 400, 4), (3_000_000, 300, 4), (30_000_000, 150, 4), (120_000_000, 60, 3), (400_000_000, 30, 1)]
 MODES = {"-O": 1, "--small": 1, "--debug": 0.3, "arm": 0.15}
+KEPT_WITH_DEBUG = 200
 MOST_MEMORY = int(os.environ.get("MOST_MEMORY") or 3 << 30)
 
 
@@ -40,7 +41,7 @@ def ran(program, mode, seed, home):
     steps = max(8, int(steps * MODES[mode]))
     if "peak" in kind:
         bytes = 200_000_000
-    if "rounds" in kind:
+    if "rounds" in kind or kind == "growing":
         bytes, steps = min(bytes, 30_000_000), min(steps, 150)
     folder = home / str(seed)
     folder.mkdir()
@@ -49,7 +50,7 @@ def ran(program, mode, seed, home):
     shutil.rmtree(folder)
     numbers = [int(n) for n in re.findall(r"(?:held|resident|emptied|ended) (\d+)", said)]
     grown = [int(n) for n in said.split()[2:]] if said.startswith("right rounds") else []
-    if grown and max(grown[-3:]) > 1.3 * max(grown[3:-3]) + 8:
+    if grown and max(grown[-3:]) > max(1.3 * max(grown[3:-3]) + 8, KEPT_WITH_DEBUG if mode == "--debug" else 0):
         code = f"memory grows from round to round: {grown} MB"
     if "peak" in kind:
         numbers = [1024 * n for n in map(int, re.findall(r"(?:held|top|emptied|later) (\d+)", said))]
