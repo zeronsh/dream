@@ -33,6 +33,7 @@ wasi tests/run/locks_in_a_ring.dream: threads
 wasi tests/run/locks_in_a_ring_of_readers.dream: threads
 wasi tests/run/made_up_sockets_are_not_sockets_of_the_system.dream: what a page cannot do
 wasi tests/run/mapped_files_are_read_out.dream: what a page cannot do
+wasi tests/run/named_closures_look_at_what_a_turn_made.dream: threads
 wasi tests/run/nobody_has_a_name_with_a_zero.dream: Users
 wasi tests/run/packages/actors_in_short.dream: tasks that move between cores
 wasi tests/run/packages/turns_that_are_swapped.dream: tasks that move between cores
@@ -43,6 +44,7 @@ wasi tests/run/shader_troubles.dream: a graphics card
 wasi tests/run/tasks_and_threads_keep_copies.dream: threads
 wasi tests/run/tasks_go_on_while_a_thread_reads_a_text.dream: threads
 wasi tests/run/text_of_a_task_that_a_thread_reads.dream: threads
+wasi tests/run/threads_look_at_what_a_turn_made.dream: threads
 wasi tests/run/told_to_stop.dream: Proc, Signals
 wasi tests/run/waiting_for_children_without_room_for_files.dream: Proc
 wasi tests/run/ways_a_text_of_a_task_reaches_a_thread.dream: threads
@@ -97,6 +99,7 @@ web tests/run/locks_in_a_ring.dream: threads
 web tests/run/locks_in_a_ring_of_readers.dream: threads
 web tests/run/made_up_sockets_are_not_sockets_of_the_system.dream: what a page cannot do
 web tests/run/mapped_files_are_read_out.dream: Fs
+web tests/run/named_closures_look_at_what_a_turn_made.dream: threads
 web tests/run/nobody_has_a_name_with_a_zero.dream: Users
 web tests/run/only_files_of_the_system_are_mapped.dream: Fs
 web tests/run/opened_in_a_condition.dream: Fs
@@ -110,6 +113,7 @@ web tests/run/tasks_and_threads_keep_copies.dream: threads
 web tests/run/tasks_go_on_while_a_thread_reads_a_text.dream: threads
 web tests/run/text_of_a_task_that_a_thread_reads.dream: threads
 web tests/run/the_first_line_of_an_empty_input.dream: In
+web tests/run/threads_look_at_what_a_turn_made.dream: threads
 web tests/run/told_to_stop.dream: Fs, Proc, Signals
 web tests/run/waiting_for_children_without_room_for_files.dream: Fs, Proc
 web tests/run/ways_a_text_of_a_task_reaches_a_thread.dream: threads
