@@ -10,7 +10,7 @@ use std.memory.{aligned, aligned_to, inside, lasting, lent, mine, owned, ready}
 use std.paging
 use std.room.Space
 use std.android
-use std.vdso.{core_here, read_clock, told_at_start}
+use std.vdso.{ask_kernel, core_here, read_clock, told_at_start}
 use std.wasi
 use std.wasm
 use std.windows
@@ -1445,6 +1445,16 @@ pub fn nanos(which: Clocks) -> u64 {
     if on_macos() { return nanos_on_macos(which) }
     let (seconds, rest) = clock(which)
     seconds as u64 *% 1_000_000_000 +% rest as u64
+}
+
+@internal
+pub fn nanos_by_the_kernel() -> u64 {
+    if on_bare() || on_wasm() || on_windows() || on_bsd() { return nanos(Steady) }
+    const STEADY: usize = 1
+    var parts = [0i64; 2]
+    let into = addr_of_mut(mut parts).cast<i64>()
+    ask_kernel(STEADY, into.address())
+    into.load() as u64 *% 1_000_000_000 +% into.add(1).load() as u64
 }
 
 @inline

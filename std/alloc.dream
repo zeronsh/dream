@@ -2057,6 +2057,23 @@ fn block_at(at: usize, size: usize, align: usize) -> ptr<u8>
     int_to_ptr<u8>(at)
 }
 
+@noinline
+fn take_long_turn(turn: ptr<u32>)
+    requires lasting(turn, 1)
+{
+    take_turn(turn)
+}
+
+@noinline
+fn end_long_turn(turn: ptr<u32>)
+    requires lasting(turn, 1)
+{
+    end_turn(turn)
+}
+
+@noinline
+fn steady_now() -> u64 { sys.nanos_by_the_kernel() }
+
 impl SharedArena {
     pub fn new() -> SharedArena {
         let made = SharedArena {}
@@ -2111,7 +2128,7 @@ impl SharedArena {
         requires lasting(self.table, 1)
         ensures lasting(result, 1)
     {
-        take_turn(addr_of(self.table.place().crowd))
+        take_long_turn(addr_of(self.table.place().crowd))
         let slot = self.slot_at(SHARED_SLOTS)
         atomic_store(addr_of(slot.place().owner), OF_MANY)
         slot
@@ -2122,7 +2139,7 @@ impl SharedArena {
         requires lasting(slot, 1)
     {
         if atomic_load(addr_of(slot.place().owner)) == OF_MANY {
-            end_turn(addr_of(self.table.place().crowd))
+            end_long_turn(addr_of(self.table.place().crowd))
         }
     }
     fn stock(self, class: usize) -> ptr<Stock>
@@ -2174,10 +2191,10 @@ impl SharedArena {
             (MOST_IN_BATCH + 4 * LINE) / room
         )
         let told_at = max(TOLD_AT_ONCE / room, 2)
-        take_turn(turn)
+        take_long_turn(turn)
         let batch = list_at(stock.peek().first)
         if batch.at == 0 {
-            end_turn(turn)
+            end_long_turn(turn)
             return (batch, 0)
         }
         let word = place_at<usize>(next_of(batch.at)).load()
@@ -2189,7 +2206,7 @@ impl SharedArena {
         let less = stock.peek().told -% blocks
         let tells = (less as isize) >= told_at as isize
         if tells { addr_of(stock.place().told).store(blocks) }
-        end_turn(turn)
+        end_long_turn(turn)
         if tells { self.count_less(less *% room) }
         (batch, times)
     }
@@ -2201,7 +2218,7 @@ impl SharedArena {
         let turn = addr_of(stock.place().turn)
         let room = room_of_class(class)
         let told_at = max(TOLD_AT_ONCE / room, 2)
-        take_turn(turn)
+        take_long_turn(turn)
         place_at<usize>(next_of(last.at)).store(stock.peek().first | times as usize)
         atomic_store(addr_of(stock.place().first), first.at)
         let sum = stock.peek().blocks +% blocks
@@ -2209,7 +2226,7 @@ impl SharedArena {
         let more = sum -% stock.peek().told
         let tells = (more as isize) >= told_at as isize
         if tells { addr_of(stock.place().told).store(sum) }
-        end_turn(turn)
+        end_long_turn(turn)
         let has_stock = addr_of(self.table.place().has_stock)
         if atomic_load(has_stock) == 0 { atomic_store(has_stock, 1) }
         if tells { more *% room } else { 0 }
@@ -2233,7 +2250,7 @@ impl SharedArena {
     {
         let idle = atomic_add(addr_of(self.table.place().idle), bytes) +% bytes
         if (idle as isize) < LEAST_IDLE as isize { return }
-        let now = sys.nanos(Steady)
+        let now = steady_now()
         if (now -% atomic_peek(addr_of(self.table.place().since))) as i64 < LONGEST_QUIET as i64 {
             return
         }
@@ -2253,11 +2270,11 @@ impl SharedArena {
             atomic_put(since, now)
             atomic_put(least, idle)
             addr_of(self.table.place().wait).store(LONGEST_QUIET)
-            end_turn(looking)
+            end_long_turn(looking)
             return LONGEST_QUIET
         }
         let left = wait -| (now -| atomic_peek(since))
-        if left != 0 { end_turn(looking) }
+        if left != 0 { end_long_turn(looking) }
         left
     }
     @cold
@@ -2275,8 +2292,8 @@ impl SharedArena {
             min(max(wait.load(), LONGEST_QUIET) * 2, LONGEST_PAUSE)
         })
         atomic_put(least, atomic_load(addr_of(self.table.place().idle)))
-        atomic_put(addr_of(self.table.place().since), sys.nanos(Steady))
-        end_turn(addr_of(self.table.place().looking))
+        atomic_put(addr_of(self.table.place().since), steady_now())
+        end_long_turn(addr_of(self.table.place().looking))
     }
     @cold
     @noinline
@@ -2297,6 +2314,8 @@ impl SharedArena {
         let more = self.to_stock(class, full, full, of_full, blocks_in(class, of_full))
         if more != 0 { self.count_more(more) }
     }
+    @cold
+    @noinline
     fn empty_bins(self, slot: ptr<Slot>)
         requires lasting(self.table, 1)
         requires lasting(slot, 1)
@@ -2350,6 +2369,8 @@ impl SharedArena {
         part.store(Run { from: 0, to: 0 })
         self.add_run(run.from, run.to, forgets)
     }
+    @cold
+    @noinline
     fn add_run(self, from: usize, to: usize, forgets: bool)
         requires lasting(self.table, 1)
     {
@@ -2368,15 +2389,17 @@ impl SharedArena {
         }
         let turn = addr_of(self.table.place().turn)
         let runs = addr_of(self.table.place().runs)
-        take_turn(turn)
+        take_long_turn(turn)
         place_at<Run>(start).store(Run {
             from: runs.load(),
             to: if forgets { to } else { to | WARM }
         })
         atomic_store(runs, start)
-        end_turn(turn)
+        end_long_turn(turn)
         if !forgets { atomic_add(addr_of(self.table.place().idle), to - start) }
     }
+    @cold
+    @noinline
     fn take_run(self, slot: ptr<Slot>, room: usize) -> (usize, usize)
         requires lasting(self.table, 1)
         requires lasting(slot, 1)
@@ -2385,7 +2408,7 @@ impl SharedArena {
         if atomic_load(runs) == 0 { return (0, 0) }
         let most = max(max(slot.peek().step, FIRST_CHUNK), (room + LINE - 1) & ~(LINE - 1))
         let turn = addr_of(self.table.place().turn)
-        take_turn(turn)
+        take_long_turn(turn)
         var before = runs.address()
         var (chosen, least) = (0usize, usize.MAX)
         loop {
@@ -2414,7 +2437,7 @@ impl SharedArena {
                 found = (at, if is_cut { most } else { least })
             }
         }
-        end_turn(turn)
+        end_long_turn(turn)
         if !is_there { out_of_memory(room) }
         if warm != 0 { self.count_less(found.1) }
         found
@@ -2429,21 +2452,21 @@ impl SharedArena {
             let stock = self.stock(class)
             if atomic_load(addr_of(stock.place().first)) == 0 { continue }
             let turn = addr_of(stock.place().turn)
-            take_turn(turn)
+            take_long_turn(turn)
             lists[class] = list_at(stock.peek().first)
             atomic_store(addr_of(stock.place().first), 0)
             let told = stock.peek().told
             addr_of(stock.place().blocks).store(0)
             addr_of(stock.place().told).store(0)
-            end_turn(turn)
+            end_long_turn(turn)
             atomic_sub(addr_of(self.table.place().idle), told *% room_of_class(class))
         }
         let turn = addr_of(self.table.place().turn)
-        take_turn(turn)
+        take_long_turn(turn)
         let first = self.table.peek().first
         let runs = self.table.peek().runs
         atomic_store(addr_of(self.table.place().runs), 0)
-        end_turn(turn)
+        end_long_turn(turn)
         let rested = self.give_resting()
         let spans = open_spans(first)
         for class in 0..SHARED_CLASSES {
@@ -2479,17 +2502,19 @@ impl SharedArena {
         spans.end()
         gone + rested
     }
+    @cold
+    @noinline
     fn give_resting(self) -> usize
         requires lasting(self.table, 1)
     {
         let turn = addr_of(self.table.place().turn)
-        take_turn(turn)
+        take_long_turn(turn)
         var chunk = self.table.peek().resting
         let bytes = self.table.peek().spare_bytes
         addr_of(self.table.place().resting).store(Large { at: 0 })
         addr_of(self.table.place().spare_bytes).store(0)
         atomic_store(addr_of(self.table.place().spares), 0)
-        end_turn(turn)
+        end_long_turn(turn)
         if chunk.at != 0 { atomic_sub(addr_of(self.table.place().idle), bytes) }
         while chunk.at != 0 {
             let next = addr_of(int_to_ptr<LargeHeader>(chunk.at).place().next).load()
@@ -2498,6 +2523,8 @@ impl SharedArena {
         }
         bytes
     }
+    @cold
+    @noinline
     fn keep_rest(self, spans: Spans, class: usize, first: usize)
         requires lasting(self.table, 1)
     {
@@ -2537,6 +2564,8 @@ impl SharedArena {
         }
         if kept != 0 { self.keep_in_stock(class, list_at(kept), list_at(kept), FEW, 0) }
     }
+    @cold
+    @noinline
     fn give_runs(self, spans: Spans) -> usize
         requires lasting(self.table, 1)
     {
@@ -2576,7 +2605,7 @@ impl SharedArena {
         }
         if wholes == 0 { return gone }
         let turn = addr_of(self.table.place().turn)
-        take_turn(turn)
+        take_long_turn(turn)
         var before = addr_of(self.table.place().first).address()
         loop {
             let chunk = place_at<Chunk>(before).load()
@@ -2587,7 +2616,7 @@ impl SharedArena {
                 before = chunk.link().address()
             }
         }
-        end_turn(turn)
+        end_long_turn(turn)
         for i in 0..spans.len {
             let span = place_at<Span>(spans.at(i)).load()
             if span.pages != 0 { continue }
@@ -2643,6 +2672,8 @@ impl SharedArena {
         addr_of(bin.place().first).store(freed)
         addr_of(bin.place().left).store(bin.peek().left -% 1)
     }
+    @cold
+    @noinline
     fn put_all(self, bins: Bins, from: usize, to: usize)
         requires lasting(self.table, 1)
         requires bins.at != 0 && lasting(int_to_ptr<Bin>(bins.at), SHARED_CLASSES)
@@ -2678,6 +2709,8 @@ impl SharedArena {
         }
         self.refill(slot, part, room)
     }
+    @cold
+    @noinline
     fn take_waiting(self, slot: ptr<Slot>, room: usize) -> (usize, usize)
         requires lasting(self.table, 1)
         requires lasting(slot, 1)
@@ -2712,9 +2745,9 @@ impl SharedArena {
             note(whole, 0)
             let turn = addr_of(self.table.place().turn)
             let first = addr_of(self.table.place().first)
-            take_turn(turn)
+            take_long_turn(turn)
             first.store(write_header(chunk, first.load(), whole, 0, 0))
-            end_turn(turn)
+            end_long_turn(turn)
             addr_of(slot.place().step).store(min(step * 2, SHARED_LARGEST_STEP))
             (p, bytes) = (chunk + CHUNK_HEADER, whole - CHUNK_HEADER)
         }
@@ -2773,9 +2806,9 @@ impl SharedArena {
         requires lasting(self.table, 1)
     {
         let turn = addr_of(self.table.place().turn)
-        take_turn(turn)
+        take_long_turn(turn)
         add_large(addr_of(self.table.place().long), large_at(chunk), bytes)
-        end_turn(turn)
+        end_long_turn(turn)
     }
     fn take_resting(self, needed: usize, wanted: usize) -> (Large, usize)
         requires lasting(self.table, 1)
@@ -2784,7 +2817,7 @@ impl SharedArena {
         let spares = addr_of(self.table.place().spares)
         if atomic_load(spares) == 0 { return (Large { at: 0 }, 0) }
         let turn = addr_of(self.table.place().turn)
-        take_turn(turn)
+        take_long_turn(turn)
         var best = Large { at: 0 }
         var bytes = 0usize
         var chunk = resting.load()
@@ -2804,7 +2837,7 @@ impl SharedArena {
             let sum = addr_of(self.table.place().spare_bytes)
             sum.store(sum.load() - bytes)
         }
-        end_turn(turn)
+        end_long_turn(turn)
         if best.at != 0 { self.count_less(bytes) }
         (best, bytes)
     }
@@ -2818,7 +2851,7 @@ impl SharedArena {
         let turn = addr_of(self.table.place().turn)
         let spares = addr_of(self.table.place().spares)
         let sum = addr_of(self.table.place().spare_bytes)
-        take_turn(turn)
+        take_long_turn(turn)
         remove_large(addr_of(self.table.place().long), chunk)
         let rests = spares.load() < MOST_SPARES && sum.load() + bytes <= LARGEST_SPARE
         if rests {
@@ -2827,7 +2860,7 @@ impl SharedArena {
             sum.store(sum.load() + bytes)
             atomic_store(spares, spares.load() + 1)
         }
-        end_turn(turn)
+        end_long_turn(turn)
         if rests { self.count_more(bytes) } else { give_large(chunk.at, bytes) }
     }
     @cold
@@ -2846,9 +2879,9 @@ impl SharedArena {
         let wanted = dedicated_size_for(new + offset)
         if larger_kept(wanted) == wanted { return 0 }
         let turn = addr_of(self.table.place().turn)
-        take_turn(turn)
+        take_long_turn(turn)
         remove_large(addr_of(self.table.place().long), chunk)
-        end_turn(turn)
+        end_long_turn(turn)
         self.move_apart(chunk, bytes, wanted, new + offset) + offset
     }
     @noinline
@@ -2867,6 +2900,7 @@ impl SharedArena {
                 let first = bin.peek().first
                 if first.at != 0 { return take_first(bin, first) }
             }
+            return self.take_slowly(slot, class, size, align)
         }
         self.take_slowly(self.find_slot(me), class, size, align)
     }
@@ -2893,6 +2927,45 @@ impl SharedArena {
         self.leave(slot)
         at
     }
+    @inline
+    fn grow_in_place(
+        self,
+        slot: ptr<Slot>,
+        at: usize,
+        had: usize,
+        room: usize,
+        new: usize,
+        align: usize,
+    ) -> bool
+        requires lasting(self.table, 1)
+        requires lasting(slot, 1)
+    {
+        let even = is_even(new, align)
+        let part = part_for(slot, even)
+        if at +% had != part.peek().from { return false }
+        let left = part.peek().to -% at
+        if left < room +% SMALLEST_HOLE && left != room { return false }
+        if even && at % LINE != 0 || self.waits(slot, shared_class(new, align)) { return false }
+        addr_of(part.place().from).store(at + room)
+        true
+    }
+    @noinline
+    fn grow_slowly(
+        self,
+        slot: ptr<Slot>,
+        at: usize,
+        had: usize,
+        room: usize,
+        new: usize,
+        align: usize,
+    ) -> bool
+        requires lasting(self.table, 1)
+        requires lasting(slot, 1)
+    {
+        let has_grown = self.grow_in_place(slot, at, had, room, new, align)
+        self.leave(slot)
+        has_grown
+    }
     @noinline
     fn grown(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> usize
         requires power_of_two(align)
@@ -2908,17 +2981,15 @@ impl SharedArena {
         if !is_apart(new, align) && old != 0 {
             let (had, room) = (shared_room(old, align), shared_room(new, align))
             if had == room { return at }
-            let slot = self.find_slot(self.me())
-            let even = is_even(new, align)
-            let part = part_for(slot, even)
-            let left = part.peek().to -% at
-            let has_room = at +% had == part.peek().from &&
-                (left >= room +% SMALLEST_HOLE || left == room) &&
-                (!even || at % LINE == 0) &&
-                !self.waits(slot, shared_class(new, align))
-            if has_room { addr_of(part.place().from).store(at + room) }
-            self.leave(slot)
-            if has_room { return at }
+            let me = self.me()
+            let slot = self.likely_slot(me)
+            let is_mine = atomic_load(addr_of(slot.place().owner)) == me
+            let has_grown = if is_mine {
+                self.grow_in_place(slot, at, had, room, new, align)
+            } else {
+                self.grow_slowly(self.find_slot(me), at, had, room, new, align)
+            }
+            if has_grown { return at }
         }
         let q = block_at(self.take(new, align), new, align)
         q.copy_from(p, old)
@@ -3037,6 +3108,7 @@ fn write_kind(chunk: usize, kind: usize) {
     addr_of(place_at<Header>(chunk).place().kind).store(kind)
 }
 
+@cold
 @noinline
 fn open_spans(first: Chunk) -> Spans {
     var (len, whole) = (0usize, 0usize)
@@ -3096,6 +3168,8 @@ impl Spans {
             from = next
         }
     }
+    @cold
+    @noinline
     fn find_runs(self) {
         for i in 0..self.len {
             let span = place_at<Span>(self.at(i)).load()
@@ -3156,19 +3230,19 @@ fn arenas() -> ptr<usize>
 @noinline
 fn enroll(at: usize) {
     let table = place_at<Table>(at)
-    take_turn(turn_of_arenas())
+    take_long_turn(turn_of_arenas())
     let first = arenas().load()
     addr_of(table.place().next).store(first)
     if first != 0 { addr_of(place_at<Table>(first).place().previous).store(table.address()) }
     atomic_store(arenas(), table.address())
-    end_turn(turn_of_arenas())
+    end_long_turn(turn_of_arenas())
 }
 
 @noinline
 fn strike_off(table: ptr<Table>)
     requires lasting(table, 1)
 {
-    take_turn(turn_of_arenas())
+    take_long_turn(turn_of_arenas())
     let (next, previous) = (table.peek().next, table.peek().previous)
     if previous == 0 {
         atomic_store(arenas(), next)
@@ -3176,16 +3250,17 @@ fn strike_off(table: ptr<Table>)
         addr_of(place_at<Table>(previous).place().next).store(next)
     }
     if next != 0 { addr_of(place_at<Table>(next).place().previous).store(previous) }
-    end_turn(turn_of_arenas())
-    take_turn(addr_of(table.place().looking))
+    end_long_turn(turn_of_arenas())
+    take_long_turn(addr_of(table.place().looking))
 }
 
+@cold
 @internal
 @only_with(enroll)
 @noinline
 pub fn leave_arenas() {
     if atomic_load(arenas()) == 0 { return }
-    take_turn(turn_of_arenas())
+    take_long_turn(turn_of_arenas())
     var at = arenas().load()
     while at != 0 {
         let arena = arena_at(at)
@@ -3197,18 +3272,18 @@ pub fn leave_arenas() {
         }
         at = arena.table.peek().next
     }
-    end_turn(turn_of_arenas())
+    end_long_turn(turn_of_arenas())
 }
 
 @internal
 @only_with(enroll)
 @noinline
 pub fn rest_in_arenas(mut limit: u64, mut left_over: u64) {
-    if atomic_load(arenas()) != 0 { rest_at(sys.nanos(Steady), mut limit, mut left_over) }
+    if atomic_load(arenas()) != 0 { rest_at(steady_now(), mut limit, mut left_over) }
 }
 
 fn rest_at(now: u64, mut limit: u64, mut left_over: u64) {
-    take_turn(turn_of_arenas())
+    take_long_turn(turn_of_arenas())
     var at = arenas().load()
     while at != 0 {
         let arena = arena_at(at)
@@ -3227,16 +3302,16 @@ fn rest_at(now: u64, mut limit: u64, mut left_over: u64) {
         }
         let left = arena.look(now)
         if left == 0 {
-            end_turn(turn_of_arenas())
+            end_long_turn(turn_of_arenas())
             arena.sweep_now()
-            left_over = left_over -| (sys.nanos(Steady) -| now)
+            left_over = left_over -| (steady_now() -| now)
             limit = min(min(limit, LONGEST_QUIET), left_over)
             return
         }
         limit = min(limit, left)
         at = arena.table.peek().next
     }
-    end_turn(turn_of_arenas())
+    end_long_turn(turn_of_arenas())
 }
 
 @noinline

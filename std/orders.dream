@@ -2316,6 +2316,12 @@ fn fake_nanos() -> u64 {
 pub fn sys_nanos(which: Clocks) -> u64 { if is_active() { fake_nanos() } else { sys.nanos(which) } }
 
 @internal
+@noinline
+pub fn sys_nanos_by_the_kernel() -> u64 {
+    if is_active() { fake_nanos() } else { sys.nanos_by_the_kernel() }
+}
+
+@internal
 pub fn sys_clock(which: Clocks) -> (i64, u32) {
     if !is_active() { return sys.clock(which) }
     let now = fake_nanos()
@@ -2464,7 +2470,7 @@ fn run_once(e: ptr<Engine>, code: usize, arg: usize)
 
 const HOOKS: usize = 44
 
-fn hooks() -> [usize; 47] {
+fn hooks() -> [usize; 48] {
     [
         fn_addr(load),
         fn_addr(store),
@@ -2505,6 +2511,7 @@ fn hooks() -> [usize; 47] {
         fn_addr(sys_processors),
         fn_addr(sys_most_addresses),
         fn_addr(sys_nanos),
+        fn_addr(sys_nanos_by_the_kernel),
         fn_addr(sys_clock),
         fn_addr(rt_patience),
         fn_addr(task_next_ready),

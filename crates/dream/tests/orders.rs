@@ -177,14 +177,14 @@ const MISTAKES: [(&str, &str, &str, &str, &str); 35] = [
     (
         "std/alloc",
         "all orders of a thread that leaves an arena while another sweeps it",
-        "        take_turn(turn)\n        let first = self.table.peek().first\n",
+        "        take_long_turn(turn)\n        let first = self.table.peek().first\n",
         "        let first = self.table.peek().first\n",
         "nothing orders the two",
     ),
     (
         "std/alloc",
         "all orders of an arena that ends while a thread leaves it",
-        "    take_turn(turn_of_arenas())\n    let (next, previous)",
+        "    take_long_turn(turn_of_arenas())\n    let (next, previous)",
         "    let (next, previous)",
         "nothing orders the two",
     ),

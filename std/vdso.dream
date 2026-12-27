@@ -97,9 +97,10 @@ fn find_clock() -> usize {
     place
 }
 
+@internal
 @cold
 @noinline
-fn ask_kernel(clock: usize, into: usize) {
+pub fn ask_kernel(clock: usize, into: usize) {
     if on_freebsd() { return freebsd.ask_kernel(clock, into) }
     sys.linux(228, clock, into, 0, 0, 0, 0)
 }
