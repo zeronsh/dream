@@ -447,16 +447,19 @@ impl Isel<'_, X64> {
             self.lanes(o, sb, w, d, x, y);
         }
     }
+    pub fn odd_words(&mut self, w: u8, d: VReg, x: VReg) {
+        self.v2i(vop::VPSHUFD, w, d, x, 0xf5);
+    }
     fn high_words(&mut self, signed: bool, w: u8, d: VReg, x: VReg, y: [VReg; 2]) {
         let op = if signed { vop::VPMULDQ } else { vop::VPMULUDQ };
         let t: [VReg; 4] = std::array::from_fn(|_| self.vec(w));
         self.v3(op, w, t[0], x, y[0]);
-        self.vshift(VShift::Qrl, w, t[1], x, 32);
+        self.odd_words(w, t[1], x);
         self.v3(op, w, t[2], t[1], y[1]);
-        self.vshift(VShift::Qrl, w, t[3], t[0], 32);
         if self.wide {
-            return self.blend_const(4, w, d, t[3], t[2], 0xaaaa & (1 << (w / 4)) - 1);
+            return self.odd_words_over(w, d, t[0], t[2]);
         }
+        self.odd_words(w, t[3], t[0]);
         self.v3i(vop::VPBLENDD, w, d, t[3], t[2], 0xaa);
     }
     fn shifted_high_words(&mut self, r: Value, o: BinOp, a: Value, n: u32) -> bool {
@@ -475,7 +478,7 @@ impl Isel<'_, X64> {
             let (d, x, y) = (self.part(r, k), self.part(x, k), self.part(y, k));
             let t: [VReg; 4] = std::array::from_fn(|_| self.vec(w));
             self.v3(op, w, t[0], x, y);
-            self.vshift(VShift::Qrl, w, t[1], x, 32);
+            self.odd_words(w, t[1], x);
             self.v3(op, w, t[2], t[1], y);
             self.shift_const(o, 8, w, t[3], t[0], 32 + n as u8);
             self.shift_const_over(o, 4, w, d, t[2], n as u8, 0xaaaa & (1 << (w / 4)) - 1, t[3]);
@@ -699,9 +702,9 @@ impl Isel<'_, X64> {
             (BinOp::Mul, 8) => {
                 let t: [VReg; 7] = std::array::from_fn(|_| self.vec(w));
                 self.v3(vop::VPMULUDQ, w, t[0], x, y);
-                self.vshift(VShift::Qrl, w, t[1], x, 32);
+                self.odd_words(w, t[1], x);
                 self.v3(vop::VPMULUDQ, w, t[2], t[1], y);
-                self.vshift(VShift::Qrl, w, t[3], y, 32);
+                self.odd_words(w, t[3], y);
                 self.v3(vop::VPMULUDQ, w, t[4], x, t[3]);
                 self.v3(vop::VPADDQ, w, t[5], t[2], t[4]);
                 self.vshift(VShift::Qll, w, t[6], t[5], 32);
@@ -709,7 +712,7 @@ impl Isel<'_, X64> {
             }
             (BinOp::SMulHi | BinOp::UMulHi, 4) => {
                 let odd = self.vec(w);
-                self.vshift(VShift::Qrl, w, odd, y, 32);
+                self.odd_words(w, odd, y);
                 self.high_words(o == BinOp::SMulHi, w, d, x, [y, odd]);
             }
             _ => match shift_op(o, sb) {

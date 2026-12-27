@@ -389,3 +389,32 @@ fn lanes_are_compared_with_bounds_of_any_size() {
         }
     }
 }
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn odd_lanes_come_beside_the_even_ones_without_a_shift() {
+    let shifted_down_by_half = |w: &[u8]| w[0] == 0x73 && w[1] >> 3 & 7 == 2 && w[1] >= 0xc0 && w[2] == 32;
+    for (op, vectors) in [("smulhi", ["i32x4", "i32x8", "i32x16"]), ("umulhi", ["i32x4", "i32x8", "i32x16"]), ("mul", ["i64x2", "i64x4", "i64x8"])] {
+        for vector in vectors {
+            let text = format!("func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.{vector} v0 align 1\n  v2 = load.{vector} v0 + 64 align 1\n  v3 = {op} v1, v2\n  store v3, v0 + 128 align 1\n  v4 = iconst.i64 0\n  ret v4\n}}\n");
+            let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+            for cpu in ["x86-64-v3", "znver4"] {
+                let cpu = Cpu::named(cpu).unwrap();
+                if !common::fits(cpu, &m) {
+                    continue;
+                }
+                let code = common::compile_all(&m, cpu, 0);
+                let bytes = &code[m.find("main").unwrap().0 as usize].as_ref().unwrap().bytes;
+                let shifts = bytes.windows(3).filter(|w| shifted_down_by_half(w)).count();
+                let shuffles = bytes.windows(3).filter(|w| w[0] == 0x70 && w[1] >= 0xc0 && w[2] == 0xf5).count();
+                let direct = op == "mul" && cpu.name == "znver4";
+                let blends = bytes.windows(6).filter(|w| w[0] == 0x62 && w[4] == 0x64).count();
+                assert_eq!((shifts, shuffles > 0, blends), (0, !direct, 0), "{op}.{vector} for {}: {bytes:02x?}", cpu.name);
+            }
+            for turn in 0..4u32 {
+                let mem = (0..192u32).map(|k| ((k + 192 * turn).wrapping_mul(2_654_435_761) >> 19) as u8).collect();
+                agree(m.clone(), m.find("main").unwrap(), mem).unwrap_or_else(|e| panic!("{e}\n{text}"));
+            }
+        }
+    }
+}

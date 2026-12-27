@@ -460,6 +460,11 @@ impl Isel<'_, X64> {
         self.shift_const(o, sb, w, d, x, n);
         self.mask_last(k, Some(under));
     }
+    pub fn odd_words_over(&mut self, w: u8, d: VReg, x: VReg, odd: VReg) {
+        let even = self.mask_const(0x5555 & (1 << (w / 4)) - 1, w as u32 / 4);
+        self.odd_words(w, d, x);
+        self.mask_last(even, Some(odd));
+    }
     pub fn blend_const(&mut self, sb: u32, w: u8, d: VReg, a: VReg, b: VReg, bits: u64) {
         let k = self.mask_const(bits, w as u32 / sb);
         self.blend_by(sb, w, d, k, Some(a), Src::R(b));
