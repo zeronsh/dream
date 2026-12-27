@@ -687,7 +687,8 @@ impl Scan<'_> {
             _ => false,
         };
         let is_known = c.needs.iter().copied().chain(c.given.iter().map(|g| g.0)).any(|s| self.is_alloc(s));
-        !is_known && (c.kind != FnKind::Owned && c.params.iter().any(|q| q.mode == Mode::Move && may_own(b.locals[q.local].ty)) || c.captures.iter().any(|q| gives(b.locals[q.local].ty)))
+        let takes_over = c.params.iter().map(|q| (q.mode, q.local)).chain(c.captures.iter().filter(|q| !q.ghost).map(|q| (q.mode, q.local))).any(|(mode, l)| mode == Mode::Move && may_own(b.locals[l].ty));
+        !is_known && (c.kind != FnKind::Owned && takes_over || c.captures.iter().any(|q| gives(b.locals[q.local].ty)))
     }
     fn is_alloc(&self, service: Ty) -> bool {
         matches!(service.kind(), TyKind::Service(d, _) if d == self.lang.alloc)

@@ -1,0 +1,116 @@
+struct S { a: String, b: String }
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that is owned {n}"
+}
+
+@noinline
+fn eat(move s: String) -> usize { s.len }
+
+@noinline
+fn run(f: once fn() -> usize) -> usize { f() }
+
+fn here(f: once fn() -> usize) -> usize { f() }
+@noinline
+fn yes(n: usize) -> bool { n % 2 == 0 }
+
+@noinline
+fn gives(f: once fn() -> String) -> String { f() }
+
+test "one way, taken" {
+    provide Alloc = Heap {}
+    let s = text(2);
+    expect run(|| if yes(2) { eat(move s) } else { 0 }) == 22
+}
+
+test "one way, not taken" {
+    provide Alloc = Heap {}
+    let s = text(2);
+    expect run(|| if yes(1) { eat(move s) } else { 0 }) == 0
+}
+
+test "inlined, not taken" {
+    provide Alloc = Heap {}
+    let s = text(2);
+    expect here(|| if yes(1) { eat(move s) } else { 0 }) == 0
+}
+
+test "early return" {
+    provide Alloc = Heap {}
+    let s = text(2);
+    expect run(|| { if yes(1) == false { return 7 }; eat(move s) }) == 7
+}
+
+test "match" {
+    provide Alloc = Heap {}
+    let s = text(2);
+    expect run(|| match yes(1) { true => eat(move s), false => s.len }) == 22
+}
+
+test "field" {
+    provide Alloc = Heap {}
+    let s = S { a: text(1), b: text(2) };
+    expect run(|| if yes(1) { eat(move s.a) } else { 3 }) == 3
+}
+
+test "field taken" {
+    provide Alloc = Heap {}
+    let s = S { a: text(1), b: text(2) };
+    expect run(|| if yes(2) { eat(move s.a) } else { 3 }) == 22
+}
+
+test "a named one, never called" {
+    provide Alloc = Heap {}
+    let s = text(2);
+    let f = || eat(move s);
+    if yes(1) { expect f() == 22 }
+}
+
+test "a named one, called" {
+    provide Alloc = Heap {}
+    let s = text(2);
+    let f = || eat(move s);
+    expect f() == 22
+}
+
+test "called by the callee" {
+    provide Alloc = Heap {}
+    let s = text(2);
+    expect perhaps(|| eat(move s), 2) == 22
+}
+
+@noinline
+fn perhaps(f: once fn() -> usize, n: usize) -> usize { if yes(n) { f() } else { n } }
+
+test "on each way" {
+    provide Alloc = Heap {}
+    let s = text(2);
+    expect run(|| eat(move s)) == 22
+}
+
+test "on each way, run here" {
+    provide Alloc = Heap {}
+    let s = text(2);
+    expect here(|| eat(move s)) == 22
+}
+
+test "with a value after it" {
+    provide Alloc = Heap {}
+    let s = text(2);
+    expect run(|| { let k = eat(move s); k + 1 }) == 23
+}
+
+test "bound" {
+    provide Alloc = Heap {}
+    let s = text(2);
+    expect run(|| { let k = s; k.len }) == 22
+}
+
+test "given back" {
+    provide Alloc = Heap {}
+    let s = text(2);
+    expect gives(|| s).len == 22
+}

@@ -1,0 +1,72 @@
+use std.thread.threads
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that is owned {n}"
+}
+
+fn list(n: usize) -> Vec<String>
+    needs Alloc
+{
+    var v: Vec<String> = []
+    for i in 0..n { v.push(text(i)) }
+    v
+}
+
+fn eat(move v: Vec<String>) -> usize { v.len }
+fn eat_one(move s: String) -> usize { s.len }
+
+fn on_another(f: once fn()) { threads(|mut t| t.start(|| f())) }
+
+fn handed_on(f: once fn()) { on_another(|| f()) }
+
+fn all(n: usize) -> usize
+    needs Alloc
+{
+    let given = list(20000)
+    let other = list(3000)
+    let third = list(1000)
+    var sum = 0usize
+    var kept: Vec<String> = []
+    threads(|mut t| {
+        t.start(|| { sum = if n > 5 { eat(move given) } else { given.len + 1 } })
+        for i in 0..20000 { kept.push(text(i)) }
+    })
+    on_another(|| { if n > 2 { sum += eat(move other) } })
+    handed_on(|| {
+        let mine = move third
+        sum += mine.len
+    })
+    var wrong = 0usize
+    for i in 0..20000 { if kept[i] != text(i) { wrong += 1 } }
+    sum + wrong
+}
+
+fn turns(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    var kept: Vec<String> = []
+    for i in 0..n {
+        let a = text(i)
+        let b = text(i + 1)
+        threads(|mut t| {
+            t.start(|| { if i % 3 != 0 { let k = eat_one(move a) } })
+            kept.push(text(i))
+            kept.push(text(i))
+        })
+        let run = || eat_one(move b)
+        if i % 2 == 0 { sum += run() }
+    }
+    for i in 0..n { if kept[2 * i] != text(i) || kept[2 * i + 1] != text(i) { sum += 100000 } }
+    sum
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    for i in 0..10 { Out.println("{all(i)}") }
+    Out.println("{turns(200)}")
+}

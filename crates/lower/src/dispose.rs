@@ -691,7 +691,81 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.made_in_branches.truncate(from);
         self.close_with(depth, r, l)
     }
-    pub fn eval_closure(&mut self, c: &Closure, dst: Option<Addr>) -> Place {
+    pub fn eval_closure(&mut self, id: ClosureId, dst: Option<Addr>) -> Place {
+        let c = &self.body().closures[id];
+        let left = if c.moves || !self.frees_here() && !self.tells_leaks() { vec![] } else { self.left_to_a_closure(id) };
+        if left.is_empty() {
+            return self.eval_closure_body(c, dst);
+        }
+        let (l, depth) = (self.lay_of(c.body), self.scopes.len());
+        let d = self.error_dst(l, dst);
+        let f = &mut self.frames[self.fr];
+        let was = (f.alive.clone(), f.parts.clone());
+        for (local, path, value) in left {
+            let made = self.flag(true);
+            let f = &mut self.frames[self.fr];
+            if path.is_empty() {
+                f.alive.insert(local, made);
+            } else {
+                f.parts.retain(|p| p.local != local || p.path != path);
+                f.parts.push(Kept { local, path, alive: made });
+            }
+            self.defer(Action::EndIfMade { made, value });
+        }
+        let r = self.eval_closure_body(c, d);
+        let r = self.close_with(depth, r, l);
+        let f = &mut self.frames[self.fr];
+        (f.alive, f.parts) = was;
+        r
+    }
+    pub fn tell_captured_from_elsewhere(&mut self, id: ClosureId) {
+        let c = &self.body().closures[id];
+        let ret = self.mono(c.ret);
+        if !self.tells_all() || c.moves && c.kind != FnKind::Once || self.cx.owns_in_place(ret) {
+            return;
+        }
+        let homes = self.homes_here();
+        let Some(homes) = homes.as_ref() else { return };
+        for q in c.captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost && homes.is_captured_from_elsewhere(id, q.local)) {
+            let local = &self.body().locals[q.local];
+            let ty = self.mono(local.ty);
+            if self.cx.owns(ty) != Owns::Nothing {
+                self.beside_an_alloc_that_takes_back(|s| s.tell_kept(local.span, &format!("`{}`", local.name), ty));
+            }
+        }
+    }
+    fn left_to_a_closure(&mut self, id: ClosureId) -> Vec<(LocalId, Vec<u32>, Bind)> {
+        let homes = self.homes_here();
+        let Some(homes) = homes.as_ref() else { return vec![] };
+        let overlaps = |l: LocalId, way: &[u32]| homes.may_leave_without(id).any(|x| x.0 == l && x.1 != way && (x.1.starts_with(way) || way.starts_with(x.1)));
+        let mut out = vec![];
+        for (l, way, is_ours) in homes.over_with(id) {
+            let is_captured = self.body().closures[id].captures.iter().any(|q| q.local == l && q.mode == Mode::Move && !q.ghost);
+            let is_seen = self.frames[self.fr].info.raw.as_ref().is_some_and(|r| r.has_local(l));
+            if !is_captured || self.stays_until_the_end(l) {
+                continue;
+            }
+            let b = self.bind_of(l);
+            let (mut place, mut lay) = (b.place, b.lay);
+            if matches!(place, Place::Known(_)) || lay.ty.has(flags::CLOSURE | flags::OPAQUE) {
+                continue;
+            }
+            for i in way {
+                (place, lay) = self.field(place, lay, *i);
+            }
+            if self.cx.owns(lay.ty) == Owns::Nothing {
+                continue;
+            }
+            if is_ours && !is_seen && !overlaps(l, way) && self.frees_here() {
+                out.push((l, way.clone(), Bind { place, lay }));
+            } else {
+                let (span, what) = (self.body().locals[l].span, format!("`{}`", self.body().locals[l].name));
+                self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, lay.ty));
+            }
+        }
+        out
+    }
+    fn eval_closure_body(&mut self, c: &Closure, dst: Option<Addr>) -> Place {
         let params: Vec<LocalId> = c.params.iter().map(|p| p.local).collect();
         self.tell_kept_locals(&params);
         let mut owned = vec![];

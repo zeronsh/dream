@@ -249,6 +249,9 @@ impl State {
             })
             .collect()
     }
+    pub fn over_in(&self, d: &Delta, is_root: impl Fn(u32) -> bool, sets: &Sets) -> Vec<u32> {
+        d.changes.iter().filter(|c| sets.get(c.now.done).iter().any(|d| is_root(*d))).map(|c| c.cell).collect()
+    }
     pub fn widen(&mut self, d: Delta, sets: &mut Sets) -> bool {
         let mut grew = false;
         for c in &d.changes {

@@ -1788,8 +1788,8 @@ impl<'a> Checker<'a> {
                 self.s.state.set(i, Cell { val: v, ..Cell::default() });
             }
         }
-        if !owned && self.homes.is_some() && self.reach {
-            self.note_what_it_may_take(c);
+        if self.homes.is_some() && self.reach {
+            self.note_what_it_may_take(c, owned);
         }
         let body = match &given {
             Some((cb, ..)) => (*cb.body).clone(),
@@ -1922,7 +1922,8 @@ impl<'a> Checker<'a> {
             self.reach = before;
             if !owned && self.homes.is_some() {
                 let missing = r.returns.as_ref().map_or(vec![], |d| self.s.state.newly_gone(d, r.born, &self.s.sets));
-                self.note_used_up(c, &missing);
+                let over = r.returns.as_ref().map_or(vec![], |d| self.s.state.over_in(d, |p| self.s.tokens.paths[p as usize].is_root(), &self.s.sets));
+                self.note_used_up(c, &missing, &over);
             }
             if given.is_none() && r.returns.as_ref().is_some_and(|d| self.s.state.moves_older(d, r.born, &self.s.sets)) {
                 self.single_use.insert(c.0 as usize);

@@ -614,6 +614,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     let stays = |l: LocalId| homes.as_ref().as_ref().is_some_and(|h| h.stays_beside_a_closure(l));
                     body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !stays(c.local) && self.parts_it_took(id, c.local).iter().any(|w| w.is_empty())).collect::<Vec<_>>().into_iter().for_each(|c| self.note_alive(c.local, false));
                 }
+                self.tell_captured_from_elsewhere(id);
                 self.note_used_up(id);
                 body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move).for_each(|c| self.keep_alive(c.local, crate::homes::Presence::Moved));
                 self.copy_for(id);
@@ -1461,6 +1462,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn ends_early(&self, l: LocalId) -> bool {
         self.cx.opts.leaks || !self.frames[self.fr].info.lasting.contains(l.0 as usize)
     }
+    fn is_of_another_alloc(&self, l: LocalId) -> bool {
+        (self.is_below_another_alloc() || self.is_apart && self.fr == 0) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_be_from_elsewhere(l))
+    }
     fn dropped(&mut self, s: &Stmt) -> Vec<LocalId> {
         if let StmtKind::Expect(cond) = s.kind {
             return self.held_by_condition(cond);
@@ -1473,12 +1477,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let PatKind::Bind { local, .. } = self.body().pats[pat].kind else { return vec![] };
         let info = &self.frames[self.fr].info;
         let is_released = info.released.contains(local.0 as usize);
-        if is_released && (!self.ends_early(local) || self.gives_back_what(info.made_here.contains(local.0 as usize))) {
+        if is_released && !self.ends_early(local) {
             self.note_owned_text(init);
-        } else {
-            return vec![];
+        } else if is_released && self.gives_back_what(info.made_here.contains(local.0 as usize)) && !(self.body().locals[local].ty.has(flags::CLOSURE) && self.is_of_another_alloc(local)) {
+            self.note_owned_text(init);
+            return vec![local];
         }
-        if self.ends_early(local) { vec![local] } else { vec![] }
+        vec![]
     }
     fn give_back(&mut self, b: Bind) {
         let Bind { mut place, mut lay } = b;

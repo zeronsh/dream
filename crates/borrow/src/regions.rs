@@ -2,7 +2,7 @@ use crate::Undisturbed;
 use crate::check::{Checker, Place};
 use crate::flow;
 use crate::path::{Path, Step};
-use crate::props::Props;
+use crate::props::{self, Props};
 use crate::sets::Set;
 use crate::token::Token;
 use crate::{Asks, Borrow, Outcome};
@@ -121,6 +121,7 @@ pub struct Homes {
     refilled: BitSet,
     used_up: Vec<(ClosureId, LocalId, Vec<u32>)>,
     from_here: FxHashMap<(u32, u32), bool>,
+    over_with: Vec<(ClosureId, LocalId, Vec<u32>, bool)>,
     pub(crate) moving: bool,
 }
 pub const VARIANT: u32 = 1 << 31;
@@ -166,6 +167,9 @@ impl Homes {
         let is_from_here = self.is_captured_from_here(c, l);
         is_from_here == other.is_captured_from_here(c, l) && (is_from_here || self.whose_captured(c, l) == other.whose_captured(c, l))
     }
+    pub fn is_captured_from_elsewhere(&self, c: ClosureId, l: LocalId) -> bool {
+        self.from_here.get(&(c.0, l.0)) == Some(&false)
+    }
     pub fn is_left(&self, l: LocalId) -> bool {
         self.alive.contains(l.0 as usize)
     }
@@ -198,6 +202,9 @@ impl Homes {
     }
     pub fn may_leave_without(&self, c: ClosureId) -> impl Iterator<Item = (LocalId, &Vec<u32>)> {
         self.used_up.iter().filter(move |u| u.0 == c).map(|u| (u.1, &u.2))
+    }
+    pub fn over_with(&self, c: ClosureId) -> impl Iterator<Item = (LocalId, &Vec<u32>, bool)> {
+        self.over_with.iter().filter(move |u| u.0 == c).map(|u| (u.1, &u.2, u.3))
     }
     pub(crate) fn give_up(&mut self, e: ExprId, l: LocalId) {
         if !self.given_up.contains(&(e, l)) {
@@ -488,8 +495,31 @@ impl Checker<'_> {
             known.insert(call.0, None);
         }
     }
-    pub fn note_used_up(&mut self, c: ClosureId, missing: &[(u32, u32)]) {
+    fn shows_nobody(&mut self, c: ClosureId) -> bool {
+        let closure = &self.b.closures[c];
+        let holds = |s: &mut Self, t: Ty, more: u32| s.props(t) & (props::SLOTS & !props::O | props::GENERIC | props::RAW | more) != 0 || t.has(flags::CLOSURE | flags::OPAQUE | flags::PARAM | flags::ASSOC);
+        let (cells, runs) = (props::MAY_HOLD_CELLS | props::SHARED, |t: Ty| matches!(t.erase_views().kind(), TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..)));
+        !holds(self, closure.ret, 0)
+            && closure.fails.iter().all(|t| !holds(self, *t, 0))
+            && closure.captures.iter().filter(|q| !q.ghost).all(|q| {
+                let t = self.b.locals[q.local].ty;
+                !runs(t) && if q.mode == Mode::Mut { !holds(self, t, cells) } else { self.props(t) & cells == 0 }
+            })
+    }
+    pub fn note_used_up(&mut self, c: ClosureId, missing: &[(u32, u32)], over: &[u32]) {
+        let shows_nobody = !missing.is_empty() && self.shows_nobody(c);
         for (cell, gone) in missing {
+            let path = self.s.tokens.gone[*gone as usize].path;
+            if *cell < self.b.locals.raw.len() as u32 && !(path.is_root() && over.contains(cell)) {
+                let home = self.s.state.cells[*cell as usize].val.home;
+                let (l, way) = (LocalId(*cell), fields_in(path));
+                let is_ours = shows_nobody && self.is_home(home) && (path.is_root() || path.is_exact() && way.len() == path.steps().count()) && !self.b.locals[l].mutable;
+                let homes = self.homes.as_mut().unwrap();
+                match homes.over_with.iter_mut().find(|x| (x.0, x.1, &x.2) == (c, l, &way)) {
+                    Some(x) => x.3 &= is_ours,
+                    None => homes.over_with.push((c, l, way, is_ours)),
+                }
+            }
             let used = (c, LocalId(*cell), fields_in(self.s.tokens.gone[*gone as usize].path));
             let homes = self.homes.as_mut().unwrap();
             if self.b.locals.raw.len() > *cell as usize && !homes.used_up.contains(&used) {
@@ -497,7 +527,7 @@ impl Checker<'_> {
             }
         }
     }
-    pub fn note_what_it_may_take(&mut self, c: ClosureId) {
+    pub fn note_what_it_may_take(&mut self, c: ClosureId, owned: bool) {
         let b = self.b;
         for q in b.closures[c].captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost) {
             if self.is_copy(b.locals[q.local].ty) {
@@ -505,8 +535,12 @@ impl Checker<'_> {
             }
             let home = self.s.state.cells[q.local.0 as usize].val.home;
             let is_from_here = self.is_home(home);
-            *self.homes.as_mut().unwrap().from_here.entry((c.0, q.local.0)).or_insert(true) &= is_from_here;
-            self.note_captured(c, q.local, home);
+            if !owned || !is_from_here {
+                *self.homes.as_mut().unwrap().from_here.entry((c.0, q.local.0)).or_insert(true) &= is_from_here;
+            }
+            if !owned {
+                self.note_captured(c, q.local, home);
+            }
         }
     }
     pub fn note_captured(&mut self, c: ClosureId, l: LocalId, home: Set) {

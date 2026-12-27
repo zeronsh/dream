@@ -324,3 +324,21 @@ test "what a static function gets" {
     let m = Machine { run: length }
     expect (m.run)(text(7)) == 19
 }
+
+fn run(f: once fn() -> usize) -> usize { f() }
+
+fn taken_beside_an_arena(n: usize) -> usize
+    needs Alloc
+{
+    let far = text(n)
+    let away = text(n + 1)
+    provide Alloc = Arena {}
+    let near = text(n + 2)
+    let perhaps = || if n > 7 { length(move away) } else { near.len }
+    run(|| length(move far)) + perhaps()
+}
+
+test "what a closure takes from above another Alloc" {
+    provide Alloc = Heap {}
+    expect taken_beside_an_arena(7) == 38
+}

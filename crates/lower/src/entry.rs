@@ -255,7 +255,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             .collect();
         self.closure_params(c, &ops);
         let Scope::Body { dst, .. } = self.scopes[0] else { unreachable!() };
-        let r = self.with_scratch(c.body, |s| s.eval_closure(c, dst));
+        let r = self.with_scratch(c.body, |s| s.eval_closure(ClosureId(id), dst));
         self.return_place(r);
     }
     fn interrupt_entry(&mut self, key: InstKey, closure: u32, line: u32) {

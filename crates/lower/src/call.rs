@@ -944,7 +944,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.go(frame);
         let c = &self.body().closures[id];
         self.closure_params(c, &ops);
-        let r = self.with_scratch(c.body, |s| s.eval_closure(c, d));
+        let r = self.with_scratch(c.body, |s| s.eval_closure(id, d));
         let f = &mut self.frames[frame];
         (f.ret, f.fail, f.out, f.env, f.yields, f.visit) = saved;
         self.go(caller);
