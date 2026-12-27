@@ -623,7 +623,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn should_splice(&self, def: DefId, args: Tys, ops: &[Operand]) -> bool {
         let sig = self.cx.p.sig(def);
-        if !self.cx.opts.inline || self.cx.bodies.contract(def).is_none() || sig.inline == InlineHint::Never || sig.cold || sig.newer && !self.abi.attrs.newer || sig.scalar || self.splices > MAX_SPLICES {
+        if !self.cx.opts.inline || self.cx.bodies.contract(def).is_none() || sig.inline == InlineHint::Never || sig.cold || sig.newer && !self.abi.attrs.newer || sig.scalar || !self.may_splice_more() {
             return false;
         }
         if !sig.only_with.is_empty() || self.cx.shared.companions.contains(def.0 as usize) {
@@ -657,7 +657,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return !self.spliced.contains(&(def, args));
             }
         }
-        if !self.cx.opts.splices_small || self.active.contains(&def) {
+        if !self.cx.opts.splices_small || self.splices_in_small > MAX_SPLICES || self.active.contains(&def) {
             return false;
         }
         let in_registers = |o: &Operand| o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..));
@@ -665,6 +665,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let forced = sig.inline == InlineHint::Always && face.size <= if ops.iter().any(in_registers) && !small { Size::Forced } else { Size::ForcedFromMemory };
         let nested = if small { NESTED_SPLICES_IN_SMALL } else { NESTED_SPLICES };
         forced || self.is_small(face.size) && !face.loops && (self.small_depth == 0 || self.small_splices < nested)
+    }
+
+    fn may_splice_more(&self) -> bool {
+        if self.depth_in_small > 0 { self.splices_in_small <= 2 * MAX_SPLICES } else { self.splices <= MAX_SPLICES }
+    }
+    pub fn count_splice(&mut self) {
+        if self.depth_in_small > 0 { self.splices_in_small += 1 } else { self.splices += 1 }
     }
 
     fn is_small(&self, size: Size) -> bool {
@@ -727,7 +734,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn splice(&mut self, def: DefId, args: Tys, ops: &[Operand], env: &[EnvNode], l: Lay, dst: Option<Addr>, on_fail: usize, lends: bool) -> Place {
-        self.splices += 1;
+        let is_in_small = self.depth_in_small > 0 || self.cx.face(def).size > Size::WithClosure || !ops.iter().any(|o| matches!(o.place, Place::Known(_)));
+        self.depth_in_small += is_in_small as u32;
+        self.count_splice();
         if self.cx.face(def).size > Size::NotWorthSharing {
             self.spliced.insert((def, args));
         }
@@ -770,6 +779,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let r = self.eval_body(d);
         self.keep_result(r, l, Mark::Returns);
         self.small_depth -= small as u32;
+        self.depth_in_small -= is_in_small as u32;
         self.placed_depth -= is_placed as u32;
         self.active.pop();
         self.go(caller);
@@ -816,7 +826,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let known = matches!(p, Place::Known(_));
         if let Place::Known(k) = p
-            && self.splices <= MAX_SPLICES
+            && self.may_splice_more()
         {
             let Known::Closure { frame, id, env, .. } = self.known[k as usize].clone() else { panic!("calling an iterator") };
             return self.splice_closure(frame, id, env, ops, l, dst, on_fail);
@@ -869,7 +879,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     fn splice_closure(&mut self, frame: usize, id: ClosureId, env: u32, mut ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
-        self.splices += 1;
+        self.count_splice();
         let c = &self.frames[frame].body.closures[id];
         let mut backs = vec![];
         for (p, o) in c.params.iter().zip(&mut ops) {

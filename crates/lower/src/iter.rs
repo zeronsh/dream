@@ -293,7 +293,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let Known::Iter { def, mut args, mut params, mut env, ours, lent } = self.known[k as usize].clone() else { unreachable!() };
         let unit = self.lay(Ty::UNIT);
         let over = self.b.join(0);
-        self.splices += 1;
+        self.count_splice();
         if let YieldTo::Body { frame, id, .. } = to {
             self.push_scope(Scope::Loop { frame, id, brk: Some(over), cont: None, dst: None, lay: unit });
         }

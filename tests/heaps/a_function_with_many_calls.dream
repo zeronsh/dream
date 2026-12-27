@@ -1,0 +1,42 @@
+struct Person { number: usize, name: String }
+
+fn work(n: usize) -> usize
+    needs Alloc
+{
+    var a0: Vec<u64> = (0..n).map(|x| x as u64 *% 3).collect()
+    a0.sort_by(|p, q| q.cmp(p))
+    assert a0.len == n
+    var a1: Vec<u64> = (0..n).map(|x| x as u64 *% 4).collect()
+    a1.sort_by(|p, q| q.cmp(p))
+    assert a1.len == n
+    var a2: Vec<u64> = (0..n).map(|x| x as u64 *% 5).collect()
+    a2.sort_by(|p, q| q.cmp(p))
+    assert a2.len == n
+    var a3: Vec<u64> = (0..n).map(|x| x as u64 *% 6).collect()
+    a3.sort_by(|p, q| q.cmp(p))
+    assert a3.len == n
+    var a4: Vec<u64> = (0..n).map(|x| x as u64 *% 7).collect()
+    a4.sort_by(|p, q| q.cmp(p))
+    assert a4.len == n
+    var a5: Vec<u64> = (0..n).map(|x| x as u64 *% 8).collect()
+    a5.sort_by(|p, q| q.cmp(p))
+    assert a5.len == n
+    var a6: Vec<u64> = (0..n).map(|x| x as u64 *% 9).collect()
+    a6.sort_by(|p, q| q.cmp(p))
+    assert a6.len == n
+    var a7: Vec<u64> = (0..n).map(|x| x as u64 *% 10).collect()
+    a7.sort_by(|p, q| q.cmp(p))
+    assert a7.len == n
+    var a8: Vec<u64> = (0..n).map(|x| x as u64 *% 11).collect()
+    a8.sort_by(|p, q| q.cmp(p))
+    assert a8.len == n
+    let people: Vec<Person> = (0..n).map(|i| Person { number: i, name: "a name {i} that is long".to_string() }).collect()
+    let again: Vec<Person> = people.iter().map(|p| Person { number: p.number, name: p.name.clone() }).collect()
+    let lengths: Vec<usize> = again.into_iter().map(|p| p.name.len).collect()
+    lengths.iter().sum()
+}
+
+test "a function with more calls than are put into it" {
+    provide Alloc = Heap {}
+    expect work(50) > 50
+}
