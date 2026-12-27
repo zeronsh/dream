@@ -134,8 +134,8 @@ FSqrt64 21 1 fp01+fdiv~8 / 21 1 fp01+fdiv~8 / 21 1 fp01+fdiv~16
 FSqrtS64 21 1 fp01+fdiv~8
 FRound 3 1 fp23 / 3 1 fp23 / 3 1 2*fp23
 FConvert 3 1 fp23 / 3 1 fp23 / 3 1 2*fp23
-FConvertWiden 3 1 fp23 / 4 2 fp12+fp23 / 6 2 3*fp12+3*fp23
-FConvertNarrow 3 1 fp23 / 6 2 fp12+fp23 / 7 2 3*fp12+3*fp23
+FConvertWiden 3 1 fp23 / 4 2 fp12+fp23 / 6 2 2*fp12+2*fp23
+FConvertNarrow 3 1 fp23 / 6 2 fp12+fp23 / 7 2 2*fp12+2*fp23
 IntToFloat 8 2 2*fp23
 FloatToInt 8 2 fp23+fst0
 VCmpMask 3 1 fp12 / 4 1 fp12 / 5 1 2*fp12

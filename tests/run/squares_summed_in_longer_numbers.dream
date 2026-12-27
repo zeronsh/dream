@@ -1,0 +1,83 @@
+@noinline
+fn energy(a: [i16]) -> i64 {
+    var s = 0i64
+    for x in a { s = s +% (x as i32 * x as i32) as i64 }
+    s
+}
+
+@noinline
+fn energy_unsigned(a: [i16]) -> u64 {
+    var s = 0u64
+    for x in a { s = s +% (x as i32 *% x as i32) as u32 as u64 }
+    s
+}
+
+@noinline
+fn dot(a: [i16], b: [i16]) -> i64
+    requires a.len == b.len
+{
+    var s = 0i64
+    for i in 0..a.len { s = s +% (a[i] as i32 * b[i] as i32) as i64 }
+    s
+}
+
+@noinline
+fn weighted(a: [i16], b: [u8]) -> i64
+    requires a.len == b.len
+{
+    var s = 0i64
+    for i in 0..a.len { s = s +% (a[i] as i32 * b[i] as i32) as i64 }
+    s
+}
+
+@noinline
+fn weighted_unsigned(a: [i16], b: [u8]) -> u64
+    requires a.len == b.len
+{
+    var s = 0u64
+    for i in 0..a.len { s = s +% (a[i] as i32 * b[i] as i32) as u32 as u64 }
+    s
+}
+
+fn one_by_one(a: [i16], b: [i16], c: [u8]) -> (i64, u64, i64, i64, u64)
+    needs Out
+    requires a.len == b.len && a.len == c.len
+{
+    var (e, u, d, w, v) = (0i64, 0u64, 0i64, 0i64, 0u64)
+    for i in 0..a.len {
+        let (x, y, z) = (a[i] as i64, b[i] as i64, c[i] as i64)
+        e += x * x
+        u += (x * x) as u64
+        d += x * y
+        w += x * z
+        v = v +% ((x * z) as u64 & 0xffffffff)
+        if e == -1 { Out.println("never") }
+    }
+    (e, u, d, w, v)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    var wrong = 0usize
+    var lists = 0usize
+    for kind in 0..4usize {
+        for n in 0..150usize {
+            var (a, b, c) = (Vec<i16>(), Vec<i16>(), Vec<u8>())
+            var seed = (n * 7919 + kind) as u32
+            for i in 0..n {
+                seed = seed *% 1103515245 +% 12345
+                let any = (seed >> 13) as i16
+                a.push(match kind { 0 => any, 1 => i16.MIN, 2 => i16.MAX, _ => if i % 3 == 0 { i16.MIN } else { -1 } })
+                b.push(match kind { 0 => (seed >> 9) as i16, 1 => i16.MIN, 2 => i16.MIN, _ => i16.MAX })
+                c.push(match kind { 0 => (seed >> 21) as u8, _ => 255 })
+            }
+            let whole = one_by_one(a[..], b[..], c[..])
+            let found = (energy(a[..]), energy_unsigned(a[..]), dot(a[..], b[..]), weighted(a[..], c[..]), weighted_unsigned(a[..], c[..]))
+            lists += 1
+            if found.0 != whole.0 || found.1 != whole.1 || found.2 != whole.2 || found.3 != whole.3 || found.4 != whole.4 { wrong += 1 }
+        }
+    }
+    Out.println("{lists} lists, {wrong} wrong")
+}

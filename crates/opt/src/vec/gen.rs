@@ -1082,7 +1082,10 @@ impl Gen<'_> {
                         let signed = self.p.small[&self.f.insts[i].first];
                         x.into_iter().map(|x| self.emit(|e| super::jam::small_to_float(e, x, signed))).collect()
                     }
-                    CastOp::Zext | CastOp::Sext | CastOp::Trunc => self.resize_int(x, to, o == CastOp::Sext),
+                    CastOp::Zext | CastOp::Sext | CastOp::Trunc => {
+                        let of_squares = self.p.products.get(&a).is_some_and(|p| p.of_squares);
+                        self.resize_int(x, to, o == CastOp::Sext && !of_squares)
+                    }
                     CastOp::Bitcast => x.into_iter().map(|x| self.ins(Inst::Cast(o, to.vec(lanes), x))).collect(),
                     CastOp::FpToSi | CastOp::FpToUi if to.scalar_bytes() < 4 => {
                         let (_, ints) = self.split(4);
@@ -1317,8 +1320,7 @@ impl Gen<'_> {
         }
     }
     fn folds_masks(&self, r: &Red) -> bool {
-        let mask = |x: Value| matches!(self.f.def_inst(x), Some(Inst::Cast(CastOp::Sext, _, c)) if self.f.ty(c) == Type::B1);
-        self.left.is_none() && matches!(r.op, RedOp::Or | RedOp::And) && r.chain.len() == r.terms.len() + 1 && r.terms.iter().all(|(t, _)| mask(*t))
+        self.left.is_none() && super::cost::folds_masks(self.f, r)
     }
     fn whole_mask(&mut self, op: RedOp, mask: Value) -> Value {
         let (lane, lanes) = (self.f.ty(mask).scalar(), self.f.ty(mask).lanes());

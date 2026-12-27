@@ -17,6 +17,7 @@ pub struct Product {
     pub signed: bool,
     pub summed: bool,
     pub small: Option<Small>,
+    pub of_squares: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -137,12 +138,27 @@ pub fn products(pl: &mut Planner, p: &mut Plan) {
     for (v, a, b) in wide {
         let Def::Inst(own, _) = f.values[v].def else { continue };
         let only = |pl: &Planner, x: Value, i: InstId| pl.users.get(&x).is_some_and(|u| u.iter().all(|u| *u == User::Inst(i)));
-        let summed = p.masked.is_none() && {
+        let is_term = |pl: &Planner, v: Value| {
             let chained = |r: &Red| r.op == RedOp::Add && r.count.is_none() && r.overflow == Overflow::Impossible && r.terms.iter().any(|t| t.0 == v);
             let links = |r: &Red| r.chain.iter().filter_map(|c| if let Def::Inst(i, _) = f.values[*c].def { Some(User::Inst(i)) } else { None }).collect::<Vec<_>>();
             let users = pl.users.get(&v);
             p.reds.iter().any(|r| chained(r) && users.is_some_and(|u| u.len() == 1 && links(r).contains(&u[0])))
         };
+        let widened = match pl.users.get(&v).map(|u| &u[..]) {
+            Some(&[User::Inst(i)]) if stores_pay && is_term(pl, f.insts[i].first) => match f.insts[i].op {
+                Inst::Cast(o @ (CastOp::Sext | CastOp::Zext), Type::I64, _) => Some(o),
+                _ => None,
+            },
+            _ => None,
+        };
+        let of_squares = widened.is_some() && a == b;
+        let (least, most) = pl.s.range(v, true);
+        let two_fit = match widened {
+            Some(CastOp::Sext) => 2 * least >= i32::MIN as i128 && 2 * most <= i32::MAX as i128,
+            Some(_) => least >= 0,
+            None => false,
+        };
+        let summed = p.masked.is_none() && (is_term(pl, v) || of_squares || two_fit);
         let fixed = |x: Value| !pl.inside(x);
         let trivial = |x: Value| f.as_iconst(x).is_some_and(|c| c == 0 || c.unsigned_abs().is_power_of_two());
         if trivial(a) || trivial(b) || (fixed(a) || fixed(b)) && !summed || ![a, b].iter().all(|x| fixed(*x) || only(pl, *x, own)) {
@@ -158,7 +174,7 @@ pub fn products(pl: &mut Planner, p: &mut Plan) {
                 let small = [(b, Small::Second), (a, Small::First)].into_iter().find(|(x, _)| pl.s.range(*x, true).0 >= 0).map(|x| x.1);
                 if small.is_some() {
                     p.slim.extend(found);
-                    p.products.insert(v, Product { signed: true, summed, small });
+                    p.products.insert(v, Product { signed: true, summed, small, of_squares: false });
                     continue;
                 }
             }
@@ -171,7 +187,7 @@ pub fn products(pl: &mut Planner, p: &mut Plan) {
             let mut fits = |pl: &mut Planner, x: Value| holds(pl, x, Type::I16, signed) && exact(pl, p, x, Type::I16, DEPTH, &mut found) == Some(16);
             if fits(pl, a) && fits(pl, b) {
                 p.slim.extend(found);
-                p.products.insert(v, Product { signed, summed, small: None });
+                p.products.insert(v, Product { signed, summed, small: None, of_squares });
                 break;
             }
         }

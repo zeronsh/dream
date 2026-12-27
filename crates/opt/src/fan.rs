@@ -30,6 +30,7 @@ impl Fans {
         edges.sort_unstable();
         self.sorted.insert(b, edges);
     }
+    #[inline]
     pub fn edges(&self, f: &Function, from: Block, to: Block, mut visit: impl FnMut(Edge)) {
         if let (Some(sorted), Term::Switch { cases, default, .. }) = (self.sorted.get(&from), f.blocks[from].term) {
             let first = sorted.partition_point(|e| e.0 < to);

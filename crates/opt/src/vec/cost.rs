@@ -8,6 +8,10 @@ pub(super) const FEW_TURNS: u64 = 64;
 const ENTERING: f64 = 3.0;
 const LOOP_OVERHEAD: f64 = 0.6;
 const MASK_OVERHEAD: f64 = 2.0;
+const MUCH_LEFT: u32 = 32;
+const SHORT_BODY: usize = 24;
+const AS_GOOD: f64 = 1.001;
+const INDICES_IN_REGISTERS: f64 = 10.0;
 
 pub(super) struct Work<'a> {
     cpu: &'a Cpu,
@@ -45,6 +49,14 @@ impl<'a> Work<'a> {
     pub(super) fn cycles(&self) -> f64 {
         self.total.cycles(self.cpu)
     }
+    fn slots(&self) -> f64 {
+        self.total.slots
+    }
+}
+
+pub(super) fn folds_masks(f: &Function, r: &Red) -> bool {
+    let mask = |x: Value| matches!(f.def_inst(x), Some(Inst::Cast(CastOp::Sext, _, c)) if f.ty(c) == Type::B1);
+    matches!(r.op, RedOp::Or | RedOp::And) && r.chain.len() == r.terms.len() + 1 && r.terms.iter().all(|(t, _)| mask(*t))
 }
 
 pub fn widths_of(cpu: &Cpu) -> impl Iterator<Item = u32> {
@@ -178,7 +190,7 @@ fn rvv_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) -> bool {
 
 fn at_width(k: Kind, w: Width) -> Kind {
     match k {
-        _ if w != Width::B64 => k,
+        _ if w == Width::B16 => k,
         Kind::VBlendVar => Kind::VBlendMask,
         Kind::VCmpEq | Kind::VCmpGt64 => Kind::VCmpMask,
         Kind::FCmp => Kind::FCmpMask,
@@ -293,6 +305,7 @@ fn vector_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) {
                 r.shuffle(3.0 * n);
                 r.alu(4.0 * n);
             }
+            UnOp::Clz if sb >= 4 && r.width == Width::B64 && r.cpu.features.has(Feature::Avx512cd) => r.vector(Kind::VLzcnt, n),
             UnOp::Ctz | UnOp::Clz => {
                 if o == UnOp::Clz {
                     vector_op(r, f, &Inst::Un(UnOp::Bitrev, x), ty, vf);
@@ -423,7 +436,7 @@ fn widths(f: &Function, p: &Plan) -> (u32, u32) {
     if big < small { (8, 8) } else { (small, big) }
 }
 
-pub fn epilogue(cpu: &Cpu, f: &Function, p: &Plan) -> Option<u32> {
+pub fn epilogue(cpu: &Cpu, f: &Function, p: &Plan, entered_often: bool) -> Option<u32> {
     let grouped = groups_registers(cpu) && p.vector > WHOLE;
     if p.masked.is_some() {
         return None;
@@ -434,7 +447,9 @@ pub fn epilogue(cpu: &Cpu, f: &Function, p: &Plan) -> Option<u32> {
     }
     let whole = if grouped { WHOLE } else { p.vector.max(WHOLE) };
     let vf = if small == 1 { whole / 2 } else { whole / big.max(small) };
-    let simple = p.conflicts.is_empty() && p.start_checks.is_empty() && !p.leave_one | (p.gap && p.latch_exit.is_some() && p.limits.is_empty());
+    let short = p.blocks.iter().map(|&b| f.blocks[b].insts.len()).sum::<usize>() <= SHORT_BODY;
+    let much_is_left = entered_often && short && p.vf >= MUCH_LEFT;
+    let simple = (p.conflicts.is_empty() || much_is_left) && p.start_checks.is_empty() && !p.leave_one | (p.gap && p.latch_exit.is_some() && p.limits.is_empty());
     let left = p.trip.known.map_or(u64::MAX, |k| p.left_of(k) - p.leave_one as u64);
     (simple && vf >= 4 && p.vf >= 2 * vf && left >= vf as u64).then_some(vf)
 }
@@ -477,6 +492,7 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
     }
     let few = if search { SEARCHED } else { 1 };
     let mut best: Option<(f64, u32, u32)> = None;
+    let mut slots_of_best = f64::MAX;
     for (bytes, vf) in widths_of(cpu).flat_map(|w| (1..9).map(move |k| (w, 1 << k))) {
         let whole = if p.reds.is_empty() { bytes } else { bytes.max(WHOLE) };
         let top = (4 * whole / small).min(8 * whole / big).min(max_vf);
@@ -528,8 +544,11 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
             if std::env::var_os("DREAM_VEC_DEBUG").is_some() {
                 eprintln!("{vf} lanes in {bytes} bytes: {per:.3} cycles an element, one at a time {scalar_cycles:.2}");
             }
-            if best.is_none_or(|b| if groups_registers(cpu) { per <= b.0 } else { per < b.0 * 0.97 }) {
+            let slots = r.slots() / vf as f64;
+            let needs_less = |b: (f64, u32, u32)| bytes > b.2 && slots < slots_of_best && per < b.0 * AS_GOOD;
+            if best.is_none_or(|b| if groups_registers(cpu) { per <= b.0 } else { per < b.0 * 0.97 || needs_less(b) }) {
                 best = Some((per, vf, bytes));
+                slots_of_best = slots;
             }
         }
     }
@@ -668,7 +687,12 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                         r.scalar(Kind::Alu, if computed(f, index) { vf as f64 } else { 0.0 });
                     }
                     Some(Inst::Addr { index, .. }) if p.steps.contains_key(&index) => {}
-                    _ => r.scalar(Kind::VExtractLane, vf as f64),
+                    _ => {
+                        r.scalar(Kind::VExtractLane, vf as f64);
+                        let spilled = n * (vf as f64 / n - INDICES_IN_REGISTERS).max(0.0);
+                        r.scalar(Kind::Store, spilled);
+                        r.scalar(Kind::Load, spilled);
+                    }
                 }
             }
         }
@@ -677,8 +701,13 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
             r.vector(Kind::VBlendVar, n);
         }
     }
+    let folded: Vec<Value> = p.reds.iter().filter(|x| folds_masks(f, x)).flat_map(|x| x.terms.iter().map(|t| t.0)).collect();
     for &v in &p.need {
         let ty = f.ty(v);
+        if folded.contains(&v) {
+            r.vector(if has_masks(cpu) { Kind::KLogic } else { Kind::VLogic }, r.split(vf, ty.scalar_bytes()));
+            continue;
+        }
         if p.polys.contains_key(&v) {
             let lane = p.slim.get(&v).map_or(ty, |s| s.lane);
             r.alu(r.split(vf, lane.scalar_bytes()));
@@ -742,6 +771,13 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                         r.shuffle(n);
                         r.vector(Kind::VUnpack, if r.width == Width::B64 { 0.0 } else { n });
                     }
+                } else if let Inst::Cast(_, _, a) = op
+                    && p.products.get(&a).is_some_and(|p| p.summed)
+                    && r.split(vf, 2) * 2.0 == r.split(vf, 4)
+                {
+                    let n = 0.5 * r.split(vf, ty.scalar_bytes());
+                    r.vector(Kind::VExtend, n);
+                    r.between_halves(Kind::VExtract128, 0.5 * n);
                 } else if !matches!(op, Inst::Load(..)) {
                     let ck_free = matches!(op, Inst::Ck(..)) && !p.flagged.contains(&i);
                     if ck_free { vector_op(&mut r, f, &unchecked(&op), ty, vf) } else { vector_op(&mut r, f, &op, ty, vf) }
