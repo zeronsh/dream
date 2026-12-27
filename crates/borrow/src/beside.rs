@@ -153,6 +153,51 @@ impl Flows<'_> {
         let found = met.swap_remove(0).2;
         found.iter().any(|c| *c != Callbacks::IN_TURN).then(|| found.into())
     }
+    pub fn is_over_when_it_returns(&self, p: &Program, def: DefId, param: usize) -> bool {
+        let mut open = vec![def];
+        let mut next = 0;
+        while let Some(d) = open.get(next).copied() {
+            next += 1;
+            let s = p.sig(d);
+            let parent = p.defs[d].parent;
+            let is_dispatched = p.traits.contains_key(&parent) || p.services.contains_key(&parent);
+            if declared(p, d) != Callbacks::IN_TURN || s.keeps || s.c.is_some() || s.generator.is_some() || s.ret.has(flags::OPAQUE) || p.defs[d].raw || is_dispatched {
+                return false;
+            }
+            if p.is_std(d) {
+                continue;
+            }
+            let Some(b) = self.bodies.body(d).filter(|_| !p.is_trusted(d)) else { return false };
+            if !self.hands_on_what_it_runs(p, d, b, &mut open) {
+                return false;
+            }
+        }
+        let s = p.sig(def);
+        let Some(TyKind::Param(k, _)) = s.params.get(param).map(|q| q.ty.erase_views().kind()) else { return p.is_std(def) };
+        let shows = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(i, _) if i == k));
+        !shows(s.ret) && !s.params.iter().enumerate().any(|(i, q)| i != param && shows(q.ty))
+    }
+    fn hands_on_what_it_runs(&self, p: &Program, def: DefId, b: &Body, open: &mut Vec<DefId>) -> bool {
+        let sig = p.sig(def);
+        let is_callback = |k: u32| flow::callback_type(Ty::param(k, sig.generics.params[k as usize].name), &sig.generics).is_some();
+        for x in b.exprs.raw.iter() {
+            let (args, to) = match x.kind {
+                ExprKind::Call { callee: Callee::Fn { def, args }, .. } | ExprKind::FnItem(def, args) => (args, Some(def)),
+                ExprKind::Call { callee: Callee::Trait { args, .. } | Callee::Service { args, .. }, .. } => (args, None),
+                _ => continue,
+            };
+            let mut own = vec![];
+            args.iter().for_each(|t| Walk { b, def, seen: vec![] }.params_in(*t, &mut own));
+            if !own.into_iter().any(is_callback) {
+                continue;
+            }
+            let Some(to) = to else { return false };
+            if !open.contains(&to) {
+                open.push(to);
+            }
+        }
+        true
+    }
     fn hands_of(&self, p: &Program, def: DefId) -> Arc<Hands> {
         if let Some(known) = self.known_hands(def) {
             return known;
