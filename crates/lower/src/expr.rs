@@ -1386,7 +1386,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 s.beside_its_alloc(l, |s| {
                     s.if_alive(l, |s| {
                         let b = s.bind_of(l);
-                        if (s.frees_all() || s.dies_in_parts(l)) && b.lay.ty != Ty::STR { s.drop_local(l) } else { s.give_back(b) }
+                        if (s.frees_all() || s.dies_in_parts(l) || matches!(b.lay.ty.kind(), TyKind::Opaque(..))) && b.lay.ty != Ty::STR { s.drop_local(l) } else { s.give_back(b) }
                     })
                 });
             }),
@@ -1399,26 +1399,28 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.frames[frame].names = names;
         self.go(fr);
     }
-    fn alloc_of_env(&self) -> (Option<Ty>, bool, bool) {
+    #[inline(always)]
+    pub fn alloc_of_env(&self) -> AllocOfEnv {
         let env = self.frames[self.fr].env;
         let (last, known) = self.alloc_of_env.get();
-        if last == env {
-            return known;
-        }
+        if last == env { known } else { self.find_alloc_of(env) }
+    }
+    fn find_alloc_of(&self, env: u32) -> AllocOfEnv {
         let record = self.env_type(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])));
         let takes_back = record.is_some_and(|r| self.cx.takes_single_values_back(r));
         let is_of_std = takes_back && record.and_then(|r| self.cx.allocator(r)).is_some_and(|d| self.cx.p.is_std(d));
-        self.alloc_of_env.set((env, (record, takes_back, is_of_std)));
-        (record, takes_back, is_of_std)
+        let found = AllocOfEnv { record, takes_back, is_of_std, an_outer_one_takes_back: self.finds_an_outer_alloc_that_takes_back(env) };
+        self.alloc_of_env.set((env, found));
+        found
     }
     pub fn alloc_of_std_takes_back(&self) -> bool {
-        self.alloc_of_env().2
+        self.alloc_of_env().is_of_std
     }
     pub fn current_alloc(&self) -> Option<Ty> {
-        self.alloc_of_env().0
+        self.alloc_of_env().record
     }
     pub fn alloc_takes_back(&self) -> bool {
-        self.alloc_of_env().1
+        self.alloc_of_env().takes_back
     }
     pub fn gives_back(&self) -> bool {
         self.current_alloc().is_some_and(|record| self.cx.is_arena(record))
@@ -1775,6 +1777,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let v = self.settle(v, l);
             if let (Place::Mem(d), Place::Mem(s)) = (self.place(place), v) {
                 self.close_iterator(l.ty, d);
+                self.replace(e, Place::Mem(d), l);
                 self.copy(d, s, l, !s.temp);
             }
             return;

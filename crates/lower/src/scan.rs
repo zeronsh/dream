@@ -55,6 +55,7 @@ pub struct Info {
     pub turns: BitSet,
     pub freed: BitSet,
     pub plain: bool,
+    pub names_iterators: bool,
     pub raw: Option<crate::raw::Raw>,
     pub lasting: BitSet,
     pub asked: Vec<DefId>,
@@ -301,7 +302,8 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     }
     s.pin_what_holds_pinned_parts();
     s.info.plain = !is_by_hand(b);
-    let asks = s.info.yields == 0 && crate::hands::is_ours(p, d) && !p.frees_by_hand(d) && !disposes(b);
+    s.info.names_iterators = b.exprs.raw.iter().any(|x| x.ty.has(flags::OPAQUE | flags::ASSOC));
+    let asks = crate::hands::is_ours(p, d) && !p.frees_by_hand(d) && !disposes(b);
     if asks {
         s.info.asked = crate::hands::called(b).collect();
         s.info.plain = s.info.plain && (s.info.asked.is_empty() || !hands().touch(b));

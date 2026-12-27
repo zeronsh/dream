@@ -1,5 +1,5 @@
 use crate::finish::successors;
-use crate::machine::{DONE, MOVED};
+use crate::machine::{DONE, LEAVING, MOVED};
 use dream_base::{BitSet, List, Span};
 use dream_ir::{Block, Callee, Cc, FuncId, Function, Hint, Inst, InstId, Mem, Target, Term, Type, Value};
 
@@ -259,9 +259,17 @@ pub fn start_at_home(f: &mut Function, me: Value, home: i32, word: Type) -> Bloc
     let new = add(elsewhere, Inst::Cmp(Cc::Eq, val, zero), &[Type::B1]);
     add(first, Inst::Store(me, me, home, Mem::natural(word)), &[]);
     f.blocks[Function::ENTRY].term = Term::Br { cond: same, then: straight(running), els: straight(elsewhere), hint: Hint::Likely };
-    f.blocks[elsewhere].term = Term::Br { cond: new, then: straight(first), els: to(MOVED), hint: Hint::Likely };
+    let other = match cases.iter().find(|c| c.0 == LEAVING) {
+        Some(unstarted) => {
+            let (block, only) = (f.add_block(), f.cases.extend([*unstarted]));
+            f.blocks[block].term = Term::Switch { val, cases: only, default: to(MOVED) };
+            straight(block)
+        }
+        None => to(MOVED),
+    };
+    f.blocks[elsewhere].term = Term::Br { cond: new, then: straight(first), els: other, hint: Hint::Likely };
     f.blocks[first].term = Term::Jump(to(0));
-    let cases = f.cases.extend(cases.iter().copied().filter(|c| c.0 != 0 && c.0 != MOVED));
+    let cases = f.cases.extend(cases.iter().copied().filter(|c| c.0 != 0 && c.0 != MOVED && c.0 != LEAVING));
     f.blocks[running].term = Term::Switch { val, cases, default };
     running
 }

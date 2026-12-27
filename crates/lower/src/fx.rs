@@ -114,7 +114,7 @@ pub struct Bind {
 #[derive(Clone, Debug)]
 pub enum Known {
     Closure { frame: usize, id: ClosureId, env: u32, ty: Ty },
-    Iter { def: DefId, args: Tys, params: Vec<(Bind, Mode)>, env: u32, ours: Option<(usize, u32)> },
+    Iter { def: DefId, args: Tys, params: Vec<(Bind, Mode)>, env: u32, ours: Option<(usize, u32)>, lent: Option<EnvNode> },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -140,6 +140,7 @@ pub struct Frame<'a> {
     pub info: &'a Info,
     pub args: Tys,
     pub is_lent: bool,
+    pub holds_iterators: bool,
     pub binds: Binds,
     pub mono: FxHashMap<Ty, Ty>,
     pub held: RefCell<FxHashMap<(DefId, Tys), Tys>>,
@@ -185,7 +186,7 @@ pub struct Visit {
 #[derive(Clone, Copy, Debug)]
 pub enum YieldTo {
     Body { frame: usize, env: u32, id: LoopId, pat: PatId, body: ExprId, cost: u32, ours: bool },
-    Collect { items: Addr, stride: u32, count: Var, want: u32, scope: usize },
+    Collect { items: Addr, stride: u32, count: Var, want: u32, room: u32, scope: usize },
     State,
 }
 
@@ -271,6 +272,14 @@ impl Cache {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct AllocOfEnv {
+    pub record: Option<Ty>,
+    pub takes_back: bool,
+    pub is_of_std: bool,
+    pub an_outer_one_takes_back: bool,
+}
+
 pub struct Fx<'a, 'c> {
     pub cx: &'c Cx<'a>,
     pub b: Ssa,
@@ -280,7 +289,7 @@ pub struct Fx<'a, 'c> {
     pub scopes: Vec<Scope>,
     pub known: Vec<Known>,
     pub envs: Vec<EnvNode>,
-    pub alloc_of_env: Cell<(u32, (Option<Ty>, bool, bool))>,
+    pub alloc_of_env: Cell<(u32, AllocOfEnv)>,
     pub pieces: Vec<Piece>,
     pub abi: &'static FnAbi,
     pub outs: Vec<Bind>,
@@ -288,6 +297,7 @@ pub struct Fx<'a, 'c> {
     pub jumps: Vec<dream_ir::Callee>,
     pub jumping: bool,
     pub lending: bool,
+    pub lent_to_a_generator: Option<EnvNode>,
     pub lent: Vec<(usize, ExprId)>,
     pub texts: Vec<(usize, ExprId)>,
     pub takes_apart: Option<(usize, ExprId)>,
@@ -337,7 +347,7 @@ where
             scopes: vec![],
             known: vec![],
             envs: vec![],
-            alloc_of_env: Cell::new((NO_ENV, (None, false, false))),
+            alloc_of_env: Cell::new((NO_ENV, AllocOfEnv::default())),
             pieces: vec![],
             abi,
             outs: vec![],
@@ -345,6 +355,7 @@ where
             jumps: vec![],
             jumping: false,
             lending: false,
+            lent_to_a_generator: None,
             lent: vec![],
             texts: vec![],
             takes_apart: None,

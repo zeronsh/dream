@@ -124,7 +124,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let within = self.frames[self.fr].names.iter().map(|n| (n.local, Inside::ThroughMemory)).collect();
         self.frames[self.fr].names.push(Name { local, domain, depth, known: true, elements, within });
     }
-    fn type_of_local(&mut self, l: LocalId) -> Ty {
+    pub fn type_of_local(&mut self, l: LocalId) -> Ty {
         let t = self.body().locals[l].ty;
         self.mono(t)
     }

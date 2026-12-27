@@ -126,9 +126,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
+    #[inline]
     pub fn keep_taken(&mut self, e: ExprId) {
-        if self.frames[self.fr].homes.as_ref().is_some_and(|h| !h.alive.is_empty())
-            && self.homes_here().as_ref().as_ref().is_some_and(|h| h.takes_away(e) || h.takes_a_part(e))
+        if self.frames[self.fr].homes.as_ref().is_some_and(|h| !h.alive.is_empty()) {
+            self.keep_what_was_taken(e);
+        }
+    }
+    fn keep_what_was_taken(&mut self, e: ExprId) {
+        if self.homes_here().as_ref().as_ref().is_some_and(|h| h.takes_away(e) || h.takes_a_part(e))
             && let Some(l) = crate::scan::root_local(self.body(), e)
         {
             self.keep_alive(l, Presence::Moved);

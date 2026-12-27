@@ -24,7 +24,7 @@ fn results(n: usize) -> Iter<Result<S, Bad>> needs Alloc { for i in 0..n % 5 { y
 fn pairs(n: usize) -> Iter<(Vec<u64>, S)> needs Alloc { for i in 0..n % 4 { yield pair(i) } }
 fn options(n: usize) -> Iter<S?> needs Alloc { for i in 0..n % 5 { yield maybe(i) } }
 fn faults(n: usize) -> Iter<Fault> needs Alloc { for i in 0..n % 6 { yield fault(i) } }
-fn wides(n: usize) -> Iter<Wide> needs Alloc { for i in 0..n % 3 { yield wide(i) }; yield wide(n) }
+fn wides(n: usize) -> Iter<Wide> needs Alloc { let first = wide(n); for i in 0..n % 3 { yield wide(i) }; yield move first }
 """
 STRUCTS = {
     "S": ("S", [("inner", "In"), ("all", "Vec<u64>"), ("two", "(Vec<u64>, String)"), ("id", "usize")]),

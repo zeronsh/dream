@@ -1,0 +1,278 @@
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of some length {n}"
+}
+
+fn lens(n: usize) -> Iter<usize>
+    needs Alloc
+{
+    let kept = text(n)
+    for i in 0..n {
+        let now = text(i)
+        yield now.len + kept.len
+    }
+    yield kept.len
+}
+
+fn texts(n: usize) -> Iter<String>
+    needs Alloc
+{
+    let kept = text(n)
+    for i in 0..n { yield text(i) }
+    yield move kept
+}
+
+fn of(move s: String, move l: Vec<String>) -> Iter<usize> {
+    yield s.len
+    for x in l { yield x.len }
+    yield s.len + 1
+}
+
+fn outer(n: usize) -> Iter<usize>
+    needs Alloc
+{
+    for x in lens(n) {
+        let own = text(x)
+        for y in of(text(1), [text(2), text(3)]) { yield y + own.len }
+    }
+}
+
+fn first(n: usize) -> usize
+    needs Alloc
+{
+    for x in lens(n) { if x > 3 { return x } }
+    0
+}
+
+fn list(n: usize) -> Vec<String>
+    needs Alloc
+{
+    var l: Vec<String> = []
+    for i in 0..n { l.push(text(i)) }
+    l
+}
+
+test "to the end" {
+    provide Alloc = Heap {}
+    var n = 0
+    for x in lens(3) { n += x }
+    expect n > 0
+}
+
+test "left with break" {
+    provide Alloc = Heap {}
+    var n = 0
+    for x in lens(3) {
+        n += x
+        if n > 20 { break }
+    }
+    expect n > 0
+}
+
+test "left with return" {
+    provide Alloc = Heap {}
+    expect first(4) > 0
+}
+
+test "texts to the end" {
+    provide Alloc = Heap {}
+    var n = 0
+    for x in texts(3) { n += x.len }
+    expect n > 0
+}
+
+test "texts left" {
+    provide Alloc = Heap {}
+    var n = 0
+    for x in texts(3) {
+        n += x.len
+        break
+    }
+    expect n > 0
+}
+
+test "texts moved on" {
+    provide Alloc = Heap {}
+    var l: Vec<String> = []
+    for x in texts(3) { l.push(move x) }
+    expect l.len == 4
+}
+
+test "given" {
+    provide Alloc = Heap {}
+    var n = 0
+    for x in of(text(4), list(3)) { n += x }
+    expect n > 0
+}
+
+test "given and left" {
+    provide Alloc = Heap {}
+    var n = 0
+    for x in of(text(4), list(3)) {
+        n += x
+        if n > 30 { break }
+    }
+    expect n > 0
+}
+
+test "nested" {
+    provide Alloc = Heap {}
+    var n = 0
+    for x in outer(2) { n += x }
+    expect n > 0
+}
+
+test "nested and left" {
+    provide Alloc = Heap {}
+    var n = 0
+    for x in outer(2) {
+        n += x
+        if n > 200 { break }
+    }
+    expect n > 0
+}
+
+test "in a variable" {
+    provide Alloc = Heap {}
+    let it = lens(3)
+    var n = 0
+    for x in it { n += x }
+    expect n > 0
+}
+
+test "asked twice, texts" {
+    provide Alloc = Heap {}
+    var it = texts(3)
+    let x = it.next()
+    let y = it.next()
+    expect x is Some(a) && y is Some(b) && a.len == b.len
+}
+
+test "asked to the end" {
+    provide Alloc = Heap {}
+    var it = texts(2)
+    var n = 0
+    while it.next() is Some(x) { n += x.len }
+    expect n > 0
+}
+
+test "taken" {
+    provide Alloc = Heap {}
+    let n = lens(5).take(2).sum()
+    expect n > 0
+}
+
+test "mapped, filtered, left" {
+    provide Alloc = Heap {}
+    var n = 0
+    for x in lens(5).map(|x| x * 2).filter(|x| x > 3) {
+        n += x
+        if n > 60 { break }
+    }
+    expect n > 0
+}
+
+test "any" {
+    provide Alloc = Heap {}
+    expect lens(5).any(|x| x > 3)
+}
+
+test "collected" {
+    provide Alloc = Heap {}
+    let l = texts(3).collect()
+    expect l.len == 4
+}
+
+test "zipped" {
+    provide Alloc = Heap {}
+    var n = 0
+    for (a, b) in lens(5).zip(lens(3)) {
+        n += a + b
+        if n > 100 { break }
+    }
+    expect n > 0
+}
+
+struct Two { a: String, b: String }
+
+fn wides(n: usize) -> Iter<Two>
+    needs Alloc
+{
+    let first = Two { a: text(1), b: text(2) }
+    for i in 0..n { yield Two { a: text(i), b: text(i + 1) } }
+    yield move first
+}
+
+fn never(n: usize) -> Iter<usize>
+    needs Alloc
+{
+    let l = list(n)
+    for x in l { if x.len > 1000 { yield x.len } }
+}
+
+fn asked(move l: Vec<String>) -> Iter<usize>
+    needs Alloc
+{
+    yield l.len
+    for x in move l { yield x.len }
+}
+
+test "left while it holds a struct" {
+    provide Alloc = Heap {}
+    var n = 0
+    for Two { a, .. } in wides(5) {
+        n += a.len
+        if n > 30 { break }
+    }
+    for _ in wides(5) { break }
+    expect n > 30
+}
+
+test "left by a failure" {
+    provide Alloc = Heap {}
+    fn run(n: usize) -> usize
+        needs Alloc
+        fails usize
+    {
+        var all = 0usize
+        for w in wides(n) {
+            if all > 30 { fail all }
+            all += w.a.len
+        }
+        all
+    }
+    expect (run(5) catch { e => e }) > 30
+    expect (run(1) catch { e => e }) > 30
+}
+
+test "nothing comes" {
+    provide Alloc = Heap {}
+    var n = 0
+    for x in never(3) { n += x }
+    var it = never(3)
+    expect it.next() is None && n == 0
+}
+
+test "a list that is handed over, not started" {
+    provide Alloc = Heap {}
+    let _it = asked(list(3))
+    var it = asked(list(2))
+    expect it.next() is Some(_)
+}
+
+test "one of two" {
+    provide Alloc = Heap {}
+    for i in 0..4 {
+        var it = if i % 2 == 0 { asked(list(3)) } else { asked(list(2)) }
+        if i > 1 { it.next() }
+        if i == 3 { it = asked(list(1)) }
+    }
+}
+
+test "in a struct" {
+    provide Alloc = Heap {}
+    let pair = (asked(list(3)), 5)
+    var (it, n) = move pair
+    expect it.next() is Some(_) && n == 5
+}

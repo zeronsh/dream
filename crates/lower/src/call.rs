@@ -458,11 +458,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let needs = self.cx.needs(def, targs);
         let mut env: Vec<EnvNode> = needs.iter().map(|n| self.env_find(*n)).collect();
-        match lends {
-            Lends::Nothing => {}
-            Lends::Here if needs.iter().any(|n| self.cx.is_alloc(*n)) => env.push(EnvNode { service: MADE_WITH_THIS_ALLOC, ty: MADE_WITH_THIS_ALLOC, addr: None, parent: NO_ENV, by: Provider::Caller }),
-            Lends::Here => env.push(self.env_find(self.cx.alloc_service())),
-            Lends::Of(env_of) => env.push(self.envs[env_of as usize]),
+        let node = match lends {
+            Lends::Nothing => None,
+            Lends::Here if needs.iter().any(|n| self.cx.is_alloc(*n)) => Some(EnvNode { service: MADE_WITH_THIS_ALLOC, ty: MADE_WITH_THIS_ALLOC, addr: None, parent: NO_ENV, by: Provider::Caller }),
+            Lends::Here => Some(self.env_find(self.cx.alloc_service())),
+            Lends::Of(env_of) => Some(self.envs[env_of as usize]),
+        };
+        if self.cx.is_generator(def) {
+            self.lent_to_a_generator = node;
+        } else {
+            env.extend(node);
         }
         self.call_with(def, targs, ops, env, l, dst, on_fail)
     }
@@ -553,6 +558,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         }
         if self.cx.is_generator(def) {
+            let lent = self.lent_to_a_generator.take();
             let mut e = NO_ENV;
             for n in &env {
                 e = self.env_push(e, n.service, n.ty, n.addr);
@@ -567,15 +573,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             }
             let params = ops.iter().map(|o| (Bind { place: o.place, lay: o.lay }, o.mode)).collect();
-            self.known.push(Known::Iter { def, args, params, env: e, ours: None });
+            self.known.push(Known::Iter { def, args, params, env: e, ours: None, lent });
             return Place::Known(self.known.len() as u32 - 1);
         }
         let maker = self.note_maker(def, &env);
         let kept = self.before_heap(def, &ops, &env);
         let depth = self.scopes.len();
         for o in &ops {
-            if let (Mode::Mut, Place::Mem(a)) = (o.mode, o.place)
+            if let Place::Mem(a) = o.place
                 && a.temp
+                && (o.mode == Mode::Mut || o.mode == Mode::Read && matches!(o.lay.ty.kind(), TyKind::Opaque(..)))
             {
                 self.close_later(o.place, o.lay);
             }
@@ -714,7 +721,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.cx.error_once(d.note("comparing must agree with itself: `a < b` and `b < a` never hold both, `a == b` holds where neither is less, and what is less than something small is less than something large; give the type such an order, or test with `if` what the `invariant` asks for"));
         }
         let is_lent = self.cx.is_lent_an_alloc(def, args);
-        self.frames.push(Frame { is_lent, alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], ends: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), states, beyond: None, yields: None, given: None });
+        let holds_iterators = info.names_iterators || args.iter().any(|t| t.has(flags::OPAQUE));
+        self.frames.push(Frame { is_lent, holds_iterators, alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], ends: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), states, beyond: None, yields: None, given: None });
         self.frames.len() - 1
     }
 

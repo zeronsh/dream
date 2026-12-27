@@ -204,6 +204,7 @@ pub struct Tables {
     pub(crate) stack_needs: Mutex<StackNeeds>,
     pub(crate) machines: Mutex<FxHashMap<Ty, Arc<crate::machine::Machine>>>,
     pub(crate) boxed: Mutex<FxHashMap<Ty, (bool, Arc<Reads>)>>,
+    pub(crate) ending: Mutex<FxHashMap<Ty, (bool, Arc<Reads>)>>,
     pub(crate) behind: Mutex<crate::behind::Behind>,
     pub(crate) crossings: Mutex<crate::crossing::Crossings>,
     pub(crate) starts_threads: OnceLock<bool>,

@@ -29,7 +29,7 @@ impl Cx<'_> {
     pub fn is_lent_an_alloc(&self, d: DefId, args: Tys) -> bool {
         let Some(sig) = self.p.fns.get(&d) else { return false };
         let declared = self.generic_count(d) + sig.needs.len();
-        if args.len() <= declared || sig.generator.is_some() {
+        if args.len() <= declared {
             return false;
         }
         if self.has_its_own_alloc(d) { self.is_marked(d, args) } else { self.has_one_record_more(d, args, || self.declared_needs(d, args).len()) }
@@ -48,7 +48,7 @@ impl Cx<'_> {
     }
     pub fn needs(&self, d: DefId, args: Tys) -> Vec<Ty> {
         let mut out = self.declared_needs(d, args);
-        if args.len() > out.len() && self.p.fns.get(&d).is_some_and(|s| s.generator.is_none()) && !self.has_its_own_alloc(d) && self.has_one_record_more(d, args, || out.len()) {
+        if args.len() > out.len() && self.p.fns.contains_key(&d) && !self.has_its_own_alloc(d) && self.has_one_record_more(d, args, || out.len()) {
             out.push(self.alloc_service());
         }
         out
@@ -57,12 +57,15 @@ impl Cx<'_> {
         let p = self.p;
         p.changeable.note(d);
         let Some(sig) = p.fns.get(&d) else { return false };
-        let is_plain = sig.flavor == FnFlavor::Normal && sig.generator.is_none() && sig.intrinsic.is_none() && sig.c.is_none() && !sig.ret.has(flags::OPAQUE);
+        let is_plain = sig.flavor == FnFlavor::Normal && sig.intrinsic.is_none() && sig.c.is_none() && (sig.generator.is_some() || !sig.ret.has(flags::OPAQUE));
         if !is_plain || p.is_main(d) || args.len() != self.generic_count(d) {
             return false;
         }
         let is_unasked = |t: Ty| t.has(flags::PARAM) || !self.has_its_own_alloc(d);
-        if !sig.params.iter().any(|q| q.mode != Mode::Read && is_unasked(q.ty) && self.owns_in_place(self.mono(q.ty, args))) {
+        if !sig.params.iter().any(|q| q.mode != Mode::Read && is_unasked(q.ty) && {
+            let t = self.mono(q.ty, args);
+            if matches!(t.kind(), TyKind::Opaque(..)) { self.may_have_to_end(t) || self.is_given_memory_by_callbacks(sig, args) } else { self.owns_in_place(t) }
+        }) {
             return false;
         }
         let of_a_handler = p.impls.get(&p.defs[d].parent).is_some_and(|i| matches!(i.of, ImplOf::Service(..))) || p.services.contains_key(&p.defs[d].parent);
@@ -70,6 +73,17 @@ impl Cx<'_> {
             return false;
         }
         self.bodies.body(d).is_some_and(|b| b.value.0.is_some()) && self.info(d).plain && !self.face(d).jumps
+    }
+    fn is_given_memory_by_callbacks(&self, sig: &FnSig, args: Tys) -> bool {
+        let called = |t: Ty| match t.erase_views().kind() {
+            TyKind::Fn(f) => Some(f),
+            TyKind::Param(k, _) => match sig.generics.params.get(k as usize)?.kind {
+                GenericKind::Implicit(b) => if let TyKind::Fn(f) = b.kind() { Some(f) } else { None },
+                _ => None,
+            },
+            _ => None,
+        };
+        sig.params.iter().filter_map(|q| called(q.ty)).any(|f| [f.ret].iter().chain(f.fails).any(|t| self.owns_in_place(self.mono(*t, args))))
     }
     pub fn lets_go(&self, d: DefId, args: Tys) -> bool {
         self.is_so(Question::LetsGo(d, args))
@@ -83,7 +97,7 @@ impl Cx<'_> {
         while let Some((d, args)) = seen.get(at).copied() {
             at += 1;
             let found = self.what_it_lets_go(d);
-            if found.values.iter().any(|t| self.owns_in_place(self.mono(*t, args))) {
+            if found.values.iter().map(|t| self.mono(*t, args)).any(|t| self.owns_in_place(t) && !matches!(t.kind(), TyKind::Opaque(..))) {
                 return true;
             }
             if found.iterators.iter().any(|t| self.passes_over_what_owns(self.mono(*t, args))) {

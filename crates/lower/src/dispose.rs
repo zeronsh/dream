@@ -24,6 +24,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let f = &self.frames[self.fr];
         f.info.plain && self.cx.opts.returning != Returning::Never && !self.cx.p.frees_by_hand(f.def) && !self.cx.roles.manages.contains(&f.def)
     }
+    pub fn frees(&self, ty: Ty) -> bool {
+        self.frees_here() || self.frames[self.fr].holds_iterators && self.cx.may_have_to_end(ty) && self.frees_by_itself()
+    }
+    fn ends_iterators(&self) -> bool {
+        self.frames[self.fr].holds_iterators && self.frees_by_itself()
+    }
+    fn frees_local(&mut self, l: LocalId) -> bool {
+        self.frees_here() || self.ends_iterators() && {
+            let ty = self.type_of_local(l);
+            self.cx.may_have_to_end(ty)
+        }
+    }
     pub fn holds_parts(&mut self, l: Lay) -> bool {
         self.frees_here() && self.cx.owns(l.ty) != Owns::Nothing
     }
@@ -115,7 +127,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         false
     }
     pub fn an_outer_alloc_takes_back(&self) -> bool {
-        let mut env = self.frames[self.fr].env;
+        self.alloc_of_env().an_outer_one_takes_back
+    }
+    pub fn finds_an_outer_alloc_that_takes_back(&self, mut env: u32) -> bool {
         let mut is_inside = false;
         while env != NO_ENV {
             let node = self.envs[env as usize];
@@ -133,24 +147,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         false
     }
     pub fn may_die(&mut self, l: LocalId) -> bool {
-        matches!(self.body().locals[l].kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && (self.frees_here() || self.an_outer_alloc_takes_back()) && self.beside_its_alloc(l, |s| s.may_die_here(l)) == Some(true)
+        matches!(self.body().locals[l].kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && (self.frees_local(l) || self.an_outer_alloc_takes_back()) && self.beside_its_alloc(l, |s| s.may_die_here(l)) == Some(true)
     }
     fn may_die_here(&mut self, l: LocalId) -> bool {
         let local = &self.body().locals[l];
-        let is_free = self.frees_here() || self.dies_in_parts(l) && self.frees_by_itself();
-        if !matches!(local.kind, LocalKind::Var | LocalKind::Param(Mode::Move)) || !is_free {
+        let is_free = self.frees_local(l) || self.dies_in_parts(l) && self.frees_by_itself();
+        if !is_free {
             return false;
         }
         let ends_with_the_call = local.kind == LocalKind::Param(Mode::Move) && self.cx.p.fns.get(&self.frames[self.fr].def).is_some_and(|s| self.cx.p.owner_of_the_call(s) == Some(local.ty));
         if ends_with_the_call || self.frames[self.fr].info.raw.as_ref().is_some_and(|r| r.has_local(l)) {
             return false;
         }
-        let ty = self.mono(local.ty);
+        let ty = self.type_of_local(l);
         self.cx.owns_in_place(ty) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.dies(l))
     }
     pub fn homes_here(&self) -> Arc<Option<Homes>> {
         let f = &self.frames[self.fr];
-        if f.is_lent { self.cx.homes_with_a_lent_alloc(f.def) } else { self.cx.homes(f.def) }
+        if f.is_lent || f.holds_iterators && self.current_alloc().is_none() { self.cx.homes_with_a_lent_alloc(f.def) } else { self.cx.homes(f.def) }
     }
     pub fn defer_drop(&mut self, l: LocalId, is_set: bool) {
         match self.frames[self.fr].awaited.iter().position(|x| *x == l) {
@@ -216,7 +230,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn follow_here(&mut self, l: LocalId, is_set: bool) {
         self.frames[self.fr].alive.remove(&l);
         self.frames[self.fr].parts.retain(|p| p.local != l);
-        if self.frees_here()
+        if self.frees_local(l)
             && let Some(homes) = self.homes_here().as_ref()
         {
             if homes.may_be_away(l) {
@@ -267,7 +281,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     #[inline]
     pub fn note_taken(&mut self, l: LocalId, e: ExprId) {
-        if !self.frames[self.fr].alive.is_empty() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.takes_away(e)) {
+        if !self.frames[self.fr].alive.is_empty() {
+            self.note_what_was_taken(l, e);
+        }
+    }
+    fn note_what_was_taken(&mut self, l: LocalId, e: ExprId) {
+        if self.homes_here().as_ref().as_ref().is_some_and(|h| h.takes_away(e)) {
             self.note_alive(l, false);
         }
     }
@@ -345,6 +364,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         {
             return if self.dies_in_parts(l) { self.dispose_captured(b.place) } else { self.dispose_closure(b.place, b.lay) };
         }
+        if matches!(b.lay.ty.kind(), TyKind::Opaque(..)) {
+            return self.let_go_of(b);
+        }
         self.dispose_kept(b.place, b.lay, &[], &parts);
     }
     fn dispose_kept(&mut self, place: Place, lay: Lay, at: &[u32], parts: &[(Vec<u32>, Var)]) {
@@ -383,7 +405,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.seal(after);
     }
     pub fn dying(&mut self, pat: PatId) -> Vec<LocalId> {
-        if !self.frees_here() && !self.tells_leaks() && !self.an_outer_alloc_takes_back() {
+        let may_be_an_iterator = || self.ends_iterators() && self.body().pats[pat].ty.has(flags::PARAM | flags::ASSOC | flags::OPAQUE);
+        if !self.frees_here() && !may_be_an_iterator() && !self.tells_leaks() && !self.an_outer_alloc_takes_back() {
             return vec![];
         }
         let mut found = vec![];
@@ -400,7 +423,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.frames[self.fr].info.raw.as_ref().is_some_and(|r| r.has(e))
     }
     pub fn is_ours(&mut self, e: ExprId, lay: Lay) -> bool {
-        self.frees_here() && !self.is_seen_by_a_pointer(e) && self.cx.owns(lay.ty) != Owns::Nothing && self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(e))
+        self.frees(lay.ty) && !self.is_seen_by_a_pointer(e) && self.cx.owns(lay.ty) != Owns::Nothing && self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(e))
     }
     pub fn fails_with_ours(&mut self, call: ExprId, lay: Lay) -> bool {
         self.frees_here() && !self.is_seen_by_a_pointer(call) && self.cx.owns(lay.ty) != Owns::Nothing && self.homes_here().as_ref().as_ref().is_some_and(|h| h.fails_with_ours(call))
@@ -466,8 +489,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         actions
     }
+    #[inline]
     pub fn close_branches(&mut self, opened: Option<(Until, usize)>, goes_on: bool) {
-        let Some((until, from)) = opened else { return };
+        if let Some((until, from)) = opened {
+            self.close_what_branches_made(until, from, goes_on);
+        }
+    }
+    fn close_what_branches_made(&mut self, until: Until, from: usize, goes_on: bool) {
         for x in self.made_in_branches.split_off(from) {
             if goes_on {
                 self.loosen(until, Action::EndIfMade { made: x.made, value: x.value });
@@ -646,7 +674,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn eval_owning(&mut self, params: &[LocalId], e: ExprId, dst: Option<Addr>) -> Place {
         self.tell_kept_locals(params);
-        let owned = if self.frees_here() { params.iter().copied().filter(|l| self.dies(*l)).collect() } else { vec![] };
+        let owned = if self.frees_here() || self.ends_iterators() { params.iter().copied().filter(|l| self.dies(*l)).collect() } else { vec![] };
         self.eval_with(owned, e, dst)
     }
     fn eval_with(&mut self, owned: Vec<LocalId>, e: ExprId, dst: Option<Addr>) -> Place {
@@ -749,6 +777,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if place.is_constant() {
             return;
         }
+        if matches!(lay.ty.kind(), TyKind::Opaque(..)) {
+            return self.end_iterator(place, lay);
+        }
         if self.cx.owns(lay.ty) == Owns::Nested {
             return self.hand_to(self.cx.lang.dispose_apart, intern_tys(&[lay.ty]), place, lay);
         }
@@ -793,6 +824,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.go(here);
             if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) { self.dispose_closure(b.place, b.lay) } else { self.dispose(b.place, b.lay) }
         }
+    }
+    pub fn let_go_of(&mut self, b: Bind) {
+        if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) { self.dispose_closure(b.place, b.lay) } else { self.dispose_of(b.place, b.lay) }
     }
     fn owner_of_part(&self, mut e: ExprId) -> ExprId {
         while let ExprKind::Field(x, _) = self.kind(e) {
@@ -864,6 +898,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let lang = &self.cx.lang;
         match lay.ty.kind() {
+            TyKind::Opaque(..) => self.end_iterator(place, lay),
             TyKind::Any(_) | TyKind::Fn(_) => self.hand_to(lang.dispose_apart, intern_tys(&[lay.ty]), place, lay),
             TyKind::Tuple(_) => self.dispose_fields(place, lay),
             TyKind::ErrorSet(_) => self.dispose_variants(place, lay),
