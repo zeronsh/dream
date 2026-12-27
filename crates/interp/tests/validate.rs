@@ -878,3 +878,17 @@ b0:
     proven(&none, g);
     refuted(&none, &altered(g, "store v0, v2 + 0", "store v0, v2 + 8"));
 }
+
+#[test]
+fn what_is_needed_twice_is_compared_once() {
+    let chain = |first: &str| {
+        let mut text = format!("func @f(v0: i64, v1: i64) -> i64 {{\nb0:\n  v2 = iconst.i64 7\n  v3 = iconst.i64 12345\n{first}");
+        for k in (10..124).step_by(3) {
+            text += &format!("  v{} = rotl v{}, v2\n  v{} = add v{}, v3\n  v{} = xor v{}, v{}\n", k, k - 1, k + 1, k - 1, k + 2, k, k + 1);
+        }
+        text + "  ret v123\n}"
+    };
+    let plain = chain("  v7 = and v0, v1\n  v8 = and v0, v2\n  v9 = or v7, v8\n");
+    proven(&plain, &chain("  v7 = or v1, v2\n  v9 = and v0, v7\n"));
+    refuted(&plain, &chain("  v7 = or v1, v3\n  v9 = and v0, v7\n"));
+}

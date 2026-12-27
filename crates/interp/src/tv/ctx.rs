@@ -61,6 +61,7 @@ pub struct Ctx {
     known: FxHashMap<T, (T, Mask)>,
     sig: u64,
     memo: FxHashMap<T, (T, Mask)>,
+    equals: FxHashMap<(T, T), Mask>,
     valid: Vec<Readable>,
     extents: Vec<Extent>,
     pub steps: u32,
@@ -474,10 +475,11 @@ impl Engine {
         None
     }
 
-    fn some_gamma(&self, t: T) -> Option<T> {
+    fn some_gamma(&mut self, t: T) -> Option<T> {
         let mut seen = FxHashSet::default();
         let mut stack = vec![t];
         while let Some(t) = stack.pop() {
+            self.t.steps += 1;
             if !seen.insert(t) || seen.len() > 400 {
                 continue;
             }
@@ -507,12 +509,21 @@ impl Engine {
     }
 
     pub fn same(&mut self, c: &Ctx, a: T, b: T) -> Result<Mask, Mismatch> {
-        self.equal(&mut Ctx { strict: true, ..c.clone() }, a, b)
+        self.equal(&mut Ctx { strict: true, equals: FxHashMap::default(), ..c.clone() }, a, b)
     }
     pub fn equal(&mut self, c: &mut Ctx, a: T, b: T) -> Result<Mask, Mismatch> {
         if a == b {
             return Ok(Mask::default());
         }
+        if let Some(m) = c.equals.get(&(a, b)) {
+            return Ok(*m);
+        }
+        self.work += 1;
+        let m = self.compare(c, a, b)?;
+        c.equals.insert((a, b), m);
+        Ok(m)
+    }
+    fn compare(&mut self, c: &mut Ctx, a: T, b: T) -> Result<Mask, Mismatch> {
         let ((a, m), (b, n)) = (self.rewrite(c, a), self.rewrite(c, b));
         let m = m.or(n);
         if a == b || !c.strict && self.t.uninitialized(a) {
@@ -525,7 +536,10 @@ impl Engine {
         if self.t.as_const(a).is_some() && self.t.as_const(b).is_some() {
             return self.infeasible(c).ok_or_else(|| fail(self));
         }
-        let gamma = self.some_gamma(a).or_else(|| self.some_gamma(b));
+        let gamma = match self.some_gamma(a) {
+            None => self.some_gamma(b),
+            found => found,
+        };
         if let Some(q) = gamma {
             if c.splits < 6 {
                 return self.cases(c, q, &mut |s, c| s.equal(c, a, b)).map(|n| m.or(n));
@@ -630,17 +644,13 @@ impl Engine {
             v.swap(0, 1);
         }
         let pairs: Vec<(T, T)> = u.into_iter().zip(v).filter(|(x, y)| x != y).collect();
-        let mut m = Mask::default();
-        let mut deeper = c.clone();
-        deeper.depth += 1;
-        for (x, y) in pairs {
-            let n = if self.t.ty(x) == MEM { self.same_memory(&mut deeper, x, y, &Excluded { at_exit: false, ignored, differing: &[] }) } else { self.equal(&mut deeper, x, y) };
-            match n {
-                Ok(n) => m = m.or(n),
-                Err(e) => return Some(Err(e)),
-            }
-        }
-        Some(Ok(m))
+        c.depth += 1;
+        let all = pairs.into_iter().try_fold(Mask::default(), |m, (x, y)| {
+            let n = if self.t.ty(x) == MEM { self.same_memory(c, x, y, &Excluded { at_exit: false, ignored, differing: &[] }) } else { self.equal(c, x, y) };
+            n.map(|n| m.or(n))
+        });
+        c.depth -= 1;
+        Some(all)
     }
 
     fn pruned(&mut self, m: T, skip: &dyn Fn(&Terms, &Write) -> bool) -> T {
