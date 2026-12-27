@@ -1,0 +1,36 @@
+struct Has<F> { f: F, n: usize }
+
+fn eats(move s: String) -> usize { s.len }
+fn once_run(f: once fn() -> usize) -> usize { f() }
+
+fn through(f: once fn() -> usize) -> usize {
+    let g = || f()
+    g() + 1
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let text = |n: usize| "a text of {n}".to_string()
+    var n = 0usize
+    let a = text(1)
+    let o = Some(move || eats(move a))
+    if move o is Some(f) { n += f() }
+    let b = text(22)
+    var p = Some(move || eats(move b))
+    if p.take() is Some(f) { n += once_run(f) }
+    if p.take() is Some(f) { n += f() }
+    let c = text(333)
+    for f in [move || eats(move c)].into_iter() { n += f() }
+    let d = text(4444)
+    let h = Has { f: move || eats(move d), n: 100 }
+    let Has { f, n: m } = move h
+    n += through(f) + m
+    let e = text(55555)
+    match Some(move || eats(move e)) {
+        Some(f) => n += f(),
+        None => {}
+    }
+    Out.println("{n}")
+}

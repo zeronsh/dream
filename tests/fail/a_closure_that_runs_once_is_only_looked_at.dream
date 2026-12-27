@@ -1,0 +1,49 @@
+struct Has<F> { f: F, n: usize }
+enum Way<F> { One(F), No }
+
+fn eats(move s: String) -> usize { s.len }
+fn once_run(f: once fn() -> usize) -> usize { f() }
+
+fn from_an_option(move x: String) -> usize
+    needs Alloc
+{
+    let o = Some(move || eats(move x))
+    var n = 0usize
+    for _ in 0..2usize { if o is Some(f) { n += f() } }
+    n
+}
+
+fn from_a_list(move x: String) -> usize
+    needs Alloc
+{
+    let l = [move || eats(move x)]
+    var n = 0usize
+    for f in l { n += f() }
+    for f in l { n += once_run(f) }
+    n
+}
+
+fn from_a_struct(move x: String) -> usize
+    needs Alloc
+{
+    let h = Has { f: move || eats(move x), n: 1 }
+    let Has { f, n } = h
+    f() + n + (h.f)()
+}
+
+fn from_an_enum(move x: String) -> usize
+    needs Alloc
+{
+    let w = Way.One(move || eats(move x))
+    match w { One(f) => f(), No => 0 }
+}
+
+fn inside_of_a_closure(move x: String) -> usize
+    needs Alloc
+{
+    let o = Some(move || eats(move x))
+    let g = || if o is Some(f) { f() } else { 0 }
+    g() + g()
+}
+
+fn main() {}

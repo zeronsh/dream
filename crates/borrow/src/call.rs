@@ -772,13 +772,10 @@ impl<'a> Checker<'a> {
             return self.expr(f);
         }
         let pl = self.place(f);
-        let once = match flow::callback_type(self.ty(f), self.sig.map_or(&Generics::default(), |s| &s.generics)) {
-            Some(ft) => ft.kind == FnKind::Once,
-            None => self.runs_once(self.ty(f)),
-        };
-        if once {
+        let declared = flow::callback_type(self.ty(f), self.sig.map_or(&Generics::default(), |s| &s.generics)).map(|ft| ft.kind == FnKind::Once);
+        if declared.unwrap_or_else(|| self.runs_once(self.ty(f))) {
             let callback = Place { reach: Reach::Owned, ..pl };
-            let taken = if matches!(self.b.exprs[f].kind, ExprKind::Local(_)) { &callback } else { &pl };
+            let taken = if declared.is_some() && matches!(self.b.exprs[f].kind, ExprKind::Local(l) if matches!(self.b.locals[l].kind, LocalKind::Param(_))) { &callback } else { &pl };
             self.note_moving(taken, f);
             let v = self.move_out(taken, self.ty(f), self.span(f));
             if let Some(homes) = self.homes.as_mut() {

@@ -1088,7 +1088,9 @@ impl<'a> Checker<'a> {
             let at = self.b.locals[name].span;
             d = d.insert_before(at, format!("{found}(")).insert_after(at, ")");
         }
-        d = d.note(if pl.behind {
+        d = d.note(if self.runs_once(t) {
+            "it uses up what it captured, so it runs only once and whoever runs it has to own it: `if move x is Some(f)`, `for f in move list` and `take()` hand it over"
+        } else if pl.behind {
             "take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`"
         } else {
             "copy it with `.clone()`, pass it on as a plain argument, or swap in a replacement with `replace(mut place, new)`"
