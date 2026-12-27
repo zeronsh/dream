@@ -74,6 +74,21 @@ impl Borrow<'_> {
         let Some(body) = self.flows.bodies.body(def) else { return Noticed::default() };
         Noticed::of(&mut self.asked(|shared| crate::check_body(self.program, &self.flows, shared, def, body)))
     }
+    pub fn texts_that_end_with(&self, def: DefId, asked: &[(LocalId, Vec<ExprId>)]) -> Vec<LocalId> {
+        let Some(body) = self.flows.bodies.body(def) else { return vec![] };
+        let is_fine = |texts: &[(LocalId, Vec<ExprId>)]| {
+            let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { texts, ..Asks::default() }));
+            !out.diags.iter().any(|d| d.is_error() && d.code != "E0519")
+        };
+        if is_fine(asked) {
+            return asked.iter().map(|x| x.0).collect();
+        }
+        if asked.len() < 2 {
+            return vec![];
+        }
+        let alone: Vec<(LocalId, Vec<ExprId>)> = asked.iter().take(MOST_TRIED).filter(|x| is_fine(std::slice::from_ref(*x))).cloned().collect();
+        if alone.len() < 2 || is_fine(&alone) { alone.into_iter().map(|x| x.0).collect() } else { vec![] }
+    }
     fn homes_in(&self, def: DefId, body: &Body, lent_alloc: bool) -> Option<Homes> {
         let outlive = crate::outlive::Outlive { p: self.program, flows: &self.flows, def, b: body };
         let given = outlive.given_to_a_scope();

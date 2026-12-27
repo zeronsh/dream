@@ -1,0 +1,71 @@
+use std.alloc.Heap
+
+struct Page { seen: usize = 0 }
+impl Page { fn take(mut self, text: str) { for b in text.bytes() { self.seen += b as usize } } }
+
+fn shows(mut to: Page, x: str) -> str from x { to.take(x); x }
+
+fn shown_in_a_text(mut to: Page, n: u32)
+    needs Alloc
+{
+    let t = "number {n}"
+    to.take("<{shows(mut to, t)}>")
+}
+
+fn with_a_name_of_its_own(mut to: Page, n: u32)
+    needs Alloc
+{
+    let t = "number {n}"
+    let r = shows(mut to, t)
+    let part = r[1..]
+    to.take(part)
+}
+
+fn by_two_names(mut to: Page, n: u32) -> usize
+    needs Alloc
+{
+    let a = "a {n}"
+    let b = "bb {n}"
+    let r = if n > 3 { shows(mut to, a) } else { shows(mut to, b) }
+    r.len
+}
+
+fn in_a_loop(mut to: Page, n: u32)
+    needs Alloc
+{
+    for i in 0..n {
+        let t = "number {n} of {i}"
+        let r = shows(mut to, t)
+        if r.len > 12 { continue }
+        if i > 4 { break }
+        to.take(r)
+    }
+}
+
+fn in_a_closure(mut to: Page, n: u32)
+    needs Alloc
+{
+    let t = "number {n}"
+    let f = |mut d: Page, k: u32| d.take(if k > 3 { t } else { t[1..] })
+    f(mut to, n)
+}
+
+fn of_a_branch(mut to: Page, n: u32)
+    needs Alloc
+{
+    let t = if n > 3 { "x {n}" } else { "none" }
+    to.take(shows(mut to, t))
+}
+
+test "a text whose views end with it is given back" {
+    provide Alloc = Heap {}
+    var to = Page {}
+    for n in 0..9 {
+        shown_in_a_text(mut to, n)
+        with_a_name_of_its_own(mut to, n)
+        expect by_two_names(mut to, n) == if n > 3 { 3 } else { 4 }
+        in_a_loop(mut to, n)
+        in_a_closure(mut to, n)
+        of_a_branch(mut to, n)
+    }
+}

@@ -22,7 +22,14 @@ fn noise(n: usize) -> usize needs Alloc {
     k
 }
 fn after(t: str) -> str from t { if t.len > 1 { t[1..] } else { t } }
+trait Takes { fn take(mut self, t: str) }
+struct Page { seen: usize = 0 }
+impl Takes for Page { fn take(mut self, t: str) { self.seen += t.len } }
+fn seen(mut to: Page, t: str) -> str from t { to.take(t); t }
+fn seen_open<D: Takes>(mut to: D, t: str) -> str from t { to.take(t); t }
+fn weighed<D: Takes>(mut to: D, t: str) -> usize { to.take(t); t.len }
 """
+SIGNATURES = ["fn run(mut to: Page, l: [str])", "fn run<D: Takes>(mut to: D, l: [str])"]
 
 
 class Break(Exception):
@@ -40,6 +47,8 @@ class Program:
         self.names = []
         self.numbers = 0
         self.depth = 0
+        self.is_open = self.r.random() < 0.5
+        self.shows = self.r.choice([0, 0.3, 0.6])
 
     def fresh(self, stem):
         self.n += 1
@@ -51,7 +60,8 @@ class Program:
         way = r.random()
         if shown and (way < 0.5 or d <= 0):
             name = r.choice(shown)
-            return name, lambda e: e[name] if name in e else e[name[:-2]][0]
+            said = f"{'seen_open' if self.is_open or r.random() < 0.3 else 'seen'}(mut to, {name})" if r.random() < self.shows else name
+            return said, lambda e: e[name] if name in e else e[name[:-2]][0]
         if way < 0.6 or d <= 0:
             lit = r.choice(["", "lit", "m", "a longer one"])
             return f'"{lit}"', lambda e: lit
@@ -136,8 +146,13 @@ class Program:
         if way < 0.8:
             t, ft = self.text()
             return f"log.push_str({t})\nlog.push('|')", lambda e: e["log"].append(ft(e) + "|")
-        if way < 0.84:
+        if way < 0.82:
             return "noise(1)", lambda e: None
+        if way < 0.84:
+            texts = [n for n, k in self.names if k == "S" and n.startswith("t")]
+            if texts:
+                t, f = r.choice(texts), self.fresh("f")
+                return f"let {f} = |k: usize| if k % 2 == 0 {{ {t} }} else {{ after({t}) }}\nlog.push_str({f}(n))\nn += weighed(mut to, {t})", lambda e: (e["log"].append(e[t] if e["n"] % 2 == 0 or len(e[t]) < 2 else e[t][1:]), e.update(n=e["n"] + len(e[t])))
         if way < 0.9 and self.variables("O"):
             o = r.choice(self.variables("O"))
             name = self.fresh("q")
@@ -272,9 +287,9 @@ class Program:
         for v, kind in self.names:
             ends.append({"S": f'log.push_str("[{{{v}}}]")', "P": f'log.push_str("[{{{v}.0}}{{{v}.1}}]")', "O": f'if {v} is Some(q) {{ log.push_str("[{{q}}]") }}'}[kind])
         lines = ["var log = String.new()", "var n = 1", *starts, body, loop, "noise(2)", *ends, 'log.push_str("{n}")', "log"]
-        text = HEAD + "fn run(l: [str]) -> String needs Alloc {\n" + "\n".join(lines) + "\n}\nfn main() needs Out {\n    provide Alloc = Heap {}\n"
+        text = HEAD + SIGNATURES[self.is_open] + " -> String needs Alloc {\n" + "\n".join(lines) + "\n}\nfn main() needs Out {\n    provide Alloc = Heap {}\n    var to = Page {}\n"
         for l in LISTS:
-            text += "    Out.println(run([" + ", ".join(f'"{x}"' for x in l) + "]))\n    noise(3)\n"
+            text += "    Out.println(run(mut to, [" + ", ".join(f'"{x}"' for x in l) + "]))\n    noise(3)\n"
         said = []
         for l in LISTS:
             e = {"l": l, "n": 1, "log": [], **{v: val(l) for v, val in first.items()}}

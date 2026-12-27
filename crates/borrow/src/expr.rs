@@ -552,7 +552,14 @@ impl<'a> Checker<'a> {
             return Val { top, ..Val::NONE };
         }
         let region = self.allocate(self.span(e));
-        self.mask(Val { owned: region, top: region, deep: Set::EMPTY, home: region, beside: Set::EMPTY }, self.ty(e))
+        let top = match self.ends_with.get(&e).copied() {
+            Some(l) => {
+                let shown = self.token(Token::Loan { root: l.0, path: Path::ROOT, exclusive: false, site: self.span(e) });
+                self.union(region, shown)
+            }
+            None => region,
+        };
+        self.mask(Val { owned: region, top, deep: Set::EMPTY, home: region, beside: Set::EMPTY }, self.ty(e))
     }
 
     fn adt(&mut self, e: ExprId, variant: u32, fields: List<FieldInit>, base: ExprId) -> Val {

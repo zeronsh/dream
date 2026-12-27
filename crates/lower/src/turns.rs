@@ -59,6 +59,7 @@ pub trait Regions: Send + Sync {
     fn closures_that_run_beside(&self, def: DefId) -> Vec<RunsBeside>;
     fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes>;
     fn noticed(&self, def: DefId) -> Noticed;
+    fn texts_that_end_with(&self, def: DefId, asked: &[(LocalId, Vec<ExprId>)]) -> Vec<LocalId>;
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes>;
     fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId>;
     fn stays(&self, t: Ty) -> bool;
@@ -92,6 +93,9 @@ impl Regions for Lazily<'_> {
     }
     fn noticed(&self, def: DefId) -> Noticed {
         self.checker().noticed(def)
+    }
+    fn texts_that_end_with(&self, def: DefId, asked: &[(LocalId, Vec<ExprId>)]) -> Vec<LocalId> {
+        self.checker().texts_that_end_with(def, asked)
     }
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes> {
         self.checker().homes_within(def, block)
@@ -485,6 +489,9 @@ impl<'a> Cx<'a> {
             }
             None => once_for(&self.turns.noticed, d, || self.turns.regions.noticed(d)),
         }
+    }
+    pub fn texts_that_end_with(&self, d: DefId, asked: &[(LocalId, Vec<ExprId>)]) -> Vec<LocalId> {
+        self.turns.regions.texts_that_end_with(d, asked)
     }
     pub fn homes(&self, d: DefId) -> Arc<Option<Homes>> {
         once_for(&self.turns.homes, d, || self.turns.regions.homes(d))

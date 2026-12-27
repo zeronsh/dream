@@ -74,6 +74,7 @@ pub struct Info {
     pub lasting: BitSet,
     pub asked: Vec<DefId>,
     pub only_lent: Option<BitSet>,
+    pub asks_for_texts: bool,
     pub face: Face,
 }
 
@@ -277,6 +278,7 @@ struct Scan<'a> {
     left: BitSet,
     handed: Vec<(LocalId, LocalId)>,
     viewed: Vec<(LocalId, LocalId)>,
+    texts: Vec<(LocalId, ExprId)>,
     stays: BitSet,
     last: ExprId,
     target: Target,
@@ -308,12 +310,12 @@ pub fn is_by_hand(b: &Body) -> bool {
     b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_))) || disposes(b)
 }
 
-pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate::hands::Hands, noticed: &dyn Fn() -> Arc<Noticed>, lang: &LangIds, target: Target, card: bool, d: DefId) -> Info {
+pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate::hands::Hands, noticed: &dyn Fn() -> Arc<Noticed>, texts: &dyn Fn(&[(LocalId, Vec<ExprId>)]) -> Vec<LocalId>, lang: &LangIds, target: Target, card: bool, d: DefId) -> Info {
     let Some(b) = bodies.body(d) else { return Info::default() };
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
     let facts = if b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. })) { bodies.facts(d) } else { &[] };
-    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], within: vec![], noticed, has_alloc: false, info: Info { closure_env: vec![vec![]; b.closures.len()], closure_alloc: vec![None; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
+    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], texts: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], within: vec![], noticed, has_alloc: false, info: Info { closure_env: vec![vec![]; b.closures.len()], closure_alloc: vec![None; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
     s.has_alloc = needs.iter().chain(b.closures.raw.iter().flat_map(|c| &c.needs)).any(|n| s.is_alloc(*n)) || b.stmts.raw.iter().any(|x| matches!(x.kind, StmtKind::Provide { .. })) || !s.provides.is_empty();
     s.settle(b);
     if b.value.0.is_some() {
@@ -365,6 +367,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
             s.info.released.remove(from.0 as usize);
         }
     }
+    s.ask_for_texts(texts);
     let viewing = &s.info.viewing;
     for loose in [&mut s.info.loose, &mut s.info.loose_whole] {
         loose.retain(|_, until| !matches!(until, Until::EndOf(l) if !viewing.contains(l.0 as usize)));
@@ -649,6 +652,46 @@ impl Scan<'_> {
         let ExprKind::Local(l) = self.b.exprs[x].kind else { return false };
         let is_given_back = (self.info.released.contains(l.0 as usize) && self.b.locals[l].ty == Ty::STR) || self.info.viewing.contains(l.0 as usize);
         is_given_back && a.mode == Mode::Read && self.has_alloc && matches!(callee, Callee::Fn { .. } | Callee::Trait { .. }) && self.is_noted_as_lent(a)
+    }
+    fn ask_for_texts(&mut self, texts: &dyn Fn(&[(LocalId, Vec<ExprId>)]) -> Vec<LocalId>) {
+        let b = self.b;
+        let named = std::mem::take(&mut self.texts);
+        if !self.info.plain || !self.has_alloc {
+            return;
+        }
+        let is_text = |x: &ExprId| matches!(b.exprs[*x].kind, ExprKind::Interp { scratch: false, .. });
+        let (mut asked, mut whole_ones) = (vec![], BitSet::default());
+        for (l, init) in named {
+            let at = l.0 as usize;
+            if self.info.released.contains(at) || self.info.viewing.contains(at) || self.info.raw.as_ref().is_some_and(|r| r.has_local(l)) {
+                continue;
+            }
+            let made: Vec<ExprId> = if init.is_some() {
+                whole_ones.insert(at);
+                vec![init]
+            } else {
+                let is_its_own = |until: &Until| matches!(until, Until::EndOf(x) if *x == l);
+                let info = &self.info;
+                let whole = info.loose.iter().chain(&info.loose_whole).filter(|x| is_its_own(x.1)).map(|x| *x.0);
+                whole.chain(info.loose_in_branches.values().filter(|x| is_its_own(&x.0)).flat_map(|x| x.1.iter().copied())).collect()
+            };
+            if !made.is_empty() && made.iter().all(is_text) {
+                asked.push((l, made));
+            }
+        }
+        if asked.is_empty() {
+            return;
+        }
+        asked.sort_unstable_by_key(|x| x.0);
+        self.info.asks_for_texts = true;
+        for l in texts(&asked) {
+            if whole_ones.contains(l.0 as usize) {
+                self.info.released.insert(l.0 as usize);
+                self.info.made_here.insert(l.0 as usize);
+            } else {
+                self.info.viewing.insert(l.0 as usize);
+            }
+        }
     }
     fn is_noted_as_lent(&mut self, a: &Arg) -> bool {
         let noticed = self.noticed;
@@ -965,6 +1008,9 @@ impl Scan<'_> {
                     self.info.released.insert(local.0 as usize);
                     self.owned.push(local);
                     let ty = self.b.locals[local].ty;
+                    if ty == Ty::STR {
+                        self.texts.push((local, init));
+                    }
                     let whole = self.is_buffer(ty) || matches!(ty.kind(), TyKind::Adt(d, _) if self.keeps_in_buffers(d));
                     if (whole || ty == Ty::STR) && self.is_fresh(init) {
                         self.info.made_here.insert(local.0 as usize);
@@ -974,6 +1020,7 @@ impl Scan<'_> {
             StmtKind::Provide { service, .. } if self.is_alloc(service) => {
                 *dies = true;
                 for l in std::mem::take(&mut self.owned) {
+                    self.texts.retain(|x| x.0 != l);
                     self.info.released.remove(l.0 as usize);
                     self.info.viewing.remove(l.0 as usize);
                 }
@@ -1470,6 +1517,7 @@ impl Scan<'_> {
                     if let Some((local, _)) = view {
                         self.info.viewing.insert(local.0 as usize);
                         self.owned.push(local);
+                        self.texts.push((local, ExprId::NONE));
                     }
                     self.own(s, &mut dies);
                     if let StmtKind::Provide { service, handler, .. } = s.kind {

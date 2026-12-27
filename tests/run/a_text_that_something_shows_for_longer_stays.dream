@@ -1,0 +1,81 @@
+use std.alloc.Heap
+
+struct Page { seen: usize = 0 }
+impl Page { fn take(mut self, text: str) { for b in text.bytes() { self.seen += b as usize } } }
+
+fn shows(mut to: Page, x: str) -> str from x { to.take(x); x }
+
+fn first(mut to: Page, n: u32) -> str
+    needs Alloc
+{
+    let t = "number {n}"
+    shows(mut to, t)[2..]
+}
+
+fn last(mut to: Page, n: u32) -> str
+    needs Alloc
+{
+    var best = "none"
+    for i in 0..n {
+        let t = "number {i} of {n}"
+        if i % 2 == 1 { best = shows(mut to, t) }
+        let other = "another text {i}"
+        to.take(shows(mut to, other))
+    }
+    best
+}
+
+fn kept(mut to: Page, n: u32) -> [str; 2]
+    needs Alloc
+{
+    let a = "a {n}"
+    let b = "b {n}"
+    to.take(shows(mut to, b))
+    [shows(mut to, a), if n > 3 { b } else { "none" }]
+}
+
+fn out_of_a_block(mut to: Page, n: u32) -> usize
+    needs Alloc
+{
+    let r = { let t = "number {n}"; shows(mut to, t) }
+    let other = "NUMBER {n}"
+    to.take(shows(mut to, other))
+    if r == "number {n}" { 1 } else { 0 }
+}
+
+fn handed_on(mut all: Vec<str>, mut to: Page, n: u32)
+    needs Alloc
+{
+    let t = "number {n}"
+    all.push(shows(mut to, t))
+}
+
+fn returned_early(mut to: Page, n: u32) -> str
+    needs Alloc
+{
+    let t = "number {n}"
+    let r = shows(mut to, t)
+    if n > 3 { return r }
+    to.take(r)
+    "none"
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var to = Page {}
+    var all: Vec<str> = []
+    for n in 5..8 {
+        let a = first(mut to, n)
+        let b = last(mut to, n)
+        let c = kept(mut to, n)
+        let d = returned_early(mut to, n)
+        handed_on(mut all, mut to, n)
+        let e = out_of_a_block(mut to, n)
+        let over = "NUMBER {n} OF {n}"
+        to.take(shows(mut to, over))
+        Out.println("{a}, {b}, {c[0]}, {c[1]}, {d}, {e}")
+    }
+    Out.println("{all[0]}, {all[1]}, {all[2]}")
+}
