@@ -514,6 +514,48 @@ fn std_is_built_for_freebsd() {
     });
 }
 
+const LEFT_WITH_ANYTHING_IN_THEM: &str = "ptr_set(int_to_ptr<u8>(at), 0xa5, bytes)";
+const TAKEN_AWAY: &str = "forbid(at, bytes)";
+
+fn std_that_leaves_pages(name: &str, how: &str) -> PathBuf {
+    let copy = scratch().join(name).join("std");
+    let _ = std::fs::remove_dir_all(&copy);
+    std::fs::create_dir_all(&copy).unwrap();
+    for file in std::fs::read_dir(repository().join("std")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_file()) {
+        let place = copy.join(file.file_name().unwrap());
+        if file.extension().is_none_or(|e| e != "dream") {
+            std::fs::copy(&file, place).unwrap();
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap().replace("sys.forget_pages(", "sys.pages_left(");
+        let more = if file.ends_with("sys.dream") { format!("\npub fn pages_left(at: usize, bytes: usize) {{\n    let (at, bytes) = whole_pages(at, bytes)\n    if bytes != 0 {{ {how} }}\n}}\n") } else { String::new() };
+        std::fs::write(place, text + &more).unwrap();
+    }
+    copy
+}
+
+#[test]
+fn what_std_leaves_to_the_system_is_neither_missed_nor_out_of_reach() {
+    let callers = |call: &str| -> Vec<String> {
+        let files = cases("std", "dream", false).into_iter().filter(|f| std::fs::read_to_string(f).unwrap().contains(call));
+        files.map(|f| f.file_name().unwrap().to_str().unwrap().to_owned()).collect()
+    };
+    assert_eq!((callers("windows.forget_pages("), callers("sys.leave_pages(")), (vec!["sys.dream".to_owned()], vec!["thread.dream".to_owned()]), "only the stack of a thread that has ended is taken away from Windows for good");
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let runs = [("left-debug", LEFT_WITH_ANYTHING_IN_THEM, "--debug", ""), ("left-release", LEFT_WITH_ANYTHING_IN_THEM, "--release", ""), ("taken", TAKEN_AWAY, "--release", "map.dream")];
+    let ends = par_map(runs.len(), 1, |i| {
+        let (name, how, mode, part) = runs[i];
+        let std = std_that_leaves_pages(name, how);
+        compiler(&["test", std.join(part).to_str().unwrap(), mode, "--no-cache", "-o", std.with_extension("tests").to_str().unwrap()])
+    });
+    for ((name, ..), end) in runs.iter().zip(&ends).take(2) {
+        assert!(end.exit == 0, "{name}\n{}{}", end.stdout, end.stderr);
+    }
+    assert!(ends[2].exit != 0 && ends[2].stderr.contains("fatal: signal"), "pages that are out of reach are used again, and nobody sees it\n{}", ends[2].stderr);
+}
+
 #[test]
 fn what_std_rests_on_is_recorded() {
     let copy = scratch().join("recorded/std");
