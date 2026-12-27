@@ -6,7 +6,7 @@ use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Child, Command, ExitCode, ExitStatus};
 use std::time::Duration;
 
 pub const NOWHERE: &str = "/dev/null";
@@ -49,6 +49,13 @@ pub fn leave_open(file: &File) -> Result<()> {
 
 pub fn status_of(status: ExitStatus) -> i32 {
     status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+}
+
+pub fn end_like(status: ExitStatus) -> ExitCode {
+    if let Some(signal) = status.signal() {
+        dream_base::system::terminal::end_of(signal);
+    }
+    super::code_of(status_of(status))
 }
 
 pub fn after_its_end(run: impl Fn() -> Result<()>) -> Result<()> {

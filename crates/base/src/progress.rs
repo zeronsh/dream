@@ -3,14 +3,14 @@ use std::cell::Cell;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering::*};
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_millis(150);
 const PACE: Duration = Duration::from_millis(100);
 const LONG: Duration = Duration::from_secs(1);
-const USUAL_COLUMNS: usize = 80;
+pub const USUAL_COLUMNS: usize = 80;
 const STACK: usize = 1 << 20;
 const MOST_WORKERS: usize = 256;
 const NOTHING: u32 = u32::MAX;
@@ -135,7 +135,7 @@ pub fn step(word: &'static str, what: &str, told: Told) {
     now.what.clear();
     now.what.push_str(what);
     (now.work, now.is_told) = (Work::default(), told != Told::WithItsCount);
-    if told == Told::AtOnce && mode() == Mode::Plain {
+    if told == Told::AtOnce && mode() == Mode::Plain && is_time_to_tell() {
         terminal::put(format!("{}\n", [word, what].join(" ").trim_end()).as_bytes());
     }
 }
@@ -173,9 +173,10 @@ pub fn counted<T>(work: Work, names: &Names<'_>, run: impl FnOnce(&Counter) -> T
         w.done.store(0, Relaxed);
     }
     let mut now = now();
-    (now.work, now.number) = (work, now.number.wrapping_add(1));
+    let before = if work.total == Work::UNKNOWN && now.work.total == Work::UNKNOWN { now.work.before } else { work.before };
+    (now.work, now.number) = (Work { before, ..work }, now.number.wrapping_add(1));
     now.names = Some(Lent(unsafe { std::mem::transmute::<*const Names<'_>, *const Names<'static>>(names) }));
-    if mode() == Mode::Plain && !std::mem::replace(&mut now.is_told, true) {
+    if mode() == Mode::Plain && is_time_to_tell() && !std::mem::replace(&mut now.is_told, true) {
         let total = if work.total == Work::UNKNOWN { String::new() } else { format!("{} ", work.total / work.rounds.max(1)) };
         terminal::put(format!("{} {total}{}\n", now.word, work.unit).as_bytes());
     }
@@ -266,14 +267,12 @@ impl Now {
 
 struct Screen {
     color: bool,
-    escapes: bool,
-    width: usize,
+    part: String,
 }
-static SCREEN: Mutex<Screen> = Mutex::new(Screen { color: false, escapes: true, width: 0 });
+static SCREEN: Mutex<Screen> = Mutex::new(Screen { color: false, part: String::new() });
 static SHOWN: AtomicBool = AtomicBool::new(false);
 static WRITING: AtomicBool = AtomicBool::new(false);
 static OVER: AtomicBool = AtomicBool::new(false);
-static ESCAPES: AtomicBool = AtomicBool::new(true);
 static IS_BELOW_A_LINE: AtomicBool = AtomicBool::new(false);
 
 fn screen() -> MutexGuard<'static, Screen> {
@@ -299,7 +298,7 @@ pub(crate) fn leave_no_line() {
         std::thread::sleep(Duration::from_millis(1));
     }
     if SHOWN.swap(false, SeqCst) {
-        terminal::put(if ESCAPES.load(Relaxed) { WIPE } else { b"\n" });
+        terminal::put(WIPE);
     }
 }
 
@@ -325,34 +324,27 @@ fn cut(line: &str, columns: usize) -> &str {
 
 impl Screen {
     fn show(&mut self, line: &str, columns: usize) {
+        let line = &format!("{}{line}", self.part);
         let line = cut(line, columns.saturating_sub(1));
-        let mut out = String::from("\r");
+        let (part, line) = line.split_at(self.part.len().min(line.len()));
+        let mut out = format!("\r{part}");
         let word = line.len() - line.trim_start_matches(|c: char| c != ' ' && !c.is_ascii_digit()).len();
         match self.color {
             true => _ = write!(out, "\x1b[1;36m{}\x1b[0m{}", &line[..word], &line[word..]),
             false => out.push_str(line),
         }
-        let width = line.chars().map(wide).sum();
-        if self.escapes {
-            out.push_str("\x1b[K");
-        } else {
-            let rest = self.width.min(columns.saturating_sub(1)).saturating_sub(width);
-            out.extend(std::iter::repeat_n(' ', rest));
-        }
-        self.width = width;
+        out.push_str("\x1b[K");
         put(out.as_bytes(), true);
     }
     fn wipe(&mut self) {
-        if !SHOWN.load(Relaxed) {
-            return;
-        }
-        if self.escapes {
+        if SHOWN.load(Relaxed) {
             put(WIPE, false);
-        } else {
-            put(format!("\r{:width$}\r", "", width = self.width).as_bytes(), false);
         }
-        self.width = 0;
     }
+}
+
+pub fn wipe_after_a_program() {
+    terminal::put(WIPE);
 }
 
 pub fn wipe() {
@@ -398,20 +390,28 @@ pub struct Look {
     pub color: bool,
     pub gone: Duration,
     pub has_a_line: bool,
+    pub is_asked_for: bool,
+    pub part: String,
+}
+
+static FIRST_WORD: OnceLock<Instant> = OnceLock::new();
+fn is_time_to_tell() -> bool {
+    FIRST_WORD.get().is_none_or(|at| Instant::now() >= *at)
 }
 
 pub fn begin(look: Look) {
     MODE.store(look.mode as u8, Relaxed);
+    let wait = PATIENCE.saturating_sub(look.gone);
     if look.mode != Mode::Line {
+        if !look.is_asked_for {
+            let _ = FIRST_WORD.set(Instant::now() + wait);
+        }
         return;
     }
-    let escapes = terminal::knows_escapes();
-    ESCAPES.store(escapes, Relaxed);
-    *screen() = Screen { color: look.color && escapes, escapes, width: 0 };
+    *screen() = Screen { color: look.color, part: look.part };
     SHOWN.store(look.has_a_line, Relaxed);
     terminal::notice_ends();
     WRITER_IS_UP.store(false, Relaxed);
-    let wait = PATIENCE.saturating_sub(look.gone);
     match std::thread::Builder::new().name("progress".into()).stack_size(STACK).spawn(move || write_lines(wait)) {
         Ok(writer) => *WRITER.lock().unwrap_or_else(|e| e.into_inner()) = Some(writer),
         Err(_) => WRITER_IS_UP.store(true, Relaxed),
@@ -445,7 +445,7 @@ pub(crate) fn wait_for_the_writer() {
     }
 }
 pub(crate) fn leave_it_to_the_parent() {
-    IS_BELOW_A_LINE.store(mode() == Mode::Line && ESCAPES.load(Relaxed), Relaxed);
+    IS_BELOW_A_LINE.store(mode() == Mode::Line, Relaxed);
     MODE.store(Mode::Off as u8, Relaxed);
     SHOWN.store(false, Relaxed);
 }
@@ -497,6 +497,11 @@ mod tests {
             assert_eq!(text(&mut seen, start + Duration::from_millis(2500)), "Checking 1/3 functions  app.part.f1 (2 s)");
         });
         assert_eq!(text(&mut seen, start), "Checking 2/3 functions");
+        step("Translating", "", Told::WithItsCount);
+        for _ in 0..2 {
+            counted(Work::of(Work::UNKNOWN, "functions"), &|_| String::new(), |c| (0..3).for_each(|i| drop(c.at(i))));
+        }
+        assert_eq!(text(&mut seen, start), "Translating 6 functions");
         MODE.store(Mode::Off as u8, Relaxed);
         counted(Work::of(3, "functions"), &|_| unreachable!(), |c| drop(c.at(1)));
         assert_eq!(workers().iter().map(|w| w.done.load(Relaxed)).sum::<u32>(), 0);

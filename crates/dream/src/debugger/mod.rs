@@ -66,6 +66,9 @@ pub fn run(o: &Options, program: &Path) -> Result<ExitCode, String> {
     }
     match system::watch(program, &o.program_args, &mut observer) {
         Some(end) => {
+            if crate::progress::tests_are_told() {
+                crate::progress::after_tests(end.code());
+            }
             crate::process::forget_program(o, program);
             if let Some(t) = &observer.trace {
                 t.finish();

@@ -45,5 +45,10 @@ gpu.vulkan.take_home AIJ8EClsCQABAQUBAQcFAw
 gpu.vulkan.takes_more AIL-rd9PEgIkNDADAAADAQEBBQMBAQEDAQ
 gpu.vulkan.uses_more AIKEy1jQCQEpQAAAACwBAQ
 gpu.vulkan.without_stores AIKGIwlVDAExCQAAMMAAAQ8FBQ
-gpu.web.drawn_in AIK3jXBtDQEr04tgIMkAAw0BAQA
+gpu.web.Note.put_call AIIJ3zQAFAInQAAAAA4xQAAAODwjAwEECwEB
+gpu.web.PageGpu.paints AIIp_6FADwEeIAAAAAEBAQEBAQEBAQ
+gpu.web.PageGpu.run AIIRyFXgBwEeIAAAAAE
+gpu.web.drawn_in AIJnDrCYDQEr04tgIMkAAw0BAQA
+gpu.web.lend AIId6UTeCwABAQUBAQEBAQEB
+gpu.web.room_of AILD_IIUDQEkFRweEQABAQUBBAE
 web.PageScreen.next_event AILVTE5YCgEBAQEBAQMBAAE

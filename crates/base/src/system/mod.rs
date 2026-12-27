@@ -48,6 +48,7 @@ pub(crate) unsafe fn resize(start: *mut u8, layout: Layout, size: usize) -> *mut
 
 pub fn leave(status: i32) -> ! {
     let _ = std::io::stdout().flush();
+    terminal::put_back();
     leave_at_once(status)
 }
 

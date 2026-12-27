@@ -1,4 +1,5 @@
 use super::READ_WRITE;
+use super::terminal::{Action, NO_ACTION, sigaction};
 use crate::packed::BLOCK;
 use std::cell::UnsafeCell;
 use std::fs::File;
@@ -31,7 +32,6 @@ unsafe extern "C" {
     fn sysconf(name: i32) -> i64;
     fn close_range(first: u32, last: u32, flags: u32) -> i32;
     fn fstatvfs(file: i32, space: *mut Space) -> i32;
-    fn sigaction(signal: i32, new: *mut Action, old: *mut Action) -> i32;
     fn syscall(number: i64, ...) -> i64;
     fn ioctl(file: i32, request: u64, ...) -> i32;
     fn __errno_location() -> *mut i32;
@@ -106,15 +106,6 @@ const WITH_ADDRESS: i32 = 4;
 const ON_OTHER_STACK: i32 = 0x0800_0000;
 const AGAIN_WITHIN: i32 = 0x4000_0000;
 
-#[derive(Clone, Copy)]
-#[repr(C)]
-struct Action {
-    handler: usize,
-    mask: [u64; 16],
-    flags: i32,
-    restorer: usize,
-}
-const NO_ACTION: Action = Action { handler: 0, mask: [0; 16], flags: 0, restorer: 0 };
 struct Before(UnsafeCell<Action>);
 unsafe impl Sync for Before {}
 static BEFORE: Before = Before(UnsafeCell::new(NO_ACTION));
@@ -131,8 +122,8 @@ unsafe extern "C" fn on_signal(signal: i32, info: *const usize, _: *const u8) {
     }
 }
 unsafe fn handle(signal: i32) -> bool {
-    let mut action = Action { handler: on_signal as *const () as usize, flags: WITH_ADDRESS | ON_OTHER_STACK | AGAIN_WITHIN, ..NO_ACTION };
-    unsafe { sigaction(signal, &mut action, BEFORE.0.get()) == 0 }
+    let action = Action { handler: on_signal as *const () as usize, flags: WITH_ADDRESS | ON_OTHER_STACK | AGAIN_WITHIN, ..NO_ACTION };
+    unsafe { sigaction(signal, &action, BEFORE.0.get()) == 0 }
 }
 
 pub(crate) fn watch(regions: &[(usize, usize)]) -> bool {

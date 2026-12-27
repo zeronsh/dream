@@ -3807,7 +3807,8 @@ fn as_a_signal(code: u32) -> i32 {
     }
 }
 
-pub fn wait_for_worker(workers: [isize]) -> (isize, i32) {
+pub fn wait_for_worker(workers: [isize], stays: bool = true) -> (isize, i32) {
+    const IS_STILL_RUNNING: usize = 258
     var handles = [0usize; MOST_HANDLES]
     var n = 0usize
     for worker in workers {
@@ -3820,8 +3821,9 @@ pub fn wait_for_worker(workers: [isize]) -> (isize, i32) {
         n,
         slice_ptr(handles).address(),
         0,
-        0xffff_ffff
+        if stays { 0xffff_ffff } else { 0 }
     ]) as u32 as usize
+    if first == IS_STILL_RUNNING { return (0, 0) }
     if first >= n { return (last_error(), 0) }
     var code = 0u32
     windows_call("GetExitCodeProcess@kernel32", [handles[first], addr_of_mut(mut code).address()])

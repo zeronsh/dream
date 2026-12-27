@@ -9,6 +9,7 @@ pub use system::*;
 
 use crate::cli::Options;
 use dream_base::kept::Restart;
+use dream_base::system::terminal;
 use std::convert::Infallible;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -48,7 +49,7 @@ pub fn command(program: &Path, args: &[OsString]) -> Command {
         return crate::engine::command(program, args);
     }
     let mut command = Command::new(dream_base::system::to_start(with_directory(program)));
-    command.args(args).env_remove(crate::space::STEP).env_remove(crate::space::AGAIN);
+    command.args(args).env_remove(crate::space::STEP).env_remove(crate::space::AGAIN).env_remove(crate::progress::PART);
     if let Ok(compiler) = std::env::current_exe() {
         command.env(COMPILER, compiler);
     }
@@ -66,13 +67,31 @@ pub fn when_written<T>(mut start: impl FnMut() -> std::io::Result<T>) -> std::io
 }
 
 pub fn start(command: &mut Command) -> std::io::Result<Child> {
+    if !crate::progress::tests_are_told() {
+        terminal::put_back();
+    }
     let started = when_written(|| command.spawn());
     crate::own_program::has_started();
     started
 }
 
 pub fn run_to_its_end(command: &mut Command) -> std::io::Result<ExitStatus> {
-    start(command)?.wait()
+    let is_told = crate::progress::tests_are_told();
+    if is_told {
+        terminal::leave_ends_to_a_program();
+    }
+    let ended = start(command).and_then(|mut child| {
+        if is_told {
+            terminal::it_is(child.id());
+        }
+        child.wait()
+    });
+    if is_told {
+        crate::progress::after_tests(ended.as_ref().ok().and_then(ExitStatus::code));
+        terminal::take_ends_again();
+    }
+    terminal::take_again();
+    ended
 }
 
 pub fn replace_with(program: &Path, args: &[OsString]) -> String {
@@ -96,7 +115,13 @@ pub fn forget_program(o: &Options, program: &Path) {
 }
 
 pub fn end_as(o: &Options, program: &Path) -> Result<ExitCode, String> {
-    if is_passing(o, program) { run_once(program, &o.program_args) } else { Err(replace_with(program, &o.program_args)) }
+    if is_passing(o, program) {
+        return run_once(program, &o.program_args);
+    }
+    if !crate::progress::tests_are_told() {
+        return Err(replace_with(program, &o.program_args));
+    }
+    run_to_its_end(&mut command(program, &o.program_args)).map(end_like).map_err(|e| format!("cannot run {}: {e}", program.display()))
 }
 
 pub fn restart_with(name: &str) -> Option<Restart> {

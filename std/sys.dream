@@ -1170,11 +1170,12 @@ pub fn wipe_on_fork(at: usize, bytes: usize) {
 }
 
 @inline
-pub fn wait_for_child(child: usize, status: usize) -> isize {
+pub fn wait_for_child(child: usize, status: usize, stays: bool = true) -> isize {
+    let how = if stays { 0usize } else { 1 }
     if on_bsd() {
-        short(c_call("wait4", child, status, 0, 0, 0, 0))
+        short(c_call("wait4", child, status, how, 0, 0, 0))
     } else {
-        linux(61, child, status, 0, 0, 0, 0)
+        linux(61, child, status, how, 0, 0, 0)
     }
 }
 

@@ -38,6 +38,13 @@ pub enum End {
 }
 
 impl End {
+    pub fn code(&self) -> Option<i32> {
+        match self {
+            End::Exit(code) => Some(*code),
+            #[cfg(unix)]
+            End::Signal(_) => None,
+        }
+    }
     pub fn finish(self) -> std::process::ExitCode {
         match self {
             End::Exit(code) => crate::process::code_of(code),

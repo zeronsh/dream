@@ -515,6 +515,9 @@ fn run_all(o: &Options, Plan { steps: mut all, mut noted, .. }: Plan) -> Result<
             }
             let mut command = std::process::Command::new(&program);
             command.args(std::env::args_os().skip(1)).env(STEP, &step.name).env(NOTED, &noted).env(AGAIN, times.to_string());
+            if all.len() > 1 {
+                command.env(crate::progress::PART, format!("{}/{}", (done.len() + 1).min(all.len()), all.len()));
+            }
             if step.is_checked_only {
                 command.env(BESIDE, "1");
             }

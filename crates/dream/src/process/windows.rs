@@ -80,6 +80,10 @@ pub fn status_of(status: ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
+pub fn end_like(status: ExitStatus) -> std::process::ExitCode {
+    super::code_of(status_of(status))
+}
+
 pub fn after_its_end(run: impl Fn() -> Result<()>) -> Result<()> {
     const TURNS: u32 = 9;
     for turn in 0..TURNS {

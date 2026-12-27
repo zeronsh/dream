@@ -2,6 +2,7 @@ use crate::packages::Access;
 use dream_cpu::{Cpu, CpuName};
 use dream_obj::{Os, Target};
 use dream_base::Symbol;
+use dream_base::system::terminal;
 use dream_base::similar::Closest;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -137,7 +138,7 @@ impl Color {
         match self {
             Color::Always => true,
             Color::Never => false,
-            Color::Auto => terminal && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()) && std::env::var_os("TERM").is_none_or(|t| t != "dumb"),
+            Color::Auto => terminal && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()) && std::env::var_os("TERM").is_none_or(|t| t != "dumb") && terminal::takes_escapes(),
         }
     }
 }

@@ -400,6 +400,7 @@ pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> 
 }
 
 fn tell_tests(o: &Options, home: &Path) {
+    progress::tell_tests(o);
     if o.diagnostics == Some(Style::Json) {
         unsafe { std::env::set_var("DREAM_JSON", "1") };
     }

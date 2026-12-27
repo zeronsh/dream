@@ -1,6 +1,6 @@
 use std.android
 use std.bare
-use std.fmt.{Debug, Display}
+use std.fmt.{Debug, Display, utf8_len}
 use std.freebsd
 use std.host.{
     give_back_to_the_host, gives_memory, host_hears, is_told_by_the_host, memory_moved_by_the_host,
@@ -907,6 +907,7 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
     let workers = min(min(jobs_of_tests(), names.len), most)
     var children = [0isize; MOST_TEST_WORKERS]
     var logs = [2usize; MOST_TEST_WORKERS]
+    var watcher = watcher_of(all)
     for w in 0..workers {
         if w > 0 && atomic_load(all.next) >= names.len { break }
         logs[w] = new_log()
@@ -921,11 +922,16 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
         var code = 0i32
         let place_of_code = addr_of_mut(mut code).address()
         let child = if on_windows() {
-            let ended = windows.wait_for_worker(children[..])
+            let ended = windows.wait_for_worker(children[..], watcher is None)
             code = ended.1
             ended.0
         } else {
-            sys.wait_for_child(usize.MAX, place_of_code)
+            sys.wait_for_child(usize.MAX, place_of_code, watcher is None)
+        }
+        if child == 0 && watcher is Some(mut w) {
+            w.look(all)
+            w.pause()
+            continue
         }
         if child == -4 { continue }
         if child < 0 { break }
@@ -953,6 +959,7 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
             break
         }
     }
+    if watcher is Some(w) { w.wipe() }
     var failed = 0usize
     var passed = 0usize
     var unchanged = 0usize
@@ -988,6 +995,179 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
         write_err("\n")
     }
     exit(if failed == 0 { 0 } else { 1 })
+}
+
+const FIRST_WORD: u64 = 150_000_000
+const BETWEEN_WORDS: u64 = 100_000_000
+const A_SECOND: u64 = 1_000_000_000
+const LONGEST_PAUSE: u64 = 20_000_000
+const MOST_COLUMNS: usize = 512
+const WIPES_THE_LINE: str = "\r\u{1b}[K"
+
+struct Watcher {
+    columns: usize
+    is_colored: bool
+    total: usize
+    began: u64
+    drawn: u64
+    running: [usize; MOST_TEST_WORKERS]
+    since: [u64; MOST_TEST_WORKERS]
+}
+
+struct Line {
+    bytes: [u8; MOST_COLUMNS * 5] = [0; MOST_COLUMNS * 5]
+    len: usize = 0
+    left: usize
+}
+
+fn columns_of(c: char) -> usize {
+    match c as u32 {
+        0..0x300 => 1
+        0x300..0x370 | 0x200b..0x2010 => 0
+        0x1100..0x1160 | 0x2e80..0xa4d0 | 0xac00..0xd7a4 | 0xf900..0xfb00 => 2
+        0xfe30..0xfe70 | 0xff00..0xff61 | 0x1f300..0x1fb00 | 0x20000.. => 2
+        _ => 1
+    }
+}
+
+impl Line {
+    fn unseen(mut self, text: str) {
+        for b in text.bytes() {
+            if self.len < self.bytes.len {
+                self.bytes[self.len] = b
+                self.len += 1
+            }
+        }
+    }
+    fn write(mut self, text: str) {
+        for (at, c) in text.char_indices() {
+            let columns = columns_of(c)
+            if columns > self.left {
+                self.left = 0
+                return
+            }
+            self.left -= columns
+            self.unseen(text[at..at + utf8_len(c)])
+        }
+    }
+    fn number(mut self, n: usize) {
+        if n >= 10 { self.number(n / 10) }
+        if self.left > 0 && self.len < self.bytes.len {
+            self.bytes[self.len] = b'0' + (n % 10) as u8
+            self.len += 1
+            self.left -= 1
+        }
+    }
+}
+
+fn watcher_of(all: Tests) -> Option<Watcher> {
+    let told = setting("DREAM_TELLS_TESTS=")?
+    let (digits, is_colored) = match told.strip_suffix("+") {
+        Some(digits) => (digits, true)
+        None => (told, false)
+    }
+    let columns = digits.to_usize()?
+    if wants_json() { return None }
+    var total = 0usize
+    for name in all.names { if is_chosen(name, all.wanted) { total += 1 } }
+    if columns == 0 {
+        var line = Line { left: MOST_COLUMNS }
+        line.write("Testing ")
+        line.number(total)
+        line.write(if total == 1 { " test\n" } else { " tests\n" })
+        write_bytes(2, line.bytes[..line.len])
+        return None
+    }
+    Some(Watcher {
+        columns: min(columns, MOST_COLUMNS),
+        is_colored,
+        total,
+        began: sys.nanos(Steady),
+        drawn: 0,
+        running: [usize.MAX; MOST_TEST_WORKERS],
+        since: [0; MOST_TEST_WORKERS]
+    })
+}
+
+impl Watcher {
+    fn pause(self) {
+        let gone = sys.nanos(Steady) -| self.began
+        let left = [0usize, max(min(gone / 16, LONGEST_PAUSE), 100_000) as usize]
+        let at = slice_ptr(left).address()
+        sys.sleep(at, at)
+    }
+    fn look(mut self, all: Tests) {
+        let now = sys.nanos(Steady)
+        if now -| self.began < FIRST_WORD || now -| self.drawn < BETWEEN_WORDS { return }
+        self.drawn = now
+        var passed = 0usize
+        var failed = 0usize
+        var longest = (usize.MAX, 0u64)
+        var still = [false; MOST_TEST_WORKERS]
+        var fresh = [0usize; MOST_TEST_WORKERS]
+        var new = 0usize
+        for i in 0..all.names.len {
+            let state = all.status.add(i).load()
+            if state == TEST_PASSED || state == TEST_UNCHANGED {
+                passed += 1
+            } else if state == TEST_FAILED || state == TEST_REFUSED {
+                failed += 1
+            } else if state == TEST_RUNNING {
+                var place = MOST_TEST_WORKERS
+                for w in 0..MOST_TEST_WORKERS { if self.running[w] == i { place = w } }
+                if place < MOST_TEST_WORKERS {
+                    still[place] = true
+                    let gone = now -| self.since[place]
+                    if longest.0 == usize.MAX || gone > longest.1 { longest = (i, gone) }
+                } else if new < MOST_TEST_WORKERS {
+                    fresh[new] = i
+                    new += 1
+                }
+            }
+        }
+        for w in 0..MOST_TEST_WORKERS {
+            if still[w] { continue }
+            self.running[w] = usize.MAX
+            if new > 0 {
+                new -= 1
+                self.running[w] = fresh[new]
+                self.since[w] = now
+                if longest.0 == usize.MAX { longest = (fresh[new], 0) }
+            }
+        }
+        self.draw(all, passed, failed, longest)
+    }
+    fn draw(self, all: Tests, passed: usize, failed: usize, longest: (usize, u64)) {
+        var line = Line { left: self.columns - 1 }
+        line.unseen("\r")
+        if self.is_colored { line.unseen("\u{1b}[1;36m") }
+        line.write("Testing")
+        if self.is_colored { line.unseen("\u{1b}[0m") }
+        line.write(" ")
+        line.number(passed + failed)
+        line.write("/")
+        line.number(self.total)
+        line.write("  ")
+        line.number(passed)
+        line.write(" passed")
+        if failed > 0 {
+            line.write(", ")
+            line.number(failed)
+            line.write(" failed")
+        }
+        if longest.0 < all.names.len {
+            line.write("  ")
+            line.write(all.names[longest.0])
+            if longest.1 >= A_SECOND {
+                line.write(" (")
+                line.number((longest.1 / A_SECOND) as usize)
+                line.write(" s)")
+            }
+        }
+        line.unseen("\u{1b}[K")
+        write_bytes(2, line.bytes[..line.len])
+    }
+    fn wipe(self) { if self.drawn > 0 { write_err(WIPES_THE_LINE) } }
 }
 
 struct AtWork {
