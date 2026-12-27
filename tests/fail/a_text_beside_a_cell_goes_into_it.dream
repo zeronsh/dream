@@ -1,0 +1,192 @@
+use std.refs.Ref
+use std.task.Channel
+
+struct Pair { c: Ref<str>, t: str }
+struct Deep { of: (Ref<str>, usize), t: str }
+struct Twice { c: Ref<str>, t: str, d: Ref<str> }
+struct Many { all: [Ref<str>], t: str }
+enum Kind { Empty, Both(Ref<str>, str) }
+
+impl Pair {
+    fn put(self from self) { self.c.set(self.t) }
+}
+
+fn put(p: Pair from p) { p.c.set(p.t) }
+fn lay(c: Ref<str> from t, t: str) { c.set(t) }
+fn pair(c: Ref<str>, t: str) -> Pair from (c, t) { Pair { c, t } }
+
+fn in_a_tuple(t: str) -> Ref<str> from Alloc needs Alloc {
+    let c = Ref.new("a")
+    let n = (c, t)
+    n.0.set(n.1)
+    c
+}
+
+fn out_of_the_tuple(t: str) -> Ref<str> from Alloc needs Alloc {
+    let n = (Ref.new("a"), t)
+    n.0.set(n.1)
+    n.0
+}
+
+fn past_the_tuple(t: str) -> Ref<str> from Alloc needs Alloc {
+    let n = (Ref.new("a"), t)
+    n.0.set(t)
+    n.0
+}
+
+fn in_a_struct(t: str) -> Ref<str> from Alloc needs Alloc {
+    let c = Ref.new("a")
+    let n = Pair { c, t }
+    n.c.set(n.t)
+    c
+}
+
+fn by_a_method(t: str) -> Ref<str> from Alloc needs Alloc {
+    let c = Ref.new("a")
+    Pair { c, t }.put()
+    c
+}
+
+fn by_a_function(t: str) -> Ref<str> from Alloc needs Alloc {
+    let n = Pair { c: Ref.new("a"), t }
+    put(n)
+    n.c
+}
+
+fn by_two_functions(t: str) -> Ref<str> from Alloc needs Alloc {
+    let c = Ref.new("a")
+    put(pair(c, t))
+    c
+}
+
+fn part_by_part(t: str) -> Ref<str> from Alloc needs Alloc {
+    let n = Pair { c: Ref.new("a"), t }
+    lay(n.c, n.t)
+    n.c
+}
+
+fn deeper(t: str) -> Ref<str> from Alloc needs Alloc {
+    let n = Deep { of: (Ref.new("a"), 1), t }
+    n.of.0.set(n.t)
+    n.of.0
+}
+
+fn by_its_other_name(t: str) -> Ref<str> from Alloc needs Alloc {
+    let n = { let c = Ref.new("a"); Twice { c, t, d: c } }
+    n.c.set(n.t)
+    n.d
+}
+
+fn by_the_next_item(t: str) -> Ref<str> from Alloc needs Alloc {
+    let c = Ref.new("a")
+    let l = [c, c]
+    let n = Many { all: l, t }
+    n.all[0].set(n.t)
+    n.all[1]
+}
+
+fn by_a_pattern(t: str) -> Ref<str> from Alloc needs Alloc {
+    let c = Ref.new("a")
+    let (d, s) = (c, t)
+    d.set(s)
+    c
+}
+
+fn by_a_match(t: str) -> Ref<str> from Alloc needs Alloc {
+    let c = Ref.new("a")
+    match Kind.Both(c, t) {
+        Both(d, s) => d.set(s)
+        _ => {}
+    }
+    c
+}
+
+fn by_an_if(t: str) -> Ref<str> from Alloc needs Alloc {
+    let c = Ref.new("a")
+    if Some((c, t)) is Some((d, s)) { d.set(s) }
+    c
+}
+
+fn by_a_loop(t: str) -> Ref<str> from Alloc needs Alloc {
+    let c = Ref.new("a")
+    for n in [(c, t)] { n.0.set(n.1) }
+    c
+}
+
+fn out_of_a_list(t: str) -> Ref<str> from Alloc needs Alloc {
+    let c = Ref.new("a")
+    var l: Vec<(Ref<str>, str)> = []
+    l.push((c, t))
+    l[0].0.set(l[0].1)
+    c
+}
+
+fn a_field_that_changes(t: str) -> Ref<str> from Alloc needs Alloc {
+    var n = Pair { c: Ref.new("a"), t: "" }
+    n.t = t
+    n.c.set(n.t)
+    n.c
+}
+
+fn either_of_two(t: str) -> Ref<str> from Alloc needs Alloc {
+    let c = Ref.new("a")
+    let d = if t.len > 3 { c } else { Ref.new(t) }
+    d.set(t)
+    c
+}
+
+fn a_turn_later(t: str) -> Ref<str> from Alloc needs Alloc {
+    let c = Ref.new("a")
+    var d = Ref.new(t)
+    for _ in 0..2 {
+        d.set(t)
+        d = c
+    }
+    c
+}
+
+fn at_the_end(t: str) -> Ref<str> from Alloc needs Alloc {
+    let c = Ref.new("a")
+    let n = (c, t)
+    defer n.0.set(n.1)
+    c
+}
+
+fn in_a_closure(t: str) -> Ref<str> from Alloc needs Alloc {
+    let n = (Ref.new("a"), t)
+    let f = || n.0.set(n.1)
+    f()
+    n.0
+}
+
+fn made_by_a_closure(t: str) -> Ref<str> from Alloc needs Alloc {
+    let make = { let c = Ref.new("a"); move || c }
+    let n = (make(), t)
+    n.0.set(n.1)
+    make()
+}
+
+fn in_a_cell_of_ones_own(t: str) -> Ref<Ref<str>> from Alloc needs Alloc {
+    let d = Ref.new(Ref.new("a"))
+    let n = { let c = Ref.new("b"); d.set(c); (c, t) }
+    n.0.set(n.1)
+    d
+}
+
+fn in_a_cell_of_the_caller(p: Ref<Ref<str>> from Alloc, t: str) needs Alloc {
+    let n = { let c = Ref.new("a"); p.set(c); (c, t) }
+    n.0.set(n.1)
+}
+
+fn in_a_list_of_the_caller(mut p: Vec<Ref<str>> from Alloc, t: str) needs Alloc {
+    let n = { let c = Ref.new("a"); p.push(c); (c, t) }
+    n.0.set(n.1)
+}
+
+fn into_a_channel(t: str) -> Channel<str> from Alloc needs Alloc, Io {
+    let n = (Channel.new(4), t)
+    n.0.send(n.1) else {}
+    n.0
+}
+
+fn main() {}

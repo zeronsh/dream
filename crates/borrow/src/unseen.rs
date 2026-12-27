@@ -194,7 +194,7 @@ impl Checker<'_> {
     }
     fn apart_from_smears(&mut self, v: Val) -> Val {
         let [owned, top, deep] = [(v.owned, flow::DEEP), (v.top, flow::OWNED), (v.deep, flow::OWNED)].map(|(set, slot)| self.without_slot_of_cells(set, slot));
-        Val { owned, top, deep, home: v.home }
+        Val { owned, top, deep, home: v.home, beside: v.beside }
     }
     pub fn without_slot_of_cells(&mut self, set: Set, slot: usize) -> Set {
         let mut kept = self.s.sets.get(set).to_vec();

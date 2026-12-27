@@ -147,7 +147,7 @@ impl<'a> Checker<'a> {
         let owned = if bits & props::O != 0 { self.regions(all) } else { Set::EMPTY };
         let views = if bits & (props::V0 | props::V1) != 0 { all } else { Set::EMPTY };
         let home = if bits & props::GROWS != 0 { home } else { Set::EMPTY };
-        self.give(service, Val { owned, top: views, deep: views, home }, allocates, span);
+        self.give(service, Val { owned, top: views, deep: views, home, beside: Set::EMPTY }, allocates, span);
     }
 
     fn give(&mut self, service: Ty, mut v: Val, allocates: bool, span: Span) {

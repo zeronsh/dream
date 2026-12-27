@@ -115,6 +115,18 @@ impl Sets {
         self.scratch = out;
         r
     }
+    pub fn without(&mut self, a: Set, b: Set) -> Set {
+        if a == b || a.is_empty() || b.is_empty() {
+            return if a == b { Set::EMPTY } else { a };
+        }
+        let mut out = std::mem::take(&mut self.scratch);
+        out.clear();
+        let y = self.get(b);
+        out.extend(self.get(a).iter().copied().filter(|x| y.binary_search(x).is_err()));
+        let r = self.intern(&out);
+        self.scratch = out;
+        r
+    }
     pub fn intersect(&mut self, a: Set, b: Set) -> Set {
         if a == b || a.is_empty() || b.is_empty() {
             return if a == b { a } else { Set::EMPTY };

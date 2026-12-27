@@ -174,7 +174,7 @@ impl Checker<'_> {
         }
         v
     }
-    fn may_lie_in_a_cell_of(&self, holder: Ty, t: Ty) -> bool {
+    pub fn may_lie_in_a_cell_of(&self, holder: Ty, t: Ty) -> bool {
         let is_cell = |t: Ty| matches!(t.kind(), TyKind::Adt(d, _) if self.p.lang.items.get(&sym::REF) == Some(&d) || self.p.is_handle(d));
         let given = self.types_in(vec![t]);
         let cells = self.types_in(vec![holder]).into_iter().filter(|x| is_cell(*x));

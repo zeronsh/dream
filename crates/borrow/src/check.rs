@@ -221,6 +221,8 @@ pub struct Checker<'a> {
     pub moves: Vec<Span>,
     pub stored: Vec<Origin>,
     pub owners_stored: Vec<(u32, Set)>,
+    pub unsure: Vec<crate::shared::Unsure>,
+    pub filled: Vec<(LocalId, Set)>,
     pub is_closed: Option<bool>,
     pub unannounced: Vec<(usize, u32, u32)>,
     pub reported: FxHashSet<(&'static str, Span)>,
@@ -354,6 +356,8 @@ impl<'a> Checker<'a> {
             moves: vec![],
             stored: vec![],
             owners_stored: vec![],
+            unsure: vec![],
+            filled: vec![],
             is_closed: None,
             unannounced: vec![],
             reported: FxHashSet::default(),
@@ -394,6 +398,9 @@ impl<'a> Checker<'a> {
     pub fn join(&mut self, a: Val, b: Val) -> Val {
         a.join(b, &mut self.s.sets)
     }
+    pub fn join_apart(&mut self, a: Val, b: Val) -> Val {
+        a.join_apart(b, &mut self.s.sets)
+    }
     pub fn union(&mut self, a: Set, b: Set) -> Set {
         self.s.sets.union(a, b)
     }
@@ -403,7 +410,7 @@ impl<'a> Checker<'a> {
         }
         let k = self.props(t);
         let pick = |s: Set, bit: u32| if k & bit != 0 { s } else { Set::EMPTY };
-        let mut out = Val { owned: pick(v.owned, props::O), top: pick(v.top, props::V0), deep: pick(v.deep, props::V1), home: pick(v.home, props::GROWS | props::HOLDS_RUNS) };
+        let mut out = Val { owned: pick(v.owned, props::O), top: pick(v.top, props::V0), deep: pick(v.deep, props::V1), home: pick(v.home, props::GROWS | props::HOLDS_RUNS), beside: v.beside };
         if !out.deep.is_empty() && k & props::VIEWS_BEHIND == 0 {
             out.deep = self.regions(out.deep);
         }
@@ -434,7 +441,7 @@ impl<'a> Checker<'a> {
         let i = l.0 as usize;
         if self.joining && self.s.state.born[i] != u32::MAX && self.locals.contains(&l.0) {
             let old = self.s.state.cells[i];
-            c.val = self.join(c.val, old.val);
+            c.val = self.join_apart(c.val, old.val);
             c.place = self.union(c.place, old.place);
             c.poison = if c.poison == 0 { old.poison } else { c.poison };
             self.s.state.set(i, c);
@@ -500,7 +507,7 @@ impl<'a> Checker<'a> {
         let top = self.borrow(pl, exclusive);
         let deep = self.kept_behind(pl.val, content);
         let is_followed = exclusive || self.props(content) & props::HOLDS_RUNS != 0;
-        Val { owned: Set::EMPTY, top, deep, home: if is_followed { pl.val.home } else { Set::EMPTY } }
+        Val { owned: Set::EMPTY, top, deep, home: if is_followed { pl.val.home } else { Set::EMPTY }, beside: pl.val.beside }
     }
     pub fn kept_behind(&mut self, v: Val, content: Ty) -> Set {
         if self.props(content) & props::O != 0 { v.all(&mut self.s.sets) } else { v.views(&mut self.s.sets) }
@@ -845,7 +852,7 @@ impl<'a> Checker<'a> {
                 let t = self.b.locals[l].ty;
                 let shifted = if pl.behind { self.sink_down(v, t) } else { v };
                 let v = self.mask(shifted, t);
-                c.val = self.join(c.val, v);
+                c.val = self.join_apart(c.val, v);
             }
             self.s.state.set(i, c);
             if self.b.locals[l].kind == LocalKind::Param(Mode::Mut) || self.is_handler_self(l) {
@@ -908,7 +915,7 @@ impl<'a> Checker<'a> {
             let t = self.b.locals[l].ty;
             let spread = self.sink_down(v, t);
             let more = self.mask(Val { top: spread.deep, ..spread }, t);
-            c.val = self.join(c.val, more);
+            c.val = self.join_apart(c.val, more);
             self.s.state.set(root as usize, c);
             let kind = self.b.locals[l].kind;
             if kind == LocalKind::Param(Mode::Mut) || self.is_handler_self(l) {
@@ -949,7 +956,7 @@ impl<'a> Checker<'a> {
         let t = self.b.locals[l].ty;
         let k = self.props(t);
         let mut slot = |bit: u32, slot: usize| if k & bit != 0 { self.token(Token::Param { local: l, slot: slot as u8 }) } else { Set::EMPTY };
-        let val = Val { owned: slot(props::O, flow::OWNED), top: slot(props::V0, flow::TOP), deep: slot(props::V1, flow::DEEP), home: Set::EMPTY };
+        let val = Val { owned: slot(props::O, flow::OWNED), top: slot(props::V0, flow::TOP), deep: slot(props::V1, flow::DEEP), home: Set::EMPTY, beside: Set::EMPTY };
         let val = Val { home: if k & (props::GROWS | props::HOLDS_RUNS) != 0 { self.param_home(l, mode) } else { Set::EMPTY }, ..val };
         let val = if mode == Mode::Move && k & props::SHARED != 0 && k & props::PASSES == 0 {
             let known = self.known_when_shared(t);

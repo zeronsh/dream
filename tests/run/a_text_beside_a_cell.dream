@@ -1,0 +1,70 @@
+use std.refs.Ref
+use std.task.Channel
+
+struct Pair { c: Ref<str>, t: str }
+struct Two { a: Ref<str>, b: Ref<str> }
+struct Node { name: str, next: Ref<Node>?, side: Ref<str> }
+
+impl Pair {
+    fn put(self from self) { self.c.set(self.t) }
+}
+
+fn down(l: Ref<Node>) { if l.next is Some(n) { n.name = l.name } }
+fn make(s: str) -> Ref<str> from s needs Alloc { Ref.new(s) }
+
+fn named(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+    let n = (Ref.new("a"), t)
+    n.0.set(n.1)
+    n.0
+}
+
+fn named_by_a_method(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+    let c = Ref.new("a")
+    Pair { c, t }.put()
+    c
+}
+
+fn only_read(t: str) -> Ref<str> from Alloc needs Alloc {
+    let n = Pair { c: Ref.new("a"), t }
+    if n.t.len > 3 { n.c.set("long") }
+    n.c
+}
+
+fn into_another_one(t: str, a: str) -> Ref<str> from (a, Alloc) needs Alloc {
+    let n = (Ref.new("x"), a)
+    n.0.set(n.1)
+    let known = n.0
+    let near = Pair { c: Ref.new(t), t }
+    near.c.set(near.t)
+    known
+}
+
+fn beside_what_the_caller_has(p: Ref<Node>, s: str, t: str) -> Ref<str> from p needs Alloc {
+    let two = Two { a: Ref.new(s), b: make(t) }
+    two.a.set(t)
+    p.side
+}
+
+fn nothing_leaves(p: Ref<Ref<str>>, s: str, t: str) -> usize needs Alloc {
+    down(Ref.new(Node { name: s, next: None, side: make(s) }))
+    let n = Ref.new(Node { name: s, next: None, side: make(t) })
+    let m = n
+    n.name = t
+    n.next = Some(Ref.new(Node { name: t, next: None, side: m.side }))
+    down(n)
+    n.name.len + (if m.next is Some(x) { x.name.len } else { 0 }) + p.get().get().len
+}
+
+fn sent(t: str) -> Channel<str> from (t, Alloc) needs Alloc, Io {
+    let n = (Channel.new(4), t)
+    n.0.send(n.1) else {}
+    n.0
+}
+
+fn main() needs Alloc, Out, Io {
+    let t = "text {7}"
+    Out.println("{named(t).get()} {named_by_a_method(t).get()} {only_read(t).get()} {into_another_one(t, "known").get()}")
+    let p = Ref.new(Node { name: "p", next: None, side: make("side") })
+    Out.println("{beside_what_the_caller_has(p, "s", t).get()} {nothing_leaves(Ref.new(make("one")), "ab", t)}")
+    Out.println((sent(t).receive() else { None }).or(""))
+}

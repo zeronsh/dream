@@ -130,7 +130,8 @@ impl<'a> Checker<'a> {
         if op.mode == Mode::Mut && homes.is_empty() && held.is_empty() {
             return;
         }
-        if let Some(t) = self.never_expected(op.ty, views, held, homes) {
+        let root = op.place.map(|pl| pl.root);
+        if let Some(t) = self.never_expected(op.ty, views, (held, op.val.beside), homes, (root.as_slice(), op.expr, span)) {
             self.report_never_expected(t, op.ty, span);
         }
     }
@@ -182,7 +183,7 @@ impl<'a> Checker<'a> {
             let of_others: Vec<u32> = all.into_iter().filter(|t| self.is_of_others(*t)).collect();
             self.s.sets.intern(&of_others)
         });
-        Val { owned, top, deep, home: Set::EMPTY }
+        Val { owned, top, deep, home: Set::EMPTY, beside: v.beside }
     }
     fn is_of_others(&self, t: u32) -> bool {
         match self.s.tokens.all[t as usize] {

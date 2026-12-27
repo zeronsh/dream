@@ -927,8 +927,9 @@ impl<'a> Checker<'a> {
         let seen = self.all_it_views(t);
         let cx = &Site { texts: shows_only_what_it_holds(t), ..*cx };
         let mut slot = |i: usize, bit: u32| if k & bit != 0 { self.gather(sink[i], i, k & props::SHARED_OWNERS != 0, cx, places, seen.as_deref().filter(|_| i != OWNED)) } else { Set::EMPTY };
-        let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY };
+        let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY, beside: Set::EMPTY };
         let v = if k & props::REFS != 0 { self.out_of_cells(v, sink[OWNED], t, cx.first) } else { v };
+        let v = self.beside_cells_of_arguments(v, sink, t, cx.first);
         let v = if k & props::VIEWS_BEHIND == 0 { Val { deep: self.regions(v.deep), ..v } } else { v };
         let v = if v.top.is_empty() && v.deep.is_empty() || flow::holds_callable(self.p, self.sig.map_or(&Generics::default(), |s| &s.generics), t) { v } else { self.without_callables(v) };
         let v = if self.s.tokens.has_ties() { self.without_ties(v, k) } else { v };
@@ -944,6 +945,40 @@ impl<'a> Checker<'a> {
             _ => true,
         };
         Val { owned: self.s.sets.filter(owned, stays), ..v }
+    }
+    fn what_its_channels_may_get(&mut self, op: &Operand) -> Val {
+        let stored = crate::shared::storable(self.p, self.props_for(op.ty), op.ty);
+        if self.props(stored) & (props::V0 | props::V1) == 0 {
+            return Val::NONE;
+        }
+        let seen = self.all_it_views(stored);
+        let views = op.val.views(&mut self.s.sets);
+        let mut kept = self.s.sets.get(views).to_vec();
+        kept.retain(|t| match self.s.tokens.all[*t as usize] {
+            Token::Loan { root, .. } if self.is_body_local(root) => seen.as_deref().is_none_or(|v| !v.never_looks_into(self.p, self.b.locals[LocalId(root)].ty)),
+            _ => !self.lies_where_none_is_viewed(*t, seen.as_deref()),
+        });
+        let mut views = self.s.sets.intern(&kept);
+        if let Some(held) = self.held_by_every_channel(op) {
+            views = self.s.sets.without(views, held);
+        }
+        self.mask(Val { top: views, deep: views, ..Val::NONE }, stored)
+    }
+    fn beside_cells_of_arguments(&mut self, v: Val, sink: &Sink, t: Ty, first: usize) -> Val {
+        if self.props(t) & (props::REFS | props::CHANNELS) == 0 {
+            return v;
+        }
+        let mut given = Val::NONE;
+        for i in first..self.pending.len().min(first + MAX_PARAMS) {
+            let op = self.pending[i];
+            let its = (OWNED..=PLACE).fold(0, |a, slot| a | source(i - first, slot));
+            if (sink[OWNED] | sink[TOP] | sink[DEEP]) & its != 0 {
+                given = self.join_apart(given, op.val);
+            }
+        }
+        let views = v.views(&mut self.s.sets);
+        let beside = self.s.sets.intersect(given.beside, views);
+        Val { beside: self.union(v.beside, beside), ..v }
     }
 
     fn with_owners_shown(&mut self, sink: Sink, held: Sources, t: Ty) -> Sink {
@@ -1238,7 +1273,7 @@ impl<'a> Checker<'a> {
         if lends {
             let builder = Builder { p: self.p, props: &mut self.s.props };
             let from_caller = sig.is_some_and(|s| builder.needs_alloc(s));
-            let v = Val { owned: if from_caller { Set::EMPTY } else { site.services }, top: site.services, deep: site.services, home: Set::EMPTY };
+            let v = Val { owned: if from_caller { Set::EMPTY } else { site.services }, top: site.services, deep: site.services, home: Set::EMPTY, beside: Set::EMPTY };
             let v = self.mask(v, t);
             ok = self.join(ok, v);
         }
@@ -1361,6 +1396,10 @@ impl<'a> Checker<'a> {
                     self.stored_by_a_call = false;
                 }
             }
+            if contract.gives_itself((i - first) as u32) && self.props(op.ty) & props::CHANNELS != 0 && self.may_fill_cells(callee) {
+                let v = self.what_its_channels_may_get(&op);
+                self.share(i, v, self.span(e));
+            }
             if op.mode == Mode::Mut && self.props(op.ty) & props::CHANNELS != 0 && let Some(s) = contract.params.get(i - first) {
                 let stored = crate::shared::storable(self.p, self.props_for(op.ty), op.ty);
                 let put = (s[OWNED] | s[TOP] | s[DEEP]) & !own;
@@ -1436,7 +1475,7 @@ impl<'a> Checker<'a> {
             };
             let given = if pl.lent.is_empty() { Val::NONE } else { of(self, sink.map(|s| s & !own)) };
             let own = self.pending[i].val;
-            let fresh = Val { owned: self.minus(v.owned, own.owned), top: self.minus(v.top, own.top), deep: self.minus(v.deep, own.deep), home: Set::EMPTY };
+            let fresh = Val { owned: self.minus(v.owned, own.owned), top: self.minus(v.top, own.top), deep: self.minus(v.deep, own.deep), home: Set::EMPTY, beside: Set::EMPTY };
             let in_a_field = self.is_in_a_field(op.expr);
             if !fresh.is_none() {
                 let v = if in_a_field { self.kept_address(v, op.ty, self.span(op.expr)) } else { v };
@@ -1702,7 +1741,7 @@ impl<'a> Checker<'a> {
                     }
                     self.move_out(&pl, t, self.span(e))
                 };
-                captured = self.join(captured, v);
+                captured = self.join_apart(captured, v);
                 if self.homes.is_some() && self.reach {
                     self.note_captured(c, cap.local, v.home);
                 }
@@ -1791,7 +1830,7 @@ impl<'a> Checker<'a> {
                         let builder = Builder { p: self.p, props: &mut self.s.props };
                         let from_caller = self.p.fns.get(&method).is_some_and(|s| builder.needs_alloc(s)) && self.owns_what_it_can_grow(t);
                         let has_no_memory = from_caller || Builder { p: self.p, props: &mut self.s.props }.hands_back(service);
-                        let v = self.mask(Val { owned: if has_no_memory { Set::EMPTY } else { *services }, top: *services, deep: *services, home: Set::EMPTY }, t);
+                        let v = self.mask(Val { owned: if has_no_memory { Set::EMPTY } else { *services }, top: *services, deep: *services, home: Set::EMPTY, beside: Set::EMPTY }, t);
                         cell.val = self.join(cell.val, v);
                     }
                     if q.mode == Mode::Mut && a.explicit >> OWNED & 1 != 0 && self.owns_what_it_can_grow(t) && !self.is_handed_alloc(closure) && self.has_alloc() {
@@ -1833,7 +1872,7 @@ impl<'a> Checker<'a> {
             self.scratch.truncate(r.scratch as usize);
             log = r.log;
             let (made, failed) = (self.without_given(r.value, closure), self.without_given(r.error, closure));
-            value = self.join(value, made);
+            value = self.join_apart(value, made);
             error = self.join(error, failed);
             let filled = self.without_given(Val { home: r.filled, ..Val::NONE }, closure).home;
             let handed_on = self.union(error.home, filled);
@@ -1919,13 +1958,13 @@ impl<'a> Checker<'a> {
                 let pl = self.capture_place(l);
                 self.access(&pl, Access::Read, self.span(e));
                 let v = self.mask(cell.val, self.b.locals[l].ty);
-                held = self.join(held, v);
+                held = self.join_apart(held, v);
                 continue;
             }
             if !exclusive && self.is_fixed_closure(l) {
                 let pl = self.capture_place(l);
                 self.access(&pl, Access::Read, self.span(e));
-                held = self.join(held, cell.val);
+                held = self.join_apart(held, cell.val);
                 continue;
             }
             let mut pl = self.capture_place(l);
@@ -1934,7 +1973,7 @@ impl<'a> Checker<'a> {
             let lent = self.borrow(&pl, exclusive);
             let inner = cell.val.views(&mut self.s.sets);
             let inner = self.union(inner, lent);
-            held = self.join(held, Val { owned: cell.val.owned, top: inner, deep: inner, home: Set::EMPTY });
+            held = self.join_apart(held, Val { owned: cell.val.owned, top: inner, deep: inner, home: Set::EMPTY, beside: cell.val.beside });
         }
         (self.closure_value(held, produced), error)
     }
@@ -1952,7 +1991,7 @@ impl<'a> Checker<'a> {
         let kept = |s: Set| self.s.sets.get(s).iter().copied().filter(|t| self.is_given(*t, c)).collect::<Vec<_>>();
         let gone = [v.owned, v.top, v.deep, v.home].map(kept).concat();
         let mut keep = |s: Set| self.s.sets.filter(s, |t| !gone.contains(&t));
-        Val { owned: keep(v.owned), top: keep(v.top), deep: keep(v.deep), home: keep(v.home) }
+        Val { owned: keep(v.owned), top: keep(v.top), deep: keep(v.deep), home: keep(v.home), beside: v.beside }
     }
     fn is_fixed_closure(&self, l: LocalId) -> bool {
         let local = &self.b.locals[l];
@@ -1987,15 +2026,15 @@ impl<'a> Checker<'a> {
     }
     pub fn with_errors(&mut self, v: Val, err: Val) -> Val {
         let views = err.views(&mut self.s.sets);
-        self.join(v, Val { owned: err.owned, top: views, deep: views, home: err.home })
+        self.join(v, Val { owned: err.owned, top: views, deep: views, home: err.home, beside: err.beside })
     }
     fn closure_value(&mut self, held: Val, produced: Val) -> Val {
-        let held_home = held.home;
+        let (held_home, held_beside) = (held.home, held.beside);
         let held = held.all(&mut self.s.sets);
         let deep = produced.views(&mut self.s.sets);
         let here = self.alloc_region();
         let home = self.union(produced.home, held_home);
-        Val { owned: produced.owned, top: self.union(held, deep), deep, home: self.union(home, here) }
+        Val { owned: produced.owned, top: self.union(held, deep), deep, home: self.union(home, here), beside: self.union(held_beside, produced.beside) }
     }
     fn outside_closure(&mut self, v: Val, c: ClosureId) -> Val {
         let own = &self.b.closures[c].params;
@@ -2209,6 +2248,10 @@ impl<'a> Checker<'a> {
         content_of(of) != content_of(t) && (self.props(of) & (props::REFS | props::LINKS | props::CHANNELS) == 0 || self.is_callback(of))
     }
     pub fn check_store_behind_param(&mut self, l: LocalId, v: Val, is_handed_out: bool, span: Span) {
+        let all = v.all(&mut self.s.sets);
+        if !all.is_empty() && !self.filled.contains(&(l, all)) {
+            self.filled.push((l, all));
+        }
         let v = self.mask_for_param(v, l);
         let (sink, own, run) = match self.param_index(l) {
             Some(i) => match self.flow {
@@ -2223,7 +2266,7 @@ impl<'a> Checker<'a> {
         let in_closure = run.is_some();
         if let Some(r) = run {
             let known = self.runs[r].value;
-            self.runs[r].value = self.join(known, v);
+            self.runs[r].value = self.join_apart(known, v);
         }
         if !in_closure {
             self.note_sources(own as u32, [v.top, v.deep]);
@@ -2360,13 +2403,13 @@ impl<'a> Checker<'a> {
         let t = self.ty(e);
         if op == RefPlace {
             let first = self.behind_a_cell(first, self.ty(list[0]), content_of(t));
-            return self.mask(Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY }, content_of(t));
+            return self.mask(Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY, beside: first.beside }, content_of(t));
         }
         let v = match op {
             TableBehind => Val::NONE,
             SliceFromRaw | MutSliceFromRaw | PtrPeek | PtrLoad if self.reach && first.is_none() && !flow::is_an_address(self.p, t) && self.props(t) & props::V0 != 0 => Val { top: self.places_known_here(), ..Val::NONE },
-            PtrLoad | PtrPeek | AtomicLoad | AtomicPeek | AtomicObserve | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad | HeldLoad => Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY },
-            SliceFromRaw | MutSliceFromRaw => Val { owned: Set::EMPTY, top: self.union(first.top, first.owned), deep: first.deep, home: Set::EMPTY },
+            PtrLoad | PtrPeek | AtomicLoad | AtomicPeek | AtomicObserve | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad | HeldLoad => Val { owned: first.owned, top: first.deep, deep: first.deep, home: Set::EMPTY, beside: first.beside },
+            SliceFromRaw | MutSliceFromRaw => Val { owned: Set::EMPTY, top: self.union(first.top, first.owned), deep: first.deep, home: Set::EMPTY, beside: first.beside },
             _ => all,
         };
         self.mask(v, t)

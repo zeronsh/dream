@@ -76,7 +76,7 @@ impl<'a> Checker<'a> {
             let lent = sets.get(places).to_vec();
             let tokens = &self.s.tokens;
             let other = |t: u32| !lent.contains(&t) || matches!(tokens.all[t as usize], Token::Param { .. });
-            let own = Val { owned: held.owned, top: sets.filter(held.top, other), deep: sets.filter(held.deep, other), home: Set::EMPTY };
+            let own = Val { owned: held.owned, top: sets.filter(held.top, other), deep: sets.filter(held.deep, other), home: Set::EMPTY, beside: held.beside };
             given = self.join(given, own);
         }
         if !given.is_none() {

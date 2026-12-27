@@ -6,18 +6,34 @@ pub struct Val {
     pub top: Set,
     pub deep: Set,
     pub home: Set,
+    pub beside: Set,
 }
 impl Val {
-    pub const NONE: Val = Val { owned: Set::EMPTY, top: Set::EMPTY, deep: Set::EMPTY, home: Set::EMPTY };
+    pub const NONE: Val = Val { owned: Set::EMPTY, top: Set::EMPTY, deep: Set::EMPTY, home: Set::EMPTY, beside: Set::EMPTY };
     #[inline]
     pub fn is_none(self) -> bool {
-        Val { home: Set::EMPTY, ..self } == Val::NONE
+        Val { home: Set::EMPTY, beside: Set::EMPTY, ..self } == Val::NONE
     }
     pub fn join(self, o: Val, s: &mut Sets) -> Val {
         if self == o {
             return self;
         }
-        Val { owned: s.union(self.owned, o.owned), top: s.union(self.top, o.top), deep: s.union(self.deep, o.deep), home: s.union(self.home, o.home) }
+        Val { owned: s.union(self.owned, o.owned), top: s.union(self.top, o.top), deep: s.union(self.deep, o.deep), home: s.union(self.home, o.home), beside: s.union(self.beside, o.beside) }
+    }
+    pub fn join_apart(self, o: Val, s: &mut Sets) -> Val {
+        if self == o || self.is_none() || o.is_none() {
+            return self.join(o, s);
+        }
+        let (a, b) = (self.views(s), o.views(s));
+        let only_one = if a == b {
+            Set::EMPTY
+        } else {
+            let of_a = s.without(a, b);
+            let of_b = s.without(b, a);
+            s.union(of_a, of_b)
+        };
+        let v = self.join(o, s);
+        Val { beside: s.union(v.beside, only_one), ..v }
     }
     pub fn views(self, s: &mut Sets) -> Set {
         s.union(self.top, self.deep)
@@ -40,7 +56,7 @@ pub struct Cell {
 impl Cell {
     fn join(self, o: Cell, s: &mut Sets) -> Cell {
         Cell {
-            val: self.val.join(o.val, s),
+            val: self.val.join_apart(o.val, s),
             place: s.union(self.place, o.place),
             gone: s.union(self.gone, o.gone),
             done: s.intersect(self.done, o.done),

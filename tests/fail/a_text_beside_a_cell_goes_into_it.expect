@@ -1,0 +1,209 @@
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:21:5
+   |
+21 |     n.0.set(n.1)
+   |     ^^^^^^^^^^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn in_a_tuple(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:28:5
+   |
+28 |     n.0
+   |     ^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn out_of_the_tuple(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:34:5
+   |
+34 |     n.0
+   |     ^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn past_the_tuple(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:40:5
+   |
+40 |     n.c.set(n.t)
+   |     ^^^^^^^^^^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn in_a_struct(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:46:5
+   |
+46 |     Pair { c, t }.put()
+   |     ^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn by_a_method(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:53:5
+   |
+53 |     n.c
+   |     ^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn by_a_function(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:58:5
+   |
+58 |     put(pair(c, t))
+   |     ^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn by_two_functions(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:65:5
+   |
+65 |     n.c
+   |     ^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn part_by_part(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:71:5
+   |
+71 |     n.of.0
+   |     ^^^^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn deeper(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:77:5
+   |
+77 |     n.d
+   |     ^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn by_its_other_name(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0520]: this puts a view into `l` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:84:5
+   |
+84 |     n.all[0].set(n.t)
+   |     ^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = if `l` lives as long as the cell, do this in a function that takes `l` as a parameter
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:91:5
+   |
+91 |     d.set(s)
+   |     ^^^^^^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn by_a_pattern(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:98:23
+   |
+98 |         Both(d, s) => d.set(s)
+   |                       ^^^^^^^^
+   = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn by_a_match(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+   --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:106:39
+    |
+106 |     if Some((c, t)) is Some((d, s)) { d.set(s) }
+    |                                       ^^^^^^^^
+    = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn by_an_if(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+   --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:112:25
+    |
+112 |     for n in [(c, t)] { n.0.set(n.1) }
+    |                         ^^^^^^^^^^^^
+    = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn by_a_loop(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+   --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:120:5
+    |
+120 |     l[0].0.set(l[0].1)
+    |     ^^^^^^^^^^^^^^^^^^
+    = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn out_of_a_list(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+   --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:128:5
+    |
+128 |     n.c
+    |     ^^^
+    = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn a_field_that_changes(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+   --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:134:5
+    |
+134 |     d.set(t)
+    |     ^^^^^^^^
+    = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn either_of_two(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+   --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:142:9
+    |
+142 |         d.set(t)
+    |         ^^^^^^^^
+    = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn a_turn_later(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+   --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:151:11
+    |
+151 |     defer n.0.set(n.1)
+    |           ^^^^^^^^^^^^
+    = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn at_the_end(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+   --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:159:5
+    |
+159 |     n.0
+    |     ^^^
+    = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn in_a_closure(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+   --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:165:5
+    |
+165 |     n.0.set(n.1)
+    |     ^^^^^^^^^^^^
+    = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn made_by_a_closure(t: str) -> Ref<str> from (t, Alloc) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+   --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:172:5
+    |
+172 |     n.0.set(n.1)
+    |     ^^^^^^^^^^^^
+    = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn in_a_cell_of_ones_own(t: str) -> Ref<Ref<str>> from (t, Alloc) needs Alloc {
+
+error[E0505]: this stores a view from `t` in `p`, which the caller keeps
+   --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:177:37
+    |
+177 |     let n = { let c = Ref.new("a"); p.set(c); (c, t) }
+    |                                     ^^^^^^^^
+    = the signature has to say it: `from t` after the type of `p`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn in_a_cell_of_the_caller(p: Ref<Ref<str>> from (t, Alloc), t: str) needs Alloc {
+
+error[E0505]: this stores a view from `t` in `p`, which the caller keeps
+   --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:182:37
+    |
+182 |     let n = { let c = Ref.new("a"); p.push(c); (c, t) }
+    |                                     ^^^^^^^^^
+    = the signature has to say it: `from t` after the type of `p`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn in_a_list_of_the_caller(mut p: Vec<Ref<str>> from (t, Alloc), t: str) needs Alloc {
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+   --> tests/fail/a_text_beside_a_cell_goes_into_it.dream:189:5
+    |
+189 |     n.0
+    |     ^^^
+    = the signature has to say it: `from (t, Alloc)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn into_a_channel(t: str) -> Channel<str> from (t, Alloc) needs Alloc, Io {
+
+26 errors; `dream explain E0504` tells more

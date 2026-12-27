@@ -145,7 +145,7 @@ impl<'a> Checker<'a> {
                 if borrowed {
                     self.sliced.insert(local.0 as usize);
                 }
-                let cell = if borrowed { Cell { place: view.top, val: Val { deep: view.deep, home: view.home, ..Val::NONE }, ..Cell::default() } } else { Cell { val: view, ..Cell::default() } };
+                let cell = if borrowed { Cell { place: view.top, val: Val { deep: view.deep, home: view.home, beside: view.beside, ..Val::NONE }, ..Cell::default() } } else { Cell { val: view, ..Cell::default() } };
                 self.declare(local, cell);
             }
             PatKind::Wild => {}

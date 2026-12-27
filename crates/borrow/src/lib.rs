@@ -300,6 +300,7 @@ fn run(mut c: Checker<'_>, asks: Asks) -> Outcome {
         c.parts_end_with(0, value);
         c.leave_fn(v, value, false);
     }
+    c.check_unsure();
     c.announce();
     c.check_clauses_that_nothing_keeps();
     c.warn_unused();

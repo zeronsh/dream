@@ -21,6 +21,14 @@ pub struct Reached {
     pub passed: Vec<u32>,
 }
 
+pub struct Unsure {
+    param: LocalId,
+    homes: Set,
+    token: u32,
+    ty: Ty,
+    span: Span,
+}
+
 impl<'a> Checker<'a> {
     pub fn is_shared(&mut self, t: Ty) -> bool {
         self.props(t) & props::SHARED != 0
@@ -261,7 +269,7 @@ impl<'a> Checker<'a> {
             stored = self.union(stored, lent);
         }
         self.hold(val, value);
-        let v = Val { owned: stored, top: stored, deep: stored, home: Set::EMPTY };
+        let v = Val { owned: stored, top: stored, deep: stored, home: Set::EMPTY, beside: Set::EMPTY };
         self.share_as(self.pending.len() - 1, v, self.span(value), true);
         self.pending.pop();
     }
@@ -290,6 +298,26 @@ impl<'a> Checker<'a> {
         if self.diags.len() == known && !matches!(op.ty.kind(), TyKind::Ptr(_)) {
             self.check_outlives_channel(&op, (&behind, &params), (is_known, is_provided), v, span);
         }
+    }
+    pub fn held_by_every_channel(&mut self, op: &Operand) -> Option<Set> {
+        let found = self.reached_by(op);
+        if !found.params.is_empty() {
+            return None;
+        }
+        let mut all: Option<Set> = None;
+        for l in found.locals {
+            if !self.is_body_local(l) {
+                continue;
+            }
+            let v = self.s.state.cells[l as usize].val;
+            let views = v.views(&mut self.s.sets);
+            let sure = self.s.sets.without(views, v.beside);
+            all = Some(match all {
+                Some(known) => self.s.sets.intersect(known, sure),
+                None => sure,
+            });
+        }
+        all
     }
     fn is_unnamed_copy(&mut self, op: &Operand) -> bool {
         !self.hands_owners(op.ty) && op.val.owned.is_empty()
@@ -388,7 +416,8 @@ impl<'a> Checker<'a> {
         }
         if !is_known {
             let given = self.views_of_the_caller(accepted);
-            if let Some(token) = self.never_expected(op.ty, given, held, held) {
+            let beside = behind.iter().fold(op.val.beside, |all, l| self.union(all, self.s.state.cells[*l as usize].val.beside));
+            if let Some(token) = self.never_expected(op.ty, given, (held, beside), held, (behind, op.expr, span)) {
                 self.report_never_expected(token, op.ty, span);
             }
         }
@@ -611,7 +640,7 @@ impl<'a> Checker<'a> {
         let views = v.views(&mut self.s.sets);
         let keep = |s: Set, bits: u32| if k & bits != 0 { s } else { Set::EMPTY };
         let deep = keep(views, props::V1);
-        Val { owned: keep(v.owned, props::O | props::VIEWS_OWNED), top: deep, deep, home: Set::EMPTY }
+        Val { owned: keep(v.owned, props::O | props::VIEWS_OWNED), top: deep, deep, home: Set::EMPTY, beside: v.beside }
     }
     fn views_of_the_caller(&mut self, v: Val) -> Set {
         let views = v.views(&mut self.s.sets);
@@ -629,7 +658,7 @@ impl<'a> Checker<'a> {
     pub fn are_of_params(&self, homes: Set) -> bool {
         self.s.sets.get(homes).iter().all(|h| matches!(self.s.tokens.all[*h as usize], Token::Param { .. }))
     }
-    pub fn never_expected(&mut self, t: Ty, given: Set, held: Set, homes: Set) -> Option<u32> {
+    pub fn never_expected(&mut self, t: Ty, given: Set, (held, beside): (Set, Set), homes: Set, (roots, asked, span): (&[u32], ExprId, Span)) -> Option<u32> {
         let homes = if homes.is_empty() { held } else { homes };
         let of_params = (!homes.is_empty() || self.p.is_trusted(self.def)) && self.are_of_params(homes);
         if !self.diags.is_empty() || of_params {
@@ -637,8 +666,92 @@ impl<'a> Checker<'a> {
         }
         let all = self.known_to_cells(t, false, false).all(&mut self.s.sets);
         let all = self.that_cells_may_keep(homes, all);
+        let beside = self.s.sets.intersect(beside, given);
+        let unsure = if beside.is_empty() { beside } else { self.not_let_out(t, beside, homes, (roots, asked, span)) };
+        if !beside.is_empty() {
+            roots.iter().for_each(|l| self.now_lies_behind(*l, beside));
+        }
         let sets = &self.s.sets;
-        sets.get(given).iter().copied().find(|t| sets.get(all).contains(t) && !sets.get(held).contains(t))
+        sets.get(given).iter().copied().find(|t| sets.get(all).contains(t) && (!sets.get(held).contains(t) || sets.get(unsure).contains(t)))
+    }
+    fn now_lies_behind(&mut self, l: u32, views: Set) {
+        if !self.is_body_local(l) {
+            return;
+        }
+        let mut c = self.s.state.cells[l as usize];
+        let v = Val { top: views, deep: views, ..Val::NONE };
+        let v = self.mask(v, self.b.locals[LocalId(l)].ty);
+        c.val = self.join(c.val, v);
+        self.s.state.set(l as usize, c);
+    }
+    fn not_let_out(&mut self, t: Ty, views: Set, homes: Set, (roots, asked, span): (&[u32], ExprId, Span)) -> Set {
+        let mut out = Set::EMPTY;
+        let ret = self.sig.map_or(Ty::UNIT, |s| s.ret);
+        if self.is_shared(ret) {
+            let known = self.known_when_shared(t).all(&mut self.s.sets);
+            let hidden = self.not_known_to_a_neighbour(t, views, (roots, asked));
+            out = self.s.sets.without(hidden, known);
+        }
+        for l in self.b.params.to_vec() {
+            let Some(i) = self.param_index(l) else { continue };
+            let of = self.b.locals[l].ty;
+            let is_filled = self.is_callback(of) || self.kind_of(l.0) == Some(LocalKind::Param(Mode::Mut)) && self.props(of) & (props::REFS | props::CHANNELS | props::GENERIC) != 0;
+            if !is_filled && !self.may_lie_in_a_cell_of(of, t) {
+                continue;
+            }
+            let mask = self.flow.and_then(|f| f.params.get(i).copied()).map_or(0, |s| s[TOP] | s[DEEP]);
+            let cells = self.s.sets.get(homes);
+            let is_of_it = cells.iter().any(|h| matches!(self.s.tokens.all[*h as usize], Token::Param { local, .. } if local == l));
+            if !is_of_it && !cells.iter().any(|h| self.permitted(*h, mask, false)) {
+                continue;
+            }
+            for x in self.s.sets.get(views).to_vec() {
+                let one = self.s.sets.one(x);
+                if self.first_forbidden(one, mask, false).is_none() {
+                    continue;
+                }
+                if is_of_it || is_filled {
+                    out = self.union(out, one);
+                } else {
+                    self.unsure.push(Unsure { param: l, homes, token: x, ty: t, span });
+                }
+            }
+        }
+        out
+    }
+    pub fn check_unsure(&mut self) {
+        for u in std::mem::take(&mut self.unsure) {
+            let filled = self.filled.iter().filter(|f| f.0 == u.param).map(|f| f.1).collect::<Vec<_>>();
+            let is_put_there = filled.into_iter().any(|with| !self.s.sets.intersect(with, u.homes).is_empty());
+            if is_put_there && self.diags.is_empty() {
+                self.report_never_expected(u.token, u.ty, u.span);
+            }
+        }
+    }
+    fn not_known_to_a_neighbour(&mut self, t: Ty, views: Set, (roots, asked): (&[u32], ExprId)) -> Set {
+        let mut neighbours = vec![];
+        for l in self.locals.clone() {
+            if self.is_body_local(l) && !roots.contains(&l) && !self.b.params.contains(&LocalId(l)) {
+                neighbours.push((self.s.state.cells[l as usize].val, self.b.locals[LocalId(l)].ty));
+            }
+        }
+        let is_asked = |op: &&Operand| op.expr == asked || op.place.is_some_and(|pl| roots.contains(&pl.root));
+        neighbours.extend(self.pending.iter().filter(|op| !is_asked(op)).map(|op| (op.val, op.ty)));
+        let mut hidden = Set::EMPTY;
+        for (v, of) in neighbours {
+            if hidden == views {
+                break;
+            }
+            let leads = props::REFS | props::CHANNELS | props::GENERIC | props::LINKS;
+            if self.props(of) & leads == 0 && !self.is_callback(of) && !matches!(of.kind(), TyKind::Closure(..)) && !self.may_lie_in_a_cell_of(of, t) {
+                continue;
+            }
+            let seen = v.views(&mut self.s.sets);
+            let seen = self.s.sets.without(seen, v.beside);
+            let more = self.s.sets.without(views, seen);
+            hidden = self.union(hidden, more);
+        }
+        hidden
     }
     pub fn report_never_expected(&mut self, token: u32, t: Ty, span: Span) {
         let known = self.known_when_shared(t).all(&mut self.s.sets);
@@ -657,7 +770,7 @@ impl<'a> Checker<'a> {
         for r in roots {
             if self.is_body_local(*r) {
                 let c = self.s.state.cells[*r as usize];
-                holders.push((c.val.all(&mut self.s.sets), self.b.locals[LocalId(*r)].ty));
+                holders.push((c.val.all(&mut self.s.sets), c.val.beside, self.b.locals[LocalId(*r)].ty));
             }
         }
         let locals = holders.len();
@@ -666,13 +779,13 @@ impl<'a> Checker<'a> {
             if self.is_body_local(h) {
                 let c = self.s.state.cells[h as usize];
                 let all = c.val.all(&mut self.s.sets);
-                holders.push((self.union(all, c.place), self.b.locals[LocalId(h)].ty));
+                holders.push((self.union(all, c.place), c.val.beside, self.b.locals[LocalId(h)].ty));
             }
         }
         for op in self.pending.clone() {
-            holders.push((op.val.all(&mut self.s.sets), op.ty));
+            holders.push((op.val.all(&mut self.s.sets), op.val.beside, op.ty));
         }
-        for (i, (known, holder)) in holders.into_iter().enumerate() {
+        for (i, (known, beside, holder)) in holders.into_iter().enumerate() {
             let first = i < locals;
             if first && known.is_empty() {
                 continue;
@@ -692,7 +805,7 @@ impl<'a> Checker<'a> {
                 return self.report_shared_store(token, t, span);
             }
             let given = self.views_of_the_caller(accepted);
-            if first && let Some(token) = self.never_expected(t, given, known, known) {
+            if first && let Some(token) = self.never_expected(t, given, (known, beside), known, (roots, ExprId::NONE, span)) {
                 return self.report_never_expected(token, t, span);
             }
         }

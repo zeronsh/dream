@@ -149,7 +149,7 @@ impl<'a> Checker<'a> {
                 self.facts.truncate(known);
                 let right = self.leave_branch(m, before);
                 self.meet(m, left, right);
-                self.join(a, b)
+                self.join_apart(a, b)
             }
             ExprKind::Match { scrut, mode, arms } => {
                 let mut out = Val::NONE;
@@ -443,7 +443,7 @@ impl<'a> Checker<'a> {
         for i in base..self.pending.len() {
             let op = self.pending[i];
             self.check_operand(&op);
-            v = self.join(v, op.val);
+            v = self.join_apart(v, op.val);
         }
         self.pending.truncate(base);
         v
@@ -451,7 +451,7 @@ impl<'a> Checker<'a> {
     fn boxed(&mut self, v: Val, e: ExprId) -> Val {
         let deep = v.views(&mut self.s.sets);
         let region = self.allocate(self.span(e));
-        Val { owned: self.union(v.owned, region), top: Set::EMPTY, deep, home: self.union(v.home, region) }
+        Val { owned: self.union(v.owned, region), top: Set::EMPTY, deep, home: self.union(v.home, region), beside: v.beside }
     }
 
     fn coerce(&mut self, e: ExprId, c: Coercion, a: ExprId) -> Val {
@@ -540,7 +540,7 @@ impl<'a> Checker<'a> {
             return Val { top, ..Val::NONE };
         }
         let region = self.allocate(self.span(e));
-        self.mask(Val { owned: region, top: region, deep: Set::EMPTY, home: region }, self.ty(e))
+        self.mask(Val { owned: region, top: region, deep: Set::EMPTY, home: region, beside: Set::EMPTY }, self.ty(e))
     }
 
     fn adt(&mut self, e: ExprId, variant: u32, fields: List<FieldInit>, base: ExprId) -> Val {
@@ -622,7 +622,7 @@ impl<'a> Checker<'a> {
                 }
                 v
             };
-            v = self.join(v, got);
+            v = self.join_apart(v, got);
         }
         if self.reach {
             moved.iter().for_each(|m| self.stays_in_place(&v, m, self.span(base)));
@@ -1159,7 +1159,7 @@ impl<'a> Checker<'a> {
         let l = &mut self.loops[i];
         match value {
             Some(v) => {
-                l.value = l.value.join(v, &mut self.s.sets);
+                l.value = l.value.join_apart(v, &mut self.s.sets);
                 l.breaks = self.s.state.merge(l.breaks.take(), Some(d), &mut self.s.sets);
             }
             None => l.continues = self.s.state.merge(l.continues.take(), Some(d), &mut self.s.sets),
@@ -1488,7 +1488,7 @@ impl<'a> Checker<'a> {
             self.locals.extend(outliving);
             let op = self.pending.pop().unwrap();
             self.check_operand(&op);
-            out = self.join(out, v);
+            out = self.join_apart(out, v);
             let d = self.reach.then(|| self.s.state.capture(m));
             self.s.state.undo(start);
             self.reach = before;
@@ -1522,7 +1522,7 @@ impl<'a> Checker<'a> {
         let left = self.leave_branch(m, before);
         let right = returns.then(Delta::default);
         self.meet(m, left, right);
-        self.join(ok, v)
+        self.join_apart(ok, v)
     }
     fn part(&self, e: ExprId, i: usize) -> Ty {
         self.ty(e).as_adt().and_then(|(_, args)| args.get(i).copied()).unwrap_or(Ty::UNIT)
@@ -1541,7 +1541,7 @@ impl<'a> Checker<'a> {
     }
     fn otherwise(&mut self, ok: Val, block: ExprId, returns: bool) -> Val {
         let v = if returns { self.maybe(|c| c.expr(block)) } else { self.expr(block) };
-        self.join(ok, v)
+        self.join_apart(ok, v)
     }
 
     fn scrutinee(&mut self, e: ExprId, mode: Mode, f: impl FnOnce(&mut Self, Place, bool)) {
@@ -1652,9 +1652,9 @@ impl<'a> Checker<'a> {
                 let r = self.runs.last_mut().unwrap();
                 r.returns = self.s.state.merge(r.returns.take(), Some(d), &mut self.s.sets);
                 if failing {
-                    r.error = r.error.join(v, &mut self.s.sets);
+                    r.error = r.error.join_apart(v, &mut self.s.sets);
                 } else {
-                    r.value = r.value.join(v, &mut self.s.sets);
+                    r.value = r.value.join_apart(v, &mut self.s.sets);
                 }
             }
         }
