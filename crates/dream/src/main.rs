@@ -36,11 +36,7 @@ fn run() -> ExitCode {
             finish();
             dream_base::system::leave(0);
         }
-        if diagnostics::release() {
-            diagnostics::summarize();
-            dream_base::system::leave(EXIT_FAILURE.into());
-        }
-        diagnostics::internal_error(&info.to_string());
+        diagnostics::crashed(&info.to_string());
         dream_base::system::leave(EXIT_INTERNAL.into());
     }));
     let request = cli::parse(std::env::args_os().skip(1));

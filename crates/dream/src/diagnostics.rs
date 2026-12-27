@@ -358,6 +358,15 @@ pub fn internal_error(what: &str) {
     failure(&format!("internal compiler error: {what}\n\n{told}"));
 }
 
+pub fn crashed(what: &str) {
+    let found_errors = release() || state().errors > 0;
+    let rest = if found_errors { "; it may come only with the errors shown here, so put those right first" } else { "" };
+    internal_error(&format!("{what}{rest}"));
+    if found_errors {
+        summarize();
+    }
+}
+
 pub fn found_internal_error() -> bool {
     state().internal
 }

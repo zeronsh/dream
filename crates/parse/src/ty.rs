@@ -59,7 +59,10 @@ impl Parser<'_> {
                 self.bump();
                 TyKind::MacroCall { path, tokens: self.token_block()? }
             }
-            Ident => TyKind::Path(self.path(true)?),
+            Ident => {
+                let path = self.path(true)?;
+                if path.segs.len() == 0 { TyKind::Error } else { TyKind::Path(path) }
+            }
             LBracket => {
                 self.bump();
                 if self.at(RBracket) {
