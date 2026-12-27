@@ -1,12 +1,13 @@
 use crate::abi::{Reg, STACK_PAGE, THREAD, TRAP};
 use crate::imm;
-use crate::obj::{Code, Form, Height, Label, Reloc, RelocKind, RelocTarget, Target, WayOut, cut_heights, put_height};
+use crate::obj::{Code, End, Endings, Form, Height, Jump, Label, Reloc, RelocKind, RelocTarget, Target, WayOut, cut_heights, distance_in, put_height};
 use crate::insts::Encode;
 use crate::op::{self, Access, Cond, Extend, Mem, Width};
 use dream_base::Span;
 use dream_ir::{Conv, PrivilegedOp, Sym, TrapCode};
 
 const UNBOUND: u32 = u32::MAX;
+const LONGEST_ENDING: u32 = 64;
 const NEVER: usize = usize::MAX;
 const NEAR: usize = 1 << 13;
 const FAR: usize = 1 << 18;
@@ -62,6 +63,7 @@ pub struct Asm {
     pub changes: Vec<u32>,
     called: u32,
     ends: Vec<WayOut>,
+    stops: Vec<u32>,
     pub thread_slot: Option<Conv>,
     asks_for_thread: bool,
     is_library: bool,
@@ -104,6 +106,7 @@ impl Asm {
         self.prologue = 0;
         self.changes.clear();
         self.ends.clear();
+        self.stops.clear();
     }
 
     #[cold]
@@ -433,6 +436,39 @@ impl Asm {
 
     pub fn wall(&mut self) {
         self.called = self.buf.len() as u32;
+        self.labels.push(self.called);
+    }
+    pub fn ends_here(&mut self) {
+        self.stops.push(self.buf.len() as u32);
+    }
+    fn endings(&self, skip: u32) -> Option<Box<Endings>> {
+        let words = &self.buf[skip as usize..];
+        let holds_data = !self.literals.is_empty() || self.fixes.iter().any(|f| matches!(f.reach, Reach::Table(_) | Reach::Literal | Reach::Address));
+        if self.stops.is_empty() || holds_data {
+            return None;
+        }
+        let mut jumps = vec![];
+        let mut relocs = self.relocs.iter().peekable();
+        for (at, w) in (0..).step_by(4).zip(words) {
+            let known = relocs.next_if(|r| r.offset == at);
+            if known.is_some_and(|r| !r.kind.is_shortcut()) {
+                continue;
+            }
+            if let Some((low, bits)) = distance_in(*w) {
+                let distance = (w << (32 - low - bits)) as i32 >> (32 - bits);
+                jumps.push(Jump { field: at, target: at.wrapping_add_signed(distance * 4), is_wide: true });
+            } else if w >> 24 & 0x1f == 0x10 || w >> 24 & 0x3b == 0x18 {
+                return None;
+            }
+        }
+        let inside = self.relocs.iter().filter(|r| !matches!(r.target, RelocTarget::Sym(_))).map(|r| r.offset);
+        let after = jumps.iter().map(|j| j.field).chain(inside).chain(self.traps.iter().map(|t| t.0)).map(|at| at + 4).chain(jumps.iter().map(|j| j.target));
+        let mut walls: Vec<u32> = self.labels.iter().filter(|l| **l != UNBOUND && **l >= skip).map(|l| (l - skip) * 4).chain(after).collect();
+        walls.sort_unstable();
+        let steps = |at: u32| (at - walls[..walls.partition_point(|w| *w < at)].last().copied().unwrap_or(0)).min(LONGEST_ENDING) as usize / 4;
+        let ends = self.stops.iter().map(|at| (at - skip) * 4).map(|at| End { at, steps: vec![4; steps(at)] }).collect();
+        jumps.sort_unstable_by_key(|j| (j.target, j.field));
+        Some(Box::new(Endings { jumps, ends }))
     }
     pub fn share_end(&mut self, own: Label, alone: bool, next: Label) -> bool {
         let (start, end) = (self.labels[own.0 as usize], self.buf.len() as u32);
@@ -477,6 +513,7 @@ impl Asm {
         cut_heights(&mut self.heights, at * 4, (at + jump) * 4);
         self.changes.iter_mut().rev().take_while(|c| **c > at * 4).for_each(|c| *c = (at + jump) * 4);
         self.bound = at * 4;
+        self.stops.truncate(self.stops.partition_point(|s| *s <= at));
     }
     fn go_straight(&mut self) {
         self.relocs.sort_by_key(|r| r.offset);
@@ -530,6 +567,7 @@ impl Asm {
         let end = self.pos();
         let mut heights = Vec::with_capacity(self.heights.len());
         self.heights.iter().filter(|h| h.0 < end).for_each(|h| put_height(&mut heights, h.0 - skip.min(h.0), h.1));
+        let endings = self.endings(skip / 4);
         let words = &self.buf[skip as usize / 4..];
         let bytes = unsafe { std::slice::from_raw_parts(words.as_ptr() as *const u8, words.len() * 4) };
         let code = Code {
@@ -539,6 +577,7 @@ impl Asm {
             traps: self.traps.as_slice().into(),
             lines: self.lines.as_slice().into(),
             heights,
+            endings,
             ..Code::default()
         };
         self.clear();

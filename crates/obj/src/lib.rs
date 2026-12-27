@@ -160,6 +160,15 @@ pub struct End {
     pub steps: Vec<u8>,
 }
 
+pub fn distance_in(word: u32) -> Option<(u32, u32)> {
+    match word {
+        w if w >> 26 & 31 == 0b00101 => Some((0, 26)),
+        w if w >> 24 == 0x54 || w >> 25 & 63 == 0b011010 => Some((5, 19)),
+        w if w >> 25 & 63 == 0b011011 => Some((5, 14)),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct WayOut {
     from: u32,

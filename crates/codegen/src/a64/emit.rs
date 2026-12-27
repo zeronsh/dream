@@ -85,6 +85,9 @@ impl Assembler for Asm {
     fn wall(&mut self) {
         self.wall();
     }
+    fn ends_here(&mut self) {
+        self.ends_here();
+    }
     fn share_end(&mut self, own: Label, alone: bool, next: Label) -> bool {
         self.share_end(own, alone, next)
     }

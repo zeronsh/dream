@@ -14,6 +14,7 @@ mod macos;
 mod riscv;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 mod endings;
+mod arm_endings;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 mod x86_64;
 
