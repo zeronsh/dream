@@ -637,7 +637,7 @@ fn public_functions(source: &str) -> BTreeMap<String, String> {
         let start = at + line.len() - line.trim_start().len();
         at += line.len();
         if let Some(head) = line.strip_prefix("impl") {
-            of = head.trim_start_matches("<T: Plain>").trim_start_matches("<T>").split(['<', '{']).next().unwrap().trim();
+            of = head.trim_start_matches("<T: Plain>").trim_start_matches("<T: Wordwise>").trim_start_matches("<T>").split(['<', '{']).next().unwrap().trim();
         }
         let Some(rest) = line.trim_start().strip_prefix("pub fn ") else { continue };
         let of = if line.starts_with(' ') { of } else { "" };

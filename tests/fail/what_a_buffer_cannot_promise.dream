@@ -1,0 +1,95 @@
+use std.mem.{Loose, Wordwise}
+use std.shader
+use std.shader.{Corner, Group, Placed, Scatter}
+
+const MOST: usize = 256
+
+struct At {
+    at: u32
+    invariant at as usize < MOST
+}
+
+struct Small {
+    at: u8
+    invariant (self.at & 1 == 0 || at > 100) && !(at + 1 > MOST_SMALL)
+}
+
+const MOST_SMALL: u8 = 200
+
+@ordered
+struct Tile { count: At, places: [At; 3], small: [Small; 4] }
+
+struct FromOne {
+    at: u32
+    invariant at > 0
+}
+
+@ordered
+struct Pair {
+    low: u32
+    high: u32
+    invariant low <= high
+}
+
+struct Wide {
+    at: u64
+    invariant at < 256
+}
+
+struct Whole {
+    at: f32
+    invariant at >= 0.0
+}
+
+struct Below<const N: usize> {
+    at: u32
+    invariant at as usize < N
+}
+
+fn is_low(at: u32) -> bool { at < 256 }
+
+struct Asked {
+    at: u32
+    invariant is_low(at)
+}
+
+@ordered
+struct Around { first: u32, pair: Pair }
+
+fn kept<T: Wordwise>(items: [T]) -> usize { items.as_bytes().len }
+
+struct ByHand { at: usize? }
+
+impl Wordwise for ByHand {}
+
+@shader.kernel(4)
+fn filled(own: Group<4>, out: Scatter<Pair>) { out.put(own.index, Pair { low: 0, high: 1 }) }
+
+@shader.kernel(4)
+fn told(at: shader.At, mut here: u32, given: At) { here = given.at }
+
+fn from_bytes(bytes: [u8]) -> Option<[At]> { bytes.as_items<At>() }
+
+fn one_from_bytes(bytes: [u8]) -> At
+    requires bytes.len == 4
+{
+    bytes.read<At>(0)
+}
+
+fn changed(mut all: [At]) { all.change_bytes(|mut bytes| bytes.fill(255)) }
+
+fn main()
+    needs Out
+{
+    let at = At { at: 255 }
+    let small = Small { at: 2 }
+    Out.println("{kept([Tile { count: at, places: [at; 3], small: [small; 4] }])}")
+    Out.println("{kept([FromOne { at: 1 }])}")
+    Out.println("{kept([Pair { low: 1, high: 2 }])}")
+    Out.println("{kept([Wide { at: 1 }])}")
+    Out.println("{kept([Whole { at: 1.0 }])}")
+    Out.println("{kept([Below<4> { at: 1 }])}")
+    Out.println("{kept([Asked { at: 1 }])}")
+    Out.println("{kept([Loose.of(at)])}")
+    Out.println("{kept([Around { first: 1, pair: Pair { low: 1, high: 2 } }])}")
+}

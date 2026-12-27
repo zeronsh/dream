@@ -5,7 +5,7 @@ use crate::pin::Generator;
 use crate::props::{self, LENDS, Props, is_scalar};
 use crate::shown::Shown;
 use dream_base::{BitSet, FxHashMap, FxHashSet, Slots, Symbol, sym};
-use dream_sema::resolve::{self, is_plain};
+use dream_sema::resolve::{self, is_wordwise};
 use dream_thir::reads::{Reads, replay};
 use dream_thir::*;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -1962,7 +1962,7 @@ pub fn keeps_own_address(p: &Program, t: Ty) -> bool {
     false
 }
 fn leads_nowhere(p: &Program, t: Ty) -> bool {
-    t.as_adt().is_some_and(|(d, _)| p.is_address_of_c(d)) || is_plain(p, t) && !keeps_an_address(p, t)
+    t.as_adt().is_some_and(|(d, _)| p.is_address_of_c(d)) || is_wordwise(p, t) && !keeps_an_address(p, t)
 }
 pub fn is_an_address(p: &Program, t: Ty) -> bool {
     match t.kind() {
@@ -2167,7 +2167,7 @@ fn contains_in(p: &Program, memory: Ty, wanted: Ty, recasts: bool, ends_at: &dyn
     if is_open(item) || several && memory == wanted {
         return true;
     }
-    let of_numbers = is_plain(p, item);
+    let of_numbers = is_wordwise(p, item);
     let any_plain = recasts && of_numbers;
     let mut work = vec![start];
     let mut next = 0;
@@ -2175,7 +2175,7 @@ fn contains_in(p: &Program, memory: Ty, wanted: Ty, recasts: bool, ends_at: &dyn
         let t = work[next];
         let inner = matches!(t.kind(), TyKind::Ptr(_)) && next > 0;
         let found = if several { behind_address(p, t) == Some(item) || matches!(t.kind(), TyKind::Array(x, _) | TyKind::Simd(x, _) if x == item) } else { t == item };
-        let recast = |x: Ty| any_plain && is_plain(p, x);
+        let recast = |x: Ty| any_plain && is_wordwise(p, x);
         let recast = match t.kind() {
             TyKind::Array(x, _) | TyKind::Ptr(x) | TyKind::Simd(x, _) => recast(x),
             _ => next == 0 && matches!(memory.kind(), TyKind::Slice(_)) && recast(t),

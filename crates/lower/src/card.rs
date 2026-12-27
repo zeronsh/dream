@@ -2,7 +2,7 @@ use crate::cx::*;
 use crate::layout::*;
 use crate::{Opts, Returning};
 use dream_base::written::base_name;
-use dream_base::{Diag, Span, Symbol};
+use dream_base::{Diag, FxHashSet, Span, Symbol};
 use dream_gpu::{Access, Code, Count, Input, Interface, Output, Ready, Refusal, Stage, Target, Tongue, Vulkan};
 use dream_ir::{Builder, Callee, CastOp, Cc, FuncAttrs, FuncId, Function, Inst, Module, Param, Sig, TrapCode, Type, Value};
 use dream_obj::{Arch, Os};
@@ -239,6 +239,29 @@ impl<'a> Cx<'a> {
         Span { lo: u32::MAX - k as u32, hi: MOVED }
     }
 
+    fn passes_no_promise(&self, t: Ty) -> Result<(), String> {
+        let (mut open, mut seen) = (vec![t], FxHashSet::default());
+        while let Some(t) = open.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            match t.kind() {
+                TyKind::Array(x, _) => open.push(x),
+                TyKind::Tuple(ts) => open.extend(ts),
+                TyKind::Adt(d, args) => {
+                    let Some(a) = self.p.adts.get(&d) else { continue };
+                    if a.invariant.is_some() && !self.p.is_std(d) {
+                        return Err(format!("a vertex passes on a `{}`, and its `invariant` is not sure to hold between the vertices, or beside them: pass on the numbers, and build it from them after a check", self.p.ty_str(t)));
+                    }
+                    open.extend(args);
+                    open.extend(a.variants.iter().flat_map(|v| &v.fields).map(|f| f.ty.subst(args)).filter(|t| !matches!(t.kind(), TyKind::Ptr(_))));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     fn counts_of(&self, params: &[dream_thir::Param]) -> Vec<Count> {
         let at = |name: &str| params.iter().position(|p| base_name(p.name) == name);
         let Some(given) = at("given") else { return vec![] };
@@ -310,13 +333,19 @@ impl<'a> Cx<'a> {
                     sig.params.push(Param::new(Type::B1));
                 }
                 "seen" => {
+                    self.passes_no_promise(p.ty).map_err(wrong)?;
                     leaves(pointee(p.ty), 0, &mut seen).map_err(|e| wrong(format!("a vertex passes on {e}; it can be a struct of numbers and arrays of them")))?;
                     for ((location, part), l) in seats(&seen).into_iter().zip(&seen) {
                         inputs.push(Input::Seen { location, part });
                         sig.params.push(Param::new(if l.ty == Type::F32 { l.ty } else { Type::I32 }));
                     }
                 }
-                "to" => to = Some(pointee(p.ty)),
+                "to" => {
+                    if matches!(sort, Sort::Vertex) {
+                        self.passes_no_promise(p.ty).map_err(wrong)?;
+                    }
+                    to = Some(pointee(p.ty));
+                }
                 _ if ["picture", "shadow", "numbers"].iter().any(|k| name.starts_with(k)) => {
                     let place = first_picture + pictures;
                     inputs.push(match &name[..1] {

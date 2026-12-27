@@ -7,7 +7,7 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, on_a_card, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 39] = ["a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing"];
+const PROGRAMS: [&str; 40] = ["places_from_a_list", "a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing"];
 
 #[test]
 fn functions_run_on_a_card() {
@@ -94,6 +94,59 @@ fn more_groups_than_a_card_starts_are_refused() {
         return println!("too_many_groups: {said}");
     }
     assert!(said == wanted("expect") && !o.status.success() && wrong.contains(wanted("panic").trim()), "{said}{wrong}");
+}
+
+const A_LIST_OF_PLACES: &str = "use std.c.Foreign
+use std.shader
+use std.shader.Spot
+use gpu.HOST.{Buffer, Pass, Work}
+
+@ordered
+struct Light { place: [f32; 3], reach: f32 }
+
+pub struct LightAt {
+    at: u32
+    invariant at < 256
+}
+
+@shader.kernel(8, 8)
+fn lit(at: Spot, all: [[LightAt; 32]], lights: [[Light; 256]]) -> [f32; 4] {
+    if all.len == 0 || lights.len == 0 { return [0.0; 4] }
+    var sum = 0.0f32
+    for near in all[0] { sum += lights[0][near.at as usize].reach }
+    [sum, 0.0, 0.0, 1.0]
+}
+
+fn main() needs Out { Out.println(\"{lit.code().troubles}\") }
+";
+
+#[test]
+fn a_shader_by_hand_gets_no_buffer_whose_items_have_an_invariant() {
+    let dir = folder("card-by-hand", &repository().join("tests/foreign/linux"));
+    for (host, target) in [("vulkan", "x86_64-linux"), ("metal", "aarch64-macos"), ("direct", "x86_64-windows")] {
+        for (by, of, is_taken) in [("Work", "u32", true), ("Work", "LightAt", false), ("Pass", "u32", true), ("Pass", "LightAt", false)] {
+            let given = format!("\nfn given(mut work: {by}, some: Buffer<{of}>) needs Foreign {{ work.give_buffer(0, some) }}\n");
+            std::fs::write(dir.join("by_hand.dream"), A_LIST_OF_PLACES.replace("HOST", host) + &given).unwrap();
+            let o = dream(&dir, &["check", &format!("--target={target}"), "by_hand.dream"]);
+            let said = String::from_utf8_lossy(&o.stderr).into_owned() + &String::from_utf8_lossy(&o.stdout);
+            assert_eq!(o.status.success(), is_taken, "{host}, {by}, {of}: {said}");
+            assert!(is_taken || said.contains("`LightAt` does not implement `Plain`"), "{host}: {said}");
+        }
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_place_that_keeps_its_invariant_is_read_without_a_check() {
+    let dir = folder("card-place-of-a-list", &repository().join("tests/foreign/linux"));
+    let text = A_LIST_OF_PLACES.replace("HOST", "vulkan").replace("use gpu.vulkan.{Buffer, Pass, Work}\n", "").replace("use std.c.Foreign\n", "");
+    let checks = |text: &str| {
+        std::fs::write(dir.join("place.dream"), text).unwrap();
+        good(dream(&dir, &["build", "-O", "--accept-assume", "place.dream", "-o", "program"]), "place.dream");
+        good(Command::new(dir.join("program")).output().unwrap(), "place.dream").matches("index out of bounds").count()
+    };
+    assert_eq!(checks(&text), 0);
+    assert_eq!(checks(&text.replace("invariant at < 256", "invariant at < 257")), 1);
 }
 
 #[test]

@@ -2070,6 +2070,25 @@ fn an_invariant_is_checked_again_when_a_function_it_calls_is_declared_differentl
 }
 
 #[test]
+fn what_goes_into_a_buffer_follows_its_invariant() {
+    let dir = fresh("edits-wordwise");
+    let text = "use std.mem.Wordwise\n\nconst FIRST: u32 = 0\nconst MOST: u32 = 256\n\nstruct Place {\n    at: u32\n    invariant at < MOST && at >= FIRST\n}\n\nfn bytes_of<T: Wordwise>(items: [T]) -> usize { items.as_bytes().len }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{bytes_of([Place { at: 9 }; 3])}\")\n}\n";
+    let steps = [("FIRST: u32 = 0", "FIRST: u32 = 1", false), ("FIRST: u32 = 1", "FIRST: u32 = 0", true), ("at < MOST &&", "at + 1 < MOST &&", true), ("MOST: u32 = 256", "MOST: u32 = 1", false), ("MOST: u32 = 1", "MOST: u32 = 100", true), (" && at >= FIRST", " && at > FIRST", false), (" && at > FIRST", "", true), ("at: u32\n", "at: u32\n    more: u32 = 0\n", false)];
+    for how in [MODES[0], MODES[2]] {
+        let (mut now, cache) = (text.to_owned(), format!("--cache=store{}", how.len()));
+        for (from, to, fits) in [("", "", true)].into_iter().chain(steps) {
+            now = now.replace(from, to);
+            save(&dir, &vec![("main.dream".into(), now.clone())]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, &cache, "program"));
+            assert!(reused == clean, "{how:?} of {now}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            assert_eq!(clean.code, Some(!fits as i32), "{how:?} of {now}\n{}", clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn nothing_is_proven_that_rests_on_a_damaged_function() {
     let law = "law sealed {\n    any n: u32\n    open(seal(n)) == n\n}\n";
     let check = "fn sealed(n: u32) {\n    assert open(seal(n)) == n\n}\n";

@@ -1,0 +1,31 @@
+use std.shader
+use std.shader.{Corner, Placed}
+
+struct Lit {
+    power: f32
+    invariant power >= 0.0
+}
+
+struct Turn {
+    at: u32
+    invariant at < 4
+}
+
+struct Seen { place: [f32; 2], all: [Turn; 2] }
+
+@shader.vertex
+fn corner(c: Corner) -> Placed<Seen> {
+    Placed { at: [0.0; 4], seen: Seen { place: [0.0; 2], all: [Turn { at: c.vertex % 4 }; 2] } }
+}
+
+@shader.fragment
+fn color(seen: Lit) -> [f32; 4] { [seen.power, 0.0, 0.0, 1.0] }
+
+@shader.fragment
+fn plain(seen: [f32; 2]) -> [f32; 4] { [..seen, 0.0, 1.0] }
+
+fn main()
+    needs Out
+{
+    Out.println("{corner.code().code.len + color.code().code.len + plain.code().code.len}")
+}

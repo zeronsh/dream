@@ -21,6 +21,7 @@ mod tests;
 mod types;
 pub mod choices;
 pub mod uses;
+mod zero;
 #[cfg(test)]
 mod verify;
 pub use dream_base::vocabulary;

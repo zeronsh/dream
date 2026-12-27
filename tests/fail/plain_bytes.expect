@@ -29,26 +29,33 @@ error[E0223]: `Plain` cannot be implemented by hand
    |      ^^^^^
    = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
 
-error[E0240]: `Gap` does not implement `Plain`
+error[E0240]: `Loosely` does not implement `Wordwise`
+  --> tests/fail/plain_bytes.dream:35:8
+   |
+35 |     xs.as_bytes().len + ys.as_bytes().len + fs.as_bytes().len + ts.as_bytes().len
+   |        ^^^^^^^^
+   = numbers are wordwise, and so are vectors and arrays of wordwise values and an `@ordered` struct of wordwise fields that leaves no gap between them; only a struct of one integer of at most 32 bits may have an `invariant`, one that compares it with constants and holds for 0; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `Gap` does not implement `Wordwise`
   --> tests/fail/plain_bytes.dream:35:28
    |
 35 |     xs.as_bytes().len + ys.as_bytes().len + fs.as_bytes().len + ts.as_bytes().len
    |                            ^^^^^^^^
-   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+   = numbers are wordwise, and so are vectors and arrays of wordwise values and an `@ordered` struct of wordwise fields that leaves no gap between them; only a struct of one integer of at most 32 bits may have an `invariant`, one that compares it with constants and holds for 0; `std.mem.Loose<T>` stores a number without alignment
 
-error[E0240]: `Flag` does not implement `Plain`
+error[E0240]: `Flag` does not implement `Wordwise`
   --> tests/fail/plain_bytes.dream:35:48
    |
 35 |     xs.as_bytes().len + ys.as_bytes().len + fs.as_bytes().len + ts.as_bytes().len
    |                                                ^^^^^^^^
-   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+   = numbers are wordwise, and so are vectors and arrays of wordwise values and an `@ordered` struct of wordwise fields that leaves no gap between them; only a struct of one integer of at most 32 bits may have an `invariant`, one that compares it with constants and holds for 0; `std.mem.Loose<T>` stores a number without alignment
 
-error[E0240]: `Text` does not implement `Plain`
+error[E0240]: `Text` does not implement `Wordwise`
   --> tests/fail/plain_bytes.dream:35:68
    |
 35 |     xs.as_bytes().len + ys.as_bytes().len + fs.as_bytes().len + ts.as_bytes().len
    |                                                                    ^^^^^^^^
-   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+   = numbers are wordwise, and so are vectors and arrays of wordwise values and an `@ordered` struct of wordwise fields that leaves no gap between them; only a struct of one integer of at most 32 bits may have an `invariant`, one that compares it with constants and holds for 0; `std.mem.Loose<T>` stores a number without alignment
 
 error[E0240]: `bool` does not implement `Plain`
   --> tests/fail/plain_bytes.dream:38:30
@@ -79,4 +86,4 @@ error[E0103]: only std can build `Loose` from its fields
    |                             ^^^^^
    = use one of its functions, such as `new`
 
-12 errors; `dream explain E0104` tells more
+13 errors; `dream explain E0104` tells more

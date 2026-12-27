@@ -73,6 +73,7 @@ fn functions_of_dream_run_on_the_card_as_on_the_processor() {
 #[test]
 fn a_run_of_many_groups_starts_hardly_more_than_it_needs() {
     says("rows_of_groups", "counted");
+    says("places", "found");
 }
 
 #[test]

@@ -369,6 +369,8 @@ Small arrays are the vectors: `+ - * /` go over them number by number, also with
 methods. `std.matrix` has matrices. They lie in buffers as on the processor.
 A kernel runs once for each element of its first parameter that is one element of a buffer (`star: Star`, or `mut star: Star` to change it). `[T]` is a whole buffer, `Atomics<T>` one that all runs may change, `Picture` a texture,
 `Numbers` one of whole numbers and `Shadow` one of depths (`sample`, `texel`, `gather`, `compare`); other types are values. Name `At`, `Corner` (vertex and instance) or `Pixel` first if the function needs them. Indices may be any unsigned number.
+An index that a buffer holds is read without a check if its type says how far it goes, a `struct LightAt` with a field `at: u32` and `invariant at < 256`, with the lights as `[[Light; 256]]` read by `lights[0][near.at]`. Such an item is one integer of at most 32 bits, and 0 fulfils its
+`invariant`; it is checked or proved where it is built.
 A vertex function gives `Placed { at, seen }`, its fragment function gets `seen` and gives `[f32; 4]`, `[f32; 3]` or an `Option`: None leaves the pixel.
 A struct with a field for each texture draws into several at once (`draw_all`), `[u32; 4]` into whole numbers; a field `far: shader.Depth` sets the depth. `Flat` hands on an `f32` that is not blended between the corners.
 Runs that work together take `group: Group<N>` first. `group.each(|k| ..)` lets every lane `k` do its part (`k.index` counts in the group, `k.run` over all, `k.part_of(values, 4)` are its values) and goes on when all are done.

@@ -1,0 +1,109 @@
+error[E0223]: `Wordwise` cannot be implemented by hand
+  --> tests/fail/what_a_buffer_cannot_promise.dream:63:6
+   |
+63 | impl Wordwise for ByHand {}
+   |      ^^^^^^^^
+   = numbers are wordwise, and so are vectors and arrays of wordwise values and an `@ordered` struct of wordwise fields that leaves no gap between them; only a struct of one integer of at most 32 bits may have an `invariant`, one that compares it with constants and holds for 0; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `Pair` does not implement `Wordwise`
+  --> tests/fail/what_a_buffer_cannot_promise.dream:66:52
+   |
+66 | fn filled(own: Group<4>, out: Scatter<Pair>) { out.put(own.index, Pair { low: 0, high: 1 }) }
+   |                                                    ^^^
+   = numbers are wordwise, and so are vectors and arrays of wordwise values and an `@ordered` struct of wordwise fields that leaves no gap between them; only a struct of one integer of at most 32 bits may have an `invariant`, one that compares it with constants and holds for 0; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `At` does not implement `Plain`
+  --> tests/fail/what_a_buffer_cannot_promise.dream:68:1
+   |
+68 | @shader.kernel(4)
+   | ^^^^^^^^^^^^^^^^^
+   = in the code made by `@kernel`:
+   |     var given = told_given { count: length(count), n2: only_plain(given), }
+   |                                                        ^^^^^^^^^^
+   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `At` does not implement `Plain`
+  --> tests/fail/what_a_buffer_cannot_promise.dream:71:52
+   |
+71 | fn from_bytes(bytes: [u8]) -> Option<[At]> { bytes.as_items<At>() }
+   |                                                    ^^^^^^^^
+   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `At` does not implement `Plain`
+  --> tests/fail/what_a_buffer_cannot_promise.dream:76:11
+   |
+76 |     bytes.read<At>(0)
+   |           ^^^^
+   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `At` does not implement `Plain`
+  --> tests/fail/what_a_buffer_cannot_promise.dream:79:33
+   |
+79 | fn changed(mut all: [At]) { all.change_bytes(|mut bytes| bytes.fill(255)) }
+   |                                 ^^^^^^^^^^^^
+   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `FromOne` does not implement `Wordwise`
+  --> tests/fail/what_a_buffer_cannot_promise.dream:87:19
+   |
+87 |     Out.println("{kept([FromOne { at: 1 }])}")
+   |                   ^^^^
+   = numbers are wordwise, and so are vectors and arrays of wordwise values and an `@ordered` struct of wordwise fields that leaves no gap between them; only a struct of one integer of at most 32 bits may have an `invariant`, one that compares it with constants and holds for 0; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `Pair` does not implement `Wordwise`
+  --> tests/fail/what_a_buffer_cannot_promise.dream:88:19
+   |
+88 |     Out.println("{kept([Pair { low: 1, high: 2 }])}")
+   |                   ^^^^
+   = numbers are wordwise, and so are vectors and arrays of wordwise values and an `@ordered` struct of wordwise fields that leaves no gap between them; only a struct of one integer of at most 32 bits may have an `invariant`, one that compares it with constants and holds for 0; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `Wide` does not implement `Wordwise`
+  --> tests/fail/what_a_buffer_cannot_promise.dream:89:19
+   |
+89 |     Out.println("{kept([Wide { at: 1 }])}")
+   |                   ^^^^
+   = numbers are wordwise, and so are vectors and arrays of wordwise values and an `@ordered` struct of wordwise fields that leaves no gap between them; only a struct of one integer of at most 32 bits may have an `invariant`, one that compares it with constants and holds for 0; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `Whole` does not implement `Wordwise`
+  --> tests/fail/what_a_buffer_cannot_promise.dream:90:19
+   |
+90 |     Out.println("{kept([Whole { at: 1.0 }])}")
+   |                   ^^^^
+   = numbers are wordwise, and so are vectors and arrays of wordwise values and an `@ordered` struct of wordwise fields that leaves no gap between them; only a struct of one integer of at most 32 bits may have an `invariant`, one that compares it with constants and holds for 0; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `Below<4>` does not implement `Wordwise`
+  --> tests/fail/what_a_buffer_cannot_promise.dream:91:19
+   |
+91 |     Out.println("{kept([Below<4> { at: 1 }])}")
+   |                   ^^^^
+   = numbers are wordwise, and so are vectors and arrays of wordwise values and an `@ordered` struct of wordwise fields that leaves no gap between them; only a struct of one integer of at most 32 bits may have an `invariant`, one that compares it with constants and holds for 0; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `Asked` does not implement `Wordwise`
+  --> tests/fail/what_a_buffer_cannot_promise.dream:92:19
+   |
+92 |     Out.println("{kept([Asked { at: 1 }])}")
+   |                   ^^^^
+   = numbers are wordwise, and so are vectors and arrays of wordwise values and an `@ordered` struct of wordwise fields that leaves no gap between them; only a struct of one integer of at most 32 bits may have an `invariant`, one that compares it with constants and holds for 0; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `Loose<At>` does not implement `Wordwise`
+  --> tests/fail/what_a_buffer_cannot_promise.dream:93:19
+   |
+93 |     Out.println("{kept([Loose.of(at)])}")
+   |                   ^^^^
+   = numbers are wordwise, and so are vectors and arrays of wordwise values and an `@ordered` struct of wordwise fields that leaves no gap between them; only a struct of one integer of at most 32 bits may have an `invariant`, one that compares it with constants and holds for 0; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `At` does not implement `Plain`
+  --> tests/fail/what_a_buffer_cannot_promise.dream:93:31
+   |
+93 |     Out.println("{kept([Loose.of(at)])}")
+   |                               ^^
+   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `Around` does not implement `Wordwise`
+  --> tests/fail/what_a_buffer_cannot_promise.dream:94:19
+   |
+94 |     Out.println("{kept([Around { first: 1, pair: Pair { low: 1, high: 2 } }])}")
+   |                   ^^^^
+   = numbers are wordwise, and so are vectors and arrays of wordwise values and an `@ordered` struct of wordwise fields that leaves no gap between them; only a struct of one integer of at most 32 bits may have an `invariant`, one that compares it with constants and holds for 0; `std.mem.Loose<T>` stores a number without alignment
+
+15 errors; `dream explain E0223` tells more

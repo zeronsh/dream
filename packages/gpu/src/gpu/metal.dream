@@ -6,7 +6,7 @@ use std.c.{CStr, Foreign}
 use std.intrinsics.{
     addr_of, addr_of_mut, int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw, slice_ptr
 }
-use std.mem.Plain
+use std.mem.{Plain, Wordwise}
 use std.memory.agreed
 use std.objc.{NSError, NSString, Object, Own, Problem, Selector, keep, objc, seen_as}
 use std.rt.panic
@@ -1067,7 +1067,7 @@ impl Gpu {
         is_made(self.core)
         Kernel { state: move state, core: self.core }
     }
-    fn room<T: Plain>(self, count: usize) -> Buffer<T>
+    fn room<T: Wordwise>(self, count: usize) -> Buffer<T>
         needs Foreign
     {
         let chunk = new_chunk(self.core, max(count * size_of<T>() + 3 & ~3, 4))
@@ -1079,14 +1079,14 @@ impl Gpu {
         })
         Buffer { block, len: count, of: [] }
     }
-    pub fn buffer<T: Plain>(self, items: [T]) -> Buffer<T>
+    pub fn buffer<T: Wordwise>(self, items: [T]) -> Buffer<T>
         needs Foreign
     {
         let buffer = self.room<T>(items.len)
         int_to_ptr<T>(block_at(buffer.block).at).copy_from(slice_ptr(items), items.len)
         buffer
     }
-    pub fn zeros<T: Plain>(self, count: usize) -> Buffer<T>
+    pub fn zeros<T: Wordwise>(self, count: usize) -> Buffer<T>
         needs Foreign
     {
         let buffer = self.room<T>(count)
@@ -1106,14 +1106,14 @@ impl Gpu {
             end
         }
     }
-    pub fn read<T: Plain>(self, buffer: Buffer<T>, mut into: [T])
+    pub fn read<T: Wordwise>(self, buffer: Buffer<T>, mut into: [T])
         needs Foreign
     {
         let b = block_at(buffer.block)
         wait_until(self.core, b.used)
         into.copy_from(slice_from_raw(int_to_ptr<T>(b.at), buffer.len))
     }
-    pub fn write<T: Plain>(self, mut buffer: Buffer<T>, items: [T], at: usize = 0)
+    pub fn write<T: Wordwise>(self, mut buffer: Buffer<T>, items: [T], at: usize = 0)
         needs Foreign
     {
         if at > buffer.len || items.len > buffer.len - at {
@@ -1229,7 +1229,7 @@ impl Gpu {
     }
 }
 
-impl<T: Plain> Reading<T> {
+impl<T: Wordwise> Reading<T> {
     pub fn is_ready(self) -> bool
         needs Foreign
     {
@@ -1968,7 +1968,7 @@ impl Pass {
         self.encoder.setVertexBuffer(room, from, at)
         self.encoder.setFragmentBuffer(room, from, at)
     }
-    pub fn give_buffer<T>(mut self, at: usize, buffer: Buffer<T>)
+    pub fn give_buffer<T: Plain>(mut self, at: usize, buffer: Buffer<T>)
         needs Foreign
     {
         in_reach(at, 31)
@@ -2290,7 +2290,7 @@ impl Work {
         let (room, from) = self.commands.put(items.as_bytes())
         self.give_raw(at, addr_of(room).address(), from)
     }
-    pub fn give_buffer<T>(mut self, at: usize, buffer: Buffer<T>)
+    pub fn give_buffer<T: Plain>(mut self, at: usize, buffer: Buffer<T>)
         needs Foreign
     {
         in_reach(at, RAW)
@@ -2420,7 +2420,7 @@ impl Work {
             depth: 1
         })
     }
-    pub fn zero<T: Plain>(mut self, mut buffer: Buffer<T>)
+    pub fn zero<T: Wordwise>(mut self, mut buffer: Buffer<T>)
         needs Foreign
     {
         let block = buffer.changed_on_card().first
@@ -2440,7 +2440,7 @@ impl Work {
             draws.len * WORDS_OF_DRAW * 4
         )
     }
-    pub fn read<T: Plain>(mut self, buffer: Buffer<T>) -> Reading<T>
+    pub fn read<T: Wordwise>(mut self, buffer: Buffer<T>) -> Reading<T>
         needs Foreign
     {
         let core = self.commands.gpu.core

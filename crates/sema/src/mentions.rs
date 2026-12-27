@@ -154,7 +154,8 @@ impl Mentions {
                 _ => tokens.clone(),
             };
             let lends = a.attrs[item.attrs].iter().any(|x| x.name.sym == sym::LENDS);
-            let computes = lends || a.tokens[head.clone()].iter().any(|t| matches!(t.kind, TokenKind::Eq | TokenKind::Semi));
+            let promises = matches!(item.kind, ItemKind::Struct { invariants, .. } if !invariants.is_empty());
+            let computes = lends || promises || a.tokens[head.clone()].iter().any(|t| matches!(t.kind, TokenKind::Eq | TokenKind::Semi));
             self.nodes.push(Node { ast: index, item: id, def: def(id).unwrap_or(DefId::NONE), outer: outer.unwrap_or(u32::MAX), hides: expands(a, id), computes, nests: false, is_macro: matches!(item.kind, ItemKind::Fn(f) if f.flavor == FnFlavor::Macro) });
             by[tokens].fill(By::new(at, false));
             by[head].fill(By::new(at, true));

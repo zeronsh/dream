@@ -197,6 +197,7 @@ impl Cx<'_> {
                 let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
                 let v = Variant { name: it.name.sym, fields: self.fields(a, src, &g, fields, diags), tuple };
                 let invariant = a.expr_lists[invariants].first().and_then(|e| self.thunks.get(&(src.ast, *e)).copied());
+                let zero_keeps = invariant.is_some() && g.params.is_empty() && self.zero_keeps(a, src.scope, &v.fields, &a.expr_lists[invariants]);
                 let has = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.name.sym == s);
                 let of_c = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.applied && x.name.sym == s);
                 let kinds = [(sym::C_STRUCT, if has(sym::PACKED) { CKind::Packed } else { CKind::Struct }), (sym::C_UNION, CKind::Union), (sym::C_OPAQUE, CKind::Opaque), (sym::C_NUMBER, CKind::Number)];
@@ -226,7 +227,7 @@ impl Cx<'_> {
                     }
                     found
                 });
-                Head::Adt(Adt { generics: g, linear, is_enum: false, ordered: has(sym::ORDERED) || c.is_some(), c, kept: of_c(sym::C_KEPT), align, bits, lends, variants: vec![v], invariant })
+                Head::Adt(Adt { generics: g, linear, is_enum: false, ordered: has(sym::ORDERED) || c.is_some(), c, kept: of_c(sym::C_KEPT), align, bits, lends, variants: vec![v], invariant, zero_keeps })
             }
             ItemKind::Enum { generics, variants } => {
                 self.without_callbacks(a, generics, diags);
@@ -241,7 +242,7 @@ impl Cx<'_> {
                         Variant { name: v.name.sym, fields: self.fields(a, src, &g, v.fields, diags), tuple: v.shape == ast::VariantShape::Tuple }
                     })
                     .collect();
-                Head::Adt(Adt { generics: g, linear: false, is_enum: true, ordered: false, c: None, kept: false, align: 1, bits: None, lends: None, variants: vs, invariant: None })
+                Head::Adt(Adt { generics: g, linear: false, is_enum: true, ordered: false, c: None, kept: false, align: 1, bits: None, lends: None, variants: vs, invariant: None, zero_keeps: false })
             }
             ItemKind::Trait { generics, supers, items } => {
                 self.without_callbacks(a, generics, diags);
@@ -519,6 +520,8 @@ impl Cx<'_> {
                                 diags.push(Diag::error("E0223", a.tys[of].span, "`Owned` cannot be implemented by hand").note(crate::owned::RULE).note("remove this `impl`: where the type borrows nothing, the bound holds already"));
                             } else if Some(&t.def) == self.p.lang.items.get(&sym::PLAIN) {
                                 diags.push(Diag::error("E0223", a.tys[of].span, "`Plain` cannot be implemented by hand").note(crate::resolve::PLAIN_RULE));
+                            } else if Some(&t.def) == self.p.lang.items.get(&sym::WORDWISE) {
+                                diags.push(Diag::error("E0223", a.tys[of].span, "`Wordwise` cannot be implemented by hand").note(crate::resolve::WORDWISE_RULE));
                             } else if self.p.defs[t.def].sealed && !self.in_std(d) {
                                 diags.push(Diag::error("E0103", a.tys[of].span, format!("only std can implement `{}`", self.p.defs[t.def].name)).note("its methods and the types built on it work on the numbers of the machine; implement `Num` instead"));
                             }
@@ -1385,7 +1388,7 @@ impl Cx<'_> {
                 let mut full = vec![i.ty];
                 full.extend_from_slice(args);
                 let s = TraitRef { def: s.def, args: subst_tys(s.args, &full) };
-                if !crate::resolve::holds(&self.p, &i.generics.bounds, i.ty, s) {
+                if self.p.lang.items.get(&sym::PLAIN) != Some(&target) && !crate::resolve::holds(&self.p, &i.generics.bounds, i.ty, s) {
                     let d = Diag::error("E0235", self.impl_span(d), format!("`{what}` requires `{}`, which `{}` does not implement", self.name(s.def), self.show(i.ty)));
                     diags.push(crate::owned::explain(&self.p, &i.generics.bounds, i.ty, s.def, d));
                 }

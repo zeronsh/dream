@@ -5,7 +5,7 @@ use std.intrinsics.{
     str_from_bytes
 }
 use std.macros.{Code, Field, MacroError, Type}
-use std.mem.Plain
+use std.mem.{Plain, Wordwise}
 use std.shader.{
     Canvas, Colors, Drawn, Firsts, Held, Holder, Kept, PLACES_FROM, Place, Points, Run, Shader,
     Shown, Started, WORDS_OF_DRAW, has_near
@@ -576,7 +576,7 @@ pub linear struct Buffer<T> {
     of: [T; 0]
 }
 
-impl<T: Plain> Buffer<T> {
+impl<T: Wordwise> Buffer<T> {
     fn new(items: [T], kind: u32, name: str) -> Buffer<T>
         needs Gpu
     {
@@ -595,11 +595,6 @@ impl<T: Plain> Buffer<T> {
     {
         Buffer.new(items, STORAGE | VERTEX, name)
     }
-    pub fn uniform(value: T, name: str = "uniform") -> Buffer<T>
-        needs Gpu
-    {
-        Buffer.new([value], UNIFORM, name)
-    }
     @checked
     pub fn write(self, items: [T], at: usize = 0)
         needs Gpu
@@ -614,6 +609,20 @@ impl<T: Plain> Buffer<T> {
     {
         Gpu.write(self.handle, 0, [value].as_bytes())
     }
+    pub fn destroy(move self)
+        needs Gpu
+    {
+        let Buffer { handle, .. } = move self
+        Gpu.destroy(handle)
+    }
+}
+
+impl<T: Plain> Buffer<T> {
+    pub fn uniform(value: T, name: str = "uniform") -> Buffer<T>
+        needs Gpu
+    {
+        Buffer.new([value], UNIFORM, name)
+    }
     @checked
     pub fn read(self, mut into: [T], at: usize = 0)
         needs Gpu, Io, Alloc
@@ -624,12 +633,6 @@ impl<T: Plain> Buffer<T> {
         into.change_bytes(|mut bytes| Gpu.read(self.handle, from, mut bytes)?)?
     }
     pub fn binding(self) -> Binding from self { Binding { handle: self.handle, of: [] } }
-    pub fn destroy(move self)
-        needs Gpu
-    {
-        let Buffer { handle, .. } = move self
-        Gpu.destroy(handle)
-    }
 }
 
 impl Buffer<u32> {
@@ -1352,7 +1355,7 @@ impl ComputePass {
         self.what[CANVAS + 1] = what.canvas.place.first as u32
         Gpu.run(self.what, across, down)
     }
-    pub fn zero<T: Plain>(mut self, mut _buffer: Buffer<T>)
+    pub fn zero<T: Wordwise>(mut self, mut _buffer: Buffer<T>)
         needs Gpu
     {
         self.has_pipeline = false

@@ -5,7 +5,7 @@ use std.intrinsics.{
     ptr_cmp_bytes, ptr_eq_bytes, prefetch, ptr_cast, ptr_to_int, size_of, slice_from_raw, slice_ptr,
     zeroed
 }
-use std.mem.Plain
+use std.mem.{Plain, Wordwise}
 use std.memory.ready
 use std.num.Int
 use std.option.Option
@@ -288,7 +288,7 @@ impl<T> [T] {
     }
 }
 
-impl<T: Plain> [T] {
+impl<T: Wordwise> [T] {
     @inline
     pub fn as_bytes(self) -> [u8]
         ensures result.len == self.len * size_of<T>()
@@ -297,6 +297,9 @@ impl<T: Plain> [T] {
         assume count == self.len * size_of<T>()
         slice_from_raw<u8>(ptr_cast<T, u8>(slice_ptr(self)), count)
     }
+}
+
+impl<T: Plain> [T] {
     @inline
     pub fn change_bytes<R>(mut self, f: once fn(mut [u8]) -> R) -> R {
         f(mut mut_slice_from_raw<u8>(ptr_cast<T, u8>(slice_ptr(self)), self.len *% size_of<T>()))

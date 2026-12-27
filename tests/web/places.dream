@@ -1,0 +1,59 @@
+use gpu.web.{Buffer, Gpu, GpuError}
+use gpu.web.compute
+use std.shader
+use std.shader.At
+
+const LIGHTS: usize = 256
+
+struct LightAt {
+    at: u32
+    invariant at as usize < LIGHTS
+}
+
+@ordered
+struct Tile { count: u32, lights: [LightAt; 3] }
+
+@shader.kernel(64)
+fn sorted(at: At, mut here: Tile) {
+    here.count = at.index % 4
+    for k in 0u32..3 { here.lights[k as usize] = LightAt { at: (at.index * 7 + k * 5) % LIGHTS as u32 } }
+}
+
+@shader.kernel(64)
+fn lit(at: At, mut here: f32, all: [Tile], lights: [[f32; LIGHTS]]) {
+    let tile = all[at.index as usize]
+    for i in 0..tile.count.min(3) { here += lights[0][tile.lights[i as usize].at as usize] }
+}
+
+fn main()
+    needs Gpu, Io, Alloc, Out
+    fails GpuError
+{
+    Gpu.open()?
+    var bright = [0.0f32; LIGHTS]
+    for k in 0..LIGHTS { bright[k] = (k + 1) as f32 }
+    var lights = Buffer.storage([[0.0f32; LIGHTS]])
+    defer lights.destroy()
+    lights.write([bright])
+    let none = Tile { count: 3, lights: [LightAt { at: 0 }; 3] }
+    var tiles = Buffer.storage([none; 500])
+    defer tiles.destroy()
+    var seen = Buffer.storage([0.0f32; 500])
+    defer seen.destroy()
+    compute(|mut pass| {
+        pass.zero(mut tiles)
+        pass.run(lit.with(mut seen, tiles, lights))
+        pass.run(sorted.with(mut tiles))
+        pass.run(lit.with(mut seen, tiles, lights))
+    })
+    var got = [0.0f32; 500]
+    seen.read(mut got)?
+    var right = 0
+    for t in 0usize..500 {
+        var sum = 0.0f32
+        for k in 0..t % 4 { sum += bright[(t * 7 + k * 5) % LIGHTS] }
+        right += (got[t] == sum) as i32
+    }
+    Out.println("{right} of 500")
+    Out.println("found")
+}

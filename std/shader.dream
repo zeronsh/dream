@@ -6,7 +6,7 @@ use std.intrinsics.{
     str_from_bytes, trap_elsewhere, unreachable, zeroed
 }
 use std.macros.{Code, Item, MacroError, Param, Span, Tokens, Type}
-use std.mem.{Plain, dangling}
+use std.mem.{Plain, Wordwise, dangling}
 use std.memory.{aligned, inside, lasting, ready}
 use std.num.Num
 use std.rt.{panic, report}
@@ -188,7 +188,7 @@ impl Draws {
     }
     @inline
     @checked
-    pub fn put<T: Plain>(self, mesh: u32, seen: Scatter<T>, value: T)
+    pub fn put<T: Wordwise>(self, mesh: u32, seen: Scatter<T>, value: T)
         requires mesh < self.len()
     {
         let len = seen.len()
@@ -237,7 +237,7 @@ impl Seats {
     pub fn len(self) -> u32 { self.starts.len as u32 }
     @inline
     @checked
-    pub fn put<T: Plain>(self, cell: u32, out: Scatter<T>, value: T)
+    pub fn put<T: Wordwise>(self, cell: u32, out: Scatter<T>, value: T)
         requires cell < self.len()
     {
         let (first, len) = (self.starts[cell], out.len())
@@ -1655,7 +1655,7 @@ pub fn scattered<T>(room: Room<T>, len: u32) -> Scatter<T> from room {
     Scatter { places: Own { all: all_of(room, len) } }
 }
 
-impl<T: Plain> Scatter<T> {
+impl<T: Wordwise> Scatter<T> {
     pub fn into(mut values: [T]) -> Scatter<T> from values {
         Scatter { places: Own { all: slice_from_raw(slice_ptr(values), values.len) } }
     }
@@ -1970,17 +1970,17 @@ pub fn firsts_in<H: Started>(draws: H) -> Firsts { draws.firsts_on_card() }
 @internal
 pub fn picture_in<H: Shown>(shown: H) -> Place from shown { shown.picture_on_card() }
 
-impl<T: Plain> Held<T> for [T] {
+impl<T: Wordwise> Held<T> for [T] {
     fn read_on_card(self) -> Place { Place { holder: Program, items: self.as_bytes() } }
     fn count_on_card(self) -> usize { self.len }
 }
 
-impl<T: Plain, const N: usize> Held<T> for [T; N] {
+impl<T: Wordwise, const N: usize> Held<T> for [T; N] {
     fn read_on_card(self) -> Place { self[..].read_on_card() }
     fn count_on_card(self) -> usize { N }
 }
 
-impl<T: Plain> Held<T> for Vec<T> {
+impl<T: Wordwise> Held<T> for Vec<T> {
     fn read_on_card(self) -> Place { self[..].read_on_card() }
     fn count_on_card(self) -> usize { self.len }
 }

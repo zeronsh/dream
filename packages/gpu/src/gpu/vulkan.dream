@@ -7,7 +7,7 @@ use std.intrinsics.{
     addr_of, addr_of_mut, align_of, int_to_ptr, mut_slice_from_raw, on_android, on_windows, size_of,
     slice_from_raw, slice_ptr
 }
-use std.mem.{Plain, swap}
+use std.mem.{Plain, Wordwise, swap}
 use std.memory.agreed
 use std.time.Duration
 use std.alloc.in_heap
@@ -2901,7 +2901,7 @@ impl Gpu {
         is_made(self.core)
         Kernel { at, core: self.core, group: shaders.group }
     }
-    pub fn buffer<T: Plain>(self, items: [T]) -> Buffer<T>
+    pub fn buffer<T: Wordwise>(self, items: [T]) -> Buffer<T>
         needs Foreign
     {
         let buffer = self.room<T>(items.len)
@@ -2925,7 +2925,7 @@ impl Gpu {
             end
         }
     }
-    pub fn zeros<T: Plain>(self, count: usize) -> Buffer<T>
+    pub fn zeros<T: Wordwise>(self, count: usize) -> Buffer<T>
         needs Foreign
     {
         let buffer = self.room<T>(count)
@@ -2944,7 +2944,7 @@ impl Gpu {
         }
         buffer
     }
-    fn room<T: Plain>(self, count: usize) -> Buffer<T>
+    fn room<T: Wordwise>(self, count: usize) -> Buffer<T>
         needs Foreign
     {
         let bytes = max(count * size_of<T>() + 3 & ~3, 4)
@@ -2975,7 +2975,7 @@ impl Gpu {
         let seat = room.address()
         upload(self.core, block, Upload { block, buffer, from: start, bytes, to, seat })
     }
-    pub fn read<T: Plain>(self, buffer: Buffer<T>, mut into: [T])
+    pub fn read<T: Wordwise>(self, buffer: Buffer<T>, mut into: [T])
         needs Foreign
     {
         belongs(buffer.core, self.core)
@@ -2998,7 +2998,7 @@ impl Gpu {
         work.end().send()
         answer.take(mut into)
     }
-    pub fn write<T: Plain>(self, mut buffer: Buffer<T>, items: [T], at: usize = 0)
+    pub fn write<T: Wordwise>(self, mut buffer: Buffer<T>, items: [T], at: usize = 0)
         needs Foreign
     {
         belongs(buffer.core, self.core)
@@ -3193,7 +3193,7 @@ fn wait_until(c: usize, serial: u64)
     }
 }
 
-impl<T: Plain> Reading<T> {
+impl<T: Wordwise> Reading<T> {
     pub fn is_ready(self) -> bool
         needs Foreign
     {
@@ -4872,7 +4872,7 @@ impl Pass {
         if items.len * size_of<T>() == 0 { return }
         self.raw.set_buffer(at, self.commands.put(items), 0)
     }
-    pub fn give_buffer<T>(mut self, at: usize, buffer: Buffer<T>)
+    pub fn give_buffer<T: Plain>(mut self, at: usize, buffer: Buffer<T>)
         needs Foreign
     {
         check_place(at, PLACES)
@@ -5321,7 +5321,7 @@ impl Work {
         if items.len * size_of<T>() == 0 { return }
         self.raw.set_buffer(at, self.commands.put(items), 0)
     }
-    pub fn give_buffer<T>(mut self, at: usize, buffer: Buffer<T>)
+    pub fn give_buffer<T: Plain>(mut self, at: usize, buffer: Buffer<T>)
         needs Foreign
     {
         check_place(at, PLACES)
@@ -5404,7 +5404,7 @@ impl Work {
         bind(c, slot, mut self.given, true)
         calls_of(c).vkCmdDispatch.call((list, groups as u32, 1u32, 1u32))
     }
-    pub fn zero<T: Plain>(mut self, mut buffer: Buffer<T>)
+    pub fn zero<T: Wordwise>(mut self, mut buffer: Buffer<T>)
         needs Foreign
     {
         let (c, slot) = (self.commands.gpu.core, self.commands.slot)
@@ -5443,7 +5443,7 @@ impl Work {
             c.slots[self.commands.slot].tells |= 1 << BY_COPY as u32
         })
     }
-    pub fn read<T: Plain>(mut self, buffer: Buffer<T>) -> Reading<T>
+    pub fn read<T: Wordwise>(mut self, buffer: Buffer<T>) -> Reading<T>
         needs Foreign
     {
         let c = self.commands.gpu.core

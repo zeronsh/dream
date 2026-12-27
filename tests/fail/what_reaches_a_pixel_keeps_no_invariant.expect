@@ -1,0 +1,13 @@
+error[E0911]: this function runs on the graphics card, but a vertex passes on a `Turn`, and its `invariant` is not sure to hold between the vertices, or beside them: pass on the numbers, and build it from them after a check
+  --> tests/fail/what_reaches_a_pixel_keeps_no_invariant.dream:16:1
+   |
+16 | @shader.vertex
+   | ^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but a vertex passes on a `Lit`, and its `invariant` is not sure to hold between the vertices, or beside them: pass on the numbers, and build it from them after a check
+  --> tests/fail/what_reaches_a_pixel_keeps_no_invariant.dream:21:1
+   |
+21 | @shader.fragment
+   | ^^^^^^^^^^^^^^^^
+
+2 errors; `dream explain E0911` tells more

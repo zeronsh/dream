@@ -223,7 +223,10 @@ pub fn builtin(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> bool {
         return crate::owned::is_owned_in(p, env, ty);
     }
     if lang(sym::PLAIN) {
-        return plain(p, env, ty, 0).is_some();
+        return plain(p, env, ty, Bits::Any, 0).is_some();
+    }
+    if lang(sym::WORDWISE) {
+        return plain(p, env, ty, Bits::Kept, 0).is_some();
     }
     if lang(sym::IS) {
         return t.args.first().is_some_and(|is| normalize_in(p, env, ty) == normalize_in(p, env, *is));
@@ -240,7 +243,18 @@ pub fn is_plain(p: &Program, t: Ty) -> bool {
     is_plain_in(p, &[], t)
 }
 pub fn is_plain_in(p: &Program, env: &[Bound], t: Ty) -> bool {
-    plain(p, env, t, 0).is_some()
+    plain(p, env, t, Bits::Any, 0).is_some()
+}
+pub const WORDWISE_RULE: &str = "numbers are wordwise, and so are vectors and arrays of wordwise values and an `@ordered` struct of wordwise fields that leaves no gap between them; only a struct of one integer of at most 32 bits may have an `invariant`, one that compares it with constants and holds for 0; `std.mem.Loose<T>` stores a number without alignment";
+
+pub fn is_wordwise(p: &Program, t: Ty) -> bool {
+    plain(p, &[], t, Bits::Kept, 0).is_some()
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Bits {
+    Any,
+    Kept,
 }
 
 #[derive(Clone, Copy)]
@@ -250,14 +264,14 @@ struct Extent {
     known: bool,
 }
 
-fn plain(p: &Program, env: &[Bound], t: Ty, depth: u32) -> Option<Extent> {
+fn plain(p: &Program, env: &[Bound], t: Ty, bits: Bits, depth: u32) -> Option<Extent> {
     let exact = |size: u64| Some(Extent { size, align: size, known: true });
     match t.kind() {
         TyKind::Int(i) => exact(i.bits() as u64 / 8),
         TyKind::Float(f) => exact(if f == FloatTy::F32 { 4 } else { 8 }),
-        TyKind::Simd(x, _) => plain(p, env, x, depth).map(|_| Extent { size: 0, align: 1, known: false }),
+        TyKind::Simd(x, _) => plain(p, env, x, bits, depth).map(|_| Extent { size: 0, align: 1, known: false }),
         TyKind::Array(x, n) => {
-            let x = plain(p, env, x, depth)?;
+            let x = plain(p, env, x, bits, depth)?;
             Some(match n.kind() {
                 TyKind::ConstInt(n) => Extent { size: x.size * n as u64, ..x },
                 _ => Extent { known: false, ..x },
@@ -267,17 +281,17 @@ fn plain(p: &Program, env: &[Bound], t: Ty, depth: u32) -> Option<Extent> {
             let a = p.adts.get(&d)?;
             let fields = &a.variants.first()?.fields;
             if p.lang.items.get(&sym::LOOSE) == Some(&d) {
-                return plain(p, env, args[0], depth + 1).map(|x| Extent { align: 1, ..x });
+                return plain(p, env, args[0], Bits::Any, depth + 1).map(|x| Extent { align: 1, ..x });
             }
-            if a.linear || a.is_enum || a.invariant.is_some() || p.defs[d].sealed || !a.ordered && fields.len() > 1 {
+            if a.linear || a.is_enum || a.invariant.is_some() && !(bits == Bits::Kept && a.zero_keeps) || p.defs[d].sealed || !a.ordered && fields.len() > 1 {
                 return None;
             }
-            let all = joined(fields.iter().map(|f| plain(p, env, f.ty.subst(args), depth + 1)))?;
+            let all = joined(fields.iter().map(|f| plain(p, env, f.ty.subst(args), bits, depth + 1)))?;
             let align = all.align.max(a.align as u64);
             (a.align == 1 || all.known && all.size.is_multiple_of(align)).then_some(Extent { align, ..all })
         }
         TyKind::Param(..) | TyKind::Assoc { .. } => {
-            let of = *p.lang.items.get(&sym::PLAIN)?;
+            let of = *p.lang.items.get(&if bits == Bits::Any { sym::PLAIN } else { sym::WORDWISE })?;
             in_env(p, env, t, TraitRef { def: of, args: &[] }).then_some(Extent { size: 0, align: 1, known: false })
         }
         _ => None,

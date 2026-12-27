@@ -1,0 +1,143 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Group, Scatter}
+use gpu.vulkan.Gpu
+
+const LIGHTS: usize = 256
+const MANY: usize = 7
+const TILES: usize = 1024
+
+struct LightAt {
+    at: u32
+    invariant at as usize < LIGHTS
+}
+
+struct Hue {
+    at: u8
+    invariant at < 5
+}
+
+@ordered
+struct Tile { count: u32, lights: [LightAt; MANY], hues: [Hue; 4] }
+
+fn is_near(tile: u32, light: u32) -> bool { (tile * 7 + light * 13) % 61 == 0 }
+
+@shader.kernel(64)
+fn sorted(at: At, mut here: Tile) {
+    var count = 0u32
+    for k in 0..LIGHTS as u32 {
+        if !is_near(at.index, k) { continue }
+        if count as usize == MANY { break }
+        here.lights[count as usize] = LightAt { at: k }
+        count += 1
+    }
+    here.count = count
+    for k in 0u32..4 { here.hues[k as usize] = Hue { at: ((at.index + k) % 5) as u8 } }
+}
+
+@shader.kernel(64)
+fn spread(group: Group<64>, from: [u32], out: Scatter<LightAt>) {
+    group.run(|lane| {
+        let k = from[lane.run as usize]
+        if k < LIGHTS as u32 { out.put(lane.run, LightAt { at: k }) }
+    })
+}
+
+@shader.kernel(64)
+fn lit(at: At, mut here: f32, all: [Tile], lights: [[f32; LIGHTS]], hues: [[f32; 5]]) {
+    let tile = all[at.index as usize]
+    var sum = 0.0f32
+    for i in 0..tile.count.min(MANY as u32) {
+        sum += lights[0][tile.lights[i as usize].at as usize]
+    }
+    here = sum * hues[0][tile.hues[(at.index % 4) as usize].at as usize]
+}
+
+@shader.kernel(64)
+fn taken(at: At, mut here: f32, all: [LightAt], lights: [[f32; LIGHTS]]) {
+    here = lights[0][all[at.index as usize].at as usize]
+}
+
+fn sorted_here(tile: u32) -> Tile {
+    let none = LightAt { at: 0 }
+    var made = Tile { count: 0, lights: [none; MANY], hues: [Hue { at: 0 }; 4] }
+    for k in 0..LIGHTS as u32 {
+        if made.count as usize < MANY && is_near(tile, k) {
+            made.lights[made.count as usize] = LightAt { at: k }
+            made.count += 1
+        }
+    }
+    for k in 0u32..4 { made.hues[k as usize] = Hue { at: ((tile + k) % 5) as u8 } }
+    made
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    var bright = [0.0f32; LIGHTS]
+    for k in 0..LIGHTS { bright[k] = (k + 1) as f32 }
+    let hue = [1.0f32, 2.0, 3.0, 4.0, 5.0]
+    let lights = gpu.buffer([bright])
+    defer lights.close()
+    let hues = gpu.buffer([hue])
+    defer hues.close()
+    var tiles = gpu.zeros<Tile>(TILES)
+    defer tiles.close()
+    var seen = gpu.zeros<f32>(TILES)
+    defer seen.close()
+
+    var got = [9.0f32; TILES]
+    gpu.run(lit.with(mut seen, tiles, lights, hues))
+    gpu.read(seen, mut got)
+    Out.println("never written: {got.iter().all(|x| x == 0.0)}")
+
+    gpu.run(sorted.with(mut tiles))
+    gpu.run(lit.with(mut seen, tiles, lights, hues))
+    gpu.read(seen, mut got)
+    let blank = Tile { count: 0, lights: [LightAt { at: 0 }; MANY], hues: [Hue { at: 0 }; 4] }
+    var back = [blank; TILES]
+    gpu.read(tiles, mut back)
+    var (same, right) = (0, 0)
+    for t in 0..TILES {
+        let own = sorted_here(t as u32)
+        let there = back[t]
+        var is_same = own.count == there.count
+        for i in 0..MANY { is_same = is_same && own.lights[i].at == there.lights[i].at }
+        for i in 0usize..4 { is_same = is_same && own.hues[i].at == there.hues[i].at }
+        same += is_same as i32
+        var sum = 0.0f32
+        for i in 0..own.count.min(MANY as u32) {
+            sum += bright[own.lights[i as usize].at as usize]
+        }
+        right += (sum * hue[own.hues[t % 4].at as usize] == got[t]) as i32
+    }
+    Out.println("sorted on the card: {same} of {TILES}, lit: {right}")
+
+    let numbers: Vec<u32> = (0u32..1024).map(|k| k * 37 % 600).collect()
+    let from = gpu.buffer(numbers)
+    defer from.close()
+    var places = gpu.buffer([LightAt { at: 255 }; TILES])
+    defer places.close()
+    gpu.write(mut places, [LightAt { at: 7 }; 3], 5)
+    gpu.run(spread.times(TILES, from, mut places))
+    gpu.run(taken.with(mut seen, places, lights))
+    gpu.read(seen, mut got)
+    var kept = 0
+    for i in 0..TILES {
+        let first = if i >= 5 && i < 8 { 7u32 } else { 255 }
+        let at = if numbers[i] < LIGHTS as u32 { numbers[i] } else { first }
+        kept += (got[i] == bright[at as usize]) as i32
+    }
+    Out.println("spread: {kept} of {TILES}")
+
+    let none = gpu.buffer<[f32; LIGHTS]>([])
+    defer none.close()
+    gpu.run(taken.with(mut seen, places, none))
+    gpu.read(seen, mut got)
+    Out.println("read past the end")
+}

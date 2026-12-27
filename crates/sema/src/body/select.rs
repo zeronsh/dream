@@ -377,6 +377,7 @@ impl<'a> Fcx<'a> {
             }
             TyKind::Adt(..) if t.def == self.cx.lang.copy => d.note("a type is copyable when all its parts are"),
             _ if self.cx.p.lang.items.get(&sym::PLAIN) == Some(&t.def) => d.note(resolve::PLAIN_RULE),
+            _ if self.cx.p.lang.items.get(&sym::WORDWISE) == Some(&t.def) => d.note(resolve::WORDWISE_RULE),
             TyKind::Adt(a, _) => d.note(format!("write `impl {shown} for {}`", self.cx.name(a))),
             _ => d,
         };
