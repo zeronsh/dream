@@ -65,6 +65,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.check_requirements(def, args, &mut ops);
                 }
                 let r = match self.watched_allocation(service, method, ops, l, dst) {
+                    Err(ops) if let Some(def) = self.drops_what_loses(e, method, l) => self.call_def(def, targs, ops, l, dst, on_fail),
                     Ok(r) => r,
                     Err(ops) => self.call_handler(Some(e), node, method, targs, ops, l, dst, on_fail),
                 };
@@ -84,6 +85,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         self.lent.truncate(lent);
         self.give_back_loose(e, loose, r, l, dst)
+    }
+    fn drops_what_loses(&mut self, e: ExprId, method: DefId, l: Lay) -> Option<DefId> {
+        let lang = self.cx.lang;
+        let to = [(lang.io_race, lang.race_and_drop), (lang.io_both, lang.both_or_drop), (lang.io_race_each, lang.race_each_and_drop)].into_iter().find(|x| x.0 == method)?.1;
+        (to.is_some() && self.frees_here() && self.cx.owns_in_place(l.ty) && !self.is_seen_by_a_pointer(e) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.hands_ours_out(e))).then_some(to)
     }
     fn type_arguments(&mut self, def: DefId, args: Tys) -> Tys {
         let args = self.mono_list(args);

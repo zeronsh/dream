@@ -2594,6 +2594,7 @@ pub service Io {
         if by_cores() { return Instant { nanos: cores.rough_clock() } }
         Instant { nanos: work_on(active_loop(), |mut s| s.soon()) }
     }
+    @lang("Io.both")
     @overlapping
     fn both<A, B, E, F>(a: once fn() -> A fails E, b: once fn() -> B fails F) -> (A, B)
         fails E, F
@@ -2629,6 +2630,7 @@ pub service Io {
             (Err(e), Err(f)) => { if interrupted { fail e } else { fail f } }
         }
     }
+    @lang("Io.race")
     @overlapping
     fn race<T, E, F>(a: once fn() -> T fails E, b: once fn() -> T fails F) -> T
         fails E, F
@@ -2665,6 +2667,7 @@ pub service Io {
         if is_second { return second? }
         slot.load().unwrap()?
     }
+    @lang("Io.race_each")
     @overlapping
     fn race_each<T, U, E>(items: [T], body: fn(T) -> U fails E) -> U
         requires items.len > 0

@@ -1,5 +1,8 @@
 use std.memory.lent
-use std.intrinsics.{addr_of, align_of, call_code, dispose, fn_addr, int_to_ptr, size_of, stack_need}
+use std.task.Cancelled
+use std.intrinsics.{
+    addr_of, align_of, call_code, dispose, fn_addr, int_to_ptr, size_of, slice_ptr, stack_need
+}
 
 const ENV_BYTES: usize = 32
 const HEAD_BYTES: usize = 64
@@ -94,3 +97,80 @@ pub fn need_with_kept(need: usize, first: usize) -> usize {
     }
     most
 }
+
+enum Side {
+    First
+    Second
+}
+
+@lang("race_and_drop")
+@internal
+@overlapping
+pub fn race_and_drop<T, E, F>(a: once fn() -> T fails E, b: once fn() -> T fails F) -> T
+    needs Io, Alloc
+    fails E, F
+{
+    var first: Option<Result<T, E>> = None
+    var second: Option<Result<T, F>> = None
+    let faster = Io.race(|| { first = Some(try a()); First }, || { second = Some(try b()); Second })
+    match faster {
+        First => (move first).unwrap()?
+        Second => (move second).unwrap()?
+    }
+}
+
+@lang("both_or_drop")
+@internal
+@overlapping
+pub fn both_or_drop<A, B, E, F>(a: once fn() -> A fails E, b: once fn() -> B fails F) -> (A, B)
+    needs Io, Alloc
+    fails E, F
+{
+    var first: Option<Result<A, E>> = None
+    var second: Option<Result<B, F>> = None
+    let done = try Io.both(
+        || {
+            first = Some(try a())
+            if first is Some(Err(_)) { fail First }
+        },
+        || {
+            second = Some(try b())
+            if second is Some(Err(_)) { fail Second }
+        }
+    )
+    if done is Err(Second) {
+        let y = (move second).unwrap()?
+        return ((move first).unwrap()?, move y)
+    }
+    let x = (move first).unwrap()?
+    (move x, (move second).unwrap()?)
+}
+
+@lang("race_each_and_drop")
+@internal
+@raw
+@overlapping
+pub fn race_each_and_drop<T, U, E>(items: [T], body: fn(T) -> U fails E) -> U
+    needs Io, Alloc
+    requires items.len > 0
+    fails E, Cancelled
+{
+    var turns: Vec<usize> = [0]
+    for i in 1..items.len { turns.push(i) }
+    var found: Vec<Option<Result<U, E>>> = Vec.with_capacity(items.len)
+    for _ in 0..items.len { found.push(None) }
+    let (at, count) = (slice_ptr(found), found.len)
+    let faster = try Io.race_each(turns, |i| {
+        if i < count { at.add(i).store(Some(try body(items[i]))) }
+        i
+    })
+    let mine = if faster is Ok(k) { found[k].take() } else { None }
+    drops(move found)
+    drops(move turns)
+    _ = faster?
+    mine.unwrap()?
+}
+
+fn drops<T>(move all: Vec<T>)
+    needs Alloc
+{}

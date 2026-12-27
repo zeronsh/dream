@@ -229,6 +229,9 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Propagate { call, map } => {
                 let (ok, err) = self.fallible(call);
+                if self.homes.is_some() && self.reach {
+                    self.note_tried(call, ok.home);
+                }
                 self.check_map(map, x.span);
                 let returns = std::mem::replace(&mut self.reach, self.raised);
                 self.may_leave(ok, err, e, true);
@@ -250,6 +253,9 @@ impl<'a> Checker<'a> {
             ExprKind::ToResult(v) => {
                 self.check_errors_are_here(v, "try", x.span);
                 let (ok, err) = self.fallible(v);
+                if self.homes.is_some() && self.reach {
+                    self.note_tried(v, ok.home);
+                }
                 self.reach = self.raised;
                 self.join(ok, err)
             }

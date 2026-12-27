@@ -97,9 +97,39 @@ class Received:
             f'Io.scope |mut inner| {{\nfor _ in 0..2usize {{ inner.spawn || {{ Io.yield()?\nwhile {c}.receive()? is Some({v}) {{\n{u}\n}} }} }}\n}}?',
         ])
 
+    def side(self, c, may_fail):
+        r = self.r
+        value = r.choice([f'{self.make}(k + {r.randint(1, 9)})', f'{self.make}(k + {r.randint(1, 9)})', f'({c}.receive() else {{ None }}) else {{ {self.make}(k) }}', f'passes({self.make}(k))'])
+        before = r.choice(['', '', 'Io.yield()?\n', 'Io.sleep(millis(1))?\n']) if may_fail else r.choice(['', '', 'Io.yield() else {}\n', 'Io.sleep(millis(1)) else {}\n'])
+        fails = f'if noise(3) == 0 {{ fail Cancelled {{}} }}\n' if may_fail else ''
+        x = self.name('x')
+        return '|| {\n' + r.choice([before + fails + value, fails + before + value, f'let {x} = {value}\n{before}{fails}{x}']) + '\n}'
+
+    def raced(self, c):
+        r, look, v = self.r, self.look, self.name('v')
+        may_fail = r.random() < .6
+        a, b = self.side(c, may_fail), self.side(c, r.random() < .5 and may_fail)
+        whole = r.choice([f'Io.race({a}, {b})', f'Io.race({a}, {b})', f'Io.both({a}, {b})', f'Io.both({a}, {b})', f'Io.race_each([1usize, 2, 3], |i| {{ if i == noise(4) {{ Io.sleep(millis(1))? }}\nif noise(5) == 0 {{ fail Cancelled {{}} }}\n{self.make}(k + i) }})'])
+        fails = 'race_each' in whole or '?' in whole or 'fail ' in whole
+        is_pair = whole.startswith('Io.both')
+        use = f'_ = {look}({v}.0) + {look}({v}.1)' if is_pair else f'_ = {look}({v})'
+        parts = f'let (a{v}, b{v}) = WHOLE\n_ = {look}(a{v}) + {look}(b{v})' if is_pair else f'let {v} = WHOLE\n_ = eats(move {v})'
+        if not fails:
+            return r.choice([f'let {v} = {whole}\n{use}', parts.replace('WHOLE', whole)])
+        return r.choice([
+            f'let {v} = {whole}?\n{use}',
+            parts.replace('WHOLE', whole + '?'),
+            parts.replace('WHOLE', whole + ' else { return }'),
+            f'if (try {whole}) is Ok({v}) {{ {use} }}',
+            f'let o{v} = try {whole}\n{self.pause()}if o{v} is Ok({v}) {{ {use} }}',
+            f'_ = try {whole}',
+        ])
+
     def some(self, c):
         r, look = self.r, self.look
         v, t = self.name('v'), self.name('t')
+        if r.random() < .5:
+            return self.raced(c)
         return r.choice([
             f'if {c}.receive()? is Some({v}) {{ _ = other_sum.add({look}({v})) }}',
             f'for _ in 0..2usize {{ let {v} = {c}.receive()? else {{ return }}\nif {look}({v}) % 3 == 0 {{ return }}\n_ = other_sum.add({look}({v})) }}',
@@ -114,7 +144,8 @@ class Received:
 
     def program(self):
         r = self.r
-        self.type, make, self.look = r.choice(TYPES)
+        self.type, self.make, self.look = r.choice(TYPES)
+        make = self.make
         size, count, room = r.choice([1, 2, 3]), r.randint(3, 9), r.choice([1, 2, 4])
         form = r.choice(['scope', 'scope', 'scope', 'spawned', 'early', 'early', 'locks', 'fails', 'desk', 'thread', 'chain'])
         send = f'for i in 0..{count}usize {{ let v = {make}(i + k)\nwant.add(MADE) else {{}}\n{r.choice(["", "", "Io.yield()?" + chr(10)])}c.send(move v) else {{}} }}'.replace('want.add(MADE) else {}', f'_ = want.add({self.look}(v))')

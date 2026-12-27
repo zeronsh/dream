@@ -444,6 +444,9 @@ overlapping std.task.Io.race by std/task.dream
 overlapping std.task.Io.race_each by std/task.dream
 overlapping std.task.Io.spawn by std/task.dream
 overlapping std.task.Tasks<E>.spawn by std/task.dream
+overlapping std.until.both_or_drop by tests/heaps/what_loses_a_race.dream
+overlapping std.until.race_and_drop by tests/heaps/what_loses_a_race.dream
+overlapping std.until.race_each_and_drop by tests/heaps/what_loses_a_race.dream
 parallel std.bare.Lines.on by tests/bare/handlers.dream, tests/fail/on_x86_64-none/handlers.dream
 parallel std.shader.Group<N>.all by tests/foreign/linux/groups_that_vote.dream
 parallel std.shader.Group<N>.any by tests/foreign/linux/groups_that_vote.dream

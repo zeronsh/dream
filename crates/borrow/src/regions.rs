@@ -135,6 +135,7 @@ pub struct Homes {
     unnamed: FxHashMap<u32, Option<Whose>>,
     blank: BitSet,
     caught: FxHashMap<u32, (Ty, bool)>,
+    tried: FxHashMap<u32, bool>,
     given_up: Vec<(ExprId, LocalId)>,
     absent: Vec<(ClosureId, LocalId)>,
     later: BitSet,
@@ -305,6 +306,9 @@ impl Homes {
     pub fn may_lend_the_alloc(&self, call: ExprId) -> bool {
         self.lending.contains(call.0 as usize) && !self.keeping.contains(call.0 as usize)
     }
+    pub fn hands_ours_out(&self, call: ExprId) -> bool {
+        self.is_ours(call) || self.tried.get(&call.0) == Some(&true)
+    }
     pub fn is_ours(&self, e: ExprId) -> bool {
         self.made.contains(e.0 as usize) && !self.foreign.contains(e.0 as usize)
     }
@@ -333,6 +337,10 @@ impl Checker<'_> {
         if !ours {
             homes.foreign.insert(e.0 as usize);
         }
+    }
+    pub fn note_tried(&mut self, call: ExprId, home: Set) {
+        let ours = self.is_home(home);
+        *self.homes.as_mut().unwrap().tried.entry(call.0).or_insert(ours) &= ours;
     }
     pub fn note_caught(&mut self, call: ExprId, what: Ty, home: Set) {
         let ours = self.is_home(home);

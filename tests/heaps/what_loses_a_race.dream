@@ -1,0 +1,123 @@
+use std.time.millis
+
+enum Stop { Early }
+
+fn text(i: usize) -> String
+    needs Alloc
+{
+    "{i} of a text"
+}
+
+fn both_long(i: usize) -> usize
+    needs Alloc, Io
+    fails Stop
+{
+    let (a, b) = Io.both(|| { if i % 3 == 0 { fail Stop.Early }; text(i) }, || {
+        if i % 4 == 0 { fail Stop.Early };
+        [text(i), text(i)]
+    })?
+    a.len + b[0].len + b[1].len
+}
+
+test "both sides have one: race_and_drop" {
+    provide Alloc = Heap {}
+    for i in 0..20usize {
+        let s = Io.race(|| text(i), || text(i + 100))
+        expect s.len > 5
+    }
+}
+
+test "what a race took out of a channel" {
+    provide Alloc = Heap {}
+    let c = Channel<String>.new(8)
+    for i in 0..8usize { c.send(text(i)) else {} }
+    for _ in 0..4usize {
+        let s = Io.race(
+            || { Io.yield() else {}; c.receive() else { None } },
+            || c.receive() else { None }
+        )
+        expect s is Some(_)
+    }
+}
+
+test "one of both fails, with a try: both_or_drop" {
+    provide Alloc = Heap {}
+    for i in 0..20usize {
+        let r = try Io.both(|| { if i % 3 == 0 { fail Stop.Early }; text(i) }, || {
+            if i % 4 == 0 { fail Stop.Early };
+            [text(i), text(i)]
+        })
+        expect (r is Ok(_)) == (i % 3 != 0 && i % 4 != 0)
+    }
+}
+
+test "one of both fails, and it is passed on, caught, or left" {
+    provide Alloc = Heap {}
+    for i in 0..20usize {
+        let is_whole = i % 3 != 0 && i % 4 != 0
+        expect (try both_long(i) is Ok(_)) == is_whole
+        let n = Io.both(|| text(i).len + i, || {
+            if i % 4 == 0 { fail Stop.Early };
+            [text(i), text(i)]
+        }) catch { _ => (0, ["".to_string(), "".to_string()]) }
+        expect (n.1[1].len > 0) == (i % 4 != 0)
+        let (a, b) = Io.both(|| { if i % 3 == 0 { fail Stop.Early }; text(i) }, || text(i)) else {
+            continue
+        }
+        expect a == b
+    }
+}
+
+test "the later one of both fails" {
+    provide Alloc = Heap {}
+    for i in 0..6usize {
+        let r = try Io.both(|| [text(i), text(i)], || {
+            Io.sleep(millis(1))?;
+            if i < 9 { fail Stop.Early };
+            text(i)
+        })
+        expect r is Err(_)
+        let q = try Io.both(
+            || { Io.sleep(millis(1))?; if i < 9 { fail Stop.Early }; text(i) },
+            || [text(i), text(i)]
+        )
+        expect q is Err(_)
+    }
+}
+
+test "one of a race fails" {
+    provide Alloc = Heap {}
+    for i in 0..20usize {
+        let r = try Io.race(|| { if i % 2 == 0 { fail Stop.Early }; text(i) }, || text(i + 50))
+        if r is Ok(s) { expect s.len > 5 }
+    }
+}
+
+test "race each: race_each_and_drop" {
+    provide Alloc = Heap {}
+    for i in 0..20usize {
+        let s = Io.race_each([1usize, 2, 3, 4], |k| {
+            if k > 2 { _ = try Io.sleep(millis(1)) }
+            text(k + i)
+        }) else { "".to_string() }
+        expect s.len > 5
+    }
+}
+
+test "within a time" {
+    provide Alloc = Heap {}
+    let s = Io.within(millis(100), || text(3)) else { None }
+    expect s is Some(_)
+    let late = Io.within(millis(1), || { Io.sleep(millis(20)) else {}; text(4) }) else { None }
+    expect late is None || late is Some(_)
+}
+
+test "texts that belong to others are not given back" {
+    provide Alloc = Heap {}
+    let (a, b) = (text(1), text(2))
+    for _ in 0..5usize {
+        let s = Io.race(|| a.as_str(), || b.as_str())
+        expect s.len == 11
+    }
+    expect a == "1 of a text" && b == "2 of a text"
+}
