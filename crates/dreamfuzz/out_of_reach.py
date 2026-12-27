@@ -7,7 +7,12 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-SPOILS = "        if class < SIZE_CLASSES { ptr_set(p, SPOILED, size) }\n"
+SPOILS = [
+    ("Heap.free", r"        if class == 0 \{ return \}\n(?=        if class >= SIZE_CLASSES \{ return self\.free_large\(p\) \})", "        ptr_set(p, SPOILED, size)\n"),
+    ("Heap.grow", r"        q\.copy_from\(p, old\)\n(?=        if class != 0 \{ self\.give_block\(class, p\) \})", "        ptr_set(p, SPOILED, old)\n"),
+    ("SharedArena.give", r"        if is_apart\(size, align\) \{ return self\.give_apart\(p, align\) \}\n        if size == 0 \{ return \}\n(?=        let me = )", "        ptr_set(p, SPOILED, size)\n"),
+    ("grow_large", r"            q\.copy_from\(p, old\)\n(?=            self\.free_large\(p\))", "            ptr_set(p, SPOILED, old)\n"),
+]
 GIVES_BACK = ["keep_chunk", "give_chunk", "share_chunk"]
 GUARD = "    if !on_bare() {\n        sys.guard(chunk, bytes)\n        return\n    }\n"
 
@@ -20,10 +25,11 @@ def std_out_of_reach(into):
         text, n = re.subn(rf"(\nfn {name}\(chunk: usize, bytes: usize[^{{]*\n\{{\n)", lambda m: m[1] + GUARD, text)
         if n != 1:
             sys.exit(f"std/alloc.dream has no `{name}` of the kind this program changes")
-    text, n = re.subn(r"\n        if class == 0 \{ return \}\n(?=        if class >= SIZE_CLASSES \{\n            let chunk = large_at)", lambda m: m[0] + SPOILS, text)
-    if n != 1:
-        sys.exit("std/alloc.dream has no `Heap.free` of the kind this program changes")
-    path.write_text(text)
+    for name, before, spoils in SPOILS:
+        text, n = re.subn(before, lambda m: m[0] + spoils, text)
+        if n != 1:
+            sys.exit(f"std/alloc.dream has no `{name}` of the kind this program changes")
+    path.write_bytes(text.encode())
 
 
 def main():

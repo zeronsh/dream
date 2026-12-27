@@ -59,9 +59,17 @@ fn packages_of_many_modules_give_what_their_model_gives() {
 }
 
 fn model(name: &str, programs: usize) {
-    let folder = std::env::temp_dir().join(format!("dream-{name}-{}", std::process::id()));
+    checked(name, programs, false);
+}
+
+fn checked(name: &str, programs: usize, out_of_reach: bool) {
+    let folder = std::env::temp_dir().join(format!("dream-{name}-{out_of_reach}-{}", std::process::id()));
     let mut python = python();
-    python.arg(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz")).join(name).with_extension("py"));
+    let tools = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz"));
+    if out_of_reach {
+        python.arg(tools.join("out_of_reach.py")).arg(if cfg!(windows) { "python" } else { "python3" });
+    }
+    python.arg(tools.join(name).with_extension("py"));
     python.arg(number("DREAM_FUZZ_FROM", 1).to_string()).arg(number("DREAM_FUZZ", programs).to_string());
     python.env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", &folder);
     run(python, "a program differs from its model");
@@ -96,4 +104,9 @@ fn closures_that_take_and_fill_again_give_what_their_model_gives() {
 #[test]
 fn what_patterns_ignore_goes_back() {
     model("ignored", 8);
+}
+
+#[test]
+fn what_was_given_back_is_not_read_again() {
+    checked("refilled", 4, true);
 }
