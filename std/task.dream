@@ -31,6 +31,7 @@ use std.sync.{Atomic, Confined, OfTasks, end_turn, take_turn}
 use std.sys
 use std.thread.has_started_others
 use std.time.{Duration, Instant, millis, seconds}
+use std.until.{give_back_kept, joined_kept}
 use std.wasm
 use std.windows.{
     Clock, MOST_ARRIVALS, is_bell_at, new_packet, open_port, operation_at, tie_to_port, untie,
@@ -2753,6 +2754,7 @@ pub service Io {
         if outcome is Err(_) { cancel_group(g) }
         finish_group(g)
         leave_scope(depth)
+        give_back_kept(tasks.kept)
         if !body_failed && slot.load() is Some(e) { fail e }
         match move outcome {
             Ok(x) => move x
@@ -2850,9 +2852,12 @@ pub linear struct Task<T, E> {
     invariant fiber != 0 && lasting(fiber_at(fiber), 1)
 }
 
+@lang("Tasks")
 @sealed
 pub struct Tasks<E> {
     at: [usize; 1]
+    own: usize = 0
+    kept: usize = 0
     group: ptr<Group>
     problem: ptr<Option<E>>
     owner: usize
@@ -2874,6 +2879,7 @@ impl<E> Tasks<E> {
             borrows: []
         }
     }
+    @lang("Tasks.spawn")
     @overlapping
     @keeps
     pub fn spawn(mut self, body: once fn() fails E) {
@@ -2881,6 +2887,7 @@ impl<E> Tasks<E> {
             panic("the tasks of a scope cannot be moved to another scope")
         }
         let given = addr_of(body)
+        let held = Laden { body: given.load(), kept: self.own }
         if on_cores() {
             if waits_elsewhere(body) {
                 if moves() {
@@ -2903,12 +2910,15 @@ impl<E> Tasks<E> {
             }
             let group = self.group.address()
             cores.spawn_in(group, addr_of(run), fn_addr(run), stack_need(run), given, self.at[0])
+            self.kept = joined_kept(held.kept, self.kept)
+            self.own = 0
             return
         }
         let run = || {
-            let mine = own_copy(given).load()
+            let Laden { body: work, kept } = own_copy(addr_of(held)).load()
             let shared = int_to_ptr<Tasks<E>>(int_to_ptr<usize>(outcome_here()).add(3).load())
-            let outcome = try mine()
+            let outcome = try work()
+            if kept != 0 { give_back_kept(kept) }
             if outcome is Err(_) { note(shared.address(), true) }
             if outcome.err() is Some(e) && shared.peek().problem.peek() is None {
                 shared.peek().problem.store(Some(move e))
@@ -2921,12 +2931,15 @@ impl<E> Tasks<E> {
             fn_addr(run),
             addr_of(run).address(),
             stack_need(run),
-            given.address(),
-            size_at(given),
+            addr_of(held).address(),
+            size_at(addr_of(held)),
             self.at[0]
         )
+        self.own = 0
     }
 }
+
+struct Laden<F> { body: F, kept: usize }
 
 enum Manner {
     Usual

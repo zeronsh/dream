@@ -1,3 +1,4 @@
+use crate::unseen::bodies_of;
 use crate::flow::{self, Flows};
 use dream_thir::reads::tracked;
 use dream_thir::*;
@@ -97,7 +98,21 @@ impl Walk<'_> {
 pub enum Later {
     No,
     InTheResult,
+    WithAScope,
     Yes,
+}
+
+impl Later {
+    pub fn may_be(self) -> bool {
+        matches!(self, Later::Yes | Later::WithAScope)
+    }
+    pub fn or(self, other: Later) -> Later {
+        match (self, other) {
+            (Later::No, x) | (x, Later::No) => x,
+            (a, b) if a == b => a,
+            _ => Later::Yes,
+        }
+    }
 }
 
 impl Flows<'_> {
@@ -166,19 +181,24 @@ impl Flows<'_> {
     pub fn when_over(&self, p: &Program, def: DefId, param: usize) -> Later {
         let of = p.sig(def);
         let is_in_the_result = of.generator.is_some() || of.ret.has(flags::OPAQUE);
+        let mut with_a_scope = false;
         let mut open = vec![def];
         let mut next = 0;
         while let Some(d) = open.get(next).copied() {
             next += 1;
+            if starts_in_a_scope(p, d) {
+                with_a_scope = true;
+                continue;
+            }
             let s = p.sig(d);
             let parent = p.defs[d].parent;
-            let is_dispatched = p.traits.contains_key(&parent) && !p.is_std(d) || p.services.contains_key(&parent);
+            let is_only_said = p.traits.contains_key(&parent) && self.bodies.body(d).is_none();
             let is_ended = p.is_std(d) || declared(p, d) == Callbacks::IN_TURN;
             let hands_out = d != def && (s.generator.is_some() || s.ret.has(flags::OPAQUE));
-            if !is_ended || s.keeps || s.c.is_some() || hands_out || p.defs[d].raw || is_dispatched {
+            if !is_ended || s.keeps || s.c.is_some() || hands_out || p.defs[d].raw || p.services.contains_key(&parent) {
                 return Later::Yes;
             }
-            if p.is_std(d) {
+            if p.is_std(d) || is_only_said {
                 continue;
             }
             let Some(b) = self.bodies.body(d).filter(|_| !p.is_trusted(d)) else { return Later::Yes };
@@ -195,6 +215,7 @@ impl Flows<'_> {
         };
         match is_shown {
             true => Later::Yes,
+            false if with_a_scope => if is_in_the_result { Later::Yes } else { Later::WithAScope },
             false if is_in_the_result => Later::InTheResult,
             false => Later::No,
         }
@@ -204,8 +225,9 @@ impl Flows<'_> {
         let is_callback = |k: u32| flow::callback_type(Ty::param(k, sig.generics.params[k as usize].name), &sig.generics).is_some();
         for x in b.exprs.raw.iter() {
             let (args, to) = match x.kind {
-                ExprKind::Call { callee: Callee::Fn { def, args }, .. } | ExprKind::FnItem(def, args) => (args, Some(def)),
-                ExprKind::Call { callee: Callee::Trait { args, .. } | Callee::Service { args, .. }, .. } => (args, None),
+                ExprKind::Call { callee: Callee::Fn { def, args }, .. } | ExprKind::FnItem(def, args) => (args, bodies_behind(p, def, args)),
+                ExprKind::Call { callee: Callee::Trait { method, self_ty, args }, .. } if !p.sig(method).keeps => (args, bodies_of(p, method, Some(self_ty))),
+                ExprKind::Call { callee: Callee::Trait { args, .. } | Callee::Service { args, .. }, .. } => (args, vec![]),
                 _ => continue,
             };
             let mut own = vec![];
@@ -213,9 +235,13 @@ impl Flows<'_> {
             if !own.into_iter().any(is_callback) {
                 continue;
             }
-            let Some(to) = to else { return false };
-            if !open.contains(&to) {
-                open.push(to);
+            if to.is_empty() {
+                return false;
+            }
+            for to in to {
+                if !open.contains(&to) {
+                    open.push(to);
+                }
             }
         }
         true
@@ -266,6 +292,18 @@ impl Flows<'_> {
     }
 }
 
+pub fn bodies_behind(p: &Program, def: DefId, args: Tys) -> Vec<DefId> {
+    match args.first() {
+        Some(t) if p.traits.contains_key(&p.defs[def].parent) => bodies_of(p, def, Some(*t)),
+        _ => vec![def],
+    }
+}
+pub fn is_scope(p: &Program, t: Ty) -> bool {
+    t.as_adt().is_some_and(|(d, _)| ["Threads", "Tasks"].iter().any(|name| p.lang.get(name) == Some(d)))
+}
+fn starts_in_a_scope(p: &Program, d: DefId) -> bool {
+    ["Threads.start", "Tasks.spawn"].iter().any(|name| p.lang.get(name) == Some(d))
+}
 pub fn closures_that_run_beside(p: &Program, flows: &Flows, def: DefId) -> Vec<ClosureId> {
     let Some(b) = flows.bodies.body(def).filter(|b| !b.closures.is_empty()) else { return vec![] };
     let mut out: Vec<ClosureId> = vec![];
@@ -292,7 +330,7 @@ pub fn closures_that_run_beside(p: &Program, flows: &Flows, def: DefId) -> Vec<C
             if own.is_empty() {
                 continue;
             }
-            if given.of_param(Some(p.sig(d)), i) != Callbacks::IN_TURN || a.mode != Mode::Move && crate::outlive::may_run_later(p, flows, callee, i) == Later::Yes {
+            if given.of_param(Some(p.sig(d)), i) != Callbacks::IN_TURN || a.mode != Mode::Move && crate::outlive::may_run_later(p, flows, callee, i).may_be() {
                 add(b.exprs[a.value].ty, &mut out);
             }
         }

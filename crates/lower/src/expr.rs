@@ -2158,7 +2158,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
     }
-    fn own_copy(&mut self, p: Place, l: Lay) -> Place {
+    pub fn own_copy(&mut self, p: Place, l: Lay) -> Place {
         match self.settle(p, l) {
             Place::Mem(a) => {
                 let t = self.temp(l).kept();

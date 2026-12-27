@@ -173,3 +173,50 @@ test "out of a list" {
 }
 
 test "handed the next" { provide Alloc = Heap {}; expect wide(1, 1, 1)(wide(2, 2, 2)(1)) == 9 }
+
+@noinline
+fn text(k: usize, i: usize) -> String
+    needs Alloc
+{
+    "text {k} of turn {i} is long enough for a block"
+}
+
+@noinline
+fn looks_at(s: String) -> usize { s.len }
+
+fn called_where_it_is_written(k: usize) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    for i in 0..3usize {
+        let s = text(k, i)
+        n += (move || looks_at(s))()
+    }
+    n
+}
+
+fn called_there_on_some_ways(k: usize) -> usize
+    needs Alloc
+{
+    let s = text(k, 0)
+    let v = [k, k + 1]
+    if k > 1 { return (move |n: usize| looks_at(s) + v.len + n)(k) }
+    k
+}
+
+fn called_there_and_shown_nothing(k: usize) -> usize
+    needs Alloc
+{
+    let s = text(k, 0)
+    let t = (move || "{s} and more".to_string())()
+    t.len
+}
+
+test "called where it is written" {
+    provide Alloc = Heap {}
+    for k in 0..4usize {
+        expect called_where_it_is_written(k) > 60
+        expect called_there_on_some_ways(k) >= k
+        expect called_there_and_shown_nothing(k) > 30
+    }
+}

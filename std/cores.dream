@@ -26,6 +26,7 @@ use std.task.{
 }
 use std.thread.{end_of_thread, first_block, start_helper, start_worker, tell_its_library, threads}
 use std.time.{Duration, Instant}
+use std.until.give_back_kept
 use std.windows
 use std.windows.{
     Clock, MOST_ARRIVALS, new_packet, open_port, operation_at, tie_to_port, untie, wait_on_port
@@ -3331,6 +3332,7 @@ pub fn scope<T, E, F>(body: once fn(mut Tasks<E>) -> T fails F) -> T
     if outcome is Err(_) { cancel_party(p) }
     finish_party(p)
     leave_scope(depth)
+    give_back_kept(tasks.kept)
     if !body_failed && slot.load() is Some(e) { fail e }
     match move outcome {
         Ok(x) => move x

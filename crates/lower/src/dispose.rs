@@ -2,6 +2,7 @@ use crate::call::Operand;
 use crate::cx::{Cx, Returning};
 use crate::fx::*;
 use crate::layout::{Kind, Lay};
+use crate::lent::Lends;
 use crate::scan::Until;
 use crate::ssa::*;
 use crate::turns::Owns;
@@ -973,6 +974,49 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.go(here);
             if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) { self.dispose_closure(b.place, b.lay) } else { self.dispose_only(b.place, b.lay, &[], &ways) }
         }
+    }
+    pub fn leave_until_over(&mut self, callee: Callee, args: &[Arg], ops: &[Operand]) {
+        let homes = self.homes_here();
+        let Some(homes) = homes.as_ref().as_ref().filter(|_| !self.b.dead()) else { return };
+        for a in args {
+            let ExprKind::Closure(id) = self.kind(a.value) else { continue };
+            for l in homes.stays_until_over(id) {
+                let b = self.bind_of(l);
+                if self.cx.owns(b.lay.ty) == Owns::Nothing {
+                    continue;
+                }
+                let here = self.frames[self.fr].env;
+                let env = (!homes.is_captured_from_elsewhere(id, l)).then_some(here).or_else(|| homes.whose_captured(id, l).and_then(|w| self.env_with(w)));
+                let is_left = env.is_some_and(|env| {
+                    self.frames[self.fr].env = env;
+                    let is_left = self.frees_here() && self.leave_with_the_scope(callee, ops, b);
+                    self.frames[self.fr].env = here;
+                    is_left
+                });
+                if !is_left {
+                    let (span, what) = (self.body().exprs[a.value].span, format!("`{}`", self.body().locals[l].name));
+                    self.tell_kept(span, &what, b.lay.ty);
+                }
+            }
+        }
+    }
+    fn leave_with_the_scope(&mut self, callee: Callee, ops: &[Operand], b: Bind) -> bool {
+        let lang = self.cx.lang;
+        let is_scope = |o: &&Operand| matches!(o.lay.ty.erase_views().kind(), TyKind::Adt(d, _) if d == lang.threads || d == lang.tasks);
+        let field = if matches!(callee, Callee::Fn { def, .. } if def == lang.tasks_spawn) { "own" } else { "kept" };
+        let (def, Some(scope)) = (lang.kept_until_over, ops.iter().find(is_scope)) else { return false };
+        if def.is_none() || b.lay.ty.has(flags::CLOSURE) {
+            return false;
+        }
+        let TyKind::Adt(d, _) = scope.lay.ty.kind() else { return false };
+        let Some(k) = self.cx.p.adts[&d].variants[0].fields.iter().position(|f| f.name.as_str() == field) else { return false };
+        let (Place::Mem(at), _) = self.field(scope.place, scope.lay, k as u32) else { return false };
+        let list = self.pointer(at);
+        let list = Operand { place: Place::Val(Vals::of(&[list])), lay: self.lay(Ty::ptr(Ty::USIZE)), mode: Mode::Read };
+        let value = self.own_copy(b.place, b.lay);
+        let unit = self.lay(Ty::UNIT);
+        self.call_def_with(def, intern_tys(&[b.lay.ty]), vec![list, Operand { place: value, lay: b.lay, mode: Mode::Move }], Lends::Nothing, unit, None, 0);
+        true
     }
     pub fn end_closures_over(&mut self, e: ExprId) {
         let ExprKind::Assign { place, .. } = self.kind(e) else { return };

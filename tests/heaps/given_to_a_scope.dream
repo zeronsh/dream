@@ -1,0 +1,218 @@
+use std.cores.Cores
+use std.sync.Atomic
+use std.task.{Cancelled, TaskIo, Tasks}
+use std.thread.{Threads, threads}
+use std.time.millis
+
+enum Stop { Early }
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n} that needs a block of its own"
+}
+
+@noinline
+fn look(s: str) -> usize {
+    var n = 0usize
+    for _ in 0..20 { for b in s.bytes() { n = n *% 31 +% b as usize } }
+    n
+}
+
+fn want(k: usize) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    for i in 0..3usize { n = n +% look(text(k + i)) }
+    n
+}
+
+fn on_another<E>(mut t: Threads<E> from f, f: once fn() fails E) { t.start(f) }
+
+fn in_turns_of_threads(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize { let x = text(k + i); t.start(move || { seen.add(look(x)) }) }
+    })
+}
+
+fn in_blocks_of_threads(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        { let x = text(k); t.start(move || { seen.add(look(x)) }) }
+        { let x = text(k + 1); t.start(move || { seen.add(look(x)) }) }
+        if k < 1000 { let x = text(k + 2); t.start(move || { seen.add(look(x)) }) }
+    })
+}
+
+fn items_of_a_list(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    let all = [text(k), text(k + 1), text(k + 2)]
+    threads(|mut t| { for x in all.into_iter() { t.start(move || { seen.add(look(x)) }) } })
+}
+
+fn through_another_function(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize { let x = text(k + i); on_another(mut t, move || { seen.add(look(x)) }) }
+    })
+}
+
+fn lists_and_texts(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize {
+            let (x, all) = (text(k + i), [text(k), text(i)])
+            t.start(move || { seen.add(look(x)); if all.len != 2 { seen.add(1) } })
+        }
+    })
+}
+
+fn in_turns_of_tasks(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i)
+            t.spawn(move || {
+                if i % 2 == 0 { try Io.sleep(millis(0)) }
+                seen.add(look(x))
+            })
+        }
+    })
+}
+
+fn in_blocks_of_tasks(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        { let x = text(k); t.spawn(move || { seen.add(look(x)) }) }
+        { let x = text(k + 1); t.spawn(move || { seen.add(look(x)) }) }
+        if k < 1000 { let x = text(k + 2); t.spawn(move || { seen.add(look(x)) }) }
+    })
+}
+
+fn on_cores(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    provide Io = Cores.new(3)
+    Io.scope(|mut t| {
+        for i in 0..3usize { let x = text(k + i); t.spawn(move || { seen.add(look(x)) }) }
+    })
+}
+
+fn one_fails(seen: view Atomic<usize>, k: usize)
+    fails Stop
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        for i in 0..6usize {
+            let x = text(k + i)
+            t.spawn(move || {
+                seen.add(look(x))
+                if i == k % 6 { fail Stop.Early }
+                try Io.sleep(millis(50))
+                seen.add(look(x))
+            })
+        }
+    })?
+}
+
+test "threads in turns" {
+    let seen = Atomic<usize>.new(0)
+    provide Alloc = Heap {}
+    for k in 0..4usize {
+        seen.store(0)
+        in_turns_of_threads(seen, k)
+        expect seen.load() == want(k)
+    }
+}
+
+test "threads in blocks" {
+    let seen = Atomic<usize>.new(0)
+    provide Alloc = Heap {}
+    for k in 0..4usize {
+        seen.store(0)
+        in_blocks_of_threads(seen, k)
+        expect seen.load() == want(k)
+    }
+}
+
+test "items of a list" {
+    let seen = Atomic<usize>.new(0)
+    provide Alloc = Heap {}
+    for k in 0..4usize {
+        seen.store(0)
+        items_of_a_list(seen, k)
+        expect seen.load() == want(k)
+    }
+}
+
+test "through another function" {
+    let seen = Atomic<usize>.new(0)
+    provide Alloc = Heap {}
+
+    for k in 0..4usize {
+        seen.store(0)
+        through_another_function(seen, k)
+        expect seen.load() == want(k)
+    }
+}
+
+test "lists and texts" {
+    let seen = Atomic<usize>.new(0)
+    provide Alloc = Heap {}
+    for k in 0..4usize {
+        seen.store(0)
+        lists_and_texts(seen, k)
+        expect seen.load() == want(k)
+    }
+}
+
+test "tasks in turns" {
+    let seen = Atomic<usize>.new(0)
+    provide Alloc = Heap {}
+
+    provide Io = TaskIo {}
+    for k in 0..4usize {
+        seen.store(0)
+        in_turns_of_tasks(seen, k)
+        expect seen.load() == want(k)
+    }
+}
+
+test "tasks in blocks" {
+    let seen = Atomic<usize>.new(0)
+    provide Alloc = Heap {}
+
+    provide Io = TaskIo {}
+    for k in 0..4usize {
+        seen.store(0)
+        in_blocks_of_tasks(seen, k)
+        expect seen.load() == want(k)
+    }
+}
+
+test "tasks on cores" {
+    let seen = Atomic<usize>.new(0)
+    provide Alloc = Heap {}
+    for k in 0..4usize {
+        seen.store(0)
+        on_cores(seen, k)
+        expect seen.load() == want(k)
+    }
+}
+
+test "one of the tasks fails" {
+    let seen = Atomic<usize>.new(0)
+    provide Alloc = Heap {}
+
+    provide Io = TaskIo {}
+    for k in 0..6usize { expect (try one_fails(seen, k)) is Err(_) }
+}

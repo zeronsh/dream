@@ -1,0 +1,60 @@
+struct One { n: usize }
+struct Two { n: usize }
+
+trait Runs {
+    fn runs(self, f: fn(usize) -> usize) -> usize
+    fn runs_once(self, f: once fn() -> usize) -> usize { f() }
+}
+
+impl Runs for One { fn runs(self, f: fn(usize) -> usize) -> usize { f(self.n) } }
+
+impl Runs for Two {
+    fn runs(self, f: fn(usize) -> usize) -> usize { f(self.n) + f(2) }
+    fn runs_once(self, f: once fn() -> usize) -> usize { f() + 1 }
+}
+
+fn with_runs<R: Runs>(r: R, f: fn(usize) -> usize) -> usize { r.runs(f) }
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n} that needs a block of its own"
+}
+
+@noinline
+fn look(s: str) -> usize { s.len }
+
+test "bound" {
+    provide Alloc = Heap {};
+    for k in 0..4usize {
+        let x = text(k);
+        expect with_runs(One { n: k }, move |n| look(x) + n) > 9;
+        let y = text(k);
+        let f = move |n: usize| look(y) + n;
+        expect with_runs(Two { n: k }, f) > 9
+    }
+}
+
+test "any" {
+    provide Alloc = Heap {};
+    let r: any Runs = Two { n: 2 };
+    for k in 0..4usize {
+        let x = text(k);
+        expect r.runs(move |n| look(x) + n) > 9;
+        let y = text(k);
+        let f = move |n: usize| look(y) + n;
+        expect r.runs(f) > 9
+    }
+}
+
+test "default" {
+    provide Alloc = Heap {};
+    for k in 0..4usize {
+        let x = text(k);
+        expect One { n: k }.runs_once(move || look(x)) > 9;
+        let y = text(k);
+        let f = move || look(y);
+        expect Two { n: k }.runs_once(f) > 9
+    }
+}

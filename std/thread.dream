@@ -12,6 +12,7 @@ use std.option.Option
 use std.orders
 use std.rt.{cpu_count, exit, map_memory, patience, refuse, unmap_memory, write_pending_output}
 use std.sync.{Atomic, end_turn, futex_wait, futex_wake, take_turn}
+use std.until.give_back_kept
 use std.crew.{Slip, drop_in, is_let_go}
 use std.os.{IoError, check}
 use std.sys
@@ -503,6 +504,7 @@ fn join_thread(room: Room)
     give_room(room)
 }
 
+@lang("Threads")
 @sealed
 pub struct Threads<E> {
     at: usize
@@ -510,6 +512,7 @@ pub struct Threads<E> {
     group: ptr<Group<E>>
     crowd: usize = 0
     count: usize = 0
+    kept: usize = 0
     stays_in_memory: [usize; 2] = [0; 2]
     borrows: [move fn(); 0]
 }
@@ -583,6 +586,7 @@ fn join_all<E>(mut started: Threads<E>) {
     }
     let beside = thread_ptr().add(BESIDE_WORD)
     beside.store(beside.load() - 1)
+    give_back_kept(started.kept)
 }
 
 pub fn threads<T, E, F>(body: once fn(mut Threads<E>) -> T fails F) -> T

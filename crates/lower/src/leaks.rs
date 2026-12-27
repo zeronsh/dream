@@ -366,7 +366,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let ty = self.mono(local.ty);
             let may_run_later = self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_run_later(*l));
             let is_closure = matches!(ty.kind(), TyKind::Closure(..));
-            if (if is_closure { may_run_later } else { self.tells_all() && !may_run_later }) && self.cx.keeps_a_closure_that_owns(ty, &mut vec![]) {
+            if (may_run_later || !is_closure && self.tells_all()) && self.cx.keeps_a_closure_that_owns(ty, &mut vec![]) {
                 self.tell_kept_closure(*l, may_run_later);
             }
             if self.is_never_owned(ty) {

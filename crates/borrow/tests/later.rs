@@ -17,10 +17,27 @@ fn reads_or_spawns<E>(mut t: Tasks<E> from f, f: move fn(), n: usize) { if n > 3
 struct Hooks { all: Vec<move fn(usize) -> usize> }
 impl Hooks { fn run(self, n: usize) -> usize { self.all.iter().fold(0, |s, f| s + f(n)) } }
 struct Late { f: move fn() }
+enum Stop { Early }
+struct One { n: usize }
+struct Two { n: usize }
+trait Runs {
+    fn runs(self, f: fn(usize) -> usize) -> usize
+    fn runs_once(self, f: once fn() -> usize) -> usize { f() }
+}
+impl Runs for One { fn runs(self, f: fn(usize) -> usize) -> usize { f(self.n) } }
+impl Runs for Two { fn runs(self, f: fn(usize) -> usize) -> usize { f(self.n) + f(2) } fn runs_once(self, f: once fn() -> usize) -> usize { f() + 1 } }
+trait Starts {
+    fn starts(self, mut t: Threads<Stop> from f, f: once fn() -> usize)
+    fn starts_too(self, mut t: Threads<Stop> from f, f: once fn() -> usize) { t.start(|| { let _ = f() }) }
+}
+impl Starts for One { fn starts(self, mut t: Threads<Stop> from f, f: once fn() -> usize) { let _ = f() } fn starts_too(self, mut t: Threads<Stop> from f, f: once fn() -> usize) { let _ = f() } }
+impl Starts for Two { fn starts(self, mut t: Threads<Stop> from f, f: once fn() -> usize) { t.start(|| { let _ = f() }) } }
+fn with_runs<R: Runs>(r: R, f: fn(usize) -> usize) -> usize { r.runs(f) }
+fn with_starts<S: Starts>(s: S, mut t: Threads<Stop> from f, f: once fn() -> usize) { s.starts(mut t, f) }
 fn spawns_out_of<E>(mut t: Tasks<E> from h, h: Late) { t.spawn(h.f) }
 ";
 
-const PAIRS: [(&str, &str, &str); 11] = [
+const PAIRS: [(&str, &str, &str); 17] = [
     ("a call in place", "let _ = runs(move || x.len)", "threads(|mut t| t.start(move || { let _ = x.len }))"),
     ("a name", "let f = move || x.len; let _ = runs(f)", "threads(|mut t| { let y = text(2); let f = move || { let _ = y.len }; t.start(f) })"),
     ("through a function", "let f = move || x.len; let _ = hands_on(f)", "threads(|mut t| { let y = text(2); let f = move || y.len; hands_on_and_starts(mut t, f) })"),
@@ -31,6 +48,12 @@ const PAIRS: [(&str, &str, &str); 11] = [
     ("a closure that holds it", "let f = move || x.len; let g = move || f(); let _ = runs(g)", "threads(|mut t| { let y = text(2); let f = move || y.len; let g = move || { let _ = f() }; t.start(g) })"),
     ("another name", "let f = move || x.len; let g = f; let _ = runs(g)", "threads(|mut t| { let y = text(2); let f = move || { let _ = y.len }; let g = f; t.start(g) })"),
     ("an item", "let l = [move || x.len]; for f in l { let _ = runs(f) }", "threads(|mut t| { let y = text(2); let l = [move || { let _ = y.len }]; for f in l { t.start(f) } })"),
+    ("a call where it is written", "let _ = (move || x.len)()", "threads(|mut t| { let y = text(2); let g = move || { let _ = (move || y.len)() }; t.start(g) })"),
+    ("a name in a scope", "threads(|mut t| { let f = move || x.len; let _ = runs(f) })", "threads(|mut t| { let f = move || { let _ = x.len }; t.start(f) })"),
+    ("a method of a bound", "let f = move |n: usize| x.len + n; let _ = with_runs(One { n: 1 }, f)", "threads(|mut t| { let y = text(2); let f = move || y.len; with_starts(One { n: 1 }, mut t, f) }) else {}"),
+    ("a method of any trait", "let r: any Runs = One { n: 1 }; let f = move |n: usize| x.len + n; let _ = r.runs(f)", "let s: any Starts = One { n: 1 }; threads(|mut t| { let y = text(2); let f = move || y.len; s.starts(mut t, f) }) else {}"),
+    ("a default method", "let f = move || x.len; let _ = One { n: 1 }.runs_once(f)", "threads(|mut t| { let y = text(2); let f = move || y.len; Two { n: 1 }.starts_too(mut t, f) }) else {}"),
+    ("a method in place", "let _ = One { n: 1 }.runs(move |n| x.len + n)", "threads(|mut t| { let y = text(2); Two { n: 1 }.starts(mut t, move || y.len) }) else {}"),
     ("an iterator", "let f = move |n: usize| x.len + n; let _ = [1usize, 2].iter().map(f).sum()", "let f = move || { let _ = x.len }; let t = Io.spawn(f); Io.wait(move t)"),
 ];
 
@@ -63,7 +86,8 @@ fn a_closure_stays_only_where_a_call_may_run_it_later() {
                 continue;
             }
             let homes = b.homes(d).unwrap();
-            let stays = homes.given_up().next().is_some() || p.body(d).unwrap().locals.iter_enumerated().any(|(l, _)| homes.may_run_later(l));
+            let waits = p.body(d).unwrap().closures.iter_enumerated().any(|(c, _)| homes.stays_until_over(c).next().is_some());
+            let stays = waits || homes.given_up().next().is_some() || p.body(d).unwrap().locals.iter_enumerated().any(|(l, _)| homes.may_run_later(l));
             if stays != is_later {
                 wrong += &format!("{name}, {side}: {}\n", if stays { "stays" } else { "is given back" });
             }

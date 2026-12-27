@@ -406,6 +406,7 @@ outside std.task: call_code
 outside std.task: switch_stack
 outside std.thread: call_addr
 outside std.thread: call_code
+outside std.until: call_code
 outside std.vdso: call_system
 outside std.wasi: fd_allocate@wasi_snapshot_preview1
 outside std.wasi: fd_close@wasi_snapshot_preview1
@@ -3222,7 +3223,7 @@ std.task.Tasks<E>.spawn: aligned(ptr_load(ptr_add(int_to_ptr(outcome_here()), 3)
 std.task.Tasks<E>.spawn: inside(ptr_peek(shared).problem, 1)
 std.task.Tasks<E>.spawn: inside(ptr_peek(shared).problem, 1)
 std.task.Tasks<E>.spawn: lasting(party_at(party), 1)
-std.task.Tasks<E>.spawn: ready(own_copy(given), 1)
+std.task.Tasks<E>.spawn: ready(own_copy(addr_of(held)), 1)
 std.task.Tasks<E>.spawn: ready(own_copy(given), 1)
 std.task.Tasks<E>.spawn: ready(ptr_add(int_to_ptr(outcome_here()), 3), 1)
 std.task.Tasks<E>.spawn: ready(ptr_peek(shared).problem, 1)
@@ -3431,6 +3432,16 @@ std.types.S.downcast_into: owned(ptr_cast(p), size_of())
 std.types.S.downcast_mut: alone(found(addr_of(self)), 1)
 std.types.found: aligned(ptr_to_int(behind(ptr_peek(at))))
 std.types.found: ensures ready(result, 1)
+std.until.give_back_kept: aligned(at)
+std.until.give_back_kept: ready(head, 1)
+std.until.joined_kept: aligned(at)
+std.until.joined_kept: inside(int_to_ptr(at), 1)
+std.until.joined_kept: ready(int_to_ptr(at), 1)
+std.until.keep_until_over: apart(int_to_ptr(ptr_to_int(addr_of(ptr_load(head).2))), ptr_cast(given), size_at(given))
+std.until.keep_until_over: inside(list, 1)
+std.until.keep_until_over: ready(int_to_ptr(at + place_of()), 1)
+std.until.keep_until_over: ready(list, 1)
+std.until.keep_until_over: what a run of this closure gives away is owned again in the next
 std.users.group_of_libc: aligned(words[3] as usize)
 std.users.group_of_libc: ready(at, 1)
 std.users.group_of_libc: within(at, 1)

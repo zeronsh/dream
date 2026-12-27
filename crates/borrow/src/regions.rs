@@ -82,6 +82,7 @@ impl Borrow<'_> {
 pub(crate) struct Look {
     pub l: LocalId,
     pub may_stay: bool,
+    pub waits: bool,
     is_assigned: bool,
     was: [bool; 3],
 }
@@ -114,6 +115,7 @@ pub struct Homes {
     looked_at: BitSet,
     looks: Vec<(ClosureId, LocalId)>,
     takes: Vec<(ClosureId, LocalId)>,
+    until_over: Vec<(ClosureId, LocalId, bool)>,
     elsewhere: BitSet,
     under: FxHashMap<usize, (Set, u32)>,
     ends: FxHashMap<usize, Option<Whose>>,
@@ -204,6 +206,9 @@ impl Homes {
     pub fn only_looks_at(&self, c: ClosureId, l: LocalId) -> bool {
         self.looks.contains(&(c, l)) && !self.takes.contains(&(c, l))
     }
+    pub fn stays_until_over(&self, c: ClosureId) -> impl Iterator<Item = LocalId> + '_ {
+        self.until_over.iter().filter(move |u| u.0 == c && !u.2).map(|u| u.1)
+    }
     pub fn given_up(&self) -> impl Iterator<Item = &(ExprId, LocalId)> {
         self.given_up.iter()
     }
@@ -221,24 +226,30 @@ impl Homes {
             self.given_up.push((e, l));
         }
     }
-    pub(crate) fn begin_to_look(&mut self, l: LocalId, may_stay: bool, is_assigned: bool) -> Look {
+    pub(crate) fn begin_to_look(&mut self, l: LocalId, may_stay: bool, waits: bool, is_assigned: bool) -> Look {
         let i = l.0 as usize;
         let was = [&self.left, &self.lasting, &self.in_closures].map(|set| set.contains(i));
         self.left.remove(i);
         self.in_closures.remove(i);
         self.moving = may_stay || !is_assigned;
-        if may_stay {
+        if may_stay || waits {
             self.lasting.remove(i);
         }
-        Look { l, may_stay, is_assigned, was }
+        Look { l, may_stay, waits, is_assigned, was }
     }
-    pub(crate) fn end_look(&mut self, c: ClosureId, Look { l, may_stay, is_assigned, was }: Look) -> bool {
+    pub(crate) fn end_look(&mut self, c: ClosureId, Look { l, may_stay, waits, is_assigned, was }: Look) -> bool {
         let i = l.0 as usize;
-        let is_taken = self.left.contains(i) || self.in_closures.contains(i) || may_stay && self.lasting.contains(i);
+        let is_taken = self.left.contains(i) || self.in_closures.contains(i) || (may_stay || waits) && self.lasting.contains(i);
         if may_stay && !is_taken {
             self.looked_at.insert(i);
         } else if may_stay || is_assigned {
             self.lasting.insert(i);
+        }
+        if waits {
+            match self.until_over.iter_mut().find(|u| (u.0, u.1) == (c, l)) {
+                Some(known) => known.2 |= is_taken,
+                None => self.until_over.push((c, l, is_taken)),
+            }
         }
         let is_kept = !may_stay || is_taken;
         if is_kept {

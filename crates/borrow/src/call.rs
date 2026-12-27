@@ -177,6 +177,7 @@ impl<'a> Checker<'a> {
         let keeps_order = sig.is_none_or(|s| s.intrinsic.is_none());
         let mut closures = false;
         if let Callee::Value(f) = callee {
+            self.called_here = if let ExprKind::Closure(c) = self.b.exprs[f].kind { Some(c) } else { None };
             if self.called_type(f) != self.ty(f) {
                 self.argument(&Arg { mode: Mode::Read, value: f }, self.called_type(f));
                 self.ran.push(self.span(f));
@@ -1742,10 +1743,19 @@ impl<'a> Checker<'a> {
         }
     }
     fn only_runs(&self, callee: Callee, param: usize) -> bool {
-        let Callee::Fn { def, .. } = callee else { return false };
+        let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. }) = callee else { return false };
         let s = self.p.sig(def);
         let runs = |q: &Param| q.mode == Mode::Read && flow::callback_type(q.ty, &s.generics).is_some_and(|f| f.kind != FnKind::Owned);
         s.params.get(param).is_some_and(runs) && crate::outlive::may_run_later(self.p, self.flows, callee, param) == crate::beside::Later::No
+    }
+    fn ends_with_a_scope(&self, callee: Callee, param: usize) -> bool {
+        let Callee::Fn { def, .. } = callee else { return false };
+        let s = self.p.sig(def);
+        let is_run = |q: &Param| q.mode == Mode::Read && flow::callback_type(q.ty, &s.generics).is_some_and(|f| f.kind != FnKind::Owned);
+        let is_scope = |t: Ty| t.any(&mut |x| crate::beside::is_scope(self.p, x));
+        let mut scopes = s.params.iter().filter(|q| is_scope(q.ty));
+        let has_one = scopes.next().is_some_and(|q| q.mode == Mode::Mut && crate::beside::is_scope(self.p, q.ty.erase_views())) && scopes.next().is_none();
+        has_one && s.params.get(param).is_some_and(is_run) && crate::outlive::may_run_later(self.p, self.flows, callee, param) == crate::beside::Later::WithAScope
     }
     fn take_copies(&mut self, c: ClosureId) {
         for &(pat, init) in &self.b.closures[c].copies {
@@ -1758,6 +1768,7 @@ impl<'a> Checker<'a> {
     pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, Vec<Val>, Set)>, (overlap, entered): (Callbacks, Option<Entered>), passed: Option<(Callee, usize)>) -> (Val, Val) {
         let closure = &self.b.closures[c];
         let keeps_alloc = std::mem::take(&mut self.keeps_alloc) == Some(c);
+        let is_called_here = std::mem::take(&mut self.called_here) == Some(c);
         let owned = closure.moves;
         if passed.is_none() {
             self.take_copies(c);
@@ -1765,7 +1776,8 @@ impl<'a> Checker<'a> {
         let mut captured = Val::NONE;
         let mut saved = vec![];
         let mut looks = vec![];
-        let is_only_run = owned && self.homes.is_some() && passed.is_some_and(|(callee, i)| self.only_runs(callee, i));
+        let is_only_run = owned && self.homes.is_some() && passed.map_or(is_called_here, |(callee, i)| self.only_runs(callee, i));
+        let ends_with_a_scope = owned && self.homes.is_some() && !is_only_run && passed.is_some_and(|(callee, i)| self.ends_with_a_scope(callee, i));
         if owned {
             for cap in &closure.captures {
                 let pl = self.capture_place(cap.local);
@@ -1776,8 +1788,9 @@ impl<'a> Checker<'a> {
                 } else {
                     let may_stay = is_only_run && (closure.kind != FnKind::Once || !self.b.locals[cap.local].mutable);
                     let is_assigned = self.homes.is_some() && self.is_assigned(cap.local);
+                    let waits = ends_with_a_scope && !self.b.locals[cap.local].mutable && self.s.state.cells[cap.local.0 as usize].gone.is_empty();
                     if let Some(homes) = self.homes.as_mut() {
-                        looks.push(homes.begin_to_look(cap.local, may_stay, is_assigned));
+                        looks.push(homes.begin_to_look(cap.local, may_stay, waits, is_assigned));
                     }
                     self.move_out(&pl, t, self.span(e))
                 };
@@ -1950,18 +1963,18 @@ impl<'a> Checker<'a> {
         }
         self.provides.truncate(provides);
         let is_used_up = closure.kind == FnKind::Once || self.single_use.contains(c.0 as usize);
-        let runs = passed.is_some_and(|(callee, i)| self.always_runs(callee, i));
+        let runs = passed.map_or(is_called_here, |(callee, i)| self.always_runs(callee, i));
         if !owned && !runs && self.homes.is_some() && passed.is_some_and(|p| !self.starts_task(p.0)) {
             let taken: Vec<LocalId> = closure.captures.iter().filter(|q| (q.mode == Mode::Move || q.mode == Mode::Read && self.homes.as_ref().unwrap().may_leave_without(c).any(|u| u.0 == q.local)) && !self.is_copy(self.b.locals[q.local].ty)).map(|q| q.local).collect();
             taken.into_iter().for_each(|l| self.homes.as_mut().unwrap().give_up(closure.body, l));
         }
         for look in looks {
-            let (l, may_stay) = (look.l, look.may_stay);
+            let (l, may_stay, waits) = (look.l, look.may_stay, look.waits);
             let homes = self.homes.as_mut().unwrap();
             let is_taken = homes.end_look(c, look);
             let stays = match passed {
                 _ if is_only_run => if is_taken { !runs } else { !may_stay },
-                Some(_) => !is_taken && !keeps_alloc,
+                Some(_) => !keeps_alloc && (is_taken == waits),
                 None => is_used_up && !is_taken && !keeps_alloc,
             };
             if stays {

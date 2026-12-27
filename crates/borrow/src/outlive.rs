@@ -1,6 +1,7 @@
-use crate::beside::Later;
+use crate::beside::{Later, bodies_behind};
 use crate::flow::{self, Flows};
 use crate::regions::Homes;
+use crate::unseen::bodies_of;
 use dream_sema::resolve;
 use dream_thir::*;
 
@@ -9,22 +10,36 @@ const MOST_TYPES: usize = 256;
 const MOST_FUNCTIONS: usize = 64;
 
 pub fn may_run_later(p: &Program, flows: &Flows, callee: Callee, param: usize) -> Later {
-    let is_later = match callee {
+    match callee {
         Callee::Fn { def, args } => {
-            let s = p.sig(def);
-            let given = s.params.get(param).map(|q| q.ty);
-            if p.traits.contains_key(&p.defs[def].parent) && !args.first().is_some_and(|t| is_known(p, *t)) {
-                return Later::Yes;
+            let is_dispatched = p.traits.contains_key(&p.defs[def].parent);
+            match args.first().filter(|t| is_dispatched && !is_known(p, **t)) {
+                Some(t) => by_its_bodies(p, flows, def, *t, param),
+                None if is_dispatched && args.is_empty() => Later::Yes,
+                None => of_a_function(p, flows, def, param),
             }
-            if given.is_some_and(|t| flow::callback_type(t, &s.generics).is_some() && (p.is_std(def) || matches!(t.erase_views().kind(), TyKind::Param(..)))) {
-                return flows.when_over(p, def, param);
-            }
-            if p.is_std(def) { flows.is_announced(p, def) } else { starts_what_it_gets(p, flows, def) }
         }
-        Callee::Trait { method, self_ty, .. } => !is_known(p, self_ty) || !p.is_std(method) || p.sig(method).keeps,
-        Callee::Service { .. } | Callee::Value(_) => true,
-    };
-    if is_later { Later::Yes } else { Later::No }
+        Callee::Trait { method, self_ty, .. } if is_known(p, self_ty) && p.is_std(method) => if p.sig(method).keeps { Later::Yes } else { Later::No },
+        Callee::Trait { method, self_ty, .. } => by_its_bodies(p, flows, method, self_ty, param),
+        Callee::Service { .. } | Callee::Value(_) => Later::Yes,
+    }
+}
+
+fn of_a_function(p: &Program, flows: &Flows, def: DefId, param: usize) -> Later {
+    let s = p.sig(def);
+    let given = s.params.get(param).map(|q| q.ty);
+    if given.is_some_and(|t| flow::callback_type(t, &s.generics).is_some() && (p.is_std(def) || matches!(t.erase_views().kind(), TyKind::Param(..)))) {
+        return flows.when_over(p, def, param);
+    }
+    if if p.is_std(def) { flows.is_announced(p, def) } else { starts_what_it_gets(p, flows, def) } { Later::Yes } else { Later::No }
+}
+
+fn by_its_bodies(p: &Program, flows: &Flows, method: DefId, of: Ty, param: usize) -> Later {
+    if flows.is_announced(p, method) {
+        return Later::Yes;
+    }
+    let has_a_body = |d: &DefId| *d != method || flows.bodies.body(*d).is_some();
+    bodies_of(p, method, Some(of)).into_iter().filter(has_a_body).fold(Later::No, |all, d| all.or(of_a_function(p, flows, d, param)))
 }
 
 fn is_known(p: &Program, t: Ty) -> bool {
@@ -41,7 +56,7 @@ fn starts_what_it_gets(p: &Program, flows: &Flows, def: DefId) -> bool {
     while let Some(d) = open.get(next).copied() {
         next += 1;
         let s = p.sig(d);
-        if next > MOST_FUNCTIONS || s.c.is_some() || s.keeps || p.defs[d].raw || p.is_trusted(d) || p.traits.contains_key(&p.defs[d].parent) {
+        if next > MOST_FUNCTIONS || s.c.is_some() || s.keeps || p.defs[d].raw || p.is_trusted(d) {
             return true;
         }
         let Some(b) = flows.bodies.body(d) else { return true };
@@ -49,28 +64,41 @@ fn starts_what_it_gets(p: &Program, flows: &Flows, def: DefId) -> bool {
         for x in b.exprs.raw.iter() {
             let (callee, args) = match x.kind {
                 ExprKind::Call { callee, args, .. } => (callee, &b.args[args]),
-                ExprKind::FnItem(def, _) if !p.is_std(def) => {
-                    if !open.contains(&def) {
-                        open.push(def);
+                ExprKind::FnItem(def, args) => {
+                    if !hand_on(p, flows, bodies_behind(p, def, args), &mut open) {
+                        return true;
                     }
                     continue;
                 }
                 _ => continue,
             };
             for (i, _) in args.iter().enumerate().filter(|(_, a)| a.mode != Mode::Move && within.may_hold(b.exprs[a.value].ty)) {
-                match callee {
-                    Callee::Fn { def, .. } if !p.is_std(def) => {
-                        if !open.contains(&def) {
-                            open.push(def);
-                        }
-                    }
-                    _ if may_run_later(p, flows, callee, i) == Later::Yes => return true,
-                    _ => {}
+                let is_handed_on = match callee {
+                    Callee::Fn { def, args } if !p.is_std(def) => hand_on(p, flows, bodies_behind(p, def, args), &mut open),
+                    Callee::Trait { method, self_ty, .. } if !is_known(p, self_ty) || !p.is_std(method) => !p.sig(method).keeps && hand_on(p, flows, bodies_of(p, method, Some(self_ty)), &mut open),
+                    _ => !may_run_later(p, flows, callee, i).may_be(),
+                };
+                if !is_handed_on {
+                    return true;
                 }
             }
         }
     }
     false
+}
+
+fn hand_on(p: &Program, flows: &Flows, to: Vec<DefId>, open: &mut Vec<DefId>) -> bool {
+    for d in to {
+        let is_only_said = p.traits.contains_key(&p.defs[d].parent) && flows.bodies.body(d).is_none();
+        if p.is_std(d) || is_only_said {
+            if flows.is_announced(p, d) {
+                return false;
+            }
+        } else if !open.contains(&d) {
+            open.push(d);
+        }
+    }
+    true
 }
 
 pub struct Outlive<'a, 'f> {
@@ -92,7 +120,7 @@ impl Outlive<'_, '_> {
                 }
                 self.root(a.value).into_iter().for_each(|l| held.extend(self.held_in(self.b.locals[l].ty)));
                 held.retain(|t| !later.contains(t));
-                if !held.is_empty() && may_run_later(self.p, self.flows, callee, i) == Later::Yes {
+                if !held.is_empty() && may_run_later(self.p, self.flows, callee, i).may_be() {
                     later.extend(held);
                 }
             }

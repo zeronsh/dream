@@ -17,6 +17,9 @@ pub fn once_params(sig: Option<&FnSig>) -> u64 {
 
 impl Checker<'_> {
     pub fn always_runs(&self, callee: Callee, param: usize) -> bool {
+        if self.runs_the_body_of_a_scope(callee, param) {
+            return true;
+        }
         let Callee::Fn { def, .. } = callee else { return false };
         let sig = self.p.sig(def);
         if once_params(Some(sig)) >> param & 1 == 0 || sig.generator.is_some() {
@@ -42,6 +45,12 @@ impl Checker<'_> {
             self.flows.set_skipped(def, skipped, reads);
         }
         skipped >> param & 1 == 0
+    }
+    fn runs_the_body_of_a_scope(&self, callee: Callee, param: usize) -> bool {
+        let (Callee::Fn { def, .. } | Callee::Service { method: def, .. }) = callee else { return false };
+        let sig = self.p.sig(def);
+        let gets_a_scope = |f: &FnTy| f.kind == FnKind::Once && f.params.iter().any(|q| q.0 == Mode::Mut && crate::beside::is_scope(self.p, q.1.erase_views()));
+        self.p.is_std(def) && sig.params.get(param).and_then(|q| flow::callback_type(q.ty, &sig.generics)).is_some_and(gets_a_scope)
     }
 
     pub fn note_skipped_callbacks(&mut self) {

@@ -144,6 +144,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ops.push(o)
         });
         self.let_go(loose);
+        self.leave_until_over(callee, args, &ops);
         ops
     }
     pub fn kept_from_changes(&mut self, e: ExprId, p: Place, l: Lay, beside: ExprId) -> Place {
