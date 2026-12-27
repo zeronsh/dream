@@ -3174,7 +3174,7 @@ impl Alloc for Heap {
         let is_large = size_class(size, align) >= SIZE_CLASSES
         if is_large && header_of(p).mark_of_use().load() == 0 { return p }
         let chunk = header_of(p)
-        if is_large && (for_size() || chunk.bytes() % 2 == 0) {
+        if is_large && (for_size() || chunk.bytes() % 2 == 0 || size >= LEAST_ASKED) {
             wipe_block(chunk.at, p, size)
         } else {
             ptr_set(p, 0, size)
@@ -3839,6 +3839,30 @@ test "lists that grow one after the other lie close together" {
         }
     }
     h.change(|mut h| h.release())
+}
+
+test "a zeroed block of 1 MB costs the pages that are touched" {
+    if for_size() || !is_only_reserved() || on_bsd() { return }
+    let unused = map_plain(4.mib)
+    int_to_ptr<u8>(unused + 2.mib).store(1)
+    let takes_one_page = sys.pages_there(unused, 4.mib) == 1
+    unmap_memory(unused, 4.mib)
+    if !takes_one_page { return }
+    empty_cache()
+    for turn in 0..6 {
+        var heap = Heap {}
+        let h = addr_of_mut(mut heap)
+        {
+            provide Alloc = in_heap(h.address())
+            let p = Alloc.alloc_zeroed(1.mib, 8)
+            expect sys.pages_there(p.address() & ~4095, 1.mib) <= 24
+            let looked_at = if turn == 5 { 1.mib } else { 50000 }
+            for i in (0..looked_at).step_by(61) { expect p.add(i).load() == 0 }
+            ptr_set(p, 7, 50000)
+            Alloc.free(p, 1.mib, 8)
+        }
+        h.change(|mut h| h.release())
+    }
 }
 
 test "pages of blocks that are not filled stay with the system" {
