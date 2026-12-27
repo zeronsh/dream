@@ -996,10 +996,18 @@ const BYTES_WORTH_A_CALL: usize = 65536
 
 @cold
 @noinline
-pub fn wipe(p: ptr<u8>, bytes: usize, from: usize, renewed: usize) -> usize
+pub fn wipe(
+    p: ptr<u8>,
+    bytes: usize,
+    own: usize,
+    from: usize,
+    renewed: usize,
+    little: usize
+) -> usize
     requires inside(p, bytes)
 {
-    let (at, whole) = whole_pages(p.address(), bytes)
+    let page = page_bytes()
+    let (at, whole) = whole_pages(p.address(), max(bytes, min(own, bytes +% (page - 1))))
     if whole == 0 || on_wasm() || on_bare() || on_freebsd() {
         ptr_set(p, 0, bytes)
         return bytes
@@ -1011,11 +1019,10 @@ pub fn wipe(p: ptr<u8>, bytes: usize, from: usize, renewed: usize) -> usize
         wipe_run(p, bytes, first +% whole, bytes, true)
         return 0
     }
-    let page = page_bytes()
     let count = whole / page
     let new = from / page
-    let old = min((from + renewed) / page, count)
-    let asks = new > 0 || old < count
+    var old = min((from + renewed) / page, count)
+    var asks = new > 0 || old < count
     if on_bsd() {
         let used = if asks { bytes_in_use(at, whole) } else { 0 }
         wipe_run(p, bytes, 0, first, true)
@@ -1031,18 +1038,19 @@ pub fn wipe(p: ptr<u8>, bytes: usize, from: usize, renewed: usize) -> usize
         return used
     }
     var pages = [0u8; PAGES_AT_ONCE]
-    var (sum, start, was_used, is_known) = (0usize, 0usize, true, false)
+    var (sum, start, was_used) = (0usize, 0usize, true)
+    if renewed == 0 && little != 0 {
+        for i in 0..count {
+            if holds_a_page(at, i, count, mut pages) { sum +%= page }
+            if sum > little { break }
+        }
+        if sum <= little { (old, asks) = (count, false) } else { sum = 0 }
+    }
     for i in 0..=count {
         var is_used = i == count
-        if asks && i < count {
-            let k = i % PAGES_AT_ONCE
-            if k == 0 {
-                is_known = pages_in_use(at +% i *% page, min(count - i, PAGES_AT_ONCE), mut pages)
-            }
-            if !is_known || pages[k] & 1 != 0 {
-                sum +%= page
-                is_used = i < new || i >= old
-            }
+        if asks && i < count && holds_a_page(at, i, count, mut pages) {
+            sum +%= page
+            is_used = i < new || i >= old
         }
         if is_used == was_used { continue }
         let end = first +% i *% page
@@ -1054,6 +1062,15 @@ pub fn wipe(p: ptr<u8>, bytes: usize, from: usize, renewed: usize) -> usize
     sum
 }
 
+@noinline
+fn holds_a_page(at: usize, i: usize, count: usize, mut pages: [u8; PAGES_AT_ONCE]) -> bool {
+    let k = i % PAGES_AT_ONCE
+    if k == 0 && !pages_in_use(at +% i *% page_bytes(), min(count -| i, PAGES_AT_ONCE), mut pages) {
+        pages = [1; PAGES_AT_ONCE]
+    }
+    pages[k] & 1 != 0
+}
+
 @cold
 @noinline
 fn wipe_run(p: ptr<u8>, bytes: usize, from: usize, to: usize, was_used: bool)
@@ -1061,9 +1078,9 @@ fn wipe_run(p: ptr<u8>, bytes: usize, from: usize, to: usize, was_used: bool)
 {
     let end = min(to, bytes)
     if from >= end { return }
-    let count = end - from
-    if was_used || count < BYTES_WORTH_A_CALL || !renew_pages(p.address() +% from, count) {
-        ptr_set(p.add(from), 0, count)
+    let is_worth_it = !was_used && (!on_windows() && !on_bsd() || to - from >= BYTES_WORTH_A_CALL)
+    if !is_worth_it || !renew_pages(p.address() +% from, to - from) {
+        ptr_set(p.add(from), 0, end - from)
     }
 }
 

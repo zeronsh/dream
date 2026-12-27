@@ -84,7 +84,9 @@ const MADE_ANEW: usize = 2
 const HAS_GROWN: usize = usize.MAX
 const TURNS_RENEWED: usize = 16
 const TURNS_FILLED: usize = 80
-const LEAST_ASKED: usize = 1048576
+const STEADY: usize = 81
+const LEAST_ASKED: usize = 262144
+const BYTES_MARK: usize = 1
 const LINE: usize = 64
 const PAGE: usize = 4096
 const PLACES: usize = 13
@@ -651,7 +653,7 @@ impl Alloc for Arena {
         let own = if is_apart { apart.at } else { last.at }
         let is_new = (is_apart || last.at != before.at) && begins_new(own, p)
         if !is_new {
-            if keeps_chunks() { wipe_block(own, p, size) } else { ptr_set(p, 0, size) }
+            if keeps_chunks() { wipe_block(own, p, size, is_apart) } else { ptr_set(p, 0, size) }
         }
         p
     }
@@ -1449,6 +1451,11 @@ fn keep_chunk(chunk: usize, bytes: usize)
     }
 }
 
+@inline
+fn least_asked() -> usize {
+    if for_size() || on_windows() { 4 * LEAST_ASKED } else { LEAST_ASKED }
+}
+
 fn begins_new(chunk: usize, p: ptr<u8>) -> bool
     requires chunk != 0 && lasting(int_to_ptr<Header>(chunk), 2) && aligned_to(chunk, CHUNK_HEADER)
 {
@@ -1457,17 +1464,22 @@ fn begins_new(chunk: usize, p: ptr<u8>) -> bool
 
 @cold
 @noinline
-fn wipe_block(chunk: usize, p: ptr<u8>, size: usize)
+fn wipe_block(chunk: usize, p: ptr<u8>, size: usize, is_alone: bool)
     requires chunk != 0 && aligned_to(chunk, CHUNK_HEADER) && lasting(int_to_ptr<usize>(chunk), 8)
     requires owned(p, size) && inside(p, size)
     ensures owned(p, size) && inside(p, size)
 {
-    if size < LEAST_ASKED { return ptr_set(p, 0, size) }
+    if size < least_asked() { return ptr_set(p, 0, size) }
+    let words = int_to_ptr<usize>(chunk)
+    let own = if is_alone {
+        chunk +% (words.add(BYTES_MARK).load() & ~1) -% p.address()
+    } else {
+        size
+    }
     if for_size() {
-        wipe_memory(p, size, 0, size)
+        wipe_memory(p, size, own, 0, size, 0)
         return
     }
-    let words = int_to_ptr<usize>(chunk)
     let (count, before) = (words.add(WIPED_MARK).load(), words.add(TRIED_MARK).load())
     let sixteenth = size / 16
     if before > TURNS_RENEWED + 1 && before <= TURNS_FILLED {
@@ -1478,18 +1490,29 @@ fn wipe_block(chunk: usize, p: ptr<u8>, size: usize)
     let from = if tries { sixteenth *% ((count / 64 +% count) % 16) } else { 0 }
     let is_all = before != 0 && before <= TURNS_RENEWED
     let renewed = if is_all { size } else if tries { sixteenth } else { 0 }
-    let used = wipe_memory(p, size, from, renewed)
+    let part = sixteenth / 2
+    let is_steady = before == STEADY
+    let little = if size >= ASKED_ANEW {
+        max(part, LITTLE)
+    } else if size > LARGEST_KEPT && !is_steady && !on_windows() && !on_bsd() {
+        min(size / 8 * 5, LITTLE)
+    } else {
+        part
+    }
+    let used = wipe_memory(p, size, own, from, renewed, if is_steady { 0 } else { little })
     words.add(WIPED_MARK).store(count +% 1)
     words.add(TRIED_MARK).store(if is_all {
         before - 1
-    } else if used <= max(sixteenth / 2, if size >= ASKED_ANEW { LITTLE } else { 0 }) {
-        TURNS_RENEWED
+    } else if used <= little {
+        if used <= part || size >= ASKED_ANEW { TURNS_RENEWED } else { STEADY }
     } else if tries {
         max(used, TURNS_FILLED + 1)
     } else if before > TURNS_FILLED && used +% sixteenth / 2 < before {
         1
-    } else if used >= size - sixteenth {
+    } else if used +% max(sixteenth, LEAST_ASKED) >= size {
         TURNS_FILLED
+    } else if count % 64 != 62 {
+        STEADY
     } else {
         0
     })
@@ -2311,7 +2334,7 @@ impl Alloc for SharedArena {
             return p
         }
         let chunk = header_of(p)
-        if chunk.mark_of_use().load() != 0 { wipe_block(chunk.at, p, size) }
+        if chunk.mark_of_use().load() != 0 { wipe_block(chunk.at, p, size, true) }
         p
     }
     fn forget(self, from: usize, to: usize) -> usize { forget_memory(from, to) }
@@ -2624,6 +2647,9 @@ impl Fields {
         self.count_taken(field, at, count)
         let block = field +% at *% PAGE
         let head = place_at<BlockHead>(block)
+        if addr_of(head.place().field).load() != field {
+            place_at<usize>(block).add(TRIED_MARK).store(0)
+        }
         addr_of(head.place().field).store(field)
         addr_of(head.place().bytes).store(count *% PAGE +% 1)
         addr_of(head.place().used).store(!is_new as usize)
@@ -3293,8 +3319,8 @@ impl Alloc for Heap {
         let is_large = size_class(size, align) >= SIZE_CLASSES
         if is_large && header_of(p).mark_of_use().load() == 0 { return p }
         let chunk = header_of(p)
-        if is_large && (for_size() || chunk.bytes() % 2 == 0 || size >= LEAST_ASKED) {
-            wipe_block(chunk.at, p, size)
+        if is_large && (for_size() || chunk.bytes() % 2 == 0 || size >= least_asked()) {
+            wipe_block(chunk.at, p, size, true)
         } else {
             ptr_set(p, 0, size)
         }
@@ -4029,23 +4055,83 @@ fn tells_pages() -> bool {
     takes_one_page
 }
 
-test "a zeroed block of 1 MB costs the pages that are touched" {
+test "a zeroed block costs the pages that are touched, in each round" {
     if for_size() || !is_only_reserved() || on_bsd() { return }
     if !tells_pages() { return }
     empty_cache()
-    for turn in 0..6 {
+    for size in [LEAST_ASKED, 1_000_000, 1.mib, 3_200_000] {
         var heap = Heap {}
         let h = addr_of_mut(mut heap)
-        {
-            provide Alloc = in_heap(h.address())
-            let p = Alloc.alloc_zeroed(1.mib, 8)
-            expect sys.pages_there(p.address() & ~4095, 1.mib) <= 24
-            let looked_at = if turn == 5 { 1.mib } else { 50000 }
-            for i in (0..looked_at).step_by(61) { expect p.add(i).load() == 0 }
-            ptr_set(p, 7, 50000)
-            Alloc.free(p, 1.mib, 8)
+        for turn in 0..6 {
+            {
+                provide Alloc = in_heap(h.address())
+                let p = Alloc.alloc_zeroed(size, 8)
+                expect sys.pages_there(p.address() & ~4095, (size + 4096) & ~4095) == 1
+                let looked_at = if turn == 5 { size } else { 5000 }
+                for i in (0..looked_at).step_by(61) { expect p.add(i).load() == 0 }
+                ptr_set(p, 7, 5000)
+                Alloc.free(p, size, 8)
+            }
+            if turn == 3 { h.change(|mut h| h.release()) }
         }
         h.change(|mut h| h.release())
+    }
+}
+
+struct Place {
+    at: ptr<u8>
+    size: usize
+    invariant owned(at, size)
+    invariant inside(at, size)
+}
+
+fn blocks_beside_zeros(size: usize)
+    needs Alloc
+{
+    var kept: Vec<Block> = Vec.with_capacity(8)
+    var changed: Vec<Place> = Vec.with_capacity(8)
+    for i in 0..9u8 {
+        let at = Alloc.alloc(size, 8)
+        ptr_set(at, i + 1, if i % 2 == 0 { size } else { 0 })
+        if i % 2 == 0 {
+            kept.push(Block { at, size, mark: i + 1 })
+        } else {
+            changed.push(Place { at, size })
+        }
+    }
+    for turn in 0..160usize {
+        let old = changed.swap_remove(turn % 3)
+        Alloc.free(old.at, old.size, 8)
+        let at = Alloc.alloc_zeroed(size, 8)
+        expect is_zero(at, size)
+        if turn / 4 % 5 == turn % 4 { ptr_set(at, 0x77, size / (turn / 4 % 3 * 40 + 1)) }
+        changed.push(Place { at, size })
+        for b in kept {
+            for i in 0..min(100, b.size) {
+                expect b.at.add(i).load() == b.mark
+                expect b.at.add(b.size - 1 - i).load() == b.mark
+            }
+        }
+    }
+    while kept.pop() is Some(b) { Alloc.free(b.at, b.size, 8) }
+    while changed.pop() is Some(b) { Alloc.free(b.at, b.size, 8) }
+    kept.free()
+    changed.free()
+}
+
+test "zeros for one block leave the blocks beside it as they are" {
+    if on_wasm() { return }
+    for size in [LEAST_ASKED - 1000, LEAST_ASKED + 90, 300000, 1.mib, 1.mib + 5000, 5_000_000] {
+        {
+            provide Alloc = Heap {}
+            blocks_beside_zeros(size)
+        }
+        {
+            provide Alloc = Arena(1.kib)
+            blocks_beside_zeros(size)
+        }
+        provide Alloc = SharedArena.new()
+        blocks_beside_zeros(size)
     }
 }
 

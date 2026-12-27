@@ -309,10 +309,17 @@ pub fn forget_memory(from: usize, to: usize) -> usize {
 }
 
 @internal
-pub fn wipe_memory(p: ptr<u8>, bytes: usize, from: usize, renewed: usize) -> usize
+pub fn wipe_memory(
+    p: ptr<u8>,
+    bytes: usize,
+    own: usize,
+    from: usize,
+    renewed: usize,
+    little: usize
+) -> usize
     requires inside(p, bytes)
 {
-    if !gives_memory() { return sys.wipe(p, bytes, from, renewed) }
+    if !gives_memory() { return sys.wipe(p, bytes, own, from, renewed, little) }
     ptr_set(p, 0, bytes)
     bytes
 }
