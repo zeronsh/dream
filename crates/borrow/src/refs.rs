@@ -374,8 +374,12 @@ impl<'a> Checker<'a> {
             Token::Param { local, slot } if slot as usize != flow::PLACE => self.closure_param(local),
             _ => None,
         };
-        let (Some((run, from)), Some((other, into))) = (of(view), of(cell)) else { return false };
-        run == other && self.runs[run].body.sources(into as u32).is_some_and(|said| from < 31 && said >> from & 1 != 0)
+        let Some((run, into)) = of(cell) else { return false };
+        let run = &self.runs[run];
+        let Some(said) = run.body.sources(into as u32) else { return false };
+        let is_named = |i: usize| i < 31 && said >> i & 1 != 0;
+        let was_given = |v: &Val| [v.top, v.deep].iter().any(|s| self.s.sets.get(*s).contains(&view));
+        of(view).is_some_and(|(other, from)| std::ptr::eq(run, &self.runs[other]) && is_named(from)) || run.begun.iter().enumerate().any(|(i, v)| is_named(i) && was_given(v))
     }
     pub fn outlives_cell(&self, view: u32, cell: u32) -> bool {
         let home = self.region_of(cell);

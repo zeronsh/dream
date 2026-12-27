@@ -1,0 +1,47 @@
+use std.refs.{Cells, Ref}
+
+fn call<T: Copy>(f: fn(a: Ref<T> from b, b: T), c: Ref<T> from (f, b), b: T) { f(c, b) }
+
+fn call_twice<T: Copy>(
+    f: fn(a: Ref<T> from (b, d), b: T, d: T),
+    c: Ref<T> from (f, b, d),
+    b: T,
+    d: T
+) {
+    f(c, d, b)
+    f(c, b, d)
+}
+
+fn call_in_cells<T: Copy>(f: fn(a: Cells<T> from b, b: T), c: Cells<T> from (f, b), b: T) {
+    f(c, b)
+}
+
+fn call_with_text(f: fn(a: Ref<str> from b, b: str), c: Ref<str> from (f, b), b: str) { f(c, b) }
+
+fn show(word: str, other: str)
+    needs Out
+{
+    provide Alloc = Arena(4096)
+    let c = Ref.new("")
+    call(|a, b| a.set(b), c, word)
+    Out.println(c.get())
+    call(|a, b| a.set(b), c, other[1..])
+    Out.println(c.get())
+    call_twice(|a, b, d| if b.len > 4 { a.set(b) } else { a.set(d) }, c, word, other)
+    Out.println(c.get())
+    call_with_text(|a, b| a.set(b), c, word)
+    Out.println(c.get())
+    let all = Cells.new(2, "")
+    call_in_cells(|a, b| a.at(1).set(b), all, word)
+    Out.println("[{all.at(0).get()}] [{all.at(1).get()}]")
+    let n = Ref.new(1)
+    call(|a, b| a.set(a.get() + b), n, 6)
+    Out.println("{n.get()}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena(4096)
+    show("a word".to_string(), "another".to_string())
+}

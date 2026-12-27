@@ -1,0 +1,41 @@
+use std.alloc.Heap
+use std.refs.Ref
+trait Gives<T> { fn give(self) -> T from self }
+impl Gives<str> for String { fn give(self) -> str from self { self } }
+fn made(n: u64) -> String needs Alloc { "a text of its own {n}" }
+fn call<T: Copy>(f: fn(a: Ref<T> from b, b: T), c: Ref<T> from (f, b), b: T) { f(c, b) }
+fn call_too_little<T: Copy>(f: fn(a: Ref<T> from b, b: T), c: Ref<T> from (f, b), b: T, d: T) { f(c, d) }
+fn call_given<T: Copy, G: Gives<T>>(f: fn(a: Ref<T> from b, b: G), c: Ref<T> from (f, b), b: G) { f(c, b) }
+fn call_silent<T: Copy>(f: fn(a: Ref<T>, b: T), c: Ref<T> from (f, b), b: T) { f(c, b) }
+fn put<T: Copy, G: Gives<T>>(c: Ref<T> from b, b: G) { c.set(b.give()) }
+fn w1(word: str) {
+    provide Alloc = Heap {}
+    let c = Ref.new("")
+    call(|a, b| { let own = made(1); a.set(own) }, c, word)
+}
+fn w2(word: str) {
+    provide Alloc = Heap {}
+    let c = Ref.new("")
+    { let own = made(1); let short = own[..]; call(|a, b| a.set(short), c, word) }
+}
+fn w3(word: str) {
+    provide Alloc = Heap {}
+    let c = Ref.new(word)
+    { let own = made(1); call(|a, b| a.set(b), c, own) }
+}
+fn w4(word: str) {
+    provide Alloc = Heap {}
+    let c = Ref.new(word)
+    { let own = made(1); call_given(|a, b| a.set(b.give()), c, own) }
+}
+fn w5(word: str) {
+    provide Alloc = Heap {}
+    let c = Ref.new("")
+    call_silent(|a, b| a.set(b), c, word)
+}
+fn w6(word: str) {
+    provide Alloc = Heap {}
+    let c = Ref.new(word)
+    { let own = made(1); put(c, own) }
+}
+fn main() {}

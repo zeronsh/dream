@@ -1,0 +1,86 @@
+error[E0505]: this stores a view from `d` in `c`, which the caller keeps
+ --> tests/fail/a_callback_fills_the_cell_of_a_generic_function.dream:7:97
+  |
+7 | fn call_too_little<T: Copy>(f: fn(a: Ref<T> from b, b: T), c: Ref<T> from (f, b), b: T, d: T) { f(c, d) }
+  |                    -------                                                                      ^^^^^^^
+  |                    |
+  |                    add `+ Owned` here
+  = the signature has to say it: `from d` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+  = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+  = try: fn call_too_little<T: Copy>(f: fn(a: Ref<T> from b, b: T), c: Ref<T> from (f, b, d), b: T, d: T) { f(c, d) }
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_fills_the_cell_of_a_generic_function.dream:14:38
+   |
+14 |     call(|a, b| { let own = made(1); a.set(own) }, c, word)
+   |                                      ^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_fills_the_cell_of_a_generic_function.dream:19:47
+   |
+19 |     { let own = made(1); let short = own[..]; call(|a, b| a.set(short), c, word) }
+   |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_fills_the_cell_of_a_generic_function.dream:19:59
+   |
+19 |     { let own = made(1); let short = own[..]; call(|a, b| a.set(short), c, word) }
+   |                                                           ^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_fills_the_cell_of_a_generic_function.dream:24:26
+   |
+24 |     { let own = made(1); call(|a, b| a.set(b), c, own) }
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_fills_the_cell_of_a_generic_function.dream:24:38
+   |
+24 |     { let own = made(1); call(|a, b| a.set(b), c, own) }
+   |                                      ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_fills_the_cell_of_a_generic_function.dream:29:26
+   |
+29 |     { let own = made(1); call_given(|a, b| a.set(b.give()), c, own) }
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_fills_the_cell_of_a_generic_function.dream:29:44
+   |
+27 |     provide Alloc = Heap {}
+   |                     ------- freed when this block ends
+28 |     let c = Ref.new(word)
+29 |     { let own = made(1); call_given(|a, b| a.set(b.give()), c, own) }
+   |                                            ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = where the cell comes from is not known here: put this into it in a function that takes the cell as a parameter and is called by its name, and what a service hands out in a method of that service
+
+error[E0520]: this puts what `word` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_fills_the_cell_of_a_generic_function.dream:34:24
+   |
+34 |     call_silent(|a, b| a.set(b), c, word)
+   |                        ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
+
+error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_fills_the_cell_of_a_generic_function.dream:39:26
+   |
+39 |     { let own = made(1); put(c, own) }
+   |                          ^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+10 errors; `dream explain E0505` tells more
