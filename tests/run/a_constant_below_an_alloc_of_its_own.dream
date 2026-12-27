@@ -1,0 +1,42 @@
+use std.alloc.Arena
+use std.alloc.Heap
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    for t in ["ab", "abcdef"].iter().map(|n| if n.len > 5 {
+        { provide Alloc = Arena {}; "lit" }
+    } else {
+        "<{n}>"
+    }) { Out.println(t) }
+    Out.println(
+        ["ab", "k"].iter().map(|n| "<{n}>").fold("", |a, b| { provide Alloc = Heap {}; "folded" })
+    )
+    for t in ["ab", "abcdef"].iter().map(|n| {
+        if n.len > 5 { provide Alloc = Arena {}; return "returned" };
+        "<{n}>"
+    }) { Out.println(t) }
+    for t in ["ab", "abcdef"].iter().map(|n| {
+        match n.len { 6 => { provide Alloc = Arena {}; "matched" }, _ => "<{n}>" }
+    }) { Out.println(t) }
+    for (t, i) in ["ab", "abcdef"].iter().map(|n| if n.len > 5 {
+        provide Alloc = Arena {};
+        ("pair", 1usize)
+    } else {
+        ("<{n}>", 2usize)
+    }) { Out.println("{t} {i}") }
+    for t in ["ab", "abcdef"].iter().filter_map(|n| if n.len > 5 {
+        provide Alloc = Arena {};
+        Some("some")
+    } else {
+        Some("<{n}>")
+    }) { Out.println(t) }
+    var best = ""
+    for n in ["ab", "abcdef"].iter() {
+        let t = "<{n}>"
+        if t > best { best = t }
+        if n.len > 5 { best = { provide Alloc = Arena {}; "best" } }
+    }
+    Out.println(best)
+}

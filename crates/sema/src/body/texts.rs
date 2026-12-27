@@ -593,6 +593,14 @@ impl Fcx<'_> {
         }
         Some(())
     }
+    fn provides_an_alloc(&self, stmts: List<Stmt>) -> bool {
+        self.body.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Provide { service, .. } if matches!(service.kind(), TyKind::Service(d, _) if d == self.cx.lang.alloc)))
+    }
+    fn leave_an_alloc(&self, literals: &[ExprId], body: ExprId) -> bool {
+        let holds = |outer: Span, inner: Span| outer.lo <= inner.lo && inner.hi <= outer.hi;
+        let whole = self.body.exprs[body].span;
+        !literals.is_empty() && self.body.exprs.iter().any(|x| matches!(x.kind, ExprKind::Block { stmts, .. } if holds(whole, x.span) && literals.iter().any(|e| holds(x.span, self.body.exprs[*e].span)) && self.provides_an_alloc(stmts)))
+    }
     fn returns_in(&self, body: ExprId) -> Vec<ExprId> {
         let (mut open, mut out) = (vec![body], vec![]);
         while let Some(e) = open.pop() {
@@ -608,7 +616,8 @@ impl Fcx<'_> {
     fn retype_results(&self, body: ExprId, ty: Ty, plan: &mut Plan) -> Option<()> {
         let around = plan.ends_of;
         plan.ends_of = self.body.closures.iter_enumerated().find(|c| c.1.body == body).map(|c| c.0);
-        let done = self.returns_in(body).into_iter().chain([body]).all(|e| e.is_some() && self.retype_ends(e, ty, plan).is_some());
+        let known = plan.literals.len();
+        let done = self.returns_in(body).into_iter().all(|e| e.is_some() && self.retype_ends(e, ty, plan).is_some()) && !self.leave_an_alloc(&plan.literals[known..], body) && self.retype_ends(body, ty, plan).is_some();
         plan.ends_of = around;
         done.then_some(())
     }
@@ -711,7 +720,11 @@ impl Fcx<'_> {
                     self.retype_ends(*x, t, plan)?;
                 }
             }
-            ExprKind::Block { tail, .. } if tail.is_some() => self.retype_ends(tail, ty, plan)?,
+            ExprKind::Block { stmts, tail } if tail.is_some() => {
+                let known = plan.literals.len();
+                self.retype_ends(tail, ty, plan)?;
+                (plan.literals.len() == known || !self.provides_an_alloc(stmts)).then_some(())?;
+            }
             ExprKind::If { then, els, .. } if els.is_some() => {
                 self.retype_ends(then, ty, plan)?;
                 self.retype_ends(els, ty, plan)?;

@@ -793,7 +793,7 @@ def main():
             first = judge.ran(filling, "--debug", path, since.LONGEST)
             if first[0] == "refuses":
                 code = re.search(rb"error[ \[](E\d+)\]?", first[2])
-                return f"refused {code[1].decode() if code else ''}", None
+                return (f"refused {code[1].decode()}", None) if code else ("REFUSED WITHOUT A CODE", {"filled": first})
             ways = {"filled": first} | {mode: judge.ran(new, mode, path, since.LONGEST) for mode in MODES}
             same = len({w[:2] for w in ways.values()}) == 1
             if same and first[0] == 101 and b"panic: twice" not in first[2]:
