@@ -1226,7 +1226,10 @@ impl Builder<'_> {
             }
         }
 
-        let gives_cells_only = std::iter::once(sig.ret).chain(sig.fails.iter().copied()).all(|t| copies_only_cells(self.p, t, &mut vec![]));
+        let mut shares = |t: Ty| self.props.of(self.p, t) & props::COPIED_OWNERS != 0;
+        let (error_shares, result_shares) = (sig.fails.iter().any(|t| shares(*t)), shares(sig.ret));
+        let may_give_cells = error_shares || result_shares || sig.item.is_some() || matches!(sig.ret.kind(), TyKind::Opaque(..)) || sig.from.iter().any(|o| (o.into as usize) < n);
+        let gives_cells_only = may_give_cells && std::iter::once(sig.ret).chain(sig.fails.iter().copied()).all(|t| copies_only_cells(self.p, t, &mut vec![]));
         let mut kept_by_owner = 0;
         let mut never_copied = 0;
         let named = Origin::of(&sig.from, Origin::RESULT).unwrap_or(0);
@@ -1235,6 +1238,9 @@ impl Builder<'_> {
             let given = if is_open { *t } else { t.subst(&vec![Ty::UNIT; generics.params.len()]) };
             if told.as_mut().unwrap_or(self.props).of(self.p, given) & (props::COPIED_OWNERS | props::SHARED) == 0 {
                 kept_by_owner |= (OWNED..=PLACE).fold(0, |a, slot| a | source(i, slot));
+            }
+            if !gives_cells_only {
+                continue;
             }
             let lent = match t.kind() {
                 TyKind::View(x) | TyKind::Slice(x) => x,
@@ -1285,7 +1291,7 @@ impl Builder<'_> {
             let explicit = |slot: usize| match own {
                 Some(i) if slot == OWNED && s.top != 0 => source(i, OWNED) | handed_over & !said_by_type(s) & !of_others[i],
                 _ if s.explicit >> slot & 1 == 0 => 0,
-                None if slot == OWNED => all & REGIONS & !opaque & !if !shares { kept_by_owner } else if gives_cells_only { never_copied } else { 0 },
+                None if slot == OWNED => all & REGIONS & !opaque & !if shares { never_copied } else { kept_by_owner },
                 None => all & !unable[slot],
                 Some(i) if slot == OWNED => source(i, OWNED) | handed_over & !said_by_type(s) & !of_others[i],
                 Some(i) => handed_in & !unsaid | (TOP..=DEEP).filter(|o| s.explicit >> o & 1 != 0).fold(0, |a, o| a | source(i, o)),
@@ -1302,8 +1308,6 @@ impl Builder<'_> {
             ]
         };
         let failed = self.shape_of_all(&cx, sig.fails);
-        let mut shares = |t: Ty| self.props.of(self.p, t) & props::COPIED_OWNERS != 0;
-        let (error_shares, result_shares) = (sig.fails.iter().any(|t| shares(*t)), shares(sig.ret));
         let grown = (0..n).filter(|i| sig.params[*i].0 == Mode::Mut).fold(0, |a, i| a | source(i, OWNED));
         let mut error = sink(&failed, None, if failed.explicit & VIEWS != 0 { self.unable(sig, generics, Ty::error_set(sig.fails), Origin::ERROR) } else { [0; 3] }, error_shares);
         let is_kept = |t: Ty| holds_callback(self.p, t, false) || callback_type(t, generics).is_some_and(|ft| ft.kind == FnKind::Owned);
@@ -1852,7 +1856,7 @@ impl<'p> Flows<'p> {
         Some(look)
     }
     pub fn tell_more(&self, p: &Program, bounds: &[Bound]) -> bool {
-        let tells = |t: &DefId| dream_sema::owned::asks(p, *t) || crate::shared::may_reach_channels(p, *t) || Props::default().of_traits(p, vec![*t]) != 0;
+        let tells = |t: &DefId| dream_sema::owned::asks(p, *t) || crate::shared::may_reach_channels(p, *t) || Props::for_a_few().of_traits(p, vec![*t]) != 0;
         bounds.iter().any(|b| self.telling.get_or_init(|| p.traits.keys().copied().filter(tells).collect()).contains(&b.trait_.def))
     }
     pub fn handlers(&self, p: &Program) -> &Handlers {

@@ -61,7 +61,7 @@ pub use beside::RunsBeside;
 pub use regions::{Homes, Leaving, Noticed, Outlives, VARIANT, Whose};
 
 pub fn is_linear(p: &Program, t: Ty) -> bool {
-    props::Props::default().of(p, t) & (props::LINEAR | props::STORES_LINEAR) != 0
+    props::Props::for_a_few().of(p, t) & (props::LINEAR | props::STORES_LINEAR) != 0
 }
 
 pub struct Borrow<'p> {

@@ -44,6 +44,7 @@ struct Found {
 }
 #[derive(Default)]
 pub struct Props {
+    few: Option<FxHashMap<Ty, u32>>,
     known: Vec<u32>,
     found: FxHashMap<Ty, Found>,
     round: u32,
@@ -84,7 +85,10 @@ fn behind_ptr(content: u32) -> u32 {
 
 impl Props {
     pub fn within(&self, bounds: Vec<Bound>) -> Props {
-        Props { linear_param: self.linear_param, linear_runs_to_its_end: self.linear_runs_to_its_end, asked: self.asked.clone(), bounds, ..Props::default() }
+        Props { linear_param: self.linear_param, linear_runs_to_its_end: self.linear_runs_to_its_end, asked: self.asked.clone(), bounds, ..Props::for_a_few() }
+    }
+    pub fn for_a_few() -> Props {
+        Props { few: Some(FxHashMap::default()), ..Props::default() }
     }
     pub fn of_among(&mut self, p: &Program, t: Ty, bounds: &[Bound]) -> u32 {
         if !t.has(flags::PARAM) || bounds.is_empty() && self.bounds.is_empty() {
@@ -105,6 +109,9 @@ impl Props {
         }
     }
     fn compute(&mut self, p: &Program, t: Ty) -> u32 {
+        if let Some(bits) = self.few.as_ref().and_then(|few| few.get(&t)) {
+            return *bits;
+        }
         if !self.found.is_empty() {
             return self.visit(p, t);
         }
@@ -114,6 +121,10 @@ impl Props {
             let bits = self.visit(p, t);
             if self.guessed {
                 continue;
+            }
+            if let Some(few) = &mut self.few {
+                few.extend(self.found.drain().map(|(t, f)| (t, f.bits)));
+                return bits;
             }
             for (t, f) in self.found.drain() {
                 if self.known.len() <= t.0 as usize {
