@@ -15,9 +15,11 @@
 .set WRITE_FILE, 40
 .set END_PROCESS, 48
 .set FREE_ENDS_OF_THREADS, 56
+.set VIRTUAL_FREE, 64
 
 .set RESERVE, 0x2000
 .set COMMIT, 0x1000
+.set RELEASE, 0x8000
 .set READ_WRITE, 4
 .set NO_ACCESS, 1
 .set AT_ONCE, 0x100000
@@ -160,8 +162,21 @@ dream_windows_begin:
 .Lno_threads_of_c:
     mov rcx, qword ptr [rbp + OWN_HANDLER]
     test rcx, rcx
-    jz .Lgone
+    jz .Lno_handler
     SYSTEM REMOVE_HANDLER
+.Lno_handler:
+    mov rbx, qword ptr [rbp + RESERVATIONS]
+.Lnext_to_release:
+    test rbx, rbx
+    jz .Lgone
+    mov rcx, qword ptr [rbp + rbx * 8 + RESERVATIONS]
+    dec rbx
+    test rcx, rcx
+    jz .Lnext_to_release
+    xor edx, edx
+    mov r8d, RELEASE
+    SYSTEM VIRTUAL_FREE
+    jmp .Lnext_to_release
 .Lgone:
     mov eax, 1
     jmp .Lloaded
