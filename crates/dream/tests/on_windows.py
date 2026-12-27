@@ -82,9 +82,8 @@ def keep_to_itself(cores):
     for f in (kernel.GetCurrentProcess, kernel.CreateJobObjectW):
         f.restype = ctypes.c_void_p
     me = ctypes.c_void_p(kernel.GetCurrentProcess())
-    below_normal, no_dialogs, ends_with_its_handle, limits = 0x4000, 0x8003, 0x2000, 9
+    no_dialogs, ends_with_its_handle, limits = 0x8003, 0x2000, 9
     kernel.SetErrorMode(no_dialogs)
-    kernel.SetPriorityClass(me, below_normal)
     kernel.SetProcessAffinityMask(me, ctypes.c_size_t((1 << cores) - 1))
     job = ctypes.c_void_p(kernel.CreateJobObjectW(None, None))
     words = (ctypes.c_uint64 * 18)()
