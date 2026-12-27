@@ -224,6 +224,46 @@ fn members_that_would_disturb_each_other_are_worked_on_alone() {
     }
 }
 
+#[cfg(unix)]
+fn closed(folder: &Path) -> impl Drop {
+    use std::os::unix::fs::PermissionsExt as _;
+    struct Closed(PathBuf);
+    impl Drop for Closed {
+        fn drop(&mut self) {
+            std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0)).unwrap();
+    Closed(folder.to_owned())
+}
+
+#[cfg(windows)]
+fn closed(folder: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const ALSO_A_FOLDER: u32 = 0x0200_0000;
+    std::fs::File::options().read(true).share_mode(0).custom_flags(ALSO_A_FOLDER).open(folder).unwrap()
+}
+
+#[test]
+fn a_member_that_cannot_be_read_is_not_left_out_without_a_word() {
+    let p = Place::new("closed");
+    p.write("apps/third/main.dream", "fn main( {}\n");
+    p.write("apps/deep/er/main.dream", "fn main() {}\n");
+    p.fails("", &["check", "."], &["apps/third/main.dream:1:"]);
+    let of_unix = if cfg!(unix) { Some("apps/shop/src") } else { None };
+    for member in ["apps/third", "apps/deep"].into_iter().chain(of_unix) {
+        let folder = p.folder.join(member);
+        let held = closed(&folder);
+        if std::fs::read_dir(&folder).is_ok() {
+            println!("SKIPPED: folders that cannot be read: this user may read all");
+            return;
+        }
+        p.fails("", &["check", "."], &["cannot", member]);
+        drop(held);
+        p.fails("", &["check", "."], &["apps/third/main.dream:1:"]);
+    }
+}
+
 #[test]
 fn what_was_noted_of_a_member_holds_only_as_long_as_it_is_true() {
     let p = Place::new("noted");

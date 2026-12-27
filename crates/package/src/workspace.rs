@@ -2,6 +2,7 @@ use crate::manifest::{Source, is_skipped};
 use crate::{DESCRIPTION, Manifest, name};
 use dream_base::package::{FileState, Stamp, listed};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -129,8 +130,8 @@ impl Walk<'_> {
         }
         let names = match listed(&shown(&place)) {
             Ok(names) => names,
-            Err(_) if line.is_none() => return Ok(()),
-            Err(e) => return Err(format!("{}:{}: cannot look into `{folder}`: {e}", self.root.join(DESCRIPTION).display(), line.unwrap_or(1))),
+            Err(e) if line.is_none() && e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("{}:{}: cannot look into `{folder}`: {e}{}", self.root.join(DESCRIPTION).display(), line.unwrap_or(1), if line.is_none() { "; what it holds would be left out without a word: list the folders with packages and programs, `members = [\"packages\", \"apps\"]`, if it holds none" } else { "" })),
         };
         self.stamps.push(Stamp { path: shown(&place), state: Some(FileState::of_names(&names)) });
         let has = |name: &str| names.binary_search_by(|n| (**n).cmp(name)).is_ok();
@@ -156,7 +157,7 @@ impl Walk<'_> {
             Some(_) if !has("src/") => false,
             Some(_) => {
                 let stamp = Stamp::of(&place.join(m));
-                let is_there = stamp.is_file();
+                let is_there = stamp.is_file() || std::fs::metadata(place.join(m)).is_err_and(|e| e.kind() != ErrorKind::NotFound && e.kind() != ErrorKind::NotADirectory);
                 self.stamps.push(stamp);
                 is_there
             }
@@ -177,7 +178,12 @@ impl Walk<'_> {
             for name in names.iter().filter(|n| n.ends_with(".dream") && !n.contains(".proof.")) {
                 let file = place.join(name);
                 self.stamps.push(Stamp::of(&file));
-                if std::fs::read_to_string(&file).is_ok_and(|t| is_program(&t)) {
+                let holds_a_program = match std::fs::read_to_string(&file) {
+                    Ok(text) => is_program(&text),
+                    Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => false,
+                    Err(e) => return Err(format!("cannot read {}: {e}", dream_base::system::shown(&file).display())),
+                };
+                if holds_a_program {
                     self.parts.push(part(name.trim_end_matches(".dream").to_owned(), Kind::Program, joined(folder, name)));
                 }
             }

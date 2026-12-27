@@ -100,6 +100,15 @@ impl Modules {
 }
 
 pub fn listed(folder: &Path) -> std::io::Result<Vec<String>> {
+    const HELD_BY_ANOTHER_PROGRAM: i32 = 32;
+    const TURNS: u32 = 9;
+    let is_held = |e: &std::io::Error| cfg!(windows) && e.raw_os_error() == Some(HELD_BY_ANOTHER_PROGRAM);
+    for turn in 0..TURNS {
+        match entries(folder) {
+            Err(e) if is_held(&e) => std::thread::sleep(std::time::Duration::from_millis(1 << turn)),
+            all => return names_of(all?),
+        }
+    }
     names_of(entries(folder)?)
 }
 fn entries(folder: &Path) -> std::io::Result<Entries> {
