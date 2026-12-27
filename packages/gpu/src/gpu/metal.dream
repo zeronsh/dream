@@ -8,7 +8,7 @@ use std.intrinsics.{
 }
 use std.mem.Plain
 use std.memory.agreed
-use std.objc.{NSString, Object, Own, Problem, Selector, keep, objc, seen_as}
+use std.objc.{NSError, NSString, Object, Own, Problem, Selector, keep, objc, seen_as}
 use std.rt.panic
 use std.sync.Confined
 use std.time.Duration
@@ -89,6 +89,7 @@ objc! {
         fn status(self) -> usize
         fn GPUStartTime(self) -> f64
         fn GPUEndTime(self) -> f64
+        fn error(self) -> view NSError?
     }
     protocol MTLRenderCommandEncoder {
         fn setRenderPipelineState(self, state: view MTLRenderPipelineState)
@@ -217,6 +218,8 @@ const KEPT: usize = 256
 const TRIANGLES: usize = 3
 const STRIP: usize = 4
 const COMPLETED: usize = 4
+const FAILED: usize = 5
+const NOT_PERMITTED: isize = 7
 const TROUBLE: usize = 7
 const WATCHED: usize = 256
 const SIDE: usize = 24
@@ -600,6 +603,16 @@ fn end_of(sent: usize)
     if sent == 0 { return }
     let work = object<MTLCommandBuffer>(sent)
     if work.status() < COMPLETED { work.waitUntilCompleted() }
+    if work.status() == FAILED { failed(work.error()) }
+}
+
+@noinline
+@cold
+fn failed(why: view NSError?)
+    needs Foreign
+{
+    let code = if why is Some(why) { why.code() } else { 0 }
+    if code != NOT_PERMITTED { panic("the GPU gave up its work: error {code} of Metal") }
 }
 
 fn measure(core: usize, wanted: bool) { change(core, |mut c| c.is_timed = wanted) }

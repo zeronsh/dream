@@ -121,6 +121,19 @@ fn a_kernel_that_stands_in_for_one_with_subgroups_is_whole() {
 }
 
 #[test]
+fn work_that_a_mac_gave_up_is_told() {
+    let dir = folder("card-gave-up", &repository().join("tests/foreign/linux"));
+    let text = std::fs::read_to_string(dir.join("shaders.dream")).unwrap();
+    std::fs::write(dir.join("on_a_mac.dream"), text.replace("gpu.vulkan", "gpu.metal")).unwrap();
+    let ir = good(dream(&dir, &["build", "--accept-assume", "--target=aarch64-macos", "--emit=ir", "on_a_mac.dream", "-o", "on_a_mac"]), "on_a_mac.dream");
+    let of = |name: &str| ir.split("\nfunc @").find(|f| f.starts_with(name)).unwrap_or_else(|| panic!("no {name}"));
+    let end = of("gpu.metal.end_of(");
+    let waits = end.find("selector.waitUntilCompleted").unwrap();
+    assert!(end[waits..].contains("selector.status+") && end[waits..].contains("call @gpu.metal.failed("), "{end}");
+    assert!(of("gpu.metal.failed(").contains("iconst.i64 7\n"));
+}
+
+#[test]
 fn whole_programs_for_a_card_are_understood() {
     let page_only = folder("card-frames-passes", &repository().join("bench/frames/passes"));
     good(dream(&page_only, &["check", "--target=wasm32-web", "page.dream"]), "passes/page.dream for wasm32-web");
