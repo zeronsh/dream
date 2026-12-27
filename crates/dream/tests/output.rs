@@ -69,6 +69,17 @@ fn lines_of_an_input_that_is_no_text_end_with_a_word_and_not_as_if_that_was_all(
 }
 
 #[test]
+fn code_out_of_a_text_stops_in_the_line_of_the_text() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/stops");
+    for args in [&["run", "--debug"][..], &["run", "--release"], &["run", "--trace=sum"]] {
+        let done = Command::new(DREAM).args(args).arg("a_page_with_code.dream").current_dir(folder).stdin(Stdio::null()).output().unwrap();
+        let said = String::from_utf8_lossy(&done.stderr);
+        assert!(said.contains("panic: index out of bounds at pages/sums.txt:4:16") && done.stdout == b"6\n", "{args:?}: {said}");
+        assert!(args[1] == "--release" || said.contains("at pages/sums.txt:4:16\n    sum += list[i]"), "{args:?}: {said}");
+    }
+}
+
+#[test]
 fn a_constant_that_fails_is_told_at_each_use_whichever_thread_needs_it_first() {
     const USES: usize = 8;
     let functions: String = (0..USES).map(|i| format!("fn use_{i}(x: u8) -> u8 {{ TABLE[x as usize % 40] +% {i} }}\n")).collect();

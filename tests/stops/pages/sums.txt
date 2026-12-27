@@ -1,0 +1,7 @@
+{
+    var sum = 0
+    for i in 0..count {
+        sum += list[i]
+    }
+    sum
+}

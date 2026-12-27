@@ -37,7 +37,7 @@ fn number(v: i64, out: &mut String) {
 pub fn source_map(sources: &SourceMap, marks: &[Mark], code_start: u32) -> String {
     let index = LineIndex::new(sources);
     let mut cursor = index.cursor();
-    let mut number_of = vec![None; sources.files.len()];
+    let mut number_of = vec![None; sources.files.len() + sources.texts.len()];
     let mut used = vec![];
     let mut mappings = String::new();
     let mut last = [0i64; 4];

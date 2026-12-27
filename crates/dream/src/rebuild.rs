@@ -491,6 +491,7 @@ fn take_files(state: &mut State, taken: &mut Taken, listed: Listed, first_piece:
     let sources = &taken.sources;
     taken.parsed.extend(parsed);
     taken.parsed.retain(|d| sources.settled(d.span.lo) < GONE);
+    numbers.extend((0..taken.sources.texts.len()).map(|i| (taken.sources.files.len() + i) as u32));
     let is_new_order = numbers.iter().enumerate().any(|(i, n)| *n != i as u32);
     taken.numbers = is_new_order.then_some(numbers);
     Some(count)

@@ -767,7 +767,7 @@ impl<'a> Cx<'a> {
         b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if wanted.contains(&self.p.path(def).as_str())))
     }
     pub fn placed(&self, span: Span) -> Span {
-        if self.opts.record { span } else { self.sources.called(span) }
+        if self.opts.record { span } else { self.sources.in_texts(span).unwrap_or_else(|| self.sources.called(span)) }
     }
     pub fn place_of(&self, span: Span) -> String {
         if !self.p.changeable.first.is_none() {

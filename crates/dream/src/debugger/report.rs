@@ -63,10 +63,12 @@ fn repeated(frames: &[Frame], n: usize) -> usize {
 }
 
 pub fn position(t: &Tables, at: Span) -> String {
+    let at = t.sources.in_texts(at).unwrap_or(at);
     t.sources.loc(at.lo).map_or("?".into(), |l| format!("{}:{}:{}", l.file.path.display(), l.line, l.col))
 }
 
 pub fn line_of(t: &Tables, at: Span) -> String {
+    let at = t.sources.in_texts(at).unwrap_or(at);
     let Some(l) = t.sources.loc(at.lo) else { return String::new() };
     short(l.file.text.lines().nth(l.line as usize - 1).unwrap_or("").trim())
 }

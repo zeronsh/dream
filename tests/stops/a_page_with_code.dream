@@ -1,0 +1,19 @@
+use std.macros.{Code, MacroError, Parser, Tokens}
+use std.package.Package
+
+macro page(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser.new(Package.tokens("pages/sums.txt"))
+    p.expr()?
+}
+
+fn sum(list: [i32], count: usize) -> i32 { page! {} }
+
+fn main()
+    needs Out
+{
+    let list = [1, 2, 3]
+    Out.println("{sum(list, 3)}")
+    Out.println("{sum(list, 4)}")
+}

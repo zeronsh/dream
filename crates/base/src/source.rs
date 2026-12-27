@@ -28,6 +28,15 @@ impl Span {
     }
     #[inline]
     pub fn to(self, o: Span) -> Span {
+        const WRITTEN: u32 = 1 << 29;
+        let hi = self.hi.max(o.hi);
+        if self.hi != 0 && o.hi != 0 && self.lo | o.lo | hi < WRITTEN {
+            return Span { lo: self.lo.min(o.lo), hi };
+        }
+        self.to_what_is_made(o)
+    }
+    #[cold]
+    fn to_what_is_made(self, o: Span) -> Span {
         if self.is_none() {
             return o;
         }
@@ -246,12 +255,19 @@ impl SourceMap {
         of_all.iter().chain(self.order.iter().map(|f| &self.files[*f as usize]))
     }
     pub fn numbered(&self, number: u32) -> &SourceFile {
+        if let Some(text) = (number as usize).checked_sub(self.files.len()) {
+            return &self.texts[text];
+        }
         &self.files[self.order.get(number as usize).copied().unwrap_or(number) as usize]
     }
     pub fn numbers(&self) -> Vec<u32> {
         let mut numbers: Vec<u32> = (0..self.files.len() as u32).collect();
         (0..).zip(&self.order).for_each(|(n, f)| numbers[*f as usize] = n);
+        numbers.extend((0..self.texts.len()).map(|i| (self.files.len() + i) as u32));
         numbers
+    }
+    pub fn index_of(&self, id: FileId) -> usize {
+        id.0.checked_sub(FIRST_TEXT).map_or(id.0 as usize, |text| self.files.len() + text as usize)
     }
 }
 
@@ -398,8 +414,12 @@ impl SourceMap {
             at = t.lo;
         }
     }
+    #[inline]
     pub fn in_texts(&self, s: Span) -> Option<Span> {
-        if !s.is_made() || s.hi < s.lo {
+        if s.is_made() && !self.texts.is_empty() { self.made_from_texts(s) } else { None }
+    }
+    fn made_from_texts(&self, s: Span) -> Option<Span> {
+        if s.hi < s.lo {
             return None;
         }
         let (first, last) = (self.origin_in_texts(s.lo)?, self.origin_in_texts(s.hi.saturating_sub(1).max(s.lo))?);

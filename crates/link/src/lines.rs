@@ -1,4 +1,4 @@
-use dream_base::{SourceMap, Span};
+use dream_base::{SourceFile, SourceMap, Span};
 use dream_base::wide::{Bytes, LANES};
 use std::sync::OnceLock;
 
@@ -92,13 +92,13 @@ impl<'a> Lines<'a> {
 
 impl<'a> LineIndex<'a> {
     pub fn new(sources: &'a SourceMap) -> Self {
-        LineIndex { sources, numbers: sources.numbers(), lines: sources.files.iter().map(|_| OnceLock::new()).collect() }
+        LineIndex { sources, numbers: sources.numbers(), lines: sources.files.iter().chain(sources.texts.iter()).map(|_| OnceLock::new()).collect() }
     }
     pub fn cursor(&self) -> Cursor<'_, 'a> {
         Cursor { index: self, file: 0, line: 0, start: 1, end: 0, last: 0 }
     }
-    fn lines(&self, file: usize) -> &Lines<'a> {
-        self.lines[file].get_or_init(|| Lines::new(self.sources.files[file].text.as_bytes()))
+    fn lines(&self, file: usize, source: &'a SourceFile) -> &Lines<'a> {
+        self.lines[file].get_or_init(|| Lines::new(source.text.as_bytes()))
     }
 }
 
@@ -119,12 +119,12 @@ impl<'a> FileCursor<'a> {
         }
         let pos = self.sources.settled(span.lo);
         if !(self.start..self.end).contains(&pos) {
-            let file = self.sources.file_at(pos)?.0;
-            let source = &self.sources.files[file as usize];
+            let id = self.sources.file_at(pos)?;
+            let (file, source) = (self.sources.index_of(id), self.sources.file(id));
             if pos - source.base > source.text.len() as u32 {
                 return None;
             }
-            (self.file, self.start, self.end) = (self.numbers[file as usize], source.base, source.base + source.text.len() as u32 + 1);
+            (self.file, self.start, self.end) = (self.numbers[file], source.base, source.base + source.text.len() as u32 + 1);
         }
         Some(self.file)
     }
@@ -148,14 +148,14 @@ impl Cursor<'_, '_> {
         }
         let pos = self.index.sources.settled(span.lo);
         if !(self.start..self.end).contains(&pos) {
-            let file = self.index.sources.file_at(pos)?.0;
-            let source = &self.index.sources.files[file as usize];
+            let id = self.index.sources.file_at(pos)?;
+            let (file, source) = (self.index.sources.index_of(id), self.index.sources.file(id));
             let offset = pos - source.base;
             if offset as usize > source.text.len() {
                 return None;
             }
-            let line = self.index.lines(file as usize).at(offset);
-            self.file = self.index.numbers[file as usize];
+            let line = self.index.lines(file, source).at(offset);
+            self.file = self.index.numbers[file];
             self.line = line.number;
             self.start = source.base + line.start;
             self.end = source.base + line.end;

@@ -369,8 +369,15 @@ fn a_text_that_macros_take_tokens_from_is_followed() {
     write("src/main.dream", &main("?").replace("first(n: i64) -> i64 {", "first(n: i64) -> i64 {\n   "));
     fails(&["b.txt:2:3", "there is no `k` in scope"]);
     write("b.txt", "n / 0");
-    write("a.txt", "[n][n as usize]");
-    fails(&["index out of bounds"]);
+    write("a.txt", "\n  [n][n as usize]");
+    fails(&["index out of bounds", "a.txt:2:3"]);
+    write("src/more.dream", "pub fn more(list: [i64], at: usize) -> i64 { list[at] }\n");
+    write("src/main.dream", &format!("use more.more\n\n{}", main("{more([1], 0)}")));
+    fails(&["index out of bounds", "a.txt:2:3"]);
+    write("a.txt", "n");
+    write("b.txt", "\n\n  [n][n as usize]");
+    fails(&["index out of bounds", "b.txt:3:3"]);
+    write("src/main.dream", &main("?"));
     write("a.txt", "n");
     write("b.txt", "n");
     assert_eq!(run(), "1 2?\n");
