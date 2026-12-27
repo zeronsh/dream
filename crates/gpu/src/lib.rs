@@ -20,6 +20,7 @@ mod early;
 mod few;
 mod fetched;
 mod filled;
+mod fused;
 mod grows;
 mod halves;
 mod known;
@@ -62,6 +63,7 @@ mod words;
 pub use near::take_least;
 pub use early::{Early, done_early};
 pub use few::choose_among_few;
+pub use fused::{add_products_to_what_is_there, leave_out_nothing};
 pub use legal::{Refusal, TROUBLE, Trouble};
 pub use shader::{Access, Input, Interface, Output, Stage};
 pub use sooner::Count;
@@ -575,6 +577,10 @@ impl Ready {
         fetched::elements_at_once(&mut f, &face.inputs);
         near::meet_once(&self.module, &mut f);
         sooner::wait_once(&self.module, &mut f, &face.inputs, &self.counts);
+        if *to == (Target::Direct { exact: false }) {
+            fused::leave_out_nothing(&mut f);
+            fused::add_products_to_what_is_there(&mut f);
+        }
         if matches!(to, Target::Direct { .. }) && canon::ask_at_the_end_what_is_begun_anyway(&mut f) {
             tree::settle_edges(&mut f);
             f.compact();
