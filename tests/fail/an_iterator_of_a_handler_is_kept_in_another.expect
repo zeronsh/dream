@@ -5,10 +5,10 @@ error[E0900]: an iterator from `an_iterator_of_a_handler_is_kept_in_another.Numb
   |        ^^^
 
 error[E0900]: keeping iterators of one function as values under different handlers is not part of this compiler yet
-  --> tests/fail/an_iterator_of_a_handler_is_kept_in_another.dream:16:5
+  --> tests/fail/an_iterator_of_a_handler_is_kept_in_another.dream:16:16
    |
 16 |     var kept = Numbers.all().map(|n| n + 1)
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                ^^^^^^^^^^^^^
    = one place holds iterators of one handler: loop over each of them where it is made, or collect their items into a `Vec`
 
 2 errors; `dream explain E0900` tells more

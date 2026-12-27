@@ -582,7 +582,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let sig = self.cx.p.sig(def);
         if !env.is_empty() && !self.cx.is_generator(def) && matches!(sig.ret.kind(), TyKind::Opaque(..)) {
             let made = self.cx.mono_inside(def, sig.ret, args);
-            self.same_iterator(made, l);
+            self.same_iterator(made, l, self.b.span);
         }
         self.fit_operands(def, args, &mut ops);
         if self.b.dead() {
@@ -608,7 +608,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             }
             let params = ops.iter().map(|o| (Bind { place: o.place, lay: o.lay }, o.mode)).collect();
-            self.known.push(Known::Iter { def, args, params, env: e, ours: None, lent, near });
+            self.known.push(Known::Iter { def, args, params, env: e, ours: None, lent, near, made_at: self.b.span });
             return Place::Known(self.known.len() as u32 - 1);
         }
         let maker = self.note_maker(def, &env);
@@ -1210,14 +1210,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         match self.known[k as usize].clone() {
             Known::Closure { frame, id, env, ty } => {
-                self.same_iterator(ty, l);
+                self.same_iterator(ty, l, self.b.span);
                 let cl = self.lay(ty);
                 self.build_closure(frame, id, env, cl, None)
             }
-            Known::Iter { def, args, params, env, lent, .. } => {
+            Known::Iter { def, args, params, env, lent, made_at, .. } => {
                 let args = self.cx.args_when_kept(def, args);
                 let ty = Ty::new(TyKind::Opaque(def, args));
-                self.same_iterator(ty, l);
+                self.same_iterator(ty, l, made_at);
                 let il = self.lay(ty);
                 self.build_iterator(def, args, &params, env, lent, il)
             }

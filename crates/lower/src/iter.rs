@@ -297,7 +297,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn run_generator(&mut self, k: u32, to: YieldTo) {
-        let Known::Iter { def, mut args, mut params, mut env, ours, lent, near } = self.known[k as usize].clone() else { unreachable!() };
+        let Known::Iter { def, mut args, mut params, mut env, ours, lent, near, .. } = self.known[k as usize].clone() else { unreachable!() };
         let unit = self.lay(Ty::UNIT);
         let over = self.b.join(0);
         self.count_splice();

@@ -1,0 +1,28 @@
+use std.alloc.Arena
+use std.alloc.Heap
+
+fn gives(n: usize) -> Iter<String>
+    needs Alloc
+{
+    for i in 0..n { yield "g{i}".to_string() }
+}
+
+@noinline
+fn either(n: usize)
+    needs Out
+{
+    provide Alloc = Heap {}
+    let a = gives(3)
+    {
+        provide Alloc = Arena {}
+        let b = gives(1)
+        let c = if n > 100 { move b } else { a }
+        for x in c { Out.println(x) }
+    }
+}
+
+fn main()
+    needs Out
+{
+    either(3)
+}

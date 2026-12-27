@@ -23,7 +23,6 @@ fn runs_in_every_mode(path: &Path, command: &[&str], wanted: &[&str]) -> Verdict
     if cfg!(windows) && e.needs_unix {
         return Verdict::Skipped("only a Unix has what it uses".into());
     }
-    let mut pending = false;
     for mode in &modes(wanted) {
         let output = scratch().join(format!("{tag}{mode}"));
         let options: Vec<&str> = mode.split(' ').collect();
@@ -31,10 +30,6 @@ fn runs_in_every_mode(path: &Path, command: &[&str], wanted: &[&str]) -> Verdict
         let cache = proven.as_ref().map_or("--no-cache", |p| &p.cache);
         let built = compiler(&[command, &options, &[relative, cache, "--locked", "-o", output.to_str().unwrap()]].concat());
         drop(proven);
-        if built.stderr.contains(UNFINISHED) {
-            pending = true;
-            continue;
-        }
         if built.exit != 0 {
             return Verdict::Failed(format!("{relative} {mode}: does not compile\n{}{}", built.stdout, built.stderr));
         }
@@ -49,7 +44,7 @@ fn runs_in_every_mode(path: &Path, command: &[&str], wanted: &[&str]) -> Verdict
             return Verdict::Failed(message);
         }
     }
-    if pending { Verdict::Pending } else { Verdict::Passed }
+    Verdict::Passed
 }
 
 fn is_rejected(path: &Path) -> Verdict {
@@ -66,7 +61,7 @@ fn is_rejected(path: &Path) -> Verdict {
     if let Some(skipped) = needs_cards(&ran) {
         return skipped;
     }
-    if ran.stderr.contains(UNFINISHED) {
+    if expected.is_empty() && ran.stderr.contains(UNFINISHED) {
         return Verdict::Pending;
     }
     if !expected.starts_with("== ") {
@@ -474,9 +469,6 @@ fn tests_pass(path: &Path) -> Verdict {
         let ran = compiler(&["test", relative, mode, "--locked", "-o", output.to_str().unwrap()].into_iter().chain(cache).chain(fewer).chain(names.iter().map(String::as_str)).collect::<Vec<_>>());
         drop(proven);
         let _ = std::fs::remove_file(&output);
-        if ran.stderr.contains(UNFINISHED) {
-            return Verdict::Pending;
-        }
         if let Some(skipped) = needs_cards(&ran) {
             return skipped;
         }

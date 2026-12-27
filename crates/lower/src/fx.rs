@@ -5,7 +5,7 @@ use crate::cx::{Cx, Word};
 use crate::layout::*;
 use crate::scan::{Info, Until};
 use crate::ssa::*;
-use dream_base::{FxHashMap, FxHashSet};
+use dream_base::{FxHashMap, FxHashSet, Span};
 use dream_ir::*;
 use dream_thir::{Body, ClosureId, DefId, ExprId, ExprKind, LocalId, LoopId, Mode, PatId, Ty, TyKind, Tys, flags};
 
@@ -114,7 +114,7 @@ pub struct Bind {
 #[derive(Clone, Debug)]
 pub enum Known {
     Closure { frame: usize, id: ClosureId, env: u32, ty: Ty },
-    Iter { def: DefId, args: Tys, params: Vec<(Bind, Mode)>, env: u32, ours: Option<(usize, u32)>, lent: Option<EnvNode>, near: Option<EnvNode> },
+    Iter { def: DefId, args: Tys, params: Vec<(Bind, Mode)>, env: u32, ours: Option<(usize, u32)>, lent: Option<EnvNode>, near: Option<EnvNode>, made_at: Span },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -535,12 +535,14 @@ where
             Known::Closure { .. } => true,
         }
     }
-    pub fn same_iterator(&mut self, made: Ty, l: Lay) {
+    pub fn same_iterator(&mut self, made: Ty, l: Lay, made_at: Span) {
         if matches!(l.ty.kind(), TyKind::Opaque(..) | TyKind::Closure(..)) && l.ty != made && !self.b.dead() {
             self.cx.parted.store(true, std::sync::atomic::Ordering::Relaxed);
             let what = "keeping iterators of one function as values under different handlers is not part of this compiler yet";
+            let here = self.b.span;
+            let at = if here.lo <= made_at.lo && made_at.hi <= here.hi { made_at } else { here };
             self.errors += 1;
-            self.cx.diags.lock().unwrap().push(dream_base::Diag::error("E0900", self.b.span, what).note("one place holds iterators of one handler: loop over each of them where it is made, or collect their items into a `Vec`"));
+            self.cx.diags.lock().unwrap().push(dream_base::Diag::error("E0900", at, what).note("one place holds iterators of one handler: loop over each of them where it is made, or collect their items into a `Vec`"));
             self.b.trap(TrapCode::Unreachable);
         }
     }
