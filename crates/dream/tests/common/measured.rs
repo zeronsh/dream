@@ -74,6 +74,10 @@ impl Compiler {
             }
             _ => Command::new(&self.path),
         };
+        if cfg!(target_os = "linux") {
+            let is_kept = |name: &str| ["PATH", "HOME", "TMPDIR", "XDG_CACHE_HOME"].contains(&name) || name.starts_with("DREAM_");
+            command.env_clear().envs(std::env::vars_os().filter(|(name, _)| name.to_str().is_some_and(is_kept)));
+        }
         command.args(args).env("DREAM_VERIFY", "0").env("GLIBC_TUNABLES", WITHOUT_LOOPS_IN_ONE_INSTRUCTION);
         command
     }
