@@ -227,6 +227,18 @@ fn the_second_half_of_an_access_at_the_last_offset_stays_in_place() {
     assert_eq!(text.matches("+ 16").count(), 2, "{text}");
 }
 
+#[test]
+fn a_function_that_only_passes_wide_results_on_returns_them_in_halves() {
+    let text = "func @f(v0: ptr) -> i32x16, i32x8 {\nb0:\n  v1 = load.i32x16 v0 + 0 align 4\n  v2 = load.i32x8 v0 + 0 align 4\n  ret v1, v2\n}\n\nfunc @g(v0: ptr) -> i32x16, i32x8 {\nb0:\n  tailcall @f(v0)\n}\n";
+    let m = parse::parse_module(text).unwrap().halved_to(16);
+    for (id, f) in m.bodies.iter_enumerated() {
+        let f = f.as_ref().unwrap();
+        verify::function(&m, f).unwrap();
+        assert_eq!(f.sig.rets, vec![Type::I32.vec(4); 6]);
+        assert_eq!(f.sig.rets, m.decls[id].sig.rets);
+    }
+}
+
 const HANDLER: &str = r#"
 func @tick(v0: i64) {
 b0:

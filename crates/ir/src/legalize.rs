@@ -99,15 +99,17 @@ impl Sig {
 impl Module {
     pub fn halved_to(&self, part: u32) -> Module {
         let mut m = self.clone();
-        for sig in m.decls.iter_mut().map(|d| &mut d.sig).chain(m.sigs.iter_mut()) {
+        let halve = |sig: &mut Sig| {
             while sig.has_wider(part) {
                 *sig = sig.halved_to(sig.widest() / 2);
             }
-        }
+        };
+        m.decls.iter_mut().map(|d| &mut d.sig).chain(m.sigs.iter_mut()).for_each(halve);
         for f in m.bodies.iter_mut().flatten() {
             while f.has_wider(part) {
                 *f = f.halved_to(f.values.iter().map(|v| v.ty.bytes()).max().unwrap_or(0) / 2, true, &|_| false);
             }
+            halve(&mut f.sig);
         }
         m
     }
