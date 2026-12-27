@@ -1,14 +1,14 @@
 ui.androidscreen.App.finger_moves AILd0hU_DQExAwQAAAAAAQEBAQE
-ui.androidscreen.App.finger_moves 32 AIKC_0fbDQExA_QPAAAAAQEBAQE
+ui.androidscreen.App.finger_moves 32 AIK0tQInDQExA_QPAAAAAQEBAQE
 ui.androidscreen.keep_log AIJcW-cUFwMGBhZSKQcV8YgCAQABAQUBAAMCAAAD
-ui.androidscreen.keep_log 32 AILwpxUIFwMGBhZSKQcV8YgCAQABAQUBAAMCAAAD
+ui.androidscreen.keep_log 32 AILhoRlcFwMGBhZSKQcV8YgCAQABAQUBAAMCAAAD
 ui.androidscreen.on_shown AILWbN7zBgABAQEDAw
-ui.androidscreen.on_shown 32 AIKlRDtzBgABAQEDAw
+ui.androidscreen.on_shown 32 AILXUY0MBgABAQEDAw
 ui.androidscreen.paint 32 AIJaOgxlDQIT8QwACUkBAQAAAQA
 ui.androidscreen.prepare_entry AIIlxdwQDwIBBQ8BAQEBAQEBAQEBAQ
-ui.androidscreen.prepare_entry 32 AIKrJPj2DwIBBQ8BAQEBAQEBAQEBAQ
+ui.androidscreen.prepare_entry 32 AIJxoEFmDwIBBQ8BAQEBAQEBAQEBAQ
 ui.appkit.describe AIKcmbsKFQQLBAAAAwEDAQEBAQEBAQEBAQEBAQ
-ui.appkit.describe 32 AIL_rHKbFQQP9AAAAwEDAQEBAQEBAQEBAQEBAQ
+ui.appkit.describe 32 AIK8q5cAFQQP9AAAAwEDAQEBAQEBAQEBAQEBAQ
 ui.bar.paint AIJe5eqGGgMDAycAcDIPDxdn8wABAAAAAQEAAAABAQEB
 ui.bar.paint 32 AIJK6XieGgMDAykAcMs8PBdn8wABAAAAAQEAAAABAQEB
 ui.bar.parts_of AILjnA7qCgEeSwwFAAEBBQE
@@ -16,11 +16,11 @@ ui.bar.parts_of 32 AIJZb8jpCgEeSwwFAAEBBQE
 ui.bus.Bus.let_in AILgzuoyBQEBAQAD
 ui.bus.Bus.let_in 32 AIJs3majBQEBAQAD
 ui.bus.Bus.listen AIKYNlCzDgIBMQAAAAYAAAEAAAUB
-ui.bus.Bus.listen 32 AIL2EptVDgIBMQAAAP4fAAEAAAUJ
+ui.bus.Bus.listen 32 AIL_uY6IDgIBMQAAAP4fAAEAAAUJ
 ui.bus.FakeBus.hears AIIDZM0bCwExADAAAAAAAQEB
-ui.bus.FakeBus.hears 32 AIJWahFjCwExADAAAAAAAQEB
+ui.bus.FakeBus.hears 32 AIIzyVQlCwExADAAAAAAAQEB
 ui.bus.message_in AIIOFyIfDAEBAQEBAQEBAQEBAQ
-ui.bus.message_in 32 AIJhrc9xDAEBAQEBAQEBAQEBAQ
+ui.bus.message_in 32 AIJOQohiDAEBAQEBAQEBAQEBAQ
 ui.cards.Card.question AII2DIp1HQQxAEAAAAAAMf9_MzMz_zEAQAAAAAABAQEBAQMB
 ui.cards.Card.question 32 AILfsH1nGwQxAED_PwAAMf9_MzMz_zEAQP8_AAABAQEBAQ
 ui.cards.Card.step AIJqZv5yDwEZBAjAAQEBAQEDAwECAQ
@@ -29,7 +29,7 @@ ui.cards.blot 32 AII8BXs2EAIVJ8MAGyczAwABAQMBAQE
 ui.cursors.arrow AILFms2dDgILGgANdQADAAMBAQEB
 ui.cursors.arrow 32 AIKdu6vbDgILGgANdQADAAMBAQEB
 ui.fonts.Faces.line AIIQZH_rEwIXFAAEGXVJRAEBAQABAAADAQE
-ui.fonts.Faces.line 32 AIIAB56zFAIZ1AAQG_UlEQEBAQEAAQAAAwEB
+ui.fonts.Faces.line 32 AIIqTBGzFAIZ1AAQG_UlEQEBAQEAAQAAAwEB
 ui.fonts.Fonts.draw AIKVs6lJDQABAQEBAQEBAQEBAQE
 ui.keymap.Keymap.read_kinds AIJqiDdFBwEBAQEBAQE
 ui.keymap.Keymap.read_kinds 32 AIJClfl6BwEBAQEBAQE
@@ -46,12 +46,13 @@ ui.keymap.each_name 32 AIK77juaGwQPEwAm10VYgAQWOgAEFDoIAQ4LAQEDAwsBAA
 ui.keymap.quoted AIJkmdfqEQIUWUQAJApAMAABCQUGCQED
 ui.keymap.quoted 32 AIKRVhHVEQIUWUQAJApAMAABCQUGCQED
 ui.linuxscreen.paint_card AIIOCmdPBgABAwADAQ
-ui.linuxscreen.paint_card 32 AIK2Cl-jBwABAQMAAgE
+ui.linuxscreen.paint_card 32 AIJ9-A6bBwABAQMAAgE
 ui.oledrop.ask AILXu8rCEgISgmUABwEBAQEBAQUBAQEBAQ
 ui.oledrop.ask 32 AII9tVBtEgIUGp4BBwEBAQEBAQcBAQEBAQ
 ui.oledrop.drag AIIEU5cZCgElr2MmQgIBAQA
 ui.oledrop.drag 32 AIKfN2fTCgEprz9mIiQBAQA
 ui.pixels.Pixels.draw AIK2XIHLCAABAQEBAQEB
+ui.pixels.Pixels.draw 32 AIKlVDlgCQABAQEBAQEBAQ
 ui.png.Image.scaled AIL0KdXbIQYPJwoRJysDAwUPHWcrDAAdZys8AAEBAQEDAQEBBQEDCg
 ui.png.Image.scaled 32 AILclDusIQYPJwoRJysDAwUPHWcrDAAdZys8AAEBAQEDAQEBBQEDCg
 ui.png.read_png AIJvInikSwUxEID_ADwDMSwUAAAAADHHw2MsDDwfJzMwAB0nOzwAAQAHEQEAAAcBAQEBAQEBAQEFAQEDAQMDAwMBAwEJCAIAAQEBAQEBAQEFAw
@@ -102,26 +103,26 @@ ui.typeface.covered_at 32 AIJOQjD3HgIZTAAgITIAAAIBAQEBAwEBAwEBAQEBAQEBAwEBAw
 ui.typeface.next_entry AIKCiiomGQIufcUCAAAADCUBBQEDAwEBAwEEAQEBAQs
 ui.typeface.next_entry 32 AIIFJLI8GQIv_YoFAAAADCUBBQEDAwEBAwEEAQEBAQs
 ui.typing.Typist.press_of AILzENGZCwEBAQEBAQEBAQEB
-ui.typing.Typist.press_of 32 AILYB-K0CwEBAQEBAQEBAQEB
+ui.typing.Typist.press_of 32 AIK4XbuoCwEBAQEBAQEBAQEB
 ui.wayland.Wayland.close_window AIKVqqCEEAExAEADAAAoAQEBAQEBAQs
-ui.wayland.Wayland.close_window 32 AIKqGGSNEAExAED_PwAoAQEBAQEBAQs
+ui.wayland.Wayland.close_window 32 AIIV1JUdEAExAED_PwAoAQEBAQEBAQs
 ui.wayland.Wayland.dress AIJXr_3SCgABAQEBAQEBBQE
-ui.wayland.Wayland.dress 32 AIJlf8VjCgABAQEBAQEBBQE
+ui.wayland.Wayland.dress 32 AII6EhgfCgABAQEBAQEBBQE
 ui.wayland.Wayland.fill_frame AIL--pN7FAExAEADACgAAQMADQEBAwEFAQMD
-ui.wayland.Wayland.fill_frame 32 AIJrXr85EgExAED_PygAAQMADQMBBQEDAw
+ui.wayland.Wayland.fill_frame 32 AILKnVJJEgExAED_PygAAQMADQMBBQEDAw
 ui.wayland.Wayland.gpu_buffer AIIXOTRjBAEBAQE
 ui.wayland.Wayland.hear_output AILtRgaDFAIhcAAAYDEAQAMAAAABAQEDAQEB
 ui.wayland.Wayland.listen AIKgQ9A3BwEBAQEBAQk
-ui.wayland.Wayland.listen 32 AILIt_81BwEBAQEBAQk
+ui.wayland.Wayland.listen 32 AIK0V1asBwEBAQEBAQk
 ui.wayland.Wayland.name_window AIJs3XKhDQExAEADAAAAAQEBAQE
-ui.wayland.Wayland.name_window 32 AIIZ71cWDQExAED_PwAAAQEBAQE
+ui.wayland.Wayland.name_window 32 AIJ2gsF5DQExAED_PwAAAQEBAQE
 ui.wayland.Wayland.new_frame AIJQCD0yCgExA0ADAAAoAQ8
-ui.wayland.Wayland.new_frame 32 AIJ4_64KCgExA0D_DwAoAQ8
+ui.wayland.Wayland.new_frame 32 AIJUbYWQCgExA0D_DwAoAQ8
 ui.wayland.Wayland.open_window AIIt5tJQEgABAQEBAQEBAQEBAQEBAQEBAQ
-ui.wayland.Wayland.open_window 32 AIKCI7H8EQABAQEBAQEBAQEBAQEBAQEB
+ui.wayland.Wayland.open_window 32 AIJphlATEQABAQEBAQEBAQEBAQEBAQEB
 ui.wayland.Wayland.send_text AIIgjICFCgADAQEBAQEBAQE
 ui.wayland.Wayland.show_drawn AIK3Bnr-DgABAQEDAQMAAwcBAwEB
-ui.wayland.Wayland.show_drawn 32 AILhdai3DgABAQEDAQMAAwcBAwEB
+ui.wayland.Wayland.show_drawn 32 AIIqwra_DgABAQEDAQMAAwcBAwEB
 ui.winscreen.put_units AIIHWTYKDwEckK6AAQEBAQMABQEBAQ
 ui.winscreen.put_units 32 AILs3dP5DwEdkF4BAAEBAQMBBQEBAQ
 ui.wire.Wire.fill AIJbhYiWDAELdQEBAQEBAQMBAQ
@@ -129,25 +130,25 @@ ui.wire.Wire.fill 32 AIKfi6eWDAEN9QUBAQEBAQMBAQ
 ui.wire.Wire.flush AIIrJ6w1DQISDAAACUkFAQEBAQc
 ui.wire.Wire.flush 32 AILRWcmJDQISDAAACUkFAQEBAQc
 ui.x11.X11.drop_buffer AIK4D2_SDgExAEAPAAAAAQEBAQEB
-ui.x11.X11.drop_buffer 32 AILHcZRzDQExAED_PwAAAQEBAQE
+ui.x11.X11.drop_buffer 32 AIJLQB-TDQExAED_PwAAAQEBAQE
 ui.x11.X11.gpu_buffer AIJ-cwGYEQILNAAxADAAAADAAQEDAQUB
-ui.x11.X11.gpu_buffer 32 AIL6vv2REAILNAAxADAAAADAAQMBBQE
-ui.x11.X11.hear_late 32 AIKH3ZlpEQExAAAAADAyAQADAwEBAQEG
-ui.x11.X11.hear_offers 32 AIKtmewvCgExAED_PzgsAAE
+ui.x11.X11.gpu_buffer 32 AILT33E1EAILNAAxADAAAADAAQMBBQE
+ui.x11.X11.hear_late 32 AIIcl-dVEQExAAAAADAyAQADAwEBAQEG
+ui.x11.X11.hear_offers 32 AIKbfM2lCgExAED_PzgsAAE
 ui.x11.X11.hear_reply AIIKcPuVNwIxAEADAAAAGzQ4BgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAwEBBwkBAQEFAQEBAQEBAQEBAQE
-ui.x11.X11.hear_reply 32 AILllMOwQgMxAED_PwAAGzQ4DgAXdQ4LAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQMDAQEBAAADCQEBAQEAAQEBAQEBAQEBAQEBAQ
+ui.x11.X11.hear_reply 32 AIL8VKT4QgMxAED_PwAAGzQ4DgAXdQ4LAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQMDAQEBAAADCQEBAQEAAQEBAQEBAQEBAQEBAQ
 ui.x11.X11.open AILiXSMBCwAFAwEBBQEBAQEB
-ui.x11.X11.open 32 AIKPq9iZCwAFAwEBBQEBAQEB
+ui.x11.X11.open 32 AIJrZm67CwAFAwEBBQEBAQEB
 ui.x11.X11.open_window AIKvupEhGQABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE
-ui.x11.X11.open_window 32 AIInUEP-GAABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ
+ui.x11.X11.open_window 32 AIJZJ334GAABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ
 ui.x11.X11.place_list AILni3WYDwABAQEBAQEBAQEBAQEBAw
-ui.x11.X11.place_list 32 AIJHCFrsDwABAQEBAQEBAQEBAQEBAw
+ui.x11.X11.place_list 32 AIJ7SweGDwABAQEBAQEBAQEBAQEBAw
 ui.x11.X11.place_question AILFoLrSDAABAQEBAQEBAQEBAQ
-ui.x11.X11.place_question 32 AIIndKonDAABAQEBAQEBAQEBAQ
+ui.x11.X11.place_question 32 AILeCeoWDAABAQEBAQEBAQEBAQ
 ui.x11.X11.read_classes AIKvwbteDAEgqioAAAEBAQEBAQ
-ui.x11.X11.read_classes 32 AIISFrljDQEgqioAAAEBAQEBAQE
+ui.x11.X11.read_classes 32 AIKCtS12DQEgqioAAAEBAQEBAQE
 ui.x11.X11.scroll AIKqHYwkFQIt3QHCwzMAC2cDCQABAQEBAQEBAQ
-ui.x11.X11.scroll 32 AIJd0jl4GQIt3QHCwzMAC2cDAQEBAQEJAQMBAQEBAQE
+ui.x11.X11.scroll 32 AIJNX1jaGQIt3QHCwzMAC2cDAQEBAQEJAQMBAQEBAQE
 ui.x11.X11.start AILFBC-RDAIBAQEBAQEBAQMBAQ
 ui.x11.cookie_in AII7dZffEgIMgAEk0D3KRgEAAQIBBwkBAQ
 ui.x11.cookie_in 32 AIKENVdvEgIOGAYk0D3KRgEAAQIBBwkBAQ
