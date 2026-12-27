@@ -5,6 +5,7 @@ ROOT = PROGRAMS.parent.parent
 FRAMES = {
     "entities": 200, "particles": 100, "draw_list": 100, "scripts": 300, "collisions": 100, "rigid_bodies": 300, "crowd": 100,
     "skeletons": 100, "paths": 60, "terrain": 60, "voices": 60, "snapshots": 60, "saves": 60, "frame_cores": 100,
+    "blocks": 60, "loot": 60, "flow": 60, "replicas": 60, "savegame": 60,
 }
 ON_ALL_CORES = {"frame_cores"}
 EVENTS = ["instructions:u", "cycles:u", "page-faults"]

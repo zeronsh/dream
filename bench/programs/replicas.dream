@@ -1,0 +1,278 @@
+const COUNT: usize = 3000
+const CLIENTS: usize = 32
+const ROOM: usize = 1200
+const EDGE: f32 = 512.0
+const DT: f32 = 0.03125
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        self.state >> 24
+    }
+}
+
+@derive(Clone, Eq)
+struct Seen {
+    x: u32
+    y: u32
+    turn: u16
+    health: u16
+    weapon: u8
+    flags: u8
+}
+
+struct Moving {
+    x: Vec<f32>
+    y: Vec<f32>
+    vx: Vec<f32>
+    vy: Vec<f32>
+    seen: Vec<Seen>
+}
+
+struct Client {
+    of: usize
+    urgent: Vec<f32>
+    known: Vec<Seen>
+    shows: Vec<Seen>
+    next_packet: u32
+}
+
+struct Writer { bytes: Vec<u8>, held: u64, count: u32 }
+
+impl Writer {
+    fn put(mut self, value: u64, bits: u32)
+        needs Alloc
+    {
+        self.held |= value << self.count
+        self.count += bits
+        while self.count >= 8 {
+            self.bytes.push(self.held as u8)
+            self.held >>= 8
+            self.count -= 8
+        }
+    }
+    fn number(mut self, value: u32)
+        needs Alloc
+    {
+        let bits = 32 - (value | 1).leading_zeros()
+        self.put(bits as u64 - 1, 5)
+        self.put(value as u64, bits)
+    }
+    fn signed(mut self, value: i32)
+        needs Alloc
+    {
+        self.number((value << 1 ^ value >> 31) as u32)
+    }
+    fn end(mut self)
+        needs Alloc
+    {
+        if self.count > 0 { self.put(0, 8 - self.count) }
+    }
+}
+
+@derive(Eq)
+struct Damaged {}
+
+struct Reader { bytes: [u8], at: usize, held: u64, count: u32 }
+
+impl Reader {
+    fn take(mut self, bits: u32) -> u64
+        fails Damaged
+    {
+        while self.count < bits {
+            if self.at >= self.bytes.len { fail Damaged {} }
+            self.held |= self.bytes[self.at] as u64 << self.count
+            self.at += 1
+            self.count += 8
+        }
+        let value = self.held & (1 << bits) - 1
+        self.held >>= bits
+        self.count -= bits
+        value
+    }
+    fn number(mut self) -> u32
+        fails Damaged
+    {
+        let bits = self.take(5)? as u32 + 1
+        self.take(bits)? as u32
+    }
+    fn signed(mut self) -> i32
+        fails Damaged
+    {
+        let n = self.number()?
+        (n >> 1) as i32 ^ -((n & 1) as i32)
+    }
+}
+
+fn advance(mut m: Moving, mut dice: Dice) {
+    let n = min(min(m.x.len, m.y.len), min(m.vx.len, m.vy.len))
+    let (x, y, vx, vy) = (mut m.x[..n], mut m.y[..n], mut m.vx[..n], mut m.vy[..n])
+    for i in 0..n {
+        x[i] += vx[i] * DT
+        y[i] += vy[i] * DT
+        if x[i] < 0.0 || x[i] > EDGE { vx[i] = -vx[i] }
+        if y[i] < 0.0 || y[i] > EDGE { vy[i] = -vy[i] }
+        x[i] = x[i].clamp(0.0, EDGE)
+        y[i] = y[i].clamp(0.0, EDGE)
+    }
+    for (i, mut s) in mut m.seen.iter_mut().enumerate() {
+        s.x = (m.x[i] * 128.0) as u32
+        s.y = (m.y[i] * 128.0) as u32
+    }
+    for _ in 0..COUNT / 10 {
+        let r = dice.next()
+        let s = mut m.seen[(r % COUNT as u64) as usize]
+        match r >> 16 & 7 {
+            0..=3 => s.turn = (r >> 20) as u16
+            4 | 5 => s.health = ((r >> 20) % 101) as u16
+            6 => s.weapon = (r >> 20 & 15) as u8
+            _ => s.flags ^= 1 << (r >> 20 & 7) as u8
+        }
+    }
+}
+
+fn weigh(mut c: Client, m: Moving) {
+    let n = min(min(m.x.len, m.y.len), c.urgent.len)
+    let (px, py) = (m.x[c.of], m.y[c.of])
+    let (x, y, urgent) = (m.x[..n], m.y[..n], mut c.urgent[..n])
+    for i in 0..n {
+        let (dx, dy) = (x[i] - px, y[i] - py)
+        let near = 1.0 / (1.0 + (dx * dx + dy * dy) * 0.001)
+        urgent[i] += near
+    }
+}
+
+struct Pick { weight: f32, index: u32 }
+
+fn picked(c: Client, m: Moving, mut picks: Vec<Pick>)
+    needs Alloc
+{
+    picks.clear()
+    for (i, weight) in c.urgent.iter().enumerate() {
+        if weight > 0.75 && c.known[i] != m.seen[i] { picks.push(Pick { weight, index: i as u32 }) }
+    }
+    picks.sort_unstable_by(|a, b| b.weight.total_cmp(a.weight).then(a.index.cmp(b.index)))
+}
+
+fn write(mut c: Client, m: Moving, picks: [Pick], mut w: Writer) -> usize
+    needs Alloc
+{
+    w.bytes.clear()
+    (w.held, w.count) = (0, 0)
+    c.next_packet += 1
+    w.put(c.next_packet as u64, 32)
+    var sent = 0
+    for p in picks {
+        if w.bytes.len > ROOM - 24 { break }
+        let i = p.index as usize
+        let (old, new) = (c.known[i], m.seen[i])
+        w.put(1, 1)
+        w.put(i as u64, 12)
+        let moved = old.x != new.x || old.y != new.y
+        w.put(moved as u64, 1)
+        if moved {
+            w.signed(new.x as i32 - old.x as i32)
+            w.signed(new.y as i32 - old.y as i32)
+        }
+        w.put((old.turn != new.turn) as u64, 1)
+        if old.turn != new.turn { w.put(new.turn as u64, 16) }
+        w.put((old.health != new.health) as u64, 1)
+        if old.health != new.health { w.put(new.health as u64, 7) }
+        w.put((old.weapon != new.weapon) as u64, 1)
+        if old.weapon != new.weapon { w.put(new.weapon as u64, 4) }
+        w.put((old.flags != new.flags) as u64, 1)
+        if old.flags != new.flags { w.put(new.flags as u64, 8) }
+        sent += 1
+    }
+    w.put(0, 1)
+    w.end()
+    sent
+}
+
+fn read(mut c: Client, bytes: [u8]) -> u32
+    fails Damaged
+{
+    var r = Reader { bytes, at: 0, held: 0, count: 0 }
+    let packet = r.take(32)? as u32
+    while r.take(1)? == 1 {
+        let i = r.take(12)? as usize
+        if i >= c.shows.len { fail Damaged {} }
+        var s = c.shows[i]
+        if r.take(1)? == 1 {
+            s.x = (s.x as i32 +% r.signed()?) as u32
+            s.y = (s.y as i32 +% r.signed()?) as u32
+        }
+        if r.take(1)? == 1 { s.turn = r.take(16)? as u16 }
+        if r.take(1)? == 1 { s.health = r.take(7)? as u16 }
+        if r.take(1)? == 1 { s.weapon = r.take(4)? as u8 }
+        if r.take(1)? == 1 { s.flags = r.take(8)? as u8 }
+        c.shows[i] = s
+    }
+    packet
+}
+
+fn mixed(sum: u64, value: u64) -> u64 { (sum ^ value) *% 0x9e37_79b9_7f4a_7c15 ^ sum >> 29 }
+
+fn hashed(bytes: [u8]) -> u64 {
+    var sum = bytes.len as u64
+    for part in bytes.chunks(8) { sum = mixed(sum, part.read_padded(0)) }
+    sum
+}
+
+fn main(args: [str])
+    needs Out, Err, Alloc, Clock
+{
+    let frames = if args.len > 1 { args[1].to_usize() else { 0 } } else { 60 }
+    var dice = Dice { state: 21 }
+    var m = Moving { x: [], y: [], vx: [], vy: [], seen: [] }
+    for _ in 0..COUNT {
+        let part = |r: u64, reach: f32| (r & 0xffff) as f32 * (reach / 65536.0)
+        m.x.push(part(dice.next(), EDGE))
+        m.y.push(part(dice.next(), EDGE))
+        m.vx.push(part(dice.next(), 24.0) - 12.0)
+        m.vy.push(part(dice.next(), 24.0) - 12.0)
+        m.seen.push(Seen { x: 0, y: 0, turn: 0, health: 100, weapon: 0, flags: 0 })
+    }
+    let none = Seen { x: 0, y: 0, turn: 0, health: 0, weapon: 0, flags: 0 }
+    var clients: Vec<Client> = []
+    for k in 0..CLIENTS {
+        clients.push(Client { of: k * 91, urgent: [0.0; COUNT], known: [none; COUNT], shows: [none; COUNT], next_packet: 0 })
+    }
+    var picks: Vec<Pick> = []
+    var w = Writer { bytes: [], held: 0, count: 0 }
+    var (sum, bytes, sent, lost) = (0u64, 0usize, 0usize, 0usize)
+    var (spent, worst, counted) = (0u64, 0u64, 0u64)
+    for f in 0..frames {
+        let start = Clock.now()
+        advance(mut m, mut dice)
+        for mut c in mut clients {
+            weigh(mut c, m)
+            picked(c, m, mut picks)
+            let count = write(mut c, m, picks, mut w)
+            bytes += w.bytes.len
+            sum = mixed(sum, hashed(w.bytes))
+            if dice.next() % 16 == 0 {
+                lost += 1
+                continue
+            }
+            if (try read(mut c, w.bytes)) != Ok(c.next_packet) { panic("a packet was refused") }
+            for p in picks[..count] {
+                let i = p.index as usize
+                c.known[i] = m.seen[i]
+                c.urgent[i] = 0.0
+                if c.shows[i] != m.seen[i] { panic("something else came over") }
+            }
+            sent += count
+        }
+        let nanos = Clock.now().since(start).nanos as u64
+        if f > 0 || frames == 1 {
+            spent += nanos
+            worst = max(worst, nanos)
+            counted += 1
+        }
+    }
+    Out.println("{sent} sent {bytes} bytes {lost} lost {sum:016x}")
+    if args.len > 2 { Err.println("frames {frames} mean {spent / max(counted, 1)} worst {worst}") }
+}

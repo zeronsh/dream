@@ -1,0 +1,214 @@
+const OWNERS: usize = 600
+const EVENTS: usize = 6000
+const SHOWN: usize = 40
+const PILES: usize = 4096
+
+const MADE_OF: [str; 8] = ["wooden", "rusty", "iron", "steel", "silver", "golden", "dragonbone", "glass"]
+const THINGS: [str; 12] = [
+    "sword", "axe", "bow", "shield", "helmet", "ring", "potion", "arrow", "lantern", "rope",
+    "key", "spellbook"
+]
+const OF: [str; 6] = ["", " of haste", " of the bear", " of frost", " of embers", " of the moon"]
+const RARITIES: [str; 4] = ["common", "fine", "rare", "fabled"]
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        self.state >> 24
+    }
+}
+
+struct Kind {
+    name: String
+    rarity: u8
+    weight: u32
+    value: u32
+    most: u32
+}
+
+struct Kinds {
+    all: Vec<Kind>
+    by_name: Map<String, u32>
+}
+
+impl Kinds {
+    fn read(text: str) -> Kinds
+        needs Alloc
+    {
+        var kinds = Kinds { all: [], by_name: Map.new() }
+        for line in text.lines() {
+            let [name, rarity, weight, value, most] = line.split(';', 5) else { panic("a line of five parts") }
+            let level = RARITIES.iter().position(|r| r == rarity) else { panic("a rarity") }
+            let kind = Kind {
+                name: name.to_string(),
+                rarity: level as u8,
+                weight: weight.to_u32() else { panic("a weight") },
+                value: value.to_u32() else { panic("a value") },
+                most: most.to_u32() else { panic("a number") }
+            }
+            kinds.by_name.insert(name.to_string(), kinds.all.len as u32)
+            kinds.all.push(move kind)
+        }
+        kinds
+    }
+}
+
+struct Owner {
+    held: Map<u32, u32>
+    weight: u32
+    gold: u64
+}
+
+fn name_of(k: usize, mut to: String)
+    needs Alloc
+{
+    let (of, k) = (k % OF.len, k / OF.len)
+    let (thing, made) = (k % THINGS.len, k / THINGS.len % MADE_OF.len)
+    to.push_str(MADE_OF[made])
+    to.push(' ')
+    to.push_str(THINGS[thing])
+    to.push_str(OF[of])
+}
+
+fn described(mut dice: Dice) -> String
+    needs Alloc
+{
+    var text = String.new()
+    for k in 0..MADE_OF.len * THINGS.len * OF.len {
+        let r = dice.next()
+        name_of(k, mut text)
+        let rarity = [0, 0, 0, 0, 1, 1, 2, 3][(r & 7) as usize]
+        let most = if k / OF.len % THINGS.len is 6 | 7 { 99 } else { 1 + (r >> 8 & 3) }
+        text.push_str(";{RARITIES[rarity]};{1 + (r >> 16) % 40};{(rarity + 1) * (5 + (r >> 24) as usize % 200)};{most}\n")
+    }
+    text
+}
+
+fn picked_up(mut owner: Owner, kinds: Kinds, text: str) -> u64
+    needs Alloc
+{
+    var left = 0
+    for part in text.split(", ") {
+        let (count, name) = part.split_once(' ') else { continue }
+        let (Some(count), Some(id)) = (count.to_u32(), kinds.by_name.get(name)) else { continue }
+        let id = id
+        let kind = kinds.all[id as usize]
+        let held = mut owner.held.get_or_insert(id, 0)
+        let taken = min(count, kind.most -| held)
+        held += taken
+        owner.weight += taken * kind.weight
+        left += (count - taken) as u64
+    }
+    left
+}
+
+fn sold(mut owner: Owner, kinds: Kinds, limit: u32) {
+    var (gold, weight) = (0u64, 0u32)
+    owner.held.retain(|id, count| {
+        let kind = kinds.all[id as usize]
+        let goes = count == 0 || kind.value < limit
+        if goes {
+            gold += count as u64 * kind.value as u64
+            weight += count * kind.weight
+        }
+        !goes
+    })
+    owner.gold += gold
+    owner.weight -= weight
+}
+
+fn forged(mut owner: Owner, kinds: Kinds, a: u32, b: u32, made: u32) -> bool
+    needs Alloc
+{
+    let (Some(x), Some(y)) = (owner.held.get(a), owner.held.get(b)) else { return false }
+    if a == b || x == 0 || y == 0 { return false }
+    for id in [a, b] {
+        owner.held.change(id) |mut n| { n -= 1 }
+        owner.weight -= kinds.all[id as usize].weight
+    }
+    owner.held.update(made, 0) |mut n| { n += 1 }
+    owner.weight += kinds.all[made as usize].weight
+    true
+}
+
+fn shown(owner: Owner, kinds: Kinds, mut page: String)
+    needs Alloc
+{
+    struct Row { id: u32, count: u32 }
+
+    var rows = owner.held.iter().filter(|(_, count)| count > 0).map(|(id, count)| Row { id: id, count: count }).collect()
+    rows.sort_by(|a, b| {
+        let x = kinds.all[a.id as usize]
+        let y = kinds.all[b.id as usize]
+        y.rarity.cmp(x.rarity).then(x.name.cmp(y.name))
+    })
+    page.push_str("{owner.gold} gold, {owner.weight} stones\n")
+    for row in rows {
+        let kind = kinds.all[row.id as usize]
+        page.push_str("{row.count} x {kind.name} [{RARITIES[kind.rarity as usize]}] {kind.value * row.count}\n")
+    }
+}
+
+fn mixed(sum: u64, value: u64) -> u64 { (sum ^ value) *% 0x9e37_79b9_7f4a_7c15 ^ sum >> 29 }
+
+fn hashed(bytes: [u8]) -> u64 {
+    var sum = bytes.len as u64
+    for part in bytes.chunks(8) { sum = mixed(sum, part.read_padded(0)) }
+    sum
+}
+
+fn main(args: [str])
+    needs Out, Err, Alloc, Clock
+{
+    let frames = if args.len > 1 { args[1].to_usize() else { 0 } } else { 60 }
+    var dice = Dice { state: 5 }
+    let text = described(mut dice)
+    let kinds = Kinds.read(text)
+    let count = kinds.all.len as u64
+    var piles: Vec<String> = Vec.with_capacity(PILES)
+    for _ in 0..PILES {
+        var pile = String.new()
+        for k in 0..1 + dice.next() % 4 {
+            if k > 0 { pile.push_str(", ") }
+            pile.push_str("{1 + dice.next() % 5} ")
+            name_of((dice.next() % count) as usize, mut pile)
+        }
+        piles.push(move pile)
+    }
+    var owners: Vec<Owner> = Vec.with_capacity(OWNERS)
+    for _ in 0..OWNERS { owners.push(Owner { held: Map.new(), weight: 0, gold: 0 }) }
+    var page = String.new()
+    var (sum, left, made, letters) = (0u64, 0u64, 0u64, 0usize)
+    var (spent, worst, counted) = (0u64, 0u64, 0u64)
+    for f in 0..frames {
+        let start = Clock.now()
+        for _ in 0..EVENTS {
+            let r = dice.next()
+            let owner = mut owners[(r % OWNERS as u64) as usize]
+            match r >> 12 & 31 {
+                0 => sold(mut owner, kinds, (r >> 20 & 255) as u32)
+                1..=8 => {
+                    let id = |at: u64| ((r >> at) % count) as u32
+                    made += forged(mut owner, kinds, id(17), id(21), id(25)) as u64
+                }
+                _ => left += picked_up(mut owner, kinds, piles[(r >> 17) as usize % PILES])
+            }
+        }
+        page.clear()
+        for k in 0..SHOWN { shown(owners[(f * SHOWN + k) % OWNERS], kinds, mut page) }
+        letters += page.len
+        sum = mixed(sum, hashed(page.bytes()))
+        let nanos = Clock.now().since(start).nanos as u64
+        if f > 0 || frames == 1 {
+            spent += nanos
+            worst = max(worst, nanos)
+            counted += 1
+        }
+    }
+    var gold = 0u64
+    for owner in owners { gold += owner.gold }
+    Out.println("{letters} letters {sum:016x}, {left} left, {made} made, {gold} gold")
+    if args.len > 2 { Err.println("frames {frames} mean {spent / max(counted, 1)} worst {worst}") }
+}
