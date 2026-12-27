@@ -745,7 +745,8 @@ impl<'a> Checker<'a> {
             self.parts_change(root, path, death);
         }
         let b = self.b;
-        let holders = if self.s.tokens.is_lent(root) { self.holders.len() } else { 0 };
+        let is_lent = self.s.tokens.is_lent(root);
+        let holders = if is_lent { self.holders.len() } else { 0 };
         let ends = matches!(death, Death::ScopeEnd | Death::StatementEnd);
         let waits: Vec<usize> = (self.floor..self.pending.len()).filter(|k| self.waits_to_run(&self.pending[*k]) && (death == Death::Read || self.ran_now.contains(&self.closure_behind(&self.pending[*k])))).collect();
         let is_filled = |l: u32| b.locals.raw.get(l as usize).is_some_and(|l| l.kind == LocalKind::Param(Mode::Mut));
@@ -817,10 +818,11 @@ impl<'a> Checker<'a> {
             }
             let place = op.place.map_or(Set::EMPTY, |p| p.lent);
             let lent = match spared_operands.get(k) {
+                _ if !is_lent => None,
                 Some(Some(t)) => s.tokens.hit_apart_from(&s.sets, place, root, path, death, &[*t], false),
                 _ => s.tokens.hit_apart_from(&s.sets, place, root, path, death, through, false),
             };
-            let mut hit = lent.or_else(|| [op.val.top, op.val.deep, op.val.owned].into_iter().find_map(|x| s.tokens.hit_apart_from(&s.sets, x, root, path, death, through, false)));
+            let mut hit = lent.or_else(|| if is_lent { [op.val.top, op.val.deep, op.val.owned].into_iter().find_map(|x| s.tokens.hit_apart_from(&s.sets, x, root, path, death, through, false)) } else { None });
             let may_be_hit = if k < self.siblings { op.mode != Mode::Mut || op.place.is_some_and(|p| p.behind) } else { death == Death::Ran };
             if hit.is_none() && may_be_hit && let Some(p) = op.place && p.root == root && p.path.overlaps(path) && death != Death::Read {
                 hit = Some(ITSELF);

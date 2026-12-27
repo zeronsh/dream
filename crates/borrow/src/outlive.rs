@@ -123,12 +123,12 @@ struct Held<'o, 'a, 'f> {
 }
 
 impl Held<'_, '_, '_> {
-    fn within(&mut self, t: Ty) -> Vec<Ty> {
+    fn within(&mut self, t: Ty) -> &[Ty] {
         let of = self.of;
-        self.known.entry(t).or_insert_with(|| of.held_in(t)).clone()
+        self.known.entry(t).or_insert_with(|| of.held_in(t))
     }
     fn holds(&mut self, t: Ty, some: &[Ty]) -> bool {
-        self.within(t).iter().any(|h| some.contains(h))
+        !some.is_empty() && self.within(t).iter().any(|h| some.contains(h))
     }
     fn later(&mut self, is_left_out: impl Fn(ExprId) -> bool) -> Vec<Ty> {
         let of = self.of;
@@ -136,7 +136,7 @@ impl Held<'_, '_, '_> {
         for x in of.b.exprs.raw.iter() {
             let ExprKind::Call { callee, args, .. } = x.kind else { continue };
             for (i, a) in of.b.args[args].iter().enumerate().filter(|(_, a)| a.mode != Mode::Move && !is_left_out(a.value)) {
-                let mut held = self.within(of.b.exprs[a.value].ty);
+                let mut held = self.within(of.b.exprs[a.value].ty).to_vec();
                 let takes_all = |e: ExprId| matches!(of.b.exprs[e].kind, ExprKind::Closure(c) if of.b.closures[c].moves);
                 if held.is_empty() || takes_all(a.value) && ends_with_a_scope(of.p, of.flows, callee, i) {
                     continue;
