@@ -131,7 +131,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         (desk, "letters of two threads through one place", 0, 300_000),
         (desk, "a close while others wait", 0, 670_000),
         (desk, "", 4, 50_000),
-        ("std/cores", "", 20, 8_000_000),
+        ("std/cores", "", 21, 8_000_000),
         ("std/alloc", "", 6, 8_000_000),
         ("tests/orders/pool_that_rests", "", 0, 300_000),
         ("std/lock", "", 5, 8_000_000),
