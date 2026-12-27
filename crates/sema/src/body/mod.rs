@@ -20,6 +20,7 @@ mod places;
 mod pure;
 mod select;
 mod stmt;
+mod taken;
 mod texts;
 mod viewed;
 

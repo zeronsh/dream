@@ -154,6 +154,60 @@ fn yields(s: str) -> Iter<String>
     for i in 0..2 { yield two(s)[i]; yield row(s).name }
 }
 
+fn made(s: str) -> String
+    needs Alloc
+{
+    "{s}~".to_string()
+}
+
+fn maybe(s: str) -> String?
+    needs Alloc
+{
+    if s.is_empty() { None } else { Some(made(s)) }
+}
+
+fn pair(s: str) -> (String, usize)
+    needs Alloc
+{
+    (made(s), 7)
+}
+
+fn in_lists(s: str) -> String
+    needs Alloc
+{
+    [list(s), list("q")][1][0]
+}
+
+fn if_there(s: str) -> String
+    needs Alloc
+{
+    if [maybe(""), maybe(s)][1] is Some(t) { t } else { made("none") }
+}
+
+fn matched_item(s: str, k: usize) -> String
+    needs Alloc
+{
+    match [pair("a"), pair(s)][k] { (t, _) => t }
+}
+
+fn renamed(s: str) -> String
+    needs Alloc
+{
+    match [row(s), row("b")][0] { r => r.name }
+}
+
+fn matched_below(s: str) -> String
+    needs Alloc
+{
+    match [deep(s), deep("b")][0].two[1] { t => t }
+}
+
+fn only_looked_at(s: str) -> usize
+    needs Alloc
+{
+    if [maybe(""), maybe(s)][1] is Some(t) { t.len } else { 0 }
+}
+
 fn main()
     needs Out
 {
@@ -179,6 +233,12 @@ fn main()
         kept.push(popped(s))
         kept.push(copied(s))
         for x in yields(s) { kept.push(move x) }
+        kept.push(in_lists(s))
+        kept.push(if_there(s))
+        kept.push(matched_item(s, s.len - 3))
+        kept.push(renamed(s))
+        kept.push(matched_below(s))
+        kept.push("{only_looked_at(s)}".to_string())
         let of_a_closure = |t: str| two(t)[0]
         kept.push(of_a_closure(s))
         kept.push("{named(s)}".to_string())

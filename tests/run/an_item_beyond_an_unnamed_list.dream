@@ -1,0 +1,19 @@
+fn list(s: str) -> Vec<String>
+    needs Alloc
+{
+    [s.to_string(), "z{s}".to_string()]
+}
+
+fn item(s: str, k: usize) -> String
+    needs Alloc
+{
+    list(s)[k + 1]
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    Out.println(item("ab", 0))
+    Out.println(item("ab", 1))
+}
