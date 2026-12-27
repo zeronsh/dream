@@ -1,0 +1,36 @@
+use std.alloc.Heap
+use std.vec.Vec
+
+fn word(n: usize) -> String
+    needs Alloc
+{
+    "a word of the case, number {n}"
+}
+
+fn list(n: usize) -> Vec<String>
+    needs Alloc
+{
+    [word(n), word(2)]
+}
+
+test "an if on both sides" {
+    provide Alloc = Heap {}
+    let k = word(1).len
+    expect (if k > 90 { list(1) } else { list(3) }) == (if k > 90 { list(1) } else { list(3) })
+    expect (if k > 90 { word(1) } else { word(3) }) == (if k > 90 { word(1) } else { word(3) })
+}
+
+test "a match beside a call" {
+    provide Alloc = Heap {}
+    let k = word(1).len
+    expect list(3) == (match k { 5 => list(1), _ => list(3) })
+    expect list(4) != (match k { 5 => list(1), _ => list(3) }) && k > 5
+}
+
+test "one side leaves" {
+    provide Alloc = Heap {}
+    let k = word(1).len
+    for i in 0..3 {
+        expect list(i) == (if i == 2 { break } else { list(i) }) && k > 5
+    }
+}

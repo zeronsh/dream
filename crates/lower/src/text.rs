@@ -611,9 +611,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.expect(a, span);
             return if self.b.dead() { () } else { self.expect(b, span) };
         }
-        let (ok, bad, loose) = (self.b.join(0), self.b.join(0), self.loose.len());
-        self.b.set_cold(bad);
+        let loose = self.loose.len();
         let sides = self.sides(e);
+        if self.b.dead() {
+            return self.loose.truncate(loose);
+        }
+        let (ok, bad) = (self.b.join(0), self.b.join(0));
+        self.b.set_cold(bad);
         match &sides {
             Some((a, b, op)) => {
                 let c = match *op {
