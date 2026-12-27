@@ -44,6 +44,41 @@ impl<'a> Fcx<'a> {
         }
         self.put_first();
         self.own_texts_of_iterators();
+        self.name_types_of_copies();
+    }
+
+    fn name_types_of_copies(&mut self) {
+        for k in 0..self.body.copies.len() {
+            let c = self.body.copies[k];
+            let Some(uses) = self.uses_to_write(self.body.locals[c.local].ty, c.at) else { continue };
+            let c = &mut self.body.copies[k];
+            c.has_name = true;
+            if let Some((at, _)) = uses.first() {
+                c.uses_at = *at;
+                c.uses = Symbol::intern(&uses.iter().map(|u| u.1.as_str()).collect::<String>());
+            }
+        }
+    }
+
+    fn uses_to_write(&self, t: Ty, at: Span) -> Option<Vec<(Span, String)>> {
+        let mut uses = vec![];
+        let is_unnamed = |t: Ty, uses: &mut Vec<(Span, String)>| match t.kind() {
+            TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Infer(_) | TyKind::Error => true,
+            TyKind::Adt(d, _) => {
+                let name = self.cx.p.defs[d].name;
+                let found = self.cx.lookup(self.scope, name, TY).ty;
+                let home = self.cx.module_name_of(self.owner);
+                let path = format!("{}.{name}", self.cx.sm.packages.called_from(home, &self.cx.p.path(self.cx.module_of(d))));
+                if found.is_none() && self.cx.elsewhere(self.scope, name, TY).contains(&path) {
+                    let new = self.cx.with_use(Diag::warning("W0528", at, ""), &path).fix;
+                    uses.extend(new.into_iter().filter(|u| !uses.contains(u)).collect::<Vec<_>>());
+                    return false;
+                }
+                found != d
+            }
+            _ => false,
+        };
+        (!t.any(&mut |t| is_unnamed(t, &mut uses))).then_some(uses)
     }
 
     fn keep_out_of_std(&mut self) {

@@ -47,6 +47,9 @@ pub struct CopyAt {
     pub local: LocalId,
     pub from: ExprId,
     pub at: Span,
+    pub has_name: bool,
+    pub uses_at: Span,
+    pub uses: Symbol,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Ask {

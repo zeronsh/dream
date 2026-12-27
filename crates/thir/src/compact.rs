@@ -167,7 +167,7 @@ compact_fields! {
     Bound { ty, trait_ }
     TraitRef { def, args }
     SinkAt { into, at, lends }
-    CopyAt { local, from, at }
+    CopyAt { local, from, at, has_name, uses_at, uses }
 }
 impl Compact for Local {
     fn put(&self, w: &mut Writer) {

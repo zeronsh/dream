@@ -1,7 +1,7 @@
 use crate::calm::called;
 use crate::flow::{Flows, source};
 use crate::props::Props;
-use dream_base::{Diag, FxHashMap, FxHashSet, List, Span};
+use dream_base::{Diag, FxHashMap, FxHashSet, List, Span, sym};
 use dream_sema::resolve::is_copy_in;
 use dream_thir::intrinsic::Intrinsic;
 use dream_thir::order::children;
@@ -414,6 +414,11 @@ pub fn warn_of_copies(p: &Program, flows: &Flows<'_>, props: &mut Props, def: De
             Told::Address(at) => d.label(at, "this is the address of the copy, not of the place"),
         };
         let typed = format!("let {name}: {} = ", p.ty_str(x.ty));
-        diags.push(d.note(format!("`{typed}..` says that a copy is meant; `let {name} = mut ..` names the place itself")).replace(x.copy.at, typed));
+        let d = d.note(format!("`{typed}..` says that a copy is meant; `let {name} = mut ..` names the place itself"));
+        diags.push(match x.copy {
+            CopyAt { has_name: false, .. } => d,
+            CopyAt { uses, uses_at, at, .. } if uses != sym::EMPTY => d.replace(at, typed).replace(uses_at, uses.as_str()),
+            CopyAt { at, .. } => d.replace(at, typed),
+        });
     }
 }

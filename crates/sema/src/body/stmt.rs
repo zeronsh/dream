@@ -218,7 +218,7 @@ impl<'a> Fcx<'a> {
                     && let PatKind::Bind { local, sub: PatId::NONE } = self.body.pats[p].kind
                     && self.is_given_by_a_call(init)
                 {
-                    self.body.copies.push(CopyAt { local, from: init, at: Span::new(span.lo, self.ast.exprs[at].span.lo) });
+                    self.body.copies.push(CopyAt { local, from: init, at: Span::new(span.lo, self.ast.exprs[at].span.lo), has_name: false, uses_at: Span::NONE, uses: sym::EMPTY });
                 }
                 let mode = if place || borrows && (self.body.lends(p) || els.is_some() && self.body.steps(p)) {
                     Mode::Mut

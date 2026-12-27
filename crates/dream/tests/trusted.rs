@@ -504,3 +504,23 @@ fn a_copy_of_a_place_that_cannot_have_changed_is_not_told() {
         assert!(shown == says && !told.contains("W0528"), "{shown}{told}");
     }
 }
+
+#[test]
+fn the_type_of_a_copy_is_brought_into_scope_or_only_told() {
+    let dir = folder("copied_types");
+    let shapes = "pub struct Spot { x: u32 = 1 }\n\npub struct Many<T> { v: [T; 4] }\n\nimpl<T> Many<T> {\n    pub fn at(mut self, i: usize) -> mut T { self.v[i] }\n}\n\npub fn many() -> Many<Spot> { Many { v: [Spot {}; 4] } }\n";
+    let main = "use shapes.many\n\nfn main()\n    needs Out\n{\n    var m = many()\n    let s = m.at(0)\n    m.at(0).x = 9\n    Out.println(\"{s.x} {m.v[0].x}\")\n}\n";
+    std::fs::write(dir.join("shapes.dream"), shapes).unwrap();
+    std::fs::write(dir.join("main.dream"), main).unwrap();
+    assert!(dream(&dir, &["fix", "main.dream"]).status.success());
+    let fixed = std::fs::read_to_string(dir.join("main.dream")).unwrap();
+    assert_eq!(fixed, format!("use shapes.Spot\n{}", main.replace("let s ", "let s: Spot ")));
+    let (shown, told) = again_of_a_copy(&dir);
+    assert!(shown == "1 9\n" && !told.contains("W0528"), "{shown}{told}");
+    let other = main.replace("fn main()", "struct Spot { y: u8 }\n\nfn main()");
+    std::fs::write(dir.join("main.dream"), &other).unwrap();
+    let (shown, told) = again_of_a_copy(&dir);
+    assert!(shown == "1 9\n" && told.contains("W0528") && !told.contains("= try:"), "{shown}{told}");
+    dream(&dir, &["fix", "main.dream"]);
+    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), other);
+}
