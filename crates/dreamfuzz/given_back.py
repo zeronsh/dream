@@ -477,7 +477,7 @@ NAMED = {"S": "String", "L": "Vec<String>", "I": "Item", "O": "String?"}
 class Ways:
     def __init__(self, r):
         self.r, self.n = r, 0
-        self.ends = r.choice(["?", "?", "fails", "plain", "plain"])
+        self.ends = r.choice(["?", "?", "fails", "plain", "plain", "yields"])
 
     def name(self, of="v"):
         self.n += 1
@@ -497,6 +497,8 @@ class Ways:
 
     def leave(self):
         r = self.r
+        if self.ends == "yields":
+            return "return"
         if self.ends == "?":
             return r.choice(["return None", "return None", "return Some(total)"])
         return r.choice(["fail Bad.Short", "return total", "fail Bad.Named(made(\"why\"))"]) if self.ends == "fails" else "return total"
@@ -516,13 +518,15 @@ class Ways:
             ways += [f"let {m} = small({self.number()})?\ntotal += {m}", f"total += small({self.number()})?"] * 2
         if self.ends == "fails":
             ways += [f"let {m} = checked({self.number()})?\ntotal += {m}", f"total += checked({self.number()})?"] * 2
+        if self.ends == "yields":
+            ways += ["yield total", f"yield {self.number()}"] * 4
         if in_loop:
             ways += [f"if {test} {{ {r.choice(['break', 'continue'])} }}", f"let {m} = small({self.number()}) else {{ {r.choice(['break', 'continue'])} }}\ntotal += {m}"] * 3
         return r.choice(ways)
 
     def argument(self):
         r = self.r
-        with_exit = {"?": [f"small({self.number()})?"], "fails": [f"checked({self.number()})?"], "plain": []}[self.ends]
+        with_exit = {"?": [f"small({self.number()})?"], "fails": [f"checked({self.number()})?"], "plain": [], "yields": []}[self.ends]
         return r.choice([self.number(), self.number(), f"(small({self.number()}) else {{ {self.leave()} }})", *with_exit * 3])
 
     def closure(self, some, inside=0):
@@ -546,8 +550,104 @@ class Ways:
             body = f"often(|y| {body} + y, x)"
         return f"{r.choice(['move ', 'move ', ''])}|x| {body}"
 
+    def more(self, here, d, in_loop):
+        r = self.r
+        v, w, q = self.name(), self.name(), self.name("q")
+        leave, leaves, made = lambda: self.leave(), lambda: self.leaves(in_loop), lambda: self.owned("S")
+        test = lambda: r.choice(["k == 1", "k > 1", "n % 2 == 0", "n > k"])
+        here_s = [a for a, kind in here if kind == "S"]
+        old = r.choice(here_s) if here_s and r.random() < 0.6 else None
+        first = "" if old else f"let {v} = {made()}\n"
+        a = old or v
+        gone = lambda: here.remove((old, "S")) if old else None
+        new = lambda name, kind: here.append((name, kind))
+        x = r.randrange(32)
+        if x == 0:
+            new(v, "S")
+            return f"var {v} = {made()}\nif {test()} {{ {v} = {made()} }}\n{leaves()}\n{v} = {made()}"
+        if x == 1:
+            new(v, "S")
+            return f"var {v} = {made()}\n{r.choice(['onced', 'often', 'rarely', 'rarely_once'])}(|x| {{ {v} = made(\"set {{x}}\"); x }}, {self.argument()})"
+        if x == 2:
+            new(v, "S")
+            return f"var {v} = {made()}\nlet {q} = |x: usize| {{ {v}.push_str(\"+{{x}}\"); {v}.len }}\n{leaves()}\ntotal += {q}(k) + {q}(n)"
+        if x == 3:
+            return f"let {v} = {self.owned('I')}\n{leaves()}\nlet {w} = move {v}.name\n{leaves()}\ntotal += look({w}) + looks({v}.all)"
+        if x == 4:
+            return f"let {v} = {self.owned('I')}\nlet Item {{ name, all, n: {q} }} = move {v}\n{leaves()}\ntotal += look(name) + looks(all) + {q}"
+        if x == 5:
+            gone()
+            return f"{first}let {w} = (move {a}, {self.argument()}, {made()})\n{leaves()}\ntotal += look({w}.0) + {w}.1 + look({w}.2)"
+        if x == 6:
+            return f"let ({v}, {w}) = ({made()}, {self.owned('L')})\n{leaves()}\ntotal += {r.choice(['takes(move ' + v + ')', 'look(' + v + ')'])} + looks({w})"
+        if x == 7:
+            return f"for {v} in {self.owned('L')}.into_iter() {{\n{self.leaves(True)}\ntotal += {r.choice(['takes(move ' + v + ')', 'look(' + v + ')'])}\n}}"
+        if x == 8:
+            return f"for {v} in gives(\"g{{k}}\") {{\n{self.leaves(True)}\ntotal += {r.choice(['takes(move ' + v + ')', 'look(' + v + ')'])}\n}}"
+        if x == 9:
+            return f"var {v} = gives(\"h\")\nlet {w} = {v}.next()\n{leaves()}\nif {w} is Some({q}) {{ total += look({q}) }}\nif {v}.next() is Some({q}) {{ total += takes(move {q}) }}"
+        if x == 10:
+            gone()
+            return f"{first}{'if ' + test() + ' { fail Bad.Named(move ' + a + ') }' if self.ends == 'fails' else 'if ' + test() + ' { total += takes(move ' + a + '); ' + leave() + ' }'}\ntotal += look({a})"
+        if x == 11:
+            gone()
+            return f"{first}let {w} = Some(move {a})\nlet {q} = {w} else {{ {leave()} }}\n{leaves()}\ntotal += look({q})"
+        if x == 12:
+            return f"let {v} = maybe(\"{r.choice(['abcd', 'abc', 'ab{k}'])}\") else {{ {leave()} }}\n{leaves()}\ntotal += look({v})"
+        if x == 13:
+            return f"let {v} = tried(\"{r.choice(['abc', 'ab', 'a{k}{n}'])}\") catch {{ Bad.Named({q}) => {{ {r.choice([leave(), q, 'made(' + q + ')'])} }}, Bad.Short => {{ {leave()} }} }}\n{leaves()}\ntotal += look({v})"
+        if x == 14:
+            gone()
+            return f"{first}let {w} = if {test()} {{ move {a} }} else {{ {made()} }}\n{leaves()}\ntotal += look({w})"
+        if x == 15:
+            gone()
+            return f"{first}let {w} = match k {{ 0 => move {a}, 1 => {{ {leave()} }}, _ => {made()} }}\n{leaves()}\ntotal += look({w})"
+        if x == 16:
+            gone()
+            return f"{first}var {w}: Vec<String> = []\n{w}.push(move {a})\n{leaves()}\n{w}.push({made()})\nlet {q} = {w}.pop() else {{ {leave()} }}\n{leaves()}\ntotal += look({q}) + looks({w})"
+        if x == 17:
+            return f"var {v}: Map<String, String> = Map.new()\n{v}.insert({made()}, {made()})\n{leaves()}\nlet {w} = {v}.remove(\"no\")\nif {w} is None {{ total += {v}.len }}"
+        if x == 18:
+            gone()
+            f = r.choice(["move |x| {b}", "|x| {b}", "move |x| {{ let t = made(\"t\"); {b} + t.len }}"]).replace("{b}", f"look({a}) + x").replace("{{", "{").replace("}}", "}")
+            return f"{first}let {w} = Keeps {{ f: {f.replace('|x|', '|x: usize|')} }}\n{leaves()}\ntotal += ({w}.f)(k)"
+        if x == 19:
+            gone()
+            return f"{first}let {w} = Box.new(move {a})\n{leaves()}\ntotal += {r.choice(['look(' + w + '.contents())', 'takes(' + w + '.unbox())'])}"
+        if x == 20:
+            gone()
+            return f"{first}let {w} = Lock.new(move {a})\n{leaves()}\n{w}.change(|mut t| {{ if {test()} {{ t = made(\"in a lock\") }} }})\n{leaves()}\ntotal += {r.choice(['takes(' + w + '.end())', w + '.read(|t| t.len)'])}"
+        if x == 21:
+            return f"let {v} = [{', '.join(r.choice([made(), '(maybe(' + chr(34) + 'abcd' + chr(34) + ') else { ' + leave() + ' })', 'tried(' + chr(34) + 'ab' + chr(34) + ') else { ' + leave() + ' }']) for _ in range(3))}]\ntotal += look({v}[1])"
+        if x == 22:
+            gone()
+            return f"{first}total += [k, n, 3].iter().map(|x| if x == 2 {{ look({a}) }} else {{ x + 0 }}).sum()"
+        if x == 23:
+            return f"let {v}: any Named = {self.owned('I')}\n{leaves()}\ntotal += {r.choice(['look(' + v + '.name())', 'takes(' + v + '.take())'])}"
+        if x == 24:
+            gone()
+            return f"{first}total += calls({r.choice(['', 'move '])}|| {{ let {w} = {r.choice([a + '.clone()', made()])}; if {test()} {{ return look({w}) }}; takes(move {w}) + {a}.len }})"
+        if x >= 26:
+            lists = [a for a, kind in here if kind == "L"]
+            l = r.choice(lists) if lists and r.random() < 0.6 else None
+            if l:
+                here.remove((l, "L"))
+            first, a = ("", l) if l else (f"var {v} = {self.owned('L')}\n", v)
+            used = r.choice([
+                f"let {w}: Vec<String> = {a}.into_iter().collect()", f"let {w}: Vec<String> = {a}.into_iter().filter(|q| q.len > 1).collect()", f"let {w}: Vec<String> = {a}.into_iter().map(|q| made(q)).collect()",
+                f"let {w}: Vec<String> = {a}.into_iter().skip(1).collect()", f"let {w}: Vec<String> = {a}.into_iter().take(1).collect()", f"let {w}: Vec<usize> = {a}.into_iter().map(|q| q.len).collect()",
+                f"var {w}: Vec<String> = []\nfor q in {a}.into_iter() {{\n{self.leaves(True)}\n{w}.push(move q)\n}}", f"var {w}: Vec<String> = [made(\"first\")]\nvar {w}b = move {a}\n{w}.append(mut {w}b)",
+                f"let {w} = {a}.iter().map(|q| q.clone()).collect()", f"let {w}: Vec<String> = gives(\"c\").collect()\ntotal += looks({a})", f"let {w} = {a}.join(\"-\")", f"let {w} = Set.from_iter({a}.into_iter())",
+                f"let {w}b = move {a}\nlet {w} = {w}b.clone()", f"var {w}b = {a}.into_iter()\nlet {w} = {w}b.next()\nlet {w}c: Vec<String> = {w}b.collect()\ntotal += looks({w}c)",
+            ])
+            kept = r.choice(["", "", f"\nlet {q} = made(\"after\")\ntotal += look({q})"])
+            return f"{first}{{\nprovide Alloc = {r.choice(['Heap', 'Arena'])} {{}}\n{leaves() if r.random() < 0.5 else 'noise(1)'}\n{used}\n{leaves()}{kept}\n}}"
+        return f"{{\nlet {v} = {made()}\nprovide Alloc = {r.choice(['Heap', 'Arena'])} {{}}\nlet {w} = {made()}\n{leaves()}\ntotal += {r.choice(['takes(move ' + v + ')', 'look(' + v + ')'])} + look({w})\n}}"
+
     def step(self, here, d, in_loop):
         r = self.r
+        if r.random() < 0.35:
+            return self.more(here, d, in_loop)
         x = r.random()
         if not here or x < 0.2:
             kind = r.choice("SSSLIO")
@@ -579,6 +679,9 @@ class Ways:
         if x < 0.8:
             gone((v, kind))
             y = r.random()
+            if y < 0.15:
+                one, two = (f"{r.choice(['moved', 'rarely_moved', 'onced', 'rarely_once', 'rarely'])}({self.closure([(v, kind)])}, {self.argument()})" for _ in range(2))
+                return f"if {r.choice(['k % 2 == 0', 'n > k'])} {{ total += {one} }} else {{ total += {two} }}"
             if y < 0.3:
                 return f"if {r.choice(['k == 1', 'n % 2 == 0'])} {{ total += {self.taken(v, kind)} }}"
             if y < 0.5 and kind == "S":
@@ -609,8 +712,11 @@ class Ways:
         if x < 0.95:
             return f"{{\n{r.choice(['', 'provide Alloc = Heap {}', 'provide Alloc = Arena {}'])}\n{self.steps([], d - 1, in_loop)}\n}}"
         body = self.steps(inner, d - 1, in_loop)
+        other = list(here)
+        if r.random() < 0.5:
+            body += f"\n}} else {{\n{self.steps(other, d - 1, in_loop)}"
         for o in list(here):
-            if o not in inner:
+            if o not in inner or o not in other:
                 here.remove(o)
         return f"if {r.choice(['k == 1', 'k > 1', 'n % 2 == 0'])} {{\n{body}\n}}"
 
@@ -623,7 +729,14 @@ class Ways:
         for k in "abcdefghij":
             head = head.replace(f"{{{k}}}fn", r.choice(["", "@noinline\n"]) + "fn")
         body = self.steps([], 2, False)
-        gives, last, use = {"?": ("usize?", "Some(total)", "(ways(k, n) else { 77 })"), "fails": ("usize", "total", "(ways(k, n) catch { Bad.Short => 78, Bad.Named(m) => look(m) })"), "plain": ("usize", "total", "ways(k, n)")}[self.ends]
+        gives, last, use = {"?": ("usize?", "Some(total)", "(ways(k, n) else { 77 })"), "fails": ("usize", "total", "(ways(k, n) catch { Bad.Short => 78, Bad.Named(m) => look(m) })"), "plain": ("usize", "total", "ways(k, n)"), "yields": ("Iter<usize>", "yield total", r.choice(["ways(k, n).sum()", "(ways(k, n).next() else { 5 })", "ways(k, n).take(2).sum()", "(ways(k, n).skip(1).last() else { 6 })"]))}[self.ends]
+        if self.ends != "yields" and r.random() < 0.2:
+            body = f"{r.choice(['return calls(|| {', 'let whole = || {', 'let whole = move || {'])}\nvar total = 0usize\n{body}\n{last}\n}}"
+            last = ")" if body.startswith("return") else "whole()"
+            if self.ends != "plain":
+                body, last = body.replace("return calls(|| {", "let whole = || {", 1), "whole()"
+            if self.ends == "fails":
+                last = "whole()?"
         memory = r.choice(["provide Alloc = Heap {}"] * 5 + ["provide Alloc = Arena {}"])
         return f"{head}{r.choice(['', '@noinline' + chr(10)])}fn ways(k: usize, n: usize) -> {gives} needs Alloc{' fails Bad' if self.ends == 'fails' else ''} {{\nvar total = 0usize\n{body}\n{last}\n}}\nfn main() needs Out {{\n    {memory}\n    for k in 0..4usize {{ for n in 1..4usize {{\n        let r = {use}\n        let a = made(\"one {{k}}\"); let b = made(\"two {{n}}\"); let c = made(\"three\")\n        Out.println(\"{{r}} {{a}} {{b}} {{c}}\")\n    }} }}\n}}\n"
 
