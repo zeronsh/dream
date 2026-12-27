@@ -299,6 +299,34 @@ fn chunks_that_grow_come_from_those_that_wait() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn lists_that_threads_hand_to_each_other_keep_no_more_after_many_rounds() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("handed_over_and_over");
+    std::fs::create_dir_all(&folder).unwrap();
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../dreamfuzz/large");
+    for file in std::fs::read_dir(from).unwrap().map(|f| f.unwrap().path()).filter(|f| f.is_file()) {
+        std::fs::copy(&file, folder.join(file.file_name().unwrap())).unwrap();
+    }
+    let program = folder.join("large");
+    let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--debug", "--accept-assume", "--no-cache"]).arg(folder.join("large.dream")).arg("-o").arg(&program).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    const ROUNDS: usize = 36;
+    const HELD_BY_034: u64 = 238 + 171 + 195;
+    let held = std::sync::Mutex::new(Vec::new());
+    let seeds = ["9005", "9006", "9007"];
+    par_for(seeds.len(), 1, |i| {
+        let ran = ran_in(u64::MAX, &program, &["over handed", seeds[i], "60", "3000000", "16"]);
+        let said = String::from_utf8_lossy(&ran.stdout);
+        let mb: Vec<u64> = said.split_whitespace().filter_map(|n| n.parse::<u64>().ok()).map(|kb| kb / 1024).collect();
+        assert!(ran.status.success() && mb.len() == ROUNDS, "{}: {} {said}{}", seeds[i], ran.status, String::from_utf8_lossy(&ran.stderr));
+        held.lock().unwrap().push((seeds[i], mb));
+    });
+    let held = held.into_inner().unwrap();
+    let later: u64 = held.iter().map(|(_, mb)| mb[ROUNDS / 2..].iter().sum::<u64>() / (ROUNDS / 2) as u64).sum();
+    assert!(later <= HELD_BY_034 * 5 / 4, "{later} MB {held:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn threads_and_ended_heaps_keep_little_of_what_was_freed() {
     for mode in ["--debug", "--release"] {
         let program = built("chunks", mode);

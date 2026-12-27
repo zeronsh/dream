@@ -22,6 +22,7 @@ use std.task.has_company
 use std.thread.{first_block, threads}
 use std.traits.{Release, max, min}
 use std.vec.Vec
+use std.watch
 use std.watch.forget
 use std.windows
 
@@ -1875,7 +1876,6 @@ const TIMES_SWEPT: u8 = 2
 const TOLD_AT_ONCE: usize = 262144
 const LEAST_IDLE: usize = 8388608
 const LEAST_RUN: usize = 65536
-const MOST_RUNS_SEEN: usize = 32
 const LONGEST_PAUSE: u64 = 64_000_000_000
 const LONG_REST: u64 = 900_000_000
 const SWEPT: usize = 1
@@ -2357,7 +2357,10 @@ impl SharedArena {
             start = from + gap
         }
         let node = start + size_of<Run>()
-        if forgets { sys.leave_pages(node, to - node) }
+        if forgets {
+            if watch_table().address() != 0 { watch.give_back(node, to - node) }
+            sys.leave_pages(node, to - node)
+        }
         let turn = addr_of(self.table.place().turn)
         let runs = addr_of(self.table.place().runs)
         take_turn(turn)
@@ -2379,31 +2382,32 @@ impl SharedArena {
         let turn = addr_of(self.table.place().turn)
         take_turn(turn)
         var before = runs.address()
+        var (chosen, least) = (0usize, usize.MAX)
+        loop {
+            let at = place_at<usize>(before).load()
+            if at == 0 { break }
+            let bytes = (place_at<Run>(at).load().to & ~WARM) - at
+            if bytes < least && (bytes >= room + SMALLEST_HOLE || bytes == room) {
+                (chosen, least) = (before, bytes)
+                if bytes < 2 * room { break }
+            }
+            before = at
+        }
         var found = (0usize, 0usize)
         var warm = 0usize
         var is_there = true
-        for _ in 0..MOST_RUNS_SEEN {
-            let at = place_at<usize>(before).load()
-            if at == 0 { break }
+        if chosen != 0 {
+            let at = place_at<usize>(chosen).load()
             let run = place_at<Run>(at).load()
-            let bytes = (run.to & ~WARM) - at
-            if bytes >= room + SMALLEST_HOLE || bytes == room {
-                warm = run.to & WARM
-                let is_cut = bytes >= most + LEAST_RUN
-                let used = if is_cut { most + size_of<Run>() } else { bytes }
-                is_there = warm != 0 || sys.use_left_pages(at, used)
-                if !is_there { break }
-                if is_cut {
-                    place_at<Run>(at + most).store(run)
-                    atomic_store(place_at<usize>(before), at + most)
-                    found = (at, most)
-                } else {
-                    atomic_store(place_at<usize>(before), run.from)
-                    found = (at, bytes)
-                }
-                break
+            warm = run.to & WARM
+            let is_cut = least >= most + LEAST_RUN
+            let used = if is_cut { most + size_of<Run>() } else { least }
+            is_there = warm != 0 || sys.use_left_pages(at, used)
+            if is_there {
+                if is_cut { place_at<Run>(at + most).store(run) }
+                atomic_store(place_at<usize>(chosen), if is_cut { at + most } else { run.from })
+                found = (at, if is_cut { most } else { least })
             }
-            before = at
         }
         end_turn(turn)
         if !is_there { out_of_memory(room) }
@@ -3195,8 +3199,10 @@ pub fn leave_arenas() {
 @only_with(enroll)
 @noinline
 pub fn rest_in_arenas(mut limit: u64, mut left_over: u64) {
-    if atomic_load(arenas()) == 0 { return }
-    let now = sys.nanos(Steady)
+    if atomic_load(arenas()) != 0 { rest_at(sys.nanos(Steady), mut limit, mut left_over) }
+}
+
+fn rest_at(now: u64, mut limit: u64, mut left_over: u64) {
     take_turn(turn_of_arenas())
     var at = arenas().load()
     while at != 0 {
@@ -6130,19 +6136,44 @@ test "a shared heap that lies idle for a second gives back at the next rest" {
     provide Alloc = heap
     var made: Vec<usize> = []
     for _ in 0..20000 { made.push(Alloc.alloc(2000, 8).address()) }
+    let since = addr_of(arena.table.place().since)
+    let later = sys.nanos(Steady) + 3600 * LONGEST_QUIET
+    since.store(later)
     while made.pop() is Some(at) { Alloc.free(int_to_ptr<u8>(at), 2000, 8) }
     made.free()
     let before = bytes_of_chunks(arena)
     var (limit, whole) = (u64.MAX, 1u64)
-    rest_in_arenas(mut limit, mut whole)
-    expect limit <= LONGEST_QUIET
+    rest_at(later, mut limit, mut whole)
+    expect limit <= LONGEST_QUIET && since.load() == later
     limit = u64.MAX
-    rest_in_arenas(mut limit, mut whole)
-    expect bytes_of_chunks(arena) == before && whole == 1
-    let since = addr_of(arena.table.place().since)
-    since.store(since.load() - LONGEST_QUIET)
+    rest_at(later + LONGEST_QUIET - 1, mut limit, mut whole)
+    expect bytes_of_chunks(arena) == before && whole == 1 && limit == 1
+    since.store(sys.nanos(Steady) - LONGEST_QUIET)
     rest_in_arenas(mut limit, mut whole)
     expect bytes_of_chunks(arena) < before / 2 && whole == 0 && limit == 0
+}
+
+test "a run that lies behind many short ones is found" {
+    var arena = SharedArena.new()
+    var apart = [0usize; 101]
+    for i in 0..101 {
+        apart[i] = arena.alloc(if i == 50 { 900.kib } else { 100.kib }, 8).address()
+        arena.alloc(100.kib, 8)
+    }
+    arena.free(block_at(apart[50], 900.kib, 8), 900.kib, 8)
+    sweep_all(arena)
+    for i in 0..101 { if i != 50 { arena.free(block_at(apart[i], 100.kib, 8), 100.kib, 8) } }
+    sweep_all(arena)
+    var count = 0usize
+    var run = arena.table.peek().runs
+    while run != 0 {
+        count += 1
+        run = place_at<Run>(run).load().from
+    }
+    let before = bytes_of_chunks(arena)
+    ptr_set(arena.alloc(900.kib, 8), 1, 900.kib)
+    expect count > 80 && bytes_of_chunks(arena) == before
+    arena.release()
 }
 
 test "blocks that grew in one place are found again in the next round" {
