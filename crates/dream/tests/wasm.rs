@@ -62,7 +62,7 @@ fn runs(path: &Path, (system, mode): (&str, &str)) -> Result<Option<String>, Str
 fn tests_run(path: &Path, (system, mode): (&str, &str)) -> Result<Option<String>, String> {
     let relative = named(path);
     let output = scratch().join(format!("{}-{system}{mode}-tests.wasm", relative.replace('/', "-")));
-    let ran = compiler(&["test", relative, mode, &format!("--target=wasm32-{system}"), "-o", output.to_str().unwrap()]);
+    let ran = compiler(&["test", relative, mode, "--locked", &format!("--target=wasm32-{system}"), "-o", output.to_str().unwrap()]);
     let _ = std::fs::remove_file(&output);
     if ran.exit != 0 && ran.stderr.contains("tasks cannot move between the cores of wasm32") {
         return Ok(Some("tasks that move between cores".into()));

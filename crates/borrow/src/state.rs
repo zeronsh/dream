@@ -294,7 +294,8 @@ mod tests {
         st.apply(j);
         st.unmark();
         assert_eq!(st.cells[0], holding(a));
-        assert_eq!(st.cells[1], holding(ab));
+        let known_to_one_way = Val { beside: ab, ..holding(ab).val };
+        assert_eq!(st.cells[1], Cell { val: known_to_one_way, ..holding(ab) });
         assert_eq!(st.cells[2], Cell::default());
     }
     #[test]
