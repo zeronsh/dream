@@ -743,7 +743,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let is_lent = self.cx.is_lent_an_alloc(def, args);
         let holds_iterators = info.names_iterators || args.iter().any(|t| t.has(flags::OPAQUE));
-        self.frames.push(Frame { is_lent, holds_iterators, alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], ends: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), states, beyond: None, yields: None, given: None });
+        self.frames.push(Frame { is_lent, holds_iterators, alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], ends: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), mono_below: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), states, beyond: None, yields: None, given: None });
         self.frames.len() - 1
     }
 
@@ -1178,6 +1178,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         match self.known[k as usize].clone() {
             Known::Closure { frame, id, env, ty } => {
+                self.same_iterator(ty, l);
                 let cl = self.lay(ty);
                 self.build_closure(frame, id, env, cl, None)
             }
@@ -1249,7 +1250,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn open_closure(&mut self, d: DefId, id: u32, args: Tys, env: Place, el: Lay) {
-        self.frames[self.fr].held.borrow_mut().extend(self.cx.held_in_closure(d, id, args));
+        self.frames[self.fr].held.borrow_mut().extend(self.cx.held_in_closure(d, id, args).into_iter().map(|(of, full)| (of, vec![(NO_ENV, full)])));
         let c = &self.cx.bodies.body(d).unwrap().closures[ClosureId(id)];
         for (i, cap) in c.captures.iter().enumerate() {
             if cap.ghost {

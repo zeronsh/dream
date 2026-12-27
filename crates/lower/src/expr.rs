@@ -1595,6 +1595,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         let p = s.apart_from_what_comes(mode, p, l);
                         let adopts = s.adopts(init, mode, p) || s.lies_still(pat, init, l);
                         if !s.b.dead() {
+                            let adopts = adopts && s.is_made_as(p, l);
                             let of = if s.is_left(init, loose) && adopts { s.env_of_the_unnamed(init, l) } else { None };
                             let ours = of.is_some() || adopts && s.is_left_to_us(init, l, loose);
                             let p = if ours { s.settle(p, l) } else { p };

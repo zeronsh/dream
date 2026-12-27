@@ -1,0 +1,124 @@
+fn gives(n: usize) -> Iter<String>
+    needs Alloc
+{
+    for i in 0..n { yield "g{i}" }
+}
+
+fn numbers(n: usize) -> Iter<usize>
+    needs Alloc
+{
+    let k: Vec<usize> = [1; n]
+    for x in k { yield x }
+}
+
+fn a_loop_below_an_arena_first() -> usize
+    needs Alloc
+{
+    var total = 0
+    let first = "a{total}".to_string()
+    {
+        provide Alloc = Arena {}
+        for x in gives(7) { total += x.len }
+    }
+    for x in gives(2).flat_map(|n| gives(n.len)) { total += x.len }
+    total + first.len
+}
+
+fn a_loop_below_an_arena_last() -> usize
+    needs Alloc
+{
+    var total = 0
+    let first = "a{total}".to_string()
+    for x in gives(2).flat_map(|n| gives(n.len)) { total += x.len }
+    {
+        provide Alloc = Arena {}
+        for x in gives(7) { total += x.len }
+    }
+    total + first.len
+}
+
+fn kept_below_an_arena_first(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    {
+        provide Alloc = Arena {}
+        let it = numbers(n)
+        for x in it { sum += x }
+    }
+    for x in numbers(n).map(|x| x + 1) { sum += x }
+    sum
+}
+
+fn kept_below_an_arena_last(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    for x in numbers(n).map(|x| x + 1) { sum += x }
+    {
+        provide Alloc = Arena {}
+        let it = numbers(n)
+        for x in it { sum += x }
+    }
+    sum
+}
+
+fn kept_in_both(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    let outer = numbers(n)
+    {
+        provide Alloc = Arena {}
+        let inner = numbers(n + 1)
+        for x in inner { sum += x }
+        for x in outer.map(|x| x * 10) { sum += x }
+    }
+    {
+        provide Alloc = Heap {}
+        let inner = gives(3)
+        for x in inner { sum += x.len }
+        sum += gives(2).count()
+    }
+    sum
+}
+
+fn left_early() -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    let outer = gives(20)
+    {
+        provide Alloc = Heap {}
+        let inner = gives(30)
+        for x in inner {
+            sum += x.len
+            if sum > 9 { break }
+        }
+    }
+    for x in outer {
+        sum += x.len
+        if sum > 30 { break }
+    }
+    sum
+}
+
+fn all()
+    needs Alloc, Out
+{
+    Out.println("{a_loop_below_an_arena_first()} {a_loop_below_an_arena_last()}")
+    Out.println("{kept_below_an_arena_first(3)} {kept_below_an_arena_last(3)}")
+    Out.println("{kept_in_both(3)} {left_early()}")
+    Out.println("{kept_below_an_arena_first(60000)} {kept_below_an_arena_last(60000)} {kept_in_both(60000)}")
+}
+
+fn main()
+    needs Out
+{
+    {
+        provide Alloc = Heap {}
+        all()
+    }
+    provide Alloc = Arena {}
+    all()
+}

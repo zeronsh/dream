@@ -143,7 +143,8 @@ pub struct Frame<'a> {
     pub holds_iterators: bool,
     pub binds: Binds,
     pub mono: FxHashMap<Ty, Ty>,
-    pub held: RefCell<FxHashMap<(DefId, Tys), Tys>>,
+    pub mono_below: FxHashMap<(Ty, u32), Ty>,
+    pub held: RefCell<FxHashMap<(DefId, Tys), Vec<(u32, Tys)>>>,
     pub nameless: RefCell<FxHashMap<ExprId, bool>>,
     pub env: u32,
     pub ret: usize,
@@ -296,7 +297,6 @@ pub struct Fx<'a, 'c> {
     pub whole: Option<Addr>,
     pub jumps: Vec<dream_ir::Callee>,
     pub jumping: bool,
-    pub looks_ahead: bool,
     pub lending: bool,
     pub lent_to_a_generator: Option<EnvNode>,
     pub near_a_generator: Option<EnvNode>,
@@ -358,7 +358,6 @@ where
             whole: None,
             jumps: vec![],
             jumping: false,
-            looks_ahead: false,
             lending: false,
             lent_to_a_generator: None,
             near_a_generator: None,
@@ -469,40 +468,69 @@ where
         if let Some(m) = self.frames[self.fr].mono.get(&t) {
             return *m;
         }
-        let is_whole = std::cell::Cell::new(true);
+        let here = self.frames[self.fr].env;
+        if let Some(m) = self.frames[self.fr].mono_below.get(&(t, here)) {
+            return *m;
+        }
+        let (is_whole, is_kept) = (std::cell::Cell::new(true), std::cell::Cell::new(true));
         let m = self.cx.mono_with(t, self.frames[self.fr].args, &|d, a| {
-            let held = self.held_iterator(d, a);
-            is_whole.set(is_whole.get() && held.is_some() && (!self.looks_ahead || self.frames[self.fr].held.borrow().contains_key(&(d, a))));
-            held
+            is_whole.set(false);
+            is_kept.set(is_kept.get() && self.kept_iterator(d, a).is_some());
+            self.held_iterator(d, a)
         });
         if is_whole.get() {
             self.frames[self.fr].mono.insert(t, m);
+        } else if is_kept.get() {
+            self.frames[self.fr].mono_below.insert((t, here), m);
         }
         m
     }
     pub fn mono_list(&mut self, ts: Tys) -> Tys {
         self.cx.mono_list_with(ts, self.frames[self.fr].args, &|d, a| self.held_iterator(d, a))
     }
+    fn kept_iterator(&self, d: DefId, generics: Tys) -> Option<Tys> {
+        let held = self.frames[self.fr].held.borrow();
+        let kept = held.get(&(d, generics))?;
+        let mut env = self.frames[self.fr].env;
+        loop {
+            if let Some(k) = kept.iter().find(|k| k.0 == env) {
+                return Some(k.1);
+            }
+            if env == NO_ENV {
+                return None;
+            }
+            env = self.envs[env as usize].parent;
+        }
+    }
     fn held_iterator(&self, d: DefId, generics: Tys) -> Option<Tys> {
-        let held = &self.frames[self.fr].held;
-        if let Some(full) = held.borrow().get(&(d, generics)) {
-            return Some(*full);
+        if let Some(full) = self.kept_iterator(d, generics) {
+            return Some(full);
         }
         let more: Option<Vec<Ty>> = self.cx.needs(d, generics).iter().map(|s| self.env_look(*s).map(|n| n.ty)).collect();
-        let full = dream_thir::intern_tys(&[generics, &more?].concat());
-        if !self.looks_ahead {
-            held.borrow_mut().insert((d, generics), full);
-        }
-        Some(full)
+        Some(dream_thir::intern_tys(&[generics, &more?].concat()))
     }
-    pub fn looking_ahead<T>(&mut self, look: impl FnOnce(&mut Self) -> T) -> T {
-        let before = std::mem::replace(&mut self.looks_ahead, true);
-        let seen = look(self);
-        self.looks_ahead = before;
-        seen
+    fn keep_iterators_of(&self, t: Ty) {
+        if !t.has(flags::OPAQUE | flags::CLOSURE) {
+            return;
+        }
+        let f = &self.frames[self.fr];
+        self.cx.mono_with(t, f.args, &|d, a| {
+            let full = self.held_iterator(d, a)?;
+            if self.kept_iterator(d, a).is_none() {
+                f.held.borrow_mut().entry((d, a)).or_default().push((f.env, full));
+            }
+            Some(full)
+        });
+    }
+    pub fn is_made_as(&self, p: Place, l: Lay) -> bool {
+        let Place::Known(k) = p else { return true };
+        match &self.known[k as usize] {
+            Known::Iter { def, args, .. } => l.ty == Ty::new(TyKind::Opaque(*def, self.cx.args_when_kept(*def, *args))),
+            Known::Closure { .. } => true,
+        }
     }
     pub fn same_iterator(&mut self, made: Ty, l: Lay) {
-        if matches!(l.ty.kind(), TyKind::Opaque(..)) && l.ty != made && !self.b.dead() {
+        if matches!(l.ty.kind(), TyKind::Opaque(..) | TyKind::Closure(..)) && l.ty != made && !self.b.dead() {
             self.cx.parted.store(true, std::sync::atomic::Ordering::Relaxed);
             self.unsupported("keeping iterators of one function as values under different handlers");
         }
@@ -1052,6 +1080,7 @@ where
             _ => place,
         };
         self.frames[self.fr].binds.set(l, Bind { place, lay });
+        self.keep_iterators_of(self.body().locals[l].ty);
         if self.frames[self.fr].homes.is_some() && !self.b.dead() {
             self.keep_home(l, place, lay);
         }
