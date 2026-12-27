@@ -1,0 +1,17 @@
+trait Keeps: Copy {
+    fn keep(self from text, text: str)
+    fn kept(self) -> str
+}
+
+struct Page { own: String, at: str }
+
+fn turned<A: Keeps>(mut page: Page from (cells, text), mut cells: [A] from (page, text), text: str) {
+    cells[0].keep(text)
+    page.at = cells[0].kept()
+}
+
+fn passed<A: Keeps>(mut page: Page from (cells, text), mut cells: [A] from (page, text), text: str) {
+    turned(mut page, mut cells, text)
+}
+
+fn main() { }

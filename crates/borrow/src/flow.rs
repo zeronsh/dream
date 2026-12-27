@@ -1378,7 +1378,10 @@ impl Builder<'_> {
         if self.calls_handlers(sig.ret, sig.services) {
             result = result.map(|s| s | SERVICES);
         }
-        let mut gives_cells = |t: Ty| self.props.of(self.p, t) & (props::SHARED | props::REFS | props::GENERIC) != 0 || holds_hidden(self.p, t);
+        let mut gives_cells = |t: Ty| {
+            let k = self.props.of(self.p, t);
+            k & (props::SHARED | props::REFS) != 0 || holds_hidden(self.p, t) || k & props::GENERIC != 0 && self.put_in_by_bounds(t, generics) != Some([0; 3])
+        };
         let filled = (0..n.min(MAX_PARAMS)).filter(|i| sig.params[*i].0 != Mode::Mut || fn_types[*i].is_some() || gives_cells(sig.params[*i].1)).fold(0, |a, i| a | 1u32 << i);
         let mut callbacks = Vec::with_capacity(n);
         let erases = sig.params.iter().any(|q| leads_to_one(self.p, q.1, &|t| t.as_adt().is_some_and(|(d, _)| self.p.defs[d].exclusive)));

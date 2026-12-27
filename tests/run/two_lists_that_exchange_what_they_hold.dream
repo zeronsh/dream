@@ -1,0 +1,40 @@
+trait Ranked: Copy {
+    fn rank(self) -> i32
+}
+
+struct Word { text: str, rank: i32 }
+
+impl Ranked for Word {
+    fn rank(self) -> i32 { self.rank }
+}
+
+fn sorted<A: Ranked>(mut keys: [A] from (scratch, least), mut scratch: [A] from keys, least: A) {
+    for turn in 0..keys.len {
+        for i in 0..keys.len { if i < scratch.len { scratch[i] = keys[i] } }
+        for i in 1..keys.len {
+            if i < scratch.len && scratch[i].rank() < scratch[i - 1].rank() {
+                keys[i - 1] = scratch[i]
+                keys[i] = scratch[i - 1]
+                scratch[i] = keys[i]
+            }
+        }
+    }
+    for i in 0..keys.len { if keys[i].rank() < least.rank() { keys[i] = least } }
+}
+
+fn twice<A: Ranked>(mut keys: [A] from (scratch, least), mut scratch: [A] from keys, least: A) {
+    sorted(mut keys, mut scratch, least)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let line = "seven of these are longer than i"
+    let least = Word { text: "is", rank: 2 }
+    var all: Vec<Word> = []
+    for w in line.split(" ") { all.push(Word { text: w, rank: w.len as i32 }) }
+    var scratch = [least; 8]
+    twice(mut all, mut scratch, least)
+    for w in all { Out.print("{w.text} ") }
+    Out.println("")
+}

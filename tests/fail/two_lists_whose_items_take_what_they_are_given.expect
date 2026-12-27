@@ -1,0 +1,31 @@
+warning[W0523]: nothing stores in `page` a view of `text`
+ --> tests/fail/two_lists_whose_items_take_what_they_are_given.dream:8:36
+  |
+8 | fn turned<A: Keeps>(mut page: Page from (cells, text), mut cells: [A] from (page, text), text: str) {
+  |                                    ^^^^^^^^^^^^^^^^^^
+  = callers have to keep what `from` lists unchanged as long as they use the result
+  = try: fn turned<A: Keeps>(mut page: Page from cells, mut cells: [A] from (page, text), text: str) {
+
+warning[W0521]: `cells` is `mut` but never changed
+ --> tests/fail/two_lists_whose_items_take_what_they_are_given.dream:8:60
+  |
+8 | fn turned<A: Keeps>(mut page: Page from (cells, text), mut cells: [A] from (page, text), text: str) {
+  |                                                            ^^^^^
+  = a plain parameter `cells` lets callers keep using it
+
+warning[W0523]: nothing stores in `cells` a view of `page` and `text`
+ --> tests/fail/two_lists_whose_items_take_what_they_are_given.dream:8:71
+  |
+8 | fn turned<A: Keeps>(mut page: Page from (cells, text), mut cells: [A] from (page, text), text: str) {
+  |                                                                       ^^^^^^^^^^^^^^^^^
+  = callers have to keep what `from` lists unchanged as long as they use the result
+  = try: fn turned<A: Keeps>(mut page: Page from (cells, text), mut cells: [A], text: str) {
+
+error[E0505]: this stores a view into `page` in `page`, which the caller keeps
+  --> tests/fail/two_lists_whose_items_take_what_they_are_given.dream:14:5
+   |
+14 |     turned(mut page, mut cells, text)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `page` would point into itself: store an index or an owned copy (`.to_string()`, `.clone()`)
+
+1 error, 3 warnings; `dream explain E0505` tells more
