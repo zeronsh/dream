@@ -340,6 +340,17 @@ fn a_sort_that_does_not_fit_beside_the_texts_has_room_of_its_own() {
 }
 
 #[test]
+fn a_text_that_a_call_made_changes_where_it_is() {
+    for mode in ["--debug", "--release"] {
+        let program = built("made_for_one_call", mode);
+        for case in ["lower", "upper", "list", "may_fail"].iter().flat_map(|c| [vec![*c], vec![*c, "heap"]]) {
+            let ran = ran_in(ROOM, &program, &case);
+            assert!(ran.status.success() && ran.stdout == b"30000000\n", "{mode} {case:?}: {} {}{}", ran.status, String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        }
+    }
+}
+
+#[test]
 fn a_stable_sort_has_room_aside_for_half_of_the_values() {
     for mode in ["--debug", "--release"] {
         let program = built("rows", mode);

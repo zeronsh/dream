@@ -5,7 +5,7 @@ use std.intrinsics.{addr_of_mut, slice_ptr, str_from_bytes}
 use std.option.Option
 use std.str.Pattern
 use std.traits.{Clone, Default, Eq, From, Ord, Ordering}
-use std.vec.Vec
+use std.vec.{Vec, vec_to_vec_in_place}
 
 @sealed
 @lang("String")
@@ -183,6 +183,34 @@ impl String {
     {
         self.into_bytes().free()
     }
+}
+
+@lang("str.to_lower_in_place")
+@internal
+pub fn to_lower_in_place(mut text: String)
+    needs Alloc
+{
+    vec_to_vec_in_place(mut text.bytes)
+    small_letters(mut text.bytes)
+}
+
+@lang("str.to_upper_in_place")
+@internal
+pub fn to_upper_in_place(mut text: String)
+    needs Alloc
+{
+    vec_to_vec_in_place(mut text.bytes)
+    capitals(mut text.bytes)
+}
+
+@internal
+pub fn small_letters(mut text: [u8]) {
+    for mut b in mut text { b = if b -% 65 < 26 { b + 32 } else { b } }
+}
+
+@internal
+pub fn capitals(mut text: [u8]) {
+    for mut b in mut text { b = if b -% 97 < 26 { b - 32 } else { b } }
 }
 
 impl Eq for String {

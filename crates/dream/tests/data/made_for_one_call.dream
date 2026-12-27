@@ -1,0 +1,69 @@
+use std.alloc.Heap
+
+struct Bad {}
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    var t = String.with_capacity(n)
+    for _ in 0..n / 2 { t.push_str("aB") }
+    t
+}
+
+fn may(n: usize) -> String
+    needs Alloc
+    fails Bad
+{
+    if n == 1 { fail Bad {} }
+    text(n)
+}
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v = Vec.with_capacity(n)
+    for i in 0..n { v.push(i as u8) }
+    v
+}
+
+fn lower_if_any(n: usize) -> String
+    needs Alloc
+    fails Bad
+{
+    may(n)?.to_lower()
+}
+
+fn length(case: str, n: usize) -> usize
+    needs Alloc
+{
+    match case {
+        "lower" => {
+            let t = text(n).to_lower()
+            if t.contains("B") { 0 } else { t.len }
+        }
+        "upper" => {
+            let t = text(n).to_upper()
+            if t.contains("a") { 0 } else { t.len }
+        }
+        "list" => {
+            let v = list(n).to_vec()
+            if v[n - 1] != (n - 1) as u8 { 0 } else { v.len }
+        }
+        _ => {
+            let t = lower_if_any(n) else { "" }
+            t.len
+        }
+    }
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let n = 30_000_000
+    if args.len > 2 {
+        provide Alloc = Heap {}
+        Out.println("{length(args[1], n)}")
+    } else {
+        Out.println("{length(args[1], n)}")
+    }
+}

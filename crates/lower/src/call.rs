@@ -33,6 +33,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let r = match callee {
             Callee::Fn { def, args: targs } => {
                 let targs = self.type_arguments(def, targs);
+                if let Some(r) = self.changed_in_place(e, def, targs, args, l) {
+                    return self.give_back_loose(e, loose, r, l, dst);
+                }
                 let unmet = self.unmet(e, def, targs);
                 let (def, of) = self.freeing(def, targs, args);
                 let lends = if jumps { Lends::Nothing } else { self.lends_its_alloc(e, def, targs) };
@@ -85,6 +88,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         self.lent.truncate(lent);
         self.give_back_loose(e, loose, r, l, dst)
+    }
+    fn changed_in_place(&mut self, e: ExprId, def: DefId, targs: Tys, args: &[Arg], l: Lay) -> Option<Place> {
+        let change = *self.cx.roles.in_place.get(&def)?;
+        let ExprKind::Coerce(Coercion::StringToStr | Coercion::VecToSlice, x) = self.kind(args[0].value) else { return None };
+        let is_made = |x: ExprId| matches!(self.kind(x), ExprKind::Call { .. });
+        let is_new = is_made(x) || matches!(self.kind(x), ExprKind::Propagate { call, .. } if is_made(call));
+        if !is_new || self.lay_of(x).ty != l.ty || self.cx.opts.leaks || self.is_seen_by_a_pointer(x) || self.is_part_of_what_is_held(x) || !self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(x) && h.is_ours(e)) {
+            return None;
+        }
+        let at = self.temp(l);
+        let outer = self.takes_apart.replace((self.fr, x));
+        self.eval_into(x, at);
+        self.takes_apart = outer;
+        if self.b.dead() {
+            return Some(self.dead_place(l));
+        }
+        let unit = self.lay(Ty::UNIT);
+        let whole = Operand { place: Place::Mem(at), lay: l, mode: Mode::Mut };
+        self.call_def(change, targs, vec![whole], unit, None, 0);
+        Some(if self.b.dead() { self.dead_place(l) } else { Place::Mem(at) })
     }
     fn drops_what_loses(&mut self, e: ExprId, method: DefId, l: Lay) -> Option<DefId> {
         let lang = self.cx.lang;

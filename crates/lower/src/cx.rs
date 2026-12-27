@@ -348,18 +348,21 @@ impl Shared {
 
 pub(crate) struct Roles {
     pub freeing: FxHashMap<DefId, DefId>,
+    pub in_place: FxHashMap<DefId, DefId>,
     pub empties_by_and_by: Vec<DefId>,
     pub lets_go_of_the_rest: FxHashMap<DefId, DefId>,
     pub manages: Vec<DefId>,
 }
 impl Roles {
     pub fn of(p: &Program) -> Arc<Roles> {
-        let mut roles = Roles { freeing: FxHashMap::default(), empties_by_and_by: vec![], lets_go_of_the_rest: FxHashMap::default(), manages: vec![] };
+        let mut roles = Roles { freeing: FxHashMap::default(), in_place: FxHashMap::default(), empties_by_and_by: vec![], lets_go_of_the_rest: FxHashMap::default(), manages: vec![] };
         for (name, d) in &p.lang.items {
             let name = name.as_str();
             if let Some(freed) = name.strip_suffix("_freeing") {
                 roles.freeing.extend(p.lang.get(freed).map(|freed| (freed, *d)));
                 roles.manages.push(*d);
+            } else if let Some(copies) = name.strip_suffix("_in_place") {
+                roles.in_place.extend(p.lang.get(copies).map(|copies| (copies, *d)));
             } else if let Some(of) = name.strip_suffix(".dispose_rest") {
                 roles.lets_go_of_the_rest.extend(p.lang.get(of).map(|of| (of, *d)));
                 roles.manages.push(*d);

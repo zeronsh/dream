@@ -196,6 +196,7 @@ impl<T> [T] {
     {
         suffix.len <= self.len && self[self.len - suffix.len..] == suffix
     }
+    @lang("Slice.to_vec")
     pub fn to_vec(self) -> Vec<T>
         needs Alloc
         where T: Copy

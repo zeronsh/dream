@@ -388,6 +388,14 @@ impl<T> Vec<T> {
     }
 }
 
+@lang("Slice.to_vec_in_place")
+@internal
+pub fn vec_to_vec_in_place<T: Copy>(mut v: Vec<T>)
+    needs Alloc
+{
+    if v.cap < v.len { v = v.to_vec() }
+}
+
 @lang("Vec.drop")
 @inline
 @internal

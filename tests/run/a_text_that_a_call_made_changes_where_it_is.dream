@@ -1,0 +1,115 @@
+use std.alloc.{Arena, Heap}
+
+struct Bad {}
+struct Row { name: String, n: u32 }
+
+fn made(n: u32) -> String
+    needs Alloc
+{
+    "Some Text Number {n} That Is Longer Than Others"
+}
+
+fn constant(n: u32) -> String
+    needs Alloc
+{
+    if n % 2 == 0 { "A Constant" } else { "Another One" }
+}
+
+fn row(n: u32) -> Row
+    needs Alloc
+{
+    Row { name: made(n), n }
+}
+
+fn name(r: Row) -> str { r.name.as_str() }
+
+fn may(n: u32) -> String
+    needs Alloc
+    fails Bad
+{
+    if n % 3 == 0 { fail Bad {} }
+    made(n)
+}
+
+fn low(n: u32) -> String
+    needs Alloc
+    fails Bad
+{
+    may(n)?.to_lower()
+}
+
+fn numbers(n: u32) -> Vec<u32>
+    needs Alloc
+{
+    [n, n + 1, n + 2]
+}
+
+fn few() -> Vec<u32>
+    needs Alloc
+{
+    [7, 8, 9]
+}
+
+fn kept(n: u32) -> Vec<String>
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..n {
+        all.push(made(i).to_lower())
+        all.push(row(i).name.to_upper())
+        all.push(name(row(i)).to_lower())
+        all.push(constant(i).to_upper())
+        all.push(if i == 1 { constant(i).to_lower() } else { made(i)[5..].to_lower() })
+    }
+    all
+}
+
+fn chain(n: u32) -> String
+    needs Alloc
+{
+    made(n).to_lower().to_upper().to_string()
+}
+
+fn from_outside(mut all: Vec<String>) -> usize
+    needs Alloc
+{
+    provide Alloc = Arena.new(4096)
+    var sum = 0usize
+    while true {
+        let t = (all.pop() else { break }).to_lower()
+        sum += t.len
+    }
+    sum
+}
+
+fn into_a_list_outside(mut all: Vec<String>, n: u32)
+    needs Alloc
+{
+    let a = made(n).to_upper()
+    {
+        provide Alloc = Heap {}
+        let b = made(n).to_lower()
+        let c = constant(n).to_lower()
+        if b.len != a.len || c.len == 0 { panic("{b}") }
+    }
+    all.push(a.to_lower())
+}
+
+fn main()
+    needs Alloc, Out
+{
+    for t in kept(3) { Out.println(t) }
+    for i in 0..5 { Out.println(low(i) else { "bad {i}".to_upper() }) }
+    let (a, b) = (numbers(4).to_vec(), few().to_vec())
+    Out.println("{chain(4)} {a[2]} {b[2]} {constant(1).to_string()}")
+    var all = kept(2)
+    Out.println("{from_outside(mut all)} {all.len}")
+    into_a_list_outside(mut all, 3)
+    Out.println(all[0])
+    provide Alloc = Heap {}
+    var more = kept(2)
+    Out.println("{from_outside(mut more)} {more.len}")
+    into_a_list_outside(mut more, 4)
+    Out.println(more[0])
+    Out.println("{constant(0).to_upper()} {constant(0).to_upper()} {constant(0)}")
+}

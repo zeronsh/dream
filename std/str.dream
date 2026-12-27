@@ -12,7 +12,7 @@ use std.num.Int
 use std.option.Option
 use std.rt.report
 use std.simd.{few_bytes, hits_from, hits_in_order, load_short, scan}
-use std.string.String
+use std.string.{String, capitals, small_letters}
 use std.traits.{Clone, Default, Eq, Ord, Ordering, max, min}
 use std.vec.Vec
 
@@ -770,18 +770,20 @@ impl str {
     {
         String.from_str(self)
     }
+    @lang("str.to_upper")
     pub fn to_upper(self) -> String
         needs Alloc
     {
         var s = String.from_str(self)
-        for mut b in mut s.bytes { b = if b -% 97 < 26 { b - 32 } else { b } }
+        capitals(mut s.bytes)
         s
     }
+    @lang("str.to_lower")
     pub fn to_lower(self) -> String
         needs Alloc
     {
         var s = String.from_str(self)
-        for mut b in mut s.bytes { b = if b -% 65 < 26 { b + 32 } else { b } }
+        small_letters(mut s.bytes)
         s
     }
     pub fn eq_ignore_case(self, other: str) -> bool {
