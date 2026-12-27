@@ -33,7 +33,8 @@ fn number(text: &str) -> Option<u64> {
 
 pub fn instructions(emulator: &str, cpu: &str, program: &Path, args: &[&str]) -> u64 {
     let mut run = Command::new(emulator);
-    run.args(["-cpu", cpu, "-d", "nochain,exec,in_asm"]).arg(program).args(args).stdout(Stdio::null()).stderr(Stdio::piped());
+    run.env_clear().envs(std::env::var_os("PATH").map(|path| ("PATH", path)));
+    run.args(["-cpu", cpu, "-d", "nochain,exec,in_asm", "-0"]).arg(program.file_name().unwrap()).arg(program).args(args).stdout(Stdio::null()).stderr(Stdio::piped());
     let mut child = run.spawn().unwrap();
     let (mut blocks, mut block, mut total) = (HashMap::<u64, Block>::new(), 0, 0);
     for line in BufReader::new(child.stderr.take().unwrap()).split(b'\n') {
