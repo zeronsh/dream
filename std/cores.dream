@@ -28,6 +28,7 @@ use std.task.{
 use std.thread.{end_of_thread, first_block, start_helper, start_worker, tell_its_library, threads}
 use std.time.{Duration, Instant}
 use std.until.give_back_kept
+use std.variables.PLACES_WORD
 use std.windows
 use std.windows.{
     Clock, MOST_ARRIVALS, new_packet, open_port, operation_at, tie_to_port, untie, wait_on_port
@@ -260,6 +261,7 @@ struct Worker {
     thread: usize
     cache: usize
     helpers: usize
+    places: usize
     cells: usize
     chance: u64
     looked_at: u64
@@ -1194,6 +1196,7 @@ fn new_worker(f: ptr<Floor>, index: usize) -> usize
         thread: 0,
         cache: 0,
         helpers: 0,
+        places: 0,
         cells: 0,
         chance: (f.peek().threads as u64 + 1) *% 0x9e37_79b9_7f4a_7c15,
         looked_at: 0,
@@ -1237,6 +1240,7 @@ fn serve(at: usize) -> usize
     let w = worker_at(at)
     let block = thread_ptr()
     addr_of(w.place().block).store(block.address())
+    addr_of(w.place().places).store(block.add(PLACES_WORD).load())
     block.add(WORKER_WORD).store(at)
     block.add(LOOP_WORD).store(w.peek().floor)
     block.add(CURRENT_WORD).store(0)
@@ -1348,6 +1352,7 @@ fn run(w: ptr<Worker>, f: ptr<Floor>, first: usize)
         if !m.peek().begun { give_stack(w, f, at) }
         let block = block_at(m.peek().block)
         block.add(WORKER_WORD).store(w.address())
+        block.add(PLACES_WORD).store(w.peek().places)
         block.add(CACHE_WORD).store(w.peek().cache)
         if on_libc() {
             block.add(HELPER_WORD).store(w.peek().helpers)
@@ -3852,6 +3857,9 @@ fn prepare_desk(w: ptr<Worker>)
     let top = start + page + bytes
     let block = block_at(top + DESK_SCRATCH)
     for i in COPIED_WORDS { block.add(i).store(thread_ptr().add(i).load()) }
+    let places = thread_ptr().add(PLACES_WORD).load()
+    block.add(PLACES_WORD).store(places)
+    addr_of(w.place().places).store(places)
     tell_its_library(block, thread_ptr())
     block.store(block.address())
     block.add(FIRST_WORD).store(first_block().address())

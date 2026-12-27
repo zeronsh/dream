@@ -1,9 +1,12 @@
 use std.intrinsics.{int_to_ptr, own_places_of_threads, ptr_set}
 use std.sys
 
-const PLACES_WORD: usize = 235
+@internal
+pub const PLACES_WORD: usize = 235
+
 @internal
 pub const OWN_PLACES_WORD: usize = 238
+
 const UNIT: usize = 65536
 
 @internal

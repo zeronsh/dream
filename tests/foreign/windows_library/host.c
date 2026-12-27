@@ -12,6 +12,7 @@ typedef struct {
 	HMODULE at;
 	int64_t (*count_a_call)(void);
 	int64_t (*visit)(void);
+	int64_t (*wrong_visits)(size_t);
 	int32_t (*show)(int32_t);
 	size_t (*sum)(size_t);
 	void (*poke)(uint8_t *);
@@ -36,6 +37,7 @@ static Guest guest(const char *file) {
 	EXPECT((uintptr_t)g.at >> 32);
 	g.count_a_call = function(g.at, "count_a_call");
 	g.visit = function(g.at, "visit");
+	g.wrong_visits = function(g.at, "visits_on_threads_of_its_own");
 	g.show = function(g.at, "show");
 	g.sum = function(g.at, "sum_of_a_long_text");
 	g.poke = function(g.at, "poke");
@@ -155,6 +157,7 @@ int main(int count, char **words) {
 
 	in_threads(&a);
 	in_threads(&b);
+	EXPECT(a.wrong_visits(4) == 0 && b.wrong_visits(4) == 0);
 	EXPECT(own_faults == 2 && a.sum(30000000) == sum_of(30000000));
 
 	EXPECT(a.deep(2) == 5);

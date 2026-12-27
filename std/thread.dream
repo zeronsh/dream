@@ -17,7 +17,7 @@ use std.crew.{Slip, drop_in, is_let_go}
 use std.os.{IoError, check}
 use std.sys
 use std.task.{inbox_of_loop, rest, task_here}
-use std.variables.{fill_places, room_for_places}
+use std.variables.{PLACES_WORD, fill_places, room_for_places}
 use std.vec.Vec
 use std.windows
 
@@ -112,11 +112,21 @@ pub fn tell_its_library(block: ptr<usize>, from: ptr<usize>) {
     }
 }
 
+const CARRIED_WORDS: [usize; 7] = [
+    TEST_WORD,
+    GIVEN_WORD,
+    GIVEN_WORD + 1,
+    BESIDE_WORD,
+    FIRST_WORD,
+    TELLER_WORD,
+    PLACES_WORD
+]
+
 fn enter_thread(arg: usize) -> usize {
     let block = thread_ptr()
     if on_windows() {
         let prepared = int_to_ptr<usize>(arg - GIVEN_WORD * 8)
-        for i in [TEST_WORD, GIVEN_WORD, GIVEN_WORD + 1, BESIDE_WORD, FIRST_WORD] {
+        for i in CARRIED_WORDS {
             block.add(i).store(prepared.add(i).load())
         }
         tell_its_library(block, prepared)

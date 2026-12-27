@@ -2,6 +2,8 @@
 
 use std.alloc.Alloc
 use std.c.Foreign
+use std.sync.Atomic
+use std.thread.threads
 
 foreign let calls: i64 = 0
 
@@ -18,6 +20,27 @@ pub foreign fn count_a_call() -> i64 {
 pub foreign fn visit() -> i64 {
     visits().store(visits().load() + 1)
     visits().load()
+}
+
+pub foreign fn visits_on_threads_of_its_own(count: usize) -> i64 {
+    provide Alloc = Heap {}
+    let (here, wrong) = (Atomic.new(0usize), Atomic.new(0i64))
+    let before = visits().load()
+    threads(|mut t| {
+        for i in 0..count {
+            t.start(|| {
+                here.add(1)
+                while here.load() < count {}
+                if visits().load() != 100 { wrong.add(1) }
+                for _ in 0..100_000 {
+                    visits().store(i as i64)
+                    if visits().load() != i as i64 { wrong.add(1) }
+                }
+            })
+        }
+    })
+    if visits().load() != before { wrong.add(1) }
+    wrong.load()
 }
 
 pub foreign fn show(value: i32) -> i32 {

@@ -189,7 +189,9 @@ fn both_kinds() -> (Post, Listener)
     needs Net
     fails IoError
 {
+    var tries = 0
     loop {
+        tries += 1
         let post = Net.bind(Address.local(0))?
         let made =
             try Net.listen(Net.bound_at(post) catch { e => { Net.unbind(move post); fail e } })
@@ -197,7 +199,7 @@ fn both_kinds() -> (Post, Listener)
             Ok(listener) => return (move post, move listener)
             Err(e) => {
                 Net.unbind(move post)
-                if !(e is AddressInUse) { fail e }
+                if !(e is AddressInUse | PermissionDenied) || tries == 3000 { fail e }
             }
         }
     }

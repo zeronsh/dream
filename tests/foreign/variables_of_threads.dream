@@ -1,0 +1,98 @@
+@trusted
+
+use std.cores.{Cores, index_here}
+use std.sync.Atomic
+use std.thread.threads
+use std.time.micros
+
+@thread
+foreign let mine: usize = 0
+
+@thread
+foreign let filled: [u32; 3] = [7, 8, 9]
+
+@noinline
+fn differs(i: usize) -> usize {
+    var wrong = if filled().load() == [7, 8, 9] { 0usize } else { 1 }
+    filled().store([i as u32; 3])
+    for _ in 0..200_000 {
+        mine().store(i)
+        for _ in 0..3 { if mine().load() != i { wrong += 1 } }
+    }
+    if filled().load() != [i as u32; 3] { wrong += 1 }
+    wrong
+}
+
+fn in_threads() -> usize
+    needs Alloc
+{
+    let wrong = Atomic.new(0usize)
+    let here = Atomic.new(0u32)
+    threads(|mut t| {
+        for i in 0..4usize {
+            t.start(|| {
+                here.add(1)
+                while here.load() < 4 {}
+                wrong.add(differs(i + 1))
+            })
+        }
+    })
+    wrong.load()
+}
+
+@noinline
+fn is_shared() -> usize {
+    let own = index_here() + 1
+    let before = mine().load()
+    if before == 0 { mine().store(own) }
+    if before == 0 || before == own { 0 } else { 1 }
+}
+
+fn on_cores() -> (usize, usize)
+    needs Alloc
+{
+    let (wrong, places) = (Atomic.new(0usize), Atomic.new(0usize))
+    let at = mine().address()
+    {
+        provide Io = Cores.new(4)
+        Io.scope |mut tasks| {
+            for i in 0..16usize {
+                tasks.spawn || {
+                    for k in 0..400usize {
+                        wrong.add(is_shared())
+                        places.or(1 << index_here())
+                        let turn = if k % 40 == i {
+                            try Io.sleep(micros(50))
+                        } else {
+                            try Io.yield()
+                        }
+                        if turn is Err(_) { return }
+                        var sum = k
+                        for n in 0..2000usize { sum = sum *% 31 +% n }
+                        if sum == 1 { return }
+                    }
+                }
+            }
+        }
+        wrong.add(is_shared())
+    }
+    if mine().address() != at || mine().load() != 1 { wrong.add(1) }
+    (wrong.load(), places.load().count_ones() as usize)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    mine().store(1)
+    Out.println("threads: {in_threads()} wrong")
+    Out.println("the first one: {mine().load()} {filled().load():?}")
+    var (wrong, cores) = (0usize, 0usize)
+    for _ in 0..50 {
+        let (more, seen) = on_cores()
+        wrong += more
+        cores = max(cores, seen)
+        if cores > 1 { break }
+    }
+    Out.println("tasks on {if cores > 1 { "several cores" } else { "one core" }}: {wrong} wrong")
+    Out.println("threads again: {in_threads()} wrong")
+}
