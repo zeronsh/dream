@@ -551,6 +551,37 @@ impl<'a> Checker<'a> {
         let mask = if into < Origin::ERROR && slot != flow::OWNED { sink[flow::TOP] | sink[flow::DEEP] } else { sink[slot] };
         self.permitted(t, mask, false)
     }
+    fn text_beside(&self, root: u32) -> Option<String> {
+        let made = self.temps.iter().find(|t| *t.1 == root).map(|t| *t.0)?;
+        let is_shown = |x: &Expr| matches!(x.kind, ExprKind::Coerce(Coercion::StringToStr, y) if y == made);
+        if !self.b.exprs.iter().any(is_shown) {
+            return None;
+        }
+        let (mut ways, mut ends) = (vec![self.b.closures[self.runs.last()?.closure].body], vec![]);
+        while let Some(e) = ways.pop() {
+            match self.b.exprs[e].kind {
+                ExprKind::Closure(_) => continue,
+                ExprKind::Return(v) if v.is_some() => ends.push(v),
+                _ if ends.is_empty() => ends.push(e),
+                _ => {}
+            }
+            order::children(self.b, e, &mut |x| ways.push(x));
+        }
+        while let Some(e) = ends.pop() {
+            match self.b.exprs[e].kind {
+                ExprKind::Str(s) => return Some(format!("{:?}", s.as_str())),
+                ExprKind::Local(l) if self.ty(e) == Ty::STR => return Some(self.b.locals[l].name.to_string()),
+                ExprKind::Block { tail, .. } if tail.is_some() => ends.push(tail),
+                ExprKind::If { then, els, .. } if els.is_some() => ends.extend([els, then]),
+                ExprKind::Match { arms, .. } => ends.extend(self.b.arms[arms].iter().map(|a| a.body)),
+                ExprKind::Tuple(l) | ExprKind::Array(l) => ends.extend(&self.b.expr_lists[l]),
+                ExprKind::Adt { fields, .. } => ends.extend(self.b.field_inits[fields].iter().map(|f| f.value)),
+                ExprKind::Coerce(c, x) if c != Coercion::StringToStr => ends.push(x),
+                _ => {}
+            }
+        }
+        None
+    }
     pub fn report_escape(&mut self, t: u32, slot: usize, span: Span, what: &str) {
         let into = match what {
             "the result" => Some(Origin::RESULT),
@@ -587,7 +618,10 @@ impl<'a> Checker<'a> {
                 if self.is_body_local(root) && self.param_index(LocalId(root)).is_some_and(|i| self.ends_with_the_iterator(i)) {
                     return self.report(d.note(format!("the iterator keeps a copy of `{owner}` and ends before what it yields: take a slice, which stays with the caller, or yield owned values")));
                 }
-                d.note("hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)")
+                match self.text_beside(root).filter(|_| what == "the closure's result") {
+                    Some(text) => d.note(format!("`{text}` is a `str`, so the result only shows texts and owns none: write `{text}.to_string()`, then it owns both")),
+                    None => d.note("hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)"),
+                }
             }
             Token::Region { handler } if !self.is_alloc_handler(handler) => {
                 Diag::error("E0504", span, format!("{what} needs a handler that ends with this `provide` block")).label(self.b.locals[handler].span, "the handler comes from here").note("let the caller provide the service (add it to `needs`), or collect the result inside the block")

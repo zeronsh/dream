@@ -738,6 +738,10 @@ impl<'a> Checker<'a> {
         }
         self.hold(v, tail);
         let outliving = if is_body { vec![] } else { self.take_outliving(before) };
+        if is_body && let Some(run) = self.runs.last_mut() {
+            let first = self.scopes.last().map_or(0, |s| s.locals as usize);
+            run.ended.extend(self.locals[first..].iter().filter(|r| **r as usize >= self.b.locals.len()));
+        }
         self.end_scope(!is_body, self.span(tail));
         self.locals.extend(outliving);
         let op = self.pending.pop().unwrap();

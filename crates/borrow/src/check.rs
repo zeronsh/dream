@@ -106,6 +106,7 @@ pub struct Run {
     pub pending: u32,
     pub log: Vec<(u32, Path, bool)>,
     pub scratch: u32,
+    pub ended: Vec<u32>,
     pub returns: Option<Delta>,
     pub value: Val,
     pub error: Val,
