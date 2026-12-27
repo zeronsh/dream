@@ -2,9 +2,11 @@ gpu.direct.Layer.next AIKTPLXKDQABAQEBAQEBAQEBAQE
 gpu.direct.Reading<T>.take AIK0iJjvDgIGAhwCAhgAAQEBAwAD
 gpu.direct.Texture.write AIIk4UpgDAABBQEBAQEBAQEBAQ
 gpu.direct.Work.read_texture AIJyJrVcCAABAQEBAQEB
+gpu.direct.Work.read_texture checked AALAnG4-
 gpu.direct.bind AIKmfAtnFgEdKQwMAwEBAwEBAQEBAQEFAQEBAQE
 gpu.direct.give_all AII40AytLwIh8QCDADHTxjzAwwABAQEDAQEBAQEBBQEBAwEBAQEDBQcBAQEBAQsDAQMBAQEB
 gpu.direct.put_upload AIJYsvuXDwEb8TAwAAEBAQEBAwEBAQ
+gpu.direct.put_upload checked AALdwImv
 gpu.direct.room_of AIIMqjSODQABAQEBAwUBAQEFAQ0
 gpu.direct.size_chain AIK2cwz5EgEJKQEBAQEBAQEDAQEBAQEBAw
 gpu.direct.watch AIJzAOp1GwIADQkAAQEBAQEBAQEDAQEBAQEBAQMDAAMBAw
@@ -14,9 +16,11 @@ gpu.metal.Work.read_texture AIIJp3unBAABAQM
 gpu.metal.Work.run_as AYo8R-SxCH4BZBi7L4hCtGzZeQivY7l07-_5gvZjyg4rAjEAQADwgAAxAAHAAzw8AQEBAQEBAQMBAQEDBwMDAwEBAwMAAQEBAQEBAQ
 gpu.metal.colors_fit AIJJ0ELrCQEn0AOA4gwBDg
 gpu.vulkan.Commands.show AIINujHtGAABAQEBAQEBAQEBAQEBAQEBAQEBBQEBAQ
+gpu.vulkan.Commands.show checked AALUnwCKAhZM0e0
 gpu.vulkan.Layer.next AIJjmh_QEQEDAQEBAQEBAwEBAwEBAQEB
 gpu.vulkan.Pass.ready AYJcourYCM0oYlaCs6YCxS8EG0AAAAAhQAAAADH_NzMzM_Mx_zcz__8AAQEBAQEBAQEBAQEBAQABAwUBAQEBAQ
 gpu.vulkan.Texture.write AIIw5O8lDwABAQEBAQEBAQEBAQEBAQ
+gpu.vulkan.Texture.write checked AAIuO81C
 gpu.vulkan.Work.read AIIibln_BAABAQE
 gpu.vulkan.android_face AIKPZ1VcDgABAQEBAQEBAQEBAQEB
 gpu.vulkan.bind AIJJe1IUKAEfDAIAAAEBAQEBAQEBAQEBAQEBAAEBAAMDAQEHAQMHAwMFAwMDAQU
@@ -29,6 +33,7 @@ gpu.vulkan.fill_blanks AIK8M_ZiEwIPygkFCQEBAQAFAAEBAQEBAQE
 gpu.vulkan.free_some AILrXM0WFAMTFAAACboQBEUBAQEAAQEBAQEA
 gpu.vulkan.give_all AIJ5JYFvMAIxAEAADzAIMQBAwAMMPAEBAwEBAQEBAwEBBwEBAQMBAwMBAQMBAwEBAQEDAwEBAQ
 gpu.vulkan.give_home AIJRB5bjDwABAQcBBQQHAQcBAgMDAQ
+gpu.vulkan.give_home checked AAINlkUCAsu5PLoCZ-q5_w
 gpu.vulkan.hear AILWNpAGEQMLBAAV1AAACgMAAQEDAQMB
 gpu.vulkan.home_in AILlLjxqCwIOEgkRJgAJAwEB
 gpu.vulkan.image_home AILTG7-CAwABAQ
@@ -42,6 +47,7 @@ gpu.vulkan.see_host_memory AIK9zKSsCAABAQEBAQEB
 gpu.vulkan.settle AIIANtpPGAIMSgEaIgIAAAUFAwMHBQsLCAEBAgABAA
 gpu.vulkan.start AIKHUSXQEgEGGgEBAQEBAQEBAQEBAQEBAQ
 gpu.vulkan.take_home AIIV5zDeCQABAQUBAQcFAw
+gpu.vulkan.take_home checked AYGe7g6LCBa1As3aoScCD96YjA
 gpu.vulkan.takes_more AIJMhXP5EgIkNDADAAADAQEBBQMBAQEDAQ
 gpu.vulkan.uses_more AIKgzAy-CQEpQAAAACwBAQ
 gpu.vulkan.without_stores AIK6ocqLDAExCQAAMMAAAQ8FBQ
