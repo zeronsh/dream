@@ -144,7 +144,7 @@ struct Edited {
 const EDITED: [Edited; 7] = [
     Edited { name: "hello", mode: "--debug", cold: 6_430, after_an_edit: 2_900, with_the_whole_state: 3_450 },
     Edited { name: "hello", mode: "--release", cold: 20_500, after_an_edit: 5_200, with_the_whole_state: 6_850 },
-    Edited { name: "dgrep", mode: "--debug", cold: 1_860_000, after_an_edit: 40_000, with_the_whole_state: 74_000 },
+    Edited { name: "dgrep", mode: "--debug", cold: 1_860_000, after_an_edit: 46_000, with_the_whole_state: 74_000 },
     Edited { name: "dgrep", mode: "--release", cold: 14_700_000, after_an_edit: 280_000, with_the_whole_state: 318_000 },
     Edited { name: "many_functions", mode: "--debug", cold: 980_000, after_an_edit: 26_500, with_the_whole_state: 91_500 },
     Edited { name: "many_functions", mode: "--release", cold: 4_340_000, after_an_edit: 333_000, with_the_whole_state: 406_000 },
@@ -212,7 +212,7 @@ fn builds_and_builds_after_an_edit_stay_within_their_budget() {
         build("--cache=", &mut || _ = std::fs::remove_dir_all(&store));
         let mut number = 0;
         let edited = build("--cache=", &mut || {
-            states::wait_for_new_states(&at);
+            states::wait_until_nobody_writes(Path::new(&store));
             number += 1;
             std::fs::write(&file, edit(&text, number)).unwrap();
         });

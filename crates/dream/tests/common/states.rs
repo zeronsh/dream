@@ -2,6 +2,24 @@ use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
+#[allow(dead_code)]
+pub fn wait_until_nobody_writes(states: &Path) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let states = states.canonicalize().unwrap();
+    let is_open = || {
+        let processes = std::fs::read_dir("/proc").unwrap().flatten().filter(|e| e.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()));
+        let files = processes.filter_map(|p| std::fs::read_dir(p.path().join("fd")).ok()).flatten().flatten();
+        files.filter_map(|f| std::fs::read_link(f.path()).ok()).any(|f| f.starts_with(&states))
+    };
+    let start = std::time::Instant::now();
+    while is_open() {
+        assert!(start.elapsed() < Duration::from_secs(600), "a state in {} is still written", states.display());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 pub fn wait_for_new_states(dir: &Path) {
     let files = ["store", ".dream"].iter().flat_map(|d| std::fs::read_dir(dir.join(d))).flatten().flatten().map(|e| e.path());
     files.filter(|p| p.extension().is_some_and(|x| x == "next")).for_each(|p| {

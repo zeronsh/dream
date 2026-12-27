@@ -630,7 +630,8 @@ pub struct Typical {
 }
 impl Typical {
     pub fn of(outlines: &[Outline], first_file: usize, sources: &SourceMap) -> Option<Typical> {
-        let (i, outline) = outlines.iter().enumerate().max_by_key(|o| o.1.bodies().count())?;
+        let is_edited = |i: usize| sources.packages.is_alone() || sources.packages.owns(&sources.files[first_file + i].module);
+        let (i, outline) = outlines.iter().enumerate().max_by_key(|(i, o)| (is_edited(*i) && o.typical_body().is_some(), o.bodies().count()))?;
         let (file, body) = (first_file + i, outline.typical_body()? + 1);
         let base = sources.files[file].base;
         Some(Typical { file, body: (body - base) as usize, item: outline.start_of_item(body).map_or(0, |start| (start - base) as usize) })
