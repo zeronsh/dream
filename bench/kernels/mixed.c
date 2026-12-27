@@ -38,6 +38,14 @@ KERNEL void quantize_f32(const float *restrict a, int32_t *restrict b, size_t n)
     for (size_t i = 0; i < n; i++) b[i] = (int32_t)(a[i] * 10.0f);
 }
 
+KERNEL void quantize_clamped_f32(const float *restrict a, int32_t *restrict b, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        float x = a[i] * 10.0f;
+        x = x < -1000.0f ? -1000.0f : x;
+        b[i] = (int32_t)(x > 1000.0f ? 1000.0f : x);
+    }
+}
+
 KERNEL void divide_const(const uint32_t *restrict a, int32_t *restrict b, size_t n) {
     for (size_t i = 0; i < n; i++) b[i] = (int32_t)(a[i] / 10u);
 }
@@ -55,6 +63,7 @@ MAIN(
     EFFECT("add_saturate", add_saturate(d.b1, d.b2, d.b3, n))
     EFFECT("clamp_i16", clamp_i16(d.i1, d.s3, n))
     EFFECT("quantize_f32", quantize_f32(d.f1, d.i3, n))
+    EFFECT("quantize_clamped_f32", quantize_clamped_f32(d.f1, d.i3, n))
     EFFECT("divide_const", divide_const(d.u2, d.i3, n))
     EFFECT("ints_to_f64", ints_to_f64(d.i1, d.d3, n))
 )

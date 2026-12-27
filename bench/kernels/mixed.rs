@@ -57,6 +57,13 @@ fn quantize_f32(a: &[f32], b: &mut [i32]) {
 }
 
 #[inline(never)]
+fn quantize_clamped_f32(a: &[f32], b: &mut [i32]) {
+    for (a, b) in a.iter().zip(b) {
+        *b = (a * 10.0).clamp(-1000.0, 1000.0) as i32;
+    }
+}
+
+#[inline(never)]
 fn divide_const(a: &[u32], b: &mut [i32]) {
     for (a, b) in a.iter().zip(b) {
         *b = (a / 10) as i32;
@@ -79,6 +86,7 @@ cases! { d, n, side, r;
     effect "add_saturate" add_saturate(&d.b1, &d.b2, &mut d.b3);
     effect "clamp_i16" clamp_i16(&d.i1, &mut d.s3);
     effect "quantize_f32" quantize_f32(&d.f1, &mut d.i3);
+    effect "quantize_clamped_f32" quantize_clamped_f32(&d.f1, &mut d.i3);
     effect "divide_const" divide_const(&d.u2, &mut d.i3);
     effect "ints_to_f64" ints_to_f64(&d.i1, &mut d.d3);
 }

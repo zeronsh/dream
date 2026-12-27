@@ -60,6 +60,13 @@ fn quantize_f32(a: [f32], mut b: [i32])
 }
 
 @noinline
+fn quantize_clamped_f32(a: [f32], mut b: [i32])
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = (a[i] * 10.0).clamp(-1000.0, 1000.0) as i32 }
+}
+
+@noinline
 fn divide_const(a: [u32], mut b: [i32])
     requires a.len == b.len
 {
@@ -104,6 +111,10 @@ fn main(args: [str])
         "clamp_i16" => for r in 0..reps { clamp_i16(d.i1[..n], mut d.s3[..n]); touch(mut d, r) }
         "quantize_f32" => for r in 0..reps {
             quantize_f32(d.f1[..n], mut d.i3[..n])
+            touch(mut d, r)
+        }
+        "quantize_clamped_f32" => for r in 0..reps {
+            quantize_clamped_f32(d.f1[..n], mut d.i3[..n])
             touch(mut d, r)
         }
         "divide_const" => for r in 0..reps {
