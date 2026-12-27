@@ -1,0 +1,55 @@
+use std.os
+
+fn resident() -> usize {
+    provide Alloc = Arena {}
+    provide Fs = os.OsFs {}
+    let t = Fs.read_text("/proc/self/statm") catch { _ => return 0 }
+    let words: Vec<str> = t.split(" ").collect()
+    words[1].to_usize().unwrap() / 256
+}
+
+fn next(mut r: u64) -> usize {
+    r ^= r << 13
+    r ^= r >> 7
+    r ^= r << 17
+    (r >> 20) as usize
+}
+
+fn some_bytes(largest: usize, mut r: u64) -> Vec<u8>
+    needs Alloc
+{
+    let size = 16 + next(mut r) % (largest - 15)
+    var v: Vec<u8> = Vec.with_capacity(size)
+    v.resize(size, size as u8)
+    v
+}
+
+fn main(args: [str])
+    needs Out, Clock
+{
+    let largest = args[1].to_usize().unwrap()
+    provide Alloc = Heap {}
+    var r = 88172645463325252u64
+    var few: Vec<Vec<u8>> = []
+    for _ in 0..100 { few.push([]) }
+    var many: Vec<Vec<u8>> = []
+    var bytes = 0usize
+    while bytes < 100000000 {
+        let v = some_bytes(largest, mut r)
+        bytes += v.len
+        many.push(move v)
+    }
+    let peak = resident()
+    many = []
+    let start = Clock.now()
+    var least = resident()
+    while least > 45 && (Clock.now() - start).nanos < 30_000_000_000 {
+        for _ in 0..2000 {
+            let i = next(mut r) % few.len
+            if few[i].len != 0 && few[i][few[i].len - 1] != few[i].len as u8 { panic("lost") }
+            few[i] = some_bytes(60000, mut r)
+        }
+        least = min(least, resident())
+    }
+    Out.println("{peak} {least}")
+}

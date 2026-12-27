@@ -276,6 +276,27 @@ fn lists_of_every_length_that_come_and_go_keep_no_more_after_many_rounds() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_chunk_in_parts_that_the_system_does_not_move_is_copied() {
+    for mode in ["--debug", "--release", "--small"] {
+        let ran = ran_in(u64::MAX, &built("chunks_in_parts", mode), &[]);
+        assert!(ran.status.success() && ran.stdout == b"0\n", "{mode}: {} {}{}", ran.status, String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_heap_gives_back_what_a_peak_left_while_the_program_works_on() {
+    let program = built("heap_after_a_peak", "--release");
+    for largest in ["100", "1000", "16000"] {
+        let ran = ran_in(u64::MAX, &program, &[largest]);
+        let said = String::from_utf8_lossy(&ran.stdout);
+        let held: Vec<u64> = said.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+        assert!(ran.status.success() && held.len() == 2 && held[0] >= 95 && held[1] <= 45, "{largest}: {} {said}{}", ran.status, String::from_utf8_lossy(&ran.stderr));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn heaps_of_threads_that_end_leave_no_more_after_many_rounds() {
     for (mode, most) in [("--debug", 24), ("--release", 80), ("--small", 24)] {
         let ran = ran_in(u64::MAX, &built("heaps_of_threads_that_end", mode), &[]);

@@ -64,6 +64,7 @@ const DEDICATED: usize = 1048576
 const ASKED_ANEW: usize = 33554432
 const LITTLE: usize = 2 * LARGE_PAGE + ALONE
 const ALONE: usize = 262144
+const LONGEST_ON_SMALL: usize = 524288
 const LARGEST_KEPT: usize = 4194304
 const LARGEST_IN_CACHE: usize = 67108864
 const LARGE_PAGE: usize = 2097152
@@ -129,6 +130,11 @@ const RUN_SIZES: usize = 7
 const MOST_RUNS: usize = 4
 const UNIT: usize = 16
 const BYTES_PER_LOOK: usize = 64
+const LEAST_EVENTS: usize = 64
+const MOST_EVENTS: usize = 4096
+const LEAST_SPARE: usize = 1048576
+const TIMES_PAUSED: u64 = 100
+const NANOS_PER_PAGE: u64 = 500
 
 struct Chunk {
     at: usize = 0
@@ -898,12 +904,45 @@ fn map_in_part(bytes: usize, used: usize) -> usize
     at as usize
 }
 
+@inline
+fn parts_pages() -> bool {
+    on_cores() &&
+        !for_size() &&
+        !on_windows() &&
+        !on_bsd() &&
+        is_only_reserved() &&
+        !looks_at_all_orders()
+}
+
+@cold
+@noinline
+fn end_on_small_pages(chunk: usize, used: usize, bytes: usize) {
+    let end = chunk +% used
+    let from = end & ~(LARGE_PAGE - 1)
+    let last = end -% from
+    if bytes <= LARGE_PAGE || from <= chunk || last < FIRST_CHUNK || last > LONGEST_ON_SMALL {
+        return
+    }
+    atomic_add(place_at<usize>(chunk), 0usize)
+    sys.choose_pages(from, chunk +% bytes -% from, false)
+}
+
+@inline
+fn join_pages(chunk: usize, bytes: usize) {
+    if parts_pages() && bytes > LARGE_PAGE { sys.choose_pages(chunk, bytes, true) }
+}
+
 fn move_chunk(chunk: usize, had: usize, wanted: usize, used: usize) -> usize
     requires mine(int_to_ptr<u8>(chunk), had) && ready(int_to_ptr<u8>(chunk), had)
     ensures aligned_to(result, CHUNK_HEADER)
     ensures result != 0 && mine(int_to_ptr<u8>(result), wanted)
 {
-    if !on_windows() || gives_memory() { return remap_memory(chunk, had, wanted) }
+    if !on_windows() || gives_memory() {
+        join_pages(chunk, had)
+        let moved = remap_memory(chunk, had, wanted)
+        if parts_pages() { end_on_small_pages(moved, used, wanted) }
+        return moved
+    }
     let moved = map_in_part(wanted, used)
     let mark = place_at<usize>(moved +% THERE_MARK * 8)
     let there = mark.load()
@@ -1466,7 +1505,9 @@ fn map_for(bytes: usize, used: usize) -> usize
     if has_small_pages(bytes, used) { return map_plain(bytes) }
     let last = used % LARGE_PAGE
     if for_size() || !is_only_reserved() || on_windows() || on_bsd() || last == 0 || last > ALONE {
-        return map_memory(bytes)
+        let at = map_memory(bytes)
+        if parts_pages() { end_on_small_pages(at, used, bytes) }
+        return at
     }
     let room = map_memory(bytes + LARGE_PAGE)
     let skipped = to_skip(room, used)
@@ -1492,6 +1533,7 @@ fn fitted(found: Rest, bytes: usize) -> (usize, usize)
     let rests = can_rest(bytes)
     if rests && size != bytes && !on_bsd() {
         note(bytes, size)
+        join_pages(chunk, size)
         let moved = remap_memory(chunk, size, bytes)
         mark_used(moved)
         return (moved, bytes)
@@ -3473,6 +3515,10 @@ pub struct Heap {
     pages: Arena = Arena {}
     runs: [Run; 7] = [Run { from: 0, to: 0 }; 7]
     fresh: Run = Run { from: 0, to: 0 }
+    events_left: usize = 64
+    events: usize = 64
+    next_look: u64 = 0
+    pause: u64 = 0
     left_until_gathered: usize = 524288
 }
 
@@ -3819,6 +3865,32 @@ impl Fields {
         addr_of(head.place().bytes).store(count *% PAGE +% 1)
         true
     }
+    fn give_idle(mut self) -> usize {
+        if self.idle < LEAST_SPARE / PAGE { return 0 }
+        var pages = 0usize
+        for row in 0..FIELD_ROWS {
+            var field = self.rows[row]
+            while field != 0 {
+                let f = place_at<Field>(field).peek()
+                if f.idle >= LEAST_LENT {
+                    let bits = field +% FIELD_BITS
+                    var at = 0usize
+                    while at < f.fresh {
+                        at = next_bit(bits, at, f.fresh, 0)
+                        let stop = next_bit(bits, at, f.fresh, u64.MAX)
+                        if stop -% at >= LEAST_LENT {
+                            sys.forget_pages(field +% at *% PAGE, (stop -% at) *% PAGE)
+                            self.count_idle(field, stop -% at)
+                            pages +%= stop -% at
+                        }
+                        at = stop
+                    }
+                }
+                field = f.next
+            }
+        }
+        pages
+    }
     fn end_all(mut self) {
         if self.bytes != 0 {
             for row in 0..FIELD_ROWS {
@@ -4004,6 +4076,7 @@ impl Heap {
     {
         let (from, end) = (self.pages.pos, self.pages.end)
         self.lay_by(from, end)
+        self.count_events(8)
         if self.enter_any(bytes) ||
             self.left_until_gathered == 0 && self.gather() && self.enter_any(bytes) ||
             self.enter_fresh(bytes)
@@ -4065,6 +4138,59 @@ impl Heap {
             chunk = chunk.next()
         }
         sum -% (self.fresh.to -% self.fresh.from)
+    }
+    @inline
+    fn count_events(mut self, count: usize) {
+        self.events_left -%= count
+        if self.events_left as isize <= 0 { self.look_for_spare() }
+    }
+    @cold
+    @noinline
+    fn look_for_spare(mut self) {
+        self.events = min(self.events * 2, MOST_EVENTS)
+        self.events_left = self.events
+        if on_wasm() || on_bare() { return }
+        let now = steady_now()
+        if now < self.next_look { return }
+        self.events = LEAST_EVENTS
+        if self.next_look == 0 {
+            self.pause = LONGEST_QUIET
+            self.next_look = now +% LONGEST_QUIET
+            return
+        }
+        let before = self.in_use()
+        self.gather()
+        let pages = self.give_runs() + self.fields.give_idle()
+        let end = steady_now()
+        self.pause = if pages * PAGE > before / 8 {
+            LONGEST_QUIET
+        } else {
+            min(self.pause * 2, LONGEST_PAUSE)
+        }
+        let cost = end -% now +% pages as u64 * NANOS_PER_PAGE
+        self.next_look = end +% max(self.pause, cost * TIMES_PAUSED)
+    }
+    fn give_runs(mut self) -> usize {
+        let runs = addr_of_mut(mut self.runs).address()
+        var (spare, pages) = (0usize, 0usize)
+        for gives in [false, true] {
+            if gives && spare < LEAST_SPARE { break }
+            for kind in kind_of_run(LEAST_LENT * PAGE)..RUN_SIZES {
+                var run = place_at<Run>(runs +% kind *% size_of<Run>()).load()
+                while run.from != 0 {
+                    let from = run.from +% size_of<Run>()
+                    let bytes = run.to -% from
+                    if !gives {
+                        spare +%= bytes
+                    } else if bytes >= LEAST_LENT * PAGE {
+                        sys.forget_pages(from, bytes)
+                        pages +%= bytes / PAGE
+                    }
+                    run = place_at<Run>(run.from).load()
+                }
+            }
+        }
+        pages
     }
     @cold
     @noinline
@@ -4162,6 +4288,7 @@ impl Heap {
     fn take_large(mut self, size: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
     {
+        if !for_size() { self.count_events(1) }
         if !for_size() && size <= most_in_field() && align <= LINE {
             return self.fields.take(size, false, false)
         }
@@ -4357,6 +4484,9 @@ impl Release for Heap {
         self.runs = [Run { from: 0, to: 0 }; 7]
         self.fresh = Run { from: 0, to: 0 }
         self.left_until_gathered = FIRST_GATHERED
+        self.events_left = LEAST_EVENTS
+        self.events = LEAST_EVENTS
+        self.next_look = 0
     }
 }
 
@@ -5362,6 +5492,90 @@ test "blocks of a natural size take little more memory than themselves" {
         }
         h.change(|mut h| h.release())
     }
+}
+
+test "a chunk that ends on small pages takes no more than what is used, and keeps its bytes when it moves" {
+    if for_size() || !is_only_reserved() || on_windows() || on_bsd() { return }
+    for (bytes, used) in [(8.mib, 4.mib + 400000), (4.mib, 2.mib + 150000)] {
+        for is_split in [false, true] {
+            if is_split && !on_cores() { continue }
+            let at = map_memory(bytes)
+            let from = (at + used) & ~(LARGE_PAGE - 1)
+            if is_split {
+                sys.choose_pages(from, at + bytes - from, false)
+            } else {
+                end_on_small_pages(at, used, bytes)
+            }
+            let words = int_to_ptr<usize>(at)
+            for i in 0..used / 8 { words.add(i).store(i *% 31) }
+            if at % LARGE_PAGE == 0 {
+                expect sys.pages_there(from, at + bytes - from) <= (at + used - from) / PAGE + 1
+            }
+            sys.choose_pages(at, bytes, true)
+            let moved = int_to_ptr<usize>(remap_memory(at, bytes, 2 * bytes))
+            var wrong = 0usize
+            for i in 0..used / 8 { wrong += (moved.add(i).load() != i *% 31) as usize }
+            expect wrong == 0
+            moved.add(bytes / 4 - 1).store(7)
+            unmap_memory(moved.address(), 2 * bytes)
+        }
+    }
+}
+
+test "a heap gives back what lies free after a peak, and only that" {
+    if for_size() || !is_only_reserved() || on_windows() || on_bsd() { return }
+    let place = map_plain(PAGE)
+    ptr_set(int_to_ptr<u8>(place), 1, PAGE)
+    sys.forget_pages(place, PAGE)
+    let forgets = sys.pages_there(place, PAGE) == 0
+    unmap_memory(place, PAGE)
+    for size in [100usize, 1000, 12000, 40000] {
+        var heap = Heap {}
+        let h = addr_of_mut(mut heap)
+        provide Alloc = in_heap(h.address())
+        let count = 24.mib / size
+        let each = min(count / 16, 2000)
+        var (blocks, held): (Vec<usize>, Vec<usize>) = ([], [])
+        for i in 0..count {
+            let p = Alloc.alloc(size, 8)
+            ptr_set(p, i as u8, size)
+            if i % each == each - 1 { held.push(p.address()) } else { blocks.push(p.address()) }
+        }
+        for at in blocks { Alloc.free(int_to_ptr<u8>(at), size, 8) }
+        let before = pages_of_all(blocks)
+        h.change(|mut h| {
+            h.next_look = 1
+            h.look_for_spare()
+        })
+        let after = pages_of_all(blocks)
+        expect before >= blocks.len * 9 / 10 && (!forgets || after <= blocks.len / 8)
+        var wrong = 0usize
+        for (k, at) in held.iter().enumerate() {
+            for i in 0..size {
+                wrong += (int_to_ptr<u8>(at).add(i).load() != (k * each + each - 1) as u8) as usize
+            }
+        }
+        expect wrong == 0
+        for i in 0..blocks.len {
+            blocks[i] = Alloc.alloc(size, 8).address()
+            ptr_set(int_to_ptr<u8>(blocks[i]), i as u8, size)
+        }
+        for (i, at) in blocks.iter().enumerate() {
+            for k in [0, size - 1] {
+                wrong += (int_to_ptr<u8>(at).add(k).load() != i as u8) as usize
+            }
+        }
+        expect wrong == 0
+        blocks.free()
+        held.free()
+        h.change(|mut h| h.release())
+    }
+}
+
+fn pages_of_all(blocks: [usize]) -> usize {
+    var there = 0usize
+    for at in blocks { there += sys.pages_there(at & ~(PAGE - 1), PAGE) }
+    there
 }
 
 test "only what is beyond the last whole large page of a block lies on small ones" {

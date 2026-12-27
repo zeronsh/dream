@@ -1,0 +1,27 @@
+@trusted
+
+use std.cores.Cores
+use std.intrinsics.int_to_ptr
+use std.rt.{map_memory, unmap_memory}
+use std.sys
+
+fn main()
+    needs Out
+{
+    provide Io = Cores.new(2)
+    var wrong = 0usize
+    Io.scope |mut tasks| { tasks.spawn || {} }
+    for round in 0..20usize {
+        let (bytes, used) = (8388608usize, 4900000 + round * 8)
+        let at = map_memory(bytes)
+        sys.choose_pages(at + 4194304, bytes - 4194304, false)
+        let words = int_to_ptr<usize>(at)
+        for i in 0..used / 8 { words.add(i).store(i *% 31 + round) }
+        sys.choose_pages(at, bytes, true)
+        let moved = int_to_ptr<usize>(sys.move_mapping(at, bytes, 2 * bytes) as usize)
+        for i in 0..used / 8 { wrong += (moved.add(i).load() != i *% 31 + round) as usize }
+        moved.add(bytes / 4 - 1).store(7)
+        unmap_memory(moved.address(), 2 * bytes)
+    }
+    Out.println("{wrong}")
+}

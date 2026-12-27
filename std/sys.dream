@@ -1,8 +1,8 @@
 use std.intrinsics.{
     addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, for_size, foreign,
-    in_library, int_to_ptr, on_android, on_arm, on_bare, on_bsd, on_freebsd, on_ios, on_libc,
-    on_macos, on_riscv, on_wasm, on_web, on_windows, on_x64, own_place, ptr_set, publish, size_of,
-    slice_ptr, switch_stack, syscall, thread_ptr
+    in_library, int_to_ptr, on_android, on_arm, on_bare, on_bsd, on_cores, on_freebsd, on_ios,
+    on_libc, on_macos, on_riscv, on_wasm, on_web, on_windows, on_x64, own_place, ptr_set, publish,
+    size_of, slice_ptr, switch_stack, syscall, thread_ptr
 }
 use std.bare
 use std.freebsd
@@ -1156,7 +1156,11 @@ pub fn move_mapping(at: usize, old: usize, new: usize) -> isize
 {
     if on_wasm() || on_bare() { return wasm.move_mapping(at, old, new) }
     if on_windows() { return windows.move_mapping(at, old, new) }
-    if on_bsd() { move_by_copying(at, old, new) } else { linux(25, at, old, new, 1, 0, 0) }
+    if !on_bsd() {
+        let moved = linux(25, at, old, new, 1, 0, 0)
+        if !on_cores() || !failed(moved) { return moved }
+    }
+    move_by_copying(at, old, new)
 }
 
 fn move_by_copying(at: usize, old: usize, new: usize) -> isize
@@ -1173,10 +1177,12 @@ fn move_by_copying(at: usize, old: usize, new: usize) -> isize
         if new_end < old_end { unmap(at + new_end, old_end - new_end) }
         return at as isize
     }
-    let more = new_end - old_end
-    let behind = long(c_call("mmap", at + old_end, more, READ_WRITE, 0x1002, NO_FILE, 0))
-    if behind == (at + old_end) as isize { return at as isize }
-    if !failed(behind) { unmap(behind as usize, more) }
+    if on_bsd() {
+        let more = new_end - old_end
+        let behind = long(c_call("mmap", at + old_end, more, READ_WRITE, 0x1002, NO_FILE, 0))
+        if behind == (at + old_end) as isize { return at as isize }
+        if !failed(behind) { unmap(behind as usize, more) }
+    }
     let fresh = map_private(new)
     if failed(fresh) { return fresh }
     int_to_ptr<u8>(fresh as usize).copy_from(int_to_ptr<u8>(at), old)
