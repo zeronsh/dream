@@ -1,4 +1,4 @@
-use std.intrinsics.{addr_of, align_of, call_code, dispose, fn_addr, int_to_ptr, size_of}
+use std.intrinsics.{addr_of, align_of, call_code, dispose, fn_addr, int_to_ptr, size_of, stack_need}
 
 const ENV_BYTES: usize = 32
 const HEAD_BYTES: usize = 64
@@ -6,6 +6,7 @@ const HEAD_BYTES: usize = 64
 struct Head {
     next: usize
     code: usize
+    need: usize
     env: [usize; 4]
 }
 
@@ -29,7 +30,7 @@ pub fn keep_until_over<T>(list: ptr<usize>, move value: T)
     let given = addr_of(give)
     if size_at(given) > ENV_BYTES { panic("what gives a value back has no room for its handler") }
     let head = int_to_ptr<Head>(at)
-    head.store(Head { next: list.load(), code: fn_addr(give), env: [0; 4] })
+    head.store(Head { next: list.load(), code: fn_addr(give), need: stack_need(give), env: [0; 4] })
     int_to_ptr<u8>(addr_of(head.place().env).address()).copy_from(given.cast<u8>(), size_at(given))
     int_to_ptr<T>(at + place_of<T>()).store(move value)
     list.store(at)
@@ -56,4 +57,24 @@ pub fn joined_kept(first: usize, others: usize) -> usize {
     while int_to_ptr<Head>(at).peek().next != 0 { at = int_to_ptr<Head>(at).peek().next }
     int_to_ptr<Head>(at).place().next = others
     first
+}
+
+@internal
+@raw
+pub fn kept_at(at: usize) -> (usize, usize, usize) {
+    let head = int_to_ptr<Head>(at)
+    (head.peek().code, addr_of(head.place().env).address(), head.peek().next)
+}
+
+@internal
+@raw
+pub fn need_with_kept(need: usize, first: usize) -> usize {
+    var (most, at) = (need, first)
+    while at != 0 {
+        let head = int_to_ptr<Head>(at)
+        if most == 0 || head.peek().need == 0 { return 0 }
+        most = max(most, head.peek().need)
+        at = head.peek().next
+    }
+    most
 }

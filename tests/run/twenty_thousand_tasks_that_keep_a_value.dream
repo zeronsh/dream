@@ -1,0 +1,31 @@
+use std.sync.Atomic
+
+fn half(i: u32) -> u32
+    needs Io
+    fails Cancelled
+{
+    Io.yield()?
+    i / 2
+}
+
+fn keep(total: view Atomic<u64>)
+    needs Io, Alloc
+{
+    Io.scope |mut tasks| {
+        for i in 0..20000u32 {
+            let name = "task {i} keeps this text until it is over".to_string()
+            tasks.spawn(move || {
+                if try half(i) is Ok(h) { total.add(h as u64 + name.len as u64) }
+            })
+        }
+    }
+}
+
+fn main()
+    needs Out, Io, Alloc
+{
+    provide Alloc = Heap {}
+    let total = Atomic(0u64)
+    for _ in 0..3 { keep(total) }
+    Out.println("{total.load()}")
+}
