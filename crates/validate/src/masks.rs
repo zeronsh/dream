@@ -182,6 +182,20 @@ impl Lifter<'_> {
             _ => unsupported(self.describe("a cell of the frame under a mask")),
         }
     }
+    pub fn load_some_lanes(&mut self, d: &Decoded, ty: Type) -> Res<()> {
+        let Arg::M(m) = d.arg(2) else { return unsupported(self.describe("a load of some lanes")) };
+        let whole = d.args()[0].1;
+        let lanes = whole as u32 / ty.bytes();
+        let (ty, each) = (ty.vec(lanes), Type::int_of_bytes(ty.bytes()).vec(lanes));
+        let ea = self.ea(d, m)?;
+        let (p, o) = self.address(ea)?;
+        let asked = self.read(d, 1)?;
+        let asked = self.typed(&asked, each)?;
+        let zero = self.pattern(each, |_| 0);
+        let mask = self.cmp(Cc::Slt, asked, zero);
+        let v = self.ins(Inst::MaskLoad(ty, mask, p, o, Mem::align(1).with(Mem::AHEAD)));
+        self.write(d, 0, vec![(Piece::Val(v), whole)])
+    }
     pub fn under_mask(&mut self, d: &Decoded) -> Res<()> {
         if d.args().iter().any(|(a, _)| matches!(a, Arg::R(r) if r.is_mask())) {
             let Op::Vec(o) = d.op else { return unsupported(self.describe("a mask")) };

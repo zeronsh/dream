@@ -528,6 +528,10 @@ impl Lifter<'_> {
                 let out = (0..all / 16).flat_map(|k| halves.iter().flat_map(move |h| part(h, 8 * k, 8))).collect();
                 self.write(d, 0, joined(out))
             }
+            VPMASKMOVD => self.load_some_lanes(d, I32),
+            VPMASKMOVQ => self.load_some_lanes(d, I64),
+            VMASKMOVPS => self.load_some_lanes(d, F32),
+            VMASKMOVPD => self.load_some_lanes(d, F64),
             VBLENDVPS | VBLENDVPD | VPBLENDVB => {
                 let ty = match o {
                     VBLENDVPS => I32,

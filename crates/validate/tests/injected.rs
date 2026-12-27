@@ -671,6 +671,9 @@ fn verdict_of_the_split(text: &str) -> Verdict {
 fn a_lane_that_is_never_accessed_may_lie_outside_of_its_slot() {
     for text in LANES_OUTSIDE_OF_A_SLOT {
         let v = verdict_of_the_split(text);
+        assert_eq!(v, Verdict::Proven, "{text}");
+        let text = text.replace("i32x8", "i16x16").replace("i32x4", "i16x8");
+        let v = verdict_of_the_split(&text);
         assert!(matches!(v, Verdict::Tested(n, _) if n > 0), "{v:?}\n{text}");
     }
     let v = verdict_of_the_split(LANES_OVER_A_SAVED_REGISTER);
@@ -686,6 +689,30 @@ fn judged(text: &str, code: &Code) -> Verdict {
 }
 fn leaf(bytes: &[u8]) -> Code {
     Code { bytes: bytes.to_vec(), frame_size: 8, clobbers: CALLER_SAVED.bits(), ..Default::default() }
+}
+
+#[test]
+fn a_load_by_a_mask_takes_its_place_and_its_lanes_as_they_are() {
+    for (lanes, form) in [("i32x8", 0x8c), ("f32x8", 0x2c), ("i64x4", 0x8c), ("f64x4", 0x2d)] {
+        let whole = if lanes.ends_with('8') { "i32x8" } else { "i64x4" };
+        let text = format!("func @f(v0: ptr, v1: ptr, v2: ptr) {{\nb0:\n  v3 = load.{whole} v1 + 0 align 1\n  v4 = vconst.{whole} x{}\n  v5 = cmp.slt v3, v4\n  v6 = maskload.{lanes} v5, v0 + 32 align 1\n  store v6, v2 + 0 align 1\n  ret\n}}\n", "00".repeat(32));
+        let m = parse_module(&text).unwrap();
+        let mut code = compile(&m, Some(Cpu::baseline())).remove(0).unwrap();
+        let right = judged(&text, &code);
+        assert_eq!(right, Verdict::Proven, "{text}");
+        let wide = (whole == "i64x4" && form == 0x8c) as u8;
+        let at = code.bytes.windows(5).position(|b| b[0] == 0xc4 && b[2] >> 7 == wide && b[3] == form && b[1] & 31 == 2).unwrap_or_else(|| panic!("{:x?}", code.bytes));
+        for (byte, change) in [(5, 32), (2, 8), (2, 0x80)] {
+            if change == 0x80 && lanes != "i32x8" {
+                continue;
+            }
+            let known = code.bytes[at + byte];
+            code.bytes[at + byte] ^= change;
+            let wrong = judged(&text, &code);
+            assert!(!matches!(wrong, Verdict::Proven | Verdict::Tested(1.., _)), "{wrong:?} with byte {byte} changed\n{text}");
+            code.bytes[at + byte] = known;
+        }
+    }
 }
 
 #[test]
