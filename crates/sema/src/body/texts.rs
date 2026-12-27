@@ -19,6 +19,7 @@ struct Plan {
     nexts: Vec<(ExprId, Tys)>,
     parts: Vec<(ExprId, ExprId, Callee)>,
     makes: usize,
+    ends_of: Option<ClosureId>,
     sources: usize,
     most_sources: usize,
 }
@@ -47,7 +48,7 @@ impl Fcx<'_> {
         for x in self.body.exprs.iter() {
             match x.kind {
                 ExprKind::Interp { .. } => is_made |= is_kept_text(x),
-                ExprKind::Coerce(Coercion::StringToStr, _) => is_made |= self.shows_what_a_call_made(x),
+                ExprKind::Coerce(Coercion::StringToStr, of) => is_made |= by_closures && matches!(self.body.exprs[of].kind, ExprKind::Local(_)) || self.shows_what_is_made(x),
                 ExprKind::Match { .. } | ExprKind::Is(..) if !is_asked => is_asked = taken_apart(x),
                 _ => {}
             }
@@ -78,8 +79,9 @@ impl Fcx<'_> {
             }
         }
     }
-    fn shows_what_a_call_made(&self, x: &Expr) -> bool {
-        matches!(x.kind, ExprKind::Coerce(Coercion::StringToStr, x) if matches!(self.body.exprs[x].kind, ExprKind::Call { .. }))
+    fn shows_what_is_made(&self, x: &Expr) -> bool {
+        let of = |x: ExprId| self.body.exprs[x];
+        matches!(x.kind, ExprKind::Coerce(Coercion::StringToStr, x) if matches!(of(x).kind, ExprKind::Call { .. } | ExprKind::Block { .. } | ExprKind::If { .. } | ExprKind::Match { .. }) && of(x).ty == self.string())
     }
     fn with_its_text(&self, t: Ty) -> Ty {
         if t == Ty::STR { self.string() } else { t.map(&mut |t| if matches!(t.kind(), TyKind::Str | TyKind::Tuple(_)) { self.with_its_text(t) } else { t }) }
@@ -458,10 +460,14 @@ impl Fcx<'_> {
         out
     }
     fn retype_results(&self, body: ExprId, ty: Ty, plan: &mut Plan) -> Option<()> {
+        let around = plan.ends_of;
+        plan.ends_of = self.body.closures.iter_enumerated().find(|c| c.1.body == body).map(|c| c.0);
         for e in self.returns_in(body) {
             self.retype_ends(e.some()?, ty, plan)?;
         }
-        self.retype_ends(body, ty, plan)
+        self.retype_ends(body, ty, plan)?;
+        plan.ends_of = around;
+        Some(())
     }
     fn is_given_as_told(&self, e: ExprId, declared: Ty, bound: Option<Ty>, (given, now): (Tys, &[Ty]), plan: &Plan) -> bool {
         let becomes = |e: ExprId| plan.exprs.iter().rfind(|p| p.0 == e).map_or(self.body.exprs[e].ty, |p| p.1);
@@ -533,11 +539,24 @@ impl Fcx<'_> {
             _ if x.ty == Ty::NEVER => return Some(()),
             ExprKind::Interp { scratch: false, .. } if x.ty == Ty::STR && ty == self.string() => plan.makes += 1,
             ExprKind::Str(_) if ty == self.string() => plan.literals.push(e),
-            ExprKind::Coerce(Coercion::StringToStr, x) if ty == self.string() && matches!(self.body.exprs[x].kind, ExprKind::Call { .. }) => {
-                plan.owned.push((e, x));
+            ExprKind::Coerce(Coercion::StringToStr, of) if ty == self.string() && self.shows_what_is_made(x) => {
+                plan.owned.push((e, of));
                 plan.makes += 1;
             }
-            ExprKind::Local(l) if plan.locals.iter().any(|p| p.0 == l && p.1 == ty) && self.is_given_to_a_closure(l) => plan.moved.push(e),
+            ExprKind::Coerce(Coercion::StringToStr, of) if ty == self.string() && self.ends_with_its_closure(of, plan.ends_of) => {
+                plan.owned.push((e, of));
+                plan.moved.push(of);
+                plan.makes += 1;
+            }
+            ExprKind::Local(l) if plan.locals.iter().any(|p| p.0 == l && p.1 == ty) && (self.is_given_to_a_closure(l) || self.is_of_the_closure(l, plan.ends_of)) => plan.moved.push(e),
+            ExprKind::Local(l) if ty == self.string() && self.is_of_the_closure(l, plan.ends_of) => {
+                let (pat, init, mode) = self.let_of(l)?;
+                let makes = plan.makes;
+                self.retype_ends(init, ty, plan)?;
+                (plan.makes > makes).then_some(())?;
+                self.retype_pat(pat, ty, mode, plan)?;
+                plan.moved.push(e);
+            }
             ExprKind::Coerce(Coercion::NeverToAny, _) => {}
             ExprKind::Coerce(Coercion::ArrayToSlice, list) if let (TyKind::Slice(t), TyKind::Array(_, n)) = (ty.kind(), self.body.exprs[list].ty.kind()) => self.retype_ends(list, Ty::new(TyKind::Array(t, n)), plan)?,
             ExprKind::Array(l) if let TyKind::Array(t, _) = ty.kind() => {
@@ -571,6 +590,22 @@ impl Fcx<'_> {
         Some(())
     }
 
+    fn ends_with_its_closure(&self, e: ExprId, closure: Option<ClosureId>) -> bool {
+        matches!(self.body.exprs[e].kind, ExprKind::Local(l) if self.body.locals[l].ty == self.string() && self.is_of_the_closure(l, closure))
+    }
+    fn is_of_the_closure(&self, l: LocalId, closure: Option<ClosureId>) -> bool {
+        let Some(c) = closure else { return false };
+        let (x, whole) = (&self.body.locals[l], self.body.exprs[self.body.closures[c].body].span);
+        let is_captured = || self.body.closures.iter().any(|c| c.captures.iter().any(|x| x.local == l));
+        x.kind == LocalKind::Var && whole.lo <= x.span.lo && x.span.hi <= whole.hi && !is_captured()
+    }
+    fn let_of(&self, l: LocalId) -> Option<(PatId, ExprId, Mode)> {
+        let binds = |p: PatId| matches!(self.body.pats[p].kind, PatKind::Bind { local, sub } if local == l && sub.is_none());
+        self.body.stmts.raw.iter().find_map(|s| match s.kind {
+            StmtKind::Let { pat, init, els, mode } if init.is_some() && els.is_none() && binds(pat) => Some((pat, init, mode)),
+            _ => None,
+        })
+    }
     fn is_given_to_a_closure(&self, l: LocalId) -> bool {
         self.body.closures.iter().any(|c| c.params.iter().any(|p| p.local == l && p.mode == Mode::Move))
     }

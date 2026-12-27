@@ -1,0 +1,172 @@
+use std.alloc.Heap
+
+fn made(s: str) -> String
+    needs Alloc
+{
+    "{s}."
+}
+
+fn long(s: str) -> String
+    needs Alloc
+{
+    "long {s}"
+}
+
+fn tried(n: usize) -> Option<usize> { if n % 3 == 0 { None } else { Some(n) } }
+
+fn a_name_at_the_end(n: usize) -> String
+    needs Alloc
+{
+    (0..n).map(|x| { let held = made("{x}"); if x % 2 == 0 { return "" }; held }).join(",")
+}
+
+fn from_an_arm(n: usize) -> String
+    needs Alloc
+{
+    (0..n).map(|k| { match k { 0 => made("e"), 1 => { return "a{n}" }, _ => "b{n}" } }).join(",")
+}
+
+fn from_an_else(n: usize) -> String
+    needs Alloc
+{
+    (0..n).map(|x| { let k = tried(x) else { return "" }; let _ = k; long("{x}") }).join(",")
+}
+
+fn from_an_else_beside_a_name(n: usize) -> String
+    needs Alloc
+{
+    (0..n).map(|x| { let k = tried(x) else { return "none" }; let t = long("{k}"); t }).join(",")
+}
+
+fn a_call_at_the_end(n: usize) -> String
+    needs Alloc
+{
+    (0..n).map(|x| { if x == 2 { return "two" }; long("{x}") }).join(",")
+}
+
+fn beside_choices(n: usize) -> String
+    needs Alloc
+{
+    (0..n)
+        .map(|x| {
+            if x == 2 { return "two" };
+            if x == 3 { return made("three") };
+            if x > 4 { "big" } else { long("{x}") }
+        })
+        .join(",")
+}
+
+fn for_a_loop(n: usize) -> String
+    needs Alloc
+{
+    var s = 0;
+    for t in (0..n).map(|x| { if x == 2 { return "two" }; let h = long("{x}"); h }) { s += t.len };
+    "{s}"
+}
+
+fn for_a_list(n: usize) -> String
+    needs Alloc
+{
+    let all = (0..n).map(|x| { if x == 2 { return "two" }; let h = long("{x}"); h }).collect();
+    "{all.len} {all[1]}"
+}
+
+fn out_of_a_loop(n: usize) -> String
+    needs Alloc
+{
+    (0..n).map(|x| { for i in 0..x { if i == 3 { return "three" } }; long("{x}") }).join(",")
+}
+
+fn a_text_with_a_name(n: usize) -> String
+    needs Alloc
+{
+    (0..n)
+        .map(|x| { let s = "k{x}"; if x == 2 { return s }; if x == 3 { return "three" }; long(s) })
+        .join(",")
+}
+
+fn in_an_option(n: usize) -> String
+    needs Alloc
+{
+    (0..n)
+        .filter_map(|x| {
+            let k = tried(x) else { return None };
+            if k == 1 { return Some("one") };
+            Some(long("{k}"))
+        })
+        .join(",")
+}
+
+fn in_a_pair(n: usize) -> String
+    needs Alloc
+{
+    (0..n)
+        .map(|x| { if x == 2 { return ("two", x) }; (long("{x}"), x) })
+        .map(|(t, k)| "{t}{k}")
+        .join(",")
+}
+
+fn several_names(n: usize) -> String
+    needs Alloc
+{
+    (0..n)
+        .map(|x| {
+            let h = long("{x}");
+            let k = made("q");
+            if x == 2 { return "two" };
+            if x == 3 { return h };
+            if x == 4 { return k };
+            if h.len == 3 { return k };
+            "end"
+        })
+        .join(",")
+}
+
+fn seen_by_a_closure(n: usize) -> String
+    needs Alloc
+{
+    (0..n)
+        .map(|x| {
+            let h = made("{x}");
+            let f = || h.len;
+            if x == 2 { return "two" };
+            if f() > 9 { return "a" };
+            h
+        })
+        .join(",")
+}
+
+fn grown_before(n: usize) -> String
+    needs Alloc
+{
+    (0..n)
+        .map(|x| { var h = made("{x}"); h.push_str("!"); if x == 2 { return "two" }; h })
+        .join(",")
+}
+
+test "a constant that comes back by `return` beside a text that is made" {
+    provide Alloc = Heap {}
+    expect a_name_at_the_end(6) == ",1.,,3.,,5."
+    expect from_an_arm(6) == "e.,a6,b6,b6,b6,b6"
+    expect from_an_else(6) == ",long 1,long 2,,long 4,long 5"
+    expect from_an_else_beside_a_name(6) == "none,long 1,long 2,none,long 4,long 5"
+    expect a_call_at_the_end(6) == "long 0,long 1,two,long 3,long 4,long 5"
+    expect beside_choices(6) == "long 0,long 1,two,three.,long 4,big"
+    expect out_of_a_loop(6) == "long 0,long 1,long 2,long 3,three,three"
+}
+
+test "names that come back" {
+    provide Alloc = Heap {}
+    expect a_text_with_a_name(6) == "long k0,long k1,k2,three,long k4,long k5"
+    expect several_names(6) == "end,end,two,long 3,q.,end"
+    expect seen_by_a_closure(6) == "0.,1.,two,3.,4.,5."
+    expect grown_before(6) == "0.!,1.!,two,3.!,4.!,5.!"
+}
+
+test "where the texts go" {
+    provide Alloc = Heap {}
+    expect for_a_loop(6) == "33"
+    expect for_a_list(6) == "6 long 1"
+    expect in_an_option(6) == "one,long 2,long 4,long 5"
+    expect in_a_pair(6) == "long 00,long 11,two2,long 33,long 44,long 55"
+}
