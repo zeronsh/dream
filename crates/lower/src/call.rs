@@ -479,6 +479,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return self.dead_place(l);
         }
+        let of = self.cx.p.sig(method);
+        if self.keeps_a_homeless(of.keeps, &of.from, &ops) {
+            self.start_over_in_memory();
+            return self.dead_place(l);
+        }
         let apart = std::mem::take(&mut self.apart);
         let (place, hl) = self.handler_value(node);
         if self.cx.p.sig(def).has_self {
@@ -555,6 +560,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         self.fit_operands(def, args, &mut ops);
         if self.b.dead() {
+            return self.dead_place(l);
+        }
+        if self.keeps_a_homeless(sig.keeps, &sig.from, &ops) {
+            self.start_over_in_memory();
             return self.dead_place(l);
         }
         if self.cx.is_generator(def) {
@@ -694,6 +703,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         f.body.closures[*id].captures.iter().all(|c| f.binds.get(c.local).is_some_and(|b| b.lay.size == 0 || self.brings_nothing(b.place)))
     }
 
+    fn keeps_a_homeless(&self, keeps: bool, from: &[dream_thir::Origin], ops: &[Operand]) -> bool {
+        !self.in_memory && (keeps || from.iter().any(|o| (o.into as usize) < ops.len())) && ops.iter().any(|o| self.changes_homeless(o.place))
+    }
     fn changes_homeless(&self, p: Place) -> bool {
         let Place::Known(k) = p else { return false };
         match &self.known[k as usize] {
@@ -837,6 +849,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         }
         let (p, vl) = if known { (p, vl) } else { self.through(p, vl) };
+        if let TyKind::Fn(f) = vl.ty.kind()
+            && self.keeps_a_homeless(false, f.from, &ops)
+        {
+            self.start_over_in_memory();
+            return self.dead_place(l);
+        }
         match vl.ty.kind() {
             TyKind::Closure(d, 1, _) if d.is_none() => {
                 let key = InstKey { def: DefId::NONE, part: Part::TestTable, args: &[] };
@@ -950,6 +968,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.jump_to(target, abi, ops, env, dst, on_fail);
             return self.dead_place(l);
         }
+        if self.lends_a_whole_and_its_part(ops) {
+            self.start_over_in_memory();
+            return self.dead_place(l);
+        }
         let first_back = self.writebacks.len();
         let mut args = vec![];
         let ret_at = abi.ret_ptr.map(|_| dst.unwrap_or_else(|| self.temp(abi.ret)));
@@ -1057,6 +1079,46 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         for (p, l) in outs {
             self.write(*p, l, &v[..l.n()]);
             v = &v[l.n()..];
+        }
+    }
+    fn lends_a_whole_and_its_part(&self, ops: &[Operand]) -> bool {
+        if self.in_memory || self.b.dead() || !ops.iter().any(|o| matches!(o.place, Place::Known(_))) {
+            return false;
+        }
+        let mut lent: Vec<(Place, Lay)> = vec![];
+        ops.iter().for_each(|o| self.lent_with(o.place, o.lay, o.mode, &mut lent));
+        let is_same = |a: Place, b: Place| match (a, b) {
+            (Place::Vars(a), Place::Vars(b)) => a == b,
+            (Place::Packed(a, n), Place::Packed(b, m)) => (a, n) == (b, m),
+            _ => false,
+        };
+        lent.iter().enumerate().any(|(i, a)| {
+            let of = self.lies_in(a.0, a.1);
+            lent[..i].iter().any(|b| !(is_same(a.0, b.0) && a.1.ty == b.1.ty) && self.lies_in(b.0, b.1).iter().any(|x| of.iter().any(|y| x.0 == y.0 && x.1 < y.2 && y.1 < x.2)))
+        })
+    }
+    fn lent_with(&self, p: Place, lay: Lay, mode: Mode, out: &mut Vec<(Place, Lay)>) {
+        match p {
+            Place::Vars(_) | Place::Packed(..) if mode == Mode::Mut => out.push((p, lay)),
+            Place::Known(k) => match &self.known[k as usize] {
+                Known::Closure { frame, id, .. } => {
+                    let f = &self.frames[*frame];
+                    for c in f.body.closures[*id].captures.iter().filter(|c| !c.ghost) {
+                        if let Some(b) = f.binds.get(c.local) {
+                            self.lent_with(b.place, b.lay, c.mode, out);
+                        }
+                    }
+                }
+                Known::Iter { params, .. } => params.iter().for_each(|(b, mode)| self.lent_with(b.place, b.lay, *mode, out)),
+            },
+            _ => {}
+        }
+    }
+    fn lies_in(&self, p: Place, lay: Lay) -> Vec<(Var, u32, u32)> {
+        match p {
+            Place::Vars(v) => (v..v + lay.n() as u32).map(|v| (v, 0, u32::MAX)).collect(),
+            Place::Packed(s, n) => self.pieces[s as usize..(s + n) as usize].iter().map(|p| (p.var, p.shift as u32, p.shift as u32 + 8 * p.ty.bytes())).collect(),
+            _ => vec![],
         }
     }
     pub fn in_temp(&mut self, p: Place, lay: Lay) -> Addr {

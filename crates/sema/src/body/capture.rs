@@ -121,9 +121,22 @@ impl<'a> Fcx<'a> {
             }
             all.push(found);
         }
+        let parts = self.names_of_parts(&marks);
+        let belongs_to = |l: LocalId| {
+            let mut found = vec![l];
+            let mut k = 0;
+            while let Some(&at) = found.get(k) {
+                let more: Vec<LocalId> = parts.iter().filter(|p| p.0 == at && !found.contains(&p.1)).map(|p| p.1).collect();
+                found.extend(more);
+                k += 1;
+            }
+            found
+        };
         for c in b.closures.ids().filter(|c| !b.closures[*c].moves) {
-            let changed = self.changed_by_kept(&all, c);
-            all[c.0 as usize].iter_mut().filter(|q| q.mode == Mode::Read && !q.ghost && changed.contains(&q.local)).for_each(|q| q.mode = Mode::Mut);
+            let own = all[c.0 as usize].iter().filter(|q| q.mode == Mode::Mut).map(|q| q.local);
+            let changed: Vec<LocalId> = self.changed_by_kept(&all, c).into_iter().chain(own).collect();
+            let is_changed = |l: LocalId| changed.iter().any(|x| belongs_to(l).contains(x) || belongs_to(*x).contains(&l));
+            all[c.0 as usize].iter_mut().filter(|q| q.mode == Mode::Read && !q.ghost && is_changed(q.local)).for_each(|q| q.mode = Mode::Mut);
         }
         for (c, l) in self.refilled_captures(&all, &marks) {
             all[c.0 as usize].iter_mut().filter(|q| q.local == l).for_each(|q| q.mode = Mode::Mut);
@@ -306,6 +319,49 @@ impl<'a> Fcx<'a> {
         }
         read
     }
+    fn names_of_parts(&self, marks: &[Mode]) -> Vec<(LocalId, LocalId)> {
+        let b = &self.body;
+        let is_name = |l: LocalId| b.locals[l].kind == LocalKind::MutBorrow || b.locals[l].ty.any(&mut |t| matches!(t.kind(), TyKind::MutRef(_)));
+        if b.closures.is_empty() || !b.locals.ids().any(is_name) {
+            return vec![];
+        }
+        let mut out: Vec<(LocalId, LocalId)> = vec![];
+        let mut binds = |of: ExprId, pat: PatId| {
+            if of.is_none() || pat.is_none() {
+                return;
+            }
+            let mut names = vec![];
+            dream_thir::pat_nodes(b, pat, &mut |p| {
+                if let PatKind::Bind { local, .. } = b.pats[p].kind
+                    && is_name(local)
+                {
+                    names.push(local);
+                }
+            });
+            if names.is_empty() {
+                return;
+            }
+            let mut wholes = vec![];
+            match self.root(of).map(|r| b.exprs[r].kind) {
+                Some(ExprKind::Local(l)) => wholes.push(l),
+                _ => lent_in(b, of, &|e, l| marks[e.0 as usize] == Mode::Mut || is_name(l), &mut wholes),
+            }
+            out.extend(names.iter().flat_map(|n| wholes.iter().map(|w| (*n, *w))).filter(|x| x.0 != x.1));
+        };
+        for x in b.exprs.iter() {
+            match x.kind {
+                ExprKind::Match { scrut, arms, .. } => b.arms[arms].iter().for_each(|a| binds(scrut, a.pat)),
+                ExprKind::Is(of, _, pat) | ExprKind::For { iter: of, pat, .. } => binds(of, pat),
+                _ => {}
+            }
+        }
+        for s in b.stmts.raw.iter() {
+            if let StmtKind::Let { pat, init, .. } = s.kind {
+                binds(init, pat);
+            }
+        }
+        out
+    }
     fn changed_by_kept(&self, all: &[Vec<Capture>], c: ClosureId) -> Vec<LocalId> {
         let mut runs: Vec<ClosureId> = vec![];
         all[c.0 as usize].iter().for_each(|q| closures_in(self.owner, q.ty, &mut runs));
@@ -403,6 +459,16 @@ impl<'a> Fcx<'a> {
         }
         false
     }
+}
+
+fn lent_in(b: &Body, e: ExprId, is_lent: &dyn Fn(ExprId, LocalId) -> bool, out: &mut Vec<LocalId>) {
+    if let ExprKind::Local(l) = b.exprs[e].kind
+        && is_lent(e, l)
+        && !out.contains(&l)
+    {
+        out.push(l);
+    }
+    dream_thir::order::children(b, e, &mut |x| lent_in(b, x, is_lent, out));
 }
 
 fn closures_in(owner: DefId, t: Ty, out: &mut Vec<ClosureId>) {

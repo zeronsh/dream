@@ -1,0 +1,181 @@
+use std.alloc.Heap
+
+struct S { a: usize, b: usize }
+struct Small { a: u8, b: u8, c: u16 }
+struct Lists { v: Vec<usize>, n: usize }
+struct Two { s: S, t: S }
+struct May { o: usize?, b: usize }
+
+@noinline
+fn grows(mut x: Vec<usize>, mut f: fn())
+    needs Alloc
+{
+    for i in 0..200usize { x.push(i) }
+    f()
+}
+
+@noinline
+fn both(mut x: usize, mut f: fn()) {
+    x += 1
+    f()
+    x += 1
+    f()
+}
+
+@noinline
+fn both_small(mut x: u8, mut f: fn()) {
+    x += 1
+    f()
+    x += 1
+    f()
+}
+
+@noinline
+fn one(mut f: fn()) { f() }
+
+@noinline
+fn two(mut f: fn(), mut g: fn()) {
+    f()
+    g()
+    f()
+    g()
+}
+
+@noinline
+fn once_only(f: once fn() -> usize) -> usize { f() }
+
+fn yields(mut x: usize, mut f: fn()) -> Iter<usize> {
+    for _ in 0..3 {
+        x += 1
+        f()
+        yield x
+    }
+}
+
+fn a_list_beside_a_number()
+    needs Out, Alloc
+{
+    var s = Lists { v: [1, 2, 3], n: 1 }
+    grows(mut s.v, mut || { s.n += 1 })
+    let next: Vec<usize> = [77, 78, 79]
+    Out.println("{s.v.len} {s.v[0]} {s.v[202]} {s.n} {next[0]}")
+}
+
+fn two_fields()
+    needs Out
+{
+    var s = S { a: 1, b: 2 }
+    both(mut s.a, mut || { s.b += 5 })
+    let more = || { s.b += 5 }
+    both(mut s.a, mut || { more() })
+    Out.println("{s.a} {s.b}")
+}
+
+fn small_fields()
+    needs Out
+{
+    var s = Small { a: 1, b: 2, c: 3 }
+    both_small(mut s.a, mut || { s.b += 5 })
+    two(mut || { s.a += 5 }, mut || { s.c += 5 })
+    Out.println("{s.a} {s.b} {s.c}")
+}
+
+fn a_name_for_a_part()
+    needs Out
+{
+    var s = S { a: 1, b: 2 }
+    match s {
+        S { a: mut a, .. } => {
+            var add = || { a += 1 }
+            one(mut || { add(); s.b += 5; add() })
+        }
+    }
+    Out.println("{s.a} {s.b}")
+}
+
+fn a_part_of_a_part()
+    needs Out
+{
+    var s = Two { s: S { a: 1, b: 2 }, t: S { a: 3, b: 4 } }
+    match s {
+        Two { s: mut q, .. } => {
+            let add = || { q.a += 1 }
+            one(mut || { add(); q.b += 5; s.t.a += 1; add() })
+        }
+    }
+    Out.println("{s.s.a} {s.s.b} {s.t.a} {s.t.b}")
+}
+
+fn what_may_be_there()
+    needs Out
+{
+    var s = May { o: Some(1), b: 2 }
+    if s.o is Some(mut q) { both(mut q, mut || { s.b += 5 }) }
+    Out.println("{s.o:?} {s.b}")
+}
+
+fn the_whole_read_after_its_part()
+    needs Out
+{
+    var s = S { a: 1, b: 2 }
+    var r = 0usize
+    match s {
+        S { a: mut a, .. } => {
+            var add = || { a += 1 }
+            r = once_only(|| { add(); s.a * 10 + s.b })
+        }
+    }
+    Out.println("{r} {s.a}")
+}
+
+fn one_closure_changes_the_part_and_reads_the_whole()
+    needs Out
+{
+    var t: (i64, u32) = (1, 2)
+    match t {
+        (mut w, _) => { Out.println("{once_of(|| { w += 5; let k = w; k * 100 + t.0 })} {t.0}") }
+    }
+    let a = mut t.0
+    Out.println("{once_of(|| { a += 5; let k = a; k * 100 + t.0 })} {t.0}")
+    let b = mut first_of(mut t)
+    Out.println("{once_of(|| { b += 5; let k = b; k * 100 + t.0 })} {t.0}")
+    if perhaps_first_of(mut t) is Some(mut c) {
+        Out.println("{once_of(|| { c += 5; let k = c; k * 100 + t.0 })} {t.0}")
+    }
+}
+
+@noinline
+fn once_of(f: once fn() -> i64) -> i64 { f() }
+
+fn first_of(mut t: (i64, u32)) -> mut i64 { t.0 }
+
+fn perhaps_first_of(mut t: (i64, u32)) -> Option<mut i64> { Some(mut t.0) }
+
+fn an_iterator()
+    needs Out
+{
+    var s = S { a: 1, b: 2 }
+    for x in yields(mut s.a, mut || { s.b += 5 }) { Out.println("{x}") }
+    Out.println("{s.a} {s.b}")
+}
+
+@noinline
+fn of_a_parameter(mut s: S) { both(mut s.b, mut || { s.a += 100 }) }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    a_list_beside_a_number()
+    two_fields()
+    small_fields()
+    a_name_for_a_part()
+    a_part_of_a_part()
+    what_may_be_there()
+    the_whole_read_after_its_part()
+    one_closure_changes_the_part_and_reads_the_whole()
+    an_iterator()
+    var s = S { a: 1, b: 2 }
+    of_a_parameter(mut s)
+    Out.println("{s.a} {s.b}")
+}

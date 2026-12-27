@@ -1,0 +1,90 @@
+use std.task.{TaskIo, Tasks}
+use std.thread.{Threads, threads}
+
+struct P { x: i64, y: i64 }
+
+fn handed_on(f: once fn()) { threads(|mut t| { t.start(f) }) }
+
+fn wrapped(f: once fn()) { threads(|mut t| { t.start(|| f()) }) }
+
+fn wrapped_twice(f: once fn()) {
+    let g = || f()
+    threads(|mut t| { t.start(|| g()) })
+}
+
+fn beside(f: once fn(), g: once fn()) { threads(|mut t| { t.start(|| f()); g() }) }
+
+fn two_turns(f: fn(i64)) {
+    threads(|mut t| { t.start(|| f(1)) })
+    threads(|mut t| { t.start(|| f(2)) })
+}
+
+fn starts<E>(mut t: Threads<E> from f, f: once fn() fails E) { t.start(f) }
+
+@noinline
+fn starts_apart<E>(mut t: Threads<E> from f, f: once fn() fails E) { t.start(|| f()?) }
+
+fn as_tasks(f: once fn(), g: once fn())
+    needs Io
+{
+    Io.scope(|mut t| { t.spawn(f); t.spawn(|| g()) })
+}
+
+fn begins<E>(mut s: Tasks<E> from f, f: once fn() fails E)
+    needs Io
+{
+    s.spawn(f)
+}
+
+fn as_one_task(f: once fn() -> i64) -> i64
+    needs Io
+{
+    let task = Io.spawn(|| f())
+    Io.wait(move task)
+}
+
+fn threads_of_it()
+    needs Out
+{
+    var n = 1
+    handed_on(|| { n = n * 100 + 7 })
+    Out.println("{n}")
+    wrapped(|| { n = n * 100 + 8 })
+    Out.println("{n}")
+    wrapped_twice(|| { n = n * 100 + 9 })
+    Out.println("{n}")
+    var p = P { x: 1, y: 2 }
+    beside(|| { p.x = p.x * 100 + 7 }, || { p.y += 5 })
+    Out.println("{p.x} {p.y}")
+    threads(|mut t| { starts(mut t, || { p.x += 1 }) })
+    threads(|mut t| { starts_apart(mut t, || { p.y += 1 }) })
+    Out.println("{p.x} {p.y}")
+}
+
+fn a_list_that_grows()
+    needs Out, shared Alloc
+{
+    var l: Vec<i64> = [0]
+    two_turns(|k| { for i in 0..100 { l.push(k + i) } })
+    Out.println("{l.len()} {l[100]} {l[200]}")
+}
+
+fn tasks_of_it()
+    needs Out, Io
+{
+    var (n, m) = (1, 2)
+    as_tasks(|| { n = n * 100 + 7 }, || { m += 5 })
+    Out.println("{n} {m}")
+    Io.scope(|mut s| { begins(mut s, || { n += 1 }) })
+    Out.println("{n} {as_one_task(|| { m += 1; m })} {m}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = SharedHeap {}
+    threads_of_it()
+    a_list_that_grows()
+    provide Io = TaskIo.new()
+    tasks_of_it()
+}
