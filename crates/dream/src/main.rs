@@ -68,6 +68,9 @@ fn run() -> ExitCode {
         diagnostics::failure(&process::start_over_as(name, value));
         return ExitCode::from(EXIT_FAILURE);
     }
+    if let Some(remark) = &options.remark {
+        diagnostics::remark(remark);
+    }
     let options = match dream::space::settle(options) {
         Ok(options) => options,
         Err(message) => {

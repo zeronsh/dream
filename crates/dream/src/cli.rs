@@ -173,6 +173,7 @@ pub struct Options {
     pub inputs: Vec<PathBuf>,
     pub line: Option<u32>,
     pub program_args: Vec<OsString>,
+    pub remark: Option<String>,
     pub trace: Vec<String>,
     pub limit: usize,
     pub says: Option<String>,
@@ -351,6 +352,31 @@ fn take_trace(rest: &[OsString], o: &mut Options) -> Result<usize, String> {
     Ok(at)
 }
 
+fn about_options_after_the_file(up_to_the_file: &[OsString], rest: &[OsString]) -> Option<String> {
+    let (file, before) = up_to_the_file.split_last()?;
+    let of_the_program = &rest[..rest.iter().position(|w| w == "--").unwrap_or(rest.len())];
+    let mut in_order = before.to_vec();
+    let mut named = vec![];
+    let mut at = 0;
+    while let Some(word) = of_the_program.get(at) {
+        let is_ours = |words: &[OsString]| {
+            let line = in_order.iter().chain(words).chain([file]).cloned();
+            matches!(parse(line), Ok(Request::Run(o)) if o.program_args.is_empty() && matches!(&o.inputs[..], [one] if one.as_os_str() == file))
+        };
+        let may_be_ours = word.to_string_lossy().starts_with('-');
+        let taken = (1..=2).filter_map(|n| of_the_program.get(at..at + n)).find(|words| may_be_ours && is_ours(words));
+        if let Some(words) = taken {
+            in_order.extend_from_slice(words);
+            named.push(format!("`{}`", word.display()));
+        }
+        at += taken.map_or(1, <[_]>::len);
+    }
+    let (last, others) = named.split_last()?;
+    let (named, stand, go, them) = if others.is_empty() { (last.clone(), "stands", "goes", "it") } else { (format!("{} and {last}", others.join(", ")), "stand", "go", "them") };
+    let command = in_order.iter().chain([file]).map(|w| w.to_string_lossy()).collect::<Vec<_>>().join(" ");
+    Some(format!("{named} {stand} after `{}` and {go} to the program; `dream {command}` gives {them} to `dream`", file.display()))
+}
+
 impl Options {
     pub fn access(&self) -> Access {
         if self.locked { Access::Locked } else { Access::Build }
@@ -418,8 +444,8 @@ pub fn as_programs_write_it(path: &std::path::Path) -> String {
     if cfg!(windows) { text.replace('\\', "/") } else { text.into_owned() }
 }
 pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
-    let args: Vec<OsString> = args.collect();
-    let mut args = args.into_iter().peekable();
+    let given: Vec<OsString> = args.collect();
+    let mut args = given.iter().cloned().peekable();
     let Some(first) = args.next() else { return Ok(Request::Print(usage())) };
     let first = first.to_string_lossy();
     match &*first {
@@ -450,6 +476,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         inputs: vec![],
         line: None,
         program_args: vec![],
+        remark: None,
         trace: vec![],
         limit: crate::debugger::MOST_LINES,
         says: None,
@@ -539,6 +566,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             if runs_program && command != Command::Ir {
                 let rest: Vec<OsString> = args.collect();
                 let ours = if command == Command::Run { take_trace(&rest, &mut o)? } else { 0 };
+                o.remark = about_options_after_the_file(&given[..given.len() - rest.len()], &rest[ours..]);
                 o.program_args.extend(rest.into_iter().skip(ours));
                 break;
             }
@@ -737,6 +765,20 @@ mod tests {
         assert_eq!(o.program_args, ["-x"]);
         let o = options("expand src/a.dream:12");
         assert_eq!((o.inputs, o.line), (vec![PathBuf::from("src/a.dream")], Some(12)));
+    }
+
+    #[test]
+    fn an_option_that_reaches_the_program_by_its_place_is_remarked_on() {
+        let remark = |line: &str| options(line).remark.unwrap_or_default();
+        assert_eq!(remark("run a.dream -O"), "`-O` stands after `a.dream` and goes to the program; `dream run -O a.dream` gives it to `dream`");
+        assert_eq!(remark("run --trace total a.dream --limit=3 x --cpu native y --small -- --time"), "`--cpu` and `--small` stand after `a.dream` and go to the program; `dream run --trace total --cpu native --small a.dream` gives them to `dream`");
+        assert_eq!(remark("bench a.dream --debug"), "`--debug` stands after `a.dream` and goes to the program; `dream bench --debug a.dream` gives it to `dream`");
+        assert_eq!(options("run a.dream -O x").program_args, ["-O", "x"]);
+        assert_eq!(options("run a.dream -- -O").program_args, ["--", "-O"]);
+        let nothing_to_say = ["run -O a.dream", "run a.dream -- -O", "run a.dream --trace=main x", "run a.dream O release - -x --help -h --size=3", "run a.dream --fuzz --coverage --tokens", "run a.dream -O=3 --cpu=mine -j0 -o", "test a.dream -O", "bench a.dream --count-checks", "build a.dream -O"];
+        for line in nothing_to_say {
+            assert_eq!(remark(line), "", "{line}");
+        }
     }
 
     #[test]

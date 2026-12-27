@@ -317,7 +317,7 @@ fn a_command_that_reads_std_a_second_time_reserves_no_place_for_an_image() {
     at.builds("", true);
     std::fs::write(at.dir.join("a.dream"), "fn main() needs Out {\n    let n = 3\n    Out.println(\"{n}\")\n}\n").unwrap();
     let made = std::fs::read(at.image()).unwrap();
-    for args in [&["run", "a.dream", "--trace=main"][..], &["test", "a.dream", "--trace=main"], &["run", "a.dream", "--no-cache"]] {
+    for args in [&["run", "a.dream", "--trace=main"][..], &["test", "a.dream", "--trace=main"], &["run", "--no-cache", "a.dream"]] {
         let ran = Command::new(at.dir.join("bin/dream")).args(args).env("XDG_CACHE_HOME", at.dir.join("cache")).current_dir(&at.dir).output().unwrap();
         assert!(ran.status.success(), "{args:?} {}", String::from_utf8_lossy(&ran.stderr));
         assert!(!at.new_image().exists() && std::fs::read(at.image()).unwrap() == made, "{args:?}");

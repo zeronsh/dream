@@ -126,7 +126,7 @@ pub fn failure(message: &str) {
 }
 
 pub fn remark(message: &str) {
-    write(&format!("note: {message}\n"));
+    write(&if state().style == Style::Json { render::json_message("note", message) + "\n" } else { format!("note: {message}\n") });
 }
 
 pub fn arrange(diags: &[Diag], sources: &SourceMap) -> Vec<Diag> {

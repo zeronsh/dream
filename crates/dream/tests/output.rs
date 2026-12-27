@@ -31,6 +31,24 @@ fn an_output_that_is_full_is_said() {
 }
 
 #[test]
+fn an_option_after_the_file_reaches_the_program_and_is_remarked_on() {
+    let place = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("option-after-the-file");
+    std::fs::create_dir_all(&place).unwrap();
+    std::fs::write(place.join("a.dream"), "fn main(args: [str])\n    needs Out\n{\n    for i in 1..args.len { Out.println(args[i]) }\n}\n").unwrap();
+    let run = |args: &[&str]| {
+        let done = Command::new(DREAM).args(args).current_dir(&place).stdin(Stdio::null()).output().unwrap();
+        assert!(done.status.success(), "{args:?}");
+        [done.stdout, done.stderr].map(|said| String::from_utf8(said).unwrap())
+    };
+    let remark = "`-O` stands after `a.dream` and goes to the program; `dream run -O a.dream` gives it to `dream`";
+    assert_eq!(run(&["run", "a.dream", "-O", "x"]), ["-O\nx\n".into(), format!("note: {remark}\n")]);
+    let [out, told] = run(&["run", "--json", "a.dream", "-O"]);
+    assert!(out == "-O\n" && told.starts_with("{\"severity\":\"note\"") && told.contains("`dream run --json -O a.dream`") && told.lines().count() == 1, "{told}");
+    assert_eq!(run(&["run", "a.dream", "--", "-O"]), ["--\n-O\n", ""]);
+    assert_eq!(run(&["run", "-O", "a.dream", "x", "--size"]), ["x\n--size\n", ""]);
+}
+
+#[test]
 fn a_task_runs_only_on_its_own_handler() {
     let program = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/stops/tasks_of_another_handler.dream");
     for mode in ["--debug", "--release"] {
