@@ -60,7 +60,6 @@ address std.code.Code.place by tests/foreign/code_made_at_run_time.dream
 address std.code.Entry.place by tests/foreign/code_made_at_run_time.dream
 address std.context.Room.base by std/context.dream
 address std.context.Room.stack by std/context.dream
-address std.cores.Alarm.heap by std/cores.dream
 address std.cores.Asked.order by std/cores.dream
 address std.cores.Floor.blocks by std/cores.dream
 address std.cores.Floor.watches by std/cores.dream

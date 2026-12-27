@@ -10,7 +10,7 @@ std.cells 9
 std.code 4
 std.collections 20
 std.context 8
-std.cores 174
+std.cores 171
 std.cpu 2
 std.crew 12
 std.crowd 23
