@@ -159,11 +159,12 @@ fn followers(code: &[Ins]) -> Vec<Id> {
 impl Slim {
     fn know(&mut self, k: usize) {
         let i = &self.globals[k];
-        let id = if is_a_value(i.op) {
-            self.types.insert(i.w[1], i.w[0]);
-            i.w[1]
-        } else {
-            i.w[0]
+        let id = match i.op {
+            op::CONSTANT | op::CONSTANT_TRUE | op::CONSTANT_FALSE | op::CONSTANT_COMPOSITE | op::VARIABLE | op::UNDEF => {
+                self.types.insert(i.w[1], i.w[0]);
+                i.w[1]
+            }
+            _ => i.w[0],
         };
         self.global_of.insert(id, k);
     }
@@ -883,7 +884,7 @@ impl Slim {
 }
 
 fn is_a_value(op: u16) -> bool {
-    matches!(op, op::CONSTANT | op::CONSTANT_TRUE | op::CONSTANT_FALSE | op::CONSTANT_COMPOSITE | op::SPEC_CONSTANT_TRUE | op::VARIABLE | op::UNDEF)
+    matches!(op, op::CONSTANT | op::CONSTANT_TRUE | op::CONSTANT_FALSE | op::CONSTANT_COMPOSITE | op::VARIABLE | op::UNDEF)
 }
 
 struct Pack<'a> {
