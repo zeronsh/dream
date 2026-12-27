@@ -156,7 +156,6 @@ const IS_NEW: u32 = 256
 const PLACE: u32 = 256
 const BY_WORDS: u32 = 1024
 const LENT: u32 = 1
-const MOST_NOTED: usize = 80
 const MOST_WORDS: u32 = 264
 
 const BEGIN: u32 = 1
@@ -238,15 +237,30 @@ fn room_of(what: [u32; ASKED]) -> u32 {
 
 struct Note {
     head: usize
-    words: [u32; MOST_NOTED] = [0; MOST_NOTED]
-    count: usize = 0
+    at: usize
+    end: usize = 0
+    is_new: bool = false
 }
 
 impl Note {
     @inline
     fn put(mut self, word: u32) {
-        self.words[self.count] = word
-        self.count += 1
+        let here = int_to_ptr<u32>(self.at + self.end)
+        self.end +%= 4
+        if here.load() != word {
+            here.store(word)
+            self.is_new = true
+        }
+    }
+    fn say(mut self, kind: u32) {
+        let first = int_to_ptr<u32>(self.at)
+        let said = kind | (self.end as u32) << 14
+        let is_new = self.is_new || first.load() & ~IS_NEW != said
+        first.store(if is_new { said | IS_NEW } else { said })
+        change(self.head, |mut h| {
+            h.next = (self.at + self.end) as u32
+            h.changes +%= is_new as u32
+        })
     }
     @noinline
     fn put_call(mut self, what: [u32; ASKED]) {
@@ -273,34 +287,27 @@ impl PageGpu {
         if room > 0 && look(head).used + room > look(head).room { gpu_room(room) }
         head
     }
+    fn note(self, room: u32 = 0) -> Note {
+        let head = self.ready(room)
+        Note { head, at: look(head).next as usize, end: 4 }
+    }
     @noinline
     fn say(self, kind: u32, words: [u32], more: [u32] = []) {
-        let (head, count) = (self.ready(), words.len + more.len + 1)
-        let at = look(head).next
-        let said = kind | (count as u32) << 16
-        let is_new = change_words(at, count, |mut into| {
-            let is_other = into[0] & ~IS_NEW != said
-            let (_, first) = copy_changed(mut into[1..], words, words.len)
-            let (_, second) = copy_changed(mut into[1 + words.len..], more, more.len)
-            let is_new = is_other || first + second > 0
-            into[0] = if is_new { said | IS_NEW } else { said }
-            is_new
-        })
-        change(head, |mut h| {
-            h.next = at + count as u32 * 4
-            h.changes += is_new as u32
-        })
+        var note = self.note()
+        for word in words { note.put(word) }
+        for word in more { note.put(word) }
+        note.say(kind)
     }
     @noinline
     fn paints(self, points: [u32; ASKED], colors: [u32; ASKED], how: [u32; 5]) {
         let has_colors = colors[0] != 0
         let room = room_of(points) + if has_colors { room_of(colors) } else { 0 }
-        var note = Note { head: self.ready(room) }
+        var note = self.note(room)
         for word in how { note.put(word) }
         note.put(if has_colors { 7 + points[PLACES] * 3 } else { 0 })
         note.put_call(points)
         if has_colors { note.put_call(colors) }
-        self.say(PAINT, note.words[..note.count])
+        note.say(PAINT)
     }
 }
 
@@ -411,11 +418,11 @@ impl Gpu for PageGpu {
     fn dispatch(self, x: u32, y: u32, z: u32) { self.say(DISPATCH, [x, y, z]) }
     @noinline
     fn run(self, what: [u32; ASKED], across: u32, down: u32) {
-        var note = Note { head: self.ready(room_of(what)) }
+        var note = self.note(room_of(what))
         let of_run = [across, down, what[WHOLE], what[CANVAS], what[CANVAS + 1]]
         for word in of_run { note.put(word) }
         note.put_call(what)
-        self.say(RUN, note.words[..note.count])
+        note.say(RUN)
     }
     fn paint(
         self,
