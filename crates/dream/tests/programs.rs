@@ -865,8 +865,10 @@ fn many_are_served_with_few_handles_on_every_count_of_cores() {
 
 #[cfg(target_os = "linux")]
 fn ran_after(limit: &str, name: &str, words: &[&str]) -> String {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/data/{name}.dream"));
-    let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}{}", words.concat()));
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}{}", words.concat()));
+    let (source, program) = (folder.join(format!("{name}.dream")), folder.join("program"));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/data/{name}.dream")), &source).unwrap();
     let made = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "-O", "--accept-assume"]).arg(source).arg("-o").arg(&program).output().unwrap();
     assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
     let done = Command::new("sh").args(["-c", &format!("{limit} && exec \"$0\" \"$@\"")]).arg(&program).args(words).output().unwrap();
