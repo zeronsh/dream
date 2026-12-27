@@ -11,50 +11,78 @@ error[E0504]: the result uses memory that is freed when this `provide` block end
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/cells_behind_a_boxed_any_keep_their_age.dream:27:5
    |
+24 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 27 |     b.give(0).set(b.give(1).get())
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/cells_behind_a_boxed_any_keep_their_age.dream:34:5
    |
+31 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 34 |     old.set(b.read(1).get())
    |     ^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/cells_behind_a_boxed_any_keep_their_age.dream:41:5
    |
+38 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 41 |     b.read(0).set(new.get())
    |     ^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/cells_behind_a_boxed_any_keep_their_age.dream:49:5
    |
+45 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 49 |     old.set(l[0].read(1).get())
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/cells_behind_a_boxed_any_keep_their_age.dream:56:5
    |
+53 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 56 |     old.set(h.of.read(1).get())
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/cells_behind_a_boxed_any_keep_their_age.dream:63:5
    |
+60 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 63 |     old.set(b.w.read(1).get())
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/cells_behind_a_boxed_any_keep_their_age.dream:71:5
    |
+67 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 71 |     old.set(l[k].w.read(1).get())
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 8 errors; `dream explain E0504` tells more

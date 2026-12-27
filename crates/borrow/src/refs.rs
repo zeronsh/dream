@@ -16,6 +16,12 @@ pub enum Region {
     Unknown,
 }
 
+impl Region {
+    pub fn is_known(self) -> bool {
+        matches!(self, Region::Caller | Region::Provided(_))
+    }
+}
+
 impl<'a> Checker<'a> {
     pub fn region_of(&self, token: u32) -> Region {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
@@ -72,7 +78,7 @@ impl<'a> Checker<'a> {
             let given = self.s.sets.get(given).to_vec();
             let odd = given.iter().find(|t| !same(self, t)).copied().or_else(|| homes.iter().find(|t| !same(self, t)).copied().filter(|_| !given.is_empty()));
             if let Some(t) = odd {
-                self.report_link(t, op.ty, span);
+                self.report_link(t, op.ty, &homes, span);
                 self.lead_to_a_text_of_a_service(op, &[given, homes].concat(), known);
                 return false;
             }
@@ -83,7 +89,7 @@ impl<'a> Checker<'a> {
             for t in self.s.sets.get(views).to_vec() {
                 let is_given = links && matches!((self.s.tokens.all[t as usize], self.region_of(t)), (Token::Region { .. }, Region::Closure(_)));
                 if !homes.iter().all(|h| self.outlives_cell(t, *h) || is_given && self.region_of(t) == self.region_of(*h)) {
-                    self.report_link(t, op.ty, span);
+                    self.report_link(t, op.ty, &homes, span);
                     self.lead_to_a_text_of_a_service(op, &[vec![t], homes].concat(), known);
                     return false;
                 }

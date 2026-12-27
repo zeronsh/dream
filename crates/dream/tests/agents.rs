@@ -147,6 +147,53 @@ fn a_result_that_is_made_owned_is_taken_back_where_a_caller_does_not_fit() {
 }
 
 #[test]
+fn a_bound_that_is_asked_for_is_taken_back_where_a_caller_does_not_fit() {
+    let text = |bound: &str, given: &str| format!("struct Ui<M> {{ items: Vec<M> = [] }}\n\nimpl<M: Clone{bound}> Ui<M> {{\n    fn arena(mut self, inside: fn(mut Ui<M>))\n        needs Alloc\n    {{\n        provide Alloc = Arena(4096)\n        var part: Ui<M> = Ui {{}}\n        for item in self.items {{ part.items.push(item.clone()) }}\n        inside(mut part)\n    }}\n}}\n\nfn main()\n    needs Out, Alloc\n{{\n    var ui = Ui {{ items: [{given}] }}\n    ui.arena() |mut part| {{ Out.println(\"{{part.items:?}}\") }}\n}}\n");
+    for (given, bound) in [("1u32", " + Owned"), ("\"a\"", "")] {
+        let dir = with("bound", &text("", given));
+        let o = dream(&dir, &["fix", "main.dream"]);
+        assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), text(bound, given), "{}{}", stdout(&o), stderr(&o));
+        assert_eq!(stdout(&o).contains("main.dream:3: E0504 taken back, its caller at main.dream:18 does not fit: impl<M: Clone> Ui<M> {\n"), bound.is_empty(), "{}{}", stdout(&o), stderr(&o));
+    }
+    let main = "fn length(s: str) -> usize { s.len }\n\nfn main()\n    needs Out, Alloc\n{\n    var all: Vec<move fn() -> usize> = []\n    keep(mut all, \"one\", \"three\", length)\n    Out.println(\"{all[1]()}\")\n}\n";
+    let keep = |from: &str| format!("fn keep<T: Copy>(mut all: Vec<move fn() -> usize>{from}, x: T, y: T, f: static fn(T) -> usize)\n    needs Alloc\n{{\n    all.push(move || f(x))\n    all.push(move || f(y))\n}}\n\n{main}");
+    let dir = with("two_views", &keep(""));
+    let o = dream(&dir, &["fix", "main.dream"]);
+    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), keep(" from (x, y)"), "{}{}", stdout(&o), stderr(&o));
+    assert_eq!(stdout(&dream(&dir, &["run", "main.dream"])), "5\n");
+}
+
+#[test]
+fn what_is_repaired_leaves_no_error_of_another_kind() {
+    let fail = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fail");
+    let expected = |p: &std::path::Path| std::fs::read_to_string(p.with_extension("expect")).unwrap_or_default();
+    let is_about_views = |text: &str| text.contains("= try: ") && ["E0502", "E0503", "E0504", "E0505", "E0520"].iter().any(|c| text.contains(&format!("error[{c}]")));
+    let programs: Vec<_> = std::fs::read_dir(fail).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "dream") && is_about_views(&expected(p))).collect();
+    let codes = |text: &str| -> std::collections::BTreeSet<String> { text.split("error E").skip(1).map(|rest| rest[..4].to_owned()).collect() };
+    assert!(programs.len() > 50);
+    let (next, wrong) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(vec![]));
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+            s.spawn(|| {
+                while let Some(p) = programs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let name = p.file_stem().unwrap().to_str().unwrap();
+                    let dir = with(&format!("repaired_{name}"), &std::fs::read_to_string(p).unwrap());
+                    let before = codes(&stderr(&dream(&dir, &["check", "main.dream"])));
+                    dream(&dir, &["fix", "main.dream"]);
+                    let after = stderr(&dream(&dir, &["check", "main.dream"]));
+                    let new: Vec<String> = codes(&after).into_iter().filter(|c| !before.contains(c) && !c.starts_with("05")).collect();
+                    if !new.is_empty() {
+                        wrong.lock().unwrap().push(format!("{name}: {new:?}\n{after}"));
+                    }
+                }
+            });
+        }
+    });
+    let wrong = wrong.into_inner().unwrap();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
 fn a_signature_is_told_where_its_views_come_from() {
     let dir = with(
         "from",

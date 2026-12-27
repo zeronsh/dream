@@ -86,17 +86,17 @@ impl Borrow<'_> {
             }
             let is_offered = asked.iter().all(|t| dream_sema::owned::refused(p, def, &sig.generics, *t).is_none());
             let same: Vec<usize> = wanted[n + 1..].iter().filter(|o| is_offered && o.1 == *asked).map(|o| o.0).collect();
+            let has_its_own = !diags[*k].fix.is_empty() && same.iter().all(|o| diags[*o].fix == diags[*k].fix);
             let d = &mut diags[*k];
             asked.iter().for_each(|t| self.advise(d, def, sig, *t));
             if !is_offered {
                 continue;
             }
-            if same.is_empty() && !d.fix.is_empty() {
-                continue;
-            }
-            d.fix.clear();
-            for t in asked {
-                *d = dream_sema::owned::with_bound(p, def, &sig.generics, *t, "Owned", std::mem::replace(d, Diag::error("", d.span, "")));
+            if !has_its_own {
+                d.fix.clear();
+                for t in asked {
+                    *d = dream_sema::owned::with_bound(p, def, &sig.generics, *t, "Owned", std::mem::replace(d, Diag::error("", d.span, "")));
+                }
             }
             if !same.is_empty() {
                 d.notes.push(format!("{} more {} here with the same cause", same.len(), if same.len() == 1 { "error" } else { "errors" }));

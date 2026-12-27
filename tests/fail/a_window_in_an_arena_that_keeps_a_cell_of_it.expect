@@ -1,43 +1,67 @@
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Button`, and both may not live equally long
   --> tests/fail/a_window_in_an_arena_that_keeps_a_cell_of_it.dream:38:5
    |
+36 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+37 |     var one = Button { state, keep, hover: Ref.new(false), label: "one" }
 38 |     show(mut one)
    |     ^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Button`, and both may not live equally long
   --> tests/fail/a_window_in_an_arena_that_keeps_a_cell_of_it.dream:43:5
    |
+41 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+42 |     var one = Button { state, keep, hover: Ref.new(false), label: "one" }
 43 |     all(mut one)
    |     ^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Button`, and both may not live equally long
   --> tests/fail/a_window_in_an_arena_that_keeps_a_cell_of_it.dream:48:41
    |
+46 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+47 |     provide Screen = Plain {}
 48 |     let inside: Vec<Box<any Widget>> = [Box.new(Button { state: shown, keep, hover: Ref.new(true), label: "two" })]
    |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Panel`, and both may not live equally long
   --> tests/fail/a_window_in_an_arena_that_keeps_a_cell_of_it.dream:50:5
    |
+46 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 50 |     show(mut panel)
    |     ^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Button`, and both may not live equally long
   --> tests/fail/a_window_in_an_arena_that_keeps_a_cell_of_it.dream:55:41
    |
+53 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+54 |     provide Screen = Plain {}
 55 |     let inside: Vec<Box<any Widget>> = [Box.new(Button { state: shown, keep, hover: Ref.new(true), label: "two" })]
    |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Panel`, and both may not live equally long
   --> tests/fail/a_window_in_an_arena_that_keeps_a_cell_of_it.dream:57:5
    |
+53 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 57 |     paint(mut panel)
    |     ^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 6 errors; `dream explain E0520` tells more

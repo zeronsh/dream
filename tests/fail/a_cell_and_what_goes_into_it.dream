@@ -1,0 +1,90 @@
+use std.refs.Ref
+
+struct Shelf { p: str }
+struct Node { next: Option<Ref<Node>> }
+
+service Lender { fn cell() -> Ref<Ref<u64>> from self }
+service Names { fn name() -> str from self }
+service Puts { fn put(s: str) }
+service Copies { fn put(s: str) needs Alloc }
+
+struct Cell { c: Ref<str> }
+struct Copied { c: Vec<String> }
+
+impl Puts for Cell {
+    fn put(self, s: str) { self.c.set(s) }
+}
+
+impl Copies for Copied {
+    fn put(mut self, s: str)
+        needs Alloc
+    {
+        self.c.push(s.to_string())
+    }
+}
+
+fn a_text_that_comes_after_its_cell()
+    needs Alloc
+{
+    let c = Ref.new("")
+    let text: String = "text {1usize}"
+    c.set(text[..])
+}
+
+fn a_text_that_is_lent(c: Ref<str>, s: String) {
+    c.set(s[..])
+}
+
+fn a_cell_of_a_service()
+    needs Alloc, Lender
+{
+    Lender.cell().set(Ref.new(1u64))
+}
+
+fn a_text_of_a_service(c: Ref<str>)
+    needs Names
+{
+    c.set(Names.name())
+}
+
+fn a_node_of_an_inner_block()
+    needs Alloc
+{
+    let outer = Ref.new(Node { next: None })
+    {
+        provide Alloc = Arena(4096)
+        outer.next = Some(Ref.new(Node { next: None }))
+    }
+}
+
+fn link(all: Vec<Ref<Shelf>>) { all[0].p = all[1].p }
+
+fn cells_in_a_list()
+    needs Alloc
+{
+    let x = Ref.new(Shelf { p: "" })
+    let t: String = "a {1usize}"
+    link([x, Ref.new(Shelf { p: t[..] })].to_vec())
+}
+
+fn tie<T: Copy>(a: Ref<T>, b: T) { a.set(b) }
+
+fn call<T: Copy>(f: fn(Ref<T>, T), c: Ref<T>, b: T) { f(c, b) }
+
+fn a_cell_that_a_callback_fills()
+    needs Alloc
+{
+    provide Alloc = Arena(4096)
+    call(tie, Ref.new(""), "a")
+}
+
+fn run(mut out: Vec<str>, f: fn(str, mut Vec<str>)) { f("a", mut out) }
+
+fn a_list_that_a_callback_fills()
+    needs Alloc
+{
+    var out: Vec<str> = []
+    run(mut out, |s, mut v| v.push(s))
+}
+
+fn main() {}

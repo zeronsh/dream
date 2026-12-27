@@ -1,0 +1,112 @@
+use std.refs.Ref
+
+struct Shelf { p: str }
+struct Node { next: Option<Ref<Node>>, n: u32 }
+
+service Lender { fn fill(move n: Ref<u64>) }
+service Names { fn name() -> str from self }
+service Puts { fn put(move s: str) }
+service Copies { fn put(s: str) -> usize }
+
+struct Own { cell: Ref<u64> }
+struct One { n: usize }
+struct Text { c: str }
+struct Copied { c: Vec<String> }
+
+impl Lender for Own {
+    fn fill(mut self, move n: Ref<u64>) { self.cell = n }
+}
+
+impl Names for One {
+    fn name(self) -> str { if self.n == 1 { "one" } else { "many" } }
+}
+
+impl Puts for Text {
+    fn put(mut self, move s: str) { self.c = s }
+}
+
+impl Copies for Copied {
+    fn put(mut self, s: str) -> usize
+        needs Alloc
+    {
+        self.c.push(s.to_string())
+        self.c.len
+    }
+}
+
+fn made_with(text: str) -> usize
+    needs Alloc
+{
+    let c = Ref.new("")
+    c.set(text)
+    c.get().len
+}
+
+fn put_in(c: Ref<str> from s, s: str) {
+    c.set(s)
+}
+
+fn filled(c: Ref<Ref<u64>>)
+    needs Alloc
+{
+    c.set(Ref.new(7u64))
+}
+
+fn link(all: Vec<Ref<Shelf>>) { all[0].p = all[1].p }
+
+fn linked(t: str) -> usize
+    needs Alloc
+{
+    let x = Ref.new(Shelf { p: "" })
+    link([x, Ref.new(Shelf { p: t })].to_vec())
+    x.p.len
+}
+
+fn tie<T: Copy>(a: Ref<T>, b: T) { a.set(b) }
+
+fn run(mut out: Vec<str>, f: fn(s: str, mut v: Vec<str> from s)) { f("a", mut out) }
+
+fn main()
+    needs Out, Alloc
+{
+    let text = "text {1usize}"
+    Out.println("{made_with(text)}")
+
+    let c = Ref.new("")
+    put_in(c, text)
+    Out.println(c.get())
+    tie(c, "tied")
+    Out.println(c.get())
+
+    let cells = Ref.new(Ref.new(0u64))
+    filled(cells)
+    Out.println("{cells.get().get()}")
+
+    {
+        provide Lender = Own { cell: Ref.new(0u64) }
+        Lender.fill(Ref.new(3u64))
+        provide Names = One { n: 1 }
+        Out.println("{made_with(Names.name())}")
+        provide Puts = Text { c: "" }
+        Puts.put("a")
+        provide Copies = Copied { c: [] }
+        Out.println("{Copies.put("a") + Copies.put(Names.name())}")
+    }
+
+    let outer = Ref.new(Node { next: None, n: 1 })
+    let inner = Ref.new(Node { next: None, n: 2 })
+    {
+        provide Alloc = Arena(4096)
+        outer.next = Some(inner)
+        let both = Ref.new(Node { next: None, n: 3 })
+        both.next = Some(Ref.new(Node { next: None, n: 4 }))
+        if both.next is Some(x) { Out.println("{x.n}") }
+    }
+    if outer.next is Some(x) { Out.println("{x.n}") }
+
+    Out.println("{linked(text)}")
+
+    var out: Vec<str> = []
+    run(mut out, |s, mut v| v.push(s))
+    Out.println("{out:?}")
+}

@@ -614,7 +614,7 @@ impl<'a> Checker<'a> {
         let holder = self.p.ty_str(crate::shared::content(holder));
         self.report(Diag::error("E0520", span, format!("this puts {what} in a `{holder}`, where it could be read after it ends")).note(note));
     }
-    pub fn report_link(&mut self, t: u32, holder: Ty, span: Span) {
+    pub fn report_link(&mut self, t: u32, holder: Ty, homes: &[u32], span: Span) {
         let what = match self.s.tokens.all[t as usize] {
             Token::Loan { root, path, .. } => format!("a view into `{}`", self.path_text(root, path)),
             Token::Param { local, .. } => format!("what `{}` holds", self.root_text(local.0)),
@@ -624,14 +624,36 @@ impl<'a> Checker<'a> {
         };
         let holder = self.p.ty_str(crate::shared::content(holder));
         let d = Diag::error("E0520", span, format!("this puts {what} in a cell behind a `{holder}`, and both may not live equally long")).note("cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables");
-        let local = match self.s.tokens.all[t as usize] {
-            Token::Loan { root, .. } if self.is_body_local(root) && self.runs.is_empty() => Some(&self.b.locals[LocalId(root)]).filter(|l| l.name != sym::EMPTY),
-            _ => None,
+        let d = match self.s.tokens.all[t as usize] {
+            Token::Region { handler } if self.is_alloc_handler(handler) => d.label(self.b.locals[handler].span, "freed when this block ends"),
+            _ => d,
         };
-        self.report(match local {
-            Some(l) => d.note(format!("if `{0}` lives as long as the cell, do this in a function that takes `{0}` as a parameter", l.name)),
-            None => d,
-        });
+        let way = self.way_into_a_cell(t, homes);
+        self.report(way.into_iter().fold(d, Diag::note));
+    }
+    fn are_of_one_run(&self, l: LocalId, other: u32) -> bool {
+        let Token::Param { local, .. } = self.s.tokens.all[other as usize] else { return false };
+        matches!((self.closure_param(l), self.closure_param(local)), (Some(a), Some(b)) if a.0 == b.0 && a.1 != b.1)
+    }
+    fn way_into_a_cell(&self, t: u32, homes: &[u32]) -> Option<String> {
+        const OF_A_SERVICE: &str = "what a service lends ends with its handler: hand it to a function that takes it as a parameter and makes the cell";
+        let for_callers = || format!("who calls `{}` cannot see what it puts in a cell: write `mut self`, and keep an owned copy or what is moved in in a field of `self` that is no cell", self.p.defs[self.def].name);
+        let by_contract = self.checks_contract || Flows::contract(self.p, self.def).1;
+        let is_home_known = !homes.is_empty() && homes.iter().all(|h| self.region_of(*h).is_known());
+        match self.s.tokens.all[t as usize] {
+            Token::Loan { root, .. } if self.is_body_local(root) && self.runs.is_empty() => {
+                let name = self.b.locals[LocalId(root)].name;
+                (name != sym::EMPTY).then(|| format!("a cell may hold a view of what was there before it: make the cell too in a function that takes `{name}` as a parameter"))
+            }
+            Token::Loan { .. } => None,
+            Token::Param { local, .. } if homes.iter().any(|h| self.are_of_one_run(local, *h)) => Some(CELL_OF_A_CALLBACK.into()),
+            Token::Param { .. } | Token::Caller { alloc: true } if by_contract => Some(for_callers()),
+            Token::Param { local, .. } if self.param_index(local).is_some() => Some("take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell".into()),
+            Token::Region { handler } if !self.is_alloc_handler(handler) => Some(OF_A_SERVICE.into()),
+            Token::Caller { alloc: false } => Some(OF_A_SERVICE.into()),
+            _ if !is_home_known || matches!(self.s.tokens.all[t as usize], Token::Param { .. }) => Some("where the cell comes from is not known here: put this into it in a function that takes the cell as a parameter and is called by its name, and what a service hands out in a method of that service".into()),
+            _ => Some("make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it".into()),
+        }
     }
     pub fn report_stored(&mut self, t: u32, l: LocalId, slot: usize, span: Span) {
         let own = self.param_index(l);
@@ -663,6 +685,7 @@ impl<'a> Checker<'a> {
                 Some(i) if goes_both_ways => d.note(format!("what is called here may also store the other way round, which no `from` can say: store it right here (`{name}.. = ..`) and write `from {}` after the type of `{name}`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index", self.root_text(self.b.params[i].0))),
                 Some(i) => self.say_from(d, self.param_index(l).unwrap_or(0) as u32, 1 << i),
                 None if let (Some(i), Some(b)) = (self.param_index(l), self.source_bit(t).filter(|b| *b == Origin::ALLOC)) => self.say_from(d, i as u32, b),
+                None if let (Some(into), Token::Param { local, .. }) = (self.closure_param(l), self.s.tokens.all[t as usize]) && self.closure_param(local).is_some_and(|of| of.0 == into.0 && of.1 != into.1) => d.note(TYPE_OF_CALLBACK),
                 None if self.closure_param(l).is_some_and(|(r, i)| !self.runs[r].body.shows_captured(i as u32)) => d.note(KEEPS_CAPTURED),
                 None if runs && matches!(self.s.tokens.all[t as usize], Token::Loan { .. }) => d.note("a task may still run when this function has returned: `move ||` gives the task what it uses"),
                 None if runs => d.note("a task may still run when the service has ended, and the caller cannot see that from the signature").note("write a function that takes `mut tasks: Tasks<..>` as its own parameter instead of a method of a trait, a service or a callback, or start the tasks in a scope of their own with `Io.scope(|mut tasks| ..)`, which waits for them"),
@@ -734,6 +757,9 @@ impl<'a> Checker<'a> {
         if source == Origin::ALLOC && self.checks_contract && into == 0 && self.sig.is_some_and(|s| s.has_self) && !Flows::contract(self.p, self.def).1 {
             return d.note("a caller who only knows the trait cannot see that memory of its `Alloc` goes into something `self` leads to: write `mut self` in the trait and here, take what is filled as a parameter of its own, or do it in a method of the type itself, which is called directly".to_string());
         }
+        if source == Origin::ALLOC && self.checks_contract && into == 0 {
+            return d.note("the memory is from the `Alloc` of whoever calls the service, which may end before the handler: leave `needs Alloc` out of the service and write it only here, then it is the `Alloc` that the handler is provided under".to_string());
+        }
         if source == Origin::ALLOC && into < Origin::ERROR && self.sig.is_some_and(|s| !s.needs.iter().any(|n| self.is_alloc(*n))) {
             return d.note(format!("nothing says that both have their memory from the same `Alloc`: write `needs Alloc` at `{}`", self.p.defs[self.def].name));
         }
@@ -787,7 +813,7 @@ impl<'a> Checker<'a> {
         let from = flow::bits(sources as u64).map(|i| format!("its {}", nth(i))).collect::<Vec<_>>().join(" and ");
         let (code, what) = if into == Origin::RESULT { ("E0504", "return".to_string()) } else { ("E0505", format!("store in its {}", nth(into as usize))) };
         let d = Diag::error(code, self.span(given), format!("this callback may {what} a view of {from}, which the type it is used as does not say"));
-        self.report(d.note("the type says it with `from`: `fn(line: str, mut out: Vec<str> from line)`"));
+        self.report(d.note(TYPE_OF_CALLBACK));
     }
     fn clause(&self, sources: u32) -> String {
         let names: Vec<String> = self.b.params.iter().take(Origin::MOST).enumerate().filter(|(i, _)| sources >> i & 1 != 0).map(|(_, l)| self.b.locals[*l].name.to_string()).chain((sources & Origin::ALLOC != 0).then(|| "Alloc".into())).collect();
@@ -1476,6 +1502,8 @@ impl<'a> Checker<'a> {
     }
 }
 
+const CELL_OF_A_CALLBACK: &str = "the type of the callback says it with `from`: `fn(cell: Ref<str> from line, line: str)`";
+const TYPE_OF_CALLBACK: &str = "the type of the callback says it with `from`: `fn(line: str, mut out: Vec<str> from line)`";
 const KEEPS_CAPTURED: &str = "a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)";
 
 const ONLY_ONCE: &str = "it is expected to run any number of times here: copy what it needs inside the closure, or take a `once fn`";

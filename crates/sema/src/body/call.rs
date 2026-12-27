@@ -67,7 +67,8 @@ impl<'a> Fcx<'a> {
                 {
                     let inner = self.ast.exprs[checked.value].span;
                     let d = Diag::error("E0111", name.span, "a test checks with the statement `expect a == b`, without parentheses");
-                    self.diags.push(d.replace(Span::new(name.span.hi, inner.lo), " ").replace(Span::new(inner.hi, span.hi), ""));
+                    let d = if self.stands_alone(span) { d.replace(Span::new(name.span.hi, inner.lo), " ").replace(Span::new(inner.hi, span.hi), "") } else { d };
+                    self.diags.push(d);
                 } else {
                     self.unknown_value(name);
                 }
@@ -75,6 +76,10 @@ impl<'a> Fcx<'a> {
                 self.error(span)
             }
         }
+    }
+    fn stands_alone(&self, span: Span) -> bool {
+        let is_here = |e: ast::ExprId| e.is_some() && self.ast.exprs[e].span == span;
+        self.ast.stmts.raw.iter().any(|s| matches!(s.kind, ast::StmtKind::Expr(e) if is_here(e))) || self.ast.exprs.raw.iter().any(|x| matches!(x.kind, ast::ExprKind::Block { tail, .. } if is_here(tail)))
     }
     fn is_empty_block(&self, e: ast::ExprId) -> bool {
         let ast::ExprKind::Closure { params, body, trailing: true, .. } = self.ast.exprs[e].kind else { return false };

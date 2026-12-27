@@ -8,72 +8,112 @@ warning[W0521]: `a` is `mut` but never changed
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Linked`, and both may not live equally long
   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:98:5
    |
+96 |     provide Alloc = Arena.new(1000)
+   |                     --------------- freed when this block ends
+97 |     var a = Linked { r }
 98 |     a.pass()
    |     ^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Linked`, and both may not live equally long
   --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:99:5
    |
+96 |     provide Alloc = Arena.new(1000)
+   |                     --------------- freed when this block ends
+...
 99 |     lent(mut a)
    |     ^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Linked`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:100:5
     |
+ 96 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
+...
 100 |     moved(Linked { r })
     |     ^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Both<Both<Linked>>`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:101:5
     |
+ 96 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
+...
 101 |     lent(mut Both { a: Both { a: Linked { r } } })
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Linked`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:103:5
     |
+ 96 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
+...
 103 |     inside(mut all)
     |     ^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Iter from items`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:104:5
     |
+ 96 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
+...
 104 |     from_items(items(r))
     |     ^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Outer`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:105:5
     |
+ 96 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
+...
 105 |     copied(Outer { r })
     |     ^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Outer`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:106:5
     |
+ 96 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
+...
 106 |     handed_out(mut Outer { r })
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Linked`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:107:5
     |
+ 96 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
+...
 107 |     joined(mut a, Linked { r: Ref.new(Ref.new(7)) })
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Shows`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:108:5
     |
+ 96 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
+...
 108 |     shown(Shows { h: a })
     |     ^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of this `provide` block in a `Locked`, where it could be read after it ends
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:117:5
@@ -99,9 +139,13 @@ error[E0520]: this puts memory of this `provide` block in a `Locked`, where it c
 error[E0520]: this puts memory of a `provide` block in a cell behind a `any App`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:120:5
     |
+115 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
+...
 120 |     hidden(mut a)
     |     ^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of this `provide` block in a `Known`, where it could be read after it ends
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:121:5
@@ -116,7 +160,7 @@ error[E0520]: this puts a view into `l` in a cell behind a `any App`, and both m
 123 |     h.a.pass()
     |     ^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
-    = if `l` lives as long as the cell, do this in a function that takes `l` as a parameter
+    = a cell may hold a view of what was there before it: make the cell too in a function that takes `l` as a parameter
 
 error[E0502]: `s` points into memory that no longer exists
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:134:13
@@ -134,23 +178,35 @@ error[E0502]: `s` points into memory that no longer exists
 error[E0520]: this puts memory of a `provide` block in a cell behind a `any App`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:162:5
     |
+160 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
+161 |     var k = Kept {}
 162 |     k.act(Linked { r })
     |     ^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Vec<any App>`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:163:5
     |
+160 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
+...
 163 |     act_all([Linked { r }])
     |     ^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Holds`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:164:5
     |
+160 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
+...
 164 |     act_in(Holds { a: Linked { r } })
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0505]: this stores a view from `x` in `self`, which the caller keeps
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:171:37
@@ -180,15 +236,22 @@ error[E0505]: this stores a view from `b` in `a`, which the caller keeps
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Adders`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:193:5
     |
+192 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
 193 |     u.give(Ref.new(7))
     |     ^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Adders`, and both may not live equally long
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:194:5
     |
+192 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
+193 |     u.give(Ref.new(7))
 194 |     u.act(Linked { r: Ref.new(Ref.new(7)) })
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 25 errors, 1 warning; `dream explain E0520` tells more

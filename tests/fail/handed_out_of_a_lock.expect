@@ -24,7 +24,7 @@ error[E0505]: this stores memory of `Alloc` in `self`, which the caller keeps
    |
 23 |         self.all.change |mut all| {
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = the signature has to say it: `from Alloc` after the type of `self`
+   = the memory is from the `Alloc` of whoever calls the service, which may end before the handler: leave `needs Alloc` out of the service and write it only here, then it is the `Alloc` that the handler is provided under
 
 error[E0519]: `push` may grow or free the memory of `all`, but it is from the `Alloc` of the handler, and the method declares `needs Alloc`, so callers expect memory from their own
   --> tests/fail/handed_out_of_a_lock.dream:24:13

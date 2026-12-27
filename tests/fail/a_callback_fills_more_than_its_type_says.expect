@@ -20,7 +20,7 @@ error[E0520]: this puts a view into `x` in a cell behind a `Ref<str>`, and both 
 24 |     f(c, x)
    |     ^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
-   = if `x` lives as long as the cell, do this in a function that takes `x` as a parameter
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `x` as a parameter
 
 error[E0520]: this puts what `x` holds in a cell behind a `Ref<str>`, and both may not live equally long
   --> tests/fail/a_callback_fills_more_than_its_type_says.dream:27:72
@@ -28,6 +28,7 @@ error[E0520]: this puts what `x` holds in a cell behind a `Ref<str>`, and both m
 27 | fn type_says_nothing(c: Ref<str> from x, x: str) { silent(c, x, |q, x| q.set(x)) }
    |                                                                        ^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = the type of the callback says it with `from`: `fn(cell: Ref<str> from line, line: str)`
 
 error[E0520]: this puts what `y` holds in a cell behind a `Ref<str>`, and both may not live equally long
   --> tests/fail/a_callback_fills_more_than_its_type_says.dream:29:80
@@ -35,6 +36,7 @@ error[E0520]: this puts what `y` holds in a cell behind a `Ref<str>`, and both m
 29 | fn another(c: Ref<str> from (x, y), x: str, y: str) { three(c, x, y, |q, x, y| q.set(y)) }
    |                                                                                ^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = the type of the callback says it with `from`: `fn(cell: Ref<str> from line, line: str)`
 
 error[E0520]: this puts what `q` holds in a cell behind a `Ref<str>`, and both may not live equally long
   --> tests/fail/a_callback_fills_more_than_its_type_says.dream:31:76
@@ -42,6 +44,7 @@ error[E0520]: this puts what `q` holds in a cell behind a `Ref<str>`, and both m
 31 | fn the_other_way(c: Ref<str> from x, x: Ref<str>) { two_cells(c, x, |q, x| x.set(q.get())) }
    |                                                                            ^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = the type of the callback says it with `from`: `fn(cell: Ref<str> from line, line: str)`
 
 error[E0520]: this puts what `x` holds in a cell behind a `Ref<str>`, and both may not live equally long
   --> tests/fail/a_callback_fills_more_than_its_type_says.dream:33:83
@@ -49,6 +52,7 @@ error[E0520]: this puts what `x` holds in a cell behind a `Ref<str>`, and both m
 33 | fn another_cell(c: Ref<str> from x, d: Ref<str> from x, x: str) { go(c, x, |q, x| d.set(x)) }
    |                                                                                   ^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = where the cell comes from is not known here: put this into it in a function that takes the cell as a parameter and is called by its name, and what a service hands out in a method of that service
 
 error[E0520]: this puts what `x` holds in a cell behind a `Ref<str>`, and both may not live equally long
   --> tests/fail/a_callback_fills_more_than_its_type_says.dream:35:50
@@ -56,6 +60,7 @@ error[E0520]: this puts what `x` holds in a cell behind a `Ref<str>`, and both m
 35 | fn what_it_owns(c: Ref<str> from x, x: String) { owner(c, x, |q, x| q.set(x)) }
    |                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
 
 error[E0520]: this puts what `x` holds in a cell behind a `Ref<str>`, and both may not live equally long
   --> tests/fail/a_callback_fills_more_than_its_type_says.dream:35:69
@@ -63,6 +68,7 @@ error[E0520]: this puts what `x` holds in a cell behind a `Ref<str>`, and both m
 35 | fn what_it_owns(c: Ref<str> from x, x: String) { owner(c, x, |q, x| q.set(x)) }
    |                                                                     ^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = the type of the callback says it with `from`: `fn(cell: Ref<str> from line, line: str)`
 
 error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
   --> tests/fail/a_callback_fills_more_than_its_type_says.dream:41:5
@@ -70,7 +76,7 @@ error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and bot
 41 |     go(c, own, |q, x| q.set(x))
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
-   = if `own` lives as long as the cell, do this in a function that takes `own` as a parameter
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
 
 error[E0520]: this puts memory of the caller's `Alloc` in a cell behind a `Ref<str>`, and both may not live equally long
   --> tests/fail/a_callback_fills_more_than_its_type_says.dream:48:21
@@ -78,12 +84,16 @@ error[E0520]: this puts memory of the caller's `Alloc` in a cell behind a `Ref<s
 48 |     go(c, x, |q, x| q.set(own))
    |                     ^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = where the cell comes from is not known here: put this into it in a function that takes the cell as a parameter and is called by its name, and what a service hands out in a method of that service
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/a_callback_fills_more_than_its_type_says.dream:53:5
    |
+52 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
 53 |     of_a_cell(c, Ref.new(2usize), |q, x| q.set(x))
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 12 errors; `dream explain E0505` tells more

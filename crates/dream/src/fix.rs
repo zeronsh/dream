@@ -7,19 +7,28 @@ use std::path::{Path, PathBuf};
 const ROUND: &str = "DREAM_FIX_ROUND";
 const MOST_ROUNDS: usize = 30;
 const MADE_OWNED: &str = "DREAM_FIX_MADE_OWNED";
+const OWNED: &str = " Owned";
 const MOST_KEPT: usize = 60_000;
 const MOST_KNOWN: usize = 2_000;
 
 #[derive(Clone, PartialEq)]
 struct Signature {
+    code: String,
     path: String,
     old: String,
     new: String,
 }
 
 impl Signature {
-    fn name(&self) -> &str {
-        self.old["fn ".len()..].split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("")
+    fn names(&self, text: &str) -> Vec<String> {
+        let named = |rest: &str| rest.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("").to_owned();
+        match self.old.strip_prefix("fn ") {
+            Some(rest) => vec![named(rest)],
+            None => item_at(text, text.find(&self.new).unwrap_or(0)).split("fn ").skip(1).map(named).filter(|n| !n.is_empty()).collect(),
+        }
+    }
+    fn may_cause(&self, d: &Diag) -> bool {
+        !self.new.contains(OWNED) || self.old.contains(OWNED) || d.code == "E0240" && d.msg.ends_with("does not implement `Owned`") && !d.notes.iter().any(|n| n.contains("Owned"))
     }
 }
 
@@ -37,8 +46,8 @@ impl MadeOwned {
         for line in text.split('\x1e') {
             match line.split('\x1f').collect::<Vec<_>>()[..] {
                 ["known", error] => _ = made.known.insert(error.into()),
-                [kind, path, old, new] => {
-                    let signature = Signature { path: path.into(), old: old.into(), new: new.into() };
+                [kind, code, path, old, new] => {
+                    let signature = Signature { code: code.into(), path: path.into(), old: old.into(), new: new.into() };
                     if kind == "changed" { &mut made.changed } else { &mut made.refused }.push(signature);
                 }
                 _ => {}
@@ -47,27 +56,31 @@ impl MadeOwned {
         made
     }
     fn text(&self) -> String {
-        let signatures = |kind: &'static str, all: &[Signature]| all.iter().map(|s| [kind, &s.path, &s.old, &s.new].join("\x1f")).collect::<Vec<_>>();
+        let signatures = |kind: &'static str, all: &[Signature]| all.iter().map(|s| [kind, &s.code, &s.path, &s.old, &s.new].join("\x1f")).collect::<Vec<_>>();
         let known = self.known.iter().map(|e| format!("known\x1f{e}"));
         known.chain(signatures("changed", &self.changed)).chain(signatures("refused", &self.refused)).collect::<Vec<_>>().join("\x1e")
     }
 }
 
-fn makes_owned(d: &Diag) -> bool {
-    d.code == "E0504" && d.fix.iter().any(|f| f.1 == "String" || f.1 == "Vec<")
+fn asks_callers(d: &Diag) -> bool {
+    d.code == "E0504" && d.fix.iter().any(|f| f.1 == "String" || f.1 == "Vec<") || d.fix.iter().any(|f| f.1.ends_with(OWNED))
 }
 
 fn signature(d: &Diag, sources: &SourceMap) -> Option<Signature> {
     let file = sources.file(sources.file_of(d.fix[0].0.lo)?);
     let at = |place: u32| (place - file.base) as usize;
-    let from = file.text[..at(d.fix[0].0.lo)].rfind("fn ")?;
+    let before = &file.text[..at(d.fix[0].0.lo)];
+    let from = before.rfind("fn ").max(before.rfind("impl"))?;
     let (mut new, mut last) = (String::new(), from);
     for (span, text) in &d.fix {
         new += &file.text[last..at(span.lo)];
         new += text;
         last = at(span.hi);
     }
-    Some(Signature { path: file.path.display().to_string(), old: file.text[from..last].into(), new })
+    let rest = file.text[last..].lines().next().filter(|_| !file.text[from..].starts_with("fn ")).unwrap_or("");
+    new += rest;
+    last += rest.len();
+    Some(Signature { code: d.code.into(), path: file.path.display().to_string(), old: file.text[from..last].into(), new })
 }
 
 fn key(d: &Diag, sources: &SourceMap) -> String {
@@ -77,10 +90,13 @@ fn key(d: &Diag, sources: &SourceMap) -> String {
 
 fn around<'a>(d: &Diag, sources: &'a SourceMap) -> &'a str {
     let Some(file) = sources.file_of(d.span.lo).map(|f| sources.file(f)) else { return "" };
-    let at = (d.span.lo - file.base) as usize;
+    item_at(&file.text, (d.span.lo - file.base) as usize)
+}
+
+fn item_at(text: &str, at: usize) -> &str {
     let starts = |line: &str| line.starts_with(|c: char| c.is_alphabetic() || c == '@');
-    let (mut from, mut to, mut here) = (0, file.text.len(), 0);
-    for line in file.text.split_inclusive('\n') {
+    let (mut from, mut to, mut here) = (0, text.len(), 0);
+    for line in text.split_inclusive('\n') {
         if starts(line) && here <= at {
             from = here;
         } else if starts(line) {
@@ -88,7 +104,7 @@ fn around<'a>(d: &Diag, sources: &'a SourceMap) -> &'a str {
         }
         here += line.len();
     }
-    &file.text[from..to]
+    &text[from..to]
 }
 
 fn calls(text: &str, name: &str) -> bool {
@@ -98,8 +114,11 @@ fn calls(text: &str, name: &str) -> bool {
 fn take_back(made: &mut MadeOwned, diags: &[Diag], sources: &SourceMap) -> Result<bool, String> {
     let new = diags.iter().filter(|d| d.is_error() && d.fix.is_empty() && !made.known.contains(&key(d, sources)));
     let texts: Vec<(&Diag, &str)> = new.map(|d| (d, around(d, sources))).collect();
-    let fits = |s: &Signature| !texts.iter().any(|(_, text)| calls(text, s.name()));
-    let (fitting, others): (Vec<_>, Vec<_>) = std::mem::take(&mut made.changed).into_iter().partition(fits);
+    let blames = |s: &Signature| {
+        let names = sources.files.iter().find(|f| f.path.display().to_string() == s.path).map_or(vec![], |f| s.names(&f.text));
+        texts.iter().find(|(d, text)| s.may_cause(d) && names.iter().any(|n| calls(text, n))).map(|t| t.0)
+    };
+    let (fitting, others): (Vec<_>, Vec<_>) = std::mem::take(&mut made.changed).into_iter().partition(|s| blames(s).is_none());
     made.changed = fitting;
     let mut some = false;
     for s in others {
@@ -107,10 +126,10 @@ fn take_back(made: &mut MadeOwned, diags: &[Diag], sources: &SourceMap) -> Resul
         let text = std::fs::read_to_string(&file.path).map_err(|e| format!("cannot read {}: {e}", s.path))?;
         if text.matches(&s.new).count() == 1 {
             write_whole(&file.path, &text.replacen(&s.new, &s.old, 1))?;
-            let why = texts.iter().find(|(_, text)| calls(text, s.name())).and_then(|(d, _)| sources.loc(d.span.lo));
+            let why = blames(&s).and_then(|d| sources.loc(d.span.lo));
             let line = text[..text.find(&s.new).unwrap_or(0)].matches('\n').count() + 1;
             let caller = why.map_or(String::new(), |l| format!("{}:{}", l.file.path.display(), l.line));
-            println!("{}:{line}: E0504 taken back, its caller at {caller} does not fit: {}", s.path, s.old.split_whitespace().collect::<Vec<_>>().join(" "));
+            println!("{}:{line}: {} taken back, its caller at {caller} does not fit: {}", s.path, s.code, s.old.split_whitespace().collect::<Vec<_>>().join(" "));
             made.refused.push(s);
             some = true;
         }
@@ -131,7 +150,7 @@ fn chosen(diags: &[Diag], sources: &SourceMap, made: &mut MadeOwned) -> Vec<Edit
         let is_taken = |f: &(Span, String)| taken.iter().any(|t| t.span == f.0 && t.text == f.1);
         let free = |s: Span| taken.iter().all(|t| s.hi < t.span.lo || t.span.hi < s.lo);
         if d.fix.iter().all(|f| free(f.0) || f.0.lo == f.0.hi && is_taken(f)) {
-            if makes_owned(d) {
+            if asks_callers(d) {
                 let Some(s) = signature(d, sources).filter(|s| !made.refused.contains(s) && made.known.len() < MOST_KNOWN && made.text().len() < MOST_KEPT) else { continue };
                 made.changed.push(s);
             }
@@ -194,7 +213,7 @@ pub fn apply(folder: &Path, compiled: bool) -> Result<(), String> {
         made.known.clear();
     }
     if edits.is_empty() {
-        for d in diags.iter_mut().filter(|d| makes_owned(d)) {
+        for d in diags.iter_mut().filter(|d| asks_callers(d)) {
             if signature(d, &sources).is_some_and(|s| made.refused.contains(&s)) {
                 d.fix.clear();
             }

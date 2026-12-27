@@ -265,6 +265,7 @@ error[E0520]: this puts what `ui` holds in a cell behind a `any Looks`, and both
 246 |     ui.el() |mut ui| { pages.look(mut ui) }
     |                        ^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = where the cell comes from is not known here: put this into it in a function that takes the cell as a parameter and is called by its name, and what a service hands out in a method of that service
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:255:5

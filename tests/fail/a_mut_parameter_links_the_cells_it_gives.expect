@@ -8,114 +8,178 @@ warning[W0521]: `m` is `mut` but never changed
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:51:5
    |
+49 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+50 |     let new = Ref.new(Ref.new(5usize))
 51 |     by_callback(mut |i| if i == 0 { old } else { new })
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:52:5
    |
+49 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 52 |     by_names(mut |i| if i == 0 { old } else { new })
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:53:5
    |
+49 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 53 |     by_a_function(mut |i| if i == 0 { old } else { new })
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:54:5
    |
+49 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 54 |     handed_on(mut |i| if i == 0 { old } else { new })
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:55:5
    |
+49 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 55 |     in_a_closure(mut |i| if i == 0 { old } else { new })
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Option<Ref<Ref<usize>>>`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:57:5
    |
+49 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 57 |     by_a_place(mut |mut a| { n += 1; a = if n == 1 { Some(old) } else { Some(new) } })
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:58:5
    |
+49 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 58 |     by_two(mut || old, mut || new)
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:65:5
    |
+62 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 65 |     by_struct(mut m)
    |     ^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:66:5
    |
+62 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 66 |     by_bound(mut m)
    |     ^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:67:5
    |
+62 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 67 |     by_trait(mut m)
    |     ^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:68:5
    |
+62 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 68 |     m.mix()
    |     ^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:69:5
    |
+62 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 69 |     by_any(mut m)
    |     ^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Pair`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:71:5
    |
+62 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 71 |     by_bound(mut p)
    |     ^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Around<Pair>`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:73:5
    |
+62 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 73 |     by_part(mut o)
    |     ^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Iter from iter<Ref<Ref<usize>>>`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:80:5
    |
+77 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 80 |     by_iter(mut l)
    |     ^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Iter from map<Range<usize>, usize, Ref<Ref<usize>>, closure in lists>`, and both may not live equally long
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:82:5
    |
+77 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+...
 82 |     by_iter(mut k)
    |     ^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0505]: one cell that a parameter gives is stored in another, and the type of a callback does not say that
   --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:89:14
@@ -149,30 +213,46 @@ error[E0505]: this stores a view from `t` in `old`, which the caller keeps
 error[E0520]: this puts memory of a `provide` block in a cell behind a `any Gives`, and both may not live equally long
    --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:105:5
     |
+102 |     provide Alloc = Arena {}
+    |                     -------- freed when this block ends
+...
 105 |     by_any(mut b)
     |     ^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<usize>>`, and both may not live equally long
    --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:106:5
     |
+102 |     provide Alloc = Arena {}
+    |                     -------- freed when this block ends
+...
 106 |     b.give(0).set(b.give(1).get())
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `any Gives`, and both may not live equally long
    --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:109:5
     |
+102 |     provide Alloc = Arena {}
+    |                     -------- freed when this block ends
+...
 109 |     by_any(mut l[0])
     |     ^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `any Gives`, and both may not live equally long
    --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:110:26
     |
+102 |     provide Alloc = Arena {}
+    |                     -------- freed when this block ends
+...
 110 |     for mut x in mut l { by_any(mut x) }
     |                          ^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and both may not live equally long
    --> tests/fail/a_mut_parameter_links_the_cells_it_gives.dream:122:5
@@ -180,6 +260,6 @@ error[E0520]: this puts a view into `own` in a cell behind a `Ref<str>`, and bot
 122 |     half_known(r, own[..])
     |     ^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
-    = if `own` lives as long as the cell, do this in a function that takes `own` as a parameter
+    = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
 
 25 errors, 1 warning; `dream explain E0520` tells more

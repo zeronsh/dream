@@ -1,127 +1,183 @@
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Two>`, and both may not live equally long
   --> tests/fail/a_cell_that_holds_two_of_different_age.dream:80:5
    |
+79 |     provide Alloc = Arena.new(1000)
+   |                     --------------- freed when this block ends
 80 |     link(Ref.new(Two { x, y: node(3) }))
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<(Ref<Node>, Ref<Node>)>`, and both may not live equally long
   --> tests/fail/a_cell_that_holds_two_of_different_age.dream:85:5
    |
+84 |     provide Alloc = Arena.new(1000)
+   |                     --------------- freed when this block ends
 85 |     link_pair(Ref.new((x, node(3))))
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Way>`, and both may not live equally long
   --> tests/fail/a_cell_that_holds_two_of_different_age.dream:90:5
    |
+89 |     provide Alloc = Arena.new(1000)
+   |                     --------------- freed when this block ends
 90 |     link_way(Ref.new(Way.From(x, node(3))))
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
   --> tests/fail/a_cell_that_holds_two_of_different_age.dream:95:5
    |
+94 |     provide Alloc = Arena.new(1000)
+   |                     --------------- freed when this block ends
 95 |     link_back(Ref.new(Node { n: 3, next: Some(x) }))
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Behind>`, and both may not live equally long
    --> tests/fail/a_cell_that_holds_two_of_different_age.dream:100:5
     |
+ 99 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
 100 |     link_deep(Ref.new(Behind { two: Ref.new(Two { x, y: node(3) }), n: 1 }))
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Holds`, and both may not live equally long
    --> tests/fail/a_cell_that_holds_two_of_different_age.dream:105:5
     |
+104 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
 105 |     link_held(Holds { two: Ref.new(Two { x, y: node(3) }) })
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Two>`, and both may not live equally long
    --> tests/fail/a_cell_that_holds_two_of_different_age.dream:110:5
     |
+109 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
 110 |     link_all([Ref.new(Two { x, y: node(3) })])
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Two>`, and both may not live equally long
    --> tests/fail/a_cell_that_holds_two_of_different_age.dream:115:5
     |
+114 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
 115 |     link(both(x))
     |     ^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Two>`, and both may not live equally long
    --> tests/fail/a_cell_that_holds_two_of_different_age.dream:120:5
     |
+119 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
 120 |     link(made(Two { x, y: node(3) }))
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Two>`, and both may not live equally long
    --> tests/fail/a_cell_that_holds_two_of_different_age.dream:125:5
     |
+124 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
 125 |     link(1u32.make(x))
     |     ^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
    --> tests/fail/a_cell_that_holds_two_of_different_age.dream:125:10
     |
+124 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
 125 |     link(1u32.make(x))
     |          ^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Two>`, and both may not live equally long
    --> tests/fail/a_cell_that_holds_two_of_different_age.dream:130:5
     |
+129 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
 130 |     given(both(x), |r| link(r))
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Two>`, and both may not live equally long
    --> tests/fail/a_cell_that_holds_two_of_different_age.dream:136:12
     |
+134 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
+135 |     let r = both(x)
 136 |     run(|| link(r))
     |            ^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Two>`, and both may not live equally long
    --> tests/fail/a_cell_that_holds_two_of_different_age.dream:142:5
     |
+140 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
+141 |     provide Links = Plain {}
 142 |     through(both(x))
     |     ^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Beside>`, and both may not live equally long
    --> tests/fail/a_cell_that_holds_two_of_different_age.dream:147:5
     |
+146 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
 147 |     fill(Ref.new(Beside { x, rows: [3usize, 4].to_vec().leak() }))
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Beside>`, and both may not live equally long
    --> tests/fail/a_cell_that_holds_two_of_different_age.dream:153:5
     |
+152 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
 153 |     fill(Ref.new(Beside { x, rows: rows[..] }))
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Shelf>`, and both may not live equally long
    --> tests/fail/a_cell_that_holds_two_of_different_age.dream:158:5
     |
+157 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
 158 |     fill_next(Ref.new(Shelf { rows: [3usize, 4].to_vec().leak(), next: Some(x) }))
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Shelf>`, and both may not live equally long
    --> tests/fail/a_cell_that_holds_two_of_different_age.dream:164:5
     |
+163 |     provide Alloc = Arena.new(1000)
+    |                     --------------- freed when this block ends
 164 |     fill_next(Ref.new(Shelf { rows: rows[..], next: Some(x) }))
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 18 errors; `dream explain E0520` tells more

@@ -25,6 +25,7 @@ error[E0520]: this puts what `self` holds in a cell behind a `Two`, and both may
 32 | impl Ties for Two { fn go(self) { tie(self) } }
    |                                   ^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = who calls `go` cannot see what it puts in a cell: write `mut self`, and keep an owned copy or what is moved in in a field of `self` that is no cell
 
 error[E0505]: this stores a view from `self` in `self`, which the caller keeps
   --> tests/fail/parts_of_one_argument_are_asked_for.dream:36:9
@@ -102,5 +103,6 @@ error[E0520]: this puts memory of a service in a cell behind a `(Ref<Node>, Ref<
 65 | fn of_a_service() needs Src { pair((Src.first(), Src.other())) }
    |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = what a service lends ends with its handler: hand it to a function that takes it as a parameter and makes the cell
 
 15 errors; `dream explain E0505` tells more

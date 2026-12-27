@@ -1,0 +1,83 @@
+error[E0520]: this puts what `s` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_and_what_goes_into_it.dream:15:28
+   |
+15 |     fn put(self, s: str) { self.c.set(s) }
+   |                            ^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = who calls `put` cannot see what it puts in a cell: write `mut self`, and keep an owned copy or what is moved in in a field of `self` that is no cell
+
+error[E0505]: this stores memory of `Alloc` in `self`, which the caller keeps
+  --> tests/fail/a_cell_and_what_goes_into_it.dream:22:9
+   |
+22 |         self.c.push(s.to_string())
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the memory is from the `Alloc` of whoever calls the service, which may end before the handler: leave `needs Alloc` out of the service and write it only here, then it is the `Alloc` that the handler is provided under
+
+error[E0520]: this puts a view into `text` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_and_what_goes_into_it.dream:31:5
+   |
+31 |     c.set(text[..])
+   |     ^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `text` as a parameter
+
+error[E0520]: this puts what `s` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_and_what_goes_into_it.dream:35:5
+   |
+35 |     c.set(s[..])
+   |     ^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
+
+error[E0520]: this puts memory of the caller's `Alloc` in a cell behind a `Ref<Ref<u64>>`, and both may not live equally long
+  --> tests/fail/a_cell_and_what_goes_into_it.dream:41:5
+   |
+41 |     Lender.cell().set(Ref.new(1u64))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = where the cell comes from is not known here: put this into it in a function that takes the cell as a parameter and is called by its name, and what a service hands out in a method of that service
+
+error[E0520]: this puts memory of a service in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_and_what_goes_into_it.dream:47:5
+   |
+47 |     c.set(Names.name())
+   |     ^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = what a service lends ends with its handler: hand it to a function that takes it as a parameter and makes the cell
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Node>`, and both may not live equally long
+  --> tests/fail/a_cell_and_what_goes_into_it.dream:56:9
+   |
+55 |         provide Alloc = Arena(4096)
+   |                         ----------- freed when this block ends
+56 |         outer.next = Some(Ref.new(Node { next: None }))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts a view into `t` in a cell behind a `Vec<Ref<Shelf>>`, and both may not live equally long
+  --> tests/fail/a_cell_and_what_goes_into_it.dream:67:5
+   |
+67 |     link([x, Ref.new(Shelf { p: t[..] })].to_vec())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `t` as a parameter
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_and_what_goes_into_it.dream:78:10
+   |
+77 |     provide Alloc = Arena(4096)
+   |                     ----------- freed when this block ends
+78 |     call(tie, Ref.new(""), "a")
+   |          ^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = where the cell comes from is not known here: put this into it in a function that takes the cell as a parameter and is called by its name, and what a service hands out in a method of that service
+
+error[E0505]: this stores a view from `s` in `v`, which the caller keeps
+  --> tests/fail/a_cell_and_what_goes_into_it.dream:87:29
+   |
+87 |     run(mut out, |s, mut v| v.push(s))
+   |                             ^^^^^^^^^
+   = the type of the callback says it with `from`: `fn(line: str, mut out: Vec<str> from line)`
+
+10 errors; `dream explain E0520` tells more
