@@ -37,7 +37,7 @@ const ALL_OWNED: Sources = {
     m
 };
 
-const PLACES: Sources = {
+pub const PLACES: Sources = {
     let (mut m, mut i) = (0, 0);
     while i <= CALLEE {
         m |= source(i, PLACE);
@@ -204,6 +204,7 @@ struct Signature<'a> {
     fails: &'a [Ty],
     ambient: Sources,
     in_callback: bool,
+    is_kept: bool,
     places: u32,
     handler: Option<Sources>,
     allocates: bool,
@@ -991,7 +992,7 @@ impl Builder<'_> {
             kept = Some(self.ambient(&h.needs, true, gives_run) & !ambient);
         }
         let hands_out = sig.needs.iter().any(|s| self.hands_out(*s));
-        let mut flow = Flow { hands_out, tells, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, places: 0, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs, from: from.iter().filter(|o| !o.is_asked()).map(|o| if handler.is_some() && o.is_given_back() { Origin { from: o.from | 1, ..*o } } else { *o }).collect() }, &sig.generics) };
+        let mut flow = Flow { hands_out, tells, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, is_kept: false, places: 0, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs, from: from.iter().filter(|o| !o.is_asked()).map(|o| if handler.is_some() && o.is_given_back() { Origin { from: o.from | 1, ..*o } } else { *o }).collect() }, &sig.generics) };
         if let Some(kept) = kept {
             let mut owns = |t: Ty| self.props.of(self.p, t) & props::O != 0;
             let into = |s: &mut Sink| s[OWNED] |= kept & REGIONS;
@@ -1027,11 +1028,14 @@ impl Builder<'_> {
         }
     }
     pub fn of_callback(&mut self, ft: &FnTy, generics: &Generics) -> Flow {
+        self.of_kept_callback(ft, generics, false)
+    }
+    pub fn of_kept_callback(&mut self, ft: &FnTy, generics: &Generics, is_kept: bool) -> Flow {
         let changed = ft.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1);
         let gives_run = self.any_holds_run([ft.ret].into_iter().chain(ft.fails.iter().copied()).chain(changed), generics);
         let ambient = self.ambient(ft.needs, true, gives_run);
         let hands_out = ft.needs.iter().any(|s| self.hands_out(*s));
-        let flow = self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient, in_callback: true, places: places_shown(ft), handler: None, allocates: false, keeps: false, services: ft.needs, from: ft.from.iter().copied().filter(|o| !o.is_asked()).collect() }, generics);
+        let flow = self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient, in_callback: true, is_kept, places: places_shown(ft), handler: None, allocates: false, keeps: false, services: ft.needs, from: ft.from.iter().copied().filter(|o| !o.is_asked()).collect() }, generics);
         let mut params = flow.params;
         for (i, sink) in params.iter_mut().enumerate() {
             let shows_captured = match Origin::of(ft.from, i as u32) {
@@ -1143,10 +1147,10 @@ impl Builder<'_> {
         let mut told = generics.bounds.iter().any(|b| crate::shared::may_reach_channels(self.p, b.trait_.def)).then(|| self.props.within(generics.bounds.clone()));
         let shapes: Vec<Shape> = sig.params.iter().map(|q| self.shape(&cx, q.1)).collect();
         let fn_types: Vec<Option<&FnTy>> = sig.params.iter().map(|q| callback_type(q.1, generics)).collect();
-        for (i, ft) in fn_types.iter().enumerate() {
-            let Some(ft) = ft else { continue };
+        let within = if sig.in_callback || generics.params.is_empty() { vec![] } else { callbacks_within(self.p, &sig.params.iter().map(|q| q.1).collect::<Vec<_>>(), sig.services, generics) };
+        for (i, ft) in fn_types.iter().enumerate().filter_map(|(i, ft)| Some((Some(i), (*ft)?))).chain(within.into_iter().map(|ft| (None, ft))) {
             let mut makes = self.shape(&cx, ft.ret).generics() | self.shape_of_all(&cx, ft.fails).generics();
-            let mut from = Need { callee: source(i, OWNED) | source(i, DEEP), ..Need::default() };
+            let mut from = Need { callee: i.map_or(0, |i| source(i, OWNED) | source(i, DEEP)), ..Need::default() };
             let named = Origin::of(ft.from, Origin::RESULT);
             let places = places_shown(ft);
             for (j, (m, t)) in ft.params.iter().enumerate() {
@@ -1406,6 +1410,15 @@ impl Builder<'_> {
             let shown = bits(sig.places as u64).fold(0, |a, i| a | source(i, PLACE)) & all;
             result = [result[OWNED], result[TOP] | shown, result[DEEP] | shown];
         }
+        if sig.is_kept {
+            let is_handed = |(i, s): &(usize, &Shape)| *i < MAX_PARAMS && (s.explicit & VIEWS != 0 || s.generics() != 0);
+            let handed = |slot: usize| shapes.iter().enumerate().filter(is_handed).fold(0, |a, (i, _)| a | source(i, slot));
+            let moved = (0..n.min(MAX_PARAMS)).filter(|i| sig.params[*i].0 == Mode::Move && shapes[*i].generics() != 0).fold(0, |a, i| a | source(i, OWNED));
+            let views = handed(TOP) | handed(DEEP);
+            for (sink, _) in [(&mut result, ret.generics()), (&mut error, failed.generics())].into_iter().filter(|x| x.1 != 0) {
+                *sink = [sink[OWNED] | moved, sink[TOP] | views, sink[DEEP] | views];
+            }
+        }
         let mut item = [0; 3];
         if let Some(t) = item_ty {
             let each = self.shape(&cx, t);
@@ -1503,7 +1516,7 @@ pub fn narrowed(sink: Sink, set: u32, in_callback: bool, grown: Sources) -> Sink
     [sink[OWNED], views(sink[TOP]), views(sink[DEEP])]
 }
 
-fn places_shown(ft: &FnTy) -> u32 {
+pub fn places_shown(ft: &FnTy) -> u32 {
     let is_address = ft.kind == FnKind::Address;
     let is_filled = |into: u32| into >= Origin::ERROR || ft.params.get(into as usize).is_some_and(|q| q.0 == Mode::Mut);
     let named = ft.from.iter().filter(|o| is_filled(o.into)).fold(0, |a, o| a | o.from);
@@ -1621,6 +1634,59 @@ fn takes_callbacks(p: &Program, t: Ty, known: usize) -> bool {
         TyKind::Any(_) | TyKind::Closure(..) | TyKind::Opaque(..) => true,
         _ => false,
     })
+}
+fn callbacks_within(p: &Program, params: &[Ty], services: &[Ty], generics: &Generics) -> Vec<&'static FnTy> {
+    let in_callback = |ft: &FnTy| ft.params.iter().map(|q| q.1).chain([ft.ret]).chain(ft.fails.iter().copied()).collect::<Vec<_>>();
+    let mut seen: FxHashSet<Ty> = FxHashSet::default();
+    let of_param = |t: Ty, g: &Generics| callback_type(t, g).map_or_else(|| vec![t], in_callback);
+    let mut next: Vec<Ty> = params.iter().flat_map(|t| of_param(*t, generics)).chain(services.iter().copied()).collect();
+    let of_methods = |next: &mut Vec<Ty>, methods: &[(Symbol, DefId)], args: Vec<Ty>| {
+        let args = [args, vec![Ty::UNIT; 64]].concat();
+        for s in methods.iter().filter_map(|(_, m)| p.fns.get(m)) {
+            next.extend(s.params.iter().flat_map(|q| of_param(q.ty, &s.generics)).map(|t| t.subst(&args)));
+            next.extend([s.ret].iter().chain(&s.fails).map(|t| t.subst(&args)));
+        }
+    };
+    let of_trait = |next: &mut Vec<Ty>, t: Ty, b: TraitRef| {
+        for b in resolve::with_supers(p, t, b) {
+            if let Some(tr) = p.traits.get(&b.def) {
+                of_methods(next, &tr.methods, std::iter::once(t).chain(b.args.iter().copied()).collect());
+            }
+        }
+    };
+    for b in &generics.bounds {
+        of_trait(&mut next, b.ty, b.trait_);
+    }
+    let mut found: Vec<&'static FnTy> = vec![];
+    let mut at = 0;
+    while let Some(t) = next.get(at).copied().filter(|_| seen.len() < MOST_PARTS) {
+        at += 1;
+        if !t.has(flags::PARAM | flags::OPAQUE | flags::ASSOC) || !seen.insert(t) {
+            continue;
+        }
+        match t.kind() {
+            TyKind::Fn(ft) => {
+                found.push(ft);
+                next.extend(in_callback(ft));
+            }
+            TyKind::Service(d, args) => {
+                if let Some(s) = p.services.get(&d) {
+                    of_methods(&mut next, &s.methods, args.to_vec());
+                }
+            }
+            TyKind::Any(ts) => {
+                for (x, _) in dream_sema::any::meets(p, ts) {
+                    of_trait(&mut next, t, x);
+                }
+            }
+            TyKind::View(x) | TyKind::Slice(x) | TyKind::MutRef(x) => next.push(x),
+            _ => parts(p, t, &mut |x| next.push(x)),
+        }
+    }
+    found
+}
+pub fn holds_a_callback(p: &Program, t: Ty) -> bool {
+    leads_to_one(p, t, &|t| matches!(t.kind(), TyKind::Fn(_)))
 }
 fn holds_hidden(p: &Program, t: Ty) -> bool {
     leads_to_one(p, t, &|t| matches!(t.kind(), TyKind::Any(_)))
@@ -1976,7 +2042,7 @@ fn behind_address(p: &Program, t: Ty) -> Option<Ty> {
         _ => None,
     }
 }
-fn named_in(t: Ty) -> Option<u64> {
+pub fn named_in(t: Ty) -> Option<u64> {
     let mut of = 0u64;
     let is_far = t.any(&mut |x| match x.kind() {
         TyKind::Param(i, _) if i < 64 => {

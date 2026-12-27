@@ -1,0 +1,47 @@
+fn made(t: str, n: u64) -> String needs Alloc { "<{t} {n}>" }
+fn list(t: str) -> Vec<String> needs Alloc { [made(t, 1), made(t, 22), made(t, 333)] }
+fn turn<T, U>(l: [T], f: fn(view T) -> U) -> Vec<U> needs Alloc {
+    var out: Vec<U> = []
+    for x in l { out.push(f(x)) }
+    out
+}
+fn once_<T, U>(l: [T], f: once fn(view T) -> U) -> U { f(l[0]) }
+trait Goes { fn go<T, U>(self, l: [T], f: fn(view T) -> U) -> U }
+impl Goes for u64 { fn go<T, U>(self, l: [T], f: fn(view T) -> U) -> U { f(l[self as usize]) } }
+
+fn item(y: str) -> str from y needs Alloc { list(y).iter().map(|b| b[..]).last() else { "" } }
+fn part(y: str) -> str from y needs Alloc {
+    let l = list(y)
+    turn(l, |b| b[1..])[2]
+}
+fn either(y: str) -> str from y needs Alloc {
+    let l = list(y)
+    turn(l, |b| if b.len > 6 { y } else { b[..] })[2]
+}
+fn kept(y: str) -> str from y needs Alloc {
+    let l = list(y)
+    var before = ""
+    l.iter().map(|b| { let o = before; before = b[..]; o }).last() else { "" }
+}
+fn listed(y: str) -> str from y needs Alloc {
+    let l = list(y)
+    var all: Vec<str> = []
+    l.iter().map(|b| { all.push(b[..]); all[0] }).last() else { "" }
+}
+fn folded(y: str) -> str from y needs Alloc {
+    let l = list(y)
+    l.iter().fold("", |a, b| if a.len > 900 { a } else { b[..] })
+}
+fn inner(y: str) -> str from y needs Alloc {
+    let l = list(y)
+    once_(l, |b| [b[..]].iter().map(|x| x).last() else { y })
+}
+fn of_a_trait(y: str) -> str from y needs Alloc {
+    let l = list(y)
+    1u64.go(l, |b| b[..])
+}
+
+fn main() needs Alloc, Out {
+    let y = "why"
+    Out.println("{item(y)}{part(y)}{either(y)}{kept(y)}{listed(y)}{folded(y)}{inner(y)}{of_a_trait(y)}")
+}

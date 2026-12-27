@@ -1,0 +1,101 @@
+error[E0504]: the result would point into `this temporary value`, which ends here
+  --> tests/fail/what_a_closure_shows_of_an_item_ends_with_the_list.dream:12:45
+   |
+12 | fn item(y: str) -> str from y needs Alloc { list(y).iter().map(|b| b[..]).last() else { "" } }
+   |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                             |
+   |                                             borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result holds memory of `Alloc`, which `from` does not list
+  --> tests/fail/what_a_closure_shows_of_an_item_ends_with_the_list.dream:15:5
+   |
+15 |     turn(l, |b| b[1..])[2]
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (y, Alloc)` after the type of the result
+   = try: fn part(y: str) -> str from (y, Alloc) needs Alloc {
+
+error[E0504]: the closure's result would keep a view of `b`, which only lives during this call of the closure
+  --> tests/fail/what_a_closure_shows_of_an_item_ends_with_the_list.dream:15:17
+   |
+15 |     turn(l, |b| b[1..])[2]
+   |                 ^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
+
+error[E0504]: the result holds memory of `Alloc`, which `from` does not list
+  --> tests/fail/what_a_closure_shows_of_an_item_ends_with_the_list.dream:19:5
+   |
+19 |     turn(l, |b| if b.len > 6 { y } else { b[..] })[2]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (y, Alloc)` after the type of the result
+   = try: fn either(y: str) -> str from (y, Alloc) needs Alloc {
+
+error[E0504]: the closure's result would keep a view of `b`, which only lives during this call of the closure
+  --> tests/fail/what_a_closure_shows_of_an_item_ends_with_the_list.dream:19:17
+   |
+19 |     turn(l, |b| if b.len > 6 { y } else { b[..] })[2]
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
+
+error[E0504]: the result would point into `l`, which ends here
+  --> tests/fail/what_a_closure_shows_of_an_item_ends_with_the_list.dream:24:5
+   |
+22 |     let l = list(y)
+   |         - local variable
+23 |     var before = ""
+24 |     l.iter().map(|b| { let o = before; before = b[..]; o }).last() else { "" }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |     |
+   |     borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `l`, which ends here
+  --> tests/fail/what_a_closure_shows_of_an_item_ends_with_the_list.dream:29:5
+   |
+27 |     let l = list(y)
+   |         - local variable
+28 |     var all: Vec<str> = []
+29 |     l.iter().map(|b| { all.push(b[..]); all[0] }).last() else { "" }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |     |
+   |     borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `l`, which ends here
+  --> tests/fail/what_a_closure_shows_of_an_item_ends_with_the_list.dream:33:5
+   |
+32 |     let l = list(y)
+   |         - local variable
+33 |     l.iter().fold("", |a, b| if a.len > 900 { a } else { b[..] })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |     |
+   |     borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result holds memory of `Alloc`, which `from` does not list
+  --> tests/fail/what_a_closure_shows_of_an_item_ends_with_the_list.dream:37:5
+   |
+37 |     once_(l, |b| [b[..]].iter().map(|x| x).last() else { y })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (y, Alloc)` after the type of the result
+   = try: fn inner(y: str) -> str from (y, Alloc) needs Alloc {
+
+error[E0504]: the closure's result would keep a view of `b`, which only lives during this call of the closure
+  --> tests/fail/what_a_closure_shows_of_an_item_ends_with_the_list.dream:37:18
+   |
+37 |     once_(l, |b| [b[..]].iter().map(|x| x).last() else { y })
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
+
+error[E0504]: the result would point into `l`, which ends here
+  --> tests/fail/what_a_closure_shows_of_an_item_ends_with_the_list.dream:41:5
+   |
+40 |     let l = list(y)
+   |         - local variable
+41 |     1u64.go(l, |b| b[..])
+   |     ^^^^^^^^^^^^^^^^^^^^^
+   |             |
+   |             borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+11 errors; `dream explain E0504` tells more

@@ -1,0 +1,53 @@
+use std.alloc.Heap
+
+fn made(t: str, n: u64) -> String needs Alloc { "<{t} {n}>" }
+fn list(t: str) -> Vec<String> needs Alloc { [made(t, 1), made(t, 22), made(t, 333)] }
+fn pick(a: String, y: str) -> str from y { if a.len > 5 { y } else { "short" } }
+fn turn<T, U>(l: [T], f: fn(view T) -> U) -> Vec<U> needs Alloc {
+    var out: Vec<U> = []
+    for x in l { out.push(f(x)) }
+    out
+}
+fn once_<T, U>(l: [T], f: once fn(view T) -> U) -> U { f(l[0]) }
+fn yields<T, U>(l: [T], f: fn(view T) -> U) -> Iter<U> { for x in l { yield f(x) } }
+
+struct Holder<T> { l: Vec<T> }
+impl<T> Holder<T> {
+    fn each<U>(self, f: fn(view T) -> U) -> Vec<U> needs Alloc {
+        var out: Vec<U> = []
+        for x in self.l { out.push(f(x)) }
+        out
+    }
+}
+
+fn last_of(y: str) -> str from y needs Alloc { list(y).iter().map(|b| pick(b, y)).last() else { "" } }
+fn turned(y: str) -> str from y needs Alloc {
+    let l = list(y)
+    turn(l, |b| if b.len > 6 { y } else { "few" })[2]
+}
+fn folded(y: str) -> str from y needs Alloc {
+    let l = list(y)
+    l.iter().map(|b| if b.len > 900 { "" } else { y }).fold("", |a, x| x)
+}
+fn held(y: str) -> str from y needs Alloc {
+    let h = Holder { l: list(y) }
+    h.each(|b| match b.len { 0 => "none", _ => y })[1]
+}
+
+fn main() needs Alloc, Out {
+    provide Alloc = Heap {}
+    let own = made("a", 5)
+    let word = own[1..]
+    let a = {
+        let l = list("one")
+        once_(l, |b| if b.len > 3 { word } else { "none" })
+    }
+    let b = yields(list("two"), |b| (b.len, word)).last() else { (0, "") }
+    let c = {
+        let l = list("three")
+        l.iter().filter(|b| b.len > 8).map(|b| word).next() else { "nothing" }
+    }
+    let again = list("zzzzz")
+    Out.println("{last_of(own)} {turned(own)} {folded(own)} {held(own)}")
+    Out.println("{a} {b.0} {b.1} {c} {again.len}")
+}

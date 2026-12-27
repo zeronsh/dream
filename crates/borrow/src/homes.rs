@@ -1,5 +1,5 @@
 use crate::check::{Checker, Operand};
-use crate::flow::{self, Builder, Flow, Flows};
+use crate::flow::{self, Builder, DEEP, Flow, Flows, OWNED, PLACE, Sources, TOP, source};
 use crate::props;
 use crate::sets::Set;
 use crate::state::{Cell, Val};
@@ -272,6 +272,64 @@ impl<'a> Checker<'a> {
             return None;
         }
         Some(sig.params.iter().zip(&self.pending[first..]).filter(|(q, _)| is_callback(q)).map(|(_, op)| *op).collect())
+    }
+
+    pub fn all_that_can_be_in_it(&mut self, (callee, sig, contract): (Callee, Option<&FnSig>, &Flow), asked: Ty, actual: Ty, first: usize) -> Option<Sources> {
+        const UNSURE: u32 = props::GENERIC | props::REFS | props::CHANNELS | props::SHARED | props::RAW | props::COPIED_OWNERS;
+        let sig = sig.filter(|s| matches!(callee, Callee::Fn { .. } | Callee::Trait { .. }) && s.params.len() <= flow::MAX_PARAMS)?;
+        let named = flow::named_in(asked).filter(|n| *n != 0)?;
+        if self.props(actual) & UNSURE != 0 || !self.is_plain_around_generics(asked, sig) {
+            return None;
+        }
+        let is_type = |i: usize| sig.generics.params.get(i).is_some_and(|q| matches!(q.kind, GenericKind::Type));
+        let says = |t: Ty| flow::named_in(t).is_none_or(|n| n & named != 0);
+        let is_bound = sig.generics.bounds.iter().any(|b| says(b.ty) || b.trait_.args.iter().any(|t| says(*t)));
+        if is_bound || !flow::bits(named).all(is_type) || sig.needs.iter().any(|t| says(*t)) {
+            return None;
+        }
+        let through = |t: Ty| {
+            says(t) || t.any(&mut |x| match x.kind() {
+                TyKind::Param(i, _) => match sig.generics.params.get(i as usize).map(|q| q.kind) {
+                    Some(GenericKind::Implicit(b)) => says(b),
+                    _ => false,
+                },
+                TyKind::Assoc { .. } | TyKind::Any(_) | TyKind::Opaque(..) => true,
+                _ => false,
+            })
+        };
+        let mut all = !flow::sources_of(!0);
+        for (i, q) in sig.params.iter().enumerate() {
+            let Some(ft) = flow::callback_type(q.ty, &sig.generics) else {
+                if through(q.ty) && flow::holds_a_callback(self.p, q.ty) {
+                    return None;
+                }
+                all |= if through(q.ty) { flow::sources_of(1 << i) } else { 0 };
+                continue;
+            };
+            if ft.params.iter().any(|q| q.0 == Mode::Mut && through(q.1)) || ft.params.iter().map(|q| q.1).chain([ft.ret]).chain(ft.fails.iter().copied()).any(|t| flow::holds_a_callback(self.p, t)) {
+                return None;
+            }
+            if !through(ft.ret) && !ft.fails.iter().any(|t| through(*t)) {
+                continue;
+            }
+            let op = *self.pending.get(first + i)?;
+            let cb = contract.callbacks.get(i)?.as_ref()?;
+            let shown = [cb.body.result, cb.body.error].iter().fold(0, |a, s| a | s[TOP] | s[DEEP]);
+            let is_lent = |(i, a): (usize, &flow::Argument)| (OWNED..=PLACE).any(|slot| (slot == PLACE || a.explicit >> slot & 1 != 0) && shown & source(i, slot) != 0);
+            if cb.params.iter().enumerate().any(is_lent) || !self.is_known_value(op.expr) || flow::places_shown(ft) != 0 || !ft.params.iter().all(|q| self.is_plain_around_generics(q.1, sig)) {
+                return None;
+            }
+            all |= flow::sources_of(1 << i);
+        }
+        Some(all)
+    }
+    fn is_known_value(&self, given: ExprId) -> bool {
+        let t = self.called_type(given);
+        self.closure_in(given).is_some() || matches!(t.kind(), TyKind::Fn(_)) || matches!(t.kind(), TyKind::Closure(d, ..) if d == self.def)
+    }
+    fn is_plain_around_generics(&mut self, t: Ty, sig: &FnSig) -> bool {
+        let is_closed = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Assoc { .. } | TyKind::Any(_) | TyKind::Opaque(..) | TyKind::Fn(_) | TyKind::Closure(..) | TyKind::MutRef(_)));
+        !is_closed(t) && self.props(t.subst(&vec![Ty::UNIT; sig.generics.params.len()])) & (props::V0 | props::V1) == 0
     }
 
     pub fn knows_nothing_of_it(&self, callee: Callee, sig: Option<&FnSig>, at: usize, mode: Mode) -> bool {

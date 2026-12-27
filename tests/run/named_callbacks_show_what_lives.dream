@@ -1,0 +1,33 @@
+struct Keeps<T, U> { g: move fn(view T) -> U }
+
+fn first<T, U>(l: [T], f: fn(view T) -> U) -> U { f(l[0]) }
+fn all<U>(l: [str], f: fn(str) -> U) -> Vec<U> needs Alloc {
+    var out: Vec<U> = []
+    for x in l { out.push(f(x)) }
+    out
+}
+fn in_turn<U>(move it: Iter<str>, f: fn(str) -> U) -> Iter<U> { for x in it { yield f(x) } }
+fn of_its_own<T: Clone, U>(l: [T], f: fn(view T) -> U) -> U needs Alloc {
+    let x = l[0].clone()
+    f(x)
+}
+fn down<T, U>(l: [T], n: usize, f: fn(view T) -> U) -> U { if n == 0 { f(l[0]) } else { down(l, n - 1, f) } }
+fn kept<T, U>(l: [T], w: Keeps<T, U>) -> U { (w.g)(l[0]) }
+fn hands_on(l: [str], f: fn(str) -> str) -> str needs Alloc { all(l, f)[0] }
+
+fn of(y: str) -> str from y needs Alloc {
+    let l: Vec<String> = ["{y}!", "{y}?"]
+    let c = |b: view String| if b.len > 3 { y } else { "short" }
+    let r = first(l, c)
+    if r == "short" { r } else { of_its_own(l, c) }
+}
+
+fn main() needs Alloc, Out {
+    let words = ["one", "two"]
+    let made: Vec<String> = ["three {3}", "four {4}"]
+    let whole = |s: str| s
+    let tail = |s: view String| s[1..]
+    Out.println("{all(words, whole)[1]} {first(made, tail)} {down(made, 2, tail)} {hands_on(words, |s| s[1..])}")
+    for x in in_turn(words.iter(), whole) { Out.print("{x} ") }
+    Out.println("{kept(made, Keeps { g: move |s| s[..3] })} {of("a")} {of("long")}")
+}

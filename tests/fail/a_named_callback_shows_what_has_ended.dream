@@ -1,0 +1,68 @@
+use std.alloc.Heap
+
+struct Keeps<T, U> { g: move fn(view T) -> U }
+struct Says<T, U> { g: move fn(x: view T) -> U from x }
+
+fn first<T, U>(l: [T], f: fn(view T) -> U) -> U { f(l[0]) }
+fn of_its_own<T: Clone, U>(l: [T], f: fn(view T) -> U) -> U needs Alloc {
+    let x = l[0].clone()
+    f(x)
+}
+fn passed_on<T, U>(l: [T], f: fn(view T) -> U) -> U { first(l, f) }
+fn in_turn<U>(l: [String], f: fn(str) -> U) -> Iter<U> { for x in l { yield f(x) } }
+fn kept<T, U>(l: [T], w: Keeps<T, U>) -> U { (w.g)(l[0]) }
+fn said<T, U>(l: [T], w: Says<T, U>) -> U { (w.g)(l[0]) }
+fn listed<T, U>(l: [T], w: [move fn(view T) -> U]) -> U { w[0](l[0]) }
+fn made<T, U>(l: [T], f: fn() -> Keeps<T, U>) -> U { let k = f(); (k.g)(l[0]) }
+fn texts(n: u64) -> Vec<String> needs Alloc { ["a {n}", "b {n}"] }
+
+fn ends<T: Clone, U>(l: [T], w: Keeps<T, U>) -> U needs Alloc {
+    let x = l[0].clone()
+    (w.g)(x)
+}
+fn hands_on(l: [String], f: fn(view String) -> str) -> str needs Alloc { of_its_own(l, f) }
+fn shows(b: view String) -> str { b[..] }
+
+fn main() needs Alloc, Out {
+    provide Alloc = Heap {}
+    let c = |b: view String| b[..]
+    let part = move |b: view String| if b.len > 1 { b[1..] } else { "" }
+    let s = |b: str| b
+    let a = {
+        let l = texts(1)
+        first(l, c)
+    }
+    let b = {
+        let l = texts(2)
+        of_its_own(l, part)
+    }
+    let d = {
+        let l = texts(3)
+        passed_on(l, c)
+    }
+    let e = {
+        let l = texts(4)
+        in_turn(l, s).last() else { "" }
+    }
+    let f = {
+        let l = texts(5)
+        kept(l, Keeps { g: move |b| b[..] })
+    }
+    let g = {
+        let l = texts(6)
+        said(l, Says { g: move |b| b[..] })
+    }
+    let h = {
+        let l = texts(7)
+        listed(l, [move |b| b[..]])
+    }
+    let i = {
+        let l = texts(8)
+        made(l, || Keeps { g: move |b: view String| b[..] })
+    }
+    let j = {
+        let l = texts(9)
+        first(l, shows)
+    }
+    Out.println("{a}{b}{d}{e}{f}{g}{h}{i}{j}")
+}

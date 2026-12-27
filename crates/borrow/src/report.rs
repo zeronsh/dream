@@ -994,11 +994,18 @@ impl<'a> Checker<'a> {
         self.report(d.note(KEEPS_CAPTURED));
     }
     pub fn report_wide_callback(&mut self, given: ExprId, into: u32, sources: u32) {
+        let d = self.wide_callback(given, into, sources);
+        self.report(d.note(TYPE_OF_CALLBACK));
+    }
+    pub fn report_lent_callback(&mut self, given: ExprId, into: u32, sources: u32) {
+        let d = self.wide_callback(given, into, sources);
+        self.report(d.note("return an owned copy (`.clone()`, `.to_string()`); where the function that calls it lends nothing of its own, the type there can also say so: `fn(x: T) -> U from x`"));
+    }
+    fn wide_callback(&mut self, given: ExprId, into: u32, sources: u32) -> Diag {
         let nth = |i: usize| ["first", "second", "third", "fourth", "fifth", "sixth"].get(i).map_or(format!("argument {}", i + 1), |n| format!("{n} argument"));
         let from = flow::bits(sources as u64).map(|i| format!("its {}", nth(i))).collect::<Vec<_>>().join(" and ");
         let (code, what) = if into == Origin::RESULT { ("E0504", "return".to_string()) } else if into == Origin::ERROR { ("E0504", "fail with".to_string()) } else { ("E0505", format!("store in its {}", nth(into as usize))) };
-        let d = Diag::error(code, self.span(given), format!("this callback may {what} a view of {from}, which the type it is used as does not say"));
-        self.report(d.note(TYPE_OF_CALLBACK));
+        Diag::error(code, self.span(given), format!("this callback may {what} a view of {from}, which the type it is used as does not say"))
     }
     fn clause(&self, sources: u32) -> String {
         let names: Vec<String> = self.b.params.iter().take(Origin::MOST).enumerate().filter(|(i, _)| sources >> i & 1 != 0).map(|(_, l)| self.b.locals[*l].name.to_string()).chain((sources & Origin::ALLOC != 0).then(|| "Alloc".into())).collect();

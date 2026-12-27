@@ -1,0 +1,124 @@
+error[E0504]: the result would point into `x`, which ends here
+  --> tests/fail/a_named_callback_shows_what_has_ended.dream:21:5
+   |
+19 | fn ends<T: Clone, U>(l: [T], w: Keeps<T, U>) -> U needs Alloc {
+   |                   - write `U: Owned` here
+20 |     let x = l[0].clone()
+   |         - local variable
+21 |     (w.g)(x)
+   |     ^^^^^^^^
+   |           |
+   |           borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+   = a `U` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn ends<T: Clone, U: Owned>(l: [T], w: Keeps<T, U>) -> U needs Alloc {
+
+error[E0504]: this callback may return a view of its first argument, which the type it is used as does not say
+  --> tests/fail/a_named_callback_shows_what_has_ended.dream:23:88
+   |
+23 | fn hands_on(l: [String], f: fn(view String) -> str) -> str needs Alloc { of_its_own(l, f) }
+   |                                                                                        ^
+   = return an owned copy (`.clone()`, `.to_string()`); where the function that calls it lends nothing of its own, the type there can also say so: `fn(x: T) -> U from x`
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_named_callback_shows_what_has_ended.dream:33:9
+   |
+33 |         first(l, c)
+   |         ^^^^^^^^^^^
+   |         |     |
+   |         |     this value points into `l` since here
+   |         `l` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_named_callback_shows_what_has_ended.dream:37:9
+   |
+37 |         of_its_own(l, part)
+   |         ^^^^^^^^^^^^^^^^^^^
+   |         |          |
+   |         |          this value points into `l` since here
+   |         `l` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: this callback may return a view of its first argument, which the type it is used as does not say
+  --> tests/fail/a_named_callback_shows_what_has_ended.dream:37:23
+   |
+37 |         of_its_own(l, part)
+   |                       ^^^^
+   = return an owned copy (`.clone()`, `.to_string()`); where the function that calls it lends nothing of its own, the type there can also say so: `fn(x: T) -> U from x`
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_named_callback_shows_what_has_ended.dream:41:9
+   |
+41 |         passed_on(l, c)
+   |         ^^^^^^^^^^^^^^^
+   |         |         |
+   |         |         this value points into `l` since here
+   |         `l` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: this callback may return a view of its first argument, which the type it is used as does not say
+  --> tests/fail/a_named_callback_shows_what_has_ended.dream:41:22
+   |
+41 |         passed_on(l, c)
+   |                      ^
+   = return an owned copy (`.clone()`, `.to_string()`); where the function that calls it lends nothing of its own, the type there can also say so: `fn(x: T) -> U from x`
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_named_callback_shows_what_has_ended.dream:45:9
+   |
+45 |         in_turn(l, s).last() else { "" }
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |       |
+   |         |       this value points into `l` since here
+   |         `l` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_named_callback_shows_what_has_ended.dream:49:9
+   |
+49 |         kept(l, Keeps { g: move |b| b[..] })
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |    |
+   |         |    this value points into `l` since here
+   |         `l` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_named_callback_shows_what_has_ended.dream:53:9
+   |
+53 |         said(l, Says { g: move |b| b[..] })
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |    |
+   |         |    this value points into `l` since here
+   |         `l` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_named_callback_shows_what_has_ended.dream:57:9
+   |
+57 |         listed(l, [move |b| b[..]])
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |      |
+   |         |      this value points into `l` since here
+   |         `l` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_named_callback_shows_what_has_ended.dream:61:9
+   |
+61 |         made(l, || Keeps { g: move |b: view String| b[..] })
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |    |
+   |         |    this value points into `l` since here
+   |         `l` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the closure's result would keep a view of `this value`, which only lives during this call of the closure
+  --> tests/fail/a_named_callback_shows_what_has_ended.dream:65:18
+   |
+65 |         first(l, shows)
+   |                  ^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
+
+13 errors; `dream explain E0504` tells more
