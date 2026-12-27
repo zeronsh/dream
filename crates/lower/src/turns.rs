@@ -1205,7 +1205,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !is_arena && (self.cx.p.is_std(def) || is_loop && self.gives_back_what_came_in(e)) {
             return None;
         }
-        let when = match self.looking_ahead(|s| s.runs_quietly(e))? {
+        let when = match self.runs_quietly(e)? {
             When::Apart if !is_loop => return None,
             _ if !is_arena && !is_loop => return None,
             _ if !is_arena => When::Apart,
@@ -1223,7 +1223,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return false;
         }
         let mut out = Paths { asked: Asked::Keeps, ..Paths::default() };
-        self.looking_ahead(|s| cx.paths_at(s.body(), e, false, s, &mut out));
+        cx.paths_at(self.body(), e, false, self, &mut out);
         cx.keeps_by_hand(def) || out.does || out.calls.into_iter().any(|c| cx.is_so(Question::Does(Asked::Keeps, c)))
     }
     fn gives_back_what_came_in(&mut self, e: ExprId) -> bool {
@@ -1342,7 +1342,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return false;
         }
         let mut out = Paths { asked: Asked::Lends, ..Paths::default() };
-        self.looking_ahead(|s| cx.paths_at(s.body(), e, false, s, &mut out));
+        cx.paths_at(self.body(), e, false, self, &mut out);
         out.does || out.calls.into_iter().any(|c| cx.is_so(Question::Does(Asked::Lends, c))) || cx.called_by_others().iter().any(|d| cx.is_so(Question::Does(Asked::Lends, (*d, None))))
     }
 }
