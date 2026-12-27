@@ -7,6 +7,7 @@ mod bits;
 mod bounds;
 mod checks;
 mod dxil;
+pub mod dense;
 mod ends;
 mod brief;
 mod capped;

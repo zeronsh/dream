@@ -32,7 +32,7 @@ fn a_page_and_a_program_agree_on_what_they_call() {
         assert!(types.contains(&format!("  {line}\n")), "{line}\n{types}");
     }
     let loader = std::fs::read_to_string(dir.join("page.js")).unwrap();
-    assert!(loader.starts_with("import * as page0 from \"./page.js\"\n") && loader.contains("new URL(\"./page.wasm\", import.meta.url)"));
+    assert!(loader.starts_with("import*as page0 from\"./page.js\"\n") && loader.contains("new URL(\"./page.wasm\",import.meta.url)"), "{loader}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

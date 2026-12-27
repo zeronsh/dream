@@ -167,7 +167,7 @@ const gpu = d => {
   const facts_at = i => d.bytes(d.see().u32[i + 2], 14)
   const FILTERS = ["nearest", "linear", "linear"], samplers = []
   const KINDS = [undefined, "depth", "uint"]
-  const READERS = [[16, " near: sampler;", "non-filtering"], [17, " even: sampler;", "filtering"], [SHADED, " shaded: sampler_comparison;", "comparison"]]
+  const READERS = [[16, "near:sampler;", "non-filtering"], [17, "even:sampler;", "filtering"], [SHADED, "shaded:sampler_comparison;", "comparison"]]
   const code_of = i => {
     const { u32 } = d.see()
     return d.text(u32[i], u32[i + 1])

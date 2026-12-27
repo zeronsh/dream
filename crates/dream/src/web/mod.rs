@@ -1,3 +1,4 @@
+mod dense;
 mod glue;
 mod loader;
 mod server;

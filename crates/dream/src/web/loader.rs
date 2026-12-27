@@ -1,3 +1,4 @@
+use super::dense;
 use super::glue::Glue;
 use dream_cpu::{CpuName, Feature};
 use std::collections::BTreeSet;
@@ -114,9 +115,9 @@ pub fn write(name: &str, asked: &BTreeSet<&str>, glue: &Glue, cpu: CpuName, is_d
     }
     let end = END.replace("PIECES", &names.join(", ")).replace("./NAME.wasm", &format!("./{name}.wasm"));
     let functions = glue.functions();
-    let dense = |text: String| if is_dense { text.lines().map(str::trim_start).filter(|l| !l.is_empty()).map(|l| format!("{l}\n")).collect() } else { text };
-    let own = dense(shaken(&pieces, &[&functions, &end], asked));
-    [&glue.import_lines()[..], &own, "\n", &functions, "\n", &check_of_the_engine(name, cpu), &dense(end)].concat()
+    let own = shaken(&pieces, &[&functions, &end], asked);
+    let whole = [&glue.import_lines()[..], &own, "\n", &functions, "\n", &check_of_the_engine(name, cpu), &end].concat();
+    if is_dense { dense::write(&whole) } else { whole }
 }
 
 #[cfg(test)]
@@ -149,6 +150,6 @@ mod tests {
         assert!(small.contains("async gpu_open") && small.contains("const play = "));
         let drawing = of(&["gpu_open", "gpu_drawing", "gpu_write"], false);
         assert!(["const checked", "const step_of_pipeline", "const write_part", "          step_of_pipeline("].iter().all(|kept| drawing.contains(kept)));
-        assert!(dense.len() + 1000 < small.len() && dense.contains("\nconst play = "));
+        assert!(dense.len() * 4 < small.len() * 3 && dense.contains("async gpu_open("), "{} {}", dense.len(), small.len());
     }
 }

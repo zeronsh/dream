@@ -188,7 +188,7 @@ fn shape(name: str, code: [u8])
     needs Out
 {
     let text = str.from_utf8_prefix(code)
-    let (ifs, loops, own) = (text.split("if ").count() - 1, text.split("loop").count() - 1, text.split("fn ").count() - 1)
+    let (ifs, loops, own) = (text.split("if(").count() - 1, text.split("loop").count() - 1, text.split("fn ").count() - 1)
     Out.println("{name}: {ifs} if, {loops} loop, {own} fn, {(text.len + 99) / 100} hundred letters")
 }
 
