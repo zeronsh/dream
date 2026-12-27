@@ -1,0 +1,204 @@
+warning[W0521]: `y` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:23:23
+   |
+23 | fn asked<T: Text>(mut y: Vec<T>, mut c: Vec<str>) needs Alloc {}
+   |                       ^
+   = a plain parameter `y` lets callers keep using it
+
+warning[W0521]: `c` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:23:38
+   |
+23 | fn asked<T: Text>(mut y: Vec<T>, mut c: Vec<str>) needs Alloc {}
+   |                                      ^
+   = a plain parameter `c` lets callers keep using it
+
+warning[W0521]: `y` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:24:24
+   |
+24 | fn filled<T: Fill>(mut y: Vec<T>, mut c: Vec<str>) needs Alloc {}
+   |                        ^
+   = a plain parameter `y` lets callers keep using it
+
+warning[W0521]: `c` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:24:39
+   |
+24 | fn filled<T: Fill>(mut y: Vec<T>, mut c: Vec<str>) needs Alloc {}
+   |                                       ^
+   = a plain parameter `c` lets callers keep using it
+
+warning[W0521]: `y` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:25:16
+   |
+25 | fn same<T>(mut y: Vec<T>, mut c: Vec<T>) needs Alloc {}
+   |                ^
+   = a plain parameter `y` lets callers keep using it
+
+warning[W0521]: `c` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:25:31
+   |
+25 | fn same<T>(mut y: Vec<T>, mut c: Vec<T>) needs Alloc {}
+   |                               ^
+   = a plain parameter `c` lets callers keep using it
+
+warning[W0521]: `y` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:26:21
+   |
+26 | fn inside<T, U>(mut y: Vec<Pair<T, U>>, mut c: Vec<U>) needs Alloc {}
+   |                     ^
+   = a plain parameter `y` lets callers keep using it
+
+warning[W0521]: `c` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:26:45
+   |
+26 | fn inside<T, U>(mut y: Vec<Pair<T, U>>, mut c: Vec<U>) needs Alloc {}
+   |                                             ^
+   = a plain parameter `c` lets callers keep using it
+
+warning[W0521]: `y` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:27:21
+   |
+27 | fn mapped<T, U>(mut y: Vec<T>, mut c: Vec<U>, f: fn(T) -> U) needs Alloc {}
+   |                     ^
+   = a plain parameter `y` lets callers keep using it
+
+warning[W0521]: `c` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:27:36
+   |
+27 | fn mapped<T, U>(mut y: Vec<T>, mut c: Vec<U>, f: fn(T) -> U) needs Alloc {}
+   |                                    ^
+   = a plain parameter `c` lets callers keep using it
+
+warning[W0521]: `y` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:28:21
+   |
+28 | fn handed<T, U>(mut y: Vec<T>, mut c: Vec<U>, f: fn(T, mut Vec<U>)) needs Alloc {}
+   |                     ^
+   = a plain parameter `y` lets callers keep using it
+
+warning[W0521]: `c` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:28:36
+   |
+28 | fn handed<T, U>(mut y: Vec<T>, mut c: Vec<U>, f: fn(T, mut Vec<U>)) needs Alloc {}
+   |                                    ^
+   = a plain parameter `c` lets callers keep using it
+
+warning[W0521]: `y` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:29:20
+   |
+29 | fn named<T, U>(mut y: Named<T>, mut c: Pair<U, str>) needs Alloc {}
+   |                    ^
+   = a plain parameter `y` lets callers keep using it
+
+warning[W0521]: `c` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:29:37
+   |
+29 | fn named<T, U>(mut y: Named<T>, mut c: Pair<U, str>) needs Alloc {}
+   |                                     ^
+   = a plain parameter `c` lets callers keep using it
+
+warning[W0521]: `y` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:30:19
+   |
+30 | fn kept<T, U>(mut y: Vec<T>, mut c: Vec<any Text>, mut d: Vec<U>) needs Alloc {}
+   |                   ^
+   = a plain parameter `y` lets callers keep using it
+
+warning[W0521]: `c` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:30:34
+   |
+30 | fn kept<T, U>(mut y: Vec<T>, mut c: Vec<any Text>, mut d: Vec<U>) needs Alloc {}
+   |                                  ^
+   = a plain parameter `c` lets callers keep using it
+
+warning[W0521]: `d` is `mut` but never changed
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:30:56
+   |
+30 | fn kept<T, U>(mut y: Vec<T>, mut c: Vec<any Text>, mut d: Vec<U>) needs Alloc {}
+   |                                                        ^
+   = a plain parameter `d` lets callers keep using it
+
+error[E0505]: this stores a view from `e` in `c`, which the caller keeps
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:34:5
+   |
+32 | fn by_text<T: Text + Copy>(e: T, mut y: Vec<T>, mut c: Vec<str>) needs Alloc {
+   |            -------------- add `+ Owned` here
+33 |     y.push(e)
+34 |     asked(mut y, mut c)
+   |     ^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from e` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn by_text<T: Text + Copy>(e: T, mut y: Vec<T>, mut c: Vec<str> from (e, Alloc)) needs Alloc {
+
+error[E0505]: this stores a view from `e` in `c`, which the caller keeps
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:39:5
+   |
+37 | fn by_fill<T: Fill + Copy>(e: T, mut y: Vec<T>, mut c: Vec<str>) needs Alloc {
+   |            -------------- add `+ Owned` here
+38 |     y.push(e)
+39 |     filled(mut y, mut c)
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from e` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn by_fill<T: Fill + Copy>(e: T, mut y: Vec<T>, mut c: Vec<str> from (e, Alloc)) needs Alloc {
+
+error[E0505]: this stores a view from `c` in `y`, which the caller keeps
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:44:5
+   |
+44 |     same(mut y, mut c)
+   |     ^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from c` after the type of `y`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn by_type(e: str, mut y: Vec<str> from (e, c), mut c: Vec<str>) needs Alloc {
+
+error[E0505]: this stores a view from `a` in `c`, which the caller keeps
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:49:5
+   |
+47 | fn by_part<T: Copy, U: Copy>(a: T, e: U, mut y: Vec<Pair<T, U>>, mut c: Vec<U>) needs Alloc {
+   |            ------- add `+ Owned` here
+48 |     y.push(Pair { a: a, b: [e] })
+49 |     inside(mut y, mut c)
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = no `from` in the signature allows it: store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn by_part<T: Copy + Owned, U: Copy>(a: T, e: U, mut y: Vec<Pair<T, U>>, mut c: Vec<U>) needs Alloc {
+
+error[E0505]: this stores a view from `e` in `c`, which the caller keeps
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:54:5
+   |
+54 |     mapped(mut y, mut c, |x| x)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from e` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn by_callback(e: str, mut y: Vec<str> from e, mut c: Vec<str> from (e, y)) needs Alloc {
+
+error[E0505]: this stores a view from `e` in `c`, which the caller keeps
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:59:5
+   |
+59 |     handed(mut y, mut c, |x, mut to| to.push(x))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from e` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn by_list(e: str, mut y: Vec<str> from e, mut c: Vec<str> from (e, y)) needs Alloc {
+
+error[E0505]: this stores memory of `Alloc` in `y`, which the caller keeps
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:64:5
+   |
+64 |     named(mut y, mut c)
+   |     ^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (e, Alloc)` after the type of `y`
+   = try: fn by_name<T, U>(e: str, mut y: Named<T> from (e, Alloc), mut c: Pair<U, str>) needs Alloc {
+
+error[E0505]: this stores a view from `y` in `c`, which the caller keeps
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:68:5
+   |
+68 |     c.push(y[0].text())
+   |     ^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from y` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn put_over<T: Text>(mut y: Vec<T>, mut c: Vec<str> from y) needs Alloc {
+
+error[E0505]: this stores a view from `x` in `c`, which the caller keeps
+  --> tests/fail/two_lists_where_one_may_get_what_the_other_holds.dream:72:19
+   |
+72 |     y[0].walk(|x| c.push(x))
+   |                   ^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+9 errors, 17 warnings; `dream explain E0505` tells more

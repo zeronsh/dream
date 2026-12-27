@@ -1,0 +1,75 @@
+trait Walk {
+    fn walk(self, f: fn(str))
+}
+
+trait Text {
+    fn text(self) -> str from self
+}
+
+trait Fill {
+    fn fill(self, mut texts: Vec<str>) needs Alloc
+}
+
+struct Pair<T, U> {
+    a: T
+    b: Vec<U>
+}
+
+struct Named<T> {
+    all: Vec<T>
+    name: str
+}
+
+fn asked<T: Text>(mut y: Vec<T>, mut c: Vec<str>) needs Alloc {}
+fn filled<T: Fill>(mut y: Vec<T>, mut c: Vec<str>) needs Alloc {}
+fn same<T>(mut y: Vec<T>, mut c: Vec<T>) needs Alloc {}
+fn inside<T, U>(mut y: Vec<Pair<T, U>>, mut c: Vec<U>) needs Alloc {}
+fn mapped<T, U>(mut y: Vec<T>, mut c: Vec<U>, f: fn(T) -> U) needs Alloc {}
+fn handed<T, U>(mut y: Vec<T>, mut c: Vec<U>, f: fn(T, mut Vec<U>)) needs Alloc {}
+fn named<T, U>(mut y: Named<T>, mut c: Pair<U, str>) needs Alloc {}
+fn kept<T, U>(mut y: Vec<T>, mut c: Vec<any Text>, mut d: Vec<U>) needs Alloc {}
+
+fn by_text<T: Text + Copy>(e: T, mut y: Vec<T>, mut c: Vec<str>) needs Alloc {
+    y.push(e)
+    asked(mut y, mut c)
+}
+
+fn by_fill<T: Fill + Copy>(e: T, mut y: Vec<T>, mut c: Vec<str>) needs Alloc {
+    y.push(e)
+    filled(mut y, mut c)
+}
+
+fn by_type(e: str, mut y: Vec<str> from e, mut c: Vec<str>) needs Alloc {
+    y.push(e)
+    same(mut y, mut c)
+}
+
+fn by_part<T: Copy, U: Copy>(a: T, e: U, mut y: Vec<Pair<T, U>>, mut c: Vec<U>) needs Alloc {
+    y.push(Pair { a: a, b: [e] })
+    inside(mut y, mut c)
+}
+
+fn by_callback(e: str, mut y: Vec<str> from e, mut c: Vec<str>) needs Alloc {
+    y.push(e)
+    mapped(mut y, mut c, |x| x)
+}
+
+fn by_list(e: str, mut y: Vec<str> from e, mut c: Vec<str>) needs Alloc {
+    y.push(e)
+    handed(mut y, mut c, |x, mut to| to.push(x))
+}
+
+fn by_name<T, U>(e: str, mut y: Named<T> from e, mut c: Pair<U, str>) needs Alloc {
+    y.name = e
+    named(mut y, mut c)
+}
+
+fn put_over<T: Text>(mut y: Vec<T>, mut c: Vec<str>) needs Alloc {
+    c.push(y[0].text())
+}
+
+fn walk_over<T: Walk, U>(mut y: Vec<T>, mut c: Vec<str>, mut d: Vec<U>) needs Alloc {
+    y[0].walk(|x| c.push(x))
+}
+
+fn main() {}

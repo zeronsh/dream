@@ -386,6 +386,63 @@ impl Builder<'_> {
         }
         out
     }
+    fn never_becomes(&mut self, given: Ty, into: Ty, (sealed, taking): (u64, u64), hidden: &[Ty]) -> bool {
+        let mut unused = vec![];
+        let [from, to] = [given, into].map(|t| self.named_in_its_parts(t, &mut unused));
+        let (Some(from), Some(to)) = (from, to) else { return false };
+        let all = |of: &[u64]| of.iter().fold(0, |a, x| a | x);
+        let (made_of, wanted) = (all(&from), all(&to));
+        (made_of | wanted) & !sealed == 0 && wanted & taking == 0 && from.iter().all(|x| x & !wanted != 0 || *x == 0 && to.iter().all(|t| *t != 0)) && hidden.iter().all(|h| self.leaves_alone(*h, wanted))
+    }
+    fn takes_in_by_bounds(&mut self, g: &Generics) -> u64 {
+        let own = g.params.iter().take(64).position(|q| q.name == sym::SELF_TYPE).map_or(0, |i| 1 << i);
+        let mut all = own;
+        for b in &g.bounds {
+            let traits = resolve::with_supers(self.p, b.ty, b.trait_);
+            let takes = traits.iter().any(|t| {
+                let Some(x) = self.p.traits.get(&t.def) else { return true };
+                x.methods.iter().any(|(_, m)| self.p.fns.get(m).is_none_or(|sig| sig.params.iter().skip(sig.has_self as usize).any(|q| self.props.of(self.p, q.ty) & props::SLOTS != 0)))
+            });
+            all |= if takes { named_in(b.ty).unwrap_or(u64::MAX) } else { 0 };
+        }
+        all
+    }
+    fn leaves_alone(&mut self, hidden: Ty, wanted: u64) -> bool {
+        if named_in(hidden).is_some_and(|of| of & wanted == 0) {
+            return true;
+        }
+        let TyKind::Fn(ft) = hidden.kind() else { return false };
+        ft.params.iter().map(|q| q.1).chain([ft.ret]).chain(ft.fails.iter().copied()).all(|t| {
+            let mut unused = vec![];
+            let named = self.named_in_its_parts(t, &mut unused);
+            unused.is_empty() && named.is_some_and(|named| named.iter().all(|x| *x != 0 && x & !wanted == 0))
+        })
+    }
+    fn named_in_its_parts(&mut self, t: Ty, hidden: &mut Vec<Ty>) -> Option<Vec<u64>> {
+        let (mut all, mut named, mut next) = (vec![t], vec![], 0);
+        while let Some(t) = all.get(next).copied() {
+            next += 1;
+            if matches!(t.kind(), TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Assoc { .. }) || next > MOST_PARTS {
+                return None;
+            }
+            if self.props.of(self.p, t) & props::SLOTS == 0 {
+                continue;
+            }
+            named.push(named_in(t)?);
+            let mut add = |x: Ty| {
+                if !all.contains(&x) {
+                    all.push(x);
+                }
+            };
+            match t.kind() {
+                TyKind::Any(_) | TyKind::Fn(_) => hidden.push(t),
+                TyKind::Ptr(x) if props::is_of_c(self.p, x) => return None,
+                TyKind::Slice(x) | TyKind::View(x) | TyKind::MutRef(x) | TyKind::Ptr(x) => add(x),
+                _ => parts(self.p, t, &mut add),
+            }
+        }
+        Some(named)
+    }
     fn never_taken_apart(&mut self, cx: &Context, g: &Generics) -> u64 {
         let plain = (0..g.params.len().min(64)).filter(|i| matches!(g.params[*i].kind, GenericKind::Type)).fold(0, |a, i| a | 1 << i);
         g.bounds.iter().fold(plain, |a, b| if resolve::with_supers(self.p, b.ty, b.trait_).iter().any(|t| self.gives_memory(cx, &Bound { ty: b.ty, trait_: *t })) { a & !self.shape(cx, b.ty).generics() } else { a })
@@ -1172,6 +1229,13 @@ impl Builder<'_> {
             let is_said = |i: &usize| sig.params.get(*i).is_some_and(|q| q.0 == Mode::Read) || shapes[*i].generics() & !s.generics() == 0;
             bits(unnamed as u64).filter(is_said).fold(0, |a, i| a | source(i, OWNED) | source(i, DEEP))
         };
+        let mut out_of_sight = vec![];
+        let is_seen = sealed_in != 0 && sig.params.iter().all(|q| self.named_in_its_parts(q.1, &mut out_of_sight).is_some());
+        let taking = if is_seen { self.takes_in_by_bounds(generics) } else { 0 };
+        let of_others: Vec<Sources> = (0..n).map(|i| match sig.params[i].0 {
+            Mode::Mut if is_seen => (0..n).filter(|j| *j != i && self.never_becomes(sig.params[*j].1, sig.params[i].1, (sealed_in, taking), &out_of_sight)).fold(0, |a, j| a | source(j, OWNED) | source(j, TOP) | source(j, DEEP)),
+            _ => 0,
+        }).collect();
         let mut made = Made::default();
         let is_only_called = |i: &usize| sig.params[*i].0 != Mode::Move && fn_types[*i].is_some_and(|ft| ft.kind != FnKind::Owned);
         let captured = (0..n).filter(is_only_called).fold(0, |a, i| a | source(i, TOP));
@@ -1189,11 +1253,11 @@ impl Builder<'_> {
         let unsaid = if sig.in_callback || sig.keeps || sig.from.is_empty() { 0 } else { ALLOC };
         let sink = |s: &Shape, own: Option<usize>, unable: [Sources; 3], shares: bool| -> Sink {
             let explicit = |slot: usize| match own {
-                Some(i) if slot == OWNED && s.top != 0 => source(i, OWNED) | handed_over & !said_by_type(s),
+                Some(i) if slot == OWNED && s.top != 0 => source(i, OWNED) | handed_over & !said_by_type(s) & !of_others[i],
                 _ if s.explicit >> slot & 1 == 0 => 0,
                 None if slot == OWNED => all & REGIONS & !opaque & !if shares { 0 } else { kept_by_owner },
                 None => all & !unable[slot],
-                Some(i) if slot == OWNED => source(i, OWNED) | handed_over & !said_by_type(s),
+                Some(i) if slot == OWNED => source(i, OWNED) | handed_over & !said_by_type(s) & !of_others[i],
                 Some(i) => handed_in & !unsaid | (TOP..=DEEP).filter(|o| s.explicit >> o & 1 != 0).fold(0, |a, o| a | source(i, o)),
             };
             let gather = |set: u64, slots: &[usize]| bits(set).filter_map(|g| generic.get(g)).fold(0, |a, k| slots.iter().fold(a, |a, s| a | k[*s]));
@@ -1879,6 +1943,18 @@ fn behind_address(p: &Program, t: Ty) -> Option<Ty> {
         TyKind::Adt(d, args) if p.lang.items.get(&sym::KEEPS_TYPE) == Some(&d) => Some(args[0]),
         _ => None,
     }
+}
+fn named_in(t: Ty) -> Option<u64> {
+    let mut of = 0u64;
+    let is_far = t.any(&mut |x| match x.kind() {
+        TyKind::Param(i, _) if i < 64 => {
+            of |= 1 << i;
+            false
+        }
+        TyKind::Param(..) => true,
+        _ => false,
+    });
+    (!is_far).then_some(of)
 }
 pub fn parts(p: &Program, t: Ty, f: &mut dyn FnMut(Ty)) {
     if let Some(x) = behind_address(p, t) {

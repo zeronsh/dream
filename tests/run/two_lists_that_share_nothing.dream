@@ -1,0 +1,95 @@
+trait Named {
+    fn name(self) -> str from self
+}
+
+struct Task {
+    id: usize
+    title: String
+}
+
+impl Named for Task {
+    fn name(self) -> str from self { self.title }
+}
+
+struct Pool<J, R> {
+    waiting: Vec<J>
+    done: Vec<R>
+}
+
+fn forget<T, U>(mut waiting: Vec<T>, mut done: Vec<U>, most: usize) needs Alloc {
+    while waiting.len() > most {
+        waiting.pop()
+    }
+    while done.len() > most {
+        done.pop()
+    }
+}
+
+fn add_all<T: Copy, U>(jobs: [T], mut waiting: Vec<T>, mut done: Vec<U>) needs Alloc {
+    for job in jobs {
+        waiting.push(job)
+        forget(mut waiting, mut done, 2)
+    }
+}
+
+fn add<T, U>(move job: T, mut waiting: Vec<T>, mut done: Vec<U>) needs Alloc {
+    waiting.push(move job)
+    forget(mut waiting, mut done, 2)
+}
+
+fn note<T: Copy, U>(key: u64, value: T, mut seen: Map<u64, T>, mut done: Vec<U>) needs Alloc {
+    seen.insert(key, value)
+    trim(mut seen, mut done)
+    trim(mut seen, mut done)
+}
+
+fn trim<T, U>(mut seen: Map<u64, T>, mut done: Vec<U>) {
+    if seen.len() > 2 {
+        seen.clear()
+        done.clear()
+    }
+}
+
+fn turn<J: Copy, R>(job: J, mut pool: Pool<J, R>, make: fn(J) -> R) needs Alloc {
+    pool.waiting.push(job)
+    forget(mut pool.waiting, mut pool.done, 3)
+    pool.done.push(make(job))
+}
+
+fn longest<T: Named, U>(mut all: Vec<T>, mut other: Vec<U>) -> usize {
+    var most = 0usize
+    for x in all {
+        most = most.max(x.name().len())
+    }
+    other.clear()
+    all.clear()
+    most
+}
+
+fn main() needs Alloc, Out {
+    var done: Vec<usize> = [7]
+    var waiting: Vec<str> = []
+    {
+        let text = "one two three".to_string()
+        var words: Vec<str> = []
+        add_all(text.split(" ").collect(), mut words, mut done)
+        Out.println(words.join(" "))
+    }
+    add_all(["a", "b", "c"], mut waiting, mut done)
+    Out.println("{waiting.len()} {waiting[0]} {done.len()}")
+    var tasks: Vec<Task> = []
+    for i in 0..4 {
+        add(Task { id: i, title: "task {i}".to_string() }, mut tasks, mut waiting)
+    }
+    Out.println("{tasks[0].id} {longest(mut tasks, mut waiting)} {waiting.len()}")
+    var seen: Map<u64, str> = Map.new()
+    for i in 0..4 {
+        note(i, "x", mut seen, mut done)
+    }
+    Out.println("{seen.len()} {done.len()}")
+    var pool: Pool<str, usize> = Pool { waiting: [], done: [] }
+    for w in ["ab", "c", "def"] {
+        turn(w, mut pool, |x| x.len())
+    }
+    Out.println("{pool.waiting.join("-")} {pool.done[2]}")
+}
