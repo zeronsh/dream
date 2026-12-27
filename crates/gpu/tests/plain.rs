@@ -1,5 +1,5 @@
 mod common;
-use common::functions;
+use common::{functions, strict};
 use common::slices::{Said, generate, plainly, two_places};
 use common::{Programs, Engine, Way, can_run, elements_fill_words, plain, run_on, singled, tamed};
 use dream_interp::diff::{Campaign, check_native};
@@ -392,4 +392,19 @@ fn walks_through_trees_tell_what_is_defined() {
     let (ran, failed) = failures("trees", COUNT, 60, &|seed| functions::plainly_of(&common::trees::generate(seed)).map(|got| got.is_some()));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     assert!(ran > 0);
+}
+
+#[test]
+fn the_strict_card_settles_special_constants() {
+    const TOLD: u32 = 71 | 4 << 16;
+    let code = [&[0x0723_0203, 0x1_0600, 0, 9, 0][..], &[TOLD, 5, 1, 0], &[TOLD, 6, 1, 3], &[TOLD, 7, 1, 4], &[3 << 16 | 48, 1, 5], &[3 << 16 | 49, 1, 6], &[4 << 16 | 50, 2, 7, 11]].concat();
+    let ops = |given: &[(u32, u32)]| {
+        let now = strict::settled(&code, given).unwrap();
+        [now[17] & 0xffff, now[20] & 0xffff, now[23] & 0xffff, now[26]]
+    };
+    assert_eq!(ops(&[]), [41, 42, 43, 11]);
+    assert_eq!(ops(&[(0, 0), (3, 1), (4, 12)]), [42, 41, 43, 12]);
+    let mut twice = code.clone();
+    twice[12] = 0;
+    assert!(strict::settled(&twice, &[]).unwrap_err().contains("have the number 0"));
 }
