@@ -1936,6 +1936,7 @@ fn wait_for_operation(at: ptr<Operation>, stop: fn())
         if is_cancelled() && !asked {
             asked = true
             stop()
+            continue
         }
         park()
     }

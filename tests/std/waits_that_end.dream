@@ -1,0 +1,138 @@
+@trusted
+
+use std.address.Address
+use std.alloc.SharedArena
+use std.cores.Cores
+use std.intrinsics.on_windows
+use std.net.{Net, OsNet}
+use std.os.{Fs, IoError, OsEnv, OsFs, temporary_folder}
+use std.process.{OsProc, Proc}
+use std.signal.{OsSignals, Signals}
+use std.task.{Channel, TaskIo}
+use std.time.{millis, seconds}
+
+fn ends<E>(what: str, wait: once fn() fails E)
+    needs Io
+{
+    let start = Io.now()
+    let _ = try Io.race(|| { let _ = try wait() }, || Io.sleep(millis(20))?)
+    if Io.now().since(start) > seconds(10) { panic("{what} went on after it was cancelled") }
+}
+
+fn silent() -> Vec<str>
+    needs Alloc
+{
+    if on_windows() { ["ping", "-n", "30", "127.0.0.1"] } else { ["sleep", "30"] }
+}
+
+fn waits_of_tasks()
+    needs Io, Alloc
+    fails IoError
+{
+    ends("sleep", || Io.sleep(seconds(60))?)
+    let empty: Channel<u32> = Channel.new(1)
+    ends("a channel that is empty", || { empty.receive()? })
+    let full: Channel<u32> = Channel.new(1)
+    full.send(1) else {}
+    ends("a channel that is full", || full.send(2)?)
+}
+
+fn waits_of_the_net()
+    needs Io, Net, Proc, Env, Alloc
+    fails IoError
+{
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    ends("accept", || { let s = Net.accept(listener)?; Net.close(move s) })
+    let near = Net.connect(Net.listens_at(listener)?)?
+    defer Net.close(move near)
+    let far = Net.accept(listener)?
+    defer Net.close(move far)
+    ends("read", || { var room = [0u8; 9]; Net.read(near, mut room)? })
+    ends("write", || { let much = [7u8; 100000]; loop { Net.write_all(near, much)? } })
+    let path = "{temporary_folder()}/dream-waits-{Proc.id()}"
+    let named = Net.listen_at(path)?
+    defer Net.unlisten(move named)
+    ends("accept at a path", || { let s = Net.accept(named)?; Net.close(move s) })
+    let post = Net.bind(Address.local(0))?
+    defer Net.unbind(move post)
+    ends("receive", || { var room = [0u8; 9]; Net.receive(post, mut room)? })
+}
+
+fn waits_for_children()
+    needs Io, Proc, Fs, Env, Alloc
+    fails IoError
+{
+    let child = Proc.start(silent(), input: Piped, out: Piped)?
+    var room = [0u8; 65536]
+    ends("the output of a child", || loop { if Fs.read(child.out(), mut room)? == 0 { break } })
+    ends("the input of a child", || {
+        let much = [7u8; 100000];
+        loop { Fs.write_all(child.input(), much)? }
+    })
+    Proc.stop(move child, millis(0))
+    var other = Proc.start(silent(), out: Nothing)?
+    ends("the end of a child", || { Proc.wait_within(mut other, seconds(60))? })
+    Proc.stop(move other, millis(0))
+    let shown = Proc.start_on_screen(silent())?
+    ends("the screen of a child", || loop { if Proc.read_screen(shown, mut room)? == 0 { break } })
+    Proc.stop(move shown, millis(0))
+}
+
+fn waits_for_locks()
+    needs Io, Proc, Fs, Env, Alloc
+    fails IoError
+{
+    let path = "{temporary_folder()}/dream-waits-{Proc.id()}.lock"
+    let one = Fs.open(path, CreateNew)?
+    defer Fs.close(move one)
+    let other = Fs.open(path, ReadWrite)?
+    defer Fs.close(move other)
+    Fs.lock(one)?
+    ends("a lock on a file", || Fs.lock(other)?)
+    Fs.unlock(one)?
+    Fs.remove(path)?
+}
+
+fn every_wait()
+    needs Io, Net, Proc, Fs, Env, Alloc
+    fails IoError
+{
+    waits_of_tasks()?
+    waits_of_the_net()?
+    waits_for_children()?
+    waits_for_locks()?
+}
+
+test "every wait of one thread ends when it is cancelled" {
+    provide Env = OsEnv {}
+    provide Fs = OsFs {}
+    provide Proc = OsProc {}
+    provide Io = TaskIo.new()
+    provide Net = OsNet {}
+    every_wait()?
+}
+
+test "every wait on several cores ends when it is cancelled" {
+    provide Alloc = SharedArena {}
+    provide Env = OsEnv {}
+    provide Fs = OsFs {}
+    provide Proc = OsProc {}
+    for alone in [true, false] {
+        provide Io = Cores.new(if alone { 1 } else { 3 })
+        provide Net = OsNet {}
+        every_wait()?
+    }
+}
+
+test "a wait for a signal ends when it is cancelled" {
+    provide Signals = OsSignals {}
+    let watched = Signals.watch([Interrupt, Terminate])?
+    defer Signals.unwatch(move watched)
+    {
+        provide Io = TaskIo.new()
+        ends("a signal", || { Signals.next(watched)? })
+    }
+    provide Io = Cores.new(3)
+    ends("a signal on several cores", || { Signals.next(watched)? })
+}
