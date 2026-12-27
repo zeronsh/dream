@@ -266,7 +266,7 @@ fn away_from_others() -> Listener
     Net.listen(Address.new(own, 0)) catch { _ => Net.listen(Address.local(0))? }
 }
 
-fn closing(seed: u64, acceptors: usize, rounds: usize)
+fn closing(seed: u64, acceptors: usize, rounds: usize, is_cut_off: bool)
     needs Net, Io, Proc, Clock, shared Alloc
     fails IoError, Cancelled
 {
@@ -290,14 +290,15 @@ fn closing(seed: u64, acceptors: usize, rounds: usize)
         })
         Net.unlisten(move listener)
         if got is Err(_) { panic("WRONG round {turn} of a listener that closes failed") }
-        let late = try Io.within(seconds(60), || asks(to, 1)?)
+        let most = if is_cut_off { millis(20) } else { seconds(20) }
+        let late = try Io.within(most, || asks(to, 1)?)
         if late is Ok(Some(true)) { panic("WRONG a closed listener answered") }
-        if late is Ok(None) { panic("WRONG a closed listener lets others wait") }
+        if late is Ok(None) && !is_cut_off { panic("WRONG a closed listener lets others wait") }
         Io.sleep(millis(acceptors as i64))?
     }
 }
 
-fn full(seed: u64, clients: usize, millis_of_crowd: usize) -> usize
+fn full(seed: u64, clients: usize, millis_of_crowd: usize, is_cut_off: bool) -> usize
     needs Net, Io, shared Alloc
     fails IoError, Cancelled
 {
@@ -327,7 +328,12 @@ fn full(seed: u64, clients: usize, millis_of_crowd: usize) -> usize
         let _ = Io.race(
             serve,
             || Io.each((0..20usize).iter(), 2, |k| {
-                while !((try asks(to, k as u8)) catch { _ => false }) { Io.sleep(millis(1))? }
+                let ask = || (try asks(to, k as u8)) catch { _ => false }
+                loop {
+                    let got = if is_cut_off { Io.within(seconds(1), ask)? } else { Some(ask()) }
+                    if got is Some(true) { break }
+                    Io.sleep(millis(1))?
+                }
             })?
         )?
     })?
@@ -384,6 +390,7 @@ fn main(args: [str])
 {
     let n = |i: usize| args[i].to_usize().unwrap()
     let (kind, seed, cores, tasks, count) = (args[1], n(2) as u64, max(n(3), 1), n(4), n(5))
+    let is_cut_off = args[6] == "stays"
     let before = open_files()
     var said = 0usize
     {
@@ -395,8 +402,8 @@ fn main(args: [str])
         match kind {
             "moved" => moved(seed, tasks, count)?
             "beside" => beside(seed, tasks, count)?
-            "closing" => closing(seed, tasks, count)?
-            "full" => said = full(seed, tasks, count)?
+            "closing" => closing(seed, tasks, count, is_cut_off)?
+            "full" => said = full(seed, tasks, count, is_cut_off)?
             _ => said = busy(seed, tasks, count, millis(300))?.as_millis() as usize
         }
     }

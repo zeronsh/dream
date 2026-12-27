@@ -1,5 +1,7 @@
 import concurrent.futures, os, pathlib, random, resource, shutil, signal, subprocess, sys, tempfile, threading, time
 
+from connections import closed_sockets_are_cut_off
+
 HERE = pathlib.Path(__file__).resolve().parent / "crowded"
 LONGEST = float(os.environ.get("LONGEST") or 60)
 KINDS = (os.environ.get("KINDS") or "moved,beside,closing,full,busy").split(",")
@@ -38,7 +40,7 @@ def feed(run, seed):
         pass
 
 
-def ran(program, mode, seed):
+def ran(program, mode, seed, leaving):
     r = random.Random(seed)
     kind, cores, handles = r.choice(KINDS), r.choice([1, 1, 2, 3, 4, 8, 24]), None
     if kind == "moved":
@@ -54,6 +56,7 @@ def ran(program, mode, seed):
         words = [r.choice([3, 12, 40]), r.randrange(1, cores + 1) if cores < 8 else r.choice([1, 2, 3])]
     words = [kind, seed, cores, *words]
     name = f"{mode} {' '.join(map(str, words))}" + (f" with {handles} handles" if handles else "")
+    words.append(leaving)
     limits = (lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (handles, handles))) if handles else None
     run = subprocess.Popen([program, *map(str, words)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=limits)
     start = time.time()
@@ -93,6 +96,9 @@ def main():
     modes = (os.environ.get("MODES") or "-O,--small,--debug").split(",")
     jobs, count = int(os.environ.get("JOBS") or 4), int(os.environ.get("PROGRAMS") or 1 << 60)
     right, wrong, slowest = 0, 0, (0, "")
+    leaving = "stays" if closed_sockets_are_cut_off() else "leaves"
+    if leaving == "stays":
+        print("SKIPPED: crowded.py, whether a listener that is closed refuses at once, and whether each of 20 connections after a crowd is answered at its first try: this machine drops what no open socket sends (a rule of its packet filter does), so nobody hears a refusal, and a port that is used again finds the old connection", flush=True)
     crowd = pathlib.Path("/proc/sys/net/netfilter/nf_conntrack_count")
     most = pathlib.Path("/proc/sys/net/netfilter/nf_conntrack_max")
 
@@ -109,7 +115,7 @@ def main():
             while len(waiting) < jobs and time.time() < until and at < seed + count:
                 while not has_room():
                     time.sleep(1)
-                waiting.add(pool.submit(ran, programs[modes[at % len(modes)]], modes[at % len(modes)], at))
+                waiting.add(pool.submit(ran, programs[modes[at % len(modes)]], modes[at % len(modes)], at, leaving))
                 at += 1
             done, waiting = concurrent.futures.wait(waiting, return_when=concurrent.futures.FIRST_COMPLETED)
             for x in done:
