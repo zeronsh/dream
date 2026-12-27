@@ -16,7 +16,7 @@ import leaves
 KEEP = pathlib.Path(tempfile.gettempdir()) / "dreamfuzz-unnamed"
 TESTS = 10
 REPAIRS = 30
-DAMAGE = re.compile(r"panic|fatal|expected |given back before|a second time")
+DAMAGE = re.compile(r"panic|fatal|expected |given back before|given back already|did not make it|wrong place|a second time")
 GUARD = "@trusted\n\nuse std.alloc.Heap\nuse std.intrinsics.ptr_set\nuse std.rt.panic\n\n" + re.sub(r"^(const|struct)", r"pub \1", kept.GUARD.strip(), flags=re.M).replace("        self.heap.free(", "        ptr_set(p, 0xDD, size)\n        self.heap.free(") + "\n"
 
 PRELUDE = """use std.alloc.{Arena, Heap}
