@@ -158,6 +158,8 @@ fn dream(folder: &Path, args: &[&str]) -> Command {
     command
 }
 
+const OLD_ENOUGH_TO_TRUST_ITS_TIME: Duration = Duration::from_millis(30);
+
 fn project(name: &str, text: &str) -> PathBuf {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("progress").join(name);
     let _ = std::fs::remove_dir_all(&folder);
@@ -202,6 +204,10 @@ fn after_a_word<'a>(line: &'a str, word: &str) -> Option<(usize, usize, &'a str)
 #[test]
 fn a_quick_build_says_only_what_it_made() {
     let folder = project("quick", SMALL);
+    let saved = std::fs::metadata(folder.join("main.dream")).unwrap().modified().unwrap();
+    while saved.elapsed().is_ok_and(|age| age < OLD_ENOUGH_TO_TRUST_ITS_TIME) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     assert!(dream(&folder, &["check", "main.dream"]).output().unwrap().status.success());
     let built = on_a_terminal(&mut dream(&folder, &["build", "main.dream", "-o", "app"]), 80, false, |_, _| None);
     let left = built.left();
