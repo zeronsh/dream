@@ -2640,7 +2640,8 @@ fn fresh_stack(f: ptr<Floor>, kind: usize, size: usize) -> usize
     ensures result != 0 && lasting(block_at(result), 256)
 {
     let texts = 2 * (f.peek().scratch + sys.guard_bytes())
-    let stride = texts + size
+    let page = sys.guard_bytes()
+    let stride = texts + (size + page - 1 & ~(page - 1))
     let fresh = fresh_of(f, kind)
     let turn = addr_of(f.place().hoard_turn)
     take_turn(turn)
