@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::io::{IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Mutex;
+use std::sync::{Mutex, TryLockError};
 
 const MOST_SHOWN: usize = 100;
 const MOST_SHOWN_BRIEFLY: usize = 25;
@@ -98,9 +98,22 @@ pub fn release() -> bool {
     failed
 }
 
-static STATE: Mutex<State> = Mutex::new(State { style: Style::Text, color: false, hidden: 0, fixable: 0, errors: 0, warnings: 0, first_error: None, internal: false, std: None, std_is_used: false, std_fails: false, shown: String::new(), of_others: BTreeSet::new(), left: NotChecked { items: 0, files: 0 } });
+const FRESH: State = State { style: Style::Text, color: false, hidden: 0, fixable: 0, errors: 0, warnings: 0, first_error: None, internal: false, std: None, std_is_used: false, std_fails: false, shown: String::new(), of_others: BTreeSet::new(), left: NotChecked { items: 0, files: 0 } };
+static STATE: Mutex<State> = Mutex::new(FRESH);
+static STATE_OF_A_CRASH: Mutex<State> = Mutex::new(FRESH);
+const TRIES_OF_A_CRASH: u32 = 100;
 
 fn state() -> std::sync::MutexGuard<'static, State> {
+    if std::thread::panicking() {
+        for _ in 0..TRIES_OF_A_CRASH {
+            match STATE.try_lock() {
+                Ok(s) => return s,
+                Err(TryLockError::Poisoned(e)) => return e.into_inner(),
+                Err(TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(1)),
+            }
+        }
+        return STATE_OF_A_CRASH.lock().unwrap_or_else(|e| e.into_inner());
+    }
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -372,6 +385,23 @@ mod tests {
         assert_eq!(first, ["main.dream:1", "main.dream:5", "other.dream:1", "other.dream:5", "std/a.dream:1", "std/a.dream:5", "std/z.dream:1", "std/z.dream:5"]);
         assert_eq!(told([2, 3, 1, 0]), first);
         assert_eq!(told([1, 2, 0, 3]), first);
+    }
+
+    #[test]
+    fn a_crash_while_an_error_is_written_is_told() {
+        struct Told(std::sync::mpsc::Sender<bool>);
+        impl Drop for Told {
+            fn drop(&mut self) {
+                let _ = self.0.send(state().internal);
+            }
+        }
+        let (told, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _held = state();
+            let _told = Told(told);
+            panic!("while an error is written");
+        });
+        assert_eq!(answer.recv_timeout(std::time::Duration::from_secs(20)), Ok(false));
     }
 
     #[test]

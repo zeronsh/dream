@@ -1,0 +1,20 @@
+error[E0502]: the collection changes while a `for` loop is running over it
+  --> tests/fail/an_item_that_the_next_turn_reads.dream:11:49
+   |
+11 |     let t = l.iter().fold("", |a, b| { for x in parts(a) { if x.len > 1 { return x.trim() } }; "{b:>9}" })
+   |                                                 ^^^^^^^^                         - the collection points into `x` since here
+   |                                                 |
+   |                                                 the loop reads it here before every iteration
+   = loop over an index range instead, collect the changes and apply them after the loop, or `break` right after the change
+
+error[E0504]: the closure's result would point into `x`, which ends here
+  --> tests/fail/an_item_that_the_next_turn_reads.dream:11:82
+   |
+11 |     let t = l.iter().fold("", |a, b| { for x in parts(a) { if x.len > 1 { return x.trim() } }; "{b:>9}" })
+   |                                            -                                     ^^^^^^^^
+   |                                            |                                     |
+   |                                            |                                     borrowed here
+   |                                            local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+2 errors; `dream explain E0502` tells more

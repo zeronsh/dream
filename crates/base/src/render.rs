@@ -386,6 +386,7 @@ impl Diag {
 
         let own = self.labels.iter().find(|l| l.0 == self.span).map_or("", |l| &l.1);
         let mut places: Vec<Place> = place(sources, self.span, true, own).into_iter().collect();
+        let has_a_place = !places.is_empty();
         places.extend(self.labels.iter().filter(|l| l.0 != self.span).filter_map(|l| place(sources, l.0, false, &l.1)));
         let gutter = places.iter().map(|p| p.line.to_string().len()).max().unwrap_or(1);
         let pad = " ".repeat(gutter);
@@ -396,7 +397,7 @@ impl Diag {
             let mut here: Vec<Place> = vec![];
             (here, places) = places.into_iter().partition(|p| p.file == file);
             let head = &here[0];
-            let at = position(f, within(f, if shown.is_empty() { self.span } else { self.labels.iter().find(|l| sources.file_of(l.0.lo) == Some(file)).map_or(self.span, |l| l.0) }).0);
+            let at = position(f, within(f, if shown.is_empty() && has_a_place { self.span } else { self.labels.iter().find(|l| !l.0.is_none() && sources.file_of(l.0.lo) == Some(file)).map_or(self.span, |l| l.0) }).0);
             debug_assert_eq!(at.0, head.line);
             shown.push(file);
             let _ = writeln!(o, "{pad}{frame}-->{off} {}:{}:{}\n{pad} {frame}|{off}", f.path.display(), at.0, at.1);
@@ -471,6 +472,13 @@ mod tests {
             d.render(&sm, false),
             "error[E0001]: bad\n --> a.dream:5:10\n  |\n2 |     let x = 1\n  |         --- born here\n...\n5 |     g(x, y)\n  |     -    ^ this one\n  |     |\n  |     called\n  = think\n  = try: g(z)\n"
         );
+    }
+
+    #[test]
+    fn an_error_without_a_place_stands_where_its_label_is() {
+        let sm = sources("fn f() {\n    g(x)\n}\n");
+        let d = Diag::error("E0001", Span::NONE, "bad").label(span(&sm, "g"), "called");
+        assert_eq!(d.render(&sm, false), "error[E0001]: bad\n --> a.dream:2:5\n  |\n2 |     g(x)\n  |     - called\n");
     }
 
     #[test]

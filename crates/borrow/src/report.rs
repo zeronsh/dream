@@ -336,7 +336,8 @@ impl<'a> Checker<'a> {
     pub fn report_iterated(&mut self, iter: ExprId, poison: u32) {
         let ev = self.events[poison as usize];
         let what = self.text(iter).map_or("the collection".into(), |t| format!("`{t}`"));
-        let d = self.describe(Diag::error("E0502", ev.span, format!("{what} changes while a `for` loop is running over it")), ev, &what);
+        let at = if ev.span.is_none() { self.span(iter) } else { ev.span };
+        let d = self.describe(Diag::error("E0502", at, format!("{what} changes while a `for` loop is running over it")), ev, &what);
         let d = d.label(self.span(iter), "the loop reads it here before every iteration").note("loop over an index range instead, collect the changes and apply them after the loop, or `break` right after the change");
         self.report(d);
     }

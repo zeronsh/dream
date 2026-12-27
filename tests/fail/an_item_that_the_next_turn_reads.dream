@@ -1,0 +1,13 @@
+fn parts(s: str) -> Iter<String>
+    needs Alloc
+{
+    for i in 0..3usize { yield "{s}{i}" }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let l = ["a", "b"]
+    let t = l.iter().fold("", |a, b| { for x in parts(a) { if x.len > 1 { return x.trim() } }; "{b:>9}" })
+    Out.println(t)
+}
