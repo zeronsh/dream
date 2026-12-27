@@ -4,6 +4,7 @@ NEW = os.environ.get('DREAM', str(ROOT / 'target/release/dream'))
 OLD = os.environ.get('OLD')
 D = pathlib.Path(tempfile.gettempdir()) / 'callbacks'
 CASES = 30
+MODES = ([], ['-O'], ['--interp'])
 CELLS = [('Ref<%s>', 'Ref.new(%s)', '%s.set(%s)', 'look(%s.get())', ''), ('Ref<%s>', 'Ref.new(%s)', '%s.set(%s)', 'look(%s.get())', ''), ('Ref<S<%s>>', 'Ref.new(S { v: %s })', '%s.v = %s', 'look(%s.v)', ''), ('Channel<%s>', 'chan(%s)', '%s.send(%s) else {}', '{ var r = 0usize; while %s.receive_now() is Some(g) { r = look(g) }; r }', 'Io'), ('[Ref<%s>]', '[Ref.new(%s)].to_vec().leak()', '%s[0].set(%s)', 'look(%s[0].get())', ''), ('Ref<Ref<%s>>', 'Ref.new(Ref.new(%s))', '%s.get().set(%s)', 'look(%s.get().get())', ''), ('Ref<Ref<%s>>', 'Ref.new(Ref.new(%s))', '%s.set(Ref.new(%s))', 'look(%s.get().get())', ''), ('Ref<%s?>', 'Ref.new(Some(%s))', '%s.set(Some(%s))', 'if %s.get() is Some(g) { look(g) } else { 0 }', ''), ('H<%s>', 'H { c: Ref.new(%s) }', '%s.c.set(%s)', 'look(%s.c.get())', ''), ('(Ref<%s>, usize)', '(Ref.new(%s), 1usize)', '%s.0.set(%s)', 'look(%s.0.get())', ''), ('Cells<S<%s>>', 'Cells.new(1, S { v: %s })', '%s.at(0).v = %s', 'look(%s.at(0).v)', ''), ('[Channel<%s>]', '[chan(%s)].to_vec().leak()', '%s[0].send(%s) else {}', '{ var r = 0usize; while %s[0].receive_now() is Some(g) { r = look(g) }; r }', 'Io')]
 VIEWS = [('str', '"first"', 'text({n})', 'own[..]'), ('str', '"first"', 'text({n})', 'own[2..]'), ('[usize]', '&[1usize]', 'nums({n})', 'own[..]'), ('[usize]', '&[1usize]', 'nums({n})', 'own.as_slice()')]
 FORMS = 'direct direct direct arg generic genfn field field fieldgen method trait trait traitcb traitcb any any service service iter calliter option listcb nested out pass sink sinkpair sinkfield alias tuplecb twice fails retopt'.split()
@@ -318,11 +319,10 @@ def run(dream, cases, which, path):
     s, _ = program(cases, which)
     path.write_text(s)
     res = {}
-    x = subprocess.run([dream, 'run', str(path)], capture_output=True, text=True, timeout=120)
-    for l in x.stdout.split('\n'):
-        p = l.split()
-        if len(p) == 3:
-            res[int(p[0])] = p[1] == p[2]
+    for mode in MODES:
+        x = subprocess.run([dream, 'run', *mode, str(path)], capture_output=True, text=True, timeout=120)
+        seen = {int(p[0]): p[1] == p[2] for p in map(str.split, x.stdout.split('\n')) if len(p) == 3}
+        res = {k: res.get(k, True) and good for k, good in seen.items() if mode == MODES[0] or k in res}
     if len(which) > 1:
         for k in which:
             if k not in res:

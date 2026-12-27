@@ -1,0 +1,56 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Node {
+    name: str
+    next: Ref<Node>?
+}
+
+fn go(c: Ref<str> from (x, f), x: str, f: fn(c: Ref<str> from x, x: str)) { f(c, x) }
+fn silent(c: Ref<str> from (x, f), x: str, f: fn(c: Ref<str>, x: str)) { f(c, x) }
+fn three(c: Ref<str> from (x, f), x: str, y: str, f: fn(c: Ref<str> from x, x: str, y: str)) { f(c, x, y) }
+fn two_cells(c: Ref<str> from (x, f), x: Ref<str>, f: fn(c: Ref<str> from x, x: Ref<str>)) { f(c, x) }
+fn owner(c: Ref<str> from (x, f), x: String, f: fn(c: Ref<str> from x, x: String)) { f(c, x) }
+fn of_a_cell(c: Ref<Ref<usize>> from (x, f), x: Ref<usize>, f: fn(c: Ref<Ref<usize>> from x, x: Ref<usize>)) { f(c, x) }
+
+fn without_x(c: Ref<str>, x: str, f: fn(c: Ref<str> from x, x: str)) { f(c, x) }
+
+fn without_f(c: Ref<str> from x, x: str, f: fn(c: Ref<str> from x, x: str)) { f(c, x) }
+
+fn makes_the_text(c: Ref<str> from f, f: fn(c: Ref<str> from x, x: str))
+    needs Alloc
+{
+    let x: String = "zz {2usize}"
+    f(c, x)
+}
+
+fn type_says_nothing(c: Ref<str> from x, x: str) { silent(c, x, |q, x| q.set(x)) }
+
+fn another(c: Ref<str> from (x, y), x: str, y: str) { three(c, x, y, |q, x, y| q.set(y)) }
+
+fn the_other_way(c: Ref<str> from x, x: Ref<str>) { two_cells(c, x, |q, x| x.set(q.get())) }
+
+fn another_cell(c: Ref<str> from x, d: Ref<str> from x, x: str) { go(c, x, |q, x| d.set(x)) }
+
+fn what_it_owns(c: Ref<str> from x, x: String) { owner(c, x, |q, x| q.set(x)) }
+
+fn text_of_a_block(c: Ref<str>)
+    needs Alloc
+{
+    let own: String = "own {1usize}"
+    go(c, own, |q, x| q.set(x))
+}
+
+fn captured(c: Ref<str> from x, x: str)
+    needs Alloc
+{
+    let own: String = "own {1usize}"
+    go(c, x, |q, x| q.set(own))
+}
+
+fn of_another_arena(c: Ref<Ref<usize>>) {
+    provide Alloc = Arena {}
+    of_a_cell(c, Ref.new(2usize), |q, x| q.set(x))
+}
+
+fn main() {}

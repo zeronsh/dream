@@ -1,0 +1,47 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Node {
+    name: str
+    next: Ref<Node>?
+}
+
+fn go(c: Ref<str> from (x, f), x: str, f: fn(c: Ref<str> from x, x: str)) { f(c, x) }
+
+fn renamed(c: Ref<Node> from (x, f), x: str, f: fn(c: Ref<Node> from x, x: str)) { f(c, x) }
+
+fn turned(x: str, c: Ref<str> from (x, f), f: fn(x: str, c: Ref<str> from x)) { f(x, c) }
+
+fn pushed(mut c: Vec<str> from (x, f), x: str, f: fn(mut c: Vec<str> from x, x: str)) { f(mut c, x) }
+
+fn keep(c: Ref<str> from x, x: str) { c.set(x) }
+
+fn all(text: str)
+    needs Alloc, Out
+{
+    let c = Ref.new("a")
+    go(c, text, |q, x| q.set(x))
+    Out.println(c.get())
+    go(c, text, |q, x| {
+        let part = x[1..]
+        q.set(part)
+    })
+    Out.println(c.get())
+    go(c, text, keep)
+    Out.println(c.get())
+    turned(text[2..], c, |x, q| q.set(x))
+    Out.println(c.get())
+    let node = Ref.new(Node { name: "a", next: None })
+    renamed(node, text, |q, x| q.name = x)
+    Out.println(node.name)
+    var list: Vec<str> = []
+    pushed(mut list, text, |mut q, x| q.push(x))
+    Out.println(list[0])
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let text: String = "text {1usize}"
+    all(text)
+}

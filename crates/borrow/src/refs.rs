@@ -329,8 +329,19 @@ impl<'a> Checker<'a> {
         let tokens = &self.s.tokens;
         self.s.sets.filter(views, |t| !matches!(tokens.all[t as usize], Token::Param { slot, .. } if slot as usize == flow::PLACE))
     }
+    fn is_said_by_its_type(&self, view: u32, cell: u32) -> bool {
+        let of = |t: u32| match self.s.tokens.all[t as usize] {
+            Token::Param { local, slot } if slot as usize != flow::PLACE => self.closure_param(local),
+            _ => None,
+        };
+        let (Some((run, from)), Some((other, into))) = (of(view), of(cell)) else { return false };
+        run == other && self.runs[run].body.sources(into as u32).is_some_and(|said| from < 31 && said >> from & 1 != 0)
+    }
     pub fn outlives_cell(&self, view: u32, cell: u32) -> bool {
         let home = self.region_of(cell);
+        if matches!(home, Region::Closure(_)) && self.is_said_by_its_type(view, cell) {
+            return true;
+        }
         if !matches!(home, Region::Caller | Region::Provided(_)) {
             return false;
         }

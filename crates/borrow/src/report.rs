@@ -636,7 +636,7 @@ impl<'a> Checker<'a> {
     pub fn report_stored(&mut self, t: u32, l: LocalId, slot: usize, span: Span) {
         let own = self.param_index(l);
         let helps = self.checks_contract || own.is_none() || own == self.source_of(t) || own.is_some_and(|own| self.would_help(t, own as u32, slot));
-        let goes_both_ways = self.stored_by_a_call && !self.checks_contract && self.source_of(t).is_some_and(|i| self.is_a_callback(i)) && !own.is_some_and(|i| self.is_a_callback(i));
+        let goes_both_ways = self.stored_by_a_call && !self.checks_contract && self.source_of(t).is_some_and(|i| self.is_a_callback(i)) && !own.is_some_and(|i| self.is_a_callback(i) || self.flow.is_some_and(|f| f.sources(i as u32).is_some()));
         if matches!(self.s.tokens.all[t as usize], Token::Region { .. }) && self.diags.iter().any(|d| d.code == "E0519") {
             return;
         }
