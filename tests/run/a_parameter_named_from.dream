@@ -1,0 +1,35 @@
+struct Kept { text: str }
+
+fn last(from: str, x: str) -> str from from { if x.len > 9 { "" } else { from } }
+
+fn first(from: str, x: str) -> str from (from, x) { if x.len > 3 { x } else { from } }
+
+fn second(from: str, x: str) -> str from (x, from) { if x.len > 3 { x } else { from } }
+
+fn keep(from: str, mut into: Kept from from) { into.text = from }
+
+fn made(from: str) -> str from from needs Out {
+    Out.println("made {from}")
+    from
+}
+
+fn below(from: str) -> str from from
+    needs Out
+{
+    Out.println("below {from}")
+    from
+}
+
+fn try_it(from: str) -> str from from fails i32 { if from.len == 0 { fail 1 } else { from } }
+
+fn only(from: str) -> str from from
+    requires from.len > 0
+{ from }
+
+fn main() needs Out {
+    var k = Kept { text: "" }
+    keep("kept", mut k)
+    Out.println("{last("a", "b")} {first("c", "long")} {second("d", "e")} {k.text}")
+    Out.println("{made("f")} {below("g")} {only("i")}")
+    if try try_it("h") is Ok(t) { Out.println(t) }
+}

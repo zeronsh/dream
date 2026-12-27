@@ -172,6 +172,36 @@ fn where_views_come_from() {
 }
 
 #[test]
+fn a_parameter_named_from_is_a_parameter_where_views_come_from() {
+    check(
+        "fn f(from: str, x: str) -> str from from { from }\nfn g(from: str, x: str) -> str from (from, x) { x }",
+        "
+        fn keyword
+        f function+declaration
+        from parameter+declaration
+        str primitive
+        x parameter+declaration
+        str primitive
+        str primitive
+        from keyword
+        from parameter
+        from parameter
+        fn keyword
+        g function+declaration
+        from parameter+declaration
+        str primitive
+        x parameter+declaration
+        str primitive
+        str primitive
+        from keyword
+        from parameter
+        x parameter
+        x parameter
+        ",
+    );
+}
+
+#[test]
 fn where_views_of_quoted_code_come_from() {
     check(
         "comptime fn f() -> Code { quote { fn g(a: str) -> str from (a) { from(a) } } }",

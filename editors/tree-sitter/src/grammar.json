@@ -1561,7 +1561,8 @@
                     { "type": "STRING", "value": "foreign" },
                     { "type": "STRING", "value": "union" },
                     { "type": "STRING", "value": "out" },
-                    { "type": "SYMBOL", "name": "_view" }
+                    { "type": "SYMBOL", "name": "_view" },
+                    { "type": "SYMBOL", "name": "_from" }
                   ]
                 },
                 "named": true,
