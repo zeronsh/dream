@@ -1,0 +1,102 @@
+fn numbers(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    [7; n]
+}
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that is owned {n}"
+}
+
+fn lost(move all: Vec<usize>) -> usize { all.len }
+fn eat(move s: String) -> usize { s.len }
+
+fn far(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    let all = numbers(n)
+    provide Alloc = Heap {}
+    var sum = 0
+    {
+        let taken = || lost(move all)
+        if yes { sum += taken() }
+    }
+    for i in 0..3 { sum += numbers(i + 1).len }
+    sum
+}
+
+fn near(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    let before = numbers(n)
+    provide Alloc = Heap {}
+    var sum = before.len
+    for i in 0..4 {
+        let (a, b) = (text(i), numbers(i + n))
+        let one = || eat(move a)
+        let two = || lost(move b)
+        if yes { sum += one() }
+        if i == 2 { sum += two() }
+    }
+    sum
+}
+
+fn in_turns(n: usize, call: usize, skip: usize) -> usize
+    needs Alloc
+{
+    var sum = 0
+    for i in 0..4 {
+        let all = numbers(n)
+        provide Alloc = Heap {}
+        let own = numbers(i + 1)
+        let taken = || lost(move all) + lost(move own)
+        if i == skip { continue }
+        if i == call { sum += taken() }
+    }
+    sum
+}
+
+fn until_found(n: usize, at: usize) -> usize
+    needs Alloc
+{
+    let before = numbers(n)
+    for i in 0..4 {
+        let all = numbers(n)
+        let taken = || lost(move all)
+        if i == at {
+            let last = || lost(move before)
+            break
+        }
+        provide Alloc = Heap {}
+        let own = numbers(i + 1)
+        if own.len == 9 { return taken() }
+    }
+    n
+}
+
+test "in an Arena" {
+    provide Alloc = Arena {}
+    expect far(4, false) == 6
+    expect far(60000, false) == 6
+    expect far(60000, true) == 60006
+    expect near(3, false) == 8
+    expect near(60000, true) == 120090
+    expect in_turns(3, 9, 1) == 0
+    expect in_turns(60000, 2, 1) == 60003
+    expect until_found(3, 2) == 3
+    expect until_found(60000, 9) == 60000
+}
+
+test "in a Heap" {
+    provide Alloc = Heap {}
+    expect far(4, false) == 6
+    expect far(60000, false) == 6
+    expect near(3, false) == 8
+    expect near(60000, true) == 120090
+    expect in_turns(3, 9, 1) == 0
+    expect in_turns(60000, 9, 1) == 0
+    expect until_found(3, 2) == 3
+    expect until_found(60000, 9) == 60000
+}

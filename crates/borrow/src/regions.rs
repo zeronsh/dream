@@ -120,6 +120,7 @@ pub struct Homes {
     given_up: Vec<(ExprId, LocalId)>,
     refilled: BitSet,
     used_up: Vec<(ClosureId, LocalId, Vec<u32>)>,
+    from_here: FxHashMap<(u32, u32), bool>,
     pub(crate) moving: bool,
 }
 pub const VARIANT: u32 = 1 << 31;
@@ -157,6 +158,13 @@ impl Homes {
     }
     pub fn whose_captured(&self, c: ClosureId, l: LocalId) -> Option<Whose> {
         self.captured.get(&(c.0, l.0)).copied().flatten()
+    }
+    pub fn is_captured_from_here(&self, c: ClosureId, l: LocalId) -> bool {
+        self.from_here.get(&(c.0, l.0)).copied().unwrap_or(false)
+    }
+    pub fn takes_as_in(&self, c: ClosureId, l: LocalId, other: &Homes) -> bool {
+        let is_from_here = self.is_captured_from_here(c, l);
+        is_from_here == other.is_captured_from_here(c, l) && (is_from_here || self.whose_captured(c, l) == other.whose_captured(c, l))
     }
     pub fn is_left(&self, l: LocalId) -> bool {
         self.alive.contains(l.0 as usize)
@@ -477,6 +485,18 @@ impl Checker<'_> {
             if self.b.locals.raw.len() > *cell as usize && !homes.used_up.contains(&used) {
                 homes.used_up.push(used);
             }
+        }
+    }
+    pub fn note_what_it_may_take(&mut self, c: ClosureId) {
+        let b = self.b;
+        for q in b.closures[c].captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost) {
+            if self.is_copy(b.locals[q.local].ty) {
+                continue;
+            }
+            let home = self.s.state.cells[q.local.0 as usize].val.home;
+            let is_from_here = self.is_home(home);
+            *self.homes.as_mut().unwrap().from_here.entry((c.0, q.local.0)).or_insert(true) &= is_from_here;
+            self.note_captured(c, q.local, home);
         }
     }
     pub fn note_captured(&mut self, c: ClosureId, l: LocalId, home: Set) {
