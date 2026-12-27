@@ -1,6 +1,7 @@
 use std.fmt.{Debug, Fmt}
 use std.intrinsics.{
-    addr_of, addr_of_mut, blank, dispose, loose_cast, mut_slice_from_raw, slice_from_raw, slice_ptr
+    addr_of, addr_of_mut, blank, dispose, loose_cast, mut_slice_from_raw, slice_from_raw, slice_ptr,
+    zeroed
 }
 use std.traits.{Clone, Copy, Eq}
 use std.vec.dispose_each
@@ -102,8 +103,12 @@ impl<T, const N: usize> Room<T, N> {
         requires self.count == N
         ensures self.count == 0
     {
-        self.count = 0
-        loose_cast<Blank<T, N>, [T; N]>(addr_of_mut(mut self.places)).load()
+        var all: [T; N] = zeroed()
+        while self.count != 0 {
+            let last = self.count - 1
+            if self.pop() is Some(x) { addr_of_mut(mut all[last]).store(move x) }
+        }
+        all
     }
     @lang("Room.clear")
     @inline
