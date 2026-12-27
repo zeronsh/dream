@@ -976,6 +976,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     pub fn leave_until_over(&mut self, callee: Callee, args: &[Arg], ops: &[Operand]) {
+        let b = self.body();
+        if !ops.iter().any(|o| self.is_scope(o)) || !args.iter().any(|a| matches!(b.exprs[a.value].kind, ExprKind::Closure(c) if self.may_leave_something(c))) {
+            return;
+        }
         let homes = self.homes_here();
         let Some(homes) = homes.as_ref().as_ref().filter(|_| !self.b.dead()) else { return };
         for a in args {
@@ -1000,11 +1004,22 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
     }
+    fn may_leave_something(&mut self, c: ClosureId) -> bool {
+        let b = self.body();
+        b.closures[c].moves
+            && b.closures[c].captures.iter().any(|q| {
+                let l = &b.locals[q.local];
+                !l.mutable && self.cx.owns(self.mono(l.ty)) != Owns::Nothing
+            })
+    }
+    fn is_scope(&self, o: &Operand) -> bool {
+        let lang = self.cx.lang;
+        matches!(o.lay.ty.erase_views().kind(), TyKind::Adt(d, _) if d == lang.threads || d == lang.tasks)
+    }
     fn leave_with_the_scope(&mut self, callee: Callee, ops: &[Operand], b: Bind) -> bool {
         let lang = self.cx.lang;
-        let is_scope = |o: &&Operand| matches!(o.lay.ty.erase_views().kind(), TyKind::Adt(d, _) if d == lang.threads || d == lang.tasks);
         let field = if matches!(callee, Callee::Fn { def, .. } if def == lang.tasks_spawn) { "own" } else { "kept" };
-        let (def, Some(scope)) = (lang.kept_until_over, ops.iter().find(is_scope)) else { return false };
+        let (def, Some(scope)) = (lang.kept_until_over, ops.iter().find(|o| self.is_scope(o))) else { return false };
         if def.is_none() || b.lay.ty.has(flags::CLOSURE) {
             return false;
         }

@@ -2,6 +2,7 @@ use crate::beside::{Later, bodies_behind};
 use crate::flow::{self, Flows};
 use crate::regions::Homes;
 use crate::unseen::bodies_of;
+use dream_base::FxHashMap;
 use dream_sema::resolve;
 use dream_thir::*;
 
@@ -111,14 +112,16 @@ pub struct Outlive<'a, 'f> {
 impl Outlive<'_, '_> {
     pub fn keep_in(&self, homes: &mut Homes) {
         let mut later = vec![];
+        let mut known: FxHashMap<Ty, Vec<Ty>> = FxHashMap::default();
+        let mut held_in = |t: Ty| known.entry(t).or_insert_with(|| self.held_in(t)).clone();
         for x in self.b.exprs.raw.iter() {
             let ExprKind::Call { callee, args, .. } = x.kind else { continue };
             for (i, a) in self.b.args[args].iter().enumerate().filter(|(_, a)| a.mode != Mode::Move) {
-                let mut held = self.held_in(self.b.exprs[a.value].ty);
+                let mut held = held_in(self.b.exprs[a.value].ty);
                 if held.is_empty() {
                     continue;
                 }
-                self.root(a.value).into_iter().for_each(|l| held.extend(self.held_in(self.b.locals[l].ty)));
+                self.root(a.value).into_iter().for_each(|l| held.extend(held_in(self.b.locals[l].ty)));
                 held.retain(|t| !later.contains(t));
                 if !held.is_empty() && may_run_later(self.p, self.flows, callee, i).may_be() {
                     later.extend(held);
@@ -128,7 +131,7 @@ impl Outlive<'_, '_> {
         if later.is_empty() {
             return;
         }
-        let holds = |t: Ty| self.held_in(t).iter().any(|h| later.contains(h));
+        let mut holds = |t: Ty| held_in(t).iter().any(|h| later.contains(h));
         self.b.locals.iter_enumerated().filter(|(_, l)| holds(l.ty)).for_each(|(l, _)| homes.stays(l));
         self.b.exprs.iter_enumerated().filter(|(_, x)| holds(x.ty)).for_each(|(e, _)| homes.stays_unnamed(e));
     }
