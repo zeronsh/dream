@@ -1947,7 +1947,8 @@ fn write_units(handle: usize, units: ptr<u16>, count: usize) -> isize {
 @noinline
 fn read_from_console(fd: usize, handle: usize, at: usize, len: usize) -> isize {
     const END_KEY: u16 = 26
-    const INTERRUPTED: u32 = 995
+    const BROKEN_OFF: u32 = 995
+    const INTERRUPTED: isize = -4
     if len == 0 { return 0 }
     let rest = word_of_process(REST_OF_STREAM + fd)
     let half = word_of_process(HALF_OF_INPUT)
@@ -1976,9 +1977,9 @@ fn read_from_console(fd: usize, handle: usize, at: usize, len: usize) -> isize {
         if ok as i32 == 0 { return last_error() }
         let why = windows_call("GetLastError@kernel32", []) as u32
         var count = before + got_at.load()[0] as usize
-        if count == before && why == INTERRUPTED {
+        if count == before && why == BROKEN_OFF {
             if before != 0 { half.store(into.load() as usize) }
-            continue
+            return INTERRUPTED
         }
         if count == before || into.load() == END_KEY { return 0 }
         if is_first_half(into.add(count - 1).load() as u32) {

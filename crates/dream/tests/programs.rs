@@ -847,6 +847,16 @@ fn expansions_of_one_line() {
     });
 }
 
+fn without_sequences(said: &str) -> String {
+    let mut parts = said.split('\x1b');
+    let mut plain = parts.next().unwrap().to_string();
+    for part in parts {
+        let end = if part.starts_with(']') { part.find('\x07') } else { part.char_indices().skip(1).find(|(_, c)| ('@'..='~').contains(c)).map(|(i, _)| i) };
+        plain += end.map_or(part, |end| &part[end + 1..]);
+    }
+    plain
+}
+
 #[test]
 fn a_task_that_waits_for_a_silent_end_stops_when_its_time_is_over() {
     let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/waits_for_a_silent_end.dream");
@@ -863,7 +873,7 @@ fn a_task_that_waits_for_a_silent_end_stops_when_its_time_is_over() {
                     let done = run.wait_with_output().unwrap();
                     drop(silent);
                     let said = String::from_utf8_lossy(&done.stdout);
-                    assert_eq!((said.trim(), done.status.code()), ("over", Some(0)), "{words:?}\n{}", String::from_utf8_lossy(&done.stderr));
+                    assert_eq!((without_sequences(&said).trim(), done.status.code()), ("over", Some(0)), "{words:?}\n{}", String::from_utf8_lossy(&done.stderr));
                 }
             });
         }
