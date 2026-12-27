@@ -43,7 +43,6 @@ impl<'a> Fcx<'a> {
             self.keep_out_of_std();
         }
         self.put_first();
-        self.own_texts_of_iterators();
     }
 
     fn keep_out_of_std(&mut self) {
