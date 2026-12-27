@@ -441,9 +441,10 @@ impl Stages<'_> {
             }
         };
         let work = self.work();
+        let weight = |f: FuncId| inputs.get(f.0 as usize).map_or(0, |f| f.lock().unwrap().as_ref().map_or(0, |f| f.insts.len()));
         counted(work, &|f| self.name_of(f), |count| match before {
             Some(_) => schedule::bottom_up_some(comps, &wanted, |c| component_again(count, c)),
-            None => schedule::bottom_up(comps, |c| component_again(count, c)),
+            None => schedule::bottom_up(comps, weight, |c| component_again(count, c)),
         });
         let mut made = vec![Version::NONE; n];
         let records = self.records();
@@ -608,6 +609,7 @@ impl Stages<'_> {
     }
 
     fn each(&self, stage: usize, jobs: &[(FuncId, Version)], bodies: Vec<Function>, summaries: &Summaries, reads: &mut [Vec<Read>], run: impl Fn(&ModCx, FuncId, Function) -> Function + Sync) -> Vec<Function> {
+        let sizes: Vec<usize> = bodies.iter().map(|b| b.insts.len()).collect();
         let bodies: Vec<Mutex<Option<Function>>> = bodies.into_iter().map(|b| Mutex::new(Some(b))).collect();
         let work = |count: &Counter, i: usize| {
             let _busy = count.at(jobs[i].0.0);
@@ -618,7 +620,7 @@ impl Stages<'_> {
         };
         let n = self.m.decls.len();
         let all = Work { before: stage * n + n.saturating_sub(jobs.len()), ..self.work() };
-        let done = counted(all, &|f| self.name_of(f), |count| if self.before.is_some() { par::par_map_large(jobs.len(), |i| work(count, i)) } else { par::par_map(jobs.len(), 4, |i| work(count, i)) });
+        let done = counted(all, &|f| self.name_of(f), |count| if self.before.is_some() { par::par_map_large(jobs.len(), |i| work(count, i)) } else { par::par_map_heavy_first(jobs.len(), 4, |i| sizes[i], |i| work(count, i)) });
         let mut out = Vec::with_capacity(done.len());
         for ((f, r), (id, _)) in done.into_iter().zip(jobs) {
             out.push(f);

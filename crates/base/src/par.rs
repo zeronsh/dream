@@ -1,5 +1,6 @@
 use std::any::Any;
 use std::cell::Cell;
+use std::collections::BinaryHeap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
@@ -268,6 +269,28 @@ pub fn par_map_large<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T>
     collect(n, |put| share(n, true, |i| put(i, f(i))))
 }
 
+const HEAVY: usize = 128;
+pub const WORTH_HELPERS: usize = 2000;
+
+fn heavy_first(n: usize, threads: usize, weight: impl Fn(usize) -> usize) -> (Vec<usize>, usize, usize) {
+    let all: usize = (0..n).map(&weight).sum();
+    let (mut order, light): (Vec<usize>, Vec<usize>) = (0..n).partition(|i| weight(*i) * threads * HEAVY > all);
+    order.sort_by_key(|i| std::cmp::Reverse(weight(*i)));
+    let heavy = order.len();
+    order.extend(light);
+    (order, heavy, all)
+}
+
+pub fn par_map_heavy_first<T: Send>(n: usize, grain: usize, weight: impl Fn(usize) -> usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    if n <= 1 || threads() == 1 {
+        return par_map(n, grain, f);
+    }
+    let (order, heavy, all) = heavy_first(n, threads(), weight);
+    let grain = grain.max(1);
+    let of_task = |t: usize| if t < heavy { t..t + 1 } else { heavy + (t - heavy) * grain..n.min(heavy + (t - heavy + 1) * grain) };
+    collect(n, |put| share(heavy + (n - heavy).div_ceil(grain), heavy > 0 && all >= WORTH_HELPERS, |t| order[of_task(t)].iter().for_each(|i| put(*i, f(*i)))))
+}
+
 pub fn par_convert<T: Send, U: Send>(items: Vec<T>, grain: usize, f: impl Fn(usize, T) -> U + Sync) -> Vec<U> {
     struct Taken<T>(*mut T);
     unsafe impl<T: Send> Sync for Taken<T> {}
@@ -348,7 +371,25 @@ pub struct Queue<T> {
     state: Mutex<Waiting<T>>,
     wake: Condvar,
 }
+struct Urgent<T>(usize, T);
+impl<T> PartialEq for Urgent<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+impl<T> Eq for Urgent<T> {}
+impl<T> PartialOrd for Urgent<T> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl<T> Ord for Urgent<T> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.cmp(&other.0)
+    }
+}
 struct Waiting<T> {
+    urgent: BinaryHeap<Urgent<T>>,
     items: Vec<T>,
     active: usize,
     asleep: usize,
@@ -356,13 +397,22 @@ struct Waiting<T> {
 }
 impl<T> Default for Queue<T> {
     fn default() -> Queue<T> {
-        Queue { state: Mutex::new(Waiting { items: vec![], active: 0, asleep: 0, stopped: false }), wake: Condvar::new() }
+        Queue { state: Mutex::new(Waiting { urgent: BinaryHeap::new(), items: vec![], active: 0, asleep: 0, stopped: false }), wake: Condvar::new() }
     }
 }
 impl<T: Send> Queue<T> {
     pub fn push(&self, item: T) {
         let mut q = self.state.lock().unwrap();
         q.items.push(item);
+        let asleep = q.asleep > 0;
+        drop(q);
+        if asleep {
+            self.wake.notify_one();
+        }
+    }
+    pub fn push_urgent(&self, weight: usize, item: T) {
+        let mut q = self.state.lock().unwrap();
+        q.urgent.push(Urgent(weight, item));
         let asleep = q.asleep > 0;
         drop(q);
         if asleep {
@@ -393,6 +443,7 @@ impl<T: Send> Queue<T> {
         let mut q = self.state.lock().unwrap();
         q.stopped = false;
         q.items.clear();
+        q.urgent.clear();
         drop(q);
         finished.into_inner().unwrap()
     }
@@ -403,7 +454,7 @@ impl<T: Send> Queue<T> {
     fn finish(&self) -> usize {
         let mut q = self.state.lock().unwrap();
         q.active -= 1;
-        q.items.len()
+        q.items.len() + q.urgent.len()
     }
     fn next(&self) -> Option<T> {
         let mut q = self.state.lock().unwrap();
@@ -411,7 +462,7 @@ impl<T: Send> Queue<T> {
             if q.stopped {
                 return None;
             }
-            if let Some(item) = q.items.pop() {
+            if let Some(item) = q.urgent.pop().map(|u| u.1).or_else(|| q.items.pop()) {
                 q.active += 1;
                 return Some(item);
             }
@@ -431,6 +482,19 @@ impl<T: Send> Queue<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_heavy_comes_first() {
+        let weight = |i: usize| if i % 100 == 99 { 1000 + i } else { 1 };
+        let (order, heavy, _) = heavy_first(300, 4, weight);
+        assert_eq!((&order[..5], heavy, order.len()), (&[299, 199, 99, 0, 1][..], 3, 300));
+        let v = par_map_heavy_first(1001, 4, weight, |i| i);
+        assert!(v.iter().enumerate().all(|(i, x)| *x == i));
+        let q = Queue::default();
+        q.push(0);
+        [3, 9, 5].into_iter().for_each(|w| q.push_urgent(w, w));
+        assert_eq!([q.next(), q.next(), q.next(), q.next()], [Some(9), Some(5), Some(3), Some(0)]);
+    }
 
     #[test]
     fn map() {

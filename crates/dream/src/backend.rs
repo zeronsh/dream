@@ -144,7 +144,7 @@ fn callees_first(module: &Module, generate: impl Fn(FuncId, &Function, &(dyn Fn(
     let done: Vec<OnceLock<Code>> = (0..module.bodies.len()).map(|_| OnceLock::new()).collect();
     let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(OnceLock::get).map(|c| c.clobbers);
     let all = Work::of(module.bodies.iter().flatten().count(), "functions");
-    counted(all, &|f| name_of(module, f), |count| bottom_up(&components, |c| {
+    counted(all, &|f| name_of(module, f), |count| bottom_up(&components, |f| module.bodies[f].as_ref().map_or(0, |f| f.insts.len()), |c| {
         for &id in components.members(c) {
             let _busy = count.at(id.0);
             let f = module.bodies[id].as_ref().expect("components list functions with bodies");
