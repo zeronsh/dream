@@ -356,7 +356,7 @@ mod tests {
     fn every_name_that_the_loader_takes_from_the_page_is_known() {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/web/loader");
         let all: String = std::fs::read_dir(folder).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).collect();
-        let free = free_names(&all, &["ASKED", "Failure", "PIECES", "Panic", "exported", "pages", "start"]);
+        let free = free_names(&all, &["ASKED", "Failure", "MOST_QUIET", "PIECES", "Panic", "exported", "pages", "start"]);
         assert!(free.is_empty(), "{free:?}");
         assert!(Code::of(&all).declared().len() > 400);
     }

@@ -1,7 +1,7 @@
 const gpu = d => {
   let device, context, format, commands, pass, patches, near = 0, said = encoder.encode("")
   const COPIES = 12, READS_BACK = 9, DRAWN_ON = 16, PICTURE = 22, GIVEN = 192 | 8, WATCHED = 128 | 12
-  const PLACE = 256, SLOTS = 256, NONE = 255, MOST_GROUPS = 4096, CANVAS = 24, SHADED = 22, QUIET = 64, SOON = 250
+  const PLACE = 256, SLOTS = 256, NONE = 255, MOST_GROUPS = 4096, CANVAS = 24, SHADED = 22, QUIET = MOST_QUIET, SOON = 250
   const FORMATS = ["rgba8unorm", "r8unorm", "rgba16float", "depth32float", "rgba32float", "r32uint", "rgba32uint"], BYTES = { rgba8unorm: 4, r8unorm: 1, rgba16float: 8, depth32float: 4, rgba32float: 16, r32uint: 4, rgba32uint: 16 }
   const PATCH = 64, ON_CANVAS = 10, NOTHING_DRAWN = 9, DEEPNESS = [undefined, "depth24plus", FORMATS[3]]
   const PATCHES = "@group(0) @binding(0) var<storage, read_write> all: array<u32>;\n@group(0) @binding(1) var<storage> given: array<u32>;\n@compute @workgroup_size(1) fn main() { all[given[0]] = (all[given[0]] & ~given[1]) | given[2]; }"

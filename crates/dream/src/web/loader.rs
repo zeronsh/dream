@@ -159,7 +159,7 @@ pub fn write(name: &str, asked: &BTreeSet<&str>, glue: &Glue, cpu: CpuName, is_d
     }
     let end = END.replace("PIECES", &names.join(", ")).replace("./NAME.wasm", &format!("./{name}.wasm"));
     let functions = glue.functions();
-    let own = shaken(&pieces, &[&functions, &end], asked).concat();
+    let own = shaken(&pieces, &[&functions, &end], asked).concat().replace("MOST_QUIET", if is_dense { "64" } else { "16" });
     let whole = [&glue.import_lines()[..], &own, "\n", &functions, "\n", &check_of_the_engine(name, cpu), &end].concat();
     if is_dense { dense::write(&whole) } else { whole }
 }
@@ -203,7 +203,7 @@ mod tests {
             let is_there = |name: &str| left[0].lines().any(|l| ["const ", "class ", "export class "].iter().any(|k| l.strip_prefix(k).is_some_and(|rest| begins_with_name(rest).0 == name)));
             let given: Vec<&str> = of_core.iter().copied().filter(|n| is_there(n)).collect();
             for text in &left {
-                let free = dense::free_names(text, &given);
+                let free = dense::free_names(text, &[&given[..], &["MOST_QUIET"]].concat());
                 assert!(free.is_empty(), "{asked:?} leaves {free:?} without a meaning");
             }
             let of_program: BTreeSet<&str> = left[0].lines().skip_while(|l| *l != "class Program {").take_while(|l| *l != "}").filter(|l| indent(l) == 2).map(|l| begins_with_name(l).0).collect();
@@ -227,6 +227,7 @@ mod tests {
             assert!(!small.contains(gone) && !dense.contains(gone), "{gone}");
         }
         assert!(small.contains("async gpu_open") && small.contains("const play = "));
+        assert!(small.contains("QUIET = 16,") && dense.contains("*2,64)") && !dense.contains("MOST_QUIET"), "{dense}");
         let drawing = of(&["gpu_open", "gpu_drawing", "gpu_write"], false);
         assert!(["const checked", "const step_of_pipeline", "const write_part", "          step_of_pipeline("].iter().all(|kept| drawing.contains(kept)));
         assert!(dense.len() * 4 < small.len() * 3 && dense.contains("async gpu_open("), "{} {}", dense.len(), small.len());
