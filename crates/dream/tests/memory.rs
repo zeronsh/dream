@@ -310,7 +310,32 @@ fn a_checked_program_reserves_much_and_keeps_little() {
 #[test]
 fn a_checked_program_may_hold_more_than_can_be_watched() {
     let ran = Command::new(built("vast", "--debug")).output().unwrap();
-    assert!(ran.status.success() && ran.stdout == b"11\n", "{} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+    assert!(ran.status.success() && ran.stdout == b"8\n", "{} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_checked_program_watches_all_it_holds_and_keeps_nothing_of_what_it_gave_back() {
+    const MOST_MEGABYTES: usize = 64;
+    let program = built("watched_far", "--debug");
+    let ran = |how: &str, what: &str| Command::new(&program).args([how, what]).output().unwrap();
+    let rest = ran("rest", "");
+    let used: usize = String::from_utf8_lossy(&rest.stdout).trim().parse().unwrap();
+    assert!(rest.status.success() && used > 0 && used <= MOST_MEGABYTES, "{used} MB after all was given back");
+    for how in ["again", "far"] {
+        let right = ran(how, "nothing");
+        assert!(right.status.success() && right.stdout == b"1\n", "{how}: {} {}", right.status, String::from_utf8_lossy(&right.stderr));
+        for (what, told) in [
+            ("never written", "reading 1 bytes that nothing was written to"),
+            ("past the end", "past the end of their object"),
+            ("freed", "bytes that were freed"),
+            ("freed twice", "freeing 1000000 bytes a second time"),
+        ] {
+            let ran = ran(how, what);
+            let said = String::from_utf8_lossy(&ran.stderr);
+            assert!(!ran.status.success() && said.contains(told), "{how}, {what}: {} {said}", ran.status);
+        }
+    }
 }
 
 #[test]

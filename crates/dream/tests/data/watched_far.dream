@@ -1,0 +1,80 @@
+@trusted
+
+use std.os.{Fs, IoError}
+
+const SIZE: usize = 8_000_000
+const PIECE: usize = 65536
+
+fn megabytes_in_use() -> usize
+    needs Fs
+{
+    provide Alloc = Arena(1.kib)
+    let status = Fs.read_text("/proc/self/status") else { "" }
+    for line in status.lines() {
+        if !line.starts_with("VmRSS") { continue }
+        let digits = line.split(' ').filter(|w| w.len > 0).nth(1) else { "" }
+        return digits.to_usize().or(0) / 1024
+    }
+    0
+}
+
+fn block(size: usize) -> ptr<u8>
+    needs Alloc
+{
+    let p = Alloc.alloc(size, 16)
+    for at in (0..size).step_by(PIECE) { p.add(at).store(1) }
+    p
+}
+
+fn hold(blocks: usize) -> usize {
+    provide Alloc = Heap {}
+    var held: Vec<ptr<u8>> = []
+    for i in 0..blocks { held.push(block(SIZE + i)) }
+    var sum = 0usize
+    for i in 0..blocks {
+        sum += held[i].load() as usize
+        Alloc.free(held[i], SIZE + i, 16)
+    }
+    sum
+}
+
+fn wrong(what: str) -> u8 {
+    provide Alloc = Heap {}
+    let size = SIZE / 8
+    let p = block(size)
+    match what {
+        "never written" => p.add(PIECE + 9).load()
+        "past the end" => p.add(size + 3).load()
+        "freed" => {
+            Alloc.free(p, size, 16)
+            p.add(PIECE).load()
+        }
+        "freed twice" => {
+            Alloc.free(p, size, 16)
+            Alloc.free(p, size, 16)
+            0
+        }
+        _ => p.add(PIECE).load()
+    }
+}
+
+fn main(args: [str])
+    needs Out, Fs
+{
+    let what = args[2]
+    if args[1] == "again" {
+        for _ in 0..4usize { hold(20) }
+        Out.println("{wrong(what)}")
+        return
+    }
+    if args[1] == "rest" {
+        for blocks in [20usize, 150, 80] { hold(blocks) }
+        Out.println("{megabytes_in_use()}")
+        return
+    }
+    provide Alloc = Heap {}
+    var held: Vec<ptr<u8>> = []
+    for i in 0..700usize { held.push(block(SIZE + i)) }
+    Out.println("{wrong(what)}")
+    for i in 0..700usize { Alloc.free(held[i], SIZE + i, 16) }
+}

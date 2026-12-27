@@ -1,13 +1,13 @@
 @trusted
 
-const SIZE: usize = 8_000_000
+const SIZE: usize = 130_000_000
 
 fn main()
     needs Out
 {
     provide Alloc = Heap {}
     var n = 0usize
-    for rooms in [100usize, 900, 100] {
+    for rooms in [100usize, 600, 100] {
         var held: Vec<ptr<u8>> = []
         for i in 0..rooms { held.push(Alloc.alloc(SIZE + i, 16)) }
         for i in 0..rooms / 100 {

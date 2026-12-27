@@ -13,6 +13,8 @@ const CLOSE: i64 = 3;
 const FSTAT: i64 = 5;
 const SEEK: i64 = 8;
 const MMAP: i64 = 9;
+const MOST_OF_A_BLOCK: i64 = 1 << 31;
+const NO_MEMORY: i64 = -12;
 const MPROTECT: i64 = 10;
 const MUNMAP: i64 = 11;
 const IOCTL: i64 = 16;
@@ -361,6 +363,7 @@ impl Host for Terminal {
                 really(LINK, &[from.as_ptr() as i64, to.as_ptr() as i64])
             }
             CLOSE | SEEK | GETPID | FLOCK | FCHMOD | FCHOWN | FCNTL | FSYNC | FDATASYNC | FTRUNCATE | FALLOCATE => really(n, &[a, b, c, d]),
+            MMAP if b >= MOST_OF_A_BLOCK => NO_MEMORY,
             MMAP => {
                 let at = mem.alloc(b as u64, PAGE)?;
                 if e as i32 != -1 {

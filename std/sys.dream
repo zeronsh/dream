@@ -935,6 +935,14 @@ pub fn end_of_hardly_used(first: usize, at: usize) -> usize {
     if is_known && facts[2] + facts[3] <= HARDLY { place[0] + place[1] } else { 0 }
 }
 
+@internal
+@inline
+pub fn clear_pages(at: usize, bytes: usize) -> bool {
+    if on_bsd() { return bytes != 0 && renew_pages(at, bytes) }
+    forget_pages(at, bytes)
+    true
+}
+
 fn renew_pages(at: usize, bytes: usize) -> bool {
     if on_windows() {
         windows.renew_pages(at, bytes)

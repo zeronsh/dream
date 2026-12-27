@@ -115,6 +115,7 @@ impl Host for Sandbox<'_> {
         const MADVISE: i64 = 28;
         const LIMITS: i64 = 302;
         match a[0] {
+            MMAP if a[2] >= 1 << 31 => Ok(-12),
             MMAP => Ok(mem.alloc(a[2] as u64, 4096)? as i64),
             MUNMAP | MADVISE => Ok(0),
             LIMITS if a[3] == 0 && a[4] != 0 => {

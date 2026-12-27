@@ -20,7 +20,7 @@ use std.thread.fork
 use std.traits.max
 use std.wasm
 use std.windows
-use std.watch.forget
+use std.watch
 
 const LARGE_PAGE: usize = 2097152
 const UNIT: usize = 65536
@@ -322,7 +322,7 @@ pub fn wipe_memory(p: ptr<u8>, bytes: usize, from: usize, renewed: usize) -> usi
 pub fn unmap_memory(at: usize, bytes: usize)
     requires mine(int_to_ptr<u8>(at), bytes)
 {
-    if watch_table().address() != 0 { forget(at, bytes) }
+    if watch_table().address() != 0 { watch.give_back(at, bytes) }
     if gives_memory() { return give_back_to_the_host(at, bytes) }
     sys.unmap(at, bytes)
 }

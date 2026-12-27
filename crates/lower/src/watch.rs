@@ -7,7 +7,7 @@ use dream_thir::Intrinsic as I;
 use dream_obj::Arch;
 use dream_thir::*;
 
-const TABLE_BYTES: u64 = 65536 * 16 + 11 * 8;
+const TABLE_BYTES: u64 = 65536 * 16 + 13 * 8;
 const PIECE_BITS: i64 = 16;
 const MOST_PARTS: usize = 4;
 const BYTES_NOT_TO_READ: i64 = 0x0505_0505_0505_0505;
