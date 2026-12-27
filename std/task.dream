@@ -42,6 +42,8 @@ const CURRENT_WORD: usize = 3
 const LOOP_WORD: usize = 4
 const LIMIT_WORD: usize = 5
 const COMPANY_WORD: usize = 230
+const STACKS_IN_A_BLOCK: usize = 64
+const NO_MORE_GUARDS: str = "cannot guard the stack of a task: the system allows no more mappings"
 const UNKNOWN_STACK: usize = if usize.BITS == 32 { 262144 } else { 1048576 }
 const STACKS_AT_ONCE: usize = 32
 const HIGHEST_FD: usize = 1048576
@@ -241,6 +243,7 @@ pub struct Loop {
     free_stacks: [usize; 32] = [0; 32]
     blocks: usize = 0
     uncut: [usize; 2] = [0; 2]
+    way_to_guard: u32 = sys.NOT_ASKED
     stacks: usize = 0
     outer: usize = 0
     others: usize = 0
@@ -406,6 +409,13 @@ pub fn reserve(bytes: usize) -> usize {
     let at = sys.map_reserved(bytes)
     if sys.failed(at) { panic("cannot reserve memory for a task") }
     at as usize
+}
+
+@internal
+pub fn guard_the_stack(at: usize) {
+    if !sys.guard(at, sys.guard_bytes()) {
+        panic(NO_MORE_GUARDS)
+    }
 }
 
 impl Loop {
@@ -895,21 +905,28 @@ impl Loop {
     fn new_stack(mut self) -> usize {
         let page = sys.guard_bytes()
         if self.uncut[0] == self.uncut[1] {
-            let bytes = (UNKNOWN_STACK + page) * min(max(self.stacks, 1), 64)
+            let count = min(max(self.stacks, 1), STACKS_IN_A_BLOCK)
+            let bytes = (UNKNOWN_STACK + page) * count
             let start = stacks(bytes + page)
-            self.uncut = [start, start + bytes]
-            self.new_guard()
             self.keep_block(start + bytes, start, bytes + page)
-        } else {
-            self.new_guard()
+            self.guard_stacks(start, count)
+            self.uncut = [start, start + bytes]
         }
         self.stacks += 1
+        self.uncut[1] -= UNKNOWN_STACK + page
         self.uncut[1] + page
     }
-    fn new_guard(mut self) {
+    fn guard_stacks(mut self, start: usize, count: usize)
+        requires count <= STACKS_IN_A_BLOCK
+    {
         let page = sys.guard_bytes()
-        self.uncut[1] -= UNKNOWN_STACK + page
-        sys.forbid(self.uncut[1], page)
+        var pieces = [0usize; 2 * STACKS_IN_A_BLOCK]
+        for i in 0..count {
+            pieces[2 * i] = start + i * (UNKNOWN_STACK + page)
+            pieces[2 * i + 1] = page
+        }
+        self.way_to_guard = sys.guard_all(pieces[0..2 * count], self.way_to_guard)
+        if self.way_to_guard == sys.NO_GUARD { panic(NO_MORE_GUARDS) }
     }
     fn keep_block(mut self, header: usize, start: usize, bytes: usize) {
         int_to_ptr<usize>(header).store(self.blocks)
@@ -4067,7 +4084,7 @@ pub fn invite(code: usize, given: usize) {
         panic("the loop of the system cannot start inside of an autorelease pool")
     }
     let memory = reserve(GUEST_STACK + sys.guard_bytes())
-    sys.forbid(memory, sys.guard_bytes())
+    guard_the_stack(memory)
     let end = memory + GUEST_STACK
     let at = end - 512
     let first = sys.prepare_stack(at, memory, end, code)

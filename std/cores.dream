@@ -20,9 +20,10 @@ use std.sync.{Atomic, end_turn, futex_wait, futex_wake, take_turn}
 use std.sys
 use std.task.{
     COMES_IN_PIECES, COMES_WHOLE, Cancelled, Fiber, Io, NOT_CUT, OF_CORES, Queue, READ_READY, Task,
-    Tasks, Timer, WRITE_READY, current, enter_scope, fiber_at, has_an_end, holds_lock, is_cancelled,
-    manner_of_coming, meld, now_nanos, paused_with_lock, pausing, push_back, ready_marks,
-    registered_for, reserve, room_beyond_need, stop_if_cancelled, take_first, timer_at
+    Tasks, Timer, WRITE_READY, current, enter_scope, fiber_at, guard_the_stack, has_an_end,
+    holds_lock, is_cancelled, manner_of_coming, meld, now_nanos, paused_with_lock, pausing,
+    push_back, ready_marks, registered_for, reserve, room_beyond_need, stop_if_cancelled,
+    take_first, timer_at
 }
 use std.thread.{end_of_thread, first_block, start_helper, start_worker, tell_its_library, threads}
 use std.time.{Duration, Instant}
@@ -2544,7 +2545,7 @@ fn fresh_stack(f: ptr<Floor>, kind: usize, size: usize) -> usize
         if windows.commit(below, size + sys.guard_bytes()) < 0 {
             refuse("there is no memory for the stack of a task")
         }
-        sys.forbid(below, sys.guard_bytes())
+        guard_the_stack(below)
     }
     let block = at + stride - BLOCK_BYTES
     prepare_block(f, block_at(block), at)
@@ -2564,7 +2565,11 @@ fn guard_some(f: ptr<Floor>, first: usize, stride: usize)
         pieces[4 * i + 3] = guard
     }
     let way = addr_of(f.place().way_to_guard)
-    way.store(sys.guard_all(pieces, way.load()))
+    let found = sys.guard_all(pieces, way.load())
+    if found == sys.NO_GUARD {
+        refuse("the system allows this program no more guards below the stacks of tasks")
+    }
+    way.store(found)
 }
 
 fn keep_block(f: ptr<Floor>, bytes: usize) -> usize
@@ -3530,7 +3535,7 @@ fn prepare_desk(w: ptr<Worker>)
     let bytes = desk_bytes()
     let size = page + bytes + DESK_SCRATCH + BLOCK_BYTES
     let start = if on_windows() { map_memory(size) } else { reserve(size) }
-    sys.guard(start, page)
+    guard_the_stack(start)
     let top = start + page + bytes
     let block = block_at(top + DESK_SCRATCH)
     for i in COPIED_WORDS { block.add(i).store(thread_ptr().add(i).load()) }

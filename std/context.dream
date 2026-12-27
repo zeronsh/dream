@@ -72,9 +72,12 @@ impl Room {
             fail NoRoom {}
         }
         let texts = base + guard + stack
-        sys.forbid(base, guard)
-        sys.forbid(texts + FOR_TEXTS / 2 - guard, guard)
-        sys.forbid(texts + FOR_TEXTS - guard, guard)
+        for at in [base, texts + FOR_TEXTS / 2 - guard, texts + FOR_TEXTS - guard] {
+            if !sys.guard(at, guard) {
+                sys.unmap(base, bytes)
+                fail NoRoom {}
+            }
+        }
         Room { base, stack }
     }
     @raw

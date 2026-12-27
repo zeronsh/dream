@@ -273,14 +273,15 @@ fn make_room(stack_bytes: usize, scratch_bytes: usize) -> Room {
     if sys.failed(reserved) { return Room {} }
     let base = reserved as usize
     let block_at = base + own_stack(stack_bytes) + guard - SIGNAL_BYTES
-    if on_windows() && windows.commit(base, scratch_beside(block_at) - base) < 0 {
+    let scratch = scratch_beside(block_at)
+    let is_ready = !(on_windows() && windows.commit(base, scratch - base) < 0) &&
+        sys.guard(base, guard) &&
+        sys.guard(scratch + scratch_bytes / 2 - guard, guard) &&
+        sys.guard(scratch + scratch_bytes, guard)
+    if !is_ready {
         unmap_memory(base, size_of_room(stack_bytes, scratch_bytes))
         return Room {}
     }
-    let scratch = scratch_beside(block_at)
-    sys.forbid(base, guard)
-    sys.forbid(scratch + scratch_bytes / 2 - guard, guard)
-    sys.forbid(scratch + scratch_bytes, guard)
     let room = Room { at: block_at }
     if room.at == 0 { return room }
     furnish(room, stack_bytes, scratch_bytes)
@@ -350,8 +351,9 @@ fn give_room(room: Room)
         sys.forget_pages(stack, block_at - WARM_BYTES - stack)
     }
     sys.leave_pages(kept, base + total - guard -| kept)
-    if on_windows() {
-        sys.forbid(block.add(MIDDLE_WORD).load() - guard, guard)
+    if on_windows() && !sys.guard(block.add(MIDDLE_WORD).load() - guard, guard) {
+        room.unmap()
+        return
     }
     take_turn(turn)
     let rooms = room_kept_at(first.add(ROOMS_WORD))

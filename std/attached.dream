@@ -159,8 +159,9 @@ fn new_block(bytes: usize) -> ptr<usize> {
     }
     if sys.failed(scratch) { trap() }
     let (start, guard) = (scratch as usize, sys.guard_bytes())
-    sys.forbid(start + size / 2 - guard, guard)
-    sys.forbid(start + size - guard, guard)
+    if !sys.guard(start + size / 2 - guard, guard) || !sys.guard(start + size - guard, guard) {
+        trap()
+    }
     let mapped = sys.map_private(bytes)
     if sys.failed(mapped) { trap() }
     let block = int_to_ptr<usize>(mapped as usize)

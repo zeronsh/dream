@@ -792,12 +792,15 @@ pub const NOT_ASKED: u32 = 0
 const ALL_IN_ONE_CALL: u32 = 1
 const ONE_BY_ONE: u32 = 2
 const ONLY_FORBIDS: u32 = 3
+pub const NO_GUARD: u32 = 4
 
 pub fn guard_all(pieces: [usize], before: u32) -> u32 {
     const INSTALLS_A_GUARD: usize = 102
     const THIS_PROCESS: isize = -10000
     if on_bsd() || on_windows() || on_wasm() {
-        for i in 0..pieces.len / 2 { forbid(pieces[2 * i], pieces[2 * i + 1]) }
+        for i in 0..pieces.len / 2 {
+            if forbid(pieces[2 * i], pieces[2 * i + 1]) < 0 { return NO_GUARD }
+        }
         return ONLY_FORBIDS
     }
     var way = before
@@ -806,24 +809,34 @@ pub fn guard_all(pieces: [usize], before: u32) -> u32 {
         for i in 0..pieces.len / 2 { wanted +%= pieces[2 * i + 1] }
         let list = slice_ptr(pieces).address()
         let done = linux(440, THIS_PROCESS as usize, list, pieces.len / 2, INSTALLS_A_GUARD, 0, 0)
-        if done == wanted as isize { return ALL_IN_ONE_CALL }
+        if done == wanted as isize && (before != NOT_ASKED || is_closed(pieces[0])) {
+            return ALL_IN_ONE_CALL
+        }
         way = ONE_BY_ONE
     }
     for i in 0..pieces.len / 2 {
         let (at, bytes) = (pieces[2 * i], pieces[2 * i + 1])
-        if way == ONE_BY_ONE && linux(28, at, bytes, INSTALLS_A_GUARD, 0, 0, 0) < 0 {
+        if way == ONE_BY_ONE &&
+            (linux(28, at, bytes, INSTALLS_A_GUARD, 0, 0, 0) < 0 || i == 0 && !is_closed(at))
+        {
             way = ONLY_FORBIDS
         }
-        if way == ONLY_FORBIDS { forbid(at, bytes) }
+        if way == ONLY_FORBIDS && forbid(at, bytes) < 0 { return NO_GUARD }
     }
     way
 }
 
-pub fn guard(at: usize, bytes: usize) {
+fn is_closed(at: usize) -> bool {
+    const READ_THE_CLOCK: usize = 228
+    const BAD_ADDRESS: isize = -14
+    linux(READ_THE_CLOCK, 1, at, 0, 0, 0, 0) == BAD_ADDRESS
+}
+
+pub fn guard(at: usize, bytes: usize) -> bool {
     const INSTALLS_A_GUARD: usize = 102
-    if on_bsd() || on_windows() || linux(28, at, bytes, INSTALLS_A_GUARD, 0, 0, 0) < 0 {
-        forbid(at, bytes)
-    }
+    let asks_linux = !(on_bsd() || on_windows() || on_wasm() || on_bare())
+    asks_linux && linux(28, at, bytes, INSTALLS_A_GUARD, 0, 0, 0) >= 0 && is_closed(at) ||
+        forbid(at, bytes) >= 0
 }
 
 pub fn make_executable(at: usize, bytes: usize) -> isize {
@@ -5235,6 +5248,37 @@ test "only whole pages are forgotten, what lies beside them stays" {
     }
     expect int_to_ptr<usize>(at + 2 * 65536).load() == 0 || on_bsd() || on_windows()
     expect unmap(mapped, ROOM + page) == 0
+}
+
+test "a guard is closed, also where Linux has no light one, and a failure is told" {
+    use std.thread.threads
+    if on_bsd() || on_windows() || on_wasm() || on_bare() { return }
+    let page = guard_bytes()
+    let room = map_private(3 * page) as usize
+    let refuse = |numbers: [usize], error: u64| {
+        const REFUSES: u64 = 0x0005_0000
+        var filter: [u64; 4] = [0x20, 0, (REFUSES | error) << 32 | 6, 0x7fff_0000 << 32 | 6]
+        for number in numbers {
+            filter[1] = number as u64 << 32 | 1 << 24 | 0x15
+            let program: [usize; 2] = [4, slice_ptr(filter).address()]
+            linux(157, 38, 1, 0, 0, 0, 0)
+            expect linux(157, 22, 2, slice_ptr(program).address(), 0, 0, 0) == 0
+        }
+    }
+    let of_madvise = if on_x64() { 28usize } else { 233 }
+    let of_mprotect = if on_x64() { 10usize } else { 226 }
+    expect !is_closed(room)
+    expect guard(room, page) && is_closed(room) && !is_closed(room + page)
+    threads(|t| {
+        t.start(|| {
+            refuse([of_madvise], 22)
+            expect guard(room + page, page) && is_closed(room + page) && !is_closed(room + 2 * page)
+            refuse([of_mprotect], 12)
+            expect !guard(room + 2 * page, page) && !is_closed(room + 2 * page)
+            expect guard_all([room + 2 * page, page], NOT_ASKED) != ONLY_FORBIDS
+        })
+    })
+    expect unmap(room, 3 * page) == 0
 }
 
 test "a call that a filter of the system refuses is one the system does not have" {
