@@ -373,3 +373,44 @@ b1(v12: i64):
 b2:
   ret
 }
+
+func @twelve_bits_of_each(v0: ptr nonnull, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i32 0
+  v4 = iconst.i32 12
+  v5 = iconst.i32 8
+  v6 = iconst.i64 1
+  v7 = iconst.i64 4095
+  v8 = iconst.i64 12
+  v9 = iconst.i32 -12
+  v50 = iconst.i64 1048575
+  v51 = and v1, v50
+  jump b1(v2, v2, v3, v2)
+b1(v10: i64, v11: i64, v12: i32, v13: i64):
+  v14 = cmp.ult v12, v4
+  br v14, b2(v12, v11, v10), b4(v12, v11, v10)
+b2(v20: i32, v21: i64, v22: i64):
+  v23 = cmp.ule v51, v21
+  br v23, b5, b3 unlikely
+b3:
+  v24 = addr v0 + v21 * 1 + 0
+  v25 = load.i8 v24 + 0 align 1
+  v26 = zext.i64 v25
+  v27 = zext.i64 v20
+  v28 = shl v26, v27
+  v29 = or v28, v22
+  v30 = add v21, v6
+  v31 = add v20, v5
+  v32 = cmp.ult v31, v4
+  br v32, b2(v31, v30, v29), b4(v31, v30, v29)
+b4(v40: i32, v41: i64, v42: i64):
+  v43 = and v42, v7
+  v44 = lshr v42, v8
+  v45 = add v40, v9
+  v46 = mul v13, v7
+  v47 = add v46, v43
+  jump b1(v44, v41, v45, v47)
+b5:
+  ret v13
+}

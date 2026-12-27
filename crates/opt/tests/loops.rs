@@ -404,6 +404,12 @@ fn a_search_that_ends_within_a_few_turns_has_no_vectors() {
     assert_eq!(most_lanes(&m, "a_search_of_at_most_31"), None);
 }
 
+#[test]
+fn a_loop_that_a_counter_ends_after_two_turns_has_no_vectors() {
+    let m = parse::parse_module(include_str!("loops/short.ir")).unwrap();
+    assert_eq!(most_lanes(&m, "twelve_bits_of_each"), None);
+}
+
 fn most_lanes(m: &Module, name: &str) -> Option<u32> {
     optimized(m, name).values.iter().filter(|v| v.ty.is_vector()).map(|v| v.ty.lanes()).max()
 }

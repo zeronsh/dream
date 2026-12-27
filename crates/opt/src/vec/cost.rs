@@ -491,7 +491,8 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
     let chain = chain.chain(p.scans.values().map(|s| s.steps.len())).max().unwrap_or(0) as f64;
     let scalar_cycles = scalar.cycles().max(chain * cpu.latency(Kind::Alu, Width::B16) as f64).max(added_in_order(cpu, p)).max(1.0) + branches;
     let (small, big) = widths(f, p);
-    let most = pl.most_turns(&p.trip).min(pl.s.most_turns_in_a_slot(p.l).unwrap_or(u64::MAX));
+    let ends = p.shape.exits.iter().filter_map(|e| pl.s.most_turns(p.l, e.0, FEW_TURNS)).min();
+    let most = pl.most_turns(&p.trip).min(pl.s.most_turns_in_a_slot(p.l).unwrap_or(u64::MAX)).min(ends.unwrap_or(u64::MAX));
     let before_avx = is_before_avx(cpu);
     let search = p.trip.known.is_none() && pl.searches(p);
     if search && most <= SHORT_SEARCH {
