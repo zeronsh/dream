@@ -18,14 +18,6 @@ pub struct Compiler {
     _place_is_taken: File,
 }
 
-fn a_place_nobody_uses(name: &Path) -> (PathBuf, File) {
-    let try_it = |n: usize| {
-        let taken = File::create(name.with_extension(format!("{n}.taken"))).unwrap();
-        taken.try_lock().ok().map(|()| (name.with_extension(n.to_string()), taken))
-    };
-    (0..).find_map(try_it).unwrap()
-}
-
 fn has_valgrind() -> bool {
     Command::new("valgrind").arg("--version").output().is_ok_and(|v| v.status.success())
 }
@@ -38,7 +30,7 @@ impl Compiler {
             _ if has_valgrind() => Counts::Valgrind,
             _ => panic!("nothing counts the work of the compiler here: `sysctl kernel.perf_event_paranoid=1` allows it to the processor, the package `valgrind` does it without"),
         };
-        let (place, taken) = a_place_nobody_uses(place);
+        let (place, taken) = super::taken::that_nobody_uses(place);
         let _ = std::fs::remove_dir_all(&place);
         std::fs::create_dir_all(&place).unwrap();
         let program = place.join("nothing.dream");

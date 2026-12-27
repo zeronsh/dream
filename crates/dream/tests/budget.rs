@@ -8,6 +8,8 @@ use std::sync::OnceLock;
 mod instructions;
 #[path = "common/measured.rs"]
 mod measured;
+#[path = "common/taken.rs"]
+mod taken;
 #[path = "common/states.rs"]
 mod states;
 

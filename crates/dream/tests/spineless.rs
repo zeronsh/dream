@@ -1,10 +1,13 @@
 use dream_base::par::par_map;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 
 #[path = "common/instructions.rs"]
 mod instructions;
+#[path = "common/taken.rs"]
+mod taken;
 #[path = "common/cases.rs"]
 mod cases;
 use instructions::counted_within;
@@ -17,7 +20,8 @@ fn example() -> PathBuf {
 }
 
 fn place(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_TARGET_TMPDIR")).join("spineless").join(name)
+    static OWN: LazyLock<(PathBuf, File)> = LazyLock::new(|| taken::that_nobody_uses(&Path::new(env!("CARGO_TARGET_TMPDIR")).join("spineless")));
+    OWN.0.join(name)
 }
 
 fn copy_all(from: &Path, to: &Path) {
