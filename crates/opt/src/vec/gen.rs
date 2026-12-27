@@ -1659,7 +1659,7 @@ impl Gen<'_> {
                             });
                         }
                     }
-                    let each = self.paired(BinOp::Or, each);
+                    let each = if self.p.masks { each.into_iter().reduce(|a, b| self.ins(Inst::Bin(BinOp::Or, a, b))).unwrap() } else { self.paired(BinOp::Or, each) };
                     let acc = self.ins(Inst::Bin(BinOp::Or, each, g));
                     self.set_next(g, acc);
                     self.red_acc[k].guard_next = vec![acc];
