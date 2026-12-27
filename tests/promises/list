@@ -98,7 +98,6 @@ address std.orders.Said.at by std/orders.dream
 address std.orders.Said.len by std/orders.dream
 address std.orders.Shown.copy by std/orders.dream
 address std.orders.Shown.from by std/orders.dream
-address std.os.OsIn.buffer by std/os.dream
 address std.paging.Mapped.at by std/paging.dream
 address std.ring.Request.at by std/ring.dream
 address std.ring.Ring.completion_mask by std/ring.dream
