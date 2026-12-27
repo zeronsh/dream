@@ -1,0 +1,22 @@
+use std.alloc.Heap
+
+trait Each<T> { fn each(self, f: fn(T)) }
+
+struct Last { t: str }
+
+impl Each<str> for Last {
+    fn each(self, f: fn(str)) { f(self.t) }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var p = ""
+    {
+        let v = "number {3}".to_string()
+        Last { t: v }.each(|x| p = x)
+    }
+    let q = "other {1}"
+    Out.println("{p} {q}")
+}

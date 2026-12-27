@@ -1,0 +1,25 @@
+use std.alloc.Heap
+
+trait Puts { type T; fn puts(mut self, x: Self.T) }
+
+struct Last { t: str }
+
+impl Puts for Last {
+    type T = str
+    fn puts(mut self, x: str) { self.t = x }
+}
+
+fn go<D: Puts<T = str>>(mut to: D, x: str) { to.puts(x) }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var p = Last { t: "" }
+    {
+        let v = "number {3}".to_string()
+        go(mut p, v)
+    }
+    let q = "other {1}"
+    Out.println("{p.t} {q}")
+}

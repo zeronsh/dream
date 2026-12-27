@@ -100,6 +100,7 @@ pub struct Flow {
     pub params: Vec<Sink>,
     pub callbacks: Vec<Option<Callback>>,
     pub wraps: u32,
+    pub are_views: u32,
     pub fresh: u64,
     pub built: u64,
     pub hands_out: bool,
@@ -345,7 +346,7 @@ impl Builder<'_> {
         for b in &bounds {
             if Some(b.trait_.def) != iter {
                 for t in resolve::with_supers(self.p, b.ty, b.trait_) {
-                    self.producers_of_bound(&mut cx, &Bound { ty: b.ty, trait_: t });
+                    self.producers_of_bound(&mut cx, &Bound { ty: b.ty, trait_: t }, &g.bounds);
                 }
             }
         }
@@ -497,7 +498,7 @@ impl Builder<'_> {
             self.producers_of_filled(cx, sig, args);
         }
     }
-    fn producers_of_bound(&mut self, cx: &mut Context, b: &Bound) {
+    fn producers_of_bound(&mut self, cx: &mut Context, b: &Bound, stated: &[Bound]) {
         let Some(t) = self.p.traits.get(&b.trait_.def) else { return };
         let mut args = vec![b.ty];
         args.extend_from_slice(b.trait_.args);
@@ -515,6 +516,27 @@ impl Builder<'_> {
                 cx.producers.push(Producer { makes, from });
             }
             self.producers_of_filled(cx, sig, &args);
+            self.producers_of_what_is_put_in(cx, sig, &args, stated);
+        }
+    }
+    fn producers_of_what_is_put_in(&mut self, cx: &mut Context, sig: &FnSig, args: &[Ty], stated: &[Bound]) {
+        let names = |t: Ty, i: usize| t.any(&mut |x| matches!(x.kind(), TyKind::Param(k, _) if k as usize == i));
+        let Some(into) = sig.params.iter().position(|q| q.mode == Mode::Mut && names(q.ty, 0)).filter(|_| sig.from.is_empty()) else { return };
+        let mut given: Vec<Ty> = vec![];
+        for (_, q) in sig.params.iter().enumerate().filter(|(i, _)| *i != into) {
+            given.extend(args.iter().enumerate().skip(1).filter(|(i, _)| names(q.ty, *i)).map(|(_, x)| *x));
+            q.ty.any(&mut |x| {
+                if matches!(x.kind(), TyKind::Assoc { .. }) {
+                    given.extend(resolve::stated(self.p, stated, x.subst(args)));
+                }
+                false
+            });
+        }
+        let given = self.shape_of_all(cx, &given);
+        let from = Need { explicit: given.explicit & VIEWS != 0, generics: given.generics(), ..Need::default() };
+        let makes = self.shape(cx, args[0]).top;
+        if makes != 0 && (from.explicit || from.generics & !makes != 0) {
+            cx.producers.push(Producer { makes, from });
         }
     }
 
@@ -1150,11 +1172,11 @@ impl Builder<'_> {
                 Some(Callback { params: vec![Argument { explicit: 0b111, from: open, held: 0 }; ft.params.len()], body: Box::new(self.of_callback(ft, generics)) })
             });
             let callbacks = callbacks.collect();
-            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, tells: Tells::ALL };
+            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, are_views: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, tells: Tells::ALL };
         }
         let reads = sig.params.iter().enumerate().fold(0, |a, (i, q)| a | ((q.0 == Mode::Read) as u32) << i);
         if generics.params.is_empty() && sig.handler.is_none() && self.carries_nothing(sig) {
-            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, fresh: 0, built: 0, hands_out: false, places_as_views: false, held: 0, refs: 0, reads, unnamed: 0, from: vec![], filled: 0, tells: Tells::ALL };
+            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, are_views: 0, fresh: 0, built: 0, hands_out: false, places_as_views: false, held: 0, refs: 0, reads, unnamed: 0, from: vec![], filled: 0, tells: Tells::ALL };
         }
         let mut cx = self.context(generics);
         let mut told = generics.bounds.iter().any(|b| crate::shared::may_reach_channels(self.p, b.trait_.def)).then(|| self.props.within(generics.bounds.clone()));
@@ -1300,7 +1322,8 @@ impl Builder<'_> {
             let kept = own.map_or(0, |i| if s.generics() != 0 { source(i, OWNED) | source(i, TOP) | source(i, DEEP) } else { 0 });
             let produced = if sig.in_callback && s.generics() != 0 { PRODUCED } else { 0 };
             let kept = kept | produced;
-            let parametric = |slot: usize| if s.explicit >> slot & 1 == 0 { PARAMETRIC } else { 0 };
+            let is_filled = own.is_some() && (s.top | s.deep) & made.built != 0;
+            let parametric = |slot: usize| if s.explicit >> slot & 1 == 0 && !is_filled { PARAMETRIC } else { 0 };
             [
                 explicit(OWNED) | gather(s.owned, &[OWNED]) | kept & ALL_OWNED | parametric(OWNED),
                 explicit(TOP) | gather(s.top, &[TOP]) | if s.top != 0 { kept & !ALL_OWNED } else { 0 } | parametric(TOP),
@@ -1514,7 +1537,8 @@ impl Builder<'_> {
             }));
         }
         let wraps = shapes.iter().enumerate().fold(0, |a, (i, s)| a | (s.wraps as u32) << i);
-        Flow { result, error, item, params, callbacks, wraps, fresh: made.fresh, built: made.built, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), held, refs, reads, unnamed, from: sig.from.clone(), filled, tells: Tells::ALL }
+        let are_views = shapes.iter().enumerate().skip(sig.handler.is_some() as usize).fold(0, |a, (i, s)| a | ((s.explicit >> TOP & 1) as u32) << i);
+        Flow { result, error, item, params, callbacks, wraps, are_views, fresh: made.fresh, built: made.built, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), held, refs, reads, unnamed, from: sig.from.clone(), filled, tells: Tells::ALL }
     }
 }
 

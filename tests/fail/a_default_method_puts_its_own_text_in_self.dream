@@ -1,0 +1,32 @@
+use std.alloc.Heap
+
+trait Puts<T> { fn puts(mut self, x: T) }
+
+struct Last { t: str }
+
+impl Puts<str> for Last {
+    fn puts(mut self, x: str) { self.t = x }
+}
+
+trait Two: Puts<str> {
+    fn two(mut self, n: u32)
+        needs Alloc
+    {
+        self.puts("number {n}")
+    }
+}
+
+impl Two for Last {}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var p = Last { t: "" }
+    {
+        let v = "number {3}".to_string()
+        p.two(v.len as u32)
+    }
+    let q = "other {1}"
+    Out.println("{p.t} {q}")
+}

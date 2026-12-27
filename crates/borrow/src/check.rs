@@ -1077,7 +1077,7 @@ impl<'a> Checker<'a> {
         }
         mask & flow::source(param, slot) != 0
             || self.sig.is_some_and(|s| s.flavor == FnFlavor::Macro)
-            || self.checks_contract && slot == flow::TOP && mask & flow::source(param, flow::DEEP) != 0
+            || self.checks_contract && slot == flow::TOP && mask & flow::source(param, flow::DEEP) != 0 && self.flow.is_some_and(|f| f.are_views.checked_shr(param as u32).is_none_or(|v| v & 1 == 0))
             || !self.checks_contract && slot != flow::PLACE && mask & flow::PARAMETRIC != 0
     }
 

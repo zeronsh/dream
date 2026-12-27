@@ -1,0 +1,58 @@
+use std.alloc.Heap
+
+trait Puts<T> { fn puts(mut self, x: T) }
+
+trait Counts<T> { fn count(mut self from self, x: T) }
+
+trait Looks<T> { fn same(self, x: T) -> bool }
+
+struct Last { t: str, n: usize }
+
+struct Sum { n: usize }
+
+impl Puts<str> for Last {
+    fn puts(mut self, x: str) { self.t = x }
+}
+
+impl Puts<u32> for Sum {
+    fn puts(mut self, x: u32) { self.n += x as usize }
+}
+
+impl Counts<str> for Last {
+    fn count(mut self, x: str) { self.n += x.len }
+}
+
+impl Looks<str> for Last {
+    fn same(self, x: str) -> bool { self.t == x }
+}
+
+fn show<D: Puts<str>>(mut to: D from x, x: str) { to.puts(x) }
+
+fn draw<D: Counts<str>>(mut to: D from to, n: u32)
+    needs Alloc
+{
+    to.count("number {n}")
+}
+
+fn looks<D: Looks<str>>(d: D, n: u32) -> bool
+    needs Alloc
+{
+    d.same("number {n}")
+}
+
+fn adds<D: Puts<u32>>(mut to: D, n: u32) {
+    for i in 0..n { to.puts(i) }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let v = "number {3}".to_string()
+    var p = Last { t: "", n: 0 }
+    var s = Sum { n: 0 }
+    show(mut p, v)
+    draw(mut p, 12)
+    adds(mut s, 5)
+    Out.println("{p.t} {p.n} {looks(p, 3)} {looks(p, 4)} {s.n}")
+}

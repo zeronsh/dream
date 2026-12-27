@@ -1,0 +1,26 @@
+use std.alloc.Heap
+
+trait Swap<T> { fn swap(mut self, mut x: T) }
+
+struct Last { t: str }
+
+impl Swap<Last> for Last {
+    fn swap(mut self, mut x: Last) {
+        self.t = x.t
+        x.t = ""
+    }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var p = Last { t: "" }
+    {
+        let v = "number {3}".to_string()
+        var o = Last { t: v }
+        p.swap(mut o)
+    }
+    let q = "other {1}"
+    Out.println("{p.t} {q}")
+}

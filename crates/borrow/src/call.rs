@@ -179,7 +179,7 @@ impl<'a> Checker<'a> {
         let made = match (flow::callback_type(t, generics), t.kind()) {
             (Some(ft), _) => Builder { p: self.p, props: &mut self.s.props }.of_kept_callback(ft, generics, is_kept),
             (None, TyKind::Closure(_, i, _)) if (i as usize) < self.b.closures.len() => self.closure_contract(ClosureId(i)),
-            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, tells: flow::Tells::ALL }),
+            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, are_views: 0, fresh: !0, built: !0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, tells: flow::Tells::ALL }),
         };
         let made = Arc::new(made);
         self.s.callbacks.insert((t, is_kept), made.clone());
@@ -1910,7 +1910,7 @@ impl<'a> Checker<'a> {
         let told = asked.filter(|x| x.0 != Mode::Mut).and_then(|x| self.all_that_can_be_in_it((callee, sig, contract), x.1, t, first));
         let from = told.map_or(a.from, |all| [a.from[OWNED], a.from[TOP] & all, a.from[DEEP] & all]);
         let alloc = self.alloc_region();
-        let site = Site { first, has_callee: false, wraps: 0, reads: 0, alloc, services, ties: Set::EMPTY, runs: Set::EMPTY, exclusive: false, texts: false };
+        let site = Site { first, has_callee: false, wraps: contract.wraps, reads: 0, alloc, services, ties: Set::EMPTY, runs: Set::EMPTY, exclusive: false, texts: false };
         let from = self.with_owners_shown(from, a.held, t);
         let v = self.gather_all(&from, t, &site, false);
         let owned = self.gather_all(&from, t, &Site { services: own, ..site }, false).owned;

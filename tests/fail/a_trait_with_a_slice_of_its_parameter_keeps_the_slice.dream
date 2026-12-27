@@ -1,0 +1,12 @@
+trait Puts<T> { fn puts(mut self, x: [T]) }
+
+struct Last { t: [u8] }
+
+impl Puts<u8> for Last {
+    fn puts(mut self, x: [u8]) { self.t = x }
+}
+
+fn main() {
+    var p = Last { t: [] }
+    p.puts([1, 2])
+}
