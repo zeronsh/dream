@@ -1,0 +1,136 @@
+struct Small { key: u32, at: u32 }
+
+struct Large { at: u32, key: i32, more: [u64; 6], weight: f64 }
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 7
+        self.state ^= self.state << 17
+        self.state *% 0x2545_f491_4f6c_dd1d
+    }
+
+    fn below(mut self, n: usize) -> usize { (self.next() >> 20) as usize % max(n, 1) }
+}
+
+const SHAPES: usize = 12
+
+fn places(mut dice: Dice, shape: usize, n: usize) -> Vec<u32>
+    needs Alloc
+{
+    var keys: Vec<u32> = (0..n).map(|i| i as u32).collect()
+    match shape {
+        0 => {}
+        1 => for _ in 0..n / 100 { keys[dice.below(n)] = dice.next() as u32 }
+        2 => for _ in 0..n / 9 { keys[dice.below(n)] = dice.below(n) as u32 }
+        3 => for _ in 0..n / 7 { keys[dice.below(n)] = dice.below(n) as u32 }
+        4 => for i in 0..n { if i % 50 == 49 { keys.swap(i, i - 1) } }
+        5 => for i in n - n / 20..n { keys[i] = dice.below(n) as u32 }
+        6 => for i in 0..n { keys[i] = ((i + n / 3) % n) as u32 }
+        7 => for i in 0..n { keys[i] = (n - i) as u32 }
+        8 => for i in 0..n {
+            keys[i] = i as u32 / 40
+            if i % 61 == 0 { keys[i] = dice.below(n / 40) as u32 }
+        }
+        9 => for i in 0..n / 10 { keys[n / 2 + i] = (n / 2 + n / 10 - i) as u32 }
+        10 => {
+            keys[0] = 0xffff_ffff
+            keys[n - 1] = 0
+        }
+        _ => for i in 0..n { if i % 64 < 3 { keys[i] = if i % 3 == 0 { 0xffff_ffff } else { 0 } } }
+    }
+    keys
+}
+
+fn whole(name: str, shape: usize, keys: [u32], places: [u32], found: [u32])
+    needs Out, Alloc
+{
+    var seen: Vec<bool> = keys.iter().map(|_| false).collect()
+    for i in 0..keys.len {
+        let at = places[i] as usize
+        if seen[at] || found[i] != keys[at] {
+            Out.println("{name}: shape {shape}, {keys.len} records, wrong at {i}")
+            return
+        }
+        seen[at] = true
+    }
+}
+
+fn check(shape: usize, keys: [u32])
+    needs Out, Alloc
+{
+    var right: Vec<u32> = keys.iter().collect()
+    right.sort()
+    let is_right = |found: [u32]| found.iter().enumerate().all(|(i, x)| x == right[i])
+    let small: Vec<Small> =
+        keys.iter().enumerate().map(|(i, x)| Small { key: x, at: i as u32 }).collect()
+
+    var a = small.clone()
+    a.sort_unstable_by(|x, y| x.key.cmp(y.key))
+    let found: Vec<u32> = a.iter().map(|x| x.key).collect()
+    whole("small", shape, keys, a.iter().map(|x| x.at).collect(), found)
+    if !is_right(found) { Out.println("small: shape {shape}, {keys.len} records are not in order") }
+
+    a = small.clone()
+    a.sort_by(|x, y| x.key.cmp(y.key))
+    whole(
+        "stable",
+        shape,
+        keys,
+        a.iter().map(|x| x.at).collect(),
+        a.iter().map(|x| x.key).collect()
+    )
+    for i in 1..a.len {
+        if a[i - 1].key > a[i].key || a[i - 1].key == a[i].key && a[i - 1].at > a[i].at {
+            Out.println("stable: shape {shape}, {keys.len} records, wrong at {i}")
+            break
+        }
+    }
+
+    a = small.clone()
+    a.sort_unstable_by(|x, y| y.key.cmp(x.key).then(x.at.cmp(y.at)))
+    for i in 1..a.len {
+        if a[i - 1].key < a[i].key || a[i - 1].key == a[i].key && a[i - 1].at >= a[i].at {
+            Out.println("down: shape {shape}, {keys.len} records, wrong at {i}")
+            break
+        }
+    }
+
+    let large = |i: usize, x: u32| Large {
+        at: i as u32,
+        key: x as i32,
+        more: [i as u64; 6],
+        weight: x as f64 * 0.5 - 100.0
+    }
+    var b: Vec<Large> = keys.iter().enumerate().map(|(i, x)| large(i, x)).collect()
+    b.sort_unstable_by(|x, y| x.weight.total_cmp(y.weight))
+    let of_large: Vec<u32> = b.iter().map(|x| x.key as u32).collect()
+    whole("large", shape, keys, b.iter().map(|x| x.at).collect(), of_large)
+    if !is_right(of_large) {
+        Out.println("large: shape {shape}, {keys.len} records are not in order")
+    }
+    if b.iter().any(|x| x.more[0] != x.at as u64 || x.more[5] != x.at as u64) {
+        Out.println("large: shape {shape}, {keys.len} records are torn")
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var dice = Dice { state: 88172645463325252 }
+    var count = 0
+    for n in [2usize, 60, 999, 1000, 1001, 1400, 5000, 20000, 90000] {
+        for shape in 0..SHAPES {
+            check(shape, places(mut dice, shape, n))
+            count += 1
+        }
+    }
+    for _ in 0..60 {
+        let (n, shape) = (900 + dice.below(1500), dice.below(SHAPES))
+        check(shape, places(mut dice, shape, n))
+        count += 1
+    }
+    Out.println("{count} orders")
+}

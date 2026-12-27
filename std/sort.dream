@@ -26,6 +26,7 @@ const PIECE: usize = 8192
 const SMALL_PIECE: usize = 32768
 const FEW_RUNS: usize = 2
 const FEW_ASTRAY: usize = 8
+const LEAST_ASTRAY: usize = 1000
 const ROW: usize = 8
 const MOST_COUNTS: usize = 4096
 const SPARE: usize = 16
@@ -1362,6 +1363,17 @@ fn sort_in_shares<T, F>(p: ptr<Held<T>>, n: usize, most: usize, depth: u32, orde
     sort_in_shares(rest.add(same), n - smaller - same, most, depth - 1, order)
 }
 
+@noinline
+fn is_nearly_ordered<T, F>(p: ptr<Held<T>>, n: usize, order: F) -> bool
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    if run_length(p, n, |a, b| order_number(a, order) < order_number(b, order)) >= n { return true }
+    let space = borrow_space<T>(n / FEW_ASTRAY)
+    defer { space.end() }
+    sort_astray(p, n, space.at, order)
+}
+
 fn sort_astray<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F) -> bool
     requires n <= isize.MAX as usize
     requires lent(p, n)
@@ -1382,10 +1394,7 @@ fn sort_astray<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F) -
             in_a_row = 0
             continue
         }
-        if astray == most || astray > 4 * ROW && astray > i / 4 {
-            for j in 0..astray { nth<Held<T>>(all, kept +% j).store(nth<Held<T>>(aside, j).load()) }
-            return false
-        }
+        if astray == most || astray > 4 * ROW && astray > i / 4 { break }
         if in_a_row == 0 && (kept < 2 || now >= key(kept -% 2)) {
             nth<Held<T>>(aside, astray).store(nth<Held<T>>(all, kept -% 1).load())
             nth<Held<T>>(all, kept -% 1).store(nth<Held<T>>(all, i).load())
@@ -1415,19 +1424,23 @@ fn sort_astray<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F) -
         i +%= 1
         in_a_row +%= 1
     }
+    if i < n {
+        for j in 0..astray { nth<Held<T>>(all, kept +% j).store(nth<Held<T>>(aside, j).load()) }
+        return false
+    }
     sort_numbers(nth<Held<T>>(aside, 0), min(astray, n), order)
-    var to = n
-    while astray > 0 {
-        astray -%= 1
-        let x = nth<Held<T>>(aside, astray).load()
-        let wanted = order_number(x.it, order)
-        while kept > 0 && key(kept -% 1) > wanted {
-            kept -%= 1
-            to -%= 1
-            nth<Held<T>>(all, to).store(nth<Held<T>>(all, kept).load())
-        }
+    if astray == 0 { return true }
+    let aside_key = |i: usize| order_number(nth<Held<T>>(aside, i).peek().it, order)
+    var (to, wanted) = (n, aside_key(astray -% 1))
+    while to > kept {
         to -%= 1
-        nth<Held<T>>(all, to).store(x)
+        if kept > 0 && key(kept -% 1) > wanted {
+            kept -%= 1
+            nth<Held<T>>(all, to).store(nth<Held<T>>(all, kept).load())
+        } else {
+            nth<Held<T>>(all, to).store(nth<Held<T>>(aside, to -% kept).load())
+            if to > kept { wanted = aside_key(to -% kept -% 1) }
+        }
     }
     true
 }
@@ -1436,7 +1449,9 @@ fn sort_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if orders_numbers(order) && has_lanes() {
+    if !orders_numbers(order) && !is_short() {
+        return sort_digits(p, n, p, order, WithoutRoom {})
+    } else if orders_numbers(order) && has_lanes() {
         if n >= u32.MAX as usize {
             return sort_in_shares(p, n, u32.MAX as usize, depth_for(n), order)
         }
@@ -2253,9 +2268,11 @@ fn sort_slice<T, F>(mut xs: [T], order: F) {
     if sort_in_lanes(mut xs, order) { return }
     if !orders_numbers(order) && !is_short() {
         let p = slice_ptr(xs).cast<Held<T>>()
-        if xs.len <= most_cached<T>() || for_debug() {
+        if for_debug() { return sort_by_numbers(p, xs.len, order) }
+        if xs.len >= LEAST_ASTRAY && is_nearly_ordered(p, xs.len, order) { return }
+        if xs.len <= most_cached<T>() {
             sort_by_numbers(p, xs.len, order)
-        } else if is_far_from_order(p, xs.len, order) {
+        } else {
             sort_digits(p, xs.len, p, order, WithoutRoom {})
         }
     } else if shares_copies() {
