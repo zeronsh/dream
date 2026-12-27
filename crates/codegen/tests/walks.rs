@@ -130,12 +130,100 @@ fn over_records(r: &mut Rng) -> String {
     t.text + &format!("b9(v{end}: i64):\n  ret v{end}\n}}\n")
 }
 
-#[test]
-fn a_walk_through_records_visits_each_of_them() {
+fn over_rows(r: &mut Rng) -> String {
+    let mut t = Text { text: "func @main(v0: ptr) -> i64 export {\nb0:\n".into(), next: 1 };
+    let (zero, one, seven) = (t.number(0), t.number(1), t.number(7));
+    let (rows, first) = (t.number(1 + r.below(5) as i64), t.number(r.below(3) as i64));
+    let mut turns = t.number(1 + r.below(7) as i64);
+    if r.below(3) == 0 {
+        let x = t.put("load.i64 v0 + 24 align 8".into());
+        turns = t.put(format!("and v{x}, v{seven}"));
+    }
+    let bases = [0, t.put("addr v0 + 64".into()), t.put(format!("addr v0 + v{turns} * 8 + 40"))];
+    let mut wide = vec![];
+    for _ in 0..3 {
+        wide.push(t.number(1 + r.below(6) as i64));
+    }
+    let (y, sum) = (t.fresh(), t.fresh());
+    writeln!(t.text, "  jump b1(v{zero}, v{zero})\nb1(v{y}: i64, v{sum}: i64):").unwrap();
+    let mut starts = vec![y];
+    for w in &wide {
+        starts.push(t.put(format!("mul v{y}, v{w}")));
+    }
+    let x = t.put("load.i64 v0 + 16 align 8".into());
+    starts.push(t.put(format!("and v{x}, v{seven}")));
+    let record = t.put(format!("addr v0 + v{y} * {} + {}", [12, 20, 24, 40, 56][r.below(5)], 8 * r.below(20)));
+    let (i, inner, out) = (t.fresh(), t.fresh(), t.fresh());
+    if r.below(2) == 0 {
+        let any = t.put(format!("cmp.ult v{first}, v{turns}"));
+        writeln!(t.text, "  br v{any}, b2(v{first}, v{sum}), b5(v{sum})").unwrap();
+    } else {
+        writeln!(t.text, "  jump b2(v{first}, v{sum})").unwrap();
+    }
+    writeln!(t.text, "b2(v{i}: i64, v{inner}: i64):").unwrap();
+    let mut sums: Vec<usize> = vec![];
+    let mut got = inner;
+    let places = 1 + r.below(5);
+    let arm = if r.below(3) == 0 { r.below(places) } else { places };
+    for k in 0..places {
+        let had = got;
+        if k == arm {
+            let odd = t.put(format!("and v{got}, v{one}"));
+            let odd = t.put(format!("cmp.eq v{odd}, v{one}"));
+            writeln!(t.text, "  br v{odd}, b3, b4(v{got})\nb3:").unwrap();
+        }
+        let scale = 1 << r.below(4);
+        let at = if r.below(4) == 0 {
+            t.put(format!("addr v{record} + v{i} * {scale} + {}", r.below(3) * 8))
+        } else {
+            let index = if !sums.is_empty() && k != arm && r.below(3) == 0 {
+                sums[r.below(sums.len())]
+            } else {
+                let start = starts[r.below(starts.len())];
+                let sum = t.put(if r.below(2) == 0 { format!("add v{start}, v{i}") } else { format!("add v{i}, v{start}") });
+                if k != arm {
+                    sums.push(sum);
+                }
+                sum
+            };
+            let index = if r.below(3) == 0 { t.put(format!("add v{index}, v{one}")) } else { index };
+            t.put(format!("addr v{} + v{index} * {scale} + {}", bases[r.below(3)], r.below(40)))
+        };
+        let (ty, size) = KINDS[r.below(4)];
+        let mut x = t.put(format!("load.{ty} v{at} + {} align 1", r.below(20)));
+        if size < 8 {
+            x = t.put(format!("zext.i64 v{x}"));
+        }
+        let three = t.number(3);
+        got = t.put(format!("mul v{got}, v{three}"));
+        got = t.put(format!("add v{got}, v{x}"));
+        if r.below(3) == 0 {
+            writeln!(t.text, "  store v{got}, v{at} + {} align 1", r.below(20)).unwrap();
+        }
+        if k == arm {
+            let joined = t.fresh();
+            writeln!(t.text, "  jump b4(v{got})\nb4(v{joined}: i64):").unwrap();
+            assert!(had != joined);
+            got = joined;
+        }
+    }
+    if !sums.is_empty() && r.below(5) == 0 {
+        got = t.put(format!("xor v{got}, v{}", sums[r.below(sums.len())]));
+    }
+    let next = t.put(format!("add v{i}, v{one}"));
+    let more = t.put(format!("cmp.ult v{next}, v{turns}"));
+    writeln!(t.text, "  br v{more}, b2(v{next}, v{got}), b5(v{got})\nb5(v{out}: i64):").unwrap();
+    let next = t.put(format!("add v{y}, v{one}"));
+    let more = t.put(format!("cmp.ult v{next}, v{rows}"));
+    writeln!(t.text, "  br v{more}, b1(v{next}, v{out}), b6\nb6:\n  ret v{out}\n}}").unwrap();
+    t.text
+}
+
+fn runs_alike(make: fn(&mut Rng) -> String) {
     let count = std::env::var("DREAM_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(200);
     for seed in 0..count {
         let r = &mut Rng::new(seed);
-        let text = over_records(r);
+        let text = make(r);
         let m = parse_module(&text).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{text}"));
         dream_ir::verify::module(&m).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{text}"));
         if seed % 16 == 0 {
@@ -149,6 +237,16 @@ fn a_walk_through_records_visits_each_of_them() {
             agree(m.clone(), m.find("main").unwrap(), mem).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{text}"));
         }
     }
+}
+
+#[test]
+fn a_walk_through_records_visits_each_of_them() {
+    runs_alike(over_records);
+}
+
+#[test]
+fn places_in_rows_are_found_from_where_the_row_begins() {
+    runs_alike(over_rows);
 }
 
 const WINDOWS: &str = "
@@ -232,4 +330,46 @@ b0:
 fn a_walk_reads_as_far_back_as_an_offset_goes() {
     let m = parse_module(FAR).unwrap();
     agree(m.clone(), m.find("main").unwrap(), (0..1024).map(|k| (k * 7 % 251) as u8).collect()).unwrap();
+}
+
+const TRIED_AGAIN: &str = "
+func @asked(v0: i64) chain -> i64 fails i64 noinline {
+b0:
+  v1 = iconst.i64 9
+  v2 = cmp.ult v0, v1
+  br v2, b1, b2
+b1:
+  ret v0
+b2:
+  fail v0
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 2
+  v2 = iconst.i64 5
+  v3 = iconst.i64 0
+  jump b1(v1)
+b1(v4: i64):
+  v5 = add v2, v4
+  v6 = addr v0 + v5 * 8 + 0
+  v7 = load.i64 v6 + 0 align 8
+  v8 = iconst.i64 15
+  v9 = and v7, v8
+  v10 = cmp.eq v9, v3
+  br v10, b3(v5), b2
+b2:
+  invoke @asked(v9) ok b1 err b3
+b3(v11: i64):
+  ret v11
+}
+";
+
+#[test]
+fn a_loop_that_a_call_goes_on_with_keeps_its_places() {
+    let m = parse_module(TRIED_AGAIN).unwrap_or_else(|e| panic!("{e}"));
+    dream_ir::verify::module(&m).unwrap_or_else(|e| panic!("{e}"));
+    for seed in 0..50 {
+        let r = &mut Rng::new(seed);
+        agree(m.clone(), m.find("main").unwrap(), (0..1024).map(|k| if k % 8 == 0 && k >= 40 && r.below(9) > 0 { (k / 8 - 4 + r.below(2)) as u8 } else { 0 }).collect()).unwrap();
+    }
 }

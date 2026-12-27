@@ -82,3 +82,78 @@ pub fn scaled_first(f: &Function) -> Option<Function> {
     }
     Some(new)
 }
+
+pub fn moved_out(f: &Function) -> Option<Function> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Used {
+        No,
+        ByPlaces(u32),
+        Otherwise,
+    }
+    let mut asked: IndexVec<Value, bool> = IndexVec::from_elem(true, f.values.len());
+    let mut found: Vec<InstId> = vec![];
+    for b in f.blocks.iter() {
+        for &i in &b.insts {
+            let op = &f.insts[i].op;
+            let place = match *op {
+                Inst::Load(_, p, ..) => p,
+                Inst::Store(v, p, ..) if v != p => p,
+                Inst::Addr { index, .. } => {
+                    if index.is_some() {
+                        found.push(i);
+                    }
+                    Value::NONE
+                }
+                _ => Value::NONE,
+            };
+            f.operands(op, |v| asked[v] &= v == place);
+        }
+        f.term_operands(&b.term, |v| asked[v] = false);
+    }
+    let far = |i: InstId| matches!(f.insts[i].op, Inst::Addr { disp, .. } if disp != 0);
+    if !found.iter().any(|i| far(*i)) {
+        return None;
+    }
+    let mut used: IndexVec<Value, Used> = IndexVec::from_elem(Used::No, f.values.len());
+    for b in f.blocks.iter() {
+        for &i in &b.insts {
+            let op = &f.insts[i].op;
+            let through = match *op {
+                Inst::Addr { base, index, scale: 1 | 2 | 4 | 8, disp } if index.is_some() && index != base && f.as_iconst(index).is_none() && asked[f.insts[i].first] => match f.def_inst(base) {
+                    Some(Inst::Addr { disp: more, .. }) if disp.checked_add(more).is_some_and(|d| d.unsigned_abs() < 1 << 30) => base,
+                    _ => Value::NONE,
+                },
+                _ => Value::NONE,
+            };
+            f.operands(op, |v| {
+                used[v] = match used[v] {
+                    Used::No if v == through => Used::ByPlaces(1),
+                    Used::ByPlaces(n) if v == through => Used::ByPlaces(n + 1),
+                    _ => Used::Otherwise,
+                }
+            });
+        }
+        f.term_operands(&b.term, |v| used[v] = Used::Otherwise);
+    }
+    let moves = |i: &InstId| match (used[f.insts[*i].first], f.insts[*i].op) {
+        (Used::ByPlaces(n), Inst::Addr { disp, .. }) => disp != 0 && (n == 1 || i8::try_from(disp).is_ok()),
+        _ => false,
+    };
+    let moved: Vec<InstId> = found.iter().copied().filter(moves).collect();
+    if moved.is_empty() {
+        return None;
+    }
+    let mut new = f.clone();
+    let mut given: IndexVec<Value, i32> = IndexVec::from_elem(0, f.values.len());
+    for i in moved {
+        if let Inst::Addr { disp, .. } = &mut new.insts[i].op {
+            given[f.insts[i].first] = std::mem::take(disp);
+        }
+    }
+    for i in found {
+        if let Inst::Addr { base, disp, .. } = &mut new.insts[i].op {
+            *disp += given[*base];
+        }
+    }
+    Some(new)
+}

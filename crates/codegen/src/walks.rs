@@ -25,7 +25,7 @@ pub fn walked(f: &Function, reach: Reach) -> Option<Function> {
     let mut w = Walks { f: f.clone(), cfg, loops, reach, home: IndexVec::from_elem(Block::NONE, f.insts.len()), uses: IndexVec::from_elem(0, f.values.len()), moved: FxHashMap::default(), last: (Block::NONE, 0) };
     w.look();
     let ids: Vec<LoopId> = w.loops.loops.ids().collect();
-    let changed = ids.into_iter().rev().fold(false, |any, l| w.walk(l) | any);
+    let changed = ids.into_iter().rev().fold(false, |any, l| w.walk(l) | w.anchor(l) | any);
     changed.then(|| {
         w.f.blocks.iter_mut().for_each(|b| b.insts.retain(|i| w.f.insts[*i].op != Inst::Nop));
         w.f
@@ -304,24 +304,14 @@ impl Walks {
         let own = self.loops.loops[l].clone();
         let h = own.header;
         let entering: Vec<Block> = self.cfg.preds[h].iter().copied().filter(|b| !self.loops.contains(l, *b)).collect();
-        let by_a_call = self.cfg.preds[h].iter().any(|b| matches!(self.f.blocks[*b].term, Term::Invoke { .. }));
-        if h == Function::ENTRY || self.f.blocks[h].cold || by_a_call || entering.is_empty() {
+        if h == Function::ENTRY || self.f.blocks[h].cold || self.begins_by_a_call(l) || entering.is_empty() {
             return false;
         }
         let counters = self.counters(l);
         if counters.is_empty() {
             return false;
         }
-        let mut places: Vec<Place> = vec![];
-        for &b in own.blocks.iter().filter(|b| self.loops.of[**b] == l) {
-            let often = match own.latches.iter().all(|x| self.cfg.dominates(b, *x)) {
-                _ if self.f.blocks[b].cold => 0.05,
-                true => 1.0,
-                false => 0.5,
-            };
-            let ops = self.f.blocks[b].insts.iter().filter(|i| matches!(self.f.insts[**i].op, Inst::Addr { .. }) && self.uses[self.f.insts[**i].first] > 0);
-            places.extend(ops.filter_map(|i| self.place(l, &counters, *i, often)));
-        }
+        let places = self.places(l, &counters);
         let mut walks = self.gathered(&places);
         let mut dying: Vec<usize> = vec![];
         let mut exits: Vec<Vec<Exit>> = vec![];
@@ -372,6 +362,99 @@ impl Walks {
             self.forget(h, k);
         }
         true
+    }
+    fn begins_by_a_call(&self, l: LoopId) -> bool {
+        self.cfg.preds[self.loops.loops[l].header].iter().any(|b| matches!(self.f.blocks[*b].term, Term::Invoke { .. }))
+    }
+    fn way_in(&self, l: LoopId) -> Option<Block> {
+        let own = &self.loops.loops[l];
+        let mut entering = self.cfg.preds[own.header].iter().filter(|b| !self.loops.contains(l, **b));
+        let from = match (entering.next(), entering.next()) {
+            (Some(b), None) => *b,
+            _ => self.before(l),
+        };
+        let is_plain = own.header != Function::ENTRY && !self.f.blocks[own.header].cold && !self.begins_by_a_call(l) && self.loops.of[from] == own.parent;
+        (is_plain && !matches!(self.f.blocks[from].term, Term::Invoke { .. })).then_some(from)
+    }
+    fn anchor(&mut self, l: LoopId) -> bool {
+        if !self.reach.folds {
+            return false;
+        }
+        let Some(from) = self.way_in(l) else { return false };
+        let counters = self.counters(l);
+        let fits = |p: &Place| matches!(p.form.by, 1 | 2 | 4 | 8) && p.form.factor.is_none() && !p.form.terms.is_empty() && p.form.steps > 0;
+        let places: Vec<Place> = self.places(l, &counters).into_iter().filter(fits).collect();
+        let groups = self.gathered(&places);
+        if groups.is_empty() || groups.len() > MOST_WALKS {
+            return false;
+        }
+        if self.is_worth_anchors(l, &places, &groups) {
+            groups.iter().for_each(|w| self.put_anchor(from, &places, w));
+            return true;
+        }
+        let mut changed = false;
+        for w in groups.chunks(1) {
+            if groups.len() > 1 && self.is_worth_anchors(l, &places, w) {
+                self.put_anchor(from, &places, &w[0]);
+                changed = true;
+            }
+        }
+        changed
+    }
+    fn is_worth_anchors(&self, l: LoopId, places: &[Place], groups: &[Walk]) -> bool {
+        let mut left: FxHashMap<Value, u32> = FxHashMap::default();
+        let mut gone: Vec<Value> = vec![];
+        let mut open: Vec<Value> = vec![];
+        for k in groups.iter().flat_map(|w| &w.places) {
+            self.f.operands(&self.f.insts[places[*k].inst].op, |v| open.push(v));
+        }
+        while let Some(v) = open.pop() {
+            let n = left.entry(v).or_insert(self.uses[v]);
+            *n -= 1;
+            if *n == 0
+                && !self.outside(l, v)
+                && let Def::Inst(i, _) = self.f.values[v].def
+                && self.f.insts[i].op.is_pure()
+                && places.iter().all(|p| p.inst != i)
+            {
+                gone.push(v);
+                self.f.operands(&self.f.insts[i].op, |v| open.push(v));
+            }
+        }
+        let mut within: FxHashMap<Value, u32> = FxHashMap::default();
+        for b in &self.loops.loops[l].blocks {
+            let mut count = |v: Value| *within.entry(v).or_default() += 1;
+            self.f.blocks[*b].insts.iter().for_each(|i| self.f.operands(&self.f.insts[*i].op, &mut count));
+            self.f.term_operands(&self.f.blocks[*b].term, &mut count);
+        }
+        let holds_a_register = |v: Value| !matches!(self.f.def_inst(v), Some(Inst::Iconst(..) | Inst::SlotAddr(..) | Inst::GlobalAddr(..)));
+        let freed = left.iter().filter(|(v, n)| self.outside(l, **v) && holds_a_register(**v) && within[v] == self.uses[**v] - **n).count();
+        let latches = &self.loops.loops[l].latches;
+        let always = gone.iter().filter(|v| matches!(self.f.def_inst(**v), Some(Inst::Bin(..))) && latches.iter().all(|x| self.cfg.dominates(self.lives(**v), *x))).count();
+        always > 0 && 2 * always >= groups.len() && groups.len() <= freed
+    }
+    fn put_anchor(&mut self, from: Block, places: &[Place], w: &Walk) {
+        let more = places[w.places[0]].form.more;
+        let sum = self.sum_of_terms(w, from);
+        let anchor = self.plus_known(from, sum, more);
+        for p in w.places.iter().map(|p| &places[*p]) {
+            let index = p.form.counter.unwrap();
+            self.change(p.inst, Inst::Addr { base: anchor, index, scale: p.form.by as u32, disp: (p.form.more - more) as i32 });
+        }
+    }
+    fn places(&self, l: LoopId, counters: &[Counter]) -> Vec<Place> {
+        let own = &self.loops.loops[l];
+        let mut places: Vec<Place> = vec![];
+        for &b in own.blocks.iter().filter(|b| self.loops.of[**b] == l) {
+            let often = match own.latches.iter().all(|x| self.cfg.dominates(b, *x)) {
+                _ if self.f.blocks[b].cold => 0.05,
+                true => 1.0,
+                false => 0.5,
+            };
+            let ops = self.f.blocks[b].insts.iter().filter(|i| matches!(self.f.insts[**i].op, Inst::Addr { .. }) && self.uses[self.f.insts[**i].first] > 0);
+            places.extend(ops.filter_map(|i| self.place(l, counters, *i, often)));
+        }
+        places
     }
     fn gathered(&self, places: &[Place]) -> Vec<Walk> {
         let mut walks: Vec<Walk> = vec![];
@@ -582,7 +665,7 @@ impl Walks {
         let index = self.hoisted(from, Inst::Iconst(Type::I64, k));
         self.hoisted(from, Inst::Addr { base: p, index, scale: 1, disp: 0 })
     }
-    fn begin(&mut self, w: &Walk, from: Block, first: Value) -> Value {
+    fn sum_of_terms(&mut self, w: &Walk, from: Block) -> Value {
         let mut p = w.base;
         for of_one in w.form.terms.chunk_by(|a, b| a.1 == b.1) {
             let mut sum = of_one[0].0;
@@ -591,6 +674,10 @@ impl Walks {
             }
             p = self.plus(from, p, sum, of_one[0].1);
         }
+        p
+    }
+    fn begin(&mut self, w: &Walk, from: Block, first: Value) -> Value {
+        let mut p = self.sum_of_terms(w, from);
         let mut more = w.form.more;
         match (self.f.as_iconst(first), w.form.factor) {
             (Some(k), None) => more = more.wrapping_add(k.wrapping_mul(w.form.by)),
