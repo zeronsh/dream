@@ -182,9 +182,12 @@ fn many() -> usize {
     const LEAST: usize = 6000;
     *MANY.get_or_init(|| {
         let folder = project("many", &large(LEAST, ""));
-        let start = Instant::now();
-        assert!(dream(&folder, &["build", "--release", "--no-cache", "main.dream", "-o", "app"]).status().unwrap().success());
-        let took = start.elapsed();
+        let build = || {
+            let start = Instant::now();
+            assert!(dream(&folder, &["build", "--release", "--no-cache", "main.dream", "-o", "app"]).status().unwrap().success());
+            start.elapsed()
+        };
+        let took = (0..3).map(|_| build()).min().unwrap();
         std::fs::remove_dir_all(folder).unwrap();
         LEAST * (Duration::from_secs(1).as_millis() / took.as_millis().max(1)).clamp(1, 20) as usize
     })
