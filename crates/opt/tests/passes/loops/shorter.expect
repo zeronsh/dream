@@ -18,71 +18,68 @@ b0:
   v15 = and v13, v14
   v16 = iconst.i64 16
   v17 = cmp.uge v13, v16
-  v18 = iconst.i64 -1
-  v19 = add v13, v18
-  v20 = iconst.i64 8
-  v21 = mul v19, v20
-  v22 = iconst.i64 3
-  v23 = shl v4, v22
-  v24 = addr v2 + v23 * 1 + 0
-  v25 = ptrtoint.i64 v24
-  v26 = add v25, v21
-  v27 = iconst.i64 0
-  v28 = iconst.i64 8
-  v29 = add v26, v28
-  v30 = iconst.i64 8
-  v31 = mul v19, v30
-  v32 = iconst.i64 3
-  v33 = shl v4, v32
-  v34 = addr v0 + v33 * 1 + 0
-  v35 = ptrtoint.i64 v34
-  v36 = add v35, v31
-  v37 = iconst.i64 0
-  v38 = iconst.i64 8
-  v39 = add v36, v38
-  v40 = cmp.sle v29, v35
-  v41 = cmp.sle v39, v25
-  v42 = or v40, v41
-  v43 = and v17, v42
-  br v43, b1, b4(v4)
+  br v17, b1, b5(v4)
 b1:
-  v44 = iconst.i64 16
-  v45 = add v4, v15
-  jump b2(v4)
-b2(v46: i64):
-  v47 = addr v2 + v46 * 8 + 0
-  v48 = load.i64x4 v47 + 0 align 8 alias a0
-  v49 = load.i64x4 v47 + 32 align 8 alias a0
-  v50 = load.i64x4 v47 + 64 align 8 alias a0
-  v51 = load.i64x4 v47 + 96 align 8 alias a0
-  v52 = addr v0 + v46 * 8 + 0
-  store v48, v52 + 0 align 8 alias a1
-  store v49, v52 + 32 align 8 alias a1
-  store v50, v52 + 64 align 8 alias a1
-  store v51, v52 + 96 align 8 alias a1
-  v53 = add v46, v44
-  v54 = cmp.ne v53, v45
-  br v54, b2(v53), b3(v53)
-b3(v55: i64):
-  v56 = cmp.eq v15, v11
-  br v56, b7, b4(v55)
-b4(v57: i64):
-  v58 = cmp.ult v57, v7
-  assume v58
-  jump b5(v57)
-b5(v59: i64):
-  v60 = cmp.ult v59, v1
-  v61 = cmp.ult v59, v3
-  v62 = addr v0 + v59 * 8 + 0
-  v63 = addr v2 + v59 * 8 + 0
-  v64 = load.i64 v63 + 0 align 8
-  store v64, v62 + 0 align 8
-  v65 = add v59, v8
-  v66 = cmp.ult v65, v7
-  br v66, b5(v65), b6
-b6:
-  jump b7
+  v18 = iconst.i64 8
+  v19 = mul v13, v18
+  v20 = iconst.i64 3
+  v21 = shl v4, v20
+  v22 = addr v2 + v21 * 1 + 0
+  v23 = ptrtoint.i64 v22
+  v24 = add v23, v19
+  v25 = iconst.i64 0
+  v26 = iconst.i64 0
+  v27 = iconst.i64 8
+  v28 = mul v13, v27
+  v29 = iconst.i64 3
+  v30 = shl v4, v29
+  v31 = addr v0 + v30 * 1 + 0
+  v32 = ptrtoint.i64 v31
+  v33 = add v32, v28
+  v34 = iconst.i64 0
+  v35 = iconst.i64 0
+  v36 = cmp.sle v24, v32
+  v37 = cmp.sle v33, v23
+  v38 = or v36, v37
+  br v38, b2, b5(v4)
+b2:
+  v39 = iconst.i64 16
+  v40 = add v4, v15
+  jump b3(v4)
+b3(v41: i64):
+  v42 = addr v2 + v41 * 8 + 0
+  v43 = load.i64x4 v42 + 0 align 8 alias a0
+  v44 = load.i64x4 v42 + 32 align 8 alias a0
+  v45 = load.i64x4 v42 + 64 align 8 alias a0
+  v46 = load.i64x4 v42 + 96 align 8 alias a0
+  v47 = addr v0 + v41 * 8 + 0
+  store v43, v47 + 0 align 8 alias a1
+  store v44, v47 + 32 align 8 alias a1
+  store v45, v47 + 64 align 8 alias a1
+  store v46, v47 + 96 align 8 alias a1
+  v48 = add v41, v39
+  v49 = cmp.ne v48, v40
+  br v49, b3(v48), b4(v48)
+b4(v50: i64):
+  v51 = cmp.eq v15, v11
+  br v51, b8, b5(v50)
+b5(v52: i64):
+  v53 = cmp.ult v52, v7
+  assume v53
+  jump b6(v52)
+b6(v54: i64):
+  v55 = cmp.ult v54, v1
+  v56 = cmp.ult v54, v3
+  v57 = addr v0 + v54 * 8 + 0
+  v58 = addr v2 + v54 * 8 + 0
+  v59 = load.i64 v58 + 0 align 8
+  store v59, v57 + 0 align 8
+  v60 = add v54, v8
+  v61 = cmp.ult v60, v7
+  br v61, b6(v60), b7
 b7:
+  jump b8
+b8:
   ret
 }
 

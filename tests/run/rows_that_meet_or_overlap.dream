@@ -1,0 +1,135 @@
+@noinline
+fn get(m: [i32], i: usize) -> i32 { m[i] }
+
+@noinline
+fn set(mut m: [i32], i: usize, x: i32) { m[i] = x }
+
+@noinline
+fn least(mut m: [i32], a: usize, b: usize, n: usize, by: i32) {
+    for _ in 0..1usize {
+        for j in 0..n {
+            let x = by +% m[b + j]
+            if x < m[a + j] { m[a + j] = x }
+        }
+    }
+}
+
+@noinline
+fn sums(mut m: [i32], a: usize, b: usize, n: usize, by: i32) {
+    for j in 0..n { m[a + j] = m[a + j] +% m[b + j] *% by }
+}
+
+@noinline
+fn twice(mut m: [i32], a: usize, b: usize, n: usize, by: i32) {
+    for j in 0..n {
+        m[a + j] = m[a + j] +% by
+        m[b + j] = m[b + j] ^ by
+    }
+}
+
+@noinline
+fn from_the_end(mut m: [i32], a: usize, b: usize, n: usize, by: i32) {
+    for j in 0..n { m[a + n - 1 - j] = m[b + n - 1 - j] +% by }
+}
+
+@noinline
+fn crossed(mut m: [i32], a: usize, b: usize, n: usize, by: i32) {
+    for j in 0..n { m[a + j] = m[b + n - 1 - j] +% by }
+}
+
+@noinline
+fn written_and_read(mut m: [i32], a: usize, b: usize, c: usize, n: usize) {
+    for j in 0..n {
+        m[a + j] = m[c + j] *% 3
+        m[c + j] = m[b + j] +% 1
+    }
+}
+
+fn slowly(which: usize, mut m: [i32], a: usize, b: usize, n: usize, by: i32) {
+    for j in 0..n {
+        match which {
+            0 => {
+                let x = by +% get(m, b + j)
+                if x < get(m, a + j) { set(mut m, a + j, x) }
+            }
+            1 => set(mut m, a + j, get(m, a + j) +% get(m, b + j) *% by)
+            2 => {
+                set(mut m, a + j, get(m, a + j) +% by)
+                set(mut m, b + j, get(m, b + j) ^ by)
+            }
+            3 => set(mut m, a + n - 1 - j, get(m, b + n - 1 - j) +% by)
+            4 => set(mut m, a + j, get(m, b + n - 1 - j) +% by)
+            _ => {
+                set(mut m, a + j, get(m, 100 + j) *% 3)
+                set(mut m, 100 + j, get(m, b + j) +% 1)
+            }
+        }
+    }
+}
+
+fn floyd(mut m: [i32], side: usize) {
+    for k in 0..side {
+        for i in 0..side {
+            let via = m[i * side + k]
+            for j in 0..side {
+                let x = via +% m[k * side + j]
+                if x < m[i * side + j] { m[i * side + j] = x }
+            }
+        }
+    }
+}
+
+fn slow_floyd(mut m: [i32], side: usize) {
+    for k in 0..side {
+        for i in 0..side {
+            let via = get(m, i * side + k)
+            for j in 0..side {
+                let x = via +% get(m, k * side + j)
+                if x < get(m, i * side + j) { set(mut m, i * side + j, x) }
+            }
+        }
+    }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let first = (0..320usize).iter().map(|x| ((x * 7919 + 13) % 1009) as i32 - 300).collect()
+    var wrong = 0usize
+    var done = 0usize
+    for which in 0..6usize {
+        for n in [1, 7, 8, 13, 16, 31, 32, 45, 64, 77usize] {
+            for from in 0..170usize {
+                let (a, b) = (85usize, from)
+                var fast = first.clone()
+                var slow = first.clone()
+                let by = from as i32 % 7 - 3
+                match which {
+                    0 => least(mut fast, a, b, n, by)
+                    1 => sums(mut fast, a, b, n, by)
+                    2 => twice(mut fast, a, b, n, by)
+                    3 => from_the_end(mut fast, a, b, n, by)
+                    4 => crossed(mut fast, a, b, n, by)
+                    _ => written_and_read(mut fast, a, b, 100, n)
+                }
+                slowly(which, mut slow, a, b, n, by)
+                done += 1
+                if fast != slow {
+                    wrong += 1
+                    if wrong < 5 { Out.println("form {which}, {n} places, from {from}") }
+                }
+            }
+        }
+    }
+    for side in 1..18usize {
+        var fast = first.clone()
+        var slow = first.clone()
+        for i in 0..fast.len { fast[i] = fast[i] +% 301; slow[i] = slow[i] +% 301 }
+        floyd(mut fast, side)
+        slow_floyd(mut slow, side)
+        done += 1
+        if fast != slow { wrong += 1 }
+    }
+    Out.println("{done} compared, {wrong} wrong")
+}

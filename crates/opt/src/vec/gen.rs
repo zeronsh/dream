@@ -2009,24 +2009,25 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         };
         ok = e.and(ok, c);
     }
-    let last = if p.conflicts.is_empty() { count } else { e.bini(BinOp::Add, count, -1) };
-    for (a, b) in &p.conflicts {
+    let long = (!p.conflicts.is_empty() && follows.is_none() && e.f.as_iconst(ok).is_none()).then_some(ok);
+    let before = std::mem::take(&mut e.out);
+    for Conflict { spans: (a, b), may_be_the_same } in &p.conflicts {
         let mut ends = |s: &Span32| {
-            let extent = e.bini(BinOp::Mul, last, s.stride);
+            let extent = e.bini(BinOp::Mul, count, s.stride);
             let (base, first, end) = emit_start(&mut e, &s.base, s.lo, s.hi);
-            let (lo, hi) = if s.stride >= 0 {
-                let far = e.bin(BinOp::Add, base, extent);
-                (base, far)
-            } else {
-                let far = e.bin(BinOp::Add, base, extent);
-                (far, base)
-            };
-            (e.bini(BinOp::Add, lo, first), e.bini(BinOp::Add, hi, end))
+            let far = e.bin(BinOp::Add, base, extent);
+            let (lo, hi) = if s.stride >= 0 { ((base, first), (far, end - s.stride)) } else { ((far, first - s.stride), (base, end)) };
+            (e.bini(BinOp::Add, lo.0, lo.1), e.bini(BinOp::Add, hi.0, hi.1))
         };
         let (a, b) = (ends(a), ends(b));
-        let c = emit_apart(&mut e, a, b);
-        ok = e.and(ok, c);
+        let mut c = emit_apart(&mut e, a, b);
+        if *may_be_the_same {
+            let same = e.cmp(Cc::Eq, a.0, b.0);
+            c = e.ins(Inst::Bin(BinOp::Or, c, same));
+        }
+        ok = if long == Some(ok) { c } else { e.and(ok, c) };
     }
+    let checks = std::mem::replace(&mut e.out, before);
     e.append_to(sh.pre);
 
     let first_domain = f.alias.iter().map(|c| c.domain + 1).max().unwrap_or(0);
@@ -2381,11 +2382,20 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         skip = arrive(f, n, sh.pre, wide, again, skip);
     }
     let go = Target { block: vpre, args: List::EMPTY };
-    f.blocks[sh.pre].term = match f.as_iconst(ok) {
+    let on = |f: &Function, ok: Value, go: Target, skip: Target| match f.as_iconst(ok) {
         Some(1) => Term::Jump(go),
         Some(_) => Term::Jump(skip),
         None => Term::Br { cond: ok, then: go, els: skip, hint: Hint::None },
     };
+    let mut first = sh.pre;
+    if let Some(long) = long {
+        first = f.add_block();
+        let short = Target { block: spre, args: list(f, &entry_args) };
+        f.blocks[sh.pre].term = on(f, long, Target { block: first, args: List::EMPTY }, short);
+        f.blocks[first].term_span = span;
+    }
+    f.blocks[first].insts.extend(checks);
+    f.blocks[first].term = on(f, ok, go, skip);
     Done { scalar_header: h, vector_header: vhead }
 }
 

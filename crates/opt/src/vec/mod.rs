@@ -47,13 +47,15 @@ struct Built {
 
 pub fn run(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> Vectorized {
     let mut out = Vectorized { remainders: vec![], vector_headers: vec![] };
-    let wide = round(f, k, m, cpu, &mut out, None);
-    let again: FxHashMap<Block, Narrower> = wide.into_iter().filter_map(|b| Some((b.header, b.narrower?))).collect();
-    if !again.is_empty() {
+    let mut built = round(f, k, m, cpu, &mut out, None);
+    loop {
+        let again: FxHashMap<Block, Narrower> = built.into_iter().filter_map(|b| Some((b.header, b.narrower?))).collect();
+        if again.is_empty() {
+            return out;
+        }
         crate::loops::canon::simplify(f, k);
-        round(f, k, m, cpu, &mut out, Some(&again));
+        built = round(f, k, m, cpu, &mut out, Some(&again));
     }
-    out
 }
 
 const NEST_TRIP: u64 = 16;
@@ -241,7 +243,7 @@ fn round(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu, out: &mut Vecto
             out.remainders.push(d.scalar_header);
         }
         out.vector_headers.push(d.vector_header);
-        built.push(Built { header: d.scalar_header, narrower: cost::epilogue(cpu, f, p, n.loops.loops[p.l].depth > 1).map(|vf| Narrower { vf, most_left: if p.clamp.is_some() || !p.flagged.is_empty() || !p.conflicts.is_empty() { u64::MAX } else { p.trip.known.map_or(p.vf as u64 - 1 + p.leave_one as u64, |k| p.left_of(k)) }, wide: p.covers_whole_trips().then_some(d.vector_header) }) });
+        built.push(Built { header: d.scalar_header, narrower: cost::epilogue(cpu, f, p, n.loops.loops[p.l].depth > 1, only.is_some()).map(|vf| Narrower { vf, most_left: if p.clamp.is_some() || !p.flagged.is_empty() || !p.conflicts.is_empty() { u64::MAX } else { p.trip.known.map_or(p.vf as u64 - 1 + p.leave_one as u64, |k| p.left_of(k)) }, wide: p.covers_whole_trips().then_some(d.vector_header) }) });
     }
     built
 }

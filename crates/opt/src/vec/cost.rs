@@ -445,7 +445,7 @@ fn widths(f: &Function, p: &Plan) -> (u32, u32) {
     if big < small { (8, 8) } else { (small, big) }
 }
 
-pub fn epilogue(cpu: &Cpu, f: &Function, p: &Plan, entered_often: bool) -> Option<u32> {
+pub fn epilogue(cpu: &Cpu, f: &Function, p: &Plan, entered_often: bool, again: bool) -> Option<u32> {
     let grouped = groups_registers(cpu) && p.vector > WHOLE;
     if p.masked.is_some() {
         return None;
@@ -457,9 +457,10 @@ pub fn epilogue(cpu: &Cpu, f: &Function, p: &Plan, entered_often: bool) -> Optio
     let whole = if grouped { WHOLE } else { p.vector.max(WHOLE) };
     let vf = if small == 1 { whole / 2 } else { whole / big.max(small) };
     let short = p.blocks.iter().map(|&b| f.blocks[b].insts.len()).sum::<usize>() <= SHORT_BODY;
-    let much_is_left = entered_often && short && p.vf >= MUCH_LEFT;
+    let much_is_left = entered_often && short && p.vf * (1 + again as u32) >= MUCH_LEFT;
     let simple = (p.conflicts.is_empty() || much_is_left) && p.start_checks.is_empty() && !p.leave_one | (p.gap && p.latch_exit.is_some() && p.limits.is_empty());
     let left = p.trip.known.map_or(u64::MAX, |k| p.left_of(k) - p.leave_one as u64);
+    let vf = if again { if whole > WHOLE && much_is_left && !p.conflicts.is_empty() { vf / 2 } else { return None } } else { vf };
     (simple && vf >= 4 && p.vf >= 2 * vf && left >= vf as u64).then_some(vf)
 }
 

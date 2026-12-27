@@ -156,6 +156,12 @@ pub struct Span32 {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct Conflict {
+    pub spans: (Span32, Span32),
+    pub may_be_the_same: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct Bail {
     pub block: Block,
     pub cond: Value,
@@ -191,7 +197,7 @@ pub struct Plan {
     pub limits: Vec<Trip>,
     pub clamp: Option<u64>,
     pub start_checks: Vec<(Value, bool)>,
-    pub conflicts: Vec<(Span32, Span32)>,
+    pub conflicts: Vec<Conflict>,
     pub told_apart: FxHashMap<InstId, Vec<(u32, u32)>>,
     pub bails: Vec<Bail>,
     pub leaves_to: Option<Target>,
@@ -1875,6 +1881,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
         ops.sort_by_key(|m| m.order);
         let mut spans: Vec<Span32> = vec![];
         let mut pairs: Vec<(usize, usize)> = vec![];
+        let mut parted: Vec<(usize, usize)> = vec![];
         let mut members: Vec<(InstId, usize)> = vec![];
         let span = |m: &MemOp, spans: &mut Vec<Span32>| -> usize {
             let size = m.ty.bytes() as i64;
@@ -1948,6 +1955,11 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                 if !pairs.contains(&(i, j)) && !pairs.contains(&(j, i)) {
                     pairs.push((i, j));
                 }
+                let in_turn = |m: &MemOp| matches!(m.shape, Shape::Consecutive | Shape::Reverse);
+                let keeps_its_order = in_turn(a) && in_turn(b) && a.stride == b.stride && a.ty.bytes() == b.ty.bytes() && !(a.store.is_some() && b.store.is_none());
+                if !keeps_its_order || a.loc.root != b.loc.root || a.loc.root == Root::Foreign {
+                    parted.extend([(i, j), (j, i)]);
+                }
             }
         }
         max = if max.is_power_of_two() { max } else { max.next_power_of_two() / 2 };
@@ -1966,11 +1978,13 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
         }
         members.sort_unstable_by_key(|m| m.0.0);
         members.dedup();
+        let one_place = |s: &Span32| s.lo == 0 && s.hi == s.stride.abs();
+        let same = |q: &(usize, usize)| pairs.len() == 1 && !parted.contains(q) && one_place(&spans[q.0]) && one_place(&spans[q.1]);
         for (inst, at) in members {
-            let sides = pairs.iter().enumerate().filter(|(_, q)| q.0 == at || q.1 == at).map(|(k, q)| (k as u32, (q.1 == at) as u32));
+            let sides = pairs.iter().enumerate().filter(|(_, q)| (q.0 == at || q.1 == at) && !same(q)).map(|(k, q)| (k as u32, (q.1 == at) as u32));
             p.told_apart.insert(inst, sides.collect());
         }
-        p.conflicts = pairs.into_iter().map(|(i, j)| (spans[i], spans[j])).collect();
+        p.conflicts = pairs.iter().map(|q| Conflict { spans: (spans[q.0], spans[q.1]), may_be_the_same: same(q) }).collect();
         Some(max)
     }
 
