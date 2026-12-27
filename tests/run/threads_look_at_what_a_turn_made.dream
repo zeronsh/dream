@@ -67,6 +67,19 @@ fn scope(seen: view Atomic<usize>, k: usize)
     })
 }
 
+fn inside(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        let x = text(k)
+        let y = text(k + 1)
+        let z = text(k + 2)
+        t.start(move || { seen.add(look(x)) })
+        t.start(move || { seen.add(look(y)) })
+        t.start(move || { seen.add(look(z)) })
+    })
+}
+
 fn run(name: str, f: fn(view Atomic<usize>, usize))
     needs Out, Alloc
 {
@@ -88,4 +101,5 @@ fn main()
     run("block", |s, k| block(s, k))
     run("passed on", |s, k| passed_on(s, k))
     run("scope", |s, k| scope(s, k))
+    run("inside", |s, k| inside(s, k))
 }

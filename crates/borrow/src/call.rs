@@ -1745,7 +1745,7 @@ impl<'a> Checker<'a> {
         let Callee::Fn { def, .. } = callee else { return false };
         let s = self.p.sig(def);
         let runs = |q: &Param| q.mode == Mode::Read && flow::callback_type(q.ty, &s.generics).is_some_and(|f| f.kind != FnKind::Owned);
-        s.params.get(param).is_some_and(runs) && self.flows.is_over_when_it_returns(self.p, def, param)
+        s.params.get(param).is_some_and(runs) && !crate::outlive::may_run_later(self.p, self.flows, callee, param)
     }
     fn take_copies(&mut self, c: ClosureId) {
         for &(pat, init) in &self.b.closures[c].copies {

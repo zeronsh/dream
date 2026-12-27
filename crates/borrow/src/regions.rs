@@ -65,7 +65,9 @@ impl Borrow<'_> {
     }
     fn homes_in(&self, def: DefId, body: &Body, lent_alloc: bool) -> Option<Homes> {
         let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { homes: true, lent_alloc, ..Asks::default() }));
-        out.homes.filter(|_| !out.diags.iter().any(|d| d.is_error() && d.code != "E0519"))
+        let mut homes = out.homes.filter(|_| !out.diags.iter().any(|d| d.is_error() && d.code != "E0519"))?;
+        crate::outlive::Outlive { p: self.program, flows: &self.flows, def, b: body }.keep_in(&mut homes);
+        Some(homes)
     }
     pub fn stays(&self, t: Ty) -> bool {
         !crate::pin::Pins { p: self.program, flows: &self.flows, generics: None }.can_move_running(t)
@@ -251,6 +253,14 @@ impl Homes {
             }
         }
         is_taken
+    }
+    pub(crate) fn stays(&mut self, l: LocalId) {
+        self.lasting.insert(l.0 as usize);
+    }
+    pub(crate) fn stays_unnamed(&mut self, e: ExprId) {
+        self.foreign.insert(e.0 as usize);
+        self.unnamed.insert(e.0, None);
+        self.replaced.insert(e.0, None);
     }
     pub fn is_ours_if_alive(&self, e: ExprId) -> bool {
         self.unsure.contains(e.0 as usize) && self.is_ours(e)
