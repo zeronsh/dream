@@ -12,6 +12,7 @@ const SIZE_OF_WINDOW: c_ulong = if IS_LINUX { 0x5413 } else { 0x4008_7468 };
 const ENDS: [i32; 4] = [1, 2, 3, 15];
 const CRASHES: [i32; 3] = [6, if IS_LINUX { 7 } else { 10 }, 11];
 const SENT_BY_A_PROCESS: i32 = 0x10001;
+const PLACE_OF_A_FAULT_ON_MACOS: usize = 24;
 const AS_USUAL: usize = 0;
 const IGNORED: usize = 1;
 const FLAGS: i32 = if IS_LINUX { 0x0800_0004 } else { 0x41 };
@@ -92,7 +93,8 @@ unsafe fn sender(about: *const i32) -> i32 {
 }
 unsafe fn is_sent(about: *const i32) -> bool {
     let how = unsafe { *about.add(2) };
-    if IS_LINUX { how <= 0 } else { how >= SENT_BY_A_PROCESS }
+    let has_no_fault = cfg!(target_os = "macos") && unsafe { sender(about) != 0 || *about.byte_add(PLACE_OF_A_FAULT_ON_MACOS).cast::<usize>() == 0 };
+    if IS_LINUX { how <= 0 } else { how >= SENT_BY_A_PROCESS || has_no_fault }
 }
 
 unsafe extern "C" fn on_an_end(signal: i32, about: *const i32, _: *const u8) {

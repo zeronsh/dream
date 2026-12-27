@@ -8,6 +8,7 @@ use std::os::fd::{AsRawFd as _, FromRawFd as _};
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 const NO_CONTROL: i32 = if cfg!(target_os = "linux") { 0o400 } else { 0x20000 };
@@ -23,6 +24,7 @@ unsafe extern "C" {
     fn ptsname(file: i32) -> *const std::ffi::c_char;
     fn ioctl(file: i32, request: std::ffi::c_ulong, ...) -> i32;
     safe fn setsid() -> i32;
+    safe fn signal(signal: i32, handler: usize) -> usize;
     safe fn kill(process: i32, signal: i32) -> i32;
 }
 
@@ -35,6 +37,7 @@ struct Seen {
 
 #[derive(Default)]
 struct Terminal {
+    columns: Option<usize>,
     lines: Vec<Vec<char>>,
     at: usize,
 }
@@ -61,6 +64,11 @@ impl Terminal {
                     }
                 }
                 c => {
+                    if self.columns == Some(self.at) {
+                        self.lines.push(vec![]);
+                        self.at = 0;
+                    }
+                    let line = self.lines.last_mut().unwrap();
                     line.resize(line.len().max(self.at), ' ');
                     if self.at < line.len() { line[self.at] = c } else { line.push(c) }
                     self.at += 1;
@@ -78,7 +86,10 @@ impl Seen {
         self.pieces.iter().map(|p| &p.1[..]).collect()
     }
     fn left(&self) -> String {
-        let mut terminal = Terminal::default();
+        self.left_within(None)
+    }
+    fn left_within(&self, columns: Option<usize>) -> String {
+        let mut terminal = Terminal { columns, ..Terminal::default() };
         terminal.take(&self.all());
         terminal.shown()
     }
@@ -111,6 +122,7 @@ fn on_a_terminal(command: &mut Command, columns: u16, all_of_it: bool, mut answe
     unsafe {
         command.pre_exec(|| {
             setsid();
+            signal(2, 0);
             ioctl(0, TAKE_CONTROL, 0);
             Ok(())
         });
@@ -164,7 +176,19 @@ fn large(functions: usize, last: &str) -> String {
     let calls: String = (0..functions).fold(String::new(), |all, k| all + &format!("    x = work{k}(x)\n"));
     text + &format!("fn main()\n    needs Out\n{{\n    var x = 5u32\n{calls}    Out.println(\"the end {{x % 1}}\")\n{last}}}\n")
 }
-const MANY: usize = 6000;
+
+fn many() -> usize {
+    static MANY: OnceLock<usize> = OnceLock::new();
+    const LEAST: usize = 6000;
+    *MANY.get_or_init(|| {
+        let folder = project("many", &large(LEAST, ""));
+        let start = Instant::now();
+        assert!(dream(&folder, &["build", "--release", "--no-cache", "main.dream", "-o", "app"]).status().unwrap().success());
+        let took = start.elapsed();
+        std::fs::remove_dir_all(folder).unwrap();
+        LEAST * (Duration::from_secs(1).as_millis() / took.as_millis().max(1)).clamp(1, 20) as usize
+    })
+}
 
 fn after_a_word<'a>(line: &'a str, word: &str) -> Option<(usize, usize, &'a str)> {
     let (counts, rest) = line.strip_prefix(word)?.trim_start().split_once(' ')?;
@@ -189,7 +213,7 @@ fn a_quick_build_says_only_what_it_made() {
 
 #[test]
 fn a_slow_build_shows_how_far_it_is() {
-    let folder = project("slow", &large(MANY, ""));
+    let folder = project("slow", &large(many(), ""));
     let built = on_a_terminal(&mut dream(&folder, &["build", "--release", "--no-cache", "main.dream", "-o", "app"]), 200, false, |_, _| None);
     let drawn = built.drawn();
     assert!(built.status.success() && built.out.is_empty() && built.took > Duration::from_millis(300), "{:?}", built.took);
@@ -197,7 +221,7 @@ fn a_slow_build_shows_how_far_it_is() {
     assert!(drawn.len() >= 2 && drawn.len() <= built.took.as_millis() as usize / 100 + 1, "{} lines in {:?}", drawn.len(), built.took);
     let optimizing: Vec<(usize, usize, &str)> = drawn.iter().filter_map(|l| after_a_word(l, "Optimizing")).collect();
     assert!(!optimizing.is_empty(), "{drawn:?}");
-    assert!(optimizing.is_sorted_by_key(|c| c.0) && optimizing.iter().all(|c| c.0 <= c.1 && c.1 >= MANY && c.2.starts_with("functions")), "{optimizing:?}");
+    assert!(optimizing.is_sorted_by_key(|c| c.0) && optimizing.iter().all(|c| c.0 <= c.1 && c.1 >= many() && c.2.starts_with("functions")), "{optimizing:?}");
     let left = built.left();
     assert!(left.lines().count() == 1 && left.starts_with("Built ") && left.contains(" (release) in ") && left.contains("B -> app\n"), "{left:?}");
     std::fs::remove_dir_all(folder).unwrap();
@@ -205,7 +229,7 @@ fn a_slow_build_shows_how_far_it_is() {
 
 #[test]
 fn an_error_takes_the_place_of_the_line() {
-    let folder = project("error", &large(MANY, "    let wrong: u32 = \"\"\n"));
+    let folder = project("error", &large(many(), "    let wrong: u32 = \"\"\n"));
     let args = ["check", "--no-cache", "main.dream"];
     let refused = on_a_terminal(&mut dream(&folder, &args), 100, false, |_, _| None);
     let left = refused.left();
@@ -221,7 +245,7 @@ fn an_error_takes_the_place_of_the_line() {
 
 #[test]
 fn the_line_is_gone_when_the_program_speaks() {
-    let folder = project("run", &large(MANY, ""));
+    let folder = project("run", &large(many(), ""));
     let run = on_a_terminal(&mut dream(&folder, &["run", "--release", "--no-cache", "main.dream"]), 100, true, |_, _| None);
     let left = run.left();
     let lines: Vec<&str> = left.lines().collect();
@@ -246,7 +270,7 @@ fn end_at(shown: &'static str, signal: Option<i32>) -> impl FnMut(u32, &str) -> 
 }
 
 fn ended_by(name: &str, signal: Option<i32>) -> Seen {
-    let folder = project(name, &large(4 * MANY, ""));
+    let folder = project(name, &large(4 * many(), ""));
     let mut command = dream(&folder, &["build", "--release", "--no-cache", "main.dream", "-o", "app"]);
     let ended = on_a_terminal(&mut command, 100, false, end_at("\x1b[K", signal));
     assert!(!ended.drawn().is_empty() && !folder.join("app").exists(), "{:?}", ended.all());
@@ -276,13 +300,13 @@ fn a_narrow_window_cuts_the_line() {
     for member in ["\u{6f22}\u{5b57}\u{6f22}\u{5b57}", "\u{5b57}\u{6f22}\u{5b57}\u{6f22}"] {
         let source = folder.join("apps").join(member).join("src");
         std::fs::create_dir_all(&source).unwrap();
-        std::fs::write(source.join("main.dream"), large(MANY / 2, "")).unwrap();
+        std::fs::write(source.join("main.dream"), large(many() / 2, "")).unwrap();
     }
-    for columns in [20, 33, 34, 35, 36] {
+    for columns in [20, 35, 36, 37, 38] {
         let built = on_a_terminal(&mut dream(&folder, &["build", "--release", "--no-cache"]), columns, false, |_, _| None);
         let drawn = built.drawn();
         let width = |l: &String| l.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum::<usize>();
-        assert!(!drawn.is_empty() && drawn.iter().all(|l| width(l) < columns as usize), "{drawn:?}");
+        assert!(!drawn.is_empty() && drawn.iter().all(|l| width(l) + 2 < columns as usize), "{drawn:?}");
         assert!(columns == 20 || drawn.iter().any(|l| l.contains('\u{6f22}')), "{drawn:?}");
         assert!(built.left().starts_with("Built "), "{:?}", built.left());
     }
@@ -327,11 +351,17 @@ fn quick_tests_draw_nothing() {
 #[test]
 fn a_narrow_window_cuts_the_name_of_a_test() {
     let folder = tests("narrow-tests", 2, 400);
-    for (columns, shown) in [(2, "T"), (25, "Testing 2/3  2 passed  "), (26, "Testing 2/3  2 passed  \u{6f22}"), (27, "Testing 2/3  2 passed  \u{6f22}"), (28, "Testing 2/3  2 passed  \u{6f22}\u{5b57}")] {
+    for (columns, shown) in [(4, "T"), (27, "Testing 2/3  2 passed  "), (28, "Testing 2/3  2 passed  \u{6f22}"), (29, "Testing 2/3  2 passed  \u{6f22}"), (30, "Testing 2/3  2 passed  \u{6f22}\u{5b57}")] {
         let run = on_a_terminal(&mut dream(&folder, &["test", "main.dream", "--color=never"]), columns, false, |_, _| None);
         assert!(run.status.success() && run.drawn().iter().any(|l| l == shown), "{columns}: {:?}", run.drawn());
     }
+    let slow = tests("narrow-slow-tests", 2, 1500);
+    for (columns, shown) in [(30, "Testing 2/3  2 passed  \u{6f22}\u{5b57}"), (32, "Testing 2/3  2 passed   (1 s)"), (34, "Testing 2/3  2 passed  \u{6f22} (1 s)"), (40, "Testing 2/3  2 passed  \u{6f22}\u{5b57} thr (1 s)")] {
+        let run = on_a_terminal(&mut dream(&slow, &["test", "main.dream", "--color=never"]), columns, false, |_, _| None);
+        assert!(run.status.success() && run.drawn().iter().any(|l| l == shown), "{columns}: {:?}", run.drawn());
+    }
     std::fs::remove_dir_all(folder).unwrap();
+    std::fs::remove_dir_all(slow).unwrap();
 }
 
 #[test]
@@ -347,6 +377,17 @@ fn who_interrupts_tests_finds_an_empty_line() {
 }
 
 #[test]
+fn a_key_that_is_echoed_does_not_break_a_full_line() {
+    let folder = project("full", &format!("use std.time.millis\n\ntest \"{}\" {{\n    Io.sleep(millis(20_000)) else {{}}\n}}\n", "a long name ".repeat(9)));
+    for args in [&["test", "main.dream"][..], &["test", "main.dream", "--release"]] {
+        let run = on_a_terminal(&mut dream(&folder, args), 40, false, end_at("a long", None));
+        let left = run.left_within(Some(40));
+        assert_eq!((run.status.signal(), left.split('\n').next_back(), left.contains("Testing")), (Some(2), Some(""), false), "{left:?} {:?}", run.all());
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn a_workspace_for_several_machines_says_which_part_it_builds() {
     let folder = project("parts", "");
     std::fs::remove_file(folder.join("main.dream")).unwrap();
@@ -355,7 +396,7 @@ fn a_workspace_for_several_machines_says_which_part_it_builds() {
         let app = folder.join("apps").join(member);
         std::fs::create_dir_all(app.join("src")).unwrap();
         std::fs::write(app.join("dream.toml"), format!("[program]\n{target}")).unwrap();
-        std::fs::write(app.join("src/main.dream"), large(MANY, "")).unwrap();
+        std::fs::write(app.join("src/main.dream"), large(many(), "")).unwrap();
     }
     let built = on_a_terminal(&mut dream(&folder, &["build", "--release"]), 100, false, |_, _| None);
     let drawn = built.drawn();
@@ -372,12 +413,12 @@ fn several_programs_are_counted() {
     for (member, last) in [("one", ""), ("two", ""), ("three", "    let wrong: u32 = \"\"\n")] {
         let source = folder.join("apps").join(member).join("src");
         std::fs::create_dir_all(&source).unwrap();
-        std::fs::write(source.join("main.dream"), large(MANY / 2, last)).unwrap();
+        std::fs::write(source.join("main.dream"), large(many() / 2, last)).unwrap();
     }
     let build = || on_a_terminal(&mut dream(&folder, &["build", "--release"]), 200, false, |_, _| None);
     let refused = build();
     assert!(refused.status.code() == Some(1) && refused.left().starts_with("error[E0200]"), "{}", refused.left());
-    std::fs::write(folder.join("apps/three/src/main.dream"), large(MANY / 2, "")).unwrap();
+    std::fs::write(folder.join("apps/three/src/main.dream"), large(many() / 2, "")).unwrap();
     let built = build();
     let counted: Vec<(usize, usize, String)> = built.drawn().iter().filter_map(|l| after_a_word(l, "Building").map(|c| (c.0, c.1, c.2.to_owned()))).collect();
     assert!(!counted.is_empty() && counted.iter().all(|c| c.1 == 3 && ["one", "two", "three"].iter().any(|m| c.2.starts_with(&format!("programs  apps/{m}")))), "{:?}", built.drawn());
@@ -388,7 +429,7 @@ fn several_programs_are_counted() {
 
 #[test]
 fn who_does_not_look_is_told_nothing_new() {
-    let folder = project("piped", &large(MANY, ""));
+    let folder = project("piped", &large(many(), ""));
     let build = |more: &[&str]| dream(&folder, &[&["build", "--release", "--no-cache", "main.dream", "-o", "app"], more].concat()).output().unwrap();
     let piped = build(&[]);
     assert!(piped.status.success() && piped.stdout.is_empty() && piped.stderr.is_empty(), "{piped:?}");

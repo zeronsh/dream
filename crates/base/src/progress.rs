@@ -12,6 +12,8 @@ const PACE: Duration = Duration::from_millis(100);
 const LONG: Duration = Duration::from_secs(1);
 pub const USUAL_COLUMNS: usize = 80;
 const STACK: usize = 1 << 20;
+const ROOM_FOR_AN_ECHOED_KEY: usize = 3;
+const LEAST_BESIDE_A_TIME: usize = 16;
 const MOST_WORKERS: usize = 256;
 const NOTHING: u32 = u32::MAX;
 
@@ -221,7 +223,7 @@ pub fn duration(d: Duration) -> String {
 }
 
 impl Now {
-    fn describe(&self, seen: &mut Vec<Seen>, at: Instant, line: &mut String) {
+    fn describe(&self, seen: &mut Vec<Seen>, at: Instant, line: &mut String, time: &mut String) {
         let Work { unit, before, total, rounds, names_all } = self.work;
         line.push_str(self.word);
         let done = before + if self.names.is_some() { workers().iter().map(|w| w.done.load(Relaxed) as usize).sum() } else { 0 };
@@ -252,7 +254,10 @@ impl Now {
         }
         let name = |item: u32| plain(&unsafe { &*names.0 }(item));
         match (slowest.filter(|s| s.0 >= LONG), first) {
-            (Some((time, item)), _) => _ = write!(line, "  {} ({} s)", name(item), time.as_secs()),
+            (Some((spent, item)), _) => {
+                let _ = write!(line, "  {}", name(item));
+                let _ = write!(time, " ({} s)", spent.as_secs());
+            }
             (None, Some(item)) => {
                 let name = name(item);
                 let shown = if names_all { &name } else { module_in(&name) };
@@ -322,10 +327,19 @@ fn cut(line: &str, columns: usize) -> &str {
     line
 }
 
+fn fitted(mut line: String, time: &str, columns: usize) -> String {
+    let keeps_time = columns >= LEAST_BESIDE_A_TIME + time.len();
+    let kept = cut(&line, if keeps_time { columns - time.len() } else { columns }).len();
+    line.truncate(kept);
+    if keeps_time {
+        line.push_str(time);
+    }
+    line
+}
+
 impl Screen {
-    fn show(&mut self, line: &str, columns: usize) {
-        let line = &format!("{}{line}", self.part);
-        let line = cut(line, columns.saturating_sub(1));
+    fn show(&mut self, line: &str, time: &str, columns: usize) {
+        let line = &fitted(format!("{}{line}", self.part), time, columns.saturating_sub(ROOM_FOR_AN_ECHOED_KEY));
         let (part, line) = line.split_at(self.part.len().min(line.len()));
         let mut out = format!("\r{part}");
         let word = line.len() - line.trim_start_matches(|c: char| c != ' ' && !c.is_ascii_digit()).len();
@@ -372,7 +386,7 @@ pub fn tell(text: &str) {
 
 fn write_lines(mut wait: Duration) {
     WRITER_IS_UP.store(true, Release);
-    let (mut seen, mut line) = (vec![], String::new());
+    let (mut seen, mut line, mut time) = (vec![], String::new(), String::new());
     let mut held = now();
     loop {
         held = ENDS.wait_timeout_while(held, wait, |n| !n.ends).unwrap_or_else(|e| e.into_inner()).0;
@@ -380,10 +394,11 @@ fn write_lines(mut wait: Duration) {
             return;
         }
         line.clear();
-        held.describe(&mut seen, Instant::now(), &mut line);
+        time.clear();
+        held.describe(&mut seen, Instant::now(), &mut line, &mut time);
         drop(held);
         if !line.is_empty() && terminal::is_in_front() {
-            screen().show(&line, terminal::columns().unwrap_or(USUAL_COLUMNS));
+            screen().show(&line, &time, terminal::columns().unwrap_or(USUAL_COLUMNS));
         }
         held = now();
         wait = PACE;
@@ -475,6 +490,8 @@ mod tests {
         assert_eq!(cut("a漢字", 2), "a");
         assert_eq!(cut("a漢字", 3), "a漢");
         assert_eq!(cut("", 0), "");
+        let fitted = |columns| fitted("Proving 1/2 functions  a.name".into(), " (12 s)", columns);
+        assert_eq!([fitted(80), fitted(30), fitted(22)], ["Proving 1/2 functions  a.name (12 s)", "Proving 1/2 functions   (12 s)", "Proving 1/2 functions "]);
     }
 
     #[test]
@@ -488,9 +505,9 @@ mod tests {
         MODE.store(Mode::Line as u8, Relaxed);
         step("Checking", "", Told::WithItsCount);
         let text = |seen: &mut Vec<Seen>, at| {
-            let mut line = String::new();
-            now().describe(seen, at, &mut line);
-            line
+            let (mut line, mut time) = (String::new(), String::new());
+            now().describe(seen, at, &mut line, &mut time);
+            line + &time
         };
         let start = Instant::now();
         let mut seen = vec![];

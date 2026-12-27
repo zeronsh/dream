@@ -1001,6 +1001,7 @@ const FIRST_WORD: u64 = 150_000_000
 const BETWEEN_WORDS: u64 = 100_000_000
 const A_SECOND: u64 = 1_000_000_000
 const LONGEST_PAUSE: u64 = 20_000_000
+const ROOM_FOR_AN_ECHOED_KEY: usize = 3
 const MOST_COLUMNS: usize = 512
 const WIPES_THE_LINE: str = "\r\u{1b}[K"
 
@@ -1138,7 +1139,7 @@ impl Watcher {
         self.draw(all, passed, failed, longest)
     }
     fn draw(self, all: Tests, passed: usize, failed: usize, longest: (usize, u64)) {
-        var line = Line { left: self.columns - 1 }
+        var line = Line { left: self.columns -| ROOM_FOR_AN_ECHOED_KEY }
         line.unseen("\r")
         if self.is_colored { line.unseen("\u{1b}[1;36m") }
         line.write("Testing")
@@ -1157,10 +1158,23 @@ impl Watcher {
         }
         if longest.0 < all.names.len {
             line.write("  ")
+            let seconds = (longest.1 / A_SECOND) as usize
+            var beside = 0usize
+            if seconds > 0 {
+                beside = 6
+                var rest = seconds / 10
+                while rest > 0 {
+                    beside += 1
+                    rest /= 10
+                }
+                if beside > line.left { beside = 0 }
+            }
+            line.left -= beside
             line.write(all.names[longest.0])
-            if longest.1 >= A_SECOND {
+            line.left += beside
+            if beside > 0 {
                 line.write(" (")
-                line.number((longest.1 / A_SECOND) as usize)
+                line.number(seconds)
                 line.write(" s)")
             }
         }
