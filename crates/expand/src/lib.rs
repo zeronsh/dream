@@ -1,6 +1,7 @@
 mod apply;
 mod compile;
 mod declared;
+pub mod elsewhere;
 mod eval;
 mod iter;
 mod native;
@@ -20,7 +21,7 @@ use apply::{Batch, FileState, Outcome, Prepared};
 use dream_ast::{ItemId, Sheet, Token};
 use dream_base::source::MADE;
 use dream_base::par::{par_convert, par_map, par_map_large};
-use dream_base::{Diag, FileId, FxHashSet, SourceMap, Span, Symbol};
+use dream_base::{Diag, FileId, FxHashMap, FxHashSet, SourceMap, Span, Symbol};
 use eval::Evaluator;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -154,24 +155,40 @@ pub fn expand_with(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, o: Opt
             break;
         }
         wake(&mut asleep, &mut work, |s| {
-            let known = if made_macros { std::mem::take(&mut s.unknown).into_iter().map(|u| u.0).collect() } else { vec![] };
+            let known = if made_macros { std::mem::take(&mut s.unknown).into_iter().map(|u| u.site).collect() } else { vec![] };
             [std::mem::take(&mut s.sites), known].concat()
         });
     }
     asleep.append(&mut work);
     asleep.sort_by_key(|s| s.file);
     let missing = |d: &Diag| d.code == "E0314";
-    may_be_made |= asleep.iter().flat_map(|s| &s.unknown).any(|(site, d)| site.may_make_macros() && d.as_ref().is_some_and(|d| !missing(d)));
+    may_be_made |= asleep.iter().flat_map(|s| &s.unknown).any(|u| u.site.may_make_macros() && u.diag.as_ref().is_some_and(|d| !missing(d)));
+    if !may_be_made && asleep.iter().flat_map(|s| &s.unknown).any(|u| u.wanted.is_some()) {
+        tell_where(&World::new(asts, sm, &known.0), &mut asleep);
+    }
     for s in &asleep {
-        let sites = s.sites.iter().chain(&s.waiting).chain(s.unknown.iter().filter(|u| u.1.is_some()).map(|u| &u.0));
+        let sites = s.sites.iter().chain(&s.waiting).chain(s.unknown.iter().filter(|u| u.diag.is_some()).map(|u| &u.site));
         sites.for_each(|site| apply::silence(&mut asts[s.file as usize], *site));
         if may_be_made {
-            s.unknown.iter().for_each(|u| apply::silence(&mut asts[s.file as usize], u.0));
+            s.unknown.iter().for_each(|u| apply::silence(&mut asts[s.file as usize], u.site));
         }
     }
-    let unknown = asleep.into_iter().flat_map(|s| s.unknown).filter_map(|u| u.1);
+    let unknown = asleep.into_iter().flat_map(|s| s.unknown).filter_map(|u| u.diag);
     out.diags.extend(unknown.filter(|d| !may_be_made || !missing(d)));
     out
+}
+
+fn tell_where(world: &World, asleep: &mut [FileState]) {
+    for s in asleep {
+        let here = world::ModId(s.file);
+        let mut found: FxHashMap<elsewhere::Wanted, Vec<String>> = FxHashMap::default();
+        for u in &mut s.unknown {
+            if let (Some(wanted), Some(d)) = (u.wanted, &mut u.diag) {
+                let paths = found.entry(wanted).or_insert_with(|| world.elsewhere(here, wanted));
+                *d = elsewhere::with_the_way_to(world, here, wanted, paths, d.clone());
+            }
+        }
+    }
 }
 
 fn wake(asleep: &mut Vec<FileState>, work: &mut Vec<FileState>, sites: impl Fn(&mut FileState) -> Vec<apply::Site>) {
@@ -213,7 +230,7 @@ pub fn expand_pieces(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, root
         }
     };
     for Outcome { made, state, diags, is_special, takes_from_afar, .. } in attach_all(asts, results, 1, &Options::default()) {
-        let is_open = !state.sites.is_empty() || !state.waiting.is_empty() || state.unknown.iter().any(|u| u.1.is_some());
+        let is_open = !state.sites.is_empty() || !state.waiting.is_empty() || state.unknown.iter().any(|u| u.diag.is_some());
         if is_special || is_open || takes_from_afar {
             return None;
         }

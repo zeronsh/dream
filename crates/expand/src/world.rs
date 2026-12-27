@@ -1,3 +1,4 @@
+use crate::elsewhere::{Elsewhere, Wanted};
 use crate::value::AdtId;
 use dream_base::packages::Reach;
 use dream_base::written::ONLY_NAMED;
@@ -260,12 +261,25 @@ impl<'a> World<'a> {
         let (packages, x, y) = (&self.sm.packages, &self.module(a).name[..], &self.module(b).name[..]);
         a == b || x.starts_with("std.") && y.starts_with("std.") || packages.package_of(x).is_some_and(|p| packages.package_of(y) == Some(p))
     }
-    pub fn module_that_derives(&self, from: ModId, derive: Symbol, shown: Symbol) -> Option<String> {
+    pub fn elsewhere(&self, from: ModId, wanted: Wanted) -> Vec<String> {
         self.sm.unread.looked_for_everywhere();
         let (packages, home) = (&self.sm.packages, &self.module(from).name[..]);
-        let mut all: Vec<&str> = self.old.modules.iter().chain(&self.new.modules).filter(|m| (m.items.contains_key(&shown) || m.uses.contains_key(&shown)) && m.items.get(&derive).is_some_and(|r| self.item(*r).is_pub)).map(|m| &m.name[..]).collect();
-        all.retain(|m| packages.is_alone() || packages.sees(home, m));
-        all.into_iter().min().map(|m| packages.called_from(home, m))
+        let mut out = Elsewhere::in_packages(self.sm, home, wanted);
+        for m in self.old.modules.iter().chain(&self.new.modules).filter(|m| m.name != home && (packages.is_alone() || packages.sees(home, &m.name))) {
+            let maker = match wanted {
+                Wanted::Macro(name) | Wanted::Attribute(name) => m.macros.get(&name),
+                Wanted::Item(_) => None,
+                Wanted::Derive { name, by } => m.items.get(&by).filter(|_| m.items.contains_key(&name) || m.uses.contains_key(&name)),
+            };
+            if maker.is_some_and(|r| wanted.is_made_by(self.item(*r))) {
+                out.offer(m.name.clone(), &m.name, format!("{}.{}", packages.called_from(home, &m.name), wanted.name()));
+            }
+        }
+        out.paths()
+    }
+    pub fn holds_the_name(&self, m: ModId, name: Symbol) -> bool {
+        let m = self.module(m);
+        m.items.contains_key(&name) || m.uses.get(&name).is_some_and(|path| path.len() > 1)
     }
     pub fn adt(&self, a: AdtId) -> &Adt {
         let i = a.0 as usize;
@@ -637,7 +651,7 @@ impl<'a> World<'a> {
     }
 }
 
-fn add_use(ast: &Ast, u: &UseTree, prefix: &mut Vec<Symbol>, out: &mut FxHashMap<Symbol, Vec<Symbol>>) {
+pub fn add_use(ast: &Ast, u: &UseTree, prefix: &mut Vec<Symbol>, out: &mut FxHashMap<Symbol, Vec<Symbol>>) {
     let depth = prefix.len();
     prefix.extend(ast.idents[u.path].iter().map(|i| i.sym));
     if u.braced {

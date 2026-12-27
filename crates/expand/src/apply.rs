@@ -1,4 +1,5 @@
 use crate::declared::ItemInfo;
+use crate::elsewhere::Wanted;
 use crate::eval::{Ctl, Evaluator, Limits, R};
 use crate::quote::{input, taken};
 use crate::settle::{MarkMap, Marks, Names, Settler, Sizes, import_items};
@@ -77,11 +78,18 @@ struct Step {
     replaces: bool,
 }
 
+#[derive(Clone)]
+pub struct Unknown {
+    pub site: Site,
+    pub diag: Option<Diag>,
+    pub wanted: Option<Wanted>,
+}
+
 pub struct FileState {
     pub file: u32,
     pub sites: Vec<Site>,
     pub waiting: Vec<Site>,
-    pub unknown: Vec<(Site, Option<Diag>)>,
+    pub unknown: Vec<Unknown>,
     steps: FxHashMap<ItemId, Vec<Step>>,
     marks: MarkMap,
     pub names: Names,
@@ -111,7 +119,7 @@ impl FileState {
             let named = of_item.iter().enumerate().filter(|(_, a)| !a.applied && !is_of_the_language(a.name.sym));
             let steps: Vec<Step> = named.filter_map(|(i, a)| world.find_attribute(ModId(self.file), a.name.sym).map(|with| Step { attribute: i, with, replaces: world.returns_an_item(with) })).collect();
             if steps.is_empty() {
-                self.unknown.push((s, None));
+                self.unknown.push(Unknown { site: s, diag: None, wanted: None });
                 continue;
             }
             if steps.iter().any(|s| s.replaces) {
@@ -137,7 +145,7 @@ impl FileState {
         };
         self.sites.retain(stays);
         self.waiting.retain(stays);
-        self.unknown.retain(|u| stays(&u.0));
+        self.unknown.retain(|u| stays(&u.site));
     }
 }
 
@@ -380,7 +388,7 @@ pub struct Made {
 pub struct Batch {
     made: Vec<Made>,
     waiting: Vec<Site>,
-    unknown: Vec<(Site, Option<Diag>)>,
+    unknown: Vec<Unknown>,
     failed: Vec<Site>,
     diags: Vec<Diag>,
 }
@@ -434,12 +442,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                 let shown = base_name(name);
                 let Some(r) = found else {
                     let d = Diag::error("E0314", path.span, format!("there is no macro `{shown}` in scope")).note(format!("macros are declared with `macro {shown}(input: Tokens) -> Code` and imported with `use`"));
-                    let d = match world.sm.packages.bringing(&format!("{shown}!")) {
-                        Some((_, path)) if is_imported(old, path) => d,
-                        Some((name, path)) => world.sm.with_use_of_package(d.note(format!("the package `{name}` has one: `dream add {name}` and `use {path}`")), name, path),
-                        None => d,
-                    };
-                    unknown.push((site, Some(d)));
+                    unknown.push(Unknown { site, diag: Some(d), wanted: Some(Wanted::Macro(Symbol::intern(shown))) });
                     continue;
                 };
                 if world.takes_an_item(r) {
@@ -494,7 +497,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                             made.push(Made { replaces, site, piece: Fragment { start: 0, site: span, by, maker: ev.maker, tokens: dream_base::source::Tokens::Open(tokens) }, marks: std::mem::take(&mut ev.marks) });
                         }
                         Err(Stopped::Later) => waiting.push(site),
-                        Err(Stopped::Unknown(d)) => unknown.push((site, Some(d))),
+                        Err(Stopped::Unknown(d)) => unknown.push(Unknown { site, diag: Some(d), wanted: None }),
                         Err(Stopped::Failed(d)) => {
                             if ev.is_exhausted() {
                                 runaway.note(first + i);
@@ -523,13 +526,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                         continue;
                     }
                     let d = Diag::error("E0314", span, format!("`{shown}` cannot be derived: there is no `{name}` in scope"));
-                    let d = match (world.module_that_derives(here, name, Symbol::intern(shown)), world.sm.packages.bringing(name.as_str())) {
-                        (Some(module), _) => world.sm.with_use(d.note(format!("bring it into scope with `use {module}.{shown}`")), &format!("{module}.{shown}")),
-                        (None, Some((_, path))) if is_imported(old, path) => d,
-                        (None, Some((package, path))) => world.sm.with_use_of_package(d.note(format!("the package `{package}` has it: `dream add {package}`")).note(format!("bring it into scope with `use {path}`")), package, path),
-                        (None, None) => d.note(format!("a derive is a function `comptime fn {name}(t: Type) -> Code`, found in scope or next to the trait")),
-                    };
-                    unknown.push((site, Some(d)));
+                    unknown.push(Unknown { site, diag: Some(d), wanted: Some(Wanted::Derive { name: Symbol::intern(shown), by: name }) });
                     continue;
                 };
                 let of = ItemRef { file: state.file, item };
@@ -542,7 +539,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
         match run {
             Ok(code) => made.push(Made { replaces: None, site, piece: Fragment { start: 0, site: span, by, maker: ev.maker, tokens: dream_base::source::Tokens::Open(ev.flatten(&code)) }, marks: std::mem::take(&mut ev.marks) }),
             Err(Ctl::Later) => waiting.push(site),
-            Err(Ctl::Unknown) => unknown.push((site, Some(ev.problem(Ctl::Unknown, &what, span)))),
+            Err(Ctl::Unknown) => unknown.push(Unknown { site, diag: Some(ev.problem(Ctl::Unknown, &what, span)), wanted: None }),
             Err(c) => {
                 if ev.is_exhausted() {
                     runaway.note(first + i);
@@ -933,19 +930,6 @@ impl Builder<'_> {
         }
         self.ast.stmts.extend(out)
     }
-}
-
-fn is_imported(ast: &Ast, path: &str) -> bool {
-    let name = path.rsplit('.').next().unwrap_or(path);
-    let mut work: Vec<(usize, UseTree)> = ast.root.iter().filter_map(|i| if let ItemKind::Use(tree) = ast.items[*i].kind { Some((0, tree)) } else { None }).filter(|(_, tree)| ast.idents[tree.path].first().is_some_and(|n| n.sym == sym::STD)).collect();
-    while let Some((above, tree)) = work.pop() {
-        let depth = above + tree.path.len();
-        if !tree.braced && depth > 2 && tree.alias.sym.as_str() == name {
-            return true;
-        }
-        work.extend(ast.uses[tree.children].iter().map(|c| (depth, *c)));
-    }
-    false
 }
 
 fn foreign_derive(ast: &Ast, at: Span, name: &str) -> Option<Diag> {

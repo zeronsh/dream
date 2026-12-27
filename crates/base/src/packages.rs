@@ -151,8 +151,15 @@ impl Packages {
     pub fn moved(&self, old: &str) -> Option<(&'static str, &'static str)> {
         self.official.iter().find_map(|o| o.moved.iter().find(|m| m.0 == old).map(|m| (o.name, m.1)))
     }
-    pub fn bringing(&self, what: &str) -> Option<(&'static str, &'static str)> {
-        self.official.iter().find_map(|o| o.brings.iter().find(|b| b.0 == what).map(|b| (o.name, b.1)))
+    pub fn bringing(&self, from: &str, what: &str) -> Option<(&'static str, &'static str)> {
+        self.official.iter().filter(|o| !self.has_another(from, o.name)).find_map(|o| o.brings.iter().find(|b| b.0 == what).map(|b| (o.name, b.1)))
+    }
+    fn has_another(&self, from: &str, name: &str) -> bool {
+        self.member_of(from).is_none() && self.name == name || match self.reach(from, name) {
+            Reach::Module(global) => self.member_of(&global).is_some_and(|m| m.program.is_none()),
+            Reach::Unlisted(m) => !m.is_vouched_for,
+            Reach::Outside => false,
+        }
     }
     pub fn begun_by(self, modules_root: &Path, roots: &[String]) -> Packages {
         Packages { modules_root: modules_root.to_owned(), roots: roots.to_vec(), ..self }

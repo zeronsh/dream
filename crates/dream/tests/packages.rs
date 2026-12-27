@@ -615,6 +615,98 @@ fn what_left_std_names_the_package_that_has_it() {
     }
 }
 
+const MAKERS: &str = "use std.macros.{Code, Item, Tokens, Type}\n\npub trait Letter {\n    fn count(self) -> u32\n}\n\npub comptime fn derive_letter(t: Type) -> Code { quote { impl Letter for $t { fn count(self) -> u32 { 9 } } } }\n\npub macro html(input: Tokens) -> Code { quote { $input * $input } }\n\npub macro actor(args: Tokens, item: Item) -> Code { quote { fn made() -> u32 { 9 } } }\n\npub fn area(n: u32) -> u32 { n * n }\n";
+const ASKED: [(&str, &str, &str, &str); 3] = [
+    ("html", "html", "", "html! { 3 }"),
+    ("actor", "Letter", "@derive(Letter)\nstruct A { x: u32 }\n\n", "A { x: 1 }.count()"),
+    ("actor", "actor", "@actor\nfn of_an_actor() {}\n\n", "made()"),
+];
+
+fn asks(uses: &str, (_, _, before, value): (&str, &str, &str, &str)) -> String {
+    format!("{uses}{before}fn main() needs Out {{ Out.println(\"{{{value}}}\") }}\n")
+}
+
+fn repaired(p: &Place, folder: &str) -> String {
+    let main = format!("{folder}/src/main.dream");
+    for _ in 0..4 {
+        let before = p.read(&main);
+        p.dream(folder, &["fix"]);
+        if p.read(&main) == before {
+            return before;
+        }
+    }
+    panic!("`dream fix` does not come to an end: {}", p.read(&main))
+}
+
+#[test]
+fn a_macro_of_the_workspace_is_named_before_one_of_a_package_of_the_compiler() {
+    let p = Place::new("own-macros");
+    p.write("dream.toml", "[workspace]\nmembers = [\"packages\", \"apps\"]\n");
+    p.write("packages/shapes/src/shapes.dream", MAKERS);
+    p.write("packages/shapes/dream.toml", "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\n");
+    p.write("apps/show/dream.toml", "[program]\n");
+    for has_another in [false, true] {
+        for what in ASKED {
+            let (package, name, ..) = what;
+            if has_another {
+                p.write(&format!("packages/{package}/dream.toml"), &format!("[package]\nname = \"{package}\"\nversion = \"0.1.0\"\n"));
+                p.write(&format!("packages/{package}/src/{package}.dream"), "pub fn other() -> u32 { 1 }\n");
+            }
+            for uses in ["", "use shapes.area\n\n", &format!("use {package}.{name}\n\n")] {
+                if uses.contains(name) && !has_another {
+                    continue;
+                }
+                p.write("apps/show/src/main.dream", &asks(uses, what));
+                let text = p.fails("apps/show", &["check"], &[&format!("shapes.{name}`")]);
+                assert!(!text.contains("dream add"), "{name} {uses}: {text}");
+                let now = repaired(&p, "apps/show");
+                if uses.contains("Letter") {
+                    assert!(text.contains("it is in `shapes.Letter` or `std.traits.Letter`") && now == asks(uses, what), "{text}");
+                    continue;
+                }
+                assert_eq!(now.matches(&format!("use shapes.{name}\n")).count(), 1, "{now}");
+                assert_eq!(p.succeeds("apps/show", &["run"]), "9\n", "{now}");
+                assert_eq!(p.read("apps/show/dream.toml"), "[program]\n");
+            }
+        }
+    }
+    let main = asks("use shapes.area as html\n\n", ASKED[0]);
+    p.write("apps/show/src/main.dream", &main);
+    p.fails("apps/show", &["check"], &["it is in `shapes.html`"]);
+    assert_eq!(repaired(&p, "apps/show"), main);
+    p.write("packages/shapes/src/shapes.dream", "pub fn area(n: u32) -> u32 { n * n }\n");
+    for what in ASKED {
+        let main = asks("use shapes.area\n\n", what);
+        p.write("apps/show/src/main.dream", &main);
+        let text = p.fails("apps/show", &["check"], &[]);
+        assert!(!text.contains("dream add"), "{text}");
+        assert_eq!(repaired(&p, "apps/show"), main);
+    }
+}
+
+#[test]
+fn a_macro_of_a_dependency_is_named_before_one_of_a_package_of_the_compiler() {
+    let p = Place::new("macros-of-dependencies");
+    p.package("shapes", "0.1.0", "", &[("src/shapes.dream", "pub use shapes.within.{html, actor, Letter}\n"), ("src/shapes/within.dream", MAKERS)]);
+    p.package("plain", "0.1.0", "", &[("src/plain.dream", "pub fn area(n: u32) -> u32 { n * n }\n")]);
+    let listed = "[dependencies]\nplain = { path = \"../plain\" }\nshapes = { path = \"../shapes\" }\n";
+    p.write("app/dream.toml", listed);
+    for what in ASKED {
+        p.write("app/src/main.dream", &asks("use plain.area\n\n", what));
+        p.fails("app", &["check"], &[&format!("shapes.{}`", what.1)]);
+        repaired(&p, "app");
+        assert_eq!(p.prints(&["run"]), "9\n");
+        assert_eq!(p.read("app/dream.toml"), listed);
+    }
+    p.write("plain/src/plain.dream", MAKERS);
+    for what in ASKED {
+        let main = asks("", what);
+        p.write("app/src/main.dream", &main);
+        p.fails("app", &["check"], &[&format!("it is in `plain.{0}` or `shapes.{0}`", what.1)]);
+        assert_eq!(repaired(&p, "app"), main);
+    }
+}
+
 #[test]
 fn every_package_in_the_repository_holds_its_own_tests() {
     let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");

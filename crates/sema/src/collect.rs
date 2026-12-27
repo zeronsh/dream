@@ -8,6 +8,7 @@ use dream_base::written::names_without_right;
 use dream_ast::{Ast, Sheet, ExprKind, ItemId, ItemKind, StmtKind};
 use dream_base::par::par_map;
 use dream_base::{Diag, FxHashMap, FxHashSet, Hash128, SYSTEMS, SourceMap, Span, Symbol, sym};
+use dream_expand::elsewhere::{Elsewhere, Wanted};
 use dream_thir::{Def, DefId, DefKind};
 use std::collections::VecDeque;
 
@@ -213,6 +214,7 @@ impl<'a> Collector<'a> {
         (self.cx, self.diags)
     }
     pub(crate) fn report_unknown_attributes(&mut self) {
+        let mut elsewhere: FxHashMap<(DefId, Symbol), Vec<String>> = FxHashMap::default();
         for (owner, scope, name) in std::mem::take(&mut self.unknown_attributes) {
             let mut closest = Closest::new(name.sym.as_str());
             ast::attribute::FOR_ALL.iter().for_each(|a| closest.offer(*a));
@@ -226,12 +228,18 @@ impl<'a> Collector<'a> {
             let same = self.cx.lookup(scope, name.sym, VAL).val;
             if same.is_some() && self.cx.p.defs[same].kind == DefKind::Fn && matches!(self.cx.item(same).kind, ItemKind::Fn(f) if f.flavor == ast::FnFlavor::Macro) {
                 d = d.note(format!("the macro `{0}` is called as `{0}! {{ .. }}`; an attribute takes its arguments and the item, `macro {0}(args: Tokens, item: Item) -> Code`", name.sym));
-            } else if let Some((package, path)) = self.cx.sm.packages.bringing(&format!("@{}", name.sym)) {
-                d = self.cx.sm.with_use_of_package(d.note(format!("the package `{package}` has it: `dream add {package}` and `use {path}`")), package, path);
-            } else if let Some(n) = closest.get() {
-                d = d.note(format!("did you mean `@{n}`?")).replace(name.span, n.as_str());
-            } else if let [path, ..] = &self.macros_elsewhere(name.sym)[..] {
-                d = d.note(format!("`use {path}` brings one into scope"));
+            } else {
+                let home = self.cx.scopes[scope].module;
+                let is_taken = same.is_some() || self.is_imported(name);
+                d = match &elsewhere.entry((home, name.sym)).or_insert_with(|| self.attributes_elsewhere(home, name.sym))[..] {
+                    [path] if !is_taken => self.cx.sm.with_use(d.note(format!("`use {path}` brings one into scope")), path),
+                    [] => match (self.cx.sm.packages.bringing(self.cx.module_name_of(home), &format!("@{}", name.sym)).filter(|_| !is_taken), closest.get()) {
+                        (Some((package, path)), _) => self.cx.sm.with_use_of_package(d.note(format!("the package `{package}` has it: `dream add {package}` and `use {path}`")), package, path),
+                        (None, Some(n)) => d.note(format!("did you mean `@{n}`?")).replace(name.span, n.as_str()),
+                        (None, None) => d,
+                    },
+                    paths => d.note(format!("it is in {}", dream_expand::elsewhere::one_of(paths))),
+                };
             }
             self.complain(owner, d);
         }
@@ -239,13 +247,21 @@ impl<'a> Collector<'a> {
     fn is_attribute_macro(&self, d: DefId) -> bool {
         self.cx.p.defs[d].kind == DefKind::Fn && matches!(self.cx.item(d).kind, ItemKind::Fn(f) if f.flavor == ast::FnFlavor::Macro && f.params.len() == 2)
     }
-    fn macros_elsewhere(&self, name: Symbol) -> Vec<String> {
-        let mut out: Vec<String> = self.cx.module_scope.iter().filter_map(|(m, s)| {
-            let n = self.cx.scopes[*s].names.get(&name)?;
-            (n.exported & VAL != 0 && n.val.is_some() && self.is_attribute_macro(n.val)).then(|| format!("{}.{name}", self.cx.p.path(*m)))
-        }).collect();
-        out.sort();
-        out
+    fn is_imported(&self, name: ast::Ident) -> bool {
+        self.cx.sm.file_of(name.span.lo).and_then(|f| self.cx.asts.get(f.0 as usize)).is_some_and(|a| dream_expand::elsewhere::is_imported(a, name.sym))
+    }
+    fn attributes_elsewhere(&self, home: DefId, name: Symbol) -> Vec<String> {
+        let (packages, from) = (&self.cx.sm.packages, self.cx.module_name_of(home));
+        self.cx.sm.unread.looked_for_everywhere();
+        let mut out = Elsewhere::in_packages(&self.cx.sm, from, Wanted::Attribute(name));
+        for (m, s) in self.cx.module_scope.iter().filter(|(m, _)| **m != home) {
+            let module = self.cx.p.path(*m);
+            let is_it = self.cx.scopes[*s].names.get(&name).is_some_and(|n| n.exported & VAL != 0 && n.val.is_some() && self.is_attribute_macro(n.val) && self.cx.module_of(n.val) == *m);
+            if is_it && (packages.is_alone() || packages.sees(from, &module)) {
+                out.offer(module.clone(), &module, format!("{}.{name}", packages.called_from(from, &module)));
+            }
+        }
+        out.paths()
     }
 
     pub(crate) fn share_proofs(&mut self, from: ScopeId, to: ScopeId) {
@@ -831,7 +847,10 @@ impl<'a> Collector<'a> {
             let alone = simple && cx.sm.text(line).len() as u32 == line.hi - line.lo && cx.sm.text(line).starts_with("use ") && cx.sm.text(line).ends_with('\n');
             return Ok(if alone { d.replace(line, "") } else { d });
         }
-        let paths = cx.elsewhere(u.scope, name.sym, TY | VAL);
+        let mut paths = cx.elsewhere(u.scope, name.sym, TY | VAL);
+        paths.extend(Elsewhere::in_packages(&cx.sm, cx.module_name_of(cx.scopes[u.scope].module), Wanted::Item(name.sym)).paths());
+        paths.sort();
+        paths.dedup();
         match &paths[..] {
             [] => Err(d),
             [path] if simple => Ok(d.note(format!("it is in `{path}`")).replace(whole, path.as_str())),
