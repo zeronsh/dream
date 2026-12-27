@@ -1147,18 +1147,19 @@ impl<'a> Cx<'a> {
         self.mono_with(t, args, &|iterator, generics| held.iter().find(|h| h.0 == (iterator, generics)).map(|h| h.1))
     }
     pub fn held_in_closure(&self, d: DefId, id: u32, args: Tys) -> Vec<((DefId, Tys), Tys)> {
-        let mut handlers = args.get(self.generic_count(d) + self.count_of_handlers(d, args)..).unwrap_or(&[]);
-        let mut out = vec![];
-        if handlers.is_empty() {
-            return out;
+        let declared = self.generic_count(d) + self.declared_needs(d, args).len();
+        if args.len() <= declared {
+            return vec![];
         }
-        for (iterator, generics) in self.open_iterators(d, id, args) {
-            let count = self.needs(iterator, generics).len();
-            let Some((own, rest)) = handlers.split_at_checked(count) else { break };
-            handlers = rest;
-            out.push(((iterator, generics), intern_tys(&[generics, own].concat())));
-        }
-        out
+        let open = self.open_iterators(d, id, args);
+        let counts: Vec<usize> = open.iter().map(|(iterator, generics)| self.needs(*iterator, generics).len()).collect();
+        let handed = self.info(d).given_within[id as usize] as usize;
+        let Some(mut at) = args.len().checked_sub(handed + counts.iter().sum::<usize>()).filter(|at| *at >= declared) else { return vec![] };
+        let own = |(k, n): ((DefId, Tys), usize)| {
+            at += n;
+            (k, intern_tys(&[k.1, &args[at - n..at]].concat()))
+        };
+        open.into_iter().zip(counts).map(own).collect()
     }
     fn runs_with_handlers(&self, d: DefId, id: u32) -> bool {
         !self.info(d).closure_env[id as usize].is_empty() || self.bodies.body(d).unwrap().closures[ClosureId(id)].captures.iter().any(|q| q.ty.any(&mut |t| matches!(t.kind(), TyKind::Closure(o, i, _) if o == d && i != id && self.runs_with_handlers(d, i))))

@@ -1,0 +1,131 @@
+use std.alloc.Arena
+use std.alloc.Heap
+
+fn sizes() -> Iter<usize>
+    needs Alloc
+{
+    for i in 1..100usize {
+        var v: Vec<usize> = []
+        for k in 0..i { v.push(k) }
+        yield v.len
+    }
+}
+
+fn inner() -> Iter<usize>
+    needs Alloc
+{
+    for i in 1..100usize {
+        let v = [i].to_vec()
+        yield v[0]
+    }
+}
+
+fn deeper() -> Iter<usize>
+    needs Alloc
+{
+    for i in 1..100usize {
+        let v = [i].to_vec()
+        yield v[0]
+    }
+}
+
+fn last() -> Iter<usize>
+    needs Alloc
+{
+    for i in 1..100usize {
+        let v = [i].to_vec()
+        yield v[0]
+    }
+}
+
+fn names(mut n: usize) -> Iter<String>
+    needs Alloc
+{
+    for i in 0..100usize {
+        n += 1
+        yield "name {i} of {n}"
+    }
+}
+
+fn grows(mut all: Vec<usize>) -> Iter<usize>
+    needs Alloc
+{
+    for i in 0..100usize {
+        all.push(i)
+        yield all.len
+    }
+}
+
+fn told(n: usize) -> Iter<usize>
+    needs Alloc, Out
+{
+    for i in 0..n {
+        let s = "told {i}"
+        Out.println(s)
+        yield s.len
+    }
+}
+
+@noinline
+fn go(mut f: fn() -> usize) -> usize {
+    f() * 100 + f()
+}
+
+@noinline
+fn with_alloc(mut f: fn() -> usize) -> usize {
+    f() + f()
+}
+
+fn in_a_heap() -> usize
+    needs Out
+{
+    provide Alloc = Heap {}
+    var n = 0usize
+    var all: Vec<usize> = [7usize]
+    var s = sizes()
+    var t = names(mut n)
+    var g = grows(mut all)
+    let a = go(mut || (s.next() else { 0 }))
+    let b = go(mut || (s.next() else { 0 }) + (t.next() else { "" }).len)
+    let c = go(mut || go(mut || (s.next() else { 0 }) + (g.next() else { 0 })))
+    let d = go(mut || { let h = || (t.next() else { "" }).len; h() })
+    Out.println("{a} {b} {c} {d}")
+    all.len + n
+}
+
+fn between() -> usize
+    needs Alloc, Out
+{
+    let a = {
+        provide Alloc = Heap {}
+        var s = inner()
+        var x = told(9)
+        go(mut || (s.next() else { 0 }) + (x.next() else { 0 }))
+    }
+    let b = {
+        provide Alloc = Arena.new(4000)
+        var s = last()
+        go(mut || {
+            provide Alloc = Heap {}
+            var t = deeper()
+            (s.next() else { 0 }) + go(mut || (t.next() else { 0 }))
+        })
+    }
+    a * 100000 + b
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{in_a_heap()}")
+    {
+        provide Alloc = Arena.new(100000)
+        Out.println("{between()}")
+    }
+    {
+        provide Alloc = Heap {}
+        Out.println("{between()}")
+        var s = sizes()
+        Out.println("{with_alloc(mut || { let v: Vec<usize> = [1usize, 2]; v.len + (s.next() else { 0 }) })}")
+    }
+}
