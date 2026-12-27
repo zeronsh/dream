@@ -1373,3 +1373,15 @@ test "a large table that is nearly full keeps what it holds while entries come a
     for key in held { expect m.get(key) is Some(found) && found.0 == key *% 3 }
     expect m.iter().all(|entry| entry.1.0 == entry.0 *% 3)
 }
+
+test "a large map that is given room for far more keeps what it holds" {
+    provide Alloc = Heap {}
+    for more in [1_200_000usize, 2_000_000] {
+        var m: Map<u64, u64> = Map.with_capacity(140_000)
+        for i in 0..140_000u64 { m.insert(i *% 7, i) }
+        m.reserve(more)
+        for i in 140_000..400_000u64 { m.insert(i *% 7, i) }
+        expect m.len == 400_000
+        for i in 0..400_000u64 { expect m.get(i *% 7) == Some(i) }
+    }
+}

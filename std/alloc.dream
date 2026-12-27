@@ -3954,6 +3954,46 @@ test "what an arena gave back waits for the next one, not for a list that needs 
     empty_cache()
 }
 
+test "a heap uses pages again that it left to the system" {
+    if on_wasm() { return }
+    const SIZE: usize = 60000
+    provide Alloc = Heap {}
+    var kept: Vec<Block> = []
+    var blocks: Vec<Block> = []
+    for i in 0..1200usize {
+        let mark = (i % 251) as u8
+        let at = Alloc.alloc(SIZE, 8)
+        ptr_set(at, mark, SIZE)
+        if i % 40 == 0 {
+            kept.push(Block { at, size: SIZE, mark })
+        } else {
+            blocks.push(Block { at, size: SIZE, mark })
+        }
+    }
+    while blocks.pop() is Some(b) { Alloc.free(b.at, b.size, 8) }
+    for i in 0..3000usize {
+        let at = Alloc.alloc(SIZE, 8)
+        ptr_set(at, 7, SIZE)
+        Alloc.free(at, SIZE, 8)
+    }
+    for i in 0..1200usize {
+        let mark = (i % 241) as u8
+        let at = Alloc.alloc(SIZE, 8)
+        ptr_set(at, mark, SIZE)
+        blocks.push(Block { at, size: SIZE, mark })
+    }
+    while kept.pop() is Some(b) {
+        expect holds(b.at, b.size, b.mark)
+        Alloc.free(b.at, b.size, 8)
+    }
+    while blocks.pop() is Some(b) {
+        expect holds(b.at, b.size, b.mark)
+        Alloc.free(b.at, b.size, 8)
+    }
+    kept.free()
+    blocks.free()
+}
+
 test "neighbours in a field join when they are free" {
     if for_size() || !is_only_reserved() { return }
     var heap = Heap {}

@@ -349,7 +349,7 @@ fn give_room(room: Room)
     if !on_windows() && kept == scratch + WARM_BYTES {
         sys.forget_pages(stack, block_at - WARM_BYTES - stack)
     }
-    sys.forget_pages(kept, base + total - guard -| kept)
+    sys.leave_pages(kept, base + total - guard -| kept)
     if on_windows() {
         sys.forbid(block.add(MIDDLE_WORD).load() - guard, guard)
     }
