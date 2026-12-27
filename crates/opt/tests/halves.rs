@@ -14,7 +14,12 @@ fn summed(r: &mut Rng) -> (String, usize) {
         writeln!(t, "  v{} = iconst.{small} {}", 10 + k, [1, 2, 5, 31, 100, 127][k]).unwrap();
     }
     writeln!(t, "  jump b1(v4, v6)\nb1(v20: i64, v21: {big}):").unwrap();
-    writeln!(t, "  v22 = addr v0 + v20 * {size} + 0\n  v23 = load.{small} v22 + 0 align {size}\n  v24 = addr v1 + v20 * {size} + 0\n  v25 = load.{small} v24 + 0 align {size}").unwrap();
+    let slowly = r.below(3) == 0;
+    if slowly {
+        writeln!(t, "  v18 = iconst.i64 {}\n  v19 = lshr v20, v18", 3 + r.below(4)).unwrap();
+    }
+    let at = if slowly { 19 } else { 20 };
+    writeln!(t, "  v22 = addr v0 + v20 * {size} + 0\n  v23 = load.{small} v22 + 0 align {size}\n  v24 = addr v1 + v{at} * {size} + 0\n  v25 = load.{small} v24 + 0 align {size}").unwrap();
     let mut next = 30;
     let mut of = |t: &mut String, op: String| {
         writeln!(t, "  v{next} = {op}").unwrap();
