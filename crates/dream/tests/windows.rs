@@ -230,7 +230,69 @@ fn programs_are_made_and_run_wherever_a_folder_lies() {
             assert!(ran.status.success() && ran.stdout == out.as_bytes() && ran.stderr == err.as_bytes(), "{command:?} in {place}: {ran:?}");
         }
     }
-    std::fs::remove_dir_all(&start).unwrap();
+    std::fs::remove_dir_all(&start).unwrap_or_else(|e| panic!("{e} {:?}", held_below(&start)));
+}
+
+#[cfg(windows)]
+fn held_below(folder: &Path) -> Vec<String> {
+    let inside = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path());
+    inside.flat_map(|p| if p.is_dir() { held_below(&p) } else { vec![format!("{} is held by {:?}", p.display(), who_holds(&p))] }).collect()
+}
+
+#[cfg(windows)]
+fn who_holds(file: &Path) -> Vec<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::null;
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Holder {
+        process: u32,
+        since: [u32; 2],
+        name: [u16; 256],
+        service: [u16; 64],
+        about: [u32; 4],
+    }
+    #[link(name = "rstrtmgr")]
+    unsafe extern "system" {
+        fn RmStartSession(session: *mut u32, flags: u32, key: *mut u16) -> u32;
+        fn RmRegisterResources(session: u32, files: u32, names: *const *const u16, programs: u32, of_programs: *const u8, services: u32, of_services: *const u8) -> u32;
+        fn RmGetList(session: u32, needed: *mut u32, count: *mut u32, found: *mut Holder, reasons: *mut u32) -> u32;
+        fn RmEndSession(session: u32) -> u32;
+    }
+    const MOST: usize = 16;
+    let name: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
+    let (mut session, mut key, mut needed, mut count, mut reasons) = (0, [0; 33], 0, MOST as u32, 0);
+    let mut found = [Holder { process: 0, since: [0; 2], name: [0; 256], service: [0; 64], about: [0; 4] }; MOST];
+    let status = unsafe {
+        let begun = RmStartSession(&mut session, 0, key.as_mut_ptr());
+        if begun != 0 {
+            return vec![format!("somebody, nobody tells who: error {begun}")];
+        }
+        let mut status = RmRegisterResources(session, 1, &name.as_ptr(), 0, null(), 0, null());
+        if status == 0 {
+            status = RmGetList(session, &mut needed, &mut count, found.as_mut_ptr(), &mut reasons);
+        }
+        RmEndSession(session);
+        status
+    };
+    if status != 0 {
+        return vec![format!("somebody, nobody tells who: error {status}")];
+    }
+    let text = |name: &[u16]| String::from_utf16_lossy(name.split(|c| *c == 0).next().unwrap());
+    found[..count as usize].iter().map(|h| format!("{} {}", h.process, text(&h.name))).collect()
+}
+
+#[test]
+#[cfg(windows)]
+fn who_holds_a_file_is_told() {
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("held.txt");
+    std::fs::write(&file, "").unwrap();
+    assert_eq!(who_holds(&file), [""; 0]);
+    let held = std::fs::File::open(&file).unwrap();
+    let holders = who_holds(&file);
+    assert!(holders.len() == 1 && holders[0].starts_with(&format!("{} ", std::process::id())), "{holders:?}");
+    drop(held);
+    assert_eq!(who_holds(&file), [""; 0]);
 }
 
 #[test]
