@@ -212,3 +212,69 @@ fn a_list_that_was_cut_is_known_to_be_readable_to_its_end() {
     assert_eq!(built.exit, 0, "{}", built.stderr);
     assert!(built.stdout.contains("fptosi.i32x"), "a loop whose sums may overflow reads one number at a time");
 }
+
+#[test]
+fn only_a_program_made_for_speed_holds_versions_for_newer_processors() {
+    let has_wide_versions = |how: &str| {
+        let output = scratch().join(format!("wide{how}"));
+        let built = compiler(&["build", how, "--no-cache", "--target=x86_64-linux", "bench/programs/json.dream", "-o", output.to_str().unwrap()]);
+        assert_eq!(built.exit, 0, "{}", built.stderr);
+        let program = std::fs::read(&output).unwrap();
+        _ = std::fs::remove_file(&output);
+        let has = |name: &str| program.windows(name.len()).any(|w| w == name.as_bytes());
+        (has("std.str.first_mistake_wide"), has("std.jsonindex.Index.fill_wide"))
+    };
+    assert_eq!(["-O", "--small", "--debug"].map(has_wide_versions), [(true, true), (false, false), (false, false)]);
+}
+
+#[test]
+fn has_newer_cpu_tells_a_program_to_debug_what_runs_it() {
+    const ASKS: &str = "use std.cpu.has_newer_cpu\n\n@newer_cpu\n@noinline\nfn twice(x: u64) -> u64 { x *% 2 }\n\nfn main(args: [str])\n    needs Out\n{\n    let x = args.len as u64\n    Out.println(\"{if has_newer_cpu() { twice(x) } else { x + x }}\")\n}\n";
+    let source = scratch().join("asks.dream");
+    std::fs::write(&source, ASKS).unwrap();
+    for (how, is_in) in [("-O", true), ("--debug", true), ("--small", false)] {
+        let output = scratch().join(format!("asks{how}"));
+        let built = compiler(&["build", how, "--no-cache", "--target=x86_64-linux", source.to_str().unwrap(), "-o", output.to_str().unwrap()]);
+        assert_eq!(built.exit, 0, "{}", built.stderr);
+        let program = std::fs::read(&output).unwrap();
+        _ = std::fs::remove_file(&output);
+        assert_eq!(program.windows(10).any(|w| w == b"asks.twice"), is_in, "{how}");
+    }
+}
+
+const SIZES: &str = include_str!("data/sizes");
+const MODES: [&str; 3] = ["-O", "--small", "--debug"];
+
+#[test]
+fn programs_stay_within_their_sizes() {
+    let programs = cases("bench/programs", "dream", true);
+    let build = |i: usize| {
+        let (program, how) = (&programs[i / 3], MODES[i % 3]);
+        let name = program.file_stem().unwrap().to_str().unwrap();
+        let output = scratch().join(format!("size-{name}{how}"));
+        let built = compiler(&["build", how, "--strip", "-j2", "--no-cache", "--target=x86_64-linux", program.to_str().unwrap(), "-o", output.to_str().unwrap()]);
+        assert_eq!(built.exit, 0, "{name} {how}: {}", built.stderr);
+        let size = std::fs::metadata(&output).unwrap().len();
+        _ = std::fs::remove_file(&output);
+        size
+    };
+    let sizes = par_map(programs.len() * 3, 1, build);
+    let allowed = |name: &str| -> Option<Vec<u64>> { SIZES.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(' ')).map(|l| l.split_whitespace().map(|n| n.parse().unwrap()).collect()) };
+    let (mut table, mut over) = (String::new(), vec![]);
+    let (mut sum, mut most) = ([0; 3], [0; 3]);
+    for (program, sizes) in programs.iter().zip(sizes.chunks(3)) {
+        let name = program.file_stem().unwrap().to_str().unwrap();
+        table += &format!("{name} {} {} {}\n", sizes[0], sizes[1], sizes[2]);
+        let allowed = allowed(name).unwrap_or_else(|| panic!("{name} has no line in data/sizes: {sizes:?}"));
+        for k in 0..3 {
+            sum[k] += sizes[k];
+            most[k] += allowed[k];
+            if sizes[k] * 100 > allowed[k] * 103 {
+                over.push(format!("{name} {}: {} bytes instead of {}", MODES[k], sizes[k], allowed[k]));
+            }
+        }
+    }
+    println!("{table}{sum:?} of {most:?}");
+    let grown: Vec<_> = (0..3).filter(|k| sum[*k] * 1000 > most[*k] * 1005).map(|k| format!("all together {}: {} bytes instead of {}", MODES[k], sum[k], most[k])).collect();
+    assert!(over.is_empty() && grown.is_empty(), "programs have grown; find what was added and make it smaller, or write what is printed above to data/sizes if the work is worth it\n{}\n{}", over.join("\n"), grown.join("\n"));
+}
