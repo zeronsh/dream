@@ -173,6 +173,7 @@ impl Parser {
                     p.fields.push(Field {
                         name,
                         declared: p.type_node()?,
+                        origins: List.empty(),
                         default: ExprId.none(),
                         attributes: List.empty(),
                         is_ghost: false

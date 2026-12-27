@@ -103,7 +103,7 @@ error[E0240]: `Left` does not implement `Owned`
 ...
 81 |     keep(Left { right: [] })
    |     ^^^^
-   = `str` is a view, held by field `right` of `Left`, in field `name` of `Right`; `String` owns its text
+   = `str` is a view, held by field `right` of `Left`, in field `name` of `Right`; `String` owns its text, and `str from ()` as the type of the field holds only texts that are written in the program
 
 error[E0240]: `str` does not implement `Owned`
   --> tests/fail/owned_is_smuggled.dream:82:10
@@ -134,7 +134,7 @@ error[E0240]: `Bad` does not implement `Owned`
 ...
 85 |     failing(breaks)
    |     ^^^^^^^
-   = `str` is a view, held by field `at` of `Bad`; `String` owns its text
+   = `str` is a view, held by field `at` of `Bad`; `String` owns its text, and `str from ()` as the type of the field holds only texts that are written in the program
 
 error[E0240]: `str` does not implement `Owned`
   --> tests/fail/owned_is_smuggled.dream:86:17

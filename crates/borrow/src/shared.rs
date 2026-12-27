@@ -862,7 +862,7 @@ fn gather_content(p: &Program, props: &mut Props, t: Ty, depth: u32, parts: &mut
             parts.extend_from_slice(args);
             args.iter().all(|x| gather_content(p, props, *x, depth, parts))
         }
-        TyKind::Adt(d, args) if depth < 8 && !p.defs[d].sealed => p.adts[&d].variants.iter().flat_map(|v| &v.fields).all(|f| gather_content(p, props, f.ty.subst(args), depth + 1, parts)),
+        TyKind::Adt(d, args) if depth < 8 && !p.defs[d].sealed => p.adts[&d].variants.iter().flat_map(|v| &v.fields).all(|f| gather_content(p, props, f.held().subst(args), depth + 1, parts)),
         _ => false,
     }
 }

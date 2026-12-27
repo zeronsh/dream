@@ -13,3 +13,5 @@ fn later(text: str) -> move fn() -> usize from text
 }
 
 fn main() {}
+
+struct Card { title: str from text }

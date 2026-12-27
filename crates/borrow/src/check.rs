@@ -39,6 +39,7 @@ pub struct Place {
     pub behind: bool,
     pub viewed: bool,
     pub sliced: bool,
+    pub lasting: bool,
     pub expr: ExprId,
 }
 
@@ -521,6 +522,9 @@ impl<'a> Checker<'a> {
         Token::Loan { root: pl.root, path: pl.path, exclusive, site }
     }
     pub fn borrow(&mut self, pl: &Place, exclusive: bool) -> Set {
+        if exclusive && pl.lasting && self.reach {
+            self.report_lasting_lent(self.place_text(pl), self.span(pl.expr));
+        }
         let mut s = pl.lent;
         if pl.root != NOWHERE && (pl.reach != Reach::Shared || exclusive) {
             let t = self.token(self.loan(pl, exclusive));

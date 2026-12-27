@@ -6,6 +6,7 @@ use crate::sets::Set;
 use crate::state::Cell;
 use crate::token::{Death, Event, Gone, ITSELF, NOWHERE, Token};
 use dream_base::{Diag, Span, Symbol, sym};
+use dream_sema::owned;
 use dream_thir::*;
 
 const KEPT_BY_C: &str = "C passes no `Alloc`, so what a function called by C allocates ends with the call: a `foreign type` taken as `mut x: Name` keeps what is allocated for it, a closure given with `user` allocates from the code around it, or write into memory that C gave";
@@ -106,7 +107,7 @@ impl<'a> Checker<'a> {
         }
         out
     }
-    fn place_text(&self, pl: &Place) -> String {
+    pub fn place_text(&self, pl: &Place) -> String {
         self.text(pl.expr).unwrap_or_else(|| if pl.root == NOWHERE { "this value".into() } else { self.path_text(pl.root, pl.path) })
     }
     fn callee_name(&self, d: DefId) -> Option<Symbol> {
@@ -403,6 +404,62 @@ impl<'a> Checker<'a> {
             d = d.label(at, "borrowed here");
         }
         self.report(d.note("a type with a pointer in it owns its memory or shares that of the region: nothing would stop its user from keeping it longer than the loan").note("keep a view (`view T`, `[T]`) instead of the pointer, or take the memory from `Alloc`"));
+    }
+    pub fn report_too_short(&mut self, t: u32, field: owned::Field, value: ExprId) {
+        let (from, at) = match self.s.tokens.all[t as usize] {
+            Token::Loan { root, path, site, .. } => (format!("`{}`", self.path_text(root, path)), site),
+            Token::Param { local, .. } => (format!("`{}`", self.root_text(local.0)), Span::NONE),
+            Token::Region { .. } | Token::Caller { alloc: true } => ("memory from `Alloc`".into(), Span::NONE),
+            Token::Caller { alloc: false } => ("something of the caller".into(), Span::NONE),
+        };
+        let span = self.span(value);
+        let mut d = Diag::error("E0505", span, format!("{} holds only what is written in the program, and this may look at {from}", owned::field_text(self.p, field)));
+        if !at.is_none() && at != span {
+            d = d.label(at, "borrowed here");
+        }
+        d = d.label(field.span, "declared `from ()` here");
+        let option = self.p.lang.items.get(&sym::OPTION);
+        let mut inner = self.field_of(field.holder, field.variant, field.index).map_or(Ty::ERROR, |f| f.ty);
+        while let TyKind::Adt(d, &[x]) = inner.kind()
+            && option == Some(&d)
+        {
+            inner = x;
+        }
+        let owner = match inner.kind() {
+            TyKind::Slice(x) if owned::is_owned(self.p, x) => Some((format!("Vec<{}>", self.p.ty_str(x)), "a copy (`.to_vec()`)")),
+            TyKind::Slice(_) => Some(("Vec<String>".into(), "copies of the texts (`.to_string()`)")),
+            TyKind::Str => Some(("String".into(), "a copy (`.to_string()`)")),
+            _ => None,
+        };
+        let list = if self.is_a_list(value) { span } else { at };
+        let is_list = |x: &Expr| x.span == list && matches!(x.kind, ExprKind::Array(_) | ExprKind::Repeat(..));
+        let asks = |c: Callee| match c {
+            Callee::Fn { def, .. } | Callee::Trait { method: def, .. } => !self.p.sig(def).needs.is_empty(),
+            Callee::Service { .. } | Callee::Value(_) => true,
+        };
+        let only_runs = |x: &Expr| match x.kind {
+            ExprKind::Local(_) => true,
+            ExprKind::Call { callee, .. } => asks(callee),
+            _ => false,
+        };
+        let is_known_early = || !self.b.exprs.iter().any(|x| only_runs(x) && list.lo <= x.span.lo && x.span.hi <= list.hi);
+        if self.b.exprs.iter().any(is_list) && is_known_early() {
+            d = d.note("this list is made when the program runs; `comptime` before it makes it while compiling").insert_before(list, "comptime ");
+        } else if let Some((owner, copy)) = owner {
+            d = d.note(format!("a field that takes texts made by the running program owns them: declare it `{owner}` and fill it with {copy}"));
+        }
+        self.report(d);
+    }
+    fn is_a_list(&self, e: ExprId) -> bool {
+        match self.b.exprs[e].kind {
+            ExprKind::Coerce(_, x) => self.is_a_list(x),
+            ExprKind::Array(_) | ExprKind::Repeat(..) => true,
+            _ => false,
+        }
+    }
+    pub fn report_lasting_lent(&mut self, name: String, span: Span) {
+        let d = Diag::error("E0507", span, format!("`{name}` cannot be lent as `mut`: its field says `from ()`, and nothing would hold others to that"));
+        self.report(d.note("give the field a new value with `=` instead"));
     }
     pub fn report_error_escape(&mut self, t: u32, slot: usize, e: ExprId) {
         let known = self.diags.len();

@@ -25,6 +25,7 @@ mod stmt;
 mod taken;
 mod texts;
 mod viewed;
+mod written;
 
 use crate::cx::*;
 use crate::uses::{Reader, read_by};
@@ -227,6 +228,7 @@ fn check<'a>(cx: &'a Cx<'a>, owner: DefId, s: Scratch<'a>, tells_handlers: bool)
         let ret = sig.unwrap().ret;
         f.enter(ret, &[], NO);
         let v = f.expr_to(src.thunk, ret);
+        f.keep_as_written(v);
         return f.done(v);
     }
     match (kind, item.kind) {

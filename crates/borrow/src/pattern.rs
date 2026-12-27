@@ -150,7 +150,7 @@ impl<'a> Checker<'a> {
             }
             PatKind::Wild => {}
             _ => {
-                let pl = Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: view.top, val: view, reach: Reach::Shared, behind: true, viewed: false, sliced: false, expr: base.expr };
+                let pl = Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: view.top, val: view, reach: Reach::Shared, behind: true, viewed: false, sliced: false, lasting: false, expr: base.expr };
                 self.bind(rest, pl, false);
             }
         }
@@ -162,6 +162,9 @@ impl<'a> Checker<'a> {
             let mut part = self.step(pl, Step::Field(*i));
             let stored = self.stored_field(q.ty, variant, *i);
             part = self.behind_a_place(part, pl.val, stored, owned);
+            if self.is_lasting(q.ty, variant, *i) {
+                (part.val, part.lasting) = (Val::NONE, true);
+            }
             if let Some(TyKind::Ptr(_)) = stored.map(|t| t.kind()) {
                 part.val.top = self.union(part.val.top, part.val.owned);
             }
@@ -178,7 +181,7 @@ impl<'a> Checker<'a> {
         let sliced = matches!(t.kind(), TyKind::Slice(_));
         if owned {
             let kept = if self.copies_owners(t) { self.regions(val.owned) } else { Set::EMPTY };
-            return Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: whole.top, val: Val { owned: kept, ..val }, reach: Reach::Exclusive, behind: true, viewed: false, sliced, expr: part.expr };
+            return Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: whole.top, val: Val { owned: kept, ..val }, reach: Reach::Exclusive, behind: true, viewed: false, sliced, lasting: false, expr: part.expr };
         }
         Place { lent: self.union(part.lent, whole.top), val, behind: true, sliced: sliced || part.sliced, ..part }
     }
@@ -223,6 +226,10 @@ impl<'a> Checker<'a> {
             LocalKind::MutBorrow => {
                 self.access(pl, Access::Borrow, span);
                 let mut val = pl.val;
+                if pl.lasting && !self.reported.contains(&("E0507", self.span(pl.expr))) {
+                    self.report_lasting_lent(local.name.to_string(), span);
+                }
+                let pl = &Place { lasting: false, ..*pl };
                 if pl.reach == Reach::Shared && self.reach {
                     self.report_immutable(pl, pl.expr);
                 }

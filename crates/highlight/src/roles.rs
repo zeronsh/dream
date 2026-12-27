@@ -99,7 +99,7 @@ impl<'a> Roles<'a> {
     }
 
     fn origins(&mut self) {
-        for from in self.ast.origins(0, 0, [0; 3]) {
+        for from in self.ast.origins(0, 0, [0; 4]) {
             let names = &self.ast.idents[from];
             let Some(first) = self.at(names[0].span.lo) else { continue };
             let before = first.checked_sub(1).map(|i| if self.ast.tokens[i].kind == TokenKind::LParen { i.saturating_sub(1) } else { i });

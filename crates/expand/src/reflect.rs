@@ -127,6 +127,7 @@ impl Scan<'_> {
                 self.i += 2;
             }
             let ty = self.part(|p| p.ty().is_ok());
+            self.part(|p| p.from_clause().is_ok());
             let mut default = TokenRange::default();
             if self.kind() == TokenKind::Eq {
                 self.i += 1;

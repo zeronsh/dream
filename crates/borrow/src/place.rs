@@ -6,6 +6,7 @@ use crate::sets::Set;
 use crate::state::Val;
 use crate::token::NOWHERE;
 use dream_thir::order::{self, Turn};
+use dream_sema::owned;
 use dream_thir::*;
 
 impl<'a> Checker<'a> {
@@ -57,6 +58,9 @@ impl<'a> Checker<'a> {
                     if base.reach != Reach::Shared || self.is_self_place(&base) {
                         pl.reach = Reach::Exclusive;
                     }
+                }
+                if self.is_lasting(self.ty(b), 0, i) {
+                    (pl.val, pl.lasting) = (Val::NONE, true);
                 }
                 let stored = self.field_type(b, i);
                 if matches!(stored.map(|t| t.kind()), Some(TyKind::Ptr(_))) {
@@ -154,7 +158,7 @@ impl<'a> Checker<'a> {
             LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow => Reach::Exclusive,
             LocalKind::Param(Mode::Move) | LocalKind::Var => Reach::Owned,
         };
-        Place { root: l.0, path: Path::ROOT, skipped: Some(0), lent: c.place, val: c.val, reach, behind: false, viewed: false, sliced: self.is_sliced(l), expr: e }
+        Place { root: l.0, path: Path::ROOT, skipped: Some(0), lent: c.place, val: c.val, reach, behind: false, viewed: false, sliced: self.is_sliced(l), lasting: false, expr: e }
     }
     pub fn place_or_temp(&mut self, e: ExprId) -> Place {
         let projection = matches!(self.b.exprs[e].kind, ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. });
@@ -192,10 +196,10 @@ impl<'a> Checker<'a> {
         }
         let given = if self.reach && given.is_none() { Val { top: self.places_known_here(), ..given } } else { given };
         let val = self.inside(Val { owned: Set::EMPTY, ..given }, self.ty(e));
-        Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: given.top, val: Val { home: given.home, ..val }, reach: Reach::Exclusive, behind: true, viewed: false, sliced: false, expr: e }
+        Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: given.top, val: Val { home: given.home, ..val }, reach: Reach::Exclusive, behind: true, viewed: false, sliced: false, lasting: false, expr: e }
     }
     fn static_place(&self, e: ExprId) -> Place {
-        Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: Set::EMPTY, val: Val::NONE, reach: Reach::Shared, behind: false, viewed: false, sliced: false, expr: e }
+        Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: Set::EMPTY, val: Val::NONE, reach: Reach::Shared, behind: false, viewed: false, sliced: false, lasting: false, expr: e }
     }
     fn is_static(&self, e: ExprId) -> bool {
         match self.b.exprs[e].kind {
@@ -222,7 +226,7 @@ impl<'a> Checker<'a> {
         self.held_at(root, val, iter)
     }
     fn held_at(&self, root: u32, val: Val, e: ExprId) -> Place {
-        Place { root, path: Path::ROOT, skipped: Some(0), lent: Set::EMPTY, val, reach: Reach::Owned, behind: false, viewed: false, sliced: false, expr: e }
+        Place { root, path: Path::ROOT, skipped: Some(0), lent: Set::EMPTY, val, reach: Reach::Owned, behind: false, viewed: false, sliced: false, lasting: false, expr: e }
     }
     fn is_handed_in(&self, t: Ty) -> bool {
         matches!(t.kind(), TyKind::Param(i, _) if i < 64 && self.flow.is_some_and(|f| f.fresh >> i & 1 == 0))
@@ -234,7 +238,7 @@ impl<'a> Checker<'a> {
             val.top = self.s.sets.filter(val.deep, |t| !matches!(tokens.all[t as usize], Token::Param { slot, .. } if slot as usize == flow::OWNED));
             val.deep = val.top;
         }
-        Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: pointer.top, val, reach: Reach::Shared, behind: true, viewed: true, sliced: false, expr: e }
+        Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: pointer.top, val, reach: Reach::Shared, behind: true, viewed: true, sliced: false, lasting: false, expr: e }
     }
     pub fn through_view(&mut self, pl: Place, e: ExprId) -> Place {
         let pl = if pl.reach == Reach::Owned && crate::pattern::is_lent(self.ty(e)) { Place { reach: Reach::Exclusive, ..pl } } else { pl };
@@ -325,6 +329,22 @@ impl<'a> Checker<'a> {
             TyKind::Tuple(ts) => ts.get(i as usize).copied(),
             _ => None,
         }
+    }
+    pub fn field_of(&self, mut t: Ty, variant: u32, i: u32) -> Option<&'a Field> {
+        while let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {
+            t = x;
+        }
+        self.p.adts.get(&t.as_adt()?.0)?.variants.get(variant as usize)?.fields.get(i as usize)
+    }
+    pub fn is_lasting(&self, t: Ty, variant: u32, i: u32) -> bool {
+        self.lasting_field(t, variant, i).is_some()
+    }
+    pub fn lasting_field(&self, mut holder: Ty, variant: u32, i: u32) -> Option<owned::Field> {
+        let span = self.field_of(holder, variant, i).filter(|f| f.lasting)?.span;
+        while let TyKind::View(x) | TyKind::MutRef(x) = holder.kind() {
+            holder = x;
+        }
+        Some(owned::Field { holder, variant, index: i, span })
     }
     pub fn field_is_mut_ref(&self, b: ExprId, i: u32) -> bool {
         matches!(self.field_type(b, i).map(|t| t.kind()), Some(TyKind::MutRef(_)))

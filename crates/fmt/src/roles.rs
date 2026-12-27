@@ -113,7 +113,7 @@ impl<'a> Roles<'a> {
                 _ => {}
             }
         }
-        for from in ast.origins(0, 0, [0; 3]) {
+        for from in ast.origins(0, 0, [0; 4]) {
             let word = r.toks.from(ast.idents[from][0].span.lo) - 1;
             r.of[word - (r.toks.all[word].kind == LParen) as usize] = Role::Word;
         }

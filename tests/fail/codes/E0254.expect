@@ -19,4 +19,11 @@ error[E0254]: there is no parameter `text`
   |                                                ^^^^
   = in a type `fn(..)`, `from` speaks of the parameters of that type; brackets around it end that: `(fn() -> str) from text`
 
-3 errors; `dream explain E0254` tells more
+error[E0254]: a field names no source: `text` is no value here
+  --> tests/fail/codes/E0254.dream:17:31
+   |
+17 | struct Card { title: str from text }
+   |                               ^^^^
+   = `from ()` says that the field holds only what is written in the program; what else a field may look at, the types of the functions say that make the value
+
+4 errors; `dream explain E0254` tells more

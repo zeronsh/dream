@@ -14,7 +14,7 @@ error[E0235]: `Message` requires `Owned`, which `Outer` does not implement
 ...
 9 | impl Message for Outer {}
   |      ^^^^^^^^^^^^^^^^^
-  = `str` is a view, held by field `inner` of `Outer`, in field `text` of `Inner`, in value 1 of `Text.Literal`; `String` owns its text
+  = `str` is a view, held by field `inner` of `Outer`, in field `text` of `Inner`, in value 1 of `Text.Literal`; `String` owns its text, and `str from ()` as the type of the field holds only texts that are written in the program
 
 error[E0235]: `Actor` asks `type Event: Owned`, which `Vec<Outer>` does not implement
   --> tests/fail/owned_is_unmet.dream:12:33
@@ -27,7 +27,7 @@ error[E0235]: `Actor` asks `type Event: Owned`, which `Vec<Outer>` does not impl
 11 | struct A {}
 12 | impl Actor for A { type Event = Vec<Outer> }
    |                                 ^^^^^^^^^^
-   = `str` is a view, held by field `inner` of `Outer`, in field `text` of `Inner`, in value 1 of `Text.Literal`; `String` owns its text
+   = `str` is a view, held by field `inner` of `Outer`, in field `text` of `Inner`, in value 1 of `Text.Literal`; `String` owns its text, and `str from ()` as the type of the field holds only texts that are written in the program
 
 error[E0240]: `Shelf<Outer>` needs `Outer: Owned`
   --> tests/fail/owned_is_unmet.dream:13:4
@@ -37,7 +37,7 @@ error[E0240]: `Shelf<Outer>` needs `Outer: Owned`
 ...
 13 | fn shelf(s: Shelf<Outer>) {}
    |    ^^^^^
-   = `str` is a view, held by field `inner` of `Outer`, in field `text` of `Inner`, in value 1 of `Text.Literal`; `String` owns its text
+   = `str` is a view, held by field `inner` of `Outer`, in field `text` of `Inner`, in value 1 of `Text.Literal`; `String` owns its text, and `str from ()` as the type of the field holds only texts that are written in the program
 
 error[E0240]: `T` does not implement `Owned`
   --> tests/fail/owned_is_unmet.dream:14:24

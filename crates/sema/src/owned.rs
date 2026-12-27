@@ -107,6 +107,14 @@ impl Search<'_> {
             TyKind::Adt(d, args) => self.borrow_in_fields(t, d, args),
         }
     }
+    fn borrow_in_lasting(&mut self, t: Ty) -> Option<Borrowed> {
+        match t.kind() {
+            TyKind::Str => None,
+            TyKind::Slice(x) => self.borrow_in_lasting(x),
+            TyKind::Adt(d, &[x]) if self.p.lang.items.get(&sym::OPTION) == Some(&d) => self.borrow_in_lasting(x),
+            _ => self.borrow_in(t),
+        }
+    }
     fn borrow_in_fields(&mut self, t: Ty, d: DefId, args: Tys) -> Option<Borrowed> {
         if self.seen.contains(&t) || self.is_promised(t) {
             return None;
@@ -122,7 +130,8 @@ impl Search<'_> {
                     TyKind::Adt(o, &[inner]) if self.p.lang.items.get(&sym::OPTION) == Some(&o) && self.p.is_handle(d) && let TyKind::Ptr(x) = inner.kind() => x,
                     _ => f.ty,
                 };
-                if let Some(mut found) = self.borrow_in(content.subst(args)) {
+                let found = if f.lasting { self.borrow_in_lasting(f.ty.subst(args)) } else { self.borrow_in(content.subst(args)) };
+                if let Some(mut found) = found {
                     found.through.insert(0, Field { holder: t, variant: v as u32, index: i as u32, span: f.span });
                     return Some(found);
                 }
@@ -137,9 +146,26 @@ impl Search<'_> {
     }
 }
 
+pub fn never_written(p: &Program, env: &[Bound], t: Ty) -> Option<String> {
+    let mut inner = t;
+    while let TyKind::Adt(d, &[x]) = inner.kind()
+        && p.lang.items.get(&sym::OPTION) == Some(&d)
+    {
+        inner = x;
+    }
+    if !matches!(inner.kind(), TyKind::Str | TyKind::Slice(_)) {
+        let owns = is_owned_in(p, env, t);
+        return Some(if owns { format!("`{}` looks at nothing, so there is nothing to say: leave the `from ()` out", p.ty_str(t)) } else { format!("`{}` is neither a text nor a list", p.ty_str(inner)) });
+    }
+    let found = Search { p, env, seen: FxHashSet::default(), certain: false }.borrow_in_lasting(t)?;
+    let shown = p.ty_str(found.ty);
+    let way = if let TyKind::Param(..) = found.ty.kind() { format!("; ask for `{shown}: Owned`") } else { String::new() };
+    Some(format!("`{shown}` is not `Owned`, so a list of it could look at something that ends{way}"))
+}
+
 pub const RULE: &str = "the compiler decides it from what the type holds: a type is `Owned` if no value of it can contain a view";
 
-fn field_text(p: &Program, f: Field) -> String {
+pub fn field_text(p: &Program, f: Field) -> String {
     let Some((d, _)) = f.holder.as_adt() else { return String::new() };
     let a = &p.adts[&d];
     let variant = &a.variants[f.variant as usize];
@@ -170,7 +196,10 @@ pub fn explain(p: &Program, env: &[Bound], t: Ty, want: DefId, d: Diag) -> Diag 
         None => d,
     };
     let path: Vec<String> = found.through.iter().filter(|f| user(f)).map(|f| field_text(p, *f)).collect();
+    let is_a_field = found.through.last().is_some_and(|f| user(&f) && f.holder.as_adt().is_some_and(|(d, _)| p.adts[&d].variants[f.variant as usize].fields[f.index as usize].ty == found.ty));
     let instead = match (found.why, found.ty.kind()) {
+        (Why::View, TyKind::Str) if is_a_field => "; `String` owns its text, and `str from ()` as the type of the field holds only texts that are written in the program",
+        (Why::View, TyKind::Slice(_)) if is_a_field => &format!("; a `Vec` owns its elements, and `{shown} from ()` as the type of the field holds only lists that are written in the program"),
         (Why::View, TyKind::Str) => "; `String` owns its text",
         (Why::Behind, _) => &format!("; `{shown} + Owned` takes only what owns itself"),
         (Why::View, TyKind::Slice(_)) => "; a `Vec` owns its elements",

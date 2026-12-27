@@ -799,7 +799,7 @@ impl Parser<'_> {
             Ok((name, p.toks[from..p.i].to_vec()))
         }, |_, f| fields.push(f))?;
         if self.as_written {
-            let field = |(name, ty): (Name, TyId)| FieldDecl { name, ty, default: ExprId::NONE, attrs: List::EMPTY, ghost: false };
+            let field = |(name, ty): (Name, TyId)| FieldDecl { name, ty, from: List::EMPTY, default: ExprId::NONE, attrs: List::EMPTY, ghost: false };
             let shown = self.ast.fields.extend(fields.iter().map(|f| f.0).zip(types).map(field).collect::<Vec<_>>());
             let tokens = TokenRange { start: before as u32, end: self.i as u32 };
             let kind = ItemKind::Struct { generics: Generics::default(), fields: shown, invariants: List::EMPTY, linear: false, tuple: false };

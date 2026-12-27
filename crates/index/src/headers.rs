@@ -99,7 +99,7 @@ impl Index<'_> {
                 let written = |t| joined(&self.sources.written(ast.tys[t].span));
                 let hidden = |f: &&dream_ast::FieldDecl| !self.is_user(d) && (f.name.sym.as_str().starts_with('_') || written(f.ty).contains("ptr<"));
                 let all = &ast.fields[fields];
-                let mut shown: Vec<String> = all.iter().filter(|f| !hidden(f)).map(|f| format!("{}{}: {}", if f.ghost { "ghost " } else { "" }, f.name.sym, written(f.ty))).collect();
+                let mut shown: Vec<String> = all.iter().filter(|f| !hidden(f)).map(|f| format!("{}{}: {}{}", if f.ghost { "ghost " } else { "" }, f.name.sym, written(f.ty), if f.from.is_empty() { "" } else { " from ()" })).collect();
                 shown.extend(ast.expr_lists[invariants].iter().map(|e| format!("invariant {}", joined(&self.sources.written(ast.exprs[*e].span)))));
                 if shown.len() < all.len() || self.program.defs[d].sealed {
                     shown.retain(|f| f == "len: usize");

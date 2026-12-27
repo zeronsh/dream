@@ -1,0 +1,40 @@
+struct Card { title: str from () = "x", rows: [u64] from () = [], note: Option<str> from () = None }
+struct Tag(str from ())
+enum Mark { Named(str from ()), Many { all: [str] from () } }
+struct Beside { title: str from (), text: str }
+service Names { fn first() -> str from self }
+
+fn literal(t: str) -> Card { Card { title: t } }
+fn beside(b: Beside) -> Card { Card { title: b.text } }
+fn assigned(mut c: Card, t: str) { c.title = t }
+fn inside(mut c: Card, t: str) { c.note = Some(t) }
+fn made(n: u64) -> Mark needs Alloc { Mark.Named("a{n}") }
+fn local(n: u64) -> Card
+    needs Alloc
+{
+    let rows = [n, n + 1].to_vec()
+    Card { rows }
+}
+fn list(n: u64) -> Card { Card { rows: [1, n] } }
+fn later() -> Card {
+    let rows: [u64] = [1, 2]
+    Card { rows }
+}
+fn either(t: str, w: bool) -> Card { Card { title: if w { "x" } else { t } } }
+fn asked() -> Card needs Names { Card { title: Names.first() } }
+fn each(l: [str]) -> Vec<Tag> needs Alloc { l.iter().map(Tag).collect() }
+fn with_made<T>(f: fn(str) -> T) -> T
+    needs Alloc
+{
+    let own = "a {1 + 1}"
+    f(own)
+}
+fn constructor() -> Tag needs Alloc { with_made(Tag) }
+fn swapped(mut c: Card, mut t: str) { swap(mut c.title, mut t) }
+fn by_pattern(mut c: Card, t: str) {
+    match mut c { Card { title: mut title, .. } => { title = t } }
+}
+fn within(mut c: Card, t: str) {
+    if c.note is Some(mut note) { note = t }
+}
+fn many(t: str) -> Mark { Mark.Many { all: [t] } }

@@ -1,0 +1,155 @@
+error[E0505]: field `title` of `Card` holds only what is written in the program, and this may look at `t`
+ --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:7:44
+  |
+1 | struct Card { title: str from () = "x", rows: [u64] from () = [], note: Option<str> from () = None }
+  |               ----- declared `from ()` here
+...
+7 | fn literal(t: str) -> Card { Card { title: t } }
+  |                                            ^
+  = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+
+error[E0505]: field `title` of `Card` holds only what is written in the program, and this may look at `b`
+ --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:8:46
+  |
+1 | struct Card { title: str from () = "x", rows: [u64] from () = [], note: Option<str> from () = None }
+  |               ----- declared `from ()` here
+...
+8 | fn beside(b: Beside) -> Card { Card { title: b.text } }
+  |                                              ^^^^^^
+  = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+
+error[E0505]: field `title` of `Card` holds only what is written in the program, and this may look at `t`
+ --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:9:46
+  |
+1 | struct Card { title: str from () = "x", rows: [u64] from () = [], note: Option<str> from () = None }
+  |               ----- declared `from ()` here
+...
+9 | fn assigned(mut c: Card, t: str) { c.title = t }
+  |                                              ^
+  = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+
+error[E0505]: field `note` of `Card` holds only what is written in the program, and this may look at `t`
+  --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:10:43
+   |
+ 1 | struct Card { title: str from () = "x", rows: [u64] from () = [], note: Option<str> from () = None }
+   |                                                                   ---- declared `from ()` here
+...
+10 | fn inside(mut c: Card, t: str) { c.note = Some(t) }
+   |                                           ^^^^^^^
+   = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+
+error[E0505]: value 1 of `Mark.Named` holds only what is written in the program, and this may look at memory from `Alloc`
+  --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:11:50
+   |
+ 3 | enum Mark { Named(str from ()), Many { all: [str] from () } }
+   |                   --- declared `from ()` here
+...
+11 | fn made(n: u64) -> Mark needs Alloc { Mark.Named("a{n}") }
+   |                                                  ^^^^^^
+   = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+
+error[E0505]: field `rows` of `Card` holds only what is written in the program, and this may look at memory from `Alloc`
+  --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:16:12
+   |
+ 1 | struct Card { title: str from () = "x", rows: [u64] from () = [], note: Option<str> from () = None }
+   |                                         ---- declared `from ()` here
+...
+16 |     Card { rows }
+   |            ^^^^
+   = a field that takes texts made by the running program owns them: declare it `Vec<u64>` and fill it with a copy (`.to_vec()`)
+
+error[E0505]: field `rows` of `Card` holds only what is written in the program, and this may look at `this temporary value`
+  --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:18:40
+   |
+ 1 | struct Card { title: str from () = "x", rows: [u64] from () = [], note: Option<str> from () = None }
+   |                                         ---- declared `from ()` here
+...
+18 | fn list(n: u64) -> Card { Card { rows: [1, n] } }
+   |                                        ^^^^^^
+   = a field that takes texts made by the running program owns them: declare it `Vec<u64>` and fill it with a copy (`.to_vec()`)
+
+error[E0505]: field `rows` of `Card` holds only what is written in the program, and this may look at `this temporary value`
+  --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:21:12
+   |
+ 1 | struct Card { title: str from () = "x", rows: [u64] from () = [], note: Option<str> from () = None }
+   |                                         ---- declared `from ()` here
+...
+20 |     let rows: [u64] = [1, 2]
+   |                       ------ borrowed here
+21 |     Card { rows }
+   |            ^^^^
+   = this list is made when the program runs; `comptime` before it makes it while compiling
+   = try: let rows: [u64] = comptime [1, 2]
+
+error[E0505]: field `title` of `Card` holds only what is written in the program, and this may look at `t`
+  --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:23:52
+   |
+ 1 | struct Card { title: str from () = "x", rows: [u64] from () = [], note: Option<str> from () = None }
+   |               ----- declared `from ()` here
+...
+23 | fn either(t: str, w: bool) -> Card { Card { title: if w { "x" } else { t } } }
+   |                                                    ^^^^^^^^^^^^^^^^^^^^^^^
+   = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+
+error[E0505]: field `title` of `Card` holds only what is written in the program, and this may look at something of the caller
+  --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:24:48
+   |
+ 1 | struct Card { title: str from () = "x", rows: [u64] from () = [], note: Option<str> from () = None }
+   |               ----- declared `from ()` here
+...
+24 | fn asked() -> Card needs Names { Card { title: Names.first() } }
+   |                                                ^^^^^^^^^^^^^
+   = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+
+error[E0505]: value 1 of `Tag` holds only what is written in the program, and this may look at `l`
+  --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:25:58
+   |
+ 2 | struct Tag(str from ())
+   |            --- declared `from ()` here
+...
+25 | fn each(l: [str]) -> Vec<Tag> needs Alloc { l.iter().map(Tag).collect() }
+   |                                                          ^^^
+   = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+
+error[E0505]: value 1 of `Tag` holds only what is written in the program, and this may look at `this value`
+  --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:32:49
+   |
+ 2 | struct Tag(str from ())
+   |            --- declared `from ()` here
+...
+32 | fn constructor() -> Tag needs Alloc { with_made(Tag) }
+   |                                                 ^^^
+   = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+
+error[E0507]: `c.title` cannot be lent as `mut`: its field says `from ()`, and nothing would hold others to that
+  --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:33:48
+   |
+33 | fn swapped(mut c: Card, mut t: str) { swap(mut c.title, mut t) }
+   |                                                ^^^^^^^
+   = give the field a new value with `=` instead
+
+error[E0507]: `title` cannot be lent as `mut`: its field says `from ()`, and nothing would hold others to that
+  --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:35:33
+   |
+35 |     match mut c { Card { title: mut title, .. } => { title = t } }
+   |                                 ^^^^^^^^^
+   = give the field a new value with `=` instead
+
+error[E0507]: `c.note` cannot be lent as `mut`: its field says `from ()`, and nothing would hold others to that
+  --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:38:8
+   |
+38 |     if c.note is Some(mut note) { note = t }
+   |        ^^^^^^
+   = give the field a new value with `=` instead
+
+error[E0505]: field `all` of `Mark.Many` holds only what is written in the program, and this may look at `t`
+  --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:40:44
+   |
+ 3 | enum Mark { Named(str from ()), Many { all: [str] from () } }
+   |                                        --- declared `from ()` here
+...
+40 | fn many(t: str) -> Mark { Mark.Many { all: [t] } }
+   |                                            ^^^
+   = a field that takes texts made by the running program owns them: declare it `Vec<String>` and fill it with copies of the texts (`.to_string()`)
+
+16 errors; `dream explain E0505` tells more

@@ -166,7 +166,7 @@ impl Props {
                 let bound = if confined || handle && !p.defs[d].shared { CONFINED } else { 0 };
                 let mut r = if a.linear { LINEAR } else { 0 } | bound | if confined || handle && !exclusive { SHARED | CHANNELS } else { 0 };
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
-                    r |= self.field(p, f.ty, args, handle) | if marks_a_run(f.ty) { TASKS } else { 0 };
+                    r |= self.field(p, f.held(), args, handle) | if marks_a_run(f.ty) { TASKS } else { 0 };
                 }
                 if p.gives_back.contains_key(&d) && a.variants.iter().flat_map(|v| &v.fields).any(|f| marks_an_owner(f.ty)) {
                     r = r & !(LENDS | RAW) | GROWS | PARTS;
@@ -301,7 +301,7 @@ impl Props {
         })
     }
     fn keeps_only_cells(&mut self, p: &Program, a: &Adt) -> bool {
-        a.variants.iter().flat_map(|v| &v.fields).all(|f| self.behind(p, f.ty) & (V0 | V1 | GROWS | LINEAR | STORES_LINEAR | GENERIC) == 0)
+        a.variants.iter().flat_map(|v| &v.fields).all(|f| self.behind(p, f.held()) & (V0 | V1 | GROWS | LINEAR | STORES_LINEAR | GENERIC) == 0)
     }
     fn behind(&mut self, p: &Program, t: Ty) -> u32 {
         match t.kind() {
@@ -328,7 +328,7 @@ pub fn holds_a_ref(p: &Program, t: Ty, seen: &mut Vec<Ty>) -> bool {
         TyKind::Tuple(ts) => ts.iter().any(|x| holds_a_ref(p, *x, seen)),
         TyKind::Adt(d, args) => {
             let is_shared = p.is_handle(d) && p.defs[d].shared || p.is_address_of_c(d);
-            p.lang.items.get(&sym::REF) == Some(&d) || args.iter().any(|x| holds_a_ref(p, *x, seen)) || !is_shared && p.adts.get(&d).is_none_or(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| holds_a_ref(p, f.ty.subst(args), seen)))
+            p.lang.items.get(&sym::REF) == Some(&d) || args.iter().any(|x| holds_a_ref(p, *x, seen)) || !is_shared && p.adts.get(&d).is_none_or(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| holds_a_ref(p, f.held().subst(args), seen)))
         }
         TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::Never => false,
         _ => true,

@@ -211,7 +211,7 @@ macro_rules! all_structs {
             Generics { params, wheres }
             FnDecl { flavor, generics, params, ret, from, needs, fails, fails_from, requires, ensures, body, body_tokens }
             Param { name, mode, ty, from, default }
-            FieldDecl { name, ty, default, attrs, ghost }
+            FieldDecl { name, ty, from, default, attrs, ghost }
             VariantDecl { name, fields, shape, attrs }
             UseTree { path, alias, children, braced }
             Pat { kind, span }

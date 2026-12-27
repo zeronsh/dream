@@ -164,7 +164,7 @@ impl Checker<'_> {
             TyKind::Array(x, _) => self.is_made_of_cells(x, seen),
             TyKind::Adt(d, args) if p.lang.items.get(&sym::REF) == Some(&d) => self.is_made_of_cells(args[0], seen),
             TyKind::Adt(d, args) if seen.len() < 64 && p.adts.contains_key(&d) => {
-                let fields: Vec<Ty> = p.adts[&d].variants.iter().flat_map(|v| &v.fields).map(|f| f.ty.subst(args)).collect();
+                let fields: Vec<Ty> = p.adts[&d].variants.iter().flat_map(|v| &v.fields).map(|f| f.held().subst(args)).collect();
                 fields.into_iter().all(|x| self.is_made_of_cells(x, seen))
             }
             _ => false,

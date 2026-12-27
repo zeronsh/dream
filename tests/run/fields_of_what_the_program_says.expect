@@ -1,0 +1,11 @@
+sales: 12
+costs: 7
+Revenue [4, 5] [] None
+costs [7, 7] [["a"], ["b", "c"]] Some("changed")
+page: body 0
+costs sales kept ["even", "odd", "even"]
+one p nothing
+beside
+xy
+Kpi { label: "costs", value: "7" } true 7 r
+in a cell

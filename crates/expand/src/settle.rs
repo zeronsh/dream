@@ -202,7 +202,7 @@ impl Settler<'_, '_> {
         ast.variants.raw[from.variants..].iter_mut().for_each(|x| bare(&mut x.name));
         ast.field_inits.raw[from.field_inits..].iter_mut().for_each(|x| bare(&mut x.name));
         ast.field_pats.raw[from.field_pats..].iter_mut().for_each(|x| bare(&mut x.name));
-        let params: FxHashSet<u32> = ast.origins(from.items, from.tys, [from.params, from.fn_ty_params, from.closure_params]).flat_map(|l| l.start..l.start + l.len).collect();
+        let params: FxHashSet<u32> = ast.origins(from.items, from.tys, [from.params, from.fn_ty_params, from.closure_params, from.fields]).flat_map(|l| l.start..l.start + l.len).collect();
         ast.idents.raw.iter_mut().enumerate().skip(from.idents).for_each(|(i, x)| if params.contains(&(i as u32)) { kept(x) } else { bare(x) });
         ast.uses.raw[from.uses..].iter_mut().for_each(|x| bare(&mut x.alias));
         for e in &mut ast.exprs.raw[from.exprs..] {

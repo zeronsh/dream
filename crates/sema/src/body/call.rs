@@ -1039,6 +1039,9 @@ impl<'a> Fcx<'a> {
                 self.diags.push(Diag::error("E0205", at, format!("`{}` holds a place here: write `mut {}`", v.name, self.cx.sm.text(at))).insert_before(at, "mut "));
                 self.expr(g.value, NO)
             } else if g.mode == ast::Mode::Move { self.expr_to(g.value, ft) } else { self.give(g.value, ft) };
+            if f.lasting {
+                self.keep_as_written(value);
+            }
             fs.push(FieldInit { field: i as u32, mode: Mode::Move, value });
         }
         let fields = self.body.field_inits.extend(fs);

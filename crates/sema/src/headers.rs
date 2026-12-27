@@ -461,7 +461,11 @@ impl Cx<'_> {
                 ty = self.ghostly(ty);
             }
             let default = self.thunks.get(&(src.ast, f.default)).copied();
-            out.push(Field { name: f.name.sym, ty, default, span: f.name.span });
+            if let Some(n) = a.idents[f.from].iter().find(|n| n.sym != sym::EMPTY) {
+                let d = Diag::error("E0254", n.span, format!("a field names no source: `{}` is no value here", n.sym));
+                diags.push(d.note("`from ()` says that the field holds only what is written in the program; what else a field may look at, the types of the functions say that make the value"));
+            }
+            out.push(Field { name: f.name.sym, ty, lasting: !f.from.is_empty(), default, span: f.name.span });
         }
         out
     }
@@ -1254,6 +1258,7 @@ impl Cx<'_> {
         self.check_super_cycles(&mut diags, again);
         found.extend(diags.into_iter().map(|x| (DefId::NONE, x)));
         self.check_bounds(found);
+        self.check_lasting(found);
         self.check_c_types(&mut |d, diags| found.extend(diags.drain(..).map(|x| (d, x))));
         self.check_recursion(found, again);
     }
@@ -1283,6 +1288,16 @@ impl Cx<'_> {
         parts.into_iter().flatten().collect()
     }
 
+    fn check_lasting(&self, found: &mut Vec<Owned>) {
+        found.extend(self.judge(self.p.adts.entries_from(self.old.adts), |(_, x), diags| {
+            for f in x.variants.iter().flat_map(|v| &v.fields).filter(|f| f.lasting && !f.ty.has(flags::ERROR)) {
+                if let Some(why) = crate::owned::never_written(&self.p, &x.generics.bounds, f.ty) {
+                    let d = Diag::error("E0254", f.span, format!("a field of type `{}` cannot say `from ()`", self.show(f.ty)));
+                    diags.push(d.note(why).note("`from ()` after the type of a field says that it holds only texts and lists that are written in the program: a `str`, a `[T]` of an `Owned` type, or one of them in an `Option`"));
+                }
+            }
+        }));
+    }
     fn check_bounds(&self, found: &mut Vec<Owned>) {
         if self.p.adts.iter().all(|(_, a)| a.generics.bounds.is_empty()) {
             return;

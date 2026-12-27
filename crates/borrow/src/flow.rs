@@ -680,7 +680,7 @@ impl Builder<'_> {
                 TyKind::Adt(d, args) if p.lang.items.get(&sym::REF) == Some(&d) => out.cells.push(args[0]),
                 TyKind::Adt(d, args) if p.adts.contains_key(&d) => {
                     work.extend(args);
-                    work.extend(p.adts[&d].variants.iter().flat_map(|v| &v.fields).map(|f| f.ty.subst(args)));
+                    work.extend(p.adts[&d].variants.iter().flat_map(|v| &v.fields).map(|f| f.held().subst(args)));
                 }
                 _ => out.views.push(t),
             }
@@ -698,7 +698,7 @@ impl Builder<'_> {
             TyKind::Adt(d, args) if p.lang.items.get(&sym::REF) == Some(&d) => 1 + (self.props.of(p, args[0]) & props::REFS != 0) as usize,
             TyKind::Adt(d, args) if depth < 16 && p.adts.contains_key(&d) => {
                 let of_variant = |v: &[Ty]| v.iter().map(|x| self.refs_side_by_side(*x, depth + 1)).sum::<usize>();
-                let variants: Vec<Vec<Ty>> = p.adts[&d].variants.iter().map(|v| v.fields.iter().map(|f| f.ty.subst(args)).collect()).collect();
+                let variants: Vec<Vec<Ty>> = p.adts[&d].variants.iter().map(|v| v.fields.iter().map(|f| f.held().subst(args)).collect()).collect();
                 let known = variants.iter().map(|v| v.as_slice()).map(of_variant).max().unwrap_or(0);
                 if known > 0 { known } else if p.is_handle(d) { 1 } else { 2 }
             }
@@ -719,7 +719,7 @@ impl Builder<'_> {
             TyKind::View(x) | TyKind::Slice(x) | TyKind::MutRef(x) | TyKind::Array(x, _) | TyKind::Ptr(x) => self.gather_put_in(x, into, seen),
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().for_each(|x| self.gather_put_in(*x, into, seen)),
             TyKind::Adt(d, args) if p.lang.items.get(&sym::REF) != Some(&d) && !(p.is_handle(d) && !p.defs[d].exclusive) && seen.len() < 64 && p.adts.contains_key(&d) => {
-                let fields: Vec<Ty> = p.adts[&d].variants.iter().flat_map(|v| &v.fields).map(|f| f.ty.subst(args)).collect();
+                let fields: Vec<Ty> = p.adts[&d].variants.iter().flat_map(|v| &v.fields).map(|f| f.held().subst(args)).collect();
                 args.iter().copied().chain(fields).for_each(|x| self.gather_put_in(x, into, seen));
             }
             _ => *into = None,
@@ -1996,7 +1996,7 @@ pub fn parts(p: &Program, t: Ty, f: &mut dyn FnMut(Ty)) {
         TyKind::Array(x, _) => f(x),
         TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().for_each(|x| f(*x)),
         TyKind::Adt(d, _) if p.is_address_of_c(d) => {}
-        TyKind::Adt(d, args) => p.adts.get(&d).into_iter().flat_map(|a| &a.variants).flat_map(|v| &v.fields).for_each(|q| f(q.ty.subst(args))),
+        TyKind::Adt(d, args) => p.adts.get(&d).into_iter().flat_map(|a| &a.variants).flat_map(|v| &v.fields).for_each(|q| f(q.held().subst(args))),
         _ => {}
     }
 }

@@ -1045,7 +1045,7 @@ impl<'a> Checker<'a> {
             TyKind::Tuple(ts) => ts.iter().any(|x| self.finds_a_copied_owner(*x, seen)),
             TyKind::Array(x, _) | TyKind::Slice(x) | TyKind::Ptr(x) => self.finds_a_copied_owner(x, seen),
             TyKind::Adt(d, args) if p.adts.contains_key(&d) => {
-                let fields: Vec<Ty> = p.adts[&d].variants.iter().flat_map(|v| &v.fields).map(|f| f.ty.subst(args)).collect();
+                let fields: Vec<Ty> = p.adts[&d].variants.iter().flat_map(|v| &v.fields).map(|f| f.held().subst(args)).collect();
                 seen.len() >= 64 || fields.into_iter().any(|x| self.finds_a_copied_owner(x, seen))
             }
             _ => false,
@@ -2119,7 +2119,7 @@ impl<'a> Checker<'a> {
             LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow => Reach::Exclusive,
             _ => Reach::Owned,
         };
-        Place { root: l.0, path: Path::ROOT, skipped: Some(0), lent: c.place, val: c.val, reach, behind: false, viewed: false, sliced: self.is_sliced(l), expr: ExprId::NONE }
+        Place { root: l.0, path: Path::ROOT, skipped: Some(0), lent: c.place, val: c.val, reach, behind: false, viewed: false, sliced: self.is_sliced(l), lasting: false, expr: ExprId::NONE }
     }
 
     pub fn first_forbidden(&mut self, set: Set, mask: Sources, in_closure: bool) -> Option<u32> {
@@ -2501,6 +2501,9 @@ impl<'a> Checker<'a> {
     }
 
     pub fn require_mutable(&mut self, pl: &Place, e: ExprId) {
+        if pl.lasting && self.reach {
+            return self.report_lasting_lent(self.place_text(pl), self.span(e));
+        }
         if !self.reach || pl.root == NOWHERE && pl.reach == Reach::Exclusive {
             return;
         }

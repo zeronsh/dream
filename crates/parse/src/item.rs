@@ -436,8 +436,9 @@ impl Parser<'_> {
             if p.at(Pipe) {
                 p.union_type()?;
             }
+            let from = p.from_clause()?;
             let default = if p.eat(Eq) { p.expr()? } else { ExprId::NONE };
-            Ok(Member::Field(FieldDecl { name, ty, default, attrs, ghost }))
+            Ok(Member::Field(FieldDecl { name, ty, from, default, attrs, ghost }))
         }, |p, m| match m {
             Member::Field(f) => p.fields.push(f),
             Member::Invariant(e) => invariants.push(e),
@@ -445,14 +446,15 @@ impl Parser<'_> {
         Ok(self.ast.fields.commit(&mut self.fields, from))
     }
     fn tuple_fields(&mut self) -> R<List<FieldDecl>> {
-        let from = self.fields.len();
+        let first = self.fields.len();
         self.delimited(LParen, false, |p| {
             let s = p.span();
             let ty = p.ty()?;
-            let n = p.fields.len() - from;
-            Ok(FieldDecl { name: Name { sym: Symbol::intern(&n.to_string()), span: s }, ty, default: ExprId::NONE, attrs: List::EMPTY, ghost: false })
+            let n = p.fields.len() - first;
+            let from = p.from_clause()?;
+            Ok(FieldDecl { name: Name { sym: Symbol::intern(&n.to_string()), span: s }, ty, from, default: ExprId::NONE, attrs: List::EMPTY, ghost: false })
         }, |p, f| p.fields.push(f))?;
-        Ok(self.ast.fields.commit(&mut self.fields, from))
+        Ok(self.ast.fields.commit(&mut self.fields, first))
     }
     fn variant(&mut self) -> R<VariantDecl> {
         let attrs = self.attrs()?;

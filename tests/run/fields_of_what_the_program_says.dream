@@ -1,0 +1,131 @@
+use std.lock.Lock
+use std.refs.Ref
+use std.task.Channel
+
+struct Card {
+    title: str from () = "Revenue",
+    rows: [u64] from () = [1, 2, 3],
+    names: [[str]] from () = [],
+    note: Option<str> from () = None,
+    count: u64 = 0
+}
+
+struct Tag(str from ())
+
+enum Mark {
+    Named(str from (), u64),
+    Many { all: [str] from () },
+    Nothing
+}
+
+@derive(Clone, Debug, Eq)
+struct Kpi { label: str from (), value: str from () }
+
+struct Page<T> { title: str from (), body: T }
+struct Beside { title: str from (), text: str }
+
+const TABLE: [Kpi] = [Kpi { label: "sales", value: "12" }, Kpi { label: "costs", value: "7" }]
+
+trait Shown: Owned {
+    fn show(self) -> String
+        needs Alloc
+}
+
+impl Shown for Card {
+    fn show(self) -> String
+        needs Alloc
+    {
+        "{self.title} {self.rows:?} {self.names:?} {self.note:?}"
+    }
+}
+
+impl Shown for Kpi {
+    fn show(self) -> String
+        needs Alloc
+    {
+        "{self.label}: {self.value}"
+    }
+}
+
+impl Shown for Page<String> {
+    fn show(self) -> String
+        needs Alloc
+    {
+        "{self.title}: {self.body}"
+    }
+}
+
+fn title(c: Card) -> str from () { c.title }
+fn label(i: usize) -> str from () { TABLE[i].label }
+
+fn said(m: Mark) -> str from () {
+    match m {
+        Named(name, _) => name,
+        Many { all } => if all.len > 0 { all[0] } else { "none" },
+        Nothing => "nothing"
+    }
+}
+
+fn of_text(b: Beside) -> Beside from () { Beside { text: "none", ..b } }
+
+fn titles(n: u64) -> Vec<str> from ()
+    needs Alloc
+{
+    var all: Vec<str> = []
+    for i in 0..n {
+        let card = Card { title: if i % 2 == 0 { "even" } else { "odd" }, count: i }
+        all.push(card.title)
+    }
+    all
+}
+
+fn first_two(a: str, b: str) -> (str, str) from (a, b)
+    needs Alloc
+{
+    (a, b).clone()
+}
+
+fn after_its_owner() -> str
+    needs Alloc
+{
+    let made = [Card { title: "kept" }].to_vec()
+    made[0].title
+}
+
+fn changed(mut c: Card, n: usize) {
+    c.title = TABLE[n].label
+    c.rows = [9, 8]
+    c.rows = if n > 0 { [7; 2] } else { c.rows }
+    c.names = [["a"], ["b", "c"]]
+    c.note = Some("changed")
+}
+
+fn main()
+    needs Out, Alloc, Io
+{
+    var shown: Vec<any Shown> = []
+    for k in TABLE { shown.push(k) }
+    var card = Card { rows: [4, 5], ..Card {} }
+    shown.push(card)
+    changed(mut card, 1)
+    shown.push(Lock.new(card).change(|mut c| c))
+    shown.push(Page { title: "page", body: "body {card.count}".to_string() })
+    for s in shown { Out.println(s.show()) }
+
+    Out.println("{title(card)} {label(0)} {after_its_owner()} {titles(3):?}")
+    Out.println("{said(Mark.Named("one", 1))} {said(Mark.Many { all: ["p", "q"] })} {said(Mark.Nothing)}")
+    let own = "own {card.count}"
+    Out.println("{of_text(Beside { title: "beside", text: own }).title}")
+    let tags: Vec<Tag> = ["x", "y"].iter().map(|t| Tag(t)).collect()
+    Out.println("{tags[0].0}{tags[1].0}")
+
+    let row = TABLE[1].clone()
+    Out.println("{row:?} {row == TABLE[1]} {said(Mark.Named(row.value, 2).clone())} {first_two("l", "r").1}")
+
+    let cell = Ref.new(Card {})
+    cell.title = "in a cell"
+    let sent: Channel<Card> = Channel.new(2)
+    sent.send(cell.get()) else {}
+    let task = Io.spawn(|| if (sent.receive() else { None }) is Some(c) { c.title } else { "" })
+    Out.println(Io.wait(move task))
+}

@@ -425,8 +425,9 @@ impl Parser {
             let name = p.ident()?
             p.expect_token(Colon)?
             let declared = p.type_node()?
+            let origins = p.origins()?
             let default = if p.eat(Eq) { p.expr()? } else { ExprId.none() }
-            p.fields.push(Field { name, declared, default, attributes, is_ghost })
+            p.fields.push(Field { name, declared, origins, default, attributes, is_ghost })
         })?
         self.ast.fields.commit(mut self.fields, from)
     }
@@ -434,20 +435,22 @@ impl Parser {
         needs Alloc, Names, Report
         fails Syntax
     {
-        let from = self.fields.len
+        let first = self.fields.len
         self.delimited(LParen, false, |mut p| {
             let span = p.cur.span()
             let declared = p.type_node()?
-            let symbol = Names.intern("{p.fields.len - from}")
+            let origins = p.origins()?
+            let symbol = Names.intern("{p.fields.len - first}")
             p.fields.push(Field {
                 name: Name { symbol, span },
                 declared,
+                origins,
                 default: ExprId.none(),
                 attributes: List.empty(),
                 is_ghost: false
             })
         })?
-        self.ast.fields.commit(mut self.fields, from)
+        self.ast.fields.commit(mut self.fields, first)
     }
     fn enumeration(mut self) -> (Name, ItemKind)
         needs Alloc, Names, Report

@@ -3,7 +3,7 @@ error[E0240]: `Views` lives on between calls, so it has to be `Owned`
   |
 3 | pub foreign type Views { last: str = "" }
   |                  ^^^^^   ---- field `last` of `Views` borrows
-  = `str` is a view, held by field `last` of `Views`; `String` owns its text
+  = `str` is a view, held by field `last` of `Views`; `String` owns its text, and `str from ()` as the type of the field holds only texts that are written in the program
 
 error[E0718]: C has no type like `Of`, which has parameters
  --> tests/fail/foreign/what_lives_between_calls.dream:7:18

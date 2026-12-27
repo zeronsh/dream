@@ -981,6 +981,9 @@ impl<'a> Fcx<'a> {
         let Some(op) = op else {
             let t = if let TyKind::MutRef(x) = t.kind() { x } else { t };
             let v = self.give(value, t);
+            if self.is_lasting(p) {
+                self.keep_as_written(v);
+            }
             return self.push(ExprKind::Assign { place: p, value: v }, Ty::UNIT, span);
         };
         let (bop, ov) = overflow(op);
@@ -1587,6 +1590,9 @@ impl<'a> Fcx<'a> {
                 }
                 if f.mode == ast::Mode::Move { self.expr_to(f.value, ft) } else { self.give(f.value, ft) }
             };
+            if v.fields[i].lasting {
+                self.keep_as_written(value);
+            }
             out.push(FieldInit { field: i as u32, mode, value });
             if self.ast.exprs[f.value].span == f.name.span {
                 let whole = if f.mode == ast::Mode::Move { self.with_its_move(f.name.span) } else { f.name.span };

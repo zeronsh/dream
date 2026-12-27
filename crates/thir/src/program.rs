@@ -303,8 +303,14 @@ pub struct Variant {
 pub struct Field {
     pub name: Symbol,
     pub ty: Ty,
+    pub lasting: bool,
     pub default: Option<DefId>,
     pub span: Span,
+}
+impl Field {
+    pub fn held(&self) -> Ty {
+        if self.lasting { Ty::UNIT } else { self.ty }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

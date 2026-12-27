@@ -235,6 +235,7 @@ pub struct Param {
 pub struct Field {
     name: Name
     declared: TypeId
+    origins: List<Name>
     default: ExprId
     attributes: List<Attribute>
     is_ghost: bool

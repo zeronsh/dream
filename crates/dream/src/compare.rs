@@ -67,6 +67,9 @@ impl Reader<'_> {
     fn ty(&self, t: Ty) -> String {
         t.display(&|d: DefId| if d.is_none() { "start".into() } else { self.names.get(&d).cloned().unwrap_or_else(|| self.p.path(d)) })
     }
+    fn field(&self, f: &dream_thir::Field) -> String {
+        self.ty(f.ty) + if f.lasting { " from ()" } else { "" }
+    }
     fn trait_(&self, t: TraitRef) -> String {
         let args: Vec<String> = t.args.iter().map(|a| self.ty(*a)).collect();
         let name = self.names.get(&t.def).cloned().unwrap_or_else(|| self.p.path(t.def));
@@ -224,13 +227,13 @@ impl Reader<'_> {
         }
         if a.is_enum {
             for v in &a.variants {
-                let fields: Vec<String> = v.fields.iter().map(|f| if v.tuple { self.ty(f.ty) } else { format!("{}: {}", f.name, self.ty(f.ty)) }).collect();
+                let fields: Vec<String> = v.fields.iter().map(|f| if v.tuple { self.field(f) } else { format!("{}: {}", f.name, self.field(f)) }).collect();
                 out.add(Rule::Held, format!("variant `{}`", v.name), fields.join(", "));
             }
         } else if !self.p.defs[d].sealed {
             out.add(Rule::Gives, "its fields can be used", "");
             for f in a.variants.iter().flat_map(|v| &v.fields) {
-                out.add(if f.default.is_some() { Rule::Gives } else { Rule::Held }, format!("field `{}`", f.name), self.ty(f.ty));
+                out.add(if f.default.is_some() { Rule::Gives } else { Rule::Held }, format!("field `{}`", f.name), self.field(f));
             }
             if let Some((ast, item)) = self.ix.item(d)
                 && let ItemKind::Struct { invariants, .. } = ast.items[item].kind

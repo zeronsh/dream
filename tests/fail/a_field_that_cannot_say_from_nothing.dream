@@ -1,0 +1,12 @@
+struct Text { a: String from (), b: u64 from () }
+struct Named { a: str from b, b: str }
+struct Open<T> { a: [T] from (), b: T from () }
+struct Kept<T: Owned> { a: [T] from () }
+struct Views { a: [view String] from (), b: view String from () }
+enum Mark { One(fn() -> str from ()) }
+
+trait Shown: Owned {}
+struct Card { title: str, rows: [u64] }
+impl Shown for Card {}
+struct Page { rows: [u64] }
+impl Shown for Page {}

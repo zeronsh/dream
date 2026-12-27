@@ -9,6 +9,7 @@ use crate::sets::Set;
 use crate::state::{Cell, Delta, Mark, Val};
 use crate::token::{Death, ITSELF, NOWHERE, Token};
 use dream_base::{List, Span, sym};
+use dream_sema::owned;
 use dream_thir::order::{self, Turn};
 use dream_thir::*;
 
@@ -558,13 +559,34 @@ impl<'a> Checker<'a> {
             } else {
                 let v = self.expr(x);
                 let field = self.b.field_inits[fields].iter().find(|f| f.value == x).map(|f| f.field);
-                let written = field.zip(self.ty(e).as_adt()).map(|(f, (d, _))| self.p.adts[&d].variants[variant as usize].fields[f as usize].ty);
-                if written.is_some_and(|t| holds_address(self.p, t)) { self.kept_address(v, self.ty(x), self.span(x)) } else { v }
+                let written = field.and_then(|f| self.field_of(self.ty(e), variant, f));
+                if let Some(f) = field.and_then(|f| self.lasting_field(self.ty(e), variant, f)) {
+                    self.check_lasts(v, f, x);
+                    Val::NONE
+                } else if written.is_some_and(|f| holds_address(self.p, f.ty)) { self.kept_address(v, self.ty(x), self.span(x)) } else { v }
             };
             self.hold(v, x);
         });
         let v = self.collect(from);
         self.mask(v, self.ty(e))
+    }
+    fn lasting_part(&self, mut place: ExprId) -> Option<owned::Field> {
+        loop {
+            place = match self.b.exprs[place].kind {
+                ExprKind::Field(x, i) => match self.lasting_field(self.ty(x), 0, i) {
+                    None => x,
+                    found => return found,
+                },
+                ExprKind::Index(x, _) | ExprKind::Coerce(_, x) => x,
+                _ => return None,
+            }
+        }
+    }
+    fn check_lasts(&mut self, v: Val, field: owned::Field, value: ExprId) {
+        let held = v.all(&mut self.s.sets);
+        if self.reach && !self.lasts_forever && !self.runs_while_compiling() && let Some(t) = self.s.sets.get(held).first().copied() {
+            self.report_too_short(t, field, value);
+        }
     }
     pub fn is_in_a_field(&self, mut place: ExprId) -> bool {
         loop {
@@ -597,7 +619,7 @@ impl<'a> Checker<'a> {
             if self.replaces_linear(self.ty(base), given) && self.reach {
                 self.report_dropped(base);
             }
-            return v;
+            return if self.rest_holds_nothing(self.ty(base), given) { Val::NONE } else { v };
         }
         let pl = self.place(base);
         let TyKind::Adt(d, args) = self.ty(base).kind() else { return self.expr(base) };
@@ -610,7 +632,10 @@ impl<'a> Checker<'a> {
             }
             let t = f.ty.subst(args);
             let part = self.step(&pl, crate::path::Step::Field(i as u32));
-            let got = if self.is_copy(t) {
+            let got = if f.lasting {
+                self.access(&part, Access::Read, self.span(base));
+                Val::NONE
+            } else if self.is_copy(t) {
                 self.access(&part, Access::Read, self.span(base));
                 self.mask(part.val, t)
             } else {
@@ -628,6 +653,12 @@ impl<'a> Checker<'a> {
             moved.iter().for_each(|m| self.stays_in_place(&v, m, self.span(base)));
         }
         v
+    }
+    fn rest_holds_nothing(&mut self, t: Ty, given: List<FieldInit>) -> bool {
+        let Some((d, args)) = t.as_adt() else { return false };
+        let fields = &self.p.adts[&d].variants[0].fields;
+        let left = fields.iter().enumerate().filter(|(i, _)| !self.b.field_inits[given].iter().any(|g| g.field == *i as u32));
+        fields.iter().any(|f| f.lasting) && left.map(|(_, f)| f.held().subst(args)).collect::<Vec<_>>().into_iter().all(|t| self.props(t) & props::SLOTS == 0)
     }
     fn replaces_linear(&mut self, t: Ty, given: List<FieldInit>) -> bool {
         if !self.is_linear(t) {
@@ -678,7 +709,7 @@ impl<'a> Checker<'a> {
         let (_, through) = std::mem::replace(&mut self.stored_through, around);
         let pl = target.unwrap();
         let v = self.pending.last().unwrap().val;
-        self.require_assignable(&pl, place);
+        self.require_assignable(&Place { lasting: false, ..pl }, place);
         if self.exclusive_slice(place) {
             self.report_slice_replaced(place);
         }
@@ -694,7 +725,15 @@ impl<'a> Checker<'a> {
         self.access(&pl, Access::Write, span);
         let op = self.pending.pop().unwrap();
         self.check_operand(&op);
-        let v = if self.is_in_a_field(place) { self.kept_address(v, t, span) } else { v };
+        let v = if let Some(f) = self.lasting_part(place).filter(|_| pl.lasting) {
+            let ExprKind::Assign { value, .. } = self.b.exprs[e].kind else { return Val::NONE };
+            self.check_lasts(v, f, value);
+            Val::NONE
+        } else if self.is_in_a_field(place) {
+            self.kept_address(v, t, span)
+        } else {
+            v
+        };
         if let Some(target) = through {
             self.link(&target, v, span);
             return Val::NONE;
@@ -1187,7 +1226,7 @@ impl<'a> Checker<'a> {
         let cell = self.b.locals.len() + 1 + id.0 as usize;
         self.s.state.grow(cell + 1);
         self.s.tokens.ensure_root(cell as u32);
-        let mut item = Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: Set::EMPTY, val: Val::NONE, reach: Reach::Owned, behind: false, viewed: false, sliced: false, expr: iter };
+        let mut item = Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: Set::EMPTY, val: Val::NONE, reach: Reach::Owned, behind: false, viewed: false, sliced: false, lasting: false, expr: iter };
         let mut held = Cell::default();
         let mut owned = true;
         match source {
@@ -1589,7 +1628,7 @@ impl<'a> Checker<'a> {
             }
         }
         let val = self.collect(base);
-        Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent, val, reach: Reach::Shared, behind: true, viewed: false, sliced: false, expr: e }
+        Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent, val, reach: Reach::Shared, behind: true, viewed: false, sliced: false, lasting: false, expr: e }
     }
 
     fn may_leave(&mut self, ok: Val, value: Val, e: ExprId, failing: bool) {

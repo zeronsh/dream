@@ -203,6 +203,7 @@ impl Tree {
             self.open_at(f.name.span, "{word} {Names.text(f.name.symbol)}")
             self.attributes(f.attributes)
             self.type_node(f.declared)
+            self.origins(f.origins)
             self.optional_expr("default", f.default)
             self.close()
         }

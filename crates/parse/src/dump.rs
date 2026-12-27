@@ -145,6 +145,7 @@ impl Dump<'_> {
             self.inside(|d| {
                 d.attrs(f.attrs);
                 d.ty(f.ty);
+                d.from(f.from);
                 d.opt_expr("default", f.default);
             });
         }
