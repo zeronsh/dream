@@ -84,7 +84,6 @@ address std.fuzz.Worker.shared by std/fuzz.dream
 address std.host.Answer.at by std/host.dream
 address std.io.OsOut.buffer by std/io.dream
 address std.jni.Own.at by std/jni.dream
-address std.jsonindex.Cell.body by std/jsonindex.dream
 address std.lock.Innermost.at by std/lock.dream
 address std.net.Socket.session by packages/tls/src/tls.dream
 address std.objc.First.begins by std/objc.dream
