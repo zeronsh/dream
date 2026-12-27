@@ -38,14 +38,14 @@ error[E0504]: the closure's result would keep a view of `all`, which only lives 
    |
 31 |     all.read |all| { all[..1] }
    |                      ^^^^^^^^
-   = return an owned copy (`.clone()`, `.to_string()`)
+   = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
 
 error[E0504]: the closure's result would keep a view of `all`, which only lives during this call of the closure
   --> tests/fail/handed_out_of_a_lock.dream:35:22
    |
 35 |     all.read |all| { all[0].as_str() }
    |                      ^^^^^^^^^^^^^^^
-   = return an owned copy (`.clone()`, `.to_string()`)
+   = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
 
 error[E0505]: this stores a view into `local` in `p`, which the caller keeps
   --> tests/fail/handed_out_of_a_lock.dream:47:5

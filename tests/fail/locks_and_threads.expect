@@ -3,7 +3,7 @@ error[E0504]: the closure's result would keep a view of `w`, which only lives du
   |
 6 |     let word = words.read(|w| w.as_str())
   |                               ^^^^^^^^^^
-  = return an owned copy (`.clone()`, `.to_string()`)
+  = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
 
 error[E0505]: this stores memory of this `provide` block in `words`, which the caller keeps
   --> tests/fail/locks_and_threads.dream:13:5

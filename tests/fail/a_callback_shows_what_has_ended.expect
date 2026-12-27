@@ -1,0 +1,182 @@
+error[E0504]: the result would point into `r`, which ends here
+  --> tests/fail/a_callback_shows_what_has_ended.dream:49:5
+   |
+48 |     let r = row(1)
+   |         - local variable
+49 |     f(r)
+   |     ^^^^
+   |       |
+   |       borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `r`, which ends here
+  --> tests/fail/a_callback_shows_what_has_ended.dream:56:5
+   |
+55 |     let r = row(1)
+   |         - local variable
+56 |     f(r)
+   |     ^^^^
+   |       |
+   |       borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `r`, which ends here
+  --> tests/fail/a_callback_shows_what_has_ended.dream:63:5
+   |
+62 |     var r = row(1)
+   |         - local variable
+63 |     f(mut r)
+   |     ^^^^^^^^
+   |           |
+   |           borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `r`, which ends here
+  --> tests/fail/a_callback_shows_what_has_ended.dream:70:5
+   |
+69 |     let r = row(1)
+   |         - local variable
+70 |     f(r)
+   |     ^^^^
+   |       |
+   |       borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `text` points into a value that has moved
+  --> tests/fail/a_callback_shows_what_has_ended.dream:79:5
+   |
+77 |     let text = f(r)
+   |                  - `text` points into `r` since here
+78 |     drop_it(move r)
+   |                  - `r` is moved away here
+79 |     text.len
+   |     ^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `text` points into something that has changed
+  --> tests/fail/a_callback_shows_what_has_ended.dream:88:5
+   |
+86 |     let text = (c.text)(r)
+   |                         - `text` points into `r` since here
+87 |     r.name = "another {r.n}"
+   |     ------------------------ `r` is overwritten here
+88 |     text.len
+   |     ^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0504]: the result would point into `r`, which ends here
+  --> tests/fail/a_callback_shows_what_has_ended.dream:95:5
+   |
+94 |     let r = row(1)
+   |         - local variable
+95 |     (c.text)(r)
+   |     ^^^^^^^^^^^
+   |              |
+   |              borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `r`, which ends here
+   --> tests/fail/a_callback_shows_what_has_ended.dream:103:5
+    |
+102 |     let r = row(1)
+    |         - local variable
+103 |     f(r)
+    |     ^^^^
+    |       |
+    |       borrowed here
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `r`, which ends here
+   --> tests/fail/a_callback_shows_what_has_ended.dream:111:5
+    |
+110 |     let r = row(1)
+    |         - local variable
+111 |     all[1](r)
+    |     ^^^^^^^^^
+    |            |
+    |            borrowed here
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `r`, which ends here
+   --> tests/fail/a_callback_shows_what_has_ended.dream:119:41
+    |
+118 |     let r = row(1)
+    |         - local variable
+119 |     f(r) catch { Bad.At(text) => return text }
+    |       -                                 ^^^^
+    |       |
+    |       borrowed here
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: this callback may return a view of its first argument, which the type it is used as does not say
+   --> tests/fail/a_callback_shows_what_has_ended.dream:133:11
+    |
+133 |     hides(f)
+    |           ^
+    = the type of the callback says it with `from`: `fn(line: str, mut out: Vec<str> from line)`
+
+error[E0504]: this callback may return a view of its first argument, which the type it is used as does not say
+   --> tests/fail/a_callback_shows_what_has_ended.dream:139:11
+    |
+139 |     hides(f)
+    |           ^
+    = the type of the callback says it with `from`: `fn(line: str, mut out: Vec<str> from line)`
+
+error[E0504]: the closure's result would keep a view of `r`, which only lives during this call of the closure
+   --> tests/fail/a_callback_shows_what_has_ended.dream:145:15
+    |
+145 |     hides(|r| f(r))
+    |               ^^^^
+    = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
+
+error[E0504]: the closure's result would keep a view of `this value`, which only lives during this call of the closure
+   --> tests/fail/a_callback_shows_what_has_ended.dream:151:11
+    |
+151 |     hides(name)
+    |           ^^^^
+    = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
+
+error[E0502]: `all` points into memory that no longer exists
+   --> tests/fail/a_callback_shows_what_has_ended.dream:178:5
+    |
+176 |         all = by(rows, |r| r.name[..])
+    |         ------------------------------
+    |         |        |
+    |         |        `all` points into `rows` since here
+    |         `rows` ends with this block
+177 |     }
+178 |     all[0].len
+    |     ^^^^^^
+    = name the value that it shows outside of this block, or make `all` a `Vec<String>` and keep copies in it (`.to_string()`)
+
+error[E0502]: `all` points into memory that no longer exists
+   --> tests/fail/a_callback_shows_what_has_ended.dream:189:5
+    |
+187 |         all = by_address(rows, unsaid)
+    |         ------------------------------
+    |         |                |
+    |         |                `all` points into `rows` since here
+    |         `rows` ends with this block
+188 |     }
+189 |     all[0].len
+    |     ^^^^^^
+    = name the value that it shows outside of this block, or make `all` a `Vec<String>` and keep copies in it (`.to_string()`)
+
+error[E0504]: the closure's result would point into `own.name`, which ends here
+   --> tests/fail/a_callback_shows_what_has_ended.dream:198:9
+    |
+197 |         let own = row(r.n)
+    |             --- local variable
+198 |         own.name[..]
+    |         ^^^^^^^^^^^^
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `f` in `all`, which the caller keeps
+   --> tests/fail/a_callback_shows_what_has_ended.dream:205:5
+    |
+205 |     all.push(f(r))
+    |     ^^^^^^^^^^^^^^
+    = the signature has to say it: `from f` after the type of `all`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn stored(f: fn(r: Row) -> str from r, r: Row, mut all: Vec<str> from (f, r))
+
+18 errors; `dream explain E0504` tells more

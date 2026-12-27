@@ -259,6 +259,13 @@ impl Checker<'_> {
     fn has_memory_of_a_handler(&self, set: Set) -> bool {
         self.s.sets.get(set).iter().any(|t| matches!(self.s.tokens.all[*t as usize], Token::Caller { .. } | Token::Region { .. }))
     }
+    pub fn brings_what_may_end(&self, v: Val, i: usize) -> bool {
+        let own = self.pending[i].val;
+        let is_asked = self.flow.is_some_and(|f| !f.from.is_empty()) || ROUND.with_borrow(|r| !r.is_empty());
+        let is_allocs = |t: u32| matches!(self.s.tokens.all[t as usize], Token::Caller { .. } | Token::Region { .. });
+        let brings = |(new, known): (Set, Set)| self.s.sets.get(new).iter().any(|t| !self.s.sets.get(known).contains(t) && (is_asked || !is_allocs(*t)));
+        [(v.owned, own.owned), (v.top, own.top), (v.deep, own.deep)].into_iter().any(brings)
+    }
     pub fn only_what_its_body_puts_in(&mut self, callee: Callee, contract: &Flow, sink: Sink, first: usize, i: usize) -> Sink {
         let Callee::Fn { def, .. } = callee else { return sink };
         let others = !(source(i.min(MAX_PARAMS), OWNED) | source(i.min(MAX_PARAMS), TOP) | source(i.min(MAX_PARAMS), DEEP) | source(i.min(MAX_PARAMS), PLACE));

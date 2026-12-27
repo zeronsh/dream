@@ -2287,7 +2287,7 @@ impl<T> [T] {
         assume permutation(old(self), self)
     }
     @never_loses("T")
-    pub fn sort_by_key<K: Ord>(mut self, key: fn(T) -> K)
+    pub fn sort_by_key<K: Ord>(mut self, key: fn(x: T) -> K from x)
         ensures permutation(old(self), self)
     {
         if orders_by_number(key) &&

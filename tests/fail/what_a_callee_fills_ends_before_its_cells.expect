@@ -338,7 +338,7 @@ error[E0504]: the closure's result would keep a view of `x`, which only lives du
     |
 163 |   l.read(|x| x[0].as_str()) }
     |              ^^^^^^^^^^^^^
-    = return an owned copy (`.clone()`, `.to_string()`)
+    = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
 
 error[E0504]: the result uses memory that is freed when this `provide` block ends
    --> tests/fail/what_a_callee_fills_ends_before_its_cells.dream:166:3

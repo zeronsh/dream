@@ -204,6 +204,7 @@ struct Signature<'a> {
     fails: &'a [Ty],
     ambient: Sources,
     in_callback: bool,
+    places: u32,
     handler: Option<Sources>,
     allocates: bool,
     keeps: bool,
@@ -990,7 +991,7 @@ impl Builder<'_> {
             kept = Some(self.ambient(&h.needs, true, gives_run) & !ambient);
         }
         let hands_out = sig.needs.iter().any(|s| self.hands_out(*s));
-        let mut flow = Flow { hands_out, tells, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs, from: from.iter().map(|o| if handler.is_some() && o.is_given_back() { Origin { from: o.from | 1, ..*o } } else { *o }).collect() }, &sig.generics) };
+        let mut flow = Flow { hands_out, tells, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, places: 0, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs, from: from.iter().map(|o| if handler.is_some() && o.is_given_back() { Origin { from: o.from | 1, ..*o } } else { *o }).collect() }, &sig.generics) };
         if let Some(kept) = kept {
             let mut owns = |t: Ty| self.props.of(self.p, t) & props::O != 0;
             let into = |s: &mut Sink| s[OWNED] |= kept & REGIONS;
@@ -1030,7 +1031,7 @@ impl Builder<'_> {
         let gives_run = self.any_holds_run([ft.ret].into_iter().chain(ft.fails.iter().copied()).chain(changed), generics);
         let ambient = self.ambient(ft.needs, true, gives_run);
         let hands_out = ft.needs.iter().any(|s| self.hands_out(*s));
-        let flow = self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient, in_callback: true, handler: None, allocates: false, keeps: false, services: ft.needs, from: ft.from.to_vec() }, generics);
+        let flow = self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient, in_callback: true, places: places_shown(ft), handler: None, allocates: false, keeps: false, services: ft.needs, from: ft.from.to_vec() }, generics);
         let mut params = flow.params;
         for (i, sink) in params.iter_mut().enumerate() {
             let shows_captured = match Origin::of(ft.from, i as u32) {
@@ -1147,8 +1148,10 @@ impl Builder<'_> {
             let mut makes = self.shape(&cx, ft.ret).generics() | self.shape_of_all(&cx, ft.fails).generics();
             let mut from = Need { callee: source(i, OWNED) | source(i, DEEP), ..Need::default() };
             let named = Origin::of(ft.from, Origin::RESULT);
+            let places = places_shown(ft);
             for (j, (m, t)) in ft.params.iter().enumerate() {
-                let s = self.shape(&cx, *t);
+                let is_shown = places.checked_shr(j as u32).is_some_and(|p| p & 1 != 0);
+                let s = self.shape(&cx, if is_shown { Ty::view(*t) } else { *t });
                 let is_named = named.is_some_and(|set| set >> j & 1 != 0);
                 from.explicit |= s.explicit & VIEWS != 0 || is_named && s.explicit != 0;
                 from.generics |= s.generics();
@@ -1166,7 +1169,7 @@ impl Builder<'_> {
         let gives_places = sig.item.is_some() || sig.ret.any(&mut |t| matches!(t.kind(), TyKind::MutRef(_)));
         for i in 0..n {
             all |= source(i, OWNED) | source(i, TOP) | source(i, DEEP);
-            if sig.params[i].0 != Mode::Move && (!is_scalar(sig.params[i].1) || gives_places && sig.params[i].0 == Mode::Mut) && !sig.in_callback {
+            if sig.params[i].0 != Mode::Move && (!is_scalar(sig.params[i].1) || gives_places && sig.params[i].0 == Mode::Mut) && (!sig.in_callback || sig.places.checked_shr(i as u32).is_some_and(|p| p & 1 != 0)) {
                 if !(sig.item.is_some() && lives_in_the_iterator(self.p, generics, sig.params[i].0, sig.params[i].1)) {
                     all |= source(i, PLACE);
                 }
@@ -1399,6 +1402,10 @@ impl Builder<'_> {
             let owned = if sig.ambient & ALLOC == 0 { source(0, OWNED) | held } else { 0 };
             result = [result[OWNED] | owned, result[TOP] | held, result[DEEP] | held];
         }
+        if sig.in_callback && ret.generics() != 0 {
+            let shown = bits(sig.places as u64).fold(0, |a, i| a | source(i, PLACE)) & all;
+            result = [result[OWNED], result[TOP] | shown, result[DEEP] | shown];
+        }
         let mut item = [0; 3];
         if let Some(t) = item_ty {
             let each = self.shape(&cx, t);
@@ -1414,7 +1421,7 @@ impl Builder<'_> {
             result[DEEP] |= held;
         }
         let widened = |s: Sink, of: &Shape, set: u32| {
-            let given = (sources_of(set) & all | listed(set) & sig.ambient) & if sig.in_callback { !PLACES } else { !0 };
+            let given = (sources_of(set) & all | listed(set) & sig.ambient) & if sig.in_callback { !PLACES | bits(sig.places as u64).fold(0, |a, i| a | source(i, PLACE)) } else { !0 };
             let s = narrowed(s, set, sig.in_callback, grown);
             if of.generics() == 0 { s } else { [s[OWNED] | given & REGIONS, s[TOP] | given, s[DEEP] | given] }
         };
@@ -1494,6 +1501,15 @@ pub fn narrowed(sink: Sink, set: u32, in_callback: bool, grown: Sources) -> Sink
         if in_callback || set & Origin::ALLOC != 0 || from & grown != 0 { from } else { from & !ALLOC }
     };
     [sink[OWNED], views(sink[TOP]), views(sink[DEEP])]
+}
+
+fn places_shown(ft: &FnTy) -> u32 {
+    let is_address = ft.kind == FnKind::Address;
+    let is_filled = |into: u32| into >= Origin::ERROR || ft.params.get(into as usize).is_some_and(|q| q.0 == Mode::Mut);
+    let named = ft.from.iter().filter(|o| is_filled(o.into)).fold(0, |a, o| a | o.from);
+    let is_open = is_address && [Origin::RESULT, Origin::ERROR].iter().any(|into| Origin::of(ft.from, *into).is_none());
+    let of = |i: usize| is_open || named >> i & 1 != 0;
+    ft.params.iter().enumerate().take(MAX_PARAMS).filter(|(i, q)| (q.0 == Mode::Read || is_address && q.0 == Mode::Mut) && of(*i)).fold(0, |a, (i, _)| a | 1 << i)
 }
 
 pub fn callback_type(t: Ty, generics: &Generics) -> Option<&'static FnTy> {

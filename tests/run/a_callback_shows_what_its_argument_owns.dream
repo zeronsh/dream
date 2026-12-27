@@ -1,0 +1,123 @@
+use std.alloc.Heap
+
+struct Row {
+    name: String
+    tag: [u8; 12]
+    n: u32
+}
+
+struct Column {
+    title: str
+    text: static fn(r: Row) -> str from r
+}
+
+struct Shown {
+    title: str
+    text: move fn(r: Row) -> str from r
+}
+
+fn row(seed: u32) -> Row
+    needs Alloc
+{
+    let k = (seed * 7919 + 13) % 1009
+    var tag = [b'a'; 12]
+    var rest = k
+    for i in 0..12usize {
+        tag[11 - i] = b'a' + (rest % 26) as u8
+        rest /= 26
+    }
+    Row { name: "row {10000 - k}", tag: tag, n: seed }
+}
+
+fn name(r: Row) -> str from r {
+    r.name[..]
+}
+
+fn digits(r: Row) -> str {
+    r.name[4..]
+}
+
+fn by<T, K>(l: [T], key: fn(x: T) -> K from x) -> Vec<K>
+    needs Alloc
+{
+    var all: Vec<K> = []
+    for x in l { all.push(key(x)) }
+    all
+}
+
+fn by_address<T, K>(l: [T], key: static fn(T) -> K) -> Vec<K>
+    needs Alloc
+{
+    var all: Vec<K> = []
+    for x in l { all.push(key(x)) }
+    all
+}
+
+fn counted<T>(l: [T], key: fn(x: T) -> str from x) -> Map<str, usize>
+    needs Alloc
+{
+    var all: Map<str, usize> = Map.new()
+    for x in l {
+        let k = key(x)
+        all.insert(k, (all.get(k) else { 0 }) + 1)
+    }
+    all
+}
+
+fn largest<T>(l: [T], key: fn(x: T) -> str from x) -> usize {
+    var (best, at) = (key(l[0]), 0usize)
+    for i in 1..l.len { if key(l[i]) > best { (best, at) = (key(l[i]), i) } }
+    at
+}
+
+fn in_order(a: Row, b: Row) -> bool {
+    a.name < b.name || a.name == b.name && a.n < b.n
+}
+
+fn in_order_of_tags(a: Row, b: Row) -> bool {
+    a.tag[..] < b.tag[..] || a.tag[..] == b.tag[..] && a.name == b.name
+}
+
+fn even() -> bool {
+    true
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let few = [row(1), row(2), row(3)]
+    Out.println("{by(few, |r| r.name[..]):?} {by(few, name):?} {by(few, digits):?}")
+    Out.println("{by_address(few, name):?} {by_address(few, digits):?}")
+    Out.println("{counted(few, |r| r.name[..4]).len()} {largest(few, name)}")
+    let numbers = {
+        let some = [row(4), row(5)]
+        by(some, |r| r.n)
+    }
+    Out.println("{numbers:?}")
+    let columns = [Column { title: "name", text: name }, Column { title: "digits", text: digits }]
+    let shown = [Shown { title: "last", text: move |r| r.name[r.name.len - 2..] }]
+    for r in few {
+        for c in columns { Out.print("{c.title} {(c.text)(r)} ") }
+        for c in shown { Out.println("{c.title} {(c.text)(r)}") }
+    }
+    let one = if even() { name } else { digits }
+    let both = [name, digits]
+    Out.println("{one(few[0])} {both[1](few[0])}")
+    for count in [3u32, 12, 40, 300, 3000] {
+        var rows: Vec<Row> = []
+        for i in 0..count { rows.push(row(i)) }
+        rows.sort_by_key(|r| r.name[..])
+        var right = true
+        for i in 1..rows.len {
+            if !in_order(rows[i - 1], rows[i]) { right = false }
+        }
+        rows.sort_by_key(|r| r.tag[..])
+        for i in 1..rows.len {
+            if !in_order_of_tags(rows[i - 1], rows[i]) { right = false }
+        }
+        var sum = 0u64
+        for r in rows { sum += r.n as u64 }
+        Out.println("{count} {right} {sum == (count as u64) * (count as u64 - 1) / 2}")
+    }
+}

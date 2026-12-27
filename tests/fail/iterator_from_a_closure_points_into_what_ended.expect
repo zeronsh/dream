@@ -100,7 +100,7 @@ error[E0504]: the closure's result would keep a view of `x`, which only lives du
    |
 79 |     let get = |x: RE| (0..2i64).iter().map(|i| i * x.a + x.more[0])
    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = return an owned copy (`.clone()`, `.to_string()`)
+   = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
 
 error[E0502]: `it` points into something that has changed
   --> tests/fail/iterator_from_a_closure_points_into_what_ended.dream:97:14

@@ -1,0 +1,208 @@
+struct Row {
+    name: String
+    n: u32
+}
+
+enum Bad {
+    At(str)
+}
+
+struct Column {
+    text: static fn(r: Row) -> str from r
+}
+
+struct Unsaid {
+    text: static fn(Row) -> str
+}
+
+fn name(r: Row) -> str from r {
+    r.name[..]
+}
+
+fn unsaid(r: Row) -> str {
+    r.name[..]
+}
+
+fn changed(mut r: Row) -> str from r {
+    r.n += 1
+    r.name[..]
+}
+
+fn failing(r: Row) -> u32
+    fails Bad
+{
+    fail Bad.At(r.name[..])
+}
+
+fn row(n: u32) -> Row
+    needs Alloc
+{
+    Row { name: "row {n}", n: n }
+}
+
+fn drop_it(move r: Row) {}
+
+fn of_an_address(f: static fn(r: Row) -> str from r) -> str
+    needs Alloc
+{
+    let r = row(1)
+    f(r)
+}
+
+fn of_an_address_that_says_nothing(f: static fn(Row) -> str) -> str
+    needs Alloc
+{
+    let r = row(1)
+    f(r)
+}
+
+fn of_one_that_changes(f: static fn(mut r: Row) -> str from r) -> str
+    needs Alloc
+{
+    var r = row(1)
+    f(mut r)
+}
+
+fn of_a_callback(f: fn(r: Row) -> str from r) -> str
+    needs Alloc
+{
+    let r = row(1)
+    f(r)
+}
+
+fn moved_away(f: fn(r: Row) -> str from r) -> usize
+    needs Alloc
+{
+    let r = row(1)
+    let text = f(r)
+    drop_it(move r)
+    text.len
+}
+
+fn overwritten(c: Column) -> usize
+    needs Alloc
+{
+    var r = row(1)
+    let text = (c.text)(r)
+    r.name = "another {r.n}"
+    text.len
+}
+
+fn of_a_field(c: Unsaid) -> str
+    needs Alloc
+{
+    let r = row(1)
+    (c.text)(r)
+}
+
+fn of_a_name() -> str
+    needs Alloc
+{
+    let f = unsaid
+    let r = row(1)
+    f(r)
+}
+
+fn of_a_list() -> str
+    needs Alloc
+{
+    let all = [unsaid, name]
+    let r = row(1)
+    all[1](r)
+}
+
+fn of_an_error() -> str
+    needs Alloc
+{
+    let f = failing
+    let r = row(1)
+    f(r) catch { Bad.At(text) => return text }
+    ""
+}
+
+fn hides(f: fn(Row) -> str) -> str
+    needs Alloc
+{
+    let r = row(1)
+    f(r)
+}
+
+fn handed_on(f: fn(r: Row) -> str from r) -> str
+    needs Alloc
+{
+    hides(f)
+}
+
+fn address_handed_on(f: static fn(r: Row) -> str from r) -> str
+    needs Alloc
+{
+    hides(f)
+}
+
+fn in_a_closure(f: fn(r: Row) -> str from r) -> str
+    needs Alloc
+{
+    hides(|r| f(r))
+}
+
+fn named() -> str
+    needs Alloc
+{
+    hides(name)
+}
+
+fn by<T, K>(l: [T], key: fn(x: T) -> K from x) -> Vec<K>
+    needs Alloc
+{
+    var all: Vec<K> = []
+    for x in l { all.push(key(x)) }
+    all
+}
+
+fn by_address<T, K>(l: [T], key: static fn(T) -> K) -> Vec<K>
+    needs Alloc
+{
+    var all: Vec<K> = []
+    for x in l { all.push(key(x)) }
+    all
+}
+
+fn keys() -> usize
+    needs Alloc
+{
+    var all: Vec<str> = []
+    {
+        let rows = [row(1), row(2)]
+        all = by(rows, |r| r.name[..])
+    }
+    all[0].len
+}
+
+fn keys_by_address() -> usize
+    needs Alloc
+{
+    var all: Vec<str> = []
+    {
+        let rows = [row(1), row(2)]
+        all = by_address(rows, unsaid)
+    }
+    all[0].len
+}
+
+fn of_its_own() -> usize
+    needs Alloc
+{
+    let rows = [row(1), row(2)]
+    by(rows, |r| {
+        let own = row(r.n)
+        own.name[..]
+    }).len
+}
+
+fn stored(f: fn(r: Row) -> str from r, r: Row, mut all: Vec<str>)
+    needs Alloc
+{
+    all.push(f(r))
+}
+
+fn main() {}

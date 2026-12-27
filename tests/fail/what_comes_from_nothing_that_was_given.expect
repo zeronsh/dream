@@ -44,6 +44,6 @@ error[E0504]: the closure's result would keep a view of `s`, which only lives du
    |
 52 |     _ = told(|s| s)
    |                  ^
-   = return an owned copy (`.clone()`, `.to_string()`)
+   = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
 
 6 errors; `dream explain E0504` tells more

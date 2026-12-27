@@ -409,12 +409,24 @@ impl<'a> Fcx<'a> {
         self.check_ghost(d, sig, span);
         let ps: Vec<(Mode, Ty)> = sig.params.iter().map(|p| (p.mode, p.ty.subst(&inst))).collect();
         if !sig.needs.is_empty() || sig.intrinsic.is_some() {
-            let ty = Ty::func_from(FnKind::Many, &ps, sig.ret.subst(&inst), &[], &sig.fails, &Origin::in_types(&sig.from));
+            let ty = Ty::func_from(FnKind::Many, &ps, sig.ret.subst(&inst), &[], &sig.fails, &self.origins_of_a_value(sig));
             let TyKind::Fn(ft) = ty.kind() else { unreachable!() };
             return self.eta(Value::Fn(d), Some(inst), ft, span);
         }
-        let ty = Ty::func_from(FnKind::Many, &ps, sig.ret.subst(&inst), &[], &sig.fails, &Origin::in_types(&sig.from));
+        let ty = Ty::func_from(FnKind::Many, &ps, sig.ret.subst(&inst), &[], &sig.fails, &self.origins_of_a_value(sig));
         self.push(ExprKind::FnItem(d, intern_tys(&inst)), ty, span)
+    }
+    fn origins_of_a_value(&self, sig: &FnSig) -> Vec<Origin> {
+        let all = sig.params.iter().enumerate().take(Origin::MOST).filter(|(_, q)| q.mode != Mode::Move).fold(0, |a, (i, _)| a | 1u32 << i);
+        let may_borrow = |t: &Ty| !crate::owned::is_owned_in(&self.cx.p, &sig.generics.bounds, *t);
+        let mut from = Origin::in_types(&sig.from);
+        if all != 0 && Origin::of(&sig.from, Origin::RESULT).is_none() && may_borrow(&sig.ret) {
+            from.push(Origin { into: Origin::RESULT, from: all });
+        }
+        if all != 0 && sig.fails.iter().any(may_borrow) {
+            from.push(Origin { into: Origin::ERROR, from: Origin::of(&sig.from, Origin::ERROR).unwrap_or(all) & !Origin::ALLOC });
+        }
+        from
     }
     pub fn construct_unit(&mut self, d: DefId, variant: u32, want: Ty, span: Span) -> ExprId {
         let ty = self.adt_instance(d, want);

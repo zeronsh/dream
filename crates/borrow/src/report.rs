@@ -571,7 +571,9 @@ impl<'a> Checker<'a> {
             Token::Param { local, slot: held } => {
                 let name = self.root_text(local.0);
                 if self.closure_param(local).is_some() {
-                    Diag::error("E0504", span, format!("{what} would keep a view of `{name}`, which only lives during this call of the closure")).note("return an owned copy (`.clone()`, `.to_string()`)")
+                    let is_unsaid = what == "the closure's result" && self.kind_of(local.0) == Some(LocalKind::Param(Mode::Read));
+                    let d = Diag::error("E0504", span, format!("{what} would keep a view of `{name}`, which only lives during this call of the closure"));
+                    d.note(if is_unsaid { "return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`" } else { "return an owned copy (`.clone()`, `.to_string()`)" })
                 } else if self.is_handler_self(local) && held as usize == flow::PLACE {
                     Diag::error("E0504", span, format!("{what} would point into the handler, whose next call may change it")).note("a service method can only hand out views the handler itself holds, or memory from the caller's `Alloc`")
                 } else if self.is_handler_self(local) {
@@ -811,7 +813,7 @@ impl<'a> Checker<'a> {
     pub fn report_wide_callback(&mut self, given: ExprId, into: u32, sources: u32) {
         let nth = |i: usize| ["first", "second", "third", "fourth", "fifth", "sixth"].get(i).map_or(format!("argument {}", i + 1), |n| format!("{n} argument"));
         let from = flow::bits(sources as u64).map(|i| format!("its {}", nth(i))).collect::<Vec<_>>().join(" and ");
-        let (code, what) = if into == Origin::RESULT { ("E0504", "return".to_string()) } else { ("E0505", format!("store in its {}", nth(into as usize))) };
+        let (code, what) = if into == Origin::RESULT { ("E0504", "return".to_string()) } else if into == Origin::ERROR { ("E0504", "fail with".to_string()) } else { ("E0505", format!("store in its {}", nth(into as usize))) };
         let d = Diag::error(code, self.span(given), format!("this callback may {what} a view of {from}, which the type it is used as does not say"));
         self.report(d.note(TYPE_OF_CALLBACK));
     }

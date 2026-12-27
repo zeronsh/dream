@@ -12,7 +12,7 @@ error[E0504]: the closure's result would keep a view of `bank`, which only lives
    |
 33 |     Account.host("bank", |bank| bank.of("ann"))?
    |                                 ^^^^^^^^^^^^^^
-   = return an owned copy (`.clone()`, `.to_string()`)
+   = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
 
 error[E0502]: `names` points into memory that no longer exists
   --> tests/fail/packages/an_actor_outside_its_host.dream:42:5

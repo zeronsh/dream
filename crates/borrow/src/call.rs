@@ -528,11 +528,20 @@ impl<'a> Checker<'a> {
     }
     fn check_given_origins(&mut self, given: ExprId, wanted: &Flow, open: u32) {
         let is_known = matches!(self.ty(given).kind(), TyKind::Closure(d, ..) if d == self.def) || self.is_callback(self.ty(given));
-        if !self.reach || !is_known {
+        if !self.reach || !is_known && !self.called_type(given).is_address() {
             return;
         }
         let has = self.value_contract(given);
         if has.params.len() != wanted.params.len() {
+            return;
+        }
+        for (into, has, wanted) in [(Origin::RESULT, has.result, wanted.result), (Origin::ERROR, has.error, wanted.error)] {
+            let more = (0..flow::MAX_PARAMS).filter(|i| (has[TOP] | has[DEEP]) & !(wanted[TOP] | wanted[DEEP]) & source(*i, PLACE) != 0).fold(0, |a, i| a | 1u32 << i);
+            if more != 0 {
+                return self.report_wide_callback(given, into, more);
+            }
+        }
+        if !is_known {
             return;
         }
         if let Some(i) = (0..has.params.len() as u32).find(|i| has.shows_captured(*i) && !wanted.shows_captured(*i)) {
@@ -1472,7 +1481,6 @@ impl<'a> Checker<'a> {
             if matches!(op.ty.kind(), TyKind::Opaque(..) | TyKind::Param(..)) && i - first < flow::MAX_PARAMS {
                 sink[DEEP] &= !source(i - first, TOP);
             }
-            sink = self.only_what_its_body_puts_in(callee, contract, sink, first, i - first);
             let places = contract.sources((i - first) as u32).is_some() && flow::has_view(op.ty);
             let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
             let of = |c: &mut Self, sink: Sink| {
@@ -1485,7 +1493,14 @@ impl<'a> Checker<'a> {
                 };
                 c.tied(v, op.ty, &site, true, contract.tells.param(i - first))
             };
-            let v = of(self, sink);
+            let mut v = of(self, sink);
+            if self.brings_what_may_end(v, i) {
+                let shown = self.only_what_its_body_puts_in(callee, contract, sink, first, i - first);
+                if shown != sink {
+                    sink = shown;
+                    v = of(self, sink);
+                }
+            }
             let v = if sink[OWNED] & ALLOC != 0 && self.only_makes_room(callee, op.ty) {
                 let given = of(self, [sink[OWNED] & !ALLOC, 0, 0]).owned;
                 Val { owned: self.with_room(v.owned, given), ..v }
@@ -2102,7 +2117,9 @@ impl<'a> Checker<'a> {
                     return true;
                 }
                 if in_closure {
-                    return self.is_body_local(root) && !self.born_in_run(root) || !self.is_body_local(root) && !self.temp_in_run(root);
+                    let is_shown = |(r, i): (usize, usize)| r + 1 == self.runs.len() && i < flow::MAX_PARAMS && mask & source(i, PLACE) != 0;
+                    let is_handed = self.is_body_local(root) && matches!(self.kind_of(root), Some(LocalKind::Param(Mode::Read))) && self.closure_param(LocalId(root)).is_some_and(is_shown);
+                    return is_handed || self.is_body_local(root) && !self.born_in_run(root) || !self.is_body_local(root) && !self.temp_in_run(root);
                 }
                 match self.is_body_local(root).then(|| self.param_index(LocalId(root))).flatten() {
                     Some(i) => matches!(self.kind_of(root), Some(LocalKind::Param(Mode::Mut | Mode::Read))) && self.allowed(mask, i, PLACE),
