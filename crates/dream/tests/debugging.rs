@@ -30,6 +30,15 @@ fn interpreted_programs_use_the_files_of_this_system() {
 }
 
 #[test]
+fn interpreted_programs_start_tasks() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("interpreted-tasks");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.dream"), "use std.sync.Atomic\n\nfn main()\n    needs Out, Io, Alloc\n{\n    let sum = Atomic(0usize)\n    Io.scope |mut tasks| {\n        for i in 0..100usize { tasks.spawn(|| { Io.yield() else {}; _ = sum.add(i) }) }\n    }\n    Out.println(\"{sum.load()}\")\n}\n").unwrap();
+    let said = ran(&dir, "run --interp a.dream");
+    assert!(said.ends_with("--- output\n4950\n--- exit status 0\n"), "{said}");
+}
+
+#[test]
 fn interpreted_programs_may_make_long_texts() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("long-texts");
     std::fs::create_dir_all(&dir).unwrap();

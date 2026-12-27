@@ -63,6 +63,7 @@ impl Host for System {
                 mem.write(arg(1), &vec![0; arg(2) as usize])?;
                 0
             }
+            system::MADVISE if arg(3) == system::INSTALLS_A_GUARD => system::NOT_AVAILABLE,
             system::MADVISE | system::MPROTECT | system::CLOSE => 0,
             system::CLOCK_GETTIME => {
                 streams.clock += CLOCK_STEP;
@@ -74,7 +75,7 @@ impl Host for System {
                 mem.write(arg(3), &1u64.to_le_bytes())?;
                 8
             }
-            system::IO_URING_SETUP => system::NOT_AVAILABLE,
+            system::IO_URING_SETUP | system::PROCESS_MADVISE => system::NOT_AVAILABLE,
             system::EPOLL_CREATE => EVENTS_FD,
             system::EPOLL_PWAIT2 if arg(4) != 0 => {
                 let limit = mem.read(arg(4), 16)?;

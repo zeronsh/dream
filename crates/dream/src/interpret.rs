@@ -36,6 +36,8 @@ const MREMAP: i64 = 25;
 const MINCORE: i64 = 27;
 const MADVISE: i64 = 28;
 const DONTNEED: i64 = 4;
+const INSTALLS_A_GUARD: i64 = 102;
+const MADVISE_OF_MANY: i64 = 440;
 const NANOSLEEP: i64 = 35;
 const GETPID: i64 = 39;
 const SENDFILE: i64 = 40;
@@ -394,6 +396,7 @@ impl Host for Terminal {
                 mem.write(a as u64, &vec![0; b as usize])?;
                 0
             }
+            MADVISE if c == INSTALLS_A_GUARD => NOT_OFFERED,
             MPROTECT | MADVISE => 0,
             AFFINITY => {
                 mem.write(c as u64, &1u64.to_le_bytes())?;
@@ -412,7 +415,7 @@ impl Host for Terminal {
             SIGNAL_ACTION if a == CUT_FILE && c == 0 => 0,
             IOCTL => NOT_A_TERMINAL,
             WAIT_FOR_CHILD => NO_CHILDREN,
-            FORK | SET_TIMER | MEMFD_CREATE | RING_SETUP | COPY_FILE_RANGE | PWRITEV2 | OPENAT2 => NOT_OFFERED,
+            FORK | SET_TIMER | MEMFD_CREATE | RING_SETUP | COPY_FILE_RANGE | PWRITEV2 | OPENAT2 | MADVISE_OF_MANY => NOT_OFFERED,
             EXIT | EXIT_GROUP => {
                 self.exit.set(Some(a as u8));
                 return Err(Stop::Unsupported("exit".into()));
