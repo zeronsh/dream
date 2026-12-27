@@ -325,6 +325,9 @@ fn tasks_that_change_cores_beside_children_signals_and_input_lose_nothing() {
     python.env("PROGRAMS", programs.to_string()).env("LONGEST", "300").env("KINDS", "moved,beside,closing,full,busy").env("LATEST", "300000");
     let done = run(python, &format!("connections beside children, signals, input and long tasks are not what their model holds, again with DREAM_FUZZ_FROM={seed}"));
     let said = String::from_utf8(done.stdout).unwrap();
+    for (what, why) in said.lines().filter_map(|l| l.strip_prefix("SKIPPED: ")?.split_once(": ")) {
+        skipped::skipped(what, why);
+    }
     assert!(said.contains(&format!("seed {seed}: {programs} right")), "not all of {programs} programs ran: {said}");
 }
 
