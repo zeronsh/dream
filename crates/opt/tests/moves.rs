@@ -57,7 +57,19 @@ fn moving(r: &mut Rng) -> String {
                 let (a, b) = (held[r.below(held.len())].clone(), held[r.below(held.len())].clone());
                 let c = 1 + r.below(2);
                 let odd = r.below(8) == 0;
-                held.push((0..layout.len()).map(|k| t.put(format!("select v{}, v{}, v{}", if odd && k == 1 { 3 - c } else { c }, a[k], b[k]))).collect());
+                let asked = if r.below(2) == 0 { t.put(format!("cmp.ult v{}, v{}", a[0], b[0])) } else { c };
+                let mut chosen = vec![];
+                for (k, (ty, _)) in layout.iter().enumerate() {
+                    let c = if odd && k == 1 { 3 - c } else { asked };
+                    chosen.push(if *ty == "f32" && r.below(3) > 0 {
+                        let (x, y) = (t.put(format!("bitcast.i32 v{}", a[k])), t.put(format!("bitcast.i32 v{}", b[k])));
+                        let one = t.put(format!("select v{c}, v{x}, v{y}"));
+                        t.put(format!("bitcast.f32 v{one}"))
+                    } else {
+                        t.put(format!("select v{c}, v{}, v{}", a[k], b[k]))
+                    });
+                }
+                held.push(chosen);
             }
             4 => {
                 writeln!(t.text, " br v{}, b{blocks}, b{}\nb{blocks}:", 1 + r.below(2), blocks + 1).unwrap();
@@ -111,4 +123,35 @@ fn what_moves_side_by_side_arrives_unchanged() {
         }
     }
     assert!(joined * 3 > count, "only {joined} of {count} programs have moves to join");
+}
+
+const EXCHANGED: &str = "func @f(v0: ptr nonnull) -> i64 {
+b0:
+  v1 = load.f32 v0 + 0 align 4
+  v2 = load.i32 v0 + 4 align 4
+  v3 = load.f32 v0 + 8 align 4
+  v4 = load.i32 v0 + 12 align 4
+  v5 = bitcast.i32 v1
+  v6 = bitcast.i32 v3
+  v7 = cmp.slt v6, v5
+  v8 = select v7, v6, v5
+  v9 = select v7, v5, v6
+  v10 = bitcast.f32 v8
+  v11 = bitcast.f32 v9
+  v12 = select v7, v4, v2
+  v13 = select v7, v2, v4
+  store v10, v0 + 0 align 4
+  store v12, v0 + 4 align 4
+  store v11, v0 + 8 align 4
+  store v13, v0 + 12 align 4
+  v14 = iconst.i64 0
+  ret v14
+}";
+
+#[test]
+fn records_that_change_places_do_so_as_a_whole() {
+    let mut m = parse_module(EXCHANGED).unwrap();
+    optimize_with(&mut m, &Opts { verify: true, ..Opts::default() }, &[JOIN_MOVES, dream_opt::dce::DCE]);
+    let text = m.to_string();
+    assert_eq!((text.matches("store").count(), text.matches("select").count(), text.matches("load.i64").count()), (2, 2, 2), "{text}");
 }

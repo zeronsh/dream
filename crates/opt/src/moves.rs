@@ -154,31 +154,55 @@ impl Joiner<'_> {
     fn pays(&mut self, g: &Group) -> bool {
         let mut changed = vec![];
         let gain = self.gain(&g.lanes, 0, &mut changed);
-        let pays = gain.is_some_and(|n| n + g.stores.len() as i32 - 1 > 0);
+        let least = self.chosen(&self.bare(&g.lanes)).is_none() as i32;
+        let pays = gain.is_some_and(|n| n + g.stores.len() as i32 - 1 >= least);
         if !pays {
             changed.iter().for_each(|v| self.uses[v.0 as usize] += 1);
         }
         pays
     }
-    fn gain(&mut self, lanes: &[Value], depth: u32, changed: &mut Vec<Value>) -> Option<i32> {
-        let mut freed = 0;
-        for v in lanes {
-            self.uses[v.0 as usize] -= 1;
-            changed.push(*v);
-            freed += (self.uses[v.0 as usize] == 0) as i32;
+    fn uncast(&self, v: Value) -> Option<Value> {
+        match self.f.def_inst(v) {
+            Some(Inst::Cast(CastOp::Bitcast, _, x)) if part(self.f.ty(x)) => Some(x),
+            _ => None,
         }
+    }
+    fn bare(&self, lanes: &[Value]) -> Vec<Value> {
+        lanes.iter().map(|v| std::iter::successors(Some(*v), |v| self.uncast(*v)).last().unwrap()).collect()
+    }
+    fn release(&mut self, mut v: Value, changed: &mut Vec<Value>) -> (i32, bool) {
+        let mut freed = 0;
+        loop {
+            self.uses[v.0 as usize] -= 1;
+            changed.push(v);
+            if self.uses[v.0 as usize] > 0 {
+                return (freed, false);
+            }
+            freed += 1;
+            let Some(x) = self.uncast(v) else { return (freed, true) };
+            v = x;
+        }
+    }
+    fn gain(&mut self, lanes: &[Value], depth: u32, changed: &mut Vec<Value>) -> Option<i32> {
+        let (mut freed, mut all_die) = (0, true);
+        for v in lanes {
+            let (n, dies) = self.release(*v, changed);
+            freed += n;
+            all_die &= dies;
+        }
+        let lanes = &self.bare(lanes)[..];
         if self.made.contains_key(lanes) {
             return Some(freed);
         }
         if let Some((_, a, b)) = self.chosen(lanes) {
-            if depth == DEEPEST || (freed as usize) < lanes.len() {
+            if depth == DEEPEST || !all_die {
                 return None;
             }
             return Some(freed - 1 + self.gain(&a, depth + 1, changed)? + self.gain(&b, depth + 1, changed)?);
         }
         let all = self.loaded(lanes)?;
         let read_once = |i: &InstId| matches!(self.f.insts[*i].op, Inst::Load(.., m) if m.has(Mem::ONCE));
-        (freed as usize == lanes.len() || !all.iter().any(read_once)).then_some(freed - 1)
+        (all_die || !all.iter().any(read_once)).then_some(freed - 1)
     }
     fn chosen(&self, lanes: &[Value]) -> Option<(Value, Vec<Value>, Vec<Value>)> {
         let one = |v: &Value| if let Some(Inst::Select(c, a, b)) = self.f.def_inst(*v) { Some((c, a, b)) } else { None };
@@ -197,6 +221,7 @@ impl Joiner<'_> {
         (all.iter().all(|i| self.times.get(i) == Some(time)) && next_to(f, &all) == all.len()).then_some(all)
     }
     fn wide(&mut self, lanes: &[Value], span: Span, new: &mut Vec<InstId>) -> Value {
+        let lanes = &self.bare(lanes)[..];
         if let Some(v) = self.made.get(lanes) {
             return *v;
         }
