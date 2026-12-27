@@ -1,7 +1,7 @@
 @trusted
 
 use std.alloc.{Heap, give_bytes, take_bytes}
-use std.intrinsics.{addr_of, int_to_ptr, on_cores}
+use std.intrinsics.{addr_of, atomic_load, atomic_store, int_to_ptr, on_cores}
 
 use std.mem.replace
 use std.memory.{alone, lasting, lent}
@@ -20,7 +20,7 @@ pub struct Hall {
     host: usize = 0
     door: usize = 0
     depth: u32 = 0
-    is_closing: bool = false
+    is_closing: u32 = 0
     is_empty: bool = false
     first: usize = 0
     turn: u32 = 0
@@ -35,6 +35,7 @@ pub struct Guest {
     depth: u32 = 0
     next: usize = 0
     previous: usize = 0
+    turn: u32 = 0
     was_called: bool = false
     invariant task == 0 || lasting(fiber_at(task), 1)
 }
@@ -67,6 +68,18 @@ fn in_turn<R>(hall: usize, f: once fn() -> R) -> R {
     defer end_turn(turn)
     f()
 }
+
+@inline
+fn in_turn_of<R>(guest: usize, f: once fn(mut Guest) -> R) -> R {
+    if !on_cores() { return of_guest(guest, f) }
+    let turn = addr_of(guest_at(guest).place().turn)
+    take_turn(turn)
+    defer end_turn(turn)
+    of_guest(guest, f)
+}
+
+@inline
+fn closes(hall: usize) -> bool { atomic_load(addr_of(hall_at(hall).place().is_closing)) != 0 }
 
 @inline
 pub fn hall_of(guest: usize) -> usize { of_guest(guest, |mut g| g.hall) }
@@ -111,26 +124,21 @@ fn unlink(hall: usize, guest: usize) {
 
 pub fn is_closing(guest: usize) -> bool {
     if guest == 0 { return false }
-    let hall = hall_of(guest)
-    in_turn(hall, || in_hall(hall, |mut h| h.is_closing))
+    closes(hall_of(guest))
 }
 
 pub fn while_idle<T, E>(guest: usize, body: once fn() -> T fails E) -> Option<T>
     fails E
 {
     let depth = enter_scope()
-    let hall = hall_of(guest)
-    let was_called = in_turn(
-        hall,
-        || of_guest(guest, |mut g| {
-            g.task = task_here()
-            g.depth = depth
-            on_cores() && replace(mut g.was_called, false)
-        })
-    )
+    let was_called = in_turn_of(guest, |mut g| {
+        g.task = task_here()
+        g.depth = depth
+        on_cores() && replace(mut g.was_called, false)
+    })
     if was_called { cancel_run(task_here(), depth) }
     let outcome = try body()
-    in_turn(hall, || of_guest(guest, |mut g| g.task = 0))
+    in_turn_of(guest, |mut g| g.task = 0)
     let is_called = leave_scope(depth)
     match move outcome {
         Ok(x) => Some(move x)
@@ -141,10 +149,8 @@ pub fn while_idle<T, E>(guest: usize, body: once fn() -> T fails E) -> Option<T>
     }
 }
 
-pub fn call(guest: usize) { in_turn(hall_of(guest), || call_in_turn(guest)) }
-
-fn call_in_turn(guest: usize) {
-    of_guest(guest, |mut g| {
+pub fn call(guest: usize) {
+    in_turn_of(guest, |mut g| {
         if g.task != 0 {
             cancel_run(g.task, g.depth)
         } else if on_cores() {
@@ -166,16 +172,15 @@ pub fn admit(hall: usize, listener: Listener) -> Option<Socket>
     fails IoError
 {
     loop {
-        if in_turn(hall, || in_hall(hall, |mut h| h.is_closing)) { return None }
+        if closes(hall) { return None }
         let depth = enter_scope()
-        let was_closed = in_turn(
-            hall,
-            || in_hall(hall, |mut h| {
+        let was_closed = in_turn(hall, || {
+            in_hall(hall, |mut h| {
                 h.door = task_here()
                 h.depth = depth
-                on_cores() && h.is_closing
             })
-        )
+            on_cores() && closes(hall)
+        })
         if was_closed { cancel_run(task_here(), depth) }
         let outcome = try Net.accept(listener)
         let waits = outcome is Err(e) && passes(e)
@@ -193,13 +198,13 @@ pub fn admit(hall: usize, listener: Listener) -> Option<Socket>
 pub fn close(hall: usize) { in_turn(hall, || close_in_turn(hall)) }
 
 fn close_in_turn(hall: usize) {
+    atomic_store(addr_of(hall_at(hall).place().is_closing), 1u32)
     var at = in_hall(hall, |mut h| {
-        h.is_closing = true
         if h.door != 0 { cancel_run(h.door, h.depth) }
         h.first
     })
     while at != 0 {
-        call_in_turn(at)
+        call(at)
         at = of_guest(at, |mut g| g.next)
     }
 }
