@@ -83,14 +83,13 @@ fn in_one_row(f: &mut Function, b: Block, home: &Homes, uses: &[u32]) {
             open.extend([x, y].into_iter().filter(|v| s.made_for_this(*v).is_some_and(|op| sum_of(op).is_some())));
         }
         is_inner.extend(of_this.iter().copied());
-        let (known, parts): (Vec<&Part>, Vec<&Part>) = s.parts.iter().partition(|p| home.loops.of[b].is_none() && matches!(f.def_inst(p.value), Some(Inst::Fconst(..))));
-        let (products, others): (Vec<&Part>, Vec<&Part>) = parts.into_iter().partition(|p| s.is_product(p.value));
+        let (products, others): (Vec<&Part>, Vec<&Part>) = s.parts.iter().partition(|p| s.is_product(p.value));
         let Some(first) = others.iter().position(|p| !p.is_taken_off) else { continue };
         if s.parts.len() > MOST || products.len() <= s.fused {
             continue;
         }
         let begins = others[first].value;
-        let rest: Vec<(Value, bool)> = others.iter().enumerate().filter(|(k, _)| *k != first).map(|(_, p)| *p).chain(products.iter().copied()).chain(known).map(|p| (p.value, p.is_taken_off)).collect();
+        let rest: Vec<(Value, bool)> = others.iter().enumerate().filter(|(k, _)| *k != first).map(|(_, p)| *p).chain(products.iter().copied()).map(|p| (p.value, p.is_taken_off)).collect();
         let (last, before) = rest.split_last().unwrap();
         let as_op = |sum: Value, (v, is_less): (Value, bool)| Inst::Bin(if is_less { BinOp::FSub } else { BinOp::FAdd }, sum, v);
         let span = f.spans[i];
