@@ -15,16 +15,17 @@ pub struct Silent {
     name: String,
     at: Span,
     ty: Ty,
+    into: u32,
 }
 
-fn silent_type(t: Ty) -> Option<Ty> {
+fn silent_type(t: Ty, into: u32) -> Option<Ty> {
     let mut found = None;
     t.any(&mut |x| {
         if let TyKind::Fn(ft) = x.kind()
             && found.is_none()
             && !ft.params.is_empty()
         {
-            found = Some((x, Origin::of(ft.from, Origin::RESULT).is_none() && !ft.ret.is_unit()));
+            found = Some((x, Origin::of(ft.from, into).is_none() && if into == Origin::ERROR { !ft.fails.is_empty() } else { !ft.ret.is_unit() }));
         }
         found.is_some()
     });
@@ -38,57 +39,58 @@ impl Checker<'_> {
         }
         d
     }
-    fn parameter(&self, def: DefId, sig: &FnSig, i: usize) -> Option<Silent> {
+    fn parameter(&self, def: DefId, sig: &FnSig, i: usize, into: u32) -> Option<Silent> {
         let q = sig.params.get(i)?;
         let ty = match (q.ty.kind(), flow::callback_type(q.ty, &sig.generics)) {
             (TyKind::Param(..), Some(ft)) => Ty::func_like(ft.kind, ft.params, ft.ret, ft.needs, ft.fails, ft.from, ft.like),
             _ => q.ty,
         };
-        self.declared_here(def, q.name.to_string(), q.silent, ty)
+        self.declared_here(def, q.name.to_string(), (q.silent, into), ty)
     }
-    fn declared_here(&self, def: DefId, name: String, at: Span, ty: Ty) -> Option<Silent> {
+    fn declared_here(&self, def: DefId, name: String, (ends, into): ([Span; 2], u32), ty: Ty) -> Option<Silent> {
+        let at = ends[(into == Origin::ERROR) as usize];
         let package = |d: DefId| self.p.defs[self.module_of(d)].name.as_str().split('.').next().map(str::to_owned);
-        (!at.is_none() && !self.p.is_std(def) && package(def) == package(self.def)).then(|| silent_type(ty)).flatten().map(|ty| Silent { name, at, ty })
+        (!at.is_none() && !self.p.is_std(def) && package(def) == package(self.def)).then(|| silent_type(ty, into)).flatten().map(|ty| Silent { name, at, ty, into })
     }
-    fn silent_at(&self, e: ExprId) -> Option<Silent> {
+    fn silent_at(&self, e: ExprId, into: u32) -> Option<Silent> {
         match self.b.exprs[e].kind {
-            ExprKind::Coerce(_, x) | ExprKind::Index(x, _) => self.silent_at(x),
-            ExprKind::Local(l) => self.parameter(self.def, self.sig?, self.param_index(l)?),
+            ExprKind::Coerce(_, x) | ExprKind::Index(x, _) => self.silent_at(x, into),
+            ExprKind::Local(l) => self.parameter(self.def, self.sig?, self.param_index(l)?, into),
             ExprKind::Field(b, i) => {
                 let mut t = self.ty(b);
                 while let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {
                     t = x;
                 }
-                let TyKind::Adt(d, _) = t.kind() else { return self.silent_at(b) };
+                let TyKind::Adt(d, _) = t.kind() else { return self.silent_at(b, into) };
                 let f = self.p.adts.get(&d)?.variants.first()?.fields.get(i as usize)?;
-                self.declared_here(d, format!("{}.{}", self.p.defs[d].name, f.name), f.silent, f.ty)
+                self.declared_here(d, format!("{}.{}", self.p.defs[d].name, f.name), (f.silent, into), f.ty)
             }
             _ => None,
         }
     }
-    fn silent_within(&self, t: Ty, out: &mut Vec<Silent>, seen: &mut Vec<Ty>) {
+    fn silent_within(&self, t: Ty, into: u32, out: &mut Vec<Silent>, seen: &mut Vec<Ty>) {
         if seen.len() >= MOST_INSIDE || seen.contains(&t) {
             return;
         }
         seen.push(t);
         match t.kind() {
-            TyKind::View(x) | TyKind::MutRef(x) | TyKind::Slice(x) | TyKind::Array(x, _) => self.silent_within(x, out, seen),
-            TyKind::Fn(ft) => self.silent_within(ft.ret, out, seen),
-            TyKind::Tuple(ts) => ts.iter().for_each(|t| self.silent_within(*t, out, seen)),
+            TyKind::View(x) | TyKind::MutRef(x) | TyKind::Slice(x) | TyKind::Array(x, _) => self.silent_within(x, into, out, seen),
+            TyKind::Fn(ft) => self.silent_within(ft.ret, into, out, seen),
+            TyKind::Tuple(ts) => ts.iter().for_each(|t| self.silent_within(*t, into, out, seen)),
             TyKind::Adt(d, args) => {
-                args.iter().for_each(|t| self.silent_within(*t, out, seen));
+                args.iter().for_each(|t| self.silent_within(*t, into, out, seen));
                 let Some(a) = self.p.adts.get(&d).filter(|_| !self.p.is_std(d)) else { return };
                 for f in a.variants.iter().flat_map(|v| &v.fields) {
-                    match self.declared_here(d, format!("{}.{}", self.p.defs[d].name, f.name), f.silent, f.ty) {
+                    match self.declared_here(d, format!("{}.{}", self.p.defs[d].name, f.name), (f.silent, into), f.ty) {
                         Some(s) => out.push(s),
-                        None => self.silent_within(f.ty.subst(args), out, seen),
+                        None => self.silent_within(f.ty.subst(args), into, out, seen),
                     }
                 }
             }
             _ => {}
         }
     }
-    pub fn note_silent(&mut self, callee: Callee, sig: Option<&FnSig>, first: usize, v: Val, t: Ty) {
+    pub fn note_silent(&mut self, callee: Callee, sig: Option<&FnSig>, first: usize, (v, t): (Val, Ty), into: u32) {
         if self.props(t) & (props::V0 | props::V1) == 0 {
             return;
         }
@@ -96,14 +98,14 @@ impl Checker<'_> {
         if let Callee::Value(f) = callee
             && self.closure_given_by(f).is_none()
         {
-            found.extend(self.silent_at(f));
+            found.extend(self.silent_at(f, into));
         }
         for i in first..self.pending.len() {
             let op = self.pending[i];
             if op.expr.is_none() {
                 continue;
             }
-            let declared = if let (Callee::Fn { def, .. }, Some(sig)) = (callee, sig) { self.parameter(def, sig, i - first) } else { None };
+            let declared = if let (Callee::Fn { def, .. }, Some(sig)) = (callee, sig) { self.parameter(def, sig, i - first, into) } else { None };
             if self.closure_given_by(op.expr).is_some() || self.closure_in(op.expr).is_some() {
                 if let Some(q) = declared {
                     let shown = op.val.all(&mut self.s.sets);
@@ -117,9 +119,9 @@ impl Checker<'_> {
                 continue;
             }
             let known = found.len();
-            found.extend(self.silent_at(op.expr));
+            found.extend(self.silent_at(op.expr, into));
             if found.len() == known {
-                self.silent_within(op.ty, &mut found, &mut vec![]);
+                self.silent_within(op.ty, into, &mut found, &mut vec![]);
             }
             if found.len() == known {
                 found.extend(declared);
@@ -141,8 +143,8 @@ impl Checker<'_> {
             None => d,
         }
     }
-    pub fn lead_to_the_type_of(&self, d: Diag, given: ExprId) -> Diag {
-        match self.silent_at(given) {
+    pub fn lead_to_the_type_of(&self, d: Diag, given: ExprId, into: u32) -> Diag {
+        match self.silent_at(given, into) {
             Some(s) => self.say_it_takes_nothing(d, &s),
             None => d,
         }
@@ -152,9 +154,10 @@ impl Checker<'_> {
         if d.fix.iter().any(|f| f.0 == s.at) {
             return d;
         }
-        let from: Vec<Origin> = ft.from.iter().copied().chain([Origin { into: Origin::RESULT, from: 0 }]).collect();
+        let from: Vec<Origin> = ft.from.iter().copied().chain([Origin { into: s.into, from: 0 }]).collect();
         let whole = Ty::func_like(ft.kind, ft.params, ft.ret, ft.needs, ft.fails, &from, ft.like);
-        let d = d.note(format!("the type of `{}` does not say where its result comes from, so it counts as a view of what `{0}` is handed; if it never is one, the type can say so: `{}`", s.name, self.p.ty_str(whole)));
+        let what = if s.into == Origin::ERROR { "error" } else { "result" };
+        let d = d.note(format!("the type of `{}` does not say where its {what} comes from, so it counts as a view of what `{0}` is handed; if it never is one, the type can say so: `{}`", s.name, self.p.ty_str(whole)));
         d.replace(s.at, TAKES_NOTHING)
     }
 }

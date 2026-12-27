@@ -116,16 +116,19 @@ pub(crate) fn sink_at(a: &Ast, after: Span, from: List<Ident>) -> Span {
     end.to(close.map_or(last.span, |t| t.span()))
 }
 
-pub(crate) fn end_of_silent_callback(a: &Ast, t: ast::TyId) -> Span {
-    let (mut next, mut found) = (vec![t], Span::NONE);
-    while let Some(t) = next.pop().filter(|t| t.is_some()) {
+pub(crate) fn ends_of_silent_callback(a: &Ast, t: ast::TyId) -> [Span; 2] {
+    let (mut next, mut found) = (vec![t], None);
+    while let Some(t) = next.pop() {
+        if t.is_none() {
+            continue;
+        }
         match a.tys[t].kind {
-            ast::TyKind::Fn { params, ret, from, .. } if ret.is_some() && from.is_empty() && !params.is_empty() => {
-                if !found.is_none() {
-                    return Span::NONE;
+            ast::TyKind::Fn { params, ret, from, fails, fails_from, .. } if !params.is_empty() => {
+                if found.is_some() {
+                    return [Span::NONE; 2];
                 }
-                let at = a.tys[ret].span.hi;
-                found = Span::new(at, at);
+                let behind = |t: Option<&ast::TyId>| t.map_or(Span::NONE, |t| Span::new(a.tys[*t].span.hi, a.tys[*t].span.hi));
+                found = Some([behind(Some(&ret).filter(|r| r.is_some() && from.is_empty())), behind(a.ty_lists[fails].last().filter(|_| fails_from.is_empty()))]);
             }
             ast::TyKind::Slice(x) | ast::TyKind::Array(x, _) | ast::TyKind::Option(x) | ast::TyKind::Mut(x) | ast::TyKind::View(x) | ast::TyKind::Shared(x) => next.push(x),
             ast::TyKind::Tuple(all) => next.extend(a.ty_lists[all].iter().copied()),
@@ -133,7 +136,7 @@ pub(crate) fn end_of_silent_callback(a: &Ast, t: ast::TyId) -> Span {
             _ => {}
         }
     }
-    found
+    found.unwrap_or([Span::NONE; 2])
 }
 pub(crate) fn declared(p: &Program, d: DefId) -> Option<(DefId, bool)> {
     let i = p.impls.get(&p.defs[d].parent).filter(|_| p.defs[d].kind == DefKind::Fn)?;

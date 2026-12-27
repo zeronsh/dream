@@ -708,7 +708,7 @@ impl Ty {
                     s += &format!(" needs {}", l(ft.needs));
                 }
                 if !ft.fails.is_empty() {
-                    s += &format!(" fails {}", l(ft.fails));
+                    s += &format!(" fails {}{}", l(ft.fails), from(Origin::ERROR));
                 }
                 if ft.like.is_some() {
                     s += &format!(" like {}", name.name(ft.like));

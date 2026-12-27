@@ -318,7 +318,7 @@ pub struct Field {
     pub lasting: bool,
     pub default: Option<DefId>,
     pub span: Span,
-    pub silent: Span,
+    pub silent: [Span; 2],
 }
 impl Field {
     pub fn held(&self) -> Ty {
@@ -435,7 +435,7 @@ pub struct Param {
     pub mode: Mode,
     pub ty: Ty,
     pub default: Option<DefId>,
-    pub silent: Span,
+    pub silent: [Span; 2],
 }
 
 #[derive(Clone, Debug, Default)]

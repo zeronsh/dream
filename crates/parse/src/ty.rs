@@ -129,12 +129,13 @@ impl Parser<'_> {
         let params = self.ast.fn_ty_params.extend(ps);
         let ret = if self.eat(Arrow) { self.ty()? } else { TyId::NONE };
         let from = if ret.is_some() { self.from_clause()? } else { List::EMPTY };
-        let (mut needs, mut fails) = (List::EMPTY, List::EMPTY);
+        let (mut needs, mut fails, mut fails_from) = (List::EMPTY, List::EMPTY, List::EMPTY);
         while !self.line_break() {
             if self.eat(KwNeeds) {
                 needs = self.services()?;
             } else if self.eat(KwFails) {
                 fails = self.ty_seq()?;
+                fails_from = self.from_clause()?;
             } else {
                 break;
             }
@@ -145,7 +146,7 @@ impl Parser<'_> {
         } else {
             None
         };
-        Ok(TyKind::Fn { kind, params, ret, from, needs, fails, like })
+        Ok(TyKind::Fn { kind, params, ret, from, needs, fails, fails_from, like })
     }
     pub fn from_clause(&mut self) -> R<List<Name>> {
         if !self.at_word(word::COMES_FROM) || !matches!(self.nth(1).kind, Ident | LParen) {

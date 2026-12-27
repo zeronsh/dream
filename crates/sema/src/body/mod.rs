@@ -197,7 +197,7 @@ pub struct Fcx<'a> {
     hoisted: Vec<order::Hoisted>,
     indexed: Vec<ExprId>,
     shows_texts: bool,
-    silent: Vec<(Span, Span)>,
+    silent: Vec<(Span, [Span; 2])>,
     borrows_tuple: bool,
     old_ok: bool,
     alternatives: Vec<(Symbol, LocalId)>,
@@ -699,17 +699,20 @@ impl<'a> Fcx<'a> {
     }
     fn lead_to_its_silent_type(&mut self, e: ExprId, to: Ty, from: Ty, known: usize) {
         let (to, from) = (self.s.infer.zonk(to), self.s.infer.zonk(from));
-        let (TyKind::Fn(asked), TyKind::Fn(has), ExprKind::Local(l), [_]) = (to.kind(), from.kind(), self.body.exprs[e].kind, &self.diags[known..]) else { return };
-        let takes_nothing = |f: &FnTy| Origin::of(f.from, Origin::RESULT) == Some(0);
-        if !takes_nothing(asked) || Origin::of(has.from, Origin::RESULT).is_some() || asked.kind != has.kind || asked.params.len() != has.params.len() {
+        let (TyKind::Fn(asked), TyKind::Fn(has), ExprKind::Local(local), [_]) = (to.kind(), from.kind(), self.body.exprs[e].kind, &self.diags[known..]) else { return };
+        let is_missing = |into: u32| Origin::of(asked.from, into) == Some(0) && Origin::of(has.from, into).is_none();
+        let missing = [Origin::RESULT, Origin::ERROR].map(is_missing);
+        if missing == [false; 2] || asked.kind != has.kind || asked.params.len() != has.params.len() {
             return;
         }
-        let l = &self.body.locals[l];
+        let l = &self.body.locals[local];
         let declared = self.silent.iter().find(|x| x.0.lo <= l.span.lo && l.span.hi <= x.0.hi).map(|x| x.1);
         let of_param = || if matches!(l.kind, LocalKind::Param(_)) { self.cx.p.fns.get(&self.owner)?.params.iter().find(|q| q.name == l.name).map(|q| q.silent) } else { None };
-        let Some(at) = declared.or_else(of_param).filter(|s| !s.is_none()) else { return };
-        let d = self.diags.pop().unwrap();
-        self.diags.push(d.note(format!("the type of `{}` has to say too that its result is no view of what it is handed", l.name)).replace(at, " from ()"));
+        let Some(ends) = declared.or_else(of_param) else { return };
+        for ((at, _), what) in ends.into_iter().zip(missing).zip(["result", "error"]).filter(|((at, m), _)| *m && !at.is_none()) {
+            let d = self.diags.pop().unwrap();
+            self.diags.push(d.note(format!("the type of `{}` has to say too that its {what} is no view of what it is handed", self.body.locals[local].name)).replace(at, " from ()"));
+        }
     }
     fn mismatch_of_a_part(&mut self, span: Span, want: Ty, got: Ty) {
         let before = self.diags.len();

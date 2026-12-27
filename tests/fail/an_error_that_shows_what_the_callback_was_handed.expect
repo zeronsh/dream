@@ -1,0 +1,117 @@
+error[E0238]: a callback of `check` must have type `fn(a: P) -> u32 fails Bad from ()`, found `fn(P) -> u32 fails Bad`
+  --> tests/fail/an_error_that_shows_what_the_callback_was_handed.dream:13:8
+   |
+ 8 | trait Checks { fn check(self, f: fn(P) -> u32 fails Bad from ()) -> u32 fails Bad needs Alloc }
+   |                   ----- declared here
+...
+13 |     fn check(self, f: fn(P) -> u32 fails Bad) -> u32 fails Bad needs Alloc { f(P { t: "abc".to_string() })? }
+   |        ^^^^^
+
+error[E0504]: the result holds a view from `t`, which `from` does not list
+  --> tests/fail/an_error_that_shows_what_the_callback_was_handed.dream:16:45
+   |
+16 | fn d(g: fn(P) -> str, t: P) -> str from g { g(t) }
+   |                                             ^^^^
+   = the signature has to say it: `from (g, t)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = the type of `g` does not say where its result comes from, so it counts as a view of what `g` is handed; if it never is one, the type can say so: `fn(a: P) -> str from ()`
+   = try: fn d(g: fn(P) -> str from (), t: P) -> str from g { g(t) }
+
+error[E0504]: the error holds a view from `t`, which `from` does not list
+  --> tests/fail/an_error_that_shows_what_the_callback_was_handed.dream:18:71
+   |
+18 | fn checked(g: fn(P) -> u32 fails Bad, t: P) -> u32 fails Bad from g { g(t)? }
+   |                                                                       ^^^^^
+   = the signature has to say it: `from (g, t)` after the type of the error; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = the type of `g` does not say where its error comes from, so it counts as a view of what `g` is handed; if it never is one, the type can say so: `fn(a: P) -> u32 fails Bad from ()`
+   = try: fn checked(g: fn(P) -> u32 fails Bad from (), t: P) -> u32 fails Bad from g { g(t)? }
+
+error[E0504]: the error would point into `p`, which ends here
+  --> tests/fail/an_error_that_shows_what_the_callback_was_handed.dream:32:5
+   |
+31 |     let p = P { t: "abcdef".to_string() }
+   |         - local variable
+32 |     g(p)?
+   |     ^^^^^
+   |       |
+   |       borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the error would keep a view of `q`, which only lives during this call of the closure
+  --> tests/fail/an_error_that_shows_what_the_callback_was_handed.dream:47:60
+   |
+47 |     let k = Kept { check: move |q| { if q.t.len > 2 { fail Bad { m: q.t } }; 1 } }
+   |                                                            ^^^^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the error would keep a view of `q`, which only lives during this call of the closure
+  --> tests/fail/an_error_that_shows_what_the_callback_was_handed.dream:48:37
+   |
+48 |     own(|q| { if q.t.len > 2 { fail Bad { m: q.t } }; 1 })? + own(shows)? + own(shows_it)? + own(|q| shows(q)?)?
+   |                                     ^^^^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the error would keep a view of `this value`, which only lives during this call of the closure
+  --> tests/fail/an_error_that_shows_what_the_callback_was_handed.dream:48:67
+   |
+48 |     own(|q| { if q.t.len > 2 { fail Bad { m: q.t } }; 1 })? + own(shows)? + own(shows_it)? + own(|q| shows(q)?)?
+   |                                                                   ^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the error would keep a view of `this value`, which only lives during this call of the closure
+  --> tests/fail/an_error_that_shows_what_the_callback_was_handed.dream:48:81
+   |
+48 |     own(|q| { if q.t.len > 2 { fail Bad { m: q.t } }; 1 })? + own(shows)? + own(shows_it)? + own(|q| shows(q)?)?
+   |                                                                                 ^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the error would keep a view of `q`, which only lives during this call of the closure
+  --> tests/fail/an_error_that_shows_what_the_callback_was_handed.dream:48:102
+   |
+48 |     own(|q| { if q.t.len > 2 { fail Bad { m: q.t } }; 1 })? + own(shows)? + own(shows_it)? + own(|q| shows(q)?)?
+   |                                                                                                      ^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the error would keep a view of `q`, which only lives during this call of the closure
+  --> tests/fail/an_error_that_shows_what_the_callback_was_handed.dream:52:83
+   |
+52 |     let c: move fn(P) -> u32 fails Bad from () = move |q| { if q.t.len > 2 { fail Bad { m: q.t } }; 1 }
+   |                                                                                   ^^^^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0200]: expected `move fn(a: P) -> u32 fails Bad from ()`, found `move fn(P) -> u32 fails Bad`
+  --> tests/fail/an_error_that_shows_what_the_callback_was_handed.dream:58:32
+   |
+58 |     let k = Kept { check: move s }
+   |                                ^
+   = the type of `s` has to say too that its error is no view of what it is handed
+   = try: let s: move fn(P) -> u32 fails Bad from () = move |q| { if q.t.len > 2 { fail Bad { m: y } }; 1 }
+
+error[E0504]: the error would keep a view of `q`, which only lives during this call of the closure
+  --> tests/fail/an_error_that_shows_what_the_callback_was_handed.dream:64:13
+   |
+64 |     own(|q| s(q)?)? + own_silent(s)?
+   |             ^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: this callback may fail with a view of its first argument, which the type it is used as does not say
+  --> tests/fail/an_error_that_shows_what_the_callback_was_handed.dream:64:34
+   |
+64 |     own(|q| s(q)?)? + own_silent(s)?
+   |                                  ^
+   = the type of the callback says it with `from`: `fn(line: str, mut out: Vec<str> from line)`
+
+error[E0200]: expected `static fn(a: P) -> u32 fails Bad from ()`, found `static fn(a: P) -> u32 fails Bad from a`
+  --> tests/fail/an_error_that_shows_what_the_callback_was_handed.dream:69:25
+   |
+69 |     match try addressed(shows) { Ok(n) => Out.println("{n}"), Err(e) => Out.println(e.m) }
+   |                         ^^^^^
+   = the signature of `shows` does not say where its error comes from, so it counts as a view of what `shows` is handed; if it never is one, it can say so: `from ()` after its type
+   = try: fn shows(p: P) -> u32 fails Bad from () { if p.t.len > 2 { fail Bad { m: p.t } }; 1 }
+
+error[E0200]: expected `static fn(a: P) -> u32 fails Bad from ()`, found `static fn(a: P) -> u32 fails Bad from a`
+  --> tests/fail/an_error_that_shows_what_the_callback_was_handed.dream:70:25
+   |
+70 |     match try addressed(shows_it) { Ok(n) => Out.println("{n}"), Err(e) => Out.println(e.m) }
+   |                         ^^^^^^^^
+
+15 errors; `dream explain E0238` tells more

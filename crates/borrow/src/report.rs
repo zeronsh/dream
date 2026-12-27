@@ -988,7 +988,9 @@ impl<'a> Checker<'a> {
         let unsaid = if self.flow.and_then(|f| f.sources(into)).is_some() { "`from` does not list" } else { "the signature does not say" };
         let d = Diag::error("E0504", span, format!("{} holds {held}, which {unsaid}", self.holder_name(into)));
         let d = self.say_from(d, into, source);
-        self.report_unannounced(d, into, t);
+        let is_listed = into >= Origin::ERROR && self.flow.and_then(|f| f.sources(into)).is_some();
+        let d = if is_listed { self.lead_to_a_silent_type(d, t) } else { d };
+        if d.fix.is_empty() { self.report_unannounced(d, into, t) } else { self.report(d) }
     }
     pub fn report_kept_capture(&mut self, given: ExprId, into: u32) {
         let d = Diag::error("E0505", self.span(given), format!("this callback may store a view it captured in argument {}, which the type it is used as rules out", into + 1));
@@ -997,12 +999,12 @@ impl<'a> Checker<'a> {
     pub fn report_wide_callback(&mut self, given: ExprId, into: u32, sources: u32) {
         let d = self.wide_callback(given, into, sources);
         let known = d.fix.len();
-        let d = if into == Origin::RESULT { self.lead_to_the_type_of(d, given) } else { d };
+        let d = if into >= Origin::ERROR { self.lead_to_the_type_of(d, given, into) } else { d };
         self.report(if d.fix.len() > known { d } else { d.note(TYPE_OF_CALLBACK) });
     }
     pub fn report_lent_callback(&mut self, given: ExprId, into: u32, sources: u32) {
         let d = self.wide_callback(given, into, sources);
-        let d = if into == Origin::RESULT { self.lead_to_the_type_of(d, given) } else { d };
+        let d = if into >= Origin::ERROR { self.lead_to_the_type_of(d, given, into) } else { d };
         self.report(d.note("return an owned copy (`.clone()`, `.to_string()`); where the function that calls it lends nothing of its own, the type there can also say so: `fn(x: T) -> U from x`"));
     }
     fn wide_callback(&mut self, given: ExprId, into: u32, sources: u32) -> Diag {

@@ -297,7 +297,7 @@ impl Dump<'_> {
                 d.expr(n);
             }
             TyKind::Tuple(l) | TyKind::Any(l) => d.ast.ty_lists[l].iter().for_each(|t| d.ty(*t)),
-            TyKind::Fn { params, ret, from, needs, fails, like, .. } => {
+            TyKind::Fn { params, ret, from, needs, fails, fails_from, like, .. } => {
                 for p in &d.ast.fn_ty_params[params] {
                     d.part(&format!("param {}{}", mode(p.mode), p.name.sym), |d| {
                         d.ty(p.ty);
@@ -308,6 +308,7 @@ impl Dump<'_> {
                 d.from(from);
                 d.tys("needs", needs);
                 d.tys("fails", fails);
+                d.from(fails_from);
                 if let Some(p) = like {
                     let name = d.path(p);
                     d.line(Some(p.span), &format!("like {name}"));

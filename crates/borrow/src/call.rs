@@ -620,6 +620,12 @@ impl<'a> Checker<'a> {
         let is_fixed = !self.b.locals[l].may_change() && self.param_index(l).is_none();
         self.first_value_of(l).filter(|e| is_fixed && *e != given).and_then(|e| self.closure_given_by(e))
     }
+    fn shown_by_its_closure(&self, callee: Callee, contract: &Flow, sink: Sink, which: usize) -> Sink {
+        let Callee::Value(f) = callee else { return sink };
+        let Some(c) = self.closure_given_by(f).filter(|_| contract.from.is_empty()) else { return sink };
+        let hidden = flow::sources_of(!0) & !self.shows[c.0 as usize][which];
+        [sink[OWNED], sink[TOP] & !hidden, sink[DEEP] & !hidden]
+    }
     fn shown_of_arguments(&mut self, given: ExprId, wanted: &Flow) -> [Sources; 2] {
         let has = self.value_contract(given);
         let shown = match self.closure_given_by(given) {
@@ -1435,16 +1441,7 @@ impl<'a> Checker<'a> {
         }
         let places = contract.places_as_views || is_view(t) || exclusive;
         let result = if k & props::SLOTS == 0 { None } else { self.only_what_its_body_shows(callee, contract, first, false) }.unwrap_or(contract.result);
-        let result = match callee {
-            Callee::Value(f) if k & props::SLOTS != 0 => match self.closure_given_by(f) {
-                Some(c) if contract.from.is_empty() => {
-                    let hidden = flow::sources_of(!0) & !self.shows[c.0 as usize][0];
-                    [result[OWNED], result[TOP] & !hidden, result[DEEP] & !hidden]
-                }
-                _ => result,
-            },
-            _ => result,
-        };
+        let result = if k & props::SLOTS == 0 { result } else { self.shown_by_its_closure(callee, contract, result, 0) };
         let result = match sig.map(|s| s.ret).filter(|_| k & (props::V0 | props::V1) != 0 && self.item_of(t).is_none()).and_then(|asked| self.all_that_can_be_in_it((callee, sig, contract), asked, t, first)) {
             Some(all) => [result[OWNED], result[TOP] & all, result[DEEP] & all],
             None => result,
@@ -1503,16 +1500,18 @@ impl<'a> Checker<'a> {
         if lends && matches!(callee, Callee::Service { .. }) {
             ok = self.shown_by_a_service(ok, t);
         }
-        self.note_silent(callee, sig, first, ok, t);
+        self.note_silent(callee, sig, first, (ok, t), Origin::RESULT);
         let mut err = thrown;
         if fails_with_views {
             let error = self.only_what_its_body_shows(callee, contract, first, true).unwrap_or(contract.error);
+            let error = self.shown_by_its_closure(callee, contract, error, 1);
             let mut v = self.gather_all(&error, fails, &site, contract.places_as_views);
             if lends {
                 v.top = self.union(v.top, site.services);
             }
             v = self.tied(v, fails, &site, contract.tells.handles, contract.tells.result);
             v = self.without_what_none_gave(v, fails);
+            self.note_silent(callee, sig, first, (v, fails), Origin::ERROR);
             err = self.join(err, v);
         }
         for (v, of) in [(ok, t), (err, fails)] {

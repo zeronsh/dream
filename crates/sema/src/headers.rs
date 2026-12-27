@@ -314,7 +314,7 @@ impl Cx<'_> {
             ItemKind::Law { params, .. } => {
                 find_twice(&a.params[params], diags);
                 let env = TyEnv { scope: src.scope, generics: &EMPTY, self_ty: None, assoc: &[] };
-                let ps = a.params[params].iter().map(|p| Param { name: p.name.sym, mode: Mode::Read, ty: self.lower_ty(a, env, p.ty, &mut Sink { diags, infer: None }), default: None, silent: Span::NONE }).collect();
+                let ps = a.params[params].iter().map(|p| Param { name: p.name.sym, mode: Mode::Read, ty: self.lower_ty(a, env, p.ty, &mut Sink { diags, infer: None }), default: None, silent: [Span::NONE; 2] }).collect();
                 let sampled = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::SAMPLED);
                 Head::Law(FnSig { params: ps, ret: if sampled { Ty::BOOL } else { Ty::UNIT }, flavor: FnFlavor::Ghost, ..plain_sig() })
             }
@@ -348,7 +348,7 @@ impl Cx<'_> {
             && let Some(x) = self.p.adts.get(&owner)
         {
             let me = Ty::adt(owner, &g.params.iter().enumerate().map(|(i, p)| Ty::param(i as u32, p.name)).collect::<Vec<_>>());
-            let param = |name: Symbol, ty: Ty| Param { name, mode: Mode::Read, ty, default: None, silent: Span::NONE };
+            let param = |name: Symbol, ty: Ty| Param { name, mode: Mode::Read, ty, default: None, silent: [Span::NONE; 2] };
             let params = [param(sym::SELF_VALUE, me)].into_iter().chain(x.variants[0].fields.iter().map(|f| param(f.name, f.ty))).collect();
             return Head::Fn(FnSig { generics: g.clone(), params, ret: Ty::BOOL, flavor: FnFlavor::Ghost, has_body: false, has_contracts: true, ..plain_sig() }, None);
         }
@@ -467,7 +467,7 @@ impl Cx<'_> {
                 let d = Diag::error("E0254", n.span, format!("a field names no source: `{}` is no value here", n.sym));
                 diags.push(d.note("`from ()` says that the field holds only what is written in the program; what else a field may look at, the types of the functions say that make the value"));
             }
-            out.push(Field { name: f.name.sym, ty, lasting: !f.from.is_empty(), default, span: f.name.span, silent: if f.from.is_empty() { crate::from::end_of_silent_callback(a, f.ty) } else { Span::NONE } });
+            out.push(Field { name: f.name.sym, ty, lasting: !f.from.is_empty(), default, span: f.name.span, silent: if f.from.is_empty() { crate::from::ends_of_silent_callback(a, f.ty) } else { [Span::NONE; 2] } });
         }
         out
     }
@@ -646,7 +646,7 @@ impl Cx<'_> {
                 implicit.push(GenericParam { name: p.name.sym, kind: GenericKind::Implicit(ty), at: Written(p.name.span), is_named: false });
                 ty = Ty::param(at, p.name.sym);
             }
-            params.push(Param { name: p.name.sym, mode: mode(p.mode), ty, default: self.thunks.get(&(src.ast, p.default)).copied(), silent: if p.from.is_empty() { crate::from::end_of_silent_callback(a, p.ty) } else { Span::NONE } });
+            params.push(Param { name: p.name.sym, mode: mode(p.mode), ty, default: self.thunks.get(&(src.ast, p.default)).copied(), silent: if p.from.is_empty() { crate::from::ends_of_silent_callback(a, p.ty) } else { [Span::NONE; 2] } });
         }
         g.params.extend(implicit);
         let env = TyEnv { scope: src.scope, generics: &g, self_ty, assoc: self.own_assoc(d) };

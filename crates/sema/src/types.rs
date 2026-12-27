@@ -117,7 +117,7 @@ impl Cx<'_> {
                 self.lang_adt(self.lang.option, "Option", &[e], span, s.diags)
             }
             A::Mut(e) => Ty::mut_ref(self.inner_ty(a, env, e, s, depth).lent_behind()),
-            A::Fn { kind, params, ret, from, needs, fails, like } => {
+            A::Fn { kind, params, ret, from, needs, fails, fails_from, like } => {
                 let ps: Vec<(Mode, Ty)> = a.fn_ty_params[params].iter().map(|p| (mode(p.mode), self.handed_ty(a, env, p.ty, s, depth))).collect();
                 let ret = if ret.is_some() { self.callback_result(a, env, ret, s, depth) } else { Ty::UNIT };
                 let mut handed = vec![];
@@ -147,7 +147,7 @@ impl Cx<'_> {
                 };
                 let stated: Vec<Stated> = a.fn_ty_params[params].iter().zip(&ps).zip(0..).map(|((p, q), into)| crate::from::stated(self, &env.generics.bounds, into, p.name.sym, *q, p.from)).collect();
                 let known = s.diags.len();
-                let from = crate::from::clauses(a, &stated, [from, dream_base::List::EMPTY], false, false, s.diags);
+                let from = crate::from::clauses(a, &stated, [from, fails_from], false, false, s.diags);
                 s.diags[known..].iter_mut().for_each(|d| d.notes.push("in a type `fn(..)`, `from` speaks of the parameters of that type; brackets around it end that: `(fn() -> str) from text`".to_string()));
                 let like = match like {
                     Some(p) => match self.function_named(a, env, p, "after `like` stands the function whose `requires` and `ensures` hold for every function with an address of this type", s.diags) {

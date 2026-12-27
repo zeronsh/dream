@@ -416,7 +416,7 @@ impl<'a> Fcx<'a> {
         let ty = Ty::func_from(FnKind::Many, &ps, sig.ret.subst(&inst), &[], &sig.fails, &self.origins_of_a_value(sig));
         self.push(ExprKind::FnItem(d, intern_tys(&inst)), ty, span)
     }
-    fn origins_of_a_value(&self, sig: &FnSig) -> Vec<Origin> {
+    pub fn origins_of_a_value(&self, sig: &FnSig) -> Vec<Origin> {
         let all = sig.params.iter().enumerate().take(Origin::MOST).filter(|(_, q)| q.mode != Mode::Move).fold(0, |a, (i, _)| a | 1u32 << i);
         let may_borrow = |t: &Ty| !crate::owned::is_owned_in(&self.cx.p, &sig.generics.bounds, *t);
         let mut from = Origin::in_types(&sig.from);

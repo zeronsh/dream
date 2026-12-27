@@ -172,11 +172,16 @@ impl Fcx<'_> {
         if !self.fits_its_model(wanted, span) {
             return Some(self.error(span));
         }
-        let stated = Origin::in_types(&sig.from);
+        let mut stated = Origin::in_types(&sig.from);
+        if Origin::of(wanted.from, Origin::ERROR).is_some() {
+            stated.extend(self.origins_of_a_value(sig).into_iter().filter(|o| o.into == Origin::ERROR));
+        }
         let told = if wanted.from.is_empty() || Origin::covers(wanted.from, &stated, ps.len()) { wanted.from } else { &stated[..] };
         let made = Ty::func_like(FnKind::Address, &ps, sig.ret.subst(&inst), &[], &fails, told, wanted.like);
         if !self.s.infer.unify(want, made) {
+            let known = self.diags.len();
             self.mismatch(span, want, made);
+            self.lead_to_its_silent_signature(d, wanted, &stated, known);
             return Some(self.error(span));
         }
         if wanted.from.is_empty() && sig.from.iter().any(|o| !o.is_given_back()) {
@@ -186,5 +191,19 @@ impl Fcx<'_> {
             self.diags.push(Diag::error("E0308", span, format!("the `from` of `{name}` is missing in the type of the address")).note(format!("{}, and callers only know what the type says: write it as `{whole}`", if stores { "it stores views in what it is given" } else { "it asks for texts and lists that are written in the program" })).label(def_span(self.cx, d), "defined here"));
         }
         Some(self.push(ExprKind::FnItem(d, intern_tys(&inst)), want, span))
+    }
+    fn lead_to_its_silent_signature(&mut self, d: DefId, wanted: &FnTy, stated: &[Origin], known: usize) {
+        let (ast::ItemKind::Fn(f), [_], true) = (self.cx.item(d).kind, &self.diags[known..], self.cx.package_of(d) == self.cx.package_of(self.owner)) else { return };
+        let a = self.cx.ast(d);
+        let ends = [(Origin::RESULT, "result", Some(f.ret).filter(|r| r.is_some() && f.from.is_empty())), (Origin::ERROR, "error", a.ty_lists[f.fails].last().copied().filter(|_| f.fails_from.is_empty()))];
+        for (into, what, end) in ends {
+            if let (Some(0), Some(end)) = (Origin::of(wanted.from, into), end)
+                && Origin::of(stated, into) != Some(0)
+            {
+                let e = self.diags.pop().unwrap();
+                let e = e.note(format!("the signature of `{}` does not say where its {what} comes from, so it counts as a view of what `{0}` is handed; if it never is one, it can say so: `from ()` after its type", self.cx.name(d)));
+                self.diags.push(e.insert_after(a.tys[end].span, " from ()"));
+            }
+        }
     }
 }

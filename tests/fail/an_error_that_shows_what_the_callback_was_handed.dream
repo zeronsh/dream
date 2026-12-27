@@ -1,0 +1,71 @@
+use std.alloc.Heap
+
+struct P { t: String }
+struct Bad { m: str }
+
+struct Kept { check: move fn(P) -> u32 fails Bad from () }
+
+trait Checks { fn check(self, f: fn(P) -> u32 fails Bad from ()) -> u32 fails Bad needs Alloc }
+
+struct One {}
+
+impl Checks for One {
+    fn check(self, f: fn(P) -> u32 fails Bad) -> u32 fails Bad needs Alloc { f(P { t: "abc".to_string() })? }
+}
+
+fn d(g: fn(P) -> str, t: P) -> str from g { g(t) }
+
+fn checked(g: fn(P) -> u32 fails Bad, t: P) -> u32 fails Bad from g { g(t)? }
+
+fn own(g: fn(P) -> u32 fails Bad from ()) -> u32 fails Bad needs Alloc {
+    let p = P { t: "abcdef".to_string() }
+    g(p)?
+}
+
+fn own_silent(g: fn(P) -> u32 fails Bad) -> u32 fails Bad needs Alloc {
+    let p = P { t: "abcdef".to_string() }
+    g(p)?
+}
+
+fn told(g: fn(p: P) -> u32 fails Bad from p) -> u32 fails Bad needs Alloc {
+    let p = P { t: "abcdef".to_string() }
+    g(p)?
+}
+
+fn addressed(g: static fn(P) -> u32 fails Bad from ()) -> u32 fails Bad needs Alloc {
+    let p = P { t: "abcdef".to_string() }
+    g(p)?
+}
+
+fn shows(p: P) -> u32 fails Bad { if p.t.len > 2 { fail Bad { m: p.t } }; 1 }
+
+fn shows_it(p: P) -> u32 fails Bad from p { if p.t.len > 2 { fail Bad { m: p.t } }; 1 }
+
+fn hands_on(g: fn(P) -> u32 fails Bad) -> u32 fails Bad needs Alloc { own(g)? }
+
+fn work() -> u32 fails Bad needs Alloc {
+    let k = Kept { check: move |q| { if q.t.len > 2 { fail Bad { m: q.t } }; 1 } }
+    own(|q| { if q.t.len > 2 { fail Bad { m: q.t } }; 1 })? + own(shows)? + own(shows_it)? + own(|q| shows(q)?)?
+}
+
+fn typed(y: str) -> u32 fails Bad needs Alloc {
+    let c: move fn(P) -> u32 fails Bad from () = move |q| { if q.t.len > 2 { fail Bad { m: q.t } }; 1 }
+    own(c)?
+}
+
+fn typed_silent(y: str) -> u32 fails Bad needs Alloc {
+    let s: move fn(P) -> u32 fails Bad = move |q| { if q.t.len > 2 { fail Bad { m: y } }; 1 }
+    let k = Kept { check: move s }
+    1
+}
+
+fn typed_from(y: str) -> u32 fails Bad needs Alloc {
+    let s: move fn(q: P) -> u32 fails Bad from q = move |q| { if q.t.len > 2 { fail Bad { m: q.t } }; 1 }
+    own(|q| s(q)?)? + own_silent(s)?
+}
+
+fn main() needs Alloc, Out {
+    provide Alloc = Heap {}
+    match try addressed(shows) { Ok(n) => Out.println("{n}"), Err(e) => Out.println(e.m) }
+    match try addressed(shows_it) { Ok(n) => Out.println("{n}"), Err(e) => Out.println(e.m) }
+}
