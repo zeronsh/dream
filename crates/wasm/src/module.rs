@@ -33,6 +33,8 @@ const EDGE_OF_TEXTS: u64 = 65536;
 const TEXT_WORDS: [(u32, u64); 5] = [(1, 0), (6, ROOM_FOR_TEXTS), (11, 0), (12, ROOM_FOR_TEXTS), (2, 2 * ROOM_FOR_TEXTS - EDGE_OF_TEXTS)];
 const OUTPUT_WORDS: [u32; 2] = [217, 224];
 const ROOM_FOR_OUTPUT: u64 = 1 << 16;
+const FREE_WORD: u32 = 226;
+const STEP_OF_FREE: u64 = 4096;
 const LONGEST_GAP: usize = 8;
 const FEWEST_TRAPS_WITH_ONE_END: usize = 16;
 const LINE_BITS: u32 = 20;
@@ -364,11 +366,17 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
             data.write(places.thread + word * 4, &floor.to_le_bytes());
         }
     }
+    let mut free = None;
     if uses_thread && has_std {
         let output = end.next_multiple_of(16);
         OUTPUT_WORDS.iter().for_each(|w| data.write(places.thread + w * 4, &(output as u32).to_le_bytes()));
         let texts = (output + ROOM_FOR_OUTPUT).next_multiple_of(ROOM_FOR_TEXTS);
         TEXT_WORDS.iter().for_each(|(w, at)| data.write(places.thread + w * 4, &((texts + at) as u32).to_le_bytes()));
+        let first = (output + ROOM_FOR_OUTPUT).next_multiple_of(STEP_OF_FREE);
+        if first < texts {
+            data.write(places.thread + FREE_WORD * 4, &(first as u32).to_le_bytes());
+            free = Some((first as u32, (texts - first) as u32));
+        }
         end = texts + 2 * ROOM_FOR_TEXTS;
         if end > u32::MAX as u64 {
             return Err("the static data does not fit into 4 GB".into());
@@ -488,7 +496,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
     }
     whole.section(10, &s);
     let code_start = whole.0.len() - s.0.len();
-    segments(&data, &mut whole);
+    segments(&data, free, &mut whole);
     if options.names {
         let mut list: Vec<(u32, String)> = places.functions.iter().map(|(f, k)| (*k, name_of(m, *f))).collect();
         list.sort_unstable();
@@ -618,7 +626,7 @@ fn records(sources: &SourceMap, mut spans: Vec<(Span, TrapCode)>, data: &mut Dat
     }
 }
 
-fn segments(data: &Data, whole: &mut Bytes) {
+fn segments(data: &Data, free: Option<(u32, u32)>, whole: &mut Bytes) {
     let mut list: Vec<(usize, usize)> = vec![];
     let mut k = 0;
     while k < data.bytes.len() {
@@ -636,18 +644,21 @@ fn segments(data: &Data, whole: &mut Bytes) {
     if list.is_empty() {
         return;
     }
+    let of_free = free.map(|(at, bytes)| (at + 4, [bytes, at].map(u32::to_le_bytes)));
     const MOST_SEGMENTS: usize = 50_000;
     if list.len() > MOST_SEGMENTS {
         list = vec![(list[0].0, list[list.len() - 1].1)];
     }
     let mut s = Bytes::default();
-    s.u32(list.len() as u32);
-    for (from, to) in list {
+    let parts = list.into_iter().map(|(from, to)| (data.base + from as u32, &data.bytes[from..to]));
+    let parts: Vec<(u32, &[u8])> = parts.chain(of_free.iter().map(|(at, words)| (*at, words.as_flattened()))).collect();
+    s.u32(parts.len() as u32);
+    for (at, bytes) in parts {
         s.byte(0);
-        s.constant((data.base + from as u32) as i32);
+        s.constant(at as i32);
         s.byte(0x0b);
-        s.u32((to - from) as u32);
-        s.0.extend_from_slice(&data.bytes[from..to]);
+        s.u32(bytes.len() as u32);
+        s.0.extend_from_slice(bytes);
     }
     whole.section(11, &s);
 }

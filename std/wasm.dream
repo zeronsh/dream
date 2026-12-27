@@ -9,6 +9,10 @@ use std.traits.{max, min}
 const PAGE: usize = 65536
 const MOST_PAGES: usize = 65535
 const STEP: usize = 4096
+const HEADER: usize = 64
+@internal
+pub const USED_WORD: usize = 2
+
 const NONE_LEFT: isize = -12
 const NOT_OFFERED: isize = -38
 const INVALID: isize = -22
@@ -164,7 +168,7 @@ fn enlarge(bytes: usize) -> bool {
     let here = memory_size()
     let needed = (bytes + PAGE - 1) / PAGE
     if here + needed > MOST_PAGES { return false }
-    var pages = max(needed, min(here / 8, (MOST_PAGES - here) / 2))
+    var pages = max(needed, min(here / 16, (MOST_PAGES - here) / 2))
     var at = memory_grow(pages)
     if has_failed(at) && pages > needed {
         pages = needed
@@ -175,11 +179,12 @@ fn enlarge(bytes: usize) -> bool {
     true
 }
 
-fn cut_from(link: ptr<usize>, size: usize, wipes: bool) -> usize {
+fn cut_from(link: ptr<usize>, size: usize, wiped: usize) -> usize {
     let at = link.load()
     let run = run_at(at).load()
-    run_at(at).store(Run { next: 0, bytes: 0, clean: 0 })
-    if wipes && run.clean > at { ptr_set(int_to_ptr<u8>(at), 0, min(size, run.clean - at)) }
+    let was_used = run.clean > at
+    if was_used { ptr_set(int_to_ptr<u8>(at), 0, min(min(size, wiped), run.clean - at)) }
+    run_at(at).store(Run { next: 0, bytes: 0, clean: (was_used && wiped == HEADER) as usize })
     if run.bytes == size {
         link.store(run.next)
     } else {
@@ -194,17 +199,19 @@ fn cut_from(link: ptr<usize>, size: usize, wipes: bool) -> usize {
     at
 }
 
-fn take(size: usize, wipes: bool) -> usize {
-    var link = first_run()
-    while link.load() != 0 {
-        if run_at(link.load()).peek().bytes >= size { return cut_from(link, size, wipes) }
-        link = int_to_ptr<usize>(link.load())
+fn run_for(size: usize) -> ptr<usize> {
+    loop {
+        var link = first_run()
+        while link.load() != 0 {
+            if run_at(link.load()).peek().bytes >= size { return link }
+            link = int_to_ptr<usize>(link.load())
+        }
+        if !enlarge(size) { return int_to_ptr<usize>(0) }
     }
-    0
 }
 
 @internal
-pub fn map(bytes: usize, wipes: bool) -> isize
+pub fn map(bytes: usize, wiped: usize) -> isize
     ensures result < 0 && result > -4096 ||
         aligned_to(result as usize, 4096) &&
             result != 0 &&
@@ -213,10 +220,9 @@ pub fn map(bytes: usize, wipes: bool) -> isize
 {
     if bytes > isize.MAX as usize { return NONE_LEFT }
     let size = rounded(max(bytes, 1))
-    let at = take(size, wipes)
-    if at != 0 { return at as isize }
-    if !enlarge(size) { return NONE_LEFT }
-    take(size, wipes) as isize
+    let link = run_for(size)
+    if link.address() == 0 { return NONE_LEFT }
+    cut_from(link, size, wiped) as isize
 }
 
 @internal
@@ -231,7 +237,7 @@ fn grow_in_place(at: usize, more: usize) -> bool {
     while link.load() != 0 && link.load() < at { link = int_to_ptr<usize>(link.load()) }
     let has = if link.load() == at { run_at(at).peek().bytes } else { 0 }
     if has >= more {
-        cut_from(link, more, false)
+        cut_from(link, more, 0)
         return true
     }
     !on_bare() &&
@@ -239,7 +245,7 @@ fn grow_in_place(at: usize, more: usize) -> bool {
         enlarge(more - has) &&
         link.load() == at &&
         run_at(at).peek().bytes >= more &&
-        cut_from(link, more, false) == at
+        cut_from(link, more, 0) == at
 }
 
 @internal
@@ -254,7 +260,7 @@ pub fn move_mapping(at: usize, old: usize, new: usize) -> isize
     let (had, wanted) = (rounded(old), rounded(new))
     if wanted < had { unmap(at + wanted, had - wanted) }
     if wanted <= had || grow_in_place(at + had, wanted - had) { return at as isize }
-    let fresh = map(new, false)
+    let fresh = map(new, 0)
     if fresh == NONE_LEFT { return fresh }
     int_to_ptr<u8>(fresh as usize).copy_from(int_to_ptr<u8>(at), old)
     unmap(at, old)
@@ -757,7 +763,7 @@ pub fn needed(bytes: usize) -> usize
     ensures aligned_to(result, 4096) && result != 0
     ensures mine(int_to_ptr<u8>(result), bytes) && ready(int_to_ptr<u8>(result), bytes)
 {
-    let at = map(bytes, true)
+    let at = map(bytes, usize.MAX)
     if at < 0 && at > -4096 { out_of_memory(bytes) }
     at as usize
 }

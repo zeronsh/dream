@@ -8,7 +8,7 @@ error[E0103]: `answer` asks the system itself
 error[E0103]: `map` asks the system itself
  --> tests/fail/on_wasm32-web/inside_of_std.dream:5:18
   |
-5 |     let _ = wasm.map(64, true)
+5 |     let _ = wasm.map(64, 64)
   |                  ^^^
   = only a module that begins with the line `@trusted` may use it
 

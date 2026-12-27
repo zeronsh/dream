@@ -1,3 +1,4 @@
+use std.wasm
 use std.host.gives_memory
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put,
@@ -695,10 +696,16 @@ fn chunk_size_for(size: usize) -> usize
 fn dedicated_size_for(size: usize) -> usize
     ensures aligned<usize>(result) && result >= size
 {
-    if size <= LARGEST_KEPT || on_windows() && size <= LARGEST_IN_CACHE {
+    if !on_wasm() && (size <= LARGEST_KEPT || on_windows() && size <= LARGEST_IN_CACHE) {
         return size.next_power_of_two()
     }
-    let unit = if size % LARGE_PAGE > MOSTLY_USED { LARGE_PAGE } else { FIRST_CHUNK }
+    let unit = if on_wasm() {
+        PAGE
+    } else if size % LARGE_PAGE > MOSTLY_USED {
+        LARGE_PAGE
+    } else {
+        FIRST_CHUNK
+    }
     (size +% (unit - 1)) & ~(unit - 1)
 }
 
@@ -712,7 +719,14 @@ fn chunk_size_to_grow(needed: usize) -> usize
     if needed < LARGEST_WITH_ROOM && is_only_reserved() {
         return chunk_size_for(min(needed * 4, LARGEST_WITH_ROOM))
     }
-    chunk_size_for(needed)
+    long_size_for(needed)
+}
+
+fn long_size_for(needed: usize) -> usize
+    ensures aligned<usize>(result) &&
+        (needed > 2 * LARGEST || result >= needed && result >= FIRST_CHUNK)
+{
+    if on_wasm() { max(dedicated_size_for(needed), FIRST_CHUNK) } else { chunk_size_for(needed) }
 }
 
 fn cache_slot(bytes: usize) -> usize {
@@ -1249,27 +1263,35 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
     ensures aligned_to(result.0, CHUNK_HEADER) && result.1 >= bytes
     ensures result.0 != 0 && mine(int_to_ptr<u8>(result.0), result.1)
 {
-    if !keeps_chunks() {
+    if on_wasm() {
+        let at = wasm.map(bytes, CHUNK_HEADER)
+        if sys.failed(at) { out_of_memory(bytes) }
         note(bytes, 0)
-        return (
-            if has_small_pages(bytes, used) { map_plain(bytes) } else { map_memory(bytes) },
-            bytes
-        )
+        let word = int_to_ptr<usize>(head_of(at as usize).at).add(wasm.USED_WORD)
+        if word.load() != 0 {
+            word.store(0)
+            mark_used(at as usize)
+        }
+        return (at as usize, bytes)
     }
-    var (found, rested) = cache_here().take(bytes, wide)
-    let shared = cache_of_all()
-    if found.at == 0 && shared.at != 0 {
-        take_turn(shared.turn())
-        (found, rested) = shared.take(bytes, wide)
-        end_turn(shared.turn())
+    var had = 0usize
+    if keeps_chunks() {
+        var (found, rested) = cache_here().take(bytes, wide)
+        let shared = cache_of_all()
+        if found.at == 0 && shared.at != 0 {
+            take_turn(shared.turn())
+            (found, rested) = shared.take(bytes, wide)
+            end_turn(shared.turn())
+        }
+        if found.at != 0 {
+            if !rested && found.bytes >= bytes { return (found.taken(), found.bytes) }
+            let (chunk, all) = fitted(found, bytes)
+            if chunk != 0 { return (chunk, all) }
+        }
+        had = found.bytes
     }
-    if found.at != 0 {
-        if !rested && found.bytes >= bytes { return (found.taken(), found.bytes) }
-        let (chunk, all) = fitted(found, bytes)
-        if chunk != 0 { return (chunk, all) }
-    }
-    note(bytes, found.bytes)
-    (if has_small_pages(bytes, used) { map_plain(bytes) } else { map_memory(bytes) }, bytes)
+    note(bytes, had)
+    (map_for(bytes, used), bytes)
 }
 
 @inline
@@ -1281,6 +1303,24 @@ fn use_of_a_first_chunk(wanted: usize, needed: usize) -> usize {
 fn has_small_pages(bytes: usize, used: usize) -> bool {
     let last = used % LARGE_PAGE
     bytes <= LARGEST_KEPT && last > SMALL_PAGE && last < MOSTLY_USED
+}
+
+@cold
+@noinline
+fn map_for(bytes: usize, used: usize) -> usize
+    ensures aligned_to(result, CHUNK_HEADER)
+    ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
+{
+    if has_small_pages(bytes, used) { return map_plain(bytes) }
+    let last = used % LARGE_PAGE
+    if for_size() || !is_only_reserved() || on_bsd() || last == 0 || last > ALONE {
+        return map_memory(bytes)
+    }
+    let room = map_memory(bytes + LARGE_PAGE)
+    let skipped = (LARGE_PAGE - 1 - (room +% used) % LARGE_PAGE) & ~(PAGE - 1)
+    unmap_memory(room, skipped)
+    unmap_memory(room + skipped + bytes, LARGE_PAGE - skipped)
+    room + skipped
 }
 
 fn can_rest(bytes: usize) -> bool {
@@ -1326,6 +1366,10 @@ fn lay_to_rest(chunk: usize, bytes: usize)
     requires chunk != 0 && mine(int_to_ptr<u8>(chunk), bytes) && aligned_to(chunk, CHUNK_HEADER)
 {
     if watch_table().address() != 0 { forget(chunk, bytes) }
+    if on_wasm() {
+        note(0, bytes)
+        return unmap_memory(chunk, bytes)
+    }
     share_chunk(chunk, bytes, false)
 }
 
@@ -1458,6 +1502,10 @@ fn give_chunk(chunk: usize, bytes: usize)
     requires aligned_to(chunk, CHUNK_HEADER)
 {
     if watch_table().address() != 0 { forget(chunk, bytes) }
+    if on_wasm() {
+        note(0, bytes)
+        return unmap_memory(chunk, bytes)
+    }
     if cache_slot(bytes) >= CACHED_CLASSES || !bytes.is_power_of_two() {
         return lay_to_rest(chunk, bytes)
     }
@@ -2409,6 +2457,9 @@ pub struct Heap {
     left_until_gathered: usize = 524288
 }
 
+@inline
+fn most_in_field() -> usize { if on_wasm() { 262144 } else { LARGEST_IN_FIELD } }
+
 struct Field {
     next: usize
     previous: usize
@@ -2507,16 +2558,20 @@ fn find_pages(field: usize, count: usize) -> (usize, usize) {
 impl Fields {
     fn take_to_grow(mut self, size: usize) -> ptr<u8> {
         if self.bytes == 0 && is_only_reserved() && self.outgrown == 0 {
-            let field = self.add((size +% LINE +% PAGE - 1) / PAGE, false)
+            let field = self.add((size +% LINE +% PAGE - 1) / PAGE, false, true)
             if self.by_turns != 0 || self.outgrown != 0 { self.end(field) }
         }
-        let p = self.take(size, is_only_reserved() && self.by_turns != 0 && self.taken < MOST_APART)
+        let p = self.take(
+            size,
+            is_only_reserved() && self.by_turns != 0 && self.taken < MOST_APART,
+            true
+        )
         self.grown = header_of(p).at
         p
     }
     @cold
     @noinline
-    fn take(mut self, size: usize, apart: bool) -> ptr<u8> {
+    fn take(mut self, size: usize, apart: bool, grows: bool) -> ptr<u8> {
         let count = (size +% LINE +% PAGE - 1) / PAGE
         let room = if apart { min(count *% TIMES_ROOM, MOST_ROOM) } else { 0 }
         var (field, at) = self.find(count +% room)
@@ -2530,7 +2585,8 @@ impl Fields {
                 } else {
                     count
                 },
-                apart || is_roomy
+                apart || is_roomy,
+                grows
             )
             at = 1
         } else if at != 1 {
@@ -2627,13 +2683,19 @@ impl Fields {
     }
     @cold
     @noinline
-    fn add(mut self, count: usize, apart: bool) -> usize {
+    fn add(mut self, count: usize, apart: bool, grows: bool) -> usize {
         var wanted = if is_only_reserved() { LEAST_FIELD } else { FIRST_CHUNK }
         for _ in 0..6
             invariant wanted >= FIRST_CHUNK && wanted <= LARGEST_FIELD
         {
-            if wanted > count *% PAGE && wanted > self.bytes / 2 { break }
+            if wanted > count *% PAGE && wanted > self.bytes / if on_wasm() { 8 } else { 2 } {
+                break
+            }
             wanted = min(wanted *% 2, LARGEST_FIELD)
+        }
+        if on_wasm() && !grows {
+            let times = max(self.bytes / 8 / max(count *% PAGE, PAGE), 1)
+            wanted = max(min(times *% count +% 1, LARGEST_FIELD / PAGE) *% PAGE, FIRST_CHUNK)
         }
         let is_wide = !apart && wanted >= LARGE_PAGE && self.fills_its_pages()
         let (chunk, bytes) = take_chunk(wanted, if is_wide { wanted } else { FIRST_CHUNK }, false)
@@ -2711,7 +2773,7 @@ impl Fields {
         let (from, to) = (at +% had, at +% count)
         let f = place_at<Field>(field).peek()
         let pages = f.whole.bytes / PAGE
-        if new > LARGEST_IN_FIELD { return false }
+        if new > most_in_field() { return false }
         if to > pages {
             if f.free +% had +% 1 == pages && is_only_reserved() {
                 self.outgrown = min(max(self.outgrown, count), LONGEST_IN_FIELD)
@@ -3054,12 +3116,12 @@ impl Heap {
     fn take_large(mut self, size: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
     {
-        if !for_size() && size <= LARGEST_IN_FIELD && align <= LINE {
-            return self.fields.take(size, false)
+        if !for_size() && size <= most_in_field() && align <= LINE {
+            return self.fields.take(size, false, false)
         }
         if size > LARGEST || align > 4096 { out_of_memory(size) }
         let needed = size + max(align, FARTHEST)
-        self.take_long(chunk_size_for(needed), needed, align)
+        self.take_long(long_size_for(needed), needed, align)
     }
     @inline
     fn take_longer(mut self, class: usize, size: usize, align: usize) -> ptr<u8>
@@ -3077,7 +3139,7 @@ impl Heap {
     fn take_to_grow(mut self, size: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
     {
-        if !for_size() && size <= LARGEST_IN_FIELD && align <= LINE {
+        if !for_size() && size <= most_in_field() && align <= LINE {
             return self.fields.take_to_grow(size)
         }
         if size > LARGEST || align > 4096 { out_of_memory(size) }
@@ -3561,6 +3623,7 @@ fn all_kept() -> usize {
 }
 
 test "what a thread keeps after a peak is bounded, what it needs again and again stays" {
+    if on_wasm() { return }
     empty_cache()
     for round in 0..4usize {
         {
@@ -3584,6 +3647,7 @@ test "what a thread keeps after a peak is bounded, what it needs again and again
 }
 
 test "a thread forgets the peaks that it had to serve long ago" {
+    if on_wasm() { return }
     empty_cache()
     for _ in 0..4 {
         provide Alloc = Arena(1.kib)
@@ -3599,6 +3663,7 @@ test "a thread forgets the peaks that it had to serve long ago" {
 }
 
 test "large blocks go back to the system when they were wanted only once" {
+    if on_wasm() { return }
     empty_cache()
     {
         provide Alloc = Heap {}
@@ -3620,6 +3685,7 @@ test "large blocks go back to the system when they were wanted only once" {
 }
 
 test "an arena takes a longer chunk as it is" {
+    if on_wasm() { return }
     empty_cache()
     for size in [1.mib, 64.mib] {
         give_chunk(map_memory(size), size)
@@ -3639,6 +3705,7 @@ fn at_rest() -> (usize, usize) {
 }
 
 test "the last large block that was given back serves the next one, whatever its size" {
+    if on_wasm() { return }
     empty_cache()
     var last = 0usize
     for size in [20.mib, 20.mib, 20.mib, 9.mib, 9.mib, 33.mib, 33.mib, 33.mib] {
@@ -3828,6 +3895,7 @@ test "blocks of 32 KB to 1 MB share fields and never overlap" {
 }
 
 test "what an arena gave back waits for the next one, not for a list that needs less" {
+    if on_wasm() { return }
     empty_cache()
     let (chunk, bytes) = take_chunk(8.mib, 8.mib, false)
     cache_or_new().put(chunk, bytes)
@@ -3969,6 +4037,109 @@ test "pages of blocks that are not filled stay with the system" {
         blocks.free()
     }
     h.change(|mut h| h.release())
+}
+
+fn pages_of(from: usize, bytes: usize) -> usize {
+    if on_wasm() { return bytes / PAGE }
+    var sum = 0usize
+    for at in (from..from + bytes).step_by(4.mib) {
+        sum += sys.pages_there(at, min(from + bytes - at, 4.mib))
+    }
+    sum
+}
+
+fn pages_written(h: ptr<Heap>) -> usize
+    requires ready(h, 1)
+{
+    var sum = 0usize
+    for row in 0..FIELD_ROWS {
+        var field = h.peek().fields.rows[row]
+        while field != 0 {
+            sum += pages_of(field, place_at<Field>(field).peek().whole.bytes)
+            field = place_at<Field>(field).peek().next
+        }
+    }
+    var chunk = h.peek().large
+    while chunk.at != 0 {
+        sum += pages_of(chunk.at, chunk.bytes())
+        chunk = addr_of(int_to_ptr<LargeHeader>(chunk.at).place().next).load()
+    }
+    sum
+}
+
+test "on wasm what was given back is joined and serves what comes next, whatever its size" {
+    if !on_wasm() { return }
+    var chunks = [0usize; 24]
+    for i in 0..24 { chunks[i] = take_chunk(1.mib, 1.mib, false).0 }
+    let taken = wasm.memory().1
+    for i in 0..24 { give_large(chunks[i * 7 % 24], 1.mib) }
+    for size in [65536usize, 81920, 1.mib, 3.mib + 4096, 7.mib, 24.mib] {
+        let count = min(24.mib / size, 24)
+        for turn in 0..3usize {
+            for i in 0..count {
+                chunks[i] = take_chunk(size, size, false).0
+                expect int_to_ptr<usize>(chunks[i]).load() == 0
+                ptr_set(int_to_ptr<u8>(chunks[i]), 9, size)
+            }
+            for i in 0..count {
+                give_large(chunks[if turn == 1 { count - 1 - i } else { i }], size)
+            }
+        }
+        expect wasm.memory().1 == taken
+    }
+}
+
+test "blocks of a natural size take little more memory than themselves" {
+    if on_windows() || on_bsd() || on_bare() || gives_memory() { return }
+    for (size, count) in [
+        (65536usize, 512usize),
+        (262144, 100),
+        (1048576, 32),
+        (2097152, 16),
+        (4194304, 8)
+    ] {
+        if !on_wasm() && (size == 1048576 || for_size()) { continue }
+        empty_cache()
+        var heap = Heap {}
+        let h = addr_of_mut(mut heap)
+        {
+            provide Alloc = in_heap(h.address())
+            var blocks: Vec<ptr<u8>> = []
+            for _ in 0..count {
+                let p = Alloc.alloc(size, 8)
+                ptr_set(p, 7, size)
+                blocks.push(p)
+            }
+            let taken = pages_written(h) * PAGE
+            expect taken <= size * count + size * count / 5
+            for p in blocks { Alloc.free(p, size, 8) }
+            blocks.free()
+        }
+        h.change(|mut h| h.release())
+    }
+}
+
+test "only what is beyond the last whole large page of a block lies on small ones" {
+    if for_size() || !is_only_reserved() || on_bsd() { return }
+    for (bytes, used, is_moved) in [
+        (4.mib, 2.mib + 1024, true),
+        (8.mib, 6.mib + 262144, true),
+        (8.mib, 4.mib + 65536, true),
+        (8.mib, 5.mib + 1024, false),
+        (4.mib, 3.mib + 1024, false),
+        (4.mib, 2.mib, false),
+        (4.mib, 4.mib - 4096, false),
+        (4.mib + 65536, 4.mib + 1024, true),
+        (1.mib, 65600, false)
+    ] {
+        for _ in 0..3 {
+            let at = map_for(bytes, used)
+            expect at % PAGE == 0
+            if is_moved { expect (at + used) % LARGE_PAGE >= LARGE_PAGE - PAGE }
+            ptr_set(int_to_ptr<u8>(at), 7, bytes)
+            unmap_memory(at, bytes)
+        }
+    }
 }
 
 test "fixed buffers do not touch the system" {
@@ -4188,6 +4359,7 @@ fn exercise_large_zeroed()
 }
 
 test "a large block rests until memory of another size comes from the system" {
+    if on_wasm() { return }
     empty_cache()
     for _ in 0..3 {
         provide Alloc = Arena(1.kib)

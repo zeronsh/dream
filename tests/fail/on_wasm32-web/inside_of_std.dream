@@ -2,5 +2,5 @@ use std.wasm
 
 fn main() {
     wasm.answer(3, 4)
-    let _ = wasm.map(64, true)
+    let _ = wasm.map(64, 64)
 }

@@ -1,8 +1,8 @@
 use std.intrinsics.{
     addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, for_size, foreign,
-    in_library, int_to_ptr, on_android, on_arm, on_bare, on_bsd, on_freebsd, on_ios, on_libc, on_macos,
-    on_riscv, on_wasm, on_web, on_windows, on_x64, own_place, ptr_set, publish, size_of, slice_ptr,
-    switch_stack, syscall, thread_ptr
+    in_library, int_to_ptr, on_android, on_arm, on_bare, on_bsd, on_freebsd, on_ios, on_libc,
+    on_macos, on_riscv, on_wasm, on_web, on_windows, on_x64, own_place, ptr_set, publish, size_of,
+    slice_ptr, switch_stack, syscall, thread_ptr
 }
 use std.bare
 use std.freebsd
@@ -477,7 +477,7 @@ pub fn map_private(bytes: usize) -> isize
             mine(int_to_ptr<u8>(result as usize), bytes) &&
             ready(int_to_ptr<u8>(result as usize), bytes)
 {
-    if on_wasm() || on_bare() { return wasm.map(bytes, true) }
+    if on_wasm() || on_bare() { return wasm.map(bytes, usize.MAX) }
     if on_windows() { return windows.map_private(bytes) }
     map(bytes, READ_WRITE, 0x22, 0x1002, NO_FILE)
 }
@@ -490,7 +490,7 @@ pub fn map_shared(bytes: usize) -> isize
             mine(int_to_ptr<u8>(result as usize), bytes) &&
             ready(int_to_ptr<u8>(result as usize), bytes)
 {
-    if on_wasm() || on_bare() { return wasm.map(bytes, true) }
+    if on_wasm() || on_bare() { return wasm.map(bytes, usize.MAX) }
     if on_windows() { return windows.map_private(bytes) }
     map(bytes, READ_WRITE, 0x21, 0x1001, NO_FILE)
 }
@@ -500,7 +500,7 @@ pub fn share_file(bytes: usize, fd: usize) -> isize { map(bytes, READ_WRITE, 1, 
 
 @inline
 pub fn map_reserved(bytes: usize) -> isize {
-    if on_wasm() || on_bare() { return wasm.map(bytes, true) }
+    if on_wasm() || on_bare() { return wasm.map(bytes, usize.MAX) }
     if on_windows() { return windows.map_reserved(bytes) }
     const LARGE: usize = 1 << 30
     const LEFT_OUT_OF_CORES: usize = 0x2_0000
@@ -1028,7 +1028,9 @@ pub fn wipe(p: ptr<u8>, bytes: usize, from: usize, renewed: usize) -> usize
         var is_used = i == count
         if asks && i < count {
             let k = i % PAGES_AT_ONCE
-            if k == 0 { is_known = pages_in_use(at +% i *% page, min(count - i, PAGES_AT_ONCE), mut pages) }
+            if k == 0 {
+                is_known = pages_in_use(at +% i *% page, min(count - i, PAGES_AT_ONCE), mut pages)
+            }
             if !is_known || pages[k] & 1 != 0 {
                 sum +%= page
                 is_used = i < new || i >= old

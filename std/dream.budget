@@ -67,7 +67,7 @@ std.variables 15
 std.vdso 6
 std.vec 8
 std.wasi 51
-std.wasm 77
+std.wasm 76
 std.watch 18
 std.win32 6
 std.windows 535

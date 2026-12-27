@@ -917,7 +917,7 @@ fn enter_folder(path: usize) -> isize {
 
 @noinline
 fn map_file(bytes: usize, fd: usize) -> isize {
-    let at = map(bytes, true)
+    let at = map(bytes, usize.MAX)
     if at < 0 && at > -4096 { return at }
     var done = 0usize
     while done < bytes {
