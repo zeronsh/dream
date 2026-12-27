@@ -934,6 +934,25 @@ b3:
 }
 
 #[test]
+fn many_ways_out_of_blocks_in_each_other_stand_side_by_side() {
+    let (ways, asked) = (64u32, 127u32);
+    for seed in 0..2u32 {
+        let mut text = format!("func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.i32 v0 + 0 align 4\n  v2 = iconst.i32 {seed}\n  v3 = iconst.i32 1103515245\n  v4 = iconst.i32 12345\n  v5 = iconst.i32 0\n  v6 = iconst.i32 1073741824\n  v7 = xor v1, v2\n  jump b1(v7)\n");
+        let to = |k: u32, v: u32| if k > asked { format!("b{}(v{v})", 1000 + k * 37 % ways) } else { format!("b{k}(v{v})") };
+        for b in 1..=asked {
+            let v = 100 + 10 * b;
+            text += &format!("b{b}(v{v}: i32):\n  v{} = mul v{v}, v3\n  v{} = add v{}, v4\n  v{} = and v{}, v6\n  v{} = cmp.ne v{}, v5\n  br v{}, {}, {}\n", v + 1, v + 2, v + 1, v + 3, v + 2, v + 4, v + 3, v + 4, to(2 * b, v + 2), to(2 * b + 1, v + 2));
+        }
+        for k in 0..ways {
+            let v = 5000 + 10 * k;
+            text += &format!("b{}(v{v}: i32):\n  v{} = iconst.i32 {}\n  v{} = mul v{v}, v{}\n  v{} = xor v{}, v{}\n", 1000 + k, v + 1, 2 * k + 3, v + 2, v + 1, v + 3, v + 2, v + 1);
+            text += &if k + 1 == ways { format!("  v{} = zext.i64 v{}\n  ret v{}\n", v + 4, v + 3, v + 4) } else { format!("  jump b{}(v{})\n", 1001 + k, v + 3) };
+        }
+        agrees(&(text + "}\n"));
+    }
+}
+
+#[test]
 fn a_loop_with_many_ways_out_is_not_nested_in_itself() {
     agrees(
         "func @main(v0: ptr) -> i64 export {

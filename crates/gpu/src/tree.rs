@@ -119,6 +119,14 @@ impl Nesting for Writer<'_> {
 }
 
 pub fn tree(f: &Function, jumps: Jumps) -> Tree {
+    shaped(f, jumps, false)
+}
+
+pub fn tree_that_asks_ways_in_a_row(f: &Function, jumps: Jumps) -> Tree {
+    shaped(f, jumps, true)
+}
+
+fn shaped(f: &Function, jumps: Jumps, in_a_row: bool) -> Tree {
     let cfg = Cfg::compute(f);
     let loops = Loops::compute(f, &cfg);
     let mut out = Out::default();
@@ -128,7 +136,7 @@ pub fn tree(f: &Function, jumps: Jumps) -> Tree {
     };
     let last_in_loops = last_in_loops(f, &cfg, &loops);
     nest(Plan::leaving_inside(&cfg, &loops, |_| vec![], |b| passes_on(b) || last_in_loops.contains(&b)), &mut Writer { f }, &mut out);
-    let mut s = Shaper { f, jumps, ways: 0, inside: vec![] };
+    let mut s = Shaper { f, jumps, in_a_row, ways: 0, inside: vec![] };
     let steps = flat(s.steps(out.items));
     Tree { steps, ways: s.ways }
 }
@@ -268,6 +276,7 @@ struct Region {
 struct Shaper<'a> {
     f: &'a Function,
     jumps: Jumps,
+    in_a_row: bool,
     ways: u32,
     inside: Vec<Region>,
 }
@@ -467,6 +476,7 @@ impl Shaper<'_> {
                         None => {}
                         Some((first, others)) => {
                             last = after(self, *first, &mut rest);
+                            let mut is_asked = false;
                             for (k, l) in others.iter().enumerate() {
                                 let there = after(self, *l, &mut rest);
                                 let c = Cond::Went(way.unwrap(), k as u32 + 1);
@@ -477,7 +487,15 @@ impl Shaper<'_> {
                                     leaves.push(Step::If(c, there, vec![]));
                                     continue;
                                 }
+                                if self.in_a_row {
+                                    leaves.push(Step::If(c, there, vec![]));
+                                    is_asked = true;
+                                    continue;
+                                }
                                 last = vec![Step::If(c, there, last)];
+                            }
+                            if is_asked && !last.is_empty() {
+                                last = vec![Step::If(Cond::Went(way.unwrap(), 0), last, vec![])];
                             }
                         }
                     }
