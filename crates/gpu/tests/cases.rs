@@ -274,6 +274,45 @@ b0:
 }
 
 #[test]
+fn what_is_no_number_is_equal_to_nothing() {
+    for cc in ["oeq", "une", "olt", "ole", "ogt", "oge"] {
+        for x in ["0x7fc00000", "0x0", "0x40a00000"] {
+            for ways in ["b2(v1), b1", "b1, b2(v1)"] {
+                agrees(&format!(
+                    "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = iconst.i32 {x}
+  store v1, v0 + 8 align 4
+  store v1, v0 + 12 align 4
+  v2 = load.i32 v0 + 0 align 4
+  v3 = iconst.i32 1
+  v4 = and v2, v3
+  v5 = zext.i64 v4
+  v6 = addr v0 + v5 * 4 + 8
+  v7 = load.f32 v6 + 0 align 4
+  v8 = fconst.f32 0x0
+  v9 = fcmp.{cc} v7, v8
+  br v9, {ways}
+b1:
+  v10 = iconst.i32 7
+  store v10, v0 + 16 align 4
+  jump b2(v10)
+b2(v11: i32):
+  v12 = iconst.i32 3
+  v13 = iconst.i32 5
+  v14 = select v9, v12, v13
+  v15 = mul v11, v14
+  v16 = zext.i64 v15
+  ret v16
+}}
+"
+                ));
+            }
+        }
+    }
+}
+
+#[test]
 fn a_table_keeps_what_is_no_plain_number() {
     for at in 0..5 {
         agrees(&format!(

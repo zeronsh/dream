@@ -1400,6 +1400,9 @@ impl Writer<'_> {
             Fcc::Ord | Fcc::Uno => return Err(no_such(&Inst::Fcmp(cc, a, b))),
         };
         let (x, y) = (self.value(a, TIGHT - 1)?, self.value(b, TIGHT - 1)?);
+        if self.to == Wgsl && cc == Fcc::Ne {
+            return Ok((format!("!({x} == {y})"), 7));
+        }
         Ok((format!("{x} {sign} {y}"), 3))
     }
 
