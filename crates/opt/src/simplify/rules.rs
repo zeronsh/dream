@@ -560,7 +560,7 @@ impl Simplifier<'_> {
         if ty == Type::B1 {
             return self.join_compares(a, b, true);
         }
-        self.before_extension(And, a, b, ty)
+        self.before_extension(And, a, b, ty).or_else(|| self.lanes_against_one(a, b, true))
     }
 
     fn before_extension(&mut self, o: BinOp, a: Value, b: Value, ty: Type) -> Option<Value> {
@@ -707,13 +707,32 @@ impl Simplifier<'_> {
             return self.join_compares(a, b, false);
         }
         if ty.is_vector()
-            && let Some(r) = self.joined_shuffles(a, b, ty).or_else(|| self.tests_at_once(a, b))
+            && let Some(r) = self.joined_shuffles(a, b, ty).or_else(|| self.tests_at_once(a, b)).or_else(|| self.lanes_against_one(a, b, false))
         {
             return Some(r);
         }
         self.byte_permutation(a, b, ty).or_else(|| self.majority(Or, a, b)).or_else(|| self.common_and(Or, a, b))
     }
 
+    fn lanes_against_one(&mut self, a: Value, b: Value, and: bool) -> Option<Value> {
+        use BinOp::*;
+        let (Inst::Cmp(c, x, k), Inst::Cmp(d, y, l)) = (self.def(a), self.def(b)) else { return None };
+        let ty = self.f.ty(x);
+        if !ty.is_vector() || !ty.is_int() || !(8..=32).contains(&ty.scalar_bits()) || self.f.ty(y) != ty || !self.single(a) || !self.single(b) {
+            return None;
+        }
+        let sides = [(c, x, k), (c.swap(), k, x)].into_iter().flat_map(|p| [(d, y, l), (d.swap(), l, y)].map(|q| (p, q)));
+        let ((cc, x, one), (_, y, _)) = sides.into_iter().find(|(p, q)| p.0 == q.0 && p.2 == q.2)?;
+        let nearest = match (cc, and) {
+            (Cc::Slt | Cc::Sle, false) | (Cc::Sgt | Cc::Sge, true) => SMin,
+            (Cc::Sgt | Cc::Sge, false) | (Cc::Slt | Cc::Sle, true) => SMax,
+            (Cc::Ult | Cc::Ule, false) | (Cc::Ugt | Cc::Uge, true) => UMin,
+            (Cc::Ugt | Cc::Uge, false) | (Cc::Ult | Cc::Ule, true) => UMax,
+            (Cc::Eq | Cc::Ne, _) => return None,
+        };
+        let both = self.bin(nearest, x, y);
+        Some(self.cmp(cc, both, one))
+    }
     fn tests_at_once(&mut self, a: Value, b: Value) -> Option<Value> {
         let ((x, over_x), (y, over_y)) = (self.lanes_that_differ_from_zero(a)?, self.lanes_that_differ_from_zero(b)?);
         if self.f.ty(x) != self.f.ty(y) {

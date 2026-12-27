@@ -1,0 +1,104 @@
+
+func @any_less(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i32x8 v0 + 0 align 1
+  v4 = load.i32x8 v1 + 0 align 1
+  v5 = load.i32x8 v2 + 0 align 1
+  v6 = smin v3, v4
+  v7 = cmp.slt v6, v5
+  store v7, v2 + 0 align 1
+  ret
+}
+
+func @all_less(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i32x8 v0 + 0 align 1
+  v4 = load.i32x8 v1 + 0 align 1
+  v5 = load.i32x8 v2 + 0 align 1
+  v6 = smax v3, v4
+  v7 = cmp.slt v6, v5
+  store v7, v2 + 0 align 1
+  ret
+}
+
+func @any_at_least(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i16x16 v0 + 0 align 1
+  v4 = load.i16x16 v1 + 0 align 1
+  v5 = load.i16x16 v2 + 0 align 1
+  v6 = umax v3, v4
+  v7 = cmp.ule v5, v6
+  store v7, v2 + 0 align 1
+  ret
+}
+
+func @all_at_least(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i8x16 v0 + 0 align 1
+  v4 = load.i8x16 v1 + 0 align 1
+  v5 = load.i8x16 v2 + 0 align 1
+  v6 = smin v3, v4
+  v7 = cmp.sle v5, v6
+  store v7, v2 + 0 align 1
+  ret
+}
+
+func @any_less_turned(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i32x8 v0 + 0 align 1
+  v4 = load.i32x8 v1 + 0 align 1
+  v5 = load.i32x8 v2 + 0 align 1
+  v6 = umin v3, v4
+  v7 = cmp.ult v6, v5
+  store v7, v2 + 0 align 1
+  ret
+}
+
+func @other_order(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i32x8 v0 + 0 align 1
+  v4 = load.i32x8 v1 + 0 align 1
+  v5 = load.i32x8 v2 + 0 align 1
+  v6 = cmp.slt v3, v5
+  v7 = cmp.sle v4, v5
+  v8 = or v6, v7
+  store v8, v2 + 0 align 1
+  ret
+}
+
+func @equal_lanes(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i32x8 v0 + 0 align 1
+  v4 = load.i32x8 v1 + 0 align 1
+  v5 = load.i32x8 v2 + 0 align 1
+  v6 = cmp.eq v3, v5
+  v7 = cmp.eq v4, v5
+  v8 = or v6, v7
+  store v8, v2 + 0 align 1
+  ret
+}
+
+func @long_lanes(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i64x4 v0 + 0 align 1
+  v4 = load.i64x4 v1 + 0 align 1
+  v5 = load.i64x4 v2 + 0 align 1
+  v6 = cmp.slt v3, v5
+  v7 = cmp.slt v4, v5
+  v8 = or v6, v7
+  store v8, v2 + 0 align 1
+  ret
+}
+
+func @read_again(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i32x8 v0 + 0 align 1
+  v4 = load.i32x8 v1 + 0 align 1
+  v5 = load.i32x8 v2 + 0 align 1
+  v6 = cmp.slt v3, v5
+  v7 = cmp.slt v4, v5
+  v8 = or v6, v7
+  store v6, v0 + 0 align 1
+  store v8, v2 + 0 align 1
+  ret
+}
