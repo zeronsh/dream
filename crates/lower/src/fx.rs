@@ -296,6 +296,7 @@ pub struct Fx<'a, 'c> {
     pub whole: Option<Addr>,
     pub jumps: Vec<dream_ir::Callee>,
     pub jumping: bool,
+    pub looks_ahead: bool,
     pub lending: bool,
     pub lent_to_a_generator: Option<EnvNode>,
     pub near_a_generator: Option<EnvNode>,
@@ -357,6 +358,7 @@ where
             whole: None,
             jumps: vec![],
             jumping: false,
+            looks_ahead: false,
             lending: false,
             lent_to_a_generator: None,
             near_a_generator: None,
@@ -470,7 +472,7 @@ where
         let is_whole = std::cell::Cell::new(true);
         let m = self.cx.mono_with(t, self.frames[self.fr].args, &|d, a| {
             let held = self.held_iterator(d, a);
-            is_whole.set(is_whole.get() && held.is_some());
+            is_whole.set(is_whole.get() && held.is_some() && (!self.looks_ahead || self.frames[self.fr].held.borrow().contains_key(&(d, a))));
             held
         });
         if is_whole.get() {
@@ -488,8 +490,16 @@ where
         }
         let more: Option<Vec<Ty>> = self.cx.needs(d, generics).iter().map(|s| self.env_look(*s).map(|n| n.ty)).collect();
         let full = dream_thir::intern_tys(&[generics, &more?].concat());
-        held.borrow_mut().insert((d, generics), full);
+        if !self.looks_ahead {
+            held.borrow_mut().insert((d, generics), full);
+        }
         Some(full)
+    }
+    pub fn looking_ahead<T>(&mut self, look: impl FnOnce(&mut Self) -> T) -> T {
+        let before = std::mem::replace(&mut self.looks_ahead, true);
+        let seen = look(self);
+        self.looks_ahead = before;
+        seen
     }
     pub fn same_iterator(&mut self, made: Ty, l: Lay) {
         if matches!(l.ty.kind(), TyKind::Opaque(..)) && l.ty != made && !self.b.dead() {
