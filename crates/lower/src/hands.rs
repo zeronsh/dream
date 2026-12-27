@@ -468,9 +468,9 @@ impl Walk<'_> {
         }
     }
     fn all_below(&mut self, e: ExprId) -> Origin {
-        let (b, mut found) = (self.b, vec![]);
-        children(b, e, &mut |x| found.push(x));
-        found.into_iter().fold(Origin::default(), |o, x| o.and(self.go(x)))
+        let mut all = Origin::default();
+        children(self.b, e, &mut |x| all = all.and(self.go(x)));
+        all
     }
     fn arms(&mut self, arms: List<Arm>, scrut: Origin) -> Origin {
         let b = self.b;
@@ -525,11 +525,7 @@ impl Walk<'_> {
                             let o = self.go(value);
                             self.add(handler, o);
                         }
-                        _ => {
-                            let mut found = vec![];
-                            stmt_children(s, &mut |x| found.push(x));
-                            found.into_iter().for_each(|x| _ = self.go(x));
-                        }
+                        _ => stmt_children(s, &mut |x| _ = self.go(x)),
                     }
                 }
                 self.go(tail)

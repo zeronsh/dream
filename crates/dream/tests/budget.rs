@@ -236,7 +236,7 @@ fn builds_and_builds_after_an_edit_stay_within_their_budget() {
 
 #[test]
 fn what_packages_of_the_compiler_rest_on_is_not_proven_for_each_program() {
-    const ALLOWED: u64 = 1_580_000_000;
+    const ALLOWED: u64 = 1_565_000_000;
     let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/dgrep/main.dream");
     let (done, instructions) = compiler().run(&["check", "--no-cache", "-j1", "--target=x86_64-linux", program.to_str().unwrap()]);
     assert!(done.status.success());

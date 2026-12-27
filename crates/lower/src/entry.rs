@@ -147,7 +147,9 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
     let Fx { b, sigs, .. } = fx;
     let (f, forward) = b.take();
     if cx.opts.only_uses {
-        return Some(Compiled { f: Function::default(), sigs: vec![], uses: crate::finish::uses(&f, &forward), reads: Reads::default(), record: None, warnings: vec![] });
+        let uses = crate::finish::uses(&f, &forward);
+        crate::ssa::use_again(f);
+        return Some(Compiled { f: Function::default(), sigs: vec![], uses, reads: Reads::default(), record: None, warnings: vec![] });
     }
     let choices = (cx.opts.choices && record.is_none()).then_some(crate::choose::Choices { sources: cx.sources });
     let f = crate::finish::finish_with(f, &forward, &mut [], &mut vec![], choices, record.as_deref_mut());

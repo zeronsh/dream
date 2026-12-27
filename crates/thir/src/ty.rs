@@ -426,6 +426,9 @@ impl Ty {
         }
     }
     pub fn erase_views(self) -> Ty {
+        if !self.has(flags::VIEW) {
+            return self;
+        }
         match self.kind() {
             TyKind::View(t) => t.erase_views(),
             _ => self.map(&mut |t| t.erase_views()),

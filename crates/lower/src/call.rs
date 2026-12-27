@@ -681,7 +681,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn should_splice(&self, def: DefId, args: Tys, ops: &[Operand]) -> bool {
         let sig = self.cx.p.sig(def);
-        if !self.cx.opts.inline || self.cx.bodies.contract(def).is_none() || sig.inline == InlineHint::Never || sig.cold || sig.newer && !self.abi.attrs.newer || sig.scalar || !self.may_splice_more() {
+        let known = ops.iter().any(|o| matches!(o.place, Place::Known(_)));
+        if !known && !self.cx.opts.splices_small {
+            return false;
+        }
+        if !self.cx.opts.inline || !self.cx.bodies.is_there(def) || sig.inline == InlineHint::Never || sig.cold || sig.newer && !self.abi.attrs.newer || sig.scalar || !self.may_splice_more() {
             return false;
         }
         if !sig.only_with.is_empty() || self.cx.shared.companions.contains(def.0 as usize) {
@@ -704,7 +708,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return false;
             }
         }
-        let known = ops.iter().any(|o| matches!(o.place, Place::Known(_)));
         if known && face.params.iter().zip(ops).any(|(p, o)| p.kept && self.changes_homeless(o.place)) {
             return false;
         }

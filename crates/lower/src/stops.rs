@@ -80,7 +80,7 @@ impl Cx<'_> {
     fn may_write_in(&self, by: DefId, args: Option<Tys>, callee: Callee, reached: &mut Vec<Reached>) {
         let given = |own: Tys| args.map(|a| intern_tys(&own.iter().map(|t| self.mono_inside(by, *t, a)).collect::<Vec<_>>()));
         let mut add = |d: DefId, args: Option<Tys>| {
-            if self.may_be_written_in(d) && !reached.contains(&(d, args)) {
+            if self.p.is_std(d) && *self.shared.written_in.get_or_init(d.0 as usize, || self.may_be_written_in(d)) && !reached.contains(&(d, args)) {
                 reached.push((d, args));
             }
         };
@@ -105,7 +105,7 @@ impl Cx<'_> {
     fn may_be_written_in(&self, d: DefId) -> bool {
         const OF_THE_SYSTEM: [&str; 3] = ["std.sys.", "std.alloc.", "std.task."];
         let sig = self.p.sig(d);
-        if !self.p.is_std(d) || sig.flavor == FnFlavor::Ghost || sig.inline == InlineHint::Never || sig.cold || self.bodies.contract(d).is_none() {
+        if sig.flavor == FnFlavor::Ghost || sig.inline == InlineHint::Never || sig.cold || !self.bodies.is_there(d) {
             return false;
         }
         let takes_code = |t: Ty| matches!(t.kind(), TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Param(..));

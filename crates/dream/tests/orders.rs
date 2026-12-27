@@ -434,7 +434,7 @@ fn missed(copy: &Path, (file, test, right, wrong, wanted): (&str, &str, &str, &s
     std::fs::write(&place, text).unwrap();
     let said = String::from_utf8_lossy(&o.stderr);
     let is_found = !o.status.success() && said.contains("an order of the steps fails") && said.contains(wanted);
-    (!is_found).then(|| format!("{file}, {test}: {wrong}\n{said}\n"))
+    (!is_found).then(|| format!("{file}, {test}: {wrong}\n{}\n{said}\n{}\n", o.status, String::from_utf8_lossy(&o.stdout)))
 }
 
 #[test]

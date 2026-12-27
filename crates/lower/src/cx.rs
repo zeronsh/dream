@@ -169,6 +169,7 @@ pub struct Shared {
     pub(crate) infos_while_compiling: dream_base::Slots<crate::scan::Info>,
     pub(crate) hands: OnceLock<crate::hands::Hands>,
     pub(crate) stops: dream_base::Slots<crate::stops::Stops>,
+    pub(crate) written_in: dream_base::Slots<bool>,
     pub images: crate::made::Images,
     pub(crate) places: OnceLock<FxHashMap<ConstKey, Span>>,
     pub(crate) notes: crate::notes::Notes,
@@ -336,6 +337,7 @@ impl Shared {
         self.infos.grow(p.defs.len());
         self.infos_while_compiling.grow(p.defs.len());
         self.stops = dream_base::Slots::new(p.defs.len());
+        self.written_in = dream_base::Slots::new(p.defs.len());
         if !opts.laws {
             return vec![];
         }
@@ -422,6 +424,7 @@ impl<'a> Cx<'a> {
             infos_while_compiling: dream_base::Slots::new(p.defs.len()),
             hands: OnceLock::new(),
             stops: dream_base::Slots::new(p.defs.len()),
+            written_in: dream_base::Slots::new(p.defs.len()),
             images: Default::default(),
             places: OnceLock::new(),
             notes: Default::default(),
