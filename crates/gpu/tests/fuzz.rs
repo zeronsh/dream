@@ -34,7 +34,8 @@ fn check(which: Engine, c: &Case, way: Way) -> Result<(), String> {
     }
     let on = |way: Way| check_native(&c, &|m, f, mem| run_on(which, m, f, mem, way));
     on(way).or_else(|e| {
-        if which != Engine::Vulkan {
+        let is_known = which == Engine::Vulkan || which == Engine::Direct && has_card(Engine::Vulkan) && check_native(&c, &|m, f, mem| run_on(Engine::Vulkan, m, f, mem, way)).is_err();
+        if !is_known {
             return Err(e);
         }
         on(Way::Hidden).map_err(|_| e)?;
