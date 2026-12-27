@@ -13,7 +13,7 @@ const FEW_TEXTS: usize = 3;
 const MANY_RANGES: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Step {
+pub enum Step {
     Field(u32),
     Variant(u32, u32),
     Error(u32),
@@ -496,7 +496,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (p, l) = self.at_path(m, from);
         self.apply(p, l, s)
     }
-    fn apply(&mut self, p: Place, l: Lay, s: Step) -> (Place, Lay) {
+    pub fn apply(&mut self, p: Place, l: Lay, s: Step) -> (Place, Lay) {
         match s {
             Step::Field(i) => self.field(p, l, i),
             Step::Variant(v, i) => self.variant_field(p, l, v, i),

@@ -3,6 +3,7 @@ use crate::cx::{Cx, Returning};
 use crate::fx::*;
 use crate::layout::{Kind, Lay};
 use crate::lent::Lends;
+use crate::pat::Step;
 use crate::scan::Until;
 use crate::ssa::*;
 use crate::turns::Owns;
@@ -10,6 +11,8 @@ use dream_borrow::{Homes, VARIANT, Whose};
 use dream_ir::{Hint, Type};
 use dream_thir::*;
 use std::sync::Arc;
+
+const MOST_ONE_BY_ONE: u64 = 16;
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn frees_all(&self) -> bool {
@@ -77,7 +80,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.env_of_what_goes(e, lay, |h| h.whose_made(e))
     }
     pub fn env_of_what_a_loop_gets(&mut self, iter: ExprId) -> Option<u32> {
-        if !self.an_outer_alloc_takes_back() || !self.frees_by_itself() || self.is_seen_by_a_pointer(iter) {
+        if !self.an_outer_alloc_takes_back() || !self.frees_by_itself() || self.is_a_view(iter) || self.is_seen_by_a_pointer(iter) {
             return None;
         }
         let whose = self.homes_here().as_ref().as_ref()?.whose_made(iter)?;
@@ -85,7 +88,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.beside(Some(of), |s| s.frees_here()).then_some(of)
     }
     fn env_of_what_goes(&mut self, e: ExprId, lay: Lay, whose: impl FnOnce(&Homes) -> Option<Whose>) -> Option<u32> {
-        if !self.an_outer_alloc_takes_back() || !self.frees_by_itself() || self.cx.owns(lay.ty) == Owns::Nothing || self.is_seen_by_a_pointer(e) {
+        if !self.an_outer_alloc_takes_back() || !self.frees_by_itself() || self.cx.owns(lay.ty) == Owns::Nothing || self.is_a_view(e) || self.is_seen_by_a_pointer(e) {
             return None;
         }
         let whose = whose(self.homes_here().as_ref().as_ref()?)?;
@@ -505,7 +508,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.frames[self.fr].info.raw.as_ref().is_some_and(|r| r.has(e))
     }
     pub fn is_ours(&mut self, e: ExprId, lay: Lay) -> bool {
-        self.frees(lay.ty) && !self.is_seen_by_a_pointer(e) && self.cx.owns(lay.ty) != Owns::Nothing && self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(e))
+        self.frees(lay.ty) && !self.is_a_view(e) && !self.is_seen_by_a_pointer(e) && self.cx.owns(lay.ty) != Owns::Nothing && self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_ours(e))
+    }
+    fn is_a_view(&mut self, mut e: ExprId) -> bool {
+        while let ExprKind::Coerce(Coercion::ArrayToSlice | Coercion::VecToSlice, x) = self.kind(e) {
+            e = x;
+        }
+        matches!(self.type_of(e).kind(), TyKind::View(_) | TyKind::MutRef(_))
     }
     pub fn fails_with_ours(&mut self, call: ExprId, lay: Lay) -> bool {
         self.frees_here() && !self.is_seen_by_a_pointer(call) && self.cx.owns(lay.ty) != Owns::Nothing && self.homes_here().as_ref().as_ref().is_some_and(|h| h.fails_with_ours(call))
@@ -670,7 +679,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let all = |l: dream_base::List<PatId>| b.pat_lists[l].iter().all(|p| self.splits(*p));
         match b.pats[pat].kind {
             PatKind::Bind { local, sub } => b.locals[local].kind == LocalKind::Var && sub.is_none(),
-            PatKind::Error | PatKind::Seq { .. } | PatKind::IterSeq { .. } => false,
+            PatKind::Seq { before, rest, after, .. } => all(before) && all(after) && (rest.is_none() || self.names_nothing(rest)),
+            PatKind::Error | PatKind::IterSeq { .. } => false,
             PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => true,
             PatKind::Variant { fields, .. } | PatKind::Struct { fields } => b.field_pats[fields].iter().all(|f| self.splits(f.1)),
             PatKind::Tuple(l) | PatKind::Or(l) => all(l),
@@ -714,6 +724,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => {
                 found.push((p, l));
                 return true;
+            }
+            PatKind::Seq { .. } if self.names_nothing(pat) => {
+                found.push((p, l));
+                return true;
+            }
+            PatKind::Seq { before, rest, after, .. } if rest.is_none() || self.names_nothing(rest) => {
+                let Kind::Array { count: count @ ..=MOST_ONE_BY_ONE, .. } = l.kind else { return false };
+                let (before, after) = (&b.pat_lists[before], &b.pat_lists[after]);
+                for i in 0..count as usize {
+                    let named = before.get(i).or_else(|| after.get((i + after.len()).checked_sub(count as usize)?)).copied();
+                    inner.push((named, self.apply(p, l, Step::Elem(i as u32))));
+                }
             }
             PatKind::Struct { fields } => {
                 for i in 0..l.fields().len() as u32 {

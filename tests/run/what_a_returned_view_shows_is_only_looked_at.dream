@@ -1,0 +1,72 @@
+use std.alloc.Heap
+
+enum E { A(String), B(u32) }
+struct R { n: u32, s: String }
+enum Bad { Low(u32) }
+
+struct Cell { value: String?, e: E, r: R, o: R?, t: (u32, String), l: Vec<String>, two: [E; 2] }
+
+impl Cell {
+    fn value(self) -> view (String?) { self.value }
+    fn e(self) -> view E { self.e }
+    fn r(self) -> view R { self.r }
+    fn o(self) -> view (R?) { self.o }
+    fn t(self) -> view (u32, String) { self.t }
+    fn l(self) -> view Vec<String> { self.l }
+    fn two(self) -> view [E; 2] { self.two }
+    fn may(self, ok: bool) -> view (String?) fails Bad {
+        if !ok { fail Bad.Low(1) }
+        self.value
+    }
+    fn option(self) -> (view E)? { Some(self.e) }
+    fn pair(self) -> (view E, u32) { (self.e, 3) }
+    fn change(mut self) -> mut (String?) { self.value }
+}
+
+trait Gives { type Of; fn give(self) -> view Self.Of }
+impl Gives for Cell { type Of = R; fn give(self) -> view R { self.r } }
+
+fn id<T>(t: T) -> view T { t }
+fn given<G: Gives>(g: G) -> view G.Of { g.give() }
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    let n = 1
+    var c = Cell { value: Some("value {n}"), e: E.A("e {n}"), r: R { n, s: "r {n}" }, o: Some(R { n: 4, s: "o {n}" }), t: (7, "t {n}"), l: ["l {n}", "m {n}"], two: [E.A("two {n}"), E.B(9)] }
+    if c.value() is Some(_) { Out.print("a") }
+    if c.value() is None { Out.print("wrong") }
+    if !(c.value() is None) { Out.print("b") }
+    if c.e() is E.A(_) { Out.print("c") }
+    if c.r() is R { n: 1, .. } { Out.print("d") }
+    if c.o() is Some(R { n, .. }) { Out.print("{n}") }
+    if c.t() is (7, _) && c.t() is (1..=9, _) { Out.print("e") }
+    if c.l() is [_, ..] { Out.print("f") }
+    if c.l() is [_] { Out.print("wrong") }
+    if c.two() is [E.A(_), E.B(n)] { Out.print("{n}") }
+    while c.value() is Some(_) {
+        Out.print("g")
+        break
+    }
+    match c.value() { Some(_) => Out.print("h"), None => Out.print("wrong") }
+    match c.o() { Some(R { n, .. }) if n > 4 => Out.print("wrong"), Some(R { n, .. }) => Out.print("{n}"), None => {} }
+    match c.two() { [_, E.B(9)] => Out.print("i"), _ => Out.print("wrong") }
+    let Some(_) = c.value() else { return }
+    let was = c.value() is Some(_)
+    expect was
+    expect c.value() is Some(_)
+    let ask = || c.value() is Some(_)
+    if ask() { Out.print("j") }
+    if (c.may(true) catch { Bad.Low(_) => return }) is Some(_) { Out.print("k") }
+    if c.option() is Some(E.A(_)) { Out.print("l") }
+    if c.pair() is (E.A(_), 3) { Out.print("m") }
+    if id(c.value) is Some(_) { Out.print("n") }
+    if given(c) is R { n: 1, .. } { Out.print("o") }
+    if (if n > 0 { c.value() } else { id(c.value) }) is Some(_) { Out.print("p") }
+    if c.change() is Some(_) { Out.println("q") }
+    let after: Vec<String> = ["other {n}", "text {n}", "of {n}", "about {n}", "the {n}", "same {n}", "length {n}"]
+    Out.println("{c.value:?} {c.r.s} {c.t:?} {c.l:?}")
+    if c.e is E.A(s) { Out.println(s) }
+    if c.o is Some(r) { Out.println(r.s) }
+    if c.two is [E.A(s), _] { Out.println(s) }
+    Out.println("{after:?}")
+}

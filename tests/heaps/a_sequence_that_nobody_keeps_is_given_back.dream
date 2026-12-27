@@ -1,0 +1,31 @@
+use std.alloc.Heap
+
+enum E { A(String), B(u32) }
+
+fn word(n: u32) -> String needs Alloc { "word {n}" }
+fn list() -> Vec<String> needs Alloc { [word(1), word(2)] }
+fn four() -> [E; 4] needs Alloc { [E.A(word(1)), E.B(7), E.A(word(3)), E.A(word(4))] }
+fn names() -> [String; 3] needs Alloc { [word(1), word(2), word(3)] }
+
+test "a list that is only looked at"
+{
+    provide Alloc = Heap {}
+    expect list() is [_, ..]
+    expect !(list() is [_])
+    expect list() is ["word 1", _]
+    match list() {
+        [] => { expect false }
+        [_, "word 2"] => {}
+        _ => { expect false }
+    }
+}
+
+test "an array of which a part has a name"
+{
+    provide Alloc = Heap {}
+    if four() is [_, E.B(n), .., E.A(s)] { expect n == 7 && s == "word 4" } else { expect false }
+    if four() is [E.A(_), .., E.B(_)] { expect false }
+    let [first, ..] = names()
+    let [_, _, last] = names()
+    expect first == "word 1" && last == "word 3"
+}
