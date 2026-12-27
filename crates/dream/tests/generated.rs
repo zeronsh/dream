@@ -225,6 +225,22 @@ fn no_block_is_read_or_given_back_after_it_was_given_back() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn what_threads_and_tasks_were_handed_stays_until_they_are_done() {
+    let seed = seed_of_this_commit();
+    let programs = number("DREAM_FUZZ", 200);
+    let folder = std::env::temp_dir().join(format!("dream-shared-out-{}", std::process::id()));
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/shared_out.py")).arg(env!("CARGO_BIN_EXE_dream")).args(["1000000", &seed.to_string()]);
+    python.env("DREAM_FUZZ_KEEP", &folder).env("PROGRAMS", programs.to_string()).env("KEPT_SHARE", "0.4");
+    let done = run(python, &format!("a thread or a task uses what was given back, again with DREAM_FUZZ_FROM={seed}"));
+    let said = String::from_utf8(done.stdout).unwrap();
+    let right = said.split([',', ':']).find_map(|part| part.trim().strip_suffix(" right")?.parse::<usize>().ok()).unwrap_or(0);
+    assert!(right * 4 > programs * 3, "seed {seed}: too few of {programs} programs ran: {said}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 fn numbers_agree(family: &str, programs: usize) {
     let seed = seed_of_this_commit();

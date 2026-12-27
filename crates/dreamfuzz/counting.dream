@@ -1,0 +1,78 @@
+@trusted
+
+use std.alloc.SharedHeap
+use std.intrinsics.{atomic_cas, atomic_load, int_to_ptr, ptr_set}
+use std.rt.map_plain
+
+const PLACES: usize = 262144
+
+pub struct Ledger { at: usize }
+
+impl Copy for Ledger {}
+
+pub fn ledger() -> Ledger { Ledger { at: map_plain(PLACES * 8) } }
+
+impl Ledger {
+    fn place(self, of: usize, turn: usize) -> ptr<usize> {
+        int_to_ptr<usize>(self.at + ((of >> 3) *% 0x9e3779b1 +% turn) % PLACES * 8)
+    }
+    fn put(self, block: usize) {
+        for turn in 0..PLACES {
+            let (was, mine) = atomic_cas(self.place(block, turn), 0usize, block)
+            if mine { return }
+            let (_, again) = if was == 1 {
+                atomic_cas(self.place(block, turn), 1usize, block)
+            } else {
+                (was, false)
+            }
+            if again { return }
+        }
+        panic("the ledger is full")
+    }
+    fn take(self, block: usize) {
+        for turn in 0..PLACES {
+            let found = atomic_load(self.place(block, turn))
+            if found == 0 { break }
+            if found == block {
+                let (_, mine) = atomic_cas(self.place(block, turn), block, 1usize)
+                if mine { return }
+            }
+        }
+        panic("given back twice")
+    }
+    pub fn count(self) -> usize {
+        var n = 0usize
+        for i in 0..PLACES { if atomic_load(int_to_ptr<usize>(self.at + i * 8)) > 1 { n += 1 } }
+        n
+    }
+}
+
+pub struct Counting { inner: SharedHeap = SharedHeap {}, book: Ledger }
+
+impl Counting {
+    pub fn new(book: Ledger) -> Counting { Counting { book } }
+}
+
+impl Alloc for Counting {
+    fn alloc(self, size: usize, align: usize) -> ptr<u8> {
+        let p = self.inner.alloc(size, align)
+        if size > 0 { ptr_set(p, 201u8, size); self.book.put(p.address()) }
+        p
+    }
+    fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
+        let p = self.inner.alloc_zeroed(size, align)
+        if size > 0 { self.book.put(p.address()) }
+        p
+    }
+    fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        if old > 0 { self.book.take(p.address()) }
+        let q = self.inner.grow(p, old, new, align)
+        self.book.put(q.address())
+        q
+    }
+    fn free(self, p: ptr<u8>, size: usize, align: usize) {
+        if size > 0 { self.book.take(p.address()); ptr_set(p, 165u8, size) }
+        self.inner.free(p, size, align)
+    }
+    fn forget(self, from: usize, to: usize) -> usize { self.inner.forget(from, to) }
+}
