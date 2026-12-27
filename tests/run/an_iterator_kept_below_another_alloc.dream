@@ -1,0 +1,60 @@
+fn numbers(n: usize) -> Iter<usize>
+    needs Alloc
+{
+    let k: Vec<usize> = [1; n]
+    for x in k { yield x }
+}
+
+fn list(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    [2; n]
+}
+
+fn each(move all: Vec<usize>) -> Iter<usize> { for x in all { yield x } }
+
+fn in_an_arena(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0usize
+    {
+        provide Alloc = Arena {}
+        let it = numbers(n)
+        for x in it { sum += x }
+    }
+    let all = list(n)
+    {
+        provide Alloc = Arena {}
+        for x in each(move all).map(|x| x + 1) {
+            sum += x
+            if sum % 5 == 0 { break }
+        }
+    }
+    sum
+}
+
+fn in_a_heap(n: usize) -> usize
+    needs Alloc
+{
+    var sum = list(n).len
+    {
+        provide Alloc = Heap {}
+        let it = numbers(n + 1)
+        for x in it { sum += x }
+        sum += numbers(3).count()
+    }
+    provide Alloc = Arena {}
+    for i in 0..3 { sum += list(i + 1).len }
+    sum
+}
+
+fn main()
+    needs Out
+{
+    {
+        provide Alloc = Heap {}
+        Out.println("{in_an_arena(3)} {in_a_heap(3)} {in_an_arena(60000)} {in_a_heap(60000)}")
+    }
+    provide Alloc = Arena {}
+    Out.println("{in_an_arena(3)} {in_a_heap(3)} {in_an_arena(60000)} {in_a_heap(60000)}")
+}
