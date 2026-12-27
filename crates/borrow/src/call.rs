@@ -2205,6 +2205,13 @@ impl<'a> Checker<'a> {
         if log.iter().any(|l| l.2) || owned && closure.captures.iter().any(|q| self.is_stateful(self.b.locals[q.local].ty)) {
             self.stateful.insert(c.0 as usize);
         }
+        if self.s.asks_what_closures_show {
+            let shown = [(value, closure.ret), (error, Ty::error_set(&closure.fails))].map(|(v, t)| self.mask(v, t));
+            let shown = shown.map(|v| self.own_params_in(v, c));
+            self.shown_by_closures.resize(self.b.closures.len(), [0; 2]);
+            let known = &mut self.shown_by_closures[c.0 as usize];
+            *known = [known[0] | shown[0], known[1] | shown[1]];
+        }
         if passed.is_none() {
             let [value, error] = [(value, closure.ret), (error, Ty::error_set(&closure.fails))].map(|(v, t)| self.mask(v, t));
             let shown = [value, error].map(|v| self.own_params_in(v, c));

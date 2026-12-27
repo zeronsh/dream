@@ -1,6 +1,8 @@
 error[E0504]: the result would point into `x`, which ends here
   --> tests/fail/a_typed_callback_that_shows_what_it_is_handed.dream:13:5
    |
+11 | fn first<T: Clone, U>(l: [T], w: Named<T, U>) -> U needs Alloc {
+   |                    - write `U: Owned` here
 12 |     let x = l[0].clone()
    |         - local variable
 13 |     (w.give)(x)
@@ -8,8 +10,7 @@ error[E0504]: the result would point into `x`, which ends here
    |              |
    |              borrowed here
    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
-   = the type of `Named.give` does not say where its result comes from, so it counts as a view of what `Named.give` is handed; if it never is one, the type can say so: `move fn(a: view T) -> U from ()`
-   = try: struct Named<T, U> { give: move fn(view T) -> U from () }
+   = a `U` may be a type that borrows: the bound `Owned` asks for one that does not
 
 error[E0504]: the result would point into `l[0]`, which ends here
   --> tests/fail/a_typed_callback_that_shows_what_it_is_handed.dream:19:5
@@ -81,8 +82,6 @@ error[E0504]: the result would point into `l[0]`, which ends here
    |       |
    |       borrowed here
    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
-   = the type of `p` does not say where its result comes from, so it counts as a view of what `p` is handed; if it never is one, the type can say so: `fn(a: view String) -> str from ()`
-   = try: fn unsaid(y: str, p: fn(view String) -> str from ()) -> str needs Alloc {
 
 error[E0504]: the result would point into `l`, which ends here
   --> tests/fail/a_typed_callback_that_shows_what_it_is_handed.dream:54:5
@@ -94,7 +93,5 @@ error[E0504]: the result would point into `l`, which ends here
    |           |
    |           borrowed here
    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
-   = the type of `Named.give` does not say where its result comes from, so it counts as a view of what `Named.give` is handed; if it never is one, the type can say so: `move fn(a: view T) -> U from ()`
-   = try: struct Named<T, U> { give: move fn(view T) -> U from () }
 
 8 errors; `dream explain E0504` tells more

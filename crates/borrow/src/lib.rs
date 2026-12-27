@@ -241,6 +241,7 @@ struct Outcome {
     copied_before: BitSet,
     parts: BitSet,
     only_lent: BitSet,
+    shown_by_closures: Vec<[flow::Sources; 2]>,
     not_assumed: Option<Vec<in_cells::Entered>>,
 }
 #[derive(Clone, Copy, Default)]
@@ -325,5 +326,5 @@ fn run(mut c: Checker<'_>, asks: Asks<'_>) -> Outcome {
     c.check_clauses_that_nothing_keeps();
     c.warn_unused();
     let not_assumed = c.not_assumed();
-    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, shown: c.shown, knows_more: c.knows_more_to_tell, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before), parts: c.parts.that_stay(), only_lent: c.lent.only_lent(), not_assumed }
+    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, shown: c.shown, knows_more: c.knows_more_to_tell, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before), parts: c.parts.that_stay(), only_lent: c.lent.only_lent(), shown_by_closures: std::mem::take(&mut c.shown_by_closures), not_assumed }
 }

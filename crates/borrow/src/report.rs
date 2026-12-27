@@ -302,7 +302,7 @@ impl<'a> Checker<'a> {
             }
             _ => match self.remedy_for_what_shows(l, ev) {
                 Some(note) => d.note(note),
-                None => self.lead_to_a_silent_type(self.remedy(ev, d), ev.token),
+                None => self.lead_to_a_silent_type(self.remedy(ev, d), ev.token, matches!(ev.death, Death::ScopeEnd | Death::StatementEnd)),
             },
         };
         self.report(d);
@@ -331,7 +331,7 @@ impl<'a> Checker<'a> {
         {
             return self.report(d);
         }
-        let d = if matches!(ev.death, Death::ScopeEnd | Death::StatementEnd) { self.lead_to_a_silent_type(self.remedy(ev, d), ev.token) } else if let Some(note) = self.callback_used_twice(ev.token) { d.note(note) } else { d.note("compute the arguments first: bind the result of the changing part with `let` on its own line") };
+        let d = if matches!(ev.death, Death::ScopeEnd | Death::StatementEnd) { self.lead_to_a_silent_type(self.remedy(ev, d), ev.token, true) } else if let Some(note) = self.callback_used_twice(ev.token) { d.note(note) } else { d.note("compute the arguments first: bind the result of the changing part with `let` on its own line") };
         self.report(d);
     }
     pub fn report_iterated(&mut self, iter: ExprId, poison: u32) {
@@ -761,7 +761,7 @@ impl<'a> Checker<'a> {
             }
             Token::Caller { .. } => Diag::error("E0504", span, format!("{what} keeps memory of a service that may end earlier")).note("copy it, or store it in memory from the same `Alloc`"),
         };
-        let d = self.lead_to_a_silent_type(d, t);
+        let d = self.lead_to_a_silent_type(d, t, true);
         self.report(d);
     }
     pub fn report_lost_capture(&mut self, l: LocalId, span: Span) {
@@ -997,7 +997,7 @@ impl<'a> Checker<'a> {
         let d = Diag::error("E0504", span, format!("{} holds {held}, which {unsaid}", self.holder_name(into)));
         let d = self.say_from(d, into, source);
         let is_listed = into >= Origin::ERROR && self.flow.and_then(|f| f.sources(into)).is_some();
-        let d = if is_listed { self.lead_to_a_silent_type(d, t) } else { d };
+        let d = if is_listed { self.lead_to_a_silent_type(d, t, false) } else { d };
         if d.fix.is_empty() { self.report_unannounced(d, into, t) } else { self.report(d) }
     }
     pub fn report_kept_capture(&mut self, given: ExprId, into: u32) {

@@ -147,13 +147,14 @@ fn a_result_that_is_made_owned_is_taken_back_where_a_caller_does_not_fit() {
 }
 
 #[test]
-fn a_bound_that_is_asked_for_is_taken_back_where_a_caller_does_not_fit() {
+fn a_bound_is_only_asked_for_where_all_callers_fit() {
     let text = |bound: &str, given: &str| format!("struct Ui<M> {{ items: Vec<M> = [] }}\n\nimpl<M: Clone{bound}> Ui<M> {{\n    fn arena(mut self, inside: fn(mut Ui<M>))\n        needs Alloc\n    {{\n        provide Alloc = Arena(4096)\n        var part: Ui<M> = Ui {{}}\n        for item in self.items {{ part.items.push(item.clone()) }}\n        inside(mut part)\n    }}\n}}\n\nfn main()\n    needs Out, Alloc\n{{\n    var ui = Ui {{ items: [{given}] }}\n    ui.arena() |mut part| {{ Out.println(\"{{part.items:?}}\") }}\n}}\n");
     for (given, bound) in [("1u32", " + Owned"), ("\"a\"", "")] {
         let dir = with("bound", &text("", given));
+        assert_eq!(stderr(&dream(&dir, &["check", "main.dream"])).contains("repairs"), !bound.is_empty());
         let o = dream(&dir, &["fix", "main.dream"]);
         assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), text(bound, given), "{}{}", stdout(&o), stderr(&o));
-        assert_eq!(stdout(&o).contains("main.dream:3: E0504 taken back, its caller at main.dream:18 does not fit: impl<M: Clone> Ui<M> {\n"), bound.is_empty(), "{}{}", stdout(&o), stderr(&o));
+        assert!(!stdout(&o).contains("taken back"), "{}{}", stdout(&o), stderr(&o));
     }
     let main = "fn length(s: str) -> usize { s.len }\n\nfn main()\n    needs Out, Alloc\n{\n    var all: Vec<move fn() -> usize> = []\n    keep(mut all, \"one\", \"three\", length)\n    Out.println(\"{all[1]()}\")\n}\n";
     let keep = |from: &str| format!("fn keep<T: Copy>(mut all: Vec<move fn() -> usize>{from}, x: T, y: T, f: static fn(T) -> usize)\n    needs Alloc\n{{\n    all.push(move || f(x))\n    all.push(move || f(y))\n}}\n\n{main}");
@@ -223,9 +224,35 @@ fn a_callback_that_shows_nothing_of_what_it_is_handed_is_told_so_in_its_type() {
     assert_eq!(stdout(&dream(&dir, &["run", "main.dream"])), "why k\n");
     let wrong = text.replacen("{ y }", "{ b[1..] }", 1);
     let dir = with("silent_and_wrong", &wrong);
+    let told = stderr(&dream(&dir, &["check", "main.dream"]));
+    assert!(!told.contains("the type can say so") && !told.contains("repairs"), "{told}");
     let o = dream(&dir, &["fix", "main.dream"]);
     assert_ne!(o.status.code(), Some(0));
     assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), wrong, "{}{}", stdout(&o), stderr(&o));
+}
+
+#[test]
+fn a_type_is_only_told_to_say_from_nothing_where_all_that_is_given_fits() {
+    let program = |kept: &str, given: &str| format!("struct Keeps<T, U> {{ g: move fn(view T) -> U }}\n\n{kept}\n\nfn wrapped(move f: move fn(view String) -> str) -> Keeps<String, str> {{ Keeps {{ g: move f }} }}\n\nfn main() needs Out, Alloc {{\n    let s = {{\n        let l = \"ab{{1}}\".to_string()\n        {given}\n    }}\n    Out.println(s)\n}}\n");
+    let field = "fn kept<T, U>(l: view T, k: Keeps<T, U>) -> U { (k.g)(l) }";
+    let list = "fn kept<T, U>(l: view T, k: [move fn(view T) -> U]) -> U { (k[0])(l) }";
+    let ways = [(field, "kept(l, Keeps { g: move |b| GIVEN })", true), (field, "kept(l, wrapped(move |b| GIVEN))", true), (field, "let c: move fn(view String) -> str = move |b| GIVEN\n        let k = Keeps { g: move c }\n        kept(l, k)", true), (list, "kept(l, [move |b| GIVEN])", false)];
+    for (i, (kept, way, ends_well)) in ways.into_iter().enumerate() {
+        for (what, fits) in [("\"x\"", ends_well), ("b[..]", false)] {
+            let text = program(kept, &way.replace("GIVEN", what));
+            let dir = with(&format!("only_where_it_fits_{i}_{fits}"), &text);
+            let told = stderr(&dream(&dir, &["check", "main.dream"]));
+            assert_eq!([told.contains("the type can say so"), told.contains("repairs 1")], [fits; 2], "{told}");
+            let o = dream(&dir, &["fix", "main.dream"]);
+            assert_eq!(o.status.success(), fits, "{}{}", stdout(&o), stderr(&o));
+            assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap() == text, !fits, "{}{}", stdout(&o), stderr(&o));
+        }
+    }
+    let by_value = |from: &str| format!("fn kept<T, U>(l: T, k: [move fn(view T) -> U]) -> U{from} {{ (k[0])(l) }}\n\nfn main() needs Out, Alloc {{\n    let s = kept(\"ab\".to_string(), [move |b| b[..]])\n    Out.println(s)\n}}\n");
+    let dir = with("says_both", &by_value(""));
+    let o = dream(&dir, &["fix", "main.dream"]);
+    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), by_value(" from (l, k)"), "{}{}", stdout(&o), stderr(&o));
+    assert_eq!(stdout(&dream(&dir, &["run", "main.dream"])), "ab\n");
 }
 
 #[test]

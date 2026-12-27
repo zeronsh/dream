@@ -86,6 +86,7 @@ impl Borrow<'_> {
                 continue;
             }
             let is_offered = asked.iter().all(|t| dream_sema::owned::refused(p, def, &sig.generics, *t).is_none());
+            let is_met = is_offered && asked.iter().all(|t| self.is_given_owned(def, sig, *t));
             let same: Vec<usize> = wanted[n + 1..].iter().filter(|o| is_offered && o.1 == *asked).map(|o| o.0).collect();
             let has_its_own = !diags[*k].fix.is_empty() && same.iter().all(|o| diags[*o].fix == diags[*k].fix);
             let d = &mut diags[*k];
@@ -93,7 +94,7 @@ impl Borrow<'_> {
             if !is_offered {
                 continue;
             }
-            if !has_its_own {
+            if !has_its_own && is_met {
                 d.fix.clear();
                 for t in asked {
                     *d = dream_sema::owned::with_bound(p, def, &sig.generics, *t, "Owned", std::mem::replace(d, Diag::error("", d.span, "")));
@@ -111,6 +112,18 @@ impl Borrow<'_> {
         });
     }
 
+    fn is_given_owned(&self, def: DefId, sig: &FnSig, t: Ty) -> bool {
+        let p = self.program;
+        let TyKind::Param(i, _) = t.kind() else { return true };
+        let is_asked = |c: DefId| c == def || i < sig.generics.parent_count && p.defs[c].parent == p.defs[def].parent;
+        let is_met = |c: DefId, args: Tys| !is_asked(c) || args.get(i as usize).is_none_or(|a| a.has(flags::PARAM) || is_owned_in(p, &[], *a));
+        p.defs.ids().filter(|d| !p.is_std(*d)).filter_map(|d| self.flows.bodies.body(d)).all(|b| {
+            b.exprs.iter().all(|e| match e.kind {
+                ExprKind::Call { callee: Callee::Fn { def, args }, .. } | ExprKind::FnItem(def, args) => is_met(def, args),
+                _ => true,
+            })
+        })
+    }
     fn advise(&self, d: &mut Diag, def: DefId, sig: &FnSig, t: Ty) {
         let p = self.program;
         let shown = p.ty_str(t);

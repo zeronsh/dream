@@ -11,7 +11,6 @@ error[E0504]: the callback's argument uses memory that is freed when this `provi
    |                    ^^^^
    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
    = a `M` may be a type that borrows: the bound `Owned` asks for one that does not
-   = try: impl<M: Clone + Owned> Ui<M> {
 
 error[E0519]: `inside` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
   --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:22:5
