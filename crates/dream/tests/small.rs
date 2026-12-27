@@ -335,3 +335,39 @@ fn programs_stay_within_their_sizes() {
     let grown: Vec<_> = (0..3).filter(|k| sum[*k] * 1000 > most[*k] * 1005).map(|k| format!("all together {}: {} bytes instead of {}", MODES[k], sum[k], most[k])).collect();
     assert!(over.is_empty() && grown.is_empty(), "programs have grown; find what was added and make it smaller, or write what is printed above to data/sizes if the work is worth it\n{}\n{}", over.join("\n"), grown.join("\n"));
 }
+
+const PAGE_SIZES: &str = include_str!("data/page_sizes");
+
+#[cfg(unix)]
+#[test]
+fn pages_stay_within_their_sizes() {
+    let names = ["scene", "swarm", "filters", "damage", "passes"];
+    let folder = scratch().join("page-sizes");
+    let sizes = par_map(names.len(), 1, |i: usize| {
+        let to = folder.join(names[i]);
+        std::fs::create_dir_all(&to).unwrap();
+        let source = repository().join(format!("bench/frames/{}/page.dream", names[i]));
+        let built = compiler(&["build", "-O", "--strip", "--no-cache", "--accept-assume", "--target=wasm32-web", source.to_str().unwrap(), "-o", to.join("page.wasm").to_str().unwrap()]);
+        assert_eq!(built.exit, 0, "{}: {}", names[i], built.stderr);
+        let of = |file: &str| {
+            let packed = std::process::Command::new("gzip").args(["-9", "-n", "-c"]).arg(to.join(file)).output().unwrap();
+            assert!(packed.status.success(), "{packed:?}");
+            (std::fs::metadata(to.join(file)).unwrap().len(), packed.stdout.len() as u64)
+        };
+        let (loader, module) = (of("page.js"), of("page.wasm"));
+        [loader.0 + module.0, loader.1 + module.1]
+    });
+    _ = std::fs::remove_dir_all(&folder);
+    let table: String = names.iter().zip(&sizes).map(|(name, s)| format!("{name} {} {}\n", s[0], s[1])).collect();
+    println!("{table}");
+    let allowed = |name: &str, k: usize| -> u64 { PAGE_SIZES.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(' ')).unwrap().split(' ').nth(k).unwrap().parse().unwrap() };
+    let mut over = vec![];
+    for (name, sizes) in names.iter().zip(&sizes) {
+        for (k, what) in ["plain", "compressed"].iter().enumerate() {
+            if sizes[k] * 100 > allowed(name, k) * 102 {
+                over.push(format!("{name} {what}: {} bytes instead of {}", sizes[k], allowed(name, k)));
+            }
+        }
+    }
+    assert!(over.is_empty(), "pages have grown; find what was added and make it smaller, or write this to data/page_sizes if the work is worth it\n{}\n{table}", over.join("\n"));
+}

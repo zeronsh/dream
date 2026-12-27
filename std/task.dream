@@ -1604,6 +1604,9 @@ pub fn wait_for_ticket(ticket: u32, stays: bool) -> i32
     answer_to(ticket, stays) else { sys.cancelled() as i32 }
 }
 
+@noinline
+fn suspend_for_host() { suspend() }
+
 fn answer_to(ticket: u32, stays: bool) -> Option<i32> {
     let me = current()
     if me == 0 {
@@ -1614,7 +1617,7 @@ fn answer_to(ticket: u32, stays: bool) -> Option<i32> {
     let l = active_loop()
     addr_of(l.place().watching).store(l.peek().watching + 1)
     wasm.waits_with(ticket, me)
-    while !wasm.is_answered(ticket) && (stays || f.peek().cut == NOT_CUT) { suspend() }
+    while !wasm.is_answered(ticket) && (stays || f.peek().cut == NOT_CUT) { suspend_for_host() }
     addr_of(l.place().watching).store(l.peek().watching - 1)
     let is_answered = wasm.is_answered(ticket)
     let value = wasm.give_back(ticket) as i32

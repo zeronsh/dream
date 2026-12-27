@@ -248,14 +248,49 @@ impl<'a> Code<'a> {
     fn uses(&self) -> impl Iterator<Item = (usize, Role)> {
         (0..self.all.len()).filter(|i| self.is_word(*i)).map(|i| (i, self.role(i))).filter(|(_, role)| *role != Role::Property)
     }
-    fn short_names(&self) -> BTreeMap<&'a str, String> {
+    fn numbers(&self) -> (BTreeMap<&'a str, &'a str>, BTreeSet<usize>) {
+        let (mut lists, mut times): (Vec<(usize, Vec<(usize, usize)>)>, BTreeMap<&str, usize>) = (vec![], BTreeMap::new());
+        for i in (0..self.all.len()).filter(|i| self.is_word(*i) && self.is(*i, "const") && (*i == 0 || !self.is(i - 1, "export"))) {
+            let (mut list, mut at) = (vec![], i + 1);
+            while self.is_word(at) && self.is(at + 1, "=") {
+                let end = self.after_expression(at + 2);
+                *times.entry(self.all[at].text).or_default() += 1;
+                list.push((at, end));
+                at = end + 1;
+                if !self.is(end, ",") {
+                    lists.push((i, std::mem::take(&mut list)));
+                    break;
+                }
+            }
+        }
+        let is_constant = |name: &str| name.starts_with(|c: char| c.is_ascii_uppercase()) && !name.contains(|c: char| c.is_ascii_lowercase());
+        let is_number = |(at, end): (usize, usize)| end == at + 3 && self.all[at + 2].kind == Kind::Number && is_constant(self.all[at].text) && times[self.all[at].text] == 1;
+        let (mut values, mut gone) = (BTreeMap::new(), BTreeSet::new());
+        for (from, list) in lists {
+            let count = list.iter().filter(|d| is_number(**d)).count();
+            for (at, end) in list.iter().copied().filter(|d| is_number(*d)) {
+                values.insert(self.all[at].text, self.all[at + 2].text);
+                gone.extend(at..end);
+                gone.insert(if gone.contains(&(at - 1)) || at == from + 1 { end } else { at - 1 });
+            }
+            if count == list.len() {
+                gone.insert(from);
+            }
+            let after = list[list.len() - 1].1;
+            if !self.is(after, ",") {
+                gone.remove(&after);
+            }
+        }
+        (values, gone)
+    }
+    fn short_names(&self, numbers: &BTreeMap<&str, &str>) -> BTreeMap<&'a str, String> {
         const FIRST: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$";
         let declared = self.declared();
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
         self.uses().for_each(|(i, _)| *counts.entry(self.all[i].text).or_default() += 1);
         let is_renamed = |name: &str| declared.contains(name) && name.len() > 2;
         let taken: BTreeSet<&str> = counts.keys().copied().filter(|name| !is_renamed(name)).chain(KEYWORDS.split(' ')).collect();
-        let mut long: Vec<(&str, usize)> = counts.iter().map(|(name, count)| (*name, *count)).filter(|(name, _)| is_renamed(name)).collect();
+        let mut long: Vec<(&str, usize)> = counts.iter().map(|(name, count)| (*name, *count)).filter(|(name, _)| is_renamed(name) && !numbers.contains_key(name)).collect();
         long.sort_by_key(|(name, count)| (std::cmp::Reverse(*count), *name));
         let ones = FIRST.chars().map(String::from);
         let twos = FIRST.chars().flat_map(|a| FIRST.chars().map(move |b| format!("{a}{b}")));
@@ -272,20 +307,27 @@ fn needs_space(before: &str, after: &str) -> bool {
 
 pub fn write(text: &str) -> String {
     let code = Code::of(text);
-    let names = code.short_names();
+    let (numbers, gone) = code.numbers();
+    let names = code.short_names(&numbers);
     let mut out = String::with_capacity(text.len());
+    let (mut before, mut begins_line) = (None, false);
     for (i, token) in code.all.iter().enumerate() {
-        if i > 0 {
-            let before = &code.all[i - 1];
+        begins_line |= token.begins_line;
+        if gone.contains(&i) {
+            continue;
+        }
+        if let Some(before) = before.replace(token) {
             let goes_on = before.kind == Kind::Sign && !matches!(before.text, ")" | "]" | "}" | "++" | "--");
             let ends = token.kind == Kind::Sign && matches!(token.text, "}" | ")" | "]" | "," | "." | "?." | "?" | ":");
-            if token.begins_line && !goes_on && !ends {
+            if begins_line && !goes_on && !ends {
                 out.push('\n');
             } else if needs_space(before.text, token.text) {
                 out.push(' ');
             }
         }
-        match names.get(token.text).filter(|_| token.kind == Kind::Word) {
+        begins_line = false;
+        let short = numbers.get(token.text).copied().or_else(|| names.get(token.text).map(|n| &n[..]));
+        match short.filter(|_| token.kind == Kind::Word) {
             Some(name) => match code.role(i) {
                 Role::Variable => out.push_str(name),
                 Role::Property => out.push_str(token.text),
@@ -299,6 +341,14 @@ pub fn write(text: &str) -> String {
 }
 
 #[cfg(test)]
+pub fn free_names(text: &str, given: &[&str]) -> BTreeSet<String> {
+    let code = Code::of(text);
+    let declared = code.declared();
+    let known: BTreeSet<&str> = OF_THE_PAGE.split(' ').chain(KEYWORDS.split(' ')).chain(given.iter().copied()).collect();
+    code.uses().map(|(i, _)| code.all[i].text).filter(|n| !declared.contains(n) && !known.contains(n)).map(str::to_owned).collect()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -306,12 +356,9 @@ mod tests {
     fn every_name_that_the_loader_takes_from_the_page_is_known() {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/web/loader");
         let all: String = std::fs::read_dir(folder).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).collect();
-        let code = Code::of(&all);
-        let declared = code.declared();
-        let known: BTreeSet<&str> = OF_THE_PAGE.split(' ').chain(KEYWORDS.split(' ')).chain(["ASKED", "Failure", "PIECES", "Panic", "exported", "pages", "start"]).collect();
-        let free: BTreeSet<&str> = code.uses().map(|(i, _)| code.all[i].text).filter(|n| !declared.contains(n) && !known.contains(n)).collect();
+        let free = free_names(&all, &["ASKED", "Failure", "PIECES", "Panic", "exported", "pages", "start"]);
         assert!(free.is_empty(), "{free:?}");
-        assert!(declared.len() > 400, "{}", declared.len());
+        assert!(Code::of(&all).declared().len() > 400);
     }
 
     #[test]
@@ -323,6 +370,8 @@ mod tests {
         is("class Held {\n  value = 1\n  look(value) {\n    return this.value + value\n  }\n}\nconst a = new Held()", "class b{value=1\nlook(c){return this.value+c}}\nconst a=new b()");
         is("const f = async ({ size, ...rest }, [one, , two = size]) => {\n  switch (one) {\n    case two: {\n      return { rest, one: two }\n    }\n  }\n}", "const f=async({size:d,...c},[b,,a=d])=>{switch(b){case a:{return{rest:c,one:a}}}}");
         is("const text = given.filter(x => !/^([/a]\\/b|text)$/g.test(x)).length / 2 / 3", "const a=given.filter(x=>!/^([/a]\\/b|text)$/g.test(x)).length/2/3");
+        is("const FIRST = 1, SECOND = 0x20, OTHERS = [FIRST, SECOND], LAST = 4\nconst ONE = 1, TWO = 2\nconst made = { ONE, TWO: OTHERS[TWO] - LAST }.TWO", "const a=[1,0x20]\nconst b={ONE:1,TWO:a[2]-4}.TWO");
+        is("const f = () => {\n  const MOST = 1\n  return MOST\n}, g = () => {\n  const MOST = 2, a = 3, LEAST = 4\n  return MOST + a - -LEAST\n}\nexport const COUNT = 3", "const f=()=>{const b=1\nreturn b},g=()=>{const b=2,a=3\nreturn b+a- -4}\nexport const COUNT=3");
         is("const screened = 1\nfor (const name of names) screened.name = name", "const a=1\nfor(const name of names)a.name=name");
     }
 }
