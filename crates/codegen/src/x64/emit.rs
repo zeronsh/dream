@@ -1,4 +1,4 @@
-use super::{BEFORE_AVX, MASK_TEMP, MInst, Op, X64};
+use super::{BEFORE_AVX, MASK_TEMP, MInst, Op, X64, constants};
 use crate::emit::{Assembler, Emit};
 use crate::layout::Apart;
 use crate::mir::{Class, Con, ConstLoad, MSym, Machine, NO_OPND, Remat, UpperHalves, cc};
@@ -120,6 +120,7 @@ impl Emit<X64> for Emitter<'_> {
         self.asm.before_avx = (self.f.way == BEFORE_AVX).then_some(COPY_TEMP);
         self.asm.rodata.extend_from_slice(&self.f.rodata.bytes);
         self.asm.rodata_align = self.f.rodata.align;
+        self.notes.begin(&self.f.rodata);
     }
     fn take_stack(&mut self) {
         self.asm.mov_store(Sz::Q, Mem::base(Reg::RSI, -8), Reg::RSP);
@@ -209,6 +210,9 @@ impl Emit<X64> for Emitter<'_> {
     }
     fn inst(&mut self, i: &MInst) {
         use Op::*;
+        let for_each = constants::read_for_each_lane(self.f, self.cpu, i, &self.loc[..i.n().min(self.loc.len())]);
+        self.notes.each = for_each.is_some();
+        let i = &MInst { vop: for_each.unwrap_or(i.vop), ..*i };
         let nd = i.ndefs as usize;
         let sz = size(i);
         let ops = self.f.opnds(i);
@@ -695,6 +699,7 @@ impl Emit<X64> for Emitter<'_> {
     }
     fn finish(&mut self) -> Code {
         let mut c = self.asm.finish(true);
+        constants::settle(&mut c, &self.f.rodata, &self.notes);
         let short = c.bytes.len() <= SHORT;
         c.align_log2 = c.align_log2.max(if self.small { 1 } else if short { 5 } else { 4 });
         c
@@ -748,7 +753,10 @@ impl Emitter<'_> {
             Loc::Spill(k) => Mem::base(Reg::RSP, self.frame.spills[k as usize] as i32),
             Loc::In(o) => Mem::base(Reg::RSP, self.incoming(o)),
             Loc::Remat(k) => match self.f.remats[k as usize] {
-                Remat::Rodata { off, .. } => Mem::rodata(off),
+                Remat::Rodata { off, .. } => {
+                    self.notes.needs_whole(&self.f.rodata, off);
+                    Mem::rodata(off)
+                }
                 r => panic!("{r:?} has no address"),
             },
             l => panic!("{l:?} is not in memory"),
@@ -806,7 +814,14 @@ impl Emitter<'_> {
                     ConstLoad::Mask => return self.fill(d, Mem::rodata(off), 8, Class::Mask),
                     ConstLoad::Lanes(_) => unreachable!("vectors are no class of their own"),
                 };
-                self.fill(d, Mem::rodata(off), n, Class::Vec);
+                let apart = load == ConstLoad::Full && self.asm.before_avx.is_none();
+                match constants::load_for_all(&self.f.rodata, off, n).filter(|_| apart) {
+                    Some(o) => self.asm.v2(o, vlen(n), d, Mem::rodata(off)),
+                    None => {
+                        self.notes.needs_whole(&self.f.rodata, off);
+                        self.fill(d, Mem::rodata(off), n, Class::Vec);
+                    }
+                }
             }
             Remat::Global(g, o) => self.asm.mov_addr(d, RelocTarget::Sym(Sym::Global(g)), o as i64),
             Remat::Func(g) => self.asm.mov_addr(d, RelocTarget::Sym(Sym::Func(g)), 0),
@@ -880,6 +895,10 @@ impl Emitter<'_> {
     fn operand(&self, k: usize) -> Rm {
         match self.loc[k] {
             Loc::Reg(r) => Rm::R(Reg(r.0)),
+            Loc::Remat(k) if self.notes.each => match self.f.remats[k as usize] {
+                Remat::Rodata { off, .. } => Rm::M(Mem::rodata(off).to_each_lane()),
+                r => panic!("{r:?} has no address"),
+            },
             l => Rm::M(self.slot_mem(l)),
         }
     }

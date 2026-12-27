@@ -1,5 +1,6 @@
 mod address;
 mod before_avx;
+pub mod constants;
 pub mod emit;
 mod expand;
 mod judged;
@@ -177,7 +178,7 @@ impl Machine for X64 {
     type Op = Op;
     type Vop = Vop;
     type Asm = Asm;
-    type Notes = ();
+    type Notes = constants::Notes;
     const GPRS: RegSet = RegSet(0xffff);
     const VECS: RegSet = RegSet(abi::RegSet::VECTORS.bits() as u128);
     const HIGH_VECS: RegSet = RegSet(abi::RegSet::HIGH_VECTORS.bits() as u128);
