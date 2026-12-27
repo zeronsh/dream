@@ -2,39 +2,45 @@ import collections, concurrent.futures, os, pathlib, random, re, shutil, subproc
 
 HERE = pathlib.Path(__file__).resolve().parent / "large"
 OVER = ["over " + k for k in "heap heaps arenas shared sharedheaps sharedarenas together arenatogether apart handed sent growing".split()]
-WITH_THREADS = {"over " + k for k in "arenatogether together apart handed sent growing".split()}
-KINDS = [k for k in os.environ["KINDS"].split(",") for k in (OVER if k == "over" else [k])] if os.environ.get("KINDS") else ["heap"] * 4 + ["arena"] * 2 + ["shared"] * 2 + ["sharedarena"] * 2 + ["together"] * 3 + ["apart"] * 2 + ["handed", "sent"] + OVER
+WIDE = [way + k for way in ("over ", "plain ") for k in "wideheap wideheaps wideshared wideshareds widearenas widesharedarena widesharedarenas widetogether widearenatogether wideapart widepassed widearenaspassed".split()]
+LONG = set(OVER + WIDE)
+WITH_THREADS = {k for k in LONG if re.search("together|apart|handed|sent|growing|passed", k)}
+KINDS = [k for k in os.environ["KINDS"].split(",") for k in {"over": OVER, "wide": WIDE}.get(k, [k])] if os.environ.get("KINDS") else ["heap"] * 4 + ["arena"] * 2 + ["shared"] * 2 + ["sharedarena"] * 2 + ["together"] * 3 + ["apart"] * 2 + ["handed", "sent"] + OVER + WIDE[::4]
 SIZES = [(300_000, 400, 4), (3_000_000, 300, 4), (30_000_000, 150, 4), (120_000_000, 60, 3), (400_000_000, 30, 1)]
 MODES = {"-O": 1, "--small": 1, "--debug": 0.3, "arm": 0.15}
 KEPT_WITH_DEBUG = 200_000
 LARGEST = int(os.environ.get("LARGEST") or 1 << 40)
 MOST_MEMORY = int(os.environ.get("MOST_MEMORY") or 3 << 30)
+MOST_WORK, TICKS = 3600, os.sysconf("SC_CLK_TCK")
 
 
 def finished(command, folder):
     with open(folder / "said", "wb") as said:
         run = subprocess.Popen(command, cwd=folder, stdout=said, stderr=said, start_new_session=True)
-        most, end = 0, time.time() + 600
+        most, used, asleep = 0, 0, time.time() + 120
         while run.poll() is None:
             time.sleep(0.02)
             try:
                 most = max(most, int(pathlib.Path(f"/proc/{run.pid}/statm").read_text().split()[1]) * 4096)
+                worked = sum(map(int, pathlib.Path(f"/proc/{run.pid}/stat").read_text().rpartition(")")[2].split()[11:13])) / TICKS
             except (OSError, IndexError):
                 continue
-            if most > MOST_MEMORY or time.time() > end:
+            if worked > used:
+                used, asleep = worked, time.time() + 120
+            if most > MOST_MEMORY or used > MOST_WORK or time.time() > asleep:
                 run.kill()
                 run.wait()
                 return "too much memory" if most > MOST_MEMORY else "no end", "", most
     return run.returncode, (folder / "said").read_text(errors="replace"), most
 
 
-def built(dream, mode, home):
+def built(dream, mode, home, name="large"):
     way = ["-O", "--target=aarch64-linux"] if mode == "arm" else [mode]
-    out, source = home / f"large{mode}", home / f"source{mode}"
+    out, source = home / f"{name}{mode}", home / f"source{name}{mode}"
     shutil.copytree(HERE, source)
-    done = subprocess.run([dream, "build", *way, "--no-cache", "--accept-assume", "-o", str(out), str(source / "large.dream")], capture_output=True, text=True, env={**os.environ, "DREAM_DIAGNOSTICS": "text"})
+    done = subprocess.run([dream, "build", *way, "--no-cache", "--accept-assume", "-o", str(out), str(source / f"{name}.dream")], capture_output=True, text=True, env={**os.environ, "DREAM_DIAGNOSTICS": "text"})
     if done.returncode:
-        sys.exit(f"large.dream does not compile with {mode}\n{done.stderr[-3000:]}")
+        sys.exit(f"{name}.dream does not compile with {mode}\n{done.stderr[-3000:]}")
     return out
 
 
@@ -46,12 +52,13 @@ def grows(kind, mode, rounds):
 
 
 def over(command, folder, kind, mode):
-    for times in (1, 10):
+    for times in (1, 4 if kind in WIDE else 10):
         code, said, most = finished([*command, str(times)], folder)
         rounds = [int(n) for n in said.split()[2:]]
         if code or not said.startswith("right") or len(rounds) != 36:
             return code, said, most, rounds
-        still = max(rounds[27:]) - max(rounds[18:27]) > (512 if kind in WITH_THREADS else 32)
+        second, last = (sorted(rounds[i:i + 9])[4] for i in (9, 27))
+        still = last > 2048 + 1.15 * second if kind in WIDE else max(rounds[27:]) - max(rounds[18:27]) > (512 if kind in WITH_THREADS else 32)
         if not still:
             return code, said, most, rounds
     return "memory grows without end" if grows(kind, mode, rounds) else code, said, most, rounds
@@ -64,12 +71,13 @@ def ran(program, mode, seed, home):
     bytes, steps = min(bytes, LARGEST), max(8, int(steps * MODES[mode]))
     if "peak" in kind:
         bytes = 200_000_000
-    if kind in OVER:
-        bytes, steps = min(bytes, 10_000_000), min(steps, 60)
+    if kind in LONG:
+        bytes, steps = min(bytes, 10_000_000), min(steps, [60, 12, 15, 4][2 * (mode == "--debug") + (kind in WIDE)])
+    program = program[kind.startswith("plain ")]
     folder = home / str(seed)
     folder.mkdir()
     command = [*(["qemu-aarch64"] if mode == "arm" else []), str(program), kind, str(seed), str(steps), str(bytes)]
-    if kind in OVER:
+    if kind in LONG:
         code, said, most, rounds = over(command, folder, kind, mode)
     else:
         code, said, most = finished(command, folder)
@@ -79,14 +87,14 @@ def ran(program, mode, seed, home):
         numbers = [1024 * n for n in map(int, re.findall(r"(?:held|top|emptied|later) (\d+)", said))]
         if os.environ.get("SHOW"):
             print(f"{kind} {seed}: {said.strip()}", flush=True)
-    if kind in OVER:
+    if kind in LONG:
         numbers = [0, 0, max(rounds, default=0), rounds[-1] if rounds else 0]
     return code == 0 and said.startswith("right"), f"{mode} {kind} {seed} {steps} {bytes}", kind, bytes, numbers, f"{code}: {said.strip()[-300:]}"
 
 
 def main():
     if len(sys.argv) < 2:
-        sys.exit("usage: large.py COMPILER [SECONDS] [SEED], with MODES=-O,--small,--debug,arm JOBS=COUNT PROGRAMS=COUNT KINDS=peak,sharedpeak,over,.. SHOW=1")
+        sys.exit("usage: large.py COMPILER [SECONDS] [SEED], with MODES=-O,--small,--debug,arm JOBS=COUNT PROGRAMS=COUNT KINDS=peak,sharedpeak,over,wide,.. SHOW=1")
     dream = str(pathlib.Path(sys.argv[1]).resolve())
     seconds, seed = float(sys.argv[2]) if len(sys.argv) > 2 else 60, int(sys.argv[3]) if len(sys.argv) > 3 else random.randrange(1 << 30)
     home = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix="dream-large-"))
@@ -94,7 +102,10 @@ def main():
     modes = (os.environ.get("MODES") or "-O,--small,--debug").split(",")
     jobs, count = int(os.environ.get("JOBS") or 4), int(os.environ.get("PROGRAMS") or 1 << 60)
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        programs = dict(zip(modes, pool.map(lambda m: built(dream, m, home), modes)))
+        plain = any(k.startswith("plain ") for k in KINDS)
+        makes = [(m, name) for m in modes for name in ["large", "without_cores"][:1 + plain]]
+        made = dict(zip(makes, pool.map(lambda x: built(dream, x[0], home, x[1]), makes)))
+        programs = {m: (made[m, "large"], made.get((m, "without_cores"))) for m in modes}
         until, at, right, wrong, kept, waiting = time.time() + seconds, seed, collections.Counter(), 0, collections.defaultdict(list), set()
         while waiting or time.time() < until and at < seed + count:
             while len(waiting) < jobs and time.time() < until and at < seed + count:

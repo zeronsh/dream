@@ -324,6 +324,12 @@ fn what_is_made_and_dropped_over_and_over_does_not_grow() {
     large_amounts("over heap,over heaps,over arenas,over shared,over sharedheaps,over sharedarenas,over together,over arenatogether,over sent", 60);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn blocks_of_many_megabytes_that_grow_over_and_over_do_not_pile_up() {
+    large_amounts("wide", 12);
+}
+
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 fn numbers_agree(family: &str, programs: usize) {
     let seed = seed_of_this_commit();

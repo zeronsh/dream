@@ -1,0 +1,362 @@
+use model.Block
+use std.alloc.{SharedArena, SharedHeap}
+use std.collections.Deque
+use std.lock.Lock
+use std.os
+use std.thread.threads
+
+pub struct Rnd { pub state: u64 }
+
+impl Rnd {
+    pub fn bits(mut self) -> u64 {
+        self.state = self.state +% 0x9e3779b97f4a7c15
+        var z = self.state
+        z = (z ^ (z >> 30)) *% 0xbf58476d1ce4e5b9
+        z = (z ^ (z >> 27)) *% 0x94d049bb133111eb
+        z ^ (z >> 31)
+    }
+    pub fn below(mut self, n: usize) -> usize {
+        if n == 0 { 0 } else { (self.bits() >> 1) as usize % n }
+    }
+    pub fn number(mut self) -> u32 { self.bits() as u32 }
+    pub fn amount(mut self, most: usize) -> usize {
+        if most == 0 { return 0 }
+        let bits = usize.BITS as usize - most.leading_zeros() as usize
+        let n = match self.below(10) {
+            0 => self.below(4)
+            1 => (1usize << self.below(bits)) + self.below(3) -| 1
+            2 => (self.below(most / 4096 + 1) * 4096 + self.below(3)) -| 1
+            3 => most - self.below(most / 8 + 1)
+            _ => self.below((1usize << self.below(bits + 1)) + 1)
+        }
+        min(n, most)
+    }
+    fn size(mut self) -> usize {
+        match self.below(4) {
+            0 => 1048576 << self.below(5)
+            1 => (self.below(16) + 1) * 1048576 - 64 + self.below(3) * 64
+            _ => 1048576 + self.below(15728640)
+        }
+    }
+}
+
+pub fn resident() -> usize {
+    provide Alloc = Arena {}
+    provide Fs = os.OsFs {}
+    let t = Fs.read_text("/proc/self/statm") catch { _ => return 0 }
+    let words: Vec<str> = t.split(" ").collect()
+    words[1].to_usize().unwrap() * 4
+}
+
+pub fn over(before: usize, times: usize, turn: fn(u64)) -> [usize; 36] {
+    var all: [usize; 36] = [0; 36]
+    for k in 0..36usize {
+        for i in 0..times { turn((k * times + i) as u64 % 3) }
+        all[k] = resident() -| before
+    }
+    all
+}
+
+trait Wide {
+    fn sized(mut self, bytes: usize, mut r: Rnd)
+        needs Alloc
+    fn copied(mut self)
+        needs Alloc
+    fn check(self)
+    fn bytes(self) -> usize
+    fn end(mut self)
+        needs Alloc
+}
+
+struct Bytes { v: Vec<u8>, mark: u8 }
+
+impl Wide for Bytes {
+    fn sized(mut self, bytes: usize, mut r: Rnd)
+        needs Alloc
+    {
+        match r.below(3) {
+            0 => {}
+            1 => self.v.reserve(bytes -| self.v.len)
+            _ => {
+                var other: Vec<u8> = Vec.with_capacity(self.v.len)
+                other.append(mut self.v)
+                self.v = move other
+            }
+        }
+        self.v.resize(bytes, self.mark)
+        if r.below(4) == 0 { self.v.shrink_to_fit() }
+    }
+    fn copied(mut self)
+        needs Alloc
+    {
+        self.v = self.v.clone()
+    }
+    fn check(self) {
+        var bad = 0usize
+        for x in self.v { if x != self.mark { bad += 1 } }
+        if bad != 0 { panic("WRONG {bad} of {self.v.len} bytes") }
+    }
+    fn bytes(self) -> usize { self.v.len }
+    fn end(mut self)
+        needs Alloc
+    {
+        self.v = Vec.new()
+    }
+}
+
+struct Numbers { v: Vec<u64>, first: u64 }
+
+impl Wide for Numbers {
+    fn sized(mut self, bytes: usize, mut r: Rnd)
+        needs Alloc
+    {
+        let n = bytes / 8
+        if r.below(2) == 0 { self.v.truncate(n / 2) }
+        self.v.truncate(n)
+        for i in self.v.len..n { self.v.push(self.first +% i as u64) }
+    }
+    fn copied(mut self)
+        needs Alloc
+    {
+        self.v = self.v.clone()
+    }
+    fn check(self) {
+        var bad = 0usize
+        for (i, x) in self.v.iter().enumerate() { if x != self.first +% i as u64 { bad += 1 } }
+        if bad != 0 { panic("WRONG {bad} of {self.v.len} numbers") }
+    }
+    fn bytes(self) -> usize { self.v.len * 8 }
+    fn end(mut self)
+        needs Alloc
+    {
+        self.v = Vec.new()
+    }
+}
+
+struct Line { q: Deque<u32>, from: u32 }
+
+impl Wide for Line {
+    fn sized(mut self, bytes: usize, mut r: Rnd)
+        needs Alloc
+    {
+        let n = bytes / 4
+        for _ in 0..r.below(self.q.len + 1) {
+            let _ = self.q.pop_front();
+            self.from = self.from +% 1
+        }
+        while self.q.len > n { let _ = self.q.pop_back() }
+        while self.q.len < n { self.q.push_back(self.from +% self.q.len as u32) }
+    }
+    fn copied(mut self)
+        needs Alloc
+    {
+        self.q = self.q.clone()
+    }
+    fn check(self) {
+        var bad = 0usize
+        for (i, x) in self.q.iter().enumerate() { if x != self.from +% i as u32 { bad += 1 } }
+        if bad != 0 { panic("WRONG {bad} of {self.q.len} in a line") }
+    }
+    fn bytes(self) -> usize { self.q.len * 4 }
+    fn end(mut self)
+        needs Alloc
+    {
+        self.q = Deque.new()
+    }
+}
+
+struct Table { m: Map<u64, u64>, mark: u64 }
+
+impl Wide for Table {
+    fn sized(mut self, bytes: usize, mut r: Rnd)
+        needs Alloc
+    {
+        let n = bytes / 32
+        if self.m.len > n || r.below(4) == 0 { self.m.clear() }
+        for i in self.m.len..n { self.m.insert(i as u64 *% 31, self.mark ^ i as u64) }
+    }
+    fn copied(mut self)
+        needs Alloc
+    {
+        self.m = self.m.clone()
+    }
+    fn check(self) {
+        var bad = 0usize
+        for (k, x) in self.m.iter() { if (x ^ self.mark) *% 31 != k { bad += 1 } }
+        if bad != 0 { panic("WRONG {bad} of {self.m.len} entries") }
+    }
+    fn bytes(self) -> usize { self.m.len * 32 }
+    fn end(mut self)
+        needs Alloc
+    {
+        self.m = Map.new()
+    }
+}
+
+struct Raw { b: Option<Block>, mark: u8 }
+
+impl Wide for Raw {
+    fn sized(mut self, bytes: usize, mut r: Rnd)
+        needs Alloc
+    {
+        self.b = match replace(mut self.b, None) {
+            Some(b) if b.size <= bytes && r.below(5) != 0 => Some(b.grow(bytes))
+            Some(b) => { b.free(); Some(Block.new(bytes, self.mark, r.below(2) == 0)) }
+            None => Some(Block.new(bytes, self.mark, r.below(2) == 0))
+        }
+    }
+    fn copied(mut self)
+        needs Alloc
+    {
+        if replace(mut self.b, None) is Some(b) {
+            self.b = Some(Block.new(b.size, self.mark, true))
+            b.free()
+        }
+    }
+    fn check(self) { if self.b is Some(b) { b.check() } }
+    fn bytes(self) -> usize { if self.b is Some(b) { b.size } else { 0 } }
+    fn end(mut self)
+        needs Alloc
+    {
+        if replace(mut self.b, None) is Some(b) { b.free() }
+    }
+}
+
+fn wide(mut r: Rnd, only_blocks: bool) -> any Wide
+    needs Alloc
+{
+    match if only_blocks { 6 } else { r.below(7) } {
+        0 => Bytes { v: Vec.new(), mark: r.number() as u8 }
+        1 | 2 => Numbers { v: Vec.new(), first: r.bits() }
+        3 => Line { q: Deque.new(), from: r.number() }
+        4 => Table { m: Map.new(), mark: r.bits() }
+        _ => Raw { b: None, mark: r.number() as u8 | 1 }
+    }
+}
+
+fn some(seed: u64, steps: usize, most: usize, only_blocks: bool)
+    needs Alloc
+{
+    var r = Rnd { state: seed }
+    var all: Vec<any Wide> = []
+    for _ in 0..steps {
+        if all.len < 2 || r.below(3) == 0 { all.push(wide(mut r, only_blocks)) }
+        let i = r.below(all.len)
+        if r.below(6) == 0 { all[i].copied() } else { let n = r.size(); all[i].sized(n, mut r) }
+        if r.below(3) == 0 { all[i].check() }
+        var held = 0usize
+        for t in all { held += t.bytes() }
+        while held > most || r.below(5) == 0 {
+            if all.len == 0 { break }
+            var old = all.swap_remove(r.below(all.len))
+            held -= old.bytes()
+            old.check()
+            old.end()
+        }
+    }
+    for mut t in mut all { t.check(); t.end() }
+}
+
+fn some_by_many(seed: u64, steps: usize, most: usize, count: usize, only_blocks: bool)
+    needs shared Alloc
+{
+    threads(|mut t| {
+        for k in 0..count {
+            t.start(|| { some(seed + 1000 * k as u64, steps, most / count, only_blocks) })
+        }
+    })
+}
+
+fn passed_on(seed: u64, steps: usize, count: usize)
+    needs shared Alloc
+{
+    let pool: Lock<Vec<Numbers>> = Lock.new(Vec.new())
+    threads(|mut t| {
+        for k in 0..count {
+            t.start(|| {
+                var r = Rnd { state: seed + 1000 * k as u64 }
+                for _ in 0..steps {
+                    let i = r.below(1000)
+                    let had = pool.change(|mut p| {
+                        if p.len < 4 { None } else { Some(p.swap_remove(i % p.len)) }
+                    })
+                    var x = had else { Numbers { v: Vec.new(), first: r.bits() } }
+                    x.check()
+                    let n = r.size()
+                    x.sized(n, mut r)
+                    pool.change(|mut p| { p.push(move x) })
+                }
+            })
+        }
+    })
+    let rest = pool.end()
+    for x in rest { x.check() }
+}
+
+pub fn wide_rounds(
+    kind: str,
+    seed: u64,
+    steps: usize,
+    count: usize,
+    before: usize,
+    times: usize
+) -> [usize; 36] {
+    let most = 25000000usize << seed as usize % 3
+    match kind {
+        "wideheap" => {
+            provide Alloc = Heap {};
+            over(before, times, |k| some(seed + k, steps, most, false))
+        }
+        "wideheaps" => over(before, times, |k| {
+            provide Alloc = Heap {};
+            some(seed + k, steps, most, false)
+        })
+        "wideshared" => {
+            provide Alloc = SharedHeap {};
+            over(before, times, |k| some(seed + k, steps, most, false))
+        }
+        "wideshareds" => over(before, times, |k| {
+            provide Alloc = SharedHeap {};
+            some(seed + k, steps, most, false)
+        })
+        "widearenas" => over(before, times, |k| {
+            provide Alloc = Arena {};
+            some(seed + k, steps, most, false)
+        })
+        "widesharedarena" => {
+            provide Alloc = SharedArena.new();
+            over(before, times, |k| some(seed + k, steps, most, true))
+        }
+        "widesharedarenas" => over(before, times, |k| {
+            provide Alloc = SharedArena.new();
+            some(seed + k, steps, most, false)
+        })
+        "widetogether" => {
+            provide Alloc = SharedHeap {};
+            over(before, times, |k| some_by_many(seed + k, steps, most, count, false))
+        }
+        "widearenatogether" => {
+            provide Alloc = SharedArena.new();
+            over(before, times, |k| some_by_many(seed + k, steps, most, count, true))
+        }
+        "wideapart" => over(before, times, |k| {
+            threads(|mut t| {
+                for c in 0..count {
+                    t.start(|| {
+                        provide Alloc = Heap {};
+                        some(seed + k + 1000 * c as u64, steps, most / count, false)
+                    })
+                }
+            })
+        })
+        "widepassed" => {
+            provide Alloc = SharedHeap {};
+            over(before, times, |k| passed_on(seed + k, steps, count))
+        }
+        "widearenaspassed" => over(before, times, |k| {
+            provide Alloc = SharedArena.new();
+            passed_on(seed + k, steps, count)
+        })
+        _ => panic("unknown")
+    }
+}

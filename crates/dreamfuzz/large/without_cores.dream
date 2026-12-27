@@ -1,0 +1,18 @@
+use wide.{resident, wide_rounds}
+
+fn main(args: [str])
+    needs Out
+{
+    let before = resident()
+    let seed = args[2].to_u64().unwrap()
+    let all = wide_rounds(
+        args[1][6..],
+        seed,
+        args[3].to_usize().unwrap(),
+        seed as usize % 3 + 2,
+        before,
+        args[5].to_usize().unwrap()
+    )
+    Out.print("right rounds")
+    for n in all { Out.print(" {n}") }
+}
