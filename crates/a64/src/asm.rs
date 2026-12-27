@@ -53,6 +53,7 @@ pub struct Asm {
     literals: Vec<Literal>,
     pool: usize,
     pub relocs: Vec<Reloc>,
+    pub goes_straight: bool,
     pub traps: Vec<(u32, TrapCode, Span)>,
     pub lines: Vec<(u32, Span)>,
     pub heights: Vec<(u32, Height)>,
@@ -92,6 +93,7 @@ impl Asm {
         self.literals.clear();
         self.pool = 0;
         self.relocs.clear();
+        self.goes_straight = false;
         self.traps.clear();
         self.lines.clear();
         self.heights.clear();
@@ -425,6 +427,34 @@ impl Asm {
         self.literals.clear();
     }
 
+    fn go_straight(&mut self) {
+        self.relocs.sort_by_key(|r| r.offset);
+        let leaving = |relocs: &[Reloc], at: u32| relocs.binary_search_by_key(&(at * 4), |r| r.offset).ok().map(|k| relocs[k]);
+        let first = self.relocs.len();
+        for f in self.fixes.iter().filter(|f| matches!(f.reach, Reach::Near | Reach::Far)) {
+            let mut to = self.labels[f.label as usize];
+            for _ in 0..4 {
+                let jump = self.buf[to as usize];
+                if jump >> 26 != 0b000101 {
+                    break;
+                }
+                if let Some(r) = leaving(&self.relocs[..first], to) {
+                    let kind = if f.reach == Reach::Far { RelocKind::Shortcut19 } else { RelocKind::Shortcut14 };
+                    self.relocs.push(Reloc { offset: f.at * 4, kind, ..r });
+                    break;
+                }
+                let next = to as i64 + ((jump << 6) as i32 >> 6) as i64;
+                let (distance, bits) = (next - f.at as i64, if f.reach == Reach::Far { 19 } else { 14 });
+                if next == to as i64 || !(-(1i64 << (bits - 1))..1 << (bits - 1)).contains(&distance) {
+                    break;
+                }
+                to = next as u32;
+                let w = &mut self.buf[f.at as usize];
+                *w = *w & !(((1 << bits) - 1) << 5) | place(f.reach, distance);
+            }
+        }
+        self.relocs.sort_by_key(|r| r.offset);
+    }
     pub fn finish(&mut self) -> Code {
         self.finish_from(0)
     }
@@ -438,6 +468,9 @@ impl Asm {
                 Reach::Table(table) => *w = (to as i32 - table as i32) as u32 * 4,
                 reach => *w |= place(reach, to as i64 - f.at as i64),
             }
+        }
+        if self.goes_straight {
+            self.go_straight();
         }
         self.relocs.iter_mut().for_each(|r| r.offset -= skip);
         self.traps.iter_mut().for_each(|t| t.0 -= skip);

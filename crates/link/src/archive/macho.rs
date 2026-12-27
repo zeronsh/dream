@@ -179,7 +179,7 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
         }
         externs.insert(*f, elsewhere.number(symbol, is_weak));
     }
-    let is_far = |r: &dream_obj::Reloc| if let RelocTarget::Sym(Sym::Func(g)) = r.target { externs.get(&g).copied().filter(|_| r.kind != RelocKind::Branch26) } else { None };
+    let is_far = |r: &dream_obj::Reloc| if let RelocTarget::Sym(Sym::Func(g)) = r.target { externs.get(&g).copied().filter(|_| r.kind != RelocKind::Branch26 && !r.kind.is_shortcut()) } else { None };
     let mut stubs: Vec<usize> = text.functions.iter().flat_map(|f| code_of(p, f.function).relocs.iter()).filter_map(is_far).collect();
     stubs.sort_unstable();
     stubs.dedup();
@@ -259,7 +259,7 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
     distance(&mut here, start_size - 8, (WRITABLE, 0), 3);
     for f in &text.functions {
         let code = code_of(p, f.function);
-        for r in &code.relocs {
+        for r in code.relocs.iter().filter(|r| !r.kind.is_shortcut()) {
             let place = f.offset as u64 + r.offset as u64;
             let symbol = match r.target {
                 RelocTarget::Sym(Sym::Func(g)) => match externs.get(&g) {

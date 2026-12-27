@@ -182,6 +182,8 @@ pub enum RelocKind {
     FarCall,
     FarPair,
     Jump21,
+    Shortcut19,
+    Shortcut14,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RelocTarget {
@@ -193,8 +195,11 @@ pub enum RelocTarget {
 }
 
 impl RelocKind {
-    pub const ALL: [RelocKind; 9] = [RelocKind::Pc32, RelocKind::Abs32, RelocKind::Abs64, RelocKind::Branch26, RelocKind::Page21, RelocKind::Low12, RelocKind::FarCall, RelocKind::FarPair, RelocKind::Jump21];
+    pub const ALL: [RelocKind; 11] = [RelocKind::Pc32, RelocKind::Abs32, RelocKind::Abs64, RelocKind::Branch26, RelocKind::Page21, RelocKind::Low12, RelocKind::FarCall, RelocKind::FarPair, RelocKind::Jump21, RelocKind::Shortcut19, RelocKind::Shortcut14];
 
+    pub fn is_shortcut(self) -> bool {
+        matches!(self, RelocKind::Shortcut19 | RelocKind::Shortcut14)
+    }
     #[must_use]
     pub fn apply(self, field: &mut [u8], place: u64, value: i64) -> bool {
         if self == RelocKind::Abs64 {
@@ -228,6 +233,12 @@ impl RelocKind {
                 let v = distance as u32;
                 let field = (v >> 12 & 255) << 12 | (v >> 11 & 1) << 20 | (v >> 1 & 1023) << 21 | (v >> 20 & 1) << 31;
                 (old & 0xfff | field, distance & 1 == 0 && (-(1 << 20)..1 << 20).contains(&distance))
+            }
+            RelocKind::Shortcut19 | RelocKind::Shortcut14 => {
+                let bits = if self == RelocKind::Shortcut19 { 19 } else { 14 };
+                let (words, mask) = (distance >> 2, (1u32 << bits) - 1);
+                let reaches = distance & 3 == 0 && (-(1i64 << (bits - 1))..1 << (bits - 1)).contains(&words);
+                (if reaches { old & !(mask << 5) | (words as u32 & mask) << 5 } else { old }, true)
             }
             RelocKind::Abs64 => unreachable!(),
         };
@@ -270,6 +281,14 @@ mod tests {
         assert_eq!(applied(Low12, 0x3dc0_0063, 0, 0x5120), Some(0x3dc0_4863));
         assert_eq!(applied(Low12, 0xfd40_0063, 0, 0x5128), Some(0xfd40_9463));
         assert_eq!(applied(Low12, 0xf940_0063, 0, 0x5124), None);
+        assert_eq!(applied(Shortcut19, 0x5400_0041, 0x1000, 0x1800), Some(0x5400_4001));
+        assert_eq!(applied(Shortcut19, 0x5400_0041, 0x1000, 0xffc), Some(0x54ff_ffe1));
+        assert_eq!(applied(Shortcut19, 0x5400_0041, 0, (1 << 20) - 4), Some(0x547f_ffe1));
+        assert_eq!(applied(Shortcut19, 0x5400_0041, 0, 1 << 20), Some(0x5400_0041));
+        assert_eq!(applied(Shortcut19, 0xb400_0045, 1 << 20, 0), Some(0xb480_0005));
+        assert_eq!(applied(Shortcut14, 0x3728_0045, 0x1000, 0xffc), Some(0x372f_ffe5));
+        assert_eq!(applied(Shortcut14, 0x3728_0045, 0, 0x7ffc), Some(0x372b_ffe5));
+        assert_eq!(applied(Shortcut14, 0x3728_0045, 0, 0x8000), Some(0x3728_0045));
         assert_eq!(applied(Jump21, 0x0000_00ef, 0x1000, 0x1802), Some(0x0030_00ef));
         assert_eq!(applied(Jump21, 0x0000_006f, 0x1000, 0xffe), Some(0xffff_f06f));
         assert_eq!(applied(Jump21, 0x0000_006f, 0, 1 << 20), None);

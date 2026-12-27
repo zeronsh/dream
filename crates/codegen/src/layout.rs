@@ -181,7 +181,10 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
         }
     }
     let mut reached = reachable(&nodes, f, &target);
-    let elsewhere: Vec<Option<FuncId>> = nodes.iter().enumerate().map(|(n, node)| if n == 0 { None } else { only_calls_on(f, a, node) }).collect();
+    let calls_on: Vec<Option<FuncId>> = nodes.iter().enumerate().map(|(n, node)| if n == 0 { None } else { only_calls_on(f, a, node) }).collect();
+    let usual: Vec<bool> = nodes.iter().map(|n| if let Terminal::Branch(t, e) = n.term { calls_on[t as usize].is_some() != calls_on[e as usize].is_some() } else { false }).collect();
+    edges.iter_mut().filter(|e| usual[e.1 as usize] && calls_on[e.2 as usize].is_some()).for_each(|e| e.0 = 0.0);
+    let elsewhere = if M::BRANCHES_LEAVE { calls_on } else { vec![None; nodes.len()] };
     let mut in_tables = vec![false; nodes.len()];
     for b in f.blocks.ids().filter(|b| nodes[b.0 as usize].term == Terminal::Table) {
         f.blocks[b].succs.range().for_each(|s| in_tables[target[s] as usize] = true);
@@ -404,7 +407,7 @@ fn place_frame<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, nodes: &mut 
 }
 
 fn only_calls_on<M: Machine>(f: &MFunc<M>, a: &Allocation, n: &Node) -> Option<FuncId> {
-    let b = n.block.filter(|_| M::BRANCHES_LEAVE && n.frame == FrameState::None && n.enter.is_none() && n.leave.is_none())?;
+    let b = n.block.filter(|_| n.frame == FrameState::None && n.enter.is_none() && n.leave.is_none())?;
     let d = &f.blocks[b];
     let ins = &f.insts[d.insts.start as usize];
     let at = a.before.partition_point(|x| x.0 < d.insts.start);

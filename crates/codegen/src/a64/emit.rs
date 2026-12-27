@@ -99,6 +99,7 @@ fn reg(l: Loc) -> Option<Reg> {
 
 impl Emit<A64> for Emitter<'_> {
     fn begin(&mut self) {
+        self.asm.goes_straight = true;
         let f = self.f;
         let mut moved: Vec<(VReg, u32)> = vec![];
         self.notes.within = vec![0; self.fl.loops.len()];

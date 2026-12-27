@@ -145,7 +145,7 @@ fn addressed(p: &Program<'_>, plan: &Plan<'_>) -> Vec<FuncId> {
     }
     let is_extern = |g: &FuncId| plan.live.externs.contains(g);
     let relocs = plan.text.functions.iter().flat_map(|f| code_of(p, f.function).relocs.iter());
-    let mut all: Vec<FuncId> = relocs.filter(|r| !matches!(r.kind, RelocKind::Branch26 | RelocKind::FarCall)).filter_map(|r| if let RelocTarget::Sym(Sym::Func(g)) = r.target { Some(g) } else { None }).filter(is_extern).collect();
+    let mut all: Vec<FuncId> = relocs.filter(|r| !r.kind.is_shortcut() && !matches!(r.kind, RelocKind::Branch26 | RelocKind::FarCall)).filter_map(|r| if let RelocTarget::Sym(Sym::Func(g)) = r.target { Some(g) } else { None }).filter(is_extern).collect();
     all.sort_unstable_by_key(|f| f.0);
     all.dedup();
     all
@@ -300,7 +300,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
             let (true, RelocKind::Pc32, RelocTarget::Code(o)) = (is_riscv, r.kind, r.target) else { panic!("libraries have no tables of addresses") };
             in_rodata.add(f.rodata as u64 + r.offset as u64, RISCV_PC32, TEXT as u32, f.offset as i64 + o as i64 + r.addend);
         }
-        for r in &code.relocs {
+        for r in code.relocs.iter().filter(|r| !r.kind.is_shortcut()) {
             let place = f.offset as u64 + r.offset as u64;
             let is_near = is_wide || r.kind == RelocKind::Pc32;
             assert!(is_near || matches!(r.target, RelocTarget::Code(_)), "libraries have no absolute addresses in their code");

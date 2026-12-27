@@ -45,3 +45,27 @@ fn a_function_starts_with_the_address_of_its_thread_on_every_machine() {
         assert!(!compile(&m, main, m.bodies[main].as_ref().unwrap(), &cx).bytes.is_empty(), "{name}");
     }
 }
+
+#[test]
+fn a_block_that_only_calls_on_never_stands_in_the_usual_way() {
+    let way = |calls_first: bool, on: &str| {
+        let (calls, stays) = if calls_first { ("b1", "b2") } else { ("b2", "b1") };
+        format!(
+            "func @main(v0: i64, v1: i64) -> i64 {{\nb0:\n  v2 = iconst.i64 7\n  v3 = and v0, v2\n  v4 = iconst.i64 0\n  v5 = cmp.{on} v3, v4\n  br v5, b1, b2\n{calls}:\n  tailcall @other(v0, v1)\n{stays}:\n  v6 = add v0, v1\n  ret v6\n}}\nfunc @other(v0: i64, v1: i64) -> i64 noinline {{\nb0:\n  v2 = mul v0, v1\n  ret v2\n}}\n"
+        )
+    };
+    for (target, name) in PLACES {
+        for (calls_first, on, small) in (0..8).map(|k| (k & 1 != 0, if k & 2 != 0 { "eq" } else { "ne" }, k & 4 != 0)) {
+            let m = parse_module(&way(calls_first, on)).unwrap_or_else(|e| panic!("{e:?}"));
+            let main = m.find("main").unwrap();
+            let c = compile(&m, main, m.bodies[main].as_ref().unwrap(), &Ctx { cpu: Cpu::named(name).unwrap(), check: true, target, small, ..Ctx::default() });
+            let jump = c.relocs.last().expect("the call").offset as usize;
+            let is_out_of_the_way = match target.arch {
+                Arch::X64 => c.bytes[jump - 2] == 0x0f && c.bytes[jump - 1] & 0xf0 == 0x80 && c.bytes.last() == Some(&0xc3),
+                Arch::A64 => jump + 4 == c.bytes.len(),
+                _ => jump + 8 == c.bytes.len(),
+            };
+            assert!(is_out_of_the_way, "{name}, {calls_first} {on} {small}: {:02x?}", c.bytes);
+        }
+    }
+}

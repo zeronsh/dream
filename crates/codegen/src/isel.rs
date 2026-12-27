@@ -81,6 +81,7 @@ pub trait Select<M: Machine> {
 const FULL_TABLE: usize = 8;
 const MOST_BESIDE_A_TABLE: usize = 4_000;
 const COLD_ARM: f32 = 0.005;
+const CALLS_ON: f32 = 0.35;
 const LAST_SIGN: i64 = 47;
 const ABOVE_SIGNS: f32 = 0.6;
 const TESTED_IN_TURN: usize = 3;
@@ -1137,7 +1138,12 @@ where
                 return if ti { stays } else { 1.0 - stays };
             }
         }
-        0.5
+        let leaves = |x: Block| matches!(f.blocks[x].term, Term::TailCall(..));
+        match (leaves(then), leaves(els)) {
+            (true, false) => CALLS_ON,
+            (false, true) => 1.0 - CALLS_ON,
+            _ => 0.5,
+        }
     }
 
     fn terminator(&mut self, b: Block) -> List<Succ> {
