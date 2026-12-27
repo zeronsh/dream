@@ -1952,7 +1952,7 @@ impl<'a> Checker<'a> {
         let is_used_up = closure.kind == FnKind::Once || self.single_use.contains(c.0 as usize);
         let runs = passed.is_some_and(|(callee, i)| self.always_runs(callee, i));
         if !owned && !runs && self.homes.is_some() && passed.is_some_and(|p| !self.starts_task(p.0)) {
-            let taken: Vec<LocalId> = closure.captures.iter().filter(|q| q.mode == Mode::Move && !self.is_copy(self.b.locals[q.local].ty)).map(|q| q.local).collect();
+            let taken: Vec<LocalId> = closure.captures.iter().filter(|q| (q.mode == Mode::Move || q.mode == Mode::Read && self.homes.as_ref().unwrap().may_leave_without(c).any(|u| u.0 == q.local)) && !self.is_copy(self.b.locals[q.local].ty)).map(|q| q.local).collect();
             taken.into_iter().for_each(|l| self.homes.as_mut().unwrap().give_up(closure.body, l));
         }
         for look in looks {

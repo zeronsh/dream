@@ -37,7 +37,7 @@ class Gen(ignored.Gen):
 
     def holder(self, kind):
         r, c = self.r, self.fresh("c")
-        how, n = r.choice(["list", "list", "deque", "deque", "map", "named", "set", "array", "array", "whole"]), r.choice(["k", "k % 4", "k +% 2", "k *% 3"])
+        how, n = "list" if self.collects else r.choice(["list", "list", "deque", "deque", "map", "named", "set", "array", "array", "whole"]), r.choice(["k", "k % 4", "k +% 2", "k *% 3"])
         made = self.make(kind, "(i +% k)")
         if how in ("list", "whole"):
             return c, f"var {c}: Vec<{kind}> = []\nfor i in 0..{n} {{ {c}.push({made}) }}\n", kind
@@ -78,7 +78,7 @@ class Gen(ignored.Gen):
 
     def leaves(self, it, kind):
         r, x = self.r, self.fresh("x")
-        how = r.randrange(17)
+        how = 10 if self.collects else r.randrange(17)
         if how < 3:
             out = r.choice(["break", "break", "return sum", "continue"])
             when = r.choice(["k % 2 == 0", "sum % 3 == 0", "k > 2", "j == 1", "j == 2", "j == k"])
@@ -104,7 +104,10 @@ class Gen(ignored.Gen):
         if how == 9:
             return f"if {it}.find(|_| sum % 2 == 0) is Some({x}) {{ sum +%= {self.seen(kind, x)} }}\n"
         if how == 10:
-            return f"let {x} = {it}.collect<Vec<{kind}>>()\nsum +%= {x}.len\n"
+            i, between = self.fresh("i"), self.fresh("later")
+            named = r.choice(["", "", f"var {i} = {it}\n", f"var {i} = {it}\nif k % 2 == 0 {{ {i}.next() }}\n"])
+            read = r.choice([f"for y in {x} {{ sum +%= {self.seen(kind, 'y')} }}\n", f"for y in move {x} {{ sum +%= {self.seen(kind, 'y')} }}\n", f"sum +%= few_apart({x}.into_iter(), 9)\n"])
+            return f"{named}let {x}: Vec<{kind}> = {i if named else it}.collect()\nlet {between} = [name(k), name(k +% 1), name(k +% 2)]\nsum +%= {x}.len +% {between}[k % 3].len\n{read}"
         if how == 11:
             return f"let {x} = first_of({it})\nif {x} is Some(y) {{ sum +%= {self.seen(kind, 'y')} }}\n"
         if how == 12:
@@ -117,8 +120,9 @@ class Gen(ignored.Gen):
         for k in range(TESTS):
             self.loops, lines = 0, []
             for _ in range(r.choice([1, 1, 2])):
+                self.collects = r.random() < 0.25
                 c, made, kind = self.holder(r.choice(KINDS))
-                inside = r.choice(["", "", "", "", "Heap", "Arena", "Guard"])
+                inside = r.choice(["Heap", "Arena", "Arena", "Guard"] if self.collects else ["", "", "", "", "Heap", "Arena", "Guard"])
                 it = f"{c}.into_iter()"
                 for _ in range(r.choice([0, 0, 0, 1, 1, 2])):
                     it, kind = self.through(it, kind)

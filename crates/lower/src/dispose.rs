@@ -760,7 +760,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let overlaps = |l: LocalId, way: &[u32]| homes.may_leave_without(id).any(|x| x.0 == l && x.1 != way && (x.1.starts_with(way) || way.starts_with(x.1)));
         let mut out = vec![];
         for (l, way, is_ours) in homes.over_with(id) {
-            let is_captured = self.body().closures[id].captures.iter().any(|q| q.local == l && q.mode == Mode::Move && !q.ghost);
+            let is_captured = self.body().closures[id].captures.iter().any(|q| q.local == l && q.mode != Mode::Mut && !q.ghost);
             let is_seen = self.frames[self.fr].info.raw.as_ref().is_some_and(|r| r.has_local(l));
             if !is_captured || self.stays_until_the_end(l) {
                 continue;

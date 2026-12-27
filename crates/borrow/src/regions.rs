@@ -536,7 +536,7 @@ impl Checker<'_> {
         let shows_nobody = !missing.is_empty() && self.shows_nobody(c);
         for (cell, gone) in missing {
             let path = self.s.tokens.gone[*gone as usize].path;
-            if *cell < self.b.locals.raw.len() as u32 && !(path.is_root() && over.contains(cell)) {
+            if *cell < self.b.locals.raw.len() as u32 && !(path.is_root() && over.contains(cell) && !self.homes.as_ref().unwrap().looked_at.contains(*cell as usize)) {
                 let home = self.s.state.cells[*cell as usize].val.home;
                 let (l, way) = (LocalId(*cell), fields_in(path));
                 let is_ours = shows_nobody && self.is_home(home) && (path.is_root() || path.is_exact() && way.len() == path.steps().count()) && !self.may_write(c, l);

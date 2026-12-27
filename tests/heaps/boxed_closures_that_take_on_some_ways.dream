@@ -2,6 +2,7 @@ use std.alloc.{Arena, Heap}
 
 struct Pair { a: String, b: String }
 struct Holds { f: move fn(usize) -> usize }
+struct Counted { f: move fn(usize) -> usize, n: usize }
 trait Counts { fn count(self, n: usize) -> usize }
 struct Named { f: move fn(usize) -> usize }
 impl Counts for Named { fn count(self, n: usize) -> usize { (self.f)(n) } }
@@ -371,6 +372,63 @@ fn looks_from_inside(k: usize) -> usize
 test "a closure inside of another only looks at it" {
     provide Alloc = Heap {}
     for k in [0, 2, 3, 5, 6] { expect looks_from_inside(k) == [1, 0, 31, 4, 0, 6, 7][k] }
+}
+
+fn run(f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
+
+@noinline
+fn run_apart(f: once fn(usize) -> usize, n: usize) -> usize {
+    if n % 2 == 0 { f(n) } else { f(n) + 1 }
+}
+
+fn an_inner_closure_takes(k: usize) -> usize
+    needs Alloc
+{
+    let (v, w) = (text(k), text(k + 1))
+    let first = run(
+        |n| {
+            if n % 2 == 0 { return n }
+            let g = move |y: usize| v.len + y
+            g(n)
+        },
+        k
+    )
+    first +
+        run_apart(
+            |n| {
+                if n % 3 == 0 { return n }
+                let g: move fn(usize) -> usize = move |y| w.len + y
+                g(n)
+            },
+            k
+        )
+}
+
+fn an_inner_closure_looks(k: usize) -> usize
+    needs Alloc
+{
+    let (v, w) = (text(k), text(k + 1))
+    run(|n| even(n).map(move |y| v.len + y) else { n }, k) +
+        run_apart(|n| even(n).map(move |y| w.len + y) else { n }, k)
+}
+
+fn a_field_leaves(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    let g = Counted { f: move |n| v.len + n, n: if k % 3 == 1 { return 2 } else { k } }
+    (g.f)(g.n)
+}
+
+test "closures that a closure makes" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        let odd = k % 2
+        expect an_inner_closure_takes(k) ==
+            (if odd == 0 { k } else { 27 + k }) + (if k % 3 == 0 { k } else { 27 + k }) + odd
+        expect an_inner_closure_looks(k) == (if k % 3 == 1 { 2 * k } else { 2 * (28 + k) }) + odd
+        expect a_field_leaves(k) == if k % 3 == 1 { 2 } else { 27 + k }
+    }
 }
 
 test "several of them" {
