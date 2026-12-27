@@ -49,6 +49,7 @@ pub enum Near {
     Alike,
     Rank,
     Voters,
+    Packed,
     Meet,
 }
 
@@ -71,6 +72,7 @@ pub fn near(m: &Module, f: &Function, op: &Inst) -> Option<Near> {
         "alike" => Near::Alike,
         "rank" => Near::Rank,
         "voters" => Near::Voters,
+        "packed" => Near::Packed,
         "meet" => Near::Meet,
         _ => return None,
     })
@@ -347,7 +349,7 @@ pub fn ask_once(m: &mut Module, f: &mut Function) {
     for b in f.blocks.ids().collect::<Vec<_>>() {
         for i in f.blocks[b].insts.clone() {
             let Inst::Call(Callee::Func(g), _) = f.insts[i].op else { continue };
-            let Some(which) = ["lane", "many", "first", "index", "groups"].into_iter().find(|n| m.decls[g].name.strip_prefix(PREFIX) == Some(n)) else { continue };
+            let Some(which) = ["lane", "many", "first", "index", "groups", "packed"].into_iter().find(|n| m.decls[g].name.strip_prefix(PREFIX) == Some(n)) else { continue };
             let own = f.insts[i].first;
             match first.iter_mut().find(|x| x.0 == which) {
                 Some(x) => x.2.push(own),
@@ -355,8 +357,9 @@ pub fn ask_once(m: &mut Module, f: &mut Function) {
             }
         }
     }
-    for (_, g, all) in first {
-        let one = at_the_top(f, |b| b.call(Callee::Func(g), &[Type::I32], &[])[0]);
+    for (which, g, all) in first {
+        let gives = if which == "packed" { Type::B1 } else { Type::I32 };
+        let one = at_the_top(f, |b| b.call(Callee::Func(g), &[gives], &[])[0]);
         let new: Subst = all.into_iter().map(|v| (v, one)).collect();
         replace_uses(f, f.blocks.ids().collect::<Vec<_>>(), &new);
     }

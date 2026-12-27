@@ -165,9 +165,6 @@ impl<'a> Cx<'a> {
             }
         };
         let near = stage == NEAR;
-        if near && matches!(to, Target::Direct { .. }) {
-            return Some(Card::default());
-        }
         let opts = Opts { near, target, laws: self.opts.laws, contracts: self.opts.contracts, inline: self.opts.inline, card: true, returning: Returning::Never, ..Opts::default() };
         let child = Cx::new(self.p, self.bodies, self.sources, opts);
         let (root, _) = child.inst(InstKey { def: glue, part: Part::Fn, args: &[] });

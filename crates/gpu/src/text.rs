@@ -1834,7 +1834,7 @@ impl Writer<'_> {
             }
             Near::Voters if to == Wgsl => format!("dot(countOneBits(vec4u({})), vec4u(1u))", a.join(", ")),
             Near::Voters => format!("(popcount({}) + popcount({}) + popcount({}) + popcount({}))", a[0], a[1], a[2], a[3]),
-            Near::Votes | Near::Alike | Near::Meet => unreachable!(),
+            Near::Votes | Near::Alike | Near::Packed | Near::Meet => unreachable!(),
         })
     }
 

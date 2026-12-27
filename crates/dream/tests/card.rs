@@ -161,6 +161,19 @@ fn programs_for_a_card_compile_for_a_mac() {
 }
 
 #[test]
+fn groups_for_direct3d_use_its_waves() {
+    let dir = folder("card-waves", &repository().join("tests/foreign/linux"));
+    let text = std::fs::read_to_string(dir.join("groups.dream")).unwrap();
+    std::fs::write(dir.join("waves.dream"), text.replace("gpu.vulkan", "gpu.direct")).unwrap();
+    good(dream(&dir, &["build", "-O", "--accept-assume", "--target=x86_64-windows", "waves.dream", "-o", "waves.exe"]), "waves.dream");
+    let made = std::fs::read(dir.join("waves.exe")).unwrap();
+    let needs = made.windows(16).filter(|w| w.starts_with(b"SFI0")).map(|w| u64::from_le_bytes(w[8..].try_into().unwrap()));
+    let with = needs.filter(|k| k & 0x4000 != 0).count();
+    let parts = text.matches("group.fold(").count().min(1) + text.matches("group.scan(").count().min(1) + text.matches("group.sorted<").count().min(1);
+    assert!(parts == 3 && with >= parts, "{with}");
+}
+
+#[test]
 fn a_kernel_that_stands_in_for_one_with_subgroups_is_whole() {
     let dir = folder("card-stands-in", &repository().join("tests/foreign/linux"));
     let text = std::fs::read_to_string(dir.join("groups_that_know_early.dream")).unwrap();

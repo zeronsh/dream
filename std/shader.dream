@@ -494,6 +494,14 @@ fn near_alike(digit: u32, bits: u32) -> [u32; 4] {
 
 @internal
 @inline
+fn near_packed() {
+    if !card_call<(), bool>("gpu.near_packed", ()) {
+        panic("the lanes of a group do not fill the subgroups of this card one after another")
+    }
+}
+
+@internal
+@inline
 fn near_rank(votes: [u32; 4]) -> u32 {
     card_call<(u32, u32, u32, u32), u32>("gpu.near_rank", (votes[0], votes[1], votes[2], votes[3]))
 }
@@ -898,6 +906,7 @@ impl<const N: usize> Group<N> {
         let first = room<T, N>()
         meet()
         start()
+        near_packed()
         if near_lane() == 0 { part(first, near_index() as usize, 1).store(near) }
         meet()
         var below: T = blank()
@@ -1429,6 +1438,7 @@ impl<const N: usize> Group<N> {
         )
         meet()
         start()
+        near_packed()
         if rows > most { panic("the lanes of a group do not fill the subgroups of this card") }
         var k = me
         while k < most * words {

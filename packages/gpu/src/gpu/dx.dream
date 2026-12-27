@@ -80,6 +80,14 @@ pub fn device_create_command_list(
 }
 
 @internal
+pub fn device_check_feature_support(this: usize, feature: i32, data: usize, bytes: u32) -> i32
+    needs Foreign
+{
+    let f: Function<(usize, i32, usize, u32), i32> = com_method(this, 13)
+    f.call((this, feature, data, bytes))
+}
+
+@internal
 pub fn device_create_descriptor_heap(
     this: usize,
     desc: usize,

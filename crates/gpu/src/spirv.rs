@@ -1613,7 +1613,7 @@ impl Writer<'_> {
                 let votes = self.make(op::COMPOSITE_CONSTRUCT, four, &all);
                 self.make(op::NEAR_BIT_COUNT, own, &[scope, ALL_OF_THEM, votes])
             }
-            Near::Votes | Near::Alike | Near::Meet => unreachable!(),
+            Near::Votes | Near::Alike | Near::Packed | Near::Meet => unreachable!(),
         })
     }
 

@@ -138,6 +138,7 @@ const MENDED: &[Pass] = &[
 const WRITTEN_OUT: Pass = Pass { name: "write-out-for-cards", run: |b| Change::cfg(ahead::write_out_what_asks(&mut b.f)) };
 const KNOWN: &str = "gpu.known";
 const ASKS_FOR_TEXELS: &str = "gpu.asks_for_texels";
+const PACKED: &str = "gpu.near_packed";
 const SIZE: &str = "gpu.size";
 const DEEPEST: usize = 120;
 const DEEPEST_IN_BROWSERS: usize = 60;
@@ -191,9 +192,9 @@ pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target,
     let mut out = Module { narrow: m.narrow, globals: m.globals.clone(), decls: m.decls.clone(), sigs: m.sigs.clone(), ..Module::default() };
     let mut whole = whole;
     let mut kept = kept;
-    if !matches!(to, Target::Vulkan(_)) {
-        let asks = *to == Target::Text(Tongue::Wgsl);
-        std::iter::once(&mut whole).chain(kept.iter_mut().map(|k| &mut k.1)).for_each(|f| answer_who_asks_for_texels(m, f, asks));
+    let known = [(ASKS_FOR_TEXELS, *to == Target::Text(Tongue::Wgsl), !matches!(to, Target::Vulkan(_))), (PACKED, true, !matches!(to, Target::Direct { .. }))];
+    for (name, answer, _) in known.iter().filter(|k| k.2) {
+        std::iter::once(&mut whole).chain(kept.iter_mut().map(|k| &mut k.1)).for_each(|f| answer_by_interface(m, f, name, *answer));
     }
     let shares = meet::takes_rooms(m, &whole) || meet::meets(m, &whole);
     if shares {
@@ -234,10 +235,10 @@ pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target,
     Ok(out)
 }
 
-fn answer_who_asks_for_texels(m: &Module, f: &mut Function, asks: bool) {
+fn answer_by_interface(m: &Module, f: &mut Function, name: &str, answer: bool) {
     for node in f.insts.iter_mut() {
-        if matches!(node.op, Inst::Call(Callee::Func(g), _) if m.decls[g].name == ASKS_FOR_TEXELS) {
-            node.op = Inst::Iconst(Type::B1, asks as i64);
+        if matches!(node.op, Inst::Call(Callee::Func(g), _) if m.decls[g].name == name) {
+            node.op = Inst::Iconst(Type::B1, answer as i64);
         }
     }
 }

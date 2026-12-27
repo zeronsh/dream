@@ -1,4 +1,5 @@
 use crate::legal::Refusal;
+use crate::near::{Join, Near};
 use crate::module::{Does, Kind, Module, Note, O, Shape as Of, V};
 use crate::sealed::{Part, container};
 use crate::shader::{Access, Home, How, Input, Output, Seat, Shader, Stage, no_such};
@@ -61,6 +62,15 @@ mod op {
     pub const THREAD_ID: u32 = 93;
     pub const GROUP_ID: u32 = 94;
     pub const LANE_ID: u32 = 96;
+    pub const NEAR_LANE: u32 = 111;
+    pub const NEAR_MANY: u32 = 112;
+    pub const NEAR_ALL: u32 = 114;
+    pub const NEAR_BALLOT: u32 = 116;
+    pub const NEAR_FROM_FIRST: u32 = 118;
+    pub const NEAR_FOLD: u32 = 119;
+    pub const NEAR_FOLD_BITS: u32 = 120;
+    pub const NEAR_BEFORE: u32 = 121;
+    pub const NEAR_COUNT: u32 = 135;
 }
 
 const FAST: u64 = 31;
@@ -115,6 +125,7 @@ struct Writer<'a> {
     exact: bool,
     m: Module,
     ids: Vec<Option<V>>,
+    near: Option<[V; 3]>,
     at: usize,
     homes_of: Vec<Option<Block>>,
     bound: Vec<Bound>,
@@ -138,7 +149,7 @@ const NO_ROW: u32 = u32::MAX;
 const FIRST_COPY: &str = "FIRST_COPY";
 
 pub fn print(s: &Shader, exact: bool) -> Result<Vec<u8>, Refusal> {
-    let mut w = Writer { s, fits: sure::whole(s.m, s.f, Unfit::IsSomething), exact, m: Module::default(), ids: vec![None; s.f.values.len()], at: 0, homes_of: vec![None; s.f.values.len()], bound: vec![], handles: Default::default(), places: Default::default(), wholes: Default::default(), rows: Default::default(), taken: vec![], given: vec![] };
+    let mut w = Writer { s, fits: sure::whole(s.m, s.f, Unfit::IsSomething), exact, m: Module::default(), ids: vec![None; s.f.values.len()], at: 0, homes_of: vec![None; s.f.values.len()], bound: vec![], handles: Default::default(), places: Default::default(), wholes: Default::default(), rows: Default::default(), taken: vec![], given: vec![], near: None };
     for b in s.f.blocks.ids() {
         for i in &s.f.blocks[b].insts {
             s.f.insts[*i].results().for_each(|v| w.homes_of[v.0 as usize] = Some(b));
@@ -359,6 +370,9 @@ impl Writer<'_> {
         }
         if let Some(place) = s.face.trouble {
             self.bind(Bound { class: CLASS_UAV, space: 0, register: place, shape: RAW });
+        }
+        if s.asks_near() {
+            self.near = Some(self.near_ids());
         }
         let mut pictures = vec![];
         let mut samplers = vec![];
@@ -677,6 +691,12 @@ impl Writer<'_> {
                 }
                 return Ok(());
             }
+            Inst::Call(..) if s.near(&node.op) == Some(Near::Meet) => {
+                let how = self.m.word(9);
+                self.tell("dx.op.barrier", Does::Meets, op::BARRIER, &[how]);
+                return Ok(());
+            }
+            Inst::Call(..) if matches!(s.near(&node.op), Some(Near::Votes | Near::Alike)) => return self.ballots(i),
             Inst::Call(..) if s.meets(&node.op) => {
                 let how = self.m.word(if s.meets_far(&node.op) { 11 } else { 9 });
                 self.tell("dx.op.barrier", Does::Meets, op::BARRIER, &[how]);
@@ -967,6 +987,9 @@ impl Writer<'_> {
             Inst::Call(..) => {
                 let mut args = vec![];
                 s.f.operands(&node.op, |v| args.push(v));
+                if let Some(near) = s.near(&node.op) {
+                    return self.near(near, &args);
+                }
                 let name = s.called(&node.op).unwrap_or("").to_string();
                 if matches!(&name[..], "compare" | "depth") {
                     return self.depth_of(i, &name);
@@ -1128,6 +1151,125 @@ impl Writer<'_> {
         };
         Ok(self.handle(Bound { class: CLASS_SRV, space: PICTURES, register: place, shape }))
     }
+    fn near_ids(&mut self) -> [V; 3] {
+        let word = self.m.int(32);
+        let own = self.ask("dx.op.flattenedThreadIdInGroup.i32", Does::Nothing, word, op::LANE_ID, &[]);
+        let lane = self.ask("dx.op.waveGetLaneIndex", Does::Reads, word, op::NEAR_LANE, &[]);
+        let many = self.ask("dx.op.waveGetLaneCount", Does::Nothing, word, op::NEAR_MANY, &[]);
+        [own, lane, many]
+    }
+    fn near(&mut self, near: Near, args: &[Value]) -> Result<V, Refusal> {
+        let (word, bit) = (self.m.int(32), self.m.int(1));
+        let [own, lane, many] = self.near.unwrap();
+        let Stage::Kernel(lanes) = self.s.face.stage else { unreachable!() };
+        Ok(match near {
+            Near::Lane => lane,
+            Near::Many => many,
+            Near::Index => self.binary(3, own, many),
+            Near::First => self.binary(1, own, lane),
+            Near::Groups => {
+                let lanes = self.m.word(lanes);
+                self.binary(3, lanes, many)
+            }
+            Near::Fold(join) => {
+                let x = self.value(args[1])?;
+                let (name, which, how) = match join {
+                    Join::Add => ("dx.op.waveActiveOp.i32", op::NEAR_FOLD, vec![0, 1]),
+                    Join::UMin => ("dx.op.waveActiveOp.i32", op::NEAR_FOLD, vec![2, 1]),
+                    Join::UMax => ("dx.op.waveActiveOp.i32", op::NEAR_FOLD, vec![3, 1]),
+                    Join::SMin => ("dx.op.waveActiveOp.i32", op::NEAR_FOLD, vec![2, 0]),
+                    Join::SMax => ("dx.op.waveActiveOp.i32", op::NEAR_FOLD, vec![3, 0]),
+                    Join::And => ("dx.op.waveActiveBit.i32", op::NEAR_FOLD_BITS, vec![0]),
+                    Join::Or => ("dx.op.waveActiveBit.i32", op::NEAR_FOLD_BITS, vec![1]),
+                    Join::Xor => ("dx.op.waveActiveBit.i32", op::NEAR_FOLD_BITS, vec![2]),
+                };
+                let mut all = vec![x];
+                all.extend(how.into_iter().map(|k| self.m.whole(8, k)));
+                self.ask(name, Does::Any, word, which, &all)
+            }
+            Near::Before => {
+                let all = [self.value(args[0])?, self.m.whole(8, 0), self.m.whole(8, 1)];
+                self.ask("dx.op.wavePrefixOp.i32", Does::Any, word, op::NEAR_BEFORE, &all)
+            }
+            Near::Rank | Near::Voters => {
+                let (one, top) = (self.m.word(1), self.m.word(31));
+                let mut sum = None;
+                for (k, v) in args.iter().enumerate() {
+                    let mut votes = self.value(*v)?;
+                    if near == Near::Rank {
+                        let (from, to, none, all) = (self.m.word(k as u32 * 32), self.m.word(k as u32 * 32 + 32), self.m.word(0), self.m.word(u32::MAX));
+                        let within = self.binary(10, lane, top);
+                        let below = self.binary(7, one, within);
+                        let below = self.binary(1, below, one);
+                        let is_past = self.compare(35, lane, to);
+                        let mut below = self.choose(is_past, all, below);
+                        if k > 0 {
+                            let is_there = self.compare(35, lane, from);
+                            below = self.choose(is_there, below, none);
+                        }
+                        votes = self.binary(10, votes, below);
+                    }
+                    let own = self.bits(op::COUNT_BITS, votes);
+                    sum = Some(match sum {
+                        Some(all) => self.binary(0, all, own),
+                        None => own,
+                    });
+                }
+                sum.unwrap()
+            }
+            Near::Packed => {
+                let first = self.binary(1, own, lane);
+                let of_all = self.ask("dx.op.waveReadLaneFirst.i32", Does::Any, word, op::NEAR_FROM_FIRST, &[first]);
+                let (yes, none) = (self.m.whole(1, -1), self.m.word(0));
+                let there = self.ask("dx.op.waveAllOp", Does::Any, word, op::NEAR_COUNT, &[yes]);
+                let rest = self.binary(5, first, many);
+                let (is_one, is_full, begins) = (self.compare(32, first, of_all), self.compare(32, there, many), self.compare(32, rest, none));
+                let all = self.binary(10, is_one, is_full);
+                let all = self.binary(10, all, begins);
+                self.ask("dx.op.waveAllTrue", Does::Any, bit, op::NEAR_ALL, &[all])
+            }
+            Near::Votes | Near::Alike | Near::Meet => unreachable!(),
+        })
+    }
+    fn ballots(&mut self, i: InstId) -> Result<(), Refusal> {
+        let s = self.s;
+        let node = s.f.insts[i];
+        if node.results().all(|r| s.how[r] == How::Unused) {
+            return Ok(());
+        }
+        let mut args = vec![];
+        s.f.operands(&node.op, |v| args.push(v));
+        let word = self.m.int(32);
+        let of = self.m.record("dx.types.fouri32", vec![word; 4]);
+        let x = self.value(args[0])?;
+        let mut all: Vec<Option<V>> = vec![None; 4];
+        let used: Vec<bool> = node.results().map(|r| s.how[r] != How::Unused).collect();
+        if s.near(&node.op) == Some(Near::Votes) {
+            let votes = self.ask("dx.op.waveActiveBallot", Does::Any, of, op::NEAR_BALLOT, &[x]);
+            (0..4).filter(|k| used[*k]).for_each(|k| all[k] = Some(self.part(votes, k as u32, word)));
+        } else {
+            let Some(bits) = s.f.as_iconst(args[1]).filter(|k| (0..=32).contains(k)) else { return Err(no_such(&node.op)) };
+            let (none, full, yes) = (self.m.word(0), self.m.word(u32::MAX), self.m.whole(1, -1));
+            let votes = self.ask("dx.op.waveActiveBallot", Does::Any, of, op::NEAR_BALLOT, &[yes]);
+            (0..4).filter(|k| used[*k]).for_each(|k| all[k] = Some(self.part(votes, k as u32, word)));
+            for k in 0..bits as u32 {
+                let by = self.m.word(1 << k);
+                let own = self.binary(10, x, by);
+                let is_set = self.compare(33, own, none);
+                let votes = self.ask("dx.op.waveActiveBallot", Does::Any, of, op::NEAR_BALLOT, &[is_set]);
+                let turned = self.choose(is_set, none, full);
+                for p in (0..4).filter(|p| used[*p]) {
+                    let own = self.part(votes, p as u32, word);
+                    let own = self.binary(12, own, turned);
+                    all[p] = all[p].map(|old| self.binary(10, old, own));
+                }
+            }
+        }
+        for (k, r) in node.results().enumerate().filter(|(_, r)| s.how[*r] != How::Unused) {
+            self.ids[r.0 as usize] = all[k];
+        }
+        Ok(())
+    }
     fn depth_of(&mut self, i: InstId, name: &str) -> Result<V, Refusal> {
         let mut args = vec![];
         self.s.f.operands(&self.s.f.insts[i].op, |v| args.push(v));
@@ -1276,7 +1418,7 @@ impl Writer<'_> {
         let has_raw = self.bound.iter().any(|b| b.shape == RAW);
         let has_writes = matches!(s.face.stage, Stage::Vertex) && self.bound.iter().any(|b| b.class == CLASS_UAV);
         let tests_first = matches!(s.face.stage, Stage::Fragment) && s.face.trouble.is_some();
-        let flags = (tests_first as i64) << 3 | (has_raw as i64) << 4 | (has_writes as i64) << 16;
+        let flags = (tests_first as i64) << 3 | (has_raw as i64) << 4 | (has_writes as i64) << 16 | (self.near.is_some() as i64) << 19;
         let mut classes: [Vec<Option<u32>>; 4] = Default::default();
         for b in self.bound.clone() {
             let (name, inner) = match (b.class, b.shape) {
@@ -1382,7 +1524,7 @@ impl Writer<'_> {
         self.m.name("dx.entryPoints", entry);
 
         let parts = vec![
-            Part { name: *b"SFI0", data: (if has_writes { 4u64 } else { 0 }).to_le_bytes().to_vec() },
+            Part { name: *b"SFI0", data: (if has_writes { 4u64 } else { 0 } | if self.near.is_some() { 0x4000 } else { 0 }).to_le_bytes().to_vec() },
             Part { name: *b"ISG1", data: signature(&sides[0].0, false) },
             Part { name: *b"OSG1", data: signature(&sides[1].0, true) },
             Part { name: *b"PSV0", data: self.facts_of_pipeline(kind, &sides[0].0, &sides[1].0, taken_rows, given_rows.0, &table) },

@@ -18,7 +18,7 @@ use std.shader
 use std.time.Duration
 use std.shader.{
     Canvas, Colors, Drawn, Firsts, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown,
-    Started, WORDS_OF_DRAW, bytes_at, put_word, trouble_of
+    Started, WORDS_OF_DRAW, bytes_at, keeps_near, put_word, trouble_of
 }
 use std.sync.Confined
 use std.utf16.from_wide
@@ -672,6 +672,8 @@ fn open_at(core: usize) -> bool
         number += 1
     }
     let device = look(c).device
+    let near = lanes_near(look(c).adapter, device)
+    keeps_near(near[0], near[1])
     let wish = QueueWish {}
     var queue = 0usize
     let id = dx.COMMAND_QUEUE
@@ -719,6 +721,34 @@ fn open_at(core: usize) -> bool
         c.event = event
     })
     true
+}
+
+const NVIDIA: u32 = 0x10de
+const MESA: u32 = 0x10005
+
+foreign struct Lanes {
+    has: i32 = 0,
+    least: u32 = 0,
+    most: u32 = 0,
+    all: u32 = 0,
+    expands: i32 = 0,
+    long: i32 = 0
+}
+
+fn lanes_near(adapter: usize, device: usize) -> [u32; 2]
+    needs Foreign
+{
+    var card = Card {}
+    dx.adapter_get_desc1(adapter, addr_of_mut(mut card).address())
+    let vendor = card.more[0] as u32
+    if vendor != NVIDIA && vendor != MESA { return [0, 0] }
+    var lanes = Lanes {}
+    let bytes = size_of<Lanes>() as u32
+    if dx.device_check_feature_support(device, 8, addr_of_mut(mut lanes).address(), bytes) < 0 ||
+        lanes.has == 0 {
+        return [0, 0]
+    }
+    [lanes.least, lanes.most]
 }
 
 @only_with(make_kernel)
