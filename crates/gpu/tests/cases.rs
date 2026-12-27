@@ -48,6 +48,49 @@ const BIT_FIELD_U_EXTRACT: u32 = 203;
 const NEVER: &str = "(index == 4294967295u)";
 
 #[test]
+fn what_a_loop_gives_to_itself_is_read_at_the_end_of_the_turn() {
+    agrees(common::names::GIVEN_ITSELF);
+}
+
+#[test]
+fn the_least_that_a_loop_keeps_is_told_from_no_number() {
+    let text = "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i32 0
+  v2 = iconst.i32 1
+  v3 = iconst.i32 8
+  v4 = load.f32 v0 + 0 align 4
+  jump b1(v1, v4)
+b1(v5: i32, v6: f32):
+  v7 = cmp.ult v5, v3
+  br v7, b2, b5
+b2:
+  v8 = add v5, v2
+  v9 = zext.i64 v5
+  v10 = addr v0 + v9 * 4 + 0
+  v11 = load.f32 v10 + 0 align 4
+  v12 = fcmp.olt v11, v6
+  br v12, b3, b4
+b3:
+  store v5, v0 + 68 align 4
+  jump b1(v8, v11)
+b4:
+  store v5, v0 + 72 align 4
+  jump b1(v8, v6)
+b5:
+  store v6, v0 + 64 align 4
+  v13 = iconst.i64 0
+  ret v13
+}
+";
+    agrees(text);
+    for way in [Way::Plain, Way::Optimized] {
+        let Code::Words(made) = common::written(text, &Target::Vulkan(Vulkan::default()), way) else { unreachable!() };
+        assert!(common::orders(&made).any(|o| o == U_LESS_EQUAL), "{way:?}");
+    }
+}
+
+#[test]
 fn a_lane_of_a_mask_is_asked_for_its_own_bits() {
     agrees(
         "func @main(v0: ptr) -> i64 export {

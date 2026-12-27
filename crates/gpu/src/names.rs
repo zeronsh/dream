@@ -45,7 +45,7 @@ impl Lives<'_> {
     fn read_behind(&self, b: Block) -> BitSet {
         let mut all = BitSet::new(self.own.len());
         match self.s.f.blocks[b].term {
-            Term::Jump(_) => self.s.moves(b).into_iter().for_each(|m| self.read_by(m.1, &mut all)),
+            Term::Jump(_) => self.s.given(b).iter().for_each(|(_, a)| self.read_by(*a, &mut all)),
             t => self.s.f.term_operands(&t, |v| self.read_by(v, &mut all)),
         }
         all

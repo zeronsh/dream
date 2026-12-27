@@ -6,7 +6,8 @@ use dream_interp::diff::{Campaign, check_native};
 use dream_interp::fuzz::Case;
 use dream_gpu::{Target, Tongue, Vulkan};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
-use dream_ir::{Term, verify};
+use dream_ir::parse::parse_module;
+use dream_ir::{FuncId, Term, verify};
 use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
@@ -285,9 +286,23 @@ fn a_check_beside_the_end_of_a_loop_tells_what_came_first() {
 
 #[test]
 fn a_name_is_not_given_to_another_value_while_the_next_turn_reads_it() {
-    let (ran, failed) = failures("names", 2, 1, &|seed| functions::plainly_of(&common::names::generate(seed)).map(|got| got.is_some()));
+    let (ran, failed) = failures("names", 2, 1, &|seed| functions::plainly_of(&common::names::read_behind(seed % 2)).map(|got| got.is_some()));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     assert!(ran > 0);
+}
+
+#[test]
+fn what_a_loop_carries_on_unchanged_keeps_its_name() {
+    let module = parse_module(common::names::GIVEN_ITSELF).unwrap();
+    let given = Case { module, entry: FuncId(0), mem: (0..128u8).map(|k| k.wrapping_mul(37)).collect() };
+    let (_, failed) = failures("itself", 1, 1, &|_| check_native(&given, &|m, f, mem| run_on(Engine::Plain, m, f, mem, Way::Plain)).map(|_| true));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    let (ran, failed) = failures("carried", 600, 60, &|seed| {
+        let (c, way) = (common::names::carried(seed), if seed % 2 == 0 { Way::Plain } else { Way::Optimized });
+        check_native(&c, &|m, f, mem| run_on(Engine::Plain, m, f, mem, way)).map(|_| true)
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(ran > 500 || std::env::var_os("FUZZ_COUNT").is_some(), "only {ran} ran");
 }
 
 const LISTED: &str = "

@@ -142,6 +142,7 @@ fn programs_in_chrome() {
 }
 #[test]
 fn kernels_in_chrome() {
+    in_chrome(Programs::kernels(first(), count(40)), Way::Plain);
     in_chrome(Programs::kernels(first(), count(40)), Way::Optimized);
 }
 const LEFT_ONLY_BY_RETURNS: u64 = 1229011071;
@@ -170,7 +171,11 @@ fn walks_through_trees(which: Engine) {
     let ran = (first()..first() + count(60)).filter(|seed| of("trees", *seed, common::trees::generate(*seed))).count();
     println!("{ran} ran");
     assert!(ran > 0);
-    (0..2).for_each(|seed| assert!(of("names", seed, common::names::generate(seed))));
+    (0..2).for_each(|seed| assert!(of("names", seed, common::names::read_behind(seed))));
+    for seed in first()..first() + count(60) {
+        let (c, way) = (common::names::carried(seed), if seed % 2 == 0 { Way::Plain } else { Way::Optimized });
+        check_native(&c, &|m, f, mem| run_on(which, m, f, mem, way)).unwrap_or_else(|e| panic!("carried {seed}: {e}"));
+    }
 }
 
 #[test]

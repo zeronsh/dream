@@ -481,10 +481,13 @@ impl<'a> Shader<'a> {
     pub fn takes(&self, wanted: Input) -> bool {
         self.f.blocks[Function::ENTRY].params.iter().zip(&self.face.inputs).any(|(v, i)| *i == wanted && self.how[*v] == How::Input)
     }
-    pub fn moves(&self, b: Block) -> Vec<(Value, Value)> {
+    pub fn given(&self, b: Block) -> Vec<(Value, Value)> {
         let Term::Jump(t) = self.f.blocks[b].term else { return vec![] };
         let all = self.f.blocks[t.block].params.iter().copied().zip(self.f.vals[t.args].iter().copied());
-        all.filter(|(p, a)| self.how[*p] == How::Param && p != a).collect()
+        all.filter(|(p, _)| self.how[*p] == How::Param).collect()
+    }
+    pub fn moves(&self, b: Block) -> Vec<(Value, Value)> {
+        self.given(b).into_iter().filter(|(p, a)| p != a).collect()
     }
     pub fn reads(&self, v: Value, wanted: Value) -> bool {
         if v == wanted {
@@ -520,7 +523,7 @@ impl<'a> Shader<'a> {
         let both = |own: &[Value]| own.contains(&a) && own.contains(&b);
         let by_order = f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(f.insts[*i].op, Inst::Select(_, x, y) if both(&[x, y]) && !self.is_fixed_number(y)));
         let mut met: FxHashMap<Value, Vec<Value>> = FxHashMap::default();
-        f.blocks.ids().flat_map(|b| self.moves(b)).for_each(|(p, v)| met.entry(p).or_default().push(v));
+        f.blocks.ids().flat_map(|b| self.given(b)).for_each(|(p, v)| met.entry(p).or_default().push(v));
         by_order || met.values().any(|own| both(own))
     }
     pub fn goes_bad(&self, i: InstId) -> Option<Value> {
