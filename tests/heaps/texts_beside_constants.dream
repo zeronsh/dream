@@ -1,0 +1,47 @@
+test "a constant beside a text that a call makes, in a pair" {
+    provide Alloc = Heap {}
+    var all = String.new()
+    for x in ["ab", "abcdefg", "c"].iter().map(|n| {
+        if n.len > 5 { ("long", 5) } else { ("{n}!".to_string(), n.len) }
+    }) {
+        all.push_str(x.0)
+    }
+    expect all == "ab!longc!"
+}
+
+test "a constant that leaves early beside a text that a call makes" {
+    provide Alloc = Heap {}
+    var all = String.new()
+    for x in ["ab", "abcdefg", "c"].iter().map(|n| {
+        if n.len > 5 { return ("long", 5) };
+        ("{n}!".to_string(), n.len)
+    }) {
+        all.push_str(x.0)
+    }
+    expect all == "ab!longc!"
+}
+
+test "a constant beside a text that a call makes, in a pair in a pair" {
+    provide Alloc = Heap {}
+    var all = String.new()
+    for x in ["ab", "abcdefg"].iter().map(|n| match n.len {
+        7 => (("long", 5), 1),
+        _ => (("{n}!".to_string(), 2), n.len)
+    }) {
+        all.push_str(x.0.0)
+    }
+    expect all == "ab!long"
+}
+
+test "owners in an option" {
+    provide Alloc = Heap {}
+    var all = String.new()
+    for x in ["ab", "abcdefg"].iter().map(|n| if n.len > 5 {
+        Some("long".to_string())
+    } else {
+        Some("{n}!".to_string())
+    }) {
+        if x is Some(t) { all.push_str(t) }
+    }
+    expect all == "ab!long"
+}

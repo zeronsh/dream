@@ -1,10 +1,10 @@
 error[E0504]: the closure's result would point into `this temporary value`, which ends here
- --> tests/fail/a_constant_beside_a_text_that_is_made.dream:4:35
+ --> tests/fail/a_constant_beside_a_text_that_is_made.dream:5:26
   |
-4 |     for x in names.iter().map(|n| if n.len > 5 { Some("long") } else { Some("{n}!".to_string()) }) {
-  |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  |                                                                             |
-  |                                                                             borrowed here
+5 |     let shown = |n: str| if n.len > 5 { Some("long") } else { Some("{n}!".to_string()) }
+  |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |                                                                    |
+  |                                                                    borrowed here
   = `"long"` is a `str`, so the result only shows texts and owns none: write `"long".to_string()`, then it owns both
 
 1 error; `dream explain E0504` tells more

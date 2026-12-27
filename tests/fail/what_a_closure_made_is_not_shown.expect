@@ -17,15 +17,6 @@ error[E0504]: the closure's result would point into `this temporary value`, whic
    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
 
 error[E0504]: the closure's result would point into `this temporary value`, which ends here
-  --> tests/fail/what_a_closure_made_is_not_shown.dream:19:71
-   |
-19 |     for x in l.iter().map(|n| { if n.len > 5 { return Some("long") }; Some("{n}!".to_string()) }) {
-   |                                                                       ^^^^^^^^^^^^^^^^^^^^^^^^
-   |                                                                            |
-   |                                                                            borrowed here
-   = `"long"` is a `str`, so the result only shows texts and owns none: write `"long".to_string()`, then it owns both
-
-error[E0504]: the closure's result would point into `this temporary value`, which ends here
   --> tests/fail/what_a_closure_made_is_not_shown.dream:28:24
    |
 28 |     let f = |n: str| { match n.len { 7 => ["long", "b"], _ => ["b", "{n}!".to_string()] } }
@@ -43,4 +34,4 @@ error[E0504]: the closure's result would point into `this temporary value`, whic
    |                            borrowed here
    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
 
-5 errors; `dream explain E0504` tells more
+4 errors; `dream explain E0504` tells more

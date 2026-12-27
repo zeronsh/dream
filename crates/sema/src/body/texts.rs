@@ -35,7 +35,7 @@ fn is_kept_text(x: &Expr) -> bool {
 impl Fcx<'_> {
     pub(super) fn own_texts_of_iterators(&mut self) {
         let makes_texts = |c: &Closure| c.ret.any(&mut |t| t == Ty::STR);
-        let is_ready = self.early.is_none() && !self.spec && self.body.exprs.iter().any(is_kept_text) && !self.diags.iter().any(|d| d.is_error());
+        let is_ready = self.early.is_none() && !self.spec && self.body.exprs.iter().any(|x| is_kept_text(x) || self.shows_what_a_call_made(x)) && !self.diags.iter().any(|d| d.is_error());
         let by_closures = self.body.closures.iter().any(makes_texts);
         let taken_apart = |x: &Expr| match x.kind {
             ExprKind::Match { scrut, mode, .. } | ExprKind::Is(scrut, mode, _) => mode != Mode::Mut && self.body.exprs[scrut].ty.any(&mut |t| t == Ty::STR),
@@ -66,6 +66,9 @@ impl Fcx<'_> {
                 }
             }
         }
+    }
+    fn shows_what_a_call_made(&self, x: &Expr) -> bool {
+        matches!(x.kind, ExprKind::Coerce(Coercion::StringToStr, x) if matches!(self.body.exprs[x].kind, ExprKind::Call { .. }))
     }
     fn with_its_text(&self, t: Ty) -> Ty {
         if t == Ty::STR { self.string() } else { t.map(&mut |t| if matches!(t.kind(), TyKind::Str | TyKind::Tuple(_)) { self.with_its_text(t) } else { t }) }
@@ -519,7 +522,10 @@ impl Fcx<'_> {
             _ if x.ty == Ty::NEVER => return Some(()),
             ExprKind::Interp { scratch: false, .. } if x.ty == Ty::STR && ty == self.string() => plan.makes += 1,
             ExprKind::Str(_) if ty == self.string() => plan.literals.push(e),
-            ExprKind::Coerce(Coercion::StringToStr, x) if ty == self.string() && matches!(self.body.exprs[x].kind, ExprKind::Call { .. }) => plan.owned.push((e, x)),
+            ExprKind::Coerce(Coercion::StringToStr, x) if ty == self.string() && matches!(self.body.exprs[x].kind, ExprKind::Call { .. }) => {
+                plan.owned.push((e, x));
+                plan.makes += 1;
+            }
             ExprKind::Local(l) if plan.locals.iter().any(|p| p.0 == l && p.1 == ty) && self.is_given_to_a_closure(l) => plan.moved.push(e),
             ExprKind::Coerce(Coercion::NeverToAny, _) => {}
             ExprKind::Coerce(Coercion::ArrayToSlice, list) if let (TyKind::Slice(t), TyKind::Array(_, n)) = (ty.kind(), self.body.exprs[list].ty.kind()) => self.retype_ends(list, Ty::new(TyKind::Array(t, n)), plan)?,
