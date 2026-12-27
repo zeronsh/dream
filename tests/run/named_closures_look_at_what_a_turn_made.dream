@@ -1,0 +1,410 @@
+use std.thread.{Threads, threads}
+use std.sync.Atomic
+use std.task.{Task, TaskIo, Tasks}
+
+struct Has<F> { f: F, n: usize }
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n} that needs a block"
+}
+
+@noinline
+fn look(s: str) -> usize {
+    var n = 0usize
+    for _ in 0..20 { for b in s.bytes() { n = n *% 31 +% b as usize } }
+    n
+}
+
+fn want(k: usize) -> usize {
+    provide Alloc = Heap {}
+    look(text(k)) +% look(text(k + 1)) +% look(text(k + 2))
+}
+
+fn on_a_thread<E>(mut t: Threads<E> from f, f: once fn() fails E) { t.start(f) }
+
+fn on_a_task<E>(mut t: Tasks<E> from f, f: once fn() fails E) { t.spawn(f) }
+
+fn named(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let f = move || { seen.add(look(x)) };
+            t.start(f)
+        }
+    })
+}
+
+fn named_in_tasks(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let f = move || { Io.yield()?; seen.add(look(x)) };
+            t.spawn(f)
+        }
+    }) else {}
+}
+
+fn in_a_block(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize {
+            { let x = text(k + i); let f = move || { seen.add(look(x)) }; t.start(f) }
+        }
+    })
+}
+
+fn in_a_block_in_tasks(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        for i in 0..3usize {
+            { let x = text(k + i); let f = move || { Io.yield()?; seen.add(look(x)) }; t.spawn(f) }
+        }
+    }) else {}
+}
+
+fn renamed(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let f = move || { seen.add(look(x)) };
+            let g = move f;
+            t.start(g)
+        }
+    })
+}
+
+fn renamed_in_tasks(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let f = move || { Io.yield()?; seen.add(look(x)) };
+            let g = move f;
+            t.spawn(g)
+        }
+    }) else {}
+}
+
+fn held_by_another(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let f = move || { seen.add(look(x)) };
+            let g = move || f();
+            t.start(g)
+        }
+    })
+}
+
+fn held_by_another_in_tasks(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let f = move || { Io.yield()?; seen.add(look(x)) };
+            let g = move || f()?;
+            t.spawn(g)
+        }
+    }) else {}
+}
+
+fn taken_apart(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let f = move || { seen.add(look(x)) };
+            let h = Has { f: move f, n: 1 };
+            let Has { f: g, .. } = move h;
+            t.start(g)
+        }
+    })
+}
+
+fn taken_apart_in_tasks(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let f = move || { Io.yield()?; seen.add(look(x)) };
+            let h = Has { f: move f, n: 1 };
+            let Has { f: g, .. } = move h;
+            t.spawn(g)
+        }
+    }) else {}
+}
+
+fn handed_on(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let f = move || { seen.add(look(x)) };
+            on_a_thread(mut t, f)
+        }
+    })
+}
+
+fn handed_on_in_tasks(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let f = move || { Io.yield()?; seen.add(look(x)) };
+            on_a_task(mut t, f)
+        }
+    }) else {}
+}
+
+fn of_two(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let f = move || { seen.add(look(x)) };
+            let g = if i < 9 { f } else { f };
+            t.start(g)
+        }
+    })
+}
+
+fn of_two_in_tasks(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let f = move || { Io.yield()?; seen.add(look(x)) };
+            let g = if i < 9 { f } else { f };
+            t.spawn(g)
+        }
+    }) else {}
+}
+
+fn of_a_match(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let f = move || { seen.add(look(x)) };
+            match Some(move f) { Some(g) => t.start(g), None => {} }
+        }
+    })
+}
+
+fn of_a_match_in_tasks(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let f = move || { Io.yield()?; seen.add(look(x)) };
+            match Some(move f) { Some(g) => t.spawn(g), None => {} }
+        }
+    }) else {}
+}
+
+fn of_a_list(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize {
+            var fs: Vec<_> = Vec.new();
+            let x = text(k + i);
+            fs.push(move || { seen.add(look(x)) });
+            for f in fs.into_iter() { t.start(f) }
+        }
+    })
+}
+
+fn of_a_list_in_tasks(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        for i in 0..3usize {
+            var fs: Vec<_> = Vec.new();
+            let x = text(k + i);
+            fs.push(move || { Io.yield()?; seen.add(look(x)) });
+            for f in fs.into_iter() { t.spawn(f) }
+        }
+    }) else {}
+}
+
+fn popped(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            var l: Vec<_> = Vec.new();
+            l.push(move || { seen.add(look(x)) });
+            if l.pop() is Some(f) { t.start(f) }
+        }
+    })
+}
+
+fn popped_in_tasks(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            var l: Vec<_> = Vec.new();
+            l.push(move || { Io.yield()?; seen.add(look(x)) });
+            if l.pop() is Some(f) { t.spawn(f) }
+        }
+    }) else {}
+}
+
+fn of_a_pair(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let (f, _) = (move || { seen.add(look(x)) }, 1);
+            t.start(f)
+        }
+    })
+}
+
+fn of_a_pair_in_tasks(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let (f, _) = (move || { Io.yield()?; seen.add(look(x)) }, 1);
+            t.spawn(f)
+        }
+    }) else {}
+}
+
+fn let_go_of_a_box(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let g = Box.new(move || { seen.add(look(x)) }).unbox();
+            t.start(g)
+        }
+    })
+}
+
+fn let_go_of_a_box_in_tasks(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            let g = Box.new(move || { Io.yield()?; seen.add(look(x)) }).unbox();
+            t.spawn(g)
+        }
+    }) else {}
+}
+
+fn taken_out(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            var o = Some(move || { seen.add(look(x)) });
+            let g = o.take() else { continue };
+            t.start(g)
+        }
+    })
+}
+
+fn taken_out_in_tasks(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    Io.scope(|mut t| {
+        for i in 0..3usize {
+            let x = text(k + i);
+            var o = Some(move || { Io.yield()?; seen.add(look(x)) });
+            let g = o.take() else { continue };
+            t.spawn(g)
+        }
+    }) else {}
+}
+
+fn kept(seen: view Atomic<usize>, k: usize)
+    needs Alloc, Io
+{
+    var of: Vec<Task<(), Cancelled>> = []
+    for i in 0..3usize {
+        let x = text(k + i)
+        let f = move || { Io.yield()?; let _ = seen.add(look(x)) }
+        of.push(Io.spawn(f))
+    }
+    for t in of.into_iter() { Io.wait(move t) else {} }
+}
+
+fn run(name: str, f: fn(view Atomic<usize>, usize))
+    needs Out, Alloc
+{
+    var wrong = 0usize
+    for k in 0..50usize {
+        let seen = Atomic<usize>.new(0)
+        f(seen, k)
+        if seen.load() != want(k) { wrong += 1 }
+    }
+    Out.println("{name} {wrong}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    run("named", |s, k| named(s, k))
+    run("named in tasks", |s, k| named_in_tasks(s, k))
+    run("in a block", |s, k| in_a_block(s, k))
+    run("in a block in tasks", |s, k| in_a_block_in_tasks(s, k))
+    run("renamed", |s, k| renamed(s, k))
+    run("renamed in tasks", |s, k| renamed_in_tasks(s, k))
+    run("held by another", |s, k| held_by_another(s, k))
+    run("held by another in tasks", |s, k| held_by_another_in_tasks(s, k))
+    run("taken apart", |s, k| taken_apart(s, k))
+    run("taken apart in tasks", |s, k| taken_apart_in_tasks(s, k))
+    run("handed on", |s, k| handed_on(s, k))
+    run("handed on in tasks", |s, k| handed_on_in_tasks(s, k))
+    run("of two", |s, k| of_two(s, k))
+    run("of two in tasks", |s, k| of_two_in_tasks(s, k))
+    run("of a match", |s, k| of_a_match(s, k))
+    run("of a match in tasks", |s, k| of_a_match_in_tasks(s, k))
+    run("of a list", |s, k| of_a_list(s, k))
+    run("of a list in tasks", |s, k| of_a_list_in_tasks(s, k))
+    run("popped", |s, k| popped(s, k))
+    run("popped in tasks", |s, k| popped_in_tasks(s, k))
+    run("of a pair", |s, k| of_a_pair(s, k))
+    run("of a pair in tasks", |s, k| of_a_pair_in_tasks(s, k))
+    run("let go of a box", |s, k| let_go_of_a_box(s, k))
+    run("let go of a box in tasks", |s, k| let_go_of_a_box_in_tasks(s, k))
+    run("taken out", |s, k| taken_out(s, k))
+    run("taken out in tasks", |s, k| taken_out_in_tasks(s, k))
+    run("kept", |s, k| kept(s, k))
+}

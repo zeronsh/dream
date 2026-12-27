@@ -153,6 +153,9 @@ impl Flows<'_> {
         let found = met.swap_remove(0).2;
         found.iter().any(|c| *c != Callbacks::IN_TURN).then(|| found.into())
     }
+    pub fn is_announced(&self, p: &Program, def: DefId) -> bool {
+        declared(p, def) != Callbacks::IN_TURN || p.sig(def).keeps || p.sig(def).c.is_some()
+    }
     pub fn is_over_when_it_returns(&self, p: &Program, def: DefId, param: usize) -> bool {
         let mut open = vec![def];
         let mut next = 0;
@@ -160,7 +163,7 @@ impl Flows<'_> {
             next += 1;
             let s = p.sig(d);
             let parent = p.defs[d].parent;
-            let is_dispatched = p.traits.contains_key(&parent) || p.services.contains_key(&parent);
+            let is_dispatched = p.traits.contains_key(&parent) && !p.is_std(d) || p.services.contains_key(&parent);
             if declared(p, d) != Callbacks::IN_TURN || s.keeps || s.c.is_some() || s.generator.is_some() || s.ret.has(flags::OPAQUE) || p.defs[d].raw || is_dispatched {
                 return false;
             }
