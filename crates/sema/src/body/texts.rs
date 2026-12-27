@@ -285,8 +285,9 @@ impl Fcx<'_> {
             (now[0], now[1]) = (from.ty, from.item);
             first = 1;
         }
+        let bound_of = |t: Ty| if let TyKind::Param(i, _) = t.kind() { sig.generics.params.get(i as usize).and_then(|g| if let GenericKind::Implicit(b) = g.kind { Some((i as usize, b)) } else { None }) } else { None };
         for (a, p) in args[first..].iter().zip(&sig.params[first..]) {
-            let bound = if let TyKind::Param(i, _) = p.ty.kind() { sig.generics.params.get(i as usize).and_then(|g| if let GenericKind::Implicit(b) = g.kind { Some((i as usize, b)) } else { None }) } else { None };
+            let bound = bound_of(p.ty);
             match bound {
                 Some((_, b)) if let TyKind::Fn(f) = b.kind() => self.plan_closure(a.value, f, given, &mut now, plan)?,
                 Some((i, b)) => {
@@ -313,6 +314,7 @@ impl Fcx<'_> {
             return Some(Stage { ty: x.ty, item: self.item_after(d, given).unwrap_or(item) });
         }
         self.bounds_hold(&sig.generics, given, &now).then_some(())?;
+        args[first..].iter().zip(&sig.params[first..]).all(|(a, p)| self.is_given_as_told(a.value, p.ty, bound_of(p.ty).map(|b| b.1), &now, plan)).then_some(())?;
         let now = intern_tys(&now);
         let ty = match x.ty.kind() {
             TyKind::Opaque(o, _) if o == d => Ty::new(TyKind::Opaque(d, now)),
@@ -377,13 +379,14 @@ impl Fcx<'_> {
         }
         let returned = of(f.ret, now);
         if returned != closure.ret {
-            self.retype_ends(closure.body, returned, plan)?;
+            self.retype_results(closure.body, returned, plan)?;
             plan.rets.push((c, returned));
             return Some(());
         }
         if let Some(inner) = self.inner_iterator(e) {
             let made = self.retype_iterator(inner, plan)?;
             if made != closure.ret {
+                self.returns_in(closure.body).is_empty().then_some(())?;
                 self.settle_on(f.ret, made, given, now)?;
                 plan.rets.push((c, made));
             }
@@ -392,7 +395,7 @@ impl Fcx<'_> {
         if plan.sources < plan.most_sources && self.makes_a_text(e) {
             let owned = self.with_its_text(closure.ret);
             let (before, makes, mut trial) = ([plan.exprs.len(), plan.literals.len(), plan.owned.len(), plan.moved.len()], plan.makes, now.to_vec());
-            if self.settle_on(f.ret, owned, given, &mut trial).is_some() && self.retype_ends(closure.body, owned, plan).is_some() && plan.makes > makes {
+            if self.settle_on(f.ret, owned, given, &mut trial).is_some() && self.retype_results(closure.body, owned, plan).is_some() && plan.makes > makes {
                 plan.rets.push((c, owned));
                 plan.sources += 1;
                 now.copy_from_slice(&trial);
@@ -404,6 +407,33 @@ impl Fcx<'_> {
             }
         }
         Some(())
+    }
+    fn returns_in(&self, body: ExprId) -> Vec<ExprId> {
+        let (mut open, mut out) = (vec![body], vec![]);
+        while let Some(e) = open.pop() {
+            match self.body.exprs[e].kind {
+                ExprKind::Closure(_) => continue,
+                ExprKind::Return(x) => out.push(x),
+                _ => {}
+            }
+            dream_thir::order::children(&self.body, e, &mut |x| open.push(x));
+        }
+        out
+    }
+    fn retype_results(&self, body: ExprId, ty: Ty, plan: &mut Plan) -> Option<()> {
+        for e in self.returns_in(body) {
+            self.retype_ends(e.some()?, ty, plan)?;
+        }
+        self.retype_ends(body, ty, plan)
+    }
+    fn is_given_as_told(&self, e: ExprId, declared: Ty, bound: Option<Ty>, now: &[Ty], plan: &Plan) -> bool {
+        let becomes = |e: ExprId| plan.exprs.iter().rfind(|p| p.0 == e).map_or(self.body.exprs[e].ty, |p| p.1);
+        let Some(TyKind::Fn(f)) = bound.map(|b| b.kind()) else { return bound.is_some() || becomes(e) == declared.subst(now) };
+        let Some(c) = self.closure_in(e) else { return true };
+        let closure = &self.body.closures[c];
+        let of = |l: LocalId| plan.locals.iter().rfind(|p| p.0 == l).map_or(self.body.locals[l].ty, |p| p.1);
+        let ret = plan.rets.iter().rfind(|r| r.0 == c).map_or(closure.ret, |r| r.1);
+        ret == f.ret.subst(now) && closure.params.iter().zip(f.params).all(|(p, (_, t))| of(p.local) == t.subst(now))
     }
     fn retype_iterator(&self, e: ExprId, plan: &mut Plan) -> Option<Ty> {
         let ExprKind::Block { tail, .. } = self.body.exprs[e].kind else { return Some(self.stage(e, NO, plan)?.ty) };
