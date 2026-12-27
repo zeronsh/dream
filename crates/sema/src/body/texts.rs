@@ -24,6 +24,20 @@ struct Plan {
     most_sources: usize,
 }
 
+impl Plan {
+    fn lengths(&self) -> [usize; 6] {
+        [self.exprs.len(), self.literals.len(), self.owned.len(), self.moved.len(), self.locals.len(), self.pats.len()]
+    }
+    fn cut_to(&mut self, to: [usize; 6]) {
+        self.exprs.truncate(to[0]);
+        self.literals.truncate(to[1]);
+        self.owned.truncate(to[2]);
+        self.moved.truncate(to[3]);
+        self.locals.truncate(to[4]);
+        self.pats.truncate(to[5]);
+    }
+}
+
 struct Stage {
     ty: Ty,
     item: Ty,
@@ -433,16 +447,14 @@ impl Fcx<'_> {
         }
         if plan.sources < plan.most_sources && self.makes_a_text(e) {
             let owned = self.with_its_text(closure.ret);
-            let (before, makes, mut trial) = ([plan.exprs.len(), plan.literals.len(), plan.owned.len(), plan.moved.len()], plan.makes, now.to_vec());
+            let (before, makes, mut trial) = (plan.lengths(), plan.makes, now.to_vec());
             if self.settle_on(f.ret, owned, given, &mut trial).is_some() && self.retype_results(closure.body, owned, plan).is_some() && plan.makes > makes {
                 plan.rets.push((c, owned));
                 plan.sources += 1;
                 now.copy_from_slice(&trial);
             } else {
-                plan.exprs.truncate(before[0]);
-                plan.literals.truncate(before[1]);
-                plan.owned.truncate(before[2]);
-                plan.moved.truncate(before[3]);
+                plan.cut_to(before);
+                plan.makes = makes;
             }
         }
         Some(())
@@ -462,12 +474,9 @@ impl Fcx<'_> {
     fn retype_results(&self, body: ExprId, ty: Ty, plan: &mut Plan) -> Option<()> {
         let around = plan.ends_of;
         plan.ends_of = self.body.closures.iter_enumerated().find(|c| c.1.body == body).map(|c| c.0);
-        for e in self.returns_in(body) {
-            self.retype_ends(e.some()?, ty, plan)?;
-        }
-        self.retype_ends(body, ty, plan)?;
+        let done = self.returns_in(body).into_iter().chain([body]).all(|e| e.is_some() && self.retype_ends(e, ty, plan).is_some());
         plan.ends_of = around;
-        Some(())
+        done.then_some(())
     }
     fn is_given_as_told(&self, e: ExprId, declared: Ty, bound: Option<Ty>, (given, now): (Tys, &[Ty]), plan: &Plan) -> bool {
         let becomes = |e: ExprId| plan.exprs.iter().rfind(|p| p.0 == e).map_or(self.body.exprs[e].ty, |p| p.1);
