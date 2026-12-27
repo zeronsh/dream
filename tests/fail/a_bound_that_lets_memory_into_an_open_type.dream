@@ -1,0 +1,162 @@
+use std.alloc.Arena
+use std.vec.Vec
+
+trait Makes {
+    fn make(mut self, s: str)
+        needs Alloc
+}
+
+trait Puts { fn put(mut self, move v: Vec<u8>) }
+trait Lists { fn list(mut self) -> mut Vec<u8> }
+trait Calls { fn call(mut self, f: fn(mut Vec<u8>)) }
+
+trait New {
+    fn new() -> Self
+        needs Alloc
+}
+
+trait Keeps<T> { fn keep(mut self, move v: T) }
+trait Takes { fn take(mut self, s: str) }
+trait More: Puts { fn n(self) -> usize }
+
+trait Beside {
+    fn beside(mut self, s: str)
+        needs Alloc
+    {
+        self.at(s)
+    }
+    fn at(mut self, s: str)
+}
+
+fn make<D: Makes>(mut to: D)
+    needs Alloc
+{
+    to.make("{1}x")
+}
+
+fn put<D: Puts>(mut to: D)
+    needs Alloc
+{
+    to.put([1, 2])
+}
+
+fn list<D: Lists>(mut to: D)
+    needs Alloc
+{
+    to.list().push(1)
+}
+
+fn call<D: Calls>(mut to: D)
+    needs Alloc
+{
+    to.call(|mut v| v.push(1))
+}
+
+fn new<D: New>(mut to: D)
+    needs Alloc
+{
+    to = D.new()
+}
+
+fn keep<D: Keeps<Vec<u8>>>(mut to: D)
+    needs Alloc
+{
+    to.keep([1, 2])
+}
+
+fn more<D: More>(mut to: D)
+    needs Alloc
+{
+    to.put([1, 2])
+}
+
+fn beside<D: Beside>(mut to: D)
+    needs Alloc
+{
+    to.beside("{1}x")
+}
+
+fn two<D: Takes + Puts>(mut to: D)
+    needs Alloc
+{
+    to.take("{1}x");
+    to.put([1, 2])
+}
+
+fn given<D: Takes>(mut to: D, move x: D)
+    needs Alloc
+{
+    to = move x
+}
+
+fn from_make<D: Makes>(mut to: D)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    make(mut to)
+}
+
+fn from_put<D: Puts>(mut to: D)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    put(mut to)
+}
+
+fn from_list<D: Lists>(mut to: D)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    list(mut to)
+}
+
+fn from_call<D: Calls>(mut to: D)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    call(mut to)
+}
+
+fn from_new<D: New>(mut to: D)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    new(mut to)
+}
+
+fn from_keep<D: Keeps<Vec<u8>>>(mut to: D)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    keep(mut to)
+}
+
+fn from_more<D: More>(mut to: D)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    more(mut to)
+}
+
+fn from_beside<D: Beside>(mut to: D)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    beside(mut to)
+}
+
+fn from_two<D: Takes + Puts>(mut to: D)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    two(mut to)
+}
+
+fn from_given<D: Takes>(mut to: D, move x: D)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    given(mut to, move x)
+}
+
+fn main() {}

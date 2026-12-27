@@ -253,22 +253,22 @@ impl<'a> Checker<'a> {
         homes
     }
     fn gives_nothing_by_its_bounds(&mut self, sig: Option<&FnSig>, at: usize) -> bool {
-        let Some((sig, q)) = sig.filter(|s| s.generator.is_none()).and_then(|s| Some((s, s.params.get(at)?))) else { return false };
-        let TyKind::Param(own, _) = q.ty.kind() else { return false };
-        let names_it = |t: Ty| t.any(&mut |t| matches!(t.kind(), TyKind::Param(i, _) if i == own));
-        let around = std::iter::once(sig.ret).chain(sig.fails.iter().chain(&sig.needs).copied()).chain(sig.params.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, q)| q.ty));
-        if q.mode != Mode::Mut || !matches!(sig.generics.params.get(own as usize).map(|q| q.kind), Some(GenericKind::Type)) || around.into_iter().any(names_it) {
-            return false;
+        sig.zip(stands_alone(sig, at)).is_some_and(|(sig, open)| self.hands_out_nothing_by_its_bounds(&sig.generics.bounds, open))
+    }
+    pub fn keeps_nothing_by_its_bounds(&mut self, sig: Option<&FnSig>, at: usize) -> bool {
+        let Some((sig, open)) = sig.zip(stands_alone(sig, at)) else { return false };
+        self.hands_out_nothing_by_its_bounds(&sig.generics.bounds, open) && {
+            let methods = methods_of_its_bounds(self.p, &sig.generics.bounds, open).unwrap_or_default();
+            methods.into_iter().all(|(m, args)| {
+                let s = self.p.sig(m);
+                let says = self.flows.of(self.p, &mut self.s.props, m);
+                let holds_it = |t: Ty| t.subst(&args).any(&mut |t| t == open);
+                s.params.iter().enumerate().all(|(i, q)| !holds_it(q.ty) || crate::calm::is_declared_to_put_nothing_in(says, i))
+            })
         }
-        let p = self.p;
-        sig.generics.bounds.iter().filter(|b| names_it(b.ty) || b.trait_.args.iter().any(|t| names_it(*t))).all(|b| {
-            b.ty == q.ty
-                && dream_sema::resolve::with_supers(p, b.ty, b.trait_).into_iter().all(|t| {
-                    let Some(of) = p.traits.get(&t.def).filter(|of| of.assoc.is_empty()) else { return false };
-                    let args: Vec<Ty> = std::iter::once(b.ty).chain(t.args.iter().copied()).collect();
-                    of.methods.iter().all(|(_, m)| p.fns.get(m).is_some_and(|m| self.hands_out_nothing_that_grows(m, &args)))
-                })
-        })
+    }
+    pub fn hands_out_nothing_by_its_bounds(&mut self, bounds: &[Bound], open: Ty) -> bool {
+        methods_of_its_bounds(self.p, bounds, open).is_some_and(|all| all.into_iter().all(|(m, args)| self.hands_out_nothing_that_grows(self.p.sig(m), &args)))
     }
     fn hands_out_nothing_that_grows(&mut self, m: &FnSig, args: &[Ty]) -> bool {
         const OPEN: u32 = props::GROWS | props::GENERIC | props::SHARED | props::REFS | props::CHANNELS | props::HOLDS_RUNS | props::RAW;
@@ -828,4 +828,32 @@ fn takes_what_it_does_not_know(sig: Option<&FnSig>) -> bool {
 
 fn is_given_away(t: Ty, mode: Mode) -> bool {
     mode == Mode::Move && matches!(t.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned)
+}
+
+fn stands_alone(sig: Option<&FnSig>, at: usize) -> Option<Ty> {
+    let sig = sig.filter(|s| s.generator.is_none())?;
+    let q = sig.params.get(at)?;
+    let TyKind::Param(own, _) = q.ty.kind() else { return None };
+    let names_it = |t: Ty| t.any(&mut |t| matches!(t.kind(), TyKind::Param(i, _) if i == own));
+    let mut around = std::iter::once(sig.ret).chain(sig.fails.iter().chain(&sig.needs).copied()).chain(sig.params.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, q)| q.ty));
+    let is_type = own >= sig.generics.parent_count && matches!(sig.generics.params.get(own as usize).map(|q| q.kind), Some(GenericKind::Type));
+    (q.mode == Mode::Mut && is_type && !around.any(names_it)).then_some(q.ty)
+}
+fn methods_of_its_bounds(p: &Program, bounds: &[Bound], open: Ty) -> Option<Vec<(DefId, Vec<Ty>)>> {
+    let names_it = |t: Ty| t.any(&mut |t| t == open);
+    let mut methods = vec![];
+    for b in bounds.iter().filter(|b| names_it(b.ty) || b.trait_.args.iter().any(|t| names_it(*t))) {
+        if b.ty != open {
+            return None;
+        }
+        for t in dream_sema::resolve::with_supers(p, b.ty, b.trait_) {
+            let of = p.traits.get(&t.def).filter(|of| of.assoc.is_empty())?;
+            let args: Vec<Ty> = std::iter::once(b.ty).chain(t.args.iter().copied()).collect();
+            for (_, m) in &of.methods {
+                p.fns.get(m)?;
+                methods.push((*m, args.clone()));
+            }
+        }
+    }
+    Some(methods)
 }

@@ -1,0 +1,61 @@
+use std.alloc.{Arena, Heap}
+use std.vec.Vec
+
+trait Takes {
+    fn take(mut self, s: str)
+    fn seen(self) -> usize
+    fn twice(mut self, s: str) { self.take(s); self.take(s) }
+}
+
+struct Page { n: usize, list: Vec<u8> }
+
+impl Takes for Page {
+    fn take(mut self, s: str) { self.n += s.len }
+    fn seen(self) -> usize { self.n }
+}
+
+fn draw<D: Takes>(mut to: D, n: usize)
+    needs Alloc
+{
+    to.take("number {n}")
+    to.twice("seen {to.seen()}")
+}
+
+fn draw_apart<D: Takes>(mut to: D, n: usize)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    draw(mut to, n)
+    to.take("{n}")
+}
+
+fn draw_each<D: Takes>(mut to: D, n: usize)
+    needs Alloc
+{
+    for i in 0..n {
+        provide Alloc = Arena {}
+        draw_apart(mut to, i)
+        draw(mut to, i)
+    }
+}
+
+test "an open type takes nothing from the block that its bound does not name" {
+    provide Alloc = Heap {}
+    var p = Page { n: 0, list: [1, 2, 3] }
+    draw_apart(mut p, 7)
+    expect p.n == 8 + 12 + 1
+    draw_each(mut p, 3)
+    expect p.list.len == 3 && p.list[2] == 3
+    expect p.seen() > 21
+}
+
+test "a list of the caller beside it stays whole" {
+    provide Alloc = Heap {}
+    var p = Page { n: 0, list: [] }
+    {
+        provide Alloc = Arena {}
+        draw_each(mut p, 40)
+    }
+    p.list.push(9)
+    expect p.list[0] == 9 && p.n > 1000
+}

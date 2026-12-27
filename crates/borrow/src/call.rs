@@ -1676,7 +1676,7 @@ impl<'a> Checker<'a> {
                 self.store_in_places_held(op.val, v, contract.gives_itself((i - first) as u32), self.span(e));
             }
             let (Some(pl), Mode::Mut) = (op.place, op.mode) else { continue };
-            if self.is_left_as_it_was(callee, &op, i - first) {
+            if self.is_left_as_it_was(callee, &op, i - first) || self.keeps_nothing_by_its_bounds(sig, i - first) {
                 continue;
             }
             let is_named = names_refs(i) || contract.sources((i - first) as u32).is_some();

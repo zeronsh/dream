@@ -81,6 +81,23 @@ struct Store<A> { alloc: A, n: usize }
 fn boxes(move f: move fn() -> usize) -> Has<move fn() -> usize> { Has { f: move f, n: 2 } }
 fn noise(n: usize) -> usize needs Alloc { var k = 0usize; for i in 0..n { k += text(i).len + list(i).len }; k }
 """
+BESIDE = ["same", "same_too", "first", "drops", "drops_too", "runs", "runs_once", "runs_owned", "runs_owned_too", "runs_owned_down", "drops_owned", "gives_owned", "boxes", "noise"]
+
+
+def beside(line):
+    begin = re.match(r"fn (\w+)(?:<(.*?)>)?\((.*)$", line)
+    if not begin or begin[1] not in BESIDE:
+        return ""
+    name, generics, rest = begin.groups()
+    head, body = rest.split("{ ", 1) if name != "boxes" else rest.split(" { ", 1)
+    ticks = "q.tick(text(2)); " if "needs Alloc" in head else "q.tick(\"k\"); "
+    return f"fn {name}_beside<{generics + ', ' if generics else ''}Q: Ticks>(mut q: Q, {head.rstrip()} {{ {ticks}{body}\n"
+
+
+HEAD += """trait Ticks { fn tick(mut self, s: str); fn again(mut self, s: str) { self.tick(s) } }
+struct Tick { n: usize }
+impl Ticks for Tick { fn tick(mut self, s: str) { self.n += sum(s) % 7 } }
+""" + "".join(beside(l) for l in HEAD.splitlines())
 KINDS = {"list": "list(N)", "large": "large(N)", "text": "text(N)", "texts": "texts(N)", "tree": "tree(N)", "map": "map(N)", "struct": "two(N)", "maybe": "maybe(N)", "closure": None, "owned": None}
 ONCE = {
     "called": "got += CL()",
@@ -235,6 +252,9 @@ class Carried:
         moves, lets, body = self.closure(captured, many)
         head = "move ||" if moves else "||"
         text = table[way]
+        caller = r.choice(["", "", "plain", "generic"])
+        if caller:
+            text = re.sub(rf"(?<![.\w])({'|'.join(BESIDE)})\(", r"\1_beside(mut q, ", text)
         text = text.replace("CL", f"{head} {{ {lets}{body} }}").replace("ONE", f"move |i| {{ {lets}i + {body} }}").replace("TEXT", f"move |s| {{ {lets}s.len + {body} }}")
         text = re.sub(r"\bYES\b", r.choice(["k == 1", "k != 1", "k < 9"]), text)
         text = text.replace("DEEPER", INNER[r.choice(SHARED if way in ON_THREADS else list(INNER))].replace("(b)", "(c)"))
@@ -245,6 +265,8 @@ class Carried:
         if between:
             middle = [f"provide Alloc = {INNER[r.choice(SHARED)].replace('(b)', '(c)')}"] + [v[2] for v in between] + middle
         after = r.choice(["", "got += noise(3)", "let last = text(k)\ngot += last.len"])
+        if caller:
+            after = after.replace("noise(", "noise_beside(mut q, ") + r.choice(["", "\nq.tick(text(k + 1))", "\nq.again(text(k + 1))"])
         needs = "needs shared Alloc" if way in ON_THREADS else "needs Alloc"
         around = r.choice([[], [], ["provide Alloc = Counting.new(c)"], ["let store = Store { alloc: Counting.new(c), n: 1 }", "provide Alloc = store.alloc"]])
         lines = around + lines + ["var got = 0usize"]
@@ -254,7 +276,8 @@ class Carried:
             lines += ["{"] + middle + [text, after, "}"] + [v[2] for v in again] + [f"got += {seen}", "got"]
         else:
             lines += middle + [text, after, "got"]
-        return way in ON_THREADS, way, f"@noinline\nfn way{i}(k: usize, b: Ledger, c: Ledger, seen: view Atomic<usize>) -> usize {needs} {{\n" + "\n".join(x for x in lines if x) + "\n}\n"
+        generics, last = ("<Q: Ticks>", "Q") if caller == "generic" else ("", "Tick")
+        return way in ON_THREADS, way + (", " + caller if caller else ""), f"@noinline\nfn way{i}{generics}(k: usize, b: Ledger, c: Ledger, seen: view Atomic<usize>, mut q: {last}) -> usize {needs} {{\n" + "\n".join(x for x in lines if x) + "\n}\n"
 
     def program(self, count):
         ways = [self.function(i) for i in range(count)]
@@ -266,7 +289,7 @@ class Carried:
                 lines.append(f"for k in 0..3usize {{\nvar r = 0usize\n{{ provide Alloc = {made}\nr = round{i}(k, b, c, seen) }}\nOut.println(\"way{i} {{k}} {{r}}\")\n}}")
             lines.append(f"{{ let p = a.count()\nif p > x {{ Out.println(\"LEFT way{i} {{p - x}}\") }}\nx = p }}")
             needs = "needs shared Alloc" if on_threads else "needs Alloc"
-            rounds.append(f"@noinline\nfn round{i}(k: usize, b: Ledger, c: Ledger, seen: view Atomic<usize>) -> usize {needs} {{\nlet before = text(k)\nlet r = way{i}(k, b, c, seen) + way{i}(k + 1, b, c, seen) + seen.load()\nlet after = text(k)\nif before.seen() != after.seen() {{ panic(\"reads what was given back\") }}\nr\n}}\n")
+            rounds.append(f"@noinline\nfn round{i}(k: usize, b: Ledger, c: Ledger, seen: view Atomic<usize>) -> usize {needs} {{\nlet before = text(k)\nvar q = Tick {{ n: 0 }}\nlet r = way{i}(k, b, c, seen, mut q) + way{i}(k + 1, b, c, seen, mut q) + seen.load() + q.n\nlet after = text(k)\nif before.seen() != after.seen() {{ panic(\"reads what was given back\") }}\nr\n}}\n")
         return HEAD + "".join(w[2] for w in ways) + "".join(rounds) + "fn main() needs Out {\nprovide Alloc = Heap {}\n" + "\n".join(lines) + "\n}\n", [w[1] for w in ways]
 
 
@@ -308,7 +331,7 @@ def judged(dream, seed, home, count):
     if left:
         told = finished([dream, "check", "--no-cache", "--leaks", "main.dream"], folder)
         lines = text.split("\n")
-        begins = {n: i for i, x in enumerate(lines, 1) if (n := (re.match(r"fn (way\d+)\(", x) or [None, None])[1])}
+        begins = {n: i for i, x in enumerate(lines, 1) if (n := (re.match(r"fn (way\d+)[<(]", x) or [None, None])[1])}
         ends = {n: next(j for j in range(i, len(lines) + 1) if lines[j - 1] == "}") for n, i in begins.items()}
         at = {int(x) for x in re.findall(rb"(?:main\.dream:|, |at )(\d+):\d+", told[1] + told[2])}
         silent = sorted({x for x in left if not any(begins[x.split()[1]] <= n <= ends[x.split()[1]] for n in at)})

@@ -1,5 +1,5 @@
 use crate::check::{Checker, Operand};
-use crate::flow::Flows;
+use crate::flow::{Flow, Flows, MAX_PARAMS, OWNED, PARAMETRIC, PLACE, source};
 use crate::props::{self, Props};
 use dream_base::{FxHashSet, List};
 use dream_sema::resolve;
@@ -264,23 +264,43 @@ pub fn called(p: &Program, callee: Callee, targs: Tys) -> Option<(DefId, Tys)> {
     }
 }
 
+fn called_or_declared(p: &Program, callee: Callee, targs: Tys) -> Result<(DefId, Tys), Option<DefId>> {
+    called(p, callee, targs).ok_or_else(|| match callee {
+        Callee::Trait { method, args, .. } if args.first().is_some_and(|t| matches!(t.subst(targs).erase_views().kind(), TyKind::Param(..))) => Some(method),
+        _ => None,
+    })
+}
+pub fn is_declared_to_put_nothing_in(says: &Flow, param: usize) -> bool {
+    let own = (OWNED..=PLACE).fold(PARAMETRIC, |a, slot| a | source(param, slot));
+    param < MAX_PARAMS && says.params.get(param).is_some_and(|sink| sink.iter().all(|s| s & !own == 0))
+}
+
 fn puts_nothing_in(p: &Program, flows: &Flows<'_>, props: &mut Props, callee: Callee, param: usize) -> bool {
     let mut seen = FxHashSet::default();
-    let mut work = vec![(called(p, callee, &[]), param as u32)];
+    let mut work = vec![(called_or_declared(p, callee, &[]), param as u32)];
     while let Some((to, i)) = work.pop() {
-        let Some((f, targs)) = to else { return false };
+        let (f, targs) = match to {
+            Ok(known) => known,
+            Err(Some(method)) if is_declared_to_put_nothing_in(flows.of(p, props, method), i as usize) => continue,
+            Err(_) => return false,
+        };
         if !seen.insert((f, targs, i)) {
             continue;
         }
         let Some(c) = changes(p, flows, props, f).get(i as usize).filter(|c| !c.puts && seen.len() <= MOST_CALLS) else { return false };
-        work.extend(c.hands.iter().map(|(callee, i)| (called(p, *callee, targs), *i)));
+        work.extend(c.hands.iter().map(|(callee, i)| (called_or_declared(p, *callee, targs), *i)));
     }
     true
 }
 
 impl Checker<'_> {
     pub fn is_left_as_it_was(&mut self, callee: Callee, op: &Operand, at: usize) -> bool {
-        if self.region.is_none() || op.mode != Mode::Mut || self.props(op.ty) & REACHED_OTHERWISE != 0 {
+        let is_open = matches!(op.ty.kind(), TyKind::Param(..));
+        let otherwise = if is_open { REACHED_OTHERWISE & !props::GENERIC } else { REACHED_OTHERWISE };
+        if self.region.is_none() || op.mode != Mode::Mut || self.props(op.ty) & otherwise != 0 {
+            return false;
+        }
+        if is_open && !self.sig.is_some_and(|s| self.hands_out_nothing_by_its_bounds(&s.generics.bounds, op.ty)) {
             return false;
         }
         puts_nothing_in(self.p, self.flows, &mut self.s.props, callee, at)
