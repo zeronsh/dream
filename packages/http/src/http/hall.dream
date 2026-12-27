@@ -15,6 +15,7 @@ use std.task.{
 use std.time.{Duration, millis}
 
 const PAUSE: Duration = millis(20)
+const LARGEST_BESIDE_OTHERS: usize = 4096
 
 pub struct Hall {
     host: usize = 0
@@ -84,16 +85,21 @@ fn closes(hall: usize) -> bool { atomic_load(addr_of(hall_at(hall).place().is_cl
 @inline
 pub fn hall_of(guest: usize) -> usize { of_guest(guest, |mut g| g.hall) }
 
+@inline
+fn is_apart(hall: usize, size: usize) -> bool {
+    hall == 0 || on_cores() && size > LARGEST_BESIDE_OTHERS
+}
+
 pub fn take_block(hall: usize, size: usize) -> usize
     ensures alone(int_to_ptr<u8>(result), size)
 {
-    if hall == 0 || on_cores() { return take_bytes(size) }
-    in_hall(hall, |mut h| h.store.alloc(size, 16).address())
+    if is_apart(hall, size) { return take_bytes(size) }
+    in_turn(hall, || in_hall(hall, |mut h| h.store.alloc(size, 16).address()))
 }
 
 pub fn give_block(hall: usize, at: usize, size: usize) {
-    if hall == 0 || on_cores() { return give_bytes(at, size) }
-    in_hall(hall, |mut h| h.store.free(int_to_ptr<u8>(at), size, 16))
+    if is_apart(hall, size) { return give_bytes(at, size) }
+    in_turn(hall, || in_hall(hall, |mut h| h.store.free(int_to_ptr<u8>(at), size, 16)))
 }
 
 pub fn enter(hall: usize, guest: usize) {
