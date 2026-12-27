@@ -816,3 +816,48 @@ b5:
         .unwrap();
     }
 }
+
+#[test]
+fn a_long_turn_is_not_written_twice() {
+    let text = |steps: usize| {
+        let steps: String = (0..steps).map(|k| format!("  v{} = fmul v{}, v{}\n  v{} = fadd v{}, v8\n", 2 * k + 11, 2 * k + 10, 2 * k + 10, 2 * k + 12, 2 * k + 11)).collect();
+        let last = steps.matches(" = ").count() + 10;
+        format!(
+            "func @f(v0: ptr nonnull noalias, v1: i64) {{
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  valid v0, v1 * 4
+  v4 = cmp.ne v1, v2
+  br v4, b1(v2), b2
+b1(v6: i64):
+  v7 = addr v0 + v6 * 4 + 0
+  v8 = load.f32 v7 + 0 align 4
+  v10 = fsqrt v8
+{steps}  store v{last}, v7 + 0 align 4
+  v{} = add v6, v3
+  v{} = cmp.ult v{}, v1
+  br v{}, b1(v{}), b2
+b2:
+  ret
+}}
+",
+            last + 1,
+            last + 2,
+            last + 1,
+            last + 2,
+            last + 1
+        )
+    };
+    let copies = |steps: usize| {
+        let m = parse::parse_module(&text(steps)).unwrap();
+        let f = optimized(&m, "f");
+        let roots = f.insts.iter().filter_map(|i| match i.op {
+            dream_ir::Inst::Un(dream_ir::UnOp::FSqrt, x) if f.ty(x).is_vector() => Some(f.ty(x).lanes()),
+            _ => None,
+        });
+        let roots: Vec<u32> = roots.collect();
+        roots.iter().filter(|n| Some(*n) == roots.iter().max()).count()
+    };
+    assert_eq!([18, 24].map(copies), [1; 2]);
+}

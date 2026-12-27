@@ -465,6 +465,8 @@ pub fn epilogue(cpu: &Cpu, f: &Function, p: &Plan, entered_often: bool, again: b
 }
 
 const SEARCHED: u64 = 4;
+const LONG_BODY: f64 = 64.0;
+const WORTH_A_COPY: f64 = 0.93;
 const MOST_FOR_A_SUM: f64 = 4.0;
 const MOST_FOR_A_CHECKED_SUM: f64 = 6.0;
 const SHORT_SEARCH: u64 = 32;
@@ -557,7 +559,8 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
             }
             let slots = r.slots() / vf as f64;
             let needs_less = |b: (f64, u32, u32)| bytes > b.2 && slots < slots_of_best && per < b.0 * AS_GOOD;
-            if best.is_none_or(|b| if groups_registers(cpu) { per <= b.0 } else { per < b.0 * 0.97 || needs_less(b) }) {
+            let enough = |b: (f64, u32, u32)| if bytes == b.2 && b.1 * small >= bytes && r.slots() > LONG_BODY { WORTH_A_COPY } else { 0.97 };
+            if best.is_none_or(|b| if groups_registers(cpu) { per <= b.0 } else { per < b.0 * enough(b) || needs_less(b) }) {
                 best = Some((per, vf, bytes));
                 slots_of_best = slots;
             }
