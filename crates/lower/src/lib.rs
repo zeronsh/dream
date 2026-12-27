@@ -231,29 +231,34 @@ fn look(p: &Program, noticed: Answers, sources: &SourceMap, target: Target, tell
     let mut cx = Cx::new(p, &lean, sources, opts).knowing(noticed);
     cx.opts.only_uses = !forbidden::reads_code(&cx);
     cx.opts.splices_small = !is_quick || !cx.opts.only_uses;
-    let (of_constants, roots, mut bodies) = loop {
+    let (by_constants, roots, mut bodies) = loop {
         check_constants(&cx, &constants, true);
         if cx.diags.lock().unwrap().iter().any(|d| d.code == consts::DEPENDS_ON_ITSELF) {
             cx = Cx::new(p, &lean, sources, cx.opts);
             check_constants(&cx, &constants, false);
         }
         check_lengths(&cx, p, sources);
-        let mut of_constants = cx.inst_count();
+        let first = cx.inst_count();
         let roots = check_instances(&cx, p, sources, p.fns.iter_from(p.library.fns).map(|f| *f.0));
         let mut bodies = run_queue(&cx);
+        let known = cx.inst_count();
         if !left.is_empty() {
-            let (known, told) = (cx.inst_count(), std::mem::take(&mut *cx.diags.lock().unwrap()));
+            let told = std::mem::take(&mut *cx.diags.lock().unwrap());
             check_constants(&cx, &left, true);
             bodies.extend(run_queue(&cx));
-            of_constants += cx.inst_count() - known;
             let of_left = std::mem::replace(&mut *cx.diags.lock().unwrap(), told);
             cx.leaves_some.fetch_or(!of_left.is_empty(), std::sync::atomic::Ordering::Relaxed);
         }
         if !cx.begins_again() && !cx.says_it_exactly(&bodies, opts.heap) {
-            break (of_constants, roots, bodies);
+            break ((0..first).chain(known..cx.inst_count()), roots, bodies);
         }
     };
-    let (of_target, warnings): (Warnings, Warnings) = warnings_of(&mut bodies).into_iter().partition(|w| w.1.is_error());
+    let (of_target, mut warnings): (Warnings, Warnings) = warnings_of(&mut bodies).into_iter().partition(|w| w.1.is_error());
+    if !warnings.is_empty() {
+        let mut reached = reached_from(&cx, roots.iter().copied(), &bodies);
+        by_constants.clone().for_each(|f| _ = reached.insert(f));
+        warnings.retain(|w| reached.contains(w.0.0 as usize));
+    }
     forbidden::check(&cx, &bodies, sources);
     if !of_target.is_empty() {
         let reached = reached_from_programs(&cx, p, sources, &bodies, builds_each);
@@ -267,7 +272,7 @@ fn look(p: &Program, noticed: Answers, sources: &SourceMap, target: Target, tell
     let has_errors = !errors.is_empty();
     let diags = grows::told(in_order(errors.into_iter().chain(warnings.iter().map(|w| w.1.clone())).collect()));
     let leaves_some = !p.mains.is_empty() && (cx.leaves_some.load(std::sync::atomic::Ordering::Relaxed) || builds_each && has_errors);
-    let kept = (!has_errors && !leaves_some && !target.os.is_ios()).then(|| Checked::new(cx, bodies, Known { roots, of_constants, warnings }));
+    let kept = (!has_errors && !leaves_some && !target.os.is_ios()).then(|| Checked::new(cx, bodies, Known { roots, of_constants: by_constants.count(), warnings }));
     Looked { diags, kept, leaves_some }
 }
 
@@ -280,15 +285,18 @@ fn is_of_program(p: &Program, sources: &SourceMap, d: DefId) -> bool {
 }
 
 fn reached_from_programs(cx: &Cx, p: &Program, sources: &SourceMap, bodies: &Lowered, builds_each: bool) -> BitSet {
-    let count = cx.inst_count();
-    let mut uses: Vec<&[Sym]> = vec![&[]; count];
-    bodies.iter().for_each(|(f, c)| uses[f.0 as usize] = &c.uses);
     let tests: dream_base::FxHashSet<DefId> = cx.tests().into_iter().filter(|d| is_of_program(p, sources, *d)).collect();
     let is_root = |f: &FuncId| {
         let key = cx.inst_of(*f).key;
         key.part == Part::Entry || !builds_each && tests.contains(&key.def) || key.part == Part::Called && is_of_program(p, sources, key.def)
     };
-    kept::all_reached(cx, (0..count as u32).map(FuncId).filter(is_root), &BitSet::new(0), |f| uses[f.0 as usize]).expect("nothing is gone")
+    reached_from(cx, (0..cx.inst_count() as u32).map(FuncId).filter(is_root), bodies)
+}
+
+fn reached_from(cx: &Cx, roots: impl Iterator<Item = FuncId>, bodies: &Lowered) -> BitSet {
+    let mut uses: Vec<&[Sym]> = vec![&[]; cx.inst_count()];
+    bodies.iter().for_each(|(f, c)| uses[f.0 as usize] = &c.uses);
+    kept::all_reached(cx, roots, &BitSet::new(0), |f| uses[f.0 as usize]).expect("nothing is gone")
 }
 
 pub(crate) fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap, of: impl Iterator<Item = DefId>) -> Vec<FuncId> {

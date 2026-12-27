@@ -637,6 +637,12 @@ fn build_with(mut compiler: Command, dir: &Path, how: &[&str], cache: &str, outp
     Built { quick: table.contains("\ncompare "), code: status.code(), diagnostics, program }
 }
 
+fn save_again(dir: &Path, sources: &Sources) {
+    for (name, text) in sources {
+        write_when_free(&dir.join(name), text.as_bytes());
+    }
+}
+
 const EDITOR: &[&str] = &["lsp-worker"];
 const ROOT: &str = "dream.toml";
 
@@ -748,6 +754,9 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             });
             let mut first = Some(first);
             for again in 0..1 + r.below(2) {
+                if again > 0 && asked % 2 == 0 {
+                    save_again(&dir, &now);
+                }
                 let reused = first.take().unwrap_or_else(incremental);
                 assert!(reused == clean, "{name}: case {seed}, step {step}, {how:?}, build {again} in {}\nincremental: {}\nclean: {}", dir.display(), reused.describe(), clean.describe());
                 quick.fetch_add((again == 0 && reused.quick) as usize, Ordering::Relaxed);
@@ -2053,6 +2062,24 @@ fn proven_only_while_all_is_whole(name: &str, claim: &str, refused: &str) {
             assert!((checks > 0) == is_tried || was_seen_before, "{checks} checks, {cache}\n{text}\n{told}");
             let errors = told.matches("error[E").count();
             assert!(run.status.success() == code.is_empty() && errors == usize::from(!code.is_empty()) && told.contains(code), "{cache}\n{text}\n{told}");
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
+fn a_file_that_is_saved_without_a_change_gives_the_same_warnings() {
+    let dir = fresh("edits-saved-again");
+    let sources = vec![("main.dream".into(), "fn first<U>(move a: Iter<U>, move b: Iter<U>) -> Iter<U> from (a, b) {\n    for x in a { yield x }\n}\n\nfn main() needs Out {\n    provide Alloc = Heap {}\n    let l = [\"ab\", \"abc\"]\n    for t in first(l.iter(), l.iter().map(|n| \"{n}!\")) { Out.print(\"[{t}]\") }\n    let kept = l[0].clone_it()\n    Out.println(kept)\n}\n\nimpl str {\n    @noinline\n    fn clone_it(self) -> str needs Alloc { \"{self}?\" }\n}\n".to_owned())];
+    for how in MODES {
+        save(&dir, &sources);
+        let clean = build(&dir, how, "--no-cache", "clean");
+        assert!(clean.code == Some(0) && clean.diagnostics.matches("W0526").count() == 1, "{how:?}: {}", clean.describe());
+        for again in 0..3 {
+            let reused = build(&dir, how, "--cache=store", "program");
+            assert!(reused == clean && reused.quick == (again > 0), "{how:?}, build {again}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+            save_again(&dir, &sources);
         }
     }
     remove(&dir);
