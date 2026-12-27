@@ -1,5 +1,6 @@
 import pathlib
 import random
+import re
 import tempfile
 
 import facts
@@ -7,6 +8,7 @@ import unnamed
 
 KEEP = pathlib.Path(tempfile.gettempdir()) / "dreamfuzz-items"
 TESTS = 8
+EARLY = 0.35
 PRELUDE = "use std.iter.unzip\n" + unnamed.PRELUDE + """
 fn size(n: usize) -> usize { n % 7 }
 fn told(n: usize) -> Iter<String> needs Alloc { for i in 0..n { yield "t{i % 3}" } }
@@ -40,6 +42,23 @@ class Gen:
         if r.random() < 0.08:
             return f'if {n} > 2 {{ {r.choice(made)} }} else {{ "none" }}'
         return r.choice(made)
+
+    def early(self, ask, other, body, *before):
+        first = "; ".join(before)
+        if self.r.random() > EARLY:
+            return f"{{ {first}; {body} }}" if before else body
+        return "\1".join(["\2", first, ask, other, body, "\3"])
+
+    def made(self, kind, n):
+        ask = self.r.choice([f"{n} > {self.r.randrange(1, 5)}", f"{n} % 3 == {self.r.randrange(3)}"])
+        other = self.literal() if kind == "T" and self.r.random() < 0.5 else self.make(kind, n)
+        return self.early(ask, other, self.make(kind, n))
+
+    def asked(self, kind, x):
+        return self.early(self.test(kind, x), self.r.choice(["true", "false"]), self.test(kind, x))
+
+    def counted(self, kind, x):
+        return self.early(self.test(kind, x), self.r.choice(["7usize", self.count(kind, x)]), self.count(kind, x))
 
     def make(self, kind, n):
         if kind == "T":
@@ -81,27 +100,27 @@ class Gen:
         kind = r.choice("TTTTSLPQ")
         over = r.choice([f"(0..{n}).iter()", f"[1, 2, 3, {n}].iter()", "xs.iter()"])
         if k == 1:
-            return f"{over}.filter_map(|{x}| if {x} % 3 == 1 {{ None }} else {{ Some({self.make(kind, x)}) }})", kind
-        return f"{over}.map(|{x}| {self.make(kind, x)})", kind
+            return f"{over}.filter_map(|{x}| if {x} % 3 == 1 {{ None }} else {{ Some({self.make(kind, x)}) }})" if r.random() > EARLY else f"{over}.filter_map(|{x}| {{ if {x} % 3 == 1 {{ return {r.choice(['None', f'Some({self.make(kind, x)})'])} }}; if {x} == 2 {{ None }} else {{ Some({self.make(kind, x)}) }} }})", kind
+        return f"{over}.map(|{x}| {self.made(kind, x)})", kind
 
     def step(self, chain, kind):
         r = self.r
         k, x = r.randrange(18), self.fresh("x")
         if k in (0, 1):
-            return f"{chain}.filter(|{x}| {self.test(kind, x)})", kind
+            return f"{chain}.filter(|{x}| {self.asked(kind, x)})", kind
         if k == 2:
             return f"{chain}.skip({self.number()})", kind
         if k == 3:
             return f"{chain}.take({self.number()})", kind
         if k == 4:
-            return f"{chain}.take_while(|{x}| {self.test(kind, x)})", kind
+            return f"{chain}.take_while(|{x}| {self.asked(kind, x)})", kind
         if k == 5:
-            return f"{chain}.skip_while(|{x}| {self.test(kind, x)})", kind
+            return f"{chain}.skip_while(|{x}| {self.asked(kind, x)})", kind
         if k == 6:
             return f"{chain}.step_by({r.randrange(1, 4)})", kind
         if k in (7, 8):
             to = r.choice("TTSLNP")
-            return f"{chain}.map(|{x}| {self.make(to, self.count(kind, x))})", to
+            return f"{chain}.map(|{x}| {self.early(self.test(kind, x), self.literal() if to == 'T' else self.make(to, self.count(kind, x)), self.make(to, self.count(kind, x)))})", to
         if k == 9:
             return f"{chain}.inspect(|{x}| seen = seen *% 3 +% {self.count(kind, x)})", kind
         if k == 10:
@@ -113,7 +132,7 @@ class Gen:
             return f"behind({chain}, {self.number()})", kind
         if k == 13:
             to = r.choice("TSN")
-            return f"{chain}.filter_map(|{x}| if {self.test(kind, x)} {{ Some({self.make(to, self.count(kind, x))}) }} else {{ None }})", to
+            return f"{chain}.filter_map(|{x}| {self.early(self.test(kind, x), r.choice(['None', f'Some({self.make(to, self.count(kind, x))})']), f'if {self.test(kind, x)} {{ Some({self.make(to, self.count(kind, x))}) }} else {{ None }}')})", to
         if k == 14:
             return f"{chain}.enumerate().map(|({x}, y{x})| {x} +% {self.count(kind, 'y' + x)})", "N"
         if k > 15:
@@ -121,9 +140,9 @@ class Gen:
             inner = f"(0..{self.count(kind, x)} % 4).iter()"
             if r.random() < 0.4:
                 inner += r.choice([f".filter(|{y}| {y} != 1)", f".skip({r.randrange(2)})", f".take({r.randrange(1, 4)})"])
-            inner += f".map(|{y}| {self.make(to, y)})"
+            inner += f".map(|{y}| {self.made(to, y)})"
             return f"{chain}.flat_map(|{x}| {r.choice([inner, f'{{ {inner} }}'])})", to
-        return f"{chain}.scan(0usize, |mut a, {x}| {{ a = a *% 3 +% {self.count(kind, x)}; Some(a) }})", "N"
+        return f"{chain}.scan(0usize, |mut a, {x}| {self.early(self.test(kind, x), r.choice(['None', 'Some(a)']), 'Some(a)', f'a = a *% 3 +% {self.count(kind, x)}')})", "N"
 
     def chain(self):
         chain, kind = self.source()
@@ -220,7 +239,7 @@ class Gen:
         if way == "partition":
             z = self.fresh("z")
             both = r.random() < 0.7
-            return f"var ({y}, {z if both else '_'}) = {chain}.partition(|{x}| {self.test(kind, x)})\nvar {n} = 1usize\n{self.listed(kind, y, n)}\n{self.listed(kind, z, n) if both else ''}"
+            return f"var ({y}, {z if both else '_'}) = {chain}.partition(|{x}| {self.asked(kind, x)})\nvar {n} = 1usize\n{self.listed(kind, y, n)}\n{self.listed(kind, z, n) if both else ''}"
         if way == "unzip":
             z = self.fresh("z")
             return f"var ({y}, {z}) = unzip({chain})\nvar {n} = 1usize\n{self.listed('N' if kind == 'P' else 'T', y, n)}\n{self.listed('T', z, n)}"
@@ -240,26 +259,26 @@ class Gen:
         if way == "counted":
             return f"let {n} = counted({chain})"
         if way in ("any", "all"):
-            return f"let {n} = {chain}.{way}(|{x}| {self.test(kind, x)}) as usize"
+            return f"let {n} = {chain}.{way}(|{x}| {self.asked(kind, x)}) as usize"
         if way == "position":
-            return f"let {n} = {chain}.position(|{x}| {self.test(kind, x)}) else {{ 77 }}"
+            return f"let {n} = {chain}.position(|{x}| {self.asked(kind, x)}) else {{ 77 }}"
         if way == "fold":
-            return f"let {n} = {chain}.fold(1usize, |a, {x}| a *% 5 +% {self.count(kind, x)})"
+            return f"let {n} = {chain}.fold(1usize, |a, {x}| {self.early(self.test(kind, x), 'a', f'a *% 5 +% {self.count(kind, x)}')})"
         if way == "each":
-            return f"var {n} = 1usize\n{chain}.each(|{x}| {n} = {n} *% 5 +% {self.count(kind, x)})"
+            return f"var {n} = 1usize\n{chain}.each(|{x}| {self.early(self.test(kind, x), '', f'{n} = {n} *% 5 +% {self.count(kind, x)}')})"
         if way == "for":
             return f"var {n} = 1usize\nfor {x} in {chain} {{ {n} = {n} *% 5 +% {self.count(kind, x)} }}"
         if way == "left":
             out = r.choice(["break", "continue", "return sum"])
             return f"var {n} = 1usize\nfor {x} in {chain} {{\nif {self.test(kind, x)} {{ {out} }}\n{n} = {n} *% 5 +% {self.count(kind, x)}\n}}"
         if way == "sum":
-            return f"let {n} = {chain}.map(|{x}| {self.count(kind, x)}).fold(0usize, |a, b| a *% 3 +% b)"
+            return f"let {n} = {chain}.map(|{x}| {self.counted(kind, x)}).fold(0usize, |a, b| a *% 3 +% b)"
         if way in ("min_by_key", "max_by_key"):
-            got = f"{chain}.{way}(|{x}| {self.count(kind, x)})"
+            got = f"{chain}.{way}(|{x}| {self.counted(kind, x)})"
         elif way == "min_by":
             got = f"{chain}.{r.choice(['min_by', 'max_by'])}(|{x}, {y}| ({self.count(kind, x)}).cmp({self.count(kind, y)}))"
         elif way == "find":
-            got = f"{chain}.find(|{x}| {self.test(kind, x)})"
+            got = f"{chain}.find(|{x}| {self.asked(kind, x)})"
         elif way == "nth":
             got = f"{chain}.nth({r.randrange(3)})"
         elif way in ("min", "max", "last", "first"):
@@ -277,11 +296,11 @@ class Gen:
         elif way == "kept":
             return f'var {y} = ""\nfor {x} in {chain} {{ if {x} > {y} {{ {y} = {x} }} }}\nlet {n} = {y}.len +% first_byte({y})'
         elif way == "kept_by":
-            return f'var {y} = ""\nlet m{n} = {chain}.any(|{x}| {{ {y} = {x}; {self.test(kind, x)} }})\nlet {n} = {y}.len +% first_byte({y}) +% m{n} as usize'
+            return f'var {y} = ""\nlet m{n} = {chain}.any(|{x}| {self.early(self.test(kind, x), r.choice(['true', 'false']), self.test(kind, x), f'{y} = {x}')})\nlet {n} = {y}.len +% first_byte({y}) +% m{n} as usize'
         elif way == "folded":
-            return f'let {n} = {chain}.fold("", |a, {x}| if {x} > a {{ {x} }} else {{ a }}).len'
+            return f'let {n} = {chain}.fold("", |a, {x}| {self.early(self.test(kind, x), r.choice(['a', x, self.literal()]), f'if {x} > a {{ {x} }} else {{ a }}')}).len'
         elif way == "reduced":
-            return f'let {n} = ({chain}.reduce(|a, {x}| {r.choice([f"if {x} > a {{ {x} }} else {{ a }}", f""""{{a}}{{{x}}}" """])}) else {{ "" }}).len'
+            return f'let {n} = ({chain}.reduce(|a, {x}| {self.early(self.test(kind, x), r.choice(['a', x, self.literal()]), r.choice([f"if {x} > a {{ {x} }} else {{ a }}", f""""{{a}}{{{x}}}" """]))}) else {{ "" }}).len'
         elif way == "lengths":
             return f"let {n} = lengths({chain}, {r.randrange(1, 6)})"
         elif way == "set":
@@ -310,14 +329,28 @@ class Gen:
             self.asides, lines = [], []
             for _ in range(self.r.randrange(1, 4)):
                 made = self.end()
-                lines.append(facts.cat(f"{made}\nsum = sum *% 31 +% {self.result}\n"))
+                lines.append(f"{made}\nsum = sum *% 31 +% {self.result}\n")
             if self.r.random() < 0.3:
-                lines = [facts.cat("for k in 0..3usize {\n", *lines, "}\n")]
-            parts.extend(facts.cat(x) for x in self.asides)
-            parts.append(facts.cat(f"\nfn made{self.k}(k: usize) -> usize\n    needs Alloc\n{{\nvar sum = k\nvar seen = 0usize\nlet xs = [k, 4usize, 1, k + 2]\n", *lines, "sum +% seen\n}\n"))
-            parts.append(unnamed.test_of(self.k, f"made{self.k}(i)"))
+                lines = ["for k in 0..3usize {\n", *lines, "}\n"]
+            whole = "".join([*self.asides, f"\nfn made{self.k}(k: usize) -> usize\n    needs Alloc\n{{\nvar sum = k\nvar seen = 0usize\nlet xs = [k, 4usize, 1, k + 2]\n", *lines, "sum +% seen\n}\n"])
+            twin = written(whole, False).replace(f"fn made{self.k}(", f"fn twin{self.k}(").replace(f"maybe{self.k}_", f"twins{self.k}_")
+            parts += [facts.cat(written(whole, True)), facts.cat(twin), unnamed.test_of(self.k, f"made{self.k}(i)")]
+            parts.append(f'test "twins {self.k}"\n{{\nprovide Alloc = Arena {{}}\nfor i in 0..5usize {{ expect made{self.k}(i) == twin{self.k}(i) }}\n}}\n')
         return facts.cat(PRELUDE, *parts)
 
 
+def written(text, leaves_early):
+    def one(found):
+        _, first, ask, other, body, _ = found[0].split("\1")
+        if leaves_early:
+            return f"{{ {first + '; ' if first else ''}if {ask} {{ return {other} }}; {body} }}"
+        return f"{{ {first + '; ' if first else ''}if {ask} {{ {other} }} else {{ {body} }} }}"
+
+    while "\2" in text:
+        text = re.sub("\2[^\2\3]*\3", one, text)
+    return text
+
+
 if __name__ == "__main__":
+    unnamed.REPAIRS = 1
     unnamed.main(Gen, KEEP, TESTS)

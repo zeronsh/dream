@@ -318,6 +318,9 @@ def judge(seed, gen, keep):
         return seed, "rejected", "too often"
     lines, lines_of = {d["location"]["line"] for d in said if d["code"] == "W0526"}, leaves.reached(facts.shown(tree)[0])
     told = "agreed"
+    ran = subprocess.run([leaves.DREAM, "test", "--interp", str(path)], capture_output=True, text=True, timeout=300)
+    if DAMAGE.search(ran.stdout + ran.stderr) or " passed, " not in ran.stdout + ran.stderr:
+        return seed, "failed", "test --interp: " + (ran.stdout + ran.stderr)[:600]
     for how in [["test"], ["test", "-O"]]:
         ran = subprocess.run([leaves.DREAM, *how, str(path)], capture_output=True, text=True, timeout=120)
         said = ran.stdout + ran.stderr
