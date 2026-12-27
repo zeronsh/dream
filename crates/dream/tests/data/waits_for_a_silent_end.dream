@@ -85,6 +85,27 @@ fn lines_for_two()
     Io.both(|| read()?, || read()?)?
 }
 
+fn lines_in_writes()
+    needs Out, Clock, Alloc
+{
+    var text = String.new()
+    for i in 0..400usize {
+        if i > 0 { text.push('\n') }
+        text.push_str("{i} ")
+        for _ in 0..i * 7919 % if i % 50 == 0 { 90_000 } else { 60 } { text.push('y') }
+    }
+    var left = text.bytes()
+    var i = 0usize
+    while left.len > 0 {
+        let n = min(1 + i * i * 7919 % 9000, left.len)
+        Out.write(left[..n])
+        Out.flush()
+        left = left[n..]
+        i += 1
+        Clock.pause(millis(3))
+    }
+}
+
 fn main(args: [str])
     needs In, Out, Clock, Io, Fs, Proc, shared Alloc
     fails IoError
@@ -92,6 +113,7 @@ fn main(args: [str])
     let (what, tasks) = (args[1], args[2])
     if what == "pieces" { return lines_in_pieces()? }
     if what == "two" { return lines_for_two()? }
+    if what == "writes" { return lines_in_writes() }
     if args.len > 3 { return on_a_terminal(args[0], what, tasks)? }
     let start = Clock.now()
     var is_cut = false

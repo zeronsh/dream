@@ -4,7 +4,7 @@ use common::cases::*;
 use common::modes;
 use dream_base::par::par_map;
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -901,10 +901,14 @@ fn a_task_that_waits_for_a_silent_end_stops_when_its_time_is_over() {
     });
 }
 
+fn numbered_lines() -> Vec<String> {
+    (0..400).map(|i| format!("{i} {}", "y".repeat(i * 7919 % if i % 50 == 0 { 90_000 } else { 60 }))).collect()
+}
+
 #[test]
 fn a_read_that_was_ended_or_met_another_loses_no_byte() {
     let program = waits_for_a_silent_end("reads_in_pieces");
-    let lines: Vec<String> = (0..400).map(|i| format!("{i} {}", "y".repeat(i * 7919 % if i % 50 == 0 { 90_000 } else { 60 }))).collect();
+    let lines = numbered_lines();
     let text = lines.join("\n");
     std::thread::scope(|s| {
         for way in ["pieces", "two"] {
@@ -916,11 +920,12 @@ fn a_read_that_was_ended_or_met_another_loses_no_byte() {
                     let mut at = 0;
                     for n in (0..).map(|i: usize| 1 + i * i * 7919 % 9000) {
                         let end = text.len().min(at + n);
-                        input.write_all(&text.as_bytes()[at..end]).unwrap();
+                        while at < end {
+                            at += input.write(&text.as_bytes()[at..end]).unwrap();
+                        }
                         if end == text.len() {
                             break;
                         }
-                        at = end;
                         std::thread::sleep(std::time::Duration::from_millis(3));
                     }
                 });
@@ -933,4 +938,19 @@ fn a_read_that_was_ended_or_met_another_loses_no_byte() {
             });
         }
     });
+}
+
+#[test]
+fn a_writer_whose_reader_ends_its_reads_goes_on() {
+    let program = waits_for_a_silent_end("writes_for_one_who_ends_its_reads");
+    for _ in 0..if cfg!(windows) { 5 } else { 1 } {
+        let (from, into) = std::io::pipe().unwrap();
+        let mut writer = Command::new(&program).args(["writes", "loop"]).stdout(into).stderr(Stdio::piped()).spawn().unwrap();
+        let done = Command::new(&program).args(["pieces", "loop"]).stdin(from).output().unwrap();
+        let mut told = String::new();
+        writer.stderr.take().unwrap().read_to_string(&mut told).unwrap();
+        let written = writer.wait().unwrap();
+        let seen = String::from_utf8(done.stdout).unwrap();
+        assert!(seen.lines().eq(numbered_lines().iter()) && done.status.success() && written.success(), "{} lines, {} {written}\n{told}", seen.lines().count(), done.status);
+    }
 }
