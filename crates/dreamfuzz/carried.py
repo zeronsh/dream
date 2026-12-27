@@ -142,6 +142,10 @@ OFTEN = {
     "owned given back": "let F = gives_owned(CL)\nif YES { got += F() }",
     "owned given to a method": "var F = Keeper { all: [] }\nF.add(CL)\nif YES { got += F.all[0]() }",
     "returned and given": "let F = same(CL)\ngot += runs_owned_too(move F)",
+    "owned given by a value": "let F = runs_owned_too\ngot += F(CL)",
+    "owned given to a closure": "let F = |move f: move fn() -> usize| runs_owned_too(move f)\ngot += F(CL)",
+    "returned and given inside": "let F = same(CL)\ngot += runs_owned_too(move || F())",
+    "owned replaced": "var F: move fn() -> usize = CL\nF = move || 4\ngot += F()",
     "owned by name": "let F: move fn() -> usize = CL\ngot += runs_owned(move F)",
     "owned list": "var F: Vec<move fn() -> usize> = []\nF.push(CL)\nif YES { got += F[0]() }",
     "owned list too": "var F: Vec<move fn() -> usize> = []\nlet G: move fn() -> usize = CL\nF.push(move G)\nif YES { for f in F { got += f() } }",
@@ -161,7 +165,7 @@ OFTEN = {
     "adapters": "for q in [1usize, 2].iter().map(ONE).filter(|x| x > 3).take(1) { got += q }",
     "walked list": "for q in texts(k).into_iter().map(TEXT) { got += q }",
 }
-GIVEN = {"owned given too", "owned given down", "owned given away", "owned given back", "owned given to a method", "returned and given"}
+GIVEN = {"owned given too", "owned given down", "owned given away", "owned given back", "owned given to a method", "returned and given", "owned given by a value", "owned given to a closure", "returned and given inside"}
 ON_THREADS = {"in a thread", "in two threads"}
 INNER = {"counting": "Counting.new(b)", "heap": "Heap {}", "arena": "Arena {}", "shared heap": "SharedHeap {}", "shared arena": "SharedArena.new()", "lent": "lent()"}
 SHARED = ["counting", "shared heap", "shared arena"]

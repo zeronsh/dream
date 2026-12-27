@@ -191,6 +191,16 @@ impl<'a> Checker<'a> {
         flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| self.grows(ft.ret, Mode::Read) || ft.fails.iter().any(|t| self.grows(*t, Mode::Read)))
     }
     fn changes_grown(&mut self, t: Ty) -> bool {
+        self.changes_what_it_gets(t) || self.takes_kept_closures(t)
+    }
+    fn takes_kept_closures(&self, t: Ty) -> bool {
+        let none = Generics::default();
+        if let TyKind::Closure(_, i, _) = t.kind() {
+            return self.b.closures.raw.get(i as usize).is_none_or(|c| c.params.iter().any(|q| is_given_away(self.b.locals[q.local].ty, q.mode)));
+        }
+        flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).is_some_and(|ft| ft.params.iter().any(|q| is_given_away(q.1, q.0)))
+    }
+    fn changes_what_it_gets(&mut self, t: Ty) -> bool {
         let none = Generics::default();
         if let TyKind::Closure(_, i, _) = t.kind() {
             let Some(c) = self.b.closures.raw.get(i as usize) else { return true };
@@ -466,7 +476,7 @@ impl<'a> Checker<'a> {
             if known.is_empty() && (!is_callback || self.p.is_trusted(self.def)) {
                 continue;
             }
-            let handed = self.homes_beside(list, first, i);
+            let handed = self.homes_beside(list, first, i, !known.is_empty());
             if let Some(t) = self.mixed_with(&op, known, handed) {
                 return self.report_foreign_memory(&op, t, true);
             }
@@ -479,13 +489,13 @@ impl<'a> Checker<'a> {
         let t = flow::callback_type(self.called_type(f), own).and_then(|ft| ft.params.get(at)).map(|q| q.1);
         t.map_or(props::HOLDS_RUNS, |t| self.runs_of(t))
     }
-    fn homes_beside(&mut self, list: &[Arg], first: usize, own: usize) -> Set {
+    fn homes_beside(&mut self, list: &[Arg], first: usize, own: usize, may_give_back: bool) -> Set {
         let mut homes = Set::EMPTY;
         for (i, a) in list.iter().enumerate().filter(|(i, _)| first + i != own) {
             let Some(op) = self.pending.get(first + i).copied() else { continue };
             let home = self.home_of(&op);
             let gives = match self.is_callback_operand(&op) {
-                true => !self.is_handed_as_kept(op.ty) && self.callback_gives(op.ty),
+                true => may_give_back && is_given_away(op.ty, a.mode) || !self.is_handed_as_kept(op.ty) && self.callback_gives(op.ty),
                 false => self.hands_on(op.ty, a.mode) || self.runs_of(op.ty) & props::GIVES_GROWN != 0,
             };
             if gives {

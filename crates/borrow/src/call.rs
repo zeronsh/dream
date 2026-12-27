@@ -361,6 +361,8 @@ impl<'a> Checker<'a> {
                         v.owned = self.union(v.owned, region);
                         if self.homes.is_some() {
                             v.home = self.union(v.home, region);
+                        } else {
+                            v.home = self.union(v.home, self.held_by[c.0 as usize]);
                         }
                     }
                     made[k] = self.join(made[k], v);

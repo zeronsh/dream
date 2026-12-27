@@ -1,0 +1,39 @@
+use std.alloc.Heap
+
+fn big(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = []
+    for i in 0..n { v.push(i as u8) }
+    v
+}
+
+fn look(l: [u8]) -> usize { l.len + l[5] as usize }
+
+fn calls(move f: move fn() -> usize) -> usize
+    needs Alloc
+{
+    f()
+}
+
+fn same<T>(move x: T) -> T { x }
+
+fn work(n: usize) -> usize
+    needs Alloc
+{
+    let x = big(n)
+    var s = 0usize
+    {
+        provide Alloc = Heap {}
+        let f = same(move || look(x))
+        s += calls(move || f())
+    }
+    let again = big(n)
+    s + look(again)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{work(100)}")
+}
