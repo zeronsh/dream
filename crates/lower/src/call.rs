@@ -632,7 +632,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.cx.shared.laws.lawful(def) || self.cx.opts.ordered && self.is_of_the_system(def) || self.cx.dispatches(&InstKey { def, part: Part::Fn, args }) {
             return false;
         }
-        if self.active.len() >= MAX_DEPTH || self.active.iter().filter(|d| **d == def).count() > 1 {
+        let turns = self.active.iter().filter(|d| **d == def).count();
+        if self.active.len() >= MAX_DEPTH || turns > 1 || turns > 0 && self.splices + self.splices_in_small > MAX_SPLICES {
             return false;
         }
         let face = self.cx.face(def);
@@ -657,14 +658,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return !self.spliced.contains(&(def, args));
             }
         }
-        if !self.cx.opts.splices_small || self.splices_in_small > MAX_SPLICES || self.active.contains(&def) {
+        if !self.cx.opts.splices_small || turns > 0 {
             return false;
         }
         let in_registers = |o: &Operand| o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..));
         let small = self.abi.attrs.small;
         let forced = sig.inline == InlineHint::Always && face.size <= if ops.iter().any(in_registers) && !small { Size::Forced } else { Size::ForcedFromMemory };
         let nested = if small { NESTED_SPLICES_IN_SMALL } else { NESTED_SPLICES };
-        forced || self.is_small(face.size) && !face.loops && (self.small_depth == 0 || self.small_splices < nested)
+        forced || self.splices_in_small <= MAX_SPLICES && self.is_small(face.size) && !face.loops && (self.small_depth == 0 || self.small_splices < nested)
     }
 
     fn may_splice_more(&self) -> bool {
