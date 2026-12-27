@@ -690,9 +690,9 @@ pub fn prepare_thread_of_c(block: ptr<usize>, release: usize) -> bool
     block.add(1).store(start)
     block.add(2).store(start + size - PAGE)
     block.add(5).store(at.load()[0] + 0x1_0000)
-    block.add(6).store(middle)
+    block.add(3).store(middle)
     block.add(11).store(start)
-    block.add(12).store(middle)
+    block.add(4).store(middle)
     block.add(14).store(1)
     windows_call("FlsSetValue@kernel32", [index - 1, block.address()]) != 0
 }
@@ -700,7 +700,7 @@ pub fn prepare_thread_of_c(block: ptr<usize>, release: usize) -> bool
 @internal
 pub fn forget_thread_of_c(block: ptr<usize>) {
     block.store(0)
-    unmap(block.add(11).load(), (block.add(12).load() -% block.add(11).load()) *% 2)
+    unmap(block.add(11).load(), (block.add(4).load() -% block.add(11).load()) *% 2)
 }
 
 fn runtime_of_c(name: [u8]) -> usize {

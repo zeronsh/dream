@@ -111,7 +111,7 @@ pub fn landing<R>(buffer: ptr<u8>, during: fn() -> R) -> Result<R, i32>
 {
     var result: Option<R> = None
     let block = thread_ptr()
-    let (one, other) = (block.add(1).load(), block.add(6).load())
+    let (one, other) = (block.add(1).load(), block.add(3).load())
     let jumped = Callback.lend(|mut r: Option<R>| r = Some(during()), |c| {
         let mark: foreign fn(ptr<u8>, usize) -> i32 = _setjmp
         let run = c.code.address()
@@ -128,7 +128,7 @@ pub fn landing<R>(buffer: ptr<u8>, during: fn() -> R) -> Result<R, i32>
     })
     if jumped != 0 {
         block.add(1).store(one)
-        block.add(6).store(other)
+        block.add(3).store(other)
         return Err(jumped)
     }
     match result.take() {

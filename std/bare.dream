@@ -14,7 +14,7 @@ use std.task.{Cancelled, wait_for_ring}
 use std.wasm
 
 const SCRATCH_START_WORD: usize = 11
-const MIDDLE_WORD: usize = 12
+const MIDDLE_WORD: usize = 4
 const CPU_FEATURES_WORD: usize = 16
 const ASK_CPU_WORD: usize = 218
 const PATIENCE_WORD: usize = 220
@@ -136,7 +136,7 @@ fn give_texts(block: ptr<usize>, room: [usize; 2], guards: Guards) {
     let middle = room[0] + (room[1] - room[0]) / 2
     block.add(1).store(room[0])
     block.add(SCRATCH_START_WORD).store(room[0])
-    block.add(6).store(middle)
+    block.add(3).store(middle)
     block.add(MIDDLE_WORD).store(middle)
     if room[1] > room[0] {
         block.add(2).store(room[1] - PAGE)

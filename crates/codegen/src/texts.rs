@@ -1,7 +1,7 @@
-use dream_ir::{Function, Inst, Target, Term, Value};
+use dream_ir::{END_WORD, Function, Inst, MIDDLE_WORD, OTHER_WORD, SCRATCH_START_WORD, Target, Term, Value, WRITE_WORD};
 use std::collections::BTreeSet;
 
-const WORDS_FOR_TEXTS: [i32; 6] = [0, 1, 2, 6, 11, 12];
+const WORDS_FOR_TEXTS: [i32; 6] = [0, WRITE_WORD, END_WORD, OTHER_WORD, MIDDLE_WORD, SCRATCH_START_WORD];
 const MOST_PLACES: usize = 64;
 
 pub fn makes_none(f: &Function) -> bool {

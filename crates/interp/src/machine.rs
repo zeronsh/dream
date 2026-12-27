@@ -978,8 +978,8 @@ impl<'m> Machine<'m> {
         let at = |by: u64| s.small().moved(by as i64).val();
         let half = at(scratch / 2);
         let word = if self.m.narrow { 4 } else { 8 };
-        for (k, v) in [(0, t), (1, s), (2, at(scratch)), (6, half), (11, s), (12, half)] {
-            self.mem.poke_ptr(t.w[0] + k * word, &v)?;
+        for (k, v) in [(0, t), (WRITE_WORD, s), (END_WORD, at(scratch)), (OTHER_WORD, half), (MIDDLE_WORD, half), (SCRATCH_START_WORD, s)] {
+            self.mem.poke_ptr(t.w[0] + k as u64 * word, &v)?;
         }
         self.thread = Some(t);
         Ok(t)

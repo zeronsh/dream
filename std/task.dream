@@ -38,8 +38,8 @@ use std.windows.{
     wait_on_port
 }
 
-const CURRENT_WORD: usize = 3
-const LOOP_WORD: usize = 4
+const CURRENT_WORD: usize = 6
+const LOOP_WORD: usize = 12
 const LIMIT_WORD: usize = 5
 const COMPANY_WORD: usize = 230
 const STACKS_IN_A_BLOCK: usize = 64
@@ -1141,8 +1141,8 @@ fn work_on<R>(l: ptr<Loop>, work: once fn(mut Loop) -> R) -> R
 
 @inline
 fn ends_of_texts() -> [usize; 2] {
-    let (first, second) = (thread_ptr().add(1).load(), thread_ptr().add(6).load())
-    if first < thread_ptr().add(12).load() { [first, second] } else { [second, first] }
+    let (first, second) = (thread_ptr().add(1).load(), thread_ptr().add(3).load())
+    if first < thread_ptr().add(4).load() { [first, second] } else { [second, first] }
 }
 
 fn keep_scratch(at: usize)
@@ -1153,7 +1153,7 @@ fn keep_scratch(at: usize)
     for i in 0..2usize {
         let end = ends[i]
         let start = min(f.peek().scratch_start[i], end)
-        addr_of(f.place().scratch).cast<usize>().add(i).store(thread_ptr().add(1 + i * 5).load())
+        addr_of(f.place().scratch).cast<usize>().add(i).store(thread_ptr().add(1 + i * 2).load())
         addr_of(f.place().scratch_start).cast<usize>().add(i).store(start)
         let size = end - start
         if size > 0 {
@@ -1195,7 +1195,7 @@ fn restore_scratch(at: usize)
 {
     let f = fiber_at(at)
     for i in 0..2usize {
-        thread_ptr().add(1 + i * 5).store(f.peek().scratch[i])
+        thread_ptr().add(1 + i * 2).store(f.peek().scratch[i])
         let size = f.peek().kept_size[i]
         if size > 0 {
             int_to_ptr<u8>(f.peek().scratch_start[i])
@@ -1294,9 +1294,9 @@ fn leave_for(me: usize, next: usize)
         lent(fiber_at(next), 1)
 {
     let f = fiber_at(me)
-    let ends = [thread_ptr().add(1).load(), thread_ptr().add(6).load()]
+    let ends = [thread_ptr().add(1).load(), thread_ptr().add(3).load()]
     let start = f.peek().scratch_start
-    if ends[0] > start[0] || ends[1] > start[1] || ends[0] >= thread_ptr().add(12).load() {
+    if ends[0] > start[0] || ends[1] > start[1] || ends[0] >= thread_ptr().add(4).load() {
         switch_with_scratch(me, next)
         return
     }
@@ -1304,7 +1304,7 @@ fn leave_for(me: usize, next: usize)
     enter(next)
     switch_stack(addr_of(f.place().stack_at), fiber_at(next).peek().stack_at, 0)
     thread_ptr().add(1).store(ends[0])
-    thread_ptr().add(6).store(ends[1])
+    thread_ptr().add(3).store(ends[1])
 }
 
 @noinline
@@ -1703,7 +1703,7 @@ fn begin_with(
     int_to_ptr<u8>(at - room).copy_from(int_to_ptr<u8>(kept), kept_len)
     let first = sys.prepare_stack(info_at, memory, end, fn_addr(enter_task))
     let f = fiber_at(at)
-    let (word, other) = (thread_ptr().add(1).load(), thread_ptr().add(6).load())
+    let (word, other) = (thread_ptr().add(1).load(), thread_ptr().add(3).load())
     let (lent, ends) = (scratch_here(), ends_of_texts())
     let head = if group.address() == 0 { 0 } else { group.peek().first }
     if group.address() != 0 { note(addr_of(group.place().is_cut).address(), false) }
@@ -3060,7 +3060,7 @@ impl TaskIo {
         set_up_desk(mut desk, at, block)
         let before = [thread_ptr().add(LOOP_WORD).load(), thread_ptr().add(CURRENT_WORD).load()]
         let lent = if before[0] == 0 {
-            [thread_ptr().add(11).load(), thread_ptr().add(12).load()]
+            [thread_ptr().add(11).load(), thread_ptr().add(4).load()]
         } else {
             fiber_at(before[1]).peek().scratch_start
         }

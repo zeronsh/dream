@@ -5,7 +5,7 @@ use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{Diag, FxHashSet, Symbol};
 use dream_ir::foreign::{Agreement, Piece as Word, Refusal, Shape, Way, agree};
-use dream_ir::{BinOp, Callee, CastOp, Cc, Conv, Global, Hint, Inst, Mem, Order, Param, Sig, Sym, Type, Value};
+use dream_ir::{BinOp, CURRENT_WORD, Callee, CastOp, Cc, Conv, Global, Hint, Inst, Mem, Order, Param, Sig, Sym, Type, Value};
 use dream_obj::{Arch, CELLS_OF_JAVA, Form, Os, OWN_VARIABLES, OwnPlace, SELECTORS, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START, Target};
 use dream_thir::order;
 use dream_thir::*;
@@ -13,7 +13,6 @@ use std::sync::{Mutex, OnceLock};
 
 const WORD: u64 = 8;
 const EACH_IN_ENV: u64 = 64;
-const CURRENT_WORD: i32 = 3;
 const STACK_WORD: i32 = 17;
 const AREA_WORD: i32 = 235;
 const BEGUN: &str = "c.begun";

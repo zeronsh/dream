@@ -85,13 +85,12 @@ struct Head {
     own: usize
     first: usize
     end: usize
-    others: [usize; 3]
     second: usize
-    more: [usize; 3]
+    middle: usize
+    others: [usize; 5]
     free: usize
     start: usize
-    middle: usize
-    rest: [usize; 6]
+    rest: [usize; 7]
     bytes: usize
 }
 
@@ -176,13 +175,12 @@ fn prepare_block(block: ptr<usize>, start: usize, middle: usize, end: usize, byt
         own,
         first: start,
         end,
-        others: [0; 3],
         second: middle,
-        more: [0; 3],
+        middle,
+        others: [0; 5],
         free: own +% FIRST_FREE_WORD * 8,
         start,
-        middle,
-        rest: [0; 6],
+        rest: [0; 7],
         bytes
     })
 }

@@ -287,9 +287,9 @@ dream_start_slot:
     mov rdi, r12
     shr rdi, 1
     add rdi, rax
-    mov qword ptr [rbp + 48], rdi
-    mov qword ptr [rbp + 96], rdi
-    mov rdi, qword ptr [rbp + 96]
+    mov qword ptr [rbp + 24], rdi
+    mov qword ptr [rbp + 32], rdi
+    mov rdi, qword ptr [rbp + 32]
     sub rdi, GUARD
     mov esi, GUARD
     xor edx, edx
@@ -728,7 +728,7 @@ dream_start_last_slot:
     cmp rax, GUARD
     jb .Llong_text
     mov rax, r13
-    sub rax, qword ptr [rcx + 96]
+    sub rax, qword ptr [rcx + 32]
     cmp rax, -GUARD
     jae .Llong_text
 .Lnot_a_long_text:

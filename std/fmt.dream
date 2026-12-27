@@ -11,7 +11,7 @@ use std.vec.Vec
 use std.wasm
 
 const WRITE_WORD: usize = 1
-const OTHER_WORD: usize = 6
+const OTHER_WORD: usize = 3
 const TO_THE_GUARD: usize = isize.MAX as usize
 const FAR: usize = if usize.BITS == 64 { 1 << 62 } else { 1 << 30 }
 const STEP: usize = 2048

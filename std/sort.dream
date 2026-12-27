@@ -40,7 +40,7 @@ const IN_CACHE: usize = 4000
 const LEAST_ASIDE: usize = 65536
 const WIDE: usize = 32
 const EDGE: usize = 65536
-const MIDDLE_WORD: usize = 12
+const MIDDLE_WORD: usize = 4
 const END_WORD: usize = 2
 
 const LONG_LANES: usize = 128

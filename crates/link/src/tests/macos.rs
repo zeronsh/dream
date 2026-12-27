@@ -194,7 +194,7 @@ fn thread_block_scratch_stacks_and_entry_stack() {
         a.load(LDR_X, Reg::X9, Mem::Off(Reg::X27, 0));
         a.alu(op::SUBS, X, Reg::ZR, Reg::X9, Reg::X27);
         a.b_if(Cond::Ne, bad);
-        for word in [1, 6] {
+        for word in [1, 3] {
             a.load(LDR_X, Reg::X10, Mem::Off(Reg::X27, word * 8));
             a.store(STR_W, Reg::X9, Mem::base(Reg::X10));
         }

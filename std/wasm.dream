@@ -19,7 +19,7 @@ const INVALID: isize = -22
 const NO_SUCH_FILE: isize = -9
 
 const SCRATCH_START_WORD: usize = 11
-const MIDDLE_WORD: usize = 12
+const MIDDLE_WORD: usize = 4
 const LIMIT_WORD: usize = 5
 const PENDING_WORD: usize = 7
 const FIRST_BUFFER_WORD: usize = 217
@@ -287,8 +287,8 @@ pub fn is_for_texts(at: usize) -> bool {
     at >= start && at - start < 2 * (words.add(MIDDLE_WORD).load() - start)
 }
 
-const CURRENT_WORD: usize = 3
-const LOOP_WORD: usize = 4
+const CURRENT_WORD: usize = 6
+const LOOP_WORD: usize = 12
 const HOST_WORD: usize = 239
 const NESTED_WORD: usize = 240
 const WOKEN_WORD: usize = 241

@@ -36,8 +36,9 @@ use std.windows.{
 
 pub const MOST_CORES: usize = 256
 
-const CURRENT_WORD: usize = 3
-const LOOP_WORD: usize = 4
+const CURRENT_WORD: usize = 6
+const LOOP_WORD: usize = 12
+const MIDDLE_WORD: usize = 4
 const CACHE_WORD: usize = 8
 const TEST_WORD: usize = 9
 const SCRATCH_START_WORD: usize = 11
@@ -3003,7 +3004,7 @@ fn prepare_block(f: ptr<Floor>, block: ptr<usize>, scratch: usize)
     block.add(2).store(middle + half)
     block.add(LOOP_WORD).store(f.address())
     block.add(SCRATCH_START_WORD).store(scratch)
-    block.add(SCRATCH_START_WORD + 1).store(middle)
+    block.add(MIDDLE_WORD).store(middle)
     block.add(BESIDE_WORD).store(1)
     if block.add(POOL_WORD).load() == 1 { block.add(POOL_WORD).store(0) }
 }
@@ -3012,9 +3013,9 @@ fn refresh_block(block: ptr<usize>, task: usize) -> [usize; 2]
     requires lasting(block, 256)
 {
     let start = block.add(SCRATCH_START_WORD).load()
-    let middle = block.add(SCRATCH_START_WORD + 1).load()
+    let middle = block.add(MIDDLE_WORD).load()
     block.add(1).store(start)
-    block.add(6).store(middle)
+    block.add(3).store(middle)
     block.add(CURRENT_WORD).store(task)
     block.add(TEST_WORD).store(thread_ptr().add(TEST_WORD).load())
     [start, middle]
@@ -3918,7 +3919,7 @@ impl Cores {
         addr_of(shelf_of(f, 0).place().holder).store(w.address())
         let root = addr_of(f.place().root)
         addr_of(w.place().task).store(root.address())
-        addr_of(root.place().fiber.scratch_start).store([block.add(1).load(), block.add(6).load()])
+        addr_of(root.place().fiber.scratch_start).store([block.add(1).load(), block.add(3).load()])
         if on_libc() && block.add(STACK_WORD).load() == before[1] {
             block.add(STACK_WORD).store(root.address())
         }
@@ -3960,9 +3961,9 @@ pub fn prepare_desk(w: ptr<Worker>)
     block.add(BESIDE_WORD).store(1)
     block.add(1).store(top)
     block.add(2).store(top + DESK_SCRATCH)
-    block.add(6).store(top + DESK_SCRATCH / 2)
+    block.add(3).store(top + DESK_SCRATCH / 2)
     block.add(SCRATCH_START_WORD).store(top)
-    block.add(SCRATCH_START_WORD + 1).store(top + DESK_SCRATCH / 2)
+    block.add(MIDDLE_WORD).store(top + DESK_SCRATCH / 2)
     addr_of(w.place().block).store(block.address())
     addr_of(w.place().desk.stack_at)
         .store(sys.prepare_stack(top - 64, start + page, top, fn_addr(serve_first)))

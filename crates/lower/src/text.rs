@@ -3,11 +3,9 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{List, Symbol};
-use dream_ir::{BinOp as B, Cc, Inst, Mem, Type, Value};
+use dream_ir::{BinOp as B, Cc, Inst, Mem, OTHER_WORD, Type, Value, WRITE_WORD};
 use dream_thir::*;
 
-const WRITE_WORD: i32 = 1;
-const OTHER_WORD: i32 = 6;
 const ROOM_FOR_TEXTS: i64 = 4 << 20;
 const LEFT_OVER: i64 = 128 << 10;
 const INLINE_LITERAL: usize = 32;

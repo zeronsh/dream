@@ -785,6 +785,10 @@ fn every_word_of_the_block_of_a_thread_has_one_use() {
     assert!(names.len() > 20, "the words of the block were not found");
     let shared: Vec<_> = names.iter().filter(|(number, uses)| uses.len() > 1 && **number < dream_ir::THREAD_BLOCK_WORDS).collect();
     assert!(shared.is_empty(), "two uses of one word of the block of a thread\n{shared:?}");
+    use dream_ir::*;
+    for (name, number) in [("WRITE", WRITE_WORD), ("END", END_WORD), ("OTHER", OTHER_WORD), ("MIDDLE", MIDDLE_WORD), ("CURRENT", CURRENT_WORD), ("SCRATCH_START", SCRATCH_START_WORD)] {
+        assert!(names.get(&(number as usize)).is_some_and(|n| n.contains(name)), "the compiler and std have different numbers for {name}_WORD");
+    }
 }
 
 #[test]

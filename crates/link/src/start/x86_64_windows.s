@@ -235,8 +235,8 @@ dream_windows_begin:
     mov rsi, r12
     shr rsi, 1
     add rsi, rax
-    mov qword ptr [rbp + 48], rsi
-    mov qword ptr [rbp + 96], rsi
+    mov qword ptr [rbp + 24], rsi
+    mov qword ptr [rbp + 32], rsi
     lea rcx, [rax + r12 - 4096]
     mov qword ptr [rbp + 16], rcx
     mov edx, 4096
@@ -545,7 +545,7 @@ dream_windows_begin:
     cmp rcx, 4096
     jb .Llong_text
     mov rcx, rbx
-    sub rcx, qword ptr [rax + 96]
+    sub rcx, qword ptr [rax + 32]
     cmp rcx, -4096
     jae .Llong_text
     cmp rsi, rdi

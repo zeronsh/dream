@@ -2368,9 +2368,9 @@ fn prepare(e: ptr<Engine>, code: usize, arg: usize)
     words.add(1).store(scratch)
     words.add(2).store(scratch + SCRATCH_BYTES)
     words.add(5).store(region + 65536)
-    words.add(6).store(scratch + SCRATCH_BYTES / 2)
+    words.add(3).store(scratch + SCRATCH_BYTES / 2)
     words.add(11).store(scratch)
-    words.add(12).store(scratch + SCRATCH_BYTES / 2)
+    words.add(4).store(scratch + SCRATCH_BYTES / 2)
     for i in [10usize, 13, 16, 18] { words.add(i).store(own.add(i).load()) }
     thread(e, 0).place().next_byte = STACK_BYTES + BLOCK_BYTES + SCRATCH_BYTES
     make_thread(e, 0, block - 4096, region, block, code, arg)

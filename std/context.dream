@@ -1,8 +1,8 @@
 @trusted
 
 use std.intrinsics.{
-    addr_of, addr_of_mut, call_code, fn_addr, int_to_ptr, on_wasm, on_windows, switch_stack,
-    thread_ptr
+    addr_of, addr_of_mut, call_code, fn_addr, int_to_ptr, on_wasm, on_windows, simd_load,
+    simd_store, switch_stack, thread_ptr
 }
 use std.memory.{agreed, lasting, lent}
 use std.rt.panic
@@ -11,6 +11,7 @@ use std.windows
 
 const FOR_TEXTS: usize = 1048576
 const HEAD: usize = 64
+const WRITE_WORD: usize = 1
 const COMPANY_WORD: usize = 230
 
 @sealed
@@ -40,18 +41,10 @@ pub fn switch(from: ptr<Context>, to: ptr<Context>, value: usize = 0) -> usize
     requires lasting(from, 1)
 {
     let block = thread_ptr()
-    let next = to.peek().texts
-    addr_of(from.place().texts).store([
-        block.add(1).load(),
-        block.add(2).load(),
-        block.add(6).load(),
-        block.add(12).load()
-    ])
-    block.add(1).store(next[0])
-    block.add(2).store(next[1])
-    block.add(6).store(next[2])
-    block.add(12).store(next[3])
-    block.add(COMPANY_WORD).store(1)
+    let texts = block.add(WRITE_WORD)
+    simd_store(addr_of(from.place().texts).cast<usize>(), simd_load<usize, 4>(texts))
+    simd_store(texts, simd_load<usize, 4>(addr_of(to.place().texts).cast<usize>()))
+    if block.add(COMPANY_WORD).load() == 0 { block.add(COMPANY_WORD).store(1) }
     switch_stack(addr_of(from.place().stack_at), to.peek().stack_at, value)
 }
 

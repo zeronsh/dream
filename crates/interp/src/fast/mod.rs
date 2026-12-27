@@ -224,8 +224,8 @@ impl<'m> Vm<'m> {
             let t = self.mem.allocate(Kind::Thread, dream_ir::THREAD_BLOCK_WORDS as u64 * 8, true)?;
             let s = self.mem.allocate(Kind::Thread, scratch, true)?;
             let half = s + scratch / 2;
-            for (k, v) in [(0, t), (1, s), (2, s + scratch), (6, half), (11, s), (12, half)] {
-                self.mem.write_word(t + k * self.mem.word(), v)?;
+            for (k, v) in [(0, t), (WRITE_WORD, s), (END_WORD, s + scratch), (OTHER_WORD, half), (MIDDLE_WORD, half), (SCRATCH_START_WORD, s)] {
+                self.mem.write_word(t + k as u64 * self.mem.word(), v)?;
             }
             self.thread = t;
         }

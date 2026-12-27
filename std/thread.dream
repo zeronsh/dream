@@ -29,7 +29,7 @@ const HELPER_STACK_BYTES: usize = 262144
 const HELPER_SCRATCH_BYTES: usize = 1048576
 const TEST_WORD: usize = 9
 const SCRATCH_START_WORD: usize = 11
-const MIDDLE_WORD: usize = 12
+const MIDDLE_WORD: usize = 4
 const INDEX_SHIFT: u32 = usize.BITS - 16
 const POOL_WORD: usize = 14
 const HELPER_WORD: usize = 210
@@ -414,7 +414,7 @@ fn furnish(room: Room, stack_bytes: usize, scratch_bytes: usize)
     block.add(1).store(scratch)
     block.add(2).store(limit)
     block.add(5).store(base + guard + 61440)
-    block.add(6).store(scratch + scratch_bytes / 2)
+    block.add(3).store(scratch + scratch_bytes / 2)
     block.add(SCRATCH_START_WORD).store(scratch)
     block.add(MIDDLE_WORD).store(scratch + scratch_bytes / 2)
     share_cache()

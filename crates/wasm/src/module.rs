@@ -13,7 +13,7 @@ use crate::write::Bytes;
 use dream_base::par::par_map_large;
 use dream_cpu::{Feature, Features};
 use dream_base::{IndexVec, SourceMap, Span};
-use dream_ir::{Callee, FuncId, Function, GlobalId, Inst, Module, Sym, THREAD_BLOCK_WORDS, Term, TrapCode};
+use dream_ir::{Callee, END_WORD, FuncId, Function, GlobalId, Inst, MIDDLE_WORD, Module, OTHER_WORD, SCRATCH_START_WORD, Sym, THREAD_BLOCK_WORDS, Term, TrapCode, WRITE_WORD};
 use dream_link::{LineIndex, STACK_NEED_PREFIX, what_gives_back};
 use std::collections::{HashMap, HashSet};
 
@@ -30,7 +30,7 @@ const STACK_FLOOR_WORD: u32 = 242;
 const LAST_STACK: u32 = 1 << 14;
 const ROOM_FOR_TEXTS: u64 = 4 << 20;
 const EDGE_OF_TEXTS: u64 = 65536;
-const TEXT_WORDS: [(u32, u64); 5] = [(1, 0), (6, ROOM_FOR_TEXTS), (11, 0), (12, ROOM_FOR_TEXTS), (2, 2 * ROOM_FOR_TEXTS - EDGE_OF_TEXTS)];
+const TEXT_WORDS: [(i32, u64); 5] = [(WRITE_WORD, 0), (OTHER_WORD, ROOM_FOR_TEXTS), (MIDDLE_WORD, ROOM_FOR_TEXTS), (SCRATCH_START_WORD, 0), (END_WORD, 2 * ROOM_FOR_TEXTS - EDGE_OF_TEXTS)];
 const OUTPUT_WORDS: [u32; 2] = [217, 224];
 const ROOM_FOR_OUTPUT: u64 = 1 << 16;
 const FREE_WORD: u32 = 226;
@@ -371,7 +371,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
         let output = end.next_multiple_of(16);
         OUTPUT_WORDS.iter().for_each(|w| data.write(places.thread + w * 4, &(output as u32).to_le_bytes()));
         let texts = (output + ROOM_FOR_OUTPUT).next_multiple_of(ROOM_FOR_TEXTS);
-        TEXT_WORDS.iter().for_each(|(w, at)| data.write(places.thread + w * 4, &((texts + at) as u32).to_le_bytes()));
+        TEXT_WORDS.iter().for_each(|(w, at)| data.write(places.thread + *w as u32 * 4, &((texts + at) as u32).to_le_bytes()));
         let first = (output + ROOM_FOR_OUTPUT).next_multiple_of(STEP_OF_FREE);
         if first < texts {
             data.write(places.thread + FREE_WORD * 4, &(first as u32).to_le_bytes());
