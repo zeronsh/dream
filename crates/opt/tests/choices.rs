@@ -297,3 +297,83 @@ fn what_one_side_reads_is_read_before_only_where_it_is_there() {
     }
     assert!(ahead > 300 && stayed > 300 && ran > 100_000, "{ahead} {stayed} {ran}");
 }
+
+fn exchanged(r: &mut Rng) -> (String, usize, bool) {
+    let kinds = [("i8", 1), ("i32", 4), ("i64", 8), ("f32", 4), ("f64", 8)];
+    let fields: Vec<(&str, usize)> = (0..2 + r.below(3)).map(|_| kinds[r.below(kinds.len())]).collect();
+    let mut at = 0;
+    let places: Vec<usize> = fields.iter().map(|f| (at, at += f.1).0).collect();
+    let mut t = "func @f(v0: ptr nonnull) -> i64 export {\nb0:\n".to_string();
+    for (k, (ty, _)) in fields.iter().enumerate() {
+        t.push_str(&format!("  v{} = load.{ty} v0 + {} align 1\n  v{} = load.{ty} v0 + {} align 1\n", 2 * k + 1, places[k], 2 * k + 2, at + places[k]));
+    }
+    let mut next = 2 * fields.len() + 1;
+    let mut put = |t: &mut String, op: String| {
+        t.push_str(&format!("  v{next} = {op}\n"));
+        next += 1;
+        next - 1
+    };
+    let key = r.below(fields.len());
+    let is_float = |k: usize| fields[k].0.starts_with('f');
+    let ask = |k: usize, cc: &str| format!("{}.{cc} v{}, v{}", if is_float(k) { "fcmp" } else { "cmp" }, 2 * k + 2, 2 * k + 1);
+    let mut cond = put(&mut t, ask(key, if is_float(key) { ["olt", "ogt"][r.below(2)] } else { ["slt", "ult", "ugt", "sge"][r.below(4)] }));
+    if r.below(2) == 0 {
+        let (same, other) = (put(&mut t, ask(key, if is_float(key) { "oeq" } else { "eq" })), r.below(fields.len()));
+        let less = put(&mut t, ask(other, if is_float(other) { "olt" } else { "ult" }));
+        let both = put(&mut t, format!("and v{same}, v{less}"));
+        cond = put(&mut t, format!("or v{cond}, v{both}"));
+    }
+    let astray = r.below(4) == 0;
+    let odd = r.below(fields.len());
+    t.push_str(&format!("  br v{cond}, b1, b2\n"));
+    for swapped in [true, false] {
+        t.push_str(if swapped { "b1:\n" } else { "b2:\n" });
+        for (k, place) in places.iter().enumerate() {
+            let (mut x, mut y) = (2 * k + 1, 2 * k + 2);
+            if swapped {
+                (x, y) = (y, x);
+            }
+            if astray && k == odd {
+                y = x;
+            }
+            t.push_str(&format!("  store v{x}, v0 + {place} align 1\n  store v{y}, v0 + {} align 1\n", at + place));
+        }
+        t.push_str("  jump b3\n");
+    }
+    t.push_str("b3:\n  v99 = iconst.i64 1\n  ret v99\n}\n");
+    (t, 2 * at, astray)
+}
+
+#[test]
+fn records_that_change_places_by_their_order_need_no_branch() {
+    let r = &mut Rng::new(90);
+    let (mut chosen, mut all) = (0, 0);
+    for turn in 0..2000 {
+        let (text, size, astray) = exchanged(r);
+        let before = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let mut after = before.clone();
+        let opts = Opts { verify: true, ..Opts::default() };
+        if turn % 2 == 0 {
+            optimize_with(&mut after, &opts, &[pass_named("if-convert-late").unwrap()]);
+        } else {
+            optimize(&mut after, &opts);
+        }
+        let is_chosen = !after.to_string().contains("  br ");
+        all += !astray as u32;
+        chosen += (is_chosen && !astray) as u32;
+        for data in 0..24 {
+            let mut bytes: Vec<u8> = (0..size).map(|_| r.below(if data % 2 == 0 { 3 } else { 256 }) as u8).collect();
+            if data % 3 == 0 {
+                bytes.copy_within(0..size / 2, size / 2);
+            }
+            let run = |m: &Module| {
+                let mut machine = Machine::with(m, Limits::default(), Box::new(NoHost)).unwrap();
+                let place = machine.buffer(&bytes, 8).unwrap();
+                let done = machine.call(m.find("f").unwrap(), std::slice::from_ref(&place));
+                format!("{done:?} {:?}", machine.read(place, size as u64))
+            };
+            assert_eq!(run(&before), run(&after), "{text}\n{after}");
+        }
+    }
+    assert_eq!(chosen, all);
+}

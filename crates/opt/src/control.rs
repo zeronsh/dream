@@ -1261,6 +1261,12 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
                 break;
             }
             let alone = |f: &Function, t: Target| matches!(cfg.preds[t.block], [_]) && t.args.is_empty() && f.blocks[t.block].params.is_empty() && !consumed.contains(t.block.0 as usize) && t.block != b;
+            if last && hint == Hint::None && !f.blocks[b].cold && alone(f, then) && alone(f, els) && trades_places(f, claims, b, cond, then.block, els.block) {
+                consumed.insert(then.block.0 as usize);
+                consumed.insert(els.block.0 as usize);
+                changed = true;
+                break;
+            }
             let meets = |f: &Function, x: Target, y: Target, j: Target, k: Target| {
                 j.block == k.block && x.block != y.block && ![b, x.block, y.block].contains(&j.block) && cfg.preds[j.block].len() == 2 && alone(f, x) && alone(f, y)
             };
@@ -1600,6 +1606,90 @@ fn choose_arms(f: &mut Function, claims: &Claims, cfg: &Cfg, b: Block, steering:
     }
     let args = f.vals.extend(args);
     f.blocks[b].term = Term::Jump(Target { block: to, args });
+    true
+}
+
+const MOST_TRADED: usize = 8;
+const STEPS_OF_A_QUESTION: usize = 32;
+
+fn asks_order_of(f: &Function, cond: Value, held: &[Value]) -> bool {
+    let (mut work, mut k, mut orders) = (vec![cond], 0, false);
+    while k < work.len().min(STEPS_OF_A_QUESTION) {
+        let v = work[k];
+        k += 1;
+        if held.contains(&v) {
+            if orders {
+                return true;
+            }
+            continue;
+        }
+        let Some(op) = f.def_inst(v).filter(|op| op.is_pure()) else { continue };
+        orders |= matches!(op, Inst::Cmp(cc, ..) if !matches!(cc, Cc::Eq | Cc::Ne)) || matches!(op, Inst::Fcmp(..));
+        f.operands(&op, |x| if !work.contains(&x) { work.push(x) });
+    }
+    false
+}
+
+fn trades_places(f: &mut Function, claims: &Claims, b: Block, cond: Value, then: Block, els: Block) -> bool {
+    let (Term::Jump(j), Term::Jump(k)) = (f.blocks[then].term, f.blocks[els].term) else { return false };
+    if j.block != k.block || j.block == b {
+        return false;
+    }
+    let own = |x: Block| f.blocks[x].insts.iter().copied().filter(|i| !claims.has(*i)).collect::<Vec<_>>();
+    let (ones, others) = (own(then), own(els));
+    if ones.len() != others.len() || ones.len() > MOST_TRADED {
+        return false;
+    }
+    let mut pairs: Vec<(Value, Value)> = vec![];
+    for (i, o) in ones.iter().zip(&others) {
+        let (Inst::Store(v, p, at, m), Inst::Store(w, q, to, n)) = (f.insts[*i].op, f.insts[*o].op) else { return false };
+        if (p, at, m) != (q, to, n) || m.has(Mem::VOLATILE) || f.ty(v) != f.ty(w) {
+            return false;
+        }
+        pairs.push((v, w));
+    }
+    pairs.extend(f.vals[j.args].iter().copied().zip(f.vals[k.args].iter().copied()));
+    let mut traded: Vec<(Value, Value)> = pairs.iter().copied().filter(|(v, w)| v != w).collect();
+    traded.sort_unstable();
+    traded.dedup();
+    let is_held = |v: Value| matches!(f.def_inst(v), None | Some(Inst::Load(..))) && !f.ty(v).is_vector();
+    let is_trade = traded.iter().all(|(v, w)| is_held(*v) && is_held(*w) && traded.binary_search(&(*w, *v)).is_ok());
+    let held: Vec<Value> = traded.iter().map(|t| t.0).collect();
+    if !is_trade || traded.len() <= MAX_SELECTS || traded.len() > MOST_TRADED || !asks_order_of(f, cond, &held) {
+        return false;
+    }
+    let span = f.blocks[b].term_span;
+    let mut add = |f: &mut Function, op: Inst, ty: Type| {
+        let i = f.make_inst(op, &[ty], span);
+        f.blocks[b].insts.push(i);
+        f.insts[i].first
+    };
+    let mut chosen: Vec<Value> = vec![];
+    for &(v, w) in &traded {
+        let ty = f.ty(v);
+        chosen.push(if ty.is_gpr() {
+            add(f, Inst::Select(cond, v, w), ty)
+        } else {
+            let bits = Type::int_of_bytes(ty.bytes());
+            let (x, y) = (add(f, Inst::Cast(CastOp::Bitcast, bits, v), bits), add(f, Inst::Cast(CastOp::Bitcast, bits, w), bits));
+            let c = add(f, Inst::Select(cond, x, y), bits);
+            add(f, Inst::Cast(CastOp::Bitcast, ty, c), ty)
+        });
+    }
+    let stands_for = |(v, w): (Value, Value)| traded.binary_search(&(v, w)).map_or(v, |k| chosen[k]);
+    for (k, i) in ones.iter().enumerate() {
+        if let Inst::Store(v, ..) = &mut f.insts[*i].op {
+            *v = stands_for(pairs[k]);
+        }
+        f.blocks[b].insts.push(*i);
+    }
+    let args: Vec<Value> = pairs[ones.len()..].iter().map(|p| stands_for(*p)).collect();
+    let args = f.vals.extend(args);
+    f.blocks[b].term = Term::Jump(Target { block: j.block, args });
+    for x in [then, els] {
+        f.blocks[x].insts.clear();
+        f.blocks[x].term = Term::Unreachable;
+    }
     true
 }
 
