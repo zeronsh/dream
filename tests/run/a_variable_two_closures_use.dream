@@ -1,0 +1,184 @@
+use std.alloc.Heap
+
+struct Q { y: usize, w: u8 }
+struct P { x: usize, q: Q }
+struct Bad { at: usize }
+
+@noinline
+fn deep(n: usize, mut f: fn() -> usize) -> usize {
+    if n == 0 { f() } else { deep(n - 1, mut f) + f() }
+}
+
+fn twice(mut f: fn() -> usize) -> usize { f() + f() }
+@noinline
+fn once_only(f: once fn() -> usize) -> usize { f() }
+
+@noinline
+fn stops(mut f: fn() -> usize) -> usize
+    fails Bad
+{
+    fail Bad { at: f() + f() }
+}
+
+@noinline
+fn each_of(mut f: fn() -> usize) -> Iter<usize> { for _ in 0..2 { yield f() } }
+
+fn a_number()
+    needs Out, Alloc
+{
+    var n = 2usize
+    let add = || { n += 7 }
+    let r = deep(2, mut || { let k = n; add(); k * 100 + n })
+    Out.println("{r} {n}")
+}
+
+fn a_number_named_by_var()
+    needs Out, Alloc
+{
+    var n = 2usize
+    var add = || { n += 7 }
+    let r = twice(mut || { add(); n })
+    [1, 2].iter().each(|_| { add(); let _ = n })
+    Out.println("{r} {n}")
+}
+
+fn a_list()
+    needs Out, Alloc
+{
+    var v: Vec<usize> = [7]
+    var grow = || { for i in 0..5 { v.push(1000 + i) } }
+    let r = deep(1, mut || { grow(); v[0] })
+    Out.println("{r} {v:?}")
+}
+
+fn a_text()
+    needs Out, Alloc
+{
+    var s = "a".to_string()
+    let grow = || { s.push_str(" longer text") }
+    let r = deep(1, mut || { let k = s.len; grow(); k * 100 + s.len })
+    Out.println("{r} {s}")
+}
+
+@noinline
+fn a_parameter(mut p: P) -> usize {
+    let change = || { p.q.y += p.x; p.q.w = p.q.w +% 1 }
+    deep(2, mut || { change(); p.x + p.q.y + (p.q.w as usize) })
+}
+
+fn three_deep()
+    needs Out, Alloc
+{
+    var n = 1usize
+    var v: Vec<usize> = [1]
+    let first = || { n += 1 }
+    let second = || { first(); v.push(n) }
+    let r = deep(1, mut || { let k = n; second(); k * 100 + n * 10 + v.len })
+    Out.println("{r} {n} {v:?}")
+}
+
+fn in_a_list()
+    needs Out, Alloc
+{
+    var n = 2usize
+    var add = || { n += 7 }
+    var all = [|| { add() }]
+    let r = once_only(|| { (all[0])(); n })
+    Out.println("{r} {n}")
+}
+
+fn in_a_tuple()
+    needs Out, Alloc
+{
+    var n = 2usize
+    let add = || { n += 7 }
+    let both = (move add, 1u8)
+    let r = once_only(|| { (both.0)(); n })
+    Out.println("{r} {n}")
+}
+
+fn with_an_error()
+    needs Out, Alloc
+{
+    var v: Vec<usize> = [3]
+    let grow = || { v.push(1); v.push(2); v.push(3); v.push(4) }
+    let r = stops(mut || { grow(); v.len }) catch { e => e.at }
+    Out.println("{r} {v:?}")
+}
+
+fn asked_one_by_one()
+    needs Out, Alloc
+{
+    var n = 2usize
+    var add = || { n += 7 }
+    for x in each_of(mut || { let k = n; add(); k * 100 + n }) { Out.println("{x}") }
+    Out.println("{n}")
+}
+
+fn grow(mut v: Vec<usize>)
+    needs Alloc
+{
+    for i in 0..5 { v.push(i) }
+}
+
+struct Outer { s: Inner, m: usize }
+struct Inner { v: Vec<usize>, n: usize }
+
+fn another_field()
+    needs Out, Alloc
+{
+    var s = Outer { s: Inner { v: [9], n: 3 }, m: 4 }
+    var more = || { grow(mut s.s.v) }
+    let r = deep(1, mut || { more(); s.m + s.s.n })
+    Out.println("{r} {s.s.v:?}")
+}
+
+fn the_whole_and_a_part()
+    needs Out, Alloc
+{
+    var s = Outer { s: Inner { v: [9], n: 3 }, m: 4 }
+    var fresh = || { s.s = Inner { v: [s.m, 2, 3], n: s.s.n + 1 } }
+    let r = deep(1, mut || { fresh(); s.s.v[0] + s.s.n })
+    Out.println("{r} {s.s.v:?} {s.s.n} {s.m}")
+}
+
+fn when_a_block_ends()
+    needs Out, Alloc
+{
+    var n = 2usize
+    var m = 30usize
+    var turn = || { swap(mut n, mut m) }
+    let r = deep(1, mut || { defer { turn() }; let k = n; k * 100 + m })
+    Out.println("{r} {n} {m}")
+}
+
+fn handed_on()
+    needs Out, Alloc
+{
+    var n = 2usize
+    var add = || { n += 7 }
+    let r = deep(1, mut || { let k = n; let more = twice(mut || { add(); 1 }); k * 100 + n + more })
+    Out.println("{r} {n}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    a_number()
+    a_number_named_by_var()
+    a_list()
+    a_text()
+    var p = P { x: 5, q: Q { y: 1, w: 255 } }
+    let r = a_parameter(mut p)
+    Out.println("{r} {p.x} {p.q.y} {p.q.w}")
+    three_deep()
+    in_a_list()
+    in_a_tuple()
+    with_an_error()
+    asked_one_by_one()
+    another_field()
+    the_whole_and_a_part()
+    when_a_block_ends()
+    handed_on()
+}

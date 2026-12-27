@@ -460,11 +460,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let v = match src {
                 Place::Mem(a) => self.pointer(a),
                 _ => {
-                    let t = self.temp(b.lay);
-                    self.put(t, src, b.lay);
-                    if *mode == Mode::Mut {
-                        self.write_later(t, src, b.lay);
-                    }
+                    let is_changed = *mode == Mode::Mut && matches!(src, Place::Vars(_) | Place::Packed(..));
+                    let t = if is_changed { self.lies_in_memory_for_the_call(src, b.lay) } else { self.in_temp(src, b.lay) };
                     self.pointer(t)
                 }
             };
