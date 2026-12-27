@@ -843,6 +843,18 @@ impl Gen<'_> {
         let vty = ty.vec(lanes);
         let mem = self.mem_flags(&m);
         match m.shape {
+            Shape::Consecutive if let Some(&next) = self.p.shifted.get(&i).filter(|_| lanes as i64 * size == WIDEST && self.left.is_none()) => {
+                let first = self.hoisted(|g| {
+                    let at = g.emit(|e| emit_ptr(e, &m.base));
+                    let x = g.ins(Inst::Load(ty, at, 0, mem));
+                    g.ins(Inst::Splat(vty, x))
+                });
+                let last = self.phi(vty, first);
+                let parts = self.vec(self.f.insts[next].first);
+                self.set_next(last, *parts.last().unwrap());
+                let mask: Vec<u8> = (0..lanes).map(|t| (lanes - 1 + t) as u8).collect();
+                (0..parts.len()).map(|j| self.emit(|e| e.shuffle(if j == 0 { last } else { parts[j - 1] }, parts[j], mask.clone()))).collect()
+            }
             Shape::Consecutive => (0..count)
                 .map(|j| {
                     let mask = self.access_mask(&m, j, lanes);

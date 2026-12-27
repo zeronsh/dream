@@ -16,6 +16,7 @@ const MAX_LIMITS: usize = 16;
 const NEAR: i64 = 1 << 20;
 const MOST_LANES: i64 = 256;
 const STORE_WINDOW: u32 = 16;
+pub const WIDEST: i64 = 64;
 const MOST_PAIRS: usize = 40;
 
 pub fn chosen(f: &Function, v: Value, a: Value) -> Option<(Value, bool, Value)> {
@@ -232,6 +233,7 @@ pub struct Plan {
     pub halves: FxHashSet<Value>,
     pub small: FxHashMap<Value, bool>,
     pub kept: FxHashMap<InstId, Value>,
+    pub shifted: FxHashMap<InstId, InstId>,
     pub held: FxHashMap<Value, u32>,
 }
 
@@ -462,6 +464,7 @@ impl<'a> Planner<'a, '_> {
             halves: FxHashSet::default(),
             small: FxHashMap::default(),
             kept: FxHashMap::default(),
+            shifted: FxHashMap::default(),
             held: FxHashMap::default(),
         };
         for &(b, e) in &shape.exits {
@@ -480,6 +483,7 @@ impl<'a> Planner<'a, '_> {
         self.demand(&mut p)?;
         self.recurrences(&p)?;
         let max_vf = self.dependences(&mut p)?;
+        self.one_place_behind(&mut p);
         p.ahead = !p.bails.is_empty() || !p.flagged.is_empty() || p.reds.iter().any(|r| matches!(r.overflow, Overflow::Magnitude | Overflow::AbsSum));
         if p.ahead {
             let loads: Vec<MemOp> = p.mem.values().filter(|m| m.store.is_none()).copied().collect();
@@ -1993,6 +1997,27 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
         Some(max)
     }
 
+    fn one_place_behind(&self, p: &mut Plan) {
+        let (f, bits) = (self.f(), self.f().pointer().scalar_bits());
+        if !(p.masks && p.bails.is_empty() && p.flagged.is_empty()) || p.conflicts.iter().any(|c| c.may_be_the_same) {
+            return;
+        }
+        let once = |m: &MemOp| m.shape == Shape::Consecutive && m.ty.bytes() >= 4 && !m.masked && !m.mem.has(Mem::VOLATILE) && !m.mem.has(Mem::ONCE) && self.unconditional(p, m.block);
+        let apart = |m: &MemOp, o: &MemOp| m.loc.frozen || self.alias.never_overlap(f, &m.loc, &o.loc) || o.base.distance_from(&m.base, bits).is_none() && p.told_apart.contains_key(&o.inst) && p.told_apart.contains_key(&m.inst);
+        let loads: Vec<MemOp> = p.mem.values().filter(|m| m.store.is_none() && once(m)).copied().collect();
+        let mut found = vec![];
+        for m in &loads {
+            let starts_a_line = m.base.terms().len() <= 2 && m.base.c % WIDEST == 0;
+            let next = loads.iter().filter(|o| o.ty == m.ty && o.stride == m.stride && o.base.distance_from(&m.base, bits) == Some(m.stride)).min_by_key(|o| o.order);
+            if let Some(next) = next
+                && !starts_a_line
+                && p.mem.values().filter(|o| o.store.is_some()).all(|o| apart(m, o) && apart(next, o))
+            {
+                found.push((m.inst, next.inst));
+            }
+        }
+        p.shifted.extend(found);
+    }
     fn speculable(&mut self, p: &Plan, m: &MemOp) -> bool {
         m.shape == Shape::Table || m.mem.has(Mem::DEREF) && m.shape == Shape::Uniform || self.covers(p, m).is_some()
     }
