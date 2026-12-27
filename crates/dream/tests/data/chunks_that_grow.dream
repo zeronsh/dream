@@ -1,0 +1,112 @@
+use std.alloc.SharedHeap
+use std.cores.Cores
+use std.os
+use std.thread.threads
+
+fn resident() -> usize {
+    provide Alloc = Arena {}
+    provide Fs = os.OsFs {}
+    let t = Fs.read_text("/proc/self/statm") catch { _ => return 0 }
+    let words: Vec<str> = t.split(" ").collect()
+    words[1].to_usize().unwrap() / 256
+}
+
+fn next(mut r: u64) -> usize {
+    r ^= r << 13
+    r ^= r >> 7
+    r ^= r << 17
+    (r >> 20) as usize
+}
+
+fn map_of(count: usize) -> Map<u64, u64>
+    needs Alloc
+{
+    var m: Map<u64, u64> = Map.new()
+    for i in 0..count as u64 { m.insert(i *% 31, i) }
+    m
+}
+
+fn copied(count: usize) {
+    provide Alloc = Heap {}
+    let m = map_of(count)
+    let c = m.clone()
+    if c.len != count || m.len != count { panic("lost") }
+}
+
+fn tables(seed: u64) {
+    provide Alloc = Heap {}
+    var r = seed *% 0x9e3779b97f4a7c15 | 1
+    var m = map_of(0)
+    for _ in 0..20 {
+        let count = next(mut r) % 100000 + 1
+        match next(mut r) % 6 {
+            0 | 1 | 2 => for i in 0..count { m.insert(i as u64 *% 31, r) }
+            3 => m = m.clone()
+            4 => m = map_of(0)
+            _ => m.clear()
+        }
+    }
+}
+
+fn large(round: usize, mut r: u64)
+    needs Alloc
+{
+    var all: Vec<Vec<u8>> = []
+    for i in 0..50usize {
+        let size = if i % 9 == 8 { 5000000 + next(mut r) % 9000000 } else { 1048576 }
+        var v: Vec<u8> = Vec.with_capacity(size)
+        v.resize(size, 1u8)
+        all.push(move v)
+    }
+    for i in 0..50usize {
+        if i % 9 != 8 && next(mut r) % 3 != 0 && round % 5 != 0 { all[i].resize(3000000, 2u8) }
+    }
+    while all.pop() is Some(v) {
+        if v[0] != 1 || v[v.len - 1] != (if v.len == 3000000 { 2 } else { 1 }) { panic("lost") }
+        v.free()
+    }
+    all.free()
+}
+
+fn main(args: [str])
+    needs Out
+{
+    var most = 0usize
+    match args[1] {
+        "tasks" => {
+            provide Io = Cores.new(4)
+            for k in 0..200usize {
+                Io.scope |mut tasks| {
+                    for c in 0..8usize {
+                        tasks.spawn(move || copied((k * 7 + c * 13) % 37 * 2500 + 50))
+                    }
+                }
+                if k % 20 == 19 { most = max(most, resident()) }
+            }
+        }
+        "each" => {
+            provide Io = Cores.new(8)
+            for k in 0..80usize {
+                Io.scope |mut tasks| {
+                    for _ in 0..8 { tasks.spawn || { copied(100000) } }
+                }
+                if k % 10 == 9 { most = max(most, resident()) }
+            }
+        }
+        "threads" => for k in 0..90usize {
+            threads(|mut t| {
+                for c in 0..3usize { t.start(|| { tables((k % 3 * 10 + c) as u64) }) }
+            })
+            if k % 10 == 9 { most = max(most, resident()) }
+        }
+        _ => {
+            provide Alloc = SharedHeap {}
+            var r = 77u64
+            for k in 0..40usize {
+                large(k, mut r)
+                if k % 5 == 4 { most = max(most, resident()) }
+            }
+        }
+    }
+    Out.println("{most}")
+}

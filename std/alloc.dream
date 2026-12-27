@@ -115,6 +115,7 @@ const ALWAYS_KEPT: usize = FIRST_CHUNK
 const LARGEST_UNMINDED: usize = 1048576
 const LONGEST_QUIET: u64 = 1_000_000_000
 const KEPT_BESIDE: usize = 2097152
+const KEPT_TO_GROW: usize = 8388608
 const LARGEST_BESIDE: usize = 1048576
 const MOST_KEPT: usize = 33554432
 const TIMES_REMEMBERED: usize = 32
@@ -1099,6 +1100,29 @@ impl Cache {
         if rest.at == 0 || !can_rest(bytes) { self.learn(bytes) }
         (rest, true)
     }
+    fn larger(self, bytes: usize) -> usize
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+    {
+        if bytes.is_power_of_two() {
+            let first = cache_slot(bytes)
+            for class in first..min(first + LARGER_TO_GROW, CACHED_CLASSES) {
+                let kept = int_to_ptr<Spare>(self.at).add(class).load().at
+                if kept != 0 && (class == first || has_grown(kept)) {
+                    return FIRST_CHUNK << (class % 64)
+                }
+            }
+        }
+        if for_size() { return 0 }
+        let rest = self.rest().load()
+        if rest.bytes >= bytes &&
+            rest.bytes / MOST_TIMES_LARGER <= bytes &&
+            (rest.bytes == bytes || has_grown(rest.at))
+        {
+            return rest.bytes
+        }
+        if bytes > LARGEST_KEPT { self.learn(bytes) }
+        0
+    }
     fn learn(self, bytes: usize)
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
     {
@@ -1504,26 +1528,13 @@ fn lay_to_rest(chunk: usize, bytes: usize)
 @noinline
 fn larger_kept(bytes: usize) -> usize {
     let own = cache_here()
-    if own.at == 0 { return 0 }
-    if bytes.is_power_of_two() {
-        let first = cache_slot(bytes)
-        for class in first..min(first + LARGER_TO_GROW, CACHED_CLASSES) {
-            let kept = int_to_ptr<Spare>(own.at).add(class).load().at
-            if kept != 0 && (class == first || has_grown(kept)) {
-                return FIRST_CHUNK << (class % 64)
-            }
-        }
-    }
-    if for_size() { return 0 }
-    let rest = own.rest().load()
-    if rest.bytes >= bytes &&
-        rest.bytes / MOST_TIMES_LARGER <= bytes &&
-        (rest.bytes == bytes || has_grown(rest.at))
-    {
-        return rest.bytes
-    }
-    if bytes > LARGEST_KEPT { own.learn(bytes) }
-    0
+    let kept = if own.at == 0 { 0 } else { own.larger(bytes) }
+    let shared = cache_of_all()
+    if kept != 0 || shared.at == 0 { return kept }
+    take_turn(shared.turn())
+    let kept = if shared.counts().peek().kept <= KEPT_TO_GROW { 0 } else { shared.larger(bytes) }
+    end_turn(shared.turn())
+    kept
 }
 
 fn lay_rest_aside(bytes: usize) -> Rest {
@@ -1716,7 +1727,7 @@ fn share_chunk(chunk: usize, bytes: usize, in_lists: bool)
         var has_room = would_keep
         if has_room { ask_for_room(cache, bytes, mut has_room) }
         if !has_room {
-            if in_lists && (on_cores() || !for_size()) { unwanted = cache.exchange(chunk, bytes) }
+            if in_lists && !for_size() { unwanted = cache.exchange(chunk, bytes) }
             if !would_keep {
                 let given_back = cache.given_back(unwanted.bytes)
                 given_back.store(given_back.load() +% unwanted.bytes)
@@ -2727,7 +2738,7 @@ impl SharedArena {
         if size > LARGEST || align > 4096 { out_of_memory(size) }
         let needed = max(size + max(align, FARTHEST), FIRST_CHUNK)
         let wanted = dedicated_size_for(needed)
-        let (rested, had) = self.take_resting(needed)
+        let (rested, had) = self.take_resting(needed, wanted)
         if rested.at == 0 {
             let (chunk, bytes) = take_chunk(wanted, needed, false)
             self.keep_apart(chunk, bytes)
@@ -2757,7 +2768,7 @@ impl SharedArena {
         add_large(addr_of(self.table.place().long), large_at(chunk), bytes)
         end_turn(turn)
     }
-    fn take_resting(self, needed: usize) -> (Large, usize)
+    fn take_resting(self, needed: usize, wanted: usize) -> (Large, usize)
         requires lasting(self.table, 1)
     {
         let resting = addr_of(self.table.place().resting)
@@ -2777,6 +2788,7 @@ impl SharedArena {
             }
             chunk = addr_of(int_to_ptr<LargeHeader>(chunk.at).place().next).load()
         }
+        if bytes < needed && larger_kept(wanted) == wanted { best = Large { at: 0 } }
         if best.at != 0 {
             remove_large(resting, best)
             atomic_store(spares, spares.load() - 1)
@@ -2822,11 +2834,12 @@ impl SharedArena {
             return p.address()
         }
         if new > LARGEST { out_of_memory(new) }
+        let wanted = dedicated_size_for(new + offset)
+        if larger_kept(wanted) == wanted { return 0 }
         let turn = addr_of(self.table.place().turn)
         take_turn(turn)
         remove_large(addr_of(self.table.place().long), chunk)
         end_turn(turn)
-        let wanted = dedicated_size_for(new + offset)
         self.move_apart(chunk, bytes, wanted, new + offset) + offset
     }
     @noinline
@@ -2878,7 +2891,10 @@ impl SharedArena {
         requires new >= old && within(p, 0)
     {
         self.stands()
-        if is_apart(old, align) { return self.grow_apart(p, new, align) }
+        if is_apart(old, align) {
+            let at = self.grow_apart(p, new, align)
+            if at != 0 { return at }
+        }
         let at = p.address()
         if !is_apart(new, align) && old != 0 {
             let (had, room) = (shared_room(old, align), shared_room(new, align))

@@ -286,6 +286,19 @@ fn heaps_of_threads_that_end_leave_no_more_after_many_rounds() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn chunks_that_grow_come_from_those_that_wait() {
+    for mode in ["--debug", "--release", "--small"] {
+        let program = built("chunks_that_grow", mode);
+        for (case, most) in [("tasks", 80), ("each", 200), ("threads", 80), ("shared", 320)] {
+            let ran = ran_in(u64::MAX, &program, &[case]);
+            let said = String::from_utf8_lossy(&ran.stdout);
+            assert!(ran.status.success() && said.trim().parse::<u64>().is_ok_and(|held| held <= most), "{mode} {case}: {} {said}{}", ran.status, String::from_utf8_lossy(&ran.stderr));
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn threads_and_ended_heaps_keep_little_of_what_was_freed() {
     for mode in ["--debug", "--release"] {
         let program = built("chunks", mode);
