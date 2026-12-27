@@ -24,7 +24,8 @@ b0:
   v20 = add v19, v14
   v21 = cmp.ult v12, v20
   v22 = cmp.ult v0, v12
-  v23 = addr v2 + v0 * 4 + 0
+  v24 = zext.i64 v0
+  v23 = addr v2 + v24 * 4 + 0
 {body}b80:
   call @gpu.trouble(v14)
   ret
