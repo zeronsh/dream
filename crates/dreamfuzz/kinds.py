@@ -60,6 +60,7 @@ class Gen:
         self.body = []
         self.val = {}
         self.opt = {}
+        self.one = False
         self.want = []
         self.n = 0
         self.plain = False
@@ -257,7 +258,7 @@ class Gen:
             o = r.choice(list(self.opt))
             pat = 'Some' if o == 'o' else 'Two'
             self.line(f'if {o} is Some(mut {f}) {{ {f} = MK({k}) }}' if o == 'o' else f'if {o} is Two {{ b: mut {f}, .. }} {{ {f} = MK({k}) }}')
-            if self.opt[o] is not None:
+            if self.opt[o] is not None and (o == 'o' or not self.one):
                 self.opt[o] = k
         elif w == 29 and 'o' in self.opt:
             self.line(f'let {f} = o.insert(MK({k}))')
