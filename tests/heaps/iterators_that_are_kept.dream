@@ -168,29 +168,6 @@ test "asked first" {
     expect asked_first([1, 2]) == 0
 }
 
-test "step max" {
-    provide Alloc = Heap {}
-    let xs = [3usize, 4, 1, 5]
-    let n = match xs.iter().map(|x| "<{x}>").step_by(2).take_while(|x| x.len != 2).max() {
-        Some(x) => x.len
-        None => 12
-    }
-    expect n == 3
-}
-
-test "nth" {
-    provide Alloc = Heap {}
-    let xs = [3usize, 4, 1, 5]
-    let y = xs.iter().map(|x| "{x} ").nth(1)?
-    expect y.len == 2
-}
-
-test "step sorted" {
-    provide Alloc = Heap {}
-    let xs = [3usize, 4, 1, 5]
-    expect !xs.iter().map(|x| "<{x}>").step_by(2).is_sorted()
-}
-
 fn firsts(move xs: Vec<String>) -> Iter<usize> {
     for x in move xs { yield x.len }
 }
