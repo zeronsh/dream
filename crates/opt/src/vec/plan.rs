@@ -1359,15 +1359,16 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
             } else if p.masks && m.shape == Shape::Consecutive {
                 p.mem.get_mut(&m.inst).unwrap().masked = true;
             } else {
+                let member = p.stores.iter().map(|i| &p.mem[i]).filter(|o| o.base == m.base && o.stride == m.stride && o.ty.bytes() == m.ty.bytes()).map(|o| o.block).collect();
+                let always_written = self.all_pass(p, &member);
                 if matches!(m.shape, Shape::Strided { .. }) {
-                    let member = p.stores.iter().map(|i| &p.mem[i]).filter(|o| o.base == m.base && o.stride == m.stride && o.ty.bytes() == m.ty.bytes()).map(|o| o.block).collect();
                     let owned = |o: &&MemOp| o.base == m.base && o.stride == m.stride && self.owns(p, o);
-                    if !self.all_pass(p, &member) && !(self.held(p, m).is_some() && all.iter().filter(owned).any(|o| o.store.is_none() && !o.mem.has(Mem::AHEAD) && self.unconditional(p, o.block))) {
+                    if !always_written && !(self.held(p, m).is_some() && all.iter().filter(owned).any(|o| o.store.is_none() && !o.mem.has(Mem::AHEAD) && self.unconditional(p, o.block))) {
                         no!("conditional store {} to a record", m.inst);
                     }
                     continue;
                 }
-                let witness = all.iter().filter(same).any(|o| !o.mem.has(Mem::AHEAD) && self.owns(p, o));
+                let witness = always_written || all.iter().filter(same).any(|o| !o.mem.has(Mem::AHEAD) && self.owns(p, o));
                 let kept = |s: &Self, r: Root| s.alias.exclusive(f, r) || matches!(r, Root::Slot(_)) && !s.alias.is_captured(r);
                 if !(witness || self.covers(p, m).is_some_and(|r| r == m.loc.root && kept(self, r))) || m.shape != Shape::Consecutive {
                     no!("conditional store {}", m.inst);

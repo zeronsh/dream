@@ -764,3 +764,55 @@ b9:
     let joined = f.insts.iter().filter(|i| matches!(i.op, Inst::Bin(BinOp::And, ..))).count();
     assert_eq!(joined, 1, "how many turns and one place are asked for before the loop:\n{}", shown());
 }
+
+#[test]
+fn what_every_arm_stores_is_stored_by_lanes() {
+    let text = |other: &str| {
+        format!(
+            "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = iconst.i64 100
+  v4 = fconst.f32 0x43a00000
+  v5 = fconst.f32 0x41100000
+  jump b1(v1)
+b1(v6: i64):
+  v7 = addr v0 + v6 * 4 + 0
+  v8 = load.f32 v7 + 0 align 4
+  v9 = load.f32 v7 + 400 align 4
+  v10 = fmul v8, v9
+  v11 = fcmp.olt v10, v5
+  br v11, b2, b3
+b2:
+  v12 = fsub v4, v8
+  store v12, v7 + 0 align 4
+  v13 = load.f32 v7 + 400 align 4
+  v14 = fsub v4, v13
+  jump b4(v14)
+b3:
+{other}  v15 = load.f32 v7 + 400 align 4
+  jump b4(v15)
+b4(v16: f32):
+  store v16, v7 + 400 align 4
+  v17 = add v6, v2
+  v18 = cmp.ult v17, v3
+  br v18, b1(v17), b5
+b5:
+  ret v1
+}}
+"
+        )
+    };
+    for (other, wanted) in [("  store v8, v7 + 0 align 4\n", true), ("  store v10, v7 + 0 align 4\n", true), ("", false)] {
+        let module = parse::parse_module(&text(other)).unwrap();
+        assert_eq!(most_lanes(&module, "main").is_some(), wanted, "{other}");
+        let mem = (0..1024u32).flat_map(|k| ((k * 37 % 23) as f32 * 0.75 - 4.0).to_le_bytes()).collect();
+        let case = Case { entry: module.find("main").unwrap(), module, mem };
+        check_transform(&case, &|m| {
+            let before = m.clone();
+            m.bodies.iter_mut().flatten().for_each(|f| _ = dream_opt::loops::optimize(f, &before));
+        })
+        .unwrap();
+    }
+}
