@@ -289,10 +289,14 @@ fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey, copies: usize, 
     }
     let few = e.iconst(Type::I64, 4.max(copies as i64));
     let mut ok = e.cmp(Cc::Uge, count, few);
+    let mut asked = vec![];
     for x in v.items.iter().filter(|x| x.is_asked_once(sh.exits.len())) {
-        if let Safe::Iff(cc, a, b, _) = &x.safe {
-            let [a, b] = [a, b].map(|p| emit_int(&mut e, p));
-            let holds = e.cmp(*cc, a, b);
+        if let Safe::Iff(cc, a, b, _) = x.safe
+            && !asked.contains(&(cc, a, b))
+        {
+            asked.push((cc, a, b));
+            let [a, b] = [a, b].map(|p| emit_int(&mut e, &p));
+            let holds = e.cmp(cc, a, b);
             ok = e.and(ok, holds);
         }
     }

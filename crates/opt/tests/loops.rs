@@ -690,3 +690,62 @@ fn a_step_known_at_run_time_is_looked_at_once_before_the_loop() {
         assert!(multiplies || quick(|op| matches!(op, Inst::Check(..) | Inst::Bin(BinOp::Mul, ..))), "@{name} multiplies in each turn:\n{}", shown());
     }
 }
+
+#[test]
+fn a_check_that_several_ways_through_a_loop_make_is_asked_once_before_it() {
+    use dream_ir::{BinOp, Inst};
+    let m = parse::parse_module(
+        "\
+declare @note(i64)
+func @sum(v0: ptr readonly nonnull, v1: ptr readonly nonnull, v2: ptr readonly nonnull, v3: i64, v4: i64, v5: i64) -> i64 {
+b0:
+  v6 = iconst.i64 0
+  v7 = iconst.i64 1
+  jump b1(v6, v6)
+b1(v10: i64, v11: i64):
+  v12 = cmp.ult v10, v3
+  br v12, b2, b9
+b2:
+  v13 = addr v0 + v10 * 1 + 0
+  v14 = load.i8 v13 + 0 align 1
+  switch v14 [0: b3, 1: b4, 2: b5, else b6]
+b3:
+  v20 = cmp.ult v5, v4
+  check.bounds v20
+  v21 = addr v1 + v5 * 8 + 0
+  v22 = load.i64 v21 + 0 align 8
+  jump b8(v22)
+b4:
+  v30 = cmp.ult v5, v4
+  check.bounds v30
+  v31 = addr v2 + v5 * 8 + 0
+  v32 = load.i64 v31 + 0 align 8
+  jump b8(v32)
+b5:
+  v40 = cmp.ult v5, v4
+  check.bounds v40
+  v41 = addr v1 + v5 * 8 + 8
+  v42 = load.i64 v41 + 0 align 8
+  jump b8(v42)
+b6:
+  call @note(v10)
+  jump b8(v6)
+b8(v50: i64):
+  v51 = add v11, v50
+  v52 = add v10, v7
+  jump b1(v52, v51)
+b9:
+  ret v11
+}
+",
+    )
+    .unwrap();
+    let mut f = m.bodies.iter().flatten().next().unwrap().clone();
+    dream_opt::loops::optimize(&mut f, &m);
+    f.compact();
+    let shown = || print::function(Some(&m), "sum", &f);
+    let checks = f.insts.iter().filter(|i| matches!(i.op, Inst::Check(..))).count();
+    assert_eq!(checks, 3, "the loop is there once with its checks and once without:\n{}", shown());
+    let joined = f.insts.iter().filter(|i| matches!(i.op, Inst::Bin(BinOp::And, ..))).count();
+    assert_eq!(joined, 1, "how many turns and one place are asked for before the loop:\n{}", shown());
+}
