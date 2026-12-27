@@ -1,0 +1,29 @@
+use std.alloc.Heap
+use std.refs.Ref
+
+service Lender { fn text() -> str from self; fn cell() -> Ref<Ref<u64>> from self; fn texts() -> Ref<str> from self }
+struct Beside { name: str, all: Ref<Ref<u64>> }
+struct Texts { name: str, all: Ref<str> }
+
+fn work(s: Beside) needs Alloc { s.all.set(Ref.new(s.name.len as u64)) }
+fn put(s: Texts) { s.all.set(s.name) }
+
+fn of_a_service() needs shared Alloc, Lender {
+    let name = Lender.text()
+    provide Alloc = Heap {}
+    let s = Beside { name, all: Lender.cell() }
+    work(s)
+}
+fn from_outside(all: Ref<Ref<u64>>) needs shared Alloc, Lender {
+    let name = Lender.text()
+    provide Alloc = Heap {}
+    let s = Beside { name, all }
+    work(s)
+}
+fn its_text(all: Ref<str>) needs Lender {
+    let s = Texts { name: Lender.text(), all }
+    put(s)
+}
+fn its_text_itself(all: Ref<str>) needs Lender { all.set(Lender.text()) }
+
+fn main() {}

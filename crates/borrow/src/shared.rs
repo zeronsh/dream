@@ -356,7 +356,8 @@ impl<'a> Checker<'a> {
         found
     }
     pub fn lead_to_a_text_of_a_service(&mut self, op: &Operand, homes: &[u32], known: usize) {
-        if self.diags.len() == known {
+        let stored = storable(self.p, self.props_for(op.ty), op.ty);
+        if self.diags.len() == known || self.props(stored) & (props::V0 | props::V1) != 0 {
             return;
         }
         let lent: Vec<u32> = homes.iter().copied().filter(|h| self.is_lent_by_a_service(*h) && !self.s.sets.get(op.val.owned).contains(h)).collect();
@@ -410,6 +411,9 @@ impl<'a> Checker<'a> {
             if !may_stay {
                 let known = self.diags.len();
                 self.report_shared_store(t, op.ty, span);
+                if self.diags.len() > known && others.iter().any(|h| self.is_lent_by_a_service(*h)) {
+                    self.diags[known].notes.push("what a service lends lies beside the channel or the lock here: do this in a function that takes it as a parameter".into());
+                }
                 self.lead_to_a_text_of_a_service(op, &others, known);
                 return;
             }

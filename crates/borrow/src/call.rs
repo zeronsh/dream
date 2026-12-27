@@ -1074,6 +1074,7 @@ impl<'a> Checker<'a> {
     fn without_who_owns_nothing(&mut self, s: Set) -> Set {
         let lends_owners = |c: &mut Self, services: &[Ty]| services.iter().any(|s| Builder { p: c.p, props: &mut c.s.props }.lends_owners(*s));
         let is_owner = |c: &mut Self, t: u32| match c.s.tokens.all[t as usize] {
+            _ if c.s.tokens.is_without_cells(t) => false,
             Token::Caller { alloc: false } => lends_owners(c, c.sig.map_or(&[], |s| &s.needs)),
             Token::Region { handler } if !c.is_alloc_handler(handler) => c.provides.iter().find(|x| x.1 == handler).copied().is_none_or(|x| lends_owners(c, &[x.0])),
             _ => true,
@@ -1497,6 +1498,9 @@ impl<'a> Checker<'a> {
                 let views = self.service_views(s.subst(targs));
                 ok.top = self.union(ok.top, views);
             }
+        }
+        if lends && matches!(callee, Callee::Service { .. }) {
+            ok = self.shown_by_a_service(ok, t);
         }
         let mut err = thrown;
         if fails_with_views {

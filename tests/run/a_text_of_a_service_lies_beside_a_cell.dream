@@ -1,0 +1,47 @@
+use std.alloc.SharedArena
+use std.refs.Ref
+use std.task.Channel
+
+service Lender { fn text() -> str from self; fn cell() -> Ref<Ref<u64>> from self }
+struct Holds { name: str, cell: Ref<Ref<u64>> }
+impl Lender for Holds {
+    fn text(self) -> str { self.name }
+    fn cell(self) -> Ref<Ref<u64>> { self.cell }
+}
+
+struct Beside { name: str, all: Ref<Ref<u64>> }
+struct List { names: [str], all: Ref<Ref<u64>> }
+struct Pipe { name: str, all: Channel<String> }
+
+fn work(s: Beside) needs Alloc { s.all.set(Ref.new(s.all.get().get() + s.name.len as u64)) }
+fn list(s: List) needs Alloc { s.all.set(Ref.new(s.names[1].len as u64)) }
+fn send(s: Pipe) needs Alloc, Io { s.all.send("{s.name}!") else {} }
+
+fn count() -> u64 needs shared Alloc, Lender {
+    let name = Lender.text()
+    let s = Beside { name, all: Ref.new(Ref.new(3u64)) }
+    work(s)
+    work(s)
+    s.all.get().get()
+}
+fn longest() -> u64 needs shared Alloc, Lender {
+    let names = ["a", Lender.text()]
+    let s = List { names: names[..], all: Ref.new(Ref.new(0u64)) }
+    list(s)
+    s.all.get().get()
+}
+fn pipe(move all: Channel<String>) -> usize needs shared Alloc, Io, Lender {
+    let name = Lender.text()
+    let s = Pipe { name, all: move all }
+    send(s)
+    send(s)
+    s.all.len()
+}
+
+fn main() needs Alloc, Io, Out {
+    provide Alloc = SharedArena.new()
+    let name = "name {1}".to_string()
+    let cell = Ref.new(Ref.new(1u64))
+    provide Lender = Holds { name, cell }
+    Out.println("{count()} {longest()} {pipe(Channel.new(4))}")
+}

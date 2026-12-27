@@ -16,6 +16,8 @@ pub enum Region {
     Unknown,
 }
 
+const CELLS: u32 = props::REFS | props::CHANNELS | props::LINKS | props::GENERIC;
+
 impl Region {
     pub fn is_known(self) -> bool {
         matches!(self, Region::Caller | Region::Provided(_))
@@ -154,6 +156,9 @@ impl<'a> Checker<'a> {
         if self.s.tokens.is_tie(home) {
             return true;
         }
+        if self.s.tokens.is_without_cells(home) {
+            return false;
+        }
         let services: Vec<Ty> = match self.s.tokens.all[home as usize] {
             Token::Caller { .. } => self.sig.map_or(vec![], |s| s.needs.to_vec()),
             Token::Region { handler } => self.provides.iter().filter(|x| x.1 == handler).map(|x| x.0).collect(),
@@ -161,13 +166,28 @@ impl<'a> Checker<'a> {
         };
         services.is_empty() || services.into_iter().any(|s| self.lends_cells(s))
     }
+    pub fn shown_by_a_service(&mut self, v: Val, t: Ty) -> Val {
+        if self.props(t) & (CELLS | props::O | props::RAW) != 0 || self.hands_out_cells(t) {
+            return v;
+        }
+        let [top, deep] = [v.top, v.deep].map(|set| {
+            if !self.s.sets.get(set).iter().any(|t| self.is_lent_by_a_service(*t)) {
+                return set;
+            }
+            let all = self.s.sets.get(set).to_vec();
+            let mut all: Vec<u32> = all.into_iter().map(|t| if self.is_lent_by_a_service(t) { self.s.tokens.without_cells(t) } else { t }).collect();
+            all.sort_unstable();
+            all.dedup();
+            self.s.sets.intern(&all)
+        });
+        Val { top, deep, ..v }
+    }
     fn lends_cells(&mut self, service: Ty) -> bool {
         let TyKind::Service(d, args) = service.kind() else { return true };
         let Some(sv) = self.p.services.get(&d) else { return true };
         if self.p.lang.items.get(&sym::ALLOC) == Some(&d) || (Builder { p: self.p, props: &mut self.s.props }).hands_back(service) {
             return false;
         }
-        const CELLS: u32 = props::REFS | props::CHANNELS | props::LINKS | props::GENERIC;
         sv.methods.iter().any(|(_, m)| {
             let Some(sig) = self.p.fns.get(m) else { return true };
             let shown = sig.params.iter().filter_map(|q| flow::callback_type(q.ty, &sig.generics)).flat_map(|f| f.params.iter().map(|a| a.1));

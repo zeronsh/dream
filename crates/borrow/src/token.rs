@@ -56,6 +56,7 @@ pub struct Tokens {
     path_ids: FxHashMap<Path, u32>,
     ties: FxHashMap<(u32, bool), u32>,
     rooms: FxHashMap<u32, u32>,
+    shown: FxHashMap<u32, u32>,
     kinds: Vec<Tie>,
 }
 
@@ -65,6 +66,7 @@ enum Tie {
     Handed,
     Run,
     Room,
+    Shown,
 }
 
 const LENT: u8 = 1;
@@ -88,6 +90,7 @@ impl Tokens {
         self.path_ids.clear();
         self.ties.clear();
         self.rooms.clear();
+        self.shown.clear();
         self.kinds.clear();
     }
     pub fn tie(&mut self, t: u32, of_run: bool) -> u32 {
@@ -115,6 +118,23 @@ impl Tokens {
             self.kinds[next as usize] = Tie::Room;
         }
         id
+    }
+    pub fn without_cells(&mut self, t: u32) -> u32 {
+        if self.kinds.get(t as usize).is_some_and(|k| *k != Tie::None) {
+            return t;
+        }
+        let next = self.all.len() as u32;
+        let id = *self.shown.entry(t).or_insert(next);
+        if id == next {
+            self.all.push(self.all[t as usize]);
+            self.kinds.resize(next as usize + 1, Tie::None);
+            self.kinds[next as usize] = Tie::Shown;
+        }
+        id
+    }
+    #[inline]
+    pub fn is_without_cells(&self, t: u32) -> bool {
+        self.kinds.get(t as usize) == Some(&Tie::Shown)
     }
     #[inline]
     pub fn is_room(&self, t: u32) -> bool {
