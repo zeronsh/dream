@@ -3,7 +3,7 @@ error[E0505]: this stores a view from `self` in `self`, which the caller keeps
   |
 4 |     fn put(mut self from line, line: str) { self.0 = self.1 }
   |                                             ^^^^^^^^^^^^^^^
-  = the declaration of the method has to say that `self` may hold views of it: `from (self, line)`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+  = the declaration of the method has to say that `self` may hold views of it: `mut self from (self, line)`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0505]: this stores a view from `p` in `p`, which the caller keeps
  --> tests/fail/a_function_stores_its_own_views_without_saying_so.dream:7:54

@@ -3,7 +3,7 @@ error[E0505]: this stores a view from `list` in `self`, which the caller keeps
    |
 10 |     fn show(mut self, mut list: Vec<str>) { swap(mut self.list, mut list) }
    |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = the declaration of the method has to say that `self` may hold views of it: `from list`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = the declaration of the method has to say that `self` may hold views of it: `mut self from list`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0504]: the result would hand out what belongs to the handler
   --> tests/fail/what_a_hidden_value_keeps.dream:34:38

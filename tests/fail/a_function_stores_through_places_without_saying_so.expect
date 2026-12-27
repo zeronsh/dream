@@ -3,7 +3,7 @@ error[E0505]: this stores a view from `self` in `self`, which the caller keeps
   |
 2 | impl Mark for (mut str, str) { fn mark(mut self) { self.0 = self.1 } }
   |                                                    ^^^^^^^^^^^^^^^
-  = the declaration of the method has to say that `self` may hold views of it: `from self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+  = the declaration of the method has to say that `self` may hold views of it: `mut self from self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0505]: this stores a view from `x` in `list`, which the caller keeps
  --> tests/fail/a_function_stores_through_places_without_saying_so.dream:4:67

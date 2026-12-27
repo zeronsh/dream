@@ -218,7 +218,7 @@ error[E0505]: this stores a view from `ui` in `self`, which the caller keeps
     |
 228 |         self.seen = ui.items
     |         ^^^^^^^^^^^^^^^^^^^^
-    = the declaration of the method has to say that `self` may hold views of it: `from ui`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = the declaration of the method has to say that `self` may hold views of it: `mut self from ui`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0505]: this stores a view from `ui` in `pages`, which the caller keeps
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:240:24

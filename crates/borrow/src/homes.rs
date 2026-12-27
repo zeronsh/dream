@@ -10,6 +10,13 @@ use dream_thir::*;
 
 const MOST_BOUNDS: usize = 64;
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Meets {
+    Grown,
+    Running,
+    Dropped,
+}
+
 impl<'a> Checker<'a> {
     pub fn grows(&mut self, t: Ty, mode: Mode) -> bool {
         let t = match (mode, t.kind()) {
@@ -412,7 +419,7 @@ impl<'a> Checker<'a> {
             None => self.props(q.ty) & (props::GROWS | props::GENERIC) == 0,
         })
     }
-    fn of_another_alloc(&mut self, callee: Callee, sig: Option<&FnSig>, list: &[Arg], first: usize, is_lent: bool) -> Option<(Operand, u32, bool)> {
+    fn of_another_alloc(&mut self, callee: Callee, sig: Option<&FnSig>, list: &[Arg], first: usize, is_lent: bool) -> Option<(Operand, u32, Meets)> {
         let none = Generics::default();
         let own = self.sig.map_or(&none, |s| &s.generics);
         let called = if let Callee::Value(f) = callee { flow::callback_type(self.called_type(f), own) } else { None };
@@ -438,7 +445,8 @@ impl<'a> Checker<'a> {
             }
             let is_only_looked_at = !is_lent && a.mode == Mode::Read && !is_callback && !holds_runs && (self.only_shows_it(callee, sig, i, first) || !self.may_fill_cells(callee));
             if !is_only_looked_at {
-                return Some((op, foreign, is_callback || holds_runs));
+                let is_dropped_there = is_callback && !is_lent && !self.callback_reaches(op.ty);
+                return Some((op, foreign, if is_dropped_there { Meets::Dropped } else if is_callback || holds_runs { Meets::Running } else { Meets::Grown }));
             }
         }
         None
@@ -478,9 +486,9 @@ impl<'a> Checker<'a> {
             return;
         }
         if self.hands_alloc(callee, sig)
-            && let Some((op, foreign, of_a_run)) = self.of_another_alloc(callee, sig, list, first, false)
+            && let Some((op, foreign, how)) = self.of_another_alloc(callee, sig, list, first, false)
         {
-            return self.report_foreign_memory(&op, foreign, of_a_run);
+            return self.report_foreign_memory(&op, foreign, how);
         }
         let handed_over = matches!(callee, Callee::Value(_)) && self.hands_alloc(callee, sig);
         let from = first - matches!(callee, Callee::Value(_)) as usize;
@@ -501,7 +509,7 @@ impl<'a> Checker<'a> {
             }
             let handed = self.homes_beside(list, first, i, !known.is_empty());
             if let Some(t) = self.mixed_with(&op, known, handed) {
-                return self.report_foreign_memory(&op, t, true);
+                return self.report_foreign_memory(&op, t, Meets::Running);
             }
         }
     }

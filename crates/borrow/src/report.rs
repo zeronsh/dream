@@ -1,5 +1,6 @@
 use crate::check::{Checker, Lasting, Operand, Place};
 use crate::flow::{self, Flows};
+use crate::homes::Meets;
 use crate::path::{Path, Step};
 use crate::props;
 use crate::sets::Set;
@@ -971,7 +972,8 @@ impl<'a> Checker<'a> {
         let listed = self.flow.filter(|_| into >= Origin::ERROR || source as u32 == into).and_then(|f| f.sources(into)).unwrap_or(0);
         let clause = self.clause(listed | 1 << source);
         if self.checks_contract {
-            return d.note(format!("the declaration of the method has to say that {what} may hold views of it: `{}`; otherwise {copy}", clause.trim_start()));
+            let of_self = self.sig.filter(|s| into == 0 && s.has_self).map_or("", |s| if s.params[0].mode == Mode::Mut { "mut self " } else { "self " });
+            return d.note(format!("the declaration of the method has to say that {what} may hold views of it: `{of_self}{}`; otherwise {copy}", clause.trim_start()));
         }
         let brackets = if self.b.sinks.iter().any(|s| s.into == into && into < Origin::ERROR && !s.lends.is_none()) { ", with brackets around the type" } else { "" };
         d.note(format!("the signature has to say it: `{}` after the type of {what}{brackets}; otherwise {copy}", clause.trim_start()))
@@ -1373,13 +1375,15 @@ impl<'a> Checker<'a> {
         }
         d
     }
-    pub fn report_foreign_memory(&mut self, op: &Operand, foreign: u32, is_callback: bool) {
+    pub fn report_foreign_memory(&mut self, op: &Operand, foreign: u32, how: Meets) {
         let name = self.text(op.expr).map_or("this value".into(), |t| format!("`{t}`"));
         let callee = if self.callee.is_some() { format!("`{}`", self.p.defs[self.callee].name) } else { "this call".into() };
         let origin = self.origin_of_memory(foreign);
-        let msg = if is_callback { format!("{name} and {callee} would grow or free the same memory with different `Alloc`s: {origin}") } else { format!("{callee} may grow or free the memory of {name}, but {origin}") };
+        let msg = if how != Meets::Grown { format!("{name} and {callee} would grow or free the same memory with different `Alloc`s: {origin}") } else { format!("{callee} may grow or free the memory of {name}, but {origin}") };
         let d = self.label_regions(Diag::error("E0519", self.span(op.expr), msg), foreign);
-        self.report(d.note(if is_callback {
+        self.report(d.note(if how == Meets::Dropped {
+            format!("{callee} takes it for good, so what it captured is freed there: use one `Alloc` for both, or let it capture a copy that is made below the `provide` (`let own = x.clone()`)")
+        } else if how == Meets::Running {
             "an `Alloc` can only grow or free what it handed out: use one `Alloc` for both, or write `needs Alloc` in the type of the callback and on each function between, then it works with the `Alloc` of its caller".into()
         } else if self.is_of_a_service(foreign) {
             format!("the value that {name} got from a service has its memory from the `Alloc` of the handler: write `needs Alloc` at the method of the service, then it is from the `Alloc` of its caller, or put in a copy (`.clone()`)")

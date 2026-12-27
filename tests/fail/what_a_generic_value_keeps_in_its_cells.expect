@@ -213,7 +213,7 @@ error[E0505]: this stores a view from `x` in `self`, which the caller keeps
     |
 171 |     fn add(mut self, x: Ref<u32>) { self.r.set(x) }
     |                                     ^^^^^^^^^^^^^
-    = the declaration of the method has to say that `self` may hold views of it: `from x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = the declaration of the method has to say that `self` may hold views of it: `mut self from x`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
 
 error[E0505]: this stores a view from `x` in `self`, which the caller keeps
    --> tests/fail/what_a_generic_value_keeps_in_its_cells.dream:182:66
