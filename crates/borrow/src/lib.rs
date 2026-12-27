@@ -175,6 +175,9 @@ pub struct Tracked {
 #[derive(Default)]
 pub struct Answers(Vec<(DefId, Arc<Noticed>, Arc<Reads>)>);
 impl Answers {
+    pub fn functions(&self) -> impl Iterator<Item = DefId> {
+        self.0.iter().map(|x| x.0)
+    }
     pub fn of(&self, d: DefId) -> Option<(&Arc<Noticed>, &Reads)> {
         let at = self.0.binary_search_by_key(&d, |x| x.0).ok()?;
         Some((&self.0[at].1, &self.0[at].2))
