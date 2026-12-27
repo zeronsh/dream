@@ -989,12 +989,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     let a = match place {
                         Place::Mem(a) if !a.loose => a,
                         _ => {
-                            let t = if p.mode == Mode::Mut { self.home_of(place, p.lay) } else { None }.unwrap_or_else(|| self.temp(p.lay));
-                            self.put(t, place, p.lay);
-                            if p.mode == Mode::Mut {
-                                self.write_later(t, place, p.lay);
-                            }
-                            t
+                            let is_changed = p.mode == Mode::Mut && matches!(place, Place::Vars(_) | Place::Packed(..));
+                            if is_changed { self.lies_in_memory_for_the_call(place, p.lay) } else { self.in_temp(place, p.lay) }
                         }
                     };
                     args.push(self.pointer(a));
@@ -1063,10 +1059,29 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             v = &v[l.n()..];
         }
     }
-    pub fn write_later(&mut self, from: Addr, to: Place, lay: Lay) {
+    pub fn in_temp(&mut self, p: Place, lay: Lay) -> Addr {
+        let at = self.temp(lay);
+        self.put(at, p, lay);
+        at
+    }
+    pub fn lies_in_memory_for_the_call(&mut self, p: Place, lay: Lay) -> Addr {
+        let is_there = |w: &&Writeback| w.lay.ty == lay.ty && match (w.to, p) {
+            (Place::Vars(a), Place::Vars(b)) => a == b,
+            (Place::Packed(a, n), Place::Packed(b, m)) => (a, n) == (b, m),
+            _ => false,
+        };
+        let at = match self.writebacks.iter().find(is_there) {
+            Some(w) => w.from,
+            None => {
+                let at = self.home_of(p, lay).unwrap_or_else(|| self.temp(lay));
+                self.put(at, p, lay);
+                at
+            }
+        };
         if !lay.zero() {
-            self.writebacks.push(Writeback { from, to, lay });
+            self.writebacks.push(Writeback { from: at, to: p, lay });
         }
+        at
     }
     fn write_back(&mut self, backs: &[Writeback]) {
         for w in backs {
@@ -1138,12 +1153,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let a = match p {
                 Place::Mem(a) => a,
                 _ => {
-                    let t = if cap.mode == Mode::Mut { self.home_of(p, b.lay) } else { None }.unwrap_or_else(|| self.temp(b.lay));
-                    self.put(t, p, b.lay);
-                    if cap.mode == Mode::Mut && matches!(p, Place::Vars(_) | Place::Packed(..)) {
-                        self.write_later(t, p, b.lay);
-                    }
-                    t
+                    let is_changed = cap.mode == Mode::Mut && matches!(p, Place::Vars(_) | Place::Packed(..));
+                    if is_changed { self.lies_in_memory_for_the_call(p, b.lay) } else { self.in_temp(p, b.lay) }
                 }
             };
             let v = self.pointer(a);

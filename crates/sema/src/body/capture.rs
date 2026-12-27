@@ -307,11 +307,8 @@ impl<'a> Fcx<'a> {
         read
     }
     fn changed_by_kept(&self, all: &[Vec<Capture>], c: ClosureId) -> Vec<LocalId> {
-        let kept = |q: &Capture| match q.ty.kind() {
-            TyKind::Closure(d, i, _) if d == self.owner => Some(ClosureId(i)),
-            _ => None,
-        };
-        let mut runs: Vec<ClosureId> = all[c.0 as usize].iter().filter_map(kept).collect();
+        let mut runs: Vec<ClosureId> = vec![];
+        all[c.0 as usize].iter().for_each(|q| closures_in(self.owner, q.ty, &mut runs));
         let mut changed = vec![];
         let mut k = 0;
         while let Some(&r) = runs.get(k) {
@@ -319,9 +316,7 @@ impl<'a> Fcx<'a> {
                 if q.mode == Mode::Mut {
                     changed.push(q.local);
                 }
-                if let Some(more) = kept(q).filter(|m| !runs.contains(m)) {
-                    runs.push(more);
-                }
+                closures_in(self.owner, q.ty, &mut runs);
             }
             k += 1;
         }
