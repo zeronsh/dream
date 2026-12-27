@@ -27,6 +27,14 @@ fn widths() -> &'static [&'static str] {
     if cfg!(target_os = "macos") { &["the card's"] } else { &["128", "256", "512"] }
 }
 
+fn as_wide_as(program: &Path, width: &str) -> Command {
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("made_for_{width}"));
+    std::fs::create_dir_all(&cache).unwrap();
+    let mut program = Command::new(program);
+    program.env("LP_NATIVE_VECTOR_WIDTH", width).env("MESA_SHADER_CACHE_DIR", cache);
+    program
+}
+
 #[test]
 fn groups_do_on_a_card_what_they_do_on_a_processor() {
     let (first, count) = (setting("GROUPS_FIRST", 0), setting("GROUPS_COUNT", 4 * EACH));
@@ -39,7 +47,7 @@ fn groups_do_on_a_card_what_they_do_on_a_processor() {
         good(dream(&dir, &[&["build", "--accept-assume"], mode, &["made.dream", "-o", "program"]].concat()), &format!("groups from {from}"));
         let mut wrong = String::new();
         for width in widths() {
-            let o = Command::new(dir.join("program")).current_dir(&dir).env("LP_NATIVE_VECTOR_WIDTH", width).output().unwrap();
+            let o = as_wide_as(&dir.join("program"), width).current_dir(&dir).output().unwrap();
             let said = String::from_utf8_lossy(&o.stdout).into_owned();
             if said.starts_with("skipped") {
                 println!("{said}");
@@ -75,7 +83,7 @@ fn what_groups_sort_sum_transform_and_blur_is_right() {
     for (mode, name) in [(&["-O"][..], "check"), (&[], "check"), (&["-O"], "apart")] {
         good(dream(&dir, &[&["build", "--accept-assume"], mode, &[&format!("{name}.dream"), "-o", name]].concat()), name);
         for width in widths() {
-            let o = Command::new(dir.join(name)).env("LP_NATIVE_VECTOR_WIDTH", width).output().unwrap();
+            let o = as_wide_as(&dir.join(name), width).output().unwrap();
             let said = good(o, width);
             if said.starts_with("skipped") {
                 return println!("{said}");
