@@ -86,6 +86,23 @@ fn a_project_keeps_what_was_found_and_builds_the_same_along_it() {
 }
 
 #[test]
+fn what_renews_the_kept_state_beside_writes_no_records() {
+    let p = Place::new("beside");
+    p.write("dream.toml", "");
+    p.write("src/main.dream", &(sums("first") + &calls("first", "")));
+    p.built(".", &["--no-cache"]);
+    let clean = p.kept(".").expect("the proofs are kept");
+    p.built(".", &["--release"]);
+    std::fs::remove_file(p.0.join(FILE)).unwrap();
+    let state = std::fs::File::create_new(p.0.join("state")).unwrap();
+    let beside = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "src/main.dream", "-o", "out", "--release"]).current_dir(&p.0).env("DREAM_REFRESH", "success").stdin(state).status().unwrap();
+    assert!(beside.success());
+    assert!(p.kept(".").is_none(), "the process beside a build ends whenever it likes, so what it writes comes after what was done since");
+    p.built(".", &[]);
+    assert_eq!(p.kept("."), Some(clean), "a build finds what the one before it left beside");
+}
+
+#[test]
 fn a_record_that_is_broken_or_gone_is_told_of_when_proofs_are_checked() {
     let p = Place::new("told");
     p.write("dream.toml", "");

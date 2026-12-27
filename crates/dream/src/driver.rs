@@ -600,7 +600,9 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     let of_packages = || sources.files[main..].iter().take_while(|f| sources.packages.number_of(&f.module).is_some()).count();
     let whole = Whole { o, first_file: main, tested: if o.of_packages { of_packages() } else { files.len() }, loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some() || builds_programs, shows_at_once: true, project: Some(&project), lacks_std, trails: Some(&proofs.trails) };
     let mut built = whole.build(ledger_kept, library.checked, judge, timings, found, &mut results, &Listener::default());
-    proofs.keep(o, &built)?;
+    if refresh.is_none() {
+        proofs.keep(o, &built)?;
+    }
     tell_of_the_rest(o, sources);
     if matches!(built, Ok(Built::Apart)) {
         return built;
