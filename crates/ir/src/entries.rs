@@ -1,10 +1,19 @@
 use crate::cfg::Cfg;
 use crate::{Block, Builder, CastOp, Function, Inst, Target, Term, Type, Value};
+use dream_base::BitSet;
+
+const MOST_HEADS_TRIED: usize = 32;
+
+struct Tangle {
+    entries: Vec<Block>,
+    heads_of_their_own: Vec<bool>,
+    inside: BitSet,
+}
 
 pub fn enter_loops_at_one_place(f: &mut Function) -> bool {
     let mut changed = false;
-    while let Some(entries) = loop_with_several_entries(f) {
-        enter_at_one_place(f, &entries);
+    while let Some(tangle) = loop_with_several_entries(f) {
+        enter_at_one_place(f, &tangle);
         changed = true;
     }
     changed
@@ -27,7 +36,8 @@ fn share(rooms: &mut Vec<Type>, types: &[Type]) -> Vec<usize> {
         .collect()
 }
 
-fn enter_at_one_place(f: &mut Function, entries: &[Block]) {
+fn enter_at_one_place(f: &mut Function, Tangle { entries, heads_of_their_own, inside }: &Tangle) {
+    let given = f.blocks.len();
     let gate = f.add_block();
     let label = f.add_param(gate, Type::I32);
     let wanted: Vec<Vec<Type>> = entries.iter().map(|e| f.blocks[*e].params.iter().map(|v| f.ty(*v)).collect()).collect();
@@ -41,6 +51,9 @@ fn enter_at_one_place(f: &mut Function, entries: &[Block]) {
         f.successors(b, |t| targets.push(t));
         for t in &mut targets {
             let Some(k) = entries.iter().position(|e| *e == t.block) else { continue };
+            if heads_of_their_own[k] && (b.0 as usize) < given && inside.contains(b.0 as usize) {
+                continue;
+            }
             let mut from = b;
             if !direct {
                 let lead = if leading { &wanted[k][..wanted[k].len() - t.args.len()] } else { &[] };
@@ -81,7 +94,14 @@ fn enter_at_one_place(f: &mut Function, entries: &[Block]) {
     f.blocks[gate].term = Term::Switch { val: label, cases, default };
 }
 
-fn loop_with_several_entries(f: &Function) -> Option<Vec<Block>> {
+fn entries_of(f: &Function, cfg: &Cfg, cycle: &[Block]) -> (BitSet, Vec<Block>) {
+    let mut inside = BitSet::new(f.blocks.len());
+    cycle.iter().for_each(|b| _ = inside.insert(b.0 as usize));
+    let entries = cycle.iter().copied().filter(|b| *b == Function::ENTRY || cfg.preds[*b].iter().any(|p| !inside.contains(p.0 as usize))).collect();
+    (inside, entries)
+}
+
+fn loop_with_several_entries(f: &Function) -> Option<Tangle> {
     let cfg = Cfg::compute(f);
     if !cfg.has_loops_with_several_entries() {
         return None;
@@ -89,11 +109,19 @@ fn loop_with_several_entries(f: &Function) -> Option<Vec<Block>> {
     let mut work = vec![cfg.rpo.clone()];
     while let Some(blocks) = work.pop() {
         for cycle in cycles(f, &blocks) {
-            let mut inside = vec![false; f.blocks.len()];
-            cycle.iter().for_each(|b| inside[b.0 as usize] = true);
-            let entries: Vec<Block> = cycle.iter().copied().filter(|b| *b == Function::ENTRY || cfg.preds[*b].iter().any(|p| !inside[p.0 as usize])).collect();
+            let (inside, mut entries) = entries_of(f, &cfg, &cycle);
             if entries.len() > 1 {
-                return Some(entries);
+                let without = |e: Block| {
+                    let rest: Vec<Block> = cycle.iter().copied().filter(|b| *b != e).collect();
+                    cycles(f, &rest)
+                };
+                let tried = entries.len().min(MOST_HEADS_TRIED);
+                let outermost = (0..tried).rev().max_by_key(|k| without(entries[*k]).iter().map(Vec::len).sum::<usize>()).unwrap();
+                entries.swap(0, outermost);
+                let within: Vec<(BitSet, Vec<Block>)> = without(entries[0]).iter().map(|c| entries_of(f, &cfg, c)).collect();
+                let is_a_head = |e: &Block| *e != entries[0] && within.iter().all(|(inside, heads)| !inside.contains(e.0 as usize) || heads[..] == [*e]);
+                let heads_of_their_own = entries.iter().map(is_a_head).collect();
+                return Some(Tangle { entries, heads_of_their_own, inside });
             }
             let rest: Vec<Block> = cycle.into_iter().filter(|b| *b != entries[0]).collect();
             if !rest.is_empty() {

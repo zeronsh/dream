@@ -194,6 +194,12 @@ impl Made {
             _ => self.waits(depth),
         }
     }
+    fn straight(&mut self, count: usize, at: usize) {
+        for k in at..at + count {
+            let (call, ty) = self.called(&vec![]);
+            self.put(1, &format!("match try {call} {{ Ok(v) => say(fuel, {k}, {}), Err(_) => say(fuel, {k}, -1) }}", whole("v", ty)));
+        }
+    }
 }
 
 fn whole(v: &str, ty: &str) -> String {
@@ -215,12 +221,17 @@ fn program(seed: u64) -> String {
         p.text += "}\n";
         p.functions.push((format!("f{k}"), params, ret));
     }
-    p.text += "\nfn main()\n    needs Io, Out, Alloc\n{\n    let fuel = Atomic(0u32)\n    Io.scope |mut tasks| {\n";
+    p.text += "\nfn main()\n    needs Io, Out, Alloc\n{\n    let fuel = Atomic(0u32)\n";
+    let straight = p.below(3);
+    p.straight(straight, 10);
+    p.text += "    Io.scope |mut tasks| {\n";
     for k in 0..2 + p.below(3) {
         let (call, ty) = p.called(&vec![]);
         p.text += &format!("        tasks.spawn || {{\n            match try {call} {{\n                Ok(v) => say(fuel, {k}, {})\n                Err(_) => say(fuel, {k}, -1)\n            }}\n        }}\n", whole("v", ty));
     }
-    p.text + "    }\n}\n"
+    p.text += "    }\n";
+    p.straight(2 - straight, 20);
+    p.text + "}\n"
 }
 
 fn built(source: &Path, how: &[&str]) -> Result<std::path::PathBuf, String> {

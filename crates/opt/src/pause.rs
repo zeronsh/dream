@@ -1,7 +1,8 @@
+use crate::clone::Cloner;
 use crate::edit::rename;
 use crate::ssa::repair;
 use dream_base::{BitSet, FxHashMap, IndexVec};
-use dream_ir::cfg::Cfg;
+use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::entries::{enter_loops_at_one_place, zero};
 use dream_ir::*;
 
@@ -25,6 +26,8 @@ const CODE_OF_NEW_STACK: i32 = 24;
 const ALIGNMENT: u32 = 16;
 
 const EXPORT: &str = "export.";
+const WORTH_HANDING_OVER: usize = 24;
+const MOST_FINISHED_APART: usize = 96;
 
 const fn word(n: u32) -> i32 {
     ((FIRST_WORD + n) * 4) as i32
@@ -127,6 +130,48 @@ impl Pausing {
     }
 }
 
+fn is_in_a_loop(f: &Function, b: Block) -> bool {
+    let mut seen = BitSet::new(f.blocks.len());
+    let mut work = vec![b];
+    while let Some(at) = work.pop() {
+        f.successors(at, |t| {
+            if seen.insert(t.block.0 as usize) {
+                work.push(t.block);
+            }
+        });
+    }
+    seen.contains(b.0 as usize)
+}
+
+fn run_once(m: &Module, entry: Option<FuncId>) -> Vec<bool> {
+    let n = m.decls.len();
+    let mut calls = vec![0u32; n];
+    let mut once = vec![false; n];
+    for f in m.bodies.iter().flatten() {
+        callees(f, |c| if let Callee::Func(g) = c { calls[g.0 as usize] += 1 });
+        insts(f).for_each(|op| if let Inst::FuncAddr(g) = op { calls[g.0 as usize] += 2 });
+    }
+    for (_, s, _) in m.globals.iter().flat_map(|g| &g.relocs) {
+        if let Sym::Func(f) = s {
+            calls[f.0 as usize] += 2;
+        }
+    }
+    let mut work: Vec<FuncId> = entry.filter(|f| calls[f.0 as usize] == 0).into_iter().collect();
+    while let Some(f) = work.pop() {
+        once[f.0 as usize] = true;
+        let Some(f) = &m.bodies[f] else { continue };
+        for (b, d) in f.blocks.iter_enumerated() {
+            let called = d.insts.iter().filter_map(|i| if let Inst::Call(Callee::Func(g), _) = f.insts[*i].op { Some(g) } else { None });
+            let last = if let Term::Invoke { callee: Callee::Func(g), .. } = d.term { Some(g) } else { None };
+            let single: Vec<FuncId> = called.chain(last).filter(|g| calls[g.0 as usize] == 1).collect();
+            if !single.is_empty() && !is_in_a_loop(f, b) {
+                work.extend(single);
+            }
+        }
+    }
+    once
+}
+
 pub fn make_pausable(m: &mut Module, on_web: bool) {
     debug_assert!(m.narrow);
     if !may_switch_stacks(m) {
@@ -139,6 +184,8 @@ pub fn make_pausable(m: &mut Module, on_web: bool) {
     let renamed: FxHashMap<FuncId, FuncId> = borders.iter().copied().zip(inner.iter().copied()).collect();
     refer_to(m, &renamed);
     let pausing = Pausing::of(m, &borders);
+    let entry = m.entry.and_then(|f| renamed.get(&f).copied());
+    let once = run_once(m, entry);
     let list: Vec<FuncId> = m.decls.ids().filter(|f| pausing.functions[f.0 as usize]).collect();
     let mut again = vec![];
     for &f in &list {
@@ -147,7 +194,7 @@ pub fn make_pausable(m: &mut Module, on_web: bool) {
     }
     let made = {
         let m = &*m;
-        dream_base::par::par_map_large(list.len(), |k| Split::new(m, &pausing, m.bodies[list[k]].as_ref().unwrap()).both(m, again[k]))
+        dream_base::par::par_map_large(list.len(), |k| Split::new(m, &pausing, m.bodies[list[k]].as_ref().unwrap(), once[list[k].0 as usize]).both(m, again[k]))
     };
     for ((f, r), (first, resumed)) in list.iter().zip(&again).zip(made) {
         m.define(*f, first);
@@ -285,6 +332,7 @@ struct Point {
     failed: Option<Block>,
     results: Vec<Value>,
     switched: Option<Switched>,
+    is_edge: bool,
     kept: Vec<(Value, u32)>,
     computed: Vec<Value>,
 }
@@ -297,6 +345,7 @@ struct Split<'a> {
     size: u32,
     align_log2: u8,
     homes: IndexVec<InstId, Block>,
+    hands_over: bool,
 }
 
 fn is_computed_again(op: &Inst) -> bool {
@@ -323,8 +372,8 @@ fn move_block(f: &mut Function, from: Block) -> Block {
 }
 
 impl<'a> Split<'a> {
-    fn new(m: &Module, pausing: &'a Pausing, given: &Function) -> Split<'a> {
-        let mut s = Split { pausing, f: given.clone(), points: vec![], slots: IndexVec::new(), size: 0, align_log2: ALIGNMENT.trailing_zeros() as u8, homes: IndexVec::new() };
+    fn new(m: &Module, pausing: &'a Pausing, given: &Function, runs_once: bool) -> Split<'a> {
+        let mut s = Split { pausing, f: given.clone(), points: vec![], slots: IndexVec::new(), size: 0, align_log2: ALIGNMENT.trailing_zeros() as u8, homes: IndexVec::new(), hands_over: false };
         s.f.attrs.own_stack = false;
         let first = move_block(&mut s.f, Function::ENTRY);
         let types: Vec<Type> = s.f.sig.params.iter().map(|p| p.ty).collect();
@@ -333,15 +382,95 @@ impl<'a> Split<'a> {
             s.f.map_targets(b, |t| if t.block == Function::ENTRY { Target { block: first, ..t } } else { t });
         }
         Builder::at(&mut s.f, Function::ENTRY).jump(first, &params);
+        if runs_once {
+            s.call_what_ends_it(m);
+        }
         let mut k = 0;
         while k < s.f.blocks.len() {
             s.split_block(Block(k as u32));
             k += 1;
         }
+        s.hands_over = runs_once && s.is_cut_before_what_follows();
         s.keep_what_is_needed();
         s.arrange(m);
         s.homes = s.homes();
         s
+    }
+
+    fn call_what_ends_it(&mut self, m: &Module) {
+        let f = &mut self.f;
+        for b in f.blocks.ids().collect::<Vec<_>>() {
+            let Term::TailCall(callee, args) = f.blocks[b].term else { continue };
+            if !self.pausing.is(callee) {
+                continue;
+            }
+            f.blocks[b].term = Term::None;
+            let span = f.blocks[b].term_span;
+            let sig = m.callee_sig(callee);
+            let mut x = Builder::at(f, b);
+            x.span = span;
+            let args = x.f.vals[args].to_vec();
+            let Some(errs) = &sig.errs else {
+                let rets = x.call(callee, &sig.rets, &args);
+                x.ret(&rets);
+                continue;
+            };
+            let (ok, err) = (x.block(), x.block());
+            let args = x.list(&args);
+            let to = |block| Target { block, args: Default::default() };
+            x.term(Term::Invoke { callee, args, ok: to(ok), err: to(err) });
+            let rets: Vec<Value> = sig.rets.iter().map(|ty| x.f.add_param(ok, *ty)).collect();
+            let errs: Vec<Value> = errs.iter().map(|ty| x.f.add_param(err, *ty)).collect();
+            x.switch_to(ok);
+            x.ret(&rets);
+            x.switch_to(err);
+            x.fail(&errs);
+        }
+    }
+
+    fn is_cut_before_what_follows(&mut self) -> bool {
+        let f = &mut self.f;
+        let ends: Vec<Block> = self.points.iter().flat_map(|p| p.failed.into_iter().chain([p.block])).collect();
+        let reached = |f: &Function, mut work: Vec<Block>, stops: &[Block]| {
+            let mut seen = BitSet::new(f.blocks.len());
+            while let Some(b) = work.pop() {
+                if seen.insert(b.0 as usize) && !stops.contains(&b) {
+                    f.successors(b, |t| work.push(t.block));
+                }
+            }
+            seen
+        };
+        let mut after = vec![];
+        for p in &self.points {
+            after.push(p.next);
+            p.failed.iter().for_each(|b| f.successors(*b, |t| after.push(t.block)));
+        }
+        let (first, after) = (reached(f, vec![Function::ENTRY], &ends), reached(f, after, &[]));
+        let twice = f.blocks.ids().filter(|b| after.contains(b.0 as usize));
+        if twice.map(|b| f.blocks[b].insts.len()).sum::<usize>() < WORTH_HANDING_OVER {
+            return false;
+        }
+        for b in f.blocks.ids().filter(|b| first.contains(b.0 as usize) && !after.contains(b.0 as usize) && !ends.contains(b)).collect::<Vec<_>>() {
+            let mut targets = vec![];
+            f.successors(b, |t| targets.push(t));
+            for t in &mut targets {
+                if !after.contains(t.block.0 as usize) || ends.contains(&t.block) {
+                    continue;
+                }
+                let params = &f.blocks[t.block].params;
+                let types: Vec<Type> = params[..params.len() - t.args.len()].iter().map(|v| f.ty(*v)).collect();
+                let (edge, next) = (f.add_block(), f.add_block());
+                let results: Vec<Value> = types.iter().map(|ty| f.add_param(edge, *ty)).collect();
+                let all: Vec<Value> = results.iter().chain(&f.vals[t.args]).copied().collect();
+                Builder::at(f, edge).jump(next, &[]);
+                Builder::at(f, next).jump(t.block, &all);
+                *t = Target { block: edge, args: Default::default() };
+                self.points.push(Point { block: edge, next, failed: None, results, switched: None, is_edge: true, kept: vec![], computed: vec![] });
+            }
+            let mut targets = targets.into_iter();
+            f.map_targets(b, |_| targets.next().unwrap());
+        }
+        true
     }
 
     fn split_block(&mut self, b: Block) {
@@ -364,7 +493,7 @@ impl<'a> Split<'a> {
             if switched.is_some() {
                 f.blocks[b].insts.pop();
             }
-            self.points.push(Point { block: b, next, failed: None, results, switched, kept: vec![], computed: vec![] });
+            self.points.push(Point { block: b, next, failed: None, results, switched, is_edge: false, kept: vec![], computed: vec![] });
             return;
         }
         let Term::Invoke { callee, args, ok, err } = f.blocks[b].term else { return };
@@ -393,7 +522,7 @@ impl<'a> Split<'a> {
         let to = |block| Target { block, args: Default::default() };
         f.blocks[b].term = Term::Invoke { callee, args, ok: to(went), err: to(failed) };
         let results = f.blocks[went].params.clone();
-        self.points.push(Point { block: went, next, failed: Some(failed), results, switched: None, kept: vec![], computed: vec![] });
+        self.points.push(Point { block: went, next, failed: Some(failed), results, switched: None, is_edge: false, kept: vec![], computed: vec![] });
     }
 
     fn keep_what_is_needed(&mut self) {
@@ -455,6 +584,9 @@ impl<'a> Split<'a> {
                 widest(m.callee_sig(c));
             }
         });
+        if self.hands_over {
+            widest(&f.sig);
+        }
         let mut size = results;
         for p in &mut self.points {
             let places = lay_out(p.kept.iter().map(|k| f.ty(k.0)), results);
@@ -493,6 +625,62 @@ impl<'a> Split<'a> {
         set_number(x, PAUSED, 1);
     }
 
+    fn save(&self, x: &mut Builder, k: usize, again: FuncId, frame: Value) {
+        self.keep(x, &self.points[k], frame);
+        let code = x.ins(Inst::FuncAddr(again));
+        x.store(code, frame, RESUME);
+        let place = x.iconst(Type::I32, k as i64);
+        x.store(place, frame, PLACE);
+    }
+
+    fn pause(&self, x: &mut Builder) {
+        let rets: Vec<Value> = self.f.sig.rets.iter().map(|ty| zero(x, *ty)).collect();
+        x.ret(&rets);
+    }
+
+    fn go_on(&self, f: &mut Function, b: Block, again: FuncId, slot: Slot) {
+        let mut x = Builder::at(f, b);
+        let frame = x.ins(Inst::SlotAddr(slot, 0));
+        x.store(frame, frame, PARENT);
+        x.call(Callee::Func(again), &[], &[frame]);
+        let paused = is_paused(&mut x);
+        let (save, done) = (x.block(), x.block());
+        branch(&mut x, paused, save, done, Hint::None);
+        x.switch_to(save);
+        let none = nothing(&mut x);
+        x.store(none, frame, PARENT);
+        set_word(&mut x, LAST, frame);
+        self.pause(&mut x);
+        x.switch_to(done);
+        if let Some(errs) = &self.f.sig.errs {
+            let tag = x.load(Type::I32, frame, FAILED);
+            let zero = x.iconst(Type::I32, 0);
+            let bad = x.cmp(Cc::Ne, tag, zero);
+            let (yes, no) = (x.block(), x.block());
+            branch(&mut x, bad, yes, no, Hint::None);
+            x.switch_to(yes);
+            let values = loaded(&mut x, errs, frame);
+            x.fail(&values);
+            x.switch_to(no);
+        }
+        let values = loaded(&mut x, &self.f.sig.rets, frame);
+        x.ret(&values);
+    }
+
+    fn hand_over(&self, x: &mut Builder, k: usize, again: FuncId, slot: Slot, given: &[Value], failed: Option<bool>, to: Block) {
+        let frame = x.ins(Inst::SlotAddr(slot, 0));
+        self.save(x, k, again, frame);
+        if let Some(failed) = failed {
+            let tag = x.iconst(Type::I32, failed as i64);
+            x.store(tag, frame, FAILED);
+        }
+        let places = lay_out(given.iter().map(|v| x.f.ty(*v)), RESULTS);
+        for (v, at) in given.iter().zip(places.offsets) {
+            put(x, *v, frame, at as i32);
+        }
+        x.jump(to, &[]);
+    }
+
     fn first(&self, again: FuncId) -> Function {
         let mut f = self.f.clone();
         f.slots = IndexVec::new();
@@ -502,24 +690,41 @@ impl<'a> Split<'a> {
                 (*s, *o) = (slot, (self.slots[*s] as i32).wrapping_add(*o));
             }
         }
+        let rest = self.hands_over.then(|| f.add_block());
         for (k, p) in self.points.iter().enumerate() {
             f.blocks[p.block].term = Term::None;
             let span = f.blocks[p.block].term_span;
             let mut x = Builder::at(&mut f, p.block);
             x.span = span;
+            let next = match rest {
+                Some(rest) if p.switched.is_none() => {
+                    let next = if p.is_edge { p.block } else { x.block() };
+                    x.switch_to(next);
+                    self.hand_over(&mut x, k, again, slot, &p.results, p.failed.map(|_| false), rest);
+                    if let Some(failed) = p.failed {
+                        x.f.blocks[failed].insts.clear();
+                        x.f.blocks[failed].term = Term::None;
+                        x.switch_to(failed);
+                        let errs = x.f.blocks[failed].params.clone();
+                        self.hand_over(&mut x, k, again, slot, &errs, Some(true), rest);
+                    }
+                    x.switch_to(p.block);
+                    next
+                }
+                _ => p.next,
+            };
+            if p.is_edge {
+                continue;
+            }
             if p.switched.is_none() {
                 let paused = is_paused(&mut x);
                 let save = x.block();
-                branch(&mut x, paused, save, p.next, Hint::Unlikely);
+                branch(&mut x, paused, save, next, Hint::Unlikely);
                 x.switch_to(save);
                 x.f.blocks[save].cold = true;
             }
             let frame = x.ins(Inst::SlotAddr(slot, 0));
-            self.keep(&mut x, p, frame);
-            let code = x.ins(Inst::FuncAddr(again));
-            x.store(code, frame, RESUME);
-            let place = x.iconst(Type::I32, k as i64);
-            x.store(place, frame, PLACE);
+            self.save(&mut x, k, again, frame);
             let none = nothing(&mut x);
             x.store(none, frame, PARENT);
             match p.switched {
@@ -530,8 +735,10 @@ impl<'a> Split<'a> {
                     set_word(&mut x, LAST, frame);
                 }
             }
-            let rets: Vec<Value> = self.f.sig.rets.iter().map(|ty| zero(&mut x, *ty)).collect();
-            x.ret(&rets);
+            self.pause(&mut x);
+        }
+        if let Some(rest) = rest {
+            self.go_on(&mut f, rest, again, slot);
         }
         f.compact();
         f
@@ -554,6 +761,7 @@ impl<'a> Split<'a> {
         }
         let mut defs: FxHashMap<Value, Vec<(Block, Value)>> = FxHashMap::default();
         let mut reloads = vec![];
+        let mut entered = vec![];
         for (k, p) in self.points.iter().enumerate() {
             f.blocks[p.block].term = Term::None;
             let span = f.blocks[p.block].term_span;
@@ -587,9 +795,7 @@ impl<'a> Split<'a> {
                 defs.entry(*v).or_default().push((reload, now));
             }
             for v in &p.computed {
-                let op = x.f.def_inst(*v).unwrap();
-                let now = x.ins(op);
-                defs.entry(*v).or_default().push((reload, now));
+                defs.entry(*v).or_default();
             }
             let mut from = reload;
             if let Some(failed) = p.failed {
@@ -602,6 +808,7 @@ impl<'a> Split<'a> {
                 let types: Vec<Type> = x.f.blocks[failed].params.iter().map(|v| x.f.ty(*v)).collect();
                 let values = loaded(&mut x, &types, frame);
                 x.jump(failed, &values);
+                entered.push((yes, failed));
                 x.switch_to(no);
                 from = no;
             }
@@ -617,7 +824,9 @@ impl<'a> Split<'a> {
                 defs.entry(*v).or_default().push((from, now));
             }
             x.jump(p.next, &[]);
+            entered.push((from, p.next));
         }
+        self.finish_turns_apart(&mut f, &entered, &mut defs);
         let mut x = Builder::at(&mut f, Function::ENTRY);
         match reloads[..] {
             [only] => x.jump(only, &[]),
@@ -637,6 +846,17 @@ impl<'a> Split<'a> {
                 defs.entry(v).or_default();
             }
         }
+        let mut anywhere: Vec<Value> = defs.keys().copied().filter(|v| self.f.def_inst(*v).is_some_and(|op| is_computed_again(&op))).collect();
+        anywhere.sort_unstable();
+        let term = std::mem::replace(&mut f.blocks[Function::ENTRY].term, Term::None);
+        let mut names: FxHashMap<Value, Value> = FxHashMap::default();
+        for v in anywhere {
+            let op = f.def_inst(v).unwrap();
+            names.insert(v, Builder::at(&mut f, Function::ENTRY).ins(op));
+            defs.remove(&v);
+        }
+        f.blocks[Function::ENTRY].term = term;
+        rename(&mut f, &cfg.rpo, &names);
         for (v, list) in &mut defs {
             let at = match self.f.values[*v].def {
                 Def::Param(b, _) => b,
@@ -661,6 +881,57 @@ impl<'a> Split<'a> {
         drop_needless_params(&mut f);
         f.compact();
         f
+    }
+
+    fn finish_turns_apart(&self, f: &mut Function, entered: &[(Block, Block)], defs: &mut FxHashMap<Value, Vec<(Block, Value)>>) {
+        let cfg = Cfg::compute(&self.f);
+        if cfg.has_loops_with_several_entries() {
+            return;
+        }
+        let loops = Loops::compute(&self.f, &cfg);
+        let mut cloner = Cloner::default();
+        for &(from, to) in entered {
+            let Some(l) = loops.of[to].some() else { continue };
+            let header = loops.loops[l].header;
+            let is_inside = |b: Block| (b.0 as usize) < self.f.blocks.len() && loops.contains(l, b) && b != header;
+            let (mut rest, mut work) = (vec![], vec![to]);
+            while let Some(b) = work.pop() {
+                if is_inside(b) && !rest.contains(&b) {
+                    rest.push(b);
+                    f.successors(b, |t| work.push(t.block));
+                }
+            }
+            if to == header || rest.iter().any(|b| loops.of[*b] != l) || rest.iter().map(|b| f.blocks[*b].insts.len()).sum::<usize>() > MOST_FINISHED_APART {
+                continue;
+            }
+            rest.sort_unstable_by_key(|b| cfg.order[*b]);
+            cloner.clear();
+            for &b in &rest {
+                let copy = f.add_block();
+                f.blocks[copy].cold = f.blocks[b].cold;
+                f.blocks[copy].term_span = f.blocks[b].term_span;
+                cloner.blocks.insert(b, copy);
+                for p in f.blocks[b].params.clone() {
+                    let ty = f.ty(p);
+                    let now = f.add_param(copy, ty);
+                    cloner.vals.set(p, now);
+                }
+            }
+            for &b in &rest {
+                let copy = cloner.block(b);
+                for i in f.blocks[b].insts.clone() {
+                    let now = cloner.inst(f, i);
+                    f.blocks[copy].insts.push(now);
+                }
+                let term = f.blocks[b].term;
+                f.blocks[copy].term = cloner.term(f, term);
+                let made: Vec<Value> = f.blocks[b].params.iter().copied().chain(f.blocks[b].insts.iter().flat_map(|i| f.insts[*i].results())).collect();
+                for v in made.into_iter().filter(|v| (v.0 as usize) < self.f.values.len()) {
+                    defs.entry(v).or_default().push((copy, cloner.vals.get(v)));
+                }
+            }
+            f.map_targets(from, |t| Target { block: cloner.block(t.block), ..t });
+        }
     }
 
     fn give_back(&self, m: &Module, f: &mut Function, b: Block, frame: Value, sig: &Sig) {
