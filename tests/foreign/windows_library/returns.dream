@@ -1,0 +1,19 @@
+use std.alloc.SharedHeap
+use std.sync.Atomic
+use std.thread.threads
+
+pub foreign fn sum_in_threads(count: usize) -> u64 {
+    provide Alloc = SharedHeap {}
+    let sum = Atomic.new(0u64)
+    threads(|mut t| {
+        for i in 0..count {
+            t.start(|| {
+                var list: Vec<u8> = Vec.with_capacity(3000)
+                for _ in 0..3000 { list.push(i as u8) }
+                sum.add(list[2999] as u64)
+                list.free()
+            })
+        }
+    })
+    sum.load()
+}

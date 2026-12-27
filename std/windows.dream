@@ -209,6 +209,9 @@ fn forget_reservation(at: usize) {
 }
 
 @internal
+pub fn give_back_when_unloaded(at: usize) { if in_library() { keep_reservation(at) } }
+
+@internal
 pub fn when_unloaded(run: usize) { first_block().add(UNLOADER).store(run) }
 
 @cold

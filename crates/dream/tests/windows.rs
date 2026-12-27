@@ -1,6 +1,8 @@
 use dream_base::par::par_for;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(windows)]
+use std::time::{Duration, Instant};
 
 const PROGRAMS: [&str; 15] = [
     "apps/dawk/main", "apps/ddu/main", "apps/dfd/main", "apps/dgrep/main", "apps/djq/main", "examples/actors/main", "examples/archive/main", "examples/chess/main", "examples/get", "examples/kv/main", "examples/library/main", "examples/quorum/main", "examples/search/main", "bench/actors/actors", "bench/cores/cores",
@@ -230,7 +232,12 @@ fn programs_are_made_and_run_wherever_a_folder_lies() {
             assert!(ran.status.success() && ran.stdout == out.as_bytes() && ran.stderr == err.as_bytes(), "{command:?} in {place}: {ran:?}");
         }
     }
-    std::fs::remove_dir_all(&start).unwrap_or_else(|e| panic!("{e} {:?}", held_below(&start)));
+    const LONGEST_FOR_WHAT_PREPARES_THE_NEXT_BUILD_THERE: Duration = Duration::from_secs(60);
+    let began = Instant::now();
+    while let Err(e) = std::fs::remove_dir_all(&start) {
+        assert!(began.elapsed() < LONGEST_FOR_WHAT_PREPARES_THE_NEXT_BUILD_THERE, "{e} {:?}", held_below(&start));
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[cfg(windows)]

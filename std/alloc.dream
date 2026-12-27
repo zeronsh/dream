@@ -1336,7 +1336,11 @@ pub fn share_cache() {
     }
     let fresh = map_memory(CACHE_BYTES)
     sys.wipe_on_fork(fresh, CACHE_BYTES)
-    if !atomic_cas(shared, 0usize, fresh).1 { unmap_memory(fresh, CACHE_BYTES) }
+    if !atomic_cas(shared, 0usize, fresh).1 {
+        unmap_memory(fresh, CACHE_BYTES)
+    } else if on_windows() && !gives_memory() {
+        windows.give_back_when_unloaded(fresh)
+    }
     begin_account()
 }
 
