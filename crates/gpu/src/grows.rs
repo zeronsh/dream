@@ -1,3 +1,4 @@
+use crate::needs::Unfit;
 use crate::known::is_a_word;
 use crate::sure::{self, Sure};
 use dream_base::{FxHashSet, Span as Place};
@@ -296,7 +297,7 @@ fn may_be_copied(m: &Module, f: &Function, l: &Loop) -> bool {
 }
 
 fn asked_before(m: &Module, f: &Function, n: &Nest) -> Vec<Question> {
-    let proven = sure::whole(m, f).words;
+    let proven = sure::whole(m, f, Unfit::MayNotRun).words;
     let mut found = vec![];
     let mut size = 0;
     sure::walk(m, f, &n.cfg, Some(&n.loops), &mut |s, b| {

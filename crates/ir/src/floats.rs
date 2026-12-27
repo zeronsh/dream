@@ -114,6 +114,10 @@ pub fn within(f: &Function, v: Value, depth: u32, told: &dyn Fn(Value, u32) -> O
             }
             r
         }
+        Inst::Bin(BinOp::FSub, x, y) if matches!(f.def_inst(y), Some(Inst::Un(UnOp::FFloor, z)) if z == x) => {
+            let x = at(x);
+            Span { lo: 0.0, hi: 1.0, nan: x.nan || !x.bounded() }
+        }
         Inst::Bin(o @ (BinOp::FAdd | BinOp::FSub | BinOp::FMul), x, y) => {
             let (x, y) = (at(x), at(y));
             if !x.bounded() || !y.bounded() {

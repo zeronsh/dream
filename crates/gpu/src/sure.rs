@@ -1,6 +1,7 @@
 use crate::drops::{BAD, DROP};
 use crate::grows;
 use crate::legal::TROUBLE;
+use crate::needs::{Needs, Unfit};
 use crate::odd::{self, Users};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::cfg::{Cfg, Loops};
@@ -90,6 +91,13 @@ impl<'a> Sure<'a> {
             Fcc::Uno => sure.then_some(false),
         }
     }
+    fn size_of(&self, v: Value) -> Option<Value> {
+        let Some(Inst::Bin(BinOp::And, a, k)) = self.f.def_inst(v) else { return None };
+        match self.f.def_inst(a) {
+            Some(Inst::Cast(CastOp::Bitcast, Type::I32, x)) if self.f.ty(x) == Type::F32 && self.f.as_iconst(k) == Some(i32::MAX as i64) => Some(x),
+            _ => None,
+        }
+    }
     fn learn(&mut self, v: Value, s: Span) {
         if self.f.def_inst(v).is_some_and(|op| op.is_const()) {
             return;
@@ -106,11 +114,29 @@ impl<'a> Sure<'a> {
         }
     }
     fn holds(&mut self, cond: Value, is: bool) {
+        self.holds_but(cond, is, &|_| false);
+    }
+    pub fn holds_but(&mut self, cond: Value, is: bool, is_doubted: &dyn Fn(Value) -> bool) {
         match self.f.def_inst(cond) {
-            Some(Inst::Bin(BinOp::And, x, y)) if is => [x, y].into_iter().for_each(|x| self.holds(x, is)),
-            Some(Inst::Bin(BinOp::Or, x, y)) if !is => [x, y].into_iter().for_each(|x| self.holds(x, is)),
-            Some(Inst::Un(UnOp::Not, x)) => self.holds(x, !is),
-            Some(Inst::Fcmp(cc, x, y)) if self.f.ty(x) == Type::F32 => {
+            Some(Inst::Bin(BinOp::And, x, y)) if is => [x, y].into_iter().for_each(|x| self.holds_but(x, is, is_doubted)),
+            Some(Inst::Bin(BinOp::Or, x, y)) if !is => [x, y].into_iter().for_each(|x| self.holds_but(x, is, is_doubted)),
+            Some(Inst::Un(UnOp::Not, x)) => self.holds_but(x, !is, is_doubted),
+            Some(Inst::Cmp(cc, a, b)) => {
+                let (v, k, cc) = if self.f.as_iconst(b).is_some() { (a, b, cc) } else { (b, a, cc.swap()) };
+                let below = match (cc, is) {
+                    (Cc::Ult, true) | (Cc::Uge, false) => 1,
+                    (Cc::Ule, true) | (Cc::Ugt, false) => 0,
+                    _ => return,
+                };
+                let most = self.f.as_iconst(k).map_or(-1, |k| k as u32 as i64 - below);
+                if (0..=f32::INFINITY.to_bits() as i64).contains(&most)
+                    && let Some(x) = self.size_of(v).filter(|x| !is_doubted(*x))
+                {
+                    let most = f32::from_bits(most as u32) as f64;
+                    self.learn(x, Span { lo: -most, hi: most, nan: false });
+                }
+            }
+            Some(Inst::Fcmp(cc, x, y)) if self.f.ty(x) == Type::F32 && !is_doubted(x) && !is_doubted(y) => {
                 let (a, b) = (self.of(x, floats::DEPTH), self.of(y, floats::DEPTH));
                 let cc = match (is, cc) {
                     (true, cc) => cc,
@@ -264,7 +290,7 @@ fn past_the_check(m: &Module, f: &Function, b: Block) -> Option<(Vec<(Value, boo
     Some((told, free))
 }
 
-pub fn whole(m: &Module, f: &Function) -> Whole {
+pub fn whole(m: &Module, f: &Function, unfit: Unfit) -> Whole {
     let mut found = Whole::default();
     if !f.insts.iter().any(|i| matches!(i.op, Inst::Cast(CastOp::FpToSi | CastOp::FpToUi, ..))) {
         return found;
@@ -272,6 +298,7 @@ pub fn whole(m: &Module, f: &Function) -> Whole {
     let cfg = Cfg::compute(f);
     let loops = Loops::compute(f, &cfg);
     let users = Users::new(f);
+    let needs = Needs::new(f, &cfg, unfit);
     walk(m, f, &cfg, Some(&loops), &mut |s, b| {
         let past = past_the_check(m, f, b).map(|(told, free)| {
             let mut later = s.again();
@@ -281,7 +308,8 @@ pub fn whole(m: &Module, f: &Function) -> Whole {
         for i in &f.blocks[b].insts {
             let Inst::Cast(o @ (CastOp::FpToSi | CastOp::FpToUi), _, x) = f.insts[*i].op else { continue };
             let s = past.as_ref().filter(|p| p.1.contains(i)).map_or(s, |p| &p.0);
-            let (of, signed) = (s.of(x, floats::DEPTH), o == CastOp::FpToSi);
+            let signed = o == CastOp::FpToSi;
+            let of = Some(s.of(x, floats::DEPTH)).filter(|of| crate::known::is_a_word(*of, signed)).unwrap_or_else(|| needs.of(s, b, *i, x));
             if crate::known::is_a_word(of, signed) {
                 found.words.insert(*i);
                 continue;

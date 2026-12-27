@@ -1,3 +1,4 @@
+use crate::needs::Unfit;
 use crate::legal::TROUBLE;
 use crate::{Ready, sure};
 use dream_base::{FxHashMap, FxHashSet, Span};
@@ -138,7 +139,7 @@ fn turned_around(f: &mut Function, k: usize) {
 
 impl Ready {
     pub fn done_early(&mut self, given: usize, at: u32, room: usize, narrow: bool, splits: bool) -> Option<Early> {
-        let proves = !sure::whole(&self.module, self.function()).words.is_empty();
+        let proves = !sure::whole(&self.module, self.function(), Unfit::MayNotRun).words.is_empty();
         let (mut f, now) = done_early(self.module.bodies[FuncId(0)].as_mut().unwrap(), given, at, room, narrow, proves)?;
         let otherwise = now.iter().enumerate().filter(|_| splits).find_map(|(k, v)| {
             let [yes, no] = [true, false].map(|is| self.answered(*v, is));

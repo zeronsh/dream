@@ -3,7 +3,8 @@ use crate::module::{Does, Kind, Module, Note, O, Shape as Of, V};
 use crate::sealed::{Part, container};
 use crate::shader::{Access, Home, How, Input, Output, Seat, Shader, Stage, no_such};
 use crate::shapes::At;
-use crate::sure::Fit;
+use crate::needs::Unfit;
+use crate::sure::{self, Fit, Whole};
 use dream_base::{FxHashMap, Span};
 use dream_ir::{BinOp, Block, CastOp, Cc, Def, Fcc, Function, Inst, InstId, RmwOp, Term, Type, UnOp, Value};
 
@@ -110,6 +111,7 @@ struct Element {
 
 struct Writer<'a> {
     s: &'a Shader<'a>,
+    fits: Whole,
     exact: bool,
     m: Module,
     ids: Vec<Option<V>>,
@@ -136,7 +138,7 @@ const NO_ROW: u32 = u32::MAX;
 const FIRST_COPY: &str = "FIRST_COPY";
 
 pub fn print(s: &Shader, exact: bool) -> Result<Vec<u8>, Refusal> {
-    let mut w = Writer { s, exact, m: Module::default(), ids: vec![None; s.f.values.len()], at: 0, homes_of: vec![None; s.f.values.len()], bound: vec![], handles: Default::default(), places: Default::default(), wholes: Default::default(), rows: Default::default(), taken: vec![], given: vec![] };
+    let mut w = Writer { s, fits: sure::whole(s.m, s.f, Unfit::IsSomething), exact, m: Module::default(), ids: vec![None; s.f.values.len()], at: 0, homes_of: vec![None; s.f.values.len()], bound: vec![], handles: Default::default(), places: Default::default(), wholes: Default::default(), rows: Default::default(), taken: vec![], given: vec![] };
     for b in s.f.blocks.ids() {
         for i in &s.f.blocks[b].insts {
             s.f.insts[*i].results().for_each(|v| w.homes_of[v.0 as usize] = Some(b));
@@ -950,7 +952,7 @@ impl Writer<'_> {
                     CastOp::Bitcast => self.seen_as(x, from, to),
                     CastOp::UiToFp => self.cast(5, x, Type::F32),
                     CastOp::SiToFp => self.cast(6, x, Type::F32),
-                    CastOp::FpToSi | CastOp::FpToUi => self.whole(x, s.whole.fit(i, o)),
+                    CastOp::FpToSi | CastOp::FpToUi => self.whole(x, self.fits.fit(i, o)),
                     _ => return Err(no_such(&node.op)),
                 }
             }

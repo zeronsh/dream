@@ -1788,3 +1788,148 @@ b3(v20: i32):
         assert!(lifted > 0, "{way:?}: nothing stands before the loop\n{made}");
     }
 }
+
+const ODD_FLOATS: [&str; 12] = ["0x42480000", "0xc0a00000", "0x42c7ffff", "0x42c80000", "0x4effffff", "0x4f000000", "0x4f32d05e", "0xcf000000", "0xcf32d05e", "0x7f800000", "0xff800000", "0x7fc00000"];
+
+fn of_a_float(bits: &str, rest: &str) -> String {
+    format!(
+        "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = fconst.f32 {bits}
+  store v1, v0 + 8 align 4
+  v2 = load.i32 v0 + 0 align 4
+  v3 = iconst.i32 0
+  v40 = iconst.i32 4
+  v4 = and v2, v40
+  v5 = zext.i64 v4
+  v6 = addr v0 + v5 * 1 + 8
+  v7 = load.f32 v6 + 0 align 4
+  v8 = fconst.f32 0x0
+  v9 = fconst.f32 0x42c80000
+  v10 = iconst.i32 7
+{rest}}}
+"
+    )
+}
+
+fn in_text_for_the_web(text: &str, way: Way) -> String {
+    let Code::Text(made) = common::written(text, &Target::Text(Tongue::Wgsl), way) else { unreachable!() };
+    made
+}
+
+#[test]
+fn a_float_that_is_chosen_only_between_two_bounds_becomes_a_word_without_a_question() {
+    for op in ["fptosi", "fptoui"] {
+        for (cond, first, other) in [("v11 = fcmp.olt v8, v7\n  v12 = fcmp.olt v7, v9\n  v13 = and v11, v12", "v15", "v10"), ("v11 = fcmp.olt v7, v8\n  v12 = fcmp.oge v7, v9\n  v16 = fcmp.une v7, v7\n  v17 = or v11, v12\n  v13 = or v16, v17", "v10", "v15")] {
+            let rest = format!("  {cond}\n  v14 = {op}.i32 v7\n  v15 = xor v14, v10\n  v18 = select v13, {first}, {other}\n  v19 = zext.i64 v18\n  ret v19\n");
+            for bits in ODD_FLOATS {
+                agrees(&of_a_float(bits, &rest));
+            }
+            let made = in_text_for_the_web(&of_a_float(ODD_FLOATS[0], &rest), Way::Optimized);
+            assert!(["word(", ", 0u, (bitcast", ">= 2147483648.0f", "4294967295u"].iter().all(|asked| !made.contains(asked)), "{op}\n{made}");
+        }
+    }
+}
+
+#[test]
+fn a_float_that_is_read_past_its_bounds_too_is_asked_about() {
+    for rest in [
+        "  v11 = fcmp.olt v8, v7
+  v12 = fcmp.olt v7, v9
+  v13 = and v11, v12
+  v14 = fptosi.i32 v7
+  v15 = select v13, v14, v10
+  v16 = xor v15, v14
+  v17 = zext.i64 v16
+  ret v17
+",
+        "  v11 = fptosi.i32 v7
+  v12 = iconst.i32 100
+  v13 = cmp.slt v11, v12
+  v14 = select v13, v11, v10
+  v15 = zext.i64 v14
+  ret v15
+",
+        "  v11 = fcmp.olt v8, v7
+  v12 = fcmp.olt v7, v9
+  v13 = and v11, v12
+  v14 = fptosi.i32 v7
+  v15 = cmp.sgt v14, v10
+  v16 = select v13, v15, v15
+  v17 = or v15, v13
+  v18 = and v16, v17
+  v19 = zext.i64 v18
+  ret v19
+",
+        "  v11 = fcmp.olt v8, v7
+  v12 = fcmp.olt v7, v9
+  v13 = and v11, v12
+  v14 = fptosi.i32 v7
+  v15 = select v13, v14, v10
+  store v15, v0 + 12 align 4
+  v16 = and v2, v10
+  v17 = cmp.eq v16, v3
+  br v17, b1, b2
+b1:
+  store v3, v0 + 16 align 4
+  jump b3(v3)
+b2:
+  store v10, v0 + 20 align 4
+  jump b3(v14)
+b3(v18: i32):
+  v19 = zext.i64 v18
+  ret v19
+",
+    ] {
+        for bits in ODD_FLOATS {
+            agrees(&of_a_float(bits, rest));
+        }
+        let made = in_text_for_the_web(&of_a_float(ODD_FLOATS[0], rest), Way::Optimized);
+        assert!(made.contains(" word(") || made.contains("(word("), "{made}");
+    }
+}
+
+#[test]
+fn a_float_becomes_a_word_before_the_question_that_bounds_it() {
+    let rest = "  v11 = fptosi.i32 v7
+  v12 = fcmp.olt v8, v7
+  v13 = fcmp.olt v7, v9
+  v14 = cmp.sgt v11, v3
+  v15 = and v13, v14
+  v16 = and v12, v15
+  br v16, b1(v3, v3), b2(v10)
+b1(v20: i32, v21: i32):
+  v22 = xor v20, v11
+  v23 = iconst.i32 3
+  v24 = mul v21, v23
+  v25 = add v24, v22
+  v26 = iconst.i32 1
+  v27 = add v20, v26
+  v28 = cmp.slt v27, v11
+  br v28, b1(v27, v25), b2(v25)
+b2(v30: i32):
+  v31 = zext.i64 v30
+  ret v31
+";
+    for bits in ODD_FLOATS {
+        agrees(&of_a_float(bits, rest));
+    }
+    let made = in_text_for_the_web(&of_a_float(ODD_FLOATS[0], rest), Way::Optimized);
+    assert!(!made.contains("word(") && !made.contains("2147483647u"), "{made}");
+}
+
+#[test]
+fn what_is_left_of_a_float_past_its_whole_part_is_at_most_one() {
+    let rest = "  v11 = ffloor v7
+  v12 = fsub v7, v11
+  v13 = fmul v12, v9
+  v14 = fptosi.i32 v13
+  v15 = zext.i64 v14
+  ret v15
+";
+    for bits in ODD_FLOATS.into_iter().chain(["0xb0000000", "0x4b000001"]) {
+        agrees(&of_a_float(bits, rest));
+    }
+    let made = in_text_for_the_web(&of_a_float(ODD_FLOATS[0], rest), Way::Optimized);
+    assert!(!made.contains("word(") && !made.contains("2147483648.0f"), "{made}");
+}

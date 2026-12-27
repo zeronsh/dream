@@ -28,6 +28,7 @@ mod meet;
 mod module;
 mod lent;
 mod names;
+mod needs;
 mod near;
 mod numbers;
 mod odd;

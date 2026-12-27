@@ -13,6 +13,7 @@ use std::sync::{LazyLock, Mutex, Once};
 use dream_gpu::simplified;
 use dream_opt::ipo::inline;
 
+pub mod bounded;
 pub mod functions;
 pub mod lists;
 pub mod names;

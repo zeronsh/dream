@@ -198,6 +198,50 @@ fn walks_through_trees_strictly() {
     walks_through_trees(Engine::Strict);
 }
 
+fn floats_between_bounds(which: Engine, each: u64) {
+    if !has_card(which) {
+        return;
+    }
+    let next = std::sync::atomic::AtomicU64::new(first());
+    std::thread::scope(|s| {
+        for _ in 0..3 {
+            s.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if seed >= first() + count(each) {
+                        return;
+                    }
+                    let c = common::bounded::generate(seed);
+                    verify::module(&c.module).unwrap();
+                    for way in [Way::Plain, Way::Optimized] {
+                        check_native(&c, &|m, f, mem| run_on(which, m, f, mem, way)).unwrap_or_else(|e| panic!("bounds {seed} {way:?}: {e}\n{}", c.module));
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn floats_between_bounds_in_chrome() {
+    floats_between_bounds(Engine::Chrome, 300);
+}
+
+#[test]
+fn floats_between_bounds_by_vulkan() {
+    floats_between_bounds(Engine::Vulkan, 300);
+}
+
+#[test]
+fn floats_between_bounds_by_direct() {
+    floats_between_bounds(Engine::Direct, 300);
+}
+
+#[test]
+fn floats_between_bounds_strictly() {
+    floats_between_bounds(Engine::Strict, 300);
+}
+
 const NESTED_DEEP: [u64; 5] = [70021, 70524, 1500161, 1500202, 1500346];
 const TOO_LONG_FOR_SWIFTSHADER: u64 = 1500202;
 
