@@ -173,6 +173,35 @@ fn a_kernel_that_stands_in_for_one_with_subgroups_is_whole() {
     assert_eq!(without[0].matches("= b0[").count(), 2, "{}", without[0]);
 }
 
+const TAPS: &str = "use std.shader
+use std.shader.{Picture, Spot}
+use gpu.metal.Gpu
+
+@shader.kernel(8, 8)
+fn halved(at: Spot, from: Picture) -> [f32; 4] {
+    let step = [0.5 / at.width as f32, 0.5 / at.height as f32]
+    let here = [at.x as f32 + 0.5, at.y as f32 + 0.5] / [at.width as f32, at.height as f32]
+    var sum = [0.0f32; 4]
+    for (x, y, share) in [(0.0, 0.0, 0.5), (-1.0, 0.0, 0.125), (1.0, 0.0, 0.125), (0.0, -1.0, 0.125), (0.0, 1.0, 0.125)] {
+        sum += from.sample(here + [x, y] * step) * share
+    }
+    sum
+}
+
+fn main() needs Out { for b in halved.code().code { Out.print(\"{b} \") } }
+";
+
+#[test]
+fn taps_around_a_point_are_written_out_and_steps_of_nothing_are_not_taken() {
+    let dir = folder("card-taps", &repository().join("tests/foreign/linux"));
+    std::fs::write(dir.join("taps.dream"), TAPS).unwrap();
+    good(dream(&dir, &["build", "-O", "--accept-assume", "--target=aarch64-macos", "taps.dream", "-o", "taps"]), "taps.dream");
+    let program = std::fs::read(dir.join("taps")).unwrap();
+    let taps: Vec<_> = program.split(|b| *b == 0).map(String::from_utf8_lossy).filter(|t| t.contains("kernel void")).collect();
+    assert_eq!(taps.len(), 1, "{taps:?}");
+    assert_eq!((taps[0].matches(".sample(").count(), taps[0].matches("while").count(), taps[0].matches("* 0.0f").count()), (5, 0, 0), "{}", taps[0]);
+}
+
 #[test]
 fn work_that_a_mac_gave_up_is_told() {
     let dir = folder("card-gave-up", &repository().join("tests/foreign/linux"));

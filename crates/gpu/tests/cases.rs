@@ -289,6 +289,54 @@ b0:
     );
 }
 
+const STEP_OF_NOTHING: &str = "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i32 v0 + 200 align 4
+  v2 = iconst.i32 WIDTH
+  v3 = and v1, v2
+  v4 = load.i32 v0 + 204 align 4
+  v5 = iconst.i32 AT
+  v6 = and v4, v5
+  v7 = fconst.f32 0x3f000000
+  v8 = fconst.f32 0x0
+  CHECK
+b1:
+  v10 = uitofp.f32 v3
+  v11 = uitofp.f32 v6
+  v12 = fdiv v7, v10
+  v13 = fmul v12, v8
+  v14 = fadd v11, v7
+  v15 = fdiv v14, v10
+  v16 = fadd v15, v13
+  store v16, v0 + 12 align 4
+  v17 = fcmp.oeq v16, v16
+  v18 = zext.i64 v17
+  ret v18
+b2:
+  v19 = iconst.i64 7
+  ret v19
+}
+";
+
+#[test]
+fn a_step_of_nothing_is_left_out_where_the_width_is_no_zero() {
+    let of = |width: &str, at: &str, check: &str| STEP_OF_NOTHING.replace("WIDTH", width).replace("AT", at).replace("CHECK", check);
+    let outside = "v9 = cmp.ule v3, v6\n  br v9, b2, b1";
+    let inside = "v9 = cmp.ult v6, v3\n  br v9, b1, b2";
+    let wrong = "v9 = cmp.ule v3, v6\n  br v9, b1, b2";
+    let unasked = "jump b1";
+    for (width, at) in [("63", "31"), ("0", "0"), ("0", "31"), ("63", "0")] {
+        for check in [outside, inside, wrong, unasked] {
+            agrees(&of(width, at, check));
+        }
+    }
+    let takes = |check: &str| {
+        let Code::Text(made) = common::written(&of("63", "31", check), &Target::Text(Tongue::Metal), Way::Optimized) else { unreachable!() };
+        made.contains("* 0.0f")
+    };
+    assert_eq!([outside, inside, wrong, unasked].map(takes), [false, false, true, true]);
+}
+
 #[test]
 fn zero_divided_by_what_is_no_number_is_no_number() {
     for zero in ["0x0", "0x80000000"] {
