@@ -1,0 +1,92 @@
+use std.address.Address
+use std.cores.Cores
+use std.net.{Net, OsNet, Socket}
+use std.os.{File, Fs, IoError}
+use std.str.parse_int
+use std.sync.Atomic
+use std.time.{Duration, millis}
+
+const CLIENTS: usize = 100
+
+fn answered(move socket: Socket)
+    needs Net
+    fails IoError
+{
+    defer Net.close(move socket)
+    var asked = [0u8; 1]
+    if Net.read(socket, mut asked)? == 1 { Net.write_all(socket, [asked[0] +% 1])? }
+}
+
+fn served(port: Address, number: u8) -> bool
+    needs Net
+    fails IoError
+{
+    let socket = Net.connect(port)?
+    defer Net.close(move socket)
+    Net.write_all(socket, [number])?
+    var answer = [0u8; 1]
+    Net.read(socket, mut answer)? == 1 && answer[0] == number +% 1
+}
+
+fn burnt(rounds: u64) -> u64 {
+    var x = rounds | 1
+    for _ in 0..rounds {
+        x ^= x << 13
+        x ^= x >> 7
+        x ^= x << 17
+    }
+    x
+}
+
+fn take_all_handles() -> Vec<File>
+    needs Fs, Alloc
+{
+    var all: Vec<File> = Vec.new()
+    loop { all.push(Fs.open("/dev/null") else { return move all }) }
+}
+
+fn work_without_handles()
+    needs Io, Fs, shared Alloc
+    fails IoError
+{
+    let taken = take_all_handles()
+    defer for file in move taken { Fs.close(move file) }
+    let done = Atomic.new(0usize)
+    Io.each(0..64, 16, |i| {
+        if burnt(100_000 + i as u64) != 0 { done.add(1) }
+        Io.sleep(millis(1))?
+    })?
+    if done.load() != 64 { panic("{done.load()} of 64 tasks ran") }
+}
+
+fn main(args: [str])
+    needs Out, Fs, shared Alloc
+    fails IoError
+{
+    provide Io = Cores.new(max(parse_int(args[1].bytes()) else { 1 }, 1))
+    provide Net = OsNet {}
+    work_without_handles()?
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let port = Net.listens_at(listener)?
+    let right = Atomic.new(0usize)
+    Io.race(
+        || Io.each(0..usize.MAX, 8, |_| {
+            let socket = Net.accept(listener) else { return Io.sleep(millis(1))? }
+            answered(move socket) else {}
+        })?,
+        || Io.each(
+            0..CLIENTS,
+            4,
+            |i| loop {
+                let is_right = Io.within(millis(2000), || served(port, i as u8)?) else { None }
+                if is_right is Some(true) {
+                    right.add(1)
+                    return
+                }
+                Io.sleep(millis(1))?
+            }
+        )?
+    )?
+    Out.println("{right.load()} of {CLIENTS} served")
+}

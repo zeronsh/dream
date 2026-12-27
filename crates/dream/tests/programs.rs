@@ -847,6 +847,22 @@ fn expansions_of_one_line() {
     });
 }
 
+#[cfg(unix)]
+#[test]
+fn many_are_served_with_few_handles_on_every_count_of_cores() {
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/served_by_few_handles.dream");
+    let program = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("served_by_few_handles");
+    let made = std::process::Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "-O", source, "-o"]).arg(&program).output().unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    for handles in ["16", "24", "40"] {
+        for cores in ["1", "2", "4", "8"] {
+            let done = std::process::Command::new("sh").args(["-c", "ulimit -n $0; exec \"$@\"", handles]).arg(&program).arg(cores).output().unwrap();
+            let said = String::from_utf8_lossy(&done.stdout);
+            assert_eq!((said.trim(), done.status.code()), ("100 of 100 served", Some(0)), "{handles} handles, {cores} cores\n{}", String::from_utf8_lossy(&done.stderr));
+        }
+    }
+}
+
 fn without_sequences(said: &str) -> String {
     let mut parts = said.split('\x1b');
     let mut plain = parts.next().unwrap().to_string();

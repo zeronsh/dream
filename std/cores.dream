@@ -84,6 +84,8 @@ const MOST_UNSEEN: u64 = 5
 const SHORTEST_ROUND: u64 = 100_000
 const NOWHERE: usize = MOST_CORES
 const NO_EVENTS: u32 = u32.MAX
+const HANDLES_PER_QUEUE: usize = 16
+const NO_MORE_HANDLES: isize = -24
 const MOST_AHEAD: usize = 16
 const MOST_LATE: u64 = 4
 const LONGEST_WAIT: u64 = 100
@@ -1164,6 +1166,26 @@ fn ring(f: ptr<Floor>, at: usize)
     }
 }
 
+fn watcher_of(f: ptr<Floor>) -> usize
+    requires lasting(f, 1)
+    ensures result == 0 || lasting(worker_at(result), 1)
+{
+    atomic_load(addr_of(f.place().watcher))
+}
+
+fn hurry_watcher(f: ptr<Floor>)
+    requires lasting(f, 1)
+{
+    if on_windows() { return sys.ring_bell(atomic_load(addr_of(f.place().bell_in))) }
+    let at = watcher_of(f)
+    if at == 0 { return }
+    if atomic_load(addr_of(worker_at(at).place().bell)) == WATCHES {
+        sys.ring_bell(bell_of(f, worker_at(at).peek().index))
+    } else {
+        ring(f, at)
+    }
+}
+
 fn bell_of(f: ptr<Floor>, core: usize) -> usize
     requires lasting(f, 1) && core < MOST_CORES
 {
@@ -1248,6 +1270,7 @@ fn serve(at: usize) -> usize
     if block.add(POOL_WORD).load() == 1 { block.add(POOL_WORD).store(0) }
     publish()
     let f = floor_at(w.peek().floor)
+    events_of(f, w.peek().index)
     if f.peek().is_virtual { work_by_chance(w, f) }
     work(w, f)
     block.add(CACHE_WORD).store(w.peek().cache)
@@ -1608,7 +1631,7 @@ fn sleep(w: ptr<Worker>, f: ptr<Floor>)
     let (turn, bell) = (addr_of(f.place().turn), addr_of(w.place().bell))
     let s = shelf_of(f, w.peek().index)
     make_events(f)
-    let has_events = events_of(f, w.peek().index) != 0
+    events_of(f, w.peek().index)
     take_turn(turn)
     if atomic_load(addr_of(w.place().is_off)) != 0 {
         end_turn(turn)
@@ -1618,10 +1641,10 @@ fn sleep(w: ptr<Worker>, f: ptr<Floor>)
     addr_of(w.place().is_searching).store(false)
     addr_of(w.place().passes_on).store(false)
     let watches = f.peek().watcher == 0
-    atomic_store(bell, if watches || has_events { WATCHES } else { NAPS })
+    let has_events = has_queue(f, w.peek().index)
+    atomic_store(bell, if has_events || watches && on_windows() { WATCHES } else { NAPS })
     atomic_store(addr_of(s.place().is_awake), 0u32)
     if watches {
-        if has_events { atomic_store(addr_of(f.place().bell_in), bell_of(f, w.peek().index)) }
         atomic_store(addr_of(f.place().watcher), w.address())
     } else {
         addr_of(w.place().next).store(f.peek().sleepers)
@@ -1652,11 +1675,18 @@ fn nap(w: ptr<Worker>, f: ptr<Floor>)
     let bell = addr_of(w.place().bell)
     while atomic_load(bell) != AWAKE && !has_reason(w, f) {
         let limit = until_given_back(addr_of(w.place().cache), false, FOREVER)
-        if atomic_load(bell) == WATCHES {
-            look(f, w.peek().index, limit)
-        } else {
-            sys.wait_on_for(bell.address(), NAPS, limit)
-        }
+        rest_for(w, f, limit)
+    }
+}
+
+fn rest_for(w: ptr<Worker>, f: ptr<Floor>, limit: u64)
+    requires lasting(w, 1) && lasting(f, 1)
+{
+    let bell = addr_of(w.place().bell)
+    match atomic_load(bell) {
+        WATCHES => look(f, w.peek().index, limit)
+        NAPS => { sys.wait_on_for(bell.address(), NAPS, limit) }
+        _ => {}
     }
 }
 
@@ -1666,7 +1696,7 @@ fn watch(w: ptr<Worker>, f: ptr<Floor>)
     let bell = addr_of(w.place().bell)
     let until = addr_of(f.place().watch_until)
     var round = SHORTEST_ROUND
-    while atomic_load(bell) == WATCHES && !has_reason(w, f) {
+    while atomic_load(bell) != AWAKE && !has_reason(w, f) {
         let most = until_given_back(addr_of(w.place().cache), true, FOREVER)
         let first = earliest(f)
         atomic_store(until, first)
@@ -1674,7 +1704,7 @@ fn watch(w: ptr<Worker>, f: ptr<Floor>)
         let limit = if first == FOREVER { most } else { min(first -| now_nanos(), most) }
         if first == FOREVER && is_stuck(f) { end_of_work(f) }
         let goes_round = has_neighbours(f, w.peek().index)
-        look(f, w.peek().index, if goes_round { min(limit, round) } else { limit })
+        rest_for(w, f, if goes_round { min(limit, round) } else { limit })
         let is_needed = stand_in(f, w.peek().index)
         round = if is_needed { SHORTEST_ROUND } else { min(round * 2, SHORTEST_TICK) }
         if ring_alarms(f) { return }
@@ -1690,7 +1720,7 @@ fn is_stuck(f: ptr<Floor>) -> bool
     let runs = runs_of_all(f)
     if all_watching(f) != 0 { return false }
     for i in 0..f.peek().count {
-        let holder = atomic_load(addr_of(shelf_of(f, i).place().holder))
+        let holder = holder_of(f, i)
         if holder != 0 && atomic_load(addr_of(worker_at(holder).place().task)) != 0 { return false }
     }
     atomic_load(addr_of(f.place().off)) == 0 &&
@@ -1735,7 +1765,7 @@ fn is_refused(f: ptr<Floor>) -> bool
 {
     if !is_ordered(f) || f.peek().started < f.peek().count { return false }
     for i in 0..f.peek().count {
-        let holder = atomic_load(addr_of(shelf_of(f, i).place().holder))
+        let holder = holder_of(f, i)
         if holder == 0 || !has_asked(worker_at(holder), f) { return false }
     }
     true
@@ -1817,24 +1847,46 @@ fn events_of(f: ptr<Floor>, i: usize) -> usize
     if atomic_load(events) == 0 {
         let turn = addr_of(f.place().bell_turn)
         take_turn(turn)
-        if atomic_load(events) == 0 { open_events(shelf_of(f, i)) }
+        if atomic_load(events) == 0 { open_events(f, i) }
         end_turn(turn)
+        if i == 0 && atomic_load(events) != 0 { tell_of_events(f) }
     }
-    atomic_load(events) as usize
+    if atomic_load(events) == NO_EVENTS { 0 } else { atomic_load(events) as usize }
 }
 
-fn open_events(s: ptr<Shelf>)
-    requires lasting(s, 1)
+fn tell_of_events(f: ptr<Floor>)
+    requires lasting(f, 1)
 {
-    let events = sys.create_events()
-    if events < 0 { panic("the system has no more queues of events") }
-    let (out, into) = sys.new_bell()
+    let (turn, holder) = (addr_of(f.place().turn), holder_of(f, 0))
+    if holder == 0 { return }
+    take_turn(turn)
+    end_turn(turn)
+    ring(f, holder)
+}
+
+fn open_events(f: ptr<Floor>, i: usize)
+    requires lasting(f, 1) && i < MOST_CORES
+{
+    let s = shelf_of(f, i)
+    let is_allowed = i == 0 || i < sys.most_open_files() / HANDLES_PER_QUEUE
+    let events = if is_allowed { sys.create_events() } else { -1 }
+    let (out, into) = if events < 0 { (-1isize, -1isize) } else { sys.new_bell() }
     if out < 0 || sys.watch_file(events as usize, out as usize) < 0 {
-        panic("the system cannot wake a waiting thread")
+        for fd in [events, out] { if fd >= 0 { sys.close(fd as usize) } }
+        if into >= 0 && into != out { sys.close(into as usize) }
+        if i != 0 { atomic_store(addr_of(s.place().events), NO_EVENTS) }
+        return
     }
     addr_of(s.place().bell_out).store(out as u32)
     addr_of(s.place().bell_in).store(into as u32)
     atomic_store(addr_of(s.place().events), events as u32 + 1)
+}
+
+fn has_queue(f: ptr<Floor>, i: usize) -> bool
+    requires lasting(f, 1) && i < MOST_CORES
+{
+    let events = atomic_load(addr_of(shelf_of(f, i).place().events))
+    events != 0 && events != NO_EVENTS
 }
 
 fn watch_of(f: ptr<Floor>, fd: usize) -> ptr<Watch>
@@ -2027,6 +2079,7 @@ fn follow(f: ptr<Floor>, watch: ptr<Watch>, fd: usize)
 {
     let (before, here) = (watch.peek().core, worker().peek().index)
     if before == 0 || before > MOST_CORES || before == here + 1 || f.peek().is_virtual { return }
+    if !has_queue(f, here) { return }
     if sys.watch_file(events_of(f, here) -% 1, fd) < 0 { return }
     sys.unwatch_file(events_of(f, before - 1) -% 1, fd)
     note_core(f, watch, here)
@@ -2039,14 +2092,17 @@ fn place_to_watch(f: ptr<Floor>) -> usize
     if f.peek().is_virtual { return 0 }
     let (me, w) = (mover_at(this_task()), worker())
     let here = min(w.peek().index, MOST_CORES - 1)
-    if me.peek().has_waited { return here }
+    let own = if has_queue(f, here) { here } else { 0 }
+    if me.peek().has_waited && own == here { return here }
     addr_of(me.place().has_waited).store(true)
-    var (best, least) = (here, atomic_load(addr_of(shelf_of(f, here).place().watched)))
+    var (best, least) = (own, atomic_load(addr_of(shelf_of(f, own).place().watched)))
     for i in 0..min(f.peek().started, MOST_CORES)
         invariant best < MOST_CORES
     {
         let watched = atomic_load(addr_of(shelf_of(f, i).place().watched))
-        if watched < least { (best, least) = (i, watched) }
+        if has_queue(f, i) && (watched < least || !has_queue(f, best)) {
+            (best, least) = (i, watched)
+        }
     }
     best
 }
@@ -2065,7 +2121,12 @@ fn wait_for_edge(fd: i32, writing: bool) -> isize {
         if atomic_load(state) & REGISTERED == 0 {
             atomic_or(state, registered_for(writing))
             let core = place_to_watch(f)
-            let result = sys.watch_file(events_of(f, core) -% 1, fd as usize)
+            let events = events_of(f, core)
+            let result = if events == 0 {
+                NO_MORE_HANDLES
+            } else {
+                sys.watch_file(events - 1, fd as usize)
+            }
             if result < 0 {
                 atomic_and(state, ~REGISTERED)
                 end_turn(turn)
@@ -2364,7 +2425,7 @@ fn set_limit(at: ptr<Timer>)
     if atomic_load(addr_of(f.place().watcher)) != 0 &&
         early < atomic_load(addr_of(f.place().watch_until))
     {
-        sys.ring_bell(atomic_load(addr_of(f.place().bell_in)))
+        hurry_watcher(f)
     }
 }
 
@@ -3825,6 +3886,8 @@ impl Cores {
         }
         let w = worker_at(new_worker(f, 0))
         addr_of(f.place().first).store(w.address())
+        make_events(f)
+        events_of(f, 0)
         prepare_desk(w)
         addr_of(shelf_of(f, 0).place().holder).store(w.address())
         let root = addr_of(f.place().root)
