@@ -628,7 +628,8 @@ impl Emit<X64> for Emitter<'_> {
                 self.tied(i);
             }
             Ret => {
-                if self.f.upper_halves == UpperHalves::Cleared || self.f.upper_halves == UpperHalves::ClearedAfterCalls && self.framed {
+                let clears = self.f.upper_halves == UpperHalves::Cleared || self.f.upper_halves == UpperHalves::ClearedAfterCalls && self.framed;
+                if clears && i.imm == 0 {
                     self.clear_upper_halves();
                 }
                 let cleared = self.epilogue(i.sub == 3);

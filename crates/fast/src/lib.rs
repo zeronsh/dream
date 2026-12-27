@@ -14,7 +14,7 @@ pub use origins::{Cause, Held, Origin, Origins, Trap, compile_with_origins};
 pub use x64::memory::helpers;
 
 use analyze::*;
-use dream_base::Span;
+use dream_base::{BitSet, Span};
 use dream_ir::*;
 use dream_obj::{Arch, Code, Label, Target};
 use edges::{Jump, Move};
@@ -103,6 +103,7 @@ pub(crate) struct Compiler<'a, M: Machine> {
     used: u64,
     gprs: u64,
     vectors: u64,
+    wide_behind: BitSet,
     loop_regs: u64,
     clock: u32,
     cur: u32,
@@ -166,6 +167,7 @@ where
             used: 0,
             gprs: M::GPRS,
             vectors: M::VECS,
+            wide_behind: BitSet::new(0),
             loop_regs: 0,
             clock: 0,
             cur: 0,
@@ -214,6 +216,7 @@ where
         self.used = 0;
         self.gprs = M::GPRS;
         self.vectors = M::vectors(self.before_avx);
+        self.wide_behind = if self.f.sig.conv.is_own() { BitSet::new(0) } else { self.f.may_leave_wide(self.m, &[]) };
         self.loop_regs = 0;
         self.clock = 0;
         self.cur = 0;

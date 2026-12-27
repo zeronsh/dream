@@ -2,6 +2,7 @@
 mod common;
 
 use common::cases::*;
+use dream_base::par::par_map;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -117,4 +118,51 @@ fn the_start_names_what_a_processor_lacks() {
             assert!(!ran.status.success() && ran.stdout.is_empty() && said.contains(&format!("was compiled for x86-64-v2 and needs {names}, which this CPU does not have")), "{mode} on {processor}: {said}");
         }
     }
+}
+
+#[test]
+fn a_host_that_never_calls_its_library_ends_on_every_processor() {
+    if !there_is(EMULATOR) || !there_is("cc") {
+        return skipped("hosts of libraries", "the emulator (the package qemu-user has it) or cc is not there");
+    }
+    const LIBRARY: &str = "pub foreign fn seven() -> i32 { 7 }\n\npub foreign fn told(x: i32) -> i32\n    needs Out\n{\n    Out.println(\"{x}\")\n    x\n}\n";
+    const NEVER_CALLS: &str = "int main(void) { return 0; }\n";
+    const CALLS: &str = "int seven(void);\nint told(int x);\nint main(void) { return seven() - 7 + told(5) - 5; }\n";
+    let modes = ["-O", "--debug", "--small"];
+    let made: Vec<(&str, &str)> = modes.iter().flat_map(|mode| ["x86-64-v2", "x86-64-v3"].map(|cpu| (*mode, cpu))).collect();
+    par_map(made.len(), 1, |i| {
+        let (mode, cpu) = made[i];
+        let dir = scratch().join(format!("hosts-before-avx{mode}-{cpu}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+        for (name, text) in [("lib.dream", LIBRARY), ("never.c", NEVER_CALLS), ("calls.c", CALLS)] {
+            std::fs::write(at(name), text).unwrap();
+        }
+        for library in ["liba.a", "libs.so"] {
+            let built = compiler(&["build", "--no-cache", mode, &format!("--cpu={cpu}"), &at("lib.dream"), "-o", &at(library)]);
+            assert_eq!(built.exit, 0, "{mode} {cpu}: {}", built.stderr);
+        }
+        let (archive, shared, here) = (at("liba.a"), at("libs.so"), format!("-Wl,-rpath,{}", dir.display()));
+        let ways: [(&str, &[&str]); 2] = [("archive", &["-Wl,--whole-archive", &archive, "-Wl,--no-whole-archive"]), ("shared", &["-Wl,--no-as-needed", &shared, &here])];
+        for (way, linked) in ways {
+            for (host, calls) in [("never", false), ("calls", true)] {
+                let program = at(&format!("{host}-{way}"));
+                let done = Command::new("cc").arg(at(&format!("{host}.c"))).args(linked).args(["-o", &program]).output().unwrap();
+                assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+                let processors: &[&str] = match (calls, cpu) {
+                    (false, _) => &["core2duo", PROCESSOR, "Haswell"],
+                    (true, "x86-64-v2") => &[PROCESSOR, "Haswell"],
+                    (true, _) => &["Haswell"],
+                };
+                for processor in processors {
+                    let ran = Command::new(EMULATOR).args(["-cpu", processor, &program]).output().unwrap();
+                    let said: String = String::from_utf8_lossy(&ran.stderr).lines().filter(|l| !l.contains("warning: TCG doesn't support")).collect();
+                    let expected: &[u8] = if calls { b"5\n" } else { b"" };
+                    assert!(ran.status.success() && ran.stdout == expected && said.is_empty(), "{host} {way} {mode} {cpu} on {processor}: {} {said}", ran.status);
+                }
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    });
 }

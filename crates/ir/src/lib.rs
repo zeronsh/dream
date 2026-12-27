@@ -17,7 +17,7 @@ pub mod scalar;
 pub mod verify;
 
 pub use build::Builder;
-use dream_base::{IndexVec, List, Pool, Span, newtype_index};
+use dream_base::{BitSet, IndexVec, List, Pool, Span, newtype_index};
 
 pub const THREAD_BLOCK_WORDS: usize = 256;
 pub const RESUMED: &str = ".resumed";
@@ -1000,6 +1000,35 @@ impl Function {
             }
             Term::None | Term::Trap(_) | Term::Unreachable => {}
         }
+    }
+    pub fn makes_wide(&self, b: Block) -> bool {
+        let is_wide = |v: Value| self.values[v].ty.bytes() > 16;
+        let b = &self.blocks[b];
+        b.params.iter().any(|v| is_wide(*v))
+            || b.insts.iter().map(|i| &self.insts[*i]).any(|i| {
+                matches!(i.op, Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..) | Inst::MemEq(..) | Inst::MemCmp(..) | Inst::SwitchStack { .. }) || i.results().any(is_wide)
+            })
+    }
+    fn calls_wide(&self, m: &Module, b: Block) -> bool {
+        let is_own = |c: Callee| m.callee_sig(c).conv.is_own();
+        let b = &self.blocks[b];
+        matches!(b.term, Term::Invoke { callee, .. } | Term::TailCall(callee, _) if is_own(callee))
+            || b.insts.iter().any(|i| matches!(self.insts[*i].op, Inst::Call(c, _) if is_own(c)))
+    }
+    pub fn may_leave_wide(&self, m: &Module, also: &[Block]) -> BitSet {
+        let mut wide = BitSet::new(self.blocks.len());
+        let mut left: Vec<Block> = self.blocks.ids().filter(|b| self.makes_wide(*b) || self.calls_wide(m, *b)).chain(also.iter().copied()).collect();
+        for b in &left {
+            wide.insert(b.0 as usize);
+        }
+        while let Some(b) = left.pop() {
+            self.successors(b, |t| {
+                if wide.insert(t.block.0 as usize) {
+                    left.push(t.block);
+                }
+            });
+        }
+        wide
     }
     pub fn successors(&self, b: Block, mut f: impl FnMut(Target)) {
         match self.blocks[b].term {

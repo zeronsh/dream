@@ -65,7 +65,7 @@ pub struct Emitter<'a, M: Machine> {
     asked: BitSet,
     tails: Vec<Tail>,
     apart: bool,
-    returns: Vec<(u8, Label)>,
+    returns: Vec<((u8, i32), Label)>,
 }
 
 pub trait Emit<M: Machine> {
@@ -334,13 +334,13 @@ where
                     self.asm.before_apart();
                 }
                 if ins.op == M::Op::RET && node.freq <= RARE && self.apart && self.framed && self.frame.size > 0 {
-                    if let Some((_, first)) = self.returns.iter().find(|r| r.0 == ins.sub) {
+                    if let Some((_, first)) = self.returns.iter().find(|r| r.0 == (ins.sub, ins.imm)) {
                         self.asm.jump(*first);
                         break;
                     }
                     let first = self.asm.label();
                     self.asm.bind(first);
-                    self.returns.push((ins.sub, first));
+                    self.returns.push(((ins.sub, ins.imm), first));
                 }
                 self.inst(ins);
                 if last {

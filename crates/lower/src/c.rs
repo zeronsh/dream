@@ -5,7 +5,7 @@ use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{Diag, FxHashSet, Symbol};
 use dream_ir::foreign::{Agreement, Piece as Word, Refusal, Shape, Way, agree};
-use dream_ir::{BinOp, Callee, CastOp, Cc, Conv, Global, Hint, Inst, Mem, Param, Sig, Sym, Type, Value};
+use dream_ir::{BinOp, Callee, CastOp, Cc, Conv, Global, Hint, Inst, Mem, Order, Param, Sig, Sym, Type, Value};
 use dream_obj::{Arch, CELLS_OF_JAVA, Form, Os, OWN_VARIABLES, OwnPlace, SELECTORS, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START, Target};
 use dream_thir::order;
 use dream_thir::*;
@@ -16,6 +16,7 @@ const EACH_IN_ENV: u64 = 64;
 const CURRENT_WORD: i32 = 3;
 const STACK_WORD: i32 = 17;
 const AREA_WORD: i32 = 235;
+const BEGUN: &str = "c.begun";
 
 const GIVEN_UP: i64 = -1;
 const ENTERED: usize = 7;
@@ -500,6 +501,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let given: Vec<Value> = (0..a.sig.params.len()).map(|i| self.b.param(i)).collect();
         if !self.cx.opts.target.is_wasm() {
+            if self.cx.p.is_called_by_the_system(key.def) && self.cx.p.is_std(key.def) {
+                self.returns_unless_begun();
+            }
             self.find_thread(key, &given, &a.sig.rets);
         }
         let kept = matches!(a.result, Way::Address).then(|| given[0]);
@@ -921,6 +925,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let sig = kept(Sig { conv: conv_of(self.cx.opts.target), params, ..Sig::default() });
         self.call_c_here(None, Symbol::intern("give@dream"), sig, &[at, len, kind]);
     }
+    fn place_of_begun(&mut self) -> Value {
+        let begun = self.cx.global(Global { name: BEGUN.into(), data: vec![0; 8], align_log2: 3, writable: true, ..Global::default() });
+        self.b.ins(Inst::GlobalAddr(begun, 0))
+    }
+    fn returns_unless_begun(&mut self) {
+        let place = self.place_of_begun();
+        let begun = self.b.ins(Inst::AtomicLoad(Type::I64, place, Order::Acquire));
+        let none = self.b.i64(0);
+        let has_begun = self.b.cmp(Cc::Ne, begun, none);
+        let (goes_on, returns) = (self.b.join(0), self.b.join(0));
+        self.b.branch(has_begun, goes_on, returns, Hint::None);
+        self.b.seal(returns);
+        self.b.ret(&[]);
+        self.b.seal(goes_on);
+    }
     fn find_thread(&mut self, key: InstKey, given: &[Value], rets: &[Type]) {
         let (known, unknown) = (self.b.join(0), self.b.join(0));
         self.b.set_cold(unknown);
@@ -952,6 +971,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.sigs.push(sig);
         let again = Callee::Indirect(again, dream_ir::SigId(self.sigs.len() as u32 - 1));
         let (unit, truth) = (self.lay(Ty::UNIT), self.lay(Ty::BOOL));
+        if self.cx.opts.target.os.has_elf_programs() {
+            let (begun, one) = (self.place_of_begun(), self.b.i64(1));
+            self.b.emit(Inst::AtomicStore(one, begun, Order::Release));
+        }
         let for_this_call = self.b.iconst(Type::B1, for_this_call as i64);
         let for_this_call = Operand { place: Place::Val(Vals::of(&[for_this_call])), lay: truth, mode: Mode::Read };
         let is_short = self.call_def(if self.cx.rescues() { self.cx.lang.host_attach } else { self.cx.lang.attach }, &[], vec![for_this_call], truth, None, 0);

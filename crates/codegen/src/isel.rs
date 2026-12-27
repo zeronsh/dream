@@ -106,6 +106,7 @@ pub struct Isel<'a, M: Machine> {
     pub masks: BitSet,
     pub unclean: BitSet,
     pub wide: bool,
+    wide_behind: BitSet,
     pub chunk: u32,
     pub uses: Vec<u32>,
     local_use: Vec<u32>,
@@ -161,6 +162,21 @@ fn upper_halves(f: &Function) -> UpperHalves {
     }
 }
 
+fn wide_behind(m: &Module, f: &Function, cfg: &Cfg, loops: &Loops) -> BitSet {
+    if f.sig.conv.is_own() {
+        return BitSet::new(0);
+    }
+    let mut before = vec![];
+    for b in f.blocks.ids().filter(|b| loops.of[*b].is_some() && f.makes_wide(*b)) {
+        let mut l = loops.of[b];
+        while l.is_some() {
+            before.extend(cfg.preds[loops.loops[l].header].iter().filter(|p| !loops.contains(l, **p)));
+            l = loops.loops[l].parent;
+        }
+    }
+    f.may_leave_wide(m, &before)
+}
+
 pub fn select<M: Machine>(m: &Module, whole: &Function, f: &Function, given: &[u8], way: u8, cx: &Ctx) -> MFunc<M>
 where
     for<'a> Isel<'a, M>: Select<M>,
@@ -183,6 +199,7 @@ where
         unclean: if wide { Isel::<M>::unclean_masks(f, &masks) } else { BitSet::new(0) },
         masks,
         wide,
+        wide_behind: wide_behind(m, f, &cfg, &loops),
         chunk: M::part_of(way),
         uses: vec![0; nv],
         local_use: vec![0; nv],
@@ -1252,6 +1269,9 @@ where
         self.out.succs.extend([st, se])
     }
 
+    fn returns_narrow(&self) -> bool {
+        !self.wide_behind.contains(self.cur.0 as usize)
+    }
     fn ret(&mut self, l: List<Value>, mode: u8) {
         let f = self.f;
         let vals = &f.vals[l];
@@ -1268,7 +1288,7 @@ where
             let flag = self.int((mode == 2) as i64);
             uses.push(Opnd::fixed(flag, r));
         }
-        self.push(MInst { sub: mode, ..MInst::new(M::Op::RET, 8) }, &[], &uses);
+        self.push(MInst { sub: mode, imm: self.returns_narrow() as i32, ..MInst::new(M::Op::RET, 8) }, &[], &uses);
     }
 
     fn callee_sig(&self, callee: Callee) -> Cow<'a, Sig> {
@@ -1402,7 +1422,7 @@ where
             }
             self.call(callee, args, &defs);
             let mode = if self.out.fallible { 3 } else { 0 };
-            self.push(MInst { sub: mode, ..MInst::new(M::Op::RET, 8) }, &[], &defs);
+            self.push(MInst { sub: mode, imm: self.returns_narrow() as i32, ..MInst::new(M::Op::RET, 8) }, &[], &defs);
             return;
         }
         let (mut uses, mut i, ind, stack, size) = self.call_uses(callee, args);

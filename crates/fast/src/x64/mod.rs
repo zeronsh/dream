@@ -747,7 +747,8 @@ impl Control<X64> for Compiler64<'_> {
         }
     }
     fn before_return(&mut self) {
-        if !self.f.sig.conv.is_own() && self.f.sig.rets.iter().all(|t| t.bytes() <= 16) {
+        let is_wide = self.wide_behind.contains(self.order[self.cur as usize].0 as usize);
+        if is_wide && self.f.sig.rets.iter().all(|t| t.bytes() <= 16) {
             self.a.vzeroupper();
         }
         if self.is_called_by_windows() {
