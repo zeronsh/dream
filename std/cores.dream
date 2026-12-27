@@ -4386,14 +4386,16 @@ fn stand_in_model(m: Model, w: ptr<Worker>, task: usize) {
     stand_at(w)
     thread_ptr().add(LOOP_WORD).store(m.floor.address())
     thread_ptr().add(CURRENT_WORD).store(task)
+    if on_libc() { thread_ptr().add(STACK_WORD).store(task) }
 }
 
 test "all orders of a task that is called out of a line and leaves its place there" {
     orders.every_order(|| {
         let m = model(2, 2)
-        let words = [WORKER_WORD, LOOP_WORD, CURRENT_WORD]
-        var before = [0usize; 3]
-        for i in 0..3 { before[i] = thread_ptr().add(words[i]).load() }
+        let words = [WORKER_WORD, LOOP_WORD, CURRENT_WORD, STACK_WORD]
+        let kept = if on_libc() { 4 } else { 3 }
+        var before = [0usize; 4]
+        for i in 0..kept { before[i] = thread_ptr().add(words[i]).load() }
         stand_in_model(m, m.worker(0), m.task(0))
         var ends = [0usize; 2]
         let line = addr_of_mut(mut ends).cast<Line>()
@@ -4408,7 +4410,7 @@ test "all orders of a task that is called out of a line and leaves its place the
             while !is_called(at) { sys.give_way() }
             at.store(waiting_here())
         })
-        for i in 0..3 { thread_ptr().add(words[i]).store(before[i]) }
+        for i in 0..kept { thread_ptr().add(words[i]).store(before[i]) }
         m.close(2)
     })
 }
@@ -4439,15 +4441,16 @@ test "all orders of a task that begins while its group is cancelled" {
         addr_of(f.place().hoard).cast<usize>().add(kind_of_record(0)).store(m.task(0))
         var party = Party { owner: m.task(1) }
         let p = place_until_called(mut party)
-        let words = [WORKER_WORD, LOOP_WORD, CURRENT_WORD]
-        var before = [0usize; 3]
-        for i in 0..3 { before[i] = thread_ptr().add(words[i]).load() }
+        let words = [WORKER_WORD, LOOP_WORD, CURRENT_WORD, STACK_WORD]
+        let kept = if on_libc() { 4 } else { 3 }
+        var before = [0usize; 4]
+        for i in 0..kept { before[i] = thread_ptr().add(words[i]).load() }
         threads(|t| {
             t.start(|| cancel_party(p))
             stand_in_model(m, m.worker(0), m.task(1))
             begin(p, 0, 0, 0, 0, 0, 0, 0, 0)
         })
-        for i in 0..3 { thread_ptr().add(words[i]).store(before[i]) }
+        for i in 0..kept { thread_ptr().add(words[i]).store(before[i]) }
         expect atomic_load(addr_of(fiber_at(m.task(0)).place().cut)) == 0
         m.close(2)
     })
