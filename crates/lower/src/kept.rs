@@ -124,7 +124,9 @@ fn with_summaries(shared: &mut Arc<Shared>, p: &Program, bodies: &dyn crate::Bod
     let known = &shared.noticed;
     let noticed = |d: DefId| known.of(d).map_or_else(|| Arc::new(dream_borrow::Borrow::with(p, bodies).noticed(d)), |(n, _)| n.clone());
     for (summaries, target) in [(&mut shared.infos, target), (&mut shared.infos_while_compiling, Target::for_comptime(target.is_narrow()))] {
-        let asking: Vec<Read> = summaries.iter().filter(|(_, x)| x.only_lent.is_some() || asked.iter().any(|d| x.asked.contains(d))).map(|x| Read::body(DefId(x.0 as u32))).filter(|r| !changed.contains(r)).collect();
+        let by_hand = if asked.is_empty() { vec![] } else { summaries.iter().filter(|(_, x)| asked.iter().any(|d| x.asked.contains(d))).map(|x| DefId(x.0 as u32)).collect() };
+        let checked_again = known.functions().filter(|d| !by_hand.contains(d) && summaries.get(d.0 as usize).is_some_and(|x| x.only_lent.is_some()));
+        let asking: Vec<Read> = checked_again.chain(by_hand.iter().copied()).map(Read::body).filter(|r| !changed.contains(r)).collect();
         let work: Vec<(&Read, DefId)> = changed.iter().chain(&asking).filter_map(|r| if let What::Body(d) = r.what() { summaries.get(d.0 as usize).map(|_| (r, d)) } else { None }).collect();
         let news = par_map(work.len(), 8, |i| crate::scan::scan(p, bodies, &hands, &|| noticed(work[i].1), lang, target, false, work[i].1));
         for ((r, d), new) in work.into_iter().zip(news) {

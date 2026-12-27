@@ -1178,6 +1178,30 @@ fn builds_after_edits_that_only_far_code_feels_equal_clean_builds() {
     campaign("edits-far", 24, 20, &[MODES[0], MODES[1], MODES[2], EDITOR], edit_far, |_| start.clone());
 }
 
+#[test]
+fn a_text_that_a_callee_hands_on_since_an_edit_stays_in_callers_that_were_not_edited() {
+    const HANDS_ON: [&str; 2] = ["str from () {\n    to.take(x)\n    \"none\"\n", "str from x {\n    to.take(x)\n    x\n"];
+    let start: Sources = [
+        ("shown.dream", format!("pub trait Takes {{ fn take(mut self, text: str) }}\n\npub fn put<D: Takes>(x: str, mut to: D) -> {}}}\n", HANDS_ON[0])),
+        ("main.dream", "use shown.{Takes, put}\nuse std.alloc.Heap\n\nstruct Page { seen: usize = 0 }\nimpl Takes for Page { fn take(mut self, text: str) { self.seen += text.len } }\n\nfn sum<D: Takes>(mut to: D, n: u32) -> u32\n    needs Alloc\n{\n    var sum = n\n    for b in put(\"number {n}\", mut to).bytes() { sum = sum *% 31 +% b as u32 }\n    sum\n}\n\nfn main() needs Out {\n    provide Alloc = Heap {}\n    var page = Page {}\n    var all = 0u32\n    for n in 0..9 { all = all *% 7 +% sum(mut page, n) }\n    Out.println(\"{all} {page.seen}\")\n}\n".into()),
+    ]
+    .map(|(file, text)| (file.to_string(), text))
+    .into();
+    let mut now = start;
+    let dir = fresh("edits-lent");
+    for (how, step) in [["build", "--debug"], ["build", "--release"]].iter().flat_map(|how| (0..3).map(move |step| (how, step))) {
+        now[0].1 = turned(&now[0].1, (HANDS_ON[0], HANDS_ON[1]));
+        save(&dir, &now);
+        let reused = build_with(command(&COMPILER, &dir, &[]), &dir, how, "--cache=store", "program");
+        let clean = build(&dir, how, "--no-cache", "clean");
+        assert!(clean.code == Some(0), "{}", clean.describe());
+        assert!(reused == clean, "{how:?}, step {step}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+        assert!(reused.quick || step == 0, "{how:?}, step {step}");
+        wait_for_new_states(&dir);
+    }
+    remove(&dir);
+}
+
 const OF_HANDLERS: [(&str, &str, &str); 27] = [
     ("shapes.dream", "    fn width(self) -> u32\n", "    fn width(self) -> u32\n    fn depth(self) -> u32 { self.width() +% 1 }\n"),
     ("shapes.dream", "    for d in of { if d.width()", "    for d in of { if d.name().len < 9 && d.width()"),
