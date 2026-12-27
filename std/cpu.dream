@@ -1,7 +1,7 @@
 @trusted
 
 use std.intrinsics.{
-    call_addr, cpu_features, crc32c_word as instruction_of_crc32c, for_size, on_riscv,
+    call_addr, cpu_features, crc32c_word as instruction_of_crc32c, for_debug, for_size, on_riscv,
     on_x64, thread_ptr
 }
 pub use std.intrinsics.{before_avx, likely, on_arm, pause, unlikely}
@@ -114,6 +114,14 @@ fn is_newer(known: u64) -> bool
 pub fn has_newer_cpu() -> bool
     ensures result implies on_newer_cpu()
 {
+    (!for_size() || for_debug()) && is_newer(known())
+}
+
+@internal
+@inline
+pub fn takes_newer_cpu() -> bool
+    ensures result implies on_newer_cpu()
+{
     !for_size() && is_newer(known())
 }
 
@@ -122,7 +130,7 @@ pub fn has_wide_aes() -> bool
     ensures result implies on_newer_cpu() && on_cpu_with(AES_IN_VECTORS)
     ensures result implies on_cpu_with(AES) && on_cpu_with(CARRYLESS)
 {
-    has_newer_cpu() && all(AES_IN_VECTORS) && all(AES) && all(CARRYLESS)
+    takes_newer_cpu() && all(AES_IN_VECTORS) && all(AES) && all(CARRYLESS)
 }
 
 const WORTH_ASKING: usize = 16384
@@ -134,9 +142,17 @@ pub fn has_newer_cpu_for(bytes: usize) -> bool
     (bytes >= WORTH_ASKING || cpu_features() != 0) && has_newer_cpu()
 }
 
+@internal
+@inline
+pub fn takes_newer_cpu_for(bytes: usize) -> bool
+    ensures result implies on_newer_cpu()
+{
+    (bytes >= WORTH_ASKING || cpu_features() != 0) && takes_newer_cpu()
+}
+
 @inline
 pub fn is_known_newer_cpu() -> bool
     ensures result implies on_newer_cpu()
 {
-    is_newer(cpu_features())
+    !for_size() && is_newer(cpu_features())
 }

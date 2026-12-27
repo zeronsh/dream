@@ -1,5 +1,5 @@
 use std.alloc.Alloc
-use std.cpu.{has_newer_cpu_for, on_newer_cpu}
+use std.cpu.{on_newer_cpu, takes_newer_cpu_for}
 use std.float.{eight_values, rounded_double}
 use std.fmt.{digit_count, eight_places}
 use std.intrinsics.{
@@ -458,7 +458,7 @@ pub fn read_as_tree(mut index: Index) { index.for_tree = true }
 
 @only_with(read_as_tree)
 fn fill_for_tree(mut index: Index, b: [u8]) {
-    if has_newer_cpu_for(b.len) { index.fill_tree_wide(b) } else { index.fill_by<32, 4, 1>(b) }
+    if takes_newer_cpu_for(b.len) { index.fill_tree_wide(b) } else { index.fill_by<32, 4, 1>(b) }
 }
 
 impl Index {
@@ -466,7 +466,7 @@ impl Index {
     pub fn fill(mut self, b: [u8]) {
         if self.for_tree {
             fill_for_tree(mut self, b)
-        } else if has_newer_cpu_for(b.len) {
+        } else if takes_newer_cpu_for(b.len) {
             self.fill_wide(b)
         } else {
             self.fill_by<32, 4, 0>(b)

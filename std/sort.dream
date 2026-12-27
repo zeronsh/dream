@@ -1,10 +1,10 @@
 use std.intrinsics.{
-    align_of, for_size, int_to_ptr, is_copy, likely, mut_slice_from_raw, on_arm, on_wasm, on_x64,
-    order_number, order_text, orders_by_number, orders_by_text, orders_floats, orders_numbers,
-    prefetch, simd_add, simd_and, simd_cast, simd_eq, simd_extract, simd_gt, simd_join, simd_load,
-    simd_low, simd_lt, simd_max, simd_min, simd_permute, simd_pick, simd_reinterpret, simd_select,
-    simd_splat, simd_steps, simd_store, simd_xor, size_of, slice_from_raw, slice_ptr, thread_ptr,
-    unlikely
+    align_of, for_debug, for_size, int_to_ptr, is_copy, likely, mut_slice_from_raw, on_arm, on_wasm,
+    on_x64, order_number, order_text, orders_by_number, orders_by_text, orders_floats,
+    orders_numbers, prefetch, simd_add, simd_and, simd_cast, simd_eq, simd_extract, simd_gt,
+    simd_join, simd_load, simd_low, simd_lt, simd_max, simd_min, simd_permute, simd_pick,
+    simd_reinterpret, simd_select, simd_splat, simd_steps, simd_store, simd_xor, size_of,
+    slice_from_raw, slice_ptr, thread_ptr, unlikely
 }
 use std.memory.{aligned, inside, lent, mine, ready, room}
 use std.option.Option
@@ -38,6 +38,9 @@ const MIDDLE_WORD: usize = 12
 const END_WORD: usize = 2
 
 const LONG_LANES: usize = 128
+
+@inline
+fn is_short() -> bool { for_size() && !for_debug() }
 
 @inline
 fn tiny<T>() -> usize { if size_of<T>() > 32 { TINY_WIDE } else { TINY } }
@@ -281,10 +284,10 @@ fn sort_part<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
     requires lent(p, n)
 {
     var done = 1usize
-    if n >= 13 && !for_size() {
+    if n >= 13 && !is_short() {
         sort_thirteen(p, less)
         done = 13
-    } else if n >= 9 && !for_size() {
+    } else if n >= 9 && !is_short() {
         sort_nine(p, less)
         done = 9
     }
@@ -295,7 +298,7 @@ fn sort_few_copied<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, less: fn(T
     requires lent(p, n)
     requires room(space, n)
 {
-    if n < 18 || for_size() {
+    if n < 18 || is_short() {
         sort_part(p, n, less)
         return
     }
@@ -331,7 +334,7 @@ fn sort_few<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, less: fn(T, T) ->
     requires lent(p, n)
     requires room(space, n + SPARE)
 {
-    if n < 8 || size_of<T>() > 32 || for_size() {
+    if n < 8 || size_of<T>() > 32 || is_short() {
         insert_tail(p, 1, n, less)
         return
     }
@@ -555,7 +558,7 @@ fn next_run<T, Q: Quick>(
     ensures result <= n
     ensures n > 0 implies result > 0
 {
-    if for_size() {
+    if is_short() {
         let piece = if n < few<T>() { n } else { few<T>() }
         insert_tail(p, 1, piece, less)
         return piece
@@ -1164,7 +1167,7 @@ fn sort_with<T, Q: Quick>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n <= tiny<T>() && is_copy<T>() && !for_size() {
+    if n <= tiny<T>() && is_copy<T>() && !is_short() {
         insert_tail(p, 1, n, less)
         return
     }
@@ -1172,7 +1175,7 @@ fn sort_with<T, Q: Quick>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
     let space = borrow_space(most)
     defer { space.end() }
     let free = space.at
-    if n <= few<T>() && !for_size() {
+    if n <= few<T>() && !is_short() {
         sort_few(p, n, free, less)
     } else {
         merge_runs<T, Q>(p, n, free, most, depth_for(n), less)
@@ -1183,14 +1186,14 @@ fn sort_unstable_with<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n <= tiny<T>() && is_copy<T>() && !for_size() {
+    if n <= tiny<T>() && is_copy<T>() && !is_short() {
         insert_tail(p, 1, n, less)
         return
     }
     let space = borrow_space(few<T>())
     defer { space.end() }
     let free = space.at
-    if for_size() {
+    if is_short() {
         heap_sort(p, n, less)
     } else if n <= few<T>() {
         sort_few(p, n, free, less)
@@ -1216,7 +1219,7 @@ fn runs_up_to<T>(p: ptr<Held<T>>, n: usize, most: usize, less: fn(T, T) -> bool)
 fn most_in_lanes<T>() -> usize { if size_of<T>() == 8 { 64 } else { LONG_LANES } }
 
 @inline
-fn has_lanes() -> bool { !for_size() && (on_x64() || on_arm()) }
+fn has_lanes() -> bool { !is_short() && (on_x64() || on_arm()) }
 
 fn sort_short_numbers<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     requires n <= isize.MAX as usize
@@ -1323,7 +1326,7 @@ fn sort_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
         if n >= u32.MAX as usize {
             return sort_in_shares(p, n, u32.MAX as usize, depth_for(n), order)
         }
-    } else if n < RADIX_SMALLEST || n >= u32.MAX as usize || for_size() {
+    } else if n < RADIX_SMALLEST || n >= u32.MAX as usize || is_short() {
         return sort_unstable_with(p, n, |a, b| order_number(a, order) < order_number(b, order))
     }
     if is_far_from_order(p, n, order) {
@@ -1340,7 +1343,7 @@ fn sort_by_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n < RADIX_SMALLEST_STABLE && !shares_copies() || n >= u32.MAX as usize || for_size() {
+    if n < RADIX_SMALLEST_STABLE && !shares_copies() || n >= u32.MAX as usize || is_short() {
         sort_with<T, Stable>(p, n, |a, b| order_number(a, order) < order_number(b, order))
     } else if shares_copies() {
         sort_by_places(p, n, order)
@@ -1718,7 +1721,7 @@ fn sort_texts<T, F>(p: ptr<Held<T>>, n: usize, order: F)
 {
     let less = |a: T, b: T| order_text(a, order) < order_text(b, order)
     if n <= TINY { return sort_tiny(p, n, less) }
-    if for_size() { return sort_long_texts(p, n, less) }
+    if is_short() { return sort_long_texts(p, n, less) }
     if runs_up_to(p, n, 1, less) <= 1 { return }
     if n < u32.MAX as usize && sort_beside(p, n, order) { return }
     sort_long_texts(p, n, less)
@@ -1731,7 +1734,7 @@ fn sort_whole_texts<T: Ord>(p: ptr<Held<T>>, n: usize)
     if size_of<T>() != 16 && size_of<T>() != 24 { return sort_texts(p, n, |a: T, b: T| a.cmp(b)) }
     let less = |a: T, b: T| a < b
     if n <= TINY { return sort_tiny(p, n, less) }
-    if for_size() { return sort_long_texts(p, n, less) }
+    if is_short() { return sort_long_texts(p, n, less) }
     if runs_up_to(p, n, 1, less) <= 1 { return }
     if n < u32.MAX as usize &&
         (sort_in_place<T, ()>(p, n) || sort_in_place<T, Option<ptr<u8>>>(p, n))
@@ -2074,7 +2077,7 @@ fn sort_slice<T, F>(mut xs: [T], order: F) {
 }
 
 @inline
-fn shares_copies() -> bool { on_wasm() && !for_size() }
+fn shares_copies() -> bool { on_wasm() && !is_short() }
 
 @noinline
 fn sort_keys<K: Ord>(p: ptr<Held<K>>, n: usize)

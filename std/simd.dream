@@ -1,4 +1,4 @@
-use std.cpu.{has_newer_cpu, likely}
+use std.cpu.{likely, takes_newer_cpu}
 use std.fmt.{Debug, Fmt}
 use std.intrinsics.{
     ctz, for_size, popcnt, ptr_cast, prim_abs, prim_ceil, prim_floor, prim_round, prim_sqrt,
@@ -790,7 +790,7 @@ fn check_by_numbers<T: Int, I: Int, const N: usize>(mut state: u64) {
         }
         let (x, y, from) = (Simd<T, N>.load(a), Simd<T, N>.load(b), Simd<I, N>.load(at))
         var found = (x.permute(from), x.pick(y, from))
-        if round % 2 == 1 && has_newer_cpu() { found = by_numbers_wide(x, y, from) }
+        if round % 2 == 1 && takes_newer_cpu() { found = by_numbers_wide(x, y, from) }
         for i in 0..N {
             let k = at[i].widen() as usize
             let one = if k < N { a[k] } else { T.wrap_from(0) }

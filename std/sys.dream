@@ -1,6 +1,6 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, foreign, in_library,
-    int_to_ptr, on_android, on_arm, on_bare, on_bsd, on_freebsd, on_ios, on_libc, on_macos,
+    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, for_size, foreign,
+    in_library, int_to_ptr, on_android, on_arm, on_bare, on_bsd, on_freebsd, on_ios, on_libc, on_macos,
     on_riscv, on_wasm, on_web, on_windows, on_x64, own_place, ptr_set, publish, size_of, slice_ptr,
     switch_stack, syscall, thread_ptr
 }
@@ -997,18 +997,21 @@ pub fn wipe(p: ptr<u8>, bytes: usize, from: usize, renewed: usize) -> usize
         return bytes
     }
     let first = at -% p.address()
-    wipe_run(p, bytes, 0, first, true)
-    wipe_run(p, bytes, first +% whole, bytes, true)
+    if for_size() {
+        wipe_run(p, bytes, 0, first, true)
+        wipe_run(p, bytes, first, first +% whole, false)
+        wipe_run(p, bytes, first +% whole, bytes, true)
+        return 0
+    }
     let page = page_bytes()
     let count = whole / page
     let new = from / page
     let old = min((from + renewed) / page, count)
-    if new == 0 && old == count {
-        wipe_run(p, bytes, first, first +% whole, false)
-        return 0
-    }
+    let asks = new > 0 || old < count
     if on_bsd() {
-        let used = bytes_in_use(at, whole)
+        let used = if asks { bytes_in_use(at, whole) } else { 0 }
+        wipe_run(p, bytes, 0, first, true)
+        wipe_run(p, bytes, first +% whole, bytes, true)
         if used < whole / 4 {
             wipe_run(p, bytes, first, first +% whole, false)
         } else {
@@ -1020,22 +1023,24 @@ pub fn wipe(p: ptr<u8>, bytes: usize, from: usize, renewed: usize) -> usize
         return used
     }
     var pages = [0u8; PAGES_AT_ONCE]
-    var (sum, done, start, was_used) = (0usize, 0usize, 0usize, true)
-    while done < count {
-        let now = min(count - done, PAGES_AT_ONCE)
-        let is_known = pages_in_use(at + done * page, now, mut pages)
-        for i in 0..now {
-            let is_there = !is_known || pages[i] & 1 != 0
-            if is_there { sum += page }
-            let is_used = is_there && (done + i < new || done + i >= old)
-            if is_used == was_used { continue }
-            wipe_run(p, bytes, first +% start *% page, first +% (done + i) *% page, was_used)
-            start = done + i
-            was_used = is_used
+    var (sum, start, was_used, is_known) = (0usize, 0usize, true, false)
+    for i in 0..=count {
+        var is_used = i == count
+        if asks && i < count {
+            let k = i % PAGES_AT_ONCE
+            if k == 0 { is_known = pages_in_use(at +% i *% page, min(count - i, PAGES_AT_ONCE), mut pages) }
+            if !is_known || pages[k] & 1 != 0 {
+                sum +%= page
+                is_used = i < new || i >= old
+            }
         }
-        done += now
+        if is_used == was_used { continue }
+        let end = first +% i *% page
+        wipe_run(p, bytes, start, end, was_used)
+        start = end
+        was_used = is_used
     }
-    wipe_run(p, bytes, first +% start *% page, first +% whole, was_used)
+    wipe_run(p, bytes, start, bytes, true)
     sum
 }
 

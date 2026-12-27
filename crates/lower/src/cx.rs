@@ -54,6 +54,7 @@ pub struct Opts {
     pub without_program: bool,
     pub exports_of_std: bool,
     pub before_avx: bool,
+    pub for_debug: bool,
     pub heap: OwnHeap,
     pub only_uses: bool,
     pub splices_small: bool,
@@ -67,7 +68,7 @@ pub enum OwnHeap {
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false, heap: OwnHeap::Never, only_uses: false, splices_small: true }
+        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false, for_debug: false, heap: OwnHeap::Never, only_uses: false, splices_small: true }
     }
 }
 
@@ -370,7 +371,14 @@ impl Roles {
 
 impl<'a> Cx<'a> {
     pub fn settled(&self, of: DefId, body: &Body, e: ExprId, deeper: u32) -> Option<bool> {
-        let of_system = |op: Intrinsic| crate::expr::on_target(op, self.target_of(of), self.opts.card).inspect(|_| self.asks_for_the_target(of));
+        let of_system = |op: Intrinsic| {
+            let is = match op {
+                Intrinsic::ForSize => self.opts.for_debug.then_some(true),
+                Intrinsic::ForDebug => Some(self.opts.for_debug),
+                _ => crate::expr::on_target(op, self.target_of(of), self.opts.card),
+            };
+            is.inspect(|_| self.asks_for_the_target(of))
+        };
         let only_look = |def: DefId, args: &[Arg]| args.is_empty() || self.p.is_std(def) && args.iter().all(|a| a.mode == Mode::Read && matches!(body.exprs[a.value].kind, ExprKind::Local(_)));
         match body.exprs[e].kind {
             ExprKind::Unary(UnOp::Not, _, a) => Some(!self.settled(of, body, a, deeper)?),

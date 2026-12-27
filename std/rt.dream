@@ -203,20 +203,20 @@ pub fn report(message: str) {
 @noinline
 pub fn out_of_memory(size: usize) -> never {
     let (first, last) = ("out of memory: cannot allocate ", " bytes")
-    var digits = [b'0'; 20]
-    var (left, at) = (size, digits.len)
-    while at > 0 && (left > 0 || at == digits.len) {
+    const ROOM: usize = 64
+    var all = [0u8; ROOM]
+    var at = ROOM - last.len
+    all[at..].copy_from(str_bytes(last))
+    var left = size
+    loop {
         at -= 1
-        digits[at] = b'0' + (left % 10) as u8
+        all[at] = b'0' + (left % 10) as u8
         left /= 10
+        if left == 0 || at <= first.len { break }
     }
-    var room: Space<u8, 80> = Space.new()
-    let start = room.start()
-    let count = digits.len - at
-    start.copy_from(slice_ptr(str_bytes(first)), first.len)
-    start.add(first.len).copy_from(slice_ptr(digits).add(at), count)
-    start.add(first.len + count).copy_from(slice_ptr(str_bytes(last)), last.len)
-    panic(str_from_bytes(room.filled(first.len + count + last.len)))
+    at -= first.len
+    all[at..at + first.len].copy_from(str_bytes(first))
+    panic(str_from_bytes(all[at..]))
 }
 
 fn write_err_after(first: str, text: str) {
@@ -446,10 +446,11 @@ pub fn args() -> [str] {
     let stack = entry_stack()
     let count = stack.load()
     let scratch = thread_ptr().add(1)
-    let list = int_to_ptr<str>((scratch.load() + 15) & ~15)
-    scratch.store(list.address() + count * 16)
-    thread_ptr().add(SCRATCH_START_WORD).store(list.address() + count * 16)
-    for i in 0..count { list.add(i).store(text_of_system(stack.add(i + 1).load())) }
+    let list = int_to_ptr<str>((scratch.load() +% 15) & ~15)
+    let end = list.address() +% count *% 16
+    scratch.store(end)
+    thread_ptr().add(SCRATCH_START_WORD).store(end)
+    for i in 0..count { list.add(i).store(whole_text(c_bytes(stack.add(i + 1).load()))) }
     slice_from_raw(list, count)
 }
 

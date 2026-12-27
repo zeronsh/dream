@@ -714,6 +714,9 @@ pub fn on_x64() -> bool
 @intrinsic("before_avx")
 pub fn before_avx() -> bool
 
+@intrinsic("for_debug")
+pub fn for_debug() -> bool
+
 @intrinsic("thread_ptr")
 pub fn thread_ptr() -> ptr<usize>
     ensures lasting(result, 256)

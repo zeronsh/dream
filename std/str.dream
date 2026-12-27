@@ -4,7 +4,7 @@ use std.cpu.is_known_newer_cpu
 use std.float.{digits, eight_digits, eight_values, leading_digits, more_digits}
 use std.hash.{Hash, Hasher}
 use std.intrinsics.{
-    for_size, on_wasm, ptr_cmp_bytes, ptr_eq_bytes, simd_load, simd_mask, simd_shr,
+    for_debug, for_size, on_wasm, ptr_cmp_bytes, ptr_eq_bytes, simd_load, simd_mask, simd_shr,
     simd_shuffle_bytes, slice_from_raw, slice_ptr, str_bytes, str_from_bytes
 }
 use std.memory.ready
@@ -885,8 +885,9 @@ pub fn parse_int<T: Int>(text: [u8]) -> Option<T> {
     let negative = text.len > 0 && text[0] == b'-'
     let start = (text.len > 0 && (text[0] == b'-' || text[0] == b'+')) as usize
     let n = text.len - start
-    if for_size() && n <= 19 {
+    if for_size() {
         if n == 0 { return None }
+        if n > 19 || !for_debug() { return long_int<T>(text, start, negative) }
         return fit_int<T>(digits_one_by_one(text[start..])?, negative)
     }
     if n < 4 {
@@ -1446,7 +1447,7 @@ fn first_mistake_by<const N: usize>(b: [u8]) -> usize
     if start < N && mistakes_at_start(pairs, b).lanes_ne(none).any() { return 0 }
     var i = max(start, N)
     var before: Simd<u8, N> = Simd.load(b[i - N..])
-    while b.len - i >= 2 * N
+    while !for_size() && b.len - i >= 2 * N
         invariant N <= i && i <= b.len
     {
         let (first, second): (Simd<u8, N>, Simd<u8, N>) = (Simd.load(b[i..]), Simd.load(b[i + N..]))

@@ -1,6 +1,6 @@
 use std.cpu.{
     AES_IN_VECTORS, CARRYLESS, CARRYLESS_PAIRS, CRC32C, SHA256, has_carryless, has_carryless_pairs,
-    has_crc32c, has_newer_cpu_for, has_sha256, has_wide_aes, on_cpu_with
+    has_crc32c, has_newer_cpu_for, has_sha256, has_wide_aes, on_cpu_with, takes_newer_cpu_for
 }
 use std.intrinsics.{
     bswap, carryless_high, carryless_high_pairs, carryless_high_wide, carryless_low,
@@ -454,7 +454,7 @@ pub fn adler32(data: [u8]) -> u32 {
         return b << 16 | a
     }
     var at = 0usize
-    if data.len >= 256 && has_newer_cpu_for(data.len) {
+    if data.len >= 256 && takes_newer_cpu_for(data.len) {
         at = add_rows_wide(mut a, mut b, data)
     }
     if data.len - at >= 64 { at += add_rows<16, 8>(mut a, mut b, data[at..]) }
@@ -1066,7 +1066,7 @@ fn write_whole_threes(data: [u8], mut out: [u8]) -> usize
 {
     if on_arm() { return write_letters_by_planes(data, mut out) }
     var at = 0usize
-    if has_newer_cpu_for(data.len) { at = write_letters_wide(data, mut out) }
+    if takes_newer_cpu_for(data.len) { at = write_letters_wide(data, mut out) }
     if data.len - at >= 28 { at += write_letters(data[at..], mut out[at / 3 * 4..]) }
     at
 }
@@ -1125,7 +1125,7 @@ fn read_whole_fours(text: [u8], mut out: [u8]) -> Option<usize>
         return if read_letters_by_planes(text[..start], mut out) { Some(start) } else { None }
     }
     var start = 0usize
-    if has_newer_cpu_for(text.len) { start = read_letters_wide(text, mut out) }
+    if takes_newer_cpu_for(text.len) { start = read_letters_wide(text, mut out) }
     if text.len - start > 32 { start += read_letters(text[start..], mut out[start / 4 * 3..]) }
     Some(start)
 }

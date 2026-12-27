@@ -1,8 +1,8 @@
 use std.aes.Aes
 use std.checksum.{from_hex, to_hex}
 use std.cpu.{
-    AES, AES_IN_VECTORS, CARRYLESS, has_aes, has_carryless, has_newer_cpu, has_wide_aes,
-    on_cpu_with, on_newer_cpu
+    AES, AES_IN_VECTORS, CARRYLESS, has_aes, has_carryless, has_wide_aes, on_cpu_with, on_newer_cpu,
+    takes_newer_cpu
 }
 use std.intrinsics.{
     aes_last_round, aes_last_round_wide, aes_round, aes_round_wide, black_box, bswap,
@@ -600,7 +600,7 @@ impl Sum {
     }
     fn add(mut self, data: [u8]) {
         var at = 0usize
-        if data.len >= WORTH_LANES && has_newer_cpu() {
+        if data.len >= WORTH_LANES && takes_newer_cpu() {
             at = data.len / ABREAST * ABREAST
             self.add_abreast(data[..at])
         }
@@ -876,7 +876,7 @@ impl Streamed {
     }
     fn run(self, nonce: [u8; 12], extra: [u8], mut data: [u8], seals: bool) -> [u8; 16] {
         let words = [nonce[..].read<u32>(0), nonce[..].read<u32>(4), nonce[..].read<u32>(8)]
-        if data.len >= WORTH_LANES && has_newer_cpu() {
+        if data.len >= WORTH_LANES && takes_newer_cpu() {
             var made = [0u8; WIDE_STREAM]
             blend_wide(self.key, words, 0, mut made)
             var sum = Sum.new(made[..32])
@@ -1114,7 +1114,7 @@ test "a long message is summed and blended the same in lanes and one by one" {
             let words = Streamed.new(key).key
             let count = random.next() as u32 | 0xffff_ff00
             var (wide, narrow) = (data.clone(), data.clone())
-            if has_newer_cpu() {
+            if takes_newer_cpu() {
                 let done = blend_wide(words, [1, 2, 3], count, mut wide)
                 expect done == len / WIDE_STREAM * WIDE_STREAM
                 var made = [0u8; 512]

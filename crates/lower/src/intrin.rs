@@ -643,7 +643,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.iconst(ty, NO_SUCH_CALL)
             }
             I::Syscall => {
-                let list = self.b.f.vals.extend(v.iter().copied());
+                let taken = self.b.f.as_iconst(v[0]).and_then(|n| self.cx.opts.target.arguments_of_system_call(n)).unwrap_or(v.len());
+                let list = self.b.f.vals.extend(v.iter().take(1 + taken).copied());
                 self.b.ins(Inst::Syscall(list))
             }
             I::IsAssociative => {
@@ -697,9 +698,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.cx.asks_for_the_target(self.frames[self.fr].def);
                 self.b.iconst(Type::B1, self.cx.opts.before_avx as i64)
             }
+            I::ForDebug => {
+                self.cx.asks_for_the_target(self.frames[self.fr].def);
+                self.b.iconst(Type::B1, self.cx.opts.for_debug as i64)
+            }
             I::ForSize => {
                 self.cx.asks_for_the_target(self.frames[self.fr].def);
-                self.told_at_the_end(dream_ir::FOR_SIZE, 0)
+                if self.cx.opts.for_debug {
+                    self.b.iconst(Type::B1, 1)
+                } else {
+                    self.told_at_the_end(dream_ir::FOR_SIZE, 0)
+                }
             }
             I::EnteredByC => {
                 self.cx.asks_for_the_target(self.frames[self.fr].def);

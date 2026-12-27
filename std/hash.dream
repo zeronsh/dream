@@ -1,4 +1,4 @@
-use std.cpu.{has_newer_cpu_for, on_newer_cpu}
+use std.cpu.{has_newer_cpu_for, on_newer_cpu, takes_newer_cpu_for}
 use std.intrinsics.{loose_cast, mul_wide, simd_load, simd_reinterpret, slice_ptr}
 use std.memory.ready
 use std.traits.Copy
@@ -243,7 +243,7 @@ impl Hasher {
             return
         }
         if n > LONG {
-            self.state = hash_of_long(data, start, has_newer_cpu_for(n))
+            self.state = hash_of_long(data, start, takes_newer_cpu_for(n))
             return
         }
         if n <= 16 {
