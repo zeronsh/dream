@@ -171,6 +171,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.tell_given_up(x);
             if o.mode == Mode::Move && i + 1 < args.len() {
                 self.hold_in_hand(x, o.place, o.lay);
+                self.hold_moved_closure(x, o.place, o.lay);
             } else if i + 1 < args.len() {
                 self.hold_closure_in_hand(x, o.place, &args[i + 1..]);
             }
@@ -794,7 +795,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let is_lent = self.cx.is_lent_an_alloc(def, args);
         let holds_iterators = info.names_iterators || args.iter().any(|t| t.has(flags::OPAQUE));
-        self.frames.push(Frame { is_lent, out_of_reach: None, holds_iterators, alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], closures_bound: FxHashMap::default(), closures_made: FxHashMap::default(), ends: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), mono_below: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), states, beyond: None, yields: None, given: None });
+        self.frames.push(Frame { is_lent, out_of_reach: None, holds_iterators, alive: FxHashMap::default(), parts: vec![], names: vec![], awaited: vec![], rests: vec![], closures_bound: FxHashMap::default(), closures_made: FxHashMap::default(), ends: vec![], visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), mono_below: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, facts: Default::default(), states, beyond: None, yields: None, given: None });
         self.frames.len() - 1
     }
 
@@ -1620,7 +1621,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let p = sd.map_or(Place::Val(v), Place::Mem);
             let ours = !p.is_refilled() && self.fails_with_ours(value, sl);
             self.ignores_errors = !ours && self.tells_all();
-            let r = self.match_arms(p, sl, arms, l, d, Mode::Move, !p.is_refilled(), ours);
+            let r = self.match_arms(p, sl, arms, l, d, Mode::Move, !p.is_refilled(), self.here_if(ours));
             self.deliver(end, r, l, d);
         }
         self.collect(end, d)

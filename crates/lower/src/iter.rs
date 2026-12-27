@@ -122,7 +122,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if c.lent.is_some() {
             self.name_a_place(c.pat, c.lent, true);
         }
-        self.beside(c.of, |s| s.drop_unbound(c.rest.is_some() || c.ours || c.of.is_some(), c.pat, item, l, &[]));
+        let ours = c.of.or(self.here_if(c.rest.is_some() || c.ours));
+        self.drop_unbound(ours, c.pat, item, l, &[]);
         self.claim_all(&self.body().expr_lists[c.invariants]);
         let unit = self.lay(Ty::UNIT);
         self.push_scope(Scope::Loop { frame: self.fr, id: c.id, brk, cont: Some(cont), dst: None, lay: unit });

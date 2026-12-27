@@ -72,6 +72,7 @@ pub struct Info {
     pub names_iterators: bool,
     pub raw: Option<crate::raw::Raw>,
     pub lasting: BitSet,
+    pub rests: BitSet,
     pub asked: Vec<DefId>,
     pub only_lent: Option<BitSet>,
     pub asks_for_texts: bool,
@@ -328,6 +329,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     if s.info.closure_alloc.iter().any(Option::is_some) && b.stmts.raw.iter().any(|x| matches!(x.kind, StmtKind::Provide { service, .. } if is_io(service))) {
         s.info.closure_alloc.iter_mut().flatten().for_each(|g| g.may_change_io = true);
     }
+    note_rests_of_lists(b, s.lang.vec, &mut s.info.rests);
     s.info.names_iterators = b.exprs.raw.iter().any(|x| x.ty.has(flags::OPAQUE | flags::ASSOC));
     let asks = crate::hands::is_ours(p, d) && !p.frees_by_hand(d) && !disposes(b);
     if asks {
@@ -378,6 +380,37 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     s.info.emptied_closures = crate::refill::emptied_closures(p, b);
     s.info.face = Face { passed_on: crate::parts::passed_on(p, b, d), ..s.info.seen_from_outside(b) };
     s.info
+}
+
+fn note_rests_of_lists(b: &Body, vec: DefId, rests: &mut BitSet) {
+    let is_list = |p: PatId| matches!(b.pats[p].ty.erase_views().kind(), TyKind::Adt(d, _) if d == vec);
+    let rest_of = |p: PatId| match b.pats[p].kind {
+        PatKind::Seq { rest, .. } if rest.is_some() && is_list(p) => match b.pats[rest].kind {
+            PatKind::Bind { local, sub: PatId::NONE } => Some(local),
+            _ => None,
+        },
+        _ => None,
+    };
+    if !b.pats.iter_enumerated().any(|(p, _)| rest_of(p).is_some()) {
+        return;
+    }
+    let mut note = |x: ExprId, mode: Mode, pat: PatId| {
+        if x.is_some() && mode != Mode::Mut && (mode == Mode::Move || root_local(b, x).is_none()) {
+            pat_nodes(b, pat, &mut |p| rest_of(p).into_iter().for_each(|l| _ = rests.insert(l.0 as usize)));
+        }
+    };
+    for x in &b.exprs.raw {
+        match x.kind {
+            ExprKind::Is(x, mode, pat) => note(x, mode, pat),
+            ExprKind::Match { scrut, mode, arms } => b.arms[arms].iter().for_each(|a| note(scrut, mode, a.pat)),
+            _ => {}
+        }
+    }
+    for s in &b.stmts.raw {
+        if let StmtKind::Let { pat, init, mode, .. } = s.kind {
+            note(init, mode, pat);
+        }
+    }
 }
 
 fn while_compiling(p: &Program) -> Vec<(Ty, Ty)> {

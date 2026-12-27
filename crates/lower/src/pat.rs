@@ -87,9 +87,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         matches!(self.body().pats[p].kind, PatKind::IterSeq { .. })
     }
 
-    pub fn match_arms(&mut self, p: Place, l: Lay, arms: dream_base::List<Arm>, rl: Lay, dst: Option<Addr>, mode: Mode, moved: bool, ours: bool) -> Place {
+    pub fn match_arms(&mut self, p: Place, l: Lay, arms: dream_base::List<Arm>, rl: Lay, dst: Option<Addr>, mode: Mode, moved: bool, ours: Option<u32>) -> Place {
         let body = self.body();
         let arms = &body.arms[arms];
+        arms.iter().for_each(|a| self.open_rests(a.pat, ours));
         let keeps_ways = std::mem::replace(&mut self.keeps_next_ways, false);
         let ignores_errors = std::mem::take(&mut self.ignores_errors);
         if let Some(most) = arms.iter().filter_map(|a| self.longest(a.pat)).max() {
@@ -231,7 +232,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         joins.into_iter().enumerate().filter_map(|(arm, j)| Some(Leaf { join: j?, choices: vec![], arm: arm as u32 })).collect()
     }
 
-    fn bind_shared(&mut self, pat: PatId, p: Place, l: Lay, moved: bool, ours: bool, leaves: &[&Leaf]) {
+    fn bind_shared(&mut self, pat: PatId, p: Place, l: Lay, moved: bool, ours: Option<u32>, leaves: &[&Leaf]) {
         let mut locals = vec![];
         self.pattern_locals(pat, &mut locals);
         if let Some(first) = leaves.first() {
@@ -323,10 +324,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 for (item, slot) in body.pat_lists[items].iter().zip(&g.0) {
                     self.b.seal(next);
                     next = self.b.join(0);
-                    self.test_pattern(*slot, g.1, *item, next, no, true, false);
+                    self.test_pattern(*slot, g.1, *item, next, no, true, None);
                 }
                 self.b.seal(next);
                 let ours = self.holds_parts(g.1);
+                let ours = self.here_if(ours);
                 for (item, slot) in body.pat_lists[items].iter().zip(&g.0) {
                     self.drop_unbound(ours, *item, *slot, g.1, &[]);
                 }
@@ -380,7 +382,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.collect(end, dst)
     }
 
-    pub fn test_pattern(&mut self, p: Place, l: Lay, pat: PatId, yes: JoinId, no: JoinId, moved: bool, ours: bool) {
+    pub fn test_pattern(&mut self, p: Place, l: Lay, pat: PatId, yes: JoinId, no: JoinId, moved: bool, ours: Option<u32>) {
         if self.b.dead() {
             return;
         }
@@ -393,7 +395,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.b.goto(no, &[]);
         }
         let p = self.settle(p, l);
-        let missed = if ours { self.b.join(0) } else { no };
+        let missed = if ours.is_some() { self.b.join(0) } else { no };
         let (leaves, _) = self.decide(p, l, &[pat], &[ExprId::NONE], Some(missed));
         match &leaves[..] {
             [] => {}
@@ -411,9 +413,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
         self.b.goto(yes, &[]);
-        if ours {
+        if ours.is_some() {
             self.b.seal(missed);
-            self.dispose_of_whole(p, l);
+            self.beside(ours, |s| s.dispose_of_whole(p, l));
             self.b.goto(no, &[]);
         }
     }
@@ -1226,10 +1228,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn let_iter_seq(&mut self, pat: PatId, init: ExprId, els: ExprId) -> Place {
+        self.open_rests(pat, self.here_if(true));
         let (yes, no) = (self.b.join(0), self.b.join(0));
         let l = self.lay_of(init);
         let src = self.eval(init, None);
-        self.test_pattern(src, l, pat, yes, no, true, false);
+        self.test_pattern(src, l, pat, yes, no, true, None);
         self.b.seal(no);
         self.effect(els);
         if !self.b.dead() {

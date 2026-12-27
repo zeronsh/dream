@@ -1,0 +1,164 @@
+use std.alloc.Heap
+
+enum Bad { Odd(u64) }
+struct Holder<F> { f: F, n: u64 }
+
+fn text(n: u64) -> String needs Alloc { "text {n} in a block" }
+fn risky(n: u64) -> u64 fails Bad {
+    if n % 2 == 1 { fail Odd(n) }
+    n
+}
+fn eats(move s: String) -> u64 { s.len as u64 }
+fn later<F: move fn(u64) -> u64>(move f: F, n: u64) -> u64 { f(n) }
+fn lately(move f: move fn(u64) -> u64, n: u64) -> u64 { f(n) }
+fn once(move f: once fn(u64) -> u64, n: u64) -> u64 { f(n) }
+fn both<F: move fn(u64) -> u64, G: move fn(u64) -> u64>(move f: F, move g: G, n: u64) -> u64 { f(n) + g(n) }
+
+fn handed_on(k: u64) -> u64 needs Alloc fails Bad {
+    let v = text(23)
+    later(move |n| n + v.len as u64, risky(k)?)
+}
+
+fn and_filled_again(k: u64) -> u64 needs Alloc fails Bad {
+    var v = text(23)
+    let r = later(move |n| n + v.len as u64, risky(k)?)
+    v = text(5)
+    r + v.len as u64
+}
+
+fn used_up(k: u64) -> u64 needs Alloc fails Bad {
+    let v = text(23)
+    once(move |n| n + eats(move v), risky(k)?)
+}
+
+fn two_of_them(k: u64) -> u64 needs Alloc fails Bad {
+    let v = text(23)
+    let w = text(24)
+    both(move |n| n + v.len as u64, move |n| n + w.len as u64, risky(k)?)
+}
+
+fn with_a_name(k: u64) -> u64 needs Alloc fails Bad {
+    let v = text(23)
+    let g = move |n: u64| n + v.len as u64
+    later(move g, risky(k)?)
+}
+
+fn one_in_another(k: u64) -> u64 needs Alloc fails Bad {
+    let v = text(23)
+    let g = move |n: u64| n + v.len as u64
+    later(move |n| g(n) + 1, risky(k)?)
+}
+
+fn in_a_struct(k: u64) -> u64 needs Alloc fails Bad {
+    let v = text(23)
+    let h = Holder { f: move |n: u64| n + v.len as u64, n: risky(k)? }
+    (h.f)(h.n)
+}
+
+fn in_a_tuple(k: u64) -> u64 needs Alloc fails Bad {
+    let v = text(23)
+    let h = (move |n: u64| n + v.len as u64, risky(k)?)
+    (h.0)(h.1)
+}
+
+fn changed_on_the_way(k: u64) -> u64 needs Alloc fails Bad {
+    var v = text(23)
+    let r = later(move |n| n + v.len as u64, { v = text(k); risky(k)? })
+    r + v.len as u64
+}
+
+fn as_a_box(k: u64) -> u64 needs Alloc fails Bad {
+    var v = text(23)
+    let r = lately(move |n| n + v.len as u64, { v = text(k); risky(k)? })
+    r + v.len as u64
+}
+
+fn called_at_once(k: u64) -> u64 needs Alloc fails Bad {
+    var v = text(23)
+    let r = (move |n: u64| n + v.len as u64)({ v = text(k); risky(k)? })
+    r + v.len as u64
+}
+
+fn left_by_break(k: u64) -> u64 needs Alloc {
+    var v = text(23)
+    var o = 0u64
+    for i in 0..3u64 {
+        o += later(move |n| n + v.len as u64, {
+            v = text(k)
+            if i == k { break }
+            i
+        })
+    }
+    o + v.len as u64
+}
+
+test "handed on" {
+    provide Alloc = Heap {}
+    assert (try handed_on(1)) is Err(_)
+    assert (try handed_on(2)) is Ok(_)
+}
+
+test "and filled again" {
+    provide Alloc = Heap {}
+    assert (try and_filled_again(1)) is Err(_)
+    assert (try and_filled_again(2)) is Ok(_)
+}
+
+test "used up" {
+    provide Alloc = Heap {}
+    assert (try used_up(1)) is Err(_)
+    assert (try used_up(2)) is Ok(_)
+}
+
+test "two of them" {
+    provide Alloc = Heap {}
+    assert (try two_of_them(1)) is Err(_)
+    assert (try two_of_them(2)) is Ok(_)
+}
+
+test "with a name" {
+    provide Alloc = Heap {}
+    assert (try with_a_name(1)) is Err(_)
+    assert (try with_a_name(2)) is Ok(_)
+}
+
+test "one in another" {
+    provide Alloc = Heap {}
+    assert (try one_in_another(1)) is Err(_)
+    assert (try one_in_another(2)) is Ok(_)
+}
+
+test "in a struct" {
+    provide Alloc = Heap {}
+    assert (try in_a_struct(1)) is Err(_)
+    assert (try in_a_struct(2)) is Ok(_)
+}
+
+test "in a tuple" {
+    provide Alloc = Heap {}
+    assert (try in_a_tuple(1)) is Err(_)
+    assert (try in_a_tuple(2)) is Ok(_)
+}
+
+test "changed on the way" {
+    provide Alloc = Heap {}
+    assert (try changed_on_the_way(1)) is Err(_)
+    assert (try changed_on_the_way(2)) is Ok(_)
+}
+
+test "as a box" {
+    provide Alloc = Heap {}
+    assert (try as_a_box(1)) is Err(_)
+    assert (try as_a_box(2)) is Ok(_)
+}
+
+test "called at once" {
+    provide Alloc = Heap {}
+    assert (try called_at_once(1)) is Err(_)
+    assert (try called_at_once(2)) is Ok(_)
+}
+
+test "left by break" {
+    provide Alloc = Heap {}
+    assert left_by_break(1) > 0 && left_by_break(7) > 0
+}

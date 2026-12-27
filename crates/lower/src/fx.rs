@@ -165,9 +165,21 @@ pub struct Frame<'a> {
     pub parts: Vec<Kept>,
     pub names: Vec<crate::names::Name>,
     pub awaited: Vec<LocalId>,
+    pub rests: Vec<Rest>,
     pub closures_bound: FxHashMap<LocalId, u32>,
     pub closures_made: FxHashMap<ClosureId, u32>,
     pub ends: Vec<crate::parts::End>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Rest {
+    pub local: LocalId,
+    pub is_left: Var,
+    pub at: Addr,
+    pub lay: Lay,
+    pub before: Var,
+    pub named: Var,
+    pub env: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -227,6 +239,7 @@ pub enum Action {
     EndIfMade { made: Var, value: Bind },
     DisposeRest { list: Bind, from: Var },
     DisposeTaken { by: ClosureId },
+    DisposeCaptured(Bind),
     Close { ty: Ty, addr: Addr },
     EndState { frame: Value, size: u64, align: u32 },
     TakeBack { from: crate::turns::Stand, when: crate::turns::When, fails: bool },
@@ -1198,7 +1211,7 @@ where
             if x.depth < depth || self.b.dead() {
                 break;
             }
-            if x.depth == depth && matches!(x.action, Action::Dispose(_) | Action::DisposeTaken { .. } | Action::GiveBack(_) | Action::EndIfMade { .. }) {
+            if x.depth == depth && matches!(x.action, Action::Dispose(_) | Action::DisposeCaptured(_) | Action::DisposeTaken { .. } | Action::GiveBack(_) | Action::EndIfMade { .. }) {
                 self.run_action(x.frame, x.env, x.action);
             }
         }

@@ -1,0 +1,302 @@
+use std.alloc.Heap
+
+struct Two { a: Vec<String>, b: String }
+
+fn text(n: u32) -> String needs Alloc { "text number {n} is long enough" }
+fn one(n: u32) -> Option<String> needs Alloc { Some(text(n)) }
+fn three(n: u32) -> Vec<String> needs Alloc { [text(n), text(n + 1), text(n + 2)] }
+fn pair(n: u32) -> [String; 2] needs Alloc { [text(n), text(n + 1)] }
+fn nums(n: u32) -> Vec<u32> needs Alloc { [n, n + 1, n + 2] }
+fn two(n: u32) -> Two needs Alloc { Two { a: three(n), b: text(n) } }
+fn maybe(n: u32) -> Option<Vec<String>> needs Alloc { Some(three(n)) }
+fn words(s: str) -> Vec<str> needs Alloc {
+    var o: Vec<str> = []
+    for w in s.split(" ") { o.push(w) }
+    o
+}
+
+test "first of three" {
+    provide Alloc = Heap {}
+    let n = if three(1) is [a, ..] { a.len } else { 0 }
+    assert n > 0
+}
+
+test "first and last" {
+    provide Alloc = Heap {}
+    let n = if three(1) is [a, .., b] { a.len + b.len } else { 0 }
+    assert n > 0
+}
+
+test "unnamed between" {
+    provide Alloc = Heap {}
+    let n = if three(1) is [a, _, b] { a.len + b.len } else { 0 }
+    assert n > 0
+}
+
+test "all named" {
+    provide Alloc = Heap {}
+    let n = if three(1) is [a, b, c] { a.len + b.len + c.len } else { 0 }
+    assert n > 0
+}
+
+test "all named, guard" {
+    provide Alloc = Heap {}
+    let n = if three(1) is [a, b, c] && a.len > 100 { a.len + b.len + c.len } else { 0 }
+    assert n == 0
+}
+
+test "wrong length" {
+    provide Alloc = Heap {}
+    let n = if three(1) is [a, b] { a.len + b.len } else { 0 }
+    assert n == 0
+}
+
+test "rest named" {
+    provide Alloc = Heap {}
+    let n = if three(1) is [a, ..r] { a.len + r.len } else { 0 }
+    assert n > 0
+}
+
+test "match" {
+    provide Alloc = Heap {}
+    let n = match three(1) { [a, ..] => a.len, _ => 0 }
+    assert n > 0
+}
+
+test "match wrong" {
+    provide Alloc = Heap {}
+    let n = match three(1) { [a] => a.len, _ => 0 }
+    assert n == 0
+}
+
+test "match two" {
+    provide Alloc = Heap {}
+    let n = match three(1) { [a] => a.len, [a, _, _] => a.len, _ => 0 }
+    assert n > 0
+}
+
+test "let else" {
+    provide Alloc = Heap {}
+    let [a, ..] = three(1) else { return }; assert a.len > 0
+}
+
+test "let else all" {
+    provide Alloc = Heap {}
+    let [a, b, c] = three(1) else { return }; assert a.len + b.len + c.len > 0
+}
+
+test "numbers" {
+    provide Alloc = Heap {}
+    let n = if nums(1) is [a, ..] { a } else { 0 }
+    assert n > 0
+}
+
+test "array" {
+    provide Alloc = Heap {}
+    let [a, _] = pair(1); assert a.len > 0
+}
+
+test "array if" {
+    provide Alloc = Heap {}
+    let n = if pair(1) is [a, _] { a.len } else { 0 }
+    assert n > 0
+}
+
+test "within a struct" {
+    provide Alloc = Heap {}
+    let n = if two(1) is Two { a: [x, ..], b } { x.len + b.len } else { 0 }
+    assert n > 0
+}
+
+test "within an option" {
+    provide Alloc = Heap {}
+    let n = if maybe(1) is Some([x, ..]) { x.len } else { 0 }
+    assert n > 0
+}
+
+test "within an option, match" {
+    provide Alloc = Heap {}
+    let n = match maybe(1) { Some([x, ..]) => x.len, _ => 0 }
+    assert n > 0
+}
+
+test "of a named one, moved" {
+    provide Alloc = Heap {}
+    let l = three(1); let n = if move l is [a, ..] { a.len } else { 0 }
+    assert n > 0
+}
+
+test "of a named one, moved, match" {
+    provide Alloc = Heap {}
+    let l = three(1); let n = match move l { [a, ..] => a.len, _ => 0 }
+    assert n > 0
+}
+
+test "name given on" {
+    provide Alloc = Heap {}
+    var o: Vec<String> = []; if three(1) is [a, ..] { o.push(move a) }
+    assert o.len == 1
+}
+
+test "names given on" {
+    provide Alloc = Heap {}
+    var o: Vec<String> = []; if three(1) is [a, b, c] { o.push(move a); o.push(move c) }
+    assert o.len == 2
+}
+
+test "a rest, named" {
+    provide Alloc = Heap {}
+    let l = three(1)
+    let n = if l is [a, ..r] { a.len + r.len } else { 0 }
+    assert n > 0
+}
+
+test "a rest, named and kept" {
+    provide Alloc = Heap {}
+    var o: Vec<String> = []
+    let l = three(1)
+    if l is [a, ..r] { o.push(a.clone()); assert r.len == 2 }
+    assert o.len == 1
+}
+
+test "a rest, of a call" {
+    provide Alloc = Heap {}
+    let n = if three(1) is [a, ..r] { a.len + r.len } else { 0 }
+    assert n > 0
+}
+
+test "a rest, only the rest" {
+    provide Alloc = Heap {}
+    let n = if three(1) is [_, ..r] { r.len } else { 0 }
+    assert n > 0
+}
+
+test "words first" {
+    provide Alloc = Heap {}
+    let n = if words("a b c") is [a, ..] { a.len } else { 0 }
+    assert n > 0
+}
+
+test "words rest" {
+    provide Alloc = Heap {}
+    let n = if words("a b c") is [a, ..r] { a.len + r.len } else { 0 }
+    assert n > 0
+}
+
+test "words rest match" {
+    provide Alloc = Heap {}
+    let n = match words("a b c") { ["x", ..r] => r.len, ["a", b, ..r] => b.len + r.len, _ => 0 }
+    assert n == 2
+}
+
+test "words rest let else" {
+    provide Alloc = Heap {}
+    let [a, ..r] = words("a b c") else { return }
+    assert a.len + r.len == 3
+}
+
+test "numbers rest" {
+    provide Alloc = Heap {}
+    let n = if nums(1) is [a, ..r] { a as usize + r.len } else { 0 }
+    assert n > 0
+}
+
+test "numbers rest only" {
+    provide Alloc = Heap {}
+    let n = if nums(1) is [..r] { r.len } else { 0 }
+    assert n > 0
+}
+
+test "numbers rest let else" {
+    provide Alloc = Heap {}
+    let [a, ..r] = nums(1) else { return }
+    assert a as usize + r.len == 3
+}
+
+test "texts rest only" {
+    provide Alloc = Heap {}
+    let n = if three(1) is [..r] { r.len } else { 0 }
+    assert n > 0
+}
+
+test "texts rest skip" {
+    provide Alloc = Heap {}
+    let n = match three(1) { [_, ..r] => r.len, _ => 0 }
+    assert n > 0
+}
+
+test "texts rest in the middle" {
+    provide Alloc = Heap {}
+    let n = match three(1) { [_, ..r, _] => r.len, _ => 0 }
+    assert n > 0
+}
+
+test "or" {
+    provide Alloc = Heap {}
+    let l = three(1)
+    let n = if l is [a, ..r] | [a, _, _, _, _, ..r] { r[0].len + a.len } else { 0 }
+    assert n > 0
+    let k = if l is [a, ..r] | [a, _, _, _, _, ..r] { r[0].clone() } else { "none".to_string() }
+    assert k == text(2)
+}
+
+test "or of a call" {
+    provide Alloc = Heap {}
+    let k = if three(1) is [a, ..r] | [a, _, _, _, _, ..r] { "{a} {r[0]}" } else { "none".to_string() }
+    assert k == "{text(1)} {text(2)}"
+}
+
+test "or of others" {
+    provide Alloc = Heap {}
+    let k = if three(1) is [_, _, _, _, ..r] | [_, ..r] { r[0].clone() } else { "none".to_string() }
+    assert k == text(2)
+}
+
+test "or without rests" {
+    provide Alloc = Heap {}
+    let k = if three(1) is [a, _, _] | [a, _, _, _, _] { "{a}" } else { "none".to_string() }
+    assert k == text(1)
+}
+
+test "or without rests 2" {
+    provide Alloc = Heap {}
+    let k = if three(1) is [a, ..] | [_, a, _, _, _] { "{a}" } else { "none".to_string() }
+    assert k == text(1)
+}
+
+test "of an outer heap" {
+    provide Alloc = Heap {}
+    let l = three(1)
+    let m = three(4)
+    let k = three(7)
+    provide Alloc = Heap {}
+    let n = if move l is [a, ..] { a.len } else { 0 }
+    let i = match move m { [a] => a.len, [_, ..r] => r.len, _ => 0 }
+    assert n > 3 && i == 2
+    let [_, b, ..] = move k else { return }
+    assert b == text(8)
+}
+
+test "a condition that says no" {
+    provide Alloc = Heap {}
+    var turns = 0
+    while turns < 3 && three(1) is [a, ..r, _] && three(5) is [b, ..] {
+        assert a == text(1) && r[0] == text(2) && b == text(5)
+        turns += 1
+        if turns == 2 { continue }
+    }
+    assert !(three(1) is [_, ..r] && r.len > 2)
+}
+
+test "expected" {
+    provide Alloc = Heap {}
+    expect three(1) is [a, ..]
+    expect one(1) is Some(x) && x.len > 3
+    assert a == x
+}
+
+test "asserted" {
+    provide Alloc = Heap {}
+    assert one(1) is Some(x) && x.len > 3
+    assert three(1) is [a, .., b] && a.len == b.len
+}

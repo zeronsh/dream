@@ -8,11 +8,17 @@ use crate::scan::Until;
 use crate::ssa::*;
 use crate::turns::Owns;
 use dream_borrow::{Homes, VARIANT, Whose};
-use dream_ir::{Hint, Type};
+use dream_ir::{Hint, Type, Value};
 use dream_thir::*;
 use std::sync::Arc;
 
 const MOST_ONE_BY_ONE: u64 = 16;
+
+enum Unbound {
+    Whole(Place, Lay),
+    Rest { list: Bind, named: (usize, usize) },
+    Shown { by: LocalId, list: Bind, named: (usize, usize) },
+}
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn frees_all(&self) -> bool {
@@ -181,6 +187,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn defer_drop(&mut self, l: LocalId, is_set: bool) {
         match self.frames[self.fr].awaited.iter().position(|x| *x == l) {
             Some(k) => _ = self.frames[self.fr].awaited.swap_remove(k),
+            None if self.shows_a_rest(l) => {}
             None => self.follow(l, is_set),
         }
         self.defer(Action::Drop(l));
@@ -190,7 +197,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         for l in self.held_by_condition(cond) {
-            self.follow(l, false);
+            if self.shows_a_rest(l) {
+                self.open_rest(l);
+            } else {
+                self.follow(l, false);
+            }
             self.frames[self.fr].awaited.push(l);
         }
     }
@@ -501,7 +512,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let mut found = vec![];
         self.pattern_locals(pat, &mut found);
         self.tell_kept_locals(&found);
-        found.retain(|l| self.dies(*l));
+        found.retain(|l| self.shows_a_rest(*l) || self.dies(*l));
         found
     }
     pub fn loose_whole(&self, e: ExprId) -> Option<Until> {
@@ -628,6 +639,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.loosen(Until::Used, Action::Dispose(Bind { place, lay }));
         }
     }
+    pub fn hold_moved_closure(&mut self, e: ExprId, place: Place, lay: Lay) {
+        let Place::Known(k) = place else { return };
+        let Known::Closure { frame, id, .. } = self.known[k as usize] else { return };
+        if frame != self.fr || self.b.dead() || !self.body().closures[id].moves || !self.cx.owns_in_place(lay.ty) {
+            return;
+        }
+        let is_held = match self.kind(e) {
+            ExprKind::Closure(_) => true,
+            ExprKind::Local(l) => !self.stays_until_the_end(l) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.takes_away(e)),
+            _ => false,
+        };
+        if is_held {
+            self.loosen(Until::Used, Action::DisposeCaptured(Bind { place, lay }));
+        }
+    }
     pub fn hold_closure_in_hand(&mut self, e: ExprId, place: Place, later: &[Arg]) {
         let (ExprKind::Closure(id), Place::Known(_), false) = (self.kind(e), place, self.b.dead()) else { return };
         let may_be_refilled = self.body().closures[id].captures.iter().any(|c| c.mode == Mode::Move && self.body().locals[c.local].mutable && later.iter().any(|a| crate::scan::assigns_to(self.body(), a.value, c.local)));
@@ -683,7 +709,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let all = |l: dream_base::List<PatId>| b.pat_lists[l].iter().all(|p| self.splits(*p));
         match b.pats[pat].kind {
             PatKind::Bind { local, sub } => b.locals[local].kind == LocalKind::Var && sub.is_none(),
-            PatKind::Seq { before, rest, after, .. } => all(before) && all(after) && (rest.is_none() || self.names_nothing(rest)),
+            PatKind::Seq { before, rest, after, .. } => all(before) && all(after) && (rest.is_none() || self.names_nothing(rest) || self.rest_shown(rest).is_some()),
             PatKind::Error | PatKind::IterSeq { .. } => false,
             PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => true,
             PatKind::Variant { fields, .. } | PatKind::Struct { fields } => b.field_pats[fields].iter().all(|f| self.splits(f.1)),
@@ -691,15 +717,100 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             PatKind::ErrorCase { pat, .. } => self.splits(pat),
         }
     }
-    pub fn drop_unbound(&mut self, ours: bool, pat: PatId, place: Place, lay: Lay, choices: &[PatId]) {
-        if !ours || self.b.dead() || !self.splits(pat) {
-            return;
+    pub fn here_if(&self, ours: bool) -> Option<u32> {
+        ours.then_some(self.frames[self.fr].env)
+    }
+    pub fn goes_to(&mut self, goes: bool, e: ExprId, lay: Lay, loose: usize) -> Option<u32> {
+        if !goes || !self.is_left(e, loose) {
+            return None;
         }
+        if self.is_ours(e, lay) { self.here_if(true) } else { self.env_of_the_unnamed(e, lay) }
+    }
+    pub fn drop_unbound(&mut self, ours: Option<u32>, pat: PatId, place: Place, lay: Lay, choices: &[PatId]) {
+        if ours.is_some() && !self.b.dead() && self.splits(pat) {
+            self.beside(ours, |s| s.drop_the_unbound(pat, place, lay, choices));
+        }
+    }
+    fn drop_the_unbound(&mut self, pat: PatId, place: Place, lay: Lay, choices: &[PatId]) {
         let mut found = vec![];
         let is_known = self.unbound(pat, place, lay, choices, &mut found);
         if is_known {
-            found.into_iter().for_each(|(p, l)| self.dispose_of_whole(p, l));
+            for x in found {
+                match x {
+                    Unbound::Whole(p, l) => self.dispose_of_whole(p, l),
+                    _ if self.b.dead() => {}
+                    Unbound::Shown { by, list, named } => self.leave_the_rest(by, list, named),
+                    Unbound::Rest { list, named: (before, after) } => {
+                        let (before, named) = (self.b.size(before as i64), self.b.size((before + after) as i64));
+                        self.dispose_between(list, before, named);
+                    }
+                }
+            }
         }
+    }
+    fn shows_a_rest(&self, l: LocalId) -> bool {
+        self.frames[self.fr].info.rests.contains(l.0 as usize)
+    }
+    fn rest_shown(&self, rest: PatId) -> Option<LocalId> {
+        match self.body().pats[rest.is_some().then_some(rest)?].kind {
+            PatKind::Bind { local, sub: PatId::NONE } if self.shows_a_rest(local) => Some(local),
+            _ => None,
+        }
+    }
+    pub fn open_rests(&mut self, pat: PatId, ours: Option<u32>) {
+        if self.frames[self.fr].info.rests.words.is_empty() {
+            return;
+        }
+        let mut found = vec![];
+        self.pattern_locals(pat, &mut found);
+        found.retain(|l| self.shows_a_rest(*l));
+        self.frames[self.fr].rests.retain(|r| !found.contains(&r.local));
+        if ours.is_some() {
+            found.into_iter().for_each(|l| self.open_rest(l));
+        }
+    }
+    fn open_rest(&mut self, l: LocalId) {
+        let lay = self.list_of_a_rest(l);
+        let (is_left, at, none) = (self.flag(false), self.temp(lay).kept(), self.b.size(0));
+        let (before, named) = (self.b.new_var(self.b.pointer(), none), self.b.new_var(self.b.pointer(), none));
+        let env = self.frames[self.fr].env;
+        let rests = &mut self.frames[self.fr].rests;
+        rests.retain(|r| r.local != l);
+        rests.push(Rest { local: l, is_left, at, lay, before, named, env });
+    }
+    fn list_of_a_rest(&mut self, l: LocalId) -> Lay {
+        let of = match self.type_of_local(l).erase_views().kind() {
+            TyKind::Slice(t) | TyKind::Array(t, _) => t,
+            _ => Ty::UNIT,
+        };
+        self.lay(Ty::adt(self.cx.lang.vec, &[of]))
+    }
+    fn leave_the_rest(&mut self, by: LocalId, list: Bind, (before, after): (usize, usize)) {
+        let env = self.frames[self.fr].env;
+        let Some(r) = self.frames[self.fr].rests.iter_mut().find(|r| r.local == by) else { return };
+        r.env = env;
+        let r = *r;
+        self.put(r.at, list.place, list.lay);
+        let (yes, before, named) = (self.b.iconst(Type::B1, 1), self.b.size(before as i64), self.b.size((before + after) as i64));
+        [(r.is_left, yes), (r.before, before), (r.named, named)].into_iter().for_each(|(var, now)| self.b.set(var, now));
+    }
+    pub fn drop_rest(&mut self, l: LocalId) {
+        let Some(r) = self.frames[self.fr].rests.iter().find(|r| r.local == l).copied() else { return };
+        self.beside(Some(r.env), |s| s.if_set(r.is_left, |s| {
+            let (before, named) = (s.b.get(r.before), s.b.get(r.named));
+            s.dispose_between(Bind { place: Place::Mem(r.at), lay: r.lay }, before, named);
+        }));
+    }
+    fn dispose_between(&mut self, list: Bind, before: Value, named: Value) {
+        let TyKind::Adt(_, args) = list.lay.ty.kind() else { return };
+        if self.cx.owns(args[0]) != Owns::Nothing {
+            let (ptr, n, el) = self.elements(list.place, list.lay);
+            let at = self.elem_addr(ptr, before, el);
+            let (at, left) = (self.pointer(at), self.b.bin(dream_ir::BinOp::Sub, n, named));
+            let slice = self.lay(Ty::slice(args[0]));
+            self.hand_to(self.cx.lang.slice_dispose, intern_tys(&[args[0]]), Place::Val(Vals::of(&[at, left])), slice);
+        }
+        self.hand_to(self.cx.lang.vec_drop, args, list.place, list.lay);
     }
     pub fn tell_ignored_error(&mut self, pat: PatId, place: Place, lay: Lay, choices: &[PatId]) {
         let mut found = vec![];
@@ -707,13 +818,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         if !self.unbound(pat, place, lay, choices, &mut found) && self.names_nothing(pat) {
-            found = vec![(place, lay)];
+            found = vec![Unbound::Whole(place, lay)];
         }
-        for (_, l) in found {
+        for l in found.into_iter().map(|x| match x { Unbound::Whole(_, l) | Unbound::Rest { list: Bind { lay: l, .. }, .. } | Unbound::Shown { list: Bind { lay: l, .. }, .. } => l }) {
             self.tell_kept(self.body().pats[pat].span, "an error that is ignored here", l.ty);
         }
     }
-    fn unbound(&mut self, pat: PatId, p: Place, l: Lay, choices: &[PatId], found: &mut Vec<(Place, Lay)>) -> bool {
+    fn unbound(&mut self, pat: PatId, p: Place, l: Lay, choices: &[PatId], found: &mut Vec<Unbound>) -> bool {
         if self.cx.owns(l.ty) == Owns::Nothing || matches!(l.ty.kind(), TyKind::View(_) | TyKind::MutRef(_)) {
             return true;
         }
@@ -726,14 +837,27 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return self.cx.owns(bound) != Owns::Nothing;
             }
             PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => {
-                found.push((p, l));
+                found.push(Unbound::Whole(p, l));
                 return true;
             }
             PatKind::Seq { .. } if self.names_nothing(pat) => {
-                found.push((p, l));
+                found.push(Unbound::Whole(p, l));
                 return true;
             }
-            PatKind::Seq { before, rest, after, .. } if rest.is_none() || self.names_nothing(rest) => {
+            PatKind::Seq { before, rest, after, .. } if rest.is_none() || self.names_nothing(rest) || self.rest_shown(rest).is_some() => {
+                if matches!(l.ty.kind(), TyKind::Adt(d, _) if d == self.cx.lang.vec) {
+                    let (before, after) = (&b.pat_lists[before], &b.pat_lists[after]);
+                    let steps = (0..before.len()).map(|i| Step::Elem(i as u32)).chain((0..after.len()).rev().map(|i| Step::Back(i as u32)));
+                    for (s, step) in before.iter().chain(after).zip(steps) {
+                        let (q, ql) = self.apply(p, l, step);
+                        if !self.unbound(*s, q, ql, choices, found) {
+                            return false;
+                        }
+                    }
+                    let (list, named) = (Bind { place: p, lay: l }, (before.len(), after.len()));
+                    found.push(self.rest_shown(rest).map_or(Unbound::Rest { list, named }, |by| Unbound::Shown { by, list, named }));
+                    return true;
+                }
                 let Kind::Array { count: count @ ..=MOST_ONE_BY_ONE, .. } = l.kind else { return false };
                 let (before, after) = (&b.pat_lists[before], &b.pat_lists[after]);
                 for i in 0..count as usize {
@@ -765,7 +889,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return match choices.iter().find(|c| alts.contains(c)) {
                     Some(c) => self.unbound(*c, p, l, choices, found),
                     None if self.names_nothing(pat) => {
-                        found.push((p, l));
+                        found.push(Unbound::Whole(p, l));
                         true
                     }
                     None => false,
@@ -777,7 +901,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Some(s) => self.unbound(s, p, l, choices, found),
             None => {
                 if self.cx.owns(l.ty) != Owns::Nothing {
-                    found.push((p, l));
+                    found.push(Unbound::Whole(p, l));
                 }
                 true
             }
@@ -933,7 +1057,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 continue;
             }
             let whole = self.bind_of(p.local);
-            self.drop_unbound(true, p.pat, whole.place, whole.lay, &[]);
+            self.drop_unbound(self.here_if(true), p.pat, whole.place, whole.lay, &[]);
             owned.extend(self.dying(p.pat));
         }
         self.eval_with(owned, c.body, dst)
@@ -1032,7 +1156,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn is_borrowing(&self, place: Place) -> bool {
         matches!(place, Place::Known(k) if matches!(self.known[k as usize], Known::Closure { frame, id, .. } if frame == self.fr && !self.body().closures[id].moves))
     }
-    fn dispose_captured(&mut self, place: Place, lay: Lay) {
+    pub fn dispose_captured(&mut self, place: Place, lay: Lay) {
         let here = &self.frames[self.fr];
         let (frame, id, made_in) = match (place, lay.ty.kind()) {
             (Place::Known(k), _) => {

@@ -427,7 +427,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let p = self.apart_from_what_comes(mode, p, sl);
                 let adopts = self.adopts(scrut, mode, p);
                 let is_new = mode == Mode::Read && !p.is_refilled() && !self.is_place(scrut);
-                let ours = (adopts || is_new) && self.is_left_to_us(scrut, sl, loose);
+                let ours = self.goes_to(adopts || is_new, scrut, sl, loose);
                 self.keeps_next_ways = self.keeps_ways_of(scrut);
                 self.match_arms(p, sl, arms, l, d, mode, adopts || stays, ours)
             }
@@ -582,7 +582,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.deliver_success(end, v, vfl, l, d);
                 self.b.seal(err);
                 let (ep, el) = self.variant_field(p, vl, 1, 0);
-                let r = self.match_arms(ep, el, arms, l, d, Mode::Move, !ep.is_refilled(), ours);
+                let r = self.match_arms(ep, el, arms, l, d, Mode::Move, !ep.is_refilled(), self.here_if(ours));
                 self.deliver(end, r, l, d);
                 self.collect(end, d)
             }
@@ -1250,7 +1250,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let loose = self.loose.len();
                 let (p, l) = if mode == Mode::Mut { self.operand_to_change(x) } else { self.operand(x) };
                 let p = if mode == Mode::Mut || self.is_place(x) { p } else { self.apart_from_what_comes(Mode::Move, p, l) };
-                let ours = !p.is_refilled() && !self.is_place(x) && self.splits(pat) && self.is_left_to_us(x, l, loose);
+                let goes = !p.is_refilled() && !self.is_place(x) && self.splits(pat);
+                let ours = self.goes_to(goes, x, l, loose);
                 self.b.keeps_ways = self.keeps_ways_of(x);
                 self.test_pattern(p, l, pat, t, f, false, ours);
             }
@@ -1297,7 +1298,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             StmtKind::Defer(_) => true,
             StmtKind::Provide { .. } => true,
             StmtKind::Let { pat, .. } => self.may_start(pat) || !self.dropped(s).is_empty() || self.viewer(s).is_some(),
-            StmtKind::Expect(_) => !self.dropped(s).is_empty(),
+            StmtKind::Expect(cond) | StmtKind::Assert { cond, .. } => !self.held_by_condition(cond).is_empty(),
             _ => false,
         }) || !(self.frames[self.fr].info.held.is_empty() && self.frames[self.fr].info.copied_for_closures.is_empty()) && {
             let mut holds = tail.is_some() && self.holds_something(tail);
@@ -1402,7 +1403,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Action::Dispose(b) => self.marked(Mark::LetsGo, |s| s.dispose_of(b.place, b.lay)),
             Action::EndIfMade { made, value } => self.marked(Mark::LetsGo, |s| s.if_set(made, |s| if value.lay.ty == Ty::STR { s.give_back(value) } else { s.let_go_of(value) })),
             Action::DisposeTaken { by } => self.marked(Mark::LetsGo, |s| s.dispose_taken(by)),
+            Action::DisposeCaptured(b) => self.marked(Mark::LetsGo, |s| s.dispose_captured(b.place, b.lay)),
             Action::DisposeRest { list, from } => self.marked(Mark::LetsGo, |s| s.dispose_rest(list, from)),
+            Action::Drop(l) if self.frames[self.fr].info.rests.contains(l.0 as usize) => self.marked(Mark::LetsGo, |s| s.drop_rest(l)),
             Action::Drop(l) => self.marked(Mark::LetsGo, |s| {
                 s.beside_its_alloc(l, |s| {
                     s.if_alive(l, |s| {
@@ -1464,6 +1467,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         (self.is_below_another_alloc() || self.is_apart && self.fr == 0) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_be_from_elsewhere(l))
     }
     fn dropped(&mut self, s: &Stmt) -> Vec<LocalId> {
+        if let StmtKind::Assert { cond, .. } = s.kind {
+            return self.awaited_in(cond);
+        }
         if let StmtKind::Expect(cond) = s.kind {
             return self.held_by_condition(cond);
         }
@@ -1611,7 +1617,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                             if mode == Mode::Mut {
                                 s.name_a_place(pat, init, false);
                             }
-                            s.beside(of, |s| s.drop_unbound(ours, pat, p, l, &[]));
+                            let ours = of.or(s.here_if(ours));
+                            s.drop_unbound(ours, pat, p, l, &[]);
                         }
                         return Self::unit();
                     }
@@ -1622,7 +1629,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     let p = named(s);
                     let p = s.apart_from_what_comes(mode, p, l);
                     let adopts = s.adopts(init, mode, p);
-                    let ours = adopts && s.is_left_to_us(init, l, loose);
+                    let ours = s.goes_to(adopts, init, l, loose);
+                    s.open_rests(pat, ours);
                     let (yes, no) = (s.b.join(0), s.b.join(0));
                     s.test_pattern(p, l, pat, yes, no, adopts, ours);
                     s.b.seal(no);
@@ -1634,6 +1642,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             StmtKind::Provide { service, handler, value } => self.provide(service, handler, value),
             StmtKind::Defer(e) => self.defer(Action::Expr(e)),
             StmtKind::Assert { cond, .. } => {
+                self.await_held(cond);
                 if let Some(code) = self.guard(cond, fact::HOLDS, TrapCode::Assert)
                     && match code {
                         TrapCode::Assert => !crate::scan::only_states(self.cx.p, self.body(), cond),
@@ -1641,6 +1650,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     }
                 {
                     self.require(cond, code, None);
+                } else {
+                    let held = self.awaited_in(cond);
+                    self.forget_awaited(&held);
                 }
             }
             StmtKind::Assume(cond) => {
