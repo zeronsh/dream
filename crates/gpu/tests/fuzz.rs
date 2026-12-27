@@ -161,6 +161,38 @@ fn functions_in_chrome() {
     println!("{ran} ran, {own} functions");
     assert!(own > 0);
 }
+
+fn walks_through_trees(which: Engine) {
+    if !has_card(which) {
+        return;
+    }
+    let of = |name: &str, seed: u64, p: common::functions::Program| common::functions::on(which, &p).unwrap_or_else(|e| panic!("{name} {seed}: {e}")).is_some();
+    let ran = (first()..first() + count(60)).filter(|seed| of("trees", *seed, common::trees::generate(*seed))).count();
+    println!("{ran} ran");
+    assert!(ran > 0);
+    (0..2).for_each(|seed| assert!(of("names", seed, common::names::generate(seed))));
+}
+
+#[test]
+fn walks_through_trees_in_chrome() {
+    walks_through_trees(Engine::Chrome);
+}
+
+#[test]
+fn walks_through_trees_by_vulkan() {
+    walks_through_trees(Engine::Vulkan);
+}
+
+#[test]
+fn walks_through_trees_by_direct() {
+    walks_through_trees(Engine::Direct);
+}
+
+#[test]
+fn walks_through_trees_strictly() {
+    walks_through_trees(Engine::Strict);
+}
+
 const NESTED_DEEP: [u64; 5] = [70021, 70524, 1500161, 1500202, 1500346];
 const TOO_LONG_FOR_SWIFTSHADER: u64 = 1500202;
 

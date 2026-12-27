@@ -15,6 +15,7 @@ use dream_opt::ipo::inline;
 
 pub mod functions;
 pub mod lists;
+pub mod names;
 pub mod trees;
 pub mod plain;
 pub mod signs;

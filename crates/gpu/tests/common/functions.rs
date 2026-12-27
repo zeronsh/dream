@@ -1,6 +1,6 @@
 use super::{Engine, on_card, plain, tamed};
 use dream_base::Span;
-use dream_gpu::{Access, Code, Fails, Input, Interface, Ready, Output, Stage, Target, Tongue, joined, ready};
+use dream_gpu::{Access, Code, Fails, Input, Interface, Ready, Output, Stage, Target, Tongue, Vulkan, joined, ready};
 use dream_interp::rng::Rng;
 use dream_interp::{Limits, Machine, NoHost, Outcome};
 use dream_ir::*;
@@ -671,6 +671,8 @@ impl Make<'_> {
 
 pub struct Written {
     pub text: String,
+    code: Vec<u32>,
+    given: usize,
     pub own: usize,
     pub goes_on: bool,
     troubles: Vec<(TrapCode, Span)>,
@@ -690,11 +692,14 @@ pub fn made_ready(p: &Program, target: &Target) -> Result<Ready, String> {
 }
 
 pub fn written(p: &Program, to: Tongue) -> Result<Written, String> {
+    written_for(p, &Target::Text(to))
+}
+
+fn written_for(p: &Program, target: &Target) -> Result<Written, String> {
     let inputs = inputs_of(p);
-    let target = Target::Text(to);
-    let m = joined_for(p, &target)?;
+    let m = joined_for(p, target)?;
     verify::module(&m).unwrap_or_else(|e| panic!("joined, it is malformed: {e}\n{}\nfrom\n{}", m, p.module));
-    let mut now = ready(&m, p.entry, &Target::Text(to)).map_err(|e| e.message)?;
+    let mut now = ready(&m, p.entry, target).map_err(|e| e.message)?;
     if p.is_picture {
         now.leaves_early(0);
     }
@@ -702,12 +707,17 @@ pub fn written(p: &Program, to: Tongue) -> Result<Written, String> {
     let stage = if p.is_picture { Stage::Fragment } else { Stage::Kernel(1) };
     let outputs = if p.is_picture { [Output::Keeps].into_iter().chain((0..COLORS as u8).map(|part| Output::Color { target: 0, part })).collect() } else { vec![] };
     let face = Interface { stage, down: 1, group: 0, inputs, outputs, given: now.reads_of(1 + !p.is_picture as usize, WORDS as u32 * 4).next_multiple_of(16), given_at: 3, count_at: None, trouble };
-    let Code::Text(text) = now.write(&face, if to == Tongue::Metal { "shader" } else { "main" }, &target).map_err(|e| e.message)? else { unreachable!() };
+    let given = face.given as usize;
+    let (text, code) = match now.write(&face, if matches!(target, Target::Text(Tongue::Metal)) { "shader" } else { "main" }, target).map_err(|e| e.message)? {
+        Code::Text(text) => (text, vec![]),
+        Code::Words(code) => (String::new(), code),
+        Code::Bytes(code) => (String::new(), super::by_direct(&code, given)?),
+    };
     if let Some(dir) = std::env::var_os("DREAM_KEEP_SHADERS") {
         std::fs::write(std::path::Path::new(&dir).join("last.text"), format!("{text}\n{}\n=== joined\n{m}\n=== ready\n{}\n=== own\n{}", p.module, now.module, now.own.iter().map(|o| o.1.module.to_string()).collect::<String>())).unwrap();
     }
     let own = m.decls.iter_enumerated().filter(|(g, d)| d.name.starts_with("gpu.own") && m.bodies[*g].is_some()).count();
-    Ok(Written { goes_on: text.contains("bad = bad |"), text, own, troubles: now.troubles.iter().map(|t| (t.code, t.span)).collect() })
+    Ok(Written { goes_on: text.contains("bad = bad |"), text, code, given, own, troubles: now.troubles.iter().map(|t| (t.code, t.span)).collect() })
 }
 
 #[derive(Debug)]
@@ -784,17 +794,27 @@ pub fn plainly_of(p: &Program) -> Result<Option<(usize, bool)>, String> {
 }
 
 pub fn in_chrome(seed: u64) -> Result<Option<usize>, String> {
-    let p = fitted(seed, false, Engine::Chrome);
-    let w = written(&p, Tongue::Wgsl)?;
-    let mut bytes = w.text.clone().into_bytes();
-    bytes.resize(bytes.len().next_multiple_of(4), b' ');
-    let code: Vec<u32> = bytes.chunks(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    on(Engine::Chrome, &fitted(seed, false, Engine::Chrome))
+}
+
+pub fn on(which: Engine, p: &Program) -> Result<Option<usize>, String> {
+    let mut w = written_for(p, &match which {
+        Engine::Vulkan | Engine::Strict => Target::Vulkan(Vulkan { exact: true, keeps_nan: true, ..Vulkan::default() }),
+        Engine::Chrome => Target::Text(Tongue::Wgsl),
+        Engine::Metal | Engine::Plain => Target::Text(Tongue::Metal),
+        Engine::Direct => Target::Direct { exact: true },
+    })?;
+    if !w.text.is_empty() {
+        let mut bytes = w.text.clone().into_bytes();
+        bytes.resize(bytes.len().next_multiple_of(4), b' ');
+        w.code = bytes.chunks(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    }
     for given in &p.given {
-        let Ok(wanted) = expected(&p, given) else { return Ok(None) };
+        let Ok(wanted) = expected(p, given) else { return Ok(None) };
         let mut given = given.clone();
-        given.resize(if w.text.contains("@binding(3)") { given.len().next_multiple_of(16) } else { 0 }, 0);
-        let mut buffers = [vec![0; COLORS * 4], p.cells.clone(), vec![0; 4]];
-        on_card(Engine::Chrome, &code, &given, [1, 1, 1], &mut buffers).map_err(|e| format!("{e}\n{}", w.text))?;
+        given.resize(w.given, 0);
+        let mut buffers = [vec![0; COLORS * 4], if p.cells.is_empty() { vec![0; 4] } else { p.cells.clone() }, vec![0; 4]];
+        on_card(which, &w.code, &given, [1, 1, 1], &mut buffers).map_err(|e| format!("{e}\n{}", w.text))?;
         agrees(&w, false, &wanted, &buffers[0], u32::from_le_bytes(buffers[2][..].try_into().unwrap()))?;
     }
     Ok(Some(w.own))
