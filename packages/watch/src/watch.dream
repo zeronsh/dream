@@ -408,7 +408,7 @@ impl Changes for OsChanges {
         watching
     }
     fn next(self, mut watching: Watching, quiet: Duration) -> Vec<Change>
-        needs Alloc
+        needs Alloc, Io
         fails IoError
     {
         loop {
@@ -463,7 +463,7 @@ impl Changes for ChangesByLooking {
         watching
     }
     fn next(self, mut watching: Watching, quiet: Duration) -> Vec<Change>
-        needs Alloc
+        needs Alloc, Io
         fails IoError
     {
         loop {

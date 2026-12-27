@@ -57,11 +57,41 @@ fn on_a_terminal(program: str, what: str, tasks: str)
     }
 }
 
+fn lines_in_pieces()
+    needs In, Out, Io, Alloc
+    fails IoError
+{
+    var line = String.new()
+    loop {
+        match Io.within(millis(2), || In.read_line(mut line)?)? {
+            Some(true) => Out.println(line)
+            Some(false) => break
+            None => {}
+        }
+    }
+}
+
+fn lines_for_two()
+    needs In, Out, Io, Alloc
+    fails IoError
+{
+    let read = || {
+        var line = String.new()
+        while In.read_line(mut line)? {
+            Out.println(line)
+            Io.yield()?
+        }
+    }
+    Io.both(|| read()?, || read()?)?
+}
+
 fn main(args: [str])
-    needs Out, Clock, Io, Fs, Proc, shared Alloc
+    needs In, Out, Clock, Io, Fs, Proc, shared Alloc
     fails IoError
 {
     let (what, tasks) = (args[1], args[2])
+    if what == "pieces" { return lines_in_pieces()? }
+    if what == "two" { return lines_for_two()? }
     if args.len > 3 { return on_a_terminal(args[0], what, tasks)? }
     let start = Clock.now()
     var is_cut = false

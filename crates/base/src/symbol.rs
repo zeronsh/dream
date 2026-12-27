@@ -250,7 +250,7 @@ symbols! {
     I8 = "i8", I16 = "i16", I32 = "i32", I64 = "i64", ISIZE = "isize",
     U8 = "u8", U16 = "u16", U32 = "u32", U64 = "u64", USIZE = "usize",
     F32 = "f32", F64 = "f64", BOOL = "bool", CHAR = "char", STR = "str", PTR = "ptr", NEVER = "never", SIMD = "Simd",
-    ALLOC = "Alloc", IO = "Io", FS = "Fs", OUT = "Out", ERR = "Err",
+    ALLOC = "Alloc", IO = "Io", FS = "Fs", OUT = "Out", ERR = "Err", INPUT = "In", PROC = "Proc", SIGNALS = "Signals",
     OPTION = "Option", SOME = "Some", NONE = "None", RESULT_TYPE = "Result", OK = "Ok",
     ITER = "Iter", VEC = "Vec", GHOST = "Ghost", ORDERING = "Ordering", LESS = "Less", EQUAL = "Equal", GREATER = "Greater",
     EQ = "Eq", ORD = "Ord", HASH = "Hash", DISPLAY = "Display", COPY = "Copy", CLONE = "Clone", PLAIN = "Plain", WORDWISE = "Wordwise", OWNED = "Owned", IS = "Is", LOOSE = "Loose", CSTR = "CStr", C_FUNCTION = "Function", C_TEXT = "c.text", C_LITERAL = "c.literal", C_CALL = "c.call", C_CHANGED = "c.changed", C_ALL_CHANGED = "c.all_changed", WSTR = "WStr", C_WIDE = "c.wide", BLANK = "Blank", BESIDE = "Beside", REF = "Ref", CONFINED = "Confined", OF_TASKS = "OfTasks",

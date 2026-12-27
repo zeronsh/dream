@@ -124,7 +124,7 @@ fn reaches(h: &World, from: DefId, to: DefId) -> bool {
     from != to && behind(h, from).iter().any(|d| *d == to || h.get(d).is_some_and(|f| f.acts))
 }
 fn may_pause(h: &World, p: &Program, used: DefId) -> bool {
-    behind(h, used).into_iter().any(|d| p.is_std(d) && matches!(p.defs[d].name, sym::IO | sym::FS) || h.get(&d).is_some_and(|f| f.acts))
+    behind(h, used).into_iter().any(|d| p.is_std(d) && matches!(p.defs[d].name, sym::IO | sym::FS | sym::INPUT | sym::PROC | sym::SIGNALS) || h.get(&d).is_some_and(|f| f.acts))
 }
 fn may_pause_midway(h: &World, p: &Program, used: DefId) -> bool {
     behind(h, used).into_iter().filter_map(|d| h.get(&d)).flat_map(|f| &f.changing).any(|c| c.left_open || c.needed.iter().any(|n| may_pause(h, p, *n)))

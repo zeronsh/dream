@@ -1294,13 +1294,6 @@ impl Writer {
     }
 }
 
-fn more_or_nothing(filled: Result<bool, IoError>, mut line: String) -> bool
-    fails IoError
-{
-    if filled is Err(_) { line.clear() }
-    filled?
-}
-
 fn finish_line(mut line: String)
     fails IoError
 {
@@ -3256,16 +3249,55 @@ pub service In {
     }
 }
 
+const LEAST_KEPT: usize = 65536
+
+struct PagesInUse {
+    at: ptr<u8> = int_to_ptr(0)
+    room: usize = 0
+    invariant room == 0 || owned(at, room) && ready(at, room)
+}
+
+impl PagesInUse {
+    @inline
+    fn all(self) -> [u8] {
+        if self.room == 0 { return [] }
+        slice_from_raw(self.at, self.room)
+    }
+    @inline
+    fn first(self, count: usize) -> [u8] { self.all()[..min(count, self.room)] }
+    fn put(mut self, at: usize, bytes: [u8]) {
+        if at > self.room || bytes.len > self.room - at { return }
+        self.at.add(at).copy_from(slice_ptr(bytes), bytes.len)
+    }
+    fn move_front(mut self, from: usize, count: usize) {
+        if from > self.room || count > self.room - from { return }
+        self.at.move_from(self.at.add(from), count)
+    }
+    fn free(mut self) {
+        if self.room > 0 { unmap_memory(self.at.address(), self.room) }
+        self = PagesInUse {}
+    }
+    fn hold(mut self, used: usize, wanted: usize) {
+        let room = max(wanted, LEAST_KEPT).next_power_of_two()
+        var other = PagesInUse { at: int_to_ptr<u8>(map_memory(room)), room }
+        let n = min(used, min(self.room, room))
+        other.put(0, self.first(n))
+        self.free()
+        self = move other
+    }
+}
+
 @sealed
 pub struct OsIn {
-    buffer: usize = NO_BUFFER
+    pages: PagesInUse = PagesInUse {}
     end: usize = 0
     place: Place = Place {}
     is_over: bool = false
+    is_filling: bool = false
 }
 
 const IN_BUFFER: usize = 65536
-const NO_BUFFER: usize = 1
+const NAP_OF_A_SECOND_READER: u64 = 1_000_000
 
 impl OsIn {
     fn has_told_its_end(mut self) -> bool {
@@ -3273,19 +3305,37 @@ impl OsIn {
         self.is_over = false
         was
     }
+    fn is_filled_by_another(self) -> bool { has_loops() && self.is_filling }
+    @noinline
     fn refill(mut self) -> bool
         fails IoError
     {
+        if self.is_filled_by_another() {
+            pause(NAP_OF_A_SECOND_READER)?
+            publish()
+            return true
+        }
         if self.has_told_its_end() { return false }
-        if self.buffer == NO_BUFFER { self.buffer = map_memory(IN_BUFFER) }
-        self.place = Place {}
-        self.end = 0
-        self.end = read_input(self.buffer, IN_BUFFER)?
-        self.end > 0
+        self.make_room()
+        let end = self.end
+        self.is_filling = true
+        publish()
+        let read =
+            try read_input(slice_ptr(self.pages.all()).address() + end, self.pages.room - end)
+        publish()
+        self.is_filling = false
+        let n = read?
+        self.end = end + n
+        self.place.verified = false
+        n > 0
     }
-    fn held(self) -> [u8] {
-        if self.buffer == 0 { return [] }
-        slice_from_raw(int_to_ptr<u8>(self.buffer), self.end)
+    fn make_room(mut self) {
+        let left = self.pages.first(self.end).len - min(self.place.at, self.end)
+        if self.place.at > 0 { self.pages.move_front(self.place.at, left) }
+        self.place = Place {}
+        self.end = left
+        let is_wider = self.pages.room > IN_BUFFER && left < IN_BUFFER
+        if is_wider || left == self.pages.room { self.pages.hold(left, left + 1) }
     }
 }
 
@@ -3304,17 +3354,26 @@ pub fn take_line(held: [u8], mut line: String) -> (usize, bool)
     }
 }
 
+fn whole_line(held: [u8], searched: usize, mut line: String) -> usize
+    needs Alloc
+    requires searched <= held.len
+    ensures result <= held.len
+{
+    let i = held[searched..].find(b'\n') else { return 0 }
+    line.bytes.extend(held[..searched + i])
+    searched + i + 1
+}
+
 @root
 impl In for OsIn {
     fn only_fills(self) -> bool { true }
     fn read(mut self, mut into: [u8]) -> usize
         fails IoError
     {
-        if self.place.at == self.end {
-            if into.len >= IN_BUFFER {
+        while self.place.at == self.end {
+            if into.len >= IN_BUFFER && !self.is_filled_by_another() {
                 if self.has_told_its_end() { return 0 }
-                let (at, len) = (slice_ptr(into).address(), into.len)
-                let n = read_input(at, len)?
+                let n = read_input(slice_ptr(into).address(), into.len)?
                 assert n <= into.len
                 return n
             }
@@ -3322,7 +3381,7 @@ impl In for OsIn {
         }
         let at = self.place.at
         let n = min(into.len, self.end - at)
-        into[..n].copy_from(self.held()[at..at + n])
+        into[..n].copy_from(self.pages.first(self.end)[at..at + n])
         self.place = Place { at: at + n }
         n
     }
@@ -3332,27 +3391,34 @@ impl In for OsIn {
     {
         line.clear()
         for _ in 0..2 {
-            let held = self.held()
+            let held = self.pages.first(self.end)
             if next_line(held, mut self.place) is Some((start, end)) {
                 line.bytes.extend(held[start..end])
                 return true
             }
             verify(held, mut self.place)
         }
-        var any = false
+        var searched = 0usize
         loop {
-            if self.place.at == self.end && !more_or_nothing(try self.refill(), mut line)? {
-                self.is_over = any
+            let at = self.place.at
+            let held = self.pages.first(self.end)[at..]
+            let used = whole_line(held, min(searched, held.len), mut line)
+            if used > 0 {
+                self.place = Place { at: at + used, verified: self.place.verified }
                 break
             }
-            any = true
-            let at = self.place.at
-            let (used, done) = take_line(self.held()[at..], mut line)
-            self.place = Place { at: at + used, verified: self.place.verified }
-            if done { break }
+            searched = self.end - at
+            if !self.refill()? {
+                self.is_over = self.end > self.place.at
+                if !self.is_over { return false }
+                line.bytes.extend(self.pages.first(self.end)[self.place.at..])
+                self.place = Place { at: self.end }
+                break
+            }
+            if self.place.at != 0 { searched = 0 }
         }
         finish_line(mut line)?
-        any
+        true
     }
 }
 

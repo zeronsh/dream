@@ -92,6 +92,7 @@ impl OsSystemLog {
 
 impl SystemLog for OsSystemLog {
     fn write(self, level: Level, text: str)
+        needs Io
         fails IoError
     {
         if on_macos() {
@@ -170,7 +171,7 @@ fn heard(fd: usize) -> String
 }
 
 fn exercise(folder: str)
-    needs Alloc, Fs
+    needs Alloc, Fs, Io
     fails IoError
 {
     let place: String = "{folder}/log"
@@ -193,7 +194,7 @@ fn exercise(folder: str)
 }
 
 fn exercise_on_macos()
-    needs Alloc, Proc
+    needs Alloc, Proc, Io
     fails IoError
 {
     let id = Proc.id()
@@ -213,7 +214,7 @@ fn exercise_on_macos()
 }
 
 fn exercise_on_android()
-    needs Alloc, Proc
+    needs Alloc, Proc, Io
     fails IoError
 {
     let pid: String = "--pid={Proc.id()}"

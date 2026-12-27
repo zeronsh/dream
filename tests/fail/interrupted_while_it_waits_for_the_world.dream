@@ -1,0 +1,83 @@
+use std.cores.Cores
+use std.signal.{Signals, Watched}
+use std.task.TaskIo
+
+service Store {
+    fn put()
+        fails IoError
+}
+
+struct Typed { all: Vec<u8> }
+
+impl Store for Typed {
+    fn put(mut self)
+        needs In, Alloc
+        fails IoError
+    {
+        var room = [0u8; 1]
+        In.read(mut room)?
+        self.all.push(room[0])
+    }
+}
+
+service Made {
+    fn make()
+        fails IoError
+}
+
+struct Outputs { all: Vec<String> }
+
+impl Made for Outputs {
+    fn make(mut self)
+        needs Proc, Alloc
+        fails IoError
+    {
+        let done = Proc.run(["true"])?
+        self.all.push(done.out.clone())
+    }
+}
+
+service Told {
+    fn hear(watched: Watched)
+        fails IoError
+}
+
+struct Heard { count: usize }
+
+impl Told for Heard {
+    fn hear(mut self, watched: Watched)
+        needs Signals
+        fails IoError
+    {
+        Signals.next(watched)?
+        self.count += 1
+    }
+}
+
+fn on_cores(watched: Watched)
+    needs In, Proc, Signals, shared Alloc
+    fails IoError
+{
+    provide Io = Cores.new(2)
+    provide Store = Typed { all: [] }
+    provide Made = Outputs { all: [] }
+    provide Told = Heard { count: 0 }
+    Io.both(|| Store.put()?, || Store.put()?)?
+    Io.both(|| Made.make()?, || Made.make()?)?
+    Io.both(|| Told.hear(watched)?, || Told.hear(watched)?)?
+}
+
+fn main()
+    needs In, Proc, Signals, shared Alloc
+    fails IoError
+{
+    provide Io = TaskIo.new()
+    provide Store = Typed { all: [] }
+    provide Made = Outputs { all: [] }
+    provide Told = Heard { count: 0 }
+    let watched = Signals.watch([Terminate])?
+    defer Signals.unwatch(move watched)
+    Io.both(|| Store.put()?, || Store.put()?)?
+    Io.both(|| Made.make()?, || Made.make()?)?
+    Io.both(|| Told.hear(watched)?, || Told.hear(watched)?)?
+}

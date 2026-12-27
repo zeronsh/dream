@@ -1,0 +1,85 @@
+error[E0516]: `Store` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/interrupted_while_it_waits_for_the_world.dream:65:16
+   |
+65 |     Io.both(|| Store.put()?, || Store.put()?)?
+   |                ^^^^^^^^^^^
+   = another run could then change the handler: write `provide Store = ..` inside the closure, or use `Store` outside of it
+
+error[E0516]: `Store` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/interrupted_while_it_waits_for_the_world.dream:65:33
+   |
+65 |     Io.both(|| Store.put()?, || Store.put()?)?
+   |                                 ^^^^^^^^^^^
+   = another run could then change the handler: write `provide Store = ..` inside the closure, or use `Store` outside of it
+
+error[E0516]: `Made` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/interrupted_while_it_waits_for_the_world.dream:66:16
+   |
+66 |     Io.both(|| Made.make()?, || Made.make()?)?
+   |                ^^^^^^^^^^^
+   = another run could then change the handler: write `provide Made = ..` inside the closure, or use `Made` outside of it
+
+error[E0516]: `Made` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/interrupted_while_it_waits_for_the_world.dream:66:33
+   |
+66 |     Io.both(|| Made.make()?, || Made.make()?)?
+   |                                 ^^^^^^^^^^^
+   = another run could then change the handler: write `provide Made = ..` inside the closure, or use `Made` outside of it
+
+error[E0516]: `Told` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/interrupted_while_it_waits_for_the_world.dream:67:16
+   |
+67 |     Io.both(|| Told.hear(watched)?, || Told.hear(watched)?)?
+   |                ^^^^^^^^^^^^^^^^^^
+   = another run could then change the handler: write `provide Told = ..` inside the closure, or use `Told` outside of it
+
+error[E0516]: `Told` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/interrupted_while_it_waits_for_the_world.dream:67:40
+   |
+67 |     Io.both(|| Told.hear(watched)?, || Told.hear(watched)?)?
+   |                                        ^^^^^^^^^^^^^^^^^^
+   = another run could then change the handler: write `provide Told = ..` inside the closure, or use `Told` outside of it
+
+error[E0516]: `Store` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/interrupted_while_it_waits_for_the_world.dream:80:16
+   |
+80 |     Io.both(|| Store.put()?, || Store.put()?)?
+   |                ^^^^^^^^^^^
+   = another run could then change the handler: write `provide Store = ..` inside the closure, or use `Store` outside of it
+
+error[E0516]: `Store` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/interrupted_while_it_waits_for_the_world.dream:80:33
+   |
+80 |     Io.both(|| Store.put()?, || Store.put()?)?
+   |                                 ^^^^^^^^^^^
+   = another run could then change the handler: write `provide Store = ..` inside the closure, or use `Store` outside of it
+
+error[E0516]: `Made` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/interrupted_while_it_waits_for_the_world.dream:81:16
+   |
+81 |     Io.both(|| Made.make()?, || Made.make()?)?
+   |                ^^^^^^^^^^^
+   = another run could then change the handler: write `provide Made = ..` inside the closure, or use `Made` outside of it
+
+error[E0516]: `Made` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/interrupted_while_it_waits_for_the_world.dream:81:33
+   |
+81 |     Io.both(|| Made.make()?, || Made.make()?)?
+   |                                 ^^^^^^^^^^^
+   = another run could then change the handler: write `provide Made = ..` inside the closure, or use `Made` outside of it
+
+error[E0516]: `Told` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/interrupted_while_it_waits_for_the_world.dream:82:16
+   |
+82 |     Io.both(|| Told.hear(watched)?, || Told.hear(watched)?)?
+   |                ^^^^^^^^^^^^^^^^^^
+   = another run could then change the handler: write `provide Told = ..` inside the closure, or use `Told` outside of it
+
+error[E0516]: `Told` cannot be shared by overlapping runs: its handler changes, and one of its methods may be interrupted
+  --> tests/fail/interrupted_while_it_waits_for_the_world.dream:82:40
+   |
+82 |     Io.both(|| Told.hear(watched)?, || Told.hear(watched)?)?
+   |                                        ^^^^^^^^^^^^^^^^^^
+   = another run could then change the handler: write `provide Told = ..` inside the closure, or use `Told` outside of it
+
+12 errors; `dream explain E0516` tells more

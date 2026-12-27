@@ -6,7 +6,7 @@ use dream_base::par::par_map;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 const UNFINISHED: &str = "not part of this compiler yet";
@@ -873,12 +873,17 @@ fn without_sequences(said: &str) -> String {
     plain
 }
 
+fn waits_for_a_silent_end(name: &str) -> PathBuf {
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/waits_for_a_silent_end.dream");
+    let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let made = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "-O", source, "-o"]).arg(&program).output().unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    program
+}
+
 #[test]
 fn a_task_that_waits_for_a_silent_end_stops_when_its_time_is_over() {
-    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/waits_for_a_silent_end.dream");
-    let program = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("waits_for_a_silent_end{}", std::env::consts::EXE_SUFFIX));
-    let made = std::process::Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "-O", source, "-o"]).arg(&program).output().unwrap();
-    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let program = waits_for_a_silent_end("waits_for_a_silent_end");
     std::thread::scope(|s| {
         for wait in ["small", "large", "line", "file", "child", "fed"].into_iter().take(if cfg!(windows) { 3 } else { 6 }) {
             let program = &program;
@@ -891,6 +896,40 @@ fn a_task_that_waits_for_a_silent_end_stops_when_its_time_is_over() {
                     let said = String::from_utf8_lossy(&done.stdout);
                     assert_eq!((without_sequences(&said).trim(), done.status.code()), ("over", Some(0)), "{words:?}\n{}", String::from_utf8_lossy(&done.stderr));
                 }
+            });
+        }
+    });
+}
+
+#[test]
+fn a_read_that_was_ended_or_met_another_loses_no_byte() {
+    let program = waits_for_a_silent_end("reads_in_pieces");
+    let lines: Vec<String> = (0..400).map(|i| format!("{i} {}", "y".repeat(i * 7919 % if i % 50 == 0 { 90_000 } else { 60 }))).collect();
+    let text = lines.join("\n");
+    std::thread::scope(|s| {
+        for way in ["pieces", "two"] {
+            let (program, lines, text) = (&program, &lines, &text);
+            s.spawn(move || {
+                let mut run = Command::new(program).args([way, "loop"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+                let mut input = run.stdin.take().unwrap();
+                s.spawn(move || {
+                    let mut at = 0;
+                    for n in (0..).map(|i: usize| 1 + i * i * 7919 % 9000) {
+                        let end = text.len().min(at + n);
+                        input.write_all(&text.as_bytes()[at..end]).unwrap();
+                        if end == text.len() {
+                            break;
+                        }
+                        at = end;
+                        std::thread::sleep(std::time::Duration::from_millis(3));
+                    }
+                });
+                let done = run.wait_with_output().unwrap();
+                let mut seen: Vec<String> = String::from_utf8(done.stdout).unwrap().lines().map(String::from).collect();
+                if way == "two" {
+                    seen.sort_by_key(|l| l.split(' ').next().unwrap().parse::<usize>().unwrap());
+                }
+                assert!(seen == *lines && done.status.success(), "{way}: {} of {} lines", seen.len(), lines.len());
             });
         }
     });
