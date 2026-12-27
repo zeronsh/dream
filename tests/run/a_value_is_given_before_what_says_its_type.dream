@@ -1,0 +1,75 @@
+trait Shows {
+    type View
+}
+struct Page {
+    n: u8,
+}
+struct Box2<T> {
+    t: T,
+}
+impl Shows for Page {
+    type View = u16
+}
+impl<T> Shows for Box2<T> {
+    type View = T
+}
+struct Kid<C: Shows> {
+    first: C.View,
+    of: C,
+    last: C.View?,
+}
+struct Asks<C: Shows> {
+    f: static fn(C.View) -> u16,
+    of: C,
+}
+enum Way<C: Shows> {
+    On(C.View, C),
+    Asks(static fn(C.View) -> u16),
+    Off,
+}
+struct Keeps<C: Shows> {
+    f: move fn() -> C.View,
+}
+struct Deep<T> {
+    t: T,
+}
+impl<T> Shows for Deep<T> {
+    type View = Keeps<Deep<Deep<T>>>
+}
+
+fn note(n: u16) -> u16 needs Out {
+    Out.println("said {n}")
+    n
+}
+fn page(n: u8) -> Page needs Out {
+    Out.println("page {n}")
+    Page { n }
+}
+fn twice(n: u16) -> u16 {
+    n * 2
+}
+fn both<C: Shows>(v: C.View, of: C, f: static fn(C.View) -> u16) -> u16 {
+    f(v)
+}
+fn is_none<T>(t: T?) -> bool {
+    t is None
+}
+
+fn main() needs Out, Alloc {
+    let a = Kid { first: note(1), of: page(2), last: Some(note(3)) }
+    Out.println("{a.first} {a.of.n} {a.last is Some(3)}")
+    let b = Kid { last: None, first: "text".to_string(), of: Box2 { t: "own".to_string() } }
+    Out.println("{b.first} {b.of.t} {b.last is None}")
+    let c = Asks { f: twice, of: page(4) }
+    Out.println("{(c.f)(5)}")
+    let d: Way<Page> = Way.Asks(twice)
+    if d is Asks(f) {
+        Out.println("{f(6)}")
+    }
+    if Way.On(note(7), page(8)) is On(v, p) {
+        Out.println("{v} {p.n}")
+    }
+    Out.println("{both(note(9), page(10), twice)}")
+    let none: Keeps<Deep<u8>>? = None
+    Out.println("{is_none(none)}")
+}

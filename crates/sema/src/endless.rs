@@ -103,7 +103,7 @@ impl Cx<'_> {
                     let name = |t: &Ty| format!("`{}`", p.ty_str(*t));
                     let diag = if grows {
                         let short: Vec<String> = way.iter().take(3).map(name).collect();
-                        Diag::error("E0234", def_span(self, at), format!("`{}` leads back to itself with ever larger type arguments", self.name(at))).note(format!("{} → …", short.join(" → "))).note("use the same type arguments again, or wrap the values instead of the type")
+                        Diag::error("E0234", def_span(self, at), format!("{} leads back to itself with ever larger type arguments", if at == d && p.impls.contains_key(&d) { name(&way[0]) } else { format!("`{}`", self.name(at)) })).note(format!("{} → …", short.join(" → "))).note("use the same type arguments again, or wrap the values instead of the type")
                     } else {
                         let names: Vec<String> = way.iter().chain(way.first()).map(name).collect();
                         let (of, v, i) = through;

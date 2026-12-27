@@ -51,6 +51,8 @@ class Types:
             return ('num',)
         if k < 0.3 and params:
             return ('param', r.choice(params))
+        if k < 0.35:
+            return ('fn', ('view', ('param', r.choice(params)) if params else self.named(params, 0)))
         if k < 0.6:
             return ('view', ('param', r.choice(params)) if params and r.random() < 0.6 else self.named(params, 0))
         if k < 0.6 + 0.25 * self.boxes * 2 and depth:
@@ -69,6 +71,8 @@ class Types:
             return self.text(t[1]) + '.View'
         if k == 'adt':
             return t[1] + (f'<{", ".join(map(self.text, t[2]))}>' if t[2] else '')
+        if k == 'fn':
+            return f'move fn({self.text(t[1])}?) -> u8'
         if k == 'tuple':
             return f'({self.text(t[1])}, u16)'
         return f'{k}<{self.text(t[1])}>'

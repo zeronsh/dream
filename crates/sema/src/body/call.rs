@@ -373,7 +373,11 @@ impl<'a> Fcx<'a> {
         let mut hidden: Vec<Ty> = vec![];
         let mut open: Vec<(u32, u32)> = vec![];
         let receiver = recv.filter(|_| sig.params[0].mode == Mode::Mut);
-        for pass in 0..2 {
+        let mut later: Vec<usize> = vec![];
+        for pass in 0..3 {
+            if pass == 1 && later.is_empty() && open.is_empty() {
+                continue;
+            }
             if pass == 1 && !open.is_empty() {
                 self.settle_lent_types(sig, &inst, &ids, &open);
             }
@@ -382,7 +386,11 @@ impl<'a> Fcx<'a> {
                 let p = &sig.params[i];
                 let implicit = self.implicit_bound(sig, p.ty);
                 let is_callback = matches!(implicit.map(|b| b.1.kind()), Some(TyKind::Fn(_)));
-                if is_callback != (pass == 1) {
+                if is_callback != (pass == 2) || pass == 1 && !later.contains(&i) {
+                    continue;
+                }
+                if pass == 0 && implicit.is_none() && self.waits(p.ty.subst(&inst)) {
+                    later.push(i);
                     continue;
                 }
                 if at == given.len() && is_open {
@@ -458,6 +466,12 @@ impl<'a> Fcx<'a> {
         self.after(r, first);
         self.give_ids(ids);
         r
+    }
+    pub fn waits(&mut self, t: Ty) -> bool {
+        t.has(flags::ASSOC) && {
+            let t = self.normalize(t);
+            t.has(flags::ASSOC) && t.has(flags::INFER)
+        }
     }
     fn one_value_for_a_list(&mut self, def: DefId, want: Ty, name_span: Span) {
         if self.is_lang(want, self.cx.lang.vec)
@@ -1030,7 +1044,7 @@ impl<'a> Fcx<'a> {
         let adt = &self.cx.p.adts[&d];
         let v = &adt.variants[variant as usize];
         let ty = if known != NO { known } else { self.adt_instance(d, NO) };
-        if known == NO && want != NO {
+        if want != NO && ty.has(flags::INFER) {
             let snap = self.s.infer.snapshot();
             if self.s.infer.unify(ty, want) { self.s.infer.commit(snap) } else { self.s.infer.rollback(snap) }
         }
@@ -1050,8 +1064,10 @@ impl<'a> Fcx<'a> {
         }
         let TyKind::Adt(_, inst) = ty.kind() else { unreachable!() };
         let mut fs = vec![];
-        for (i, (g, f)) in given.iter().zip(&v.fields).enumerate() {
-            let ft = f.ty.subst(inst);
+        let (now, later): (Vec<usize>, Vec<usize>) = (0..given.len()).partition(|i| !self.waits(v.fields[*i].ty.subst(inst)));
+        for i in now.into_iter().chain(later) {
+            let (g, f) = (&given[i], &v.fields[i]);
+            let ft = self.normalize(f.ty.subst(inst));
             let value = if g.mode == ast::Mode::Mut {
                 self.lent_part(g.value, ft)
             } else if let TyKind::MutRef(_) = self.s.infer.shallow(ft).kind() {
@@ -1064,6 +1080,7 @@ impl<'a> Fcx<'a> {
             }
             fs.push(FieldInit { field: i as u32, mode: Mode::Move, value });
         }
+        fs.sort_by_key(|f| f.field);
         let fields = self.body.field_inits.extend(fs);
         self.push(ExprKind::Adt { variant, fields, base: ExprId::NONE }, ty, span)
     }

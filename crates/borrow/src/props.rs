@@ -33,6 +33,7 @@ pub const MAY_HOLD_CELLS: u32 = REFS | CHANNELS | LINKS | GENERIC;
 pub const COPIED_OWNERS: u32 = RAW | REFS | GENERIC;
 pub const SHARED_OWNERS: u32 = RAW | REFS;
 const KNOWN: u32 = 1 << 31;
+const MOST_SIGNATURES: u32 = 8;
 const UNKNOWN_CONTENT: u32 = SLOTS | LENDS | VIEWS_OWNED | VIEWS_BEHIND | GROWS | RAW;
 
 #[derive(Clone, Copy)]
@@ -47,6 +48,7 @@ pub struct Props {
     found: FxHashMap<Ty, Found>,
     round: u32,
     guessed: bool,
+    signatures: u32,
     pub linear_param: Option<u32>,
     pub linear_runs_to_its_end: bool,
     pub asked: Vec<DefId>,
@@ -224,12 +226,17 @@ impl Props {
         if f.needs.iter().any(|s| is_alloc(p, *s)) {
             return 0;
         }
+        if self.signatures == MOST_SIGNATURES {
+            return HOLDS_RUNS;
+        }
+        self.signatures += 1;
         let gives = std::iter::once(&f.ret).chain(f.fails).any(|t| self.of(p, *t) & GROWS != 0);
         let changes = f.params.iter().any(|(mode, t)| {
             let t = if let (Mode::Mut, TyKind::Slice(x)) = (mode, t.kind()) { x } else { *t };
             let k = self.of(p, t);
             k & HOLDS_RUNS != 0 || *mode != Mode::Read && k & GROWS != 0
         });
+        self.signatures -= 1;
         let gives = if gives { GIVES_GROWN } else { 0 };
         gives | if changes { CHANGES_GROWN } else { 0 }
     }

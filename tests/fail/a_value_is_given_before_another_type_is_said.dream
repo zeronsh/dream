@@ -1,0 +1,39 @@
+trait Shows {
+    type View
+}
+struct Page {
+    n: u8,
+}
+struct Own<T> {
+    t: T,
+}
+impl Shows for Page {
+    type View = u16
+}
+impl<T> Shows for Own<T> {
+    type View = T
+}
+struct Kid<C: Shows> {
+    first: C.View,
+    of: C,
+}
+enum Way<C: Shows> {
+    On(C.View, C),
+}
+
+fn both<C: Shows>(v: C.View, of: C) -> C {
+    of
+}
+fn wide(n: u32) -> u32 {
+    n
+}
+
+fn main() needs Out, Alloc {
+    let a = Kid { first: "text", of: Page { n: 1 } }
+    let b = Way.On(wide(1), Page { n: 1 })
+    let c = both(true, Page { n: 1 })
+    Out.println("{a.of.n} {c.n}")
+    let s = "own".to_string()
+    let d = Kid { first: s, of: Own { t: s } }
+    Out.println(d.of.t)
+}

@@ -1552,7 +1552,16 @@ impl<'a> Fcx<'a> {
         let TyKind::Adt(_, inst) = ty.kind() else { unreachable!() };
         let mut out: Vec<FieldInit> = vec![];
         let mut seen = vec![false; v.fields.len()];
-        for f in &self.ast.field_inits[fields] {
+        let mut later = vec![];
+        let written = &self.ast.field_inits[fields];
+        for (at, f) in written.iter().enumerate().filter(|_| ty.has(flags::INFER)) {
+            let field = v.fields.iter().find(|x| x.name == f.name.sym && x.ty.has(flags::ASSOC));
+            if field.is_some_and(|x| self.waits(x.ty.subst(inst))) {
+                later.push(at);
+            }
+        }
+        let order: Vec<usize> = (0..written.len()).filter(|k| !later.contains(k)).chain(later.iter().copied()).collect();
+        for f in order.iter().map(|k| &written[*k]) {
             if self.cx.asks(f.name) {
                 self.offer_fields(ty, variant, self.ast.field_inits[fields].iter().filter(|x| x.name.span != f.name.span).map(|x| x.name.sym));
             }
@@ -1568,7 +1577,7 @@ impl<'a> Fcx<'a> {
             if std::mem::replace(&mut seen[i], true) {
                 self.diags.push(Diag::error("E0202", f.name.span, format!("field `{}` is given twice", f.name.sym)));
             }
-            let ft = v.fields[i].ty.subst(inst);
+            let ft = self.normalize(v.fields[i].ty.subst(inst));
             let mut mode = crate::types::mode(f.mode);
             let found = self.diags.len();
             let value = if let TyKind::MutRef(x) = ft.kind() {
@@ -1598,6 +1607,10 @@ impl<'a> Fcx<'a> {
                 let whole = if f.mode == ast::Mode::Move { self.with_its_move(f.name.span) } else { f.name.span };
                 self.diags[found..].iter_mut().for_each(|d| write_out(d, f.name, whole));
             }
+        }
+        if !later.is_empty() {
+            let place = |x: &FieldInit| written.iter().position(|f| f.name.sym == v.fields[x.field as usize].name);
+            out.sort_by_key(place);
         }
         self.check_struct_access(d, named, name_span, fields.is_empty() && base.is_none());
         let base = if base.is_some() { self.expr_to(base, ty) } else { ExprId::NONE };
