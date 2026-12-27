@@ -338,8 +338,7 @@ impl Arena {
         }
         let step = self.step & ~1
         let wanted = if needed > step { chunk_size_for(needed) + self.extra() } else { step }
-        let used = if wanted <= LARGE_PAGE { min(wanted, FIRST_CHUNK) } else { wanted }
-        let (at, bytes) = take_chunk(wanted, used, true)
+        let (at, bytes) = take_chunk(wanted, use_of_a_first_chunk(wanted, needed), true)
         self.added += 1
         let chunk = write_header(at, self.chunk, bytes, 0, self.added)
         self.enter(chunk, bytes)
@@ -1241,9 +1240,18 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
         if chunk != 0 { return (chunk, all) }
     }
     note(bytes, found.bytes)
+    (if has_small_pages(bytes, used) { map_plain(bytes) } else { map_memory(bytes) }, bytes)
+}
+
+@inline
+fn use_of_a_first_chunk(wanted: usize, needed: usize) -> usize {
+    if wanted <= LARGE_PAGE { max(needed, FIRST_CHUNK) } else { wanted }
+}
+
+@inline
+fn has_small_pages(bytes: usize, used: usize) -> bool {
     let last = used % LARGE_PAGE
-    let plain = bytes <= LARGEST_KEPT && last > SMALL_PAGE && last < MOSTLY_USED
-    (if plain { map_plain(bytes) } else { map_memory(bytes) }, bytes)
+    bytes <= LARGEST_KEPT && last > SMALL_PAGE && last < MOSTLY_USED
 }
 
 fn can_rest(bytes: usize) -> bool {
@@ -3402,6 +3410,15 @@ test "heap reuses freed blocks" {
     let aligned = Alloc.alloc(30, 64)
     expect aligned.address() % 64 == 0
     Alloc.free(aligned, 30, 64)
+}
+
+test "a chunk is one large page where its first block fills most of it" {
+    let is_small = |wanted: usize, needed: usize| {
+        has_small_pages(wanted, use_of_a_first_chunk(wanted, needed))
+    }
+    for needed in [100usize, 70000, 1000000, 1500000] { expect is_small(LARGE_PAGE, needed) }
+    for needed in [1600000usize, 2000080, LARGE_PAGE] { expect !is_small(LARGE_PAGE, needed) }
+    expect !is_small(2 * LARGE_PAGE, 2 * LARGE_PAGE - 100)
 }
 
 fn chunks_kept(bytes: usize) -> usize {
