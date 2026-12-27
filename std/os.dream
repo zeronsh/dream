@@ -1,3 +1,4 @@
+use std.alloc.rest_in_arenas
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
     addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, is_linear, mut_slice_from_raw, on_android,
@@ -27,7 +28,8 @@ use std.room.Space as Blank
 use std.string.String
 use std.sys
 use std.task.{
-    forget_fd, has_loops, has_tasks, pause, rest_after_long_work, wait_beside_tasks, wait_for, works_alone
+    forget_fd, has_loops, has_tasks, pause, rest_after_long_work, wait_beside_tasks, wait_for,
+    works_alone
 }
 use std.time.{Duration, Instant, Time}
 use std.vec.Vec
@@ -3519,9 +3521,17 @@ impl Clock for OsClock {
     }
     fn pause(self, wait: Duration) {
         if wait.nanos <= 0 { return }
-        let left = [wait.nanos / 1_000_000_000, wait.nanos % 1_000_000_000]
-        let at = slice_ptr(left).address()
-        while sys.sleep(at, at) == sys.INTERRUPTED {}
+        var whole = wait.nanos as u64
+        while whole > 0 {
+            var part = whole
+            rest_in_arenas(mut part, mut whole)
+            if whole == 0 { break }
+            part = min(max(part, 1), whole)
+            whole -= part
+            let left = [part / 1_000_000_000, part % 1_000_000_000]
+            let at = slice_ptr(left).address()
+            while sys.sleep(at, at) == sys.INTERRUPTED {}
+        }
     }
 }
 

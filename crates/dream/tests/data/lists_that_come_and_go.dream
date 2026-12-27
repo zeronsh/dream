@@ -1,0 +1,66 @@
+use std.alloc.{SharedArena, SharedHeap}
+
+fn megabytes() -> usize
+    needs Fs, Alloc
+{
+    let text = Fs.read_text("/proc/self/statm") catch { _ => "" }
+    let all = text.split(" ").collect()
+    (((if all.len > 1 { all[1] } else { "" }).to_i64() else { 0 }) / 256) as usize
+}
+
+fn below(mut seed: u64, most: usize) -> usize {
+    seed = seed *% 6364136223846793005 +% 1442695040888963407
+    ((seed >> 33) % most as u64) as usize
+}
+
+fn round(first: u64) -> usize
+    needs Alloc
+{
+    var seed = first
+    var right = 0usize
+    var lists: Vec<Vec<u8>> = []
+    for _ in 0..60 {
+        let what = below(mut seed, 4)
+        if what == 0 || lists.len < 2 {
+            let count = below(mut seed, 1usize << (below(mut seed, 17) + 4))
+            var list: Vec<u8> = Vec.with_capacity(if below(mut seed, 2) == 0 { count } else { 0 })
+            list.resize(count, 7u8)
+            lists.push(move list)
+        } else if what == 1 {
+            lists.swap_remove(below(mut seed, lists.len)).free()
+        } else {
+            let at = below(mut seed, lists.len)
+            let more = below(mut seed, 1usize << (below(mut seed, 16) + 4))
+            for _ in 0..more { lists[at].push(7) }
+        }
+    }
+    while lists.pop() is Some(list) {
+        if list.len == 0 || list[0] == 7 && list[list.len - 1] == 7 { right += 1 }
+        list.free()
+    }
+    lists.free()
+    right
+}
+
+fn all_rounds() -> (usize, usize)
+    needs Alloc, Fs
+{
+    let before = megabytes()
+    var (right, most) = (0usize, 0usize)
+    for k in 0..300u64 {
+        right += round(308 + k % 3)
+        if k % 20 == 19 { most = max(most, megabytes() -| before) }
+    }
+    (right, most)
+}
+
+fn main(args: [str])
+    needs Out, Alloc, Fs
+{
+    let (right, most) = match args[1] {
+        "heap" => { provide Alloc = Heap {}; all_rounds() }
+        "shared_arena" => { provide Alloc = SharedArena.new(); all_rounds() }
+        _ => { provide Alloc = SharedHeap {}; all_rounds() }
+    }
+    Out.println("{right} {most}")
+}

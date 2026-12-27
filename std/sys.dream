@@ -929,6 +929,14 @@ pub fn leave_pages(at: usize, bytes: usize) {
 }
 
 @inline
+pub fn leaves_for_good() -> bool { on_windows() }
+
+@inline
+pub fn use_left_pages(at: usize, bytes: usize) -> bool {
+    !on_windows() || windows.commit(at, bytes) >= 0
+}
+
+@inline
 pub fn forget_file(at: usize, bytes: usize) {
     if on_wasm() || on_bare() || on_windows() { return }
     let (at, bytes) = whole_pages(at, bytes)

@@ -49,7 +49,9 @@ address std.alloc.Hole.from by std/alloc.dream
 address std.alloc.Large.at by std/alloc.dream
 address std.alloc.Linked.chunk by std/alloc.dream
 address std.alloc.Linked.link by std/alloc.dream
+address std.alloc.Spans.first by std/alloc.dream
 address std.alloc.Spare.at by std/alloc.dream
+address std.alloc.Table.resting by std/alloc.dream
 address std.bare.Layout.traps by std/bare.dream
 address std.bare.Lines.handlers by std/bare.dream
 address std.bare.State.layout by std/bare.dream

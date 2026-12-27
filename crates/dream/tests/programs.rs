@@ -509,6 +509,26 @@ fn std_is_built_for_freebsd() {
 const LEFT_WITH_ANYTHING_IN_THEM: &str = "ptr_set(int_to_ptr<u8>(at), 0xa5, bytes)";
 const TAKEN_AWAY: &str = "forbid(at, bytes)";
 
+const ASKED_BACK: &str = "linux(10, at, bytes, 3, 0, 0, 0)";
+const NOT_ASKED_BACK: &str = "0isize";
+
+fn std_that_takes_runs_away(name: &str, how: &str) -> PathBuf {
+    let copy = scratch().join(name).join("std");
+    let _ = std::fs::remove_dir_all(&copy);
+    std::fs::create_dir_all(&copy).unwrap();
+    for file in std::fs::read_dir(repository().join("std")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_file()) {
+        std::fs::copy(&file, copy.join(file.file_name().unwrap())).unwrap();
+    }
+    let allocator = std::fs::read_to_string(copy.join("alloc.dream")).unwrap();
+    let changed = allocator.replace("sys.leave_pages(", "sys.take_away(").replace("sys.use_left_pages(", "sys.ask_back(").replace("sys.leaves_for_good()", "true");
+    assert!(changed.contains("sys.take_away(") && changed.contains("sys.ask_back(") && changed.matches("true").count() > allocator.matches("true").count());
+    std::fs::write(copy.join("alloc.dream"), changed).unwrap();
+    let more = format!("\npub fn take_away(at: usize, bytes: usize) {{\n    let (at, bytes) = whole_pages(at, bytes)\n    if bytes != 0 {{ forbid(at, bytes) }}\n}}\npub fn ask_back(from: usize, count: usize) -> bool {{\n    let at = from & ~4095\n    let bytes = (from + count + 4095 & ~4095) - at\n    {how} >= 0 && bytes != 0\n}}\n");
+    let system = std::fs::read_to_string(copy.join("sys.dream")).unwrap();
+    std::fs::write(copy.join("sys.dream"), system + &more).unwrap();
+    copy
+}
+
 fn std_that_leaves_pages(name: &str, how: &str) -> PathBuf {
     let copy = scratch().join(name).join("std");
     let _ = std::fs::remove_dir_all(&copy);
@@ -532,20 +552,23 @@ fn what_std_leaves_to_the_system_is_neither_missed_nor_out_of_reach() {
         let files = cases("std", "dream", false).into_iter().filter(|f| std::fs::read_to_string(f).unwrap().contains(call));
         files.map(|f| f.file_name().unwrap().to_str().unwrap().to_owned()).collect()
     };
-    assert_eq!((callers("windows.forget_pages("), callers("sys.leave_pages(")), (vec!["sys.dream".to_owned()], vec!["thread.dream".to_owned()]), "only the stack of a thread that has ended is taken away from Windows for good");
+    assert_eq!((callers("windows.forget_pages("), callers("sys.leave_pages(")), (vec!["sys.dream".to_owned()], vec!["alloc.dream".to_owned(), "thread.dream".to_owned()]), "only the stack of a thread that has ended and the free runs of a SharedHeap are taken away from Windows for good");
+    assert_eq!(callers("sys.use_left_pages("), vec!["alloc.dream".to_owned()]);
     if !cfg!(target_os = "linux") {
         return;
     }
-    let runs = [("left-debug", LEFT_WITH_ANYTHING_IN_THEM, "--debug", ""), ("left-release", LEFT_WITH_ANYTHING_IN_THEM, "--release", ""), ("taken", TAKEN_AWAY, "--release", "map.dream")];
+    let runs = [("left-debug", LEFT_WITH_ANYTHING_IN_THEM, "--debug", ""), ("left-release", LEFT_WITH_ANYTHING_IN_THEM, "--release", ""), ("taken", TAKEN_AWAY, "--release", "map.dream"), ("asked-back", ASKED_BACK, "--release", "alloc.dream"), ("not-asked-back", NOT_ASKED_BACK, "--release", "alloc.dream")];
     let ends = par_map(runs.len(), 1, |i| {
         let (name, how, mode, part) = runs[i];
-        let std = std_that_leaves_pages(name, how);
+        let std = if name.ends_with("asked-back") { std_that_takes_runs_away(name, how) } else { std_that_leaves_pages(name, how) };
         compiler(&["test", std.join(part).to_str().unwrap(), mode, "--no-cache", "-o", std.with_extension("tests").to_str().unwrap()])
     });
     for ((name, ..), end) in runs.iter().zip(&ends).take(2) {
         assert!(end.exit == 0, "{name}\n{}{}", end.stdout, end.stderr);
     }
     assert!(ends[2].exit != 0 && ends[2].stderr.contains("fatal: signal"), "pages that are out of reach are used again, and nobody sees it\n{}", ends[2].stderr);
+    assert!(ends[3].exit == 0, "the free runs of a SharedHeap are out of reach on Windows until they are asked back, and something uses them before\n{}{}", ends[3].stdout, ends[3].stderr);
+    assert!(ends[4].exit != 0 && ends[4].stderr.contains("fatal: signal"), "runs that nobody asks back are used, and nobody sees it\n{}", ends[4].stderr);
 }
 
 #[test]

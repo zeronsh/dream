@@ -221,6 +221,9 @@ fn the_records_of_std_fit_before_a_release() {
     };
     let recorded = p.kept("std").unwrap();
     let before = unfit_in_std(&p);
+    if std::env::var_os("DREAM_RENEW_PROOFS").is_some() {
+        p.write(&format!("std/{FILE}"), "");
+    }
     renew();
     let renewed = renew();
     let after = unfit_in_std(&p);

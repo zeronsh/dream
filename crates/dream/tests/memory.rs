@@ -242,6 +242,20 @@ fn a_text_without_room_ends_the_program_before_it_reaches_another() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn lists_of_every_length_that_come_and_go_keep_no_more_after_many_rounds() {
+    for mode in ["--debug", "--release", "--small"] {
+        let program = built("lists_that_come_and_go", mode);
+        for heap in ["heap", "shared_arena", "shared_heap"] {
+            let ran = ran_in(u64::MAX, &program, &[heap]);
+            let said = String::from_utf8_lossy(&ran.stdout);
+            let held: Vec<u64> = said.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+            assert!(ran.status.success() && held.len() == 2 && held[0] == 1700 && held[1] <= 12, "{mode} {heap}: {} {said}{}", ran.status, String::from_utf8_lossy(&ran.stderr));
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn threads_and_ended_heaps_keep_little_of_what_was_freed() {
     for mode in ["--debug", "--release"] {
         let program = built("chunks", mode);
