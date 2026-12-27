@@ -94,7 +94,7 @@ fn programs_of_c_use_libraries_for_windows() {
     if !is_run {
         skipped("runs of libraries for Windows", "this system has no wine");
     }
-    const LIBRARIES: [(&str, &str); 6] = [("tests/foreign/library", "carried"), ("tests/foreign/library", "shapes"), ("tests/foreign/windows_library", "guest"), ("tests/foreign/library", "tally"), ("tests/foreign/library", "given"), ("examples/quill", "quill")];
+    const LIBRARIES: [(&str, &str); 7] = [("tests/foreign/library", "carried"), ("tests/foreign/library", "shapes"), ("tests/foreign/windows_library", "guest"), ("tests/foreign/windows_library", "peaks"), ("tests/foreign/library", "tally"), ("tests/foreign/library", "given"), ("examples/quill", "quill")];
     par_map(MODES.len() * LIBRARIES.len(), 1, |i| {
         let (mode, (from, name)) = (MODES[i / LIBRARIES.len()], LIBRARIES[i % LIBRARIES.len()]);
         let dir = folder(&format!("{name}-on-windows-{}", i / LIBRARIES.len()), &repository().join(from));
@@ -118,6 +118,10 @@ fn programs_of_c_use_libraries_for_windows() {
             "given" => {
                 c(&["given.c", "given.lib", "-o", "given.exe"]);
                 &[("given.exe", &[]), ("given.exe", &["near"])]
+            }
+            "peaks" => {
+                c(&["peaks.c", "peaks.lib", "-o", "peaks.exe"]);
+                &[("peaks.exe", &[])]
             }
             "quill" => {
                 for host in ["host.c", "script.quill"] {

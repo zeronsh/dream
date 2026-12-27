@@ -1,0 +1,54 @@
+use std.alloc.Heap
+use std.map.Map
+
+const SIZE: usize = 60000
+
+fn filled(mark: u8) -> Vec<u8>
+    needs Alloc
+{
+    var list: Vec<u8> = Vec.with_capacity(SIZE)
+    for _ in 0..SIZE { list.push(mark) }
+    list
+}
+
+pub foreign fn lists_after_a_peak(count: usize) -> u64 {
+    provide Alloc = Heap {}
+    var kept: Vec<Vec<u8>> = []
+    var lists: Vec<Vec<u8>> = []
+    for i in 0..count {
+        if i % 40 == 0 { kept.push(filled(1)) } else { lists.push(filled(2)) }
+    }
+    while lists.pop() is Some(list) { list.free() }
+    var sum = 0u64
+    for _ in 0..count {
+        let list = filled(3)
+        sum += list[100] as u64
+        list.free()
+    }
+    for _ in 0..count { lists.push(filled(4)) }
+    for list in lists { sum += list[SIZE - 1] as u64 }
+    for list in kept { sum += list[7] as u64 }
+    sum
+}
+
+fn sum_of_entries(count: u64, room: usize) -> u64
+    needs Alloc
+{
+    var map: Map<u64, u64> = Map.new()
+    for i in 0..count / 2 { map.insert(i * 7, i) }
+    map.reserve(room)
+    for i in count / 2..count { map.insert(i * 7, i) }
+    var sum = 0u64
+    for i in 0..count { if map.get(i * 7) is Some(found) { sum += found } }
+    sum
+}
+
+pub foreign fn map_that_grows(count: u64, room: usize) -> u64 {
+    provide Alloc = Heap {}
+    sum_of_entries(count, room)
+}
+
+pub foreign fn map_that_grows_in_an_arena(count: u64, room: usize) -> u64 {
+    provide Alloc = Arena {}
+    sum_of_entries(count, room)
+}
