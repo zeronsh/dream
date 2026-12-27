@@ -841,7 +841,7 @@ impl Cx<'_> {
             }
             let has = |t: Ty| t.any(&mut |x| x == me);
             let from_ptr = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Ptr(y) if has(y)));
-            let borrowed = sig.params.iter().any(|q| q.mode == Mode::Read && self.mentions_held(q.ty, i, &mut vec![]));
+            let borrowed = sig.params.iter().any(|q| q.mode == Mode::Read && self.mentions_held(q.ty, i, false, &mut vec![]));
             let given = sig.params.iter().any(|q| q.mode != Mode::Read && has(q.ty) || from_ptr(q.ty));
             let called = sig.generics.params.iter().any(|q| match q.kind {
                 GenericKind::Implicit(b) => match b.kind() {
@@ -864,27 +864,28 @@ impl Cx<'_> {
             _ if t == x => true,
             TyKind::Tuple(ts) => ts.iter().any(|t| self.owns(*t, x)),
             TyKind::Adt(..) if self.is_always_copy(t) => false,
-            TyKind::Adt(d, ts) => ts.iter().enumerate().any(|(i, t)| self.owns(*t, x) && self.holds_argument(d, i as u32, &mut vec![])),
+            TyKind::Adt(d, ts) => ts.iter().enumerate().any(|(i, t)| self.owns(*t, x) && self.holds_argument(d, i as u32, true, &mut vec![])),
             TyKind::Array(_, n) if n.kind() == TyKind::ConstInt(0) => false,
             TyKind::Array(t, _) => self.owns(t, x),
             _ => false,
         }
     }
-    fn holds_argument(&self, d: DefId, i: u32, seen: &mut Vec<(DefId, u32)>) -> bool {
+    fn holds_argument(&self, d: DefId, i: u32, as_its_own: bool, seen: &mut Vec<(DefId, u32)>) -> bool {
         let Some(a) = self.p.adts.get(&d) else { return true };
         if seen.contains(&(d, i)) {
             return false;
         }
         seen.push((d, i));
-        a.variants.iter().flat_map(|v| &v.fields).any(|f| self.mentions_held(f.ty, i, seen))
+        a.variants.iter().flat_map(|v| &v.fields).any(|f| self.mentions_held(f.ty, i, as_its_own, seen))
     }
-    fn mentions_held(&self, t: Ty, i: u32, seen: &mut Vec<(DefId, u32)>) -> bool {
+    fn mentions_held(&self, t: Ty, i: u32, as_its_own: bool, seen: &mut Vec<(DefId, u32)>) -> bool {
         match t.kind() {
             TyKind::Param(j, _) => i == j,
-            TyKind::Adt(d, ts) => ts.iter().enumerate().any(|(j, t)| self.mentions_held(*t, i, seen) && self.holds_argument(d, j as u32, seen)),
-            TyKind::Tuple(ts) => ts.iter().any(|t| self.mentions_held(*t, i, seen)),
+            TyKind::Adt(d, ts) => ts.iter().enumerate().any(|(j, t)| self.mentions_held(*t, i, as_its_own, seen) && self.holds_argument(d, j as u32, as_its_own, seen)),
+            TyKind::Tuple(ts) => ts.iter().any(|t| self.mentions_held(*t, i, as_its_own, seen)),
             TyKind::Array(_, n) if n.kind() == TyKind::ConstInt(0) => false,
-            TyKind::Array(t, _) | TyKind::Slice(t) | TyKind::View(t) | TyKind::MutRef(t) | TyKind::Ptr(t) => self.mentions_held(t, i, seen),
+            TyKind::Slice(_) | TyKind::View(_) | TyKind::MutRef(_) if as_its_own => false,
+            TyKind::Array(t, _) | TyKind::Slice(t) | TyKind::View(t) | TyKind::MutRef(t) | TyKind::Ptr(t) => self.mentions_held(t, i, as_its_own, seen),
             _ => t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if i == j)),
         }
     }

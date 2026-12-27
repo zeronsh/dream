@@ -1,0 +1,29 @@
+use std.alloc.Heap
+
+struct Seen<T> { v: view T }
+struct Window<T> { all: [T], from: usize }
+
+fn seen<T>(t: T) -> Seen<T> { Seen { v: t } }
+fn window<T>(all: [T]) -> Window<T> { Window { all, from: 0 } }
+fn of_its_own<T>(move t: T) -> Seen<T> { Seen { v: t } }
+fn of_a_local() -> Seen<String> needs Alloc {
+    let text = "a {1}".to_string()
+    seen(text)
+}
+fn not_said(a: String, b: String) -> Seen<String> from b { Seen { v: a } }
+fn put(mut s: Seen<String>, t: String) { s = seen(t) }
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var text = "a {1}".to_string()
+    let s = seen(text)
+    text = "b {2}"
+    Out.println(s.v)
+    let first: Vec<String> = ["b {3}"]
+    var w = window(first)
+    {
+        let names: Vec<String> = ["c {3}"]
+        w = window(names)
+    }
+    Out.println(w.all[0])
+}

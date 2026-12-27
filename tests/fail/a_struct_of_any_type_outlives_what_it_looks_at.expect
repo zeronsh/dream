@@ -1,0 +1,62 @@
+error[E0504]: the result would point into `t`, which ends here
+ --> tests/fail/a_struct_of_any_type_outlives_what_it_looks_at.dream:8:42
+  |
+8 | fn of_its_own<T>(move t: T) -> Seen<T> { Seen { v: t } }
+  |                       -                  ^^^^^^^^^^^^^
+  |                       |                            |
+  |                       |                            borrowed here
+  |                       owned by this function
+  = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `text`, which ends here
+  --> tests/fail/a_struct_of_any_type_outlives_what_it_looks_at.dream:11:5
+   |
+10 |     let text = "a {1}".to_string()
+   |         ---- local variable
+11 |     seen(text)
+   |     ^^^^^^^^^^
+   |          |
+   |          borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result holds a view from `a`, which `from` does not list
+  --> tests/fail/a_struct_of_any_type_outlives_what_it_looks_at.dream:13:60
+   |
+13 | fn not_said(a: String, b: String) -> Seen<String> from b { Seen { v: a } }
+   |                                                            ^^^^^^^^^^^^^
+   = the signature has to say it: `from (a, b)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn not_said(a: String, b: String) -> Seen<String> from (a, b) { Seen { v: a } }
+
+error[E0505]: this stores a view from `t` in `s`, which the caller keeps
+  --> tests/fail/a_struct_of_any_type_outlives_what_it_looks_at.dream:14:42
+   |
+14 | fn put(mut s: Seen<String>, t: String) { s = seen(t) }
+   |                                          ^^^^^^^^^^^
+   = the signature has to say it: `from t` after the type of `s`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn put(mut s: Seen<String> from t, t: String) { s = seen(t) }
+
+error[E0502]: `s` points into something that has changed
+  --> tests/fail/a_struct_of_any_type_outlives_what_it_looks_at.dream:21:17
+   |
+19 |     let s = seen(text)
+   |                  ---- `s` points into `text` since here
+20 |     text = "b {2}"
+   |     -------------- `text` is overwritten here
+21 |     Out.println(s.v)
+   |                 ^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `w` points into memory that no longer exists
+  --> tests/fail/a_struct_of_any_type_outlives_what_it_looks_at.dream:28:17
+   |
+26 |         w = window(names)
+   |         -----------------
+   |         |          |
+   |         |          `w` points into `names` since here
+   |         `names` ends with this block
+27 |     }
+28 |     Out.println(w.all[0])
+   |                 ^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+6 errors; `dream explain E0504` tells more

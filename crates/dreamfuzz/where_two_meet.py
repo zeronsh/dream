@@ -274,7 +274,65 @@ def errors():
                     yield tag, name, held, whole(f'struct Bad {{ m: str }}\n{named}{decl}', let.replace('G', fails).replace('c = |', 'c = move |' if 'move F' in form else 'c = |') + (before + '; ' if before else ''), f'match try {call} {{ Ok(n) => "no", Err(e) => e.m }}')
 
 
-KINDS = {'traits': traits, 'generators': generators, 'lent': lent, 'defaults': defaults, 'errors': errors}
+HOLDERS = '''struct Seen<T> { v: view T }
+struct Win<T> { all: [T], from: usize }
+struct Pair<A, B> { a: view A, b: view B }
+struct May<T> { o: (view T)?, n: u32 }
+enum At<T> { One(view T), No }
+struct Deep<T> { s: Seen<T>, n: u32 }
+struct In { s: String }
+fn seen<T>(t: T) -> Seen<T> { Seen { v: t } }
+fn says<T>(t: T) -> Seen<T> from t { Seen { v: t } }
+fn of_text(t: String) -> Seen<String> { Seen { v: t } }
+fn of_part(i: In) -> Seen<String> { Seen { v: i.s } }
+fn of_parts(i: [In]) -> Seen<String> { Seen { v: i[0].s } }
+fn one_of<T>(a: T, b: T) -> Seen<T> { if a.len_of() > 0 { Seen { v: a } } else { Seen { v: b } } }
+fn win<T>(all: [T]) -> Win<T> { Win { all, from: 0 } }
+fn may<T>(t: T) -> May<T> { May { o: Some(t), n: 1 } }
+fn at<T>(t: T) -> At<T> { At.One(t) }
+fn deep<T>(t: T) -> Deep<T> { Deep { s: seen(t), n: 1 } }
+fn pair<A, B>(a: A, b: B) -> Pair<A, B> { Pair { a, b } }
+fn wins<T>(l: [T]) -> Iter<Win<T>> { for i in 0..l.len { yield Win { all: l, from: i } } }
+fn each_seen<T>(l: [T]) -> Iter<Seen<T>> { for x in l { yield Seen { v: x } } }
+fn through<T, U>(t: T, f: fn(Seen<T>) -> U) -> U { f(Seen { v: t }) }
+impl<T> Win<T> { fn first(self) -> view T { self.all[self.from] } fn next(self) -> Win<T> { Win { all: self.all, from: self.from + 1 } } fn seen(self) -> Seen<T> { Seen { v: self.all[self.from] } } }
+impl<T> Seen<T> { fn put(mut self from t, t: T) { self.v = t } fn again(self) -> Seen<T> { Seen { v: self.v } } fn get(self) -> view T { self.v } }
+fn put<T>(mut s: Seen<T> from t, t: T) { s.v = t }
+fn put_text(mut s: Seen<String> from t, t: String) { s = Seen { v: t } }
+trait Shows { type Of; fn show(self) -> Seen<Self.Of> }
+impl Shows for In { type Of = String; fn show(self) -> Seen<String> { Seen { v: self.s } } }
+fn shown<X: Shows>(x: X) -> Seen<X.Of> { x.show() }
+'''.replace('if a.len_of() > 0 { Seen { v: a } } else { Seen { v: b } }', 'let l = [seen(a), seen(b)]; l[0].again()')
+MADE_HOLDERS = {
+    'literal': 'Seen { v: V }', 'function': 'seen(V)', 'says': 'says(V)', 'of a text': 'of_text(V)', 'of a part': 'of_part(INS[0])', 'of parts': 'of_parts(INS)', 'one of two': 'one_of(far[1], V)', 'one of two turned': 'one_of(V, far[1])', 'again': 'seen(V).again()', 'got': 'Seen { v: seen(V).get() }',
+    'window': 'win(LIST).seen()', 'next': 'win(LIST).next().seen()', 'first': 'seen(win(LIST).first())', 'deep': 'deep(V).s', 'pair': '{ let p = pair(3u32, V); Seen { v: p.b } }', 'pair literal': '{ let p = Pair { a: far[1], b: V }; Seen { v: p.b } }',
+    'may': '{ let Some(t) = may(V).o else { return }; seen(t) }', 'at': 'match at(V) { One(t) => seen(t), No => return }', 'iterated': 'each_seen(LIST).last() else { return }', 'iterated windows': '{ let Some(w) = wins(LIST).next() else { return }; w.seen() }', 'collected': '{ let all: Vec<Seen<String>> = each_seen(LIST).collect(); all[1] }',
+    'callback': 'through(V, |s| s)', 'closure': '{ let f = |t: view String| Seen { v: t }; f(V) }', 'trait': 'INS[0].show()', 'trait generic': 'shown(INS[0])', 'if': 'if y.len > 90 { seen(far[1]) } else { seen(V) }', 'tuple': '(seen(V), 1).0', 'mapped': 'LIST.iter().map(|x| seen(x)).last() else { return }', 'option': 'Some(seen(V)) else { return }',
+}
+PUT_HOLDERS = {
+    'set': 'o = H', 'field': 'o.v = V', 'method': 'o.put(V)', 'function': 'put(mut o, V)', 'function of texts': 'put_text(mut o, V)', 'closure': '{ let g = || { o = H }; g() }', 'closure given': '{ let g = |t: view String| { o.v = t }; g(V) }', 'replaced': '{ let old = replace(mut o, H) }', 'in a branch': 'if y.len < 90 { o = H }', 'in a loop': 'for x in LIST { o = seen(x) }', 'matched': 'match Some(H) { Some(h) => { o = h }, None => {} }',
+}
+
+
+def holders():
+    ways = [(f'made: {name}', ('var o = seen(far[1])', 'o = ' + form, 'o.v')) for name, form in MADE_HOLDERS.items()]
+    ways += [(f'put: {name}', ('var o = seen(far[1])', form, 'o.v')) for name, form in PUT_HOLDERS.items()]
+    ways += [(f'listed: {name}', ('var o: Vec<Seen<String>> = []', f'o.push({form})', 'o[0].v')) for name, form in MADE_HOLDERS.items() if 'return' not in form]
+    ways += [(f'in a cell: {name}', ('let o = Ref.new(seen(far[1]))', f'o.set({form})', 'o.get().v')) for name, form in MADE_HOLDERS.items() if 'return' not in form]
+    for name, (first, put, show) in ways:
+        for tag, v, list_, ins in (('WRONG', 'l[1]', 'l', 'mine'), ('right', 'far[1]', 'far', 'theirs')):
+            body = re.sub(r'\bH\b', 'seen(V)', put)
+            body = re.sub(r'\bINS\b', ins, re.sub(r'\bLIST\b', list_, re.sub(r'\bV\b', v, body)))
+            yield tag, name, 'view', whole(HOLDERS, '', (f'let far = mk(y); let theirs = [In {{ s: made(y, 2) }}]; {first}', f'let mine = [In {{ s: made(y, 2) }}]; {body}', f'if {show}[..] == far[1][..] {{ y }} else {{ "k" }}'))
+    for name, form in MADE_HOLDERS.items():
+        for tag, x in (('WRONG', 'a'), ('right', 'b')):
+            made_ = re.sub(r'\bINS\b', 'ia', re.sub(r'\bLIST\b', 'a', re.sub(r'\bV\b', 'a[1]', form))).replace('far[1]', 'c[1]')
+            change = f'i{x}[0].s = made(y, 9)' if 'INS' in form else f'{x}[1] = made(y, 9)'
+            shown = f'{{ var a = mk(y); var b = mk(y); let c = mk(y); var ia = [In {{ s: made(y, 2) }}]; var ib = [In {{ s: made(y, 2) }}]; let o = {made_}; {change}; if o.v[..] == c[1][..] {{ y }} else {{ "k" }} }}'
+            yield tag, f'changed: {name}', 'ended', whole(HOLDERS, '', shown)
+
+
+KINDS = {'holders': holders, 'traits': traits, 'generators': generators, 'lent': lent, 'defaults': defaults, 'errors': errors}
 MAIN = 'fn main() needs Alloc, Out { provide Alloc = Heap {}; work("why") }\n'
 SAME = 'use std.macros.{Code, MacroError, Tokens}\nmacro same(input: Tokens) -> Code { quote { $input } }\nmacro item(input: Tokens) -> Code { quote { $input } }\n'
 

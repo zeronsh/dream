@@ -261,6 +261,19 @@ impl Builder<'_> {
                     if found & props::V1 != 0 {
                         s.add(Shape { lends: false, ..inner.behind() });
                     }
+                    let seen = Ty::view(*a);
+                    if matches!(seen.kind(), TyKind::View(_))
+                        && let Some(owner) = self.p.lang.items.get(&sym::STRING)
+                    {
+                        probe[i] = Ty::adt(*owner, &[]);
+                        let shown = self.props.of(self.p, Ty::adt(d, &probe)) & !own;
+                        if shown & props::V0 != 0 {
+                            s.add(self.shape(cx, seen));
+                        }
+                        if shown & props::V1 != 0 {
+                            s.add(Shape { lends: false, ..self.shape(cx, seen).behind() });
+                        }
+                    }
                 }
             }
             TyKind::Param(i, _) if i < 64 => {
