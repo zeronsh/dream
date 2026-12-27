@@ -6,6 +6,7 @@ use crate::loops::licm::{speculative, unclaimed};
 use crate::loops::poly::Poly;
 use crate::loops::scev::*;
 use dream_base::{FxHashMap, FxHashSet, List, Span};
+use dream_cpu::Width;
 use dream_ir::*;
 
 struct Phi {
@@ -391,6 +392,68 @@ impl Gen<'_> {
         self.body.extend(after);
         Some(pieces)
     }
+    fn in_halves(&mut self, parts: Parts, to: u32) -> Parts {
+        let ty = self.f.ty(parts[0]);
+        let lanes = self.split(to).1;
+        if !self.p.halves_are_free || self.in_pre || ty.bytes() < Width::B64.bytes() || ty.lanes() != 2 * lanes || !parts.iter().all(|x| self.may_be_halved(*x, 0)) {
+            return parts;
+        }
+        parts.into_iter().flat_map(|x| self.halved(x, lanes)).collect()
+    }
+    fn is_used_once(&self, v: Value) -> bool {
+        if !self.p.halves_are_free {
+            return false;
+        }
+        let mut uses = 0;
+        let mut count = |x: Value| uses += u32::from(x == v);
+        for b in &self.p.blocks {
+            self.f.blocks[*b].insts.iter().for_each(|i| self.f.operands(&self.f.insts[*i].op, &mut count));
+            self.f.term_operands(&self.f.blocks[*b].term, &mut count);
+        }
+        uses == 1
+    }
+    fn may_be_halved(&self, x: Value, readers: usize) -> bool {
+        let Def::Inst(i, 0) = self.f.values[x].def else { return false };
+        match self.f.insts[i].op {
+            Inst::Splat(..) | Inst::Vconst(..) => true,
+            Inst::Load(.., mem) => !mem.has(Mem::ONCE) && self.body.contains(&i),
+            Inst::Un(..) | Inst::Bin(..) | Inst::Cmp(..) | Inst::Fcmp(..) if !self.body.contains(&i) || self.readers(x) > readers => false,
+            Inst::Un(_, a) => self.may_be_halved(a, 1),
+            Inst::Bin(_, a, b) | Inst::Cmp(_, a, b) | Inst::Fcmp(_, a, b) => self.may_be_halved(a, 1) && self.may_be_halved(b, 1),
+            _ => false,
+        }
+    }
+    fn readers(&self, x: Value) -> usize {
+        let mut readers = 0;
+        for i in &self.body {
+            self.f.operands(&self.f.insts[*i].op, |v| readers += (v == x) as usize);
+        }
+        readers
+    }
+    fn halved(&mut self, x: Value, to: u32) -> Parts {
+        let ty = self.f.ty(x);
+        let (half, count) = (ty.scalar().vec(to), (ty.lanes() / to) as usize);
+        match self.f.def_inst(x).unwrap() {
+            Inst::Splat(_, s) => vec![self.hoisted(|g| g.ins(Inst::Splat(half, s))); count],
+            Inst::Vconst(_, c) => {
+                let bytes = self.f.consts[c].clone();
+                bytes.chunks(half.bytes() as usize).map(|b| self.hoisted(|g| g.emit(|e| e.vconst(half, b.to_vec())))).collect()
+            }
+            Inst::Load(..) => self.narrow_loads(x, to).unwrap(),
+            Inst::Un(o, a) => self.halved(a, to).into_iter().map(|a| self.ins(Inst::Un(o, a))).collect(),
+            op @ (Inst::Bin(_, a, b) | Inst::Cmp(_, a, b) | Inst::Fcmp(_, a, b)) => {
+                let (a, b) = (self.halved(a, to), self.halved(b, to));
+                let with = |a, b| match op {
+                    Inst::Cmp(c, ..) => Inst::Cmp(c, a, b),
+                    Inst::Fcmp(c, ..) => Inst::Fcmp(c, a, b),
+                    Inst::Bin(o, ..) => Inst::Bin(o, a, b),
+                    _ => unreachable!(),
+                };
+                a.into_iter().zip(b).map(|(a, b)| self.ins(with(a, b))).collect()
+            }
+            _ => unreachable!(),
+        }
+    }
     fn sink_steps(&mut self, blocks: &[Block]) -> Vec<InstId> {
         let steps: Vec<Value> = self.phis.iter().map(|x| x.next).filter(|v| !self.f.ty(*v).is_vector()).collect();
         let mut used: FxHashSet<Value> = FxHashSet::default();
@@ -471,6 +534,7 @@ impl Gen<'_> {
             let own = self.natural(v);
             if own != w {
                 let p = self.mask(v, own);
+                let p = if own < w && self.is_used_once(v) { self.in_halves(p, w) } else { p };
                 self.resize_mask(p, ity)
             } else {
                 self.mask_def(v, w)
@@ -490,6 +554,7 @@ impl Gen<'_> {
         }
         let own = self.f.ty(bits).scalar_bytes();
         let p = self.lowest_bits(bits, own, Cc::Eq);
+        let p = if own < w { self.in_halves(p, w) } else { p };
         let p = if own == w { p } else { self.resize_mask(p, Type::int_of_bytes(w)) };
         self.evens.insert((bits, w), p.clone());
         p
@@ -1084,6 +1149,7 @@ impl Gen<'_> {
                     }
                     CastOp::Zext | CastOp::Sext | CastOp::Trunc => {
                         let of_squares = self.p.products.get(&a).is_some_and(|p| p.of_squares);
+                        let x = if from.scalar_bytes() < to.scalar_bytes() && self.is_used_once(a) { self.in_halves(x, to.scalar_bytes()) } else { x };
                         self.resize_int(x, to, o == CastOp::Sext && !of_squares)
                     }
                     CastOp::Bitcast => x.into_iter().map(|x| self.ins(Inst::Cast(o, to.vec(lanes), x))).collect(),

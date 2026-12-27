@@ -71,6 +71,15 @@ pub fn groups_registers(cpu: &Cpu) -> bool {
     cpu.arch == Arch::Rv64 && cpu.has_vectors()
 }
 
+pub fn halves_are_free(cpu: &Cpu) -> bool {
+    let turns = |w: Width| {
+        let mut one = Pressure::default();
+        one.add(&cpu.cost(Kind::VAdd, w), 1.0);
+        one.cycles(cpu)
+    };
+    cpu.arch == Arch::X64 && cpu.supports(Kind::VAdd, Width::B64) && turns(Width::B64) >= 2.0 * turns(Width::B32)
+}
+
 pub fn has_masks(cpu: &Cpu) -> bool {
     cpu.supports(Kind::KLogic, Width::B32)
 }
