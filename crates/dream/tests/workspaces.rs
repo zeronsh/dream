@@ -244,24 +244,80 @@ fn closed(folder: &Path) -> std::fs::File {
     std::fs::File::options().read(true).share_mode(0).custom_flags(ALSO_A_FOLDER).open(folder).unwrap()
 }
 
+#[cfg(unix)]
+fn nobody_may_read(folder: &Path) -> bool {
+    let is_so = std::fs::read_dir(folder).is_err();
+    if !is_so {
+        println!("SKIPPED: folders that nobody may read: this user may read all");
+    }
+    is_so
+}
+
+#[cfg(unix)]
 #[test]
-fn a_member_that_cannot_be_read_is_not_left_out_without_a_word() {
-    let p = Place::new("closed");
+fn a_folder_that_nobody_may_read_is_left_out_with_a_warning() {
+    let p = Place::new("forbidden");
+    p.write("apps/data/deep/main.dream", "fn main( {}\n");
+    let folder = p.folder.join("apps/data");
+    let _closed = closed(&folder);
+    if !nobody_may_read(&folder) {
+        return;
+    }
+    let is_told_once = |text: String| assert_eq!((text.matches("warning: `apps/data` is left out").count(), text.matches("error:").count()), (1, 0), "{text}");
+    for how in ["check", "check", "build", "test"] {
+        is_told_once(p.succeeds("", &[how, "."]));
+    }
+    p.write("dream.toml", "[workspace]\n");
+    is_told_once(p.succeeds("", &["check", "."]));
+    p.package("web", "pub struct Page { pub n: u32 }\n");
+    let shows = |text: &str| format!("use web.Page\n\nimpl Display for Page {{\n    fn fmt(self, mut out: Fmt) {{ out.write(\"{text}\") }}\n}}\n\nfn main() needs Out {{\n    Out.println(\"{{Page {{ n: 3 }}}}\")\n}}\n");
+    p.write("apps/shop/src/main.dream", &shows("shop"));
+    p.write("apps/desk/main.dream", &shows("desk"));
+    is_told_once(p.succeeds("", &["check", "."]));
+    is_told_once(p.succeeds("", &["check", "."]));
     p.write("apps/third/main.dream", "fn main( {}\n");
-    p.write("apps/deep/er/main.dream", "fn main() {}\n");
-    p.fails("", &["check", "."], &["apps/third/main.dream:1:"]);
-    let of_unix = if cfg!(unix) { Some("apps/shop/src") } else { None };
-    for member in ["apps/third", "apps/deep"].into_iter().chain(of_unix) {
-        let folder = p.folder.join(member);
-        let held = closed(&folder);
-        if std::fs::read_dir(&folder).is_ok() {
-            println!("SKIPPED: folders that cannot be read: this user may read all");
-            return;
-        }
-        p.fails("", &["check", "."], &["cannot", member]);
+    let text = p.fails("", &["check", "."], &["apps/third/main.dream:1:"]);
+    assert_eq!(text.matches("warning: `apps/data` is left out").count(), 1, "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_listed_folder_that_nobody_may_read_is_an_error() {
+    let p = Place::new("forbidden-listed");
+    p.write("dream.toml", "[workspace]\nmembers = [\"packages\", \"apps\", \"data\"]\n");
+    p.write("data/main.dream", "fn main() {}\n");
+    p.succeeds("", &["check", "."]);
+    let folder = p.folder.join("data");
+    let _closed = closed(&folder);
+    if nobody_may_read(&folder) {
+        p.fails("", &["check", "."], &["dream.toml:2: cannot look into `data`"]);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_that_another_program_holds_is_an_error() {
+    let p = Place::new("held");
+    p.write("apps/third/main.dream", "fn main( {}\n");
+    for member in ["apps/third", "apps"] {
+        let held = closed(&p.folder.join(member));
+        p.fails("", &["check", "."], &["cannot look into", member]);
         drop(held);
         p.fails("", &["check", "."], &["apps/third/main.dream:1:"]);
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_that_cannot_be_read_for_another_reason_is_an_error() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let p = Place::new("odd-name");
+    p.write("apps/third/main.dream", "fn main() {}\n");
+    let odd = p.folder.join("apps/third").join(std::ffi::OsStr::from_bytes(b"\xff"));
+    std::fs::write(&odd, "").unwrap();
+    p.fails("", &["check", "."], &["cannot look into `apps/third`"]);
+    std::fs::remove_file(odd).unwrap();
+    p.succeeds("", &["check", "."]);
 }
 
 #[test]

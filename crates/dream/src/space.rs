@@ -134,6 +134,7 @@ pub struct Step {
 pub struct Plan {
     steps: Vec<Step>,
     noted: String,
+    left_out: Vec<String>,
 }
 
 impl Step {
@@ -418,7 +419,8 @@ pub fn plan(o: &Options) -> Result<Option<Plan>, String> {
     if !is_command_for_all(o.command) || o.of_packages || step.as_ref().is_some_and(|s| !s.starts_with(TOGETHER)) {
         return Ok(None);
     }
-    let Some(Chosen { space, parts }) = chosen(o)? else { return Ok(None) };
+    let Some(Chosen { mut space, parts }) = chosen(o)? else { return Ok(None) };
+    let left_out = std::mem::take(&mut space.left_out);
     let apart = Apart::read(&folder_of(o, &space.root));
     let noted = apart.summary();
     let of_step = step.as_ref().map(|s| s[TOGETHER.len()..].to_owned());
@@ -454,14 +456,23 @@ pub fn plan(o: &Options) -> Result<Option<Plan>, String> {
         }
     }
     together.extend(alone);
-    Ok(Some(Plan { steps: together, noted }))
+    Ok(Some(Plan { steps: together, noted, left_out }))
 }
 
 pub fn is_a_step() -> bool {
     std::env::var_os(STEP).is_some()
 }
 
-pub fn run(o: &Options, Plan { steps: mut all, mut noted }: Plan) -> Result<ExitCode, String> {
+pub fn run(o: &Options, mut plan: Plan) -> Result<ExitCode, String> {
+    let left_out = std::mem::take(&mut plan.left_out);
+    let result = run_all(o, plan);
+    if !is_a_step() {
+        left_out.iter().for_each(|what| crate::diagnostics::warning(what));
+    }
+    result
+}
+
+fn run_all(o: &Options, Plan { steps: mut all, mut noted, .. }: Plan) -> Result<ExitCode, String> {
     let is_a_step = is_a_step();
     if is_a_step && std::env::var(NOTED).is_ok_and(|n| n != noted) {
         return again();
@@ -526,7 +537,7 @@ pub fn run(o: &Options, Plan { steps: mut all, mut noted }: Plan) -> Result<Exit
 }
 
 fn planned_again(o: &Options) -> Result<(Vec<Step>, String), String> {
-    let Plan { steps, noted } = plan(o)?.ok_or("there is nothing to do")?;
+    let Plan { steps, noted, .. } = plan(o)?.ok_or("there is nothing to do")?;
     Ok((steps, noted))
 }
 

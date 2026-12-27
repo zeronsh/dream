@@ -27,6 +27,7 @@ pub struct Workspace {
     pub manifest: Manifest,
     pub parts: Vec<Part>,
     pub stamps: Vec<Stamp>,
+    pub left_out: Vec<String>,
 }
 
 const MOST_FOLDERS: usize = 20_000;
@@ -113,6 +114,7 @@ struct Walk<'a> {
     with_programs: bool,
     parts: Vec<Part>,
     stamps: Vec<Stamp>,
+    left_out: Vec<String>,
     folders: usize,
 }
 
@@ -131,6 +133,10 @@ impl Walk<'_> {
         let names = match listed(&shown(&place)) {
             Ok(names) => names,
             Err(e) if line.is_none() && e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) if line.is_none() && e.kind() == ErrorKind::PermissionDenied => {
+                self.left_out.push(format!("`{folder}` is left out, with whatever packages and programs are in it: {e}"));
+                return Ok(());
+            }
             Err(e) => return Err(format!("{}:{}: cannot look into `{folder}`: {e}{}", self.root.join(DESCRIPTION).display(), line.unwrap_or(1), if line.is_none() { "; what it holds would be left out without a word: list the folders with packages and programs, `members = [\"packages\", \"apps\"]`, if it holds none" } else { "" })),
         };
         self.stamps.push(Stamp { path: shown(&place), state: Some(FileState::of_names(&names)) });
@@ -206,17 +212,17 @@ impl Workspace {
         root_around(folder)?.map(|(root, manifest, _)| Workspace::at(root, manifest, with_programs)).transpose()
     }
     pub fn at(root: PathBuf, manifest: Manifest, with_programs: bool) -> Result<Workspace, String> {
-        let mut walk = Walk { root: &root, with_programs, parts: vec![], stamps: vec![Stamp::of(&root.join(DESCRIPTION))], folders: 0 };
+        let mut walk = Walk { root: &root, with_programs, parts: vec![], stamps: vec![Stamp::of(&root.join(DESCRIPTION))], left_out: vec![], folders: 0 };
         walk.look("", None, Some(&manifest), None)?;
         for (line, folder) in manifest.workspace.iter().flat_map(|w| w.members.iter().flatten()).filter(|m| !m.1.is_empty()) {
             if !walk.parts.iter().any(|p| p.folder == *folder && !p.is_loose()) {
                 walk.look(folder, manifest.target.as_deref(), None, Some(*line))?;
             }
         }
-        let Walk { mut parts, stamps, .. } = walk;
+        let Walk { mut parts, stamps, left_out, .. } = walk;
         parts.sort_by(|a, b| (a.is_program(), &a.file).cmp(&(b.is_program(), &b.file)));
         parts.dedup_by(|a, b| a.kind == b.kind && a.file == b.file);
-        let space = Workspace { root, manifest, parts, stamps };
+        let space = Workspace { root, manifest, parts, stamps, left_out };
         space.judge()?;
         Ok(space)
     }

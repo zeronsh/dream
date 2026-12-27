@@ -125,6 +125,15 @@ pub fn failure(message: &str) {
     write(&format!("{red}error{off}: {message}\n"));
 }
 
+pub fn warning(message: &str) {
+    let s = state();
+    if s.style == Style::Json {
+        return write(&(render::json_message("warning", message) + "\n"));
+    }
+    let (yellow, off) = if s.color { ("\x1b[1;33m", "\x1b[0m") } else { ("", "") };
+    write(&format!("{yellow}warning{off}: {message}\n"));
+}
+
 pub fn remark(message: &str) {
     write(&if state().style == Style::Json { render::json_message("note", message) + "\n" } else { format!("note: {message}\n") });
 }
