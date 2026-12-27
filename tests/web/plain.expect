@@ -1,6 +1,6 @@
 [0, 0, 0, 0, 0, 0, 0, 0] apart
 one_minmax: 0 if, 0 loop, 1 fn, 5 hundred letters
-two_toint: 0 if, 0 loop, 1 fn, 6 hundred letters
+two_toint: 0 if, 0 loop, 2 fn, 6 hundred letters
 three_exits: 2 if, 1 loop, 1 fn, 8 hundred letters
 four_option: 1 if, 0 loop, 1 fn, 4 hundred letters
 five_copy: 0 if, 0 loop, 1 fn, 6 hundred letters
