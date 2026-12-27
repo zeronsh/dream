@@ -93,11 +93,11 @@ fn in_a_loop(k: usize) -> usize
     var sum = 0
     for i in 0..k {
         let v = text(i)
-        if i == 2 { continue }
-        sum += call(move |n| v.len + n, if i == 3 { continue } else { i })
+        if i == 2 || i == 3 { continue }
+        sum += call(move |n| v.len + n, i)
         let w = text(i)
         if i == 5 { break }
-        sum += call(move |n| w.len + n, if i == 6 { break } else { i })
+        sum += call(move |n| w.len + n, i)
     }
     sum
 }
