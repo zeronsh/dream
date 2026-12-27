@@ -39,8 +39,16 @@ test "one part goes on, the others end" {
     let b: Vec<String> = pairs().into_iter().map(|(x, _)| x).collect()
     let c: Vec<String> = pairs().into_iter().map(|(x, y)| y).collect()
     let d: Vec<String> = named().into_iter().map(|Named { name, .. }| name).collect()
-    let e: Vec<String> = named().into_iter().map(|Named { name, other, size }| if size % 2 == 0 { name } else { other }).collect()
-    expect a == texts() && b == a && d == a && c[2] == text(12) && e[2] == text(2) && e[3] == text(13)
+    let e: Vec<String> = named()
+        .into_iter()
+        .map(|Named { name, other, size }| if size % 2 == 0 { name } else { other })
+        .collect()
+    expect a == texts() &&
+        b == a &&
+        d == a &&
+        c[2] == text(12) &&
+        e[2] == text(2) &&
+        e[3] == text(13)
 }
 
 test "all parts go on or all end" {
@@ -53,7 +61,11 @@ test "all parts go on or all end" {
 
 test "a part goes on only sometimes" {
     provide Alloc = Heap {}
-    let a: Vec<String> = texts().into_iter().enumerate().filter_map(|(i, x)| if i % 2 == 0 { Some(move x) } else { None }).collect()
+    let a: Vec<String> = texts()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, x)| if i % 2 == 0 { Some(move x) } else { None })
+        .collect()
     expect a.len == 3 && a[1] == text(2)
     var kept: Vec<String> = []
     texts().into_iter().enumerate().each(|(i, x)| {
@@ -65,7 +77,8 @@ test "a part goes on only sometimes" {
 
 test "a callback inside of a callback" {
     provide Alloc = Heap {}
-    let a: Vec<Vec<String>> = (0..3usize).map(|_| pairs().into_iter().map(|(x, _)| x).collect()).collect()
+    let a: Vec<Vec<String>> =
+        (0..3usize).map(|_| pairs().into_iter().map(|(x, _)| x).collect()).collect()
     let f = |move (x, y): (String, (String, usize))| {
         let (z, _) = move y
         if x.len == 0 { x } else { z }

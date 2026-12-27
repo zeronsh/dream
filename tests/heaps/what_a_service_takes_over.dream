@@ -1,0 +1,74 @@
+use std.alloc.Heap
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that is owned {n}"
+}
+
+service Sink { fn put(move s: String) -> usize }
+
+struct Plain { n: usize }
+
+impl Sink for Plain {
+    fn put(mut self, move s: String) -> usize {
+        self.n += s.len
+        s.len
+    }
+}
+
+struct Last { s: String }
+
+impl Sink for Last {
+    fn put(mut self, move s: String) -> usize {
+        self.s = move s
+        self.s.len
+    }
+}
+
+fn made_here() -> usize
+    needs Sink, Alloc
+{
+    Sink.put(text(1))
+}
+
+fn passed_on(move s: String) -> usize
+    needs Sink
+{
+    Sink.put(move s)
+}
+
+test "made in the function that calls" {
+    provide Alloc = Heap {}
+    provide Sink = Plain { n: 0 }
+    expect made_here() == 22
+}
+
+test "made where the handler is" {
+    provide Alloc = Heap {}
+    provide Sink = Plain { n: 0 }
+    expect Sink.put(text(1)) == 22
+}
+
+test "handed on by a function without an alloc" {
+    provide Alloc = Heap {}
+    provide Sink = Plain { n: 0 }
+    expect passed_on(text(1)) == 22
+}
+
+test "one that keeps the last" {
+    provide Alloc = Heap {}
+    provide Sink = Last { s: text(1) }
+    expect Sink.put(text(2)) == 22
+    expect made_here() == 22
+}
+
+test "above an inner alloc" {
+    provide Alloc = Heap {}
+    provide Sink = Plain { n: 0 }
+    let s = text(1)
+    {
+        provide Alloc = Heap {}
+        expect Sink.put(move s) == 22
+    }
+}

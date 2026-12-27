@@ -314,3 +314,13 @@ test "a struct that holds memory of one Alloc and then of another" {
     provide Alloc = Heap {}
     expect a_struct_of_one_and_then_of_another(1) + a_struct_of_one_and_then_of_another(2) == 8
 }
+
+struct Machine { run: static fn(move String) -> usize }
+
+fn length(move s: String) -> usize { s.len }
+
+test "what a static function gets" {
+    provide Alloc = Heap {}
+    let m = Machine { run: length }
+    expect (m.run)(text(7)) == 19
+}

@@ -121,6 +121,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         !f.is_lent && self.cx.lets_go(f.def, intern_tys(&f.args[..own]))
     }
     pub fn tell_not_lent(&mut self, call: ExprId, def: DefId, is_of_this_alloc: bool) {
+        let name = self.cx.p.defs[def].name;
+        self.tell_dropped(call, &format!("`{name}`"), "it is not certain that all of it was made with the `Alloc` of this place", is_of_this_alloc);
+    }
+    pub fn tell_dropped(&mut self, call: ExprId, who: &str, why: &str, is_of_this_alloc: bool) {
         let is_heap = !is_of_this_alloc && self.an_outer_alloc_takes_back() || match self.current_alloc() {
             Some(record) => self.cx.takes_single_values_back(record),
             None => self.cx.provides_heaps() && !self.may_be_lent_an_alloc(),
@@ -131,8 +135,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !is_heap || !self.tells_leaks() || self.b.dead() || !self.is_of_the_user(f.def) {
             return;
         }
-        let head = format!("what `{}` drops here is not given back to the `Heap` before that ends", self.cx.p.defs[def].name);
-        crate::told::tell(Diag::warning("W0526", self.body().exprs[call].span, head).note("it is not certain that all of it was made with the `Alloc` of this place"));
+        let head = format!("what {who} drops here is not given back to the `Heap` before that ends");
+        crate::told::tell(Diag::warning("W0526", self.body().exprs[call].span, head).note(why));
     }
     fn is_a_callback_that_gives_memory(&mut self, e: ExprId) -> bool {
         match self.type_of(e).erase_views().kind() {

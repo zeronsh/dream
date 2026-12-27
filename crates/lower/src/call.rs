@@ -65,7 +65,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 match self.watched_allocation(service, method, ops, l, dst) {
                     Ok(r) => r,
-                    Err(ops) => self.call_handler(node, method, targs, ops, l, dst, on_fail),
+                    Err(ops) => self.call_handler(Some(e), node, method, targs, ops, l, dst, on_fail),
                 }
             }
             Callee::Value(v) => {
@@ -464,6 +464,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Lends::Here if needs.iter().any(|n| self.cx.is_alloc(*n)) => Some(EnvNode { service: MADE_WITH_THIS_ALLOC, ty: MADE_WITH_THIS_ALLOC, addr: None, parent: NO_ENV, by: Provider::Caller }),
             Lends::Here => Some(self.env_find(self.cx.alloc_service())),
             Lends::Of(env_of) => Some(self.envs[env_of as usize]),
+            Lends::Behind(env_of) => {
+                let lent = env_of.map(|e| self.envs[e as usize]);
+                Some(self.lent_node(lent))
+            }
         };
         if self.cx.is_generator(def) {
             self.lent_to_a_generator = node;
@@ -473,7 +477,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.call_with(def, targs, ops, env, l, dst, on_fail)
     }
 
-    pub fn call_handler(&mut self, node: EnvNode, method: DefId, targs: Tys, mut ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+    pub fn call_handler(&mut self, call: Option<ExprId>, node: EnvNode, method: DefId, targs: Tys, mut ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         let TyKind::Closure(_, _, record) = node.ty.kind() else { panic!("not a handler record") };
         let h = record[0];
         let Some((def, a)) = resolve::resolve_service_method(self.cx.p, node.service, method, targs, h) else { panic!("{} does not handle this method", self.cx.p.ty_str(h)) };
@@ -491,7 +495,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let mode = self.cx.p.sig(def).params[0].mode;
             ops.insert(0, Operand { place, lay: hl, mode });
         }
-        let env = self.handler_env(node, def, a);
+        let mut env = self.handler_env(node, def, a);
+        if let Some(e) = call {
+            env.extend(match self.lends_its_alloc(e, def, a) {
+                Lends::Here => Some(self.env_find(self.cx.alloc_service())),
+                Lends::Of(env_of) => Some(self.envs[env_of as usize]),
+                _ => None,
+            });
+        }
         let result = self.call_with(def, a, ops, env, l, dst, on_fail);
         self.apart = apart;
         result
@@ -867,6 +878,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.call_inst(InstKey { def: d, part: Part::Closure(id), args }, &all, &[], l, dst, on_fail)
             }
             TyKind::Fn(f) if f.kind == FnKind::Address => {
+                if let Some(e) = call.filter(|_| self.cx.takes_memory_over(f.params, f.needs)) {
+                    self.tell_dropped(e, "a `static fn`", "it does not get the `Alloc` that this was made with", false);
+                }
                 let at = self.read(p, vl)[0];
                 let abi = abi::link(self.cx, f);
                 if !self.has_room(&abi.sig) {
@@ -1396,7 +1410,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let read = |v, lay| Operand { place: Place::Val(Vals::of(&[v])), lay, mode: Mode::Read };
         let ops = p.map(|p| read(p, pl)).into_iter().chain([read(n, ul), read(a, ul)]).collect();
         let out = self.frames[self.fr].out;
-        Some(self.call_handler(node, method, &[], ops, ret, None, out))
+        Some(self.call_handler(None, node, method, &[], ops, ret, None, out))
     }
 
     pub fn failing(&mut self, e: ExprId, dst: Option<Addr>, target: usize) -> Place {

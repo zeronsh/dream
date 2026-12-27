@@ -12,7 +12,8 @@ stays.dream:255:9: warning W0526: the memory of `both`, a `Vec<usize>`, is not g
 stays.dream:273:9: warning W0526: the memory of `either`, a `Vec<usize>`, is not given back to the `Heap` before that ends
 stays.dream:280:9: warning W0526: the memory of `names`, a `[String; 1]`, is not given back to the `Heap` before that ends
 stays.dream:309:5: warning W0526: the memory of what is replaced here, a `Two`, is not given back to the `Heap` before that ends
-16 warnings
+stays.dream:325:12: warning W0526: what a `static fn` drops here is not given back to the `Heap` before that ends
+17 warnings
 --- exit status 0
 $ check stays.dream
 stays.dream:24:16: warning W0526: the memory of this text is not given back to the `Heap` before that ends
@@ -25,7 +26,8 @@ stays.dream:255:9: warning W0526: the memory of `both`, a `Vec<usize>`, is not g
 stays.dream:273:9: warning W0526: the memory of `either`, a `Vec<usize>`, is not given back to the `Heap` before that ends
 stays.dream:280:9: warning W0526: the memory of `names`, a `[String; 1]`, is not given back to the `Heap` before that ends
 stays.dream:309:5: warning W0526: the memory of what is replaced here, a `Two`, is not given back to the `Heap` before that ends
-13 warnings
+stays.dream:325:12: warning W0526: what a `static fn` drops here is not given back to the `Heap` before that ends
+14 warnings
 --- exit status 0
 $ test stays.dream
 FAILED texts nobody owns
@@ -56,5 +58,7 @@ FAILED of either Alloc
 FAILED a struct that holds memory of one Alloc and then of another
   stays.dream:176: 2 blocks made here and never given back, 32 bytes
   stays.dream:176: 2 blocks made here and never given back, 32 bytes
-8 passed, 9 failed
+FAILED what a static function gets
+  stays.dream:10: 1 block made here and never given back, 19 bytes
+8 passed, 10 failed
 --- exit status 1

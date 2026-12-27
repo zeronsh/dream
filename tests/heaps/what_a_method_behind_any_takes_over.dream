@@ -1,0 +1,139 @@
+use std.alloc.Heap
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that is owned {n}"
+}
+
+struct Two { a: String, b: String }
+
+trait Taker {
+    fn take(self, move s: String) -> usize
+    fn both(self, move s: String) -> usize { self.take(move s) }
+}
+
+struct Counts {}
+
+impl Taker for Counts {
+    fn take(self, move s: String) -> usize { s.len }
+}
+
+struct Adds { n: usize }
+
+impl Taker for Adds {
+    fn take(self, move s: String) -> usize { s.len + self.n }
+    fn both(self, move s: String) -> usize { self.take(move s) + 1 }
+}
+
+trait Parts { fn first(self, move two: Two) -> String }
+
+struct Splits {}
+
+impl Parts for Splits {
+    fn first(self, move two: Two) -> String { two.a }
+}
+
+trait Ender { fn end(move self) -> usize }
+
+struct Ends { s: String }
+
+impl Ender for Ends {
+    fn end(move self) -> usize { self.s.len }
+}
+
+struct Small { n: usize }
+
+impl Ender for Small {
+    fn end(move self) -> usize { self.n }
+}
+
+trait Keeper { fn keep(mut self, move s: String) -> usize }
+
+struct Last { s: String }
+
+impl Keeper for Last {
+    fn keep(mut self, move s: String) -> usize {
+        self.s = move s
+        self.s.len
+    }
+}
+
+fn passed_on(t: any Taker, move s: String) -> usize { t.both(move s) }
+
+fn made_here(t: any Taker) -> usize
+    needs Alloc
+{
+    t.take(text(1)) + t.both(text(2))
+}
+
+fn over_all(ts: Vec<any Taker>) -> usize
+    needs Alloc
+{
+    var all = 0usize
+    for t in ts { all += t.take(text(3)) }
+    all
+}
+
+test "that throws it away" {
+    provide Alloc = Heap {}
+    let t: any Taker = Counts {}
+    expect t.take(text(1)) == 22
+}
+
+test "with a method that the trait wrote" {
+    provide Alloc = Heap {}
+    let t: any Taker = Counts {}
+    expect t.both(text(1)) == 22
+}
+
+test "handed on by a function without an alloc" {
+    provide Alloc = Heap {}
+    expect passed_on(Adds { n: 1 }, text(1)) == 24
+}
+
+test "made in the function that calls" {
+    provide Alloc = Heap {}
+    expect made_here(Counts {}) == 44
+}
+
+test "several in a list" {
+    provide Alloc = Heap {}
+    let ts: Vec<any Taker> = [Counts {}, Adds { n: 2 }]
+    expect over_all(ts) == 46
+}
+
+test "a value in parts" {
+    provide Alloc = Heap {}
+    let p: any Parts = Splits {}
+    expect p.first(Two { a: text(1), b: text(2) }) == "a text that is owned 1"
+}
+
+test "the value itself" {
+    provide Alloc = Heap {}
+    let e: any Ender = Ends { s: text(1) }
+    expect (move e).end() == 22
+}
+
+test "the value itself without memory of its own" {
+    provide Alloc = Heap {}
+    let e: any Ender = Small { n: 5 }
+    expect (move e).end() == 5
+}
+
+test "one that keeps the last" {
+    provide Alloc = Heap {}
+    var k: any Keeper = Last { s: text(1) }
+    expect k.keep(text(2)) == 22
+    expect k.keep(text(33)) == 23
+}
+
+test "a value of an outer alloc" {
+    provide Alloc = Heap {}
+    let s = text(1)
+    {
+        provide Alloc = Heap {}
+        let t: any Taker = Counts {}
+        expect t.take(move s) + t.take(text(22)) == 45
+    }
+}

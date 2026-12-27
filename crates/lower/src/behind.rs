@@ -3,6 +3,7 @@ use crate::call::Operand;
 use crate::cx::{Cx, InstKey, Part};
 use crate::fx::*;
 use crate::layout::*;
+use crate::lent::Lends;
 use crate::ssa::Vals;
 use dream_base::{FxHashMap, FxHashSet, Hash128, StableHasher};
 use dream_ir::{Callee as Target, Cc, FuncId, Global, GlobalId, Hint, Inst, Mem, Sym, Term, TrapCode, Value};
@@ -269,7 +270,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn call_behind(&mut self, method: DefId, targs: Tys, ops: Vec<Operand>, l: Lay, dst: Option<Addr>) -> Place {
         match self.resolve_trait(method, targs) {
-            Some((d, a)) => self.call_def(d, a, ops, l, dst, 0),
+            Some((d, a)) => {
+                let env = self.frames[self.fr].env;
+                let is_lent = env != NO_ENV && self.envs[env as usize].ty == self.cx.lent_record() && self.cx.lets_go(d, a);
+                self.call_def_with(d, a, ops, if is_lent { Lends::Of(env) } else { Lends::Nothing }, l, dst, 0)
+            }
             None => self.builtin_with(method, targs, ops, l, dst, 0),
         }
     }

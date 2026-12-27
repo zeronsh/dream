@@ -331,9 +331,8 @@ impl<'a> Checker<'a> {
     pub fn note_whether_lent(&mut self, e: ExprId, callee: Callee, sig: Option<&FnSig>, list: &[Arg], first: usize) {
         let is_kept = |t: Ty| matches!(t.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned);
         let is_told = match callee {
-            Callee::Fn { .. } | Callee::Trait { .. } => true,
             Callee::Value(f) => is_kept(self.called_type(f).erase_views()),
-            _ => false,
+            _ => true,
         };
         if self.homes.is_none() || !self.reach || !is_told || self.hands_alloc(callee, sig) && !takes_what_it_does_not_know(sig) {
             return;

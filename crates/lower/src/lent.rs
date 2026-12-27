@@ -1,5 +1,5 @@
 use crate::cx::Cx;
-use crate::fx::{EnvNode, Fx};
+use crate::fx::{EnvNode, Fx, NO_ENV};
 use crate::notes::Question;
 use dream_borrow::Homes;
 use dream_sema::{any, resolve};
@@ -13,6 +13,7 @@ pub enum Lends {
     Nothing,
     Here,
     Of(u32),
+    Behind(Option<u32>),
 }
 
 #[derive(Default, PartialEq)]
@@ -75,8 +76,7 @@ impl Cx<'_> {
         if !is_given_memory {
             return false;
         }
-        let of_a_handler = p.impls.get(&p.defs[d].parent).is_some_and(|i| matches!(i.of, ImplOf::Service(..))) || p.services.contains_key(&p.defs[d].parent);
-        if of_a_handler || self.roles.manages.contains(&d) || p.frees_by_hand(d) || self.shared.laws.lawful(d) {
+        if p.services.contains_key(&p.defs[d].parent) || self.roles.manages.contains(&d) || p.frees_by_hand(d) || self.shared.laws.lawful(d) {
             return false;
         }
         self.bodies.body(d).is_some_and(|b| b.value.0.is_some()) && self.info(d).plain && !self.face(d).jumps
@@ -86,6 +86,13 @@ impl Cx<'_> {
     }
     pub fn takes_memory_over(&self, params: &[(Mode, Ty)], needs: &[Ty]) -> bool {
         params.iter().any(|(m, t)| *m == Mode::Move && self.owns_in_place(*t)) && !needs.iter().any(|n| self.is_alloc(*n))
+    }
+    pub fn is_taken_behind(&self, d: DefId, args: Tys) -> bool {
+        any::dispatches(self.p, d, args) && args.len() == self.generic_count(d) + self.declared_needs(d, args).len() && {
+            let sig = self.p.sig(d);
+            let params: Vec<(Mode, Ty)> = sig.params.iter().filter(|q| q.mode == Mode::Move).map(|q| (q.mode, self.mono(q.ty, args))).collect();
+            self.takes_memory_over(&params, &sig.needs)
+        }
     }
     pub fn lets_go(&self, d: DefId, args: Tys) -> bool {
         self.is_so(Question::LetsGo(d, args))
@@ -107,6 +114,9 @@ impl Cx<'_> {
             }
             for (callee, given) in &found.calls {
                 let given = intern_tys(&given.iter().map(|t| self.mono(*t, args)).collect::<Vec<_>>());
+                if self.is_taken_behind(*callee, given) {
+                    return true;
+                }
                 let Some(next) = self.runs_in_place_of(*callee, given) else { continue };
                 if !seen.contains(&next) && self.can_be_lent_an_alloc(next.0, next.1) {
                     seen.push(next);
@@ -203,7 +213,7 @@ impl Cx<'_> {
             {
                 found.calls.push((def, args));
             }
-            if let ExprKind::Call { callee: Callee::Value(_), args, .. } = x.kind
+            if let ExprKind::Call { callee: Callee::Value(_) | Callee::Service { .. }, args, .. } = x.kind
                 && is_new(&|h| h.may_lend_the_alloc(e))
             {
                 found.values.extend(b.args[args].iter().filter(|a| a.mode == Mode::Move && a.value.is_some()).map(|a| b.exprs[a.value].ty));
@@ -229,6 +239,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn lends_its_alloc(&mut self, call: ExprId, def: DefId, args: Tys) -> Lends {
         let ExprKind::Call { args: given, .. } = self.kind(call) else { return Lends::Nothing };
+        if self.cx.is_taken_behind(def, args) {
+            let node = self.lends_to_a_kept_closure(call);
+            if node.is_none() {
+                self.tell_not_lent(call, def, false);
+            }
+            return Lends::Behind(node.map(|n| self.env_push(NO_ENV, n.service, n.ty, n.addr)));
+        }
         let is_seen = |a: &Arg| a.mode != Mode::Read && self.is_seen_by_a_pointer(a.value);
         let is_seen = self.body().args[given].iter().any(is_seen);
         if is_seen || !self.frees_here() {
