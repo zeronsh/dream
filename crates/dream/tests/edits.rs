@@ -1857,6 +1857,30 @@ fn only_what_an_edit_touches_is_proven_again() {
 }
 
 #[test]
+fn a_proof_that_another_build_found_is_known_after_an_edit_too() {
+    let dir = fresh("edits-found-elsewhere");
+    let rows = "pub fn show(all: [u32], at: usize)\n    needs Out\n    requires at < all.len\n{\n    for i in 0..at + 1 {\n        Out.println(\"{all[i]} {all[at - i]} of {all.len}\")\n    }\n}\n";
+    let main = |variants: &[&str]| {
+        let arms: String = variants.iter().map(|v| format!("            {v} => out.write(\"{v}\")\n")).collect();
+        format!("use rows\n\npub enum Trouble {{\n    {}\n}}\n\nimpl Display for Trouble {{\n    fn fmt(self, mut out: Fmt) {{\n        match self {{\n{arms}        }}\n    }}\n}}\n\nfn main()\n    needs Out\n{{\n    rows.show([3, 1, 2], 1)\n    Out.println(\"{{Trouble.Refused}}\")\n}}\n", variants.join("\n    "))
+    };
+    let mut checks = |how: &[&str], variants: &[&str]| {
+        save(&dir, &vec![("main.dream".into(), main(variants)), ("rows.dream".into(), rows.into())]);
+        let run = command(&COMPILER, &dir, &[how, &["main.dream", "--cache=store", "--time"]].concat()).output().unwrap();
+        let text = String::from_utf8(run.stderr).unwrap();
+        assert!(run.status.success(), "{text}");
+        wait_for_new_states(&dir);
+        text.lines().find(|l| l.starts_with("prove")).map_or(0, |line| line.split_whitespace().nth(3).unwrap().parse::<usize>().unwrap())
+    };
+    let build: &[&str] = &["build", "--debug", "-o", "program"];
+    assert!(checks(&["check"], &["Refused"]) >= 4);
+    assert_eq!(checks(build, &["Refused"]), 0);
+    checks(&["check"], &["Refused", "Late"]);
+    assert_eq!(checks(build, &["Refused", "Late"]), 0);
+    remove(&dir);
+}
+
+#[test]
 fn an_invariant_is_checked_again_when_a_function_it_calls_is_declared_differently() {
     let dir = fresh("edits-invariant");
     let program = |inside: bool, of: &str, gives: &str| -> Sources {

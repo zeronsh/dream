@@ -38,7 +38,7 @@ use discharge::{Engine, Ground};
 pub use discharge::Stats;
 pub use keys::{ProofCache, rest_on};
 use dream_base::{Diag, Span, FxHashMap, FxHashSet, Hash128, par::{par_map, par_map_large}};
-use dream_thir::reads::{Read, Reads, What, separately};
+use dream_thir::reads::{Read, Reads, What, replay, separately};
 use dream_thir::*;
 use exec::{Exec, model_of};
 use std::collections::BTreeMap;
@@ -666,6 +666,7 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
     let guarded: Vec<usize> = (0..work.len()).filter(|i| cache.is_some() || known_trails.get(*i).is_some_and(|t| t.has_course_for(mark))).collect();
     let is_led = |i: usize| cache.is_none() && guarded.binary_search(&i).is_ok();
     let (keys, closures) = if cache.is_some() { keys_of(&guarded) } else { Default::default() };
+    let by_path = keys::ByPath::new(several.wide, &closures);
     let of_courses: OnceLock<Vec<keys::Key>> = OnceLock::new();
     let find_courses = || of_courses.get_or_init(|| keys_of(&guarded).0);
     let key_of = |i: usize| match cache {
@@ -695,7 +696,11 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
             return (Proof { facts: vec![0; p.body(d).map_or(0, |b| b.exprs.len())], ..Proof::default() }, None);
         }
         let (Some(cache), Some(key)) = (cache, keys.get(i)) else { return (search(prover, i), None) };
-        if let Some(proof) = cache.get(key.hash).and_then(|data| Proof::decode(&data, &key.mentions, p.body(d)?.exprs.len())) {
+        let found = cache.get(key.hash).and_then(|data| {
+            let (reads, data) = by_path.decode(&data)?;
+            Some((reads, Proof::decode(data, &key.mentions, p.body(d)?.exprs.len())?))
+        });
+        if let Some((reads, proof)) = found {
             if let (Some(t), Some((effort, trail))) = (trails, proof.trail.split_first_chunk::<16>())
                 && let Some(trail) = Trail::decode(trail)
             {
@@ -703,10 +708,15 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
                 let effort = Effort { searched: half(0), wasted: half(8) };
                 t.found(p, d, &t.of(p, d), (&trail, effort), mark);
             }
-            return (proof, Some(key.node));
+            reads.iter().for_each(|r| replay(r));
+            return (proof, reads.is_none().then_some(key.node));
         }
-        let proof = search(prover, i);
-        if let Some(data) = proof.encode(&key.mentions) {
+        let (proof, reads) = separately(|| search(prover, i));
+        replay(&reads);
+        if let Some(proof) = proof.encode(&key.mentions) {
+            let mut data = vec![];
+            by_path.encode(&reads, &mut data);
+            data.extend(proof);
             cache.put(key.hash, &data);
         }
         (proof, None)

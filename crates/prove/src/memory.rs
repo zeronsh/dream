@@ -628,16 +628,39 @@ impl<'p> Shared<'p> {
         if !self.p.is_trusted(d) {
             return false;
         }
-        note(Read::around(self.p.module_of(d)));
-        *self.handing_out.lock().unwrap().entry(d).or_insert_with(|| {
-            let home = self.p.module_of(d);
-            let others = |t: Ty| self.holds(t, &|x| x != d && self.p.is_handle(x));
-            let given = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Fn(f) if f.params.iter().any(|(_, t)| others(*t))));
-            self.functions_in(home).any(|s| {
-                let speaks = s.params.iter().filter(|x| x.mode != Mode::Move).map(|x| x.ty).chain([s.ret]).any(|t| self.holds(t, &|x| x == d));
-                speaks && (others(s.ret) || s.params.iter().any(|x| x.mode == Mode::Mut && others(x.ty) || given(x.ty)))
-            })
+        let home = self.p.module_of(d);
+        note(Read::around(home));
+        let known = self.handing_out.lock().unwrap().get(&home).map(|all| all.contains(&d));
+        known.unwrap_or_else(|| {
+            let all = self.all_that_hand_out(home);
+            let found = all.contains(&d);
+            self.handing_out.lock().unwrap().insert(home, all);
+            found
         })
+    }
+    fn all_that_hand_out(&self, home: DefId) -> FxHashSet<DefId> {
+        let mut all = FxHashSet::default();
+        for s in self.functions_in(home) {
+            let mut gives = vec![s.ret];
+            for x in &s.params {
+                if x.mode == Mode::Mut {
+                    gives.push(x.ty);
+                }
+                x.ty.any(&mut |x| {
+                    if let TyKind::Fn(f) = x.kind() {
+                        gives.extend(f.params.iter().map(|p| p.1));
+                    }
+                    false
+                });
+            }
+            let mut handles = self.adts_within(gives);
+            handles.retain(|x| self.p.is_handle(*x));
+            if !handles.is_empty() {
+                let spoken_of = s.params.iter().filter(|x| x.mode != Mode::Move).map(|x| x.ty).chain([s.ret]).collect();
+                all.extend(self.adts_within(spoken_of).into_iter().filter(|d| handles.len() > 1 || !handles.contains(d)));
+            }
+        }
+        all
     }
     pub fn stays_where_it_lies(&self, d: DefId, from_std: bool) -> bool {
         let in_std = self.p.is_std(d);
@@ -707,20 +730,19 @@ impl<'p> Shared<'p> {
             _ => false,
         }
     }
-    fn holds(&self, t: Ty, wanted: &dyn Fn(DefId) -> bool) -> bool {
-        let (mut open, mut seen, mut found) = (vec![t], FxHashSet::default(), false);
-        while let Some(t) = open.pop().filter(|_| !found) {
+    fn adts_within(&self, mut open: Vec<Ty>) -> FxHashSet<DefId> {
+        let mut seen = FxHashSet::default();
+        while let Some(t) = open.pop() {
             t.any(&mut |x| {
                 if let TyKind::Adt(d, _) = x.kind()
                     && seen.insert(d)
                 {
-                    found = found || wanted(d);
                     open.extend(self.p.adts.get(&d).into_iter().flat_map(|a| &a.variants).flat_map(|v| &v.fields).map(|f| f.ty));
                 }
                 false
             });
         }
-        found
+        seen
     }
     fn is_kept_to_itself(&self, t: Ty, lent: bool, seen: &mut FxHashSet<Ty>) -> bool {
         if !seen.insert(t) {

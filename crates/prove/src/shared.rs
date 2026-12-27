@@ -78,7 +78,7 @@ pub struct Shared<'p> {
     pub any_invariant: bool,
     pub any_ghost: bool,
     pub lending: Arc<Mutex<FxHashMap<DefId, bool>>>,
-    pub handing_out: Arc<Mutex<FxHashMap<DefId, bool>>>,
+    pub handing_out: Arc<Mutex<FxHashMap<DefId, FxHashSet<DefId>>>>,
     pub of_modules: Arc<OnceLock<FxHashMap<DefId, Vec<DefId>>>>,
     pub staying: Mutex<FxHashMap<DefId, bool>>,
     pub std_modules: Arc<OnceLock<Vec<DefId>>>,

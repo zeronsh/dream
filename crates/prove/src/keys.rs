@@ -2,9 +2,10 @@ use crate::shared::{FnInfo, Several, Shared};
 use crate::visit::children;
 use dream_sema::resolve;
 use dream_base::{FxHashMap, FxHashSet, Hash128, List, Pool, Slots, StableHasher, Symbol, par::par_map};
-use dream_thir::reads::{Read, Reads, note, replay, separately, tracked};
+use dream_thir::reads::{Read, Reads, What, note, replay, separately, tracked};
 use dream_thir::*;
 use std::borrow::Cow;
+use std::sync::OnceLock;
 
 pub trait ProofCache: Sync {
     fn get(&self, key: Hash128) -> Option<Vec<u8>>;
@@ -20,6 +21,58 @@ pub enum View {
 }
 
 pub type Node = (DefId, View);
+
+const BODY: u64 = 0;
+const SUMMARY: u64 = 1;
+const AROUND: u64 = 2;
+const KINDS: u64 = 3;
+
+pub struct ByPath<'a> {
+    paths: &'a [Hash128],
+    defs: OnceLock<FxHashMap<u64, DefId>>,
+}
+impl<'a> ByPath<'a> {
+    pub fn new(sh: &'a Shared, closures: &'a Closures) -> ByPath<'a> {
+        ByPath { paths: sh.settled().map_or(&closures.paths, |s| &s.paths), defs: OnceLock::new() }
+    }
+    pub fn encode(&self, reads: &[Read], out: &mut Vec<u8>) {
+        let one = |r: &Read| {
+            let (kind, d) = match r.what() {
+                What::Body(d) => (BODY, d),
+                What::Summary(d) => (SUMMARY, d),
+                What::Around(d) => (AROUND, d),
+                What::Note(_) | What::Line(_) => return None,
+            };
+            Some(self.paths.get(d.0 as usize)?.0 & !KINDS | kind)
+        };
+        let all: Vec<u64> = reads.iter().map_while(one).collect();
+        let count = if all.len() == reads.len() { all.len() as u32 } else { u32::MAX };
+        out.extend(count.to_le_bytes());
+        if count != u32::MAX {
+            out.extend(all.iter().flat_map(|x| x.to_le_bytes()));
+        }
+    }
+    pub fn decode<'d>(&self, data: &'d [u8]) -> Option<(Option<Vec<Read>>, &'d [u8])> {
+        let (count, data) = data.split_first_chunk()?;
+        let count = u32::from_le_bytes(*count);
+        if count == u32::MAX {
+            return Some((None, data));
+        }
+        let (all, data) = data.split_at_checked(count as usize * 8)?;
+        let defs = self.defs.get_or_init(|| self.paths.iter().enumerate().map(|(i, p)| (p.0 & !KINDS, DefId(i as u32))).collect());
+        let one = |x: &[u8]| {
+            let x = u64::from_le_bytes(x.try_into().unwrap());
+            let d = *defs.get(&(x & !KINDS))?;
+            match x & KINDS {
+                BODY => Some(Read::body(d)),
+                SUMMARY => Some(Read::summary(d)),
+                AROUND => Some(Read::around(d)),
+                _ => None,
+            }
+        };
+        Some((all.chunks_exact(8).map(one).collect(), data))
+    }
+}
 const OF_USERS_FOR_STD: DefId = DefId::NONE;
 
 struct Own {
@@ -34,6 +87,7 @@ impl Own {
 }
 #[derive(Default)]
 pub struct Closures {
+    paths: Vec<Hash128>,
     own: Vec<(Node, Own, Reads)>,
     views: Vec<u8>,
 }
@@ -479,7 +533,7 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64, le
     let (wide, p) = (several.wide, several.wide.p);
     let k = Keys { sh: wide, paths: wide.settled().map_or_else(|| Cow::Owned(paths(p)), |s| Cow::Borrowed(&s.paths[..])), types: Slots::new(Ty::known()) };
     let roots: Vec<Node> = par_map(work.len(), 16, |i| root(several.of(work[i]), work[i]));
-    let mut found = Closures { own: vec![], views: vec![0; (p.defs.len() + 1) * 2] };
+    let mut found = Closures { paths: vec![], own: vec![], views: vec![0; (p.defs.len() + 1) * 2] };
     let mut own_at = vec![0u32; (p.defs.len() + 1) * 4];
     let mut worlds: Vec<Within> = vec![];
     let mut numbers: FxHashMap<u32, u32> = FxHashMap::default();
@@ -563,6 +617,9 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64, le
     }
     let own_of = |(w, i): (u32, u32)| &found.own[worlds[w as usize].nodes[i as usize].1 as usize].1;
     let keys = roots.iter().zip(&starts).zip(hashes).map(|((r, start), (hash, of_course))| Key { hash, of_course, mentions: own_of(*start).mentions.clone(), node: *r }).collect();
+    if let Cow::Owned(paths) = k.paths {
+        found.paths = paths;
+    }
     (keys, found)
 }
 

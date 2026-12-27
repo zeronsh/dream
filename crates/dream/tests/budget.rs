@@ -244,6 +244,24 @@ fn what_packages_of_the_compiler_rest_on_is_not_proven_for_each_program() {
     assert!(instructions.is_none_or(|n| n < ALLOWED), "a check of apps/dgrep takes {instructions:?} instructions, more than {ALLOWED}");
 }
 
+#[test]
+fn what_the_types_of_a_module_hand_out_is_worked_out_once() {
+    let directory = compiler().place().join("trusted");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let spent = |types: usize| {
+        let path = directory.join(format!("of_{types}.dream"));
+        let each = |i: usize| format!("pub struct H{i} {{ at: ptr<u8>, next: u32? }}\n\nfn turn{i}(mut h: H{i}, by: usize) -> usize\n    requires by < 100\n{{\n    h.next = None\n    by + 1\n}}\n\n");
+        std::fs::write(&path, format!("@trusted\n\nuse std.ptr\n\n{}fn main() {{}}\n", (0..types).map(each).collect::<String>())).unwrap();
+        let (done, instructions) = compiler().run_after(&["check", "-j1", "--accept-assume", path.to_str().unwrap()], || _ = std::fs::remove_dir_all(directory.join(".dream")));
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        instructions
+    };
+    let (few, many) = (spent(100), spent(400));
+    println!("{few:?} for 100 types, {many:?} for 400");
+    assert!(few.zip(many).is_none_or(|(few, many)| many < few * 5), "a module of 400 trusted types takes {many:?} instructions and one of 100 takes {few:?}");
+}
+
 #[cfg(unix)]
 fn pages_touched(compiler: &mut Command) -> u64 {
     unsafe extern "C" {

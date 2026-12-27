@@ -8,6 +8,7 @@ use crate::{Lowered, Opts, Warnings, in_order, run_queue, warnings_of};
 use dream_obj::Target;
 use dream_borrow::Answers;
 use dream_base::alloc::with_room;
+use dream_base::par::par_map;
 use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, SourceMap};
 use dream_ir::*;
 use dream_thir::reads::{Read, Reads, What};
@@ -120,21 +121,17 @@ fn with_summaries(shared: &mut Arc<Shared>, p: &Program, bodies: &dyn crate::Bod
     let hands = || hands.get_or_init(|| Hands::of_program(p, bodies));
     for (summaries, target) in [(&mut shared.infos, target), (&mut shared.infos_while_compiling, Target::for_comptime(target.is_narrow()))] {
         let asking: Vec<Read> = if asked.is_empty() { vec![] } else { summaries.iter().filter(|(_, x)| asked.iter().any(|d| x.asked.contains(d))).map(|x| Read::body(DefId(x.0 as u32))).filter(|r| !changed.contains(r)).collect() };
-        for r in changed.iter().chain(&asking) {
-            if let What::Body(d) = r.what()
-                && let Some(old) = summaries.get(d.0 as usize)
-            {
-                let new = crate::scan::scan(p, bodies, &hands, lang, target, false, d);
-                if !old.looks_like(&new) {
-                    all.push(Read::summary(d));
-                }
-                if *old != new && asking.contains(r) {
-                    all.push(*r);
-                }
-                if *old != new {
-                    summaries.replace(d.0 as usize, new);
-                }
+        let work: Vec<(&Read, DefId)> = changed.iter().chain(&asking).filter_map(|r| if let What::Body(d) = r.what() { summaries.get(d.0 as usize).map(|_| (r, d)) } else { None }).collect();
+        let news = par_map(work.len(), 8, |i| crate::scan::scan(p, bodies, &hands, lang, target, false, work[i].1));
+        for ((r, d), new) in work.into_iter().zip(news) {
+            let Some(old) = summaries.get(d.0 as usize).filter(|old| **old != new) else { continue };
+            if !old.looks_like(&new) {
+                all.push(Read::summary(d));
             }
+            if asking.contains(r) {
+                all.push(*r);
+            }
+            summaries.replace(d.0 as usize, new);
         }
     }
     Some(all)

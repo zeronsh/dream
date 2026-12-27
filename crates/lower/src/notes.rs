@@ -4,6 +4,7 @@ use crate::kept::is_of_old_code;
 use crate::lent::LetGo;
 use crate::turns::{Asked, Code, Habits, Paths};
 use dream_base::hash::FxHasher;
+use dream_base::par::{par_convert, par_map};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_sema::resolve;
 use dream_thir::reads::{Read, Reads, What, note, separately};
@@ -166,10 +167,10 @@ impl Cx<'_> {
         found
     }
 
-    fn can_be_asked(&self, q: Question, changed: &[Read]) -> bool {
+    fn can_be_asked(&self, q: Question, changed: &FxHashSet<DefId>) -> bool {
         let (Question::LetsGo(d, args) | Question::Drops(d, args, _) | Question::ComesBack(d, args)) = q else { return true };
         let p = self.p;
-        let is_changed = |d: DefId| changed.iter().any(|r| matches!(r.what(), What::Body(x) | What::Around(x) if x == d));
+        let is_changed = |d: DefId| changed.contains(&d);
         let keep = |bounds: &[Bound], args: Tys| bounds.iter().all(|b| resolve::holds(p, &[], b.ty.subst(args), TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, args) }));
         let breaks = |t: Ty| matches!(t.kind(), TyKind::Adt(d, args) if !keep(&p.adts[&d].generics.bounds, args));
         let stands = || !args.iter().any(|t| is_of_old_code(*t, p, &is_changed) || t.any(&mut |t| breaks(t))) && keep(p.bounds_of(d), args);
@@ -177,38 +178,48 @@ impl Cx<'_> {
     }
     pub(crate) fn news(&self, changed: &[Read], on: impl Fn(&[Read]) -> Vec<Asking>) -> Vec<Read> {
         let mut seen: FxHashSet<Asking> = FxHashSet::default();
-        let mut open: FxHashMap<Read, (Asking, Reads, Answer)> = FxHashMap::default();
-        let (mut front, mut work) = (changed.to_vec(), vec![]);
+        let mut open: Vec<Option<(Read, Asking, Reads, Answer)>> = vec![];
+        let mut places: FxHashMap<Read, usize> = FxHashMap::default();
+        let mut front = changed.to_vec();
         while !front.is_empty() {
             let touched: Vec<Asking> = on(&front).into_iter().filter(|a| seen.insert(*a)).collect();
             front.clear();
-            for of in touched {
-                let Some((number, (answer, reads))) = self.shared.notes.take(&of) else { continue };
-                open.insert(number, (of, reads, answer));
+            for (number, of, reads, answer) in par_map(touched.len(), 16, |i| self.shared.notes.take(&touched[i]).map(|(n, (answer, reads))| (n, touched[i], reads, answer))).into_iter().flatten() {
+                places.insert(number, open.len());
+                open.push(Some((number, of, reads, answer)));
                 front.push(number);
             }
-            work.extend_from_slice(&front);
         }
+        let mut waits = vec![0u32; open.len()];
+        let mut above: Vec<Vec<usize>> = vec![vec![]; open.len()];
+        for (i, (_, _, reads, _)) in open.iter().flatten().enumerate() {
+            for below in reads.iter().filter_map(|r| places.get(r)).filter(|b| **b != i) {
+                waits[i] += 1;
+                above[*below].push(i);
+            }
+        }
+        let is_changed: FxHashSet<DefId> = changed.iter().filter_map(|r| if let What::Body(d) | What::Around(d) = r.what() { Some(d) } else { None }).collect();
         let mut differ: FxHashSet<Read> = changed.iter().copied().collect();
-        while let Some(number) = work.pop() {
-            let Some((_, reads, _)) = open.get(&number) else { continue };
-            let below = reads.iter().filter(|r| **r != number && open.contains_key(r)).copied();
-            let before = work.len();
-            work.push(number);
-            work.extend(below);
-            if work.len() > before + 1 {
-                continue;
-            }
-            work.pop();
-            let (of, reads, answer) = open.remove(&number).unwrap();
-            if of.0 {
-                differ.insert(number);
-            } else if !reads.iter().any(|r| differ.contains(r)) {
-                self.shared.notes.put(of, (answer, reads));
-            } else if !self.can_be_asked(of.1, changed) || self.ask(of.1) != answer {
-                differ.insert(number);
+        let mut ready: Vec<usize> = (0..open.len()).filter(|i| waits[*i] == 0).collect();
+        while !ready.is_empty() {
+            let questions = ready.iter().map(|i| open[*i].take().unwrap()).collect();
+            let others = par_convert(questions, 8, |_, (number, of, reads, answer)| {
+                if !of.0 && !reads.iter().any(|r| differ.contains(r)) {
+                    self.shared.notes.put(of, (answer, reads));
+                    return None;
+                }
+                (of.0 || !self.can_be_asked(of.1, &is_changed) || self.ask(of.1) != answer).then_some(number)
+            });
+            differ.extend(others.into_iter().flatten());
+            let done = std::mem::take(&mut ready);
+            for i in done.into_iter().flat_map(|i| std::mem::take(&mut above[i])) {
+                waits[i] -= 1;
+                if waits[i] == 0 {
+                    ready.push(i);
+                }
             }
         }
+        differ.extend(open.into_iter().flatten().map(|x| x.0));
         changed.iter().for_each(|r| _ = differ.remove(r));
         differ.into_iter().collect()
     }

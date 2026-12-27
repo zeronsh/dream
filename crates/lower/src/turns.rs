@@ -5,7 +5,7 @@ use crate::notes::Question;
 use crate::names::{self, Undisturbed};
 use crate::scan;
 use crate::ssa::*;
-use dream_base::{BitSet, FxHashMap, FxHashSet, Symbol};
+use dream_base::{BitSet, FxHashMap, FxHashSet, Symbol, par::par_map};
 use dream_sema::resolve;
 use dream_borrow::{Homes, Leaving, Noticed, Outlives, Whose};
 use dream_ir::{Cc, Hint, Type, Value};
@@ -820,7 +820,7 @@ impl<'a> Cx<'a> {
     pub fn lends_texts_anew(&self, changed: &[Read]) -> bool {
         let starts_now = |d: DefId| self.mentions_a_start(d);
         let is_other = match self.t.starts_threads.get() {
-            Some(false) => changed.iter().any(|r| matches!(r.what(), What::Body(d) if starts_now(d))),
+            Some(false) => par_map(changed.len(), 32, |i| matches!(changed[i].what(), What::Body(d) if starts_now(d))).contains(&true),
             Some(true) => !self.finds_a_start(),
             None => false,
         };
