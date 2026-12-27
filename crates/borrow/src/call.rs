@@ -1745,7 +1745,7 @@ impl<'a> Checker<'a> {
         let Callee::Fn { def, .. } = callee else { return false };
         let s = self.p.sig(def);
         let runs = |q: &Param| q.mode == Mode::Read && flow::callback_type(q.ty, &s.generics).is_some_and(|f| f.kind != FnKind::Owned);
-        s.params.get(param).is_some_and(runs) && !crate::outlive::may_run_later(self.p, self.flows, callee, param)
+        s.params.get(param).is_some_and(runs) && crate::outlive::may_run_later(self.p, self.flows, callee, param) == crate::beside::Later::No
     }
     fn take_copies(&mut self, c: ClosureId) {
         for &(pat, init) in &self.b.closures[c].copies {
@@ -1959,7 +1959,12 @@ impl<'a> Checker<'a> {
             let (l, may_stay) = (look.l, look.may_stay);
             let homes = self.homes.as_mut().unwrap();
             let is_taken = homes.end_look(c, look);
-            if if is_only_run { if is_taken { !runs } else { !may_stay } } else { passed.is_none() && is_used_up && !is_taken && !keeps_alloc } {
+            let stays = match passed {
+                _ if is_only_run => if is_taken { !runs } else { !may_stay },
+                Some(_) => !is_taken && !keeps_alloc,
+                None => is_used_up && !is_taken && !keeps_alloc,
+            };
+            if stays {
                 homes.give_up(closure.body, l);
             }
         }

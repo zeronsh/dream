@@ -124,6 +124,7 @@ pub struct Homes {
     blank: BitSet,
     caught: FxHashMap<u32, (Ty, bool)>,
     given_up: Vec<(ExprId, LocalId)>,
+    later: BitSet,
     refilled: BitSet,
     used_up: Vec<(ClosureId, LocalId, Vec<u32>)>,
     from_here: FxHashMap<(u32, u32), bool>,
@@ -254,8 +255,12 @@ impl Homes {
         }
         is_taken
     }
+    pub fn may_run_later(&self, l: LocalId) -> bool {
+        self.later.contains(l.0 as usize)
+    }
     pub(crate) fn stays(&mut self, l: LocalId) {
         self.lasting.insert(l.0 as usize);
+        self.later.insert(l.0 as usize);
     }
     pub(crate) fn stays_unnamed(&mut self, e: ExprId) {
         self.foreign.insert(e.0 as usize);

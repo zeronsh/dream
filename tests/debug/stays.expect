@@ -1,6 +1,6 @@
 $ check --leaks stays.dream
-stays.dream:24:16: warning W0526: the memory of this text is not given back to the `Heap` before that ends
-  also at 25:23, 26:28, 28:17, 34:14
+stays.dream:26:28: warning W0526: the memory of this text is not given back to the `Heap` before that ends
+  also at 28:17, 34:14
 stays.dream:40:17: warning W0526: the memory of this `Ref<Link>` is not given back to the `Heap` before that ends
 stays.dream:60:12: warning W0526: what `leak` may make for this `[String]` is not given back to the `Heap` before that ends
 stays.dream:71:28: warning W0526: the memory of `a`, a `String`, is not given back to the `Heap` before that ends
@@ -19,11 +19,11 @@ stays.dream:333:9: warning W0526: the memory of `far`, a `String`, is not given 
 stays.dream:334:9: warning W0526: the memory of `away`, a `String`, is not given back to the `Heap` before that ends
 stays.dream:337:33: warning W0526: what `length` drops here is not given back to the `Heap` before that ends
   also at 338:12
-23 warnings
+21 warnings
 --- exit status 0
 $ check stays.dream
-stays.dream:24:16: warning W0526: the memory of this text is not given back to the `Heap` before that ends
-  also at 25:23, 26:28, 28:17, 34:14
+stays.dream:26:28: warning W0526: the memory of this text is not given back to the `Heap` before that ends
+  also at 28:17, 34:14
 stays.dream:60:12: warning W0526: what `leak` may make for this `[String]` is not given back to the `Heap` before that ends
 stays.dream:71:28: warning W0526: the memory of `a`, a `String`, is not given back to the `Heap` before that ends
 stays.dream:71:57: warning W0526: the memory of `b`, a `String`, is not given back to the `Heap` before that ends
@@ -34,12 +34,10 @@ stays.dream:273:9: warning W0526: the memory of `either`, a `Vec<usize>`, is not
 stays.dream:280:9: warning W0526: the memory of `names`, a `[String; 1]`, is not given back to the `Heap` before that ends
 stays.dream:309:5: warning W0526: the memory of what is replaced here, a `Two`, is not given back to the `Heap` before that ends
 stays.dream:325:12: warning W0526: what a `static fn` drops here is not given back to the `Heap` before that ends
-15 warnings
+13 warnings
 --- exit status 0
 $ test stays.dream
 FAILED texts nobody owns
-  stays.dream:24: 1 block made here and never given back, 8 bytes
-  stays.dream:25: 1 block made here and never given back, 9 bytes
   stays.dream:26: 1 block made here and never given back, 16 bytes
   stays.dream:28: 1 block made here and never given back, 13 bytes
   stays.dream:34: 1 block made here and never given back, 9 bytes

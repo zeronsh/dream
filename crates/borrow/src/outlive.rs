@@ -1,3 +1,4 @@
+use crate::beside::Later;
 use crate::flow::{self, Flows};
 use crate::regions::Homes;
 use dream_sema::resolve;
@@ -7,23 +8,23 @@ const MOST_TYPES: usize = 256;
 
 const MOST_FUNCTIONS: usize = 64;
 
-pub fn may_run_later(p: &Program, flows: &Flows, callee: Callee, param: usize) -> bool {
-    match callee {
+pub fn may_run_later(p: &Program, flows: &Flows, callee: Callee, param: usize) -> Later {
+    let is_later = match callee {
         Callee::Fn { def, args } => {
             let s = p.sig(def);
+            let given = s.params.get(param).map(|q| q.ty);
             if p.traits.contains_key(&p.defs[def].parent) && !args.first().is_some_and(|t| is_known(p, *t)) {
-                return true;
+                return Later::Yes;
             }
-            if s.params.get(param).is_some_and(|q| flow::callback_type(q.ty, &s.generics).is_some()) {
-                return !flows.is_over_when_it_returns(p, def, param);
+            if given.is_some_and(|t| flow::callback_type(t, &s.generics).is_some() && (p.is_std(def) || matches!(t.erase_views().kind(), TyKind::Param(..)))) {
+                return flows.when_over(p, def, param);
             }
             if p.is_std(def) { flows.is_announced(p, def) } else { starts_what_it_gets(p, flows, def) }
         }
-        Callee::Trait { method, self_ty, .. } => {
-            !is_known(p, self_ty) || !p.is_std(method) || p.sig(method).keeps
-        }
+        Callee::Trait { method, self_ty, .. } => !is_known(p, self_ty) || !p.is_std(method) || p.sig(method).keeps,
         Callee::Service { .. } | Callee::Value(_) => true,
-    }
+    };
+    if is_later { Later::Yes } else { Later::No }
 }
 
 fn is_known(p: &Program, t: Ty) -> bool {
@@ -63,7 +64,7 @@ fn starts_what_it_gets(p: &Program, flows: &Flows, def: DefId) -> bool {
                             open.push(def);
                         }
                     }
-                    _ if may_run_later(p, flows, callee, i) => return true,
+                    _ if may_run_later(p, flows, callee, i) == Later::Yes => return true,
                     _ => {}
                 }
             }
@@ -91,7 +92,7 @@ impl Outlive<'_, '_> {
                 }
                 self.root(a.value).into_iter().for_each(|l| held.extend(self.held_in(self.b.locals[l].ty)));
                 held.retain(|t| !later.contains(t));
-                if !held.is_empty() && may_run_later(self.p, self.flows, callee, i) {
+                if !held.is_empty() && may_run_later(self.p, self.flows, callee, i) == Later::Yes {
                     later.extend(held);
                 }
             }
@@ -146,6 +147,8 @@ impl Outlive<'_, '_> {
                 let fields = self.p.adts.get(&d).into_iter().flat_map(|a| a.variants.iter().flat_map(|v| &v.fields));
                 fields.for_each(|f| self.runs_in(resolve::normalize(self.p, f.ty.subst(args)), out, open));
             }
+            TyKind::View(x) | TyKind::MutRef(x) | TyKind::Array(x, _) | TyKind::Slice(x) => self.runs_in(x, out, open),
+            TyKind::Tuple(ts) => ts.iter().for_each(|t| self.runs_in(*t, out, open)),
             _ => {
                 t.any(&mut |x| {
                     if x != t {

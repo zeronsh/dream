@@ -1,0 +1,73 @@
+mod common;
+
+use dream_thir::DefId;
+
+const SHARED: &str = "
+use std.thread.{Threads, threads}
+use std.task.{Task, Tasks}
+fn text(n: usize) -> String needs Alloc { \"a text that needs a block {n}\" }
+fn runs(f: once fn() -> usize) -> usize { f() }
+fn starts<E>(mut t: Threads<E> from f, f: once fn() -> usize fails E) { t.start(|| { let _ = f()? }) }
+fn hands_on(f: once fn() -> usize) -> usize { runs(f) }
+fn hands_on_and_starts<E>(mut t: Threads<E> from f, f: once fn() -> usize fails E) { starts(mut t, f) }
+fn again(f: fn(usize) -> usize, n: usize) -> usize { if n == 0 { f(0) } else { again(f, n - 1) } }
+fn again_or_starts<E>(mut t: Threads<E> from f, f: once fn() -> usize fails E, n: usize) { if n == 0 { t.start(|| { let _ = f()? }) } else { again_or_starts(mut t, f, n - 1) } }
+fn reads(f: move fn(usize) -> usize, n: usize) -> usize { f(n) }
+fn reads_or_spawns<E>(mut t: Tasks<E> from f, f: move fn(), n: usize) { if n > 3 { t.spawn(f) } }
+struct Hooks { all: Vec<move fn(usize) -> usize> }
+impl Hooks { fn run(self, n: usize) -> usize { self.all.iter().fold(0, |s, f| s + f(n)) } }
+struct Late { f: move fn() }
+fn spawns_out_of<E>(mut t: Tasks<E> from h, h: Late) { t.spawn(h.f) }
+";
+
+const PAIRS: [(&str, &str, &str); 11] = [
+    ("a call in place", "let _ = runs(move || x.len)", "threads(|mut t| t.start(move || { let _ = x.len }))"),
+    ("a name", "let f = move || x.len; let _ = runs(f)", "threads(|mut t| { let y = text(2); let f = move || { let _ = y.len }; t.start(f) })"),
+    ("through a function", "let f = move || x.len; let _ = hands_on(f)", "threads(|mut t| { let y = text(2); let f = move || y.len; hands_on_and_starts(mut t, f) })"),
+    ("through itself", "let f = move |n: usize| x.len + n; let _ = again(f, 3)", "threads(|mut t| { let y = text(2); let f = move || y.len; again_or_starts(mut t, f, 3) })"),
+    ("a boxed one that is read", "let f: move fn(usize) -> usize = move |n| x.len + n; let _ = reads(f, 3)", "Io.scope(|mut t| { let y = text(2); let f: move fn() = move || { let _ = y.len }; reads_or_spawns(mut t, f, 5) })"),
+    ("a struct that is read", "var h = Hooks { all: [] }; h.all.push(move |n| x.len + n); let _ = h.run(1)", "Io.scope(|mut t| { let y = text(2); let h = Late { f: move || { let _ = y.len } }; spawns_out_of(mut t, h) })"),
+    ("threads that are waited for", "let f = move |n: usize| x.len + n; let _ = [1usize, 2].par_map(f)", "threads(|mut t| { let y = text(2); let f = move || [1usize].par_each(|n| { let _ = y.len + n }); t.start(f) })"),
+    ("a closure that holds it", "let f = move || x.len; let g = move || f(); let _ = runs(g)", "threads(|mut t| { let y = text(2); let f = move || y.len; let g = move || { let _ = f() }; t.start(g) })"),
+    ("another name", "let f = move || x.len; let g = f; let _ = runs(g)", "threads(|mut t| { let y = text(2); let f = move || { let _ = y.len }; let g = f; t.start(g) })"),
+    ("an item", "let l = [move || x.len]; for f in l { let _ = runs(f) }", "threads(|mut t| { let y = text(2); let l = [move || { let _ = y.len }]; for f in l { t.start(f) } })"),
+    ("an iterator", "let f = move |n: usize| x.len + n; let _ = [1usize, 2].iter().map(f).sum()", "let f = move || { let _ = x.len }; let t = Io.spawn(f); Io.wait(move t)"),
+];
+
+const REFUSED: [&str; 2] = ["a boxed one that is read", "a struct that is read"];
+
+#[test]
+fn a_closure_stays_only_where_a_call_may_run_it_later() {
+    let mut text = SHARED.to_string();
+    for (k, (_, over, later)) in PAIRS.iter().enumerate() {
+        text += &format!("fn over_{k}() needs Alloc, Io {{ let x = text(1); {over} }}\nfn later_{k}() needs Alloc, Io {{ let x = text(1); {later} }}\n");
+    }
+    let (p, sources, diags, _) = common::compile_texts(vec![("main".into(), text)]);
+    let errors: Vec<String> = diags.iter().filter(|d| d.is_error()).map(|d| d.render(&sources, false)).collect();
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+    let b = dream_borrow::Borrow::new(&p);
+    let find = |name: String| DefId((0..p.defs.len()).find(|d| p.path(DefId(*d as u32)) == format!("main.{name}")).unwrap() as u32);
+    let mut wrong = String::new();
+    for (k, (name, ..)) in PAIRS.iter().enumerate() {
+        for (side, is_later) in [("over", false), ("later", true)] {
+            let d = find(format!("{side}_{k}"));
+            let refused: Vec<String> = b.check(d).diags.iter().filter(|d| d.is_error()).map(|d| d.render(&sources, false)).collect();
+            if is_later && REFUSED.contains(name) {
+                if !refused.iter().any(|d| d.contains("E0502")) {
+                    wrong += &format!("{name}, {side}: is not refused any more, so it has to stay\n");
+                }
+                continue;
+            }
+            if !refused.is_empty() {
+                wrong += &format!("{name}, {side}: refused\n{}\n", refused.join("\n"));
+                continue;
+            }
+            let homes = b.homes(d).unwrap();
+            let stays = homes.given_up().next().is_some() || p.body(d).unwrap().locals.iter_enumerated().any(|(l, _)| homes.may_run_later(l));
+            if stays != is_later {
+                wrong += &format!("{name}, {side}: {}\n", if stays { "stays" } else { "is given back" });
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}

@@ -93,6 +93,13 @@ impl Walk<'_> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Later {
+    No,
+    InTheResult,
+    Yes,
+}
+
 impl Flows<'_> {
     pub fn given(&self, p: &Program, callee: Callee) -> Given {
         let (d, is_known) = match callee {
@@ -154,9 +161,11 @@ impl Flows<'_> {
         found.iter().any(|c| *c != Callbacks::IN_TURN).then(|| found.into())
     }
     pub fn is_announced(&self, p: &Program, def: DefId) -> bool {
-        declared(p, def) != Callbacks::IN_TURN || p.sig(def).keeps || p.sig(def).c.is_some()
+        p.sig(def).keeps || p.sig(def).c.is_some()
     }
-    pub fn is_over_when_it_returns(&self, p: &Program, def: DefId, param: usize) -> bool {
+    pub fn when_over(&self, p: &Program, def: DefId, param: usize) -> Later {
+        let of = p.sig(def);
+        let is_in_the_result = of.generator.is_some() || of.ret.has(flags::OPAQUE);
         let mut open = vec![def];
         let mut next = 0;
         while let Some(d) = open.get(next).copied() {
@@ -164,21 +173,31 @@ impl Flows<'_> {
             let s = p.sig(d);
             let parent = p.defs[d].parent;
             let is_dispatched = p.traits.contains_key(&parent) && !p.is_std(d) || p.services.contains_key(&parent);
-            if declared(p, d) != Callbacks::IN_TURN || s.keeps || s.c.is_some() || s.generator.is_some() || s.ret.has(flags::OPAQUE) || p.defs[d].raw || is_dispatched {
-                return false;
+            let is_ended = p.is_std(d) || declared(p, d) == Callbacks::IN_TURN;
+            let hands_out = d != def && (s.generator.is_some() || s.ret.has(flags::OPAQUE));
+            if !is_ended || s.keeps || s.c.is_some() || hands_out || p.defs[d].raw || is_dispatched {
+                return Later::Yes;
             }
             if p.is_std(d) {
                 continue;
             }
-            let Some(b) = self.bodies.body(d).filter(|_| !p.is_trusted(d)) else { return false };
+            let Some(b) = self.bodies.body(d).filter(|_| !p.is_trusted(d)) else { return Later::Yes };
             if !self.hands_on_what_it_runs(p, d, b, &mut open) {
-                return false;
+                return Later::Yes;
             }
         }
-        let s = p.sig(def);
-        let Some(TyKind::Param(k, _)) = s.params.get(param).map(|q| q.ty.erase_views().kind()) else { return p.is_std(def) };
-        let shows = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(i, _) if i == k));
-        !shows(s.ret) && !s.params.iter().enumerate().any(|(i, q)| i != param && shows(q.ty))
+        let is_shown = match of.params.get(param).map(|q| q.ty.erase_views().kind()) {
+            Some(TyKind::Param(k, _)) => {
+                let shows = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(i, _) if i == k));
+                shows(of.ret) && !is_in_the_result || of.params.iter().enumerate().any(|(i, q)| i != param && shows(q.ty))
+            }
+            _ => !p.is_std(def),
+        };
+        match is_shown {
+            true => Later::Yes,
+            false if is_in_the_result => Later::InTheResult,
+            false => Later::No,
+        }
     }
     fn hands_on_what_it_runs(&self, p: &Program, def: DefId, b: &Body, open: &mut Vec<DefId>) -> bool {
         let sig = p.sig(def);
@@ -264,12 +283,16 @@ pub fn closures_that_run_beside(p: &Program, flows: &Flows, def: DefId) -> Vec<C
     for x in b.exprs.raw.iter() {
         let ExprKind::Call { callee, args, .. } = x.kind else { continue };
         let given = flows.given(p, callee);
-        if given.is_nothing() {
-            continue;
-        }
         let (Callee::Fn { def: d, .. } | Callee::Trait { method: d, .. } | Callee::Service { method: d, .. }) = callee else { continue };
         for (i, a) in b.args[args].iter().enumerate() {
-            if a.value.is_some() && given.of_param(Some(p.sig(d)), i) != Callbacks::IN_TURN {
+            let own = &mut vec![];
+            if a.value.is_some() {
+                add(b.exprs[a.value].ty, own);
+            }
+            if own.is_empty() {
+                continue;
+            }
+            if given.of_param(Some(p.sig(d)), i) != Callbacks::IN_TURN || a.mode != Mode::Move && crate::outlive::may_run_later(p, flows, callee, i) == Later::Yes {
                 add(b.exprs[a.value].ty, &mut out);
             }
         }
