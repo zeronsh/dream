@@ -1,0 +1,50 @@
+use std.alloc.Heap
+
+fn drains(mut v: [String], s: str) -> Iter<(String, str)> from (v, s)
+    needs Alloc
+{
+    for i in 0..v.len { yield (replace(mut v[i], "z".to_string()), s) }
+}
+
+fn first() -> Vec<String>
+    needs Alloc
+{
+    var kept: Vec<String> = []
+    {
+        provide Alloc = Heap {}
+        var l = ["a one".to_string(), "b two".to_string()]
+        for (t, s) in drains(mut l, "x") { kept.push(move t) }
+    }
+    kept
+}
+
+fn all() -> Vec<String>
+    needs Alloc
+{
+    var kept: Vec<String> = []
+    {
+        provide Alloc = Heap {}
+        var l = ["a one".to_string(), "b two".to_string()]
+        kept = drains(mut l, "x").map(|p| p.0).collect()
+    }
+    kept
+}
+
+fn last() -> String
+    needs Alloc
+{
+    var kept = String.new()
+    {
+        provide Alloc = Heap {}
+        var l = ["a one".to_string(), "b two".to_string()]
+        kept = drains(mut l, "x").fold("".to_string(), |a, p| p.0)
+    }
+    kept
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    Out.println("{first().len} {all().len} {last()}")
+}

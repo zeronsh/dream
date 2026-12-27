@@ -203,7 +203,7 @@ impl Props {
             TyKind::Closure(..) => UNKNOWN_CONTENT | EXCLUSIVE | HOLDS_RUNS,
             TyKind::Opaque(f, args) => {
                 let item = p.opaque.get(&f).map_or(UNKNOWN_CONTENT, |o| self.of(p, dream_sema::resolve::normalize(p, o.item.subst(args))));
-                let unviewed = if item & (V0 | V1) == 0 { V1 } else { 0 } | if item & (O | VIEWS_OWNED) == 0 { VIEWS_OWNED } else { 0 };
+                let unviewed = if item & (V0 | V1) == 0 { V1 } else { 0 } | if item & VIEWS_OWNED == 0 { VIEWS_OWNED } else { 0 };
                 (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed & !(!item & GROWS) | item & (LINEAR | HOLDS_RUNS | REFS | LINKS | CHANNELS) | if item & (REFS | CHANNELS) != 0 { SHARED } else { 0 } | self.takes_over(p, f, args) & LINEAR
             }
             TyKind::Assoc { .. } if let known = dream_sema::resolve::normalize_in(p, &self.bounds, t) && known != t => self.of(p, known),

@@ -170,3 +170,29 @@ test "where the texts go" {
     expect in_an_option(6) == "one,long 2,long 4,long 5"
     expect in_a_pair(6) == "long 00,long 11,two2,long 33,long 44,long 55"
 }
+
+fn beside_another(names: [str]) -> String
+    needs Alloc
+{
+    let all = names
+        .iter()
+        .map(|x| "{x}!")
+        .zip(names.iter().map(|x| names[1]))
+        .map(|(a, b)| "{a}{b}")
+        .join(",")
+    all
+}
+
+fn a_made_one_of_a_pair(names: [str]) -> String
+    needs Alloc
+{
+    let last =
+        names.iter().map(|x| (made(x), x)).fold(made("none"), |a, p| "{a}{p.0}{p.1}".to_string())
+    last
+}
+
+test "an iterator of pairs, a text that is made and one that is shown, ends in a text of its own" {
+    provide Alloc = Heap {}
+    expect beside_another(["a", "bb"]) == "a!bb,bb!bb"
+    expect a_made_one_of_a_pair(["a", "bb"]) == "none.a.abb.bb"
+}

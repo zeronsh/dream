@@ -1,0 +1,78 @@
+warning[W0523]: the result never holds a view of `v`
+ --> tests/fail/a_text_of_a_pair_outlives_its_heap.dream:3:59
+  |
+3 | fn drains(mut v: [String], s: str) -> Iter<(String, str)> from (v, s)
+  |                                                           ^^^^^^^^^^^
+  = callers have to keep what `from` lists unchanged as long as they use the result
+  = try: fn drains(mut v: [String], s: str) -> Iter<(String, str)> from s
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/a_text_of_a_pair_outlives_its_heap.dream:18:5
+   |
+14 |         provide Alloc = Heap {}
+   |                         ------- the memory belongs to this `provide` block
+15 |         var l = ["a one".to_string(), "b two".to_string()]
+16 |         for (t, s) in drains(mut l, "x") { kept.push(move t) }
+   |         ------------------------------------------------------ `the block's memory` ends with this block
+17 |     }
+18 |     kept
+   |     ^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_text_of_a_pair_outlives_its_heap.dream:18:5
+   |
+14 |         provide Alloc = Heap {}
+   |                         ------- the block's memory comes from here
+...
+18 |     kept
+   |     ^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/a_text_of_a_pair_outlives_its_heap.dream:30:5
+   |
+26 |         provide Alloc = Heap {}
+   |                         ------- the memory belongs to this `provide` block
+27 |         var l = ["a one".to_string(), "b two".to_string()]
+28 |         kept = drains(mut l, "x").map(|p| p.0).collect()
+   |         ------------------------------------------------ `the block's memory` ends with this block
+29 |     }
+30 |     kept
+   |     ^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_text_of_a_pair_outlives_its_heap.dream:30:5
+   |
+26 |         provide Alloc = Heap {}
+   |                         ------- the block's memory comes from here
+...
+30 |     kept
+   |     ^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/a_text_of_a_pair_outlives_its_heap.dream:42:5
+   |
+38 |         provide Alloc = Heap {}
+   |                         ------- the memory belongs to this `provide` block
+39 |         var l = ["a one".to_string(), "b two".to_string()]
+40 |         kept = drains(mut l, "x").fold("".to_string(), |a, p| p.0)
+   |         ---------------------------------------------------------- `the block's memory` ends with this block
+41 |     }
+42 |     kept
+   |     ^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_text_of_a_pair_outlives_its_heap.dream:42:5
+   |
+38 |         provide Alloc = Heap {}
+   |                         ------- the block's memory comes from here
+...
+42 |     kept
+   |     ^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+6 errors, 1 warning; `dream explain E0502` tells more
