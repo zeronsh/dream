@@ -1535,16 +1535,75 @@ fn resident() -> usize {
 
 struct Seen { held: usize, resident: usize, emptied: usize }
 
-fn rounds(seed: u64, steps: usize, bytes: usize, path: str, before: usize) -> String
+fn over(before: usize, times: usize, turn: fn(u64)) -> [usize; 36] {
+    var all: [usize; 36] = [0; 36]
+    for k in 0..36usize {
+        for i in 0..times { turn((k * times + i) as u64 % 3) }
+        all[k] = resident() -| before
+    }
+    all
+}
+
+fn alone(seed: u64, steps: usize, bytes: usize, path: str)
     needs Alloc
 {
-    var said = "".to_string()
-    for k in 0..36u64 {
-        var none = Seen { held: 0, resident: 0, emptied: 0 }
-        world(seed + k % 3, steps, bytes, path, mut none)
-        said.push_str("{(none.emptied -| before) / 1024} ")
+    var none = Seen { held: 0, resident: 0, emptied: 0 }
+    world(seed, steps, bytes, path, mut none)
+}
+
+fn many(seed: u64, steps: usize, bytes: usize, path: str, count: usize)
+    needs shared Alloc
+{
+    threads(|mut t| {
+        for k in 0..count {
+            t.start(|| {
+                var none = Seen { held: 0, resident: 0, emptied: 0 }
+                world(seed + 1000 * k as u64, steps, bytes / count, path, mut none)
+            })
+        }
+    })
+}
+
+fn each_its_own(seed: u64, steps: usize, bytes: usize, path: str, count: usize) {
+    threads(|mut t| {
+        for k in 0..count {
+            t.start(|| {
+                provide Alloc = Heap {}
+                var none = Seen { held: 0, resident: 0, emptied: 0 }
+                world(seed + 1000 * k as u64, steps, bytes / count, path, mut none)
+            })
+        }
+    })
+}
+
+fn rounds(kind: str, seed: u64, steps: usize, bytes: usize, path: str, count: usize, before: usize, times: usize) -> [usize; 36] {
+    match kind {
+        "heap" => { provide Alloc = Heap {}; over(before, times, |k| alone(seed + k, steps, bytes, path)) }
+        "heaps" => over(before, times, |k| { provide Alloc = Heap {}; alone(seed + k, steps, bytes, path) })
+        "arenas" => over(before, times, |k| { provide Alloc = Arena {}; alone(seed + k, steps, bytes, path) })
+        "shared" => { provide Alloc = SharedHeap {}; over(before, times, |k| alone(seed + k, steps, bytes, path)) }
+        "sharedheaps" => over(before, times, |k| { provide Alloc = SharedHeap {}; alone(seed + k, steps, bytes, path) })
+        "sharedarenas" => over(before, times, |k| { provide Alloc = SharedArena.new(); alone(seed + k, steps, bytes, path) })
+        "together" => {
+            provide Alloc = SharedHeap {};
+            over(before, times, |k| many(seed + k, steps, bytes, path, count))
+        }
+        "arenatogether" => over(before, times, |k| {
+            provide Alloc = SharedArena.new();
+            many(seed + k, steps, bytes, path, count)
+        })
+        "apart" => over(before, times, |k| each_its_own(seed + k, steps, bytes, path, count))
+        "handed" => {
+            provide Alloc = SharedHeap {};
+            over(before, times, |k| handed(seed + k, steps, bytes, count))
+        }
+        "sent" => {
+            provide Alloc = SharedHeap {};
+            over(before, times, |k| sent(seed + k, steps, bytes, count))
+        }
+        "growing" => { provide Alloc = SharedHeap {}; growing(seed, bytes, before, times) }
+        _ => panic("unknown")
     }
-    move said
 }
 
 fn peak(seed: u64, bytes: usize, before: usize) -> String
@@ -1649,19 +1708,14 @@ fn grown_by_many(seed: u64, count: usize, rounds: usize, most: u64)
     for k in rest { right(k, most) }
 }
 
-fn growing(seed: u64, bytes: usize, before: usize) -> String
+fn growing(seed: u64, bytes: usize, before: usize, times: usize) -> [usize; 36]
     needs shared Alloc
 {
     var r = Rnd { state: seed }
     let count = r.below(7) + 2
     let most = [40u64, 60, 300, 3000, 20000][r.below(5)]
     let rounds = max(4, min(3000, bytes / (most as usize * 40 * count)))
-    var said = "".to_string()
-    for turn in 0..36 {
-        grown_by_many(seed + turn as u64 % 3, count, rounds, most)
-        said.push_str("{(resident() -| before) / 1024} ")
-    }
-    move said
+    over(before, times, |k| grown_by_many(seed + k, count, rounds, most))
 }
 
 fn main(args: [str])
@@ -1676,6 +1730,12 @@ fn main(args: [str])
     let count = seed as usize % 3 + 2
     let before = resident()
     var seen = Seen { held: 0, resident: 0, emptied: 0 }
+    if kind.starts_with("over ") {
+        let all = rounds(kind[5..], seed, steps, bytes, args[0], count, before, args[5].to_usize().unwrap())
+        Out.print("right rounds")
+        for n in all { Out.print(" {n}") }
+        return
+    }
     match kind {
         "heap" => { provide Alloc = Heap {}; world(seed, steps, bytes, args[0], mut seen) }
         "arena" => { provide Alloc = Arena {}; world(seed, steps, bytes, args[0], mut seen) }
@@ -1705,21 +1765,6 @@ fn main(args: [str])
                 })
             }
         })
-        "rounds" => {
-            provide Alloc = Heap {};
-            Out.println("right rounds {rounds(seed, steps, bytes, args[0], before)}");
-            return
-        }
-        "growing" => {
-            provide Alloc = SharedHeap {};
-            Out.println("right rounds {growing(seed, bytes, before)}");
-            return
-        }
-        "sharedrounds" => {
-            provide Alloc = SharedHeap {};
-            Out.println("right rounds {rounds(seed, steps, bytes, args[0], before)}");
-            return
-        }
         "peak" => {
             provide Alloc = Heap {};
             Out.println("right {peak(seed, bytes, before)}");
