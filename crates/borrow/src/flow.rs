@@ -1226,13 +1226,23 @@ impl Builder<'_> {
             }
         }
 
+        let gives_cells_only = std::iter::once(sig.ret).chain(sig.fails.iter().copied()).all(|t| copies_only_cells(self.p, t, &mut vec![]));
         let mut kept_by_owner = 0;
+        let mut never_copied = 0;
         let named = Origin::of(&sig.from, Origin::RESULT).unwrap_or(0);
         for (i, (_, t)) in sig.params.iter().enumerate().filter(|(_, q)| q.0 == Mode::Read) {
             let is_open = fn_types[i].is_some() || i < 32 && named >> i & 1 != 0 || t.any(&mut |t| matches!(t.kind(), TyKind::Assoc { .. })) || told.as_mut().unwrap_or(self.props).of(self.p, *t) & props::SHARED != 0;
             let given = if is_open { *t } else { t.subst(&vec![Ty::UNIT; generics.params.len()]) };
             if told.as_mut().unwrap_or(self.props).of(self.p, given) & (props::COPIED_OWNERS | props::SHARED) == 0 {
                 kept_by_owner |= (OWNED..=PLACE).fold(0, |a, slot| a | source(i, slot));
+            }
+            let lent = match t.kind() {
+                TyKind::View(x) | TyKind::Slice(x) => x,
+                _ => *t,
+            };
+            let hides_none = (i > 0 || sig.handler.is_none()) && fn_types[i].is_none() && !holds_callback(self.p, *t, true) && !holds_hidden(self.p, *t);
+            if hides_none && told.as_mut().unwrap_or(self.props).of(self.p, lent) & (props::COPIED_OWNERS | props::SHARED | props::VIEWS_OWNED) == 0 {
+                never_copied |= (OWNED..=PLACE).fold(0, |a, slot| a | source(i, slot));
             }
         }
 
@@ -1275,7 +1285,7 @@ impl Builder<'_> {
             let explicit = |slot: usize| match own {
                 Some(i) if slot == OWNED && s.top != 0 => source(i, OWNED) | handed_over & !said_by_type(s) & !of_others[i],
                 _ if s.explicit >> slot & 1 == 0 => 0,
-                None if slot == OWNED => all & REGIONS & !opaque & !if shares { 0 } else { kept_by_owner },
+                None if slot == OWNED => all & REGIONS & !opaque & !if !shares { kept_by_owner } else if gives_cells_only { never_copied } else { 0 },
                 None => all & !unable[slot],
                 Some(i) if slot == OWNED => source(i, OWNED) | handed_over & !said_by_type(s) & !of_others[i],
                 Some(i) => handed_in & !unsaid | (TOP..=DEEP).filter(|o| s.explicit >> o & 1 != 0).fold(0, |a, o| a | source(i, o)),
@@ -2196,6 +2206,26 @@ pub fn contains(p: &Program, memory: Ty, wanted: Ty, recasts: bool) -> bool {
 }
 fn is_cell(p: &Program, t: Ty) -> bool {
     t.as_adt().is_some_and(|(d, _)| p.lang.items.get(&sym::REF) == Some(&d))
+}
+fn copies_only_cells(p: &Program, t: Ty, seen: &mut Vec<Ty>) -> bool {
+    if seen.contains(&t) {
+        return true;
+    }
+    seen.push(t);
+    match t.kind() {
+        TyKind::View(x) | TyKind::Slice(x) | TyKind::Array(x, _) => copies_only_cells(p, x, seen),
+        TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().all(|t| copies_only_cells(p, *t, seen)),
+        TyKind::Adt(d, args) => {
+            let is_whole = is_cell(p, t) || p.gives_back.contains_key(&d) || sequence_of(p, t).is_some();
+            let mut all = args.iter().all(|t| matches!(t.kind(), TyKind::ConstInt(_)) || copies_only_cells(p, *t, seen));
+            if !is_whole {
+                parts(p, t, &mut |x| all = all && copies_only_cells(p, x, seen));
+            }
+            all
+        }
+        TyKind::Str | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::Never => true,
+        _ => false,
+    }
 }
 fn contains_beside_cells(p: &Program, memory: Ty, wanted: Ty) -> bool {
     contains_in(p, memory, wanted, true, &|t| is_cell(p, t))

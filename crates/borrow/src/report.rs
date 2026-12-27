@@ -800,12 +800,20 @@ impl<'a> Checker<'a> {
             Token::Caller { alloc: true } => "memory of the caller's `Alloc`".into(),
             Token::Caller { .. } => "memory of a service".into(),
         };
+        let of = holder;
         let holder = self.p.ty_str(crate::shared::content(holder));
         let d = Diag::error("E0520", span, format!("this puts {what} in a cell behind a `{holder}`, and both may not live equally long")).note("cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables");
         let d = match self.s.tokens.all[t as usize] {
             Token::Region { handler } if self.is_alloc_handler(handler) => d.label(self.b.locals[handler].span, "freed when this block ends"),
             _ => d,
         };
+        let mut parts = vec![];
+        if let Some((d, args)) = crate::shared::content(of).as_adt().filter(|(d, _)| !self.p.is_handle(*d)) {
+            parts.extend(self.p.adts[&d].variants.iter().flat_map(|v| &v.fields).map(|f| f.held().subst(args)));
+        }
+        let parts: Vec<u32> = parts.into_iter().map(|t| self.props(t)).collect();
+        let holds_both = parts.iter().any(|k| k & props::REFS != 0) && parts.iter().any(|k| k & (props::V0 | props::V1) != 0 && k & props::REFS == 0);
+        let d = if holds_both { d.note(format!("a `{holder}` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs")) } else { d };
         let way = self.way_into_a_cell(t, homes);
         self.report(way.into_iter().fold(d, Diag::note));
     }
@@ -819,7 +827,7 @@ impl<'a> Checker<'a> {
         let by_contract = self.checks_contract || Flows::contract(self.p, self.def).1;
         let is_home_known = !homes.is_empty() && homes.iter().all(|h| self.region_of(*h).is_known());
         match self.s.tokens.all[t as usize] {
-            Token::Loan { root, .. } if self.is_body_local(root) && self.runs.is_empty() => {
+            Token::Loan { root, .. } if self.is_body_local(root) && self.runs.first().is_none_or(|r| self.s.state.born[root as usize] <= r.born) => {
                 let name = self.b.locals[LocalId(root)].name;
                 (name != sym::EMPTY).then(|| format!("a cell may hold a view of what was there before it: make the cell too in a function that takes `{name}` as a parameter"))
             }

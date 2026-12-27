@@ -1,0 +1,141 @@
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_that_comes_from_what_was_lent.dream:22:67
+   |
+22 | fn w1(k: K) needs Alloc { provide Alloc = Heap {}; let s = c1(k); s.set(made("t", 7)) }
+   |                                           -------                 ^^^^^^^^^^^^^^^^^^^
+   |                                           |
+   |                                           freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_that_comes_from_what_was_lent.dream:23:67
+   |
+23 | fn w2(k: K) needs Alloc { provide Alloc = Heap {}; let s = c2(k); s.set(made("t", 7)) }
+   |                                           -------                 ^^^^^^^^^^^^^^^^^^^
+   |                                           |
+   |                                           freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_that_comes_from_what_was_lent.dream:24:67
+   |
+24 | fn w3(k: V) needs Alloc { provide Alloc = Heap {}; let s = c3(k); s.set(made("t", 7)) }
+   |                                           -------                 ^^^^^^^^^^^^^^^^^^^
+   |                                           |
+   |                                           freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_that_comes_from_what_was_lent.dream:25:69
+   |
+25 | fn w4(k: [K]) needs Alloc { provide Alloc = Heap {}; let s = c4(k); s.set(made("t", 7)) }
+   |                                             -------                 ^^^^^^^^^^^^^^^^^^^
+   |                                             |
+   |                                             freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_that_comes_from_what_was_lent.dream:26:74
+   |
+26 | fn w5(k: [view K]) needs Alloc { provide Alloc = Heap {}; let s = c5(k); s.set(made("t", 7)) }
+   |                                                  -------                 ^^^^^^^^^^^^^^^^^^^
+   |                                                  |
+   |                                                  freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_that_comes_from_what_was_lent.dream:27:72
+   |
+27 | fn w6(k: Vec<K>) needs Alloc { provide Alloc = Heap {}; let s = c6(k); s.set(made("t", 7)) }
+   |                                                -------                 ^^^^^^^^^^^^^^^^^^^
+   |                                                |
+   |                                                freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_that_comes_from_what_was_lent.dream:28:74
+   |
+28 | fn w7(k: Ref<str>) needs Alloc { provide Alloc = Heap {}; let s = c7(k); s.set(made("t", 7)) }
+   |                                                  -------                 ^^^^^^^^^^^^^^^^^^^
+   |                                                  |
+   |                                                  freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_that_comes_from_what_was_lent.dream:29:71
+   |
+29 | fn w8(k: Calls) needs Alloc { provide Alloc = Heap {}; let s = c8(k); s.set(made("t", 7)) }
+   |                                               -------                 ^^^^^^^^^^^^^^^^^^^
+   |                                               |
+   |                                               freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_that_comes_from_what_was_lent.dream:30:75
+   |
+30 | fn w9(k: any Gives) needs Alloc { provide Alloc = Heap {}; let s = c9(k); s.set(made("t", 7)) }
+   |                                                   -------                 ^^^^^^^^^^^^^^^^^^^
+   |                                                   |
+   |                                                   freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_that_comes_from_what_was_lent.dream:31:67
+   |
+31 | fn wa(k: K) needs Alloc { provide Alloc = Heap {}; let s = ca(k); s.set(made("t", 7)) }
+   |                                           -------                 ^^^^^^^^^^^^^^^^^^^
+   |                                           |
+   |                                           freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_that_comes_from_what_was_lent.dream:32:76
+   |
+32 | fn wb(k: Cells<str>) needs Alloc { provide Alloc = Heap {}; let s = cb(k); s.set(made("t", 7)) }
+   |                                                    -------                 ^^^^^^^^^^^^^^^^^^^
+   |                                                    |
+   |                                                    freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_that_comes_from_what_was_lent.dream:33:81
+   |
+33 | fn wc(k: Slots<Ref<str>>) needs Alloc { provide Alloc = Heap {}; let s = cc(k); s.set(made("t", 7)) }
+   |                                                         -------                 ^^^^^^^^^^^^^^^^^^^
+   |                                                         |
+   |                                                         freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_that_comes_from_what_was_lent.dream:34:68
+   |
+34 | fn wd(k: K?) needs Alloc { provide Alloc = Heap {}; let s = cd(k); s.set(made("t", 7)) }
+   |                                            -------                 ^^^^^^^^^^^^^^^^^^^
+   |                                            |
+   |                                            freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_that_comes_from_what_was_lent.dream:35:77
+   |
+35 | fn we<T: Gives>(k: T) needs Alloc { provide Alloc = Heap {}; let s = ca(k); s.set(made("t", 7)) }
+   |                                                     -------                 ^^^^^^^^^^^^^^^^^^^
+   |                                                     |
+   |                                                     freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+14 errors; `dream explain E0520` tells more

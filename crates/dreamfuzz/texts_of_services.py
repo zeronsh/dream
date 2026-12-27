@@ -2,6 +2,7 @@ import collections, concurrent.futures as cf, itertools, os, pathlib, re, subpro
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 NEW = os.environ.get('DREAM', str(ROOT / 'target/fastrel/dream'))
 OLD = os.environ.get('OLD')
+LED = 'LED' in os.environ
 D = pathlib.Path(tempfile.gettempdir()) / 'texts_of_services'
 TEXTS = {
     'str': ('str', 'self.name', '{}'), 'list': ('[str]', 'self.names', '{}[0]'), 'maybe': ('str?', 'Some(self.name)', '({} else {{ "" }})'), 'pair': ('(str, u8)', '(self.name, 1)', '{}.0'),
@@ -17,7 +18,7 @@ CELLS = {
     'channel': ('Channel<String>', 'Channel.new(4)', '{}.send(made("t", 7).to_string()) else {{}}', '({}.receive_now() else {{ "" }})', '<t 7>'),
     'channel of texts': ('Channel<str>', 'Channel.new(4)', '{}.send(NAME) else {{}}', '({}.receive_now() else {{ "" }})', 'a name'),
 }
-FROM = ['own', 'start', 'moved', 'lender', 'outside', 'given']
+FROM = ['own', 'start', 'moved'] if LED else ['own', 'start', 'moved', 'lender', 'outside', 'given']
 WORK = ['here', 'function', 'method', 'closure', 'handed on']
 
 
@@ -52,6 +53,13 @@ fn more() needs Alloc {{ let l = [made("zzzzz", 1), made("zzzzz", 2)]; let k = l
     after = {'lender': 'Lender.cell()', 'outside': 'outer', 'given': 'outer'}.get(origin, 's.all')
     look = lambda c: f'show({read.format(c).replace("{{", "{").replace("}}", "}")})' if C != 'Ref<Ref<u64>>' else f'show("{{{read.format(c)}}}")'
     body = f'let name = Lender.text()\n        let s = {made}\n        {call}'
+    if LED:
+        out.append(f'''fn inside(name: {T}) needs Alloc, Io, Out {{
+    let s = {made}
+    {call}
+    {look('s.all')}
+}}''')
+        body, after = 'inside(Lender.text())', 'outer'
     if inner == 'inner':
         lines = f'''    let outer: {C} = {new}
     let base: {C} = {new}

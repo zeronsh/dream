@@ -42,6 +42,7 @@ error[E0520]: this puts a view into `text` in a cell behind a `Leaves`, and both
 41 |         provide Count = Leaves { to: q, text: text[..] }
    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a `Leaves` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs
    = a cell may hold a view of what was there before it: make the cell too in a function that takes `text` as a parameter
 
 6 errors; `dream explain E0505` tells more

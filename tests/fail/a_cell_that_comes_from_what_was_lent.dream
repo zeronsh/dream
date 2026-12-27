@@ -1,0 +1,36 @@
+use std.alloc.Heap
+use std.refs.{Cells, Ref, Slots}
+struct K { r: Ref<str>, t: String }
+struct V { k: view K, t: String }
+struct Calls { f: move fn() -> Ref<str> }
+trait Gives { fn it(self) -> Ref<str> }
+impl Gives for K { fn it(self) -> Ref<str> { self.r } }
+fn made(t: str, n: u64) -> str needs Alloc { "<{t} {n}>" }
+fn c1(k: K) -> Ref<str> needs Alloc { k.r }
+fn c2(k: view K) -> Ref<str> needs Alloc { k.r }
+fn c3(k: V) -> Ref<str> needs Alloc { k.k.r }
+fn c4(k: [K]) -> Ref<str> needs Alloc { k[0].r }
+fn c5(k: [view K]) -> Ref<str> needs Alloc { k[0].r }
+fn c6(k: Vec<K>) -> Ref<str> needs Alloc { k[0].r }
+fn c7<T: Copy>(k: T) -> T needs Alloc { k }
+fn c8(k: Calls) -> Ref<str> needs Alloc { (k.f)() }
+fn c9(k: any Gives) -> Ref<str> needs Alloc { k.it() }
+fn ca<T: Gives>(k: T) -> Ref<str> needs Alloc { k.it() }
+fn cb(k: Cells<str>) -> Ref<str> needs Alloc { k.at(0) }
+fn cc(k: Slots<Ref<str>>) -> Ref<str> needs Alloc { for (_, x) in k.iter() { return x }; Ref.new("") }
+fn cd(k: K?) -> Ref<str> needs Alloc { if k is Some(x) { x.r } else { Ref.new("") } }
+fn w1(k: K) needs Alloc { provide Alloc = Heap {}; let s = c1(k); s.set(made("t", 7)) }
+fn w2(k: K) needs Alloc { provide Alloc = Heap {}; let s = c2(k); s.set(made("t", 7)) }
+fn w3(k: V) needs Alloc { provide Alloc = Heap {}; let s = c3(k); s.set(made("t", 7)) }
+fn w4(k: [K]) needs Alloc { provide Alloc = Heap {}; let s = c4(k); s.set(made("t", 7)) }
+fn w5(k: [view K]) needs Alloc { provide Alloc = Heap {}; let s = c5(k); s.set(made("t", 7)) }
+fn w6(k: Vec<K>) needs Alloc { provide Alloc = Heap {}; let s = c6(k); s.set(made("t", 7)) }
+fn w7(k: Ref<str>) needs Alloc { provide Alloc = Heap {}; let s = c7(k); s.set(made("t", 7)) }
+fn w8(k: Calls) needs Alloc { provide Alloc = Heap {}; let s = c8(k); s.set(made("t", 7)) }
+fn w9(k: any Gives) needs Alloc { provide Alloc = Heap {}; let s = c9(k); s.set(made("t", 7)) }
+fn wa(k: K) needs Alloc { provide Alloc = Heap {}; let s = ca(k); s.set(made("t", 7)) }
+fn wb(k: Cells<str>) needs Alloc { provide Alloc = Heap {}; let s = cb(k); s.set(made("t", 7)) }
+fn wc(k: Slots<Ref<str>>) needs Alloc { provide Alloc = Heap {}; let s = cc(k); s.set(made("t", 7)) }
+fn wd(k: K?) needs Alloc { provide Alloc = Heap {}; let s = cd(k); s.set(made("t", 7)) }
+fn we<T: Gives>(k: T) needs Alloc { provide Alloc = Heap {}; let s = ca(k); s.set(made("t", 7)) }
+fn main() {}

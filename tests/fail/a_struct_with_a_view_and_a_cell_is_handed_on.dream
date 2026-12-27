@@ -1,0 +1,33 @@
+use std.alloc.Heap
+use std.refs.Ref
+struct S { name: str, all: Ref<str> }
+service Lender { fn text() -> str from self }
+struct Holds { name: str }
+impl Lender for Holds { fn text(self) -> str { self.name } }
+fn made(t: str, n: u64) -> str needs Alloc { "<{t} {n}>" }
+fn put(s: S) needs Alloc { s.all.set(made("t", 7)) }
+fn cell(all: Ref<str>) needs Alloc { all.set(made("t", 7)) }
+fn a() needs Alloc, Out {
+    provide Alloc = Heap {}
+    let outer = Ref.new("")
+    let own = made("a name", 0).to_string()
+    {
+        provide Lender = Holds { name: own }
+        let s = S { name: Lender.text(), all: outer }
+        put(s)
+    }
+    Out.println(outer.get())
+}
+fn b() needs Alloc, Out {
+    let own = made("a name", 0).to_string()
+    let s = S { name: own, all: Ref.new("") }
+    put(s)
+    Out.println(s.all.get())
+}
+fn c() needs Alloc {
+    let own = made("a name", 0).to_string()
+    let r = Ref.new("")
+    let f = || r.set(own)
+    f()
+}
+fn main() needs Out { provide Alloc = Heap {}; a(); b() }

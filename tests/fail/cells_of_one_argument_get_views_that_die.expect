@@ -112,6 +112,7 @@ error[E0520]: this puts a view into `t` in a cell behind a `Ref<Shelf>`, and bot
 82 |     let f = || link([x, far])
    |                ^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `t` as a parameter
 
 error[E0520]: this puts a view into `r.nums` in a cell behind a `Ref<Shelf>`, and both may not live equally long
   --> tests/fail/cells_of_one_argument_get_views_that_die.dream:91:5

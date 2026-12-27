@@ -1,0 +1,47 @@
+use std.alloc.Heap
+use std.refs.{Cells, Ref}
+
+struct Known { t: String }
+struct Shown { of: view Known, all: Ref<str> }
+service Lender { fn known() -> view Known from self; fn cell(t: String) -> Ref<str> needs Alloc }
+struct Holds { known: view Known }
+impl Lender for Holds {
+    fn known(self) -> view Known { self.known }
+    fn cell(self, t: String) -> Ref<str> needs Alloc { Ref.new("") }
+}
+
+fn made(t: str, n: u64) -> str needs Alloc { "<{t} {n}>" }
+fn of_text(t: String) -> Ref<str> needs Alloc { Ref.new("") }
+fn of_list(l: [String]) -> Cells<str> needs Alloc { Cells.new(l.len, "") }
+fn of_view(k: view Known) -> Vec<Ref<str>> needs Alloc { [Ref.new("")] }
+fn beside(k: view Known) -> Shown needs Alloc { Shown { of: k, all: Ref.new("") } }
+fn renewed(mut c: Ref<str>, t: String) needs Alloc { c = Ref.new("") }
+
+fn inside(t: String, l: [String], k: Known) needs Alloc, Lender, Out {
+    provide Alloc = Heap {}
+    let a = of_text(t)
+    a.set(made("a", 1))
+    let b = of_list(l)
+    b.at(1).set(made("b", 2))
+    let c = of_view(k)
+    c[0].set(made("c", 3))
+    let d = beside(k)
+    d.all.set(made("d", 4))
+    var e = a
+    renewed(mut e, t)
+    e.set(made("e", 5))
+    let f = beside(Lender.known())
+    f.all.set(made("f", 6))
+    let g = Lender.cell(t)
+    g.set(made("g", 7))
+    Out.println("{a.get()} {b.at(1).get()} {c[0].get()} {d.all.get()} {d.of.t} {e.get()} {f.all.get()} {g.get()}")
+}
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    let t = made("t", 0).to_string()
+    let l = [t.clone(), t.clone()]
+    let k = Known { t: "known {l.len}" }
+    provide Lender = Holds { known: k }
+    inside(t, l, k)
+}

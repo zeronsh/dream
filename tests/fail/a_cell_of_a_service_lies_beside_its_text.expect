@@ -7,6 +7,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`,
 15 |     work(s)
    |     ^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a `Beside` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs
    = where the cell comes from is not known here: put this into it in a function that takes the cell as a parameter and is called by its name, and what a service hands out in a method of that service
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`, and both may not live equally long
@@ -18,6 +19,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`,
 21 |     work(s)
    |     ^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a `Beside` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a service in a cell behind a `Texts`, and both may not live equally long
@@ -26,6 +28,7 @@ error[E0520]: this puts memory of a service in a cell behind a `Texts`, and both
 25 |     put(s)
    |     ^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a `Texts` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs
    = what a service lends ends with its handler: hand it to a function that takes it as a parameter and makes the cell
 
 error[E0520]: this puts memory of a service in a cell behind a `Ref<str>`, and both may not live equally long

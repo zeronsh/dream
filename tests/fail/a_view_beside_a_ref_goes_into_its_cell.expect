@@ -26,6 +26,7 @@ error[E0520]: this puts a view into `a` in a cell behind a `Beside`, and both ma
 36 |     put(Beside { x, t })
    |     ^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a `Beside` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs
    = a cell may hold a view of what was there before it: make the cell too in a function that takes `a` as a parameter
 
 error[E0520]: this puts a view into `a` in a cell behind a `Beside`, and both may not live equally long
@@ -34,6 +35,7 @@ error[E0520]: this puts a view into `a` in a cell behind a `Beside`, and both ma
 38 |     put(s)
    |     ^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a `Beside` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs
    = a cell may hold a view of what was there before it: make the cell too in a function that takes `a` as a parameter
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`, and both may not live equally long
@@ -45,6 +47,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`,
 43 |     put(Beside { x, t })
    |     ^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a `Beside` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `(Ref<Shelf>, [usize])`, and both may not live equally long
@@ -67,6 +70,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`,
 45 |     through(Beside { x, t })
    |     ^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a `Beside` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Outer`, and both may not live equally long
@@ -100,6 +104,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`,
 48 |     a_part(Beside { x, t })
    |     ^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a `Beside` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Maybe`, and both may not live equally long
@@ -111,6 +116,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `Maybe`, 
 49 |     if_any(Maybe { x, t: Some(t) })
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a `Maybe` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Rows`, and both may not live equally long
@@ -122,6 +128,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `Rows`, a
 50 |     a_row(Rows { x, all: [t].to_vec() })
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a `Rows` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`, and both may not live equally long
@@ -133,6 +140,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`,
 51 |     a_list([Beside { x, t }])
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a `Beside` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`, and both may not live equally long
@@ -144,6 +152,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`,
 52 |     behind(Beside { x, t })
    |     ^^^^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a `Beside` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`, and both may not live equally long
@@ -155,6 +164,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`,
 53 |     Beside { x, t }.go()
    |     ^^^^^^^^^^^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a `Beside` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`, and both may not live equally long
@@ -166,6 +176,7 @@ error[E0520]: this puts memory of a `provide` block in a cell behind a `Beside`,
 55 |     s.change()
    |     ^^^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a `Beside` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs
    = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
 
 17 errors; `dream explain E0505` tells more
