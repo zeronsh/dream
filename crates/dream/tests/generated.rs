@@ -205,3 +205,19 @@ fn a_whole_and_its_part_in_one_call_are_one_variable() {
     let seed = seed_of_this_commit();
     agrees("whole_and_part", seed, &[]);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn no_block_is_read_or_given_back_after_it_was_given_back() {
+    let seed = seed_of_this_commit();
+    let programs = number("DREAM_FUZZ", 400);
+    let folder = std::env::temp_dir().join(format!("dream-given-back-{}", std::process::id()));
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/given_back.py")).arg(env!("CARGO_BIN_EXE_dream")).args(["1000000", &seed.to_string()]);
+    python.env("DREAM_FUZZ_KEEP", &folder).env("PROGRAMS", programs.to_string()).env("CHAINS", "0.25");
+    let done = run(python, &format!("a program uses what it gave back, again with DREAM_FUZZ_FROM={seed}"));
+    let said = String::from_utf8(done.stdout).unwrap();
+    let right = said.split_once("'right': ").and_then(|(_, n)| n.split([',', '}']).next()?.parse::<usize>().ok()).unwrap_or(0);
+    assert!(right * 2 > programs, "seed {seed}: too few of {programs} programs ran: {said}");
+    std::fs::remove_dir_all(folder).unwrap();
+}

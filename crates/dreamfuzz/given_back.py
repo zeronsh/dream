@@ -14,7 +14,9 @@ import since
 
 ROOT = since.ROOT
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or ROOT / "target/given_back")
+KNOWN = {"A": 'Out.println("A")', "165": 'Out.println("{p.load()}")', "panic: twice": "Alloc.free(p, 24, 8)"}
 MODES = ["--debug", "-O"]
+PROGRAMS = int(os.environ.get("PROGRAMS") or sys.maxsize)
 WAYS = float(os.environ.get("WAYS") or 0.5)
 WITHOUT = os.environ.get("WITHOUT")
 CHAINS = float(os.environ.get("CHAINS") or 0)
@@ -800,9 +802,16 @@ def main():
                 return "GIVEN BACK TWICE" if b"panic: twice" in first[2] else "READS WHAT WAS GIVEN BACK", ways
             return ("right", None) if same else ("DIFFERS", ways)
 
+        for told, again in KNOWN.items():
+            known = home / "known.dream"
+            known.write_text(f"@trusted\nfn main() needs Out {{\n    provide Alloc = Heap {{}}\n    let p = Alloc.alloc(24, 8)\n    p.store(65)\n    Alloc.free(p, 24, 8)\n    {again}\n}}\n")
+            done = subprocess.run([filling, "run", "--release", "--no-cache", "--accept-assume", str(known)], env={**os.environ, "DREAM_WAITS_FOR_STD": "1"}, capture_output=True, text=True)
+            if told not in done.stdout + done.stderr:
+                sys.exit(f"a compiler that fills says nothing of {told} for\n{known.read_text()}{done.stdout}{done.stderr}")
+
         def work(k):
             n = k
-            while time.time() < ends:
+            while time.time() < ends and n < PROGRAMS:
                 path = home / f"p{k}.dream"
                 text = program_of(seed, n)
                 if WITHOUT and re.search(WITHOUT, text[text.index("var total = 0usize" if "var total = 0usize" in text else "    k\n}\n"):]):
