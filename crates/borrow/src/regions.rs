@@ -26,6 +26,7 @@ pub struct Noticed {
     pub undisturbed: Undisturbed,
     pub copied_before: BitSet,
     pub parts_that_stay: BitSet,
+    pub only_lent: BitSet,
 }
 
 impl Noticed {
@@ -33,7 +34,7 @@ impl Noticed {
         let copied_before = std::mem::take(&mut out.copied_before);
         match out.diags.iter().any(|d| d.is_error() && d.code != "E0519") {
             true => Noticed { copied_before, ..Noticed::default() },
-            false => Noticed { undisturbed: std::mem::take(&mut out.undisturbed), copied_before, parts_that_stay: std::mem::take(&mut out.parts) },
+            false => Noticed { undisturbed: std::mem::take(&mut out.undisturbed), copied_before, parts_that_stay: std::mem::take(&mut out.parts), only_lent: std::mem::take(&mut out.only_lent) },
         }
     }
 }

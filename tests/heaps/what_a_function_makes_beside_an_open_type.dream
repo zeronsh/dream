@@ -1,0 +1,126 @@
+use std.alloc.Heap
+
+trait Takes { fn take(mut self, s: str) }
+struct Page { seen: usize }
+impl Takes for Page { fn take(mut self, s: str) { self.seen += s.len } }
+
+fn text(n: u32) -> String
+    needs Alloc
+{
+    "a text with {n} in it"
+}
+
+fn tells<D: Takes>(x: str, mut to: D) -> String
+    needs Alloc
+{
+    to.take(x);
+    "told {x.len}"
+}
+
+fn plain(x: str, mut to: Page) -> String
+    needs Alloc
+{
+    to.take(x);
+    "told {x.len}"
+}
+
+fn half<D: Takes>(x: str, mut to: D) -> usize
+    needs Alloc
+{
+    to.take(x);
+    3
+}
+
+fn a<D: Takes>(mut to: D, n: u32)
+    needs Alloc
+{
+    to.take(tells("k", mut to))
+}
+
+fn b<D: Takes>(mut to: D, n: u32)
+    needs Alloc
+{
+    let s = tells("k", mut to);
+    to.take(s)
+}
+
+fn c<D: Takes>(mut to: D, n: u32)
+    needs Alloc
+{
+    to.take(tells(text(n), mut to))
+}
+
+fn d(mut to: Page, n: u32)
+    needs Alloc
+{
+    to.take(tells(text(n), mut to))
+}
+
+fn e(mut to: Page, n: u32)
+    needs Alloc
+{
+    to.take(plain(text(n), mut to))
+}
+
+fn both<S, D: Takes>(x: S, y: str, mut to: D) { to.take(y) }
+
+fn f(mut to: Page, n: u32)
+    needs Alloc
+{
+    both(["k {n}", "l"], "x", mut to)
+}
+
+fn g<D: Takes>(mut to: D, n: u32)
+    needs Alloc
+{
+    both(["k {n}", "l"], "x", mut to)
+}
+
+test "a" {
+    provide Alloc = Heap {}
+    var p = Page { seen: 0 }
+    a(mut p, 7)
+    expect p.seen > 0
+}
+
+test "b" {
+    provide Alloc = Heap {}
+    var p = Page { seen: 0 }
+    b(mut p, 7)
+    expect p.seen > 0
+}
+
+test "c" {
+    provide Alloc = Heap {}
+    var p = Page { seen: 0 }
+    c(mut p, 7)
+    expect p.seen > 0
+}
+
+test "d" {
+    provide Alloc = Heap {}
+    var p = Page { seen: 0 }
+    d(mut p, 7)
+    expect p.seen > 0
+}
+
+test "e" {
+    provide Alloc = Heap {}
+    var p = Page { seen: 0 }
+    e(mut p, 7)
+    expect p.seen > 0
+}
+
+test "f" {
+    provide Alloc = Heap {}
+    var p = Page { seen: 0 }
+    f(mut p, 7)
+    expect p.seen > 0
+}
+
+test "g" {
+    provide Alloc = Heap {}
+    var p = Page { seen: 0 }
+    g(mut p, 7)
+    expect p.seen > 0
+}

@@ -1,6 +1,7 @@
 use crate::check::{Checker, Operand};
 use crate::path::Path;
 use crate::props::{CHANNELS, CONFINED, EXCLUSIVE, HOLDS_RUNS, ITERATOR, MAY_BE_TASKS, REFS, SHARED, TASKS, TASKS_BEHIND, V0, V1, is_scalar};
+use crate::sets::Set;
 use crate::token::{Death, NOWHERE, Token};
 use dream_base::BitSet;
 use dream_thir::*;
@@ -31,6 +32,36 @@ impl Parts {
     }
 }
 
+#[derive(Default)]
+pub struct Lent {
+    taken: u64,
+    lent: BitSet,
+    kept: BitSet,
+}
+impl Lent {
+    pub fn begin(&mut self) -> u64 {
+        std::mem::take(&mut self.taken)
+    }
+    pub fn end(&mut self, around: u64) {
+        self.taken = around;
+    }
+    #[inline]
+    pub fn takes(&mut self, param: usize, held: Set) {
+        if !held.is_empty() {
+            self.taken |= 1u64.checked_shl(param as u32).unwrap_or(0);
+        }
+    }
+    #[inline]
+    pub fn takes_all(&mut self) {
+        self.taken = !0;
+    }
+    pub fn only_lent(&mut self) -> BitSet {
+        let mut lent = std::mem::take(&mut self.lent);
+        lent.subtract(&self.kept);
+        lent
+    }
+}
+
 pub fn part_of(b: &Body, mut e: ExprId) -> ExprId {
     loop {
         match b.exprs[e].kind {
@@ -42,6 +73,21 @@ pub fn part_of(b: &Body, mut e: ExprId) -> ExprId {
 }
 
 impl Checker<'_> {
+    pub fn note_what_is_only_lent(&mut self, call: ExprId, list: &[Arg], first: usize) {
+        let ExprKind::Call { fails, jumps, .. } = self.b.exprs[call].kind else { return };
+        let runs_on = jumps || (self.props(self.ty(call)) | self.props(fails)) & RUNS_ON != 0;
+        for (i, a) in list.iter().enumerate() {
+            if a.mode != Mode::Read || self.is_place(a.value) {
+                continue;
+            }
+            let op = self.pending[first + i];
+            if self.reach && op.poison == 0 && !runs_on && i < 64 && self.lent.taken >> i & 1 == 0 {
+                self.lent.lent.insert(a.value.0 as usize);
+            } else {
+                self.lent.kept.insert(a.value.0 as usize);
+            }
+        }
+    }
     pub fn asks_for_a_part(&mut self, e: ExprId) {
         let call = part_of(self.b, e);
         if call.is_some() && !is_scalar(self.ty(call)) && self.is_copy(self.ty(call)) {

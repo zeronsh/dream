@@ -302,6 +302,7 @@ impl<'a> Checker<'a> {
             self.acts += 1;
             list.iter().filter(|a| a.mode == Mode::Read).for_each(|a| self.copy_without_origin(a.value));
         }
+        let of_the_call_around = self.lent.begin();
         let mut thrown = Val::NONE;
         let mut named_ones: Vec<(usize, ExprId, Callback)> = vec![];
         for (i, a) in list.iter().enumerate() {
@@ -433,6 +434,7 @@ impl<'a> Checker<'a> {
         let mut out = self.finish_call(e, callee, &contract, sig, targs, first, thrown, (homes, shared));
         if let Some(places) = self.known_places_behind(e, callee, sig, out.0) {
             out.0 = Val { top: places, ..out.0 };
+            self.lent.takes_all();
         }
         self.note_whether_lent(e, callee, sig, list, first);
         let span = self.span(e);
@@ -441,6 +443,8 @@ impl<'a> Checker<'a> {
             self.give_to_services(callee, sig, targs, first, self.span(e));
         }
         self.callee = DefId::NONE;
+        self.note_what_is_only_lent(e, list, first);
+        self.lent.end(of_the_call_around);
         self.parts_of_a_call(e, parts, first);
         self.watch_what_a_part_is_of(e, first);
         self.pending.truncate(base);
@@ -1017,6 +1021,7 @@ impl<'a> Checker<'a> {
             let s = self.slot(&op, slot, cx.wraps.checked_shr(i as u32).is_some_and(|w| w & 1 != 0), cx.exclusive);
             let s = if into == OWNED && slot != OWNED { self.without_who_owns_nothing(s) } else { s };
             let s = self.only_what_may_be_seen(&op, (s, slot), seen);
+            self.lent.takes(i, s);
             out = self.union(out, s);
         }
         if from & ALLOC != 0 {

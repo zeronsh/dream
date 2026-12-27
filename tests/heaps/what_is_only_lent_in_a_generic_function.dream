@@ -1,0 +1,114 @@
+use std.alloc.Heap
+
+trait Takes { fn take(mut self, text: str) }
+struct Page { seen: usize = 0 }
+impl Takes for Page { fn take(mut self, text: str) { self.seen += text.len } }
+trait Shown { fn show<D: Takes>(self, mut to: D) }
+impl Shown for str { fn show<D: Takes>(self, mut to: D) { to.take(self) } }
+
+impl<T: Shown> Shown for [T] {
+    fn show<D: Takes>(self, mut to: D) { for x in self { x.show(mut to) } }
+}
+
+impl Shown for String { fn show<D: Takes>(self, mut to: D) { to.take(self) } }
+
+fn draw<D: Takes>(mut to: D, n: u32)
+    needs Alloc
+{
+    "number {n}".show(mut to)
+}
+
+fn plain(mut to: Page, n: u32)
+    needs Alloc
+{
+    "number {n}".show(mut to)
+}
+
+fn named<D: Takes>(mut to: D, n: u32)
+    needs Alloc
+{
+    let t: String = "number {n}";
+    t[..].show(mut to)
+}
+
+fn put<D: Takes>(x: str, mut to: D) { to.take(x) }
+
+fn free<D: Takes>(mut to: D, n: u32)
+    needs Alloc
+{
+    put("number {n}", mut to)
+}
+
+fn list(n: u32) -> Vec<String>
+    needs Alloc
+{
+    ["a {n}", "b {n}"]
+}
+
+fn lists<D: Takes>(mut to: D, n: u32)
+    needs Alloc
+{
+    list(n).show(mut to)
+}
+
+fn either<D: Takes>(mut to: D, n: u32)
+    needs Alloc
+{
+    put(if n > 3 { "x {n}" } else { "y {n}" }, mut to)
+}
+
+fn first<D: Takes>(x: str, mut to: D) -> str { to.take(x); x }
+
+fn gives<D: Takes>(mut to: D, n: u32) -> usize
+    needs Alloc
+{
+    first("number {n}", mut to).len
+}
+
+test "in a generic function" {
+    provide Alloc = Heap {}
+    var p = Page {}
+    draw(mut p, 7)
+    expect p.seen == 8
+}
+
+test "in one that is not generic" {
+    provide Alloc = Heap {}
+    var p = Page {}
+    plain(mut p, 7)
+    expect p.seen == 8
+}
+
+test "with a name for the text" {
+    provide Alloc = Heap {}
+    var p = Page {}
+    named(mut p, 7)
+    expect p.seen == 8
+}
+
+test "a function" {
+    provide Alloc = Heap {}
+    var p = Page {}
+    free(mut p, 7)
+    expect p.seen == 8
+}
+
+test "a list" {
+    provide Alloc = Heap {}
+    var p = Page {}
+    lists(mut p, 7)
+    expect p.seen == 6
+}
+
+test "either" {
+    provide Alloc = Heap {}
+    var p = Page {}
+    either(mut p, 7)
+    expect p.seen == 3
+}
+
+test "gives" {
+    provide Alloc = Heap {}
+    var p = Page {}
+    expect gives(mut p, 7) == 8
+}

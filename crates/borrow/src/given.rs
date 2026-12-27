@@ -119,6 +119,7 @@ impl<'a> Checker<'a> {
         if self.keeps_nothing_given(service) {
             return self.give(service, Val::NONE, allocates, span);
         }
+        self.lent.takes_all();
         let (mut all, mut home) = (Set::EMPTY, Set::EMPTY);
         for i in first..self.pending.len() {
             if sig.is_some_and(|sig| self.hands_nothing_over(sig, i - first, targs)) {

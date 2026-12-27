@@ -46,6 +46,7 @@ impl<'a> Checker<'a> {
         if !self.reach || v.is_none() || op.poison != 0 {
             return true;
         }
+        self.lent.takes_all();
         self.shown.fills_cells = true;
         self.shown.links = true;
         self.note_put_into_a_cell(op, v);

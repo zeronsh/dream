@@ -71,6 +71,7 @@ impl<'a> Checker<'a> {
         if places.is_empty() {
             return;
         }
+        self.lent.takes_all();
         if moves_its_own {
             let sets = &mut self.s.sets;
             let lent = sets.get(places).to_vec();

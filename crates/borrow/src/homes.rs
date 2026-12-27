@@ -241,16 +241,39 @@ impl<'a> Checker<'a> {
         }
         homes
     }
-    fn homes_of_operands(&mut self, list: &[Arg], first: usize, runs: u32) -> Set {
+    fn homes_of_operands(&mut self, sig: Option<&FnSig>, list: &[Arg], first: usize, runs: u32) -> Set {
         let mut homes = Set::EMPTY;
         for (i, a) in list.iter().enumerate() {
             let Some(op) = self.pending.get(first + i).copied() else { continue };
             let home = self.home_of(&op);
-            if !home.is_empty() && !self.is_callback_operand(&op) && (self.hands_on(op.ty, a.mode) || self.runs_of(op.ty) & runs != 0) {
+            if !home.is_empty() && !self.is_callback_operand(&op) && (self.hands_on(op.ty, a.mode) || self.runs_of(op.ty) & runs != 0) && !self.gives_nothing_by_its_bounds(sig, i) {
                 homes = self.union(homes, home);
             }
         }
         homes
+    }
+    fn gives_nothing_by_its_bounds(&mut self, sig: Option<&FnSig>, at: usize) -> bool {
+        let Some((sig, q)) = sig.filter(|s| s.generator.is_none()).and_then(|s| Some((s, s.params.get(at)?))) else { return false };
+        let TyKind::Param(own, _) = q.ty.kind() else { return false };
+        let names_it = |t: Ty| t.any(&mut |t| matches!(t.kind(), TyKind::Param(i, _) if i == own));
+        let around = std::iter::once(sig.ret).chain(sig.fails.iter().chain(&sig.needs).copied()).chain(sig.params.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, q)| q.ty));
+        if q.mode != Mode::Mut || !matches!(sig.generics.params.get(own as usize).map(|q| q.kind), Some(GenericKind::Type)) || around.into_iter().any(names_it) {
+            return false;
+        }
+        let p = self.p;
+        sig.generics.bounds.iter().filter(|b| names_it(b.ty) || b.trait_.args.iter().any(|t| names_it(*t))).all(|b| {
+            b.ty == q.ty
+                && dream_sema::resolve::with_supers(p, b.ty, b.trait_).into_iter().all(|t| {
+                    let Some(of) = p.traits.get(&t.def).filter(|of| of.assoc.is_empty()) else { return false };
+                    let args: Vec<Ty> = std::iter::once(b.ty).chain(t.args.iter().copied()).collect();
+                    of.methods.iter().all(|(_, m)| p.fns.get(m).is_some_and(|m| self.hands_out_nothing_that_grows(m, &args)))
+                })
+        })
+    }
+    fn hands_out_nothing_that_grows(&mut self, m: &FnSig, args: &[Ty]) -> bool {
+        const OPEN: u32 = props::GROWS | props::GENERIC | props::SHARED | props::REFS | props::CHANNELS | props::HOLDS_RUNS | props::RAW;
+        let given = m.params.iter().skip(m.has_self as usize).filter(|q| q.mode == Mode::Mut || flow::callback_type(q.ty, &m.generics).is_some()).map(|q| q.ty);
+        m.generator.is_none() && given.chain([m.ret]).chain(m.fails.iter().copied()).all(|t| self.props(t.subst(args)) & OPEN == 0 && !flow::holds_a_callback(self.p, t))
     }
     fn hands_on(&mut self, t: Ty, mode: Mode) -> bool {
         if mode == Mode::Read { self.shares_grown(t) } else { self.grows(t, mode) }
@@ -273,7 +296,7 @@ impl<'a> Checker<'a> {
         self.union(given, services)
     }
     pub fn homes_of_arguments(&mut self, callee: Callee, sig: Option<&FnSig>, list: &[Arg], first: usize, wide: bool) -> Set {
-        let mut homes = self.homes_of_operands(list, first, if wide { props::HOLDS_RUNS } else { props::GIVES_GROWN });
+        let mut homes = self.homes_of_operands(sig, list, first, if wide { props::HOLDS_RUNS } else { props::GIVES_GROWN });
         if self.hands_alloc(callee, sig) {
             let here = self.alloc_region();
             homes = self.union(homes, here);

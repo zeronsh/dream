@@ -121,11 +121,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.loosen(until, Action::Dispose(Bind { place, lay: l }));
             return place;
         }
-        if dst.is_none() && let Some(until) = self.frames[self.fr].info.loose.get(&e).copied() && self.lasts_less(until) && self.gives_back_what(self.frames[self.fr].info.fresh.contains(e.0 as usize)) {
+        if (dst.is_none() || matches!(l.ty.kind(), TyKind::Str)) && let Some(until) = self.frames[self.fr].info.loose.get(&e).copied() && self.lasts_less(until) && self.gives_back_what(self.frames[self.fr].info.fresh.contains(e.0 as usize)) {
             self.note_owned_text(e);
             let place = Place::Val(self.read(r, l));
             self.loosen(until, Action::GiveBack(Bind { place, lay: l }));
-            return place;
+            return dst.map_or(place, |d| {
+                self.put(d, place, l);
+                Place::Mem(d)
+            });
         }
         self.tell_kept_temporary(e, l);
         match dst {

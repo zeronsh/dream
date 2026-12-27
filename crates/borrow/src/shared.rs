@@ -282,6 +282,7 @@ impl<'a> Checker<'a> {
         if !self.reach || v.is_none() || op.poison != 0 {
             return;
         }
+        self.lent.takes_all();
         self.shown.fills_cells = true;
         self.note_put_into_a_cell(&op, v);
         if self.props(op.ty) & props::REFS != 0 && !self.link(&op, v, span) || self.props(op.ty) & props::CHANNELS == 0 {
@@ -563,6 +564,7 @@ impl<'a> Checker<'a> {
     }
     fn put_behind_a_generic(&mut self, op: &Operand, v: Val, span: Span) {
         let known = self.diags.len();
+        self.lent.takes_all();
         self.shown.fills_cells = true;
         self.note_put_into_a_cell(op, v);
         let v = Val { deep: v.all(&mut self.s.sets), ..Val::NONE };
@@ -574,6 +576,7 @@ impl<'a> Checker<'a> {
     }
     pub fn puts_in(&mut self, op: &Operand, v: Val, span: Span) -> bool {
         let known = self.diags.len();
+        self.lent.takes_all();
         self.shown.fills_cells = true;
         self.note_put_into_a_cell(op, v);
         if self.props(op.ty) & (props::REFS | props::GENERIC) != 0 && !self.link(op, v, span) {
@@ -590,6 +593,7 @@ impl<'a> Checker<'a> {
         if !self.reach || v.is_none() || op.poison != 0 || self.diags.iter().any(|d| d.span == span) {
             return;
         }
+        self.lent.takes_all();
         self.shown.fills_cells = true;
         self.note_put_into_a_cell(&op, v);
         let mut found = Reached::default();

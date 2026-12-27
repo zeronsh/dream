@@ -1,8 +1,10 @@
 use crate::cx::LangIds;
 use dream_base::{BitSet, FxHashMap, FxHashSet};
+use dream_borrow::Noticed;
 use dream_obj::Target;
 pub use dream_thir::order::{children, stmt_children};
 use dream_thir::*;
+use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum EnvSource {
@@ -71,6 +73,7 @@ pub struct Info {
     pub raw: Option<crate::raw::Raw>,
     pub lasting: BitSet,
     pub asked: Vec<DefId>,
+    pub only_lent: Option<BitSet>,
     pub face: Face,
 }
 
@@ -284,6 +287,8 @@ struct Scan<'a> {
     is_last: bool,
     held: Vec<(ExprId, Held)>,
     within: Vec<(ClosureId, usize, EnvSource)>,
+    noticed: &'a dyn Fn() -> Arc<Noticed>,
+    has_alloc: bool,
     info: Info,
 }
 
@@ -303,12 +308,13 @@ pub fn is_by_hand(b: &Body) -> bool {
     b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_))) || disposes(b)
 }
 
-pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate::hands::Hands, lang: &LangIds, target: Target, card: bool, d: DefId) -> Info {
+pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate::hands::Hands, noticed: &dyn Fn() -> Arc<Noticed>, lang: &LangIds, target: Target, card: bool, d: DefId) -> Info {
     let Some(b) = bodies.body(d) else { return Info::default() };
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
     let facts = if b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. })) { bodies.facts(d) } else { &[] };
-    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], within: vec![], info: Info { closure_env: vec![vec![]; b.closures.len()], closure_alloc: vec![None; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
+    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], within: vec![], noticed, has_alloc: false, info: Info { closure_env: vec![vec![]; b.closures.len()], closure_alloc: vec![None; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
+    s.has_alloc = needs.iter().chain(b.closures.raw.iter().flat_map(|c| &c.needs)).any(|n| s.is_alloc(*n)) || b.stmts.raw.iter().any(|x| matches!(x.kind, StmtKind::Provide { .. })) || !s.provides.is_empty();
     s.settle(b);
     if b.value.0.is_some() {
         s.from_here(b.value.0, false);
@@ -625,6 +631,30 @@ impl Scan<'_> {
                 _ if only_shows(b, a) => self.loosen(a.value, until),
                 _ => self.loosen_below(a.value, until),
             }
+        }
+    }
+    fn is_only_lent(&mut self, callee: Callee, a: &Arg) -> bool {
+        if a.mode != Mode::Read || !self.has_alloc || !matches!(callee, Callee::Fn { .. } | Callee::Trait { .. }) || !self.is_made_here(a.value) {
+            return false;
+        }
+        let noticed = self.noticed;
+        self.info.only_lent.get_or_insert_with(|| noticed().only_lent.clone()).contains(a.value.0 as usize)
+    }
+    fn is_made_here(&self, mut x: ExprId) -> bool {
+        while let ExprKind::Coerce(c, y) = self.b.exprs[x].kind
+            && !matches!(c, Coercion::Closure | Coercion::Boxed)
+        {
+            x = y;
+        }
+        let e = &self.b.exprs[x];
+        let has_memory = || matches!(e.ty.kind(), TyKind::View(_)) || self.is_buffer(e.ty) || !self.gives_text(e.ty) && !self.lends_nothing(e.ty, false);
+        match e.kind {
+            ExprKind::Slice { base, .. } | ExprKind::Field(base, _) | ExprKind::Index(base, _) => self.is_made_here(base),
+            ExprKind::Interp { scratch, .. } => !scratch,
+            ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block { .. } => self.ends_of(x).iter().any(|x| self.is_made_here(*x)),
+            ExprKind::Call { callee, args, fails, .. } if self.gives_text(e.ty) => self.passes_on(callee, &self.b.args[args], fails) && self.b.args[args].iter().any(|a| self.is_made_here(a.value)),
+            ExprKind::Call { .. } | ExprKind::VecLit(_) | ExprKind::VecRepeat(..) | ExprKind::Adt { .. } | ExprKind::Tuple(_) | ExprKind::Array(_) => has_memory(),
+            _ => (matches!(e.kind, ExprKind::Coerce(Coercion::Boxed, _)) || self.makes_an_owned_closure(x) || self.is_what_a_call_gave(x)) && has_memory(),
         }
     }
     fn lends_others(&self, callee: Callee, args: &[Arg], fails: Ty) -> u32 {
@@ -1206,7 +1236,11 @@ impl Scan<'_> {
                     }
                 } else {
                     let apart = self.lends_others(callee, args, fails);
-                    args.iter().enumerate().filter(|(i, a)| only_shows(self.b, a) && *i < 32 && apart >> i & 1 != 0).for_each(|(_, a)| self.loosen(a.value, Until::After(e)));
+                    for (i, a) in args.iter().enumerate().filter(|(_, a)| only_shows(self.b, a)) {
+                        if i < 32 && apart >> i & 1 != 0 || self.is_only_lent(callee, a) {
+                            self.loosen(a.value, Until::After(e));
+                        }
+                    }
                 }
                 if let Callee::Value(f) = callee
                     && !matches!(b.exprs[f].ty.erase_views().kind(), TyKind::Fn(f) if f.kind == FnKind::Once)
