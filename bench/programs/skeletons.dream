@@ -27,6 +27,7 @@ struct Vertex {
     normal: [f32; 3]
     weights: [f32; 4]
     joints: [u32; 4]
+    invariant forall k in 0..4: joints[k] < JOINTS as u32
 }
 
 struct Skinned {
