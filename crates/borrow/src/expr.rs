@@ -484,6 +484,7 @@ impl<'a> Checker<'a> {
             Coercion::Closure => {
                 self.keeps_alloc = self.closure_in(a).map(|(c, _)| c);
                 let v = if self.runs_once(self.ty(a)) { self.callee_value(a) } else { self.expr(a) };
+                let v = Val { home: self.with_what_closures_hold(v.home, self.ty(a)), ..v };
                 if let TyKind::Fn(ft) = self.ty(e).kind() {
                     self.check_reuse(a, ft.kind);
                     self.check_owned_origins(a, ft);
@@ -496,6 +497,7 @@ impl<'a> Checker<'a> {
             }
             Coercion::Boxed => {
                 let v = self.expr(a);
+                let v = Val { home: self.with_what_closures_hold(v.home, self.ty(a)), ..v };
                 self.check_hides_nothing_shared(self.ty(a), self.ty(e), self.span(a));
                 if self.reach && self.is_linear(self.ty(a)) {
                     self.report_hidden(a);

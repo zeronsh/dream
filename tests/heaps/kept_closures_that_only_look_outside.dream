@@ -1,0 +1,95 @@
+use std.alloc.{Heap, Arena}
+
+struct Two { a: Vec<u8>, n: usize }
+
+fn big(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = [];
+    for i in 0..n { v.push(i as u8) };
+    v
+}
+
+fn look(l: [u8]) -> usize { l.len + l[5] as usize }
+
+fn drops(move f: move fn() -> usize) -> usize
+    needs Alloc
+{
+    f()
+}
+
+fn lists(move f: Vec<move fn() -> usize>) -> usize
+    needs Alloc
+{
+    f[0]()
+}
+
+fn same<T>(move x: T) -> T { x }
+
+fn a(x: [u8]) -> usize
+    needs Alloc
+{
+    provide Alloc = Heap {};
+    drops(move || look(x))
+}
+
+fn b(x: Vec<u8>) -> usize
+    needs Alloc
+{
+    provide Alloc = Heap {};
+    let y = x[..];
+    let f = same(move || look(y));
+    drops(move f)
+}
+
+fn c(n: usize) -> usize
+    needs Alloc
+{
+    provide Alloc = Heap {};
+    drops(move || n)
+}
+
+fn d(n: usize) -> usize
+    needs Alloc
+{
+    provide Alloc = Heap {};
+    let x = big(n);
+    drops(same(move || look(x)))
+}
+
+fn e(t: Two) -> usize
+    needs Alloc
+{
+    provide Alloc = Heap {};
+    let y = t.a[1..];
+    lists([move || look(y)])
+}
+
+fn f(n: usize) -> usize
+    needs Alloc
+{
+    let x = big(n);
+    let y = x[..];
+    provide Alloc = Heap {};
+    let z = big(n);
+    let g = move || look(y) + look(z);
+    drops(move g)
+}
+
+fn g(n: usize) -> usize
+    needs Alloc
+{
+    let x = big(n);
+    let s = drops(move || look(x));
+    provide Alloc = Heap {};
+    s + drops(move || s)
+}
+
+test "all" {
+    provide Alloc = Heap {}
+    let x = big(30)
+    expect a(x) + b(x) == 70
+    expect c(4) == 4 && d(20) == 25
+    expect e(Two { a: big(20), n: 1 }) == 25
+    expect f(20) == 50 && g(20) == 50
+}

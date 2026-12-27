@@ -705,6 +705,21 @@ impl Checker<'_> {
         let all = self.union(known, home);
         self.homes.as_mut().unwrap().brought.insert(c.0, all);
     }
+    pub fn with_what_closures_hold(&mut self, home: Set, t: Ty) -> Set {
+        if self.homes.is_some() || !t.has(flags::CLOSURE) {
+            return home;
+        }
+        let mut held = vec![];
+        t.any(&mut |x| {
+            if let TyKind::Closure(d, c, _) = x.kind()
+                && d == self.def
+            {
+                held.extend(self.held_by.get(c as usize));
+            }
+            false
+        });
+        held.into_iter().fold(home, |all, more| self.union(all, more))
+    }
     pub fn with_what_closures_brought(&mut self, home: Set, t: Ty) -> Set {
         let Some(homes) = self.homes.as_ref().filter(|h| t.has(flags::CLOSURE) && !h.brought.is_empty()) else { return home };
         let mut brought = vec![];

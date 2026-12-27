@@ -70,6 +70,14 @@ fn drops_too<F>(move f: F) -> usize needs Alloc { text(4).len }
 fn runs(f: fn() -> usize) -> usize { f() }
 fn runs_once(f: once fn() -> usize) -> usize { f() }
 fn runs_owned(move f: move fn() -> usize) -> usize { f() }
+@noinline
+fn runs_owned_too(move f: move fn() -> usize) -> usize needs Alloc { f() + text(5).len }
+fn runs_owned_down(move f: move fn() -> usize) -> usize needs Alloc { let t = text(6); runs_owned_too(move f) + t.len }
+fn drops_owned(move f: move fn() -> usize) -> usize needs Alloc { text(7).len }
+fn gives_owned(move f: move fn() -> usize) -> (move fn() -> usize) needs Alloc { let n = text(8).len; if n == 0 { panic("empty") }; f }
+struct Keeper { all: Vec<move fn() -> usize> }
+impl Keeper { fn add(mut self, move f: move fn() -> usize) needs Alloc { self.all.push(move f) } }
+struct Store<A> { alloc: A, n: usize }
 fn boxes(move f: move fn() -> usize) -> Has<move fn() -> usize> { Has { f: move f, n: 2 } }
 fn noise(n: usize) -> usize needs Alloc { var k = 0usize; for i in 0..n { k += text(i).len + list(i).len }; k }
 """
@@ -128,6 +136,12 @@ OFTEN = {
     "lent": "let F = CL\ngot += runs(F) + runs(F)",
     "owned": "let F: move fn() -> usize = CL\nif YES { got += F() }",
     "owned given": "got += runs_owned(CL)",
+    "owned given too": "got += runs_owned_too(CL)",
+    "owned given down": "let F: move fn() -> usize = CL\ngot += runs_owned_down(move F)",
+    "owned given away": "if YES { got += drops_owned(CL) }",
+    "owned given back": "let F = gives_owned(CL)\nif YES { got += F() }",
+    "owned given to a method": "var F = Keeper { all: [] }\nF.add(CL)\nif YES { got += F.all[0]() }",
+    "returned and given": "let F = same(CL)\ngot += runs_owned_too(move F)",
     "owned by name": "let F: move fn() -> usize = CL\ngot += runs_owned(move F)",
     "owned list": "var F: Vec<move fn() -> usize> = []\nF.push(CL)\nif YES { got += F[0]() }",
     "owned list too": "var F: Vec<move fn() -> usize> = []\nlet G: move fn() -> usize = CL\nF.push(move G)\nif YES { for f in F { got += f() } }",
@@ -147,6 +161,7 @@ OFTEN = {
     "adapters": "for q in [1usize, 2].iter().map(ONE).filter(|x| x > 3).take(1) { got += q }",
     "walked list": "for q in texts(k).into_iter().map(TEXT) { got += q }",
 }
+GIVEN = {"owned given too", "owned given down", "owned given away", "owned given back", "owned given to a method", "returned and given"}
 ON_THREADS = {"in a thread", "in two threads"}
 INNER = {"counting": "Counting.new(b)", "heap": "Heap {}", "arena": "Arena {}", "shared heap": "SharedHeap {}", "shared arena": "SharedArena.new()", "lent": "lent()"}
 SHARED = ["counting", "shared heap", "shared arena"]
@@ -209,6 +224,8 @@ class Carried:
         outside = [self.value() for _ in range(r.choice([0, 1, 1, 2]))]
         inside = [self.value() for _ in range(r.choice([0, 0, 1]) if outside else 1)]
         between = [self.value() for _ in range(r.choice([0, 0, 0, 1]))]
+        if way in GIVEN and r.random() < 0.7:
+            inside, outside, between = inside + outside + between, [], []
         captured = outside + inside + between
         r.shuffle(captured)
         moves, lets, body = self.closure(captured, many)
@@ -225,7 +242,14 @@ class Carried:
             middle = [f"provide Alloc = {INNER[r.choice(SHARED)].replace('(b)', '(c)')}"] + [v[2] for v in between] + middle
         after = r.choice(["", "got += noise(3)", "let last = text(k)\ngot += last.len"])
         needs = "needs shared Alloc" if way in ON_THREADS else "needs Alloc"
-        lines += ["var got = 0usize"] + middle + [text, after, "got"]
+        around = r.choice([[], [], ["provide Alloc = Counting.new(c)"], ["let store = Store { alloc: Counting.new(c), n: 1 }", "provide Alloc = store.alloc"]])
+        lines = around + lines + ["var got = 0usize"]
+        if r.random() < 0.5:
+            again = [self.value() for _ in range(r.choice([1, 2]))]
+            seen = " + ".join(f"{v}()" if kind in ("closure", "owned") else f"{v}.seen()" for v, kind, _ in again)
+            lines += ["{"] + middle + [text, after, "}"] + [v[2] for v in again] + [f"got += {seen}", "got"]
+        else:
+            lines += middle + [text, after, "got"]
         return way in ON_THREADS, way, f"@noinline\nfn way{i}(k: usize, b: Ledger, c: Ledger, seen: view Atomic<usize>) -> usize {needs} {{\n" + "\n".join(x for x in lines if x) + "\n}\n"
 
     def program(self, count):

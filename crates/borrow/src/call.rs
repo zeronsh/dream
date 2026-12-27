@@ -2318,6 +2318,12 @@ impl<'a> Checker<'a> {
     }
     fn closure_value(&mut self, c: ClosureId, held: Val, produced: Val) -> Val {
         let (held_home, held_beside) = (held.home, held.beside);
+        let mut brought = self.union(self.held_by[c.0 as usize], held_home);
+        let b = self.b;
+        for q in b.closures[c].captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost) {
+            brought = self.with_what_closures_hold(brought, b.locals[q.local].ty);
+        }
+        self.held_by[c.0 as usize] = brought;
         let held = held.all(&mut self.s.sets);
         let deep = produced.views(&mut self.s.sets);
         let here = self.alloc_region();

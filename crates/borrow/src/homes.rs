@@ -389,7 +389,7 @@ impl<'a> Checker<'a> {
             let Some(op) = self.pending.get(first + i).copied() else { continue };
             let is_callback = self.is_callback_operand(&op);
             let holds_runs = !is_callback && self.runs_of(op.ty) != 0 && self.runs_given(callee, sig, i) != 0;
-            let concerned = holds_runs || if is_callback { self.callback_reaches(op.ty) || is_lent && self.goes_with_what_it_holds(&op, a.mode) } else { self.hands_on(op.ty, a.mode) };
+            let concerned = holds_runs || if is_callback { self.callback_reaches(op.ty) || is_lent && self.goes_with_what_it_holds(&op, a.mode) || is_given_away(op.ty, a.mode) } else { self.hands_on(op.ty, a.mode) };
             if !concerned || op.poison != 0 {
                 continue;
             }
@@ -399,7 +399,7 @@ impl<'a> Checker<'a> {
                 Some(ft) => ft.params.get(i).map(|q| q.1),
                 None => sig.and_then(|s| s.params.get(i)).map(|q| q.ty),
             };
-            let is_asked = holds_runs || is_lent || matches!(callee, Callee::Trait { .. }) || self.may_grow(declared.unwrap_or(Ty::ERROR), generics) || self.may_grow_unseen(callee, sig, declared);
+            let is_asked = holds_runs || is_lent || is_callback && is_given_away(op.ty, a.mode) || matches!(callee, Callee::Trait { .. }) || self.may_grow(declared.unwrap_or(Ty::ERROR), generics) || self.may_grow_unseen(callee, sig, declared);
             if !is_asked || self.is_left_as_it_was(callee, &op, i) {
                 continue;
             }
@@ -791,4 +791,8 @@ impl<'a> Checker<'a> {
 
 fn takes_what_it_does_not_know(sig: Option<&FnSig>) -> bool {
     sig.is_some_and(|s| s.params.iter().any(|q| q.mode != Mode::Read && q.ty.has(flags::PARAM)))
+}
+
+fn is_given_away(t: Ty, mode: Mode) -> bool {
+    mode == Mode::Move && matches!(t.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned)
 }
