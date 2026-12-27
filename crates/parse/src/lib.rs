@@ -226,8 +226,15 @@ const MAX_LINKS: u32 = 4000;
 const MAX_ELSE_IF: u32 = 4096;
 const CLOSING: &str = "`}` closing the interpolation";
 
+#[derive(Default)]
+pub struct Places {
+    pub tys: Vec<(TyId, TokenRange)>,
+    pub consts: Vec<(ExprId, TokenRange)>,
+    pub halved: Vec<u32>,
+}
 pub struct Parser<'a> {
     pub ast: &'a mut Ast,
+    pub places: Option<Box<Places>>,
     pub diags: Vec<Diag>,
     toks: &'a [Token],
     cur: Token,
@@ -272,6 +279,7 @@ impl<'a> Parser<'a> {
         let start = range.start as usize;
         Parser {
             ast,
+            places: None,
             diags: vec![],
             toks,
             cur: if start < end { toks[start] } else { eof },
@@ -307,6 +315,14 @@ impl<'a> Parser<'a> {
     }
     pub fn position(&self) -> usize {
         self.i
+    }
+    pub fn rest_of_a_token(&self) -> Option<TokenKind> {
+        (self.i < self.end && self.cur.kind != self.toks[self.i].kind).then_some(self.cur.kind)
+    }
+    #[cold]
+    fn place(&mut self, start: usize, what: impl FnOnce(&mut Places, TokenRange)) {
+        let range = TokenRange { start: start as u32, end: self.i as u32 };
+        what(self.places.as_mut().unwrap(), range);
     }
 
     #[inline(always)]

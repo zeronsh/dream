@@ -253,7 +253,7 @@ pub fn spaced(toks: &[Token], roles: &[Role], i: usize) -> bool {
     if matches!(p.kind, StrHead | StrMid) || matches!(t.kind, StrMid | StrTail | FmtSpec) || was == Role::TightBrace && p.kind == LBrace || role == Role::TightBrace {
         return false;
     }
-    let operand = (ends_operand(p.kind) || keyword_as_name(toks, i - 1) || was == Role::AngleClose) && was != Role::Word;
+    let operand = (ends_operand(p.kind) || keyword_as_name(toks, i - 1) || was == Role::AngleClose && !matches!(p.kind, Ge | ShrEq)) && was != Role::Word;
     match t.kind {
         _ if role == Role::AngleOpen => return false,
         Pipe if role == Role::PipeClose && was == Role::PipeOpen => return true,

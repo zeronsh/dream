@@ -592,10 +592,16 @@ pub struct TypeInfo {
     pub name: Symbol,
     pub scope: Scope,
     pub item: Option<ItemRef>,
+    pub through: Vec<ItemRef>,
     pub own: Option<Rc<ItemInfo>>,
     pub args: Vec<Value>,
     pub code: Tokens,
     pub span: Span,
+}
+impl TypeInfo {
+    pub fn home(&self) -> ModId {
+        self.through.first().copied().or(self.item).map_or(self.scope.module, |r| ModId(r.file))
+    }
 }
 pub struct FieldInfo {
     pub name: Symbol,

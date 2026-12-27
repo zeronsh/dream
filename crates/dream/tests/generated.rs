@@ -242,6 +242,18 @@ fn stays_until_done(script: &str, programs: usize) {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_macro_sees_the_types_that_the_program_means_at_every_depth() {
+    let seed = seed_of_this_commit();
+    let folder = std::env::temp_dir().join(format!("dream-nested_types-{}", std::process::id()));
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/nested_types.py")).args([seed.to_string(), number("DREAM_FUZZ", 150).to_string()]);
+    python.env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", &folder);
+    run(python, &format!("a macro is told another type than the program has, again with DREAM_FUZZ_FROM={seed}"));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_threads_and_tasks_were_handed_stays_until_they_are_done() {
     stays_until_done("shared_out", 200);
 }

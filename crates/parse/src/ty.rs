@@ -16,11 +16,19 @@ impl Parser<'_> {
             self.bracketed_type(start)?;
         }
         while self.at(Question) && !self.line_break() {
-            let inner = self.ast.tys.push(Ty { kind, span: self.spanning(s) });
+            let inner = self.typed(kind, s, start);
             self.bump();
             kind = TyKind::Option(inner);
         }
-        Ok(self.ast.tys.push(Ty { kind, span: self.spanning(s) }))
+        Ok(self.typed(kind, s, start))
+    }
+    #[inline]
+    fn typed(&mut self, kind: TyKind, s: Span, start: usize) -> TyId {
+        let ty = self.ast.tys.push(Ty { kind, span: self.spanning(s) });
+        if self.places.is_some() {
+            self.place(start, |p, range| p.tys.push((ty, range)));
+        }
+        ty
     }
     fn ty_kind(&mut self) -> R<TyKind> {
         Ok(match self.peek() {
@@ -31,9 +39,9 @@ impl Parser<'_> {
             Ident if (self.cur.val == word::ONCE.0 || self.cur.val == word::STATIC.0) && self.nth(1).kind == KwFn => self.fn_ty()?,
             Ident if self.cur.val == word::VIEW.0 && matches!(self.nth(1).kind, Ident | LBracket | LParen | GroupOpen) => {
                 self.bump();
-                let s = self.span();
+                let (s, start) = (self.span(), self.i);
                 let kind = self.ty_kind()?;
-                TyKind::View(self.ast.tys.push(Ty { kind, span: self.spanning(s) }))
+                TyKind::View(self.typed(kind, s, start))
             }
             Ident if self.cur.val == word::ANY.0 && self.nth(1).kind == Ident => {
                 self.bump();
@@ -41,9 +49,9 @@ impl Parser<'_> {
             }
             Ident if self.cur.val == word::SHARED.0 && self.nth(1).kind == Ident => {
                 self.bump();
-                let s = self.span();
+                let (s, start) = (self.span(), self.i);
                 let kind = self.ty_kind()?;
-                TyKind::Shared(self.ast.tys.push(Ty { kind, span: self.spanning(s) }))
+                TyKind::Shared(self.typed(kind, s, start))
             }
             Ident if self.cur.val == sym::FOREIGN.0 && self.nth(1).kind == KwFn => self.foreign_fn_ty()?,
             Ident if self.nth(1).kind == Bang && self.macro_ahead() => {
@@ -272,7 +280,14 @@ impl Parser<'_> {
                     continue;
                 }
                 let a = match p.peek() {
-                    Int | LBrace | KwTrue | KwFalse => GenericArg::Const(p.primary()?),
+                    Int | LBrace | KwTrue | KwFalse => {
+                        let start = p.i;
+                        let value = p.primary()?;
+                        if p.places.is_some() {
+                            p.place(start, |p, range| p.consts.push((value, range)));
+                        }
+                        GenericArg::Const(value)
+                    }
                     Ident if p.nth(1).kind == Eq => {
                         let name = p.ident()?;
                         p.bump();
@@ -311,6 +326,9 @@ impl Parser<'_> {
                 return;
             }
         };
+        if self.places.is_some() {
+            self.place(self.i, |p, range| p.halved.push(range.start));
+        }
         self.prev = Span::new(t.lo, t.lo + 1);
         self.cur = Token { kind: rest, lo: if t.span().is_made() { t.lo } else { t.lo + 1 }, nl: false, ws: false, ..t };
     }

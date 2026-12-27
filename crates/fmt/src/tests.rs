@@ -103,6 +103,12 @@ fn spacing() {
 }
 
 #[test]
+fn a_value_stands_apart_from_the_brackets_that_end_its_type() {
+    becomes("struct A {\n    a: Vec<u8>=[]\n    b: Vec<Vec<u8>>=-1\n    c: Vec<Vec<Vec<u8>>>= []\n}\n", "struct A {\n    a: Vec<u8>= []\n    b: Vec<Vec<u8>>= -1\n    c: Vec<Vec<Vec<u8>>>= []\n}\n");
+    stays("fn f(a: Vec<u8>= [], b: Vec<Vec<u8>>= []) {\n    let xs = Vec<Vec<u8>>.new()\n    let y: Vec<Vec<u8>> = [[1]]\n}\n");
+}
+
+#[test]
 fn a_signature_without_a_body_keeps_the_braces_of_its_patterns() {
     becomes("{{}}fn t(p:p)->u requires p is J{o,..}implies o", "{{}}\n\nfn t(p: p) -> u\n    requires p is J { o, .. } implies o\n");
     stays("trait T {\n    fn f(p: Op)\n        requires p is Jump { to } implies to > 0\n}\n");

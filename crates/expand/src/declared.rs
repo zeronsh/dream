@@ -4,6 +4,7 @@ use crate::quote::{input, taken, taken_by};
 use dream_base::generated::quoted;
 use dream_base::written::{base_name, render, token_text};
 use crate::reflect::{Scan, unit, names_of};
+use crate::types::item_apart;
 use crate::value::*;
 use crate::world::{ItemRef, ModId};
 use dream_ast::token::{TokenKind, TokenRange, link_brackets};
@@ -351,6 +352,10 @@ pub struct Contract {
 
 impl Evaluator<'_> {
     pub fn item_info(&self, tokens: Tokens, module: ModId, source: Option<ItemRef>, within: Option<Owner>) -> ItemInfo {
+        let tokens = match item_apart(&tokens.rc.tokens, TokenRange { start: tokens.lo, end: tokens.hi }) {
+            Some(split) => Tokens { lo: 0, hi: split.len() as u32, rc: Rc::new(tokens.rc.with(split)) },
+            None => tokens,
+        };
         let parts = read_parts(&tokens.rc.tokens);
         ItemInfo { tokens, parts, module, source, within, beside: Code::default(), drops_contracts: false }
     }
@@ -437,7 +442,7 @@ impl Evaluator<'_> {
             Some(target) => {
                 let home = self.type_of_tokens(&target.ty.rc.tokens, TokenRange { start: target.ty.lo, end: target.ty.hi }, &i.scope());
                 let Value::Type(t) = home else { return Value::Code(Code::default()) };
-                let owner = t.item.map_or(i.module, |r| ModId(r.file));
+                let owner = t.item.map_or(i.module, |_| t.home());
                 let head = taken_by(self.marked(t.name, owner), by);
                 Code::new(vec![Piece::Quoted(tight(TokenKind::Ident, head)), Piece::Quoted(tight(TokenKind::Dot, sym::EMPTY)), Piece::Quoted(tight(TokenKind::Ident, name))])
             }

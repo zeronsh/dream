@@ -919,6 +919,43 @@ fn an_edit_reaches_what_a_macro_of_another_module_wrote() {
 }
 
 #[test]
+fn an_edit_reaches_a_macro_that_looks_behind_the_types_of_a_field() {
+    let told = "use std.macros.{Code, Item, Module, Tokens, Type}\n\ncomptime fn shown(t: Type) -> String {\n    var s: String = \"{t.module}.{t.name}\"\n    for f in t.fields { s.push_str(\" {f.name}: {f.ty.name}\") }\n    for v in t.variants { s.push_str(\" {v.name}\") }\n    for a in t.args { s.push_str(\" <{shown(a)}>\") }\n    s\n}\n\ncomptime fn about(i: Item) -> String {\n    var s: String = \"\"\n    for f in i.fields { s.push_str(\"{f.name} = {shown(f.ty)}; \") }\n    s\n}\n\npub macro told(input: Tokens) -> Code {\n    var s: String = \"\"\n    for i in Module.here().items() { if i.name == \"Outer\" { s.push_str(about(i)) } }\n    Code.str(s)\n}\n\npub macro noted(args: Tokens, item: Item) -> Code {\n    let s = about(item)\n    quote { pub fn as_attribute() -> str { $s } }\n}\n";
+    let held = "use passing.{Inner, Row}\nuse std.map.Map\nuse told.{noted, told}\n\n@noted\npub struct Outer {\n    a: Inner\n    b: Map<u32, Vec<Vec<Inner>>>\n    c: Vec<Row>\n}\n\npub fn said() -> str { told! {} }\n";
+    let main = "use held\n\nfn main()\n    needs Out\n{\n    Out.println(\"{held.said()}\")\n    Out.println(\"{held.said() == held.as_attribute()}\")\n}\n";
+    let passing = "use far\nuse near\n\npub use near.Inner\n\npub type Row = near.Row\n";
+    let near = "pub struct Inner { hits: u32 }\n\npub enum Row { Empty, Full }\n";
+    let far = "pub struct Inner { all: [u32] }\n\npub enum Row { Wide }\n";
+    let texts = |held: &str, passing: &str, near: &str, far: &str| [("main", main), ("told", told), ("held", held), ("passing", passing), ("near", near), ("far", far)].map(|(name, text)| (format!("{name}.dream"), text.to_owned())).to_vec();
+    let steps = [
+        (texts(held, passing, near, far), "a = near.Inner hits: u32; "),
+        (texts(held, passing, &near.replace("hits: u32", "hits: u32, more: bool"), far), "<near.Inner hits: u32 more: bool>"),
+        (texts(held, passing, &near.replace("hits: u32", "hits: u64"), far), "a = near.Inner hits: u64; "),
+        (texts(held, passing, &near.replace("Full", "Full, Half"), far), "<passing.Row Empty Full Half>"),
+        (texts(held, &passing.replace("near.Inner", "far.Inner"), near, far), "a = far.Inner all: [u32]; "),
+        (texts(held, &passing.replace("near.Inner", "far.Inner"), near, &far.replace("all", "none")), "<far.Inner none: [u32]>"),
+        (texts(held, &passing.replace("= near.Row", "= far.Row"), near, far), "Wide>"),
+        (texts(&held.replace("passing.{Inner, Row}", "passing.Row\nuse far.Inner"), passing, near, far), "a = far.Inner all: [u32]; "),
+        (texts(&held.replace("Vec<Vec<Inner>>>", "Vec<Inner>>"), passing, near, far), "a = near.Inner hits: u32; "),
+        (texts(held, passing, near, far), "a = near.Inner hits: u32; "),
+    ];
+    let dir = fresh("edits-behind-types");
+    for how in MODES {
+        for (i, (sources, wanted)) in steps.iter().enumerate() {
+            save(&dir, sources);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(reused == clean && clean.code == Some(0), "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            if how[0] == "build" {
+                let said = String::from_utf8(Command::new(dir.join("program")).output().unwrap().stdout).unwrap();
+                assert!(said.contains(wanted) && said.ends_with("\ntrue\n"), "{how:?}, step {i}: {said}");
+            }
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_type_of_a_program_changes_nothing_in_a_package() {
     let own = |more: &str| format!("pub enum Kind {{\n    Small\n    Large\n{more}}}\n\nimpl Kind {{\n    pub fn area(self) -> u32 {{\n        match self {{\n            Small => 1\n            _ => 2\n        }}\n    }}\n}}\n\nimpl Display for Kind {{\n    fn fmt(self, mut out: Fmt) {{ out.write(\"{{self.area()}}\") }}\n}}\n\nfn own_area() -> u32 {{ Kind.Large.area() }}\n");
     let mut sources = packages_with_the_same_names();

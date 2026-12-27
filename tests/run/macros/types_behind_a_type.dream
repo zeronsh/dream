@@ -1,0 +1,114 @@
+use std.macros.{Code, Item, MacroError, Module, Parser, Tokens, Type}
+use std.map.Map
+
+struct Inner { hits: u32 }
+
+struct Outer { inner: Inner }
+
+@told_about
+struct Deep {
+    rows: Vec<Vec<Inner>>= []
+    most: Map<u32, Vec<Vec<Inner>>>= Map.new()
+    at: Map<u32, Pair<Inner, (Kind, [Inner; 2])>>
+    maybe: Vec<Inner?>?
+    calls: move fn(Inner, Vec<Kind>) -> Vec<Vec<Inner>>
+    quiet: move fn(Inner, Kind)
+    chain: Chain
+    all: Named
+}
+
+struct Pair<A, B> {
+    a: A
+    b: Vec<Vec<B>>
+}
+
+enum Kind {
+    Plain
+    Held(Inner)
+}
+
+struct Chain {
+    next: Box<Chain>?
+    of: Inner
+}
+
+type Named = Vec<Inner>
+
+comptime fn shown(t: Type) -> String {
+    var s: String = t.name.to_string()
+    if t.fields.len > 0 { s.push_str("/{t.fields.len}") }
+    if t.variants.len > 0 { s.push_str("|{t.variants.len}") }
+    if t.args.len > 0 {
+        s.push_str("(")
+        for a in t.args { s.push_str(" {shown(a)}") }
+        s.push_str(" )")
+    }
+    s
+}
+
+comptime fn about(item: Item) -> String {
+    var s: String = ""
+    for f in item.fields { s.push_str("{item.name}.{f.name}: {f.ty.text} = {shown(f.ty)}\n") }
+    s
+}
+
+macro told(input: Tokens) -> Code {
+    var said: String = ""
+    for i in Module.here().items() {
+        for f in i.fields {
+            said.push_str("{i.name}.{f.name}: {f.ty.name}, {f.ty.fields.len} fields; ")
+        }
+    }
+    Code.str(said)
+}
+
+macro told_about(args: Tokens, item: Item) -> Code {
+    let s = about(item)
+    quote { fn as_attribute() -> str { $s } }
+}
+
+macro told_of_marked(input: Tokens) -> Code {
+    var said: String = ""
+    for i in Module.here().marked("told_about") { said.push_str(about(i)) }
+    Code.str(said)
+}
+
+macro down_the_chain(input: Tokens) -> Code {
+    var said: String = ""
+    for i in Module.here().items() {
+        if i.name == "Chain" {
+            var next = i.fields[0].ty
+            for _ in 0..5 {
+                said.push_str("{next.name} {next.args[0].name} {next.args[0].args[0].name}, ")
+                next = next.args[0].args[0].fields[0].ty
+            }
+        }
+    }
+    Code.str(said)
+}
+
+macro parted(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser.new(input)
+    var said: String = ""
+    while !p.is_empty() {
+        let t = p.ty()?
+        said.push_str("{t}")
+        while !p.is_empty() && !p.eat(";") { said.push_str(" [{p.next().unwrap().text}]") }
+        said.push_str("\n")
+    }
+    Code.str(said)
+}
+
+fn main()
+    needs Out
+{
+    Out.println(told! {})
+    Out.print(told_of_marked! {})
+    Out.println("{told_of_marked! {} == as_attribute()}")
+    Out.println(down_the_chain! {})
+    Out.print(
+        parted! { Vec<u32>= 1; Vec<Vec<u32>>= 2; Vec<Vec<Vec<Inner>>>= 3; Vec<Vec<u32>> == 4; Vec<u32> >= 5; Vec<Vec<Vec<Vec<Kind>>>> }
+    )
+}

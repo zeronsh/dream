@@ -4,11 +4,13 @@ use crate::native::Nat;
 use crate::quote::{input, list_iter, taken};
 use dream_base::written::{base_name, token_is, token_text};
 use crate::value::*;
-use crate::world::{Def, ItemRef, ModId};
+use crate::types::{halves, tokens_of_item};
+use crate::world::{ItemRef, ModId};
 use dream_ast::token::{TokenKind, TokenRange};
 use dream_ast::*;
 use dream_base::{Span, Symbol, sym};
 use dream_parse::Parser;
+use std::borrow::Cow;
 use std::rc::Rc;
 
 fn kind_name(k: TokenKind) -> &'static str {
@@ -153,7 +155,6 @@ impl Scan<'_> {
             match self.kind() {
                 TokenKind::Lt => depth += 1,
                 TokenKind::Gt => depth -= 1,
-                TokenKind::Shr => depth -= 2,
                 TokenKind::Comma if depth == 1 => fresh = true,
                 TokenKind::Ident if depth == 1 && fresh => {
                     out.push(self.toks[self.i]);
@@ -210,9 +211,10 @@ impl Scan<'_> {
     }
 }
 
-pub fn read_item(ast: &Ast, item: ItemId) -> ItemSource {
-    let r = ast.items[item].tokens;
-    Scan { toks: &ast.tokens, i: r.start as usize, end: r.end as usize }.item()
+pub fn read_item(ast: &Ast, item: ItemId) -> (Cow<'_, [Token]>, ItemSource) {
+    let (toks, r) = tokens_of_item(ast, ast.items[item].tokens);
+    let source = Scan { toks: &toks, i: r.start as usize, end: r.end as usize }.item();
+    (toks, source)
 }
 
 pub fn names_of(generics: &[Token]) -> impl Iterator<Item = Symbol> {
@@ -227,7 +229,7 @@ impl Evaluator<'_> {
     pub fn type_value(&mut self, r: ItemRef) -> Value {
         let ast = self.world.ast(r);
         let it = &ast.items[r.item];
-        let generics = read_item(ast, r.item).generics;
+        let generics = read_item(ast, r.item).1.generics;
         self.declared_type(it.name.sym, it.name.span, &generics, ModId(r.file), Some(r), None)
     }
     pub fn type_from_item(&mut self, i: &Rc<ItemInfo>) -> Value {
@@ -251,64 +253,8 @@ impl Evaluator<'_> {
         let args = generics.iter().map(|g| self.type_of_tokens(std::slice::from_ref(g), TokenRange { start: 0, end: 1 }, &scope)).collect();
         let hi = tokens.len() as u32;
         let code = Tokens { rc: Rc::new(TokenText::new(tokens, span)), lo: 0, hi };
-        Value::Type(Rc::new(TypeInfo { name: Symbol::intern(base_name(name)), scope, item, own, args, code, span }))
+        Value::Type(Rc::new(TypeInfo { name: Symbol::intern(base_name(name)), scope, item, through: vec![], own, args, code, span }))
     }
-    pub fn type_of_tokens(&mut self, toks: &[Token], r: TokenRange, scope: &Scope) -> Value {
-        let mut code = input(toks, r, Span::NONE);
-        if let Some(t) = Rc::get_mut(&mut code.rc).and_then(|t| t.tokens.first_mut()) {
-            t.nl = false;
-        }
-        let span = code.span();
-        let mut ast = Ast::default();
-        let mut p = Parser::new(&mut ast, &code.rc.tokens, TokenRange { start: 0, end: code.hi });
-        let ty = p.ty().unwrap_or(TyId::NONE);
-        let mut name = Symbol::intern(&dream_base::written::render(code.items()));
-        let mut item = None;
-        let mut args = vec![];
-        if ty.is_some() {
-            let parts: Vec<(u32, u32)> = match ast.tys[ty].kind {
-                TyKind::Path(p) => {
-                    let segs = &ast.segs[p.segs];
-                    let last = segs[segs.len() - 1];
-                    name = Symbol::intern(base_name(last.name.sym));
-                    let path: Vec<Symbol> = segs.iter().map(|s| Symbol::intern(base_name(s.name.sym))).collect();
-                    if !scope.generics.contains(&segs[0].name.sym)
-                        && let Some(Def::Item(r)) = self.world.resolve_path(scope.module, &path)
-                        && self.world.adt_of(r).is_some()
-                    {
-                        item = Some(r);
-                    }
-                    self.split_args(&code)
-                }
-                TyKind::Option(_) => {
-                    name = sym::OPTION;
-                    vec![(0, code.hi - 1)]
-                }
-                TyKind::Slice(_) => vec![(1, code.hi - 1)],
-                TyKind::Array(..) => {
-                    let mut depth = 0i32;
-                    let end = code.items().iter().position(|t| {
-                        depth += t.kind.is_open() as i32 - t.kind.is_close() as i32;
-                        depth == 1 && t.kind == TokenKind::Semi
-                    });
-                    vec![(1, end.map_or(code.hi - 1, |e| e as u32))]
-                }
-                TyKind::Tuple(_) => split_commas(&code, 1, code.hi - 1),
-                _ => vec![],
-            };
-            for (lo, hi) in parts {
-                let toks = code.rc.tokens.clone();
-                args.push(self.type_of_tokens(&toks, TokenRange { start: lo, end: hi }, scope));
-            }
-        }
-        Value::Type(Rc::new(TypeInfo { name, scope: scope.clone(), item, own: None, args, code, span }))
-    }
-    fn split_args(&self, code: &Tokens) -> Vec<(u32, u32)> {
-        let items = code.items();
-        let Some(open) = items.iter().position(|t| t.kind == TokenKind::Lt) else { return vec![] };
-        split_commas(code, open as u32 + 1, items.len() as u32 - 1)
-    }
-
     fn field_values(&mut self, toks: &[Token], fs: &[FieldSource], scope: &Scope) -> Value {
         let mut out = vec![];
         for (i, f) in fs.iter().enumerate() {
@@ -322,23 +268,23 @@ impl Evaluator<'_> {
     fn item_part(&mut self, t: &TypeInfo, name: &str) -> Value {
         let own = t.own.clone();
         let (toks, src, module) = match (&own, t.item) {
-            (Some(i), _) => (&i.tokens.rc.tokens[..], Scan { toks: &i.tokens.rc.tokens, i: 0, end: i.tokens.rc.tokens.len() }.item(), i.module),
+            (Some(i), _) => (Cow::Borrowed(&i.tokens.rc.tokens[..]), Scan { toks: &i.tokens.rc.tokens, i: 0, end: i.tokens.rc.tokens.len() }.item(), i.module),
             (None, Some(r)) => {
-                let ast = self.world.ast(r);
-                (&ast.tokens[..], read_item(ast, r.item), ModId(r.file))
+                let (toks, source) = read_item(self.world.ast(r), r.item);
+                (toks, source, ModId(r.file))
             }
             (None, None) => return Value::list(vec![]),
         };
         let scope = Scope { module, generics: names_of(&src.generics).collect() };
         match name {
-            "fields" => self.field_values(toks, &src.fields, &scope),
+            "fields" => self.field_values(&toks, &src.fields, &scope),
             "generics" => Value::list(src.generics.iter().map(|g| Value::str(token_text(g))).collect()),
-            "attrs" => self.attrs(toks, &src.attrs),
+            "attrs" => self.attrs(&toks, &src.attrs),
             _ => {
                 let mut out = vec![];
                 for (i, v) in src.variants.iter().enumerate() {
-                    let fields = self.field_values(toks, &v.fields, &scope);
-                    let attrs = self.attrs(toks, &v.attrs);
+                    let fields = self.field_values(&toks, &v.fields, &scope);
+                    let attrs = self.attrs(&toks, &v.attrs);
                     out.push(Value::VariantInfo(Rc::new(VariantInfo { name: Symbol::intern(token_text(&v.name)), index: i as u32, fields, shape: v.shape, attrs, span: v.name.span() })));
                 }
                 Value::list(out)
@@ -363,6 +309,7 @@ impl Evaluator<'_> {
             Value::Type(t) => {
                 let (is_struct, is_enum, is_tuple, linear) = self.item_kind(t);
                 if self.subject != t.item && !matches!(n, "name" | "args" | "span" | "text") {
+                    t.through.iter().for_each(|r| self.world.look_into(*r));
                     match t.item {
                         Some(r) => self.world.look_into(r),
                         None => self.world.miss(self.here),
@@ -375,7 +322,7 @@ impl Evaluator<'_> {
                     "is_enum" => Value::Bool(is_enum),
                     "is_tuple" => Value::Bool(is_tuple),
                     "is_linear" => Value::Bool(linear),
-                    "module" => Value::str(self.world.named(t.item.map_or(t.scope.module, |r| ModId(r.file)))),
+                    "module" => Value::str(self.world.named(t.home())),
                     "args" => Value::list(t.args.clone()),
                     "span" => Value::Span(t.span),
                     "text" => Value::str(self.type_text(t)),
@@ -383,7 +330,8 @@ impl Evaluator<'_> {
                         if t.own.is_some() {
                             return Some(self.item_part(t, n));
                         }
-                        let key = (t.item?, name);
+                        let Some(item) = t.item else { return Some(self.item_part(t, n)) };
+                        let key = (item, name);
                         if let Some(v) = self.parts.get(&key) {
                             return Some(v.clone());
                         }
@@ -643,7 +591,8 @@ impl Evaluator<'_> {
                     Nat::pattern => p.pattern().is_ok(),
                     _ => p.item().is_ok(),
                 };
-                let used = p.position() - t.lo as usize;
+                let mut used = p.position() - t.lo as usize;
+                let rest = p.rest_of_a_token();
                 let diag = p.diags.first().cloned();
                 self.burn(used)?;
                 if !ok || diag.is_some() {
@@ -651,8 +600,18 @@ impl Evaluator<'_> {
                     let e = self.failure(msg, span);
                     return self.fail_with(e);
                 }
+                if let Some(rest) = rest {
+                    let at = t.lo as usize + used;
+                    let mut tokens = t.rc.tokens.clone();
+                    let parts = halves(tokens[at], if rest == TokenKind::Eq && tokens[at].kind == TokenKind::ShrEq { 2 } else { 1 });
+                    let more = parts.len() - 1;
+                    tokens.splice(at..at + 1, parts);
+                    tokens.iter_mut().filter(|t| t.kind.is_open() && t.val as usize > at).for_each(|t| t.val += more as u32);
+                    t = Tokens { rc: Rc::new(t.rc.with(tokens)), lo: t.lo, hi: t.hi + more as u32 };
+                    used += more;
+                }
                 let part = t.sub(0, used);
-                t = t.sub(used, len);
+                t = t.sub(used, t.items().len());
                 Value::Code(Code::new(vec![Piece::Slice(part, Lead::default())]))
             }
             _ => return Ok(None),
@@ -713,28 +672,4 @@ fn matches(t: &Tokens, wanted: &str) -> Option<usize> {
         }
     }
     None
-}
-fn split_commas(code: &Tokens, lo: u32, hi: u32) -> Vec<(u32, u32)> {
-    let items = code.items();
-    let mut out = vec![];
-    let mut from = lo;
-    let mut depth = 0i32;
-    let mut i = lo as usize;
-    while i < hi as usize {
-        match items[i].kind {
-            TokenKind::Lt => depth += 1,
-            TokenKind::Gt => depth -= 1,
-            TokenKind::Shr => depth -= 2,
-            TokenKind::Comma if depth == 0 => {
-                out.push((from, i as u32));
-                from = i as u32 + 1;
-            }
-            _ => {}
-        }
-        i = skip(code, i);
-    }
-    if from < hi {
-        out.push((from, hi));
-    }
-    out
 }

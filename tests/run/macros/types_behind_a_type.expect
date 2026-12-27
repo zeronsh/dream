@@ -1,0 +1,17 @@
+Inner.hits: u32, 0 fields; Outer.inner: Inner, 1 fields; Deep.rows: Vec, 3 fields; Deep.most: Map, 8 fields; Deep.at: Map, 8 fields; Deep.maybe: Option, 0 fields; Deep.calls: move fn(Inner, Vec<Kind>) -> Vec<Vec<Inner>>, 0 fields; Deep.quiet: move fn(Inner, Kind), 0 fields; Deep.chain: Chain, 2 fields; Deep.all: Named, 3 fields; Pair.a: A, 0 fields; Pair.b: Vec, 3 fields; Chain.next: Option, 0 fields; Chain.of: Inner, 1 fields; 
+Deep.rows: Vec<Vec<Inner>> = Vec/3( Vec/3( Inner/1 ) )
+Deep.most: Map<u32, Vec<Vec<Inner>>> = Map/8( u32 Vec/3( Vec/3( Inner/1 ) ) )
+Deep.at: Map<u32, Pair<Inner, (Kind, [Inner; 2])>> = Map/8( u32 Pair/2( Inner/1 (Kind, [Inner; 2])( Kind|2 [Inner; 2]( Inner/1 ) ) ) )
+Deep.maybe: Vec<Inner?>? = Option|2( Vec/3( Option|2( Inner/1 ) ) )
+Deep.calls: move fn(Inner, Vec<Kind>) -> Vec<Vec<Inner>> = move fn(Inner, Vec<Kind>) -> Vec<Vec<Inner>>( Inner/1 Vec/3( Kind|2 ) Vec/3( Vec/3( Inner/1 ) ) )
+Deep.quiet: move fn(Inner, Kind) = move fn(Inner, Kind)( Inner/1 Kind|2 () )
+Deep.chain: Chain = Chain/2
+Deep.all: Named = Named/3
+true
+Option Box Chain, Option Box Chain, Option Box Chain, Option Box Chain, Option Box Chain, 
+Vec<u32> [=] [1]
+Vec<Vec<u32>> [=] [2]
+Vec<Vec<Vec<Inner>>> [=] [3]
+Vec<Vec<u32>> [==] [4]
+Vec<u32> [>=] [5]
+Vec<Vec<Vec<Vec<Kind>>>>

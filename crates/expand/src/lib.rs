@@ -11,6 +11,7 @@ mod reflect;
 mod settle;
 #[cfg(test)]
 mod tests;
+mod types;
 mod value;
 mod world;
 
