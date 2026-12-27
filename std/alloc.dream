@@ -2044,11 +2044,11 @@ impl SharedArena {
     }
     @cold
     @noinline
-    fn take_batch(self, slot: ptr<Slot>, class: usize) -> usize
+    fn take_batch(self, bins: Bins, class: usize) -> usize
         requires lasting(self.table, 1)
-        requires lasting(slot, 1)
+        requires bins.at != 0 && lasting(int_to_ptr<Bin>(bins.at), SHARED_CLASSES)
     {
-        let bin = bin_of(self.bins(slot), class)
+        let bin = bin_of(bins, class)
         let first = bin.peek().first
         if first.at != 0 { return take_first(bin, first) }
         var batch = bin.peek().full
@@ -2180,7 +2180,7 @@ impl SharedArena {
             let first = bin.peek().first
             if first.at != 0 { return (take_first(bin, first), room_of_class(class)) }
             if bin.peek().full.at != 0 {
-                return (self.take_batch(slot, class), room_of_class(class))
+                return (self.take_batch(bins, class), room_of_class(class))
             }
         }
         (0, 0)
@@ -2356,7 +2356,7 @@ impl SharedArena {
             (bin_of(bins, class).peek().first.at | bin_of(bins, class).peek().full.at) != 0 ||
             self.has_batch(class)
         {
-            at = self.take_batch(slot, class)
+            at = self.take_batch(self.bins(slot), class)
         }
         if at == 0 {
             let edge = if align > 8 || size > LARGEST_SMALL { LINE } else { 8 }
