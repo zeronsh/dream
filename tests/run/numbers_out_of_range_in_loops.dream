@@ -1,0 +1,136 @@
+const ODD: [f32; 9] = [
+    3e9, -3e9, f32.NAN, f32.INFINITY, -f32.INFINITY, 2147483648.0, -2147483648.0, 2147483520.0,
+    -2147483904.0
+]
+
+@noinline
+fn alone(x: f32) -> i32 { x as i32 }
+
+@noinline
+fn alone_wide(x: f64) -> i32 { x as i32 }
+
+@noinline
+fn whole(a: [f32], mut b: [i32])
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = (a[i] * 10.0) as i32 }
+}
+
+@noinline
+fn limited(a: [f32], mut b: [i32])
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = (a[i] * 10.0).clamp(-1000.0, 1000.0) as i32 }
+}
+
+@noinline
+fn below(a: [f32], mut b: [i32])
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = a[i].min(77.0) as i32 }
+}
+
+@noinline
+fn from_wide(a: [f64], mut b: [i32])
+    requires a.len == b.len
+{
+    for i in 0..a.len { b[i] = a[i] as i32 }
+}
+
+@noinline
+fn both(a: [f32], mut b: [i32]) -> i32
+    requires a.len == b.len
+{
+    var sum = 7
+    for i in 0..a.len {
+        let x = a[i] as i32
+        b[i] = x
+        sum = sum +% x
+    }
+    sum
+}
+
+@noinline
+fn most(a: [f32]) -> i32 {
+    var most = i32.MIN
+    for x in a { most = max(most, x as i32) }
+    most
+}
+
+@noinline
+fn within(mut a: [f32]) {
+    for i in 0..a.len { a[i] = (a[i] as i32) as f32 }
+}
+
+@noinline
+fn twice(a: [f32], b: [f32], mut c: [i32], mut d: [i32])
+    requires a.len == b.len && b.len == c.len && c.len == d.len
+{
+    for i in 0..a.len {
+        c[i] = a[i] as i32 +% 1
+        d[i] = (a[i] + b[i]) as i32
+    }
+}
+
+@noinline
+fn counted(a: [f32], mut n: [u32; 8]) {
+    for x in a { n[(x as i32 & 7) as usize] += 1 }
+}
+
+fn tried(n: usize, at: usize, odd: f32) -> usize
+    needs Alloc
+{
+    var a: Vec<f32> = []
+    for i in 0..n { a.push(((i * 37 % 101) as f32 - 50.0) * 1.25) }
+    if at < n { a[at] = odd }
+    var b: Vec<i32> = [9; n]
+    var wrong = 0usize
+    whole(a, mut b)
+    for i in 0..n { wrong += (b[i] != alone(a[i] * 10.0)) as usize }
+    limited(a, mut b)
+    for i in 0..n { wrong += (b[i] != alone((a[i] * 10.0).clamp(-1000.0, 1000.0))) as usize }
+    below(a, mut b)
+    for i in 0..n { wrong += (b[i] != alone(a[i].min(77.0))) as usize }
+    var wide: Vec<f64> = []
+    for x in a { wide.push(x as f64 * 1.5) }
+    from_wide(wide, mut b)
+    for i in 0..n { wrong += (b[i] != alone_wide(wide[i])) as usize }
+    let sum = both(a, mut b)
+    var (wanted, highest) = (7i32, i32.MIN)
+    var seen = [0u32; 8]
+    for i in 0..n {
+        let x = alone(a[i])
+        wanted = wanted +% x
+        highest = max(highest, x)
+        seen[(x & 7) as usize] += 1
+        wrong += (b[i] != x) as usize
+    }
+    wrong += (sum != wanted) as usize + (most(a) != highest) as usize
+    var c: Vec<i32> = [3; n]
+    twice(a, a, mut b, mut c)
+    for i in 0..n { wrong += (b[i] != alone(a[i]) +% 1 || c[i] != alone(a[i] + a[i])) as usize }
+    var found = [0u32; 8]
+    counted(a, mut found)
+    wrong += (found != seen) as usize
+    var d = a.clone()
+    within(mut d)
+    for i in 0..n { wrong += (d[i] != alone(a[i]) as f32) as usize }
+    wrong
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var (wrong, count) = (0usize, 0usize)
+    for n in [0usize, 1, 7, 8, 15, 16, 31, 32, 33, 63, 64, 65, 100, 127, 128, 130, 200, 257] {
+        for (k, odd) in ODD.iter().enumerate() {
+            for at in [0usize, 1, 7, 8, 16, 31, 40, 63, 64, 99, 128, 199, 256, 1000] {
+                if at >= n && (at < 1000 || k > 0) { continue }
+                wrong += tried(n, at, odd)
+                count += 1
+            }
+        }
+    }
+    Out.println("{count} lists, {wrong} wrong")
+}

@@ -1,5 +1,6 @@
 use super::X64;
 use super::memory::{INLINE_COPY, INLINE_EQ};
+use super::judged::judge_after_the_loop;
 use super::places::scaled_first;
 use super::timing::feature;
 use super::vector::converts_directly;
@@ -9,6 +10,7 @@ use crate::walks::{Reach, walked};
 use dream_base::FxHashSet;
 use dream_cpu::{Cpu, Feature};
 use dream_ir::build::Builder;
+use dream_ir::floats::Span;
 use dream_ir::*;
 use dream_x64::asm::vop;
 
@@ -18,7 +20,9 @@ pub fn expand(f: &Function, cpu: &Cpu, masked: bool) -> Option<Function> {
     let placed = scaled_first(walks.as_ref().unwrap_or(f)).or(walks);
     let placed = lanes_by_quarters(placed.as_ref().unwrap_or(f)).or(placed);
     let each = expand_each(placed.as_ref().unwrap_or(f), cpu, wide).or(placed);
-    let together = check_conversions_together(each.as_ref().unwrap_or(f), wide).or(each);
+    let (judged, done) = judge_after_the_loop(each.as_ref().unwrap_or(f), wide).unzip();
+    let judged = judged.or(each);
+    let together = check_conversions_together(judged.as_ref().unwrap_or(f), wide, &done.unwrap_or_default()).or(judged);
     let checked = check_single_conversions(together.as_ref().unwrap_or(f));
     checked.or(together)
 }
@@ -226,17 +230,20 @@ fn join_quarters(f: &mut Function, b: Block, i: InstId, mut lanes: Vec<Option<Va
 
 const MOST_TOGETHER: u32 = 8;
 
-fn converts(f: &Function, i: InstId) -> Option<(Type, Type)> {
+pub fn converts(f: &Function, i: InstId, wide: bool) -> Option<(Type, Type)> {
+    let known = |s: Span| s.below(32) || wide && Span { nan: false, ..s }.below(32);
     match f.insts[i].op {
-        Inst::Cast(CastOp::FpToSi, to, v) if to.is_vector() && to.scalar() == Type::I32 && !floats::span(f, v).below(32) => Some((f.ty(v), to)),
+        Inst::Cast(CastOp::FpToSi, to, v) if to.is_vector() && to.scalar() == Type::I32 && !known(floats::span(f, v)) => Some((f.ty(v), to)),
         _ => None,
     }
 }
+pub fn registers(f: &Function, i: InstId, wide: bool) -> u32 {
+    f.ty(f.insts[i].first).bytes().div_ceil(if wide { 64 } else { 32 })
+}
 
-fn check_conversions_together(f: &Function, wide: bool) -> Option<Function> {
-    let registers = |f: &Function, i: InstId| f.ty(f.insts[i].first).bytes().div_ceil(if wide { 64 } else { 32 });
+fn check_conversions_together(f: &Function, wide: bool, done: &[Block]) -> Option<Function> {
     let least = if wide { 1 } else { 2 };
-    let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| !d.cold && d.insts.iter().filter(|i| converts(f, **i).is_some()).map(|i| registers(f, *i)).sum::<u32>() >= least).map(|b| b.0).collect();
+    let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(b, d)| !d.cold && !done.contains(b) && d.insts.iter().filter(|i| converts(f, **i, wide).is_some()).map(|i| registers(f, *i, wide)).sum::<u32>() >= least).map(|b| b.0).collect();
     let mut new: Option<Function> = None;
     for b in work {
         let f = new.get_or_insert_with(|| f.clone());
@@ -251,7 +258,7 @@ fn check_conversions_together(f: &Function, wide: bool) -> Option<Function> {
                 let op = &f.insts[i].op;
                 let mut waits = held && !op.is_pure();
                 f.operands(op, |v| waits |= waiting.contains(&v));
-                let member = converts(f, i).is_some_and(|t| open.first().is_none_or(|o: &InstId| converts(f, *o) == Some(t)));
+                let member = converts(f, i, wide).is_some_and(|t| open.first().is_none_or(|o: &InstId| converts(f, *o, wide) == Some(t)));
                 if waits || member && count >= MOST_TOGETHER {
                     held |= !op.is_pure();
                     later.push(i);
@@ -260,7 +267,7 @@ fn check_conversions_together(f: &Function, wide: bool) -> Option<Function> {
                 }
                 now.push(i);
                 if member {
-                    count += registers(f, i);
+                    count += registers(f, i, wide);
                     open.push(i);
                     waiting.extend(f.insts[i].results());
                 }

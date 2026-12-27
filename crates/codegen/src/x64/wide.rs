@@ -1096,7 +1096,10 @@ impl Isel<'_, X64> {
                 let known = self.knew();
                 let compare = MInst { flags: MInst::HAS_IMM, ..MInst::new(Op::V3, fw) };
                 self.compare_op(known, MInst { vop: if double { VCMPPD_K } else { VCMPPS_K }, imm: 7, ..compare }, x, Src::R(x), None);
-                if double {
+                let nothing_above = floats::Span { nan: false, ..floats::span(self.f, a) }.below(32);
+                if nothing_above {
+                    self.push_masked(MInst { vop: if double { VCVTTPD2DQ } else { VCVTTPS2DQ }, ..MInst::new(Op::V2, fw) }, d, &[], Src::R(x), known, None);
+                } else if double {
                     let hi = self.splat_bytes(&2147483647f64.to_le_bytes(), fw);
                     let t = self.vec(fw);
                     self.push_masked(MInst { vop: VMINPD, ..MInst::new(Op::V3, fw) }, t, &[Opnd::reg(x)], Src::R(hi), known, None);

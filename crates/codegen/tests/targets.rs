@@ -907,3 +907,57 @@ fn a_limit_takes_what_is_no_number_only_where_nothing_shows_it() {
         }
     }
 }
+
+#[test]
+fn numbers_of_a_loop_are_judged_after_it_and_made_again_where_one_does_not_fit() {
+    const ODD: [f64; 7] = [f64::NAN, 3e9, -3e9, f64::INFINITY, 2147483648.0, -2147483648.0, 7.75];
+    for (one, size, lanes) in [("f32", 4, 4), ("f32", 4, 8), ("f32", 4, 16), ("f64", 8, 4), ("f64", 8, 8)] {
+        for casts in [1, 2, 4] {
+            for shape in ["stored", "summed", "last", "steers", "read again", "counted down"] {
+                let step = lanes * casts;
+                let own = if shape == "read again" { "a0" } else { "a1" };
+                let mut body = String::new();
+                let mut sum = "v5".to_owned();
+                for k in 0..casts {
+                    let v = |n: usize| 20 + 10 * k + n;
+                    let from = k * lanes;
+                    body += &format!("  v{} = addr v0 + v4 * {size} + {}\n  v{} = load.{one}x{lanes} v{} + 0 align {size} alias a0\n  v{} = fadd v{}, v3\n  v{} = fptosi.i32x{lanes} v{}\n", v(0), from * size, v(1), v(0), v(2), v(1), v(3), v(2));
+                    body += &format!("  v{} = add {sum}, v{}\n", v(4), v(3));
+                    sum = format!("v{}", v(4));
+                    if shape != "summed" {
+                        body += &format!("  v{} = addr v1 + v4 * 4 + {}\n  store v{}, v{} + 0 align 4 alias {own}\n", v(5), from * 4, v(3), v(5));
+                    }
+                    if shape == "steers" && k == 0 {
+                        body += &format!("  v{} = extract v{}, 1\n  v{} = iconst.i32 63\n  v{} = and v{}, v{}\n  v{} = zext.i64 v{}\n  v{} = addr v1 + v{} * 1 + 512\n  store v{}, v{} + 0 align 1 alias a1\n", v(6), v(3), v(7), v(8), v(6), v(7), v(9), v(8), 90, v(9), v(8), 90);
+                    }
+                }
+                let test = if shape == "counted down" { "  v83 = cmp.sge v81, v82\n  br v83, b2, b1(v81, SUM)\n" } else { "  v83 = cmp.slt v81, v82\n  br v83, b1(v81, SUM), b2\n" };
+                let shown = match shape {
+                    "summed" => sum.clone(),
+                    _ => format!("v{}", 20 + 10 * (casts - 1) + 3),
+                };
+                let text = format!(
+                    "func @main(v7: ptr) -> i64 export {{\n  alias a0 domain 0 class 0\n  alias a1 domain 0 class 1\nb0:\n  v0 = addr v7 + 0\n  v1 = addr v7 + 512\n  v2 = fconst.{one} 0\n  v3 = splat.{one}x{lanes} v2\n  v6 = iconst.i64 0\n  v8 = iconst.i32 5\n  v9 = splat.i32x{lanes} v8\n  jump b1(v6, v9)\nb1(v4: i64, v5: i32x{lanes}):\n{body}  v80 = iconst.i64 {step}\n  v81 = add v4, v80\n  v82 = iconst.i64 64\n{}b2:\n  store {shown}, v7 + 1152 align 4\n  store {sum}, v7 + 1216 align 4\n  ret v6\n}}\n",
+                    test.replace("SUM", &sum)
+                );
+                let m = parse_module(&text).unwrap_or_else(|e| panic!("{e:?}\n{text}"));
+                let id = m.find("main").unwrap();
+                let memories = (0..=ODD.len() * 5).map(|k| {
+                    let mut all: Vec<f64> = (0..64).map(|i| (i * 37 % 101) as f64 * 12.5 - 600.0).collect();
+                    if k > 0 {
+                        all[[0, 5, 31, 50, 63][k % 5]] = ODD[(k - 1) / 5];
+                    }
+                    let mut memory: Vec<u8> = if size == 4 { all.iter().flat_map(|x| (*x as f32).to_le_bytes()).collect() } else { all.iter().flat_map(|x| x.to_le_bytes()).collect() };
+                    memory.resize(1408, 0);
+                    memory
+                });
+                common::agree_on(m, id, memories).unwrap_or_else(|e| panic!("{one}x{lanes} {casts} {shape}: {e}"));
+                let Some(code) = listing("judged", "x86-64-v3", &text) else { continue };
+                let place = |what: &str| code.lines().position(|l| l.contains(what));
+                if casts > 1 && shape == "stored" {
+                    assert!(code.matches("vmovmskp").count() == 1 && place("vmovmskp") > place("jl "), "{one}x{lanes} {casts}\n{code}");
+                }
+            }
+        }
+    }
+}
