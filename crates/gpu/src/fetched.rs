@@ -1,7 +1,7 @@
 use crate::shader::{Access, Input};
 use dream_base::FxHashMap;
 use dream_ir::cfg::Cfg;
-use dream_ir::{Block, Def, Function, Inst, InstId, Value};
+use dream_ir::{Block, CastOp, Def, Function, Inst, InstId, Type, Value};
 
 const AT_ONCE: i64 = 16;
 
@@ -19,7 +19,8 @@ pub fn home(f: &Function, mut p: Value, off: i64) -> Option<(u32, Vec<(Value, u3
             Some(Inst::Addr { base, index, scale, disp }) => {
                 at += disp as i64;
                 if index.is_some() {
-                    terms.push((index, scale as u32));
+                    let own = if let Some(Inst::Cast(CastOp::Zext, _, x)) = f.def_inst(index) && f.ty(x) == Type::I32 { x } else { index };
+                    terms.push((own, scale as u32));
                 }
                 p = base;
             }
@@ -59,10 +60,12 @@ pub fn elements_at_once(f: &mut Function, inputs: &[Input]) {
                 continue;
             }
             let Inst::Load(ty, _, _, mem) = f.insts[r.inst].op else { unreachable!() };
-            let made = f.make_inst(Inst::Load(ty, from, off + (r.within - first.within) as i32, mem), &[ty], f.spans[r.inst]);
+            let Some(Inst::Addr { base, index, scale, disp }) = f.def_inst(from) else { continue };
+            let place = f.make_inst(Inst::Addr { base, index, scale, disp: disp + off + (r.within - first.within) as i32 }, &[f.ty(from)], f.spans[r.inst]);
+            let made = f.make_inst(Inst::Load(ty, f.insts[place].first, 0, mem), &[ty], f.spans[r.inst]);
             let own = &mut f.blocks[first.block].insts;
-            let place = own.iter().position(|i| *i == first.inst).unwrap() + 1;
-            own.insert(place, made);
+            let at = own.iter().position(|i| *i == first.inst).unwrap() + 1;
+            own.splice(at..at, [place, made]);
             f.blocks[r.block].insts.retain(|i| *i != r.inst);
             now.insert(f.insts[r.inst].first, f.insts[made].first);
         }

@@ -1189,3 +1189,70 @@ fn random_loops_that_pass_over_some_end_as_the_reference_says() {
     println!("{} of {count} ran", ran.load(Relaxed));
     assert!(ran.into_inner() * 2 > count);
 }
+
+fn reads_of_an_element(first: i32, second: [i32; 2]) -> Kernel {
+    let text = format!("func @shader(v0: i32, v1: ptr noalias nonnull, v2: ptr noalias nonnull align 4, v3: ptr noalias nonnull align 4) {{
+b0:
+  v4 = load.i32 v1 + 0 align 4
+  v5 = cmp.ult v0, v4
+  br v5, b1, b9
+b1:
+  v6 = zext.i64 v0
+  v7 = addr v2 + v6 * 4 + 0
+  v10 = load.i32 v1 + 8 align 4
+  v12 = zext.i64 v10
+  v20 = iconst.i32 0
+  v21 = iconst.i32 1
+  v22 = iconst.i32 40
+  jump b2(v20, v0)
+b2(v40: i32, v41: i32):
+  v42 = cmp.ult v40, v10
+  br v42, b3, b8
+b3:
+  v45 = zext.i64 v40
+  v46 = cmp.ult v45, v12
+  check.bounds v46
+  v47 = addr v3 + v45 * 32 + {first}
+  v48 = load.i32 v47 + 0 align 4
+  v49 = add v41, v48
+  v50 = cmp.ult v48, v22
+  br v50, b4, b7(v49)
+b4:
+  v51 = zext.i64 v40
+  v53 = addr v3 + v51 * 32 + {}
+  v54 = load.i32 v53 + 0 align 4
+  v55 = addr v3 + v51 * 32 + {}
+  v56 = load.i32 v55 + 0 align 4
+  v58 = mul v49, v54
+  v59 = add v58, v56
+  jump b7(v59)
+b7(v60: i32):
+  v61 = add v40, v21
+  jump b2(v61, v60)
+b8:
+  store v41, v7 + 0 align 4
+  jump b9
+b9:
+  ret
+}}
+", second[0], second[1]);
+    let all: Vec<u8> = (0..32u32).flat_map(|k| (k * 7 % 61).to_le_bytes()).collect();
+    kernel(&text, 8, 8, &[(Use::Own, 4, &[0; 32]), (Use::Read, 32, &all)], &[])
+}
+
+#[test]
+fn an_element_is_read_at_once_where_its_first_part_is_read() {
+    const LOAD: u32 = 61;
+    let loads = |k: &Kernel| {
+        let w = whole(k).unwrap();
+        let (s, _) = w.given(&k.given).unwrap();
+        common::orders(&s.words).filter(|o| *o == LOAD).count()
+    };
+    let far = reads_of_an_element(8, [20, 24]);
+    let near = reads_of_an_element(8, [0, 4]);
+    let same = reads_of_an_element(8, [8, 8]);
+    assert_eq!([loads(&far), loads(&near)], [loads(&same) + 2, loads(&same)]);
+    for (first, second) in [(8, [0, 4]), (0, [12, 0]), (16, [20, 28]), (28, [16, 28]), (12, [16, 0]), (4, [24, 8])] {
+        stays_inside(reads_of_an_element(first, second));
+    }
+}
