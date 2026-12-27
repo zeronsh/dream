@@ -609,14 +609,17 @@ class Judge:
                 return ("takes too long", -1, b"")
             out, err = (f.seek(0) or f.read() for f in (told, failed))
         if is_test:
-            return ("test", p.returncode, b"") if p.returncode == 0 else ("test", p.returncode, out[-3000:] + err[-3000:])
+            if p.returncode == 0:
+                return ("test", 0, b"")
+            is_refused = re.search(rb"^\d+ errors?\b[^\n]*; `dream ", out + err, re.M)
+            return ("refuses" if is_refused else "test", p.returncode, out[-3000:] + err[-3000:])
         return (p.returncode, out if len(out) < 100000 else hashlib.sha256(out).digest(), err[-3000:] if p.returncode else b"")
 
     def differs(self, path, spoils):
         right = self.ran(self.old, "--debug", path, LONGEST)
         good = right[:2] == ("test", 0) or right[0] == 0
         if not good:
-            return "old refuses" if right[0] == "refuses" else "old stops", None
+            return self.stops(path, right)
         ways = [(m, None) for m in MODES] + [("--debug", self.spoiled[1])] * spoils
         for mode, std in ways:
             got = self.ran(self.new, mode, path, 4 * LONGEST, std)
@@ -630,6 +633,42 @@ class Judge:
             before = self.ran(self.old, "--debug", path, LONGEST, self.spoiled[0])
             return ("DIFFERS" if before == right else "BOTH WRONG"), found
         return "same", None
+
+
+    def stops(self, path, right):
+        if right[0] == "refuses":
+            return "refused by OLD", None
+        if right[0] == "takes too long":
+            return "too long with OLD", None
+        if how_it_ends(self.ran(self.old, "--debug", path, LONGEST)) != how_it_ends(right):
+            return "OLD ends now so, now so", None
+        for mode in MODES:
+            before = right if mode == "--debug" else self.ran(self.old, mode, path, LONGEST)
+            got = self.ran(self.new, mode, path, 4 * LONGEST)
+            if how_it_ends(got) == how_it_ends(before):
+                continue
+            if mode != "--debug" and how_it_ends(self.ran(self.old, mode, path, LONGEST)) != how_it_ends(before):
+                return "OLD ends now so, now so", None
+            if got[0] == 0 or got[:2] == ("test", 0):
+                return "STOPPED BEFORE", (mode, None, before, got)
+            alike = how_it_ends(got, PLACE) == how_it_ends(before, PLACE)
+            return "STOPS THE SAME WAY, NAMES ANOTHER PLACE" if alike else "STOPS OTHERWISE", (mode, None, before, got)
+        return "stops alike", None
+
+
+PLACE = r" at [\w/.]+\.dream:\d+(?::\d+)?"
+PLACE_IN_STD = r" at std/[\w/.]+:\d+(?::\d+)?"
+
+
+def how_it_ends(ran, place=PLACE_IN_STD):
+    said = [re.sub(place + r"|/tmp/[^\s:]*|\b0x[0-9a-f]+\b", "", part.decode(errors="replace")) for part in ran[1:] if isinstance(part, bytes)]
+    return (*(part for part in ran if not isinstance(part, bytes)), *said)
+
+
+def last_words(ran):
+    said = b"\n".join(part for part in ran[1:] if isinstance(part, bytes)).decode(errors="replace")
+    lines = [line for line in said.splitlines() if re.search(r"panic|error|FAILED|never given back|signal", line)] or said.splitlines()[-1:]
+    return f"{ran[0]} {ran[1] if ran[0] == 'test' else ''} " + (re.sub(r"\d+", "_", lines[0])[:110] if lines else "")
 
 
 def kind_of(found):
@@ -652,6 +691,9 @@ def kind_of(found):
         panic = re.search(r"panic: ([^\n]*)", said)
         return f"ends with {got[0]}{memory}: " + (re.sub(r"\d+", "_", panic[1])[:80] if panic else "")
     return f"prints something else{memory}, {mode}"
+
+
+NOT_COMPARED = ("refused by OLD", "too long with OLD", "OLD ends now so, now so", "unsure")
 
 
 def seeds_of(folder):
@@ -690,6 +732,12 @@ def programs_of_generators(tag, old, folder, seed, seconds=45):
     return len(list(into.glob("zg_*.dream")))
 
 
+def in_turn(seeds, first, of):
+    ours = [s for s in seeds if "/zg_" not in s]
+    made = [s for s in seeds if "/zg_" in s]
+    return ours + [s for k in range(of) for s in made[(first + k) % of :: of]], len(ours) + len(made[first % of :: of])
+
+
 def spoiled_std(ref, folder):
     folder.mkdir(parents=True)
     packed = subprocess.run(["git", "archive", ref, "std"], cwd=ROOT, capture_output=True, check=True).stdout
@@ -704,7 +752,7 @@ def spoiled_std(ref, folder):
 
 def main():
     if len(sys.argv) < 3 or not all("=" in a for a in sys.argv[1:3]):
-        sys.exit("usage: since.py OLD=COMPILER NEW=COMPILER [SECONDS] [SEED], where OLD and NEW are the commits the compilers are from")
+        sys.exit("usage: since.py OLD=COMPILER NEW=COMPILER [SECONDS] [SEED], where OLD and NEW are the commits the compilers are from; PART=K/N begins with that part of the generated programs, without it with the quarter of the day")
     (tag, old), (ref, new) = ((t, str(pathlib.Path(c).resolve())) for t, c in (a.split("=", 1) for a in sys.argv[1:3]))
     seconds = int(sys.argv[3]) if len(sys.argv) > 3 else 600
     seed = int(sys.argv[4]) if len(sys.argv) > 4 else int(time.time())
@@ -724,10 +772,12 @@ def main():
         only = os.environ.get("ONLY")
         share = float(os.environ.get("PIECES") or 0.5)
         seeds = [s for s in seeds if not only or re.search(only, s)]
+        first_part, parts = (int(n) for n in (os.environ.get("PART") or f"{int(time.time() // 86400) % 4}/4").split("/"))
+        seeds, of_today = in_turn(seeds, first_part, parts)
         small = [s for s in seeds if (first / s).stat().st_size < 9000]
-        print(f"seed {seed}: {len(seeds)} programs, {made} of them from generators; {seconds} s on {JOBS} cores", flush=True)
+        print(f"seed {seed}: {len(seeds)} programs, {made} of them from generators; {of_today} are the turn of part {first_part} of {parts}; {seconds} s on {JOBS} cores", flush=True)
         ends, counts, kinds, lock = time.time() + seconds, collections.Counter(), collections.Counter(), threading.Lock()
-        by_change = collections.Counter()
+        by_change, reached = collections.Counter(), [0]
 
         def work(k):
             folder = home / str(k)
@@ -754,10 +804,11 @@ def main():
                     verdict, found = f"the search fails: {type(e).__name__} {e}"[:200], None
                 with lock:
                     counts[verdict] += 1
-                    if verdict not in ("old refuses", "old stops"):
+                    reached[0] += as_it_is
+                    if verdict not in NOT_COMPARED and not verdict.startswith("the search fails"):
                         by_change.update(set(changes))
                     if found:
-                        kind = f"{verdict}: {kind_of(found)}"
+                        kind = f"{verdict}: {kind_of(found)}" if not verdict.startswith("STOP") else f"{verdict}: {last_words(found[2])} -> {last_words(found[3])}"
                         kinds[kind] += 1
                         if kinds[kind] <= 6:
                             kept = KEEP / f"{seed}_{n}.dream"
@@ -774,7 +825,10 @@ def main():
         print("compared, by change:", dict(by_change.most_common()))
         for kind, n in kinds.most_common():
             print(n, kind)
-        sys.exit(any(k.startswith(("DIFFERS", "BOTH WRONG")) for k in kinds))
+        left = {why: n for why, n in counts.items() if why in NOT_COMPARED or why.startswith("the search fails")}
+        left["no time left"] = len(seeds) - reached[0]
+        print(f"NOT COMPARED: {sum(left.values())} of {sum(counts.values()) + left['no time left']}; " + ", ".join(f"{n} {why}" for why, n in left.items() if n) + f"; {max(0, of_today - reached[0])} of the {of_today} whose turn it was")
+        sys.exit(any(k.startswith(("DIFFERS", "BOTH WRONG", "STOPS OTHERWISE")) for k in kinds))
 
 
 if __name__ == "__main__":
