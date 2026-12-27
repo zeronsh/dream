@@ -62,7 +62,7 @@ std.tape 22
 std.task 193
 std.thread 87
 std.types 5
-std.until 10
+std.until 7
 std.users 3
 std.variables 15
 std.vdso 6

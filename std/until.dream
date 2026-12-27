@@ -1,3 +1,4 @@
+use std.memory.lent
 use std.intrinsics.{addr_of, align_of, call_code, dispose, fn_addr, int_to_ptr, size_of, stack_need}
 
 const ENV_BYTES: usize = 32
@@ -8,6 +9,14 @@ struct Head {
     code: usize
     need: usize
     env: [usize; 4]
+}
+
+@inline
+fn head_at(at: usize) -> ptr<Head>
+    requires at != 0
+    ensures lent(result, 1)
+{
+    int_to_ptr<Head>(at)
 }
 
 fn size_at<T>(at: ptr<T>) -> usize { size_of<T>() }
@@ -42,7 +51,7 @@ pub fn keep_until_over<T>(list: ptr<usize>, move value: T)
 pub fn give_back_kept(first: usize) {
     var at = first
     while at != 0 {
-        let head = int_to_ptr<Head>(at)
+        let head = head_at(at)
         let (next, code) = (head.peek().next, head.peek().code)
         call_code(code, addr_of(head.place().env).address())
         at = next
@@ -53,16 +62,23 @@ pub fn give_back_kept(first: usize) {
 @raw
 pub fn joined_kept(first: usize, others: usize) -> usize {
     if first == 0 { return others }
-    var at = first
-    while int_to_ptr<Head>(at).peek().next != 0 { at = int_to_ptr<Head>(at).peek().next }
-    int_to_ptr<Head>(at).place().next = others
+    var (last, next) = (first, head_at(first).peek().next)
+    while next != 0
+        invariant last != 0
+    {
+        last = next
+        next = head_at(next).peek().next
+    }
+    head_at(last).place().next = others
     first
 }
 
 @internal
 @raw
-pub fn kept_at(at: usize) -> (usize, usize, usize) {
-    let head = int_to_ptr<Head>(at)
+pub fn kept_at(at: usize) -> (usize, usize, usize)
+    requires at != 0
+{
+    let head = head_at(at)
     (head.peek().code, addr_of(head.place().env).address(), head.peek().next)
 }
 
@@ -71,7 +87,7 @@ pub fn kept_at(at: usize) -> (usize, usize, usize) {
 pub fn need_with_kept(need: usize, first: usize) -> usize {
     var (most, at) = (need, first)
     while at != 0 {
-        let head = int_to_ptr<Head>(at)
+        let head = head_at(at)
         if most == 0 || head.peek().need == 0 { return 0 }
         most = max(most, head.peek().need)
         at = head.peek().next
