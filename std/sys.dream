@@ -5252,6 +5252,7 @@ test "only whole pages are forgotten, what lies beside them stays" {
 
 test "a guard is closed, also where Linux has no light one, and a failure is told" {
     use std.thread.threads
+    const HAS_NO_FILTERS: isize = -22
     if on_bsd() || on_windows() || on_wasm() || on_bare() { return }
     let page = guard_bytes()
     let room = map_private(3 * page) as usize
@@ -5262,8 +5263,11 @@ test "a guard is closed, also where Linux has no light one, and a failure is tol
             filter[1] = number as u64 << 32 | 1 << 24 | 0x15
             let program: [usize; 2] = [4, slice_ptr(filter).address()]
             linux(157, 38, 1, 0, 0, 0, 0)
-            expect linux(157, 22, 2, slice_ptr(program).address(), 0, 0, 0) == 0
+            let result = linux(157, 22, 2, slice_ptr(program).address(), 0, 0, 0)
+            if result == HAS_NO_FILTERS { return false }
+            expect result == 0
         }
+        true
     }
     let of_madvise = if on_x64() { 28usize } else { 233 }
     let of_mprotect = if on_x64() { 10usize } else { 226 }
@@ -5271,9 +5275,14 @@ test "a guard is closed, also where Linux has no light one, and a failure is tol
     expect guard(room, page) && is_closed(room) && !is_closed(room + page)
     threads(|t| {
         t.start(|| {
-            refuse([of_madvise], 22)
+            if !refuse([of_madvise], 22) {
+                let said =
+                    b"SKIPPED: what a refused guard does: this system has no filters of calls\n"
+                write(1, slice_ptr(said).address(), said.len)
+                return
+            }
             expect guard(room + page, page) && is_closed(room + page) && !is_closed(room + 2 * page)
-            refuse([of_mprotect], 12)
+            expect refuse([of_mprotect], 12)
             expect !guard(room + 2 * page, page) && !is_closed(room + 2 * page)
             expect guard_all([room + 2 * page, page], NOT_ASKED) != ONLY_FORBIDS
         })

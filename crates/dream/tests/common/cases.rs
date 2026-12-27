@@ -255,6 +255,11 @@ pub fn compare(what: &str, ran: &Ran, e: &Expectation) -> Result<(), String> {
     {
         wrong.push(format!("stdout differs\n--- expected\n{expected}\n--- got\n{}", ran.stdout));
     }
+    if e.stdout.is_none() {
+        for (left_out, why) in ran.stdout.lines().filter_map(|l| l.strip_prefix("SKIPPED: ")?.split_once(": ")) {
+            skipped(&format!("{what}: {left_out}"), why);
+        }
+    }
     wrong.extend(e.stderr.iter().filter(|s| !ran.stderr.contains(*s)).map(|s| format!("stderr lacks `{s}`")));
     if wrong.is_empty() { Ok(()) } else { Err(format!("{what}: {}\n--- stderr\n{}", wrong.join("\n"), ran.stderr)) }
 }
