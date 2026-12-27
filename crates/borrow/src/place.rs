@@ -51,7 +51,7 @@ impl<'a> Checker<'a> {
                 pl.expr = e;
                 if self.field_is_mut_ref(b, i) && !matches!(self.ty(e).kind(), TyKind::MutRef(_)) {
                     pl.lent = self.union(pl.lent, base.val.top);
-                    pl.val = self.inside(pl.val);
+                    pl.val = self.inside(pl.val, self.ty(e));
                     pl.behind = true;
                     pl.sliced = matches!(self.ty(e).kind(), TyKind::Slice(_));
                     if base.reach != Reach::Shared || self.is_self_place(&base) {
@@ -94,7 +94,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Coerce(Coercion::Through, b) if self.is_place(b) => {
                 let base = self.place(b);
-                let val = self.inside(base.val);
+                let val = self.inside(base.val, self.ty(e));
                 let reach = if base.reach == Reach::Shared { Reach::Shared } else { Reach::Exclusive };
                 Place { lent: self.union(base.lent, base.val.top), val, reach, behind: true, sliced: matches!(self.ty(e).kind(), TyKind::Slice(_)), expr: e, ..base }
             }
@@ -191,7 +191,7 @@ impl<'a> Checker<'a> {
             self.of_no_origin.insert(e.0 as usize);
         }
         let given = if self.reach && given.is_none() { Val { top: self.places_known_here(), ..given } } else { given };
-        let val = self.inside(Val { owned: Set::EMPTY, ..given });
+        let val = self.inside(Val { owned: Set::EMPTY, ..given }, self.ty(e));
         Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: given.top, val: Val { home: given.home, ..val }, reach: Reach::Exclusive, behind: true, viewed: false, sliced: false, expr: e }
     }
     fn static_place(&self, e: ExprId) -> Place {
@@ -228,7 +228,7 @@ impl<'a> Checker<'a> {
         matches!(t.kind(), TyKind::Param(i, _) if i < 64 && self.flow.is_some_and(|f| f.fresh >> i & 1 == 0))
     }
     pub fn pointee(&mut self, pointer: Val, t: Ty, e: ExprId) -> Place {
-        let mut val = self.inside(Val { owned: Set::EMPTY, ..pointer });
+        let mut val = self.inside(Val { owned: Set::EMPTY, ..pointer }, t);
         if self.is_handed_in(content_of(t)) {
             let tokens = &self.s.tokens;
             val.top = self.s.sets.filter(val.deep, |t| !matches!(tokens.all[t as usize], Token::Param { slot, .. } if slot as usize == flow::OWNED));
@@ -285,13 +285,13 @@ impl<'a> Checker<'a> {
             (ExprKind::Slice { .. } | ExprKind::Coerce(Coercion::Through, _), _) => self.place(e),
             (ExprKind::Local(l), TyKind::Slice(_)) if self.is_sliced(l) => {
                 let mut pl = self.local_place(l, e);
-                pl.val = self.inside(pl.val);
+                pl.val = self.inside(pl.val, self.ty(e));
                 pl.behind = true;
                 pl
             }
             (ExprKind::Field(b, i), TyKind::Slice(_)) if self.field_is_mut_ref(b, i) => {
                 let mut pl = self.place(e);
-                pl.val = self.inside(pl.val);
+                pl.val = self.inside(pl.val, self.ty(e));
                 pl
             }
             (_, TyKind::Slice(_) | TyKind::Str) => {
@@ -347,7 +347,7 @@ impl<'a> Checker<'a> {
             return self.mask(v, t);
         }
         if self.exclusive_slice(e) {
-            let val = self.inside(pl.val);
+            let val = self.inside(pl.val, t);
             return self.as_view(&Place { val, ..*pl }, content_of(t), false);
         }
         self.mask(pl.val, t)

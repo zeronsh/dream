@@ -1,0 +1,74 @@
+use std.alloc.Arena
+use std.refs.{Ref, Slots}
+
+struct Pair { a: Ref<Ref<usize>>, b: Ref<Ref<usize>> }
+trait Gives {
+    fn give(mut self, i: usize) -> Ref<Ref<usize>> from self
+    fn read(self, i: usize) -> Ref<Ref<usize>> from self
+}
+impl Gives for Pair {
+    fn give(mut self, i: usize) -> Ref<Ref<usize>> from self { if i == 0 { self.a } else { self.b } }
+    fn read(self, i: usize) -> Ref<Ref<usize>> from self { if i == 0 { self.a } else { self.b } }
+}
+struct Holds<A> { of: A }
+struct Node { w: any Gives, n: usize }
+
+fn handed_out(old: Ref<Ref<usize>>) -> Ref<Ref<usize>> {
+    provide Alloc = Arena {}
+    let new = Ref.new(Ref.new(5usize))
+    let b: Box<any Gives> = Box.new(Pair { a: old, b: new })
+    b.read(1)
+}
+
+fn linked(old: Ref<Ref<usize>>) {
+    provide Alloc = Arena {}
+    let new = Ref.new(Ref.new(5usize))
+    var b: Box<any Gives> = Box.new(Pair { a: old, b: new })
+    b.give(0).set(b.give(1).get())
+}
+
+fn put_into_the_old(old: Ref<Ref<usize>>) {
+    provide Alloc = Arena {}
+    let new = Ref.new(Ref.new(5usize))
+    let b: Box<any Gives> = Box.new(Pair { a: old, b: new })
+    old.set(b.read(1).get())
+}
+
+fn from_the_new(old: Ref<Ref<usize>>) {
+    provide Alloc = Arena {}
+    let new = Ref.new(Ref.new(5usize))
+    let b: Box<any Gives> = Box.new(Pair { a: old, b: new })
+    b.read(0).set(new.get())
+}
+
+fn in_a_list(old: Ref<Ref<usize>>) {
+    provide Alloc = Arena {}
+    let new = Ref.new(Ref.new(5usize))
+    var l: Vec<Box<any Gives>> = Vec.new()
+    l.push(Box.new(Pair { a: old, b: new }))
+    old.set(l[0].read(1).get())
+}
+
+fn in_a_field(old: Ref<Ref<usize>>) {
+    provide Alloc = Arena {}
+    let new = Ref.new(Ref.new(5usize))
+    let h: Holds<Box<any Gives>> = Holds { of: Box.new(Pair { a: old, b: new }) }
+    old.set(h.of.read(1).get())
+}
+
+fn within_a_box(old: Ref<Ref<usize>>) {
+    provide Alloc = Arena {}
+    let new = Ref.new(Ref.new(5usize))
+    let b: Box<Node> = Box.new(Node { w: Pair { a: old, b: new }, n: 1 })
+    old.set(b.w.read(1).get())
+}
+
+fn within_slots(old: Ref<Ref<usize>>) {
+    provide Alloc = Arena {}
+    let new = Ref.new(Ref.new(5usize))
+    var l: Slots<Node> = Slots.new()
+    let k = l.insert(Node { w: Pair { a: old, b: new }, n: 1 })
+    old.set(l[k].w.read(1).get())
+}
+
+fn main() {}

@@ -54,9 +54,9 @@ pub struct Cell {
     pub started: bool,
 }
 impl Cell {
-    fn join(self, o: Cell, s: &mut Sets) -> Cell {
+    fn join(self, o: Cell, apart: bool, s: &mut Sets) -> Cell {
         Cell {
-            val: self.val.join_apart(o.val, s),
+            val: if apart { self.val.join_apart(o.val, s) } else { self.val.join(o.val, s) },
             place: s.union(self.place, o.place),
             gone: s.union(self.gone, o.gone),
             done: s.intersect(self.done, o.done),
@@ -87,6 +87,7 @@ pub struct State {
     pub cells: Vec<Cell>,
     pub born: Vec<u32>,
     pub clock: u32,
+    pub has_cells: bool,
     trail: Vec<(u32, Cell)>,
     marks: u32,
     stamps: Vec<u32>,
@@ -104,6 +105,7 @@ impl State {
         self.stamps.resize(cells, 0);
         self.epoch = 0;
         self.clock = 0;
+        self.has_cells = false;
         self.trail.clear();
         self.marks = 0;
     }
@@ -144,7 +146,7 @@ impl State {
         cells
     }
     pub fn absorb(&mut self, cell: u32, seen: Cell, sets: &mut Sets) {
-        let joined = self.cells[cell as usize].join(seen, sets);
+        let joined = self.cells[cell as usize].join(seen, self.has_cells, sets);
         self.set(cell as usize, joined);
     }
     pub fn unmark(&mut self) {
@@ -199,7 +201,7 @@ impl State {
         let shared = a.changes.len();
         for c in &mut a.changes {
             if self.stamps[c.cell as usize] != base_epoch {
-                c.now = c.now.join(c.base, sets);
+                c.now = c.now.join(c.base, self.has_cells, sets);
             }
         }
         self.epoch += 1;
@@ -209,7 +211,7 @@ impl State {
         let mut both = 0;
         for c in &b.changes {
             if self.stamps[c.cell as usize] != self.epoch {
-                a.changes.push(Change { now: c.now.join(c.base, sets), ..*c });
+                a.changes.push(Change { now: c.now.join(c.base, self.has_cells, sets), ..*c });
             } else {
                 both += 1;
             }
@@ -219,7 +221,7 @@ impl State {
             for c in &mut a.changes[..shared] {
                 let other = if both > 8 { theirs.get(&c.cell).copied() } else { b.changes.iter().find(|o| o.cell == c.cell).map(|o| o.now) };
                 if let Some(o) = other {
-                    c.now = c.now.join(o, sets);
+                    c.now = c.now.join(o, self.has_cells, sets);
                 }
             }
         }
@@ -251,7 +253,7 @@ impl State {
         let mut grew = false;
         for c in &d.changes {
             let old = self.cells[c.cell as usize];
-            let mut new = old.join(c.now, sets);
+            let mut new = old.join(c.now, self.has_cells, sets);
             if old.poison != 0 {
                 new.poison = old.poison;
             }
@@ -294,8 +296,7 @@ mod tests {
         st.apply(j);
         st.unmark();
         assert_eq!(st.cells[0], holding(a));
-        let known_to_one_way = Val { beside: ab, ..holding(ab).val };
-        assert_eq!(st.cells[1], Cell { val: known_to_one_way, ..holding(ab) });
+        assert_eq!(st.cells[1], holding(ab));
         assert_eq!(st.cells[2], Cell::default());
     }
     #[test]

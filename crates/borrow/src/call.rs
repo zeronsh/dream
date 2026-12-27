@@ -775,6 +775,10 @@ impl<'a> Checker<'a> {
             (_, OWNED) => op.val.owned,
             (_, TOP) => op.val.top,
             (_, DEEP) if wraps && !matches!(op.ty.kind(), TyKind::Opaque(..) | TyKind::Param(..)) => views(self, op.val),
+            (_, DEEP) if crate::shared::content(op.ty) != op.ty => {
+                let owners = self.owners_of_what_is_hidden(op.val.top, op.ty);
+                self.union(op.val.deep, owners)
+            }
             (_, DEEP) => op.val.deep,
             _ => Set::EMPTY,
         }
@@ -926,10 +930,11 @@ impl<'a> Checker<'a> {
         let k = self.props(t);
         let seen = self.all_it_views(t);
         let cx = &Site { texts: shows_only_what_it_holds(t), ..*cx };
+        let has_cells = k & (props::REFS | props::CHANNELS) != 0;
         let mut slot = |i: usize, bit: u32| if k & bit != 0 { self.gather(sink[i], i, k & props::SHARED_OWNERS != 0, cx, places, seen.as_deref().filter(|_| i != OWNED)) } else { Set::EMPTY };
         let v = Val { owned: slot(OWNED, props::O), top: slot(TOP, props::V0), deep: slot(DEEP, props::V1), home: Set::EMPTY, beside: Set::EMPTY };
         let v = if k & props::REFS != 0 { self.out_of_cells(v, sink[OWNED], t, cx.first) } else { v };
-        let v = self.beside_cells_of_arguments(v, sink, t, cx.first);
+        let v = if has_cells { self.beside_cells_of_arguments(v, sink, cx.first) } else { v };
         let v = if k & props::VIEWS_BEHIND == 0 { Val { deep: self.regions(v.deep), ..v } } else { v };
         let v = if v.top.is_empty() && v.deep.is_empty() || flow::holds_callable(self.p, self.sig.map_or(&Generics::default(), |s| &s.generics), t) { v } else { self.without_callables(v) };
         let v = if self.s.tokens.has_ties() { self.without_ties(v, k) } else { v };
@@ -946,28 +951,40 @@ impl<'a> Checker<'a> {
         };
         Val { owned: self.s.sets.filter(owned, stays), ..v }
     }
+    fn join_captured(&mut self, held: Val, v: Val, of: Ty) -> Val {
+        if !self.s.state.has_cells || self.props(of) & (props::V0 | props::V1 | props::REFS | props::CHANNELS | props::GENERIC) != 0 {
+            return self.join_apart(held, v);
+        }
+        let views = v.views(&mut self.s.sets);
+        let v = self.join(held, v);
+        Val { beside: self.union(v.beside, views), ..v }
+    }
+    pub fn kept_of(&mut self, v: Val, stored: Ty) -> Val {
+        let seen = self.all_it_views(stored);
+        let views = v.views(&mut self.s.sets);
+        let mut kept = self.s.sets.get(views).to_vec();
+        kept.retain(|t| match self.s.tokens.all[*t as usize] {
+            Token::Loan { root, .. } if self.is_body_local(root) => seen.as_deref().is_none_or(|v| !v.never_looks_into(self.p, self.b.locals[LocalId(root)].ty)),
+            Token::Param { local, slot } if slot as usize == PLACE => seen.as_deref().is_none_or(|v| !v.never_looks_into(self.p, self.b.locals[local].ty)),
+            _ => !self.lies_where_none_is_viewed(*t, seen.as_deref()),
+        });
+        let views = self.s.sets.intern(&kept);
+        Val { top: views, deep: views, ..Val::NONE }
+    }
     fn what_its_channels_may_get(&mut self, op: &Operand) -> Val {
         let stored = crate::shared::storable(self.p, self.props_for(op.ty), op.ty);
         if self.props(stored) & (props::V0 | props::V1) == 0 {
             return Val::NONE;
         }
-        let seen = self.all_it_views(stored);
-        let views = op.val.views(&mut self.s.sets);
-        let mut kept = self.s.sets.get(views).to_vec();
-        kept.retain(|t| match self.s.tokens.all[*t as usize] {
-            Token::Loan { root, .. } if self.is_body_local(root) => seen.as_deref().is_none_or(|v| !v.never_looks_into(self.p, self.b.locals[LocalId(root)].ty)),
-            _ => !self.lies_where_none_is_viewed(*t, seen.as_deref()),
-        });
-        let mut views = self.s.sets.intern(&kept);
+        let v = self.kept_of(op.val, stored);
+        let mut views = v.top;
         if let Some(held) = self.held_by_every_channel(op) {
             views = self.s.sets.without(views, held);
         }
         self.mask(Val { top: views, deep: views, ..Val::NONE }, stored)
     }
-    fn beside_cells_of_arguments(&mut self, v: Val, sink: &Sink, t: Ty, first: usize) -> Val {
-        if self.props(t) & (props::REFS | props::CHANNELS) == 0 {
-            return v;
-        }
+    fn beside_cells_of_arguments(&mut self, v: Val, sink: &Sink, first: usize) -> Val {
+        self.s.state.has_cells = true;
         let mut given = Val::NONE;
         for i in first..self.pending.len().min(first + MAX_PARAMS) {
             let op = self.pending[i];
@@ -1371,6 +1388,7 @@ impl<'a> Checker<'a> {
                     self.is_written = false;
                 }
             }
+            self.check_what_it_gives(callee, sig, i - first, &op, names_refs(i), self.span(e));
             if self.props(op.ty) & (props::REFS | props::CHANNELS) == 0 {
                 continue;
             }
@@ -1741,7 +1759,7 @@ impl<'a> Checker<'a> {
                     }
                     self.move_out(&pl, t, self.span(e))
                 };
-                captured = self.join_apart(captured, v);
+                captured = self.join_captured(captured, v, self.b.locals[cap.local].ty);
                 if self.homes.is_some() && self.reach {
                     self.note_captured(c, cap.local, v.home);
                 }
@@ -1958,13 +1976,13 @@ impl<'a> Checker<'a> {
                 let pl = self.capture_place(l);
                 self.access(&pl, Access::Read, self.span(e));
                 let v = self.mask(cell.val, self.b.locals[l].ty);
-                held = self.join_apart(held, v);
+                held = self.join_captured(held, v, self.b.locals[l].ty);
                 continue;
             }
             if !exclusive && self.is_fixed_closure(l) {
                 let pl = self.capture_place(l);
                 self.access(&pl, Access::Read, self.span(e));
-                held = self.join_apart(held, cell.val);
+                held = self.join_captured(held, cell.val, self.b.locals[l].ty);
                 continue;
             }
             let mut pl = self.capture_place(l);
@@ -1973,7 +1991,7 @@ impl<'a> Checker<'a> {
             let lent = self.borrow(&pl, exclusive);
             let inner = cell.val.views(&mut self.s.sets);
             let inner = self.union(inner, lent);
-            held = self.join_apart(held, Val { owned: cell.val.owned, top: inner, deep: inner, home: Set::EMPTY, beside: cell.val.beside });
+            held = self.join_captured(held, Val { owned: cell.val.owned, top: inner, deep: inner, home: Set::EMPTY, beside: cell.val.beside }, self.b.locals[l].ty);
         }
         (self.closure_value(held, produced), error)
     }
@@ -2241,13 +2259,26 @@ impl<'a> Checker<'a> {
         checked_at_the_end && !of_handler || self.permitted(t, mask, false)
     }
     pub fn check_param_store(&mut self, l: LocalId, v: Val, span: Span) {
-        self.check_store_behind_param(l, v, false, span);
+        self.check_store_in_param(l, v, false, span);
     }
     pub fn is_handed_out_by(&mut self, l: LocalId, t: Ty) -> bool {
         let of = self.b.locals[l].ty;
         content_of(of) != content_of(t) && (self.props(of) & (props::REFS | props::LINKS | props::CHANNELS) == 0 || self.is_callback(of))
     }
     pub fn check_store_behind_param(&mut self, l: LocalId, v: Val, is_handed_out: bool, span: Span) {
+        if self.kind_of(l.0) == Some(LocalKind::Param(Mode::Mut)) {
+            let v = self.mask_for_param(v, l);
+            let all = v.all(&mut self.s.sets);
+            let own = self.s.sets.get(all).iter().copied().find(|t| matches!(self.s.tokens.all[*t as usize], Token::Param { local, .. } if local == l));
+            if own.is_some()
+                && let Some(i) = self.param_index(l).filter(|i| *i < 28)
+            {
+                self.shown.own |= 1 << i;
+            }
+        }
+        self.check_store_in_param(l, v, is_handed_out, span);
+    }
+    fn check_store_in_param(&mut self, l: LocalId, v: Val, is_handed_out: bool, span: Span) {
         let all = v.all(&mut self.s.sets);
         if !all.is_empty() && !self.filled.contains(&(l, all)) {
             self.filled.push((l, all));

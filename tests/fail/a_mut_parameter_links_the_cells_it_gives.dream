@@ -1,0 +1,125 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Pair { a: Ref<Ref<usize>>, b: Ref<Ref<usize>> }
+struct Maker { f: move fn(usize) -> Ref<Ref<usize>> }
+struct Around<A> { a: A }
+
+trait Gives { fn give(mut self, i: usize) -> Ref<Ref<usize>> from self }
+impl Gives for Pair { fn give(mut self, i: usize) -> Ref<Ref<usize>> from self { if i == 0 { self.a } else { self.b } } }
+impl Gives for Maker { fn give(mut self, i: usize) -> Ref<Ref<usize>> from self { (self.f)(i) } }
+
+trait Mixes: Gives { fn mix(mut self) { self.give(0).set(self.give(1).get()) } }
+impl Mixes for Maker {}
+
+fn by_callback(mut f: fn(usize) -> Ref<Ref<usize>>) { f(0).set(f(1).get()) }
+fn by_names(mut f: fn(usize) -> Ref<Ref<usize>>) {
+    let a = f(0)
+    let b = f(1)
+    a.set(b.get())
+}
+fn put(a: Ref<Ref<usize>> from b, b: Ref<Ref<usize>>) { a.set(b.get()) }
+fn by_a_function(mut f: fn(usize) -> Ref<Ref<usize>>) { put(f(0), f(1)) }
+fn handed_on(mut f: fn(usize) -> Ref<Ref<usize>>) { by_callback(mut f) }
+fn in_a_closure(mut f: fn(usize) -> Ref<Ref<usize>>) {
+    let g = || f(0).set(f(1).get())
+    g()
+}
+fn by_a_place(mut f: fn(mut Ref<Ref<usize>>?)) {
+    var a: Ref<Ref<usize>>? = None
+    f(mut a)
+    var b: Ref<Ref<usize>>? = None
+    f(mut b)
+    if a is Some(x) { if b is Some(y) { x.set(y.get()) } }
+}
+fn by_two(mut f: fn() -> Ref<Ref<usize>>, mut g: fn() -> Ref<Ref<usize>>) { f().set(g().get()) }
+fn by_struct(mut m: Maker) { (m.f)(0).set((m.f)(1).get()) }
+fn by_bound<A: Gives>(mut a: A) { a.give(0).set(a.give(1).get()) }
+fn by_any(mut a: any Gives) { a.give(0).set(a.give(1).get()) }
+fn by_part<A: Gives>(mut a: Around<A>) { a.a.give(0).set(a.a.give(1).get()) }
+fn by_trait<A: Mixes>(mut a: A) { a.mix() }
+fn by_iter(mut l: Iter<Ref<Ref<usize>>>) {
+    let a = l.next() else { return }
+    let b = l.next() else { return }
+    a.set(b.get())
+}
+fn by_value(f: fn(mut Maker), mut m: Maker) { f(mut m) }
+
+fn callbacks(old: Ref<Ref<usize>>) {
+    provide Alloc = Arena {}
+    let new = Ref.new(Ref.new(5usize))
+    by_callback(mut |i| if i == 0 { old } else { new })
+    by_names(mut |i| if i == 0 { old } else { new })
+    by_a_function(mut |i| if i == 0 { old } else { new })
+    handed_on(mut |i| if i == 0 { old } else { new })
+    in_a_closure(mut |i| if i == 0 { old } else { new })
+    var n = 0
+    by_a_place(mut |mut a| { n += 1; a = if n == 1 { Some(old) } else { Some(new) } })
+    by_two(mut || old, mut || new)
+}
+
+fn structs(old: Ref<Ref<usize>>) {
+    provide Alloc = Arena {}
+    let new = Ref.new(Ref.new(5usize))
+    var m = Maker { f: move |i| if i == 0 { old } else { new } }
+    by_struct(mut m)
+    by_bound(mut m)
+    by_trait(mut m)
+    m.mix()
+    by_any(mut m)
+    var p = Pair { a: old, b: new }
+    by_bound(mut p)
+    var o = Around { a: Pair { a: old, b: new } }
+    by_part(mut o)
+}
+
+fn lists(old: Ref<Ref<usize>>) {
+    provide Alloc = Arena {}
+    let new = Ref.new(Ref.new(5usize))
+    var l = [old, new].iter()
+    by_iter(mut l)
+    var k = (0..2usize).map(|i| if i == 0 { old } else { new })
+    by_iter(mut k)
+}
+
+fn values(old: Ref<Ref<usize>>) {
+    provide Alloc = Arena {}
+    let new = Ref.new(Ref.new(5usize))
+    var m = Maker { f: move |i| if i == 0 { old } else { new } }
+    by_value(by_struct, mut m)
+    by_value(|mut m| { (m.f)(0).set((m.f)(1).get()) }, mut m)
+    let g = |mut m: Maker| (m.f)(0).set((m.f)(1).get())
+    g(mut m)
+}
+
+fn texts(old: Ref<str>, t: str) needs Alloc {
+    let new = Ref.new(t)
+    both(mut |i| if i == 0 { old } else { new })
+}
+fn both(mut f: fn(usize) -> Ref<str>) { f(0).set(f(1).get()) }
+
+fn hidden(old: Ref<Ref<usize>>) {
+    provide Alloc = Arena {}
+    let new = Ref.new(Ref.new(5usize))
+    var b: Box<any Gives> = Box.new(Pair { a: old, b: new })
+    by_any(mut b)
+    b.give(0).set(b.give(1).get())
+    var l: Vec<Box<any Gives>> = Vec.new()
+    l.push(Box.new(Pair { a: old, b: new }))
+    by_any(mut l[0])
+    for mut x in mut l { by_any(mut x) }
+}
+
+struct Beside<A, B> { a: A, b: B }
+trait Step { fn step(mut self) }
+impl<T: Copy> Step for Beside<Ref<T>, T> { fn step(mut self) { self.a.set(self.b) } }
+fn half_known<B: Copy>(r: Ref<str>, b: B) needs Alloc where Beside<Ref<str>, B>: Step {
+    var t: Box<any Step> = Box.new(Beside { a: r, b })
+    t.step()
+}
+fn asks_half_known(r: Ref<str>) needs Alloc {
+    let own: String = "a text {1usize}"
+    half_known(r, own[..])
+}
+
+fn main() {}

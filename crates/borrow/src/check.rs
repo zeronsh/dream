@@ -398,8 +398,26 @@ impl<'a> Checker<'a> {
     pub fn join(&mut self, a: Val, b: Val) -> Val {
         a.join(b, &mut self.s.sets)
     }
+    #[inline]
     pub fn join_apart(&mut self, a: Val, b: Val) -> Val {
-        a.join_apart(b, &mut self.s.sets)
+        if self.s.state.has_cells { self.join_beside_cells(a, b) } else { self.join(a, b) }
+    }
+    fn join_beside_cells(&mut self, a: Val, b: Val) -> Val {
+        let v = a.join_apart(b, &mut self.s.sets);
+        if v.beside.is_empty() {
+            return v;
+        }
+        let known = self.s.sets.union(a.beside, b.beside);
+        let (in_a, in_b) = (a.views(&mut self.s.sets), b.views(&mut self.s.sets));
+        let tokens = &self.s.tokens;
+        let of = |s: Set| self.s.sets.get(s).iter().filter_map(|t| if let Token::Loan { root, path, .. } = tokens.all[*t as usize] { Some((root, path)) } else { None }).collect::<Vec<_>>();
+        let (in_a, in_b) = (of(in_a), of(in_b));
+        let in_both = |t: u32| matches!(tokens.all[t as usize], Token::Loan { root, path, .. } if in_a.contains(&(root, path)) && in_b.contains(&(root, path)));
+        if in_a.is_empty() || in_b.is_empty() || !self.s.sets.get(v.beside).iter().any(|t| in_both(*t)) {
+            return v;
+        }
+        let kept: Vec<u32> = self.s.sets.get(v.beside).iter().copied().filter(|t| self.s.sets.get(known).contains(t) || !in_both(*t)).collect();
+        Val { beside: self.s.sets.intern(&kept), ..v }
     }
     pub fn union(&mut self, a: Set, b: Set) -> Set {
         self.s.sets.union(a, b)
@@ -409,6 +427,7 @@ impl<'a> Checker<'a> {
             return v;
         }
         let k = self.props(t);
+        self.s.state.has_cells |= k & props::MAY_HOLD_CELLS != 0;
         let pick = |s: Set, bit: u32| if k & bit != 0 { s } else { Set::EMPTY };
         let mut out = Val { owned: pick(v.owned, props::O), top: pick(v.top, props::V0), deep: pick(v.deep, props::V1), home: pick(v.home, props::GROWS | props::HOLDS_RUNS), beside: v.beside };
         if !out.deep.is_empty() && k & props::VIEWS_BEHIND == 0 {
@@ -454,6 +473,7 @@ impl<'a> Checker<'a> {
         }
         let local = &self.b.locals[l];
         let k = self.props(local.ty);
+        self.s.state.has_cells |= k & props::MAY_HOLD_CELLS != 0;
         if k & props::SLOTS != 0 || !c.place.is_empty() || !c.val.is_none() {
             self.holders.push(l.0);
         }
@@ -512,9 +532,27 @@ impl<'a> Checker<'a> {
     pub fn kept_behind(&mut self, v: Val, content: Ty) -> Set {
         if self.props(content) & props::O != 0 { v.all(&mut self.s.sets) } else { v.views(&mut self.s.sets) }
     }
-    pub fn inside(&mut self, v: Val) -> Val {
+    pub fn inside(&mut self, v: Val, t: Ty) -> Val {
         let owners = self.who_may_own(v.deep);
-        Val { owned: self.union(v.owned, owners), top: v.deep, ..v }
+        let owned = self.union(v.owned, owners);
+        let hidden = self.owners_of_what_is_hidden(v.top, t);
+        Val { owned: self.union(owned, hidden), top: v.deep, ..v }
+    }
+    pub fn owners_of_what_is_hidden(&mut self, shown: Set, t: Ty) -> Set {
+        if shown.is_empty() {
+            return Set::EMPTY;
+        }
+        let t = crate::shared::content(t);
+        let k = self.props(t);
+        if k & props::O == 0 || k & (props::REFS | props::CHANNELS) == 0 || !self.leads_to_any(t) {
+            return Set::EMPTY;
+        }
+        let tokens = &self.s.tokens;
+        self.s.sets.filter(shown, |t| match tokens.all[t as usize] {
+            Token::Param { slot, .. } => slot as usize == flow::OWNED,
+            Token::Region { .. } | Token::Caller { .. } => true,
+            Token::Loan { .. } => false,
+        })
     }
     fn who_may_own(&mut self, views: Set) -> Set {
         const OWNERS: u32 = props::O | props::REFS | props::CHANNELS | props::GENERIC | props::RAW | props::SHARED | props::VIEWS_OWNED | props::GROWS | props::CONFINED;

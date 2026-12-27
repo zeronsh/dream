@@ -50,9 +50,9 @@ impl Checker<'_> {
             _ => false,
         }
     }
-    pub fn hides_who_fills(&mut self, callee: Callee, sig: Option<&FnSig>, op: &Operand, i: usize) -> bool {
+    pub fn traits_asked(&mut self, callee: Callee, sig: Option<&FnSig>, op: &Operand, i: usize) -> Vec<(Ty, DefId)> {
         let mut asked: Vec<(Ty, DefId)> = vec![];
-        let (Callee::Fn { args, .. } | Callee::Trait { args, .. } | Callee::Service { args, .. }) = callee else { return false };
+        let (Callee::Fn { args, .. } | Callee::Trait { args, .. } | Callee::Service { args, .. }) = callee else { return asked };
         if let Some(sig) = sig
             && let Some(q) = sig.params.get(i)
         {
@@ -78,6 +78,12 @@ impl Checker<'_> {
                     asked.push((t, s.def));
                 }
             }
+        }
+        asked
+    }
+    pub fn hides_who_fills(&mut self, callee: Callee, sig: Option<&FnSig>, op: &Operand, i: usize) -> bool {
+        for (t, d) in self.traits_asked(callee, sig, op, i) {
+            let Some(tr) = self.p.traits.get(&d) else { continue };
             for (_, m) in &tr.methods {
                 let sig = self.p.sig(*m);
                 let shows = sig.params.iter().enumerate().any(|(i, q)| if i == 0 && sig.has_self { q.mode == Mode::Mut } else { flow::callback_type(q.ty, &sig.generics).is_none() && self.props(q.ty) & (props::REFS | props::GENERIC) != 0 });
@@ -89,6 +95,12 @@ impl Checker<'_> {
         false
     }
     pub fn check_parts(&mut self, callee: Callee, sig: Option<&FnSig>, i: usize, op: &Operand, is_told: bool, span: Span) {
+        self.check_parts_where(op, span, &mut |c| {
+            let of_a_trait = matches!(callee, Callee::Fn { def, .. } if (i > 0 || op.mode == Mode::Mut) && Flows::contract(c.p, def).0 != def && c.flows.links_by_its_body(c.p, def));
+            of_a_trait || is_told && (c.fills_cells_on_its_own(callee) || c.hands_cells_on(callee, op.mode, i)) || c.hides_who_fills(callee, sig, op, i)
+        });
+    }
+    pub fn check_parts_where(&mut self, op: &Operand, span: Span, are_filled: &mut dyn FnMut(&mut Self) -> bool) {
         let ty = self.behind_what_hides(op);
         let given = *op;
         let op = Operand { ty, ..given };
@@ -131,9 +143,7 @@ impl Checker<'_> {
         if homes.is_none() && parts.is_none() && (!puts_views || views.is_none()) {
             return;
         }
-        let of_a_trait = matches!(callee, Callee::Fn { def, .. } if (i > 0 || op.mode == Mode::Mut) && Flows::contract(self.p, def).0 != def && self.flows.links_by_its_body(self.p, def));
-        let fills = of_a_trait || is_told && (self.fills_cells_on_its_own(callee) || self.hands_cells_on(callee, op.mode, i)) || self.hides_who_fills(callee, sig, &given, i);
-        if !fills {
+        if !are_filled(self) {
             return;
         }
         let of_two = homes.map(|all| Val { owned: all, deep: all, ..Val::NONE });
@@ -203,7 +213,7 @@ impl Checker<'_> {
         });
         self.s.sets.intern(&kept)
     }
-    fn leads_to_any(&self, t: Ty) -> bool {
+    pub fn leads_to_any(&self, t: Ty) -> bool {
         flow::leads_to_one(self.p, t, &|t| matches!(t.kind(), TyKind::Any(_)))
     }
     pub fn check_parts_of_items(&mut self, iter: ExprId, (next, args): (DefId, Tys), val: Val) {

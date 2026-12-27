@@ -1159,7 +1159,7 @@ impl<'a> Checker<'a> {
         let l = &mut self.loops[i];
         match value {
             Some(v) => {
-                l.value = l.value.join_apart(v, &mut self.s.sets);
+                l.value = if self.s.state.has_cells { l.value.join_apart(v, &mut self.s.sets) } else { l.value.join(v, &mut self.s.sets) };
                 l.breaks = self.s.state.merge(l.breaks.take(), Some(d), &mut self.s.sets);
             }
             None => l.continues = self.s.state.merge(l.continues.take(), Some(d), &mut self.s.sets),
@@ -1652,9 +1652,9 @@ impl<'a> Checker<'a> {
                 let r = self.runs.last_mut().unwrap();
                 r.returns = self.s.state.merge(r.returns.take(), Some(d), &mut self.s.sets);
                 if failing {
-                    r.error = r.error.join_apart(v, &mut self.s.sets);
+                    r.error = if self.s.state.has_cells { r.error.join_apart(v, &mut self.s.sets) } else { r.error.join(v, &mut self.s.sets) };
                 } else {
-                    r.value = r.value.join_apart(v, &mut self.s.sets);
+                    r.value = if self.s.state.has_cells { r.value.join_apart(v, &mut self.s.sets) } else { r.value.join(v, &mut self.s.sets) };
                 }
             }
         }

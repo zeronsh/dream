@@ -2,6 +2,7 @@ use crate::check::{Checker, Operand};
 use crate::flow::{Builder, Flows};
 use crate::props;
 use crate::sets::Set;
+use crate::shared::content;
 use crate::state::Val;
 use crate::token::Token;
 use crate::unseen::bodies_of;
@@ -28,6 +29,104 @@ impl Checker<'_> {
             Callee::Value(_) => vec![],
         };
         of.into_iter().any(|d| self.flows.mixes_by_its_body(self.p, d))
+    }
+    fn links_what_it_gives(&self, callee: Callee, i: usize) -> bool {
+        let (of, i) = match callee {
+            Callee::Fn { def, .. } => (vec![def], i),
+            Callee::Trait { self_ty, .. } if i == 0 && self_ty.has(flags::PARAM) => (vec![], i),
+            Callee::Trait { method, self_ty, .. } => (bodies_of(self.p, method, Some(self_ty)), i),
+            Callee::Service { method, .. } => (bodies_of(self.p, method, None), i + 1),
+            Callee::Value(_) => (vec![], i),
+        };
+        of.into_iter().any(|d| self.flows.links_what_it_gives(self.p, d).checked_shr(i as u32).is_some_and(|own| own & 1 != 0))
+    }
+    fn links_through_a_trait(&mut self, callee: Callee, sig: Option<&FnSig>, op: &Operand, i: usize) -> bool {
+        self.traits_asked(callee, sig, op, i).into_iter().any(|(t, d)| {
+            let Some(tr) = self.p.traits.get(&d) else { return false };
+            tr.methods.iter().filter(|(_, m)| self.p.sig(*m).has_self).any(|(_, m)| bodies_of(self.p, *m, Some(t)).into_iter().any(|d| self.flows.links_what_it_gives(self.p, d) & 1 != 0))
+        })
+    }
+    pub fn check_what_it_gives(&mut self, callee: Callee, sig: Option<&FnSig>, i: usize, op: &Operand, is_told: bool, span: Span) {
+        if !self.reach || sig.and_then(|s| s.params.get(i)).is_none_or(|q| q.mode != Mode::Mut) {
+            return;
+        }
+        let hides = self.leads_to_any(content(op.ty));
+        let op = &if hides { self.with_what_it_is_part_of(op) } else { *op };
+        if op.val.is_none() {
+            return;
+        }
+        let given = Operand { ty: self.behind_what_hides(op), ..*op };
+        let mut cells = self.cells_handed_out_by(given.ty).to_vec();
+        cells.retain(|t| !self.leads_to_any(*t));
+        let holds = match hides {
+            true => self.holds_cells(op.ty) && !self.is_judged_by_who_knows_it(op) && !self.hides_who_fills(callee, sig, op, i),
+            false => !is_told && self.holds_cells(op.ty),
+        };
+        let knows_none = !holds && !hides && cells.iter().all(|t| self.p.is_std(self.def) && crate::shared::is_generic(*t));
+        if knows_none || !self.links_what_it_gives(callee, i) && (cells.is_empty() || op.ty.has(flags::PARAM) || !self.links_through_a_trait(callee, sig, op, i)) {
+            return;
+        }
+        if self.leads_to_any(content(given.ty)) {
+            self.gives_what_its_params_give(&given);
+            self.shown.mixes |= self.has_what_is_open(op);
+        }
+        if holds {
+            self.check_parts_where(op, span, &mut |_| true);
+        }
+        if !cells.is_empty() && !self.only_makes_cells(&given) {
+            self.share_with_what_it_hands_out(given, &cells, &mut |c, t| c.what_goes_into_its_cells(&given, t), span);
+        }
+    }
+    fn with_what_it_is_part_of(&mut self, op: &Operand) -> Operand {
+        let mut val = op.val;
+        if let Some(place) = op.place.filter(|_| val.is_none()) {
+            let lent = self.s.sets.get(place.lent).to_vec();
+            for t in lent {
+                if let Token::Loan { root, .. } = self.s.tokens.all[t as usize]
+                    && self.is_body_local(root)
+                {
+                    let of = self.s.state.cells[root as usize].val;
+                    val = self.join(val, of);
+                }
+            }
+        }
+        Operand { val, ..*op }
+    }
+    fn has_what_is_open(&mut self, op: &Operand) -> bool {
+        let all = op.val.all(&mut self.s.sets);
+        self.s.sets.get(all).iter().any(|t| matches!(self.s.tokens.all[*t as usize], Token::Param { local, .. } if self.b.locals[local].ty.has(flags::PARAM)))
+    }
+    fn is_judged_by_who_knows_it(&mut self, op: &Operand) -> bool {
+        let all = op.val.all(&mut self.s.sets);
+        self.s.sets.get(all).iter().all(|t| matches!(self.s.tokens.all[*t as usize], Token::Param { local, .. } if self.b.locals[local].ty.has(flags::PARAM)))
+    }
+    fn gives_what_its_params_give(&mut self, op: &Operand) {
+        let mut all = op.val.all(&mut self.s.sets);
+        if let Some(place) = op.place {
+            all = self.union(all, place.lent);
+        }
+        let mut from: Vec<LocalId> = self.s.sets.get(all).iter().filter_map(|t| match self.s.tokens.all[*t as usize] {
+            Token::Param { local, .. } => Some(local),
+            _ => None,
+        }).collect();
+        from.extend(op.place.map(|p| LocalId(p.root)));
+        for l in from {
+            if self.kind_of(l.0) == Some(LocalKind::Param(Mode::Mut))
+                && let Some(i) = self.param_index(l).filter(|i| *i < 28)
+            {
+                self.shown.own |= 1 << i;
+            }
+        }
+    }
+    fn what_goes_into_its_cells(&mut self, op: &Operand, stored: Ty) -> Val {
+        let v = self.kept_of(op.val, stored);
+        let only_in_one = self.s.sets.get(op.val.beside);
+        let news: Vec<u32> = self.s.sets.get(v.top).iter().copied().filter(|t| !matches!(self.s.tokens.all[*t as usize], Token::Loan { .. }) || only_in_one.contains(t)).collect();
+        let views = self.s.sets.intern(&news);
+        let v = Val { top: views, deep: views, ..v };
+        let all = op.val.all(&mut self.s.sets);
+        let owned = self.regions(all);
+        self.mask(Val { owned, ..v }, stored)
     }
     fn links_in_a_contract(&self, callee: Callee) -> bool {
         let of = match callee {
@@ -112,7 +211,12 @@ impl Checker<'_> {
             let put = if is_open { self.of_this_call(all) } else { all };
             self.shown.mixes |= is_open;
             let into = if is_open { Operand { val: self.of_who_may_own_cells(op.val), ..*op } } else { *op };
-            if (is_open || self.holds_cells(op.ty)) && !self.puts_in(&into, put, span) {
+            let own = self.shown.own;
+            let is_refused = (is_open || self.holds_cells(op.ty)) && !self.puts_in(&into, put, span);
+            if is_open {
+                self.shown.own = own;
+            }
+            if is_refused {
                 return;
             }
         }
@@ -138,10 +242,10 @@ impl Checker<'_> {
         Val { owned, deep, ..Val::NONE }
     }
     pub fn check_mixing_value(&mut self, callee: Callee, sig: &FnSig, targs: Tys, span: Span) {
-        if !self.reach || !sig.params.iter().any(|q| { let t = q.ty.subst(targs); self.holds_cells(t) || self.is_open(t) }) {
+        if !self.reach || !sig.params.iter().any(|q| { let t = q.ty.subst(targs); self.holds_cells(t) || self.is_open(t) || q.mode == Mode::Mut && self.hands_out_cells(t) }) {
             return;
         }
-        if self.mixes_in_a_body(callee) || !self.mixed_through_bounds(sig, targs).is_empty() {
+        if self.mixes_in_a_body(callee) || !self.mixed_through_bounds(sig, targs).is_empty() || (0..sig.params.len()).any(|i| self.links_what_it_gives(callee, i)) {
             let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. }) = callee else { return };
             let name = self.p.defs[def].name;
             let d = Diag::error("E0505", span, format!("`{name}` may store one of its arguments in another, which its type does not say"));

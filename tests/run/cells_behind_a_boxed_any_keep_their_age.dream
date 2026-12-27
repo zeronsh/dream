@@ -1,0 +1,65 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Pair { a: Ref<Ref<usize>>, b: Ref<Ref<usize>> }
+trait Gives {
+    fn give(mut self, i: usize) -> Ref<Ref<usize>> from self
+    fn read(self, i: usize) -> Ref<Ref<usize>> from self
+}
+impl Gives for Pair {
+    fn give(mut self, i: usize) -> Ref<Ref<usize>> from self { if i == 0 { self.a } else { self.b } }
+    fn read(self, i: usize) -> Ref<Ref<usize>> from self { if i == 0 { self.a } else { self.b } }
+}
+
+fn handed_out(old: Ref<Ref<usize>>) -> Ref<Ref<usize>> from (old, Alloc) needs Alloc {
+    let new = Ref.new(Ref.new(5usize))
+    let b: Box<any Gives> = Box.new(Pair { a: old, b: new })
+    b.read(1)
+}
+
+fn linked(old: Ref<Ref<usize>>) needs Alloc {
+    let new = Ref.new(Ref.new(6usize))
+    var l: Vec<Box<any Gives>> = Vec.new()
+    l.push(Box.new(Pair { a: old, b: new }))
+    for mut b in mut l { b.give(0).set(b.give(1).get()) }
+}
+
+fn numbers_of_the_new(old: Ref<Ref<usize>>) -> usize {
+    provide Alloc = Arena {}
+    let new = Ref.new(Ref.new(7usize))
+    let b: Box<any Gives> = Box.new(Pair { a: old, b: new })
+    old.get().set(b.read(1).get().get() + b.read(0).get().get())
+    b.read(1).get().get()
+}
+
+struct State { n: usize }
+trait Widget {
+    fn draw(mut self)
+    fn state(self) -> Ref<State> from self
+}
+struct Button { state: Ref<State>, own: Ref<State>, label: String }
+impl Widget for Button {
+    fn draw(mut self) {
+        self.own.n += 1
+        self.state.n += self.own.n + self.label.len
+    }
+    fn state(self) -> Ref<State> from self { self.state }
+}
+fn frame(state: Ref<State>) {
+    provide Alloc = Arena {}
+    var all: Vec<Box<any Widget>> = Vec.new()
+    for i in 0..2usize { all.push(Box.new(Button { state, own: Ref.new(State { n: i }), label: "button {i}" })) }
+    for mut w in mut all { w.draw() }
+    all[1].state().n += 100
+}
+
+fn main() needs Alloc, Out {
+    let old = Ref.new(Ref.new(1usize))
+    Out.println("{handed_out(old).get().get()}")
+    linked(old)
+    Out.println("{old.get().get()}")
+    Out.println("{numbers_of_the_new(old)} {old.get().get()}")
+    let state = Ref.new(State { n: 0 })
+    frame(state)
+    Out.println("{state.n}")
+}

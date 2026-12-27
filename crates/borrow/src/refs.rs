@@ -58,6 +58,11 @@ impl<'a> Checker<'a> {
         let homes = self.where_cells_are_linked(homes);
         let homes = self.that_may_hold_cells(homes);
         let homes = self.s.sets.get(homes).to_vec();
+        if self.are_of_one_that_gives(op.ty, v, &homes) {
+            let d = Diag::error("E0505", span, "one cell that a parameter gives is stored in another, and the type of a callback does not say that");
+            self.report(d.note("do this in a function and call that one by its name: there the cells are known"));
+            return false;
+        }
         if self.props(op.ty) & props::LINKS != 0
             && let Some(first) = homes.first()
         {
@@ -226,6 +231,19 @@ impl<'a> Checker<'a> {
     }
     fn keeps_owners_in_cells(&mut self, t: Ty) -> bool {
         self.props(t) & props::LINKS != 0 || self.hands_owners(t)
+    }
+    fn are_of_one_that_gives(&mut self, t: Ty, v: Val, homes: &[u32]) -> bool {
+        if self.runs.is_empty() {
+            return false;
+        }
+        let all = v.all(&mut self.s.sets);
+        let given = self.s.sets.get(all).to_vec();
+        given.into_iter().any(|x| {
+            let Token::Param { local, .. } = self.s.tokens.all[x as usize] else { return false };
+            let is_changed = self.kind_of(local.0) == Some(LocalKind::Param(Mode::Mut)) && self.closure_param(local).is_some();
+            let is_home = homes.iter().any(|h| matches!(self.s.tokens.all[*h as usize], Token::Param { local: l, .. } if l == local));
+            is_changed && is_home && self.is_handed_out_by(local, t)
+        })
     }
     fn may_lend_cells(&mut self, param: LocalId) -> bool {
         let t = self.b.locals[param].ty;

@@ -118,7 +118,7 @@ impl<'a> Checker<'a> {
     fn pattern_elements(&mut self, pl: Place, t: Ty) -> Place {
         match t.kind() {
             TyKind::Slice(_) | TyKind::Str if pl.sliced => {
-                let val = self.inside(pl.val);
+                let val = self.inside(pl.val, t);
                 Place { val, behind: true, viewed: false, ..pl }
             }
             TyKind::Slice(_) | TyKind::Str => {
@@ -174,7 +174,7 @@ impl<'a> Checker<'a> {
     }
     pub fn behind_a_place(&mut self, part: Place, whole: Val, stored: Option<Ty>, owned: bool) -> Place {
         let Some(TyKind::MutRef(t)) = stored.map(|t| t.kind()) else { return part };
-        let val = self.inside(part.val);
+        let val = self.inside(part.val, t);
         let sliced = matches!(t.kind(), TyKind::Slice(_));
         if owned {
             let kept = if self.copies_owners(t) { self.regions(val.owned) } else { Set::EMPTY };
@@ -242,7 +242,7 @@ impl<'a> Checker<'a> {
                     let v = self.as_view(pl, content_of(t), false);
                     self.mask(v, t)
                 } else if pl.sliced {
-                    let val = self.inside(pl.val);
+                    let val = self.inside(pl.val, t);
                     self.as_view(&Place { val, ..*pl }, content_of(t), false)
                 } else if owned || self.is_copy(t) {
                     let v = self.mask(pl.val, t);
