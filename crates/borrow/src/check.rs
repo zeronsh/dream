@@ -827,7 +827,7 @@ impl<'a> Checker<'a> {
             return Val { owned: Set::EMPTY, ..val };
         }
         let is_named = self.is_body_local(pl.root);
-        if pl.reach != Reach::Owned || if is_named { pl.behind || !pl.path.is_exact() } else { self.is_of_a_slice(pl.expr) } {
+        if if is_named { pl.reach != Reach::Owned || pl.behind || !pl.path.is_exact() } else { self.is_of_a_slice(pl.expr) } {
             self.access(pl, Access::Read, span);
             if self.reach {
                 self.report_move_from_borrow(pl, ty, span);

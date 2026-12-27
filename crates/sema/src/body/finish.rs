@@ -35,6 +35,7 @@ impl<'a> Fcx<'a> {
             let e = self.body.exprs[v];
             self.cx.check_given_to_c(self.s.infer.zonk(e.ty), changed, e.span, &mut self.diags);
         }
+        self.take_items();
         self.keep_behind();
         self.captures();
         self.know_constants_in_patterns();
@@ -303,7 +304,7 @@ impl<'a> Fcx<'a> {
         let t = self.zonk(t);
         if matches!(t.kind(), TyKind::ErrorSet(_)) { self.errors_in(t) } else { self.normalize(t) }
     }
-    fn final_tys(&mut self, ts: Tys) -> Tys {
+    pub fn final_tys(&mut self, ts: Tys) -> Tys {
         if ts.iter().all(|t| !t.has(OPEN)) { ts } else { intern_tys(&ts.iter().map(|t| self.final_ty(*t)).collect::<Vec<_>>()) }
     }
     fn final_target(&mut self, method: DefId, args: Tys) -> Option<(DefId, Tys)> {

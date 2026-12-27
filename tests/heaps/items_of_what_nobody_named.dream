@@ -1,0 +1,376 @@
+use std.alloc.Heap
+
+@derive(Clone)
+struct Row { name: String, n: usize }
+
+@derive(Clone)
+struct Item { row: Row, all: Vec<String>, two: [String; 2] }
+
+struct Shelf { rows: Vec<Row> }
+
+trait Say {
+    fn say(self) -> String
+        needs Alloc
+}
+
+impl Say for Row {
+    fn say(self) -> String
+        needs Alloc
+    {
+        "{self.name}!"
+    }
+}
+
+impl Row { fn text(move self) -> String { self.name } }
+enum Bad { Empty }
+type Run = move fn() -> usize
+
+fn made(s: str) -> String
+    needs Alloc
+{
+    "{s}~".to_string()
+}
+
+fn list(s: str) -> Vec<String>
+    needs Alloc
+{
+    [made(s), made("x"), "{s}{s}".to_string()]
+}
+
+fn row(s: str) -> Row
+    needs Alloc
+{
+    Row { name: made(s), n: s.len }
+}
+
+fn rows(s: str) -> Vec<Row>
+    needs Alloc
+{
+    [row(s), row("y")]
+}
+
+fn item(s: str) -> Item
+    needs Alloc
+{
+    Item { row: row(s), all: list(s), two: [made(s), made("z")] }
+}
+
+fn boxes(s: str) -> Vec<Box<Row>>
+    needs Alloc
+{
+    [Box.new(row(s)), Box.new(row("y"))]
+}
+
+fn says(s: str) -> Vec<any Say>
+    needs Alloc
+{
+    [row(s), row("y")]
+}
+
+fn runs(s: str) -> Vec<Run>
+    needs Alloc
+{
+    let t = made(s);
+    let u = made(s);
+    [move || t.len, move || u.len + 10]
+}
+
+fn maybe(s: str) -> String?
+    needs Alloc
+{
+    if s.is_empty() { None } else { Some(made(s)) }
+}
+
+fn lists(s: str) -> Vec<String>?
+    needs Alloc
+{
+    if s.is_empty() { None } else { Some(list(s)) }
+}
+
+fn may(s: str) -> Vec<String>
+    needs Alloc
+    fails Bad
+{
+    if s.is_empty() { fail Empty };
+    list(s)
+}
+
+fn pair(s: str) -> (String, usize)
+    needs Alloc
+{
+    (made(s), 7)
+}
+
+fn same<T>(move t: T) -> T { move t }
+fn calls<T>(f: fn() -> T) -> T { f() }
+
+fn alone<T>(move t: T) -> Vec<T>
+    needs Alloc
+{
+    [move t]
+}
+
+fn first(s: str) -> String
+    needs Alloc
+{
+    list(s)[0]
+}
+
+fn any(s: str, k: usize) -> String
+    needs Alloc
+{
+    list(s)[k]
+}
+
+fn whole(s: str) -> Row
+    needs Alloc
+{
+    rows(s)[0]
+}
+
+fn field(s: str) -> String
+    needs Alloc
+{
+    rows(s)[0].name
+}
+
+fn used_up(s: str) -> String
+    needs Alloc
+{
+    rows(s)[0].text()
+}
+
+fn in_a_field(s: str) -> String
+    needs Alloc
+{
+    item(s).all[1]
+}
+
+fn in_a_literal(s: str) -> Row
+    needs Alloc
+{
+    Shelf { rows: rows(s) }.rows[1]
+}
+
+fn in_a_list_of_lists(s: str) -> String
+    needs Alloc
+{
+    alone(list(s))[0][2]
+}
+
+fn in_a_tuple(s: str) -> String
+    needs Alloc
+{
+    (list(s), 1).0[1]
+}
+
+fn in_a_clone(s: str) -> String
+    needs Alloc
+{
+    item(s).clone().all[1]
+}
+
+fn a_box(s: str) -> Box<Row>
+    needs Alloc
+{
+    boxes(s)[1]
+}
+
+fn behind_a_trait(s: str) -> any Say
+    needs Alloc
+{
+    says(s)[0]
+}
+
+fn a_closure(s: str) -> Run
+    needs Alloc
+{
+    runs(s)[1]
+}
+
+fn generic<T>(move t: T) -> T
+    needs Alloc
+{
+    alone(move t)[0]
+}
+
+fn asked(s: str) -> String?
+    needs Alloc
+{
+    Some(move lists(s)?[2])
+}
+
+fn failing(s: str) -> String
+    needs Alloc
+    fails Bad
+{
+    may(s)?[2]
+}
+
+fn or_else(s: str) -> String
+    needs Alloc
+{
+    (may(s) else { list("other") })[0]
+}
+
+fn returned(s: str) -> String
+    needs Alloc
+{
+    if s.len > 1 { return list(s)[0] };
+    made(s)
+}
+
+fn in_a_branch(s: str) -> String
+    needs Alloc
+{
+    match s.len { 0 => made("none"), _ => list(s)[0] }
+}
+
+fn in_a_block(s: str) -> String
+    needs Alloc
+{
+    let a = { list(s)[1] };
+    a
+}
+
+fn given_on(s: str) -> String
+    needs Alloc
+{
+    same(move list(s)[1])
+}
+
+fn in_a_struct(s: str) -> Row
+    needs Alloc
+{
+    Row { name: move list(s)[1], n: 2 }
+}
+
+fn the_rest(s: str) -> Row
+    needs Alloc
+{
+    Row { ..rows(s)[0], n: 2 }
+}
+
+fn yielded(s: str) -> Iter<String>
+    needs Alloc
+{
+    for i in 0..3 { yield list(s)[i] }
+}
+
+fn without_an_alloc(move i: Item) -> String { same(move i).all[1] }
+
+fn taken_in_order(s: str, mut seen: Vec<usize>) -> String
+    needs Alloc
+{
+    counted(s, mut seen)[picked(mut seen)]
+}
+
+fn counted(s: str, mut seen: Vec<usize>) -> Vec<String>
+    needs Alloc
+{
+    seen.push(1);
+    list(s)
+}
+
+fn picked(mut seen: Vec<usize>) -> usize
+    needs Alloc
+{
+    seen.push(2);
+    1
+}
+
+test "an item of a list" {
+    provide Alloc = Heap {}
+    let (a, b, c, d, e) = (first("ab"), any("ab", 2), whole("ab"), field("ab"), used_up("ab"))
+    let after = list("PQR")
+    expect a == "ab~" &&
+        b == "abab" &&
+        c.name == "ab~" &&
+        c.n == 2 &&
+        d == "ab~" &&
+        e == "ab~" &&
+        after[0] == "PQR~"
+}
+
+test "of a list in something else" {
+    provide Alloc = Heap {}
+    let (a, b, c, d, e) = (
+        in_a_field("ab"),
+        in_a_literal("ab"),
+        in_a_list_of_lists("ab"),
+        in_a_tuple("ab"),
+        in_a_clone("ab")
+    )
+    let after = list("PQR")
+    expect a == "x~" &&
+        b.name == "y~" &&
+        c == "abab" &&
+        d == "x~" &&
+        e == "x~" &&
+        after[0] == "PQR~"
+}
+
+test "a box, a value behind a trait, a closure and a type parameter" {
+    provide Alloc = Heap {}
+    let a = a_box("ab")
+    let b = behind_a_trait("ab")
+    let c = a_closure("ab")
+    let d = generic(made("ab"))
+    let after = list("PQR")
+    expect a.name == "y~" && b.say() == "ab~!" && c() == 13 && d == "ab~" && after[0] == "PQR~"
+}
+
+test "behind a question mark, a failure and an else" {
+    provide Alloc = Heap {}
+    let a = asked("ab")
+    let b = failing("ab") else { made("none") }
+    let c = failing("") else { made("none") }
+    let (d, e) = (or_else("ab"), or_else(""))
+    let after = list("PQR")
+    expect a == Some("abab") &&
+        asked("") is None &&
+        b == "abab" &&
+        c == "none~" &&
+        d == "ab~" &&
+        e == "other~" &&
+        after[0] == "PQR~"
+}
+
+test "where a value ends" {
+    provide Alloc = Heap {}
+    let (a, b, c, d) = (returned("ab"), in_a_branch("ab"), in_a_block("ab"), given_on("ab"))
+    let (e, f, g) = (in_a_struct("ab"), the_rest("ab"), without_an_alloc(item("ab")))
+    let after = list("PQR")
+    expect a == "ab~" &&
+        b == "ab~" &&
+        c == "x~" &&
+        d == "x~" &&
+        e.name == "x~" &&
+        f.name == "ab~" &&
+        f.n == 2 &&
+        g == "x~" &&
+        after[0] == "PQR~"
+}
+
+test "of closures and generators" {
+    provide Alloc = Heap {}
+    let f = |s: str| list(s)[0]
+    let g = |s: str| {
+        if s.len > 2 { return list(s)[1] }
+        list(s)[2]
+    }
+    var all: Vec<String> = []
+    for x in yielded("ab") { all.push(move x) }
+    let (a, b, c, d) = (f("ab"), g("ab"), g("abc"), calls(|| item("ab")).all[0].clone())
+    let e = calls(|| list("ab")[1])
+    let after = list("PQR")
+    expect a == "ab~" && b == "abab" && c == "x~" && d == "ab~" && e == "x~" && after[0] == "PQR~"
+    expect all.len == 3 && all[0] == "ab~" && all[1] == "x~" && all[2] == "abab"
+}
+
+test "the index is asked once, after the list" {
+    provide Alloc = Heap {}
+    var seen: Vec<usize> = []
+    expect taken_in_order("ab", mut seen) == "x~"
+    expect seen == [1, 2]
+}
