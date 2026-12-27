@@ -201,7 +201,7 @@ impl Tables {
         };
         let mut out = vec![];
         loop {
-            let i = &record.inside[inside as usize];
+            let Some(i) = record.inside.get(inside as usize) else { return out };
             if self.is_shown(i.def) && !at.is_none() && !(record.wraps && inside == 0) && i.mark == Mark::Body {
                 out.push(Place { function: f, inside, at });
             }

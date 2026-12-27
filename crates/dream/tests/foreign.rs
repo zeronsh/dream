@@ -705,6 +705,20 @@ fn a_function_that_the_library_may_not_have_is_an_address_or_none() {
 }
 
 #[test]
+fn a_panic_in_the_first_call_of_a_thread_of_c_is_told_in_every_mode() {
+    const PROGRAM: &str = "@trusted\n\nuse std.c.Foreign\nuse std.intrinsics.addr_of_mut\n\ntype ThreadId = u64\n\nforeign \"c\" {\n    fn pthread_create(\n        out thread: ThreadId,\n        attributes: ptr<u8>?,\n        start: foreign fn(ptr<u32>) -> ptr<u32>,\n        given: ptr<u32>\n    ) -> i32\n    fn pthread_join(thread: ThreadId, result: usize) -> i32\n}\n\nforeign fn looks(p: ptr<u32>) -> ptr<u32> {\n    p.store(third([1, 2, 3], p.load() as usize))\n    p\n}\n\n@noinline\nfn third(all: [u32], at: usize) -> u32 { all[at] }\n\nfn main() needs Foreign, Out {\n    var number = 6u32\n    let (r, t) = pthread_create(None, looks, addr_of_mut(mut number))\n    pthread_join(t, 0)\n    Out.println(\"{r}\")\n}\n";
+    par_map(ALL_MODES.len(), 1, |i| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign").join(format!("first-call-{i}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.dream"), PROGRAM).unwrap();
+        let o = dream(&dir, &[&["run", "--accept-assume"], ALL_MODES[i], &["a.dream"]].concat());
+        let said = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.code() == Some(101) && said.contains("panic: index out of bounds at a.dream:24:") && !said.contains("internal compiler error"), "{:?} {:?} {said}", ALL_MODES[i], o.status);
+    });
+}
+
+#[test]
 fn a_panic_below_a_frame_of_c_ends_the_program_with_its_message() {
     const PROGRAM: &str = "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn qsort(mut base: [i32], count: usize, size: usize, order: foreign fn(ptr<i32>, ptr<i32>) -> i32)\n}\n\nforeign fn stops(a: ptr<i32>, b: ptr<i32>) -> i32 {\n    if a.load() != b.load() { panic(\"in a callback\") }\n    0\n}\n\nfn sorted(n: i32) -> i32\n    needs Foreign\n{\n    var list = [n, 2]\n    qsort(mut list, 2, 4, stops)\n    list[0]\n}\n\nfn main(args: [str])\n    needs Foreign, Out, Io, Alloc\n{\n    Out.println(\"before\")\n    if args.len > 1 {\n        Io.map([2, 1, 2], 3, |n| sorted(n)) catch { _ => return }\n    } else {\n        sorted(1)\n    }\n    Out.println(\"after\")\n}\n";
     par_map(MODES.len(), 1, |i| {
