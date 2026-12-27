@@ -1561,6 +1561,7 @@ impl Gpu {
         self.fill(filled(mut buffer), at * size_of<T>(), items.as_bytes())
     }
     pub fn times(self, wanted: bool) { measure(self.core, wanted) }
+    pub fn lost(self) -> usize { 0 }
     pub fn last_time(self) -> Duration? {
         let f = filling(self.core)
         f.took.map(|n| Duration { nanos: (n as f64 * f.nanoseconds) as i64 })

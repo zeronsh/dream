@@ -3009,6 +3009,7 @@ impl Gpu {
         self.fill(buffer.block, at * size, slice_ptr(items).cast<u8>(), items.len * size)
     }
     pub fn times(self, wanted: bool) { measure(self.core, wanted) }
+    pub fn lost(self) -> usize { 0 }
     pub fn last_time(self) -> Duration? {
         let c = look(self.core)
         c.took.map(|n| Duration { nanos: (n as f64 * c.can.nanoseconds as f64) as i64 })

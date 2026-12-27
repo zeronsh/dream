@@ -404,6 +404,7 @@ struct Core {
     spares: [Chunk; 4] = [Chunk {}; 4]
     is_timed: bool = false
     took: i64? = None
+    lost: usize = 0
 }
 
 @sealed
@@ -597,22 +598,23 @@ fn is_over(sent: usize) -> bool
     sent == 0 || object<MTLCommandBuffer>(sent).status() >= COMPLETED
 }
 
-fn end_of(sent: usize)
+fn end_of(core: usize, sent: usize)
     needs Foreign
 {
     if sent == 0 { return }
     let work = object<MTLCommandBuffer>(sent)
     if work.status() < COMPLETED { work.waitUntilCompleted() }
-    if work.status() == FAILED { failed(work.error()) }
+    if work.status() == FAILED { failed(core, work.error()) }
 }
 
 @noinline
 @cold
-fn failed(why: view NSError?)
+fn failed(core: usize, why: view NSError?)
     needs Foreign
 {
     let code = if why is Some(why) { why.code() } else { 0 }
     if code != NOT_PERMITTED { panic("the GPU gave up its work: error {code} of Metal") }
+    change(core, |mut c| c.lost += 1)
 }
 
 fn measure(core: usize, wanted: bool) { change(core, |mut c| c.is_timed = wanted) }
@@ -632,8 +634,8 @@ fn finish(core: usize, i: usize)
 {
     let (sent, before) = (look(core).slots[i].sent, look(core).slots[i].before)
     if sent == 0 { return }
-    end_of(before)
-    end_of(sent)
+    end_of(core, before)
+    end_of(core, sent)
     read_time(core, i, sent)
     drop_object(before)
     drop_object(sent)
@@ -768,7 +770,7 @@ fn finish_uploads(core: usize)
     if uploads == 0 { return }
     end_copying(core)
     object<MTLCommandBuffer>(uploads).commit()
-    end_of(uploads)
+    end_of(core, uploads)
     drop_object(uploads)
     change(core, |mut c| {
         c.uploads = 0
@@ -1121,6 +1123,7 @@ impl Gpu {
         fill(self.core, buffer.block, at * size, slice_ptr(items).cast<u8>(), items.len * size)
     }
     pub fn times(self, wanted: bool) { measure(self.core, wanted) }
+    pub fn lost(self) -> usize { look(self.core).lost }
     pub fn last_time(self) -> Duration? { look(self.core).took.map(|nanos| Duration { nanos }) }
     pub fn texture(
         self,

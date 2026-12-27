@@ -130,7 +130,9 @@ fn work_that_a_mac_gave_up_is_told() {
     let end = of("gpu.metal.end_of(");
     let waits = end.find("selector.waitUntilCompleted").unwrap();
     assert!(end[waits..].contains("selector.status+") && end[waits..].contains("call @gpu.metal.failed("), "{end}");
-    assert!(of("gpu.metal.failed(").contains("iconst.i64 7\n"));
+    let failed = of("gpu.metal.failed(");
+    let (tells, counts) = failed.rsplit_once("trap.panic\n").unwrap();
+    assert!(tells.contains("iconst.i64 7\n") && counts.contains("store ") && counts.contains("ret\n"), "{failed}");
 }
 
 #[test]

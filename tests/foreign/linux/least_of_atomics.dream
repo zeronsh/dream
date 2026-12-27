@@ -42,5 +42,5 @@ fn main()
         t[0] = t[0].min(v[i] as i32)
         t[1] = t[1].max(v[i] as i32)
     }
-    Out.println("{a == b} {s == t} {a[0]} {a[7]} {s[0]} {s[1]}")
+    Out.println("{a == b} {s == t} {a[0]} {a[7]} {s[0]} {s[1]}, lost {gpu.lost()}")
 }
