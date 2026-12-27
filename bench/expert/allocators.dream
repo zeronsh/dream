@@ -1,29 +1,46 @@
-const NONE: u32 = 0xffff_ffff
+const WORDS: usize = 2097152
+const CLASSES: usize = 17
 const HELD: usize = 4096
 
+struct Block {
+    at: u32
+    invariant at < 2097151
+}
+
+const NONE: Block = Block { at: 0 }
+
+struct Class {
+    n: u32
+    invariant 0 < n && n < 17
+}
+
 struct Pool {
-    lists: [u32; 17] = [NONE; 17]
+    lists: [Block; CLASSES] = [NONE; CLASSES]
     words: Vec<u64>
-    at: usize = 0
+    at: usize = 2
+    invariant words.len == WORDS
 }
 
 impl Pool {
     @inline
-    fn take(mut self, class: usize) -> u32 {
-        let b = self.lists[class]
-        if b != NONE {
-            self.lists[class] = self.words[b as usize] as u32
+    fn take(mut self, class: Class) -> Block {
+        let b = self.lists[class.n as usize]
+        if b.at != 0 {
+            let next = self.words[b.at as usize] as u32
+            if next >= 2097151 { panic("a list is torn") }
+            self.lists[class.n as usize] = Block { at: next }
             return b
         }
         let p = self.at
-        if self.words.len - p < class * 2 { panic("no room") }
-        self.at = p + class * 2
-        p as u32
+        let size = class.n as usize * 2
+        if p > WORDS - size { panic("no room") }
+        self.at = p + size
+        Block { at: p as u32 }
     }
     @inline
-    fn give(mut self, p: u32, class: usize) {
-        self.words[p as usize] = self.lists[class] as u64
-        self.lists[class] = p
+    fn give(mut self, b: Block, class: Class) {
+        self.words[b.at as usize] = self.lists[class.n as usize].at as u64
+        self.lists[class.n as usize] = b
     }
 }
 
@@ -31,24 +48,24 @@ fn main(args: [str])
     needs Alloc, Out
 {
     let turns = if args.at(1) is Some(a) { a.to_u64() else { 0 } } else { 40000000 }
-    var pool = Pool { words: [0; 2097152] }
-    var held = [NONE; 4096]
-    var classes = [0u32; 4096]
+    var pool = Pool { words: [0; WORDS] }
+    var held = [NONE; HELD]
+    var classes = [Class { n: 1 }; HELD]
     var (s, sum) = (3u64, 0u64)
     for t in 0..turns {
         s = s *% 6364136223846793005 +% 1442695040888963407
         let i = (s >> 52) as usize
-        let class = 1 + (s >> 40 & 15) as usize
+        let class = Class { n: 1 + (s >> 40 & 15) as u32 }
         let old = held[i]
-        if old != NONE {
-            sum +%= pool.words[old as usize] ^ pool.words[old as usize + 1]
-            pool.give(old, classes[i] as usize)
+        if old.at != 0 {
+            sum +%= pool.words[old.at as usize] ^ pool.words[old.at as usize + 1]
+            pool.give(old, classes[i])
         }
-        let p = pool.take(class)
-        pool.words[p as usize] = t
-        pool.words[p as usize + 1] = s
-        held[i] = p
-        classes[i] = class as u32
+        let b = pool.take(class)
+        pool.words[b.at as usize] = t
+        pool.words[b.at as usize + 1] = s
+        held[i] = b
+        classes[i] = class
     }
     let base = pool.at
     for t in 0..turns {
