@@ -345,6 +345,10 @@ pub fn c_bytes(at: usize) -> [u8] {
 pub fn whole_text(bytes: [u8]) -> str {
     var (place, n, i) = (0usize, 0usize, 0usize)
     while i < bytes.len {
+        if place == 0 && bytes[i] < 128 {
+            i += 1
+            continue
+        }
         let size = whole_char(bytes, i)
         if place != 0 {
             let part = if size == 0 { "\u{fffd}".bytes() } else { bytes[i..i + size] }
