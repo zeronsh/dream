@@ -1,0 +1,401 @@
+use std.address.Address
+use std.alloc.SharedHeap
+use std.cores.Cores
+use std.net.{Net, OsNet, Socket}
+use std.os.IoError
+use std.sync.Atomic
+use std.task.{Cancelled, Channel, TaskIo}
+use std.time.{Duration, seconds}
+
+const NEVER: u64 = 1 << 62
+
+struct Rnd { state: u64 }
+
+impl Rnd {
+    fn bits(mut self) -> u64 {
+        self.state = self.state +% 0x9e3779b97f4a7c15
+        var z = self.state
+        z = (z ^ (z >> 30)) *% 0xbf58476d1ce4e5b9
+        z = (z ^ (z >> 27)) *% 0x94d049bb133111eb
+        z ^ (z >> 31)
+    }
+    fn below(mut self, n: usize) -> usize { (self.bits() >> 1) as usize % n }
+}
+
+enum Bad { Own(u64) }
+
+struct Due { at: u64, is_ok: bool, value: u64 }
+
+struct Tree { longest: u64, live: Atomic<i64>, begun: Atomic<usize> }
+
+fn mixed(a: u64, b: u64) -> u64 { (a ^ (b >> 7)) *% 0x9e3779b97f4a7c15 +% b }
+
+struct Plan {
+    kind: usize,
+    wait: u64,
+    limit: u64,
+    value: u64,
+    parts: [u64; 5],
+    count: usize,
+    room: usize
+}
+
+fn plan(seed: u64, depth: usize, longest: u64) -> Plan {
+    var r = Rnd { state: seed }
+    let kind = if depth == 0 || r.below(6) == 0 { r.below(4) } else { 4 + r.below(13) }
+    let wait = r.bits() % longest + 1
+    let limit = r.bits() % (longest * [1u64, 2, 4][r.below(3)]) + 1
+    let value = r.bits() >> 1
+    var parts = [0u64; 5]
+    for i in 0..5usize { parts[i] = r.bits() }
+    Plan { kind, wait, limit, value, parts, count: 1 + r.below(5), room: 1 + r.below(4) }
+}
+
+fn sooner(a: Due, b: Due) -> Due { if a.at <= b.at { a } else { b } }
+
+fn after(t: u64, d: Due) -> Due { Due { at: min(t + d.at, NEVER), is_ok: d.is_ok, value: d.value } }
+
+fn all_of(parts: [Due], value: u64) -> Due {
+    var end = 0u64
+    var bad = Due { at: NEVER, is_ok: false, value: 0 }
+    for d in parts {
+        end = max(end, d.at)
+        if !d.is_ok && d.at < bad.at { bad = d }
+    }
+    if bad.at < NEVER { bad } else { Due { at: end, is_ok: true, value } }
+}
+
+fn number_of(d: Due) -> u64 { if d.is_ok { mixed(d.value, 1) } else { mixed(d.value, 2) } }
+
+fn limited(d: Due, limit: u64) -> Due {
+    if d.at >= limit { return Due { at: limit, is_ok: true, value: 5 } }
+    if d.is_ok { Due { at: d.at, is_ok: true, value: mixed(d.value, 3) } } else { d }
+}
+
+fn due(seed: u64, depth: usize, longest: u64) -> Due {
+    let p = plan(seed, depth, longest)
+    let part = |i: usize| due(p.parts[i], depth - 1, longest)
+    match p.kind {
+        0 | 1 => Due { at: p.wait, is_ok: true, value: p.value }
+        2 => Due { at: p.wait, is_ok: false, value: p.value }
+        3 => Due { at: NEVER, is_ok: true, value: 0 }
+        4 | 5 | 6 => limited(part(0), p.limit)
+        7 => { let (a, b) = (part(0), part(1)); all_of([a, b], mixed(a.value, b.value)) }
+        8 => sooner(part(0), part(1))
+        9 => {
+            var first = part(0)
+            for i in 1..p.count { first = sooner(first, part(i)) }
+            first
+        }
+        10 => {
+            var ends = [Due { at: 0, is_ok: true, value: 0 }; 5]
+            var sum = p.value
+            for i in 0..p.count {
+                var start = 0u64
+                if i >= p.room {
+                    var others = [0u64; 5]
+                    for k in 0..i { others[k] = ends[k].at }
+                    for _ in 0..i - p.room + 1 {
+                        var least = 0usize
+                        for k in 0..i { if others[k] < others[least] { least = k } }
+                        start = others[least]
+                        others[least] = u64.MAX
+                    }
+                }
+                ends[i] = after(start, part(i))
+                sum = mixed(sum, ends[i].value)
+            }
+            all_of(ends[..p.count], sum)
+        }
+        11 => {
+            var ends = [Due { at: 0, is_ok: true, value: 0 }; 5]
+            var sum = 0u64
+            for i in 0..p.count {
+                ends[i] = part(i)
+                sum = if i == 0 { mixed(ends[i].value, 9) >> 3 } else { sum + (ends[i].value >> 3) }
+            }
+            all_of(ends[..p.count], sum)
+        }
+        12 => {
+            let (a, b) = (part(0), part(1))
+            let first = if a.at <= b.at { number_of(a) } else { 7 }
+            Due { at: b.at, is_ok: true, value: mixed(first, number_of(b)) }
+        }
+        13 => { let d = part(0); Due { at: d.at, is_ok: true, value: number_of(d) } }
+        14 => {
+            let a = part(0)
+            if !a.is_ok || a.at >= NEVER { return a }
+            let b = after(a.at, part(1))
+            if b.is_ok { Due { at: b.at, is_ok: true, value: mixed(a.value, b.value) } } else { b }
+        }
+        15 => {
+            let a = limited(part(0), p.limit)
+            if !a.is_ok { return a }
+            let b = after(a.at, part(1))
+            limited(
+                if b.is_ok {
+                    Due { at: b.at, is_ok: true, value: mixed(a.value, b.value) }
+                } else {
+                    b
+                },
+                p.limit
+            )
+        }
+        _ => part(0)
+    }
+}
+
+fn number(seed: u64, depth: usize, tree: Tree) -> u64
+    needs Io, shared Alloc
+    fails Cancelled
+{
+    match try run(seed, depth, tree) {
+        Ok(v) => mixed(v, 1)
+        Err(Bad.Own(c)) => mixed(c, 2)
+        Err(Cancelled.Cancelled) => fail Cancelled.Cancelled
+    }
+}
+
+fn leaf(p: Plan, tree: Tree) -> u64
+    needs Io, Alloc
+    fails Bad, Cancelled
+{
+    tree.live.add(1)
+    tree.begun.add(1)
+    defer tree.live.sub(1)
+    match p.kind {
+        0 => Io.sleep(Duration { nanos: p.wait as i64 })?
+        1 => {
+            for _ in 0..p.value % 5 { Io.yield()? }
+            Io.sleep(Duration { nanos: p.wait as i64 })?
+            Io.yield()?
+        }
+        2 => { Io.sleep(Duration { nanos: p.wait as i64 })?; fail Bad.Own(p.value) }
+        _ => {
+            let empty = Channel<u64>.new(1)
+            let _ = empty.receive()?
+            panic("WRONG an empty channel gave something")
+        }
+    }
+    p.value
+}
+
+fn run(seed: u64, depth: usize, tree: Tree) -> u64
+    needs Io, shared Alloc
+    fails Bad, Cancelled
+{
+    let p = plan(seed, depth, tree.longest)
+    if p.kind < 4 { return leaf(p, tree)? }
+    let limit = Duration { nanos: p.limit as i64 }
+    let below = depth - 1
+    match p.kind {
+        4 | 5 | 6 => match Io.within(limit, || run(p.parts[0], below, tree)?)? {
+            Some(v) => mixed(v, 3)
+            None => 5
+        }
+        7 => {
+            let (a, b) =
+                Io.both(|| run(p.parts[0], below, tree)?, || run(p.parts[1], below, tree)?)?
+            mixed(a, b)
+        }
+        8 => Io.race(|| run(p.parts[0], below, tree)?, || run(p.parts[1], below, tree)?)?
+        9 => Io.race_each(p.parts[..max(p.count, 1)], |s| run(s, below, tree)?)?
+        10 => {
+            var sum = p.value
+            for v in Io.map(p.parts[..p.count], max(p.room, 1), |s| run(s, below, tree)?)? {
+                sum = mixed(sum, v)
+            }
+            sum
+        }
+        11 => {
+            let sum: Atomic<u64> = Atomic(0)
+            let own = Io.scope |mut tasks| {
+                for i in 1..p.count {
+                    tasks.spawn || {
+                        let v = run(p.parts[i], below, tree)?
+                        sum.add(v >> 3)
+                    }
+                }
+                run(p.parts[0], below, tree)?
+            }?
+            sum.load() + (mixed(own, 9) >> 3)
+        }
+        12 => {
+            let task = Io.spawn(|| number(p.parts[0], below, tree)?)
+            let second = try number(p.parts[1], below, tree)
+            Io.cancel(task)
+            let first = (try Io.wait(move task)) catch { _ => 7 }
+            mixed(first, second?)
+        }
+        13 => number(p.parts[0], below, tree)?
+        14 => { let a = run(p.parts[0], below, tree)?; mixed(a, run(p.parts[1], below, tree)?) }
+        15 => {
+            let done = Io.within(limit, || {
+                let a = match Io.within(limit, || run(p.parts[0], below, tree)?)? {
+                    Some(v) => mixed(v, 3)
+                    None => 5
+                }
+                mixed(a, run(p.parts[1], below, tree)?)
+            })?
+            if done is Some(v) { mixed(v, 3) } else { 5 }
+        }
+        _ => Io.wait(Io.spawn(|| run(p.parts[0], below, tree)?))?
+    }
+}
+
+fn stream(seed: u64, count: usize)
+    needs Io, Net, shared Alloc
+    fails IoError, Cancelled
+{
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let to = Net.listens_at(listener)?
+    let one = Net.connect(to)?
+    defer Net.close(move one)
+    let other = Net.accept(listener)?
+    defer Net.close(move other)
+    Io.both(
+        || {
+            var r = Rnd { state: seed }
+            var at = 0usize
+            var some = [0u8; 700]
+            while at < count {
+                let n = min(1 + r.below([3, 700][r.below(2)]), count - at)
+                for i in 0..n { some[i] = ((at + i) *% 7 +% (at + i) / 251) as u8 }
+                Net.write_all(one, some[..n])?
+                at += n
+                if r.below(3) == 0 { Io.sleep(Duration { nanos: r.below(900000) as i64 })? }
+            }
+            Net.finish(one)?
+        },
+        || {
+            var r = Rnd { state: seed ^ 77 }
+            var at = 0usize
+            var some = [0u8; 900]
+            loop {
+                let (a, b) = (r.below(600000) as i64, r.below(600000) as i64)
+                let room = 1 + r.below(900)
+                let got = Io.within(Duration { nanos: a }, || {
+                    Io.within(Duration { nanos: b }, || Net.read(other, mut some[..room])?)?
+                })?
+                if got is Some(Some(n)) {
+                    if n == 0 { break }
+                    for i in 0..n {
+                        if some[i] != ((at + i) *% 7 +% (at + i) / 251) as u8 {
+                            panic("WRONG a read that a limit ended took bytes along, at {at + i}")
+                        }
+                    }
+                    at += n
+                }
+            }
+            if at != count { panic("WRONG {at} of {count} bytes came") }
+        }
+    )?
+}
+
+fn handed(seed: u64, count: usize)
+    needs Io, shared Alloc
+    fails Cancelled
+{
+    let line = Channel<u64>.new(1 + seed as usize % 3)
+    let _ = Io.both(
+        || {
+            var r = Rnd { state: seed }
+            for i in 0..count as u64 {
+                line.send(i) else {}
+                if r.below(4) == 0 { Io.sleep(Duration { nanos: r.below(300000) as i64 })? }
+            }
+            line.close()
+        },
+        || {
+            var r = Rnd { state: seed ^ 99 }
+            var want = 0u64
+            loop {
+                let (a, b) = (r.below(300000) as i64, r.below(300000) as i64)
+                let got = Io.within(Duration { nanos: a }, || {
+                    Io.within(Duration { nanos: b }, || line.receive()?)?
+                })?
+                if got is Some(Some(x)) {
+                    if x is Some(v) {
+                        if v != want {
+                            panic("WRONG a receive that a limit ended lost {want}, then came {v}")
+                        }
+                        want += 1
+                    } else {
+                        break
+                    }
+                }
+            }
+            if want != count as u64 { panic("WRONG {want} of {count} came") }
+        }
+    )?
+}
+
+fn trees(seed: u64, roots: usize, depth: usize, longest: u64, is_exact: bool) -> (usize, usize)
+    needs Io, shared Alloc
+    fails Cancelled
+{
+    let tree = Tree { longest, live: Atomic(0), begun: Atomic(0) }
+    let others: Atomic<usize> = Atomic(0)
+    Io.each((0..roots).iter(), 64, |k| {
+        let own = seed +% k as u64 *% 0x2545f4914f6cdd1d
+        let want = due(own, depth, longest)
+        let most = longest * 6
+        let start = Io.now()
+        let got = try Io.within(Duration { nanos: most as i64 }, || run(own, depth, tree)?)
+        let took = Io.now().since(start).nanos as u64
+        let (at, value) = if want.at < most { (want.at, number_of(want)) } else { (most, 5) }
+        let given = match got {
+            Ok(Some(v)) => mixed(v, 1)
+            Ok(None) => 5
+            Err(Bad.Own(c)) => mixed(c, 2)
+            Err(Cancelled.Cancelled) => fail Cancelled.Cancelled
+        }
+        if given != value || is_exact && took != at {
+            others.add(1)
+            if is_exact {
+                panic("WRONG tree {own} {depth}: {given} after {took}, not {value} after {at}")
+            }
+        }
+        if !is_exact && took > at + 20000000000 {
+            panic("WRONG tree {own} {depth}: {took} instead of {at}")
+        }
+    })?
+    if tree.live.load() != 0 { panic("WRONG {tree.live.load()} leaves are still at work") }
+    (tree.begun.load(), others.load())
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+    fails Cancelled, IoError
+{
+    let n = |i: usize| args[i].to_usize().unwrap()
+    let (kind, seed, cores, roots, depth) = (args[1], n(2) as u64, n(3), n(4), n(5))
+    provide Alloc = SharedHeap {}
+    var (begun, others) = (0usize, 0usize)
+    match kind {
+        "exact" => {
+            if cores == 0 {
+                provide Io = TaskIo.with_fake_time();
+                (begun, others) = trees(seed, roots, depth, 1000000000000, true)?
+            } else {
+                provide Io = Cores.with_fake_time(cores);
+                (begun, others) = trees(seed, roots, depth, 1000000000000, true)?
+            }
+        }
+        "timed" => {
+            provide Io = Cores.new(max(cores, 1));
+            (begun, others) = trees(seed, roots, depth, 20000000, false)?
+        }
+        _ => {
+            provide Io = Cores.new(max(cores, 1))
+            provide Net = OsNet {}
+            Io.each((0..roots).iter(), 32, |k| {
+                let own = seed +% k as u64 *% 7919
+                if k % 2 == 0 { stream(own, 20000)? } else { handed(own, 600)? }
+            })?
+            begun = roots
+        }
+    }
+    Out.println("right begun {begun} others {others}")
+}

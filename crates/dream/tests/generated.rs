@@ -303,6 +303,19 @@ fn connections_on_several_cores_get_their_answers() {
 }
 
 #[cfg(target_os = "linux")]
+#[test]
+fn limits_within_limits_end_what_they_hold_and_nothing_else() {
+    let seed = seed_of_this_commit();
+    let programs = number("DREAM_FUZZ", 150);
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/limits.py")).arg(env!("CARGO_BIN_EXE_dream")).args(["1000000", &seed.to_string()]);
+    python.env("PROGRAMS", programs.to_string()).env("LONGEST", "300");
+    let done = run(python, &format!("a task that a limit, a race or a failure ends does something else than its model, again with DREAM_FUZZ_FROM={seed}"));
+    let said = String::from_utf8(done.stdout).unwrap();
+    assert!(said.contains(&format!("seed {seed}: {programs} right")), "not all of {programs} programs ran: {said}");
+}
+
+#[cfg(target_os = "linux")]
 fn large_amounts(kinds: &str, programs: usize) {
     let seed = seed_of_this_commit();
     let programs = number("DREAM_FUZZ", programs);
