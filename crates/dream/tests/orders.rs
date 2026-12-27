@@ -132,7 +132,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         (desk, "a close while others wait", 0, 670_000),
         (desk, "an answer to an asker that may have gone", 1, 300_000),
         (desk, "", 3, 50_000),
-        ("std/cores", "", 21, 8_000_000),
+        ("std/cores", "", 22, 8_000_000),
         ("std/alloc", "", 6, 8_000_000),
         ("tests/orders/pool_that_rests", "", 0, 300_000),
         ("std/lock", "", 5, 8_000_000),
@@ -159,7 +159,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     });
 }
 
-const MISTAKES: [(&str, &str, &str, &str, &str); 30] = [
+const MISTAKES: [(&str, &str, &str, &str, &str); 31] = [
     (
         "std/thread",
         "rooms that are taken and given back",
@@ -289,8 +289,15 @@ const MISTAKES: [(&str, &str, &str, &str, &str); 30] = [
     (
         "std/cores",
         "two cores while one is given a task",
-        "while atomic_load(bell) == NAPS && !has_reason(w, f) {",
-        "while atomic_load(bell) == NAPS {",
+        "while atomic_load(bell) != AWAKE && !has_reason(w, f) {",
+        "while atomic_load(bell) != AWAKE {",
+        "all threads wait",
+    ),
+    (
+        "std/cores",
+        "a task for a core whose worker does not come",
+        "        lay(f, core, at)\n        mark(f, core)\n",
+        "        lay(f, core, at)\n",
         "all threads wait",
     ),
     (
@@ -317,8 +324,8 @@ const MISTAKES: [(&str, &str, &str, &str, &str); 30] = [
     (
         "std/cores",
         "tasks that are woken together while a core falls asleep",
-        "    if atomic_load(addr_of(f.place().idle)) != 0 { call_worker(f) }\n}\n\nfn call_worker(",
-        "}\n\nfn call_worker(",
+        "    ask_for_help(f, w.peek().index)\n}\n\nfn call_worker(",
+        "    mark(f, w.peek().index)\n}\n\nfn call_worker(",
         "all threads wait",
     ),
     (
@@ -366,8 +373,8 @@ const MISTAKES: [(&str, &str, &str, &str, &str); 30] = [
     (
         "std/cores",
         "while its core gives back what it keeps",
-        "while atomic_load(bell) == NAPS && !has_reason(w, f) {\n        let limit",
-        "while atomic_load(bell) == NAPS {\n        let limit",
+        "while atomic_load(bell) != AWAKE && !has_reason(w, f) {\n        let limit",
+        "while atomic_load(bell) != AWAKE {\n        let limit",
         "all threads wait",
     ),
 ];

@@ -79,6 +79,10 @@ const LONGEST_COUNT: usize = 65535
 const DONE_MASK: usize = usize.MAX >> 16
 const HIGHEST_FD: usize = 1048576
 const LONGEST_STREAK: u32 = 32
+const MOST_UNSEEN: u64 = 5
+const SHORTEST_ROUND: u64 = 100_000
+const NOWHERE: usize = MOST_CORES
+const NO_EVENTS: u32 = u32.MAX
 const MOST_AHEAD: usize = 16
 const MOST_LATE: u64 = 4
 const LONGEST_WAIT: u64 = 100
@@ -141,6 +145,7 @@ struct Mover {
     kind: u32 = 0
     prefers: u32 = ANY_CORE
     begun: bool
+    has_waited: bool = false
     invariant child == 0 || lasting(mover_at(child), 1)
     invariant (over == 0 || lasting(mover_at(over), 1)) &&
         (under == 0 || lasting(mover_at(under), 1))
@@ -181,7 +186,12 @@ struct Shelf {
     holder: usize
     chosen: usize
     is_awake: u32
-    padding: [u32; 11]
+    needs_help: u32
+    events: u32
+    bell_in: u32
+    bell_out: u32
+    watched: u32
+    padding: [u32; 6]
     invariant (newest == 0 || lasting(mover_at(newest), 1)) &&
         (oldest == 0 || lasting(mover_at(oldest), 1))
     invariant holder == 0 || lasting(worker_at(holder), 1)
@@ -202,7 +212,8 @@ struct Watch {
     state: u32
     readers: usize
     writers: usize
-    padding: [usize; 5]
+    core: usize
+    padding: [usize; 4]
     invariant readers == 0 || lasting(waiter_at(readers), 1)
     invariant writers == 0 || lasting(waiter_at(writers), 1)
 }
@@ -252,6 +263,9 @@ struct Worker {
     cells: usize
     chance: u64
     looked_at: u64
+    polled_at: u64
+    began_at: u64
+    emptied_at: u64
     clock: u64
     clock_cycles: u64
     seen: [u64; 256]
@@ -297,7 +311,6 @@ struct Floor {
     homecoming: usize = 0
     watcher: usize = 0
     watch_until: u64 = 0
-    polled: u64 = 0
     puts: u64 = 1
     helped: u64 = 0
     off: u32 = 0
@@ -305,7 +318,6 @@ struct Floor {
     events: usize = 0
     watches: usize = 0
     bell_in: usize = 0
-    bell_out: usize = 0
     port_number: u32 = 0
     port_clock: Clock = Clock {}
     crew: usize = 0
@@ -700,6 +712,7 @@ fn clear_pile(w: ptr<Worker>, f: ptr<Floor>)
         let offered = take_newest_offer(w)
         if offered == 0 { return }
         lay(f, w.peek().index, accept(w, f, offered))
+        mark(f, w.peek().index)
     }
 }
 
@@ -722,6 +735,51 @@ fn lay_down(f: ptr<Floor>, i: usize, at: usize, runs_next: bool)
     lay_on(s, left)
     atomic_store(addr_of(s.place().waiting), s.peek().waiting + 1)
     end_turn(addr_of(s.place().turn))
+}
+
+fn ask_for_help(f: ptr<Floor>, i: usize)
+    requires lasting(f, 1) && i < MOST_CORES
+{
+    mark(f, i)
+    if atomic_load(addr_of(f.place().idle)) != 0 { call_worker(f) }
+}
+
+fn mark(f: ptr<Floor>, i: usize)
+    requires lasting(f, 1) && i < MOST_CORES
+{
+    let asks = addr_of(shelf_of(f, i).place().needs_help)
+    if atomic_load(asks) == 0 { atomic_store(asks, 1u32) }
+}
+
+fn needs_help(f: ptr<Floor>, i: usize) -> bool
+    requires lasting(f, 1) && i < MOST_CORES
+{
+    load_of(f, i) != 0 &&
+        (atomic_load(addr_of(shelf_of(f, i).place().needs_help)) != 0 || is_held_up(f, i))
+}
+
+fn is_held_up(f: ptr<Floor>, i: usize) -> bool
+    requires lasting(f, 1) && i < MOST_CORES
+{
+    let holder = holder_of(f, i)
+    if holder == 0 || atomic_load(addr_of(worker_at(holder).place().task)) == 0 { return false }
+    let looked_at = atomic_peek(addr_of(worker_at(holder).place().looked_at))
+    cycles_here() -% looked_at > 2 * sys.patience()
+}
+
+fn has_too_much(w: ptr<Worker>, f: ptr<Floor>) -> bool
+    requires lasting(w, 1) && lasting(f, 1)
+{
+    let load = load_of(f, w.peek().index)
+    load > 1 && w.peek().began_at -% w.peek().emptied_at > sys.patience()
+}
+
+fn someone_needs_help(f: ptr<Floor>) -> bool
+    requires lasting(f, 1)
+{
+    if is_ordered(f) { return something_waits(f) }
+    for i in 0..f.peek().count { if needs_help(f, i) { return true } }
+    offers_wait(f)
 }
 
 @inline
@@ -880,6 +938,7 @@ fn steal(f: ptr<Floor>, from: usize, into: usize) -> usize
     while list.peek().first != 0 { lay_on(own, take_first(list)) }
     atomic_store(addr_of(own.place().waiting), own.peek().waiting + count - 1)
     end_turn(addr_of(own.place().turn))
+    mark(f, into)
     first
 }
 
@@ -910,6 +969,7 @@ fn make_ready(f: ptr<Floor>, core: usize, at: usize)
         atomic_add(addr_of(f.place().puts), 1u64)
     } else {
         lay(f, core, at)
+        mark(f, core)
     }
 }
 
@@ -979,6 +1039,15 @@ pub fn unpark(at: usize, together: bool = false)
     if atomic_load(addr_of(f.place().idle)) != 0 { call_worker(f) }
 }
 
+fn unpark_here(f: ptr<Floor>, core: usize, at: usize)
+    requires lasting(f, 1) && core < MOST_CORES
+    requires at != 0 && lasting(mover_at(at), 1)
+{
+    let prefers = mover_at(at).peek().prefers
+    if is_ordered(f) || prefers != ANY_CORE && prefers as usize != core { return unpark(at) }
+    if atomic_xchg(state_of(at), CALLED) == PARKED { lay(f, core, at) }
+}
+
 fn join_the_flock(at: usize)
     requires at != 0 && lasting(mover_at(at), 1)
 {
@@ -1020,7 +1089,7 @@ pub fn let_in() {
     atomic_store(addr_of(s.place().waiting), s.peek().waiting + count)
     end_turn(addr_of(s.place().turn))
     addr_of(w.place().flock_len).store(0)
-    if atomic_load(addr_of(f.place().idle)) != 0 { call_worker(f) }
+    ask_for_help(f, w.peek().index)
 }
 
 fn call_worker(f: ptr<Floor>)
@@ -1083,14 +1152,20 @@ fn wake_one(f: ptr<Floor>) -> bool
 }
 
 fn ring(f: ptr<Floor>, at: usize)
-    requires lasting(f, 1)
+    requires lasting(f, 1) && lasting(worker_at(at), 1)
 {
     let bell = addr_of(worker_at(at).place().bell)
     match atomic_xchg(bell, AWAKE) {
         NAPS => futex_wake(bell, 1)
-        WATCHES => sys.ring_bell(f.peek().bell_in)
+        WATCHES => sys.ring_bell(bell_of(f, worker_at(at).peek().index))
         _ => {}
     }
+}
+
+fn bell_of(f: ptr<Floor>, core: usize) -> usize
+    requires lasting(f, 1) && core < MOST_CORES
+{
+    if on_windows() { f.peek().bell_in } else { shelf_of(f, core).peek().bell_in as usize }
 }
 
 fn new_worker(f: ptr<Floor>, index: usize) -> usize
@@ -1122,6 +1197,9 @@ fn new_worker(f: ptr<Floor>, index: usize) -> usize
         cells: 0,
         chance: (f.peek().threads as u64 + 1) *% 0x9e37_79b9_7f4a_7c15,
         looked_at: 0,
+        polled_at: 0,
+        began_at: 0,
+        emptied_at: 0,
         clock: 0,
         clock_cycles: 0,
         seen: [0; 256],
@@ -1201,9 +1279,7 @@ fn work(w: ptr<Worker>, f: ptr<Floor>)
         if w.peek().is_searching { stop_searching(w, f) }
         if w.peek().has_watched {
             addr_of(w.place().has_watched).store(false)
-            if atomic_load(addr_of(f.place().idle)) != 0 &&
-                atomic_load(addr_of(f.place().watcher)) == 0
-            {
+            if atomic_load(addr_of(f.place().idle)) != 0 && lacks_watcher(f) {
                 call_worker(f)
             }
         }
@@ -1216,7 +1292,16 @@ fn stop_searching(w: ptr<Worker>, f: ptr<Floor>)
 {
     addr_of(w.place().is_searching).store(false)
     atomic_sub(addr_of(f.place().searching), 1u32)
-    if atomic_load(addr_of(f.place().idle)) != 0 && something_waits(f) { call_worker(f) }
+    if atomic_load(addr_of(f.place().idle)) != 0 && someone_needs_help(f) { call_worker(f) }
+}
+
+fn lacks_watcher(f: ptr<Floor>) -> bool
+    requires lasting(f, 1)
+{
+    if atomic_load(addr_of(f.place().watcher)) != 0 { return false }
+    if on_windows() { return true }
+    let first = earliest(f)
+    first != FOREVER && first -| now_nanos() < 2 * LONGEST_TICK
 }
 
 fn something_waits(f: ptr<Floor>) -> bool
@@ -1300,7 +1385,8 @@ fn carry_out(w: ptr<Worker>, f: ptr<Floor>, at: usize) -> usize
         }
         _ => {
             atomic_store(addr_of(f.place().homecoming), at)
-            ring(f, f.peek().first)
+            let first = f.peek().first
+            if first != 0 { ring(f, first) }
         }
     }
     0
@@ -1356,10 +1442,19 @@ fn run_events(w: ptr<Worker>, f: ptr<Floor>)
     requires lasting(w, 1) && lasting(f, 1)
 {
     let cycles = cycles_here()
+    addr_of(w.place().began_at).store(cycles)
     if cycles -% w.peek().looked_at <= sys.patience() { return }
     atomic_put(addr_of(w.place().looked_at), cycles)
-    glance(f)
+    if cycles -% w.peek().polled_at > MOST_UNSEEN * sys.patience() { glance(w, f) }
     ring_alarms(f)
+    if has_too_much(w, f) { ask_for_help(f, w.peek().index) }
+}
+
+fn glance(w: ptr<Worker>, f: ptr<Floor>)
+    requires lasting(w, 1) && lasting(f, 1)
+{
+    addr_of(w.place().polled_at).store(w.peek().began_at)
+    look(f, w.peek().index, 0)
 }
 
 fn find(w: ptr<Worker>, f: ptr<Floor>) -> usize
@@ -1374,7 +1469,10 @@ fn find(w: ptr<Worker>, f: ptr<Floor>) -> usize
         let at = take_mine(w, f, core)
         if at != 0 { return at }
     }
-    glance(f)
+    let asks = addr_of(shelf_of(f, core).place().needs_help)
+    if atomic_load(asks) != 0 && load_of(f, core) == 0 { atomic_store(asks, 0u32) }
+    if load_of(f, core) == 0 { addr_of(w.place().emptied_at).store(w.peek().began_at) }
+    glance(w, f)
     ring_alarms(f)
     if is_ordered(f) { return ask_order(w, f, core) }
     let at = take_mine(w, f, core)
@@ -1428,6 +1526,28 @@ fn note_theft(w: ptr<Worker>, at: usize) -> usize
     at
 }
 
+fn has_neighbours(f: ptr<Floor>, core: usize) -> bool
+    requires lasting(f, 1)
+{
+    if atomic_load(addr_of(f.place().idle)) as usize == f.peek().count { return false }
+    for i in 0..f.peek().count {
+        if i != core && atomic_load(addr_of(shelf_of(f, i).place().watched)) != 0 { return true }
+    }
+    false
+}
+
+fn stand_in(f: ptr<Floor>, core: usize) -> bool
+    requires lasting(f, 1)
+{
+    var any = false
+    for i in 0..f.peek().count {
+        if i == core || !is_held_up(f, i) { continue }
+        any = true
+        if atomic_load(addr_of(shelf_of(f, i).place().watched)) != 0 { look(f, i, 0) }
+    }
+    any
+}
+
 fn slow_down(w: ptr<Worker>)
     requires lasting(w, 1)
 {
@@ -1442,12 +1562,15 @@ fn search(w: ptr<Worker>, f: ptr<Floor>) -> usize
     requires lasting(w, 1) && lasting(f, 1)
 {
     let searching = addr_of(f.place().searching)
+    let (count, core) = (f.peek().count, w.peek().index)
+    stand_in(f, core)
+    if load_of(f, core) != 0 { return take_own(w, f, core) }
+    if !someone_needs_help(f) { return 0 }
     if !w.peek().is_searching {
         if atomic_load(searching) * 2 >= f.peek().count as u32 { return 0 }
         atomic_add(searching, 1u32)
         addr_of(w.place().is_searching).store(true)
     }
-    let (count, core) = (f.peek().count, w.peek().index)
     slow_down(w)
     for round in 0..ROUNDS_OF_SEARCH {
         let chance = w.peek().chance *% 0x5851_f42d_4c95_7f2d +% 0x1405_7b7e_f767_814f
@@ -1455,7 +1578,7 @@ fn search(w: ptr<Worker>, f: ptr<Floor>) -> usize
         let start = (chance >> 33) as usize % count
         for i in 0..count {
             let from = if start + i >= count { start + i - count } else { start + i }
-            let load = load_of(f, from)
+            let load = if needs_help(f, from) { load_of(f, from) } else { 0 }
             if load == 0 {
                 let at = steal_offer(w, f, from)
                 if at != 0 { return note_theft(w, at) }
@@ -1480,6 +1603,7 @@ fn sleep(w: ptr<Worker>, f: ptr<Floor>)
     let (turn, bell) = (addr_of(f.place().turn), addr_of(w.place().bell))
     let s = shelf_of(f, w.peek().index)
     make_events(f)
+    let has_events = events_of(f, w.peek().index) != 0
     take_turn(turn)
     if atomic_load(addr_of(w.place().is_off)) != 0 {
         end_turn(turn)
@@ -1489,9 +1613,10 @@ fn sleep(w: ptr<Worker>, f: ptr<Floor>)
     addr_of(w.place().is_searching).store(false)
     addr_of(w.place().passes_on).store(false)
     let watches = f.peek().watcher == 0
-    atomic_store(bell, if watches { WATCHES } else { NAPS })
+    atomic_store(bell, if watches || has_events { WATCHES } else { NAPS })
     atomic_store(addr_of(s.place().is_awake), 0u32)
     if watches {
+        if has_events { atomic_store(addr_of(f.place().bell_in), bell_of(f, w.peek().index)) }
         atomic_store(addr_of(f.place().watcher), w.address())
     } else {
         addr_of(w.place().next).store(f.peek().sleepers)
@@ -1504,13 +1629,14 @@ fn sleep(w: ptr<Worker>, f: ptr<Floor>)
     if watches { watch(w, f) } else { nap(w, f) }
     wake_up(w, f)
     atomic_store(addr_of(s.place().is_awake), 1u32)
+    addr_of(w.place().emptied_at).store(cycles_here())
     if atomic_load(addr_of(f.place().minding)) == ASLEEP { call_minder(f) }
 }
 
 fn has_reason(w: ptr<Worker>, f: ptr<Floor>) -> bool
     requires lasting(w, 1) && lasting(f, 1)
 {
-    something_waits(f) && !has_asked(w, f) ||
+    (load_of(f, w.peek().index) != 0 || someone_needs_help(f)) && !has_asked(w, f) ||
         is_over(f) ||
         atomic_load(addr_of(f.place().homecoming)) != 0 && w.address() == f.peek().first
 }
@@ -1519,9 +1645,13 @@ fn nap(w: ptr<Worker>, f: ptr<Floor>)
     requires lasting(w, 1) && lasting(f, 1)
 {
     let bell = addr_of(w.place().bell)
-    while atomic_load(bell) == NAPS && !has_reason(w, f) {
+    while atomic_load(bell) != AWAKE && !has_reason(w, f) {
         let limit = until_given_back(addr_of(w.place().cache), false, FOREVER)
-        sys.wait_on_for(bell.address(), NAPS, limit)
+        if atomic_load(bell) == WATCHES {
+            look(f, w.peek().index, limit)
+        } else {
+            sys.wait_on_for(bell.address(), NAPS, limit)
+        }
     }
 }
 
@@ -1530,6 +1660,7 @@ fn watch(w: ptr<Worker>, f: ptr<Floor>)
 {
     let bell = addr_of(w.place().bell)
     let until = addr_of(f.place().watch_until)
+    var round = SHORTEST_ROUND
     while atomic_load(bell) == WATCHES && !has_reason(w, f) {
         let most = until_given_back(addr_of(w.place().cache), true, FOREVER)
         let first = earliest(f)
@@ -1537,7 +1668,10 @@ fn watch(w: ptr<Worker>, f: ptr<Floor>)
         if earliest(f) < first { continue }
         let limit = if first == FOREVER { most } else { min(first -| now_nanos(), most) }
         if first == FOREVER && is_stuck(f) { end_of_work(f) }
-        look(f, limit)
+        let goes_round = has_neighbours(f, w.peek().index)
+        look(f, w.peek().index, if goes_round { min(limit, round) } else { limit })
+        let is_needed = stand_in(f, w.peek().index)
+        round = if is_needed { SHORTEST_ROUND } else { min(round * 2, SHORTEST_TICK) }
         if ring_alarms(f) { return }
     }
 }
@@ -1664,18 +1798,38 @@ fn make_events(f: ptr<Floor>)
         addr_of(f.place().port_number).store(number)
         atomic_store(addr_of(f.place().events), port as usize + 1)
     } else if f.peek().events == 0 {
-        let events = sys.create_events()
-        if events < 0 { panic("the system has no more queues of events") }
-        let (out, into) = sys.new_bell()
-        if out < 0 || sys.watch_file(events as usize, out as usize) < 0 {
-            panic("the system cannot wake a waiting thread")
-        }
-        addr_of(f.place().bell_out).store(out as usize)
-        addr_of(f.place().bell_in).store(into as usize)
         addr_of(f.place().watches).store(reserve(HIGHEST_FD * 64))
-        atomic_store(addr_of(f.place().events), events as usize + 1)
+        atomic_store(addr_of(f.place().events), 1usize)
     }
     end_turn(turn)
+}
+
+fn events_of(f: ptr<Floor>, i: usize) -> usize
+    requires lasting(f, 1) && i < MOST_CORES
+{
+    let events = addr_of(shelf_of(f, i).place().events)
+    if on_windows() || atomic_load(events) == NO_EVENTS { return 0 }
+    if atomic_load(events) == 0 {
+        let turn = addr_of(f.place().bell_turn)
+        take_turn(turn)
+        if atomic_load(events) == 0 { open_events(shelf_of(f, i)) }
+        end_turn(turn)
+    }
+    atomic_load(events) as usize
+}
+
+fn open_events(s: ptr<Shelf>)
+    requires lasting(s, 1)
+{
+    let events = sys.create_events()
+    if events < 0 { panic("the system has no more queues of events") }
+    let (out, into) = sys.new_bell()
+    if out < 0 || sys.watch_file(events as usize, out as usize) < 0 {
+        panic("the system cannot wake a waiting thread")
+    }
+    addr_of(s.place().bell_out).store(out as u32)
+    addr_of(s.place().bell_in).store(into as u32)
+    atomic_store(addr_of(s.place().events), events as u32 + 1)
 }
 
 fn watch_of(f: ptr<Floor>, fd: usize) -> ptr<Watch>
@@ -1688,31 +1842,32 @@ fn watch_of(f: ptr<Floor>, fd: usize) -> ptr<Watch>
     int_to_ptr<Watch>(f.peek().watches + fd * 64)
 }
 
-fn glance(f: ptr<Floor>)
-    requires lasting(f, 1)
+fn look(f: ptr<Floor>, core: usize, limit: u64)
+    requires lasting(f, 1) && core < MOST_CORES
 {
-    if atomic_load(addr_of(f.place().watcher)) == 0 { look(f, 0) }
-}
-
-fn look(f: ptr<Floor>, limit: u64)
-    requires lasting(f, 1)
-{
-    let events = atomic_load(addr_of(f.place().events))
-    if events == 0 { return }
-    atomic_add(addr_of(f.place().polled), 1u64)
-    if on_windows() { return look_at_port(f, events - 1, limit) }
+    if on_windows() {
+        let port = atomic_load(addr_of(f.place().events))
+        let is_taken = limit == 0 && atomic_load(addr_of(f.place().watcher)) != 0
+        if port != 0 && !is_taken { look_at_port(f, port - 1, limit) }
+        return
+    }
+    let s = shelf_of(f, core)
+    let events = atomic_load(addr_of(s.place().events))
+    if events == 0 || events == NO_EVENTS { return }
+    let here = if moves() && !f.peek().is_virtual { worker().peek().index } else { MOST_CORES }
+    let is_own = here == core && atomic_load(addr_of(worker().place().is_off)) == 0
     var found = [0u8; sys.EVENTS_BYTES]
     let base = addr_of_mut(mut found).address()
-    let n = sys.wait_for_events(events - 1, base, limit)
+    let n = sys.wait_for_events(events as usize - 1, base, limit)
     if n < 0 && n != sys.INTERRUPTED { panic("this system cannot wait for events") }
     for i in 0..max(n, 0) as usize {
         let (fd, marks) = sys.event_at(base, i)
-        if fd != f.peek().bell_out {
-            arrive(f, fd, marks)
-        } else if limit != 0 {
+        if fd != s.peek().bell_out as usize {
+            arrive(f, fd, marks, here)
+        } else if is_own || limit != 0 {
             sys.quiet_bell(fd)
-        } else if atomic_load(addr_of(f.place().watcher)) != 0 {
-            sys.ring_bell(f.peek().bell_in)
+        } else {
+            sys.ring_bell(s.peek().bell_in as usize)
         }
     }
 }
@@ -1802,7 +1957,7 @@ fn wait_for_handle(handle: usize) -> isize {
     if is_cancelled() { sys.cancelled() } else { 0 }
 }
 
-fn arrive(f: ptr<Floor>, fd: usize, marks: u32)
+fn arrive(f: ptr<Floor>, fd: usize, marks: u32, core: usize)
     requires lasting(f, 1)
 {
     let watch = watch_of(f, fd)
@@ -1812,20 +1967,20 @@ fn arrive(f: ptr<Floor>, fd: usize, marks: u32)
         let before = atomic_load(state)
         if atomic_cas(state, before, (before +% ONE_EDGE) | marks).1 { break }
     }
-    if marks & READ_READY != 0 { release_line(addr_of(watch.place().readers)) }
-    if marks & WRITE_READY != 0 { release_line(addr_of(watch.place().writers)) }
+    if marks & READ_READY != 0 { release_line(f, addr_of(watch.place().readers), core) }
+    if marks & WRITE_READY != 0 { release_line(f, addr_of(watch.place().writers), core) }
     end_turn(addr_of(watch.place().turn))
 }
 
-fn release_line(line: ptr<usize>)
-    requires lent(line, 1)
+fn release_line(f: ptr<Floor>, line: ptr<usize>, core: usize)
+    requires lasting(f, 1) && lent(line, 1)
 {
     while line.load() != 0 {
         let waiter = waiter_at(line.load())
         line.store(waiter.peek().next)
         let task = waiter.peek().task
         atomic_store(addr_of(waiter.place().is_in), 0u32)
-        unpark(task)
+        if core < MOST_CORES { unpark_here(f, core, task) } else { unpark(task) }
     }
 }
 
@@ -1850,6 +2005,46 @@ fn clear_marks(state: ptr<u32>, seen: u32, marks: u32)
     atomic_cas(state, seen, seen & ~marks)
 }
 
+fn note_core(f: ptr<Floor>, watch: ptr<Watch>, core: usize)
+    requires lasting(f, 1) && lasting(watch, 1)
+{
+    let before = watch.peek().core
+    if before != 0 && before <= MOST_CORES {
+        atomic_sub(addr_of(shelf_of(f, before - 1).place().watched), 1u32)
+    }
+    if core < MOST_CORES { atomic_add(addr_of(shelf_of(f, core).place().watched), 1u32) }
+    addr_of(watch.place().core).store(if core < MOST_CORES { core + 1 } else { 0 })
+}
+
+fn follow(f: ptr<Floor>, watch: ptr<Watch>, fd: usize)
+    requires lasting(f, 1) && lasting(watch, 1)
+{
+    let (before, here) = (watch.peek().core, worker().peek().index)
+    if before == 0 || before > MOST_CORES || before == here + 1 || f.peek().is_virtual { return }
+    if sys.watch_file(events_of(f, here) -% 1, fd) < 0 { return }
+    sys.unwatch_file(events_of(f, before - 1) -% 1, fd)
+    note_core(f, watch, here)
+}
+
+fn place_to_watch(f: ptr<Floor>) -> usize
+    requires lasting(f, 1)
+    ensures result < MOST_CORES
+{
+    if f.peek().is_virtual { return 0 }
+    let (me, w) = (mover_at(this_task()), worker())
+    let here = min(w.peek().index, MOST_CORES - 1)
+    if me.peek().has_waited { return here }
+    addr_of(me.place().has_waited).store(true)
+    var (best, least) = (here, atomic_load(addr_of(shelf_of(f, here).place().watched)))
+    for i in 0..min(f.peek().started, MOST_CORES)
+        invariant best < MOST_CORES
+    {
+        let watched = atomic_load(addr_of(shelf_of(f, i).place().watched))
+        if watched < least { (best, least) = (i, watched) }
+    }
+    best
+}
+
 fn wait_for_edge(fd: i32, writing: bool) -> isize {
     let f = floor()
     make_events(f)
@@ -1863,12 +2058,16 @@ fn wait_for_edge(fd: i32, writing: bool) -> isize {
         take_turn(turn)
         if atomic_load(state) & REGISTERED == 0 {
             atomic_or(state, registered_for(writing))
-            let result = sys.watch_file(f.peek().events - 1, fd as usize)
+            let core = place_to_watch(f)
+            let result = sys.watch_file(events_of(f, core) -% 1, fd as usize)
             if result < 0 {
                 atomic_and(state, ~REGISTERED)
                 end_turn(turn)
                 return result
             }
+            note_core(f, watch, core)
+        } else if watch.peek().readers == 0 && watch.peek().writers == 0 {
+            follow(f, watch, fd as usize)
         }
         if atomic_load(state) & ready_marks(writing) != 0 {
             end_turn(turn)
@@ -1906,8 +2105,9 @@ pub fn forget_in(at: usize, fd: i32)
         let before = atomic_load(state)
         if atomic_cas(state, before, (before +% ONE_EDGE) & ~(ONE_EDGE - 1)).1 { break }
     }
-    release_line(addr_of(watch.place().readers))
-    release_line(addr_of(watch.place().writers))
+    note_core(f, watch, NOWHERE)
+    release_line(f, addr_of(watch.place().readers), NOWHERE)
+    release_line(f, addr_of(watch.place().writers), NOWHERE)
     end_turn(addr_of(watch.place().turn))
 }
 
@@ -2157,7 +2357,7 @@ fn set_limit(at: ptr<Timer>)
     if atomic_load(addr_of(f.place().watcher)) != 0 &&
         early < atomic_load(addr_of(f.place().watch_until))
     {
-        sys.ring_bell(f.peek().bell_in)
+        sys.ring_bell(atomic_load(addr_of(f.place().bell_in)))
     }
 }
 
@@ -2822,7 +3022,6 @@ fn call_minder(f: ptr<Floor>)
 struct Notes {
     runs: [u64; 256]
     since: [u64; 256]
-    polled: u64
 }
 
 fn mind(arg: usize) -> usize
@@ -2832,7 +3031,7 @@ fn mind(arg: usize) -> usize
     let f = floor_at(arg)
     let minding = addr_of(f.place().minding)
     let idle = addr_of(f.place().idle)
-    var notes = Notes { runs: [0; 256], since: [0; 256], polled: 0 }
+    var notes = Notes { runs: [0; 256], since: [0; 256] }
     let n = addr_of_mut(mut notes)
     var tick = SHORTEST_TICK
     while !is_over(f) {
@@ -2858,10 +3057,9 @@ fn look_after(f: ptr<Floor>, n: ptr<Notes>) -> bool
     requires lasting(f, 1)
     requires lent(n, 1)
 {
-    let polled = atomic_load(addr_of(f.place().polled))
-    if polled == n.peek().polled { glance(f) }
-    addr_of(n.place().polled).store(atomic_load(addr_of(f.place().polled)))
+    if on_windows() { look(f, 0, 0) } else { stand_in(f, NOWHERE) }
     ring_alarms(f)
+    if atomic_load(addr_of(f.place().idle)) != 0 && lacks_watcher(f) { call_worker(f) }
     let is_full = atomic_load(addr_of(f.place().idle)) == 0
     let waits = something_waits(f)
     let now = now_nanos()
@@ -2952,7 +3150,7 @@ fn work_by_chance(w: ptr<Worker>, f: ptr<Floor>)
         }
         if something_waits(f) && !is_ordered(f) { continue }
         let load = load_of(f, 0)
-        look(f, 0)
+        look(f, 0, 0)
         if something_waits(f) && (!is_ordered(f) || load_of(f, 0) != load) { continue }
         let first = earliest(f)
         if first != FOREVER {
@@ -2961,7 +3159,7 @@ fn work_by_chance(w: ptr<Worker>, f: ptr<Floor>)
         }
         if !has_outside(f) { end_of_work(f) }
         make_events(f)
-        look(f, 100_000)
+        look(f, 0, 100_000)
     }
 }
 
@@ -3749,9 +3947,13 @@ fn close_events(f: ptr<Floor>)
         clock.end()
         sys.close(f.peek().events - 1)
     } else if f.peek().events != 0 {
-        sys.close(f.peek().events - 1)
-        sys.close(f.peek().bell_out)
-        if f.peek().bell_in != f.peek().bell_out { sys.close(f.peek().bell_in) }
+        for i in 0..min(f.peek().count, MOST_CORES) {
+            let s = shelf_of(f, i)
+            if s.peek().events == 0 || s.peek().events == NO_EVENTS { continue }
+            sys.close(s.peek().events as usize - 1)
+            sys.close(s.peek().bell_out as usize)
+            if s.peek().bell_in != s.peek().bell_out { sys.close(s.peek().bell_in as usize) }
+        }
         unmap_memory(f.peek().watches, HIGHEST_FD * 64)
     }
 }
@@ -3810,6 +4012,7 @@ fn model(count: usize, tasks: usize) -> Model {
         addr_of(heap_of(f, i).place().early).store(FOREVER)
         addr_of(shelf_of(f, i).place().is_awake).store(1)
         addr_of(shelf_of(f, i).place().holder).store(new_worker(f, i))
+        addr_of(shelf_of(f, i).place().events).store(NO_EVENTS)
     }
     let far = new_worker(f, count)
     addr_of(worker_at(far).place().is_called).store(true)
@@ -3930,19 +4133,21 @@ test "a core that glances at the events takes no bell and no clock away from the
     let m = model(1, 1)
     let f = m.floor
     addr_of(f.place().events).store(0)
+    addr_of(shelf_of(f, 0).place().events).store(0)
     make_events(f)
+    events_of(f, 0)
     let before = now_nanos()
-    sys.ring_bell(f.peek().bell_in)
-    look(f, 0)
-    look(f, AT_MOST)
+    sys.ring_bell(bell_of(f, 0))
+    look(f, 0, 0)
+    look(f, 0, AT_MOST)
     expect now_nanos() - before < AT_MOST / 2
     if on_windows() {
         var clock = Clock {}
         expect clock.arm(f.peek().events - 1, TICK)
         let start = now_nanos()
         while now_nanos() - start < 20 * TICK { pause() }
-        look(f, 0)
-        look(f, AT_MOST)
+        look(f, 0, 0)
+        look(f, 0, AT_MOST)
         expect now_nanos() - start < AT_MOST / 2
         clock.end()
     }
@@ -3955,21 +4160,23 @@ test "a core that waits for events is woken while one that looked for them compu
     let m = model(1, 1)
     let f = m.floor
     addr_of(f.place().events).store(0)
+    addr_of(shelf_of(f, 0).place().events).store(0)
     make_events(f)
-    sys.ring_bell(f.peek().bell_in)
-    look(f, 0)
+    events_of(f, 0)
+    sys.ring_bell(bell_of(f, 0))
+    look(f, 0, 0)
     let (looks, is_awake) = (Atomic.new(0u32), Atomic.new(0u32))
     let before = now_nanos()
     threads(|t| {
         t.start(|| {
             looks.store(1)
-            look(f, AT_MOST)
+            look(f, 0, AT_MOST)
             is_awake.store(1)
         })
         while looks.load() == 0 { pause() }
         let start = now_nanos()
         while now_nanos() - start < AT_MOST / 200 { pause() }
-        sys.ring_bell(f.peek().bell_in)
+        sys.ring_bell(bell_of(f, 0))
         while is_awake.load() == 0 && now_nanos() - before < AT_MOST / 2 { pause() }
     })
     expect now_nanos() - before < AT_MOST / 2
@@ -4096,7 +4303,9 @@ fn work_in_model(m: Model, w: ptr<Worker>, left: Atomic<u32>)
         }
         let core = w.peek().index
         var at = take_own(w, f, core)
-        for i in 0..f.peek().count { if at == 0 && i != core { at = steal(f, i, core) } }
+        for i in 0..f.peek().count {
+            if at == 0 && i != core && needs_help(f, i) { at = steal(f, i, core) }
+        }
         if at == 0 {
             sleep(w, f)
             continue
@@ -4126,9 +4335,24 @@ test "all orders of two cores while one is given a task" {
         let left = Atomic.new(1u32)
         threads(|t| {
             t.start(|| work_in_model(m, m.worker(1), left))
-            lay(m.floor, 0, m.task(0))
+            make_ready(m.floor, 0, m.task(0))
             if atomic_load(addr_of(m.floor.place().idle)) != 0 { call_worker(m.floor) }
             work_in_model(m, m.worker(0), left)
+        })
+        expect left.load() == 0
+        m.close(1)
+    })
+}
+
+test "all orders of a task for a core whose worker does not come while another falls asleep" {
+    orders.every_order(|| {
+        let m = model(2, 1)
+        let f = m.floor
+        let left = Atomic.new(1u32)
+        threads(|t| {
+            t.start(|| work_in_model(m, m.worker(1), left))
+            make_ready(f, 0, m.task(0))
+            if atomic_load(addr_of(f.place().idle)) != 0 { call_worker(f) }
         })
         expect left.load() == 0
         m.close(1)
@@ -4210,7 +4434,7 @@ test "all orders of a file that is ready while a task finds it empty" {
         threads(|t| {
             t.start(|| {
                 full.store(1)
-                arrive(f, 0, READ_READY)
+                arrive(f, 0, READ_READY, NOWHERE)
             })
             let seen = atomic_load(state)
             has_seen.store(full.load())
