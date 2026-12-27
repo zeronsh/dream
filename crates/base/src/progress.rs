@@ -353,16 +353,21 @@ pub fn wipe() {
     }
 }
 
-pub fn tell(text: &str) {
+pub fn above_the_line(write: impl FnOnce()) {
     if mode() == Mode::Line {
         let mut screen = screen();
         screen.wipe();
-        let _ = std::io::stderr().write_all(text.as_bytes());
-    } else if IS_BELOW_A_LINE.load(Relaxed) {
-        let _ = std::io::stderr().write_all(&[WIPE, text.as_bytes()].concat());
+        write();
     } else {
-        let _ = std::io::stderr().write_all(text.as_bytes());
+        if IS_BELOW_A_LINE.load(Relaxed) {
+            terminal::put(WIPE);
+        }
+        write();
     }
+}
+
+pub fn tell(text: &str) {
+    above_the_line(|| _ = std::io::stderr().write_all(text.as_bytes()));
 }
 
 fn write_lines(mut wait: Duration) {

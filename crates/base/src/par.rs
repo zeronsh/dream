@@ -194,7 +194,7 @@ pub fn team(run: impl Fn(&Team) + Sync) {
     }
     if let Some(why) = theirs {
         let said = why.downcast_ref::<String>().map(String::as_str).or(why.downcast_ref::<&str>().copied());
-        crate::progress::tell(&format!("a thread that helped panicked: {}\n", said.unwrap_or("it does not say why")));
+        crate::progress::above_the_line(|| eprintln!("a thread that helped panicked: {}", said.unwrap_or("it does not say why")));
         resume_unwind(why);
     }
 }

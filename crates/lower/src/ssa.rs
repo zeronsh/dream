@@ -1,6 +1,7 @@
 use dream_base::{FxHashMap, List, Span};
 use dream_interp::sem;
 use dream_ir::*;
+use std::cell::RefCell;
 
 #[derive(Clone, Copy)]
 pub struct Vals {
@@ -101,8 +102,48 @@ pub struct Sites {
     pub terms: Vec<(Block, u32)>,
 }
 
+#[derive(Default)]
+struct Room {
+    f: Function,
+    insts: Vec<Vec<InstId>>,
+    homes: Vec<Option<(Slot, i32)>>,
+    state: Vec<Value>,
+    types: Vec<Type>,
+    level: Vec<u32>,
+    journal: Vec<Undo>,
+    latest: Vec<u32>,
+    held: Vec<(u32, u32)>,
+    joins: Vec<Join>,
+    loops: Vec<Loop>,
+    stamp: Vec<(u32, u32)>,
+    spare: Vec<Vec<Changed>>,
+    spare_edges: Vec<Vec<Edge>>,
+}
+thread_local!(static ROOM: RefCell<Room> = RefCell::default());
+const MOST_LISTS: usize = 256;
+const LONGEST_LIST: usize = 256;
+
+pub fn use_again(mut f: Function) {
+    ROOM.with_borrow_mut(|room| {
+        for b in f.blocks.raw.drain(..) {
+            let mut list = b.insts;
+            if room.insts.len() < MOST_LISTS && (1..=LONGEST_LIST).contains(&list.capacity()) {
+                list.clear();
+                room.insts.push(list);
+            }
+        }
+        f.insts.raw.clear();
+        f.spans.raw.clear();
+        f.values.raw.clear();
+        f.vals.raw.clear();
+        f.cases.raw.clear();
+        room.f = Function { blocks: f.blocks, insts: f.insts, spans: f.spans, values: f.values, vals: f.vals, cases: f.cases, ..Function::default() };
+    });
+}
+
 pub struct Ssa {
     pub f: Function,
+    insts: Vec<Vec<InstId>>,
     pub cur: Block,
     pub span: Span,
     pub site: u32,
@@ -138,37 +179,47 @@ pub struct BaseMark {
 impl Ssa {
     pub fn new(sig: Sig, attrs: FuncAttrs) -> Ssa {
         let attrs = FuncAttrs { narrow: dream_base::word::bits() == 32, ..attrs };
-        let mut f = Function { sig, attrs, ..Function::default() };
-        let entry = f.add_block();
-        for i in 0..f.sig.params.len() {
-            let ty = f.sig.params[i].ty;
-            f.add_param(entry, ty);
-        }
-        Ssa {
+        let room = ROOM.take();
+        let f = Function { sig, attrs, ..room.f };
+        let mut ssa = Ssa {
             f,
-            cur: entry,
+            insts: room.insts,
+            cur: Block::NONE,
             span: Span::NONE,
             site: 0,
             sites: None,
             keeps_ways: false,
             widens_words: false,
-            homes: vec![],
-            state: vec![],
-            types: vec![],
-            level: vec![],
-            journal: vec![],
-            latest: vec![],
-            held: vec![],
-            joins: vec![],
-            loops: vec![],
+            homes: room.homes,
+            state: room.state,
+            types: room.types,
+            level: room.level,
+            journal: room.journal,
+            latest: room.latest,
+            held: room.held,
+            joins: room.joins,
+            loops: room.loops,
             forward: FxHashMap::default(),
-            stamp: vec![],
+            stamp: room.stamp,
             epoch: 0,
             consts: [(Type::B1, 0, Block::NONE, Value::NONE); 16],
             slot_addrs: [(Slot::NONE, 0, Block::NONE, Value::NONE); 8],
-            spare: vec![],
-            spare_edges: vec![],
+            spare: room.spare,
+            spare_edges: room.spare_edges,
+        };
+        let entry = ssa.fresh_block();
+        for i in 0..ssa.f.sig.params.len() {
+            let ty = ssa.f.sig.params[i].ty;
+            ssa.f.add_param(entry, ty);
         }
+        ssa
+    }
+    fn add_block(&mut self) -> Block {
+        let b = self.f.add_block();
+        if let Some(list) = self.insts.pop() {
+            self.f.blocks[b].insts = list;
+        }
+        b
     }
     pub fn word_at(&self, n: i32) -> i32 {
         n * self.word().bytes() as i32
@@ -180,10 +231,36 @@ impl Ssa {
         self.f.blocks[Function::ENTRY].params[i]
     }
     pub fn fresh_block(&mut self) -> Block {
-        self.cur = self.f.add_block();
+        self.cur = self.add_block();
         self.cur
     }
-    pub fn take(self) -> (Function, FxHashMap<Value, Value>) {
+    pub fn take(mut self) -> (Function, FxHashMap<Value, Value>) {
+        self.homes.clear();
+        self.state.clear();
+        self.types.clear();
+        self.level.clear();
+        self.journal.clear();
+        self.latest.clear();
+        self.held.clear();
+        self.joins.clear();
+        self.loops.clear();
+        self.stamp.clear();
+        ROOM.set(Room {
+            f: Function::default(),
+            insts: self.insts,
+            homes: self.homes,
+            state: self.state,
+            types: self.types,
+            level: self.level,
+            journal: self.journal,
+            latest: self.latest,
+            held: self.held,
+            joins: self.joins,
+            loops: self.loops,
+            stamp: self.stamp,
+            spare: self.spare,
+            spare_edges: self.spare_edges,
+        });
         (self.f, self.forward)
     }
 
@@ -420,7 +497,7 @@ impl Ssa {
             self.record(*j, b, 1 + i as u32, &[]);
         }
         let default = if certain {
-            let impossible = self.f.add_block();
+            let impossible = self.add_block();
             self.f.blocks[impossible].term = Term::Unreachable;
             Target { block: impossible, args: List::EMPTY }
         } else {
@@ -450,7 +527,7 @@ impl Ssa {
         if edges.len() == 1 {
             let mut e = edges.pop().unwrap();
             let jump = e.succ == JUMP && self.f.blocks[e.block].term == Term::None;
-            self.cur = if jump { e.block } else { self.f.add_block() };
+            self.cur = if jump { e.block } else { self.add_block() };
             if !jump {
                 self.patch(e.block, e.succ, self.cur, &[]);
                 self.f.blocks[self.cur].cold = cold;
@@ -463,7 +540,7 @@ impl Ssa {
             return e.args;
         }
         self.narrow(&mut edges, cold);
-        let b = self.f.add_block();
+        let b = self.add_block();
         self.f.blocks[b].cold = cold;
         self.cur = b;
         let mut out = Vals::EMPTY;
@@ -557,7 +634,7 @@ impl Ssa {
         }
     }
     fn gather(&mut self, mut group: Vec<Edge>, cold: bool) -> Edge {
-        let b = self.f.add_block();
+        let b = self.add_block();
         self.f.blocks[b].cold = cold;
         let level = self.loops.len() as u32;
         let args: Vals = (0..group[0].args.len())
@@ -611,7 +688,7 @@ impl Ssa {
     pub fn loop_begin(&mut self) {
         debug_assert!(!self.dead());
         let entry = self.cur;
-        let header = self.f.add_block();
+        let header = self.add_block();
         self.loops.push(Loop { header, entry, mark: self.journal.len() as u32, vars: self.state.len() as u32, phis: vec![], exits: vec![] });
         self.cur = header;
     }
@@ -752,7 +829,7 @@ impl Ssa {
         if self.dead() {
             return None;
         }
-        let (ok, err) = (self.f.add_block(), self.f.add_block());
+        let (ok, err) = (self.add_block(), self.add_block());
         let r: Vals = rets.iter().map(|t| self.f.add_param(ok, *t)).collect();
         let e: Vals = errs.iter().map(|t| self.f.add_param(err, *t)).collect();
         let args = self.f.vals.extend(args.iter().copied());

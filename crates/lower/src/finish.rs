@@ -429,6 +429,7 @@ fn tidy(room: &mut Room, mut f: Function, forward: &FxHashMap<Value, Value>, tra
             h.slot.is_some() || h.alive.is_some()
         });
     }
+    crate::ssa::use_again(f);
     out
 }
 
