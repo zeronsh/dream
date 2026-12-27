@@ -542,6 +542,7 @@ struct Can {
 
 struct Core {
     heap: Heap = Heap {}
+    is_shut: bool = false
     calls: Calls
     finder: Finder
     instance: VkInstance = VkInstance {}
@@ -2870,6 +2871,7 @@ impl Gpu {
     {
         self.wait()
         let Gpu { core, .. } = move self
+        change(core, |mut c| c.is_shut = true)
         is_closed(core)
     }
     pub fn shaders(self, words: [u32]) -> Shaders
@@ -3533,6 +3535,7 @@ impl Texture {
         if self.format == Deep { panic("depths are drawn, not written") }
         let whole = width * self.format.bytes() * height
         if bytes.len < whole { panic("{bytes.len} bytes are too few for {width} x {height}") }
+        if look(self.core).is_shut { panic("this GPU was closed") }
         let (buffer, from, to) = stage(self.core, whole)
         to.copy_from(slice_ptr(bytes), whole)
         if on_android() && self.format is Color { turn_colors(mut mut_slice_from_raw(to, whole)) }

@@ -470,6 +470,7 @@ foreign struct QueriesWish { kind: i32 = 1, count: u32 = 2 * IN_FLIGHT as u32, n
 
 struct Core {
     heap: Heap = Heap {}
+    is_shut: bool = false
     alive: usize = 1
     factory: usize = 0
     adapter: usize = 0
@@ -1384,6 +1385,7 @@ impl Gpu {
         needs Foreign
     {
         let Gpu { core, .. } = move self
+        change(core, |mut c| c.is_shut = true)
         is_closed(core)
     }
     fn compile(self, source: str, name: str, kind: CStr) -> usize
@@ -1991,6 +1993,7 @@ impl Texture {
         if self.format == Deep { panic("depths are drawn, not written") }
         let whole = width * self.format.bytes() * height
         if bytes.len < whole { panic("{bytes.len} bytes are too few for {width} x {height}") }
+        if look(self.core).is_shut { panic("this GPU was closed") }
         provide Alloc = in_heap(heap_of(self.core))
         let (resource, format) = (self.resource, self.format)
         change(self.core, |mut c| {
