@@ -1,0 +1,91 @@
+use std.thread.{Threads, threads}
+use std.sync.Atomic
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n} that needs a block"
+}
+
+@noinline
+fn look(s: str) -> usize {
+    var n = 0usize;
+    for _ in 0..20 { for b in s.bytes() { n = n *% 31 +% b as usize } };
+    n
+}
+
+fn on_another<E>(mut t: Threads<E> from f, f: once fn() fails E) { t.start(f) }
+
+fn want(k: usize) -> usize {
+    provide Alloc = Heap {};
+    look(text(k)) +% look(text(k + 1)) +% look(text(k + 2))
+}
+
+fn items(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    let all = [text(k), text(k + 1), text(k + 2)]
+    threads(|mut t| { for x in all.into_iter() { t.start(move || { seen.add(look(x)) }) } })
+}
+
+fn turn(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    let all = [text(k), text(k + 1), text(k + 2)]
+    threads(|mut t| {
+        for i in 0..3usize { let x = all[i].clone(); t.start(move || { seen.add(look(x)) }) }
+    })
+}
+
+fn block(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        { let x = text(k); t.start(move || { seen.add(look(x)) }) }
+        { let x = text(k + 1); t.start(move || { seen.add(look(x)) }) }
+        { let x = text(k + 2); t.start(move || { seen.add(look(x)) }) }
+    })
+}
+
+fn passed_on(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    threads(|mut t| {
+        for i in 0..3usize { let x = text(k + i); on_another(mut t, move || { seen.add(look(x)) }) }
+    })
+}
+
+fn scope(seen: view Atomic<usize>, k: usize)
+    needs Alloc
+{
+    let (x, y, z) = (text(k), text(k + 1), text(k + 2))
+    threads(|mut t| {
+        t.start(move || { seen.add(look(x)) });
+        t.start(move || { seen.add(look(y)) });
+        t.start(move || { seen.add(look(z)) })
+    })
+}
+
+fn run(name: str, f: fn(view Atomic<usize>, usize))
+    needs Out, Alloc
+{
+    var wrong = 0usize
+    for k in 0..100usize {
+        let seen = Atomic<usize>.new(0);
+        f(seen, k);
+        if seen.load() != want(k) { wrong += 1 }
+    }
+    Out.println("{name} {wrong}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    run("items", |s, k| items(s, k))
+    run("turn", |s, k| turn(s, k))
+    run("block", |s, k| block(s, k))
+    run("passed on", |s, k| passed_on(s, k))
+    run("scope", |s, k| scope(s, k))
+}
