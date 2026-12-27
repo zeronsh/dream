@@ -499,7 +499,12 @@ pub fn map_shared(bytes: usize) -> isize
 pub fn share_file(bytes: usize, fd: usize) -> isize { map(bytes, READ_WRITE, 1, 1, fd) }
 
 @inline
-pub fn map_reserved(bytes: usize) -> isize {
+pub fn map_reserved(bytes: usize) -> isize
+    ensures failed(result) ||
+        aligned_to(result as usize, 4096) &&
+            result != 0 &&
+            mine(int_to_ptr<u8>(result as usize), bytes)
+{
     if on_wasm() || on_bare() { return wasm.map(bytes, usize.MAX) }
     if on_windows() { return windows.map_reserved(bytes) }
     const LARGE: usize = 1 << 30

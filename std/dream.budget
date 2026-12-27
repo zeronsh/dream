@@ -1,4 +1,4 @@
-std.alloc 158
+std.alloc 157
 std.android 2
 std.attached 37
 std.bare 47
@@ -9,7 +9,7 @@ std.c 14
 std.cells 9
 std.code 4
 std.collections 20
-std.context 9
+std.context 8
 std.cores 174
 std.cpu 2
 std.crew 12

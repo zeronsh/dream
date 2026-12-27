@@ -443,12 +443,10 @@ impl Arena {
             }
             link.store(chunk.next())
             let is_shared = chunk.kind() == 0
-            if is_shared || !on_windows() {
-                wipe_bytes(chunk.at + CHUNK_HEADER, chunk.at + chunk.bytes(), spoils)
-            } else {
-                let there = bytes_there(chunk.at, chunk.bytes())
-                wipe_bytes(chunk.at + CHUNK_HEADER, chunk.at + there, spoils)
+            let there = if is_shared { chunk.bytes() } else {
+                bytes_there(chunk.at, chunk.bytes())
             }
+            wipe_bytes(chunk.at + CHUNK_HEADER, chunk.at + there, spoils)
             if is_shared {
                 if oldest.at != 0 {
                     mark_all_there(oldest.at)
@@ -885,7 +883,7 @@ fn map_in_part(bytes: usize, used: usize) -> usize
 }
 
 fn move_chunk(chunk: usize, had: usize, wanted: usize, used: usize) -> usize
-    requires mine(int_to_ptr<u8>(chunk), had)
+    requires mine(int_to_ptr<u8>(chunk), had) && ready(int_to_ptr<u8>(chunk), had)
     ensures aligned_to(result, CHUNK_HEADER)
     ensures result != 0 && mine(int_to_ptr<u8>(result), wanted)
 {
@@ -4520,12 +4518,22 @@ struct Block {
     invariant owned(at, size)
     invariant inside(at, size)
     invariant ready(at, size)
+    invariant aligned_to(at.address(), 8)
+}
+
+struct Unlined {
+    at: ptr<u8>
+    size: usize
+    mark: u8
+    invariant owned(at, size)
+    invariant inside(at, size)
+    invariant ready(at, size)
 }
 
 fn exercise_neighbours()
     needs Alloc
 {
-    var blocks: Vec<Block> = Vec.with_capacity(64)
+    var blocks: Vec<Unlined> = Vec.with_capacity(64)
     var seed = 99u64
     for turn in 0..60000usize {
         seed = seed *% 6364136223846793005 +% 1442695040888963407
@@ -4535,7 +4543,7 @@ fn exercise_neighbours()
             let size = if pick % 5 == 0 { 1000 + pick % 101 } else { 1 + pick / 2 % 60 }
             let at = Alloc.alloc(size, 1 << (mark % 5))
             ptr_set(at, mark, size)
-            blocks.push(Block { at, size, mark })
+            blocks.push(Unlined { at, size, mark })
         } else {
             let old = blocks.swap_remove(pick / 2 % blocks.len)
             for i in 0..old.size { expect old.at.add(i).load() == old.mark }
