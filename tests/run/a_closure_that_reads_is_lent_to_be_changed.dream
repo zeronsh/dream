@@ -1,0 +1,39 @@
+fn upto(n: u8) -> Iter<u8> { for i in 0..n { yield i } }
+
+@noinline
+fn after(mut it: Iter<u8>) -> i64 { match it.next() { Some(x) => x as i64, None => 99 } }
+
+@noinline
+fn twice(mut f: fn() -> i64) -> i64 { f() * 10 + f() }
+
+@noinline
+fn count(n: u8) -> i64 {
+    var it = upto(n)
+    let a = after(mut it)
+    let b = after(mut it)
+    let c = after(mut it)
+    a * 100 + b * 10 + c
+}
+
+@noinline
+fn state(start: i64) -> i64 {
+    var n = start
+    var f = || { n += 1; n }
+    let a = twice(mut f)
+    let b = twice(mut f)
+    a * 1000 + b + n * 1000000
+}
+
+@noinline
+fn read(start: i64) -> i64 {
+    var n = start
+    let a = twice(mut || n)
+    n += 1
+    var g = || n
+    let b = twice(mut g)
+    a * 1000 + b
+}
+
+fn main() needs Out {
+    Out.println("{count(5)} {count(1)} {state(1)} {read(3)}")
+}

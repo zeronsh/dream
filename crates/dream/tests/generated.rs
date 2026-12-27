@@ -110,3 +110,31 @@ fn what_patterns_ignore_goes_back() {
 fn what_was_given_back_is_not_read_again() {
     checked("refilled", 4, true);
 }
+
+fn seed_of_this_commit() -> usize {
+    let done = Command::new("git").args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "--short=8", "HEAD"]).output();
+    let commit = done.ok().filter(|done| done.status.success()).and_then(|done| usize::from_str_radix(String::from_utf8(done.stdout).ok()?.trim().get(..7)?, 16).ok());
+    number("DREAM_FUZZ_FROM", commit.unwrap_or(1))
+}
+
+fn agrees(name: &str, seed: usize, words: &[usize]) {
+    let folder = std::env::temp_dir().join(format!("dream-{name}-{}", std::process::id()));
+    let mut python = python();
+    python.arg(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz")).join(name).with_extension("py")).args(words.iter().map(usize::to_string));
+    python.env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", &folder);
+    let done = run(python, &format!("a program differs from its model: {name}.py {words:?}, again with DREAM_FUZZ_FROM={seed}"));
+    let said = String::from_utf8(done.stdout).unwrap();
+    let counts = said.lines().next().unwrap_or_default().replace(['{', '}', '(', ')', '\'', ':', ',', ';'], " ");
+    let words: Vec<&str> = counts.split_whitespace().collect();
+    let beside = |at: usize| [at.checked_sub(1), Some(at + 1)].into_iter().flatten().find_map(|i| words.get(i)?.parse::<usize>().ok());
+    let agreed = words.iter().position(|w| ["agreed", "right"].contains(w)).and_then(beside).unwrap_or(0);
+    let refused = words.iter().position(|w| *w == "refused").and_then(beside).unwrap_or(0);
+    assert!(agreed > 0 && agreed * 3 > refused, "{name}.py, seed {seed}: too few programs ran: {said}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_variable_that_two_closures_use_is_one_variable() {
+    let seed = seed_of_this_commit();
+    agrees("used_twice", seed, &[seed, number("DREAM_FUZZ", 120)]);
+}
