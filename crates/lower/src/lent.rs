@@ -1,4 +1,5 @@
 use crate::cx::Cx;
+use crate::scan::EnvSource;
 use crate::fx::{EnvNode, Fx, NO_ENV};
 use crate::notes::Question;
 use dream_borrow::Homes;
@@ -64,7 +65,7 @@ impl Cx<'_> {
         let p = self.p;
         p.changeable.note(d);
         let Some(sig) = p.fns.get(&d) else { return false };
-        let is_plain = sig.flavor == FnFlavor::Normal && sig.intrinsic.is_none() && sig.c.is_none() && (sig.generator.is_some() || !sig.ret.has(flags::OPAQUE));
+        let is_plain = sig.flavor == FnFlavor::Normal && sig.intrinsic.is_none() && sig.c.is_none() && !self.returns_a_closure_with_a_lent_alloc(d);
         if !is_plain || p.is_main(d) || args.len() != self.generic_count(d) {
             return false;
         }
@@ -102,7 +103,7 @@ impl Cx<'_> {
         if !self.can_be_lent_an_alloc(d, args) {
             return false;
         }
-        if self.roles.empties_by_and_by.contains(&d) {
+        if self.roles.empties_by_and_by.contains(&d) || self.may_never_start_with_what_it_got(d, args) {
             return true;
         }
         let mut seen = vec![(d, args)];
@@ -128,6 +129,16 @@ impl Cx<'_> {
             }
         }
         false
+    }
+    fn returns_a_closure_with_a_lent_alloc(&self, d: DefId) -> bool {
+        let is_one = |t: Ty| matches!(t.kind(), TyKind::Closure(of, id, _) if of == d && matches!(self.alloc_of_closure(d, id), Some(EnvSource::Lent)));
+        self.bodies.hidden(d).is_some_and(|t| t.any(&mut |t| is_one(t)))
+    }
+    fn may_never_start_with_what_it_got(&self, d: DefId, args: Tys) -> bool {
+        self.is_generator(d) && self.p.sig(d).params.iter().any(|q| {
+            let t = self.mono(q.ty, args);
+            q.mode == Mode::Move && self.owns_in_place(t) && !matches!(t.kind(), TyKind::Opaque(..))
+        })
     }
     fn passes_over_what_owns(&self, t: Ty) -> bool {
         let TyKind::Opaque(_, args) = t.kind() else { return false };

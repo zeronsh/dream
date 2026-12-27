@@ -1160,7 +1160,7 @@ impl<'a> Cx<'a> {
         }
         out
     }
-    fn alloc_of_closure(&self, d: DefId, id: u32) -> Option<&crate::scan::EnvSource> {
+    pub(crate) fn alloc_of_closure(&self, d: DefId, id: u32) -> Option<&crate::scan::EnvSource> {
         let (src, across) = self.scanned(d).closure_alloc[id as usize].as_ref()?;
         let beside = self.closures_that_run_beside(d);
         across.iter().all(|c| !beside.contains(c)).then_some(src)

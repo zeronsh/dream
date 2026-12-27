@@ -256,7 +256,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !self.tells_leaks() || self.b.dead() || !self.keeps_what_it_got(ty, is_lent) {
             return;
         }
-        let is_heap = self.current_alloc().map_or(self.cx.provides_heaps(), |r| self.cx.takes_single_values_back(r));
+        let is_heap = self.current_alloc().map_or_else(|| self.cx.provides_heaps() && !self.may_be_lent_an_alloc(), |r| self.cx.takes_single_values_back(r));
         let Some(span) = self.maker().filter(|_| is_heap) else { return };
         let head = "what this iterator holds is not given back to the `Heap` before that ends";
         crate::told::tell(Diag::warning("W0526", span, head).note("only a `for` that takes the items one by one where the iterator is made gives them back"));

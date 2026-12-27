@@ -1,0 +1,206 @@
+use std.iter.once
+
+@noinline
+fn list(n: usize) -> Vec<u64>
+    needs Alloc
+{
+    [n as u64 + 1; n % 7 + 1]
+}
+
+struct Held { it: Vec<u64>, n: usize }
+fn alone<T>(move x: T) -> Iter<T> { yield move x }
+fn two<T>(move x: T, move y: T) -> Iter<T> { yield move x; yield move y }
+fn held(move h: Held) -> Iter<Held> { yield move h }
+fn longer(move x: Vec<u64>, k: usize) -> Iter<usize> { if k > 2 { yield x.len }; yield k }
+@noinline
+fn drops<T>(move it: Iter<T>, n: usize) -> usize { n }
+
+fn on_some_ways(k: usize) -> usize
+    needs Alloc
+{
+    let v = list(k);
+    var it = alone(move v);
+    if k > 1 { for x in it { return x.len } };
+    k
+}
+
+fn never(k: usize) -> usize
+    needs Alloc
+{
+    let v = list(k);
+    let it = alone(move v);
+    k
+}
+
+fn of_std(k: usize) -> usize
+    needs Alloc
+{
+    let v = list(k);
+    var it = once(move v);
+    if k > 1 { for x in it { return x.len } };
+    k
+}
+
+fn of_two(k: usize) -> usize
+    needs Alloc
+{
+    let (v, w) = (list(k), list(k + 1));
+    var it = two(move v, move w);
+    if k > 2 { return 9 };
+    if it.next() is Some(x) { x.len } else { 8 }
+}
+
+fn of_a_record(k: usize) -> usize
+    needs Alloc
+{
+    let h = Held { it: list(k), n: k };
+    var it = held(move h);
+    if k > 1 { for x in it { return x.n } };
+    k
+}
+
+fn only_looked_at(k: usize) -> usize
+    needs Alloc
+{
+    var it = longer(list(k), k);
+    if k == 1 { return 9 };
+    var n = 0usize;
+    for x in it { n += x };
+    n
+}
+
+fn given_away(k: usize) -> usize
+    needs Alloc
+{
+    drops(alone(list(k)), k) + drops(once(list(k)), k)
+}
+
+fn mapped(k: usize) -> usize
+    needs Alloc
+{
+    var it = alone(list(k)).map(|x| x.len);
+    if k > 1 { return it.next() else { 0 } };
+    k
+}
+
+fn below_another(k: usize) -> usize
+    needs Alloc
+{
+    let v = list(k);
+    provide Alloc = Heap {};
+    var it = alone(move v);
+    if k > 1 { for x in it { return x.len } };
+    k
+}
+
+fn below_an_arena(k: usize) -> usize
+    needs Alloc
+{
+    let v = list(k);
+    provide Alloc = Arena {};
+    var it = once(move v);
+    if k > 1 { for x in it { return x.len } };
+    k
+}
+
+fn in_a_loop(k: usize) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    for turn in 0..3usize {
+        let v = list(k)
+        provide Alloc = Heap {}
+        if turn == 0 { continue }
+        var it = alone(move v)
+        if turn == k { for x in it { n += x.len } }
+    }
+    n
+}
+
+fn on_the_way(k: usize) -> usize
+    needs Alloc
+{
+    for x in two(list(k), list(k + 1)) { if k > 1 { return x.len } };
+    k
+}
+
+fn lists(n: usize) -> Vec<Vec<u64>>
+    needs Alloc
+{
+    var all: Vec<Vec<u64>> = [];
+    for i in 0..n { all.push(list(i)) };
+    all
+}
+
+fn rows(move v: Vec<Vec<u64>>) -> Iter<Vec<u64>> { v.into_iter() }
+fn long_rows(move v: Vec<Vec<u64>>) -> Iter<Vec<u64>> { v.into_iter().filter(|x| x.len > 2) }
+fn numbers(move v: Vec<u64>) -> Iter<u64> { v.into_iter().map(|x| x + 1) }
+fn from_there(move v: Vec<Vec<u64>>, k: usize) -> Iter<Vec<u64>> { rows(move v).skip(k) }
+fn single<T>(move x: T) -> Iter<T> { [move x].into_iter() }
+@noinline
+fn count<T>(move it: Iter<T>) -> usize { var n = 0usize; for x in it { n += 1 }; n }
+
+fn rows_left_early(k: usize) -> usize
+    needs Alloc
+{
+    for x in rows(lists(5)) { if x.len == k { return k } };
+    9
+}
+
+fn rows_never(k: usize) -> usize
+    needs Alloc
+{
+    let it = rows(lists(k));
+    k
+}
+
+fn rows_below_another(k: usize) -> usize
+    needs Alloc
+{
+    let v = lists(5);
+    provide Alloc = Heap {};
+    for x in rows(move v) { if x.len == k { return k } };
+    9
+}
+
+test "iterators that a function gives back" {
+    provide Alloc = Heap {}
+    for k in 0..5usize {
+        expect rows_left_early(k) == if k > 0 { k } else { 9 }
+        expect rows_never(k) == k
+        expect rows_below_another(k) == if k > 0 { k } else { 9 }
+        expect count(rows(lists(k))) == k
+        expect count(long_rows(lists(k))) == if k > 2 { k - 2 } else { 0 }
+        expect numbers(list(k)).sum() == (k as u64 + 2) * (k as u64 + 1)
+        expect count(from_there(lists(5), k)) == 5 - k
+        expect count(single(list(k))) == 1
+        let all: Vec<Vec<u64>> = rows(lists(k)).collect()
+        expect all.len == k
+    }
+}
+
+test "iterators that are not run" {
+    provide Alloc = Heap {}
+    for k in 0..5usize {
+        let long = if k > 1 { k + 1 } else { k }
+        expect on_some_ways(k) == long
+        expect never(k) == k
+        expect of_std(k) == long
+        expect of_two(k) == if k > 2 { 9 } else { k + 1 }
+        expect of_a_record(k) == k
+        expect only_looked_at(k) == if k == 1 { 9 } else if k > 2 { 2 * k + 1 } else { k }
+        expect given_away(k) == 2 * k
+        expect mapped(k) == long
+        expect on_the_way(k) == long
+    }
+}
+
+test "below another Alloc" {
+    provide Alloc = Heap {}
+    for k in 0..5usize {
+        let long = if k > 1 { k + 1 } else { k }
+        expect below_another(k) == long
+        expect below_an_arena(k) == long
+        expect in_a_loop(k) == if k == 1 || k == 2 { k + 1 } else { 0 }
+    }
+}
