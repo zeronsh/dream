@@ -296,22 +296,35 @@ fn tasks_that_keep_values_share_their_mappings() {
     let directory = compiler().place().join("tasks");
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
-    std::fs::write(directory.join("main.dream"), TASKS_AT_ONCE).unwrap();
-    let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--release", "--no-cache", "-o", "program", "main.dream"]).current_dir(&directory).output().unwrap();
-    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    let ran = Command::new(directory.join("program")).output().unwrap();
-    let said = String::from_utf8(ran.stdout).unwrap();
-    println!("{} of {ALLOWED}", said.trim());
-    let mappings = said.trim().strip_prefix("848890 ").and_then(|n| n.parse::<usize>().ok());
-    assert!(mappings.is_some_and(|n| (1..ALLOWED).contains(&n)), "20,000 tasks at once say `{}`: with more than {ALLOWED} mappings each lies on a stack of its own, and Linux allows 65,530", said.trim());
+    let mut over = vec![];
+    for (heap, made, looked_at) in [("Heap", "Heap {}", 1), ("SharedHeap", "SharedHeap {}", 2), ("Arena", "Arena {}", 1), ("SharedArena", "SharedArena.new()", 2)] {
+        std::fs::write(directory.join("main.dream"), TASKS_AT_ONCE.replace("ALLOC", made)).unwrap();
+        for (mode, name) in [("--debug", "in_debug"), ("--release", "in_release"), ("-O", "in_o")] {
+            let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "--no-cache", "-o", name, "main.dream"]).current_dir(&directory).output().unwrap();
+            assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+            let ran = Command::new(directory.join(name)).output().unwrap();
+            let said = String::from_utf8(ran.stdout).unwrap();
+            println!("{heap} {mode}: {} of {ALLOWED}", said.trim());
+            let mappings: Vec<usize> = said.trim().strip_prefix("848890 848890 ").map_or(vec![], |all| all.split(' ').filter_map(|n| n.parse().ok()).collect());
+            if mappings.len() != 2 || !mappings.iter().take(looked_at).all(|n| (1..ALLOWED).contains(n)) {
+                over.push(format!("{heap} {mode}: `{}` {}", said.trim(), String::from_utf8_lossy(&ran.stderr)));
+            }
+        }
+    }
+    assert!(over.is_empty(), "20,000 tasks at once that keep a text, and 20,000 that make one themselves: with more than {ALLOWED} mappings each lies on a stack of its own, since the depth of what they call is not known, and Linux allows 65,530\n{}", over.join("\n"));
 }
 
 const TASKS_AT_ONCE: &str = r#"
 use std.sync.Atomic
-fn all(done: view Atomic<u64>) -> usize
+fn mappings() -> usize
+    needs Fs, Alloc
+{
+    (Fs.read_text("/proc/self/maps") catch { _ => "" }).lines().count()
+}
+fn keep(done: view Atomic<u64>) -> usize
     needs Io, Alloc, Fs
 {
-    var mappings = 0usize
+    var most = 0usize
     Io.scope |mut tasks| {
         for i in 0..20000u32 {
             let name = "task {i} keeps this text until it is over".to_string()
@@ -319,17 +332,33 @@ fn all(done: view Atomic<u64>) -> usize
                 if try Io.yield() is Ok(_) { _ = done.add(name.len as u64) }
             })
         }
-        mappings = (Fs.read_text("/proc/self/maps") catch { _ => "" }).lines().count()
+        most = mappings()
     }
-    mappings
+    most
+}
+fn make(done: view Atomic<u64>) -> usize
+    needs Io, Alloc, Fs
+{
+    var most = 0usize
+    Io.scope |mut tasks| {
+        for i in 0..20000u32 {
+            tasks.spawn(move || {
+                let name = "task {i} keeps this text until it is over".to_string()
+                if try Io.yield() is Ok(_) { _ = done.add(name.len as u64) }
+            })
+        }
+        most = mappings()
+    }
+    most
 }
 fn main()
     needs Out, Io, Fs, Alloc
 {
-    provide Alloc = Heap {}
-    let done = Atomic(0u64)
-    let mappings = all(done)
-    Out.println("{done.load()} {mappings}")
+    provide Alloc = ALLOC
+    let (kept, made) = (Atomic(0u64), Atomic(0u64))
+    let first = keep(kept)
+    let second = make(made)
+    Out.println("{kept.load()} {made.load()} {first} {second}")
 }
 "#;
 
