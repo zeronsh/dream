@@ -142,7 +142,7 @@ struct Edited {
 const EDITED: [Edited; 7] = [
     Edited { name: "hello", mode: "--debug", cold: 6_430, after_an_edit: 2_900, with_the_whole_state: 3_450 },
     Edited { name: "hello", mode: "--release", cold: 20_500, after_an_edit: 5_200, with_the_whole_state: 6_650 },
-    Edited { name: "dgrep", mode: "--debug", cold: 1_970_000, after_an_edit: 40_000, with_the_whole_state: 74_000 },
+    Edited { name: "dgrep", mode: "--debug", cold: 1_955_000, after_an_edit: 40_000, with_the_whole_state: 74_000 },
     Edited { name: "dgrep", mode: "--release", cold: 17_230_000, after_an_edit: 280_000, with_the_whole_state: 318_000 },
     Edited { name: "many_functions", mode: "--debug", cold: 980_000, after_an_edit: 26_500, with_the_whole_state: 91_500 },
     Edited { name: "many_functions", mode: "--release", cold: 4_340_000, after_an_edit: 333_000, with_the_whole_state: 406_000 },

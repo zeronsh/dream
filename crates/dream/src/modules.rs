@@ -95,6 +95,8 @@ pub struct Loader {
     opened: Option<Arc<Packages>>,
     pub whole_packages: bool,
     pub partly: Partly,
+    #[cfg(test)]
+    read: std::sync::Mutex<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -103,10 +105,10 @@ pub struct Found {
     pub text: Text,
 }
 
-enum Lookup {
-    Module(String, Found),
-    Failed(String),
-    Absent,
+enum Origin<'a> {
+    Ready(Text),
+    Kept(&'a Kept, String),
+    Loose,
 }
 
 fn index_of(module: &str) -> Option<usize> {
@@ -152,7 +154,7 @@ impl Loader {
         if !prebuilt && loaded.std_is_built_in {
             loaded.place_std();
         }
-        Loader { root: root.into(), std_override, prebuilt, requested: Default::default(), texts: Texts::default(), spellings: Spellings::default(), access: None, opened: None, whole_packages: false, partly: Partly::Never, loaded }
+        Loader { root: root.into(), std_override, prebuilt, requested: Default::default(), texts: Texts::default(), spellings: Spellings::default(), access: None, opened: None, whole_packages: false, partly: Partly::Never, #[cfg(test)] read: Default::default(), loaded }
     }
     pub fn with_packages(self, access: Access) -> Loader {
         Loader { access: Some(access), ..self }
@@ -328,15 +330,14 @@ impl Loader {
                     (Some(Place::Kept(within)), _) => {
                         let kept = member.and_then(|m| Some((m.shown(&within).into(), m.kept()?))).filter(|k| k.1.listing.0.contains_key(&within));
                         if let Some((path, kept)) = kept {
-                            let lookup = text_of(kept, &within).map_or_else(Lookup::Failed, |text| Lookup::Module(module, Found { path, text }));
-                            return (stamps, lookup);
+                            return (stamps, Some((module, path, Origin::Kept(kept, within))));
                         }
                         segments = shorter;
                         continue;
                     }
                     (None, None) if is_std => {
                         if let Some(m) = embedded(&module) {
-                            return (stamps, Lookup::Module(module, Found { path: m.path.into(), text: Text::lasting(m.text) }));
+                            return (stamps, Some((module, m.path.into(), Origin::Ready(Text::lasting(m.text)))));
                         }
                         segments = shorter;
                         continue;
@@ -354,26 +355,26 @@ impl Loader {
                     continue;
                 }
                 if is_file || is_open {
-                    let lookup = match Loader::read(texts, &path) {
-                        Ok(text) => Lookup::Module(module, Found { path, text }),
-                        Err(message) => Lookup::Failed(message),
-                    };
-                    return (stamps, lookup);
+                    return (stamps, Some((module, path, Origin::Loose)));
                 }
                 segments = shorter;
             }
-            (stamps, Lookup::Absent)
+            (stamps, None)
         });
-        let mut found = vec![];
-        for (stamps, lookup) in results {
+        let mut new: Vec<(String, PathBuf, Origin)> = vec![];
+        for (stamps, module) in results {
             self.loaded.stamps.extend(stamps);
-            match lookup {
-                Lookup::Module(module, f) if self.requested.insert(module.clone()) => found.push((module, f)),
-                Lookup::Failed(message) => return Err(message),
-                _ => {}
-            }
+            new.extend(module.filter(|m| self.requested.insert(m.0.clone())));
         }
-        Ok(found)
+        let read = |(_, path, origin): &(String, PathBuf, Origin)| match origin {
+            Origin::Ready(text) => Ok(text.clone()),
+            Origin::Kept(kept, within) => text_of(kept, within),
+            Origin::Loose => Loader::read(texts, path),
+        };
+        let read = par_map(new.len(), 4, |i| read(&new[i]));
+        #[cfg(test)]
+        self.read.lock().unwrap().extend(new.iter().map(|m| m.0.clone()));
+        new.into_iter().zip(read).map(|((module, path, _), text)| Ok((module, Found { path, text: text? }))).collect()
     }
 
     fn parse(&mut self, found: Vec<(String, Found)>) -> Vec<Vec<String>> {
@@ -530,5 +531,24 @@ mod tests {
             assert!(!as_on_disk(other), "{other}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_module_of_which_many_names_are_used_is_read_once() {
+        let place = std::env::temp_dir().join(format!("dream-read-once-{}", std::process::id()));
+        std::fs::create_dir_all(&place).unwrap();
+        let names: Vec<String> = (0..30).map(|i| format!("side_{i}")).collect();
+        let functions: String = names.iter().map(|n| format!("pub fn {n}() -> i32 {{ 1 }}\n")).collect();
+        std::fs::write(place.join("shapes.dream"), functions).unwrap();
+        std::fs::write(place.join("lines.dream"), format!("use shapes.{{{}}}\npub fn line() -> i32 {{ side_0() }}\n", names.join(", "))).unwrap();
+        std::fs::write(place.join("main.dream"), format!("use lines.line\nuse shapes.{{{}}}\nfn main() {{ _ = line() + side_1() }}\n", names.join(", "))).unwrap();
+        let mut loader = Loader::new(&place, None, Loaded::default());
+        let loaded = loader.load(&[(place.join("main.dream"), "main".into())], &[]);
+        std::fs::remove_dir_all(&place).unwrap();
+        loaded.unwrap();
+        let mut own = loader.read.into_inner().unwrap();
+        own.retain(|m| !m.starts_with("std."));
+        own.sort();
+        assert_eq!(own, ["lines", "shapes"]);
     }
 }
