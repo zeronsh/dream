@@ -1,0 +1,781 @@
+import collections
+import concurrent.futures as cf
+import hashlib
+import os
+import pathlib
+import random
+import re
+import resource
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or ROOT / "target/since")
+JOBS = int(os.environ.get("JOBS") or os.cpu_count())
+MODES = ["--debug", "-O", "--small"]
+FOLDERS = ["tests/run", "tests/std", "tests/heaps", "examples", "packages"]
+LONGEST = 10
+MOST_WRITTEN = 64 << 20
+MOST_MEMORY = 3 << 30
+BESIDE = "zz_changed.dream"
+HELPERS = {
+    "zz_yes": "@noinline\nfn zz_yes(n: usize) -> bool { n % 2 == 1 }\n",
+    "zz_try": "struct ZzBad { at: usize }\n@noinline\nfn zz_try(n: usize) -> usize\n    fails ZzBad\n{\n    if n > 3 { fail ZzBad { at: n } }\n    n\n}\n",
+    "zz_long": "@noinline\nfn zz_long(s: str) -> String\n    needs Alloc\n{\n    var o = String.new()\n    while o.len < 300000 {\n        o.push_str(s)\n        o.push('.')\n    }\n    o\n}\n",
+    "ZzHold": "struct ZzHold<F> { f: F }\n",
+}
+TOKEN = re.compile(r"//[^\n]*|'(?:\\.[^']*|[^'\\])'|[A-Za-z_][A-Za-z0-9_]*|\d[\d_]*(?:\.\d+)?[a-z0-9]*|\n|[ \t\r]+|=>|->|\|\||&&|==|!=|<=|>=|\.\.=?|.", re.S)
+OPEN, CLOSE = {"(": ")", "[": "]", "{": "}"}, {")", "]", "}"}
+BEFORE_A_VALUE = {"(", ",", "=", "{", "=>", "[", ":", "move", "mut", "return", "yield", "\n", "else"}
+ITEMS = {"struct", "enum", "impl", "trait", "service", "union", "extern", "kernel"}
+
+
+def end_of_text(s, at):
+    raw = s.startswith('"""', at)
+    k = at + (3 if raw else 1)
+    depth = 0
+    while k < len(s):
+        if s[k] == "\\" and not raw:
+            k += 2
+        elif depth == 0 and s.startswith('"""' if raw else '"', k):
+            return k + (3 if raw else 1)
+        elif s[k] == '"' and depth:
+            k = end_of_text(s, k)
+        else:
+            depth += (s[k] == "{") - (s[k] == "}" and depth > 0)
+            k += 1
+    return len(s)
+
+
+class Code:
+    def __init__(self, text):
+        self.text, self.toks = text, []
+        at = 0
+        while at < len(text):
+            if text[at] == '"':
+                end = end_of_text(text, at)
+            else:
+                end = TOKEN.match(text, at).end()
+            t = text[at:end]
+            if not (t.isspace() and "\n" not in t) and not t.startswith("//"):
+                self.toks.append((t, at, end))
+            at = end
+        self.pair, self.within, stack = {}, [], []
+        for i, (t, _, _) in enumerate(self.toks):
+            if t in CLOSE and stack:
+                o = stack.pop()
+                self.pair[o], self.pair[i] = i, o
+            self.within.append(stack[-1] if stack else -1)
+            if t in OPEN:
+                stack.append(i)
+        self.blocks = [i for i, (t, _, _) in enumerate(self.toks) if t == "{" and i in self.pair and self.is_code(i)]
+
+    def word(self, i):
+        return self.toks[i][0] if 0 <= i < len(self.toks) else ""
+
+    def is_code(self, i):
+        k, items = i - 1, 0
+        while k >= 0 and self.within[k] == self.within[i] and self.toks[k][0] not in ("}", "{"):
+            if self.toks[k][0] in ITEMS:
+                items += 1
+            if self.toks[k][0] == "\n" and self.toks[k + 1][0] in ("fn", "pub", "test", "for", "while", "if", "let", "var"):
+                break
+            k -= 1
+        up = self.within[i]
+        return not items and (up >= 0 or any(t[0] in ("fn", "test") for t in self.toks[max(0, k):i]))
+
+    def statements(self):
+        out = []
+        for b in self.blocks:
+            starts = []
+            for i in range(b + 1, self.pair[b]):
+                if self.within[i] == b and self.word(i - 1) in ("\n", "{") and self.word(i) not in ("\n", ".", "|", "}", "else", "+", "-", "*", "&&", "||", ")", "needs", "fails", "invariant", "@"):
+                    starts.append(i)
+            for a, z in zip(starts, starts[1:] + [self.pair[b]]):
+                while self.word(z - 1) == "\n":
+                    z -= 1
+                if a < z:
+                    out.append((b, a, z))
+        return out
+
+    def closures(self):
+        out = []
+        i = 0
+        while i < len(self.toks):
+            t = self.word(i)
+            before = self.word(i - 1)
+            if t in ("|", "||") and (before in BEFORE_A_VALUE or before == ")" and self.word(i + 1) != " " and t == "|"):
+                k = i
+                if t == "|":
+                    k = next((j for j in range(i + 1, min(i + 40, len(self.toks))) if self.word(j) == "|" and self.within[j] == self.within[i]), None)
+                    if k is None:
+                        i += 1
+                        continue
+                a = k + 1
+                if self.word(a) == "->":
+                    while a < len(self.toks) and self.word(a) not in ("{", "\n"):
+                        a += 1
+                if a >= len(self.toks):
+                    break
+                if self.word(a) == "{" and a in self.pair:
+                    z = self.pair[a] + 1
+                else:
+                    z = a
+                    while z < len(self.toks) and not (self.within[z] == self.within[i] and self.word(z) in (",", "\n", ";") or self.word(z) in CLOSE and self.pair.get(z) == self.within[i]):
+                        z += 1
+                if a < z:
+                    out.append((i, a, z))
+            i += 1
+        return out
+
+    def cut(self, a, z):
+        return self.text[self.toks[a][1]:self.toks[z - 1][2]]
+
+    def put(self, a, z, new):
+        end = self.toks[z - 1][2] if z > a else self.toks[a][1]
+        return self.text[:self.toks[a][1]] + new + self.text[end:]
+
+
+def pick(r, all):
+    return r.choice(all) if all else None
+
+
+def condition(r):
+    return f"zz_yes({r.randrange(6)})"
+
+
+def short_text(r):
+    return r.choice(['"zz"', '"a text that is longer than most of them are"', '""', '"z{1 + 1}"'])
+
+
+def leaves_a_closure_early(c, r):
+    it = pick(r, c.closures())
+    if not it:
+        return None
+    _, a, z = it
+    body = c.cut(a, z)
+    inner = body[1:-1].rstrip() if body.startswith("{") else body
+    inside = [s for s in c.statements() if s[0] == a]
+    tail = c.cut(inside[-1][1], inside[-1][2]) if inside else inner
+    given = short_text(r) if '"' in tail and r.random() < 0.7 else tail
+    how = r.randrange(5)
+    if how == 0:
+        first = f"if {condition(r)} {{ return }}"
+    elif how == 1:
+        first = f"let _ = zz_try({r.randrange(6)}) else {{ return {given} }}"
+    elif how == 2:
+        first = f"let _ = zz_try({r.randrange(6)}) catch {{ _ => {{ return {given} }} }}"
+    else:
+        first = f"if {condition(r)} {{ return {given} }}"
+    if inside and r.random() < 0.4:
+        last = inside[-1][1]
+        return c.put(last, last, f"{first}\n        ")
+    return c.put(a, z, f"{{\n        {first}\n        {inner.strip()}\n    }}")
+
+
+def fails_in_a_closure(c, r):
+    it = pick(r, c.closures())
+    if not it:
+        return None
+    _, a, z = it
+    body = c.cut(a, z)
+    inner = body[1:-1] if body.startswith("{") else body
+    what = r.choice(["zz_try({n})?", "if zz_yes({n}) {{ fail ZzBad {{ at: 1 }} }}"]).format(n=r.randrange(4))
+    return c.put(a, z, f"{{\n        {what}\n        {inner.strip()}\n    }}")
+
+
+def provides_other_memory(c, r):
+    text = c.text
+    given = [m for m in re.finditer(r"provide Alloc = (Heap|Arena) \{\}", text)]
+    kind = r.choice(["Heap", "Arena"])
+    if given and r.random() < 0.4:
+        m = r.choice(given)
+        other = "Arena" if m[1] == "Heap" else "Heap"
+        return text[:m.start(1)] + other + text[m.end(1):]
+    s = pick(r, c.statements())
+    if not s:
+        return None
+    b, a, z = s
+    line = f"provide Alloc = {kind} {{}}"
+    if r.random() < 0.5:
+        return c.put(a, a, f"{line}\n    ")
+    return c.put(a, z, f"{{\n        {line}\n        {c.cut(a, z)}\n    }}")
+
+
+def both_memories(c, r):
+    bodies = [b for b in c.blocks if c.within[b] == -1]
+    if not bodies:
+        return None
+    b = r.choice(bodies)
+    outer, inner = r.choice([("Arena", "Heap"), ("Heap", "Arena")])
+    inside = [s for s in c.statements() if s[0] == b]
+    if not inside:
+        return None
+    s = r.choice(inside)
+    late = c.put(s[1], s[1], f"provide Alloc = {inner} {{}}\n    ")
+    at = c.toks[b][2]
+    return late[:at] + f"\n    provide Alloc = {outer} {{}}" + late[at:]
+
+
+def becomes_large(c, r):
+    how = r.randrange(4)
+    if how == 0:
+        numbers = [i for i, t in enumerate(c.toks) if re.fullmatch(r"\d{1,5}(usize|u32|i64|u64|i32)?", t[0]) and c.word(i - 1) in ("..", "(", ";", "[", "=", "<", ",")]
+        i = pick(r, numbers)
+        return None if i is None else c.put(i, i + 1, str(r.choice([300000, 70000, 40000])) + re.sub(r"^\d+", "", c.word(i)))
+    texts = [i for i, t in enumerate(c.toks) if t[0].startswith('"') and c.within[i] >= 0 and c.word(i - 1) not in ("test", "expect")]
+    i = pick(r, texts)
+    if i is None:
+        return None
+    if how == 1:
+        return c.put(i, i + 1, f"zz_long({c.word(i)})")
+    if how == 2:
+        return c.put(i, i + 1, f"zz_long({c.word(i)})[..{r.choice([3, 20])}]")
+    return c.put(i, i + 1, '"' + r.choice("xyz") * r.choice([600, 5000]) + '"')
+
+
+def keeps_an_item(c, r):
+    loops = [s for s in c.statements() if c.word(s[1]) == "for"]
+    s = pick(r, loops)
+    if not s:
+        return None
+    _, a, z = s
+    k = a
+    while k < z and c.word(k) != "in":
+        k += 1
+    name = c.word(a + 1) if k == a + 2 else r.choice([t[0] for t in c.toks[a + 1:k] if re.fullmatch(r"[a-z_]\w*", t[0]) and t[0] != "mut"] or [""])
+    opens = next((j for j in range(z - 1, k, -1) if c.word(j) == "{" and c.within[j] == c.within[a]), None)
+    if not name or opens is None:
+        return None
+    body = c.cut(a, opens + 1)
+    rest = c.text[c.toks[opens][2]:c.toks[z - 1][2]]
+    value = r.choice([name, f"{name}.clone()", f"move {name}", f"{name}.to_string()"])
+    shown = r.choice(["{zz_kept.len}", "{zz_kept:?}", "{zz_kept.len()}"])
+    if r.random() < 0.5:
+        return c.put(a, z, f"var zz_kept = Vec.new()\n    {body}\n        zz_kept.push({value})\n{rest}\n    Out.println(\"{shown}\")")
+    return c.put(a, z, f"var zz_last = None\n    {body}\n        zz_last = Some({value})\n{rest}\n    if zz_last is Some(zz) {{ Out.println(\"{{zz}}\") }}")
+
+
+def walks_otherwise(c, r):
+    loops = [s for s in c.statements() if c.word(s[1]) in ("for", "while")]
+    s = pick(r, loops)
+    if not s:
+        return None
+    _, a, z = s
+    text = c.cut(a, z)
+    m = re.match(r"for (.+?) in (.+?) \{\s*\n", text)
+    if m:
+        return c.put(a, z, f"var zz_it = {m[2]}{r.choice(['', '.iter()'])}\n    while zz_it.next() is Some({m[1]}) {{\n" + text[m.end():])
+    m = re.match(r"while (\w+)\.next\(\) is Some\((.+?)\) \{", text)
+    return c.put(a, z, f"for {m[2]} in {m[1]} {{" + text[m.end():]) if m else None
+
+
+def keeps_a_closure(c, r):
+    all = [x for x in c.closures() if c.word(x[0] - 1) in ("(", ",", "mut", "move")]
+    it = pick(r, all)
+    if not it:
+        return None
+    i, _, z = it
+    around = [s for s in c.statements() if s[1] <= i < s[2]]
+    if not around:
+        return None
+    s = max(around, key=lambda s: s[1])
+    start = i - 1 if c.word(i - 1) == "move" else i
+    closure = c.cut(start, z)
+    is_changed = c.word(start - 1) == "mut"
+    kind = r.choice(["let", "var"]) if not is_changed else "var"
+    made, used = r.choice([
+        (f"{kind} zz_f = {closure}", "zz_f"),
+        (f"{kind} zz_f = ZzHold {{ f: {closure} }}", "zz_f.f"),
+        (f"{kind} zz_f = [{closure}]", "zz_f[0]"),
+        (f"{kind} zz_f = ({closure}, 1)", "zz_f.0"),
+        (f"{kind} zz_g = {closure}\n    {kind} zz_f = ZzHold {{ f: zz_g }}", "zz_f.f"),
+    ])
+    late = c.put(start, z, used)
+    at = c.toks[s[1]][1]
+    return late[:at] + made + "\n    " + late[at:]
+
+
+def placed_or_not(c, r):
+    fns = [m for m in re.finditer(r"^(?:@(noinline|inline)\n)?((?:pub )?fn (?!main\b)\w)", c.text, re.M)]
+    m = pick(r, fns)
+    if not m:
+        return None
+    new = r.choice([w for w in ("", "@noinline\n", "@inline\n") if w.strip("@\n") != (m[1] or "")])
+    return c.text[:m.start()] + new + m[2] + c.text[m.end():]
+
+
+def goes_round_again(c, r):
+    s = pick(r, [s for s in c.statements() if c.word(s[1]) not in ("let", "var", "return", "provide", "fail", "yield")])
+    if not s:
+        return None
+    _, a, z = s
+    return c.put(a, z, f"for _ in 0..{r.choice([2, 3])}usize {{\n        {c.cut(a, z)}\n    }}")
+
+
+def hands_out_a_piece(c, r):
+    s = pick(r, [s for s in c.statements() if c.word(s[1]) in ("let", "var") and c.word(s[1] + 2) == "="])
+    if not s:
+        return None
+    _, a, z = s
+    value = c.cut(a + 3, z)
+    how = r.choice(["{{ let zz = {v}; zz }}", "if zz_yes({n}) {{ {v} }} else {{ {v} }}", "(|| {v})()", "[{v}][0]", "ZzHold {{ f: {v} }}.f"])
+    return c.put(a + 3, z, how.format(v=value, n=r.randrange(4)))
+
+
+CHANGES = [leaves_a_closure_early] * 4 + [fails_in_a_closure] + [provides_other_memory] * 3 + [both_memories] * 2 + [becomes_large] * 3 + [keeps_an_item] * 2 + [walks_otherwise] * 2 + [keeps_a_closure] * 3 + [placed_or_not] * 2 + [goes_round_again, hands_out_a_piece]
+
+
+def changed(text, r):
+    names = []
+    for _ in range(20):
+        if len(names) == wanted_changes(r, names):
+            break
+        change = r.choice(CHANGES)
+        new = change(Code(text), r)
+        if new and new != text:
+            text = new
+            names.append(change.__name__)
+    for name, helper in HELPERS.items():
+        if re.search(rf"\b{name}\b", text) and helper not in text:
+            text = text.rstrip("\n") + "\n\n" + helper
+    if "ZzBad" in text and "struct ZzBad" not in text:
+        text += "\n" + HELPERS["zz_try"]
+    return text, names
+
+
+def wanted_changes(r, names):
+    if not names:
+        return -1
+    return len(names) if len(names) == 3 or r.random() < 0.5 else -1
+
+
+class Pieces:
+    def __init__(self, r):
+        self.r, self.n, self.vars = r, 0, []
+        self.owned = r.random() < float(os.environ.get("OWNED") or 0.7)
+
+    def name(self, kind):
+        self.n += 1
+        return f"{kind}{self.n}"
+
+    def count(self):
+        return self.r.choice([2, 3, 4, 7])
+
+    def text(self, x, of):
+        r = self.r
+        shown = {"text": f"{{{x}}}", "string": f"{{{x}}}", "number": f"{{{x}}}", "item": f"{{{x}.name}}", "pair": f"{{{x}.0}}{{{x}.1}}", "list": f"{{{x}.len}}"}[of]
+        all = [f'"{shown}!"', f'"{shown}!".to_string()', f'"a{shown}b{shown}"', f'long("{shown}")', f'made("{shown}")', f'long("{shown}")', f'made("{shown}")']
+        if of == "string":
+            all += [f"{x}.clone()", f"move {x}", x]
+        if of == "text":
+            all += [x, f"{x}.to_string()"]
+        if self.owned:
+            all = [a for a in all if a.startswith(("made", "long")) or a.endswith(("()", f"move {x}"))]
+        return r.choice(all)
+
+    def given(self, x, of, to):
+        r = self.r
+        if to == "text":
+            return self.text(x, of)
+        if to == "number":
+            return {"text": f"{x}.len", "string": f"{x}.len", "number": f"{x} * 3", "item": f"{x}.n", "pair": f"{x}.1", "list": f"{x}.len"}[of]
+        if to == "item":
+            return f"Item {{ name: made(\"{{{self.given(x, of, 'number')}}}\"), n: {self.given(x, of, 'number')} }}"
+        if to == "pair":
+            return f"({self.text(x, of)}, {self.given(x, of, 'number')})"
+        return f"listed({self.given(x, of, 'number')} % 5)" if r.random() < 0.7 else f"[{self.text(x, of)}]"
+
+    def closure(self, of, to, wrap="{}"):
+        r = self.r
+        x = self.name("x")
+        value = wrap.format(self.given(x, of, to))
+        plain = {"text": ['"early"', '""', '"a{1 + 2}"', 'made("e")'], "number": ["7"], "item": ['Item { name: made("e"), n: 1 }'], "pair": ['("early", 5)'], "list": ["listed(2)"]}[to]
+        if self.owned:
+            plain = [re.sub(r'^\("early"', '(made("early")', t) if to == "pair" else t if t.startswith("made") or to != "text" else f"made({t})" for t in plain]
+        early = r.choice([value, wrap.format(r.choice(plain)), wrap.format(r.choice(plain))] + (["None"] if "Some" in wrap else []))
+        test = f"{self.given(x, of, 'number')} % 2 == {r.randrange(2)}"
+        how = r.randrange(8)
+        outer = r.choice([v for v in self.vars if v[1] == "count"] or [None])
+        does = f"{outer[0]} += 1; " if outer and r.random() < 0.4 else ""
+        if how == 0:
+            return f"|{x}| {{ {does}if {test} {{ return {early} }}; {value} }}"
+        if how == 1:
+            return f"|{x}| {{ {does}let held = {value}; if {test} {{ return {early} }}; held }}"
+        if how == 2:
+            return f"|{x}| {{ {does}if {test} {{ {early} }} else {{ {value} }} }}"
+        if how == 3:
+            return f"|{x}| {{ {does}let k = tried({self.given(x, of, 'number')}) else {{ return {early} }}; let _ = k; {value} }}"
+        if how == 4:
+            return f"|{x}| {{ {does}match {self.given(x, of, 'number')} % 3 {{ 0 => {early}, 1 => {{ return {value} }}, _ => {value} }} }}"
+        return f"|{x}| {{ {does}{value} }}" if does else f"|{x}| {value}"
+
+    def source(self):
+        r = self.r
+        lists = [v for v in self.vars if v[1] in ("texts", "items")]
+        if lists and r.random() < 0.35:
+            v = r.choice(lists)
+            return (f"{v[0]}.iter()", "string" if v[1] == "texts" else "item")
+        return r.choice([
+            ('["ab", "abcdefg", "c"].iter()', "text"),
+            (f"(0..{self.count()}usize)", "number"),
+            (f"gives({self.count()})", "string"),
+            (f"gives({self.count()})", "string"),
+            (f"gives_items({self.count()})", "item"),
+            (f"gives_lists({self.count()})", "list"),
+            ('"one two three four".split(\' \')', "text"),
+            (f"lent({self.count()}, |n| made(\"{{n}}\"))", "string"),
+        ])
+
+    def chain(self):
+        r = self.r
+        it, of = self.source()
+        for _ in range(r.choice([0, 1, 1, 2, 3])):
+            to = r.choice(["text", "text", "number", "item", "pair", "list"])
+            how = r.randrange(8)
+            if how < 4:
+                it, of = f"{it}.map({self.closure(of, to)})", "string" if to == "text" else to
+            elif how == 4:
+                it, of = f"{it}.filter_map({self.closure(of, to, 'Some({})')})", "string" if to == "text" else to
+            elif how == 5:
+                x = self.name("x")
+                it = f"{it}.filter(|{x}| {self.given(x, of, 'number')} % 3 != 1)"
+            elif how == 6:
+                it = f"{it}.{r.choice(['take', 'skip'])}({r.choice([1, 2])})"
+            else:
+                it, of = f"{it}.flat_map(|n| gives({self.given('n', of, 'number')} % 4))", "string"
+        return it, of
+
+    def shows(self, x, of):
+        small = {"text": f"sum({x})", "string": f"sum({x})", "number": x, "item": f"sum({x}.name) + {x}.n", "pair": f"sum(\"{{{x}.0}}{{{x}.1}}\")", "list": f"sums({x})"}[of]
+        return f"total = (total * 31 + {small}) % 1000003"
+
+    def uses(self, it, of):
+        r = self.r
+        x = self.name("x")
+        use = self.shows(x, of)
+        how = r.randrange(11)
+        if how <= 2:
+            stops = r.choice(["", "", f"if total % 5 == 2 {{ break }}; ", f"if total % 5 == 1 {{ continue }}; "])
+            return f"for {x} in {it} {{ {stops}{use} }}"
+        if how == 3:
+            i = self.name("i")
+            return f"var {i} = {it}\nwhile {i}.next() is Some({x}) {{ {use} }}"
+        if how == 4:
+            i = self.name("i")
+            return f"var {i} = {it}\nif {i}.next() is Some({x}) {{ {use} }}\n" + r.choice([f"for {x} in {i} {{ {use} }}", f"if {i}.next() is Some({x}) {{ {use} }}", ""])
+        if how == 5:
+            v = self.name("v")
+            kind = {"string": "Vec<String>", "item": "Vec<Item>", "number": "Vec<usize>", "text": "Vec<str>", "list": "Vec<Vec<String>>", "pair": "Vec<(String, usize)>"}[of]
+            return f"let {v}: {kind} = {it}.collect()\nfor {x} in {v}.iter() {{ {use} }}"
+        kept = [v for v in self.vars if v[1] in ("texts", "items")]
+        if how <= 7 and kept and of in ("string", "item", "text"):
+            v = r.choice(kept)
+            if (v[1] == "items") == (of == "item"):
+                value = f"{x}.to_string()" if of == "text" else r.choice([f"move {x}", f"{x}.clone()"])
+                return f"for {x} in {it} {{ {v[0]}.push({value}) }}"
+        last = [v for v in self.vars if v[1] == "last"]
+        if how == 8 and last and of in ("string", "text"):
+            return f"for {x} in {it} {{ {r.choice(last)[0]} = {x}{'.to_string()' if of == 'text' else r.choice(['', '.clone()'])} }}"
+        if how == 9 and of in ("string", "text"):
+            return f"total += sum({it}.fold({r.choice(['String.new()', chr(34) * 2])}, |a, {x}| \"{{a}}{{{x}}}\"))"
+        if of in ("string", "text"):
+            return f"total += sum({it}.join(\",\"))"
+        return f"for {x} in {it} {{ {use} }}"
+
+    def block(self, depth):
+        r = self.r
+        known = len(self.vars)
+        lines = []
+        for _ in range(r.choice([1, 2, 2, 3])):
+            how = r.randrange(12)
+            if how == 0:
+                v = self.name("all")
+                lines.append(f"var {v}: Vec<String> = Vec.new()")
+                self.vars.append((v, "texts"))
+            elif how == 1:
+                v = self.name("all")
+                lines.append(f"var {v}: Vec<Item> = Vec.new()")
+                self.vars.append((v, "items"))
+            elif how == 2:
+                v = self.name("last")
+                lines.append(f"var {v} = made(\"first\")")
+                self.vars.append((v, "last"))
+            elif how <= 6 and depth < 3:
+                memory = r.choice(["provide Alloc = Heap {}", "provide Alloc = Arena {}", "provide Alloc = Heap {}", ""])
+                head = r.choice(["", "", "", f"for _ in 0..{r.choice([2, 3])}usize ", f"if total % 2 == {r.randrange(2)} "])
+                lines.append(f"{head}{{\n{memory}\n{self.block(depth + 1)}\n}}")
+            elif how == 7:
+                it, of = self.chain()
+                i = self.name("late")
+                x = self.name("x")
+                lines.append(f"var {i} = {it}\n{{\nprovide Alloc = {r.choice(['Heap', 'Arena'])} {{}}\nfor {x} in {i} {{ {self.shows(x, of)} }}\n}}")
+            elif how == 8:
+                v = self.name("s")
+                lines.append(f"let {v} = {self.text('total', 'number')}\ntotal = (total + {r.choice(['sum', 'takes'])}({v})) % 1000003")
+            else:
+                lines.append(self.uses(*self.chain()))
+        for v in self.vars[known:]:
+            x = self.name("x")
+            if v[1] == "last":
+                lines.append(self.shows(v[0], "string"))
+            else:
+                lines.append(f"for {x} in {v[0]}.iter() {{ {self.shows(x, 'string' if v[1] == 'texts' else 'item')} }}")
+        del self.vars[known:]
+        return "\n".join(lines)
+
+    def program(self):
+        r = self.r
+        inlined = lambda: r.choice(["", "@noinline\n", ""])
+        size = r.choice([20, 20, 5000, 100000, 300000])
+        works = []
+        for i in range(r.choice([1, 1, 2])):
+            needs = r.random() < 0.6
+            head = "" if needs else f"provide Alloc = {r.choice(['Heap', 'Arena'])} {{}}\n"
+            works.append(f"{inlined()}fn work{i}(n: usize) -> usize{' needs Alloc' if needs else ''} {{\n{head}var total = n\n{self.block(0)}\ntotal\n}}\n")
+        calls = "\n".join(f"Out.println(\"{{work{i}({r.randrange(5)})}}\")" for i in range(len(works)))
+        return f"""@derive(Clone)
+struct Item {{ name: String, n: usize }}
+{inlined()}fn made(s: str) -> String needs Alloc {{ s.to_string() }}
+{inlined()}fn long(s: str) -> String needs Alloc {{
+    var o = String.new()
+    o.push_str(s)
+    while o.len < {size} {{ o.push_str("0123456789") }}
+    o
+}}
+{inlined()}fn sum(s: str) -> usize {{ if s.len == 0 {{ 0 }} else {{ s.len * 7 + s.bytes()[0] as usize + s.bytes()[s.len - 1] as usize * 3 }} }}
+{inlined()}fn sums(all: [String]) -> usize {{ var n = 1usize; for s in all {{ n = (n * 31 + sum(s)) % 1000003 }}; n }}
+{inlined()}fn takes({r.choice(['s: String', 's: str'])}) -> usize {{ sum(s) }}
+{inlined()}fn tried(n: usize) -> usize? {{ if n % 3 == 0 {{ None }} else {{ Some(n) }} }}
+{inlined()}fn listed(n: usize) -> Vec<String> needs Alloc {{
+    var o: Vec<String> = Vec.new()
+    for i in 0..n {{ o.push({r.choice(['made', 'long'])}("l{{i}}")) }}
+    o
+}}
+fn gives(n: usize) -> Iter<String> needs Alloc {{ for i in 0..n {{ yield {r.choice(['made', 'long'])}("g{{i}}") }} }}
+fn gives_items(n: usize) -> Iter<Item> needs Alloc {{ for i in 0..n {{ yield Item {{ name: {r.choice(['made', 'long'])}("i{{i}}"), n: i }} }} }}
+fn gives_lists(n: usize) -> Iter<Vec<String>> needs Alloc {{ for i in 0..n {{ yield listed(i) }} }}
+fn lent(n: usize, mut f: fn(usize) -> String) -> Iter<String> needs Alloc {{ for i in 0..n {{ yield f(i) }} }}
+{"".join(works)}fn main() needs Out {{
+    provide Alloc = {r.choice(['Heap', 'Arena'])} {{}}
+    {calls}
+}}
+"""
+
+
+def limited():
+    resource.setrlimit(resource.RLIMIT_FSIZE, (MOST_WRITTEN, MOST_WRITTEN))
+    resource.setrlimit(resource.RLIMIT_DATA, (MOST_MEMORY, MOST_MEMORY))
+
+
+class Judge:
+    def __init__(self, old, new, folder, spoiled):
+        self.old, self.new, self.folder, self.spoiled = old, new, folder, spoiled
+
+    def ran(self, dream, mode, path, seconds, std=None):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("DREAM")} | {"DREAM_WAITS_FOR_STD": "1", "DREAM_DIAGNOSTICS": "text"}
+        if std:
+            env["DREAM_STD"] = std
+        program = path.with_suffix(f".{threading.get_ident()}.out")
+        try:
+            if self.is_test(path):
+                return self.finished([dream, "test", mode, "-j1", "--no-cache", path.name], path.parent, env, seconds, True)
+            built = self.finished([dream, "build", mode, "-j1", "--no-cache", path.name, "-o", str(program)], path.parent, env, 60, False)
+            if built[0] != 0:
+                return ("refuses", built[0] if built[0] != "takes too long" else -1, (built[1] if isinstance(built[1], bytes) else b"") + built[2])
+            try:
+                return self.finished([str(program)], path.parent, env, seconds, False)
+            except OSError as e:
+                return ("cannot run", e.errno, b"")
+        finally:
+            program.unlink(missing_ok=True)
+
+    def is_test(self, path):
+        return not re.search(r"^(?:pub )?fn main\b", path.read_text(errors="replace"), re.M)
+
+    def finished(self, command, folder, env, seconds, is_test):
+        with tempfile.TemporaryFile() as told, tempfile.TemporaryFile() as failed:
+            p = subprocess.Popen(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=told, stderr=failed, start_new_session=True, preexec_fn=limited)
+            try:
+                p.wait(seconds)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+                return ("takes too long", -1, b"")
+            out, err = (f.seek(0) or f.read() for f in (told, failed))
+        if is_test:
+            return ("test", p.returncode, b"") if p.returncode == 0 else ("test", p.returncode, out[-3000:] + err[-3000:])
+        return (p.returncode, out if len(out) < 100000 else hashlib.sha256(out).digest(), err[-3000:] if p.returncode else b"")
+
+    def differs(self, path, spoils):
+        right = self.ran(self.old, "--debug", path, LONGEST)
+        good = right[:2] == ("test", 0) or right[0] == 0
+        if not good:
+            return "old refuses" if right[0] == "refuses" else "old stops", None
+        ways = [(m, None) for m in MODES] + [("--debug", self.spoiled[1])] * spoils
+        for mode, std in ways:
+            got = self.ran(self.new, mode, path, 4 * LONGEST, std)
+            if got == right:
+                continue
+            if any(self.ran(self.old, m, path, LONGEST) != right for m in {"-O", "--debug", mode}):
+                return "unsure", None
+            found = (mode, std, right, got)
+            if self.ran(self.new, mode, path, 4 * LONGEST, std) == right:
+                return "now and then", found
+            before = self.ran(self.old, "--debug", path, LONGEST, self.spoiled[0])
+            return ("DIFFERS" if before == right else "BOTH WRONG"), found
+        return "same", None
+
+
+def kind_of(found):
+    mode, std, right, got = found
+    said = b"".join(x for x in got[1:] if isinstance(x, bytes)).decode(errors="replace")
+    where = re.search(r"panicked at ([\w/.]+:\d+)", said)
+    code = re.search(r"error[ \[](E\d+)\]?: ([^\n]*)", said)
+    memory = " with freed memory spoiled" if std else ""
+    if where:
+        return f"the compiler stops at {where[1]}"
+    if code:
+        return f"refuses with {code[1]}: " + re.sub(r"`[^`]*`|\d+", "_", code[2])[:100]
+    if got[0] == "refuses":
+        return f"does not compile, {got[1]}: {said[:80]!r}"
+    if got[0] == "test":
+        return f"a test fails{memory}: " + re.sub(r"`[^`]*`|\"[^\"]*\"|\d+", "_", next((l for l in said.splitlines() if "test" not in l and l.strip()), said[:80]))[:100]
+    if got[0] == "takes too long":
+        return f"takes too long{memory}"
+    if got[0] != 0:
+        panic = re.search(r"panic: ([^\n]*)", said)
+        return f"ends with {got[0]}{memory}: " + (re.sub(r"\d+", "_", panic[1])[:80] if panic else "")
+    return f"prints something else{memory}, {mode}"
+
+
+def seeds_of(folder):
+    out = []
+    for name in FOLDERS:
+        for path in sorted((folder / name).rglob("*.dream")):
+            text = path.read_text(errors="replace")
+            if name == "examples" and len(list(path.parent.glob("*.dream"))) > 60 and path.parent != folder / name:
+                continue
+            if re.search(r"^(?:pub )?fn main\b|^test ", text, re.M) and len(text) < 60000:
+                out.append(str(path.relative_to(folder)))
+    return out
+
+
+def programs_of_generators(tag, old, folder, seed, seconds=45):
+    into = folder / "tests/run"
+    wrapper = folder / "takes.sh"
+    wrapper.write_text(f'#!/bin/sh\nfor a; do case "$a" in *.dream) cp "$a" "{into}/zg_$(cksum < "$a" | cut -d" " -f1).dream" 2>/dev/null;; esac; done\nexec "{old}" "$@"\n')
+    wrapper.chmod(0o755)
+    tools = pathlib.Path(__file__).resolve().parent
+    known = subprocess.run(["git", "ls-tree", "--name-only", f"{tag}:crates/dreamfuzz"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    names = [p.stem for p in sorted(tools.glob("*.py")) if p.name in known and p.stem not in ("since", "release", "watch", "out_of_reach", "on_wasm", "foreign", "contracts")]
+
+    def one(name):
+        with tempfile.TemporaryDirectory(prefix="dream-since-") as keep:
+            env = {**os.environ, "DREAM": str(wrapper), "DREAM_FUZZ_KEEP": keep, "KEPT_IN": keep, "JOBS": "2", "TMPDIR": keep}
+            p = subprocess.Popen([sys.executable, str(tools / f"{name}.py"), str(seed), "12", "2"], cwd=keep, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            try:
+                p.wait(seconds)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+
+    with cf.ThreadPoolExecutor(max(1, JOBS // 2)) as pool:
+        list(pool.map(one, names))
+    return len(list(into.glob("zg_*.dream")))
+
+
+def spoiled_std(ref, folder):
+    folder.mkdir(parents=True)
+    packed = subprocess.run(["git", "archive", ref, "std"], cwd=ROOT, capture_output=True, check=True).stdout
+    subprocess.run(["tar", "-x", "-C", str(folder)], input=packed, check=True)
+    path = folder / "std/alloc.dream"
+    text, n = re.subn(r"(    fn free\(mut self, p: ptr<u8>, size: usize, align: usize\) \{\n        let class = size_class\(size, align\)\n        if class == 0 \{ return \}\n)", r"\1        ptr_set(p, 165, size)\n", path.read_text())
+    if n != 1:
+        sys.exit(f"std/alloc.dream of {ref} has no `Heap.free` of the kind this program changes")
+    path.write_text(text)
+    return str(folder / "std")
+
+
+def main():
+    if len(sys.argv) < 3 or not all("=" in a for a in sys.argv[1:3]):
+        sys.exit("usage: since.py OLD=COMPILER NEW=COMPILER [SECONDS] [SEED], where OLD and NEW are the commits the compilers are from")
+    (tag, old), (ref, new) = ((t, str(pathlib.Path(c).resolve())) for t, c in (a.split("=", 1) for a in sys.argv[1:3]))
+    seconds = int(sys.argv[3]) if len(sys.argv) > 3 else 600
+    seed = int(sys.argv[4]) if len(sys.argv) > 4 else int(time.time())
+    KEEP.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="dream-since-", dir=os.environ.get("TMPDIR")) as home:
+        home = pathlib.Path(home)
+        first = home / "0"
+        first.mkdir()
+        there = [f for f in FOLDERS if not subprocess.run(["git", "cat-file", "-e", f"{tag}:{f}"], cwd=ROOT, capture_output=True).returncode]
+        packed = subprocess.run(["git", "archive", tag, *there], cwd=ROOT, capture_output=True, check=True).stdout
+        subprocess.run(["tar", "-x", "-C", str(first)], input=packed, check=True)
+        made = programs_of_generators(tag, old, first, seed % 1000000) if not os.environ.get("WITHOUT_GENERATORS") else 0
+        for k in range(1, JOBS):
+            shutil.copytree(first, home / str(k), symlinks=True)
+        spoiled = [spoiled_std(tag, home / "spoiled_old"), spoiled_std(ref, home / "spoiled_new")]
+        seeds = seeds_of(first)
+        only = os.environ.get("ONLY")
+        share = float(os.environ.get("PIECES") or 0.5)
+        seeds = [s for s in seeds if not only or re.search(only, s)]
+        small = [s for s in seeds if (first / s).stat().st_size < 9000]
+        print(f"seed {seed}: {len(seeds)} programs, {made} of them from generators; {seconds} s on {JOBS} cores", flush=True)
+        ends, counts, kinds, lock = time.time() + seconds, collections.Counter(), collections.Counter(), threading.Lock()
+        by_change = collections.Counter()
+
+        def work(k):
+            folder = home / str(k)
+            judge = Judge(old, new, folder, spoiled)
+            n = k
+            while time.time() < ends:
+                r = random.Random(f"{seed}/{n}")
+                as_it_is = n < len(seeds) and not os.environ.get("CHANGED_ONLY")
+                name = seeds[n] if as_it_is else r.choice(small)
+                text, changes = (folder / name).read_text(errors="replace"), ["as it is"]
+                if not as_it_is:
+                    if r.random() < share:
+                        pieces = Pieces(r)
+                        name, text, changes = "tests/run/pieces", pieces.program(), ["pieces"]
+                        name += " with owned texts" * pieces.owned
+                    if changes != ["pieces"] or r.random() < 0.3:
+                        text, more = changed(text, r)
+                        changes = more + [c for c in changes if c == "pieces"]
+                path = (folder / name.split(" ")[0]).with_name(BESIDE)
+                path.write_text(text)
+                try:
+                    verdict, found = judge.differs(path, as_it_is or r.random() < 0.5)
+                except Exception as e:
+                    verdict, found = f"the search fails: {type(e).__name__} {e}"[:200], None
+                with lock:
+                    counts[verdict] += 1
+                    if verdict not in ("old refuses", "old stops"):
+                        by_change.update(set(changes))
+                    if found:
+                        kind = f"{verdict}: {kind_of(found)}"
+                        kinds[kind] += 1
+                        if kinds[kind] <= 6:
+                            kept = KEEP / f"{seed}_{n}.dream"
+                            kept.write_text(text)
+                            said = b"".join(x for x in found[3][1:] if isinstance(x, bytes)).decode(errors="replace")
+                            (KEEP / f"{seed}_{n}.txt").write_text(f"{name}\n{', '.join(changes)}\n{found[0]} {'spoiled' if found[1] else ''}\nold: {found[2]}\nnew: {found[3][0]}\n{said}\n")
+                            print(f"{kind}\n    {kept} ({found[0]}; {name}; {', '.join(changes)})", flush=True)
+                n += JOBS
+            return n
+
+        with cf.ThreadPoolExecutor(JOBS) as pool:
+            list(pool.map(work, range(JOBS)))
+        print(dict(counts))
+        print("compared, by change:", dict(by_change.most_common()))
+        for kind, n in kinds.most_common():
+            print(n, kind)
+        sys.exit(any(k.startswith(("DIFFERS", "BOTH WRONG")) for k in kinds))
+
+
+if __name__ == "__main__":
+    main()
