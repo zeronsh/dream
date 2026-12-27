@@ -196,9 +196,6 @@ ui.androidscreen.leave: agreed()
 ui.androidscreen.leave: agreed()
 ui.androidscreen.leave: agreed()
 ui.androidscreen.leave: ready(is_logged, 1)
-ui.androidscreen.mark: Vec keeps `inside(ptr, cap) && len <= cap` when returned
-ui.androidscreen.mark: Vec keeps `owned(ptr, cap)` when returned
-ui.androidscreen.mark: Vec keeps `ready(ptr, len)` when returned
 ui.androidscreen.mark: agreed()
 ui.androidscreen.new_bell: agreed()
 ui.androidscreen.new_desk: ready(app_cell(), 1)
@@ -774,9 +771,6 @@ ui.window.FakeScreen.send: Vec keeps `ready(ptr, len)` when left
 ui.window.FakeScreen.send: alone(sheet, 1)
 ui.window.FakeScreen.sheet: ensures lasting(result, 1)
 ui.window.FakeScreen.tick: alone(sheet, 1)
-ui.window.FakeScreen.type_text: Vec keeps `inside(ptr, cap) && len <= cap` when built
-ui.window.FakeScreen.type_text: Vec keeps `owned(ptr, cap)` when built
-ui.window.FakeScreen.type_text: Vec keeps `ready(ptr, len)` when built
 ui.window.FakeScreen.will_answer: alone(self.room, 1)
 ui.window.FakeScreen.will_pick: alone(self.room, 1)
 ui.window.FakeScreenHandler.ask: Vec keeps `inside(ptr, cap) && len <= cap` when passed
@@ -915,12 +909,6 @@ ui.winscreen.hear: aligned(second as usize)
 ui.winscreen.hear: ready(int_to_ptr(second as usize), 1)
 ui.winscreen.hear: ready(order, 1)
 ui.winscreen.hear: ready(order, 1)
-ui.winscreen.hear_dead: Vec keeps `inside(ptr, cap) && len <= cap` when built
-ui.winscreen.hear_dead: Vec keeps `owned(ptr, cap)` when built
-ui.winscreen.hear_dead: Vec keeps `ready(ptr, len)` when built
-ui.winscreen.hear_text: Vec keeps `inside(ptr, cap) && len <= cap` when built
-ui.winscreen.hear_text: Vec keeps `owned(ptr, cap)` when built
-ui.winscreen.hear_text: Vec keeps `ready(ptr, len)` when built
 ui.winscreen.hear_window: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 ui.winscreen.hear_window: Vec keeps `owned(ptr, cap)` when passed
 ui.winscreen.hear_window: aligned(second as usize)

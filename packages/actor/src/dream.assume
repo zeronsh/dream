@@ -126,11 +126,8 @@ actor.name_of: is_text(text_at(ptr_peek(card_at(c)).name, ptr_peek(card_at(c)).n
 actor.new_card: ensures lasting(card_at(result), 1)
 actor.new_card: inside(card_at(at), 1)
 actor.note_alarm: ready(state_of(c), 1)
-actor.open_shards: Vec keeps `inside(ptr, cap) && len <= cap` when built
 actor.open_shards: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-actor.open_shards: Vec keeps `owned(ptr, cap)` when built
 actor.open_shards: Vec keeps `owned(ptr, cap)` when passed
-actor.open_shards: Vec keeps `ready(ptr, len)` when built
 actor.open_shards: i < ptr_peek(roster).room && aligned(ptr_peek(roster).slots)
 actor.post: Posted keeps `seat != 0 && lasting(int_to_ptr(seat), 1)` when built
 actor.post: lasting(d, 1) && index < MOST_PILES && lasting(caller, 1)

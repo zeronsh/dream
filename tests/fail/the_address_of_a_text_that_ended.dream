@@ -1,0 +1,48 @@
+@trusted
+
+use std.intrinsics.{int_to_ptr, slice_ptr}
+
+fn change<R>(v: u64, body: once fn(u64) -> R) -> R {
+    body(v)
+}
+
+@noinline
+fn takes(move s: String) -> usize {
+    s.len
+}
+
+@noinline
+fn after_its_end(n: u64) -> u8
+    needs Alloc
+{
+    let s: String = change(n, |n| "{n}")
+    let at = slice_ptr(s.bytes()).address()
+    let len = takes(move s)
+    if len > 0 { int_to_ptr<u8>(at).load() } else { 0 }
+}
+
+@noinline
+fn beside_its_owner(n: u64) -> usize
+    needs Alloc
+{
+    let s: String = change(n, |n| "{n}")
+    let at = slice_ptr(s.bytes()).address()
+    Alloc.free(int_to_ptr<u8>(at), 1, 1)
+    s.len
+}
+
+@noinline
+fn behind_its_end(n: u64) -> u8
+    needs Alloc
+{
+    let s: String = change(n, |n| "{n}")
+    slice_ptr(s.bytes()).add(s.len).load()
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Alloc = Arena {}
+    Out.println("{after_its_end(3)} {beside_its_owner(4)} {behind_its_end(5)}")
+}

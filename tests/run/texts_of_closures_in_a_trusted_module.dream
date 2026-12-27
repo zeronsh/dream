@@ -1,0 +1,36 @@
+@trusted
+
+struct Told {
+    text: String
+    n: u64
+}
+
+fn change<R>(v: u64, body: once fn(u64) -> R) -> R {
+    body(v)
+}
+
+@noinline
+fn text(n: u64) -> String
+    needs Alloc
+{
+    "<{n}>"
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Alloc = Arena {}
+    Out.println(change(3, |n| "{n}"))
+    let kept = change(4, |n| "a{n}b")
+    let owned: String = change(5, |n| { let s: String = "{n}"; s })
+    let told = change(6, |n| Told { text: "told {n}", n })
+    let maybe: String? = change(7, |n| if n > 6 { Some("some {n}") } else { None })
+    Out.println("{kept} {owned} {told.text} {told.n} {maybe else { "none" }}")
+    for t in (0..3).map(|n| "<{n}>") {
+        Out.println(t)
+    }
+    var all: Vec<String> = ["{1}", text(2)]
+    all.push("{3}")
+    Out.println(all.join(" "))
+}

@@ -1,0 +1,33 @@
+error[E0714]: `the_address_of_a_text_that_ended.after_its_end` needs `ready(int_to_ptr(at), 1)`, which is not proven
+  --> tests/fail/the_address_of_a_text_that_ended.dream:21:18
+   |
+21 |     if len > 0 { int_to_ptr<u8>(at).load() } else { 0 }
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `the_address_of_a_text_that_ended.beside_its_owner` needs `inside(int_to_ptr(at), 1)`, which is not proven
+  --> tests/fail/the_address_of_a_text_that_ended.dream:30:5
+   |
+30 |     Alloc.free(int_to_ptr<u8>(at), 1, 1)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `the_address_of_a_text_that_ended.beside_its_owner` needs `owned(int_to_ptr(at), 1)`, which is not proven
+  --> tests/fail/the_address_of_a_text_that_ended.dream:30:5
+   |
+30 |     Alloc.free(int_to_ptr<u8>(at), 1, 1)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `the_address_of_a_text_that_ended.behind_its_end` needs `ready(ptr_add(slice_ptr(s.bytes()), s.len), 1)`, which is not proven
+  --> tests/fail/the_address_of_a_text_that_ended.dream:39:5
+   |
+39 |     slice_ptr(s.bytes()).add(s.len).load()
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+4 errors; `dream explain E0714` tells more

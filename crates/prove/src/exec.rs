@@ -1407,7 +1407,11 @@ impl<'a, 'p> Exec<'a, 'p> {
                         self.owe(op.value, self.fr.ty(*value), b.exprs[*value].span, When::Passed, sym::EMPTY);
                     }
                 }
-                self.o.fresh(ty, sym::EMPTY)
+                let r = self.o.fresh(ty, sym::EMPTY);
+                if self.o.memory.on && ty != Ty::STR {
+                    self.trust_pointers(r, ty);
+                }
+                r
             }
             ExprKind::Call { callee: Callee::Fn { def, args: targs }, args, .. } if let Some(v) = self.runs_here(e, def, targs, args) => v,
             ExprKind::Call { callee, args, fails, .. } => self.call(e, callee, &b.args[args], fails, ty),
