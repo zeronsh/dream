@@ -1,7 +1,10 @@
+use super::egraph::Reason;
 use super::sat::Solver;
 use crate::term::{Arena, Op, Patterns, Sort, T, int_bounds, int_ty_of};
+use std::cell::Cell;
 
 const MATCH_LIMIT: usize = 400;
+const STEPS_OF_ONE: u64 = 8;
 
 type Binding = Vec<Option<T>>;
 
@@ -9,6 +12,8 @@ struct Matcher<'a> {
     s: &'a Solver,
     base: u32,
     n: u32,
+    steps: Cell<u64>,
+    most: u64,
 }
 
 fn has_vars(ar: &Arena, t: T, base: u32) -> bool {
@@ -174,13 +179,17 @@ fn ground_parts(ar: &Arena, f: T, sets: &[Vec<T>]) -> Vec<T> {
 }
 
 impl Matcher<'_> {
+    fn gives_up(&self) -> bool {
+        self.steps.get() / STEPS_OF_ONE > self.most
+    }
     fn same(&self, ar: &mut Arena, a: T, b: T) -> bool {
         a == b || self.s.eg.root_of(a).is_some_and(|r| self.s.eg.root_of(b) == Some(r)) || ar.sort(a) == ar.sort(b) && ar.eq(a, b) == Arena::TRUE
     }
     fn unify(&self, ar: &mut Arena, pat: T, target: T, envs: Vec<Binding>) -> Vec<Binding> {
         let nd = ar.node(pat);
-        if envs.is_empty() {
-            return envs;
+        self.steps.set(self.steps.get() + envs.len() as u64);
+        if envs.is_empty() || self.gives_up() {
+            return vec![];
         }
         if nd.free as u32 <= self.base {
             return if self.same(ar, pat, target) { envs } else { vec![] };
@@ -204,14 +213,24 @@ impl Matcher<'_> {
             return self.unify(ar, ar.arg(pat, 0), target, envs);
         }
         let Some(&t) = self.s.eg.of.get(&target) else { return vec![] };
-        let members: Vec<u32> = self.s.eg.members(t).filter(|&m| self.shape(ar, pat, self.s.eg.nodes[m as usize].t)).collect();
+        let mut members: Vec<u32> = vec![];
+        for m in self.s.eg.members(t).filter(|&m| self.shape(ar, pat, self.s.eg.nodes[m as usize].t)) {
+            self.steps.set(self.steps.get() + members.len() as u64);
+            if !members.iter().any(|x| self.s.eg.congruent(ar, *x, m) == Some(Reason::Congruence)) {
+                members.push(m);
+            }
+        }
         if members.is_empty() && nd.op == Op::Wrap && fits(ar, nd.payload, target) {
             return self.unify(ar, ar.arg(pat, 0), target, envs);
         }
         let mut out = vec![];
         for m in &members {
             let mt = self.s.eg.nodes[*m as usize].t;
-            out.extend(self.unify_args(ar, pat, mt, envs.clone()));
+            for e in self.unify_args(ar, pat, mt, envs.clone()) {
+                if members.len() == 1 || !out.contains(&e) {
+                    out.push(e);
+                }
+            }
             if out.len() > MATCH_LIMIT {
                 break;
             }
@@ -279,9 +298,9 @@ impl Matcher<'_> {
 }
 
 impl Solver {
-    pub(super) fn matches(&self, ar: &mut Arena, f: T) -> (Vec<(Vec<T>, u8)>, u64) {
+    pub(super) fn matches(&self, ar: &mut Arena, f: T, most: u64) -> (Vec<(Vec<T>, u8)>, u64, bool) {
         let (base, n) = ar.forall_shape(f);
-        let m = Matcher { s: self, base, n };
+        let m = Matcher { s: self, base, n, steps: Cell::new(0), most };
         let depth = self.limits.unwrap().depth + 3;
         let mut found: Vec<(Vec<T>, u8)> = vec![];
         let mut tried = 0;
@@ -299,7 +318,7 @@ impl Solver {
                     }
                 }
             }
-            return (found, tried);
+            return (found, tried, true);
         }
         for set in &patterns.sets {
             let mut envs: Vec<(Binding, u8)> = vec![(vec![None; n as usize], 0)];
@@ -332,6 +351,6 @@ impl Solver {
         }
         ar.patterns.insert(f, patterns);
         found.sort_by_key(|x| x.1);
-        (found, tried)
+        (found, tried + m.steps.get() / STEPS_OF_ONE, !m.gives_up())
     }
 }

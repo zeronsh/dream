@@ -140,7 +140,7 @@ impl EGraph {
         }
         h.finish()
     }
-    fn congruent(&self, ar: &Arena, a: u32, b: u32) -> Option<Reason> {
+    pub fn congruent(&self, ar: &Arena, a: u32, b: u32) -> Option<Reason> {
         let (ta, tb) = (self.nodes[a as usize].t, self.nodes[b as usize].t);
         let (x, y) = (ar.node(ta), ar.node(tb));
         if x.op != y.op || x.k != y.k || ar.args(ta).len() != ar.args(tb).len() {

@@ -262,6 +262,63 @@ fn what_the_types_of_a_module_hand_out_is_worked_out_once() {
     assert!(few.zip(many).is_none_or(|(few, many)| many < few * 5), "a module of 400 trusted types takes {many:?} instructions and one of 100 takes {few:?}");
 }
 
+const HELD: &str = "ghost fn member(words: [u64], i: usize) -> bool {
+    i / 64 < words.len && words[i / 64] >> (i % 64) as u32 & 1 == 1
+}
+ghost fn tells(up: [u64], down: [u64]) -> bool {
+    down.len <= up.len * 64 &&
+        (forall k in 0..down.len: member(up, k) == (down[k] != 0)) &&
+        forall k in down.len..up.len * 64: !member(up, k)
+}
+struct Bits {
+    a: Vec<u64> = []
+    b: Vec<u64> = []
+    c: Vec<u64> = []
+    d: Vec<u64> = []
+    invariant tells(d, c)
+    invariant tells(c, b)
+    invariant tells(b, a)
+}
+struct Lane { words: Vec<u64> = [], more: Bits = Bits {} }
+struct List<T: Owned> {
+    rows: Vec<T?> = []
+    order: Order = Order {}
+    n: u64 = 0
+}
+impl<T: Owned> List<T> {
+    fn at(self, i: usize) -> Option<view T> {
+        if self.rows.at(i) is Some(Some(r)) { Some(r) } else { None }
+    }
+    fn change(mut self) { self.n = 1 }
+}
+struct Twig { leaves: List<u32> }
+struct Tree { twigs: List<Twig> }
+fn f(mut t: Tree, a: usize, b: usize) {
+    if t.twigs.at(a) is Some(twig) {
+        if twig.leaves.at(b) is Some(_) { t.twigs.change() }
+    }
+}
+fn main() {}
+";
+
+#[test]
+fn invariants_of_what_merely_lies_in_a_value_cost_little() {
+    const FIELDS: [&str; 4] = ["one: Bits = Bits {}", "two: Vec<Bits> = []", "three: Vec<Lane> = []", "four: Vec<Lane?> = []"];
+    const ALLOWED: [u64; 4] = [140_000_000, 700_000_000, 1_300_000_000, 2_400_000_000];
+    let directory = compiler().place().join("held");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let spent = par_map(FIELDS.len(), 1, |i| {
+        let source = directory.join(format!("with_{}.dream", i + 1));
+        std::fs::write(&source, format!("struct Order {{\n    {}\n}}\n{HELD}", FIELDS[..=i].join("\n    "))).unwrap();
+        let (done, instructions) = compiler().run(&["check", "--no-cache", "-j1", source.to_str().unwrap()]);
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        instructions
+    });
+    println!("{spent:?} of {ALLOWED:?}");
+    assert!(spent.iter().zip(ALLOWED).all(|(n, allowed)| n.is_none_or(|n| n < allowed)), "a function that holds a list within a list takes {spent:?} instructions with one to four fields that have invariants, more than {ALLOWED:?}");
+}
+
 const LARGE: [(&str, &str, &str, u64); 7] = [
     ("branches", "", "    if a % {x} == 1 { b = b +% {y} } else { c = c ^ (a >> {z}) }\n    a = a *% {y} +% c\n", 100),
     ("loops", "", "    for i in 0..{x} { a = a +% (b ^ i) *% {y} }\n    b = b ^ a\n", 106),
