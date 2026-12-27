@@ -119,6 +119,10 @@ impl Reader<'_> {
         }
         for o in &f.from {
             let name = |i: u32| f.params.get(i as usize).map_or("the result".to_owned(), |p| format!("`{}`", p.name));
+            if o.is_asked() {
+                out.add(Rule::Asks, format!("{} says `from ()`", name(o.into)), "");
+                continue;
+            }
             let into = match o.into {
                 Origin::RESULT => "the result".to_owned(),
                 Origin::ERROR => "the error".to_owned(),

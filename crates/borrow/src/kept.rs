@@ -21,11 +21,12 @@ impl Borrow<'_> {
     pub(crate) fn warn_unneeded(&self, shared: &mut Shared, def: DefId, body: &Body, diags: &mut Vec<Diag>) {
         let p = self.program;
         let sig = p.sig(def);
-        if p.is_trusted(def) && sig.from.iter().any(|o| !o.is_given_back()) {
+        if p.is_trusted(def) && sig.from.iter().any(|o| o.is_filled()) {
             return;
         }
         let mut left = sig.generics.bounds.clone();
-        for ask in &body.asks {
+        let is_said_of = |of: Ty| sig.params.iter().enumerate().any(|(i, q)| Origin::asks(&sig.from, i) && q.ty.any(&mut |t| t == of));
+        for ask in body.asks.iter().filter(|a| !is_said_of(a.bound.ty)) {
             let rest: Vec<Bound> = left.iter().filter(|b| **b != ask.bound).copied().collect();
             let needs = Needs { p, owner: def, env: &rest };
             if !needs.are_met(sig, body) {

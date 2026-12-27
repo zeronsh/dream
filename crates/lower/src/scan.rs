@@ -504,7 +504,7 @@ impl Scan<'_> {
         }
         let (Callee::Fn { def, args: given } | Callee::Trait { method: def, args: given, .. } | Callee::Service { method: def, args: given, .. }) = callee else { return false };
         let Some(sig) = self.program.fns.get(&def) else { return false };
-        let says = sig.from.iter().all(|o| o.is_given_back());
+        let says = !sig.from.iter().any(|o| o.is_filled());
         let alone = says || sig.needs.iter().all(|n| self.is_alloc(*n));
         let of: Tys = match callee {
             Callee::Trait { self_ty, .. } => intern_tys(&[self_ty]),

@@ -42,5 +42,6 @@ error[E0505]: field `title` of `Card` holds only what is written in the program,
 34 |     Card { title: t.clone() }
    |                   ^^^^^^^^^
    = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `t: str from ()`
 
 5 errors; `dream explain E0504` tells more

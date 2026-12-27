@@ -1,0 +1,244 @@
+error[E0505]: parameter `title` of `card` takes only what is written in the program, and this may look at memory from `Alloc`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:13:10
+   |
+ 5 | fn card(title: str from ()) -> Card { Card { title } }
+   |    ---- declared with `title: .. from ()` here
+...
+13 |     card(text)
+   |          ^^^^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move title: String` and give it a copy (`.to_string()`)
+
+error[E0505]: parameter `title` of `card` takes only what is written in the program, and this may look at memory from `Alloc`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:19:10
+   |
+ 5 | fn card(title: str from ()) -> Card { Card { title } }
+   |    ---- declared with `title: .. from ()` here
+...
+19 |     card("a {n}".to_string()[1..])
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move title: String` and give it a copy (`.to_string()`)
+
+error[E0505]: parameter `names` of `all` takes only what is written in the program, and this may look at `t`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:25:9
+   |
+ 7 | fn all(names: [str] from (), rows: [u64] from () = [], note: str? from () = None) -> usize { names.len }
+   |    --- declared with `names: .. from ()` here
+...
+25 |     all(["a", t]) + all(["a"], [n, 1]) + all(["a"], rows) + all([], note: Some(t)) + all(["a"], [n; 3])
+   |         ^^^^^^^^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move names: Vec<String>` and give it copies of the texts (`.to_string()`)
+   = or let each caller give one that is written in the program: `t: str from ()`
+
+error[E0505]: parameter `rows` of `all` takes only what is written in the program, and this may look at `this temporary value`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:25:32
+   |
+ 7 | fn all(names: [str] from (), rows: [u64] from () = [], note: str? from () = None) -> usize { names.len }
+   |    --- declared with `rows: .. from ()` here
+...
+25 |     all(["a", t]) + all(["a"], [n, 1]) + all(["a"], rows) + all([], note: Some(t)) + all(["a"], [n; 3])
+   |                                ^^^^^^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move rows: Vec<u64>` and give it a copy (`.to_vec()`)
+
+error[E0505]: parameter `rows` of `all` takes only what is written in the program, and this may look at `rows`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:25:53
+   |
+ 7 | fn all(names: [str] from (), rows: [u64] from () = [], note: str? from () = None) -> usize { names.len }
+   |    --- declared with `rows: .. from ()` here
+...
+25 |     all(["a", t]) + all(["a"], [n, 1]) + all(["a"], rows) + all([], note: Some(t)) + all(["a"], [n; 3])
+   |                                                     ^^^^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move rows: Vec<u64>` and give it a copy (`.to_vec()`)
+
+error[E0505]: parameter `note` of `all` takes only what is written in the program, and this may look at `t`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:25:75
+   |
+ 7 | fn all(names: [str] from (), rows: [u64] from () = [], note: str? from () = None) -> usize { names.len }
+   |    --- declared with `note: .. from ()` here
+...
+25 |     all(["a", t]) + all(["a"], [n, 1]) + all(["a"], rows) + all([], note: Some(t)) + all(["a"], [n; 3])
+   |                                                                           ^^^^^^^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move note: Option<String>` and give it a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `t: str from ()`
+
+error[E0505]: parameter `rows` of `all` takes only what is written in the program, and this may look at `this temporary value`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:25:97
+   |
+ 7 | fn all(names: [str] from (), rows: [u64] from () = [], note: str? from () = None) -> usize { names.len }
+   |    --- declared with `rows: .. from ()` here
+...
+25 |     all(["a", t]) + all(["a"], [n, 1]) + all(["a"], rows) + all([], note: Some(t)) + all(["a"], [n; 3])
+   |                                                                                                 ^^^^^^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move rows: Vec<u64>` and give it a copy (`.to_vec()`)
+
+error[E0505]: parameter `title` of `card` takes only what is written in the program, and this may look at `title`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:28:41
+   |
+ 5 | fn card(title: str from ()) -> Card { Card { title } }
+   |    ---- declared with `title: .. from ()` here
+...
+28 | fn handed_on(title: str) -> Card { card(title) }
+   |                                         ^^^^^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move title: String` and give it a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `title: str from ()`
+
+error[E0505]: parameter `title` of `card` takes only what is written in the program, and this may look at `p`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:30:38
+   |
+ 5 | fn card(title: str from ()) -> Card { Card { title } }
+   |    ---- declared with `title: .. from ()` here
+...
+30 | fn of_a_page(p: Page) -> Card { card(p.text) }
+   |                                      ^^^^^^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move title: String` and give it a copy (`.to_string()`)
+
+error[E0505]: parameter `title` of `card` takes only what is written in the program, and this may look at `self`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:33:34
+   |
+ 5 | fn card(title: str from ()) -> Card { Card { title } }
+   |    ---- declared with `title: .. from ()` here
+...
+33 |     fn card(self) -> Card { card(self.text) }
+   |                                  ^^^^^^^^^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move title: String` and give it a copy (`.to_string()`)
+
+error[E0507]: `title` cannot be changed
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:39:5
+   |
+36 | fn changed(move title: str from (), other: str) -> Card
+   |                 ----- bind it with `var title = move title` to change it
+...
+39 |     title = other
+   |     ^^^^^
+
+error[E0505]: parameter `title` of `card` takes only what is written in the program, and this may look at `other`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:40:10
+   |
+ 5 | fn card(title: str from ()) -> Card { Card { title } }
+   |    ---- declared with `title: .. from ()` here
+...
+40 |     card(title)
+   |          ^^^^^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move title: String` and give it a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `other: str from ()`
+
+error[E0505]: parameter `title` of `card` takes only what is written in the program, and this may look at what the callback is given
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:54:42
+   |
+ 5 | fn card(title: str from ()) -> Card { Card { title } }
+   |    ---- declared with `title: .. from ()` here
+...
+54 | fn as_a_callback(t: str) -> Card { apply(card, t) }
+   |                                          ^^^^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move title: String` and give it a copy (`.to_string()`)
+   = or say it in the type of the callback too: `fn(.. from ())`
+
+error[E0505]: parameter `title` of `card` takes only what is written in the program, and this may look at `t`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:56:53
+   |
+ 5 | fn card(title: str from ()) -> Card { Card { title } }
+   |    ---- declared with `title: .. from ()` here
+...
+56 | fn as_a_generic_callback(t: str) -> Card { any_text(card, t) }
+   |                                                     ^^^^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move title: String` and give it a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `t: str from ()`
+
+error[E0505]: parameter `title` of `card` takes only what is written in the program, and this may look at `t`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:61:20
+   |
+ 5 | fn card(title: str from ()) -> Card { Card { title } }
+   |    ---- declared with `title: .. from ()` here
+...
+61 |     makes(|t| card(t))
+   |                    ^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move title: String` and give it a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `t: str from ()`
+
+error[E0505]: parameter `title` of `card` takes only what is written in the program, and this may look at `l`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:67:18
+   |
+ 5 | fn card(title: str from ()) -> Card { Card { title } }
+   |    ---- declared with `title: .. from ()` here
+...
+67 |     l.iter().map(card).collect()
+   |                  ^^^^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move title: String` and give it a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `l: [str] from ()`
+
+error[E0505]: parameter 1 of this function takes only what is written in the program, and this may look at `t`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:73:7
+   |
+73 |     f(t)
+   |       ^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move ..: String` and give it a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `t: str from ()`
+
+error[E0505]: parameter 1 of this function takes only what is written in the program, and this may look at `t`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:79:7
+   |
+79 |     f(t)
+   |       ^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move ..: String` and give it a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `t: str from ()`
+
+error[E0505]: parameter 1 of this function takes only what is written in the program, and this may look at `t`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:82:73
+   |
+82 | fn by_an_address(f: static fn(str from ()) -> Card, t: str) -> Card { f(t) }
+   |                                                                         ^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move ..: String` and give it a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `t: str from ()`
+
+error[E0505]: parameter 1 of this function takes only what is written in the program, and this may look at `t`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:84:66
+   |
+84 | fn by_a_callback(f: fn(str from ()) -> Card, t: str) -> Card { f(t) }
+   |                                                                  ^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move ..: String` and give it a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `t: str from ()`
+
+error[E0505]: parameter `title` of `titled` takes only what is written in the program, and this may look at `t`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:90:59
+   |
+87 |     fn titled(self, title: str from ()) -> Card
+   |        ------ declared with `title: .. from ()` here
+...
+90 | fn by_a_bound<T: Titled>(x: T, t: str) -> Card { x.titled(t) }
+   |                                                           ^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move title: String` and give it a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `t: str from ()`
+
+error[E0505]: parameter `title` of `titled` takes only what is written in the program, and this may look at `t`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:92:53
+   |
+87 |     fn titled(self, title: str from ()) -> Card
+   |        ------ declared with `title: .. from ()` here
+...
+92 | fn by_any(x: any Titled, t: str) -> Card { x.titled(t) }
+   |                                                     ^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move title: String` and give it a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `t: str from ()`
+
+error[E0505]: parameter `title` of `card` takes only what is written in the program, and this may look at `title`
+  --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:95:48
+   |
+ 5 | fn card(title: str from ()) -> Card { Card { title } }
+   |    ---- declared with `title: .. from ()` here
+...
+95 |     fn titled(self, title: str) -> Card { card(title) }
+   |                                                ^^^^^
+   = a function that keeps texts made by the running program owns them: declare the parameter `move title: String` and give it a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `title: str from ()`, here and in `Titled`
+
+error[E0505]: parameter `title` of `make` takes only what is written in the program, and this may look at `t`
+   --> tests/fail/a_parameter_of_what_the_program_says_is_given_a_text_that_ends.dream:105:16
+    |
+ 99 |     fn make(title: str from ()) -> Card
+    |        ---- declared with `title: .. from ()` here
+...
+105 |     Cards.make(t)
+    |                ^
+    = a function that keeps texts made by the running program owns them: declare the parameter `move title: String` and give it a copy (`.to_string()`)
+    = or let each caller give one that is written in the program: `t: str from ()`
+
+24 errors; `dream explain E0505` tells more

@@ -10,6 +10,7 @@ error[E0254]: `text` is not a `mut` parameter, so nothing can be stored in it
   |
 7 | fn size(text: str from text) -> usize { text.len }
   |                        ^^^^
+  = `from ()` after its type says that `text` takes only what is written in the program
   = `from` tells where the views come from that the result, a `mut` parameter or something shared such as a `Channel` holds
 
 error[E0254]: there is no parameter `text`
@@ -20,10 +21,33 @@ error[E0254]: there is no parameter `text`
   = in a type `fn(..)`, `from` speaks of the parameters of that type; brackets around it end that: `(fn() -> str) from text`
 
 error[E0254]: a field names no source: `text` is no value here
-  --> tests/fail/codes/E0254.dream:17:31
+  --> tests/fail/codes/E0254.dream:19:31
    |
-17 | struct Card { title: str from text }
+19 | struct Card { title: str from text }
    |                               ^^^^
    = `from ()` says that the field holds only what is written in the program; what else a field may look at, the types of the functions say that make the value
 
-4 errors; `dream explain E0254` tells more
+error[E0254]: `count` is not a `mut` parameter, so nothing can be stored in it
+  --> tests/fail/codes/E0254.dream:21:25
+   |
+21 | fn card(count: u64 from (), pages: [Page] from (), title: str from count) {}
+   |                         ^^
+   = `from` tells where the views come from that the result, a `mut` parameter or something shared such as a `Channel` holds
+
+error[E0254]: a parameter of type `[Page]` cannot say `from ()`
+  --> tests/fail/codes/E0254.dream:21:29
+   |
+21 | fn card(count: u64 from (), pages: [Page] from (), title: str from count) {}
+   |                             ^^^^^
+   = `str` is not `Owned`, so a list of it could look at something that ends
+   = `from ()` after the type of a plain parameter says that it takes only texts and lists that are written in the program: a `str`, a `[T]` of an `Owned` type, or one of them in an `Option`
+
+error[E0254]: `title` is not a `mut` parameter, so nothing can be stored in it
+  --> tests/fail/codes/E0254.dream:21:68
+   |
+21 | fn card(count: u64 from (), pages: [Page] from (), title: str from count) {}
+   |                                                                    ^^^^^
+   = `from ()` after its type says that `title` takes only what is written in the program
+   = `from` tells where the views come from that the result, a `mut` parameter or something shared such as a `Channel` holds
+
+7 errors; `dream explain E0254` tells more

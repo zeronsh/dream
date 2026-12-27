@@ -810,6 +810,28 @@ fn a_result_that_begins_to_look_into_another_argument_is_judged_where_the_functi
 }
 
 #[test]
+fn a_parameter_that_begins_to_ask_for_what_is_written_is_judged_where_the_function_is_called() {
+    let p = Place::new("asks-for-written");
+    let core = |clause: &str| p.package("core", &format!("pub fn size(title: str{clause}) -> usize {{ title.len }}\n\n{CORE}"));
+    p.write("apps/desk/main.dream", "use core.size\nuse std.alloc.Heap\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    let title = \"{1 + 1} words\"\n    Out.println(\"{size(title)}\")\n}\n");
+    git(&p.folder, &["init", "-q"]);
+    p.write(".gitignore", ".dream\n");
+    core("");
+    git(&p.folder, &["add", "-A"]);
+    git(&p.folder, &["commit", "-q", "-m", "x"]);
+    git(&p.folder, &["tag", "core-v0.1.0"]);
+    git(&p.folder, &["tag", "web-v0.1.0"]);
+    for _ in 0..2 {
+        core("");
+        p.succeeds("", &["build", "."]);
+        assert_eq!(p.runs("desk"), "7\n");
+        core(" from ()");
+        p.fails("", &["build", "."], &["E0505", "apps/desk/main.dream:9:", "parameter `title` of `size` takes only what is written in the program"]);
+        p.fails("", &["compare"], &["fn core.size", "`title` says `from ()`"]);
+    }
+}
+
+#[test]
 fn types_of_two_modules_with_one_name_are_not_taken_for_each_other() {
     let p = Place::new("two-of-a-name");
     p.package("core", &format!("use std.pack.Pack\n\n@derive(Pack)\npub struct Price {{ pub cents: u32 }}\n\n{CORE}"));

@@ -7,6 +7,7 @@ error[E0505]: field `title` of `Card` holds only what is written in the program,
 7 | fn literal(t: str) -> Card { Card { title: t } }
   |                                            ^
   = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+  = or let each caller give one that is written in the program: `t: str from ()`
 
 error[E0505]: field `title` of `Card` holds only what is written in the program, and this may look at `b`
  --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:8:46
@@ -27,6 +28,7 @@ error[E0505]: field `title` of `Card` holds only what is written in the program,
 9 | fn assigned(mut c: Card, t: str) { c.title = t }
   |                                              ^
   = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+  = or let each caller give one that is written in the program: `t: str from ()`
 
 error[E0505]: field `note` of `Card` holds only what is written in the program, and this may look at `t`
   --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:10:43
@@ -36,7 +38,8 @@ error[E0505]: field `note` of `Card` holds only what is written in the program, 
 ...
 10 | fn inside(mut c: Card, t: str) { c.note = Some(t) }
    |                                           ^^^^^^^
-   = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+   = a field that takes texts made by the running program owns them: declare it `Option<String>` and fill it with a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `t: str from ()`
 
 error[E0505]: value 1 of `Mark.Named` holds only what is written in the program, and this may look at memory from `Alloc`
   --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:11:50
@@ -90,6 +93,7 @@ error[E0505]: field `title` of `Card` holds only what is written in the program,
 23 | fn either(t: str, w: bool) -> Card { Card { title: if w { "x" } else { t } } }
    |                                                    ^^^^^^^^^^^^^^^^^^^^^^^
    = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `t: str from ()`
 
 error[E0505]: field `title` of `Card` holds only what is written in the program, and this may look at something of the caller
   --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:24:48
@@ -110,8 +114,9 @@ error[E0505]: value 1 of `Tag` holds only what is written in the program, and th
 25 | fn each(l: [str]) -> Vec<Tag> needs Alloc { l.iter().map(Tag).collect() }
    |                                                          ^^^
    = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+   = or let each caller give one that is written in the program: `l: [str] from ()`
 
-error[E0505]: value 1 of `Tag` holds only what is written in the program, and this may look at `this value`
+error[E0505]: value 1 of `Tag` holds only what is written in the program, and this may look at what the callback is given
   --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:32:49
    |
  2 | struct Tag(str from ())
@@ -120,6 +125,7 @@ error[E0505]: value 1 of `Tag` holds only what is written in the program, and th
 32 | fn constructor() -> Tag needs Alloc { with_made(Tag) }
    |                                                 ^^^
    = a field that takes texts made by the running program owns them: declare it `String` and fill it with a copy (`.to_string()`)
+   = or say it in the type of the callback too: `fn(.. from ())`
 
 error[E0507]: `c.title` cannot be lent as `mut`: its field says `from ()`, and nothing would hold others to that
   --> tests/fail/a_field_of_what_the_program_says_is_given_a_text_that_ends.dream:33:48
@@ -151,5 +157,6 @@ error[E0505]: field `all` of `Mark.Many` holds only what is written in the progr
 40 | fn many(t: str) -> Mark { Mark.Many { all: [t] } }
    |                                            ^^^
    = a field that takes texts made by the running program owns them: declare it `Vec<String>` and fill it with copies of the texts (`.to_string()`)
+   = or let each caller give one that is written in the program: `t: str from ()`
 
 16 errors; `dream explain E0505` tells more

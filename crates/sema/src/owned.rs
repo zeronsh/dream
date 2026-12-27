@@ -163,6 +163,20 @@ pub fn never_written(p: &Program, env: &[Bound], t: Ty) -> Option<String> {
     Some(format!("`{shown}` is not `Owned`, so a list of it could look at something that ends{way}"))
 }
 
+pub(crate) fn asks_in_vain(p: &Program, env: &[Bound], t: Ty) -> Option<(Ty, String)> {
+    let mut found = None;
+    t.any(&mut |x| {
+        let TyKind::Fn(f) = x.kind() else { return false };
+        found = f.params.iter().enumerate().filter(|(i, q)| Origin::asks(f.from, *i) && !q.1.has(flags::ERROR | flags::INFER)).find_map(|(_, q)| Some((q.1, never_written(p, env, q.1)?)));
+        found.is_some()
+    });
+    found
+}
+pub(crate) fn cannot_ask(p: &Program, span: Span, t: Ty, why: String) -> Diag {
+    let d = Diag::error("E0254", span, format!("a parameter of type `{}` cannot say `from ()`", p.ty_str(t)));
+    d.note(why).note("`from ()` after the type of a plain parameter says that it takes only texts and lists that are written in the program: a `str`, a `[T]` of an `Owned` type, or one of them in an `Option`")
+}
+
 pub const RULE: &str = "the compiler decides it from what the type holds: a type is `Owned` if no value of it can contain a view";
 
 pub fn field_text(p: &Program, f: Field) -> String {

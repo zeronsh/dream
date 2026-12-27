@@ -28,6 +28,11 @@ pub enum Reach {
     Exclusive,
 }
 
+#[derive(Clone, Copy)]
+pub enum Lasting {
+    Field(dream_sema::owned::Field),
+    Param { of: DefId, index: usize, ty: Ty },
+}
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
     pub root: u32,
@@ -1007,11 +1012,19 @@ impl<'a> Checker<'a> {
         r
     }
 
+    pub fn is_written_text(&self, l: LocalId) -> bool {
+        let asks = match self.closure_param(l) {
+            Some((r, i)) => Origin::asks(&self.b.closures[self.runs[r].closure].from, i),
+            None => self.param_index(l).is_some_and(|i| self.sig.is_some_and(|s| Origin::asks(&s.from, i))),
+        };
+        asks && dream_sema::owned::never_written(self.p, self.p.bounds_of(self.def), self.b.locals[l].ty).is_none()
+    }
     pub fn param_cell(&mut self, l: LocalId, mode: Mode) -> Cell {
         let t = self.b.locals[l].ty;
         let k = self.props(t);
         let mut slot = |bit: u32, slot: usize| if k & bit != 0 { self.token(Token::Param { local: l, slot: slot as u8 }) } else { Set::EMPTY };
         let val = Val { owned: slot(props::O, flow::OWNED), top: slot(props::V0, flow::TOP), deep: slot(props::V1, flow::DEEP), home: Set::EMPTY, beside: Set::EMPTY };
+        let val = if self.is_written_text(l) { Val::NONE } else { val };
         let val = Val { home: if k & (props::GROWS | props::HOLDS_RUNS) != 0 { self.param_home(l, mode) } else { Set::EMPTY }, ..val };
         let val = if mode == Mode::Move && k & props::SHARED != 0 && k & props::PASSES == 0 {
             let known = self.known_when_shared(t);

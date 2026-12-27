@@ -1,0 +1,139 @@
+use std.refs.Ref
+
+struct Card { title: str from (), names: [str] from (), note: str? from (), count: u64 = 0 }
+
+struct Tag(str from ())
+
+struct Point { x: u64, y: u64 }
+
+fn card(title: str from ()) -> Card { Card { title, names: [], note: None } }
+
+fn full(title: str from (), names: [str] from () = ["d", "e"], note: str? from () = None) -> Card
+{
+    Card { title, names, note }
+}
+
+fn moved(move title: str from ()) -> Tag { Tag(title) }
+
+fn all_of<T: Owned>(l: [T] from ()) -> [T] from () { l }
+
+fn seen(cells: [Ref<str>] from (), t: str) -> usize { cells.len + t.len }
+
+fn count<T>(l: [T] from ()) -> usize { l.len }
+
+fn farthest(points: [Point] from ()) -> view Point from ()
+{
+    var at = 0usize
+    for i in 1..points.len {
+        if points[i].x + points[i].y > points[at].x + points[at].y { at = i }
+    }
+    points[at]
+}
+
+fn itself(title: str from ()) -> str from () { title }
+
+fn plain(title: str) -> Card { Card { title: "plain", names: [], note: None, count: title.len as u64 } }
+
+fn on(f: fn(str from ()) -> Card, title: str from ()) -> Card { f(title) }
+
+fn apply<A, B>(f: fn(A) -> B, a: A) -> B { f(a) }
+
+trait Titled {
+    fn titled(self, title: str from ()) -> Card
+    fn length(self, title: str from ()) -> usize
+}
+
+impl Titled for Point {
+    fn titled(self, title: str from ()) -> Card { Card { count: self.x, ..card(title) } }
+    fn length(self, title: str) -> usize { title.len }
+}
+
+impl Point {
+    fn named(self, title: str from ()) -> (Point, Tag) { (Point { x: self.x, y: self.y }, Tag(title)) }
+}
+
+fn by<T: Titled>(t: T, title: str from ()) -> Card { t.titled(title) }
+
+service Cards {
+    fn make(title: str from ()) -> Card
+}
+
+struct Counted { n: Ref<u64> }
+
+impl Cards for Counted {
+    fn make(self, title: str from ()) -> Card
+    {
+        self.n.set(self.n.get() + 1)
+        Card { count: self.n.get(), ..card(title) }
+    }
+}
+
+struct Makers { one: static fn(str from ()) -> Card, all: [static fn(str from ()) -> Card] }
+
+const MAKERS: Makers = Makers { one: card, all: [card, plain] }
+
+const TITLES: [str] = ["first", "second"]
+
+fn each(title: str from ()) -> Iter<Card>
+{
+    for i in 0..2u64 { yield Card { count: i, ..card(title) } }
+}
+
+fn show(c: Card)
+    needs Out
+{
+    Out.println("{c.title} {c.names:?} {c.note:?} {c.count}")
+}
+
+fn kept(n: usize) -> Vec<Card>
+    needs Alloc
+{
+    var all: Vec<Card> = []
+    {
+        let c = full(TITLES[n], ["x", "y"], Some("z"))
+        all.push(c)
+        all.push(full(note: Some("last"), title: if n > 0 { "more" } else { "none" }))
+    }
+    all
+}
+
+fn main()
+    needs Alloc, Out
+{
+    show(card("a"))
+    show(full("b"))
+    for c in kept(1) { show(c) }
+    Out.println(moved("moved").0)
+    let p = farthest([Point { x: 1, y: 2 }, Point { x: 4, y: 0 }, Point { x: 0, y: 1 }])
+    Out.println("{p.x} {p.y} {itself(TITLES[0])}")
+    Out.println("{all_of([5u8, 6]):?} {seen([Ref.new("x")], "{p.x} words")} {count([p.x, 2])}")
+    show(on(card, "on"))
+    show(on(plain, "four"))
+    show(on(|t| Card { note: Some(t), ..card(t) }, "closure"))
+    show(on(|t: str from ()| card(t), "said"))
+    show(apply(card, "generic"))
+    let made: Vec<Tag> = TITLES.iter().map(moved).collect()
+    Out.println("{made[0].0} {made[1].0}")
+    let name = card
+    let address: static fn(str from ()) -> Card = card
+    let boxed: move fn(str from ()) -> Card = move |t| card(t)
+    let said = |t: str from ()| card(t)
+    show(name("name"))
+    show(address("address"))
+    show(boxed("boxed"))
+    show(said("said"))
+    show(MAKERS.one("one"))
+    for f in MAKERS.all { show(f("all")) }
+    let q = Point { x: 7, y: 8 }
+    show(q.titled("trait"))
+    show(by(q, "bound"))
+    let long = "made {q.y}"
+    Out.println("{q.length(long)} {q.named("point").1.0}")
+    let any_titled: any Titled = Point { x: 9, y: 9 }
+    show(any_titled.titled("any"))
+    let counted = Counted { n: Ref.new(0) }
+    provide Cards = counted
+    show(Cards.make("service"))
+    show(Cards.make("service"))
+    for c in each("each") { show(c) }
+}

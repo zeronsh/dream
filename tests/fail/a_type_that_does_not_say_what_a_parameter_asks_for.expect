@@ -1,0 +1,103 @@
+error[E0308]: the `from` of `card` is missing in the type of the address
+ --> tests/fail/a_type_that_does_not_say_what_a_parameter_asks_for.dream:9:49
+  |
+3 | fn card(title: str from ()) -> Card { Card { title } }
+  |    ---- defined here
+...
+9 | const LOOSE: [static fn(str) -> Card] = [plain, card]
+  |                                                 ^^^^
+  = it asks for texts and lists that are written in the program, and callers only know what the type says: write it as `static fn(a: str from ()) -> Card`
+
+error[E0308]: the `from` of `card` is missing in the type of the address
+  --> tests/fail/a_type_that_does_not_say_what_a_parameter_asks_for.dream:11:39
+   |
+ 3 | fn card(title: str from ()) -> Card { Card { title } }
+   |    ---- defined here
+...
+11 | fn in_a_field() -> Loose { Loose { f: card } }
+   |                                       ^^^^
+   = it asks for texts and lists that are written in the program, and callers only know what the type says: write it as `static fn(a: str from ()) -> Card`
+
+error[E0308]: the `from` of `card` is missing in the type of the address
+  --> tests/fail/a_type_that_does_not_say_what_a_parameter_asks_for.dream:13:44
+   |
+ 3 | fn card(title: str from ()) -> Card { Card { title } }
+   |    ---- defined here
+...
+13 | fn given_out() -> static fn(str) -> Card { card }
+   |                                            ^^^^
+   = it asks for texts and lists that are written in the program, and callers only know what the type says: write it as `static fn(a: str from ()) -> Card`
+
+error[E0200]: expected `static fn(str) -> Card`, found `fn(a: str from ()) -> Card`
+  --> tests/fail/a_type_that_does_not_say_what_a_parameter_asks_for.dream:18:5
+   |
+18 |     f
+   |     ^
+   = whoever calls it by the type that is wanted here may give any text: write `from ()` there too
+
+error[E0200]: expected `static fn(str) -> Card`, found `static fn(a: str from ()) -> Card`
+  --> tests/fail/a_type_that_does_not_say_what_a_parameter_asks_for.dream:21:74
+   |
+21 | fn turned(f: static fn(str from ()) -> Card) -> static fn(str) -> Card { f }
+   |                                                                          ^
+   = whoever calls it by the type that is wanted here may give any text: write `from ()` there too
+
+error[E0200]: expected `fn(str) -> Card`, found `fn(a: str from ()) -> Card`
+  --> tests/fail/a_type_that_does_not_say_what_a_parameter_asks_for.dream:25:66
+   |
+25 | fn handed_on(f: fn(str from ()) -> Card, t: str) -> Card { apply(f, t) }
+   |                                                                  ^
+   = whoever calls it by the type that is wanted here may give any text: write `from ()` there too
+
+error[E0200]: expected `fn(str) -> Card`, found `fn(a: str from ()) -> Card`
+  --> tests/fail/a_type_that_does_not_say_what_a_parameter_asks_for.dream:27:38
+   |
+27 | fn a_closure(t: str) -> Card { apply(|x: str from ()| card(x), t) }
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^
+   = whoever calls it by the type that is wanted here may give any text: write `from ()` there too
+
+error[E0200]: expected `fn(str) -> Card`, found `fn(a: str from ()) -> Card`
+  --> tests/fail/a_type_that_does_not_say_what_a_parameter_asks_for.dream:32:11
+   |
+32 |     apply(f, t)
+   |           ^
+   = whoever calls it by the type that is wanted here may give any text: write `from ()` there too
+
+error[E0200]: expected `move fn(str) -> Card`, found `move fn(a: str from ()) -> Card`
+  --> tests/fail/a_type_that_does_not_say_what_a_parameter_asks_for.dream:38:10
+   |
+38 |     move |x: str from ()| card(x)
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^
+   = whoever calls it by the type that is wanted here may give any text: write `from ()` there too
+
+error[E0238]: `title` of `titled` says `from ()`, which its declaration does not
+  --> tests/fail/a_type_that_does_not_say_what_a_parameter_asks_for.dream:56:8
+   |
+42 |     fn titled(self, title: str) -> Card
+   |        ------ declared here
+...
+56 |     fn titled(self, title: str from ()) -> Card { card(title) }
+   |        ^^^^^^
+   = callers know only the declaration and may give any text: write `from ()` there too, or leave it out here and keep a copy of `title` (`String` with `.to_string()`, `Vec` with `.to_vec()`)
+
+error[E0238]: `title` of `make` says `from ()`, which its declaration does not
+  --> tests/fail/a_type_that_does_not_say_what_a_parameter_asks_for.dream:60:8
+   |
+46 |     fn make(self, title: T) -> Card
+   |        ---- declared here
+...
+60 |     fn make(self, title: str from ()) -> Card { card(title) }
+   |        ^^^^
+   = callers know only the declaration and may give any text: write `from ()` there too, or leave it out here and keep a copy of `title` (`String` with `.to_string()`, `Vec` with `.to_vec()`)
+
+error[E0238]: `title` of `make` says `from ()`, which its declaration does not
+  --> tests/fail/a_type_that_does_not_say_what_a_parameter_asks_for.dream:64:8
+   |
+50 |     fn make(title: str) -> Card
+   |        ---- declared here
+...
+64 |     fn make(self, title: str from ()) -> Card { card(title) }
+   |        ^^^^
+   = callers know only the declaration and may give any text: write `from ()` there too, or leave it out here and keep a copy of `title` (`String` with `.to_string()`, `Vec` with `.to_vec()`)
+
+12 errors; `dream explain E0308` tells more

@@ -626,6 +626,13 @@ pub fn differ_inside(a: Ty, b: Ty) -> bool {
     matches!((inner_key(a), inner_key(b)), (Some(x), Some(y)) if x != y && head_key(a) == head_key(b))
 }
 
+pub(crate) fn param_span(cx: &Cx, d: DefId, i: usize) -> Span {
+    let src = &cx.src[d];
+    match cx.asts.get(src.ast as usize).map(|a| (a, a.items[src.item].kind)) {
+        Some((a, dream_ast::ItemKind::Fn(f))) => a.params[f.params].get(i).map_or(def_span(cx, d), |p| p.name.span),
+        _ => def_span(cx, d),
+    }
+}
 pub fn def_span(cx: &Cx, d: DefId) -> Span {
     cx.p.defs[d].span
 }

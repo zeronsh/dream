@@ -1,6 +1,5 @@
 use super::path::{Base, Value};
 use super::*;
-use crate::from::Stated;
 use crate::uses::Meaning;
 use dream_ast::GenericArg;
 use dream_base::List;
@@ -264,6 +263,20 @@ impl<'a> Fcx<'a> {
         }
     }
 
+    fn kind_and_origins(&self, t: Ty) -> (Option<FnKind>, Vec<Origin>) {
+        match t.kind() {
+            TyKind::Closure(d, i, _) if d == self.owner => {
+                let c = &self.body.closures[ClosureId(i)];
+                (Some(c.kind), c.from.clone())
+            }
+            TyKind::Fn(f) => (Some(f.kind), f.from.to_vec()),
+            TyKind::Param(i, _) => match self.generics.params[i as usize].kind {
+                GenericKind::Implicit(b) if let TyKind::Fn(f) = b.kind() => (Some(f.kind), f.from.to_vec()),
+                _ => (None, vec![]),
+            },
+            _ => (None, vec![]),
+        }
+    }
     pub fn fits_callback(&mut self, t: Ty, bound: Ty, span: Span) {
         let bound = self.normalize(bound);
         let t = self.s.infer.shallow(t);
@@ -275,21 +288,10 @@ impl<'a> Fcx<'a> {
             self.callbacks.push((t, bound, span));
             return;
         }
-        let (kind, from) = match t.kind() {
-            TyKind::Closure(d, i, _) if d == self.owner => {
-                let c = &self.body.closures[ClosureId(i)];
-                (Some(c.kind), c.from.clone())
-            }
-            TyKind::Fn(f) => (Some(f.kind), f.from.to_vec()),
-            TyKind::Param(i, _) => match self.generics.params[i as usize].kind {
-                GenericKind::Implicit(b) if let TyKind::Fn(f) = b.kind() => (Some(f.kind), f.from.to_vec()),
-                _ => (None, vec![]),
-            },
-            _ => (None, vec![]),
-        };
+        let (kind, from) = self.kind_and_origins(t);
         let mut unlisted = vec![];
         let is_same = kind == Some(want.kind)
-            && from == want.from
+            && Origin::fits(&from, want.from)
             && self.callable(t).is_some_and(|(ps, ret, _, fails)| {
                 let is_same = ps.len() == want.params.len() && ps.iter().zip(want.params).all(|(a, b)| a.0 == b.0 && self.s.infer.unify(b.1, a.1)) && self.s.infer.unify(want.ret, ret);
                 self.bind_errors(want, &fails, &mut unlisted);
@@ -422,6 +424,9 @@ impl<'a> Fcx<'a> {
                         if p.mode == Mode::Mut && self.diags.len() > written && matches!(self.body.exprs[v].kind, ExprKind::Error) {
                             self.diags.drain(before..written);
                             self.one_value_for_a_list(t.def, pt, name_span);
+                        }
+                        if Origin::asks(&sig.from, i) {
+                            self.keep_as_written(v);
                         }
                         if p.mode == Mode::Mut
                             && matches!(self.body.exprs[v].kind, ExprKind::Slice { .. })
@@ -940,9 +945,13 @@ impl<'a> Fcx<'a> {
             self.use_service(s, span, None);
         }
         let mut out = vec![];
-        for (g, (m, t)) in given.iter().zip(&params) {
+        let from = self.kind_and_origins(seen).1;
+        for (i, (g, (m, t))) in given.iter().zip(&params).enumerate() {
             self.check_mode(*m, *g, sym::UNDERSCORE);
             let value = self.argument(*g, *m, *t, false);
+            if Origin::asks(&from, i) {
+                self.keep_as_written(value);
+            }
             out.push(Arg { mode: *m, value });
         }
         self.call_of_value(f, out, ret, fails, span)
@@ -1109,6 +1118,9 @@ impl<'a> Fcx<'a> {
                     let want = Ty::new(TyKind::Fn(ft));
                     let got = Ty::func(ft.kind, &ps, ret, &[], &[]);
                     self.mismatch(span, want, got);
+                } else {
+                    let from = self.kind_and_origins(self.behind_a_view(t)).1;
+                    self.check_asks_no_more(&from, ft, &ps, ret, span);
                 }
                 self.bind_errors(ft, &fails, hidden);
             }
@@ -1128,6 +1140,12 @@ impl<'a> Fcx<'a> {
             }
         }
         v
+    }
+    fn check_asks_no_more(&mut self, from: &[Origin], ft: &'static FnTy, ps: &[(Mode, Ty)], ret: Ty, span: Span) {
+        if !Origin::asks_no_more(from, ft.from) {
+            let got = Ty::func_from(ft.kind, ps, ret, &[], ft.fails, from);
+            self.mismatch(span, Ty::new(TyKind::Fn(ft)), got);
+        }
     }
     fn shallow_owned(&self, t: Ty) -> Ty {
         self.s.infer.shallow(t)
@@ -1380,7 +1398,7 @@ impl<'a> Fcx<'a> {
                 ty = self.s.infer.fresh(Kind::Any, pspan);
             }
             let name = if let ast::PatKind::Bind { name, .. } = self.ast.pats[p.pat].kind { name.sym } else { sym::UNDERSCORE };
-            stated.push(Stated { into: first + i as u32, name, is_open: crate::from::may_store(mode, ty), may_hold_places: crate::from::may_hold_places(ty), from: p.from });
+            stated.push(crate::from::stated(self.cx, &self.generics.bounds, first + i as u32, name, (mode, ty), p.from));
             match self.ast.pats[p.pat].kind {
                 ast::PatKind::Bind { name, sub: ast::PatId::NONE, .. } if !handed => {
                     let l = self.local(name.sym, ty, mode == Mode::Mut, LocalKind::Param(mode), pspan);
@@ -1415,6 +1433,12 @@ impl<'a> Fcx<'a> {
         let known = expected.map_or(&[][..], |f| f.from);
         from.extend(known.iter().filter(|c| Origin::of(&from, c.into).is_none()).copied().collect::<Vec<_>>());
         from.sort_unstable();
+        for (p, q) in given.iter().zip(&ps[first as usize..]).enumerate().filter(|(i, _)| Origin::asks(&from, first as usize + i)).map(|(_, x)| x).collect::<Vec<_>>() {
+            let t = self.zonk(self.body.locals[q.local].ty);
+            if !t.has(flags::INFER | flags::ERROR) && let Some(why) = crate::owned::never_written(&self.cx.p, &self.generics.bounds, t) {
+                self.diags.push(crate::owned::cannot_ask(&self.cx.p, self.ast.pats[p.pat].span, t, why));
+            }
+        }
         self.body.closures[id].from = from;
         let written = if written.is_some() { Some((self.lower_ty(written), self.ast.tys[written].span)) } else { None };
         let ret = match (expected, written) {
@@ -1502,6 +1526,8 @@ impl<'a> Fcx<'a> {
             self.mismatch(span, to, got);
             return self.error(span);
         }
+        let from = self.body.closures[id].from.clone();
+        self.check_asks_no_more(&from, f, &ps, ret, span);
         if matches!(self.body.exprs[e].kind, ExprKind::Closure(_)) && self.body.closures[id].from.is_empty() {
             self.body.closures[id].from = f.from.to_vec();
         }

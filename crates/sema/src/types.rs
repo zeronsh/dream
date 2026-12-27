@@ -145,7 +145,7 @@ impl Cx<'_> {
                     ast::FnTyKind::Owned => FnKind::Owned,
                     ast::FnTyKind::Address => FnKind::Address,
                 };
-                let stated: Vec<Stated> = a.fn_ty_params[params].iter().zip(&ps).zip(0..).map(|((p, q), into)| Stated { into, name: p.name.sym, is_open: crate::from::may_store(q.0, q.1), may_hold_places: crate::from::may_hold_places(q.1), from: p.from }).collect();
+                let stated: Vec<Stated> = a.fn_ty_params[params].iter().zip(&ps).zip(0..).map(|((p, q), into)| crate::from::stated(self, &env.generics.bounds, into, p.name.sym, *q, p.from)).collect();
                 let known = s.diags.len();
                 let from = crate::from::clauses(a, &stated, [from, dream_base::List::EMPTY], false, false, s.diags);
                 s.diags[known..].iter_mut().for_each(|d| d.notes.push("in a type `fn(..)`, `from` speaks of the parameters of that type; brackets around it end that: `(fn() -> str) from text`".to_string()));

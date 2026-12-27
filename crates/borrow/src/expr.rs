@@ -585,7 +585,7 @@ impl<'a> Checker<'a> {
     fn check_lasts(&mut self, v: Val, field: owned::Field, value: ExprId) {
         let held = v.all(&mut self.s.sets);
         if self.reach && !self.lasts_forever && !self.runs_while_compiling() && let Some(t) = self.s.sets.get(held).first().copied() {
-            self.report_too_short(t, field, value);
+            self.report_too_short(t, crate::check::Lasting::Field(field), value);
         }
     }
     pub fn is_in_a_field(&self, mut place: ExprId) -> bool {
@@ -1717,7 +1717,7 @@ impl<'a> Checker<'a> {
         self.check_made_with_handed(filled, span);
     }
     fn check_filled(&mut self, span: Span) {
-        for o in self.flow.map_or(&[][..], |f| &f.from).iter().filter(|o| !o.is_given_back()) {
+        for o in self.flow.map_or(&[][..], |f| &f.from).iter().filter(|o| o.is_filled()) {
             let Some(l) = self.b.params.get(o.into as usize).copied() else { continue };
             let poison = self.s.state.cells[l.0 as usize].poison;
             if poison != 0 && !self.told_of_a_store() {

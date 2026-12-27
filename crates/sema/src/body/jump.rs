@@ -180,9 +180,10 @@ impl Fcx<'_> {
             return Some(self.error(span));
         }
         if wanted.from.is_empty() && sig.from.iter().any(|o| !o.is_given_back()) {
+            let stores = sig.from.iter().any(|o| o.is_filled());
             let whole = Ty::func_like(FnKind::Address, &ps, sig.ret.subst(&inst), &[], &fails, &stated, wanted.like);
             let whole = self.cx.p.ty_str(self.zonk(whole));
-            self.diags.push(Diag::error("E0308", span, format!("the `from` of `{name}` is missing in the type of the address")).note(format!("it stores views in what it is given, and callers only know what the type says: write it as `{whole}`")).label(def_span(self.cx, d), "defined here"));
+            self.diags.push(Diag::error("E0308", span, format!("the `from` of `{name}` is missing in the type of the address")).note(format!("{}, and callers only know what the type says: write it as `{whole}`", if stores { "it stores views in what it is given" } else { "it asks for texts and lists that are written in the program" })).label(def_span(self.cx, d), "defined here"));
         }
         Some(self.push(ExprKind::FnItem(d, intern_tys(&inst)), want, span))
     }

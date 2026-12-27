@@ -36,6 +36,23 @@ fn apply<A, B>(f: fn(A) -> B, a: A) -> B { f(a) }
 fn size(t: T) -> u64 { var n = 7u64; SUM; n }
 fn makes<B>(f: fn(T) -> B) -> B needs Alloc { MADE; f(made) }
 fn one_of(l: [T], i: usize) -> T { l[i] }
+fn card(title: T from ()) -> Card { Card { title } }
+fn plainly(title: T) -> Card { Card { title: FIXED, n: size(title) } }
+fn carded(n: u64, title: T from () = D, note: Option<T> from () = None) -> Card { Card { title: note else { title }, n } }
+fn mapped<V>(other: V, title: T from ()) -> Named<V> { Named { title, other } }
+fn moved(move title: T from ()) -> Card { Card { title } }
+fn passed(t: T from ()) -> Card { card(t) }
+fn itself(t: T from ()) -> T from () { t }
+fn each(t: T from ()) -> Iter<Card> { yield card(t); yield Card { title: t } }
+fn on(f: fn(T from ()) -> Card, t: T from ()) -> Card { f(t) }
+fn by<V: Titles>(v: V, t: T from ()) -> Card { v.titled(t) }
+impl Card { fn with(self, title: T from ()) -> Card { Card { title, n: self.n } } fn make(title: T from ()) -> Card { card(title) } }
+trait Titles { fn titled(self, t: T from ()) -> Card; fn less(self, t: T from ()) -> u64 }
+impl Titles for Plain { fn titled(self, t: T from ()) -> Card { card(t) } fn less(self, t: T) -> u64 { size(t) } }
+service Makes { fn make(t: T from ()) -> Card }
+struct Maker { k: u64 }
+impl Makes for Maker { fn make(self, t: T from ()) -> Card { Card { title: t, n: self.k } } }
+struct Holds { f: static fn(T from ()) -> Card, l: [static fn(T from ()) -> Card] }
 fn fails_with(t: T) -> T from t fails Plain from t { if t.len > 0 { fail Plain { at: t } }; t }
 '''
 KINDS = {
@@ -163,11 +180,51 @@ WAYS = {
     'returned': 'let f0 = |v0: T| Card { title: v0 }; let v0: T = X; size(f0(v0).title)',
     'const wrapped': 'let l0 = [Card { title: X }, TABLE[0]]; size(l0[0].title)',
     'constructor by its type': 'let f0: move fn(T) -> Tag = move |v0| Tag(v0); size(f0(X).0)',
+    'call': 'let c0 = card(X); size(c0.title)',
+    'call by name': 'let c0 = carded(title: X, n: 1); size(c0.title) + c0.n',
+    'call with an option': 'let c0 = carded(1, note: Some(X)); size(c0.title)',
+    'call of a method': 'let c0 = Card {}.with(X); size(c0.title)',
+    'call by the type': 'let c0 = Card.make(X); size(c0.title)',
+    'call of a generic': 'let c0 = mapped("v", X); size(c0.title)',
+    'call that moves': 'let c0 = moved(X); size(c0.title)',
+    'call handed on': 'let c0 = passed(X); size(c0.title)',
+    'call that gives it back': 'let c0 = Card { title: itself(X) }; size(c0.title)',
+    'call of an iterator': 'var c0 = Card {}; for k0 in each(X) { c0 = k0 }; size(c0.title)',
+    'call of a trait': 'let p0 = Plain { at: LIT }; let c0 = p0.titled(X); size(c0.title)',
+    'call by a bound': 'let c0 = by(Plain { at: LIT }, X); size(c0.title)',
+    'call of any': 'let a0: any Titles = Plain { at: LIT }; let c0 = a0.titled(X); size(c0.title)',
+    'call of any that asks less': 'let a0: any Titles = Plain { at: LIT }; a0.less(X)',
+    'call of a service': 'provide Makes = Maker { k: 1 }; let c0 = Makes.make(X); size(c0.title)',
+    'call of a name': 'let f0 = card; let c0 = f0(X); size(c0.title)',
+    'call of an address': 'let f0: static fn(T from ()) -> Card = card; let c0 = f0(X); size(c0.title)',
+    'call of a field': 'let h0 = Holds { f: card, l: [] }; let c0 = h0.f(X); size(c0.title)',
+    'call of a listed one': 'let h0 = Holds { f: card, l: [plainly, card] }; let c0 = h0.l[n as usize % 2](X); size(c0.title)',
+    'call of a list': 'let l0: [static fn(T from ()) -> Card] = [card, plainly]; let c0 = l0[0](X); size(c0.title)',
+    'call of a boxed closure': 'let f0: move fn(T from ()) -> Card = move |v0| card(v0); let c0 = f0(X); size(c0.title)',
+    'call of a closure that says it': 'let f0 = |v0: T from ()| Card { title: v0 }; let c0 = f0(X); size(c0.title)',
+    'call with a callback': 'let c0 = on(card, X); size(c0.title)',
+    'call with a closure': 'let c0 = on(|v0| Card { title: v0 }, X); size(c0.title)',
+    'call with a closure that says it': 'let c0 = on(|v0: T from ()| card(v0), X); size(c0.title)',
+    'call with one that asks less': 'let c0 = on(plainly, X); size(c0.title)',
+    'call in a closure': 'let f0 = || card(X); let c0 = f0(); size(c0.title)',
+    'call in a loop': 'var c0 = Card {}; for i0 in 0..2 { c0 = card(X) }; size(c0.title)',
+    'call in a task': 'let k0 = Io.spawn(|| { let c0 = card(X); size(c0.title) }); Io.wait(move k0)',
+    'callback for any text': 'let v0: T = X; let c0 = apply(card, v0); size(c0.title)',
+    'closure for any text': 'let v0: T = X; let c0 = apply(|v0: T from ()| card(v0), v0); size(c0.title)',
+    'named closure for any text': 'let f0 = |v0: T from ()| card(v0); let c0 = apply(f0, X); size(c0.title)',
+    'name for any text': 'let f0 = card; let c0 = apply(f0, X); size(c0.title)',
+    'call by map': 'let v0: T = X; let c0: Vec<Card> = [v0].iter().map(card).collect(); size(c0[0].title)',
+    'call by the map of an option': 'let v0: T = X; let Some(c0) = Some(v0).map(card) else { return 0 }; size(c0.title)',
+    'address that does not say it': 'let f0: static fn(T) -> Card = card; let c0 = f0(X); size(c0.title)',
+    'name put into a plain address': 'let f0 = card; let g0: static fn(T) -> Card = f0; let c0 = g0(X); size(c0.title)',
+    'boxed closure that does not say it': 'let f0: move fn(T) -> Card = move |v0| card(v0); let c0 = f0(X); size(c0.title)',
+    'boxed closure that says it alone': 'let f0: move fn(T) -> Card = move |v0: T from ()| card(v0); let c0 = f0(X); size(c0.title)',
+    'plain list of functions': 'let l0: [static fn(T) -> Card] = [plainly, card]; let c0 = l0[1](X); size(c0.title)',
     'given to the maker of a text': 'let s0: T = X; let c0 = makes(|m0| Card { title: s0 }); size(c0.title)',
     'given by a closure': 'let c0 = Card { title: { let g0 = || X; g0() } }; size(c0.title)',
 }
-NEVER = {'option changed inside', 'changed by a pattern', 'swapped', 'replaced', 'set by another', 'named place', 'returned', 'constructor by its type'}
-INDIRECT = {'given to the maker of a text', 'name of the field', 'variant as a function', 'variant by map', 'option map', 'tuple assigned', 'given by a closure'}
+NEVER = {'option changed inside', 'changed by a pattern', 'swapped', 'replaced', 'set by another', 'named place', 'returned', 'constructor by its type', 'closure for any text', 'named closure for any text', 'name for any text', 'address that does not say it', 'name put into a plain address', 'boxed closure that does not say it', 'boxed closure that says it alone', 'plain list of functions'}
+INDIRECT = {'given to the maker of a text', 'name of the field', 'variant as a function', 'variant by map', 'option map', 'tuple assigned', 'given by a closure', 'callback for any text', 'call by map', 'call by the map of an option'}
 WHOLE = {
     'constructor': 'fn make(t: T) -> Card { Card { title: t } }',
     'setter': 'fn put(mut c: Card, t: T) { c.title = t }',
@@ -207,6 +264,40 @@ WHOLE = {
     'clone of a pair': 'fn go(b: Both) -> Card needs Alloc { let (_, k) = (1, b.beside).clone(); Card { title: k } }',
     'thread': 'fn go(t: T) { threads(|mut all| { all.start(|| { let c = Card { title: t } }) }) }',
     'handler': 'struct H { title: T from () }\nimpl Names for H { fn first(self) -> T { self.title } }\nfn go(t: T) -> u64 { provide Names = H { title: t }; size(Names.first()) }',
+    'call with a parameter': 'fn go(t: T) -> Card { card(t) }',
+    'call with a field': 'fn go(b: Both) -> Card { card(b.beside) }',
+    'call with a moved field': 'fn go(move b: Both) -> Card { moved(b.beside) }',
+    'call with what a service gives': 'fn go() -> Card needs Names { card(Names.first()) }',
+    'call with an item': 'fn go(l: [T]) -> Vec<Card> needs Alloc { l.iter().map(|t| card(t)).collect() }',
+    'call for each item': 'fn go(l: [T]) -> Vec<Card> needs Alloc { l.iter().map(card).collect() }',
+    'call with an option': 'fn go(t: Option<T>) -> Card { carded(1, note: t) }',
+    'call for a made text': 'fn go() -> Card needs Alloc { makes(card) }',
+    'trait that does not say it': 'trait Quiet { fn quiet(self, t: T) -> Card }\nimpl Quiet for Plain { fn quiet(self, t: T from ()) -> Card { card(t) } }',
+    'service that does not say it': 'service Quiet { fn quiet(t: T) -> Card }\nimpl Quiet for Maker { fn quiet(self, t: T from ()) -> Card { card(t) } }',
+    'trait of any type': 'trait Quiet<V> { fn quiet(self, t: V) -> Card }\nimpl Quiet<T> for Plain { fn quiet(self, t: T from ()) -> Card { card(t) } }',
+    'impl that does not say it': 'struct Other { k: u64 }\nimpl Titles for Other { fn titled(self, t: T) -> Card { card(t) } fn less(self, t: T) -> u64 { 1 } }',
+    'service whose handler does not say it': 'struct Other { k: u64 }\nimpl Makes for Other { fn make(self, t: T) -> Card { card(t) } }',
+    'trait with a body that calls': 'trait Turns { fn text(self) -> T from self; fn card(self) -> Card { card(self.text()) } }',
+    'bound for a parameter': 'fn go<V: Titles>(v: V, t: T) -> Card { v.titled(t) }',
+    'any for a parameter': 'fn go(v: any Titles, t: T) -> Card { v.titled(t) }',
+    'concrete that asks': 'fn go(t: T) -> Card { Plain { at: t }.titled(t) }',
+    'callback for a parameter': 'fn go(f: fn(T from ()) -> Card, t: T) -> Card { f(t) }',
+    'callback handed on': 'fn go(f: fn(T from ()) -> Card, t: T) -> Card { apply(f, t) }',
+    'boxed callback handed on': 'fn go(f: move fn(T from ()) -> Card, t: T) -> Card { apply(f, t) }',
+    'address handed on': 'fn go(f: static fn(T from ()) -> Card, t: T) -> Card { apply(f, t) }',
+    'address given out': 'fn go() -> static fn(T) -> Card { card }',
+    'address of a parameter given out': 'fn go(f: static fn(T from ()) -> Card) -> static fn(T) -> Card { f }',
+    'address in a plain field': 'struct Loose { f: static fn(T) -> Card }\nfn go() -> Loose { Loose { f: card } }',
+    'address in a plain table': 'const LOOSE: [static fn(T) -> Card] = [plainly, card]',
+    'address by a variant': 'enum Way { By(static fn(T) -> Card), No }\nfn go() -> Way { Way.By(card) }',
+    'closure in a plain field': 'struct Loose { f: move fn(T) -> Card }\nfn go() -> Loose needs Alloc { Loose { f: move |t: T from ()| card(t) } }',
+    'closure that captures': 'fn go(t: T) -> Card { let f = || card(t); f() }',
+    'thread that calls': 'fn go(t: T) { threads(|mut all| { all.start(|| { let c = card(t) }) }) }',
+    'recursion that calls': 'fn go(t: T, n: u64) -> Card { if n > 0 { go(t, n - 1) } else { card(t) } }',
+    'recursion that asks': 'fn go(t: T from (), s: T, n: u64) -> Card { if n > 0 { go(s, t, n - 1) } else { card(t) } }',
+    'parameter that is set': 'fn go(move t: T from (), s: T) -> Card { t = s; card(t) }',
+    'default that makes one': 'fn made(n: u64) -> T needs Alloc { MADE; same(made) }\nfn late(t: T from () = made(1)) -> Card { card(t) }',
+    'mut parameter': 'fn go(mut t: T from ()) -> Card { card(t) }',
     'handler that is set': 'struct H { title: T from () }\nimpl Names for H { fn first(self) -> T { self.title } }\nfn go(mut h: H, t: T) { h.title = t }',
 }
 RIGHT = {
@@ -234,6 +325,28 @@ RIGHT = {
     'sent through a cell': 'fn go(c: Ref<Card>, d: Ref<Card>) { c.title = d.title; c.set(d.get()) }',
     'cloned': '@derive(Clone, Debug)\nstruct Copied { title: T from (), at: Option<T> from (), n: u64 }\n@derive(Clone)\nenum Kinds { A(T from ()), B { t: T from () } }\nfn go(c: Copied, k: Kinds) -> (Copied, Kinds) needs Alloc { (c.clone(), k.clone()) }',
     'filled by a clone': 'fn go(c: Card) -> Card needs Alloc { Card { title: c.title.clone() } }',
+    'given on': 'fn go(t: T from ()) -> Card { card(t) }',
+    'given out': 'fn go(t: T from ()) -> T from () { t }',
+    'given out as part': 'fn go(t: T from ()) -> (T, u64) from () { (PART(t), 1) }',
+    'given to a cell': 'fn go(c: Ref<Card>, d: Ref<T>, t: T from ()) { c.title = t; d.set(t) }',
+    'given to a mut': 'fn go(mut c: Card, t: T from ()) { c.title = t }',
+    'given to a list': 'fn go(mut l: Vec<T>, t: T from ()) needs Alloc { l.push(t) }',
+    'given to a channel': 'fn go(l: Channel<Card>, t: T from ()) needs Io { l.send(card(t)) else {} }',
+    'given to a task': 'fn go(t: T from ()) -> u64 needs Io { let k = Io.spawn(move || size(t)); Io.wait(move k) }',
+    'given to a closure': 'fn go(t: T from ()) -> (move fn() -> T from ()) needs Alloc { move || t }',
+    'given through a function': 'fn go(t: T from ()) -> Card { card(same(t)) }',
+    'option of a parameter': 'fn go(t: Option<T> from ()) -> Card { match t { Some(x) => card(x), None => Card {} } }',
+    'part of a parameter': 'fn go(t: T from ()) -> Card { let p = PART(t); card(p) }',
+    'either of two': 'fn go(a: T from (), b: T from (), n: u64) -> Card { card(if n > 1 { a } else { b }) }',
+    'plain beside it': 'fn go(a: T from (), b: T) -> Card { Card { title: a, n: size(b) } }',
+    'asks less': 'fn go(t: T) -> u64 { Plain { at: t }.less(t) }',
+    'asks less by an address': 'fn go(t: T from ()) -> Card { let f: static fn(T from ()) -> Card = plainly; f(t) }',
+    'callbacks handed on': 'fn go(f: fn(T from ()) -> Card, t: T from ()) -> Card { on(f, t) }',
+    'callbacks of any text': 'fn go(f: fn(T) -> Card, t: T from ()) -> Card { on(f, t) }',
+    'table of functions': 'const ALL: [static fn(T from ()) -> Card] = [card, plainly]\nfn go(t: T from (), i: usize) -> Card { ALL[i](t) }',
+    'kept until the end': 'fn go(t: T from ()) -> Vec<Card> needs Alloc { var l: Vec<Card> = []; { let c = card(t); l.push(c) }; l }',
+    'variants of a parameter': 'fn go(t: T from ()) -> Mark { Mark.Two { title: t } }',
+    'error from a parameter': 'fn go(t: T from ()) -> u64 fails Bad from () { fail Bad { title: t } }',
     'whole set': 'fn go(mut a: Card, b: Card) { a = b; a = Card { title: b.title, n: 1 } }',
 }
 
@@ -298,7 +411,7 @@ def judge(case):
         plain = ask(f, text.replace(' from ()', '') if 'from () {' not in text.split('fn own_of')[1] else text, 'check')
         return ('refused by another rule ' if not plain[0] else 'no such program ') + ' '.join(codes), case, err
     if not codes and code == 0:
-        plain = ask(f.with_suffix('.plain.dream'), re.sub(r'(struct|enum) .*', lambda m: m[0].replace(' from ()', ''), text), 'run')
+        plain = ask(f.with_suffix('.plain.dream'), re.sub(r'(-> [^\n(){]+)? from \(\)', lambda m: m[0] if m[1] else '', text), 'run')
         fast = ask(f, text, 'run', '-O')
         if (fast[0], fast[1]) != (code, out) or not plain[0] and plain[1] != out:
             return 'DIFFERS', case, f'{out!r} {plain[1]!r} {fast[:2]!r}'

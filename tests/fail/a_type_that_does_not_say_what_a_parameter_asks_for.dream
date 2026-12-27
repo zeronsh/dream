@@ -1,0 +1,67 @@
+struct Card { title: str from () }
+
+fn card(title: str from ()) -> Card { Card { title } }
+
+fn plain(title: str) -> Card { Card { title: "x" } }
+
+struct Loose { f: static fn(str) -> Card }
+
+const LOOSE: [static fn(str) -> Card] = [plain, card]
+
+fn in_a_field() -> Loose { Loose { f: card } }
+
+fn given_out() -> static fn(str) -> Card { card }
+
+fn by_a_name() -> static fn(str) -> Card
+{
+    let f = card
+    f
+}
+
+fn turned(f: static fn(str from ()) -> Card) -> static fn(str) -> Card { f }
+
+fn apply(f: fn(str) -> Card, t: str) -> Card { f(t) }
+
+fn handed_on(f: fn(str from ()) -> Card, t: str) -> Card { apply(f, t) }
+
+fn a_closure(t: str) -> Card { apply(|x: str from ()| card(x), t) }
+
+fn a_named_closure(t: str) -> Card
+{
+    let f = |x: str from ()| card(x)
+    apply(f, t)
+}
+
+fn boxed() -> move fn(str) -> Card
+    needs Alloc
+{
+    move |x: str from ()| card(x)
+}
+
+trait Titled {
+    fn titled(self, title: str) -> Card
+}
+
+trait Made<T> {
+    fn make(self, title: T) -> Card
+}
+
+service Cards {
+    fn make(title: str) -> Card
+}
+
+struct Maker { n: u64 }
+
+impl Titled for Maker {
+    fn titled(self, title: str from ()) -> Card { card(title) }
+}
+
+impl Made<str> for Maker {
+    fn make(self, title: str from ()) -> Card { card(title) }
+}
+
+impl Cards for Maker {
+    fn make(self, title: str from ()) -> Card { card(title) }
+}
+
+fn main() {}

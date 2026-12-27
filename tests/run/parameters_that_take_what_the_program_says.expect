@@ -1,0 +1,28 @@
+a [] None 0
+b ["d", "e"] None 0
+second ["x", "y"] Some("z") 0
+more ["d", "e"] Some("last") 0
+moved
+4 0 first
+[5, 6] 8 2
+on [] None 0
+plain [] None 4
+closure [] Some("closure") 0
+said [] None 0
+generic [] None 0
+first second
+name [] None 0
+address [] None 0
+boxed [] None 0
+said [] None 0
+one [] None 0
+all [] None 0
+plain [] None 3
+trait [] None 7
+bound [] None 7
+6 point
+any [] None 9
+service [] None 1
+service [] None 2
+each [] None 0
+each [] None 1

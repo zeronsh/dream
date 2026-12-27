@@ -1,5 +1,5 @@
 use crate::beside::Given;
-use crate::check::{Access, Checker, Operand, Place, Reach, Run};
+use crate::check::{Access, Checker, Lasting, Operand, Place, Reach, Run};
 use crate::flow::{self, ALLOC, ANYWHERE, Builder, Viewed, CALLEE, Callback, DEEP, Flow, Flows, MAX_PARAMS, OWNED, PLACE, PRODUCED, PARAMETRIC, SERVICES, Sink, Sources, TOP, source};
 use crate::path::Path;
 use crate::place::{content_of, is_view};
@@ -371,6 +371,7 @@ impl<'a> Checker<'a> {
                 self.runs_within(op.val, op.ty, op.expr);
             }
         }
+        self.check_asked(callee, sig, first);
         self.check_given_to_handler(callee, first);
         self.check_arguments_beyond_the_last(first);
         if let Some(sig) = sig {
@@ -424,6 +425,28 @@ impl<'a> Checker<'a> {
         out
     }
 
+    fn origins_of(&self, callee: Callee, sig: Option<&FnSig>) -> Vec<Origin> {
+        let Callee::Value(f) = callee else { return sig.map_or(vec![], |s| s.from.to_vec()) };
+        let none = Generics::default();
+        let t = self.called_type(f);
+        match t.kind() {
+            TyKind::Closure(d, i, _) if d == self.def => self.b.closures[ClosureId(i)].from.clone(),
+            _ => flow::callback_type(t, self.sig.map_or(&none, |s| &s.generics)).map_or(vec![], |ft| ft.from.to_vec()),
+        }
+    }
+    fn check_asked(&mut self, callee: Callee, sig: Option<&FnSig>, first: usize) {
+        if !self.reach || self.lasts_forever || self.runs_while_compiling() {
+            return;
+        }
+        for o in self.origins_of(callee, sig).into_iter().filter(|o| o.is_asked()) {
+            let Some(op) = self.pending.get(first + o.into as usize).copied() else { continue };
+            let held = [OWNED, TOP, DEEP].map(|slot| self.slot(&op, slot, false, false)).into_iter().fold(Set::EMPTY, |all, s| self.union(all, s));
+            if let Some(t) = self.s.sets.get(held).first().copied() {
+                let of = named(callee);
+                self.report_too_short(t, Lasting::Param { of, index: o.into as usize, ty: op.ty }, op.expr);
+            }
+        }
+    }
     fn empty(&mut self, e: ExprId) {
         let ExprKind::Local(l) = self.b.exprs[e].kind else { return };
         let i = l.0 as usize;
@@ -1942,6 +1965,9 @@ impl<'a> Checker<'a> {
                         let own = self.s.tokens.id(Token::Param { local: q.local, slot: OWNED as u8 });
                         self.runs.last_mut().unwrap().homes_of_params.push((own, cell.val.home));
                     }
+                }
+                if self.is_written_text(q.local) {
+                    cell.val = Val::NONE;
                 }
                 self.runs.last_mut().unwrap().begun.push(cell.val);
                 self.runs.last_mut().unwrap().lent.push(lent);

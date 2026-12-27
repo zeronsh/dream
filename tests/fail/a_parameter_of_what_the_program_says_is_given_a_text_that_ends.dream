@@ -1,0 +1,108 @@
+struct Card { title: str from () }
+
+struct Page { text: str }
+
+fn card(title: str from ()) -> Card { Card { title } }
+
+fn all(names: [str] from (), rows: [u64] from () = [], note: str? from () = None) -> usize { names.len }
+
+fn made(n: u64) -> Card
+    needs Alloc
+{
+    let text = "a {n}"
+    card(text)
+}
+
+fn cut(n: u64) -> Card
+    needs Alloc
+{
+    card("a {n}".to_string()[1..])
+}
+
+fn lists(n: u64, t: str) -> usize
+{
+    let rows = [n, 2]
+    all(["a", t]) + all(["a"], [n, 1]) + all(["a"], rows) + all([], note: Some(t)) + all(["a"], [n; 3])
+}
+
+fn handed_on(title: str) -> Card { card(title) }
+
+fn of_a_page(p: Page) -> Card { card(p.text) }
+
+impl Page {
+    fn card(self) -> Card { card(self.text) }
+}
+
+fn changed(move title: str from (), other: str) -> Card
+{
+    let one = card(title)
+    title = other
+    card(title)
+}
+
+fn apply(f: fn(str) -> Card, t: str) -> Card { f(t) }
+
+fn any_text<A, B>(f: fn(A) -> B, a: A) -> B { f(a) }
+
+fn makes(f: fn(str) -> Card) -> Card
+    needs Alloc
+{
+    let text = "a {1 + 1}"
+    f(text)
+}
+
+fn as_a_callback(t: str) -> Card { apply(card, t) }
+
+fn as_a_generic_callback(t: str) -> Card { any_text(card, t) }
+
+fn for_a_made_text() -> Card
+    needs Alloc
+{
+    makes(|t| card(t))
+}
+
+fn for_each(l: [str]) -> Vec<Card>
+    needs Alloc
+{
+    l.iter().map(card).collect()
+}
+
+fn by_a_name(t: str) -> Card
+{
+    let f = card
+    f(t)
+}
+
+fn by_a_closure(t: str) -> Card
+{
+    let f = |x: str from ()| card(x)
+    f(t)
+}
+
+fn by_an_address(f: static fn(str from ()) -> Card, t: str) -> Card { f(t) }
+
+fn by_a_callback(f: fn(str from ()) -> Card, t: str) -> Card { f(t) }
+
+trait Titled {
+    fn titled(self, title: str from ()) -> Card
+}
+
+fn by_a_bound<T: Titled>(x: T, t: str) -> Card { x.titled(t) }
+
+fn by_any(x: any Titled, t: str) -> Card { x.titled(t) }
+
+impl Titled for Page {
+    fn titled(self, title: str) -> Card { card(title) }
+}
+
+service Cards {
+    fn make(title: str from ()) -> Card
+}
+
+fn by_a_service(t: str) -> Card
+    needs Cards
+{
+    Cards.make(t)
+}
+
+fn main() {}

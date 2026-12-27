@@ -312,6 +312,9 @@ impl<'a> Fcx<'a> {
     }
     pub fn well_formed(&mut self, t: Ty, span: Span) {
         let mut found = vec![];
+        if let Some((x, why)) = crate::owned::asks_in_vain(&self.cx.p, &self.generics.bounds, t) {
+            self.diags.push(crate::owned::cannot_ask(&self.cx.p, span, x, why));
+        }
         t.any(&mut |x| {
             if let TyKind::Adt(d, args) = x.kind()
                 && let Some(a) = self.cx.p.adts.get(&d)

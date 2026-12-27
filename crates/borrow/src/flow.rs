@@ -991,7 +991,7 @@ impl Builder<'_> {
             kept = Some(self.ambient(&h.needs, true, gives_run) & !ambient);
         }
         let hands_out = sig.needs.iter().any(|s| self.hands_out(*s));
-        let mut flow = Flow { hands_out, tells, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, places: 0, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs, from: from.iter().map(|o| if handler.is_some() && o.is_given_back() { Origin { from: o.from | 1, ..*o } } else { *o }).collect() }, &sig.generics) };
+        let mut flow = Flow { hands_out, tells, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, places: 0, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs, from: from.iter().filter(|o| !o.is_asked()).map(|o| if handler.is_some() && o.is_given_back() { Origin { from: o.from | 1, ..*o } } else { *o }).collect() }, &sig.generics) };
         if let Some(kept) = kept {
             let mut owns = |t: Ty| self.props.of(self.p, t) & props::O != 0;
             let into = |s: &mut Sink| s[OWNED] |= kept & REGIONS;
@@ -1031,7 +1031,7 @@ impl Builder<'_> {
         let gives_run = self.any_holds_run([ft.ret].into_iter().chain(ft.fails.iter().copied()).chain(changed), generics);
         let ambient = self.ambient(ft.needs, true, gives_run);
         let hands_out = ft.needs.iter().any(|s| self.hands_out(*s));
-        let flow = self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient, in_callback: true, places: places_shown(ft), handler: None, allocates: false, keeps: false, services: ft.needs, from: ft.from.to_vec() }, generics);
+        let flow = self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient, in_callback: true, places: places_shown(ft), handler: None, allocates: false, keeps: false, services: ft.needs, from: ft.from.iter().copied().filter(|o| !o.is_asked()).collect() }, generics);
         let mut params = flow.params;
         for (i, sink) in params.iter_mut().enumerate() {
             let shows_captured = match Origin::of(ft.from, i as u32) {

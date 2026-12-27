@@ -88,11 +88,27 @@ impl Origin {
     pub fn is_given_back(self) -> bool {
         self.into >= Origin::ERROR
     }
+    pub fn is_filled(self) -> bool {
+        !self.is_given_back() && self.from != 0
+    }
+    pub fn is_asked(self) -> bool {
+        !self.is_given_back() && self.from == 0
+    }
+    pub fn asks(from: &[Origin], param: usize) -> bool {
+        from.iter().any(|o| o.is_asked() && o.into as usize == param)
+    }
+    pub fn asks_no_more(from: &[Origin], than: &[Origin]) -> bool {
+        from.iter().all(|o| !o.is_asked() || than.contains(o))
+    }
+    pub fn fits(from: &[Origin], wanted: &[Origin]) -> bool {
+        let same = |a: &[Origin], b: &[Origin]| a.iter().all(|o| o.is_asked() || b.contains(o));
+        Origin::asks_no_more(from, wanted) && same(from, wanted) && same(wanted, from)
+    }
     pub fn covers(told: &[Origin], done: &[Origin], params: usize) -> bool {
         let all = (1u32 << params.min(Origin::MOST)) - 1;
         let result = Origin::of(done, Origin::RESULT).unwrap_or(all);
         let is_told = |into: u32, from: u32| Origin::of(told, into).map_or(into == Origin::RESULT, |t| from & !t == 0);
-        is_told(Origin::RESULT, result) && done.iter().all(|o| is_told(o.into, o.from))
+        Origin::asks_no_more(done, told) && is_told(Origin::RESULT, result) && done.iter().all(|o| is_told(o.into, o.from))
     }
     pub fn of(from: &[Origin], into: u32) -> Option<u32> {
         from.iter().find(|c| c.into == into).map(|c| c.from)

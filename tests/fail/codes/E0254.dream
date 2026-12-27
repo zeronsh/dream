@@ -14,4 +14,8 @@ fn later(text: str) -> move fn() -> usize from text
 
 fn main() {}
 
+struct Page { text: str }
+
 struct Card { title: str from text }
+
+fn card(count: u64 from (), pages: [Page] from (), title: str from count) {}

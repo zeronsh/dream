@@ -1,15 +1,16 @@
-use crate::cx::did_you_mean;
+use crate::cx::{Cx, did_you_mean};
 use dream_ast::{self as ast, Ast, Ident};
 use dream_base::similar::Closest;
 use dream_base::written::base_name;
 use dream_base::{Diag, List, Span, Symbol, sym};
-use dream_thir::{DefKind, ImplOf, Mode, Origin, Ty, TyKind};
+use dream_thir::{Bound, DefKind, FnKind, ImplOf, Mode, Origin, Ty, TyKind};
 use dream_thir::{DefId, Program};
 
 pub(crate) struct Stated {
     pub into: u32,
     pub name: Symbol,
     pub is_open: bool,
+    pub is_text: bool,
     pub may_hold_places: bool,
     pub from: List<Ident>,
 }
@@ -21,18 +22,45 @@ pub(crate) fn may_store(mode: Mode, t: Ty) -> bool {
     }
 }
 
-pub(crate) fn may_hold_places(t: Ty) -> bool {
+fn is_text(cx: &Cx, env: &[Bound], t: Ty) -> bool {
+    match t.kind() {
+        TyKind::Str => true,
+        TyKind::Slice(x) => !is_stored_in(cx, env, x),
+        TyKind::Adt(d, &[x]) if d == cx.lang.option => is_text(cx, env, x),
+        _ => false,
+    }
+}
+fn is_stored_in(cx: &Cx, env: &[Bound], t: Ty) -> bool {
+    match t.kind() {
+        TyKind::Slice(x) | TyKind::Array(x, _) => is_stored_in(cx, env, x),
+        TyKind::Tuple(ts) => ts.iter().any(|t| is_stored_in(cx, env, *t)),
+        TyKind::Adt(d, args) => cx.p.defs[d].sealed && ![cx.lang.vec, cx.lang.string].contains(&d) || args.iter().any(|t| is_stored_in(cx, env, *t)),
+        TyKind::Fn(f) => f.kind != FnKind::Address,
+        TyKind::Param(..) => !env.iter().any(|b| b.ty == t && crate::owned::asks(&cx.p, b.trait_.def)),
+        TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::MutRef(_) | TyKind::View(_) | TyKind::Ptr(_) | TyKind::Service(..) | TyKind::Any(_) | TyKind::Assoc { .. } | TyKind::Infer(_) => true,
+        _ => false,
+    }
+}
+pub(crate) fn stated(cx: &Cx, env: &[Bound], into: u32, name: Symbol, (mode, t): (Mode, Ty), from: List<Ident>) -> Stated {
+    Stated { into, name, is_open: may_store(mode, t), is_text: mode != Mode::Mut && is_text(cx, env, t), may_hold_places: may_hold_places(t), from }
+}
+fn may_hold_places(t: Ty) -> bool {
     t.any(&mut |t| matches!(t.kind(), TyKind::MutRef(_) | TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Any(_)))
 }
 
 pub(crate) fn clauses(a: &Ast, params: &[Stated], [result, error]: [List<Ident>; 2], of_service: bool, may_name_alloc: bool, diags: &mut Vec<Diag>) -> Vec<Origin> {
-    let [result, error] = [(Origin::RESULT, result), (Origin::ERROR, error)].map(|(into, from)| Stated { into, name: sym::EMPTY, is_open: true, may_hold_places: false, from });
+    let [result, error] = [(Origin::RESULT, result), (Origin::ERROR, error)].map(|(into, from)| Stated { into, name: sym::EMPTY, is_open: true, is_text: false, may_hold_places: false, from });
     let stated = params.iter().chain([&result, &error]).filter(|s| !s.from.is_empty());
     let mut out = vec![];
     for s in stated {
         let names = &a.idents[s.from];
+        if s.is_text && names[0].sym == sym::EMPTY {
+            out.push(Origin { into: s.into, from: 0 });
+            continue;
+        }
         if !s.is_open {
             let d = Diag::error("E0254", names[0].span.to(names[names.len() - 1].span), format!("`{}` is not a `mut` parameter, so nothing can be stored in it", s.name));
+            let d = if s.name != sym::EMPTY && names[0].sym != sym::EMPTY && s.is_text { d.note(format!("`from ()` after its type says that `{}` takes only what is written in the program", s.name)) } else { d };
             diags.push(d.note("`from` tells where the views come from that the result, a `mut` parameter or something shared such as a `Channel` holds"));
             continue;
         }

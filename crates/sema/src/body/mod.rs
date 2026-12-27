@@ -735,6 +735,7 @@ impl<'a> Fcx<'a> {
         }
         let lang = &self.cx.lang;
         match (w.kind(), g.kind()) {
+            (TyKind::Fn(a), TyKind::Fn(b)) if !Origin::asks_no_more(b.from, a.from) => d = d.note("whoever calls it by the type that is wanted here may give any text: write `from ()` there too"),
             (TyKind::Bool, _) => {
                 let src = self.cx.sm.text(span);
                 let short = if src.len() < 30 && !src.contains('\n') { src } else { "value" };

@@ -685,7 +685,7 @@ impl Cx<'_> {
             diags.push(Diag::error("E0212", a.tys[f.ret].span, "a borrowed callback cannot be returned").note("write `move fn(..)` for an owned callback"));
             ret = Ty::ERROR;
         }
-        let stated: Vec<Stated> = a.params[f.params].iter().zip(&params).zip(0..).map(|((p, q), into)| Stated { into, name: p.name.sym, is_open: crate::from::may_store(q.mode, q.ty), may_hold_places: crate::from::may_hold_places(q.ty), from: p.from }).collect();
+        let stated: Vec<Stated> = a.params[f.params].iter().zip(&params).zip(0..).map(|((p, q), into)| crate::from::stated(self, &g.bounds, into, p.name.sym, (q.mode, q.ty), p.from)).collect();
         let from = crate::from::clauses(a, &stated, [f.from, f.fails_from], self.p.defs[self.p.defs[d].parent].kind == DefKind::Service, needs.contains(&alloc), diags);
         let mut sig = FnSig {
             generics: g,
@@ -1167,7 +1167,7 @@ impl Cx<'_> {
     }
 
     fn inherit_clauses(&mut self) {
-        let silent = |s: &FnSig, c: &Origin| Origin::of(&s.from, c.into).is_none();
+        let silent = |s: &FnSig, c: &Origin| !c.is_asked() && Origin::of(&s.from, c.into).is_none();
         let mut more = vec![];
         for (d, i) in self.p.impls.iter_from(self.old.impls).filter(|(_, i)| i.of != ImplOf::Inherent) {
             for m in i.methods.values() {
@@ -1316,13 +1316,26 @@ impl Cx<'_> {
         found.extend(self.judge(self.p.consts.entries_from(self.old.consts), |(d, t), diags| self.bounds_hold(*t, (*d, self.container(*d).0.unwrap_or(&EMPTY)), def_span(self, *d), diags)));
     }
     pub fn check_signature_bounds(&self, d: DefId, s: &FnSig, diags: &mut Vec<Diag>) {
+        for (i, q) in s.params.iter().enumerate().filter(|(i, q)| Origin::asks(&s.from, *i) && !q.ty.has(flags::ERROR)) {
+            if let Some(why) = crate::owned::never_written(&self.p, &s.generics.bounds, q.ty) {
+                diags.push(crate::owned::cannot_ask(&self.p, param_span(self, d, i), q.ty, why));
+            }
+        }
+        let bounds = s.generics.params.iter().filter_map(|g| if let GenericKind::Implicit(t) = g.kind { Some(t) } else { None });
+        bounds.for_each(|t| self.origins_hold(t, &s.generics.bounds, def_span(self, d), diags));
         let known = self.container(d).1;
         for t in s.params.iter().map(|p| p.ty).chain([s.ret]).filter(|t| Some(*t) != known) {
             self.bounds_hold(t, (d, &s.generics), def_span(self, d), diags);
         }
     }
+    fn origins_hold(&self, t: Ty, env: &[Bound], span: Span, diags: &mut Vec<Diag>) {
+        if let Some((x, why)) = crate::owned::asks_in_vain(&self.p, env, t) {
+            diags.push(crate::owned::cannot_ask(&self.p, span, x, why));
+        }
+    }
     fn bounds_hold(&self, t: Ty, (owner, generics): (DefId, &Generics), span: Span, diags: &mut Vec<Diag>) {
         let env = &generics.bounds;
+        self.origins_hold(t, env, span, diags);
         t.any(&mut |x| {
             let TyKind::Adt(d, args) = x.kind() else { return false };
             let bounds = self.p.adts.get(&d).map_or(&[][..], |a| &a.generics.bounds);
@@ -1546,8 +1559,19 @@ impl Cx<'_> {
             _ if norm(h.ret) != sub(w.ret) => return fail(diags, format!("`{name}` must return `{}`, found `{}`", self.show(sub(w.ret)), self.show(h.ret))),
             _ => {}
         }
+        let stated: Vec<Origin> = w.from.iter().map(|c| if is_service { crate::from::of_handler(c) } else { *c }).collect();
+        if let Some(c) = h.from.iter().find(|c| c.is_asked() && !stated.contains(c)) {
+            let p = &h.params[c.into as usize].name;
+            fail(diags, format!("`{p}` of `{name}` says `from ()`, which its declaration does not"));
+            let d = diags.pop().unwrap();
+            return diags.push(d.note(if self.p.is_std(want) {
+                format!("callers know only the declaration, which belongs to `std`, and may give any text: leave the `from ()` out and keep a copy of `{p}` (`String` with `.to_string()`, `Vec` with `.to_vec()`)")
+            } else {
+                format!("callers know only the declaration and may give any text: write `from ()` there too, or leave it out here and keep a copy of `{p}` (`String` with `.to_string()`, `Vec` with `.to_vec()`)")
+            }));
+        }
         for c in &h.from {
-            let known = w.from.iter().map(|c| if is_service { crate::from::of_handler(c) } else { *c }).find(|x| x.into == c.into).map(|x| x.from);
+            let known = Origin::of(&stated, c.into);
             let names = |set: u32| h.params.iter().take(Origin::MOST).enumerate().filter(|(i, _)| set >> i & 1 != 0).map(|(_, p)| format!("`{}`", p.name)).chain((set & Origin::ALLOC != 0).then(|| "`Alloc`".into())).collect::<Vec<_>>().join(" and ");
             let more = c.from & !known.unwrap_or(if c.is_given_back() { !0 } else { 0 });
             if more != 0 {

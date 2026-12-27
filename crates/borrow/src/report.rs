@@ -1,4 +1,4 @@
-use crate::check::{Checker, Operand, Place};
+use crate::check::{Checker, Lasting, Operand, Place};
 use crate::flow::{self, Flows};
 use crate::path::{Path, Step};
 use crate::props;
@@ -405,7 +405,30 @@ impl<'a> Checker<'a> {
         }
         self.report(d.note("a type with a pointer in it owns its memory or shares that of the region: nothing would stop its user from keeping it longer than the loan").note("keep a view (`view T`, `[T]`) instead of the pointer, or take the memory from `Alloc`"));
     }
-    pub fn report_too_short(&mut self, t: u32, field: owned::Field, value: ExprId) {
+    fn asked_by(&self, of: DefId, index: usize) -> (String, Option<String>) {
+        let sig = if of.is_some() { self.p.fns.get(&of) } else { None };
+        match sig.and_then(|s| s.params.get(index)) {
+            Some(q) => (format!("parameter `{}` of `{}`", q.name, self.p.defs[of].name), Some(q.name.to_string())),
+            None => (format!("parameter {} of this function", index + 1), None),
+        }
+    }
+    fn can_ask_too(&self, t: u32) -> Option<String> {
+        let Token::Param { local, .. } = self.s.tokens.all[t as usize] else { return None };
+        let q = &self.b.locals[local];
+        let is_plain = matches!(q.kind, LocalKind::Param(Mode::Read | Mode::Move)) && !self.is_written_text(local) && owned::never_written(self.p, self.p.bounds_of(self.def), q.ty).is_none();
+        let declared = self.p.impls.get(&self.p.defs[self.def].parent).filter(|_| self.runs.is_empty()).and_then(|i| match i.of {
+            ImplOf::Trait(t) => Some(t.def),
+            ImplOf::Service(s, _) => Some(s),
+            ImplOf::Inherent => None,
+        });
+        let there = match declared {
+            Some(d) if self.p.is_std(d) => return None,
+            Some(d) => format!(", here and in `{}`", self.p.defs[d].name),
+            None => String::new(),
+        };
+        is_plain.then(|| format!("`{}: {} from ()`{there}", q.name, self.p.ty_str(q.ty)))
+    }
+    pub fn report_too_short(&mut self, t: u32, into: Lasting, value: ExprId) {
         let (from, at) = match self.s.tokens.all[t as usize] {
             Token::Loan { root, path, site, .. } => (format!("`{}`", self.path_text(root, path)), site),
             Token::Param { local, .. } => (format!("`{}`", self.root_text(local.0)), Span::NONE),
@@ -413,17 +436,35 @@ impl<'a> Checker<'a> {
             Token::Caller { alloc: false } => ("something of the caller".into(), Span::NONE),
         };
         let span = self.span(value);
-        let mut d = Diag::error("E0505", span, format!("{} holds only what is written in the program, and this may look at {from}", owned::field_text(self.p, field)));
+        let given_on = matches!(self.s.tokens.all[t as usize], Token::Param { local, .. } if self.b.locals[local].name == sym::EMPTY);
+        let from = if given_on { "what the callback is given".into() } else { from };
+        let (what, name) = match into {
+            Lasting::Field(f) => (format!("{} holds", owned::field_text(self.p, f)), None),
+            Lasting::Param { of, index, .. } => {
+                let (what, name) = self.asked_by(of, index);
+                (format!("{what} takes"), name)
+            }
+        };
+        let mut d = Diag::error("E0505", span, format!("{what} only what is written in the program, and this may look at {from}"));
         if !at.is_none() && at != span {
             d = d.label(at, "borrowed here");
         }
-        d = d.label(field.span, "declared `from ()` here");
+        d = match into {
+            Lasting::Field(f) => d.label(f.span, "declared `from ()` here"),
+            Lasting::Param { of, .. } if of.is_some() => d.label(self.p.defs[of].span, format!("declared with `{}: .. from ()` here", name.as_deref().unwrap_or("_"))),
+            Lasting::Param { .. } => d,
+        };
         let option = self.p.lang.items.get(&sym::OPTION);
-        let mut inner = self.field_of(field.holder, field.variant, field.index).map_or(Ty::ERROR, |f| f.ty);
+        let mut inner = match into {
+            Lasting::Field(f) => self.field_of(f.holder, f.variant, f.index).map_or(Ty::ERROR, |f| f.ty),
+            Lasting::Param { ty, .. } => ty,
+        };
+        let mut depth = 0;
         while let TyKind::Adt(d, &[x]) = inner.kind()
             && option == Some(&d)
         {
             inner = x;
+            depth += 1;
         }
         let owner = match inner.kind() {
             TyKind::Slice(x) if owned::is_owned(self.p, x) => Some((format!("Vec<{}>", self.p.ty_str(x)), "a copy (`.to_vec()`)")),
@@ -431,6 +472,7 @@ impl<'a> Checker<'a> {
             TyKind::Str => Some(("String".into(), "a copy (`.to_string()`)")),
             _ => None,
         };
+        let owner = owner.map(|(name, copy)| ((0..depth).fold(name, |all, _| format!("Option<{all}>")), copy));
         let list = if self.is_a_list(value) { span } else { at };
         let is_list = |x: &Expr| x.span == list && matches!(x.kind, ExprKind::Array(_) | ExprKind::Repeat(..));
         let asks = |c: Callee| match c {
@@ -446,7 +488,15 @@ impl<'a> Checker<'a> {
         if self.b.exprs.iter().any(is_list) && is_known_early() {
             d = d.note("this list is made when the program runs; `comptime` before it makes it while compiling").insert_before(list, "comptime ");
         } else if let Some((owner, copy)) = owner {
-            d = d.note(format!("a field that takes texts made by the running program owns them: declare it `{owner}` and fill it with {copy}"));
+            d = d.note(match into {
+                Lasting::Field(_) => format!("a field that takes texts made by the running program owns them: declare it `{owner}` and fill it with {copy}"),
+                Lasting::Param { .. } => format!("a function that keeps texts made by the running program owns them: declare the parameter `move {}: {owner}` and give it {copy}", name.as_deref().unwrap_or("..")),
+            });
+        }
+        if given_on {
+            d = d.note("or say it in the type of the callback too: `fn(.. from ())`");
+        } else if let Some(shown) = self.can_ask_too(t) {
+            d = d.note(format!("or let each caller give one that is written in the program: {shown}"));
         }
         self.report(d);
     }
