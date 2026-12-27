@@ -43,7 +43,7 @@ use dream_thir::*;
 use exec::{Exec, model_of};
 use std::collections::BTreeMap;
 use shared::{Several, Summary};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use memory::Asked;
 use ops::{Frame, Ops};
 pub use on_demand::OnDemand;
@@ -220,9 +220,8 @@ impl<'p> Prover<'p> {
         }
         out
     }
-    fn prove_along(&mut self, def: DefId, trails: &Trails, key: Option<Hash128>) -> (Proof, Option<Unguarded>) {
+    fn prove_along(&mut self, def: DefId, (trails, known): (&Trails, Trail), key: Option<Hash128>) -> (Proof, Option<Unguarded>) {
         let p = self.ops.sh.p;
-        let known = trails.of(p, def);
         self.engine.recall.is_on = true;
         self.engine.recall.worth = trails.worth;
         self.engine.recall.keeps_all = trails.checks;
@@ -659,28 +658,31 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
     let work: Vec<DefId> = defs.iter().zip(owed).filter(|(_, owed)| *owed).map(|(d, _)| *d).collect();
     let cache = cache.filter(|_| !options.check_proofs && !work.is_empty());
     let mark = 1 << options.optimize as u8;
-    let keys_of = |some: &[usize]| separately(|| keys::keys(several, &some.iter().map(|i| work[*i]).collect::<Vec<_>>(), options.optimize as u64)).0;
-    let guarded: Vec<usize> = match trails {
-        _ if cache.is_some() => (0..work.len()).collect(),
-        Some(t) => par_map(work.len(), 64, |i| t.of(p, work[i]).has_course_for(mark)).into_iter().enumerate().filter(|g| g.1).map(|g| g.0).collect(),
-        None => vec![],
+    let keys_of = |some: &[usize]| separately(|| keys::keys(several, &some.iter().map(|i| work[*i]).collect::<Vec<_>>(), options.optimize as u64, trails.is_some())).0;
+    let known_trails: Vec<Trail> = match trails {
+        Some(t) if cache.is_none() => par_map(work.len(), 64, |i| t.of(p, work[i])),
+        _ => vec![],
     };
-    let (found, mut closures) = if guarded.is_empty() { Default::default() } else { keys_of(&guarded) };
-    let mut keys: Vec<Option<keys::Key>> = work.iter().map(|_| None).collect();
-    guarded.iter().zip(found).for_each(|(i, key)| keys[*i] = Some(key));
-    if cache.is_none() {
-        closures = Default::default();
-    }
+    let guarded: Vec<usize> = (0..work.len()).filter(|i| cache.is_some() || known_trails.get(*i).is_some_and(|t| t.has_course_for(mark))).collect();
+    let is_led = |i: usize| cache.is_none() && guarded.binary_search(&i).is_ok();
+    let (keys, closures) = if cache.is_some() { keys_of(&guarded) } else { Default::default() };
+    let of_courses: OnceLock<Vec<keys::Key>> = OnceLock::new();
+    let find_courses = || of_courses.get_or_init(|| keys_of(&guarded).0);
+    let key_of = |i: usize| match cache {
+        Some(_) => keys.get(i),
+        None => guarded.binary_search(&i).ok().map(|at| &find_courses()[at]),
+    };
     let sizes: Vec<usize> = work.iter().map(|d| expected_work(p, *d)).collect();
-    let mut of_world: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
-    work.iter().enumerate().for_each(|(i, d)| of_world.entry(several.number_of(*d)).or_default().push(i));
-    let grouped = |(w, all): (u32, Vec<usize>)| large_first(&all.iter().map(|i| sizes[*i]).collect::<Vec<_>>()).into_iter().map(move |g| (w, g.into_iter().map(|i| all[i]).collect::<Vec<_>>())).collect::<Vec<_>>();
+    let mut of_world: BTreeMap<(u32, bool), Vec<usize>> = BTreeMap::new();
+    work.iter().enumerate().for_each(|(i, d)| of_world.entry((several.number_of(*d), is_led(i))).or_default().push(i));
+    let grouped = |((w, _), all): ((u32, bool), Vec<usize>)| large_first(&all.iter().map(|i| sizes[*i]).collect::<Vec<_>>()).into_iter().map(move |g| (w, g.into_iter().map(|i| all[i]).collect::<Vec<_>>())).collect::<Vec<_>>();
     let mut groups: Vec<(u32, Vec<usize>)> = of_world.into_iter().flat_map(grouped).collect();
-    groups.sort_by_key(|g| std::cmp::Reverse(g.1.iter().map(|i| sizes[*i]).sum::<usize>()));
+    groups.sort_by_key(|g| (is_led(g.1[0]), std::cmp::Reverse(g.1.iter().map(|i| sizes[*i]).sum::<usize>())));
     let later: Mutex<Vec<(usize, Unguarded)>> = Mutex::default();
     let search = |prover: &mut Prover<'p>, i: usize| match trails {
         Some(t) => {
-            let (proof, unguarded) = prover.prove_along(work[i], t, keys[i].as_ref().map(|k| k.hash));
+            let trail = known_trails.get(i).cloned().unwrap_or_else(|| t.of(p, work[i]));
+            let (proof, unguarded) = prover.prove_along(work[i], (t, trail), key_of(i).map(|k| k.of_course));
             later.lock().unwrap().extend(unguarded.map(|u| (i, u)));
             proof
         }
@@ -692,7 +694,7 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
         if of_worlds.get(several.number_of(d) as usize).is_some_and(|m| m.lead_to_what_is_left_out(d)) {
             return (Proof { facts: vec![0; p.body(d).map_or(0, |b| b.exprs.len())], ..Proof::default() }, None);
         }
-        let (Some(cache), Some(key)) = (cache, &keys[i]) else { return (search(prover, i), None) };
+        let (Some(cache), Some(key)) = (cache, keys.get(i)) else { return (search(prover, i), None) };
         if let Some(proof) = cache.get(key.hash).and_then(|data| Proof::decode(&data, &key.mentions, p.body(d)?.exprs.len())) {
             if let (Some(t), Some((effort, trail))) = (trails, proof.trail.split_first_chunk::<16>())
                 && let Some(trail) = Trail::decode(trail)
@@ -710,7 +712,12 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
         (proof, None)
     };
     let takes_long = work.len() >= GROUP || groups.first().is_some_and(|g| g.1.iter().map(|i| sizes[*i]).sum::<usize>() >= LARGE);
+    let has_courses = cache.is_none() && !guarded.is_empty();
     let each_group = |g: usize| {
+        let Some(g) = g.checked_sub(has_courses as usize) else {
+            find_courses();
+            return vec![];
+        };
         let mut prover = Prover::new(several.numbered(groups[g].0), options);
         let one = |&i: &usize| {
             let ((proof, closure), reads) = separately(|| known(&mut prover, i));
@@ -718,7 +725,7 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
         };
         groups[g].1.iter().map(one).collect::<Vec<_>>()
     };
-    let results = if takes_long { par_map_large(groups.len(), each_group) } else { par_map(groups.len(), 1, each_group) };
+    let results = if takes_long { par_map_large(groups.len() + has_courses as usize, each_group) } else { par_map(groups.len() + has_courses as usize, 1, each_group) };
     let mut results: Vec<_> = results.into_iter().flatten().collect();
     results.sort_unstable_by_key(|r| r.0);
     let mut later = later.into_inner().unwrap();
@@ -727,7 +734,7 @@ pub fn prove_each<'p>(several: &'p Several<'p>, defs: &[DefId], options: Options
         let is_worth_it = later.iter().map(|(_, u)| u.effort.searched + u.effort.wasted).sum::<u64>() >= t.worth_a_change;
         let keys = if is_worth_it { keys_of(&later.iter().map(|l| l.0).collect::<Vec<_>>()).0 } else { vec![] };
         for (at, (_, mut u)) in later.into_iter().enumerate() {
-            u.trail.guard_with(keys.get(at).map(|k| t.guard(k.hash)));
+            u.trail.guard_with(keys.get(at).map(|k| t.guard(k.of_course)));
             t.found(p, u.def, &u.known, (&u.trail, u.effort), mark);
         }
     }

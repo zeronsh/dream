@@ -523,7 +523,7 @@ fn key_speed() {
         let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.is_some() && (optimize || !sh.is_std(b.0))).map(|b| b.0).collect();
         let exprs: usize = work.iter().map(|d| p.body(*d).unwrap().exprs.len()).sum();
         let start = std::time::Instant::now();
-        crate::keys::keys(&crate::shared::Several::around(&sh), &work, 0);
+        crate::keys::keys(&crate::shared::Several::around(&sh), &work, 0, true);
         let keys = start.elapsed();
         drop(sh);
         let start = std::time::Instant::now();

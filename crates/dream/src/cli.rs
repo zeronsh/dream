@@ -321,7 +321,8 @@ const FILES: &str = "files that a build writes; all but `.dream` belong into ver
   dream.assume      what is believed without a proof (`--accept-assume`)
   dream.proofs      how the proofs were found that took long to find, one line for each function: whoever builds the
                     program next, on whatever machine, checks them instead of looking for them again; it is written
-                    next to a `dream.toml` or `dream.assume` when that saves about a second, nothing in it is believed,
+                    next to a `dream.toml` or `dream.assume` when that saves about a second, for a package
+                    already when it saves a sixtieth, as each program that uses it saves it; nothing in it is believed,
                     and without it a build is only slower
   .dream            what was built before, only for this machine
 ";

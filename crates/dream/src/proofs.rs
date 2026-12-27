@@ -11,6 +11,8 @@ const OF_STD: &str = include_str!("../../../std/dream.proofs");
 const MARKS_OF_A_PROJECT: [&str; 3] = ["dream.toml", "dream.assume", FILE];
 
 const NAMED_AT_MOST: usize = 8;
+const WORTH_KEEPING_FOR_USERS: u64 = 5_000;
+const WORTH_A_CHANGE_FOR_USERS: u64 = 1 << 18;
 
 #[derive(Default)]
 pub struct Trailed {
@@ -60,6 +62,9 @@ impl Trailed {
             return Trailed::default();
         }
         let mut out = Trailed { is_std: project.std.as_ref() == Some(&project.modules_root), ..Trailed::default() };
+        if !sources.packages.name.is_empty() {
+            (out.trails.worth, out.trails.worth_a_change) = (WORTH_KEEPING_FOR_USERS, WORTH_A_CHANGE_FOR_USERS);
+        }
         if o.check_proofs {
             (out.trails.checks, out.trails.worth_a_change) = (true, 0);
         }

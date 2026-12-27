@@ -51,6 +51,7 @@ fn place_of((d, view): Node) -> usize {
 
 pub struct Key {
     pub hash: Hash128,
+    pub of_course: Hash128,
     pub mentions: Vec<DefId>,
     pub node: Node,
 }
@@ -250,6 +251,26 @@ fn compared_type(sh: &Shared, im: DefId) -> Option<DefId> {
         _ => None,
     }
 }
+fn belongs_to(sh: &Shared, i: &Impl) -> Option<DefId> {
+    let own = |t: Ty| match t.kind() {
+        TyKind::Adt(d, _) if !is_fixed(sh, d) => Some(d),
+        _ => None,
+    };
+    let within = |t: Ty| {
+        let mut found = None;
+        t.any(&mut |t| {
+            found = own(t);
+            found.is_some()
+        });
+        found
+    };
+    let (def, args) = match i.of {
+        ImplOf::Trait(t) => (Some(t.def), Some(t.args)),
+        ImplOf::Service(d, args) => (Some(d), Some(args)),
+        ImplOf::Inherent => (None, None),
+    };
+    own(i.ty).or(def.filter(|d| !is_fixed(sh, *d))).or_else(|| within(i.ty)).or_else(|| args?.iter().find_map(|t| within(*t)))
+}
 fn view(sh: &Shared, def: DefId, from: View, is_claimed: impl Fn() -> bool) -> View {
     if def == OF_USERS_FOR_STD || is_fixed(sh, def) {
         return View::Contract;
@@ -284,6 +305,7 @@ struct Within<'a, 'p> {
     met: Vec<u32>,
     nodes: Vec<(Node, u32)>,
     to: Vec<Vec<u32>>,
+    named: Vec<u32>,
 }
 impl Within<'_, '_> {
     fn number(&mut self, n: Node, later: &mut Vec<u32>) -> u32 {
@@ -295,9 +317,19 @@ impl Within<'_, '_> {
         }
         *known - 1
     }
+    fn whatever_others_implement(&self, belonging: &FxHashMap<DefId, Vec<DefId>>) -> Vec<Vec<u32>> {
+        let tells = |d: DefId| d != OF_USERS_FOR_STD && self.sh.p.defs[d].kind != DefKind::Module;
+        let to = |i: usize| {
+            let (def, from) = self.nodes[i].0;
+            let named = self.to[i][..self.named[i] as usize].iter().copied().filter(|m| tells(self.nodes[*m as usize].0.0));
+            let own = belonging.get(&def).into_iter().flatten().filter_map(|d| self.met[place_of((*d, view(self.sh, *d, from, || true)))].checked_sub(1));
+            named.chain(own).collect()
+        };
+        par_map(self.nodes.len(), 64, to)
+    }
 }
 
-fn close(sh: &Shared, paths: &[Hash128], own: &[(Node, Own, Reads)], nodes: &[(Node, u32)], to: &[Vec<u32>]) -> Vec<Hash128> {
+fn close(sh: &Shared, paths: &[Hash128], own: &[(Node, Own, Reads)], nodes: &[(Node, u32)], to: &[Vec<u32>], with_all_implementations: bool) -> Vec<Hash128> {
     struct Alone {
         hash: Hash128,
         met: Vec<Hash128>,
@@ -305,7 +337,7 @@ fn close(sh: &Shared, paths: &[Hash128], own: &[(Node, Own, Reads)], nodes: &[(N
     let alone: Vec<Alone> = par_map(nodes.len(), 64, |i| {
         let (n, at) = nodes[i];
         let Own { hash, impls, .. } = &own[at as usize].1;
-        let met = impls.iter().filter(|i| sh.meets(**i)).map(|i| StableHasher::default().hash(*hash).hash(paths[i.0 as usize]).u32(crate::law::lawful_if_compared(sh, *i) as u32).finish()).collect();
+        let met = impls.iter().filter(|i| with_all_implementations && sh.meets(**i)).map(|i| StableHasher::default().hash(*hash).hash(paths[i.0 as usize]).u32(crate::law::lawful_if_compared(sh, *i) as u32).finish()).collect();
         if !sh.p.fns.contains_key(&n.0) || is_fixed(sh, n.0) {
             return Alone { hash: *hash, met };
         }
@@ -443,7 +475,7 @@ impl<'a, 'p> Mentions<'a, 'p> {
     }
 }
 
-pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64) -> (Vec<Key>, Closures) {
+pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64, lead_courses: bool) -> (Vec<Key>, Closures) {
     let (wide, p) = (several.wide, several.wide.p);
     let k = Keys { sh: wide, paths: wide.settled().map_or_else(|| Cow::Owned(paths(p)), |s| Cow::Borrowed(&s.paths[..])), types: Slots::new(Ty::known()) };
     let roots: Vec<Node> = par_map(work.len(), 16, |i| root(several.of(work[i]), work[i]));
@@ -457,7 +489,7 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64) ->
     let starts: Vec<(u32, u32)> = roots.iter().zip(work).map(|(n, d)| {
         let number = several.number_of(*d);
         let w = *numbers.entry(number).or_insert_with(|| {
-            worlds.push(Within { sh: several.numbered(number), met: vec![0; (p.defs.len() + 1) * 4], nodes: vec![], to: vec![] });
+            worlds.push(Within { sh: several.numbered(number), met: vec![0; (p.defs.len() + 1) * 4], nodes: vec![], to: vec![], named: vec![] });
             worlds.len() as u32 - 1
         });
         let start = worlds[w as usize].number(*n, &mut later);
@@ -500,6 +532,8 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64) ->
             }).collect();
             world.to.resize_with(world.nodes.len(), Vec::new);
             world.to[i as usize] = to;
+            world.named.resize(world.nodes.len(), 0);
+            world.named[i as usize] = found.own[world.nodes[i as usize].1 as usize].1.mentions.len() as u32;
             wave.extend(later.drain(..).map(|i| (w, i)));
         }
     }
@@ -507,8 +541,13 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64) ->
     let homes: Vec<Option<u32>> = impls.iter().map(|i| p.home_of(i.0)).collect();
     let mut groups: FxHashMap<(u32, Option<u32>), Vec<usize>> = FxHashMap::default();
     starts.iter().zip(work).enumerate().for_each(|(i, ((w, _), d))| groups.entry((*w, p.home_of(*d))).or_default().push(i));
-    let closed = par_map(worlds.len(), 1, |w| close(worlds[w].sh, &k.paths, &found.own, &worlds[w].nodes, &worlds[w].to));
-    let mut hashes = vec![Hash128::default(); roots.len()];
+    let closed = par_map(worlds.len(), 1, |w| close(worlds[w].sh, &k.paths, &found.own, &worlds[w].nodes, &worlds[w].to, true));
+    let mut belonging: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+    if lead_courses {
+        p.impls.iter().filter(|i| !is_fixed(wide, *i.0)).filter_map(|i| Some((belongs_to(wide, i.1)?, *i.0))).for_each(|(to, i)| belonging.entry(to).or_default().push(i));
+    }
+    let for_courses: Vec<Vec<Hash128>> = par_map(if lead_courses { worlds.len() } else { 0 }, 1, |w| close(worlds[w].sh, &k.paths, &found.own, &worlds[w].nodes, &worlds[w].whatever_others_implement(&belonging), false));
+    let mut hashes = vec![(Hash128::default(), Hash128::default()); roots.len()];
     for ((w, home), all) in &groups {
         let sh = worlds[*w as usize].sh;
         let settings = StableHasher::default().u64(configuration | (sh.any_invariant as u64) << 1 | (sh.any_ghost as u64) << 2 | ((dream_base::word::bits() == 32) as u64) << 62).finish();
@@ -517,11 +556,13 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64) ->
         impls.iter().zip(&homes).filter(|(_, of)| is_around(of)).for_each(|(i, _)| _ = around.hash(i.1));
         let around = around.finish();
         for i in all {
-            hashes[*i] = StableHasher::default().hash(settings).hash(around).hash(closed[*w as usize][starts[*i].1 as usize]).finish();
+            let at = starts[*i].1 as usize;
+            let of_course = for_courses.get(*w as usize).map(|c| StableHasher::default().hash(settings).hash(c[at]).finish());
+            hashes[*i] = (StableHasher::default().hash(settings).hash(around).hash(closed[*w as usize][at]).finish(), of_course.unwrap_or_default());
         }
     }
     let own_of = |(w, i): (u32, u32)| &found.own[worlds[w as usize].nodes[i as usize].1 as usize].1;
-    let keys = roots.iter().zip(&starts).zip(hashes).map(|((r, start), hash)| Key { hash, mentions: own_of(*start).mentions.clone(), node: *r }).collect();
+    let keys = roots.iter().zip(&starts).zip(hashes).map(|((r, start), (hash, of_course))| Key { hash, of_course, mentions: own_of(*start).mentions.clone(), node: *r }).collect();
     (keys, found)
 }
 

@@ -150,7 +150,7 @@ A ghost number is a whole number without bounds, also as `usize`: a lemma about 
 large values stay fast that way; a `ghost fn` of that file states what others need to know.
 If a `requires` cannot be proven at a call, test it with `if` before the call.
 The `law`s and `ghost fn`s of shapes.dream may stand in shapes.proof.dream next to it: they see everything of that module, and it sees them.
-When proofs took about a second to find, the build of a program with a `dream.toml` or `dream.assume` writes `dream.proofs` next to it: how each of them was found. Commit that file:
+When proofs took about a second to find, the build of a program with a `dream.toml` or `dream.assume` writes `dream.proofs` next to it: how each of them was found; for a package a small part of that is enough, all programs that use it save it. Commit that file:
 the first build after a clone, on any machine, then checks these proofs instead of looking for them. Nothing in it is believed, a line that no longer fits is looked for again, and `--locked` never writes it.", [
         ("invariant forall j", "true at the start of every round"),
         ("if n <= 1000", "proves the `requires` of sum_to"),

@@ -223,6 +223,23 @@ fn a_course_is_followed_only_by_the_function_it_was_written_for() {
 }
 
 #[test]
+fn what_others_implement_for_their_own_types_leaves_a_course_as_it_is() {
+    let text = |bit: u32, more: &str| format!("struct Limit {{ most: u32 }}\nimpl Clone for Limit {{\n    fn clone(self) -> Limit {{ Limit {{ most: self.most ^ {bit} }} }}\n}}\nfn f(xs: [u32], limit: Limit) -> usize {{\n    let own = limit.clone()\n    var n: usize = 0\n    var i: usize = 0\n    var last: usize = 7\n    while i < xs.len {{\n        if xs[i] < own.most {{\n            last = n\n            n = i\n        }}\n        i += 1\n    }}\n    if last < xs.len && n < xs.len {{ xs[n] as usize }} else {{ last }}\n}}\n{more}fn main() {{ let _ = f([1, 2], Limit {{ most: 4 }}) }}\n");
+    let options = Options { optimize: true, ..Options::default() };
+    let first = along("main", &text(1, ""), Some(""), options);
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    let kept = first.kept.unwrap();
+    let led = |text: &str| {
+        let now = along("main", text, Some(&kept), options);
+        assert!(now.errors.is_empty(), "{:?}", now.errors);
+        now.led.iter().any(|l| l.0 == "main.f")
+    };
+    assert!(led(&text(1, "")), "{kept}");
+    assert!(led(&text(1, "struct Other { a: u32 }\nimpl Clone for Other {\n    fn clone(self) -> Other { Other { a: self.a ^ 1 } }\n}\nfn also(o: Other) -> u32 { o.clone().a }\n")));
+    assert!(!led(&text(2, "")));
+}
+
+#[test]
 fn what_the_relevant_facts_do_not_show_is_asked_of_all() {
     let text = "fn f(n: u64, sum: u64) -> u64\n    requires sum <= 1000\n{\n    if n != 0 { return sum }\n    become f(n - 1, sum + 1)\n}\nfn main() { let _ = f(1, 1) }\n";
     let options = Options { check_proofs: true, optimize: true, ..Options::default() };
