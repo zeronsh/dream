@@ -180,8 +180,8 @@ fn a_kernel_that_stands_in_for_one_with_subgroups_is_whole() {
     std::fs::write(dir.join("on_a_mac.dream"), text.replace("gpu.vulkan", "gpu.metal")).unwrap();
     good(dream(&dir, &["build", "--accept-assume", "--target=aarch64-macos", "on_a_mac.dream", "-o", "on_a_mac"]), "on_a_mac.dream");
     let program = std::fs::read(dir.join("on_a_mac")).unwrap();
-    let texts = program.split(|b| *b == 0).map(String::from_utf8_lossy).filter(|t| t.contains("kernel void"));
-    let without: Vec<_> = texts.filter(|t| !t.contains("simd_") && t.contains("= lane;")).collect();
+    let texts: Vec<_> = program.split(|b| *b == 0).map(String::from_utf8_lossy).filter(|t| t.contains("kernel void")).collect();
+    let without: Vec<_> = texts.iter().flat_map(|t| t.split("#include <metal_stdlib>")).filter(|t| !t.contains("simd_") && t.contains("= lane;")).collect();
     assert_eq!(without.len(), 1, "{without:?}");
     assert_eq!(without[0].matches("= b0[").count(), 2, "{}", without[0]);
 }
