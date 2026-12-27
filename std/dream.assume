@@ -940,10 +940,8 @@ std.alloc.Heap.grow: ensures inside(result, new)
 std.alloc.Heap.grow: ensures owned(result, new)
 std.alloc.Heap.grow: ensures owned(result, new)
 std.alloc.Heap.grow: ready(p, old)
-std.alloc.Heap.grow_large: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Heap.grow_large: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
 std.alloc.Heap.grow_large: apart(q, p, old)
-std.alloc.Heap.grow_large: chunk.at != 0 && mine(int_to_ptr(chunk.at), bytes) && bytes >= FIRST_CHUNK
 std.alloc.Heap.grow_large: inside(q, old)
 std.alloc.Heap.grow_large: mine(int_to_ptr(chunk.at), bytes)
 std.alloc.Heap.grow_large: moved != 0 && mine(int_to_ptr(moved), wanted) && wanted >= FIRST_CHUNK

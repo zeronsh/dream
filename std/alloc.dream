@@ -2491,18 +2491,22 @@ impl Fields {
         self.grown = header_of(p).at
         p
     }
+    @cold
+    @noinline
     fn take(mut self, size: usize, apart: bool) -> ptr<u8> {
         let count = (size +% LINE +% PAGE - 1) / PAGE
         let room = if apart { min(count *% TIMES_ROOM, MOST_ROOM) } else { 0 }
-        let (field, at) = self.find(count +% room)
-        if field != 0 {
-            return self.take_at(field, if at == 1 { 1 } else { at +% room }, count, size)
+        var (field, at) = self.find(count +% room)
+        if field == 0 {
+            field = self.add(
+                if apart { min(count *% TIMES_FIELD, LARGEST_FIELD / PAGE - 1) } else { count },
+                apart
+            )
+            at = 1
+        } else if at != 1 {
+            at +%= room
         }
-        let field = self.add(
-            if apart { min(count *% TIMES_FIELD, LARGEST_FIELD / PAGE - 1) } else { count },
-            apart
-        )
-        self.take_at(field, 1, count, size)
+        self.take_at(field, at, count, size)
     }
     fn find(mut self, count: usize) -> (usize, usize) {
         for row in row_of(count)..FIELD_ROWS {
@@ -2547,6 +2551,7 @@ impl Fields {
         idle.store(before -| count)
         self.idle -%= min(before, count)
     }
+    @cold
     @noinline
     fn set_longest(mut self, field: usize, longest: usize) {
         let place = addr_of(place_at<Field>(field).place().longest)
@@ -2581,21 +2586,25 @@ impl Fields {
         if next != 0 { addr_of(place_at<Field>(next).place().previous).store(previous) }
     }
     fn fills_its_pages(mut self) -> bool {
-        if self.asked == 0 {
-            if self.turns_wide != 0 { self.turns_wide = (self.turns_wide +% 1) % MOST_TURNS_WIDE }
-            return self.turns_wide != 0
+        if self.asked != 0 {
+            let f = place_at<Field>(self.asked).peek()
+            let there = sys.pages_there(self.asked, f.whole.bytes)
+            let is_full = there *% 8 >= (f.whole.bytes / PAGE -% f.free) *% 7
+            self.turns_wide = if is_full { MOST_TURNS_WIDE } else { 0 }
         }
-        let f = place_at<Field>(self.asked).peek()
-        let there = sys.pages_there(self.asked, f.whole.bytes)
-        self.turns_wide = (there *% 8 >= (f.whole.bytes / PAGE -% f.free) *% 7) as usize
+        self.turns_wide -|= 1
         self.turns_wide != 0
     }
     @cold
     @noinline
     fn add(mut self, count: usize, apart: bool) -> usize {
-        let least = if is_only_reserved() { LEAST_FIELD } else { FIRST_CHUNK }
-        let step = min(self.bytes / 2 + 1, LARGEST_FIELD).next_power_of_two()
-        let wanted = max(max(step, least), (count *% PAGE +% PAGE).next_power_of_two())
+        var wanted = if is_only_reserved() { LEAST_FIELD } else { FIRST_CHUNK }
+        for _ in 0..6
+            invariant wanted >= FIRST_CHUNK && wanted <= LARGEST_FIELD
+        {
+            if wanted > count *% PAGE && wanted > self.bytes / 2 { break }
+            wanted = min(wanted *% 2, LARGEST_FIELD)
+        }
         let is_wide = !apart && wanted >= LARGE_PAGE && self.fills_its_pages()
         let (chunk, bytes) = take_chunk(wanted, if is_wide { wanted } else { FIRST_CHUNK }, false)
         let f = place_at<Field>(chunk)
@@ -2613,6 +2622,7 @@ impl Fields {
         self.bytes +%= bytes
         chunk
     }
+    @cold
     @noinline
     fn give(mut self, block: usize) {
         let head = place_at<BlockHead>(block).peek()
@@ -2625,16 +2635,18 @@ impl Fields {
         addr_of(f.place().free).store(free)
         self.taken -%= count
         if free +% 1 == pages { return self.end(field) }
-        let run = next_bit(bits, at, pages, u64.MAX) -% start_of_run(bits, at)
+        let first = start_of_run(bits, at)
+        let run = next_bit(bits, at, pages, u64.MAX) -% first
         if run > f.peek().longest { self.set_longest(field, run) }
         addr_of(f.place().idle).store(f.peek().idle +% count)
         self.idle +%= count
         self.given = if self.idle > max(self.taken, MOST_IDLE) { self.given +% count } else { 0 }
-        if self.given > self.idle {
-            self.given = 0
-            self.lend_idle()
+        if self.given > self.idle / 2 && run >= LEAST_LENT {
+            self.count_idle(field, run)
+            sys.forget_pages(field +% first *% PAGE, run *% PAGE)
         }
     }
+    @cold
     @noinline
     fn end(mut self, field: usize) {
         let f = place_at<Field>(field).peek()
@@ -2648,29 +2660,6 @@ impl Fields {
         keep_chunk(whole.taken(), whole.bytes)
     }
     @cold
-    @noinline
-    fn lend_idle(mut self) {
-        for row in 0..FIELD_ROWS {
-            var field = self.rows[row]
-            while field != 0 {
-                let f = place_at<Field>(field)
-                let (idle, end) = (f.peek().idle, f.peek().fresh)
-                if idle *% 8 >= f.peek().whole.bytes / PAGE {
-                    self.count_idle(field, idle)
-                    let bits = field +% FIELD_BITS
-                    var at = next_bit(bits, 0, end, 0)
-                    while at < end {
-                        let stop = next_bit(bits, at, end, u64.MAX)
-                        if stop -% at >= LEAST_LENT {
-                            sys.forget_pages(field +% at *% PAGE, (stop -% at) *% PAGE)
-                        }
-                        at = next_bit(bits, stop, end, 0)
-                    }
-                }
-                field = f.peek().next
-            }
-        }
-    }
     @noinline
     fn grow(mut self, p: ptr<u8>, block: usize, new: usize) -> bool {
         let head = place_at<BlockHead>(block)
@@ -2696,14 +2685,7 @@ impl Fields {
     }
     fn end_all(mut self) {
         for row in 0..FIELD_ROWS {
-            while self.rows[row] != 0 {
-                let field = place_at<Field>(self.rows[row]).peek()
-                self.rows[row] = field.next
-                let whole = field.whole
-                if whole.at == 0 || whole.bytes < FIRST_CHUNK { return }
-                addr_of(place_at<Field>(whole.at).place().by_turns).store(self.by_turns)
-                give_chunk(whole.taken(), whole.bytes)
-            }
+            while self.rows[row] != 0 { self.end(self.rows[row]) }
         }
         self = Fields {}
     }
@@ -3026,6 +3008,7 @@ impl Heap {
         for end in last { place_at<Run>(end).store(Run { from: 0, to: 0 }) }
         for end in ends { place_at<usize>(end).store(0) }
     }
+    @cold
     @noinline
     fn take_large(mut self, size: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
@@ -3048,6 +3031,7 @@ impl Heap {
         if class >= SIZE_CLASSES { return self.take_to_grow(size, align) }
         self.take_block(class)
     }
+    @cold
     @noinline
     fn take_to_grow(mut self, size: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
@@ -3102,6 +3086,7 @@ impl Heap {
             addr_of(int_to_ptr<LargeHeader>(next.at).place().previous).store(previous)
         }
     }
+    @cold
     @noinline
     fn free_large(mut self, p: ptr<u8>) {
         let chunk = header_of(p)
@@ -3109,6 +3094,7 @@ impl Heap {
         self.unlink(chunk)
         keep_chunk(chunk.at, chunk.bytes())
     }
+    @cold
     @noinline
     fn grow_large(mut self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
@@ -3120,20 +3106,14 @@ impl Heap {
         if is_in_field && self.fields.grow(p, chunk.at, new) { return p }
         if !is_in_field && new <= bytes - offset { return p }
         if new > LARGEST { out_of_memory(new) }
-        let needed = new + max(align, FARTHEST)
-        let wanted = chunk_size_to_grow(needed)
-        if !is_in_field { self.unlink(chunk) }
-        let larger = if is_in_field { 0 } else { larger_kept(wanted) }
-        if is_in_field || larger != 0 {
-            let q = if is_in_field {
-                self.take_to_grow(new, align)
-            } else {
-                self.take_long(larger, needed, align)
-            }
+        let wanted = chunk_size_to_grow(new + max(align, FARTHEST))
+        if is_in_field || larger_kept(wanted) != 0 {
+            let q = self.take_to_grow(new, align)
             q.copy_from(p, old)
-            if is_in_field { self.fields.give(chunk.at) } else { keep_chunk(chunk.at, bytes) }
+            self.free_large(p)
             return q
         }
+        self.unlink(chunk)
         let moved = remap_memory(chunk.at, bytes, wanted)
         mark_grown(moved)
         note(wanted, bytes)
@@ -3771,7 +3751,6 @@ test "blocks of 32 KB to 1 MB share fields and never overlap" {
                 ptr_set(at, mark, old.size + size)
                 blocks.push(Block { at, size: old.size + size, mark })
             }
-            if turn % 500 == 0 { h.change(|mut h| h.fields.lend_idle()) }
             if turn % 100 == 0 { count_fields(h.peek().fields) }
         }
         expect count_fields(h.peek().fields) > 1
