@@ -144,6 +144,9 @@ impl Ready {
         let otherwise = now.iter().enumerate().filter(|_| splits).find_map(|(k, v)| {
             let [yes, no] = [true, false].map(|is| self.answered(*v, is));
             let (yes, no) = (yes?, no?);
+            if yes.leaves_something() != no.leaves_something() {
+                return None;
+            }
             match yes.stops().cmp(&no.stops()) {
                 Ordering::Less => Some((k, yes, no)),
                 Ordering::Equal => None,
@@ -182,10 +185,15 @@ impl Ready {
         tidy(&mut module);
         Some(Ready { module, troubles: self.troubles.clone(), own: self.own.clone(), counts: self.counts.clone(), is_exact: self.is_exact })
     }
-    pub fn stops(&self) -> usize {
+    fn tells(&self, i: InstId) -> bool {
+        matches!(self.function().insts[i].op, Inst::Call(Callee::Func(g), _) if self.module.decls[g].name == TROUBLE)
+    }
+    fn leaves_something(&self) -> bool {
         let f = self.function();
-        let tells = |i: &InstId| matches!(f.insts[*i].op, Inst::Call(Callee::Func(g), _) if self.module.decls[g].name == TROUBLE);
-        f.blocks.iter().flat_map(|b| &b.insts).filter(|i| tells(i)).count()
+        f.blocks.iter().flat_map(|b| &b.insts).any(|i| f.insts[*i].op.writes_mem() && !self.tells(*i))
+    }
+    pub fn stops(&self) -> usize {
+        self.function().blocks.iter().flat_map(|b| &b.insts).filter(|i| self.tells(**i)).count()
     }
 }
 
