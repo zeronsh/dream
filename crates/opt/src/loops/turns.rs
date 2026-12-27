@@ -17,6 +17,7 @@ use Known::{Bits, Place};
 struct Turns<'a> {
     f: &'a Function,
     m: &'a Module,
+    on_a_card: bool,
     values: FxHashMap<Value, Known>,
     reads: bool,
 }
@@ -25,21 +26,21 @@ fn is_number(ty: Type) -> bool {
     ty.is_int() && !ty.is_vector()
 }
 
-pub fn reads_a_table(f: &Function, n: &Nest, m: &Module, l: LoopId) -> bool {
+pub fn reads_a_table(f: &Function, n: &Nest, m: &Module, l: LoopId, on_a_card: bool) -> bool {
     let is_table = |v: Value| matches!(f.def_inst(v), Some(Inst::GlobalAddr(g, _)) if !m.globals[g].writable);
     let reads = |i: &InstId| {
         let Inst::Load(ty, p, ..) = f.insts[*i].op else { return false };
-        is_number(ty) && matches!(f.def_inst(p), Some(Inst::Addr { base, .. }) if is_table(base))
+        (is_number(ty) || on_a_card && ty == Type::F32) && matches!(f.def_inst(p), Some(Inst::Addr { base, .. }) if is_table(base))
     };
     n.loops.loops[l].blocks.iter().any(|b| f.blocks[*b].insts.iter().any(reads))
 }
 
-pub fn size_written_out(f: &Function, n: &Nest, m: &Module, l: LoopId, most: usize) -> Option<usize> {
+pub fn size_written_out(f: &Function, n: &Nest, m: &Module, l: LoopId, most: usize, on_a_card: bool) -> Option<usize> {
     let shape = n.shape[l].as_ref()?;
     let inside = &n.loops.loops[l].blocks;
     let mut order = inside.to_vec();
     order.sort_unstable_by_key(|b| n.cfg.order[*b]);
-    let mut t = Turns { f, m, values: FxHashMap::default(), reads: false };
+    let mut t = Turns { f, m, on_a_card, values: FxHashMap::default(), reads: false };
     let mut entry: Vec<Option<Known>> = vec![];
     f.successors(shape.pre, |to| {
         if to.block == shape.header {
@@ -59,7 +60,7 @@ pub fn size_written_out(f: &Function, n: &Nest, m: &Module, l: LoopId, most: usi
             let is_cold = n.cold.contains(b.0 as usize);
             let mut size = 0;
             for &i in &f.blocks[b].insts {
-                if matches!(f.insts[i].op, Inst::Call(..)) && !is_cold {
+                if matches!(f.insts[i].op, Inst::Call(..)) && !is_cold && !on_a_card {
                     return None;
                 }
                 if !t.is_free(i) {
@@ -123,6 +124,9 @@ impl Turns<'_> {
     fn is_free(&mut self, i: InstId) -> bool {
         let node = &self.f.insts[i];
         let first = node.first;
+        if self.on_a_card && matches!(node.op, Inst::Load(Type::F32, ..)) {
+            return self.eval(&node.op).is_some();
+        }
         if first.is_none() || !is_number(self.f.ty(first)) && !self.f.ty(first).is_ptr() {
             return false;
         }
@@ -168,7 +172,7 @@ impl Turns<'_> {
                 }
                 Bits(_) => return None,
             },
-            Inst::Load(ty, p, off, _) if is_number(ty) => {
+            Inst::Load(ty, p, off, _) if is_number(ty) || self.on_a_card && ty == Type::F32 => {
                 let Place(g, at) = self.of(p)? else { return None };
                 let (at, n) = (usize::try_from(at.checked_add(off as i64)?).ok()?, ty.bytes() as usize);
                 let table = &self.m.globals[g];

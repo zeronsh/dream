@@ -166,8 +166,8 @@ pub fn full(f: &mut Function, k: &mut Known, m: &Module, done: &FxHashSet<Block>
     full_within(f, k, Some(m), |_| true, |h| !done.contains(&h), |_| FULL_SIZE, FULL_CALL_SIZE, usize::MAX, |_, _, _, _| true)
 }
 
-pub fn full_on_a_card(f: &mut Function, k: &mut Known) -> bool {
-    full_within(f, k, None, |_| true, |_| true, |turns| if turns <= FEW_ON_A_CARD { FEW_SIZE } else { FULL_SIZE }, FULL_CALL_SIZE, MOST_LEFT_EARLY, may_leave_so_often())
+pub fn full_on_a_card(f: &mut Function, k: &mut Known, m: &Module) -> bool {
+    full_within(f, k, Some(m), |_| true, |_| true, |turns| if turns <= FEW_ON_A_CARD { FEW_SIZE } else { FULL_SIZE }, FULL_CALL_SIZE, MOST_LEFT_EARLY, may_leave_so_often())
 }
 
 pub fn size(f: &Function) -> usize {
@@ -417,9 +417,10 @@ fn full_within(f: &mut Function, known: &mut Known, tables: Option<&Module>, wan
             };
             let is_left_too_often = (shape.exits.len() - 1).saturating_mul(k as usize) > most_left;
             let is_short = || size().saturating_sub(2) * k as usize <= limit;
+            let on_a_card = most_left != usize::MAX;
             let is_short_by_a_table = || {
-                let Some(m) = tables.filter(|m| k <= MOST_TURNS && !is_rare && !vector && turns::reads_a_table(f, &n, m, l)) else { return false };
-                turns::size_written_out(f, &n, m, l, k as usize).is_some_and(|s| s <= FULL_TABLE_SIZE)
+                let Some(m) = tables.filter(|m| k <= MOST_TURNS && !is_rare && !vector && turns::reads_a_table(f, &n, m, l, on_a_card)) else { return false };
+                turns::size_written_out(f, &n, m, l, k as usize, on_a_card).is_some_and(|s| s <= FULL_TABLE_SIZE)
             };
             if k == 1 || k > 0 && k <= MAX_COPIES && !is_left_too_often && (is_short() || is_short_by_a_table()) && fits(f, &n, l, k as usize) {
                 work.push((l, at, k as usize, true));

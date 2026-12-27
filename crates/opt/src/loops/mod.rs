@@ -70,7 +70,7 @@ fn write_out(f: &mut Function, k: &mut Known, m: &Module) -> bool {
         canon::simplify(f, k);
     }
     for _ in 0..LEVELS_UNROLLED {
-        if !unroll::full_on_a_card(f, k) {
+        if !unroll::full_on_a_card(f, k, m) {
             break;
         }
         c = true;
