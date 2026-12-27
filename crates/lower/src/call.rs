@@ -459,13 +459,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let needs = self.cx.needs(def, targs);
         let mut env: Vec<EnvNode> = needs.iter().map(|n| self.env_find(*n)).collect();
         let node = match lends {
-            Lends::Nothing => None,
+            Lends::Nothing | Lends::Near => None,
             Lends::Here if needs.iter().any(|n| self.cx.is_alloc(*n)) => Some(EnvNode { service: MADE_WITH_THIS_ALLOC, ty: MADE_WITH_THIS_ALLOC, addr: None, parent: NO_ENV, by: Provider::Caller }),
             Lends::Here => Some(self.env_find(self.cx.alloc_service())),
             Lends::Of(env_of) => Some(self.envs[env_of as usize]),
         };
         if self.cx.is_generator(def) {
             self.lent_to_a_generator = node;
+            self.near_a_generator = (lends == Lends::Near).then(|| self.env_find(self.cx.alloc_service()));
         } else {
             env.extend(node);
         }
@@ -567,7 +568,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         }
         if self.cx.is_generator(def) {
-            let lent = self.lent_to_a_generator.take();
+            let (lent, near) = (self.lent_to_a_generator.take(), self.near_a_generator.take());
             let mut e = NO_ENV;
             for n in &env {
                 e = self.env_push(e, n.service, n.ty, n.addr);
@@ -582,7 +583,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             }
             let params = ops.iter().map(|o| (Bind { place: o.place, lay: o.lay }, o.mode)).collect();
-            self.known.push(Known::Iter { def, args, params, env: e, ours: None, lent });
+            self.known.push(Known::Iter { def, args, params, env: e, ours: None, lent, near });
             return Place::Known(self.known.len() as u32 - 1);
         }
         let maker = self.note_maker(def, &env);

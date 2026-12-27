@@ -11,6 +11,7 @@ pub const MADE_WITH_THIS_ALLOC: Ty = Ty::NEVER;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lends {
     Nothing,
+    Near,
     Here,
     Of(u32),
 }
@@ -218,22 +219,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return Lends::Nothing;
         }
         if !self.cx.lets_go(def, args) {
-            return Lends::Nothing;
+            let is_near = self.cx.is_generator(def) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_lend_the_alloc(call));
+            return if is_near { Lends::Near } else { Lends::Nothing };
         }
         if self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_lend_the_alloc(call)) { Lends::Here } else { self.lends_an_outer_alloc(call, def, args, is_seen) }
     }
     fn lends_an_outer_alloc(&mut self, call: ExprId, def: DefId, args: Tys, is_seen: bool) -> Lends {
+        let homes = self.homes_here();
+        let homes = homes.as_ref().as_ref();
+        let of = homes.filter(|_| !is_seen).and_then(|h| h.lends_the_alloc_of(call)).and_then(|w| self.env_with(w));
+        if of.is_some_and(|env| !self.cx.takes_single_values_back(self.envs[env as usize].ty)) {
+            return Lends::Nothing;
+        }
         if !self.an_outer_alloc_takes_back() {
             self.tell_not_lent(call, def, false);
             return Lends::Nothing;
         }
-        let homes = self.homes_here();
-        let homes = homes.as_ref().as_ref();
-        if !is_seen
+        if let Some(env) = of
             && self.frees_by_itself()
             && !self.cx.needs(def, args).iter().any(|n| self.cx.is_alloc(*n))
-            && let Some(env) = homes.and_then(|h| h.lends_the_alloc_of(call)).and_then(|w| self.env_with(w))
-            && self.cx.takes_single_values_back(self.envs[env as usize].ty)
         {
             return Lends::Of(env);
         }

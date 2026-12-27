@@ -290,7 +290,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn run_generator(&mut self, k: u32, to: YieldTo) {
-        let Known::Iter { def, mut args, mut params, mut env, ours, lent } = self.known[k as usize].clone() else { unreachable!() };
+        let Known::Iter { def, mut args, mut params, mut env, ours, lent, near } = self.known[k as usize].clone() else { unreachable!() };
         let unit = self.lay(Ty::UNIT);
         let over = self.b.join(0);
         self.count_splice();
@@ -298,7 +298,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.push_scope(Scope::Loop { frame, id, brk: Some(over), cont: None, dst: None, lay: unit });
         }
         let depth = self.scopes.len();
-        let lends = lent.is_none() && matches!(to, YieldTo::Body { ours: true, .. }) && !self.cx.has_its_own_alloc(def);
+        let near = near.filter(|_| lent.is_none() && matches!(to, YieldTo::Body { ours: true, .. }) && !self.cx.has_its_own_alloc(def));
+        let lends = near.is_some();
         let ours = ours.filter(|_| !lends && lent.is_none() || !self.cx.info(def).plain);
         let given = ours.and_then(|of| self.keep_what_is_not_given(&mut params[0].0, of));
         let brk = if ours.is_some() { self.b.join(0) } else { over };
@@ -309,8 +310,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if let Some(n) = lent {
             args = self.full_args(args, &[n]);
             env = self.env_push(env, n.service, n.ty, n.addr);
-        } else if lends {
-            let of = self.env_find(self.cx.alloc_service());
+        } else if let Some(of) = near {
             env = self.env_push(env, of.service, of.ty, of.addr);
         }
         let frame = self.new_frame(def, args, env, ret, out);

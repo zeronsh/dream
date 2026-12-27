@@ -1,0 +1,94 @@
+use std.map.Set
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that is owned {n}"
+}
+
+fn each<T>(move all: Vec<T>) -> Iter<T> { for x in move all { yield move x } }
+
+fn each_of<T>(move all: Vec<T>) -> Iter<T> { for x in all.into_iter() { yield move x } }
+
+fn through(n: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<usize> = []
+    for i in 0..n { all.push(i) }
+    provide Alloc = Heap {}
+    var sum = 0
+    for x in each_of(move all) { sum += x }
+    sum
+}
+
+fn made_outside(n: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<usize> = []
+    for i in 0..n { all.push(i) }
+    let of = each_of(move all)
+    provide Alloc = Heap {}
+    var sum = 0
+    for x in of { sum += x }
+    sum
+}
+
+fn numbers(n: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<usize> = []
+    for i in 0..n { all.push(i) }
+    provide Alloc = Heap {}
+    var sum = 0
+    for x in each(move all) { sum += x }
+    sum
+}
+
+fn a_set(n: usize) -> usize
+    needs Alloc
+{
+    var all: Set<usize> = Set.new()
+    for i in 0..n { all.insert(i) }
+    provide Alloc = Heap {}
+    var sum = 0
+    for x in all.into_iter() { sum += x }
+    sum
+}
+
+fn texts(n: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..n { all.push(text(i)) }
+    var kept: Vec<String> = []
+    {
+        provide Alloc = Heap {}
+        let own = text(n)
+        var others: Vec<String> = []
+        for x in each(move all).map(|x| x.len) { others.push(text(x)) }
+        for i in 0..others.len { if others[i].len != 23 && others[i].len != 24 { return 0 } }
+    }
+    for i in 0..n { kept.push(text(i)) }
+    var sum = 0
+    for i in 0..n { if kept[i] == text(i) { sum += 1 } }
+    sum
+}
+
+test "in an Arena" {
+    provide Alloc = Arena {}
+    for n in [4, 1000, 40000] {
+        expect numbers(n) == n * (n - 1) / 2
+        expect a_set(n) == n * (n - 1) / 2
+        expect through(n) == n * (n - 1) / 2
+        expect made_outside(n) == n * (n - 1) / 2
+    }
+    expect texts(300) == 300
+}
+
+test "in a Heap" {
+    provide Alloc = Heap {}
+    for n in [4, 1000, 40000] {
+        expect numbers(n) == n * (n - 1) / 2
+        expect a_set(n) == n * (n - 1) / 2
+    }
+}
