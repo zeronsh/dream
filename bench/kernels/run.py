@@ -78,9 +78,9 @@ def measure(perf, programs, name, options, core):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("pattern", nargs="?", default="")
-    p.add_argument("--size", type=int, default=4096)
-    p.add_argument("--rounds", type=int, default=4)
-    p.add_argument("--budget", type=float, default=2e7)
+    p.add_argument("--size", type=int, default=2048)
+    p.add_argument("--rounds", type=int, default=12)
+    p.add_argument("--budget", type=float, default=1e6)
     p.add_argument("--jobs", type=int, default=4)
     p.add_argument("--dream", default=str(ROOT / "target/fastrel/dream"))
     p.add_argument("--only-check", action="store_true")
