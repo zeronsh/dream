@@ -625,7 +625,7 @@ impl Lexer<'_> {
                     if self.at(0) == b'}' {
                         self.i += 1;
                     } else {
-                        self.err(start, "E0003", "a `{` in this string is never closed; a plain brace is written `\\{`");
+                        self.open_brace(start);
                         self.push(StrTail, seg, sym::EMPTY);
                         break;
                     }
@@ -654,17 +654,53 @@ impl Lexer<'_> {
     }
 
     #[cold]
+    fn open_brace(&mut self, start: usize) {
+        if self.endless.is_some_and(|at| at <= self.base + start as u32) {
+            return;
+        }
+        match self.first_inverted() {
+            Some(first) => self.never_closed(first),
+            None => self.err(start, "E0003", "a `{` in this string is never closed; a plain brace is written `\\{`"),
+        }
+    }
+    #[cold]
     fn endless_string(&mut self, last: usize) {
-        let inverted = |t: &&Token| {
-            let (lo, hi) = ((t.lo - self.base) as usize, (t.hi - self.base) as usize);
-            matches!(t.kind, Str | StrTail) && self.b[lo..hi].contains(&b'\n') && CLASS[self.b[hi] as usize] == Class::Word
-        };
-        let start = self.out.iter().find(inverted).map_or(last, |t| (t.lo - self.base) as usize);
+        let start = self.first_inverted().unwrap_or(last);
+        self.never_closed(start);
+    }
+    #[cold]
+    fn never_closed(&mut self, start: usize) {
         let line = self.src[start..].lines().next().unwrap_or("").trim_end();
         let span = Span::new(self.base + start as u32, self.base + (start + line.len().max(1)) as u32);
         self.diags.retain(|d| d.span.lo < span.lo);
         self.diags.push(Diag::error("E0003", span, "this string is never closed"));
         self.endless = Some(span.lo);
+    }
+    #[cold]
+    fn first_inverted(&self) -> Option<usize> {
+        let mut open: Vec<(usize, bool)> = vec![];
+        let mut first = None;
+        for t in &self.out {
+            let (lo, hi) = ((t.lo - self.base) as usize, (t.hi - self.base) as usize);
+            if !matches!(t.kind, Str | ByteStr | StrHead | StrMid | StrTail) {
+                continue;
+            }
+            let goes_on = self.b[lo..hi].contains(&b'\n');
+            if matches!(t.kind, StrHead) {
+                open.push((lo, goes_on));
+                continue;
+            }
+            if matches!(t.kind, StrMid) {
+                open.last_mut().into_iter().for_each(|o| o.1 |= goes_on);
+                continue;
+            }
+            let (start, before) = if t.kind == StrTail { open.pop().unwrap_or((lo, false)) } else { (lo, false) };
+            let follows_a_text = self.b[hi].is_ascii_whitespace() || b"),]}.<>:;=+|/?\0".contains(&self.b[hi]);
+            if (goes_on || before) && !follows_a_text {
+                first = Some(first.map_or(start, |f: usize| f.min(start)));
+            }
+        }
+        first
     }
 
     fn quote_char(&mut self, start: usize, byte: bool) {

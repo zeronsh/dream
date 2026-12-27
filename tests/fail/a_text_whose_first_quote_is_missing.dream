@@ -1,0 +1,32 @@
+use std.macros.{Code, MacroError, Tokens}
+macro view(input: Tokens) -> Code fails MacroError {
+    Code.str(input.raw())
+}
+fn list(xs: [str]) -> str {
+    view! {
+        <ul>
+            {for x in xs {
+                <li class="item {x}">"- {x}"</li>
+            }}
+        </ul>
+    }
+}
+fn page(n: i32, xs: [str]) -> str {
+    view! {
+        <div class="main">
+            <h1>Counter"</h1>
+            <button on:click={ |e| n + 1 }>"Clicked {n} times"</button>
+            <p>"It is {if n > 3 { "much" } else { "little" }} so far"</p>
+            <button on:click={ |e| reset(n) }>"Again"</button>
+            {list(xs)}
+            <input value={ format(n) } disabled/>
+        </div>
+    }
+}
+fn format(n: i32) -> str { "n" }
+fn reset(n: i32) {}
+fn main() needs Out {
+    let n = 3
+    Out.println(page(n, ["a", "b"]))
+    if n > 2 { Out.println("{n} is more than {n - 1}") }
+}

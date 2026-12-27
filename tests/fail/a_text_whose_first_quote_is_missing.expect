@@ -1,0 +1,7 @@
+error[E0003]: this string is never closed
+  --> tests/fail/a_text_whose_first_quote_is_missing.dream:17:24
+   |
+17 |             <h1>Counter"</h1>
+   |                        ^^^^^^
+
+1 error; `dream explain E0003` tells more

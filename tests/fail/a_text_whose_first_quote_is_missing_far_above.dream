@@ -1,0 +1,17 @@
+use std.macros.{Code, MacroError, Tokens}
+
+macro view(input: Tokens) -> Code fails MacroError {
+    Code.str(input.raw())
+}
+
+fn page(n: i32) -> str {
+    view! {
+        <b>Clicked {n} times"</b>
+        <p on:click={ |e| n + 1 }>"{n} so far"</p>
+        <b>"Again"</b>
+    }
+}
+
+fn main() needs Out {
+    Out.println("{page(3)}")
+}
