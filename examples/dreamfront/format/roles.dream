@@ -115,7 +115,12 @@ pub fn roles_of(ast: Ast) -> Vec<Role>
     for p in ast.fn_type_params.rows { r.origins(ast, p.origins) }
     for p in ast.closure_params.rows { r.origins(ast, p.origins) }
     for f in ast.fields.rows { r.origins(ast, f.origins) }
-    for t in ast.types.rows { if t.kind is Function { origins, .. } { r.origins(ast, origins) } }
+    for t in ast.types.rows {
+        if t.kind is Function { origins, errors_from, .. } {
+            r.origins(ast, origins)
+            r.origins(ast, errors_from)
+        }
+    }
     for item in ast.items.rows {
         if item.kind is Function(f) {
             r.origins(ast, f.origins)

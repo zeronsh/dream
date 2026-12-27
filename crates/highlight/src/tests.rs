@@ -172,6 +172,35 @@ fn where_views_come_from() {
 }
 
 #[test]
+fn where_the_error_of_a_callback_comes_from() {
+    check(
+        "fn f(a: fn(P) -> u32 fails Bad from (), g: fn(q: P) -> str from q fails Bad from q) { }",
+        "
+        fn keyword
+        f function+declaration
+        a parameter+declaration
+        fn keyword
+        P type
+        u32 primitive
+        fails keyword
+        Bad error
+        from keyword
+        g parameter+declaration
+        fn keyword
+        q variable
+        P type
+        str primitive
+        from keyword
+        q parameter
+        fails keyword
+        Bad error
+        from keyword
+        q parameter
+        ",
+    );
+}
+
+#[test]
 fn a_parameter_named_from_is_a_parameter_where_views_come_from() {
     check(
         "fn f(from: str, x: str) -> str from from { from }\nfn g(from: str, x: str) -> str from (from, x) { x }",

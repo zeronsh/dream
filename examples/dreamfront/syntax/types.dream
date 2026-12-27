@@ -134,11 +134,13 @@ impl Parser {
         let origins = if result.is_none() { List.empty() } else { self.origins()? }
         var services: List<TypeId> = List.empty()
         var errors: List<TypeId> = List.empty()
+        var errors_from: List<Name> = List.empty()
         while !self.line_break() {
             if self.eat(KwNeeds) {
                 services = self.type_list()?
             } else if self.eat(KwFails) {
                 errors = self.type_list()?
+                errors_from = self.origins()?
             } else {
                 break
             }
@@ -152,7 +154,7 @@ impl Parser {
             self.bump()
             like = Some(self.path(true)?)
         }
-        Function { calls, params, result, origins, services, errors, like }
+        Function { calls, params, result, origins, services, errors, errors_from, like }
     }
     pub fn origins(mut self) -> List<Name>
         needs Alloc, Names, Report

@@ -135,6 +135,7 @@ pub enum TypeKind {
         origins: List<Name>,
         services: List<TypeId>,
         errors: List<TypeId>,
+        errors_from: List<Name>,
         like: Path?
     }
     MacroCall { path: Path, tokens: TokenRange }

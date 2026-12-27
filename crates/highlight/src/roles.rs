@@ -104,7 +104,7 @@ impl<'a> Roles<'a> {
             let Some(first) = self.at(names[0].span.lo) else { continue };
             let before = first.checked_sub(1).map(|i| if self.ast.tokens[i].kind == TokenKind::LParen { i.saturating_sub(1) } else { i });
             self.word_at(before, &[word::COMES_FROM], Class::Keyword);
-            for n in names.iter().filter(|n| n.sym != sym::SELF_VALUE) {
+            for n in names.iter().filter(|n| ![sym::SELF_VALUE, sym::EMPTY].contains(&n.sym)) {
                 self.set(n.span, Class::Parameter);
             }
         }
