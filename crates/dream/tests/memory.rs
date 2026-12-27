@@ -256,6 +256,16 @@ fn lists_of_every_length_that_come_and_go_keep_no_more_after_many_rounds() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn heaps_of_threads_that_end_leave_no_more_after_many_rounds() {
+    for (mode, most) in [("--debug", 24), ("--release", 80), ("--small", 24)] {
+        let ran = ran_in(u64::MAX, &built("heaps_of_threads_that_end", mode), &[]);
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success() && said.trim().parse::<u64>().is_ok_and(|held| held <= most), "{mode}: {} {said}{}", ran.status, String::from_utf8_lossy(&ran.stderr));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn threads_and_ended_heaps_keep_little_of_what_was_freed() {
     for mode in ["--debug", "--release"] {
         let program = built("chunks", mode);

@@ -1716,7 +1716,7 @@ fn share_chunk(chunk: usize, bytes: usize, in_lists: bool)
         var has_room = would_keep
         if has_room { ask_for_room(cache, bytes, mut has_room) }
         if !has_room {
-            if in_lists && !for_size() { unwanted = cache.exchange(chunk, bytes) }
+            if in_lists && (on_cores() || !for_size()) { unwanted = cache.exchange(chunk, bytes) }
             if !would_keep {
                 let given_back = cache.given_back(unwanted.bytes)
                 given_back.store(given_back.load() +% unwanted.bytes)

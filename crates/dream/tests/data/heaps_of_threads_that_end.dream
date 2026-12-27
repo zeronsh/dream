@@ -1,0 +1,60 @@
+use std.cores.Cores
+use std.os
+use std.thread.threads
+
+fn resident() -> usize {
+    provide Alloc = Arena {}
+    provide Fs = os.OsFs {}
+    let t = Fs.read_text("/proc/self/statm") catch { _ => return 0 }
+    let words: Vec<str> = t.split(" ").collect()
+    words[1].to_usize().unwrap() * 4
+}
+
+fn world(seed: u64, steps: usize, most: usize)
+    needs Alloc
+{
+    var r = seed *% 0x9e3779b97f4a7c15 | 1
+    var all: Vec<Vec<u8>> = []
+    for _ in 0..steps {
+        r ^= r << 13
+        r ^= r >> 7
+        r ^= r << 17
+        let n = (r >> 30) as usize % most + 1
+        let at = (r >> 40) as usize
+        if (r >> 8) as usize % 3 != 0 || all.len == 0 {
+            var v: Vec<u8> = []
+            for i in 0..n { v.push(i as u8) }
+            all.push(move v)
+        } else {
+            let _ = all.swap_remove(at % all.len)
+        }
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    if args.len > 90 { let _ = never(args.len) }
+    var most = 0usize
+    for k in 0..60usize {
+        threads(|mut t| {
+            for c in 0..6usize {
+                t.start(|| {
+                    provide Alloc = Heap {}
+                    world((k % 3 * 10 + c) as u64, 40, 300000)
+                })
+            }
+        })
+        if k % 10 == 9 { most = max(most, resident() / 1024) }
+    }
+    Out.println("{most}")
+}
+
+fn never(n: usize) -> usize
+    needs Out
+{
+    provide Io = Cores.new(max(n, 1))
+    var all = 0usize
+    Io.scope |mut tasks| { tasks.spawn || { let _ = resident() } }
+    all
+}
