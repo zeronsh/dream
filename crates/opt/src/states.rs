@@ -325,6 +325,16 @@ fn starts_known(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> bool {
     known
 }
 
+fn enters_with_a_goal(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, goals: &[(Value, Option<u64>)]) -> bool {
+    let h = loops.loops[l].header;
+    let is_wanted = |p: &Value, k: u64| goals.iter().any(|g| g.0 == *p && g.1.is_none_or(|g| g == k));
+    let mut found = false;
+    for p in cfg.preds[h].iter().filter(|p| !loops.contains(l, **p)) {
+        f.successors(*p, |t| found |= t.block == h && f.blocks[h].params.iter().zip(&f.vals[t.args]).any(|(p, a)| eval(f, &[], *a, MAX_DEPTH).is_some_and(|k| is_wanted(p, k))));
+    }
+    found
+}
+
 fn asks_a_parameter(f: &Function, loops: &Loops, l: LoopId) -> bool {
     let steers = |v: Value| matches!(f.values[v].def, Def::Param(b, _) if loops.contains(l, b));
     loops.loops[l].blocks.iter().any(|b| tested(f, *b).is_some_and(steers))
@@ -340,6 +350,9 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, way: Way, given: &Giv
         return None;
     }
     let goals = tracked_params(f, cfg, loops, l)?;
+    if way == Way::Known && !enters_with_a_goal(f, cfg, loops, l, &goals) {
+        return None;
+    }
     let tracked: Vec<Value> = goals.iter().map(|g| g.0).collect();
     let live = live_states(f, loops, l, &tracked);
     let has_state = |b: Block| live.get(&b).map_or(&[][..], |v| v);
