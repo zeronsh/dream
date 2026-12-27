@@ -237,28 +237,33 @@ fn room_of(what: [u32; ASKED]) -> u32 {
 
 struct Note {
     head: usize
-    at: usize
-    end: usize = 0
+    at: u32
+    end: u32 = 0
     is_new: bool = false
+}
+
+@inline
+fn changes_word(at: u32, word: u32) -> bool {
+    change_words(at, 1, |mut here| {
+        let is_new = here[0] != word
+        if is_new { here[0] = word }
+        is_new
+    })
 }
 
 impl Note {
     @inline
     fn put(mut self, word: u32) {
-        let here = int_to_ptr<u32>(self.at + self.end)
+        let is_new = changes_word(self.at +% self.end, word)
         self.end +%= 4
-        if here.load() != word {
-            here.store(word)
-            self.is_new = true
-        }
+        if is_new { self.is_new = true }
     }
-    fn say(mut self, kind: u32) {
-        let first = int_to_ptr<u32>(self.at)
-        let said = kind | (self.end as u32) << 14
-        let is_new = self.is_new || first.load() & ~IS_NEW != said
-        first.store(if is_new { said | IS_NEW } else { said })
+    fn say(self, kind: u32) {
+        let said = kind | self.end << 14
+        let is_new = self.is_new || words_at(self.at, 1)[0] & ~IS_NEW != said
+        _ = changes_word(self.at, if is_new { said | IS_NEW } else { said })
         change(self.head, |mut h| {
-            h.next = (self.at + self.end) as u32
+            h.next = self.at +% self.end
             h.changes +%= is_new as u32
         })
     }
@@ -289,7 +294,7 @@ impl PageGpu {
     }
     fn note(self, room: u32 = 0) -> Note {
         let head = self.ready(room)
-        Note { head, at: look(head).next as usize, end: 4 }
+        Note { head, at: look(head).next, end: 4 }
     }
     @noinline
     fn say(self, kind: u32, words: [u32], more: [u32] = []) {
