@@ -674,7 +674,7 @@ fn a_length_that_an_implementation_of_one_program_says_is_not_asked_for_in_the_o
 fn what_one_program_hides_or_starts_changes_nothing_in_the_others() {
     const COUNTS: &str = "fn yes() -> bool { true }\n\nfn count(f: static fn() -> bool, all: Vec<String>) -> usize { if f() { all.len } else { 0 } }\n\nfn main() needs Out, Alloc {\n    let f: static fn() -> bool = yes\n    var (sum, last) = (0usize, \"\".to_string())\n    for i in 0..50usize {\n        let all: Vec<String> = (0..20usize).map(|k| \"{i} {k}\".to_string()).collect()\n        sum += count(f, all)\n        if i % 10 == 0 { last = \"at {i}\".to_string() }\n    }\n    Out.println(\"{sum} {last}\")\n}\n";
     const HIDES: &str = "@trusted\n\nuse std.intrinsics.ptr_to_int\n\nstruct Kept { at: usize }\n\nfn hide(p: ptr<u32>) -> Kept { Kept { at: ptr_to_int(p) } }\n\nfn main() needs Out, shared Alloc {\n    let all = [1u32, 2].par_map(|x| x + 1)\n    Out.println(\"{all[0] + all[1]}\")\n}\n";
-    let p = Place::empty("apart");
+    let p = Place::empty("told-apart");
     p.write("dream.toml", "[workspace]\nmembers = [\"apps\"]\n");
     p.write("apps/counts/main.dream", COUNTS);
     p.write("apps/hides/main.dream", HIDES);
