@@ -376,6 +376,7 @@ pub struct FnSig {
     pub cold: bool,
     pub folded: bool,
     pub newer: bool,
+    pub align_log2: u8,
     pub scalar: bool,
     pub callbacks: Callbacks,
     pub keeps: bool,

@@ -416,7 +416,11 @@ impl<'a> Collector<'a> {
             if name == sym::CASE && !matches!(it.kind, ItemKind::Test { params, .. } if !params.is_empty()) {
                 self.complain(d, Diag::error("E0104", at.name.span, "`@case` gives values to the parameters of a test"));
             }
-            if [sym::ORDERED, sym::ALIGN, sym::LENDS].contains(&name) && !matches!(it.kind, ItemKind::Struct { .. }) && !(name == sym::ALIGN && of_c(sym::C_OWN)) {
+            let has_code = matches!(it.kind, ItemKind::Fn(f) if f.flavor == ast::FnFlavor::Normal && (f.body.is_some() || !f.body_tokens.is_empty())) && !of_c(sym::C_IMPORT) && !of_c(sym::C_OWN);
+            if name == sym::ALIGN && !has_code && !matches!(it.kind, ItemKind::Struct { .. }) && !of_c(sym::C_OWN) {
+                self.complain(d, Diag::error("E0104", at.name.span, "only a `struct`, a function that has code of its own and a variable declared with `foreign let` can be `@align`"));
+            }
+            if [sym::ORDERED, sym::LENDS].contains(&name) && !matches!(it.kind, ItemKind::Struct { .. }) {
                 self.complain(d, Diag::error("E0104", at.name.span, format!("only a `struct` can be `@{name}`")));
             }
             if name == sym::FOLDED && !matches!(it.kind, ItemKind::Fn(f) if f.flavor == ast::FnFlavor::Ghost) {
@@ -443,7 +447,7 @@ impl<'a> Collector<'a> {
             if name == sym::SECTION && !matches!(a.expr_lists[at.args], [e] if matches!(a.exprs[e].kind, ExprKind::Str(_))) {
                 self.complain(d, Diag::error("E0104", at.span, "`@section` takes the name of a section, as in `@section(\"registry\")`"));
             }
-            if name == sym::ALIGN && of_c(sym::C_OWN) && !matches!(a.expr_lists[at.args], [e] if matches!(a.exprs[e].kind, ExprKind::Int { value, .. } if value.is_power_of_two() && value <= 4096)) {
+            if name == sym::ALIGN && (of_c(sym::C_OWN) || has_code) && !matches!(a.expr_lists[at.args], [e] if matches!(a.exprs[e].kind, ExprKind::Int { value, .. } if value.is_power_of_two() && value <= 4096)) {
                 self.complain(d, Diag::error("E0104", at.span, "`@align` takes one power of two up to 4096, as in `@align(64)`"));
             }
             if name == sym::LACKS {

@@ -1,7 +1,7 @@
 use crate::*;
 use dream_base::Span;
 use dream_ir::{FuncAttrs, FuncId, Sig, Sym, TrapCode};
-use dream_obj::{Form, Reloc, RelocKind, RelocTarget};
+use dream_obj::{Arch, Form, Reloc, RelocKind, RelocTarget};
 use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -68,6 +68,50 @@ impl Case {
         let code = status.code().unwrap_or_else(|| -signal.unwrap());
         (code, String::from_utf8(stdout).unwrap(), String::from_utf8(stderr).unwrap())
     }
+}
+
+#[test]
+fn functions_begin_at_the_multiple_they_ask_for_on_every_target() {
+    const ASKED: [u8; 10] = [0, 6, 2, 8, 0, 12, 5, 10, 2, 7];
+    let begins = |arch: Arch| -> [u8; 4] {
+        match arch {
+            Arch::X64 => [0x0f, 0x1f, 0x40, 0],
+            Arch::A64 => 0xd503_201f_u32.to_le_bytes(),
+            _ => 0x13_u32.to_le_bytes(),
+        }
+    };
+    let libc = [SharedLibrary::unchecked("c", "libc.so")];
+    for target in Target::MACHINES {
+        let mut c = Case::default();
+        for (i, log2) in ASKED.iter().enumerate() {
+            let own = [&begins(target.arch)[..], &0x5ead_0000_u32.wrapping_add(i as u32 * 0x0101).to_le_bytes(), &0x7eab_1e55_u32.to_le_bytes()].concat();
+            let f = c.function(&format!("f{i}"), &[&own, &vec![0; i * 8 + 4]]);
+            let code = std::mem::take(c.at(f));
+            *c.at(f) = code.at_a_multiple_of(*log2, i % 2 == 1);
+            c.module.decls[f].attrs.export = true;
+            c.module.decls[f].attrs.cold = i % 2 == 1;
+        }
+        for relax in [false, true] {
+            let needs = Needs { libraries: if target.form == Form::Hosted { &libc } else { &[] }, ..Needs::default() };
+            let image = link(&Program { needs, ..c.program(target) }, Options { relax, ..Options::default() }).unwrap_or_else(|e| panic!("{}: {e:?}", target.name()));
+            for (i, log2) in ASKED.iter().enumerate() {
+                let own = c.at(FuncId(i as u32)).bytes[..12].to_vec();
+                let at = image.windows(12).position(|w| w == own).unwrap_or_else(|| panic!("{}: f{i} is there", target.name()));
+                let begin = if image.starts_with(b"MZ") { address_in_windows(&image, at) } else { at };
+                assert_eq!(begin % (1 << log2), 0, "{} relax {relax}: f{i} begins at {begin:#x}", target.name());
+            }
+        }
+    }
+}
+
+fn address_in_windows(image: &[u8], at: usize) -> usize {
+    let word = |at: usize| u32::from_le_bytes(image[at..at + 4].try_into().unwrap()) as usize;
+    let head = word(0x3c);
+    let sections = head + 24 + (word(head + 20) & 0xffff);
+    let count = word(head + 4) >> 16;
+    let holds = |s: &usize| (word(s + 20)..word(s + 20) + word(s + 16)).contains(&at);
+    let section = (0..count).map(|i| sections + i * 40).find(holds).unwrap();
+    at - word(section + 20) + word(section + 12)
 }
 
 #[test]

@@ -717,6 +717,15 @@ impl Cx<'_> {
                 sym::COLD => sig.cold = true,
                 sym::FOLDED => sig.folded = true,
                 sym::NEWER_CPU => sig.newer = true,
+                sym::ALIGN => {
+                    if let [e] = a.expr_lists[at.args]
+                        && let ExprKind::Int { value: n, .. } = a.exprs[e].kind
+                        && n.is_power_of_two()
+                        && n <= MOST_ALIGN
+                    {
+                        sig.align_log2 = n.trailing_zeros() as u8;
+                    }
+                }
                 sym::WITHOUT_VECTORS => sig.scalar = true,
                 sym::CHECKED => sig.checked = true,
                 sym::ONLY_WITH if self.comes_with_the_compiler(d) => sig.only_with = self.companions(a, src.scope, it, f, at, diags),
@@ -1638,6 +1647,7 @@ pub fn plain_sig() -> FnSig {
         cold: false,
         folded: false,
         newer: false,
+        align_log2: 0,
         scalar: false,
         callbacks: Callbacks::IN_TURN,
         keeps: false,

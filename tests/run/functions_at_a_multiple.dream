@@ -1,0 +1,59 @@
+use std.intrinsics.size_of
+
+@align(64)
+@noinline
+fn hashed(xs: [u64]) -> u64 {
+    var s = 7u64
+    for x in xs { s = s *% 31 +% x }
+    s
+}
+
+@align(256)
+fn hashed_too(xs: [u64]) -> u64 {
+    var s = 7u64
+    for x in xs { s = s *% 31 +% x }
+    s
+}
+
+@align(64)
+fn hashed_alike(xs: [u64]) -> u64 {
+    var s = 7u64
+    for x in xs { s = s *% 31 +% x }
+    s
+}
+
+@align(2048)
+@cold
+fn seldom(xs: [u64]) -> u64 { xs.len as u64 }
+
+@align(4096)
+fn first_of<T>(xs: [T]) -> u64 { size_of<T>() as u64 + xs.len as u64 }
+
+@align(1)
+fn anywhere(xs: [u64]) -> u64 { xs.len as u64 * 5 }
+
+struct Scaled {
+    by: u64,
+}
+
+impl Scaled {
+    @align(512)
+    fn sum(self, xs: [u64]) -> u64 {
+        var s = 0u64
+        for x in xs { s += x * self.by }
+        s
+    }
+}
+
+fn main()
+    needs Out
+{
+    let xs = [1u64, 2, 3]
+    let all: [static fn([u64]) -> u64; 6] = [
+        hashed, hashed_too, hashed_alike, seldom, first_of<u64>, anywhere
+    ]
+    for f in all { Out.println("{f(xs)}") }
+    let of_bytes: static fn([u8]) -> u64 = first_of<u8>
+    let of_a_method: static fn(Scaled, [u64]) -> u64 = Scaled.sum
+    Out.println("{of_bytes([1, 2])} {of_a_method(Scaled { by: 2 }, xs)}")
+}

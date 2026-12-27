@@ -1,0 +1,41 @@
+@align(3)
+fn three() {}
+
+@align(8192)
+fn larger_than_a_page() {}
+
+@align(0)
+fn nothing() {}
+
+@align
+fn without_a_number() {}
+
+@align(16, 32)
+fn two_numbers() {}
+
+const LINE: usize = 64
+
+@align(LINE)
+fn by_a_name() {}
+
+@align(64)
+enum Kind { One, Two }
+
+@align(64)
+ghost fn only_said(x: i32) -> bool { x > 0 }
+
+@align(64)
+test "of nothing" {}
+
+trait Shape {
+    @align(64)
+    fn area(self) -> f64
+
+    @align(5)
+    fn twice(self) -> f64 { self.area() * 2.0 }
+}
+
+@align(64)
+fn right() {}
+
+fn main() {}

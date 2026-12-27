@@ -8,7 +8,7 @@ use crate::homes::Record;
 use crate::layout::*;
 use crate::ssa::*;
 use crate::told::apart;
-use dream_base::{FxHashMap, IndexVec};
+use dream_base::{Diag, FxHashMap, IndexVec};
 use dream_ir::{BlockOp, FuncDecl, FuncId, Function, Mem, Sig, Sym, Type};
 use dream_obj::{AT_LOAD, AT_UNLOAD, Form, Os, OwnPlace, WORDS_OF_LIBC_ON_FREEBSD};
 use dream_thir::reads::{Reads, replay, separately};
@@ -96,6 +96,11 @@ fn translate(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
 
 fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Option<Compiled> {
     let abi = cx.inst(key).1;
+    if abi.attrs.align_log2 > 0 && cx.opts.target.is_wasm() {
+        let name = &cx.p.defs[key.def].name;
+        let d = Diag::warning("W0529", cx.p.defs[key.def].span, format!("`@align` on `{name}` means nothing in WebAssembly"));
+        crate::told::tell(d.note("where the code of a function lies is up to the engine that runs the module"));
+    }
     let mut fx = Fx::new(cx, cache, abi);
     fx.in_memory = in_memory;
     fx.is_apart = matches!(key.part, Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. });

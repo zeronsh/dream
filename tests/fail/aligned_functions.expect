@@ -1,0 +1,67 @@
+error[E0104]: `@align` takes one power of two up to 4096, as in `@align(64)`
+ --> tests/fail/aligned_functions.dream:1:1
+  |
+1 | @align(3)
+  | ^^^^^^^^^
+
+error[E0104]: `@align` takes one power of two up to 4096, as in `@align(64)`
+ --> tests/fail/aligned_functions.dream:4:1
+  |
+4 | @align(8192)
+  | ^^^^^^^^^^^^
+
+error[E0104]: `@align` takes one power of two up to 4096, as in `@align(64)`
+ --> tests/fail/aligned_functions.dream:7:1
+  |
+7 | @align(0)
+  | ^^^^^^^^^
+
+error[E0104]: `@align` takes one power of two up to 4096, as in `@align(64)`
+  --> tests/fail/aligned_functions.dream:10:1
+   |
+10 | @align
+   | ^^^^^^
+
+error[E0104]: `@align` takes one power of two up to 4096, as in `@align(64)`
+  --> tests/fail/aligned_functions.dream:13:1
+   |
+13 | @align(16, 32)
+   | ^^^^^^^^^^^^^^
+
+error[E0104]: `@align` takes one power of two up to 4096, as in `@align(64)`
+  --> tests/fail/aligned_functions.dream:18:1
+   |
+18 | @align(LINE)
+   | ^^^^^^^^^^^^
+
+error[E0104]: only a `struct`, a function that has code of its own and a variable declared with `foreign let` can be `@align`
+  --> tests/fail/aligned_functions.dream:21:2
+   |
+21 | @align(64)
+   |  ^^^^^
+
+error[E0104]: only a `struct`, a function that has code of its own and a variable declared with `foreign let` can be `@align`
+  --> tests/fail/aligned_functions.dream:24:2
+   |
+24 | @align(64)
+   |  ^^^^^
+
+error[E0104]: only a `struct`, a function that has code of its own and a variable declared with `foreign let` can be `@align`
+  --> tests/fail/aligned_functions.dream:27:2
+   |
+27 | @align(64)
+   |  ^^^^^
+
+error[E0104]: only a `struct`, a function that has code of its own and a variable declared with `foreign let` can be `@align`
+  --> tests/fail/aligned_functions.dream:31:6
+   |
+31 |     @align(64)
+   |      ^^^^^
+
+error[E0104]: `@align` takes one power of two up to 4096, as in `@align(64)`
+  --> tests/fail/aligned_functions.dream:34:5
+   |
+34 |     @align(5)
+   |     ^^^^^^^^^
+
+11 errors; `dream explain E0104` tells more

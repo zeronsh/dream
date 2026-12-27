@@ -360,6 +360,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
                 insists: sig.inline == InlineHint::Always && !cx.comes_with_the_compiler(k.def),
                 cold: sig.cold,
                 newer: sig.newer,
+                align_log2: sig.align_log2,
                 scalar: sig.scalar,
                 grows: if k.def == cx.lang.vec_grow_for && needs.iter().all(|n| cx.is_arena(n.1)) { cx.layout(k.args[0]).size.min(u32::MAX as u64) as u32 } else { 0 },
                 laws: crate::laws::of(cx, k),
@@ -389,7 +390,8 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         Part::Interrupt { line, .. } | Part::Interrupted { line, .. } => {
             let is_entry = matches!(k.part, Part::Interrupt { .. });
             let params = vec![(Mode::Read, Ty::USIZE, Role::Plain); 1 + (cx.opts.target.arch == dream_obj::Arch::X64 && dream_ir::gets_code_on_x86(line)) as usize];
-            let attrs = FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() };
+            let align_log2 = if is_entry { cx.p.fns.get(&k.def).map_or(0, |s| s.align_log2) } else { 0 };
+            let attrs = FuncAttrs { inline: Inline::Never, align_log2, ..FuncAttrs::default() };
             build_as(cx, Shape { params: &params, ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs, if is_entry { Conv::Interrupt } else { Conv::Dream })
         }
         Part::Ended { gets_code, .. } => {
@@ -450,7 +452,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             FnAbi { sig: Sig { params: vec![Param::new(Type::PTR)], conv: crate::c::conv_of(cx.opts.target), ..Sig::default() }, ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }
         }
         Part::Called | Part::Served { .. } => {
-            let attrs = FuncAttrs { inline: Inline::Never, export: k.part == Part::Called && (cx.exported(k.def).is_some() || cx.p.is_called_by_the_system(k.def)), ..FuncAttrs::default() };
+            let attrs = FuncAttrs { inline: Inline::Never, export: k.part == Part::Called && (cx.exported(k.def).is_some() || cx.p.is_called_by_the_system(k.def)), align_log2: cx.p.fns.get(&k.def).map_or(0, |s| s.align_log2), ..FuncAttrs::default() };
             FnAbi { sig: crate::c::called(cx, k).sig(cx, k.def), ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }
         }
         Part::ConstEval(_) => build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs::default()),

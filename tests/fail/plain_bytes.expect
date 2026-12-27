@@ -16,7 +16,7 @@ error[E0104]: only a `struct` can be `@ordered`
 26 | @ordered
    |  ^^^^^^^
 
-error[E0104]: only a `struct` can be `@align`
+error[E0104]: only a `struct`, a function that has code of its own and a variable declared with `foreign let` can be `@align`
   --> tests/fail/plain_bytes.dream:29:2
    |
 29 | @align(8)

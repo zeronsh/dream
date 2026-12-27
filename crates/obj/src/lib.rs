@@ -143,6 +143,19 @@ pub struct Code {
     pub endings: Option<Box<Endings>>,
 }
 
+impl Code {
+    pub const USUAL_ALIGN_LOG2: u8 = 4;
+    pub const LEAST_ALIGN_LOG2: u8 = 2;
+
+    pub fn at_a_multiple_of(mut self, log2: u8, is_cold: bool) -> Code {
+        if log2 > 0 {
+            let usual = if self.align_log2 > 0 || is_cold { self.align_log2.max(Code::LEAST_ALIGN_LOG2) } else { Code::USUAL_ALIGN_LOG2 };
+            self.align_log2 = log2.max(usual);
+        }
+        self
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Endings {
     pub jumps: Vec<Jump>,

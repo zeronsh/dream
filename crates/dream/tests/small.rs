@@ -112,6 +112,63 @@ fn code_of(program: &[u8], function: &str) -> Vec<u8> {
     program[start as usize..][..word(found + 16, 8) as usize].to_vec()
 }
 
+fn beginning_of(program: &[u8], function: &str) -> u64 {
+    let word = |at, n| word(program, at, n);
+    let section = |i: u64| word(40, 8) + 64 * i;
+    let symbols = (0..word(60, 2)).map(section).find(|s| word(s + 4, 4) == 2).expect("the program has names");
+    let names = word(section(word(symbols + 40, 4)) + 24, 8);
+    let is_it = |s: &u64| program[(names + word(*s, 4)) as usize..].strip_prefix(function.as_bytes()).is_some_and(|rest| rest[0] == 0 || rest.starts_with(b".link\0"));
+    let found = (0..word(symbols + 32, 8) / 24).map(|i| word(symbols + 24, 8) + 24 * i).find(is_it).unwrap_or_else(|| panic!("the program has {function}"));
+    word(found + 8, 8)
+}
+
+const FOR_C: &str = "@trusted
+
+@align(4096)
+pub foreign fn on_a_page(x: u64) -> u64 { x * 3 + 7 }
+
+@align(128)
+pub foreign fn in_a_line(x: u64) -> u64 { x * 3 + 7 }
+
+@align(64)
+@noinline
+fn mixed(xs: [u64]) -> u64 {
+    var s = 7u64
+    for x in xs { s = s *% 31 +% x }
+    s
+}
+
+pub foreign fn of_three(a: u64, b: u64, c: u64) -> u64 { mixed([a, b, c]) }
+";
+
+#[test]
+fn functions_begin_at_the_multiple_that_align_says() {
+    const PROGRAM: &str = "tests/run/functions_at_a_multiple.dream";
+    let dir = scratch().join("at-a-multiple");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("for_c.dream"), FOR_C).unwrap();
+    let for_c = dir.join("for_c.dream");
+    let own = [("hashed", 64), ("hashed_too", 256), ("hashed_alike", 64), ("seldom", 2048), ("first_of<u64>", 4096)].map(|(f, n)| (format!("functions_at_a_multiple.{f}"), n));
+    let library = [("on_a_page", 4096), ("in_a_line", 128), ("for_c.mixed", 64)].map(|(f, n)| (f.to_owned(), n));
+    for target in ["x86_64-linux", "aarch64-linux", "riscv64-linux", "x86_64-freebsd", "aarch64-freebsd"] {
+        for how in ["-O", "--small", "--debug"] {
+            for (source, name, functions) in [(PROGRAM, "program", &own[..]), (for_c.to_str().unwrap(), "for_c.a", &library[..])] {
+                let output = dir.join(name);
+                let built = compiler(&["build", how, "--no-cache", &format!("--target={target}"), source, "-o", output.to_str().unwrap()]);
+                assert_eq!(built.exit, 0, "{target} {how}: {}", built.stderr);
+                let bytes = std::fs::read(&output).unwrap();
+                let object = if name == "program" { 0 } else { bytes.windows(4).position(|w| w == b"\x7fELF").unwrap() };
+                for (f, multiple) in functions {
+                    let at = beginning_of(&bytes[object..], f);
+                    assert_eq!(at % multiple, 0, "{target} {how}: {f} begins at {at:#x}");
+                }
+            }
+        }
+    }
+    let web = compiler(&["build", "-O", "--no-cache", "--target=wasm32-wasi", PROGRAM, "-o", dir.join("program.wasm").to_str().unwrap()]);
+    assert!(web.exit == 0 && web.stderr.contains("warning[W0529]: `@align` on `hashed` means nothing in WebAssembly"), "{}", web.stderr);
+}
+
 #[test]
 fn every_way_of_a_handler_has_its_own_jump_to_the_next() {
     for how in ["-O", "--small"] {

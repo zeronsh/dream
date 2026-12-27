@@ -37,6 +37,10 @@ pub fn compile_for(target: Target, m: &Module, id: FuncId, f: &Function) -> Code
 }
 
 pub fn compile_on(target: Target, before_avx: bool, m: &Module, id: FuncId, f: &Function) -> Code {
+    code_of(target, before_avx, m, id, f).at_a_multiple_of(f.attrs.align_log2, f.attrs.cold)
+}
+
+fn code_of(target: Target, before_avx: bool, m: &Module, id: FuncId, f: &Function) -> Code {
     if f.sig.conv == Conv::Interrupt {
         let answer = f.answers_interrupt().expect("the verifier has seen that it only calls");
         return match target.arch {

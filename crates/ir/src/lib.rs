@@ -610,6 +610,7 @@ pub struct FuncAttrs {
     pub narrow: bool,
     pub near: bool,
     pub grows: u32,
+    pub align_log2: u8,
     pub block: Option<BlockOp>,
     pub laws: Laws,
 }

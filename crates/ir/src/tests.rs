@@ -79,6 +79,17 @@ fn round_trip() {
 }
 
 #[test]
+fn the_multiple_a_function_begins_at_is_kept_in_words() {
+    let m = parse::parse_module("func @f(v0: i64) -> i64 noinline cold align 64 {\nb0:\n ret v0\n}\nfunc @g() align 4096 {\nb0:\n ret\n}\nfunc @h() {\nb0:\n ret\n}\n").unwrap();
+    let again = parse::parse_module(&m.to_string()).unwrap();
+    for m in [&m, &again] {
+        assert_eq!(["f", "g", "h"].map(|f| m.decls[m.find(f).unwrap()].attrs.align_log2), [6, 12, 0]);
+        assert!(m.decls[m.find("f").unwrap()].attrs.cold);
+    }
+    assert_eq!(m.to_string(), again.to_string());
+}
+
+#[test]
 fn cfg() {
     let m = parse::parse_module(SAMPLE).unwrap();
     let f = m.bodies[m.find("sum").unwrap()].as_ref().unwrap();

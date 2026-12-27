@@ -195,6 +195,9 @@ fn attrs(a: &FuncAttrs) -> String {
     if let Some(op) = a.block {
         let _ = write!(s, " block {op}");
     }
+    if a.align_log2 != 0 {
+        let _ = write!(s, " align {}", 1u64 << a.align_log2);
+    }
     if a.grows != 0 {
         let _ = write!(s, " grows {}", a.grows);
     }

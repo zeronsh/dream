@@ -2045,6 +2045,7 @@ impl Gen<'_> {
             near: false,
             block: None,
             grows: 0,
+            align_log2: 0,
             export: false,
             laws: Laws::NONE,
         };
