@@ -38,7 +38,7 @@ pub fn before_avx(f: &Function, cpu: &Cpu) -> Option<Function> {
     let mut part = now.values.iter().map(|v| v.ty.bytes()).max().unwrap_or(0).max(2 * HALF);
     while part > HALF {
         part /= 2;
-        now = now.halved_to(part, true, &|_| false);
+        now = now.halved_to(part, true, &|_, _| false);
     }
     expand_each(&now, cpu, false).or(Some(now))
 }
@@ -338,7 +338,7 @@ fn expand_each(f: &Function, cpu: &Cpu, wide: bool) -> Option<Function> {
     if wide || !f.has_wide_or_masked() {
         return expand_ops::<X64>(f, cpu, wide);
     }
-    let f = f.halved(true, &|_| false);
+    let f = f.halved(true, &|ty, by| by == ByMask::Load && cpu.features.has(Feature::Avx2) && ty.scalar_bytes() >= 4 && ty.bytes() >= 16);
     Some(expand_ops::<X64>(&f, cpu, false).unwrap_or(f))
 }
 

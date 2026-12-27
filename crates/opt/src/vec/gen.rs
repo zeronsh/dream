@@ -751,6 +751,7 @@ impl Gen<'_> {
         let whole = x.count == self.p.vf && x.factor == 1;
         let last = x.count as i64 - 1;
         let steps = self.hoisted(|g| g.emit(|e| e.vconst(ty.vec(x.count), if x.down { widen::steps_bytes(ty, x.count, last, -1) } else { widen::steps_bytes(ty, x.count, 0, 1) })));
+        let by_sign = !self.p.masks && x.count < 128;
         let was = std::mem::replace(&mut self.in_pre, false);
         let m = self.emit(|e| {
             let mut n = left;
@@ -763,7 +764,7 @@ impl Gen<'_> {
             }
             let n = if x.bytes < 8 { e.cast(CastOp::Trunc, ty, n) } else { n };
             let all = e.ins(Inst::Splat(ty.vec(x.count), n));
-            e.cmp(Cc::Ult, steps, all)
+            e.cmp(if by_sign { Cc::Slt } else { Cc::Ult }, steps, all)
         });
         self.in_pre = was;
         self.left_masks.insert(x, m);

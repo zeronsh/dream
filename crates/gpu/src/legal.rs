@@ -83,7 +83,7 @@ pub fn legal(m: &Module, id: FuncId, puts_bytes: bool, troubles: &mut Vec<Troubl
     let f = m.bodies[id].as_ref().expect("a shader has a body");
     let mut f = f.clone();
     if f.has_wider_or_masked(Type::MAX_BYTES) {
-        f = f.halved_to(Type::MAX_BYTES, true, &|_| false);
+        f = f.halved_to(Type::MAX_BYTES, true, &|_, _| false);
     }
     enter_loops_at_one_place(&mut f);
     f.compact();

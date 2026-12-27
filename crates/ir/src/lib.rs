@@ -17,6 +17,7 @@ pub mod scalar;
 pub mod verify;
 
 pub use build::Builder;
+pub use legalize::ByMask;
 use dream_base::{BitSet, IndexVec, List, Pool, Span, newtype_index};
 
 pub const THREAD_BLOCK_WORDS: usize = 256;

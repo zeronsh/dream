@@ -92,7 +92,7 @@ impl Function {
     }
     pub fn without_vectors_and_sources(&self) -> (Function, Sources) {
         if self.insts.iter().any(|n| matches!(n.op, Inst::MaskLoad(..) | Inst::MaskStore(..))) {
-            let (plain, first) = self.halved_with_sources(Type::MAX_BYTES, true, &|_| false);
+            let (plain, first) = self.halved_with_sources(Type::MAX_BYTES, true, &|_, _| false);
             let (f, mut second) = apart_from(&plain);
             second.insts.iter_mut().chain(second.terms.iter_mut()).for_each(|s| {
                 *s = match *s {

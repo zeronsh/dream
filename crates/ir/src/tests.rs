@@ -221,7 +221,7 @@ fn the_second_half_of_an_access_at_the_last_offset_stays_in_place() {
     let text = "func @f(v0: ptr) -> i32x8 {\nb0:\n  v1 = load.i32x8 v0 + 2147483640 align 4\n  store v1, v0 + 2147483640 align 4\n  ret v1\n}\n";
     let m = parse::parse_module(text).unwrap();
     let mut m = m;
-    m.bodies[FuncId(0)] = Some(m.bodies[FuncId(0)].as_ref().unwrap().halved_to(16, true, &|_| true));
+    m.bodies[FuncId(0)] = Some(m.bodies[FuncId(0)].as_ref().unwrap().halved_to(16, true, &|_, _| true));
     let text = m.to_string();
     assert_eq!(text.matches("+ 2147483640").count(), 2, "{text}");
     assert_eq!(text.matches("+ 16").count(), 2, "{text}");
@@ -275,7 +275,7 @@ fn a_masked_access_that_nothing_reaches_is_not_split_for_ever() {
     let mut f = m.bodies[FuncId(0)].clone().unwrap();
     let mut turns = 0;
     while f.has_wider_or_masked(16) {
-        f = f.halved_to((32 >> turns).max(16), true, &|_| false);
+        f = f.halved_to((32 >> turns).max(16), true, &|_, _| false);
         turns += 1;
         assert!(turns < 4);
     }

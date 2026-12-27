@@ -178,9 +178,9 @@ impl Machine for X64 {
         abi::chain_stack(before_avx)
     }
     fn expand(f: &Function, before_avx: bool) -> Option<Function> {
-        let split = f.has_wide_or_masked().then(|| f.halved(true, &|_| false));
+        let split = f.has_wide_or_masked().then(|| f.halved(true, &|_, _| false));
         let now = split.as_ref().unwrap_or(f);
-        if before_avx && now.has_wider(HALF) { Some(now.halved_to(HALF, true, &|_| false)) } else { split }
+        if before_avx && now.has_wider(HALF) { Some(now.halved_to(HALF, true, &|_, _| false)) } else { split }
     }
     fn signature(sig: &Sig, before_avx: bool) -> Cow<'_, Sig> {
         if before_avx && sig.has_wider(HALF) { Cow::Owned(sig.halved_to(HALF)) } else { Cow::Borrowed(sig) }

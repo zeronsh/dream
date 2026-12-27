@@ -43,7 +43,11 @@ impl Isel<'_, X64> {
         let r = node.first;
         match node.op {
             Nop | Assume(_) | Valid(..) => {}
-            MaskLoad(..) | MaskStore(..) => unreachable!("a masked access without mask registers"),
+            MaskLoad(ty, m, p, off, mem) => {
+                let at = self.amode(p, off).within(mem);
+                self.load_some_lanes(r, ty, m, at)
+            }
+            MaskStore(..) => unreachable!("a masked store without mask registers"),
             Iconst(..) | Fconst(..) | Vconst(..) | FuncAddr(_) => {}
             GlobalAddr(g, o) => {
                 if !near(o) {

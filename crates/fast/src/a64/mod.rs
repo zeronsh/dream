@@ -164,9 +164,9 @@ impl Machine for A64 {
         if !f.has_wider_or_masked(abi::PART) {
             return None;
         }
-        let halves = f.has_wide_or_masked().then(|| f.halved(true, &|_| false));
+        let halves = f.has_wide_or_masked().then(|| f.halved(true, &|_, _| false));
         let f = halves.as_ref().unwrap_or(f);
-        Some(f.halved_to(abi::PART, true, &|_| false))
+        Some(f.halved_to(abi::PART, true, &|_, _| false))
     }
     fn set_target(own: &mut State, a: &mut Self::Asm, target: dream_obj::Target, _: bool) {
         a.set_target(target);

@@ -116,11 +116,11 @@ b8(v107: i64, v108: i64):
   v109 = cmp.ult v107, v38
   assume v109
   v110 = sub v38, v107
-  v111 = iconst.i64 -4
-  v112 = and v110, v111
-  v113 = iconst.i64 4
-  v114 = cmp.uge v110, v113
-  br v114, b9, b12(v107, v108)
+  v111 = iconst.i64 -1
+  v112 = add v110, v111
+  v113 = iconst.i64 -2
+  v114 = cmp.ult v112, v113
+  br v114, b9, b12
 b9:
   v115 = vconst.i64x4 x0000000000000000000000000000000000000000000000000000000000000000
   v116 = vconst.i64x4 xffffffff00000000ffffffff00000000ffffffff00000000ffffffff00000000
@@ -130,80 +130,85 @@ b9:
   v120 = add v118, v119
   v121 = vconst.i64x4 x0400000000000000040000000000000004000000000000000400000000000000
   v122 = vconst.i64x4 x0100000000000000010000000000000001000000000000000100000000000000
-  v123 = iconst.i64 0
-  jump b10(v115, v120, v123)
-b10(v124: i64x4, v125: i64x4, v126: i64):
-  v127 = add v125, v121
-  v128 = add v117, v125
-  v129 = add v128, v122
-  v130 = and v128, v116
-  v131 = and v129, v116
-  v132 = mul v130, v131
-  v133 = xor v124, v132
-  v134 = iconst.i64 4
-  v135 = add v126, v134
-  v136 = cmp.ne v135, v112
-  br v136, b10(v133, v127, v135), b11(v133)
-b11(v137: i64x4):
-  v138 = iconst.i64 1
-  v139 = add v107, v112
-  v140 = reduce.xor v137
-  v141 = xor v108, v140
-  v142 = cmp.eq v112, v110
-  br v142, b15(v141), b12(v139, v141)
-b12(v143: i64, v144: i64):
-  v145 = cmp.ult v143, v38
-  assume v145
-  jump b13(v143, v144)
-b13(v146: i64, v147: i64):
-  v148 = add v40, v146
-  v149 = add v148, v3
-  v150 = mul v148, v149
-  v151 = cmp.ult v150, v4
-  assume v151
-  v152 = xor v147, v150
-  v153 = add v146, v3
-  v154 = cmp.ult v153, v38
-  br v154, b13(v153, v152), b14(v152)
-b14(v155: i64):
-  jump b15(v155)
-b15(v156: i64):
-  jump b16(v156)
-b16(v157: i64):
-  jump b17(v157)
-b17(v158: i64):
-  v159 = add v40, v3
-  v160 = cmp.ult v159, v35
-  br v160, b3(v159, v158), b18(v158)
-b18(v161: i64):
-  jump b26(v161)
+  v123 = vconst.i64x4 x0000000000000000010000000000000002000000000000000300000000000000
+  v124 = iconst.i64 0
+  jump b10(v110, v115, v120)
+b10(v125: i64, v126: i64x4, v127: i64x4):
+  v128 = iconst.i64 4
+  v129 = umin v125, v128
+  v130 = add v127, v121
+  v131 = add v117, v127
+  v132 = add v131, v122
+  v133 = and v131, v116
+  v134 = and v132, v116
+  v135 = mul v133, v134
+  v136 = xor v126, v135
+  v137 = splat.i64x4 v129
+  v138 = cmp.slt v123, v137
+  v139 = select v138, v136, v126
+  v140 = iconst.i64 4
+  v141 = usubsat v125, v140
+  v142 = cmp.ne v141, v124
+  br v142, b10(v141, v139, v130), b11(v139)
+b11(v143: i64x4):
+  v144 = iconst.i64 1
+  v145 = add v107, v110
+  v146 = reduce.xor v143
+  v147 = xor v108, v146
+  jump b15(v147)
+b12:
+  v148 = cmp.ult v107, v38
+  assume v148
+  jump b13(v107, v108)
+b13(v149: i64, v150: i64):
+  v151 = add v40, v149
+  v152 = add v151, v3
+  v153 = mul v151, v152
+  v154 = cmp.ult v153, v4
+  assume v154
+  v155 = xor v150, v153
+  v156 = add v149, v3
+  v157 = cmp.ult v156, v38
+  br v157, b13(v156, v155), b14(v155)
+b14(v158: i64):
+  jump b15(v158)
+b15(v159: i64):
+  jump b16(v159)
+b16(v160: i64):
+  jump b17(v160)
+b17(v161: i64):
+  v162 = add v40, v3
+  v163 = cmp.ult v162, v35
+  br v163, b3(v162, v161), b18(v161)
+b18(v164: i64):
+  jump b26(v164)
 b19 cold:
   jump b20(v2, v2)
-b20(v162: i64, v163: i64):
-  v164 = cmp.ult v2, v6
-  br v164, b21, b24(v163)
+b20(v165: i64, v166: i64):
+  v167 = cmp.ult v2, v6
+  br v167, b21, b24(v166)
 b21:
-  jump b22(v2, v163)
-b22(v165: i64, v166: i64):
-  v167 = add v162, v165
-  v168 = add v167, v3
-  v169 = mul v167, v168
-  v170 = cmp.ult v169, v4
-  check.overflow v170
-  v171 = xor v166, v169
-  v172 = add v165, v3
-  v173 = cmp.ult v172, v6
-  br v173, b22(v172, v171), b23(v171)
-b23(v174: i64):
-  jump b24(v174)
-b24(v175: i64):
-  v176 = add v162, v3
-  v177 = cmp.ult v176, v5
-  br v177, b20(v176, v175), b25(v175)
-b25(v178: i64):
-  jump b26(v178)
-b26(v179: i64):
-  jump b27(v179)
-b27(v180: i64):
-  ret v180
+  jump b22(v2, v166)
+b22(v168: i64, v169: i64):
+  v170 = add v165, v168
+  v171 = add v170, v3
+  v172 = mul v170, v171
+  v173 = cmp.ult v172, v4
+  check.overflow v173
+  v174 = xor v169, v172
+  v175 = add v168, v3
+  v176 = cmp.ult v175, v6
+  br v176, b22(v175, v174), b23(v174)
+b23(v177: i64):
+  jump b24(v177)
+b24(v178: i64):
+  v179 = add v165, v3
+  v180 = cmp.ult v179, v5
+  br v180, b20(v179, v178), b25(v178)
+b25(v181: i64):
+  jump b26(v181)
+b26(v182: i64):
+  jump b27(v182)
+b27(v183: i64):
+  ret v183
 }

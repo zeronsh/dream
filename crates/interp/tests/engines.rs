@@ -1,5 +1,5 @@
 use dream_interp::*;
-use dream_ir::{BinOp, Cc, Def, Inst, Module, Param, Sig, Type, Value, parse::parse_module, verify};
+use dream_ir::{BinOp, ByMask, Cc, Def, Inst, Module, Param, Sig, Type, Value, parse::parse_module, verify};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -160,7 +160,7 @@ fn on_wide(body: &str) -> Module {
     m
 }
 
-fn halved(m: &Module, keep: &dyn Fn(dream_ir::Type) -> bool) -> Module {
+fn halved(m: &Module, keep: &dyn Fn(Type, ByMask) -> bool) -> Module {
     let mut h = m.clone();
     let f = h.bodies.raw[0].as_mut().unwrap();
     *f = f.halved(true, keep);
@@ -168,14 +168,14 @@ fn halved(m: &Module, keep: &dyn Fn(dream_ir::Type) -> bool) -> Module {
     verify::module(&h).unwrap();
     let f = h.bodies.raw[0].as_ref().unwrap();
     assert!(f.values.iter().all(|v| v.ty.bytes() <= 32), "{h}");
-    assert!(!f.insts.iter().any(|n| matches!(n.op, Inst::MaskLoad(ty, ..) if !keep(ty))), "{h}");
+    assert!(!f.insts.iter().any(|n| matches!(n.op, Inst::MaskLoad(ty, ..) if !keep(ty, ByMask::Load))), "{h}");
     h
 }
 
 fn in_parts_of_16(m: &Module) -> Module {
     let mut h = m.clone();
     for f in h.bodies.iter_mut().flatten() {
-        *f = f.halved(true, &|_| false).halved_to(16, true, &|_| false);
+        *f = f.halved(true, &|_, _| false).halved_to(16, true, &|_, _| false);
         f.compact();
     }
     let types = |tys: &[Type]| -> Vec<Type> { tys.iter().flat_map(|t| if t.bytes() > 16 { vec![t.scalar().vec(t.lanes() / 2); 2] } else { vec![*t] }).collect() };
@@ -312,7 +312,7 @@ fn wide_vectors_split_into_halves() {
                 assert_eq!(both(&m, &[Val::i64(seed)]), both(&scalar, &[Val::i64(seed)]), "{m}\n{scalar}");
             }
         }
-        for keep in [&|_| false, &|ty: dream_ir::Type| ty.scalar_bytes() >= 4] as [&dyn Fn(dream_ir::Type) -> bool; 2] {
+        for keep in [&|_, _| false, &|ty: Type, _| ty.scalar_bytes() >= 4, &|ty: Type, by| ty.scalar_bytes() >= 4 && by == ByMask::Load] as [&dyn Fn(Type, ByMask) -> bool; 3] {
             let h = halved(&m, keep);
             for seed in [1, -77] {
                 let want = both(&m, &[Val::i64(seed)]);

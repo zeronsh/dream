@@ -84,6 +84,10 @@ pub fn has_masks(cpu: &Cpu) -> bool {
     cpu.supports(Kind::KLogic, Width::B32)
 }
 
+pub fn loads_some_lanes(cpu: &Cpu) -> bool {
+    cpu.arch == Arch::X64 && !has_masks(cpu) && cpu.features.has(dream_cpu::Feature::Avx2)
+}
+
 pub fn is_before_avx(cpu: &Cpu) -> bool {
     cpu.arch == Arch::X64 && !cpu.has_avx()
 }

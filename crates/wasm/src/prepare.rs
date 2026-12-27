@@ -24,7 +24,7 @@ pub fn prepare(f: &Function, options: &Options) -> Function {
     let mut f = Cow::Borrowed(f);
     let mut part = Type::MAX_BYTES / 2;
     while f.has_wider_or_masked(LARGEST_VECTOR) {
-        f = Cow::Owned(f.halved_to(part, true, &|_| false));
+        f = Cow::Owned(f.halved_to(part, true, &|_, _| false));
         part = (part / 2).max(LARGEST_VECTOR);
     }
     let mut f = f.into_owned();

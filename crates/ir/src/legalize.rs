@@ -6,6 +6,12 @@ pub const LARGEST: u32 = 32;
 const FAR: i32 = i32::MAX - 64;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ByMask {
+    Load,
+    Store,
+    Pack,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Source {
     Inst(InstId),
     Term(Block),
@@ -32,13 +38,13 @@ impl Function {
     pub fn has_wider(&self, part: u32) -> bool {
         self.values.iter().any(|v| v.ty.bytes() > part)
     }
-    pub fn halved(&self, split: bool, masked: &dyn Fn(Type) -> bool) -> Function {
+    pub fn halved(&self, split: bool, masked: &dyn Fn(Type, ByMask) -> bool) -> Function {
         self.halved_to(LARGEST, split, masked)
     }
-    pub fn halved_to(&self, part: u32, split: bool, masked: &dyn Fn(Type) -> bool) -> Function {
+    pub fn halved_to(&self, part: u32, split: bool, masked: &dyn Fn(Type, ByMask) -> bool) -> Function {
         self.halved_with_sources(part, split, masked).0
     }
-    pub fn halved_with_sources(&self, part: u32, split: bool, masked: &dyn Fn(Type) -> bool) -> (Function, Sources) {
+    pub fn halved_with_sources(&self, part: u32, split: bool, masked: &dyn Fn(Type, ByMask) -> bool) -> (Function, Sources) {
         let halves = IndexVec::from_elem([Value::NONE; 2], self.values.len());
         let tails = IndexVec::from_raw(self.blocks.ids().collect());
         let sources = Sources { insts: IndexVec::from_raw(self.insts.ids().map(Source::Inst).collect()), terms: IndexVec::from_raw(self.blocks.ids().map(Source::Term).collect()) };
@@ -107,7 +113,7 @@ impl Module {
         m.decls.iter_mut().map(|d| &mut d.sig).chain(m.sigs.iter_mut()).for_each(halve);
         for f in m.bodies.iter_mut().flatten() {
             while f.has_wider(part) {
-                *f = f.halved_to(f.values.iter().map(|v| v.ty.bytes()).max().unwrap_or(0) / 2, true, &|_| false);
+                *f = f.halved_to(f.values.iter().map(|v| v.ty.bytes()).max().unwrap_or(0) / 2, true, &|_, _| false);
             }
             halve(&mut f.sig);
         }
@@ -121,7 +127,7 @@ struct Splitter<'a> {
     tails: IndexVec<Block, Block>,
     part: u32,
     split: bool,
-    masked: &'a dyn Fn(Type) -> bool,
+    masked: &'a dyn Fn(Type, ByMask) -> bool,
     sources: Sources,
 }
 
@@ -227,7 +233,7 @@ struct Lowerer<'a> {
     halves: &'a mut IndexVec<Value, [Value; 2]>,
     part: u32,
     split: bool,
-    masked: &'a dyn Fn(Type) -> bool,
+    masked: &'a dyn Fn(Type, ByMask) -> bool,
 }
 
 impl Lowerer<'_> {
@@ -301,12 +307,12 @@ impl Lowerer<'_> {
                 }
                 Out::Gone
             }
-            MaskLoad(ty, ..) if (self.masked)(ty) => Out::Same,
+            MaskLoad(ty, ..) if (self.masked)(ty, ByMask::Load) => Out::Same,
             MaskLoad(ty, k, p, o, m) => {
                 let v = self.masked_load(ty, k, p, o, m);
                 Out::Op(Cast(CastOp::Bitcast, ty, v))
             }
-            MaskStore(v, ..) if (self.masked)(self.ty(v)) => Out::Same,
+            MaskStore(v, ..) if (self.masked)(self.ty(v), ByMask::Store) => Out::Same,
             MaskStore(v, k, p, o, m) => {
                 self.masked_store(v, k, p, o, m);
                 Out::Gone
@@ -377,7 +383,7 @@ impl Lowerer<'_> {
                 let all = self.packed(&x, &k);
                 Out::Halves([all[0], all[1]])
             }
-            Digest(DigestOp::PackLanes, ..) if (self.masked)(to) => Out::Same,
+            Digest(DigestOp::PackLanes, ..) if (self.masked)(to, ByMask::Pack) => Out::Same,
             Digest(DigestOp::PackLanes, x, k) => {
                 let all = self.packed(&[x], &[k]);
                 Out::Op(Cast(CastOp::Bitcast, to, all[0]))
@@ -505,7 +511,7 @@ impl Lowerer<'_> {
         (o + (lane * n) as i32, Mem { align_log2: m.align_log2.min(n.trailing_zeros() as u8), flags: m.flags & !Mem::NONTEMPORAL, ..m })
     }
     fn masked_load(&mut self, ty: Type, k: Value, p: Value, o: i32, m: Mem) -> Value {
-        if (self.masked)(ty) {
+        if (self.masked)(ty, ByMask::Load) {
             return self.b.ins(Inst::MaskLoad(ty, k, p, o, m));
         }
         let zero = self.b.vconst(ty, &vec![0; ty.bytes() as usize]);
@@ -518,7 +524,7 @@ impl Lowerer<'_> {
     }
     fn masked_store(&mut self, v: Value, k: Value, p: Value, o: i32, m: Mem) {
         let ty = self.ty(v);
-        if (self.masked)(ty) {
+        if (self.masked)(ty, ByMask::Store) {
             self.b.emit(Inst::MaskStore(v, k, p, o, m));
             return;
         }

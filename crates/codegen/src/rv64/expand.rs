@@ -15,7 +15,7 @@ pub fn expand(f: &Function, cpu: &Cpu, way: u8) -> Option<Function> {
         for part in [2, 1].map(|n| n * VECTOR).into_iter().filter(|p| *p >= VECTOR * way as u32) {
             let now = halves.as_ref().unwrap_or(f);
             if now.has_wider(part) {
-                halves = Some(now.halved_to(part, true, &|_| true));
+                halves = Some(now.halved_to(part, true, &|_, _| true));
             }
         }
         halves

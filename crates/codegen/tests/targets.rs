@@ -163,6 +163,30 @@ fn every_cpu_computes_the_same() {
 }
 
 #[test]
+fn lanes_that_nobody_asks_for_may_lie_where_no_memory_is() {
+    for (one, bytes) in [("i32", 4), ("f32", 4), ("i64", 8), ("f64", 8)] {
+        for lanes in [2, 4, 8, 16].into_iter().filter(|n| (16..=64).contains(&(n * bytes))) {
+            let word = format!("i{}", 8 * bytes);
+            let steps: String = (0..lanes as u64).flat_map(|k| k.to_le_bytes()[..bytes].to_vec()).map(|b| format!("{b:02x}")).collect();
+            for (edge, asked, first) in [(Edge::End, "slt v3, v5", 8), (Edge::Start, "sge v3, v5", 0)] {
+                for n in 0..=lanes {
+                    let (limit, off) = if edge == Edge::End { (n, first) } else { (lanes - n, -(((lanes - n) * bytes) as i64)) };
+                    let text = format!("func @main(v0: ptr) -> i64 {{\nb0:\n  v3 = vconst.{word}x{lanes} x{steps}\n  v4 = iconst.{word} {limit}\n  v5 = splat.{word}x{lanes} v4\n  v6 = cmp.{asked}\n  v7 = maskload.{one}x{lanes} v6, v0 + {off} align 1\n  v8 = bitcast.{word}x{lanes} v7\n  v9 = reduce.add v8\n  v10 = {}\n  ret v10\n}}\n", if bytes == 8 { "bitcast.i64 v9" } else { "zext.i64 v9" });
+                    let m = parse_module(&text).unwrap();
+                    let mut memory: Vec<u8> = (0..first as usize + n * bytes).map(|k| (k * 37 + 11) as u8).collect();
+                    memory.resize(memory.len().max(1), 0);
+                    let told = memory[first as usize..].chunks_exact(bytes).map(|c| c.iter().rev().fold(0u64, |a, b| a << 8 | *b as u64)).fold(0u64, u64::wrapping_add) & u64::MAX >> (64 - 8 * bytes);
+                    for cpu in runnable() {
+                        let got = run_code(&m, &compile_all(&m, cpu, 0), FuncId(0), &mut memory, edge);
+                        assert!(matches!(got, dream_interp::diff::Native::Returned(x) if x as u64 == told), "{} {told:#x} {got:?}\n{text}", cpu.name);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn shuffles_beside_zeros() {
     let mut r = Rng::new(5);
     let input: Vec<u8> = (0..160u32).map(|i| (i.wrapping_mul(0x9e37_79b1) >> 13) as u8 | 1).collect();

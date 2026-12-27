@@ -122,7 +122,7 @@ pub trait Machine: Sized + 'static {
         for part in Self::parts(before_avx) {
             let whole = splits.last().map_or(f, |s| &s.0);
             if whole.has_wider_or_masked(*part) {
-                splits.push(whole.halved_with_sources(*part, true, &|_| false));
+                splits.push(whole.halved_with_sources(*part, true, &|_, _| false));
             }
         }
         splits

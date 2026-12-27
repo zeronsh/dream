@@ -1147,6 +1147,15 @@ impl Isel<'_, X64> {
             None
         }
     }
+    pub fn load_some_lanes(&mut self, r: Value, ty: Type, m: Value, at: Am) {
+        let op = match ty.scalar() {
+            Type::F32 => vop::VMASKMOVPS,
+            Type::F64 => vop::VMASKMOVPD,
+            x => if x.bytes() == 8 { vop::VPMASKMOVQ } else { vop::VPMASKMOVD },
+        };
+        let (d, m) = (self.reg(r), self.reg(m));
+        self.push_mem(MInst { vop: op, ..MInst::new(Op::V3, self.width(ty)) }, &[Opnd::reg(d)], &[Opnd::reg(m)], at);
+    }
     pub fn vec_select(&mut self, r: Value, k: Value, a: Value, b: Value) {
         let ty = self.ty(a);
         let w = self.width(ty);

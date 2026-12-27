@@ -61,50 +61,58 @@ b6(v54: i64, v55: i32):
   v58 = mul v54, v57
   v59 = iconst.i64 64
   v60 = add v58, v59
-  v61 = iconst.i64 -8
-  v62 = and v60, v61
-  v63 = iconst.i64 8
-  v64 = cmp.uge v60, v63
-  br v64, b7, b10(v54, v55)
+  v61 = iconst.i64 -1
+  v62 = add v60, v61
+  v63 = iconst.i64 -2
+  v64 = cmp.ult v62, v63
+  br v64, b7, b10
 b7:
   v65 = vconst.i32x8 xffffff7fffffff7fffffff7fffffff7fffffff7fffffff7fffffff7fffffff7f
   v66 = splat.i32x8 v10
-  v67 = iconst.i64 8
-  v68 = add v54, v62
-  jump b8(v65, v54)
-b8(v69: i32x8, v70: i64):
-  v71 = addr v0 + v70 * 4 + 0
-  v72 = load.i32x8 v71 + 0 align 4
-  v73 = xor v66, v72
-  v74 = smin v73, v69
-  v75 = add v70, v67
-  v76 = cmp.ne v75, v68
-  br v76, b8(v74, v75), b9(v74, v75)
-b9(v77: i32x8, v78: i64):
-  v79 = reduce.smin v77
-  v80 = smin v55, v79
-  v81 = cmp.eq v62, v60
-  br v81, b13(v80), b10(v78, v80)
-b10(v82: i64, v83: i32):
-  v84 = cmp.ult v82, v1
-  assume v84
-  jump b11(v82, v83)
-b11(v85: i64, v86: i32):
-  v87 = addr v0 + v85 * 4 + 0
-  v88 = load.i32 v87 + 0 align 4
-  v89 = xor v10, v88
-  v90 = smin v89, v86
-  v91 = add v85, v4
-  v92 = cmp.ult v91, v1
-  br v92, b11(v91, v90), b12(v90)
-b12(v93: i32):
-  jump b13(v93)
-b13(v94: i32):
-  jump b14(v94)
-b14(v95: i32):
-  jump b15(v95)
-b15(v96: i32):
-  br v8, b1(v7, v96), b16(v96)
-b16(v97: i32):
-  ret v97
+  v67 = vconst.i32x8 x0000000001000000020000000300000004000000050000000600000007000000
+  v68 = iconst.i64 8
+  v69 = iconst.i64 0
+  jump b8(v60, v65, v54)
+b8(v70: i64, v71: i32x8, v72: i64):
+  v73 = iconst.i64 8
+  v74 = umin v70, v73
+  v75 = trunc.i32 v74
+  v76 = splat.i32x8 v75
+  v77 = cmp.slt v67, v76
+  v78 = addr v0 + v72 * 4 + 0
+  v79 = maskload.i32x8 v77, v78 + 0 align 4
+  v80 = xor v66, v79
+  v81 = smin v80, v71
+  v82 = select v77, v81, v71
+  v83 = iconst.i64 8
+  v84 = add v72, v68
+  v85 = usubsat v70, v83
+  v86 = cmp.ne v85, v69
+  br v86, b8(v85, v82, v84), b9(v82)
+b9(v87: i32x8):
+  v88 = reduce.smin v87
+  v89 = smin v55, v88
+  jump b13(v89)
+b10:
+  v90 = cmp.ult v54, v1
+  assume v90
+  jump b11(v54, v55)
+b11(v91: i64, v92: i32):
+  v93 = addr v0 + v91 * 4 + 0
+  v94 = load.i32 v93 + 0 align 4
+  v95 = xor v10, v94
+  v96 = smin v95, v92
+  v97 = add v91, v4
+  v98 = cmp.ult v97, v1
+  br v98, b11(v97, v96), b12(v96)
+b12(v99: i32):
+  jump b13(v99)
+b13(v100: i32):
+  jump b14(v100)
+b14(v101: i32):
+  jump b15(v101)
+b15(v102: i32):
+  br v8, b1(v7, v102), b16(v102)
+b16(v103: i32):
+  ret v103
 }

@@ -211,6 +211,7 @@ pub struct Plan {
     pub ends_sharp: FxHashMap<u32, u32>,
     pub repeatable: bool,
     pub masks: bool,
+    pub loads_some: bool,
     pub halves_are_free: bool,
     pub masked: Option<u64>,
     pub steps: FxHashMap<Value, i64>,
@@ -263,8 +264,16 @@ impl Plan {
             && !self.live_out.iter().any(|x| matches!(x.1, LiveOut::Last(_)))
             && self.single.is_empty()
     }
+    fn only_loads_by_lanes(&self) -> bool {
+        let by_lanes = |m: &MemOp| match m.shape {
+            Shape::Consecutive | Shape::Reverse | Shape::Strided { .. } => m.ty.bytes() >= 4,
+            Shape::Uniform | Shape::Table => true,
+            Shape::Gather => false,
+        };
+        self.loads_some && self.stores.is_empty() && self.mem.values().all(by_lanes)
+    }
     pub fn may_be_masked(&self) -> bool {
-        self.masks
+        (self.masks || self.only_loads_by_lanes())
             && !(self.leave_one || self.gap)
             && !self.reds.iter().any(|r| r.bits.is_some_and(|b| !matches!(b.place, Place::At(_))))
             && !self.headers.iter().any(|h| matches!(h, Header::Doubled))
@@ -434,6 +443,7 @@ impl<'a> Planner<'a, '_> {
             told_apart: FxHashMap::default(),
             repeatable: true,
             masks: cost::has_masks(self.cpu),
+            loads_some: cost::loads_some_lanes(self.cpu),
             halves_are_free: cost::halves_are_free(self.cpu),
             masked: None,
             bails: vec![],

@@ -230,6 +230,19 @@ fn masks_cover_what_is_left_of_a_loop() {
 }
 
 #[test]
+fn what_is_left_of_a_loop_that_only_reads_is_read_by_a_mask_with_avx2() {
+    let m = parse::parse_module(include_str!("loops/short.ir")).unwrap();
+    for (name, wanted) in [("pushed", true), ("in_place", false)] {
+        let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
+        dream_opt::loops::optimize_for(&mut f, &m, Cpu::named("x86-64-v3").unwrap());
+        f.compact();
+        let masked = f.insts.iter().any(|i| matches!(i.op, dream_ir::Inst::MaskLoad(..)));
+        let written = f.insts.iter().any(|i| matches!(i.op, dream_ir::Inst::MaskStore(..)));
+        assert!(masked == wanted && !written, "@{name}:\n{}", print::function(Some(&m), name, &f));
+    }
+}
+
+#[test]
 fn bytes_are_taken_256_at_a_time_unless_they_depend_on_nearer_ones() {
     let m = parse::parse_module(include_str!("loops/long.ir")).unwrap();
     for (name, want) in [("any_of_the_bits", 256), ("a_hundred_and_ninety_two_apart", 128)] {
