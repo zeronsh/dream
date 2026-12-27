@@ -67,7 +67,7 @@ impl Borrow<'_> {
         let is_there = |d: &Diag, found: &[Diag]| found.iter().any(|f| (f.code, f.span) == (d.code, d.span));
         let best = self.errors_with(shared, def, body, with(&open));
         let mut wanted: Vec<(usize, Vec<Ty>)> = vec![];
-        for (k, d) in diags.iter().enumerate().filter(|(_, d)| is_about_a_view(d)) {
+        for (k, d) in diags.iter().enumerate().filter(|(_, d)| is_about_a_view(d) && !d.fix.iter().any(|f| f.1 == crate::silent::TAKES_NOTHING)) {
             if is_there(d, &best) {
                 continue;
             }

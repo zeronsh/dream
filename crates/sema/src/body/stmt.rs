@@ -156,6 +156,10 @@ impl<'a> Fcx<'a> {
                 StmtKind::Let { pat: p, init, els: ExprId::NONE, mode: Mode::Move }
             }
             S::Let { pat, mutable, ty, init, els, ghost: false, place } => {
+                let silent = crate::from::end_of_silent_callback(self.ast, ty);
+                if !silent.is_none() {
+                    self.silent.push((self.ast.pats[pat].span, silent));
+                }
                 let want = if ty.is_some() { self.lower_ty(ty) } else { NO };
                 if init.is_none() {
                     let t = if want == NO { self.s.infer.fresh(Kind::Any, self.ast.pats[pat].span) } else { want };

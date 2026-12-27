@@ -195,6 +195,7 @@ pub struct Fcx<'a> {
     hoisted: Vec<order::Hoisted>,
     indexed: Vec<ExprId>,
     shows_texts: bool,
+    silent: Vec<(Span, Span)>,
     borrows_tuple: bool,
     old_ok: bool,
     alternatives: Vec<(Symbol, LocalId)>,
@@ -332,6 +333,7 @@ fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, sel
         hoisted: vec![],
         indexed: vec![],
         shows_texts: false,
+            silent: vec![],
         borrows_tuple: false,
         old_ok: false,
         alternatives: vec![],
@@ -692,6 +694,20 @@ impl<'a> Fcx<'a> {
         let d = Diag::error("E0200", written, format!("this callback is given {}, not {}", self.quoted(given), self.quoted(stated)));
         self.diags.push(d.note("the function it is passed to decides that, so the type can be left out").replace(Span::new(name.hi, written.hi), ""));
     }
+    fn lead_to_its_silent_type(&mut self, e: ExprId, to: Ty, from: Ty, known: usize) {
+        let (to, from) = (self.s.infer.zonk(to), self.s.infer.zonk(from));
+        let (TyKind::Fn(asked), TyKind::Fn(has), ExprKind::Local(l), [_]) = (to.kind(), from.kind(), self.body.exprs[e].kind, &self.diags[known..]) else { return };
+        let takes_nothing = |f: &FnTy| Origin::of(f.from, Origin::RESULT) == Some(0);
+        if !takes_nothing(asked) || Origin::of(has.from, Origin::RESULT).is_some() || asked.kind != has.kind || asked.params.len() != has.params.len() {
+            return;
+        }
+        let l = &self.body.locals[l];
+        let declared = self.silent.iter().find(|x| x.0.lo <= l.span.lo && l.span.hi <= x.0.hi).map(|x| x.1);
+        let of_param = || if matches!(l.kind, LocalKind::Param(_)) { self.cx.p.fns.get(&self.owner)?.params.iter().find(|q| q.name == l.name).map(|q| q.silent) } else { None };
+        let Some(at) = declared.or_else(of_param).filter(|s| !s.is_none()) else { return };
+        let d = self.diags.pop().unwrap();
+        self.diags.push(d.note(format!("the type of `{}` has to say too that its result is no view of what it is handed", l.name)).replace(at, " from ()"));
+    }
     fn mismatch_of_a_part(&mut self, span: Span, want: Ty, got: Ty) {
         let before = self.diags.len();
         self.mismatch(span, want, got);
@@ -956,7 +972,9 @@ impl<'a> Fcx<'a> {
                 }
             }
         }
+        let known = self.diags.len();
         self.mismatch(span, to, from);
+        self.lead_to_its_silent_type(e, to, from, known);
         self.error(span)
     }
     pub fn put_behind(&mut self, e: ExprId, source: Ty, any: Tys, how: Mode) -> Option<ExprId> {

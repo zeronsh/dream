@@ -1,8 +1,6 @@
 error[E0504]: the result would point into `x`, which ends here
   --> tests/fail/a_named_callback_shows_what_has_ended.dream:21:5
    |
-19 | fn ends<T: Clone, U>(l: [T], w: Keeps<T, U>) -> U needs Alloc {
-   |                   - write `U: Owned` here
 20 |     let x = l[0].clone()
    |         - local variable
 21 |     (w.g)(x)
@@ -10,15 +8,17 @@ error[E0504]: the result would point into `x`, which ends here
    |           |
    |           borrowed here
    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
-   = a `U` may be a type that borrows: the bound `Owned` asks for one that does not
-   = try: fn ends<T: Clone, U: Owned>(l: [T], w: Keeps<T, U>) -> U needs Alloc {
+   = the type of `Keeps.g` does not say where its result comes from, so it counts as a view of what `Keeps.g` is handed; if it never is one, the type can say so: `move fn(a: view T) -> U from ()`
+   = try: struct Keeps<T, U> { g: move fn(view T) -> U from () }
 
 error[E0504]: this callback may return a view of its first argument, which the type it is used as does not say
   --> tests/fail/a_named_callback_shows_what_has_ended.dream:23:88
    |
 23 | fn hands_on(l: [String], f: fn(view String) -> str) -> str needs Alloc { of_its_own(l, f) }
    |                                                                                        ^
+   = the type of `f` does not say where its result comes from, so it counts as a view of what `f` is handed; if it never is one, the type can say so: `fn(a: view String) -> str from ()`
    = return an owned copy (`.clone()`, `.to_string()`); where the function that calls it lends nothing of its own, the type there can also say so: `fn(x: T) -> U from x`
+   = try: fn hands_on(l: [String], f: fn(view String) -> str from ()) -> str needs Alloc { of_its_own(l, f) }
 
 error[E0503]: this value points into memory that ends before it is used
   --> tests/fail/a_named_callback_shows_what_has_ended.dream:33:9
@@ -83,6 +83,8 @@ error[E0503]: this value points into memory that ends before it is used
    |         |    this value points into `l` since here
    |         `l` ends with this block
    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = the type of `Keeps.g` does not say where its result comes from, so it counts as a view of what `Keeps.g` is handed; if it never is one, the type can say so: `move fn(a: view T) -> U from ()`
+   = try: struct Keeps<T, U> { g: move fn(view T) -> U from () }
 
 error[E0503]: this value points into memory that ends before it is used
   --> tests/fail/a_named_callback_shows_what_has_ended.dream:53:9
@@ -103,6 +105,8 @@ error[E0503]: this value points into memory that ends before it is used
    |         |      this value points into `l` since here
    |         `l` ends with this block
    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = the type of `w` does not say where its result comes from, so it counts as a view of what `w` is handed; if it never is one, the type can say so: `move fn(a: view T) -> U from ()`
+   = try: fn listed<T, U>(l: [T], w: [move fn(view T) -> U from ()]) -> U { w[0](l[0]) }
 
 error[E0503]: this value points into memory that ends before it is used
   --> tests/fail/a_named_callback_shows_what_has_ended.dream:61:9

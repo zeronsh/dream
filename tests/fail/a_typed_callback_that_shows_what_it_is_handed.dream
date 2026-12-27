@@ -1,0 +1,60 @@
+use std.alloc.Heap
+
+struct Named<T, U> { give: move fn(view T) -> U }
+
+fn made(t: str, n: u64) -> String needs Alloc { "<{t} {n}>" }
+
+fn other(y: str) -> move fn(view String) -> str { move |b| b[1..] }
+
+fn shown<T, U>(l: [T], f: fn(view T) -> U) -> U { f(l[0]) }
+
+fn first<T: Clone, U>(l: [T], w: Named<T, U>) -> U needs Alloc {
+    let x = l[0].clone()
+    (w.give)(x)
+}
+
+fn typed(y: str) -> str needs Alloc {
+    let l = [made(y, 1), made(y, 2)]
+    let c: move fn(view String) -> str = move |b| if b.len > 2 { b[1..] } else { y }
+    c(l[0])
+}
+
+fn handed(y: str) -> str needs Alloc {
+    let l = [made(y, 1), made(y, 2)]
+    let c: move fn(view String) -> str = move |b| if b.len > 2 { b[1..] } else { y }
+    shown(l, c)
+}
+
+fn changed(y: str) -> str needs Alloc {
+    let l = [made(y, 1), made(y, 2)]
+    var c: move fn(view String) -> str = move |b| if b.len > 2 { y } else { "k" }
+    c = move |b| b[1..]
+    c(l[0])
+}
+
+fn chosen(y: str, by: bool) -> str needs Alloc {
+    let l = [made(y, 1), made(y, 2)]
+    let c: move fn(view String) -> str = if by { move |b| b[1..] } else { move |b| y }
+    c(l[0])
+}
+
+fn given(y: str) -> str needs Alloc {
+    let l = [made(y, 1), made(y, 2)]
+    let c: move fn(view String) -> str = other(y)
+    c(l[0])
+}
+
+fn unsaid(y: str, p: fn(view String) -> str) -> str needs Alloc {
+    let l = [made(y, 1), made(y, 2)]
+    p(l[0])
+}
+
+fn held(y: str) -> str needs Alloc {
+    let l = [made(y, 1), made(y, 2)]
+    first(l, Named { give: move |b| b[1..] })
+}
+
+fn main() needs Alloc, Out {
+    provide Alloc = Heap {}
+    Out.println("{typed("why")} {handed("how")} {changed("who")} {chosen("what", true)} {given("where")} {unsaid("when", |b| b[1..])} {held("as")}")
+}

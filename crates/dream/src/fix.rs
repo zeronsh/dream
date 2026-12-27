@@ -8,10 +8,12 @@ const ROUND: &str = "DREAM_FIX_ROUND";
 const MOST_ROUNDS: usize = 30;
 const MADE_OWNED: &str = "DREAM_FIX_MADE_OWNED";
 const OWNED: &str = " Owned";
+const TAKES_NOTHING: &str = " from ()";
+const ABOUT_VIEWS: [&str; 5] = ["E0200", "E0502", "E0503", "E0504", "E0505"];
 const MOST_KEPT: usize = 60_000;
 const MOST_KNOWN: usize = 2_000;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct Signature {
     code: String,
     path: String,
@@ -19,15 +21,27 @@ struct Signature {
     new: String,
 }
 
+impl PartialEq for Signature {
+    fn eq(&self, other: &Signature) -> bool {
+        (&self.path, &self.old, &self.new) == (&other.path, &other.old, &other.new)
+    }
+}
+
 impl Signature {
     fn names(&self, text: &str) -> Vec<String> {
         let named = |rest: &str| rest.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("").to_owned();
-        match self.old.strip_prefix("fn ") {
+        match ["fn ", "struct ", "enum "].iter().find_map(|k| self.old.strip_prefix(k)) {
             Some(rest) => vec![named(rest)],
             None => item_at(text, text.find(&self.new).unwrap_or(0)).split("fn ").skip(1).map(named).filter(|n| !n.is_empty()).collect(),
         }
     }
+    fn is_about_a_callback(&self) -> bool {
+        self.new.matches(TAKES_NOTHING).count() > self.old.matches(TAKES_NOTHING).count()
+    }
     fn may_cause(&self, d: &Diag) -> bool {
+        if self.is_about_a_callback() {
+            return ABOUT_VIEWS.contains(&d.code);
+        }
         !self.new.contains(OWNED) || self.old.contains(OWNED) || d.code == "E0240" && d.msg.ends_with("does not implement `Owned`") && !d.notes.iter().any(|n| n.contains("Owned"))
     }
 }
@@ -63,14 +77,14 @@ impl MadeOwned {
 }
 
 fn asks_callers(d: &Diag) -> bool {
-    d.code == "E0504" && d.fix.iter().any(|f| f.1 == "String" || f.1 == "Vec<") || d.fix.iter().any(|f| f.1.ends_with(OWNED))
+    d.code == "E0504" && d.fix.iter().any(|f| f.1 == "String" || f.1 == "Vec<") || d.fix.iter().any(|f| f.1.ends_with(OWNED) || f.1 == TAKES_NOTHING)
 }
 
 fn signature(d: &Diag, sources: &SourceMap) -> Option<Signature> {
     let file = sources.file(sources.file_of(d.fix[0].0.lo)?);
     let at = |place: u32| (place - file.base) as usize;
     let before = &file.text[..at(d.fix[0].0.lo)];
-    let from = before.rfind("fn ").max(before.rfind("impl"))?;
+    let from = ["fn ", "impl", "struct ", "enum "].iter().filter_map(|k| before.rfind(k)).max()?;
     let (mut new, mut last) = (String::new(), from);
     for (span, text) in &d.fix {
         new += &file.text[last..at(span.lo)];
@@ -108,7 +122,10 @@ fn item_at(text: &str, at: usize) -> &str {
 }
 
 fn calls(text: &str, name: &str) -> bool {
-    text.match_indices(name).any(|(at, _)| !text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') && !text[..at].ends_with("fn ") && text[at + name.len()..].starts_with(['(', '<']))
+    text.match_indices(name).any(|(at, _)| !text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') && !text[..at].ends_with("fn ") && {
+        let rest = &text[at + name.len()..];
+        rest.starts_with(['(', '<', '.']) || rest.starts_with(" {") && name.starts_with(char::is_uppercase)
+    })
 }
 
 fn take_back(made: &mut MadeOwned, diags: &[Diag], sources: &SourceMap) -> Result<bool, String> {
@@ -116,12 +133,12 @@ fn take_back(made: &mut MadeOwned, diags: &[Diag], sources: &SourceMap) -> Resul
     let texts: Vec<(&Diag, &str)> = new.map(|d| (d, around(d, sources))).collect();
     let blames = |s: &Signature| {
         let names = sources.files.iter().find(|f| f.path.display().to_string() == s.path).map_or(vec![], |f| s.names(&f.text));
-        texts.iter().find(|(d, text)| s.may_cause(d) && names.iter().any(|n| calls(text, n))).map(|t| t.0)
+        texts.iter().find(|(d, text)| s.may_cause(d) && (names.iter().any(|n| calls(text, n)) || s.is_about_a_callback() && text.contains(&s.new))).map(|t| t.0)
     };
     let (fitting, others): (Vec<_>, Vec<_>) = std::mem::take(&mut made.changed).into_iter().partition(|s| blames(s).is_none());
     made.changed = fitting;
     let mut some = false;
-    for s in others {
+    for s in others.into_iter().rev() {
         let Some(file) = sources.files.iter().find(|f| f.path.display().to_string() == s.path) else { continue };
         let text = std::fs::read_to_string(&file.path).map_err(|e| format!("cannot read {}: {e}", s.path))?;
         if text.matches(&s.new).count() == 1 {

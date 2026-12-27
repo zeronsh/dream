@@ -19,6 +19,8 @@ error[E0504]: the result would point into `r`, which ends here
    |       |
    |       borrowed here
    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+   = the type of `f` does not say where its result comes from, so it counts as a view of what `f` is handed; if it never is one, the type can say so: `static fn(a: Row) -> str from ()`
+   = try: fn of_an_address_that_says_nothing(f: static fn(Row) -> str from ()) -> str
 
 error[E0504]: the result would point into `r`, which ends here
   --> tests/fail/a_callback_shows_what_has_ended.dream:63:5
@@ -74,6 +76,8 @@ error[E0504]: the result would point into `r`, which ends here
    |              |
    |              borrowed here
    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+   = the type of `Unsaid.text` does not say where its result comes from, so it counts as a view of what `Unsaid.text` is handed; if it never is one, the type can say so: `static fn(a: Row) -> str from ()`
+   = try: text: static fn(Row) -> str from ()
 
 error[E0504]: the result would point into `r`, which ends here
    --> tests/fail/a_callback_shows_what_has_ended.dream:103:5

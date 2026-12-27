@@ -302,7 +302,7 @@ impl<'a> Checker<'a> {
             }
             _ => match self.remedy_for_what_shows(l, ev) {
                 Some(note) => d.note(note),
-                None => self.remedy(ev, d),
+                None => self.lead_to_a_silent_type(self.remedy(ev, d), ev.token),
             },
         };
         self.report(d);
@@ -331,7 +331,7 @@ impl<'a> Checker<'a> {
         {
             return self.report(d);
         }
-        let d = if matches!(ev.death, Death::ScopeEnd | Death::StatementEnd) { self.remedy(ev, d) } else if let Some(note) = self.callback_used_twice(ev.token) { d.note(note) } else { d.note("compute the arguments first: bind the result of the changing part with `let` on its own line") };
+        let d = if matches!(ev.death, Death::ScopeEnd | Death::StatementEnd) { self.lead_to_a_silent_type(self.remedy(ev, d), ev.token) } else if let Some(note) = self.callback_used_twice(ev.token) { d.note(note) } else { d.note("compute the arguments first: bind the result of the changing part with `let` on its own line") };
         self.report(d);
     }
     pub fn report_iterated(&mut self, iter: ExprId, poison: u32) {
@@ -761,6 +761,7 @@ impl<'a> Checker<'a> {
             }
             Token::Caller { .. } => Diag::error("E0504", span, format!("{what} keeps memory of a service that may end earlier")).note("copy it, or store it in memory from the same `Alloc`"),
         };
+        let d = self.lead_to_a_silent_type(d, t);
         self.report(d);
     }
     pub fn report_lost_capture(&mut self, l: LocalId, span: Span) {
@@ -995,10 +996,13 @@ impl<'a> Checker<'a> {
     }
     pub fn report_wide_callback(&mut self, given: ExprId, into: u32, sources: u32) {
         let d = self.wide_callback(given, into, sources);
-        self.report(d.note(TYPE_OF_CALLBACK));
+        let known = d.fix.len();
+        let d = if into == Origin::RESULT { self.lead_to_the_type_of(d, given) } else { d };
+        self.report(if d.fix.len() > known { d } else { d.note(TYPE_OF_CALLBACK) });
     }
     pub fn report_lent_callback(&mut self, given: ExprId, into: u32, sources: u32) {
         let d = self.wide_callback(given, into, sources);
+        let d = if into == Origin::RESULT { self.lead_to_the_type_of(d, given) } else { d };
         self.report(d.note("return an owned copy (`.clone()`, `.to_string()`); where the function that calls it lends nothing of its own, the type there can also say so: `fn(x: T) -> U from x`"));
     }
     fn wide_callback(&mut self, given: ExprId, into: u32, sources: u32) -> Diag {

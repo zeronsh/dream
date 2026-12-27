@@ -97,5 +97,7 @@ error[E0504]: the result would point into `l`, which ends here
    |             |
    |             borrowed here
    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+   = the type of `f` does not say where its result comes from, so it counts as a view of what `f` is handed; if it never is one, the type can say so: `fn(a: view T) -> U from ()`
+   = try: impl Goes for u64 { fn go<T, U>(self, l: [T], f: fn(view T) -> U from ()) -> U { f(l[self as usize]) } }
 
 11 errors; `dream explain E0504` tells more

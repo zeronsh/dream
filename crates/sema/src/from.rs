@@ -116,6 +116,25 @@ pub(crate) fn sink_at(a: &Ast, after: Span, from: List<Ident>) -> Span {
     end.to(close.map_or(last.span, |t| t.span()))
 }
 
+pub(crate) fn end_of_silent_callback(a: &Ast, t: ast::TyId) -> Span {
+    let (mut next, mut found) = (vec![t], Span::NONE);
+    while let Some(t) = next.pop().filter(|t| t.is_some()) {
+        match a.tys[t].kind {
+            ast::TyKind::Fn { params, ret, from, .. } if ret.is_some() && from.is_empty() && !params.is_empty() => {
+                if !found.is_none() {
+                    return Span::NONE;
+                }
+                let at = a.tys[ret].span.hi;
+                found = Span::new(at, at);
+            }
+            ast::TyKind::Slice(x) | ast::TyKind::Array(x, _) | ast::TyKind::Option(x) | ast::TyKind::Mut(x) | ast::TyKind::View(x) | ast::TyKind::Shared(x) => next.push(x),
+            ast::TyKind::Tuple(all) => next.extend(a.ty_lists[all].iter().copied()),
+            ast::TyKind::Path(path) => next.extend(a.segs[path.segs].iter().flat_map(|s| a.generic_args[s.args].iter()).filter_map(|x| if let ast::GenericArg::Ty(t) | ast::GenericArg::Is(_, t) = x { Some(*t) } else { None })),
+            _ => {}
+        }
+    }
+    found
+}
 pub(crate) fn declared(p: &Program, d: DefId) -> Option<(DefId, bool)> {
     let i = p.impls.get(&p.defs[d].parent).filter(|_| p.defs[d].kind == DefKind::Fn)?;
     let (methods, is_service) = match i.of {

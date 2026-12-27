@@ -609,14 +609,16 @@ impl<'a> Checker<'a> {
         let wanted = Builder { p: self.p, props: &mut self.s.props }.of_callback(wanted, self.sig.map_or(&none, |s| &s.generics));
         self.check_given_origins(given, &wanted, 0);
     }
-    fn closure_given_by(&self, given: ExprId) -> Option<ClosureId> {
+    pub fn closure_given_by(&self, given: ExprId) -> Option<ClosureId> {
         if let ExprKind::Coerce(Coercion::Closure, x) = self.b.exprs[given].kind {
             return self.closure_given_by(x);
         }
-        match self.called_type(given).kind() {
-            TyKind::Closure(d, i, _) if d == self.def => Some(ClosureId(i)),
-            _ => None,
+        if let TyKind::Closure(d, i, _) = self.called_type(given).kind() {
+            return (d == self.def).then_some(ClosureId(i));
         }
+        let ExprKind::Local(l) = self.b.exprs[given].kind else { return None };
+        let is_fixed = !self.b.locals[l].may_change() && self.param_index(l).is_none();
+        self.first_value_of(l).filter(|e| is_fixed && *e != given).and_then(|e| self.closure_given_by(e))
     }
     fn shown_of_arguments(&mut self, given: ExprId, wanted: &Flow) -> [Sources; 2] {
         let has = self.value_contract(given);
@@ -689,8 +691,10 @@ impl<'a> Checker<'a> {
         if has.params.len() != wanted.params.len() {
             return;
         }
+        let shows = self.closure_given_by(given).filter(|_| self.closure_in(given).is_none()).map_or([!0; 2], |c| self.shows[c.0 as usize]);
+        let shown = |into: u32, i: u32| into < Origin::ERROR || i as usize >= flow::MAX_PARAMS || shows[(into == Origin::ERROR) as usize] & flow::sources_of(1 << i) != 0;
         for (into, has, wanted) in [(Origin::RESULT, has.result, wanted.result), (Origin::ERROR, has.error, wanted.error)] {
-            let more = (0..flow::MAX_PARAMS).filter(|i| (has[TOP] | has[DEEP]) & !(wanted[TOP] | wanted[DEEP]) & source(*i, PLACE) != 0).fold(0, |a, i| a | 1u32 << i);
+            let more = (0..flow::MAX_PARAMS).filter(|i| shown(into, *i as u32) && (has[TOP] | has[DEEP]) & !(wanted[TOP] | wanted[DEEP]) & source(*i, PLACE) != 0).fold(0, |a, i| a | 1u32 << i);
             if more != 0 {
                 return self.report_wide_callback(given, into, more);
             }
@@ -712,7 +716,7 @@ impl<'a> Checker<'a> {
                 None => wanted.views_from(into) | open,
             };
             let own = if into == Origin::RESULT { 0 } else { 1u32 << into };
-            let more = has.views_from(into) & !allowed & !own;
+            let more = flow::bits((has.views_from(into) & !allowed & !own) as u64).filter(|i| shown(into, *i as u32)).fold(0, |a, i| a | 1u32 << i);
             if more != 0 {
                 return self.report_wide_callback(given, into, more);
             }
@@ -1499,6 +1503,7 @@ impl<'a> Checker<'a> {
         if lends && matches!(callee, Callee::Service { .. }) {
             ok = self.shown_by_a_service(ok, t);
         }
+        self.note_silent(callee, sig, first, ok, t);
         let mut err = thrown;
         if fails_with_views {
             let error = self.only_what_its_body_shows(callee, contract, first, true).unwrap_or(contract.error);

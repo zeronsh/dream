@@ -209,6 +209,26 @@ fn a_signature_is_told_where_its_views_come_from() {
 }
 
 #[test]
+fn a_callback_that_shows_nothing_of_what_it_is_handed_is_told_so_in_its_type() {
+    let text = "use std.alloc.Heap\n\nstruct Named<T, U> { give: move fn(view T) -> U }\n\nfn made(t: str, n: u64) -> String needs Alloc { \"<{t} {n}>\" }\n\nfn first<T: Clone, U>(l: [T], w: Named<T, U>) -> U needs Alloc {\n    let x = l[0].clone()\n    (w.give)(x)\n}\n\nfn once<T: Clone, U>(l: [T], f: fn(view T) -> U) -> U needs Alloc {\n    let x = l[0].clone()\n    f(x)\n}\n\nfn work(y: str) needs Alloc, Out {\n    let r = {\n        let l = [made(y, 1), made(y, 2)]\n        let c: move fn(view String) -> str = move |b| if b.len > 2 { y } else { \"k\" }\n        first(l, Named { give: move c })\n    }\n    let s = {\n        let l = [made(y, 3)]\n        once(l, |b| if b.len > 9 { y } else { \"k\" })\n    }\n    Out.println(\"{r} {s}\")\n}\n\nfn main() needs Alloc, Out {\n    provide Alloc = Heap {}\n    work(\"why\")\n}\n";
+    let dir = with("silent", text);
+    let told = stderr(&dream(&dir, &["check", "main.dream"]));
+    assert!(told.contains("the type can say so: `move fn(a: view T) -> U from ()`"), "{told}");
+    let o = dream(&dir, &["fix", "main.dream"]);
+    let fixed = std::fs::read_to_string(dir.join("main.dream")).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}{}{fixed}", stdout(&o), stderr(&o));
+    for part in ["{ give: move fn(view T) -> U from () }", "let c: move fn(view String) -> str from () = move |b|"] {
+        assert!(fixed.contains(part), "{part}: {fixed}");
+    }
+    assert_eq!(stdout(&dream(&dir, &["run", "main.dream"])), "why k\n");
+    let wrong = text.replacen("{ y }", "{ b[1..] }", 1);
+    let dir = with("silent_and_wrong", &wrong);
+    let o = dream(&dir, &["fix", "main.dream"]);
+    assert_ne!(o.status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), wrong, "{}{}", stdout(&o), stderr(&o));
+}
+
+#[test]
 fn a_bound_is_asked_for_once_and_added_up_to_the_last_caller() {
     let dir = with("owned", "fn sorted<T: Ord + Copy>(mut keys: [T] from scratch, mut scratch: [T], least: T) {\n    var turn = 0\n    while turn < 2 {\n        var i = 0\n        while i < keys.len && i < scratch.len { scratch[i] = keys[i]; i += 1 }\n        i = 0\n        while i < keys.len && i < scratch.len { keys[i] = if scratch[i] < least { least } else { scratch[i] }; i += 1 }\n        turn += 1\n    }\n    keys.sort()\n}\nfn twice<K: Ord + Copy, U>(mut keys: [K], mut scratch: [K], least: K, u: U) { sorted(mut keys, mut scratch, least); sorted(mut keys, mut scratch, least) }\nstruct By<K> { k: K }\nimpl<K: Ord + Copy> By<K> {\n    fn thrice(self, mut keys: [K], mut scratch: [K]) { twice(mut keys, mut scratch, self.k, 1u32) }\n}\nfn all<A: Ord + Copy>(mut keys: [A], mut scratch: [A], least: A) { By { k: least }.thrice(mut keys, mut scratch) }\nfn main() needs Out {\n    var c = [3, 1, 2]\n    var d = [0, 0, 0]\n    all(mut c, mut d, 2)\n    Out.println(\"{c:?}\")\n}\n");
     let told = stderr(&dream(&dir, &["check", "main.dream"]));

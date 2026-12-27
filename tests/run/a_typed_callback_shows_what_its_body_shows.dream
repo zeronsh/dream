@@ -1,0 +1,33 @@
+use std.alloc.Heap
+
+fn made(t: str, n: u64) -> String needs Alloc { "<{t} {n}>" }
+
+fn shown<T: Clone, U>(l: [T], f: fn(view T) -> U) -> U needs Alloc {
+    let x = l[0].clone()
+    let _ = x
+    f(l[0])
+}
+
+fn typed(y: str) -> str needs Alloc {
+    let l = [made(y, 1), made(y, 2)]
+    let c: move fn(view String) -> str = move |b| if b.len > 2 { y } else { "k" }
+    c(l[0])
+}
+
+fn handed(y: str) -> str needs Alloc {
+    let l = [made(y, 1), made(y, 2)]
+    let c: move fn(view String) -> str = move |b| if b.len > 2 { y } else { "k" }
+    shown(l, c)
+}
+
+fn twice(y: str) -> str needs Alloc {
+    let c: move fn(str) -> str = move |b| if b.len > 2 { y } else { "k" }
+    let d = c
+    let s = made(y, 3)
+    d(s)
+}
+
+fn main() needs Alloc, Out {
+    provide Alloc = Heap {}
+    Out.println("{typed("why")} {handed("how")} {twice("who")}")
+}

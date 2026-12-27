@@ -513,7 +513,7 @@ impl<'a> Checker<'a> {
         let leads = |t: Ty| crate::flow::leads_to_one(self.p, t, &|t| !matches!(t.kind(), TyKind::Param(..) | TyKind::Adt(..)));
         sig.needs.iter().all(|s| self.is_alloc(*s)) && !leads(sig.ret)
     }
-    fn first_value_of(&self, l: LocalId) -> Option<ExprId> {
+    pub fn first_value_of(&self, l: LocalId) -> Option<ExprId> {
         self.b.stmts.raw.iter().find_map(|s| match s.kind {
             StmtKind::Let { pat, init, .. } if matches!(self.b.pats[pat].kind, PatKind::Bind { local, sub } if local == l && sub.is_none()) => Some(init),
             _ => None,
