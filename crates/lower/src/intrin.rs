@@ -912,18 +912,28 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if item.zero() || !self.gives_back() {
             return None;
         }
+        let mut lent_by = None;
         loop {
-            let TyKind::Opaque(def, _) = il.ty.kind() else { return None };
+            let TyKind::Opaque(def, args) = il.ty.kind() else { return None };
             if def != self.cx.lang.vec_into_iter && !self.cx.face(def).thins {
                 return None;
             }
             (p, il) = match p {
                 Place::Known(k) => {
-                    let Known::Iter { params, .. } = &self.known[k as usize] else { return None };
+                    let Known::Iter { params, ours, lent, .. } = &self.known[k as usize] else { return None };
+                    if ours.is_some() || lent.is_some() {
+                        return None;
+                    }
                     (params[0].0.place, params[0].0.lay)
                 }
                 _ => {
                     let il = self.solid(il);
+                    if def == self.cx.lang.vec_into_iter && args.last() == Some(&self.cx.lent_record()) {
+                        let (record, handler) = self.field(p, il, 2);
+                        let (heap, at) = self.field(record, handler, 0);
+                        let (heap, at) = self.field(heap, at, 0);
+                        lent_by = Some(self.read(heap, at)[0]);
+                    }
                     self.field(p, il, 1)
                 }
             };
@@ -938,7 +948,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     let fits = self.b.cmp(Cc::Ule, v[1], v[2]);
                     self.claimed(fits);
                 }
-                (v[0], v[2])
+                let Some(heap) = lent_by else { return (v[0], v[2]) };
+                let (none, zero) = (self.dangling(item), self.b.size(0));
+                let is_free = self.b.cmp(Cc::Eq, heap, zero);
+                (self.b.select(is_free, v[0], none), self.b.select(is_free, v[2], zero))
             });
         }
     }

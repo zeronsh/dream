@@ -1,0 +1,279 @@
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n} that needs a block"
+}
+
+@noinline
+fn list(k: usize) -> Vec<String>
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..k { all.push(text(i)) }
+    all
+}
+
+@noinline
+fn seen(x: [String]) -> usize {
+    var n = 0usize
+    for t in x { n = n *% 7 +% t.bytes()[12] as usize }
+    n
+}
+
+struct Held { all: Vec<String>, n: usize }
+
+fn collected(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    provide Alloc = Arena {}
+    let x: Vec<_> = all.into_iter().collect()
+    seen(x)
+}
+
+fn collected_with_a_name(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    let it = all.into_iter()
+    provide Alloc = Arena {}
+    let x: Vec<_> = it.collect()
+    seen(x)
+}
+
+fn filtered(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    provide Alloc = Arena {}
+    let x: Vec<_> = all.into_iter().filter(|t| t.len > 3).collect()
+    seen(x)
+}
+
+fn filtered_with_a_name(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    let it = all.into_iter().filter(|t| t.len > 3)
+    provide Alloc = Arena {}
+    let x: Vec<_> = it.collect()
+    seen(x)
+}
+
+fn mapped(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    provide Alloc = Arena {}
+    let x: Vec<_> = all.into_iter().map(|t| t).collect()
+    seen(x)
+}
+
+fn mapped_with_a_name(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    let it = all.into_iter().map(|t| t)
+    provide Alloc = Arena {}
+    let x: Vec<_> = it.collect()
+    seen(x)
+}
+
+fn the_first(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    provide Alloc = Arena {}
+    let x: Vec<_> = all.into_iter().take(9).collect()
+    seen(x)
+}
+
+fn the_first_with_a_name(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    let it = all.into_iter().take(9)
+    provide Alloc = Arena {}
+    let x: Vec<_> = it.collect()
+    seen(x)
+}
+
+fn without_none(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    provide Alloc = Arena {}
+    let x: Vec<_> = all.into_iter().skip(0).collect()
+    seen(x)
+}
+
+fn without_none_with_a_name(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    let it = all.into_iter().skip(0)
+    provide Alloc = Arena {}
+    let x: Vec<_> = it.collect()
+    seen(x)
+}
+
+fn numbered(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    provide Alloc = Arena {}
+    let x: Vec<_> = all.into_iter().enumerate().map(|p| p.1).collect()
+    seen(x)
+}
+
+fn numbered_with_a_name(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    let it = all.into_iter().enumerate().map(|p| p.1)
+    provide Alloc = Arena {}
+    let x: Vec<_> = it.collect()
+    seen(x)
+}
+
+fn again(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    provide Alloc = Arena {}
+    let x: Vec<_> = all.into_iter().map(|t| "{t}".to_string()).collect()
+    seen(x)
+}
+
+fn again_with_a_name(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    let it = all.into_iter().map(|t| "{t}".to_string())
+    provide Alloc = Arena {}
+    let x: Vec<_> = it.collect()
+    seen(x)
+}
+
+fn after_one(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k + 1)
+    var it = all.into_iter()
+    it.next()
+    provide Alloc = Arena {}
+    let x: Vec<_> = it.collect()
+    if x.len == k { seen(list(k)) } else { 1 }
+}
+
+fn in_a_field(k: usize) -> usize
+    needs Alloc
+{
+    let h = Held { all: list(k), n: k }
+    provide Alloc = Arena {}
+    let x: Vec<_> = h.all.into_iter().collect()
+    seen(x)
+}
+
+fn on_some_ways(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    if k % 2 == 0 { return seen(all) }
+    provide Alloc = Arena {}
+    let x: Vec<_> = all.into_iter().collect()
+    seen(x)
+}
+
+fn in_a_loop(k: usize) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    for turn in 0..3 {
+        let all = list(k)
+        if turn == 0 { continue }
+        provide Alloc = Arena {}
+        let x: Vec<_> = all.into_iter().collect()
+        n = seen(x)
+    }
+    n
+}
+
+fn below_two(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    provide Alloc = Arena {}
+    let x: Vec<_> = all.into_iter().collect()
+    provide Alloc = Arena {}
+    let y: Vec<_> = x.into_iter().collect()
+    seen(y)
+}
+
+fn below_a_heap(k: usize) -> usize
+    needs Alloc
+{
+    let all = list(k)
+    provide Alloc = Heap {}
+    let x: Vec<_> = all.into_iter().collect()
+    seen(x)
+}
+
+fn taken(k: usize) -> usize
+    needs Alloc
+{
+    given(list(k))
+}
+
+fn given(move all: Vec<String>) -> usize {
+    provide Alloc = Arena {}
+    let x: Vec<_> = all.into_iter().collect()
+    seen(x)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        let first = seen(list(k))
+        let next = seen(list(k + 1))
+        if collected(k) != first || seen(list(k + 1)) != next { Out.println("collected {k}") }
+        if collected_with_a_name(k) != first || seen(list(k + 1)) != next {
+            Out.println("collected_with_a_name {k}")
+        }
+        if filtered(k) != first || seen(list(k + 1)) != next { Out.println("filtered {k}") }
+        if filtered_with_a_name(k) != first || seen(list(k + 1)) != next {
+            Out.println("filtered_with_a_name {k}")
+        }
+        if mapped(k) != first || seen(list(k + 1)) != next { Out.println("mapped {k}") }
+        if mapped_with_a_name(k) != first || seen(list(k + 1)) != next {
+            Out.println("mapped_with_a_name {k}")
+        }
+        if the_first(k) != first || seen(list(k + 1)) != next { Out.println("the_first {k}") }
+        if the_first_with_a_name(k) != first || seen(list(k + 1)) != next {
+            Out.println("the_first_with_a_name {k}")
+        }
+        if without_none(k) != first || seen(list(k + 1)) != next { Out.println("without_none {k}") }
+        if without_none_with_a_name(k) != first || seen(list(k + 1)) != next {
+            Out.println("without_none_with_a_name {k}")
+        }
+        if numbered(k) != first || seen(list(k + 1)) != next { Out.println("numbered {k}") }
+        if numbered_with_a_name(k) != first || seen(list(k + 1)) != next {
+            Out.println("numbered_with_a_name {k}")
+        }
+        if again(k) != first || seen(list(k + 1)) != next { Out.println("again {k}") }
+        if again_with_a_name(k) != first || seen(list(k + 1)) != next {
+            Out.println("again_with_a_name {k}")
+        }
+        if after_one(k) != first || seen(list(k + 1)) != next { Out.println("after_one {k}") }
+        if in_a_field(k) != first || seen(list(k + 1)) != next { Out.println("in_a_field {k}") }
+        if on_some_ways(k) != first || seen(list(k + 1)) != next { Out.println("on_some_ways {k}") }
+        if in_a_loop(k) != first || seen(list(k + 1)) != next { Out.println("in_a_loop {k}") }
+        if below_two(k) != first || seen(list(k + 1)) != next { Out.println("below_two {k}") }
+        if below_a_heap(k) != first || seen(list(k + 1)) != next { Out.println("below_a_heap {k}") }
+        if taken(k) != first || seen(list(k + 1)) != next { Out.println("taken {k}") }
+        Out.println("{k}: {first}")
+    }
+}
