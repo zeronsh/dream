@@ -32,6 +32,25 @@ fn a_broken_requirement_of_std_stops_the_program() {
     }
 }
 
+#[test]
+fn pages_that_are_unmapped_in_front_of_others_are_gone_and_the_others_stay() {
+    let gone = |what: &str| (false, format!("5\nundefined behaviour: {what}"));
+    let wanted = [
+        gone("access of 1 bytes at offset 200 to pages that were unmapped, the first 8192 bytes of an allocation"),
+        gone("access of 1 bytes at offset 4296 to pages that were unmapped, the first 8192 bytes of an allocation"),
+        (true, "5\n0\nall given back\n".to_string()),
+        gone("out-of-bounds access: 1 bytes at offset 12488 of a 12288-byte allocation"),
+    ];
+    let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join("unmapped_in_front.dream");
+    std::fs::copy(repository().join("tests/promises/unmapped_in_front.dream"), &program).unwrap();
+    for (page, (goes_well, says)) in wanted.iter().enumerate() {
+        let mut args = vec!["run", "--interp", "--accept-assume", program.to_str().unwrap(), "--"];
+        args.resize(args.len() + page, "one page further");
+        let ran = dream(&args);
+        assert!(ran.status.success() == *goes_well && text(&ran).contains(says), "page {page}: {}", text(&ran));
+    }
+}
+
 const MODULES: &[&str] = &[
     "std/address", "std/aes", "std/alloc", "std/big", "std/btree", "std/bytes", "std/calendar", "std/char", "std/checksum", "std/collections", "std/derive", "std/dice", "std/digest", "std/flags", "std/float", "std/fmt", "std/gzip", "std/hash", "std/index", "std/io", "std/iter", "std/json", "std/jsonindex", "std/map", "std/math", "std/mem", "std/modular", "std/num", "std/option", "std/pack", "std/path", "std/places", "std/ptr", "std/rand", "std/range", "std/refs", "std/result", "std/ring", "std/room", "std/rt", "std/seal", "std/simd", "std/slice", "std/sort", "std/space", "std/special", "std/str", "std/string", "std/sync", "std/time", "std/traits", "std/url", "std/vdso", "std/vec", "std/wide",
     "packages/regex/src/regex", "packages/regex/src/regex/glob", "packages/regex/src/regex/patternexact", "packages/regex/src/regex/patternliterals", "packages/regex/src/regex/patternsteps", "packages/regex/src/regex/patternsyntax", "packages/terminal/src/terminal", "packages/walk/src/walk/ignore",

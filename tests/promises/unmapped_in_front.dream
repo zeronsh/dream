@@ -1,0 +1,20 @@
+@trusted
+
+use std.intrinsics.int_to_ptr
+use std.sys
+
+fn main(args: [str])
+    needs Out
+{
+    let at = sys.map_reserved(16384) as usize
+    int_to_ptr<u8>(at + 100).store(1)
+    int_to_ptr<u8>(at + 8192).store(5)
+    sys.unmap(at + 12288, 4096)
+    sys.unmap(at, 4096)
+    sys.unmap(at + 4096, 4096)
+    let place = args.len * 4096 - 8192 + 200
+    Out.println("{int_to_ptr<u8>(at + 8192).load()}")
+    Out.println("{int_to_ptr<u8>(at + place).load()}")
+    sys.unmap(at + 8192, 4096)
+    Out.println("all given back")
+}

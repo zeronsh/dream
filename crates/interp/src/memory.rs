@@ -52,11 +52,13 @@ pub trait HostMem {
     fn free(&mut self, addr: u64) -> Res<()>;
     fn allocation(&self, addr: u64) -> Option<(u64, u64)>;
     fn cut(&mut self, addr: u64, size: u64) -> Res<()>;
+    fn cut_front(&mut self, addr: u64, size: u64) -> Res<()>;
     fn unmap(&mut self, addr: u64, len: u64) -> Res<()> {
         match self.allocation(addr) {
             Some((start, size)) if addr == start && len >= size => self.free(start),
             Some((start, size)) if addr > start && addr < start + size && addr + len >= start + size => self.cut(start, addr - start),
-            Some(_) => ub("unmapping pages in front of others that stay"),
+            Some((start, _)) if addr == start && len.is_multiple_of(PAGE) => self.cut_front(start, len),
+            Some(_) => ub("unmapping pages in the middle of others that stay"),
             None => ub("unmapping memory that is not mapped"),
         }
     }
@@ -133,6 +135,7 @@ struct Alloc {
     writable: bool,
     birth: u64,
     tag: u32,
+    front: u64,
     data: Vec<u8>,
     undef: Vec<u8>,
     plain: Vec<bool>,
@@ -315,6 +318,7 @@ impl Memory {
             writable,
             birth: self.now,
             tag,
+            front: 0,
             data: vec![],
             undef: vec![],
             plain: vec![],
@@ -372,13 +376,13 @@ impl Memory {
         let addr = self.inner_at(addr);
         let id = (addr >> 32) as u32;
         let Some(a) = self.allocs.get(id) else { return ub("freeing memory that is not live") };
-        if a.base() != addr & 0xffff_ffff {
+        if a.base() + a.front != addr & 0xffff_ffff {
             return ub("freeing a pointer that is not the start of its allocation");
         }
         if a.guards.iter().any(Guard::keeps_alive) {
             return ub("freeing memory that a live call's parameter protects");
         }
-        self.used -= a.data.len() as u64 + 64;
+        self.used -= a.data.len() as u64 - a.front + 64;
         let start = a.start as u32;
         self.allocs.remove(id);
         if self.narrow {
@@ -428,7 +432,7 @@ impl Memory {
         {
             let a = &self.allocs.all[ix];
             let at = (addr & 0xffff_ffff).wrapping_sub(a.base());
-            if at.checked_add(len).is_some_and(|e| e <= a.data.len() as u64) && addr & ((1u64 << align_log2) - 1) == 0 {
+            if at.checked_add(len).is_some_and(|e| e <= a.data.len() as u64) && at >= a.front && addr & ((1u64 << align_log2) - 1) == 0 {
                 return Ok((ix, at as usize));
             }
         }
@@ -458,6 +462,9 @@ impl Memory {
         let at = (addr & 0xffff_ffff).wrapping_sub(a.base());
         if at.checked_add(len).is_none_or(|e| e > a.data.len() as u64) {
             return ub(format!("out-of-bounds access: {len} bytes at offset {} of a {}-byte allocation ({:?})", at as i64, a.data.len(), a.kind));
+        }
+        if at < a.front && len != 0 {
+            return ub(format!("access of {len} bytes at offset {at} to pages that were unmapped, the first {} bytes of an allocation", a.front));
         }
         if addr & ((1u64 << align_log2) - 1) != 0 {
             return ub(format!("misaligned access: offset {at} of a {}-aligned allocation is not {}-aligned", 1u32 << a.align_log2, 1u32 << align_log2));
@@ -1053,13 +1060,14 @@ impl HostMem for Memory {
         self.release(addr)
     }
     fn allocation(&self, addr: u64) -> Option<(u64, u64)> {
-        self.allocs.get((addr >> 32) as u32).map(|a| (addr >> 32 << 32 | a.base(), a.data.len() as u64))
+        self.allocs.get((addr >> 32) as u32).map(|a| ((addr >> 32 << 32 | a.base()) + a.front, a.data.len() as u64 - a.front))
     }
     fn cut(&mut self, addr: u64, size: u64) -> Res<()> {
         let a = self.allocs.get_mut((addr >> 32) as u32).unwrap();
         if a.guards.iter().any(Guard::keeps_alive) {
             return ub("unmapping memory that a live call's parameter protects");
         }
+        let size = a.front + size;
         let keep = size as usize;
         self.used -= (a.data.len() - keep) as u64;
         a.data.truncate(keep);
@@ -1068,6 +1076,15 @@ impl HostMem for Memory {
         a.stamps.truncate(keep);
         a.provs.split_off(&(size as u32));
         a.nans.split_off(&(size as u32));
+        Ok(())
+    }
+    fn cut_front(&mut self, addr: u64, size: u64) -> Res<()> {
+        let a = self.allocs.get_mut((addr >> 32) as u32).unwrap();
+        if a.guards.iter().any(Guard::keeps_alive) {
+            return ub("unmapping memory that a live call's parameter protects");
+        }
+        self.used -= size;
+        a.front += size;
         Ok(())
     }
     fn read(&mut self, addr: u64, len: u64) -> Res<Vec<u8>> {

@@ -23,13 +23,14 @@ pub struct FastMem {
     blocks: FxHashMap<u32, Transient>,
     used: u64,
     limit: u64,
+    fronts: FxHashMap<u32, u64>,
 }
 
 impl FastMem {
     pub fn new(limit: u64, narrow: bool) -> FastMem {
         let (page, space, first) = if narrow { (NARROW_PAGE, u32::MAX as u64, (NARROW_DATA >> NARROW_PAGE) as usize) } else { (32, u64::MAX, 1) };
         let firsts = if narrow { vec![0; first] } else { vec![] };
-        FastMem { narrow, page, space, regions: vec![DEAD; first], kinds: vec![Kind::Host; first], firsts, blocks: FxHashMap::default(), used: 0, limit }
+        FastMem { narrow, page, space, regions: vec![DEAD; first], kinds: vec![Kind::Host; first], firsts, blocks: FxHashMap::default(), used: 0, limit, fronts: FxHashMap::default() }
     }
     pub fn allocate(&mut self, kind: Kind, size: u64, writable: bool) -> Res<u64> {
         let charge = if kind == Kind::Slot { 0 } else { size + 64 };
@@ -136,14 +137,18 @@ impl FastMem {
     pub fn release(&mut self, addr: u64) -> Res<()> {
         let (id, offset) = self.split(addr);
         let live = self.regions.get(id as usize).is_some_and(|r| !r.ptr.is_null() && self.kinds[id as usize] == Kind::Heap);
-        if !live || offset != 0 {
+        if !live || offset != self.front(id) {
             return ub("freeing memory that is not a live allocation");
         }
-        self.used -= self.regions[id as usize].len + 64;
+        self.used -= self.regions[id as usize].len - offset + 64;
+        self.fronts.remove(&id);
         self.blocks.remove(&id);
         let pages = self.pages(id);
         self.regions[pages].fill(DEAD);
         Ok(())
+    }
+    fn front(&self, id: u32) -> u64 {
+        self.fronts.get(&id).copied().unwrap_or(0)
     }
     pub fn seal(&mut self, addr: u64) {
         let pages = self.pages(self.split(addr).0);
@@ -163,13 +168,19 @@ impl HostMem for FastMem {
         self.release(addr)
     }
     fn allocation(&self, addr: u64) -> Option<(u64, u64)> {
-        self.regions.get((addr >> 32) as usize).filter(|r| !r.ptr.is_null()).map(|r| (addr >> 32 << 32, r.len))
+        self.regions.get((addr >> 32) as usize).filter(|r| !r.ptr.is_null()).map(|r| ((addr >> 32 << 32) + self.front((addr >> 32) as u32), r.len - self.front((addr >> 32) as u32)))
     }
     fn cut(&mut self, addr: u64, size: u64) -> Res<()> {
+        let size = self.front((addr >> 32) as u32) + size;
         let r = &mut self.regions[(addr >> 32) as usize];
         self.used -= r.len - size;
         r.len = size;
         r.writable_len = r.writable_len.min(size);
+        Ok(())
+    }
+    fn cut_front(&mut self, addr: u64, size: u64) -> Res<()> {
+        *self.fronts.entry((addr >> 32) as u32).or_default() += size;
+        self.used -= size;
         Ok(())
     }
     fn read(&mut self, addr: u64, len: u64) -> Res<Vec<u8>> {

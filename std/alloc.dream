@@ -1305,6 +1305,12 @@ fn has_small_pages(bytes: usize, used: usize) -> bool {
     bytes <= LARGEST_KEPT && last > SMALL_PAGE && last < MOSTLY_USED
 }
 
+fn to_skip(room: usize, used: usize) -> usize
+    ensures result < LARGE_PAGE && result % PAGE == 0
+{
+    (LARGE_PAGE - 1 - (room +% used) % LARGE_PAGE) / PAGE * PAGE
+}
+
 @cold
 @noinline
 fn map_for(bytes: usize, used: usize) -> usize
@@ -1317,7 +1323,7 @@ fn map_for(bytes: usize, used: usize) -> usize
         return map_memory(bytes)
     }
     let room = map_memory(bytes + LARGE_PAGE)
-    let skipped = (LARGE_PAGE - 1 - (room +% used) % LARGE_PAGE) & ~(PAGE - 1)
+    let skipped = to_skip(room, used)
     unmap_memory(room, skipped)
     unmap_memory(room + skipped + bytes, LARGE_PAGE - skipped)
     room + skipped
@@ -3980,13 +3986,17 @@ test "lists that grow one after the other lie close together" {
     h.change(|mut h| h.release())
 }
 
-test "a zeroed block of 1 MB costs the pages that are touched" {
-    if for_size() || !is_only_reserved() || on_bsd() { return }
+fn tells_pages() -> bool {
     let unused = map_plain(4.mib)
     int_to_ptr<u8>(unused + 2.mib).store(1)
     let takes_one_page = sys.pages_there(unused, 4.mib) == 1
     unmap_memory(unused, 4.mib)
-    if !takes_one_page { return }
+    takes_one_page
+}
+
+test "a zeroed block of 1 MB costs the pages that are touched" {
+    if for_size() || !is_only_reserved() || on_bsd() { return }
+    if !tells_pages() { return }
     empty_cache()
     for turn in 0..6 {
         var heap = Heap {}
@@ -4006,11 +4016,7 @@ test "a zeroed block of 1 MB costs the pages that are touched" {
 
 test "pages of blocks that are not filled stay with the system" {
     if for_size() || !is_only_reserved() || on_bsd() { return }
-    let unused = map_plain(4.mib)
-    int_to_ptr<u8>(unused + 2.mib).store(1)
-    let takes_one_page = sys.pages_there(unused, 4.mib) == 1
-    unmap_memory(unused, 4.mib)
-    if !takes_one_page { return }
+    if !tells_pages() { return }
     empty_cache()
     var heap = Heap {}
     let h = addr_of_mut(mut heap)
@@ -4091,6 +4097,7 @@ test "on wasm what was given back is joined and serves what comes next, whatever
 
 test "blocks of a natural size take little more memory than themselves" {
     if on_windows() || on_bsd() || on_bare() || gives_memory() { return }
+    if !on_wasm() && !tells_pages() { return }
     for (size, count) in [
         (65536usize, 512usize),
         (262144, 100),
