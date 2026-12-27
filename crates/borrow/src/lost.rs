@@ -157,20 +157,15 @@ impl Checker<'_> {
     }
     pub(crate) fn warn_changes_of_what_is_made(&mut self) {
         let b = self.b;
-        let mut dropped = FxHashSet::default();
-        for s in &b.stmts.raw {
-            if let StmtKind::Expr(x) = s.kind {
-                dropped.insert(x);
-            }
-        }
+        let mut dropped = None;
         for (i, x) in b.exprs.raw.iter().enumerate() {
             let ExprKind::Call { callee: Callee::Fn { def, .. } | Callee::Trait { method: def, .. }, args, fails, .. } = x.kind else { continue };
-            if x.ty != Ty::UNIT && !(dropped.contains(&ExprId(i as u32)) && is_plain(self.p, x.ty, 0)) || !self.p.sig(def).needs.is_empty() || fails != Ty::error_set(&[]) {
+            let args = &b.args[args];
+            let mut changed = args.iter().filter(|a| a.mode == Mode::Mut).map(|a| a.value);
+            let (Some(place), None) = (changed.next(), changed.next()) else { continue };
+            if x.ty != Ty::UNIT && !(is_plain(self.p, x.ty, 0) && dropped.get_or_insert_with(|| b.stmts.raw.iter().filter_map(|s| if let StmtKind::Expr(x) = s.kind { Some(x) } else { None }).collect::<FxHashSet<_>>()).contains(&ExprId(i as u32))) || !self.p.sig(def).needs.is_empty() || fails != Ty::error_set(&[]) {
                 continue;
             }
-            let args = &b.args[args];
-            let changed: Vec<ExprId> = args.iter().filter(|a| a.mode == Mode::Mut).map(|a| a.value).collect();
-            let [place] = changed[..] else { continue };
             if !args.iter().all(|a| self.is_plain_place(a.value)) || !self.is_made_here(place) {
                 continue;
             }

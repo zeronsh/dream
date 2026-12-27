@@ -11,6 +11,9 @@ impl Sig {
         self.params.iter().map(|p| p.ty).chain(self.rets.iter().copied()).chain(self.errs.iter().flatten().copied()).any(|t| t.bytes() > most)
     }
     pub fn passed_in_halves(&self, most: u32) -> Sig {
+        if !self.is_wide(most) {
+            return self.clone();
+        }
         let params = self.params.iter().flat_map(|p| if p.ty.bytes() > most { vec![Param { ty: half(p.ty), ..*p }; 2] } else { vec![*p] }).collect();
         Sig { params, rets: in_halves(&self.rets, most), errs: self.errs.as_ref().map(|e| in_halves(e, most)), conv: self.conv }
     }

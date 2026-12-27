@@ -60,7 +60,7 @@ fn pack(body: &mut Body, again: bool) -> bool {
     }
     let pointers = Pointers::compute(f, &cfg, body.cx);
     let around = loops.as_ref().map(|l| Around::of(f, &cfg, l));
-    let mut notes = Notes { lanes: vec![(u32::MAX, 0); f.values.len()], marks: vec![Mark::default(); f.values.len()], turn: 0 };
+    let mut notes = Notes { lanes: vec![(u32::MAX, 0); f.values.len()], marks: vec![Mark::default(); f.values.len()], turn: 0, local: vec![(0, 0); f.values.len()], plans: 0 };
     let plans: Vec<(Block, Packs)> = blocks.into_iter().filter_map(|b| Some((b, plan(f, &mut notes, &pointers, &uses, around.as_ref(), b, if again { None } else { turning(f, &cfg, b) }, cpu, again)?))).collect();
     if plans.is_empty() {
         return false;
@@ -192,8 +192,14 @@ struct Notes {
     lanes: Vec<(u32, u32)>,
     marks: Vec<Mark>,
     turn: u32,
+    local: Vec<(u32, u32)>,
+    plans: u32,
 }
 impl Notes {
+    fn local(&self, v: Value) -> Option<u32> {
+        let (plan, at) = self.local[v.0 as usize];
+        (plan == self.plans).then_some(at)
+    }
     fn lane(&self, v: Value) -> Option<(usize, usize)> {
         let (n, k) = self.lanes[v.0 as usize];
         (n != u32::MAX).then_some((n as usize, k as usize))
@@ -213,9 +219,9 @@ struct Packer<'a> {
     f: &'a Function,
     uses: &'a [u32],
     insts: &'a [InstId],
-    local: FxHashMap<Value, u32>,
     places: Vec<Option<(Place, bool)>>,
-    deps: Vec<Vec<u32>>,
+    deps: Vec<u32>,
+    deps_of: Vec<std::ops::Range<u32>>,
     nodes: Vec<Node>,
     copies: FxHashMap<Vec<Value>, usize>,
     dead: FxHashSet<u32>,
@@ -257,15 +263,16 @@ fn plan(f: &Function, notes: &mut Notes, pointers: &Pointers, uses: &[u32], arou
         f.term_operands(&f.blocks[b].term, |v| *inside.entry(v).or_default() += 1);
     }
     let params: &[Value] = if again.is_some() { &f.blocks[b].params } else { &[] };
+    notes.plans += 1;
     let mut p = Packer {
         notes,
         known: None,
         f,
         uses,
         insts,
-        local: FxHashMap::default(),
         places: vec![None; insts.len()],
-        deps: vec![vec![]; insts.len()],
+        deps: vec![],
+        deps_of: Vec::with_capacity(insts.len()),
         nodes: vec![],
         copies: FxHashMap::default(),
         dead: FxHashSet::default(),
@@ -318,6 +325,10 @@ impl Packer<'_> {
         self.f.insts[self.insts[at as usize]].op
     }
 
+    fn deps(&self, at: u32) -> &[u32] {
+        let of = &self.deps_of[at as usize];
+        &self.deps[of.start as usize..of.end as usize]
+    }
     fn order_of_effects(&mut self, pointers: &Pointers) -> Option<()> {
         let f = self.f;
         let mut barrier = None;
@@ -325,9 +336,9 @@ impl Packer<'_> {
         let mut accesses = 0;
         for (at, i) in self.insts.iter().enumerate() {
             let node = &f.insts[*i];
-            let mut deps = vec![];
-            f.operands(&node.op, |v| deps.extend(self.local.get(&v)));
-            node.results().for_each(|r| _ = self.local.insert(r, at as u32));
+            let first = self.deps.len() as u32;
+            f.operands(&node.op, |v| self.deps.extend(self.notes.local(v)));
+            node.results().for_each(|r| self.notes.local[r.0 as usize] = (self.notes.plans, at as u32));
             let access = match node.op {
                 Inst::Load(ty, p, off, m) if !m.has(Mem::VOLATILE) => Some((pointers.place(f, p, off as i64, ty.bytes() as u64, m), false)),
                 Inst::Store(v, p, off, m) if !m.has(Mem::VOLATILE) => Some((pointers.place(f, p, off as i64, f.ty(v).bytes() as u64, m), true)),
@@ -335,18 +346,18 @@ impl Packer<'_> {
             };
             if let Some((place, write)) = access {
                 accesses += 1;
-                deps.extend(barrier);
-                deps.extend(open.iter().filter(|o| self.places[**o as usize].as_ref().is_some_and(|(q, w)| (write || *w) && meet(f, &place, q))));
+                self.deps.extend(barrier);
+                self.deps.extend(open.iter().filter(|o| self.places[**o as usize].as_ref().is_some_and(|(q, w)| (write || *w) && meet(f, &place, q))));
                 self.places[at] = Some((place, write));
                 open.push(at as u32);
             } else if node.op.has_effect() || node.op.reads_mem() {
-                deps.extend(barrier);
-                deps.append(&mut open);
+                self.deps.extend(barrier);
+                self.deps.append(&mut open);
                 barrier = Some(at as u32);
             } else if node.op.may_ub() {
-                deps.extend(barrier);
+                self.deps.extend(barrier);
             }
-            self.deps[at] = deps;
+            self.deps_of.push(first..self.deps.len() as u32);
         }
         (accesses <= MOST_ACCESSES).then_some(())
     }
@@ -361,7 +372,7 @@ impl Packer<'_> {
         let mut open = slow;
         while let Some(at) = open.pop() {
             if urgent.insert(at) {
-                open.extend(&self.deps[at as usize]);
+                open.extend(self.deps(at));
                 if let Some(n) = self.nodes.get(self.node_at[at as usize] as usize) {
                     open.extend(&n.at);
                 }
@@ -383,7 +394,7 @@ impl Packer<'_> {
         for at in 0..n as u32 {
             let u = unit(at);
             key[u] = key[u].max(at + if urgent.is_empty() || urgent.contains(&at) { 0 } else { n as u32 });
-            for d in &self.deps[at as usize] {
+            for d in self.deps(at) {
                 let from = unit(*d);
                 if from == u {
                     if self.nodes[u - n].kind == Kind::Verdict {
@@ -405,7 +416,7 @@ impl Packer<'_> {
             for lanes in &node.parts {
                 match self.source(lanes, node.ty) {
                     Source::Node(m) if self.nodes[m].kind == Kind::Copy => after(n + m),
-                    _ if node.kind == Kind::Copy => lanes.iter().filter_map(|v| self.local.get(v)).for_each(|at| after(unit(*at))),
+                    _ if node.kind == Kind::Copy => lanes.iter().filter_map(|v| self.notes.local(*v)).for_each(|at| after(unit(at))),
                     _ => {}
                 }
             }
@@ -511,7 +522,7 @@ impl Packer<'_> {
                 k += 1;
                 let Inst::Bin(_, x, y) = self.op(j) else { unreachable!() };
                 for v in [x, y] {
-                    let own = self.local.get(&v).copied().filter(|a| self.uses[v.0 as usize] == 1 && self.node_at[*a as usize] == u32::MAX);
+                    let own = self.notes.local(v).filter(|a| self.uses[v.0 as usize] == 1 && self.node_at[*a as usize] == u32::MAX);
                     match own.map(|a| (a, self.op(a))) {
                         Some((a, Inst::Bin(p, ..))) if p == o => joins.push(a),
                         Some((a, Inst::Fcmp(_, x, _))) if packable(self.f.ty(x)) => leaves.push(a),
@@ -635,7 +646,7 @@ impl Packer<'_> {
         if depth == 0 || self.spent > BUDGET || matches!(self.source(lanes, self.f.ty(lanes[0])), Source::Node(_)) {
             return;
         }
-        let at = lanes.iter().map(|v| self.local.get(v).copied()).collect::<Option<Vec<u32>>>();
+        let at = lanes.iter().map(|v| self.notes.local(*v)).collect::<Option<Vec<u32>>>();
         if at.is_none() && !lanes.iter().all(|v| self.param.contains_key(v)) {
             return;
         }
@@ -801,7 +812,7 @@ impl Packer<'_> {
 
     fn behind(&self, lanes: &[Value], ty: Type) -> Option<Vec<u32>> {
         let loads = self.loads.as_ref()?;
-        let place = |v: Value| self.places[*self.local.get(&v)? as usize].as_ref().filter(|p| !p.1).map(|p| p.0);
+        let place = |v: Value| self.places[self.notes.local(v)? as usize].as_ref().filter(|p| !p.1).map(|p| p.0);
         let first = place(lanes[0])?;
         let (base, index, scale, from) = first.parts();
         let (one, row) = (ty.scalar_bytes() as i64, ty.bytes() as i64);
@@ -871,8 +882,8 @@ impl Packer<'_> {
         let deeper = |p: Value, q: Value| if depth > 0 { self.fit(p, q, k, depth - 1) } else { 0 };
         match (x, y) {
             (Inst::Iconst(..), Inst::Iconst(..)) | (Inst::Fconst(..), Inst::Fconst(..)) => 3,
-            (Inst::Load(..), Inst::Load(..)) => match (self.local.get(&first), self.local.get(&other)) {
-                (Some(a), Some(b)) if self.follows(*a, *b, k) => 4,
+            (Inst::Load(..), Inst::Load(..)) => match (self.notes.local(first), self.notes.local(other)) {
+                (Some(a), Some(b)) if self.follows(a, b, k) => 4,
                 _ => 1,
             },
             (Inst::Bin(o, a, b), Inst::Bin(p, c, d)) if o == p => {
