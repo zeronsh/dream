@@ -1,0 +1,49 @@
+use std.gzip.{GunzipStream, GzipError, gzip_into}
+use std.os.File
+
+const PIECE: usize = 1 << 20
+
+fn pack(from: File, to: File) -> usize
+    needs Alloc, Fs
+    fails IoError
+{
+    var piece = [0u8; PIECE].to_vec()
+    var made: Vec<u8> = Vec.new()
+    var written = 0
+    loop {
+        let size = Fs.read(from, mut piece[..])?
+        if size == 0 { return written }
+        made.clear()
+        gzip_into(piece[..size], mut made)
+        Fs.write_all(to, made)?
+        written += made.len
+    }
+}
+
+fn unpack(from: File, to: File) -> usize
+    needs Alloc, Fs
+    fails IoError, GzipError
+{
+    var stream = GunzipStream.new()
+    var written = 0
+    loop {
+        let part = stream.next(from)?
+        if part.len == 0 { return written }
+        Fs.write_all(to, part)?
+        written += part.len
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Fs, Out, Err
+    fails IoError, GzipError
+{
+    let [_, how, from, to] = args else { return Err.println("usage: pack (pack|unpack) FROM TO") }
+    let source = Fs.open(from)?
+    defer Fs.close(move source)
+    let read = Fs.size(source)?
+    let target = Fs.create(to)?
+    defer Fs.close(move target)
+    let written = if how == "unpack" { unpack(source, target)? } else { pack(source, target)? }
+    Out.println("{read} -> {written}")
+}

@@ -1,0 +1,22 @@
+fn search(path: str, wanted: str) -> String
+    needs Alloc, Fs
+{
+    var found = String.new()
+    let text = Fs.read_text(path) else { return found }
+    if !text.contains(wanted) { return found }
+    for (n, line) in text.lines().enumerate() {
+        if line.contains(wanted) { found.push_str("{path}:{n + 1}:{line}\n") }
+    }
+    found
+}
+
+fn main(args: [str])
+    needs shared Alloc, Fs, Out, Err
+    fails IoError
+{
+    let [_, wanted, folder] = args else { return Err.println("usage: search TEXT FOLDER") }
+    provide Alloc = SharedHeap {}
+    var paths = Fs.walk(folder)?
+    paths.sort()
+    for found in paths.par_map(|path| search(path, wanted)) { Out.print(found) }
+}

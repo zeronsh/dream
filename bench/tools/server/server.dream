@@ -1,0 +1,36 @@
+use std.address.Address
+use std.cores.Cores
+use http.{HttpError, Settings, serve}
+use std.net.{Net, OsNet}
+use std.os.IoError
+use std.task.Cancelled
+
+@derive(Json)
+struct User { id: u64, name: str, tags: Vec<str> }
+
+fn run(port: u16)
+    needs shared Alloc, Io, Clock, Out, Err
+    fails IoError, Cancelled
+{
+    provide Net = OsNet {}
+    let listener = Net.listen(Address.local(port))?
+    defer Net.unlisten(move listener)
+    serve(listener, Settings {}, |request, mut reply| {
+        let text = request.path.strip_prefix("/users/") else { fail HttpError.Refuse(404) }
+        let id = text.to_u64() else { fail HttpError.Refuse(400) }
+        provide Alloc = Arena {}
+        reply.json(User { id, name: "user {id}", tags: ["new", "paid"] })?
+    })?
+}
+
+fn main(args: [str])
+    needs shared Alloc, Io, Clock, Out, Err
+    fails IoError, Cancelled
+{
+    let port = args[1].to_u16() else { 8080 }
+    let cores = max(args[2].to_usize() else { 1 }, 1)
+    provide Alloc = SharedHeap {}
+    if cores == 1 { return run(port)? }
+    provide Io = Cores.new(cores)
+    run(port)?
+}

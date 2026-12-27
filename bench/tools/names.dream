@@ -1,0 +1,35 @@
+struct Dice { state: u64 = 1 }
+
+impl Dice {
+    fn roll(mut self) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        self.state >> 33
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let count = if args.at(1) is Some(a) { a.to_u64() else { 0 } } else { 1000000 }
+    var visits: Map<String, u32> = Map.new()
+    var dice = Dice {}
+    var (hits, most, removed) = (0, 0, 0)
+    for round in 0..3 {
+        for _ in 0..count {
+            let n = dice.roll() % (count * 2)
+            visits.update("user-{n}@{n % 97}.example.com", 0) |mut v| { v += 1 }
+        }
+        most = max(most, visits.len)
+        for _ in 0..count {
+            let n = dice.roll() % (count * 4)
+            if visits.contains("user-{n}@{n % 97}.example.com") { hits += 1 }
+        }
+        for n in 0..count * 2 {
+            if n % 8 != round && visits.remove("user-{n}@{n % 97}.example.com") is Some(_) {
+                removed += 1
+            }
+        }
+    }
+    let sum = visits.values().map(|v| v as u64).sum()
+    Out.println("{visits.len} left, {most} at most, {hits} found, {removed} removed, {sum} visits")
+}

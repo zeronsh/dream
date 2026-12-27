@@ -1,0 +1,38 @@
+use std.json.{JsonError, parse}
+
+@derive(Json)
+struct Order {
+    id: u64
+    customer: str
+    email: str
+    paid: bool
+    note: Option<str>
+    address: Address
+    items: Vec<Item>
+}
+
+@derive(Json)
+struct Address { street: str, town: str, x: f64, y: f64 }
+
+@derive(Json)
+struct Item { sku: str, name: str, amount: u32, price: f64 }
+
+fn main(args: [str])
+    needs Alloc, Fs, Out, Err
+    fails IoError, JsonError
+{
+    let [_, from, to] = args else { return Err.println("usage: orders FROM TO") }
+    let text = Fs.read_text(from)?
+    var orders: Vec<Order> = parse(text)?
+    var (open, sold) = (0.0, 0u64)
+    for mut order in mut orders {
+        for item in order.items {
+            sold += item.amount as u64
+            if !order.paid { open += item.amount as f64 * item.price }
+        }
+        order.paid = true
+    }
+    let written = orders.to_json()
+    Fs.write_text(to, written)?
+    Out.println("{orders.len} orders, {sold} sold, {open:.2} open, {written.len} bytes")
+}

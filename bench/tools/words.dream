@@ -1,0 +1,26 @@
+struct Word { text: str, count: u32 }
+
+fn words_in(text: str) -> Iter<str> from text {
+    var from = 0
+    for (at, byte) in text.bytes().iter().enumerate() {
+        if !byte.is_alpha() {
+            if at > from { yield text[from..at] }
+            from = at + 1
+        }
+    }
+    if from < text.len { yield text[from..] }
+}
+
+fn main(args: [str])
+    needs Alloc, Fs, Out, Err
+    fails IoError
+{
+    let path = args.at(1) else { return Err.println("usage: words FILE") }
+    let text = Fs.read_text(path)?.to_lower()
+    var counts: Map<str, u32> = Map.new()
+    for word in words_in(text) { counts.update(word, 0) |mut n| { n += 1 } }
+    var words: Vec<Word> = counts.iter().map(|(text, count)| Word { text, count }).collect()
+    words.sort_by(|a, b| b.count.cmp(a.count).then(a.text.cmp(b.text)))
+    Out.println("{words.len} different words")
+    for w in words.iter().take(20) { Out.println("{w.count:>8} {w.text}") }
+}

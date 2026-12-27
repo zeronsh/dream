@@ -1,0 +1,65 @@
+use std.os.Reader
+
+struct Page {
+    count: u64 = 0
+    failed: u64 = 0
+    bytes: u64 = 0
+    millis: u64 = 0
+    slowest: u32 = 0
+}
+
+impl Page {
+    fn add(mut self, r: Request) {
+        self.count += 1
+        if r.status >= 400 { self.failed += 1 }
+        self.bytes += r.bytes
+        self.millis += r.millis as u64
+        self.slowest = max(self.slowest, r.millis)
+    }
+}
+
+struct Request { path: str, status: u32, bytes: u64, millis: u32 }
+
+fn read(line: str) -> Option<Request> {
+    let (_, rest) = line.split_once("] \"")?
+    let (what, rest) = rest.split_once("\" ")?
+    let [_, path, _] = what.split(' ', 3) else { return None }
+    let (status, rest) = rest.split_once(' ')?
+    let (bytes, rest) = rest.split_once(' ')?
+    let (_, seconds) = rest.rsplit_once(' ')?
+    let (whole, part) = seconds.split_once('.')?
+    Some(Request {
+        path,
+        status: status.to_u32()?,
+        bytes: bytes.to_u64()?,
+        millis: whole.to_u32()? * 1000 + part.to_u32()?
+    })
+}
+
+fn main(args: [str])
+    needs Alloc, Fs, Out, Err
+    fails IoError
+{
+    let path = args.at(1) else { return Err.println("usage: access FILE") }
+    var pages: Map<String, Page> = Map.new()
+    var (seen, broken) = (0, 0)
+    var log = Reader.open(path)?
+    defer log.close()
+    while log.read_line()? is Some(line) {
+        let r = read(line) else { broken += 1; continue }
+        seen += 1
+        if pages.get_mut(r.path) is Some(mut page) {
+            page.add(r)
+        } else {
+            var page = Page {}
+            page.add(r)
+            pages.insert(r.path.to_string(), page)
+        }
+    }
+    var order: Vec<(str, Page)> = pages.iter().map(|(path, page)| (path.as_str(), page)).collect()
+    order.sort_by(|a, b| b.1.bytes.cmp(a.1.bytes).then(a.0.cmp(b.0)))
+    Out.println("{seen} requests, {broken} broken lines, {order.len} paths")
+    for (path, p) in order.iter().take(20) {
+        Out.println("{p.count:>7} {p.failed:>6} {p.bytes:>12} {p.millis as f64 / p.count as f64:>8.1} {p.slowest:>5} {path}")
+    }
+}

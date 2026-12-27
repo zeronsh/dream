@@ -1,0 +1,21 @@
+use std.json.{JsonError, Value}
+
+fn count(value: Value) -> usize {
+    match value {
+        List(all) => 1 + all.iter().map(|v| count(v)).sum()
+        Object(all) => 1 + all.iter().map(|(_, v)| count(v)).sum()
+        _ => 1
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Fs, Out, Err
+    fails IoError, JsonError
+{
+    let [_, from, to] = args else { return Err.println("usage: any_json FROM TO") }
+    let text = Fs.read_text(from)?
+    let value = Value.parse(text)?
+    let written = value.to_json()
+    Fs.write_text(to, written)?
+    Out.println("{count(value)} values, {written.len} bytes")
+}
