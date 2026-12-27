@@ -63,7 +63,7 @@ fn proven() -> &'static Proven {
 fn built(name: &str, options: &[&str]) -> (PathBuf, String) {
     let program = place(name);
     let store = if options.contains(&"--debug") { format!("--cache={}", proven().store) } else { proven().shared.clone() };
-    let (built, told) = compiler(&[&["build", &store, "-o", program.to_str().unwrap()], options].concat(), &example().join("main.dream"));
+    let (built, told) = compiler(&[&["build", &store, "--locked", "-o", program.to_str().unwrap()], options].concat(), &example().join("main.dream"));
     assert!(built, "{told}");
     (program, told)
 }
