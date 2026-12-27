@@ -170,3 +170,49 @@ fn a_module_that_is_no_longer_trusted_is_asked_again() {
     let (is_good, said) = p.dream(".", &["build", "src/main.dream", "--release", "-o", "out"]);
     assert!(!is_good && said.contains("E0103"), "{said}");
 }
+
+const MOST_THAT_NEVER_SETTLE: usize = 12;
+const WIDTHS: [&str; 2] = ["--target=x86_64-linux", "--target=wasm32-wasi"];
+
+fn checked_std(p: &Place, target: &str, checks: bool) -> String {
+    let args = ["check", "--release", "--no-cache", target, "std", "--check-proofs"];
+    let args = if checks { &args[..] } else { &args[..5] };
+    let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(args).current_dir(&p.0).env_remove("DREAM_SEARCH_PROOFS").env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").output().unwrap();
+    let said = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(o.status.code().is_some_and(|c| c < 2) && !said.contains("panicked"), "dream {args:?}: {said}");
+    said
+}
+
+fn unfit_in_std(p: &Place) -> [usize; 2] {
+    WIDTHS.map(|target| {
+        let said = checked_std(p, target, true);
+        said.lines().find_map(|l| l.strip_prefix("note: ")?.split_once(" records of `dream.proofs` did not fit")?.0.parse().ok()).unwrap_or(0)
+    })
+}
+
+#[test]
+fn the_records_of_std_fit_before_a_release() {
+    let p = Place::new("records-of-std");
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    for file in std::fs::read_dir(&std).unwrap().map(|e| e.unwrap().path()).filter(|f| f.is_file()) {
+        std::fs::create_dir_all(p.0.join("std")).unwrap();
+        std::fs::copy(&file, p.0.join("std").join(file.file_name().unwrap())).unwrap();
+    }
+    let recorded = p.kept("std").unwrap();
+    let before = unfit_in_std(&p);
+    for _ in 0..2 {
+        WIDTHS.iter().for_each(|target| _ = checked_std(&p, target, false));
+        WIDTHS.iter().for_each(|target| _ = checked_std(&p, target, true));
+    }
+    let after = unfit_in_std(&p);
+    let renewed = p.kept("std").unwrap();
+    eprintln!("std/{FILE}: of {} records {before:?} do not fit for 64 and 32 bits, renewed {after:?}", recorded.lines().count());
+    assert!(after.iter().all(|n| *n <= MOST_THAT_NEVER_SETTLE), "records of std that were just written do not fit: {after:?}");
+    assert!(renewed.lines().count() * 10 > recorded.lines().count() * 9, "std/{FILE} lost records: {} instead of {}", renewed.lines().count(), recorded.lines().count());
+    if std::env::var_os("DREAM_RENEW_PROOFS").is_some() {
+        return std::fs::write(std.join(FILE), renewed).unwrap();
+    }
+    if std::env::var_os("DREAM_SEARCH_PROOFS").is_some() {
+        assert!(before.iter().all(|n| *n <= MOST_THAT_NEVER_SETTLE), "{before:?} records of std/{FILE} do not fit, so each release build of a user looks for these proofs again; DREAM_RENEW_PROOFS=1 cargo test -p dream --test proofs the_records_of_std writes them anew");
+    }
+}
