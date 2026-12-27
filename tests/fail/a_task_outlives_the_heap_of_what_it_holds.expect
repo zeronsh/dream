@@ -1,0 +1,24 @@
+error[E0502]: `all` points into memory that no longer exists
+  --> tests/fail/a_task_outlives_the_heap_of_what_it_holds.dream:16:9
+   |
+14 |         provide Alloc = Heap {}
+   |                         ------- the memory belongs to this `provide` block
+15 |         let x = text(k)
+16 |         all.push(Io.spawn(move || x.len))
+   |         ^^^------------------------------ `the block's memory` ends with this block
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `all` points into memory that no longer exists
+  --> tests/fail/a_task_outlives_the_heap_of_what_it_holds.dream:18:19
+   |
+14 |         provide Alloc = Heap {}
+   |                         ------- the memory belongs to this `provide` block
+15 |         let x = text(k)
+16 |         all.push(Io.spawn(move || x.len))
+   |         --------------------------------- `the block's memory` ends with this block
+17 |     }
+18 |     for t in move all { Out.println("{Io.wait(move t)}") }
+   |                   ^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+2 errors; `dream explain E0502` tells more

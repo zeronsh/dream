@@ -37,7 +37,7 @@ fn with_starts<S: Starts>(s: S, mut t: Threads<Stop> from f, f: once fn() -> usi
 fn spawns_out_of<E>(mut t: Tasks<E> from h, h: Late) { t.spawn(h.f) }
 ";
 
-const PAIRS: [(&str, &str, &str); 17] = [
+const PAIRS: [(&str, &str, &str); 19] = [
     ("a call in place", "let _ = runs(move || x.len)", "threads(|mut t| t.start(move || { let _ = x.len }))"),
     ("a name", "let f = move || x.len; let _ = runs(f)", "threads(|mut t| { let y = text(2); let f = move || { let _ = y.len }; t.start(f) })"),
     ("through a function", "let f = move || x.len; let _ = hands_on(f)", "threads(|mut t| { let y = text(2); let f = move || y.len; hands_on_and_starts(mut t, f) })"),
@@ -54,6 +54,8 @@ const PAIRS: [(&str, &str, &str); 17] = [
     ("a method of any trait", "let r: any Runs = One { n: 1 }; let f = move |n: usize| x.len + n; let _ = r.runs(f)", "let s: any Starts = One { n: 1 }; threads(|mut t| { let y = text(2); let f = move || y.len; s.starts(mut t, f) }) else {}"),
     ("a default method", "let f = move || x.len; let _ = One { n: 1 }.runs_once(f)", "threads(|mut t| { let y = text(2); let f = move || y.len; Two { n: 1 }.starts_too(mut t, f) }) else {}"),
     ("a method in place", "let _ = One { n: 1 }.runs(move |n| x.len + n)", "threads(|mut t| { let y = text(2); Two { n: 1 }.starts(mut t, move || y.len) }) else {}"),
+    ("a race", "let _ = Io.race(move || x.len, || 3usize)", "let t = Io.spawn(move || x.len); let _ = Io.wait(move t)"),
+    ("tasks for each", "Io.each((0..3usize).iter(), 2, move |i| { let _ = x.len + i }) catch { _ => {} }", "Io.scope(|mut t| { let y = text(2); t.spawn(move || { let _ = y.len }) })"),
     ("an iterator", "let f = move |n: usize| x.len + n; let _ = [1usize, 2].iter().map(f).sum()", "let f = move || { let _ = x.len }; let t = Io.spawn(f); Io.wait(move t)"),
 ];
 

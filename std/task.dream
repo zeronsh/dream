@@ -2675,6 +2675,7 @@ pub service Io {
         stop_if_cancelled()?
         slot.load().unwrap()?
     }
+    @lang("Io.spawn")
     @overlapping
     @keeps
     @never_loses("T", "E")
@@ -2711,7 +2712,7 @@ pub service Io {
         fails E
     {
         if by_cores() { return cores.wait(move task)? }
-        let Task { fiber: at, borrows } = move task
+        let Task { fiber: at, kept, by, borrows } = move task
         let f = fiber_at(at)
         var passed_on = false
         addr_of(f.place().waiter).store(this_task())
@@ -2725,6 +2726,7 @@ pub service Io {
         note(at + 4, true)
         let outcome = int_to_ptr<Result<T, E>>(f.peek().outcome).load()
         retire(at)
+        give_back_kept(kept)
         match move outcome {
             Ok(x) => move x
             Err(e) => fail e
@@ -2846,8 +2848,11 @@ pub service Io {
 }
 
 @sealed
+@lang("Task")
 pub linear struct Task<T, E> {
     fiber: usize
+    kept: usize = 0
+    by: usize = 0
     borrows: [move fn(); 0]
     invariant fiber != 0 && lasting(fiber_at(fiber), 1)
 }

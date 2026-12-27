@@ -1743,12 +1743,15 @@ impl<'a> Checker<'a> {
         }
     }
     fn only_runs(&self, callee: Callee, param: usize) -> bool {
-        let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. }) = callee else { return false };
+        let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. }) = callee else { return false };
         let s = self.p.sig(def);
         let runs = |q: &Param| q.mode == Mode::Read && flow::callback_type(q.ty, &s.generics).is_some_and(|f| f.kind != FnKind::Owned);
         s.params.get(param).is_some_and(runs) && crate::outlive::may_run_later(self.p, self.flows, callee, param) == crate::beside::Later::No
     }
     fn ends_with_a_scope(&self, callee: Callee, param: usize) -> bool {
+        if matches!(callee, Callee::Service { method, .. } if self.p.lang.get("Io.spawn") == Some(method)) {
+            return param == 0;
+        }
         let Callee::Fn { def, .. } = callee else { return false };
         let s = self.p.sig(def);
         let is_run = |q: &Param| q.mode == Mode::Read && flow::callback_type(q.ty, &s.generics).is_some_and(|f| f.kind != FnKind::Owned);

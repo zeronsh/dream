@@ -60,13 +60,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let targs = self.type_arguments(method, targs);
                 let node = self.env_find(service);
                 let mut ops = self.arguments(callee, args);
+                let kept = if method == self.cx.lang.io_spawn { self.leave_with_the_task(args) } else { None };
                 if let Some((def, args)) = self.unmet(e, method, targs) {
                     self.check_requirements(def, args, &mut ops);
                 }
-                match self.watched_allocation(service, method, ops, l, dst) {
+                let r = match self.watched_allocation(service, method, ops, l, dst) {
                     Ok(r) => r,
                     Err(ops) => self.call_handler(Some(e), node, method, targs, ops, l, dst, on_fail),
-                }
+                };
+                if let Some(list) = kept { self.with_what_it_keeps(r, l, list) } else { r }
             }
             Callee::Value(v) => {
                 let vl = self.lay_of(v);
@@ -146,7 +148,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ops.push(o)
         });
         self.let_go(loose);
-        self.leave_until_over(callee, args, &ops);
+        if let Some(list) = self.list_until_over(callee, args, &ops) {
+            self.leave_until_over(list, args);
+        }
         ops
     }
     pub fn kept_from_changes(&mut self, e: ExprId, p: Place, l: Lay, beside: ExprId) -> Place {

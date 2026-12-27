@@ -1,0 +1,130 @@
+use std.cores.Cores
+use std.sync.Atomic
+use std.task.{Cancelled, Task, TaskIo}
+use std.time.{millis, seconds}
+
+enum Stop { Early }
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n} that needs a block of its own"
+}
+
+@noinline
+fn look(s: str) -> usize {
+    var n = 0usize
+    for _ in 0..20 { for b in s.bytes() { n = n *% 31 +% b as usize } }
+    n
+}
+
+fn waited(k: usize) -> usize
+    needs Alloc, Io
+{
+    let x = text(k)
+    let t = Io.spawn(move || look(x))
+    Io.wait(move t)
+}
+
+fn waited_in_turns(k: usize) -> usize
+    needs Alloc, Io
+{
+    var n = 0usize
+    for i in 0..3usize {
+        let (x, all) = (text(k + i), [text(k), text(i)])
+        let t = Io.spawn(move || look(x) +% all.len -% 2)
+        n = n +% Io.wait(move t)
+    }
+    n
+}
+
+fn two_at_once(k: usize) -> usize
+    needs Alloc, Io
+{
+    let (x, y) = (text(k), text(k + 1))
+    let a = Io.spawn(move || { let _ = try Io.sleep(millis(1)); look(x) })
+    let b = Io.spawn(move || look(y))
+    let n = Io.wait(move b)
+    n +% Io.wait(move a)
+}
+
+fn in_a_list(k: usize) -> usize
+    needs Alloc, Io
+{
+    var all: Vec<Task<usize, _>> = []
+    for i in 0..3usize { let x = text(k + i); all.push(Io.spawn(move || look(x))) }
+    var n = 0usize
+    for t in move all { n = n +% Io.wait(move t) }
+    n
+}
+
+fn cancelled(k: usize) -> bool
+    needs Alloc, Io
+{
+    let x = text(k)
+    let t = Io.spawn(move || { Io.sleep(seconds(60))?; look(x) })
+    Io.cancel(t)
+    (try Io.wait(move t)) is Err(_)
+}
+
+fn fails_early(k: usize) -> bool
+    needs Alloc, Io
+{
+    let x = text(k)
+    let t = Io.spawn(move || { if look(x) > 0 { fail Stop.Early }; 3 })
+    (try Io.wait(move t)) is Err(_)
+}
+
+fn raced(k: usize) -> usize
+    needs Alloc, Io
+{
+    let (x, y) = (text(k), text(k + 1))
+    Io.race(move || look(x), move || look(y))
+}
+
+fn both(k: usize) -> usize
+    needs Alloc, Io
+{
+    let (x, y) = (text(k), text(k + 1))
+    let (a, b) = Io.both(move || look(x), move || look(y))
+    a +% b
+}
+
+fn each(k: usize)
+    needs Alloc, Io
+    fails Cancelled
+{
+    let x = text(k)
+    Io.each((0..5usize).iter(), 2, move |i| { let _ = look(x) +% i })?
+}
+
+fn all_of_them(k: usize)
+    needs Alloc, Io
+{
+    let one = look(text(k))
+    let two = look(text(k + 1))
+    let three = one +% two +% look(text(k + 2))
+    expect waited(k) == one
+    expect waited_in_turns(k) == three
+    expect two_at_once(k) == one +% two
+    expect in_a_list(k) == three
+    expect cancelled(k)
+    expect fails_early(k)
+    let r = raced(k)
+    expect r == one || r == two
+    expect both(k) == one +% two
+    each(k) catch { _ => expect false }
+}
+
+test "on one thread" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo {}
+    for k in 0..4usize { all_of_them(k) }
+}
+
+test "on cores" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(3)
+    for k in 0..4usize { all_of_them(k) }
+}

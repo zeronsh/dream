@@ -3288,7 +3288,7 @@ pub fn spawn<T, E>(body: once fn() -> T fails E) -> Task<T, E> {
         size_of<Result<T, E>>(),
         0
     )
-    Task { fiber, borrows: [] }
+    Task { fiber, by: this_task(), borrows: [] }
 }
 
 @internal
@@ -3296,7 +3296,7 @@ pub fn spawn<T, E>(body: once fn() -> T fails E) -> Task<T, E> {
 pub fn wait<T, E>(move task: Task<T, E>) -> T
     fails E
 {
-    let Task { fiber: at, borrows } = move task
+    let Task { fiber: at, kept, by, borrows } = move task
     let waiter = addr_of(mover_at(at).place().waiter)
     if atomic_cas(waiter, 0usize, this_task()).1 {
         var passed_on = false
@@ -3310,6 +3310,7 @@ pub fn wait<T, E>(move task: Task<T, E>) -> T
     }
     let outcome = int_to_ptr<Result<T, E>>(fiber_at(at).peek().outcome).load()
     give_record(worker(), floor(), at)
+    if kept != 0 && by == this_task() { give_back_kept(kept) }
     match move outcome {
         Ok(x) => move x
         Err(e) => fail e

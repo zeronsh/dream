@@ -585,9 +585,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn hold_closure_in_hand(&mut self, e: ExprId, place: Place, later: &[Arg]) {
         let (ExprKind::Closure(id), Place::Known(_), false) = (self.kind(e), place, self.b.dead()) else { return };
         let may_be_refilled = self.body().closures[id].captures.iter().any(|c| c.mode == Mode::Move && self.body().locals[c.local].mutable && later.iter().any(|a| crate::scan::assigns_to(self.body(), a.value, c.local)));
-        if !may_be_refilled && self.frees_here() && !self.taken_into(id).is_empty() {
+        if !may_be_refilled && self.holds_what_owns(id, Mode::Move) && self.frees_here() && !self.taken_into(id).is_empty() {
             self.loosen(Until::Used, Action::DisposeTaken { by: id });
         }
+    }
+    fn holds_what_owns(&mut self, id: ClosureId, mode: Mode) -> bool {
+        let b = self.body();
+        b.closures[id].captures.iter().any(|c| c.mode == mode && !c.ghost && self.cx.owns(self.mono(b.locals[c.local].ty)) != Owns::Nothing)
     }
     fn taken_into(&mut self, id: ClosureId) -> Vec<(LocalId, Bind)> {
         let homes = self.homes_here();
@@ -995,11 +999,60 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) { self.dispose_closure(b.place, b.lay) } else { self.dispose_only(b.place, b.lay, &[], &ways) }
         }
     }
-    pub fn leave_until_over(&mut self, callee: Callee, args: &[Arg], ops: &[Operand]) {
-        let b = self.body();
-        if !ops.iter().any(|o| self.is_scope(o)) || !args.iter().any(|a| matches!(b.exprs[a.value].kind, ExprKind::Closure(c) if self.may_leave_something(c))) {
-            return;
+    pub fn list_until_over(&mut self, callee: Callee, args: &[Arg], ops: &[Operand]) -> Option<Addr> {
+        let lang = self.cx.lang;
+        let scope = ops.iter().find(|o| self.is_scope(o)).filter(|_| !self.b.dead())?;
+        if !self.hands_what_ends_later(args) {
+            return None;
         }
+        let field = if matches!(callee, Callee::Fn { def, .. } if def == lang.tasks_spawn) { "own" } else { "kept" };
+        self.part_named(scope.place, scope.lay, field)
+    }
+    fn part_named(&mut self, place: Place, lay: Lay, field: &str) -> Option<Addr> {
+        let TyKind::Adt(d, _) = lay.ty.kind() else { return None };
+        let k = self.cx.p.adts[&d].variants[0].fields.iter().position(|f| f.name.as_str() == field)?;
+        if let (Place::Mem(at), _) = self.field(place, lay, k as u32) { Some(at) } else { None }
+    }
+    fn hands_what_ends_later(&mut self, args: &[Arg]) -> bool {
+        let b = self.body();
+        args.iter().any(|a| matches!(b.exprs[a.value].kind, ExprKind::Closure(c) if self.may_leave_something(c)))
+    }
+    pub fn leave_with_the_task(&mut self, args: &[Arg]) -> Option<Addr> {
+        if !self.hands_what_ends_later(args) {
+            return None;
+        }
+        let homes = self.homes_here();
+        let homes = homes.as_ref().as_ref().filter(|_| !self.b.dead())?;
+        let waits = |a: &Arg| matches!(self.kind(a.value), ExprKind::Closure(id) if homes.stays_until_over(id).next().is_some());
+        if !args.iter().any(waits) {
+            return None;
+        }
+        let word = self.lay(Ty::USIZE);
+        let list = self.temp(word);
+        let zero = self.b.size(0);
+        self.write(Place::Mem(list), word, &[zero]);
+        self.leave_until_over(list, args);
+        Some(list)
+    }
+    pub fn with_what_it_keeps(&mut self, r: Place, l: Lay, list: Addr) -> Place {
+        if self.b.dead() {
+            return r;
+        }
+        let task = match r {
+            Place::Mem(a) => a,
+            _ => {
+                let t = self.temp(l);
+                self.put(t, r, l);
+                t
+            }
+        };
+        if let Some(at) = self.part_named(Place::Mem(task), l, "kept") {
+            let word = self.lay(Ty::USIZE);
+            self.copy(at, list, word, false);
+        }
+        Place::Mem(task)
+    }
+    pub fn leave_until_over(&mut self, list: Addr, args: &[Arg]) {
         let homes = self.homes_here();
         let Some(homes) = homes.as_ref().as_ref().filter(|_| !self.b.dead()) else { return };
         for a in args {
@@ -1013,7 +1066,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let env = (!homes.is_captured_from_elsewhere(id, l)).then_some(here).or_else(|| homes.whose_captured(id, l).and_then(|w| self.env_with(w)));
                 let is_left = env.is_some_and(|env| {
                     self.frames[self.fr].env = env;
-                    let is_left = self.frees_here() && self.leave_with_the_scope(callee, ops, b);
+                    let is_left = self.frees_here() && self.leave_in(list, b);
                     self.frames[self.fr].env = here;
                     is_left
                 });
@@ -1036,17 +1089,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let lang = self.cx.lang;
         matches!(o.lay.ty.erase_views().kind(), TyKind::Adt(d, _) if d == lang.threads || d == lang.tasks)
     }
-    fn leave_with_the_scope(&mut self, callee: Callee, ops: &[Operand], b: Bind) -> bool {
-        let lang = self.cx.lang;
-        let field = if matches!(callee, Callee::Fn { def, .. } if def == lang.tasks_spawn) { "own" } else { "kept" };
-        let (def, Some(scope)) = (lang.kept_until_over, ops.iter().find(|o| self.is_scope(o))) else { return false };
+    fn leave_in(&mut self, list: Addr, b: Bind) -> bool {
+        let def = self.cx.lang.kept_until_over;
         if def.is_none() || b.lay.ty.has(flags::CLOSURE) {
             return false;
         }
-        let TyKind::Adt(d, _) = scope.lay.ty.kind() else { return false };
-        let Some(k) = self.cx.p.adts[&d].variants[0].fields.iter().position(|f| f.name.as_str() == field) else { return false };
-        let (Place::Mem(at), _) = self.field(scope.place, scope.lay, k as u32) else { return false };
-        let list = self.pointer(at);
+        let list = self.pointer(list);
         let list = Operand { place: Place::Val(Vals::of(&[list])), lay: self.lay(Ty::ptr(Ty::USIZE)), mode: Mode::Read };
         let value = self.own_copy(b.place, b.lay);
         let unit = self.lay(Ty::UNIT);

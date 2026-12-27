@@ -1,0 +1,19 @@
+use std.task.Task
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "text number {n} that needs a block of its own"
+}
+
+fn main()
+    needs Out, Io, Alloc
+{
+    var all: Vec<Task<usize, _>> = []
+    for k in 0..3usize {
+        provide Alloc = Heap {}
+        let x = text(k)
+        all.push(Io.spawn(move || x.len))
+    }
+    for t in move all { Out.println("{Io.wait(move t)}") }
+}

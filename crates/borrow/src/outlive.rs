@@ -22,6 +22,7 @@ pub fn may_run_later(p: &Program, flows: &Flows, callee: Callee, param: usize) -
         }
         Callee::Trait { method, self_ty, .. } if is_known(p, self_ty) && p.is_std(method) => if p.sig(method).keeps { Later::Yes } else { Later::No },
         Callee::Trait { method, self_ty, .. } => by_its_bodies(p, flows, method, self_ty, param),
+        Callee::Service { method, .. } if p.defs[p.defs[method].parent].sealed && p.is_std(method) && !flows.is_announced(p, method) => Later::No,
         Callee::Service { .. } | Callee::Value(_) => Later::Yes,
     }
 }
