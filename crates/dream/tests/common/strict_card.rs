@@ -17,7 +17,10 @@ const UNIFORM_BUFFER: u32 = 6;
 const COMPUTE: u32 = 1;
 const PUSHED: usize = 128;
 const TROUBLE: u32 = 7;
-const HIDDEN: &str = "VK_KHR_push_descriptor";
+const HIDDEN: [(&str, &str); 2] = [("STRICT_CARD_WITHOUT_PUSHES", "VK_KHR_push_descriptor"), ("STRICT_CARD_WITHOUT_ZEROS", "VK_EXT_robustness2")];
+const ZEROS: &str = HIDDEN[1].1;
+const ZEROS_WANTED: u32 = 1000286000;
+const ASKS_FOR_TEXELS: u32 = 0;
 const POISON: u32 = 0x9d3b_a6c5;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -103,6 +106,7 @@ struct State {
     mapped: HashMap<u64, u64>,
     lists: HashMap<u64, List>,
     uses: Vec<Use>,
+    has_zeros: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -144,14 +148,42 @@ unsafe extern "C" fn create_shader(device: u64, plan: Place, own: u64, out: *mut
     }
     done
 }
+unsafe fn special_in(all: Place) -> Vec<(u32, u32)> {
+    let (count, entries, bytes, data) = unsafe { (word(all, 0), long(all, 8) as Place, long(all, 16), long(all, 24) as Place) };
+    let mut given: Vec<(u32, u32)> = vec![];
+    for k in 0..count as usize {
+        let (number, at, size) = unsafe { (word(entries, k * 16), word(entries, k * 16 + 4), long(entries, k * 16 + 8)) };
+        wrong_if(size != 4 || at as u64 + size > bytes, "a special constant lies outside of what is given");
+        wrong_if(given.iter().any(|g| g.0 == number), "a special constant is given twice");
+        given.push((number, unsafe { word(data, at as usize) }));
+    }
+    given
+}
+unsafe extern "C" fn create_device(card: u64, plan: Place, own: u64, out: *mut u64) -> i32 {
+    let done = passed_on!("vkCreateDevice", (card, plan, own, out) : (u64, Place, u64, *mut u64) -> i32);
+    if done == 0 {
+        let (count, names) = unsafe { (word(plan, 48) as usize, long(plan, 56) as Place) };
+        let is_named = (0..count).any(|k| unsafe { CStr::from_ptr(long(names, k * 8) as *const c_char) }.to_bytes() == ZEROS.as_bytes());
+        let (mut wish, mut is_wanted) = (unsafe { long(plan, 8) } as Place, false);
+        while !wish.is_null() {
+            is_wanted |= unsafe { word(wish, 0) == ZEROS_WANTED && word(wish, 20) != 0 };
+            wish = unsafe { long(wish, 8) } as Place;
+        }
+        with(|s| s.has_zeros = is_named && is_wanted);
+    }
+    done
+}
 unsafe extern "C" fn create_kernels(_: u64, _: u64, count: u32, plans: Place, _: u64, out: *mut u64) -> i32 {
     for k in 0..count as usize {
         let (code, special) = unsafe { (long(plans, k * 96 + 48), long(plans, k * 96 + 64)) };
-        if special != 0 {
-            wrong("a kernel with special constants");
-        }
+        let given = if special == 0 { vec![] } else { unsafe { special_in(special as Place) } };
         with(|s| {
-            s.kernels.push(s.codes[&code].clone());
+            for (number, value) in &given {
+                wrong_if(*number != ASKS_FOR_TEXELS, "a special constant that nobody knows");
+                wrong_if(*value > 1, "a switch is 0 or 1");
+                wrong_if(*value == 0 && !s.has_zeros, "a kernel rests on zeros beyond a picture, and the card was not asked for them");
+            }
+            s.kernels.push(strict::settled(&s.codes[&code], &given).unwrap_or_else(|e| wrong(&e)));
             unsafe { *out.add(k) = s.kernels.len() as u64 };
         });
     }
@@ -192,10 +224,10 @@ unsafe extern "C" fn create_buffer(device: u64, plan: Place, own: u64, out: *mut
 }
 unsafe extern "C" fn list_extensions(card: u64, layer: u64, count: *mut u32, out: *mut u8) -> i32 {
     let done = passed_on!("vkEnumerateDeviceExtensionProperties", (card, layer, count, out) : (u64, u64, *mut u32, *mut u8) -> i32);
-    if !out.is_null() && std::env::var("STRICT_CARD_WITHOUT_PUSHES").is_ok() {
+    for (_, hidden) in HIDDEN.iter().filter(|h| !out.is_null() && std::env::var(h.0).is_ok()) {
         for k in 0..unsafe { *count } as usize {
             let name = unsafe { out.add(k * 260) };
-            if unsafe { CStr::from_ptr(name.cast()) }.to_bytes() == HIDDEN.as_bytes() {
+            if unsafe { CStr::from_ptr(name.cast()) }.to_bytes() == hidden.as_bytes() {
                 unsafe { *name = b'-' };
             }
         }
@@ -517,6 +549,7 @@ unsafe extern "C" fn vkGetInstanceProcAddr(instance: u64, name: *const c_char) -
     }
     let at = unsafe { std::mem::transmute::<usize, unsafe extern "C" fn(u64, *const c_char) -> usize>(find)(instance, name) };
     let own = match &called[..] {
+        "vkCreateDevice" => create_device as *const () as usize,
         "vkCreateShaderModule" => create_shader as *const () as usize,
         "vkCreateComputePipelines" => create_kernels as *const () as usize,
         "vkDestroyPipeline" => destroy_pipeline as *const () as usize,

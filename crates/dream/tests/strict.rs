@@ -32,8 +32,11 @@ fn built(dir: &Path, file: &str, optimized: bool) {
     good(dream(dir, &[&["build", "--accept-assume"], mode, &[file, "-o", "program"]].concat()), file);
 }
 
-fn ran(dir: &Path, width: &str, optimized: bool) -> (String, String, bool) {
+fn ran(dir: &Path, width: &str, optimized: bool, has_zeros: bool) -> (String, String, bool) {
     let mut program = as_wide_as(dir.join("program"), width);
+    if !has_zeros {
+        program.env("STRICT_CARD_WITHOUT_ZEROS", "1");
+    }
     if !optimized {
         program.env("STRICT_CARD_WITHOUT_PUSHES", "1");
     }
@@ -47,13 +50,18 @@ fn programs_leave_nothing_open_on_a_card() {
         let name = PROGRAMS[i / 2];
         let dir = folder(&format!("strict-{i}"), &repository().join("tests/foreign/linux"));
         built(&dir, &format!("{name}.dream"), i % 2 == 1);
-        let (said, wrong, good) = ran(&dir, "256", i % 2 == 1);
-        if is_skipped(name, &said) {
-            return String::new();
+        for has_zeros in [true, false] {
+            let (said, wrong, good) = ran(&dir, "256", i % 2 == 1, has_zeros);
+            if is_skipped(name, &said) {
+                return String::new();
+            }
+            let expected = std::fs::read_to_string(dir.join(format!("{name}.expect"))).unwrap();
+            let ends = std::fs::read_to_string(dir.join(format!("{name}.panic"))).map_or(good, |p| !good && wrong.contains(p.trim()));
+            if said != expected || !ends {
+                return format!("{name}, zeros beyond a picture {has_zeros}: {said}{wrong}");
+            }
         }
-        let expected = std::fs::read_to_string(dir.join(format!("{name}.expect"))).unwrap();
-        let ends = std::fs::read_to_string(dir.join(format!("{name}.panic"))).map_or(good, |p| !good && wrong.contains(p.trim()));
-        if said == expected && ends { String::new() } else { format!("{name}: {said}{wrong}") }
+        String::new()
     });
     let wrong: Vec<String> = wrong.into_iter().filter(|w| !w.is_empty()).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -69,9 +77,11 @@ fn groups_leave_nothing_open_on_a_card() {
         std::fs::write(dir.join("made.dream"), groups::program(from, EACH.min(first + count - from), near)).unwrap();
         built(&dir, "made.dream", i % 2 == 0);
         for width in if near { &["128", "256", "512"][..] } else { &["256"] } {
-            let (said, wrong, good) = ran(&dir, width, i % 2 == 0);
-            if !is_skipped("groups on a card", &said) && !(said.is_empty() && good) {
-                return format!("{width} bits, groups from {from}: {said}{wrong}");
+            for has_zeros in [true, false] {
+                let (said, wrong, good) = ran(&dir, width, i % 2 == 0, has_zeros);
+                if !is_skipped("groups on a card", &said) && !(said.is_empty() && good) {
+                    return format!("{width} bits, zeros beyond a picture {has_zeros}, groups from {from}: {said}{wrong}");
+                }
             }
         }
         _ = std::fs::remove_dir_all(&dir);

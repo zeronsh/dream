@@ -98,6 +98,31 @@ struct Code<'a> {
     size: u32,
 }
 
+pub fn settled(words: &[u32], given: &[(u32, u32)]) -> Result<Vec<u32>, String> {
+    let (mut out, mut at, mut numbers) = (words.to_vec(), 5, HashMap::new());
+    while at < words.len() {
+        let (n, op) = ((words[at] >> 16) as usize, words[at] & 0xffff);
+        let a = &words[at + 1..at + n];
+        let own = |k: usize| numbers.get(&a[k]).and_then(|number| given.iter().find(|g| g.0 == *number)).map(|g| g.1);
+        match op {
+            71 if a[1] == 1 => {
+                if numbers.values().any(|k| *k == a[2]) || numbers.insert(a[0], a[2]).is_some() {
+                    return Err(format!("two special constants have the number {}", a[2]));
+                }
+            }
+            48 | 49 => out[at] = (n as u32) << 16 | if own(1).map_or(op == 48, |v| v != 0) { 41 } else { 42 },
+            50 if n == 4 => {
+                out[at] = 4 << 16 | 43;
+                out[at + 3] = own(1).unwrap_or(a[2]);
+            }
+            50..=52 => return Err(format!("the special constant %{} is of a kind that is not known", a[1])),
+            _ => {}
+        }
+        at += n;
+    }
+    Ok(out)
+}
+
 pub fn places(words: &[u32]) -> Vec<(u32, bool)> {
     let code = Code::read(words).unwrap();
     let buffers = code.vars.iter().filter(|v| matches!(v.2, 12 | 2));
@@ -227,6 +252,7 @@ impl<'a> Code<'a> {
                 c.ty_of[a[1] as usize] = a[0];
             }
             match op {
+                48..=52 => return Err(format!("nobody settled the special constant %{}", a[1])),
                 15 => entry = a[1],
                 54 => inside = a[1],
                 55 => c.functions.entry(inside).or_default().1.push(a[1]),
