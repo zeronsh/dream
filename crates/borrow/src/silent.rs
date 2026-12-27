@@ -175,7 +175,7 @@ impl Checker<'_> {
     }
     fn say_it_takes_nothing(&self, d: Diag, s: &Silent) -> Diag {
         let TyKind::Fn(ft) = s.ty.kind() else { return d };
-        if self.s.asks_what_closures_show || d.fix.iter().any(|f| f.0 == s.at) || self.s.without.is_none() && !self.all_take_nothing(s.at, s.into) {
+        if self.s.asks_what_closures_show || self.s.tells_nobody || d.fix.iter().any(|f| f.0 == s.at) || self.s.without.is_none() && !self.all_take_nothing(s.at, s.into) {
             return d;
         }
         let from: Vec<Origin> = ft.from.iter().copied().chain([Origin { into: s.into, from: 0 }]).collect();

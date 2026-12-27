@@ -114,6 +114,13 @@ impl<'p> Borrow<'p> {
                 *shared = Shared::default();
             }
             shared.callbacks.clear();
+            shared.tells_nobody = false;
+            f(shared)
+        })
+    }
+    fn asked<R>(&self, f: impl FnOnce(&mut Shared) -> R) -> R {
+        self.with_shared(|shared| {
+            shared.tells_nobody = true;
             f(shared)
         })
     }

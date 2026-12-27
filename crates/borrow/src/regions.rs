@@ -44,7 +44,7 @@ impl Borrow<'_> {
         let lang = &self.program.lang;
         let (Some(body), Some(alloc), Some(arena)) = (self.flows.bodies.body(def), lang.get("Alloc"), lang.get("Arena")) else { return Err(Outlives::Local(LocalId::NONE)) };
         let (inside, handler) = within_an_arena(body, block, alloc, arena);
-        let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, &inside, Asks { region: Some((handler, when)), ..Asks::default() }));
+        let out = self.asked(|shared| crate::check_with(self.program, &self.flows, shared, def, &inside, Asks { region: Some((handler, when)), ..Asks::default() }));
         if let Some(l) = out.outlived {
             return Err(Outlives::Local(if (l as usize) < body.locals.len() { LocalId(l) } else { LocalId::NONE }));
         }
@@ -72,7 +72,7 @@ impl Borrow<'_> {
     }
     pub fn noticed(&self, def: DefId) -> Noticed {
         let Some(body) = self.flows.bodies.body(def) else { return Noticed::default() };
-        Noticed::of(&mut self.with_shared(|shared| crate::check_body(self.program, &self.flows, shared, def, body)))
+        Noticed::of(&mut self.asked(|shared| crate::check_body(self.program, &self.flows, shared, def, body)))
     }
     fn homes_in(&self, def: DefId, body: &Body, lent_alloc: bool) -> Option<Homes> {
         let outlive = crate::outlive::Outlive { p: self.program, flows: &self.flows, def, b: body };
@@ -96,7 +96,7 @@ impl Borrow<'_> {
     fn homes_where_goes(&self, def: DefId, body: &Body, lent_alloc: bool, given: &[ExprId], over: &BitSet) -> Option<Homes> {
         let mut handed = BitSet::default();
         given.iter().for_each(|e| _ = handed.insert(e.0 as usize));
-        let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { homes: true, lent_alloc, handed: Some(&handed), over: Some(over), ..Asks::default() }));
+        let out = self.asked(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { homes: true, lent_alloc, handed: Some(&handed), over: Some(over), ..Asks::default() }));
         out.homes.filter(|_| !out.diags.iter().any(|d| d.is_error() && d.code != "E0519"))
     }
     pub fn stays(&self, t: Ty) -> bool {
