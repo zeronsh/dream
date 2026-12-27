@@ -1104,10 +1104,28 @@ impl Isel<'_, X64> {
         if from.scalar() == Type::F64 {
             return self.narrow(r, to, x, vop::VCVTTPD2DQ);
         }
+        if let Some(above_zero) = self.kept_above_zero(x) {
+            for k in 0..self.parts_of(from) {
+                let (d, x) = (self.part(r, k), self.part(above_zero, k));
+                self.converted_above_zero(self.width(from), d, x);
+            }
+            return;
+        }
         for k in 0..self.parts_of(from) {
             let (d, x) = (self.part(r, k), self.part(x, k));
             self.v2(vop::VCVTTPS2DQ, self.width(from), d, x);
         }
+    }
+    pub fn kept_above_zero(&self, v: Value) -> Option<Value> {
+        let Some(Inst::Bin(BinOp::FMax, x, zero)) = self.def(v) else { return None };
+        let own = self.ty(v).scalar() == Type::F32 && self.single(v) && !self.needed(v) && self.def_block(v) == self.cur;
+        let nothing_above = floats::Span { nan: false, ..floats::span(self.f, x) }.below(32);
+        (own && self.is_zero(zero) && nothing_above).then_some(x)
+    }
+    pub fn converted_above_zero(&mut self, w: u8, d: VReg, x: VReg) {
+        let (t, zero) = (self.vec(w), self.constant(Remat::Zero, w));
+        self.v2(vop::VCVTTPS2DQ, w, t, x);
+        self.v3(vop::VPMAXSD, w, d, t, zero);
     }
     pub fn select_vec_by_flag(&mut self, r: Value, k: Value, a: Value, b: Value) {
         let ty = self.ty(a);

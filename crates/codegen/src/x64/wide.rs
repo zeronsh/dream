@@ -215,6 +215,8 @@ fn masked_form(i: &MInst, sb: u32) -> Option<Vop> {
     (lane == sb).then_some(i.vop)
 }
 
+const MOST_IN_A_CHAIN: usize = 3;
+
 impl Isel<'_, X64> {
     pub fn knew(&mut self) -> VReg {
         self.out.vreg(Class::Mask, 8)
@@ -795,13 +797,22 @@ impl Isel<'_, X64> {
         if parts.len() < 2 {
             return None;
         }
-        let mut within = None;
-        for v in parts {
+        let chains = parts.len().div_ceil(MOST_IN_A_CHAIN);
+        let mut found: Vec<VReg> = vec![];
+        for (at, v) in parts.into_iter().enumerate() {
             let k = self.knew();
-            self.compare(k, v, within, true);
-            within = Some(k);
+            self.compare(k, v, at.checked_sub(chains).map(|before| found[before]), true);
+            found.push(k);
         }
-        within
+        let mut ends = found.split_off(found.len() - chains);
+        while ends.len() > 1 {
+            let rest = ends.split_off(2);
+            let k = self.knew();
+            self.k3(Logic::And, self.ty(any).lanes(), k, ends[0], ends[1]);
+            ends = rest;
+            ends.push(k);
+        }
+        ends.pop()
     }
 
     pub fn mask_test(&mut self, c: Cc, a: Value, b: Value) -> Option<u8> {
@@ -1086,6 +1097,10 @@ impl Isel<'_, X64> {
             (CastOp::UiToFp, Type::I64, Type::F64) => converted(self, VCVTUQQ2PD, w),
             (CastOp::FpExt, ..) => converted(self, VCVTPS2PD, w),
             (CastOp::FpTrunc, ..) => converted(self, VCVTPD2PS, fw),
+            (CastOp::FpToSi, Type::F32, Type::I32) if let Some(x) = self.kept_above_zero(a) => {
+                let (d, x) = (self.reg(r), self.reg(x));
+                self.converted_above_zero(fw, d, x);
+            }
             (CastOp::FpToSi, _, Type::I32) if floats::span(self.f, a).below(32) => {
                 let (d, x) = (self.reg(r), self.reg(a));
                 self.v2(if fb == 8 { VCVTTPD2DQ } else { VCVTTPS2DQ }, fw, d, x);

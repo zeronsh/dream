@@ -521,6 +521,57 @@ fn an_instruction_that_reaches_16_registers_leaves_the_others_to_the_rest() {
 }
 
 #[test]
+fn many_comparisons_wait_for_few() {
+    let n = 12;
+    let tests: String = (0..n).map(|k| format!("  v{} = load.f32x16 v0 + {} align 4\n  v{} = fcmp.ogt v{}, v3\n", 10 + k, 64 * k, 30 + k, 10 + k)).collect();
+    let joined: String = (1..n).map(|k| format!("  v{} = or v{}, v{}\n", 50 + k, if k == 1 { 30 } else { 49 + k }, 30 + k)).collect();
+    let text = format!("func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.f32 v0 + 1024 align 4\n  v3 = splat.f32x16 v1\n{tests}{joined}  v80 = movemask v{}\n  v81 = iconst.i32 0\n  v82 = cmp.ne v80, v81\n  v83 = zext.i64 v82\n  ret v83\n}}\n", 49 + n);
+    let m = parse_module(&text).unwrap();
+    let id = m.find("main").unwrap();
+    for hit in [None, Some(0), Some(5 * 64 + 60), Some(n * 64 - 4)] {
+        let mut bytes = vec![0u8; 2048];
+        bytes[1024..1028].copy_from_slice(&1.5f32.to_le_bytes());
+        if let Some(at) = hit {
+            bytes[at..at + 4].copy_from_slice(&2f32.to_le_bytes());
+        }
+        common::agree(m.clone(), id, bytes).unwrap_or_else(|e| panic!("{hit:?}: {e}"));
+    }
+    for cpu in ["znver4", "znver5", "sapphirerapids"] {
+        let Some(code) = listing("joined", cpu, &text) else { return };
+        let mut waits = std::collections::HashMap::new();
+        for line in code.lines().filter(|l| l.contains("vcmp")) {
+            let to = line.split_whitespace().find(|w| w.starts_with('k')).unwrap();
+            let (to, rest) = to.split_at(2);
+            let before = if rest.starts_with('{') { waits[&rest[1..3]] } else { 0 };
+            waits.insert(to.to_string(), before + 1);
+            assert!(before < 3, "{cpu}\n{code}");
+        }
+        assert_eq!(waits.len(), 4, "{cpu}\n{code}");
+    }
+}
+
+#[test]
+fn a_limit_at_zero_is_met_after_the_conversion() {
+    let tops = [("f32x8", "i32x8", 0x437f0000u32), ("f32x16", "i32x16", 0x4effffff)];
+    for (from, to, top) in tops {
+        let lanes: usize = from[4..].parse().unwrap();
+        let splat = |bits: u32| bits.to_le_bytes().repeat(lanes).iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let text = format!("func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.{from} v0 + 0 align 4\n  v2 = vconst.{from} x{}\n  v3 = vconst.{from} x{}\n  v4 = fmin v1, v2\n  v5 = fmax v4, v3\n  v6 = fptosi.{to} v5\n  v7 = fmin v2, v1\n  v8 = fmax v7, v3\n  v9 = fptosi.{to} v8\n  store v6, v0 + 64 align 4\n  store v9, v0 + 128 align 4\n  v10 = iconst.i64 0\n  ret v10\n}}\n", splat(top), splat(0));
+        let m = parse_module(&text).unwrap();
+        let id = m.find("main").unwrap();
+        let odd = [f32::NAN, -f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.0, 0.0, -0.99, 0.99, -1.0, 254.99, 255.0, 256.0, -2147483648.0, -3e9, 2147483520.0, 3e9, 1e-45, -1e-45, 77.5, 1.5];
+        for first in 0..odd.len() {
+            let numbers: Vec<u8> = (0..48).flat_map(|k| odd[(first + k * 3) % odd.len()].to_le_bytes()).collect();
+            common::agree(m.clone(), id, numbers).unwrap_or_else(|e| panic!("{from} from {first}: {e}"));
+        }
+        for cpu in if lanes == 8 { ["x86-64-v3", "znver4"] } else { ["znver4", "znver5"] } {
+            let Some(code) = listing("zero", cpu, &text) else { return };
+            assert!(code.contains("vpmaxsd") && !code.contains("vmaxps"), "{cpu}\n{code}");
+        }
+    }
+}
+
+#[test]
 fn digests_beside_more_vectors_than_registers_below_16() {
     let (n, many) = (12, 12);
     let loads: String = (0..n).map(|k| format!("  v{} = load.i32x16 v0 + {} align 4\n", 10 + k, 64 * k)).collect();
