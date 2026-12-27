@@ -1,0 +1,42 @@
+error[E0234]: `Kid<A>` contains itself: `Kid<A>` → `AView` → `Way` → `Kid<A>`, so its size would be infinite
+ --> tests/fail/a_type_holds_itself_through_an_associated_type.dream:3:8
+  |
+3 | struct Kid<C: Shows> { part: C, view: C.View }
+  |        ^^^                      ---- in `Kid<A>` this is `AView`
+  = put a `Box` around the inner one, or keep an index of it
+
+error[E0234]: `Kid<B<T>>` contains itself: `Kid<B<T>>` → `Option<Kid<B<T>>>` → `Kid<B<T>>`, so its size would be infinite
+ --> tests/fail/a_type_holds_itself_through_an_associated_type.dream:3:8
+  |
+3 | struct Kid<C: Shows> { part: C, view: C.View }
+  |        ^^^                      ---- in `Kid<B<T>>` this is `Option<Kid<B<T>>>`
+  = put a `Box` around the inner one, or keep an index of it
+
+error[E0234]: `C.View` stands for itself: `C.View` → `C.View`, so there is no end to it
+  --> tests/fail/a_type_holds_itself_through_an_associated_type.dream:14:1
+   |
+14 | impl Shows for C { type View = (C.View, u8) }
+   | ^^^^
+
+error[E0234]: `E.View` stands for itself: `E.View` → `D<u8>.View` → `E.View`, so there is no end to it
+  --> tests/fail/a_type_holds_itself_through_an_associated_type.dream:19:1
+   |
+19 | impl Shows for E { type View = D<u8>.View }
+   | ^^^^
+
+error[E0234]: `F<F<T>>.View` leads back to itself with ever larger type arguments
+  --> tests/fail/a_type_holds_itself_through_an_associated_type.dream:22:1
+   |
+22 | impl<T> Shows for F<T> { type View = F<F<T>>.View }
+   | ^^^^
+   = it stands for `F<F<F<T>>>.View`
+
+error[E0234]: `Far` leads back to itself with ever larger type arguments
+  --> tests/fail/a_type_holds_itself_through_an_associated_type.dream:24:8
+   |
+24 | struct Far<C: Shows> { view: Box<C.View> }
+   |        ^^^
+   = `Far<G<G<T>>>` → `Far<G<G<G<T>>>>` → `Far<G<G<G<G<T>>>>>` → …
+   = use the same type arguments again, or wrap the values instead of the type
+
+6 errors; `dream explain E0234` tells more

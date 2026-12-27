@@ -111,6 +111,7 @@ impl Cx<'_> {
         }
         self.index_impls(found);
         self.knows_impls = true;
+        self.check_projected_circles(found);
         self.settle_projections(found);
         self.pass(found, |k| matches!(k, DefKind::Fn | DefKind::Const | DefKind::Law | DefKind::Test | DefKind::Alias), false);
         self.pass(found, |k| k == DefKind::Fn, true);

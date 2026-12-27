@@ -162,7 +162,7 @@ fn held_types(t: Ty, held: &Held, out: &mut Vec<DefId>) {
         _ => {}
     }
 }
-fn in_circles(next: &FxHashMap<DefId, Vec<DefId>>) -> FxHashSet<DefId> {
+pub fn in_circles(next: &FxHashMap<DefId, Vec<DefId>>) -> FxHashSet<DefId> {
     let mut incoming: FxHashMap<DefId, u32> = FxHashMap::default();
     next.values().flatten().for_each(|n| *incoming.entry(*n).or_default() += 1);
     let mut round: FxHashSet<DefId> = next.keys().copied().collect();
@@ -182,7 +182,7 @@ fn in_circles(next: &FxHashMap<DefId, Vec<DefId>>) -> FxHashSet<DefId> {
 fn way_back(d: DefId, inside: &FxHashMap<DefId, Vec<DefId>>) -> Option<DefId> {
     inside[&d].iter().copied().find(|x| leads_to(*x, d, inside))
 }
-fn leads_to(from: DefId, to: DefId, inside: &FxHashMap<DefId, Vec<DefId>>) -> bool {
+pub fn leads_to(from: DefId, to: DefId, inside: &FxHashMap<DefId, Vec<DefId>>) -> bool {
     reaches(from, to, |n| inside.get(&n).map_or(&[][..], |v| &v[..]))
 }
 fn reaches<'a, N: Copy + Eq + std::hash::Hash + 'a>(from: N, to: N, next: impl Fn(N) -> &'a [N]) -> bool {

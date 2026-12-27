@@ -1,0 +1,38 @@
+trait Shows { type View }
+
+struct Kid<C: Shows> { part: C, view: C.View }
+
+struct A { n: i32 }
+struct AView { k: Way }
+enum Way { Off, On(Kid<A>) }
+impl Shows for A { type View = AView }
+
+struct B<T> { n: T }
+impl<T> Shows for B<T> { type View = Option<Kid<B<T>>> }
+
+struct C { n: u8 }
+impl Shows for C { type View = (C.View, u8) }
+
+struct D<T> { n: T }
+impl<T> Shows for D<T> { type View = [E.View; 2] }
+struct E { n: u8 }
+impl Shows for E { type View = D<u8>.View }
+
+struct F<T> { n: T }
+impl<T> Shows for F<T> { type View = F<F<T>>.View }
+
+struct Far<C: Shows> { view: Box<C.View> }
+struct G<T> { n: T }
+impl<T> Shows for G<T> { type View = Far<G<G<T>>> }
+
+struct H { n: u8 }
+struct HView { inner: Vec<Kid<H>>, first: Option<Box<Kid<H>>> }
+impl Shows for H { type View = HView }
+
+fn main() needs Out {
+    let w = Way.Off
+    if w is Off { Out.println("off") }
+    let a: Option<Kid<B<u8>>> = None
+    let b: Option<Far<G<u8>>> = None
+    let c: Option<Kid<H>> = None
+}

@@ -1,0 +1,39 @@
+trait Shows { type View; fn view(self) -> Self.View needs Alloc }
+struct Kid<C: Shows> { part: C, view: C.View }
+
+struct Folder { name: String, depth: u32 }
+struct FolderView { title: String, inner: Vec<Kid<Folder>>, next: Option<Box<Kid<Folder>>> }
+impl Shows for Folder {
+    type View = FolderView
+    fn view(self) -> FolderView needs Alloc {
+        if self.depth == 0 { return FolderView { title: "{self.name}.", inner: [], next: None } }
+        FolderView { title: "{self.name}/", inner: [kid("{self.name}a", self.depth - 1), kid("{self.name}b", self.depth - 1)], next: Some(Box.new(kid("{self.name}c", self.depth - 1))) }
+    }
+}
+fn kid(move name: String, depth: u32) -> Kid<Folder> needs Alloc {
+    let part = Folder { name: move name, depth }
+    let view = part.view()
+    Kid { part: move part, view: move view }
+}
+fn show(k: Kid<Folder>, mut out: String) needs Alloc {
+    out.push_str(k.view.title)
+    for x in k.view.inner { show(x, mut out) }
+    if k.view.next is Some(n) { show(n, mut out) }
+}
+
+struct Pair<T: Shows> { left: T.View, right: T.View }
+struct Leaf { n: u8 }
+struct Both<T> { of: T }
+impl Shows for Leaf { type View = u8; fn view(self) -> u8 { self.n } }
+impl<T: Shows> Shows for Both<T> {
+    type View = Pair<T>
+    fn view(self) -> Pair<T> needs Alloc { Pair { left: self.of.view(), right: self.of.view() } }
+}
+
+fn main() needs Alloc, Out {
+    var out: String = ""
+    show(kid("x", 2), mut out)
+    Out.println(out)
+    let p = Both { of: Both { of: Leaf { n: 7 } } }.view()
+    Out.println("{p.left.left + p.right.right}")
+}

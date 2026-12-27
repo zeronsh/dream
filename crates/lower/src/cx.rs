@@ -1040,6 +1040,9 @@ impl<'a> Cx<'a> {
                 let a = self.mono_list_with(a, args, fill);
                 let n = Ty::new(TyKind::Assoc { of, trait_, args: a, name });
                 let r = resolve::normalize(self.p, n);
+                if r.has(flags::ASSOC) && r.has(flags::PARAM) {
+                    return r;
+                }
                 assert!(!r.has(flags::ASSOC), "cannot resolve {}", self.p.ty_str(n));
                 self.mono_with(r, args, fill)
             }
