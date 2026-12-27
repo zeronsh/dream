@@ -19,6 +19,7 @@ error[E0238]: the result of `of` may hold views of `key`, which its declaration 
 ...
 10 |     fn of(self, key: str) -> str from key { key }
    |        ^^
+   = callers know only the declaration: write `from` there too, or use an owned copy (`.to_string()`, `.clone()`)
 
 error[E0238]: `out` of `into` may hold views of `key`, which its declaration does not say
   --> tests/fail/from_in_services.dream:11:8
@@ -28,6 +29,7 @@ error[E0238]: `out` of `into` may hold views of `key`, which its declaration doe
 ...
 11 |     fn into(self, key: str, mut out: Vec<str> from key) {}
    |        ^^^^
+   = callers know only the declaration: write `from` there too, or use an owned copy (`.to_string()`, `.clone()`)
 
 error[E0254]: there is no parameter `self`
   --> tests/fail/from_in_services.dream:15:31

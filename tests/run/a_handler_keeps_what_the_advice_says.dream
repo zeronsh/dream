@@ -1,0 +1,51 @@
+use std.alloc.Arena
+
+service Notes {
+    fn put(s: str)
+    fn all() -> String
+        needs Alloc
+}
+
+service Views { fn see(move s: str) -> usize }
+
+struct Copies { all: String }
+struct Shown { all: Vec<str> }
+
+impl Notes for Copies {
+    fn put(mut self, s: str)
+        needs Alloc
+    {
+        self.all.push_str(s)
+    }
+    fn all(self) -> String
+        needs Alloc
+    {
+        self.all.clone()
+    }
+}
+
+impl Views for Shown {
+    fn see(mut self, move s: str) -> usize
+        needs Alloc
+    {
+        self.all.push(s)
+        self.all.len
+    }
+}
+
+fn short()
+    needs Notes
+{
+    provide Alloc = Arena.new(1000)
+    for i in 0..3usize { Notes.put("note {i}, ") }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let word = "word {1usize}"
+    provide Notes = Copies { all: "" }
+    provide Views = Shown { all: [] }
+    short()
+    Out.println("{Notes.all()}{Views.see(word)} {Views.see(word)}")
+}

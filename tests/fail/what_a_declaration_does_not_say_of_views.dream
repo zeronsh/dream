@@ -1,0 +1,13 @@
+service Notes { fn put(s: str) needs Alloc }
+service Views { fn put(s: str) }
+trait Finds { fn of(self, key: str) -> str from self }
+
+struct Copies { all: Vec<String> }
+struct Shown { all: Vec<str> }
+
+impl Notes for Copies { fn put(mut self from Alloc, s: str) needs Alloc { self.all.push(s.to_string()) } }
+impl Views for Shown { fn put(mut self from s, s: str) needs Alloc { self.all.push(s) } }
+impl Finds for Shown { fn of(self, key: str) -> str from key { key } }
+impl Display for Shown { fn fmt(self, mut out: Fmt from self) { out.write(self.all[0]) } }
+
+fn main() {}

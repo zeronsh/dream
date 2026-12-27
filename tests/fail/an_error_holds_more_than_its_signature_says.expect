@@ -20,6 +20,7 @@ error[E0238]: the error of `parse` may hold views of `self`, which its declarati
 ...
 25 |     fn parse(self, src: str) -> usize
    |        ^^^^^
+   = callers know only the declaration: write `from` there too, or use an owned copy (`.to_string()`, `.clone()`)
 
 error[E0504]: the error holds a view from `other`, which `from` does not list
   --> tests/fail/an_error_holds_more_than_its_signature_says.dream:37:26

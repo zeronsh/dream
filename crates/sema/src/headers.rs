@@ -1528,7 +1528,19 @@ impl Cx<'_> {
             let more = c.from & !known.unwrap_or(if c.is_given_back() { !0 } else { 0 });
             if more != 0 {
                 let what = h.params.get(c.into as usize).map_or(if c.into == Origin::ERROR { "the error" } else { "the result" }.into(), |p| format!("`{}`", p.name));
-                return fail(diags, format!("{what} of `{name}` may hold views of {}, which its declaration does not say", names(more)));
+                let of_self = c.into == 0 && h.has_self;
+                let note = if is_service && of_self && more & Origin::ALLOC != 0 {
+                    format!("a handler lives longer than the calls of its methods, so it keeps memory of its own `Alloc`: write `needs Alloc` only here and not at `{name}` of the service, then `from` is not needed")
+                } else if is_service && of_self {
+                    format!("a handler keeps only what is moved into it: `move` before {} in the service and here, then `from` is not needed; or keep an owned copy", names(more))
+                } else if self.p.is_std(want) {
+                    format!("the declaration belongs to `std` and cannot say more: leave `from` out, {what} then holds only owned copies (`.to_string()`, `.clone()`)")
+                } else {
+                    "callers know only the declaration: write `from` there too, or use an owned copy (`.to_string()`, `.clone()`)".into()
+                };
+                fail(diags, format!("{what} of `{name}` may hold views of {}, which its declaration does not say", names(more)));
+                let d = diags.pop().unwrap();
+                return diags.push(d.note(note));
             }
         }
         let same_args = |x: TraitRef, b: TraitRef| x.def == b.def && x.args.iter().zip(b.args).all(|(x, b)| sub(*x) == norm(*b));

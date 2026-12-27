@@ -1,0 +1,42 @@
+error[E0238]: `self` of `put` may hold views of `Alloc`, which its declaration does not say
+ --> tests/fail/what_a_declaration_does_not_say_of_views.dream:8:28
+  |
+1 | service Notes { fn put(s: str) needs Alloc }
+  |                    --- declared here
+...
+8 | impl Notes for Copies { fn put(mut self from Alloc, s: str) needs Alloc { self.all.push(s.to_string()) } }
+  |                            ^^^
+  = a handler lives longer than the calls of its methods, so it keeps memory of its own `Alloc`: write `needs Alloc` only here and not at `put` of the service, then `from` is not needed
+
+error[E0238]: `self` of `put` may hold views of `s`, which its declaration does not say
+ --> tests/fail/what_a_declaration_does_not_say_of_views.dream:9:27
+  |
+2 | service Views { fn put(s: str) }
+  |                    --- declared here
+...
+9 | impl Views for Shown { fn put(mut self from s, s: str) needs Alloc { self.all.push(s) } }
+  |                           ^^^
+  = a handler keeps only what is moved into it: `move` before `s` in the service and here, then `from` is not needed; or keep an owned copy
+
+error[E0238]: the result of `of` may hold views of `key`, which its declaration does not say
+  --> tests/fail/what_a_declaration_does_not_say_of_views.dream:10:27
+   |
+ 3 | trait Finds { fn of(self, key: str) -> str from self }
+   |                  -- declared here
+...
+10 | impl Finds for Shown { fn of(self, key: str) -> str from key { key } }
+   |                           ^^
+   = callers know only the declaration: write `from` there too, or use an owned copy (`.to_string()`, `.clone()`)
+
+error[E0238]: `out` of `fmt` may hold views of `self`, which its declaration does not say
+  --> tests/fail/what_a_declaration_does_not_say_of_views.dream:11:29
+   |
+11 | impl Display for Shown { fn fmt(self, mut out: Fmt from self) { out.write(self.all[0]) } }
+   |                             ^^^
+  --> std/fmt.dream:37:8
+   |
+37 |     fn fmt(self, mut out: Fmt)
+   |        --- declared here
+   = the declaration belongs to `std` and cannot say more: leave `from` out, `out` then holds only owned copies (`.to_string()`, `.clone()`)
+
+4 errors; `dream explain E0238` tells more
