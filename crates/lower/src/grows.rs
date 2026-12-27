@@ -69,8 +69,11 @@ impl Cx<'_> {
         }
         let bound = part.map(|e| bound_in(b, e));
         let is_let_go = |l: &LocalId| matches!(b.locals[*l].kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && self.may_own(b.locals[*l].ty);
-        let locals = b.locals.ids().filter(|l| bound.as_ref().is_none_or(|all| all.contains(l.0 as usize)) && is_let_go(l));
-        found.values.extend(locals.map(|l| (b.locals[l].ty, Ends::Local(l))));
+        let let_go = |l: LocalId| is_let_go(&l).then(|| (b.locals[l].ty, Ends::Local(l)));
+        match &bound {
+            Some(bound) => found.values.extend(bound.iter().filter_map(|l| let_go(LocalId(l as u32)))),
+            None => found.values.extend(b.locals.ids().filter_map(let_go)),
+        }
         let runs = |e: &ExprId| matches!(b.exprs[*e].kind, ExprKind::Call { callee: Callee::Fn { .. } | Callee::Trait { .. }, .. } | ExprKind::Assign { .. });
         if found.values.is_empty() && !nodes.iter().any(runs) {
             return found;

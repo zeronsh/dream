@@ -262,12 +262,13 @@ fn what_the_types_of_a_module_hand_out_is_worked_out_once() {
     assert!(few.zip(many).is_none_or(|(few, many)| many < few * 5), "a module of 400 trusted types takes {many:?} instructions and one of 100 takes {few:?}");
 }
 
-const LARGE: [(&str, &str, &str, u64); 6] = [
+const LARGE: [(&str, &str, &str, u64); 7] = [
     ("branches", "", "    if a % {x} == 1 { b = b +% {y} } else { c = c ^ (a >> {z}) }\n    a = a *% {y} +% c\n", 100),
-    ("loops", "", "    for i in 0..{x} { a = a +% (b ^ i) *% {y} }\n    b = b ^ a\n", 108),
-    ("nests", "", "    for i in 0..{x} {\n        let t = a +% i\n        if t % {x} == 1 { b = b +% t } else {\n            for j in i..{x} { c = c ^ (t *% j) }\n        }\n        a = a +% c\n    }\n", 120),
+    ("loops", "", "    for i in 0..{x} { a = a +% (b ^ i) *% {y} }\n    b = b ^ a\n", 106),
+    ("nests", "", "    for i in 0..{x} {\n        let t = a +% i\n        if t % {x} == 1 { b = b +% t } else {\n            for j in i..{x} { c = c ^ (t *% j) }\n        }\n        a = a +% c\n    }\n", 113),
     ("lists", "", "    v.push(a ^ {y})\n    if v.len > {x} { b = b +% v[{x}] }\n    a = a +% b\n", 100),
-    ("sums", "", "    for x in v { a = a +% (x ^ {y}) }\n    v.push(a)\n", 115),
+    ("sums", "", "    for x in v { a = a +% (x ^ {y}) }\n    v.push(a)\n", 97),
+    ("copies", "", "    var p{k}: Vec<u64> = []\n    for x in v { p{k}.push(x ^ {y}) }\n    a = a +% p{k}.len as u64\n", 110),
     ("fields", "    var s = Sum {}\n", "    s.a = s.a + (a & {x})\n    s.b = s.b ^ s.a ^ {y}\n    if s.b % {x} == 1 { s.c = s.c +% s.a }\n    a = a +% s.c\n    b = b ^ s.b\n", 40),
 ];
 
@@ -275,7 +276,7 @@ fn one_large_function(begins: &str, step: &str, steps: usize) -> String {
     let mut text = format!("struct Sum {{ a: u64 = 0, b: u64 = 0, c: u64 = 0 }}\n\npub fn all(seed: u64, mut v: Vec<u64>) -> u64\n    needs Alloc\n{{\n    var a = seed\n    var b = seed ^ 5\n    var c = 1u64\n{begins}");
     for k in 0..steps {
         let (x, y, z) = (k * 7 % 53 + 3, k * 7_919 % 9_000_000 + 1_001, k % 59 + 1);
-        text += &step.replace("{x}", &x.to_string()).replace("{y}", &y.to_string()).replace("{z}", &z.to_string());
+        text += &step.replace("{x}", &x.to_string()).replace("{y}", &y.to_string()).replace("{z}", &z.to_string()).replace("{k}", &k.to_string());
     }
     text + "    a ^ b ^ c\n}\n\nfn main()\n    needs Alloc, Out\n{\n    var v: Vec<u64> = []\n    let n = all(3, mut v)\n    Out.println(\"{n} {v.len}\")\n}\n"
 }

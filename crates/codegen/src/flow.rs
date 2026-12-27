@@ -14,6 +14,7 @@ pub struct Flow {
     pub pred_start: Vec<u32>,
     pub pred_list: Vec<(MBlock, u32)>,
     pub idom: IndexVec<MBlock, MBlock>,
+    within: IndexVec<MBlock, (u32, u32)>,
     pub loops: Vec<LoopSpan>,
     pub loop_of: IndexVec<MBlock, u32>,
 }
@@ -45,11 +46,12 @@ impl Flow {
         }
         a
     }
-    pub fn dominates(&self, a: MBlock, mut b: MBlock) -> bool {
-        while b > a {
-            b = self.idom[b];
-        }
-        a == b
+    pub fn dominates(&self, a: MBlock, b: MBlock) -> bool {
+        let (first, end) = self.within[a];
+        (first..end).contains(&self.within[b].0)
+    }
+    pub fn rank(&self, b: MBlock) -> u32 {
+        self.within[b].0
     }
 
     pub fn compute<M: Machine>(f: &mut MFunc<M>) -> Flow {
@@ -73,6 +75,7 @@ impl Flow {
             }
         }
         fl.dominators(n);
+        fl.number_dominated(n);
         fl.find_loops(n);
         fl.frequencies(f);
         for i in 0..n as u32 {
@@ -111,6 +114,27 @@ impl Flow {
                 }
                 changed |= self.idom[b] != new;
                 self.idom[b] = new;
+            }
+        }
+    }
+
+    fn number_dominated(&mut self, n: usize) {
+        let mut size = vec![1u32; n];
+        for b in (1..n).rev() {
+            let above = self.idom[MBlock(b as u32)];
+            if above.is_some() {
+                size[above.0 as usize] += size[b];
+            }
+        }
+        let mut next = vec![1u32; n];
+        self.within = IndexVec::from_elem((0, n as u32), n);
+        for b in 1..n {
+            let above = self.idom[MBlock(b as u32)];
+            if above.is_some() {
+                let first = next[above.0 as usize];
+                next[above.0 as usize] += size[b];
+                next[b] = first + 1;
+                self.within[MBlock(b as u32)] = (first, first + size[b]);
             }
         }
     }

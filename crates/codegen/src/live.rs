@@ -63,11 +63,20 @@ impl Live {
         for &(v, _) in &f.in_homes {
             def_block[v.0 as usize] = MBlock(0);
         }
+        let mut last = def_block.clone();
         for &(v, b) in &uses {
             if f.vregs[v].is_remat() {
-                let d = &mut def_block[v.0 as usize];
-                *d = if d.is_none() { b } else { fl.intersect(*d, b) };
+                let (first, last) = (&mut def_block[v.0 as usize], &mut last[v.0 as usize]);
+                if first.is_none() || fl.rank(b) < fl.rank(*first) {
+                    *first = b;
+                }
+                if last.is_none() || fl.rank(b) > fl.rank(*last) {
+                    *last = b;
+                }
             }
+        }
+        for (v, first) in def_block.iter_mut().enumerate().filter(|(v, d)| f.vregs.raw[*v].is_remat() && d.is_some()) {
+            *first = fl.intersect(*first, last[v]);
         }
         let mut carried = vec![0u32; fl.loops.len()];
         for v in 0..nv {

@@ -20,6 +20,7 @@ const GIVE_UP: usize = 64;
 const MAX_BOUNDS: usize = 4;
 const DEPTH: u32 = 6;
 const BUDGET: u32 = 16;
+const MOST_LINKS: u32 = 128;
 
 const FALLS: u8 = 1;
 const RISES: u8 = 4;
@@ -105,6 +106,7 @@ fn sweep(body: &mut Body, highest: &mut Option<Vec<u64>>) -> Change {
         heads: vec![NIL; n * 4],
         head_undo: vec![],
         budget: 0,
+        links_left: 0,
         disturbed: false,
         apply: true,
         repl: FxHashMap::default(),
@@ -178,6 +180,7 @@ struct Ranges<'a> {
     heads: Vec<u32>,
     head_undo: Vec<(u32, u32)>,
     budget: u32,
+    links_left: u32,
     disturbed: bool,
     apply: bool,
     repl: FxHashMap<Value, Value>,
@@ -1142,11 +1145,11 @@ impl Ranges<'_> {
     }
 
     fn prove(&mut self, a: Value, b: Value, slack: i128, signed: bool) -> bool {
-        self.budget = BUDGET;
+        (self.budget, self.links_left) = (BUDGET, MOST_LINKS);
         if self.below(a, b, slack, signed, DEPTH) {
             return true;
         }
-        self.budget = BUDGET;
+        (self.budget, self.links_left) = (BUDGET, MOST_LINKS);
         self.fact(a).nonnegative() && self.fact(b).nonnegative() && self.below(a, b, slack, !signed, DEPTH)
     }
 
@@ -1172,7 +1175,8 @@ impl Ranges<'_> {
         self.budget -= 1;
         for (v, up) in [(a, 0), (b, 1)] {
             let mut l = self.heads[(v.0 * 4 + up * 2 + signed as u32) as usize];
-            while l != NIL {
+            while l != NIL && self.links_left > 0 {
+                self.links_left -= 1;
                 let k = self.links[l as usize];
                 l = k.next;
                 let (x, y) = if up == 0 { (k.other, b) } else { (a, k.other) };
@@ -1247,7 +1251,7 @@ impl Ranges<'_> {
             _ => return None,
         };
         let op = self.f.def_inst(gap)?;
-        self.budget = BUDGET;
+        (self.budget, self.links_left) = (BUDGET, MOST_LINKS);
         let (o, high, l) = self.exact(&op, false, DEPTH)?;
         (o == BinOp::Sub && by >= 1 && l == low).then(|| (high, self.prove(low, high, -1, false)))
     }
