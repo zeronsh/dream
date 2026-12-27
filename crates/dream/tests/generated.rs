@@ -264,6 +264,31 @@ fn what_tasks_that_are_waited_for_were_handed_stays_until_they_are_done() {
     stays_until_done("waited_for", 250);
 }
 
+#[cfg(target_os = "linux")]
+fn large_amounts(kinds: &str, programs: usize) {
+    let seed = seed_of_this_commit();
+    let programs = number("DREAM_FUZZ", programs);
+    let folder = std::env::temp_dir().join(format!("dream-large-{}-{}", kinds.len(), std::process::id()));
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/large.py")).arg(env!("CARGO_BIN_EXE_dream")).args(["1000000", &seed.to_string()]);
+    python.env("DREAM_FUZZ_KEEP", &folder).env("PROGRAMS", programs.to_string()).env("KINDS", kinds).env("LARGEST", "30000000").env("JOBS", "3");
+    let done = run(python, &format!("large amounts of values are not what their model holds, or the memory grows, again with DREAM_FUZZ_FROM={seed}"));
+    let said = String::from_utf8(done.stdout).unwrap();
+    assert!(said.contains(&format!("seed {seed}: {programs} right")), "not all of {programs} programs ran: {said}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn large_amounts_are_what_their_model_holds() {
+    large_amounts("heap,arena,shared,sharedarena,together,apart,handed,sent", 100);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_is_made_and_dropped_over_and_over_does_not_grow() {
+    large_amounts("over heap,over heaps,over arenas,over sharedheaps,over sharedarenas,over arenatogether", 45);
+}
+
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 fn numbers_agree(family: &str, programs: usize) {
     let seed = seed_of_this_commit();

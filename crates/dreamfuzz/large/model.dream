@@ -1,0 +1,85 @@
+@trusted
+
+use std.intrinsics.int_to_ptr
+use std.rt.{map_plain, unmap_memory}
+
+pub struct Flat { at: usize, room: usize, len: usize }
+
+impl Flat {
+    pub fn new(room: usize) -> Flat { Flat { at: map_plain(room * 4 + 4096), room, len: 0 } }
+    pub fn end(mut self) {
+        unmap_memory(self.at, self.room * 4 + 4096);
+        self.room = 0;
+        self.len = 0
+    }
+    @inline
+    pub fn get(self, i: usize) -> u32 {
+        if i >= self.room { panic("the model is too small: {i}") }
+        int_to_ptr<u32>(self.at +% i *% 4).load()
+    }
+    @inline
+    pub fn set(mut self, i: usize, value: u32) {
+        if i >= self.room { panic("the model is too small: {i}") }
+        int_to_ptr<u32>(self.at +% i *% 4).store(value)
+    }
+    pub fn push(mut self, value: u32) { self.set(self.len, value); self.len += 1 }
+    pub fn open(mut self, from: usize, count: usize) {
+        if self.len + count > self.room { panic("the model is too small") }
+        var i = self.len
+        while i > from { i -= 1; self.set(i + count, self.get(i)) }
+        self.len += count
+    }
+    pub fn close(mut self, from: usize, to: usize) {
+        for i in to..self.len { self.set(from + i - to, self.get(i)) }
+        self.len -= to - from
+    }
+    pub fn copy(self) -> Flat {
+        var other = Flat.new(self.room)
+        for i in 0..self.len { other.set(i, self.get(i)) }
+        other.len = self.len
+        move other
+    }
+}
+
+fn fill(p: ptr<u8>, size: usize, mark: u8) { for i in 0..size { p.add(i).store(mark) } }
+
+fn holds(p: ptr<u8>, size: usize, mark: u8) -> bool {
+    var bad = 0usize
+    for i in 0..size { if p.add(i).load() != mark { bad += 1 } }
+    bad == 0
+}
+
+pub struct Block { at: ptr<u8>, pub size: usize, mark: u8 }
+
+impl Block {
+    pub fn new(size: usize, mark: u8, is_zeroed: bool) -> Block
+        needs Alloc
+    {
+        let at = if is_zeroed { Alloc.alloc_zeroed(size, 8) } else { Alloc.alloc(size, 8) }
+        if is_zeroed && !holds(at, size, 0) { panic("WRONG a zeroed block of {size} is not zero") }
+        fill(at, size, mark)
+        Block { at, size, mark }
+    }
+    pub fn check(self) {
+        if !holds(self.at, self.size, self.mark) {
+            panic("WRONG a block of {self.size} holds something else")
+        }
+    }
+    pub fn free(self)
+        needs Alloc
+    {
+        self.check();
+        Alloc.free(self.at, self.size, 8)
+    }
+    pub fn grow(self, size: usize) -> Block
+        needs Alloc
+    {
+        self.check()
+        let at = Alloc.grow(self.at, self.size, size, 8)
+        if !holds(at, min(self.size, size), self.mark) {
+            panic("WRONG a block that went from {self.size} to {size} lost what it held")
+        }
+        fill(at, size, self.mark)
+        Block { at, size, mark: self.mark }
+    }
+}
