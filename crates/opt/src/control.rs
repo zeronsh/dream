@@ -327,7 +327,7 @@ fn all_ways_lead_to(f: &Function, cfg: &Cfg, from: Block, to: Block) -> bool {
         }
         let mut stays = true;
         f.successors(way[k], |t| {
-            stays &= t.block == to || t.block != from && cfg.dominates(from, t.block);
+            stays &= t.block == to || cfg.dominates(from, t.block);
             if stays && seen.insert(t.block.0 as usize) {
                 way.push(t.block);
             }
@@ -395,9 +395,15 @@ fn mark_cold(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
     let mut changed = cfg.rpo.iter().zip(before).any(|(b, was)| f.blocks[*b].cold != was);
     for &b in &cfg.rpo {
         if let Term::Br { then, els, hint, .. } = &f.blocks[b].term {
-            let want = match (f.blocks[then.block].cold, f.blocks[els.block].cold) {
-                (true, false) => Hint::Unlikely,
-                (false, true) => Hint::Likely,
+            let is_passed = |t: Block| {
+                let every = || every_way.get_or_init(|| on_every_way(f, cfg)).as_ref().is_some_and(|e| e.contains(t.0 as usize));
+                cfg.preds[t].len() == 1 && (every() || all_ways_lead_to(f, cfg, b, t))
+            };
+            let want = match (f.blocks[then.block].cold, f.blocks[els.block].cold, *hint) {
+                (true, false, _) => Hint::Unlikely,
+                (false, true, _) => Hint::Likely,
+                (false, false, Hint::Unlikely) if is_passed(then.block) => Hint::None,
+                (false, false, Hint::Likely) if is_passed(els.block) => Hint::None,
                 _ => *hint,
             };
             if want != *hint {

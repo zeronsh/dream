@@ -1,0 +1,347 @@
+global $beside align 4 xffffffff000000000200000001000000000000000200000000000000ffffffff02000000000000000100000002000000ffffffffffffffff0300000001000000ffffffff03000000ffffffff0100000003000000010000000100000003000000
+global $shares align 4 x0000803f0000c03f0000004000002040000040400000604000008040000090400000a0400000b0400000c0400000d0400000e0400000f0400000004100000841
+
+func @around(v0: ptr readonly nonnull, v1: i32, v2: i32) -> i32 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 8
+  v6 = iconst.i32 0
+  v7 = iconst.i32 255
+  v8 = iconst.i32 3
+  v9 = iconst.i8 -1
+  v10 = global $beside+0
+  v11 = iconst.i64 65536
+  valid v0, v11 * 1
+  jump b1(v3, v7)
+b1(v12: i64, v13: i32):
+  v14 = addr v10 + v12 * 12 + 0
+  v15 = load.i32 v14 + 0 align 4
+  v16 = load.i32 v14 + 4 align 4
+  v17 = load.i32 v14 + 8 align 4
+  v18 = add v1, v15
+  v19 = add v2, v16
+  v20 = cmp.ugt v18, v7
+  br v20, b7(v13), b2
+b2:
+  v21 = cmp.ugt v19, v7
+  br v21, b7(v13), b3
+b3:
+  v22 = zext.i64 v18
+  v23 = zext.i64 v19
+  v24 = shl v23, v5
+  v25 = add v24, v22
+  v26 = addr v0 + v25 * 1 + 0
+  v27 = load.i8 v26 + 0 align 1
+  v28 = cmp.eq v27, v9
+  br v28, b7(v13), b4
+b4:
+  v29 = cmp.eq v17, v8
+  br v29, b5, b6
+b5:
+  v30 = and v1, v7
+  v31 = zext.i64 v30
+  v32 = add v24, v31
+  v33 = addr v0 + v32 * 1 + 0
+  v34 = load.i8 v33 + 0 align 1
+  v35 = cmp.eq v34, v9
+  br v35, b7(v13), b6
+b6:
+  v36 = zext.i32 v27
+  v37 = mul v36, v17
+  v38 = umin v13, v37
+  jump b7(v38)
+b7(v39: i32):
+  v40 = add v12, v4
+  v41 = cmp.ult v40, v5
+  jump b8(v40, v39)
+b8(v42: i64, v43: i32):
+  v44 = addr v10 + v42 * 12 + 0
+  v45 = load.i32 v44 + 0 align 4
+  v46 = load.i32 v44 + 4 align 4
+  v47 = load.i32 v44 + 8 align 4
+  v48 = add v1, v45
+  v49 = add v2, v46
+  v50 = cmp.ugt v48, v7
+  br v50, b14(v43), b9
+b9:
+  v51 = cmp.ugt v49, v7
+  br v51, b14(v43), b10
+b10:
+  v52 = zext.i64 v48
+  v53 = zext.i64 v49
+  v54 = shl v53, v5
+  v55 = add v54, v52
+  v56 = addr v0 + v55 * 1 + 0
+  v57 = load.i8 v56 + 0 align 1
+  v58 = cmp.eq v57, v9
+  br v58, b14(v43), b11
+b11:
+  v59 = cmp.eq v47, v8
+  br v59, b12, b13
+b12:
+  v60 = and v1, v7
+  v61 = zext.i64 v60
+  v62 = add v54, v61
+  v63 = addr v0 + v62 * 1 + 0
+  v64 = load.i8 v63 + 0 align 1
+  v65 = cmp.eq v64, v9
+  br v65, b14(v43), b13
+b13:
+  v66 = zext.i32 v57
+  v67 = mul v66, v47
+  v68 = umin v43, v67
+  jump b14(v68)
+b14(v69: i32):
+  v70 = add v42, v4
+  v71 = cmp.ult v70, v5
+  jump b15(v70, v69)
+b15(v72: i64, v73: i32):
+  v74 = addr v10 + v72 * 12 + 0
+  v75 = load.i32 v74 + 0 align 4
+  v76 = load.i32 v74 + 4 align 4
+  v77 = load.i32 v74 + 8 align 4
+  v78 = add v1, v75
+  v79 = add v2, v76
+  v80 = cmp.ugt v78, v7
+  br v80, b21(v73), b16
+b16:
+  v81 = cmp.ugt v79, v7
+  br v81, b21(v73), b17
+b17:
+  v82 = zext.i64 v78
+  v83 = zext.i64 v79
+  v84 = shl v83, v5
+  v85 = add v84, v82
+  v86 = addr v0 + v85 * 1 + 0
+  v87 = load.i8 v86 + 0 align 1
+  v88 = cmp.eq v87, v9
+  br v88, b21(v73), b18
+b18:
+  v89 = cmp.eq v77, v8
+  br v89, b19, b20
+b19:
+  v90 = and v1, v7
+  v91 = zext.i64 v90
+  v92 = add v84, v91
+  v93 = addr v0 + v92 * 1 + 0
+  v94 = load.i8 v93 + 0 align 1
+  v95 = cmp.eq v94, v9
+  br v95, b21(v73), b20
+b20:
+  v96 = zext.i32 v87
+  v97 = mul v96, v77
+  v98 = umin v73, v97
+  jump b21(v98)
+b21(v99: i32):
+  v100 = add v72, v4
+  v101 = cmp.ult v100, v5
+  jump b22(v100, v99)
+b22(v102: i64, v103: i32):
+  v104 = addr v10 + v102 * 12 + 0
+  v105 = load.i32 v104 + 0 align 4
+  v106 = load.i32 v104 + 4 align 4
+  v107 = load.i32 v104 + 8 align 4
+  v108 = add v1, v105
+  v109 = add v2, v106
+  v110 = cmp.ugt v108, v7
+  br v110, b28(v103), b23
+b23:
+  v111 = cmp.ugt v109, v7
+  br v111, b28(v103), b24
+b24:
+  v112 = zext.i64 v108
+  v113 = zext.i64 v109
+  v114 = shl v113, v5
+  v115 = add v114, v112
+  v116 = addr v0 + v115 * 1 + 0
+  v117 = load.i8 v116 + 0 align 1
+  v118 = cmp.eq v117, v9
+  br v118, b28(v103), b25
+b25:
+  v119 = cmp.eq v107, v8
+  br v119, b26, b27
+b26:
+  v120 = and v1, v7
+  v121 = zext.i64 v120
+  v122 = add v114, v121
+  v123 = addr v0 + v122 * 1 + 0
+  v124 = load.i8 v123 + 0 align 1
+  v125 = cmp.eq v124, v9
+  br v125, b28(v103), b27
+b27:
+  v126 = zext.i32 v117
+  v127 = mul v126, v107
+  v128 = umin v103, v127
+  jump b28(v128)
+b28(v129: i32):
+  v130 = add v102, v4
+  v131 = cmp.ult v130, v5
+  jump b29(v130, v129)
+b29(v132: i64, v133: i32):
+  v134 = addr v10 + v132 * 12 + 0
+  v135 = load.i32 v134 + 0 align 4
+  v136 = load.i32 v134 + 4 align 4
+  v137 = load.i32 v134 + 8 align 4
+  v138 = add v1, v135
+  v139 = add v2, v136
+  v140 = cmp.ugt v138, v7
+  br v140, b35(v133), b30
+b30:
+  v141 = cmp.ugt v139, v7
+  br v141, b35(v133), b31
+b31:
+  v142 = zext.i64 v138
+  v143 = zext.i64 v139
+  v144 = shl v143, v5
+  v145 = add v144, v142
+  v146 = addr v0 + v145 * 1 + 0
+  v147 = load.i8 v146 + 0 align 1
+  v148 = cmp.eq v147, v9
+  br v148, b35(v133), b32
+b32:
+  v149 = cmp.eq v137, v8
+  br v149, b33, b34
+b33:
+  v150 = and v1, v7
+  v151 = zext.i64 v150
+  v152 = add v144, v151
+  v153 = addr v0 + v152 * 1 + 0
+  v154 = load.i8 v153 + 0 align 1
+  v155 = cmp.eq v154, v9
+  br v155, b35(v133), b34
+b34:
+  v156 = zext.i32 v147
+  v157 = mul v156, v137
+  v158 = umin v133, v157
+  jump b35(v158)
+b35(v159: i32):
+  v160 = add v132, v4
+  v161 = cmp.ult v160, v5
+  jump b36(v160, v159)
+b36(v162: i64, v163: i32):
+  v164 = addr v10 + v162 * 12 + 0
+  v165 = load.i32 v164 + 0 align 4
+  v166 = load.i32 v164 + 4 align 4
+  v167 = load.i32 v164 + 8 align 4
+  v168 = add v1, v165
+  v169 = add v2, v166
+  v170 = cmp.ugt v168, v7
+  br v170, b42(v163), b37
+b37:
+  v171 = cmp.ugt v169, v7
+  br v171, b42(v163), b38
+b38:
+  v172 = zext.i64 v168
+  v173 = zext.i64 v169
+  v174 = shl v173, v5
+  v175 = add v174, v172
+  v176 = addr v0 + v175 * 1 + 0
+  v177 = load.i8 v176 + 0 align 1
+  v178 = cmp.eq v177, v9
+  br v178, b42(v163), b39
+b39:
+  v179 = cmp.eq v167, v8
+  br v179, b40, b41
+b40:
+  v180 = and v1, v7
+  v181 = zext.i64 v180
+  v182 = add v174, v181
+  v183 = addr v0 + v182 * 1 + 0
+  v184 = load.i8 v183 + 0 align 1
+  v185 = cmp.eq v184, v9
+  br v185, b42(v163), b41
+b41:
+  v186 = zext.i32 v177
+  v187 = mul v186, v167
+  v188 = umin v163, v187
+  jump b42(v188)
+b42(v189: i32):
+  v190 = add v162, v4
+  v191 = cmp.ult v190, v5
+  jump b43(v190, v189)
+b43(v192: i64, v193: i32):
+  v194 = addr v10 + v192 * 12 + 0
+  v195 = load.i32 v194 + 0 align 4
+  v196 = load.i32 v194 + 4 align 4
+  v197 = load.i32 v194 + 8 align 4
+  v198 = add v1, v195
+  v199 = add v2, v196
+  v200 = cmp.ugt v198, v7
+  br v200, b49(v193), b44
+b44:
+  v201 = cmp.ugt v199, v7
+  br v201, b49(v193), b45
+b45:
+  v202 = zext.i64 v198
+  v203 = zext.i64 v199
+  v204 = shl v203, v5
+  v205 = add v204, v202
+  v206 = addr v0 + v205 * 1 + 0
+  v207 = load.i8 v206 + 0 align 1
+  v208 = cmp.eq v207, v9
+  br v208, b49(v193), b46
+b46:
+  v209 = cmp.eq v197, v8
+  br v209, b47, b48
+b47:
+  v210 = and v1, v7
+  v211 = zext.i64 v210
+  v212 = add v204, v211
+  v213 = addr v0 + v212 * 1 + 0
+  v214 = load.i8 v213 + 0 align 1
+  v215 = cmp.eq v214, v9
+  br v215, b49(v193), b48
+b48:
+  v216 = zext.i32 v207
+  v217 = mul v216, v197
+  v218 = umin v193, v217
+  jump b49(v218)
+b49(v219: i32):
+  v220 = add v192, v4
+  v221 = cmp.ult v220, v5
+  jump b50(v220, v219)
+b50(v222: i64, v223: i32):
+  v224 = addr v10 + v222 * 12 + 0
+  v225 = load.i32 v224 + 0 align 4
+  v226 = load.i32 v224 + 4 align 4
+  v227 = load.i32 v224 + 8 align 4
+  v228 = add v1, v225
+  v229 = add v2, v226
+  v230 = cmp.ugt v228, v7
+  br v230, b56(v223), b51
+b51:
+  v231 = cmp.ugt v229, v7
+  br v231, b56(v223), b52
+b52:
+  v232 = zext.i64 v228
+  v233 = zext.i64 v229
+  v234 = shl v233, v5
+  v235 = add v234, v232
+  v236 = addr v0 + v235 * 1 + 0
+  v237 = load.i8 v236 + 0 align 1
+  v238 = cmp.eq v237, v9
+  br v238, b56(v223), b53
+b53:
+  v239 = cmp.eq v227, v8
+  br v239, b54, b55
+b54:
+  v240 = and v1, v7
+  v241 = zext.i64 v240
+  v242 = add v234, v241
+  v243 = addr v0 + v242 * 1 + 0
+  v244 = load.i8 v243 + 0 align 1
+  v245 = cmp.eq v244, v9
+  br v245, b56(v223), b55
+b55:
+  v246 = zext.i32 v237
+  v247 = mul v246, v227
+  v248 = umin v223, v247
+  jump b56(v248)
+b56(v249: i32):
+  v250 = add v222, v4
+  v251 = cmp.ult v250, v5
+  jump b57(v249)
+b57(v252: i32):
+  ret v252
+}

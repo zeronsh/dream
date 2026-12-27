@@ -18,6 +18,7 @@ pub mod room;
 pub mod scev;
 pub mod shares;
 pub mod small;
+pub mod turns;
 pub mod unroll;
 pub mod unswitch;
 pub mod ways;
@@ -200,7 +201,7 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
         canon::simplify(f, k);
     }
     for _ in 0..LEVELS_UNROLLED {
-        if !unroll::full(f, k, &done) {
+        if !unroll::full(f, k, m, &done) {
             break;
         }
         c = true;

@@ -1,0 +1,60 @@
+global $beside align 4 xffffffff000000000200000001000000000000000200000000000000ffffffff02000000000000000100000002000000ffffffffffffffff0300000001000000ffffffff03000000ffffffff0100000003000000010000000100000003000000
+global $shares align 4 x0000803f0000c03f0000004000002040000040400000604000008040000090400000a0400000b0400000c0400000d0400000e0400000f0400000004100000841
+
+func @around(v0: ptr readonly nonnull, v1: i32, v2: i32) -> i32 export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 8
+  v6 = iconst.i32 0
+  v7 = iconst.i32 255
+  v8 = iconst.i32 3
+  v9 = iconst.i8 -1
+  v10 = global $beside+0
+  v11 = iconst.i64 65536
+  valid v0, v11 * 1
+  jump b1(v3, v7)
+b1(v12: i64, v13: i32):
+  v14 = addr v10 + v12 * 12 + 0
+  v15 = load.i32 v14 + 0 align 4
+  v16 = load.i32 v14 + 4 align 4
+  v17 = load.i32 v14 + 8 align 4
+  v18 = add v1, v15
+  v19 = add v2, v16
+  v20 = cmp.ugt v18, v7
+  br v20, b7(v13), b2
+b2:
+  v21 = cmp.ugt v19, v7
+  br v21, b7(v13), b3
+b3:
+  v22 = zext.i64 v18
+  v23 = zext.i64 v19
+  v24 = shl v23, v5
+  v25 = add v24, v22
+  v26 = addr v0 + v25 * 1 + 0
+  v27 = load.i8 v26 + 0 align 1
+  v28 = cmp.eq v27, v9
+  br v28, b7(v13), b4
+b4:
+  v29 = cmp.eq v17, v8
+  br v29, b5, b6
+b5:
+  v30 = and v1, v7
+  v31 = zext.i64 v30
+  v32 = add v24, v31
+  v33 = addr v0 + v32 * 1 + 0
+  v34 = load.i8 v33 + 0 align 1
+  v35 = cmp.eq v34, v9
+  br v35, b7(v13), b6
+b6:
+  v36 = zext.i32 v27
+  v37 = mul v36, v17
+  v38 = umin v13, v37
+  jump b7(v38)
+b7(v39: i32):
+  v40 = add v12, v4
+  v41 = cmp.ult v40, v5
+  br v41, b1(v40, v39), b8
+b8:
+  ret v39
+}
