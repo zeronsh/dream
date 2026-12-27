@@ -354,6 +354,10 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
 }
 
 pub fn link_archive(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
+    if options.relax && matches!(p.target.arch, Arch::X64 | Arch::A64) && let Some(cut) = endings::shared(p, pieces, !options.debug_info)? {
+        let program = Program { cut: &cut, ..*p };
+        return archive::link(&program, &pieces.with_cuts(&program), options);
+    }
     archive::link(p, pieces, options)
 }
 

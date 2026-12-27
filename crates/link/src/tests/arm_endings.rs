@@ -100,7 +100,7 @@ fn way(code: &[Option<Code>], f: u32, seed: u64, takes_shortcuts: bool) -> Vec<u
 
 #[test]
 fn functions_that_share_their_endings_on_arm_do_the_same() {
-    let (mut saved, mut shortcuts) = (0, 0);
+    let (mut saved, mut shortcuts, mut archived) = (0, 0, 0);
     for seed in 0..600 {
         let mut d = Dice(seed);
         let mut c = Case::default();
@@ -114,6 +114,8 @@ fn functions_that_share_their_endings_on_arm_do_the_same() {
         }
         let program = c.program(Target::A64_LINUX);
         let pieces = Pieces::new(&program, false);
+        let archive = |relax: bool| link_archive(&program, &pieces, Options { relax, ..Options::default() }).unwrap().len();
+        archived += archive(false) - archive(true);
         for across in [false, true] {
             let Some(cut) = crate::endings::shared(&program, &pieces, across).unwrap() else { continue };
             let mut shared = c.code.clone();
@@ -136,5 +138,6 @@ fn functions_that_share_their_endings_on_arm_do_the_same() {
             crate::link_pieces(&program, &pieces.with_cuts(&program), Options { relax: false, ..Options::default() }).unwrap();
         }
     }
+    assert!(archived > 10_000, "{archived}");
     assert!(saved > 10_000 && shortcuts > 20, "{saved} {shortcuts}");
 }
