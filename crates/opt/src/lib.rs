@@ -25,7 +25,7 @@ pub mod leaps;
 pub mod kept;
 pub mod keys;
 pub mod laws;
-mod limits;
+pub mod limits;
 pub mod loops;
 pub mod members;
 pub mod memory;

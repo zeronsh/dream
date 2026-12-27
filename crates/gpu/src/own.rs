@@ -675,7 +675,8 @@ fn written(ready: &Ready, name: &str, to: Tongue, numbers: &Numbers, inputs: &[I
     if tree::depth(&tree.steps) > crate::DEEPEST_IN_BROWSERS / 2 {
         return Err(Refusal { message: "is too deep".into(), span: Span::NONE });
     }
-    let s = Shader::new(&ready.module, f, &face, tree, &text::repeats, true, to == Tongue::Metal, reads)?;
+    let mut s = Shader::new(&ready.module, f, &face, tree, &text::repeats, true, to == Tongue::Metal, reads)?;
+    s.is_exact = ready.is_exact;
     text::print_own(&s, to, name, numbers)
 }
 

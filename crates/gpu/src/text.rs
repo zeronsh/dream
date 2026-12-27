@@ -4,6 +4,7 @@ use crate::halves::{self, Quotient};
 use crate::legal::Refusal;
 use crate::shader::{Access, Home, How, Input, Output, Shader, Stage, no_such};
 use crate::rounds::{Round, Up, rounds};
+use crate::rows::Rows;
 use crate::shapes::{At, Shape};
 use crate::tree::{Cond, Jumps, Step};
 use crate::meet::read_by_all;
@@ -63,6 +64,7 @@ struct Writer<'a> {
     taken: Vec<bool>,
     read_by_all: FxHashSet<InstId>,
     in_loops: FxHashSet<Value>,
+    rows: Rows,
 }
 
 pub const NEAR: u32 = 16;
@@ -145,7 +147,7 @@ fn writer<'a>(s: &'a Shader<'a>, to: Tongue) -> Writer<'a> {
     let counts = |v: Value| rounds.values().any(|r| r.index == v);
     let may_share = |v: Value| !counts(v) && !lanes.contains_key(&v) && (matches!(s.how[v], How::Param | How::Kept) || in_loops.contains(&v));
     names::shared(s, &may_share).into_iter().for_each(|(v, home)| names[v.0 as usize] = names[home.0 as usize]);
-    Writer { s, to, out: String::new(), gives: String::new(), names, lanes, helps: Helps::default(), needs_never: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds, counted: vec![], unsaid: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, asks_near: s.asks_near(), needs_rank: false, needs_alike: vec![], needs_whole: false, numbers: Default::default(), taken: vec![], past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() }, in_loops }
+    Writer { s, to, out: String::new(), gives: String::new(), names, lanes, helps: Helps::default(), needs_never: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds, counted: vec![], unsaid: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, asks_near: s.asks_near(), needs_rank: false, needs_alike: vec![], needs_whole: false, numbers: Default::default(), taken: vec![], past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() }, in_loops, rows: if to == Metal && s.is_exact { Rows::find(s) } else { Default::default() } }
 }
 
 pub fn print(s: &Shader, to: Tongue, name: &str, own: (String, Helps, own::Numbers)) -> Result<String, Refusal> {
@@ -1268,6 +1270,17 @@ impl Writer<'_> {
         }
         Ok(if above == TIGHT { format!("({out})") } else { out })
     }
+    fn in_rows(&mut self, at: &At, stride: u32) -> Result<Option<String>, Refusal> {
+        let Some(row) = self.rows.of(at, stride).filter(|_| !self.is_anew) else { return Ok(None) };
+        let Home::Buffer(place) = at.home else { return Ok(None) };
+        let is_read = self.s.face.inputs.iter().any(|i| matches!(i, Input::Buffer { place: p, access: Access::Reads, .. } if *p == place));
+        let ty = format!("{}device {}", if is_read { "const " } else { "" }, self.element_name(place));
+        let start = format!("(({ty} (*)[{}])b{place})[{}]", row.width, self.value(row.row, LOOSE)?);
+        Ok(Some(match row.column {
+            Some(x) => format!("({start} + {})[{}]", row.first, self.value(x, LOOSE)?),
+            None => format!("{start}[{}]", row.first),
+        }))
+    }
     fn is_read_by_all(&self, i: InstId) -> bool {
         let of = &self.s.whole_of;
         self.read_by_all.contains(&i) || of.get(&i).is_some_and(|(k, _)| self.read_by_all.iter().any(|j| of.get(j).is_some_and(|x| x.0 == *k)))
@@ -1293,12 +1306,15 @@ impl Writer<'_> {
                 None => format!("g[{k} >> 2u][{k} & 3u]"),
             });
         }
+        let member = if shape.is_one() { String::new() } else { format!(".m{}", shape.parts[shape.reached(at).part].at) };
+        if let Some(place) = self.in_rows(at, shape.stride)? {
+            return Ok(format!("{place}{member}"));
+        }
         let mut index = self.index(at, shape.stride, if self.is_anew { 4 } else { LOOSE })?;
         if self.is_anew && self.to == Wgsl && matches!(at.home, Home::Buffer(_) | Home::Slot(_)) {
             self.needs_never = true;
             index.push_str(&format!(" + select(0u, 1u, {})", self.never()));
         }
-        let member = if shape.is_one() { String::new() } else { format!(".m{}", shape.parts[shape.reached(at).part].at) };
         Ok(format!("{}[{index}]{member}", self.home(at.home)))
     }
     fn place(&mut self, p: Value) -> Result<String, Refusal> {

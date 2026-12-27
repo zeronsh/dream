@@ -61,7 +61,7 @@ func @shader(v0: i32, v1: i32, v2: ptr32 noalias nonnull, v3: ptr32 noalias nonn
         }
     }
     module.define(id, f);
-    let ready = Ready { module, troubles: vec![], own: Default::default(), counts: vec![Count { buffer: 5, given: 2, at: 0 }] };
+    let ready = Ready { module, troubles: vec![], own: Default::default(), counts: vec![Count { buffer: 5, given: 2, at: 0 }], is_exact: false };
     let face = Interface { stage: Stage::Kernel(256), down: 1, group: 0, inputs: FACE.to_vec(), outputs: vec![], given: 16, given_at: 7, count_at: None, trouble: None };
     let code = ready.write(&face, "main", &Target::Text(Tongue::Wgsl)).unwrap_or_else(|e| panic!("{}\n{text}", e.message));
     let Code::Text(text) = code else { unreachable!() };

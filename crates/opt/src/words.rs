@@ -281,6 +281,7 @@ fn read_by_halves(f: &Function, below: &BitSet) -> BitSet {
 
 struct Halves<'a> {
     f: &'a mut Function,
+    below: &'a BitSet,
     low: BitSet,
     now: Vec<Value>,
 }
@@ -308,7 +309,8 @@ impl Halves<'_> {
         let halved = self.low.contains(node.first.0 as usize);
         match node.op {
             Inst::Addr { base, index, scale, disp } if self.low.contains(index.0 as usize) => {
-                let made = self.f.make_inst(Inst::Cast(CastOp::Zext, Type::I64, index), &[Type::I64], Span::NONE);
+                let is_exact = !self.f.attrs.near || self.below.contains(index.0 as usize);
+                let made = self.f.make_inst(Inst::Cast(if is_exact { CastOp::Zext } else { CastOp::Sext }, Type::I64, index), &[Type::I64], Span::NONE);
                 let index = self.f.insts[made].first;
                 self.now.push(index);
                 before.push(made);
@@ -340,7 +342,7 @@ fn narrow(body: &mut Body, below: &BitSet) -> Change {
     let now = f.values.ids().collect();
     let blocks: Vec<Block> = f.blocks.ids().collect();
     let params: Vec<Vec<bool>> = f.blocks.iter().map(|d| d.params.iter().map(|p| low.contains(p.0 as usize)).collect()).collect();
-    let mut h = Halves { f, low, now };
+    let mut h = Halves { f, below, low, now };
     for &b in &blocks {
         let old = std::mem::take(&mut h.f.blocks[b].insts);
         let mut insts = Vec::with_capacity(old.len());

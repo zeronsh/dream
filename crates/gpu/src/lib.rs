@@ -37,6 +37,7 @@ mod past;
 mod places;
 mod rounds;
 mod row;
+mod rows;
 mod sealed;
 mod shader;
 mod shapes;
@@ -159,6 +160,7 @@ pub struct Ready {
     pub troubles: Vec<Trouble>,
     pub own: Arc<Vec<(u32, Ready)>>,
     pub counts: Vec<Count>,
+    pub is_exact: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -345,7 +347,8 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
         }
     }
     own.sort_by_key(|x: &(u32, Ready)| x.0);
-    let mut module = legal::legal(m, id, for_metal, &mut troubles)?;
+    let mut is_exact = true;
+    let mut module = legal::legal(m, id, for_metal, &mut troubles, &mut is_exact)?;
     let sizes: Vec<bool> = module.decls.iter().map(|d| d.name == SIZE).collect();
     let f = module.bodies[FuncId(0)].as_mut().unwrap();
     steps::steps_of_nothing(f, |f, i| matches!(f.insts[i].op, Inst::Call(Callee::Func(g), ..) if sizes[g.0 as usize]));
@@ -359,7 +362,7 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
         module.bodies[FuncId(0)] = Some(f);
     }
     optimize_with(&mut module, &Opts::default(), AFTER);
-    let mut module = legal::legal(&module, FuncId(0), for_metal, &mut troubles)?;
+    let mut module = legal::legal(&module, FuncId(0), for_metal, &mut troubles, &mut is_exact)?;
     optimize_with(&mut module, &Opts::default(), &[dce::DCE]);
     let mut f = module.bodies[FuncId(0)].take().unwrap();
     if for_metal {
@@ -385,7 +388,7 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
     module.bodies[FuncId(0)] = Some(f);
     if shares {
         optimize_with(&mut module, &Opts::default(), MENDED);
-        module = legal::legal(&module, FuncId(0), for_metal, &mut troubles)?;
+        module = legal::legal(&module, FuncId(0), for_metal, &mut troubles, &mut is_exact)?;
     }
     let mut f = module.bodies[FuncId(0)].take().unwrap();
     past::nothing_lies_outside(&module, &mut f);
@@ -434,7 +437,7 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
     bounds::leave_loops_straight(f);
     tree::settle_edges(f);
     f.compact();
-    Ok(Ready { module, troubles, own: Arc::new(own), counts: vec![] })
+    Ok(Ready { module, troubles, own: Arc::new(own), counts: vec![], is_exact })
 }
 
 impl Ready {
@@ -447,7 +450,7 @@ impl Ready {
         meet::settle(&mut module, &mut f, inputs)?;
         meet::share_rooms(&module, &mut f, inputs)?;
         module.bodies[FuncId(0)] = Some(f);
-        Ok(Some(Ready { module, troubles: self.troubles.clone(), own: self.own.clone(), counts: self.counts.clone() }))
+        Ok(Some(Ready { module, troubles: self.troubles.clone(), own: self.own.clone(), counts: self.counts.clone(), is_exact: self.is_exact }))
     }
     pub fn leaves_early(&mut self, kept: usize) {
         let f = self.module.bodies[FuncId(0)].as_mut().unwrap();
@@ -558,7 +561,8 @@ impl Ready {
             let decl = &self.module.decls[FuncId(0)];
             return Err(Refusal { message: format!("has more than {deepest} conditions and loops inside of each other, browsers do not take that"), span: decl.span });
         }
-        let s = Shader::new(&self.module, f, face, tree, if text { &text::repeats } else if matches!(to, Target::Direct { .. }) { &dxil::repeats } else { &spirv::repeats }, text, *to == Target::Text(Tongue::Metal), &by_own)?;
+        let mut s = Shader::new(&self.module, f, face, tree, if text { &text::repeats } else if matches!(to, Target::Direct { .. }) { &dxil::repeats } else { &spirv::repeats }, text, *to == Target::Text(Tongue::Metal), &by_own)?;
+        s.is_exact = self.is_exact;
         Ok(match to {
             Target::Text(tongue) => Code::Text(text::print(&s, *tongue, name, own::all_written(&self.own, self, *tongue, &face.inputs, &s.reads)?)?),
             Target::Vulkan(v) => Code::Words(spirv::print(&s, v, name)?),

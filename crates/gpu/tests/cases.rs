@@ -740,6 +740,45 @@ b2:
 }
 
 #[test]
+fn a_row_is_counted_by_itself_where_its_column_stays_inside() {
+    let text = |row: &str, at: i32, mask: i32| {
+        format!(
+            "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = iconst.i32 3
+  v3 = and v1, v2
+  v4 = zext.i64 v3
+  v5 = load.i64 v0 + 8 align 8
+  v6 = iconst.i64 2
+  v7 = and v5, v6
+  v8 = sub v4, v7
+  v9 = addr v0 + {row} * 32 + {at}
+  v10 = load.i32 v0 + 4 align 4
+  v11 = iconst.i32 {mask}
+  v12 = and v10, v11
+  v13 = zext.i64 v12
+  v14 = addr v9 + v13 * 4 + 4
+  v15 = load.i32 v14 + 0 align 4
+  v16 = zext.i64 v15
+  ret v16
+}}
+"
+        )
+    };
+    let sure = text("v4", 0, 6);
+    agrees(&sure);
+    for way in [Way::Plain, Way::Optimized] {
+        stands(&sure, Tongue::Metal, way, &["(((device uint (*)[8])b0)[", "] + 1)["]);
+        for other in [text("v8", 64, 6), text("v4", 0, 7), text("v4", 32, 6)] {
+            agrees(&other);
+            let Code::Text(made) = common::written(&other, &Target::Text(Tongue::Metal), way) else { unreachable!() };
+            assert!(!made.contains("(*)["), "{made}");
+        }
+    }
+}
+
+#[test]
 fn numbers_that_go_round_are_read_after_their_loop() {
     let text = "func @main(v0: ptr) -> i64 export {
 b0:

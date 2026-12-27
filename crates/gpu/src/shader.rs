@@ -109,6 +109,7 @@ pub struct Shader<'a> {
     pub targets: Vec<Seat>,
     pub whole: sure::Whole,
     pub reads: Reads,
+    pub is_exact: bool,
 }
 
 const DEEPEST: u32 = 20;
@@ -120,7 +121,7 @@ pub fn writes(op: &Inst) -> bool {
 impl<'a> Shader<'a> {
     pub fn new(m: &'a Module, f: &'a Function, face: &'a Interface, tree: Tree, repeats: &dyn Fn(&Inst) -> bool, inlines: bool, packs: bool, by_others: &Reads) -> Result<Shader<'a>, Refusal> {
         let n = f.values.len();
-        let mut s = Shader { m, f, face, tree, how: IndexVec::from_elem(How::Unused, n), at: IndexVec::from_elem(None, n), homes: vec![], wholes: vec![], whole_of: FxHashMap::default(), seen_in: vec![], seen_out: vec![], targets: vec![], whole: sure::whole(m, f), reads: vec![] };
+        let mut s = Shader { m, f, face, tree, how: IndexVec::from_elem(How::Unused, n), at: IndexVec::from_elem(None, n), homes: vec![], wholes: vec![], whole_of: FxHashMap::default(), seen_in: vec![], seen_out: vec![], targets: vec![], whole: sure::whole(m, f), reads: vec![], is_exact: false };
         s.addresses(packs, inlines, by_others)?;
         s.uses(repeats, inlines);
         s.scopes();

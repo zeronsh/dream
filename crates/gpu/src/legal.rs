@@ -66,6 +66,7 @@ struct Legal<'a> {
     s: Words<'a>,
     calls: &'a mut Module,
     troubles: &'a mut Vec<Trouble>,
+    is_exact: &'a mut bool,
     fails: FxHashMap<Trouble, Block>,
     puts_bytes: bool,
     split: Vec<Root>,
@@ -78,7 +79,7 @@ enum Access {
     Store(Value),
 }
 
-pub fn legal(m: &Module, id: FuncId, puts_bytes: bool, troubles: &mut Vec<Trouble>) -> Answer<Module> {
+pub fn legal(m: &Module, id: FuncId, puts_bytes: bool, troubles: &mut Vec<Trouble>, is_exact: &mut bool) -> Answer<Module> {
     let f = m.bodies[id].as_ref().expect("a shader has a body");
     let mut f = f.clone();
     if f.has_wider_or_masked(Type::MAX_BYTES) {
@@ -116,6 +117,7 @@ pub fn legal(m: &Module, id: FuncId, puts_bytes: bool, troubles: &mut Vec<Troubl
         s: Words { b: Builder::at(&mut new, Function::ENTRY) },
         calls: &mut out,
         troubles,
+        is_exact,
         fails: FxHashMap::default(),
         puts_bytes,
         split,
@@ -799,6 +801,7 @@ impl Legal<'_> {
             if scale % 4 != 0 {
                 return None;
             }
+            *self.is_exact &= fact(self.old, index, LEVELS_ASKED).umax <= u32::MAX as u64;
             let k = self.low(index);
             match form.terms.iter().position(|t| t.1 == scale / 4) {
                 Some(at) => form.terms[at].0 = self.s.add(form.terms[at].0, k),
