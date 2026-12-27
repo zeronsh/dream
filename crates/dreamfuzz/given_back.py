@@ -16,6 +16,7 @@ ROOT = since.ROOT
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or ROOT / "target/given_back")
 MODES = ["--debug", "-O"]
 WITHOUT = os.environ.get("WITHOUT")
+CHAINS = float(os.environ.get("CHAINS") or 0)
 FREES = rb"        if class >= SIZE_CLASSES \{ return self\.free_large\(p\) \}\n        self\.give_block\(class, p\)\n"
 GROWS = rb"        if class != 0 \{ self\.give_block\(class, p\) \}\n"
 CHUNKS = rb"(?<=\nfn NAME\(chunk: usize, bytes: usize)[^{]*\n\{\n(.*?\n)\}\n"
@@ -77,7 +78,7 @@ def compiler_that_fills(compiler, folder):
         start, end = places[0].span(places[0].lastindex or 0)
         text = text[:start] + new[:-1] + b" " * (end - start - len(new)) + b"\n" + text[end:]
 
-    put(FREES, f"        if size > 3 && p.load() == {FILLED} {{ panic(\"twice\") }}\n        ptr_set(p, {FILLED}, size)\n".encode())
+    put(FREES, f"if size > 3&&p.load()=={FILLED}&&p.add(size-1).load()=={FILLED}{{panic(\"twice\")}}\nptr_set(p,{FILLED},size)\n".encode())
     put(GROWS, f"        ptr_set(p, {FILLED}, old)\n".encode())
     for name in [b"keep_chunk", b"give_chunk", b"share_chunk"]:
         put(CHUNKS.replace(b"NAME", name), b"    sys.guard(chunk, bytes)\n")
@@ -286,11 +287,173 @@ class Forms:
         return f"{head}{body}fn main() needs Out{', Io' if 'Io.' in main else ''}{'' if memory else ', Alloc'} {{\n{memory}    {main}\n}}\n"
 
 
+NONE = '"none"'
+
+
+class Chains:
+    def __init__(self, r):
+        self.r, self.n = r, 0
+
+    def name(self):
+        self.n += 1
+        return f"x{self.n}"
+
+    def rest(self, t):
+        return f"({t()}).to_string()" if self.r.random() < 0.75 else t()
+
+    def test(self, v, u):
+        r = self.r
+        return r.choice([f"{r.choice(v)}.len > {r.randrange(1, 6)}", f"{r.choice(v)}.len % 2 == 0"] + [f"{x} % 2 == {r.randrange(2)}" for x in u])
+
+    def text(self, d, v, u):
+        r = self.r
+        t, rest = lambda: self.text(d - 1, v, u), self.rest
+        x = r.choice(v)
+        leaf = [
+            lambda: '"lit"', lambda: '"lit"', lambda: '""', lambda: x, lambda: x, lambda: f'"<{{{x}}}>"', lambda: f'"<{{{x}}}>"', lambda: f'"{{{x}}}{{{r.choice(v)}}}"', lambda: f"made({x})", lambda: f"{x}.trim()",
+            lambda: f"{x}.to_string()", lambda: f'"{{{r.choice(u)}}}"' if u else x, lambda: f'"{{{x}:>9}}"', lambda: f"{x}[1..]" if r.random() < 0.3 else x,
+        ]
+        if d <= 0:
+            return r.choice(leaf)()
+        a, b = self.name(), self.name()
+        deep = [
+            lambda: f"if {self.test(v, u)} {{ {t()} }} else {{ {t()} }}", lambda: f"if {self.test(v, u)} {{ {t()} }} else {{ {t()} }}", lambda: f"if {self.test(v, u)} {{ \"lit\" }} else {{ {t()} }}",
+            lambda: f"{{ if {self.test(v, u)} {{ return {t()} }}; {t()} }}", lambda: f"{{ if {self.test(v, u)} {{ return \"early\" }}; {t()} }}", lambda: f"match {x}.len {{ 1 => {t()}, 2 => \"two\", _ => {t()} }}",
+            lambda: f"{{ let {a} = {t()}; {self.text(d - 1, v + [a], u)} }}", lambda: f"{{ let {a} = {t()}; if {self.test([a], u)} {{ return {a} }}; {self.text(d - 1, v + [a], u)} }}",
+            lambda: f"{{ let {a} = {t()}; {a} }}", lambda: f"{{ var {a} = {t()}; if {self.test(v, u)} {{ {a} = {t()} }}; {a} }}", lambda: f'"[{{{t()}}}]"', lambda: f'"{{{t()}}}-{{{t()}}}"',
+            lambda: f"calls(|| {t()})", lambda: f"calls(|| {{ if {self.test(v, u)} {{ return {t()} }}; {t()} }})", lambda: f"(Some({x}).map(|{a}| {self.text(d - 1, v + [a], u)}) else {{ {rest(t)} }})",
+            lambda: f"(maybe({x}) else {{ {rest(t)} }})", lambda: f"pick({t()}, {t()})", lambda: f"same({t()})", lambda: f"({t()}, 1).0", lambda: f"[{t()}, {t()}].join(\"+\")", lambda: f"({t()}).trim()", lambda: f"({t()}).to_string()",
+            lambda: f"{{ let {a} = |{b}: str| {self.text(d - 1, v + [b], u)}; {a}({x}) }}", lambda: f"{{ {r.choice(['provide Alloc = Heap {}; ', 'provide Alloc = Arena {}; '])}{t()} }}",
+        ]
+        return r.choice(deep)() if r.random() < 0.55 else self.ends(d - 1, v, u)
+
+    def source(self, d, v, u):
+        r = self.r
+        x = r.choice(v)
+        return r.choice([
+            lambda: ('["ab", "cde", "f", "ghij"].iter()', "V"), lambda: ('["ab", "cde", "f", "ghij"].iter()', "V"), lambda: (f"[{x}, \"k-l\", {x}].iter()", "V"), lambda: (f"list({x}).iter()", "V"), lambda: (f"list({x}).into_iter()", "V"),
+            lambda: (f"gives({x})", "V"), lambda: (f"{x}.split('-')", "V"), lambda: ("[1usize, 2, 3, 4].iter()", "N"), lambda: ("(0..4usize)", "N"), lambda: (f"each(list({x}))", "V"), lambda: (f"deeper({x}, 2)", "V"),
+            lambda: (f"[{self.text(d - 1, v, u)}, {self.text(d - 1, v, u)}].iter()", "V"), lambda: (f"items({x}).iter().map(|i| i.name)", "V"),
+        ])()
+
+    def closure(self, kind, body):
+        x, y = self.name(), self.name()
+        if kind == "V":
+            return f"|{x}| {body([x], [])}"
+        if kind == "N":
+            return f"|{x}| {body([], [x])}"
+        return f"|({x}, {y})| {body([x], [y])}" if kind == "P" else f"|({y}, {x})| {body([x], [y])}"
+
+    def chain(self, d, v, u):
+        r = self.r
+        e, kind = self.source(d, v, u)
+        for k in range(r.choice([1, 1, 2, 2, 3])):
+            new = lambda a, b: self.text(d - 1, a + v if r.random() < 0.6 else a or v, b + u)
+            test = lambda a, b: self.test(a or v, b)
+            x = self.name()
+            to = r.choice(["map"] * 5 + ["filter", "filter", "filter_map", "flat_map", "pairs", "enumerate", "take", "skip", "take_while", "skip_while", "step_by", "chain", "zip", "inspect", "scan", "dedup", "again", "peekable", "maybe"]) if k else r.choice(["map"] * 6 + ["filter_map", "pairs", "flat_map", "filter"])
+            if to == "map":
+                e, kind = f"{e}.map({self.closure(kind, new)})", "V"
+            elif to == "filter":
+                e = f"{e}.filter({self.closure(kind, test)})"
+            elif to in ("take_while", "skip_while"):
+                e = f"{e}.{to}({self.closure(kind, test)})"
+            elif to == "filter_map":
+                e, kind = f"{e}.filter_map({self.closure(kind, lambda a, b: f'if {test(a, b)} {{ Some({new(a, b)}) }} else {{ None }}')})", "V"
+            elif to == "flat_map":
+                e, kind = f"{e}.flat_map({self.closure(kind, lambda a, b: r.choice([f'list({r.choice(a or v)}).into_iter()', f'gives({r.choice(a or v)})', f'[1usize, 2].iter().map(|{x}| {new(a, b + [x])})', f'gives({new(a, b)})']))})", "V"
+            elif to == "pairs":
+                e, kind = f"{e}.map({self.closure(kind, lambda a, b: f'({new(a, b)}, {(a or v)[0]}.len)')})", "P"
+            elif to == "enumerate" and kind == "V":
+                e, kind = f"{e}.enumerate()", "E"
+            elif to in ("take", "skip", "step_by"):
+                e = f"{e}.{to}({r.randrange(1, 4)})"
+            elif to == "chain" and kind == "V":
+                e = f"{e}.chain({r.choice([lambda: 'list(' + v[0] + ').iter()', lambda: '[' + v[0] + '].iter()', lambda: '[1usize, 2].iter().map(|' + x + '| ' + new([], [x]) + ')'])()})"
+            elif to == "zip" and kind == "V":
+                e, kind = f"{e}.zip([4usize, 5, 6].iter())", "P"
+            elif to == "inspect" and kind == "V":
+                e = f"{e}.inspect(|{x}| {{ let _ = {x}.len }})"
+            elif to == "scan" and kind == "V":
+                e, kind = f"{e}.scan(0usize, |mut s, {x}| {{ s += {x}.len; Some({new([x], [])}) }})", "V"
+            elif to == "dedup" and kind == "V":
+                e = f"{e}.dedup()"
+            elif to == "peekable" and kind == "V":
+                e = f"{e}.peekable()"
+            elif to == "again" and kind == "V":
+                e = f"{e}.collect().{r.choice(['iter', 'into_iter'])}()"
+        return e, kind
+
+    def ends(self, d, v, u):
+        r = self.r
+        e, kind = self.chain(d, v, u)
+        if kind != "V":
+            new = lambda a, b: self.text(d - 1, a or v, b)
+            e = f"{e}.map({self.closure(kind, new)})" if r.random() < 0.7 else f"{e}.map({self.closure(kind, lambda a, b: chr(34) + '{' + (a + b)[0] + '}{' + (a + b)[-1] + '}' + chr(34))})"
+        x, y, z = self.name(), self.name(), self.name()
+        t, rest = lambda *a: self.text(d - 1, v + list(a), u), self.rest
+        only = lambda *a: self.text(d - 1, list(a), u)
+        test = lambda: self.test([x], [])
+        out = r.choice([
+            lambda: f"{e}.join(\",\")", lambda: f"{e}.join(\",\")", lambda: f"{e}.collect().join(\"+\")", lambda: f"{e}.{r.choice(['last', 'first', 'next', 'max', 'min'])}() else {{ {rest(t)} }}", lambda: f"{e}.nth(1) else {{ {rest(lambda: NONE)} }}",
+            lambda: f"{e}.find(|{x}| {test()}) else {{ {rest(t)} }}", lambda: f"{e}.max_by_key(|{x}| {x}.len) else {{ {rest(t)} }}", lambda: f"{e}.min_by(|{x}, {y}| {x}.len.cmp({y}.len)) else {{ {rest(t)} }}",
+            lambda: f"{e}.reduce(|{x}, {y}| \"{{{x}}}{{{y}}}\") else {{ {rest(t)} }}", lambda: f"{e}.reduce(|{x}, {y}| if {x}.len > {y}.len {{ {x} }} else {{ {y} }}) else {{ {rest(t)} }}", lambda: f"{e}.fold(\"\".to_string(), |{x}, {y}| \"{{{x}}}{{{y}}}\".to_string())",
+            lambda: f"{e}.fold(\"\", |{x}, {y}| {only(x, y)})", lambda: f"{e}.fold({t()}, |{x}, {y}| if {y}.len > 3 {{ {only(x, y)} }} else {{ {x} }})",
+            lambda: f"{{ let ({x}, {y}) = {e}.partition(|{z}| {z}.len > {r.randrange(1, 5)}); \"{{{x}.join(\"+\")}}/{{{y}.join(\"-\")}}\" }}", lambda: f"{{ let ({x}, _) = {e}.partition(|{z}| {z}.len > 2); {x}.first() else {{ {rest(t)} }} }}",
+            lambda: f"{{ var {y} = \"none\"; for {x} in {e} {{ {y} = {x} }}; {y} }}", lambda: f"{{ var {y} = String.new(); for {x} in {e} {{ {y}.push_str({only(x)}) }}; {y} }}", lambda: f"{{ for {x} in {e} {{ if {test()} {{ return {only(x)} }} }}; {t()} }}",
+            lambda: f"{{ let {y} = {e}.collect(); \"{{{y}.len}}{{{y}:?}}\" }}", lambda: f"{{ var {y} = {e}.collect(); {y}.sort(); {y}.join(\".\") }}", lambda: f"{{ let {y} = {e}.collect(); {y}[0] }}", lambda: f"{{ let {y} = {e}.collect(); {y}.iter().map(|{x}| {only(x)}).join(\"_\") }}",
+            lambda: f"match {e}.next() {{ Some({x}) => {t(x)}, None => {t()} }}", lambda: f"if {e}.last() is Some({x}) {{ {t(x)} }} else {{ {t()} }}", lambda: f"match {e}.max() {{ Some({x}) if {test()} => {x}, Some({x}) => {only(x)}, None => \"none\" }}",
+            lambda: f"{{ let Some({x}) = {e}.next() else {{ return {t()} }}; {t(x)} }}", lambda: f"{{ var {y} = {e}; let {x} = {y}.next() else {{ {rest(t)} }}; let {z} = {y}.next() else {{ {rest(lambda: NONE)} }}; \"{{{x}}}{{{z}}}\" }}",
+            lambda: f"\"{{{e}.count()}}\"", lambda: f"\"{{{e}.any(|{x}| {test()})}}{{{e}.all(|{x}| {test()})}}\"", lambda: f"\"{{{e}.map(|{x}| {x}.len).sum()}}\"", lambda: f"\"{{{e}.position(|{x}| {test()}) else {{ 9 }}}}\"", lambda: f"\"{{{e}.contains(\"lit\")}}\"",
+            lambda: f"{e}.chunks(2).map(|{x}| {x}.join(\"&\")).join(\"|\")", lambda: f"{{ let {y}: Vec<{r.choice(['str', 'String'])}> = {e}.collect(); {y}.last() else {{ {rest(t)} }} }}", lambda: f"(Some({e}.next()?) else {{ {rest(t)} }})" if r.random() < 0.2 else f"{e}.last() else {{ {rest(t)} }}",
+        ])()
+        return f"({out})" if " else {" in out and out[0] not in "({" else out
+
+    def program(self):
+        r = self.r
+        inlined = lambda: r.choice(["", "@noinline\n"])
+        head = HEAD
+        for k in "abcdefghij":
+            head = head.replace(f"{{{k}}}fn", inlined() + "fn", 1)
+        d = r.choice([1, 1, 1, 2, 2, 3])
+        value = lambda of="str": f"({self.ends(d, ['n'], [])}).to_string()" if of.endswith("String") else self.ends(d, ["n"], [])
+        memory = r.choice(["    provide Alloc = Heap {}\n"] * 3 + ["    provide Alloc = Arena {}\n", ""])
+        inner = r.choice(["", "", "provide Alloc = Heap {}; ", "provide Alloc = Arena {}; "])
+        body, main = "", ""
+        kind = r.choice(["String"] * 5 + ["str", "str from n", "str from (n, Alloc)", "str from Alloc"])
+        how = r.randrange(9)
+        if how <= 1:
+            body = f"{inlined()}fn f(n: str) -> {kind} needs Alloc {{ {value(kind)} }}\n"
+            main = "let a = f(\"ab\")\n    let b = f(\"c-de\")\n    noise(3)\n    Out.println(\"{a}\")\n    Out.println(\"{b}\")"
+        elif how == 2:
+            main = f"for n in [\"ab\", \"c-de\", \"f\"] {{ {inner}let a = {value()}; noise(2); Out.println(\"{{a}}\") }}"
+        elif how == 3:
+            main = f"for n in [\"ab\", \"c-de\", \"f\"] {{ {inner}Out.println({value()}); Out.println(\"{{{value()}}} {{noise(1)}}\") }}"
+        elif how == 4:
+            of = r.choice(["str", "String", "String"])
+            main = f"let n = \"c-de\"\n    var kept: Vec<{of}> = []\n    for n in [\"ab\", \"c-de\", \"f\"] {{ {inner}kept.push({value(of)}) }}\n    noise(3)\n    let last = {value()}\n    Out.println(\"{{kept:?}} {{last}}\")"
+        elif how == 5:
+            of = r.choice(["String", "String", "str"])
+            body = f"{inlined()}fn g(n: str) -> Iter<{of}>{' from n' if of == 'str' and r.random() < 0.7 else ''} needs Alloc {{ yield {value(of)}; if n.len > 2 {{ yield {value(of)} }}; noise(1) }}\n"
+            main = r.choice(["for a in g(\"c-de\") { noise(1); Out.println(\"{a}\") }", "let all = g(\"c-de\").collect()\n    noise(2)\n    Out.println(\"{all:?}\")", "Out.println(g(\"c-de\").map(|a| \"({a})\").join(\";\"))"])
+        elif how == 6:
+            main = f"let f = {r.choice(['', 'move '])}|n: str| {value()}\n    let a = f(\"ab\")\n    let b = f(\"c-de\")\n    noise(3)\n    Out.println(\"{{a}} {{b}}\")"
+        elif how == 7:
+            body = f"{inlined()}fn f(n: str) -> usize needs Alloc, Out {{ {inner}let a = {value()}; {{ provide Alloc = {r.choice(['Heap', 'Arena'])} {{}}; let b = {value()}; noise(1); Out.println(\"{{a}} {{b}}\") }}; noise(1) }}\n"
+            main = "let k = f(\"ab\") + f(\"c-de\")\n    Out.println(\"{k}\")"
+        else:
+            body = f"{inlined()}fn f(n: str) -> Item needs Alloc {{ Item {{ name: ({value()}).to_string(), all: [\"{{{value()}}}\".to_string()], n: ({value()}).len }} }}\n"
+            main = "let a = f(\"ab\")\n    let b = f(\"c-de\")\n    noise(3)\n    Out.println(\"{a.name} {a.all:?} {a.n} {b.name} {b.all:?} {b.n}\")"
+        return f"{head}{body}fn main() needs Out{'' if memory else ', Alloc'} {{\n{memory}    {main}\n}}\n"
+
+
 ALONE = [(kind, at) for kind in "SVLIPOA" for at in range(80)]
 
 
 def program_of(seed, n):
     r = random.Random(f"{seed}/{n}")
+    if r.random() < CHAINS:
+        return Chains(r).program()
     if n >= len(ALONE):
         return Forms(r).program()
     forms = Forms(r, ALONE[n][1])
@@ -339,7 +502,15 @@ def main():
                 path.write_text(text)
                 how, ways = verdict(path)
                 before = ""
-                if ways and old:
+                if old and CHAINS and (how == "right" or how.startswith("refused")):
+                    told = judge.ran(old, "--debug", path, since.LONGEST)
+                    if how != "right" and told[0] == 0:
+                        how, ways = f"NEWLY {how}", {"older": told}
+                    elif how == "right" and told[0] == 0 and told[:2] != judge.ran(new, "--debug", path, since.LONGEST)[:2]:
+                        how, ways = "DIFFERS FROM THE OLDER", {"older": told}
+                    elif how == "right" and told[0] == "refuses":
+                        how = "right, the older compiler refuses"
+                if ways and old and "older" not in ways:
                     told = judge.ran(old, "--debug", path, since.LONGEST)
                     code = re.search(rb"error[ \[](E\d+)\]?", told[2]) if told[0] == "refuses" else None
                     before = f", the older compiler {'refuses with ' + code[1].decode() if code else 'accepts'}"

@@ -88,7 +88,7 @@ impl Fcx<'_> {
     }
     fn uses_up_an_iterator(&self, e: ExprId, x: &Expr) -> bool {
         match x.kind {
-            ExprKind::For { source: IterSource::Generator, mode, .. } => mode != Mode::Mut,
+            ExprKind::For { source, mode, .. } => mode != Mode::Mut && matches!(source, IterSource::Generator),
             _ => !matches!(x.ty.kind(), TyKind::Opaque(..)) && self.sources_of(e) > 0,
         }
     }

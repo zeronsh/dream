@@ -1,0 +1,18 @@
+use std.alloc.Heap
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    for t in (0..4usize).map(|i| "<{i}>").peekable() { Out.println("{t}{t}") }
+    var out = String.new()
+    for t in "ab-c-de".split('-').map(|p| "{p}{p}").peekable() { out.push_str(t) }
+    Out.println(out)
+    for t in ["b", "a"]
+        .iter()
+        .filter_map(|p| if p.len > 1 { None } else { Some("{p}!") })
+        .peekable()
+    {
+        Out.println(t)
+    }
+}

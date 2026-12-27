@@ -1,0 +1,82 @@
+use std.alloc.Arena
+use std.alloc.Heap
+
+fn gives(n: usize) -> Iter<String>
+    needs Alloc
+{
+    for i in 0..n { yield "g{i}".to_string() }
+}
+
+trait Told {
+    fn next_one(mut self) -> String
+        needs Alloc
+}
+
+struct Behind<I> { items: I }
+
+impl<I: Iter<String>> Told for Behind<I> {
+    fn next_one(mut self) -> String
+        needs Alloc
+    {
+        self.items.next() else { "none".to_string() }
+    }
+}
+
+struct Late<I> {
+    items: I
+    n: usize
+}
+
+fn returned() -> Iter<String>
+    needs Alloc
+{
+    let late = [1usize, 2].iter().flat_map(|n| gives(n))
+    for x in late { yield x }
+}
+
+fn told(move all: Iter<String>) -> String
+    needs Alloc
+{
+    var out = String.new()
+    for x in all { out.push_str(x); out.push(' ') }
+    out
+}
+
+fn from_the_caller()
+    needs Alloc, Out
+{
+    let late = [1usize, 2].iter().flat_map(|n| gives(n))
+    Out.println(told(move late))
+}
+
+fn in_an_arena()
+    needs Out
+{
+    provide Alloc = Arena {}
+    let inner = [2usize, 2].iter().flat_map(|n| gives(n))
+    Out.println(told(move inner))
+    from_the_caller()
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let late = [1usize, 2].iter().flat_map(|n| gives(n))
+    for x in late { Out.println(x) }
+    let held = Late { items: [2usize, 1].iter().flat_map(|n| gives(n)), n: 3 }
+    Out.println("{held.n} {told(move held.items)}")
+    let (pair, n) = ([1usize, 3].iter().flat_map(|n| gives(n)), 4)
+    Out.println("{n} {told(move pair)}")
+    let list = [[3usize].iter().flat_map(|n| gives(n))]
+    for one in move list { Out.println(told(move one)) }
+    let maybe = Some([2usize].iter().flat_map(|n| gives(n)))
+    if move maybe is Some(all) { Out.println(told(move all)) }
+    let mapped = gives(3).map(|t| "{t}!".to_string())
+    Out.println(told(move mapped))
+    Out.println(told(returned()))
+    var hidden: Box<any Told> = Box.new(Behind { items: gives(2).flat_map(|t| gives(t.len)) })
+    Out.println("{hidden.next_one()} {hidden.next_one()} {hidden.next_one()}")
+    from_the_caller()
+    in_an_arena()
+}
