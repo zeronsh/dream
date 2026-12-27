@@ -497,6 +497,8 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
     let chain = chain.chain(p.scans.values().map(|s| s.steps.len())).max().unwrap_or(0) as f64;
     let scalar_cycles = scalar.cycles().max(chain * cpu.latency(Kind::Alu, Width::B16) as f64).max(added_in_order(cpu, p)).max(1.0) + branches;
     let (small, big) = widths(f, p);
+    let one_by_one = !p.counted.is_empty();
+    let filled = if one_by_one { big } else { small };
     let ends = p.shape.exits.iter().filter_map(|e| pl.s.most_turns(p.l, e.0, FEW_TURNS)).min();
     let most = pl.most_turns(&p.trip).min(pl.s.most_turns_in_a_slot(p.l).unwrap_or(u64::MAX)).min(ends.unwrap_or(u64::MAX));
     let before_avx = is_before_avx(cpu);
@@ -563,8 +565,8 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
             }
             let slots = r.slots() / vf as f64;
             let needs_less = |b: (f64, u32, u32)| bytes > b.2 && slots < slots_of_best && per < b.0 * AS_GOOD;
-            let enough = |b: (f64, u32, u32)| if bytes == b.2 && b.1 * small >= bytes && r.slots() > LONG_BODY { WORTH_A_COPY } else { 0.97 };
-            if best.is_none_or(|b| if groups_registers(cpu) { per <= b.0 } else { per < b.0 * enough(b) || needs_less(b) }) {
+            let enough = |b: (f64, u32, u32)| if bytes == b.2 && b.1 * filled >= bytes && r.slots() > LONG_BODY { WORTH_A_COPY } else { 0.97 };
+            if best.is_none_or(|b| if groups_registers(cpu) { per <= b.0 } else { per < b.0 * enough(b).powi(if one_by_one { (vf / b.1).max(2).ilog2() as i32 } else { 1 }) || needs_less(b) }) {
                 best = Some((per, vf, bytes));
                 slots_of_best = slots;
             }
@@ -696,11 +698,21 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                 }
             }
             Shape::Gather => {
-                r.scalar(if m.store.is_some() { Kind::Store } else { Kind::Load }, vf as f64);
-                let own = 1.0 - m.ty.bytes() as f64 / 16.0;
-                r.scalar(Kind::VShufB, LANE_FROM_MEMORY * own * vf as f64);
+                let near = p.near.get(&m.inst).filter(|k| k.fits(m.ty.bytes(), (vf * m.ty.bytes()).min(bytes) / m.ty.bytes()));
+                let together = near.map_or(1, |k| k.count);
+                let loads = vf as f64 / together as f64;
+                r.scalar(if m.store.is_some() { Kind::Store } else { Kind::Load }, loads);
+                let own = 1.0 - (together * m.ty.bytes()) as f64 / 16.0;
+                r.scalar(Kind::VShufB, LANE_FROM_MEMORY * own * loads);
                 r.shuffle(joints(vf * m.ty.bytes(), n));
+                if near.is_some() {
+                    r.shuffle(super::weave::stages(together, m.ty.bytes(), (vf * m.ty.bytes()).min(bytes), true).unwrap_or(together) as f64 * n);
+                }
+                if near.is_some_and(|k| k.member > 0) {
+                    continue;
+                }
                 match f.def_inst(m.ptr) {
+                    Some(Inst::Addr { index, .. }) if p.counted.contains(&index) => r.scalar(Kind::Alu, 2.0 * vf as f64),
                     Some(Inst::Addr { index, .. }) if p.single.contains(&index) => {
                         r.scalar(Kind::Load, vf as f64);
                         r.scalar(Kind::Alu, if computed(f, index) { vf as f64 } else { 0.0 });

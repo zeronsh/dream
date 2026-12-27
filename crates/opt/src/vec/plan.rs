@@ -149,6 +149,18 @@ pub struct MemOp {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct Near {
+    pub first: InstId,
+    pub member: u32,
+    pub count: u32,
+}
+impl Near {
+    pub fn fits(&self, size: u32, lanes: u32) -> bool {
+        lanes >= self.count && lanes * size >= 16
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct Span32 {
     pub base: Poly,
     pub lo: i64,
@@ -227,6 +239,8 @@ pub struct Plan {
     pub products: FxHashMap<Value, super::slim::Product>,
     pub dividends: FxHashMap<Value, u64>,
     pub single: FxHashSet<Value>,
+    pub walks: FxHashMap<Value, (Poly, Poly)>,
+    pub counted: FxHashSet<Value>,
     pub late: FxHashSet<InstId>,
     pub mirrored: bool,
     pub cuts: FxHashMap<Value, super::cuts::Cut>,
@@ -236,6 +250,7 @@ pub struct Plan {
     pub kept: FxHashMap<InstId, Value>,
     pub shifted: FxHashMap<InstId, InstId>,
     pub held: FxHashMap<Value, u32>,
+    pub near: FxHashMap<InstId, Near>,
 }
 
 impl Plan {
@@ -255,6 +270,7 @@ impl Plan {
             && (self.bails.is_empty() && self.conflicts.is_empty() && self.start_checks.is_empty() && self.flagged.is_empty())
             && (self.limits.is_empty() && self.reds.is_empty() && self.live_out.is_empty() && self.clamp.is_none())
             && self.latch_exit.is_some()
+            && self.walks.is_empty()
             && self.headers.iter().all(steady)
     }
     fn runs_down(&self) -> bool {
@@ -467,6 +483,8 @@ impl<'a> Planner<'a, '_> {
             products: FxHashMap::default(),
             dividends: FxHashMap::default(),
             single: FxHashSet::default(),
+            walks: FxHashMap::default(),
+            counted: FxHashSet::default(),
             late: FxHashSet::default(),
             mirrored: false,
             cuts: FxHashMap::default(),
@@ -476,6 +494,7 @@ impl<'a> Planner<'a, '_> {
             kept: FxHashMap::default(),
             shifted: FxHashMap::default(),
             held: FxHashMap::default(),
+            near: FxHashMap::default(),
         };
         for &(b, e) in &shape.exits {
             if b == counted {
@@ -494,6 +513,7 @@ impl<'a> Planner<'a, '_> {
         self.recurrences(&p)?;
         let max_vf = self.dependences(&mut p)?;
         self.one_place_behind(&mut p);
+        self.side_by_side(&mut p);
         p.ahead = !p.bails.is_empty() || !p.flagged.is_empty() || p.reds.iter().any(|r| matches!(r.overflow, Overflow::Magnitude | Overflow::AbsSum));
         if p.ahead {
             let loads: Vec<MemOp> = p.mem.values().filter(|m| m.store.is_none()).copied().collect();
@@ -1788,6 +1808,11 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                         _ if ptr == m.ptr && !m.masked && !self.inside(base) && self.replicable(p, index) && let Some(k) = self.held_for(index, false) => {
                             p.held.insert(index, k);
                         }
+                        _ if let Some((chain, from, walk)) = self.counted_singly(p, index) => {
+                            p.single.extend(chain);
+                            p.walks.insert(from, walk);
+                            p.counted.insert(index);
+                        }
                         _ => match self.loaded_singly(p, index) {
                             Some(chain) => p.single.extend(chain),
                             None => work.push(index),
@@ -1823,6 +1848,29 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                 (whole && !self.inside(y)).then(|| self.held_for(x, signed))?
             }
             _ => None,
+        }
+    }
+
+    fn counted_singly(&mut self, p: &Plan, index: Value) -> Option<(Vec<Value>, Value, (Poly, Poly))> {
+        let f = self.f();
+        let (mut chain, mut v, mut changed) = (vec![], index, false);
+        loop {
+            let ty = f.ty(v);
+            if !self.inside(v) || !ty.is_int() || ty == Type::B1 {
+                return None;
+            }
+            let walk = self.s.poly(v).split_iter(self.l).filter(|(r, d)| self.s.n.invariant(self.l, r) && (d.as_const().is_some() || ty == Type::I64 && self.s.n.invariant(self.l, d)));
+            if let Some(walk) = walk
+                && self.replicable(p, v)
+            {
+                return Some((chain, v, walk));
+            }
+            chain.push(v);
+            v = match f.def_inst(v)? {
+                Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, a) => a,
+                Inst::Bin(BinOp::And | BinOp::Add | BinOp::Shl | BinOp::LShr | BinOp::AShr, a, b) if f.as_iconst(b).is_some() && !std::mem::replace(&mut changed, true) => a,
+                _ => return None,
+            };
         }
     }
 
@@ -2032,6 +2080,36 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
             }
         }
         p.shifted.extend(found);
+    }
+    fn side_by_side(&self, p: &mut Plan) {
+        let (f, bits) = (self.f(), self.f().pointer().scalar_bits());
+        if p.grouped || !p.bails.is_empty() || !p.flagged.is_empty() {
+            return;
+        }
+        let plain = |m: &MemOp| m.shape == Shape::Gather && m.store.is_none() && !m.masked && m.ty != Type::B1 && !m.mem.has(Mem::VOLATILE | Mem::ONCE | Mem::AHEAD);
+        let used = |m: &MemOp| p.need.contains(&f.insts[m.inst].first) && p.held_for(f, m).is_none();
+        let apart = |m: &MemOp| m.loc.frozen || p.mem.values().filter(|o| o.store.is_some()).all(|o| self.alias.never_overlap(f, &m.loc, &o.loc));
+        let mut left: Vec<MemOp> = p.mem.values().filter(|m| plain(m) && used(m) && apart(m)).copied().collect();
+        left.sort_unstable_by_key(|m| m.order);
+        while let Some(first) = left.first().copied() {
+            let place = |m: &MemOp| {
+                let alike = (m.block, m.ty, m.stride, m.mem.alias, m.mem.flags) == (first.block, first.ty, first.stride, first.mem.alias, first.mem.flags);
+                m.base.distance_from(&first.base, bits).filter(|_| alike)
+            };
+            let mut family: Vec<(i64, MemOp)> = left.iter().filter_map(|m| Some((place(m)?, *m))).collect();
+            left.retain(|m| !family.iter().any(|x| x.1.inst == m.inst));
+            family.sort_by_key(|x| x.0);
+            let size = first.ty.bytes();
+            let mut rest = &family[..];
+            while !rest.is_empty() {
+                let whole = |n: &usize| *n * size as usize <= 16 && rest.len() >= *n && (0..*n).all(|k| rest[k].0 == rest[0].0 + k as i64 * size as i64);
+                let n = [16, 8, 4, 2].into_iter().find(whole).unwrap_or(1);
+                if n > 1 {
+                    p.near.extend((0..n).map(|k| (rest[k].1.inst, Near { first: rest[0].1.inst, member: k as u32, count: n as u32 })));
+                }
+                rest = &rest[n..];
+            }
+        }
     }
     fn speculable(&mut self, p: &Plan, m: &MemOp) -> bool {
         m.shape == Shape::Table || m.mem.has(Mem::DEREF) && m.shape == Shape::Uniform || self.covers(p, m).is_some()

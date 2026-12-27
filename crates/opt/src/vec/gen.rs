@@ -34,6 +34,8 @@ pub(super) struct Gen<'a> {
     block_masks: FxHashMap<(Block, u32), Option<Parts>>,
     edge_masks: FxHashMap<(Block, Block, u32), Option<Parts>>,
     group_loads: FxHashMap<(u32, u32), Value>,
+    neighbours: FxHashMap<InstId, Vec<Parts>>,
+    quarters: FxHashMap<(Value, u32), Value>,
     bits_loaded: FxHashMap<InstId, Parts>,
     ivs: FxHashMap<(Value, Type), Parts>,
     red_acc: Vec<Acc>,
@@ -902,6 +904,7 @@ impl Gen<'_> {
             }
             Shape::Table => super::cuts::looked_up(self, &self.p.tables[&i]),
             Shape::Gather if let Some(k) = self.p.held_for(self.f, &m) => self.load_held(&m, k, vty, mem),
+            Shape::Gather if let Some(&near) = self.p.near.get(&i).filter(|n| n.fits(m.ty.bytes(), lanes)) => self.load_neighbours(near)[near.member as usize].clone(),
             Shape::Gather => {
                 let mut out = vec![];
                 for j in 0..count {
@@ -915,6 +918,37 @@ impl Gen<'_> {
                 out
             }
         }
+    }
+    fn load_neighbours(&mut self, near: Near) -> Vec<Parts> {
+        if let Some(all) = self.neighbours.get(&near.first) {
+            return all.clone();
+        }
+        let m = self.p.mem[&near.first];
+        let (count, lanes) = self.split(m.ty.bytes());
+        let mem = self.mem_flags(&m);
+        let (vty, bytes) = (m.ty.vec(lanes), near.count * m.ty.bytes());
+        let one = if bytes == 16 { m.ty.vec(near.count) } else { Type::int_of_bytes(bytes) };
+        let each: Parts = (0..self.p.vf)
+            .map(|t| {
+                let p = self.lane(m.ptr, t);
+                self.ins(Inst::Load(one, p, m.off, mem))
+            })
+            .collect();
+        let raw: Parts = each
+            .chunks((lanes / near.count) as usize)
+            .map(|c| {
+                let x = self.emit(|e| if one.is_vector() { widen::regroup(e, c.to_vec(), lanes)[0] } else { widen::collect(e, c) });
+                self.recast(x, vty)
+            })
+            .collect();
+        let mut all = vec![vec![]; near.count as usize];
+        for j in 0..count {
+            let raw = &raw[(j * near.count) as usize..][..near.count as usize];
+            let apart = self.emit(|e| weave::take_apart(e, raw)).unwrap_or_else(|| (0..near.count).map(|k| self.gather_member(raw, near.count, k, lanes)).collect());
+            all.iter_mut().zip(apart).for_each(|(a, x)| a.push(x));
+        }
+        self.neighbours.insert(near.first, all.clone());
+        all
     }
     fn whole_records(&mut self, m: &MemOp) -> Parts {
         let Shape::Strided { factor, member, group } = m.shape else { unreachable!("records are strided") };
@@ -1046,10 +1080,16 @@ impl Gen<'_> {
                 let i = if index.is_some() { self.lane(index, k) } else { index };
                 self.ins(Inst::Addr { base: b, index: i, scale, disp })
             }
+            _ if let Some((start, step)) = self.p.walks.get(&v) => {
+                let s = self.walk(v, start, step);
+                if k == 0 { s } else { self.advance(s, &step.scale(k as i64)) }
+            }
             _ if !self.p.steps.contains_key(&v) => {
                 let parts = self.vec(v);
-                let l = self.f.ty(parts[0]).lanes();
-                self.ins(Inst::Extract(parts[(k / l) as usize], (k % l) as u8))
+                let ty = self.f.ty(parts[0]);
+                let (part, at, quarter) = (parts[(k / ty.lanes()) as usize], k % ty.lanes(), (16 / ty.scalar_bytes()).min(ty.lanes()));
+                let from = if at < quarter { part } else { self.quarter(part, at / quarter, quarter) };
+                self.ins(Inst::Extract(from, (at % quarter) as u8))
             }
             _ => {
                 let s = self.scalar(v);
@@ -1065,6 +1105,34 @@ impl Gen<'_> {
         };
         self.lanes.insert((v, k), r);
         r
+    }
+    fn walk(&mut self, v: Value, start: &Poly, step: &Poly) -> Value {
+        if let Some(&x) = self.scalar.get(&v) {
+            return x;
+        }
+        if matches!(self.f.values[v].def, Def::Param(..)) {
+            return self.scalar(v);
+        }
+        let ty = self.f.ty(v);
+        let init = self.hoisted(|g| {
+            g.emit(|e| {
+                let x = emit_int(e, start);
+                if ty.scalar_bits() < 64 { e.cast(CastOp::Trunc, ty, x) } else { x }
+            })
+        });
+        let phi = self.phi(ty, init);
+        self.scalar.insert(v, phi);
+        let next = self.advance(phi, &step.scale(self.p.vf as i64));
+        self.set_next(phi, next);
+        phi
+    }
+    fn quarter(&mut self, x: Value, k: u32, lanes: u32) -> Value {
+        if let Some(q) = self.quarters.get(&(x, k)) {
+            return *q;
+        }
+        let q = self.emit(|e| e.shuffle(x, x, (0..lanes).map(|t| (k * lanes + t) as u8).collect()));
+        self.quarters.insert((x, k), q);
+        q
     }
     fn single(&mut self, v: Value, op: Inst, k: u32) -> Value {
         match op {
@@ -2083,6 +2151,8 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         block_masks: FxHashMap::default(),
         edge_masks: FxHashMap::default(),
         group_loads: FxHashMap::default(),
+        neighbours: FxHashMap::default(),
+        quarters: FxHashMap::default(),
         bits_loaded: FxHashMap::default(),
         ivs: FxHashMap::default(),
         red_acc: vec![Acc::default(); p.reds.len()],

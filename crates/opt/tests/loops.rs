@@ -706,8 +706,10 @@ fn a_step_known_at_run_time_is_looked_at_once_before_the_loop() {
         dream_opt::loops::optimize(&mut f, &m);
         f.compact();
         let loops = Loops::compute(&f, &Cfg::compute(&f));
+        let reads = |l: &dream_ir::cfg::Loop| l.blocks.iter().flat_map(|b| &f.blocks[*b].insts).any(|i| matches!(f.insts[*i].op, Inst::Load(..)));
+        let laid_out = !loops.loops.iter().any(reads) && f.insts.iter().filter(|i| matches!(i.op, Inst::Check(..) | Inst::Ck(..))).count() == 1;
         let quick = |spoils: fn(&Inst) -> bool| {
-            loops.loops.iter().any(|l| {
+            laid_out || loops.loops.iter().any(|l| {
                 let ops = || l.blocks.iter().flat_map(|b| &f.blocks[*b].insts).map(|i| &f.insts[*i].op);
                 ops().any(|op| matches!(op, Inst::Load(..))) && !ops().any(spoils)
             })
