@@ -105,6 +105,9 @@ impl<'a> Fcx<'a> {
         let indent = self.cx.sm.loc(self.cx.item(self.owner).span.lo).map_or(0, |l| l.col as usize - 1);
         let (margin, word) = (" ".repeat(indent), clause.text());
         let one_line = !self.cx.sm.text(Span::new(open.lo, self.cx.item(self.owner).span.hi)).contains('\n');
+        if one_line && self.ends_with_a_callback(f.ret, before.hi) {
+            return d.insert_before(self.ast.tys[f.ret].span, "(").insert_after(before.span(), format!(") {word} {name}"));
+        }
         if one_line {
             return d.insert_after(before.span(), format!(" {word} {name}"));
         }
@@ -113,6 +116,11 @@ impl<'a> Fcx<'a> {
             return d.insert_after(before.span(), format!("\n{margin}    {word} {name}"));
         }
         d.replace(Span::new(before.hi, open.hi), format!("\n{margin}    {word} {name}\n{margin}{{"))
+    }
+
+    fn ends_with_a_callback(&self, ty: ast::TyId, end: u32) -> bool {
+        let whole = |s: Span| s.hi == end && s.lo >= self.ast.tys[ty].span.lo;
+        ty.is_some() && self.ast.tys.iter().any(|t| matches!(t.kind, ast::TyKind::Fn { .. }) && whole(t.span))
     }
 
     pub fn listed_errors(&self) -> Vec<Ty> {

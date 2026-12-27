@@ -583,6 +583,19 @@ impl Parser<'_> {
         let s = self.bump().span();
         self.mention(Diag::error(SIGNATURE, s, "the names after `needs` and `fails` are separated by commas").replace(Span::new(before.hi, s.hi), ","));
     }
+    #[cold]
+    pub(crate) fn services_in_brackets(&mut self) -> R<List<TyId>> {
+        let close = if self.at(LParen) { RParen } else { RBracket };
+        let open = self.bump().span();
+        let names = self.ty_seq()?;
+        let end = self.expect(close)?.span();
+        self.mention(Diag::error(SIGNATURE, open.to(end), "the names after `needs` stand without brackets").replace(open, "").replace(end, ""));
+        if !self.eat(Comma) {
+            return Ok(names);
+        }
+        let more = self.services()?;
+        Ok(self.join(names, more))
+    }
     pub(crate) fn foreign_clause(&mut self) -> bool {
         if self.peek() != Ident || self.cur.nl || self.nth(1).kind != Ident {
             return false;

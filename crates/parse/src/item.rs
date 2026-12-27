@@ -552,7 +552,7 @@ impl Parser<'_> {
         self.seek(self.cur.close_index().saturating_add(1));
         ExprId::NONE
     }
-    fn join(&mut self, a: List<TyId>, b: List<TyId>) -> List<TyId> {
+    pub(crate) fn join(&mut self, a: List<TyId>, b: List<TyId>) -> List<TyId> {
         if a.is_empty() {
             return b;
         }
@@ -596,7 +596,7 @@ impl Parser<'_> {
             match self.peek() {
                 KwNeeds => {
                     self.bump();
-                    let l = self.ty_seq()?;
+                    let l = self.services()?;
                     needs = self.join(needs, l);
                 }
                 KwFails => {

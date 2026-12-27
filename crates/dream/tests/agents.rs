@@ -229,6 +229,25 @@ fn a_callback_that_shows_nothing_of_what_it_is_handed_is_told_so_in_its_type() {
 }
 
 #[test]
+fn a_clause_or_a_move_that_is_missing_is_written_once_and_where_it_counts() {
+    let dir = with("clauses", "use std.alloc.Heap\n\nstruct Odd {}\n\nstruct Kept { give: move fn(u32) -> u32 }\n\nfn show(n: u32) needs (Alloc, Out) { let s = \"a{n}\".to_string(); Out.println(s) }\n\nfn show_all(n: u32) needs [Alloc], Out { show(n); let s = \"b{n}\".to_string(); Out.println(s) }\n\nfn count(n: u32) -> move fn() -> u32 needs Alloc { let s = \"a{n}\".to_string(); let l = s.len as u32; move || l }\n\nfn double(n: u32) -> move fn() -> u32 { let s = \"a{n}\".to_string(); let l = s.len as u32; Out.println(s); move || l }\n\nfn checked(n: u32) -> move fn() -> u32 { if n == 0 { fail Odd {} }; move || n }\n\nfn hold(move give: move fn(u32) -> u32) -> Kept { Kept { give } }\n\nfn main() needs Out, Alloc {\n    provide Alloc = Heap {}\n    show_all(1)\n    let next = |x: u32| x + 1\n    let k = hold(next)\n    let c = checked(3) else { return }\n    Out.println(\"{(k.give)(4)} {count(10)()} {double(7)()} {c()}\")\n}\n");
+    let o = dream(&dir, &["fix", "main.dream"]);
+    let fixed = std::fs::read_to_string(dir.join("main.dream")).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}{}{fixed}", stdout(&o), stderr(&o));
+    for part in [
+        "fn show(n: u32) needs Alloc, Out {",
+        "fn show_all(n: u32) needs Alloc, Out {",
+        "fn count(n: u32) -> (move fn() -> u32 needs Alloc) needs Alloc {",
+        "fn double(n: u32) -> (move fn() -> u32) needs Alloc, Out {",
+        "fn checked(n: u32) -> (move fn() -> u32) fails Odd needs Alloc {",
+        "let next = move |x: u32| x + 1\n    let k = hold(next)\n",
+    ] {
+        assert!(fixed.contains(part), "{part}: {fixed}");
+    }
+    assert_eq!(stdout(&dream(&dir, &["run", "main.dream"])), "a1\nb1\na7\n5 3 2 3\n");
+}
+
+#[test]
 fn a_bound_is_asked_for_once_and_added_up_to_the_last_caller() {
     let dir = with("owned", "fn sorted<T: Ord + Copy>(mut keys: [T] from scratch, mut scratch: [T], least: T) {\n    var turn = 0\n    while turn < 2 {\n        var i = 0\n        while i < keys.len && i < scratch.len { scratch[i] = keys[i]; i += 1 }\n        i = 0\n        while i < keys.len && i < scratch.len { keys[i] = if scratch[i] < least { least } else { scratch[i] }; i += 1 }\n        turn += 1\n    }\n    keys.sort()\n}\nfn twice<K: Ord + Copy, U>(mut keys: [K], mut scratch: [K], least: K, u: U) { sorted(mut keys, mut scratch, least); sorted(mut keys, mut scratch, least) }\nstruct By<K> { k: K }\nimpl<K: Ord + Copy> By<K> {\n    fn thrice(self, mut keys: [K], mut scratch: [K]) { twice(mut keys, mut scratch, self.k, 1u32) }\n}\nfn all<A: Ord + Copy>(mut keys: [A], mut scratch: [A], least: A) { By { k: least }.thrice(mut keys, mut scratch) }\nfn main() needs Out {\n    var c = [3, 1, 2]\n    var d = [0, 0, 0]\n    all(mut c, mut d, 2)\n    Out.println(\"{c:?}\")\n}\n");
     let told = stderr(&dream(&dir, &["check", "main.dream"]));

@@ -151,7 +151,7 @@ impl Parser<'_> {
         Ok((Name { sym: sym::EMPTY, span: s }, ItemKind::Foreign { library: library.name, alone: false, items }))
     }
     fn needs_or_none(&mut self) -> R<List<TyId>> {
-        let l = self.ty_seq()?;
+        let l = self.services()?;
         let nothing = matches!(self.ast.ty_lists[l], [t] if self.ast.tys[t].kind == TyKind::Tuple(List::EMPTY));
         Ok(if nothing { List::EMPTY } else { l })
     }

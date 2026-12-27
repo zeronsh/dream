@@ -132,7 +132,7 @@ impl Parser<'_> {
         let (mut needs, mut fails) = (List::EMPTY, List::EMPTY);
         while !self.line_break() {
             if self.eat(KwNeeds) {
-                needs = self.ty_seq()?;
+                needs = self.services()?;
             } else if self.eat(KwFails) {
                 fails = self.ty_seq()?;
             } else {
@@ -164,6 +164,9 @@ impl Parser<'_> {
             names.push(self.ident()?);
         }
         Ok(self.ast.idents.extend(names))
+    }
+    pub(crate) fn services(&mut self) -> R<List<TyId>> {
+        if matches!((self.peek(), self.nth(1).kind), (LParen, Ident) | (LBracket, Ident)) { self.services_in_brackets() } else { self.ty_seq() }
     }
     pub(crate) fn ty_seq(&mut self) -> R<List<TyId>> {
         let from = self.tys.len();

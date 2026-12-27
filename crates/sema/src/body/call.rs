@@ -1561,7 +1561,10 @@ impl<'a> Fcx<'a> {
         }
         let alloc = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
         if self.body.closures[id].kind != FnKind::Owned && self.body.closures[id].needs.iter().all(|s| *s == alloc) {
-            self.diags.push(Diag::error("E0206", span, "an owned callback must capture by move: write `move` before it").insert_before(span, "move "));
+            let made = self.body.exprs.iter().find(|x| matches!(x.kind, ExprKind::Closure(c) if c == id)).map_or(span, |x| x.span);
+            let d = Diag::error("E0206", span, "an owned callback must capture by move: write `move` before it");
+            let d = if made == span { d } else { d.label(made, "written here") };
+            self.diags.push(d.insert_before(made, "move "));
         }
         if self.body.closures[id].given.is_empty() && !f.needs.is_empty() && !self.is_handed_its_services(e, id, f) {
             let to = self.show(to);
