@@ -159,7 +159,15 @@ fn checked(socket: Socket, wanted: [u8])
     if bytes != wanted[HEAD..] { panic("WRONG the answer holds something else") }
 }
 
-fn client(seed: u64, to: Address, turns: usize, most: usize, is_quick: bool, book: Book)
+fn client(
+    seed: u64,
+    to: Address,
+    turns: usize,
+    most: usize,
+    is_quick: bool,
+    stays: bool,
+    book: Book
+)
     needs Net, Io, Clock, shared Alloc
     fails IoError
 {
@@ -175,7 +183,7 @@ fn client(seed: u64, to: Address, turns: usize, most: usize, is_quick: bool, boo
             let kind = if is_quick {
                 [0, 3, 4, 4][r.below(4)]
             } else {
-                [0, 0, 1, 2, 3, 4, 5][r.below(7)]
+                [0, 0, 1, 2, 3, 4, 5][r.below(if stays { 6 } else { 7 })]
             }
             let how = (r.bits() as u32 >> 3) * 8 + kind as u32
             let id = r.bits() as u32
@@ -193,7 +201,7 @@ fn client(seed: u64, to: Address, turns: usize, most: usize, is_quick: bool, boo
                     book.asked.add(count)
                     book.answered.add(count)
                 }
-                1 => {
+                1 if !stays => {
                     let q = asked(mut r, id, most, how)
                     sent(mut r, socket, q)?
                     book.asked.add(1)
@@ -202,7 +210,7 @@ fn client(seed: u64, to: Address, turns: usize, most: usize, is_quick: bool, boo
                     if done is Some(_) { book.answered.add(1) }
                     break
                 }
-                2 => {
+                2 if !stays => {
                     let q = asked(mut r, id, most, how)
                     Net.write_all(socket, q[..r.below(q.len)])?
                     break
@@ -222,7 +230,7 @@ fn client(seed: u64, to: Address, turns: usize, most: usize, is_quick: bool, boo
                 0 => Clock.pause(micros(r.below(20000) as i64))
                 1 => if burn(r.below(3000000)) == 0 { break }
                 2 => Io.yield()?
-                3 => break
+                3 if !stays || book.opened.load() < 20 => break
                 _ => {}
             }
         }
@@ -267,7 +275,15 @@ fn main(args: [str])
                 Io.each(
                     (0..clients).iter(),
                     clients,
-                    |k| client(seed +% k as u64 *% 7919, to, turns, most, args[6] == "quick", book)?
+                    |k| client(
+                        seed +% k as u64 *% 7919,
+                        to,
+                        turns,
+                        most,
+                        args[6] == "quick",
+                        args[7] == "stays",
+                        book
+                    )?
                 )?
                 for _ in 0..20000 {
                     if book.served.load() >= book.opened.load() { break }

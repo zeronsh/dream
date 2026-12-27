@@ -1,5 +1,5 @@
 mod common;
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 #[path = "common/skipped.rs"]
 mod skipped;
 
@@ -296,6 +296,9 @@ fn connections_on_several_cores_get_their_answers() {
     python.env("PROGRAMS", programs.to_string()).env("LONGEST", "300");
     let done = run(python, &format!("a connection waits for ever or gets another answer, again with DREAM_FUZZ_FROM={seed}"));
     let said = String::from_utf8(done.stdout).unwrap();
+    for (what, why) in said.lines().filter_map(|l| l.strip_prefix("SKIPPED: ")?.split_once(": ")) {
+        skipped::skipped(what, why);
+    }
     assert!(said.contains(&format!("seed {seed}: {programs} right")), "not all of {programs} programs ran: {said}");
 }
 

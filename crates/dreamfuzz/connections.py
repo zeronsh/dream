@@ -1,4 +1,4 @@
-import concurrent.futures, os, pathlib, random, shutil, signal, subprocess, sys, tempfile, time
+import concurrent.futures, os, pathlib, random, shutil, signal, socket, subprocess, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).resolve().parent / "connections"
 LONGEST = float(os.environ.get("LONGEST") or 60)
@@ -13,6 +13,24 @@ def built(dream, mode, home):
     return out
 
 
+def closed_sockets_are_cut_off():
+    with socket.create_server(("127.0.0.1", 0)) as listener, socket.create_connection(listener.getsockname()) as reader:
+        writer = listener.accept()[0]
+        writer.setblocking(False)
+        try:
+            while True:
+                writer.send(bytes(1 << 16))
+        except BlockingIOError:
+            writer.close()
+        reader.settimeout(10)
+        try:
+            while reader.recv(1 << 16):
+                pass
+        except TimeoutError:
+            return True
+        return False
+
+
 def waiting_for(run):
     said = []
     for thread in sorted(pathlib.Path(f"/proc/{run.pid}/task").iterdir()):
@@ -23,13 +41,14 @@ def waiting_for(run):
     return "; ".join(said)
 
 
-def ran(program, mode, seed):
+def ran(program, mode, seed, leaving):
     r = random.Random(seed)
     cores, clients = r.choice([1, 2, 2, 3, 4, 4, 8]), r.choice([1, 3, 10, 30, 100])
     words = [seed, cores, clients, max(2, r.choice([300, 1500]) // clients), r.choice([100, 20000, 200000]), "mixed"]
     if r.random() < 0.5:
         cores, clients = r.choice([2, 2, 3, 4]), r.choice([1, 1, 2, 3])
         words = [seed, cores, clients, 20000 // clients, r.choice([1, 10, 300]), "quick"]
+    words.append(leaving)
     name = f"{mode} {' '.join(map(str, words))}"
     run = subprocess.Popen([program, *map(str, words)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     start = time.time()
@@ -60,12 +79,15 @@ def main():
     modes = (os.environ.get("MODES") or "-O,--small,--debug").split(",")
     jobs, count = int(os.environ.get("JOBS") or 4), int(os.environ.get("PROGRAMS") or 1 << 60)
     right, wrong, slowest = 0, 0, (0, "")
+    leaving = "stays" if closed_sockets_are_cut_off() else "leaves"
+    if leaving == "stays":
+        print("SKIPPED: connections.py, whoever closes a connection before all it sent has arrived, and more than 20 connections one after another: this machine drops what a closed socket still has to send (a rule of its packet filter does), so who reads waits for ever and a port that is used again finds the old connection", flush=True)
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         programs = dict(zip(modes, pool.map(lambda m: built(dream, m, home), modes)))
         until, at, waiting = time.time() + seconds, seed, set()
         while waiting or time.time() < until and at < seed + count:
             while len(waiting) < jobs and time.time() < until and at < seed + count:
-                waiting.add(pool.submit(ran, programs[modes[at % len(modes)]], modes[at % len(modes)], at))
+                waiting.add(pool.submit(ran, programs[modes[at % len(modes)]], modes[at % len(modes)], at, leaving))
                 at += 1
             done, waiting = concurrent.futures.wait(waiting, return_when=concurrent.futures.FIRST_COMPLETED)
             for x in done:
