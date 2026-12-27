@@ -217,7 +217,11 @@ impl Isel<'_, A64> {
                     }
                 }
                 Some(Inst::Cast(o @ (CastOp::Zext | CastOp::Sext), _, x)) if !self.needed(idx) && self.ty(x) == Type::I32 => {
-                    let extend = if o == CastOp::Zext { Extend::Uxtw } else { Extend::Sxtw };
+                    let extend = match o {
+                        CastOp::Zext if self.upper_zero(x) => Extend::Uxtx,
+                        CastOp::Zext => Extend::Uxtw,
+                        _ => Extend::Sxtw,
+                    };
                     return Some(Extended { reg: self.reg(x), extend });
                 }
                 _ => {}

@@ -671,3 +671,17 @@ fn a_small_program_reads_neighbours_in_pairs_whatever_stored_them() {
         assert_eq!(all.iter().any(|l| l.starts_with("ldp x") && l.contains("#0x8]")), paired, "{all:#?}");
     }
 }
+#[test]
+fn an_index_whose_upper_half_is_clear_is_not_extended_again() {
+    let text = |index: &str| format!("func @main(v0: ptr, v1: i64, v2: i32) -> i64 {{\nb0:\n  v3 = trunc.i32 v1\n  v4 = iconst.i32 16\n  v5 = lshr v3, v4\n  v6 = zext.i64 {index}\n  v9 = addr v0 + v6 * 8 + 0\n  v10 = load.i64 v9 + 0\n  ret v10\n}}\n");
+    for (index, form) in [("v5", ", lsl #3]"), ("v2", ", uxtw #3]"), ("v3", ", uxtw #3]")] {
+        let all = names("armv8-a", &text(index));
+        assert!(all.iter().any(|l| l.starts_with("ldr x0, ") && l.ends_with(form)), "{index}: {all:#?}");
+    }
+}
+#[test]
+fn a_carry_that_every_way_leaves_clear_is_not_cleared_again() {
+    let text = "func @step(v0: i64) -> i64 fails () noinline {\nb0:\n  v1 = iconst.i64 7\n  v2 = cmp.eq v0, v1\n  br v2, b1, b2\nb1:\n  fail\nb2:\n  ret v0\n}\nfunc @main(v0: i64, v1: i64, v2: ptr) -> i64 fails () {\nb0:\n  invoke @step(v0) ok b1 err b4\nb1(v3: i64):\n  v4 = and v1, v1\n  v5 = iconst.i64 0\n  v6 = cmp.eq v4, v5\n  br v6, b2, b3\nb2:\n  store v3, v2 + 0\n  jump b3\nb3:\n  ret v3\nb4:\n  fail\n}\n";
+    let all = names("armv8-a", text);
+    assert!(!all.iter().any(|l| l.starts_with("cmn")), "{all:#?}");
+}

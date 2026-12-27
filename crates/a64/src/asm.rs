@@ -678,12 +678,12 @@ impl Asm {
         }
         let again = self.label();
         self.mov_imm(Reg::X16, (size - STACK_PAGE) as u64);
-        self.mov_imm(Reg::X17, (size % STACK_PAGE) as u64);
+        self.mov_imm(Reg::X17, pages as u64);
         self.bind(again);
         self.load(op::LDR_X, Reg::ZR, Mem::Index(Reg::SP, Reg::X16, Extend::Uxtx, false));
         self.alu_imm12(op::SUB, Width::X, Reg::X16, Reg::X16, 1 << 12 | STACK_PAGE >> 12);
-        self.alu(op::SUBS, Width::X, Reg::ZR, Reg::X16, Reg::X17);
-        self.b_if(Cond::Ge, again);
+        self.alu_imm12(op::SUB, Width::W, Reg::X17, Reg::X17, 1);
+        self.cbnz(Width::W, Reg::X17, again);
     }
 }
 
