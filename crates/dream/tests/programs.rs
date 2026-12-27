@@ -205,7 +205,7 @@ fn programs_and_std_run_on(machine: &Emulated) {
         for mode in modes {
             let output = scratch().join(format!("{}{mode}-for{name}", relative.replace('/', "-")));
             let _ = std::fs::remove_file(&output);
-            let command: &[&str] = if expected.is_ok() { &["build", "--no-cache"] } else { &["test", "--no-run"] };
+            let command: &[&str] = if expected.is_ok() { &["build", "--no-cache", "--locked"] } else { &["test", "--no-run", "--locked"] };
             let built = compiler(&[command, &options[..], &[mode, relative, "-o", output.to_str().unwrap()]].concat());
             if built.exit != 0 {
                 return Verdict::Failed(format!("{relative} {mode}: exit status {}\n{}", built.exit, built.stderr));
