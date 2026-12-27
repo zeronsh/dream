@@ -363,7 +363,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn let_go_of_what_is_not_given(&mut self, list: Bind, (frame, env): (usize, u32)) -> Option<Var> {
         let holds_what_owns = match list.lay.ty.kind() {
-            TyKind::Adt(d, args) => d == self.cx.lang.vec || self.cx.roles.lets_go_of_the_rest.contains_key(&d) && args.iter().any(|t| self.cx.owns(*t) != Owns::Nothing),
+            TyKind::Adt(d, args) => d == self.cx.lang.vec || self.cx.roles.lets_go_of_the_rest.contains_key(&d) && (self.cx.p.gives_back.contains_key(&d) || args.iter().any(|t| self.cx.owns(*t) != Owns::Nothing)),
             TyKind::Array(t, _) => self.cx.owns(t) != Owns::Nothing,
             _ => false,
         };

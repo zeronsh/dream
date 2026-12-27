@@ -1,0 +1,96 @@
+use std.btree.BTree
+
+fn numbers(n: u32) -> BTree<u32, u32>
+    needs Alloc
+{
+    var t: BTree<u32, u32> = BTree.new()
+    for i in 0..n { t.insert(i * 7919 % 100003, i) }
+    move t
+}
+
+fn texts(n: u32) -> BTree<String, String>
+    needs Alloc
+{
+    var t: BTree<String, String> = BTree.new()
+    for i in 0..n { t.insert("key {i}".to_string(), "value {i}".to_string()) }
+    move t
+}
+
+fn until(move t: BTree<String, String>, enough: usize) -> usize {
+    var n = 0usize
+    for (k, v) in t.into_iter() {
+        n += 1
+        if n == enough { return n }
+    }
+    n
+}
+
+test "a tree of numbers whose items are taken" {
+    provide Alloc = Heap {}
+    var n = 0u32
+    for (_, v) in numbers(1000).into_iter() { n += v }
+    expect n == 499500
+}
+
+test "a tree of numbers that is left early" {
+    provide Alloc = Heap {}
+    var n = 0usize
+    for (_, v) in numbers(1000).into_iter() {
+        n += 1
+        if n == 500 { break }
+    }
+    expect n == 500
+}
+
+test "an empty tree whose items are taken" {
+    provide Alloc = Heap {}
+    expect numbers(0).into_iter().count() == 0
+    expect texts(0).into_iter().count() == 0
+}
+
+test "a tree from the items of another one" {
+    provide Alloc = Heap {}
+    let more = BTree<u32, u32>.from_iter(numbers(1000).into_iter())
+    let named = BTree<String, String>.from_iter(texts(300).into_iter())
+    expect more.len == 1000 && named.len == 300 && named.get("key 77") == Some("value 77")
+}
+
+test "a tree of texts whose items are taken" {
+    provide Alloc = Heap {}
+    var n = 0usize
+    for (k, v) in texts(1000).into_iter() { n += k.len + v.len }
+    expect n == 15780
+}
+
+test "a tree of texts that is left early" {
+    provide Alloc = Heap {}
+    expect until(texts(1000), 1) == 1
+    expect until(texts(1000), 500) == 500
+    expect until(texts(1000), 1000) == 1000
+    expect until(texts(10), 1000) == 10
+}
+
+test "a part of the items of a tree is kept" {
+    provide Alloc = Heap {}
+    var keys: Vec<String> = []
+    for (k, _) in texts(300).into_iter() { keys.push(move k) }
+    let first: Vec<(String, String)> = texts(300).into_iter().take(10).collect()
+    let long: Vec<String> = texts(300).into_iter().map(|e| e.1).filter(|v| v.len > 8).collect()
+    expect keys.len == 300 && keys.is_sorted() && first.len == 10 && long.len == 200
+}
+
+test "two trees side by side" {
+    provide Alloc = Heap {}
+    var n = 0usize
+    for ((k, _), (l, _)) in texts(100).into_iter().zip(texts(100).into_iter()) {
+        if k == l { n += 1 }
+    }
+    expect n == 100
+}
+
+test "the items of a tree one by one" {
+    provide Alloc = Heap {}
+    var items = texts(200).into_iter()
+    expect items.next() == Some(("key 0".to_string(), "value 0".to_string()))
+    expect items.next() is Some(_)
+}

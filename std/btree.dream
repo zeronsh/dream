@@ -15,6 +15,7 @@ const MOST_IN_A_BRANCH: usize = 32
 const FIRST_ROOM: usize = 4
 const BLOCK: usize = 8
 
+@lang("BTree")
 @sealed
 pub struct BTree<K, V> {
     entries: ptr<(K, V)> = int_to_ptr<(K, V)>(0)
@@ -332,6 +333,7 @@ impl<K, V> BTree<K, V> {
         let leaf = self.last_leaf()
         for (k, v) in self.walk_back(Seat { leaf, index: leaf.count() }) { yield (k.peek(), v.peek()) }
     }
+    @lang("BTree.into_iter")
     @never_loses("V")
     pub fn into_iter(move self) -> Iter<(K, V)> {
         for (k, v) in self.walk(self.start()) { yield (k.load(), v.load()) }
@@ -396,6 +398,21 @@ impl<K, V> BTree<K, V> {
         self.dispose_items()
         if self.has_root() { Self.free_below(self.root(), self.height) }
     }
+}
+
+@lang("BTree.dispose_rest")
+@internal
+@noinline
+pub fn btree_dispose_rest<K, V>(move t: BTree<K, V>, from: usize)
+    needs Alloc
+{
+    if from < t.len {
+        for (k, v) in t.iter().skip(from) {
+            dispose(k)
+            dispose(v)
+        }
+    }
+    if t.has_root() { BTree<K, V>.free_below(t.root(), t.height) }
 }
 
 impl<K: Ord, V> Node<K, V> {
