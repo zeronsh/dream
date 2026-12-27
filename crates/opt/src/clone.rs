@@ -1,19 +1,36 @@
 use dream_base::{FxHashMap, List};
 use dream_ir::*;
 
+const PAGE: usize = 64;
+
 #[derive(Default)]
 pub struct ValueMap {
-    map: FxHashMap<Value, Value>,
+    page_of: Vec<u32>,
+    pages: Vec<[Value; PAGE]>,
 }
 impl ValueMap {
     pub fn get(&self, v: Value) -> Value {
-        self.map.get(&v).copied().unwrap_or(v)
+        let i = v.0 as usize;
+        match self.page_of.get(i / PAGE) {
+            Some(&page) if page != 0 && self.pages[page as usize - 1][i % PAGE].is_some() => self.pages[page as usize - 1][i % PAGE],
+            _ => v,
+        }
     }
     pub fn set(&mut self, v: Value, to: Value) {
-        self.map.insert(v, to);
+        let i = v.0 as usize;
+        if i / PAGE >= self.page_of.len() {
+            self.page_of.resize(i / PAGE + 1, 0);
+        }
+        let page = &mut self.page_of[i / PAGE];
+        if *page == 0 {
+            self.pages.push([Value::NONE; PAGE]);
+            *page = self.pages.len() as u32;
+        }
+        self.pages[*page as usize - 1][i % PAGE] = to;
     }
     pub fn clear(&mut self) {
-        self.map.clear();
+        self.page_of.clear();
+        self.pages.clear();
     }
 }
 

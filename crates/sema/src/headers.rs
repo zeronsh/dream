@@ -689,8 +689,12 @@ impl Cx<'_> {
             diags.push(Diag::error("E0212", a.tys[f.ret].span, "a borrowed callback cannot be returned").note("write `move fn(..)` for an owned callback"));
             ret = Ty::ERROR;
         }
-        let stated: Vec<Stated> = a.params[f.params].iter().zip(&params).zip(0..).map(|((p, q), into)| crate::from::stated(self, &g.bounds, into, p.name.sym, (q.mode, q.ty), p.from)).collect();
-        let from = crate::from::clauses(a, &stated, [f.from, f.fails_from], self.p.defs[self.p.defs[d].parent].kind == DefKind::Service, needs.contains(&alloc), diags);
+        let from = if [f.from, f.fails_from].iter().chain(a.params[f.params].iter().map(|p| &p.from)).all(|from| from.is_empty()) {
+            vec![]
+        } else {
+            let stated: Vec<Stated> = a.params[f.params].iter().zip(&params).zip(0..).map(|((p, q), into)| crate::from::stated(self, &g.bounds, into, p.name.sym, (q.mode, q.ty), p.from)).collect();
+            crate::from::clauses(a, &stated, [f.from, f.fails_from], self.p.defs[self.p.defs[d].parent].kind == DefKind::Service, needs.contains(&alloc), diags)
+        };
         let mut sig = FnSig {
             generics: g,
             flavor: match f.flavor {
@@ -1339,9 +1343,13 @@ impl Cx<'_> {
     }
     fn bounds_hold(&self, t: Ty, (owner, generics): (DefId, &Generics), span: Span, diags: &mut Vec<Diag>) {
         let env = &generics.bounds;
-        self.origins_hold(t, env, span, diags);
+        let first = diags.len();
+        let mut asked = None;
         t.any(&mut |x| {
-            let TyKind::Adt(d, args) = x.kind() else { return false };
+            let TyKind::Adt(d, args) = x.kind() else {
+                asked = asked.take().or_else(|| crate::owned::itself_asks_in_vain(&self.p, env, x));
+                return false;
+            };
             let bounds = self.p.adts.get(&d).map_or(&[][..], |a| &a.generics.bounds);
             for b in bounds {
                 let ty = crate::resolve::normalize_in(&self.p, env, b.ty.subst(args));
@@ -1361,6 +1369,9 @@ impl Cx<'_> {
             }
             false
         });
+        if let Some((x, why)) = asked {
+            diags.insert(first, crate::owned::cannot_ask(&self.p, span, x, why));
+        }
     }
 
     fn check_conformance(&self, d: DefId, i: &Impl, target: DefId, args: Tys, wanted: &[(Symbol, DefId)], diags: &mut Vec<Diag>) {

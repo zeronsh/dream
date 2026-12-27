@@ -394,8 +394,13 @@ impl Ty {
             _ => self,
         }
     }
+    #[inline]
+    pub fn has_no_parts(self) -> bool {
+        self.0 >> 1 < COMMON.len() as u32
+    }
+    #[inline]
     pub fn is_lent_behind(self) -> bool {
-        matches!(self.kind(), TyKind::Any([.., last]) if *last == Ty::UNIT)
+        !self.has_no_parts() && matches!(self.kind(), TyKind::Any([.., last]) if *last == Ty::UNIT)
     }
     pub fn as_kept_behind(self) -> Ty {
         match self.kind() {
@@ -534,7 +539,7 @@ impl Ty {
         }
     }
     pub fn any(self, f: &mut dyn FnMut(Ty) -> bool) -> bool {
-        f(self) || self.any_part(&mut |t| t.any(f))
+        f(self) || !self.has_no_parts() && self.any_part(&mut |t| t.any(f))
     }
     pub fn any_part(self, f: &mut dyn FnMut(Ty) -> bool) -> bool {
         let mut among = |ts: Tys| ts.iter().any(|t| f(*t));

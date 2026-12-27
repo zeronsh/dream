@@ -42,6 +42,9 @@ fn is_stored_in(cx: &Cx, env: &[Bound], t: Ty) -> bool {
     }
 }
 pub(crate) fn stated(cx: &Cx, env: &[Bound], into: u32, name: Symbol, (mode, t): (Mode, Ty), from: List<Ident>) -> Stated {
+    if from.is_empty() {
+        return Stated { into, name, is_open: false, is_text: false, may_hold_places: false, from };
+    }
     Stated { into, name, is_open: may_store(mode, t), is_text: mode != Mode::Mut && is_text(cx, env, t), may_hold_places: may_hold_places(t), from }
 }
 fn may_hold_places(t: Ty) -> bool {

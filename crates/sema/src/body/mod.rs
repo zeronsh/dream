@@ -1046,7 +1046,11 @@ impl<'a> Fcx<'a> {
         }
         matches!(self.body.exprs[e].kind, ExprKind::Local(_) | ExprKind::Coerce(Coercion::Through, _) | ExprKind::Intrinsic { .. })
     }
+    #[inline]
     pub fn see_through(&self, t: Ty) -> Ty {
+        if t.has_no_parts() {
+            return t;
+        }
         match t.kind() {
             TyKind::View(x) | TyKind::MutRef(x) => self.s.infer.shallow(x),
             _ => t,

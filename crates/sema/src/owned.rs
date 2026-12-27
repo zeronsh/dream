@@ -166,11 +166,14 @@ pub fn never_written(p: &Program, env: &[Bound], t: Ty) -> Option<String> {
 pub(crate) fn asks_in_vain(p: &Program, env: &[Bound], t: Ty) -> Option<(Ty, String)> {
     let mut found = None;
     t.any(&mut |x| {
-        let TyKind::Fn(f) = x.kind() else { return false };
-        found = f.params.iter().enumerate().filter(|(i, q)| Origin::asks(f.from, *i) && !q.1.has(flags::ERROR | flags::INFER)).find_map(|(_, q)| Some((q.1, never_written(p, env, q.1)?)));
+        found = itself_asks_in_vain(p, env, x);
         found.is_some()
     });
     found
+}
+pub(crate) fn itself_asks_in_vain(p: &Program, env: &[Bound], t: Ty) -> Option<(Ty, String)> {
+    let TyKind::Fn(f) = t.kind() else { return None };
+    f.params.iter().enumerate().filter(|(i, q)| Origin::asks(f.from, *i) && !q.1.has(flags::ERROR | flags::INFER)).find_map(|(_, q)| Some((q.1, never_written(p, env, q.1)?)))
 }
 pub(crate) fn cannot_ask(p: &Program, span: Span, t: Ty, why: String) -> Diag {
     let d = Diag::error("E0254", span, format!("a parameter of type `{}` cannot say `from ()`", p.ty_str(t)));
