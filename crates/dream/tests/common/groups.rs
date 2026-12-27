@@ -3,19 +3,19 @@ use std::fmt::Write;
 pub struct Dice(pub u64);
 
 impl Dice {
-    fn next(&mut self) -> u64 {
+    pub fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
         let x = (self.0 ^ self.0 >> 30).wrapping_mul(0xbf58476d1ce4e5b9);
         let x = (x ^ x >> 27).wrapping_mul(0x94d049bb133111eb);
         x ^ x >> 31
     }
-    fn below(&mut self, n: usize) -> usize {
+    pub fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
-    fn one_in(&mut self, n: usize) -> bool {
+    pub fn one_in(&mut self, n: usize) -> bool {
         self.below(n) == 0
     }
-    fn of<'a, T>(&mut self, all: &'a [T]) -> &'a T {
+    pub fn of<'a, T>(&mut self, all: &'a [T]) -> &'a T {
         &all[self.below(all.len())]
     }
 }
@@ -53,10 +53,23 @@ struct Maker<'d> {
     known: Vec<Known>,
     room_left: usize,
     loops: usize,
+    sees: bool,
 }
 
 const JOINS: [&str; 11] = ["a +% b", "a ^ b", "a.max(b)", "a.min(b)", "a", "b", "a & b", "a | b", "b +% a", "(a as i32).max(b as i32) as u32", "(a as i32).min(b as i32) as u32"];
 const FIRSTS: [&str; 11] = ["0", "0", "0", "u32.MAX", "7", "7", "u32.MAX", "0", "9", "0x80000000", "0x7fffffff"];
+
+pub fn seen(dice: &mut Dice, x: &str, y: &str) -> String {
+    match dice.below(8) {
+        0 | 1 => format!("textAT(small, {x} % 9, {y} % 6)"),
+        2 => format!("textAT(tall, {x} % 4, {y} % 10)"),
+        3 => format!("nearAT(small, {x} % 9, {y} % 7)"),
+        4 => format!("aroundAT(small, {x} % 6, {y} % 4, {})", dice.below(4)),
+        5 => format!("sizeAT({})", dice.of(&["small", "tall"])),
+        6 => format!("wholeAT(numbers, {x} % 7, {y} % 5, {y} % 4)"),
+        _ => format!("wholesAT(numbers, {x} % 5, {y} % 3)"),
+    }
+}
 
 impl Maker<'_> {
     fn name(&mut self, kind: &str) -> String {
@@ -99,6 +112,10 @@ impl Maker<'_> {
                     _ => {}
                 }
             }
+        }
+        if self.sees && self.dice.one_in(6) {
+            let (x, y) = (self.value(depth - 1, in_lane, not), self.value(depth - 1, in_lane, not));
+            return seen(self.dice, &format!("({x})"), &format!("({y})"));
         }
         let rooms: Vec<(String, usize)> = self.known.iter().flat_map(|k| k.rooms.iter().map(|r| (r.name.clone(), r.len))).filter(|r| r.0 != not).collect();
         let depth = depth - 1;
@@ -179,8 +196,27 @@ impl Maker<'_> {
     fn keep(&mut self) -> &mut Known {
         self.known.last_mut().unwrap()
     }
+    fn sums(&mut self) {
+        let (when, slot, more, over) = (self.condition(1, true, ""), self.value(1, true, ""), self.value(2, true, ""), self.value(2, true, ""));
+        let (own, other) = (self.dice.of(&["add", "sub"]).to_string(), *self.dice.of(&[("xor", 2), ("or", 4), ("and", 6), ("lower_to", 8), ("raise_to", 10)]));
+        self.line("group.run(|k| {");
+        self.line(&format!("    if {when} {{ return }}"));
+        self.line(&format!("    sums.at((({slot}) % 2) as usize).{own}({more}, Relaxed)"));
+        self.line(&format!("    sums.at((({slot}) % 2 + {}) as usize).{}({over}, Relaxed)", other.1, other.0));
+        self.line("})");
+    }
+    fn ends(&mut self) {
+        let (when, last) = (self.condition(2, false, ""), self.value(3, true, ""));
+        self.line(&format!("if {when} {{"));
+        self.line(&format!("    group.run(|k| out.put(k.run, seen.at(k) ^ {last}))"));
+        self.line("    return");
+        self.line("}");
+    }
     fn statement(&mut self) {
         let n = self.n;
+        if self.sees && self.dice.one_in(6) {
+            return if self.dice.one_in(2) { self.ends() } else { self.sums() };
+        }
         match self.dice.below(29) {
             0 | 1 => {
                 let changes = self.dice.one_in(2);
@@ -402,17 +438,20 @@ impl Maker<'_> {
     }
 }
 
-pub fn kernel(seed: u64) -> (String, usize) {
+pub fn kernel(seed: u64, sees: bool) -> (String, usize) {
     let mut dice = Dice(seed.wrapping_mul(0x1234_5678_9abc_def1));
     let n = *dice.of(&[1, 2, 5, 8, 16, 24, 32, 64, 64]);
     let count = 2 + dice.below(12);
-    let mut m = Maker { dice: &mut dice, n, text: String::new(), depth: 1, names: 0, known: vec![Known::default()], room_left: 3000, loops: 0 };
+    let mut m = Maker { dice: &mut dice, n, text: String::new(), depth: 1, names: 0, known: vec![Known::default()], room_left: 3000, loops: 0, sees };
     m.line("var seen = group.each(|k| k.run)");
     for _ in 0..count {
         m.statement();
     }
     let (last, all) = (m.value(4, true, ""), m.found().unwrap_or("0u32".into()));
     m.line(&format!("group.run(|k| out.put(k.run, seen.at(k) *% 31 +% ({all}) ^ {last}))"));
+    if sees {
+        return (format!("KERNEL({n})\nfn made{seed}AT(group: Group<{n}>, values: [u32], small: PICTURE, tall: PICTURE, numbers: NUMBERS, out: Scatter<u32>, sums: Atomics<u32>) {{\n{}}}\n", m.text), n);
+    }
     (format!("@shader.kernel({n})\nfn made{seed}(group: Group<{n}>, values: [u32], out: Scatter<u32>) {{\n{}}}\n", m.text), n)
 }
 
@@ -421,7 +460,7 @@ pub fn program(first: u64, count: u64, near: bool) -> String {
     let mut text = String::from("use std.c.Foreign\nuse std.shader\nuse std.shader.{Group, Scatter}\nuse gpu.vulkan.Gpu\n\n@inline\nfn either(first: bool, a: u32, b: u32) -> u32 { if first { a } else { b } }\n\n");
     let mut runs = String::new();
     for seed in first..first + count {
-        let (kernel, n) = kernel(seed);
+        let (kernel, n) = kernel(seed, false);
         text += &kernel;
         text += "\n";
         let all = n * 3;
@@ -435,7 +474,7 @@ pub fn page(first: u64, count: u64, near: bool) -> String {
     let mut text = String::from("use std.shader\nuse std.shader.{Group, Scatter}\nuse gpu.web.{Buffer, Gpu, GpuError, compute}\n\n@inline\nfn either(first: bool, a: u32, b: u32) -> u32 { if first { a } else { b } }\n\n");
     let mut runs = String::new();
     for seed in first..first + count {
-        let (kernel, n) = kernel(seed);
+        let (kernel, n) = kernel(seed, false);
         text += &kernel;
         text += "\n";
         let all = n * 3;
