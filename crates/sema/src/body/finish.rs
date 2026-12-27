@@ -83,16 +83,13 @@ impl<'a> Fcx<'a> {
     }
 
     fn keep_out_of_std(&mut self) {
-        let raw = |t: Ty| t.has(flags::PTR);
-        let exposed = || self.body.exprs.iter().find(|x| raw(x.ty)).map(|x| x.span);
-        let exposed = || exposed().or_else(|| self.body.locals.iter().find(|l| raw(l.ty)).map(|l| l.span));
-        if !self.cx.trusts(self.owner)
-            && let Some(span) = exposed()
-        {
-            self.diags.push(Diag::error("E0103", span, "raw pointers belong into a module that begins with `@trusted`").note("elsewhere use `view T`, a slice, a `Ref`, or an index into a collection"));
-        }
+        let is_raw = |t: Ty| t.has(flags::PTR);
+        let mut exposed: Option<Span> = None;
         let (mut changed, mut lost): (Vec<ExprId>, Vec<(ExprId, ExprId)>) = (vec![], vec![]);
         for x in self.body.exprs.iter() {
+            if is_raw(x.ty) && exposed.is_none() {
+                exposed = Some(x.span);
+            }
             match x.kind {
                 ExprKind::Assign { place, .. } | ExprKind::AssignOp { place, .. } => {
                     changed.push(place);
@@ -106,6 +103,11 @@ impl<'a> Fcx<'a> {
                 ExprKind::Block { stmts, .. } => changed.extend(self.body.stmts[stmts].iter().filter_map(|s| if let StmtKind::Let { init, mode: Mode::Mut, .. } = s.kind { Some(init) } else { None })),
                 _ => {}
             }
+        }
+        if !self.cx.trusts(self.owner)
+            && let Some(span) = exposed.or_else(|| self.body.locals.iter().find(|l| is_raw(l.ty)).map(|l| l.span))
+        {
+            self.diags.push(Diag::error("E0103", span, "raw pointers belong into a module that begins with `@trusted`").note("elsewhere use `view T`, a slice, a `Ref`, or an index into a collection"));
         }
         for e in changed {
             self.check_unsealed(e);
@@ -303,7 +305,7 @@ impl<'a> Fcx<'a> {
     fn check_given(&mut self) {
         for (v, span) in std::mem::take(&mut self.given) {
             let t = self.body.exprs[v].ty;
-            if t.has(flags::ERROR) || self.is_copy(t) {
+            if t.has(flags::ERROR) || self.is_copy(t) || self.is_a_part_of_an_unnamed_item(v) {
                 continue;
             }
             let src = self.cx.sm.text(span);

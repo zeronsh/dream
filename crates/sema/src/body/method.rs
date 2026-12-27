@@ -240,6 +240,7 @@ impl<'a> Fcx<'a> {
         let span = self.span_of(e);
         let t = self.see_through(t);
         let (c, to) = self.view_of(t)?;
+        self.shows_texts |= c == Coercion::StringToStr;
         Some(self.push(ExprKind::Coerce(c, e), to, span))
     }
     fn view_of(&self, t: Ty) -> Option<(Coercion, Ty)> {

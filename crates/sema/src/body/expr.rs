@@ -1199,6 +1199,7 @@ impl<'a> Fcx<'a> {
             }
             None => {
                 let element = self.push(ExprKind::Index(base, ix), el, span);
+                self.indexed.push(element);
                 match self.s.infer.shallow(el).kind() {
                     TyKind::MutRef(x) => self.push(ExprKind::Coerce(Coercion::Through, element), x, span),
                     _ => element,
@@ -1497,6 +1498,7 @@ impl<'a> Fcx<'a> {
         let ty = if owned && !scratch { Ty::adt(self.cx.lang.string, &[]) } else { Ty::STR };
         let e = self.push(ExprKind::Interp { parts, scratch }, ty, span);
         self.interps.push(e);
+        self.shows_texts = true;
         if scratch {
             let alloc = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
             self.open_text.push((e, self.services.contains(&alloc)));

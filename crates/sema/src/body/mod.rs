@@ -184,6 +184,8 @@ pub struct Fcx<'a> {
     spec: bool,
     spec_code: Vec<pure::SpecCode>,
     hoisted: Vec<order::Hoisted>,
+    indexed: Vec<ExprId>,
+    shows_texts: bool,
     borrows_tuple: bool,
     old_ok: bool,
     alternatives: Vec<(Symbol, LocalId)>,
@@ -309,6 +311,8 @@ fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, sel
         spec: false,
         spec_code: vec![],
         hoisted: vec![],
+        indexed: vec![],
+        shows_texts: false,
         borrows_tuple: false,
         old_ok: false,
         alternatives: vec![],
@@ -897,7 +901,10 @@ impl<'a> Fcx<'a> {
                     return self.push(ExprKind::Coerce(Coercion::ArrayToSlice, e), to, span);
                 }
             }
-            (TyKind::Adt(d, _), TyKind::Str) if d == string => return self.push(ExprKind::Coerce(Coercion::StringToStr, e), to, span),
+            (TyKind::Adt(d, _), TyKind::Str) if d == string => {
+                self.shows_texts = true;
+                return self.push(ExprKind::Coerce(Coercion::StringToStr, e), to, span);
+            }
             (TyKind::Str, TyKind::Adt(d, _)) if d == string && (read || target != to) => return self.push(ExprKind::Coerce(Coercion::StrToString, e), Ty::view(target), span),
             (TyKind::Slice(x) | TyKind::Array(x, _), TyKind::Adt(d, args)) if d == vec && (read || target != to) => {
                 if self.s.infer.unify(args[0], x) {

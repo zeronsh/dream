@@ -35,13 +35,24 @@ fn is_kept_text(x: &Expr) -> bool {
 impl Fcx<'_> {
     pub(super) fn own_texts_of_iterators(&mut self) {
         let makes_texts = |c: &Closure| c.ret.any(&mut |t| t == Ty::STR);
-        let is_ready = self.early.is_none() && !self.spec && self.body.exprs.iter().any(|x| is_kept_text(x) || self.shows_what_a_call_made(x)) && !self.diags.iter().any(|d| d.is_error());
-        let by_closures = self.body.closures.iter().any(makes_texts);
+        if !self.shows_texts || self.early.is_some() || self.spec {
+            return;
+        }
         let taken_apart = |x: &Expr| match x.kind {
             ExprKind::Match { scrut, mode, .. } | ExprKind::Is(scrut, mode, _) => mode != Mode::Mut && self.body.exprs[scrut].ty.any(&mut |t| t == Ty::STR),
             _ => false,
         };
-        if !is_ready || !by_closures && !self.body.exprs.iter().any(taken_apart) {
+        let by_closures = self.body.closures.iter().any(makes_texts);
+        let (mut is_made, mut is_asked) = (false, by_closures);
+        for x in self.body.exprs.iter() {
+            match x.kind {
+                ExprKind::Interp { .. } => is_made |= is_kept_text(x),
+                ExprKind::Coerce(Coercion::StringToStr, _) => is_made |= self.shows_what_a_call_made(x),
+                ExprKind::Match { .. } | ExprKind::Is(..) if !is_asked => is_asked = taken_apart(x),
+                _ => {}
+            }
+        }
+        if !is_made || !is_asked || self.diags.iter().any(|d| d.is_error()) {
             return;
         }
         let mut above = vec![ExprId::NONE; self.body.exprs.len()];

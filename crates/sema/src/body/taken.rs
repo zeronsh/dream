@@ -1,28 +1,23 @@
 use super::*;
-use dream_base::{BitSet, List};
+use dream_base::List;
 
 impl Fcx<'_> {
     pub fn take_items(&mut self) {
-        self.take_what_is_opened();
-        let mut items = BitSet::new(self.body.exprs.len());
-        let mut found = false;
-        for (e, x) in self.body.exprs.iter_enumerated() {
-            if matches!(x.kind, ExprKind::Index(..)) && !self.is_copy(x.ty) && self.item_of_what_nobody_named(e).is_some() {
-                items.insert(e.0 as usize);
-                found = true;
-            }
-        }
-        if !found {
+        let indexed = std::mem::take(&mut self.indexed);
+        let is_unnamed = |s: &Self, e: ExprId| s.body.exprs.get(e).is_some_and(|x| !s.is_copy(x.ty)) && s.is_out_of_what_nobody_named(e);
+        if !indexed.iter().any(|e| is_unnamed(self, *e)) {
             return;
         }
+        self.take_what_is_opened();
         let mut taken = vec![];
-        self.each_value(&mut |e| self.reach_items(e, &items, &mut taken));
+        self.each_value(&mut |e| self.reach_items(e, &mut taken));
         for e in taken {
-            if items.contains(e.0 as usize) {
-                items.remove(e.0 as usize);
-                self.take_item(e);
-            }
+            self.take_item(e);
         }
+    }
+    fn is_out_of_what_nobody_named(&self, e: ExprId) -> bool {
+        let ExprKind::Index(b, _) = self.body.exprs[e].kind else { return false };
+        self.item_of_what_nobody_named(e).is_some() || self.is_made_here(b)
     }
 
     fn take_what_is_opened(&mut self) {
@@ -71,7 +66,16 @@ impl Fcx<'_> {
         let ExprKind::Index(slice, at) = self.body.exprs[e].kind else { return None };
         let ExprKind::Coerce(Coercion::VecToSlice, list) = self.body.exprs[slice].kind else { return None };
         let is_a_list = matches!(self.body.exprs[list].ty.kind(), TyKind::Adt(d, _) if d == self.cx.lang.vec);
-        (is_a_list && self.body.exprs[at].ty == Ty::USIZE && self.is_made_here(list)).then_some((list, at))
+        (is_a_list && matches!(self.body.exprs[at].ty.kind(), TyKind::Int(t) if !t.signed() && t.bits() <= 64) && self.is_made_here(list)).then_some((list, at))
+    }
+    pub fn is_a_part_of_an_unnamed_item(&self, mut e: ExprId) -> bool {
+        while self.item_of_what_nobody_named(e).is_none() {
+            e = match self.body.exprs[e].kind {
+                ExprKind::Field(b, _) | ExprKind::Index(b, _) if self.is_made_here(b) => b,
+                _ => return false,
+            };
+        }
+        true
     }
     fn is_made_here(&self, mut e: ExprId) -> bool {
         loop {
@@ -140,14 +144,13 @@ impl Fcx<'_> {
             }
         }
     }
-    fn reach_items(&self, mut e: ExprId, items: &BitSet, taken: &mut Vec<ExprId>) {
+    fn reach_items(&self, mut e: ExprId, taken: &mut Vec<ExprId>) {
         while let Some(x) = self.body.exprs.get(e)
             && !self.is_copy(x.ty)
         {
             e = match x.kind {
-                ExprKind::Index(..) if items.contains(e.0 as usize) => {
+                ExprKind::Index(..) if let Some((list, _)) = self.item_of_what_nobody_named(e) => {
                     taken.push(e);
-                    let Some((list, _)) = self.item_of_what_nobody_named(e) else { return };
                     list
                 }
                 ExprKind::Field(b, _) | ExprKind::Index(b, _) if matches!(self.body.exprs[b].ty.kind(), TyKind::Adt(..) | TyKind::Tuple(_) | TyKind::Array(..)) => b,
@@ -164,6 +167,8 @@ impl Fcx<'_> {
         let Some(target) = self.inherent(all, Symbol::intern("swap_remove")) else { return };
         let args = self.final_tys(intern_tys(&target.inst));
         let (whole, of_the_list) = self.kept_as(list, true);
+        let is_a_size = self.body.exprs[at].ty == Ty::USIZE;
+        let at = if is_a_size { at } else { self.push(ExprKind::Cast(at), Ty::USIZE, self.body.exprs[at].span) };
         let (index, of_the_index) = self.kept_as(at, false);
         let named = self.push(ExprKind::Local(whole), all, span);
         let slice = self.push(ExprKind::Coerce(Coercion::VecToSlice, named), Ty::new(TyKind::Slice(ty)), span);
