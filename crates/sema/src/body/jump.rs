@@ -173,13 +173,16 @@ impl Fcx<'_> {
             return Some(self.error(span));
         }
         let stated = Origin::in_types(&sig.from);
-        let made = Ty::func_like(FnKind::Address, &ps, sig.ret.subst(&inst), &[], &fails, if wanted.from.is_empty() { &[] } else { &stated }, wanted.like);
+        let told = if wanted.from.is_empty() || Origin::covers(wanted.from, &stated, ps.len()) { wanted.from } else { &stated[..] };
+        let made = Ty::func_like(FnKind::Address, &ps, sig.ret.subst(&inst), &[], &fails, told, wanted.like);
         if !self.s.infer.unify(want, made) {
             self.mismatch(span, want, made);
             return Some(self.error(span));
         }
         if wanted.from.is_empty() && sig.from.iter().any(|o| !o.is_given_back()) {
-            self.diags.push(Diag::error("E0308", span, format!("the `from` of `{name}` is missing in the type of the address")).note("it stores views in what it is given, and callers only know what the type says: write the same `from` there").label(def_span(self.cx, d), "defined here"));
+            let whole = Ty::func_like(FnKind::Address, &ps, sig.ret.subst(&inst), &[], &fails, &stated, wanted.like);
+            let whole = self.cx.p.ty_str(self.zonk(whole));
+            self.diags.push(Diag::error("E0308", span, format!("the `from` of `{name}` is missing in the type of the address")).note(format!("it stores views in what it is given, and callers only know what the type says: write it as `{whole}`")).label(def_span(self.cx, d), "defined here"));
         }
         Some(self.push(ExprKind::FnItem(d, intern_tys(&inst)), want, span))
     }

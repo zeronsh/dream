@@ -1,0 +1,54 @@
+use std.refs.Ref
+
+struct Rule {
+    name: str,
+    run: static fn(Ref<str>, str),
+}
+
+struct Told {
+    name: str,
+    run: static fn(c: Ref<str> from x, x: str, y: str),
+}
+
+fn keep(c: Ref<str> from x, x: str) {
+    c.set(x)
+}
+
+fn only(c: Ref<str>, x: str) {
+    c.set(if x.len > 1 { "many" } else { "one" })
+}
+
+fn other(c: Ref<str> from y, x: str, y: str) {
+    c.set(y)
+}
+
+fn either(c: Ref<str> from (x, y), x: str, y: str) {
+    c.set(if x.len > 1 { x } else { y })
+}
+
+fn hands_back(c: Ref<str>, x: str, y: str) -> str from y {
+    y
+}
+
+fn unsaid(a: str, b: str) -> str {
+    b
+}
+
+fn second(a: str, b: str) -> str from b {
+    b
+}
+
+fn fills(c: Ref<str> from x, x: str) -> str from x {
+    c.set(x)
+    x
+}
+
+fn main() {
+    let rules = [Rule { name: "keep", run: keep }, Rule { name: "only", run: only }]
+    let told = [Told { name: "other", run: other }, Told { name: "either", run: either }]
+    let a: static fn(c: Ref<str>, x: str, y: str) -> str from x = hands_back
+    let b: static fn(a: str, b: str) -> str from a = unsaid
+    let c: static fn(a: str, b: str) -> str from a = second
+    let d: static fn(c: Ref<str>, x: str) -> str from x = fills
+    let e: static fn(c: Ref<str> from x, x: str) -> str from c = fills
+}

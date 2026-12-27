@@ -88,6 +88,12 @@ impl Origin {
     pub fn is_given_back(self) -> bool {
         self.into >= Origin::ERROR
     }
+    pub fn covers(told: &[Origin], done: &[Origin], params: usize) -> bool {
+        let all = (1u32 << params.min(Origin::MOST)) - 1;
+        let result = Origin::of(done, Origin::RESULT).unwrap_or(all);
+        let is_told = |into: u32, from: u32| Origin::of(told, into).map_or(into == Origin::RESULT, |t| from & !t == 0);
+        is_told(Origin::RESULT, result) && done.iter().all(|o| is_told(o.into, o.from))
+    }
     pub fn of(from: &[Origin], into: u32) -> Option<u32> {
         from.iter().find(|c| c.into == into).map(|c| c.from)
     }

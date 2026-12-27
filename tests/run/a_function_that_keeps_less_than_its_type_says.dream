@@ -1,0 +1,53 @@
+use std.alloc.Heap
+use std.refs.Ref
+
+struct Rule {
+    name: str,
+    run: static fn(c: Ref<str> from x, x: str),
+}
+
+fn keeps(c: Ref<str> from x, x: str) {
+    c.set(x)
+}
+
+fn counts(c: Ref<str>, x: str) {
+    c.set(if x.len > 3 { "long" } else { "short" })
+}
+
+fn leaves(c: Ref<str>, x: str) {}
+
+fn first(a: str, b: str) -> str from a {
+    a
+}
+
+fn longer(a: str, b: str) -> str from (a, b) {
+    if a.len > b.len { a } else { b }
+}
+
+fn any_of(a: str, b: str) -> str {
+    b
+}
+
+@noinline
+fn pick(f: static fn(a: str, b: str) -> str from (a, b), a: str, b: str) -> str from (a, b) {
+    f(a, b)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let rules = [
+        Rule { name: "keeps", run: keeps },
+        Rule { name: "counts", run: counts },
+        Rule { name: "leaves", run: leaves },
+    ]
+    for word in ["ab", "abcdef"] {
+        let c = Ref.new("nothing")
+        for r in rules {
+            (r.run)(c, word)
+            Out.println("{r.name} {c.get()}")
+        }
+    }
+    Out.println("{pick(first, "one", "three")} {pick(longer, "one", "three")} {pick(any_of, "one", "two")}")
+}
