@@ -175,7 +175,9 @@ fn judge(f: &mut Function, l: Loop) {
 
     let to = f.ty(f.insts[casts[0]].first);
     let least = f.add_param(b, to);
+    let end = std::mem::replace(&mut f.blocks[before].term, Term::None);
     let zero = Builder::at(f, before).vconst(to, &vec![0; to.bytes() as usize]);
+    f.blocks[before].term = end;
     hand_over(f, before, b, zero);
     let next = convert(f, b, &casts, least);
     hand_over(f, b, b, next);
