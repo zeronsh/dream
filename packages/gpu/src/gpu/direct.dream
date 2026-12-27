@@ -413,16 +413,17 @@ struct Target {
     clear_depth: f64? = None
 }
 
+@ordered
 struct Slot {
+    chunks: Vec<Chunk> = []
     allocator: usize = 0
     list: usize = 0
     uploads: usize = 0
-    chunks: Vec<Chunk> = []
     used: usize = 0
+    turned: Vec<Turned> = []
     views: usize = 0
     view_room: u32 = 0
     view_count: u32 = 0
-    turned: Vec<Turned> = []
     serial: u64 = 0
     sent: u64 = 0
     is_open: bool = false
@@ -681,8 +682,7 @@ fn open_at(core: usize) -> bool
         number += 1
     }
     let device = look(c).device
-    let near = lanes_near(look(c).adapter, device)
-    keeps_near(near[0], near[1])
+    note_lanes(c)
     let wish = QueueWish {}
     var queue = 0usize
     let id = dx.COMMAND_QUEUE
@@ -744,6 +744,14 @@ foreign struct LanesOfCard {
     long: i32 = 0
 }
 
+@only_with(can_run_near)
+fn note_lanes(c: usize)
+    needs Foreign
+{
+    let near = lanes_near(look(c).adapter, look(c).device)
+    keeps_near(near[0], near[1])
+}
+
 fn lanes_near(adapter: usize, device: usize) -> [u32; 2]
     needs Foreign
 {
@@ -768,6 +776,16 @@ fn follows(group: Group<256>, answers: Scatter<u32>) {
 }
 
 @only_with(can_run_near)
+fn run_apart<G>(mut work: Work, what: Run<G>, mut is_done: bool)
+    needs Foreign
+{
+    if !what.shader.keeps_together() { return }
+    learn_lanes(work.commands.gpu)
+    if !(look(work.commands.gpu.core).lanes is Mixed) { return }
+    what.kept_apart(|shader, given| work.run_as(shader, given, what))
+    is_done = true
+}
+
 fn learn_lanes(gpu: Gpu)
     needs Foreign
 {
@@ -3162,13 +3180,9 @@ impl Work {
         needs Foreign
     {
         if what.count == 0 { return }
-        if what.shader.keeps_together() {
-            learn_lanes(self.commands.gpu)
-            if look(self.commands.gpu.core).lanes is Mixed {
-                return what.kept_apart(|shader, given| self.run_as(shader, given, what))
-            }
-        }
-        self.run_as(what.shader, what.given, what)
+        var is_done = false
+        run_apart(mut self, what, mut is_done)
+        if !is_done { self.run_as(what.shader, what.given, what) }
     }
     fn run_as<G>(mut self, shader: Shader, values: G, what: Run<G>)
         needs Foreign
