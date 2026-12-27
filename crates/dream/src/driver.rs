@@ -549,7 +549,8 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     image::begin();
     let given = o;
     let names = ManuallyDrop::new(library.names);
-    let mut loader = project.loader(library.loaded, o.access(), &texts)?;
+    let access = if refresh.is_some() { Access::Look } else { o.access() };
+    let mut loader = project.loader(library.loaded, access, &texts)?;
     loader.whole_packages = o.of_packages;
     let may_leave_out = !everything && project.merged().is_none() && builds_only_what_is_reached(o, &files, &output);
     loader.partly = if !may_leave_out { Partly::Never } else if only_reached { Partly::Always } else { Partly::WhereItPays };

@@ -945,7 +945,7 @@ fn an_edit_reaches_a_macro_that_looks_behind_the_types_of_a_field() {
             save(&dir, sources);
             let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
             assert!(reused == clean && clean.code == Some(0), "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
-            if how[0] == "build" {
+            if how[0] == "build" && (!how.contains(&"--target=x86_64-linux") || cfg!(all(target_os = "linux", target_arch = "x86_64"))) {
                 let said = String::from_utf8(Command::new(dir.join("program")).output().unwrap().stdout).unwrap();
                 assert!(said.contains(wanted) && said.ends_with("\ntrue\n"), "{how:?}, step {i}: {said}");
             }

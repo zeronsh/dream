@@ -374,7 +374,7 @@ impl Package {
     pub fn shown(&self, source: &Path, path: &str) -> PathBuf {
         let Ok(at) = self.place(source, path) else { return path.into() };
         let within = self.root.as_deref().and_then(|root| at.strip_prefix(root).ok()).unwrap_or(&at);
-        if self.kept.is_some() { within.into() } else { self.folder.join(within) }
+        if self.kept.is_some() { within.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("/").into() } else { self.folder.join(within) }
     }
     pub fn list(&self, source: &Path, path: &str) -> Result<Arc<[String]>, String> {
         match self.look(source, path, true)? {

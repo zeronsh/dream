@@ -906,6 +906,29 @@ fn what_is_accepted_and_listed_holds_from_the_very_next_build() {
 }
 
 #[test]
+fn what_renews_the_kept_state_beside_writes_no_lock() {
+    let p = Place::new("beside");
+    p.package("one", "1.0.0", "", &[("one", "pub fn f() -> i64 { 1 }\n")]);
+    p.write("app/src/main.dream", "fn main() {}\n");
+    p.succeeds("app", &["add", "../one"]);
+    p.succeeds("app", &["check"]);
+    let (listed, lock) = (p.read("app/dream.toml"), p.read("app/dream.lock"));
+    for (toml, before) in [(&listed[..], None), ("", Some(&lock[..]))] {
+        p.write("app/dream.toml", toml);
+        match before {
+            Some(text) => p.write("app/dream.lock", text),
+            None => std::fs::remove_file(p.folder.join("app/dream.lock")).unwrap(),
+        }
+        let state = p.folder.join("state");
+        let _ = std::fs::remove_file(&state);
+        let beside = Command::new(env!("CARGO_BIN_EXE_dream")).arg("check").current_dir(p.folder.join("app")).env("DREAM_REFRESH", "success").stdin(std::fs::File::create_new(&state).unwrap()).output().unwrap();
+        assert!(beside.status.success(), "{}", said(&beside));
+        let after = std::fs::read_to_string(p.folder.join("app/dream.lock")).ok();
+        assert_eq!(after.as_deref(), before, "the process beside a build ends whenever it likes, so what it writes comes after what was done since");
+    }
+}
+
+#[test]
 fn a_commit_is_asked_of_a_repository_only() {
     let p = Place::new("commit_of_no_repository");
     p.package("json", "1.0.0", "", &[("json", "pub fn one() -> i64 { 1 }\n")]);
