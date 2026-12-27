@@ -249,6 +249,27 @@ impl FrameRules {
         uleb(&mut self.body, expression.len() as u64);
         self.body.extend(expression);
     }
+    fn follow(&mut self, entered: Frame, body: Frame, places: &[(u32, Frame)], return_address: u8) {
+        let returns = places.iter().rposition(|p| p.1 == body).unwrap_or(0);
+        let (mut last, mut is_remembered) = (entered, false);
+        for (k, &(at, now)) in places.iter().enumerate() {
+            if now == last {
+                continue;
+            }
+            self.advance(at);
+            if is_remembered && now == body {
+                self.body.push(CFA_RESTORE_STATE);
+                is_remembered = false;
+            } else {
+                if last == body && k < returns && !body.saved.is_empty() {
+                    self.body.push(CFA_REMEMBER_STATE);
+                    is_remembered = true;
+                }
+                self.turn(&last, &now, return_address);
+            }
+            last = now;
+        }
+    }
     fn turn(&mut self, from: &Frame, to: &Frame, return_address: u8) {
         if to.is_unknown != from.is_unknown {
             self.body.extend(if to.is_unknown { [CFA_UNDEFINED, return_address] } else { [CFA_RESTORE_EXTENDED, return_address] });
@@ -331,7 +352,7 @@ fn frame_entry_a64(c: &Code) -> Vec<u8> {
     places.dedup();
     let mut rules = FrameRules::new(c);
     rules.loses(KEPT_ON_ARM.filter(|r| c.clobbers >> r & 1 != 0 && saved.iter().all(|s| s.0 != *r)));
-    let mut last = bare;
+    let mut frames = Vec::with_capacity(places.len());
     let (mut unframed, mut heights, mut height) = (c.unframed.iter().peekable(), c.heights.iter().peekable(), Height::BODY);
     for at in places.into_iter().filter(|p| *p < c.bytes.len() as u32) {
         while let Some(h) = heights.next_if(|h| h.0 <= at) {
@@ -354,12 +375,9 @@ fn frame_entry_a64(c: &Code) -> Vec<u8> {
                 Frame { depth, saved: kept, ..bare }
             }
         };
-        if now != last {
-            rules.advance(at);
-            rules.turn(&last, &now, DWARF_X30);
-            last = now;
-        }
+        frames.push((at, now));
     }
+    rules.follow(bare, body, &frames, DWARF_X30);
     rules.body
 }
 
@@ -466,7 +484,7 @@ fn frame_entry(c: &Code) -> Vec<u8> {
     places.dedup();
     let mut rules = FrameRules::new(c);
     rules.loses(KEPT_ON_X64.iter().filter(|r| c.clobbers >> **r & 1 != 0).map(|r| DWARF_REGISTER[*r as usize]).filter(|r| saved.iter().all(|s| s.0 != *r)));
-    let mut last = of_caller;
+    let mut frames = Vec::with_capacity(places.len());
     let (mut unframed, mut heights, mut height) = (c.unframed.iter().peekable(), c.heights.iter().peekable(), Height::BODY);
     for at in places.into_iter().filter(|p| *p < c.bytes.len() as u32) {
         while let Some(h) = heights.next_if(|h| h.0 <= at) {
@@ -486,12 +504,9 @@ fn frame_entry(c: &Code) -> Vec<u8> {
                 None => around,
             },
         };
-        if now != last {
-            rules.advance(at);
-            rules.turn(&last, &now, DWARF_RETURN_ADDRESS);
-            last = now;
-        }
+        frames.push((at, now));
     }
+    rules.follow(of_caller, body, &frames, DWARF_RETURN_ADDRESS);
     rules.body
 }
 
@@ -542,7 +557,7 @@ mod tests {
         assert_eq!(rules(&[&push_rbx, &reserve_16, &[0x90; 9]], 24, 0, &[]), started);
         assert_eq!(rules(&[&[0x90; 9]], 0, 0, &[(0, 9)]), []);
         let late = rules(&[&[0x90; 3], &push_rbx, &reserve_16, &[0x90; 9], &[0x90; 200]], 24, 3, &[(0, 3), (17, 117)]);
-        let after = [0x49, CFA_DEF_CFA_OFFSET, 8, CFA_RESTORE | 3, CFA_ADVANCE_LOC1, 100, CFA_DEF_CFA_OFFSET, 32, CFA_OFFSET | 3, 2];
+        let after = [0x49, CFA_REMEMBER_STATE, CFA_DEF_CFA_OFFSET, 8, CFA_RESTORE | 3, CFA_ADVANCE_LOC1, 100, CFA_RESTORE_STATE];
         assert_eq!(late, [&[0x44][..], &started[1..], &after].concat());
     }
 
@@ -557,11 +572,10 @@ mod tests {
         let record = [CFA_OFFSET | 29, 2, CFA_OFFSET | 30, 1];
         let started = [&[0x48, CFA_DEF_CFA_OFFSET, 16][..], &record, &[0x44, CFA_DEF_CFA_REGISTER, DWARF_X29]].concat();
         let pair = [CFA_OFFSET | 19, 3, CFA_OFFSET | 20, 4];
-        let gone = [CFA_DEF_CFA, DWARF_SP, 0, CFA_RESTORE | 29, CFA_RESTORE | 30, CFA_RESTORE | 19, CFA_RESTORE | 20];
-        let back = [&[CFA_DEF_CFA, DWARF_X29, 16][..], &record, &pair].concat();
+        let gone = [CFA_REMEMBER_STATE, CFA_DEF_CFA, DWARF_SP, 0, CFA_RESTORE | 29, CFA_RESTORE | 30, CFA_RESTORE | 19, CFA_RESTORE | 20];
         assert_eq!(rules(&[(0, 4)], &[]), [&started[..], &pair].concat());
-        assert_eq!(rules(&[(0, 4), (16, 24)], &[]), [&started[..], &pair, &[0x44], &gone, &[0x48], &back].concat());
-        assert_eq!(rules(&[(0, 4)], &[(20, Height::from_caller(0)), (24, Height::BODY)]), [&started[..], &pair, &[0x48], &gone, &[0x44], &back].concat());
+        assert_eq!(rules(&[(0, 4), (16, 24)], &[]), [&started[..], &pair, &[0x44], &gone, &[0x48, CFA_RESTORE_STATE]].concat());
+        assert_eq!(rules(&[(0, 4)], &[(20, Height::from_caller(0)), (24, Height::BODY)]), [&started[..], &pair, &[0x48], &gone, &[0x44, CFA_RESTORE_STATE]].concat());
     }
 
     #[test]
@@ -597,9 +611,9 @@ mod tests {
         let heights = vec![(8, Height::below(8)), (10, Height::BODY), (12, Height::from_caller(16)), (13, Height::from_caller(8)), (14, Height::BODY), (16, Height::UNKNOWN), (18, Height::BODY)];
         let c = Code { bytes, heights, clobbers: 1 << 12 | 1 << 3 | 1, ..Default::default() };
         let started = [CFA_UNDEFINED, 12, 0x41, CFA_DEF_CFA_OFFSET, 16, CFA_OFFSET | 3, 2, 0x44, CFA_DEF_CFA_OFFSET, 32];
-        let pushed = [0x43, CFA_DEF_CFA_OFFSET, 40, 0x42, CFA_DEF_CFA_OFFSET, 32];
-        let left = [0x42, CFA_DEF_CFA_OFFSET, 16, 0x41, CFA_DEF_CFA_OFFSET, 8, CFA_RESTORE | 3, 0x41, CFA_DEF_CFA_OFFSET, 32, CFA_OFFSET | 3, 2];
-        let switched = [0x42, CFA_UNDEFINED, DWARF_RETURN_ADDRESS, 0x42, CFA_RESTORE_EXTENDED, DWARF_RETURN_ADDRESS];
+        let pushed = [0x43, CFA_REMEMBER_STATE, CFA_DEF_CFA_OFFSET, 40, 0x42, CFA_RESTORE_STATE];
+        let left = [0x42, CFA_REMEMBER_STATE, CFA_DEF_CFA_OFFSET, 16, 0x41, CFA_DEF_CFA_OFFSET, 8, CFA_RESTORE | 3, 0x41, CFA_RESTORE_STATE];
+        let switched = [0x42, CFA_REMEMBER_STATE, CFA_UNDEFINED, DWARF_RETURN_ADDRESS, 0x42, CFA_RESTORE_STATE];
         assert_eq!(frame_entry(&c)[20..], [&started[..], &pushed, &left, &switched].concat());
     }
 }

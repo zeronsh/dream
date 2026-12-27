@@ -59,7 +59,7 @@ fn number(b: &[u8], at: usize, size: usize) -> u64 {
 }
 
 fn rows(program: &mut Bytes, first: Row, start: u64) -> BTreeMap<u64, Row> {
-    let (mut now, mut at, mut out) = (first, start, BTreeMap::new());
+    let (mut now, mut at, mut out, mut remembered) = (first, start, BTreeMap::new(), vec![]);
     while !program.0.is_empty() {
         out.insert(at, now.clone());
         let op = program.byte();
@@ -75,6 +75,8 @@ fn rows(program: &mut Bytes, first: Row, start: u64) -> BTreeMap<u64, Row> {
                 r => drop(now.saved.remove(&r)),
             },
             (_, 7) => now.ends |= program.number(false) as u64 == RETURN_ADDRESS,
+            (_, 10) => remembered.push(now.clone()),
+            (_, 11) => now = remembered.pop().unwrap(),
             (_, 12) => (now.base, now.depth, now.own_stack) = (program.number(false) as u64, program.number(false), false),
             (_, 13) => now.base = program.number(false) as u64,
             (_, 14) => now.depth = program.number(false),
@@ -94,6 +96,7 @@ fn rows(program: &mut Bytes, first: Row, start: u64) -> BTreeMap<u64, Row> {
             (_, op) => panic!("a rule of kind {op}"),
         }
     }
+    assert!(remembered.is_empty());
     out.insert(at, now);
     out
 }
