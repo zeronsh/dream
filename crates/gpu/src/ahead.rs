@@ -1,3 +1,4 @@
+use crate::top::holds_at_first;
 use dream_base::{FxHashMap, Span};
 use dream_ir::cfg::LoopId;
 use dream_ir::{BinOp, Block, CastOp, Cc, CkOp, Def, Function, Hint, Inst, InstId, Param, Target, Term, Type, Value};
@@ -15,6 +16,7 @@ const MOST_COPIED: usize = 400;
 const MOST_ASKED: usize = 24;
 const MOST_ASKED_FOR_ALL: usize = 80;
 const MOST_LOOKS: usize = 3000;
+const MOST_BETWEEN: u32 = 8;
 
 type Needs = Vec<(Value, bool)>;
 
@@ -546,7 +548,11 @@ impl Ahead<'_> {
             self.need(if signed { Cc::Slt } else { Cc::Ult }, start.hi, end.lo, &mut needs)?;
         }
         let most = if signed { BinOp::SMax } else { BinOp::UMax };
-        let last = if matches!(cc, Cc::Ule | Cc::Sle) {
+        let is_begun = asks_next && by.hi == one && x == next && matches!(cc, Cc::Ult | Cc::Slt) && holds_at_first(self.e.f, &self.n.cfg, shape.pre, cc, init, limit);
+        let is_one = |r: &Range| r.lo == r.hi;
+        let last = if is_begun {
+            self.bin(BinOp::Sub, end.hi, one)
+        } else if matches!(cc, Cc::Ule | Cc::Sle) {
             end.hi
         } else {
             let least = self.int(if signed { i32::MIN as i64 + 1 } else { 1 });
@@ -555,8 +561,8 @@ impl Ahead<'_> {
         };
         let ck = if signed { CkOp::SAdd } else { CkOp::UAdd };
         let last = if asks_next { last } else { self.exact(ck, last, by.hi, &mut needs)? };
-        let hi = self.bin(most, start.hi, last);
-        let never_wraps = own == Some(signed) || by.hi == one && cc != Cc::Ule && cc != Cc::Sle && asks_next && self.known(start.hi).is_some_and(|k| if signed { k != i32::MAX as i64 } else { k as u32 != u32::MAX });
+        let hi = if is_begun && is_one(&start) && is_one(&end) { last } else { self.bin(most, start.hi, last) };
+        let never_wraps = is_begun || own == Some(signed) || by.hi == one && cc != Cc::Ule && cc != Cc::Sle && asks_next && self.known(start.hi).is_some_and(|k| if signed { k != i32::MAX as i64 } else { k as u32 != u32::MAX });
         if !never_wraps {
             self.exact(ck, hi, by.hi, &mut needs)?;
         }
@@ -651,9 +657,45 @@ fn marked(f: &Function, blocks: &[Block]) -> Vec<bool> {
     all
 }
 
-fn plan(f: &mut Function, n: &Nest, l: LoopId) -> Option<Plan> {
+fn depends_on(f: &Function, v: Value, on: &[Value], depth: u32) -> bool {
+    if on.contains(&v) {
+        return true;
+    }
+    let mut any = false;
+    if depth > 0 && let Some(op @ (Inst::Bin(..) | Inst::Un(..) | Inst::Cast(..) | Inst::Cmp(..) | Inst::Select(..) | Inst::Ck(..) | Inst::Ovf(..))) = f.def_inst(v) {
+        f.operands(&op, |x| any = any || depends_on(f, x, on, depth - 1));
+    }
+    any
+}
+
+fn is_kept_from_the_ends(f: &Function, n: &Nest, header: Block, b: Block) -> bool {
+    let counts: Vec<Value> = f.blocks[header].params.iter().copied().filter(|p| f.ty(*p) == Type::I32).collect();
+    let on_counts = |v: Value| depends_on(f, v, &counts, MOST_BETWEEN);
+    let mut at = b;
+    while at != header {
+        let before = n.cfg.idom[at];
+        if let Term::Br { cond, .. } = f.blocks[before].term
+            && on_counts(cond)
+        {
+            let mut open = vec![cond];
+            while let Some(c) = open.pop() {
+                match f.def_inst(c) {
+                    Some(Inst::Bin(BinOp::And | BinOp::Or | BinOp::Xor, x, y)) if f.ty(c) == Type::B1 => open.extend([x, y]),
+                    Some(Inst::Cmp(Cc::Eq | Cc::Ne, x, y)) if f.as_iconst(x).is_none() && f.as_iconst(y).is_none() => {}
+                    Some(Inst::Fcmp(..) | Inst::Iconst(..)) => {}
+                    _ if !on_counts(c) => {}
+                    _ => return true,
+                }
+            }
+        }
+        at = before;
+    }
+    false
+}
+
+fn plan(f: &mut Function, n: &Nest, l: LoopId, asks_perhaps: bool) -> Option<Plan> {
     let blocks = &n.loops.loops[l].blocks;
-    n.shape[l].as_ref()?;
+    let shape = n.shape[l].as_ref()?;
     let size: usize = blocks.iter().map(|b| f.blocks[*b].insts.len()).sum();
     if size > MOST_COPIED {
         return None;
@@ -668,6 +710,7 @@ fn plan(f: &mut Function, n: &Nest, l: LoopId) -> Option<Plan> {
             at = n.loops.loops[at].parent;
         }
         let own = f.blocks[b].insts.iter().copied().filter(|i| is_asked(&f.insts[*i].op));
+        is_sure |= asks_perhaps && !f.blocks[b].cold && !is_kept_from_the_ends(f, n, shape.header, b);
         if is_sure { surely.extend(own) } else { perhaps.extend(own) }
     }
     let inside = marked(f, blocks);
@@ -691,7 +734,7 @@ fn plan(f: &mut Function, n: &Nest, l: LoopId) -> Option<Plan> {
 }
 
 fn chosen(f: &mut Function, n: &Nest, l: LoopId) -> Vec<(LoopId, Plan)> {
-    let own = plan(f, n, l);
+    let own = plan(f, n, l, false);
     let children: Vec<LoopId> = n.loops.loops.ids().filter(|c| n.loops.loops[*c].parent == l).collect();
     let inner: Vec<(LoopId, Plan)> = children.into_iter().flat_map(|c| chosen(f, n, c)).collect();
     match own {
@@ -890,18 +933,30 @@ pub fn ask_before_loops(f: &mut Function) {
     let n = k.take(f);
     let tops: Vec<LoopId> = n.loops.loops.ids().filter(|l| n.loops.loops[*l].parent.is_none()).collect();
     for l in tops {
-        for (l, p) in chosen(f, &n, l) {
-            let shape = n.shape[l].as_ref().unwrap();
-            if f.blocks[shape.pre].cold || f.blocks[shape.header].cold {
-                continue;
-            }
-            let pre = shape.pre;
-            f.blocks[pre].insts.extend(p.emitted);
-            if !p.needs.is_empty() {
-                let fits = holds_all(f, pre, &p.needs);
-                in_two_versions(f, &n, l, fits);
-            }
-            free_of(f, &p.gone);
+        let found = chosen(f, &n, l);
+        ask(f, &n, found);
+    }
+    let mut k = Known::default();
+    let n = k.take(f);
+    let innermost: Vec<LoopId> = n.shape.iter_enumerated().filter(|(_, s)| s.as_ref().is_some_and(|s| s.innermost)).map(|(l, _)| l).collect();
+    for l in innermost {
+        let found = plan(f, &n, l, true).map(|p| (l, p));
+        ask(f, &n, found);
+    }
+}
+
+fn ask(f: &mut Function, n: &Nest, found: impl IntoIterator<Item = (LoopId, Plan)>) {
+    for (l, p) in found {
+        let shape = n.shape[l].as_ref().unwrap();
+        if f.blocks[shape.pre].cold || f.blocks[shape.header].cold {
+            continue;
         }
+        let pre = shape.pre;
+        f.blocks[pre].insts.extend(p.emitted);
+        if !p.needs.is_empty() {
+            let fits = holds_all(f, pre, &p.needs);
+            in_two_versions(f, n, l, fits);
+        }
+        free_of(f, &p.gone);
     }
 }

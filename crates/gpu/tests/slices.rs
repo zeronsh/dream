@@ -1062,3 +1062,130 @@ b11(v60: i32):
     stays_inside(k);
     assert_eq!(sums, 4);
 }
+
+fn passes_over(order: &str, step: i32, off: i32, asks: [&str; 2], pairs: &[i32; 16], lens: [u32; 2]) -> Kernel {
+    let text = format!("func @shader(v0: i32, v1: ptr noalias nonnull, v2: ptr noalias nonnull align 4, v3: ptr noalias nonnull align 4, v80: ptr noalias nonnull align 4) {{
+b0:
+  v4 = load.i32 v1 + 0 align 4
+  v5 = cmp.ult v0, v4
+  br v5, b1, b9
+b1:
+  v6 = zext.i64 v0
+  v7 = addr v2 + v6 * 4 + 0
+  v10 = load.i32 v1 + 16 align 4
+  v11 = load.i32 v1 + 20 align 4
+  v12 = zext.i64 v10
+  v13 = zext.i64 v11
+  v14 = iconst.i32 7
+  v15 = and v0, v14
+  v16 = zext.i64 v15
+  v17 = addr v3 + v16 * 8 + 0
+  v18 = load.i32 v17 + 0 align 4
+  v19 = load.i32 v17 + 4 align 4
+  v20 = iconst.i32 0
+  v21 = iconst.i32 1
+  v22 = iconst.i32 {step}
+  v23 = iconst.i32 {off}
+  v24 = iconst.i32 3
+  v25 = lshr v0, v24
+  jump b2(v18, v20)
+b2(v40: i32, v41: i32):
+  v42 = cmp.{order} v40, v19
+  br v42, b3, b8
+b3:
+  v43 = {}
+  br v43, b4, b7(v41)
+b4:
+  v44 = add v40, v23
+  v45 = zext.i64 v44
+  v46 = cmp.ult v45, v12
+  check.bounds v46
+  v47 = addr v80 + v45 * 4 + 0
+  v48 = load.i32 v47 + 0 align 4
+  v49 = add v41, v48
+  v50 = {}
+  br v50, b5, b7(v49)
+b5:
+  v51 = zext.i64 v40
+  v52 = cmp.ult v51, v13
+  check.bounds v52
+  v53 = addr v80 + v51 * 4 + 0
+  v54 = load.i32 v53 + 0 align 4
+  v55 = mul v49, v54
+  jump b7(v55)
+b7(v56: i32):
+  v57 = add v40, v22
+  jump b2(v57, v56)
+b8:
+  store v41, v7 + 0 align 4
+  jump b9
+b9:
+  ret
+}}
+", asks[0], asks[1]);
+    let pairs: Vec<u8> = pairs.iter().flat_map(|k| k.to_le_bytes()).collect();
+    let all: Vec<u8> = (0..16u32).flat_map(|k| (k * 3 + 1).to_le_bytes()).collect();
+    kernel(&text, 32, 8, &[(Use::Own, 4, &[0; 128]), (Use::Read, 4, &pairs), (Use::Read, 4, &all)], &lens)
+}
+
+fn checks_in_the_warm_loop(k: &Kernel) -> (usize, usize) {
+    let w = whole(k).unwrap();
+    let (s, _) = w.given(&k.given).unwrap();
+    let f = s.ready.module.bodies[dream_ir::FuncId(0)].as_ref().unwrap();
+    let cfg = dream_ir::cfg::Cfg::compute(f);
+    let loops = dream_ir::cfg::Loops::compute(f, &cfg);
+    let leaves = |l: &dream_ir::cfg::Loop| {
+        let mut all = 0;
+        l.blocks.iter().for_each(|b| f.successors(*b, |t| all += !l.blocks.contains(&t.block) as usize));
+        all
+    };
+    (loops.loops.iter().count(), loops.loops.iter().map(leaves).min().unwrap())
+}
+
+#[test]
+fn a_loop_that_passes_over_some_asks_for_the_rest_before_it() {
+    let pairs = [0, 4, 4, 9, 9, 9, 9, 16, 3, 5, 0, 16, 15, 16, 16, 16];
+    let of = |first: &str| passes_over("ult", 1, 0, [first, "cmp.slt v48, v24"], &pairs, [16, 16]);
+    assert_eq!(checks_in_the_warm_loop(&of("cmp.ne v40, v25")), (2, 1));
+    assert_eq!(checks_in_the_warm_loop(&of("cmp.ult v40, v24")).0, 1, "what is asked of the count itself keeps a place inside");
+    assert_eq!(checks_in_the_warm_loop(&of("cmp.ne v40, v20")).0, 1);
+}
+
+#[test]
+fn random_loops_that_pass_over_some_end_as_the_reference_says() {
+    let (first, count) = (setting("OWN_FIRST", 0), setting("OWN_COUNT", 1500));
+    let next_seed = AtomicU64::new(first);
+    let ran = AtomicU64::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..setting("FUZZ_THREADS", std::thread::available_parallelism().map_or(4, |n| n.get() as u64)) {
+            s.spawn(|| {
+                loop {
+                    let seed = next_seed.fetch_add(1, Relaxed);
+                    if seed >= first + count {
+                        return;
+                    }
+                    let mut r = Rng::new(seed ^ 0x10ad_0e5f);
+                    let mut pairs = [0i32; 16];
+                    for p in pairs.chunks_mut(2) {
+                        let start = r.pick(&[0, 0, 0, 1, 2, 5, 9, 12, 14, 15, 16, -1, -2, -5, i32::MAX - 3, i32::MAX, i32::MIN, i32::MIN + 2]);
+                        let more = r.pick(&[-1, 0, 0, 1, 1, 2, 3, 4, 5, 7, 11]);
+                        let end = if more < 0 { start } else { start.wrapping_add(more) };
+                        *p.first_mut().unwrap() = start;
+                        p[1] = if r.chance(94) || !(-20..20).contains(&start) { end } else { r.pick(&[0, 3, 16]) };
+                    }
+                    let order = r.pick(&["ult", "ult", "ult", "slt", "ule", "sle"]);
+                    let lens = [0; 2].map(|_| r.pick(&[16, 16, 16, 15, 10, 9, 1, 0]));
+                    let asks = [0; 2].map(|_| r.pick(&["cmp.ne v40, v25", "cmp.ne v40, v25", "cmp.slt v41, v24", "cmp.ult v40, v24", "cmp.ne v40, v20", "cmp.ne v25, v20", "cmp.eq v40, v25", "cmp.ult v40, v11", "iconst.b1 1"]));
+                    let k = passes_over(order, r.pick(&[1, 1, 1, 2, 3]), r.pick(&[0, 0, 0, 1, -1, 2]), asks, &pairs, lens);
+                    match strictly(&k) {
+                        Ok(Said::Same) => _ = ran.fetch_add(1, Relaxed),
+                        Ok(Said::Skipped(_)) => {}
+                        Err(e) => panic!("seed {seed}: {e}\n{}", k.module),
+                    }
+                }
+            });
+        }
+    });
+    println!("{} of {count} ran", ran.load(Relaxed));
+    assert!(ran.into_inner() * 2 > count);
+}
