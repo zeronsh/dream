@@ -1,0 +1,35 @@
+enum Bad { Odd }
+
+@noinline
+fn step(x: u64) -> u64
+    fails Bad
+{
+    if x % 7 == 3 { fail Odd }
+    x *% 0x9e37_79b9_7f4a_7c15 ^ x >> 9
+}
+
+@noinline
+fn chain(a: u64, b: u64) -> u64
+    fails Bad
+{
+    let c = step(a)?
+    let d = step(c ^ b)?
+    let e = step(d +% a)?
+    let f = step(e ^ c)?
+    c ^ d ^ e ^ f
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len as u64
+    Out.println("{chain(n, n + 5) else { 1 }}")
+    var failed = 0
+    for k in 0..200u64 {
+        _ = chain(k, k + 5) else {
+            failed += 1
+            0
+        }
+    }
+    Out.println("{failed}")
+}

@@ -82,6 +82,12 @@ impl Assembler for Asm {
         self.pos()
     }
     fn join_tails(&mut self, _: &mut Vec<Tail>) {}
+    fn wall(&mut self) {
+        self.wall();
+    }
+    fn share_end(&mut self, own: Label, alone: bool, next: Label) -> bool {
+        self.share_end(own, alone, next)
+    }
     fn mark_prologue(&mut self) {
         self.prologue = self.pos();
     }

@@ -321,3 +321,29 @@ fn a_branch_goes_past_a_jump_that_others_fall_into() {
         assert_eq!(bytes[0] == 0x0f, far, "{bytes:02x?}");
     }
 }
+
+fn ways_out(second: &[i32], alone: bool) -> Vec<u8> {
+    let mut a = Asm::default();
+    a.knows_starts = true;
+    let (first, other) = (a.label(), a.label());
+    a.jcc(Cond::E, other);
+    for (own, all, alone) in [(first, &[1, 2, 3][..], false), (other, second, alone)] {
+        a.bind(own);
+        steps(&mut a, all);
+        a.ret();
+        a.share_end(own, alone, own);
+    }
+    a.finish(true).bytes
+}
+
+#[test]
+fn a_way_out_that_another_one_ends_with_is_there_once() {
+    let mut once = Asm::default();
+    steps(&mut once, &[1, 2, 3]);
+    once.ret();
+    assert_eq!(ways_out(&[1, 2, 3], true), once.finish(true).bytes);
+    let part = ways_out(&[2, 3], true);
+    assert_eq!((part.len(), part[1]), (15, 4));
+    assert_eq!(ways_out(&[7, 3], true).len(), 15 + 9);
+    assert_eq!(ways_out(&[2, 3], false).len(), 15 + 2);
+}

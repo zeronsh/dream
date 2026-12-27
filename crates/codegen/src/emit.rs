@@ -26,6 +26,9 @@ pub trait Assembler: 'static {
     fn hold(&mut self) {}
     fn join_tails(&mut self, tails: &mut Vec<Tail>);
     fn go_straight(&mut self, _: bool) {}
+    fn share_end(&mut self, _: Label, _: bool, _: Label) -> bool {
+        false
+    }
     fn wall(&mut self) {}
     fn ends_here(&mut self) {}
     fn gap(&mut self) {}
@@ -67,6 +70,7 @@ pub struct Emitter<'a, M: Machine> {
     tails: Vec<Tail>,
     apart: bool,
     alone: Option<Label>,
+    returned: bool,
     pub elsewhere: Vec<Option<FuncId>>,
     returns: Vec<((u8, i32), Label)>,
 }
@@ -142,6 +146,7 @@ where
         tails: vec![],
         elsewhere: lay.elsewhere.clone(),
         alone: None,
+        returned: false,
         apart: false,
         returns: vec![],
     };
@@ -210,12 +215,14 @@ where
         let mut ends: Vec<(u32, Label)> = vec![];
         let mut unframed = false;
         let mut was_built = false;
+        let mut goes_on = false;
         self.apart = lay.nodes.iter().any(|n| n.apart != Apart::No);
         for k in 0..lay.order.len() {
             let n = lay.order[k];
             let node = &lay.nodes[n as usize];
             let next = lay.order.get(k + 1).copied();
-            if k > 0 && !lay.falls_into(lay.order[k - 1], n) {
+            let is_entered = std::mem::take(&mut goes_on) || k > 0 && lay.falls_into(lay.order[k - 1], n);
+            if k > 0 && !is_entered {
                 let is_in_a_loop = !self.small && node.freq > 1.0 && lay.nodes[lay.order[k - 1] as usize].freq > 1.0;
                 if Self::JUMPS_ARE_SHORTER_WHEN_NEAR && !is_in_a_loop {
                     self.lay_traps(&mut unframed);
@@ -262,9 +269,14 @@ where
                 self.asm.mark_frame(false);
             }
             self.enter(n);
-            let is_alone = k > 0 && !lay.falls_into(lay.order[k - 1], n) && !node.leads;
+            let is_alone = k > 0 && !is_entered && (self.small || !node.leads);
             self.alone = is_alone.then(|| self.label(n));
+            self.returned = false;
+            let known = self.returns.len();
             self.node(n, next, lay);
+            if self.returned && self.returns.len() == known && (self.small || node.freq <= RARE) {
+                goes_on = self.asm.share_end(self.label(n), is_alone, next.map_or(self.label(n), |next| self.label(next)));
+            }
             for (_, end) in ends.extract_if(.., |x| x.0 == k as u32) {
                 self.asm.bind(end);
             }
@@ -357,6 +369,7 @@ where
                     self.returns.push(((ins.sub, ins.imm), first));
                 }
                 self.inst(ins);
+                self.returned = ins.op == M::Op::RET;
                 if last {
                     self.asm.set_apart(node.apart);
                 }

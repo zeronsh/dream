@@ -1,6 +1,6 @@
 use crate::abi::Reg;
 use crate::obj::{Arch, Code, Form, Os, Reloc, RelocKind, RelocTarget, THREAD_SLOT, Target};
-use crate::obj::{End, Endings, Height, Jump, put_height};
+use crate::obj::{End, Endings, Height, Jump, cut_heights, put_height};
 pub use crate::obj::{Label, Tail};
 use dream_base::{FxHashMap, FxHashSet, Span};
 use dream_ir::{FuncId, PrivilegedOp, Sym, TrapCode, Type};
@@ -642,6 +642,8 @@ pub struct Asm {
     ends: Vec<Label>,
     jumps: Vec<Jump>,
     gap: Option<u32>,
+    shared: Vec<(u32, u32)>,
+    called: u32,
     apart: Vec<ApartJump>,
 }
 
@@ -1971,9 +1973,48 @@ impl Asm {
         self.jumps.clear();
         self.gap = None;
         self.apart.clear();
+        self.shared.clear();
+        self.called = 0;
     }
 
+    pub fn share_end(&mut self, own: Label, alone: bool, _: Label) -> bool {
+        let (start, end) = (self.labels[own.0 as usize], self.pos());
+        let plain = self.plain_from(end).max(self.called);
+        let inside = self.ends.last().filter(|l| self.labels[l.0 as usize] == end).is_some() as usize;
+        if start == end {
+            return false;
+        }
+        let own_bytes = &self.buf[start as usize..end as usize];
+        let same = |e: &&(u32, u32)| self.buf[e.0 as usize..e.1 as usize].ends_with(own_bytes) && self.starts.binary_search(&(e.1 - (end - start))).is_ok();
+        let found = if plain <= start && (alone || end - start > JUMP) { self.shared.iter().find(same) } else { None };
+        let Some(&(_, to)) = found else {
+            self.shared.push((plain, end));
+            return false;
+        };
+        let to = to - (end - start);
+        if alone {
+            self.unalign(start);
+        }
+        self.ends.truncate(self.ends.len() - inside);
+        self.buf.truncate(start as usize);
+        self.starts.truncate(self.starts.partition_point(|s| *s < start));
+        self.lines.truncate(self.lines.partition_point(|l| l.0 < start));
+        if alone {
+            self.labels[own.0 as usize] = to;
+        } else {
+            let shared = self.label();
+            self.labels[shared.0 as usize] = to;
+            self.jmp(shared);
+        }
+        let now = self.pos();
+        cut_heights(&mut self.heights, start, now);
+        let labels = &mut self.labels;
+        self.unframed.iter().rev().take(2).for_each(|l| labels[l.0 as usize] = labels[l.0 as usize].min(now));
+        self.last_align = start;
+        false
+    }
     pub fn wall(&mut self) {
+        self.called = self.pos();
         let l = self.label();
         self.bind(l);
     }

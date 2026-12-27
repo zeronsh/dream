@@ -104,6 +104,9 @@ impl Assembler for Asm {
             Apart::Unknown | Apart::No => 0b1111,
         });
     }
+    fn share_end(&mut self, own: Label, alone: bool, next: Label) -> bool {
+        self.share_end(own, alone, next)
+    }
     fn mark_prologue(&mut self) {
         let l = self.label();
         self.bind(l);

@@ -5,9 +5,10 @@ use crate::insts::Encode;
 use crate::op::*;
 use dream_base::Span;
 use dream_ir::{Sym, TrapCode};
-use dream_obj::{Code, Form, Height, Label, Reloc, RelocKind, RelocTarget, Target, put_height};
+use dream_obj::{Code, Form, Height, Label, Reloc, RelocKind, RelocTarget, Target, WayOut, cut_heights, put_height};
 
 const UNBOUND: u32 = u32::MAX;
+const NEAR: u32 = 500;
 const TRAPS: u32 = 0;
 const UNROLLED_PAGES: u32 = 4;
 const CONSTANT_WINDOW: usize = 256;
@@ -40,6 +41,8 @@ pub struct Asm {
     pub heights: Vec<(u32, Height)>,
     pub prologue: u32,
     pub changes: Vec<u32>,
+    bound: u32,
+    ends: Vec<WayOut>,
     whole: Vec<(u32, u32)>,
     pub more: bool,
     has_thread_slot: bool,
@@ -71,6 +74,8 @@ impl Asm {
         self.whole.clear();
         self.prologue = 0;
         self.changes.clear();
+        self.bound = 0;
+        self.ends.clear();
     }
     pub fn set_target(&mut self, target: Target) {
         self.has_thread_slot = target.has_libc();
@@ -95,6 +100,52 @@ impl Asm {
     pub fn bind(&mut self, l: Label) {
         debug_assert_eq!(self.labels[l.0 as usize], UNBOUND, "label bound twice");
         self.labels[l.0 as usize] = self.buf.len() as u32;
+        self.bound = self.buf.len() as u32;
+    }
+    pub fn wall(&mut self) {
+        self.bound = self.buf.len() as u32;
+    }
+    pub fn share_end(&mut self, own: Label, alone: bool, next: Label) -> bool {
+        let (start, end) = (self.labels[own.0 as usize], self.buf.len() as u32);
+        let after = |at: Option<u32>| at.map_or(0, |at| at + 1);
+        let last = after(self.jumps.last().map(|j| j.at)).max(after(self.relocs.last().map(|r| r.offset / 4 + 1))).max(after(self.traps.last().map(|t| t.0 / 4))).max(self.whole.last().map_or(0, |w| w.1));
+        let plain = start.max(self.bound).max(last);
+        if plain >= end {
+            return false;
+        }
+        let Some((n, at)) = WayOut::best(&self.ends, &self.buf, &self.buf[plain as usize..end as usize]) else {
+            self.ends.push(WayOut::whole(last, end));
+            return false;
+        };
+        let bytes: u32 = self.buf[(end - n) as usize..end as usize].iter().map(|w| if compress(*w, self.more).is_some() { 2 } else { 4 }).sum();
+        let whole = plain == start && n == end - start;
+        let is_branch = |w: u32| w & 0x7f == BEQ.0 & 0x7f;
+        let over = self.jumps.last_mut().filter(|j| whole && !alone && j.at + 1 == start && j.label == next.0 && next != own && is_branch(self.buf[j.at as usize]));
+        let turned = over.is_some();
+        if let Some(j) = over {
+            j.label = own.0;
+            self.buf[j.at as usize] ^= 1 << 12;
+        }
+        if whole && (alone || turned) {
+            self.labels[own.0 as usize] = at;
+            self.cut(start, 0);
+        } else if bytes > if end - at < NEAR { 2 } else { 4 } {
+            self.cut(end - n, 1);
+            self.ends.push(WayOut::cut(last.min(end - n), end - n, at, n));
+            let shared = self.label();
+            self.labels[shared.0 as usize] = at;
+            self.j(shared);
+        } else {
+            self.ends.push(WayOut::whole(last, end));
+        }
+        turned
+    }
+    fn cut(&mut self, at: u32, jump: u32) {
+        self.buf.truncate(at as usize);
+        self.lines.truncate(self.lines.partition_point(|l| l.0 < at * 4));
+        cut_heights(&mut self.heights, at * 4, (at + jump) * 4);
+        self.changes.iter_mut().rev().take_while(|c| **c > at * 4).for_each(|c| *c = (at + jump) * 4);
+        self.bound = at;
     }
 
     #[inline]

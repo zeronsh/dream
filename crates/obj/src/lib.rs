@@ -109,6 +109,14 @@ pub fn put_height(heights: &mut Vec<(u32, Height)>, at: u32, height: Height) {
     }
 }
 
+pub fn cut_heights(heights: &mut Vec<(u32, Height)>, from: u32, to: u32) {
+    let kept = heights.partition_point(|h| h.0 <= from);
+    let last = heights.drain(kept..).last();
+    if let Some((_, height)) = last {
+        put_height(heights, to, height);
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Code {
     pub bytes: Vec<u8>,
@@ -150,6 +158,29 @@ pub struct Jump {
 pub struct End {
     pub at: u32,
     pub steps: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct WayOut {
+    from: u32,
+    to: u32,
+    goes_on: (u32, u32),
+}
+impl WayOut {
+    pub fn whole(from: u32, to: u32) -> WayOut {
+        WayOut { from, to, goes_on: (to, to) }
+    }
+    fn shared(self, words: &[u32], own: &[u32]) -> (u32, u32) {
+        let (last, first) = (&words[self.goes_on.0 as usize..self.goes_on.1 as usize], &words[self.from as usize..self.to as usize]);
+        let n = own.iter().rev().zip(last.iter().rev().chain(first.iter().rev())).take_while(|(a, b)| a == b).count() as u32;
+        (n, if n <= last.len() as u32 { self.goes_on.1 - n } else { self.to - (n - last.len() as u32) })
+    }
+    pub fn best(all: &[WayOut], words: &[u32], own: &[u32]) -> Option<(u32, u32)> {
+        all.iter().map(|w| w.shared(words, own)).max_by_key(|x| (x.0, std::cmp::Reverse(x.1))).filter(|x| x.0 > 0)
+    }
+    pub fn cut(from: u32, to: u32, at: u32, n: u32) -> WayOut {
+        WayOut { from, to, goes_on: (at, at + n) }
+    }
 }
 
 pub struct Tail {

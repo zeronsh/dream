@@ -1,0 +1,5 @@
+== small asm ways_out_that_are_equal.chain
+count 1 stc
+count 4 call
+== release asm ways_out_that_are_equal.chain
+count 1 stc

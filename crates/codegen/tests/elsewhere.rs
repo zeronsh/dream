@@ -69,3 +69,21 @@ fn a_block_that_only_calls_on_never_stands_in_the_usual_way() {
         }
     }
 }
+
+#[test]
+fn equal_ways_out_are_there_once_in_a_small_program() {
+    let calls: String = (1..6).map(|k| format!("b{k}:\n  v{a} = call @other(v0, v1)\n  v{b} = iconst.i64 {k}\n  v{c} = cmp.eq v{a}, v{b}\n  br v{c}, b{0}, b{1}\nb{0}:\n  v{d} = iconst.i64 77\n  ret v{d}\n", k + 10, k + 1, a = k * 4, b = k * 4 + 1, c = k * 4 + 2, d = k * 4 + 3)).collect();
+    let text = format!("func @main(v0: i64, v1: i64) -> i64 {{\nb0:\n  jump b1\n{calls}b6:\n  v99 = add v0, v1\n  ret v99\n}}\nfunc @other(v0: i64, v1: i64) -> i64 noinline {{\nb0:\n  v2 = mul v0, v1\n  ret v2\n}}\n");
+    let m = parse_module(&text).unwrap_or_else(|e| panic!("{e:?}"));
+    let main = m.find("main").unwrap();
+    for (target, name) in PLACES {
+        let c = compile(&m, main, m.bodies[main].as_ref().unwrap(), &Ctx { cpu: Cpu::named(name).unwrap(), check: true, target, small: true, ..Ctx::default() });
+        let found = |bytes: &[u8]| c.bytes.windows(bytes.len()).filter(|w| *w == bytes).count();
+        let constants = match target.arch {
+            Arch::X64 => found(&[0xb8, 77, 0, 0, 0]) + found(&[0x6a, 77]),
+            Arch::A64 => found(&(0xd280_0000u32 | 77 << 5).to_le_bytes()) + found(&(0x5280_0000u32 | 77 << 5).to_le_bytes()),
+            _ => found(&(0x513u32 | 77 << 20).to_le_bytes()),
+        };
+        assert_eq!(constants, 1, "{name}: {:02x?}", c.bytes);
+    }
+}

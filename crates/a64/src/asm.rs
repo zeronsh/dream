@@ -1,6 +1,6 @@
 use crate::abi::{Reg, STACK_PAGE, THREAD, TRAP};
 use crate::imm;
-use crate::obj::{Code, Form, Height, Label, Reloc, RelocKind, RelocTarget, Target, put_height};
+use crate::obj::{Code, Form, Height, Label, Reloc, RelocKind, RelocTarget, Target, WayOut, cut_heights, put_height};
 use crate::insts::Encode;
 use crate::op::{self, Access, Cond, Extend, Mem, Width};
 use dream_base::Span;
@@ -60,6 +60,8 @@ pub struct Asm {
     pub bound: u32,
     pub prologue: u32,
     pub changes: Vec<u32>,
+    called: u32,
+    ends: Vec<WayOut>,
     pub thread_slot: Option<Conv>,
     asks_for_thread: bool,
     is_library: bool,
@@ -98,8 +100,10 @@ impl Asm {
         self.lines.clear();
         self.heights.clear();
         self.bound = 0;
+        self.called = 0;
         self.prologue = 0;
         self.changes.clear();
+        self.ends.clear();
     }
 
     #[cold]
@@ -427,6 +431,53 @@ impl Asm {
         self.literals.clear();
     }
 
+    pub fn wall(&mut self) {
+        self.called = self.buf.len() as u32;
+    }
+    pub fn share_end(&mut self, own: Label, alone: bool, next: Label) -> bool {
+        let (start, end) = (self.labels[own.0 as usize], self.buf.len() as u32);
+        let after = |at: Option<u32>| at.map_or(0, |at| at + 1);
+        let last = after(self.fixes.last().map(|f| f.at)).max(after(self.relocs.last().map(|r| r.offset / 4))).max(after(self.traps.last().map(|t| t.0 / 4)));
+        let plain = start.max(self.bound / 4).max(self.called).max(last);
+        if plain >= end {
+            return false;
+        }
+        let Some((n, at)) = WayOut::best(&self.ends, &self.buf, &self.buf[plain as usize..end as usize]) else {
+            self.ends.push(WayOut::whole(last, end));
+            return false;
+        };
+        let reaches = |f: &Fix| match f.reach {
+            Reach::Near => (f.at.abs_diff(at) as usize) < NEAR,
+            Reach::Far => (f.at.abs_diff(at) as usize) < FAR,
+            Reach::Whole | Reach::Table(_) => true,
+            Reach::Literal | Reach::Address => false,
+        };
+        let whole = plain == start && n == end - start && self.fixes.iter().filter(|f| f.label == own.0).all(reaches);
+        let over = self.fixes.last_mut().filter(|f| whole && !alone && f.at + 1 == start && f.label == next.0 && next != own && matches!(f.reach, Reach::Near | Reach::Far) && reaches(f));
+        let turned = over.is_some();
+        if let Some(f) = over {
+            f.label = own.0;
+            self.buf[f.at as usize] ^= if f.reach == Reach::Near || self.buf[f.at as usize] >> 24 != 0x54 { 1 << 24 } else { 1 };
+        }
+        if whole && (alone || turned) {
+            self.labels[own.0 as usize] = at;
+            self.cut(start, 0);
+        } else if n > 1 && end - at < 1 << 24 {
+            self.cut(end - n, 1);
+            self.ends.push(WayOut::cut(last.min(end - n), end - n, at, n));
+            self.word(0x1400_0000 | place(Reach::Whole, at as i64 - (end - n) as i64));
+        } else {
+            self.ends.push(WayOut::whole(last, end));
+        }
+        turned
+    }
+    fn cut(&mut self, at: u32, jump: u32) {
+        self.buf.truncate(at as usize);
+        self.lines.truncate(self.lines.partition_point(|l| l.0 < at * 4));
+        cut_heights(&mut self.heights, at * 4, (at + jump) * 4);
+        self.changes.iter_mut().rev().take_while(|c| **c > at * 4).for_each(|c| *c = (at + jump) * 4);
+        self.bound = at * 4;
+    }
     fn go_straight(&mut self) {
         self.relocs.sort_by_key(|r| r.offset);
         let leaving = |relocs: &[Reloc], at: u32| relocs.binary_search_by_key(&(at * 4), |r| r.offset).ok().map(|k| relocs[k]);
