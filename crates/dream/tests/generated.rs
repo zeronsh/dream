@@ -316,6 +316,19 @@ fn limits_within_limits_end_what_they_hold_and_nothing_else() {
 }
 
 #[cfg(target_os = "linux")]
+#[test]
+fn tasks_that_change_cores_beside_children_signals_and_input_lose_nothing() {
+    let seed = seed_of_this_commit();
+    let programs = number("DREAM_FUZZ", 100);
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/crowded.py")).arg(env!("CARGO_BIN_EXE_dream")).args(["1000000", &seed.to_string()]);
+    python.env("PROGRAMS", programs.to_string()).env("LONGEST", "300").env("KINDS", "moved,beside,closing,busy").env("LATEST", "300000");
+    let done = run(python, &format!("connections beside children, signals, input and long tasks are not what their model holds, again with DREAM_FUZZ_FROM={seed}"));
+    let said = String::from_utf8(done.stdout).unwrap();
+    assert!(said.contains(&format!("seed {seed}: {programs} right")), "not all of {programs} programs ran: {said}");
+}
+
+#[cfg(target_os = "linux")]
 fn large_amounts(kinds: &str, programs: usize) {
     let seed = seed_of_this_commit();
     let programs = number("DREAM_FUZZ", programs);
