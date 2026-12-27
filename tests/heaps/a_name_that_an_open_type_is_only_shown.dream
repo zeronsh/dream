@@ -1,0 +1,83 @@
+use std.alloc.{Arena, Heap}
+
+trait Takes { fn take(mut self, text: str) }
+struct Page { seen: usize = 0 }
+
+impl Takes for Page {
+    fn take(mut self, text: str) { for b in text.bytes() { self.seen += b as usize } }
+}
+
+trait Shown { fn show<D: Takes>(self, mut to: D) }
+impl Shown for str { fn show<D: Takes>(self, mut to: D) { to.take(self) } }
+
+fn put<D: Takes>(mut to: D, x: str) { to.take(x) }
+fn counts<D: Takes>(mut to: D, x: str) -> usize { to.take(x); x.len }
+fn shows<D: Takes>(mut to: D, x: str) -> str from x { to.take(x); x }
+
+fn named<D: Takes>(mut to: D, n: u32)
+    needs Alloc
+{
+    let t = "number {n}"
+    put(mut to, t)
+    t.show(mut to)
+}
+
+fn of_a_branch<D: Takes>(mut to: D, n: u32)
+    needs Alloc
+{
+    let t = if n > 3 { "x {n}" } else { "y {n} z" }
+    put(mut to, t)
+}
+
+fn in_a_loop<D: Takes>(mut to: D, n: u32)
+    needs Alloc
+{
+    for i in 0..n {
+        let t = "number {n} of {i}"
+        if counts(mut to, t) > 12 { continue }
+        if i > 4 { break }
+    }
+}
+
+fn asked_later<D: Takes>(mut to: D, n: u32) -> usize
+    needs Alloc
+{
+    let t = "number {n}"
+    let k = counts(mut to, t)
+    k + t.len
+}
+
+fn handed_out<D: Takes>(mut to: D, n: u32) -> str
+    needs Alloc
+{
+    let t = "number {n}"
+    put(mut to, t)
+    t
+}
+
+fn shown_again<D: Takes>(mut to: D, n: u32) -> str
+    needs Alloc
+{
+    let t = "number {n}"
+    shows(mut to, t)
+}
+
+test "a text with a name is given back where a generic function only shows it" {
+    provide Alloc = Heap {}
+    var to = Page {}
+    for n in 0..9 {
+        named(mut to, n)
+        of_a_branch(mut to, n)
+        in_a_loop(mut to, n)
+        expect asked_later(mut to, n) == 16
+    }
+}
+
+test "a text that leaves is still there" {
+    provide Alloc = Arena {}
+    var to = Page {}
+    let a = handed_out(mut to, 7)
+    let b = shown_again(mut to, 8)
+    let c = handed_out(mut to, 9)
+    expect "{a} {b} {c}" == "number 7 number 8 number 9"
+}

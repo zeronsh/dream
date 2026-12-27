@@ -65,13 +65,14 @@ CALLERS = {
     'default': ('trait Draw: Takes { fn draw<D: Takes>(self, mut to: D, n: u32) needs Alloc { BODY } }\nimpl Draw for Page {}', 'Page { seen: 0 }.draw(mut p, N)', 'D'),
     'twice generic': ('fn draw<D: Takes>(mut to: D, n: u32) needs Alloc { BODY }\nfn outer<D: Takes>(mut to: D, n: u32) needs Alloc { draw(mut to, n); draw(mut to, n + 1) }', 'outer(mut p, N)', 'D'),
 }
+HANDED = {'in place': ('G', 'U'), 'named': ('g', 'let g = G; U'), 'named in a loop': ('g', 'for _ in 0..2u32 { let g = G; U }')}
 MODES = [['--debug'], ['--release'], ['--interp']]
 
 
 def all_programs():
-    for (g, given), (u, use), (c, (decl, call, name)) in itertools.product(GIVEN.items(), USES.items(), CALLERS.items()):
-        body = use.replace('G', given).replace('DD', name)
-        yield '%s, %s, %s' % (g, u, c), decl.replace('BODY', re.sub(r'\bto\b', 'self.d', body) if c == 'method of a generic' else body), call
+    for (h, (by, around)), (g, given), (u, use), (c, (decl, call, name)) in itertools.product(HANDED.items(), GIVEN.items(), USES.items(), CALLERS.items()):
+        body = around.replace('U', use.replace('G', by)).replace('G', given).replace('DD', name)
+        yield '%s %s, %s, %s' % (g, h, u, c), decl.replace('BODY', re.sub(r'\bto\b', 'self.d', body) if c == 'method of a generic' else body), call
 
 
 def run(args, f):

@@ -637,6 +637,20 @@ impl Scan<'_> {
         if a.mode != Mode::Read || !self.has_alloc || !matches!(callee, Callee::Fn { .. } | Callee::Trait { .. }) || !self.is_made_here(a.value) {
             return false;
         }
+        self.is_noted_as_lent(a)
+    }
+    fn is_a_name_only_lent(&mut self, callee: Callee, a: &Arg) -> bool {
+        let mut x = a.value;
+        while let ExprKind::Coerce(c, y) = self.b.exprs[x].kind
+            && !matches!(c, Coercion::Closure | Coercion::Boxed)
+        {
+            x = y;
+        }
+        let ExprKind::Local(l) = self.b.exprs[x].kind else { return false };
+        let is_given_back = (self.info.released.contains(l.0 as usize) && self.b.locals[l].ty == Ty::STR) || self.info.viewing.contains(l.0 as usize);
+        is_given_back && a.mode == Mode::Read && self.has_alloc && matches!(callee, Callee::Fn { .. } | Callee::Trait { .. }) && self.is_noted_as_lent(a)
+    }
+    fn is_noted_as_lent(&mut self, a: &Arg) -> bool {
         let noticed = self.noticed;
         self.info.only_lent.get_or_insert_with(|| noticed().only_lent.clone()).contains(a.value.0 as usize)
     }
@@ -1250,7 +1264,10 @@ impl Scan<'_> {
                     self.loosen(f, Until::After(e));
                 }
                 let reads = reads || self.read.contains(e.0 as usize) && self.passes_on(callee, args, fails);
-                args.iter().filter(|a| a.mode != Mode::Move).for_each(|a| self.look(a.value, reads || only_lent && a.mode == Mode::Read));
+                for a in args.iter().filter(|a| a.mode != Mode::Move) {
+                    let reads = reads || only_lent && a.mode == Mode::Read || self.is_a_name_only_lent(callee, a);
+                    self.look(a.value, reads);
+                }
             }
             ExprKind::Closure(c) => {
                 for x in b.closures[c].captures.iter() {

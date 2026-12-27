@@ -62,6 +62,14 @@ impl Lent {
     }
 }
 
+fn bare(b: &Body, mut e: ExprId) -> ExprId {
+    while let ExprKind::Coerce(c, x) = b.exprs[e].kind
+        && !matches!(c, Coercion::Closure | Coercion::Boxed)
+    {
+        e = x;
+    }
+    e
+}
 pub fn part_of(b: &Body, mut e: ExprId) -> ExprId {
     loop {
         match b.exprs[e].kind {
@@ -77,7 +85,7 @@ impl Checker<'_> {
         let ExprKind::Call { fails, jumps, .. } = self.b.exprs[call].kind else { return };
         let runs_on = jumps || (self.props(self.ty(call)) | self.props(fails)) & RUNS_ON != 0;
         for (i, a) in list.iter().enumerate() {
-            if a.mode != Mode::Read || self.is_place(a.value) {
+            if a.mode != Mode::Read || self.is_place(a.value) && !matches!(self.b.exprs[bare(self.b, a.value)].kind, ExprKind::Local(_)) {
                 continue;
             }
             let op = self.pending[first + i];
