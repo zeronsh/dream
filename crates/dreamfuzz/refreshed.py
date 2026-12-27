@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -13,6 +14,14 @@ WIDTHS = ["x86_64-linux", "wasm32-wasi"]
 def check(folder, *more):
     said = subprocess.run([DREAM, "check", str(folder.relative_to(ROOT)), "--release", "--no-cache", *more], cwd=ROOT, capture_output=True, text=True)
     return said.returncode == 0, said.stderr
+
+
+def prepare_std():
+    with tempfile.TemporaryDirectory() as place:
+        program = Path(place) / "empty.dream"
+        program.write_text("fn main() {}\n")
+        for width in WIDTHS:
+            subprocess.run([DREAM, "check", "--no-cache", f"--target={width}", str(program)], env={**os.environ, "DREAM_WAITS_FOR_STD": "1"}, check=True, capture_output=True)
 
 
 def refresh(folder):
@@ -31,6 +40,7 @@ def refresh(folder):
 def main():
     packages = sorted(p.parent for p in (ROOT / "packages").glob("*/dream.toml"))
     folders = [p for p in packages if not sys.argv[1:] or p.name in sys.argv[1:]]
+    prepare_std()
     with ThreadPoolExecutor(4) as pool:
         done = list(pool.map(refresh, folders))
     print("\n".join(d[0] for d in done))

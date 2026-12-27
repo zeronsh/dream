@@ -161,8 +161,8 @@ ui.wayland.Wayland.gpu_buffer AIID5RQLBAEBAQE
 ui.wayland.Wayland.hear_output AIJWimtPFAIhcAAAYDEAQAMAAAABAQEDAQEB
 ui.wayland.Wayland.listen AIJoK739BwEBAQEBAQk
 ui.wayland.Wayland.listen 32 AIJnn9HjBwEBAQEBAQk
-ui.wayland.Wayland.name_window AIIaTxWfDQExAEADAAAAAQEBAQE
-ui.wayland.Wayland.name_window 32 AIJNp-lYDQExAED_PwAAAQEBAQE
+ui.wayland.Wayland.name_window AIIsQqI5DQExAEADAAAAAQEBAQE
+ui.wayland.Wayland.name_window 32 AILdJoVzDQExAED_PwAAAQEBAQE
 ui.wayland.Wayland.new_frame AIImbBbQCgExA0ADAAAoAQ8
 ui.wayland.Wayland.new_frame 32 AIKrZ4apCgExA0D_DwAoAQ8
 ui.wayland.Wayland.open_window AIJ9EwDTEgABAQEBAQEBAQEBAQEBAQEBAQ
