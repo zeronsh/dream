@@ -11,6 +11,7 @@ use std.map.Map
 use std.mem.take
 use std.rand.Random
 use std.os.{File, IoError, place_for_test}
+use std.room.Room
 use std.simd.scan
 use std.str.{broken_part, fit_int, parse_int}
 
@@ -23,6 +24,7 @@ pub enum JsonError {
     MissingField { name: str, at: usize }
     UnknownVariant { at: usize }
     TrailingData { at: usize }
+    WrongLength { at: usize, wanted: usize, found: usize }
 }
 
 impl Display for JsonError {
@@ -37,6 +39,7 @@ impl Display for JsonError {
                 out.write("missing field {name:?} in the object ending at byte {at}")
             UnknownVariant { at } => out.write("unknown variant at byte {at}")
             TrailingData { at } => out.write("unexpected data after the JSON value at byte {at}")
+            WrongLength { at, wanted, found } => out.write("expected a list of length {wanted}, found one of length {found} ending at byte {at}")
         }
     }
 }
@@ -2157,6 +2160,40 @@ impl<T: Json> Json for Vec<T> {
     }
 }
 
+impl<T: Json, const N: usize> Json for [T; N] {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.begin_list()
+        for x in self[..] {
+            out.item()
+            x.write(mut out)
+        }
+        out.end_list()
+    }
+    fn read(mut from: Reader) -> [T; N]
+        needs Alloc
+        fails JsonError
+    {
+        var items: Room<T, N> = Room.new()
+        from.begin_list()?
+        while from.next_item()? {
+            if items.len() == N {
+                var found = N + 1
+                from.skip_value()?
+                while from.next_item()? {
+                    from.skip_value()?
+                    found += 1
+                }
+                fail WrongLength { at: from.place(), wanted: N, found }
+            }
+            items.push(T.read(mut from)?)
+        }
+        if items.len() != N { fail WrongLength { at: from.place(), wanted: N, found: items.len() } }
+        items.take_all()
+    }
+}
+
 impl<V: Json> Json for Map<String, V> {
     fn write(self, mut out: Writer)
         needs Alloc
@@ -2460,6 +2497,56 @@ test "derived" {
     expect events.to_json() ==
         "[\"Stop\",\{\"Move\":\{\"x\":-1,\"y\":2\}\},\{\"Say\":\"hi\"\},\{\"Pair\":[7,true]\}]"
     expect try parse<Event>("\"Go\"") is Err(UnknownVariant { .. })
+}
+
+@derive(Eq, Json, Debug)
+struct Block {
+    hash: [u8; 32]
+    names: [[String; 2]; 2]
+    none: [u8; 0]
+    maybe: [f32; 3]?
+}
+
+test "arrays" {
+    var hash = [0u8; 32]
+    for i in 0..32 { hash[i] = (i * 8 + 7) as u8 }
+    let text = hash.to_json()
+    expect text == hash[..].to_vec().to_json() && parse<[u8; 32]>(text)? == hash
+    let block = Block {
+        hash,
+        names: [["a".to_string(), "b".to_string()], ["c".to_string(), "".to_string()]],
+        none: [],
+        maybe: Some([1.5, 2.0, -3.0])
+    }
+    let written = block.to_json()
+    expect written ==
+        "\{\"hash\":{text},\"names\":[[\"a\",\"b\"],[\"c\",\"\"]],\"none\":[],\"maybe\":[1.5,2.0,-3.0]\}"
+    expect parse<Block>(written)? == block
+    expect parse<Vec<[u16; 2]>>(" [ [1, 2] ,[3,4]]")? == [[1u16, 2], [3, 4]]
+}
+
+test "a list of another length is no array" {
+    expect try parse<[u8; 3]>("[1, 2]") is Err(WrongLength { at: 6, wanted: 3, found: 2 })
+    expect try parse<[u8; 3]>("[1,2,3,\{\"a\":[1,2]\},5]") is Err(WrongLength {
+        wanted: 3,
+        found: 5,
+        ..
+    })
+    expect try parse<[u8; 0]>("[1]") is Err(WrongLength { wanted: 0, found: 1, .. })
+    expect try parse<[u8; 32]>("[]") is Err(WrongLength { wanted: 32, found: 0, .. })
+    expect try parse<[[String; 2]; 2]>("[[\"a\",\"b\"],[\"c\"]]") is Err(WrongLength {
+        wanted: 2,
+        found: 1,
+        ..
+    })
+    expect try parse<[String; 2]>("[\"a\",\"b\",\"c\",") is Err(UnexpectedEnd { .. })
+    expect try parse<[u8; 2]>("[1,300]") is Err(BadNumber { .. })
+    expect try parse<[u8; 2]>("\{\}") is Err(Unexpected { wanted: "a list", .. })
+    match try parse<[u8; 3]>("[1,2]") {
+        Ok(_) => expect false
+        Err(e) => expect "{e}" ==
+            "expected a list of length 3, found one of length 2 ending at byte 5"
+    }
 }
 
 test "bytes that are no text are no document" {

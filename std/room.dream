@@ -96,6 +96,15 @@ impl<T, const N: usize> Room<T, N> {
         self.count -= 1
         Some(self.from(self.count).load())
     }
+    @internal
+    @inline
+    pub fn take_all(mut self) -> [T; N]
+        requires self.count == N
+        ensures self.count == 0
+    {
+        self.count = 0
+        loose_cast<Blank<T, N>, [T; N]>(addr_of_mut(mut self.places)).load()
+    }
     @lang("Room.clear")
     @inline
     pub fn clear(mut self)
