@@ -277,7 +277,7 @@ fn what_one_side_reads_is_read_before_only_where_it_is_there() {
         stayed += (!read && after.to_string().contains("load.")) as u32;
         let size: u64 = text.split("valid v0, ").nth(1).and_then(|t| t.split(" * ").nth(1)?.lines().next()?.parse().ok()).unwrap();
         for len in 0..8u64 {
-            let bytes: Vec<u8> = (0..len * size).map(|k| k as u8 * 7 + 3).collect();
+            let bytes: Vec<u8> = (0..len * size).map(|k| (k as u8).wrapping_mul(7).wrapping_add(3)).collect();
             for at in 0..6u64 {
                 for way in [0, 1] {
                     let run = |m: &Module| {
