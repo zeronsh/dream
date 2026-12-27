@@ -1808,6 +1808,7 @@ impl<'a> Checker<'a> {
                 pending: self.pending.len() as u32,
                 log: std::mem::take(&mut log),
                 scratch: self.scratch.len() as u32,
+                ended: vec![],
                 returns: None,
                 value: Val::NONE,
                 error: Val::NONE,
@@ -2128,7 +2129,7 @@ impl<'a> Checker<'a> {
     }
     fn temp_since(&self, root: u32, r: usize) -> bool {
         let from = self.scopes.get(self.runs[r].scope as usize).map_or(self.locals.len(), |s| s.locals as usize);
-        self.locals[from..].contains(&root) || self.scratch.contains(&root)
+        self.locals[from..].contains(&root) || self.scratch.contains(&root) || self.runs[r..].iter().any(|r| r.ended.contains(&root))
     }
 
     fn is_written_in_c(&self) -> bool {

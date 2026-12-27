@@ -1,0 +1,36 @@
+struct Named { t: str, n: usize }
+fn trimmed(n: str) -> str from n { n.trim() }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let names = ["ab ", "abcdefg", "c"]
+    let kept = "{names.len} kept".to_string()
+    for x in names.iter().map(|n| Some(n)) { if x is Some(t) { Out.println(t) } }
+    for x in names.iter().map(|n| { Some(n.trim()) }) { if x is Some(t) { Out.println(t) } }
+    for x in names.iter().map(|n| (n, 1)) { Out.println(x.0) }
+    for x in names.iter().map(|n| { (trimmed(n), n.len) }) { Out.println(x.0) }
+    for x in names.iter().map(|n| { if n.len > 5 { Some("long") } else { Some("short") } }) {
+        if x is Some(t) { Out.println(t) }
+    }
+    for x in names.iter().map(|n| { if n.len > 5 { return ("long", 1) }; ("short", 2) }) {
+        Out.println(x.0)
+    }
+    let f = |n: str| { if n.len > 5 { ("long", 1) } else { (n[..1], 2) } }
+    Out.println(f("abc").0)
+    let g = |n: usize| { let k = n + 1; if k > 5 { Some(kept.as_str()) } else { Some(kept[..k]) } }
+    if g(2) is Some(t) { Out.println(t) }
+    let h = |n: str| { [n, "b", kept.as_str(), kept] }
+    Out.println(h("x")[3])
+    let i = |n: str| { Named { t: n.trim(), n: n.len } }
+    Out.println(i(" q ").t)
+    let j = |n: str| { { let m = n.trim(); (m, m.split(",").count()) } }
+    Out.println(j(" r ").0)
+    let k = || { (kept.trim(), names.iter().map(|n| n.trim()).max()) }
+    Out.println(k().0)
+    let l = |n: str| { ("{n}?", 1) }
+    Out.println(l("s").0)
+    let m = |n: str| { Some("{n}{kept}") }
+    if m("t") is Some(t) { Out.println(t) }
+}

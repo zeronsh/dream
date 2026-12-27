@@ -1,0 +1,54 @@
+fn beside_a_number() -> usize
+    needs Alloc
+{
+    let f = |n: str| { if n.len > 5 { ("long", 5) } else { ("{n}!".to_string(), n.len) } }
+    f("ab").0.len
+}
+
+fn alone() -> usize
+    needs Alloc
+{
+    let f = |n: str| { "{n}!".to_string().as_str() }
+    f("ab").len
+}
+
+fn in_an_option(l: [str]) -> usize
+    needs Alloc
+{
+    var n = 0
+    for x in l.iter().map(|n| { if n.len > 5 { return Some("long") }; Some("{n}!".to_string()) }) {
+        if x is Some(t) { n += t.len }
+    }
+    n
+}
+
+fn in_a_list(l: [str]) -> usize
+    needs Alloc
+{
+    let f = |n: str| { match n.len { 7 => ["long", "b"], _ => ["b", "{n}!".to_string()] } }
+    f(l[0])[1].len
+}
+
+fn within(l: [str]) -> usize
+    needs Alloc
+{
+    let f = |n: str| { { (("{n}!".to_string().trim(), 1), 2) } }
+    f(l[0]).0.0.len
+}
+
+fn as_owners(l: [str]) -> usize
+    needs Alloc
+{
+    let f = |n: str| {
+        if n.len > 5 { ("long".to_string(), 5) } else { ("{n}!".to_string(), n.len) }
+    }
+    f(l[0]).0.len
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let l = ["ab", "abcdefg", "c"]
+    Out.println("{beside_a_number()} {alone()} {in_an_option(l)} {in_a_list(l)} {within(l)} {as_owners(l)}")
+}
