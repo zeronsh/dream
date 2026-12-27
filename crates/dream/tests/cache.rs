@@ -134,9 +134,11 @@ fn an_answer_is_only_repeated_for_the_same_question_while_all_that_was_written_i
         ("let r = parse<Row>(text) else { return }\n    Out.println(r.name)", 2),
         ("let r = parse<Kept>(text) else { return }\n    Out.println(r.name)", 0),
         ("Out.println(str.from_utf8_lossy([0xffu8, 97]))", 1),
-        ("let v = Value.parse(text) else { return }\n    let n = v.get(\"name\") else { return }\n    if n.as_str() is Some(t) { Out.println(t) }", 0),
-        ("let v = Value.parse(text) else { return }\n    let n = v.get(\"name\") else { return }\n    Out.println(n.clone().to_json())", 1),
-        ("let v = Value.parse(text) else { return }\n    Out.println(v.clone().to_json())", 0),
+        ("let v = Value.parse(text) else { return }\n    let n = v.get(\"name\") else { return }\n    if n.as_str() is Some(t) { Out.println(t) }", 1),
+        ("let v = Value.parse(text) else { return }\n    let n = v.get(\"name\") else { return }\n    Out.println(n.clone().to_json())", 2),
+        ("let v = Value.parse(text) else { return }\n    Out.println(v.clone().to_json())", 2),
+        ("let v = Value.parse(\"\\\"a\\\\nb\\\"\") else { return }\n    if v is Value.Text(t) { Out.println(t) }", 1),
+        ("let v = parse<String>(\"\\\"a\\\\nb\\\"\") else { return }\n    Out.println(v)", 0),
     ];
     for (body, count) in bodies {
         write(&of_json(body));

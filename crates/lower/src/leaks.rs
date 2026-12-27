@@ -293,8 +293,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return crate::told::tell(Diag::warning("W0526", self.body().exprs[e].span, head).note(format!("a `{shown}` can be known elsewhere as well and stays until the allocator ends")));
         }
         let is_shown = self.cx.shows_what_it_does_not_own(ty, &mut vec![]);
+        let is_read_here = self.tells_all() && self.needs_alloc(def) && self.cx.may_be_a_text(ty);
         let may_be_a_text = !is_shown && self.cx.may_be_a_text(ty) && matches!(self.kind(e), ExprKind::Call { args, .. } if self.body().args[args].first().is_some_and(|a| self.only_shows(a.value, 0)));
-        if !is_shown && !may_be_a_text || !self.cx.makes_what_nobody_owns(def) {
+        if !is_read_here && (!is_shown && !may_be_a_text || !self.cx.makes_what_nobody_owns(def)) {
             return;
         }
         let (name, shown) = (self.cx.p.defs[def].name, self.cx.p.ty_str(ty));
@@ -302,7 +303,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let note = if is_shown {
             "a `str` or a slice does not own what it shows: take a `String` or a `Vec` that does, or do this in an `Arena` that ends with it"
         } else {
-            "a list or an object goes back as a whole, but a text on its own has no owner: keep that as a `String`"
+            "a list or an object goes back as a whole, but a text on its own that needs room, as one with an escape, has no owner: read or keep that as a `String`"
         };
         crate::told::tell(Diag::warning("W0526", self.body().exprs[e].span, head).note(note));
     }
