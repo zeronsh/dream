@@ -1,0 +1,83 @@
+use std.alloc.Heap
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that needs a block {n}"
+}
+
+fn small(k: usize) -> usize? { if k % 3 == 1 { None } else { Some(k + 1) } }
+fn call(move f: move fn(usize) -> usize, n: usize) -> usize { f(n) }
+fn perhaps(f: once fn(usize) -> usize, n: usize) -> usize { if n % 2 == 0 { f(n) } else { n } }
+
+fn inside_of_map(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    small(k).map(move |x| {
+        let g = move |y: usize| v.len + y
+        g(x)
+    }) else { 0 }
+}
+
+fn boxed_inside(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    small(k).map(move |x| {
+        let g: move fn(usize) -> usize = move |y| v.len + y
+        g(x)
+    }) else { 0 }
+}
+
+fn two_deep(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    small(k).map(move |a| small(a).map(move |b| call(move |c| v.len + c, b)) else { a }) else { 3 }
+}
+
+fn looks_or_takes(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    if k % 2 == 0 { return perhaps(move |n| v.len + n, k) }
+    call(move |n| v.len + n, k)
+}
+
+fn takes_or_looks(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    match k % 3 {
+        0 => {
+            let g = move |n: usize| v.len + n
+            g(k)
+        }
+        1 => perhaps(move |n| v.len + n, k),
+        _ => v.len,
+    }
+}
+
+fn show(n: usize)
+    needs Alloc, Out
+{
+    let a = text(n)
+    let b = text(n + 1)
+    let c = text(n + 2)
+    let d = text(n + 3)
+    Out.println("{n}: {a}, {b}, {c}, {d}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    for k in 0..4usize {
+        show(inside_of_map(k))
+        show(boxed_inside(k))
+        show(two_deep(k))
+        show(looks_or_takes(k))
+        show(takes_or_looks(k))
+    }
+}

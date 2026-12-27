@@ -2123,7 +2123,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let taken: Vec<&Capture> = self.body().closures[id].captures.iter().filter(|c| c.mode == Mode::Move).collect();
         if !self.frames[self.fr].alive.is_empty() {
             let homes = self.homes_here();
-            let stays = |l: LocalId| homes.as_ref().as_ref().is_some_and(|h| h.stays_beside_a_closure(l));
+            let stays = |l: LocalId| homes.as_ref().as_ref().is_some_and(|h| h.only_looks_at(id, l));
             for c in taken.iter().filter(|c| !stays(c.local)) {
                 if self.parts_it_took(id, c.local).iter().any(|w| w.is_empty()) {
                     self.note_alive(c.local, false);

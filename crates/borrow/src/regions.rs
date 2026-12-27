@@ -81,7 +81,7 @@ pub(crate) struct Look {
     pub l: LocalId,
     pub may_stay: bool,
     is_assigned: bool,
-    was: [bool; 2],
+    was: [bool; 3],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -99,6 +99,7 @@ pub struct Homes {
     alive: BitSet,
     moved: BitSet,
     left: BitSet,
+    in_closures: BitSet,
     away: BitSet,
     parted: BitSet,
     parts: Vec<(LocalId, Path, Vec<u32>)>,
@@ -109,6 +110,8 @@ pub struct Homes {
     lending: BitSet,
     keeping: BitSet,
     looked_at: BitSet,
+    looks: Vec<(ClosureId, LocalId)>,
+    takes: Vec<(ClosureId, LocalId)>,
     elsewhere: BitSet,
     under: FxHashMap<usize, (Set, u32)>,
     ends: FxHashMap<usize, Option<Whose>>,
@@ -187,6 +190,9 @@ impl Homes {
     pub fn stays_beside_a_closure(&self, l: LocalId) -> bool {
         self.looked_at.contains(l.0 as usize)
     }
+    pub fn only_looks_at(&self, c: ClosureId, l: LocalId) -> bool {
+        self.looks.contains(&(c, l)) && !self.takes.contains(&(c, l))
+    }
     pub fn given_up(&self) -> impl Iterator<Item = &(ExprId, LocalId)> {
         self.given_up.iter()
     }
@@ -203,23 +209,32 @@ impl Homes {
     }
     pub(crate) fn begin_to_look(&mut self, l: LocalId, may_stay: bool, is_assigned: bool) -> Look {
         let i = l.0 as usize;
-        let was = [&self.left, &self.lasting].map(|set| set.contains(i));
+        let was = [&self.left, &self.lasting, &self.in_closures].map(|set| set.contains(i));
         self.left.remove(i);
+        self.in_closures.remove(i);
         self.moving = may_stay || !is_assigned;
         if may_stay {
             self.lasting.remove(i);
         }
         Look { l, may_stay, is_assigned, was }
     }
-    pub(crate) fn end_look(&mut self, Look { l, may_stay, is_assigned, was }: Look) -> bool {
+    pub(crate) fn end_look(&mut self, c: ClosureId, Look { l, may_stay, is_assigned, was }: Look) -> bool {
         let i = l.0 as usize;
-        let is_taken = self.left.contains(i) || may_stay && self.lasting.contains(i);
+        let is_taken = self.left.contains(i) || self.in_closures.contains(i) || may_stay && self.lasting.contains(i);
         if may_stay && !is_taken {
             self.looked_at.insert(i);
         } else if may_stay || is_assigned {
             self.lasting.insert(i);
         }
-        for (set, was) in [&mut self.left, &mut self.lasting].into_iter().zip(was) {
+        let is_kept = !may_stay || is_taken;
+        if is_kept {
+            self.in_closures.insert(i);
+        }
+        let known = if is_kept { &mut self.takes } else { &mut self.looks };
+        if !known.contains(&(c, l)) {
+            known.push((c, l));
+        }
+        for (set, was) in [&mut self.left, &mut self.lasting, &mut self.in_closures].into_iter().zip(was) {
             if was {
                 set.insert(i);
             }

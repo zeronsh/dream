@@ -1932,7 +1932,7 @@ impl<'a> Checker<'a> {
         for look in looks {
             let (l, may_stay) = (look.l, look.may_stay);
             let homes = self.homes.as_mut().unwrap();
-            let is_taken = homes.end_look(look);
+            let is_taken = homes.end_look(c, look);
             if if is_only_run { if is_taken { !runs } else { !may_stay } } else { passed.is_none() && is_used_up && !is_taken } {
                 homes.give_up(closure.body, l);
             }
