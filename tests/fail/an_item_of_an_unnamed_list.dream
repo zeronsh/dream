@@ -1,0 +1,254 @@
+struct Row { name: String, n: usize }
+struct Bag { all: Vec<Row>, two: [String; 2] }
+
+trait Say {
+    fn say(self) -> String
+        needs Alloc
+}
+
+impl Say for Row {
+    fn say(self) -> String
+        needs Alloc
+    {
+        "{self.name}!"
+    }
+}
+
+enum Bad { Empty }
+type Run = move fn() -> usize
+
+fn long(s: str) -> String
+    needs Alloc
+{
+    var o = String.new();
+    o.push_str(s);
+    o
+}
+
+fn list(s: str) -> Vec<String>
+    needs Alloc
+{
+    [long(s), "z{s}".to_string()]
+}
+
+fn two(s: str) -> [String; 2]
+    needs Alloc
+{
+    [long(s), "z{s}".to_string()]
+}
+
+fn rows(s: str) -> Vec<Row>
+    needs Alloc
+{
+    [Row { name: long(s), n: 1 }]
+}
+
+fn boxes(s: str) -> Vec<Box<Row>>
+    needs Alloc
+{
+    [Box.new(Row { name: long(s), n: 1 })]
+}
+
+fn says(s: str) -> Vec<any Say>
+    needs Alloc
+{
+    [Row { name: long(s), n: 1 }]
+}
+
+fn runs(s: str) -> Vec<Run>
+    needs Alloc
+{
+    let t = long(s);
+    [move || t.len]
+}
+
+fn bag(s: str) -> Bag
+    needs Alloc
+{
+    Bag { all: rows(s), two: two(s) }
+}
+
+fn may(s: str) -> Vec<String>
+    needs Alloc
+    fails Bad
+{
+    if s.is_empty() { fail Empty };
+    list(s)
+}
+
+fn same<T>(move t: T) -> T { move t }
+
+fn alone<T>(move t: T) -> Vec<T>
+    needs Alloc
+{
+    [move t]
+}
+
+fn item(s: str) -> String
+    needs Alloc
+{
+    list(s)[1]
+}
+
+fn any_item(s: str, k: usize) -> String
+    needs Alloc
+{
+    list(s)[k]
+}
+
+fn whole(s: str) -> Row
+    needs Alloc
+{
+    rows(s)[0]
+}
+
+fn field(s: str) -> String
+    needs Alloc
+{
+    rows(s)[0].name
+}
+
+fn in_a_field(s: str) -> Row
+    needs Alloc
+{
+    bag(s).all[0]
+}
+
+fn in_a_list(s: str) -> String
+    needs Alloc
+{
+    [list(s), list(s)][1][0]
+}
+
+fn in_a_tuple(s: str) -> String
+    needs Alloc
+{
+    (list(s), 1).0[0]
+}
+
+fn in_a_part(s: str) -> String
+    needs Alloc
+{
+    list(s)[0..1][0]
+}
+
+fn in_a_part_of_an_array(s: str) -> String
+    needs Alloc
+{
+    two(s)[0..1][0]
+}
+
+fn a_box(s: str) -> Box<Row>
+    needs Alloc
+{
+    boxes(s)[0]
+}
+
+fn behind_a_trait(s: str) -> any Say
+    needs Alloc
+{
+    says(s)[0]
+}
+
+fn a_closure(s: str) -> Run
+    needs Alloc
+{
+    runs(s)[0]
+}
+
+fn generic<T>(move t: T) -> T
+    needs Alloc
+{
+    alone(move t)[0]
+}
+
+fn failing(s: str) -> String
+    needs Alloc
+    fails Bad
+{
+    may(s)?[0]
+}
+
+fn or_else(s: str) -> String
+    needs Alloc
+{
+    (may(s) else { list("x") })[0]
+}
+
+fn returned(s: str) -> String
+    needs Alloc
+{
+    if s.len > 1 { return list(s)[0] };
+    long(s)
+}
+
+fn in_a_branch(s: str) -> String
+    needs Alloc
+{
+    match s.len { 0 => long("x"), _ => list(s)[0] }
+}
+
+fn in_a_block(s: str) -> String
+    needs Alloc
+{
+    let a = { list(s)[1] };
+    a
+}
+
+fn given_on(s: str) -> String
+    needs Alloc
+{
+    same(move list(s)[1])
+}
+
+fn in_a_struct(s: str) -> Row
+    needs Alloc
+{
+    Row { name: move list(s)[1], n: 2 }
+}
+
+fn used_up(s: str) -> Row
+    needs Alloc
+{
+    Row { ..rows(s)[0], n: 2 }
+}
+
+fn of_a_closure(s: str) -> String
+    needs Alloc
+{
+    let f = |t: str| list(t)[1];
+    f(s)
+}
+
+fn left_early(s: str) -> String
+    needs Alloc
+{
+    let f = |t: str| { if t.len > 1 { return list(t)[1] }; long(t) };
+    f(s)
+}
+
+fn yielded(s: str) -> Iter<String>
+    needs Alloc
+{
+    for i in 0..2 { yield list(s)[i] }
+}
+
+fn by_a_pattern(s: str) -> String
+    needs Alloc
+{
+    match rows(s)[0] { Row { move name, .. } => name }
+}
+
+fn of_a_part(s: str) -> String
+    needs Alloc
+{
+    match list(s)[..] { [move a, ..] => a, _ => long(s) }
+}
+
+fn if_there(s: str) -> String
+    needs Alloc
+{
+    if list(s)[0] is move a { a } else { long(s) }
+}
+
+fn main() {}

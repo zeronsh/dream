@@ -813,6 +813,13 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn is_of_a_slice(&self, mut e: ExprId) -> bool {
+        while !matches!(self.ty(e).kind(), TyKind::Slice(_)) {
+            let (ExprKind::Index(x, _) | ExprKind::Field(x, _) | ExprKind::Coerce(_, x)) = self.b.exprs[e].kind else { return false };
+            e = x;
+        }
+        true
+    }
     pub fn move_out(&mut self, pl: &Place, ty: Ty, span: Span) -> Val {
         let val = self.mask(pl.val, ty);
         if pl.root == NOWHERE {
@@ -821,15 +828,16 @@ impl<'a> Checker<'a> {
             }
             return Val { owned: Set::EMPTY, ..val };
         }
-        if !self.is_body_local(pl.root) {
-            return val;
-        }
-        if pl.reach != Reach::Owned || !pl.path.is_exact() || pl.behind {
+        let is_named = self.is_body_local(pl.root);
+        if pl.reach != Reach::Owned || if is_named { pl.behind || !pl.path.is_exact() } else { self.is_of_a_slice(pl.expr) } {
             self.access(pl, Access::Read, span);
             if self.reach {
                 self.report_move_from_borrow(pl, ty, span);
             }
             return Val { owned: Set::EMPTY, ..val };
+        }
+        if !is_named {
+            return val;
         }
         if self.reach {
             self.stays_in_place(&val, pl, span);

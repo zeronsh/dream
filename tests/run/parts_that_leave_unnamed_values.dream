@@ -1,0 +1,193 @@
+struct Row { name: String, n: usize }
+struct Deep { row: Row, all: Vec<String>, two: [String; 2], may: Option<String> }
+
+fn long(s: str) -> String
+    needs Alloc
+{
+    var o = String.new();
+    o.push_str(s);
+    o
+}
+
+fn list(s: str) -> Vec<String>
+    needs Alloc
+{
+    [long(s), "z{s}".to_string()]
+}
+
+fn two(s: str) -> [String; 2]
+    needs Alloc
+{
+    [long(s), "z{s}".to_string()]
+}
+
+fn row(s: str) -> Row
+    needs Alloc
+{
+    Row { name: long(s), n: s.len }
+}
+
+fn deep(s: str) -> Deep
+    needs Alloc
+{
+    Deep { row: row(s), all: list(s), two: two(s), may: Some(long(s)) }
+}
+
+fn field(s: str) -> String
+    needs Alloc
+{
+    row(s).name
+}
+
+fn below(s: str) -> String
+    needs Alloc
+{
+    deep(s).row.name
+}
+
+fn all(s: str) -> Vec<String>
+    needs Alloc
+{
+    deep(s).all
+}
+
+fn may(s: str) -> String
+    needs Alloc
+{
+    deep(s).may else { long("none") }
+}
+
+fn first(s: str) -> String
+    needs Alloc
+{
+    two(s)[1]
+}
+
+fn any(s: str, k: usize) -> String
+    needs Alloc
+{
+    two(s)[k]
+}
+
+fn below_any(s: str, k: usize) -> String
+    needs Alloc
+{
+    deep(s).two[k]
+}
+
+fn written(s: str, k: usize) -> String
+    needs Alloc
+{
+    [long(s), long("x"), "{s}{k}".to_string()][k]
+}
+
+fn list_of_lists(s: str) -> Vec<String>
+    needs Alloc
+{
+    [list(s)][0]
+}
+
+fn tuple(s: str) -> String
+    needs Alloc
+{
+    (long(s), 1).0
+}
+
+fn rest(s: str) -> Row
+    needs Alloc
+{
+    Row { ..row(s), n: 7 }
+}
+
+fn matched(s: str) -> String
+    needs Alloc
+{
+    match row(s) { Row { name, .. } => name }
+}
+
+fn of_a_list(s: str) -> String
+    needs Alloc
+{
+    match list(s) { [_, b] => b, _ => long("none") }
+}
+
+fn in_a_field(s: str) -> String
+    needs Alloc
+{
+    if deep(s).all is [a, ..] { a } else { long("none") }
+}
+
+fn beside(s: str) -> String
+    needs Alloc
+{
+    match (list(s), s.len) { ([move a, ..], 4) => a, _ => long("none") }
+}
+
+fn removed(s: str) -> String
+    needs Alloc
+{
+    list(s).remove(1)
+}
+
+fn popped(s: str) -> String
+    needs Alloc
+{
+    list(s).pop() else { long("none") }
+}
+
+fn copied(s: str) -> String
+    needs Alloc
+{
+    list(s)[1].clone()
+}
+
+fn named(s: str) -> usize
+    needs Alloc
+{
+    let a = list(s)[1];
+    a.len
+}
+
+fn yields(s: str) -> Iter<String>
+    needs Alloc
+{
+    for i in 0..2 { yield two(s)[i]; yield row(s).name }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<String> = []
+    for s in ["abcd", "efgh"] {
+        kept.push(field(s))
+        kept.push(below(s))
+        for x in all(s).into_iter() { kept.push(move x) }
+        kept.push(may(s))
+        kept.push(first(s))
+        kept.push(any(s, s.len - 3))
+        kept.push(below_any(s, s.len - 4))
+        kept.push(written(s, s.len - 2))
+        for x in list_of_lists(s).into_iter() { kept.push(move x) }
+        kept.push(tuple(s))
+        kept.push(rest(s).name)
+        kept.push(matched(s))
+        kept.push(of_a_list(s))
+        kept.push(in_a_field(s))
+        kept.push(beside(s))
+        kept.push(removed(s))
+        kept.push(popped(s))
+        kept.push(copied(s))
+        for x in yields(s) { kept.push(move x) }
+        let of_a_closure = |t: str| two(t)[0]
+        kept.push(of_a_closure(s))
+        kept.push("{named(s)}".to_string())
+    }
+    let after = list("PQRSTU")
+    var line = String.new()
+    for x in kept {
+        line.push_str(x)
+        line.push_str(" ")
+    }
+    Out.println("{line}{after[0]} {after[1]}")
+}
