@@ -5,7 +5,7 @@ error[E0502]: `kept` points into memory that no longer exists
    |                                 --------------- `bank` ends with this block
 26 |     kept[0].of("ann").balance()?
    |     ^^^^^^^
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = `bank` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0504]: the closure's result would keep a view of `bank`, which only lives during this call of the closure
   --> tests/fail/packages/an_actor_outside_its_host.dream:33:33
@@ -24,7 +24,7 @@ error[E0502]: `names` points into memory that no longer exists
    |                                   `turn` ends with this block
 42 |     names[0].iter().map(|n| n.clone()).collect()
    |     ^^^^^^^^
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = `turn` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0504]: the closure's result would point into `turn`, which ends here
   --> tests/fail/packages/an_actor_outside_its_host.dream:49:49

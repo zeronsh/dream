@@ -1,0 +1,30 @@
+use std.alloc.Heap
+use std.refs.Ref
+
+struct Slot<T> { cell: Ref<T> }
+struct Row<T> { cells: Vec<Ref<T>> }
+fn cell_of<T>(s: Slot<T>) -> Ref<T> from s { s.cell }
+impl<T: Copy> Row<T> {
+    fn at(self, i: usize) -> Ref<T> from self { self.cells[i] }
+    fn put(self, i: usize, v: T) { self.at(i).set(v) }
+}
+fn by_a_call<T: Copy>(s: Slot<T>, v: T) { cell_of(s).set(v) }
+fn not_said(s: Slot<str>, t: str) { by_a_call(s, t) }
+fn not_said_of_a_row(r: Row<str>, t: str) { r.put(0, t) }
+
+fn main() needs Alloc, Out {
+    let s = Slot { cell: Ref.new("first") }
+    let row = Row { cells: [Ref.new("first")] }
+    {
+        let text: String = "a text of {4usize}"
+        by_a_call(s, text[..])
+        row.put(0, text[..])
+    }
+    Out.println("{s.cell.get()} {row.cells[0].get()}")
+    let inner = Slot { cell: Ref.new(Ref.new(5u32)) }
+    {
+        provide Alloc = Heap {}
+        by_a_call(inner, Ref.new(6u32))
+    }
+    Out.println("{inner.cell.get().get()}")
+}

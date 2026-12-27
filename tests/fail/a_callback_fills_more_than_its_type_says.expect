@@ -52,7 +52,7 @@ error[E0520]: this puts what `x` holds in a cell behind a `Ref<str>`, and both m
 33 | fn another_cell(c: Ref<str> from x, d: Ref<str> from x, x: str) { go(c, x, |q, x| d.set(x)) }
    |                                                                                   ^^^^^^^^
    = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
-   = where the cell comes from is not known here: put this into it in a function that takes the cell as a parameter and is called by its name, and what a service hands out in a method of that service
+   = `x` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0520]: this puts what `x` holds in a cell behind a `Ref<str>`, and both may not live equally long
   --> tests/fail/a_callback_fills_more_than_its_type_says.dream:35:50

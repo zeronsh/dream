@@ -1,0 +1,59 @@
+error[E0502]: `last` points into memory that no longer exists
+  --> tests/fail/a_closure_keeps_what_it_is_lent.dream:10:5
+   |
+ 9 |     each_word(text, |w| last = w)
+   |                         -------- `w` ends with this block
+10 |     last.len
+   |     ^^^^
+   = `w` is lent for one run of the closure only: make `last` a `String` and keep a copy in it (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
+
+error[E0502]: `all` points into memory that no longer exists
+  --> tests/fail/a_closure_keeps_what_it_is_lent.dream:14:25
+   |
+14 |     each_word(text, |w| all.push(w))
+   |                         ^^^-------- `w` ends with this block
+   = `w` is lent for one run of the closure only: make `all` a `Vec<String>` and keep copies in it (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
+
+error[E0502]: `all` points into memory that no longer exists
+  --> tests/fail/a_closure_keeps_what_it_is_lent.dream:15:5
+   |
+14 |     each_word(text, |w| all.push(w))
+   |                         ----------- `w` ends with this block
+15 |     all.len
+   |     ^^^^^^^
+   = `w` is lent for one run of the closure only: make `all` a `Vec<String>` and keep copies in it (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
+
+error[E0520]: this puts what `w` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_closure_keeps_what_it_is_lent.dream:19:25
+   |
+19 |     each_word(text, |w| found.set(w))
+   |                         ^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = `w` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
+
+error[E0505]: this stores a view from `w` in `out`, which the caller keeps
+  --> tests/fail/a_closure_keeps_what_it_is_lent.dream:22:102
+   |
+22 | fn in_a_list_of_the_caller(text: str, mut out: Vec<str> from text) needs Alloc { each_word(text, |w| out.push(w)) }
+   |                                                                                                      ^^^^^^^^^^^
+   = `w` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
+
+error[E0502]: `part` points into memory that no longer exists
+  --> tests/fail/a_closure_keeps_what_it_is_lent.dream:26:5
+   |
+25 |     with_list(list, |x| part = x[0..1])
+   |                         -------------- `x` ends with this block
+26 |     part.len
+   |     ^^^^
+   = `x` is lent for one run of the closure only: make `part` a `Vec<u32>` and keep a copy in it (`.to_vec()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/a_closure_keeps_what_it_is_lent.dream:31:5
+   |
+30 |     with_cell(r, |x| kept = x)
+   |                      -------- `x` ends with this block
+31 |     kept.get().len
+   |     ^^^^
+   = `x` is lent for one run of the closure only: let the function that runs it hand out an `Iter` and loop over that
+
+7 errors; `dream explain E0502` tells more

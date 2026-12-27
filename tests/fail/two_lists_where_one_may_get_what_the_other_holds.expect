@@ -116,7 +116,6 @@ error[E0505]: this stores a view from `x` in `c`, which the caller keeps
     |
 128 |     y[0].walk(|x| c.push(x))
     |                   ^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `x` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 8 errors, 7 warnings; `dream explain E0505` tells more

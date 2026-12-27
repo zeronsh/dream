@@ -10,7 +10,7 @@ error[E0502]: `all` points into memory that no longer exists
    |
 39 |     with_view(|move p| all.push(move p))
    |                        ^^^------------- `p` ends with this block
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = `p` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0502]: `all` points into memory that no longer exists
   --> tests/fail/given_values_and_other_allocs.dream:40:19
@@ -19,7 +19,7 @@ error[E0502]: `all` points into memory that no longer exists
    |                        ---------------- `p` ends with this block
 40 |     Out.println("{all.len}")
    |                   ^^^^^^^
-   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+   = `p` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0519]: `push` may grow or free the memory of `all`, but it is from the `Alloc` around the current one
   --> tests/fail/given_values_and_other_allocs.dream:51:25
@@ -145,7 +145,7 @@ error[E0502]: `all` points into memory that no longer exists
     |
 155 |     kept(|move v| all.push(move v))
     |                   ^^^------------- `v` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = `v` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0502]: `all` points into memory that no longer exists
    --> tests/fail/given_values_and_other_allocs.dream:156:19
@@ -154,6 +154,6 @@ error[E0502]: `all` points into memory that no longer exists
     |                   ---------------- `v` ends with this block
 156 |     Out.println("{all.len}")
     |                   ^^^^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = `v` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 16 errors; `dream explain E0520` tells more

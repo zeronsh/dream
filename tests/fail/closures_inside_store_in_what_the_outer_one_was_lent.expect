@@ -3,24 +3,21 @@ error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
    |
 24 |             each(texts, |s| { outer[0] = s })
    |                               ^^^^^^^^^^^^
-   = the caller cannot see from the signature that the two are connected
-   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+   = `s` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:38:43
    |
 38 |             lend(mut short, |mut inner| { outer[0] = inner[0] })
    |                                           ^^^^^^^^^^^^^^^^^^^
-   = the caller cannot see from the signature that the two are connected
-   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+   = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:54:51
    |
 54 |                     lend(mut short, |mut inner| { outer[0] = inner[0] })
    |                                                   ^^^^^^^^^^^^^^^^^^^
-   = the caller cannot see from the signature that the two are connected
-   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+   = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0502]: `outer` points into memory that no longer exists
   --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:72:17
@@ -92,24 +89,21 @@ error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
     |
 102 |             both(mut a, mut b, |mut c, mut inner| { outer[0] = inner[0] })
     |                                                     ^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:118:45
     |
 118 |                 lend(mut two, |mut inner| { outer[0] = inner[0] })
     |                                             ^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:132:31
     |
 132 |             each(texts, |s| { outer[0] = s })
     |                               ^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `s` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:146:31
@@ -123,24 +117,21 @@ error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
     |
 159 |             each(texts, |s| { outer.push(s) })
     |                               ^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `s` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:173:43
     |
 173 |             lend(mut short, |mut inner| { outer.push(inner[0]) })
     |                                           ^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:189:51
     |
 189 |                     lend(mut short, |mut inner| { outer.push(inner[0]) })
     |                                                   ^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0502]: `outer` points into memory that no longer exists
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:207:17
@@ -214,24 +205,21 @@ error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
     |
 237 |             both(mut a, mut b, |mut c, mut inner| { outer.push(inner[0]) })
     |                                                     ^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:253:45
     |
 253 |                 lend(mut two, |mut inner| { outer.push(inner[0]) })
     |                                             ^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:267:31
     |
 267 |             each(texts, |s| { outer.push(s) })
     |                               ^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `s` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:281:31
@@ -245,72 +233,63 @@ error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
     |
 294 |             each(texts, |s| { outer.insert(0, s) })
     |                               ^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `s` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:308:43
     |
 308 |             lend(mut short, |mut inner| { outer.insert(0, inner[0]) })
     |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:324:51
     |
 324 |                     lend(mut short, |mut inner| { outer.insert(0, inner[0]) })
     |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:339:31
     |
 339 |             each(texts, |s| { outer = [s] })
     |                               ^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `s` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:353:43
     |
 353 |             lend(mut short, |mut inner| { outer = [inner[0]] })
     |                                           ^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:369:51
     |
 369 |                     lend(mut short, |mut inner| { outer = [inner[0]] })
     |                                                   ^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:384:47
     |
 384 |             each(texts, |s| { var t: str = s; swap(mut outer[0], mut t) })
     |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `s` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:398:66
     |
 398 |             lend(mut short, |mut inner| { var t: str = inner[0]; swap(mut outer[0], mut t) })
     |                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:416:25
     |
 416 |                         swap(mut outer[0], mut t)
     |                         ^^^^^^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view into `text` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:436:17
@@ -382,24 +361,21 @@ error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
     |
 468 |                 swap(mut outer[0], mut t)
     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:485:68
     |
 485 |                 lend(mut two, |mut inner| { var t: str = inner[0]; swap(mut outer[0], mut t) })
     |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:499:47
     |
 499 |             each(texts, |s| { var t: str = s; swap(mut outer[0], mut t) })
     |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `s` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:513:47
@@ -413,24 +389,21 @@ error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
     |
 526 |             each(texts, |s| { for mut x in mut outer { x = s } })
     |                                                        ^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `s` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:540:68
     |
 540 |             lend(mut short, |mut inner| { for mut x in mut outer { x = inner[0] } })
     |                                                                    ^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:556:76
     |
 556 |                     lend(mut short, |mut inner| { for mut x in mut outer { x = inner[0] } })
     |                                                                            ^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0502]: `outer` points into memory that no longer exists
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:574:34
@@ -504,24 +477,21 @@ error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
     |
 604 |             both(mut a, mut b, |mut c, mut inner| { for mut x in mut outer { x = inner[0] } })
     |                                                                              ^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:620:70
     |
 620 |                 lend(mut two, |mut inner| { for mut x in mut outer { x = inner[0] } })
     |                                                                      ^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:634:56
     |
 634 |             each(texts, |s| { for mut x in mut outer { x = s } })
     |                                                        ^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `s` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:648:56
@@ -535,80 +505,70 @@ error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
     |
 661 |             each(texts, |s| { outer.extend([s]) })
     |                               ^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `s` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:675:43
     |
 675 |             lend(mut short, |mut inner| { outer.extend([inner[0]]) })
     |                                           ^^^^^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:691:51
     |
 691 |                     lend(mut short, |mut inner| { outer.extend([inner[0]]) })
     |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:707:46
     |
 707 |             lend_item(mut one, |mut inner| { outer.name = inner.name })
     |                                              ^^^^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:720:31
     |
 720 |             each(texts, |s| { outer.name = s })
     |                               ^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `s` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:734:46
     |
 734 |             lend_item(mut one, |mut inner| { outer = Item { name: inner.name, n: 1 } })
     |                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:747:31
     |
 747 |             each(texts, |s| { outer = Item { name: s, n: 1 } })
     |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `s` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0505]: this stores a view from `inner` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:761:66
     |
 761 |             lend_item(mut one, |mut inner| { var t = inner.name; swap(mut outer.name, mut t) })
     |                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `inner` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:774:42
     |
 774 |             each(texts, |s| { var t = s; swap(mut outer.name, mut t) })
     |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `s` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0505]: this stores a view from `s` in `outer`, which the caller keeps
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:787:31
     |
 787 |             each(texts, |s| { outer = s })
     |                               ^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `s` is lent for one run of the closure only: keep an owned copy (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0502]: `outer` points into memory that no longer exists
    --> tests/fail/closures_inside_store_in_what_the_outer_one_was_lent.dream:797:37

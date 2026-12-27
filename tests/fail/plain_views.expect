@@ -51,7 +51,7 @@ error[E0502]: `out` points into memory that no longer exists
    |                             `b` ends with this block
 38 |     into[0] = out[0]
    |               ^^^
-   = name the value that it shows outside of this block, or make `out` a `Vec<u8>` and keep a copy in it (`.to_vec()`)
+   = `b` is lent for one run of the closure only: make `out` a `Vec<u8>` and keep a copy in it (`.to_vec()`), or let the function that runs it hand out an `Iter` and loop over that
 
 error[E0502]: `b` points into something that has changed
   --> tests/fail/plain_views.dream:45:5

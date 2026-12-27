@@ -1,0 +1,43 @@
+error[E0505]: this stores a view from `t` in `s`, which the caller keeps
+  --> tests/fail/a_generic_body_fills_a_cell_that_lives_longer.dream:12:37
+   |
+12 | fn not_said(s: Slot<str>, t: str) { by_a_call(s, t) }
+   |                                     ^^^^^^^^^^^^^^^
+   = the signature has to say it: `from t` after the type of `s`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn not_said(s: Slot<str> from t, t: str) { by_a_call(s, t) }
+
+error[E0505]: this stores a view from `t` in `r`, which the caller keeps
+  --> tests/fail/a_generic_body_fills_a_cell_that_lives_longer.dream:13:45
+   |
+13 | fn not_said_of_a_row(r: Row<str>, t: str) { r.put(0, t) }
+   |                                             ^^^^^^^^^^^
+   = the signature has to say it: `from t` after the type of `r`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn not_said_of_a_row(r: Row<str> from t, t: str) { r.put(0, t) }
+
+error[E0520]: this puts a view into `text` in a cell behind a `Slot<str>`, and both may not live equally long
+  --> tests/fail/a_generic_body_fills_a_cell_that_lives_longer.dream:20:9
+   |
+20 |         by_a_call(s, text[..])
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `text` as a parameter
+
+error[E0520]: this puts a view into `text` in a cell behind a `Row<str>`, and both may not live equally long
+  --> tests/fail/a_generic_body_fills_a_cell_that_lives_longer.dream:21:9
+   |
+21 |         row.put(0, text[..])
+   |         ^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `text` as a parameter
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Slot<Ref<u32>>`, and both may not live equally long
+  --> tests/fail/a_generic_body_fills_a_cell_that_lives_longer.dream:27:9
+   |
+26 |         provide Alloc = Heap {}
+   |                         ------- freed when this block ends
+27 |         by_a_call(inner, Ref.new(6u32))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+5 errors; `dream explain E0505` tells more

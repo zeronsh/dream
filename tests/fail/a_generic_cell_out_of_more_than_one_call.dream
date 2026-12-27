@@ -1,0 +1,11 @@
+use std.refs.Ref
+
+struct Slot<T> { cell: Ref<T> }
+fn cell_of<T>(s: Slot<T>) -> Ref<T> from s { s.cell }
+fn pass<T>(c: Ref<T>) -> Ref<T> from c { c }
+
+fn of_a_callback<T: Copy>(f: fn() -> Ref<T>, v: T) { f().set(v) }
+fn of_two_calls<T: Copy>(s: Slot<T>, v: T) { pass(cell_of(s)).set(v) }
+fn of_a_text(f: fn() -> Ref<str>, v: str) { f().set(v) }
+
+fn main() {}

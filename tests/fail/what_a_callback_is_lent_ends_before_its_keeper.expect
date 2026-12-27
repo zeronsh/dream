@@ -133,8 +133,7 @@ error[E0505]: this stores a view from `ui` in `pages`, which the caller keeps
     |
 159 |     names() |mut ui| { pages.read(mut ui) }
     |                        ^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `ui` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
     = a `G` may be a type that borrows; the bound `Owned` would refuse `Seen`, which implements `Reads` and borrows
 
 error[E0502]: `seen` points into memory that no longer exists
@@ -142,7 +141,7 @@ error[E0502]: `seen` points into memory that no longer exists
     |
 166 |     names() |mut ui| { seen.read(mut ui) }
     |                      --^^^^--------------- `ui` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = `ui` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0502]: `seen` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:167:19
@@ -151,14 +150,14 @@ error[E0502]: `seen` points into memory that no longer exists
     |                      --------------------- `ui` ends with this block
 167 |     Out.println("{seen.all:?}")
     |                   ^^^^^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = `ui` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:174:24
     |
 174 |     names() |mut ui| { kept.push(ui.items[0]) }
     |                      --^^^^-------------------- `ui` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = `ui` is lent for one run of the closure only: make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:175:19
@@ -167,14 +166,14 @@ error[E0502]: `kept` points into memory that no longer exists
     |                      -------------------------- `ui` ends with this block
 175 |     Out.println("{kept:?}")
     |                   ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = `ui` is lent for one run of the closure only: make `kept` a `Vec<String>` and keep copies in it (`.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:182:33
     |
 182 |     names() |mut ui| { swap(mut kept, mut ui) }
     |                      -----------^^^^----------- `ui` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = `ui` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:183:19
@@ -183,7 +182,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                      -------------------------- `ui` ends with this block
 183 |     Out.println("{kept.items:?}")
     |                   ^^^^^^^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = `ui` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0504]: the callback's argument keeps memory of a service that may end earlier
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:204:20
@@ -197,15 +196,14 @@ error[E0505]: this stores a view from `ui` in `pages`, which the caller keeps
     |
 211 |     from.give() |mut ui| { pages.draw(mut ui) }
     |                            ^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `ui` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:218:71
     |
 218 |     names() |mut ui| { ui.el() |mut ui| { ui.el() |mut ui| { swap(mut kept, mut ui) } } }
     |                      -------------------------------------------------^^^^--------------- `ui` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = `ui` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:219:19
@@ -214,7 +212,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                      -------------------------------------------------------------------- `ui` ends with this block
 219 |     Out.println("{kept.items:?}")
     |                   ^^^^^^^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = `ui` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0505]: this stores a view from `ui` in `self`, which the caller keeps
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:228:9
@@ -231,8 +229,7 @@ error[E0505]: this stores a view from `ui` in `pages`, which the caller keeps
 ...
 240 |     ui.el() |mut ui| { pages.look(mut ui) }
     |                        ^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `ui` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
     = a `G` may be a type that borrows: the bound `Owned` asks for one that does not
     = 2 more errors here with the same cause
     = try: fn looks<G: Looks + Owned>(mut ui: Ui<u32>, mut pages: G)
@@ -256,8 +253,7 @@ error[E0505]: this stores a view from `ui` in `pages`, which the caller keeps
     |
 246 |     ui.el() |mut ui| { pages.look(mut ui) }
     |                        ^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = `ui` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0520]: this puts what `ui` holds in a cell behind a `any Looks`, and both may not live equally long
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:246:24
@@ -265,7 +261,7 @@ error[E0520]: this puts what `ui` holds in a cell behind a `any Looks`, and both
 246 |     ui.el() |mut ui| { pages.look(mut ui) }
     |                        ^^^^^^^^^^^^^^^^^^
     = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
-    = where the cell comes from is not known here: put this into it in a function that takes the cell as a parameter and is called by its name, and what a service hands out in a method of that service
+    = `ui` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.clone()`, `.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:255:5
@@ -275,7 +271,7 @@ error[E0502]: `kept` points into memory that no longer exists
 254 |     ui.items.push(1)
 255 |     kept[0]
     |     ^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = `ui` is lent for one run of the closure only: make `kept` a `Vec<u32>` and keep a copy in it (`.to_vec()`)
 
 error[E0519]: `inside` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:266:5
@@ -294,7 +290,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |
 273 |     callbacks() |mut calls| { swap(mut kept, mut calls) }
     |                             -----------^^^^-------------- `calls` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = `calls` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:274:19
@@ -303,7 +299,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |                             ----------------------------- `calls` ends with this block
 274 |     Out.println("{kept.all.len}")
     |                   ^^^^^^^^^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = `calls` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0519]: `inside` and this call would grow or free the same memory with different `Alloc`s: it belongs to a service
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:296:5
@@ -410,7 +406,7 @@ error[E0502]: `kept` points into memory that no longer exists
     |
 395 |         in_a_slice(mut all) |mut all| { swap(mut kept, mut all[0]) }
     |                                       -----------^^^^--------------- `all` ends with this block
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = `all` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 error[E0502]: `kept` points into memory that no longer exists
    --> tests/fail/what_a_callback_is_lent_ends_before_its_keeper.dream:397:19
@@ -420,6 +416,6 @@ error[E0502]: `kept` points into memory that no longer exists
 396 |     }
 397 |     Out.println("{kept.items:?}")
     |                   ^^^^^^^^^^
-    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+    = `all` is lent for one run of the closure only: keep an owned copy (`.clone()`, `.to_string()`)
 
 44 errors; `dream explain E0504` tells more

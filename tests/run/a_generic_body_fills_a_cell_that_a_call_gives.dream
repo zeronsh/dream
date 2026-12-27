@@ -1,0 +1,63 @@
+use std.refs.Ref
+
+struct Slot<T> { cell: Ref<T> }
+struct Row<T> { cells: Vec<Ref<T>> }
+
+fn cell_of<T>(s: Slot<T>) -> Ref<T> from s { s.cell }
+fn pass<T>(c: Ref<T>) -> Ref<T> from c { c }
+
+impl<T: Copy> Slot<T> {
+    fn me(self) -> Ref<T> from self { self.cell }
+    fn put(self, v: T) { self.me().set(v) }
+}
+impl<T: Copy> Row<T> {
+    fn at(self, i: usize) -> Ref<T> from self { self.cells[i] }
+    fn put(self, i: usize, v: T) { self.at(i).set(v) }
+}
+
+fn by_a_call<T: Copy>(s: Slot<T>, v: T) { cell_of(s).set(v) }
+fn by_a_name<T: Copy>(s: Slot<T>, v: T) {
+    let c = cell_of(s)
+    c.set(v)
+}
+fn passed_on<T: Copy>(c: Ref<T>, v: T) { pass(c).set(v) }
+fn in_a_loop<T: Copy>(s: Slot<T>, v: T) { for _ in 0..2 { cell_of(s).set(v) } }
+fn in_a_closure<T: Copy>(s: Slot<T>, v: T) {
+    let f = || cell_of(s).set(v)
+    f()
+}
+fn from_a_view(s: Slot<str> from t, t: str) { by_a_call(s, t) }
+fn by_the_cell<T: Copy>(cell: Ref<T>, v: T) { cell.set(v) }
+
+fn main() needs Alloc, Out {
+    let text: String = "a text of {4usize}"
+    let s = Slot { cell: Ref.new("first") }
+    by_a_call(s, "call")
+    Out.println(s.cell.get())
+    by_a_name(s, "name")
+    Out.println(s.cell.get())
+    passed_on(s.cell, "passed")
+    Out.println(s.cell.get())
+    in_a_loop(s, "loop")
+    Out.println(s.cell.get())
+    in_a_closure(s, "closure")
+    Out.println(s.cell.get())
+    s.put("method")
+    Out.println(s.cell.get())
+    by_the_cell(pass(cell_of(s)), "cell")
+    Out.println(s.cell.get())
+    let row = Row { cells: [Ref.new(1u32), Ref.new(2u32)] }
+    row.put(1, 7)
+    Out.println("{row.cells[0].get()} {row.cells[1].get()}")
+    let inner = Slot { cell: Ref.new(Ref.new(5u32)) }
+    by_a_call(inner, row.cells[1])
+    row.put(1, 8)
+    Out.println("{inner.cell.get().get()}")
+    shown(text)
+}
+
+fn shown(text: str) needs Alloc, Out {
+    let s = Slot { cell: Ref.new("") }
+    from_a_view(s, text)
+    Out.println(s.cell.get())
+}

@@ -206,8 +206,40 @@ impl<'a> Checker<'a> {
             _ => None,
         }
     }
+    fn lent_to_a_closure(&self, token: u32) -> Option<LocalId> {
+        let l = match self.s.tokens.all.get(token as usize)? {
+            Token::Param { local, .. } => *local,
+            Token::Loan { root, .. } if self.is_body_local(*root) => LocalId(*root),
+            _ => return None,
+        };
+        self.b.closures.iter().any(|c| c.params.iter().any(|q| q.local == l)).then_some(l)
+    }
+    fn way_out_of_a_closure(&self, token: u32, keep: Option<(String, Ty)>) -> Option<String> {
+        const LOOP: &str = "let the function that runs it hand out an `Iter` and loop over that";
+        let l = self.lent_to_a_closure(token)?;
+        let (t, name) = (self.b.locals[l].ty, self.root_text(l.0));
+        let first = format!("`{name}` is lent for one run of the closure only");
+        if t.any(&mut |t| matches!(t.kind(), TyKind::Adt(d, _) if self.p.is_std(d) && self.p.defs[d].name.as_str() == "Ref")) {
+            return Some(format!("{first}: {LOOP}"));
+        }
+        let (keep, kept) = keep.unwrap_or_else(|| ("keep an owned copy".into(), t));
+        let how = match self.owned_like(kept).as_deref() {
+            Some("String") => "`.to_string()`",
+            Some(_) => "`.to_vec()`",
+            None => "`.clone()`, `.to_string()`",
+        };
+        let other = if self.owned_like(t).is_some() { format!(", or {LOOP}") } else { String::new() };
+        Some(format!("{first}: {keep} ({how}){other}"))
+    }
     fn remedy_for_what_shows(&self, l: LocalId, ev: Event) -> Option<String> {
         let (t, name) = (self.b.locals[l].ty, self.name(l)?);
+        if ev.death == Death::ScopeEnd && self.lent_to_a_closure(ev.token).is_some() {
+            let keep = match t.kind() {
+                TyKind::Adt(d, &[x]) if self.p.lang.get("Vec") == Some(d) => self.owned_like(x).map(|own| (format!("make `{name}` a `Vec<{own}>` and keep copies in it"), x)),
+                _ => self.owned_like(t).map(|own| (format!("make `{name}` a `{own}` and keep a copy in it"), t)),
+            };
+            return self.way_out_of_a_closure(ev.token, keep);
+        }
         let is_lent = matches!(self.s.tokens.all.get(ev.token as usize), Some(Token::Loan { .. }));
         let owned = match t.kind() {
             TyKind::Adt(d, &[x]) if self.p.lang.get("Vec") == Some(d) => format!("Vec<{}>", self.owned_like(x)?),
@@ -226,6 +258,7 @@ impl<'a> Checker<'a> {
         match (ev.death, self.s.tokens.all.get(ev.token as usize)) {
             (Death::ScopeEnd, Some(Token::Region { handler })) if !self.is_alloc_handler(*handler) => d.note("what needs the handler, or holds memory of it, has to end inside the block"),
             (Death::ScopeEnd, Some(Token::Region { .. })) => d.note("allocate it outside the block, or copy it with an outer `Alloc` before the block ends"),
+            (Death::ScopeEnd, _) if let Some(note) = self.way_out_of_a_closure(ev.token, None) => d.note(note),
             (Death::ScopeEnd, _) => d.note("declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)"),
             (Death::StatementEnd, _) => d.note("bind the text with `let` first, or store it with `.to_string()`"),
             (Death::Handed, _) => d.note("leave what is lent to an `Alloc` alone until nothing that was allocated in it is used any more"),
@@ -649,6 +682,7 @@ impl<'a> Checker<'a> {
             }
             Token::Loan { .. } => None,
             Token::Param { local, .. } if homes.iter().any(|h| self.are_of_one_run(local, *h)) => Some(CELL_OF_A_CALLBACK.into()),
+            _ if let Some(l) = self.lent_to_a_closure(t) => self.way_out_of_a_closure(t, Some(("keep an owned copy in a `var` or a list instead of a cell".into(), self.b.locals[l].ty))),
             Token::Param { .. } | Token::Caller { alloc: true } if by_contract => Some(for_callers()),
             Token::Param { local, .. } if self.param_index(local).is_some() => Some("take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell".into()),
             Token::Region { handler } if !self.is_alloc_handler(handler) => Some(OF_A_SERVICE.into()),
@@ -682,6 +716,7 @@ impl<'a> Checker<'a> {
             Token::Region { handler } => d.label(self.b.locals[handler].span, "freed when this block ends").note(format!("fill `{name}` outside the `provide` block, or build a local value and copy the result")),
             Token::Loan { root, .. } if root == l.0 => d.note(format!("`{name}` would point into itself: store an index or an owned copy (`.to_string()`, `.clone()`)")),
             _ => match self.source_of(t).filter(|_| self.param_index(l).is_some()) {
+                Some(i) if self.comes_out_of_calls(l, i, helps) => d.note(format!("the cell comes out of a call here, and no `from` says that `{}` may go into it: take the cell itself as a parameter, such as `cell: Ref<T>`, and let the caller find it", self.root_text(self.b.params[i].0))),
                 Some(_) if !helps => d.note("no `from` in the signature allows it: store an owned copy (`.to_string()`, `.clone()`) or an index"),
                 Some(i) if self.param_index(l) == Some(i) && self.lends_its_cells(l) => self.say_who_may_link(d, l),
                 Some(i) if goes_both_ways => d.note(format!("what is called here may also store the other way round, which no `from` can say: store it right here (`{name}.. = ..`) and write `from {}` after the type of `{name}`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index", self.root_text(self.b.params[i].0))),
@@ -703,6 +738,7 @@ impl<'a> Checker<'a> {
                     };
                     d.note(format!("`{what}` ends with this function, and no signature can change that: {way}"))
                 }
+                None if let Some(note) = self.way_out_of_a_closure(t, None) => d.note(note),
                 None => d.note("the caller cannot see from the signature that the two are connected").note("store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter"),
             },
         };
@@ -710,6 +746,11 @@ impl<'a> Checker<'a> {
             return self.report(d);
         }
         self.report_unannounced(d, self.param_index(l).map_or(Origin::RESULT, |i| i as u32), t);
+    }
+    fn comes_out_of_calls(&self, l: LocalId, source: usize, helps: bool) -> bool {
+        let t = self.b.locals[self.b.params[source]].ty;
+        let gives_no_cell = matches!(t.kind(), TyKind::Param(..)) && !self.is_a_callback(source) && self.p.bounds_of(self.def).iter().all(|b| b.ty != t || self.p.is_std(b.trait_.def));
+        self.stored_by_a_call && gives_no_cell && self.param_index(l).is_some_and(|own| own == source || !helps && self.is_a_callback(own))
     }
     fn is_a_callback(&self, param: usize) -> bool {
         let none = Generics::default();

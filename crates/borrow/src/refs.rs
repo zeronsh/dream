@@ -207,6 +207,8 @@ impl<'a> Checker<'a> {
         if self.props(op.ty) & (props::V0 | props::V1) == 0 || matches!(op.ty.kind(), TyKind::Ptr(_)) {
             return Set::EMPTY;
         }
+        let only_itself = Operand { val: Val { top: Set::EMPTY, deep: Set::EMPTY, ..op.val }, ..*op };
+        let op = if !op.val.owned.is_empty() && self.is_a_cell_of_something_generic(op.ty) { &only_itself } else { op };
         let found = self.reached_by(op);
         let k = self.props(op.ty);
         let shows_cells = k & props::VIEWS_OWNED != 0 && !matches!(op.ty.kind(), TyKind::Any(_)) && (k & props::LINKS != 0 || k & props::REFS != 0 && Builder { p: self.p, props: &mut self.s.props }.has_cells_with_views(op.ty));
@@ -234,6 +236,9 @@ impl<'a> Checker<'a> {
             }
         }
         homes
+    }
+    fn is_a_cell_of_something_generic(&mut self, t: Ty) -> bool {
+        !matches!(t.kind(), TyKind::View(_)) && self.is_shared(t) && matches!(crate::shared::storable(self.p, self.props_for(t), t).kind(), TyKind::Tuple(ts) if ts.iter().all(|t| matches!(t.kind(), TyKind::Param(..))))
     }
     fn keeps_owners_in_cells(&mut self, t: Ty) -> bool {
         self.props(t) & props::LINKS != 0 || self.hands_owners(t)

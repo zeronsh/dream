@@ -1,0 +1,40 @@
+use std.refs.Ref
+
+fn each_word(text: str, f: fn(str)) { for w in text.split(' ') { f(w) } }
+fn words(text: str) -> Iter<str> from text { for w in text.split(' ') { yield w } }
+fn each_part(list: [u32], f: fn([u32])) { for i in 0..list.len { f(list[i..]) } }
+fn lent(r: Ref<str>) -> Iter<Ref<str>> from r { yield r }
+
+fn fill(text: str, mut out: Vec<str> from text) needs Alloc { for w in words(text) { out.push(w) } }
+fn longest(text: str) -> str needs Alloc {
+    let found = Ref.new("")
+    for w in words(text) { if w.len > found.get().len { found.set(w) } }
+    found.get()
+}
+
+fn main() needs Alloc, Out {
+    let text: String = "one three {1u32}"
+    var last = "none".to_string()
+    each_word(text, |w| last = w.to_string())
+    var all: Vec<String> = []
+    each_word(text, |w| all.push(w.to_string()))
+    Out.println("{last} {all.len} {all[1]}")
+    var part: Vec<u32> = []
+    each_part([1, 2, 3], |p| part = p.to_vec())
+    Out.println("{part.len} {part[0]}")
+    var seen = "none"
+    for w in words(text) { seen = w }
+    var views: Vec<str> = []
+    fill(text, mut views)
+    Out.println("{seen} {views.len} {longest(text)}")
+    let r = Ref.new("shared")
+    var kept = Ref.new("own")
+    var refs: Vec<Ref<str>> = []
+    let cell = Ref.new(kept)
+    for x in lent(r) {
+        kept = x
+        refs.push(x)
+        cell.set(x)
+    }
+    Out.println("{kept.get()} {refs.len} {cell.get().get()}")
+}
