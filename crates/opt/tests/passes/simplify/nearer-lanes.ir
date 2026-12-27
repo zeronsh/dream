@@ -1,0 +1,70 @@
+func @less_or_other(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i32x8 v0 + 0 align 1
+  v4 = load.i32x8 v1 + 0 align 1
+  v6 = cmp.slt v3, v4
+  v7 = select v6, v3, v4
+  store v7, v2 + 0 align 1
+  ret
+}
+
+func @less_swapped(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i32x8 v0 + 0 align 1
+  v4 = load.i32x8 v1 + 0 align 1
+  v6 = cmp.sle v3, v4
+  v7 = select v6, v4, v3
+  store v7, v2 + 0 align 1
+  ret
+}
+
+func @more_or_other(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i16x16 v0 + 0 align 1
+  v4 = load.i16x16 v1 + 0 align 1
+  v6 = cmp.sgt v3, v4
+  v7 = select v6, v3, v4
+  store v7, v2 + 0 align 1
+  ret
+}
+
+func @more_swapped(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i8x16 v0 + 0 align 1
+  v4 = load.i8x16 v1 + 0 align 1
+  v6 = cmp.sge v3, v4
+  v7 = select v6, v4, v3
+  store v7, v2 + 0 align 1
+  ret
+}
+
+func @below_or_other(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i64x4 v0 + 0 align 1
+  v4 = load.i64x4 v1 + 0 align 1
+  v6 = cmp.ult v3, v4
+  v7 = select v6, v3, v4
+  store v7, v2 + 0 align 1
+  ret
+}
+
+func @above_swapped(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i32x4 v0 + 0 align 1
+  v4 = load.i32x4 v1 + 0 align 1
+  v6 = cmp.ugt v3, v4
+  v7 = select v6, v4, v3
+  store v7, v2 + 0 align 1
+  ret
+}
+
+func @another_is_compared(v0: ptr, v1: ptr, v2: ptr) {
+b0:
+  v3 = load.i32x8 v0 + 0 align 1
+  v4 = load.i32x8 v1 + 0 align 1
+  v5 = load.i32x8 v2 + 0 align 1
+  v6 = cmp.slt v3, v5
+  v7 = select v6, v3, v4
+  store v7, v2 + 0 align 1
+  ret
+}

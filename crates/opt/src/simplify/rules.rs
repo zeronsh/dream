@@ -1951,7 +1951,7 @@ impl Simplifier<'_> {
                 Some(0) => Some(b),
                 Some(k) if k == mask(self.f.ty(c).scalar_bits()) => Some(a),
                 Some(_) => None,
-                None => self.changed_where(c, a, b, ty).or_else(|| self.other_limit(c, a, b)),
+                None => self.nearer_lanes(c, a, b, ty).or_else(|| self.changed_where(c, a, b, ty)).or_else(|| self.other_limit(c, a, b)),
             };
         }
         if let Some(t) = self.truth(c) {
@@ -2154,6 +2154,18 @@ impl Simplifier<'_> {
         Some(self.cast(CastOp::Trunc, ty, v))
     }
 
+    fn nearer_lanes(&mut self, c: Value, a: Value, b: Value, ty: Type) -> Option<Value> {
+        let Inst::Cmp(cc, x, y) = self.def(c) else { return None };
+        if matches!(cc, Cc::Eq | Cc::Ne) || !ty.is_int() || self.f.ty(x) != ty {
+            return None;
+        }
+        let (when_first, when_second) = nearer(cc);
+        match (a, b) {
+            _ if (a, b) == (x, y) => Some(self.bin(when_first, x, y)),
+            _ if (a, b) == (y, x) => Some(self.bin(when_second, x, y)),
+            _ => None,
+        }
+    }
     fn select_compare(&mut self, cc: Cc, x: Value, y: Value, a: Value, b: Value, ty: Type) -> Option<Value> {
         use BinOp::*;
         let m = mask(ty.scalar_bits());
@@ -2181,13 +2193,7 @@ impl Simplifier<'_> {
             }
             return None;
         }
-        let min_max = |cc: Cc| match cc {
-            Cc::Slt | Cc::Sle => (SMin, SMax),
-            Cc::Sgt | Cc::Sge => (SMax, SMin),
-            Cc::Ult | Cc::Ule => (UMin, UMax),
-            _ => (UMax, UMin),
-        };
-        let (when_first, when_second) = min_max(cc);
+        let (when_first, when_second) = nearer(cc);
         if (a, b) == (x, y) {
             return Some(self.bin(when_first, x, y));
         }
@@ -2451,6 +2457,16 @@ impl Simplifier<'_> {
             };
         }
         None
+    }
+}
+
+fn nearer(cc: Cc) -> (BinOp, BinOp) {
+    use BinOp::*;
+    match cc {
+        Cc::Slt | Cc::Sle => (SMin, SMax),
+        Cc::Sgt | Cc::Sge => (SMax, SMin),
+        Cc::Ult | Cc::Ule => (UMin, UMax),
+        _ => (UMax, UMin),
     }
 }
 
