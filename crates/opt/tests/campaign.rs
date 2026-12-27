@@ -1,5 +1,9 @@
 use dream_interp::diff::*;
+use dream_ir::cfg::Loops;
+use dream_ir::{FuncId, Function, Term, parse, verify};
+use dream_opt::loops::canon::ask_at_the_end_what_is_begun_anyway;
 use dream_opt::{Opts, optimize, optimize_with, pass_named};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 fn setting(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(default)
@@ -351,4 +355,67 @@ fn writes_before_a_trap_are_seen_in_corners() {
 #[test]
 fn writes_before_a_trap_are_seen_in_variants_of_hard_programs() {
     seen_after_a_trap(Source::Mutants);
+}
+
+#[test]
+fn loops_that_are_begun_anyway_may_ask_at_their_end() {
+    let (first, count) = (setting("DREAM_FUZZ_FROM", 0), setting("DREAM_FUZZ", 1000));
+    for (name, all) in [("programs", programs(first, count)), ("kernels", kernels(first, count)), ("edges", edges(first, count))] {
+        let turned = AtomicU64::new(0);
+        for is_optimized in [false, true] {
+            all.expect_clean(&|c| {
+                check_transform(c, &|m| {
+                    if is_optimized {
+                        optimize(m, &Opts::from_env());
+                    }
+                    for f in m.bodies.iter_mut().flatten() {
+                        turned.fetch_add(ask_at_the_end_what_is_begun_anyway(f) as u64, Relaxed);
+                    }
+                    verify::module(m).unwrap_or_else(|e| panic!("{e}"));
+                })
+            });
+        }
+        println!("{name}: {} functions turned", turned.load(Relaxed));
+        assert!(turned.load(Relaxed) > 0 || name == "edges", "no loop of the {name} was turned");
+    }
+}
+
+fn header_asks(f: &Function) -> bool {
+    let loops = Loops::compute(f, &dream_ir::cfg::Cfg::compute(f));
+    let l = loops.loops.iter().next().unwrap();
+    let Term::Br { then, els, .. } = f.blocks[l.header].term else { return false };
+    f.blocks[l.header].insts.len() < 3 && l.blocks.contains(&then.block) != l.blocks.contains(&els.block)
+}
+
+#[test]
+fn only_a_loop_that_is_begun_anyway_asks_at_its_end() {
+    for (turns, is_turned) in [("iconst.i32 6", true), ("iconst.i32 0", false), ("load.i32 v0 + 0 align 4", false)] {
+        let text = format!(
+            "func @main(v0: ptr) -> i32 export {{
+b0:
+  v1 = iconst.i32 0
+  v2 = iconst.i32 1
+  v3 = {turns}
+  jump b1(v1, v1)
+b1(v4: i32, v5: i32):
+  v6 = cmp.ult v4, v3
+  br v6, b2, b3
+b2:
+  v7 = mul v5, v4
+  v8 = add v7, v2
+  store v8, v0 + 4 align 4
+  v9 = add v4, v2
+  jump b1(v9, v8)
+b3:
+  ret v5
+}}
+"
+        );
+        let mut m = parse::parse_module(&text).unwrap();
+        let f = m.bodies[FuncId(0)].as_mut().unwrap();
+        assert!(header_asks(f));
+        assert_eq!(ask_at_the_end_what_is_begun_anyway(f), is_turned, "{turns}");
+        assert_eq!(header_asks(f), !is_turned, "{turns}");
+        verify::module(&m).unwrap();
+    }
 }

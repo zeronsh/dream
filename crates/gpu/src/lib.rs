@@ -67,6 +67,7 @@ pub use text::Tongue;
 
 use dream_ir::{Block, Builder, Callee, FuncId, Function, Inst, InstId, Module, Term, Type, Value};
 use dream_opt::ipo::inline::{self, Told};
+use dream_opt::loops::canon;
 use dream_opt::pm::Change;
 use dream_opt::{Opts, Pass, calls, control, dce, memory, optimize_with, promote, ranges, simplify, views};
 use shader::Shader;
@@ -550,6 +551,10 @@ impl Ready {
         fetched::elements_at_once(&mut f, &face.inputs);
         near::meet_once(&self.module, &mut f);
         sooner::wait_once(&self.module, &mut f, &face.inputs, &self.counts);
+        if matches!(to, Target::Direct { .. }) && canon::ask_at_the_end_what_is_begun_anyway(&mut f) {
+            tree::settle_edges(&mut f);
+            f.compact();
+        }
         let f = &f;
         let tree = tree::tree(f, match to {
             Target::Vulkan(_) => tree::Jumps::Merged,

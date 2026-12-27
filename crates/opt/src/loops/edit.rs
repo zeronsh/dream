@@ -295,7 +295,7 @@ pub fn set_operand(f: &mut Function, s: Site, old: Value, new: Value) {
     }
 }
 
-fn known_cmp(f: &Function, cc: Cc, a: Value, b: Value) -> Option<bool> {
+pub fn known_cmp(f: &Function, cc: Cc, a: Value, b: Value) -> Option<bool> {
     let ty = f.ty(a);
     if ty.is_vector() {
         return None;

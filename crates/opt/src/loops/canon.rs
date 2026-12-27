@@ -2,7 +2,7 @@ use super::edit::*;
 use super::known::Known;
 use crate::clone::Cloner;
 use dream_base::{BitSet, FxHashMap, IndexVec, List};
-use dream_ir::cfg::{Cfg, Edges, LoopId, Loops};
+use dream_ir::cfg::{Cfg, Edges, Loop, LoopId, Loops};
 use dream_ir::claims::Asked;
 use std::rc::Rc;
 use dream_ir::*;
@@ -15,6 +15,30 @@ struct Canon<'a> {
     preds: Preds,
     ends: Vec<(Block, Block)>,
     changed: bool,
+    only_begun: bool,
+}
+
+pub fn ask_at_the_end_what_is_begun_anyway(f: &mut Function) -> bool {
+    let (cfg, loops) = Known::default().cfg(f);
+    let is_begun = |l: &Loop| cfg.preds[l.header].iter().any(|p| !l.blocks.contains(p) && first_way(f, *p, l.header).is_some_and(|b| l.blocks.contains(&b)));
+    if !loops.loops.iter().any(is_begun) {
+        return false;
+    }
+    let mut c = Canon { f, loops, preds: Preds::new(&cfg), ends: vec![], changed: false, only_begun: true };
+    c.entries_and_latches();
+    c.rotate();
+    let changed = c.changed;
+    drop(c);
+    let cfg = Cfg::compute(f);
+    merge_chains(f, &cfg);
+    changed
+}
+
+fn first_way(f: &Function, before: Block, h: Block) -> Option<Block> {
+    let (Term::Jump(entry), Term::Br { cond, then, els, .. }) = (f.blocks[before].term, f.blocks[h].term) else { return None };
+    let Some(Inst::Cmp(cc, x, y)) = f.def_inst(cond) else { return None };
+    let first = |v: Value| f.blocks[h].params.iter().position(|p| *p == v).map_or(v, |k| f.vals[entry.args][k]);
+    known_cmp(f, cc, first(x), first(y)).map(|yes| if yes { then.block } else { els.block })
 }
 
 fn fold_branches(f: &mut Function, cfg: &Cfg) -> bool {
@@ -40,7 +64,7 @@ pub fn run(f: &mut Function, k: &mut Known) -> bool {
     if loops.loops.is_empty() {
         return changed;
     }
-    let mut c = Canon { f, loops, preds: Preds::new(&cfg), ends: vec![], changed: false };
+    let mut c = Canon { f, loops, preds: Preds::new(&cfg), ends: vec![], changed: false, only_begun: false };
     c.entries_and_latches();
     c.rotate();
     let moved = c.changed;
@@ -143,7 +167,7 @@ pub fn simplify(f: &mut Function, k: &mut Known) -> bool {
         return false;
     }
     let mut params = trivial_params(f, &cfg, &loops);
-    let mut c = Canon { f, loops, preds: Preds::new(&cfg), ends: vec![], changed: false };
+    let mut c = Canon { f, loops, preds: Preds::new(&cfg), ends: vec![], changed: false, only_begun: false };
     c.entries_and_latches();
     c.exits();
     if c.changed {
@@ -299,6 +323,9 @@ impl Canon<'_> {
                 continue;
             }
             let Term::Jump(entry) = self.f.blocks[pre].term else { continue };
+            if self.only_begun && first_way(self.f, pre, h) != Some(body) {
+                continue;
+            }
             let live = |i: &InstId| self.f.insts[*i].op != Inst::Nop;
             let insts = &self.f.blocks[h].insts;
             if insts.iter().any(|i| matches!(self.f.insts[*i].op, Inst::Call(..) | Inst::SwitchStack { .. } | Inst::Syscall(_) | Inst::Privileged(..))) {
