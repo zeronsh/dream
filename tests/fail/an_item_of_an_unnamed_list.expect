@@ -1,0 +1,190 @@
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+  --> tests/fail/an_item_of_an_unnamed_list.dream:90:5
+   |
+90 |     list(s)[1]
+   |     ^^^^^^^^^^
+   = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+  --> tests/fail/an_item_of_an_unnamed_list.dream:96:5
+   |
+96 |     list(s)[k]
+   |     ^^^^^^^^^^
+   = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `Row` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:102:5
+    |
+102 |     rows(s)[0]
+    |     ^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:108:5
+    |
+108 |     rows(s)[0].name
+    |     ^^^^^^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `Row` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:114:5
+    |
+114 |     bag(s).all[0]
+    |     ^^^^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:120:5
+    |
+120 |     [list(s), list(s)][1][0]
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:126:5
+    |
+126 |     (list(s), 1).0[0]
+    |     ^^^^^^^^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:132:5
+    |
+132 |     list(s)[0..1][0]
+    |     ^^^^^^^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:138:5
+    |
+138 |     two(s)[0..1][0]
+    |     ^^^^^^^^^^^^^^^
+    = copy it with `.clone()`, pass it on as a plain argument, or swap in a replacement with `replace(mut place, new)`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `Box<Row>` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:144:5
+    |
+144 |     boxes(s)[0]
+    |     ^^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `any Say` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:150:5
+    |
+150 |     says(s)[0]
+    |     ^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `move fn() -> usize` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:156:5
+    |
+156 |     runs(s)[0]
+    |     ^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `T` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:162:5
+    |
+162 |     alone(move t)[0]
+    |     ^^^^^^^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:169:5
+    |
+169 |     may(s)?[0]
+    |     ^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:175:5
+    |
+175 |     (may(s) else { list("x") })[0]
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:181:27
+    |
+181 |     if s.len > 1 { return list(s)[0] };
+    |                           ^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:188:40
+    |
+188 |     match s.len { 0 => long("x"), _ => list(s)[0] }
+    |                                        ^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:194:15
+    |
+194 |     let a = { list(s)[1] };
+    |               ^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:201:15
+    |
+201 |     same(move list(s)[1])
+    |               ^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:207:22
+    |
+207 |     Row { name: move list(s)[1], n: 2 }
+    |                      ^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:213:13
+    |
+213 |     Row { ..rows(s)[0], n: 2 }
+    |             ^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:219:22
+    |
+219 |     let f = |t: str| list(t)[1];
+    |                      ^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:226:46
+    |
+226 |     let f = |t: str| { if t.len > 1 { return list(t)[1] }; long(t) };
+    |                                              ^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:233:27
+    |
+233 |     for i in 0..2 { yield list(s)[i] }
+    |                           ^^^^^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:239:35
+    |
+239 |     match rows(s)[0] { Row { move name, .. } => name }
+    |                                   ^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:245:26
+    |
+245 |     match list(s)[..] { [move a, ..] => a, _ => long(s) }
+    |                          ^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+error[E0506]: `this temporary value` is only borrowed here, so its `String` cannot be moved out
+   --> tests/fail/an_item_of_an_unnamed_list.dream:251:22
+    |
+251 |     if list(s)[0] is move a { a } else { long(s) }
+    |                      ^^^^^^
+    = take an element out with `remove`, `swap_remove` or `pop`, swap in a replacement with `replace(mut place, new)`, or use `.clone()`
+
+27 errors; `dream explain E0506` tells more
