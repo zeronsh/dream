@@ -1,0 +1,247 @@
+use std.alloc.Heap
+
+struct Two { a: str, n: usize }
+
+fn pick(l: [str], y: str) -> str { if l.len > 0 { y } else { "" } }
+
+fn let_in(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        let t = l.iter().map(|b| y).last() else { "" }
+        n += t.len
+    }
+    n
+}
+
+fn for_in(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        for t in l.iter().map(|b| y) { n += t.len }
+    }
+    n
+}
+
+fn for_var(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        var w = ""
+        for t in l.iter().map(|b| y) { if t.len > w.len { w = t } }
+        n += w.len
+    }
+    n
+}
+
+fn zip_in(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        for (t, u) in l.iter().zip([y].iter()) { n += t.len + u.len }
+    }
+    n
+}
+
+fn match_in(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        match l.iter().map(|b| y).last() { Some(t) => { n += t.len }, None => {} }
+    }
+    n
+}
+
+fn is_in(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        if l.iter().map(|b| y).last() is Some(t) { n += t.len }
+    }
+    n
+}
+
+fn fold_in(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        n += l.iter().fold("", |a, b| y).len
+    }
+    n
+}
+
+fn coll_in(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        let q = l.iter().map(|b| (y, b.len)).collect()
+        for (t, k) in q { n += t.len + k }
+    }
+    n
+}
+
+fn into(y: str) -> usize
+    needs Alloc
+{
+    var best = ""
+    var n = 0usize
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        best = l.into_iter().map(|b| y).last() else { "" }
+        n += best.len
+    }
+    n
+}
+
+fn print_in(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        let t = l.iter().map(|b| y).last() else { "" }
+        let s = "{t}!"
+        n += s.len
+    }
+    n
+}
+
+fn cmp_in(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        let t = l.iter().map(|b| y).max() else { "" }
+        if t == y { n += 1 }
+    }
+    n
+}
+
+fn call_in(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        let t = l.iter().map(|b| y).max() else { "" }
+        n += pick([t], y).len
+    }
+    n
+}
+
+fn u_let(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        let t = [y].iter().map(|x| "<{x}>").collect().iter().map(|b| y).last() else { "" }
+        n += t.len
+    }
+    n
+}
+
+fn u_len(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        n += [y].iter().map(|x| "<{x}>").collect().iter().fold("", |a, b| y).len
+    }
+    n
+}
+
+fn u_for(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        for t in [y].iter().map(|x| "<{x}>").collect().iter().map(|b| y) { n += t.len }
+    }
+    n
+}
+
+fn u_is(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        if [y].iter().map(|x| "<{x}>").collect().iter().map(|b| y).last() is Some(t) { n += t.len }
+    }
+    n
+}
+
+fn u_match(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        match [y].iter().map(|x| "<{x}>").collect().iter().map(|b| y).last() {
+            Some(t) => { n += t.len },
+            None => {}
+        }
+    }
+    n
+}
+
+fn u_block(y: str) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    {
+        let t = { [y].iter().map(|x| "<{x}>").collect().iter().map(|b| b.len).sum() }
+        n += t
+    }
+    n
+}
+
+fn u_into(y: str) -> usize
+    needs Alloc
+{
+    var best = ""
+    var n = 0usize
+    {
+        best = [y].iter().map(|x| "<{x}>").collect().into_iter().map(|b| y).last() else { "" }
+        n += best.len
+    }
+    n
+}
+
+test "a text from beside a list of texts that stays where the list is" {
+    provide Alloc = Heap {}
+    expect let_in("abc") > 0
+    expect for_in("abc") > 0
+    expect for_var("abc") > 0
+    expect zip_in("abc") > 0
+    expect match_in("abc") > 0
+    expect is_in("abc") > 0
+    expect fold_in("abc") > 0
+    expect coll_in("abc") > 0
+    expect into("abc") > 0
+    expect print_in("abc") > 0
+    expect cmp_in("abc") > 0
+    expect call_in("abc") > 0
+    expect u_let("abc") > 0
+    expect u_len("abc") > 0
+    expect u_for("abc") > 0
+    expect u_is("abc") > 0
+    expect u_match("abc") > 0
+    expect u_block("abc") > 0
+    expect u_into("abc") > 0
+}

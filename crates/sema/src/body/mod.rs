@@ -20,6 +20,7 @@ mod path;
 mod places;
 mod pure;
 mod select;
+mod stays;
 mod stmt;
 mod taken;
 mod texts;

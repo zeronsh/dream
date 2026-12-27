@@ -1,0 +1,424 @@
+struct Two { a: str, n: usize }
+
+fn pick(l: [str], y: str) -> str { if l.len > 0 { y } else { "" } }
+
+fn by_for(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        for t in l.iter().map(|b| y) { best = t }
+    }
+    best
+}
+
+fn by_forzip(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        for (t, u) in l.iter().zip([y].iter()) { if t.len > 0 { best = u } }
+    }
+    best
+}
+
+fn by_let(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        let t = l.iter().map(|b| y).last() else { "" }
+        best = t
+    }
+    best
+}
+
+fn by_letif(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        if l.iter().map(|b| y).last() is Some(t) { best = t }
+    }
+    best
+}
+
+fn by_match(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        match l.iter().map(|b| y).last() { Some(t) => { best = t }, None => {} }
+    }
+    best
+}
+
+fn by_push(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        var all: Vec<str> = []
+        all.push(l.iter().map(|b| y).last() else { "" })
+        best = all[0]
+    }
+    best
+}
+
+fn by_two(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        let t = Two { a: l.iter().map(|b| y).last() else { "" }, n: 1 }
+        best = t.a
+    }
+    best
+}
+
+fn by_inner(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        var inner = ""
+        for k in 0..2usize { inner = l.iter().map(|b| y).last() else { "" } }
+        best = inner
+    }
+    best
+}
+
+fn by_trim(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        best = (l.iter().map(|b| y).last() else { "" }).trim()
+    }
+    best
+}
+
+fn by_slice(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        best = (l.iter().map(|b| y).last() else { "" })[1..]
+    }
+    best
+}
+
+fn by_u_last(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        best = [y].iter().map(|x| "<{x}>").collect().iter().map(|b| y).last() else { "" }
+    }
+    best
+}
+
+fn by_u_zip(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        best = [y].iter()
+            .map(|x| "<{x}>")
+            .collect()
+            .iter()
+            .zip([y].iter())
+            .map(|p| p.1)
+            .last() else { "" }
+    }
+    best
+}
+
+fn by_u_fold(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        best = [y].iter().map(|x| "<{x}>").collect().iter().fold("", |a, b| y)
+    }
+    best
+}
+
+fn by_u_for(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        for t in [y].iter().map(|x| "<{x}>").collect().iter().map(|b| y) { best = t }
+    }
+    best
+}
+
+fn by_sorted(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        var s = l.iter().map(|b| y).collect()
+        s.sort()
+        best = s[0]
+    }
+    best
+}
+
+fn of_peekfor(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        var p = l.iter().map(|b| y).peekable()
+        for t in p { best = t }
+    }
+    best
+}
+
+fn of_peek(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        var p = l.iter().map(|b| y).peekable()
+        if p.next() is Some(t) { best = t }
+    }
+    best
+}
+
+fn of_named(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        let it = l.iter().map(|b| y)
+        best = it.last() else { "" }
+    }
+    best
+}
+
+fn of_namedfor(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        let it = l.iter().map(|b| y)
+        for t in it { best = t }
+    }
+    best
+}
+
+fn of_while(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        var it = l.iter().map(|b| y)
+        while it.next() is Some(t) { best = t }
+    }
+    best
+}
+
+fn of_enum(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        for (i, t) in l.iter().map(|b| y).enumerate() { best = t }
+    }
+    best
+}
+
+fn of_chain(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        best = l.iter().map(|b| y).chain([y].iter()).last() else { "" }
+    }
+    best
+}
+
+fn of_user_it(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        best = l.iter().map(|b| pick([b], y)).last() else { "" }
+    }
+    best
+}
+
+fn of_pairfor(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        for (t, k) in l.iter().map(|b| (y, b.len)) { if k > 0 { best = t } }
+    }
+    best
+}
+
+fn of_struct(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        best = (l.iter().map(|b| Two { a: y, n: b.len }).last() else { Two { a: "", n: 0 } }).a
+    }
+    best
+}
+
+fn of_opt(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        best = l.iter().map(|b| if b.len > 0 { Some(y) } else { None }).last() else { None } else {
+            ""
+        }
+    }
+    best
+}
+
+fn of_zipl(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        best = [y].iter().zip(l.iter()).map(|p| p.0).last() else { "" }
+    }
+    best
+}
+
+fn of_zipfor(y: str) -> str
+    needs Alloc
+{
+    var best = ""
+    {
+        let l = [y].iter().map(|x| "<{x}>").collect()
+        for (t, u) in [y].iter().zip(l.iter()) { if u.len > 0 { best = t } }
+    }
+    best
+}
+
+fn end_last(y: str) -> str
+    needs Alloc
+{
+    let l = [y].iter().map(|x| "<{x}>").collect()
+    l.iter().map(|b| y).last() else { "" }
+}
+
+fn end_fold(y: str) -> str
+    needs Alloc
+{
+    let l = [y].iter().map(|x| "<{x}>").collect()
+    l.iter().fold("", |a, b| y)
+}
+
+fn end_fold_seen(y: str) -> str
+    needs Alloc
+{
+    let l = [y].iter().map(|x| "<{x}>").collect()
+    l.iter().fold(y, |a, b| a)
+}
+
+fn end_scan(y: str) -> str
+    needs Alloc
+{
+    let l = [y].iter().map(|x| "<{x}>").collect()
+    l.iter().scan("", |mut a, b| { a = y; Some(a) }).last() else { "" }
+}
+
+fn end_zip(y: str) -> str
+    needs Alloc
+{
+    let l = [y].iter().map(|x| "<{x}>").collect()
+    l.iter().zip([y].iter()).map(|p| p.1).last() else { "" }
+}
+
+fn end_filter_map(y: str) -> str
+    needs Alloc
+{
+    let l = [y].iter().map(|x| "<{x}>").collect()
+    l.iter().filter_map(|b| if b.len > 0 { Some(y) } else { None }).last() else { "" }
+}
+
+fn longest(names: [str]) -> str
+    needs Alloc
+{
+    var best = ""
+    for k in 0..2usize {
+        let shown = names.iter().map(|n| "{n}{k}:").collect()
+        best = shown.iter().zip(names.iter()).filter(|p| p.0.len > 4).map(|p| p.1).last() else {
+            best
+        }
+    }
+    best
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let y = "abc"
+    Out.print("{by_for(y)} ")
+    Out.print("{by_forzip(y)} ")
+    Out.print("{by_let(y)} ")
+    Out.print("{by_letif(y)} ")
+    Out.print("{by_match(y)} ")
+    Out.print("{by_push(y)} ")
+    Out.print("{by_two(y)} ")
+    Out.print("{by_inner(y)} ")
+    Out.print("{by_trim(y)} ")
+    Out.print("{by_slice(y)} ")
+    Out.print("{by_u_last(y)} ")
+    Out.print("{by_u_zip(y)} ")
+    Out.print("{by_u_fold(y)} ")
+    Out.print("{by_u_for(y)} ")
+    Out.print("{by_sorted(y)} ")
+    Out.print("{of_peekfor(y)} ")
+    Out.print("{of_peek(y)} ")
+    Out.print("{of_named(y)} ")
+    Out.print("{of_namedfor(y)} ")
+    Out.print("{of_while(y)} ")
+    Out.print("{of_enum(y)} ")
+    Out.print("{of_chain(y)} ")
+    Out.print("{of_user_it(y)} ")
+    Out.print("{of_pairfor(y)} ")
+    Out.print("{of_struct(y)} ")
+    Out.print("{of_opt(y)} ")
+    Out.print("{of_zipl(y)} ")
+    Out.print("{of_zipfor(y)} ")
+    Out.print("{end_last(y)} ")
+    Out.print("{end_fold(y)} ")
+    Out.print("{end_fold_seen(y)} ")
+    Out.print("{end_scan(y)} ")
+    Out.print("{end_zip(y)} ")
+    Out.print("{end_filter_map(y)} ")
+    Out.println("{longest(["a", "bcd"])}")
+}

@@ -1,4 +1,5 @@
 use super::owners::Kept;
+use super::stays::Seen;
 use super::*;
 use crate::resolve;
 use dream_base::List;
@@ -381,7 +382,10 @@ impl Fcx<'_> {
                 plan.nexts.push((up, args));
                 self.retype_pat(pat, args[0], Mode::Move, plan)
             }
-            ExprKind::For { pat, iter, source: IterSource::Generator, mode, .. } if iter == e && mode != Mode::Mut && let TyKind::Opaque(d, args) = now.kind() => self.retype_pat(pat, self.item_after(d, args)?, Mode::Move, plan),
+            ExprKind::For { pat, iter, source: IterSource::Generator, mode, .. } if iter == e && mode != Mode::Mut && let TyKind::Opaque(d, args) = now.kind() => {
+                self.stays_with_its_list(Seen::Names(pat), e, above, plan).then_some(())?;
+                self.retype_pat(pat, self.item_after(d, args)?, Mode::Move, plan)
+            }
             ExprKind::PropagateOption(_) => self.follow(up, self.inside_an_option(now)?, above, plan),
             ExprKind::ElseOption { value, block } if value == e => {
                 let inner = self.inside_an_option(now)?;
@@ -407,6 +411,9 @@ impl Fcx<'_> {
             }
             ExprKind::Call { .. } => {
                 let of = self.stage(up, NO, plan)?.ty;
+                if !matches!(of.kind(), TyKind::Opaque(..)) {
+                    self.stays_with_its_list(Seen::Value(up), up, above, plan).then_some(())?;
+                }
                 self.follow(up, of, above, plan)
             }
             _ => None,
@@ -739,7 +746,7 @@ impl Fcx<'_> {
         let is_captured = || self.body.closures.iter().any(|c| c.captures.iter().any(|x| x.local == l));
         x.kind == LocalKind::Var && whole.lo <= x.span.lo && x.span.hi <= whole.hi && !is_captured()
     }
-    fn let_of(&self, l: LocalId) -> Option<(PatId, ExprId, Mode)> {
+    pub(super) fn let_of(&self, l: LocalId) -> Option<(PatId, ExprId, Mode)> {
         let binds = |p: PatId| matches!(self.body.pats[p].kind, PatKind::Bind { local, sub } if local == l && sub.is_none());
         self.body.stmts.raw.iter().find_map(|s| match s.kind {
             StmtKind::Let { pat, init, els, mode } if init.is_some() && els.is_none() && binds(pat) => Some((pat, init, mode)),
