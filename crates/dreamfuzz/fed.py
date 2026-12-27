@@ -31,6 +31,10 @@ class Gen(ignored.Gen):
         f = r.choice(list(self.how))
         call, kind = self.ask(f), self.how[f][1]
         seen = self.seen_of(kind, v)
+        if self.taker == kind and r.random() < 0.6:
+            if r.random() < 0.3:
+                return self.line(f"let {v} = {call}\nif sum % 3 > 0 {{ sum +%= (t.take)(move {v}) }}")
+            return self.line(f"sum = sum *% 3 +% {r.choice([f'(t.take)({call})', f'given_on{self.k}(t, {call})'])}")
         how = r.randrange(16 if deep else 12)
         if how == 0:
             return self.line(f"let {v} = {call}\nsum = sum *% 7 +% {seen}")
@@ -76,6 +80,16 @@ class Gen(ignored.Gen):
         made = r.choice([m for m in ignored.MADE[kind] if "?" not in m]).format(r.choice(["i", "(i +% k)"]))
         return r.choice([f"|i| {made}", f"|i| {{ let a = {made}; a }}", f"|i| if i % 2 == 0 {{ {made} }} else {{ {made.replace('i', 'i', 1)} }}"])
 
+    def keeper(self, kind):
+        r, names = self.r, []
+        body = r.choice(["4", self.seen_of(kind, "x"), "lost(move x)", "apart", "makes"])
+        if body == "apart":
+            p = self.pattern(kind, names) if kind not in ignored.ENUMS else "_"
+            body = f"{{ let {p} = move x\n{self.seen(names)} }}"
+        if body == "makes":
+            body = f"{{ let own = name(k)\n{self.seen_of(kind, 'x')} +% own.len }}"
+        return f"move |x| {body}" + (" +% k" if body[0] != "{" and r.random() < 0.3 else "")
+
     def program(self):
         r, parts = self.r, []
         for k in range(TESTS):
@@ -83,13 +97,17 @@ class Gen(ignored.Gen):
             kinds = [r.choice(KINDS) for _ in range(r.choice([1, 1, 2]))]
             names = ["f", "g"][: len(kinds)]
             held = r.random() < 0.3
+            self.k, self.taker = k, r.choice([*kinds, None])
             self.how = {f: (f"(h.{f})" if held else f, kind) for f, kind in zip(names, kinds)}
             body = [self.step(2) for _ in range(r.choice([1, 2, 3, 4]))]
             fields = ", ".join(f"{f}: {'move ' if held else ''}fn(usize) -> {kind}" for f, kind in zip(names, kinds))
             if held:
                 parts.append(f"\nstruct Held{k} {{ {fields} }}\n")
-            parts.append(kept.cat(f"\nfn fed{k}({f'h: Held{k}' if held else fields}, n: usize) -> usize\n{{\nvar sum = n\n", *body, "sum\n}\n"))
-            outer = [(f"c{i}", kind) for i, kind in enumerate(kinds) if r.random() < 0.5 and not held]
+            taker = f", t: Took{k}" if self.taker else ""
+            if taker:
+                parts.append(f"\nstruct Took{k} {{ take: move fn(move {self.taker}) -> usize }}\nfn given_on{k}(t: Took{k}, move x: {self.taker}) -> usize {{ (t.take)(move x) }}\n")
+            parts.append(kept.cat(f"\nfn fed{k}({f'h: Held{k}' if held else fields}{taker}, n: usize) -> usize\n{{\nvar sum = n\n", *body, "sum\n}\n"))
+            outer = [(f"c{i}", kind) for i, kind in enumerate(kinds) if r.random() < 0.5 and not held and not taker]
             lets = "".join(f"let {c} = {self.maker(kind, [])}\n" for c, kind in outer)
             lets = lets.replace("= |i|", "= |i: usize|")
             makers = [self.maker(kind, outer) for kind in kinds]
@@ -97,6 +115,8 @@ class Gen(ignored.Gen):
                 given = f"Held{k} {{ {', '.join(f'{f}: move {m}' for f, m in zip(names, makers))} }}"
             else:
                 given = ", ".join(makers)
+            if taker:
+                given += f", Took{k} {{ take: {self.keeper(self.taker)} }}"
             call = f"fed{k}({given}, k)"
             inside = r.choice(["", "", "Heap", "Arena", "Guard"])
             if inside:

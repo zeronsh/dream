@@ -76,7 +76,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 let ops = self.arguments(callee, args);
                 self.jumping = jumps;
-                let r = self.call_value(p, vl, ops, l, dst, on_fail);
+                let r = self.call_value(Some(e), p, vl, ops, l, dst, on_fail);
                 if l.ty == Ty::UNIT && matches!(r, Place::Val(_)) && !self.b.dead() { Self::unit() } else { r }
             }
         };
@@ -452,7 +452,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn call_def(&mut self, def: DefId, targs: Tys, ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         self.call_def_with(def, targs, ops, Lends::Nothing, l, dst, on_fail)
     }
-    fn call_def_with(&mut self, def: DefId, targs: Tys, ops: Vec<Operand>, lends: Lends, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+    pub fn call_def_with(&mut self, def: DefId, targs: Tys, ops: Vec<Operand>, lends: Lends, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         if self.b.dead() {
             self.lending = false;
             return self.dead_place(l);
@@ -834,7 +834,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.collect(join, d)
     }
 
-    pub fn call_value(&mut self, p: Place, vl: Lay, ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
+    pub fn call_value(&mut self, call: Option<ExprId>, p: Place, vl: Lay, ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         if self.b.dead() {
             return self.dead_place(l);
         }
@@ -880,7 +880,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if self.b.dead() {
                     return self.dead_place(l);
                 }
-                let env: Vec<EnvNode> = f.needs.iter().map(|n| self.env_find(*n)).collect();
+                let mut env: Vec<EnvNode> = f.needs.iter().map(|n| self.env_find(*n)).collect();
+                if self.cx.takes_memory_over(f.params, f.needs) {
+                    let lent = call.and_then(|e| self.lends_to_a_kept_closure(e));
+                    env.push(self.lent_node(lent));
+                }
                 let handlers: Vec<Ty> = env.iter().map(|n| n.ty).collect();
                 let mut all = vec![Operand { place: Place::Val(v), lay: vl, mode: Mode::Read }];
                 all.extend(ops);

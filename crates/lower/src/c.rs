@@ -639,7 +639,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if matches!(key.part, Part::Served { user, .. } if user & IN_BLOCK != 0) {
                     env = self.load(Addr::ptr(env).add(CLOSURE_IN_BLOCK), self.b.pointer());
                 }
-                self.call_value(Place::Mem(Addr::ptr(env)), l, ops, ret, dst_of_result, 0)
+                self.call_value(None, Place::Mem(Addr::ptr(env)), l, ops, ret, dst_of_result, 0)
             }
         };
         if self.b.dead() && caught.is_none() {

@@ -1,0 +1,160 @@
+use std.alloc.Heap
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that is owned {n}"
+}
+
+struct Two { a: String, b: String }
+
+struct Kept { f: move fn(move String) -> usize }
+
+struct KeptTwo { f: move fn(move Two) -> usize }
+
+struct Back { f: move fn(move String) -> String }
+
+struct Named { f: move fn(move String, usize) -> usize, name: String }
+
+fn count(move s: String) -> usize { s.len }
+
+fn without_an_alloc() -> Kept { Kept { f: move |s| s.len } }
+
+fn called(k: Kept) -> usize
+    needs Alloc
+{
+    (k.f)(text(1))
+}
+
+fn passed_on(k: Kept, move s: String) -> usize { (k.f)(move s) }
+
+fn over_all(ks: Vec<Kept>, n: usize) -> usize
+    needs Alloc
+{
+    var all = 0usize
+    for k in ks { all += (k.f)(text(n)) }
+    all
+}
+
+test "that throws it away" {
+    provide Alloc = Heap {}
+    let k = Kept { f: move |_s| 1 }
+    expect (k.f)(text(1)) == 1
+    expect (k.f)(text(2)) == 1
+}
+
+test "that looks at it" {
+    provide Alloc = Heap {}
+    let k = Kept { f: move |s| s.len }
+    expect (k.f)(text(1)) == 22
+}
+
+test "that holds something" {
+    provide Alloc = Heap {}
+    let own = text(5)
+    let n = own.len
+    let k = Kept { f: move |s| s.len + n }
+    expect (k.f)(text(1)) == 44
+}
+
+test "that holds a text and makes one" {
+    provide Alloc = Heap {}
+    let own = text(5)
+    let k = Kept {
+        f: move |s| {
+            let more = text(s.len)
+            more.len + own.len + s.len
+        }
+    }
+    expect (k.f)(text(1)) == 67
+    expect (k.f)(text(2)) == 67
+}
+
+test "in a list" {
+    provide Alloc = Heap {}
+    let ks = [
+        Kept { f: move |_s| 1 },
+        Kept { f: move |s| s.len },
+        Kept { f: move |s| count(move s) }
+    ]
+    for k in ks { expect (k.f)(text(1)) > 0 }
+}
+
+test "in a list of a function" {
+    provide Alloc = Heap {}
+    var ks: Vec<Kept> = []
+    ks.push(Kept { f: move |_s| 1 })
+    ks.push(Kept { f: move |s| count(move s) })
+    expect over_all(ks, 1) == 23
+}
+
+test "made where no Alloc is" {
+    let k = without_an_alloc()
+    provide Alloc = Heap {}
+    expect called(k) == 22
+}
+
+test "made and called in functions" {
+    provide Alloc = Heap {}
+    let k = without_an_alloc()
+    expect called(k) == 22
+    expect passed_on(k, text(1)) == 22
+}
+
+test "that takes it apart" {
+    provide Alloc = Heap {}
+    let k = KeptTwo {
+        f: move |t| {
+            let Two { a, .. } = move t
+            a.len
+        }
+    }
+    expect (k.f)(Two { a: text(1), b: text(2) }) == 22
+    let l = KeptTwo {
+        f: move |t| {
+            let b = move t.b
+            b.len
+        }
+    }
+    expect (l.f)(Two { a: text(1), b: text(2) }) == 22
+}
+
+test "that hands it on" {
+    provide Alloc = Heap {}
+    let k = Kept { f: move |s| count(move s) }
+    expect (k.f)(text(1)) == 22
+    let l = Kept { f: move |s| passed_on(without_an_alloc(), move s) }
+    expect (l.f)(text(1)) == 22
+}
+
+test "that has a second parameter" {
+    provide Alloc = Heap {}
+    let k = Named { f: move |s, n| if n > 1 { count(move s) } else { 0 }, name: text(3) }
+    expect (k.f)(text(1), 1) + (k.f)(text(1), 2) + k.name.len == 44
+}
+
+test "below another Heap" {
+    provide Alloc = Heap {}
+    let outer = text(1)
+    let inside = {
+        provide Alloc = Heap {}
+        let k = Kept { f: move |s| s.len }
+        (k.f)(text(1)) + called(k)
+    }
+    expect inside + outer.len == 66
+}
+
+test "in an Arena" {
+    provide Alloc = Arena {}
+    let k = Kept { f: move |s| s.len }
+    expect (k.f)(text(1)) + called(k) == 44
+}
+
+test "that gives it back" {
+    provide Alloc = Heap {}
+    let k = Back { f: move |s| move s }
+    expect (k.f)(text(1)).len == 22
+    let l = Back { f: move |s| if s.len > 3 { move s } else { text(1) } }
+    let given = (l.f)(text(2))
+    expect given.len == 22
+}

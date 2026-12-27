@@ -1,5 +1,5 @@
 use crate::cx::Cx;
-use crate::fx::Fx;
+use crate::fx::{EnvNode, Fx};
 use crate::notes::Question;
 use dream_borrow::Homes;
 use dream_sema::{any, resolve};
@@ -83,6 +83,9 @@ impl Cx<'_> {
     }
     fn is_given_memory_by_callbacks(&self, sig: &FnSig, args: Tys) -> bool {
         sig.params.iter().any(|q| self.gives_memory(self.mono(called(Some(&sig.generics), q.ty).unwrap_or(q.ty), args)))
+    }
+    pub fn takes_memory_over(&self, params: &[(Mode, Ty)], needs: &[Ty]) -> bool {
+        params.iter().any(|(m, t)| *m == Mode::Move && self.owns_in_place(*t)) && !needs.iter().any(|n| self.is_alloc(*n))
     }
     pub fn lets_go(&self, d: DefId, args: Tys) -> bool {
         self.is_so(Question::LetsGo(d, args))
@@ -200,6 +203,11 @@ impl Cx<'_> {
             {
                 found.calls.push((def, args));
             }
+            if let ExprKind::Call { callee: Callee::Value(_), args, .. } = x.kind
+                && is_new(&|h| h.may_lend_the_alloc(e))
+            {
+                found.values.extend(b.args[args].iter().filter(|a| a.mode == Mode::Move && a.value.is_some()).map(|a| b.exprs[a.value].ty));
+            }
         }
         found.values.append(&mut replaced);
         found.values.extend(homes.caught().filter(|x| !known.is_some_and(|h| h.fails_with_ours(x.0))).map(|x| x.1));
@@ -210,6 +218,15 @@ impl Cx<'_> {
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
+    pub fn lends_to_a_kept_closure(&mut self, call: ExprId) -> Option<EnvNode> {
+        if !self.frees_by_itself() {
+            return None;
+        }
+        let homes = self.homes_here();
+        let homes = homes.as_ref().as_ref()?;
+        let node = if homes.may_lend_the_alloc(call) { self.current_alloc().map(|_| self.env_find(self.cx.alloc_service()))? } else { self.envs[self.env_with(homes.lends_the_alloc_of(call)?)? as usize] };
+        self.cx.takes_single_values_back(node.ty).then_some(node)
+    }
     pub fn lends_its_alloc(&mut self, call: ExprId, def: DefId, args: Tys) -> Lends {
         let ExprKind::Call { args: given, .. } = self.kind(call) else { return Lends::Nothing };
         let is_seen = |a: &Arg| a.mode != Mode::Read && self.is_seen_by_a_pointer(a.value);

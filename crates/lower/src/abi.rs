@@ -313,7 +313,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         Part::Behind => of(cx, InstKey { def: k.def, part: Part::Fn, args: intern_tys(&k.args[1..]) }),
         Part::Handed => {
             let TyKind::Fn(f) = k.args[0].kind() else { unreachable!() };
-            handed(cx, f.params, f.ret, f.fails, f.needs, &k.args[1..])
+            handed(cx, f.params, f.ret, f.fails, &with_an_alloc(cx, f.needs.to_vec(), k.args.len() - 1), &k.args[1..])
         }
         Part::Held { id, given } => {
             let c = &cx.bodies.body(k.def).unwrap().closures[ClosureId(id)];
@@ -321,7 +321,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let own = intern_tys(own);
             let locals = &cx.bodies.body(k.def).unwrap().locals;
             let params: Vec<_> = c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, locals[p.local].ty, own))).collect();
-            let services: Vec<Ty> = c.given.iter().map(|g| cx.mono(g.0, own)).collect();
+            let services = with_an_alloc(cx, c.given.iter().map(|g| cx.mono(g.0, own)).collect(), given as usize);
             handed(cx, &params, cx.mono_in_closure(k.def, id, c.ret, own), &flat_errors(cx, &c.fails, own), &services, handlers)
         }
         Part::Fn if cx.dispatches(&k) => {
@@ -399,7 +399,9 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         Part::ItemCode => {
             let sig = cx.p.sig(k.def);
             let params: Vec<_> = sig.params.iter().map(|p| (p.mode, cx.mono(p.ty, k.args))).collect();
-            handed(cx, &params, cx.mono(sig.ret, k.args), &fn_errors(cx, k.def, k.args), &[], &[])
+            let lent = [cx.lent_record()];
+            let handlers = if cx.takes_memory_over(&params, &[]) { &lent[..] } else { &[] };
+            handed(cx, &params, cx.mono(sig.ret, k.args), &fn_errors(cx, k.def, k.args), &with_an_alloc(cx, vec![], handlers.len()), handlers)
         }
         Part::Next | Part::State => {
             let ty = Ty::new(TyKind::Opaque(k.def, k.args));
@@ -471,6 +473,13 @@ pub fn owned(cx: &Cx, params: &[(Mode, Ty)], ret: Ty, errs: &[Ty]) -> FnAbi {
     let mut v = vec![(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)];
     v.extend(params.iter().map(|(m, t)| (*m, *t, Role::Plain)));
     build(cx, Shape { params: &v, ret, errs: Ty::error_set(errs), needs: &[] }, FuncAttrs::default())
+}
+
+fn with_an_alloc(cx: &Cx, mut services: Vec<Ty>, handlers: usize) -> Vec<Ty> {
+    if handlers > services.len() {
+        services.push(cx.alloc_service());
+    }
+    services
 }
 
 fn handed(cx: &Cx, params: &[(Mode, Ty)], ret: Ty, errs: &[Ty], services: &[Ty], handlers: &[Ty]) -> FnAbi {

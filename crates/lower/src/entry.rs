@@ -228,10 +228,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn held(&mut self, key: InstKey, id: u32, given: usize) {
         let env = self.handler_params();
         let own = intern_tys(&key.args[..key.args.len() - given]);
-        self.closure_part(key.def, id, key.args, own, env, Captures::Held);
+        let declared = self.cx.bodies.body(key.def).unwrap().closures[ClosureId(id)].given.len();
+        let all = intern_tys(&key.args[..own.len() + declared]);
+        self.closure_part(key.def, id, all, own, env, Captures::Held);
     }
     fn closure_part(&mut self, def: DefId, id: u32, all: Tys, own: Tys, given: u32, captures: Captures) {
         let frame = self.part_frame(def, all);
+        self.frames[frame].is_lent |= captures == Captures::Held && self.envs.get(given as usize).is_some_and(|n| n.ty == self.cx.lent_record()) && !self.cx.has_its_own_alloc(def);
         self.visits.iter_mut().for_each(|v| v.callback = true);
         self.go(frame);
         self.frames[frame].env = given;
@@ -303,7 +306,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.bare_frame(key.def);
         let ops: Vec<Operand> = (1..self.abi.params.len()).map(|i| Operand { place: self.incoming(i, false), lay: self.abi.params[i].lay, mode: self.abi.params[i].mode }).collect();
         let Scope::Body { dst, lay, .. } = self.scopes[0] else { unreachable!() };
-        let r = self.call_def(key.def, key.args, ops, lay, dst, 0);
+        let lent = self.abi.handlers.first().map(|h| (h.service, h.ty, h.at));
+        let lends = match lent.filter(|_| self.cx.lets_go(key.def, key.args)) {
+            Some((service, ty, at)) => crate::lent::Lends::Of(self.env_push(NO_ENV, service, ty, at.map(|i| Addr::ptr(self.b.param(i as usize))))),
+            None => crate::lent::Lends::Nothing,
+        };
+        let r = self.call_def_with(key.def, key.args, ops, lends, lay, dst, 0);
         self.return_place(r);
     }
     fn const_eval(&mut self, key: InstKey, k: u32) {

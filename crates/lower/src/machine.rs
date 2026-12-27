@@ -498,6 +498,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         Place::Mem(Addr { temp: true, ..d })
     }
+    pub fn lent_node(&mut self, lent: Option<EnvNode>) -> EnvNode {
+        let (service, ty) = (self.cx.alloc_service(), self.cx.lent_record());
+        if let Some(node) = lent.filter(|n| n.ty == ty) {
+            return node;
+        }
+        let l = self.lay(ty);
+        if lent.is_none() {
+            let nothing = self.cx.global(dream_ir::Global { data: vec![0; l.size as usize], align_log2: l.align.trailing_zeros() as u8, writable: false, ..dream_ir::Global::default() });
+            let at = self.b.ins(Inst::GlobalAddr(nothing, 0));
+            return EnvNode { service, ty, addr: Some(Addr::ptr(at)), parent: NO_ENV, by: Provider::Caller };
+        }
+        let at = self.temp(l);
+        self.lend_to_a_kept_one(at, l, lent);
+        EnvNode { service, ty, addr: Some(at), parent: NO_ENV, by: Provider::Caller }
+    }
     fn lend_to_a_kept_one(&mut self, to: Addr, l: Lay, lent: Option<EnvNode>) {
         let heap = lent.and_then(|n| Some((n.addr?, self.cx.allocator(n.ty)?)));
         if let Some((from, d)) = heap
