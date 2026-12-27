@@ -1028,6 +1028,40 @@ impl Builder<'_> {
         }
         r
     }
+    fn owns_nothing_it_could_give(&mut self, t: Ty) -> bool {
+        const GIVES: u32 = props::O | props::EXCLUSIVE | props::ITERATOR | props::GENERIC | props::RAW | props::HOLDS_RUNS;
+        self.props.of(self.p, t) & GIVES == 0 && self.no_cell_owns_memory(t)
+    }
+    fn no_cell_owns_memory(&mut self, t: Ty) -> bool {
+        let p = self.p;
+        let (mut all, mut next) = (vec![t], 0);
+        while let Some(t) = all.get(next).copied() {
+            next += 1;
+            let mut fields = vec![];
+            match t.kind() {
+                TyKind::View(x) | TyKind::Slice(x) => fields.push(x),
+                TyKind::Str => {}
+                _ if is_open(t) || next > MOST_TYPES => return false,
+                _ => parts(p, t, &mut |x| fields.push(x)),
+            }
+            if let TyKind::Adt(d, args) = t.kind()
+                && !p.defs[d].exclusive
+                && (is_cell(p, t) || p.is_handle(d))
+            {
+                let is_empty = |x: &Ty| matches!(x.kind(), TyKind::Array(_, n) if n.as_const() == Some(0));
+                if args.iter().any(|x| self.props.of(p, *x) & props::SLOTS != 0) || fields.iter().any(|x| !is_empty(x) && self.props.of(p, *x) & props::SLOTS != 0) {
+                    return false;
+                }
+                continue;
+            }
+            for x in fields {
+                if !all.contains(&x) {
+                    all.push(x);
+                }
+            }
+        }
+        true
+    }
     fn carries_nothing(&mut self, sig: &Signature) -> bool {
         let mut plain = |t: Ty| self.props.of(self.p, t) & props::SLOTS == 0;
         sig.from.is_empty() && sig.item.is_none() && plain(sig.ret) && sig.fails.iter().all(|t| plain(*t)) && sig.params.iter().all(|q| q.0 != Mode::Mut && callback_type(q.1, &Generics::default()).is_none() || plain(q.1)) && !sig.params.iter().any(|q| self.props.of(self.p, q.1) & (props::SHARED | props::REFS) != 0)
@@ -1089,6 +1123,9 @@ impl Builder<'_> {
         for (i, (mode, _)) in sig.params.iter().enumerate() {
             if *mode != Mode::Read {
                 handed_over |= source(i, OWNED) | source(i, DEEP);
+            }
+            if *mode == Mode::Move && self.owns_nothing_it_could_give(sig.params[i].1) {
+                handed_over &= !(source(i, OWNED) | source(i, DEEP));
             }
             if *mode == Mode::Mut && (shapes[i].explicit & VIEWS == VIEWS || shapes[i].generics() != 0) {
                 handed_over |= source(i, TOP);

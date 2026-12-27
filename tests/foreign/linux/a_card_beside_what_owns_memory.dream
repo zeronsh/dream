@@ -1,0 +1,98 @@
+use std.c.Foreign
+use std.refs.Ref
+use std.shader
+use std.shader.At
+use gpu.vulkan.{Buffer, Commands, Gpu}
+
+@shader.kernel(64)
+fn doubled(at: At, mut here: u32, of: [u32]) { here = of[at.index] * 2 }
+
+struct Named { name: String, steps: Buffer<u32>, cells: Buffer<u32> }
+struct Listed { names: Vec<String>, steps: Buffer<u32>, cells: Buffer<u32> }
+struct Counted { count: Ref<usize>, steps: Buffer<u32>, cells: Buffer<u32> }
+
+fn named(mut all: Named, move commands: Commands) -> Commands from commands
+    needs Foreign
+{
+    var work = commands.compute()
+    work.run(doubled.with(mut all.steps, all.cells))
+    all.name.clear()
+    work.end()
+}
+
+fn listed(mut all: Listed, move commands: Commands) -> Commands from commands
+    needs Foreign
+{
+    var work = commands.compute()
+    for i in 0..3 {
+        if i % 2 == 0 {
+            work.run(doubled.with(mut all.steps, all.cells))
+        } else {
+            work.run(doubled.with(mut all.cells, all.steps))
+        }
+    }
+    all.names.clear()
+    work.end()
+}
+
+fn counted(mut all: Counted, move commands: Commands) -> Commands from commands
+    needs Foreign
+{
+    var work = commands.compute()
+    work.zero(mut all.steps)
+    all.count.set(all.count.get() + 1)
+    work.end()
+}
+
+impl Named {
+    fn act(mut self, move commands: Commands) -> Commands from commands
+        needs Foreign
+    {
+        var work = commands.compute()
+        work.run(doubled.with(mut self.steps, self.cells))
+        work.end()
+    }
+}
+
+fn frame(mut a: Named, mut b: Listed, mut c: Counted, gpu: Gpu)
+    needs Foreign
+{
+    named(mut a, gpu.begin()).send()
+    a.act(gpu.begin()).send()
+    listed(mut b, gpu.begin()).send()
+    counted(mut c, gpu.begin()).send()
+}
+
+fn first(gpu: Gpu, buffer: Buffer<u32>) -> u32
+    needs Foreign
+{
+    var into = [0u32; 4]
+    gpu.read(buffer, mut into)
+    into[0]
+}
+
+fn main()
+    needs Alloc, Foreign, Out
+{
+    let Some(gpu) = Gpu.open() else {
+        Out.println("skipped: no card")
+        return
+    }
+    let start = [1u32, 2, 3, 4]
+    var a = Named { name: "a".to_string(), steps: gpu.buffer(start), cells: gpu.buffer(start) }
+    var b = Listed { names: ["b".to_string()], steps: gpu.buffer(start), cells: gpu.buffer(start) }
+    var c = Counted { count: Ref.new(4), steps: gpu.buffer(start), cells: gpu.buffer(start) }
+    frame(mut a, mut b, mut c, gpu)
+    Out.println("{first(gpu, a.steps)} {first(gpu, b.steps)} {first(gpu, c.steps)}")
+    Out.println("{a.name.len} {b.names.len} {c.count.get()}")
+    let Named { steps, cells, .. } = move a
+    steps.close()
+    cells.close()
+    let Listed { steps, cells, .. } = move b
+    steps.close()
+    cells.close()
+    let Counted { steps, cells, .. } = move c
+    steps.close()
+    cells.close()
+    gpu.close()
+}

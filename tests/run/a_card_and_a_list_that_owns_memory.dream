@@ -1,0 +1,119 @@
+@trusted
+
+use std.refs.Ref
+use std.sync.Confined
+
+linear struct Card { core: usize, own: [ptr<u8>; 0] = [], thread: Confined = Confined {} }
+linear struct Commands { card: view Card, slot: usize }
+linear struct Work { commands: Commands, given: usize }
+
+struct Buffer<T> { len: usize, all: [T; 2], thread: Confined = Confined {} }
+struct Run { into: usize, from: [u32], places: usize }
+
+struct Deep { name: String, under: Option<Box<Deep>>, cell: Ref<usize> }
+struct Named { name: String, steps: Buffer<u32>, cells: Buffer<u32> }
+struct Listed { names: Vec<String>, steps: Buffer<u32>, cells: Buffer<u32> }
+struct Counted { count: Ref<usize>, steps: Buffer<u32>, cells: Buffer<u32> }
+struct Nested { deep: Deep, steps: Buffer<u32>, cells: Buffer<u32> }
+
+impl Card {
+    fn begin(self) -> Commands from self { Commands { card: self, slot: 1 } }
+    fn close(move self) -> usize {
+        let Card { core, own, thread } = move self
+        core
+    }
+}
+
+impl Commands {
+    fn compute(move self) -> Work from self { Work { commands: move self, given: 0 } }
+    fn send(move self) -> usize {
+        let Commands { card, slot } = move self
+        card.core + slot
+    }
+}
+
+fn run_of(mut into: Buffer<u32>, from: Buffer<u32>) -> Run from from {
+    into.len += from.len
+    Run { into: into.len, from: from.all, places: 1 }
+}
+
+impl Work {
+    fn run(mut self, what: Run) { self.given += what.into + what.from.len + what.places }
+    fn zero<T>(mut self, mut buffer: Buffer<T>) {
+        self.given += buffer.len
+        buffer.len = 0
+    }
+    fn end(move self) -> Commands from self {
+        let Work { commands, given } = move self
+        var commands = move commands
+        commands.slot += given
+        commands
+    }
+}
+
+fn named(mut all: Named, move commands: Commands) -> Commands from commands {
+    var work = commands.compute()
+    work.run(run_of(mut all.steps, all.cells))
+    all.name.clear()
+    work.end()
+}
+
+fn listed(mut all: Listed, move commands: Commands) -> Commands from commands {
+    var work = commands.compute()
+    work.run(run_of(mut all.steps, all.cells))
+    work.zero(mut all.steps)
+    all.names.clear()
+    work.end()
+}
+
+fn counted(mut all: Counted, move commands: Commands) -> Commands from commands {
+    var work = commands.compute()
+    work.zero(mut all.steps)
+    all.count.set(all.count.get() + 1)
+    work.end()
+}
+
+fn nested(mut all: Nested, move commands: Commands) -> Commands from commands {
+    var work = commands.compute()
+    work.zero(mut all.cells)
+    all.deep.name.clear()
+    work.end()
+}
+
+fn sent(mut text: String, move commands: Commands) -> usize
+    needs Alloc
+{
+    text.push('.')
+    commands.send()
+}
+
+fn frame(mut a: Named, mut b: Listed, mut c: Counted, mut d: Nested, card: Card) -> usize {
+    let first = named(mut a, card.begin()).send()
+    let second = listed(mut b, card.begin()).send()
+    let third = counted(mut c, card.begin()).send()
+    let fourth = nested(mut d, card.begin()).send()
+    first + second + third + fourth
+}
+
+fn said(mut text: String, card: Card) -> usize
+    needs Alloc
+{
+    text.push('!')
+    sent(mut text, card.begin())
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let card = Card { core: 100 }
+    var a = Named { name: "a".to_string(), steps: Buffer { len: 1, all: [1, 1] }, cells: Buffer { len: 9, all: [9, 1] } }
+    var b = Listed { names: ["b".to_string()], steps: Buffer { len: 2, all: [2, 1] }, cells: Buffer { len: 9, all: [9, 1] } }
+    var c = Counted { count: Ref.new(4), steps: Buffer { len: 3, all: [3, 1] }, cells: Buffer { len: 9, all: [9, 1] } }
+    let deep = Deep { name: "d".to_string(), under: None, cell: Ref.new(3) }
+    var d = Nested { deep: move deep, steps: Buffer { len: 9, all: [9, 1] }, cells: Buffer { len: 4, all: [4, 1] } }
+    Out.println("{frame(mut a, mut b, mut c, mut d, card)}")
+    var text = "said".to_string()
+    Out.println("{said(mut text, card)}")
+    Out.println("{text} {a.name.len} {b.names.len} {c.count.get()} {d.deep.name.len}")
+    Out.println("{card.close()}")
+}

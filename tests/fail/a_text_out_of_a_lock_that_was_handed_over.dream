@@ -1,0 +1,35 @@
+use std.alloc.Arena
+use std.lock.Lock
+use std.mem.{swap, take}
+
+struct Kept { lock: Lock<String>, count: usize }
+struct One { of: view Lock<String>, at: usize }
+struct Many { of: [Lock<String>], at: usize }
+struct Within { of: view Kept, at: usize }
+
+fn one(mut out: String, move h: One) { h.of.change(|mut s| out = take(mut s)) }
+fn many(mut out: Vec<String>, move h: Many)
+    needs Alloc
+{
+    h.of[h.at].change(|mut s| out.push(take(mut s)))
+}
+fn within(mut out: String, move h: Within) { h.of.lock.change(|mut s| swap(mut out, mut s)) }
+
+fn from_one(mut out: String) {
+    provide Alloc = Arena {}
+    let lock = Lock.new("of the arena".to_string())
+    one(mut out, One { of: lock, at: 0 })
+}
+fn from_many(mut out: Vec<String>)
+    needs Alloc
+{
+    provide Alloc = Arena {}
+    let locks = [Lock.new("of the arena".to_string())]
+    many(mut out, Many { of: locks, at: 0 })
+}
+fn from_within(mut out: String) {
+    provide Alloc = Arena {}
+    let kept = Kept { lock: Lock.new("of the arena".to_string()), count: 1 }
+    within(mut out, Within { of: kept, at: 0 })
+}
+fn main() { }

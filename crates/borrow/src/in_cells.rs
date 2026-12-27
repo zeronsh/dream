@@ -96,7 +96,11 @@ impl Checker<'_> {
         self.never_enters(t, |a| a.0 == l)
     }
     pub fn its_cells_go_into_a_cell(&mut self, l: LocalId, t: Ty) -> bool {
-        !self.never_enters(t, |a| *a == (l, OWNED as u8)) && !self.is_by_hand()
+        let of = self.b.locals[l].ty;
+        self.may_have_cells(of) && self.may_lie_in_a_cell_of(t, of) && !self.never_enters(t, |a| *a == (l, OWNED as u8)) && !self.is_by_hand()
+    }
+    fn may_have_cells(&mut self, t: Ty) -> bool {
+        self.props(t) & (props::REFS | props::CHANNELS | props::GENERIC) != 0 || self.hands_out_cells(t)
     }
     fn is_by_hand(&mut self) -> bool {
         *self.in_cells.is_by_hand.get_or_insert_with(|| crate::linear::is_by_hand(self.p, self.def, self.b))
@@ -143,7 +147,7 @@ impl Checker<'_> {
             let Token::Param { local, slot } = self.s.tokens.all[t as usize] else { continue };
             let of = self.b.locals[local].ty;
             let k = self.props(of);
-            if (k & (props::REFS | props::CHANNELS | props::GENERIC) != 0 || self.hands_out_cells(of)) && (slot as usize == OWNED || assumed.contains(&(local, OWNED as u8)) && k & props::O == 0) {
+            if self.may_have_cells(of) && (slot as usize == OWNED || assumed.contains(&(local, OWNED as u8)) && k & props::O == 0) {
                 let one = self.s.sets.one(t);
                 cells = self.union(cells, one);
             }

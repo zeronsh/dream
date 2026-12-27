@@ -1,0 +1,52 @@
+error[E0505]: this stores memory of `Alloc` in `out`, which the caller keeps
+  --> tests/fail/a_text_out_of_a_lock_that_was_handed_over.dream:10:60
+   |
+10 | fn one(mut out: String, move h: One) { h.of.change(|mut s| out = take(mut s)) }
+   |                                                            ^^^^^^^^^^^^^^^^^
+   = nothing says that both have their memory from the same `Alloc`: write `needs Alloc` at `one`
+
+error[E0505]: this stores a view from `out` in `h`, which the caller keeps
+  --> tests/fail/a_text_out_of_a_lock_that_was_handed_over.dream:16:46
+   |
+16 | fn within(mut out: String, move h: Within) { h.of.lock.change(|mut s| swap(mut out, mut s)) }
+   |                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = no `from` in the signature allows it: store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores memory of `Alloc` in `out`, which the caller keeps
+  --> tests/fail/a_text_out_of_a_lock_that_was_handed_over.dream:16:71
+   |
+16 | fn within(mut out: String, move h: Within) { h.of.lock.change(|mut s| swap(mut out, mut s)) }
+   |                                                                       ^^^^^^^^^^^^^^^^^^^^
+   = nothing says that both have their memory from the same `Alloc`: write `needs Alloc` at `within`
+
+error[E0505]: this stores memory of this `provide` block in `out`, which the caller keeps
+  --> tests/fail/a_text_out_of_a_lock_that_was_handed_over.dream:21:5
+   |
+19 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+20 |     let lock = Lock.new("of the arena".to_string())
+21 |     one(mut out, One { of: lock, at: 0 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `out` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `out`, which the caller keeps
+  --> tests/fail/a_text_out_of_a_lock_that_was_handed_over.dream:28:5
+   |
+26 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+27 |     let locks = [Lock.new("of the arena".to_string())]
+28 |     many(mut out, Many { of: locks, at: 0 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `out` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `out`, which the caller keeps
+  --> tests/fail/a_text_out_of_a_lock_that_was_handed_over.dream:33:5
+   |
+31 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+32 |     let kept = Kept { lock: Lock.new("of the arena".to_string()), count: 1 }
+33 |     within(mut out, Within { of: kept, at: 0 })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `out` outside the `provide` block, or build a local value and copy the result
+
+6 errors; `dream explain E0505` tells more
