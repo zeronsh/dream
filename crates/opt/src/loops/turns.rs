@@ -162,7 +162,10 @@ impl Turns<'_> {
             Inst::Cmp(cc, a, b) if is_number(ty(a)) => Bits(fold::cmp(cc, ty(a), self.bits(a)?, self.bits(b)?) as u64),
             Inst::Select(c, a, b) => self.of(if self.bits(c)? != 0 { a } else { b })?,
             Inst::Addr { base, index, scale, disp } => match self.of(base)? {
-                Place(g, at) => Place(g, at.checked_add((self.bits(index)? as i64).checked_mul(scale as i64)?)?.checked_add(disp as i64)?),
+                Place(g, at) => {
+                    let steps = if index.is_none() { 0 } else { self.bits(index)? as i64 };
+                    Place(g, at.checked_add(steps.checked_mul(scale as i64)?)?.checked_add(disp as i64)?)
+                }
                 Bits(_) => return None,
             },
             Inst::Load(ty, p, off, _) if is_number(ty) => {
