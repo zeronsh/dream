@@ -1,0 +1,35 @@
+use std.alloc.SharedHeap
+use std.os
+fn resident() -> usize {
+    provide Alloc = Arena {}
+    provide Fs = os.OsFs {}
+    let t = Fs.read_text("/proc/self/statm") catch { _ => return 0 }
+    let words: Vec<str> = t.split(" ").collect()
+    words[1].to_usize().unwrap() * 4
+}
+fn world(seed: u64, steps: usize, most: usize, how: usize) needs Alloc {
+    var r = seed *% 0x9e3779b97f4a7c15 | 1
+    var all: Vec<Vec<u8>> = []
+    for _ in 0..steps {
+        r ^= r << 13
+        r ^= r >> 7
+        r ^= r << 17
+        let bits = usize.BITS as usize - most.leading_zeros() as usize
+        let n = ((r >> 30) as usize) % (1 << ((r >> 20) as usize % bits)) + 1
+        let at = (r >> 40) as usize
+        match (r >> 8) as usize % how {
+            0 => { all.push(Vec.with_capacity(n)); all[all.len - 1].push(1) }
+            1 => if all.len > 0 { let _ = all.swap_remove(at % all.len) }
+            2 => if all.len > 0 { let k = at % all.len; all[k].reserve(n) }
+            _ => { var v: Vec<u8> = Vec.with_capacity(n); for i in 0..n { v.push(i as u8) }; all.push(move v) }
+        }
+    }
+}
+fn main(args: [str]) needs Out {
+    let n = |i: usize| args[i].to_usize().unwrap()
+    provide Alloc = SharedHeap {}
+    let before = resident()
+    var said = "".to_string()
+    for k in 0..n(4) { world((n(1) + k % 3) as u64, n(2), n(3), n(5)); if k % (n(4) / 12) == 0 { said.push_str("{(resident() -| before) / 1024} ") } }
+    Out.println("{said}")
+}
