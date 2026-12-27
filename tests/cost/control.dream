@@ -559,3 +559,18 @@ fn rare_calls_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
     for x in xs { h = h ^ never_goes(x, k) }
     h
 }
+
+fn heaps_nobody_uses_chain(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs {
+        provide Alloc = Heap {}
+        h = h *% 31 ^ x
+    }
+    h
+}
+
+fn heaps_nobody_uses_loop(xs: [i64], ys: [i64], k: i64) -> i64 {
+    var h = k
+    for x in xs { h = h *% 31 ^ x }
+    h
+}

@@ -2794,8 +2794,10 @@ impl Fields {
         true
     }
     fn end_all(mut self) {
-        for row in 0..FIELD_ROWS {
-            while self.rows[row] != 0 { self.end(self.rows[row]) }
+        if self.bytes != 0 {
+            for row in 0..FIELD_ROWS {
+                while self.rows[row] != 0 { self.end(self.rows[row]) }
+            }
         }
         self = Fields {}
     }
