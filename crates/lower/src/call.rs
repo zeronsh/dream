@@ -140,6 +140,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.tell_given_up(x);
             if o.mode == Mode::Move && i + 1 < args.len() {
                 self.hold_in_hand(x, o.place, o.lay);
+            } else if i + 1 < args.len() {
+                self.hold_closure_in_hand(x, o.place, &args[i + 1..]);
             }
             ops.push(o)
         });

@@ -223,6 +223,7 @@ pub enum Action {
     Dispose(Bind),
     EndIfMade { made: Var, value: Bind },
     DisposeRest { list: Bind, from: Var },
+    DisposeTaken { by: ClosureId },
     Close { ty: Ty, addr: Addr },
     EndState { frame: Value, size: u64, align: u32 },
     TakeBack { from: crate::turns::Stand, when: crate::turns::When, fails: bool },
@@ -1190,7 +1191,7 @@ where
             if x.depth < depth || self.b.dead() {
                 break;
             }
-            if x.depth == depth && matches!(x.action, Action::Dispose(_) | Action::GiveBack(_) | Action::EndIfMade { .. }) {
+            if x.depth == depth && matches!(x.action, Action::Dispose(_) | Action::DisposeTaken { .. } | Action::GiveBack(_) | Action::EndIfMade { .. }) {
                 self.run_action(x.frame, x.env, x.action);
             }
         }

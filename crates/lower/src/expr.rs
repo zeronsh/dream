@@ -1397,6 +1397,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             Action::GiveBack(b) => self.marked(Mark::LetsGo, |s| s.give_back(b)),
             Action::Dispose(b) => self.marked(Mark::LetsGo, |s| s.dispose_of(b.place, b.lay)),
             Action::EndIfMade { made, value } => self.marked(Mark::LetsGo, |s| s.if_set(made, |s| if value.lay.ty == Ty::STR { s.give_back(value) } else { s.dispose_of(value.place, value.lay) })),
+            Action::DisposeTaken { by } => self.marked(Mark::LetsGo, |s| s.dispose_taken(by)),
             Action::DisposeRest { list, from } => self.marked(Mark::LetsGo, |s| s.dispose_rest(list, from)),
             Action::Drop(l) => self.marked(Mark::LetsGo, |s| {
                 s.beside_its_alloc(l, |s| {

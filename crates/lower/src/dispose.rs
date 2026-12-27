@@ -582,6 +582,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.loosen(Until::Used, Action::Dispose(Bind { place, lay }));
         }
     }
+    pub fn hold_closure_in_hand(&mut self, e: ExprId, place: Place, later: &[Arg]) {
+        let (ExprKind::Closure(id), Place::Known(_), false) = (self.kind(e), place, self.b.dead()) else { return };
+        let may_be_refilled = self.body().closures[id].captures.iter().any(|c| c.mode == Mode::Move && self.body().locals[c.local].mutable && later.iter().any(|a| crate::scan::assigns_to(self.body(), a.value, c.local)));
+        if !may_be_refilled && self.frees_here() && !self.taken_into(id).is_empty() {
+            self.loosen(Until::Used, Action::DisposeTaken { by: id });
+        }
+    }
+    fn taken_into(&mut self, id: ClosureId) -> Vec<(LocalId, Bind)> {
+        let homes = self.homes_here();
+        let Some(homes) = homes.as_ref() else { return vec![] };
+        let taken: Vec<LocalId> = self.body().closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !c.ghost && !homes.only_looks_at(id, c.local) && !homes.is_captured_from_elsewhere(id, c.local)).map(|c| c.local).collect();
+        let mut taken: Vec<(LocalId, Bind)> = taken.into_iter().map(|l| (l, self.bind_of(l))).collect();
+        taken.retain(|(_, b)| !matches!(b.lay.ty.kind(), TyKind::Closure(..)) && self.cx.owns(b.lay.ty) != Owns::Nothing);
+        taken
+    }
+    pub fn dispose_taken(&mut self, by: ClosureId) {
+        for (l, b) in self.taken_into(by) {
+            self.dispose_what_it_took(by, l, b);
+        }
+    }
     pub fn let_go(&mut self, from: usize) {
         let mut at = 0;
         self.loose.retain(|x| {

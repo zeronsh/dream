@@ -1971,7 +1971,7 @@ impl<'a> Checker<'a> {
         for look in looks {
             let (l, may_stay, waits) = (look.l, look.may_stay, look.waits);
             let homes = self.homes.as_mut().unwrap();
-            let is_taken = homes.end_look(c, look);
+            let is_taken = homes.end_look(c, look, runs);
             let stays = match passed {
                 _ if is_only_run => if is_taken { !runs } else { !may_stay },
                 Some(_) => !keeps_alloc && (is_taken == waits),

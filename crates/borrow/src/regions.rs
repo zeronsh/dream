@@ -237,13 +237,15 @@ impl Homes {
         }
         Look { l, may_stay, waits, is_assigned, was }
     }
-    pub(crate) fn end_look(&mut self, c: ClosureId, Look { l, may_stay, waits, is_assigned, was }: Look) -> bool {
+    pub(crate) fn end_look(&mut self, c: ClosureId, Look { l, may_stay, waits, is_assigned, was }: Look, runs: bool) -> bool {
         let i = l.0 as usize;
         let is_taken = self.left.contains(i) || self.in_closures.contains(i) || (may_stay || waits) && self.lasting.contains(i);
         if may_stay && !is_taken {
             self.looked_at.insert(i);
-        } else if may_stay || is_assigned {
+        } else if may_stay && !runs || is_assigned {
             self.lasting.insert(i);
+        } else if may_stay {
+            self.lasting.remove(i);
         }
         if waits {
             match self.until_over.iter_mut().find(|u| (u.0, u.1) == (c, l)) {

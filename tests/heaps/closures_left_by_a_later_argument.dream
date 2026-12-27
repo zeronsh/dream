@@ -1,0 +1,126 @@
+@noinline
+fn list(n: usize) -> Vec<u64>
+    needs Alloc
+{
+    [n as u64 + 1; n % 7 + 1]
+}
+
+@noinline
+fn takes(move v: Vec<u64>) -> usize { v.len }
+
+@noinline
+fn looks(v: Vec<u64>) -> usize { v.len }
+
+fn once_run(f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
+fn often(f: fn(usize) -> usize, n: usize) -> usize { f(n) + f(n + 1) }
+fn runs_two(f: fn(usize) -> usize, g: fn(usize) -> usize, n: usize) -> usize { f(n) + g(n) }
+fn small(n: usize) -> usize? { if n > 2 { None } else { Some(n) } }
+
+fn taken(k: usize) -> usize?
+    needs Alloc
+{
+    let v = list(k)
+    Some(once_run(move |x| takes(move v) + x, small(k)?))
+}
+
+fn taken_without_move(k: usize) -> usize?
+    needs Alloc
+{
+    let v = list(k)
+    Some(once_run(|x| takes(move v) + x, small(k)?))
+}
+
+fn looked_at(k: usize) -> usize?
+    needs Alloc
+{
+    let v = list(k)
+    Some(often(move |x| looks(v) + x, small(k)?))
+}
+
+fn in_a_loop(k: usize) -> usize?
+    needs Alloc
+{
+    var total = 0usize
+    for i in 0..k {
+        let (v, w) = (list(i), [list(i), list(k)])
+        total += once_run(move |x| takes(move v) + w.len + x, small(i)?)
+        if total > 100 { break }
+    }
+    Some(total)
+}
+
+fn two(k: usize) -> usize?
+    needs Alloc
+{
+    let (v, w) = (list(k), list(k + 1))
+    Some(runs_two(move |x| looks(v) + x, move |x| looks(w) + x, small(k)?))
+}
+
+fn both(k: usize) -> usize?
+    needs Alloc
+{
+    var total = 0usize
+    let v = list(k)
+    if k % 2 == 0 {
+        total += once_run(move |x| takes(move v) + x, small(k)?)
+    } else {
+        total += often(move |x| looks(v) + x, small(k % 4) else { return None })
+    }
+    Some(total)
+}
+
+fn taken_on_some_ways(k: usize) -> usize
+    needs Alloc
+{
+    let v = list(k)
+    if k % 2 == 0 { return once_run(move |x| takes(move v) + x, k) }
+    v.len
+}
+
+fn taken_here_or_there(k: usize) -> usize
+    needs Alloc
+{
+    let v = list(k)
+    if k % 2 == 0 {
+        once_run(move |x| if x > 2 { takes(move v) } else { x }, k)
+    } else {
+        takes(move v)
+    }
+}
+
+fn taken_in_some_turns(k: usize) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    for i in 0..3usize {
+        let v = list(k + i)
+        if i == 1 { continue }
+        n += once_run(move |x| if x > 2 { takes(move v) } else { x }, k)
+    }
+    n
+}
+
+test "taken by a closure on some ways" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        expect taken_on_some_ways(k) > 0
+        expect taken_here_or_there(k) <= 6
+        expect taken_in_some_turns(k) <= 12
+    }
+}
+
+test "left by a later argument" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        expect (taken(k) is None) == (k > 2)
+        expect (looked_at(k) is None) == (k > 2)
+        expect (two(k) is None) == (k > 2)
+        expect (in_a_loop(k) is None) == (k > 3)
+        expect (both(k) is None) == (k == 3 || k == 4)
+    }
+}
+
+test "left by a later argument, without move" {
+    provide Alloc = Heap {}
+    for k in 0..6usize { expect (taken_without_move(k) is None) == (k > 2) }
+}
