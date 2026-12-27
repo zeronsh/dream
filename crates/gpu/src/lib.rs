@@ -24,6 +24,7 @@ mod grows;
 mod halves;
 mod known;
 mod later;
+mod leaves;
 mod legal;
 mod meet;
 mod module;
@@ -441,6 +442,9 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
         beside::ask_beside_a_way_out(f, for_metal);
     }
     bounds::leave_loops_straight(f);
+    if !matches!(to, Target::Text(_)) {
+        leaves::leave_inner_loops_one_way(f);
+    }
     tree::settle_edges(f);
     f.compact();
     Ok(Ready { module, troubles, own: Arc::new(own), counts: vec![], is_exact })

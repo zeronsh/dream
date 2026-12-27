@@ -43,6 +43,8 @@ fn has_orders(text: &str, wanted: &[u32]) {
 const BITCAST: u32 = 124;
 const LOGICAL_AND: u32 = 167;
 const U_LESS_EQUAL: u32 = 178;
+const LABEL: u32 = 248;
+const RETURN: u32 = 253;
 const LOOP_MERGE: u32 = 246;
 const SELECTION_MERGE: u32 = 247;
 const BIT_FIELD_U_EXTRACT: u32 = 203;
@@ -410,6 +412,69 @@ b3:
 }
 ",
     );
+}
+
+const FAILS_INSIDE: &str = "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = iconst.i64 6
+  v4 = load.i8 v0 + 1 align 1
+  v5 = zext.i64 v4
+  v6 = iconst.i64 OFTEN
+  jump b1(v1, v1)
+b1(v10: i64, v11: i64):
+  jump b2(v10, v11)
+b2(v12: i64, v13: i64):
+  v14 = cmp.ugt v13, v6
+  br v14, b7, b3
+b3:
+  v15 = addr v0 + v12 * 1 + 2
+  v16 = load.i8 v15 + 0 align 1
+  v17 = zext.i64 v16
+  v18 = add v13, v17
+  v19 = add v12, v2
+  store v16, v15 + 100 align 1
+  v20 = and v17, v3
+  v21 = cmp.eq v20, v1
+  br v21, b4, b5
+b4:
+  v22 = cmp.ugt v18, v6
+  br v22, b6(v19), b2(v19, v18)
+b5:
+  v23 = cmp.ult v19, v5
+  br v23, b2(v19, v18), b6(v17)
+b6(v24: i64):
+  v25 = add v10, v2
+  v26 = add v24, v18
+  v27 = cmp.ult v25, v3
+  br v27, b1(v25, v26), b8
+b7:
+  trap.bounds
+b8:
+  ret v26
+}
+";
+
+#[test]
+fn a_loop_in_a_loop_that_fails_is_left_at_its_end() {
+    for often in ["250", "900", "4000", "100000"] {
+        agrees(&FAILS_INSIDE.replace("OFTEN", often));
+    }
+    let Code::Words(made) = common::written(&FAILS_INSIDE.replace("OFTEN", "900"), &Target::Vulkan(Vulkan::default()), Way::Optimized) else { unreachable!() };
+    let (mut ends, mut most) = (vec![], 0);
+    let mut at = 5;
+    while at < made.len() {
+        let (op, len) = (made[at] & 0xffff, (made[at] >> 16) as usize);
+        match op {
+            LABEL => ends.retain(|e| *e != made[at + 1]),
+            LOOP_MERGE => ends.push(made[at + 1]),
+            RETURN => most = most.max(ends.len()),
+            _ => {}
+        }
+        at += len;
+    }
+    assert!(most < 2, "a return leaves {most} loops at once");
 }
 
 #[test]
