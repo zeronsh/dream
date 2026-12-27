@@ -27,6 +27,21 @@ pub struct Pixel { x: f32, y: f32, is_front: bool }
 @ordered
 pub struct Placed<T> { at: [f32; 4], seen: T }
 
+@inline
+fn asks_for_texels() -> bool { card_call<(), bool>("gpu.asks_for_texels", ()) }
+
+@inline
+fn near_texel(size: [u32; 2], x: u32, y: u32) -> ([u32; 2], bool) {
+    let last = [min(x, size[0] -% 1), min(y, size[1] -% 1)]
+    (if asks_for_texels() { last } else { [x, y] }, last[0] == x && last[1] == y)
+}
+
+@inline
+fn past_the_edge<T: Copy + Default>(color: [T; 4]) -> [T; 4] {
+    if asks_for_texels() { return [T.default(); 4] }
+    [color[0], color[1], color[2], T.default()]
+}
+
 @sealed
 pub struct Picture { texels: [u8] }
 
@@ -43,10 +58,10 @@ impl Picture {
     }
     @inline
     pub fn texel(self, x: u32, y: u32) -> [f32; 4] {
-        let size = self.size()
-        let (u, v) = (min(x, size[0] -% 1), min(y, size[1] -% 1))
-        let color = card_call<(ptr<u8>, u32, u32), [f32; 4]>("gpu.fetch", (self.place(), u, v))
-        if u == x && v == y { color } else { [0.0; 4] }
+        let (at, is_inside) = near_texel(self.size(), x, y)
+        let color =
+            card_call<(ptr<u8>, u32, u32), [f32; 4]>("gpu.fetch", (self.place(), at[0], at[1]))
+        if is_inside { color } else { past_the_edge(color) }
     }
     @inline
     pub fn gather(self, at: [f32; 2], part: u32) -> [f32; 4] {
@@ -71,11 +86,13 @@ impl Numbers {
     fn place(self) -> ptr<u8> { slice_ptr(self.texels) }
     @inline
     pub fn texel(self, x: u32, y: u32) -> [u32; 4] {
-        let size = self.size()
-        let (u, v) = (min(x, size[0] -% 1), min(y, size[1] -% 1))
-        let all =
-            card_call<(ptr<u8>, u32, u32), [u32; 4]>("gpu.fetch_numbers", (self.place(), u, v))
-        if u == x && v == y { all } else { [0; 4] }
+        let (at, is_inside) = near_texel(self.size(), x, y)
+        let all = card_call<(ptr<u8>, u32, u32), [u32; 4]>("gpu.fetch_numbers", (
+            self.place(),
+            at[0],
+            at[1]
+        ))
+        if is_inside { all } else { past_the_edge(all) }
     }
     @inline
     pub fn gather(self, at: [f32; 2], part: u32) -> [u32; 4] {
@@ -104,9 +121,9 @@ impl Shadow {
     }
     @inline
     pub fn texel(self, x: u32, y: u32) -> f32 {
-        let size = self.size()
-        if x >= size[0] || y >= size[1] { return 0.0 }
-        card_call<(ptr<u8>, u32, u32), f32>("gpu.depth", (self.place(), x, y))
+        let (at, is_inside) = near_texel(self.size(), x, y)
+        let depth = card_call<(ptr<u8>, u32, u32), f32>("gpu.depth", (self.place(), at[0], at[1]))
+        if is_inside || !asks_for_texels() { depth } else { 0.0 }
     }
     @inline
     pub fn gather(self, at: [f32; 2]) -> [f32; 4] {

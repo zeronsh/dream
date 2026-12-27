@@ -137,6 +137,7 @@ const MENDED: &[Pass] = &[
 
 const WRITTEN_OUT: Pass = Pass { name: "write-out-for-cards", run: |b| Change::cfg(ahead::write_out_what_asks(&mut b.f)) };
 const KNOWN: &str = "gpu.known";
+const ASKS_FOR_TEXELS: &str = "gpu.asks_for_texels";
 const SIZE: &str = "gpu.size";
 const DEEPEST: usize = 120;
 const DEEPEST_IN_BROWSERS: usize = 60;
@@ -189,6 +190,11 @@ pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target,
     let whole = inline::joined_but(m, id, told, &|g| kept.iter().any(|k| k.0 == g)).map_err(|endless| Refusal { message: format!("calls `{}`, which calls itself", m.decls[endless.0].name), span: m.decls[endless.0].span })?;
     let mut out = Module { narrow: m.narrow, globals: m.globals.clone(), decls: m.decls.clone(), sigs: m.sigs.clone(), ..Module::default() };
     let mut whole = whole;
+    let mut kept = kept;
+    if !matches!(to, Target::Vulkan(_)) {
+        let asks = *to == Target::Text(Tongue::Wgsl);
+        std::iter::once(&mut whole).chain(kept.iter_mut().map(|k| &mut k.1)).for_each(|f| answer_who_asks_for_texels(m, f, asks));
+    }
     let shares = meet::takes_rooms(m, &whole) || meet::meets(m, &whole);
     if shares {
         meet::let_phases_be_skipped(&mut out, &mut whole)?;
@@ -226,6 +232,14 @@ pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target,
         }
     }
     Ok(out)
+}
+
+fn answer_who_asks_for_texels(m: &Module, f: &mut Function, asks: bool) {
+    for node in f.insts.iter_mut() {
+        if matches!(node.op, Inst::Call(Callee::Func(g), _) if m.decls[g].name == ASKS_FOR_TEXELS) {
+            node.op = Inst::Iconst(Type::B1, asks as i64);
+        }
+    }
 }
 
 fn tell_runs_apart(m: &mut Module, id: FuncId, inputs: &[Input]) -> Result<(), Refusal> {

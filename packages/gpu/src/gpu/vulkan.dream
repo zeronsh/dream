@@ -43,23 +43,24 @@ use gpu.vk.{
     VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
     VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
     VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME, VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
-    VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME, VK_FILTER_LINEAR, VK_FILTER_NEAREST,
-    VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_D32_SFLOAT, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT,
-    VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT, VK_FORMAT_R16G16B16A16_SFLOAT,
-    VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_UINT, VK_FORMAT_R32_UINT,
-    VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8_UNORM, VK_FRONT_FACE_COUNTER_CLOCKWISE,
-    VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT,
-    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT,
-    VK_IMAGE_TILING_LINEAR, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_TYPE_2D,
-    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-    VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_USAGE_STORAGE_BIT, VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-    VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_VIEW_TYPE_2D, VK_INDEX_TYPE_UINT32,
-    VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
-    VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-    VK_MEMORY_PROPERTY_HOST_CACHED_BIT, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, VK_PHYSICAL_DEVICE_TYPE_CPU,
-    VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, VK_PIPELINE_BIND_POINT_COMPUTE,
-    VK_PIPELINE_BIND_POINT_GRAPHICS, VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT,
+    VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME,
+    VK_FILTER_LINEAR, VK_FILTER_NEAREST, VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_D32_SFLOAT,
+    VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT,
+    VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_UINT,
+    VK_FORMAT_R32_UINT, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8_UNORM,
+    VK_FRONT_FACE_COUNTER_CLOCKWISE, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_DEPTH_BIT,
+    VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_UNDEFINED,
+    VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT, VK_IMAGE_TILING_LINEAR, VK_IMAGE_TILING_OPTIMAL,
+    VK_IMAGE_TYPE_2D, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_USAGE_SAMPLED_BIT,
+    VK_IMAGE_USAGE_STORAGE_BIT, VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+    VK_IMAGE_VIEW_TYPE_2D, VK_INDEX_TYPE_UINT32, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
+    VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,
+    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+    VK_PHYSICAL_DEVICE_TYPE_CPU, VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU,
+    VK_PIPELINE_BIND_POINT_COMPUTE, VK_PIPELINE_BIND_POINT_GRAPHICS,
+    VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT,
     VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
     VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
@@ -92,8 +93,9 @@ use gpu.vk.{
     VkMemoryAllocateInfo, VkMemoryBarrier2, VkMemoryDedicatedAllocateInfo, VkMemoryGetFdInfoKHR,
     VkMemoryHostPointerPropertiesEXT, VkMemoryRequirements, VkOffset2D, VkOffset3D,
     VkPhysicalDevice, VkPhysicalDeviceExternalMemoryHostPropertiesEXT, VkPhysicalDeviceFeatures,
-    VkPhysicalDeviceFloatControlsProperties, VkPhysicalDeviceMemoryProperties,
-    VkPhysicalDeviceProperties, VkPhysicalDeviceProperties2, VkPhysicalDeviceSubgroupProperties,
+    VkPhysicalDeviceFeatures2, VkPhysicalDeviceFloatControlsProperties,
+    VkPhysicalDeviceMemoryProperties, VkPhysicalDeviceProperties, VkPhysicalDeviceProperties2,
+    VkPhysicalDeviceRobustness2FeaturesEXT, VkPhysicalDeviceSubgroupProperties,
     VkPhysicalDeviceUniformBufferStandardLayoutFeatures, VkPhysicalDeviceVulkan13Features,
     VkPipeline, VkPipelineCache, VkPipelineColorBlendAttachmentState,
     VkPipelineColorBlendStateCreateInfo, VkPipelineDepthStencilStateCreateInfo,
@@ -104,8 +106,8 @@ use gpu.vk.{
     VkPipelineViewportStateCreateInfo, VkPushConstantRange, VkQueryPool, VkQueryPoolCreateInfo,
     VkQueue, VkQueueFamilyProperties, VkRect2D, VkRenderingAttachmentInfo, VkRenderingInfo,
     VkSampler, VkSamplerCreateInfo, VkSemaphore, VkSemaphoreCreateInfo, VkSemaphoreGetFdInfoKHR,
-    VkSemaphoreSubmitInfo, VkShaderModule, VkShaderModuleCreateInfo, VkSubmitInfo2,
-    VkSubresourceLayout, VkViewport, VkWriteDescriptorSet
+    VkSemaphoreSubmitInfo, VkShaderModule, VkShaderModuleCreateInfo, VkSpecializationInfo,
+    VkSpecializationMapEntry, VkSubmitInfo2, VkSubresourceLayout, VkViewport, VkWriteDescriptorSet
 }
 use gpu.{Mesh, SharedBytes, Surface, close_file, copy_of_file, told_by}
 
@@ -120,6 +122,7 @@ const ROOMS: usize = 12
 const ROOMS_FROM: usize = 18
 const PUSHED: usize = 128
 const KEPT: usize = 256
+const ASKS_FOR_TEXELS: u32 = 0
 const FIRST_WORD: u32 = 0x07230203
 const WATCHED: usize = 128
 const AT_ONCE: usize = 12
@@ -537,6 +540,7 @@ struct Can {
     targets: usize = 0
     is_near_and_seen: bool = false
     is_guessing: bool = false
+    answer_beyond_pictures: bool = false
     near: u32 = 0
 }
 
@@ -1062,7 +1066,21 @@ fn start(core: usize) -> bool
         used.vertexPipelineStoresAndAtomics != 0,
         used.fragmentStoresAndAtomics != 0
     ]
+    let robust = VK_EXT_ROBUSTNESS_2_EXTENSION_NAME
+    var beyond = VkPhysicalDeviceRobustness2FeaturesEXT {}
+    if has_name(known, robust.as_bytes()) {
+        var all = VkPhysicalDeviceFeatures2 { pNext: addr_of_mut(mut beyond).address() }
+        rarely(
+            calls.vkGetPhysicalDeviceFeatures2,
+            look(c).physical.at,
+            addr_of_mut(mut all).address()
+        )
+        can.answer_beyond_pictures = beyond.robustImageAccess2 != 0
+    }
+    if can.answer_beyond_pictures { names.push(robust) }
+    let beyond = VkPhysicalDeviceRobustness2FeaturesEXT { robustImageAccess2: 1 }
     let packed = VkPhysicalDeviceUniformBufferStandardLayoutFeatures {
+        pNext: if can.answer_beyond_pictures { addr_of(beyond).address() } else { 0 },
         uniformBufferStandardLayout: 1
     }
     let modern = VkPhysicalDeviceVulkan13Features {
@@ -3267,6 +3285,15 @@ fn blends_of_rest(
     }
 }
 
+fn answers(no: ptr<u32>, entry: ptr<VkSpecializationMapEntry>) -> VkSpecializationInfo {
+    VkSpecializationInfo {
+        mapEntryCount: 1,
+        pMapEntries: entry.address(),
+        dataSize: size_of<u32>(),
+        pData: no.address()
+    }
+}
+
 fn pipeline_from(
     core: usize,
     vertex: VkShaderModule,
@@ -3275,22 +3302,33 @@ fn pipeline_from(
     has_depth: bool = false,
     how: Look = Look {},
     layout: usize = 0,
-    rest: u32 = 0
+    rest: u32 = 0,
+    settles: bool = false
 ) -> VkPipeline
     needs Foreign
     fails Problem
 {
     let c = core
+    let no = 0u32
+    let entry = VkSpecializationMapEntry { constantID: ASKS_FOR_TEXELS, size: size_of<u32>() }
+    let settled = answers(addr_of(no), addr_of(entry))
+    let settled = if settles && look(c).can.answer_beyond_pictures {
+        addr_of(settled).address()
+    } else {
+        0
+    }
     let stages = [
         VkPipelineShaderStageCreateInfo {
             stage: VK_SHADER_STAGE_VERTEX_BIT,
             module: vertex,
-            pName: plan.vertex.address()
+            pName: plan.vertex.address(),
+            pSpecializationInfo: settled
         },
         VkPipelineShaderStageCreateInfo {
             stage: VK_SHADER_STAGE_FRAGMENT_BIT,
             module: fragment,
-            pName: plan.fragment.address()
+            pName: plan.fragment.address(),
+            pSpecializationInfo: settled
         }
     ]
     var formats = [plan.format.number(); MOST_TARGETS]
@@ -3385,12 +3423,16 @@ fn kernel_from(
     module_: VkShaderModule,
     name: CStr,
     together: bool,
-    layout: usize = 0
+    layout: usize = 0,
+    settles: bool = false
 ) -> VkPipeline
     needs Foreign
     fails Problem
 {
     let c = core
+    let no = 0u32
+    let entry = VkSpecializationMapEntry { constantID: ASKS_FOR_TEXELS, size: size_of<u32>() }
+    let settled = answers(addr_of(no), addr_of(entry))
     let plan = VkComputePipelineCreateInfo {
         stage: VkPipelineShaderStageCreateInfo {
             flags: if together {
@@ -3400,7 +3442,12 @@ fn kernel_from(
             },
             stage: VK_SHADER_STAGE_COMPUTE_BIT,
             module: module_,
-            pName: name.address()
+            pName: name.address(),
+            pSpecializationInfo: if settles && look(c).can.answer_beyond_pictures {
+                addr_of(settled).address()
+            } else {
+                0
+            }
         },
         layout: look(c).layouts[layout].at
     }
@@ -4750,7 +4797,7 @@ fn kernel_of(core: usize, shader: Shader) -> Ready
     if !shader.runs_with(look(core).can.near, look(core).can.near) { refused() }
     let code = made_for(core, shader)
     let layout = layout_for(core, code.places)
-    let made = try kernel_from(core, code.at, "main", shader.keeps_together(), layout)
+    let made = try kernel_from(core, code.at, "main", shader.keeps_together(), layout, true)
     gone(look(core).calls.vkDestroyShaderModule.address(), look(core).device, code.at.at)
     let Ok(at) = made else { refused() }
     let at = Ready { at, layout }
@@ -4784,7 +4831,8 @@ fn pipeline_of(
     let fragment = colors()
     let layout = layout_for(core, vertex.places | fragment.places)
     let plan = Plan { format, blend: how.blend }
-    let made = try pipeline_from(core, vertex.at, fragment.at, plan, has_depth, how, layout, rest)
+    let made =
+        try pipeline_from(core, vertex.at, fragment.at, plan, has_depth, how, layout, rest, true)
     gone(look(core).calls.vkDestroyShaderModule.address(), look(core).device, vertex.at.at)
     if fragment.at.at != 0 {
         gone(look(core).calls.vkDestroyShaderModule.address(), look(core).device, fragment.at.at)

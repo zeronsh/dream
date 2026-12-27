@@ -7,7 +7,7 @@ use dream_base::par::par_map;
 use shared::{dream, folder, good, on_a_card, repository};
 use std::process::Command;
 
-const PROGRAMS: [&str; 40] = ["places_from_a_list", "a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing"];
+const PROGRAMS: [&str; 41] = ["places_from_a_list", "a_question_joins_its_phase", "a_walk_stops", "a_card_beside_what_owns_memory", "least_of_atomics", "gpu_memory", "groups_that_know_early", "copies_without_places", "pictures_many", "gpu_rooms", "gpu_pictures", "gpu_turns", "gpu_quiet", "gpu_quiet_trouble", "shaders", "gpu_lives", "gpu_of_another", "gpu_closed", "shader_math", "shader_bytes", "shader_counts", "shader_trouble", "shader_trouble_vertex", "shader_trouble_fragment", "groups", "gpu_frames", "gpu_meshes", "shader_trouble_requires", "gpu_lists", "group_trouble", "group_trouble_scan", "places_never_written", "gpu_surfaces", "gpu_surfaces_wrong", "seats_of_cells", "rows_of_groups", "painted_by_kernels", "draws_of_many_meshes", "readings_of_a_list", "places_from_below_nothing", "reads_beyond_pictures"];
 
 #[test]
 fn functions_run_on_a_card() {
@@ -200,6 +200,33 @@ fn taps_around_a_point_are_written_out_and_steps_of_nothing_are_not_taken() {
     let taps: Vec<_> = program.split(|b| *b == 0).map(String::from_utf8_lossy).filter(|t| t.contains("kernel void")).collect();
     assert_eq!(taps.len(), 1, "{taps:?}");
     assert_eq!((taps[0].matches(".sample(").count(), taps[0].matches("while").count(), taps[0].matches("* 0.0f").count()), (5, 0, 0), "{}", taps[0]);
+}
+
+const READS_BEYOND: &str = "use std.shader
+use std.shader.{Picture, Shadow, Spot}
+use gpu.HOST.Gpu
+
+@shader.kernel(8, 8)
+fn lit(at: Spot, from: Picture, depths: Shadow) -> [f32; 4] {
+    let sum = from.texel(at.x + 1, at.y).rgb + from.texel(at.x, at.y + 1).rgb
+    [..sum * depths.texel(at.x + 1, at.y + 1), 1.0]
+}
+
+fn main() needs Out { for b in lit.code().code { Out.print(\"{b} \") } }
+";
+
+#[test]
+fn a_read_beyond_a_picture_is_checked_where_nobody_promises_zero() {
+    let dir = folder("card-reads-beyond", &repository().join("tests/foreign/linux"));
+    for (host, target, mark, asks, found) in [("metal", "aarch64-macos", "kernel void", ".get_width()", (3, 0)), ("web", "wasm32-web", "@compute", "textureDimensions(", (3, 2))] {
+        std::fs::write(dir.join("reads.dream"), READS_BEYOND.replace("HOST", host)).unwrap();
+        good(dream(&dir, &["build", "-O", "--accept-assume", &format!("--target={target}"), "reads.dream", "-o", "reads"]), target);
+        let program = std::fs::read(dir.join("reads")).unwrap();
+        let program = String::from_utf8_lossy(&program);
+        let text = &program[program.find(mark).unwrap_or_else(|| panic!("no text for {target}"))..];
+        let reads = text.matches(".read(").count() + text.matches("textureLoad(").count();
+        assert_eq!((reads, text.matches(asks).count()), found, "{text}");
+    }
 }
 
 #[test]

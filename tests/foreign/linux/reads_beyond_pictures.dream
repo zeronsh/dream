@@ -1,0 +1,117 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{At, Corner, Numbers, Picture, Placed, Shadow, Spot}
+use gpu.vulkan.{Format, Gpu}
+
+const WIDE: usize = 5
+const HIGH: usize = 3
+const PLACES: usize = 17
+
+@shader.kernel(4, 4)
+fn filled(at: Spot) -> [f32; 4] { [0.2, 0.4, 0.6, 0.8] }
+
+@shader.vertex
+fn all_of_it(c: Corner) -> Placed<f32> {
+    let at = [(c.vertex % 2) as f32 * 4.0 - 1.0, (c.vertex / 2) as f32 * 4.0 - 1.0]
+    Placed { at: [..at, 0.5, 1.0], seen: 1.0 }
+}
+
+@shader.kernel(1)
+fn read(at: At, mut here: [f32; 4], places: [[u32; 2]], picture: Picture) {
+    let [x, y] = places[at.index]
+    here = picture.texel(x, y)
+}
+
+@shader.kernel(1)
+fn read_colors(at: At, mut here: f32, places: [[u32; 2]], picture: Picture) {
+    let [x, y] = places[at.index]
+    here = picture.texel(x, y).rgb.iter().sum()
+}
+
+@shader.kernel(1)
+fn read_depth(at: At, mut here: f32, places: [[u32; 2]], picture: Shadow) {
+    let [x, y] = places[at.index]
+    here = picture.texel(x, y)
+}
+
+@shader.kernel(1)
+fn read_numbers(at: At, mut here: [u32; 4], places: [[u32; 2]], picture: Numbers) {
+    let [x, y] = places[at.index]
+    here = picture.texel(x, y)
+}
+
+fn tenths(color: [f32; 4]) -> [i32; 4] { color.map(|c| (c * 10.0).round() as i32) }
+
+fn main()
+    needs Foreign, Alloc, Out
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    let places: [[u32; 2]; PLACES] = [
+        [0, 0],
+        [4, 2],
+        [5, 0],
+        [0, 3],
+        [5, 3],
+        [8, 1],
+        [1, 1 << 14],
+        [1 << 15, 1],
+        [1, (1 << 16) + 1],
+        [(1 << 16) + 1, 1],
+        [1 << 24, 0],
+        [1, 1 << 31],
+        [(1 << 31) + 1, 1],
+        [0xffffffff, 0],
+        [0, 0xffffffff],
+        [0xffffffff, 0xffffffff],
+        [0xfffffffc, 0xfffffffe]
+    ]
+    let held = gpu.buffer(places)
+    defer held.close()
+    var colors = [[1.0f32; 4]; PLACES]
+    var sums = [1.0f32; PLACES]
+    var numbers = [[1u32; 4]; PLACES]
+    var found = gpu.buffer(colors)
+    defer found.close()
+    var added = gpu.buffer(sums)
+    defer added.close()
+    var counts = gpu.buffer(numbers)
+    defer counts.close()
+
+    for format in [Format.Color, Coverage, Wide, Exact] {
+        var picture = gpu.texture(WIDE, HIGH, format, painted: format != Coverage)
+        defer picture.close()
+        if format == Coverage {
+            picture.write(0, 0, WIDE, HIGH, [255u8; WIDE * HIGH])
+        } else {
+            gpu.run(filled.with(mut picture))
+        }
+        gpu.run(read.with(mut found, held, picture))
+        gpu.run(read_colors.with(mut added, held, picture))
+        gpu.read(found, mut colors)
+        gpu.read(added, mut sums)
+        Out.println("{tenths(colors[0]):?} {tenths(colors[1]):?} {sums[0]:.1} {sums[1]:.1}")
+        Out.println("beyond: {colors[2..].iter().filter(|c| c != [0.0; 4]).count()} {sums[2..].iter().filter(|c| c != 0.0).count()}")
+    }
+    for (format, bytes) in [(Format.Number, 4usize), (Numbers, 16)] {
+        let picture = gpu.texture(WIDE, HIGH, format)
+        defer picture.close()
+        picture.write(0, 0, WIDE, HIGH, [1u8; WIDE * HIGH * 16][..WIDE * HIGH * bytes])
+        gpu.run(read_numbers.with(mut counts, held, picture))
+        gpu.read(counts, mut numbers)
+        Out.println("{numbers[0]:?} {numbers[1]:?}")
+        Out.println("beyond: {numbers[2..].iter().filter(|c| c != [0; 4]).count()}")
+    }
+    let depth = gpu.texture(WIDE, HIGH, Deep)
+    defer depth.close()
+    var pass = gpu.begin().draw_depth(depth)
+    pass.paint_depth(all_of_it.with(), 3)
+    pass.end().send()
+    gpu.run(read_depth.with(mut added, held, depth))
+    gpu.read(added, mut sums)
+    Out.println("{sums[0]} {sums[1]}")
+    Out.println("beyond: {sums[2..].iter().filter(|c| c != 0.0).count()}")
+}

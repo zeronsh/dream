@@ -36,6 +36,7 @@ pub(crate) mod op {
     pub const CONSTANT_FALSE: u16 = 42;
     pub const CONSTANT: u16 = 43;
     pub const CONSTANT_COMPOSITE: u16 = 44;
+    pub const SPEC_CONSTANT_TRUE: u16 = 48;
     pub const FUNCTION: u16 = 54;
     pub const FUNCTION_PARAMETER: u16 = 55;
     pub const FUNCTION_END: u16 = 56;
@@ -209,6 +210,9 @@ const BUILTIN_NEAR_LANE: u32 = 41;
 const BUILTIN_VERTEX: u32 = 42;
 const BUILTIN_INSTANCE: u32 = 43;
 
+const ASKS_FOR_TEXELS: &str = "asks_for_texels";
+const SPEC_ASKS_FOR_TEXELS: u32 = 0;
+const DECORATE_SPEC_ID: u32 = 1;
 const DECORATE_BLOCK: u32 = 2;
 const DECORATE_STRIDE: u32 = 6;
 const DECORATE_BUILTIN: u32 = 11;
@@ -421,7 +425,7 @@ impl Writer<'_> {
             return *id;
         }
         let id = self.id();
-        let at = matches!(op, op::CONSTANT | op::CONSTANT_TRUE | op::CONSTANT_FALSE | op::CONSTANT_COMPOSITE) as usize;
+        let at = matches!(op, op::CONSTANT | op::CONSTANT_TRUE | op::CONSTANT_FALSE | op::CONSTANT_COMPOSITE | op::SPEC_CONSTANT_TRUE) as usize;
         let mut all = words[..at].to_vec();
         all.push(id);
         all.extend(&words[at..]);
@@ -1413,6 +1417,14 @@ impl Writer<'_> {
                     return self.near(near, &args, own);
                 }
                 let which = match s.called(&node.op).unwrap_or("") {
+                    ASKS_FOR_TEXELS => {
+                        let is_new = !self.known.contains_key(&(op::SPEC_CONSTANT_TRUE, vec![own]));
+                        let asks = self.global(op::SPEC_CONSTANT_TRUE, &[own]);
+                        if is_new {
+                            self.mark(asks, &[DECORATE_SPEC_ID, SPEC_ASKS_FOR_TEXELS]);
+                        }
+                        return Ok(asks);
+                    }
                     "sin" => ext::SIN,
                     "cos" => ext::COS,
                     "tan" => ext::TAN,
