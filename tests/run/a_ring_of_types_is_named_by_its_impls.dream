@@ -1,0 +1,19 @@
+use std.alloc.Heap
+trait Next { type Listed; type Way; type Two; fn name() -> str }
+struct A {}
+struct B {}
+impl Next for A { type Listed = Listed<B>; type Way = Way<B>; type Two = Other<B>; fn name() -> str { "A" } }
+impl Next for B { type Listed = Listed<A>; type Way = Way<A>; type Two = Other<A>; fn name() -> str { "B" } }
+struct Listed<T: Next> { n: u64, x: Vec<T.Listed>, t: Vec<T> }
+enum Way<T: Next> { End, On(Box<T.Way>) }
+struct Two<T: Next> { x: Vec<T.Two> }
+struct Other<T: Next> { x: Vec<Two<T>> }
+fn main() needs Out {
+    provide Alloc = Heap {}
+    let l: Listed<A> = Listed { n: 1, x: [Listed { n: 2, x: [], t: [B {}] }], t: [] }
+    Out.println("{l.x[0].n} {l.x[0].t.len}")
+    let w: Way<A> = Way.On(Box.new(Way.On(Box.new(Way.End))))
+    if w is On(x) { Out.println("{x is On(_)}") }
+    let t: Two<A> = Two { x: [Other { x: [Two { x: [] }] }] }
+    Out.println("{t.x[0].x[0].x.len}")
+}

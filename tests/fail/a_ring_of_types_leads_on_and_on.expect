@@ -1,0 +1,25 @@
+error[E0234]: `Hold` leads back to itself with ever larger type arguments
+ --> tests/fail/a_ring_of_types_leads_on_and_on.dream:6:8
+  |
+6 | struct Hold<T: Next> { n: u64, x: Option<Box<Hold<T.To>>> }
+  |        ^^^^
+  = `T.To` asks for `T.To.To`, that for `T.To.To.To`, and so on
+  = let each `impl` of `Next` name the whole type, as in `type Inside = Hold<..>`, and write `T.Inside` here instead of `Hold<T.To>`
+
+error[E0234]: `Way` leads back to itself with ever larger type arguments
+ --> tests/fail/a_ring_of_types_leads_on_and_on.dream:7:6
+  |
+7 | enum Way<T: Next> { End, On(Vec<Way<T.To>>) }
+  |      ^^^
+  = `T.To` asks for `T.To.To`, that for `T.To.To.To`, and so on
+  = let each `impl` of `Next` name the whole type, as in `type Inside = Way<..>`, and write `T.Inside` here instead of `Way<T.To>`
+
+error[E0234]: `Two` leads back to itself with ever larger type arguments
+ --> tests/fail/a_ring_of_types_leads_on_and_on.dream:8:8
+  |
+8 | struct Two<T: Next> { x: Vec<Other<T.To>> }
+  |        ^^^
+  = `T.To` asks for `T.To.To`, that for `T.To.To.To`, and so on
+  = let each `impl` of `Next` name the whole type, as in `type Inside = Other<..>`, and write `T.Inside` here instead of `Other<T.To>`
+
+3 errors; `dream explain E0234` tells more

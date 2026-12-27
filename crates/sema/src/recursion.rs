@@ -56,7 +56,7 @@ impl Cx<'_> {
     }
     fn check_growth(&self, found: &mut Vec<Owned>) {
         let mut edges: FxHashMap<Node, Vec<Node>> = FxHashMap::default();
-        let mut growing: Vec<(Node, Node)> = vec![];
+        let mut growing: Vec<(Node, Node, Ty)> = vec![];
         for (d, a) in self.p.adts.iter_from(self.p.library.adts).filter(|(_, a)| !a.generics.params.is_empty()) {
             for t in a.variants.iter().flat_map(|v| v.fields.iter().map(|f| f.ty)) {
                 t.any(&mut |x| {
@@ -66,7 +66,7 @@ impl Cx<'_> {
                                 if let TyKind::Param(i, _) = y.kind() {
                                     edges.entry((*d, i)).or_default().push((to, k as u32));
                                     if y != *arg {
-                                        growing.push(((*d, i), (to, k as u32)));
+                                        growing.push(((*d, i), (to, k as u32), x));
                                     }
                                 }
                                 false
@@ -78,10 +78,22 @@ impl Cx<'_> {
             }
         }
         let mut told = FxHashSet::default();
-        for (from, to) in growing {
+        for (from, to, larger) in growing {
             if !told.contains(&from.0) && reaches(to, from, |n| edges.get(&n).map_or(&[][..], |v| &v[..])) {
                 told.insert(from.0);
-                found.push((from.0, Diag::error("E0234", def_span(self, from.0), format!("`{}` leads back to itself with ever larger type arguments", self.name(from.0))).note("use the same type arguments again, or wrap the values instead of the type")));
+                let diag = Diag::error("E0234", def_span(self, from.0), format!("`{}` leads back to itself with ever larger type arguments", self.name(from.0)));
+                let mut asked = None;
+                larger.any(&mut |x| {
+                    asked = asked.or(if let TyKind::Assoc { of, trait_, name, .. } = x.kind() { Some((x, of, trait_, name)) } else { None });
+                    asked.is_some()
+                });
+                let diag = match asked {
+                    Some((x, of, trait_, name)) => diag
+                        .note(format!("`{0}` asks for `{0}.{name}`, that for `{0}.{name}.{name}`, and so on", self.p.ty_str(x)))
+                        .note(format!("let each `impl` of `{}` name the whole type, as in `type Inside = {}<..>`, and write `{}.Inside` here instead of `{}`", self.name(trait_), self.name(to.0), self.p.ty_str(of), self.p.ty_str(larger))),
+                    None => diag.note("use the same type arguments again, or wrap the values instead of the type"),
+                };
+                found.push((from.0, diag));
             }
         }
     }

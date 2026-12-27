@@ -1,0 +1,10 @@
+trait Next { type To: Next }
+struct A {}
+struct B {}
+impl Next for A { type To = B }
+impl Next for B { type To = A }
+struct Hold<T: Next> { n: u64, x: Option<Box<Hold<T.To>>> }
+enum Way<T: Next> { End, On(Vec<Way<T.To>>) }
+struct Two<T: Next> { x: Vec<Other<T.To>> }
+struct Other<T: Next> { x: Vec<Two<T>> }
+fn main() {}
