@@ -1147,7 +1147,7 @@ impl Builder<'_> {
         let mut told = generics.bounds.iter().any(|b| crate::shared::may_reach_channels(self.p, b.trait_.def)).then(|| self.props.within(generics.bounds.clone()));
         let shapes: Vec<Shape> = sig.params.iter().map(|q| self.shape(&cx, q.1)).collect();
         let fn_types: Vec<Option<&FnTy>> = sig.params.iter().map(|q| callback_type(q.1, generics)).collect();
-        let within = if sig.in_callback || generics.params.is_empty() { vec![] } else { callbacks_within(self.p, &sig.params.iter().map(|q| q.1).collect::<Vec<_>>(), sig.services, generics) };
+        let within = if sig.in_callback || generics.params.is_empty() { vec![] } else { callbacks_within(self.p, self.props, sig.params, sig.services, generics) };
         for (i, ft) in fn_types.iter().enumerate().filter_map(|(i, ft)| Some((Some(i), (*ft)?))).chain(within.into_iter().map(|ft| (None, ft))) {
             let mut makes = self.shape(&cx, ft.ret).generics() | self.shape_of_all(&cx, ft.fails).generics();
             let mut from = Need { callee: i.map_or(0, |i| source(i, OWNED) | source(i, DEEP)), ..Need::default() };
@@ -1635,28 +1635,52 @@ fn takes_callbacks(p: &Program, t: Ty, known: usize) -> bool {
         _ => false,
     })
 }
-fn callbacks_within(p: &Program, params: &[Ty], services: &[Ty], generics: &Generics) -> Vec<&'static FnTy> {
-    let in_callback = |ft: &FnTy| ft.params.iter().map(|q| q.1).chain([ft.ret]).chain(ft.fails.iter().copied()).collect::<Vec<_>>();
-    let mut seen: FxHashSet<Ty> = FxHashSet::default();
-    let of_param = |t: Ty, g: &Generics| callback_type(t, g).map_or_else(|| vec![t], in_callback);
-    let mut next: Vec<Ty> = params.iter().flat_map(|t| of_param(*t, generics)).chain(services.iter().copied()).collect();
-    let of_methods = |next: &mut Vec<Ty>, methods: &[(Symbol, DefId)], args: Vec<Ty>| {
-        let args = [args, vec![Ty::UNIT; 64]].concat();
-        for s in methods.iter().filter_map(|(_, m)| p.fns.get(m)) {
-            next.extend(s.params.iter().flat_map(|q| of_param(q.ty, &s.generics)).map(|t| t.subst(&args)));
-            next.extend([s.ret].iter().chain(&s.fails).map(|t| t.subst(&args)));
-        }
-    };
-    let of_trait = |next: &mut Vec<Ty>, t: Ty, b: TraitRef| {
-        for b in resolve::with_supers(p, t, b) {
-            if let Some(tr) = p.traits.get(&b.def) {
-                of_methods(next, &tr.methods, std::iter::once(t).chain(b.args.iter().copied()).collect());
-            }
-        }
-    };
-    for b in &generics.bounds {
-        of_trait(&mut next, b.ty, b.trait_);
+fn types_of_callback(ft: &FnTy) -> impl Iterator<Item = Ty> {
+    ft.params.iter().map(|q| q.1).chain([ft.ret]).chain(ft.fails.iter().copied())
+}
+fn add_parameter(next: &mut Vec<Ty>, t: Ty, generics: &Generics) {
+    match callback_type(t, generics) {
+        Some(ft) => next.extend(types_of_callback(ft)),
+        None => next.push(t),
     }
+}
+fn add_methods(p: &Program, next: &mut Vec<Ty>, methods: &[(Symbol, DefId)], args: &[Ty]) {
+    let args = [args, &[Ty::UNIT; 64]].concat();
+    for s in methods.iter().filter_map(|(_, m)| p.fns.get(m)) {
+        let first = next.len();
+        s.params.iter().for_each(|q| add_parameter(next, q.ty, &s.generics));
+        next.extend([s.ret].iter().chain(&s.fails));
+        next[first..].iter_mut().for_each(|t| *t = t.subst(&args));
+    }
+}
+fn add_trait(p: &Program, next: &mut Vec<Ty>, t: Ty, b: TraitRef) {
+    for b in resolve::with_supers(p, t, b) {
+        if let Some(tr) = p.traits.get(&b.def) {
+            let args: Vec<Ty> = std::iter::once(t).chain(b.args.iter().copied()).collect();
+            add_methods(p, next, &tr.methods, &args);
+        }
+    }
+}
+fn led_to_by(p: &Program, trait_: DefId, args: usize) -> Vec<Ty> {
+    let own: Vec<Ty> = (0..args).map(|i| Ty::param(i as u32, sym::SELF_TYPE)).collect();
+    let mut next = vec![];
+    add_trait(p, &mut next, own[0], TraitRef { def: trait_, args: intern_tys(&own[1..]) });
+    let (found, seen) = callbacks_behind(p, next);
+    found.into_iter().map(|ft| Ty::new(TyKind::Fn(ft))).chain(own.into_iter().filter(|t| seen.contains(t))).collect()
+}
+fn callbacks_within(p: &Program, props: &mut Props, params: &[(Mode, Ty)], services: &[Ty], generics: &Generics) -> Vec<&'static FnTy> {
+    let mut next = vec![];
+    params.iter().for_each(|q| add_parameter(&mut next, q.1, generics));
+    next.extend_from_slice(services);
+    for b in &generics.bounds {
+        let args: Vec<Ty> = std::iter::once(b.ty).chain(b.trait_.args.iter().copied()).collect();
+        let led_to = props.led_to.entry(b.trait_.def).or_insert_with(|| led_to_by(p, b.trait_.def, args.len()));
+        next.extend(led_to.iter().map(|t| t.subst(&args)));
+    }
+    callbacks_behind(p, next).0
+}
+fn callbacks_behind(p: &Program, mut next: Vec<Ty>) -> (Vec<&'static FnTy>, FxHashSet<Ty>) {
+    let mut seen: FxHashSet<Ty> = FxHashSet::default();
     let mut found: Vec<&'static FnTy> = vec![];
     let mut at = 0;
     while let Some(t) = next.get(at).copied().filter(|_| seen.len() < MOST_PARTS) {
@@ -1667,23 +1691,23 @@ fn callbacks_within(p: &Program, params: &[Ty], services: &[Ty], generics: &Gene
         match t.kind() {
             TyKind::Fn(ft) => {
                 found.push(ft);
-                next.extend(in_callback(ft));
+                next.extend(types_of_callback(ft));
             }
             TyKind::Service(d, args) => {
                 if let Some(s) = p.services.get(&d) {
-                    of_methods(&mut next, &s.methods, args.to_vec());
+                    add_methods(p, &mut next, &s.methods, args);
                 }
             }
             TyKind::Any(ts) => {
                 for (x, _) in dream_sema::any::meets(p, ts) {
-                    of_trait(&mut next, t, x);
+                    add_trait(p, &mut next, t, x);
                 }
             }
             TyKind::View(x) | TyKind::Slice(x) | TyKind::MutRef(x) => next.push(x),
             _ => parts(p, t, &mut |x| next.push(x)),
         }
     }
-    found
+    (found, seen)
 }
 pub fn holds_a_callback(p: &Program, t: Ty) -> bool {
     leads_to_one(p, t, &|t| matches!(t.kind(), TyKind::Fn(_)))
