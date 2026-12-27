@@ -1,0 +1,149 @@
+struct Inner { x: Vec<usize>, y: String }
+struct Whole { a: Vec<usize>, b: Vec<usize>, c: Inner }
+
+fn whole(n: usize) -> Whole
+    needs Alloc
+{
+    Whole { a: [1; n], b: [2; n], c: Inner { x: [3; n], y: "a text that is owned {n}" } }
+}
+
+fn lost(move all: Vec<usize>) -> usize { all.len }
+fn eat(move s: String) -> usize { s.len }
+
+fn are_apart(n: usize) -> bool
+    needs Alloc
+{
+    var a: Vec<usize> = [0; n]
+    var b: Vec<usize> = [0; n]
+    a[0] = 77
+    b[0] = 78
+    a[0] == 77
+}
+
+fn part(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let taken = || lost(move v.a)
+    if yes { return taken() }
+    0
+}
+
+fn part_of_a_part(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let taken = || eat(move v.c.y)
+    if n > 9 { return v.b.len }
+    if yes { return taken() }
+    0
+}
+
+fn parts(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = || lost(move v.a) + lost(move v.c.x)
+    let two = || lost(move v.b)
+    if yes { one() + two() } else { 0 }
+}
+
+fn beside(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let taken = || lost(move v.a)
+    let other = lost(move v.b)
+    if yes { other + taken() } else { other }
+}
+
+fn written(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var v = whole(n)
+    let taken = || lost(move v.a)
+    if yes { return taken() }
+    v.a = [5; n + 1]
+    v.a.len
+}
+
+fn written_on_some_ways(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var all: Vec<usize> = [1; n]
+    let taken = || lost(move all)
+    if yes { all = [2; n + 1] }
+    0
+}
+
+fn in_turns(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0
+    for i in 0..4 {
+        var v = whole(n)
+        let taken = || lost(move v.a)
+        if i == 1 { continue }
+        if i == 2 { sum += taken() }
+        if i == 3 { v.a = [1; n + i] }
+    }
+    sum
+}
+
+fn below(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    {
+        provide Alloc = Heap {}
+        let own: Vec<usize> = [4; n]
+        let taken = || lost(move v.a) + lost(move own)
+        if n == 1 { return taken() }
+    }
+    v.b.len
+}
+
+fn all(n: usize)
+    needs Alloc
+{
+    expect part(n, false) == 0
+    expect are_apart(n)
+    expect part(n, true) == n
+    expect are_apart(n)
+    expect part_of_a_part(n, false) == if n > 9 { n } else { 0 }
+    expect are_apart(n)
+    expect part_of_a_part(3, true) == 22
+    expect are_apart(n)
+    expect parts(n, false) == 0
+    expect are_apart(n)
+    expect parts(n, true) == 3 * n
+    expect are_apart(n)
+    expect beside(n, false) == n
+    expect are_apart(n)
+    expect beside(n, true) == 2 * n
+    expect are_apart(n)
+    expect written(n, false) == n + 1
+    expect are_apart(n)
+    expect written(n, true) == n
+    expect are_apart(n)
+    expect written_on_some_ways(n, false) == 0
+    expect are_apart(n)
+    expect written_on_some_ways(n, true) == 0
+    expect are_apart(n)
+    expect in_turns(n) == n
+    expect are_apart(n)
+    expect below(n) == n
+    expect are_apart(n)
+}
+
+test "in a Heap" {
+    provide Alloc = Heap {}
+    all(3)
+    all(60000)
+}
+
+test "in an Arena" {
+    provide Alloc = Arena {}
+    all(3)
+    all(60000)
+}
