@@ -410,6 +410,15 @@ fn a_loop_that_a_counter_ends_after_two_turns_has_no_vectors() {
     assert_eq!(most_lanes(&m, "twelve_bits_of_each"), None);
 }
 
+#[test]
+fn what_is_written_side_by_side_fits_into_the_registers() {
+    let m = parse::parse_module(include_str!("loops/short.ir")).unwrap();
+    let f = optimized(&m, "numbers_beside_their_places");
+    let is_wide = |i: &dream_ir::Inst| matches!(i, dream_ir::Inst::Store(v, ..) if f.ty(*v).is_vector());
+    let most = f.blocks.iter().map(|b| b.insts.iter().filter(|i| is_wide(&f.insts[**i].op)).count()).max().unwrap();
+    assert!((1..=8).contains(&most), "{}", print::function(Some(&m), "numbers_beside_their_places", &f));
+}
+
 fn most_lanes(m: &Module, name: &str) -> Option<u32> {
     optimized(m, name).values.iter().filter(|v| v.ty.is_vector()).map(|v| v.ty.lanes()).max()
 }

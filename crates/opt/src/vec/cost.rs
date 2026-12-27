@@ -586,7 +586,8 @@ fn is_crowded(cpu: &Cpu, p: &Plan, vf: u32, bytes: u32) -> bool {
         _ => 1,
     };
     let wide = p.mem.values().map(streams).max().unwrap_or(0);
-    held > 1 && held as u32 + 2 * wide > cpu.registers_of_a_loop().1 as u32
+    let registers = cpu.registers_of_a_loop().1 as u32;
+    wide >= registers || held > 1 && held as u32 + 2 * wide > registers
 }
 
 fn pays_for_few(cycles: f64, vf: u64, scalar: f64, most: u64) -> bool {

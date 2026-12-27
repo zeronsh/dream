@@ -1,0 +1,199 @@
+struct Record { a: i8, b: u16, c: i32, d: f32, e: u32, f: i64, g: f64, h: u8, at: u32 }
+
+struct Named { name: String, c: i32, b: u16, at: u32 }
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 7
+        self.state ^= self.state << 17
+        self.state *% 0x2545_f491_4f6c_dd1d
+    }
+}
+
+fn number(mut dice: Dice, kind: usize, i: usize) -> u64 {
+    let x = dice.next()
+    match kind {
+        0 => x
+        1 => x >> 61
+        2 => i as u64 +% (if x >> 60 == 0 { x & 63 } else { 0 })
+        3 => 0 -% i as u64
+        4 => x & 0x8000_0000_8080_8080
+        _ => if x >> 62 == 0 { x << 9 } else { 5 }
+    }
+}
+
+fn float(x: u64) -> f32 {
+    match x % 11 {
+        0 => 0.0
+        1 => -0.0
+        2 => f32.from_bits(0x7fc0_0000 | (x >> 40) as u32 & 0x8000_0003)
+        3 => f32.INFINITY
+        4 => -f32.INFINITY
+        _ => (x as i32 >> 8) as f32 * 0.5
+    }
+}
+
+fn records(mut dice: Dice, kind: usize, n: usize) -> Vec<Record>
+    needs Alloc
+{
+    var all: Vec<Record> = []
+    for i in 0..n {
+        let x = number(mut dice, kind, i)
+        let y = number(mut dice, if dice.next() >> 63 == 0 { kind } else { 1 }, i)
+        all.push(Record {
+            a: x as i8,
+            b: y as u16,
+            c: x as i32,
+            d: float(x),
+            e: y as u32,
+            f: (x ^ y << 32) as i64,
+            g: if x % 7 == 3 { float(y) as f64 } else { (x as i64 >> 11) as f64 },
+            h: y as u8,
+            at: i as u32
+        })
+    }
+    all
+}
+
+fn plainly<T: Copy>(xs: [T], order: fn(T, T) -> Ordering) -> Vec<T>
+    needs Alloc
+{
+    var (from, to): (Vec<T>, Vec<T>) = ([], [])
+    for x in xs {
+        from.push(x)
+        to.push(x)
+    }
+    var many = 1usize
+    while many < xs.len {
+        var start = 0usize
+        while start < xs.len {
+            let (middle, end) = (min(start + many, xs.len), min(start + 2 * many, xs.len))
+            var (i, j) = (start, middle)
+            for k in start..end {
+                let left = i < middle && (j >= end || !(order(from[j], from[i]) is Less))
+                to[k] = if left { from[i] } else { from[j] }
+                if left { i += 1 } else { j += 1 }
+            }
+            start = end
+        }
+        (from, to) = (move to, move from)
+        many *= 2
+    }
+    from
+}
+
+fn same(
+    name: str,
+    xs: [Record],
+    right: [Record],
+    is_stable: bool,
+    order: fn(Record, Record) -> Ordering
+)
+    needs Out
+{
+    var seen = 0u64
+    for (i, x) in xs.iter().enumerate() {
+        let wrong = if is_stable { x.at != right[i].at } else { !(order(x, right[i]) is Equal) }
+        if wrong {
+            Out.println("{name}: {xs.len} records, wrong at {i}")
+            return
+        }
+        seen +%= (x.at as u64 +% 1) *% (x.at as u64 ^ 0x9e37)
+    }
+    for i in 0..xs.len { seen -%= (i as u64 +% 1) *% (i as u64 ^ 0x9e37) }
+    if seen != 0 { Out.println("{name}: {xs.len} records, some are lost") }
+}
+
+fn each(name: str, given: [Record], order: fn(Record, Record) -> Ordering)
+    needs Alloc, Out
+{
+    let right = plainly(given, order)
+    var xs: Vec<Record> = []
+    for x in given { xs.push(x) }
+    xs.sort_by(order)
+    same(name, xs, right, true, order)
+    for (i, x) in given.iter().enumerate() { xs[i] = x }
+    xs.sort_unstable_by(order)
+    same(name, xs, right, false, order)
+}
+
+fn keyed<K: Ord>(name: str, given: [Record], key: fn(Record) -> K)
+    needs Alloc, Out
+{
+    let right = plainly(given, |x, y| key(x).cmp(key(y)))
+    var xs: Vec<Record> = []
+    for x in given { xs.push(x) }
+    xs.sort_by_key(key)
+    same(name, xs, right, true, |x, y| key(x).cmp(key(y)))
+}
+
+fn whole(xs: [Record])
+    needs Alloc, Out
+{
+    each("i8 u16 i32", xs, |x, y| x.a.cmp(y.a).then(x.b.cmp(y.b)).then(x.c.cmp(y.c)))
+    each("down i32, u8", xs, |x, y| y.c.cmp(x.c).then(x.h.cmp(y.h)))
+    each("total f32, place", xs, |x, y| x.d.total_cmp(y.d).then(x.at.cmp(y.at)))
+    each("down total f32, place", xs, |x, y| y.d.total_cmp(x.d).then_with(|| x.at.cmp(y.at)))
+    each("f32, u32", xs, |x, y| x.d.cmp(y.d).then(x.e.cmp(y.e)))
+    each("down f32, down i32", xs, |x, y| y.d.cmp(x.d).then_with(|| y.c.cmp(x.c)))
+    each("turned", xs, |x, y| x.d.cmp(y.d).then(y.e.cmp(x.e)).reverse())
+    each("turned twice", xs, |x, y| x.a.cmp(y.a).reverse().then(x.c.cmp(y.c)).reverse())
+    each("within", xs, |x, y| x.h.cmp(y.h).then(x.a.cmp(y.a).then(y.b.cmp(x.b)).then(x.e.cmp(y.e))))
+    each("f32", xs, |x, y| x.d.cmp(y.d))
+    each("down f64", xs, |x, y| y.g.cmp(x.g))
+    each("total f64", xs, |x, y| x.g.total_cmp(y.g))
+    each("i64", xs, |x, y| x.f.cmp(y.f))
+    each("down i8", xs, |x, y| y.a.cmp(x.a))
+    each("more than 64 bits", xs, |x, y| x.a.cmp(y.a).then(x.f.cmp(y.f)))
+    each("a number that is made", xs, |x, y| x.b.cmp(y.b).then((x.e as i32).cmp(y.e as i32)))
+    keyed("i32", xs, |x| x.c)
+    keyed("f32", xs, |x| x.d)
+    keyed("u8, i16 of two", xs, |x| (x.h, x.a))
+    keyed("u16, f32, i8", xs, |x| (x.b, x.d, x.a))
+    keyed("pairs in pairs", xs, |x| ((x.a, x.b), x.e))
+    keyed("u32 and i64", xs, |x| (x.e, x.f))
+}
+
+fn named(mut dice: Dice, n: usize)
+    needs Alloc, Out
+{
+    var xs: Vec<Named> = []
+    for i in 0..n {
+        let x = dice.next()
+        xs.push(Named { name: "{i}", c: (x >> 62) as i32 - 1, b: x as u16 & 7, at: i as u32 })
+    }
+    xs.sort_by(|x, y| x.c.cmp(y.c).then(y.b.cmp(x.b)))
+    for i in 0..n {
+        if xs[i].name != "{xs[i].at}" { Out.println("the name of {xs[i].at} is {xs[i].name}") }
+        if i == 0 { continue }
+        let (c, b, at) = (xs[i - 1].c, xs[i - 1].b, xs[i - 1].at)
+        let is_right = c < xs[i].c || c == xs[i].c && (b > xs[i].b || b == xs[i].b && at < xs[i].at)
+        if !is_right { Out.println("{n} names, wrong at {i}") }
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var dice = Dice { state: 88172645463325252 }
+    for n in [
+        0usize, 1, 2, 3, 5, 7, 8, 9, 13, 20, 31, 32, 33, 39, 40, 57, 99, 100, 101, 299, 300, 700,
+        1200, 4100, 50000
+    ] {
+        for kind in 0..6usize {
+            if n > 5000 && kind % 2 == 1 { continue }
+            let xs = records(mut dice, kind, n)
+            whole(xs)
+        }
+        named(mut dice, n)
+    }
+    for _ in 0..200 {
+        let (n, kind) = (dice.next() as usize % 70, dice.next() as usize % 6)
+        let xs = records(mut dice, kind, n)
+        whole(xs)
+    }
+    Out.println("done")
+}

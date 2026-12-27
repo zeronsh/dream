@@ -29,6 +29,10 @@ const ROW: usize = 8
 const MOST_COUNTS: usize = 4096
 const SPARE: usize = 16
 const TINY: usize = 7
+const FEW_PLACES: usize = 32
+const NEAR: usize = 4
+const MOST_CACHED: usize = 1 << 21
+const MOST_STARTS: usize = 2048
 const TINY_WIDE: usize = 20
 const IN_CACHE: usize = 4000
 const LEAST_ASIDE: usize = 65536
@@ -119,6 +123,36 @@ fn insert_tail<T>(p: ptr<Held<T>>, sorted_len: usize, n: usize, less: fn(T, T) -
     requires lent(p, n)
 {
     for i in max(sorted_len, 1)..n { insert_one(p, i, less) }
+}
+
+fn insert_near<T>(
+    p: ptr<Held<T>>,
+    sorted_len: usize,
+    n: usize,
+    most: usize,
+    less: fn(T, T) -> bool
+) -> bool
+    requires sorted_len > 0
+    requires lent(p, n)
+{
+    for i in sorted_len..n {
+        if !less(p.add(i).peek().it, p.add(i -% 1).peek().it) { continue }
+        let held = p.add(i).load()
+        var j = i
+        var is_far = false
+        loop
+            invariant 0 < j && j <= i
+        {
+            p.add(j).copy_from(p.add(j -% 1), 1)
+            j -%= 1
+            if j == 0 || !less(held.it, p.add(j -% 1).peek().it) { break }
+            is_far = i -% j >= most
+            if is_far { break }
+        }
+        p.add(j).store(held)
+        if is_far { return false }
+    }
+    true
 }
 
 @inline
@@ -800,7 +834,9 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     requires lent(p, n)
 {
     if n <= piece<T>() {
-        if orders_numbers(order) && has_lanes() {
+        if !orders_numbers(order) {
+            sort_by_numbers(p, n, order)
+        } else if has_lanes() {
             sort_short_numbers(p, n, space, order)
         } else if n < RADIX_SMALLEST {
             if n > 1 {
@@ -823,46 +859,45 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     let shift = if width > 8 { width - 8 } else { 0 }
     let mask = 255u64
     let size = 256usize
-    var starts = [0u32; 256]
-    var heads = [0u32; 256]
+    var starts = [0usize; 256]
+    var heads = [0usize; 256]
     for i in 0..n {
         let d = digit(order_number(p.add(i).peek().it, order), shift, mask)
         starts[d & 255] +%= 1
     }
-    let all = min(n, u32.MAX as usize) as u32
-    var sum = 0u32
+    var sum = 0usize
     for d in 0..size
-        invariant forall h in heads: h <= all
+        invariant forall h in heads: h <= n
     {
-        let next = min(sum +% starts[d], all)
+        let next = min(sum +% starts[d], n)
         starts[d] = sum
         heads[d] = next
         sum = next
     }
     var open = true
     while open
-        invariant forall h in heads: h <= all
+        invariant forall h in heads: h <= n
     {
         open = false
         for d in 0..size
-            invariant forall h in heads: h <= all
+            invariant forall h in heads: h <= n
         {
-            let from = starts[d] as usize
-            var i = heads[d] as usize
+            let from = starts[d]
+            var i = heads[d]
             open = open || i > from
             while size_of<T>() <= size_of<u64>() && i >= from + AT_ONCE
                 invariant i <= n
-                invariant forall h in heads: h <= all
+                invariant forall h in heads: h <= n
             {
                 for k in 1..AT_ONCE + 1
-                    invariant forall h in heads: h <= all
+                    invariant forall h in heads: h <= n
                 {
                     let at = p.add(i - k)
                     let e = digit(order_number(at.peek().it, order), shift, mask) & 255
                     let head = heads[e]
                     let there = head.checked_sub(1) else { return }
                     heads[e] = there
-                    let home = p.add(there as usize)
+                    let home = p.add(there)
                     let held = at.load()
                     at.move_from(home, 1)
                     home.store(held)
@@ -871,7 +906,7 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
             }
             while i > from
                 invariant i <= n
-                invariant forall h in heads: h <= all
+                invariant forall h in heads: h <= n
             {
                 i -= 1
                 let at = p.add(i)
@@ -879,7 +914,7 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
                 let head = heads[e]
                 let there = head.checked_sub(1) else { return }
                 heads[e] = there
-                let home = p.add(there as usize)
+                let home = p.add(there)
                 let held = at.load()
                 at.move_from(home, 1)
                 home.store(held)
@@ -891,7 +926,7 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     for d in 1..size + 1
         invariant start <= end && end <= n
     {
-        let next = if d == size { n } else { max(end, min(starts[d] as usize, n)) }
+        let next = if d == size { n } else { max(end, min(starts[d], n)) }
         if next - start > piece<T>() || end - start > 1000 {
             if end > start { sort_digits(p.add(start), end - start, space, order) }
             start = end
@@ -901,57 +936,130 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     sort_digits(p.add(start), end - start, space, order)
 }
 
-fn sort_digits_stable<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
-    requires n > 0
-    requires n <= isize.MAX as usize
+fn rank_places(p: ptr<Held<Placed>>, n: usize, other: ptr<Held<Placed>>, ranks: usize)
     requires lent(p, n)
-    requires room(space, n + SPARE)
+    requires room(other, n)
 {
-    let width = width_of(differing_bits(p, n, order))
-    if width == 0 { return }
-    let shift = if width > 8 { width - 8 } else { 0 }
-    var counts = [0u32; 256]
     for i in 0..n {
-        counts[digit(order_number(p.add(i).peek().it, order), shift, 255) & 255] +%= 1
-    }
-    var starts = counts
-    starts_of_digits(slice_ptr(starts).address(), 256)
-    scatter(p, n, space, slice_ptr(starts).address(), shift, 255, order)
-    p.copy_from(space, n)
-    if shift == 0 { return }
-    var (start, end) = (0usize, 0usize)
-    for d in 0..256usize
-        invariant start <= end && end <= n
-    {
-        let next = min(end +| counts[d] as usize, n)
-        if next - start > piece<T>() || end - start > 1000 {
-            if end > start { sort_group(p.add(start), end - start, space, order) }
-            start = end
+        let key = p.add(i).peek().it.key
+        var before = i as u64
+        for j in 0..i {
+            let is_after = (p.add(j).peek().it.key > key) as u64
+            let there = nth<u64>(ranks, j)
+            there.store(there.load() +% is_after)
+            before -%= is_after
         }
-        end = next
+        nth<u64>(ranks, i).store(before)
     }
-    sort_group(p.add(start), end - start, space, order)
+    for i in 0..n {
+        nth<Held<Placed>>(other.address(), nth<u64>(ranks, i).load() as usize)
+            .store(p.add(i).load())
+    }
 }
 
-fn sort_group<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
+@noinline
+fn spread_places(
+    p: ptr<Held<Placed>>,
+    n: usize,
+    other: ptr<Held<Placed>>,
+    counts: usize,
+    bits: u32,
+    shift: u32
+)
+    requires lent(p, n)
+    requires room(other, n)
+{
+    let size = 1usize << bits
+    let mask = size as u64 - 1
+    for i in 0..size { nth<u32>(counts, i).store(0) }
+    for i in 0..n {
+        let count = nth<u32>(counts, digit(p.add(i).peek().it.key, shift, mask))
+        count.store(count.load() +% 1)
+    }
+    var sum = 0u32
+    for i in 0..size {
+        let count = nth<u32>(counts, i)
+        let here = count.load()
+        count.store(sum)
+        sum +%= here
+    }
+    for i in 0..n {
+        let x = p.add(i).load()
+        let slot = nth<u32>(counts, digit(x.it.key, shift, mask))
+        let at = slot.load()
+        slot.store(at +% 1)
+        nth<Held<Placed>>(other.address(), at as usize).store(x)
+    }
+}
+
+fn sort_places(p: ptr<Held<Placed>>, n: usize, other: ptr<Held<Placed>>, counts: usize) -> bool
     requires n <= isize.MAX as usize
     requires lent(p, n)
-    requires room(space, n + SPARE)
+    requires room(other, n)
 {
-    if n > piece<T>() {
-        sort_digits_stable(p, n, space, order)
-    } else if n >= RADIX_SMALLEST_STABLE {
-        sort_piece(p, n, space, order)
-    } else if n > few<T>() {
-        stable_quicksort(
-            p,
-            n,
-            space,
-            depth_for(n),
-            |a, b| order_number(a, order) < order_number(b, order)
-        )
+    if n < FEW_PLACES {
+        rank_places(p, n, other, counts)
+        return true
+    }
+    let differs = differing_bits(p, n, |x: Placed| x.key)
+    let width = width_of(differs)
+    if width == 0 { return false }
+    let span = width - differs.trailing_zeros()
+    let bits = if n < 40 {
+        5u32
+    } else if n < 100 {
+        6
+    } else if n < 1200 {
+        8
+    } else if n < 4000 {
+        9
     } else {
-        sort_few(p, n, space, |a, b| order_number(a, order) < order_number(b, order))
+        11
+    }
+    let once = if n < 300 { bits } else { 11 }
+    if span <= once {
+        spread_places(p, n, other, counts, span, width - span)
+        return true
+    }
+    let high = width - bits
+    let below = width_of(differs & (1 << high) - 1)
+    let low = if below > bits { below - bits } else { 0 }
+    spread_places(p, n, other, counts, bits, low)
+    spread_places(other, n, p, counts, bits, high)
+    if low > 0 { sort_shares(p, n, other, counts, low) }
+    false
+}
+
+fn sort_shares(p: ptr<Held<Placed>>, n: usize, other: ptr<Held<Placed>>, counts: usize, shift: u32)
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+    requires room(other, n)
+{
+    var i = 1usize
+    while i < n
+        invariant 1 <= i
+    {
+        let same = p.add(i).peek().it.key
+        if same >= p.add(i -% 1).peek().it.key {
+            i +%= 1
+            continue
+        }
+        var start = i -% 1
+        while start > 0 && p.add(start -% 1).peek().it.key >> shift == same >> shift
+            invariant start < i
+        {
+            start -%= 1
+        }
+        i +%= 1
+        while i < n && p.add(i).peek().it.key >> shift == same >> shift
+            invariant start < i && i <= n
+        {
+            i +%= 1
+        }
+        if sort_places(p.add(start), i -% start, other.add(start), counts) {
+            p.add(start).copy_from(other.add(start), i -% start)
+        }
+        i +%= 1
     }
 }
 
@@ -1339,22 +1447,107 @@ fn sort_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     }
 }
 
+@inline
+fn most_cached<T>() -> usize { MOST_CACHED / (size_of<T>() + 2 * size_of<Placed>()) }
+
+@inline
+fn room_for_places(n: usize) -> usize
+    ensures n <= isize.MAX as usize implies result >= 2 * n
+{
+    2 * n + MOST_STARTS * size_of<u32>() / size_of<Placed>()
+}
+
 fn sort_by_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n < RADIX_SMALLEST_STABLE && !shares_copies() || n >= u32.MAX as usize || is_short() {
-        sort_with<T, Stable>(p, n, |a, b| order_number(a, order) < order_number(b, order))
-    } else if shares_copies() {
-        sort_by_places(p, n, order)
-    } else if is_far_from_order(p, n, order) {
-        let first = if size_of<T>() >= WIDE { half_aside(n) } else { n }
-        let space = borrow_space(first + MOST_COUNTS * size_of<u32>() / max(size_of<T>(), 1))
-        defer { space.end() }
-        sort_group(p, first, space.at, order)
-        if first < n {
-            sort_group(p.add(first), n - first, space.at, order)
-            merge(p, first, n, space.at, |a, b| order_number(a, order) < order_number(b, order))
+    let less = |a: T, b: T| order_number(a, order) < order_number(b, order)
+    if is_short() { return sort_with<T, Stable>(p, n, less) }
+    if n < 2 { return }
+    let first = run_length(p, n, less)
+    let most = if n <= TINY { n } else { NEAR }
+    if (first >= NEAR || n <= TINY) && insert_near(p, first, n, most, less) { return }
+    if n > most_cached<T>() {
+        let half = if size_of<T>() >= WIDE { half_aside(n) } else { n }
+        sort_by_shares(p, half, order)
+        if half < n {
+            sort_by_shares(p.add(half), n - half, order)
+            let space = borrow_space<T>(n - half)
+            defer { space.end() }
+            merge(p, half, n, space.at, less)
+        }
+        return
+    }
+    let places = borrow_space<Placed>(room_for_places(n))
+    defer { places.end() }
+    let aside = borrow_space<T>(n)
+    defer { aside.end() }
+    sort_aside(p, n, aside.at, places.at, order)
+    p.copy_from(aside.at, n)
+}
+
+@noinline
+fn sort_aside<T, F>(
+    p: ptr<Held<T>>,
+    n: usize,
+    to: ptr<Held<T>>,
+    places: ptr<Held<Placed>>,
+    order: F
+)
+    requires n <= isize.MAX as usize
+    requires ready(p, n)
+    requires room(to, n)
+    requires room(places, 2 * n)
+    ensures ready(to, n)
+{
+    for i in 0..n
+        invariant ready(places, i)
+    {
+        let key = order_number(p.add(i).peek().it, order)
+        places.add(i).store(Held { it: Placed { key, place: i } })
+    }
+    let sorted = sort_placed(places, n)
+    for i in 0..n
+        invariant ready(to, i)
+    {
+        to.add(i).store(nth<Held<T>>(p.address(), nth<Placed>(sorted, i).peek().place).load())
+    }
+}
+
+@noinline
+fn sort_by_shares<T, F>(p: ptr<Held<T>>, n: usize, order: F)
+    requires n > 0
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    let width = width_of(differing_bits(p, n, order))
+    let shift = if width > 8 { width - 8 } else { 0 }
+    let share = |x: Held<T>| digit(order_number(x.it, order), shift, 255) & 255
+    var ends = [0usize; 257]
+    for i in 0..n { ends[share(p.add(i).peek()) + 1] +%= 1 }
+    for d in 1..256usize { ends[d] = ends[d] +% ends[d - 1] }
+    let space = borrow_space<T>(n)
+    defer { space.end() }
+    for i in 0..n {
+        let d = share(p.add(i).peek())
+        nth<Held<T>>(space.at.address(), ends[d]).store(p.add(i).load())
+        ends[d] +%= 1
+    }
+    assume ready(space.at, n)
+    let places = borrow_space<Placed>(room_for_places(most_cached<T>()))
+    defer { places.end() }
+    var start = 0usize
+    for d in 0..256usize
+        invariant start <= n
+    {
+        let end = max(min(ends[d], n), start)
+        let (part, to, many) = (space.at.add(start), p.add(start), end - start)
+        start = end
+        if shift > 0 && many <= most_cached<T>() {
+            sort_aside(part, many, to, places.at, order)
+        } else {
+            to.copy_from(part, many)
+            if shift > 0 && many > 0 { sort_by_shares(to, many, order) }
         }
     }
 }
@@ -2065,12 +2258,15 @@ fn sort_in_lanes<T, F>(mut xs: [T], order: F) -> bool {
 
 fn sort_slice<T, F>(mut xs: [T], order: F) {
     if sort_in_lanes(mut xs, order) { return }
-    if shares_copies() {
-        if orders_numbers(order) {
-            sort_as_keys(slice_ptr(xs).cast<Held<T>>(), xs.len, order)
-        } else {
-            sort_by_places(slice_ptr(xs).cast<Held<T>>(), xs.len, order)
+    if !orders_numbers(order) && !is_short() {
+        let p = slice_ptr(xs).cast<Held<T>>()
+        if xs.len <= most_cached<T>() || for_debug() {
+            sort_by_numbers(p, xs.len, order)
+        } else if is_far_from_order(p, xs.len, order) {
+            sort_digits(p, xs.len, p, order)
         }
+    } else if shares_copies() {
+        sort_as_keys(slice_ptr(xs).cast<Held<T>>(), xs.len, order)
     } else {
         sort_numbers(slice_ptr(xs).cast<Held<T>>(), xs.len, order)
     }
@@ -2108,80 +2304,14 @@ struct Placed { key: u64, place: usize }
 impl Copy for Placed {}
 
 @noinline
-fn sort_placed(p: ptr<Held<Placed>>, n: usize)
+fn sort_placed(places: ptr<Held<Placed>>, n: usize) -> usize
     requires n <= isize.MAX as usize
-    requires lent(p, n)
+    requires lent(places, n)
+    requires room(places, 2 * n)
 {
-    let order = |x: Placed| x.key
-    let space = borrow_space(n + MOST_COUNTS)
-    defer { space.end() }
-    sort_group(p, n, space.at, order)
-}
-
-@inline
-fn put_in_places<T>(p: ptr<Held<T>>, n: usize, place: fn(usize) -> usize)
-    requires lent(p, n)
-{
-    let space = borrow_space<T>(n)
-    defer { space.end() }
-    for i in 0..n
-        invariant ready(space.at, i)
-    {
-        space.at.add(i).store(nth<Held<T>>(p.address(), place(i)).load())
-    }
-    for i in 0..n { p.add(i).store(space.at.add(i).load()) }
-}
-
-fn sort_by_places<T, F>(p: ptr<Held<T>>, n: usize, order: F)
-    requires n <= isize.MAX as usize
-    requires lent(p, n)
-{
-    let less = |a: T, b: T| order_number(a, order) < order_number(b, order)
-    if n <= TINY { return insert_tail(p, 1, n, less) }
-    if run_length(p, n, less) >= n { return }
-    if !sort_by_short_places(p, n, order) { sort_by_wide_places(p, n, order) }
-}
-
-@inline
-fn sort_by_short_places<T, F>(p: ptr<Held<T>>, n: usize, order: F) -> bool
-    requires n <= isize.MAX as usize
-    requires lent(p, n)
-{
-    let space = borrow_space<u64>(n)
-    defer { space.end() }
-    var seen = 0u64
-    for i in 0..n
-        invariant ready(space.at, i)
-    {
-        let key = order_number(p.add(i).peek().it, order)
-        seen |= key
-        space.at.add(i).store(Held { it: key << 32 | i as u64 })
-    }
-    let is_short = seen >> 32 == 0
-    if is_short {
-        sort_keys(space.at, n)
-        let words = space.at.address()
-        put_in_places(p, n, |i| nth<u64>(words, i).load() as u32 as usize)
-    }
-    is_short
-}
-
-@inline
-fn sort_by_wide_places<T, F>(p: ptr<Held<T>>, n: usize, order: F)
-    requires n <= isize.MAX as usize
-    requires lent(p, n)
-{
-    let space = borrow_space<Placed>(n)
-    defer { space.end() }
-    for i in 0..n
-        invariant ready(space.at, i)
-    {
-        let key = order_number(p.add(i).peek().it, order)
-        space.at.add(i).store(Held { it: Placed { key, place: i } })
-    }
-    sort_placed(space.at, n)
-    let words = space.at.address()
-    put_in_places(p, n, |i| nth<Placed>(words, i).load().place)
+    let other = places.add(n)
+    let is_other = sort_places(places, n, other, places.add(2 * n).address())
+    if is_other { other.address() } else { places.address() }
 }
 
 @inline
@@ -2271,9 +2401,7 @@ impl<T> [T] {
     {
         if orders_numbers(order) {
             sort_slice(mut self, order)
-        } else if orders_by_number(order) &&
-            (shares_copies() || !orders_floats(order) || self.len >= RADIX_SMALLEST_STABLE)
-        {
+        } else if orders_by_number(order) {
             sort_by_numbers(slice_ptr(self).cast<Held<T>>(), self.len, order)
         } else if orders_by_text(order) {
             sort_texts(slice_ptr(self).cast<Held<T>>(), self.len, order)
@@ -2290,9 +2418,7 @@ impl<T> [T] {
     pub fn sort_by_key<K: Ord>(mut self, key: fn(x: T) -> K from x)
         ensures permutation(old(self), self)
     {
-        if orders_by_number(key) &&
-            (shares_copies() || !orders_floats(key) || self.len >= RADIX_SMALLEST_STABLE)
-        {
+        if orders_by_number(key) {
             sort_by_numbers(slice_ptr(self).cast<Held<T>>(), self.len, key)
         } else if orders_by_text(key) {
             sort_texts(slice_ptr(self).cast<Held<T>>(), self.len, key)

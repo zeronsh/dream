@@ -71,12 +71,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.b.trap(TrapCode::Unreachable);
                     return self.dead_place(l);
                 };
-                let mut at = (p, self.lay(targs[0]));
-                for i in &order.path {
-                    at = self.field(at.0, at.1, *i);
+                let mut all = None;
+                for part in &order.parts {
+                    let mut at = (p, self.lay(targs[0]));
+                    for i in &part.path {
+                        at = self.field(at.0, at.1, *i);
+                    }
+                    let x = self.read(at.0, at.1)[0];
+                    let x = self.place_in_order(x, part);
+                    all = Some(match all {
+                        None => x,
+                        Some(before) => {
+                            let by = self.b.iconst(Type::I64, part.bits as i64);
+                            let before = self.b.bin(dream_ir::BinOp::Shl, before, by);
+                            self.b.bin(dream_ir::BinOp::Or, before, x)
+                        }
+                    });
                 }
-                let x = self.read(at.0, at.1)[0];
-                return one(self.place_in_order(x, &order));
+                return one(all.unwrap());
             }
             I::OrderText => {
                 let of = self.type_of(args[1]);
@@ -856,7 +868,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         one(r)
     }
 
-    fn place_in_order(&mut self, x: Value, order: &crate::laws::NumberOrder) -> Value {
+    fn place_in_order(&mut self, x: Value, order: &crate::laws::NumberPart) -> Value {
         let ty = self.b.f.ty(x);
         let (bits, whole) = match ty {
             Type::F32 => (Type::I32, true),

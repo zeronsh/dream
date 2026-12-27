@@ -123,14 +123,17 @@ pub fn associative(cx: &Cx, callback: Ty) -> bool {
 fn answer<'a>(cx: &Cx<'a>, def: DefId, id: u32) -> Option<(&'a Body, &'a [ClosureParam], ExprId)> {
     let body = cx.bodies.body(def)?;
     let c = &body.closures[ClosureId(id)];
-    let mut e = c.body;
+    Some((body, &c.params, bare(body, c.body)?))
+}
+
+fn bare(body: &Body, mut e: ExprId) -> Option<ExprId> {
     while let ExprKind::Block { stmts, tail } = body.exprs[e].kind {
         if !stmts.is_empty() || tail.is_none() {
             return None;
         }
         e = tail;
     }
-    Some((body, &c.params, e))
+    Some(e)
 }
 
 fn is_given(body: &Body, e: ExprId, p: &ClosureParam) -> bool {
@@ -139,18 +142,26 @@ fn is_given(body: &Body, e: ExprId, p: &ClosureParam) -> bool {
     p.mode != Mode::Mut && (named || v == p.local)
 }
 
-pub struct NumberOrder {
+const MOST_PARTS: usize = 8;
+
+pub struct NumberPart {
     pub path: Vec<u32>,
+    pub bits: u32,
     pub signed: bool,
     pub down: bool,
     pub equals_differ: bool,
 }
 
+pub struct NumberOrder {
+    pub parts: Vec<NumberPart>,
+}
+
 impl NumberOrder {
     pub fn answers(&self, asked: Intrinsic) -> bool {
+        let differ = self.parts.iter().any(|p| p.equals_differ);
         match asked {
-            Intrinsic::OrdersNumbers => self.path.is_empty() && !self.equals_differ,
-            Intrinsic::OrdersFloats => self.equals_differ,
+            Intrinsic::OrdersNumbers => !differ && self.parts.len() == 1 && self.parts[0].path.is_empty(),
+            Intrinsic::OrdersFloats => differ,
             _ => true,
         }
     }
@@ -161,9 +172,46 @@ fn is_float(t: Ty) -> bool {
 }
 
 pub fn order_of_numbers(cx: &Cx, callback: Ty) -> Option<NumberOrder> {
+    let TyKind::Closure(def, id, outer) = callback.kind() else { return None };
+    let (body, params, e) = answer(cx, def, id)?;
+    let mut parts = vec![];
+    numbers_of(cx, body, params, e, outer, false, &mut parts)?;
+    (1..=64).contains(&parts.iter().map(|p| p.bits).sum::<u32>()).then_some(NumberOrder { parts })
+}
+
+fn numbers_of(cx: &Cx, body: &Body, params: &[ClosureParam], e: ExprId, outer: Tys, turned: bool, parts: &mut Vec<NumberPart>) -> Option<()> {
     let number = |t: Ty| is_float(t) || matches!(t.kind(), TyKind::Int(i) if i.bits() <= 64);
-    let (path, down, on, is_total) = order_of(cx, callback, number)?;
-    Some(NumberOrder { path, signed: !matches!(on.kind(), TyKind::Int(i) if !i.signed()), down, equals_differ: is_float(on) && !is_total })
+    let e = bare(body, e)?;
+    if let Some((path, down, on, is_total)) = compared(cx, body, params, e, outer, number) {
+        let (bits, signed) = match on.kind() {
+            TyKind::Int(i) => (i.bits(), i.signed()),
+            _ => (cx.layout(on).size as u32 * 8, true),
+        };
+        parts.push(NumberPart { path, bits, signed, down: down != turned, equals_differ: is_float(on) && !is_total });
+        return (parts.len() <= MOST_PARTS).then_some(());
+    }
+    if let [_] = params {
+        let ExprKind::Tuple(all) = body.exprs[e].kind else { return None };
+        return body.expr_lists[all].iter().try_for_each(|x| numbers_of(cx, body, params, *x, outer, turned, parts));
+    }
+    let ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } = body.exprs[e].kind else { return None };
+    let of = cx.p.impls.get(&cx.p.defs[def].parent).filter(|of| matches!(of.of, ImplOf::Inherent) && of.ty == body.exprs[e].ty)?;
+    if of.ty != Ty::adt(cx.lang.ordering, &[]) {
+        return None;
+    }
+    match (cx.p.defs[def].name.as_str(), &body.args[args]) {
+        ("reverse", [x]) => numbers_of(cx, body, params, x.value, outer, !turned, parts),
+        ("then", [x, y]) => {
+            numbers_of(cx, body, params, x.value, outer, turned, parts)?;
+            numbers_of(cx, body, params, y.value, outer, turned, parts)
+        }
+        ("then_with", [x, y]) => {
+            numbers_of(cx, body, params, x.value, outer, turned, parts)?;
+            let ExprKind::Closure(next) = body.exprs[y.value].kind else { return None };
+            numbers_of(cx, body, params, body.closures[next].body, outer, turned, parts)
+        }
+        _ => None,
+    }
 }
 
 pub fn order_of_texts(cx: &Cx, callback: Ty) -> Option<Vec<u32>> {
@@ -175,6 +223,10 @@ pub fn order_of_texts(cx: &Cx, callback: Ty) -> Option<Vec<u32>> {
 fn order_of(cx: &Cx, callback: Ty, known: impl Fn(Ty) -> bool) -> Option<(Vec<u32>, bool, Ty, bool)> {
     let TyKind::Closure(def, id, outer) = callback.kind() else { return None };
     let (body, params, e) = answer(cx, def, id)?;
+    compared(cx, body, params, e, outer, known)
+}
+
+fn compared(cx: &Cx, body: &Body, params: &[ClosureParam], e: ExprId, outer: Tys, known: impl Fn(Ty) -> bool) -> Option<(Vec<u32>, bool, Ty, bool)> {
     if let [one] = params {
         let ty = body.exprs[e].ty.subst(outer);
         return Some((path_from(body, e, one).filter(|_| known(ty))?, false, ty, false));

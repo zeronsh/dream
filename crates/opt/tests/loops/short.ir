@@ -414,3 +414,37 @@ b4(v40: i32, v41: i64, v42: i64):
 b5:
   ret v13
 }
+
+func @numbers_beside_their_places(v0: ptr nonnull noalias, v1: ptr nonnull noalias, v2: i64) export {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i32 -2147483648
+  v6 = iconst.i64 1048575
+  v7 = and v2, v6
+  v8 = add v7, v4
+  v9 = iconst.i64 32
+  v18 = iconst.i32 31
+  v19 = iconst.i32 1
+  jump b1(v3)
+b1(v10: i64):
+  v11 = addr v0 + v10 * 8 + 0
+  v12 = load.i32 v11 + 0 align 4
+  v20 = ashr v12, v18
+  v21 = lshr v20, v19
+  v22 = xor v12, v21
+  v13 = xor v22, v5
+  v23 = zext.i64 v13
+  v24 = shl v23, v9
+  v25 = load.i32 v11 + 4 align 4
+  v26 = zext.i64 v25
+  v14 = or v24, v26
+  v15 = addr v1 + v10 * 16 + 0
+  store v14, v15 + 0 align 8
+  store v10, v15 + 8 align 8
+  v16 = add v10, v4
+  v17 = cmp.ult v16, v8
+  br v17, b1(v16), b2
+b2:
+  ret
+}
