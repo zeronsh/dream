@@ -293,7 +293,7 @@ NONE = '"none"'
 
 class Chains:
     def __init__(self, r):
-        self.r, self.n = r, 0
+        self.r, self.n, self.held = r, 0, []
 
     def name(self):
         self.n += 1
@@ -331,6 +331,9 @@ class Chains:
     def source(self, d, v, u):
         r = self.r
         x = r.choice(v)
+        if self.held and r.random() < 0.7:
+            h, y = self.held.pop(), self.name()
+            return r.choice([f"{h}.into_iter()", f"{h}.into_iter()", f"{h}.iter()", f"each(move {h})", f"{{ var {y} = {h}.into_iter(); let _ = {y}.next(); {y} }}", f"[move {h}, list({x})].into_iter().flat_map(|{y}| {y}.into_iter())", f"items_of(move {h}).all.into_iter()"]), "V"
         return r.choice([
             lambda: ('["ab", "cde", "f", "ghij"].iter()', "V"), lambda: ('["ab", "cde", "f", "ghij"].iter()', "V"), lambda: (f"[{x}, \"k-l\", {x}].iter()", "V"), lambda: (f"list({x}).iter()", "V"), lambda: (f"list({x}).into_iter()", "V"),
             lambda: (f"gives({x})", "V"), lambda: (f"{x}.split('-')", "V"), lambda: ("[1usize, 2, 3, 4].iter()", "N"), lambda: ("(0..4usize)", "N"), lambda: (f"each(list({x}))", "V"), lambda: (f"deeper({x}, 2)", "V"),
@@ -422,7 +425,7 @@ class Chains:
         inner = r.choice(["", "", "provide Alloc = Heap {}; ", "provide Alloc = Arena {}; "])
         body, main = "", ""
         kind = r.choice(["String"] * 5 + ["str", "str from n", "str from (n, Alloc)", "str from Alloc"])
-        how = r.randrange(9)
+        how = r.randrange(12)
         if how <= 1:
             body = f"{inlined()}fn f(n: str) -> {kind} needs Alloc {{ {value(kind)} }}\n"
             main = "let a = f(\"ab\")\n    let b = f(\"c-de\")\n    noise(3)\n    Out.println(\"{a}\")\n    Out.println(\"{b}\")"
@@ -442,6 +445,16 @@ class Chains:
         elif how == 7:
             body = f"{inlined()}fn f(n: str) -> usize needs Alloc, Out {{ {inner}let a = {value()}; {{ provide Alloc = {r.choice(['Heap', 'Arena'])} {{}}; let b = {value()}; noise(1); Out.println(\"{{a}} {{b}}\") }}; noise(1) }}\n"
             main = "let k = f(\"ab\") + f(\"c-de\")\n    Out.println(\"{k}\")"
+        elif how >= 9:
+            self.held = ["own1", "own2", "own3"]
+            made = "; ".join(f"let {h}: Vec<String> = {r.choice(['list(n)', 'list(n)', '[made(n), made(n)]', 'list(n).into_iter().collect()'])}" for h in self.held)
+            below = f"provide Alloc = {r.choice(['Heap', 'Arena', 'Arena'])} {{}}"
+            again = lambda: r.choice(["", "", ".map(|t| t)", ".filter(|t| t.len > 2)", ".take(1)", ".skip(1)", ".map(|t| \"{t}!\".to_string())", ".enumerate().map(|p| p.1)", ".chain(list(n).into_iter())"])
+            gone = f"let z: Vec<String> = {self.held.pop()}.into_iter(){again()}{again()}.collect(); " if r.random() < 0.6 else "let z = 1; "
+            uses = f"{gone}let a = {value()}; let b = {value(r.choice(['str', 'String']))}; noise(1); let c = {value()}; Out.println(\"{{a}} {{b}} {{c}} {{z:?}}\"); noise(2)"
+            uses = r.choice([f"{{ {below}; {uses} }}", f"{{ {below}; {uses} }}", f"{below}; {uses}", f"loop {{ {below}; {uses}; break }}", f"if n.len < 9 {{ {below}; {uses} }}"])
+            body = f"fn items_of(move all: Vec<String>) -> Item needs Alloc {{ Item {{ name: made(\"i\"), all: move all, n: 1 }} }}\n{inlined()}fn f(n: str) -> usize needs Alloc, Out {{ {made}; {uses}; noise(1) }}\n"
+            main = "let k = f(\"ab\") + f(\"c-de\")\n    noise(2)\n    Out.println(\"{k}\")"
         else:
             body = f"{inlined()}fn f(n: str) -> Item needs Alloc {{ Item {{ name: ({value()}).to_string(), all: [\"{{{value()}}}\".to_string()], n: ({value()}).len }} }}\n"
             main = "let a = f(\"ab\")\n    let b = f(\"c-de\")\n    noise(3)\n    Out.println(\"{a.name} {a.all:?} {a.n} {b.name} {b.all:?} {b.n}\")"
