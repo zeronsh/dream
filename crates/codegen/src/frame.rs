@@ -173,11 +173,11 @@ impl Passage {
     }
     fn step(&mut self, kept: RegSet, s: &Step) {
         self.reads(kept, s.src);
-        self.written.add(kept, s.dst);
         if s.swap {
             self.reads(kept, s.dst);
             self.written.add(kept, s.src);
         }
+        self.written.add(kept, s.dst);
     }
     fn steps(&mut self, kept: RegSet, steps: &[Step]) {
         steps.iter().for_each(|s| self.step(kept, s));

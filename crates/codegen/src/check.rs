@@ -1,4 +1,6 @@
 use crate::flow::Flow;
+use crate::frame::writes;
+use crate::layout::{FrameState, Layout, each_next};
 use crate::live::Live;
 use crate::mir::*;
 use crate::resolve::{Allocation, Loc, Step, Tie, tie};
@@ -264,6 +266,152 @@ impl<M: Machine> Checker<'_, M> {
         }
         if !clobbers.inter(M::CALLEE_SAVED).minus(M::HALF_SAVED).minus(if ins.op.is_call() { M::CHAINED } else { RegSet::default() }).is_empty() {
             return Err(format!("instruction {i} clobbers callee-saved registers"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct Kept {
+    regs: RegSet,
+    spills: Vec<bool>,
+    since_the_push: RegSet,
+}
+
+struct Frames<'a, M: Machine> {
+    f: &'a MFunc<M>,
+    a: &'a Allocation,
+    kept: RegSet,
+}
+
+pub fn frames<M: Machine>(f: &MFunc<M>, a: &Allocation, lay: &Layout, saved: &[Reg]) -> Result<(), String> {
+    let c = Frames { f, a, kept: f.kept() };
+    let mut entry: Vec<Option<Kept>> = vec![None; lay.nodes.len()];
+    entry[0] = Some(Kept { regs: RegSet::default(), spills: vec![false; a.slots.len()], since_the_push: RegSet::default() });
+    let mut work = vec![0u32];
+    while let Some(n) = work.pop() {
+        let mut s = entry[n as usize].clone().unwrap();
+        c.node(n, &mut s, lay, None)?;
+        each_next(&lay.nodes[n as usize], f, &lay.target, |t| {
+            let known = &mut entry[t as usize];
+            let met = match known {
+                None => s.clone(),
+                Some(o) => Kept { regs: o.regs.inter(s.regs), spills: o.spills.iter().zip(&s.spills).map(|(a, b)| *a && *b).collect(), since_the_push: o.since_the_push.union(s.since_the_push) },
+            };
+            if known.as_ref() != Some(&met) {
+                *known = Some(met);
+                work.push(t);
+            }
+        });
+    }
+    for (n, s) in entry.iter().enumerate() {
+        let Some(mut s) = s.clone() else { continue };
+        c.node(n as u32, &mut s, lay, Some(saved)).map_err(|e| format!("node {n}: {e}"))?;
+        let mut wrong = None;
+        let stands = |f: FrameState| matches!(f, FrameState::Starts | FrameState::Built);
+        each_next(&lay.nodes[n], f, &lay.target, |t| {
+            let (here, there) = (lay.nodes[n].frame, lay.nodes[t as usize].frame);
+            if stands(here) != matches!(there, FrameState::Built | FrameState::Ends) {
+                wrong = Some(format!("node {n} with the frame {here:?} goes to node {t} with {there:?}"));
+            }
+        });
+        if let Some(e) = wrong {
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+impl<M: Machine> Frames<'_, M> {
+    fn read(&self, s: &Kept, l: Loc) -> Result<(), String> {
+        match l {
+            Loc::Reg(r) if self.kept.has(r) && !s.regs.has(r) => Err(format!("{r:?} is read, but holds what the caller had in it")),
+            Loc::Spill(k) if !s.spills[k as usize] => Err(format!("stack place {k} is read, but its frame is gone")),
+            _ => Ok(()),
+        }
+    }
+    fn write(&self, s: &mut Kept, l: Loc, framed: bool, saved: Option<&[Reg]>) -> Result<(), String> {
+        match l {
+            Loc::Reg(r) if self.kept.has(r) => {
+                if let Some(saved) = saved && !(framed && saved.contains(&r)) {
+                    return Err(format!("{r:?} is written and was not saved"));
+                }
+                s.regs.add(r);
+                s.since_the_push.add(r);
+            }
+            Loc::Spill(k) => {
+                if saved.is_some() && !framed {
+                    return Err(format!("stack place {k} is written without a frame"));
+                }
+                s.spills[k as usize] = true;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn steps(&self, s: &mut Kept, steps: &[Step], framed: bool, saved: Option<&[Reg]>) -> Result<(), String> {
+        for m in steps {
+            if saved.is_some() {
+                self.read(s, m.src)?;
+                if m.swap {
+                    self.read(s, m.dst)?;
+                }
+            }
+            self.write(s, m.dst, framed, saved)?;
+            if m.swap {
+                self.write(s, m.src, framed, saved)?;
+            }
+        }
+        Ok(())
+    }
+    fn node(&self, n: u32, s: &mut Kept, lay: &Layout, saved: Option<&[Reg]>) -> Result<(), String> {
+        let (f, a, node) = (self.f, self.a, &lay.nodes[n as usize]);
+        match node.frame {
+            FrameState::Starts => {
+                s.since_the_push = RegSet::default();
+                s.spills.fill(false);
+            }
+            FrameState::Ends => {
+                s.regs = s.regs.minus(s.since_the_push);
+                s.since_the_push = RegSet::default();
+                s.spills.fill(false);
+            }
+            FrameState::None | FrameState::Built => {}
+        }
+        let framed = matches!(node.frame, FrameState::Starts | FrameState::Built);
+        if let Some(e) = node.enter {
+            self.steps(s, a.edge(e), framed, saved)?;
+        }
+        if let Some(b) = node.block {
+            let d = &f.blocks[b];
+            let mut at = a.before.partition_point(|x| x.0 < d.insts.start);
+            for i in d.insts.clone() {
+                while at < a.before.len() && a.before[at].0 == i {
+                    self.steps(s, &a.steps[a.before[at].1 as usize..a.before[at].2 as usize], framed, saved)?;
+                    at += 1;
+                }
+                let ins = &f.insts[i as usize];
+                let (defs, uses) = a.loc[ins.range()].split_at(ins.ndefs as usize);
+                if saved.is_some() {
+                    uses.iter().try_for_each(|l| self.read(s, *l)).map_err(|e| format!("{b} instruction {i} {:?}: {e}", ins.op))?;
+                }
+                if ins.op == M::Op::ARGS {
+                    for l in defs {
+                        match *l {
+                            Loc::Reg(r) if self.kept.has(r) => s.regs.add(r),
+                            l => self.write(s, l, framed, saved)?,
+                        }
+                    }
+                    continue;
+                }
+                for r in writes(f, a, ins).inter(self.kept).iter() {
+                    self.write(s, Loc::Reg(r), framed, saved).map_err(|e| format!("{b} instruction {i} {:?}: {e}", ins.op))?;
+                }
+                defs.iter().try_for_each(|l| self.write(s, *l, framed, saved))?;
+            }
+        }
+        if let Some(e) = node.leave {
+            self.steps(s, a.edge(e), framed, saved)?;
         }
         Ok(())
     }
