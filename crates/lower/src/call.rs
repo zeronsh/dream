@@ -76,7 +76,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 let ops = self.arguments(callee, args);
                 self.jumping = jumps;
-                self.call_value(p, vl, ops, l, dst, on_fail)
+                let r = self.call_value(p, vl, ops, l, dst, on_fail);
+                if l.ty == Ty::UNIT && matches!(r, Place::Val(_)) && !self.b.dead() { Self::unit() } else { r }
             }
         };
         self.lent.truncate(lent);

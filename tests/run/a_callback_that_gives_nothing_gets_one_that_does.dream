@@ -1,0 +1,15 @@
+@noinline
+fn deep(n: usize, mut f: fn()) { if n == 0 { f() } else { deep(n - 1, mut f) } }
+@noinline
+fn pick(n: usize, mut f: fn(), mut g: fn()) { match n { 0 => f(), 1 => g(), _ => {} } }
+fn main() needs Out {
+    var a = 1usize
+    var b = 1usize
+    var f = || { a += 1; (a, a * 2) }
+    var g = || { b += 10; 1.5 }
+    deep(3, mut f)
+    pick(0, mut f, mut g)
+    pick(1, mut f, mut g)
+    pick(2, mut f, mut g)
+    Out.println("{a} {b}")
+}
