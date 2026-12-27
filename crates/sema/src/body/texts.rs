@@ -12,6 +12,7 @@ struct Plan {
     pats: Vec<(PatId, Ty)>,
     locals: Vec<(LocalId, Ty, LocalKind)>,
     literals: Vec<ExprId>,
+    allocs: Vec<(ClosureId, Ty)>,
     moved: Vec<ExprId>,
     owned: Vec<(ExprId, ExprId)>,
     shown: Vec<(ExprId, Ty)>,
@@ -52,14 +53,14 @@ impl Fcx<'_> {
         for (e, is_taken_apart) in ends {
             if is_taken_apart {
                 let mut plan = Plan::default();
-                if self.plan_what_is_matched(e, &above, &mut plan).is_some() && plan.makes > 0 && self.follow_locals(&above, &mut plan).is_some() {
+                if self.plan_what_is_matched(e, &above, &mut plan).is_some() && plan.makes > 0 && self.follow_locals(&above, &mut plan).is_some() && self.lend_allocs(&above, &mut plan).is_some() {
                     self.change_to(plan, &mut above);
                 }
                 continue;
             }
             for most_sources in (1..=self.sources_of(e)).rev() {
                 let mut plan = Plan { most_sources, ..Plan::default() };
-                if self.plan_the_end(e, &above, &mut plan).is_some() && plan.sources > 0 && self.follow_locals(&above, &mut plan).is_some() {
+                if self.plan_the_end(e, &above, &mut plan).is_some() && plan.sources > 0 && self.follow_locals(&above, &mut plan).is_some() && self.lend_allocs(&above, &mut plan).is_some() {
                     self.change_to(plan, &mut above);
                     break;
                 }
@@ -144,7 +145,28 @@ impl Fcx<'_> {
                 }
             }
         }
-        plan.locals.iter().all(|l| self.stays_as_long_as_it_is_seen(l, above, plan)).then_some(())
+        let is_right = plan.moved.iter().all(|e| self.is_used_no_more(*e, above)) && plan.locals.iter().all(|l| self.stays_as_long_as_it_is_seen(l, above, plan));
+        is_right.then_some(())
+    }
+    fn is_used_no_more(&self, moved: ExprId, above: &[ExprId]) -> bool {
+        let ExprKind::Local(l) = self.body.exprs[moved].kind else { return true };
+        let ways = |mut e: ExprId| {
+            let mut way = vec![e];
+            while let Some(up) = above[e.0 as usize].some() {
+                way.push(up);
+                e = up;
+            }
+            way.reverse();
+            way
+        };
+        let gives = ways(moved);
+        self.uses_of(l).into_iter().filter(|e| *e != moved).all(|e| {
+            let other = ways(e);
+            let together = gives.iter().zip(&other).take_while(|(x, y)| x == y).count();
+            let is_put_off = other.windows(2).any(|w| if let ExprKind::Block { stmts, .. } = self.body.exprs[w[0]].kind { self.body.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Defer(d) if d == w[1])) } else { false });
+            let side_by_side = together > 0 && matches!(self.body.exprs[gives[together - 1]].kind, ExprKind::Tuple(_) | ExprKind::Array(_) | ExprKind::Adt { .. });
+            !is_put_off && !(side_by_side && self.body.exprs[moved].span.lo < self.body.exprs[e].span.lo)
+        })
     }
     fn stays_as_long_as_it_is_seen(&self, &(l, ty, kind): &(LocalId, Ty, LocalKind), above: &[ExprId], plan: &Plan) -> bool {
         if !matches!(ty.kind(), TyKind::View(_)) && !matches!(kind, LocalKind::Borrow) {
@@ -285,6 +307,7 @@ impl Fcx<'_> {
             (now[0], now[1]) = (from.ty, from.item);
             first = 1;
         }
+        let walked = now[..2 * first].to_vec();
         let bound_of = |t: Ty| if let TyKind::Param(i, _) = t.kind() { sig.generics.params.get(i as usize).and_then(|g| if let GenericKind::Implicit(b) = g.kind { Some((i as usize, b)) } else { None }) } else { None };
         for (a, p) in args[first..].iter().zip(&sig.params[first..]) {
             let bound = bound_of(p.ty);
@@ -313,8 +336,8 @@ impl Fcx<'_> {
         if now[..] == given[..] {
             return Some(Stage { ty: x.ty, item: self.item_after(d, given).unwrap_or(item) });
         }
-        self.bounds_hold(&sig.generics, given, &now).then_some(())?;
-        args[first..].iter().zip(&sig.params[first..]).all(|(a, p)| self.is_given_as_told(a.value, p.ty, bound_of(p.ty).map(|b| b.1), &now, plan)).then_some(())?;
+        (now[..2 * first] == walked[..] && self.bounds_hold(&sig.generics, given, &now)).then_some(())?;
+        args[first..].iter().zip(&sig.params[first..]).all(|(a, p)| self.is_given_as_told(a.value, p.ty, bound_of(p.ty).map(|b| b.1), (given, &now), plan)).then_some(())?;
         let now = intern_tys(&now);
         let ty = match x.ty.kind() {
             TyKind::Opaque(o, _) if o == d => Ty::new(TyKind::Opaque(d, now)),
@@ -426,10 +449,24 @@ impl Fcx<'_> {
         }
         self.retype_ends(body, ty, plan)
     }
-    fn is_given_as_told(&self, e: ExprId, declared: Ty, bound: Option<Ty>, now: &[Ty], plan: &Plan) -> bool {
+    fn is_given_as_told(&self, e: ExprId, declared: Ty, bound: Option<Ty>, (given, now): (Tys, &[Ty]), plan: &Plan) -> bool {
         let becomes = |e: ExprId| plan.exprs.iter().rfind(|p| p.0 == e).map_or(self.body.exprs[e].ty, |p| p.1);
-        let Some(TyKind::Fn(f)) = bound.map(|b| b.kind()) else { return bound.is_some() || becomes(e) == declared.subst(now) };
-        let Some(c) = self.closure_in(e) else { return true };
+        let f = match bound.map(|b| (b, b.kind())) {
+            None => return becomes(e) == declared.subst(now),
+            Some((_, TyKind::Fn(f))) => f,
+            Some((t, _)) => {
+                let Some(item) = t.as_adt().and_then(|t| t.1.first().copied()) else { return false };
+                let gives = match becomes(e).kind() {
+                    _ if becomes(e) == self.body.exprs[e].ty => Some(item.subst(given)),
+                    TyKind::Opaque(d, args) => self.item_after(d, args),
+                    _ => None,
+                };
+                return gives == Some(item.subst(now));
+            }
+        };
+        let Some(c) = self.closure_in(e) else {
+            return f.ret.subst(given) == f.ret.subst(now) && f.params.iter().all(|p| p.1.subst(given) == p.1.subst(now));
+        };
         let closure = &self.body.closures[c];
         let of = |l: LocalId| plan.locals.iter().rfind(|p| p.0 == l).map_or(self.body.locals[l].ty, |p| p.1);
         let ret = plan.rets.iter().rfind(|r| r.0 == c).map_or(closure.ret, |r| r.1);
@@ -585,7 +622,33 @@ impl Fcx<'_> {
         }
     }
 
+    fn lend_allocs(&self, above: &[ExprId], plan: &mut Plan) -> Option<()> {
+        let alloc = |ts: &[Ty]| ts.iter().copied().find(|t| matches!(t.kind(), TyKind::Service(d, _) if d == self.cx.lang.alloc));
+        let known = plan.rets.iter().find_map(|r| alloc(&self.body.closures[r.0].needs));
+        for e in plan.literals.iter().copied() {
+            let mut up = above[e.0 as usize];
+            while up.is_some() {
+                if let ExprKind::Closure(c) = self.body.exprs[up].kind {
+                    let closure = &self.body.closures[c];
+                    if closure.given.iter().any(|g| alloc(&[g.0]).is_some()) {
+                        break;
+                    }
+                    if alloc(&closure.needs).is_none() {
+                        plan.allocs.push((c, known?));
+                    }
+                }
+                up = above[up.0 as usize];
+            }
+        }
+        Some(())
+    }
     fn change_to(&mut self, plan: Plan, above: &mut Vec<ExprId>) {
+        for (c, alloc) in plan.allocs {
+            let needs = &mut self.body.closures[c].needs;
+            if !needs.contains(&alloc) {
+                needs.push(alloc);
+            }
+        }
         for (e, ty) in plan.exprs {
             self.body.exprs[e].ty = ty;
         }

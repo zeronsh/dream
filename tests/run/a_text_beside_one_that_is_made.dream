@@ -1,0 +1,74 @@
+struct Big<U> { a: usize, t: U, b: usize, c: usize, d: usize, e: usize, f: usize }
+
+fn both<U>(move it: Iter<str>, f: fn(str) -> U, g: fn(str) -> U) -> Iter<U> from (it, f, g) {
+    for x in it { yield f(x); yield g(x) }
+}
+
+fn perhaps<U>(move it: Iter<str>, f: fn(str) -> Option<U>, g: fn(str) -> U) -> Iter<U> from (it, f, g) {
+    for x in it {
+        if f(x) is Some(y) { yield y }
+        yield g(x)
+    }
+}
+
+fn one_after_the_other<U>(move a: Iter<U>, move b: Iter<U>) -> Iter<U> from (a, b) {
+    for x in a { yield x }
+    for x in b { yield x }
+}
+
+fn given(l: [str], f: fn(str) -> str)
+    needs Alloc, Out
+{
+    for t in both(l.iter(), f, |n| "{n}!") { Out.print("[{t}]") }
+    for t in both(l.iter(), |n| "{n}!", f) { Out.print("[{t}]") }
+    let long = |n: str| if n.len > 1 { Some("long") } else { None }
+    for t in perhaps(l.iter(), long, |n| "{n}!") { Out.print("[{t}]") }
+    Out.println("")
+}
+
+fn chained(l: [str], move i: Iter<(usize, str, usize, usize, usize, usize, usize)>)
+    needs Alloc, Out
+{
+    for t in i.chain(l.iter().map(|n| (7, "{n}!", 2, 3, 4, 5, n.len))) { Out.print("[{t.0} {t.1} {t.2} {t.5} {t.6}]") }
+    Out.println("")
+}
+
+fn twice(l: [str], cap: str)
+    needs Alloc, Out
+{
+    for t in l.iter().map(|n| "{n}!").map(|s| (s, s.len)) { Out.print("[{t.0} {t.1}]") }
+    for t in l.iter().map(|n| "{n}!").map(|s| (s, "{s}?")) { Out.print("[{t.0} {t.1}]") }
+    for t in l.iter().map(|n| "{n}!").map(|s| [s, s, "{s}."]) { Out.print("[{t[0]} {t[1]} {t[2]}]") }
+    Out.println("")
+    for t in l.iter().map(|n| "{n}!").map(|s| {
+        if s.len > 3 { return (s, s) }
+        (s, "{cap}")
+    }) { Out.print("[{t.0} {t.1}]") }
+    for t in l.iter().map(|n| "{n}!").map(|s| {
+        defer { Out.print("<{s.len}>") }
+        if s.len > 3 { return s }
+        "{s}{s}"
+    }) { Out.print("[{t}]") }
+    Out.println("")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let l = ["ab", "abcdefg", ""]
+    given(l, |n| n)
+    given(l, |n| "same")
+    for t in l.iter().chain(l.iter().map(|n| "{n}!")) { Out.print("[{t}]") }
+    for t in one_after_the_other(l.iter(), l.iter().map(|n| "{n}!")) { Out.print("[{t}]") }
+    for t in l.iter().map(|n| "{n}!").chain(l.iter()) { Out.print("[{t}]") }
+    Out.println("")
+    chained(l, l.iter().map(|n| (7, n, 2, 3, 4, 5, n.len)))
+    let f = |n: str| Big { a: 7, t: n, b: 2, c: 3, d: 4, e: 5, f: n.len }
+    for t in both(l.iter(), f, |n| Big { a: 7, t: "{n}!", b: 2, c: 3, d: 4, e: 5, f: n.len }) { Out.print("[{t.a} {t.t} {t.b} {t.e} {t.f}]") }
+    Out.println("")
+    twice(l, "one")
+    if both(l.iter(), |n| "{n}!", |n| "lit").next() is Some(x) { Out.println(x) }
+    if l.iter().map(|n| "{n}!").reduce(|a, x| if x.len != 3 { "s1" } else { a }) is Some(x) { Out.println(x) }
+    if both(l.iter(), |n| "lit", |n| "{n}!").max() is Some(x) { Out.println(x) }
+}
