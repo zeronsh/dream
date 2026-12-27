@@ -2205,7 +2205,7 @@ impl SharedArena {
         if p == 0 {
             let step = max(slot.peek().step, FIRST_CHUNK)
             let whole = max(step, (room + CHUNK_HEADER + 4095) & ~4095)
-            let chunk = map_memory(whole)
+            let chunk = if whole <= LARGE_PAGE { map_plain(whole) } else { map_memory(whole) }
             note(whole, 0)
             let turn = addr_of(self.table.place().turn)
             let first = addr_of(self.table.place().first)
