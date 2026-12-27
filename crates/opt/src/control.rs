@@ -1659,7 +1659,7 @@ fn trades_places(f: &mut Function, claims: &Claims, b: Block, cond: Value, then:
         return false;
     }
     let span = f.blocks[b].term_span;
-    let mut add = |f: &mut Function, op: Inst, ty: Type| {
+    let add = |f: &mut Function, op: Inst, ty: Type| {
         let i = f.make_inst(op, &[ty], span);
         f.blocks[b].insts.push(i);
         f.insts[i].first

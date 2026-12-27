@@ -433,7 +433,9 @@ impl Gen<'_> {
     fn halved(&mut self, x: Value, to: u32) -> Parts {
         let ty = self.f.ty(x);
         let (half, count) = (ty.scalar().vec(to), (ty.lanes() / to) as usize);
-        match self.f.def_inst(x).unwrap() {
+        let Def::Inst(i, _) = self.f.values[x].def else { unreachable!() };
+        match self.f.insts[i].op {
+            Inst::Splat(_, s) if self.body.contains(&i) => vec![self.ins(Inst::Splat(half, s)); count],
             Inst::Splat(_, s) => vec![self.hoisted(|g| g.ins(Inst::Splat(half, s))); count],
             Inst::Vconst(_, c) => {
                 let bytes = self.f.consts[c].clone();
