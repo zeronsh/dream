@@ -1089,7 +1089,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let captures = &self.cx.bodies.body(d).unwrap().closures[ClosureId(id)].captures;
         for (k, _) in captures.iter().enumerate().filter(|(_, c)| c.mode == Mode::Move && !c.ghost) {
             let (place, lay) = self.field(place, lay, k as u32);
-            self.dispose(place, lay);
+            self.dispose_in_place(place, lay);
         }
     }
     fn dispose_fields(&mut self, place: Place, lay: Lay) {

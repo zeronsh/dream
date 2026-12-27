@@ -208,10 +208,10 @@ impl Homes {
         self.refilled.contains(e.0 as usize)
     }
     pub fn may_leave_without(&self, c: ClosureId) -> impl Iterator<Item = (LocalId, &Vec<u32>)> {
-        self.used_up.iter().filter(move |u| u.0 == c).map(|u| (u.1, &u.2))
+        self.used_up.iter().filter(move |u| u.0 == c && !self.only_looks_at(c, u.1)).map(|u| (u.1, &u.2))
     }
     pub fn over_with(&self, c: ClosureId) -> impl Iterator<Item = (LocalId, &Vec<u32>, bool)> {
-        self.over_with.iter().filter(move |u| u.0 == c).map(|u| (u.1, &u.2, u.3))
+        self.over_with.iter().filter(move |u| u.0 == c && !self.only_looks_at(c, u.1)).map(|u| (u.1, &u.2, u.3))
     }
     pub(crate) fn give_up(&mut self, e: ExprId, l: LocalId) {
         if !self.given_up.contains(&(e, l)) {

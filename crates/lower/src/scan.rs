@@ -819,7 +819,7 @@ impl Scan<'_> {
             if self.is_fresh(x) {
                 self.info.fresh.insert(x.0 as usize);
             }
-        } else if (made || matches!(b.exprs[x].kind, ExprKind::Adt { .. } | ExprKind::Tuple(_) | ExprKind::Array(_) | ExprKind::Coerce(Coercion::Boxed, _))) && !self.lends_nothing(b.exprs[x].ty, false) {
+        } else if (made || matches!(b.exprs[x].kind, ExprKind::Adt { .. } | ExprKind::Tuple(_) | ExprKind::Array(_) | ExprKind::Coerce(Coercion::Boxed, _)) || self.makes_an_owned_closure(x)) && !self.lends_nothing(b.exprs[x].ty, false) {
             match until {
                 Until::EndOf(_) => _ = self.info.loose_whole.entry(x).or_insert(until),
                 _ => _ = self.info.loose_whole.insert(x, until),
@@ -834,6 +834,9 @@ impl Scan<'_> {
             ExprKind::Call { callee, args, fails, .. } if self.passes_on(callee, &b.args[args], fails) => b.args[args].iter().for_each(|a| self.loosen(a.value, until)),
             _ => {}
         }
+    }
+    fn makes_an_owned_closure(&self, x: ExprId) -> bool {
+        matches!(self.b.exprs[x].kind, ExprKind::Coerce(Coercion::Closure, _)) && matches!(self.b.exprs[x].ty.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned)
     }
     fn branches(&self, e: ExprId, found: &mut Vec<ExprId>) {
         let b = self.b;
@@ -852,7 +855,7 @@ impl Scan<'_> {
         found
     }
     fn is_made_there(&self, x: ExprId) -> bool {
-        matches!(self.b.exprs[x].kind, ExprKind::Call { .. } | ExprKind::VecLit(_) | ExprKind::VecRepeat(..) | ExprKind::Interp { scratch: false, .. } | ExprKind::Adt { .. } | ExprKind::Tuple(_)) || self.is_what_a_call_gave(x)
+        matches!(self.b.exprs[x].kind, ExprKind::Call { .. } | ExprKind::VecLit(_) | ExprKind::VecRepeat(..) | ExprKind::Interp { scratch: false, .. } | ExprKind::Adt { .. } | ExprKind::Tuple(_)) || self.makes_an_owned_closure(x) || self.is_what_a_call_gave(x)
     }
     fn loosen_branches(&mut self, e: ExprId, until: Until) {
         let b = self.b;
@@ -940,7 +943,7 @@ impl Scan<'_> {
             ExprKind::VecRepeat(..) => true,
             _ => false,
         };
-        if holds || self.is_what_a_call_gave(x) {
+        if holds || self.makes_an_owned_closure(x) || self.is_what_a_call_gave(x) {
             self.info.lent.insert(x.0 as usize);
         }
     }

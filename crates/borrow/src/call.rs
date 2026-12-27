@@ -322,6 +322,9 @@ impl<'a> Checker<'a> {
                 }
                 self.s.state.unmark();
                 if is_known {
+                    if self.homes.is_some() && self.reach {
+                        given.iter().zip(&made).filter(|(g, _)| g.2).for_each(|(g, v)| self.note_made(list[g.0].value, v.home));
+                    }
                     break;
                 }
             }
@@ -1956,7 +1959,7 @@ impl<'a> Checker<'a> {
             let (l, may_stay) = (look.l, look.may_stay);
             let homes = self.homes.as_mut().unwrap();
             let is_taken = homes.end_look(c, look);
-            if if is_only_run { if is_taken { !runs } else { !may_stay } } else { passed.is_none() && is_used_up && !is_taken } {
+            if if is_only_run { if is_taken { !runs } else { !may_stay } } else { passed.is_none() && is_used_up && !is_taken && !keeps_alloc } {
                 homes.give_up(closure.body, l);
             }
         }

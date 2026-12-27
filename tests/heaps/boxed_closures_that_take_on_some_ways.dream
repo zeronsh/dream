@@ -94,10 +94,10 @@ fn in_a_loop(k: usize) -> usize
     for i in 0..k {
         let v = text(i)
         if i == 2 || i == 3 { continue }
-        sum += call(move |n| v.len + n, i)
+        sum += call(move |n| v.len + n, if i == 4 { continue } else { i })
         let w = text(i)
-        if i == 5 { break }
-        sum += call(move |n| w.len + n, i)
+        if i == 5 { continue }
+        sum += call(move |n| w.len + n, if i == 7 { break } else { i })
     }
     sum
 }
@@ -279,10 +279,8 @@ test "values that a boxed closure takes on some ways" {
         let len = "a text that needs a block {k}".len
         expect before_the_let(k) == if left { 0 } else { len + k }
         expect (before_the_call(k) else { 1000 }) == if left { 1000 } else { len + k }
-        if !left {
-            expect (beside_the_closure(k) else { 1000 }) == len + k + 1
-            expect returns_beside_the_closure(k) == len + k
-        }
+        expect (beside_the_closure(k) else { 1000 }) == if left { 1000 } else { len + k + 1 }
+        expect returns_beside_the_closure(k) == if left { 0 } else { len + k }
         expect (after_the_closure(k) else { 1000 }) == if left { 1000 } else { len + k }
         expect the_whole(k) == if left { 0 } else { 2 * len + 2 + k }
         expect in_an_if(k) == if k > 3 { len + 1 } else { 0 }
@@ -299,7 +297,80 @@ test "values that a boxed closure takes on some ways" {
         expect filled_beside(k) == if left { 0 } else { (len + k) * 100 + len + 3 }
     }
     expect in_a_loop(1) == 54
-    expect in_a_loop(9) == 204
+    expect in_a_loop(9) == 54 + 56 + 32 + 66 + 34
+}
+
+fn lent(f: move fn(usize) -> usize, n: usize) -> usize { f(n) }
+
+fn both_lent(f: move fn(usize) -> usize, n: usize, g: move fn(usize) -> usize) -> usize {
+    f(n) + g(n)
+}
+
+fn only_lent(k: usize) -> usize
+    fails usize
+    needs Alloc
+{
+    let (u, v, w) = (text(k), text(k + 1), text(k + 2))
+    let r = lent(move |n| u.len + n, small(k)?)
+    r + both_lent(
+        move |n| v.len + n,
+        if k == 5 { return 0 } else { k },
+        if k > 3 { move |n| w.len + n } else { move |n| n }
+    )
+}
+
+fn a_closure_in_a_closure(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    let g = move |n: usize| v.len + n
+    let all: Vec<move fn(usize) -> usize> = [move |n| g(n) + 1]
+    all[0](k)
+}
+
+fn refilled_beside(k: usize) -> usize
+    needs Alloc
+{
+    var v = text(k)
+    let r = lent(move |n| v.len + n, {
+        v = text(k * 1000 + 1000)
+        k
+    })
+    r * 100 + v.len
+}
+
+test "closures that are only lent" {
+    provide Alloc = Heap {}
+    for k in 0..10usize {
+        expect (only_lent(k) else { 1000 }) == if k > 7 {
+            1000
+        } else if k == 5 {
+            0
+        } else if k > 3 {
+            3 * 27 + 3 * k
+        } else {
+            2 * 27 + 3 * k
+        }
+        expect a_closure_in_a_closure(k) == 28 + k
+        expect refilled_beside(k) == (27 + k) * 100 + if k == 9 { 31 } else { 30 }
+    }
+}
+
+fn even(k: usize) -> usize? { if k % 3 == 1 { None } else { Some(k + 1) } }
+
+fn looks_from_inside(k: usize) -> usize
+    needs Alloc
+{
+    let v = text(k)
+    even(k).map(move |n| {
+        if n % 2 == 0 { return n }
+        even(n).map(move |y| v.len + y) else { n }
+    }) else { 3 }
+}
+
+test "a closure inside of another only looks at it" {
+    provide Alloc = Heap {}
+    for k in [0, 2, 3, 5, 6] { expect looks_from_inside(k) == [1, 0, 31, 4, 0, 6, 7][k] }
 }
 
 test "several of them" {
