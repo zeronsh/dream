@@ -2304,7 +2304,7 @@ impl<'a> Checker<'a> {
                 let seen = self.all_it_views(content);
                 refused.retain(|t| !self.lies_where_none_is_viewed(*t, seen.as_deref()));
             }
-            if let Some(t) = refused.iter().find(|t| in_closure && matches!(self.s.tokens.all[**t as usize], Token::Loan { .. })).or(refused.first()) {
+            if let Some(t) = refused.iter().find(|t| matches!(self.s.tokens.all[**t as usize], Token::Loan { .. }) && (in_closure || self.ends_here(**t).is_some())).or(refused.first()) {
                 return self.report_stored(*t, l, if is_owned { OWNED } else { DEEP }, span);
             }
         }

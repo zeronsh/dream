@@ -1,0 +1,21 @@
+fn put(mut all: Vec<str> from s, s: String)
+    needs Alloc
+{
+    all.push(s[..])
+}
+
+fn first(mut all: Vec<str> from some, move some: Vec<str>)
+    needs Alloc
+{
+    all.push(some[0])
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let own = "own {1usize}".to_string()
+    var all: Vec<str> = []
+    put(mut all, own)
+    first(mut all, ["first", "second"])
+    Out.println("{all:?}")
+}

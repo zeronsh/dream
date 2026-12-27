@@ -1,0 +1,42 @@
+fn put(mut all: Vec<str>, move s: String)
+    needs Alloc
+{
+    all.push(s[..])
+}
+
+fn made(mut all: Vec<str>, s: str)
+    needs Alloc
+{
+    let own = s.to_string()
+    all.push(own[..])
+}
+
+fn first(mut all: Vec<str>, move some: Vec<str>)
+    needs Alloc
+{
+    all.push(some[0])
+}
+
+struct Names { all: Vec<str> }
+
+impl Names {
+    fn keep(mut self, move s: String)
+        needs Alloc
+    {
+        self.all.push(s[..])
+    }
+}
+
+service Keeps {
+    fn keep(move s: String)
+}
+
+impl Keeps for Names {
+    fn keep(mut self, move s: String)
+        needs Alloc
+    {
+        self.all.push(s[..])
+    }
+}
+
+fn main() {}

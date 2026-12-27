@@ -3,8 +3,7 @@ error[E0505]: this stores a view into `c` in `l`, which the caller keeps
    |
 11 |     for mut y in mut l { put(none[..], mut y, mut c) }
    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = the caller cannot see from the signature that the two are connected
-   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+   = `c` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `c` and hand it in
 
 error[E0502]: `l` points into memory that no longer exists
   --> tests/fail/a_name_for_a_place_in_a_list.dream:25:5
@@ -90,7 +89,6 @@ error[E0505]: this stores a view into `c` in `held`, which the caller keeps
    |
 96 |     put(none[..], mut held.p, mut c)
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = the caller cannot see from the signature that the two are connected
-   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+   = `c` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `c` and hand it in
 
 9 errors; `dream explain E0505` tells more

@@ -36,8 +36,7 @@ error[E0505]: this stores a view into `line` in `all`, which the caller keeps
 ...
 45 |     all.push(T.parse(line))
    |     ^^^^^^^^^^^^^^^^^^^^^^^
-   = the caller cannot see from the signature that the two are connected
-   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+   = `line` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `line` and hand it in
    = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
    = try: fn both<T: Parse + Owned, U: Parse>(mut all: Vec<T>) -> U
 

@@ -114,7 +114,6 @@ error[E0505]: this stores a view into `s` in `b`, which the caller keeps
    |
 67 |     b.put(s[..])
    |     ^^^^^^^^^^^^
-   = the caller cannot see from the signature that the two are connected
-   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+   = `s` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `s` and hand it in
 
 10 errors, 5 warnings; `dream explain E0254` tells more

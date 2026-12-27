@@ -52,15 +52,13 @@ error[E0505]: this stores a view into `local` in `p`, which the caller keeps
    |
 47 |     p.door.send(local) else {}
    |     ^^^^^^^^^^^^^^^^^^
-   = the caller cannot see from the signature that the two are connected
-   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+   = `local` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `local` and hand it in
 
-error[E0505]: this stores a view from `text` in `p`, which the caller keeps
+error[E0505]: this stores a view into `text` in `p`, which the caller keeps
   --> tests/fail/handed_out_of_a_lock.dream:53:5
    |
 53 |     p.door.send(text) else {}
    |     ^^^^^^^^^^^^^^^^^
-   = the signature has to say it: `from text` after the type of `p`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
-   = try: fn send_all(p: Program from text, move text: String)
+   = `text` ends with this function, and no signature can change that: take `text` without `move`, with `from text` after the type of `p`, or store an owned copy (`.to_string()`, `.clone()`)
 
 9 errors; `dream explain E0519` tells more

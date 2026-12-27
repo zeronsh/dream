@@ -29,8 +29,7 @@ error[E0505]: this stores a view into `c` in `l`, which the caller keeps
    |
 44 |     change(none[..], mut l[0], mut c)
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = the caller cannot see from the signature that the two are connected
-   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+   = `c` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `c` and hand it in
 
 error[E0505]: this stores a view into `c` in `l`, which the caller keeps
   --> tests/fail/a_shorter_place_put_in_by_generic_code.dream:51:5

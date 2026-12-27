@@ -669,6 +669,15 @@ impl<'a> Checker<'a> {
                 None if slot == flow::OWNED && !self.has_alloc() && matches!(self.s.tokens.all[t as usize], Token::Param { local, .. } if self.closure_param(local).is_some()) => {
                     d.note(format!("nothing says that both have their memory from the same `Alloc`: write `needs Alloc` at `{}`", self.p.defs[self.def].name))
                 }
+                None if self.param_index(l).is_some() && let Some(ended) = self.ends_here(t) => {
+                    let what = self.root_text(ended.0);
+                    let way = match self.b.locals[ended].kind {
+                        LocalKind::Param(_) if self.checks_contract => format!("store `{what}` itself or an owned copy (`.to_string()`, `.clone()`)"),
+                        LocalKind::Param(_) => format!("take `{what}` without `move`, with `from {what}` after the type of `{name}`, or store an owned copy (`.to_string()`, `.clone()`)"),
+                        _ => format!("store an owned copy (`.to_string()`, `.clone()`), or let the caller make `{what}` and hand it in"),
+                    };
+                    d.note(format!("`{what}` ends with this function, and no signature can change that: {way}"))
+                }
                 None => d.note("the caller cannot see from the signature that the two are connected").note("store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter"),
             },
         };
@@ -702,6 +711,10 @@ impl<'a> Checker<'a> {
             _ => return None,
         };
         self.param_index(l).filter(|i| *i < Origin::MOST)
+    }
+    pub fn ends_here(&self, t: u32) -> Option<LocalId> {
+        let Token::Loan { root, .. } = self.s.tokens.all[t as usize] else { return None };
+        (self.is_body_local(root) && !matches!(self.kind_of(root), Some(LocalKind::Param(Mode::Read | Mode::Mut)))).then_some(LocalId(root))
     }
     pub fn source_bit(&self, t: u32) -> Option<u32> {
         match self.s.tokens.all[t as usize] {

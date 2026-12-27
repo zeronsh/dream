@@ -1,0 +1,37 @@
+error[E0505]: this stores a view into `s` in `all`, which the caller keeps
+ --> tests/fail/a_view_into_what_was_moved_in_is_stored.dream:4:5
+  |
+4 |     all.push(s[..])
+  |     ^^^^^^^^^^^^^^^
+  = `s` ends with this function, and no signature can change that: take `s` without `move`, with `from s` after the type of `all`, or store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view into `own` in `all`, which the caller keeps
+  --> tests/fail/a_view_into_what_was_moved_in_is_stored.dream:11:5
+   |
+11 |     all.push(own[..])
+   |     ^^^^^^^^^^^^^^^^^
+   = `own` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `own` and hand it in
+
+error[E0505]: this stores a view from `some` in `all`, which the caller keeps
+  --> tests/fail/a_view_into_what_was_moved_in_is_stored.dream:17:5
+   |
+17 |     all.push(some[0])
+   |     ^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from some` after the type of `all`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn first(mut all: Vec<str> from some, move some: Vec<str>)
+
+error[E0505]: this stores a view into `s` in `self`, which the caller keeps
+  --> tests/fail/a_view_into_what_was_moved_in_is_stored.dream:26:9
+   |
+26 |         self.all.push(s[..])
+   |         ^^^^^^^^^^^^^^^^^^^^
+   = `s` ends with this function, and no signature can change that: take `s` without `move`, with `from s` after the type of `self`, or store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view into `s` in `self`, which the caller keeps
+  --> tests/fail/a_view_into_what_was_moved_in_is_stored.dream:38:9
+   |
+38 |         self.all.push(s[..])
+   |         ^^^^^^^^^^^^^^^^^^^^
+   = `s` ends with this function, and no signature can change that: store `s` itself or an owned copy (`.to_string()`, `.clone()`)
+
+5 errors; `dream explain E0505` tells more
