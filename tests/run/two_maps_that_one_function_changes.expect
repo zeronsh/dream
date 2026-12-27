@@ -1,0 +1,6 @@
+2 1 5 6
+1 0 9
+["a name of its own 1", "mark", "more", "more", "more"] 3
+["trimmed", "a name of its own 1"] 0
+["two"] ["a name of its own 1"]
+["kept"] after

@@ -1,6 +1,8 @@
 use crate::check::Checker;
-use crate::flow::{Flow, Flows, Sink, callback_type, narrowed};
+use crate::flow::{self, ALLOC, DEEP, Flow, Flows, MAX_PARAMS, OWNED, PLACE, Sink, TOP, callback_type, narrowed, source};
 use crate::linear::is_by_hand;
+use crate::props;
+use crate::sets::Set;
 use crate::state::Val;
 use crate::token::{NOWHERE, Token};
 use crate::unseen::bodies_of;
@@ -11,6 +13,8 @@ use dream_thir::reads::{Read, What, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 
+const GROWN: usize = 8;
+
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Shown {
     pub result: u32,
@@ -20,9 +24,10 @@ pub struct Shown {
     pub mixes: bool,
     pub by_hand: bool,
     pub own: u32,
+    pub grown: [u32; GROWN],
 }
 
-const ALL: Shown = Shown { result: u32::MAX, error: u32::MAX, fills_cells: true, links: true, mixes: false, by_hand: false, own: 0 };
+const ALL: Shown = Shown { result: u32::MAX, error: u32::MAX, fills_cells: true, links: true, mixes: false, by_hand: false, own: 0, grown: [u32::MAX; GROWN] };
 
 #[derive(Default)]
 struct Round {
@@ -76,7 +81,7 @@ pub fn without_open_answers<R>(find: impl FnOnce() -> R) -> (R, bool) {
 
 impl Shown {
     fn with(self, other: Shown) -> Shown {
-        Shown { result: self.result | other.result, error: self.error | other.error, fills_cells: self.fills_cells || other.fills_cells, links: self.links || other.links, mixes: self.mixes || other.mixes, by_hand: self.by_hand || other.by_hand, own: self.own | other.own }
+        Shown { result: self.result | other.result, error: self.error | other.error, fills_cells: self.fills_cells || other.fills_cells, links: self.links || other.links, mixes: self.mixes || other.mixes, by_hand: self.by_hand || other.by_hand, own: self.own | other.own, grown: std::array::from_fn(|i| self.grown[i] | other.grown[i]) }
     }
 }
 
@@ -98,7 +103,7 @@ fn left_open(p: &Program, def: DefId, body: &Body) -> Shown {
     let hides_the_result = by_hand || sig.ret.has(flags::OPAQUE | flags::CLOSURE);
     let gives_what_it_makes = |t: Ty| callback_type(t, &sig.generics).is_some() || t.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::Any(_) | TyKind::Opaque(..) | TyKind::Closure(..)));
     let of_callbacks = sig.params.iter().enumerate().take(Origin::MOST).filter(|(_, q)| gives_what_it_makes(q.ty)).fold(0, |a, (i, _)| a | 1 << i);
-    Shown { result: if hides_the_result { ALL.result } else { of_callbacks }, error: of_callbacks, fills_cells: by_hand, links: false, mixes: false, by_hand, own: 0 }
+    Shown { result: if hides_the_result { ALL.result } else { of_callbacks }, error: of_callbacks, fills_cells: by_hand, links: false, mixes: false, by_hand, own: 0, grown: [if by_hand { u32::MAX } else { of_callbacks }; GROWN] }
 }
 
 const BY_HAND: u32 = 1;
@@ -110,7 +115,7 @@ const OWN: u32 = 4;
 fn known_of_std(p: &Program, def: DefId) -> Option<Shown> {
     let all = &p.library.shown;
     let [result, error, k] = all[all.binary_search_by_key(&def, |x| x.0).ok()?].1;
-    Some(Shown { result, error, fills_cells: k & FILLS_CELLS != 0, links: k & LINKS != 0, mixes: k & MIXES != 0, by_hand: k & BY_HAND != 0, own: k >> OWN })
+    Some(Shown { result, error, fills_cells: k & FILLS_CELLS != 0, links: k & LINKS != 0, mixes: k & MIXES != 0, by_hand: k & BY_HAND != 0, own: k >> OWN, grown: ALL.grown })
 }
 
 pub fn shown_by_std(p: &Program) -> Vec<(DefId, [u32; 3])> {
@@ -120,7 +125,7 @@ pub fn shown_by_std(p: &Program) -> Vec<(DefId, [u32; 3])> {
     par_map(all.len(), 16, |i| borrow.flows.shown_by(p, all[i]));
     let rests_on_std = |r: &Read| matches!(r.what(), What::Body(d) | What::Summary(d) if p.is_std(d));
     let found = all.into_iter().filter_map(|d| {
-        let (Shown { result, error, fills_cells, links, mixes, by_hand, own }, reads) = borrow.flows.shown.get(d.0 as usize)?;
+        let (Shown { result, error, fills_cells, links, mixes, by_hand, own, .. }, reads) = borrow.flows.shown.get(d.0 as usize)?;
         let k = if *fills_cells { FILLS_CELLS } else { 0 } | if *links { LINKS } else { 0 } | if *mixes { MIXES } else { 0 } | if *by_hand { BY_HAND } else { 0 } | *own << OWN;
         reads.iter().all(rests_on_std).then_some((d, [*result, *error, k]))
     });
@@ -215,9 +220,7 @@ impl Checker<'_> {
         if v.top.is_empty() && v.deep.is_empty() {
             return;
         }
-        let of_params = (0..self.b.params.len().min(Origin::MOST)).map(|i| 1 << i).filter(|from| self.unlisted([v.top, v.deep], !from).is_some());
-        let of_alloc = [v.top, v.deep].into_iter().flat_map(|set| self.s.sets.get(set)).any(|t| matches!(self.s.tokens.all[*t as usize], Token::Caller { .. } | Token::Region { .. }));
-        let found = of_params.fold(if of_alloc { Origin::ALLOC } else { 0 }, |a, from| a | from);
+        let found = self.shown_in([v.top, v.deep]);
         *(if failing { &mut self.shown.error } else { &mut self.shown.result }) |= found;
     }
     fn dies_here(&self, t: u32) -> bool {
@@ -240,15 +243,47 @@ impl Checker<'_> {
     pub fn fills_cells_on_its_own(&mut self, callee: Callee) -> bool {
         matches!(callee, Callee::Fn { def, .. } if { let shown = self.flows.shown_by(self.p, def); shown.fills_cells && !shown.by_hand })
     }
+    pub fn note_grown(&mut self, own: usize, v: Val) {
+        if !self.tells_cells || own >= GROWN || v.owned.is_empty() && v.top.is_empty() && v.deep.is_empty() {
+            return;
+        }
+        let set = [v.top, v.deep, v.owned];
+        let is_borrowed = |t: &u32| matches!(self.s.tokens.all[*t as usize], Token::Loan { root, .. } if self.is_body_local(root) && self.kind_of(root) == Some(LocalKind::MutBorrow));
+        let is_open = set.iter().any(|s| self.s.sets.get(*s).iter().any(is_borrowed));
+        self.shown.grown[own] |= if is_open { u32::MAX } else { self.shown_in([v.top, v.deep]) | self.shown_in([v.owned, Set::EMPTY]) & !Origin::ALLOC };
+    }
+    fn shown_in(&self, set: [Set; 2]) -> u32 {
+        let of_params = (0..self.b.params.len().min(Origin::MOST)).map(|i| 1 << i).filter(|from| self.unlisted(set, !from).is_some());
+        of_params.fold(if set.into_iter().any(|s| self.has_memory_of_a_handler(s)) { Origin::ALLOC } else { 0 }, |a, from| a | from)
+    }
+    fn has_memory_of_a_handler(&self, set: Set) -> bool {
+        self.s.sets.get(set).iter().any(|t| matches!(self.s.tokens.all[*t as usize], Token::Caller { .. } | Token::Region { .. }))
+    }
+    pub fn only_what_its_body_puts_in(&mut self, callee: Callee, contract: &Flow, sink: Sink, first: usize, i: usize) -> Sink {
+        let Callee::Fn { def, .. } = callee else { return sink };
+        let others = !(source(i.min(MAX_PARAMS), OWNED) | source(i.min(MAX_PARAMS), TOP) | source(i.min(MAX_PARAMS), DEEP) | source(i.min(MAX_PARAMS), PLACE));
+        let is_told = i >= GROWN || contract.sources(i as u32).is_some() || (sink[OWNED] & !ALLOC | sink[TOP] | sink[DEEP]) & others == 0 || self.p.is_std(def);
+        if is_told || (first..self.pending.len()).any(|k| self.props(self.pending[k].ty) & (props::REFS | props::CHANNELS | props::LINKS) != 0) {
+            return sink;
+        }
+        let shown = self.flows.shown_by(self.p, def).grown[i];
+        if shown == u32::MAX {
+            return sink;
+        }
+        let [_, top, deep] = narrowed(sink, shown | 1 << i, false, 0);
+        contract.with_what_goes_in([sink[OWNED] & !flow::sources_of(!(shown | 1 << i)), top, deep])
+    }
+    fn is_asked(&self, first: usize) -> bool {
+        let lies_here = |op: &crate::check::Operand| op.place.is_some_and(|pl| self.is_of_this_body(pl.root)) || [op.val.top, op.val.deep].iter().any(|s| self.s.sets.get(*s).iter().any(|t| self.dies_here(*t)));
+        self.flow.is_some_and(|f| !f.from.is_empty()) || ROUND.with_borrow(|r| !r.is_empty()) || self.pending[first..].iter().any(lies_here)
+    }
     pub fn only_what_its_body_shows(&mut self, callee: Callee, contract: &Flow, first: usize, failing: bool) -> Option<Sink> {
         let Callee::Fn { def, .. } = callee else { return None };
         let (into, declared) = if failing { (Origin::ERROR, contract.error) } else { (Origin::RESULT, contract.result) };
         if contract.sources(into).is_some() || !failing && (self.p.is_std(def) && !self.p.is_std(self.def) || contract.views_from(into) == 0) {
             return None;
         }
-        let is_asked = self.flow.is_some_and(|f| !f.from.is_empty()) || ROUND.with_borrow(|r| !r.is_empty());
-        let matters = is_asked || self.pending[first..].iter().any(|op| op.place.is_some_and(|pl| self.is_of_this_body(pl.root)) || [op.val.top, op.val.deep].iter().any(|s| self.s.sets.get(*s).iter().any(|t| self.dies_here(*t))));
-        if !matters {
+        if !self.is_asked(first) {
             return None;
         }
         let shown = self.flows.shown_by(self.p, def);

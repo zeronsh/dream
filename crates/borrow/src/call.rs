@@ -1472,6 +1472,7 @@ impl<'a> Checker<'a> {
             if matches!(op.ty.kind(), TyKind::Opaque(..) | TyKind::Param(..)) && i - first < flow::MAX_PARAMS {
                 sink[DEEP] &= !source(i - first, TOP);
             }
+            sink = self.only_what_its_body_puts_in(callee, contract, sink, first, i - first);
             let places = contract.sources((i - first) as u32).is_some() && flow::has_view(op.ty);
             let own = (OWNED..=PLACE).filter(|_| i - first < flow::MAX_PARAMS).fold(0, |a, slot| a | source(i - first, slot));
             let of = |c: &mut Self, sink: Sink| {
@@ -2301,6 +2302,7 @@ impl<'a> Checker<'a> {
         }
         if !in_closure {
             self.note_sources(own as u32, [v.top, v.deep]);
+            self.note_grown(own, v);
         }
         let is_mut = self.kind_of(l.0) == Some(LocalKind::Param(Mode::Mut));
         let written = self.flow.and_then(|f| f.sources(own as u32)).or((is_handed_out && is_mut).then_some(0));

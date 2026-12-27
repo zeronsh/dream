@@ -1,0 +1,132 @@
+use std.alloc.Heap
+
+struct Seen<T> {
+    by_name: Map<str, T>
+    by_id: Map<u64, T>
+    order: Vec<str>
+}
+
+fn emptied<T, U>(mut names: Map<str, T>, mut ids: Map<u64, U>) {
+    names.clear()
+    ids.clear()
+}
+
+fn put<T: Copy, U: Copy>(mut names: Map<str, T>, mut ids: Map<u64, U>, x: T, y: U)
+    needs Alloc
+{
+    names.insert("fixed", x)
+    ids.insert(7, y)
+}
+
+fn name_and_id<T: Copy, U: Copy>(
+    name: str,
+    mut names: Map<str, T> from (name, x),
+    mut ids: Map<u64, U> from y,
+    x: T,
+    y: U
+)
+    needs Alloc
+{
+    names.insert(name, x)
+    put(mut names, mut ids, x, y)
+}
+
+fn started<T: Copy, U>(name: str, mut names: Map<str, T> from (name, x), mut ids: Map<u64, U>, x: T)
+    needs Alloc
+{
+    emptied(mut names, mut ids)
+    names.insert(name, x)
+}
+
+fn marked(mut order: Vec<str>, mut counts: Map<str, usize>)
+    needs Alloc
+{
+    order.push("mark")
+    counts.insert("marks", 1)
+}
+
+fn told(name: str, mut order: Vec<str> from name, mut counts: Map<str, usize> from name)
+    needs Alloc
+{
+    order.push(name)
+    counts.insert(name, 1)
+    marked(mut order, mut counts)
+    again(mut order, mut counts, 3)
+}
+
+fn again(mut order: Vec<str>, mut counts: Map<str, usize>, left: usize)
+    needs Alloc
+{
+    if left > 0 {
+        counts.insert("again", left)
+        once_more(mut counts, mut order, left - 1)
+    }
+}
+
+fn once_more(mut counts: Map<str, usize>, mut order: Vec<str>, left: usize)
+    needs Alloc
+{
+    order.push("more")
+    again(mut order, mut counts, left)
+}
+
+fn exchanged<T>(mut a: Vec<T>, mut b: Vec<T>, mut c: Vec<T>) {
+    swap(mut a, mut b)
+    if c.len > 100 {
+        c.clear()
+    }
+}
+
+impl<T: Copy> Seen<T> {
+    fn see(mut self from (name, x), name: str, x: T)
+        needs Alloc
+    {
+        self.by_name.insert(name, x)
+        trimmed(mut self.by_name, mut self.order)
+        self.order.push(name)
+    }
+}
+
+fn trimmed<T>(mut names: Map<str, T>, mut order: Vec<str>)
+    needs Alloc
+{
+    if order.len > 2 {
+        var none: Map<u64, u8> = Map.new()
+        emptied(mut names, mut none)
+        order.clear()
+        order.push("trimmed")
+    }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<str> = ["kept"]
+    var ids: Map<u64, str> = Map.new()
+    {
+        let part = 1usize
+        let text: String = "a name of its own {part}"
+        var names: Map<str, usize> = Map.new()
+        var numbers: Map<u64, u32> = Map.new()
+        name_and_id(text, mut names, mut numbers, 5, 6)
+        Out.println("{names.len()} {numbers.len()} {names.get(text) else { 0 }} {numbers.get(7) else { 0 }}")
+        started(text, mut names, mut numbers, 9)
+        Out.println("{names.len()} {numbers.len()} {names.get(text) else { 0 }}")
+        var order: Vec<str> = []
+        told(text, mut order, mut names)
+        Out.println("{order:?} {names.len()}")
+        var seen: Seen<usize> = Seen { by_name: Map.new(), by_id: Map.new(), order: [] }
+        for i in 0..4 {
+            seen.see(text, i)
+        }
+        Out.println("{seen.order:?} {seen.by_name.len()}")
+        var one: Vec<str> = [text[..]]
+        var two: Vec<str> = ["two"]
+        exchanged(mut one, mut two, mut kept)
+        Out.println("{one:?} {two:?}")
+        emptied(mut names, mut ids)
+    }
+    ids.insert(1, "after")
+    Out.println("{kept:?} {ids.get(1) else { "none" }}")
+}
