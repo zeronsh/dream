@@ -1,0 +1,316 @@
+global $t0 align 2 x000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+global $c1 align 16 x0000000000000000000000000000000000000000000000000000000000000000 zero 16
+global $c2 align 8 x00000000000000000000000000000000b0fbafb3a00f9b3500000000000000000000000000000000 reloc 8 $c1+5 reloc 24 $c1+0
+global $c3 align 16 x0000000000000000000000000000000000000000000000000000000000000000 zero 16
+global $c4 align 8 x000000000000000000000000000000003a8d236f57f6774400000000000000000000000000000000 reloc 8 $c3+2 reloc 24 $c3+0
+global $c5 align 16 x0000000000000000000000000000000000000000000000000000000000000000 zero 16
+global $c6 align 8 x00000000000000000000000000000000cc5ae9921b41067100000000000000000000000000000000 reloc 8 $c5+0 reloc 24 $c5+0
+global $c7 align 16 x0000000000000000000000000000000000000000000000000000000000000000 zero 16
+global $c8 align 8 x0000000000000000000000000000000003de437a850dc0b700000000000000000000000000000000 reloc 8 $c7+0 reloc 24 $c7+0
+global $c9 align 16 x0000000000000000000000000000000000000000000000000000000000000000 zero 16
+global $c10 align 8 x00000000000000000000000000000000d3aea4499f0fe63200000000000000000000000000000000 reloc 8 $c9+16 reloc 24 $c9+0
+global $c11 align 16 x0000000000000000000000000000000000000000000000000000000000000000 zero 16
+global $c12 align 8 x000000000000000000000000000000003bd28d07920be10f00000000000000000000000000000000 reloc 8 $c11+20 reloc 24 $c11+0
+global $c13 align 16 x0000000000000000000000000000000000000000000000000000000000000000 zero 16
+global $c14 align 8 x000000000000000000000000000000006bd478278b8c8ad000000000000000000000000000000000 reloc 8 $c13+5 reloc 24 $c13+0
+
+func @f0(v0: i32, v1: i8, v2: ptr, v3: i8, v4: i64, v5: f64, v6: ptr, v7: i64, v8: i32, v9: ptr, v10: ptr, v11: ptr, v12: i64, v13: i32, v14: b1, v15: ptr, v16: i64, v17: b1, v18: i64, v19: i32, v20: ptr, v21: f32) -> i64 {
+b0:
+  v22 = iconst.i64 0
+  ret v22
+}
+
+func @f1(v0: i32, v1: i64) -> i64 {
+  slot s0 16 align 16
+b0:
+  v2 = iconst.ptr 0
+  v3 = iconst.ptr 0
+  v4 = fconst.f64 0x0 ; 0
+  v5 = fconst.f32 0x0 ; 0
+  v6 = iconst.i16 0
+  v7 = iconst.i16 0
+  v8 = fconst.f32 0x0 ; 0
+  v9 = fconst.f64 0x0 ; 0
+  v10 = fconst.f64 0x0 ; 0
+  v11 = fconst.f64 0x0 ; 0
+  v12 = iconst.i64 0
+  v13 = iconst.i8 0
+  v14 = fconst.f32 0x0 ; 0
+  v15 = iconst.i32 0
+  v16 = iconst.b1 0
+  v17 = iconst.i64 0
+  v18 = iconst.i64 0
+  v19 = iconst.i8 0
+  v20 = iconst.i8 0
+  switch v0 [0: b1(v14), -1: b43(v13, v1, v19, v17, v20, v18), else b44(v6, v1, v16)]
+b1(v21: f32):
+  v22 = iconst.i64 0
+  v23 = iconst.i32 0
+  v24 = iconst.i64 0
+  v25 = trunc.i16 v0
+  v26 = iconst.i64 0
+  v27 = cmp.sge v1, v26
+  v28 = fconst.f32 0x0 ; 0
+  v29 = iconst.i32 0
+  jump b2(v25, v28, v1, v23, v25, v23, v24, v29, v27)
+b2(v30: i16, v31: f32, v32: i64, v33: i32, v34: i16, v35: i32, v36: i64, v37: i32, v38: b1):
+  v39 = iconst.i64 0
+  v40 = cmp.ne v36, v39
+  v41 = ptrtoint.i64 v3
+  v42 = iconst.i32 0
+  v43 = iconst.i8 0
+  v44 = iconst.i32 0
+  v45 = iconst.i64 0
+  switch v30 [0: b2(v34, v31, v1, v44, v34, v37, v22, v37, v38), -1: b3(v41, v31, v45, v40), -2: b2(v34, v31, v1, v44, v34, v37, v22, v37, v38), else b4(v42, v22, v33, v37, v37, v34, v25, v43, v41)]
+b3(v46: i64, v47: f32, v48: i64, v49: b1):
+  v50 = iconst.i64 0
+  ret v50
+b4(v51: i32, v52: i64, v53: i32, v54: i32, v55: i32, v56: i16, v57: i16, v58: i8, v59: i64) cold:
+  v60 = fconst.f32 0x0 ; 0
+  v61 = iconst.i8 0
+  v62 = iconst.i64 0
+  v63 = iconst.i32 0
+  switch v62 [0: b5(v0, v60, v0, v62, v1, v62, v60), 1: b6(v0, v60, v0, v0, v1, v61, v60), 2: b5(v0, v60, v0, v62, v1, v62, v60), 3: b6(v0, v60, v0, v0, v1, v61, v60), else b42(v1, v60, v63, v1)]
+b5(v64: i32, v65: f32, v66: i32, v67: i64, v68: i64, v69: i64, v70: f32):
+  v71 = iconst.i64 0
+  ret v71
+b6(v72: i32, v73: f32, v74: i32, v75: i32, v76: i64, v77: i8, v78: f32):
+  v79 = load.i64 v2 + 24 align 2
+  v80 = iconst.i64 0
+  v81 = cmp.ule v79, v80
+  jump b7(v78, v81, v75, v78, v11, v76, v77)
+b7(v82: f32, v83: b1, v84: i32, v85: f32, v86: f64, v87: i64, v88: i8):
+  v89 = load.i64 v2 + 14 align 1
+  v90 = iconst.i64 0
+  v91 = trunc.i8 v89
+  v92 = iconst.i64 0
+  v93 = iconst.i32 1
+  v429 = iconst.b1 0
+  v95 = iconst.i64 0
+  v430 = iconst.i16 0
+  v97 = iconst.i64 0
+  v98 = iconst.i32 0
+  v99 = fconst.f32 0x0 ; 0
+  v100 = fconst.f32 0x0 ; 0
+  v101 = iconst.i64 0
+  v431 = fconst.f32 0x0 ; 0
+  v103 = iconst.i64 1
+  v104 = iconst.i16 0
+  v105 = iconst.b1 0
+  v106 = iconst.i64 0
+  v107 = fconst.f32 0x0 ; 0
+  v108 = iconst.i8 0
+  switch v104 [0: b8, -1: b7(v107, v105, v0, v107, v11, v106, v108), -2: b8, -3: b7(v107, v105, v0, v107, v11, v106, v108), else b9(v0, v103, v104, v0, v104, v107, v103)]
+b8:
+  v109 = iconst.i64 0
+  ret v109
+b9(v110: i32, v111: i64, v112: i16, v113: i32, v114: i16, v115: f32, v116: i64) cold:
+  v117 = load.i64 v3 + 0 align 8
+  v118 = fconst.f64 0x0 ; 0
+  jump b10(v111, v104, v115, v118, v117)
+b10(v119: i64, v120: i16, v121: f32, v122: f64, v123: i64):
+  v124 = trunc.i8 v123
+  v125 = fconst.f32 0x0 ; 0
+  v126 = iconst.i64 0
+  v127 = uitofp.f32 v124
+  v128 = iconst.i8 0
+  v129 = cmp.sge v124, v128
+  v130 = fconst.f64 0x0 ; 0
+  v131 = iconst.i32 0
+  v132 = fptoui.i16 v127
+  v133 = iconst.i16 0
+  switch v0 [0: b11(v130, v131, v132, v11, v0, v0), 1: b10(v1, v133, v127, v11, v123), else b12(v125, v126, v127, v11, v129)]
+b11(v134: f64, v135: i32, v136: i16, v137: f64, v138: i32, v139: i32):
+  v140 = iconst.i64 0
+  ret v140
+b12(v141: f32, v142: i64, v143: f32, v144: f64, v145: b1):
+  v146 = load.i64 v2 + 36 align 1
+  v147 = iconst.i32 0
+  v148 = cmp.slt v0, v147
+  v149 = trunc.i8 v1
+  v150 = iconst.i16 0
+  v151 = sitofp.f32 v149
+  v152 = iconst.i64 0
+  v153 = iconst.i32 0
+  v154 = iconst.i32 0
+  v155 = fconst.f32 0x0 ; 0
+  v156 = iconst.i64 0
+  switch v146 [0: b13(v0, v148, v154, v155, v0, v146, v0), 1: b14(v156, v11), 2: b13(v0, v148, v154, v155, v0, v146, v0), 3: b14(v156, v11), else b15(v152, v149, v153, v150, v0, v151)]
+b13(v157: i32, v158: b1, v159: i32, v160: f32, v161: i32, v162: i64, v163: i32):
+  v164 = iconst.i64 0
+  ret v164
+b14(v165: i64, v166: f64):
+  ret v1
+b15(v167: i64, v168: i8, v169: i32, v170: i16, v171: i32, v172: f32):
+  v173 = fconst.f32 0x0 ; 0
+  v423 = iconst.i32 0
+  v175 = iconst.i32 1
+  v424 = iconst.ptr 0
+  v425 = iconst.i64 0
+  v426 = iconst.i64 0
+  v427 = iconst.b1 0
+  v180 = iconst.i64 0
+  v428 = iconst.b1 0
+  v182 = iconst.i8 0
+  v183 = iconst.i64 0
+  v184 = iconst.i32 0
+  v185 = iconst.i32 0
+  switch v183 [0: b17(v11, v428, v182, v184, v0, v185), 1: b16, 2: b17(v11, v428, v182, v184, v0, v185), else b41(v0, v183, v183)]
+b16:
+  v186 = fconst.f32 0x0 ; 0
+  v187 = iconst.i64 0
+  v188 = trunc.i8 v187
+  v189 = sext.i16 v188
+  jump b33(v186, v189, v186, v187)
+b17(v190: f64, v191: b1, v192: i8, v193: i32, v194: i32, v195: i32):
+  v196 = iconst.i64 0
+  v197 = iconst.b1 0
+  v198 = iconst.b1 0
+  v199 = iconst.b1 0
+  v200 = iconst.b1 0
+  br v197, b18(v198, v199, v200, v1, v196, v0), b40(v0, v1, v198) likely
+b18(v201: b1, v202: b1, v203: b1, v204: i64, v205: i64, v206: i32):
+  v207 = fconst.f32 0x0 ; 0
+  v208 = iconst.i16 0
+  jump b19(v208, v1, v207)
+b19(v209: i16, v210: i64, v211: f32):
+  v212 = iconst.i8 0
+  v213 = iconst.i64 0
+  v214 = fconst.f32 0x0 ; 0
+  v215 = iconst.i64 0
+  v216 = cmp.slt v210, v215
+  switch v1 [0: b19(v209, v210, v214), 2: b18(v216, v216, v216, v210, v210, v0), 4: b20(v1, v210, v210, v11, v0), else b21(v212, v11, v0, v211, v211, v211, v213, v209)]
+b20(v217: i64, v218: i64, v219: i64, v220: f64, v221: i32) cold:
+  v222 = iconst.i64 0
+  ret v222
+b21(v223: i8, v224: f64, v225: i32, v226: f32, v227: f32, v228: f32, v229: i64, v230: i16):
+  v231 = iconst.i8 0
+  v232 = iconst.b1 0
+  v233 = iconst.i64 0
+  v234 = fconst.f32 0x0 ; 0
+  v235 = iconst.i8 0
+  v236 = iconst.i32 0
+  v237 = iconst.i16 0
+  v238 = fconst.f32 0x0 ; 0
+  v239 = fptosi.i32 v238
+  v240 = iconst.i32 0
+  v241 = iconst.i32 0
+  v242 = cmp.sge v0, v241
+  v243 = trunc.i8 v239
+  v244 = iconst.i16 0
+  v245 = fconst.f32 0x0 ; 0
+  v246 = iconst.i8 0
+  v247 = cmp.sge v243, v246
+  v248 = iconst.i64 1
+  switch v239 [0: b22(v239, v245, v0, v1, v243, v240, v237, v1, v243), 1000: b38(v11, v247, v248, v1), 2000: b22(v239, v245, v0, v1, v243, v240, v237, v1, v243), 3000: b38(v11, v247, v248, v1), else b39(v11, v242, v0, v1, v244, v1, v0, v1, v11)]
+b22(v249: i32, v250: f32, v251: i32, v252: i64, v253: i8, v254: i32, v255: i16, v256: i64, v257: i8):
+  v258 = iconst.i8 0
+  v259 = iconst.i8 0
+  v260 = iconst.i16 0
+  v261 = iconst.i64 0
+  v262 = fconst.f32 0x0 ; 0
+  v263 = iconst.i8 0
+  v264 = iconst.i32 0
+  v265 = cmp.uge v0, v264
+  br v265, b23(v11, v258, v259, v1, v260), b37(v1, v1, v261, v262, v1, v1, v263)
+b23(v266: f64, v267: i8, v268: i8, v269: i64, v270: i16):
+  v271 = fconst.f32 0x0 ; 0
+  v272 = iconst.b1 0
+  v273 = iconst.i8 0
+  v274 = iconst.i64 0
+  v275 = iconst.i8 0
+  v276 = iconst.i8 0
+  v277 = iconst.i64 0
+  switch v1 [0: b25(v272, v274, v1, v0, v275, v0, v276), 1: b24(v0, v277, v1), else b26(v11, v1, v272, v1, v273, v271, v11)]
+b24(v278: i32, v279: i64, v280: i64):
+  jump b25(v272, v280, v280, v0, v276, v0, v276)
+b25(v281: b1, v282: i64, v283: i64, v284: i32, v285: i8, v286: i32, v287: i8):
+  v288 = iconst.i64 0
+  ret v288
+b26(v289: f64, v290: i64, v291: b1, v292: i64, v293: i8, v294: f32, v295: f64) cold:
+  v296 = iconst.i64 0
+  v297 = fconst.f32 0x0 ; 0
+  v298 = fconst.f32 0x0 ; 0
+  v299 = iconst.i16 0
+  v300 = iconst.b1 0
+  br v300, b27(v296, v11, v0, v297), b28(v11, v11, v298, v299, v296) unlikely
+b27(v301: i64, v302: f64, v303: i32, v304: f32):
+  v305 = iconst.i64 0
+  ret v305
+b28(v306: f64, v307: f64, v308: f32, v309: i16, v310: i64):
+  v311 = fconst.f64 0x0 ; 0
+  v312 = iconst.i32 0
+  v313 = iconst.b1 1
+  v314 = iconst.i64 0
+  v315 = cmp.sge v310, v314
+  br v315, b36(v307, v310, v313), b29(v309, v311, v309, v307, v309, v308) unlikely
+b29(v316: i16, v317: f64, v318: i16, v319: f64, v320: i16, v321: f32):
+  v322 = fconst.f32 0x0 ; 0
+  v330 = iconst.i64 1
+  v331 = iconst.i32 1
+  v332 = iconst.i32 0
+  v333 = cmp.sge v312, v332
+  v334 = iconst.i8 0
+  br v333, b31(v319, v331, v320, v333, v308), b32(v334, v319, v320, v312, v310)
+b30:
+  unreachable
+b31(v335: f64, v336: i32, v337: i16, v338: b1, v339: f32):
+  v340 = iconst.i64 0
+  ret v340
+b32(v341: i8, v342: f64, v343: i16, v344: i32, v345: i64):
+  v346 = fconst.f32 0x0 ; 0
+  v347 = fconst.f32 0x0 ; 0
+  v348 = fconst.f32 0x0 ; 0
+  v349 = iconst.i64 0
+  v350 = cmp.slt v345, v349
+  br v350, b33(v346, v343, v347, v345), b28(v342, v342, v348, v343, v345) likely
+b33(v351: f32, v352: i16, v353: f32, v354: i64):
+  v355 = fcmp.olt v353, v353
+  v356 = trunc.i8 v0
+  v357 = iconst.i32 0
+  br v355, b32(v356, v11, v352, v357, v354), b34(v354, v354, v0, v354, v11, v0) likely
+b34(v358: i64, v359: i64, v360: i32, v361: i64, v362: f64, v363: i32):
+  v364 = fconst.f32 0x0 ; 0
+  v365 = sitofp.f32 v363
+  jump b35(v364, v365, v361)
+b35(v366: f32, v367: f32, v368: i64):
+  v369 = load.i64 v3 + 0 align 8
+  v370 = iconst.i64 1
+  v371 = cmp.ne v369, v370
+  jump b36(v11, v368, v371)
+b36(v372: f64, v373: i64, v374: b1):
+  v375 = fconst.f32 0x0 ; 0
+  v376 = fconst.f32 0x0 ; 0
+  jump b35(v375, v376, v1)
+b37(v377: i64, v378: i64, v379: i64, v380: f32, v381: i64, v382: i64, v383: i8):
+  v384 = iconst.i64 0
+  ret v384
+b38(v385: f64, v386: b1, v387: i64, v388: i64):
+  v389 = iconst.i64 0
+  ret v389
+b39(v390: f64, v391: b1, v392: i32, v393: i64, v394: i16, v395: i64, v396: i32, v397: i64, v398: f64):
+  ret v395
+b40(v399: i32, v400: i64, v401: b1):
+  v402 = iconst.i64 0
+  ret v402
+b41(v403: i32, v404: i64, v405: i64):
+  v406 = iconst.i64 0
+  ret v406
+b42(v407: i64, v408: f32, v409: i32, v410: i64):
+  v411 = iconst.i64 0
+  ret v411
+b43(v412: i8, v413: i64, v414: i8, v415: i64, v416: i8, v417: i64):
+  v418 = iconst.i64 0
+  ret v418
+b44(v419: i16, v420: i64, v421: b1):
+  v422 = iconst.i64 0
+  ret v422
+}
+
+declare @f2(ptr noalias nonnull deref 16 align 16) -> i64 inline
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  ret v1
+}

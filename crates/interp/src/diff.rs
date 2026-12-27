@@ -14,8 +14,9 @@ use dream_ir::parse::parse_module;
 use dream_base::Span;
 use dream_ir::{BinOp, Mem, Order, Param, SlotData, Term, CastOp, FuncId, Function, Inst, Module, TrapCode, Type, Value, verify};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub const FUZZ_LIMITS: Limits = Limits { fuel: 2_000_000, memory: 64 << 20, depth: 200, stack: 1 << 16 };
 const WILD_LIMITS: Limits = Limits { fuel: 50_000, ..FUZZ_LIMITS };
@@ -472,6 +473,8 @@ impl Source {
     }
 }
 
+const LONGEST_REDUCTION: Duration = Duration::from_secs(120);
+
 #[derive(Clone, Debug)]
 pub struct Campaign {
     pub first: u64,
@@ -543,6 +546,7 @@ impl Campaign {
     pub fn run(&self, test: &(dyn Fn(&Case) -> Result<(), String> + Sync)) -> Vec<Failure> {
         let found = Mutex::new(vec![]);
         let count = AtomicU64::new(0);
+        let until = OnceLock::new();
         par::par_for(self.count as usize, 16, |i| {
             if count.load(Ordering::Relaxed) >= self.max_failures as u64 {
                 return;
@@ -554,9 +558,13 @@ impl Campaign {
                 if count.fetch_add(1, Ordering::Relaxed) >= self.max_failures as u64 {
                     return;
                 }
+                let reduces = self.reduce && self.source != Source::Laws;
+                if reduces {
+                    eprintln!("seed {seed} fails and is made smaller for at most {} s: {}", LONGEST_REDUCTION.as_secs(), message.lines().next().unwrap_or_default());
+                }
                 let fails = |c: &Case| guarded("the test", || test(c)).and_then(|r| r).err();
                 let kind = failure_kind(&message);
-                let reduced = if self.reduce && self.source != Source::Laws { reduce(&c, &|c| fails(c).is_some_and(|m| failure_kind(&m) == kind)) } else { c };
+                let reduced = if reduces { reduce(&c, *until.get_or_init(|| Instant::now() + LONGEST_REDUCTION), &|c| fails(c).is_some_and(|m| failure_kind(&m) == kind)) } else { c };
                 let reduced_message = fails(&reduced).unwrap_or_default();
                 found.lock().unwrap().push(Failure { seed, message, reduced, reduced_message });
             }

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 const BETWEEN_COUNTS: Duration = Duration::from_millis(500);
 const BETWEEN_REPORTS: Duration = Duration::from_secs(60);
 const REDUCED_GROUPS: usize = 40;
+const LONGEST_REDUCTION: Duration = Duration::from_secs(120);
 
 pub struct Plan {
     pub kind: Kind,
@@ -204,11 +205,16 @@ fn keep(plan: &Plan, all: &BTreeMap<String, Group>) {
     waiting.sort();
     waiting.truncate(if plan.reducing > 0 { REDUCED_GROUPS } else { 0 });
     let waiting = Mutex::new(waiting.into_iter().rev().collect::<Vec<_>>());
+    let until = Instant::now() + LONGEST_REDUCTION;
     std::thread::scope(|s| {
         for _ in 0..plan.jobs {
             s.spawn(|| {
                 while let Some((_, seed, name)) = { let next = waiting.lock().expect("no thread panics").pop(); next } {
-                    let words = ["reduce".to_owned(), plan.kind.name().to_owned(), seed.to_string(), plan.reducing.to_string()];
+                    let left = until.saturating_duration_since(Instant::now()).as_secs().min(plan.reducing);
+                    if left == 0 {
+                        break;
+                    }
+                    let words = ["reduce".to_owned(), plan.kind.name().to_owned(), seed.to_string(), left.to_string()];
                     let done = myself(&words).output().expect("the reducer starts");
                     let _ = std::fs::write(name.with_extension("small.dream"), done.stdout);
                 }

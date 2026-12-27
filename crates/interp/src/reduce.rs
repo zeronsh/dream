@@ -1,16 +1,17 @@
 use crate::fuzz::Case;
 use dream_base::{List, Span};
 use dream_ir::*;
+use std::time::Instant;
 
-pub fn reduce(c: &Case, fails: &dyn Fn(&Case) -> bool) -> Case {
-    let mut r = Reducer { best: c.clone(), fails, budget: 20_000 };
+pub fn reduce(c: &Case, until: Instant, fails: &dyn Fn(&Case) -> bool) -> Case {
+    let mut r = Reducer { best: c.clone(), fails, budget: 20_000, until };
     if !fails(c) {
         return c.clone();
     }
     loop {
         let before = r.size();
         r.round();
-        if r.size() >= before || r.budget == 0 {
+        if r.size() >= before || r.is_spent() {
             return r.best;
         }
     }
@@ -20,11 +21,15 @@ struct Reducer<'a> {
     best: Case,
     fails: &'a dyn Fn(&Case) -> bool,
     budget: usize,
+    until: Instant,
 }
 
 type Edit<'e> = &'e dyn Fn(&mut Function) -> bool;
 
 impl Reducer<'_> {
+    fn is_spent(&self) -> bool {
+        self.budget == 0 || Instant::now() >= self.until
+    }
     fn size(&self) -> usize {
         let m = &self.best.module;
         let consts = |f: &Function| f.blocks.iter().flat_map(|b| &b.insts).filter(|i| matches!(f.insts[**i].op, Inst::Iconst(_, c) if c != 0)).count();
@@ -32,7 +37,7 @@ impl Reducer<'_> {
         m.bodies.iter().flatten().map(|f| f.live_insts() * 4 + f.blocks.len() * 4 + consts(f) + params(f) * 2 + f.slots.len()).sum::<usize>() + m.globals.len() + self.best.mem.iter().filter(|b| **b != 0).count()
     }
     fn attempt(&mut self, edit: impl FnOnce(&mut Case) -> bool) -> bool {
-        if self.budget == 0 {
+        if self.is_spent() {
             return false;
         }
         let mut c = self.best.clone();
