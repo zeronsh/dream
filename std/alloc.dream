@@ -76,9 +76,11 @@ const SHARED_CACHE_WORD: usize = 228
 const POOL_TURN_WORD: usize = 202
 const CACHE_BYTES: usize = 4096
 const USED_MARK: usize = 7
+const GROWN_MARK: usize = 4
 const WIPED_MARK: usize = 5
 const TRIED_MARK: usize = 6
 const MADE_ANEW: usize = 2
+const HAS_GROWN: usize = usize.MAX
 const TURNS_RENEWED: usize = 16
 const TURNS_FILLED: usize = 80
 const LEAST_ASKED: usize = 1048576
@@ -277,6 +279,7 @@ fn grow_dedicated(found: Linked, offset: usize, new: usize) -> ptr<u8>
     if new > LARGEST { out_of_memory(new) }
     let bytes = dedicated_size_for(new + offset) + (had & SMALL_PAGE)
     let moved = remap_memory(chunk.at, had, bytes)
+    mark_grown(moved)
     note(bytes, had)
     addr_of(int_to_ptr<Header>(moved).place().bytes).store(bytes)
     int_to_ptr<Chunk>(found.link).store(Chunk { at: moved })
@@ -772,6 +775,12 @@ impl Rest {
     {
         self.at
     }
+}
+
+fn mark_grown(chunk: usize) { place_at<usize>(chunk +% GROWN_MARK * 8).store(HAS_GROWN) }
+
+fn has_grown(chunk: usize) -> bool {
+    place_at<usize>(chunk +% GROWN_MARK * 8).load() == HAS_GROWN
 }
 
 fn mark_used(chunk: usize)
@@ -1308,14 +1317,20 @@ fn larger_kept(bytes: usize) -> usize {
     if bytes.is_power_of_two() {
         let first = cache_slot(bytes)
         for class in first..min(first + LARGER_TO_GROW, CACHED_CLASSES) {
-            if int_to_ptr<Spare>(own.at).add(class).load().at != 0 {
+            let kept = int_to_ptr<Spare>(own.at).add(class).load().at
+            if kept != 0 && (class == first || has_grown(kept)) {
                 return FIRST_CHUNK << (class % 64)
             }
         }
     }
     if for_size() { return 0 }
-    let rest = own.rest().load().bytes
-    if rest >= bytes && rest / MOST_TIMES_LARGER <= bytes { return rest }
+    let rest = own.rest().load()
+    if rest.bytes >= bytes &&
+        rest.bytes / MOST_TIMES_LARGER <= bytes &&
+        (rest.bytes == bytes || has_grown(rest.at))
+    {
+        return rest.bytes
+    }
     if bytes > LARGEST_KEPT { own.learn(bytes) }
     0
 }
@@ -3120,6 +3135,7 @@ impl Heap {
             return q
         }
         let moved = remap_memory(chunk.at, bytes, wanted)
+        mark_grown(moved)
         note(wanted, bytes)
         self.link(moved, wanted)
         int_to_ptr<u8>(moved + offset)
@@ -3767,6 +3783,19 @@ test "blocks of 32 KB to 1 MB share fields and never overlap" {
     }
     expect count_fields(h.peek().fields) == 0
     h.change(|mut h| h.release())
+}
+
+test "what an arena gave back waits for the next one, not for a list that needs less" {
+    empty_cache()
+    let (chunk, bytes) = take_chunk(8.mib, 8.mib, false)
+    cache_or_new().put(chunk, bytes)
+    expect larger_kept(4.mib) == 0 && larger_kept(8.mib) == 8.mib
+    let (again, all) = take_chunk(8.mib, 8.mib, false)
+    expect again == chunk && all == bytes
+    mark_grown(again)
+    cache_or_new().put(again, all)
+    expect larger_kept(4.mib) == 8.mib && larger_kept(8.mib) == 8.mib
+    empty_cache()
 }
 
 test "neighbours in a field join when they are free" {
