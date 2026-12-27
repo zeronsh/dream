@@ -74,7 +74,8 @@ impl String {
     pub fn push(mut self, c: char)
         needs Alloc
     {
-        self.bytes.reserve(4)
+        if (c as u32) < 0x80 { return self.bytes.push(c as u8) }
+        self.bytes.reserve(c.utf8_len())
         let n = encode_utf8(c, self.bytes.spare())
         self.bytes.len +%= n
     }
@@ -237,6 +238,11 @@ impl Display for String {
     }
     fn fmt_with(self, mut out: Fmt, spec: Spec) {
         self.as_str().fmt_with(mut out, spec)
+    }
+    fn to_string(self) -> String
+        needs Alloc
+    {
+        String.from_str(self)
     }
 }
 

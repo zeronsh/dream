@@ -1,0 +1,13 @@
+fn main()
+    needs Alloc, Out
+{
+    var s = String.with_capacity(100)
+    let cap = s.bytes.cap
+    for i in 0..100 { s.push((97 + i % 26) as u8 as char) }
+    Out.println("{s.bytes.cap == cap} {s}")
+    var t = String.with_capacity(9)
+    for c in "aäñ€z".chars() { t.push(c) }
+    Out.println("{t.bytes.cap} {t.len} {t}")
+    for c in "x\u{10ffff}\u{7f}\u{80}\u{7ff}\u{800}".chars() { t.push(c) }
+    Out.println("{t.len} {t:?} {t.to_string()}")
+}
