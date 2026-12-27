@@ -1,0 +1,57 @@
+use std.alloc.Heap
+use std.btree.BTree
+
+fn filled(n: usize, step: usize) -> BTree<usize, String>
+    needs Alloc
+{
+    var t: BTree<usize, String> = BTree.new()
+    for i in 0..n { t.insert(i * step % 100003, "value {i}") }
+    t
+}
+
+fn same(n: usize, step: usize) -> bool
+    needs Alloc
+{
+    var t = filled(n, step)
+    var c = t.clone()
+    if c != t || c.len != t.len { return false }
+    for i in 0..n { if i % 3 == 0 { t.remove(i * step % 100003) } }
+    for i in 0..n {
+        let key = i * step % 100003
+        let Some(v) = c.get(key) else { return false }
+        if v != "value {i}" { return false }
+        if t.contains(key) == (i % 3 == 0) { return false }
+    }
+    for i in 0..n { c.insert(200000 + i, "later {i}") }
+    var before = 0usize
+    var seen = 0usize
+    for (k, _) in c.iter() {
+        if seen > 0 && k <= before { return false }
+        before = k
+        seen += 1
+    }
+    for i in 0..n { if c.remove(i * step % 100003).is_none() { return false } }
+    seen == n * 2 && c.len == n
+}
+
+test "of any height" {
+    provide Alloc = Heap {}
+    for n in [0usize, 1, 2, 15, 16, 17, 63, 64, 65, 500, 2000] {
+        expect same(n, 1) && same(n, 7919)
+    }
+}
+
+test "of many levels" {
+    provide Alloc = Heap {}
+    expect same(30000, 7919)
+}
+
+test "with texts as keys" {
+    provide Alloc = Heap {}
+    var t: BTree<String, usize> = BTree.new()
+    for i in 0..3000usize { t.insert("key {i * 7919 % 100003}", i) }
+    let c = t.clone()
+    t = BTree.new()
+    expect c.len == 3000
+    for i in 0..3000usize { expect c.get("key {i * 7919 % 100003}") == Some(i) }
+}

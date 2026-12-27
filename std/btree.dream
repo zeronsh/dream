@@ -592,18 +592,34 @@ impl<K: Ord, V> BTree<K, V> {
             path.steps[d] = Step { at: node.at, index }
             node = node.below(index)
         }
-        if unlikely(node.at != leaf.at) { Self.look_for(leaf, self.root(), 0, self.height, mut path) }
+        if unlikely(node.at != leaf.at) { self.look_for(leaf, mut path) }
         path
     }
     @cold
     @noinline
-    fn look_for(leaf: Node<K, V>, node: Node<K, V>, depth: usize, height: usize, mut path: Path) -> bool {
-        if depth >= min(height, DEEPEST) { return node.at == leaf.at }
-        for index in 0..node.count() + 1 {
-            path.steps[depth] = Step { at: node.at, index }
-            if Self.look_for(leaf, node.below(index), depth + 1, height, mut path) { return true }
+    fn look_for(self, leaf: Node<K, V>, mut path: Path) {
+        let height = min(self.height, DEEPEST)
+        if height == 0 { return }
+        var depth = 0usize
+        path.steps[0] = Step { at: self.root().at, index: 0 }
+        loop {
+            let Step { at, index } = path.steps[depth]
+            let node = Node<K, V> { at }
+            if index > node.count() {
+                if depth == 0 { return }
+                depth -= 1
+                path.steps[depth].index += 1
+                continue
+            }
+            let next = node.below(index)
+            if depth + 1 < height {
+                depth += 1
+                path.steps[depth] = Step { at: next.at, index: 0 }
+                continue
+            }
+            if next.at == leaf.at { return }
+            path.steps[depth].index = index + 1
         }
-        false
     }
     @noinline
     fn insert_far(mut self, leaf: Node<K, V>, index: usize, move key: K, move value: V)
@@ -945,35 +961,75 @@ impl<K, V> Default for BTree<K, V> {
 }
 
 impl<K: Clone, V: Clone> BTree<K, V> {
-    fn clone_below(node: Node<K, V>, height: usize, mut last: usize) -> (Node<K, V>, usize)
+    fn clone_leaf(node: Node<K, V>, last: usize) -> Node<K, V>
+        needs Alloc
+    {
+        let Head { count, room } = node.head()
+        let (n, room) = (count as usize, room as usize)
+        let copy = Node<K, V>.leaf(room)
+        copy.set_head(n, room)
+        for i in 0..n {
+            copy.key(i).store(node.key(i).peek().clone())
+            copy.value(i, room).store(node.value(i, room).peek().clone())
+        }
+        copy.key(n)
+            .cast<u8>()
+            .copy_from(node.key(n).cast<u8>(), (slots<K>(room) - n) * size_of<K>())
+        copy.set_prev(last)
+        if last != 0 { Node<K, V> { at: last }.set_next(copy.at) }
+        copy
+    }
+    fn clone_branch(node: Node<K, V>) -> Node<K, V>
         needs Alloc
     {
         let n = node.count()
-        if height == 0 {
-            let room = node.head().room as usize
-            let copy = Node<K, V>.leaf(room)
-            copy.set_head(n, room)
-            for i in 0..n {
-                copy.key(i).store(node.key(i).peek().clone())
-                copy.value(i, room).store(node.value(i, room).peek().clone())
-            }
-            copy.key(n).cast<u8>().copy_from(node.key(n).cast<u8>(), (slots<K>(room) - n) * size_of<K>())
-            copy.set_prev(last)
-            if last != 0 { Node<K, V> { at: last }.set_next(copy.at) }
-            last = copy.at
-            return (copy, copy.at)
-        }
         let copy = Node<K, V>.branch()
         let most = branch_room<K>()
         copy.set_head(n, most)
-        copy.fence(n).cast<u8>().copy_from(node.fence(n).cast<u8>(), (slots<K>(most) - n) * size_of<K>())
-        var first = 0usize
-        for i in 0..n + 1 {
-            let (below, lowest) = Self.clone_below(node.below(i), height - 1, mut last)
-            copy.child(i).store(below.at)
-            if i == 0 { first = lowest } else { copy.fence(i - 1).copy_from(Node<K, V> { at: lowest }.key(0), 1) }
+        copy.fence(n)
+            .cast<u8>()
+            .copy_from(node.fence(n).cast<u8>(), (slots<K>(most) - n) * size_of<K>())
+        copy
+    }
+    fn clone_nodes(self) -> Node<K, V>
+        needs Alloc
+    {
+        let height = min(self.height, DEEPEST)
+        var from = Path { steps: [Step { at: 0, index: 0 }; 24] }
+        var to = Path { steps: [Step { at: 0, index: 0 }; 24] }
+        var (node, depth, last) = (self.root(), 0usize, 0usize)
+        loop {
+            for d in depth..height {
+                from.steps[d] = Step { at: node.at, index: 0 }
+                to.steps[d] = Step { at: Self.clone_branch(node).at, index: 0 }
+                node = node.below(0)
+            }
+            var made = Self.clone_leaf(node, last)
+            last = made.at
+            var lowest = made
+            depth = height
+            loop {
+                if depth == 0 { return made }
+                depth -= 1
+                let Step { at, index: first } = to.steps[depth]
+                let Step { at: source, index: way } = from.steps[depth]
+                let copy = Node<K, V> { at }
+                copy.child(way).store(made.at)
+                if way == 0 {
+                    to.steps[depth].index = lowest.at
+                } else {
+                    copy.fence(way - 1).copy_from(lowest.key(0), 1)
+                    lowest = Node<K, V> { at: first }
+                }
+                if way < copy.count() {
+                    from.steps[depth].index = way + 1
+                    node = Node<K, V> { at: source }.below(way + 1)
+                    depth += 1
+                    break
+                }
+                made = copy
+            }
         }
-        (copy, first)
     }
 }
 
@@ -982,9 +1038,7 @@ impl<K: Clone, V: Clone> Clone for BTree<K, V> {
         needs Alloc
     {
         if !self.has_root() { return BTree {} }
-        var last = 0usize
-        let (root, _) = Self.clone_below(self.root(), self.height, mut last)
-        BTree { entries: int_to_ptr<(K, V)>(root.at), height: self.height, len: self.len }
+        BTree { entries: int_to_ptr<(K, V)>(self.clone_nodes().at), height: self.height, len: self.len }
     }
 }
 

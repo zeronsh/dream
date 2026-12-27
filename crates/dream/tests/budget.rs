@@ -409,14 +409,15 @@ fn tasks_that_keep_values_share_their_mappings() {
             let ran = Command::new(directory.join(name)).output().unwrap();
             let said = String::from_utf8(ran.stdout).unwrap();
             println!("{heap} {mode}: {} of {ALLOWED}", said.trim());
-            let found: Vec<usize> = said.trim().strip_prefix("848890 848890 60000 ").map_or(vec![], |all| all.split(' ').filter_map(|n| n.parse().ok()).collect());
-            let is_right = matches!(found[..], [kept, made, trees, for_kept, for_made, for_trees] if [kept, made, trees].iter().all(|n| (1..ALLOWED).contains(n)) && for_kept.max(for_made).max(for_trees) < MOST_MEGABYTES);
+            let found: Vec<usize> = said.trim().strip_prefix("848890 848890 60000 60000 60000 ").map_or(vec![], |all| all.split(' ').filter_map(|n| n.parse().ok()).collect());
+            let (mappings, megabytes) = found.split_at(found.len() / 2);
+            let is_right = found.len() == 10 && mappings.iter().all(|n| (1..ALLOWED).contains(n)) && megabytes.iter().all(|n| *n < MOST_MEGABYTES);
             if !is_right {
                 over.push(format!("{heap} {mode}: `{}` {}", said.trim(), String::from_utf8_lossy(&ran.stderr)));
             }
         }
     }
-    assert!(over.is_empty(), "20,000 tasks at once that keep a text, 20,000 that make one themselves, and 20,000 that keep a list with a tree: with more than {ALLOWED} mappings, or {MOST_MEGABYTES} MB of addresses, each lies on a stack for any depth, since that of what they call is not known, and Linux allows 65,530 mappings\n{}", over.join("\n"));
+    assert!(over.is_empty(), "20,000 tasks at once that keep a text, 20,000 that make one themselves, 20,000 that keep a list with a tree, 20,000 that copy a tree, and 20,000 that fill one: with more than {ALLOWED} mappings, or {MOST_MEGABYTES} MB of addresses, each lies on a stack for any depth, since that of what they call is not known, and Linux allows 65,530 mappings\n{}", over.join("\n"));
 }
 
 const TASKS_AT_ONCE: &str = r#"
@@ -483,15 +484,51 @@ fn trees(done: view Atomic<u64>) -> (usize, usize)
     }
     most
 }
+fn copies(done: view Atomic<u64>) -> (usize, usize)
+    needs Io, Alloc, Fs
+{
+    let before = megabytes()
+    var most = (0usize, 0usize)
+    var tree: BTree<u32, u32> = BTree.new()
+    for k in 0..3u32 { tree.insert(k, k) }
+    Io.scope |mut tasks| {
+        for _ in 0..20000u32 {
+            tasks.spawn(|| {
+                let own = tree.clone()
+                if try Io.yield() is Ok(_) { _ = done.add(own.len as u64) }
+            })
+        }
+        most = (mappings(), megabytes() - before)
+    }
+    most
+}
+fn fills(done: view Atomic<u64>) -> (usize, usize)
+    needs Io, Alloc, Fs
+{
+    let before = megabytes()
+    var most = (0usize, 0usize)
+    Io.scope |mut tasks| {
+        for i in 0..20000u32 {
+            tasks.spawn(move || {
+                var own: BTree<u32, u32> = BTree.new()
+                for k in 0..3u32 { own.insert(k, i) }
+                if try Io.yield() is Ok(_) { _ = done.add(own.len as u64) }
+            })
+        }
+        most = (mappings(), megabytes() - before)
+    }
+    most
+}
 fn main()
     needs Out, Io, Fs, Alloc
 {
     provide Alloc = ALLOC
-    let (kept, made, grown) = (Atomic(0u64), Atomic(0u64), Atomic(0u64))
-    let first = keep(kept)
-    let second = make(made)
-    let third = trees(grown)
-    Out.println("{kept.load()} {made.load()} {grown.load()} {first.0} {second.0} {third.0} {first.1} {second.1} {third.1}")
+    let (kept, made, grown, copied, filled) = (Atomic(0u64), Atomic(0u64), Atomic(0u64), Atomic(0u64), Atomic(0u64))
+    let all = [keep(kept), make(made), trees(grown), copies(copied), fills(filled)]
+    Out.print("{kept.load()} {made.load()} {grown.load()} {copied.load()} {filled.load()}")
+    for x in all { Out.print(" {x.0}") }
+    for x in all { Out.print(" {x.1}") }
+    Out.println("")
 }
 "#;
 
