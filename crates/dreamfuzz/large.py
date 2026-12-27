@@ -52,16 +52,16 @@ def grows(kind, mode, rounds):
 
 
 def over(command, folder, kind, mode):
-    for times in (1, 4 if kind in WIDE else 10):
+    for times in (1, 4 if kind in WIDE else 10, 16 if kind in WIDE else 40):
         code, said, most = finished([*command, str(times)], folder)
         rounds = [int(n) for n in said.split()[2:]]
         if code or not said.startswith("right") or len(rounds) != 36:
             return code, said, most, rounds
         second, last = (sorted(rounds[i:i + 9])[4] for i in (9, 27))
         still = last > 2048 + 1.15 * second if kind in WIDE else max(rounds[27:]) - max(rounds[18:27]) > (512 if kind in WITH_THREADS else 32)
-        if not still:
+        if not still or times > 1 and not grows(kind, mode, rounds):
             return code, said, most, rounds
-    return "memory grows without end" if grows(kind, mode, rounds) else code, said, most, rounds
+    return "memory grows without end", said, most, rounds
 
 
 def ran(program, mode, seed, home):
