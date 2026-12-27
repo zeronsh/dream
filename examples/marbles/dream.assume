@@ -34,9 +34,6 @@ screen.Painter.draw: ready(self.queue, 1)
 screen.Painter.draw: ready(self.state, 1)
 screen.Painter.draw: ready(shown.layer, 1)
 screen.Painter.is_free: ready(self.finished, 1)
-screen.Painter.open: Vec keeps `inside(ptr, cap) && len <= cap` when built
-screen.Painter.open: Vec keeps `owned(ptr, cap)` when built
-screen.Painter.open: Vec keeps `ready(ptr, len)` when built
 screen.Painter.open: ready(device, 1)
 screen.away: agreed()
 screen.completed: C passes what the parameters say
