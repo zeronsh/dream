@@ -81,7 +81,6 @@ pub struct Trails {
     pub checks: bool,
     pub worth: u64,
     pub worth_a_change: u64,
-    pub around: u64,
     pub sees_all: bool,
     kept: Vec<Kept>,
     found: Mutex<BTreeMap<String, (Trail, u64)>>,
@@ -93,7 +92,7 @@ pub struct Trails {
 
 impl Default for Trails {
     fn default() -> Trails {
-        Trails { is_narrow: dream_base::word::bits() == 32, checks: false, worth: WORTH_KEEPING, worth_a_change: WORTH_A_CHANGE, sees_all: true, around: 0, kept: vec![], found: Mutex::default(), present: Mutex::default(), searched: Mutex::default(), #[cfg(test)] led: Mutex::default() }
+        Trails { is_narrow: dream_base::word::bits() == 32, checks: false, worth: WORTH_KEEPING, worth_a_change: WORTH_A_CHANGE, sees_all: true, kept: vec![], found: Mutex::default(), present: Mutex::default(), searched: Mutex::default(), #[cfg(test)] led: Mutex::default() }
     }
 }
 
@@ -106,7 +105,7 @@ impl Trails {
         path
     }
     pub(crate) fn guard(&self, key: Hash128) -> u32 {
-        StableHasher::default().hash(key).u64(PROVER).u64(self.around).finish().0 as u32
+        StableHasher::default().hash(key).u64(PROVER).finish().0 as u32
     }
     pub fn of(&self, p: &Program, d: DefId) -> Trail {
         if self.kept.is_empty() { Trail::default() } else { self.named(&p.path(d)) }
@@ -119,6 +118,9 @@ impl Trails {
         self.kept.iter().find_map(|k| k.of(name)).unwrap_or_default()
     }
     pub(crate) fn compare(&self, p: &Program, d: DefId, known: &Trail, new: &Trail, mark: u8) {
+        if !self.checks {
+            return;
+        }
         let has_a_guard = !(p.std_is_built_in && p.is_std(d));
         let (unfit, missing) = differences(new, known, mark, has_a_guard);
         if unfit + missing > 0 {
@@ -135,16 +137,16 @@ impl Trails {
             let mut only_here = Trail { courses: vec![], ..new.clone() };
             only_here.won.retain(|n| !of_builds.won.iter().any(|w| w.0 & mark != 0 && w.1 == n.1));
             only_here.lost.retain(|n| !of_builds.lost.iter().any(|l| l.0 & mark != 0 && l.1 == n.1));
-            return self.note(name.clone(), &self.line(&name), (&only_here, Effort { wasted: 0, ..effort }), mark);
+            return self.note(|| name.clone(), &self.line(&name), (&only_here, Effort { wasted: 0, ..effort }), mark);
         }
-        self.note(self.name(p.path(d)), known, (new, effort), mark);
+        self.note(|| self.name(p.path(d)), known, (new, effort), mark);
     }
-    fn note(&self, name: String, known: &Trail, (new, effort): (&Trail, Effort), mark: u8) {
+    fn note(&self, name: impl FnOnce() -> String, known: &Trail, (new, effort): (&Trail, Effort), mark: u8) {
         let left = known.without(mark).and(new.clone());
         if left != *known {
             let answers = new.won.len() + new.lost.len();
             let news = effort.searched / answers.max(1) as u64 * left.not_in(known) as u64 + if left.has_another_course(known) { effort.wasted } else { 0 };
-            self.found.lock().unwrap().insert(name, (left, news));
+            self.found.lock().unwrap().insert(name(), (left, news));
         }
     }
     pub fn searched(&self) -> Vec<Searched> {
@@ -153,7 +155,8 @@ impl Trails {
         all
     }
     pub(crate) fn note_what_is_there(&self, p: &Program) {
-        if self.found.lock().unwrap().is_empty() {
+        let news: u64 = self.found.lock().unwrap().values().map(|f| f.1).sum();
+        if self.found.lock().unwrap().is_empty() || news < self.worth_a_change {
             return;
         }
         let mut present = self.present.lock().unwrap();

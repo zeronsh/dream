@@ -46,13 +46,10 @@ pub fn as_they_are(files: &[PathBuf]) -> Hash128 {
     h.finish()
 }
 
-fn read_in(files: &Package) -> Option<Box<dyn FnOnce() -> Arc<str> + Send>> {
+fn place_in(files: &Package) -> Option<PathBuf> {
     match files.kept() {
-        Some(kept) => kept.listing.0.contains_key(FILE).then(|| -> Arc<str> { crate::modules::text_of(kept, FILE).map_or("".into(), |t| (&*t).into()) }).map(|text| Box::new(move || text) as _),
-        None => {
-            let path = files.root()?.join(FILE);
-            Some(Box::new(move || read(&path)))
-        }
+        Some(kept) => kept.listing.0.contains_key(FILE).then(|| kept.path(FILE)),
+        None => Some(files.root()?.join(FILE)),
     }
 }
 
@@ -79,11 +76,10 @@ impl Trailed {
         }
         for m in &sources.packages.members {
             out.files.extend(m.files.root().filter(|_| m.files.kept().is_none()).map(|r| r.join(FILE)));
-            if let Some(text) = read_in(&m.files) {
-                out.trails.add(&m.global, &m.name, text);
+            if let Some(path) = place_in(&m.files) {
+                out.trails.add(&m.global, &m.name, move || read(&path));
             }
         }
-        out.trails.around = if project.std.is_none() { crate::modules::DIGEST_OF_STD } else { 0 };
         if !out.is_std {
             out.files.extend(project.std.as_ref().map(|p| p.join(FILE)));
             add_std(&mut out.trails, project.std.as_deref());

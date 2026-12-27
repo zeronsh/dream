@@ -143,7 +143,7 @@ const EDITED: [Edited; 7] = [
     Edited { name: "hello", mode: "--debug", cold: 6_430, after_an_edit: 2_900, with_the_whole_state: 3_450 },
     Edited { name: "hello", mode: "--release", cold: 20_500, after_an_edit: 5_200, with_the_whole_state: 6_650 },
     Edited { name: "dgrep", mode: "--debug", cold: 1_965_000, after_an_edit: 40_000, with_the_whole_state: 74_000 },
-    Edited { name: "dgrep", mode: "--release", cold: 17_230_000, after_an_edit: 280_000, with_the_whole_state: 318_000 },
+    Edited { name: "dgrep", mode: "--release", cold: 15_000_000, after_an_edit: 280_000, with_the_whole_state: 318_000 },
     Edited { name: "many_functions", mode: "--debug", cold: 980_000, after_an_edit: 26_500, with_the_whole_state: 91_500 },
     Edited { name: "many_functions", mode: "--release", cold: 4_340_000, after_an_edit: 333_000, with_the_whole_state: 406_000 },
     Edited { name: "curve", mode: "--debug", cold: 427_000, after_an_edit: 7_250, with_the_whole_state: 10_000 },
@@ -229,7 +229,7 @@ fn builds_and_builds_after_an_edit_stay_within_their_budget() {
         is_over |= cold.is_some_and(|n| n > row.cold * 1000) || edited.is_some_and(|n| n > after_an_edit * 1000);
     }
     println!("{table}");
-    assert!(!is_over, "a build works more than its budget allows; find what was added and make it cheaper, or raise the number in {} if the work is worth it\n{table}", file!());
+    assert!(!is_over, "a build works more than its budget allows; find what was added and make it cheaper, or raise the number in {} if the work is worth it; after a change of crates/prove `python3 crates/dreamfuzz/refreshed.py` writes the proofs of the packages anew\n{table}", file!());
 }
 
 #[test]

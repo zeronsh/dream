@@ -28,12 +28,8 @@ pub fn bodies_of(p: &Program, method: DefId, of: Option<Ty>) -> Vec<DefId> {
     if let Some(t) = of.filter(|t| !is_open(*t)) {
         return candidates(p, parent, t).map(body).collect();
     }
-    let is_of = |i: &Impl| match i.of {
-        ImplOf::Trait(t) => t.def == parent,
-        ImplOf::Service(s, _) => s == parent,
-        ImplOf::Inherent => false,
-    };
-    let mut all: Vec<DefId> = p.impls.iter().filter(|(_, i)| is_of(i)).map(|(d, _)| body(*d)).chain([method]).collect();
+    let impls = [&p.impls_of_trait, &p.impls_of_service].into_iter().filter_map(|m| m.get(&parent)).flatten();
+    let mut all: Vec<DefId> = impls.map(|i| body(*i)).chain([method]).collect();
     all.sort_unstable();
     all.dedup();
     all
