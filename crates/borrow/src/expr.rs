@@ -18,9 +18,12 @@ impl<'a> Checker<'a> {
         if self.outlived.is_some() {
             return Val::NONE;
         }
-        let v = self.evaluate(e);
-        if self.homes.is_some() && self.reach {
-            self.note_made(e, v.home);
+        let mut v = self.evaluate(e);
+        if self.homes.is_some() {
+            v.home = self.with_what_closures_brought(v.home, self.ty(e));
+            if self.reach {
+                self.note_made(e, v.home);
+            }
         }
         v
     }

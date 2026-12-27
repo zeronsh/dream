@@ -143,6 +143,7 @@ pub struct Homes {
     used_up: Vec<(ClosureId, LocalId, Vec<u32>)>,
     from_here: FxHashMap<(u32, u32), bool>,
     over_with: Vec<(ClosureId, LocalId, Vec<u32>, bool)>,
+    brought: FxHashMap<u32, Set>,
     pub(crate) moving: bool,
 }
 pub const VARIANT: u32 = 1 << 31;
@@ -550,6 +551,7 @@ impl Checker<'_> {
     }
     fn whose_memory(&mut self, l: usize, home: Set) -> Option<Option<Whose>> {
         let (region, provided) = *self.homes.as_ref().unwrap().under.get(&l)?;
+        let home = self.with_what_closures_brought(home, self.b.locals[LocalId(l as u32)].ty);
         if self.union(home, region) == region {
             return Some(None);
         }
@@ -652,6 +654,8 @@ impl Checker<'_> {
                 continue;
             }
             let home = self.s.state.cells[q.local.0 as usize].val.home;
+            let home = self.with_what_closures_brought(home, b.locals[q.local].ty);
+            self.note_brought(c, home);
             let is_from_here = self.is_home(home);
             if !owned || !is_from_here {
                 *self.homes.as_mut().unwrap().from_here.entry((c.0, q.local.0)).or_insert(true) &= is_from_here;
@@ -661,7 +665,26 @@ impl Checker<'_> {
             }
         }
     }
+    fn note_brought(&mut self, c: ClosureId, home: Set) {
+        let known = self.homes.as_ref().unwrap().brought.get(&c.0).copied().unwrap_or(Set::EMPTY);
+        let all = self.union(known, home);
+        self.homes.as_mut().unwrap().brought.insert(c.0, all);
+    }
+    pub fn with_what_closures_brought(&mut self, home: Set, t: Ty) -> Set {
+        let Some(homes) = self.homes.as_ref().filter(|h| t.has(flags::CLOSURE) && !h.brought.is_empty()) else { return home };
+        let mut brought = vec![];
+        t.any(&mut |x| {
+            if let TyKind::Closure(d, c, _) = x.kind()
+                && d == self.def
+            {
+                brought.extend(homes.brought.get(&c));
+            }
+            false
+        });
+        brought.into_iter().fold(home, |all, more| self.union(all, more))
+    }
     pub fn note_captured(&mut self, c: ClosureId, l: LocalId, home: Set) {
+        let home = self.with_what_closures_brought(home, self.b.locals[l].ty);
         let home = if home.is_empty() { self.alloc_region() } else { home };
         let of = if let (&[of], false) = (self.s.sets.get(home), self.may_write(c, l)) { self.whose_region(of, self.provides.len()) } else { None };
         let homes = self.homes.as_mut().unwrap();

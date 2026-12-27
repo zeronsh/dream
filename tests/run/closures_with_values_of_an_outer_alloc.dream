@@ -1,0 +1,170 @@
+use std.alloc.{Arena, Heap, SharedArena, SharedHeap}
+use std.task.TaskIo
+use std.thread.threads
+use std.sync.Atomic
+
+struct Has<F> { f: F, n: usize }
+
+@noinline
+fn large(n: usize) -> Vec<usize>
+    needs Alloc
+{
+    [n; 60000]
+}
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that needs a block of its own {n}"
+}
+
+fn look(x: [usize], s: str) -> usize { x[x.len - 1] + s.len }
+fn same<F>(move f: F) -> F { f }
+
+fn drops<F>(move f: F) -> usize
+    needs Alloc
+{
+    text(1).len
+}
+
+fn takes(move x: Vec<usize>) -> usize { x[59999] }
+
+fn named(k: usize) -> usize
+    needs Alloc
+{
+    let x = large(k)
+    provide Alloc = Heap {}
+    let own = text(k)
+    let f = move || look(x, own)
+    let n = f()
+    n + drops(move f)
+}
+
+fn returned(k: usize) -> usize
+    needs Alloc
+{
+    let x = large(k)
+    provide Alloc = Heap {}
+    let f = same(move || look(x, "ab"))
+    f()
+}
+
+fn never_run(k: usize) -> usize
+    needs Alloc
+{
+    let x = large(k)
+    provide Alloc = Heap {}
+    let (f, n) = (|| takes(move x), k)
+    if k > 9 { f() } else { n }
+}
+
+fn in_a_list(k: usize) -> usize
+    needs Alloc
+{
+    let (x, y) = (large(k), large(k + 1))
+    provide Alloc = Heap {}
+    var all: Vec<_> = []
+    for v in [move x, move y].into_iter() { all.push(move || look(v, "abc")) }
+    var n = 0
+    while all.pop() is Some(f) { n += f() }
+    n
+}
+
+fn without_a_type(k: usize) -> usize
+    needs Alloc
+{
+    let x = large(k)
+    provide Alloc = Heap {}
+    let f: move fn() -> usize = move || look(x, "abcd")
+    let g = same(move f)
+    g() + drops(Has { f: move g, n: 1 })
+}
+
+fn adapted(k: usize) -> usize
+    needs Alloc
+{
+    let x = large(k)
+    provide Alloc = Heap {}
+    var n = drops([1usize, 2].iter().map(move |i| i + x.len))
+    let y = text(k)
+    for q in [1usize, 2].iter().map(move |i| i + y.len) { n += q }
+    n
+}
+
+fn one_in_another(k: usize) -> usize
+    needs Alloc
+{
+    let x = large(k)
+    let f = move || look(x, "abcde")
+    provide Alloc = Heap {}
+    let own = text(k)
+    let g = move || f() + own.len
+    g()
+}
+
+fn in_a_task(k: usize) -> usize
+    needs Alloc
+{
+    let (x, y) = (large(k), large(k + 2))
+    let f = move || look(x, "abcdef")
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    let t = Io.spawn(move || f() + takes(move y))
+    Io.wait(move t)
+}
+
+fn in_a_thread(k: usize, sum: view Atomic<usize>)
+    needs shared Alloc
+{
+    let x = large(k)
+    let f = move || look(x, "abcdefg")
+    provide Alloc = SharedHeap {}
+    threads(|mut t| {
+        let g = move || f()
+        t.start(move || { sum.add(g()) })
+    })
+}
+
+fn all(k: usize) -> usize
+    needs Alloc
+{
+    let before = large(k)
+    let n = named(k) +
+        returned(k) +
+        never_run(k) +
+        in_a_list(k) +
+        without_a_type(k) +
+        adapted(k) +
+        one_in_another(k) +
+        in_a_task(k)
+    let after = large(k)
+    var same = 0
+    for (a, b) in before.iter().zip(after.iter()) { if a == b { same += 1 } }
+    expect same == 60000
+    n
+}
+
+fn main()
+    needs Out
+{
+    {
+        provide Alloc = Arena {}
+        for k in 1..4usize { Out.println("{all(k)}") }
+    }
+    {
+        provide Alloc = Heap {}
+        for k in 1..4usize { Out.println("{all(k)}") }
+    }
+    provide Alloc = Heap {}
+    let sum = Atomic.new(0usize)
+    {
+        provide Alloc = SharedArena.new()
+        for k in 1..4usize { in_a_thread(k, sum) }
+    }
+    {
+        provide Alloc = SharedHeap {}
+        for k in 1..4usize { in_a_thread(k, sum) }
+    }
+    Out.println("{sum.load()}")
+}

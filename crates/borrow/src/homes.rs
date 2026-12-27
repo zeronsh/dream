@@ -35,6 +35,9 @@ impl<'a> Checker<'a> {
         })
     }
     fn home_when_lent(&mut self, op: &Operand) -> Set {
+        if self.goes_with_what_it_holds(op, op.mode) && matches!(op.ty.kind(), TyKind::Closure(..)) && !self.callback_reaches(op.ty) {
+            return self.with_what_closures_brought(Set::EMPTY, op.ty);
+        }
         if self.closure_in(op.expr).is_some() && !self.changes_grown(op.ty) { self.home_of_what_it_gives(op) } else { self.home_of(op) }
     }
     pub fn rehome_shared(&mut self, op: &Operand, homes: Set, is_new: bool) {
@@ -235,6 +238,13 @@ impl<'a> Checker<'a> {
     fn hands_on(&mut self, t: Ty, mode: Mode) -> bool {
         if mode == Mode::Read { self.shares_grown(t) } else { self.grows(t, mode) }
     }
+    fn goes_with_what_it_holds(&self, op: &Operand, mode: Mode) -> bool {
+        self.homes.is_some() && mode == Mode::Move && match op.ty.kind() {
+            TyKind::Fn(f) => f.kind == FnKind::Owned,
+            TyKind::Closure(d, ..) => d.is_some(),
+            _ => false,
+        }
+    }
     pub fn is_callback_operand(&self, op: &Operand) -> bool {
         let t = if let TyKind::View(x) = op.ty.kind() { x } else { op.ty };
         !t.is_address() && matches!(t.kind(), TyKind::Closure(..) | TyKind::Fn(_)) || self.is_callback(t)
@@ -255,7 +265,7 @@ impl<'a> Checker<'a> {
         let from = first - (matches!(callee, Callee::Value(_)) && !handed_over) as usize;
         for i in from..self.pending.len() {
             let op = self.pending[i];
-            if !op.val.home.is_empty() && (i < first || self.is_callback_operand(&op)) && self.callback_reaches(op.ty) {
+            if !op.val.home.is_empty() && (i < first || self.is_callback_operand(&op)) && (self.callback_reaches(op.ty) || i >= first && self.goes_with_what_it_holds(&op, list[i - first].mode)) {
                 homes = self.union(homes, op.val.home);
             }
         }
@@ -361,7 +371,7 @@ impl<'a> Checker<'a> {
             let Some(op) = self.pending.get(first + i).copied() else { continue };
             let is_callback = self.is_callback_operand(&op);
             let holds_runs = !is_callback && self.runs_of(op.ty) != 0 && self.runs_given(callee, sig, i) != 0;
-            let concerned = holds_runs || if is_callback { self.callback_reaches(op.ty) } else { self.hands_on(op.ty, a.mode) };
+            let concerned = holds_runs || if is_callback { self.callback_reaches(op.ty) || is_lent && self.goes_with_what_it_holds(&op, a.mode) } else { self.hands_on(op.ty, a.mode) };
             if !concerned || op.poison != 0 {
                 continue;
             }
@@ -404,7 +414,7 @@ impl<'a> Checker<'a> {
             if op.poison != 0 || !is_callback && self.runs_of(op.ty) != 0 && self.runs_given(callee, sig, i) != 0 {
                 return None;
             }
-            if if is_callback { self.callback_reaches(op.ty) } else { self.hands_on(op.ty, a.mode) } {
+            if if is_callback { self.callback_reaches(op.ty) || self.goes_with_what_it_holds(&op, a.mode) } else { self.hands_on(op.ty, a.mode) } {
                 let home = self.home_when_lent(&op);
                 homes = self.union(homes, home);
             }

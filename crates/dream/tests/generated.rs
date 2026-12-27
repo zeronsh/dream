@@ -265,6 +265,22 @@ fn what_tasks_that_are_waited_for_were_handed_stays_until_they_are_done() {
 }
 
 #[cfg(target_os = "linux")]
+#[test]
+fn what_a_closure_carries_goes_back_to_the_alloc_it_came_from() {
+    let seed = seed_of_this_commit();
+    let programs = number("DREAM_FUZZ", 150);
+    let folder = std::env::temp_dir().join(format!("dream-carried-{}", std::process::id()));
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/carried.py")).arg(env!("CARGO_BIN_EXE_dream")).args(["1000000", &seed.to_string()]);
+    python.env("DREAM_FUZZ_KEEP", &folder).env("PROGRAMS", programs.to_string()).env("FUNCTIONS", "2");
+    let done = run(python, &format!("a value goes back to another alloc than it came from, again with DREAM_FUZZ_FROM={seed}"));
+    let said = String::from_utf8(done.stdout).unwrap();
+    let refused: usize = said.split([',', ':']).filter_map(|part| part.trim().split_once(" refused ")?.0.parse::<usize>().ok()).sum();
+    assert!(said.contains(&format!("seed {seed}: ")) && refused * 4 < programs, "seed {seed}: too few of {programs} programs ran: {said}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(target_os = "linux")]
 fn large_amounts(kinds: &str, programs: usize) {
     let seed = seed_of_this_commit();
     let programs = number("DREAM_FUZZ", programs);

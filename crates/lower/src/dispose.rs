@@ -47,7 +47,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         !self.stays_until_the_end(l) && self.may_die(l)
     }
     fn stays_until_the_end(&self, l: LocalId) -> bool {
-        !self.cx.opts.leaks && self.frames[self.fr].info.lasting.contains(l.0 as usize)
+        !self.cx.opts.leaks && self.frames[self.fr].info.lasting.contains(l.0 as usize) && !(self.is_below_another_alloc() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.whose(l).is_some()))
     }
     fn env_of(&self, l: LocalId) -> Option<u32> {
         let env = self.frames[self.fr].env;
@@ -1030,9 +1030,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn dispose_captured(&mut self, place: Place) {
         let Place::Known(k) = place else { return };
-        let Known::Closure { frame, id, .. } = self.known[k as usize].clone() else { return };
+        let Known::Closure { frame, id, env: made_in, .. } = self.known[k as usize].clone() else { return };
         let homes = self.homes_here();
         let (true, Some(homes)) = (frame == self.fr, homes.as_ref()) else { return };
+        let dropped_in = std::mem::replace(&mut self.frames[self.fr].env, made_in);
         for c in self.body().closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !c.ghost) {
             let b = self.bind_of(c.local);
             if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) {
@@ -1053,6 +1054,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             self.frames[self.fr].env = env;
         }
+        self.frames[self.fr].env = dropped_in;
     }
     fn dispose_closure(&mut self, place: Place, lay: Lay) {
         let Place::Known(k) = place else { return self.dispose_in_place(place, lay) };
@@ -1130,8 +1132,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         continue;
                     }
                     let mut held = vec![];
-                    if self.frees_here() && self.what_a_closure_holds(b.place, &mut held) {
-                        held.into_iter().for_each(|b| _ = self.leave_in(list, b));
+                    if self.what_a_closure_holds(b.place, &mut held) {
+                        for (b, of) in held {
+                            self.beside(Some(of), |s| _ = s.frees_here() && s.leave_in(list, b));
+                        }
                     } else {
                         self.tell_closure(l, "it goes into a thread or a task");
                     }
@@ -1155,9 +1159,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
     }
-    fn what_a_closure_holds(&mut self, place: Place, held: &mut Vec<Bind>) -> bool {
+    fn what_a_closure_holds(&mut self, place: Place, held: &mut Vec<(Bind, u32)>) -> bool {
         let Place::Known(k) = place else { return false };
-        let Known::Closure { frame, id, .. } = self.known[k as usize].clone() else { return false };
+        let Known::Closure { frame, id, env, .. } = self.known[k as usize].clone() else { return false };
         let homes = self.homes_here();
         let (true, Some(homes)) = (frame == self.fr && self.body().closures[id].moves && !self.is_run_once(id), homes.as_ref()) else { return false };
         self.body().closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !c.ghost).all(|c| {
@@ -1168,8 +1172,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if self.cx.owns(b.lay.ty) == Owns::Nothing {
                 return true;
             }
-            held.push(b);
-            !b.lay.ty.has(flags::CLOSURE) && !homes.is_captured_from_elsewhere(id, c.local)
+            let is_from_there = !homes.is_captured_from_elsewhere(id, c.local);
+            let Some(of) = is_from_there.then_some(env).or_else(|| homes.whose_captured(id, c.local).and_then(|w| self.beside(Some(env), |s| s.env_with(w)))) else { return false };
+            held.push((b, of));
+            !b.lay.ty.has(flags::CLOSURE)
         })
     }
     fn may_leave_something(&mut self, c: ClosureId) -> bool {
