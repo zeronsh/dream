@@ -4,7 +4,9 @@ use crate::hands::Hands;
 use crate::lean::Lean;
 use crate::notes::Asking;
 use crate::entry::{self, Compiled};
-use crate::{Lowered, Opts, Warnings, in_order, run_queue, warnings_of};
+use crate::behind::Pairs;
+use crate::crossing;
+use crate::{Lowered, Opts, Warnings, in_order, run_all, run_queue, warnings_of};
 use dream_obj::Target;
 use dream_borrow::Answers;
 use dream_base::alloc::with_room;
@@ -224,9 +226,20 @@ pub(crate) fn all_reached<'k>(cx: &Cx, roots: impl Iterator<Item = FuncId>, gone
     Some(functions)
 }
 
-fn calls_what_is_gone(cx: &Cx) -> bool {
-    let is_gone = |f| Some(cx.inst_of(f).key.def).is_some_and(|d| d.is_some() && !cx.p.fns.contains_key(&d));
-    cx.t.behind.lock().unwrap().calls().any(is_gone)
+fn forget_calls(cx: &Cx, gone: &BitSet) -> bool {
+    let is_gone = |f: FuncId| {
+        let d = cx.inst_of(f).key.def;
+        gone.contains(f.0 as usize) || d.is_some() && !cx.p.fns.contains_key(&d)
+    };
+    let mut behind = cx.t.behind.lock().unwrap();
+    behind.lost_one_of(gone) | behind.keep(|f| !is_gone(f), |_| true)
+}
+
+fn users<'k>(functions: usize, uses: impl Fn(FuncId) -> &'k [Sym], of: &[GlobalId]) -> Vec<FuncId> {
+    if of.is_empty() {
+        return vec![];
+    }
+    (0..functions as u32).map(FuncId).filter(|f| uses(*f).iter().any(|s| matches!(s, Sym::Global(g) if of.contains(g)))).collect()
 }
 
 impl Checked {
@@ -280,10 +293,6 @@ impl Checked {
     }
 
     pub fn redo(mut self, p: &Program, noticed: Answers, sources: &SourceMap, target: Target, bodies: &[DefId], headers: &[DefId], reads: &[Read], only_bodies: bool) -> Option<Vec<Diag>> {
-        let behind = self.t.behind.get_mut().unwrap();
-        if !headers.is_empty() && !behind.is_empty() || behind.is_of_old_code(p, |d| bodies.contains(&d)) {
-            return None;
-        }
         let opts = Opts { target, without_program: crate::is_without_program(p), ..self.opts };
         if (crate::with_own_heap(p, opts).heap == OwnHeap::Never) != (opts.heap == OwnHeap::Never) {
             return None;
@@ -295,10 +304,16 @@ impl Checked {
         let cx = Cx::with(p, &lean, sources, opts, lang, Roles::of(p), self.shared, self.t);
         let changed = with_news(&cx, &self.dependents, changed);
         let old = cx.inst_count();
-        cx.t.crossings.lock().unwrap().go_on(cx.t.behind.lock().unwrap().count_shown());
+        let changed_defs: FxHashSet<DefId> = headers.iter().chain(bodies).copied().collect();
+        let is_changed = |d: DefId| changed_defs.contains(&d);
+        let before = crossing::begin_again(&cx, is_changed);
+        let lost = cx.t.behind.lock().unwrap().drop_of_old_code(p, is_changed);
         let (mut again, mut gone) = (BitSet::new(old), BitSet::new(old));
         cx.t.instances_of(headers).iter().for_each(|f| _ = gone.insert(f.0 as usize));
         let mut constants = vec![];
+        for f in users(old, |f| uses_in(&self.uses, &self.starts, f), &lost) {
+            again.insert(f.0 as usize);
+        }
         for d in on(&self.dependents, &changed) {
             match d {
                 Dependent::Unit(f) => _ = again.insert(f.0 as usize),
@@ -309,7 +324,7 @@ impl Checked {
                 constants.push(k);
             }
         }
-        if calls_what_is_gone(&cx) || opts.heap == OwnHeap::Always && cx.provides_heaps() {
+        if opts.heap == OwnHeap::Always && cx.provides_heaps() {
             return None;
         }
         let is_left = |f: &FuncId| {
@@ -317,7 +332,6 @@ impl Checked {
             key.part == Part::Entry && p.main != Some(key.def) && !p.mains.contains(&key.def)
         };
         self.known.roots.iter().filter(|f| is_left(f)).for_each(|f| _ = gone.insert(f.0 as usize));
-        let changed_defs: FxHashSet<DefId> = headers.iter().chain(bodies).copied().collect();
         let names_old = |i: &usize| {
             let key = cx.inst_of(FuncId(*i as u32)).key;
             let is_inside = matches!(key.part, Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. } | Part::Next | Part::State);
@@ -329,6 +343,9 @@ impl Checked {
             let key = cx.inst_of(FuncId(i as u32)).key;
             cx.t.insts[Tables::shard(&key)].lock().unwrap().remove(&key);
         }
+        if forget_calls(&cx, &gone) || !lost.is_empty() || !headers.is_empty() {
+            cx.t.behind.lock().unwrap().forget_pairs();
+        }
         constants.retain(|k| k.1.is_empty());
         let known = cx.inst_count();
         crate::check_constants(&cx, &crate::constants_of(p, sources, bodies.iter().copied(), &constants), true);
@@ -336,7 +353,7 @@ impl Checked {
         let roots = crate::check_instances(&cx, p, sources, bodies.iter().copied());
         again.iter().filter(|i| !gone.contains(*i)).for_each(|i| cx.queue.push(FuncId(i as u32)));
         let mut again = run_queue(&cx);
-        let is_clean = !cx.is_left() && cx.diags.lock().unwrap().is_empty() && !cx.t.crossings.lock().unwrap().miss(cx.t.behind.lock().unwrap().count_shown());
+        let is_clean = !cx.is_left() && crossing::is_looked_at(&cx, before) && cx.diags.lock().unwrap().is_empty();
         let told = if is_clean { Checked::told_again(&cx, (&self.uses, &self.starts), self.known, &mut again, &roots, &gone) } else { None };
         std::mem::forget((cx, again));
         told_with(opts.heap, told?)
@@ -443,6 +460,43 @@ impl Kept {
         uses_in(&self.uses, &self.starts, f)
     }
 
+    fn fill_again(&self, cx: &Cx, known: usize, visited: &BitSet, seen: &FxHashSet<GlobalId>, made: &mut FxHashMap<FuncId, Box<Compiled>>) -> Option<()> {
+        let mut moved: FxHashMap<GlobalId, GlobalId> = FxHashMap::default();
+        for (at, table) in cx.contents() {
+            let is_same = |old: &Global| (&old.data, &old.relocs) == (&table.data, &table.relocs);
+            let is_known = (at.0 as usize) < known;
+            if is_known && is_same(&cx.t.globals.lock().unwrap().list[at.0 as usize]) {
+                continue;
+            }
+            let to = if is_known { cx.reserve_global() } else { at };
+            cx.fill_global(to, table);
+            if to != at {
+                moved.insert(at, to);
+            }
+        }
+        cx.move_tables(&moved);
+        let is_moved = |s: &Sym| matches!(s, Sym::Global(g) if moved.contains_key(g));
+        if !moved.is_empty() {
+            if seen.iter().any(|g| !moved.contains_key(g) && cx.t.globals.lock().unwrap().list[g.0 as usize].relocs.iter().any(|r| is_moved(&r.1))) {
+                return None;
+            }
+            cx.t.machines.lock().unwrap().retain(|_, m| !crate::uses_of(&m.f).iter().any(is_moved));
+        }
+        let behind = |f: FuncId| cx.t.behind.lock().unwrap().is_call(f);
+        let uses = |f: FuncId| made.get(&f).map_or_else(|| self.of(f), |c| &c.uses);
+        let again: Vec<FuncId> = visited.iter().map(|f| FuncId(f as u32)).filter(|f| behind(*f) || !moved.is_empty() && uses(*f).iter().any(is_moved)).collect();
+        let instances = cx.inst_count();
+        again.iter().for_each(|f| cx.queue.push(*f));
+        let new = run_all(cx);
+        let is_known = |s: &Sym| match s {
+            Sym::Func(f) => visited.contains(f.0 as usize),
+            Sym::Global(g) => seen.contains(g) || cx.t.behind.lock().unwrap().is_table(*g),
+        };
+        let is_whole = new.len() == again.len() && cx.inst_count() == instances && cx.diags.lock().unwrap().is_empty() && new.iter().all(|(_, c)| c.uses.iter().all(is_known));
+        made.extend(new);
+        is_whole.then_some(())
+    }
+
     pub fn redo(&mut self, p: &Program, bodies: &dyn crate::Bodies, noticed: Answers, sources: &SourceMap, opts: Opts, module: &mut Module, changed: &[Read], headers: &[DefId], only_bodies: bool, with_order: bool) -> Option<Again> {
         if opts.watched != self.watched || (crate::with_own_heap(p, opts).heap == OwnHeap::Never) != (self.heap == OwnHeap::Never) {
             return None;
@@ -450,12 +504,6 @@ impl Kept {
         let opts = Opts { heap: self.heap, ..opts };
         let lawful = Arc::get_mut(&mut self.shared)?.take_in(p, noticed, sources, opts, only_bodies);
         let headers = &[headers, &lawful].concat();
-        let known_behind = self.t.behind.get_mut().unwrap().count();
-        let shown = self.t.behind.get_mut().unwrap().count_shown();
-        self.t.crossings.get_mut().unwrap().go_on(shown);
-        if !headers.is_empty() && known_behind != (0, 0) || self.t.behind.get_mut().unwrap().is_of_old_code(p, |_| false) {
-            return None;
-        }
         let lean = Lean::new(p, bodies, &opts);
         let lang = self.lang.again(p);
         let mut changed = with_summaries(&mut self.shared, p, &lean, &lang, opts.target, changed, only_bodies)?;
@@ -464,13 +512,17 @@ impl Kept {
         let old = module.decls.len();
         t.globals.lock().unwrap().list = std::mem::take(&mut module.globals.raw);
         let mut cx = Cx::with(p, &lean, sources, opts, lang, Roles::of(p), self.shared.clone(), t);
-        if calls_what_is_gone(&cx) || opts.heap == OwnHeap::Always && cx.provides_heaps() || cx.lends_texts_anew(&changed) {
+        if opts.heap == OwnHeap::Always && cx.provides_heaps() || cx.lends_texts_anew(&changed) {
             return None;
         }
         let changed = with_news(&cx, &self.dependents, changed);
+        let changed_bodies: FxHashSet<DefId> = changed.iter().filter_map(|r| if let What::Body(d) = r.what() { Some(d) } else { None }).collect();
+        let before = crossing::begin_again(&cx, |d| changed_bodies.contains(&d));
+        let lost = cx.t.behind.get_mut().unwrap().drop_of_old_code(p, |_| false);
         cx.omits.is_on = true;
         cx.omits.reached = self.reached.clone();
         let mut reached: FxHashSet<DefId> = FxHashSet::default();
+        let mut is_reshaped = false;
         let mut stale = BitSet::new(old);
         let mut gone = BitSet::new(old);
         let mut drop_inst = |cx: &Cx, f: FuncId, stale: &mut BitSet| {
@@ -489,10 +541,18 @@ impl Kept {
             match d {
                 Dependent::Unit(f) => _ = stale.insert(f.0 as usize),
                 Dependent::Interface(f) => drop_inst(&cx, f, &mut stale),
-                Dependent::Layout(t) if cx.t.behind.lock().unwrap().holds(t) => return None,
-                d => forget(&cx, d),
+                d => {
+                    is_reshaped |= matches!(d, Dependent::Layout(t) if cx.t.behind.lock().unwrap().holds(t));
+                    forget(&cx, d);
+                }
             }
         }
+        users(old, |f| self.of(f), &lost).into_iter().for_each(|f| _ = stale.insert(f.0 as usize));
+        let is_paired_anew = forget_calls(&cx, &gone) || !lost.is_empty() || !headers.is_empty();
+        let known_tables = cx.t.globals.get_mut().unwrap().list.len();
+        let known_behind = cx.t.behind.get_mut().unwrap().count();
+        let mut pairs = Pairs::after(&cx, is_paired_anew);
+        let mut is_answered_anew = false;
         let root = module.entry?;
         let entered = cx.inst_of(root).key;
         if entered.part == Part::Entry && p.main != Some(entered.def) {
@@ -517,18 +577,16 @@ impl Kept {
                 {
                     reached.insert(d);
                 }
-                let used = |f: FuncId, of: &[Sym]| {
-                    let behind = cx.t.behind.lock().unwrap();
-                    of.iter().copied().filter(|s| !behind.only_compares(f, *s)).collect::<Vec<_>>()
-                };
+                let has_gone = |f: FuncId| self.of(f).iter().any(|s| matches!(s, Sym::Func(g) if gone.contains(g.0 as usize)));
                 match s {
                     Sym::Func(f) if visited.insert(f.0 as usize) => match made.get(&f) {
-                        Some(c) => work.extend(used(f, &c.uses)),
-                        None if stale.contains(f.0 as usize) || self.of(f).iter().any(|s| matches!(s, Sym::Func(g) if gone.contains(g.0 as usize))) => wave.push(f),
-                        None => work.extend(used(f, self.of(f))),
+                        _ if cx.t.behind.lock().unwrap().is_call(f) => is_answered_anew |= stale.contains(f.0 as usize) || has_gone(f),
+                        Some(c) => work.extend_from_slice(&c.uses),
+                        None if stale.contains(f.0 as usize) || has_gone(f) => wave.push(f),
+                        None => work.extend_from_slice(self.of(f)),
                     },
                     Sym::Global(g) if seen.insert(g) => {
-                        if known_behind != (0, 0) && cx.t.behind.lock().unwrap().is_table(g) {
+                        if cx.t.behind.lock().unwrap().is_table(g) {
                             continue;
                         }
                         work.extend(cx.t.globals.lock().unwrap().list[g.0 as usize].relocs.iter().map(|r| r.1));
@@ -538,26 +596,29 @@ impl Kept {
                 }
             }
             if wave.is_empty() {
-                let behind = cx.t.behind.get_mut().unwrap();
-                let (called, taken) = (|f: FuncId| visited.contains(f.0 as usize), |g: GlobalId| seen.contains(&g));
-                work.extend(behind.reached(called, taken).filter(|a| !called(*a)).map(Sym::Func));
-                if !work.is_empty() {
-                    continue;
+                let called = |f: FuncId| visited.contains(f.0 as usize);
+                let more = pairs.more(&cx, called, |g| seen.contains(&g));
+                work.extend(more.into_iter().filter(|a| !called(*a)).map(Sym::Func));
+                if work.is_empty() {
+                    break;
                 }
-                if !behind.is_all_used(called, taken) {
-                    return None;
-                }
-                break;
+                made.extend(run_all(&cx));
             }
             wave.iter().for_each(|f| cx.queue.push(*f));
-            made.extend(run_queue(&cx));
-            if *cx.outgrown.get_mut() || !cx.diags.get_mut().unwrap().is_empty() || cx.t.behind.get_mut().unwrap().count() != known_behind || cx.t.crossings.get_mut().unwrap().miss(cx.t.behind.get_mut().unwrap().count_shown()) {
+            made.extend(run_all(&cx));
+            if *cx.outgrown.get_mut() || !cx.diags.get_mut().unwrap().is_empty() {
                 return None;
             }
             for f in &wave {
-                let behind = cx.t.behind.lock().unwrap();
-                work.extend(made.get(f)?.uses.iter().filter(|s| !behind.only_compares(*f, **s)));
+                work.extend_from_slice(&made.get(f)?.uses);
             }
+        }
+        if !crossing::is_looked_at(&cx, before) || *cx.outgrown.get_mut() || !cx.diags.get_mut().unwrap().is_empty() {
+            return None;
+        }
+        let is_shorter = cx.t.behind.get_mut().unwrap().keep(|f| visited.contains(f.0 as usize), |g| seen.contains(&g));
+        if is_shorter || is_reshaped || is_paired_anew || is_answered_anew || cx.t.behind.get_mut().unwrap().count() != known_behind {
+            self.fill_again(&cx, known_tables, &visited, &seen, &mut made)?;
         }
 
         if reached != self.reached {

@@ -1,4 +1,5 @@
 use crate::cx::Cx;
+use crate::kept::is_of_old_code;
 use dream_base::{Diag, FxHashSet, Span, Symbol, sym};
 use dream_thir::*;
 
@@ -22,17 +23,46 @@ struct Walk<'a, 'p> {
 #[derive(Default)]
 pub struct Crossings {
     open: Vec<(Ty, Span)>,
-    ask: bool,
+}
+
+pub struct Before {
+    open: Vec<(Ty, Span)>,
+    of_old_code: Vec<Ty>,
     shown: usize,
 }
-impl Crossings {
-    pub fn go_on(&mut self, shown: usize) {
-        self.open.clear();
-        self.shown = shown;
+
+pub fn begin_again(cx: &Cx<'_>, changed: impl Fn(DefId) -> bool) -> Before {
+    let mut behind = cx.t.behind.lock().unwrap();
+    let open = std::mem::take(&mut cx.t.crossings.lock().unwrap().open);
+    let (old, open) = open.into_iter().partition::<Vec<_>, _>(|(t, _)| is_of_old_code(*t, cx.p, &changed));
+    let hidden = behind.hide_old_code(cx.p, &changed);
+    let of_old_code = old.into_iter().map(|o| o.0).chain(hidden).filter(|t| may_still_be(cx.p, *t)).collect();
+    Before { open, of_old_code, shown: behind.count_shown() }
+}
+
+fn may_still_be(p: &Program, t: Ty) -> bool {
+    !t.any(&mut |t| match t.kind() {
+        TyKind::Closure(d, id, _) => d.is_some() && p.body(d).is_none_or(|b| id as usize >= b.closures.len()),
+        TyKind::Opaque(d, _) => !p.has_body(d),
+        TyKind::Adt(d, args) => p.adts.get(&d).is_none_or(|a| a.generics.params.len() != args.len()),
+        _ => false,
+    })
+}
+
+pub fn is_looked_at(cx: &Cx<'_>, before: Before) -> bool {
+    let (is_more, lost) = {
+        let (behind, mut now) = (cx.t.behind.lock().unwrap(), cx.t.crossings.lock().unwrap());
+        let is_there = |t: &Ty| now.open.iter().any(|o| o.0 == *t) || behind.is_shown(*t);
+        let asks = !now.open.is_empty() || !before.open.is_empty();
+        let lost = asks && !before.of_old_code.iter().all(is_there);
+        let is_more = behind.count_shown() != before.shown || !now.open.is_empty();
+        now.open.extend(before.open);
+        (is_more, lost)
+    };
+    if is_more && !lost {
+        check_hidden(cx);
     }
-    pub fn miss(&self, shown: usize) -> bool {
-        self.ask && self.shown != shown
-    }
+    !lost
 }
 
 struct Stays {
@@ -116,7 +146,6 @@ pub fn check(cx: &Cx<'_>, ty: Ty, io: Option<Ty>, span: Span) {
     }
     if look(cx, ty, None, span) {
         let mut all = cx.t.crossings.lock().unwrap();
-        all.ask = true;
         all.open.push((ty, span));
     }
 }

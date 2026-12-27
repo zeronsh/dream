@@ -1,0 +1,52 @@
+use events.{Bus, Event, bus, defaults, grown, wide}
+use shapes.{Dot, Draw, Line, group, widest}
+use std.alloc.SharedArena
+use std.cores.Cores
+use std.sync.Atomic
+
+struct Counter {
+    n: Atomic<i64>
+}
+
+trait Count {
+    fn up(self) -> i64
+}
+
+impl Count for Counter {
+    fn up(self) -> i64 { self.n.add(1) }
+}
+
+fn register(mut b: Bus)
+    needs Alloc
+{
+    b.on(wide(3, Line { len: 11 }))
+    b.on(wide(4, group("both")))
+    b.on(move |e| e.kind +% 1)
+}
+
+fn everywhere() -> i64
+    fails Cancelled
+{
+    provide Alloc = SharedArena.new()
+    provide Io = Cores.new(2)
+    let many: Vec<any Count> = [Counter { n: Atomic.new(0) }, Counter { n: Atomic.new(100) }]
+    Io.each((0..10).iter(), 4, |i| {
+        _ = many[i % 2].up()
+        Io.yield()?
+    })?
+    many[0].up() + many[1].up()
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var b = bus()
+    defaults(mut b, 5)
+    register(mut b)
+    for kind in 2..5u32 { Out.println("{b.send(Event { kind, text: "ab".to_string() })}") }
+    let all: Vec<any Draw> = [Dot {}, Line { len: 3 }, group("three")]
+    for d in all { Out.println("{d.name()} {d.width()}") }
+    Out.println("{widest(all)} {grown(4)}")
+    let n = everywhere() catch { _ => 0 }
+    Out.println("{n}")
+}

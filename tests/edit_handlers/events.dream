@@ -1,0 +1,58 @@
+use shapes.{Draw, Grow, growing}
+
+pub struct Event {
+    pub kind: u32
+    pub text: String
+}
+
+pub struct Bus {
+    pub handlers: Vec<move fn(Event) -> u32>
+    pub after: Vec<move fn(u32) -> u32>
+}
+
+pub fn bus() -> Bus
+    needs Alloc
+{
+    Bus { handlers: [], after: [] }
+}
+
+impl Bus {
+    pub fn on(mut self, move f: move fn(Event) -> u32)
+        needs Alloc
+    {
+        self.handlers.push(move f)
+    }
+    pub fn then(mut self, move f: move fn(u32) -> u32)
+        needs Alloc
+    {
+        self.after.push(move f)
+    }
+    pub fn send(self, e: Event) -> u32 {
+        var sum = 0u32
+        for h in self.handlers { sum +%= h(e) }
+        for a in self.after { sum = a(sum) }
+        sum
+    }
+}
+
+pub fn wide(kind: u32, move shape: any Draw) -> move fn(Event) -> u32
+    needs Alloc
+{
+    move |e| if e.kind == kind { shape.width() } else { 0 }
+}
+
+pub fn defaults(mut b: Bus, base: u32)
+    needs Alloc
+{
+    b.on(move |e| e.kind *% base)
+    b.on(move |e| e.text.len as u32)
+    b.then(move |n| n +% base)
+}
+
+pub fn grown(times: u32) -> u32
+    needs Alloc
+{
+    var g = growing(times)
+    for i in 0..times { g.grow(i) }
+    g.size()
+}

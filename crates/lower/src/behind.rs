@@ -5,7 +5,7 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::lent::Lends;
 use crate::ssa::Vals;
-use dream_base::{FxHashMap, FxHashSet, Hash128, StableHasher};
+use dream_base::{BitSet, FxHashMap, FxHashSet, Hash128, StableHasher};
 use dream_ir::{Callee as Target, Cc, FuncId, Global, GlobalId, Hint, Inst, Mem, Sym, Term, TrapCode, Value};
 use dream_sema::any;
 use dream_thir::*;
@@ -13,7 +13,7 @@ use dream_thir::*;
 const HEADER: usize = 2;
 const COMPARED: usize = 3;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Content {
     Value(Ty),
     Item(DefId, Tys),
@@ -31,6 +31,9 @@ fn family(key: &InstKey) -> Option<Ty> {
 #[derive(Default)]
 pub struct Behind {
     tables: Vec<Table>,
+    known: FxHashMap<(Content, Option<Ty>), GlobalId>,
+    are_tables: FxHashSet<GlobalId>,
+    are_calls: FxHashSet<FuncId>,
     calls: Vec<FuncId>,
     shown_as: FxHashSet<(Ty, Ty)>,
     paired: (usize, usize),
@@ -47,6 +50,9 @@ impl Behind {
     pub fn count_shown(&self) -> usize {
         self.shown_as.len()
     }
+    fn is_built(&self) -> bool {
+        self.built == self.count()
+    }
     pub fn is_empty(&self) -> bool {
         self.tables.is_empty() && self.calls.is_empty()
     }
@@ -54,39 +60,103 @@ impl Behind {
         self.tables.iter().map(|t| (t.of, t.handed_as, t.at)).collect()
     }
     pub fn is_table(&self, g: GlobalId) -> bool {
-        self.tables.iter().any(|x| x.at == g)
+        self.are_tables.contains(&g)
     }
-    pub fn only_compares(&self, f: FuncId, used: Sym) -> bool {
-        self.calls.contains(&f)
-            && match used {
-                Sym::Global(g) => self.is_table(g),
-                Sym::Func(a) => self.adapters.values().any(|x| *x == a),
-            }
+    pub fn is_call(&self, f: FuncId) -> bool {
+        self.are_calls.contains(&f)
     }
     pub fn reached(&self, called: impl Fn(FuncId) -> bool, taken: impl Fn(GlobalId) -> bool) -> impl Iterator<Item = FuncId> {
         self.adapters.iter().filter(move |((f, t), _)| called(*f) && taken(*t)).map(|(_, a)| *a)
     }
-    pub fn is_all_used(&self, called: impl Fn(FuncId) -> bool, taken: impl Fn(GlobalId) -> bool) -> bool {
-        self.tables.iter().all(|x| taken(x.at)) && self.calls.iter().all(|f| called(*f))
+    pub fn keep(&mut self, called: impl Fn(FuncId) -> bool, taken: impl Fn(GlobalId) -> bool) -> bool {
+        let before = (self.count(), self.adapters.len());
+        self.tables.retain(|t| taken(t.at));
+        self.calls.retain(|f| called(*f));
+        self.adapters.retain(|(f, t), _| called(*f) && taken(*t));
+        self.remember();
+        before != (self.count(), self.adapters.len())
     }
-    pub fn calls(&self) -> impl Iterator<Item = FuncId> {
-        self.calls.iter().copied()
+    fn remember(&mut self) {
+        self.known = self.tables.iter().map(|t| ((t.of, t.handed_as), t.at)).collect();
+        self.are_tables = self.tables.iter().map(|t| t.at).collect();
+        self.are_calls = self.calls.iter().copied().collect();
+    }
+    pub fn lost_one_of(&self, gone: &BitSet) -> bool {
+        self.adapters.values().any(|a| gone.contains(a.0 as usize))
+    }
+    pub fn forget_pairs(&mut self) {
+        self.adapters.clear();
+        (self.paired, self.built) = ((0, 0), (usize::MAX, usize::MAX));
+    }
+    pub fn is_shown(&self, of: Ty) -> bool {
+        self.shown_as.iter().any(|s| s.0 == of)
+    }
+    pub fn hide_old_code(&mut self, p: &Program, changed: impl Fn(DefId) -> bool) -> Vec<Ty> {
+        let is_old = |t: Ty| crate::kept::is_of_old_code(t, p, &changed);
+        self.shown_as.extract_if(|(of, to)| is_old(*of) || is_old(*to)).map(|s| s.0).collect()
+    }
+    pub fn drop_of_old_code(&mut self, p: &Program, changed: impl Fn(DefId) -> bool) -> Vec<GlobalId> {
+        let old: Vec<GlobalId> = self.tables.iter().filter(|x| is_of_old_code(x, p, &changed)).map(|x| x.at).collect();
+        if !old.is_empty() {
+            self.keep(|_| true, |g| !old.contains(&g));
+        }
+        old
     }
     pub fn holds(&self, t: Ty) -> bool {
         self.tables.iter().any(|x| x.of == Content::Value(t))
-    }
-    pub fn is_of_old_code(&self, p: &Program, changed: impl Fn(DefId) -> bool) -> bool {
-        let is_old = |of: Content| match of {
-            Content::Value(t) => crate::kept::is_of_old_code(t, p, &changed),
-            Content::Item(d, args) => changed(d) || !p.fns.contains_key(&d) && !p.has_body(d) || args.iter().any(|t| crate::kept::is_of_old_code(*t, p, &changed)),
-        };
-        self.tables.iter().any(|x| is_old(x.of))
     }
     pub fn renumber(&mut self, func: impl Fn(FuncId) -> Option<FuncId>, global: impl Fn(GlobalId) -> Option<GlobalId>) {
         self.tables = std::mem::take(&mut self.tables).into_iter().filter_map(|t| Some(Table { at: global(t.at)?, ..t })).collect();
         self.calls = std::mem::take(&mut self.calls).into_iter().filter_map(&func).collect();
         self.adapters = std::mem::take(&mut self.adapters).into_iter().filter_map(|((f, t), a)| Some(((func(f)?, global(t)?), func(a)?))).collect();
         (self.paired, self.built) = (self.count(), self.count());
+        self.remember();
+    }
+}
+fn is_of_old_code(x: &Table, p: &Program, changed: &impl Fn(DefId) -> bool) -> bool {
+    let is_old = |t: Ty| crate::kept::is_of_old_code(t, p, changed);
+    x.handed_as.is_some_and(is_old)
+        || match x.of {
+            Content::Value(t) => is_old(t),
+            Content::Item(d, args) => changed(d) || !p.fns.contains_key(&d) && !p.has_body(d) || args.iter().any(|t| is_old(*t)),
+        }
+}
+
+pub struct Pairs {
+    known: (usize, usize),
+    tables: Vec<(usize, Table)>,
+    calls: Vec<(usize, FuncId)>,
+}
+impl Pairs {
+    pub fn after(cx: &Cx, all_anew: bool) -> Pairs {
+        let mut b = cx.t.behind.lock().unwrap();
+        if all_anew {
+            b.forget_pairs();
+        }
+        Pairs { known: if all_anew { (0, 0) } else { b.count() }, tables: vec![], calls: vec![] }
+    }
+    pub fn more(&mut self, cx: &Cx, called: impl Fn(FuncId) -> bool, taken: impl Fn(GlobalId) -> bool) -> Vec<FuncId> {
+        let (tables, calls) = {
+            let b = cx.t.behind.lock().unwrap();
+            let tables = b.tables.iter().copied().enumerate().filter(|(_, t)| taken(t.at));
+            let calls = b.calls.iter().copied().enumerate().filter(|(_, f)| called(*f));
+            (tables.collect::<Vec<_>>(), calls.collect::<Vec<_>>())
+        };
+        let known: (FxHashSet<usize>, FxHashSet<usize>) = (self.tables.iter().map(|t| t.0).collect(), self.calls.iter().map(|c| c.0).collect());
+        let mut found = vec![];
+        for (i, table) in &tables {
+            for (k, f) in calls.iter().filter(|(k, _)| !(known.0.contains(i) && known.1.contains(k))) {
+                let at = (*f, table.at);
+                let adapter = cx.t.behind.lock().unwrap().adapters.get(&at).copied();
+                let is_settled = *i < self.known.0 && *k < self.known.1;
+                let made = || cx.paired_with(table, &cx.inst_of(*f).key).map(|key| cx.inst(key).0);
+                let Some(adapter) = adapter.or_else(|| if is_settled { None } else { made() }) else { continue };
+                cx.t.behind.lock().unwrap().adapters.insert(at, adapter);
+                found.push(adapter);
+            }
+        }
+        (self.tables, self.calls) = (tables, calls);
+        found
     }
 }
 
@@ -98,21 +168,25 @@ impl Cx<'_> {
         key.def == self.lang.dispose_apart && matches!(key.args[0].kind(), TyKind::Any(_) | TyKind::Fn(_))
     }
     pub fn called_behind(&self, f: FuncId) {
-        self.t.behind.lock().unwrap().calls.push(f);
+        let mut b = self.t.behind.lock().unwrap();
+        b.calls.push(f);
+        b.are_calls.insert(f);
     }
     pub fn show_as(&self, of: Ty, to: Ty) {
         self.t.behind.lock().unwrap().shown_as.insert((of, to));
     }
     pub fn table_of(&self, of: Content, handed_as: Option<Ty>) -> GlobalId {
         let mut b = self.t.behind.lock().unwrap();
-        if let Some(known) = b.tables.iter().find(|x| x.of == of && x.handed_as == handed_as) {
-            return known.at;
-        }
-        let at = self.reserve_global();
         if let (Content::Value(of), Some(to)) = (of, handed_as) {
             b.shown_as.insert((of, to));
         }
+        if let Some(at) = b.known.get(&(of, handed_as)) {
+            return *at;
+        }
+        let at = self.reserve_global();
         b.tables.push(Table { of, handed_as, at });
+        b.known.insert((of, handed_as), at);
+        b.are_tables.insert(at);
         at
     }
     fn paired_with(&self, table: &Table, key: &InstKey) -> Option<InstKey> {
@@ -163,10 +237,46 @@ impl Cx<'_> {
         more
     }
     pub fn fill_tables(&self) -> Vec<FuncId> {
-        let mut b = self.t.behind.lock().unwrap();
-        if b.built == b.count() {
+        if self.t.behind.lock().unwrap().is_built() {
             return vec![];
         }
+        for (at, table) in self.contents() {
+            self.fill_global(at, table);
+        }
+        let mut b = self.t.behind.lock().unwrap();
+        b.built = b.count();
+        b.calls.clone()
+    }
+    pub fn move_tables(&self, to: &FxHashMap<GlobalId, GlobalId>) {
+        let now = |g: GlobalId| to.get(&g).copied().unwrap_or(g);
+        let mut b = self.t.behind.lock().unwrap();
+        b.tables.iter_mut().for_each(|t| t.at = now(t.at));
+        b.adapters = std::mem::take(&mut b.adapters).into_iter().map(|((f, t), a)| ((f, now(t)), a)).collect();
+        b.remember();
+    }
+    pub fn reached_from<'k>(&self, root: FuncId, uses: impl Fn(FuncId) -> &'k [Sym]) -> (BitSet, BitSet) {
+        let (globals, needs, behind) = (self.t.globals.lock().unwrap(), self.t.stack_needs.lock().unwrap(), self.t.behind.lock().unwrap());
+        let (mut called, mut taken) = (BitSet::new(self.inst_count()), BitSet::new(globals.list.len()));
+        let mut work = vec![Sym::Func(root)];
+        loop {
+            while let Some(s) = work.pop() {
+                match s {
+                    Sym::Func(f) if called.insert(f.0 as usize) && !behind.is_call(f) => work.extend_from_slice(uses(f)),
+                    Sym::Global(g) if taken.insert(g.0 as usize) && !behind.is_table(g) => {
+                        work.extend(globals.list[g.0 as usize].relocs.iter().map(|r| r.1));
+                        work.extend(needs.function(g).map(Sym::Func));
+                    }
+                    _ => {}
+                }
+            }
+            work.extend(behind.reached(|f| called.contains(f.0 as usize), |g| taken.contains(g.0 as usize)).filter(|a| !called.contains(a.0 as usize)).map(Sym::Func));
+            if work.is_empty() {
+                return (called, taken);
+            }
+        }
+    }
+    pub fn contents(&self) -> Vec<(GlobalId, Global)> {
+        let mut b = self.t.behind.lock().unwrap();
         let mut calls: Vec<((String, Hash128), FuncId)> = b.calls.iter().map(|f| (self.order_of(&self.inst_of(*f).key), *f)).collect();
         calls.sort();
         b.calls = calls.into_iter().map(|c| c.1).collect();
@@ -178,6 +288,7 @@ impl Cx<'_> {
         tables.sort_by(|x, y| x.0.cmp(&y.0));
         b.tables = tables.into_iter().map(|t| t.1).collect();
         let word = self.word() as usize;
+        let mut out = vec![];
         for t in &b.tables {
             let l = self.layout(if let Content::Value(t) = t.of { t } else { Ty::UNIT });
             let calls: Vec<FuncId> = b.calls.iter().copied().filter(|f| family(&self.inst_of(*f).key) == t.handed_as).collect();
@@ -185,10 +296,9 @@ impl Cx<'_> {
             data[..word].copy_from_slice(&l.size.to_le_bytes()[..word]);
             data[word..2 * word].copy_from_slice(&(l.align as u64).to_le_bytes()[..word]);
             let relocs = calls.iter().enumerate().filter_map(|(i, f)| Some((((HEADER + i) * word) as u32, Sym::Func(*b.adapters.get(&(*f, t.at))?), 0))).collect();
-            self.fill_global(t.at, Global { data, relocs, align_log2: word.trailing_zeros() as u8, writable: false, ..Global::default() });
+            out.push((t.at, Global { data, relocs, align_log2: word.trailing_zeros() as u8, writable: false, ..Global::default() }));
         }
-        b.built = b.count();
-        b.calls.clone()
+        out
     }
     fn targets(&self, f: FuncId) -> (usize, Vec<(GlobalId, FuncId)>) {
         let b = self.t.behind.lock().unwrap();

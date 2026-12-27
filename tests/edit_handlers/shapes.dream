@@ -1,0 +1,61 @@
+pub trait Draw {
+    fn width(self) -> u32
+    fn name(self) -> str { "plain" }
+}
+
+pub trait Grow {
+    fn grow(mut self, by: u32)
+    fn size(self) -> u32
+}
+
+pub struct Dot {}
+
+pub struct Line {
+    pub len: u32
+}
+
+pub struct Group {
+    pub title: String
+    pub parts: Vec<any Draw>
+}
+
+impl Draw for Dot {
+    fn width(self) -> u32 { 1 }
+}
+
+impl Draw for Line {
+    fn width(self) -> u32 { self.len }
+    fn name(self) -> str { "line" }
+}
+
+impl Draw for Group {
+    fn width(self) -> u32 {
+        var all = 0u32
+        for p in self.parts { all +%= p.width() }
+        all
+    }
+    fn name(self) -> str { self.title }
+}
+
+impl Grow for Line {
+    fn grow(mut self, by: u32) { self.len +%= by }
+    fn size(self) -> u32 { self.len }
+}
+
+pub fn group(title: str) -> Group
+    needs Alloc
+{
+    Group { title: title.to_string(), parts: [Dot {}, Line { len: 7 }] }
+}
+
+pub fn widest(of: [any Draw]) -> u32 {
+    var most = 0u32
+    for d in of { if d.width() > most { most = d.width() } }
+    most
+}
+
+pub fn growing(len: u32) -> any Grow
+    needs Alloc
+{
+    Line { len }
+}

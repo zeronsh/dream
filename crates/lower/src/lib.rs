@@ -374,22 +374,30 @@ const FUNCTIONS_PER_TASK: usize = 64;
 pub(crate) type Lowered = Vec<(FuncId, Box<Compiled>)>;
 
 pub(crate) fn run_queue(cx: &Cx) -> Lowered {
+    let mut all = run_pairs(cx);
+    all.extend(run_tables(cx));
+    all
+}
+fn run_pairs(cx: &Cx) -> Lowered {
     let mut all = run_all(cx);
     while cx.pair_up() {
         all.extend(run_all(cx));
     }
+    all
+}
+fn run_tables(cx: &Cx) -> Lowered {
     if cx.is_left() {
-        return all;
+        return vec![];
     }
     crossing::check_hidden(cx);
     let dispatched = cx.fill_tables();
-    if !dispatched.is_empty() {
-        dispatched.into_iter().for_each(|f| cx.queue.push(f));
-        all.extend(run_all(cx));
+    if dispatched.is_empty() {
+        return vec![];
     }
-    all
+    dispatched.into_iter().for_each(|f| cx.queue.push(f));
+    run_all(cx)
 }
-fn run_all(cx: &Cx) -> Lowered {
+pub(crate) fn run_all(cx: &Cx) -> Lowered {
     let done = counted(Work::of(Work::UNKNOWN, "functions"), &|f| cx.name_of(&cx.inst_of(FuncId(f)).key), |count| cx.queue.run(Default::default, |(out, cache): &mut (Lowered, fx::Cache), id| {
         if cx.is_left() {
             return;
@@ -435,13 +443,13 @@ fn run_from(cx: &mut Cx, key: InstKey) -> (FuncId, Lowered) {
 }
 
 fn run_to_the_end(cx: &mut Cx, root: FuncId) -> Lowered {
-    let mut bodies = run_queue(cx);
+    let mut bodies = run_pairs(cx);
     while !*cx.outgrown.get_mut() && !cx.omits.parked.get_mut().unwrap().is_empty() {
         let mut uses: Vec<&[Sym]> = vec![&[]; cx.inst_count()];
         bodies.iter().for_each(|(f, c)| uses[f.0 as usize] = &c.uses);
-        let (order, _) = order(root, uses.len(), &cx.t.globals.lock().unwrap().list, &cx.t.stack_needs.lock().unwrap(), |f, work| work.extend_from_slice(uses[f.0 as usize]));
+        let called = cx.reached_from(root, |f| uses[f.0 as usize]).0;
         let companions = &cx.shared.companions;
-        let reached: Vec<DefId> = order.iter().map(|f| cx.inst_of(*f).key.def).filter(|d| d.is_some() && companions.contains(d.0 as usize)).collect();
+        let reached: Vec<DefId> = called.iter().map(|f| cx.inst_of(FuncId(f as u32)).key.def).filter(|d| d.is_some() && companions.contains(d.0 as usize)).collect();
         let known = cx.omits.reached.len();
         cx.omits.reached.extend(reached);
         let is_last = cx.omits.reached.len() == known;
@@ -449,8 +457,15 @@ fn run_to_the_end(cx: &mut Cx, root: FuncId) -> Lowered {
             let stays = !is_last && cx.leaves_out(&cx.inst_of(f).key);
             if stays { cx.omits.parked.get_mut().unwrap().push(f) } else { cx.queue.push(f) }
         }
-        bodies.extend(run_queue(cx));
+        bodies.extend(run_pairs(cx));
     }
+    if !cx.is_left() && !cx.t.behind.get_mut().unwrap().is_empty() {
+        let mut uses: Vec<&[Sym]> = vec![&[]; cx.inst_count()];
+        bodies.iter().for_each(|(f, c)| uses[f.0 as usize] = &c.uses);
+        let (called, taken) = cx.reached_from(root, |f| uses[f.0 as usize]);
+        cx.t.behind.get_mut().unwrap().keep(|f| called.contains(f.0 as usize), |g| taken.contains(g.0 as usize));
+    }
+    bodies.extend(run_tables(cx));
     bodies
 }
 

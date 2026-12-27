@@ -1116,6 +1116,90 @@ fn builds_after_edits_that_only_far_code_feels_equal_clean_builds() {
     campaign("edits-far", 24, 20, &[MODES[0], MODES[1], MODES[2], EDITOR], edit_far, |_| start.clone());
 }
 
+const OF_HANDLERS: [(&str, &str, &str); 27] = [
+    ("shapes.dream", "    fn width(self) -> u32\n", "    fn width(self) -> u32\n    fn depth(self) -> u32 { self.width() +% 1 }\n"),
+    ("shapes.dream", "    for d in of { if d.width()", "    for d in of { if d.name().len < 9 && d.width()"),
+    ("shapes.dream", "pub struct Dot {}", "pub struct Dot { pub n: u64 = 2 }"),
+    ("shapes.dream", "    pub len: u32\n", "    pub len: u32\n    pub more: u64 = 4\n"),
+    ("shapes.dream", "    fn width(self) -> u32 { 1 }", "    fn width(self) -> u32 { 2 }"),
+    ("shapes.dream", "    fn width(self) -> u32 { 1 }", "    fn width(self) -> u32 { 1 }\n    fn name(self) -> str { \"dot\" }"),
+    ("shapes.dream", "pub fn growing(len: u32) -> any Grow", "impl Grow for Dot {\n    fn grow(mut self, by: u32) {}\n    fn size(self) -> u32 { 9 }\n}\n\npub fn growing(len: u32) -> any Grow"),
+    ("shapes.dream", "    Line { len }\n", "    if len > 3 { return Line { len: 1 } }\n    Line { len }\n"),
+    ("shapes.dream", "pub fn group(title: str) -> Group", "impl Draw for u32 {\n    fn width(self) -> u32 { self }\n}\n\npub fn group(title: str) -> Group"),
+    ("shapes.dream", "parts: [Dot {}, ", "parts: [5u32, Dot {}, "),
+    ("events.dream", "    pub kind: u32\n", "    pub kind: u32\n    pub at: u64 = 1\n"),
+    ("events.dream", "pub fn defaults(mut b: Bus, base: u32)", "pub fn defaults(mut b: Bus, base: u32, more: u32 = 3)"),
+    ("events.dream", "    b.on(move |e| e.kind *% base)\n", "    _ = base\n"),
+    ("events.dream", "    b.on(move |e| e.kind *% base)\n", "    b.on(move |e| e.kind *% base)\n    let twice = base *% 2\n    b.on(move |e| e.kind *% twice)\n"),
+    ("events.dream", "    b.then(move |n| n +% base)\n", "    b.then(move |n| n +% base)\n    b.then(move |n| n ^ base)\n"),
+    ("events.dream", "    pub fn send(self, e: Event) -> u32 {", "    pub fn count(self) -> usize { self.handlers.len }\n    pub fn send(self, e: Event) -> u32 {"),
+    ("events.dream", "        for a in self.after { sum = a(sum) }\n", "        _ = self.after.len\n"),
+    ("events.dream", "{ shape.width() }", "{ shape.width() +% shape.name().len as u32 }"),
+    ("events.dream", "pub fn wide(kind: u32, move shape: any Draw)", "pub fn wide(kind: u64, move shape: any Draw)"),
+    ("events.dream", "e.kind == kind", "e.kind as u64 == kind as u64"),
+    ("main.dream", "    b.on(wide(4, group(\"both\")))\n", "    _ = b.handlers.len\n"),
+    ("main.dream", "    b.on(wide(4, group(\"both\")))\n", "    b.on(wide(4, group(\"both\")))\n    b.on(wide(2, Dot {}))\n"),
+    ("main.dream", "fn register(mut b: Bus)\n", "fn unused(b: Bus) -> usize { b.handlers.len }\n\nfn register(mut b: Bus)\n"),
+    ("main.dream", "    n: Atomic<i64>\n}\n", "    n: Atomic<i64>\n}\n\nstruct Other {\n    n: Atomic<i64>\n}\n\nimpl Count for Other {\n    fn up(self) -> i64 { self.n.add(2) }\n}\n"),
+    ("main.dream", "Counter { n: Atomic.new(100) }", "Other { n: Atomic.new(100) }"),
+    ("main.dream", "trait Count {\n", "trait Count {\n    fn down(self) -> i64 { self.up() }\n"),
+    ("main.dream", "many[0].up() + ", "many[0].down() + "),
+];
+
+fn turned(text: &str, (from, to): (&str, &str)) -> String {
+    let is_there = text.contains(to) && (to.contains(from) || !text.contains(from));
+    if is_there { text.replacen(to, from, 1) } else { text.replacen(from, to, 1) }
+}
+fn edit_handlers(r: &mut Rng, sources: &mut Sources) {
+    if r.chance(20) {
+        return if r.chance(50) { edit_items(r, sources) } else { in_a_file(edit)(r, sources) };
+    }
+    let (file, from, to) = OF_HANDLERS[r.below(OF_HANDLERS.len())];
+    for text in sources.iter_mut().filter(|s| s.0 == file).map(|s| &mut s.1) {
+        *text = turned(text, (from, to));
+    }
+}
+
+#[test]
+fn builds_after_edits_of_handlers_equal_clean_builds() {
+    let start = modules_in("tests/edit_handlers");
+    for (file, from, _) in OF_HANDLERS {
+        assert!(start.iter().any(|s| s.0 == file && s.1.contains(from)), "{file}: {from}");
+    }
+    campaign("edits-handlers", 24, 20, &ITEM_MODES, edit_handlers, |_| start.clone());
+}
+
+#[test]
+fn a_change_of_a_handler_lowers_only_what_names_it() {
+    const MOST: usize = 30;
+    let start = modules_in("tests/edit_handlers");
+    let dir = fresh("handlers-one-by-one");
+    let lowered = |how: &str, sources: &Sources| {
+        save(&dir, sources);
+        let out = command(&COMPILER, &dir, &["build", how, "main.dream", "--time", "--cache=store", "-o", "program"]).output().unwrap();
+        wait_for_new_states(&dir);
+        let said = String::from_utf8(out.stderr).unwrap();
+        let line = said.lines().find(|l| l.starts_with("lower ")).map(|l| l.split_whitespace().skip(3).take(2).collect::<Vec<_>>().join(" "));
+        (out.status.success(), line)
+    };
+    for how in ["--debug", "--release"] {
+        let mut changed = 0;
+        for change in OF_HANDLERS {
+            lowered(how, &start);
+            let mut now = start.clone();
+            now.iter_mut().filter(|s| s.0 == change.0).for_each(|s| s.1 = turned(&s.1, (change.1, change.2)));
+            let (is_built, line) = lowered(how, &now);
+            if is_built {
+                changed += 1;
+                let functions = line.as_ref().and_then(|l| l.strip_suffix(" functions,")).and_then(|n| n.parse::<usize>().ok());
+                assert!(functions.is_some_and(|n| n <= MOST), "{how}, {:?}: {line:?}", change.2);
+            }
+        }
+        assert!(changed > 20, "{changed}");
+    }
+    remove(&dir);
+}
+
 fn edit_trust(r: &mut Rng, sources: &mut Sources) {
     const PARTS: [(&str, &str); 6] = [("    invariant ready(words, count) && inside(words, count)\n", ""), ("impl Pool {\n", "impl Copy for Block {}\nimpl Pool {\n"), ("pub struct Block", "@shared\npub struct Block"), ("at.store(first)", "at.add(count).store(first)"), ("class < 17", "class < 18"), ("ready(at, 2)", "ready(at, 1)")];
     let file = r.below(sources.len());
