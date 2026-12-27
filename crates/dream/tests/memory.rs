@@ -61,6 +61,26 @@ fn what_dies_inside_of_something_goes_back_at_the_end_of_a_turn() {
     }
 }
 
+#[test]
+fn an_error_that_is_caught_and_a_list_that_is_replaced_go_back() {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/dies_in_a_call.dream")).unwrap();
+    let main = "    needs Out, Alloc\n{\n    let turns";
+    let given = |alloc: &str| text.replace(main, &format!("    needs Out\n{{\n    provide Alloc = {alloc} {{}}\n    let turns"));
+    let texts = [("of_its_own", text.clone()), ("arena", format!("use std.alloc.Arena\n{}", given("Arena"))), ("heap", format!("use std.alloc.Heap\n{}", given("Heap")))];
+    let cases = ["caught", "dropped", "replaced", "replaced_in_a_loop", "half_made", "left_by_an_error", "of_an_open_type"];
+    par_for(cases.len() * texts.len() * 2, 1, |i| {
+        let (case, (alloc, text), mode) = (cases[i % cases.len()], &texts[i / cases.len() % texts.len()], ["--debug", "--release"][i / cases.len() / texts.len()]);
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("limited").join(format!("dies-{case}-{alloc}{mode}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (source, program) = (folder.join("main.dream"), folder.join("program"));
+        std::fs::write(&source, text.replace("sum +%= caught(i)", &format!("sum +%= {case}(i)"))).unwrap();
+        let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "--no-cache"]).arg(&source).arg("-o").arg(&program).output().unwrap();
+        assert!(built.status.success(), "{case} {alloc}: {}", String::from_utf8_lossy(&built.stderr));
+        let ran = ran_in(8 << 20, &program, &["500000"]);
+        assert!(ran.status.success() && ran.stdout != b"0\n", "{case} {alloc} {mode}: {} {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+    });
+}
+
 const KEPT_BESIDE: [&str; 10] = ["unnamed", "named", "replaced", "map_replaced", "grown", "called", "closure", "queue", "lines", "seen"];
 
 fn built_with(case: &str, folder: &str, args: &[&str]) -> PathBuf {

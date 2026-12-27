@@ -1,0 +1,45 @@
+trait Part {
+    type View
+    fn build(self) -> Self.View
+        needs Alloc
+}
+
+struct Held<P: Part> { part: P, view: P.View }
+
+fn held<P: Part>(move part: P) -> Held<P>
+    needs Alloc
+{
+    let view = part.build()
+    Held { move part, move view }
+}
+
+struct Plain { n: i32 }
+
+impl Part for Plain {
+    type View = i32
+    fn build(self) -> i32
+        needs Alloc
+    {
+        self.n
+    }
+}
+
+struct Named { name: str }
+
+impl Part for Named {
+    type View = String
+    fn build(self) -> String
+        needs Alloc
+    {
+        "the view of {self.name}"
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for i in 0..3 { Out.println("{held(Plain { n: i }).view}") }
+    Out.println(held(Named { name: "a part" }).view)
+}
+
+test "a" { expect held(Plain { n: 1 }).view == 1 }

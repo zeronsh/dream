@@ -1,0 +1,131 @@
+struct NoNumber {}
+
+enum Said { Of { text: String } }
+
+trait Part {
+    type View
+    fn build(self, n: u32) -> Self.View
+        needs Alloc
+    fn tries(self, n: u32) -> Self.View
+        needs Alloc
+        fails Said
+    fn weigh(v: Self.View) -> u64
+}
+
+struct Plain { n: u32 }
+
+impl Part for Plain {
+    type View = u32
+    fn build(self, n: u32) -> u32
+        needs Alloc
+    {
+        self.n +% n
+    }
+    fn tries(self, n: u32) -> u32
+        needs Alloc
+        fails Said
+    {
+        checked(n)?
+    }
+    fn weigh(v: u32) -> u64 { v as u64 }
+}
+
+fn checked(n: u32) -> u32
+    needs Alloc
+    fails Said
+{
+    if n % 7 != 0 {
+        fail Said.Of { text: "the text {n} that is longer than a small one, of an error" }
+    }
+    n
+}
+
+fn longer(n: u32) -> u64
+    needs Alloc
+    fails Said
+{
+    let b = checked(n)?
+    b as u64 +% 1
+}
+
+fn caught(n: u32) -> u64
+    needs Alloc
+{
+    match try longer(n) {
+        Ok(x) => x
+        Err(e) => match e { Of { text } => text.len as u64 }
+    }
+}
+
+fn dropped(n: u32) -> u64
+    needs Alloc
+{
+    longer(n) else { 1 }
+}
+
+fn replaced(n: u32) -> u64
+    needs Alloc
+{
+    var a: Vec<u32> = [n, n +% 1, n +% 2, n +% 3, n +% 4, n +% 5, n +% 6, n +% 7]
+    let k = a[1]
+    a = [n +% 7, n +% 6, n +% 5, n +% 4, n +% 3, n +% 2, n +% 1, n]
+    (a[0] +% k) as u64
+}
+
+fn replaced_in_a_loop(n: u32) -> u64
+    needs Alloc
+{
+    var a: Vec<u32> = []
+    for i in 0..4u32 { a = [n, i, n +% i, n -% i] }
+    a[0] as u64 +% 1
+}
+
+fn half_made(n: u32) -> u64
+    needs Alloc
+{
+    let a: Vec<u32> = [n, n +% 1, n +% 2, n +% 3, n +% 4, a_number(n) else { return 2 }]
+    a[5] as u64 +% 1
+}
+
+fn a_number(n: u32) -> u32? { if n % 7 == 0 { Some(n) } else { None } }
+
+fn left_by_an_error(n: u32) -> u64
+    needs Alloc
+{
+    numbered(n) else { 1 }
+}
+
+fn numbered(n: u32) -> u64
+    needs Alloc
+    fails NoNumber
+{
+    let a: Vec<u32> = [n, n +% 1, n +% 2, n +% 3, n +% 4, a_number(n) else { fail NoNumber {} }]
+    a[5] as u64 +% 1
+}
+
+fn rebuilt<P: Part>(p: P, n: u32) -> P.View
+    needs Alloc
+    fails Said
+{
+    var a: Vec<P.View> = [p.build(n), p.build(n +% 1), p.build(n +% 2), p.build(n +% 3)]
+    a = [p.build(n +% 7), p.tries(n)?, p.build(n +% 9), p.build(n +% 4)]
+    p.tries(n +% a.len as u32 +% 3)?
+}
+
+fn of_an_open_type(n: u32) -> u64
+    needs Alloc
+{
+    match try rebuilt(Plain { n: 3 }, n) {
+        Ok(x) => Plain.weigh(x)
+        Err(e) => match e { Of { text } => text.len as u64 }
+    }
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let turns = args[1].to_u32() else { 0 }
+    var sum = 0u64
+    for i in 0..turns { sum +%= caught(i) }
+    Out.println("{sum}")
+}

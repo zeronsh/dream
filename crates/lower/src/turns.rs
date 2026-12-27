@@ -156,6 +156,7 @@ impl Paths {
 #[derive(Default, PartialEq)]
 pub(crate) struct Habits {
     leaves: bool,
+    strays: bool,
     calls: Vec<DefId>,
 }
 impl<'a> Turns<'a> {
@@ -510,8 +511,9 @@ impl<'a> Cx<'a> {
         let (mut seen, mut work) = (vec![d], vec![d]);
         while let Some(d) = work.pop() {
             let h = self.habits(d);
-            if (h.leaves || !h.calls.is_empty()) && !(marks && self.is_so(Question::CleansUp(d))) {
-                if h.leaves {
+            let leaves = h.leaves || marks && h.strays;
+            if (leaves || !h.calls.is_empty()) && !(marks && self.is_so(Question::CleansUp(d))) {
+                if leaves {
                     return false;
                 }
                 for c in &h.calls {
@@ -900,6 +902,12 @@ impl<'a> Cx<'a> {
             ExprKind::Coerce(Coercion::Closure, _) => matches!(x.ty.kind(), TyKind::Fn(f) if f.kind == FnKind::Owned),
             _ => false,
         };
+        if let Some((_, t)) = caught(b, e)
+            && !kept.contains(e.0 as usize)
+            && self.owns(at.ty(t)) != Owns::Nothing
+        {
+            return found.leaves = true;
+        }
         if makes && !kept.contains(e.0 as usize) {
             found.leaves = match self.owns(at.ty(x.ty)) {
                 Owns::Nothing => false,
@@ -917,6 +925,7 @@ impl<'a> Cx<'a> {
                         && (info.released.contains(local.0 as usize) && !info.lasting.contains(local.0 as usize) || info.freed.contains(local.0 as usize))
                         && self.owns(at.ty(b.exprs[init].ty)) <= Owns::Buffers
                     {
+                        found.strays |= self.may_leave_a_part(b, init, at);
                         whole(b, init, kept);
                     }
                     if let StmtKind::Let { pat, init, .. } = s.kind
@@ -940,7 +949,10 @@ impl<'a> Cx<'a> {
                 }
             }
             ExprKind::Assign { place, value } => {
-                if matches!(b.exprs[place].kind, ExprKind::Local(l) if info.released.contains(l.0 as usize) && !info.lasting.contains(l.0 as usize) || info.freed.contains(l.0 as usize)) && self.owns(at.ty(b.exprs[value].ty)) <= Owns::Buffers {
+                if matches!(b.exprs[place].kind, ExprKind::Local(l) if info.released.contains(l.0 as usize) && !info.lasting.contains(l.0 as usize) || info.freed.contains(l.0 as usize)) && let owned = self.owns(at.ty(b.exprs[value].ty))
+                    && owned <= Owns::Buffers
+                {
+                    found.strays |= owned == Owns::Buffers;
                     whole(b, value, kept);
                 }
                 self.leaves_at(b, info, place, kept, at, found);
@@ -956,14 +968,24 @@ struct Course {
     made: bool,
     fails: bool,
     late: bool,
+    strays: bool,
 }
 impl Course {
     fn may_fail(&mut self) {
         self.fails = true;
         self.late |= self.made;
+        self.may_leave();
+    }
+    fn may_leave(&mut self) {
+        self.strays |= self.made;
     }
 }
 impl<'a> Cx<'a> {
+    fn may_leave_a_part(&self, b: &Body, e: ExprId, at: &mut dyn Instance) -> bool {
+        let mut course = Course::default();
+        self.follow(b, e, at, &mut course);
+        course.strays
+    }
     fn follow(&self, b: &Body, e: ExprId, at: &mut dyn Instance, c: &mut Course) {
         let mut inside = |of: ExprId, c: &mut Course| scan::children(b, of, &mut |x| self.follow(b, x, at, c));
         match b.exprs[e].kind {
@@ -982,8 +1004,17 @@ impl<'a> Cx<'a> {
                 c.late |= c.fails && c.made;
                 c.fails |= failed;
             }
+            ExprKind::PropagateOption(_) | ExprKind::Return(_) | ExprKind::Break { .. } | ExprKind::Continue { .. } => {
+                inside(e, c);
+                c.may_leave();
+            }
+            ExprKind::VecLit(l) if !b.expr_lists[l].is_empty() => {
+                c.made = true;
+                inside(e, c);
+            }
             _ => inside(e, c),
         }
+        c.made |= caught(b, e).is_some_and(|(_, t)| self.owns(at.ty(t)) != Owns::Nothing);
         c.made |= self.owns(at.ty(b.exprs[e].ty)) != Owns::Nothing && !matches!(b.exprs[e].kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..));
     }
 }
@@ -1003,6 +1034,14 @@ fn whole(b: &Body, e: ExprId, kept: &mut BitSet) {
         }
         ExprKind::Match { arms, .. } => b.arms[arms].iter().for_each(|a| whole(b, a.body, kept)),
         _ => {}
+    }
+}
+
+pub(crate) fn caught(b: &Body, e: ExprId) -> Option<(ExprId, Ty)> {
+    let (ExprKind::Catch { value, .. } | ExprKind::ElseFail { value, .. } | ExprKind::ToResult(value)) = b.exprs[e].kind else { return None };
+    match b.exprs[value].kind {
+        ExprKind::Call { fails, .. } => Some((value, fails)),
+        _ => None,
     }
 }
 
@@ -1302,7 +1341,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub(crate) fn leaves_garbage(&mut self, e: ExprId, marks: bool) -> bool {
         let (cx, b, info) = (self.cx, self.body(), self.frames[self.fr].info);
         let found = cx.leaves(b, info, e, false, self);
-        found.leaves || found.calls.iter().any(|d| !cx.is_so(Question::IsTidy(*d, marks)))
+        found.leaves || marks && found.strays || found.calls.iter().any(|d| !cx.is_so(Question::IsTidy(*d, marks)))
     }
 
     fn runs_quietly(&mut self, e: ExprId) -> Option<When> {

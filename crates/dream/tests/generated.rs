@@ -101,6 +101,12 @@ fn every_kind_of_value_does_in_generic_and_in_written_out_code_what_its_model_do
     model("kinds", 60);
 }
 
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn generic_functions_give_back_what_is_of_a_type_that_the_caller_chooses() {
+    model("open_parts", 60);
+}
+
 #[test]
 fn closures_that_take_and_fill_again_give_what_their_model_gives() {
     model("refilled", 8);

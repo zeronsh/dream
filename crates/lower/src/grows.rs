@@ -1,7 +1,7 @@
 use crate::cx::{Cx, OwnHeap, Returning};
 use crate::fx::Fx;
 use crate::notes::Question;
-use crate::turns::{Owns, bound_in, never_ends, within};
+use crate::turns::{Owns, bound_in, caught, never_ends, within};
 use dream_base::{Diag, Span};
 use dream_borrow::Leaving;
 use dream_thir::*;
@@ -19,6 +19,7 @@ pub(crate) struct Drops {
 enum Ends {
     Local(LocalId),
     Value(ExprId),
+    Error(ExprId),
 }
 
 pub fn is_growth(d: &Diag) -> bool {
@@ -78,6 +79,7 @@ impl Cx<'_> {
         if found.values.is_empty() && !nodes.iter().any(runs) {
             return found;
         }
+        found.values.extend(nodes.iter().filter_map(|e| caught(b, *e)).filter(|(_, t)| self.may_own(*t)).map(|(x, t)| (t, Ends::Error(x))));
         let info = self.info(d);
         let mut ends = |t: Ty, x: ExprId| {
             if self.may_own(t) {
@@ -136,6 +138,7 @@ impl Cx<'_> {
         homes.as_ref().as_ref().is_some_and(|homes| left.any(|v| match v.1 {
             Ends::Local(l) => homes.dies(l),
             Ends::Value(x) => homes.is_ours(x),
+            Ends::Error(x) => homes.fails_with_ours(x),
         }))
     }
     pub(crate) fn find_what_it_drops(&self, d: DefId) -> Drops {
