@@ -1598,6 +1598,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                             let of = if s.is_left(init, loose) && adopts { s.env_of_the_unnamed(init, l) } else { None };
                             let ours = of.is_some() || adopts && s.is_left_to_us(init, l, loose);
                             let p = if ours { s.settle(p, l) } else { p };
+                            if !ours && matches!(s.body().pats[pat].kind, PatKind::Wild) {
+                                s.tell_kept_from_outside(init, l.ty);
+                            }
                             s.bind(pat, p, l, adopts, &[]);
                             s.note_emptied(pat);
                             if mode == Mode::Mut {

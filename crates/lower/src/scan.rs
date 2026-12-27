@@ -8,6 +8,7 @@ use dream_thir::*;
 pub enum EnvSource {
     Local(Vec<(Ty, Ty)>),
     Need(u32),
+    Lent,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -27,6 +28,7 @@ pub struct Held {
 #[derive(Default, PartialEq, Eq, Debug)]
 pub struct Info {
     pub closure_env: Vec<Vec<(Ty, EnvSource)>>,
+    pub closure_alloc: Vec<Option<EnvSource>>,
     pub given_within: Vec<u32>,
     pub pinned: BitSet,
     pub kept: BitSet,
@@ -101,7 +103,7 @@ impl Size {
 
 impl Info {
     pub fn looks_like(&self, other: &Info) -> bool {
-        self.face == other.face && self.closure_env == other.closure_env
+        self.face == other.face && self.closure_env == other.closure_env && self.closure_alloc == other.closure_alloc
     }
     fn seen_from_outside(&self, b: &Body) -> Face {
         let param = |l: &LocalId| {
@@ -295,7 +297,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
     let facts = if b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. })) { bodies.facts(d) } else { &[] };
-    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], info: Info { closure_env: vec![vec![]; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
+    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], info: Info { closure_env: vec![vec![]; b.closures.len()], closure_alloc: vec![None; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
     s.settle(b);
     if b.value.0.is_some() {
         s.from_here(b.value.0, false);
@@ -643,6 +645,24 @@ impl Scan<'_> {
             TyKind::Adt(d, args) if self.shows_all_it_holds(d) => seen.contains(&t) || Self::enters(t, seen) && self.program.adts.get(&d).is_some_and(|a| !a.linear && a.variants.iter().flat_map(|v| &v.fields).all(|f| self.is_plain(f.ty.subst(args), seen))),
             _ => self.lends_nothing(t, false),
         }
+    }
+    fn alloc_for_what_it_gets(&self, c: ClosureId) -> Option<EnvSource> {
+        let b = self.b;
+        let c = &b.closures[c];
+        let may_own = |t: Ty| !dream_sema::resolve::is_copy(self.program, t);
+        let gives = |t: Ty| match t.erase_views().kind() {
+            TyKind::Closure(_, id, _) => b.closures.raw.get(id as usize).is_none_or(|c| [c.ret].iter().chain(&c.fails).any(|t| may_own(*t))),
+            TyKind::Fn(f) => [f.ret].iter().chain(f.fails).any(|t| may_own(*t)),
+            TyKind::Param(..) => crate::lent::called(self.generics, t).is_some_and(|t| matches!(t.kind(), TyKind::Fn(f) if [f.ret].iter().chain(f.fails).any(|t| may_own(*t)))),
+            _ => false,
+        };
+        let is_known = c.needs.iter().copied().chain(c.given.iter().map(|g| g.0)).any(|s| self.is_alloc(s));
+        let gets = !is_known && (c.kind != FnKind::Owned && c.params.iter().any(|q| q.mode == Mode::Move && may_own(b.locals[q.local].ty)) || c.captures.iter().any(|q| gives(b.locals[q.local].ty)));
+        gets.then(|| match self.needs.iter().position(|n| self.is_alloc(*n)) {
+            _ if self.provides.iter().any(|p| self.is_alloc(p.0)) => EnvSource::Local(self.provides.clone()),
+            Some(k) => EnvSource::Need(k as u32),
+            None => EnvSource::Lent,
+        })
     }
     fn is_alloc(&self, service: Ty) -> bool {
         matches!(service.kind(), TyKind::Service(d, _) if d == self.lang.alloc)
@@ -1375,6 +1395,7 @@ impl Scan<'_> {
                     })
                     .collect();
                 self.info.closure_env[c.0 as usize] = env;
+                self.info.closure_alloc[c.0 as usize] = self.alloc_for_what_it_gets(c);
                 self.info.given_within[c.0 as usize] = self.given;
                 let given = &b.closures[c].given;
                 let (depth, within) = (self.provides.len(), self.given);

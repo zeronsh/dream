@@ -1,0 +1,161 @@
+use std.alloc.Heap
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that is owned {n}"
+}
+
+fn length_of(f: fn() -> String) -> usize { f().len }
+
+fn asked(f: fn(usize) -> String, n: usize) -> usize { f(n).len }
+
+fn given(f: fn(move String) -> usize) -> usize
+    needs Alloc
+{
+    f(text(1)) + f(text(2))
+}
+
+fn handed_on(f: fn(move String) -> usize, move s: String) -> usize { f(move s) }
+
+struct Two { a: String, b: String }
+
+fn two(f: fn(move Two) -> usize) -> usize
+    needs Alloc
+{
+    f(Two { a: text(1), b: text(2) })
+}
+
+struct Maker { make: move fn() -> String }
+
+impl Maker {
+    fn length(self) -> usize { (self.make)().len }
+    fn length_by_name(self) -> usize {
+        let made = (self.make)()
+        made.len
+    }
+}
+
+fn length_of_what_is_made(m: Maker) -> usize { (m.make)().len }
+
+test "a closure that throws away what another one gives" {
+    provide Alloc = Heap {}
+    let c = |i: usize| text(i)
+    expect asked(
+        |i| {
+            let _ = c(i + 1)
+            c(i)
+        },
+        1
+    ) == 22
+}
+
+test "a closure that calls another one" {
+    provide Alloc = Heap {}
+    let f = || text(1)
+    let g = || f()
+    expect length_of(g) == 22
+    expect length_of(|| g()) == 22
+}
+
+test "a closure of an outer Heap" {
+    provide Alloc = Heap {}
+    let f = || text(1)
+    let g = || f()
+    let inside = {
+        provide Alloc = Heap {}
+        length_of(f) + length_of(|| f()) + length_of(g)
+    }
+    expect inside == 66
+}
+
+test "a text of an outer Heap" {
+    provide Alloc = Heap {}
+    let own = text(1)
+    let inside = {
+        provide Alloc = Heap {}
+        taken_once(move || own)
+    }
+    expect inside == 22
+}
+
+fn taken_once(f: once fn() -> String) -> usize {
+    let made = f()
+    made.len
+}
+
+test "a parameter that ends in the closure" {
+    provide Alloc = Heap {}
+    expect given(|_s| 1) == 2
+    expect given(|s| s.len) == 44
+    expect handed_on(|s| s.len, text(3)) == 22
+}
+
+test "a parameter that is taken apart" {
+    provide Alloc = Heap {}
+    let first = two(|t| {
+        let Two { a, .. } = move t
+        a.len
+    })
+    let second = two(|t| {
+        let b = move t.b
+        b.len
+    })
+    expect first + second == 44
+}
+
+test "a parameter that is kept" {
+    provide Alloc = Heap {}
+    var all: Vec<String> = []
+    expect given(|s| {
+        all.push(move s)
+        1
+    }) == 2
+    expect all.len == 2
+}
+
+test "a closure in a field that makes" {
+    provide Alloc = Heap {}
+    let m = Maker { make: move || text(1) }
+    expect m.length() + m.length_by_name() + length_of_what_is_made(m) + (m.make)().len == 88
+}
+
+test "texts below one that is looked at" {
+    provide Alloc = Heap {}
+    var p = (0..4).iter().map(|x| "<{x}>".to_string()).map(|t| t.len).peekable()
+    expect p.next()? == 3
+    expect p.next()? == 3
+}
+
+test "pairs that a comparison goes over" {
+    provide Alloc = Heap {}
+    expect (0..4)
+        .iter()
+        .map(|x| "<{x}>".to_string())
+        .enumerate()
+        .map(|(i, t)| i + t.len)
+        .max_by_key(|x| x)? == 6
+}
+
+test "texts that are summed on the way" {
+    provide Alloc = Heap {}
+    var p = (0..4)
+        .iter()
+        .map(|x| "<{x}>".to_string())
+        .scan(0usize, |mut a, t| {
+            a += t.len
+            Some(a)
+        })
+        .peekable()
+    expect p.next()? == 3
+}
+
+test "texts that become iterators" {
+    provide Alloc = Heap {}
+    var p = (0..4)
+        .iter()
+        .map(|x| "<{x}>".to_string())
+        .flat_map(|t| (0..t.len).iter().map(|y| y))
+        .peekable()
+    expect p.next()? == 0
+}
