@@ -213,3 +213,15 @@ fn what_is_read_behind_a_loop_is_not_fetched_for_that_in_each_turn() {
         assert_eq!(fetches(true), fetches(false), "{each_turn} {arm}");
     }
 }
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_block_that_stores_a_value_keeps_it_where_ways_out_of_a_loop_fetch_it() {
+    let cpu = dream_cpu::Cpu::named("x86-64-v3").unwrap();
+    for seed in [6165, 8772, 9691] {
+        let m = dream_interp::diff::Campaign::tangles(seed, 1).case(seed).module;
+        for withheld in [0, 2] {
+            assert!(common::compile_all(&m, cpu, withheld).iter().all(Option::is_some), "{seed}");
+        }
+    }
+}

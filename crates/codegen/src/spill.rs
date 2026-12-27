@@ -153,7 +153,8 @@ impl Plan {
         let passes = |b: MBlock| {
             let Some(&(_, x)) = self.entry[b.0 as usize].iter().find(|e| e.0 == v) else { return false };
             let is_read = || f.blocks[b].insts.clone().any(|i| f.insts[i as usize].range().any(|k| self.op_frag[k] == x));
-            self.exit[b.0 as usize].contains(&(v, x)) && !is_read() && !f.succs[f.blocks[b].succs].iter().any(|s| f.regs[s.args].contains(&v)) && self.is_in_memory(f, fl, live, v, b)
+            let is_stored_here = || self.stores.iter().any(|(w, at)| *w == v && matches!(at, StoreAt::BlockStart(at) if *at == b));
+            self.exit[b.0 as usize].contains(&(v, x)) && !is_read() && !is_stored_here() && !f.succs[f.blocks[b].succs].iter().any(|s| f.regs[s.args].contains(&v)) && self.is_in_memory(f, fl, live, v, b)
         };
         let mut idle: Vec<MBlock> = vec![];
         let mut next = vec![b];
