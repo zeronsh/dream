@@ -1539,7 +1539,7 @@ fn rounds(seed: u64, steps: usize, bytes: usize, path: str, before: usize) -> St
     needs Alloc
 {
     var said = "".to_string()
-    for k in 0..12u64 {
+    for k in 0..36u64 {
         var none = Seen { held: 0, resident: 0, emptied: 0 }
         world(seed + k % 3, steps, bytes, path, mut none)
         said.push_str("{(none.emptied -| before) / 1024} ")
@@ -1657,7 +1657,7 @@ fn growing(seed: u64, bytes: usize, before: usize) -> String
     let most = [40u64, 60, 300, 3000, 20000][r.below(5)]
     let rounds = max(4, min(3000, bytes / (most as usize * 40 * count)))
     var said = "".to_string()
-    for turn in 0..12 {
+    for turn in 0..36 {
         grown_by_many(seed + turn as u64 % 3, count, rounds, most)
         said.push_str("{(resident() -| before) / 1024} ")
     }
