@@ -1,0 +1,9 @@
+== debug ir operators_on_what_a_type_lends.sum
+lacks call
+== debug ir operators_on_what_a_type_lends.asked
+lacks call
+== release ir operators_on_what_a_type_lends.sum
+lacks call
+== release ir operators_on_what_a_type_lends.asked
+lacks call
+lacks load

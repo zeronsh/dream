@@ -1,0 +1,71 @@
+error[E0208]: this cannot be changed here
+  --> tests/fail/operators_that_only_read_what_a_type_lends.dream:29:5
+   |
+29 |     a[0] = 5
+   |     ^^^^
+   = only `set` changes it
+
+error[E0208]: this cannot be changed here
+  --> tests/fail/operators_that_only_read_what_a_type_lends.dream:30:5
+   |
+30 |     b[0] += 5
+   |     ^^^^
+   = operators only read what `Open` lends: `b.get_mut()` lends it to be changed
+
+error[E0208]: this cannot be changed here
+  --> tests/fail/operators_that_only_read_what_a_type_lends.dream:31:5
+   |
+31 |     c[0] = 5
+   |     ^^^^
+   = `Copied` lends what it holds to be read, not to be changed
+
+error[E0208]: this cannot be changed here
+  --> tests/fail/operators_that_only_read_what_a_type_lends.dream:32:5
+   |
+32 |     d[0] = 5
+   |     ^^^^
+   = operators only read what `Box` lends: `d.contents_mut()` lends it to be changed
+
+error[E0208]: this cannot be changed here
+  --> tests/fail/operators_that_only_read_what_a_type_lends.dream:36:14
+   |
+36 |     grow(mut a[0])
+   |              ^^^^
+   = only `set` changes it
+
+error[E0208]: this cannot be changed here
+  --> tests/fail/operators_that_only_read_what_a_type_lends.dream:37:16
+   |
+37 |     change(mut b[..])
+   |                ^^^^^
+   = operators only read what `Open` lends: `b.get_mut()` lends it to be changed
+
+error[E0208]: this cannot be changed here
+  --> tests/fail/operators_that_only_read_what_a_type_lends.dream:38:5
+   |
+38 |     d[..].sort()
+   |     ^^^^^
+   = operators only read what `Box` lends: `d.contents_mut()` lends it to be changed
+
+error[E0208]: this cannot be changed here
+  --> tests/fail/operators_that_only_read_what_a_type_lends.dream:39:22
+   |
+39 |     for mut x in mut a[..] { x += 1 }
+   |                      ^^^^^
+   = only `set` changes it
+
+error[E0208]: this cannot be changed here
+  --> tests/fail/operators_that_only_read_what_a_type_lends.dream:43:8
+   |
+43 |     if a[0] is Some(mut x) { x = 5 }
+   |        ^^^^
+   = only `set` changes it
+
+error[E0208]: this cannot be changed here
+  --> tests/fail/operators_that_only_read_what_a_type_lends.dream:44:11
+   |
+44 |     match a[1] {
+   |           ^^^^
+   = only `set` changes it
+
+10 errors; `dream explain E0208` tells more

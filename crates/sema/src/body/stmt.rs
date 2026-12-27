@@ -426,11 +426,15 @@ impl<'a> Fcx<'a> {
         let v = self.opened(v, mode);
         let t = self.shallow_ty(v);
         let by = self.scrutinee(v, mode);
+        let changes = mode == Mode::Read && self.is_lent_to_an_operator(v) && self.ast.arms[arms].iter().any(|a| self.binds_to_change(a.pat));
         let (arms, mut ty) = self.arms(arms, t, by, want, None, lends);
         if t == Ty::NEVER {
             ty = Ty::NEVER;
         }
         self.coverage.push(Coverage { kind: CoverKind::Arms(arms), span: self.span_of(v), ty: t });
+        if changes {
+            self.diags.push(self.stays_as_it_is(v));
+        }
         let steps = mode == Mode::Read && self.is_place(v) && self.body.arms[arms].iter().any(|a| self.body.steps(a.pat) || self.body.lends(a.pat));
         self.push(ExprKind::Match { scrut: v, mode: if steps { Mode::Mut } else { mode }, arms }, ty, span)
     }

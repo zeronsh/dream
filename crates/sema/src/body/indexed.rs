@@ -101,6 +101,7 @@ impl Fcx<'_> {
             }
             TyKind::Opaque(..) => d.note("an iterator has no positions: collect it first, `let all: Vec<_> = ...collect()`, or take one with `.nth(i)`"),
             TyKind::Tuple(_) => d.note("the parts of a tuple are `.0`, `.1` and so on"),
+            TyKind::Adt(..) if let Some(inside) = self.lent_at_last(t) => d.note(format!("neither can the {} that it lends", self.quoted(inside))),
             TyKind::Adt(..) => d.note(format!("`impl Index<usize> for {}` says what `[..]` gives", self.show(t))),
             _ => d,
         };

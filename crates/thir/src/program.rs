@@ -286,6 +286,17 @@ pub struct Lends {
     pub changes: Symbol,
     pub advice: Symbol,
 }
+impl Lends {
+    pub fn why_only_read(&self, by: Symbol, value: &str) -> String {
+        if self.advice != sym::EMPTY {
+            self.advice.to_string()
+        } else if self.changes != sym::EMPTY {
+            format!("operators only read what `{by}` lends: `{value}.{}()` lends it to be changed", self.changes)
+        } else {
+            format!("`{by}` lends what it holds to be read, not to be changed")
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CKind {
     Struct,

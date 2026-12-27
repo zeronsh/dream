@@ -1,0 +1,26 @@
+@lends(get)
+struct Watched<T: Owned> { value: T }
+
+impl<T: Owned> Watched<T> { fn get(self) -> view T { self.value } }
+
+@noinline
+fn sum(xs: Watched<Vec<u32>>, least: Watched<u32>) -> u64 {
+    var sum = 0u64
+    for i in 0..xs.len {
+        if xs[i] > least { sum += xs[i] as u64 }
+    }
+    sum
+}
+
+@noinline
+fn asked(on: Watched<bool>, n: Watched<u32>) -> u32 { if !on || n == 3 { 1 } else if on { 2 } else { 3 } }
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    var list: Vec<u32> = []
+    for i in 0..args.len * 10 { list.push(i as u32) }
+    let xs = Watched { value: move list }
+    let n = Watched { value: args.len as u32 }
+    Out.println("{sum(xs, n)} {asked(Watched { value: args.len > 1 }, n)}")
+}

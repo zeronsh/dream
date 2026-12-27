@@ -1,0 +1,48 @@
+@lends(get)
+struct Watched<T: Owned> { value: T }
+
+impl<T: Owned> Watched<T> { fn get(self) -> view T { self.value } }
+
+struct Plain { x: u32 }
+
+@lends(place)
+@derive(Eq)
+struct Named { name: u8, at: u32 }
+
+impl Named { fn place(self) -> u32 { self.at } }
+
+fn take(b: bool) -> bool { b }
+
+fn a_pattern_means_the_wrapper(n: Watched<u32>, yes: Watched<bool>) {
+    match n {
+        4 => {}
+        _ => {}
+    }
+    if yes is true {}
+}
+
+fn others_take_it_out(mut n: Watched<u32>, yes: Watched<bool>) -> u32 {
+    n += 1
+    n = 3
+    let more = n + 1
+    let less = -n
+    let turned = ~n
+    take(yes)
+    n
+}
+
+fn no_condition(n: Watched<u32>, p: Watched<Plain>) {
+    if n {}
+    if !n {}
+    if p {}
+    if p[0] {}
+}
+
+fn not_comparable(n: Watched<u32>, p: Watched<Plain>, a: Named) {
+    if n > "x" {}
+    if p == p {}
+    if a == 3 {}
+    if a > 3 {}
+}
+
+fn main() {}

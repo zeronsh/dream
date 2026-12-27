@@ -1,0 +1,115 @@
+error[E0200]: expected `Watched<u32>`, found an integer
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:18:9
+   |
+18 |         4 => {}
+   |         ^
+   = a pattern means the `Watched` itself: match on what its `get()` gives
+
+error[E0200]: expected `Watched<bool>`, found `bool`
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:21:15
+   |
+21 |     if yes is true {}
+   |               ^^^^
+   = a pattern means the `Watched` itself: match on what its `get()` gives
+
+error[E0207]: `+` cannot be applied to `Watched<u32>` and an integer
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:25:5
+   |
+25 |     n += 1
+   |     ^^^^^^
+   = `Watched` lends what it holds to be read, not to be changed
+
+error[E0200]: expected `Watched<u32>`, found an integer
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:26:9
+   |
+26 |     n = 3
+   |         ^
+
+error[E0207]: `+` cannot be applied to `Watched<u32>` and an integer
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:27:16
+   |
+27 |     let more = n + 1
+   |                ^^^^^
+   = comparisons, `!`, `[..]` and conditions read what `Watched` lends, anything else takes it out first: `n.get()`
+
+error[E0207]: `-` cannot be applied to `Watched<u32>`
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:28:16
+   |
+28 |     let less = -n
+   |                ^^
+   = comparisons, `!`, `[..]` and conditions read what `Watched` lends, anything else takes it out first: `n.get()`
+
+error[E0207]: `~` needs an integer, found `Watched<u32>`
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:29:18
+   |
+29 |     let turned = ~n
+   |                  ^^
+   = comparisons, `!`, `[..]` and conditions read what `Watched` lends, anything else takes it out first: `n.get()`
+
+error[E0200]: expected `bool`, found `Watched<bool>`
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:30:10
+   |
+30 |     take(yes)
+   |          ^^^
+   = `Watched` lends it, and `yes.get()` takes it out
+   = try: take(yes.get())
+
+error[E0200]: expected `u32`, found `Watched<u32>`
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:31:5
+   |
+31 |     n
+   |     ^
+   = `Watched` lends it, and `n.get()` takes it out
+   = try: n.get()
+
+error[E0200]: expected `bool`, found `Watched<u32>`
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:35:8
+   |
+35 |     if n {}
+   |        ^
+   = only `bool` is true or false: write the test, for example `n != 0`
+
+error[E0207]: `!` needs a `bool`, found `Watched<u32>`
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:36:8
+   |
+36 |     if !n {}
+   |        ^^
+   = write the test, for example `!(n != 0)`
+
+error[E0200]: expected `bool`, found `Watched<Plain>`
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:37:8
+   |
+37 |     if p {}
+   |        ^
+
+error[E0207]: `Watched<Plain>` cannot be indexed
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:38:8
+   |
+38 |     if p[0] {}
+   |        ^^^^
+   = neither can the `Plain` that it lends
+
+error[E0207]: cannot compare `u32` with `str`
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:42:8
+   |
+42 |     if n > "x" {}
+   |        ^^^^^^^
+
+error[E0240]: `Plain` cannot be compared with `==`: it does not implement `Eq`
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:43:8
+   |
+43 |     if p == p {}
+   |        ^^^^^^
+   = add `@derive(Eq)` to `Plain`
+   = try:
+         @derive(Eq)
+         struct Plain { x: u32 }
+
+error[E0207]: cannot compare `Named` with an integer
+  --> tests/fail/operators_that_read_no_more_than_what_a_type_lends.dream:44:8
+   |
+44 |     if a == 3 {}
+   |        ^^^^^^
+   = `Named` has an `Eq` of its own, which compares it as a whole: `a.place()` is what it lends
+
+16 errors; `dream explain E0200` tells more

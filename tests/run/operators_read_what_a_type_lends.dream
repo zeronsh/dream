@@ -1,0 +1,104 @@
+@lends(get)
+struct Watched<T: Owned> { value: T }
+
+impl<T: Owned> Watched<T> { fn get(self) -> view T { self.value } }
+
+@lends(get)
+struct Copied<T: Copy> { value: T }
+
+impl<T: Copy> Copied<T> { fn get(self) -> T { self.value } }
+
+@derive(Eq, Ord)
+struct Point { x: i32, y: i32 }
+
+@lends(at)
+struct Named { name: u8, place: Point }
+
+impl Named { fn at(self) -> view Point { self.place } }
+
+impl Eq for Named {
+    fn eq(self, other: Named) -> bool { self.name == other.name }
+}
+
+@lends(cells)
+struct Grid { all: Vec<u32>, wide: usize }
+
+impl Grid { fn cells(self) -> view Vec<u32> { self.all } }
+
+impl Index<(usize, usize)> for Grid {
+    type Item = u32
+    fn index(self, at: (usize, usize)) -> view u32 { self.all[at.0 * self.wide + at.1] }
+}
+
+@lends(row)
+struct Page { grid: Grid }
+
+impl Page { fn row(self) -> view Grid { self.grid } }
+
+fn most<T: Ord + Copy + Owned>(all: Watched<Vec<T>>, first: Watched<T>) -> T {
+    var best = first.get()
+    for i in 0..all.len {
+        if all[i] > best { best = all[i] }
+    }
+    if first < best { best } else { first.get() }
+}
+
+fn same<T: Eq + Owned>(a: Watched<T>, b: Watched<T>) -> bool { a == b && !(a != b) }
+
+fn half(n: Watched<u32>) -> u32
+    requires n > 1
+    ensures result < n.get()
+{
+    n.get() / 2
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let n = Watched { value: 4u32 }
+    let yes = Watched { value: true }
+    let all = Watched { value: [4u32, 5] }
+    Out.println("{n.count_ones()}")
+    if n > 3 { Out.println("more") }
+    if yes { Out.println("yes") }
+    Out.println("{all[1]}")
+
+    let no = Copied { value: false }
+    let m = Copied { value: 4u32 }
+    Out.println("{n == 4} {4 == n} {n == m} {m <= n} {5 < n} {n != 5} {3 >= m}")
+    Out.println("{!yes} {!no} {yes && no} {no || yes} {yes || no}")
+    var left = Copied { value: 3u8 }
+    var going = Copied { value: true }
+    while going {
+        left = Copied { value: left.get() - 1 }
+        going = Copied { value: left > 0 }
+        Out.print("{left.get()} ")
+    }
+    Out.println("")
+    let kind = match n.get() {
+        1 => "one",
+        k if yes && k == n => "same",
+        _ => "other",
+    }
+    Out.println(kind)
+
+    let text = Watched { value: "abc".to_string() }
+    let other = "abd".to_string()
+    Out.println("{text == "abc"} {"abc" == text} {text < other} {other > text} {text == text} {text[1]} {text[1..]}")
+    let list = Watched { value: [3u32, 9, 4].to_vec() }
+    Out.println("{list == [3, 9, 4]} {[3u32, 9] == list} {list[..2] == [3, 9]} {list[2]} {most(list, n)} {same(list, list)}")
+    let twice = Watched { value: Watched { value: 7i64 } }
+    Out.println("{twice > 6} {twice == Watched { value: 7i64 }} {twice == twice}")
+
+    let a = Named { name: 7, place: Point { x: 1, y: 2 } }
+    let b = Named { name: 7, place: Point { x: 1, y: 3 } }
+    Out.println("{a == b} {a < b} {b < a} {a > Point { x: 0, y: 9 }}")
+    let page = Page { grid: Grid { all: [1u32, 2, 3, 4].to_vec(), wide: 2 } }
+    Out.println("{page[(1, 0)]} {page.grid[(0, 1)]} {page.all[3]}")
+
+    let boxed = Box.new([1u32, 2])
+    let sure = Box.new(true)
+    let deep = Box.new(Watched { value: Box.new(8u32) })
+    Out.println("{boxed[1]} {boxed[1..] == [2]} {!sure} {deep == 8} {deep > boxed[0]}")
+    Out.println("{half(n)}")
+}

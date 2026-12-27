@@ -20,6 +20,7 @@ mod pat;
 mod path;
 mod places;
 mod pure;
+mod reads;
 mod select;
 mod stays;
 mod stmt;
@@ -176,6 +177,7 @@ pub struct Fcx<'a> {
     kept: Vec<(ClosureId, ExprId)>,
     by_index: Vec<(ExprId, Ty)>,
     by_lending: Vec<ExprId>,
+    lent_to_operators: Vec<ExprId>,
     lends: bool,
     views_in_arms: Vec<ExprId>,
     handlers: Vec<DefId>,
@@ -313,6 +315,7 @@ fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, sel
         kept: vec![],
         by_index: vec![],
         by_lending: vec![],
+        lent_to_operators: vec![],
         lends: false,
         views_in_arms: vec![],
         s,
@@ -752,21 +755,18 @@ impl<'a> Fcx<'a> {
                 d = d.note(format!("{}: types of two packages are two types, also where the packages have the same name", shown.join(", ")));
             }
         }
+        let inside = self.lent_at_last(g).unwrap_or(g);
+        if inside != g && inside == w && self.is_copy(w) && self.lends(inside).is_none() {
+            let d = self.told_to_take(d, span, g);
+            self.diags.push(d);
+            return;
+        }
         let lang = &self.cx.lang;
         match (w.kind(), g.kind()) {
             (TyKind::Fn(a), TyKind::Fn(b)) if !Origin::asks_no_more(b.from, a.from) => d = d.note("whoever calls it by the type that is wanted here may give any text: write `from ()` there too"),
             (TyKind::Bool, _) => {
                 let src = self.cx.sm.text(span);
-                let short = if src.len() < 30 && !src.contains('\n') { src } else { "value" };
-                let test = match g.kind() {
-                    TyKind::Str => format!("{short} != \"\""),
-                    TyKind::Slice(_) | TyKind::Array(..) => format!("{short}.len > 0"),
-                    TyKind::Adt(o, _) if o == lang.option => format!("{short} is Some(x)"),
-                    TyKind::Adt(o, _) if o == lang.vec || o == lang.string => format!("{short}.len > 0"),
-                    _ if g.is_numeric() || self.s.infer.kind(g).is_some() => format!("{short} != 0"),
-                    _ => String::new(),
-                };
-                if !test.is_empty() {
+                if let Some(test) = self.test_of(src, inside) {
                     d = d.note(format!("only `bool` is true or false: write the test, for example `{test}`"));
                 }
             }
@@ -1118,11 +1118,14 @@ impl<'a> Fcx<'a> {
             let v = self.in_ghost(|f| f.expr_to(e, t));
             return self.as_ghost(v);
         }
-        let r = match self.ast.exprs[e] {
+        let r = self.meant_as(e, ty);
+        self.coerce(r, ty)
+    }
+    fn meant_as(&mut self, e: ast::ExprId, ty: Ty) -> ExprId {
+        match self.ast.exprs[e] {
             ast::Expr { kind: ast::ExprKind::Block { stmts, tail }, span } if tail.is_some() && ty != NO => self.block(e, stmts, tail, ty, true, span),
             _ => self.expr(e, ty),
-        };
-        self.coerce(r, ty)
+        }
     }
 
     pub fn arm_to(&mut self, e: ast::ExprId, ty: Ty) -> ExprId {

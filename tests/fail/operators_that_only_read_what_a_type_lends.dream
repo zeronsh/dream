@@ -1,0 +1,48 @@
+@lends(get, "only `set` changes it")
+struct Watched<T: Owned> { value: T }
+
+impl<T: Owned> Watched<T> { fn get(self) -> view T { self.value } }
+
+@lends(get, get_mut)
+struct Open<T: Owned> { value: T }
+
+impl<T: Owned> Open<T> {
+    fn get(self) -> view T { self.value }
+    fn get_mut(mut self) -> mut T { self.value }
+}
+
+@lends(get)
+struct Copied<T: Copy> { value: T }
+
+impl<T: Copy> Copied<T> { fn get(self) -> T { self.value } }
+
+fn grow(mut n: u32) { n += 1 }
+
+fn change(mut xs: [u32]) { xs[0] = 1 }
+
+fn set(
+    mut a: Watched<[u32; 2]>,
+    mut b: Open<[u32; 2]>,
+    mut c: Copied<[u32; 2]>,
+    mut d: Box<[u32; 2]>
+) {
+    a[0] = 5
+    b[0] += 5
+    c[0] = 5
+    d[0] = 5
+}
+
+fn lent_on(mut a: Watched<[u32; 2]>, mut b: Open<Vec<u32>>, mut d: Box<[u32; 2]>) {
+    grow(mut a[0])
+    change(mut b[..])
+    d[..].sort()
+    for mut x in mut a[..] { x += 1 }
+}
+
+fn by_pattern(mut a: Watched<[Option<u32>; 2]>) {
+    if a[0] is Some(mut x) { x = 5 }
+    match a[1] {
+        Some(mut x) => { x = 5 }
+        None => {}
+    }
+}

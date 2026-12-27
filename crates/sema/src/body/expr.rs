@@ -416,6 +416,9 @@ impl<'a> Fcx<'a> {
             E::Is(x, p) => {
                 let moved = self.is_handed_over(x);
                 let mut v = if moved { self.expr(x, NO) } else { self.matched(x) };
+                if !moved && self.is_lent_to_an_operator(v) && self.binds_to_change(p) {
+                    self.diags.push(self.stays_as_it_is(v));
+                }
                 let changes = !moved && self.binds_to_change(p) && (self.is_place(v) || self.lies_in_a_given_place(v));
                 let mode = if moved {
                     Mode::Move
@@ -448,7 +451,7 @@ impl<'a> Fcx<'a> {
                 let op = if op == ast::BinOp::And { LogicOp::And } else { LogicOp::Implies };
                 self.push(ExprKind::Logic(op, a, b), Ty::BOOL, span)
             }
-            _ => self.expr_to(e, Ty::BOOL),
+            _ => self.asked(e),
         }
     }
 
@@ -467,6 +470,7 @@ impl<'a> Fcx<'a> {
         }
         let hint = if op == ast::UnOp::Not { Ty::BOOL } else { want };
         let v = self.expr(x, hint);
+        let v = if op == ast::UnOp::Not { self.lent_as_bool(v) } else { v };
         let mut t = self.shallow_ty(v);
         if matches!(t.kind(), TyKind::Infer(_)) {
             self.settle();
@@ -498,14 +502,22 @@ impl<'a> Fcx<'a> {
                 {
                     return r;
                 }
-                self.diags.push(Diag::error("E0207", span, format!("`-` cannot be applied to {}", self.quoted(t))));
+                let d = Diag::error("E0207", span, format!("`-` cannot be applied to {}", self.quoted(t)));
+                let d = self.told_what_is_lent(d, v);
+                self.diags.push(d);
                 return self.error(span);
             }
             ast::UnOp::Not if t == Ty::BOOL || matches!(k, Some(Kind::Any)) && self.s.infer.unify(t, Ty::BOOL) => (UnOp::Not, Overflow::Wrap),
             ast::UnOp::BitNot if integer => (UnOp::BitNot, Overflow::Wrap),
             ast::UnOp::Not => {
                 let d = Diag::error("E0207", span, format!("`!` needs a `bool`, found {}", self.quoted(t)));
-                self.diags.push(if integer { d.note("use `~` to invert bits") } else { d });
+                let inside = self.lent_at_last(t).unwrap_or(t);
+                let d = match self.test_of(self.cx.sm.text(self.span_of(v)), inside) {
+                    _ if integer => d.note("use `~` to invert bits"),
+                    Some(test) if inside != t => d.note(format!("write the test, for example `!({test})`")),
+                    _ => d,
+                };
+                self.diags.push(d);
                 return self.error(span);
             }
             ast::UnOp::BitNot => {
@@ -518,7 +530,8 @@ impl<'a> Fcx<'a> {
                 {
                     return r;
                 }
-                self.diags.push(self.inverted(t, span));
+                let d = self.told_what_is_lent(self.inverted(t, span), v);
+                self.diags.push(d);
                 return self.error(span);
             }
         };
@@ -554,7 +567,7 @@ impl<'a> Fcx<'a> {
         if op.is_logic() {
             let mark = self.undo.len();
             let (a, b) = if op == B::Or {
-                let a = self.expr_to(l, Ty::BOOL);
+                let a = self.asked(l);
                 (a, self.cond(r))
             } else {
                 let a = self.cond(l);
@@ -570,7 +583,7 @@ impl<'a> Fcx<'a> {
         }
         let hint = if op.is_compare() || want == NO { NO } else { self.hint_of_operand(l, want) };
         let a = self.expr(l, hint);
-        let a = self.opened(a, Mode::Read);
+        let a = self.compared(op, a);
         let mut ta = self.see_through(self.shallow_ty(a));
         if self.s.infer.kind(ta) == Some(Kind::Any) {
             self.settle();
@@ -579,11 +592,14 @@ impl<'a> Fcx<'a> {
         if op.is_compare() {
             if let Some(view) = self.as_view(a, ta) {
                 let tv = self.body.exprs[view].ty;
-                let b = self.expr_as(r, tv);
+                let b = self.expr(r, tv);
+                let b = self.compared(op, b);
+                let b = self.read_as(b, tv);
                 return self.operator(op, view, b, span);
             }
             let hint = if matches!(ta.kind(), TyKind::Infer(_)) { NO } else { ta };
             let b = self.expr(r, hint);
+            let b = self.compared(op, b);
             let tb = self.shallow_ty(b);
             if matches!(ta.kind(), TyKind::Slice(_) | TyKind::Str)
                 && let Some(b) = self.as_view(b, tb)
@@ -620,7 +636,7 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn operator(&mut self, op: ast::BinOp, a: ExprId, b: ExprId, span: Span) -> ExprId {
-        let (a, b) = (self.opened(a, Mode::Read), self.opened(b, Mode::Read));
+        let (a, b) = (self.compared(op, a), self.compared(op, b));
         let (ta, tb) = (self.see_through(self.shallow_ty(a)), self.see_through(self.shallow_ty(b)));
         if ta == Ty::NEVER || tb == Ty::NEVER {
             let stmts = self.body.stmts.extend([Stmt { kind: StmtKind::Expr(a), span: self.body.exprs[a].span }, Stmt { kind: StmtKind::Expr(b), span: self.body.exprs[b].span }]);
@@ -740,6 +756,7 @@ impl<'a> Fcx<'a> {
         let s = op.as_str();
         let compound = !op.is_compare() && self.cx.sm.text(Span::new(at.hi, bt.lo.max(at.hi))).contains('=');
         let text = |t: Ty| t == Ty::STR || matches!(t.kind(), TyKind::Adt(d, _) if d == self.cx.lang.string);
+        let lender = [left, right].into_iter().find(|e| self.lends(self.shallow_ty(*e)).is_some());
         let d = if a.is_numeric() && b.is_numeric() && a != b {
             let d = Diag::error("E0207", span, format!("`{s}` needs operands of the same type, found {} and {}", self.quoted(a), self.quoted(b))).note("convert one side explicitly with `as`");
             match (wider(a), wider(b)) {
@@ -757,6 +774,7 @@ impl<'a> Fcx<'a> {
                 (Ty::CHAR, Ty::STR) if self.one_char(bt) => d.note("single quotes are for one character").replace(bt, self.requoted(bt, "'")),
                 (Ty::U8, Ty::STR) if self.one_char(bt) => d.note("a byte is written `b'x'`").replace(bt, self.requoted(bt, "b'")),
                 (Ty::U8, Ty::CHAR) => d.note("convert the byte with `as char`"),
+                _ if let Some(e) = lender => self.told_who_compares(d, op, e),
                 _ if self.is_lang(a, self.cx.lang.option) => d.note("compare with `Some(..)`, or get the value with `else { .. }`"),
                 _ => d,
             }
@@ -777,6 +795,8 @@ impl<'a> Fcx<'a> {
                     let between = Span::new(at.hi, bt.lo.max(at.hi));
                     if s.ends_with('%') { d.replace(between, self.cx.sm.text(between).replacen(s, plain, 1)) } else { d }
                 }
+                _ if compound && let Some(why) = self.why_only_read(left) => d.note(why),
+                _ if let Some(e) = lender => self.told_what_is_lent(d, e),
                 _ => d,
             }
         };
@@ -1121,6 +1141,10 @@ impl<'a> Fcx<'a> {
         if let TyKind::MutRef(x) = t.kind() {
             base = self.push(ExprKind::Coerce(Coercion::Through, base), x, self.span_of(base));
             t = self.s.infer.shallow(x);
+        }
+        if let Some(lent) = self.lent_to_index(base) {
+            base = lent;
+            t = self.shallow_ty(base);
         }
         let shared = if let TyKind::Array(..) = t.kind() { self.read_from(base) } else { None };
         if let TyKind::Array(..) = t.kind() {

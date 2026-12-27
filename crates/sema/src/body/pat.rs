@@ -38,12 +38,15 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn pattern(&mut self, p: ast::PatId, ty: Ty, by: By) -> PatId {
-        if self.bound_from.is_some() {
-            return self.pattern_part(p, ty, by);
-        }
-        self.bound_from = Some(self.undo.len());
+        let (known, is_part) = (self.diags.len(), self.bound_from.is_some());
+        self.bound_from.get_or_insert(self.undo.len());
         let id = self.pattern_part(p, ty, by);
-        self.bound_from = None;
+        if !is_part {
+            self.bound_from = None;
+        }
+        if self.diags.len() > known {
+            self.told_what_a_pattern_means(known, self.ast.pats[p].span, ty);
+        }
         id
     }
     pub fn once(&mut self, name: ast::Ident, from: usize) {

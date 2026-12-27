@@ -12,7 +12,7 @@ impl Fcx<'_> {
                 _ => {}
             }
         }
-        changed.retain(|e| self.is_made(*e));
+        changed.retain(|e| self.is_made(*e) && !self.is_lent_to_an_operator(*e));
         if changed.is_empty() {
             return;
         }
@@ -28,7 +28,7 @@ impl Fcx<'_> {
             let Some(call) = self.viewed_by(place, &named) else { continue };
             let span = self.body.exprs[place].span;
             let error = |text: &str| Diag::error("E0208", span, text);
-            let d = match self.advice_on(call) {
+            let d = match self.advice_on(call, Mode::Mut) {
                 Some(said) => error("this cannot be changed here").note(said),
                 None => {
                     let what = self.cx.sm.text(self.body.exprs[call].span);

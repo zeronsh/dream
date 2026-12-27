@@ -534,7 +534,7 @@ impl<'a> Fcx<'a> {
                 while let ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Coerce(_, b) = self.body.exprs[root].kind {
                     root = b;
                 }
-                let advice = self.advice_on(root).unwrap_or("`.clone()` it to get a value of your own".into());
+                let advice = self.advice_on(root, p.mode).unwrap_or("`.clone()` it to get a value of your own".into());
                 self.diags.push(Diag::error("E0205", span, format!("this method {what}, but the value is only a view of one owned elsewhere")).note(advice));
                 self.error(span)
             }

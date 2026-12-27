@@ -194,7 +194,7 @@ impl<'a> Fcx<'a> {
         let lent = sig.ret.subst(&target.inst);
         Some((target, self.s.infer.shallow(self.see_through(lent))))
     }
-    fn lending(&mut self, t: Ty) -> Option<(Target, Vec<Ty>)> {
+    pub fn lending(&mut self, t: Ty) -> Option<(Target, Vec<Ty>)> {
         const MOST_IN_A_ROW: usize = 16;
         let (target, mut last) = self.lent(t)?;
         let mut all = vec![last];
@@ -208,13 +208,16 @@ impl<'a> Fcx<'a> {
         Some((target, all))
     }
     pub fn lent_by(&mut self, e: ExprId, t: Ty, span: Span) -> Option<ExprId> {
-        let (target, _) = self.lending(t)?;
-        let at = self.span_of(e);
-        let call = self.call(target, Some(e), List::EMPTY, List::EMPTY, NO, at, span);
+        let call = self.lent_to_read(e, t, span)?;
         if self.lends(t).is_some_and(|l| l.changes != sym::EMPTY) {
             self.by_lending.push(call);
         }
         Some(call)
+    }
+    pub fn lent_to_read(&mut self, e: ExprId, t: Ty, span: Span) -> Option<ExprId> {
+        let (target, _) = self.lending(t)?;
+        let at = self.span_of(e);
+        Some(self.call(target, Some(e), List::EMPTY, List::EMPTY, NO, at, span))
     }
     pub fn lending_to_change(&mut self, x: Expr) -> Option<ExprId> {
         let ExprKind::Call { args, .. } = x.kind else { unreachable!() };
@@ -243,7 +246,7 @@ impl<'a> Fcx<'a> {
         self.shows_texts |= c == Coercion::StringToStr;
         Some(self.push(ExprKind::Coerce(c, e), to, span))
     }
-    fn view_of(&self, t: Ty) -> Option<(Coercion, Ty)> {
+    pub fn view_of(&self, t: Ty) -> Option<(Coercion, Ty)> {
         Some(match t.kind() {
             TyKind::Array(x, _) => (Coercion::ArrayToSlice, Ty::slice(x)),
             TyKind::Adt(d, args) if d == self.cx.lang.vec && d.is_some() => (Coercion::VecToSlice, Ty::slice(args[0])),

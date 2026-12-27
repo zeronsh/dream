@@ -110,11 +110,16 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0103", span, "raw pointers belong into a module that begins with `@trusted`").note("elsewhere use `view T`, a slice, a `Ref`, or an index into a collection"));
         }
         for e in changed {
+            if self.is_lent_to_an_operator(e) {
+                self.diags.push(self.stays_as_it_is(e));
+                continue;
+            }
             self.check_unsealed(e);
         }
+        lost.retain(|(place, _)| !self.is_lent_to_an_operator(*place));
         for (place, made) in lost {
             let error = |text: &str| Diag::error("E0208", self.body.exprs[place].span, text);
-            let d = match self.advice_on(made) {
+            let d = match self.advice_on(made, Mode::Mut) {
                 Some(said) => error("this cannot be changed here").note(said),
                 None => error("this would change only a copy that nobody keeps").note("put the value into a `var`, change that and store it where it belongs"),
             };
@@ -135,11 +140,14 @@ impl<'a> Fcx<'a> {
             };
         }
     }
-    pub fn advice_on(&self, e: ExprId) -> Option<String> {
+    pub fn advice_on(&self, e: ExprId, mode: Mode) -> Option<String> {
         let ExprKind::Call { callee: Callee::Fn { def, .. }, args, .. } = self.body.exprs[e].kind else { return None };
         let [first, ..] = self.body.args[args] else { return None };
-        let lends = self.lends(self.s.infer.shallow(self.body.exprs[first.value].ty))?;
-        (lends.method == self.cx.name(def) && lends.advice != sym::EMPTY).then(|| lends.advice.to_string())
+        let t = self.s.infer.shallow(self.body.exprs[first.value].ty);
+        let lends = self.lends(t)?;
+        let at = self.span_of(first.value);
+        let by_itself = lends.method == self.cx.name(def) && (mode == Mode::Mut && at == self.span_of(e) || lends.advice != sym::EMPTY);
+        by_itself.then(|| self.why_only_read(first.value)).flatten()
     }
     fn check_unsealed(&mut self, mut e: ExprId) {
         loop {
