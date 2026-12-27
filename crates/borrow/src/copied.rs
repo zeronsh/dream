@@ -189,11 +189,17 @@ fn holds(p: &Program, whole: Ty, part: Ty) -> bool {
     false
 }
 
+#[derive(Clone, Copy)]
+enum Told {
+    Changed { at: Span, read: Span },
+    Address(Span),
+}
+
 struct Watched {
     copy: CopyAt,
     ty: Ty,
     homes: Vec<LocalId>,
-    told: Option<(Span, Span)>,
+    told: Option<Told>,
 }
 
 struct Walk<'a> {
@@ -275,6 +281,19 @@ impl Walk<'_> {
         }
         self.join(before);
     }
+    fn address(&mut self, e: ExprId) {
+        let b = self.names.b;
+        let ExprKind::Intrinsic { op: Intrinsic::AddrOf, args, .. } = b.exprs[e].kind else { return };
+        let Some(mut whole) = b.expr_lists[args].first().copied() else { return };
+        while let ExprKind::Field(a, _) | ExprKind::Index(a, _) = b.exprs[whole].kind {
+            whole = a;
+        }
+        if let ExprKind::Local(l) = b.exprs[whole].kind
+            && let Some(w) = self.watched.iter_mut().find(|w| w.copy.local == l && w.told.is_none())
+        {
+            w.told = Some(Told::Address(b.exprs[e].span));
+        }
+    }
     fn see(&mut self, e: ExprId) {
         use ExprKind::*;
         let b = self.names.b;
@@ -283,7 +302,7 @@ impl Walk<'_> {
                 if let Some(k) = self.watched.iter().position(|w| w.copy.local == l)
                     && let (Some(at), None) = (self.changed[k], self.watched[k].told)
                 {
-                    self.watched[k].told = Some((at, b.exprs[e].span));
+                    self.watched[k].told = Some(Told::Changed { at, read: b.exprs[e].span });
                 }
             }
             Assign { place, value } => {
@@ -333,6 +352,7 @@ impl Walk<'_> {
             }
             _ => {
                 children(b, e, &mut |x| self.see(x));
+                self.address(e);
                 self.effect(e);
             }
         }
@@ -368,14 +388,14 @@ pub fn warn_of_copies(p: &Program, flows: &Flows<'_>, props: &mut Props, def: De
     for c in &b.copies {
         let ty = b.locals[c.local].ty;
         let mut roots = vec![];
-        if !matches!(ty.kind(), TyKind::Adt(..) | TyKind::Array(..) | TyKind::Tuple(_)) || !is_copy_in(p, p.bounds_of(def), ty) {
+        if !is_copy_in(p, p.bounds_of(def), ty) || ty.any(&mut |t| matches!(t.kind(), TyKind::Closure(..) | TyKind::Opaque(..))) {
             continue;
         }
         names.roots(c.from, props, &mut roots);
-        if roots.is_empty() || !roots.iter().all(|r| matches!(r, Root::Elsewhere(_))) {
+        if roots.is_empty() {
             continue;
         }
-        let mut homes = vec![];
+        let mut homes = roots.iter().filter_map(|r| if let Root::Local(l) = r { Some(*l) } else { None }).collect();
         names.homes(c.from, props, &mut vec![], &mut homes);
         watched.push(Watched { copy: *c, ty, homes, told: None });
     }
@@ -386,14 +406,14 @@ pub fn warn_of_copies(p: &Program, flows: &Flows<'_>, props: &mut Props, def: De
     let mut w = Walk { names, props, watched, changed, of: FxHashMap::default() };
     w.see(b.value.0);
     for x in &w.watched {
-        let Some((changed, read)) = x.told else { continue };
+        let Some(told) = x.told else { continue };
         let name = b.locals[x.copy.local].name;
-        diags.push(
-            Diag::warning("W0528", b.exprs[x.copy.from].span, format!("this gives a place, of which `{name}` is a copy"))
-                .label(changed, "the place may change here")
-                .label(read, format!("and `{name}` still has what was there before"))
-                .note(format!("`let {name} = mut ..` names the place itself; where a copy is meant, its type says so: `let {name}: {} = ..`", p.ty_str(x.ty)))
-                .replace(x.copy.at, format!("let {name} = mut ")),
-        );
+        let d = Diag::warning("W0528", b.exprs[x.copy.from].span, format!("this gives a place, of which `{name}` is a copy"));
+        let d = match told {
+            Told::Changed { at, read } => d.label(at, "the place may change here").label(read, format!("and `{name}` still has what was there before")),
+            Told::Address(at) => d.label(at, "this is the address of the copy, not of the place"),
+        };
+        let typed = format!("let {name}: {} = ", p.ty_str(x.ty));
+        diags.push(d.note(format!("`{typed}..` says that a copy is meant; `let {name} = mut ..` names the place itself")).replace(x.copy.at, typed));
     }
 }

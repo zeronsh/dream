@@ -436,12 +436,71 @@ warning[W0528]: this gives a place, of which `seen` is a copy
    |     ------------------------------- the place may change here
 12 |     Out.println(\"{seen.words[0]}\")
    |                   ---- and `seen` still has what was there before
-   = `let seen = mut ..` names the place itself; where a copy is meant, its type says so: `let seen: Big = ..`
-   = try: let seen = mut held_at<Big>(at)
+   = `let seen: Big = ..` says that a copy is meant; `let seen = mut ..` names the place itself
+   = try: let seen: Big = held_at<Big>(at)
 ";
     assert!(shown == "7\n" && told.contains(wanted), "{shown}{told}");
     assert!(dream(&dir, &["fix", "main.dream"]).status.success());
-    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), main.replace("= held_at", "= mut held_at"));
+    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), main.replace("let seen", "let seen: Big"));
+    let (shown, told) = ran();
+    assert!(shown == "7\n" && !told.contains("W0528"), "{shown}{told}");
+    std::fs::write(dir.join("main.dream"), main.replace("= held_at", "= mut held_at")).unwrap();
     let (shown, told) = ran();
     assert!(shown == "100\n" && !told.contains("W0528"), "{shown}{told}");
+}
+
+const CELLS: &str = "@trusted\n\nuse std.intrinsics.{addr_of_mut, int_to_ptr}\n\npub fn held_at<T>(at: u64) -> mut T { int_to_ptr<T>(at as usize).place() }\n\npub fn address<T>(mut x: T) -> u64 { addr_of_mut(mut x).address() as u64 }\n\npub struct Cells { of: [u64; 4] = [7; 4] }\n\nimpl Cells {\n    pub fn at(mut self, i: usize) -> mut u64 { self.of[i] }\n}\n";
+
+fn of_a_copy(dir: &Path, head: &str, lines: &[&str]) -> (String, String) {
+    let body: String = lines.iter().map(|l| format!("    {l}\n")).collect();
+    std::fs::write(dir.join("cell.dream"), CELLS).unwrap();
+    std::fs::write(dir.join("main.dream"), format!("{head}use cell.{{address, held_at, Cells}}\n\nfn main()\n    needs Out\n{{\n{body}}}\n")).unwrap();
+    again_of_a_copy(dir)
+}
+
+fn again_of_a_copy(dir: &Path) -> (String, String) {
+    let o = dream(dir, &["run", "--accept-assume", "main.dream"]);
+    (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+}
+
+#[test]
+fn a_copy_of_a_place_is_told_for_each_type_that_is_copied_and_where_an_argument_lends_the_place() {
+    let dir = folder("copied_numbers");
+    let number = ["var n = 7u64", "let at = address(mut n)", "let seen = held_at<u64>(at)", "held_at<u64>(at) = 100", "Out.println(\"{seen}\")"];
+    let lent = ["var m = Cells {}", "let seen = m.at(0)", "m.at(0) = 100", "Out.println(\"{seen} {m.of[0]}\")"];
+    let looped = ["var m = Cells {}", "var sum = 0u64", "for i in 0..2u64 {", "    let seen = m.at(0)", "    m.at(0) = 100 + i", "    sum += seen", "}", "Out.println(\"{sum}\")"];
+    for (lines, says) in [(&number[..], "7\n"), (&lent[..], "7 100\n"), (&looped[..], "107\n")] {
+        let (shown, told) = of_a_copy(&dir, "", lines);
+        assert!(shown == says && told.contains("warning[W0528]: this gives a place, of which `seen` is a copy") && told.contains("the place may change here"), "{shown}{told}");
+        assert!(told.contains("`let seen: u64 = ..` says that a copy is meant; `let seen = mut ..` names the place itself"), "{told}");
+        let before = std::fs::read_to_string(dir.join("main.dream")).unwrap();
+        assert!(dream(&dir, &["fix", "main.dream"]).status.success());
+        assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), before.replace("let seen", "let seen: u64"));
+        let (shown, told) = again_of_a_copy(&dir);
+        assert!(shown == says && !told.contains("W0528"), "{shown}{told}");
+    }
+}
+
+#[test]
+fn the_address_of_a_copy_of_a_place_is_told() {
+    let dir = folder("copied_addresses");
+    let head = "@trusted\n\nuse std.intrinsics.addr_of\n";
+    let lines = ["var m = Cells {}", "let seen = m.at(0)", "let at = addr_of(seen)", "Out.println(\"{at.load()}\")"];
+    let (shown, told) = of_a_copy(&dir, head, &lines);
+    assert!(shown == "7\n" && told.contains("warning[W0528]") && told.contains("this is the address of the copy, not of the place"), "{shown}{told}");
+    let (shown, told) = of_a_copy(&dir, head, &lines.map(|l| if l.starts_with("let seen") { "let seen: u64 = m.at(0)" } else { l }));
+    assert!(shown == "7\n" && !told.contains("W0528"), "{shown}{told}");
+}
+
+#[test]
+fn a_copy_of_a_place_that_cannot_have_changed_is_not_told() {
+    let dir = folder("copied_quietly");
+    let unchanged = ["var m = Cells {}", "m.at(0) = 5", "let seen = m.at(0)", "Out.println(\"{seen} {m.of[0]}\")"];
+    let read_before = ["var m = Cells {}", "let seen = m.at(0)", "Out.println(\"{seen}\")", "m.at(0) = 100", "Out.println(\"{m.of[0]}\")"];
+    let another = ["var m = Cells {}", "var other = Cells {}", "let seen = m.at(0)", "other.at(0) = 100", "Out.println(\"{seen} {other.of[0]}\")"];
+    let each_time = ["var m = Cells {}", "for i in 0..3u64 {", "    let seen = m.at(0)", "    m.at(0) = seen + i", "}", "Out.println(\"{m.of[0]}\")"];
+    for (lines, says) in [(&unchanged[..], "5 5\n"), (&read_before[..], "7\n100\n"), (&another[..], "7 100\n"), (&each_time[..], "10\n")] {
+        let (shown, told) = of_a_copy(&dir, "", lines);
+        assert!(shown == says && !told.contains("W0528"), "{shown}{told}");
+    }
 }
