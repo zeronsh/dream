@@ -27,6 +27,7 @@ mod legal;
 mod meet;
 mod module;
 mod lent;
+mod names;
 mod near;
 mod numbers;
 mod odd;

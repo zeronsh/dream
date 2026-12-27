@@ -7,6 +7,7 @@ use crate::rounds::{Round, Up, rounds};
 use crate::shapes::{At, Shape};
 use crate::tree::{Cond, Jumps, Step};
 use crate::meet::read_by_all;
+use crate::names;
 use crate::near::{Join, Near};
 use crate::own;
 use dream_base::{FxHashMap, FxHashSet};
@@ -138,7 +139,13 @@ fn writer<'a>(s: &'a Shader<'a>, to: Tongue) -> Writer<'a> {
             next += 1;
         }
     }
-    Writer { s, to, out: String::new(), gives: String::new(), names, lanes: if to == Metal { carried_together(s) } else { Default::default() }, helps: Helps::default(), needs_never: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], unsaid: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, asks_near: s.asks_near(), needs_rank: false, needs_alike: vec![], needs_whole: false, numbers: Default::default(), taken: vec![], past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() }, in_loops: if to == Metal { named_in_loops(s) } else { Default::default() } }
+    let lanes = if to == Metal { carried_together(s) } else { Default::default() };
+    let in_loops = if to == Metal { named_in_loops(s) } else { Default::default() };
+    if to == Metal {
+        let may_share = |v: Value| !lanes.contains_key(&v) && (matches!(s.how[v], How::Param | How::Kept) || in_loops.contains(&v));
+        names::shared(s, &may_share).into_iter().for_each(|(v, home)| names[v.0 as usize] = names[home.0 as usize]);
+    }
+    Writer { s, to, out: String::new(), gives: String::new(), names, lanes, helps: Helps::default(), needs_never: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds: if to == Wgsl { rounds(s) } else { Default::default() }, counted: vec![], unsaid: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, asks_near: s.asks_near(), needs_rank: false, needs_alike: vec![], needs_whole: false, numbers: Default::default(), taken: vec![], past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() }, in_loops }
 }
 
 pub fn print(s: &Shader, to: Tongue, name: &str, own: (String, Helps, own::Numbers)) -> Result<String, Refusal> {
@@ -643,8 +650,12 @@ impl Writer<'_> {
 
     fn rooms(&self, o: &mut String) {
         let (s, to) = (self.s, self.to);
+        let mut told = FxHashSet::default();
         for v in s.f.values.ids().filter(|v| (matches!(s.how[*v], How::Kept | How::Param) || self.in_loops.contains(v)) && !self.counted.contains(v)) {
             let k = self.names[v.0 as usize];
+            if !told.insert(k) {
+                continue;
+            }
             let t = match self.lanes.get(&v) {
                 Some((_, 1.., _)) => continue,
                 Some((.., n)) => vector(to, Type::F32, *n),
@@ -771,10 +782,10 @@ impl Writer<'_> {
                     }
                 }
                 Step::If(c, yes, no) => {
-                    if yes.is_empty() && no.is_empty() {
+                    if !self.says(yes) && !self.says(no) {
                         continue;
                     }
-                    let turned = yes.is_empty();
+                    let turned = !self.says(yes);
                     let c = match (*c, turned) {
                         (Cond::Is(v), false) | (Cond::Not(v), true) => self.value(v, LOOSE)?,
                         (Cond::Is(v), true) | (Cond::Not(v), false) => self.negated(v)?.0,
@@ -788,7 +799,7 @@ impl Writer<'_> {
                     let (yes, no) = if turned { (no, yes) } else { (yes, no) };
                     self.line(&format!("if ({c}) {{"));
                     self.inner(yes)?;
-                    if !no.is_empty() {
+                    if self.says(no) {
                         self.line("} else {");
                         self.inner(no)?;
                     }
@@ -797,6 +808,21 @@ impl Writer<'_> {
             }
         }
         Ok(())
+    }
+    fn moved(&self, b: Block) -> Vec<(Value, Value)> {
+        let mut moves = self.s.moves(b);
+        moves.retain(|m| !self.counted.contains(&m.0) && (self.s.how[m.1] == How::Inline || self.name(m.0) != self.name(m.1)));
+        moves
+    }
+    fn says(&self, steps: &[Step]) -> bool {
+        let f = self.s.f;
+        let is_silent = |v: Value| matches!(self.s.how[v], How::Unused | How::Inline);
+        steps.iter().any(|step| match step {
+            Step::Give(b) => !self.moved(*b).is_empty(),
+            Step::Run(b) => f.blocks[*b].insts.iter().any(|i| !f.insts[*i].op.is_pure() || !f.insts[*i].results().all(is_silent)),
+            Step::If(_, yes, no) => self.says(yes) || self.says(no),
+            _ => true,
+        })
     }
     fn meets(&self, steps: &[Step]) -> bool {
         steps.iter().any(|step| match step {
@@ -839,11 +865,10 @@ impl Writer<'_> {
         self.s.moves(*pre).iter().any(|m| m.0 == r.index).then_some(r)
     }
     fn give(&mut self, b: Block) -> Result<(), Refusal> {
-        let mut moves = self.s.moves(b);
-        moves.retain(|m| !self.counted.contains(&m.0));
+        let moves = self.moved(b);
         let mut taken = vec![];
         for (k, (_, a)) in moves.iter().enumerate() {
-            let early = moves[..k].iter().any(|(p, _)| self.s.reads(*a, *p));
+            let early = moves[..k].iter().any(|(p, _)| names::reads_any(self.s, &self.names, *a, self.names[p.0 as usize]));
             let text = self.value(*a, LOOSE)?;
             if early {
                 let name = format!("n{}_{}", b.0, k);
