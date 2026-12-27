@@ -958,6 +958,38 @@ impl<'a> Scev<'a> {
         let all = full(Type::I64, signed);
         self.poly_bounds(p, signed, &[]).filter(|r| r.0 >= all.0 && r.1 <= all.1).unwrap_or(all)
     }
+    pub fn never_meet(&mut self, a: (&Poly, u64), b: (&Poly, u64), moves: u64) -> bool {
+        const FAR: i128 = 1 << 30;
+        let Some(d) = b.0.sub(a.0).map(|d| d.wrapped(self.f.pointer().scalar_bits())) else { return false };
+        let Some((least, most)) = self.bounds_of_turns(&d) else { return false };
+        let (least, most) = (least - moves as i128, most + moves as i128);
+        least >= a.1 as i128 && most + b.1 as i128 <= FAR || most <= -(b.1 as i128) && least - a.1 as i128 >= -FAR
+    }
+    fn bounds_of_turns(&mut self, p: &Poly) -> Option<Range> {
+        const MANY: u64 = 1 << 20;
+        let mut r = (p.c as i128, p.c as i128);
+        for m in p.terms() {
+            let mut each = [(0, 0); 2];
+            for (x, r) in [m.a, m.b].into_iter().zip(&mut each) {
+                *r = match x.kind() {
+                    FacKind::Iter(l) => {
+                        let exits = self.n.shape[l].as_ref()?.exits.clone();
+                        (0, exits.iter().filter_map(|e| self.most_turns(l, e.0, MANY)).min()? as i128 - 1)
+                    }
+                    FacKind::Val(v) if self.f.ty(v).is_ptr() => return None,
+                    _ => self.factor_range(x, true)?,
+                };
+            }
+            let [x, y] = each;
+            let k = m.k as i128;
+            let mut ends = [0; 4];
+            for (e, (x, y)) in ends.iter_mut().zip([(x.0, y.0), (x.0, y.1), (x.1, y.0), (x.1, y.1)]) {
+                *e = x.checked_mul(y)?.checked_mul(k)?;
+            }
+            r = (r.0.checked_add(*ends.iter().min()?)?, r.1.checked_add(*ends.iter().max()?)?);
+        }
+        Some(r)
+    }
     fn poly_bounds(&mut self, p: &Poly, signed: bool, facts: &[Fact]) -> Option<Range> {
         let mut r = (p.c as i128, p.c as i128);
         for m in p.terms() {

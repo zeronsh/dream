@@ -1924,6 +1924,10 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                     no!("irregular access may overlap a store");
                 }
                 let d = a.base.distance_from(&b.base, bits);
+                let moves = |m: &MemOp| p.trip.known?.checked_mul(m.stride.unsigned_abs());
+                if d.is_none() && moves(a).zip(moves(b)).and_then(|(x, y)| x.checked_add(y)).is_some_and(|far| self.s.never_meet((&a.base, a.ty.bytes() as u64), (&b.base, b.ty.bytes() as u64), far)) {
+                    continue;
+                }
                 if let (Some(d), true) = (d, a.stride == b.stride) {
                     let (sa, sb) = (a.ty.bytes() as i64, b.ty.bytes() as i64);
                     if a.stride == 0 {

@@ -387,6 +387,9 @@ fn find_cells(f: &Function, n: &Nest, alias: &Alias, l: LoopId) -> Vec<Cell> {
                     if alias.never_overlap(f, x, &me) || n.invariant(l, &x.addr) && n.invariant(l, &me.addr) && alias.disjoint_now(f, x, &me) {
                         continue;
                     }
+                    if n.invariant(l, &me.addr) && x.size.is_some_and(|size| s.never_meet((&me.addr, c.ty.bytes() as u64), (&x.addr, size), 0)) {
+                        continue;
+                    }
                     reads = true;
                     writes |= a.write;
                 }
