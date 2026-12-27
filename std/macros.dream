@@ -321,6 +321,9 @@ impl Parser {
     pub fn expr(mut self) -> Code
         fails MacroError
     @native
+    pub fn literal(mut self) -> Code
+        fails MacroError
+    @native
     pub fn block(mut self) -> Code
         fails MacroError
     @native

@@ -1,0 +1,54 @@
+use std.macros.{Code, MacroError, Parser, Tokens}
+
+macro page(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser.new(input)
+    var made = quote { var text = "".to_string() }
+    var open: Vec<str> = []
+    while !p.is_empty() {
+        if p.eat("</") {
+            let name = p.ident()?
+            if open.pop() != Some(name.text) {
+                fail MacroError { msg: "this closes nothing", span: name.span }
+            }
+            p.expect(">")?
+            made = quote { $made; text.push_str("]") }
+        } else if p.eat("<") {
+            let name = p.ident()?
+            p.expect(">")?
+            open.push(name.text)
+            let start = Code.str("[{name.text} ")
+            made = quote { $made; text.push_str($start) }
+        } else {
+            let part = p.literal()?
+            made = quote { $made; text.push_str("{$part}") }
+        }
+    }
+    quote { { $made; text } }
+}
+
+macro all(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser.new(input)
+    var parts: Vec<Code> = []
+    while !p.is_empty() {
+        parts.push(p.literal()?)
+    }
+    let list = parts.join(", ")
+    quote { ($list) }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let n = 3
+    let names = ["a", "b"]
+    Out.println(
+        page! { <p>"a text" </p> <b>"{n} times, {if n > 2 { "over {n - 1}" } else { "few" }}"</b> <i>"{names[0]}{names[1]}" - 7 1.5 'c' true</i> }
+    )
+    Out.println("{all! { "x < {n}" 1 - 2 2.5 'q' b'q' false }:?}")
+    let bytes = all! { b"ab" "z" }
+    Out.println("{bytes.0.len} {bytes.1}")
+}

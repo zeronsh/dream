@@ -1,0 +1,31 @@
+error[E0311]: expected a text in quotes, a number, a character, `true` or `false`, found `n`
+  --> tests/fail/a_macro_that_takes_a_text_and_finds_none.dream:12:25
+   |
+12 |     Out.println(text! { n end })
+   |                         ^
+
+error[E0311]: expected `}` closing the interpolation, found a string
+  --> tests/fail/a_macro_that_takes_a_text_and_finds_none.dream:13:28
+   |
+13 |     Out.println(text! { "{n" "}" end })
+   |                            ^^^
+
+error[E0311]: expected `end`, found `+`
+  --> tests/fail/a_macro_that_takes_a_text_and_finds_none.dream:14:29
+   |
+14 |     Out.println(text! { "a" + "b" end })
+   |                             ^
+
+error[E0311]: expected an expression, found a string
+  --> tests/fail/a_macro_that_takes_a_text_and_finds_none.dream:15:30
+   |
+15 |     Out.println(text! { "{n +} b" end })
+   |                              ^^^^
+
+error[E0311]: expected a text in quotes, a number, a character, `true` or `false`, found the end of the input
+  --> tests/fail/a_macro_that_takes_a_text_and_finds_none.dream:16:24
+   |
+16 |     Out.println(text! {})
+   |                        ^
+
+5 errors; `dream explain E0311` tells more

@@ -47,7 +47,7 @@ natives! {
     drain_front "drain_front" swap "swap" fill "fill" sort "sort" sort_by "sort_by" sort_by_key "sort_by_key" reserve "reserve" copy_from "copy_from"
     push_str "push_str" push_byte "push_byte" insert_str "insert_str" into_bytes "into_bytes" write "write" byte "byte" char "char"
     take "take" replace "replace" update "update" change "change" next "next" peek "peek" next_if "next_if"
-    expr "expr" block "block" ty "ty" pattern "pattern" item "item" eat "eat" until "until" expect "expect" group "group" skip_to "skip_to"
+    expr "expr" literal "literal" block "block" ty "ty" pattern "pattern" item "item" eat "eat" until "until" expect "expect" group "group" skip_to "skip_to"
 }
 
 static BY_NAME: LazyLock<FxHashMap<Symbol, Nat>> = LazyLock::new(|| NAMES.iter().map(|(n, s)| (Symbol::intern(s), *n)).collect());

@@ -624,12 +624,19 @@ impl Evaluator<'_> {
                 t = t.sub(k, len);
                 Value::Tokens(before)
             }
-            Nat::expr | Nat::block | Nat::ty | Nat::pattern | Nat::item => {
+            Nat::expr | Nat::literal | Nat::block | Nat::ty | Nat::pattern | Nat::item => {
                 self.burn(16)?;
+                let end = match n {
+                    Nat::literal => match literal(t.items()) {
+                        0 => return self.expected(&t, "a text in quotes, a number, a character, `true` or `false`"),
+                        n => t.lo + n as u32,
+                    },
+                    _ => t.hi,
+                };
                 let mut ast = Ast::default();
-                let mut p = Parser::new(&mut ast, &t.rc.tokens, TokenRange { start: t.lo, end: t.hi });
+                let mut p = Parser::new(&mut ast, &t.rc.tokens, TokenRange { start: t.lo, end });
                 let ok = match n {
-                    Nat::expr => p.expr().is_ok(),
+                    Nat::expr | Nat::literal => p.expr().is_ok(),
                     Nat::block => p.block().is_ok(),
                     Nat::ty => p.ty().is_ok(),
                     Nat::pattern => p.pattern().is_ok(),
@@ -653,7 +660,7 @@ impl Evaluator<'_> {
             Value::Parser(p) => *p = Rc::new(t),
             v => *v = Value::Tokens(t),
         }
-        self.fallible = matches!(n, Nat::expect | Nat::ident | Nat::group | Nat::until | Nat::skip_to | Nat::expr | Nat::block | Nat::ty | Nat::pattern | Nat::item);
+        self.fallible = matches!(n, Nat::expect | Nat::ident | Nat::group | Nat::until | Nat::skip_to | Nat::expr | Nat::literal | Nat::block | Nat::ty | Nat::pattern | Nat::item);
         Ok(Some(result))
     }
     fn expected<T>(&mut self, t: &Tokens, what: &str) -> R<T> {
@@ -666,6 +673,22 @@ impl Evaluator<'_> {
     }
 }
 
+fn literal(items: &[Token]) -> usize {
+    use TokenKind::*;
+    match items {
+        [Token { kind: StrHead, .. }, ..] => {
+            let mut open = 0;
+            let ends = |t: &Token| {
+                open += (t.kind == StrHead) as i32 - (t.kind == StrTail) as i32;
+                open == 0
+            };
+            items.iter().position(ends).map_or(0, |i| i + 1)
+        }
+        [Token { kind: Str | ByteStr | Char | Byte | Int | Float | KwTrue | KwFalse, .. }, ..] => 1,
+        [Token { kind: Minus, .. }, Token { kind: Int | Float, .. }, ..] => 2,
+        _ => 0,
+    }
+}
 fn here(t: &Tokens) -> Span {
     match t.items().first() {
         Some(x) => x.span(),

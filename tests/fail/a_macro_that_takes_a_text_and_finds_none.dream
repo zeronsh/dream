@@ -1,0 +1,17 @@
+use std.macros.{Code, MacroError, Parser, Tokens}
+
+macro text(input: Tokens) -> Code fails MacroError {
+    var p = Parser.new(input)
+    let t = p.literal()?
+    p.expect("end")?
+    t
+}
+
+fn main() needs Out {
+    let n = 1
+    Out.println(text! { n end })
+    Out.println(text! { "{n" "}" end })
+    Out.println(text! { "a" + "b" end })
+    Out.println(text! { "{n +} b" end })
+    Out.println(text! {})
+}
