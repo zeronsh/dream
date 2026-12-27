@@ -2215,6 +2215,7 @@ fn act_once(request: Request) -> isize {
     if !on_windows() && request.waits_for_others() && !has_an_end(request) {
         let writing = request.code == WRITE
         while !sys.is_ready(request.fd as usize, writing) {
+            make_events(floor())
             let state = addr_of(watch_of(floor(), request.fd as usize).place().state)
             clear_marks(state, atomic_load(state), ready_marks(writing))
             if sys.is_ready(request.fd as usize, writing) { break }

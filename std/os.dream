@@ -285,6 +285,8 @@ fn run_when_ready(request: Request, failed: isize) -> usize
     while done == sys.again() && request.waits_for_others() {
         if works_alone() {
             sys.wait_until_ready(request.fd as usize, request.code == WRITE)
+        } else if on_wasm() {
+            pause(1_000_000)?
         } else {
             wait_beside_tasks(request.fd, request.code == WRITE)?
         }
@@ -294,24 +296,10 @@ fn run_when_ready(request: Request, failed: isize) -> usize
 }
 
 @inline
-fn read_when_ready(fd: usize, at: usize, len: usize) -> usize
+fn read_input(at: usize, len: usize) -> usize
     fails IoError
 {
-    let n = sys.read(fd, at, len)
-    if n < 0 { read_again(fd, at, len, n)? } else { n as usize }
-}
-
-@cold
-@noinline
-fn read_again(fd: usize, at: usize, len: usize, failed: isize) -> usize
-    fails IoError
-{
-    var n = failed
-    while n == sys.INTERRUPTED || n == sys.again() {
-        if n == sys.again() { sys.wait_until_ready(fd, false) }
-        n = sys.read(fd, at, len)
-    }
-    check(n)?
+    run(Request { code: READ, fd: 0, at, len: min(len, LONGEST), extra: AT_ITS_PLACE })?
 }
 
 @noinline
@@ -3292,7 +3280,7 @@ impl OsIn {
         if self.buffer == NO_BUFFER { self.buffer = map_memory(IN_BUFFER) }
         self.place = Place {}
         self.end = 0
-        self.end = read_when_ready(0, self.buffer, IN_BUFFER)?
+        self.end = read_input(self.buffer, IN_BUFFER)?
         self.end > 0
     }
     fn held(self) -> [u8] {
@@ -3326,7 +3314,7 @@ impl In for OsIn {
             if into.len >= IN_BUFFER {
                 if self.has_told_its_end() { return 0 }
                 let (at, len) = (slice_ptr(into).address(), into.len)
-                let n = read_when_ready(0, at, len)?
+                let n = read_input(at, len)?
                 assert n <= into.len
                 return n
             }

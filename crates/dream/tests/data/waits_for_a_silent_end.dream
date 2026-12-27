@@ -1,0 +1,82 @@
+use std.cores.Cores
+use std.os.OsIn
+use std.process.Stream.Piped
+use std.time.{Duration, millis}
+
+fn waited(what: str)
+    needs Io, Fs, Proc, shared Alloc
+    fails IoError
+{
+    provide In = OsIn {}
+    match what {
+        "small" => {
+            var room = [0u8; 64]
+            while In.read(mut room)? > 0 {}
+        }
+        "large" => {
+            var room: Vec<u8> = [0; 100000]
+            while In.read(mut room)? > 0 {}
+        }
+        "line" => {
+            var line = String.new()
+            while In.read_line(mut line)? {}
+        }
+        "file" => {
+            let file = Fs.open("/dev/stdin")?
+            defer Fs.close(move file)
+            var room = [0u8; 64]
+            while Fs.read(file, mut room)? > 0 {}
+        }
+        "child" => {
+            let child = Proc.start(["sleep", "20"], out: Piped)?
+            defer Proc.stop(move child)
+            var room = [0u8; 64]
+            while Fs.read(child.out(), mut room)? > 0 {}
+        }
+        "fed" => {
+            let child = Proc.start(["sleep", "20"], input: Piped)?
+            defer Proc.stop(move child)
+            let much: Vec<u8> = [b'x'; 300000]
+            Fs.write_all(child.input(), much)?
+        }
+        _ => panic("there is no such wait")
+    }
+}
+
+fn on_a_terminal(program: str, what: str, tasks: str)
+    needs Out, Fs, Proc, Alloc
+    fails IoError
+{
+    let child = Proc.start_on_screen([program, what, tasks])?
+    defer Proc.stop(move child)
+    var room = [0u8; 256]
+    loop {
+        let n = Proc.read_screen(child, mut room)?
+        Out.write(room[..n])
+        if n == 0 || room[..n].contains(b'\n') { break }
+    }
+}
+
+fn main(args: [str])
+    needs Out, Clock, Io, Fs, Proc, shared Alloc
+    fails IoError
+{
+    let (what, tasks) = (args[1], args[2])
+    if args.len > 3 { return on_a_terminal(args[0], what, tasks)? }
+    let start = Clock.now()
+    var is_cut = false
+    if tasks == "cores" {
+        provide Io = Cores.new(4)
+        is_cut = Io.within(millis(300), || waited(what)?)? is None
+    } else {
+        is_cut = Io.within(millis(300), || waited(what)?)? is None
+    }
+    let took = Clock.now() - start
+    let used = Proc.usage()
+    if !is_cut { Out.print("not cut ") }
+    if took > millis(5000) { Out.print("late {took.as_millis()} ms ") }
+    if used.user + used.system > millis(150) {
+        Out.print("busy {(used.user + used.system).as_millis()} ms ")
+    }
+    Out.println("over")
+}

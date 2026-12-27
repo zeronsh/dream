@@ -846,3 +846,26 @@ fn expansions_of_one_line() {
         Verdict::Passed
     });
 }
+
+#[test]
+fn a_task_that_waits_for_a_silent_end_stops_when_its_time_is_over() {
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/waits_for_a_silent_end.dream");
+    let program = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("waits_for_a_silent_end{}", std::env::consts::EXE_SUFFIX));
+    let made = std::process::Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "-O", source, "-o"]).arg(&program).output().unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    std::thread::scope(|s| {
+        for wait in ["small", "large", "line", "file", "child", "fed"].into_iter().take(if cfg!(windows) { 3 } else { 6 }) {
+            let program = &program;
+            s.spawn(move || {
+                for words in [&[wait, "cores"][..], &[wait, "loop"], &[wait, "cores", "screen"], &[wait, "loop", "screen"]] {
+                    let mut run = std::process::Command::new(program).args(words).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+                    let silent = run.stdin.take();
+                    let done = run.wait_with_output().unwrap();
+                    drop(silent);
+                    let said = String::from_utf8_lossy(&done.stdout);
+                    assert_eq!((said.trim(), done.status.code()), ("over", Some(0)), "{words:?}\n{}", String::from_utf8_lossy(&done.stderr));
+                }
+            });
+        }
+    });
+}
