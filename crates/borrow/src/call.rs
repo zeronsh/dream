@@ -5,6 +5,7 @@ use crate::path::Path;
 use crate::place::{content_of, is_view};
 use crate::props::{self, is_scalar};
 use crate::sets::Set;
+use crate::shown::aside;
 use crate::state::{Cell, Val};
 use crate::token::{NOWHERE, Token};
 use dream_base::{List, Span, Symbol, sym};
@@ -1249,11 +1250,13 @@ impl<'a> Checker<'a> {
         }
         let links = self.reach && self.values_with_refs(callee, contract, first);
         if self.tells_cells && !self.shown.links {
-            self.shown.links = links || (first..self.pending.len()).any(|i| self.links_in(callee, i, first));
+            self.shown.links = links || aside(|| (first..self.pending.len()).any(|i| self.links_in(callee, i, first)));
         }
         if self.tells_cells && !self.shown.fills_cells {
-            let given_out = (k | self.props(fails)) & (props::GROWS | props::GENERIC) != 0 && !self.is_made_from_views(callee, sig, first);
-            self.note_cells_filled(callee, sig, contract, first, links, given_out);
+            aside(|| {
+                let given_out = (k | self.props(fails)) & (props::GROWS | props::GENERIC) != 0 && !self.is_made_from_views(callee, sig, first);
+                self.note_cells_filled(callee, sig, contract, first, links, given_out);
+            });
         }
         if self.may_mix(callee, sig) {
             let given = self.pending[first..].to_vec();
@@ -1494,8 +1497,8 @@ impl<'a> Checker<'a> {
                 c.tied(v, op.ty, &site, true, contract.tells.param(i - first))
             };
             let mut v = of(self, sink);
-            if self.brings_what_may_end(v, i) {
-                let shown = self.only_what_its_body_puts_in(callee, contract, sink, first, i - first);
+            if let Some(asked) = self.brings_what_may_end(v, i) {
+                let shown = self.only_what_its_body_puts_in(callee, contract, sink, first, i - first, asked);
                 if shown != sink {
                     sink = shown;
                     v = of(self, sink);

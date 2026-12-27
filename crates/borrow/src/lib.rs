@@ -88,7 +88,7 @@ impl<'p> Borrow<'p> {
     pub fn check(&self, def: DefId) -> Checked {
         let Some(body) = self.flows.bodies.body(def) else { return Checked::default() };
         self.with_shared(|shared| {
-            let mut out = check_body(self.program, &self.flows, shared, def, body);
+            let mut out = self.flows.kept_look(def).unwrap_or_else(|| check_body(self.program, &self.flows, shared, def, body));
             let noticed = Noticed::of(&mut out);
             let Outcome { mut diags, moves, .. } = out;
             if !body.copies.is_empty() && !diags.iter().any(Diag::is_error) {
@@ -178,7 +178,8 @@ impl Answers {
 }
 
 pub fn check_tracked(program: &Program, defs: &[DefId]) -> Tracked {
-    let borrow = Borrow::new(program);
+    let mut borrow = Borrow::new(program);
+    borrow.flows.keep_looks_at(defs);
     let out = counted(Work::of(defs.len(), "functions"), &|d| program.path(DefId(d)), |count| {
         par_map(defs.len(), 16, |i| {
             let _busy = count.at(defs[i].0);
@@ -229,6 +230,7 @@ struct Outcome {
     generator: pin::Generator,
     skipped: u64,
     shown: shown::Shown,
+    knows_more: bool,
     outlived: Option<u32>,
     homes: Option<regions::Homes>,
     undisturbed: Undisturbed,
@@ -316,5 +318,5 @@ fn run(mut c: Checker<'_>, asks: Asks) -> Outcome {
     c.check_clauses_that_nothing_keeps();
     c.warn_unused();
     let not_assumed = c.not_assumed();
-    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, shown: c.shown, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before), parts: c.parts.that_stay(), not_assumed }
+    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, shown: c.shown, knows_more: c.knows_more_to_tell, outlived: c.outlived, homes: c.homes.take(), undisturbed: c.undisturbed(), copied_before: std::mem::take(&mut c.copied_before), parts: c.parts.that_stay(), not_assumed }
 }

@@ -4,7 +4,7 @@ use crate::handlers::Handlers;
 use crate::pin::Generator;
 use crate::props::{self, LENDS, Props, is_scalar};
 use crate::shown::Shown;
-use dream_base::{FxHashMap, FxHashSet, Slots, Symbol, sym};
+use dream_base::{BitSet, FxHashMap, FxHashSet, Slots, Symbol, sym};
 use dream_sema::resolve::{self, is_plain};
 use dream_thir::reads::{Reads, replay};
 use dream_thir::*;
@@ -1707,6 +1707,8 @@ pub struct Flows<'p> {
     generators: Slots<(Generator, Reads)>,
     skipped: Slots<(u64, Reads)>,
     pub(crate) shown: Slots<(Shown, Reads)>,
+    looks: Slots<Mutex<Option<(crate::Outcome, Reads)>>>,
+    keeps_looks_at: BitSet,
     makers: Slots<(bool, Reads)>,
     beside: Slots<(Option<Beside>, Reads)>,
     hands: Slots<(Arc<Hands>, Reads)>,
@@ -1720,7 +1722,21 @@ pub struct Flows<'p> {
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         let n = p.defs.len();
-        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), shown: Slots::new(n), makers: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n), spare: Mutex::default() }
+        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), shown: Slots::new(n), looks: Slots::new(n), keeps_looks_at: BitSet::default(), makers: Slots::new(n), beside: Slots::new(n), hands: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default(), changes: Slots::new(n), spare: Mutex::default() }
+    }
+    pub(crate) fn keep_looks_at(&mut self, defs: &[DefId]) {
+        self.keeps_looks_at = BitSet::new(self.shown.len());
+        defs.iter().for_each(|d| _ = self.keeps_looks_at.insert(d.0 as usize));
+    }
+    pub(crate) fn keep_look(&self, d: DefId, look: crate::Outcome, reads: Reads) {
+        if self.keeps_looks_at.contains(d.0 as usize) {
+            self.looks.set(d.0 as usize, Mutex::new(Some((look, reads))));
+        }
+    }
+    pub(crate) fn kept_look(&self, d: DefId) -> Option<crate::Outcome> {
+        let (look, reads) = self.looks.get(d.0 as usize)?.lock().unwrap().take()?;
+        replay(&reads);
+        Some(look)
     }
     pub fn tell_more(&self, p: &Program, bounds: &[Bound]) -> bool {
         let tells = |t: &DefId| dream_sema::owned::asks(p, *t) || crate::shared::may_reach_channels(p, *t) || Props::default().of_traits(p, vec![*t]) != 0;

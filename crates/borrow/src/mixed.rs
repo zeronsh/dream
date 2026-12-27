@@ -2,6 +2,7 @@ use crate::check::{Checker, Operand};
 use crate::flow::{Builder, Flows};
 use crate::props;
 use crate::sets::Set;
+use crate::shown::aside;
 use crate::shared::content;
 use crate::state::Val;
 use crate::token::Token;
@@ -177,10 +178,14 @@ impl Checker<'_> {
             return;
         }
         let holds = given.iter().any(|op| self.holds_cells(op.ty));
-        let opens = given.iter().any(|op| self.is_open(op.ty)) && (self.tells_cells && !self.shown.mixes || given.iter().any(|op| !self.of_this_call(op.val).is_none()));
-        if !holds && !opens {
-            return;
+        let opens = !holds && given.iter().any(|op| self.is_open(op.ty));
+        if holds || opens && given.iter().any(|op| !self.of_this_call(op.val).is_none()) {
+            self.link_what_is_mixed(callee, sig, targs, given, span);
+        } else if opens && self.tells_cells && !self.shown.mixes {
+            aside(|| self.link_what_is_mixed(callee, sig, targs, given, span));
         }
+    }
+    fn link_what_is_mixed(&mut self, callee: Callee, sig: Option<&FnSig>, targs: Tys, given: &[Operand], span: Span) {
         let is_address = matches!(callee, Callee::Value(f) if self.called_type(f).is_address());
         let all = is_address && given.iter().any(|op| self.is_open(op.ty)) || self.mixes_in_a_body(callee);
         let mixed: Vec<usize> = match sig {

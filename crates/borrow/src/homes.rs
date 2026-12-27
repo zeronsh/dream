@@ -134,10 +134,7 @@ impl<'a> Checker<'a> {
     }
     fn runs_declared(&mut self, sig: Option<&FnSig>, at: usize) -> u32 {
         let Some(q) = sig.and_then(|s| s.params.get(at)) else { return 0 };
-        if !q.ty.has(flags::PARAM) {
-            return self.s.props.of(self.p, q.ty) & props::HOLDS_RUNS;
-        }
-        self.s.props.within(sig.unwrap().generics.bounds.clone()).of(self.p, q.ty) & props::HOLDS_RUNS
+        self.s.props.of_among(self.p, q.ty, &sig.unwrap().generics.bounds) & props::HOLDS_RUNS
     }
     fn hidden_runs(&mut self, l: LocalId) -> u32 {
         let (contract, is_handler) = Flows::contract(self.p, self.def);
@@ -162,8 +159,7 @@ impl<'a> Checker<'a> {
             return true;
         }
         let Some(declared) = sig.params.get(at) else { return true };
-        let mut told = self.s.props.within(sig.generics.bounds.clone());
-        told.of(self.p, declared.ty) & props::SHARED != 0
+        self.s.props.of_among(self.p, declared.ty, &sig.generics.bounds) & props::SHARED != 0
     }
 
     fn is_taken_unasked(&mut self, asked: DefId, l: LocalId) -> bool {
@@ -568,7 +564,7 @@ impl<'a> Checker<'a> {
         }
     }
     fn props_among(&mut self, t: Ty, bounds: &[Bound]) -> u32 {
-        if t.has(flags::PARAM) { self.s.props.within(bounds.to_vec()).of(self.p, t) } else { self.s.props.of(self.p, t) }
+        self.s.props.of_among(self.p, t, bounds)
     }
     fn grows_through_bounds(&mut self, t: Ty, g: &Generics, seen: &mut Vec<(Ty, Option<TraitRef>)>) -> bool {
         if seen.contains(&(t, None)) {

@@ -9,7 +9,7 @@ use crate::unseen::bodies_of;
 use crate::{Asks, Borrow};
 use dream_base::par::par_map;
 use dream_base::{FxHashMap, Symbol};
-use dream_thir::reads::{Read, What, tracked};
+use dream_thir::reads::{Read, What, replay, separately, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 
@@ -29,6 +29,23 @@ pub struct Shown {
 
 const ALL: Shown = Shown { result: u32::MAX, error: u32::MAX, fills_cells: true, links: true, mixes: false, by_hand: false, own: 0, grown: [u32::MAX; GROWN] };
 
+#[derive(Clone, Copy)]
+pub enum Asked {
+    ForItself,
+    ToTell,
+}
+impl Asked {
+    fn ask<R>(self, ask: impl FnOnce() -> R) -> R {
+        match self {
+            Asked::ForItself => ask(),
+            Asked::ToTell => aside(ask),
+        }
+    }
+}
+fn is_told_to_tell() -> bool {
+    ROUND.with_borrow(|r| !r.is_empty())
+}
+
 #[derive(Default)]
 struct Round {
     open: Vec<(DefId, usize)>,
@@ -36,10 +53,18 @@ struct Round {
     seen: Vec<(DefId, usize)>,
     has_grown: bool,
     rests_on: Option<usize>,
+    assumed: usize,
 }
 
 thread_local! {
     static ROUND: RefCell<Round> = RefCell::default();
+    static ASIDE: RefCell<Vec<Read>> = RefCell::default();
+}
+
+pub fn aside<R>(ask: impl FnOnce() -> R) -> R {
+    let (found, reads) = separately(ask);
+    ASIDE.with_borrow_mut(|a| a.extend_from_slice(&reads));
+    found
 }
 
 impl Round {
@@ -49,6 +74,7 @@ impl Round {
     fn met(&mut self, def: DefId) -> Option<Shown> {
         let at = self.open.iter().position(|o| o.0 == def).or_else(|| self.seen.iter().find(|s| s.0 == def).map(|s| s.1))?;
         self.leads_back_to(at);
+        self.assumed += 1;
         self.rests_on = Some(self.rests_on.map_or(at, |x| x.min(at)));
         Some(self.found[&def])
     }
@@ -170,15 +196,19 @@ impl Flows<'_> {
             return assumed;
         }
         let Some(body) = self.bodies.body(def).filter(|b| p.is_std(def) || !is_by_hand(p, def, b)) else { return ALL };
-        let (at, first) = ROUND.with_borrow_mut(|r| {
+        let (at, first, assumed) = ROUND.with_borrow_mut(|r| {
             r.start(def);
-            (r.open.len() - 1, r.seen.len())
+            (r.open.len() - 1, r.seen.len(), r.assumed)
         });
+        let around = ASIDE.take();
+        let mut look = None;
         let (leads_out, reads) = tracked(|| {
             self.bodies.body(def);
             loop {
                 let had_grown = ROUND.with_borrow_mut(|r| std::mem::take(&mut r.has_grown));
-                let found = self.apart(|s| crate::check_with(p, self, s, def, body, Asks { cells: true, ..Asks::default() }).shown).with(left_open(p, def, body));
+                let seen = self.apart(|s| crate::check_with(p, self, s, def, body, Asks { cells: true, ..Asks::default() }));
+                let found = seen.shown.with(left_open(p, def, body));
+                look = Some(seen);
                 let back = ROUND.with_borrow_mut(|r| {
                     r.note(def, found);
                     let back = r.open[at].1;
@@ -194,6 +224,15 @@ impl Flows<'_> {
                 }
             }
         });
+        let aside = ASIDE.replace(around);
+        let (_, all) = tracked(|| {
+            replay(&reads);
+            replay(&aside);
+        });
+        if let Some(look) = look.filter(|look| !look.knows_more && ROUND.with_borrow(|r| r.assumed == assumed)) {
+            self.keep_look(def, look, reads);
+        }
+        let reads = all;
         ROUND.with_borrow_mut(|r| {
             let (_, back) = r.open.pop().unwrap();
             let shown = r.found[&def];
@@ -259,30 +298,36 @@ impl Checker<'_> {
     fn has_memory_of_a_handler(&self, set: Set) -> bool {
         self.s.sets.get(set).iter().any(|t| matches!(self.s.tokens.all[*t as usize], Token::Caller { .. } | Token::Region { .. }))
     }
-    pub fn brings_what_may_end(&self, v: Val, i: usize) -> bool {
+    pub fn brings_what_may_end(&self, v: Val, i: usize) -> Option<Asked> {
         let own = self.pending[i].val;
-        let is_asked = self.flow.is_some_and(|f| !f.from.is_empty()) || ROUND.with_borrow(|r| !r.is_empty());
+        let says_from = self.flow.is_some_and(|f| !f.from.is_empty());
         let is_allocs = |t: u32| matches!(self.s.tokens.all[t as usize], Token::Caller { .. } | Token::Region { .. });
-        let brings = |(new, known): (Set, Set)| self.s.sets.get(new).iter().any(|t| !self.s.sets.get(known).contains(t) && (is_asked || !is_allocs(*t)));
-        [(v.owned, own.owned), (v.top, own.top), (v.deep, own.deep)].into_iter().any(brings)
+        let brings = |of_allocs: bool| {
+            let any = |(new, known): (Set, Set)| self.s.sets.get(new).iter().any(|t| !self.s.sets.get(known).contains(t) && (of_allocs || !is_allocs(*t)));
+            [(v.owned, own.owned), (v.top, own.top), (v.deep, own.deep)].into_iter().any(any)
+        };
+        if brings(says_from) { Some(Asked::ForItself) } else { Some(Asked::ToTell).filter(|_| is_told_to_tell() && brings(true)) }
     }
-    pub fn only_what_its_body_puts_in(&mut self, callee: Callee, contract: &Flow, sink: Sink, first: usize, i: usize) -> Sink {
+    pub fn only_what_its_body_puts_in(&mut self, callee: Callee, contract: &Flow, sink: Sink, first: usize, i: usize, asked: Asked) -> Sink {
         let Callee::Fn { def, .. } = callee else { return sink };
         let others = !(source(i.min(MAX_PARAMS), OWNED) | source(i.min(MAX_PARAMS), TOP) | source(i.min(MAX_PARAMS), DEEP) | source(i.min(MAX_PARAMS), PLACE));
         let is_told = i >= GROWN || contract.sources(i as u32).is_some() || (sink[OWNED] & !ALLOC | sink[TOP] | sink[DEEP]) & others == 0 || self.p.is_std(def);
         if is_told || (first..self.pending.len()).any(|k| self.props(self.pending[k].ty) & (props::REFS | props::CHANNELS | props::LINKS) != 0) {
             return sink;
         }
-        let shown = self.flows.shown_by(self.p, def).grown[i];
+        let shown = asked.ask(|| self.flows.shown_by(self.p, def)).grown[i];
         if shown == u32::MAX {
             return sink;
         }
         let [_, top, deep] = narrowed(sink, shown | 1 << i, false, 0);
-        contract.with_what_goes_in([sink[OWNED] & !flow::sources_of(!(shown | 1 << i)), top, deep])
+        let found = contract.with_what_goes_in([sink[OWNED] & !flow::sources_of(!(shown | 1 << i)), top, deep]);
+        self.knows_more_to_tell |= matches!(asked, Asked::ToTell) && found != sink;
+        found
     }
-    fn is_asked(&self, first: usize) -> bool {
+    fn is_asked(&self, first: usize) -> Option<Asked> {
         let lies_here = |op: &crate::check::Operand| op.place.is_some_and(|pl| self.is_of_this_body(pl.root)) || [op.val.top, op.val.deep].iter().any(|s| self.s.sets.get(*s).iter().any(|t| self.dies_here(*t)));
-        self.flow.is_some_and(|f| !f.from.is_empty()) || ROUND.with_borrow(|r| !r.is_empty()) || self.pending[first..].iter().any(lies_here)
+        let is_for_itself = self.flow.is_some_and(|f| !f.from.is_empty()) || self.pending[first..].iter().any(lies_here);
+        if is_for_itself { Some(Asked::ForItself) } else { Some(Asked::ToTell).filter(|_| is_told_to_tell()) }
     }
     pub fn only_what_its_body_shows(&mut self, callee: Callee, contract: &Flow, first: usize, failing: bool) -> Option<Sink> {
         let Callee::Fn { def, .. } = callee else { return None };
@@ -290,12 +335,15 @@ impl Checker<'_> {
         if contract.sources(into).is_some() || !failing && (self.p.is_std(def) && !self.p.is_std(self.def) || contract.views_from(into) == 0) {
             return None;
         }
-        if !self.is_asked(first) {
+        let asked = self.is_asked(first)?;
+        let shown = asked.ask(|| self.flows.shown_by(self.p, def));
+        let shown = if failing { shown.error } else { shown.result };
+        if shown == u32::MAX {
             return None;
         }
-        let shown = self.flows.shown_by(self.p, def);
-        let shown = if failing { shown.error } else { shown.result };
-        (shown != u32::MAX).then(|| contract.with_what_goes_in(narrowed(declared, shown, false, 0)))
+        let found = contract.with_what_goes_in(narrowed(declared, shown, false, 0));
+        self.knows_more_to_tell |= matches!(asked, Asked::ToTell) && found != declared;
+        Some(found)
     }
 }
 

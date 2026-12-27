@@ -51,6 +51,7 @@ pub struct Props {
     pub linear_runs_to_its_end: bool,
     pub asked: Vec<DefId>,
     bounds: Vec<Bound>,
+    among: FxHashMap<Ty, Vec<(Box<[Bound]>, u32)>>,
 }
 
 fn marks_a_run(t: Ty) -> bool {
@@ -80,6 +81,17 @@ fn behind_ptr(content: u32) -> u32 {
 impl Props {
     pub fn within(&self, bounds: Vec<Bound>) -> Props {
         Props { linear_param: self.linear_param, linear_runs_to_its_end: self.linear_runs_to_its_end, asked: self.asked.clone(), bounds, ..Props::default() }
+    }
+    pub fn of_among(&mut self, p: &Program, t: Ty, bounds: &[Bound]) -> u32 {
+        if !t.has(flags::PARAM) || bounds.is_empty() && self.bounds.is_empty() {
+            return self.of(p, t);
+        }
+        if let Some(known) = self.among.get(&t).and_then(|all| all.iter().find(|x| *x.0 == *bounds)) {
+            return known.1;
+        }
+        let bits = self.within(bounds.to_vec()).of(p, t);
+        self.among.entry(t).or_default().push((bounds.into(), bits));
+        bits
     }
     #[inline]
     pub fn of(&mut self, p: &Program, t: Ty) -> u32 {
