@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::os::fd::{AsRawFd as _, FromRawFd as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -110,7 +111,7 @@ fn on_a_terminal(command: &mut Command, columns: u16, all_of_it: bool, mut answe
     assert!(master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0, "a terminal");
     let name = unsafe { CStr::from_ptr(ptsname(master)) }.to_str().unwrap().to_owned();
     let mut master = unsafe { File::from_raw_fd(master) };
-    let slave = File::options().read(true).write(true).open(name).unwrap();
+    let slave = File::options().read(true).write(true).custom_flags(NO_CONTROL).open(name).unwrap();
     let size = [30u16, columns, 0, 0];
     assert_eq!(unsafe { ioctl(slave.as_raw_fd(), SET_SIZE, size.as_ptr()) }, 0);
     if !command.get_envs().any(|e| e.0 == "TERM") {
