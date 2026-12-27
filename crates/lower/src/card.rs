@@ -181,7 +181,7 @@ impl<'a> Cx<'a> {
             self.diags.lock().unwrap().extend(found);
             return None;
         }
-        let module = crate::assemble(&child, bodies, root, true).module;
+        let module = crate::assemble(&child, bodies, root).module;
         let sort = match stage {
             "vertex" => Sort::Vertex,
             "fragment" => Sort::Fragment,

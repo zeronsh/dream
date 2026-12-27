@@ -25,6 +25,9 @@ pub struct Compiled {
 
 pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     let ((mut c, reads), warnings) = apart(|| separately(|| translate(cx, cache, key)));
+    if !cx.opts.card {
+        c.f.choose_in_loops(|_| true);
+    }
     if c.f.passes_wide(dream_ir::Type::MAX_PASSED_BYTES) {
         c.f = c.f.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES);
         c.sigs = c.sigs.iter().map(|s| s.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES)).collect();

@@ -1,0 +1,35 @@
+use std.shader
+use std.shader.{At, Atomics}
+use std.sync.Atomic
+
+@shader.kernel(1)
+fn noted(at: At, mut here: u32, values: [u32], ends: Atomics<u32>) {
+    let v = values[at.index]
+    here = ends.at(0).lower_to(v) *% 31 +% ends.at(1).raise_to(v)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let (a, b) = (Atomic.new(1i8), Atomic.new(1i8))
+    for v in [3i8, -7, 127, -128, 0] { Out.print("{a.lower_to(v)} {b.raise_to(v, Relaxed)}  ") }
+    Out.println("{a.load()} {b.load()}")
+    let (a, b) = (Atomic.new(9u16), Atomic.new(9u16))
+    for v in [3u16, 65535, 7, 0, 40000] { Out.print("{a.lower_to(v, Release)} {b.raise_to(v, Acquire)}  ") }
+    Out.println("{a.load()} {b.load()}")
+    let (a, b) = (Atomic.new(1i32), Atomic.new(1i32))
+    for v in [3i32, -7, i32.MAX, i32.MIN, 0] { Out.print("{a.lower_to(v, Both)} {b.raise_to(v)}  ") }
+    Out.println("{a.load()} {b.load()}")
+    let (a, b) = (Atomic.new(9u64), Atomic.new(9u64))
+    for v in [3u64, u64.MAX, 7, 1 << 63, 0] {
+        a.lower_to(v)
+        Out.print("{b.raise_to(v)}  ")
+    }
+    Out.println("{a.load()} {b.load()}")
+
+    let ends = Atomics.new(2, 50u32)
+    let values = [60u32, 4000000000, 7, 50, 8]
+    var all = [0u32; 5]
+    for i in 0u32..5 { noted(At { index: i, count: 5 }, mut all[i], values, ends) }
+    Out.println("{all:?} {ends.at(0).load()} {ends.at(1).load()}")
+}

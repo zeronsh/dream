@@ -670,7 +670,6 @@ impl Kept {
             }
             let ids: Vec<SigId> = c.sigs.into_iter().map(|s| *sigs.entry(s).or_insert_with_key(|s| module.sigs.push(s.clone()))).collect();
             let mut body = c.f;
-            body.choose_in_loops(|_| true);
             crate::callees(&mut body, |c| {
                 if let Callee::Indirect(_, s) = c {
                     *s = ids[s.0 as usize];
