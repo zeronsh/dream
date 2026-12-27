@@ -61,15 +61,15 @@ fn packages_of_many_modules_give_what_their_model_gives() {
 }
 
 fn model(name: &str, programs: usize) {
-    checked(name, programs, false);
+    checked(name, programs, None);
 }
 
-fn checked(name: &str, programs: usize, out_of_reach: bool) {
-    let folder = std::env::temp_dir().join(format!("dream-{name}-{out_of_reach}-{}", std::process::id()));
+fn checked(name: &str, programs: usize, below: Option<&str>) {
+    let folder = std::env::temp_dir().join(format!("dream-{name}-{}-{}", below.unwrap_or("alone"), std::process::id()));
     let mut python = python();
     let tools = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz"));
-    if out_of_reach {
-        python.arg(tools.join("out_of_reach.py")).arg(if cfg!(windows) { "python" } else { "python3" });
+    if let Some(below) = below {
+        python.arg(tools.join(below)).arg(if cfg!(windows) { "python" } else { "python3" });
     }
     python.arg(tools.join(name).with_extension("py"));
     python.arg(number("DREAM_FUZZ_FROM", 1).to_string()).arg(number("DREAM_FUZZ", programs).to_string());
@@ -110,7 +110,59 @@ fn what_patterns_ignore_goes_back() {
 
 #[test]
 fn what_was_given_back_is_not_read_again() {
-    checked("refilled", 4, true);
+    checked("refilled", 4, Some("out_of_reach.py"));
+}
+
+#[cfg(target_os = "linux")]
+fn with_a_book_of_blocks(args: &[&str]) -> Output {
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/own_blocks.py")).arg(env!("CARGO_BIN_EXE_dream")).args(args);
+    python.output().unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_block_that_is_given_to_the_wrong_owner_is_found_at_every_size() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/promises/wrong_blocks.dream")).unwrap();
+    let folder = std::env::temp_dir().join(format!("dream-wrong-blocks-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let program = folder.join("wrong_blocks.dream");
+    std::fs::write(&program, &text).unwrap();
+    let wrong = text.lines().filter_map(|l| Some(l.trim().strip_prefix('"')?.split_once("\" => ")?.0.to_string())).collect::<Vec<_>>();
+    assert!(wrong.len() == 15 && wrong[0] == "right", "{wrong:?}");
+    for mode in modes(&["--debug", "--release"]) {
+        let built = folder.join(format!("wrong{mode}"));
+        let done = with_a_book_of_blocks(&["build", &mode, "--accept-assume", "--no-cache", program.to_str().unwrap(), "-o", built.to_str().unwrap()]);
+        assert!(done.status.success(), "{}{}", String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
+        for owner in ["heap", "shared"] {
+            for how in &wrong {
+                for size in ["8", "700", "40000", "3000000"] {
+                    let ran = Command::new(&built).args([owner, how, size]).output().unwrap();
+                    let said = format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+                    let is_told = if how == "right" { ran.status.success() && said == "right\n" } else { !ran.status.success() && (said.contains("own blocks: ") || mode == "--debug" && said.contains("panic: freeing ")) };
+                    assert!(is_told, "{owner} {how} {size} {mode}: {said}");
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn every_block_goes_back_to_its_own_heap() {
+    let folder = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/heaps"));
+    let files: Vec<PathBuf> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|e| e == "dream")).collect();
+    assert!(files.len() > 90);
+    let runs: Vec<(&PathBuf, String)> = files.iter().flat_map(|f| modes(&["--debug", "--release"]).into_iter().map(move |m| (f, m))).collect();
+    let wrong = dream_base::par::par_map(runs.len(), 1, |i| {
+        let ran = with_a_book_of_blocks(&["test", &runs[i].1, "--no-cache", runs[i].0.to_str().unwrap()]);
+        (!ran.status.success()).then(|| format!("{:?}\n{}{}", runs[i], String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr)))
+    });
+    let wrong: Vec<String> = wrong.into_iter().flatten().collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    checked("ignored", 4, Some("own_blocks.py"));
+    checked("refilled", 4, Some("own_blocks.py"));
 }
 
 fn seed_of_this_commit() -> usize {

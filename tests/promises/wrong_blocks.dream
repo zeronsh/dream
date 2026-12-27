@@ -1,0 +1,64 @@
+@trusted
+
+use std.intrinsics.{addr_of_mut, int_to_ptr, slice_ptr}
+use std.alloc.{SharedArena, SharedHeap}
+use std.traits.Release
+
+fn from_ended(size: usize) -> ptr<u8> {
+    var ended = Heap {}
+    let at = ended.alloc(size, 8).address()
+    ended.release()
+    int_to_ptr<u8>(at)
+}
+
+fn run(how: str, n: usize)
+    needs Out, Alloc
+{
+    var other = Heap {}
+    var arena = Arena {}
+    var shared = SharedHeap {}
+    var lone = SharedArena.new()
+    var room = [0u8; 4000000]
+    let p = Alloc.alloc(n, 8)
+    match how {
+        "right" => {
+            let q = Alloc.grow(p, n, n * 3, 8)
+            Alloc.free(q, n * 3, 8)
+            Out.println("right")
+            return
+        }
+        "twice" => { Alloc.free(p, n, 8); Alloc.free(p, n, 8) }
+        "grown away" => {
+            let q = Alloc.grow(p, n, n * 40, 8);
+            Alloc.free(q, n * 40, 8);
+            Alloc.free(p, n, 8)
+        }
+        "size" => Alloc.free(p, n + 1, 8)
+        "heap" => Alloc.free(other.alloc(n, 8), n, 8)
+        "ended" => Alloc.free(from_ended(n), n, 8)
+        "arena" => Alloc.free(arena.alloc(n, 8), n, 8)
+        "shared" => Alloc.free(shared.alloc(n, 8), n, 8)
+        "lone" => Alloc.free(lone.alloc(n, 8), n, 8)
+        "stack" => Alloc.free(addr_of_mut(mut room).cast<u8>(), n, 8)
+        "static" => Alloc.free(slice_ptr("some text that lies in the program".bytes()), n, 8)
+        "grow of heap" => { Alloc.grow(other.alloc(n, 8), n, n + 100, 8); }
+        "grow of arena" => { Alloc.grow(arena.alloc(n, 8), n, n + 100, 8); }
+        "in arena" => arena.free(p, n, 8)
+        "grow in arena" => { arena.grow(p, n, n + 1, 8); }
+        _ => {}
+    }
+    Out.println("NOT TOLD")
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args[3].to_usize() else { 1 }
+    if args[1] == "heap" {
+        provide Alloc = Heap {}
+        run(args[2], n)
+    } else {
+        provide Alloc = SharedHeap {}
+        run(args[2], n)
+    }
+}
