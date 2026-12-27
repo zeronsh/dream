@@ -289,6 +289,50 @@ fn threads_that_parse_beside_each_other_write_first_into_fresh_memory() {
     assert!(least < ALLOWED, "a build with eight threads meets {least} pages one by one, more than {ALLOWED}: memory that is read before it is written is a page of zeros that each write copies, and all that lies beside it");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn tasks_that_keep_values_share_their_mappings() {
+    const ALLOWED: usize = 2_000;
+    let directory = compiler().place().join("tasks");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("main.dream"), TASKS_AT_ONCE).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--release", "--no-cache", "-o", "program", "main.dream"]).current_dir(&directory).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(directory.join("program")).output().unwrap();
+    let said = String::from_utf8(ran.stdout).unwrap();
+    println!("{} of {ALLOWED}", said.trim());
+    let mappings = said.trim().strip_prefix("848890 ").and_then(|n| n.parse::<usize>().ok());
+    assert!(mappings.is_some_and(|n| (1..ALLOWED).contains(&n)), "20,000 tasks at once say `{}`: with more than {ALLOWED} mappings each lies on a stack of its own, and Linux allows 65,530", said.trim());
+}
+
+const TASKS_AT_ONCE: &str = r#"
+use std.sync.Atomic
+fn all(done: view Atomic<u64>) -> usize
+    needs Io, Alloc, Fs
+{
+    var mappings = 0usize
+    Io.scope |mut tasks| {
+        for i in 0..20000u32 {
+            let name = "task {i} keeps this text until it is over"
+            tasks.spawn(move || {
+                if try Io.yield() is Ok(_) { _ = done.add(name.len as u64) }
+            })
+        }
+        mappings = (Fs.read_text("/proc/self/maps") catch { _ => "" }).lines().count()
+    }
+    mappings
+}
+fn main()
+    needs Out, Io, Fs, Alloc
+{
+    provide Alloc = Heap {}
+    let done = Atomic(0u64)
+    let mappings = all(done)
+    Out.println("{done.load()} {mappings}")
+}
+"#;
+
 #[cfg(unix)]
 #[test]
 fn a_build_that_keeps_its_state_leaves_the_work_to_the_process_beside_it() {

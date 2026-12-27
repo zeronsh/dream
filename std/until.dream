@@ -37,6 +37,7 @@ pub fn keep_until_over<T>(list: ptr<usize>, move value: T)
 
 @internal
 @raw
+@noinline
 pub fn give_back_kept(first: usize) {
     var at = first
     while at != 0 {

@@ -295,6 +295,25 @@ fn computes_stack_needs() {
 }
 
 #[test]
+fn what_gives_kept_values_back_needs_room_for_the_deepest_of_them() {
+    let of = |names: &[(&str, u32, &[u32], bool)]| {
+        let mut c = Case::default();
+        for (name, frame, callees, indirect) in names {
+            let f = c.function(name, &[&mov_edi(0), &EXIT]);
+            let code = c.at(f);
+            (code.frame_size, code.has_indirect_calls) = (*frame, *indirect);
+            code.callees = callees.iter().map(|c| FuncId(*c)).collect();
+        }
+        stack_needs(&c.program(Target::host()))
+    };
+    let (gives, one, other) = ("std.until.give_back_kept", "std.until.keep_until_over<String>.callback0", "std.until.keep_until_over<Vec<String>>.callback0");
+    assert_eq!(of(&[("f", 8, &[1], false), (gives, 16, &[], true), (one, 100, &[], false), (other, 40, &[4], false), ("g", 200, &[], false)]), [Some(264), Some(256), Some(100), Some(240), Some(200)]);
+    assert_eq!(of(&[("f", 8, &[1], false), (gives, 16, &[], true), (one, 100, &[], false), (other, 40, &[3], false)]), [None, None, Some(100), None]);
+    assert_eq!(of(&[("f", 8, &[1], false), (gives, 16, &[], true)]), [Some(24), Some(16)]);
+    assert_eq!(of(&[("f", 8, &[1], false), ("mine.give_back_kept", 16, &[], true), (one, 100, &[], false)]), [None, None, Some(100)]);
+}
+
+#[test]
 fn large_programs_link_identically_on_every_run() {
     let mut c = Case { module: Module { globals: IndexVec::default(), ..Default::default() }, ..Default::default() };
     c.sources.add("big.dream", "big", "line\n".repeat(4000));

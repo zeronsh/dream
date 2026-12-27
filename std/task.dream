@@ -1639,7 +1639,7 @@ pub fn suspend() {
 fn begin(group: ptr<Group>, code: usize, env: usize, need: usize)
     requires lasting(group, 1)
 {
-    begin_with(group, code, env, need, 0, 0, 0)
+    begin_with(group, code, env, need, 0, 0, 0, 0)
 }
 
 @noinline
@@ -1650,7 +1650,8 @@ fn begin_with(
     need: usize,
     kept: usize,
     kept_len: usize,
-    extra: usize
+    extra: usize,
+    keeps: usize
 ) -> usize
     requires group.address() == 0 || lasting(group, 1)
     ensures result != 0 && lasting(fiber_at(result), 1)
@@ -1662,7 +1663,7 @@ fn begin_with(
     let apart = if class & 64 == 0 { 0 } else { memory / 4096 % COLOURS * LINE }
     assert size_of<Fiber>() + 8 <= ROOM_OF_FIBER
     let at = end - ROOM_OF_FIBER - apart
-    let info_at = at - 32 - room
+    let info_at = at - 48 - room
     int_to_ptr<u8>(at - room).copy_from(int_to_ptr<u8>(kept), kept_len)
     let first = sys.prepare_stack(info_at, memory, end, fn_addr(enter_task))
     let f = fiber_at(at)
@@ -1706,7 +1707,7 @@ fn begin_with(
             all.live += 1
         })
     }
-    int_to_ptr<[usize; 4]>(info_at).store([code, env, group.address(), extra])
+    int_to_ptr<[usize; 5]>(info_at).store([code, env, group.address(), extra, keeps])
     let me = this_task()
     pausing(me)
     addr_of(l.place().others).store(l.peek().others + 1)
@@ -1722,8 +1723,9 @@ fn enter_task(at: usize) -> usize
     requires at != 0 && lasting(fiber_at(at), 1)
 {
     let f = fiber_at(at)
-    let [code, env, group_at, _] = int_to_ptr<[usize; 4]>(f.peek().outcome).load()
+    let [code, env, group_at, _, keeps] = int_to_ptr<[usize; 5]>(f.peek().outcome).load()
     call_code(code, env)
+    give_back_kept(keeps)
     let l = active_loop()
     if group_at != 0 {
         let group = group_of(group_at)
@@ -2699,6 +2701,7 @@ pub service Io {
             stack_need(run),
             given.address(),
             size_at(given),
+            0,
             0
         )
         Task { fiber, borrows: [] }
@@ -2892,7 +2895,7 @@ impl<E> Tasks<E> {
             panic("the tasks of a scope cannot be moved to another scope")
         }
         let given = addr_of(body)
-        let held = Laden { body: given.load(), kept: self.own }
+        let keeps = self.own
         if on_cores() {
             if waits_elsewhere(body) {
                 if moves() {
@@ -2915,15 +2918,14 @@ impl<E> Tasks<E> {
             }
             let group = self.group.address()
             cores.spawn_in(group, addr_of(run), fn_addr(run), stack_need(run), given, self.at[0])
-            self.kept = joined_kept(held.kept, self.kept)
+            self.kept = joined_kept(keeps, self.kept)
             self.own = 0
             return
         }
         let run = || {
-            let Laden { body: work, kept } = own_copy(addr_of(held)).load()
+            let mine = own_copy(given).load()
             let shared = int_to_ptr<Tasks<E>>(int_to_ptr<usize>(outcome_here()).add(3).load())
-            let outcome = try work()
-            if kept != 0 { give_back_kept(kept) }
+            let outcome = try mine()
             if outcome is Err(_) { note(shared.address(), true) }
             if outcome.err() is Some(e) && shared.peek().problem.peek() is None {
                 shared.peek().problem.store(Some(move e))
@@ -2935,16 +2937,21 @@ impl<E> Tasks<E> {
             self.group,
             fn_addr(run),
             addr_of(run).address(),
-            stack_need(run),
-            addr_of(held).address(),
-            size_at(addr_of(held)),
-            self.at[0]
+            if keeps == 0 {
+                stack_need(run)
+            } else {
+                larger_need(stack_need(run), stack_need(|| give_back_kept(keeps)))
+            },
+            given.address(),
+            size_at(given),
+            self.at[0],
+            keeps
         )
         self.own = 0
     }
 }
 
-struct Laden<F> { body: F, kept: usize }
+fn larger_need(a: usize, b: usize) -> usize { if a == 0 || b == 0 { 0 } else { max(a, b) } }
 
 enum Manner {
     Usual
@@ -3658,6 +3665,34 @@ test "a task that ends keeps to its stack while it looks for the next one" {
             expect (words - free) * 8 <= need + room_beyond_need()
         }
     }
+}
+
+test "tasks that wait or start others lie on stacks of a known size" {
+    if stack_need(|| keep_scratch(this_task())) == 0 { return }
+    fn tell(known: view Atomic<u32>, unknown: view Atomic<u32>) {
+        _ = if fiber_at(this_task()).peek().class & 64 == 0 { known.add(1) } else { unknown.add(1) }
+    }
+    fn begin_all(known: view Atomic<u32>, unknown: view Atomic<u32>)
+        needs Io
+    {
+        Io.scope |mut tasks| {
+            for i in 0..4u32 {
+                tasks.spawn(move || { tell(known, unknown) })
+                tasks.spawn || {
+                    tell(known, unknown)
+                    let inner = Io.spawn(move || {
+                        tell(known, unknown)
+                        i
+                    })
+                    if Io.wait(move inner) != i { _ = unknown.add(1) }
+                }
+            }
+        }
+    }
+    provide Io = TaskIo.with_fake_time()
+    let (known, unknown) = (Atomic(0u32), Atomic(0u32))
+    begin_all(known, unknown)
+    expect (known.load(), unknown.load()) == (12, 0)
 }
 
 test "many tasks reuse stacks" {
