@@ -16,6 +16,7 @@ const RADIX_SMALLEST: usize = 100
 const AT_ONCE: usize = 4
 const RADIX_SMALLEST_STABLE: usize = 60
 const FEW_ALIKE: usize = 5
+const FEW_HEADS: usize = 40
 const SOON: usize = 12
 const PACKED_BITS: u32 = 48
 const ASIDE: usize = 16
@@ -829,13 +830,35 @@ fn write_runs<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     }
 }
 
-fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
+trait Pieces { fn have_room() -> bool }
+
+struct WithRoom {}
+
+struct WithoutRoom {}
+
+impl Pieces for WithRoom {
+    @inline
+    fn have_room() -> bool { true }
+}
+
+impl Pieces for WithoutRoom {
+    @inline
+    fn have_room() -> bool { false }
+}
+
+fn sort_digits<T, F, P: Pieces>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F, pieces: P)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
     if n <= piece<T>() {
         if !orders_numbers(order) {
-            sort_by_numbers(p, n, order)
+            if !P.have_room() {
+                sort_by_numbers(p, n, order)
+            } else if n < FEW_HEADS {
+                insert_tail(p, 1, n, |a, b| order_number(a, order) < order_number(b, order))
+            } else {
+                sort_piece(p, n, space, order)
+            }
         } else if has_lanes() {
             sort_short_numbers(p, n, space, order)
         } else if n < RADIX_SMALLEST {
@@ -928,12 +951,12 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     {
         let next = if d == size { n } else { max(end, min(starts[d], n)) }
         if next - start > piece<T>() || end - start > 1000 {
-            if end > start { sort_digits(p.add(start), end - start, space, order) }
+            if end > start { sort_digits(p.add(start), end - start, space, order, pieces) }
             start = end
         }
         end = next
     }
-    sort_digits(p.add(start), end - start, space, order)
+    sort_digits(p.add(start), end - start, space, order, pieces)
 }
 
 fn rank_places(p: ptr<Held<Placed>>, n: usize, other: usize, ranks: usize)
@@ -1425,7 +1448,7 @@ fn sort_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
         let space = borrow_space(max(digits, n / FEW_ASTRAY))
         defer { space.end() }
         if n < RADIX_SMALLEST || !sort_astray(p, n, space.at, order) {
-            sort_digits(p, n, space.at, order)
+            sort_digits(p, n, space.at, order, WithRoom {})
         }
     }
 }
@@ -1638,7 +1661,7 @@ fn sort_heads<R: Beside>(p: ptr<Held<Packed<R>>>, n: usize, space: ptr<Held<Pack
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    sort_digits(p, n, space, |a: Packed<R>, b: Packed<R>| a.head.cmp(b.head))
+    sort_digits(p, n, space, |a: Packed<R>, b: Packed<R>| a.head.cmp(b.head), WithRoom {})
 }
 
 @noinline
@@ -2233,7 +2256,7 @@ fn sort_slice<T, F>(mut xs: [T], order: F) {
         if xs.len <= most_cached<T>() || for_debug() {
             sort_by_numbers(p, xs.len, order)
         } else if is_far_from_order(p, xs.len, order) {
-            sort_digits(p, xs.len, p, order)
+            sort_digits(p, xs.len, p, order, WithoutRoom {})
         }
     } else if shares_copies() {
         sort_as_keys(slice_ptr(xs).cast<Held<T>>(), xs.len, order)
