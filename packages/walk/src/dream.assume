@@ -97,7 +97,6 @@ walk.Walk.run: ready(state_at, 1)
 walk.Walk.run: ready(state_at, 1)
 walk.Walk.run: ready(w, 1)
 walk.Walk.run: ready(w, 1)
-walk.Walk.run: ready(w, 1)
 walk.Walk.run: ready(worker_at, 1)
 walk.Walk.run: ready(worker_at, 1)
 walk.Walk.run: what a turn of this loop gives away is its own again in the next

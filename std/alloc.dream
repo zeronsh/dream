@@ -698,12 +698,14 @@ fn dedicated_size_for(size: usize) -> usize
     (size +% (unit - 1)) & ~(unit - 1)
 }
 
+@inline
+fn is_only_reserved() -> bool { !on_windows() && !on_wasm() && !on_bare() && !gives_memory() }
+
 fn chunk_size_to_grow(needed: usize) -> usize
     ensures aligned<usize>(result) &&
         (needed > 2 * LARGEST || result >= needed && result >= FIRST_CHUNK)
 {
-    let is_only_reserved = !on_windows() && !on_wasm() && !on_bare() && !gives_memory()
-    if needed < LARGEST_WITH_ROOM && is_only_reserved {
+    if needed < LARGEST_WITH_ROOM && is_only_reserved() {
         return chunk_size_for(min(needed * 4, LARGEST_WITH_ROOM))
     }
     chunk_size_for(needed)
@@ -2324,6 +2326,15 @@ fn large_at(at: usize) -> Large
 const SIZE_CLASSES: usize = 41
 const LARGEST_IN_LISTS: usize = 32768
 const LARGE: usize = 41
+const LARGEST_IN_FIELD: usize = 1048576
+const LEAST_FIELD: usize = 524288
+const LARGEST_FIELD: usize = 4194304
+const FIELD_ROWS: usize = 6
+const FIELD_BITS: usize = 128
+const MOST_FIELDS: usize = 8
+const MOST_TURNS_WIDE: usize = 8
+const MOST_IDLE: usize = 8192
+const LEAST_LENT: usize = 8
 
 struct Run {
     from: usize
@@ -2337,10 +2348,300 @@ impl Copy for Run {}
 pub struct Heap {
     lists: [Spare; 41] = [Spare { at: 0 }; 41]
     large: Large = Large { at: 0 }
+    fields: Fields = Fields {}
     pages: Arena = Arena {}
     runs: [Run; 7] = [Run { from: 0, to: 0 }; 7]
     fresh: Run = Run { from: 0, to: 0 }
     left_until_gathered: usize = 524288
+}
+
+struct Field {
+    next: usize
+    previous: usize
+    longest: usize
+    free: usize
+    fresh: usize
+    wiped: usize
+    tried: usize
+    used: usize
+    idle: usize
+    whole: Rest
+}
+
+struct BlockHead {
+    field: usize
+    bytes: usize
+    unused: [usize; 5]
+    used: usize
+}
+
+struct Fields {
+    rows: [usize; 6] = [0; 6]
+    bytes: usize = 0
+    taken: usize = 0
+    idle: usize = 0
+    given: usize = 0
+    asked: usize = 0
+    turns_wide: usize = 0
+}
+
+@inline
+fn row_of(pages: usize) -> usize
+    ensures result < FIELD_ROWS
+{
+    min(usize.BITS as usize - 3 -| (pages | 1).leading_zeros() as usize, FIELD_ROWS - 1)
+}
+
+@noinline
+fn next_bit(words: usize, from: usize, end: usize, flipped: u64) -> usize
+    ensures result <= max(from, end)
+{
+    if from >= end { return end }
+    var at = from / 64
+    var word = (place_at<u64>(words +% at *% 8).load() ^ flipped) & u64.MAX << (from % 64) as u32
+    while word == 0 {
+        at +%= 1
+        if at *% 64 >= end { return end }
+        word = place_at<u64>(words +% at *% 8).load() ^ flipped
+    }
+    min(at *% 64 +% word.trailing_zeros() as usize, end)
+}
+
+@noinline
+fn start_of_run(words: usize, from: usize) -> usize {
+    let last = from -% 1
+    var at = last / 64
+    var word = ~place_at<u64>(words +% at *% 8).load() & u64.MAX >> (63 - last % 64) as u32
+    while word == 0 {
+        at -%= 1
+        word = ~place_at<u64>(words +% at *% 8).load()
+    }
+    at *% 64 +% 64 -% word.leading_zeros() as usize
+}
+
+@noinline
+fn flip_bits(words: usize, from: usize, count: usize) {
+    var at = from
+    let end = from +% count
+    while at < end {
+        let some = min(64 - at % 64, end -% at)
+        let word = place_at<u64>(words +% (at / 64) *% 8)
+        word.store(word.load() ^ (u64.MAX >> (64 -% some) as u32) << (at % 64) as u32)
+        at +%= some
+    }
+}
+
+fn find_pages(field: usize, count: usize) -> (usize, usize) {
+    let end = place_at<Field>(field).peek().whole.bytes / PAGE
+    let bits = field +% FIELD_BITS
+    var (at, longest) = (0usize, 0usize)
+    loop {
+        at = next_bit(bits, at, end, 0)
+        if at >= end { return (0, longest) }
+        let stop = next_bit(bits, at, end, u64.MAX)
+        if stop -% at >= count { return (at, 0) }
+        longest = max(longest, stop -% at)
+        at = stop
+    }
+}
+
+impl Fields {
+    fn take(mut self, size: usize) -> ptr<u8> {
+        let count = (size +% LINE +% PAGE - 1) / PAGE
+        for row in row_of(count)..FIELD_ROWS {
+            var field = self.rows[row]
+            for _ in 0..MOST_FIELDS {
+                if field == 0 { break }
+                let next = place_at<Field>(field).peek().next
+                if place_at<Field>(field).peek().longest >= count {
+                    let (at, longest) = find_pages(field, count)
+                    if at != 0 { return self.take_at(field, at, count, size) }
+                    self.set_longest(field, longest)
+                }
+                field = next
+            }
+        }
+        let field = self.add(count)
+        self.take_at(field, 1, count, size)
+    }
+    fn take_at(mut self, field: usize, at: usize, count: usize, size: usize) -> ptr<u8> {
+        let f = place_at<Field>(field)
+        let is_new = at >= f.peek().fresh
+        if !is_new { self.count_idle(field, count) }
+        self.count_taken(field, at, count)
+        let block = field +% at *% PAGE
+        let head = place_at<BlockHead>(block)
+        addr_of(head.place().field).store(field)
+        addr_of(head.place().bytes).store(count *% PAGE +% 1)
+        addr_of(head.place().used).store(!is_new as usize)
+        let lines = max((count *% PAGE -% size) / LINE, 1)
+        let place = (block / PAGE +% block / PAGE / PLACES) % min(lines, PLACES)
+        int_to_ptr<u8>(block +% LINE *% (place +% 1))
+    }
+    fn count_taken(mut self, field: usize, from: usize, count: usize) {
+        let f = place_at<Field>(field)
+        flip_bits(field +% FIELD_BITS, from, count)
+        addr_of(f.place().free).store(f.peek().free -% count)
+        addr_of(f.place().fresh).store(max(f.peek().fresh, from +% count))
+        self.taken +%= count
+    }
+    fn count_idle(mut self, field: usize, count: usize) {
+        let idle = addr_of(place_at<Field>(field).place().idle)
+        let before = idle.load()
+        idle.store(before -| count)
+        self.idle -%= min(before, count)
+    }
+    @noinline
+    fn set_longest(mut self, field: usize, longest: usize) {
+        let place = addr_of(place_at<Field>(field).place().longest)
+        let before = place.load()
+        place.store(longest)
+        if row_of(before) != row_of(longest) {
+            self.leave_row(field, row_of(before))
+            self.enter_row(field, row_of(longest))
+        }
+    }
+    fn enter_row(mut self, field: usize, row: usize)
+        requires row < FIELD_ROWS
+    {
+        let next = self.rows[row]
+        addr_of(place_at<Field>(field).place().next).store(next)
+        addr_of(place_at<Field>(field).place().previous).store(0)
+        if next != 0 { addr_of(place_at<Field>(next).place().previous).store(field) }
+        self.rows[row] = field
+    }
+    fn leave_row(mut self, field: usize, row: usize)
+        requires row < FIELD_ROWS
+    {
+        let (next, previous) = (
+            place_at<Field>(field).peek().next,
+            place_at<Field>(field).peek().previous
+        )
+        if previous == 0 {
+            self.rows[row] = next
+        } else {
+            addr_of(place_at<Field>(previous).place().next).store(next)
+        }
+        if next != 0 { addr_of(place_at<Field>(next).place().previous).store(previous) }
+    }
+    fn fills_its_pages(mut self) -> bool {
+        if self.asked == 0 {
+            if self.turns_wide != 0 { self.turns_wide = (self.turns_wide +% 1) % MOST_TURNS_WIDE }
+            return self.turns_wide != 0
+        }
+        let f = place_at<Field>(self.asked).peek()
+        let there = sys.pages_there(self.asked, f.whole.bytes)
+        self.turns_wide = (there *% 8 >= (f.whole.bytes / PAGE -% f.free) *% 7) as usize
+        self.turns_wide != 0
+    }
+    @cold
+    @noinline
+    fn add(mut self, count: usize) -> usize {
+        let least = if is_only_reserved() { LEAST_FIELD } else { FIRST_CHUNK }
+        let step = min(self.bytes / 2 + 1, LARGEST_FIELD).next_power_of_two()
+        let wanted = max(max(step, least), (count *% PAGE +% PAGE).next_power_of_two())
+        let is_wide = wanted >= LARGE_PAGE && self.fills_its_pages()
+        let (chunk, bytes) = take_chunk(wanted, if is_wide { wanted } else { FIRST_CHUNK }, false)
+        let f = place_at<Field>(chunk)
+        let (pages, is_used) = (bytes / PAGE, f.peek().used != 0)
+        addr_of(f.place().whole).store(Rest { at: chunk, bytes })
+        addr_of(f.place().longest).store(pages -% 1)
+        addr_of(f.place().free).store(pages -% 1)
+        addr_of(f.place().fresh).store(if is_used { pages } else { 1 })
+        addr_of(f.place().idle).store(0)
+        self.asked = if is_used || is_wide { 0 } else { chunk }
+        ptr_set(int_to_ptr<u8>(chunk +% FIELD_BITS), 0, 128)
+        flip_bits(chunk +% FIELD_BITS, 1, pages -% 1)
+        self.enter_row(chunk, row_of(pages -% 1))
+        self.bytes +%= bytes
+        chunk
+    }
+    @noinline
+    fn give(mut self, block: usize) {
+        let head = place_at<BlockHead>(block).peek()
+        let (field, count) = (head.field, head.bytes / PAGE)
+        let f = place_at<Field>(field)
+        let (at, pages) = ((block -% field) / PAGE, f.peek().whole.bytes / PAGE)
+        let bits = field +% FIELD_BITS
+        flip_bits(bits, at, count)
+        let free = f.peek().free +% count
+        addr_of(f.place().free).store(free)
+        self.taken -%= count
+        if free +% 1 == pages { return self.end(field) }
+        let run = next_bit(bits, at, pages, u64.MAX) -% start_of_run(bits, at)
+        if run > f.peek().longest { self.set_longest(field, run) }
+        addr_of(f.place().idle).store(f.peek().idle +% count)
+        self.idle +%= count
+        self.given = if self.idle > max(self.taken, MOST_IDLE) { self.given +% count } else { 0 }
+        if self.given > self.idle {
+            self.given = 0
+            self.lend_idle()
+        }
+    }
+    @noinline
+    fn end(mut self, field: usize) {
+        let f = place_at<Field>(field).peek()
+        self.leave_row(field, row_of(f.longest))
+        if self.asked == field { self.asked = 0 }
+        self.idle -%= f.idle
+        self.bytes -%= f.whole.bytes
+        let whole = f.whole
+        if whole.at == 0 || whole.bytes < FIRST_CHUNK { return }
+        keep_chunk(whole.taken(), whole.bytes)
+    }
+    @cold
+    @noinline
+    fn lend_idle(mut self) {
+        for row in 0..FIELD_ROWS {
+            var field = self.rows[row]
+            while field != 0 {
+                let f = place_at<Field>(field)
+                let (idle, end) = (f.peek().idle, f.peek().fresh)
+                if idle *% 8 >= f.peek().whole.bytes / PAGE {
+                    self.count_idle(field, idle)
+                    let bits = field +% FIELD_BITS
+                    var at = next_bit(bits, 0, end, 0)
+                    while at < end {
+                        let stop = next_bit(bits, at, end, u64.MAX)
+                        if stop -% at >= LEAST_LENT {
+                            sys.forget_pages(field +% at *% PAGE, (stop -% at) *% PAGE)
+                        }
+                        at = next_bit(bits, stop, end, 0)
+                    }
+                }
+                field = f.peek().next
+            }
+        }
+    }
+    @noinline
+    fn grow(mut self, p: ptr<u8>, block: usize, new: usize) -> bool {
+        let head = place_at<BlockHead>(block)
+        let (field, had) = (head.peek().field, head.peek().bytes / PAGE)
+        let count = (p.address() -% block +% new +% PAGE - 1) / PAGE
+        if count <= had { return true }
+        let at = (block -% field) / PAGE
+        let (from, to) = (at +% had, at +% count)
+        if new > LARGEST_IN_FIELD || to > place_at<Field>(field).peek().whole.bytes / PAGE {
+            return false
+        }
+        if next_bit(field +% FIELD_BITS, from, to, u64.MAX) != to { return false }
+        if from < place_at<Field>(field).peek().fresh { self.count_idle(field, count -% had) }
+        self.count_taken(field, from, count -% had)
+        addr_of(head.place().bytes).store(count *% PAGE +% 1)
+        true
+    }
+    fn end_all(mut self) {
+        for row in 0..FIELD_ROWS {
+            while self.rows[row] != 0 {
+                let field = place_at<Field>(self.rows[row]).peek()
+                self.rows[row] = field.next
+                let whole = field.whole
+                if whole.at == 0 || whole.bytes < FIRST_CHUNK { return }
+                give_chunk(whole.taken(), whole.bytes)
+            }
+        }
+        self = Fields {}
+    }
 }
 
 struct Marks {
@@ -2664,6 +2965,9 @@ impl Heap {
     fn take_large(mut self, size: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
     {
+        if !for_size() && size <= LARGEST_IN_FIELD && align <= LINE {
+            return self.fields.take(size)
+        }
         if size > LARGEST || align > 4096 { out_of_memory(size) }
         let needed = size + max(align, FARTHEST)
         self.take_long(chunk_size_for(needed), needed, align)
@@ -2683,6 +2987,9 @@ impl Heap {
     fn take_to_grow(mut self, size: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
     {
+        if !for_size() && size <= LARGEST_IN_FIELD && align <= LINE {
+            return self.fields.take(size)
+        }
         if size > LARGEST || align > 4096 { out_of_memory(size) }
         let needed = size + max(align, FARTHEST)
         let wanted = chunk_size_to_grow(needed)
@@ -2733,6 +3040,7 @@ impl Heap {
     @noinline
     fn free_large(mut self, p: ptr<u8>) {
         let chunk = header_of(p)
+        if !for_size() && chunk.bytes() % 2 == 1 { return self.fields.give(chunk.at) }
         self.unlink(chunk)
         keep_chunk(chunk.at, chunk.bytes())
     }
@@ -2743,16 +3051,22 @@ impl Heap {
         let chunk = header_of(p)
         let offset = p.address() -% chunk.at
         let bytes = chunk.bytes()
-        if new <= bytes - offset { return p }
+        let is_in_field = !for_size() && bytes % 2 == 1
+        if is_in_field && self.fields.grow(p, chunk.at, new) { return p }
+        if !is_in_field && new <= bytes - offset { return p }
         if new > LARGEST { out_of_memory(new) }
         let needed = new + max(align, FARTHEST)
         let wanted = chunk_size_to_grow(needed)
-        self.unlink(chunk)
-        let larger = larger_kept(wanted)
-        if larger != 0 {
-            let q = self.take_long(larger, needed, align)
+        if !is_in_field { self.unlink(chunk) }
+        let larger = if is_in_field { 0 } else { larger_kept(wanted) }
+        if is_in_field || larger != 0 {
+            let q = if is_in_field {
+                self.take_to_grow(new, align)
+            } else {
+                self.take_long(larger, needed, align)
+            }
             q.copy_from(p, old)
-            keep_chunk(chunk.at, bytes)
+            if is_in_field { self.fields.give(chunk.at) } else { keep_chunk(chunk.at, bytes) }
             return q
         }
         let moved = remap_memory(chunk.at, bytes, wanted)
@@ -2807,12 +3121,14 @@ impl Alloc for Heap {
     @noinline
     fn alloc_zeroed(mut self, size: usize, align: usize) -> ptr<u8> {
         let p = self.alloc(size, align)
-        if size_class(size, align) < SIZE_CLASSES {
-            ptr_set(p, 0, size)
-            return p
-        }
+        let is_large = size_class(size, align) >= SIZE_CLASSES
+        if is_large && header_of(p).mark_of_use().load() == 0 { return p }
         let chunk = header_of(p)
-        if chunk.mark_of_use().load() != 0 { wipe_block(chunk.at, p, size) }
+        if is_large && (for_size() || chunk.bytes() % 2 == 0) {
+            wipe_block(chunk.at, p, size)
+        } else {
+            ptr_set(p, 0, size)
+        }
         p
     }
     fn forget(mut self, from: usize, to: usize) -> usize { forget_memory(from, to) }
@@ -2837,6 +3153,7 @@ impl Release for Heap {
             self.unlink(chunk)
             give_chunk(chunk.at, chunk.bytes())
         }
+        if !for_size() { self.fields.end_all() }
         self.pages.reset()
         self.lists = [Spare { at: 0 }; 41]
         self.runs = [Run { from: 0, to: 0 }; 7]
@@ -3313,6 +3630,139 @@ test "a long block that grows keeps its place while its chunk has room" {
     let last = Alloc.grow(later, 250000, 3000000, 8)
     for i in (0..250000usize).step_by(1000) { expect last.add(i).load() == 7 }
     Alloc.free(last, 3000000, 8)
+}
+
+fn count_fields(fields: Fields) -> usize {
+    var (count, bytes, taken, idle) = (0usize, 0usize, 0usize, 0usize)
+    for row in 0..FIELD_ROWS {
+        var (field, before) = (fields.rows[row], 0usize)
+        while field != 0 {
+            let f = place_at<Field>(field).peek()
+            let (pages, bits) = (f.whole.bytes / PAGE, field + FIELD_BITS)
+            var (free, longest) = (0usize, 0usize)
+            var at = next_bit(bits, 0, pages, 0)
+            while at < pages {
+                let stop = next_bit(bits, at, pages, u64.MAX)
+                expect start_of_run(bits, at) == at && start_of_run(bits, stop - 1) == at
+                free += stop - at
+                longest = max(longest, stop - at)
+                at = next_bit(bits, stop, pages, 0)
+            }
+            expect free == f.free && longest <= f.longest && f.idle <= f.free
+            expect row_of(f.longest) == row && f.previous == before
+            count += 1
+            bytes += f.whole.bytes
+            taken += pages - 1 - free
+            idle += f.idle
+            before = field
+            field = f.next
+        }
+    }
+    expect bytes == fields.bytes && taken == fields.taken && idle == fields.idle
+    count
+}
+
+test "blocks of 32 KB to 1 MB share fields and never overlap" {
+    if for_size() { return }
+    var heap = Heap {}
+    let h = addr_of_mut(mut heap)
+    {
+        provide Alloc = in_heap(h.address())
+        var blocks: Vec<Block> = []
+        var seed = 99u64
+        for turn in 0..4000usize {
+            seed = seed *% 6364136223846793005 +% 1442695040888963407
+            let size = (20000usize << (seed >> 61) as u32) % 1400000 + (seed >> 40) as usize % 20000
+            let mark = (turn % 251) as u8
+            if blocks.len < 60 {
+                let at = if turn % 5 == 0 {
+                    Alloc.alloc_zeroed(size, 8)
+                } else {
+                    Alloc.alloc(size, 8)
+                }
+                if turn % 5 == 0 { expect is_zero(at, size) }
+                ptr_set(at, mark, size)
+                blocks.push(Block { at, size, mark })
+                continue
+            }
+            let old = blocks.swap_remove((seed >> 33) as usize % blocks.len)
+            expect holds(old.at, old.size, old.mark)
+            if turn % 4 != 0 || old.size > 2000000 {
+                Alloc.free(old.at, old.size, 8)
+            } else {
+                let at = Alloc.grow(old.at, old.size, old.size + size, 8)
+                expect holds(at, old.size, old.mark)
+                ptr_set(at, mark, old.size + size)
+                blocks.push(Block { at, size: old.size + size, mark })
+            }
+            if turn % 500 == 0 { h.change(|mut h| h.fields.lend_idle()) }
+            if turn % 100 == 0 { count_fields(h.peek().fields) }
+        }
+        expect count_fields(h.peek().fields) > 1
+        while blocks.pop() is Some(b) {
+            expect holds(b.at, b.size, b.mark)
+            Alloc.free(b.at, b.size, 8)
+        }
+        blocks.free()
+    }
+    expect count_fields(h.peek().fields) == 0
+    h.change(|mut h| h.release())
+}
+
+test "neighbours in a field join when they are free" {
+    if for_size() || !is_only_reserved() { return }
+    var heap = Heap {}
+    let h = addr_of_mut(mut heap)
+    {
+        provide Alloc = in_heap(h.address())
+        let first = Alloc.alloc(50000, 8)
+        let second = Alloc.alloc(50000, 8)
+        expect second.address() - first.address() < 60000
+        Alloc.free(second, 50000, 8)
+        let longer = Alloc.grow(first, 50000, 100000, 8)
+        expect longer.address() == first.address()
+        let third = Alloc.alloc(50000, 8)
+        expect count_fields(h.peek().fields) <= 2
+        Alloc.free(longer, 100000, 8)
+        Alloc.free(third, 50000, 8)
+        expect count_fields(h.peek().fields) == 0
+    }
+    h.change(|mut h| h.release())
+}
+
+test "pages of blocks that are not filled stay with the system" {
+    if for_size() || !is_only_reserved() || on_bsd() { return }
+    let unused = map_plain(4.mib)
+    int_to_ptr<u8>(unused + 2.mib).store(1)
+    let takes_one_page = sys.pages_there(unused, 4.mib) == 1
+    unmap_memory(unused, 4.mib)
+    if !takes_one_page { return }
+    empty_cache()
+    var heap = Heap {}
+    let h = addr_of_mut(mut heap)
+    {
+        provide Alloc = in_heap(h.address())
+        var blocks: Vec<Block> = []
+        for _ in 0..400 {
+            let at = Alloc.alloc(100000, 8)
+            ptr_set(at, 1, 100)
+            blocks.push(Block { at, size: 100000, mark: 1 })
+        }
+        var (there, all) = (0usize, 0usize)
+        for row in 0..FIELD_ROWS {
+            var field = h.peek().fields.rows[row]
+            while field != 0 {
+                let f = place_at<Field>(field).peek()
+                there += sys.pages_there(field, f.whole.bytes)
+                all += f.whole.bytes / PAGE
+                field = f.next
+            }
+        }
+        expect all >= 10000 && there < 1000
+        for b in blocks { Alloc.free(b.at, b.size, 8) }
+        blocks.free()
+    }
+    h.change(|mut h| h.release())
 }
 
 test "fixed buffers do not touch the system" {

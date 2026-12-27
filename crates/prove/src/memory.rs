@@ -253,7 +253,7 @@ const MOST_FOLLOWED: usize = 2000;
 const STEPS: u32 = 24;
 const MOST_HELD: u32 = 60;
 const LEAST_TO_SPLIT: u32 = 6;
-const WORK: u32 = 200;
+const WORK: u32 = 300;
 const MOST_LOOKED_AT: usize = 400;
 
 const MOST_NEAR: usize = 6;

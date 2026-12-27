@@ -1063,6 +1063,16 @@ pub fn lend_pages(at: usize, bytes: usize) {
     }
 }
 
+pub fn pages_there(at: usize, bytes: usize) -> usize {
+    if on_wasm() || on_bare() || on_windows() || on_bsd() { return 0 }
+    var marks = [0u8; 1024]
+    if bytes > 1024 * 4096 { return 0 }
+    if linux(27, at, bytes, addr_of_mut(mut marks).address(), 0, 0, 0) != 0 { return 0 }
+    var sum = 0usize
+    for m in marks { sum +%= (m & 1) as usize }
+    sum
+}
+
 @inline
 pub fn choose_pages(at: usize, bytes: usize, large: bool) {
     if on_wasm() || on_bare() { return }
