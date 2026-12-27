@@ -553,7 +553,7 @@ impl Asm {
             assert!(to != UNBOUND, "label {} was never bound", f.label);
             let w = &mut self.buf[f.at as usize];
             match f.reach {
-                Reach::Table(table) => *w = (to as i32 - table as i32) as u32 * 4,
+                Reach::Table(table) => *w = (to.wrapping_sub(table) as i32).wrapping_mul(4) as u32,
                 reach => *w |= place(reach, to as i64 - f.at as i64),
             }
         }

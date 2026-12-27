@@ -121,3 +121,17 @@ fn lines_heights_and_frames_end_where_the_code_ends() {
     assert_eq!(c.heights, [(12, Height::below(16)), (16, Height::CALLER), (20, Height::BODY)]);
     assert_eq!(c.lines.iter().map(|l| l.0).collect::<Vec<_>>(), [4, 20, 28]);
 }
+
+#[test]
+fn a_table_leads_back_to_an_equal_way_out() {
+    let mut a = Asm::default();
+    let [first, second, last] = [a.label(), a.label(), a.label()];
+    a.b_if(Cond::Ne, first);
+    way(&mut a, first, true, &[1, 2]);
+    a.jump_table(2, [second, last].into_iter());
+    a.bind(last);
+    a.word(step(9));
+    way(&mut a, second, true, &[1, 2]);
+    let all = words(&a.finish());
+    assert_eq!(all[1..], [step(1), step(2), RET, -12i32 as u32, 8, step(9)]);
+}
