@@ -126,13 +126,23 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             None => self.cx.provides_heaps() && !self.may_be_lent_an_alloc(),
         };
         let ExprKind::Call { args, .. } = self.kind(call) else { return };
-        let is_heap = is_heap && self.body().args[args].iter().any(|a| a.mode != Mode::Read && self.holds_memory(a.value));
+        let is_heap = is_heap && self.body().args[args].iter().any(|a| a.mode != Mode::Read && self.holds_memory(a.value) || self.is_a_callback_that_gives_memory(a.value));
         let f = &self.frames[self.fr];
         if !is_heap || !self.tells_leaks() || self.b.dead() || !self.is_of_the_user(f.def) {
             return;
         }
         let head = format!("what `{}` drops here is not given back to the `Heap` before that ends", self.cx.p.defs[def].name);
         crate::told::tell(Diag::warning("W0526", self.body().exprs[call].span, head).note("it is not certain that all of it was made with the `Alloc` of this place"));
+    }
+    fn is_a_callback_that_gives_memory(&mut self, e: ExprId) -> bool {
+        match self.type_of(e).erase_views().kind() {
+            TyKind::Closure(d, id, args) if d.is_some() => {
+                let c = &self.cx.bodies.body(d).unwrap().closures[ClosureId(id)];
+                [c.ret].iter().chain(&c.fails).any(|t| self.cx.owns_in_place(self.cx.mono_in_closure(d, id, *t, args)))
+            }
+            TyKind::Fn(f) => [f.ret].iter().chain(f.fails).any(|t| self.cx.owns_in_place(*t)),
+            _ => false,
+        }
     }
     fn holds_memory(&mut self, e: ExprId) -> bool {
         let ty = self.type_of(e);
@@ -158,7 +168,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn tell_what_is_kept(&mut self, e: ExprId, l: Lay) {
         if self.takes_apart != Some((self.fr, e)) && self.tells_leaks() && !matches!(l.ty.kind(), TyKind::Opaque(..)) && !self.only_shows(e, 0) && !self.is_held(e, l) {
             self.tell_kept(self.body().exprs[e].span, "this value", l.ty);
+            if self.env_of_the_unnamed(e, l).is_none() {
+                self.tell_kept_from_outside(e, l.ty);
+            }
         }
+    }
+    pub fn tell_kept_from_outside(&mut self, e: ExprId, ty: Ty) {
+        let is_unseen = self.tells_all() && self.cx.provides_heaps() && self.current_alloc().is_some() && !self.alloc_takes_back();
+        if !is_unseen || self.b.dead() || self.is_never_owned(ty) || !self.is_of_the_user(self.frames[self.fr].def) || !self.homes_here().as_ref().as_ref().is_some_and(|h| h.is_made_elsewhere(e)) {
+            return;
+        }
+        let head = format!("the memory of this value, a `{}`, is not given back to the `Heap` before that ends", self.cx.p.ty_str(ty));
+        crate::told::tell(Diag::warning("W0526", self.body().exprs[e].span, head).note("it is made with an `Alloc` outside of this closure, which has another one"));
     }
     fn is_held(&mut self, e: ExprId, l: Lay) -> bool {
         let info = self.frames[self.fr].info;
@@ -346,7 +367,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if self.is_only_shown(*l, 0) {
                     continue;
                 }
-                let (span, what) = (local.span, format!("`{}`", local.name));
+                let (span, what) = (local.span, if local.name.as_str().is_empty() { "what is taken apart here".to_string() } else { format!("`{}`", local.name) });
                 if self.is_below_another_alloc() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_be_from_elsewhere(*l)) {
                     self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, ty));
                 } else {

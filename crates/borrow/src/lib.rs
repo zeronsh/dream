@@ -117,6 +117,9 @@ impl<'p> Borrow<'p> {
         let named = |(k, how): (usize, &Callbacks)| Some((self.program.sig(def).generics.params.get(k)?.name, *how));
         found.iter().flat_map(|f| f.iter().enumerate()).filter(|x| *x.1 != Callbacks::IN_TURN).filter_map(named).collect()
     }
+    pub fn closures_that_run_beside(&self, def: DefId) -> Vec<ClosureId> {
+        beside::closures_that_run_beside(self.program, &self.flows, def)
+    }
     pub fn shown_in(&self, def: DefId, into: u32) -> Vec<Symbol> {
         shown::names_shown(self.program, &self.flows, &mut props::Props::default(), def, into)
     }

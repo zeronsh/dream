@@ -22,6 +22,11 @@ pub(crate) struct LetGo {
     calls: Vec<(DefId, Tys)>,
 }
 
+pub(crate) fn called(generics: Option<&Generics>, t: Ty) -> Option<Ty> {
+    let TyKind::Param(k, _) = t.erase_views().kind() else { return None };
+    if let GenericKind::Implicit(b) = generics?.params.get(k as usize)?.kind { Some(b) } else { None }
+}
+
 impl Cx<'_> {
     pub fn alloc_service(&self) -> Ty {
         Ty::new(TyKind::Service(self.lang.alloc, &[]))
@@ -61,11 +66,13 @@ impl Cx<'_> {
         if !is_plain || p.is_main(d) || args.len() != self.generic_count(d) {
             return false;
         }
-        let is_unasked = |t: Ty| t.has(flags::PARAM) || !self.has_its_own_alloc(d);
-        if !sig.params.iter().any(|q| q.mode != Mode::Read && is_unasked(q.ty) && {
+        let has_none = !self.has_its_own_alloc(d);
+        let takes_over = |q: &Param| {
             let t = self.mono(q.ty, args);
-            if matches!(t.kind(), TyKind::Opaque(..)) { self.may_have_to_end(t) || self.is_given_memory_by_callbacks(sig, args) } else { self.owns_in_place(t) }
-        }) {
+            if matches!(t.kind(), TyKind::Opaque(..)) { self.may_have_to_end(t) } else { self.owns_in_place(t) }
+        };
+        let is_given_memory = has_none && self.is_given_memory_by_callbacks(sig, args) || sig.params.iter().any(|q| q.mode != Mode::Read && (has_none || q.ty.has(flags::PARAM)) && takes_over(q));
+        if !is_given_memory {
             return false;
         }
         let of_a_handler = p.impls.get(&p.defs[d].parent).is_some_and(|i| matches!(i.of, ImplOf::Service(..))) || p.services.contains_key(&p.defs[d].parent);
@@ -75,15 +82,7 @@ impl Cx<'_> {
         self.bodies.body(d).is_some_and(|b| b.value.0.is_some()) && self.info(d).plain && !self.face(d).jumps
     }
     fn is_given_memory_by_callbacks(&self, sig: &FnSig, args: Tys) -> bool {
-        let called = |t: Ty| match t.erase_views().kind() {
-            TyKind::Fn(f) => Some(f),
-            TyKind::Param(k, _) => match sig.generics.params.get(k as usize)?.kind {
-                GenericKind::Implicit(b) => if let TyKind::Fn(f) = b.kind() { Some(f) } else { None },
-                _ => None,
-            },
-            _ => None,
-        };
-        sig.params.iter().filter_map(|q| called(q.ty)).any(|f| [f.ret].iter().chain(f.fails).any(|t| self.owns_in_place(self.mono(*t, args))))
+        sig.params.iter().any(|q| self.gives_memory(self.mono(called(Some(&sig.generics), q.ty).unwrap_or(q.ty), args)))
     }
     pub fn lets_go(&self, d: DefId, args: Tys) -> bool {
         self.is_so(Question::LetsGo(d, args))
@@ -135,22 +134,26 @@ impl Cx<'_> {
         };
         resolve::resolve_method(self.p, callee, args).or(Some((callee, args)))
     }
-    fn may_let_go(&self, b: &Body) -> bool {
-        let may_own = |t: Ty| t.has(flags::PARAM | flags::ASSOC | flags::OPAQUE) || self.owns_in_place(t);
+    fn may_let_go(&self, d: DefId, b: &Body) -> bool {
+        let may_own = |t: Ty| self.may_own_memory(t);
         let owns = |e: ExprId| e.is_some() && may_own(b.exprs[e].ty);
+        let gives = |e: ExprId| {
+            let t = b.exprs[e].ty;
+            self.gives_memory(called(self.p.fns.get(&d).map(|sig| &sig.generics), t).unwrap_or(t))
+        };
         let is_let_go = |x: &Expr| match x.kind {
             ExprKind::Assign { place, .. } => owns(place),
             ExprKind::Catch { value, .. } | ExprKind::ElseFail { value, .. } => matches!(b.exprs[value].kind, ExprKind::Call { fails, .. } if may_own(fails)),
             ExprKind::Match { scrut, .. } | ExprKind::Is(scrut, ..) => owns(scrut),
             ExprKind::For { iter, .. } => owns(iter),
-            ExprKind::Call { callee: Callee::Fn { .. } | Callee::Trait { .. }, args, .. } => may_own(x.ty) || b.args[args].iter().any(|a| a.mode != Mode::Read && owns(a.value)),
+            ExprKind::Call { args, .. } => may_own(x.ty) || b.args[args].iter().any(|a| a.mode != Mode::Read && owns(a.value) || a.value.is_some() && gives(a.value)),
             _ => false,
         };
         b.locals.iter().any(|x| matches!(x.kind, LocalKind::Var | LocalKind::Param(Mode::Move)) && may_own(x.ty)) || b.exprs.iter().any(is_let_go) || b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Expr(x) if owns(x)))
     }
     pub(crate) fn find_what_it_lets_go(&self, d: DefId) -> LetGo {
         let mut found = LetGo::default();
-        if self.bodies.body(d).is_none_or(|b| !self.may_let_go(b)) {
+        if self.bodies.body(d).is_none_or(|b| !self.may_let_go(d, b)) {
             return found;
         }
         let homes = self.homes_with_a_lent_alloc(d);
@@ -229,13 +232,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let homes = self.homes_here();
         let homes = homes.as_ref().as_ref();
-        if !is_seen
-            && self.frees_by_itself()
-            && !self.cx.needs(def, args).iter().any(|n| self.cx.is_alloc(*n))
-            && let Some(env) = homes.and_then(|h| h.lends_the_alloc_of(call)).and_then(|w| self.env_with(w))
-            && self.cx.takes_single_values_back(self.envs[env as usize].ty)
-        {
-            return Lends::Of(env);
+        let env = homes.filter(|_| !is_seen).and_then(|h| h.lends_the_alloc_of(call)).and_then(|w| self.env_with(w));
+        if let Some(env) = env {
+            if !self.cx.takes_single_values_back(self.envs[env as usize].ty) {
+                return Lends::Nothing;
+            }
+            if self.frees_by_itself() && !self.cx.needs(def, args).iter().any(|n| self.cx.is_alloc(*n)) {
+                return Lends::Of(env);
+            }
         }
         self.tell_not_lent(call, def, homes.is_some_and(|h| h.may_lend_the_alloc(call)));
         Lends::Nothing

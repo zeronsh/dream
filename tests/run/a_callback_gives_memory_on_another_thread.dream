@@ -1,0 +1,61 @@
+use std.thread.threads
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text that is owned {n}"
+}
+
+fn list(n: usize) -> Vec<String>
+    needs Alloc
+{
+    var v: Vec<String> = []
+    for i in 0..n { v.push(text(i)) }
+    v
+}
+
+fn on_another(f: once fn()) { threads(|mut t| t.start(|| f())) }
+
+fn handed_on(f: once fn()) { on_another(|| f()) }
+
+fn count(give: fn() -> String?) -> usize {
+    var n = 0usize
+    while give() is Some(s) { n += s.len }
+    n
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    for i in 0..4 { while_this_one_makes_more() }
+    through_two()
+}
+
+fn while_this_one_makes_more()
+    needs Out, Alloc
+{
+    var v = list(20000)
+    var n = 0usize
+    let make = || v.pop()
+    var kept: Vec<String> = []
+    threads(|mut t| {
+        t.start(|| { while make() is Some(s) { n += s.len } })
+        for i in 0..20000 { kept.push(text(i)) }
+    })
+    var wrong = 0usize
+    for i in 0..20000 { if kept[i] != text(i) { wrong += 1 } }
+    Out.println("{n} {wrong}")
+}
+
+fn through_two()
+    needs Out, Alloc
+{
+    var n = 0usize
+    var v = list(300)
+    let make = || v.pop()
+    let through = || make()
+    on_another(|| { for i in 0..100 { let _ = through() } })
+    handed_on(|| { let _ = through(); n = count(|| through()) })
+    Out.println("{n} {v.len()}")
+}

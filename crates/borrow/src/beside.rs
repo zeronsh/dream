@@ -199,6 +199,41 @@ impl Flows<'_> {
     }
 }
 
+pub fn closures_that_run_beside(p: &Program, flows: &Flows, def: DefId) -> Vec<ClosureId> {
+    let Some(b) = flows.bodies.body(def).filter(|b| !b.closures.is_empty()) else { return vec![] };
+    let mut out: Vec<ClosureId> = vec![];
+    let add = |t: Ty, out: &mut Vec<ClosureId>| {
+        t.any(&mut |x| {
+            if let TyKind::Closure(d, i, _) = x.kind()
+                && d == def
+                && !out.contains(&ClosureId(i))
+            {
+                out.push(ClosureId(i));
+            }
+            false
+        });
+    };
+    for x in b.exprs.raw.iter() {
+        let ExprKind::Call { callee, args, .. } = x.kind else { continue };
+        let given = flows.given(p, callee);
+        if given.is_nothing() {
+            continue;
+        }
+        let (Callee::Fn { def: d, .. } | Callee::Trait { method: d, .. } | Callee::Service { method: d, .. }) = callee else { continue };
+        for (i, a) in b.args[args].iter().enumerate() {
+            if a.value.is_some() && given.of_param(Some(p.sig(d)), i) != Callbacks::IN_TURN {
+                add(b.exprs[a.value].ty, &mut out);
+            }
+        }
+    }
+    let mut k = 0;
+    while let Some(c) = out.get(k).copied() {
+        k += 1;
+        b.closures[c].captures.iter().for_each(|q| add(b.locals[q.local].ty, &mut out));
+    }
+    out
+}
+
 fn declared(p: &Program, d: DefId) -> Callbacks {
     let contract = Flows::contract(p, d).0;
     p.sig(d).callbacks.and(p.fns.get(&contract).map_or(Callbacks::IN_TURN, |s| s.callbacks))

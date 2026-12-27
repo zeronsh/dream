@@ -910,7 +910,7 @@ impl<'a> Cx<'a> {
     pub fn closure_fields(&self, d: DefId, id: u32, args: Tys) -> Vec<Ty> {
         let c = &self.bodies.body(d).unwrap().closures[ClosureId(id)];
         let mut out: Vec<Ty> = c.captures.iter().map(|c| self.capture_type(d, id, c, args)).collect();
-        out.extend(self.closure_handlers(d, id, args).iter().map(|h| if self.layout(*h).zero() { Ty::UNIT } else { Ty::mut_ref(*h) }));
+        out.extend(self.closure_services(d, id, args).iter().map(|(_, h)| if self.layout(*h).zero() { Ty::UNIT } else { Ty::mut_ref(*h) }));
         out
     }
     pub fn capture_type(&self, d: DefId, id: u32, c: &Capture, args: Tys) -> Ty {
@@ -1127,20 +1127,35 @@ impl<'a> Cx<'a> {
     pub fn closure_handlers(&self, d: DefId, id: u32, args: Tys) -> Vec<Ty> {
         self.p.changeable.note_summary(d);
         let info = self.scanned(d);
+        info.closure_env[id as usize].iter().filter_map(|(service, src)| self.handler_in_closure((d, id, args), self.mono(*service, args), src)).collect()
+    }
+    pub fn closure_services(&self, d: DefId, id: u32, args: Tys) -> Vec<(Ty, Ty)> {
+        let handlers = self.closure_handlers(d, id, args);
+        let info = self.scanned(d);
+        let mut out: Vec<(Ty, Ty)> = info.closure_env[id as usize].iter().map(|e| self.mono(e.0, args)).zip(handlers).collect();
+        if let Some(src) = self.alloc_of_closure(d, id) {
+            let alloc = self.alloc_service();
+            out.extend(self.handler_in_closure((d, id, args), alloc, src).map(|h| (alloc, h)));
+        }
+        out
+    }
+    fn alloc_of_closure(&self, d: DefId, id: u32) -> Option<&crate::scan::EnvSource> {
+        let (src, across) = self.scanned(d).closure_alloc[id as usize].as_ref()?;
+        let beside = self.closures_that_run_beside(d);
+        across.iter().all(|c| !beside.contains(c)).then_some(src)
+    }
+    fn handler_in_closure(&self, (d, id, args): (DefId, u32, Tys), want: Ty, src: &crate::scan::EnvSource) -> Option<Ty> {
         let n = self.generic_count(d);
-        info.closure_env[id as usize]
-            .iter()
-            .map(|(service, src)| match src {
-                crate::scan::EnvSource::Local(provides) => {
-                    let provides: Vec<(Ty, Ty)> = provides.iter().map(|(s, h)| (self.mono(*s, args), self.mono(*h, args))).collect();
-                    let given = |need: Ty| self.needs(d, args).into_iter().zip(args[n..].iter().copied()).find(|e| e.0 == need).map(|e| e.1);
-                    let want = self.mono(*service, args);
-                    let handed = &args[args.len() - info.given_within[id as usize] as usize..];
-                    self.handler_among(want, &provides, &given, handed).unwrap_or_else(|| panic!("no handler for {} in a closure", self.p.ty_str(want)))
-                }
-                crate::scan::EnvSource::Need(k) => args[n + *k as usize],
-            })
-            .collect()
+        match src {
+            crate::scan::EnvSource::Local(provides) => {
+                let provides: Vec<(Ty, Ty)> = provides.iter().map(|(s, h)| (self.mono(*s, args), self.mono(*h, args))).collect();
+                let given = |need: Ty| self.needs(d, args).into_iter().zip(args[n..].iter().copied()).find(|e| e.0 == need).map(|e| e.1);
+                let handed = &args[args.len() - self.scanned(d).given_within[id as usize] as usize..];
+                Some(self.handler_among(want, &provides, &given, handed).unwrap_or_else(|| panic!("no handler for {} in a closure", self.p.ty_str(want))))
+            }
+            crate::scan::EnvSource::Need(k) => Some(args[n + *k as usize]),
+            crate::scan::EnvSource::Lent => self.is_lent_an_alloc(d, args).then(|| args[args.len() - 1]),
+        }
     }
 
     fn handler_among(&self, want: Ty, provides: &[(Ty, Ty)], given: &dyn Fn(Ty) -> Option<Ty>, handed: Tys) -> Option<Ty> {
@@ -1174,7 +1189,7 @@ impl<'a> Cx<'a> {
         open.into_iter().zip(counts).map(own).collect()
     }
     fn runs_with_handlers(&self, d: DefId, id: u32) -> bool {
-        !self.info(d).closure_env[id as usize].is_empty() || self.bodies.body(d).unwrap().closures[ClosureId(id)].captures.iter().any(|q| q.ty.any(&mut |t| matches!(t.kind(), TyKind::Closure(o, i, _) if o == d && i != id && self.runs_with_handlers(d, i))))
+        !self.info(d).closure_env[id as usize].is_empty() || self.alloc_of_closure(d, id).is_some() || self.bodies.body(d).unwrap().closures[ClosureId(id)].captures.iter().any(|q| q.ty.any(&mut |t| matches!(t.kind(), TyKind::Closure(o, i, _) if o == d && i != id && self.runs_with_handlers(d, i))))
     }
     fn open_iterators(&self, d: DefId, id: u32, args: Tys) -> Vec<(DefId, Tys)> {
         let body = self.bodies.body(d).unwrap();
