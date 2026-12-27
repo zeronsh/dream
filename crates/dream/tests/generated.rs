@@ -1,4 +1,7 @@
 mod common;
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[path = "common/skipped.rs"]
+mod skipped;
 
 use common::modes;
 use std::path::{Path, PathBuf};
@@ -220,4 +223,40 @@ fn no_block_is_read_or_given_back_after_it_was_given_back() {
     let right = said.split_once("'right': ").and_then(|(_, n)| n.split([',', '}']).next()?.parse::<usize>().ok()).unwrap_or(0);
     assert!(right * 2 > programs, "seed {seed}: too few of {programs} programs ran: {said}");
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn numbers_agree(family: &str, programs: usize) {
+    let seed = seed_of_this_commit();
+    let programs = number("DREAM_FUZZ", programs);
+    let folder = std::env::temp_dir().join(format!("dream-across-{family}-{}", std::process::id()));
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/across.py")).args([env!("CARGO_BIN_EXE_dream"), family, "1000000", &seed.to_string()]);
+    python.env("DREAM_FUZZ_KEEP", &folder).env("PROGRAMS", programs.to_string()).env("SHOW_REFUSED", "1");
+    let done = run(python, &format!("a program does something else than with --debug, again with DREAM_FUZZ_FROM={seed}"));
+    let said = String::from_utf8(done.stdout).unwrap();
+    let count = |what: &str| said.lines().last().unwrap_or_default().split([',', ':']).find_map(|part| part.trim().strip_suffix(what)?.trim().parse::<usize>().ok()).unwrap_or(0);
+    assert!(count("right") * 2 > programs && count("right") + count("stops") == programs, "seed {seed}: too few of {programs} programs ran: {said}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn numbers_are_the_same_however_a_program_is_built() {
+    numbers_agree("here", 400);
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn numbers_are_the_same_on_arm() {
+    if Command::new("qemu-aarch64").arg("--version").output().is_err() {
+        return skipped::skipped("numbers on ARM", "there is no qemu-aarch64");
+    }
+    numbers_agree("arm", 300);
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn numbers_are_the_same_in_webassembly() {
+    numbers_agree("wasm", 300);
 }
