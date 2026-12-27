@@ -3210,6 +3210,28 @@ impl Release for Heap {
 
 impl ReleaseAtEnd for Heap { fn release_at_end(mut self) {} }
 
+@lang("Lent")
+@internal
+pub struct Lent {
+    at: usize
+    is_shared: bool
+}
+
+impl Alloc for Lent {
+    fn alloc(self, size: usize, align: usize) -> ptr<u8> { panic("an iterator makes nothing here") }
+    fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        panic("an iterator makes nothing here")
+    }
+    fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
+        panic("an iterator makes nothing here")
+    }
+    fn free(self, p: ptr<u8>, size: usize, align: usize) {
+        if self.at == 0 { return }
+        if self.is_shared { return place_at<SharedHeap>(self.at).place().free(p, size, align) }
+        place_at<Heap>(self.at).place().free(p, size, align)
+    }
+}
+
 fn add_large(first: ptr<Large>, chunk: Large, bytes: usize)
     requires lasting(first, 1)
     requires chunk.at != 0 && lasting(int_to_ptr<LargeHeader>(chunk.at), 1)

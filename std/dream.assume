@@ -965,6 +965,8 @@ std.alloc.InHeap.free: alone(heap_at(self.heap), 1)
 std.alloc.InHeap.free: ready(heap_at(self.heap), 1)
 std.alloc.InHeap.grow: alone(heap_at(self.heap), 1)
 std.alloc.InHeap.grow: ready(heap_at(self.heap), 1)
+std.alloc.Lent.free: alone(place_at(self.at), 1)
+std.alloc.Lent.free: alone(place_at(self.at), 1)
 std.alloc.Rest.taken: ensures mine(int_to_ptr(result), self.bytes)
 std.alloc.SharedArena.give_apart: chunk.at != 0 && mine(int_to_ptr(chunk.at), bytes) && bytes >= FIRST_CHUNK
 std.alloc.SharedArena.grow: ensures carried(result, p, old)

@@ -1053,7 +1053,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn type_of_known(&self, k: u32) -> Ty {
         match &self.known[k as usize] {
             Known::Closure { ty, .. } => *ty,
-            Known::Iter { def, args, .. } => Ty::new(TyKind::Opaque(*def, args)),
+            Known::Iter { def, args, .. } => Ty::new(TyKind::Opaque(*def, self.cx.args_when_kept(*def, args))),
         }
     }
     fn write_outs(&mut self, outs: &[(Place, Lay)], mut v: &[Value]) {
@@ -1099,11 +1099,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let cl = self.lay(ty);
                 self.build_closure(frame, id, env, cl, None)
             }
-            Known::Iter { def, args, params, env, .. } => {
+            Known::Iter { def, args, params, env, lent, .. } => {
+                let args = self.cx.args_when_kept(def, args);
                 let ty = Ty::new(TyKind::Opaque(def, args));
                 self.same_iterator(ty, l);
                 let il = self.lay(ty);
-                self.build_iterator(def, args, &params, env, il)
+                self.build_iterator(def, args, &params, env, lent, il)
             }
         }
     }

@@ -1,0 +1,291 @@
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text of some {n}"
+}
+
+fn two(n: usize) -> Vec<String>
+    needs Alloc
+{
+    [text(n), text(n + 1)]
+}
+
+fn of(move s: String) -> Iter<usize> {
+    yield s.len
+    yield s.len + 1
+}
+
+fn og(move s: String) -> Iter<usize>
+    needs Alloc
+{
+    yield s.len
+    yield s.len + 1
+}
+
+fn ol(move l: Vec<String>) -> Iter<usize> {
+    for x in l { yield x.len }
+}
+
+fn om(move l: Vec<String>) -> Iter<usize> {
+    for x in move l { yield x.len }
+}
+
+fn on(move l: Vec<String>) -> Iter<usize> {
+    yield 1
+    for x in move l { yield x.len }
+}
+
+test "never, of" {
+    provide Alloc = Heap {}
+    let _it = of(text(4))
+}
+
+test "never, og" {
+    provide Alloc = Heap {}
+    let _it = og(text(4))
+}
+
+test "never, ol" {
+    provide Alloc = Heap {}
+    let _it = ol(two(4))
+}
+
+test "never, om" {
+    provide Alloc = Heap {}
+    let _it = om(two(4))
+}
+
+test "once, of" {
+    provide Alloc = Heap {}
+    var it = of(text(4))
+    expect it.next() is Some(_)
+}
+
+test "once, og" {
+    provide Alloc = Heap {}
+    var it = og(text(4))
+    expect it.next() is Some(_)
+}
+
+test "once, ol" {
+    provide Alloc = Heap {}
+    var it = ol(two(4))
+    expect it.next() is Some(_)
+}
+
+test "once, om" {
+    provide Alloc = Heap {}
+    var it = om(two(4))
+    expect it.next() is Some(_)
+}
+
+test "once, on" {
+    provide Alloc = Heap {}
+    var it = on(two(4))
+    expect it.next() is Some(_)
+}
+
+test "all, of" {
+    provide Alloc = Heap {}
+    var it = of(text(4))
+    var n = 0
+    while it.next() is Some(_) { n += 1 }
+    expect n == 2
+}
+
+test "all, ol" {
+    provide Alloc = Heap {}
+    var it = ol(two(4))
+    var n = 0
+    while it.next() is Some(_) { n += 1 }
+    expect n == 2
+}
+
+test "passed on" {
+    provide Alloc = Heap {}
+    expect of(text(4)).map(|x| x + 1).filter(|x| x > 1).max() is Some(_)
+}
+
+test "loop" {
+    provide Alloc = Heap {}
+    var n = 0
+    for x in of(text(4)) {
+        n += x
+        break
+    }
+    expect n > 0
+}
+
+fn both(move s: String, move l: Vec<String>) -> Iter<usize> {
+    yield s.len
+    for x in l { yield x.len }
+    yield s.len + 1
+}
+
+fn sorted_of(xs: [usize]) -> bool
+    needs Alloc
+{
+    xs.iter().map(|x| "{x}".to_string()).filter(|t| t.len > 3).is_sorted()
+}
+
+fn asked_first(xs: [usize]) -> usize
+    needs Alloc
+{
+    var it = xs.iter().map(|x| "{x}".to_string()).filter(|t| t.len > 3)
+    let t = it.next() else { return 0 }
+    t.len + it.count()
+}
+
+test "never started" {
+    provide Alloc = Heap {}
+    let _it = both(text(4), two(3))
+    expect text(1).len > 0
+}
+
+test "asked once" {
+    provide Alloc = Heap {}
+    var it = both(text(4), two(3))
+    let x = it.next()
+    expect x == Some(16)
+}
+
+test "replaced" {
+    provide Alloc = Heap {}
+    var it = both(text(4), two(3))
+    let x = it.next()
+    it = both(text(5), two(2))
+    let y = it.next()
+    expect x == y
+}
+
+test "sorted" {
+    provide Alloc = Heap {}
+    expect sorted_of([1, 2])
+}
+
+test "asked first" {
+    provide Alloc = Heap {}
+    expect asked_first([1, 2]) == 0
+}
+
+test "step max" {
+    provide Alloc = Heap {}
+    let xs = [3usize, 4, 1, 5]
+    let n = match xs.iter().map(|x| "<{x}>").step_by(2).take_while(|x| x.len != 2).max() {
+        Some(x) => x.len
+        None => 12
+    }
+    expect n == 3
+}
+
+test "nth" {
+    provide Alloc = Heap {}
+    let xs = [3usize, 4, 1, 5]
+    let y = xs.iter().map(|x| "{x} ").nth(1)?
+    expect y.len == 2
+}
+
+test "step sorted" {
+    provide Alloc = Heap {}
+    let xs = [3usize, 4, 1, 5]
+    expect !xs.iter().map(|x| "<{x}>").step_by(2).is_sorted()
+}
+
+fn firsts(move xs: Vec<String>) -> Iter<usize> {
+    for x in move xs { yield x.len }
+}
+
+fn with_alloc(move xs: Vec<String>) -> Iter<usize>
+    needs Alloc
+{
+    for x in move xs { yield x.len }
+}
+
+fn inside(n: usize) -> Iter<usize> {
+    provide Alloc = Heap {}
+    var it = firsts([n, n + 1, n + 2].iter().map(|x| "text {x}".to_string()).collect())
+    while it.next() is Some(x) { yield x + n }
+}
+
+fn inside_two(n: usize) -> Iter<usize> {
+    provide Alloc = Heap {}
+    var it = with_alloc([n, n + 1, n + 2].iter().map(|x| "text {x}".to_string()).collect())
+    while it.next() is Some(x) { yield x + n }
+}
+
+test "a heap inside of it, with alloc" {
+    var it = inside_two(5)
+    expect it.next()? == 11
+    expect it.next()? == 11
+}
+
+test "a heap inside of it" {
+    var it = inside(5)
+    expect it.next()? == 11
+}
+
+fn from_outer(n: usize) -> usize
+    needs Alloc
+{
+    let made = [n, n + 1].iter().map(|x| "text {x}".to_string()).collect()
+    var it = {
+        provide Alloc = Heap {}
+        let own = "of the inner one {n}".to_string()
+        expect_len(own.len)
+        firsts(move made)
+    }
+    it.next() else { 0 }
+}
+
+fn expect_len(n: usize) { if n == 0 { panic("no") } }
+
+test "made outside, lent inside" {
+    provide Alloc = Heap {}
+    expect from_outer(4) == 6
+}
+
+fn outer_only(move it: Iter<usize>) -> Iter<usize> { for x in move it { yield x * 2 } }
+
+test "a kept one that moves after its start" {
+    provide Alloc = Heap {}
+    var it = outer_only(firsts([1, 2, 3usize].iter().map(|x| "text {x}".to_string()).collect()))
+    expect it.next()? == 12
+    var sum = 0usize
+    for x in move it { sum += x }
+    expect sum == 24
+}
+
+fn two_heaps(n: usize) -> usize {
+    provide Alloc = Heap {}
+    let a = [n, n + 1].iter().map(|x| "outer {x}".to_string()).collect()
+    let sum = {
+        provide Alloc = Heap {}
+        let b = [n, n + 1].iter().map(|x| "inner {x} longer than that".to_string()).collect()
+        var x = firsts(move a)
+        var y = firsts(move b)
+        (x.next() else { 0 }) + (y.next() else { 0 })
+    }
+    sum
+}
+
+test "one of each heap" { expect two_heaps(3) == 7 + 24 }
+
+test "an arena inside of a heap" {
+    provide Alloc = Heap {}
+    let a = [1, 2usize].iter().map(|x| "outer {x}".to_string()).collect()
+    let sum = {
+        provide Alloc = Arena {}
+        var x = firsts(move a)
+        x.next() else { 0 }
+    }
+    expect sum == 7
+}
+
+fn shared(n: usize) -> usize {
+    provide Alloc = SharedHeap {}
+    let a = [n, n + 1].iter().map(|x| "outer {x}".to_string()).collect()
+    var x = firsts(move a)
+    x.next() else { 0 }
+}
+
+test "a shared one" { expect shared(3) == 7 }

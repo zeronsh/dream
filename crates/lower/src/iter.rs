@@ -261,10 +261,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn runs_in_place(&mut self, k: u32, cost: u32) -> bool {
         let Known::Iter { def, args, .. } = self.known[k as usize] else { panic!("iterating over a closure") };
         let first = &self.frames[0];
-        let holds_itself = matches!(first.yields, Some(YieldTo::State)) && (first.def, first.args) == (def, args);
+        let holds_itself = matches!(first.yields, Some(YieldTo::State)) && first.def == def && first.args == self.cx.args_when_kept(def, args);
         let copies = self.cx.face(def).yields.saturating_sub(1);
         let inside_itself = self.active.iter().filter(|d| **d == def).count();
-        let boxed = inside_itself > 0 && self.cx.is_boxed(Ty::new(TyKind::Opaque(def, args)));
+        let boxed = inside_itself > 0 && self.cx.is_boxed(Ty::new(TyKind::Opaque(def, self.cx.args_when_kept(def, args))));
         if holds_itself || boxed || copies * cost > DUPLICATE || self.active.len() > 60 || inside_itself > 6 || inside_itself > 0 && self.unrolled > MAX_UNROLLED {
             return false;
         }

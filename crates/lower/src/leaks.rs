@@ -142,12 +142,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn holds_nothing(&self, ty: Ty) -> bool {
         matches!(ty.kind(), TyKind::Opaque(..)) && !self.cx.ends(ty)
     }
-    fn keeps_what_it_got(&self, ty: Ty) -> bool {
+    fn keeps_what_it_got(&self, ty: Ty, is_lent: bool) -> bool {
         let TyKind::Opaque(d, args) = ty.kind() else { return false };
         let sig = self.cx.p.sig(d);
         let holds = |t: Ty| self.cx.owns_in_place(t) && !matches!(t.kind(), TyKind::Opaque(..));
         let own = self.cx.generic_count(d).min(args.len());
-        self.cx.lets_go(d, intern_tys(&args[..own])) || self.cx.p.is_std(d) && !self.cx.info(d).plain && sig.params.iter().any(|p| p.mode == Mode::Move && holds(self.cx.mono(p.ty, args)))
+        !is_lent && self.cx.lets_go(d, intern_tys(&args[..own])) || self.cx.p.is_std(d) && !self.cx.info(d).plain && sig.params.iter().any(|p| p.mode == Mode::Move && holds(self.cx.mono(p.ty, args)))
     }
     #[inline]
     pub fn tell_kept_temporary(&mut self, e: ExprId, l: Lay) {
@@ -216,8 +216,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         !sources.is_empty() && sources.iter().all(|e| e.is_some() && self.only_shows(*e, depth))
     }
-    pub fn tell_kept_iterator(&mut self, ty: Ty) {
-        if !self.tells_leaks() || self.b.dead() || !self.keeps_what_it_got(ty) {
+    pub fn tell_kept_iterator(&mut self, ty: Ty, lent: Option<EnvNode>) {
+        let lang = &self.cx.lang;
+        let is_lent = lent.and_then(|n| self.cx.allocator(n.ty)).is_some_and(|d| [lang.heap, lang.shared_heap, lang.lent].contains(&d));
+        if !self.tells_leaks() || self.b.dead() || !self.keeps_what_it_got(ty, is_lent) {
             return;
         }
         let is_heap = self.current_alloc().map_or(self.cx.provides_heaps(), |r| self.cx.takes_single_values_back(r));

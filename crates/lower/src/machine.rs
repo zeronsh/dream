@@ -81,7 +81,12 @@ pub fn frame_layout(cx: &Cx, ty: Ty) -> Layout {
 fn head(cx: &Cx, ty: Ty, def: DefId, args: Tys) -> Layout {
     let mut fields = vec![cx.layout(Ty::U32)];
     fields.extend(captured(cx, def, args).iter().map(|t| cx.layout(*t)));
-    fields.extend(args[cx.generic_count(def)..].iter().map(|h| if cx.layout(*h).zero() { cx.layout(Ty::UNIT) } else { cx.layout(Ty::mut_ref(*h)) }));
+    let lent = cx.lent_record();
+    fields.extend(args[cx.generic_count(def)..].iter().map(|h| match cx.layout(*h) {
+        l if *h == lent => l,
+        l if l.zero() => cx.layout(Ty::UNIT),
+        _ => cx.layout(Ty::mut_ref(*h)),
+    }));
     let s = structure(ty, &fields);
     Layout { ssa: false, dead: false, comps: Box::default(), niche: None, ..s }
 }
@@ -209,6 +214,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let count = cx.p.sig(def).params.len();
         for (i, s) in needs.iter().enumerate() {
             let (p, l) = self.field(Place::Mem(me), hl, (1 + count + i) as u32);
+            if args[n + i] == cx.lent_record() {
+                let Place::Mem(at) = p else { unreachable!() };
+                env = self.env_push(env, *s, args[n + i], Some(at));
+                continue;
+            }
             let v = self.read(p, l);
             let addr = v.first().map(|v| {
                 if is_run {
@@ -430,9 +440,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         a.temp || owner.is_some_and(|l| !l.mutable && matches!(l.kind, LocalKind::Var | LocalKind::Param(Mode::Move)))
     }
 
-    pub fn build_iterator(&mut self, def: DefId, args: Tys, params: &[(Bind, Mode)], env: u32, il: Lay) -> Place {
+    pub fn build_iterator(&mut self, def: DefId, args: Tys, params: &[(Bind, Mode)], env: u32, lent: Option<EnvNode>, il: Lay) -> Place {
         let il = self.solid(il);
-        self.tell_kept_iterator(il.ty);
+        self.tell_kept_iterator(il.ty, lent);
         let d = self.temp(il).kept();
         let machine = (!is_unfinished(il.ty) && !self.cx.is_boxed(il.ty)).then(|| self.cx.machine(il.ty));
         if !machine.as_ref().is_some_and(|m| m.stateless) {
@@ -470,6 +480,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let n = self.cx.generic_count(def);
         let needs = self.cx.needs(def, args);
         for (i, s) in needs.iter().enumerate() {
+            if args[n + i] == self.cx.lent_record() {
+                let (p, l) = self.field(Place::Mem(d), il, (1 + params.len() + i) as u32);
+                let Place::Mem(at) = p else { unreachable!() };
+                self.lend_to_a_kept_one(at, l, lent);
+                continue;
+            }
             let mut e = env;
             while self.envs[e as usize].service != *s {
                 e = self.envs[e as usize].parent;
@@ -484,6 +500,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
         }
         Place::Mem(Addr { temp: true, ..d })
+    }
+    fn lend_to_a_kept_one(&mut self, to: Addr, l: Lay, lent: Option<EnvNode>) {
+        let heap = lent.and_then(|n| Some((n.addr?, self.cx.allocator(n.ty)?)));
+        if let Some((from, d)) = heap
+            && d == self.cx.lang.lent
+        {
+            return self.copy(to, from, l, false);
+        }
+        let (at, is_shared) = match heap {
+            Some((from, d)) if d == self.cx.lang.heap => (self.pointer(from), 0),
+            Some((from, d)) if d == self.cx.lang.shared_heap => (self.pointer(from), 1),
+            _ => (self.b.size(0), 0),
+        };
+        let (record, handler) = self.field(Place::Mem(to), l, 0);
+        let is_shared = self.b.iconst(Type::B1, is_shared);
+        for (i, v) in [at, is_shared].into_iter().enumerate() {
+            let (p, l) = self.field(record, handler, i as u32);
+            self.write(p, l, &[v]);
+        }
     }
 }
 
