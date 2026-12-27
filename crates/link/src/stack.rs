@@ -1,5 +1,5 @@
 use crate::Program;
-use dream_ir::FuncId;
+use dream_ir::{FuncId, Module};
 use dream_obj::EXTERN_PREFIX;
 
 const UNVISITED: u32 = u32::MAX;
@@ -7,6 +7,12 @@ const NEED_OF_C_FUNCTIONS: u32 = 16 << 10;
 const NEED_OF_SYSTEM_FUNCTIONS: u32 = 1 << 10;
 const KEEPS_UNTIL_OVER: &str = "std.until.keep_until_over";
 const GIVES_BACK_KEPT: &str = "std.until.give_back_kept";
+
+pub fn what_gives_back(m: &Module) -> Option<(FuncId, Vec<FuncId>)> {
+    let giver = m.decls.iter_enumerated().find(|(_, d)| d.name == GIVES_BACK_KEPT)?.0;
+    let kept = m.decls.iter_enumerated().filter(|(_, d)| d.name.starts_with(KEEPS_UNTIL_OVER) && d.name.contains(".callback")).map(|(f, _)| m.home(f));
+    Some((giver, kept.collect()))
+}
 
 pub fn stack_needs(p: &Program<'_>) -> Vec<Option<u32>> {
     let code = p.code;
@@ -18,11 +24,9 @@ pub fn stack_needs(p: &Program<'_>) -> Vec<Option<u32>> {
     let mut component = vec![];
     let mut work: Vec<(usize, usize)> = vec![];
     let mut next = 0;
-    let giver = p.module.decls.iter().position(|d| d.name == GIVES_BACK_KEPT);
-    let of_giver: Vec<FuncId> = giver.map_or(vec![], |g| {
-        let kept = p.module.decls.iter_enumerated().filter(|(_, d)| d.name.starts_with(KEEPS_UNTIL_OVER) && d.name.contains(".callback")).map(|(f, _)| p.module.home(f));
-        code[g].iter().flat_map(|c| &c.callees).copied().chain(kept).collect()
-    });
+    let (giver, kept) = what_gives_back(p.module).unzip();
+    let giver = giver.map(|g| g.0 as usize);
+    let of_giver: Vec<FuncId> = giver.iter().filter_map(|g| code[*g].as_ref()).flat_map(|c| &c.callees).copied().chain(kept.into_iter().flatten()).collect();
     for root in 0..n {
         if order[root] != UNVISITED {
             continue;

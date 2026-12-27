@@ -14,7 +14,7 @@ use dream_base::par::par_map_large;
 use dream_cpu::{Feature, Features};
 use dream_base::{IndexVec, SourceMap, Span};
 use dream_ir::{Callee, FuncId, Function, GlobalId, Inst, Module, Sym, THREAD_BLOCK_WORDS, Term, TrapCode};
-use dream_link::{LineIndex, STACK_NEED_PREFIX};
+use dream_link::{LineIndex, STACK_NEED_PREFIX, what_gives_back};
 use std::collections::{HashMap, HashSet};
 
 pub const TRAPPED: &str = "std.rt.trapped";
@@ -554,6 +554,8 @@ fn nothing(s: &mut Bytes, n: Num) {
     }
 }
 
+const LEAST_KNOWN_NEED: u32 = 16;
+
 fn write_needs(m: &Module, globals: &[GlobalId], code: &[(Fun, Compiled)], places: &Places, data: &mut Data) -> Result<(), String> {
     let asked: Vec<(GlobalId, &str)> = globals.iter().filter_map(|g| Some((*g, m.globals[*g].name.strip_prefix(STACK_NEED_PREFIX)?))).collect();
     if asked.is_empty() {
@@ -562,19 +564,21 @@ fn write_needs(m: &Module, globals: &[GlobalId], code: &[(Fun, Compiled)], place
     let of: HashMap<Fun, &Compiled> = code.iter().map(|(f, c)| (*f, c)).collect();
     let names: HashMap<&str, FuncId> = m.decls.iter_enumerated().map(|(id, d)| (d.name.as_str(), id)).collect();
     let twins: HashMap<Fun, Fun> = names.iter().filter_map(|(n, id)| Some((Fun::Module(*names.get(n.strip_suffix(dream_ir::RESUMED)?)?), Fun::Module(*id)))).collect();
+    let giver = what_gives_back(m).map(|(f, kept)| (Fun::Module(f), kept.into_iter().map(Fun::Module).collect()));
     let mut known: HashMap<Fun, Option<u32>> = HashMap::new();
     for (g, name) in asked {
-        let f = *names.get(name).ok_or_else(|| format!("the stack of the unknown function `{name}` is asked for"))?;
-        let need = need(Fun::Module(m.home(f)), &of, &twins, &mut known).unwrap_or(0);
+        let f = Fun::Module(m.home(*names.get(name).ok_or_else(|| format!("the stack of the unknown function `{name}` is asked for"))?));
+        let need = need(f, &of, &twins, giver.as_ref(), &mut known).filter(|_| of.contains_key(&f)).map_or(0, |n| n.max(LEAST_KNOWN_NEED));
         data.write(places.globals[g], &need.to_le_bytes());
     }
     Ok(())
 }
 
-fn need(root: Fun, of: &HashMap<Fun, &Compiled>, twins: &HashMap<Fun, Fun>, known: &mut HashMap<Fun, Option<u32>>) -> Option<u32> {
+fn need(root: Fun, of: &HashMap<Fun, &Compiled>, twins: &HashMap<Fun, Fun>, giver: Option<&(Fun, Vec<Fun>)>, known: &mut HashMap<Fun, Option<u32>>) -> Option<u32> {
     let both = |f: Fun| [Some(f), twins.get(&f).copied()].into_iter().flatten().filter_map(|f| of.get(&f));
-    let calls = |f: Fun| -> Vec<Fun> { both(f).flat_map(|c| &c.ops).filter_map(|op| if let Op::Call(g) | Op::ReturnCall(g) = op { Some(*g) } else { None }).collect() };
-    let is_open = |f: Fun| both(f).any(|c| c.ops.iter().any(|op| matches!(op, Op::CallIndirect(_) | Op::ReturnCallIndirect(_))));
+    let kept = |f: Fun| giver.filter(|g| g.0 == f).into_iter().flat_map(|g| g.1.iter().copied());
+    let calls = |f: Fun| -> Vec<Fun> { both(f).flat_map(|c| &c.ops).filter_map(|op| if let Op::Call(g) | Op::ReturnCall(g) = op { Some(*g) } else { None }).chain(kept(f)).collect() };
+    let is_open = |f: Fun| giver.is_none_or(|g| g.0 != f) && both(f).any(|c| c.ops.iter().any(|op| matches!(op, Op::CallIndirect(_) | Op::ReturnCallIndirect(_))));
     let mut work = vec![(root, calls(root), 0u32)];
     if let Some(n) = known.get(&root) {
         return *n;

@@ -314,7 +314,7 @@ fn all(done: view Atomic<u64>) -> usize
     var mappings = 0usize
     Io.scope |mut tasks| {
         for i in 0..20000u32 {
-            let name = "task {i} keeps this text until it is over"
+            let name = "task {i} keeps this text until it is over".to_string()
             tasks.spawn(move || {
                 if try Io.yield() is Ok(_) { _ = done.add(name.len as u64) }
             })

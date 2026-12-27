@@ -31,7 +31,7 @@ use std.sync.{Atomic, Confined, OfTasks, end_turn, take_turn}
 use std.sys
 use std.thread.has_started_others
 use std.time.{Duration, Instant, millis, seconds}
-use std.until.{give_back_kept, joined_kept}
+use std.until.{give_back_kept, joined_kept, kept_at, need_with_kept}
 use std.wasm
 use std.windows.{
     Clock, MOST_ARRIVALS, is_bell_at, new_packet, open_port, operation_at, tie_to_port, untie,
@@ -1725,7 +1725,12 @@ fn enter_task(at: usize) -> usize
     let f = fiber_at(at)
     let [code, env, group_at, _, keeps] = int_to_ptr<[usize; 5]>(f.peek().outcome).load()
     call_code(code, env)
-    give_back_kept(keeps)
+    var kept = keeps
+    while kept != 0 {
+        let (gives, given, next) = kept_at(kept)
+        call_code(gives, given)
+        kept = next
+    }
     let l = active_loop()
     if group_at != 0 {
         let group = group_of(group_at)
@@ -2937,11 +2942,7 @@ impl<E> Tasks<E> {
             self.group,
             fn_addr(run),
             addr_of(run).address(),
-            if keeps == 0 {
-                stack_need(run)
-            } else {
-                larger_need(stack_need(run), stack_need(|| give_back_kept(keeps)))
-            },
+            need_with_kept(stack_need(run), keeps),
             given.address(),
             size_at(given),
             self.at[0],
@@ -2950,8 +2951,6 @@ impl<E> Tasks<E> {
         self.own = 0
     }
 }
-
-fn larger_need(a: usize, b: usize) -> usize { if a == 0 || b == 0 { 0 } else { max(a, b) } }
 
 enum Manner {
     Usual
