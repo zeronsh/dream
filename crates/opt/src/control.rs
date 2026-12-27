@@ -1305,10 +1305,18 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
             } else {
                 cost <= MAX_SPECULATED && differing.len() <= MAX_SELECTS && cost + differing.len() as u32 <= MAX_SPECULATED + 1
             };
+            let limits = |f: &Function, k: usize| {
+                let number = |v: Value| match f.def_inst(v) {
+                    Some(Inst::Fconst(ty, bits)) => Some(floats::of_bits(ty, bits)),
+                    _ => None,
+                };
+                cost <= MAX_SPECULATED && floats::chosen_limit(f, (cond, f.vals[x.args][k], f.vals[y.args][k]), number).is_some()
+            };
+            let is_limit = float && hint == Hint::None && !f.blocks[b].cold && matches!(differing[..], [k] if limits(f, k));
             let work = cost + differing.len() as u32;
             let fits = last && hint == Hint::None && !f.blocks[b].cold && !float && differing.len() == MAX_SELECTS + 1 && work <= width;
             let allowed = allowed || fits && rest_is_chosen(f, &arms, differing.iter().map(|k| (f.vals[x.args][*k], f.vals[y.args][*k])));
-            if !allowed && !(cost == 0 && differing.is_empty() && conditions.is_empty()) || float && differing.len() + cost as usize > 1 {
+            if !allowed && !(cost == 0 && differing.is_empty() && conditions.is_empty()) || float && !is_limit && differing.len() + cost as usize > 1 {
                 break;
             }
             for a in &arms {

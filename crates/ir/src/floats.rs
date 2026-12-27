@@ -49,6 +49,35 @@ pub fn of_bits(ty: Type, bits: u64) -> f64 {
     if ty.scalar() == Type::F32 { f32::from_bits(bits as u32) as f64 } else { f64::from_bits(bits) }
 }
 
+pub fn chosen_limit(f: &Function, (c, a, b): (Value, Value, Value), number: impl Fn(Value) -> Option<f64>) -> Option<BinOp> {
+    use BinOp::*;
+    let Some(Inst::Fcmp(Fcc::Lt, x, y)) = f.def_inst(c) else { return None };
+    let within = |low: Value, high: Value| number(low).zip(number(high)).is_some_and(|(l, h)| l <= h);
+    let below = |low: Value, high: Value| number(low).zip(number(high)).is_some_and(|(l, h)| l < h);
+    match one_limit(f, a) {
+        Some((FMin, k, v)) if b == x && v == y && below(x, k) => return Some(FMax),
+        Some((FMax, k, v)) if b == y && v == x && below(k, y) => return Some(FMin),
+        _ => {}
+    }
+    match one_limit(f, b) {
+        Some((FMin, k, v)) if a == y && v == x && within(y, k) => Some(FMax),
+        Some((FMax, k, v)) if a == x && v == y && within(k, x) => Some(FMin),
+        _ => None,
+    }
+}
+
+fn one_limit(f: &Function, v: Value) -> Option<(BinOp, Value, Value)> {
+    match f.def_inst(v)? {
+        Inst::Bin(op @ (BinOp::FMin | BinOp::FMax), a, b) => Some((op, a, b)),
+        Inst::Select(c, a, b) => match f.def_inst(c)? {
+            Inst::Fcmp(Fcc::Lt, x, y) if (x, y) == (a, b) => Some((BinOp::FMin, a, b)),
+            Inst::Fcmp(Fcc::Lt, x, y) if (x, y) == (b, a) => Some((BinOp::FMax, a, b)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub fn span(f: &Function, v: Value) -> Span {
     within(f, v, DEPTH, &|_, _| None)
 }

@@ -2026,21 +2026,9 @@ impl Simplifier<'_> {
     }
 
     fn other_limit(&mut self, c: Value, a: Value, b: Value) -> Option<Value> {
-        use BinOp::*;
-        let Inst::Fcmp(Fcc::Lt, x, y) = self.def(c) else { return None };
-        let number = |v: Value| self.kf(v).map(|k| if self.f.ty(v).scalar() == Type::F32 { f32::from_bits(k as u32) as f64 } else { f64::from_bits(k) });
-        let within = |low: Value, high: Value| number(low).zip(number(high)).is_some_and(|(l, h)| l <= h);
-        let below = |low: Value, high: Value| number(low).zip(number(high)).is_some_and(|(l, h)| l < h);
-        match self.def(a) {
-            Inst::Bin(FMin, k, v) if b == x && v == y && below(x, k) => return Some(self.bin(FMax, a, b)),
-            Inst::Bin(FMax, k, v) if b == y && v == x && below(k, y) => return Some(self.bin(FMin, a, b)),
-            _ => {}
-        }
-        match self.def(b) {
-            Inst::Bin(FMin, k, v) if a == y && v == x && within(y, k) => Some(self.bin(FMax, a, b)),
-            Inst::Bin(FMax, k, v) if a == x && v == y && within(k, x) => Some(self.bin(FMin, a, b)),
-            _ => None,
-        }
+        let number = |v: Value| self.kf(v).map(|k| floats::of_bits(self.f.ty(v), k));
+        let op = floats::chosen_limit(&self.f, (c, a, b), number)?;
+        Some(self.bin(op, a, b))
     }
 
     fn chosen_twice(&mut self, c: Value, a: Value, b: Value) -> Option<Value> {
