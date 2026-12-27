@@ -2,9 +2,11 @@ use std.address.Address
 use std.alloc.SharedArena
 use std.cores.Cores
 use std.fakenet.FakeNet
+use std.intrinsics.pause
 use std.net.{Net, OsNet, Socket}
 use std.os.IoError
 use std.sync.Atomic
+use std.task.Cancelled
 use std.time.seconds
 
 fn echo(move socket: Socket)
@@ -199,5 +201,64 @@ test "sockets that several cores use for the first time at once serve all of the
             for _ in 0..2000 { if here.load() == 3 { break } }
             Net.send(post, b"x", to)?
         })?
+    }
+}
+
+fn answered_while_others_compute(pairs: usize, hogs: usize) -> bool
+    requires pairs > 0 && hogs > 0
+    needs Net, Io, Clock, shared Alloc
+    fails IoError, Cancelled
+{
+    const TURNS: usize = 60
+    let (begun, answers, late): (Atomic<usize>, Atomic<usize>, Atomic<u32>) = (
+        Atomic(0),
+        Atomic(0),
+        Atomic(0)
+    )
+    Io.both(
+        || Io.each((0..pairs).iter(), pairs, |k| {
+            let listener = Net.listen(Address.local(0))?
+            defer Net.unlisten(move listener)
+            let near = Net.connect(Net.listens_at(listener)?)?
+            defer Net.close(move near)
+            let far = Net.accept(listener)?
+            defer Net.close(move far)
+            Io.both(
+                || {
+                    var some = [0u8; 1]
+                    for _ in 0..TURNS {
+                        if Net.read(far, mut some)? != 1 { break }
+                        Net.write_all(far, some)?
+                    }
+                },
+                || {
+                    var some = [0u8; 1]
+                    for turn in 0..TURNS {
+                        if turn == 1 { begun.add(1) }
+                        Net.write_all(near, [turn as u8])?
+                        if Net.read(near, mut some)? != 1 || some[0] != turn as u8 { late.store(2) }
+                        answers.add(1)
+                    }
+                }
+            )?
+        })?,
+        || Io.each((0..hogs).iter(), hogs, |_| {
+            while begun.load() < pairs { Io.yield()? }
+            let start = Clock.now()
+            while answers.load() < pairs * TURNS && late.load() == 0 {
+                if Clock.now() - start > seconds(20) { late.store(1) }
+                pause()
+            }
+        })?
+    )?
+    late.load() == 0
+}
+
+test "connections are answered while tasks compute on their cores until all have an answer" {
+    provide Alloc = SharedArena.new()
+    for (cores, hogs) in [(1usize, 1usize), (2, 1), (2, 2), (4, 1), (4, 3), (4, 4)] {
+        provide Io = Cores.new(cores)
+        provide Net = OsNet {}
+        for _ in 0..3 { expect answered_while_others_compute(3 * cores, hogs)? }
     }
 }
