@@ -27,7 +27,7 @@ use std.room.Space as Blank
 use std.string.String
 use std.sys
 use std.task.{
-    forget_fd, has_tasks, pause, rest_after_long_work, wait_beside_tasks, wait_for, works_alone
+    forget_fd, has_loops, has_tasks, pause, rest_after_long_work, wait_beside_tasks, wait_for, works_alone
 }
 use std.time.{Duration, Instant, Time}
 use std.vec.Vec
@@ -260,21 +260,33 @@ fn first_attempt(request: Request) -> isize {
 
 @cold
 @noinline
-fn attempt_slowly(request: Request) -> isize { attempt(request) }
+fn attempt_again(request: Request) -> isize {
+    if !works_alone() { return wait_for(request) }
+    loop {
+        let fd = request.fd as usize
+        let done = if request.code == WRITE {
+            sys.write(fd, request.at, request.len)
+        } else {
+            sys.read(fd, request.at, request.len)
+        }
+        if done != sys.INTERRUPTED { return done }
+    }
+}
 
 @cold
 @noinline
 fn run_when_ready(request: Request, failed: isize) -> usize
     fails IoError
 {
-    var done = if failed == sys.INTERRUPTED { attempt_slowly(request) } else { failed }
+    var done = failed
+    if has_loops() && failed == sys.INTERRUPTED { done = wait_for(request) }
     while done == sys.again() && request.waits_for_others() {
         if works_alone() {
             sys.wait_until_ready(request.fd as usize, request.code == WRITE)
         } else {
             wait_beside_tasks(request.fd, request.code == WRITE)?
         }
-        done = attempt_slowly(request)
+        done = attempt_again(request)
     }
     check(done)?
 }

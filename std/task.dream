@@ -1286,9 +1286,24 @@ fn switch_with_scratch(me: usize, next: usize)
     restore_scratch(me)
 }
 
+@only_with(begin_loop)
+fn see_loops(mut are_there: bool) { are_there = true }
+
+@internal
+@inline
+pub fn has_loops() -> bool {
+    var are_there = on_cores()
+    see_loops(mut are_there)
+    are_there
+}
+
+@noinline
+fn begin_loop(tasks: usize) { thread_ptr().add(LOOP_WORD).store(tasks) }
+
 @internal
 @inline
 pub fn works_alone() -> bool {
+    if !has_loops() { return true }
     if moves() {
         return on_libc() && is_below_c() || is_in_loop_of_pool() || holds_lock()
     }
@@ -1305,7 +1320,7 @@ pub fn has_company() -> bool {
 
 @inline
 fn of_loop_here<R>(move without: R, look: once fn(Loop) -> R) -> R {
-    if moves() { return without }
+    if !has_loops() || moves() { return without }
     let l = loop_or_none()
     if l.address() == 0 { without } else { look(l.peek()) }
 }
@@ -2133,7 +2148,7 @@ pub fn pause(wait: u64)
 }
 
 @internal
-pub fn has_tasks() -> bool { loop_here() != 0 }
+pub fn has_tasks() -> bool { has_loops() && loop_here() != 0 }
 
 @raw
 pub fn close_file(fd: i32) {
@@ -2500,6 +2515,7 @@ fn wait_for_edge(l: ptr<Loop>, fd: i32, writing: bool) -> isize
 
 @raw
 pub fn forget_fd(fd: i32) {
+    if !has_loops() { return }
     if moves() { return cores.forget(fd) }
     var l = loop_or_none()
     while l.address() != 0 {
@@ -3017,7 +3033,7 @@ impl TaskIo {
             int_to_ptr<usize>(block).store(thread_ptr().add(WORKER_WORD).load())
             thread_ptr().add(WORKER_WORD).store(0)
         }
-        thread_ptr().add(LOOP_WORD).store(addr_of(s.place().tasks).address())
+        begin_loop(addr_of(s.place().tasks).address())
         thread_ptr().add(CURRENT_WORD).store(start_on_stack(addr_of(s.place().root), before[1]))
         publish()
     }

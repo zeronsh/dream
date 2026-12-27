@@ -184,6 +184,27 @@ fn tasks_keep_time_however_the_program_reaches_what_waits() {
     });
 }
 
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn a_program_holds_what_waits_for_tasks_and_what_asks_the_processor_only_where_it_uses_them() {
+    let reads = |uses: &str, needs: &str, does: &str| format!("{uses}fn main()\n    needs Out, Fs, {needs}Alloc\n    fails IoError\n{{\n    var text = String.new()\n    for i in 0..100usize {{ text.push_str(\"zeile {{i}} für \") }}\n    Fs.write_text(\"lines.txt\", text)?\n    let back = Fs.read_text(\"lines.txt\")?\n    {does}\n    Out.println(\"{{back == text}}\")\n}}\n");
+    let cases = [
+        ("alone", reads("", "", ""), false, false),
+        ("tasks", reads("", "Io, ", "let (a, b) = Io.both(|| Fs.read_text(\"lines.txt\") else { \"\" }, || { Io.yield() else {}; 1usize })\n    assert a.len == back.len && b == 1"), true, false),
+        ("asks", reads("use std.cpu.has_carryless\n\n", "", "if has_carryless() { Out.print(\"\") }"), false, true),
+    ];
+    par_for(cases.len() * 2, 1, |i| {
+        let ((name, main, has_tasks, asks), mode) = (&cases[i / 2], ["--small", "-O"][i % 2]);
+        let dir = fresh(&format!("holds-{name}-{}", i % 2), &[("main.dream", main)]);
+        succeeds(dream(&dir, &["build", mode, "main.dream", "-o", "main"]), name);
+        assert_eq!(succeeds(Command::new(dir.join("main")).current_dir(&dir).output().unwrap(), name), "true\n", "{name} {mode}");
+        let bytes = std::fs::read(dir.join("main")).unwrap();
+        let holds = |what: &str| bytes.windows(what.len()).any(|w| w == what.as_bytes());
+        assert_eq!(holds("std.task.wait_for\0"), *has_tasks, "{name} {mode}");
+        assert_eq!(holds("std.str.first_mistake_wide\0"), *asks && mode == "-O", "{name} {mode}");
+    });
+}
+
 #[cfg(unix)]
 #[test]
 fn a_library_holds_what_stands_with_the_functions_it_exports() {

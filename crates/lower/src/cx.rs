@@ -639,6 +639,10 @@ impl<'a> Cx<'a> {
     pub(crate) fn leaves_out(&self, key: &InstKey) -> bool {
         self.omits.is_on && matches!(key.part, Part::Fn | Part::Chained) && self.p.fns.get(&key.def).is_some_and(|s| !s.only_with.is_empty() && !s.only_with.iter().any(|d| self.omits.reached.contains(d)))
     }
+    pub(crate) fn attrs_of(&self, inst: &Inst) -> dream_ir::FuncAttrs {
+        let given = inst.abi.attrs;
+        if self.leaves_out(&inst.key) { dream_ir::FuncAttrs { inline: dream_ir::Inline::Always, cold: false, ..given } } else { given }
+    }
     pub fn whole(&self, def: DefId, args: Tys) -> InstKey {
         InstKey { def, part: if self.face(def).jumps { Part::Chained } else { Part::Fn }, args }
     }

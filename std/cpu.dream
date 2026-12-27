@@ -154,5 +154,10 @@ pub fn takes_newer_cpu_for(bytes: usize) -> bool
 pub fn is_known_newer_cpu() -> bool
     ensures result implies on_newer_cpu()
 {
-    !for_size() && is_newer(cpu_features())
+    var features = 0u64
+    see_what_was_asked(mut features)
+    !for_size() && is_newer(features)
 }
+
+@only_with(asked)
+fn see_what_was_asked(mut features: u64) { features = cpu_features() }

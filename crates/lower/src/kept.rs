@@ -562,7 +562,7 @@ impl Kept {
             let name = cx.name_of(&inst.key);
             clashes |= self.twin_names.contains(&name) || !self.names.insert(name.clone());
             let span = p.defs.get(inst.key.def).map_or(dream_base::Span::NONE, |d| d.span);
-            module.decls.push(FuncDecl { name, sig: inst.abi.sig.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES), attrs: inst.abi.attrs, span, given: vec![] });
+            module.decls.push(FuncDecl { name, sig: inst.abi.sig.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES), attrs: cx.attrs_of(inst), span, given: vec![] });
         }
         let mut order = None;
         let mut renamed = false;
