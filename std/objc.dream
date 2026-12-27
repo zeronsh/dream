@@ -342,7 +342,7 @@ struct Room {
     depth: usize
 }
 
-const HOLDS_STILL: usize = 1 << 32
+const HOLDS_STILL: usize = 1 << (usize.BITS / 2)
 
 const AFTER_THE_ROOT: usize = 16
 

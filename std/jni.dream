@@ -525,7 +525,7 @@ pub fn set_field<R: Copy>(index: usize, env: usize, target: usize, id: usize, va
 @noinline
 pub fn gave_nothing(name: str) -> never { panic("`{name}` gave no object") }
 
-const HOLDS_STILL: usize = 1 << 32
+const HOLDS_STILL: usize = 1 << (usize.BITS / 2)
 
 @internal
 @ordered
