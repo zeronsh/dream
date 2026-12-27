@@ -1213,6 +1213,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if outside.lends_the_alloc_of(x) != inside.lends_the_alloc_of(x) || outside.whose_made(x).is_some() && outside.whose_made(x) != inside.whose_made(x) && cx.owns(self.type_of(x)) != Owns::Nothing || outside.whose_replaced(x) != inside.whose_replaced(x) && cx.owns(self.type_of(replaced(b, x))) != Owns::Nothing {
                 return true;
             }
+            if let ExprKind::Closure(c) = b.exprs[x].kind
+                && !b.closures[c].moves
+                && b.closures[c].captures.iter().any(|q| q.mode == Mode::Move && !q.ghost && !inside.takes_as_in(c, q.local, outside) && cx.owns(self.mono(b.locals[q.local].ty)) != Owns::Nothing)
+            {
+                return true;
+            }
             let written = replaced(b, x);
             if outside.is_ours(x) && !inside.is_ours(x) && cx.owns(self.type_of(written)) != Owns::Nothing {
                 return true;

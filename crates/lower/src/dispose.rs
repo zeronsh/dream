@@ -362,7 +362,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if let TyKind::Closure(d, ..) = b.lay.ty.kind()
             && d.is_some()
         {
-            return if self.dies_in_parts(l) { self.dispose_captured(b.place) } else { self.dispose_closure(b.place, b.lay) };
+            return if self.dies_in_parts(l) || self.is_below_another_alloc() && self.is_borrowing(b.place) { self.dispose_captured(b.place) } else { self.dispose_closure(b.place, b.lay) };
         }
         if matches!(b.lay.ty.kind(), TyKind::Opaque(..)) {
             return self.let_go_of(b);
@@ -789,6 +789,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (unit, out, mode) = (self.lay(Ty::UNIT), self.frames[self.fr].out, self.cx.p.sig(def).params[0].mode);
         self.call_def(def, args, vec![Operand { place, lay, mode }], unit, None, out);
     }
+    fn is_borrowing(&self, place: Place) -> bool {
+        matches!(place, Place::Known(k) if matches!(self.known[k as usize], Known::Closure { frame, id, .. } if frame == self.fr && !self.body().closures[id].moves))
+    }
     fn dispose_captured(&mut self, place: Place) {
         let Place::Known(k) = place else { return };
         let Known::Closure { frame, id, .. } = self.known[k as usize].clone() else { return };
@@ -800,9 +803,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.dispose_captured(b.place);
                 continue;
             }
-            let Some(of) = homes.whose_captured(id, c.local).and_then(|w| self.env_with(w)) else {
+            let env = self.frames[self.fr].env;
+            let Some(of) = homes.is_captured_from_here(id, c.local).then_some(env).or_else(|| homes.whose_captured(id, c.local).and_then(|w| self.env_with(w))) else {
                 let (span, what) = (self.body().locals[c.local].span, format!("`{}`", self.body().locals[c.local].name));
-                if self.body().closures[id].kind != FnKind::Once {
+                if self.body().closures[id].kind != FnKind::Once || !self.body().closures[id].moves {
                     self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, b.lay.ty));
                 }
                 continue;

@@ -1769,6 +1769,9 @@ impl<'a> Checker<'a> {
                 self.s.state.set(i, Cell { val: v, ..Cell::default() });
             }
         }
+        if !owned && self.homes.is_some() && self.reach {
+            self.note_what_it_may_take(c);
+        }
         let body = match &given {
             Some((cb, ..)) => (*cb.body).clone(),
             None => self.closure_contract(c),
