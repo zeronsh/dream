@@ -112,6 +112,7 @@ impl FlagSetter {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReadsResult {
     pub popcnt: bool,
+    pub lzcnt: bool,
     pub tzcnt: bool,
     pub lowest_bit: bool,
     pub ones: bool,

@@ -352,7 +352,11 @@ impl Emit<X64> for Emitter<'_> {
                 let d = self.fresh(self.cpu.reads_result.popcnt, s);
                 self.asm.popcnt(sz, d, s);
             }
-            Lzcnt => self.asm.lzcnt(sz, self.r(0), self.rm(i, 1)),
+            Lzcnt => {
+                let s = self.rm(i, 1);
+                let d = self.fresh(self.cpu.reads_result.lzcnt, s);
+                self.asm.lzcnt(sz, d, s);
+            }
             Tzcnt => {
                 let s = self.rm(i, 1);
                 let d = self.fresh(self.cpu.reads_result.tzcnt, s);

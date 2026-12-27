@@ -338,3 +338,54 @@ b2:
         }
     }
 }
+
+#[test]
+fn lanes_are_compared_with_bounds_of_any_size() {
+    for (scalar, bits, lanes) in [("i8", 8u64, [8u64, 16, 32]), ("i16", 16, [4, 8, 16]), ("i32", 32, [2, 4, 8]), ("i64", 64, [2, 4, 8])] {
+        let all = u64::MAX >> (64 - bits);
+        let bounds = [0, 1, 26, all >> 1, (all >> 1) + 1, all - 1, all];
+        for (lanes, (k, bound)) in lanes.into_iter().flat_map(|n| bounds.into_iter().enumerate().map(move |b| (n, b))) {
+            let vector = format!("{scalar}x{lanes}");
+            let size = bits as usize / 8;
+            let as_bytes = |of: &dyn Fn(usize) -> u64| (0..lanes as usize).flat_map(|n| of(n).to_le_bytes()[..size].to_vec()).map(|b| format!("{b:02x}")).collect::<String>();
+            let mixed = as_bytes(&|n| if n % 3 == 1 { 26 } else { bound });
+            let mut body = format!("  v1 = load.{vector} v0 align 1\n  v2 = load.{vector} v0 + 64 align 1\n  v3 = vconst.{vector} x{}\n  v4 = vconst.{vector} x{mixed}\n  v5 = iconst.i64 0\n", as_bytes(&|_| bound));
+            let (mut next, mut at, mut sum) = (6, 128, 5);
+            let mut put = |line: String| {
+                body += &format!("  v{next} = {line}\n");
+                next += 1;
+                next - 1
+            };
+            let mut stores = vec![];
+            for cc in ["eq", "ne", "ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge"] {
+                for (a, b) in [(1, 3), (3, 1), (1, 4), (4, 1), (1, 2)] {
+                    for user in ["", "select C, v1, v2", "and C, v2", "and v2, C", "movemask C"] {
+                        let made = put(format!("cmp.{cc} v{a}, v{b}"));
+                        let made = if user.is_empty() { made } else { put(user.replace('C', &format!("v{made}"))) };
+                        if user.starts_with("movemask") {
+                            let wide = put(format!("zext.i64 v{made}"));
+                            let turned = put(format!("mul v{sum}, v{sum}"));
+                            sum = put(format!("add v{turned}, v{wide}"));
+                        } else {
+                            stores.push((made, at));
+                            at += lanes as usize * size;
+                        }
+                    }
+                }
+            }
+            for (v, at) in stores {
+                body += &format!("  store v{v}, v0 + {at} align 1\n");
+            }
+            let text = format!("func @main(v0: ptr) -> i64 export {{\nb0:\n{body}  ret v{sum}\n}}\n");
+            let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+            let near = [bound, bound.wrapping_sub(1), bound.wrapping_add(1), 25, 26, 27, 0, all, all >> 1, (all >> 1) + 1];
+            for turn in 0..3 {
+                let mut mem = vec![0; at.next_multiple_of(64)];
+                for n in 0..128 / size {
+                    mem[n * size..(n + 1) * size].copy_from_slice(&near[(n * 7 + n / 10 + turn * 3 + k) % near.len()].to_le_bytes()[..size]);
+                }
+                agree(m.clone(), m.find("main").unwrap(), mem).unwrap_or_else(|e| panic!("{e}\n{text}"));
+            }
+        }
+    }
+}

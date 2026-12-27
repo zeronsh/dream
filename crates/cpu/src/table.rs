@@ -75,6 +75,7 @@ pub fn parse(text: &str) -> Result<Cpu, String> {
                     let all = &mut cpu.reads_result;
                     *match name {
                         "popcnt" => &mut all.popcnt,
+                        "lzcnt" => &mut all.lzcnt,
                         "tzcnt" => &mut all.tzcnt,
                         "lowest_bit" => &mut all.lowest_bit,
                         "ones" => &mut all.ones,

@@ -378,6 +378,16 @@ impl Isel<'_, X64> {
         if o == BinOp::Or && ty.scalar() == Type::I8 && self.table_of_blocks(r, a, b) {
             return;
         }
+        if o == BinOp::And
+            && let Some((c, v)) = self.easier_when_turned(a).map(|c| (c, b)).or_else(|| self.easier_when_turned(b).map(|c| (c, a)))
+        {
+            for k in 0..self.parts_of(ty) {
+                let (d, m) = (self.part(r, k), self.turned_part(c, k));
+                let y = self.vrm_part(v, k);
+                self.v3m(vop::VPANDN, w, d, m, y);
+            }
+            return;
+        }
         if self.ternary(r, o, a, b) || self.sum_of_products(r, o, a, b) || self.sum_with_product(r, o, a, b) {
             return;
         }
@@ -869,8 +879,12 @@ impl Isel<'_, X64> {
         let parts = self.parts_of(ty);
         let per = ty.lanes() / parts;
         let mut acc: Option<VReg> = None;
+        let turned = self.easier_when_turned(a).filter(|_| parts == 1 && ty.lanes() <= 32);
         for k in 0..parts {
-            let mut x = self.part(a, k);
+            let mut x = match turned {
+                Some(c) => self.turned_part(c, k),
+                None => self.part(a, k),
+            };
             if ty.scalar() == Type::B1 {
                 let t = self.vec(w);
                 self.vshift(VShift::Wll, w, t, x, 7);
@@ -882,7 +896,7 @@ impl Isel<'_, X64> {
                 x = t;
             }
             let narrow = ty.bytes() < 16;
-            let m = if parts == 1 && !narrow { self.reg(r) } else { self.gpr() };
+            let m = if parts == 1 && !narrow && turned.is_none() { self.reg(r) } else { self.gpr() };
             match sb {
                 1 => self.v2(vop::VPMOVMSKB, w, m, x),
                 2 => {
@@ -899,6 +913,13 @@ impl Isel<'_, X64> {
                 4 => self.v2(vop::VMOVMSKPS, w, m, x),
                 _ => self.v2(vop::VMOVMSKPD, w, m, x),
             }
+            let m = if turned.is_some() {
+                let other = if narrow { self.gpr() } else { self.reg(r) };
+                self.alu_ri(Alu::Xor, 4, other, m, (u32::MAX >> (32 - ty.lanes())) as i32);
+                other
+            } else {
+                m
+            };
             if narrow {
                 let d = self.reg(r);
                 self.alu_ri(Alu::And, 4, d, m, ((1u64 << ty.lanes()) - 1) as i32);
@@ -941,6 +962,13 @@ impl Isel<'_, X64> {
             k => k,
         };
         let (a, b) = if k == Cc::Eq && self.load_foldable(a) && !self.load_foldable(b) { (b, a) } else { (a, b) };
+        if let Some((k, x, bounds)) = self.nearer_bound(k, a, b) {
+            for (p, y) in bounds.into_iter().enumerate() {
+                let (d, x) = (self.part(r, p as u32), self.part(x, p as u32));
+                self.cmp_part(k, sb, w, d, x, y);
+            }
+            return;
+        }
         for p in 0..self.parts_of(ty) {
             let d = self.part(r, p);
             if matches!(k, Cc::Eq | Cc::Sgt) {
@@ -958,6 +986,68 @@ impl Isel<'_, X64> {
             let (x, y) = (self.part(a, p), self.part(b, p));
             self.cmp_part(k, sb, w, d, x, y);
         }
+    }
+    fn same_with_another_bound(&self, k: Cc, a: Value, b: Value) -> Option<(Cc, Value, Vec<u8>)> {
+        let ty = self.ty(a);
+        let sb = ty.scalar_bytes() as usize;
+        let lanes = |v: Value| match self.def(v) {
+            Some(Inst::Vconst(_, c)) => Some(self.f.consts[c].to_vec()),
+            Some(Inst::Splat(_, x)) => self.constant_bytes(x).map(|x| x[..sb].repeat(ty.lanes() as usize)),
+            _ => None,
+        };
+        if !ty.is_int() || ty.scalar() == Type::B1 {
+            return None;
+        }
+        let (k, x, bound) = match lanes(b) {
+            Some(bound) => (k, a, bound),
+            None => (k.swap(), b, lanes(a)?),
+        };
+        let (all, sign) = (u64::MAX >> (64 - 8 * sb), 1 << (8 * sb - 1));
+        let (k, last, step) = match k {
+            Cc::Ult if sb < 8 => (Cc::Ule, 0, all),
+            Cc::Ugt if sb < 8 => (Cc::Uge, all, 1),
+            Cc::Ule if sb == 8 => (Cc::Ult, all, 1),
+            Cc::Uge if sb == 8 => (Cc::Ugt, 0, all),
+            Cc::Sle => (Cc::Slt, sign - 1, 1),
+            Cc::Sge => (Cc::Sgt, sign, all),
+            _ => return None,
+        };
+        let mut moved = Vec::with_capacity(bound.len());
+        for lane in bound.chunks(sb) {
+            let mut bits = [0; 8];
+            bits[..sb].copy_from_slice(lane);
+            let bits = u64::from_le_bytes(bits);
+            if bits == last {
+                return None;
+            }
+            moved.extend_from_slice(&bits.wrapping_add(step).to_le_bytes()[..sb]);
+        }
+        Some((k, x, moved))
+    }
+    fn nearer_bound(&mut self, k: Cc, a: Value, b: Value) -> Option<(Cc, Value, Vec<VReg>)> {
+        let (k, x, bound) = self.same_with_another_bound(k, a, b)?;
+        let step = self.part_bytes(self.ty(a)) as usize;
+        Some((k, x, bound.chunks(step).map(|part| self.vector_rodata(part)).collect()))
+    }
+    fn easier_when_turned(&self, v: Value) -> Option<(Cc, Value, Value)> {
+        let Some(Inst::Cmp(k, a, b)) = self.def(v) else { return None };
+        let ty = self.ty(a);
+        let is_long = ty.scalar_bytes() == 8;
+        let is_turned_back = match k {
+            Cc::Ne => true,
+            Cc::Ult | Cc::Ugt => !is_long,
+            Cc::Ule | Cc::Uge | Cc::Sle | Cc::Sge => is_long,
+            _ => false,
+        };
+        let own = is_turned_back && !self.wide && ty.is_vector() && ty.scalar() != Type::B1 && self.ty(v).scalar() != Type::B1 && self.single(v) && !self.needed(v) && self.def_block(v) == self.cur;
+        (own && self.same_with_another_bound(k, a, b).is_none()).then_some((k.negate(), a, b))
+    }
+    fn turned_part(&mut self, (k, a, b): (Cc, Value, Value), p: u32) -> VReg {
+        let ty = self.ty(a);
+        let (w, x, y) = (self.width(ty), self.part(a, p), self.part(b, p));
+        let t = self.vec(w);
+        self.cmp_part(k, ty.scalar_bytes(), w, t, x, y);
+        t
     }
     fn vnot(&mut self, w: u8, d: VReg, x: VReg) {
         let m = self.constant(Remat::Ones, w);
@@ -1068,9 +1158,14 @@ impl Isel<'_, X64> {
             Type::F64 => vop::VBLENDVPD,
             _ => vop::VPBLENDVB,
         };
+        let turned = self.easier_when_turned(k);
+        let (a, b) = if turned.is_some() { (b, a) } else { (a, b) };
         for p in 0..self.parts_of(ty) {
             let d = self.part(r, p);
-            let mut m = self.part(k, p);
+            let mut m = match turned {
+                Some(c) => self.turned_part(c, p),
+                None => self.part(k, p),
+            };
             if self.ty(k).scalar() == Type::B1 {
                 let (z, t) = (self.constant(Remat::Zero, w), self.vec(w));
                 self.v3(vop::VPCMPGTB, w, t, m, z);
@@ -1238,7 +1333,8 @@ impl Isel<'_, X64> {
             return;
         }
         let first = self.reg(r);
-        if let Some(am) = self.fold_load(a) {
+        let through_a_register = self.is_before_avx() && sb < 4;
+        if let Some(am) = if through_a_register { None } else { self.fold_load(a) } {
             let op = match ty.scalar() {
                 Type::F32 => vop::VBROADCASTSS,
                 Type::F64 if w > 16 => vop::VBROADCASTSD,

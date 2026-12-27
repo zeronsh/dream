@@ -6,7 +6,7 @@ use common::*;
 use dream_cpu::{Cpu, X86_64_V2};
 use dream_ir::parse::parse_module;
 use dream_x64::decode::{Op, disassemble};
-use dream_x64::asm::vop;
+use dream_x64::asm::{Alu, vop, vop::*};
 
 fn operations(text: &str) -> Vec<Op> {
     let m = parse_module(text).unwrap();
@@ -46,4 +46,52 @@ fn what_commutes_reads_memory_without_a_copy() {
         let copies = ops.iter().filter(|o| **o == Op::Vec(vop::VMOVAPS)).count();
         assert!(copies <= 1, "{op}: {ops:?}");
     }
+}
+
+fn vectors(ops: &[Op]) -> Vec<Op> {
+    let moves = [VMOVAPS, VMOVAPS_ST, VMOVUPS];
+    ops.iter().copied().filter(|o| matches!(o, Op::Vec(v) if !moves.contains(v)) || matches!(o, Op::Movzx | Op::Alu(_))).collect()
+}
+
+#[test]
+fn a_loaded_byte_is_spread_by_way_of_a_number() {
+    for (ty, lanes, rest) in [("i8", "i8x16", vec![VPXOR, VPSHUFB]), ("i16", "i16x8", vec![VPSHUFLW, VPUNPCKLQDQ])] {
+        let ops = vectors(&operations(&format!("func @f(v0: ptr) -> {lanes} {{\nb0:\n  v1 = load.{ty} v0 align 1\n  v2 = splat.{lanes} v1\n  ret v2\n}}\n")));
+        let wanted: Vec<Op> = [Op::Movzx, Op::Vec(VMOVD)].into_iter().chain(rest.into_iter().map(Op::Vec)).collect();
+        assert_eq!(ops, wanted, "{ty}");
+    }
+}
+
+#[test]
+fn lanes_beside_a_constant_are_compared_without_turning_the_answer() {
+    let of = |ty: &str, cc: &str, params: &str, body: &str| vectors(&operations(&format!("func @f(v0: {ty}{params}) -> {ty} {{\nb0:\n{body}  v9 = cmp.{cc} v0, v3\n  ret v9\n}}\n")));
+    for (k, (lane, count)) in [("i8", 16), ("i16", 8), ("i32", 4)].into_iter().enumerate() {
+        let ty = format!("{lane}x{count}");
+        let equal = [VPCMPEQB, VPCMPEQW, VPCMPEQD][k];
+        let (least, most) = ([VPMINUB, VPMINUW, VPMINUD][k], [VPMAXUB, VPMAXUW, VPMAXUD][k]);
+        let constant = |c: i64| format!("  v2 = iconst.{lane} {c}\n  v3 = splat.{ty} v2\n");
+        for (cc, pick) in [("ult", least), ("ule", least), ("ugt", most), ("uge", most)] {
+            assert_eq!(of(&ty, cc, "", &constant(26)), [Op::Vec(pick), Op::Vec(equal)], "{ty} {cc}");
+        }
+        let above = [VPCMPGTB, VPCMPGTW, VPCMPGTD][k];
+        for cc in ["slt", "sle", "sgt", "sge"] {
+            assert_eq!(of(&ty, cc, "", &constant(26)), [Op::Vec(above)], "{ty} {cc}");
+        }
+        let turned = of(&ty, "ult", &format!(", v3: {ty}"), "");
+        assert_eq!(turned.len(), 4, "{ty}: {turned:?}");
+    }
+}
+
+#[test]
+fn whoever_takes_the_answer_turns_it() {
+    let of = |ret: &str, use_of_it: &str| vectors(&operations(&format!("func @f(v0: i8x16, v1: i8x16, v2: i8x16, v3: i8x16) -> {ret} {{\nb0:\n  v4 = cmp.ult v0, v1\n{use_of_it}  ret v9\n}}\n")));
+    let compared = [Op::Vec(VPMAXUB), Op::Vec(VPCMPEQB)];
+    for (ret, use_of_it, last) in [
+        ("i8x16", "  v9 = select v4, v2, v3\n", Op::Vec(VPBLENDVB)),
+        ("i8x16", "  v9 = and v4, v2\n", Op::Vec(VPANDN)),
+        ("i8x16", "  v9 = and v2, v4\n", Op::Vec(VPANDN)),
+    ] {
+        assert_eq!(of(ret, use_of_it), [&compared[..], &[last]].concat(), "{use_of_it}");
+    }
+    assert_eq!(of("i32", "  v9 = movemask v4\n"), [&compared[..], &[Op::Vec(VPMOVMSKB), Op::Alu(Alu::Xor)]].concat());
 }
