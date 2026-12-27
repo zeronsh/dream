@@ -198,30 +198,21 @@ impl<M: Machine> Scheduler<M> {
                 continue;
             }
             let mut last = None;
-            let mut flags = false;
-            let mut target = i;
-            for j in i + 1..range.end.min(i + SINK_WINDOW) {
-                let next = &f.insts[j as usize];
+            let mut end = i + 1;
+            while end < range.end.min(i + SINK_WINDOW) {
+                let next = &f.insts[end as usize];
                 let ops = f.opnds(next);
                 if ops.iter().any(|o| o.v == d) || next.is_term() {
                     break;
                 }
                 if ops.iter().any(|o| o.v == s) {
-                    last = Some(j);
+                    last = Some(end);
                 }
-                if last.is_none() {
-                    continue;
-                }
-                flags = f.insts[j as usize + 1..range.end as usize].iter().find(|n| n.reads_flags() || n.writes_flags()).is_some_and(|n| n.reads_flags());
-                if !flags {
-                    target = j;
-                    break;
-                }
+                end += 1;
             }
-            let remaining = f.insts[target as usize + 1..range.end as usize].iter().take(SINK_WINDOW as usize).any(|n| f.opnds(n).iter().any(|o| o.v == s));
-            if last.is_none() || flags || remaining || target == i {
-                continue;
-            }
+            let used_after = |j: u32| f.insts[j as usize..range.end as usize].iter().take(SINK_WINDOW as usize).any(|n| f.opnds(n).iter().any(|o| o.v == s));
+            let flags_after = |j: u32| f.insts[j as usize + 1..range.end as usize].iter().find(|n| n.reads_flags() || n.writes_flags()).is_some_and(|n| n.reads_flags());
+            let Some(target) = last.filter(|_| !used_after(end)).and_then(|last| (last..end).find(|j| !flags_after(*j))) else { continue };
             f.insts[i as usize..=target as usize].rotate_left(1);
             changed = true;
         }

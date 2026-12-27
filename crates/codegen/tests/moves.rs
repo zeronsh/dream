@@ -84,3 +84,31 @@ b8(v21: i64):
     let taken_back = (3..moves.len()).any(|k| matches!((moves[k - 3], moves[k]), (Some((a, b)), Some((c, d))) if (a, b) == (d, c)));
     assert!(!taken_back, "{bytes:02x?}");
 }
+
+#[test]
+fn a_counter_that_is_read_twice_after_its_next_value_steps_in_place() {
+    let bytes = code("
+func @main(v0: ptr, v1: ptr readonly, v2: i64) -> i32 {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i32 7
+  jump b1(v3, v5)
+b1(v6: i64, v7: i32):
+  v8 = add v6, v4
+  v9 = addr v0 + v6 * 4 + 4
+  v10 = load.i32 v9 + 0 align 4
+  v11 = addr v1 + v6 * 4 + 0
+  v12 = load.i32 v11 + 0 align 4
+  v13 = xor v12, v10
+  v16 = add v13, v7
+  store v16, v9 + 0 align 4
+  v17 = cmp.ult v8, v2
+  br v17, b1(v8, v16), b2
+b2:
+  ret v16
+}
+");
+    let moves = bytes.windows(3).filter(|w| w[0] & 0xf8 == 0x48 && matches!(w[1], 0x89 | 0x8b) && w[2] >> 6 == 3).count();
+    assert_eq!(moves, 0, "{bytes:02x?}");
+}
