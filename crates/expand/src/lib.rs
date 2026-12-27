@@ -21,7 +21,7 @@ use dream_base::source::MADE;
 use dream_base::par::{par_convert, par_map, par_map_large};
 use dream_base::{Diag, FileId, FxHashSet, SourceMap, Span, Symbol};
 use eval::Evaluator;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use world::{Layer, World};
 
@@ -107,15 +107,25 @@ pub fn expand_with(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, o: Opt
             break;
         }
         let at = work[0].sites[0].span(&asts[work[0].file as usize]);
-        let results = {
+        let mut round = Round::default();
+        let results = loop {
             let mut world = World::new(asts, sm, &known.0);
             world.is_settled = settled;
-            work.iter_mut().for_each(|s| s.prepare(&world));
-            asleep.extend(work.extract_if(.., |s| s.sites.is_empty()));
-            let results = on_workers(&world, work, &o);
+            if round.files.is_empty() {
+                work.iter_mut().for_each(|s| s.prepare(&world));
+                asleep.extend(work.extract_if(.., |s| s.sites.is_empty()));
+                round = Round::new(std::mem::take(&mut work));
+            }
+            let is_too_much = !round.run(&world, &o);
             out.missed.extend(world.missed());
+            let wanted = world.wanted();
+            if wanted.is_empty() {
+                let results = if is_too_much { None } else { Some(round.finish(&world)) };
+                out.looked_into.extend(world.looked_into().into_iter().map(|r| (r.file, r.item)));
+                break results;
+            }
             out.looked_into.extend(world.looked_into().into_iter().map(|r| (r.file, r.item)));
-            results
+            wanted.into_iter().for_each(|((path, module), text)| sm.add_text(path, module, text));
         };
         work = vec![];
         let results = results.map(|prepared| attach_all(asts, prepared, depth, &o));
@@ -178,11 +188,28 @@ pub fn expand_pieces(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, root
     if work.is_empty() {
         return Some(out);
     }
-    let results = {
+    let mut round = Round::default();
+    let results = loop {
         let world = World::of_pieces(asts, sm, &known.0, roots, pieces);
-        work.iter_mut().for_each(|s| s.prepare(&world));
-        work.retain(|s| !s.sites.is_empty());
-        on_workers(&world, work, &Options::default())?
+        if round.files.is_empty() {
+            work.iter_mut().for_each(|s| s.prepare(&world));
+            work.retain(|s| !s.sites.is_empty());
+            round = Round::new(std::mem::take(&mut work));
+        }
+        let is_too_much = !round.run(&world, &Options::default());
+        let wanted = world.wanted();
+        if wanted.is_empty() {
+            if is_too_much {
+                return None;
+            }
+            break round.finish(&world);
+        }
+        for ((path, module), text) in wanted {
+            if !sm.has_room_for(&text) {
+                return None;
+            }
+            sm.add_text(path, module, text);
+        }
     };
     for Outcome { made, state, diags, is_special, takes_from_afar, .. } in attach_all(asts, results, 1, &Options::default()) {
         let is_open = !state.sites.is_empty() || !state.waiting.is_empty() || state.unknown.iter().any(|u| u.1.is_some());
@@ -201,7 +228,18 @@ const BATCH: usize = 32;
 
 struct FileWork {
     state: FileState,
-    batches: Vec<Mutex<Batch>>,
+    batches: Vec<Mutex<Option<Batch>>>,
+}
+
+struct Round {
+    files: Vec<FileWork>,
+    starts: Vec<usize>,
+    runaway: apply::Runaway,
+}
+impl Default for Round {
+    fn default() -> Round {
+        Round { files: vec![], starts: vec![], runaway: apply::Runaway::none() }
+    }
 }
 
 fn first_states(asts: &[Sheet], first: usize) -> Vec<FileState> {
@@ -222,57 +260,70 @@ fn attach_all(asts: &mut [Sheet], prepared: Vec<Prepared>, depth: u32, o: &Optio
     par_convert(work, 1, |_, (sheet, p)| apply::attach(sheet, p, depth, o))
 }
 
-fn on_workers(world: &World, work: Vec<FileState>, o: &Options) -> Option<Vec<Prepared>> {
-    let files: Vec<FileWork> = work
-        .into_iter()
-        .map(|s| {
-            let n = s.sites.len().div_ceil(BATCH);
-            FileWork { batches: (0..n).map(|_| Mutex::default()).collect(), state: s }
-        })
-        .collect();
-    let jobs: Vec<(usize, usize)> = files.iter().enumerate().flat_map(|(f, w)| (0..w.batches.len()).map(move |b| (f, b))).collect();
-    let threads = dream_base::par::threads().min(jobs.len());
-    let starts: Vec<usize> = files.iter().scan(0, |at, w| Some(std::mem::replace(at, *at + w.state.sites.len()))).collect();
-    let runaway = apply::Runaway::none();
-    let next = AtomicUsize::new(0);
-    let before = world.sm.end_of_made() as usize;
-    let end = AtomicUsize::new(before);
-    let is_too_much = |end: usize| end - MADE as usize > MAX_TOKENS;
-    std::thread::scope(|s| {
-        let start = |_| {
-            let worker = || {
-                let mut ev = Evaluator::new(world);
-                while !is_too_much(end.load(Ordering::Relaxed))
-                    && let Some(&(f, b)) = jobs.get(next.fetch_add(1, Ordering::Relaxed))
-                {
-                    let file = &files[f];
-                    let batch = apply::evaluate(&mut ev, &file.state, b * BATCH..((b + 1) * BATCH).min(file.state.sites.len()), o, starts[f], &runaway);
-                    end.fetch_add(batch.size(), Ordering::Relaxed);
-                    *file.batches[b].lock().unwrap() = batch;
-                }
-            };
-            std::thread::Builder::new().name("expand".into()).stack_size(eval::STACK_SIZE).spawn_scoped(s, worker).expect("a thread for macro expansion")
-        };
-        let started: Vec<_> = (0..threads).map(start).collect();
-        started.into_iter().for_each(|t| t.join().unwrap_or_else(|why| std::panic::resume_unwind(why)));
-    });
-    if is_too_much(end.into_inner()) {
-        return None;
+impl Round {
+    fn new(work: Vec<FileState>) -> Round {
+        let starts = work.iter().scan(0, |at, s| Some(std::mem::replace(at, *at + s.sites.len()))).collect();
+        let of = |s: FileState| FileWork { batches: s.sites.chunks(BATCH).map(|_| Mutex::default()).collect(), state: s };
+        Round { files: work.into_iter().map(of).collect(), starts, runaway: apply::Runaway::none() }
     }
-    let mut position = before;
-    let evaluated: Vec<_> = files
-        .into_iter()
-        .zip(starts)
-        .map(|(f, start)| {
-            let sites = f.state.sites.chunks(BATCH).enumerate();
-            let batches: Vec<Batch> = f.batches.into_iter().zip(sites).map(|(b, (i, sites))| apply::without_later(b.into_inner().unwrap(), sites, start + i * BATCH, &runaway)).collect();
-            let first = position;
-            position += batches.iter().map(Batch::size).sum::<usize>();
-            Mutex::new(Some((f.state, batches, first as u32)))
+
+    fn run(&mut self, world: &World, o: &Options) -> bool {
+        let Round { files, starts, runaway } = &*self;
+        let is_open = |f: usize, b: usize| files[f].batches[b].lock().unwrap().is_none();
+        let jobs: Vec<(usize, usize)> = files.iter().enumerate().flat_map(|(f, w)| (0..w.batches.len()).map(move |b| (f, b))).filter(|(f, b)| is_open(*f, *b)).collect();
+        let threads = dream_base::par::threads().min(jobs.len());
+        let next = AtomicUsize::new(0);
+        let done = files.iter().flat_map(|f| &f.batches).map(|b| b.lock().unwrap().as_ref().map_or(0, Batch::size)).sum::<usize>();
+        let end = AtomicUsize::new(world.sm.end_of_made() as usize + done);
+        let is_too_much = |end: usize| end - MADE as usize > MAX_TOKENS;
+        let wants_a_text = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            let start = |_| {
+                let worker = || {
+                    let mut ev = Evaluator::new(world);
+                    while !is_too_much(end.load(Ordering::Relaxed))
+                        && let Some(&(f, b)) = jobs.get(next.fetch_add(1, Ordering::Relaxed))
+                    {
+                        let file = &files[f];
+                        let batch = apply::evaluate(&mut ev, &file.state, b * BATCH..((b + 1) * BATCH).min(file.state.sites.len()), o, starts[f], runaway);
+                        end.fetch_add(batch.size(), Ordering::Relaxed);
+                        if ev.wants_a_text {
+                            wants_a_text.store(true, Ordering::Relaxed);
+                        } else {
+                            *file.batches[b].lock().unwrap() = Some(batch);
+                        }
+                    }
+                };
+                std::thread::Builder::new().name("expand".into()).stack_size(eval::STACK_SIZE).spawn_scoped(s, worker).expect("a thread for macro expansion")
+            };
+            let started: Vec<_> = (0..threads).map(start).collect();
+            started.into_iter().for_each(|t| t.join().unwrap_or_else(|why| std::panic::resume_unwind(why)));
+        });
+        if wants_a_text.into_inner() && self.runaway.is_noted() {
+            self.runaway = apply::Runaway::none();
+            self.files.iter().flat_map(|f| &f.batches).for_each(|b| *b.lock().unwrap() = None);
+        }
+        !is_too_much(end.into_inner())
+    }
+
+    fn finish(self, world: &World) -> Vec<Prepared> {
+        let mut position = world.sm.end_of_made() as usize;
+        let runaway = &self.runaway;
+        let evaluated: Vec<_> = self
+            .files
+            .into_iter()
+            .zip(self.starts)
+            .map(|(f, start)| {
+                let sites = f.state.sites.chunks(BATCH).enumerate();
+                let batches: Vec<Batch> = f.batches.into_iter().zip(sites).map(|(b, (i, sites))| apply::without_later(b.into_inner().unwrap().unwrap_or_default(), sites, start + i * BATCH, runaway)).collect();
+                let first = position;
+                position += batches.iter().map(Batch::size).sum::<usize>();
+                Mutex::new(Some((f.state, batches, first as u32)))
+            })
+            .collect();
+        par_map_large(evaluated.len(), |i| {
+            let (state, batches, first) = evaluated[i].lock().unwrap().take().unwrap();
+            apply::prepare(world, state, batches, first)
         })
-        .collect();
-    Some(par_map_large(evaluated.len(), |i| {
-        let (state, batches, first) = evaluated[i].lock().unwrap().take().unwrap();
-        apply::prepare(world, state, batches, first)
-    }))
+    }
 }

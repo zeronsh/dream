@@ -6,6 +6,7 @@ use crate::world::ModId;
 use dream_ast::token::{TokenKind, link_brackets};
 use dream_ast::{Token, TokenRange};
 use dream_base::generated::quoted;
+use dream_base::source::MADE;
 use dream_base::written::{TAKEN_BY, render};
 use dream_base::{Span, Symbol, sym};
 use std::rc::Rc;
@@ -13,7 +14,7 @@ use std::rc::Rc;
 fn source_span(t: &Tokens) -> Option<Span> {
     let items = t.items();
     let (a, b) = (items.first()?, items.last()?);
-    let whole = !a.span().is_none() && !a.span().is_made() && !b.span().is_made() && t.rc.in_order_until(t.lo as usize) >= t.hi as usize && b.hi - a.lo < 1 << 26;
+    let whole = !t.rc.is_apart && !a.span().is_none() && !a.span().is_made() && !b.span().is_made() && t.rc.in_order_until(t.lo as usize) >= t.hi as usize && b.hi - a.lo < 1 << 26;
     whole.then(|| a.span().to(b.span()))
 }
 pub fn located(c: &Code, span: Span) -> Code {
@@ -28,6 +29,7 @@ impl Evaluator<'_> {
     pub fn tokens_text(&self, t: &Tokens) -> String {
         match (t.items(), source_span(t)) {
             ([], _) => String::new(),
+            (items, Some(span)) if span.lo < MADE && span.lo >= self.world.sm.end_of_texts() => render(items),
             (_, Some(span)) => self.world.sm.text(span).to_owned(),
             (items, None) => render(items),
         }
@@ -318,7 +320,7 @@ impl Evaluator<'_> {
         for (i, name) in names {
             tokens[i].val = self.marked(name, home).0;
         }
-        Tokens { rc: Rc::new(TokenText::new(tokens, t.rc.end)), lo: t.lo, hi: t.hi }
+        Tokens { rc: Rc::new(t.rc.with(tokens)), lo: t.lo, hi: t.hi }
     }
     pub fn make_code(&mut self, n: crate::native::Nat, v: Value) -> R<Value> {
         use crate::native::Nat;
@@ -566,7 +568,7 @@ pub fn taken(t: Tokens, by: ModId) -> Tokens {
     }
     let mut tokens = t.rc.tokens.clone();
     tokens[t.lo as usize..t.hi as usize].iter_mut().filter(|t| is_marked(t)).for_each(|t| t.val = taken_by(t.sym(), by).0);
-    Tokens { rc: Rc::new(TokenText::new(tokens, t.rc.end)), lo: t.lo, hi: t.hi }
+    Tokens { rc: Rc::new(t.rc.with(tokens)), lo: t.lo, hi: t.hi }
 }
 
 pub fn input(toks: &[Token], range: TokenRange, end: Span) -> Tokens {

@@ -1,0 +1,3 @@
+Dear [[user.name]],
+you have [[user.points]] points,
+[[twice! { user.points }]] with a friend and [[if user.points > 5 { "many" } else { "few" }]].

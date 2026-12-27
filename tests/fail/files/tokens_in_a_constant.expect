@@ -1,0 +1,13 @@
+error[E0903]: this constant cannot be computed
+ --> tests/fail/files/tokens_in_a_constant.dream:3:18
+  |
+3 | const N: usize = Package.tokens("texts/name.txt").len
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0900]: `std.package.Package.tokens` runs only in a macro and in what a macro calls: constants and `comptime` know no tokens and no code
+  --> std/package.dream:46:12
+   |
+46 |     pub fn tokens(path: str, at: Span = NOWHERE) -> Tokens
+   |            ^^^^^^
+
+2 errors; `dream explain E0903` tells more

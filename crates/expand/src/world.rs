@@ -3,7 +3,10 @@ use dream_base::packages::Reach;
 use dream_base::written::ONLY_NAMED;
 use dream_base::par::par_map;
 use dream_ast::*;
+use dream_base::source::Text;
 use dream_base::{FxHashMap, FxHashSet, List, SourceMap, Symbol, sym};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -99,6 +102,7 @@ pub struct World<'a> {
     pub is_settled: bool,
     noted_from: usize,
     missed: Mutex<Vec<u32>>,
+    wanted: Mutex<BTreeMap<(PathBuf, String), Text>>,
 }
 
 const BUILTIN_ADTS: [(&str, &[(&str, &[&str])]); 9] = [
@@ -139,7 +143,7 @@ impl<'a> World<'a> {
         self.old.std_adts.get(&name).or_else(|| self.new.std_adts.get(&name)).copied()
     }
     pub fn new(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), is_settled: false, noted_from: old.files() };
+        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), wanted: Mutex::default(), is_settled: false, noted_from: old.files() };
         if w.adt_count() == 0 {
             w.add_builtin_adts();
         }
@@ -159,7 +163,7 @@ impl<'a> World<'a> {
         w
     }
     pub fn of_pieces(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> World<'a> {
-        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), is_settled: false, noted_from: old.files() };
+        let mut w = World { asts, sm, old, new: Layer::default(), looked_into: Mutex::default(), missed: Mutex::default(), wanted: Mutex::default(), is_settled: false, noted_from: old.files() };
         let first = old.files() as u32;
         let refs = |root: &[(u32, ItemId)]| -> Vec<ItemRef> { root.iter().map(|(file, item)| ItemRef { file: *file, item: *item }).collect() };
         for (i, root) in roots.iter().enumerate() {
@@ -206,6 +210,12 @@ impl<'a> World<'a> {
         if !all.contains(&by.0) {
             all.push(by.0);
         }
+    }
+    pub fn want(&self, path: PathBuf, module: String, text: Text) {
+        self.wanted.lock().unwrap().insert((path, module), text);
+    }
+    pub fn wanted(&self) -> BTreeMap<(PathBuf, String), Text> {
+        std::mem::take(&mut self.wanted.lock().unwrap())
     }
     pub fn missed(&self) -> Vec<u32> {
         self.missed.lock().unwrap().clone()

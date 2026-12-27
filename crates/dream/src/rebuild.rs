@@ -17,7 +17,7 @@ use dream_ast::{Ast, Sheet, FileIdOpt, FnFlavor, ItemId, ItemKind};
 use dream_base::package::Package;
 use dream_base::packages::Packages;
 use dream_base::par::par_map;
-use dream_base::source::MADE;
+use dream_base::source::TEXTS;
 use dream_base::unread::Unread;
 use dream_base::{Diag, FileId, FxHashMap, FxHashSet, Move, SourceFile, SourceMap, Span, Symbol};
 use dream_ir::FuncId;
@@ -195,7 +195,7 @@ fn take_in(state: &State, changed: &[(usize, Text)], by_units: bool) -> Option<T
             out.asts.push(ast.into());
         }
     }
-    if next >= MADE {
+    if next >= TEXTS {
         return None;
     }
     moves.sort_by_key(|m| m.from);
@@ -389,7 +389,7 @@ fn list_views(state: &State, taken: &Taken, listing: &[(String, Found)]) -> Opti
     let (mut fresh, mut parsed, mut next) = (vec![], vec![], taken.next);
     for (module, f) in listing.iter().filter(|l| !known.contains(&*l.1.path)) {
         let source = SourceFile { path: dream_base::system::shown(&f.path).into(), module: module.clone(), text: f.text.clone(), base: next };
-        next = source.base.checked_add(f.text.len() as u32 + 1).filter(|n| *n < MADE)?;
+        next = source.base.checked_add(f.text.len() as u32 + 1).filter(|n| *n < TEXTS)?;
         let (ast, diags) = dream_parse::parse_file(FileId::NONE, &source);
         if !ast.damaged.is_none() && !ast.sites.is_empty() {
             return None;
@@ -418,7 +418,7 @@ fn list_files(job: &Job, state: &State, taken: &Taken, vanished: &[usize], stamp
             });
         }
         let source = SourceFile { path: dream_base::system::shown(&f.path).into(), module: module.to_owned(), text: f.text.clone(), base: next };
-        next = source.base.checked_add(f.text.len() as u32 + 1).filter(|n| *n < MADE)?;
+        next = source.base.checked_add(f.text.len() as u32 + 1).filter(|n| *n < TEXTS)?;
         let (ast, diags) = dream_parse::parse_file(FileId::NONE, &source);
         if !ast.damaged.is_none() && !ast.sites.is_empty() {
             return None;
@@ -743,7 +743,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     }
     let State { loaded, checked, found, borrows, proofs, lowered, first_file, unfinished, read, left_out: left_out_before, .. } = state;
     let (asts, sources) = (&loaded.asts, &loaded.sources);
-    old.made = sources.made.clone();
+    (old.made, old.texts) = (sources.made.clone(), sources.texts.clone());
     let real = sources.as_written();
     let first = checked.program().changeable.first.0 as usize;
     let mut judge = Judge { asts: &asts[*first_file..], sources, real: Some(&real), first, damage: Damage::default() };

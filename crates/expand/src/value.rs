@@ -518,12 +518,19 @@ fn shape_of(shape: &mut Shape, p: &Piece, next: Option<&Piece>) {
 pub struct TokenText {
     pub tokens: Vec<Token>,
     pub end: Span,
+    pub is_apart: bool,
     in_order: OnceCell<Vec<u32>>,
     starts: OnceCell<Vec<u32>>,
 }
 impl TokenText {
     pub fn new(tokens: Vec<Token>, end: Span) -> TokenText {
-        TokenText { tokens, end, in_order: OnceCell::new(), starts: OnceCell::new() }
+        TokenText { tokens, end, is_apart: false, in_order: OnceCell::new(), starts: OnceCell::new() }
+    }
+    pub fn with(&self, tokens: Vec<Token>) -> TokenText {
+        TokenText { is_apart: self.is_apart, ..TokenText::new(tokens, self.end) }
+    }
+    pub fn apart(tokens: Vec<Token>, end: Span) -> TokenText {
+        TokenText { is_apart: true, ..TokenText::new(tokens, end) }
     }
     pub fn in_order_until(&self, i: usize) -> usize {
         let ends = self.in_order.get_or_init(|| {

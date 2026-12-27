@@ -230,7 +230,7 @@ pub fn apply(folder: &Path, compiled: bool) -> Result<(), String> {
     let mut names: BTreeMap<PathBuf, BTreeSet<&str>> = BTreeMap::new();
     let mut written = vec![];
     for (file, edits) in by_file {
-        let file = &sources.files[file as usize];
+        let file = sources.file(FileId(file));
         let (mut text, mut from, mut places) = (String::new(), 0, vec![]);
         for e in &edits {
             text += &file.text[from..(e.span.lo - file.base) as usize];

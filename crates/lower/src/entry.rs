@@ -194,7 +194,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let left_out = self.cx.leaves_out(&key);
         let env = self.handler_params();
         if self.cx.bodies.body(key.def).is_none() {
-            return self.unsupported(&format!("calling `{}`, which has no checked body,", self.cx.p.path(key.def)));
+            let path = self.cx.p.path(key.def);
+            if ["std.macros.", "std.package."].iter().any(|m| path.starts_with(m)) {
+                self.errors += 1;
+                self.cx.error("E0900", self.cx.p.defs[key.def].span, format!("`{path}` runs only in a macro and in what a macro calls: constants and `comptime` know no tokens and no code"));
+                return self.b.trap(dream_ir::TrapCode::Unreachable);
+            }
+            return self.unsupported(&format!("calling `{path}`, which has no checked body,"));
         }
         let frame = self.new_frame(key.def, key.args, env, 0, 0);
         self.go(frame);

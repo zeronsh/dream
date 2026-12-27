@@ -1,0 +1,2 @@
+n + all[0]
+    + text".len

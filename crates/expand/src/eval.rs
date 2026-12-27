@@ -75,6 +75,7 @@ pub struct Evaluator<'w> {
     pub running: Option<ModId>,
     pub maker: u32,
     pub site: Span,
+    pub wants_a_text: bool,
 }
 
 #[derive(Clone)]
@@ -164,6 +165,7 @@ impl<'w> Evaluator<'w> {
             running: None,
             maker: 0,
             site: Span::NONE,
+            wants_a_text: false,
         }
     }
     pub fn begin(&mut self, limits: &Limits, mark: u32, here: ModId, site: Span) {

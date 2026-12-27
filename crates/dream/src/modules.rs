@@ -7,7 +7,7 @@ use crate::packages::{self, Access};
 use crate::reach::{self, Reached, Seen};
 use dream_base::content::Kept;
 use dream_base::packages::{Member, Packages, Place, Reach};
-use dream_base::source::MADE;
+use dream_base::source::TEXTS;
 use dream_base::par::{par_map, par_map_large};
 use dream_base::progress::{Work, counted};
 use dream_sema::Unit;
@@ -276,8 +276,8 @@ impl Loader {
             let Some(left) = most.checked_sub(found.iter().filter(|f| !f.0.starts_with("std.")).map(|f| f.1.text.len()).sum()) else { return Ok(false) };
             most = left;
             let size: usize = found.iter().map(|f| f.1.text.len() + 1).sum();
-            if self.loaded.sources.end() as usize + size >= MADE as usize {
-                return Err("the source files are larger than 1 GiB together".into());
+            if self.loaded.sources.end() as usize + size >= TEXTS as usize {
+                return Err("the source files are larger than 896 MiB together".into());
             }
             wanted = self.parse(std::mem::take(&mut found));
         }

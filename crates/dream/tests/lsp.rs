@@ -384,6 +384,28 @@ fn files_read_while_compiling_are_watched() {
 }
 
 #[test]
+fn a_mistake_in_a_text_that_a_macro_reads_is_shown_there() {
+    let mut c = Client::ready("texts", EVERYTHING);
+    let main = "use std.macros.{Code, MacroError, Parser, Tokens}\nuse std.package.Package\n\nmacro page(input: Tokens) -> Code\n    fails MacroError\n{\n    var p = Parser.new(Package.tokens(\"data/page.txt\"))\n    p.expr()?\n}\n\nfn main()\n    needs Out\n{\n    let n = 1\n    Out.println(\"{page! {}}\")\n}\n";
+    c.save("src/main.dream", main);
+    c.save("data/page.txt", "n +\n    m");
+    c.open("src/main.dream", main);
+    assert_eq!(c.codes("data/page.txt", 1), ["E0111 1"]);
+    c.save("data/page.txt", "n +\n\n    k");
+    let changed = object(&[("uri", c.uri("data/page.txt").into()), ("type", 2u32.into())]);
+    let told = |c: &mut Client| c.notify("workspace/didChangeWatchedFiles", object(&[("changes", Json::List(vec![changed.clone()]))]));
+    told(&mut c);
+    assert_eq!(c.codes("data/page.txt", 1), ["E0111 2"]);
+    let later = main.replace("let n", "\n    let n");
+    c.change("src/main.dream", 2, &[(None, &later)]);
+    assert!(c.codes("src/main.dream", 2).is_empty());
+    c.save("data/page.txt", "n +\n\n    n");
+    told(&mut c);
+    assert!(c.codes("data/page.txt", 1).is_empty());
+    c.finish();
+}
+
+#[test]
 fn a_target_that_a_folder_above_names_is_watched() {
     let mut c = Client::ready("target", EVERYTHING);
     let main = "fn main() {}\n";

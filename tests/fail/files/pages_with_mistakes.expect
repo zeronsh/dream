@@ -1,0 +1,46 @@
+error[E0207]: text is not joined with `+`
+  --> tests/fail/files/pages_with_mistakes.dream:42:19
+   |
+42 |     Out.println("{value! { "type.txt" }}")
+   |                   ^^^^^^^^^^^^^^^^^^^^^
+  --> tests/fail/files/texts/type.txt:3:1
+   |
+ 3 | "text {n}"
+   | ---------- made from this
+   = in the code made by `value!` (tests/fail/files/pages_with_mistakes.dream:10:13):
+   |     ("text {n}") + 1
+   |     ^^^^^^^^^^^^^^^^
+   = write an interpolated string `"{a}{b}"`, or append to a `String` with `s.push_str(text)`
+
+error[E0111]: there is no `missing` in scope
+  --> tests/fail/files/pages_with_mistakes.dream:44:28
+   |
+44 |     Out.println("{apart! { "missing" }}")
+   |                            ^^^^^^^^^
+
+error[E0111]: there is no `absent` in scope
+  --> tests/fail/files/pages_with_mistakes.dream:45:33
+   |
+45 |     Out.println("{whole! { "n + absent" }}")
+   |                                 ^^^^^^
+
+error[E0111]: there is no `nothing` in scope
+ --> tests/fail/files/texts/last_line.txt:2:5
+  |
+2 | n + nothing
+  |     ^^^^^^^
+
+error[E0112]: `[{integer}; 1]` has no field or method `size`
+ --> tests/fail/files/texts/method.txt:2:11
+  |
+2 |     + all.size()
+  |           ^^^^ write `len`
+  = try: + all.len()
+
+error[E0111]: there is no `m` in scope
+ --> tests/fail/files/texts/name.txt:2:5
+  |
+2 |     m
+  |     ^
+
+6 errors; `dream explain E0207` tells more

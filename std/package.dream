@@ -43,6 +43,10 @@ impl Package {
         content(BYTES, path, at)
     }
     @native
+    pub fn tokens(path: str, at: Span = NOWHERE) -> Tokens
+    @native
+    pub fn place(path: str, at: Span = NOWHERE) -> Span
+    @native
     pub comptime fn list(folder: str, at: Span = NOWHERE) -> [str] {
         let answer = asked(NAMES, folder, at)
         slice_from_raw(int_to_ptr<str>(answer[0]), answer[1])

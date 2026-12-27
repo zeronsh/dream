@@ -160,6 +160,12 @@ impl SourceMap {
         let in_std = self.file_of(origin.lo).is_none_or(|f| self.file(f).module.starts_with("std"));
         if in_std { Span::NONE } else { self.called(origin) }
     }
+    fn part_in_texts(&self, r: Range) -> Option<Span> {
+        let mut parts = (r.first..=r.last).filter_map(|i| self.in_texts(Span::new(r.piece.start + i as u32, r.piece.start + i as u32 + 1)));
+        let first = parts.next()?;
+        let same = |p: &Span| self.file_at(p.lo) == self.file_at(first.lo);
+        Some(parts.filter(same).fold(first, Span::to))
+    }
     fn made_by(&self, piece: &Fragment) -> String {
         match self.fragment_of(piece.site.lo) {
             Some(outer) if outer.by != piece.by => format!("{} inside {}", piece.maker(), outer.maker()),
@@ -173,15 +179,24 @@ impl Diag {
         if !self.is_unexplained() {
             return self;
         }
+        let placed = |s: Span| sources.in_texts(s).filter(|_| s.lo < s.hi).unwrap_or(s);
+        self.fix.iter_mut().for_each(|f| f.0 = placed(f.0));
         if self.fix.iter().any(|f| f.0.is_made()) {
             self.fix.clear();
         }
-        let whole = sources.called(self.span);
-        if let Some(r) = sources.made_range(self.span).filter(|_| self.span.is_made()) {
+        let in_text = sources.in_texts(self.span);
+        let whole = in_text.unwrap_or_else(|| sources.called(self.span));
+        if let Some(r) = sources.made_range(self.span).filter(|_| self.span.is_made() && in_text.is_none()) {
+            if let Some(part) = sources.part_in_texts(r) {
+                self.labels.push((part, "made from this".into()));
+            }
             let own = self.labels.iter().position(|l| l.0 == self.span).map_or(String::new(), |i| self.labels.remove(i).1);
             let mut lines = vec![];
             r.piece.mark(&mut lines, r, true, &own);
             self.labels.retain(|(span, text)| {
+                if sources.in_texts(*span).is_some() {
+                    return true;
+                }
                 let there = sources.made_range(*span).filter(|t| span.is_made() && t.piece.start == r.piece.start);
                 there.inspect(|t| r.piece.mark(&mut lines, *t, false, text)).is_none()
             });
@@ -189,7 +204,7 @@ impl Diag {
             self.generated = Some(Box::new(Generated { by: sources.made_by(r.piece), origin: sources.quoted_at(r), lines }));
         }
         self.span = whole;
-        self.labels.iter_mut().for_each(|l| l.0 = sources.called(l.0));
+        self.labels.iter_mut().for_each(|l| l.0 = sources.in_texts(l.0).unwrap_or_else(|| sources.called(l.0)));
         self
     }
 }

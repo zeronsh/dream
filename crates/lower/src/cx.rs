@@ -773,6 +773,7 @@ impl<'a> Cx<'a> {
         if !self.p.changeable.first.is_none() {
             note(Read::line(span.lo));
         }
+        let span = self.sources.in_texts(span).unwrap_or(span);
         self.sources.loc(span.lo).map_or(String::new(), |l| format!("{}:{}", self.sources.path_in_program(l.file), l.line))
     }
     pub fn item_type(&self, d: DefId, args: Tys) -> Ty {

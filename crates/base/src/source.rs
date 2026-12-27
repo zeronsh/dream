@@ -31,7 +31,7 @@ impl Span {
         if self.is_none() {
             return o;
         }
-        if o.is_none() {
+        if o.is_none() || is_text(self.lo) != is_text(o.lo) {
             return self;
         }
         let made = [self.lo, self.hi, o.lo, o.hi].map(is_made);
@@ -53,6 +53,13 @@ pub const MADE: u32 = 1 << 30;
 #[inline]
 pub fn is_made(position: u32) -> bool {
     position >= MADE
+}
+
+pub const TEXTS: u32 = 7 << 27;
+const FIRST_TEXT: u32 = 1 << 30;
+#[inline]
+pub fn is_text(position: u32) -> bool {
+    (TEXTS..MADE).contains(&position)
 }
 
 #[derive(Clone, Debug)]
@@ -167,6 +174,7 @@ pub struct SourceFile {
 #[derive(Default, Clone)]
 pub struct SourceMap {
     pub files: Arc<Vec<SourceFile>>,
+    pub texts: Arc<Vec<SourceFile>>,
     pub moves: Vec<Move>,
     pub packages: Arc<Packages>,
     pub worlds: Arc<Worlds>,
@@ -292,7 +300,9 @@ impl SourceMap {
         }
     }
     pub fn with_use(&self, d: Diag, path: &str) -> Diag {
-        let Some(file) = self.writer(d.span.lo).map(|f| self.file(f)) else { return d };
+        let of_program = |f: &FileId| f.0 < FIRST_TEXT;
+        let writer = self.writer(d.span.lo).filter(of_program).or_else(|| self.file_of(d.span.lo).filter(of_program));
+        let Some(file) = writer.map(|f| self.file(f)) else { return d };
         let file = SourceFile { text: self.whole_text(file).clone(), ..file.clone() };
         if file.imports(path) {
             return d;
@@ -325,6 +335,7 @@ impl SourceMap {
         let is_below = !file.path.has_root() && file.path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
         match file.path.file_name() {
             Some(name) if self.is_released && !is_below => match file.module.as_str() {
+                _ if is_text(file.base) => name.to_string_lossy().into_owned(),
                 "" => name.to_string_lossy().into_owned(),
                 module => self.packages.plain(module).replace('.', "/") + ".dream",
             },
@@ -332,7 +343,7 @@ impl SourceMap {
         }
     }
     pub fn as_written(&self) -> SourceMap {
-        SourceMap { files: self.files.clone(), packages: self.packages.clone(), unread: self.unread.clone(), ..SourceMap::default() }
+        SourceMap { files: self.files.clone(), texts: self.texts.clone(), packages: self.packages.clone(), unread: self.unread.clone(), ..SourceMap::default() }
     }
     pub fn module_at(&self, position: u32) -> &str {
         self.file_of(position).map_or("", |f| &self.file(f).module)
@@ -351,12 +362,48 @@ impl SourceMap {
         let mut files = crate::alloc::with_room(self.files.iter().cloned());
         files.iter_mut().for_each(|f| f.text.keep_forever());
         self.files = files.into();
+        Arc::make_mut(&mut self.texts).iter_mut().for_each(|f| f.text.keep_forever());
     }
     pub fn copied(&self) -> SourceMap {
-        SourceMap { files: crate::alloc::with_room(self.files.iter().cloned()).into(), moves: self.moves.clone(), packages: Arc::default(), worlds: Arc::default(), made: Arc::new(Closed::all(&self.made)), unread: Arc::default(), is_released: self.is_released, order: self.order.clone() }
+        SourceMap { files: crate::alloc::with_room(self.files.iter().cloned()).into(), texts: Arc::new(crate::alloc::with_room(self.texts.iter().cloned())), moves: self.moves.clone(), packages: Arc::default(), worlds: Arc::default(), made: Arc::new(Closed::all(&self.made)), unread: Arc::default(), is_released: self.is_released, order: self.order.clone() }
     }
     pub fn file(&self, id: FileId) -> &SourceFile {
-        &self.files[id.0 as usize]
+        match id.0.checked_sub(FIRST_TEXT) {
+            Some(text) => &self.texts[text as usize],
+            None => &self.files[id.0 as usize],
+        }
+    }
+    pub fn end_of_texts(&self) -> u32 {
+        self.texts.last().map_or(TEXTS, |f| f.base + f.text.len() as u32 + 1)
+    }
+    pub fn has_room_for(&self, text: &str) -> bool {
+        text.len() < (MADE - self.end_of_texts()) as usize
+    }
+    pub fn place_in_texts(&self, path: &Path, module: &str, text: &str) -> Option<u32> {
+        self.texts.iter().rev().find(|f| f.path == path && f.module == module && &*f.text == text).map(|f| f.base)
+    }
+    pub fn add_text(&mut self, path: PathBuf, module: String, text: Text) {
+        if self.has_room_for(&text) {
+            let base = self.end_of_texts();
+            Arc::make_mut(&mut self.texts).push(SourceFile { path, module, text, base });
+        }
+    }
+    fn origin_in_texts(&self, mut at: u32) -> Option<Token> {
+        loop {
+            let f = self.fragment_of(at)?;
+            let t = *f.tokens.get((at - f.start) as usize)?;
+            if is_text(t.lo) {
+                return Some(t);
+            }
+            at = t.lo;
+        }
+    }
+    pub fn in_texts(&self, s: Span) -> Option<Span> {
+        if !s.is_made() || s.hi < s.lo {
+            return None;
+        }
+        let (first, last) = (self.origin_in_texts(s.lo)?, self.origin_in_texts(s.hi.saturating_sub(1).max(s.lo))?);
+        (first.lo <= last.lo && self.file_at(first.lo) == self.file_at(last.lo)).then_some(Span { lo: first.lo, hi: last.hi })
     }
     pub fn fragment_of(&self, pos: u32) -> Option<&Fragment> {
         let i = self.made.partition_point(|p| p.start <= pos).checked_sub(1).filter(|_| is_made(pos))?;
@@ -389,7 +436,7 @@ impl SourceMap {
     #[inline]
     pub fn settled(&self, pos: u32) -> u32 {
         let pos = if is_made(pos) { self.site_of(Span { lo: pos, hi: pos + 1 }).lo } else { pos };
-        if self.moves.is_empty() { pos } else { self.moved(pos) }
+        if self.moves.is_empty() || is_text(pos) { pos } else { self.moved(pos) }
     }
     fn moved(&self, pos: u32) -> u32 {
         match self.moves.partition_point(|m| m.from <= pos) {
@@ -398,6 +445,9 @@ impl SourceMap {
         }
     }
     pub fn unsettled(&self, pos: u32) -> u32 {
+        if is_text(pos) {
+            return pos;
+        }
         let mut places = self.moves.iter().filter(|m| m.to <= pos).map(|m| m.from + (pos - m.to));
         places.find(|p| self.moved(*p) == pos).unwrap_or(pos)
     }
@@ -407,7 +457,7 @@ impl SourceMap {
     }
     pub fn settled_span(&self, s: Span) -> Span {
         let s = self.called(s);
-        if s.is_none() {
+        if s.is_none() || is_text(s.lo) {
             return s;
         }
         let lo = self.settled(s.lo);
@@ -423,11 +473,18 @@ impl SourceMap {
         self.file_at(self.settled(pos))
     }
     pub fn file_at(&self, pos: u32) -> Option<FileId> {
+        if is_text(pos) {
+            let i = self.texts.partition_point(|f| f.base <= pos).checked_sub(1)?;
+            return Some(FileId(FIRST_TEXT + i as u32));
+        }
         let i = self.files.partition_point(|f| f.base <= pos);
         (i > 0).then(|| FileId(i as u32 - 1))
     }
     pub fn text(&self, s: Span) -> &str {
-        if s.is_made() { "" } else { self.text_at(self.settled_span(s)) }
+        if s.is_made() {
+            return "";
+        }
+        self.text_at(if is_text(s.lo) { s } else { self.settled_span(s) })
     }
     pub fn text_at(&self, s: Span) -> &str {
         match self.file_at(s.lo) {

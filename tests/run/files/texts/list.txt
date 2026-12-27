@@ -1,0 +1,1 @@
+First: [[list[0] + 1]]. All: [[list.iter().sum()]]é

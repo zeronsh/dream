@@ -1,0 +1,79 @@
+use std.macros.{Code, MacroError, Parser, Tokens}
+use std.package.Package
+
+macro sum(input: Tokens) -> Code
+    fails MacroError
+{
+    var p = Parser.new(Package.tokens("texts/sum.txt"))
+    let e = p.expr()?
+    quote { $e }
+}
+
+macro twice(input: Tokens) -> Code
+    fails MacroError
+{
+    quote { ($(input.code())) * 2 }
+}
+
+comptime fn parts(path: str) -> Vec<Code>
+    fails MacroError
+{
+    let text = Package.text(path)
+    let place = Package.place(path)
+    var parts: Vec<Code> = []
+    var at = 0usize
+    while at < text.len {
+        let open = text[at..].find("[[").or(text.len - at)
+        parts.push(Code.str(text[at..at + open]))
+        at += open + 2
+        if at >= text.len { break }
+        let len = text[at..].find("]]") else {
+            fail MacroError { msg: "`[[` is never closed", span: place.part(at - 2, at) }
+        }
+        var p = Parser.new(Tokens.of(text[at..at + len], place.part(at, at + len)))
+        parts.push(p.expr()?)
+        if !p.is_empty() { fail p.error("this is left over") }
+        at += len + 2
+    }
+    parts
+}
+
+macro page(input: Tokens) -> Code
+    fails MacroError
+{
+    var code = Code.empty()
+    for part in parts("texts/{input[0].text}")? {
+        code = quote { $code; Out.print("{$part}") }
+    }
+    quote { { $code } }
+}
+
+macro all_kinds(input: Tokens) -> Code
+    fails MacroError
+{
+    let text = input[0]
+    let same = Tokens.of(text.text, text.span)
+    let apart = Tokens.of("a + {text.text}", text.span)
+    let one = Tokens.of("a", text.span)
+    let raw = [same.raw(), apart.raw(), one.raw(), "{same.len()} {apart.len()} {one.len()}"]
+    quote { ($(Code.str(raw.join("|"))), $(same.code()), $(apart.code()), $(one.code())) }
+}
+
+struct User {
+    name: str
+    points: i32
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let n = 3
+    Out.println("{sum! {}}")
+    let user = User { name: "Ada", points: 7 }
+    let list = [user.points, 2, 3]
+    page! { "user.txt" }
+    page! { "list.txt" }
+    let (a, b) = (10, 20)
+    Out.println("{all_kinds! { "b * 2" }:?}")
+    Out.println("{all_kinds! { r#"b - 2"# }:?}")
+}

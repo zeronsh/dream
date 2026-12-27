@@ -1,0 +1,6 @@
+use std.macros.{Code, Tokens, Span}
+use std.package.Package
+const N: usize = Package.tokens("texts/name.txt").len
+const M: usize = comptime count("texts/name.txt")
+comptime fn count(p: str) -> usize { Package.tokens(p).len }
+fn main() needs Out { let a = [0; N]; Out.println("{a:?} {M}") }

@@ -7,6 +7,7 @@ mod sheet;
 pub use join::leave_images;
 pub use sheet::{Sheet, Written};
 
+use dream_base::source::is_text;
 use dream_base::{FileId, IndexVec, List, Pool, Span, Symbol, newtype_index};
 pub use dream_base::token::{self, Token, TokenKind, TokenRange};
 
@@ -457,7 +458,7 @@ impl Ast {
         self.tokens.extend_from_slice(toks);
         if let Some(first) = position {
             let new = self.tokens[start..].iter_mut().zip(first..);
-            new.filter(|(t, _)| t.is_made()).for_each(|(t, at)| (t.lo, t.hi) = (at, at + 1));
+            new.filter(|(t, _)| t.is_made() || is_text(t.lo)).for_each(|(t, at)| (t.lo, t.hi) = (at, at + 1));
         }
         let end = self.tokens.len();
         token::link_brackets(&mut self.tokens, start..end);

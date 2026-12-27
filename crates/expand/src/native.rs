@@ -4,7 +4,10 @@ use crate::iter::{IterState, shared};
 use crate::value::*;
 use crate::world::{Head, ItemRef, ModId, World};
 use dream_ast::BinOp;
+use dream_ast::Token;
+use dream_ast::token::link_brackets;
 use dream_base::generated::QUOTED;
+use dream_base::source::{MADE, TEXTS};
 use dream_base::{Diag, FileId, FxHashMap, Span, Symbol, sym};
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -47,7 +50,7 @@ natives! {
     drain_front "drain_front" swap "swap" fill "fill" sort "sort" sort_by "sort_by" sort_by_key "sort_by_key" reserve "reserve" copy_from "copy_from"
     push_str "push_str" push_byte "push_byte" insert_str "insert_str" into_bytes "into_bytes" write "write" byte "byte" char "char"
     take "take" replace "replace" update "update" change "change" next "next" peek "peek" next_if "next_if"
-    expr "expr" literal "literal" block "block" ty "ty" pattern "pattern" item "item" eat "eat" until "until" expect "expect" group "group" skip_to "skip_to"
+    expr "expr" literal "literal" block "block" ty "ty" pattern "pattern" item "item" eat "eat" until "until" tokens "tokens" place "place" expect "expect" group "group" skip_to "skip_to"
 }
 
 static BY_NAME: LazyLock<FxHashMap<Symbol, Nat>> = LazyLock::new(|| NAMES.iter().map(|(n, s)| (Symbol::intern(s), *n)).collect());
@@ -1386,13 +1389,41 @@ impl Evaluator<'_> {
             _ => Span::NONE,
         };
         let sources = self.world.sm;
-        let (package, source) = sources.files_for(self.reader(span, path.as_str()));
+        let reader = self.reader(span, path.as_str());
+        let (package, source) = sources.files_for(reader);
         let source = source.as_path();
         let answer = match n {
             Nat::text => package.text(source, path.as_str()).map(|t| Value::str(std::str::from_utf8(&t[..]).expect("text was checked"))),
             Nat::bytes => package.bytes(source, path.as_str()).map(|b| Value::list(b.iter().map(|b| Value::typed(*b as i128, IntTy::U8)).collect())),
             Nat::list => package.list(source, path.as_str()).map(|names| Value::list(names.iter().map(|n| Value::str(n.as_str())).collect())),
             Nat::has => package.has(source, path.as_str()).map(Value::Bool),
+            Nat::tokens | Nat::place => {
+                let bytes = match package.text(source, path.as_str()) {
+                    Ok(bytes) => bytes,
+                    Err(message) => return self.refused(span, message),
+                };
+                let text = std::str::from_utf8(&bytes).expect("text was checked");
+                let of = reader.map_or("", |f| &sources.file(f).module);
+                let shown = package.shown(source, path.as_str());
+                let shown: std::path::PathBuf = match sources.packages.member_of(of).filter(|m| m.kept().is_some()) {
+                    Some(m) => m.shown(&shown.to_string_lossy()).into(),
+                    None => dream_base::system::shown(&shown).into(),
+                };
+                let base = match sources.place_in_texts(&shown, of, text) {
+                    Some(base) => base,
+                    None if !sources.has_room_for(text) => return self.refused(span, format!("the files that macros take tokens from are larger than {} bytes together", MADE - TEXTS)),
+                    None => {
+                        self.wants_a_text = true;
+                        self.world.want(shown, of.to_owned(), text.into());
+                        sources.end_of_texts()
+                    }
+                };
+                self.charge(text.len())?;
+                if n == Nat::place {
+                    return Ok(Some(Value::Span(Span::new(base, base + text.len() as u32))));
+                }
+                return self.tokens_at(text, base, None).map(Some);
+            }
             _ => return Ok(None),
         };
         match answer {
@@ -1405,11 +1436,48 @@ impl Evaluator<'_> {
                 self.charge(size)?;
                 Ok(Some(v))
             }
-            Err(message) => {
-                self.trap = Some(Diag::error("E0318", span, message));
-                Err(Ctl::Trap)
-            }
+            Err(message) => self.refused(span, message),
         }
+    }
+    fn refused<T>(&mut self, at: Span, message: String) -> R<T> {
+        self.trap = Some(Diag::error("E0318", at, message));
+        Err(Ctl::Trap)
+    }
+    fn tokens_of(&mut self, text: &str, at: Span) -> R<Value> {
+        let place = Span::new(at.lo & !QUOTED, at.hi & !QUOTED);
+        let place = self.world.sm.in_texts(place).unwrap_or(place);
+        let shown = self.world.sm.text(place);
+        let hashes = shown.strip_prefix('r').map_or(0, |s| s.len() - s.trim_start_matches('#').len());
+        let front = if shown.starts_with('"') { 1 } else { hashes + 2 };
+        let is_inside = || shown.starts_with(['"', 'r']) && shown.get(front..shown.len().saturating_sub(hashes + 1)) == Some(text);
+        match shown {
+            _ if place.is_none() || shown.is_empty() => self.tokens_at(text, 0, Some(at)),
+            _ if shown == text => self.tokens_at(text, place.lo, None),
+            _ if is_inside() => self.tokens_at(text, place.lo + front as u32, None),
+            _ => self.tokens_at(text, 0, Some(at)),
+        }
+    }
+    fn tokens_at(&mut self, text: &str, base: u32, at: Option<Span>) -> R<Value> {
+        self.burn(text.len() / 4)?;
+        self.charge(text.len() / 2 * std::mem::size_of::<Token>())?;
+        let mut lexed = dream_parse::lexer::lex(text, base);
+        if let Some(d) = lexed.diags.into_iter().find(Diag::is_error) {
+            self.trap = Some(match at {
+                Some(at) => Diag { span: at, labels: vec![], fix: vec![], ..d },
+                None => d,
+            });
+            return Err(Ctl::Trap);
+        }
+        lexed.tokens.pop();
+        let n = lexed.tokens.len();
+        if let Some(at) = at {
+            lexed.tokens.iter_mut().for_each(|t| (t.lo, t.hi) = (at.lo, at.hi));
+        }
+        link_brackets(&mut lexed.tokens, 0..n);
+        let end = base + text.len() as u32;
+        let end = at.unwrap_or(Span::new(end, end + 1));
+        let text = if at.is_some() { TokenText::apart(lexed.tokens, end) } else { TokenText::new(lexed.tokens, end) };
+        Ok(Value::Tokens(Tokens { rc: Rc::new(text), lo: 0, hi: n as u32 }))
     }
 
     pub fn native_static(&mut self, ty: StaticTy, n: Nat, a: &mut Vec<Value>) -> R<Option<Value>> {
@@ -1516,7 +1584,7 @@ impl Evaluator<'_> {
             (StaticTy::Parser, Nat::new) => match arg(a, 0) {
                 Value::Tokens(t) => Value::Parser(Rc::new(t)),
                 Value::Parser(p) => Value::Parser(p),
-                _ => return self.trapped("a Parser is made from Tokens"),
+                _ => return self.trapped("a Parser is made from Tokens: `Package.tokens(path)` gives those of a file, `Tokens.of(text, at)` those of a text"),
             },
             (StaticTy::Module, Nat::here) => return Ok(self.module_value(None)),
             (StaticTy::Module, Nat::named) => {
@@ -1524,6 +1592,10 @@ impl Evaluator<'_> {
                 Value::option(self.module_value(Some(name.as_str())))
             }
             (StaticTy::Package, _) => return self.package(n, a),
+            (StaticTy::Tokens, Nat::of) => {
+                let (Value::Str(text), Value::Span(at)) = (arg(a, 0), arg(a, 1)) else { return self.trapped("`Tokens.of` needs a text and the place where it stands") };
+                return self.tokens_of(text.as_str(), at).map(Some);
+            }
             (StaticTy::Item, Nat::of) => {
                 let here = self.here;
                 return self.item_from(&arg(a, 0), here).map(Some);

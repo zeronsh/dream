@@ -160,6 +160,30 @@ fn a_package_from_git_is_fetched_once_and_held_by_its_content() {
 }
 
 #[test]
+fn a_macro_of_a_package_takes_tokens_from_its_own_files_and_from_those_of_the_program() {
+    let p = Place::new("tokens_of_files");
+    let text = "use std.package.Package\nuse std.macros.{Code, MacroError, Parser, Tokens}\n\npub macro own(input: Tokens) -> Code\n    fails MacroError\n{\n    var p = Parser.new(Package.tokens(\"data/own.txt\"))\n    p.expr()?\n}\n\npub macro page(input: Tokens) -> Code\n    fails MacroError\n{\n    var p = Parser.new(Package.tokens(input[0].text, input[0].span))\n    p.expr()?\n}\n";
+    p.package("pages", "1.2.0", "", &[("src/pages.dream", text), ("data/own.txt", "[1,\n 2].len as i64")]);
+    p.commit("pages", Some("v1.2.0"));
+    p.write("app/data/page.txt", "n +\n  2 * own! {}\n");
+    p.write("app/src/main.dream", "use pages.{own, page}\n\nfn main()\n    needs Out\n{\n    let n = 1\n    Out.println(\"{own! {}} {page! { \"data/page.txt\" }}\")\n}\n");
+    p.succeeds("app", &["add", &p.address("pages")]);
+    assert_eq!(p.prints(&["run"]), "2 5\n");
+    p.write("app/data/page.txt", "n +\n  m * own! {}\n");
+    p.fails("app", &["check"], &["E0111", "data/page.txt:2:3", "there is no `m` in scope"]);
+    p.write("app/data/page.txt", "n +\n  2 + \n");
+    p.fails("app", &["check"], &["E0311", "data/page.txt:2:5"]);
+    p.write("app/data/page.txt", "n - 3");
+    assert_eq!(p.prints(&["run"]), "2 -2\n");
+    p.write("pages/data/own.txt", "[1,\n 2].size()");
+    let later = p.commit("pages", Some("v1.3.0"));
+    let before = p.read("app/dream.toml");
+    let at = before.split('"').find(|w| w.len() == later.len() && w.chars().all(|c| c.is_ascii_hexdigit())).expect("the commit").to_owned();
+    p.write("app/dream.toml", &before.replace(&at, &later));
+    p.fails("app", &["check"], &["E0112", "data/own.txt:2:5", "write `len`"]);
+}
+
+#[test]
 fn what_a_package_offers_is_shown_before_the_program_uses_it() {
     let p = Place::new("offered");
     p.write("app/src/main.dream", "fn main() {}\n");

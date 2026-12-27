@@ -341,6 +341,44 @@ fn files_read_while_compiling_are_followed_and_lie_in_the_program_once() {
 }
 
 #[test]
+fn a_text_that_macros_take_tokens_from_is_followed() {
+    let dir = fresh("tokens");
+    let write = |name: &str, text: &str| {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        std::thread::sleep(Duration::from_millis(40));
+    };
+    let main = |body: &str| format!("use std.macros.{{Code, MacroError, Parser, Tokens}}\nuse std.package.Package\n\nmacro page(input: Tokens) -> Code\n    fails MacroError\n{{\n    var p = Parser.new(Package.tokens(input[0].text))\n    p.expr()?\n}}\n\nfn first(n: i64) -> i64 {{ page! {{ \"a.txt\" }} }}\n\nfn second(n: i64) -> i64 {{ page! {{ \"b.txt\" }} }}\n\nfn main()\n    needs Out\n{{\n    Out.println(\"{{first(1)}} {{second(2)}}{body}\")\n}}\n");
+    write("a.txt", "n + 1");
+    write("b.txt", "n * 5");
+    write("src/main.dream", &main(""));
+    let run = || succeeds(&dir, &["run"]);
+    let fails = |parts: &[&str]| {
+        let o = dream(&dir, &["run"]);
+        let text = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!o.status.success() && parts.iter().all(|p| text.contains(p)), "{text}");
+    };
+    assert_eq!(run(), "2 10\n");
+    write("a.txt", "n +\n\n  2");
+    assert_eq!(run(), "3 10\n");
+    write("src/main.dream", &main("!"));
+    assert_eq!(run(), "3 10!\n");
+    write("b.txt", "n +\n  k");
+    fails(&["b.txt:2:3", "there is no `k` in scope"]);
+    write("src/main.dream", &main("?").replace("first(n: i64) -> i64 {", "first(n: i64) -> i64 {\n   "));
+    fails(&["b.txt:2:3", "there is no `k` in scope"]);
+    write("b.txt", "n / 0");
+    write("a.txt", "[n][n as usize]");
+    fails(&["index out of bounds"]);
+    write("a.txt", "n");
+    write("b.txt", "n");
+    assert_eq!(run(), "1 2?\n");
+    std::fs::remove_file(dir.join("b.txt")).unwrap();
+    fails(&["there is no file `b.txt`"]);
+}
+
+#[test]
 fn the_proofs_of_a_module_stand_in_a_file_of_their_own() {
     let dir = fresh("proof-files");
     let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();

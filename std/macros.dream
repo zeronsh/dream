@@ -267,6 +267,8 @@ impl Token {
 
 impl [Token] {
     @native
+    pub fn of(text: str, at: Span) -> Tokens
+    @native
     pub fn raw(self) -> str
     @native
     pub fn span(self) -> Span
