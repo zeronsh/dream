@@ -243,6 +243,13 @@ class Program {
     this.stop(problem)
     if (!(problem instanceof Exit)) throw problem
   }
+  breaks_off(problem) {
+    try {
+      this.ends(problem)
+    } finally {
+      this.left_program()
+    }
+  }
   breaks(problem) {
     if (problem !== this.left) {
       this.stop(problem)
@@ -266,10 +273,9 @@ class Program {
     if (this.ended) return
     try {
       this.exports.wake(ticket, value)
+      this.at_leaving?.()
     } catch (problem) {
-      this.ends(problem)
-    } finally {
-      this.left_program()
+      this.breaks_off(problem)
     }
   }
   ring = () => {

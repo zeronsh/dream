@@ -1,5 +1,5 @@
 use gpu.web.{Buffer, Gpu, GpuError, Target}
-use gpu.web.{compute, render}
+use gpu.web.{compute, render, wait}
 use std.shader
 use std.shader.At
 use web.{Color, Screen}
@@ -38,8 +38,8 @@ fn main()
     defer items.destroy()
     let few: Vec<f32> = [1.0, 2.0, 3.0]
     let many: Vec<f32> = (0..ITEMS).iter().map(|i| (i % 7) as f32).collect()
-    for frame in 1..=FRAMES {
-        if Screen.next_frame() is None { return }
+    for frame in 1..=2 * FRAMES {
+        if frame > FRAMES { wait(1)? } else if Screen.next_frame() is None { return }
         compute(|mut pass| {
             pass.run(added.with(mut items, few, many, Given { step: 2.0, number: 0.0 }))
         })
@@ -51,13 +51,13 @@ fn main()
                 }
             })
         }
-        if frame == 20 || frame == FRAMES { Out.println("frame {frame}") }
+        if frame % FRAMES == 20 || frame % FRAMES == 0 { Out.println("frame {frame}") }
         Out.flush()
     }
     var got: Vec<f32> = [0.0; ITEMS]
     items.read(mut got)?
     let is_right = (0..ITEMS).iter().all(|i| {
-        got[i] == FRAMES as f32 * (few[i % 3] * 2.0 + many[i])
+        got[i] == 2.0 * FRAMES as f32 * (few[i % 3] * 2.0 + many[i])
     })
     Out.println("added {is_right}")
 }

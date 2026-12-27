@@ -182,5 +182,36 @@ fn main()
             wait(n.next(3))?
         }
     }
+    cut_short()?
     Out.println("the same")
+}
+
+fn cut_short()
+    needs Gpu, Io, Alloc
+    fails GpuError
+{
+    let ones: Vec<u32> = [1; LONG]
+    var (first, second) = (Buffer.storage(ones), Buffer.storage(ones))
+    defer {
+        first.destroy()
+        second.destroy()
+    }
+    let none = Buffer.storage([0u32])
+    defer none.destroy()
+    var (runs, less) = (0u32, 0u32)
+    for turn in 0..200u32 {
+        run(mixed.with(mut first, [1], none, [1, 0]))
+        runs += 1
+        if turn % 9 == 7 || turn % 40 > 36 {
+            less += 1
+        } else {
+            run(mixed.with(mut second, [1], none, [1, 0]))
+        }
+        wait(1)?
+    }
+    var got = [0u32; LONG]
+    first.read(mut got)?
+    if got != [runs + 1; LONG] { panic("{runs} runs count {got[0] - 1}") }
+    second.read(mut got)?
+    if got != [runs - less + 1; LONG] { panic("{runs - less} runs count {got[0] - 1}") }
 }

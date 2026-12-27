@@ -1,7 +1,7 @@
 const gpu = d => {
   let device, context, format, commands, pass, patches, near = 0, said = encoder.encode("")
   const COPIES = 12, READS_BACK = 9, DRAWN_ON = 16, PICTURE = 22, GIVEN = 192 | 8, WATCHED = 128 | 12
-  const PLACE = 256, SLOTS = 256, NONE = 255, MOST_GROUPS = 4096, CANVAS = 24, SHADED = 22, QUIET = 16, SOON = 250
+  const PLACE = 256, SLOTS = 256, NONE = 255, MOST_GROUPS = 4096, CANVAS = 24, SHADED = 22, QUIET = 64, SOON = 250
   const FORMATS = ["rgba8unorm", "r8unorm", "rgba16float", "depth32float", "rgba32float", "r32uint", "rgba32uint"], BYTES = { rgba8unorm: 4, r8unorm: 1, rgba16float: 8, depth32float: 4, rgba32float: 16, r32uint: 4, rgba32uint: 16 }
   const PATCH = 64, ON_CANVAS = 10, NOTHING_DRAWN = 9, DEEPNESS = [undefined, "depth24plus", FORMATS[3]]
   const PATCHES = "@group(0) @binding(0) var<storage, read_write> all: array<u32>;\n@group(0) @binding(1) var<storage> given: array<u32>;\n@compute @workgroup_size(1) fn main() { all[given[0]] = (all[given[0]] & ~given[1]) | given[2]; }"
@@ -73,21 +73,49 @@ const gpu = d => {
       asked.catch(() => {})
     }
   }
-  const finish = () => {
+  const repeated = () => {
     const { u32 } = d.see(), { reel } = here
-    if (reel === null || from !== reel.base || u32[head] >>> 2 !== reel.end || u32[head + CHANGES] !== 0 || reel.age !== age || commands !== undefined) {
-      play()
-      return submit()
-    }
+    if (reel === null || from !== reel.base || u32[head] >>> 2 !== reel.end || u32[head + CHANGES] !== 0 || reel.age !== age || commands !== undefined) return false
+    const { steps } = reel, work = device.createCommandEncoder()
     from = reel.end
     if (reel.looked !== looks) {
       reel.looked = looks
       reel.mades.forEach(looks_at)
     }
-    repeat(reel.steps)
-    if (leaving.length > 0 || watched.length > 0 && (quiet + 1 >= most_quiet || timer === 0)) return submit()
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i], { kind } = step
+      if (kind < 3) {
+        if (kind === 1) on_canvas(step.film, step.note)
+        const inner = work.beginRenderPass(step.picture)
+        inner.executeBundles(step.bundle)
+        inner.end()
+      } else if (kind === 5) {
+        const inner = work.beginComputePass(), { runs } = step
+        let set = null
+        for (let k = 0; k < runs.length; k++) {
+          const run = runs[k]
+          if (run.pipeline !== set) inner.setPipeline(set = run.pipeline)
+          inner.setBindGroup(0, run.group, run.offsets, 0, run.count)
+          inner.dispatchWorkgroups(run.across, run.down)
+        }
+        inner.end()
+      } else if (kind === 7) work.clearBuffer(step.to)
+      else work.copyBufferToBuffer(step.to, 0, step.by, 0, step.size)
+    }
+    if (leaving.length > 0 || watched.length > 0 && (quiet + 1 >= most_quiet || timer === 0)) {
+      commands = work
+      submit()
+      return true
+    }
     quiet++
+    commands = work
     hand_over(u32)
+    return true
+  }
+  const finish = () => {
+    if (repeated()) return
+    play()
+    submit()
   }
   const look = () => {
     timer = 0
@@ -159,10 +187,9 @@ const gpu = d => {
   }
   const other = () => here === areas[0] ? areas[1] : areas[0]
   const leaves = () => {
-    if (d.see().u32[head] !== here.start) {
-      finish()
-      enter(other())
-    } else submit()
+    const at = d.see().u32[head]
+    if (from !== at >>> 2 || commands !== undefined) finish()
+    if (at !== here.start) enter(other())
   }
   const facts_at = i => d.bytes(d.see().u32[i + 2], 14)
   const FILTERS = ["nearest", "linear", "linear"], samplers = []
@@ -495,29 +522,6 @@ const gpu = d => {
     }
     return { steps, mades, base, end, looked: looks, age }
   }
-  const repeat = steps => {
-    const work = commands = device.createCommandEncoder()
-    for (let i = 0; i < steps.length; i++) {
-      const step = steps[i], { kind } = step
-      if (kind < 3) {
-        if (kind === 1) on_canvas(step.film, step.note)
-        const inner = work.beginRenderPass(step.picture)
-        inner.executeBundles(step.bundle)
-        inner.end()
-      } else if (kind === 5) {
-        const inner = work.beginComputePass(), { runs } = step
-        let set = null
-        for (let k = 0; k < runs.length; k++) {
-          const run = runs[k]
-          if (run.pipeline !== set) inner.setPipeline(set = run.pipeline)
-          inner.setBindGroup(0, run.group, run.offsets, 0, run.count)
-          inner.dispatchWorkgroups(run.across, run.down)
-        }
-        inner.end()
-      } else if (kind === 7) work.clearBuffer(step.to)
-      else work.copyBufferToBuffer(step.to, 0, step.by, 0, step.size)
-    }
-  }
   const play = () => {
     const { u32 } = d.see(), { start, films } = here, base = start >>> 2, end = u32[head] >>> 2, is_whole = from === base && !pass && !is_computing
     if (from === end) return
@@ -775,7 +779,15 @@ const gpu = d => {
       behind_us.push(ready().queue.onSubmittedWorkDone())
       const last = behind === 0 ? Promise.all([...behind_us, asked]) : behind_us.length > behind ? behind_us[behind_us.length - behind - 1] : Promise.resolve()
       while (behind_us.length > behind) behind_us.shift()
-      last.then(() => d.wake(ticket, stopped ? fail(stopped) : 1), async problem => d.wake(ticket, fail(await is_lost(problem))))
+      last.then(() => {
+        if (d.ended) return
+        try {
+          d.exports.wake(ticket, stopped ? fail(stopped) : 1)
+          leaves()
+        } catch (problem) {
+          d.breaks_off(problem)
+        }
+      }, async problem => d.wake(ticket, fail(await is_lost(problem))))
     },
   }
 }
