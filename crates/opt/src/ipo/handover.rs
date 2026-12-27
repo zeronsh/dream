@@ -1,5 +1,5 @@
 use dream_asm::Template;
-use dream_base::{BitSet, FxHashMap, List};
+use dream_base::{BitSet, FxHashMap, List, par};
 use dream_cpu::Arch;
 use dream_ir::cfg::Cfg;
 use dream_ir::*;
@@ -14,6 +14,7 @@ const OFTENEST: u64 = 1 << 24;
 const MOST_CASTS: usize = 4;
 const LARGEST_PARAM: u32 = 16;
 const MOST_KEPT: usize = 8;
+const PER_TASK: usize = 64;
 
 pub struct Registers {
     kept: Vec<u8>,
@@ -273,14 +274,50 @@ struct Use {
 
 #[derive(Clone, Copy)]
 struct Claim {
-    slot: u8,
     value: u32,
     from: u32,
     to: u32,
 }
-impl Claim {
-    fn meets(&self, x: &Claim) -> bool {
-        self.slot == x.slot && self.value != x.value && self.from < x.to && x.from < self.to
+
+#[derive(Clone, Default)]
+struct Slot {
+    first: Vec<u32>,
+    lasting: Vec<Claim>,
+    visits: Vec<u32>,
+}
+impl Slot {
+    fn keep(&mut self, c: Claim) {
+        if c.from == 0 && c.to != 1 {
+            self.first.push(c.value);
+        }
+        if c.from < c.to {
+            let at = self.lasting.partition_point(|x| x.from < c.from);
+            self.lasting.insert(at, c);
+        }
+    }
+    fn visit(&mut self, at: u32) {
+        if let Err(place) = self.visits.binary_search(&at) {
+            self.visits.insert(place, at);
+        }
+    }
+    fn is_held(&self, at: u32) -> bool {
+        self.keeps_another(NONE, at, at + 1)
+    }
+    fn is_visited(&self, from: u32, to: u32) -> bool {
+        self.visits.get(self.visits.partition_point(|v| *v < from)).is_some_and(|v| *v < to)
+    }
+    fn keeps_another(&self, value: u32, from: u32, to: u32) -> bool {
+        let before = self.lasting.partition_point(|x| x.from < to);
+        self.lasting[..before].iter().rev().take_while(|x| x.to > from).any(|x| x.value != value)
+    }
+    fn keeps(&self, value: u32, from: u32) -> bool {
+        let at = self.lasting.partition_point(|x| x.from < from);
+        self.lasting.get(at).is_some_and(|x| x.value == value)
+    }
+    fn clear(&mut self) {
+        self.first.clear();
+        self.lasting.clear();
+        self.visits.clear();
     }
 }
 
@@ -300,43 +337,76 @@ struct Pulls {
     to: Vec<(usize, u64)>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Copy, Default)]
 struct State {
-    claims: Vec<Claim>,
     foreign: u16,
     free: u16,
 }
 
-struct NewClaim {
+#[derive(Clone, Default)]
+struct Held {
+    homes: Vec<u8>,
+    slots: Vec<Slot>,
+}
+impl Held {
+    fn home(&self, value: u32) -> Option<u8> {
+        self.homes.get(value as usize).copied().filter(|h| *h != NOWHERE)
+    }
+    fn slot(&self, slot: u8) -> Option<&Slot> {
+        self.slots.get(slot as usize)
+    }
+    fn slot_mut(&mut self, slot: u8) -> &mut Slot {
+        if self.slots.len() <= slot as usize {
+            self.slots.resize(slot as usize + 1, Slot::default());
+        }
+        &mut self.slots[slot as usize]
+    }
+    fn keep(&mut self, slot: u8, c: Claim) {
+        if self.homes.len() <= c.value as usize {
+            self.homes.resize(c.value as usize + 1, NOWHERE);
+        }
+        self.homes[c.value as usize] = slot;
+        self.slot_mut(slot).keep(c);
+    }
+}
+
+#[derive(Default)]
+struct Asked {
     f: u32,
-    before: u32,
-    claim: Claim,
+    is_foreign: bool,
+    slot: Slot,
 }
-struct NewClaims {
-    all: Vec<NewClaim>,
-    last: Vec<u32>,
+
+#[derive(Default)]
+struct Trial {
+    of: Vec<u32>,
+    all: Vec<Asked>,
+    len: usize,
 }
-impl NewClaims {
-    fn push(&mut self, f: u32, claim: Claim) {
-        let before = std::mem::replace(&mut self.last[f as usize], self.all.len() as u32);
-        self.all.push(NewClaim { f, before, claim });
+impl Trial {
+    fn begin(&mut self, functions: usize) {
+        self.of.resize(functions, NONE);
+        self.all[..self.len].iter().for_each(|a| self.of[a.f as usize] = NONE);
+        self.len = 0;
     }
-    fn of(&self, f: u32) -> impl Iterator<Item = &Claim> {
-        let mut at = self.last[f as usize];
-        std::iter::from_fn(move || {
-            let c = self.all.get(at as usize)?;
-            at = c.before;
-            Some(&c.claim)
-        })
+    fn slot(&self, f: u32) -> Option<&Slot> {
+        self.all.get(self.of[f as usize] as usize).map(|a| &a.slot)
     }
-    fn take(&mut self) -> Vec<NewClaim> {
-        self.all.iter().for_each(|c| self.last[c.f as usize] = NONE);
-        std::mem::take(&mut self.all)
+    fn asked(&mut self, f: u32) -> &mut Asked {
+        if self.of[f as usize] == NONE {
+            self.of[f as usize] = self.len as u32;
+            if self.len == self.all.len() {
+                self.all.push(Asked::default());
+            }
+            let a = &mut self.all[self.len];
+            (a.f, a.is_foreign) = (f, false);
+            a.slot.clear();
+            self.len += 1;
+        }
+        &mut self.all[self.of[f as usize] as usize]
     }
-    fn clear(&mut self) {
-        let mut all = self.take();
-        all.clear();
-        self.all = all;
+    fn asked_of_others(&self) -> impl Iterator<Item = u32> {
+        self.all[..self.len].iter().filter(|a| a.is_foreign).map(|a| a.f)
     }
 }
 
@@ -358,8 +428,7 @@ struct Planner<'a> {
     uses: Vec<Use>,
     entered: Vec<u64>,
     states: Vec<State>,
-    new_claims: NewClaims,
-    new_foreign: Vec<u32>,
+    held: Vec<Held>,
 }
 
 fn find(p: &mut [u32], mut x: u32) -> u32 {
@@ -391,8 +460,7 @@ pub fn plan<'a>(m: &'a Module, arch: Arch, functions: &[u32], open: &[bool], sma
         uses: vec![],
         entered: vec![ONCE as u64; n],
         states: vec![State::default(); n],
-        new_claims: NewClaims { all: vec![], last: vec![NONE; n] },
-        new_foreign: vec![],
+        held: vec![Held::default(); n],
     };
     p.lay_out(open);
     p.count_entries(functions, small);
@@ -475,25 +543,35 @@ impl Planner<'_> {
     }
 
     fn collect_uses(&mut self, functions: &[u32]) {
-        let mut found: Vec<(u32, Use)> = vec![];
-        for &f in functions {
-            for (s, often, args) in self.sites(f) {
-                for (k, &comes) in args.iter().enumerate() {
-                    let node = self.node(s.callee, k);
-                    if self.free.contains(node as usize) {
-                        found.push((node, Use { caller: f, comes, at: s.at, crowd: s.crowd, often, is_tail: s.is_tail }));
+        let parts: Vec<&[u32]> = functions.chunks(PER_TASK).collect();
+        let of_part = |i: usize| {
+            let mut found: Vec<(u32, Use)> = vec![];
+            for &f in parts[i] {
+                for (s, often, args) in self.sites(f) {
+                    for (k, &comes) in args.iter().enumerate() {
+                        let node = self.node(s.callee, k);
+                        if self.free.contains(node as usize) {
+                            found.push((node, Use { caller: f, comes, at: s.at, crowd: s.crowd, often, is_tail: s.is_tail }));
+                        }
                     }
                 }
             }
-        }
+            found
+        };
+        let found = par::par_map(parts.len(), 1, of_part);
         let mut first = vec![0u32; self.place.len() + 1];
-        found.iter().for_each(|x| first[x.0 as usize + 1] += 1);
+        found.iter().flatten().for_each(|x| first[x.0 as usize + 1] += 1);
         for i in 1..first.len() {
             first[i] += first[i - 1];
         }
-        let mut order: Vec<u32> = (0..found.len() as u32).collect();
-        order.sort_by_key(|i| found[*i as usize].0);
-        self.uses = order.into_iter().map(|i| found[i as usize].1).collect();
+        let nothing = Use { caller: NONE, comes: Comes::Loose, at: 0, crowd: 0, often: 0, is_tail: false };
+        let mut next = first.clone();
+        self.uses = vec![nothing; first[first.len() - 1] as usize];
+        for (node, u) in found.into_iter().flatten() {
+            let at = &mut next[node as usize];
+            self.uses[*at as usize] = u;
+            *at += 1;
+        }
         self.first_use = first;
     }
     fn uses(&self, node: u32) -> &[Use] {
@@ -581,7 +659,7 @@ impl Planner<'_> {
             for k in 0..self.start[f as usize + 1] - self.start[f as usize] {
                 if let Some(slot) = self.slot(self.place[self.node(f, k as usize) as usize]) {
                     let life = self.life(f, k);
-                    self.states[f as usize].claims.push(Claim { slot, value: k, from: 0, to: life.to });
+                    self.held[f as usize].keep(slot, Claim { value: k, from: 0, to: life.to });
                 }
             }
         }
@@ -612,11 +690,12 @@ impl Planner<'_> {
         }
         classes.sort_by_key(|c| std::cmp::Reverse(c.0));
         let mut left = vec![];
+        let mut trial = Trial::default();
         for (_, root) in classes {
-            let best = (0..self.registers.kept.len()).filter_map(|slot| Some((self.weigh(root, slot as u8)?, slot))).min();
+            let best = (0..self.registers.kept.len()).filter_map(|slot| Some((self.weigh(root, slot as u8, &mut trial)?, slot))).min();
             if let Some((_, slot)) = best.filter(|b| b.0 < 0) {
-                self.weigh(root, slot as u8);
-                self.take(root, slot as u8);
+                self.weigh(root, slot as u8, &mut trial);
+                self.take(root, slot as u8, &trial);
             } else if self.members(root).len() > 1 {
                 left.push(root);
             }
@@ -673,7 +752,7 @@ impl Planner<'_> {
         let mut p = Pulls::default();
         for u in self.uses(node) {
             if let Comes::Value(v) = u.comes
-                && let Some(slot) = self.home(u.caller, v)
+                && let Some(slot) = self.held[u.caller as usize].home(v)
             {
                 p.of.push((slot, u.often));
             }
@@ -697,51 +776,52 @@ impl Planner<'_> {
         arrives + self.uses(node).iter().filter(|u| lives_on(u)).map(|u| u.often as i64 * self.prices.copy).sum::<i64>()
     }
 
-    fn home(&self, f: u32, value: u32) -> Option<u8> {
-        let known = self.states[f as usize].claims.iter().find(|c| c.value == value);
-        known.or_else(|| self.new_claims.of(f).find(|c| c.value == value)).map(|c| c.slot)
+    fn home(&self, f: u32, value: u32, slot: u8, t: &Trial) -> Option<u8> {
+        let is_new = || t.slot(f).is_some_and(|s| s.keeps(value, self.life(f, value).from));
+        self.held[f as usize].home(value).or_else(|| is_new().then_some(slot))
     }
-    fn is_taken(&self, f: u32, claim: &Claim) -> bool {
-        self.states[f as usize].claims.iter().any(|c| c.meets(claim)) || self.new_claims.of(f).any(|c| c.meets(claim))
+    fn is_free(&self, f: u32, slot: u8, t: &Trial, is_free: impl Fn(&Slot) -> bool) -> bool {
+        self.held[f as usize].slot(slot).is_none_or(&is_free) && t.slot(f).is_none_or(&is_free)
     }
-    fn to_scratch(&self, u: &Use, r: u8) -> i64 {
+    fn to_scratch(&self, u: &Use, r: u8, slot: u8, t: &Trial) -> i64 {
         let costs = match u.comes {
             Comes::Loose => false,
             Comes::Result(k) => self.registers.results.get(k as usize) != Some(&r),
-            Comes::Value(v) if self.life(u.caller, v).crosses || self.home(u.caller, v).is_some() => true,
+            Comes::Value(v) if self.life(u.caller, v).crosses || self.home(u.caller, v, slot, t).is_some() => true,
             Comes::Value(_) => self.own_node(u).is_some_and(|x| self.place[x as usize] != r),
         };
         costs as i64 * self.prices.copy
     }
-    fn to_kept(&mut self, u: &Use, slot: u8) -> i64 {
-        let visit = Claim { slot, value: NONE, from: u.at, to: u.at + 1 };
+    fn to_kept(&self, u: &Use, slot: u8, t: &mut Trial) -> i64 {
         let mut copies = !matches!(u.comes, Comes::Loose);
         if let Comes::Value(value) = u.comes {
-            match self.home(u.caller, value) {
+            match self.home(u.caller, value, slot, t) {
                 Some(h) if h == slot => return 0,
                 Some(_) => {}
                 None => {
                     let life = self.life(u.caller, value);
-                    let all = Claim { slot, value, from: life.from, to: life.to.max(life.from + 2) };
-                    if life.crosses && !self.is_taken(u.caller, &all) {
-                        self.new_claims.push(u.caller, all);
-                        self.new_foreign.push(u.caller);
+                    let to = life.to.max(life.from + 2);
+                    if life.crosses && self.is_free(u.caller, slot, t, |s| !s.keeps_another(value, life.from, to) && !s.is_visited(life.from, to)) {
+                        let asked = t.asked(u.caller);
+                        asked.is_foreign = true;
+                        asked.slot.keep(Claim { value, from: life.from, to });
                         return 0;
                     }
                     copies = life.crosses || self.own_node(u).is_some();
                 }
             }
         }
-        let evicts = if self.is_taken(u.caller, &visit) {
+        let evicts = if !self.is_free(u.caller, slot, t, |s| !s.is_held(u.at)) {
             self.prices.evict
         } else {
             if u.crowd as usize >= self.registers.kept.len() { self.prices.crowded } else { 0 }
         };
-        self.new_claims.push(u.caller, visit);
-        self.new_foreign.push(u.caller);
+        let asked = t.asked(u.caller);
+        asked.is_foreign = true;
+        asked.slot.visit(u.at);
         copies as i64 * self.prices.copy + evicts
     }
-    fn saves(&self, f: u32, state: &State) -> i64 {
+    fn saves(&self, f: u32, state: State) -> i64 {
         if self.sig(f).conv == Conv::Chain {
             return 0;
         }
@@ -750,9 +830,8 @@ impl Planner<'_> {
         n as i64 * self.prices.save * self.entered[f as usize] as i64
     }
 
-    fn weigh(&mut self, root: u32, slot: u8) -> Option<i64> {
-        self.new_claims.clear();
-        self.new_foreign.clear();
+    fn weigh(&self, root: u32, slot: u8, t: &mut Trial) -> Option<i64> {
+        t.begin(self.states.len());
         let mut sum = 0i64;
         let r = self.registers.kept[slot as usize];
         for i in 0..self.members(root).len() {
@@ -760,11 +839,12 @@ impl Planner<'_> {
             let f = self.owner[node as usize];
             let k = node - self.start[f as usize];
             let life = self.life(f, k);
-            let arrives = Claim { slot, value: k, from: 0, to: life.to.max(2) };
-            if self.states[f as usize].claims.iter().any(|c| c.slot == slot && c.value != k && (c.from == 0 && c.to != 1 || c.meets(&arrives))) {
+            let to = life.to.max(2);
+            let held = &self.held[f as usize];
+            if held.slot(slot).is_some_and(|s| s.first.iter().any(|v| *v != k) || s.keeps_another(k, 0, to) || s.is_visited(0, to)) {
                 return None;
             }
-            let before = self.home(f, k);
+            let before = held.home(k);
             if before.is_some_and(|h| h != slot) {
                 return None;
             }
@@ -776,11 +856,11 @@ impl Planner<'_> {
                 }
             }
             if before.is_none() {
-                self.new_claims.push(f, arrives);
+                t.asked(f).slot.keep(Claim { value: k, from: 0, to });
             }
-            let state = &self.states[f as usize];
-            let after = State { claims: vec![], free: state.free | (life.crosses as u16) << slot, foreign: state.foreign & !(before.is_some() as u16 * (1 << slot)) };
-            sum += self.saves(f, &after) - self.saves(f, state);
+            let state = self.states[f as usize];
+            let after = State { free: state.free | (life.crosses as u16) << slot, foreign: state.foreign & !(before.is_some() as u16 * (1 << slot)) };
+            sum += self.saves(f, after) - self.saves(f, state);
         }
         for i in 0..self.members(root).len() {
             let node = self.members(root)[i];
@@ -791,16 +871,13 @@ impl Planner<'_> {
                     sum -= if self.life(u.caller, own.unwrap() - self.start[u.caller as usize]).crosses { self.prices.copy * u.often as i64 } else { 0 };
                     continue;
                 }
-                let before = self.to_scratch(&u, self.place[node as usize]);
-                sum += (self.to_kept(&u, slot) - before) * u.often as i64;
+                let before = self.to_scratch(&u, self.place[node as usize], slot, t);
+                sum += (self.to_kept(&u, slot, t) - before) * u.often as i64;
             }
         }
-        self.new_foreign.sort_unstable();
-        self.new_foreign.dedup();
-        for f in &self.new_foreign {
-            let state = &self.states[*f as usize];
-            let after = State { claims: vec![], free: state.free, foreign: state.foreign | 1 << slot };
-            sum += self.saves(*f, &after) - self.saves(*f, state);
+        for f in t.asked_of_others() {
+            let state = self.states[f as usize];
+            sum += self.saves(f, State { foreign: state.foreign | 1 << slot, ..state }) - self.saves(f, state);
         }
         Some(sum)
     }
@@ -819,7 +896,7 @@ impl Planner<'_> {
         sum * self.entered[f as usize] as i64 / if self.entered[f as usize] == 1 { 1 } else { ONCE as i64 }
     }
 
-    fn take(&mut self, root: u32, slot: u8) {
+    fn take(&mut self, root: u32, slot: u8, t: &Trial) {
         let r = self.registers.kept[slot as usize];
         for x in self.members(root).to_vec() {
             self.place[x as usize] = r;
@@ -831,11 +908,13 @@ impl Planner<'_> {
             }
             state.foreign &= !(1 << slot);
         }
-        for f in std::mem::take(&mut self.new_foreign) {
+        for f in t.asked_of_others() {
             self.states[f as usize].foreign |= 1 << slot;
         }
-        for NewClaim { f, claim, .. } in self.new_claims.take() {
-            self.states[f as usize].claims.push(claim);
+        for a in &t.all[..t.len] {
+            let held = &mut self.held[a.f as usize];
+            a.slot.lasting.iter().for_each(|c| held.keep(slot, *c));
+            a.slot.visits.iter().for_each(|at| held.slot_mut(slot).visit(*at));
         }
     }
 
