@@ -847,10 +847,7 @@ impl<'a> Collector<'a> {
             let alone = simple && cx.sm.text(line).len() as u32 == line.hi - line.lo && cx.sm.text(line).starts_with("use ") && cx.sm.text(line).ends_with('\n');
             return Ok(if alone { d.replace(line, "") } else { d });
         }
-        let mut paths = cx.elsewhere(u.scope, name.sym, TY | VAL);
-        paths.extend(Elsewhere::in_packages(&cx.sm, cx.module_name_of(cx.scopes[u.scope].module), Wanted::Item(name.sym)).paths());
-        paths.sort();
-        paths.dedup();
+        let paths = cx.anywhere(u.scope, name.sym, TY | VAL);
         match &paths[..] {
             [] => Err(d),
             [path] if simple => Ok(d.note(format!("it is in `{path}`")).replace(whole, path.as_str())),

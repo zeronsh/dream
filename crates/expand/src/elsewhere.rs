@@ -10,6 +10,7 @@ const LONGEST_WAY: u32 = 8;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Wanted {
     Item(Symbol),
+    Type(Symbol),
     Macro(Symbol),
     Attribute(Symbol),
     Derive { name: Symbol, by: Symbol },
@@ -18,24 +19,27 @@ pub enum Wanted {
 impl Wanted {
     pub fn name(self) -> Symbol {
         match self {
-            Wanted::Item(name) | Wanted::Macro(name) | Wanted::Attribute(name) | Wanted::Derive { name, .. } => name,
+            Wanted::Item(name) | Wanted::Type(name) | Wanted::Macro(name) | Wanted::Attribute(name) | Wanted::Derive { name, .. } => name,
         }
     }
     fn called(self, name: Symbol) -> Wanted {
         match self {
             Wanted::Item(_) => Wanted::Item(name),
+            Wanted::Type(_) => Wanted::Type(name),
             Wanted::Macro(_) => Wanted::Macro(name),
             Wanted::Attribute(_) => Wanted::Attribute(name),
             Wanted::Derive { by, .. } => Wanted::Derive { name, by },
         }
     }
     pub fn is_made_by(self, item: &dream_ast::Item) -> bool {
-        if let Wanted::Item(name) = self {
-            return item.is_pub && item.name.sym == name && !matches!(item.kind, ItemKind::Use(_));
+        if let Wanted::Item(name) | Wanted::Type(name) = self {
+            let is_type = matches!(item.kind, ItemKind::Struct { .. } | ItemKind::Enum { .. } | ItemKind::TypeAlias { .. } | ItemKind::Trait { .. } | ItemKind::Service { .. });
+            let is_left_out = matches!(item.kind, ItemKind::Use(_)) || matches!(self, Wanted::Type(_)) && !is_type;
+            return item.is_pub && item.name.sym == name && !is_left_out;
         }
         let ItemKind::Fn(f) = item.kind else { return false };
         item.is_pub && match self {
-            Wanted::Item(_) => false,
+            Wanted::Item(_) | Wanted::Type(_) => false,
             Wanted::Macro(name) => item.name.sym == name && f.flavor == FnFlavor::Macro && f.params.len() != 2,
             Wanted::Attribute(name) => item.name.sym == name && f.flavor == FnFlavor::Macro && f.params.len() == 2,
             Wanted::Derive { by, .. } => item.name.sym == by,

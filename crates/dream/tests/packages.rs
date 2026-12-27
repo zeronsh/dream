@@ -685,6 +685,52 @@ fn a_macro_of_the_workspace_is_named_before_one_of_a_package_of_the_compiler() {
 }
 
 #[test]
+fn a_function_and_a_type_are_named_where_a_package_has_them() {
+    let p = Place::new("names-of-packages");
+    let made = "pub fn area(n: u32) -> u32 { n * n }\n\npub struct Side { pub n: u32 }\n\npub const NINE: u32 = 9\n";
+    let within = [("src/shapes.dream", "pub fn other() -> u32 { 1 }\n"), ("src/shapes/within.dream", made)];
+    let shown = [("src/shapes.dream", "pub use shapes.within.{area, Side, NINE}\n"), ("src/shapes/within.dream", made)];
+    let asked = [
+        ("area", "", "area(3)", "E0111"),
+        ("NINE", "", "NINE", "E0111"),
+        ("Side", "", "Side { n: 9 }.n", "E0111"),
+        ("Side", "fn long(s: Side?) -> u32 { if s is Some(s) { s.n } else { 9 } }\n\n", "long(None)", "E0110"),
+    ];
+    p.write("work/dream.toml", "[workspace]\nmembers = [\"packages\", \"apps\"]\n");
+    p.write("work/apps/show/dream.toml", "[program]\n");
+    p.write("app/dream.toml", "[dependencies]\nshapes = { path = \"../shapes\" }\n");
+    for (files, module) in [(&within, "shapes.within"), (&shown, "shapes")] {
+        let manifest = format!("[package]\nname = \"shapes\"\nversion = \"0.1.0\"\npublic = [\"{module}\"]\n");
+        for package in ["shapes", "work/packages/shapes"] {
+            p.write(&format!("{package}/dream.toml"), &manifest);
+            files.iter().for_each(|(file, text)| p.write(&format!("{package}/{file}"), text));
+        }
+        for folder in ["app", "work/apps/show"] {
+            for (name, before, value, code) in asked {
+                p.write(&format!("{folder}/src/main.dream"), &asks("", ("", "", before, value)));
+                let text = p.fails(folder, &["check"], &[code, &format!("bring it into scope with `use {module}.{name}`")]);
+                assert!(!text.contains(" or `use"), "{text}");
+                let now = repaired(&p, folder);
+                assert_eq!(p.succeeds(folder, &["run"]), "9\n", "{now}");
+            }
+        }
+    }
+    p.package("shapes", "0.1.0", "", &within);
+    p.write("app/src/main.dream", &asks("", ("", "", "", "area(3)")));
+    assert!(!p.fails("app", &["check"], &["E0111"]).contains("shapes"));
+    let main = |p: &Place, value: &str| p.write("app/src/main.dream", &asks("", ("", "", "", value)));
+    p.package("shapes", "0.1.0", "", &[("src/shapes.dream", "fn area(n: u32) -> u32 { n * n }\n\npub fn Side() -> u32 { 9 }\n\npub fn late() -> u32 { 9 }\n")]);
+    main(&p, "area(3)");
+    assert!(!p.fails("app", &["check"], &["E0111"]).contains("shapes"));
+    p.write("app/src/main.dream", &asks("", ("", "", "fn long(s: Side) -> u32 { 9 }\n\n", "1")));
+    assert!(!p.fails("app", &["check"], &["E0110"]).contains("shapes"));
+    main(&p, "early()");
+    assert!(!p.fails("app", &["check"], &["E0111"]).contains("shapes"));
+    p.write("shapes/src/shapes.dream", "pub fn early() -> u32 { 9 }\n");
+    p.fails("app", &["check"], &["`use shapes.early`"]);
+}
+
+#[test]
 fn a_macro_of_a_dependency_is_named_before_one_of_a_package_of_the_compiler() {
     let p = Place::new("macros-of-dependencies");
     p.package("shapes", "0.1.0", "", &[("src/shapes.dream", "pub use shapes.within.{html, actor, Letter}\n"), ("src/shapes/within.dream", MAKERS)]);

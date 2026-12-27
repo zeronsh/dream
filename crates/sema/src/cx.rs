@@ -2,6 +2,7 @@ use dream_base::packages::{GivesBack, Reach};
 use dream_ast::{Ast, Sheet, ExprId, ItemId, TyId};
 pub use dream_base::similar::Closest;
 use dream_base::unread::{Hint, Sort};
+use dream_expand::elsewhere::{Elsewhere, Wanted};
 use dream_base::{Diag, FxHashMap, IndexVec, SourceMap, Span, Symbol, newtype_index, sym};
 use dream_thir::{CKind, DefId, ImplOf, Program, Ty};
 use std::ops::{Deref, DerefMut};
@@ -469,11 +470,14 @@ impl<'a> Cx<'a> {
         best.get()
     }
     pub fn elsewhere(&self, scope: ScopeId, name: Symbol, ns: u8) -> Vec<String> {
+        self.known_makers(scope, name, ns).into_iter().map(|m| m.1).collect()
+    }
+    fn known_makers(&self, scope: ScopeId, name: Symbol, ns: u8) -> Vec<(String, String)> {
         let home = self.scopes[scope].module;
-        let mut paths: Vec<String> = vec![];
+        let mut makers: Vec<(String, String)> = vec![];
         self.sm.unread.offer(Hint::Anywhere { name }, |module, name, sort| {
             if sort.fits(ns) && module != self.p.path(home) && self.sm.packages.sees(self.module_name_of(home), module) {
-                paths.push(format!("{module}.{name}"));
+                makers.push((module.to_owned(), format!("{module}.{name}")));
             }
         });
         let shown = |m: DefId| self.sm.packages.called_from(self.module_name_of(home), &self.p.path(m));
@@ -483,11 +487,18 @@ impl<'a> Cx<'a> {
             let n = n.only_exported();
             let d = if ns & TY != 0 && n.ty.is_some() { n.ty } else if ns & VAL != 0 { n.val } else { DefId::NONE };
             if d.is_some() && m != home && can_be_named(&shown(m)) && self.sm.packages.sees(self.module_name_of(home), &self.p.path(m)) && self.module_of(d) == m && (!self.p.defs[d].internal || self.p.defs[d].raw && self.p.defs[home].trusted) {
-                paths.push(format!("{}.{name}", shown(m)));
+                makers.push((self.p.path(m), format!("{}.{name}", shown(m))));
             }
         }
-        paths.sort();
-        paths
+        makers
+    }
+    pub fn anywhere(&self, scope: ScopeId, name: Symbol, ns: u8) -> Vec<String> {
+        let from = self.module_name_of(self.scopes[scope].module);
+        let mut out = Elsewhere::in_packages(&self.sm, from, if ns & VAL != 0 { Wanted::Item(name) } else { Wanted::Type(name) });
+        for (maker, path) in self.known_makers(scope, name, ns) {
+            out.offer(maker.clone(), &maker, path);
+        }
+        out.paths()
     }
     pub fn made_public(&self, d: Diag, at: DefId, seen_in: DefId) -> Diag {
         if at.is_none() {
@@ -502,7 +513,7 @@ impl<'a> Cx<'a> {
         if self.is_edited_here(at) { d.label(self.p.defs[at].span, "add `pub` here to use it from other modules") } else { d }
     }
     pub fn import_missing(&self, d: Diag, scope: ScopeId, name: Symbol, ns: u8) -> Result<Diag, Diag> {
-        let paths = self.elsewhere(scope, name, ns);
+        let paths = self.anywhere(scope, name, ns);
         let [path] = &paths[..] else {
             let shown: Vec<String> = paths.iter().take(4).map(|p| format!("`use {p}`")).collect();
             return if paths.is_empty() { Err(d) } else { Ok(d.note(format!("bring it into scope with {}", shown.join(" or ")))) };

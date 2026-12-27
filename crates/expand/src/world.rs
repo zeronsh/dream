@@ -268,7 +268,7 @@ impl<'a> World<'a> {
         for m in self.old.modules.iter().chain(&self.new.modules).filter(|m| m.name != home && (packages.is_alone() || packages.sees(home, &m.name))) {
             let maker = match wanted {
                 Wanted::Macro(name) | Wanted::Attribute(name) => m.macros.get(&name),
-                Wanted::Item(_) => None,
+                Wanted::Item(_) | Wanted::Type(_) => None,
                 Wanted::Derive { name, by } => m.items.get(&by).filter(|_| m.items.contains_key(&name) || m.uses.contains_key(&name)),
             };
             if maker.is_some_and(|r| wanted.is_made_by(self.item(*r))) {
