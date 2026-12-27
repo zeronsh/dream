@@ -3243,3 +3243,43 @@ b0:
         ));
     }
 }
+
+#[test]
+fn what_is_left_of_a_float_past_its_whole_part_becomes_whole() {
+    let odd = [0.0f64, -0.0, 0.75, -0.25, 7.5, -7.5, -1e-20, 1e9, -3e9, 5e9, 1e30, -1e30, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, 0.999999];
+    for (ty, bytes) in [("f32", 4), ("f64", 8)] {
+        let of = |x: f64| if bytes == 4 { (x as f32).to_le_bytes().to_vec() } else { x.to_le_bytes().to_vec() };
+        for lanes in [1, 2, 4] {
+            for (to, wide) in [("i32", 4), ("i64", 8)] {
+                for op in ["fptosi", "fptoui"] {
+                    let own = |t: &str| if lanes == 1 { t.to_string() } else { format!("{t}x{lanes}") };
+                    let many = of(255.0).iter().map(|b| format!("{b:02x}")).collect::<String>();
+                    let many = if lanes == 1 { format!("fconst.{ty} {}", if bytes == 4 { "0x437f0000" } else { "0x406fe00000000000" }) } else { format!("vconst.{} x{}", own(ty), many.repeat(lanes)) };
+                    for at in (0..odd.len()).step_by(lanes) {
+                        let text = format!(
+                            "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = load.{} v0 + 0 align {bytes}
+  v2 = ffloor v1
+  v3 = fsub v1, v2
+  v4 = {many}
+  v5 = fmul v3, v4
+  v6 = {op}.{} v5
+  store v6, v0 + 64 align {wide}
+  v7 = iconst.i64 0
+  ret v7
+}}
+",
+                            own(ty),
+                            own(to)
+                        );
+                        let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+                        let mut mem: Vec<u8> = odd[at..at + lanes].iter().flat_map(|x| of(*x)).collect();
+                        mem.resize(128, 0);
+                        agree(m.clone(), m.find("main").unwrap(), mem).unwrap_or_else(|e| panic!("{e}\n{text}"));
+                    }
+                }
+            }
+        }
+    }
+}
