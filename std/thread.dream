@@ -13,6 +13,7 @@ use std.alloc.{
 }
 use std.crowd
 use std.crowd.Crowd
+use std.gone.forget_what_is_closed
 use std.option.Option
 use std.orders
 use std.rt.{cpu_count, exit, map_memory, patience, refuse, unmap_memory, write_pending_output}
@@ -920,6 +921,7 @@ pub fn fork() -> isize {
         if on_libc() { thread_ptr().add(HELPER_WORD).store(0) }
         forget_what_others_kept()
         forget_what_is_kept()
+        forget_what_is_closed()
     }
     child
 }

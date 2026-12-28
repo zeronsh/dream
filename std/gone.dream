@@ -1,10 +1,13 @@
 use std.host.gives_memory
-use std.intrinsics.{addr_of, atomic_cas, atomic_load, int_to_ptr, ptr_set, size_of, watch_table}
+use std.intrinsics.{
+    addr_of, addr_of_mut, atomic_cas, atomic_load, int_to_ptr, on_wasm, on_windows, ptr_set,
+    size_of, watch_table
+}
 use std.memory.{aligned_to, lasting, mine}
-use std.rt.{map_memory, unmap_memory}
+use std.rt.{exit, map_memory, unmap_memory}
 use std.sync.{end_turn, take_turn}
 use std.sys
-use std.thread.first_block
+use std.thread.{first_block, fork}
 use std.watch
 
 const GONE_WORD: usize = 174
@@ -110,6 +113,9 @@ pub fn close(at: usize, bytes: usize) {
     end_turn(turn)
 }
 
+@internal
+pub fn forget_what_is_closed() { first_block().add(GONE_WORD).store(0) }
+
 fn give_to_the_system(old: Closed) {
     if gives_memory() { return unmap_memory(old.at, old.bytes) }
     sys.unmap(old.at, old.bytes)
@@ -152,4 +158,20 @@ pub fn take_rested() -> usize
     let chunk = if g.peek().at_rest > LEAST_AT_REST { take_oldest(g) } else { 0 }
     end_turn(turn)
     chunk
+}
+
+test "a child of a fork closes memory although its parent was about to" {
+    if on_wasm() || on_windows() { return }
+    let turn = addr_of(gone().place().turn)
+    take_turn(turn)
+    let child = fork()
+    if child == 0 {
+        sys.alarm(20)
+        close(map_memory(65536), 65536)
+        exit(0)
+    }
+    end_turn(turn)
+    var code = 1i32
+    while sys.wait_for_child(child as usize, addr_of_mut(mut code).address()) == sys.INTERRUPTED {}
+    expect code == 0
 }
