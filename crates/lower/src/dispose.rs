@@ -1688,7 +1688,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn dispose_captures(&mut self, place: Place, lay: Lay) {
         let TyKind::Closure(d, id, _) = lay.ty.kind() else { return };
-        let captures = &self.cx.bodies.body(d).unwrap().closures[ClosureId(id)].captures;
+        let captures = &self.cx.shape(d, id).captures;
         for (k, _) in captures.iter().enumerate().filter(|(_, c)| c.mode == Mode::Move && !c.ghost) {
             let (place, lay) = self.field(place, lay, k as u32);
             self.dispose_in_place(place, lay);
@@ -1731,7 +1731,7 @@ impl Cx<'_> {
         if l.zero() || l.size > word || l.align as u64 > word {
             return false;
         }
-        let captures = &self.bodies.body(d).unwrap().closures[ClosureId(id)].captures;
+        let captures = &self.shape(d, id).captures;
         captures.iter().all(|c| c.mode != Mode::Mut) && self.closure_fields(d, id, args).iter().all(|t| self.owns(*t) == Owns::Nothing)
     }
 }

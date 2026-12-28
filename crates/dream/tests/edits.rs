@@ -1444,6 +1444,43 @@ fn an_edit_of_a_small_function_does_not_lower_what_calls_it() {
 }
 
 #[test]
+fn an_edit_lowers_what_was_given_a_closure_only_where_the_closure_has_changed() {
+    const TIMES: &str = "|x| x *% n";
+    const GIVES: &str = "|| extra.clone()";
+    let dir = fresh("edits-beside-closures");
+    let text = "@noinline\nfn each(xs: [u64], f: fn(u64) -> u64) -> u64 {\n    var sum = 0u64\n    for x in xs { sum +%= f(x) }\n    sum\n}\n\n@noinline\nfn twice(xs: [u64], f: fn(u64) -> u64) -> u64 {\n    let back = |x: u64| f(x) ^ f(x +% 1)\n    each(xs, back) +% each(xs, |x| back(x) >> 1)\n}\n\n@noinline\nfn kept(n: u64, make: once fn() -> Vec<u64>) -> u64\n    needs Alloc\n{\n    let all = make()\n    all.len as u64 +% n\n}\n\n@noinline\nfn work(xs: [u64], n: u64) -> u64\n    needs Alloc\n{\n    var extra: Vec<u64> = [n]\n    let wide = n as u8\n    var count = 0u64\n    {first}\n    let sum = twice(xs, {each})\n    let more = kept(n, {make})\n    sum +% more +% count +% wide as u64\n}\n\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    let xs = [3u64, 5, 8, 13]\n    Out.println(\"{work(xs, 7)} {work(xs[1..], 260)}\")\n}\n";
+    let bodies = [
+        (99, "extra.push(1)", TIMES, GIVES),
+        (4, "extra.push(2)", TIMES, GIVES),
+        (4, "extra.push(2)\n    if n > 9 { count += 3 }", TIMES, GIVES),
+        (4, "if n > 8 { extra.push(4) }", TIMES, GIVES),
+        (4, "extra.push(2)", "|x| x *% n +% 1", GIVES),
+        (99, "extra.push(2)", "|x| x *% wide as u64", GIVES),
+        (99, "extra.push(2)", "|x| x *% n +% wide as u64", GIVES),
+        (99, "extra.push(2)", "|x| { count += 1; x *% n }", GIVES),
+        (99, "extra.push(2)", "|x| x *% 3", GIVES),
+        (99, "let far = |a: u64| a +% n\n    extra.push(far(1))", TIMES, GIVES),
+        (99, "extra.push(2)", TIMES, "move || extra"),
+        (99, "extra.push(1)", TIMES, GIVES),
+    ];
+    for how in [MODES[0], MODES[1]] {
+        for (i, (most, first, each, make)) in bodies.iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text.replace("{first}", first).replace("{each}", each).replace("{make}", make))]);
+            let clean = build(&dir, how, "--no-cache", "clean");
+            let run = command(&COMPILER, &dir, &[how, &["main.dream", "--cache=store", "--time", "-o", "program"]].concat()).output().unwrap();
+            let told = String::from_utf8(run.stderr).unwrap();
+            assert!(clean.code == Some(0) && run.status.success(), "{told}{}", clean.describe());
+            assert!(std::fs::read(dir.join("program")).ok() == clean.program, "{how:?}, step {i}: the programs differ");
+            let lowered: Option<usize> = told.lines().find(|l| l.starts_with("lower ")).and_then(|l| l.split_whitespace().nth(3)?.parse().ok());
+            assert!(i == 0 || lowered.is_some_and(|n| n <= *most), "{how:?}, step {i}:\n{told}");
+            wait_for_new_states(&dir);
+        }
+        std::fs::remove_dir_all(dir.join("store")).unwrap();
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_warning_of_lowering_is_told_after_each_edit_and_only_what_was_edited_is_lowered_again() {
     let dir = fresh("edits-warnings-of-lowering");
     let text = "{top}struct Entry { name: String, number: u32 }\n\n@noinline\nfn line(n: usize) -> {line}\n\n@noinline\nfn shown<T: Display>(of: T) -> str\n    needs Alloc\n{\n    \"{of} shown\"\n}\n\n@noinline\nfn sunk(move all: Vec<Entry>) -> usize { all.len }\n\nfn lines(n: usize) -> Iter<usize>\n    needs Alloc\n{\n    for i in 0..n {\n        let names: Vec<String> = [\"{i}\", \"two\"]\n        yield names.len\n    }\n}\n\n@noinline\nfn other(n: usize) -> usize { {other} }\n\nfn main()\n    needs Out\n{\n    provide Alloc = {alloc} {}\n    var sum = 0usize\n    for n in lines(3) { sum += n }\n    Out.println(\"{line(sum)} {other(3)} {sunk([Entry { name: \"x\", number: 1 }])}\")\n    {more}\n}\n";
@@ -2545,7 +2582,7 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 43] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 45] = [(
     "a generator that is kept in a name gets a `defer`",
     "use std.alloc.Heap\nuse std.refs.Ref\n\nfn noted(k: u32, open: Ref<u32>) -> Iter<u32> {\n    open.set(open.get() + 1)\n    yield k\n    yield k + 1\n}\n\nfn anew(k: u32, open: Ref<u32>) -> u32 {\n    var it\n    it = noted(k, open)\n    let first = it.next() else { 0 }\n    it = noted(k + 5, open)\n    first + (it.next() else { 0 })\n}\n\nfn main() needs Out {\n    provide Alloc = Heap {}\n    let open = Ref.new(100u32)\n    Out.println(\"{anew(2, open)} {open.get()}\")\n}\n",
     "use std.alloc.Heap\nuse std.refs.Ref\n\nfn noted(k: u32, open: Ref<u32>) -> Iter<u32> {\n    open.set(open.get() + 1)\n    defer open.set(open.get() - 10)\n    yield k\n    yield k + 1\n}\n\nfn anew(k: u32, open: Ref<u32>) -> u32 {\n    var it\n    it = noted(k, open)\n    let first = it.next() else { 0 }\n    it = noted(k + 5, open)\n    first + (it.next() else { 0 })\n}\n\nfn main() needs Out {\n    provide Alloc = Heap {}\n    let open = Ref.new(100u32)\n    Out.println(\"{anew(2, open)} {open.get()}\")\n}\n",
@@ -2838,6 +2875,14 @@ fn main() {}
     "what stands behind a call that can fail is read from the text",
     "fn owner(name: str) -> u32\n    fails String\n    needs Alloc\n{\n    if name.len > 3 { fail name.to_string() }\n    7\n}\n\ntest \"owners\" {\n    expect try owner(\"nobody\") is Err(_)\n}\n\nfn main() {}\n",
     "fn owner(name: str) -> u32\n    fails String\n    needs Alloc\n{\n    if name.len > 3 { fail name.to_string() }\n    7\n}\n\ntest \"owners\" {\n    expect owner(\"nobody\") is Err(_)\n}\n\nfn main() {}\n",
+), (
+    "a head that changes around a closure an iterator is given",
+    "fn pick(f: fn(i64) -> i64) -> Iter<i64> { for i in 0..3 { yield f(i) } }\n\nfn used(a: i64)\n    needs Out\n{\n    let f = |x: i64| x + a\n    var it = pick(f)\n    while it.next() is Some(x) { Out.print(\"{x} \") }\n}\n\nfn main()\n    needs Out\n{\n    used(3)\n}\n",
+    "fn pick(f: fn(i64) -> i64) -> Iter<i64> { for i in 0..3 { yield f(i) } }\n\nfn used(a: i64)\n    needs Out\n    needs Out\n{\n    let f = |x: i64| x + a\n    var it = pick(f)\n    while it.next() is Some(x) { Out.print(\"{x} \") }\n}\n\nfn main()\n    needs Out\n{\n    used(3)\n}\n",
+), (
+    "a handler with another number behind a call of a closure",
+    "struct Missing {\n    at: i64\n}\nservice Names {\n    fn name(at: i64) -> String\n        needs Alloc\n        fails Missing\n}\nstruct Fixed {}\nimpl Names for Fixed {\n    fn name(self, at: i64) -> String\n        needs Alloc\n        fails Missing\n    {\n        \"x\"\n    }\n}\nfn upto(n: i64) -> Iter<String>\n    needs Names, Alloc\n{\n    for i in 0..n {\n        yield Names.name(i) else { \"?\".to_string() }\n    }\n}\nstruct Row {\n    show: move fn(i64) -> String needs Alloc, Names fails Missing\n    maybe: Option<move fn(i64) -> i64>\n    many: Map<i64, move fn(i64) -> i64>\n}\nimpl Row {\n    fn shown(self, x: i64) -> String\n        needs Alloc, Names\n        fails Missing\n    {\n        (self.show)(x)?\n    }\n}\nfn both() -> move fn(i64) -> String needs Alloc, Names fails Missing\n    needs Alloc\n{\n    move |x| {\n        var s: String = \"\"\n        for n in upto(x) {\n        }\n        s\n    }\n}\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    let row = Row { show: both(), maybe: Some(move |x| x * 2), many: Map.new() }\n    provide Names = Fixed {}\n    Out.println(\"{row.shown(1) else { \"missing\".to_string() }}\")\n}",
+    "struct Missing {\n    at: i64\n}\nservice Names {\n    fn name(at: i64) -> String\n        needs Alloc\n        fails Missing\n}\nstruct Fixed {}\nimpl Names for Fixed {\n    fn name(self, at: i64) -> String\n        needs Alloc\n        fails Missing\n        fails Missing\n    {\n        \"x\"\n    }\n}\nfn upto(n: i64) -> Iter<String>\n    needs Names, Alloc\n{\n    for i in 0..n {\n        yield Names.name(i) else { \"?\".to_string() }\n    }\n}\nstruct Row {\n    show: move fn(i64) -> String needs Alloc, Names fails Missing\n    maybe: Option<move fn(i64) -> i64>\n    many: Map<i64, move fn(i64) -> i64>\n}\nimpl Row {\n    fn shown(self, x: i64) -> String\n        needs Alloc, Names\n        fails Missing\n    {\n        (self.show)(x)?\n    }\n}\nfn both() -> move fn(i64) -> String needs Alloc, Names fails Missing\n    needs Alloc\n{\n    move |x| {\n        var s: String = \"\"\n        for n in upto(x) {\n        }\n        s\n    }\n}\nfn main()\n    needs Out\n{\n    provide Alloc = Heap {}\n    let row = Row { show: both(), maybe: Some(move |x| x * 2), many: Map.new() }\n    provide Names = Fixed {}\n    Out.println(\"{row.shown(1) else { \"missing\".to_string() }}\")\n}",
 )];
 
 fn fixed(dir: &Path, sources: &Sources, cache: &str) -> (Built, Sources) {
@@ -2904,7 +2949,9 @@ fn edits_that_once_differed_equal_clean_builds() {
             save(&root, &before);
             build(&root, how, "--cache=store", "program");
             save(&root, &after);
-            let (clean, reused) = (build(&root, how, "--no-cache", "clean"), build(&root, how, "--cache=store", "program"));
+            let mut compiler = command(&COMPILER, &root, &[]);
+            compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
+            let (clean, reused) = (build(&root, how, "--no-cache", "clean"), build_with(compiler, &root, how, "--cache=store", "program"));
             assert!(reused == clean, "{what}, {how:?}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
         }
         remove(&root.join("store"));

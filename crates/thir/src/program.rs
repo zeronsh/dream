@@ -605,6 +605,11 @@ impl Changeable {
         }
     }
     #[inline]
+    pub fn note_closures(self, d: DefId) {
+        if d >= self.first {
+            reads::note(Read::closures(d));
+        }
+    }
     pub fn note_summary(self, d: DefId) {
         if d >= self.first {
             reads::note(Read::summary(d));

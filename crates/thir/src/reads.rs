@@ -9,6 +9,7 @@ const PLACE: u32 = 1 << 31;
 const SUMMARY: u32 = 1 << 30;
 const AROUND: u32 = 1 << 29;
 const NOTE: u32 = 1 << 28;
+const CLOSURES: u32 = SUMMARY | AROUND;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum What {
@@ -32,8 +33,15 @@ impl Read {
         Read(NOTE | number)
     }
     pub fn summary(d: DefId) -> Read {
-        debug_assert!(d.0 < SUMMARY);
+        debug_assert!(d.0 < NOTE);
         Read(SUMMARY | d.0)
+    }
+    pub fn closures(d: DefId) -> Read {
+        debug_assert!(d.0 < NOTE);
+        Read(CLOSURES | d.0)
+    }
+    pub fn is_of_closures(self) -> bool {
+        self.0 & (PLACE | CLOSURES | NOTE) == CLOSURES
     }
     pub fn tests() -> Read {
         Read(SUMMARY | (SUMMARY - 1))
@@ -45,6 +53,7 @@ impl Read {
     pub fn what(self) -> What {
         match self.0 {
             n if n & PLACE != 0 => What::Line(n & !PLACE),
+            n if self.is_of_closures() => What::Summary(DefId(n & !CLOSURES)),
             n if n & SUMMARY != 0 => What::Summary(DefId(n & !SUMMARY)),
             n if n & AROUND != 0 => What::Around(DefId(n & !AROUND)),
             n if n & NOTE != 0 => What::Note(n & !NOTE),
@@ -133,6 +142,6 @@ mod tests {
             tracked(|| note(body(4))).1
         });
         assert_eq!(*inner, [body(4)]);
-        assert_eq!([body(7), Read::summary(DefId(7)), Read::line(7), Read::note(7)].map(Read::what), [What::Body(DefId(7)), What::Summary(DefId(7)), What::Line(7), What::Note(7)]);
+        assert_eq!([body(7), Read::summary(DefId(7)), Read::closures(DefId(7)), Read::line(7), Read::note(7)].map(Read::what), [What::Body(DefId(7)), What::Summary(DefId(7)), What::Summary(DefId(7)), What::Line(7), What::Note(7)]);
     }
 }

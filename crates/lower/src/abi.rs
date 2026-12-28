@@ -208,9 +208,8 @@ fn is_used_up(cx: &Cx, t: Ty) -> bool {
     if !d.is_some() {
         return false;
     }
-    let b = cx.bodies.body(d).unwrap();
-    let c = &b.closures[ClosureId(id)];
-    c.kind == FnKind::Once || cx.info(d).emptied_closures.contains(id as usize) || c.captures.iter().any(|x| holds_used_up(cx, cx.mono_in_closure(d, id, b.locals[x.local].ty, args)))
+    let c = cx.shape(d, id);
+    c.kind == FnKind::Once || c.is_emptied || c.captures.iter().any(|x| holds_used_up(cx, cx.mono_in_closure(d, id, x.declared, args)))
 }
 
 pub fn flat_errors(cx: &Cx, fails: &[Ty], args: Tys) -> Vec<Ty> {
@@ -228,10 +227,9 @@ pub fn flat_errors(cx: &Cx, fails: &[Ty], args: Tys) -> Vec<Ty> {
 pub fn closure_errors(cx: &Cx, t: Ty) -> Vec<Ty> {
     match t.kind() {
         TyKind::Closure(d, id, args) if d.is_some() => {
-            let mut v = flat_errors(cx, &cx.bodies.body(d).unwrap().closures[ClosureId(id)].fails, args);
-            let b = cx.bodies.body(d).unwrap();
-            let captures = &b.closures[ClosureId(id)].captures;
-            v.extend(errors_of_callbacks(cx, d, args, |i| captures.iter().any(|x| b.locals[x.local].ty.any(&mut |t| type_param(t) == Some(i)))));
+            let c = cx.shape(d, id);
+            let mut v = flat_errors(cx, &c.fails, args);
+            v.extend(errors_of_callbacks(cx, d, args, |i| c.captures.iter().any(|x| x.declared.any(&mut |t| type_param(t) == Some(i)))));
             v
         }
         TyKind::Opaque(d, args) => fn_errors(cx, d, args),
@@ -316,12 +314,11 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             handed(cx, f.params, f.ret, f.fails, &with_an_alloc(cx, f.needs.to_vec(), k.args.len() - 1), &k.args[1..])
         }
         Part::Held { id, given } => {
-            let c = &cx.bodies.body(k.def).unwrap().closures[ClosureId(id)];
+            let c = cx.shape(k.def, id);
             let (own, handlers) = k.args.split_at(k.args.len() - given as usize);
             let own = intern_tys(own);
-            let locals = &cx.bodies.body(k.def).unwrap().locals;
-            let params: Vec<_> = c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, locals[p.local].ty, own))).collect();
-            let services = with_an_alloc(cx, c.given.iter().map(|g| cx.mono(g.0, own)).collect(), given as usize);
+            let params: Vec<_> = c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, p.ty, own))).collect();
+            let services = with_an_alloc(cx, c.given.iter().map(|g| cx.mono(*g, own)).collect(), given as usize);
             handed(cx, &params, cx.mono_in_closure(k.def, id, c.ret, own), &flat_errors(cx, &c.fails, own), &services, handlers)
         }
         Part::Fn if cx.dispatches(&k) => {
@@ -373,18 +370,15 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         }
         Part::Closure(id) => {
             let env = Ty::new(TyKind::Closure(k.def, id, k.args));
-            let c = &cx.bodies.body(k.def).unwrap().closures[ClosureId(id)];
+            let c = cx.shape(k.def, id);
             let mut params = vec![(Mode::Read, env, Role::Plain)];
-            let locals = &cx.bodies.body(k.def).unwrap().locals;
-            let steady = &cx.info(k.def).steady;
-            params.extend(c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, locals[p.local].ty, k.args), role(locals[p.local].ty, steady.contains(p.local.0 as usize)))));
+            params.extend(c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, p.ty, k.args), role(p.ty, p.is_steady))));
             let attrs = FuncAttrs { inline: Inline::Auto, newer: cx.p.fns.get(&k.def).is_some_and(|s| s.newer), scalar: cx.p.fns.get(&k.def).is_some_and(|s| s.scalar), ..FuncAttrs::default() };
             build(cx, Shape { params: &params, ret: cx.mono_in_closure(k.def, id, c.ret, k.args), errs: Ty::error_set(&closure_errors(cx, env)), needs: &[] }, attrs)
         }
         Part::OwnedCode(id) => {
-            let c = &cx.bodies.body(k.def).unwrap().closures[ClosureId(id)];
-            let locals = &cx.bodies.body(k.def).unwrap().locals;
-            let params: Vec<_> = c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, locals[p.local].ty, k.args))).collect();
+            let c = cx.shape(k.def, id);
+            let params: Vec<_> = c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, p.ty, k.args))).collect();
             owned(cx, &params, cx.mono_in_closure(k.def, id, c.ret, k.args), &flat_errors(cx, &c.fails, k.args))
         }
         Part::Interrupt { line, .. } | Part::Interrupted { line, .. } => {

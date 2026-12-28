@@ -131,8 +131,19 @@ impl Size {
 }
 
 impl Info {
-    pub fn looks_like(&self, other: &Info) -> bool {
-        self.face == other.face && self.closure_env == other.closure_env && self.closure_alloc == other.closure_alloc && self.provides_for == other.provides_for && self.outer_allocs == other.outer_allocs
+    pub fn has_closures_like(&self, other: &Info) -> bool {
+        self.closure_env == other.closure_env && self.closure_alloc == other.closure_alloc && self.given_within == other.given_within && self.provides_alike(other)
+    }
+    fn provides_alike(&self, other: &Info) -> bool {
+        let (mut there, mut here) = (FxHashMap::default(), FxHashMap::default());
+        let mut are_alike = |a: Provider, b: Provider| match (a, b) {
+            (Provider::Handler(a), Provider::Handler(b)) => *there.entry(a).or_insert(b) == b && *here.entry(b).or_insert(a) == a,
+            _ => a == b,
+        };
+        let outer = |x: &OuterAlloc, y: &OuterAlloc, are_alike: &mut dyn FnMut(Provider, Provider) -> bool| x.given == y.given && x.through == y.through && are_alike(x.by, y.by);
+        self.provides_for.len() == other.provides_for.len()
+            && self.provides_for.iter().zip(&other.provides_for).all(|(a, b)| are_alike(*a, *b))
+            && self.outer_allocs.iter().zip(&other.outer_allocs).all(|(a, b)| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| outer(a, b, &mut are_alike)))
     }
     fn seen_from_outside(&self, b: &Body) -> Face {
         let param = |l: &LocalId| {

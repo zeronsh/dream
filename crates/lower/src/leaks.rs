@@ -163,7 +163,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn is_a_callback_that_gives_memory(&mut self, e: ExprId) -> bool {
         match self.type_of(e).erase_views().kind() {
             TyKind::Closure(d, id, args) if d.is_some() => {
-                let c = &self.cx.bodies.body(d).unwrap().closures[ClosureId(id)];
+                let c = self.cx.shape(d, id);
                 [c.ret].iter().chain(&c.fails).any(|t| self.cx.owns_in_place(self.cx.mono_in_closure(d, id, *t, args)))
             }
             TyKind::Fn(f) => [f.ret].iter().chain(f.fails).any(|t| self.cx.owns_in_place(*t)),

@@ -1,13 +1,14 @@
 use crate::cx::Cx;
 use crate::grows::Drops;
-use crate::kept::is_of_old_code;
+use crate::kept::{Old, is_of_old_code};
 use crate::lent::LetGo;
 use crate::turns::{Asked, Code, Habits, Paths};
 use dream_base::hash::FxHasher;
 use dream_base::par::{par_convert, par_map};
 use dream_base::{FxHashMap, FxHashSet};
+use dream_borrow::RunsBeside;
 use dream_sema::resolve;
-use dream_thir::reads::{Read, Reads, What, note, separately};
+use dream_thir::reads::{Read, Reads, note, separately};
 use dream_thir::{Bound, DefId, TraitRef, Ty, TyKind, Tys, subst_tys};
 use std::collections::BTreeSet;
 use std::hash::{BuildHasher, BuildHasherDefault};
@@ -32,6 +33,7 @@ pub(crate) enum Question {
     WhatItDrops(DefId),
     Drops(DefId, Tys, bool),
     ComesBack(DefId, Tys),
+    Beside(DefId),
 }
 #[derive(Clone, PartialEq)]
 pub(crate) enum Answer {
@@ -42,6 +44,7 @@ pub(crate) enum Answer {
     Drops(Arc<Drops>),
     Who(Option<DefId>),
     Modules(Arc<BTreeSet<DefId>>),
+    Beside(Arc<Vec<RunsBeside>>),
 }
 impl Answer {
     fn is_yes(&self) -> bool {
@@ -134,6 +137,7 @@ impl Cx<'_> {
             Question::WhatItDrops(d) => Answer::Drops(Arc::new(self.find_what_it_drops(d))),
             Question::Drops(d, args, has_turns) => Answer::Yes(self.finds_it_drops(d, args, has_turns)),
             Question::ComesBack(d, args) => Answer::Yes(self.finds_it_comes_back(d, args)),
+            Question::Beside(d) => Answer::Beside(Arc::new(self.find_what_runs_beside(d))),
         }
     }
     pub(crate) fn is_so(&self, q: Question) -> bool {
@@ -157,6 +161,11 @@ impl Cx<'_> {
         found
     }
 
+    pub(crate) fn closures_that_run_beside(&self, d: DefId) -> Arc<Vec<RunsBeside>> {
+        let Answer::Beside(found) = self.ask(Question::Beside(d)) else { unreachable!() };
+        found
+    }
+
     pub(crate) fn who_keeps(&self) -> Option<DefId> {
         let Answer::Who(found) = self.ask(Question::WhoKeeps) else { unreachable!() };
         found
@@ -167,13 +176,12 @@ impl Cx<'_> {
         found
     }
 
-    fn can_be_asked(&self, q: Question, changed: &FxHashSet<DefId>) -> bool {
+    fn can_be_asked(&self, q: Question, of_old_code: &Old) -> bool {
         let (Question::LetsGo(d, args) | Question::Drops(d, args, _) | Question::ComesBack(d, args)) = q else { return true };
         let p = self.p;
-        let is_changed = |d: DefId| changed.contains(&d);
         let keep = |bounds: &[Bound], args: Tys| bounds.iter().all(|b| resolve::holds(p, &[], b.ty.subst(args), TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, args) }));
         let breaks = |t: Ty| matches!(t.kind(), TyKind::Adt(d, args) if !keep(&p.adts[&d].generics.bounds, args));
-        let stands = || !args.iter().any(|t| is_of_old_code(*t, p, &is_changed) || t.any(&mut |t| breaks(t))) && keep(p.bounds_of(d), args);
+        let stands = || !args.iter().any(|t| is_of_old_code(*t, p, of_old_code) || t.any(&mut |t| breaks(t))) && keep(p.bounds_of(d), args);
         separately(stands).0
     }
     pub(crate) fn news(&self, changed: &[Read], on: impl Fn(&[Read]) -> Vec<Asking>) -> Vec<Read> {
@@ -198,7 +206,7 @@ impl Cx<'_> {
                 above[*below].push(i);
             }
         }
-        let is_changed: FxHashSet<DefId> = changed.iter().filter_map(|r| if let What::Body(d) | What::Around(d) = r.what() { Some(d) } else { None }).collect();
+        let of_old_code = Old::of(&self.shared, changed, &[]);
         let mut differ: FxHashSet<Read> = changed.iter().copied().collect();
         let mut ready: Vec<usize> = (0..open.len()).filter(|i| waits[*i] == 0).collect();
         while !ready.is_empty() {
@@ -208,7 +216,7 @@ impl Cx<'_> {
                     self.shared.notes.put(of, (answer, reads));
                     return None;
                 }
-                (of.0 || !self.can_be_asked(of.1, &is_changed) || self.ask(of.1) != answer).then_some(number)
+                (of.0 || !self.can_be_asked(of.1, &of_old_code) || self.ask(of.1) != answer).then_some(number)
             });
             differ.extend(others.into_iter().flatten());
             let done = std::mem::take(&mut ready);

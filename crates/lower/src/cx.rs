@@ -2,6 +2,7 @@ use crate::abi::{self, FnAbi};
 use crate::fx::Provider;
 use crate::made::Within;
 use crate::layout::*;
+use crate::shape::Captured;
 use dream_borrow::Answers;
 use dream_base::hash::StableHasher;
 use dream_base::par::Queue;
@@ -169,6 +170,7 @@ pub struct Shared {
     pub(crate) infos: dream_base::Slots<crate::scan::Info>,
     pub(crate) infos_while_compiling: dream_base::Slots<crate::scan::Info>,
     pub(crate) askers: [Askers; 2],
+    pub(crate) shapes: [dream_base::Slots<crate::shape::Shapes>; 2],
     pub(crate) hands: OnceLock<crate::hands::Hands>,
     pub(crate) stops: dream_base::Slots<crate::stops::Stops>,
     pub(crate) written_in: dream_base::Slots<bool>,
@@ -374,6 +376,7 @@ impl Shared {
         }
         self.infos.grow(p.defs.len());
         self.infos_while_compiling.grow(p.defs.len());
+        self.shapes.iter_mut().for_each(|s| s.grow(p.defs.len()));
         self.stops = dream_base::Slots::new(p.defs.len());
         self.written_in = dream_base::Slots::new(p.defs.len());
         if !opts.laws {
@@ -461,6 +464,7 @@ impl<'a> Cx<'a> {
             infos: dream_base::Slots::new(p.defs.len()),
             infos_while_compiling: dream_base::Slots::new(p.defs.len()),
             askers: Default::default(),
+            shapes: [(); 2].map(|()| dream_base::Slots::new(p.defs.len())),
             hands: OnceLock::new(),
             stops: dream_base::Slots::new(p.defs.len()),
             written_in: dream_base::Slots::new(p.defs.len()),
@@ -716,14 +720,14 @@ impl<'a> Cx<'a> {
         self.p.changeable.note_summary(d);
         &self.scanned(d).face
     }
-    fn scanned(&self, d: DefId) -> &crate::scan::Info {
+    pub(crate) fn scanned(&self, d: DefId) -> &crate::scan::Info {
         if let Some(known) = self.of_std.and_then(|s| s.info(d)) {
             return known;
         }
         let infos = if self.runs_while_compiling(d) { &self.shared.infos_while_compiling } else { &self.shared.infos };
         infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, &|| self.shared.hands.get_or_init(|| crate::hands::Hands::of_program(self.p, self.bodies)), &|| self.noticed(d), &|asked| self.texts_that_end_with(d, asked), &self.lang, self.target_of(d), self.opts.card, d)).0)
     }
-    fn runs_while_compiling(&self, d: DefId) -> bool {
+    pub(crate) fn runs_while_compiling(&self, d: DefId) -> bool {
         self.is_child && (d.is_none() || self.always_runs_while_compiling(d))
     }
     pub(crate) fn always_runs_while_compiling(&self, d: DefId) -> bool {
@@ -962,13 +966,12 @@ impl<'a> Cx<'a> {
         structure(ty, &fields)
     }
     pub fn closure_fields(&self, d: DefId, id: u32, args: Tys) -> Vec<Ty> {
-        let c = &self.bodies.body(d).unwrap().closures[ClosureId(id)];
-        let mut out: Vec<Ty> = c.captures.iter().map(|c| self.capture_type(d, id, c, args)).collect();
+        let mut out: Vec<Ty> = self.shape(d, id).captures.iter().map(|c| self.capture_type(d, id, c, args)).collect();
         let outer = self.outer_allocs_of_closure(d, id, args).into_iter().map(|o| o.0);
         out.extend(outer.chain(self.closure_services(d, id, args).into_iter().map(|s| s.1)).map(|h| if self.layout(h).zero() { Ty::UNIT } else { Ty::mut_ref(h) }));
         out
     }
-    pub fn capture_type(&self, d: DefId, id: u32, c: &Capture, args: Tys) -> Ty {
+    pub fn capture_type(&self, d: DefId, id: u32, c: &Captured, args: Tys) -> Ty {
         if c.ghost {
             return Ty::UNIT;
         }
@@ -976,7 +979,7 @@ impl<'a> Cx<'a> {
         if c.mode == Mode::Mut && c.ty.as_adt().is_some_and(|x| x.0 == self.lang.ghost) {
             return t;
         }
-        if c.mode == Mode::Mut && self.info(d).replaced.contains(c.local.0 as usize) { slot(t) } else { self.held_type(c.mode, c.ty, t) }
+        if c.mode == Mode::Mut && c.is_replaced { slot(t) } else { self.held_type(c.mode, c.ty, t) }
     }
     pub fn held_type(&self, mode: Mode, declared: Ty, t: Ty) -> Ty {
         match mode {
@@ -1126,7 +1129,7 @@ impl<'a> Cx<'a> {
                     return Ty::new(TyKind::Closure(d, id, full));
                 }
                 let handlers = if args.len() == n { &[] } else { &args[n..n + self.count_of_handlers(d, args)] };
-                let within = self.info(d).given_within[id as usize] as usize;
+                let within = self.shape(d, id).given_within as usize;
                 let handed = args.len().checked_sub(within).filter(|at| *at >= n + handlers.len()).map_or(&[][..], |at| &args[at..]);
                 Ty::new(TyKind::Closure(d, id, intern_tys(&[full, handlers, &held, handed].concat())))
             }
@@ -1199,8 +1202,12 @@ impl<'a> Cx<'a> {
         }
         intern_tys(&ts.iter().map(|t| self.mono_with(*t, args, fill)).collect::<Vec<_>>())
     }
+    pub fn env_of_closure(&self, d: DefId, id: u32) -> &[(Ty, crate::scan::EnvSource)] {
+        self.p.changeable.note_closures(d);
+        &self.scanned(d).closure_env[id as usize]
+    }
     pub fn closure_handlers(&self, d: DefId, id: u32, args: Tys) -> Vec<Ty> {
-        self.p.changeable.note_summary(d);
+        self.p.changeable.note_closures(d);
         let info = self.scanned(d);
         info.closure_env[id as usize].iter().filter_map(|(service, src)| self.handler_in_closure((d, id, args), self.mono(*service, args), src)).collect()
     }
@@ -1216,6 +1223,7 @@ impl<'a> Cx<'a> {
         out
     }
     pub fn outer_allocs_of_closure(&self, d: DefId, id: u32, args: Tys) -> Vec<(Ty, Provider)> {
+        self.p.changeable.note_closures(d);
         let info = self.scanned(d);
         if info.outer_allocs[id as usize].is_empty() {
             return vec![];
@@ -1225,12 +1233,13 @@ impl<'a> Cx<'a> {
             let has_its_own = || info.closure_env[e.0 as usize].iter().any(|s| self.is_alloc(s.0)) || self.closure_services(d, e.0, args).iter().any(|s| s.0 == service);
             if info.provides_for[e.0 as usize] == by { has_its_own() } else { self.outer_allocs_of_closure(d, e.0, args).iter().any(|o| o.1 == by) }
         };
-        let is_taken = |l: &LocalId| self.bodies.body(d).is_some_and(|b| self.owns_in_place(self.mono_in_closure(d, id, b.locals[*l].ty, args)));
+        let taken = &self.shape(d, id).taken_by_outer;
+        let is_taken = |t: &Ty| self.owns_in_place(self.mono_in_closure(d, id, *t, args));
         let record = |o: &crate::scan::OuterAlloc| {
             let record = self.handler_in_closure((d, id, args), service, &o.given.from).filter(|h| self.takes_single_values_back(*h))?;
             self.seen_in_closure((d, id, args), record, &o.given)
         };
-        info.outer_allocs[id as usize].iter().filter(|o| o.takes.iter().any(is_taken) && o.through.is_none_or(|e| is_there(e, o.by))).filter_map(|o| Some((record(o)?, o.by))).collect()
+        info.outer_allocs[id as usize].iter().zip(taken).filter(|(o, taken)| taken.iter().any(is_taken) && o.through.is_none_or(|e| is_there(e, o.by))).filter_map(|(o, _)| Some((record(o)?, o.by))).collect()
     }
     pub fn alloc_out_of_reach(&self, d: DefId, id: u32, args: Tys) -> Option<Ty> {
         let given = self.alloc_of_closure(d, id)?;
@@ -1264,10 +1273,11 @@ impl<'a> Cx<'a> {
         stays_here && given.io.as_ref().zip(io()).and_then(|(src, io)| self.handler_in_closure((d, id, args), io, src)).is_some_and(|io| crate::crossing::keeps_tasks_here(self, io))
     }
     pub(crate) fn alloc_of_closure(&self, d: DefId, id: u32) -> Option<&crate::scan::GivenAlloc> {
+        self.p.changeable.note_closures(d);
         let all = &self.scanned(d).closure_alloc;
         let given = all[id as usize].as_ref()?;
         let takes_out = |c: ClosureId| {
-            all[c.0 as usize].as_ref().is_some_and(|g| g.gets_memory) || self.bodies.body(d).is_some_and(|b| b.closures[c].captures.iter().any(|q| !q.ghost && self.hands_memory_out(b.locals[q.local].ty)))
+            all[c.0 as usize].as_ref().is_some_and(|g| g.gets_memory) || self.shape(d, c.0).captures.iter().any(|q| !q.ghost && self.hands_memory_out(q.declared))
         };
         given.across.iter().all(|c| takes_out(*c)).then_some(given)
     }
@@ -1307,7 +1317,7 @@ impl<'a> Cx<'a> {
         }
         let open = self.open_iterators(d, id, args);
         let counts: Vec<usize> = open.iter().map(|(iterator, generics)| self.needs_of_iterator(*iterator, generics).len()).collect();
-        let handed = self.info(d).given_within[id as usize] as usize;
+        let handed = self.shape(d, id).given_within as usize;
         let Some(mut at) = args.len().checked_sub(handed + counts.iter().sum::<usize>()).filter(|at| *at >= declared) else { return vec![] };
         let own = |(k, n): ((DefId, Tys), usize)| {
             at += n;
@@ -1316,12 +1326,11 @@ impl<'a> Cx<'a> {
         open.into_iter().zip(counts).map(own).collect()
     }
     fn runs_with_handlers(&self, d: DefId, id: u32) -> bool {
-        !self.info(d).closure_env[id as usize].is_empty() || self.alloc_of_closure(d, id).is_some() || !self.info(d).outer_allocs[id as usize].is_empty() || self.bodies.body(d).unwrap().closures[ClosureId(id)].captures.iter().any(|q| q.ty.any(&mut |t| matches!(t.kind(), TyKind::Closure(o, i, _) if o == d && i != id && self.runs_with_handlers(d, i))))
+        !self.env_of_closure(d, id).is_empty() || self.alloc_of_closure(d, id).is_some() || !self.scanned(d).outer_allocs[id as usize].is_empty() || self.shape(d, id).captures.iter().any(|q| q.ty.any(&mut |t| matches!(t.kind(), TyKind::Closure(o, i, _) if o == d && i != id && self.runs_with_handlers(d, i))))
     }
     fn open_iterators(&self, d: DefId, id: u32, args: Tys) -> Vec<(DefId, Tys)> {
-        let body = self.bodies.body(d).unwrap();
-        let c = &body.closures[ClosureId(id)];
-        let mentioned = c.captures.iter().map(|q| q.ty).chain(c.params.iter().map(|p| body.locals[p.local].ty)).chain([c.ret]);
+        let c = self.shape(d, id);
+        let mentioned = c.captures.iter().map(|q| q.ty).chain(c.params.iter().map(|q| q.ty)).chain([c.ret]);
         let found = std::cell::RefCell::new(vec![]);
         for t in mentioned.filter(|t| t.has(flags::OPAQUE | flags::CLOSURE)) {
             self.mono_with(t, args, &|iterator, generics| {

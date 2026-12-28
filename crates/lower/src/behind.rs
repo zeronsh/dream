@@ -1,3 +1,4 @@
+use crate::kept::Old;
 use crate::abi::FnAbi;
 use crate::call::Operand;
 use crate::cx::{Cx, InstKey, Part};
@@ -62,6 +63,9 @@ impl Behind {
     pub fn is_table(&self, g: GlobalId) -> bool {
         self.are_tables.contains(&g)
     }
+    pub fn calls(&self) -> Vec<FuncId> {
+        self.calls.clone()
+    }
     pub fn is_call(&self, f: FuncId) -> bool {
         self.are_calls.contains(&f)
     }
@@ -91,12 +95,12 @@ impl Behind {
     pub fn is_shown(&self, of: Ty) -> bool {
         self.shown_as.iter().any(|s| s.0 == of)
     }
-    pub fn hide_old_code(&mut self, p: &Program, changed: impl Fn(DefId) -> bool) -> Vec<Ty> {
-        let is_old = |t: Ty| crate::kept::is_of_old_code(t, p, &changed);
+    pub fn hide_old_code(&mut self, p: &Program, old: &Old) -> Vec<Ty> {
+        let is_old = |t: Ty| crate::kept::is_of_old_code(t, p, old);
         self.shown_as.extract_if(|(of, to)| is_old(*of) || is_old(*to)).map(|s| s.0).collect()
     }
-    pub fn drop_of_old_code(&mut self, p: &Program, changed: impl Fn(DefId) -> bool) -> Vec<GlobalId> {
-        let old: Vec<GlobalId> = self.tables.iter().filter(|x| is_of_old_code(x, p, &changed)).map(|x| x.at).collect();
+    pub fn drop_of_old_code(&mut self, p: &Program, of_old_code: &Old) -> Vec<GlobalId> {
+        let old: Vec<GlobalId> = self.tables.iter().filter(|x| is_of_old_code(x, p, of_old_code)).map(|x| x.at).collect();
         if !old.is_empty() {
             self.keep(|_| true, |g| !old.contains(&g));
         }
@@ -113,12 +117,12 @@ impl Behind {
         self.remember();
     }
 }
-fn is_of_old_code(x: &Table, p: &Program, changed: &impl Fn(DefId) -> bool) -> bool {
-    let is_old = |t: Ty| crate::kept::is_of_old_code(t, p, changed);
+fn is_of_old_code(x: &Table, p: &Program, old: &Old) -> bool {
+    let is_old = |t: Ty| crate::kept::is_of_old_code(t, p, old);
     x.handed_as.is_some_and(is_old)
         || match x.of {
             Content::Value(t) => is_old(t),
-            Content::Item(d, args) => changed(d) || !p.fns.contains_key(&d) && !p.has_body(d) || args.iter().any(|t| is_old(*t)),
+            Content::Item(d, args) => old.has_changed(d) || !p.fns.contains_key(&d) && !p.has_body(d) || args.iter().any(|t| is_old(*t)),
         }
 }
 

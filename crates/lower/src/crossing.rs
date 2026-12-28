@@ -1,5 +1,5 @@
 use crate::cx::Cx;
-use crate::kept::is_of_old_code;
+use crate::kept::{Old, is_of_old_code};
 use dream_base::{Diag, FxHashSet, Span, Symbol, sym};
 use dream_thir::*;
 
@@ -8,14 +8,29 @@ const CODE: &str = "E0525";
 #[derive(Clone, Copy)]
 struct Place {
     body: DefId,
-    local: LocalId,
-    closure: ExprId,
+    closure: u32,
+    which: Which,
+}
+
+#[derive(Clone, Copy)]
+enum Which {
+    Capture(usize),
+    Param(usize),
+}
+impl Place {
+    fn local(self, b: &Body) -> LocalId {
+        let c = &b.closures[ClosureId(self.closure)];
+        match self.which {
+            Which::Capture(i) => c.captures[i].local,
+            Which::Param(i) => c.params[i].local,
+        }
+    }
 }
 
 struct Walk<'a, 'p> {
     cx: &'a Cx<'p>,
     seen: FxHashSet<Ty>,
-    closure: Option<(DefId, ExprId)>,
+    closure: Option<(DefId, u32)>,
     hidden: Option<&'a [(Ty, Ty)]>,
     asks: bool,
 }
@@ -31,11 +46,11 @@ pub struct Before {
     shown: usize,
 }
 
-pub fn begin_again(cx: &Cx<'_>, changed: impl Fn(DefId) -> bool) -> Before {
+pub fn begin_again(cx: &Cx<'_>, of_old_code: &Old) -> Before {
     let mut behind = cx.t.behind.lock().unwrap();
     let open = std::mem::take(&mut cx.t.crossings.lock().unwrap().open);
-    let (old, open) = open.into_iter().partition::<Vec<_>, _>(|(t, _)| is_of_old_code(*t, cx.p, &changed));
-    let hidden = behind.hide_old_code(cx.p, &changed);
+    let (old, open) = open.into_iter().partition::<Vec<_>, _>(|(t, _)| is_of_old_code(*t, cx.p, of_old_code));
+    let hidden = behind.hide_old_code(cx.p, of_old_code);
     let of_old_code = old.into_iter().map(|o| o.0).chain(hidden).filter(|t| may_still_be(cx.p, *t)).collect();
     Before { open, of_old_code, shown: behind.count_shown() }
 }
@@ -56,7 +71,8 @@ pub fn is_looked_at(cx: &Cx<'_>, before: Before) -> bool {
         let asks = !now.open.is_empty() || !before.open.is_empty();
         let lost = asks && !before.of_old_code.iter().all(is_there);
         let is_more = behind.count_shown() != before.shown || !now.open.is_empty();
-        now.open.extend(before.open);
+        let known: FxHashSet<Ty> = now.open.iter().map(|o| o.0).collect();
+        now.open.extend(before.open.into_iter().filter(|o| !known.contains(&o.0)));
         (is_more, lost)
     };
     if is_more && !lost {
@@ -102,7 +118,7 @@ pub fn may_be_used_by_all(cx: &Cx<'_>, service: Ty, record: Ty) -> bool {
 fn io_of(cx: &Cx<'_>, closure: Ty) -> Option<Ty> {
     let io = cx.p.lang.items.get(&Symbol::intern("Io"));
     let TyKind::Closure(d, id, args) = closure.kind() else { return None };
-    let services = cx.info(d).closure_env[id as usize].iter().map(|e| cx.mono(e.0, args));
+    let services = cx.env_of_closure(d, id).iter().map(|e| cx.mono(e.0, args));
     services.zip(cx.closure_handlers(d, id, args)).find(|(s, _)| matches!(s.kind(), TyKind::Service(d, _) if Some(&d) == io)).map(|(_, r)| r)
 }
 
@@ -121,10 +137,10 @@ fn can_wait(cx: &Cx<'_>, ty: Ty, seen: &mut FxHashSet<Ty>) -> bool {
     match ty.kind() {
         TyKind::Fn(_) | TyKind::Any(_) | TyKind::Opaque(..) => true,
         TyKind::Closure(d, id, args) if d.is_some() => {
-            let Some(body) = cx.bodies.body(d) else { return true };
-            let services: Vec<Ty> = cx.info(d).closure_env[id as usize].iter().map(|e| cx.mono(e.0, args)).collect();
+            let Some(shape) = cx.known_shape(d, id) else { return true };
+            let services: Vec<Ty> = cx.env_of_closure(d, id).iter().map(|e| cx.mono(e.0, args)).collect();
             services.into_iter().zip(cx.closure_handlers(d, id, args)).any(|(s, r)| !only_gives_memory(cx, s, r))
-                || body.closures[ClosureId(id)].captures.iter().any(|q| can_wait(cx, cx.mono_in_closure(d, id, body.locals[q.local].ty, args), seen))
+                || shape.captures.iter().any(|q| can_wait(cx, cx.mono_in_closure(d, id, q.declared, args), seen))
         }
         TyKind::View(x) if x.as_adt().is_some_and(|(d, _)| cx.p.defs[d].sealed) => true,
         TyKind::Ptr(x) | TyKind::View(x) | TyKind::MutRef(x) | TyKind::Slice(x) | TyKind::Array(x, _) => can_wait(cx, x, seen),
@@ -178,17 +194,21 @@ pub fn check_hidden(cx: &Cx<'_>) {
 fn look(cx: &Cx<'_>, ty: Ty, hidden: Option<&[(Ty, Ty)]>, span: Span) -> bool {
     let mut walk = Walk { cx, seen: FxHashSet::default(), closure: None, hidden, asks: false };
     let Some(problem) = walk.problem(ty, ty, None).or_else(|| walk.given(ty)) else { return walk.asks };
-    let at = walk.closure.map(|(d, e)| cx.bodies.body(d).unwrap().exprs[e].span).filter(|s| !s.is_none()).unwrap_or(span);
+    let span_of = |d: DefId, id: u32| {
+        let b = cx.bodies.body(d).unwrap();
+        b.exprs[b.closures[ClosureId(id)].body].span
+    };
+    let at = walk.closure.map(|(d, id)| span_of(d, id)).filter(|s| !s.is_none()).unwrap_or(span);
     let p = cx.p;
     let d = match problem {
         Problem::Value(Stays { what, whole, place, behind }) => {
             let inner = p.ty_str(what);
-            let (name, held) = match place {
-                Some(q) => {
-                    let local = &cx.bodies.body(q.body).unwrap().locals[q.local];
-                    let span = cx.bodies.body(q.body).unwrap().exprs[q.closure].span;
-                    (format!("`{}`", local.name), Some((span, local.span)))
-                }
+            let named = place.map(|q| {
+                let b = cx.bodies.body(q.body).unwrap();
+                (q, &b.locals[q.local(b)])
+            });
+            let (name, held) = match named.filter(|(q, local)| matches!(q.which, Which::Capture(_)) || local.name != Symbol::intern("")) {
+                Some((q, local)) => (format!("`{}`", local.name), Some((span_of(q.body, q.closure), local.span))),
                 None => (format!("a value of type `{}`", p.ty_str(whole)), None),
             };
             let d = Diag::error(CODE, held.map_or(at, |h| h.0), format!("{name} cannot move to another core with this task"));
@@ -270,8 +290,8 @@ impl Walk<'_, '_> {
     fn behind(&mut self, of: Ty, to: Ty, whole: Ty, place: Option<Place>) -> Option<Problem> {
         let found = match of.kind() {
             TyKind::Closure(d, id, args) if matches!(to.kind(), TyKind::Fn(_)) => {
-                let body = self.cx.bodies.body(d)?;
-                body.closures[ClosureId(id)].captures.iter().find_map(|q| self.problem(self.cx.mono_in_closure(d, id, body.locals[q.local].ty, args), whole, place))
+                let shape = self.cx.known_shape(d, id)?;
+                shape.captures.iter().find_map(|q| self.problem(self.cx.mono_in_closure(d, id, q.declared, args), whole, place))
             }
             _ => self.problem(of, whole, place),
         };
@@ -281,19 +301,17 @@ impl Walk<'_, '_> {
         })
     }
     fn closure(&mut self, d: DefId, id: u32, args: Tys) -> Option<Problem> {
-        let body = self.cx.bodies.body(d)?;
-        let c = &body.closures[ClosureId(id)];
+        let shape = self.cx.known_shape(d, id)?;
         let before = self.closure;
         if before.is_none() || !self.cx.p.is_std(d) {
-            self.closure = Some((d, c.body));
+            self.closure = Some((d, id));
         }
-        let found = c.captures.iter().find_map(|q| {
-            let local = &body.locals[q.local];
-            let ty = self.cx.mono_in_closure(d, id, local.ty, args);
-            self.problem(ty, ty, Some(Place { body: d, local: q.local, closure: c.body }))
+        let found = shape.captures.iter().enumerate().find_map(|(i, q)| {
+            let ty = self.cx.mono_in_closure(d, id, q.declared, args);
+            self.problem(ty, ty, Some(Place { body: d, closure: id, which: Which::Capture(i) }))
         });
         let found = found.or_else(|| {
-            let services: Vec<Ty> = self.cx.info(d).closure_env[id as usize].iter().map(|e| self.cx.mono(e.0, args)).collect();
+            let services: Vec<Ty> = self.cx.env_of_closure(d, id).iter().map(|e| self.cx.mono(e.0, args)).collect();
             let records = self.cx.closure_handlers(d, id, args);
             services.into_iter().zip(records).find_map(|(s, r)| self.service(s, r))
         });
@@ -304,14 +322,11 @@ impl Walk<'_, '_> {
     }
     fn given(&mut self, ty: Ty) -> Option<Problem> {
         let TyKind::Closure(d, id, args) = ty.kind() else { return None };
-        let body = self.cx.bodies.body(d)?;
-        let c = &body.closures[ClosureId(id)];
-        self.closure = Some((d, c.body));
-        c.params.iter().find_map(|q| {
-            let local = &body.locals[q.local];
-            let ty = self.cx.mono_in_closure(d, id, local.ty, args);
-            let place = (local.name != Symbol::intern("")).then_some(Place { body: d, local: q.local, closure: c.body });
-            self.problem(ty, ty, place)
+        let shape = self.cx.known_shape(d, id)?;
+        self.closure = Some((d, id));
+        shape.params.iter().enumerate().find_map(|(i, q)| {
+            let ty = self.cx.mono_in_closure(d, id, q.ty, args);
+            self.problem(ty, ty, Some(Place { body: d, closure: id, which: Which::Param(i) }))
         })
     }
     fn service(&mut self, service: Ty, record: Ty) -> Option<Problem> {

@@ -46,6 +46,7 @@ mod ready;
 mod refill;
 mod rest;
 mod scan;
+mod shape;
 mod show;
 mod ssa;
 mod stops;

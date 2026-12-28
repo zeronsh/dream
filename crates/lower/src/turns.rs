@@ -124,7 +124,6 @@ pub struct Turns<'a> {
     inside: Kept<Option<Homes>, (DefId, ExprId)>,
     homes: Kept<Option<Homes>>,
     homes_when_lent: Kept<Option<Homes>>,
-    beside: Kept<Vec<RunsBeside>>,
     names: Kept<Undisturbed>,
     noticed: Kept<Noticed>,
     keeps_by_hand: Cached<DefId, bool>,
@@ -178,7 +177,7 @@ impl<'a> Turns<'a> {
         cached(&self.hands_out, t, || self.regions.shares_grown(t))
     }
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), homes: Mutex::default(), homes_when_lent: Mutex::default(), beside: Mutex::default(), names: Mutex::default(), noticed: Mutex::default(), keeps_by_hand: Mutex::default(), owns: Mutex::default(), gives: Mutex::default(), hands_out: Mutex::default(), freed_by_hand: Mutex::default(), rounds: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), homes: Mutex::default(), homes_when_lent: Mutex::default(), names: Mutex::default(), noticed: Mutex::default(), keeps_by_hand: Mutex::default(), owns: Mutex::default(), gives: Mutex::default(), hands_out: Mutex::default(), freed_by_hand: Mutex::default(), rounds: Mutex::default() }
     }
 }
 
@@ -333,7 +332,7 @@ impl<'a> Cx<'a> {
         cached(&self.turns.owns, t, || self.owned_by(t, &mut vec![]))
     }
     pub fn owned_captures(&self, d: DefId, id: u32, args: Tys) -> Vec<(u32, Ty)> {
-        let captures = &self.bodies.body(d).unwrap().closures[ClosureId(id)].captures;
+        let captures = &self.shape(d, id).captures;
         captures.iter().zip(0..).filter(|(c, _)| c.mode == Mode::Move && !c.ghost).map(|(c, k)| (k, self.capture_type(d, id, c, args))).collect()
     }
     pub fn owns_in_place(&self, t: Ty) -> bool {
@@ -352,7 +351,7 @@ impl<'a> Cx<'a> {
         match t.kind() {
             TyKind::Fn(f) => [f.ret].iter().chain(f.fails).any(|t| self.may_own_memory(*t)),
             TyKind::Closure(d, id, _) if d.is_some() => {
-                let c = &self.bodies.body(d).unwrap().closures[ClosureId(id)];
+                let c = self.shape(d, id);
                 [c.ret].iter().chain(&c.fails).any(|t| self.may_own_memory(*t))
             }
             TyKind::View(x) | TyKind::MutRef(x) | TyKind::Slice(x) | TyKind::Array(x, _) => self.finds_what_gives(x, open),
@@ -503,8 +502,8 @@ impl<'a> Cx<'a> {
     pub fn homes(&self, d: DefId) -> Arc<Option<Homes>> {
         once_for(&self.turns.homes, d, || self.turns.regions.homes(d))
     }
-    pub fn closures_that_run_beside(&self, d: DefId) -> Arc<Vec<RunsBeside>> {
-        once_for(&self.turns.beside, d, || self.turns.regions.closures_that_run_beside(d))
+    pub(crate) fn find_what_runs_beside(&self, d: DefId) -> Vec<RunsBeside> {
+        self.turns.regions.closures_that_run_beside(d)
     }
     pub fn homes_with_a_lent_alloc(&self, d: DefId) -> Arc<Option<Homes>> {
         once_for(&self.turns.homes_when_lent, d, || self.turns.regions.homes_with_a_lent_alloc(d))

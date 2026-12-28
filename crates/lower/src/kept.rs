@@ -6,6 +6,7 @@ use crate::notes::Asking;
 use crate::entry::{self, Compiled};
 use crate::behind::Pairs;
 use crate::crossing;
+use crate::shape::Shapes;
 use crate::{Lowered, Opts, Warnings, in_order, run_all, run_queue, warnings_of};
 use dream_obj::Target;
 use dream_borrow::Answers;
@@ -78,6 +79,7 @@ enum Dependent {
     Machine(Ty),
     Boxed(Ty),
     Ending(Ty),
+    Shapes(DefId),
     Constant(ConstKey),
     Note(Asking),
 }
@@ -96,6 +98,7 @@ fn shared_dependents(shared: &Shared, t: &mut Tables, add: &mut impl FnMut(&[Rea
         shard.lock().unwrap().iter().for_each(|(ty, l)| add(&l.reads, Dependent::Layout(*ty)));
     }
     shared.notes.each(|reads, of| add(reads, Dependent::Note(of)));
+    shared.shapes.iter().flat_map(|s| s.iter()).for_each(|(d, s)| add(&s.reads, Dependent::Shapes(DefId(d as u32))));
     t.machines.get_mut().unwrap().iter().for_each(|(ty, m)| add(&m.reads, Dependent::Machine(*ty)));
     t.boxed.get_mut().unwrap().iter().for_each(|(ty, b)| add(&b.1, Dependent::Boxed(*ty)));
     t.ending.get_mut().unwrap().iter().for_each(|(ty, e)| add(&e.1, Dependent::Ending(*ty)));
@@ -103,7 +106,7 @@ fn shared_dependents(shared: &Shared, t: &mut Tables, add: &mut impl FnMut(&[Rea
     t.consts.get_mut().unwrap().iter().for_each(|(k, c)| add(&c.1, Dependent::Constant(*k)));
 }
 
-fn with_summaries(shared: &mut Arc<Shared>, p: &Program, bodies: &dyn crate::Bodies, lang: &LangIds, target: Target, changed: &[Read], only_bodies: bool) -> Option<Vec<Read>> {
+fn with_summaries(shared: &mut Arc<Shared>, p: &Program, bodies: &dyn crate::Bodies, lang: &LangIds, target: Target, changed: &[Read], only_bodies: bool, dependents: &[(Read, Dependent)]) -> Option<Vec<Read>> {
     let mut all = changed.to_vec();
     let shared = Arc::get_mut(shared)?;
     let is_ours = |r: &Read| matches!(r.what(), What::Body(d) | What::Around(d) if crate::hands::is_ours(p, d));
@@ -135,8 +138,11 @@ fn with_summaries(shared: &mut Arc<Shared>, p: &Program, bodies: &dyn crate::Bod
         let news = par_map(work.len(), 8, |i| crate::scan::scan(p, bodies, &hands, &|| noticed(work[i].1), &|asked| dream_borrow::Borrow::with(p, bodies).texts_that_end_with(work[i].1, asked), lang, target, false, work[i].1));
         for ((r, d), new) in work.into_iter().zip(news) {
             let Some(old) = summaries.get(d.0 as usize).filter(|old| **old != new) else { continue };
-            if !old.looks_like(&new) {
+            if old.face != new.face {
                 all.push(Read::summary(d));
+            }
+            if !old.has_closures_like(&new) {
+                all.push(Read::closures(d));
             }
             if asking.contains(r) {
                 all.push(*r);
@@ -144,7 +150,47 @@ fn with_summaries(shared: &mut Arc<Shared>, p: &Program, bodies: &dyn crate::Bod
             summaries.replace(d.0 as usize, new);
         }
     }
+    let by_others = on(dependents, &all).filter_map(|d| if let Dependent::Shapes(d) = d { Some(d) } else { None });
+    let mut again: Vec<DefId> = by_others.chain(all.iter().filter_map(|r| if let What::Body(d) = r.what() { Some(d) } else { None })).collect();
+    again.sort_unstable();
+    again.dedup();
+    for (shapes, summaries) in shared.shapes.iter_mut().zip([&shared.infos, &shared.infos_while_compiling]) {
+        for d in &again {
+            let Some(old) = shapes.get(d.0 as usize) else { continue };
+            let info = summaries.get(d.0 as usize)?;
+            let new = Shapes::of(bodies, *d, || info);
+            if !old.look_like(&new) {
+                all.push(Read::closures(*d));
+            }
+            shapes.replace(d.0 as usize, new);
+        }
+    }
     Some(all)
+}
+
+#[derive(Default)]
+pub(crate) struct Old {
+    changed: FxHashSet<DefId>,
+    reshaped: FxHashSet<DefId>,
+}
+
+impl Old {
+    pub fn of(shared: &Shared, reads: &[Read], headers: &[DefId]) -> Old {
+        let differs: FxHashSet<DefId> = reads.iter().filter_map(|r| match r.what() {
+            What::Summary(d) if r.is_of_closures() => Some(d),
+            What::Around(d) => Some(d),
+            _ => None,
+        }).chain(headers.iter().copied()).collect();
+        let changed: FxHashSet<DefId> = reads.iter().filter_map(|r| if let What::Body(d) | What::Around(d) = r.what() { Some(d) } else { None }).chain(headers.iter().copied()).collect();
+        let is_reshaped = |d: &DefId| differs.contains(d) || shared.shapes[0].get(d.0 as usize).is_none();
+        Old { reshaped: changed.iter().copied().filter(is_reshaped).collect(), changed }
+    }
+    pub fn has_changed(&self, d: DefId) -> bool {
+        self.changed.contains(&d)
+    }
+    pub fn is_reshaped(&self, d: DefId) -> bool {
+        self.reshaped.contains(&d)
+    }
 }
 
 fn on<'k>(dependents: &'k [(Read, Dependent)], changed: &'k [Read]) -> impl Iterator<Item = Dependent> + 'k {
@@ -162,7 +208,7 @@ fn with_news(cx: &Cx, dependents: &[(Read, Dependent)], mut changed: Vec<Read>) 
 
 fn forget(cx: &Cx, d: Dependent) {
     match d {
-        Dependent::Unit(_) | Dependent::Interface(_) | Dependent::Note(_) => {}
+        Dependent::Unit(_) | Dependent::Interface(_) | Dependent::Note(_) | Dependent::Shapes(_) => {}
         Dependent::Layout(ty) => _ = cx.shared.layout_shard(ty).lock().unwrap().remove(&ty),
         Dependent::Machine(ty) => _ = cx.t.machines.lock().unwrap().remove(&ty),
         Dependent::Boxed(ty) => _ = cx.t.boxed.lock().unwrap().remove(&ty),
@@ -174,10 +220,10 @@ fn forget(cx: &Cx, d: Dependent) {
     }
 }
 
-pub(crate) fn is_of_old_code(t: Ty, p: &Program, changed: &impl Fn(DefId) -> bool) -> bool {
+pub(crate) fn is_of_old_code(t: Ty, p: &Program, old: &Old) -> bool {
     t.any(&mut |t| match t.kind() {
-        TyKind::Closure(d, ..) => d.is_some() && (changed(d) || !p.has_body(d)),
-        TyKind::Opaque(d, _) => changed(d) || !p.has_body(d),
+        TyKind::Closure(d, ..) => d.is_some() && (old.is_reshaped(d) || !p.has_body(d)),
+        TyKind::Opaque(d, _) => old.has_changed(d) || !p.has_body(d),
         TyKind::Adt(d, args) => p.adts.get(&d).is_none_or(|a| a.generics.params.len() != args.len()),
         _ => false,
     })
@@ -310,14 +356,15 @@ impl Checked {
         Arc::get_mut(&mut self.shared)?.take_in(p, noticed, sources, opts, only_bodies);
         let lean = Lean::new(p, p, &opts);
         let lang = self.lang.again(p);
-        let changed = with_summaries(&mut self.shared, p, &lean, &lang, target, reads, only_bodies)?;
+        let mut changed = with_summaries(&mut self.shared, p, &lean, &lang, target, reads, only_bodies, &self.dependents)?;
+        changed.extend(headers.iter().map(|d| Read::closures(*d)));
         let cx = Cx::with(p, &lean, sources, opts, lang, Roles::of(p), self.shared, self.t);
         let changed = with_news(&cx, &self.dependents, changed);
         let old = cx.inst_count();
-        let changed_defs: FxHashSet<DefId> = headers.iter().chain(bodies).copied().collect();
-        let is_changed = |d: DefId| changed_defs.contains(&d);
-        let before = crossing::begin_again(&cx, is_changed);
-        let lost = cx.t.behind.lock().unwrap().drop_of_old_code(p, is_changed);
+        let bodies_read: Vec<Read> = bodies.iter().map(|d| Read::body(*d)).collect();
+        let of_old_code = Old::of(&cx.shared, &[&changed[..], &bodies_read].concat(), headers);
+        let before = crossing::begin_again(&cx, &of_old_code);
+        let lost = cx.t.behind.lock().unwrap().drop_of_old_code(p, &of_old_code);
         let (mut again, mut gone) = (BitSet::new(old), BitSet::new(old));
         cx.t.instances_of(headers).iter().for_each(|f| _ = gone.insert(f.0 as usize));
         let mut constants = vec![];
@@ -346,9 +393,11 @@ impl Checked {
             let key = cx.inst_of(FuncId(*i as u32)).key;
             let is_inside = matches!(key.part, Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. } | Part::Next | Part::State);
             let is_deleted = key.def.is_some() && (is_inside || matches!(key.part, Part::Fn | Part::Lent | Part::Chained)) && !p.fns.contains_key(&key.def) && !p.has_body(key.def);
-            is_deleted || is_inside && changed_defs.contains(&key.def) || key.args.iter().any(|t| is_of_old_code(*t, p, &|d| changed_defs.contains(&d)))
+            let is_other = if matches!(key.part, Part::Next | Part::State) { of_old_code.has_changed(key.def) } else { is_inside && of_old_code.is_reshaped(key.def) };
+            is_deleted || is_other || key.args.iter().any(|t| is_of_old_code(*t, p, &of_old_code))
         };
-        again.iter().filter(names_old).for_each(|i| _ = gone.insert(i));
+        let calls = cx.t.behind.lock().unwrap().calls();
+        again.iter().chain(calls.iter().map(|f| f.0 as usize)).filter(names_old).for_each(|i| _ = gone.insert(i));
         for i in gone.iter() {
             let key = cx.inst_of(FuncId(i as u32)).key;
             cx.t.insts[Tables::shard(&key)].lock().unwrap().remove(&key);
@@ -517,8 +566,8 @@ impl Kept {
         let headers = &[headers, &lawful].concat();
         let lean = Lean::new(p, bodies, &opts);
         let lang = self.lang.again(p);
-        let mut changed = with_summaries(&mut self.shared, p, &lean, &lang, opts.target, changed, only_bodies)?;
-        changed.extend(lawful.iter().map(|d| Read::summary(*d)));
+        let mut changed = with_summaries(&mut self.shared, p, &lean, &lang, opts.target, changed, only_bodies, &self.dependents)?;
+        changed.extend(lawful.iter().map(|d| Read::summary(*d)).chain(headers.iter().map(|d| Read::closures(*d))));
         let t = std::mem::take(&mut self.t);
         let old = module.decls.len();
         t.globals.lock().unwrap().list = std::mem::take(&mut module.globals.raw);
@@ -527,9 +576,8 @@ impl Kept {
             return None;
         }
         let changed = with_news(&cx, &self.dependents, changed);
-        let changed_bodies: FxHashSet<DefId> = changed.iter().filter_map(|r| if let What::Body(d) = r.what() { Some(d) } else { None }).collect();
-        let before = crossing::begin_again(&cx, |d| changed_bodies.contains(&d));
-        let lost = cx.t.behind.get_mut().unwrap().drop_of_old_code(p, |_| false);
+        let before = crossing::begin_again(&cx, &Old::of(&cx.shared, &changed, headers));
+        let lost = cx.t.behind.get_mut().unwrap().drop_of_old_code(p, &Old::default());
         cx.omits.is_on = true;
         cx.omits.reached = self.reached.clone();
         let mut reached: FxHashSet<DefId> = FxHashSet::default();
