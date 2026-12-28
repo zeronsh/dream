@@ -196,10 +196,21 @@ pub fn run(name: &str, text: &str) -> (String, String) {
     (describe(&p, &sm, &diags, &assumptions), rendered(&diags))
 }
 
+fn asked_for() -> Option<String> {
+    std::env::var("DREAM_TEST").ok().filter(|all| !all.is_empty())
+}
+
+fn programs_below(dir: &str) -> Vec<PathBuf> {
+    let wanted = asked_for();
+    let is_wanted = |p: &Path| wanted.as_ref().is_none_or(|all| all.split(',').any(|part| p.to_str().unwrap().replace('\\', "/").contains(part)));
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root().join(dir)).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream") && is_wanted(p)).collect();
+    files.sort();
+    files
+}
+
 fn compare(dir: &str, expectation: &str) {
     let only = std::env::var("PROVE_ONLY").unwrap_or_default();
-    let mut files: Vec<PathBuf> = std::fs::read_dir(root().join(dir)).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream") && p.to_str().unwrap().contains(&only)).collect();
-    files.sort();
+    let files: Vec<PathBuf> = programs_below(dir).into_iter().filter(|p| p.to_str().unwrap().contains(&only)).collect();
     let results = dream_base::par::par_map(files.len(), 1, |i| {
         let f = &files[i];
         let (got, full) = run(f.to_str().unwrap(), &std::fs::read_to_string(f).unwrap());
@@ -232,11 +243,12 @@ fn work_of(file: &Path) -> u64 {
 fn proofs_take_no_more_work() {
     let recorded = root().join("tests/prove/solver.work");
     let known: std::collections::BTreeMap<String, u64> = std::fs::read_to_string(&recorded).unwrap_or_default().lines().map(|l| l.split_once(' ').unwrap()).map(|(name, work)| (name.into(), work.parse().unwrap())).collect();
-    let mut files: Vec<PathBuf> = std::fs::read_dir(root().join("tests/prove")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
-    files.sort();
+    let files = programs_below("tests/prove");
     let now: Vec<(String, u64)> = dream_base::par::par_map(files.len(), 1, |i| (files[i].file_stem().unwrap().to_str().unwrap().into(), work_of(&files[i])));
     if std::env::var_os("ACCEPT_WORK").is_some() {
-        std::fs::write(&recorded, now.iter().map(|(name, work)| format!("{name} {work}\n")).collect::<String>()).unwrap();
+        let kept = known.into_iter().filter(|_| asked_for().is_some());
+        let all: std::collections::BTreeMap<String, u64> = kept.chain(now).collect();
+        std::fs::write(&recorded, all.iter().map(|(name, work)| format!("{name} {work}\n")).collect::<String>()).unwrap();
         return;
     }
     let grown: Vec<String> = now.iter().filter_map(|(name, work)| match known.get(name) {
@@ -244,6 +256,9 @@ fn proofs_take_no_more_work() {
         before => Some(format!("{name}: {work} instead of {before:?}")),
     }).collect();
     assert!(grown.is_empty(), "the solver works more than what is recorded in tests/prove/solver.work, or a program is new there (ACCEPT_WORK=1 writes it):\n{}", grown.join("\n"));
+    if asked_for().is_some() {
+        return;
+    }
     let total = |all: &mut dyn Iterator<Item = u64>| all.sum::<u64>();
     let (before, after) = (total(&mut known.values().copied()), total(&mut now.iter().map(|n| n.1)));
     assert!(after <= before + before / 20, "all programs of tests/prove together: {after} instead of {before}");

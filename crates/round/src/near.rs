@@ -51,6 +51,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["what_std_asks_of_linux_has_a_side_for_macos", "nothing_of_std_lends_a_text_to_a_thread", "every_word_of_the_block_of_a_thread_has_one_use", "what_std_rests_on_is_recorded"], of: Below(&["std/"]), work: 17.0 },
     Check { program: "dream.system", tests: &["every_word_of_a_thread_has_one_name"], of: Below(&["std/", "packages/"]), work: 1.0 },
     Check { program: "prove.lib", tests: &["testing::program::std_is_proven_up_to_its_ledger"], of: Below(&["std/", "crates/prove/"]), work: 10.0 },
+    Check { program: "prove.lib", tests: &["testing::program::programs", "testing::program::proofs_take_no_more_work"], of: Programs(&["tests/prove/"]), work: 0.0 },
     Check { program: "dream.debugging", tests: &["reports_and_traces_are_as_written"], of: Below(&["std/", "tests/debug/", "crates/borrow/", "crates/lower/"]), work: 55.0 },
     Check { program: "dream.programs", tests: &["programs_to_debug"], of: Below(&["std/", "crates/borrow/", "crates/lower/"]), work: 32.0 },
     Check { program: "dream.packages", tests: &["programs_mean_the_same_when_their_code_is_in_a_package"], of: Below(&["std/", "packages/", "crates/borrow/", "crates/lower/"]), work: 20.0 },
@@ -209,6 +210,14 @@ mod tests {
             assert!(found.contains(&name), "{found:?}");
         }
         assert!(!found.contains(&"programs_do_not_grow"));
+    }
+
+    #[test]
+    fn a_new_program_to_prove_is_missed_in_the_records_of_work() {
+        let reach = after(&["tests/prove/a_place_held_between_two.dream"]);
+        let of_proofs: Vec<_> = chosen(&reach).into_iter().filter(|c| c.0.program == "prove.lib").collect();
+        assert!(of_proofs.iter().any(|c| c.0.tests.contains(&"testing::program::proofs_take_no_more_work") && c.1.contains("tests/prove/a_place_held_between_two.dream")));
+        assert!(to_build(&reach).concat().iter().any(|b| b == "dream-prove"));
     }
 
     #[test]
