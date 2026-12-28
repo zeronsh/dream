@@ -249,6 +249,9 @@ impl State {
             })
             .collect()
     }
+    pub fn is_of_the_same_home(&self, d: &Delta, cell: u32) -> bool {
+        d.changes.iter().filter(|c| c.cell == cell).all(|c| c.now.val.home == self.cells[cell as usize].val.home)
+    }
     pub fn over_in(&self, d: &Delta, is_root: impl Fn(u32) -> bool, sets: &Sets) -> Vec<u32> {
         d.changes.iter().filter(|c| sets.get(c.now.done).iter().any(|d| is_root(*d))).map(|c| c.cell).collect()
     }

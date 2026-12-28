@@ -2166,7 +2166,9 @@ impl<'a> Checker<'a> {
             if (!owned || once) && self.homes.is_some() {
                 let missing = r.returns.as_ref().map_or(vec![], |d| self.s.state.newly_gone(d, r.born, &self.s.sets));
                 let over = r.returns.as_ref().map_or(vec![], |d| self.s.state.over_in(d, |p| self.s.tokens.paths[p as usize].is_root(), &self.s.sets));
-                self.note_used_up(c, &missing, &over, &written);
+                let is_changed = |l: u32| closure.captures.iter().any(|q| q.local.0 == l && q.mode != Mode::Read && !q.ghost);
+                let elsewhere: Vec<u32> = written.iter().copied().filter(|l| !is_changed(*l) || !r.returns.as_ref().is_some_and(|d| self.s.state.is_of_the_same_home(d, *l))).collect();
+                self.note_used_up(c, &missing, &over, &elsewhere);
                 if owned && (passed.is_none() || closure.kind == FnKind::Once) && r.returns.is_some() {
                     self.note_never_taken(c, &missing, &written);
                 }
@@ -2186,6 +2188,9 @@ impl<'a> Checker<'a> {
         }
         self.provides.truncate(provides);
         let runs = passed.map_or(is_called_here, |(callee, i)| self.always_runs(callee, i));
+        if !owned && let Some(homes) = self.homes.as_mut() {
+            homes.note_whether_it_runs(c, runs);
+        }
         if !owned && !runs && self.homes.is_some() && passed.is_some_and(|p| !self.starts_task(p.0)) {
             let taken: Vec<LocalId> = closure.captures.iter().filter(|q| (q.mode == Mode::Move || q.mode == Mode::Read && self.homes.as_ref().unwrap().may_leave_without(c).any(|u| u.0 == q.local)) && !self.is_copy(self.b.locals[q.local].ty)).map(|q| q.local).collect();
             taken.into_iter().for_each(|l| self.homes.as_mut().unwrap().give_up(closure.body, l));

@@ -184,6 +184,7 @@ pub struct Homes {
     caught: FxHashMap<u32, (Ty, bool)>,
     tried: FxHashMap<u32, bool>,
     given_up: Vec<(ExprId, LocalId)>,
+    run_or_not: FxHashMap<u32, bool>,
     absent: Vec<(ClosureId, LocalId)>,
     later: BitSet,
     refilled: BitSet,
@@ -285,6 +286,12 @@ impl Homes {
     }
     pub fn is_used_up_by_a_task(&self, c: ClosureId, l: LocalId) -> bool {
         self.until_over.contains(&(c, l, true))
+    }
+    pub fn surely_runs(&self, c: ClosureId) -> bool {
+        self.run_or_not.get(&c.0) == Some(&true)
+    }
+    pub(crate) fn note_whether_it_runs(&mut self, c: ClosureId, runs: bool) {
+        *self.run_or_not.entry(c.0).or_insert(true) &= runs;
     }
     pub fn given_up(&self) -> impl Iterator<Item = &(ExprId, LocalId)> {
         self.given_up.iter()

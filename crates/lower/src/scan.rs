@@ -881,7 +881,8 @@ impl Scan<'_> {
             }
             allocs.push((i + 1, handler));
         }
-        let taken: Vec<LocalId> = b.closures[c].captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost).map(|q| q.local).collect();
+        let takes_parts = b.closures[c].kind == FnKind::Once;
+        let taken: Vec<LocalId> = b.closures[c].captures.iter().filter(|q| (q.mode == Mode::Move || q.mode == Mode::Mut && takes_parts) && !q.ghost).map(|q| q.local).collect();
         for pair in allocs.windows(2) {
             let ((count, handler), (_, Some(next))) = (pair[0], pair[1]) else { continue };
             let takes: Vec<LocalId> = taken.iter().copied().filter(|l| handler.is_none_or(|h| h < *l) && *l < next).collect();

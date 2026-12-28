@@ -1,0 +1,311 @@
+use std.alloc.Heap
+
+struct Two { a: String, l: Vec<u8> }
+struct Deep { a: Two, b: Two }
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    [1u8; n + 20]
+}
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: "a text of {n} letters", l: list(n) }
+}
+
+fn deep(n: usize) -> Deep
+    needs Alloc
+{
+    Deep { a: two(n), b: two(n + 1) }
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { v.len }
+
+@noinline
+fn eats_two(move v: Two) -> usize { v.l.len + v.a.len }
+
+@noinline
+fn eats_deep(move v: Deep) -> usize { v.a.l.len + v.b.a.len }
+
+@noinline
+fn runs(f: once fn() -> usize) -> usize { f() }
+
+fn here(f: once fn() -> usize) -> usize { f() }
+
+@noinline
+fn may(f: once fn() -> usize, k: usize) -> usize { if k > 2 { f() } else { 1 } }
+
+test "changed, refilled beside" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = Deep { a: two(k), b: two(k + 1) }
+        expect runs(|| {
+            let n = eats(move x.b.l)
+            x.b.l = list(k)
+            n + if k == 4 { eats_two(move x.a) } else { eats(move x.a.l) }
+        }) > 0
+        expect x.b.l.len > 1
+    }
+}
+
+test "changed, refilled the same" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = Deep { a: two(k), b: two(k + 1) }
+        expect runs(|| {
+            if k % 2 == 0 {
+                _ = eats_two(move x.a)
+                x.a = two(k)
+            }
+            if k == 4 { eats_two(move x.a) } else if k == 3 { eats(move x.a.l) } else { 4 }
+        }) > 0
+        expect x.b.l.len > 1
+    }
+}
+
+test "changed, whole and parts" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = Deep { a: two(k), b: two(k + 1) }
+        expect runs(|| {
+            x.b.a.push_str("d")
+            if k == 1 {
+                let d = move x
+                d.a.l.len
+            } else if k == 2 {
+                eats_two(move x.a)
+            } else if k == 3 {
+                eats(move x.a.l) + eats(move x.b.l)
+            } else {
+                4
+            }
+        }) > 0
+    }
+}
+
+test "changed, both parts of a part" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = Deep { a: two(k), b: two(k + 1) }
+        expect runs(|| {
+            x.b.a.push_str("d")
+            if k == 1 {
+                eats_two(move x.a)
+            } else if k == 2 {
+                let t = move x.a.a
+                t.len
+            } else if k == 3 {
+                eats(move x.a.l)
+            } else {
+                4
+            }
+        }) > 0
+        x.a = two(k)
+        expect x.b.a.len + x.a.l.len > 1
+    }
+}
+
+test "one way of a part" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = Deep { a: two(k), b: two(k + 1) }
+        expect runs(|| {
+            x.b.a.push_str("d")
+            eats(move x.a.l)
+        }) > 0
+    }
+}
+
+test "the outer one only" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = Deep { a: two(k), b: two(k + 1) }
+        expect runs(|| {
+            x.b.a.push_str("d")
+            if k == 4 { eats_two(move x.a) } else { 3 }
+        }) > 0
+    }
+}
+
+test "two ways" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = Deep { a: two(k), b: two(k + 1) }
+        expect runs(|| {
+            x.b.a.push_str("d")
+            if k == 4 { eats_two(move x.a) } else { eats(move x.a.l) }
+        }) > 0
+    }
+}
+
+test "two ways, here" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = Deep { a: two(k), b: two(k + 1) }
+        expect here(|| {
+            x.b.a.push_str("d")
+            if k == 4 { eats_two(move x.a) } else { eats(move x.a.l) }
+        }) > 0
+    }
+}
+
+test "an outer heap" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = two(k)
+        {
+            provide Alloc = Heap {}
+            expect may(
+                || {
+                    x.a.truncate(5)
+                    let n = list(k).len
+                    if k > 4 { eats(move x.l) } else { n }
+                },
+                k
+            ) > 0
+        }
+        expect x.a.len > 1
+    }
+}
+
+test "refilled in the closure" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = two(k)
+        expect may(
+            || {
+                x.a.push_str("{k}")
+                var n = eats(move x.l)
+                x.l = list(k + 1)
+                if k == 5 { n += eats_two(move x) }
+                n
+            },
+            k
+        ) > 0
+    }
+}
+
+test "refilled on one way" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = two(k)
+        expect may(
+            || {
+                x.a.push_str("{k}")
+                let n = eats(move x.l)
+                if k != 4 { x.l = list(k + 1) }
+                n
+            },
+            k
+        ) > 0
+    }
+}
+
+test "whole or a part" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = two(k)
+        expect runs(|| {
+            x.a.push_str("d")
+            if k == 1 { eats_two(move x) } else if k == 2 { eats(move x.l) } else { 4 }
+        }) > 0
+    }
+}
+
+test "whole or not" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = two(k)
+        expect runs(|| {
+            x.a.push_str("d")
+            if k == 1 { eats_two(move x) } else { 4 }
+        }) > 0
+    }
+}
+
+test "refilled beside what is taken in parts" {
+    provide Alloc = Heap {}
+    for k in 0..9usize {
+        var x = deep(k)
+        expect may(
+            || {
+                var n = 1
+                if k % 2 == 0 {
+                    n += eats(move x.b.l)
+                    x.b.l = list(k)
+                }
+                if k == 3 {
+                    n += eats_two(move x.a)
+                } else if k == 4 {
+                    n += eats(move x.a.l)
+                } else if k > 6 {
+                    n += eats_deep(move x)
+                }
+                n
+            },
+            k
+        ) > 0
+    }
+}
+
+test "refilled, and only a part of a part" {
+    provide Alloc = Heap {}
+    for k in 0..9usize {
+        var x = deep(k)
+        expect may(
+            || {
+                var n = 1
+                if k % 2 == 0 {
+                    n += eats(move x.b.l)
+                    x.b.l = list(k)
+                }
+                if k == 3 { n += eats_two(move x.a) } else if k == 4 { n += eats(move x.a.l) }
+                n
+            },
+            k
+        ) > 0
+        expect x.b.l.len > 10
+    }
+}
+
+test "all refilled" {
+    provide Alloc = Heap {}
+    for k in 0..9usize {
+        var x = deep(k)
+        expect may(
+            || {
+                var n = 1
+                if k % 2 == 0 {
+                    n += eats_deep(move x)
+                    x = deep(k)
+                }
+                if k == 3 { n += eats_two(move x.a) } else if k == 4 { n += eats_deep(move x) }
+                n
+            },
+            k
+        ) > 0
+    }
+}
+
+test "a part is refilled, then another taken whole or in parts" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = deep(k)
+        expect runs(|| {
+            _ = eats_two(move x.a)
+            x.a = two(k)
+            if k % 3 == 0 {
+                eats_two(move x.b)
+            } else if k % 3 == 1 {
+                eats_two(move x.a)
+            } else {
+                eats(move x.b.l)
+            }
+        }) > 0
+        x = deep(k)
+        expect x.b.l.len > 1
+    }
+}

@@ -1,0 +1,184 @@
+use std.alloc.Heap
+
+struct Two { a: String, l: Vec<u8> }
+struct Deep { a: Two, b: Two }
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    [1u8; n + 20]
+}
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: "a text of {n} letters", l: list(n) }
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { v.len }
+
+@noinline
+fn eats_two(move v: Two) -> usize { v.l.len + v.a.len }
+
+@noinline
+fn runs(f: once fn() -> usize) -> usize { f() }
+
+@noinline
+fn may(f: once fn() -> usize, k: usize) -> usize { if k > 3 { f() } else { k + 1 } }
+
+fn may_here(f: once fn() -> usize, k: usize) -> usize { if k > 3 { f() } else { k + 1 } }
+
+fn hands_on(f: once fn() -> usize, k: usize) -> usize { may(|| f(), k) }
+
+enum Bad { No }
+
+@noinline
+fn may_fail(f: once fn() -> usize, k: usize) -> usize
+    fails Bad
+{
+    if k == 1 { fail Bad.No }
+    let n = f()
+    if k == 5 { fail Bad.No }
+    n
+}
+
+test "it always runs" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = two(k)
+        expect runs(|| {
+            x.a.push_str("d")
+            eats(move x.l)
+        }) > 1
+        expect x.a.len > 1
+    }
+}
+
+test "it may not run" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = two(k)
+        expect may(
+            || {
+                x.a.push_str(" and more of it, so that it needs another block")
+                eats(move x.l)
+            },
+            k
+        ) > 0
+        expect x.a.len > 1
+    }
+}
+
+test "it may not run and is put in place or handed on" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var (x, y) = (two(k), two(k))
+        expect may_here(
+            || {
+                x.a.push_str("d")
+                eats(move x.l)
+            },
+            k
+        ) > 0
+        expect hands_on(
+            || {
+                y.a = "another {k}"
+                eats(move y.l)
+            },
+            k
+        ) > 0
+    }
+}
+
+test "it runs and takes the part on one way" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var (x, y) = (two(k), two(k))
+        expect may_here(
+            || {
+                x.a.push_str("d")
+                if k == 4 { eats(move x.l) } else { 3 }
+            },
+            k
+        ) > 0
+        expect y.a.len > 1
+        y.a.push_str("d")
+    }
+}
+
+test "what lies in a part" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var x = Deep { a: two(k), b: two(k + 1) }
+        expect may(
+            || {
+                x.b.a.push_str("d")
+                if k == 4 { eats_two(move x.a) } else { eats(move x.a.l) }
+            },
+            k
+        ) > 0
+        expect x.b.a.len > 1
+    }
+}
+
+test "all of what it changes" {
+    provide Alloc = Heap {}
+    for k in 0..6usize {
+        var (x, l) = (two(k), list(k))
+        expect may(
+            || {
+                x.a.push_str("d")
+                l.push(3)
+                eats_two(move x) + eats(move l)
+            },
+            k
+        ) > 0
+    }
+}
+
+test "the function leaves before the call, or the call fails" {
+    provide Alloc = Heap {}
+    fn early(k: usize) -> usize
+        needs Alloc
+    {
+        var x = two(k)
+        may(
+            || {
+                x.a.push_str("d")
+                eats(move x.l)
+            },
+            {
+                if k == 2 { return 7 }
+                k
+            }
+        )
+    }
+    for k in 0..6usize {
+        expect early(k) > 0
+        var x = two(k)
+        let n = may_fail(
+            || {
+                x.a.push_str("d")
+                eats(move x.l)
+            },
+            k
+        ) catch { _ => 9 }
+        expect n > 0 && x.a.len > 1
+    }
+}
+
+test "it is filled again afterwards" {
+    provide Alloc = Heap {}
+    var x = two(3)
+    for k in 0..8usize {
+        expect may(
+            || {
+                x.a.push_str("d")
+                eats(move x.l)
+            },
+            k
+        ) > 0
+        x.l = list(k)
+    }
+}

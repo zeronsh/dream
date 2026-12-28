@@ -32,6 +32,8 @@ fn runs(f: once fn() -> usize) -> usize { f() }
 fn runs_apart(f: once fn() -> usize) -> usize { f() }
 fn gives<T>(f: once fn() -> T) -> T { f() }
 fn may(f: once fn() -> usize, n: usize) -> usize { if n % 4 < 2 { f() } else { 1 } }
+@noinline
+fn stays<T>(x: T) -> usize { _ = x; 1 }
 struct Runner { n: usize }
 impl Runner { fn run(self, f: once fn() -> usize) -> usize { f() + self.n } }
 fn stay_apart() needs Alloc { var one = list(8); var two = list(8); var three = text(3); one[0] = 77; two[0] = 5; three.push_str("x"); if one[0] != 77 || two[0] != 5 || three.len != 20 { panic("one block for two") } }
@@ -43,12 +45,19 @@ VALUES = {
     'option': ('Some(two(n))', ['if move x is Some(v) { eats_two(move v) } else { 1 }', 'if move x is Some(v) { eats(move v.l) } else { 1 }', 'if x is Some(v) { v.a.len } else { 1 }', '5']),
     'list': ('list(n)', ['eats(move x)', '{ let y = move x; sum(y) }', 'sum(x)', '6']),
 }
+CHANGES = {
+    'two': ['x.a.push_str("c")', 'x.l.push(3)', 'x.a = text(n)', 'x.l = list(n + 1)', '_ = eats(move x.l); x.l = list(n)', '_ = eats_two(move x); x = two(n)', 'if n % 2 == 0 { _ = eats_text(move x.a); x.a = text(n) }'],
+    'deep': ['x.a.a.push_str("c")', 'x.b.l.push(3)', 'x.b = two(n)', '_ = eats(move x.b.l); x.b.l = list(n)', '_ = eats_two(move x.a); x.a = two(n)', 'if n % 3 == 0 { _ = eats(move x.a.l); x.a.l = list(n) }', 'if n > 2 { _ = eats_deep(move x); x = deep(n) }'],
+    'pair': ['x.0.push(2)', 'x.1 = text(n)', '_ = eats(move x.0); x.0 = list(n)', 'if n % 2 == 1 { _ = eats_two(move x.2); x.2 = two(n) }'],
+    'option': ['x = Some(two(n))', 'if move x is Some(v) { _ = eats_two(move v) }; x = Some(two(n + 1))'],
+    'list': ['x.push(4)', 'x = list(n + 1)', '_ = eats(move x); x = list(n)'],
+}
 IO = ('spawn', 'scope', 'within')
 
 
 class Maker:
-    def __init__(self, r, uses):
-        self.r, self.uses, self.n = r, uses, 0
+    def __init__(self, r, uses, changes):
+        self.r, self.uses, self.changes, self.n = r, uses, changes, 0
 
     def name(self, of):
         self.n += 1
@@ -58,9 +67,13 @@ class Maker:
         return self.r.choice(['n % 2 == 0', 'n % 3 == 1', 'n > 3'])
 
     def how(self):
-        return self.r.choice(['||', 'move ||'])
+        return '||' if self.changes else self.r.choice(['||', 'move ||'])
 
     def body(self, depth):
+        body = self.ways(depth)
+        return f'{{ {self.r.choice(self.changes)}; {body} }}' if self.changes and self.r.random() < .4 else body
+
+    def ways(self, depth):
         r = self.r
         if depth == 0 or r.random() < .15:
             return r.choice(self.uses)
@@ -112,14 +125,17 @@ def make(seed, apart):
     made, uses = VALUES[kind]
     uses = r.sample(uses, r.randint(2, min(4, len(uses))))
     of = {'option': ': Option<Two>'}.get(kind, '')
-    made = f'{r.choice(["let", "let", "var"])} x{of} = {made}'
-    site, how = r.choice([s for s in SITES if apart or s not in IO and s != 'thread']), r.choice(['||', 'move ||', 'move ||'])
+    changes = CHANGES[kind] if r.random() < .5 else []
+    value, made = made, f'{"var" if changes else r.choice(["let", "let", "var"])} x{of} = {made}'
+    site, how = r.choice([s for s in SITES if apart or s not in IO and s != 'thread']), '||' if changes else r.choice(['||', 'move ||', 'move ||'])
     text, times = SITES[site]
-    body = layers(r, Maker(r, uses).body(r.choice([1, 1, 2, 2, 3])), ['runs', 'runs_apart', 'gives'])
+    body = layers(r, Maker(r, uses, changes).body(r.choice([1, 1, 2, 2, 3])), ['runs', 'runs_apart', 'gives'])
     io = site in IO
     text = text.replace('HOW', how).replace('B', '{ ' + body + ' }')
     text = text.replace('MAKE', made) if 'MAKE' in text else made + '; ' + text if site != 'plain' else text
-    return f'{kind}, {site}, {how}', made, body, text, times, io
+    if changes and site != 'plain' and 'loop' not in site and r.random() < .4:
+        text += f'; x = {value}; if stays(x) == 0 {{ panic("nothing in it") }}'
+    return f'{kind}, {site}, {how}' + ', changes' * bool(changes), made, body, text, times, io
 
 
 def shape(k, one):

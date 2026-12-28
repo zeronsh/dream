@@ -46,7 +46,7 @@ impl Search<'_> {
                     if let ExprKind::Closure(c) = b.exprs[a.value].kind
                         && a.mode == Mode::Read
                         && b.closures[c].kind == FnKind::Once
-                        && b.closures[c].captures.iter().any(|q| q.mode == Mode::Move && !q.ghost && (self.is_owned)(q.ty))
+                        && b.closures[c].captures.iter().any(|q| q.mode != Mode::Read && !q.ghost && (self.is_owned)(q.ty))
                         && (self.may_leave_unrun)(callee, i)
                     {
                         self.found.push((c, around));
