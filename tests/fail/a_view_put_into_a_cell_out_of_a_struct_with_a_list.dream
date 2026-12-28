@@ -1,0 +1,38 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct L<T> { l: [T] }
+struct B<T> { l: [T], x: T }
+struct P<T> { l: [T], r: Ref<T> }
+struct A<T> { l: [[T; 2]; 1] }
+struct K<T> { l: [T], v: view T }
+struct N<T> { n: L<T>, x: T? }
+struct V { a: [u8; 4], s: [u8] }
+trait Same { fn same(self) -> Self from self }
+impl Same for V { fn same(self) -> V { V { a: self.a, s: self.a[..] } } }
+
+fn inner<T: Copy>(c: Ref<T> from h, h: L<T>) { c.set(h.l[0]) }
+fn beside<T: Copy>(c: Ref<T> from h, h: B<T>) { c.set(h.x) }
+fn cell<T: Copy>(c: Ref<T> from h, h: P<T>) { c.set(h.r.get()) }
+fn array<T: Copy>(c: Ref<T> from h, h: A<T>) { c.set(h.l[0][1]) }
+fn lent<T: Copy>(c: Ref<T> from h, h: K<T>) { c.set(h.v) }
+fn nested<T: Copy>(c: Ref<T> from h, h: N<T>) { if h.x is Some(x) { c.set(x) } }
+fn pair<T: Copy>(c: Ref<T> from h, h: ([T], T)) { c.set(h.1) }
+fn shows<T: Copy + Same>(c: Ref<T> from h, h: L<T>) { c.set(h.l[0].same()) }
+fn list<T: Copy>(c: Ref<[T]> from h, h: L<T>) { c.set(h.l) }
+fn text() -> String needs Alloc { "abc".to_string() }
+
+fn t1(c: Ref<str>) needs Alloc { let x = text(); inner(c, L { l: [x[..]] }) }
+fn t2(c: Ref<str>) needs Alloc { let x = text(); beside(c, B { l: ["a"], x: x[..] }) }
+fn t3(c: Ref<str>) needs Alloc { let x = text(); beside(c, B { l: [x[..]], x: "a" }) }
+fn t4(c: Ref<str>) needs Alloc { let x = text(); cell(c, P { l: ["a"], r: Ref.new(x[..]) }) }
+fn t5(c: Ref<str>) needs Alloc { let x = text(); array(c, A { l: [["a", x[..]]] }) }
+fn t6(c: Ref<str>) needs Alloc { let x = text(); lent(c, K { l: ["a"], v: x[..] }) }
+fn t7(c: Ref<str>) needs Alloc { let x = text(); nested(c, N { n: L { l: ["a"] }, x: Some(x[..]) }) }
+fn t8(c: Ref<str>) needs Alloc { let x = text(); pair(c, (["a"], x[..])) }
+fn t9(c: Ref<V>) { shows(c, L { l: [V { a: [1; 4], s: [] }] }) }
+fn t10(c: Ref<[u8]>) { list(c, L { l: [1, 2] }) }
+fn t11(c: Ref<[u8]>) { let v = [1u8; 4]; inner(c, L { l: [v[..]] }) }
+fn t12(c: Ref<Ref<str>>) needs Alloc { provide Alloc = Arena(1.kib); inner(c, L { l: [Ref.new("a")] }) }
+fn t13(c: Ref<str>) needs Alloc { provide Alloc = Arena(1.kib); inner(c, L { l: [text().leak()] }) }
+fn main() {}

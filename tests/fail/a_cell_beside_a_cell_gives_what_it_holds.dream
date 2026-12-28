@@ -1,0 +1,24 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct W { r: Ref<str> }
+trait Gives<T> { fn give(self) -> T from self }
+impl Gives<Ref<str>> for Ref<str> { fn give(self) -> Ref<str> { self } }
+
+fn over<T: Copy>(c: Ref<T> from b, b: Ref<T>) { c.set(b.get()) }
+fn whole<T: Copy>(c: Ref<Ref<T>> from b, b: Ref<T>) { c.set(b) }
+fn gives<T: Copy, G: Gives<T>>(c: Ref<T> from b, b: G) { c.set(b.give()) }
+fn by<T: Copy>(c: Ref<T> from (b, f), b: Ref<T>, f: fn(Ref<T>) -> T) { c.set(f(b)) }
+fn text() -> String needs Alloc { "abc".to_string() }
+
+fn t1(c: Ref<str>) needs Alloc { let x = text(); over(c, Ref.new(x[..])) }
+fn t2(c: Ref<str>) needs Alloc { provide Alloc = Arena(1.kib); over(c, Ref.new(text().leak())) }
+fn t3(c: Ref<Ref<str>>) needs Alloc { provide Alloc = Arena(1.kib); over(c, Ref.new(Ref.new("a"))) }
+fn t4(c: Ref<Ref<str>>) needs Alloc { provide Alloc = Arena(1.kib); whole(c, Ref.new("a")) }
+fn t5(c: Ref<Ref<str>>) needs Alloc { provide Alloc = Arena(1.kib); gives(c, Ref.new("a")) }
+fn t7(c: Ref<W>) needs Alloc { provide Alloc = Arena(1.kib); over(c, Ref.new(W { r: Ref.new("a") })) }
+fn t8(c: Ref<[u8]>) needs Alloc { let v = [1u8; 4]; over(c, Ref.new(v[..])) }
+fn t9<T: Copy>(c: Ref<T>, b: T) needs Alloc { provide Alloc = Arena(1.kib); over(c, Ref.new(b)) }
+fn t10(c: Ref<str>, b: str) needs Alloc { over(c, Ref.new(b)) }
+fn t11(c: Ref<str>) needs Alloc { provide Alloc = Arena(1.kib); by(c, Ref.new("a"), |r| r.get()) }
+fn main() {}

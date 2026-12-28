@@ -1,0 +1,93 @@
+error[E0520]: this puts a view into `x` in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_beside_a_cell_gives_what_it_holds.dream:14:50
+   |
+14 | fn t1(c: Ref<str>) needs Alloc { let x = text(); over(c, Ref.new(x[..])) }
+   |                                                  ^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `x` as a parameter
+
+error[E0520]: this puts what `c` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_beside_a_cell_gives_what_it_holds.dream:15:64
+   |
+15 | fn t2(c: Ref<str>) needs Alloc { provide Alloc = Arena(1.kib); over(c, Ref.new(text().leak())) }
+   |                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<str>>`, and both may not live equally long
+  --> tests/fail/a_cell_beside_a_cell_gives_what_it_holds.dream:16:69
+   |
+16 | fn t3(c: Ref<Ref<str>>) needs Alloc { provide Alloc = Arena(1.kib); over(c, Ref.new(Ref.new("a"))) }
+   |                                                       ------------  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                                       |
+   |                                                       freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<str>>`, and both may not live equally long
+  --> tests/fail/a_cell_beside_a_cell_gives_what_it_holds.dream:17:69
+   |
+17 | fn t4(c: Ref<Ref<str>>) needs Alloc { provide Alloc = Arena(1.kib); whole(c, Ref.new("a")) }
+   |                                                       ------------  ^^^^^^^^^^^^^^^^^^^^^^
+   |                                                       |
+   |                                                       freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<Ref<str>>`, and both may not live equally long
+  --> tests/fail/a_cell_beside_a_cell_gives_what_it_holds.dream:18:69
+   |
+18 | fn t5(c: Ref<Ref<str>>) needs Alloc { provide Alloc = Arena(1.kib); gives(c, Ref.new("a")) }
+   |                                                       ------------  ^^^^^^^^^^^^^^^^^^^^^^
+   |                                                       |
+   |                                                       freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts memory of a `provide` block in a cell behind a `Ref<W>`, and both may not live equally long
+  --> tests/fail/a_cell_beside_a_cell_gives_what_it_holds.dream:19:62
+   |
+19 | fn t7(c: Ref<W>) needs Alloc { provide Alloc = Arena(1.kib); over(c, Ref.new(W { r: Ref.new("a") })) }
+   |                                                ------------  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                                |
+   |                                                freed when this block ends
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = make both under the same `Alloc`: what goes into the cell before the block, or the cell inside of it
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<[u8]>`, and both may not live equally long
+  --> tests/fail/a_cell_beside_a_cell_gives_what_it_holds.dream:20:53
+   |
+20 | fn t8(c: Ref<[u8]>) needs Alloc { let v = [1u8; 4]; over(c, Ref.new(v[..])) }
+   |                                                     ^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0505]: this stores a view from `b` in `c`, which the caller keeps
+  --> tests/fail/a_cell_beside_a_cell_gives_what_it_holds.dream:21:77
+   |
+21 | fn t9<T: Copy>(c: Ref<T>, b: T) needs Alloc { provide Alloc = Arena(1.kib); over(c, Ref.new(b)) }
+   |       -------                                                               ^^^^^^^^^^^^^^^^^^^
+   |       |
+   |       add `+ Owned` here
+   = the signature has to say it: `from b` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = 1 more error here with the same cause
+   = try: fn t9<T: Copy + Owned>(c: Ref<T>, b: T) needs Alloc { provide Alloc = Arena(1.kib); over(c, Ref.new(b)) }
+
+error[E0505]: this stores a view from `b` in `c`, which the caller keeps
+  --> tests/fail/a_cell_beside_a_cell_gives_what_it_holds.dream:22:43
+   |
+22 | fn t10(c: Ref<str>, b: str) needs Alloc { over(c, Ref.new(b)) }
+   |                                           ^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from b` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn t10(c: Ref<str> from (b, Alloc), b: str) needs Alloc { over(c, Ref.new(b)) }
+
+error[E0520]: this puts what `c` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_cell_beside_a_cell_gives_what_it_holds.dream:23:65
+   |
+23 | fn t11(c: Ref<str>) needs Alloc { provide Alloc = Arena(1.kib); by(c, Ref.new("a"), |r| r.get()) }
+   |                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = take what goes into the cell as a view of its own, such as `text: str`, and write `from text` after the type of the parameter that leads to the cell
+
+10 errors; `dream explain E0520` tells more

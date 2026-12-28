@@ -1,0 +1,33 @@
+use std.refs.Ref
+
+struct L<T> { l: [T] }
+struct N<T> { n: L<T>, of: usize }
+struct Two<T> { a: [T], b: [T] }
+enum E<T> { All([T]), None }
+
+fn over<T: Copy>(c: Ref<T> from b, b: Ref<T>) { c.set(b.get()) }
+fn first<T: Copy>(c: Ref<T> from l, l: [T]) { if l.len > 0 { c.set(l[0]) } }
+fn inner<T: Copy>(c: Ref<T> from h, h: L<T>) { first(c, h.l) }
+fn nested<T: Copy>(c: Ref<T> from h, h: N<T>) { c.set(h.n.l[h.of]) }
+fn second<T: Copy>(c: Ref<T> from t, t: Two<T>) { first(c, t.b) }
+fn cased<T: Copy>(c: Ref<T> from e, e: E<T>) { if e is All(l) { first(c, l) } }
+fn paired<T: Copy>(c: Ref<T> from p, p: ([T], usize)) { c.set(p.0[p.1]) }
+
+fn a3(c: Ref<u32>, b: u32) needs Alloc { over(c, Ref.new(b)) }
+fn b(c: Ref<str> from b, b: str) { inner(c, L { l: [b] }) }
+fn d(c: Ref<str> from b, b: str) { nested(c, N { n: L { l: ["x", b] }, of: 1 }) }
+fn e(c: Ref<str> from b, b: str) { second(c, Two { a: ["x"], b: [b, "y"] }) }
+fn f(c: Ref<str> from b, b: str) { cased(c, E.All([b])) }
+fn g(c: Ref<str> from b, b: str) { paired(c, (["x", b], 1)) }
+
+fn main() needs Out, Alloc {
+    let t = "text {1u32}"
+    let c = Ref.new("x")
+    b(c, t[2..]); Out.println(c.get())
+    d(c, t[3..]); Out.println(c.get())
+    e(c, t[..5]); Out.println(c.get())
+    f(c, t[4..]); Out.println(c.get())
+    g(c, t[..]); Out.println(c.get())
+    let n = Ref.new(1u32)
+    a3(n, 7); Out.println("{n.get()}")
+}

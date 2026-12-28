@@ -10,6 +10,8 @@ trait Gives<T> { fn give(self) -> T from self }
 struct V { a: [u8; 4], s: [u8] }
 struct S<T> { c: Ref<T> }
 struct H<T> { x: T }
+struct L<T> { l: [T] }
+struct B<T> { l: [T], x: T }
 impl Mark for V {}
 impl Mark for str {}
 impl Mark for Ref<str> {}
@@ -22,9 +24,9 @@ impl Gives<Ref<str>> for Ref<str> { fn give(self) -> Ref<str> from self { self }
 fn pass<T: Copy>(x: T) -> T from x { x }
 fn passed<T: Copy>(c: Ref<T>) -> Ref<T> from c { c }
 '''
-FORMS = {'one': 'T', 'list': '[T]', 'view': 'view T', 'array': '[T; 2]', 'cell': 'Ref<T>', 'holder': 'H<T>'}
-READ = {'one': ['b'], 'list': ['b[0]', 'b[b.len - 1]'], 'view': ['b'], 'array': ['b[1]', 'b[0]'], 'cell': ['b.get()'], 'holder': ['b.x']}
-MAKE = {'one': '{0}', 'list': '[{0}, {0}]', 'view': '{0}', 'array': '[{0}, {0}]', 'cell': 'Ref.new({0})', 'holder': 'H {{ x: {0} }}'}
+FORMS = {'one': 'T', 'list': '[T]', 'view': 'view T', 'array': '[T; 2]', 'cell': 'Ref<T>', 'holder': 'H<T>', 'keeper': 'L<T>', 'nested': 'H<L<T>>', 'pair': '([T], usize)', 'both': 'B<T>'}
+READ = {'one': ['b'], 'list': ['b[0]', 'b[b.len - 1]'], 'view': ['b'], 'array': ['b[1]', 'b[0]'], 'cell': ['b.get()'], 'holder': ['b.x'], 'keeper': ['b.l[0]'], 'nested': ['b.x.l[1]'], 'pair': ['b.0[b.1]'], 'both': ['b.x', 'b.l[0]']}
+MAKE = {'one': '{0}', 'list': '[{0}, {0}]', 'view': '{0}', 'array': '[{0}, {0}]', 'cell': 'Ref.new({0})', 'holder': 'H {{ x: {0} }}', 'keeper': 'L {{ l: [{0}, {0}] }}', 'nested': 'H {{ x: L {{ l: [{0}, {0}] }} }}', 'pair': '([{0}, {0}], 1)', 'both': 'B {{ l: [{0}, {0}], x: {0} }}'}
 TYPES = {
     'str': ('str', '""', 'own[..]', 'let {0} = "a text of {{9u32}}".to_string()', '{0}'),
     'V': ('V', 'V { a: [0; 4], s: [] }', 'V { a: [7; 4], s: own.bytes() }', 'let {0} = "a text of {{9u32}}".to_string()', '{0}.s.len'),
@@ -62,7 +64,7 @@ def program(seed):
         else:
             arg = MAKE[forms[k - 1]].format(read)
             if r.random() < 0.3:
-                lines.append(f'let y = {arg}')
+                lines.append(f'let y{": ([T], usize)" if forms[k - 1] == "pair" else ""} = {arg}')
                 arg = 'y'
             lines.append(f'f{k - 1}({cell}, {arg})')
         link = ' from b' if r.random() < 0.85 else ''

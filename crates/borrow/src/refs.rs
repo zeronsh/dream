@@ -412,39 +412,49 @@ impl<'a> Checker<'a> {
 
 impl Checker<'_> {
     pub fn without_the_places(&self, callee: Callee, sig: Option<&FnSig>, at: usize, told: [Sources; 3]) -> [Sources; 3] {
-        if told == [0; 3] || !self.only_gets_copies(callee, sig, at) {
-            return told;
-        }
-        let behind = sig.into_iter().flat_map(|s| s.params.iter().take(MAX_PARAMS).enumerate());
-        let behind = behind.filter(|(_, q)| matches!(q.ty.kind(), TyKind::Slice(x) if matches!(x.kind(), TyKind::Param(..)))).fold(0, |all, (i, _)| all | source(i, TOP));
+        let Some((sig, open)) = sig.filter(|_| told != [0; 3]).and_then(|s| Some((s, self.only_gets_copies(callee, s, at)?))) else { return told };
+        let given = sig.params.iter().take(MAX_PARAMS).enumerate();
+        let behind = given.filter(|(_, q)| self.keeps_behind_lists(q.ty, open, 4)).fold(0, |all, (i, _)| all | source(i, TOP));
         told.map(|s| s & !PLACES & !behind)
     }
-    fn only_gets_copies(&self, callee: Callee, sig: Option<&FnSig>, at: usize) -> bool {
-        let (Callee::Fn { def, .. }, Some(sig)) = (callee, sig) else { return false };
-        let bare = |mut t: Ty| {
-            while let TyKind::View(x) = t.kind() {
-                t = x;
-            }
-            t
-        };
-        let held = |t: Ty| match bare(t).kind() {
+    fn held_in_a_ref(&self, mut t: Ty) -> Option<Ty> {
+        while let TyKind::View(x) = t.kind() {
+            t = x;
+        }
+        match t.kind() {
             TyKind::Adt(d, &[held]) if Some(d) == self.p.lang.get("Ref") => Some(held),
             _ => None,
-        };
-        let Some(open) = sig.params.get(at).and_then(|q| held(q.ty)) else { return false };
-        let TyKind::Param(own, _) = open.kind() else { return false };
+        }
+    }
+    fn keeps_behind_lists(&self, t: Ty, open: Ty, deep: u32) -> bool {
+        let Some(deep) = deep.checked_sub(1) else { return false };
+        match t.kind() {
+            TyKind::Slice(_) => true,
+            TyKind::Tuple(all) => all.iter().all(|x| self.keeps_behind_lists(*x, open, deep)),
+            TyKind::Adt(d, args) if self.held_in_a_ref(t).is_none() && Some(d) != self.p.lang.get("Vec") => {
+                self.p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).all(|f| self.keeps_behind_lists(f.ty.subst(args), open, deep)))
+            }
+            _ => !t.any(&mut |x| x == open),
+        }
+    }
+    fn only_gets_copies(&self, callee: Callee, sig: &FnSig, at: usize) -> Option<Ty> {
+        let Callee::Fn { def, .. } = callee else { return None };
+        let held = |t: Ty| self.held_in_a_ref(t);
+        let open = sig.params.get(at).and_then(|q| held(q.ty))?;
+        let TyKind::Param(own, _) = open.kind() else { return None };
         if self.p.is_trusted(def) || sig.generator.is_some() || sig.generics.params.get(own as usize).map(|q| q.kind) != Some(GenericKind::Type) {
-            return false;
+            return None;
         }
         let names_it = |t: Ty| t.any(&mut |t| t == open);
-        let is_plain = |t: Ty| !names_it(t) || held(bare(t)) == Some(open) || self.only_keeps(t, open, 4);
+        let is_plain = |t: Ty| !names_it(t) || held(t) == Some(open) || self.only_keeps(t, open, 4);
         let only_marks = |b: &Bound| {
             b.ty == open && dream_sema::resolve::with_supers(self.p, b.ty, b.trait_).into_iter().all(|t| self.p.traits.get(&t.def).is_some_and(|of| of.methods.is_empty() && of.assoc.is_empty()))
         };
         let callbacks = sig.generics.params.iter().filter_map(|q| if let GenericKind::Implicit(t) = q.kind { Some(t) } else { None });
-        sig.params.iter().all(|q| is_plain(q.ty))
+        let only = sig.params.iter().all(|q| is_plain(q.ty))
             && !callbacks.chain(sig.fails.iter().chain(&sig.needs).copied()).any(names_it)
-            && sig.generics.bounds.iter().filter(|b| names_it(b.ty) || b.trait_.args.iter().any(|t| names_it(*t))).all(only_marks)
+            && sig.generics.bounds.iter().filter(|b| names_it(b.ty) || b.trait_.args.iter().any(|t| names_it(*t))).all(only_marks);
+        only.then_some(open)
     }
     fn only_keeps(&self, t: Ty, open: Ty, deep: u32) -> bool {
         if t == open || !t.any(&mut |x| x == open) {
