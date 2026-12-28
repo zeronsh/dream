@@ -271,7 +271,7 @@ mod tests {
     fn packages_of_the_compiler_hold_the_digest_of_their_files() {
         for o in OFFICIAL {
             let mut listing = Listing::default();
-            o.files.iter().for_each(|(path, text)| listing.add(path, text));
+            o.content().iter().for_each(|(path, text)| listing.add(path, text));
             assert_eq!(listing.digest(), o.digest, "{}", o.name);
         }
     }

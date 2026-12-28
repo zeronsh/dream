@@ -23,6 +23,7 @@ mod tight;
 pub mod par;
 pub mod progress;
 pub mod sha256;
+pub mod squeezed;
 pub mod slots;
 pub mod source;
 pub mod strong;

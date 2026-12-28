@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 #[path = "../base/src/sha256.rs"]
 mod sha256;
 use sha256::{Digest, sha256};
+#[path = "../base/src/squeezed.rs"]
+#[allow(dead_code)]
+mod squeezed;
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     println!("cargo::rerun-if-changed={}", dir.display());
@@ -61,7 +64,7 @@ fn digest(files: &BTreeMap<String, PathBuf>) -> Digest {
     sha256(listing.as_bytes())
 }
 
-fn official(packages: &Path) -> String {
+fn official(packages: &Path, out: &Path) -> String {
     println!("cargo::rerun-if-changed={}", packages.display());
     let mut folders: Vec<PathBuf> = std::fs::read_dir(packages).unwrap().map(|e| e.unwrap().path()).filter(|p| p.join("dream.toml").is_file()).collect();
     folders.sort();
@@ -86,10 +89,15 @@ fn official(packages: &Path) -> String {
         uses.retain(|n| *n != of("name"));
         let files: BTreeMap<String, PathBuf> = files.into_iter().map(|f| (f.strip_prefix(&folder).unwrap().to_str().unwrap().replace('\\', "/"), f)).collect();
         writeln!(table, "Official {{ name: {:?}, version: {:?}, moved: &{moved:?}, brings: &{brings:?}, uses: &{uses:?}, digest: {:?}, files: &[", of("name"), of("version"), digest(&files)).unwrap();
+        let mut all = vec![];
         for (relative, file) in files {
-            writeln!(table, "({relative:?}, include_bytes!({file:?})),").unwrap();
+            let text = std::fs::read(file).unwrap();
+            write!(table, "({relative:?}, {}), ", text.len()).unwrap();
+            all.extend(text);
         }
-        table += "] },\n";
+        let squeezed = out.join(of("name")).with_added_extension("squeezed");
+        std::fs::write(&squeezed, squeezed::squeeze(&all)).unwrap();
+        writeln!(table, "], squeezed: include_bytes!({squeezed:?}) }},").unwrap();
     }
     table + "];\n"
 }
@@ -115,6 +123,7 @@ fn version(root: &Path, out: &Path) -> String {
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=../base/src/sha256.rs");
+    println!("cargo::rerun-if-changed=../base/src/squeezed.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux" || os == "freebsd") {
         println!("cargo::rustc-link-arg-bins=-no-pie");
     }
@@ -147,5 +156,5 @@ fn main() {
     let directory = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     println!("cargo::rustc-env=VERSION_OF_DREAM={}", version(&root, &directory));
     std::fs::write(directory.join("std_modules.rs"), table).unwrap();
-    std::fs::write(directory.join("official.rs"), official(&root.join("packages"))).unwrap();
+    std::fs::write(directory.join("official.rs"), official(&root.join("packages"), &directory)).unwrap();
 }

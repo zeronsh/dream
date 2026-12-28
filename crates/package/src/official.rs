@@ -1,5 +1,6 @@
 use crate::Version;
 use dream_base::sha256::Digest;
+use dream_base::squeezed::loosen;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -10,7 +11,8 @@ pub struct Official {
     pub brings: &'static [(&'static str, &'static str)],
     pub uses: &'static [&'static str],
     pub digest: Digest,
-    pub files: &'static [(&'static str, &'static [u8])],
+    pub files: &'static [(&'static str, usize)],
+    pub squeezed: &'static [u8],
 }
 
 impl Official {
@@ -30,7 +32,10 @@ impl Official {
         if let Some(folder) = self.stand_in() {
             return all_below(&folder);
         }
-        self.files.iter().map(|(path, text)| (path.to_string(), text.to_vec())).collect()
+        let texts = loosen(self.squeezed, self.files.iter().map(|f| f.1).sum());
+        let mut rest = &texts[..];
+        let mut text = |len| rest.split_off(..len).expect("the texts of all files lie behind each other").to_vec();
+        self.files.iter().map(|(path, len)| (path.to_string(), text(*len))).collect()
     }
 }
 
