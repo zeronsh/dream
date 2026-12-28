@@ -56,12 +56,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         !self.cx.opts.leaks && self.frames[self.fr].info.lasting.contains(l.0 as usize) && !(self.is_below_another_alloc() && self.homes_here().as_ref().as_ref().is_some_and(|h| h.whose(l).is_some()))
     }
     fn env_of(&self, l: LocalId) -> Option<u32> {
-        let env = self.frames[self.fr].env;
-        if !self.is_below_another_alloc() {
-            return Some(env);
-        }
         let homes = self.homes_here();
-        homes.as_ref().as_ref().and_then(|h| h.whose(l)).filter(|w| *w != Whose::Each).map_or(Some(env), |whose| self.env_with(whose))
+        match homes.as_ref().as_ref().and_then(|h| h.whose(l)) {
+            None => Some(self.frames[self.fr].env),
+            Some(Whose::Each) => self.is_below_another_alloc().then_some(self.frames[self.fr].env),
+            Some(whose) => self.env_with(whose),
+        }
     }
     pub fn env_with(&self, whose: Whose) -> Option<u32> {
         match whose {
