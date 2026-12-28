@@ -1330,6 +1330,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             {
                 return true;
             }
+            if let ExprKind::Closure(c) = b.exprs[x].kind
+                && outside.stays_until_over(c).any(|l| inside.is_captured_from_elsewhere(c, l) && !outside.is_captured_from_elsewhere(c, l) && cx.owns_in_place(self.mono(b.locals[l].ty)))
+            {
+                return true;
+            }
             let written = replaced(b, x);
             if outside.is_ours(x) && !inside.is_ours(x) && cx.owns(self.type_of(written)) != Owns::Nothing {
                 return true;

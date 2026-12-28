@@ -1,0 +1,182 @@
+use std.alloc.Heap
+use std.task.{Task, TaskIo}
+
+fn look(s: str) -> usize {
+    for b in s.bytes() { if b < b' ' || b > b'z' { panic("given back too early") } }
+    s.len
+}
+
+@noinline
+fn text(k: usize) -> String
+    needs Alloc
+{
+    "a text for a task {k}"
+}
+
+@noinline
+fn task_x_outside_named(k: usize) -> usize
+    needs Alloc, Io
+{
+    let x = text(k)
+    let t = loop {
+        let a = Io.spawn(move || look(x))
+        break a
+    }
+    let other = text(k + 100)
+    Io.wait(move t) + look(other)
+}
+
+@noinline
+fn task_cont(k: usize) -> usize
+    needs Alloc, Io
+{
+    let x = text(k)
+    let t = loop {
+        if k > 1000 { continue }
+        break Io.spawn(move || look(x))
+    }
+    let other = text(k + 100)
+    Io.wait(move t) + look(other)
+}
+
+@noinline
+fn task_waited_in_it(k: usize) -> usize
+    needs Alloc, Io
+{
+    let x = text(k)
+    let r = loop {
+        let t = Io.spawn(move || look(x))
+        break Io.wait(move t)
+    }
+    if r == 0 { return 1 }
+    let t = Io.spawn(move || k)
+    let other = text(k + 100)
+    Io.wait(move t) + look(other)
+}
+
+@noinline
+fn task_named_closure(k: usize) -> usize
+    needs Alloc, Io
+{
+    let x = text(k)
+    let g = move || look(x)
+    let t = loop { break Io.spawn(g) }
+    let other = text(k + 100)
+    Io.wait(move t) + look(other)
+}
+
+@noinline
+fn task_named_waited(k: usize) -> usize
+    needs Alloc, Io
+{
+    let x = text(k)
+    let g = move || look(x)
+    let r = loop {
+        let t = Io.spawn(g)
+        break Io.wait(move t)
+    }
+    if r == 0 { return 1 }
+    let t = Io.spawn(move || k)
+    let other = text(k + 100)
+    Io.wait(move t) + look(other)
+}
+
+@noinline
+fn task_taken_again(k: usize) -> usize
+    needs Alloc, Io
+{
+    var x = text(k)
+    var r = 0usize
+    for i in 0..3usize {
+        let y = move x
+        let t = Io.spawn(move || look(y))
+        r += Io.wait(move t)
+        x = text(i)
+    }
+    if r == 0 { return 1 }
+    let t = Io.spawn(move || k)
+    let other = text(k + 100)
+    Io.wait(move t) + look(other)
+}
+
+@noinline
+fn task_var_spawned(k: usize) -> usize
+    needs Alloc, Io
+{
+    var x = text(k)
+    var r = 0usize
+    for i in 0..3usize {
+        let t = Io.spawn(move || look(x))
+        r += Io.wait(move t)
+        x = text(i)
+    }
+    if r == 0 { return 1 }
+    let t = Io.spawn(move || k)
+    let other = text(k + 100)
+    Io.wait(move t) + look(other)
+}
+
+@noinline
+fn task_used_up(k: usize) -> usize
+    needs Alloc, Io
+{
+    let x = text(k)
+    let t = loop {
+        break Io.spawn(move || {
+            let y = move x
+            y.len
+        })
+    }
+    let other = text(k + 100)
+    Io.wait(move t) + look(other)
+}
+
+@noinline
+fn task_x_within(k: usize) -> usize
+    needs Alloc, Io
+{
+    let t = loop {
+        let y = text(k)
+        break Io.spawn(move || look(y))
+    }
+    let other = text(k + 100)
+    Io.wait(move t) + look(other)
+}
+
+@noinline
+fn task_list(k: usize) -> usize
+    needs Alloc, Io
+{
+    let x = text(k)
+    let l = loop { break x }
+    let t = Io.spawn(move || look(l))
+    let other = text(k + 100)
+    Io.wait(move t) + look(other)
+}
+
+@noinline
+fn task_match(k: usize) -> usize
+    needs Alloc, Io
+{
+    let x = text(k)
+    let t = match k { 1 => Io.spawn(move || k), _ => Io.spawn(move || look(x)) }
+    let other = text(k + 100)
+    Io.wait(move t) + look(other)
+}
+
+test "what a task keeps is given back when it is over, also when it leaves a loop" {
+    for k in 0..5usize {
+        provide Alloc = Heap {}
+        expect task_x_outside_named(k) > 0
+        expect task_cont(k) > 0
+        expect task_waited_in_it(k) > 0
+        expect task_named_closure(k) > 0
+        expect task_named_waited(k) > 0
+        expect task_taken_again(k) > 0
+        expect task_var_spawned(k) > 0
+        expect task_used_up(k) > 0
+        expect task_x_within(k) > 0
+        expect task_list(k) > 0
+        expect task_match(k) > 0
+    }
+}
