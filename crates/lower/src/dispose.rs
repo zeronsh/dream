@@ -771,7 +771,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn open_rest(&mut self, l: LocalId) {
         let lay = self.list_of_a_rest(l);
         let (is_left, at, none) = (self.flag(false), self.temp(lay).kept(), self.b.size(0));
-        let (before, named) = (self.b.new_var(self.b.pointer(), none), self.b.new_var(self.b.pointer(), none));
+        let (before, named) = (self.b.new_var(self.b.word(), none), self.b.new_var(self.b.word(), none));
         let env = self.frames[self.fr].env;
         let rests = &mut self.frames[self.fr].rests;
         rests.retain(|r| r.local != l);
