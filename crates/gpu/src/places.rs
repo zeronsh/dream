@@ -1,6 +1,6 @@
 use dream_ir::cfg::reverse_postorder;
-use dream_ir::{CastOp, Def, Function, GlobalId, Inst, Slot, Value};
-use dream_base::IndexVec;
+use dream_ir::{Block, CastOp, Def, Function, GlobalId, Inst, Slot, Value};
+use dream_base::{FxHashMap, IndexVec};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub enum Root {
@@ -102,5 +102,44 @@ impl Places {
             });
         }
         changed
+    }
+}
+
+fn is_of_an_address(op: Inst) -> bool {
+    matches!(op, Inst::Addr { .. } | Inst::Cast(CastOp::Zext, ..))
+}
+
+fn told_again(f: &mut Function, here: Block, p: Value, home: &[Block], told: &mut FxHashMap<Value, Value>) -> Value {
+    let Def::Inst(i, 0) = f.values[p].def else { return p };
+    if home[i.0 as usize] == here || !is_of_an_address(f.insts[i].op) {
+        return p;
+    }
+    if let Some(&own) = told.get(&p) {
+        return own;
+    }
+    let mut of = vec![];
+    f.operands(&f.insts[i].op, |v| of.push(v));
+    let now: Vec<(Value, Value)> = of.into_iter().map(|v| (v, told_again(f, here, v, home, told))).collect();
+    let copy = f.make_inst(f.insts[i].op, &[f.ty(p)], f.spans[i]);
+    f.map_operands(copy, |v| now.iter().find(|x| x.0 == v).map_or(v, |x| x.1));
+    f.blocks[here].insts.push(copy);
+    told.insert(p, f.insts[copy].first);
+    f.insts[copy].first
+}
+
+pub fn tell_addresses_where_they_are_used(f: &mut Function) {
+    let mut home = vec![Block::NONE; f.insts.len()];
+    for b in f.blocks.ids() {
+        f.blocks[b].insts.iter().for_each(|i| home[i.0 as usize] = b);
+    }
+    for b in f.blocks.ids().collect::<Vec<_>>() {
+        let mut told = FxHashMap::default();
+        for i in std::mem::take(&mut f.blocks[b].insts) {
+            let mut places = vec![];
+            f.operands(&f.insts[i].op, |v| places.extend(f.ty(v).is_ptr().then_some(v)));
+            let now: Vec<(Value, Value)> = places.into_iter().map(|v| (v, told_again(f, b, v, &home, &mut told))).collect();
+            f.map_operands(i, |v| now.iter().find(|x| x.0 == v).map_or(v, |x| x.1));
+            f.blocks[b].insts.push(i);
+        }
     }
 }

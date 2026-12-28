@@ -600,8 +600,11 @@ impl Ready {
             fused::leave_out_nothing(&mut f);
             fused::add_products_to_what_is_there(&mut f);
         }
-        if matches!(to, Target::Direct { .. }) && canon::ask_at_the_end_what_is_begun_anyway(&mut f) {
-            tree::settle_edges(&mut f);
+        if matches!(to, Target::Direct { .. }) {
+            places::tell_addresses_where_they_are_used(&mut f);
+            if canon::ask_at_the_end_what_is_begun_anyway(&mut f) {
+                tree::settle_edges(&mut f);
+            }
             f.compact();
         }
         let f = &f;

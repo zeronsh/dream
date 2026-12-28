@@ -1269,6 +1269,31 @@ fn a_number_is_kept_between_two_bounds_at_once_only_in_the_order_that_means_it()
 }
 
 #[test]
+fn a_store_in_a_loop_that_counts_in_bytes_is_written_for_every_card() {
+    let text = "
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = fconst.f32 0x0
+  v2 = iconst.i8 0
+  jump b1(v2)
+b1(v3: i8):
+  v4 = iconst.i8 -1
+  v5 = cmp.ult v3, v4
+  check.bounds v5
+  store v1, v0 + 488 align 4
+  v6 = iconst.i8 3
+  v7 = ck.uadd v3, v6
+  jump b1(v7)
+}
+";
+    for way in [Way::Plain, Way::Optimized] {
+        for to in [Target::Vulkan(Vulkan::default()), Target::Direct { exact: true }, Target::Direct { exact: false }, Target::Text(Tongue::Metal), Target::Text(Tongue::Wgsl)] {
+            common::written(text, &to, way);
+        }
+    }
+}
+
+#[test]
 fn a_pair_read_at_once_stays_when_two_vectors_are_made_of_it() {
     agrees(
         "func @main(v0: ptr) export {
