@@ -238,7 +238,7 @@ impl Checker<'_> {
                 }
                 None => {
                     let written = b.stmts.raw.iter().find_map(|s| match s.kind {
-                        StmtKind::Let { pat, init, .. } if matches!(b.pats[pat].kind, PatKind::Bind { local, sub } if local == l && sub.is_none()) => Some(init),
+                        StmtKind::Let { pat, init, .. } if init.is_some() && matches!(b.pats[pat].kind, PatKind::Bind { local, sub } if local == l && sub.is_none()) => Some(init),
                         _ => None,
                     });
                     written.is_some_and(|init| all(&[init]))

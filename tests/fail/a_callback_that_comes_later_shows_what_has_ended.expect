@@ -1,0 +1,12 @@
+error[E0504]: the result would point into `t`, which ends here
+ --> tests/fail/a_callback_that_comes_later_shows_what_has_ended.dream:4:5
+  |
+3 |     let t = "text {1u32}".to_string()
+  |         - local variable
+4 |     (k.f)(t)
+  |     ^^^^^^^^
+  |           |
+  |           borrowed here
+  = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+1 error; `dream explain E0504` tells more

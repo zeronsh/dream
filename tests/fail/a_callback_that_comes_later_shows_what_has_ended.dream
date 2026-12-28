@@ -1,0 +1,11 @@
+struct Kept { f: move fn(str) -> str }
+fn take(k: Kept) -> str needs Alloc {
+    let t = "text {1u32}".to_string()
+    (k.f)(t)
+}
+fn main() needs Out, Alloc {
+    let g: move fn(str) -> str
+    if 1 < 2 { g = move |x| "a" } else { g = move |x| "b" }
+    let k = Kept { f: move g }
+    Out.println(take(k))
+}
