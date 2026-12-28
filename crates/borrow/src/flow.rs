@@ -1386,6 +1386,10 @@ impl Builder<'_> {
                         s[OWNED] &= !source(i, DEEP);
                         s[TOP] &= !(source(i, OWNED) | source(i, PLACE));
                         s[DEEP] &= !(source(i, OWNED) | source(i, PLACE));
+                    } else {
+                        let own = source(i, PLACE) | if shapes[i].generics() & made.shown != 0 { source(i, OWNED) } else { 0 };
+                        s[TOP] &= !own;
+                        s[DEEP] &= !own;
                     }
                     if self.is_handle(*t) {
                         s[OWNED] &= !source(i, TOP);

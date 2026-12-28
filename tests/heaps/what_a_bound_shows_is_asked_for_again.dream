@@ -1,0 +1,75 @@
+use std.refs.Ref
+
+struct V { a: [u8; 4], s: [u8] }
+struct M<T> { x: T }
+
+trait Same { fn same(self) -> Self from self }
+impl Same for V { fn same(self) -> V { V { a: self.a, s: self.a[..] } } }
+impl Same for str { fn same(self) -> str { self } }
+trait Has { type Out
+    fn out(self) -> Self.Out from self }
+impl Has for V { type Out = V
+    fn out(self) -> V { V { a: self.a, s: self.a[..] } } }
+impl Has for str { type Out = str
+    fn out(self) -> str { self[1..] } }
+impl Has for u32 { type Out = u32
+    fn out(self) -> u32 { self + 1 } }
+
+fn push<T: Has>(mut l: Vec<T.Out> from b, b: T) needs Alloc { l.push(b.out()) }
+fn push_unsaid<T: Has>(mut l: Vec<T.Out>, b: T) needs Alloc { l.push(b.out()) }
+fn push_named<U, T: Has<Out = U>>(mut l: Vec<U> from b, b: T) needs Alloc { l.push(b.out()) }
+fn push_same<T: Same>(mut l: Vec<T> from b, b: T) needs Alloc { l.push(b.same()) }
+fn push_both<T: Has>(mut l: Vec<T.Out> from (b, c), b: T, c: T) needs Alloc { l.push(b.out()); l.push(c.out()) }
+fn field<T: Has>(mut m: M<T.Out> from b, b: T) { m.x = b.out() }
+fn whole<T: Has>(mut o: T.Out from b, b: T) { o = b.out() }
+fn maybe<T: Has>(mut o: Option<T.Out> from b, b: T) { o = Some(b.out()) }
+fn all<T: Same + Copy>(c: Ref<[T]>, b: [T]) { c.set(b) }
+
+fn sum(l: Vec<V>) -> u32 {
+    var n = 0u32
+    for v in l { for x in v.s { n += x as u32 } }
+    n
+}
+fn lists(l: [V]) needs Alloc {
+    let c: Ref<[V]> = Ref.new([])
+    all(c, l)
+    all(c, l[1..])
+    let seen = c.get()
+    assert seen.len == 1 && seen[0].a[0] == 4
+}
+fn views(v: V, w: V) needs Alloc {
+    var l: Vec<V> = []
+    var k: Vec<V> = []
+    push(mut l, v)
+    push(mut l, v)
+    push(mut l, w)
+    for _ in 0..3 { push(mut k, w); push_unsaid(mut l, v) }
+    push_named(mut l, w)
+    push_same(mut k, v)
+    push_both(mut l, v, w)
+    push_both(mut k, w, w)
+    assert l.len == 9 && k.len == 6
+    assert sum(l) == 4 * (6 * 1 + 3 * 2) && sum(k) == 4 * (5 * 2 + 1)
+    var m = M { x: V { a: [0; 4], s: [] } }
+    var o = V { a: [0; 4], s: [] }
+    var p: Option<V> = None
+    for _ in 0..2 { field(mut m, v); whole(mut o, w); maybe(mut p, v) }
+    field(mut m, w)
+    assert m.x.s[0] == 2 && o.s[3] == 2
+    assert p is Some(x) && x.s[1] == 1
+}
+
+test "what a bound shows is put twice, in a loop and into two lists" {
+    views(V { a: [1; 4], s: [] }, V { a: [2; 4], s: [] })
+    var l: Vec<str> = []
+    for word in ["one", "two"] { push(mut l, word); push_named(mut l, word) }
+    push_both(mut l, "three", "four")
+    assert l.len == 6 && l[1] == "ne" && l[5] == "our"
+    var n: Vec<u32> = []
+    for i in 0u32..3 { let j = i * 2; push(mut n, j); push(mut n, j) }
+    assert n.len == 6 && n[5] == 5
+}
+
+test "a list in a cell lives as long as the cell" {
+    lists([V { a: [3; 4], s: [] }, V { a: [4; 4], s: [] }])
+}

@@ -1,0 +1,240 @@
+error[E0504]: the result would point into `this temporary value`, which ends here
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:35:28
+   |
+35 | fn b3<T: Two>(b: T) -> T { T.back(b.out()) }
+   |                            ^^^^^^^^^^^^^^^
+   |                                   |
+   |                                   borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `V`, which implements `Two` and borrows
+
+error[E0504]: the result would point into `x`, which ends here
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:42:63
+   |
+42 | fn b10<T: Has<Out = T> + Copy>(b: T) -> T from b { let x = b; x.out() }
+   |                                                        -      ^^^^^^^
+   |                                                        |      |
+   |                                                        |      borrowed here
+   |                                                        local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `V`, which implements `Has` and borrows
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<[V]>`, and both may not live equally long
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:44:46
+   |
+44 | fn bad1(c: Ref<[V]>) { let v = [v7(), v7()]; a1(c, v) }
+   |                                              ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<[V]>`, and both may not live equally long
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:45:46
+   |
+45 | fn bad2(c: Ref<[V]>) { let v = [v7(), v7()]; a2(c, v) }
+   |                                              ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<[V]>`, and both may not live equally long
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:46:38
+   |
+46 | fn bad3(c: Ref<[V]>) { let v = v7(); a3(c, v) }
+   |                                      ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<[V]>`, and both may not live equally long
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:47:60
+   |
+47 | fn bad4(c: Ref<[V]>) needs Alloc { let v: Vec<V> = [v7()]; a4(c, v) }
+   |                                                            ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<[V]>`, and both may not live equally long
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:48:46
+   |
+48 | fn bad5(c: Ref<[V]>) { let v = [v7(), v7()]; a5(c, v) }
+   |                                              ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<[V]>`, and both may not live equally long
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:49:50
+   |
+49 | fn bad6(c: Ref<[V]>) needs Alloc { let v = v7(); a6(c, v) }
+   |                                                  ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0504]: the result would point into `v`, which ends here
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:50:32
+   |
+50 | fn bad7() -> V { let v = v7(); b1(v) }
+   |                      -         ^^^^^
+   |                      |            |
+   |                      |            borrowed here
+   |                      local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `v`, which ends here
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:51:32
+   |
+51 | fn bad8() -> V { let v = v7(); b2(v) }
+   |                      -         ^^^^^
+   |                      |            |
+   |                      |            borrowed here
+   |                      local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `v`, which ends here
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:52:44
+   |
+52 | fn bad9() -> [u8] { let v = M { x: v7() }; b2(v) }
+   |                         -                  ^^^^^
+   |                         |                     |
+   |                         |                     borrowed here
+   |                         local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `v`, which ends here
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:53:33
+   |
+53 | fn bad10() -> V { let v = v7(); b3(v) }
+   |                       -         ^^^^^
+   |                       |            |
+   |                       |            borrowed here
+   |                       local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `v`, which ends here
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:54:33
+   |
+54 | fn bad11() -> V { let v = v7(); b4(v) }
+   |                       -         ^^^^^
+   |                       |            |
+   |                       |            borrowed here
+   |                       local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view into `v` in `l`, which the caller keeps
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:55:53
+   |
+55 | fn bad12(mut l: Vec<V>) needs Alloc { let v = v7(); b5(mut l, v) }
+   |                                                     ^^^^^^^^^^^^
+   = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+
+error[E0505]: this stores a view into `v` in `l`, which the caller keeps
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:56:53
+   |
+56 | fn bad13(mut l: Vec<V>) needs Alloc { let v = v7(); b6(mut l, v) }
+   |                                                     ^^^^^^^^^^^^
+   = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<V>`, and both may not live equally long
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:57:37
+   |
+57 | fn bad14(c: Ref<V>) { let v = v7(); b7(c, v) }
+   |                                     ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+
+error[E0505]: this stores a view into `v` in `l`, which the caller keeps
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:58:53
+   |
+58 | fn bad15(mut l: Vec<V>) needs Alloc { let v = v7(); b8(mut l, v) }
+   |                                                     ^^^^^^^^^^^^
+   = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+
+error[E0504]: the result would point into `v`, which ends here
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:59:33
+   |
+59 | fn bad16() -> V { let v = v7(); b9(v) }
+   |                       -         ^^^^^
+   |                       |            |
+   |                       |            borrowed here
+   |                       local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `v`, which ends here
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:60:45
+   |
+60 | fn bad17() -> [u8] { let v = M { x: v7() }; b9(v) }
+   |                          -                  ^^^^^
+   |                          |                     |
+   |                          |                     borrowed here
+   |                          local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view into `v` in `l`, which the caller keeps
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:61:53
+   |
+61 | fn bad18(mut l: Vec<V>) needs Alloc { let v = v7(); b11(mut l, v) }
+   |                                                     ^^^^^^^^^^^^^
+   = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+
+error[E0505]: this stores a view into `z` in `l`, which the caller keeps
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:62:82
+   |
+62 | fn bad19(mut l: Vec<V> from v, v: V) needs Alloc { b8(mut l, v); { let z = v7(); b8(mut l, z) }; b8(mut l, v) }
+   |                                                                                  ^^^^^^^^^^^^
+   = `z` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `z` and hand it in
+
+error[E0502]: `l` points into memory that no longer exists
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:62:105
+   |
+62 | fn bad19(mut l: Vec<V> from v, v: V) needs Alloc { b8(mut l, v); { let z = v7(); b8(mut l, z) }; b8(mut l, v) }
+   |                                                                                  ------------           ^
+   |                                                                                  |         |
+   |                                                                                  |         `l` points into `z` since here
+   |                                                                                  `z` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `l` points into memory that no longer exists
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:63:96
+   |
+63 | fn bad20(v: V) -> usize needs Alloc { var l: Vec<V> = []; for _ in 0..2 { let z = v7(); b8(mut l, z) }; b8(mut l, v); l.len }
+   |                                                                                         -------^----
+   |                                                                                         |         |
+   |                                                                                         |         `l` points into `z` since here
+   |                                                                                         `z` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `l` points into memory that no longer exists
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:63:112
+   |
+63 | fn bad20(v: V) -> usize needs Alloc { var l: Vec<V> = []; for _ in 0..2 { let z = v7(); b8(mut l, z) }; b8(mut l, v); l.len }
+   |                                                                                         ------------           ^
+   |                                                                                         |         |
+   |                                                                                         |         `l` points into `z` since here
+   |                                                                                         `z` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `l` points into memory that no longer exists
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:63:119
+   |
+63 | fn bad20(v: V) -> usize needs Alloc { var l: Vec<V> = []; for _ in 0..2 { let z = v7(); b8(mut l, z) }; b8(mut l, v); l.len }
+   |                                                                                         ------------                  ^^^^^
+   |                                                                                         |         |
+   |                                                                                         |         `l` points into `z` since here
+   |                                                                                         `z` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `k` points into memory that no longer exists
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:64:135
+   |
+64 | fn bad21(v: V) -> usize needs Alloc { var l: Vec<V> = []; var k: Vec<V> = []; { let z = v7(); b11(mut l, v); b11(mut k, z) }; l.len + k.len }
+   |                                                                                                              -------------            ^^^^^
+   |                                                                                                              |          |
+   |                                                                                                              |          `k` points into `z` since here
+   |                                                                                                              `z` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores a view into `z` in `l`, which the caller keeps
+  --> tests/fail/what_a_bound_shows_through_an_associated_type.dream:65:67
+   |
+65 | fn bad22(mut l: Vec<V>) needs Alloc { l.push(v7()); let z = v7(); b6(mut l, z) }
+   |                                                                   ^^^^^^^^^^^^
+   = `z` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `z` and hand it in
+
+27 errors; `dream explain E0504` tells more
