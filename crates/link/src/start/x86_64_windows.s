@@ -483,6 +483,8 @@ dream_windows_begin:
     jmp .Lend_of_program
 
 .Lbad_access:
+    cmp dword ptr [rax + 32], IS_EXECUTED
+    je .Lends
     push rbx
     push rsi
     push rdi

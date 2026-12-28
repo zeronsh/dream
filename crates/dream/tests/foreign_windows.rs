@@ -69,6 +69,25 @@ fn has(c: &str) -> bool {
 }
 
 #[test]
+fn a_jump_into_memory_without_code_ends_a_program_for_windows() {
+    let is_run = runs_windows();
+    if !is_run {
+        skipped("jumps into memory on Windows", "this system has no wine");
+    }
+    par_map(MODES.len(), 1, |i| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("foreign/jumped-on-windows-{i}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.dream"), JUMPS_INTO_MEMORY).unwrap();
+        good(dream(&dir, &[&["build", "--accept-assume", "--target=x86_64-windows"], MODES[i], &["a.dream", "-o", "program.exe"]].concat()), "a.dream");
+        for args in WHERE_IT_JUMPS.into_iter().filter(|_| is_run) {
+            let o = on_windows("program.exe", args, &dir);
+            let said = String::from_utf8_lossy(&o.stderr);
+            assert!(!o.status.success() && is_told_as_a_jump(&said, "exception 0xc0000005") && o.stdout == b"before\n", "{:?} {args:?} {:?}\n{said}", MODES[i], o.stdout);
+        }
+    });
+}
+
+#[test]
 fn constants_are_laid_out_as_programs_for_windows_read_them() {
     if !runs_windows() {
         return skipped("constants on Windows", "this system has no wine");

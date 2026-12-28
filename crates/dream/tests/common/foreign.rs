@@ -90,3 +90,29 @@ pub const REFUSED_BY_TALLY: [&str; 13] = [
     IN_PARALLEL_WORK,
     "`t` of `tally_count` was given up when a call with it panicked",
 ];
+
+pub const JUMPS_INTO_MEMORY: &str = "@trusted
+
+use std.intrinsics.{addr_of_mut, call_addr}
+use std.rt.map_memory
+
+fn main(args: [str])
+    needs Out
+{
+    var room = [0usize; 64]
+    let at = match args.len {
+        1 => addr_of_mut(mut room).address()
+        2 => map_memory(65536) + 4096
+        _ => 0
+    }
+    Out.println(\"before\")
+    call_addr(at, 0)
+    Out.println(\"after\")
+}
+";
+pub const WHERE_IT_JUMPS: [&[&str]; 3] = [&[], &["far"], &["to", "nothing"]];
+
+pub fn is_told_as_a_jump(said: &str, fault: &str) -> bool {
+    let rest = said.strip_prefix("fatal: ").and_then(|s| s.strip_prefix(fault));
+    rest.and_then(|s| s.strip_prefix(" at pc 0x")).and_then(|s| s.trim_end().split_once(", address 0x")).is_some_and(|(pc, at)| pc == at)
+}

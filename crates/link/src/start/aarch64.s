@@ -728,7 +728,9 @@ Lcontext_found:
     ldr w9, [x26, #TEXT_SIZE]
     cmp x10, x9
 .if FORM == 0
-    csel x27, x27, xzr, lo
+    ccmp x20, x22, #4, hs
+    csel x27, x27, xzr, eq
+    cmp x10, x9
 .endif
     b.hs Lnot_a_known_trap
     ldrsw x1, [x26, #TRAP_TABLE]
@@ -901,6 +903,8 @@ Lnot_a_known_trap:
     cmp w19, w9
     b.ne Lnot_stack_overflow
 Lmemory_fault:
+    cmp x20, x22
+    b.eq Lnot_stack_overflow
     sub x9, x20, x23
     add x9, x9, #256, lsl #12
     cmp x9, #512, lsl #12

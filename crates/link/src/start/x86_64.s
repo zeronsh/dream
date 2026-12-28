@@ -713,6 +713,8 @@ dream_start_last_slot:
 .else
     cmp r12d, 11
     jne .Lnot_stack_overflow
+    cmp r13, rbp
+    je .Lnot_stack_overflow
 .if FORM == 1
     mov rcx, qword ptr fs:[-8]
 .else
@@ -737,8 +739,6 @@ dream_start_last_slot:
     add rax, 0x100000
     cmp rax, 0x200000
     jbe .Loverflowed
-    cmp r13, rbp
-    je .Lnot_stack_overflow
     mov eax, dword ptr [rbp]
     cmp eax, 0x24848948
     je .Loverflowed

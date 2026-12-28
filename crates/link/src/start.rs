@@ -56,7 +56,7 @@ const WORDS_OF_LIBRARY_ON_WINDOWS: u64 = 2240 + 8 * 8160;
 const PLACE_OF_WORDS_ON_WINDOWS: u64 = 64;
 const _: () = assert!(PLACE_OF_WORDS_ON_WINDOWS + WORDS_OF_LIBRARY_ON_WINDOWS <= THREAD_BLOCK_SIZE + SIGNAL_STACK_SIZE);
 const EXPLAINS: usize = 0x748;
-const EXPLAINS_ON_FREEBSD: usize = 0x7b8;
+const EXPLAINS_ON_FREEBSD: usize = 0x7c0;
 const _: () = assert!(begins_to_explain(X86_64, EXPLAINS) && begins_to_explain(X86_64_FREEBSD, EXPLAINS_ON_FREEBSD));
 const ROOM_FOR_NEEDS: usize = 96;
 

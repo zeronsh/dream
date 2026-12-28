@@ -659,6 +659,7 @@ Lon_signal:
     lw t0, TEXT_SIZE(s8)
     bltu t4, t0, Lin_the_text
 .if FORM == 0
+    beq s3, s5, Lnot_a_known_trap
     li s11, 0
 .endif
     j Lnot_a_known_trap
@@ -807,6 +808,7 @@ Lnot_a_known_trap:
     li t0, 7
     bne s2, t0, Lnot_stack_overflow
 Lmemory_fault:
+    beq s3, s5, Lnot_stack_overflow
     sub t0, s3, s6
     li t1, 0x100000
     add t0, t0, t1
