@@ -1467,7 +1467,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn gives_back(&self) -> bool {
         self.current_alloc().is_some_and(|record| self.cx.is_arena(record))
     }
-    fn gives_back_what(&self, is_made_here: bool) -> bool {
+    pub fn gives_back_what(&self, is_made_here: bool) -> bool {
         self.cx.opts.returning != Returning::Never && (self.gives_back() || is_made_here && self.alloc_takes_back())
     }
     fn viewer(&self, s: &Stmt) -> Option<LocalId> {

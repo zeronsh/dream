@@ -1,0 +1,87 @@
+use std.alloc.Heap
+
+struct Call { target: str, heads: [(str, str)] = [] }
+struct Log { calls: Vec<Call>, last: str }
+
+fn target(call: Call) -> str from call { call.target }
+fn head(call: Call) -> str from call { call.heads[0].1 }
+fn same(move call: Call) -> Call from call { move call }
+
+impl Log {
+    fn keep(mut self from call, move call: Call)
+        needs Alloc
+    {
+        self.calls.push(move call)
+    }
+
+    fn note(mut self from call, call: Call) { self.last = call.target }
+}
+
+fn made(n: usize) -> Call
+    needs Alloc
+{
+    let call = Call { target: "/{n}" }
+    move call
+}
+
+fn shown(n: usize) -> str
+    needs Alloc
+{
+    let call = Call { target: "/{n}" }
+    target(call)
+}
+
+fn out_of_a_loop(n: usize) -> str
+    needs Alloc
+{
+    var best = "none"
+    for i in 0..n {
+        let pair = ("{i} of {n}", i)
+        if i == 1 { best = pair.0 }
+    }
+    best
+}
+
+fn shown_by_a_call(n: usize) -> str
+    needs Alloc
+{
+    let list = target(Call { target: "/{n}" })
+    list
+}
+
+fn a_closure(n: usize) -> move fn() -> usize
+    needs Alloc
+{
+    let call = Call { target: "/{n}" }
+    move || call.target.len
+}
+
+fn kept(mut log: Log, n: usize)
+    needs Alloc
+{
+    let call = Call { target: "/{n}" }
+    log.keep(move call)
+    log.keep(move Call { target: "/{n + 1}" })
+    log.keep(same(move Call { target: "/{n + 2}" }))
+    log.note(Call { target: "/{n + 3}" })
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var log = Log { calls: [], last: "" }
+    for n in 5..8usize {
+        let a = made(n)
+        let b = shown(n)
+        let c = out_of_a_loop(n)
+        let d = shown_by_a_call(n)
+        let e = a_closure(n)
+        let f = head(Call { target: "", heads: [("a", "{n} is here")] })
+        kept(mut log, n * 10)
+        let over = ["#{n}", "##{n} of {n}", "###{n} is here"]
+        Out.println("{a.target}, {b}, {c}, {d}, {e()}, {f}, {over[2]}")
+    }
+    for call in log.calls { Out.print("{call.target} ") }
+    Out.println(log.last)
+}

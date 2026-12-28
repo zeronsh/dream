@@ -4,7 +4,7 @@ use crate::call::Entered;
 use crate::flow::{self, Flow, Flows, Sources};
 use crate::path::{Path, Step};
 use crate::props::{self, LENDS, Props, is_scalar};
-use crate::regions::Leaving;
+use crate::regions::{EndsWith, Leaving};
 use crate::runs::once_params;
 use crate::sets::{Set, Sets};
 use crate::keeps::Kept;
@@ -202,7 +202,8 @@ pub struct Checker<'a> {
     pub runs: Vec<Run>,
     pub scratch: Vec<u32>,
     pub temps: FxHashMap<ExprId, u32>,
-    pub ends_with: FxHashMap<ExprId, LocalId>,
+    pub ends_with: FxHashMap<ExprId, EndsWith>,
+    pub text_roots: FxHashMap<ExprId, u32>,
     pub items: FxHashMap<ExprId, u32>,
     pub params: Vec<u8>,
     pub mutated: BitSet,
@@ -360,6 +361,7 @@ impl<'a> Checker<'a> {
             scratch: vec![],
             temps: FxHashMap::default(),
             ends_with: FxHashMap::default(),
+            text_roots: FxHashMap::default(),
             items: FxHashMap::default(),
             params: vec![NOT_A_PARAM; n],
             mutated: BitSet::new(n),
@@ -556,6 +558,17 @@ impl<'a> Checker<'a> {
         r
     }
 
+    pub fn open_texts_of(&mut self, statement: ExprId) {
+        if !self.ends_with.values().any(|x| matches!(x, EndsWith::BlockOf { root, .. } if *root == statement)) {
+            return;
+        }
+        let root = match self.text_roots.get(&statement) {
+            Some(r) => *r,
+            None => self.s.tokens.new_root(),
+        };
+        self.text_roots.insert(statement, root);
+        self.locals.push(root);
+    }
     pub fn free_text(&mut self, from: usize, span: Span) {
         for i in from..self.scratch.len() {
             self.kill(self.scratch[i], Path::ROOT, Death::StatementEnd, span);
