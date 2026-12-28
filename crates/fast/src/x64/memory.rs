@@ -13,6 +13,7 @@ const EQUAL: usize = 2;
 const COMPARE: usize = 3;
 const HELPER_CLOBBERS: RegSet = RegSet::of(&[Reg::RAX, Reg::RCX, Reg::RDX, Reg::RSI, Reg::RDI]);
 const INLINE_COPY: i64 = 128;
+const WORD_COPY: i64 = 3;
 
 impl Memory for Compiler64<'_> {
     fn store(&mut self, x: Value, p: Value, off: i32) {
@@ -145,10 +146,18 @@ impl Memory for Compiler64<'_> {
             if n0 > 0 {
                 let from = self.addr_of(s, 0);
                 let to = self.addr_of(d, 0);
-                if n0 == 1 {
+                if n0 <= WORD_COPY {
+                    let size = self.chunk(n0);
+                    let sz = Sz::of_bytes(size as u32);
+                    let last = (n0 - size) as i32;
                     let t = self.gpr_temp();
-                    self.a.movzx(Sz::B, t, from);
-                    self.a.mov_store(Sz::B, to, t);
+                    self.a.movzx(sz, t, from);
+                    if last != 0 {
+                        let u = self.gpr_temp();
+                        self.a.movzx(sz, u, from.offset(last));
+                        self.a.mov_store(sz, to.offset(last), u);
+                    }
+                    self.a.mov_store(sz, to, t);
                 } else if n0 <= 2 * self.chunk(n0) {
                     let size = self.chunk(n0);
                     self.load_chunk(V14, from, size);

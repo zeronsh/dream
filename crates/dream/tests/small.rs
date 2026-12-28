@@ -373,3 +373,16 @@ fn pages_stay_within_their_sizes() {
     }
     assert!(over.is_empty(), "pages have grown; find what was added and make it smaller, or write this to data/page_sizes if the work is worth it\n{}\n{table}", over.join("\n"));
 }
+
+#[test]
+fn the_parts_of_what_is_loaded_are_read_where_they_stand_in_debug_builds_too() {
+    let dir = scratch().join("parts");
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = "@trusted\n\nuse std.intrinsics.slice_ptr\n\n@noinline\nfn word(bytes: [u8], at: usize) -> usize\n    requires at < 8 && bytes.len == 16\n{\n    let [low, high] = slice_ptr(bytes).cast<[u8; 2]>().add(at).load()\n    low as usize | (high as usize) << 8\n}\n\nfn main()\n    needs Out\n{\n    let bytes = [7u8; 16]\n    Out.println(\"{word(bytes[..], 3)}\")\n}\n";
+    let source = dir.join("words.dream");
+    std::fs::write(&source, text).unwrap();
+    let built = compiler(&["build", "--debug", "--no-cache", "--accept-assume", "--emit=ir", source.to_str().unwrap(), "-o", dir.join("words").to_str().unwrap()]);
+    assert_eq!(built.exit, 0, "{}", built.stderr);
+    let word = built.stdout.split("func @words.word(").nth(1).and_then(|f| f.split("\n}\n").next()).unwrap();
+    assert!(!word.contains("memcopy") && word.matches("load.i8").count() >= 2, "{word}");
+}

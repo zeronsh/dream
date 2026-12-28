@@ -1,0 +1,116 @@
+@trusted
+
+use std.intrinsics.{addr_of_mut, slice_ptr}
+use std.memory.lent
+
+struct Point { x: u16, y: f32, inner: [u8; 3] }
+
+impl Copy for Point {}
+
+struct Edge { from: Point, to: Point, name: str, last: bool }
+
+impl Copy for Edge {}
+
+@packed
+foreign struct Packed { tag: u8, sizes: [u32; 3], ends: [[u16; 2]; 2] }
+
+@noinline
+fn word(bytes: [u8; 64], at: usize) -> usize
+    requires at < 32
+{
+    let [low, high] = slice_ptr(bytes[..]).cast<[u8; 2]>().add(at).load()
+    low as usize | (high as usize) << 8
+}
+
+@noinline
+fn far(p: ptr<[u64; 6]>) -> u64
+    requires lent(p, 1)
+{
+    let [a, _, .., b, c] = p.load()
+    a * 1_000_000 + b * 1_000 + c
+}
+
+@noinline
+fn nested(p: ptr<[[u32; 2]; 3]>) -> u64
+    requires lent(p, 1)
+{
+    let [[a, b], .., [_, c]] = p.load()
+    a as u64 * 10_000 + b as u64 * 100 + c as u64
+}
+
+@noinline
+fn turn(p: ptr<[u32; 3]>)
+    requires lent(p, 1)
+{
+    let [a, b, c] = p.load()
+    p.store([b, c, a])
+}
+
+@noinline
+fn turn_changing(p: ptr<[u32; 3]>) -> u32
+    requires lent(p, 1)
+{
+    let [mut a, b, mut c] = p.load()
+    p.store([9, 9, 9])
+    a += b
+    c += a
+    a * 100 + c
+}
+
+@noinline
+fn told(p: ptr<Edge>) -> str
+    requires lent(p, 1)
+{
+    let Edge { from: Point { x, y, .. }, to: Point { inner: [a, .., b], .. }, name, last } =
+        p.load()
+    p.store(Edge {
+        from: Point { x: 0, y: 0.0, inner: [0; 3] },
+        to: Point { x: 0, y: 0.0, inner: [0; 3] },
+        name: "gone",
+        last: false
+    })
+    if last && x == 7 && y == 1.5 && a == 1 && b == 3 { name } else { "wrong" }
+}
+
+@noinline
+fn rest(p: ptr<[u32; 5]>) -> u32
+    requires lent(p, 1)
+{
+    let [first, ..others] = p.load()
+    p.store([0; 5])
+    var sum = first * 1000
+    for x in others { sum += x }
+    sum
+}
+
+@noinline
+fn packed(p: Packed) -> u32 {
+    let [a, .., b] = p.sizes
+    let [[c, _], [_, d]] = p.ends
+    a * 1000 + b * 100 + c as u32 * 10 + d as u32
+}
+
+fn main()
+    needs Out
+{
+    var bytes = [0u8; 64]
+    for i in 0..64 { bytes[i] = i as u8 }
+    Out.println("{word(bytes, 0)} {word(bytes, 5)} {word(bytes, 31)}")
+
+    var six = [1u64, 2, 3, 4, 5, 6]
+    var pairs = [[1u32, 2], [3, 4], [5, 6]]
+    Out.println("{far(addr_of_mut(mut six))} {nested(addr_of_mut(mut pairs))}")
+
+    var three = [1u32, 2, 3]
+    turn(addr_of_mut(mut three))
+    Out.println("{three[0]} {three[1]} {three[2]}")
+    Out.println("{turn_changing(addr_of_mut(mut three))} {three[0]}")
+
+    let point = Point { x: 7, y: 1.5, inner: [1, 2, 3] }
+    var edge = Edge { from: point, to: point, name: "kept", last: true }
+    Out.println("{told(addr_of_mut(mut edge))} {edge.name}")
+
+    var five = [1u32, 2, 3, 4, 5]
+    Out.println("{rest(addr_of_mut(mut five))} {five[4]}")
+    Out.println("{packed(Packed { tag: 1, sizes: [1, 2, 3], ends: [[4, 5], [6, 7]] })}")
+}

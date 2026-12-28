@@ -498,7 +498,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (p, l) = self.at_path(m, from);
         self.apply(p, l, s)
     }
+    fn element_at_any_address(&mut self, p: Place, l: Lay, s: Step) -> Option<(Place, Lay)> {
+        let (Place::Mem(a), Kind::Array { elem, count }) = (p, &l.kind) else { return None };
+        let k = match s {
+            Step::Elem(i) => i as u64,
+            Step::Back(i) => count - 1 - i as u64,
+            _ => return None,
+        };
+        if !a.loose {
+            return None;
+        }
+        let el = self.solid(elem);
+        let off = i32::try_from(a.off as i128 + k as i128 * el.size as i128).ok().filter(|o| *o <= i32::MAX - el.size as i32)?;
+        Some((Place::Mem(Addr { off, temp: false, header: false, refilled: false, ..a }), el))
+    }
     pub fn apply(&mut self, p: Place, l: Lay, s: Step) -> (Place, Lay) {
+        if let Some(part) = self.element_at_any_address(p, l, s) {
+            return part;
+        }
         match s {
             Step::Field(i) => self.field(p, l, i),
             Step::Variant(v, i) => self.variant_field(p, l, v, i),

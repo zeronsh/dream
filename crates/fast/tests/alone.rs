@@ -43,3 +43,14 @@ fn a_function_is_compiled_the_same_after_any_other() {
         }
     }
 }
+
+#[test]
+fn a_copy_of_a_few_bytes_stays_out_of_the_vector_registers() {
+    let target = Target::MACHINES.into_iter().find(|t| t.arch == Arch::X64).unwrap();
+    for n in 1..4 {
+        let m = parse_module(&format!("func @copies(v0: ptr, v1: ptr) {{\nb0:\n  v2 = iconst.i64 {n}\n  memcopy v0, v1, v2 align 1\n  ret\n}}\n")).unwrap();
+        verify::module(&m).unwrap();
+        let code = bytes(target, &m, m.decls.ids().next().unwrap()).unwrap();
+        assert!(!code.iter().any(|b| matches!(b, 0xc4 | 0xc5)), "{n} bytes are copied by {code:02x?}");
+    }
+}

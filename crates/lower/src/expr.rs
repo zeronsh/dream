@@ -1627,6 +1627,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     let l = s.lay_of(init);
                     let named = |s: &mut Self| if mode == Mode::Mut { s.operand_to(init, Some(l.ty)).0 } else { s.eval(init, None) };
                     if els.is_none() {
+                        if mode != Mode::Mut && let Some(p) = s.load_in_parts(pat, init, l) {
+                            s.bind(pat, p, l, false, &[]);
+                            return Self::unit();
+                        }
                         let loose = s.loose.len();
                         let p = named(s);
                         let p = s.apart_from_what_comes(mode, p, l);
@@ -1698,6 +1702,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.expect(e, s.span)
             }
         }
+    }
+    fn load_in_parts(&mut self, pat: PatId, init: ExprId, l: Lay) -> Option<Place> {
+        let b = self.body();
+        let ExprKind::Intrinsic { op: Intrinsic::PtrLoad, args, .. } = self.kind(init) else { return None };
+        if l.ssa || matches!(b.pats[pat].kind, PatKind::Bind { .. }) || !dream_sema::resolve::is_copy(self.cx.p, l.ty) {
+            return None;
+        }
+        let mut locals = vec![];
+        self.pattern_locals(pat, &mut locals);
+        for x in locals {
+            let t = self.mono(b.locals[x].ty);
+            if b.locals[x].kind == LocalKind::MutBorrow || !matches!(self.lay(t), l if l.ssa && l.n() <= 2) {
+                return None;
+            }
+        }
+        let p = self.scalar(b.expr_lists[args][0]);
+        self.watch_value(p, l.ty);
+        Some(Place::Mem(Addr { loose: !self.cx.opts.card, ..Addr::ptr(p) }))
     }
     pub fn require(&mut self, cond: ExprId, code: TrapCode, broken: Option<&str>) {
         let (ok, bad) = (self.b.join(0), self.b.join(0));
