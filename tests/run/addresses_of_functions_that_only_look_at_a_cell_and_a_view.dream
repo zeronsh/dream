@@ -1,0 +1,43 @@
+use std.alloc.Heap
+use std.refs.Ref
+
+struct Seen {
+    text: str
+    last: Ref<str>
+    count: Ref<usize>
+}
+
+fn longer(s: Seen) -> bool { s.text.len > s.last.get().len }
+
+fn counts(s: Seen) -> bool {
+    s.count.set(s.count.get() + s.text.len)
+    s.count.get() > 20
+}
+
+fn resets(s: Seen) -> bool {
+    s.last.set("again")
+    false
+}
+
+fn note(last: Ref<str> from text, text: str) { last.set(text) }
+
+fn same(last: Ref<str>) { last.set(last.get()[1..]) }
+
+const ALL: [static fn(Seen) -> bool; 3] = [longer, counts, resets]
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let (last, count): (Ref<str>, Ref<usize>) = (Ref.new("start"), Ref.new(0))
+    for i in 0..3usize {
+        let text = "{i} and more"
+        for f in ALL { Out.print("{f(Seen { text, last, count })} ") }
+        Out.println("{last.get()} {count.get()}")
+    }
+    let by: static fn(last: Ref<str> from text, text: str) = note
+    by(last, "noted")
+    let shorter: static fn(Ref<str>) = same
+    shorter(last)
+    Out.println(last.get())
+}

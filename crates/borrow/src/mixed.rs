@@ -41,6 +41,18 @@ impl Checker<'_> {
         };
         of.into_iter().any(|d| self.flows.links_what_it_gives(self.p, d).checked_shr(i as u32).is_some_and(|own| own & 1 != 0))
     }
+    fn links_in_itself(&mut self, callee: Callee, i: usize, t: Ty) -> bool {
+        let (of, i) = match callee {
+            Callee::Fn { def, .. } => (vec![def], i),
+            Callee::Trait { method, self_ty, .. } => (bodies_of(self.p, method, Some(self_ty)), i),
+            Callee::Service { method, .. } => (bodies_of(self.p, method, None), i + 1),
+            Callee::Value(_) => return false,
+        };
+        self.holds_cells(t) && of.into_iter().any(|d| self.flows.links_in_itself(self.p, d, i)) && self.holds_a_view_beside_a_cell(t)
+    }
+    fn holds_a_view_beside_a_cell(&mut self, t: Ty) -> bool {
+        self.props(t) & props::V1 != 0 && Builder { p: self.p, props: &mut self.s.props }.has_views_for_cells(t)
+    }
     fn links_through_a_trait(&mut self, callee: Callee, sig: Option<&FnSig>, op: &Operand, i: usize) -> bool {
         self.traits_asked(callee, sig, op, i).into_iter().any(|(t, d)| {
             let Some(tr) = self.p.traits.get(&d) else { return false };
@@ -226,6 +238,11 @@ impl Checker<'_> {
             }
         }
     }
+    pub fn was_asked_where_it_was_taken(&mut self, f: ExprId, given: &[Ty]) -> bool {
+        let holds = props::REFS | props::CHANNELS | props::LINKS | props::GENERIC | props::V0 | props::V1 | props::O;
+        let those: Vec<Ty> = given.iter().copied().filter(|t| self.props(*t) & holds != 0).collect();
+        self.called_type(f).is_address() && those.iter().all(|t| !self.is_open(*t) && !Builder { p: self.p, props: &mut self.s.props }.may_mix_cells(*t)) && those.len() < 2
+    }
     fn of_who_may_own_cells(&mut self, v: Val) -> Val {
         let mut owned = self.s.sets.get(v.owned).to_vec();
         owned.retain(|t| match self.s.tokens.all[*t as usize] {
@@ -250,11 +267,13 @@ impl Checker<'_> {
         if !self.reach || !sig.params.iter().any(|q| { let t = q.ty.subst(targs); self.holds_cells(t) || self.is_open(t) || q.mode == Mode::Mut && self.hands_out_cells(t) }) {
             return;
         }
-        if self.mixes_in_a_body(callee) || !self.mixed_through_bounds(sig, targs).is_empty() || (0..sig.params.len()).any(|i| self.links_what_it_gives(callee, i)) {
+        if self.mixes_in_a_body(callee) || !self.mixed_through_bounds(sig, targs).is_empty() || (0..sig.params.len()).any(|i| self.links_what_it_gives(callee, i) || self.links_in_itself(callee, i, sig.params[i].ty.subst(targs))) {
             let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. }) = callee else { return };
             let name = self.p.defs[def].name;
             let d = Diag::error("E0505", span, format!("`{name}` may store one of its arguments in another, which its type does not say"));
-            self.report(d.note(format!("call `{name}` itself, where the arguments are known")));
+            let d = d.note(format!("call `{name}` itself, where the arguments are known"));
+            let is_in_itself = (0..sig.params.len()).any(|i| self.links_in_itself(callee, i, sig.params[i].ty.subst(targs)));
+            self.report(if is_in_itself { d.note("or take the cell and what goes into it as two parameters, where the type can say it: `static fn(cell: Ref<str> from text, text: str)`") } else { d });
         }
     }
     pub fn check_mixing_handler(&mut self, service: Ty, value: ExprId) {

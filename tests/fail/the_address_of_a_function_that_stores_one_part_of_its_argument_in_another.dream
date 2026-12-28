@@ -1,0 +1,79 @@
+use std.alloc.{Arena, Heap}
+use std.refs.Ref
+
+struct Seen {
+    text: str
+    last: Ref<str>
+}
+
+struct Two {
+    one: Ref<str>
+    other: Ref<str>
+}
+
+struct Of<T> {
+    value: T
+    last: Ref<T>
+}
+
+struct Has {
+    run: static fn(Seen)
+}
+
+fn note(s: Seen) { s.last.set(s.text) }
+
+fn hands_on(s: Seen) { note(s) }
+
+fn each(all: [Seen]) {
+    for s in all { s.last.set(s.text) }
+}
+
+fn copy(t: Two) { t.one.set(t.other.get()) }
+
+fn keep<T: Copy>(o: Of<T>) { o.last.set(o.value) }
+
+fn pair(p: (str, Ref<str>)) { p.1.set(p.0) }
+
+impl Seen {
+    fn noted(self) { self.last.set(self.text) }
+}
+
+const NOTE: static fn(Seen) = note
+
+fn made() -> static fn(Seen) { hands_on }
+
+fn run<T>(f: static fn(T), value: T) {
+    f(value)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let last: Ref<str> = Ref.new("start")
+    let a: static fn(Seen) = note
+    let b: static fn([Seen]) = each
+    let c: static fn(Two) = copy
+    let d: static fn(Of<str>) = keep
+    let e: static fn((str, Ref<str>)) = pair
+    let f: static fn(Seen) = Seen.noted
+    let g = Has { run: note }
+    if true {
+        let text = "{1} and more"
+        a(Seen { text, last })
+        b([Seen { text, last }])
+        d(Of<str> { value: text, last })
+        e((text, last))
+        f(Seen { text, last })
+        (g.run)(Seen { text, last })
+        NOTE(Seen { text, last })
+        made()(Seen { text, last })
+        run(note, Seen { text, last })
+    }
+    c(Two { one: last, other: last })
+    if true {
+        provide Alloc = Arena(1.kib)
+        c(Two { one: last, other: Ref.new("other") })
+    }
+    Out.println(last.get())
+}

@@ -605,3 +605,9 @@ fn numbers_are_the_same_in_webassembly() {
 fn a_callback_of_a_generic_function_says_what_it_keeps() {
     part_of_a_table("promises_of_generics", 23);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_address_says_what_the_name_says() {
+    part_of_a_table("what_an_address_says", 12);
+}

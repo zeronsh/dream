@@ -328,12 +328,15 @@ impl Checker<'_> {
         }
         let (contract, ..) = self.callee_contract(callee);
         let is_known = matches!(callee, Callee::Fn { .. }) && !self.p.is_std(def) && tells_by_its_body(self.p, def);
+        let by_the_type = self.contract_of_an_address(ft);
         for (i, into) in ft.params.iter().enumerate().take(flow::MAX_PARAMS).filter(|(_, q)| q.0 == Mode::Mut) {
             let Some(sink) = contract.params.get(i).copied() else { continue };
+            let known = by_the_type.params.get(i).filter(|_| !ft.params.iter().any(|q| q.1.has(flags::PARAM))).map_or(0, |s| s[flow::TOP] | s[flow::DEEP]);
+            let unsaid = (sink[flow::TOP] | sink[flow::DEEP]) & !known;
             let told = Origin::of(ft.from, i as u32).unwrap_or(0);
             for (j, from) in ft.params.iter().enumerate().take(flow::MAX_PARAMS) {
                 let (sees, is_open) = (self.sees_through(into.1) && self.sees_through(from.1), into.1.has(flags::PARAM) && from.1.has(flags::PARAM));
-                if i == j || told >> j & 1 != 0 || (sink[flow::TOP] | sink[flow::DEEP]) & flow::sources_of(1 << j) == 0 || !sees && !(is_open && self.tells_cells) {
+                if i == j || told >> j & 1 != 0 || unsaid & flow::sources_of(1 << j) == 0 || !sees && !(is_open && self.tells_cells) {
                     continue;
                 }
                 let asked = if sees { Asked::ForItself } else { Asked::ToTell };

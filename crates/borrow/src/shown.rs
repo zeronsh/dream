@@ -261,6 +261,9 @@ impl Flows<'_> {
             shown.mixes && !shown.by_hand
         }
     }
+    pub fn links_in_itself(&self, p: &Program, def: DefId, i: usize) -> bool {
+        p.sig(def).has_body && p.fns.get(&def).is_some_and(is_plain) && self.shown_in_its_body(p, def).own >> i.min(31) & 1 != 0
+    }
     pub fn links_what_it_gives(&self, p: &Program, def: DefId) -> u32 {
         if !p.sig(def).has_body {
             return 0;

@@ -181,6 +181,10 @@ impl<'a> Checker<'a> {
         self.s.callbacks.insert((t, is_kept), made.clone());
         made
     }
+    pub fn contract_of_an_address(&mut self, ft: &FnTy) -> Flow {
+        let none = Generics::default();
+        Builder { p: self.p, props: &mut self.s.props }.of_callback(ft, self.sig.map_or(&none, |s| &s.generics))
+    }
     fn closure_contract(&mut self, c: ClosureId) -> Flow {
         let c = &self.b.closures[c];
         let params: Vec<(Mode, Ty)> = c.params.iter().map(|q| (q.mode, self.b.locals[q.local].ty)).collect();
@@ -1825,6 +1829,10 @@ impl<'a> Checker<'a> {
     fn link_through_values(&mut self, e: ExprId, callee: Callee, contract: &Flow, first: usize, site: &Site) {
         let mut runs: Vec<(&'static FnTy, Vec<(Ty, Val)>)> = vec![];
         if let Callee::Value(f) = callee {
+            let types: Vec<Ty> = self.pending[first..].iter().map(|op| op.ty).collect();
+            if self.was_asked_where_it_was_taken(f, &types) {
+                return;
+            }
             let given = (first..self.pending.len()).map(|i| (self.pending[i].ty, self.pending[i].val)).collect();
             runs.extend(self.refs_given_to(self.called_type(f)).1.map(|ft| (ft, given)));
         } else {
@@ -2902,14 +2910,11 @@ impl<'a> Checker<'a> {
         content_of(of) != content_of(t) && (self.props(of) & (props::REFS | props::LINKS | props::CHANNELS) == 0 || self.is_callback(of))
     }
     pub fn check_store_behind_param(&mut self, l: LocalId, v: Val, is_handed_out: bool, span: Span) {
-        if self.kind_of(l.0) == Some(LocalKind::Param(Mode::Mut)) {
+        if let Some(i) = self.param_index(l) {
             let v = self.mask_for_param(v, l);
             let all = v.all(&mut self.s.sets);
-            let own = self.s.sets.get(all).iter().copied().find(|t| matches!(self.s.tokens.all[*t as usize], Token::Param { local, .. } if local == l));
-            if own.is_some()
-                && let Some(i) = self.param_index(l).filter(|i| *i < 28)
-            {
-                self.shown.own |= 1 << i;
+            if self.s.sets.get(all).iter().any(|t| matches!(self.s.tokens.all[*t as usize], Token::Param { local, .. } if local == l)) {
+                self.shown.own |= 1 << i.min(31);
             }
         }
         self.check_store_in_param(l, v, is_handed_out, span);
