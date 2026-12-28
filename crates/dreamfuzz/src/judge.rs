@@ -200,6 +200,7 @@ impl Trial<'_> {
             End::Crash(why) => return Ok(Verdict::Failed(failure("interpreter", why.clone()))),
             End::TooLong | End::Waits => {}
             End::Trap(TrapCode::StackOverflow) if self.expected.is_none() => {}
+            End::Trap(TrapCode::Panic) if self.expected.is_none() && exhausted(&interpreted) => {}
             End::Exit(_) | End::Trap(_) => {
                 if let Some(d) = interpreted.difference(&debug) {
                     if self.expected.is_none() && d.what == "stdout" && ["Fixed {", "std.cpu"].iter().any(|w| text.contains(w)) {
