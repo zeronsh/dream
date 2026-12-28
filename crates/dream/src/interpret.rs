@@ -41,6 +41,7 @@ const MADVISE_OF_MANY: i64 = 440;
 const NANOSLEEP: i64 = 35;
 const GETPID: i64 = 39;
 const SENDFILE: i64 = 40;
+const MODULE_OF_PANICS: &str = "std.rt";
 const FORK: i64 = 57;
 const SET_TIMER: i64 = 38;
 const EXIT: i64 = 60;
@@ -500,6 +501,10 @@ fn write_pending(machine: &Machine, base: u64) -> Option<()> {
     Some(())
 }
 
+fn is_seen(sources: &SourceMap, at: Span) -> bool {
+    !at.is_none() && sources.file_of(at.lo).is_some_and(|f| sources.file(f).module != MODULE_OF_PANICS)
+}
+
 fn is_of_program(sources: &SourceMap, at: Span) -> bool {
     !at.is_none() && sources.file_of(at.lo).is_some_and(|f| !sources.file(f).module.starts_with("std."))
 }
@@ -561,7 +566,7 @@ fn run_once(module: &Module, sources: &SourceMap, args: &[OsString], shared: &Rc
     }
     let stopped = match outcome {
         Outcome::Trapped(code, at) => {
-            let at = [at].into_iter().chain(machine.stack().iter().map(|s| s.1)).find(|at| !at.is_none()).unwrap_or(at);
+            let at = [at].into_iter().chain(machine.stack().iter().map(|s| s.1)).find(|at| is_seen(sources, *at)).unwrap_or(at);
             let place = sources.loc(at.lo).map_or(String::new(), |l| format!(" at {}:{}:{}", l.file.path.display(), l.line, l.col));
             let said = if open_line.get() { String::new() } else { format!("panic: {}", said_by(&machine, thread.w[0]).as_deref().unwrap_or(code.reason())) };
             eprint!("{said}{place}\n{where_from}");
