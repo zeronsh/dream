@@ -832,6 +832,22 @@ fn is_closed(at: usize) -> bool {
     linux(READ_THE_CLOCK, 1, at, 0, 0, 0, 0) == BAD_ADDRESS
 }
 
+pub fn room_below_guard() -> usize {
+    const ROOM_TO_TELL_WHAT_RAN_OUT: usize = 65536
+    if on_windows() { ROOM_TO_TELL_WHAT_RAN_OUT } else { 0 }
+}
+
+@inline
+pub fn below_a_stack() -> usize { guard_bytes() + room_below_guard() }
+
+pub fn guard_the_stack(at: usize) -> bool {
+    if on_windows() {
+        windows.guard_the_stack(at, guard_bytes()) >= 0
+    } else {
+        guard(at, guard_bytes())
+    }
+}
+
 pub fn guard(at: usize, bytes: usize) -> bool {
     const INSTALLS_A_GUARD: usize = 102
     let asks_linux = !(on_bsd() || on_windows() || on_wasm() || on_bare())
@@ -5232,12 +5248,12 @@ pub fn connect_at_once(fd: usize, name: usize, len: usize) -> isize {
 }
 
 @inline
-pub fn prepare_stack(top: usize, start: usize, end: usize, code: usize) -> usize
+pub fn prepare_stack(top: usize, start: usize, end: usize, code: usize, below: usize = 0) -> usize
     requires aligned_to(top, 16) && inside(int_to_ptr<usize>(top - 192), 24)
 {
     if on_windows() {
         let image = int_to_ptr<usize>(top - 88)
-        image.store(start)
+        image.store(start - below)
         image.add(1).store(start)
         image.add(2).store(end)
         for i in 3..9usize { image.add(i).store(0) }

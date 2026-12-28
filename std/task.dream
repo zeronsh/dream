@@ -34,8 +34,8 @@ use std.time.{Duration, Instant, millis, seconds}
 use std.until.{give_back_kept, joined_kept, kept_at, need_with_kept}
 use std.wasm
 use std.windows.{
-    Clock, MOST_ARRIVALS, is_bell_at, new_packet, open_port, operation_at, tie_to_port, untie,
-    wait_on_port
+    Clock, MOST_ARRIVALS, commit, is_bell_at, new_packet, open_port, operation_at, tie_to_port,
+    untie, wait_on_port
 }
 
 const CURRENT_WORD: usize = 6
@@ -412,9 +412,13 @@ pub fn reserve(bytes: usize) -> usize {
     at as usize
 }
 
+fn commit_a_stack(at: usize, bytes: usize) {
+    if commit(at, bytes) < 0 { panic("there is no memory for the stack of a task") }
+}
+
 @internal
 pub fn guard_the_stack(at: usize) {
-    if !sys.guard(at, sys.guard_bytes()) {
+    if !sys.guard_the_stack(at) {
         panic(NO_MORE_GUARDS)
     }
 }
@@ -919,15 +923,21 @@ impl Loop {
         let page = sys.guard_bytes()
         if self.uncut[0] == self.uncut[1] {
             let count = min(max(self.stacks, 1), STACKS_IN_A_BLOCK)
-            let bytes = (UNKNOWN_STACK + page) * count
-            let start = stacks(bytes + page)
+            let bytes = (UNKNOWN_STACK + sys.below_a_stack()) * count
+            let start = reserve(bytes + page)
+            if on_windows() { commit_a_stack(start + bytes, page) }
             self.keep_block(start + bytes, start, bytes + page)
-            self.guard_stacks(start, count)
+            if !on_windows() { self.guard_stacks(start, count) }
             self.uncut = [start, start + bytes]
         }
         self.stacks += 1
-        self.uncut[1] -= UNKNOWN_STACK + page
-        self.uncut[1] + page
+        self.uncut[1] -= UNKNOWN_STACK + sys.below_a_stack()
+        let stack = self.uncut[1] + sys.below_a_stack()
+        if on_windows() {
+            commit_a_stack(stack, UNKNOWN_STACK)
+            guard_the_stack(stack - page)
+        }
+        stack
     }
     fn guard_stacks(mut self, start: usize, count: usize)
         requires count <= STACKS_IN_A_BLOCK
@@ -1701,7 +1711,8 @@ fn begin_with(
     let at = end - ROOM_OF_FIBER - apart
     let info_at = at - 48 - room
     int_to_ptr<u8>(at - room).copy_from(int_to_ptr<u8>(kept), kept_len)
-    let first = sys.prepare_stack(info_at, memory, end, fn_addr(enter_task))
+    let below = if class & 64 == 0 { 0 } else { sys.room_below_guard() }
+    let first = sys.prepare_stack(info_at, memory, end, fn_addr(enter_task), below)
     let f = fiber_at(at)
     let (word, other) = (thread_ptr().add(1).load(), thread_ptr().add(3).load())
     let (lent, ends) = (scratch_here(), ends_of_texts())

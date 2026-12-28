@@ -372,6 +372,16 @@ pub fn forbid(at: usize, bytes: usize) -> isize {
     done(windows_call("VirtualAlloc@kernel32", [at, bytes, COMMIT, NO_ACCESS]))
 }
 
+pub fn guard_the_stack(at: usize, bytes: usize) -> isize {
+    const FIRST_TOUCH_IS_TOLD: usize = 0x100
+    done(windows_call("VirtualAlloc@kernel32", [
+        at,
+        bytes,
+        COMMIT,
+        READ_WRITE | FIRST_TOUCH_IS_TOLD
+    ]))
+}
+
 const EXECUTE_READ: usize = 0x20
 
 pub fn make_executable(at: usize, bytes: usize) -> isize {

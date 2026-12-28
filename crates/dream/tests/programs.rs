@@ -898,15 +898,18 @@ fn a_program_that_gets_no_thread_does_its_work_with_those_it_has() {
     }
 }
 
-#[cfg(unix)]
 #[test]
-fn a_task_of_cores_that_goes_too_deep_is_told_what_ran_out() {
-    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/goes_too_deep_in_a_task.dream");
-    let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join("goes_too_deep_in_a_task");
-    let made = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "-O", source, "-o"]).arg(&program).output().unwrap();
+fn what_goes_too_deep_beside_the_first_stack_is_told_what_ran_out() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("goes-too-deep");
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = folder.join("goes_too_deep_in_a_task.dream");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/goes_too_deep_in_a_task.dream"), &source).unwrap();
+    let program = folder.join(format!("goes_too_deep{}", std::env::consts::EXE_SUFFIX));
+    let made = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "-O", "--accept-assume"]).arg(&source).arg("-o").arg(&program).output().unwrap();
     assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
-    for (what, wanted) in [("deep", "panic: stack overflow"), ("wide", "panic: out of memory: a text is longer than the room for texts")] {
-        for task in ["0", "16", "39"] {
+    let (stack, texts) = ("panic: stack overflow", "panic: out of memory: a text is longer than the room for texts");
+    for (what, tasks, wanted) in [("deep", &["0", "16", "39"][..], stack), ("wide", &["0", "16", "39"], texts), ("deep_alone", &["0"], stack), ("deep_beside", &["0"], stack)] {
+        for task in tasks {
             let ran = Command::new(&program).args([what, task]).output().unwrap();
             let said = String::from_utf8_lossy(&ran.stderr);
             assert!(!ran.status.success() && said.starts_with(wanted), "{what} {task}: {} {said}", ran.status);

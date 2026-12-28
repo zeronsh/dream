@@ -1,5 +1,10 @@
+@trusted
+
+use std.context.{Context, Room, switch}
 use std.cores.Cores
+use std.intrinsics.{addr_of, addr_of_mut, fn_addr}
 use std.sync.Atomic
+use std.task.TaskIo
 use std.time.millis
 
 @noinline
@@ -16,12 +21,40 @@ fn wide(n: usize, text: str, sum: Atomic<usize>) -> usize {
     wide(n + 1, "{text}{text}", sum) + text.len
 }
 
+fn deep_beside(sum: Atomic<usize>) -> usize {
+    let room = Room.new(65536) else { return 0 }
+    var (main, side) = (Context.empty(), Context.empty())
+    let (here, there) = (addr_of_mut(mut main), addr_of_mut(mut side))
+    let run = || { loop { switch(there, here, deep(0, sum)) } }
+    there.store(room.begin(fn_addr(run), addr_of(run).address()))
+    let all = switch(here, there)
+    room.free()
+    all
+}
+
+fn deep_alone(sum: Atomic<usize>)
+    needs Alloc
+    fails Cancelled
+{
+    provide Io = TaskIo {}
+    Io.scope |mut tasks| {
+        for _ in 0..2usize {
+            tasks.spawn || {
+                Io.sleep(millis(1)) catch { _ => return }
+                sum.add(deep(0, sum))
+            }
+        }
+    }
+}
+
 fn main(args: [str])
     needs Out, shared Alloc
     fails Cancelled
 {
     let which = args[2].to_usize() else { 0 }
     let sum = Atomic.new(0usize)
+    if args[1] == "deep_beside" { sum.add(deep_beside(sum)) }
+    if args[1] == "deep_alone" { deep_alone(sum)? }
     provide Io = Cores.new(3)
     Io.scope |mut tasks| {
         for i in 0..40usize {

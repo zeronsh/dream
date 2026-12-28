@@ -56,20 +56,22 @@ impl Room {
         if on_wasm() || size > isize.MAX as usize / 2 { fail NoRoom {} }
         let guard = sys.guard_bytes()
         let stack = (size + HEAD + PAGE - 1) / PAGE * PAGE
-        let bytes = guard + stack + FOR_TEXTS
+        let below = sys.below_a_stack()
+        let bytes = below + stack + FOR_TEXTS
         let at = sys.map_reserved(bytes)
         if sys.failed(at) { fail NoRoom {} }
         let base = at as usize
-        if on_windows() && windows.commit(base, bytes) < 0 {
+        let texts = base + below + stack
+        if on_windows() && windows.commit(base + below, stack + FOR_TEXTS) < 0 {
             sys.unmap(base, bytes)
             fail NoRoom {}
         }
-        let texts = base + guard + stack
-        for at in [base, texts + FOR_TEXTS / 2 - guard, texts + FOR_TEXTS - guard] {
-            if !sys.guard(at, guard) {
-                sys.unmap(base, bytes)
-                fail NoRoom {}
-            }
+        let is_guarded = sys.guard_the_stack(base + below - guard) &&
+            sys.guard(texts + FOR_TEXTS / 2 - guard, guard) &&
+            sys.guard(texts + FOR_TEXTS - guard, guard)
+        if !is_guarded {
+            sys.unmap(base, bytes)
+            fail NoRoom {}
         }
         Room { base, stack }
     }
@@ -78,9 +80,11 @@ impl Room {
         requires agreed()
     {
         let guard = sys.guard_bytes()
-        let texts = self.base + guard + self.stack
+        let start = self.base + sys.below_a_stack()
+        let texts = start + self.stack
         int_to_ptr<[usize; 3]>(texts - HEAD).store([code, data, 0])
-        let first = sys.prepare_stack(texts - HEAD, texts - HEAD, self.base + guard, fn_addr(enter))
+        let first =
+            sys.prepare_stack(texts - HEAD, start, texts, fn_addr(enter), sys.room_below_guard())
         let middle = texts + FOR_TEXTS / 2
         Context { stack_at: first, texts: [texts, texts + FOR_TEXTS - guard, middle, middle] }
     }
@@ -88,7 +92,7 @@ impl Room {
     pub fn free(self)
         requires agreed()
     {
-        sys.unmap(self.base, sys.guard_bytes() + self.stack + FOR_TEXTS)
+        sys.unmap(self.base, sys.below_a_stack() + self.stack + FOR_TEXTS)
     }
 }
 

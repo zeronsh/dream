@@ -2823,7 +2823,8 @@ fn give_stack(w: ptr<Worker>, f: ptr<Floor>, at: usize)
     let rests = take_at_rest(w, f, kind)
     let block = if rests != 0 { rests } else { fresh_stack(f, kind, size) }
     let memory = block + TOP_BYTES - size
-    let first = sys.prepare_stack(block - 32, memory, block, fn_addr(enter_mover))
+    let first =
+        sys.prepare_stack(block - 32, memory, block, fn_addr(enter_mover), sys.room_below_guard())
     addr_of(m.place().begun).store(true)
     addr_of(m.place().block).store(block)
     addr_of(fiber.place().stack_at).store(first)
@@ -2936,12 +2937,12 @@ fn fresh_stack(f: ptr<Floor>, kind: usize, size: usize) -> usize
 {
     let page = sys.guard_bytes()
     let stack = size + page - 1 & ~(page - 1)
-    let stride = stack + 2 * (f.peek().scratch + page)
+    let stride = stack + 2 * (f.peek().scratch + page) + sys.room_below_guard()
     let fresh = fresh_of(f, kind)
     let turn = addr_of(f.place().hoard_turn)
     take_turn(turn)
     if fresh.peek().at == fresh.peek().end {
-        let start = keep_block(f, page + stride * AT_ONCE) + page
+        let start = keep_block(f, sys.below_a_stack() + stride * AT_ONCE) + sys.below_a_stack()
         fresh.store(Fresh { at: start, end: start + stride * AT_ONCE, guarded: start })
     }
     let at = fresh.peek().at
@@ -2952,11 +2953,10 @@ fn fresh_stack(f: ptr<Floor>, kind: usize, size: usize) -> usize
     addr_of(fresh.place().at).store(at + stride)
     end_turn(turn)
     if on_windows() {
-        let below = at - page
-        if windows.commit(below, stack + page) < 0 {
+        if windows.commit(at, stack) < 0 {
             refuse("there is no memory for the stack of a task")
         }
-        guard_the_stack(below)
+        guard_the_stack(at - page)
     }
     let block = at + stack - TOP_BYTES
     prepare_block(f, block_at(block), block + BLOCK_BYTES, at + stack)
@@ -3946,12 +3946,12 @@ fn desk_bytes() -> usize { if on_libc() { DESK_BYTES_WITH_C } else { DESK_BYTES 
 pub fn prepare_desk(w: ptr<Worker>)
     requires lasting(w, 1)
 {
-    let page = sys.guard_bytes()
     let bytes = desk_bytes()
-    let size = page + bytes + DESK_SCRATCH + BLOCK_BYTES
+    let size = sys.below_a_stack() + bytes + DESK_SCRATCH + BLOCK_BYTES
     let start = if on_windows() { map_memory(size) } else { reserve(size) }
-    guard_the_stack(start)
-    let top = start + page + bytes
+    let stack = start + sys.below_a_stack()
+    guard_the_stack(stack - sys.guard_bytes())
+    let top = stack + bytes
     let block = block_at(top + DESK_SCRATCH)
     for i in COPIED_WORDS { block.add(i).store(thread_ptr().add(i).load()) }
     let places = thread_ptr().add(PLACES_WORD).load()
@@ -3970,7 +3970,13 @@ pub fn prepare_desk(w: ptr<Worker>)
     block.add(MIDDLE_WORD).store(top + DESK_SCRATCH / 2)
     addr_of(w.place().block).store(block.address())
     addr_of(w.place().desk.stack_at)
-        .store(sys.prepare_stack(top - 64, start + page, top, fn_addr(serve_first)))
+        .store(sys.prepare_stack(
+            top - 64,
+            stack,
+            top,
+            fn_addr(serve_first),
+            sys.room_below_guard()
+        ))
 }
 
 fn serve_first(_: usize) -> usize {
