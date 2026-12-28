@@ -1131,7 +1131,9 @@ impl Builder<'_> {
         let named = Origin::of(&sig.from, into).unwrap_or(0);
         let wanted = Viewed::of(self.p, out);
         let mut r = [0; 3];
-        let hides_addresses = self.props.of(self.p, out) & props::COPIED_OWNERS != 0;
+        let k = self.props.of(self.p, out);
+        let hides_addresses = k & props::COPIED_OWNERS != 0;
+        let is_seen_by_a_task = k & (props::TASKS | props::TASKS_BEHIND) != 0;
         for (i, q) in sig.params.iter().enumerate() {
             let offered = Viewed::of(self.p, q.1);
             let is_named = i < 32 && named >> i & 1 != 0;
@@ -1157,7 +1159,7 @@ impl Builder<'_> {
                 if !is_the_handler && !wanted.is_empty() && ![q.1].iter().chain(&offered.top).chain(&offered.deep).any(|m| supplied(*m)) {
                     r[slot] |= source(i, DEEP);
                 }
-                if !offered.top.iter().any(|m| supplied(*m)) {
+                if !(is_named && slot == DEEP && is_seen_by_a_task) && !offered.top.iter().any(|m| supplied(*m)) {
                     r[slot] |= source(i, TOP);
                 }
             }

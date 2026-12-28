@@ -1,0 +1,64 @@
+use std.task.{Cancelled, Task, TaskIo}
+
+struct Reader {
+    work: Task<str, Cancelled>
+}
+
+fn whole(text: str) -> Task<str, Cancelled> from text
+    needs Io
+{
+    Io.spawn(|| text)
+}
+
+fn not_said(text: str) -> Task<str, Cancelled>
+    needs Io
+{
+    Io.spawn(|| text)
+}
+
+fn said_of_another(text: str, other: str) -> Task<str, Cancelled> from other
+    needs Io
+{
+    Io.spawn(|| text)
+}
+
+fn sees_another(text: str, other: str) -> Task<str, Cancelled> from text
+    needs Io
+{
+    Io.spawn(|| if other.len > 3 { text } else { "" })
+}
+
+fn reader(text: str) -> Reader from text
+    needs Io
+{
+    Reader { work: Io.spawn(|| text) }
+}
+
+fn of_its_own(move text: String) -> Task<str, Cancelled> from text
+    needs Io
+{
+    Io.spawn(|| text[..])
+}
+
+fn main()
+    needs Out, Alloc
+    fails Cancelled
+{
+    provide Io = TaskIo.new()
+    let n = 5
+    let first = {
+        let text = "text {n}".to_string()
+        whole(text)
+    }
+    Out.println(Io.wait(move first)?)
+    let second = {
+        let text = "text {n}".to_string()
+        reader(text)
+    }
+    Out.println(Io.wait(move second.work)?)
+    let third = {
+        let other = "text {n}".to_string()
+        sees_another("text", other)
+    }
+    Out.println(Io.wait(move third)?)
+}

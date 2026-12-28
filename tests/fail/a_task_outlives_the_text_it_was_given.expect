@@ -1,0 +1,57 @@
+error[E0504]: the result holds a view from `text`, which the signature does not say
+  --> tests/fail/a_task_outlives_the_text_it_was_given.dream:16:5
+   |
+16 |     Io.spawn(|| text)
+   |     ^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn not_said(text: str) -> Task<str, Cancelled> from text
+
+error[E0504]: the result holds a view from `text`, which `from` does not list
+  --> tests/fail/a_task_outlives_the_text_it_was_given.dream:22:5
+   |
+22 |     Io.spawn(|| text)
+   |     ^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (text, other)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn said_of_another(text: str, other: str) -> Task<str, Cancelled> from (text, other)
+
+error[E0504]: the result holds a view from `other`, which `from` does not list
+  --> tests/fail/a_task_outlives_the_text_it_was_given.dream:28:5
+   |
+28 |     Io.spawn(|| if other.len > 3 { text } else { "" })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (text, other)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn sees_another(text: str, other: str) -> Task<str, Cancelled> from (text, other)
+
+error[E0504]: the result would point into `text`, which ends here
+  --> tests/fail/a_task_outlives_the_text_it_was_given.dream:40:5
+   |
+37 | fn of_its_own(move text: String) -> Task<str, Cancelled> from text
+   |                    ---- owned by this function
+...
+40 |     Io.spawn(|| text[..])
+   |     ^^^^^^^^^^^^^^^^^^^^^
+   |                 |
+   |                 borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_task_outlives_the_text_it_was_given.dream:51:9
+   |
+51 |         whole(text)
+   |         ^^^^^^^^^^^
+   |         |     |
+   |         |     this value points into `text` since here
+   |         `text` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0503]: this value points into memory that ends before it is used
+  --> tests/fail/a_task_outlives_the_text_it_was_given.dream:56:9
+   |
+56 |         reader(text)
+   |         ^^^^^^^^^^^^
+   |         |      |
+   |         |      this value points into `text` since here
+   |         `text` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+6 errors; `dream explain E0504` tells more

@@ -1,0 +1,68 @@
+use std.task.{Cancelled, Task, TaskIo}
+
+struct Reader {
+    name: str
+    work: Task<str, Cancelled>
+}
+
+fn first_word(text: str) -> Task<str, Cancelled> from text
+    needs Io
+{
+    Io.spawn(|| {
+        let end = text.find(" ") else { text.len }
+        text[..end]
+    })
+}
+
+fn moved(text: str) -> Task<str, Cancelled> from text
+    needs Io
+{
+    let task = Io.spawn(move || text)
+    task
+}
+
+fn longer(a: str, b: str) -> Task<str, Cancelled> from (a, b)
+    needs Io
+{
+    Io.spawn(|| if a.len > b.len { a } else { b })
+}
+
+fn reader(name: str, text: str) -> Reader from (name, text)
+    needs Io
+{
+    Reader { name, work: Io.spawn(|| text) }
+}
+
+fn last(texts: [str]) -> Task<str?, Cancelled> from texts
+    needs Io
+{
+    Io.spawn(|| if texts.len == 0 { None } else { Some(texts[texts.len - 1]) })
+}
+
+fn each(texts: [str]) -> Vec<Task<str, Cancelled>> from texts
+    needs Io, Alloc
+{
+    var all: Vec<Task<str, Cancelled>> = []
+    for text in texts { all.push(Io.spawn(|| text)) }
+    all
+}
+
+fn texts_so_far() -> usize { 5 }
+
+fn main()
+    needs Out, Alloc
+    fails Cancelled
+{
+    provide Io = TaskIo.new()
+    let own = "several words {texts_so_far()}"
+    let task = first_word(own)
+    Out.println(Io.wait(move task)?)
+    Out.println(Io.wait(moved(own))?)
+    Out.println(Io.wait(longer("short", own))?)
+    let read = reader("reader", own)
+    Out.println("{read.name}: {Io.wait(move read.work)?}")
+    let texts = [own[..], own[8..]]
+    Out.println("{Io.wait(last(texts))?:?}")
+    let all = each(texts)
+    for task in move all { Out.println(Io.wait(move task) else { "cancelled" }) }
+}
