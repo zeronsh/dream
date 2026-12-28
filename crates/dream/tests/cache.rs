@@ -513,7 +513,7 @@ fn a_state_that_is_packed_again_beside_a_build_is_never_a_wrong_one() {
             scope.spawn(move || {
                 let tree = format!("tree{i}");
                 for round in 0..ROUNDS {
-                    t.write(&tree, &pieces(round * 7 % PIECES, round as u64 + 1));
+                    t.write(&tree, &pieces(round * 7 % PIECES, (round + ROUNDS * i) as u64 + 1));
                     if round % 8 == 0 {
                         t.states(&tree).iter().for_each(|s| _ = std::fs::remove_file(s));
                     }
