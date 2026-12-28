@@ -210,6 +210,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
         let new: Vec<FuncId> = functions.iter().copied().filter(|f| m.bodies[*f].is_some() && !done.contains(&Fun::Module(*f))).collect();
         let compiled = par_map_large(new.len(), |k| {
             let id = new[k];
+            let _within = dream_base::crash::within(&m.decls[id].name, "code");
             compile(m, m.bodies[id].as_ref().unwrap(), &options, if m.entry == Some(id) { Role::Entry } else { Role::Plain }).map_err(|why| format!("`{}`: {why}", m.decls[id].name))
         });
         for (id, c) in new.iter().zip(compiled) {

@@ -15,6 +15,7 @@ pub mod debugger;
 pub mod diagnostics;
 pub mod driver;
 pub mod explain;
+pub mod fallback;
 mod engine;
 mod fingerprint;
 mod fix;

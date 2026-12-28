@@ -15,6 +15,7 @@ use crate::stored::{Stored, bodies_of};
 use crate::summary::{Machines, Summaries, Summary};
 use crate::versions::{Version, Versions};
 use crate::Opts;
+use dream_base::crash::within;
 use dream_base::progress::{Counter, Work, counted};
 use dream_base::{BitSet, IndexVec, StableHasher, par};
 use dream_ir::*;
@@ -315,7 +316,12 @@ impl Stages<'_> {
         let before = self.before.map(|b| &b.handed);
         let scan_before = |i: usize| before.filter(|b| b.of.get(i) == Some(&of[i]))?.scans[i].as_ref();
         let (m, versions, small) = (&*self.m, &*self.versions, self.opts.small);
-        let new = par::par_map(of.len(), 16, |i| (of[i].is_some() && scan_before(i).is_none()).then(|| handover::scan(m, versions.get(of[i]), small)));
+        let new = par::par_map(of.len(), 16, |i| {
+            (of[i].is_some() && scan_before(i).is_none()).then(|| {
+                let _within = within(&m.decls.raw[i].name, "handover");
+                handover::scan(m, versions.get(of[i]), small)
+            })
+        });
         let open = signature::open(m, self.order, |f| of[f.0 as usize].is_some().then(|| versions.links(of[f.0 as usize])));
         let functions: Vec<u32> = match self.order {
             Some(o) => o.functions.iter().map(|f| f.0).collect(),
@@ -429,6 +435,7 @@ impl Stages<'_> {
                 }
                 again = true;
                 let _busy = count.at(id.0);
+                let _within = within(&self.m.decls[id].name, "middle");
                 let f = match inputs.get(i) {
                     Some(f) => f.lock().unwrap().take().expect("a function is in one component"),
                     None => self.versions.copy(given[i]),
@@ -497,6 +504,7 @@ impl Stages<'_> {
             let is_taken = |i: usize| before.is_some_and(|b| b.given.get(i) == Some(&now[i]) && self.news.is_old(&b.scan_reads, i));
             let which: Vec<usize> = (0..n).filter(|i| now[*i].is_some() && !is_taken(*i)).collect();
             let new = par::par_map(which.len(), 8, |k| {
+                let _within = within(&self.m.decls.raw[which[k]].name, "scan");
                 let cx = self.cx(&summaries, None);
                 let s = signature::scan(&cx, FuncId(which[k] as u32), self.versions.get(now[which[k]]));
                 (s, cx.into_reads())
@@ -581,6 +589,7 @@ impl Stages<'_> {
                 }
             }
             let edited = self.versions.change(&jobs, |_, id, mut f| {
+                let _within = within(&self.m.decls[id].name, "apply");
                 let touched = signature::apply(&mut f, id, &changes);
                 debug_assert!(touched);
                 f
@@ -620,6 +629,7 @@ impl Stages<'_> {
         let bodies: Vec<Mutex<Option<Function>>> = bodies.into_iter().map(|b| Mutex::new(Some(b))).collect();
         let work = |count: &Counter, i: usize| {
             let _busy = count.at(jobs[i].0.0);
+            let _within = within(&self.m.decls[jobs[i].0].name, if stage == 1 { "prepare" } else { "complete" });
             let cx = self.cx(summaries, None);
             let f = bodies[i].lock().unwrap().take().expect("a body is worked on once");
             let f = run(&cx, jobs[i].0, f);
@@ -665,6 +675,7 @@ impl Stages<'_> {
 }
 
 pub fn run(m: &mut Module, opts: &Opts, timing: &mut Timing, keep: bool) -> Option<Kept> {
+    let _within = within(crate::WHOLE, "whole");
     let n = m.bodies.len();
     let mut versions = Versions::new(keep);
     let given = versions.add_all(std::mem::take(&mut m.bodies.raw));

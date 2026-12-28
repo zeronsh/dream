@@ -193,7 +193,7 @@ struct Seen {
     since: Instant,
 }
 
-fn plain(path: &str) -> String {
+pub fn plain(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     let mut is_mark = false;
     for c in path.chars() {

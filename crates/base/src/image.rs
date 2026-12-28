@@ -70,6 +70,9 @@ pub(crate) fn zones_are_free() -> bool {
 
 static ENDS: [AtomicUsize; ZONES] = [const { AtomicUsize::new(0) }; ZONES];
 pub(crate) static IS_LOADED: AtomicBool = AtomicBool::new(false);
+pub fn is_loaded() -> bool {
+    IS_LOADED.load(Ordering::Relaxed)
+}
 static IS_SETTLING: AtomicBool = AtomicBool::new(false);
 static COMMITTED: [AtomicUsize; ZONES] = [const { AtomicUsize::new(0) }; ZONES];
 static CURRENT: AtomicUsize = AtomicUsize::new(0);

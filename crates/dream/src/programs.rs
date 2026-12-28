@@ -3,7 +3,7 @@ use crate::driver::{Built, Whole, folder_of, store_of};
 use crate::modules::{Loaded, Stamp, imports};
 use crate::space::Merged;
 use crate::timing::Timings;
-use crate::{EXIT_FAILURE, diagnostics, fingerprint, foreign, own_program, process};
+use crate::{EXIT_FAILURE, diagnostics, fallback, fingerprint, foreign, own_program, process};
 use dream_base::packages::Reach;
 use dream_base::progress::{Busy, Counter, Work, counted};
 use dream_base::system::{FORKS, leave};
@@ -15,6 +15,7 @@ use dream_sema::PROOF;
 use dream_store::{Kind, key};
 use dream_thir::{DefId, DefKind, ImplOf, Program};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -95,6 +96,25 @@ fn bytes_of(stamps: &[Stamp]) -> Vec<u8> {
     stamps.iter().flat_map(fingerprint::bytes_of).collect()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    Made,
+    MadeWithAMistake,
+    Failed,
+}
+impl Ended {
+    fn with(status: i32) -> Ended {
+        match status {
+            0 => Ended::Made,
+            fallback::AFTER_A_MISTAKE => {
+                fallback::note_a_mistake();
+                Ended::MadeWithAMistake
+            }
+            _ => Ended::Failed,
+        }
+    }
+}
+
 pub struct Programs<'a> {
     pub o: &'a Options,
     pub merged: &'a Merged,
@@ -129,20 +149,20 @@ impl Programs<'_> {
         if !stale.is_empty() && FORKS {
             dream_base::kept::load_the_rest();
         }
-        let failed = timings.phase("programs", || self.each(&stale, program, sources, &asts))?;
+        let ended = timings.phase("programs", || self.each(&stale, program, sources, &asts))?;
         timings.work(stale.len(), "programs");
         let mut written: Vec<Stamp> = current.iter().flat_map(Job::made).collect();
         if let Some(store) = store() {
-            for j in stale.iter().zip(&failed).filter(|x| !x.1).map(|x| x.0) {
+            for (j, ended) in stale.iter().zip(&ended).filter(|x| *x.1 != Ended::Failed) {
                 let made = j.made();
-                if let Some(key) = j.key {
+                if let Some(key) = j.key.filter(|_| *ended == Ended::Made) {
                     store.put(key, &bytes_of(&made));
                 }
                 written.extend(made);
             }
             crate::driver::keep(store, true);
         }
-        let lost: Vec<String> = stale.iter().zip(&failed).filter(|x| *x.1).map(|x| x.0.output.file_name().unwrap_or_default().display().to_string()).collect();
+        let lost: Vec<String> = stale.iter().zip(&ended).filter(|x| *x.1 == Ended::Failed).map(|x| x.0.output.file_name().unwrap_or_default().display().to_string()).collect();
         if !lost.is_empty() {
             diagnostics::failure(&format!("{} not built: {}", if lost.len() == 1 { "a program was" } else { "programs were" }, lost.join(", ")));
             return Ok(Built::Counted(EXIT_FAILURE.into()));
@@ -198,18 +218,21 @@ impl Programs<'_> {
         }).collect()
     }
 
-    fn each(&self, jobs: &[Job], program: &mut Program, sources: &SourceMap, asts: &[Sheet]) -> Result<Vec<bool>, String> {
+    fn args_for(&self, j: &Job) -> Vec<OsString> {
+        let inputs: Vec<_> = self.o.inputs.iter().map(|i| i.as_os_str()).collect();
+        std::env::args_os().skip(1).filter(|a| !inputs.contains(&&a[..])).chain([self.merged.space.root.join(&j.step).into()]).collect()
+    }
+
+    fn each(&self, jobs: &[Job], program: &mut Program, sources: &SourceMap, asts: &[Sheet]) -> Result<Vec<Ended>, String> {
         if !FORKS {
-            let mut failed = vec![false; jobs.len()];
+            let mut all = vec![Ended::Failed; jobs.len()];
             crate::progress::stop();
             let compiler = std::env::current_exe().map_err(|e| format!("cannot find the compiler: {e}"))?;
-            for (j, failed) in jobs.iter().zip(&mut failed) {
-                let inputs: Vec<_> = self.o.inputs.iter().map(|i| i.as_os_str()).collect();
-                let args = std::env::args_os().skip(1).filter(|a| !inputs.contains(&&a[..])).chain([self.merged.space.root.join(&j.step).into()]);
-                let status = own_program::tell_who_holds(std::process::Command::new(&compiler).args(args).env(crate::space::STEP, &j.step)).status().map_err(|e| format!("cannot start {}: {e}", compiler.display()))?;
-                *failed = !status.success();
+            for (j, ended) in jobs.iter().zip(&mut all) {
+                let status = own_program::tell_who_holds(std::process::Command::new(&compiler).args(self.args_for(j)).env(crate::space::STEP, &j.step).env(fallback::IS_ASKED, "1")).status().map_err(|e| format!("cannot start {}: {e}", compiler.display()))?;
+                *ended = Ended::with(status.code().unwrap_or(EXIT_FAILURE.into()));
             }
-            return Ok(failed);
+            return Ok(all);
         }
         diagnostics::release();
         let at_once = par::threads().min(jobs.len()).max(1);
@@ -217,8 +240,8 @@ impl Programs<'_> {
         counted(all, &|j| jobs[j as usize].step.clone(), |count| self.each_apart(jobs, program, sources, asts, at_once, count))
     }
 
-    fn each_apart(&self, jobs: &[Job], program: &mut Program, sources: &SourceMap, asts: &[Sheet], at_once: usize, count: &Counter) -> Result<Vec<bool>, String> {
-        let mut failed = vec![false; jobs.len()];
+    fn each_apart(&self, jobs: &[Job], program: &mut Program, sources: &SourceMap, asts: &[Sheet], at_once: usize, count: &Counter) -> Result<Vec<Ended>, String> {
+        let mut all = vec![Ended::Failed; jobs.len()];
         let mut running: Vec<Option<(i32, usize, Busy)>> = (0..at_once).map(|_| None).collect();
         let mut next = 0;
         while next < jobs.len() || running.iter().any(Option::is_some) {
@@ -228,6 +251,7 @@ impl Programs<'_> {
                 let child = par::fork();
                 if child == 0 {
                     par::set_threads((par::threads() / at_once).max(1));
+                    fallback::builds_a_part(self.args_for(&jobs[next]), &jobs[next].step);
                     leave(build_one(&jobs[next], program, sources, asts, self))
                 }
                 if child > 0 {
@@ -242,13 +266,13 @@ impl Programs<'_> {
             let Some((child, status)) = process::wait_for_any() else { return Err("a process that built a program is lost".into()) };
             let ended = running.iter_mut().find(|r| r.as_ref().is_some_and(|r| r.0 == child)).and_then(Option::take);
             if let Some((_, job, _)) = ended {
-                failed[job] = status != 0;
+                all[job] = Ended::with(if status & 0x7f == 0 { status >> 8 & 0xff } else { EXIT_FAILURE.into() });
                 if status & 0x7f != 0 {
                     crate::progress::tell(&format!("internal compiler error: the process that built {} was ended by signal {}\n", jobs[job].output.display(), status & 0x7f));
                 }
             }
         }
-        Ok(failed)
+        Ok(all)
     }
 }
 

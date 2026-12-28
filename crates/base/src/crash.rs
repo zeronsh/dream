@@ -1,6 +1,7 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, PanicHookInfo, catch_unwind};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 thread_local! {
     static CAUGHT: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -33,6 +34,41 @@ pub fn note(info: &PanicHookInfo) -> bool {
         }
         c.is_some() && cfg!(panic = "unwind")
     })
+}
+
+type Worked = (*const str, &'static str);
+thread_local!(static WITHIN: Cell<Option<Worked>> = const { Cell::new(None) });
+static BROKEN: OnceLock<Option<(String, String)>> = OnceLock::new();
+
+pub struct Within<'a>(Option<Worked>, PhantomData<&'a str>);
+impl Drop for Within<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        WITHIN.set(self.0);
+    }
+}
+
+#[inline]
+pub fn within<'a>(function: &'a str, stage: &'static str) -> Within<'a> {
+    let lent = Within(WITHIN.replace(Some((function, stage))), PhantomData);
+    if let Some((broken, at)) = BROKEN.get_or_init(broken_on_purpose) {
+        assert!(broken != function || at != stage, "`{function}` is broken on purpose at `{stage}`");
+    }
+    lent
+}
+
+fn broken_on_purpose() -> Option<(String, String)> {
+    let asked = std::env::var("DREAM_BREAK").ok()?;
+    let (stage, function) = asked.split_once(':')?;
+    Some((function.into(), stage.into()))
+}
+
+pub fn blamed() -> Option<String> {
+    WITHIN.get().map(|(function, _)| unsafe { &*function }.to_owned())
+}
+
+pub fn is_for_users() -> bool {
+    !cfg!(debug_assertions) && std::env::var_os("DREAM_VERIFY").is_none_or(|v| v.is_empty())
 }
 
 pub fn checks_itself() -> bool {

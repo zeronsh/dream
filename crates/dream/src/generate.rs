@@ -1,4 +1,4 @@
-use crate::{apk, backend, bundle, debugger, engine, own_program, web};
+use crate::{apk, backend, bundle, debugger, engine, fallback, own_program, web};
 use crate::foreign::{Linked, is_archive, is_library};
 use crate::cli::{Command, Emit, Engine, Options, Style};
 use crate::modules::Stamp;
@@ -86,9 +86,9 @@ pub fn optimize(o: &Options, module: &mut Module, store: Option<&Store>, timings
     if o.engine == Engine::Optimizing {
         let before = instruction_count(module);
         let bodies = store.map(Bodies);
-        let options = dream_opt::Opts { bodies: bodies.as_ref().map(|b| b as &dyn dream_opt::stored::Bodies), ..opt_options(o) };
+        let mut options = dream_opt::Opts { bodies: bodies.as_ref().map(|b| b as &dyn dream_opt::stored::Bodies), ..opt_options(o) };
         let stats;
-        (stats, kept) = timings.phase("optimize", || dream_opt::optimize_and_keep(module, &options, keep));
+        (stats, kept) = timings.phase("optimize", || fallback::watched(o, || optimized(module, &mut options, keep)));
         timings.work(before, "insts");
         if options.time {
             crate::progress::tell(&stats.timing.to_string());
@@ -98,6 +98,16 @@ pub fn optimize(o: &Options, module: &mut Module, store: Option<&Store>, timings
         print!("{module}");
     }
     kept
+}
+
+fn optimized(module: &mut Module, options: &mut dream_opt::Opts, keep: bool) -> (dream_opt::Stats, Option<Kept>) {
+    if fallback::is_all_plain() {
+        options.level = 0;
+    }
+    let aside = if fallback::has_plain_functions() { dream_opt::aside::set_aside(module, options, fallback::is_plain) } else { None };
+    let made = dream_opt::optimize_and_keep(module, options, keep);
+    aside.into_iter().for_each(|a| a.put_back(module));
+    made
 }
 
 const MOST_TRIED_TWICE: usize = 6000;
@@ -145,7 +155,7 @@ fn size(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timing
         return Ok(web_module(o, module, sources, None, timings)?.module.len());
     }
     let linked = Linked::of(o, module, output)?;
-    let code = timings.phase("codegen", || backend::compile(module, o.target, o.engine, o.cpu, o.small, None))?;
+    let code = timings.phase("codegen", || fallback::watched(o, || backend::compile(module, o.target, o.engine, o.cpu, o.small, None)))?;
     let program = Program { target: o.target, module, code: &code, cut: &[], sources, needs: linked.needs() };
     let pieces = timings.phase("index", || Pieces::new(&program, has_debug_info(o)));
     Ok(image(o, &program, &pieces, output, timings)?.len())
@@ -153,7 +163,7 @@ fn size(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timing
 
 pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<(Stamp, Vec<Option<Code>>, Pieces), String> {
     let linked = Linked::of(o, module, output)?;
-    let code = timings.phase("codegen", || backend::compile(module, o.target, o.engine, o.cpu, o.small, store.filter(|_| !o.validate)))?;
+    let code = timings.phase("codegen", || fallback::watched(o, || backend::compile(module, o.target, o.engine, o.cpu, o.small, store.filter(|_| !o.validate))))?;
     backend::keep_promises(module, o.target, o.engine, &code)?;
     timings.measured(|| code.iter().flatten().map(|c| c.bytes.len()).sum(), "bytes");
     if o.validate {
@@ -195,14 +205,16 @@ fn web_module(o: &Options, module: &Module, sources: &SourceMap, map: Option<&Pa
     let url = map.and_then(Path::file_name).map(|name| name.to_string_lossy());
     let options = dream_wasm::Options { names: !o.strip, map: url.as_deref(), is_command: o.target.os == Os::Wasi, small: o.small, features: o.cpu.features(), ..Default::default() };
     let pausable = timings.phase("pauses", || {
-        dream_opt::pause::may_switch_stacks(module).then(|| {
-            let mut m = module.clone();
-            dream_opt::pause::make_pausable(&mut m, o.target.os == Os::Web);
-            m
+        fallback::watched(o, || {
+            dream_opt::pause::may_switch_stacks(module).then(|| {
+                let mut m = module.clone();
+                dream_opt::pause::make_pausable(&mut m, o.target.os == Os::Web);
+                m
+            })
         })
     });
     let program = dream_wasm::Program { module: pausable.as_ref().unwrap_or(module), sources };
-    let written = timings.phase("codegen", || dream_wasm::write(&program, options))?;
+    let written = timings.phase("codegen", || fallback::watched(o, || dream_wasm::write(&program, options)))?;
     timings.work(written.module.len(), "bytes");
     Ok(written)
 }

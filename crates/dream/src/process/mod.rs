@@ -50,7 +50,7 @@ pub fn command(program: &Path, args: &[OsString]) -> Command {
         return crate::engine::command(program, args);
     }
     let mut command = Command::new(dream_base::system::to_start(with_directory(program)));
-    command.args(args).env_remove(crate::space::STEP).env_remove(crate::space::AGAIN).env_remove(crate::progress::PART);
+    command.args(args).env_remove(crate::space::STEP).env_remove(crate::space::AGAIN).env_remove(crate::progress::PART).env_remove(crate::fallback::CAREFUL);
     if let Ok(compiler) = std::env::current_exe() {
         command.env(COMPILER, compiler);
     }
@@ -157,7 +157,7 @@ fn start_away_from_the_project(prepare: impl FnOnce(&mut Command) -> &mut Comman
     let nothing = std::process::Stdio::null;
     let started = std::env::current_exe().and_then(|program| {
         let own = program.parent().unwrap_or(Path::new("/"));
-        on_its_own(prepare(&mut Command::new(&program)).current_dir(own).stdout(nothing()).stderr(nothing())).spawn()
+        on_its_own(prepare(&mut Command::new(&program)).env_remove(crate::fallback::CAREFUL).current_dir(own).stdout(nothing()).stderr(nothing())).spawn()
     });
     drop(started);
 }
@@ -174,11 +174,15 @@ pub fn start_over(with: &str) -> String {
 }
 
 pub fn start_over_as(name: &str, value: &str) -> String {
+    let mut command = Command::new(std::env::current_exe().unwrap_or_default());
+    go_on_as(command.args(std::env::args_os().skip(1)).env(name, value))
+}
+
+pub fn go_on_as(command: &mut Command) -> String {
     use std::io::Write as _;
     let _ = std::io::stdout().flush();
-    let program = std::env::current_exe().unwrap_or_default();
-    let error = become_program(Command::new(&program).args(std::env::args_os().skip(1)).env(name, value).envs(crate::progress::for_a_restart(dream_base::progress::has_a_line())));
-    format!("cannot run {}: {error}", program.display())
+    let error = become_program(command.envs(crate::progress::for_a_restart(dream_base::progress::has_a_line())));
+    format!("cannot run {}: {error}", command.get_program().display())
 }
 
 pub fn disassemble(program: &Path) -> Result<String, String> {

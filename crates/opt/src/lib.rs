@@ -1,5 +1,6 @@
 pub mod abreast;
 pub mod alias;
+pub mod aside;
 pub mod balance;
 pub mod bits;
 pub mod blocks;
@@ -65,6 +66,8 @@ pub use pm::{Body, Change, ModCx, Pass, Timing};
 
 use dream_cpu::Cpu;
 use dream_ir::{FuncId, Function, Module};
+
+pub const WHOLE: &str = "*";
 
 pub type Validator<'a> = dyn Fn(&Module, FuncId, &str, &Function, &Function) -> Result<(), String> + Sync + 'a;
 

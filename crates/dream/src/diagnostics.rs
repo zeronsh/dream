@@ -2,12 +2,12 @@ use dream_base::located::Located;
 use crate::cli::{Color, Style};
 use dream_base::packages::Member;
 use dream_base::unread::NotChecked;
-use dream_base::{Diag, FxHashSet, SourceMap, render};
+use dream_base::{Diag, FxHashSet, SourceMap, StableHasher, render};
 use std::collections::BTreeSet;
 use std::io::{IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Mutex, TryLockError};
+use std::sync::{LazyLock, Mutex, TryLockError};
 
 const MOST_SHOWN: usize = 100;
 const MOST_SHOWN_BRIEFLY: usize = 25;
@@ -126,8 +126,22 @@ pub fn configure(style: Option<Style>, color: Color) {
     s.color = color.wanted(std::io::stderr().is_terminal()) && style != Style::Json;
 }
 
+pub const ALREADY_TOLD: &str = "DREAM_ALREADY_TOLD";
+static TOLD: Mutex<Vec<u64>> = Mutex::new(vec![]);
+
+pub fn told_so_far() -> String {
+    TOLD.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|h| format!("{h:x} ")).collect()
+}
+
+fn was_told_before(text: &str) -> bool {
+    static BEFORE: LazyLock<Vec<u64>> = LazyLock::new(|| std::env::var(ALREADY_TOLD).map_or(vec![], |all| all.split(' ').filter_map(|h| u64::from_str_radix(h, 16).ok()).collect()));
+    let own = StableHasher::default().str(text).finish().0;
+    TOLD.lock().unwrap_or_else(|e| e.into_inner()).push(own);
+    BEFORE.contains(&own)
+}
+
 fn write(text: &str) {
-    if !text.is_empty() {
+    if !text.is_empty() && !was_told_before(text) {
         crate::progress::tell(text);
     }
 }

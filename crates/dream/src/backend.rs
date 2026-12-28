@@ -1,5 +1,7 @@
 use crate::cli::Engine;
+use crate::fallback;
 use dream_base::{BitSet, StableHasher};
+use dream_base::crash::within;
 use dream_base::par::par_map;
 use dream_base::progress::{Work, counted};
 use dream_cpu::{Cpu, CpuName};
@@ -36,13 +38,34 @@ pub fn compile(module: &Module, target: Target, engine: Engine, cpu: CpuName, sm
         })),
         Engine::Optimizing => {
             let cpu = cpu.get();
+            let plain = plain_functions(module, cpu);
             Ok(callees_first(module, |id, f, clobbers| {
+                if plain.as_ref().is_some_and(|p| p.contains(id.0 as usize)) {
+                    let _within = within(&module.decls[id].name, "plain");
+                    return dream_fast::compile_on(target, is_before_avx, module, id, f);
+                }
                 let cx = dream_codegen::Ctx { clobbers, cpu, small, target, check: dream_opt::checks_itself(), ..Default::default() };
                 cached(module, id, f, tuned_for(target, cpu, small), store, clobbers, || dream_codegen::compile(module, id, f, &cx))
             }))
         }
         Engine::Interpreter => Err("the interpreter does not produce code".into()),
     }
+}
+
+fn plain_functions(module: &Module, cpu: &Cpu) -> Option<BitSet> {
+    if !fallback::has_plain_functions() || !cpu.has_vectors() {
+        return None;
+    }
+    let mut without_vectors = BitSet::new(module.decls.len());
+    let mut work: Vec<FuncId> = module.decls.iter_enumerated().filter(|(_, d)| d.attrs.scalar).map(|d| d.0).collect();
+    while let Some(f) = work.pop() {
+        if without_vectors.insert(f.0 as usize) {
+            work.extend(module.bodies[f].iter().flat_map(|f| dream_opt::ipo::graph::scan(f).calls).map(FuncId));
+        }
+    }
+    let mut plain = BitSet::new(module.decls.len());
+    module.decls.iter().enumerate().filter(|(i, d)| fallback::is_plain(&d.name) && !without_vectors.contains(*i)).for_each(|(i, _)| _ = plain.insert(i));
+    Some(plain)
 }
 
 pub fn keep_promises(module: &Module, target: Target, engine: Engine, code: &[Option<Code>]) -> Result<(), String> {

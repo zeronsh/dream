@@ -27,8 +27,10 @@ fn run() -> ExitCode {
             dream_base::system::leave(if reader_left { 0 } else { EXIT_FAILURE.into() });
         }
         if !shows_every_crash {
+            dream::fallback::start_a_part_over();
             dream_base::kept::start_over_if_loaded();
         }
+        dream::fallback::build_again(&info.to_string());
         if cfg!(panic = "unwind") && dream_base::crash::note(info) {
             return;
         }

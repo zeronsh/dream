@@ -11,7 +11,7 @@ use crate::modules::{Loaded, Loader, Partly, Stamp, package_of};
 use crate::timing::Timings;
 use crate::front::{Judge, Judged};
 use crate::state::{Found, Generated, Loading, Lowered, Made, State};
-use crate::{debugger, packages, progress, EXIT_FAILURE, EXIT_INTERNAL, api, apk, bench, bundle, checks, compare, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, manage, process, proofs, query, rebuild, reduce, rights, space, state, tested, trust, web};
+use crate::{debugger, packages, progress, EXIT_FAILURE, EXIT_INTERNAL, api, apk, bench, bundle, checks, compare, diagnostics, fallback, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, manage, process, proofs, query, rebuild, reduce, rights, space, state, tested, trust, web};
 use crate::packages::Access;
 use crate::space::Merged;
 use dream_base::image::{self, Zone};
@@ -343,6 +343,9 @@ pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> 
         return space::again();
     }
     diagnostics::release();
+    if matches!(&result, Ok(made) if !matches!(made, Built::Nothing)) {
+        fallback::tell();
+    }
     if o.time {
         eprint!("{}", timings.table());
     }
@@ -375,7 +378,7 @@ pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> 
                 _ => None,
             };
             progress::finish(o, &name, made.map(|m| &**m));
-            Ok(ExitCode::SUCCESS)
+            Ok(fallback::as_told(ExitCode::SUCCESS))
         }
     }
 }
@@ -476,7 +479,7 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
             None => build_key,
         }
     };
-    let place = library.made.zip(build_key.and_then(|_| state_key())).zip(project.states(o)).filter(|_| !o.fuzz && !o.orders && !o.leaks && !o.of_packages && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made)).map(|p| p.or_of_other_trees(&files));
+    let place = library.made.zip(build_key.and_then(|_| state_key())).zip(project.states(o)).filter(|_| !o.fuzz && !o.orders && !o.leaks && !o.of_packages && !o.target.is_wasm() && !fallback::is_careful() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made)).map(|p| p.or_of_other_trees(&files));
     let mut ledgers = project.ledgers();
     let next = refresh.as_ref().map(|_| process::input_as_file());
     let (output, ledger_kept) = match &next {
@@ -492,8 +495,9 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
     let whole = unsafe {
         let asked = std::env::var_os(WHOLE_BUILD).is_some();
         std::env::remove_var(WHOLE_BUILD);
-        asked || refresh.is_some()
+        asked || refresh.is_some() || fallback::is_careful()
     };
+    fallback::allow(refresh.is_none());
     let everything = unsafe {
         let asked = std::env::var_os(EVERYTHING);
         std::env::remove_var(EVERYTHING);
@@ -673,6 +677,7 @@ fn finish(o: &Options, built: Built, store: Store, keys: &[Hash128], mut stamps:
     if o.command != Command::Fix {
         diagnostics::release();
     }
+    fallback::allow(false);
     let result = match &built {
         Built::Program(program) => Some(([program.clone()].into_iter().chain(generate::made_with(o, &program.path)).collect(), false)),
         Built::Library(files) => Some((files.clone(), false)),
@@ -682,7 +687,7 @@ fn finish(o: &Options, built: Built, store: Store, keys: &[Hash128], mut stamps:
         Built::Counted(_) | Built::Apart => None,
     };
     let is_whole = o.command != Command::Fix || !diagnostics::is_holding();
-    if let Some((mut written, failed)) = result.filter(|_| is_whole && !keys.is_empty() && !diagnostics::found_internal_error()) {
+    if let Some((mut written, failed)) = result.filter(|_| is_whole && !keys.is_empty() && !diagnostics::found_internal_error() && !fallback::had_a_mistake()) {
         for (kept, read) in stamps_of(ledgers).into_iter().zip(ledgers_read) {
             if kept == read { &mut stamps } else { &mut written }.push(kept);
         }

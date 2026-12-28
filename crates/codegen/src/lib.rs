@@ -94,6 +94,7 @@ fn expand_with<M: Machine>(f: &Function, cpu: &Cpu, way: u8) -> Option<Function>
 }
 
 pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
+    let _within = dream_base::crash::within(&m.decls[id].name, "code");
     code_of(m, id, f, cx).at_a_multiple_of(f.attrs.align_log2, f.attrs.cold)
 }
 
