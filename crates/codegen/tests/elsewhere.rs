@@ -11,18 +11,25 @@ const PLACES: [(Target, &str); 6] = [(Target::X64_LINUX, "x86-64-v3"), (Target::
 
 #[test]
 fn random_programs_are_compiled_for_every_machine() {
+    let first = std::env::var("FUZZ_FIRST").map_or(0, |s| s.parse::<u64>().unwrap());
     let mut wrong = vec![];
     let mut compiled = [0; PLACES.len()];
-    for seed in 0..1200 {
+    for seed in first..first + 1800 {
         let (target, name) = PLACES[seed as usize % PLACES.len()];
         let cpu = Cpu::named(name).unwrap();
         let small = seed / 6 % 2 == 0;
-        let mut m = if seed / 12 % 2 == 0 { generate(seed, &Config { digests: false, stacks: false, ..Config::native(seed) }) } else { Campaign::kernels(seed, 1).case(seed) }.module;
+        let anywhere = |c: Config| generate(seed, &Config { digests: false, newer: false, stacks: false, ..c });
+        let mut m = match seed / 12 % 3 {
+            0 => anywhere(Config::native(seed)),
+            1 => Campaign::kernels(seed, 1).case(seed),
+            _ => anywhere(Config::tangled(seed)),
+        }
+        .module;
         if target.arch == Arch::Rv64 && m.decls.iter().any(|d| !matches!(d.sig.conv, Conv::Dream | Conv::Chain)) {
             continue;
         }
         compiled[seed as usize % PLACES.len()] += 1;
-        if seed / 24 % 4 != 0 {
+        if seed / 36 % 4 != 0 {
             dream_opt::optimize(&mut m, &dream_opt::Opts { cpu, small, ..dream_opt::Opts::default() });
         }
         for (id, f) in m.bodies.iter_enumerated().filter_map(|(id, f)| Some((id, f.as_ref()?))) {
