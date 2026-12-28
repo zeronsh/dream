@@ -102,6 +102,8 @@ unsafe extern "system" {
     fn SetHandleInformation(handle: Handle, what: u32, flags: u32) -> Bool;
     fn GetCommandLineW() -> *const u16;
     fn CreateProcessW(program: *const u16, line: *mut u16, process: *const c_void, thread: *const c_void, inherits: Bool, flags: u32, environment: *const c_void, folder: *const u16, how: *const StartUp, into: *mut Started) -> Bool;
+    fn InitializeProcThreadAttributeList(list: *mut usize, count: u32, flags: u32, size: *mut usize) -> Bool;
+    fn UpdateProcThreadAttribute(list: *mut usize, flags: u32, what: usize, value: *const Handle, size: usize, before: *mut c_void, len: *mut usize) -> Bool;
     fn GetStdHandle(which: u32) -> Handle;
     fn WaitForSingleObject(object: Handle, millis: u32) -> u32;
     fn GetExitCodeProcess(process: Handle, code: *mut u32) -> Bool;
@@ -519,6 +521,60 @@ unsafe fn stop_other_threads(snapshot: Handle) {
     }
 }
 
+const ENVIRONMENT_IS_WIDE: u32 = 0x400;
+const GIVEN_STREAMS: u32 = 0x100;
+const IS_INHERITED: u32 = 1;
+
+fn environment(told: &[(&str, impl AsRef<OsStr>)], without: &str) -> Vec<u16> {
+    let kept = std::env::vars_os().filter(|v| v.0 != without && told.iter().all(|t| v.0 != t.0));
+    let all = kept.chain(told.iter().map(|(name, value)| (name.into(), value.as_ref().to_owned())));
+    all.flat_map(|(name, value)| name.encode_wide().chain([b'=' as u16]).chain(value.encode_wide()).chain([0]).collect::<Vec<_>>()).chain([0]).collect()
+}
+
+fn own_line() -> Vec<u16> {
+    unsafe {
+        let line = GetCommandLineW();
+        let len = (0..).take_while(|i| *line.add(*i) != 0).count();
+        std::slice::from_raw_parts(line, len + 1).to_vec()
+    }
+}
+
+#[repr(C)]
+struct StartUpWithHandles {
+    how: StartUp,
+    handles: *mut usize,
+}
+
+pub fn start_apart(program: &Path, args: Option<&[&str]>, told: &[(&str, &OsStr)], without: &str, input: File) -> Result<()> {
+    const DETACHED: u32 = 8;
+    const NEW_GROUP: u32 = 0x200;
+    const HAS_HANDLES: u32 = 0x8_0000;
+    const HANDLES_THAT_ARE_INHERITED: usize = 0x2_0002;
+    let nowhere = File::options().read(true).write(true).open("NUL")?;
+    let handles = [input.as_raw_handle(), nowhere.as_raw_handle()];
+    let mut line = args.map_or_else(own_line, |args| wide(format!("dream {}", args.join(" ")).as_ref()));
+    let folder = wide(program.parent().unwrap_or(program).as_os_str());
+    let streams = [handles[0], handles[1], handles[1]];
+    let mut len = 0;
+    unsafe {
+        InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut len);
+        let mut list = vec![0usize; len.div_ceil(size_of::<usize>())];
+        check(InitializeProcThreadAttributeList(list.as_mut_ptr(), 1, 0, &mut len))?;
+        check(UpdateProcThreadAttribute(list.as_mut_ptr(), 0, HANDLES_THAT_ARE_INHERITED, handles.as_ptr(), size_of_val(&handles), null_mut(), null_mut()))?;
+        for handle in handles {
+            check(SetHandleInformation(handle, IS_INHERITED, IS_INHERITED))?;
+        }
+        let how = StartUp { size: size_of::<StartUpWithHandles>() as u32, texts: [null_mut(); 3], numbers: [0, 0, 0, 0, 0, 0, 0, GIVEN_STREAMS], show: 0, reserved: 0, more: null_mut(), streams };
+        let how = StartUpWithHandles { how, handles: list.as_mut_ptr() };
+        let mut started = Started { process: null_mut(), thread: null_mut(), ids: [0; 2] };
+        let flags = ENVIRONMENT_IS_WIDE | HAS_HANDLES | DETACHED | NEW_GROUP;
+        check(CreateProcessW(wide(program.as_os_str()).as_ptr(), line.as_mut_ptr(), null(), null(), 1, flags, environment(told, without).as_ptr().cast(), folder.as_ptr(), (&raw const how).cast(), &mut started))?;
+        CloseHandle(started.thread);
+        CloseHandle(started.process);
+    }
+    Ok(())
+}
+
 pub struct Restart {
     program: Vec<u16>,
     environment: Vec<u16>,
@@ -526,26 +582,18 @@ pub struct Restart {
 
 impl Restart {
     pub fn new(program: &Path, _: impl Iterator<Item = OsString>, told: &[(&str, String)]) -> Option<Restart> {
-        let environment = std::env::vars_os().filter(|v| told.iter().all(|t| v.0 != t.0)).chain(told.iter().map(|(name, value)| (name.into(), value.into())));
-        let mut all: Vec<u16> = environment.flat_map(|(name, value)| name.encode_wide().chain([b'=' as u16]).chain(value.encode_wide()).chain([0]).collect::<Vec<_>>()).collect();
-        all.push(0);
-        Some(Restart { program: wide(program.as_os_str()), environment: all })
+        Some(Restart { program: wide(program.as_os_str()), environment: environment(told, "") })
     }
     pub fn now(&self) -> ! {
-        const ENVIRONMENT_IS_WIDE: u32 = 0x400;
-        const GIVEN_STREAMS: u32 = 0x100;
         const NOT_YET: u32 = 4;
         const THREADS: u32 = 4;
         static HAS_BEGUN: AtomicBool = AtomicBool::new(false);
         while HAS_BEGUN.swap(true, Ordering::SeqCst) {
             unsafe { Sleep(FOREVER) };
         }
-        const IS_INHERITED: u32 = 1;
         const STREAMS: [u32; 3] = [-10i32 as u32, -11i32 as u32, -12i32 as u32];
+        let mut line = own_line();
         unsafe {
-            let line = GetCommandLineW();
-            let len = (0..).take_while(|i| *line.add(*i) != 0).count();
-            let mut line = std::slice::from_raw_parts(line, len + 1).to_vec();
             STREAMS.iter().for_each(|s| _ = SetHandleInformation(GetStdHandle(*s), IS_INHERITED, IS_INHERITED));
             let how = StartUp { size: size_of::<StartUp>() as u32, texts: [null_mut(); 3], numbers: [0, 0, 0, 0, 0, 0, 0, GIVEN_STREAMS], show: 0, reserved: 0, more: null_mut(), streams: STREAMS.map(|s| GetStdHandle(s)) };
             let mut started = Started { process: null_mut(), thread: null_mut(), ids: [0; 2] };

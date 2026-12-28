@@ -398,3 +398,49 @@ fn a_file_that_another_program_reads_is_written_once_it_is_free() {
     assert_eq!(std::fs::read_to_string(&source).unwrap(), "fn a() {}\n");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }
+
+#[test]
+#[cfg(windows)]
+fn what_a_build_leaves_behind_holds_no_file_of_its_caller() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    const IS_INHERITED: u32 = 1;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetHandleInformation(handle: *mut std::ffi::c_void, what: u32, flags: u32) -> i32;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("left behind");
+    let is_empty = || {
+        let since = Instant::now();
+        while dir.exists() && std::fs::remove_dir_all(&dir).is_err() {
+            assert!(since.elapsed() < Duration::from_secs(60), "somebody stays in the folder of the build");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    is_empty();
+    std::fs::create_dir_all(&dir).unwrap();
+    let (source, of_the_caller) = (dir.join("a.dream"), dir.join("held"));
+    let alone = || std::fs::File::options().write(true).create(true).truncate(false).share_mode(0).open(&of_the_caller);
+    std::fs::write(&source, "fn main() {}").unwrap();
+    let turns = dir.join("dream").join("turns");
+    std::fs::create_dir_all(&turns).unwrap();
+    let taken = ["at-work-0", "at-work-1"].map(|name| std::fs::File::create(turns.join(name)).unwrap());
+    taken.iter().for_each(|turn| turn.lock().unwrap());
+    let held = alone().unwrap();
+    assert!(unsafe { SetHandleInformation(held.as_raw_handle().cast(), IS_INHERITED, IS_INHERITED) } != 0);
+    let dream = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_dream")).args(args).arg(&source).env("LOCALAPPDATA", &dir).env("DREAM_WAITS_FOR_STD", "1").env_remove("XDG_CACHE_HOME").status().unwrap();
+    assert!(dream(&["check", "--no-cache"]).success() && dream(&["check"]).success());
+    drop(held);
+    let since = Instant::now();
+    while !turns.join("in-line-0").exists() {
+        assert!(since.elapsed() < Duration::from_secs(20), "the build left nobody behind who waits for a turn");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let since = Instant::now();
+    while alone().is_err() {
+        assert!(since.elapsed() < Duration::from_secs(5), "the one who waits for a turn holds a file of the caller of the build");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    drop(taken);
+    is_empty();
+}

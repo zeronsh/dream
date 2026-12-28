@@ -182,7 +182,7 @@ fn functions_on_the_plain_way_and_optimized_ones_call_each_other() {
         let names = names_of(&String::from_utf8_lossy(&ir.stdout));
         assert!(!names.is_empty(), "{file}: {}", err(&ir));
         let careful = names.iter().skip(i / 3 % 2).step_by(2).fold("none".to_owned(), |all, n| format!("{all}\n{n}\twanted"));
-        let output = place.0.join(format!("mixed{i}"));
+        let output = place.0.join(format!("mixed{i}{}", std::env::consts::EXE_SUFFIX));
         let made = place.command(&[&common[..], &["-o", output.to_str().unwrap()]].concat(), None).env("DREAM_VERIFY", "1").env("DREAM_CAREFUL", careful).output().unwrap();
         let wanted = std::fs::read_to_string(some[i].with_extension("expect")).unwrap();
         let ran = made.status.success().then(|| Command::new(&output).current_dir(&repository).output().unwrap());

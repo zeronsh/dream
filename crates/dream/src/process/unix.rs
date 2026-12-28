@@ -1,11 +1,11 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{Error, ErrorKind, Result};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus};
 use std::time::Duration;
 
@@ -77,6 +77,16 @@ pub fn input_as_file() -> File {
 
 pub fn on_its_own(command: &mut Command) -> &mut Command {
     command.process_group(0)
+}
+pub fn start_apart(program: &Path, args: Option<&[&str]>, told: &[(&str, &OsStr)], without: &str, input: File) -> Result<()> {
+    let nothing = std::process::Stdio::null;
+    let mut command = Command::new(program);
+    match args {
+        Some(args) => command.args(args),
+        None => command.args(std::env::args_os().skip(1)),
+    };
+    command.envs(told.iter().copied()).env_remove(without).current_dir(program.parent().unwrap_or(Path::new("/"))).stdin(input).stdout(nothing()).stderr(nothing());
+    on_its_own(&mut command).spawn().map(drop)
 }
 pub fn kill_group(child: &mut Child) {
     kill(-(child.id() as i32), KILL);

@@ -1,3 +1,4 @@
+pub use dream_base::system::start_apart;
 use std::ffi::{OsString, c_void};
 use std::fs::{File, OpenOptions};
 use std::io::{Error, ErrorKind, Result};

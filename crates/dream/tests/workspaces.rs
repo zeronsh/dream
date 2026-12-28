@@ -61,6 +61,13 @@ impl Place {
     fn read(&self, path: &str) -> String {
         std::fs::read_to_string(self.folder.join(path)).unwrap()
     }
+    fn forgets(&self) {
+        let since = std::time::Instant::now();
+        while let Err(e) = std::fs::remove_dir_all(self.folder.join(".dream")) {
+            assert!(cfg!(windows) && since.elapsed().as_secs() < 60, "{e}: what a build left behind still writes in its folder");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
     fn of_user(&self) -> PathBuf {
         self.folder.join(".dream/of_user")
     }
@@ -211,7 +218,7 @@ fn members_that_would_disturb_each_other_are_worked_on_alone() {
     p.write("apps/desk/main.dream", &shows("desk {self.n}"));
     for how in ["check", "build", "test"] {
         p.succeeds("", &[how, ".", "--no-cache"]);
-        std::fs::remove_dir_all(p.folder.join(".dream")).unwrap();
+        p.forgets();
     }
     p.succeeds("", &["check", "."]);
     p.succeeds("", &["build", "."]);
@@ -221,7 +228,7 @@ fn members_that_would_disturb_each_other_are_worked_on_alone() {
     assert_eq!((p.runs("shop"), p.runs("desk")), ("shop 3\n".into(), "desk 3 two\n".into()));
     p.write("apps/desk/main.dream", &shows("desk {self.n}"));
     p.write("apps/third/main.dream", "fn main( {}\n");
-    std::fs::remove_dir_all(p.folder.join(".dream")).unwrap();
+    p.forgets();
     for _ in 0..2 {
         let text = p.fails("", &["check", "."], &["apps/third/main.dream:1:"]);
         assert_eq!(text.matches("1 error").count(), 1, "{text}");
@@ -468,9 +475,9 @@ fn a_remark_or_a_file_that_nobody_reads_starts_no_whole_check() {
     while p.succeeds("", &["check", ".", "--time"]).contains("not prepared yet") {
         assert!(begin.elapsed().as_secs() < 300, "std is not laid aside");
         std::thread::sleep(std::time::Duration::from_millis(100));
-        std::fs::remove_dir_all(p.folder.join(".dream")).unwrap();
+        p.forgets();
     }
-    std::fs::remove_dir_all(p.folder.join(".dream")).unwrap();
+    p.forgets();
     p.succeeds("", &["check", "."]);
     wait_for_new_states(&p.folder);
     let web = p.read("packages/web/src/web.dream");
@@ -1012,7 +1019,7 @@ fn what_a_build_leaves_to_each_program_a_check_tells_before_and_after_it() {
         user(RIGHT);
         tells(first, &[]);
     }
-    std::fs::remove_dir_all(p.folder.join(".dream")).unwrap();
+    p.forgets();
     user(&reaches);
     assert!(tells("build", &["E0900"]).contains("not built: user"));
     let mut folder = p.folder.join(".dream/build");

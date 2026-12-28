@@ -12,7 +12,7 @@ use crate::cli::Options;
 use dream_base::kept::Restart;
 use dream_base::system::terminal;
 use std::convert::Infallible;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus};
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -156,15 +156,11 @@ pub fn start_beside(name: &str, value: &str, input: std::fs::File) {
         let _ = input.unlock();
     }
     let Some(project) = dream_base::located::project() else { return };
-    start_away_from_the_project(|beside| beside.args(std::env::args_os().skip(1)).env(name, value).env(PROJECT_LIES_AT, project).stdin(input));
+    start_away_from_the_project(None, &[(name, value.as_ref()), (PROJECT_LIES_AT, project.as_os_str())], input);
 }
 
-fn start_away_from_the_project(prepare: impl FnOnce(&mut Command) -> &mut Command) {
-    let nothing = std::process::Stdio::null;
-    let started = std::env::current_exe().and_then(|program| {
-        let own = program.parent().unwrap_or(Path::new("/"));
-        on_its_own(prepare(&mut Command::new(&program)).env_remove(crate::fallback::CAREFUL).current_dir(own).stdout(nothing()).stderr(nothing())).spawn()
-    });
+fn start_away_from_the_project(args: Option<&[&str]>, told: &[(&str, &OsStr)], input: std::fs::File) {
+    let started = std::env::current_exe().and_then(|program| start_apart(&program, args, told, crate::fallback::CAREFUL, input));
     drop(started);
 }
 
@@ -172,7 +168,7 @@ pub fn start_maker(args: &[&str], place: std::fs::File) {
     if !dream_base::system::FORKS {
         let _ = place.unlock();
     }
-    start_away_from_the_project(|maker| maker.args(args).stdin(place));
+    start_away_from_the_project(Some(args), &[], place);
 }
 
 pub fn start_over(with: &str) -> String {
