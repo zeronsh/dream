@@ -1,3 +1,4 @@
+use std.mem.Apart
 use std.memory.{aligned_to, lasting, lent}
 use std.io.forget_what_is_kept
 use std.intrinsics.{
@@ -867,23 +868,25 @@ struct Pool {
     workers: usize
     round: u32
     sleeping: u32
-    left: u32
     code: usize
     job: usize
     busy: u32
     everyone: bool
-    gate: u32
     number: u32
     crowd: usize
     test: usize
     is_ending: u32
     first: Room
+    left: Apart<u32>
+    gate: Apart<u32>
+    shares: Apart<[[u64; 8]; MOST_WORKERS]>
     invariant workers <= MOST_WORKERS
 }
 
 const OPEN: u32 = 1 << 12
 const INSIDE: u32 = OPEN - 1
-const ROUND: u32 = 13
+const AWAITED: u32 = 1 << 13
+const ROUND: u32 = 14
 
 fn pool_at(at: usize) -> ptr<Pool>
     ensures lasting(result, 1)
@@ -935,25 +938,26 @@ fn shared_pool() -> usize {
 }
 
 fn new_pool() -> usize {
-    let p = pool_at(map_memory(4096))
-    sys.wipe_on_fork(p.address(), 4096)
+    let p = pool_at(map_memory(size_of<Pool>()))
+    sys.wipe_on_fork(p.address(), size_of<Pool>())
     let room = sys.most_addresses()
     let wanted = min(min(cpu_count(), MOST_WORKERS), 1 + room / 8 / max(stack_for(room), 1))
     p.store(Pool {
         workers: 1,
         round: 0,
         sleeping: 0,
-        left: 0,
         code: 0,
         job: 0,
         busy: 0,
         everyone: false,
-        gate: 0,
         number: 0,
         crowd: 0,
         test: 0,
         is_ending: 0,
-        first: Room {}
+        first: Room {},
+        left: Apart { value: 0 },
+        gate: Apart { value: 0 },
+        shares: Apart { value: [[0; 8]; MOST_WORKERS] }
     })
     for i in 1..wanted {
         if !start_for_pool(p, i) { break }
@@ -981,7 +985,14 @@ fn is_at_rest(first: ptr<usize>) -> bool
     requires lasting(first, ROOM_WORDS)
 {
     let at = first.add(SHARED_POOL_WORD).load()
-    at != 0 && atomic_load(addr_of(pool_at(at).place().gate)) & (OPEN | INSIDE) == 0
+    if at == 0 { return false }
+    for _ in 0..SPINS {
+        if atomic_load(addr_of(pool_at(at).place().gate.value)) & (OPEN | INSIDE) == 0 {
+            return true
+        }
+        pause()
+    }
+    false
 }
 
 fn give_up_pool(first: ptr<usize>) {
@@ -999,7 +1010,7 @@ fn give_up_pool(first: ptr<usize>) {
         next = room.next().load()
         end_of_thread(room.at)
     }
-    unmap_memory(p.address(), 4096)
+    unmap_memory(p.address(), size_of<Pool>())
 }
 
 fn is_free(p: ptr<Pool>) -> bool
@@ -1017,7 +1028,7 @@ fn work(arg: usize) -> usize {
     let (round, sleeping, left) = (
         addr_of(p.place().round),
         addr_of(p.place().sleeping),
-        addr_of(p.place().left)
+        addr_of(p.place().left.value)
     )
     var seen = 0u32
     loop {
@@ -1048,7 +1059,7 @@ fn work(arg: usize) -> usize {
         } else {
             call_addr(p.peek().code, p.peek().job + index * 64)
         }
-        if p.peek().everyone && atomic_sub(left, 1u32) == 1 { futex_wake(left, 1) }
+        if p.peek().everyone && atomic_sub(left, 1u32) == AWAITED | 1 { futex_wake(left, 1) }
         leave(p)
     }
 }
@@ -1057,19 +1068,20 @@ fn work(arg: usize) -> usize {
 fn is_open(p: ptr<Pool>) -> bool
     requires lasting(p, 1)
 {
-    atomic_load(addr_of(p.place().gate)) & OPEN != 0
+    atomic_load(addr_of(p.place().gate.value)) & OPEN != 0
+}
+
+@inline
+fn is_open_for(gate: u32, round: u32) -> bool {
+    gate >> ROUND == round << ROUND >> ROUND && gate & OPEN != 0
 }
 
 fn enter(p: ptr<Pool>, round: u32) -> bool
     requires lasting(p, 1)
 {
-    let gate = addr_of(p.place().gate)
-    loop {
-        let old = atomic_load(gate)
-        if old >> ROUND != round << ROUND >> ROUND || old & OPEN == 0 { return false }
-        if atomic_cas(gate, old, old + 1).1 { break }
-    }
-    if p.peek().number == round { return true }
+    let gate = addr_of(p.place().gate.value)
+    if !is_open_for(atomic_load(gate), round) { return false }
+    if is_open_for(atomic_add(gate, 1u32), round) && p.peek().number == round { return true }
     leave(p)
     false
 }
@@ -1077,43 +1089,55 @@ fn enter(p: ptr<Pool>, round: u32) -> bool
 fn leave(p: ptr<Pool>)
     requires lasting(p, 1)
 {
-    let gate = addr_of(p.place().gate)
-    if atomic_sub(gate, 1u32) & (OPEN | INSIDE) == 1 { futex_wake(gate, 1) }
+    let gate = addr_of(p.place().gate.value)
+    if atomic_sub(gate, 1u32) & (AWAITED | INSIDE) == AWAITED | 1 { futex_wake(gate, 1) }
 }
 
-fn wait_until_none(word: ptr<u32>, counted: u32)
+fn wait_until_none(word: ptr<u32>)
     requires lasting(word, 1)
 {
-    var spins = 0u32
+    for _ in 0..patience(SPINS) {
+        if atomic_load(word) & INSIDE == 0 { return }
+        pause()
+    }
+    atomic_add(word, AWAITED)
     loop {
         let n = atomic_load(word)
-        if n & counted == 0 { break }
-        spins += 1
-        if spins > patience(SPINS) { futex_wait(word, n) } else { pause() }
+        if n & INSIDE == 0 { break }
+        futex_wait(word, n)
     }
+    atomic_sub(word, AWAITED)
 }
 
 @inline
 fn run_own_share(p: ptr<Pool>, code: usize, job: usize, everyone: bool)
     requires lasting(p, 1)
 {
-    let (left, gate) = (addr_of(p.place().left), addr_of(p.place().gate))
+    let (left, gate) = (addr_of(p.place().left.value), addr_of(p.place().gate.value))
     call_addr(code, job)
-    if everyone { wait_until_none(left, u32.MAX) }
+    if everyone { wait_until_none(left) }
     atomic_sub(gate, OPEN)
-    wait_until_none(gate, INSIDE)
+    wait_until_none(gate)
 }
 
 @noinline
 fn run_beside_parts(p: ptr<Pool>, code: usize, job: usize, everyone: bool)
     requires lasting(p, 1)
 {
-    let (all, left, gate) = (p.peek().crowd, addr_of(p.place().left), addr_of(p.place().gate))
+    let (all, left, gate) = (
+        p.peek().crowd,
+        addr_of(p.place().left.value),
+        addr_of(p.place().gate.value)
+    )
     let run = || { call_addr(code, job) }
     crowd.take_part(all, 0, fn_addr(run), addr_of(run).address())
-    if everyone { crowd.wait_for_those_in(all, left, u32.MAX) }
-    atomic_sub(gate, OPEN)
+    if everyone {
+        atomic_add(left, AWAITED)
+        crowd.wait_for_those_in(all, left, INSIDE)
+    }
+    atomic_add(gate, AWAITED - OPEN)
     crowd.wait_for_those_in(all, gate, INSIDE)
+    atomic_sub(gate, AWAITED)
 }
 
 fn run_everywhere(p: ptr<Pool>, code: usize, job: usize, everyone: bool)
@@ -1131,8 +1155,8 @@ fn run_everywhere(p: ptr<Pool>, code: usize, job: usize, everyone: bool)
     let (round, sleeping, left, gate) = (
         addr_of(p.place().round),
         addr_of(p.place().sleeping),
-        addr_of(p.place().left),
-        addr_of(p.place().gate)
+        addr_of(p.place().left.value),
+        addr_of(p.place().gate.value)
     )
     addr_of(p.place().code).store(code)
     addr_of(p.place().job).store(job)
@@ -1141,7 +1165,7 @@ fn run_everywhere(p: ptr<Pool>, code: usize, job: usize, everyone: bool)
     let next = atomic_load(round) +% 1
     addr_of(p.place().number).store(next)
     if everyone { atomic_store(left, (p.peek().workers - 1) as u32) }
-    atomic_store(gate, next << ROUND | OPEN)
+    atomic_add(gate, (1u32 << ROUND) + OPEN)
     atomic_store(round, next)
     if atomic_load(sleeping) > 0 { futex_wake(round, WOKEN_BY_ONE) }
     if in_library() {
@@ -1235,14 +1259,13 @@ pub fn par_ranges(count: usize, grain: usize, body: fn(usize, usize)) {
         body(0, count)
         return
     }
-    let workers = p.peek().workers
+    let workers = min(p.peek().workers, MOST_WORKERS)
     let call = || {
         let [start, end] = piece().peek()
         body(start, end)
     }
     let held = [fn_addr(call), addr_of(call).address()]
-    var memory = [0u64; 2064]
-    let shares = int_to_ptr<Share>((addr_of_mut(mut memory).address() + 63) & ~63)
+    let shares = addr_of(p.place().shares.value).cast<Share>()
     for i in 0..workers {
         let (start, end) = (count * i / workers, count * (i + 1) / workers)
         shares.add(i).store(Share {
@@ -1299,11 +1322,10 @@ pub fn par_workers(limit: usize, body: fn(usize)) {
         body(0)
         return
     }
-    let workers = p.peek().workers
+    let workers = min(p.peek().workers, MOST_WORKERS)
     let call = || { body(piece().peek()[0]) }
     let held = [fn_addr(call), addr_of(call).address()]
-    var memory = [0u64; 2064]
-    let posts = int_to_ptr<Post>((addr_of_mut(mut memory).address() + 63) & ~63)
+    let posts = addr_of(p.place().shares.value).cast<Post>()
     for i in 0..workers {
         posts.add(i).store(Post {
             base: posts.address(),
