@@ -120,6 +120,25 @@ fn version(root: &Path, out: &Path) -> String {
     }
 }
 
+fn links_with_lld() -> bool {
+    let of = |name: &str| std::env::var(name).unwrap_or_default();
+    let is_usual = of("TARGET") == "x86_64-unknown-linux-gnu" && of("HOST") == of("TARGET") && of("RUSTC_LINKER").is_empty() && !of("CARGO_ENCODED_RUSTFLAGS").contains("fuse-ld");
+    let toolchain = || std::process::Command::new(of("RUSTC")).args(["--print", "sysroot"]).output().ok().and_then(|o| String::from_utf8(o.stdout).ok());
+    is_usual && toolchain().is_some_and(|t| Path::new(t.trim()).join("lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/ld.lld").exists())
+}
+
+fn leave_out_what_never_runs(directory: &Path) {
+    if !links_with_lld() {
+        return;
+    }
+    println!("cargo::rustc-link-arg-bins=-Wl,--icf=all");
+    if directory.components().any(|c| c.as_os_str() == "release") {
+        let script = directory.join("without_tables_to_unwind.ld");
+        std::fs::write(&script, "SECTIONS { /DISCARD/ : { *(.eh_frame) } } INSERT AFTER .text;\n").unwrap();
+        println!("cargo::rustc-link-arg-bins=-Wl,--no-eh-frame-hdr,-T,{}", script.display());
+    }
+}
+
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=../base/src/sha256.rs");
@@ -154,6 +173,7 @@ fn main() {
     }
     table += "];\n";
     let directory = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    leave_out_what_never_runs(&directory);
     println!("cargo::rustc-env=VERSION_OF_DREAM={}", version(&root, &directory));
     std::fs::write(directory.join("std_modules.rs"), table).unwrap();
     std::fs::write(directory.join("official.rs"), official(&root.join("packages"), &directory)).unwrap();
