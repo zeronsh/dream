@@ -5,7 +5,7 @@ use super::known::Known;
 use super::licm::{finite, tells_alike};
 use super::poly::Poly;
 use super::scev::*;
-use super::unroll::{factor, few_turns, follow, replicate};
+use super::unroll::{factor, few_turns, follow, replicate, weight};
 use crate::clone::Cloner;
 use dream_base::{FxHashSet, Span};
 use dream_ir::cfg::LoopId;
@@ -15,6 +15,9 @@ const SPLIT_SIZE: usize = 150;
 const SEARCH_SIZE: usize = 10;
 const SPLIT_BLOCKS: usize = 24;
 const MOST_PRODUCTS: usize = 2;
+const MOST_IN_TURN: u64 = 4;
+const IN_TURN_SIZE: usize = 160;
+const MOST_STEP: u64 = 1 << 32;
 
 struct Item {
     inst: InstId,
@@ -221,7 +224,7 @@ fn conditions(f: &mut Function, pre: Block, safe: &Safe, trip: Option<&Trip>, sp
 
 pub fn split(f: &mut Function, known: &mut Known, skip: &mut FxHashSet<Block>, cpu: &dream_cpu::Cpu) -> bool {
     let n = known.nest(f);
-    let mut work: Vec<(LoopId, Survey, usize, Vec<Product>)> = vec![];
+    let mut work: Vec<(LoopId, Survey, usize, Vec<Product>, Vec<InTurn>)> = vec![];
     {
         let mut s = Scev::new(f, &n);
         for l in n.loops.loops.ids() {
@@ -238,14 +241,15 @@ pub fn split(f: &mut Function, known: &mut Known, skip: &mut FxHashSet<Block>, c
             let Some((_, trip)) = &v.trip else { continue };
             let searches = shape.exits.len() > 1 && n.is_larger(f, l, SEARCH_SIZE);
             let copies = if v.items.len() == gain && !v.barrier && !searches { factor(f, &n, l, &v.items.iter().map(|x| x.inst).collect::<Vec<_>>(), cpu) } else { 1 };
+            let (copies, in_turn) = if copies == 1 && !v.barrier { taken_in_turn(&mut s, l) } else { (copies, vec![]) };
             if gain == 0 && (copies == 1 || few_turns(f, &n, &mut s, l).is_some()) || trip.known.is_some_and(|k| k < 8.max(3 * copies as u64)) {
                 continue;
             }
-            work.push((l, v, copies, products(&mut s, l)));
+            work.push((l, v, copies, products(&mut s, l), in_turn));
         }
     }
-    for (l, v, copies, products) in &work {
-        let header = split_loop(f, &n, *l, v, *copies, products);
+    for (l, v, copies, products, in_turn) in &work {
+        let header = split_loop(f, &n, *l, v, *copies, products, in_turn);
         skip.insert(v.shape.header);
         skip.remove(&header);
     }
@@ -253,6 +257,70 @@ pub fn split(f: &mut Function, known: &mut Known, skip: &mut FxHashSet<Block>, c
         known.blocks();
     }
     !work.is_empty()
+}
+
+struct InTurn {
+    inst: InstId,
+    of: Value,
+    mask: u64,
+    first: u64,
+    step: u64,
+}
+
+impl InTurn {
+    fn told(&self, copies: u64) -> u64 {
+        (copies << self.step.trailing_zeros()) - 1
+    }
+}
+
+fn taken_in_turn(s: &mut Scev, l: LoopId) -> (usize, Vec<InTurn>) {
+    let (f, n) = (s.f, s.n);
+    let insts: Vec<InstId> = n.loops.loops[l].blocks.iter().flat_map(|b| f.blocks[*b].insts.iter().copied()).collect();
+    let mut found = vec![];
+    for &inst in &insts {
+        let (of, mask) = match f.insts[inst].op {
+            Inst::Bin(BinOp::And, of, k) => (of, f.as_iconst(k).unwrap_or(0) as u64),
+            Inst::Cast(CastOp::Trunc, Type::B1, of) => (of, 1),
+            _ => continue,
+        };
+        if mask == 0 {
+            continue;
+        }
+        let counted = s.poly(of).split_iter(l).and_then(|(first, step)| first.as_const().zip(step.as_const()));
+        let Some((first, step)) = counted.filter(|c| (1..=MOST_STEP).contains(&c.1.unsigned_abs())) else { continue };
+        let x = InTurn { inst, of, mask, first: first as u64, step: step as u64 };
+        if mask & x.told(MOST_IN_TURN) >> x.step.trailing_zeros() << x.step.trailing_zeros() != 0 {
+            found.push(x);
+        }
+    }
+    let is_compared = |x: &InTurn| {
+        let v = f.insts[x.inst].first;
+        let asks = |i: &InstId| matches!(f.insts[*i].op, Inst::Cmp(Cc::Eq | Cc::Ne, a, b) if a == v && f.as_iconst(b).is_some());
+        insts.iter().any(asks)
+    };
+    found.retain(|x| x.mask <= x.told(MOST_IN_TURN) || is_compared(x));
+    let copies = if found.iter().all(|x| x.mask <= x.told(2)) { 2 } else { MOST_IN_TURN as usize };
+    let size: usize = insts.iter().map(|i| weight(f, n.claims(f), *i)).sum();
+    if found.is_empty() || size * copies > IN_TURN_SIZE { (1, vec![]) } else { (copies, found) }
+}
+
+fn answer_in_turn(f: &mut Function, blocks: &[Block], made: Value, x: &InTurn, of: Value, now: u64, copies: u64) {
+    let place = blocks.iter().find_map(|b| f.blocks[*b].insts.iter().position(|i| f.insts[*i].first == made).map(|at| (*b, at)));
+    let (b, at) = place.expect("each copy has what the first one has");
+    let i = f.blocks[b].insts[at];
+    let (ty, span) = (f.ty(made), f.spans[i]);
+    let low = wrap(ty, (now & x.mask & x.told(copies)) as i64);
+    let above = x.mask & !x.told(copies);
+    if above == 0 {
+        f.insts[i].op = Inst::Iconst(ty, low);
+        return;
+    }
+    let mut e = Emit::new(f, span);
+    let high = e.bini(BinOp::And, of, above as i64);
+    let low = e.iconst(ty, low);
+    let new = e.out;
+    f.insts[i].op = Inst::Bin(BinOp::Or, high, low);
+    f.blocks[b].insts.splice(at..at, new);
 }
 
 struct Product {
@@ -272,7 +340,7 @@ fn products(s: &mut Scev, l: LoopId) -> Vec<Product> {
     growing.take(MOST_PRODUCTS).collect()
 }
 
-fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey, copies: usize, products: &[Product]) -> Block {
+fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey, copies: usize, products: &[Product], in_turn: &[InTurn]) -> Block {
     let sh = &v.shape;
     let h = sh.header;
     let span = f.blocks[sh.latch].term_span;
@@ -411,6 +479,15 @@ fn split_loop(f: &mut Function, n: &Nest, l: LoopId, v: &Survey, copies: usize, 
         let latches: Vec<Block> = std::iter::once(latch).chain(made.iter().map(|c| c.block(latch))).collect();
         for b in &latches[..copies - 1] {
             follow(f, *b, |t| t != middle);
+        }
+        for x in in_turn {
+            let v = cl.vals.get(f.insts[x.inst].first);
+            for turn in 0..copies {
+                let of_turn = |v: Value| if turn == 0 { v } else { made[turn - 1].vals.get(v) };
+                let own: Vec<Block> = blocks.iter().map(|b| if turn == 0 { *b } else { made[turn - 1].block(*b) }).collect();
+                let now = x.first.wrapping_add(x.step.wrapping_mul(turn as u64));
+                answer_in_turn(f, &own, of_turn(v), x, of_turn(cl.vals.get(x.of)), now, copies as u64);
+            }
         }
     }
     ch

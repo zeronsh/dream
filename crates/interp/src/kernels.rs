@@ -403,6 +403,9 @@ impl Kernel<'_> {
         if self.r.chance(8) {
             return self.member(x);
         }
+        if self.r.chance(8) {
+            return self.in_turn();
+        }
         let cc = self.r.pick(&[Cc::Eq, Cc::Ne, Cc::Slt, Cc::Ult, Cc::Sge, Cc::Ugt, Cc::Sle, Cc::Uge]);
         let c = self.b.cmp(cc, x, y);
         if self.size < 3 && self.r.chance(15) {
@@ -412,6 +415,30 @@ impl Kernel<'_> {
             return self.b.bin(op, c, d);
         }
         c
+    }
+    fn in_turn(&mut self) -> Value {
+        let ty = self.r.pick(&[Type::I64, Type::I64, Type::I32, Type::I8]);
+        let mut x = if ty == Type::I64 { self.i } else { self.b.cast(CastOp::Trunc, ty, self.i) };
+        let by = self.r.pick(&[1i64, 1, 1, 2, 3, 5, 6, -1, 1 << 20]);
+        if by != 1 {
+            let by = self.b.iconst(ty, by);
+            x = self.b.bin(BinOp::Mul, x, by);
+        }
+        let from = self.r.pick(&[0i64, 0, 0, 1, 3, -1, 6]);
+        if from != 0 {
+            let from = self.b.iconst(ty, from);
+            x = self.b.bin(BinOp::Add, x, from);
+        }
+        if self.r.chance(25) {
+            return self.b.cast(CastOp::Trunc, Type::B1, x);
+        }
+        let mask = self.r.pick(&[1i64, 1, 2, 3, 3, 6, 7, 8, 15, 63]);
+        let mask = self.b.iconst(ty, mask);
+        let low = self.b.bin(BinOp::And, x, mask);
+        let wanted = self.r.pick(&[0i64, 0, 1, 2, 3]);
+        let wanted = self.b.iconst(ty, wanted);
+        let cc = self.r.pick(&[Cc::Eq, Cc::Eq, Cc::Ne, Cc::Ult]);
+        self.b.cmp(cc, low, wanted)
     }
     fn member(&mut self, x: Value) -> Value {
         let (cc, op) = self.r.pick(&[(Cc::Eq, BinOp::Or), (Cc::Ne, BinOp::And)]);
@@ -728,7 +755,15 @@ impl Kernel<'_> {
                 }
             }
         } else {
-            match self.r.below(14) {
+            match self.r.below(15) {
+                14 if ty != Type::B1 => {
+                    let i = if ty == Type::I64 { self.i } else { self.b.cast(CastOp::Trunc, ty, self.i) };
+                    let mask = self.r.pick(&[1i64, 1, 3, 3, 7, 5, 12]);
+                    let mask = self.b.iconst(ty, mask);
+                    let low = self.b.bin(BinOp::And, i, mask);
+                    let op = self.r.pick(&[BinOp::Add, BinOp::Xor, BinOp::Mul]);
+                    self.b.bin(op, x, low)
+                }
                 12 => {
                     let d = if self.r.chance(50) { self.r.pick(&[2i64, 3, 7, 10, 25, 60, 64, 100, 125, -3, -8]) } else { self.r.below(1 << (ty.scalar_bits() - 1).min(31)) as i64 | 2 };
                     let d = self.b.iconst(ty, d);

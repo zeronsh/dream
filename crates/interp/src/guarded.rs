@@ -195,6 +195,49 @@ impl Text {
         let v = self.def(&format!("{op} {x}, {y}"));
         self.add(&v, ty);
     }
+    fn either(&mut self) {
+        let word = self.number(LIMITS, "i64", 64);
+        let (one, zero) = (self.def("iconst.i64 1"), self.def("iconst.i64 0"));
+        let row = self.def(&format!("lshr {word}, {one}"));
+        let kind = if self.r.chance(80) { word } else { self.number(NUMBERS, "i64", 64) };
+        let bit = self.def(&format!("and {kind}, {one}"));
+        let first = self.def(&format!("cmp.eq {bit}, {zero}"));
+        let bases: [String; 4] = std::array::from_fn(|k| self.def(&format!("addr v0 + {}", [NUMBERS, NUMBERS + 64, OUT, OUT + 128][k])));
+        let (ty, bits) = self.r.pick(&INTS);
+        let (checked, two, stores, both) = (self.r.chance(80), self.r.chance(50), self.r.chance(20), self.r.chance(30));
+        let [yes, no, on] = self.blocks();
+        let hint = self.r.pick(&["", "", "", " likely"]);
+        self.line(&format!("br {first}, b{yes}, b{no}{hint}"));
+        let sum = self.sum.clone();
+        for (arm, block) in [yes, no].into_iter().enumerate() {
+            _ = writeln!(self.s, "b{block}:");
+            let most = self.r.pick(&[4, 8, 8, 16]);
+            let most = self.def(&format!("iconst.i64 {most}"));
+            let row = if both && self.r.chance(50) { bit.clone() } else { row.clone() };
+            let sound = self.def(&format!("cmp.ult {row}, {most}"));
+            if checked {
+                self.line(&format!("check.bounds {sound}"));
+            }
+            let row = if checked { row } else { bit.clone() };
+            let at = self.def(&format!("addr {} + {row} * 8", bases[arm]));
+            let align = if self.r.chance(80) { bits / 8 } else { 1 };
+            let mut v = self.def(&format!("load.{ty} {at} + 0 align {align}"));
+            if two {
+                let at = self.def(&format!("addr {} + {row} * 8", bases[3 - arm]));
+                let other = self.def(&format!("load.{ty} {at} + 0 align {align}"));
+                v = self.def(&format!("sub {v}, {other}"));
+            }
+            if stores {
+                let at = self.def(&format!("addr {} + {row} * 8", bases[2 + arm]));
+                self.line(&format!("store {sum}, {at} + 0 align 8"));
+            }
+            self.line(&format!("jump b{on}({v})"));
+        }
+        let v = format!("v{}", self.next);
+        self.next += 1;
+        _ = writeln!(self.s, "b{on}({v}: {ty}):");
+        self.add(&v, ty);
+    }
     fn again(&mut self) {
         if self.guards.is_empty() {
             return;
@@ -206,13 +249,14 @@ impl Text {
     }
     fn steps(&mut self) {
         for _ in 0..self.r.range(3, 12) {
-            match self.r.weighted(&[30, 10, 30, 14, 6, 6, 8]) {
+            match self.r.weighted(&[30, 10, 30, 14, 6, 6, 12, 8]) {
                 0 => self.floats(),
                 1 => self.store(),
                 2 => self.division(),
                 3 => self.element(),
                 4 => self.shift(),
                 5 => self.total(),
+                6 => self.either(),
                 _ => self.again(),
             }
         }

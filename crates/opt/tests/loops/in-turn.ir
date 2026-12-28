@@ -1,0 +1,54 @@
+func @every_other(v0: ptr readonly nonnull, v1: i64) -> i64 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i64 63
+  v5 = iconst.i64 7
+  jump b1(v2, v3)
+b1(v10: i64, v11: i64):
+  v12 = and v11, v4
+  v13 = addr v0 + v12 * 8 + 0
+  v14 = load.i64 v13 + 0 align 8
+  v15 = mul v11, v5
+  v16 = xor v15, v14
+  v17 = and v10, v3
+  v18 = cmp.eq v17, v2
+  br v18, b2, b3(v16)
+b2:
+  v19 = add v16, v10
+  jump b3(v19)
+b3(v20: i64):
+  v21 = add v10, v3
+  v22 = cmp.ult v21, v1
+  br v22, b1(v21, v20), b4
+b4:
+  ret v20
+}
+
+func @a_step_of_its_own_for_each_of_four(v0: ptr readonly nonnull, v1: i64) -> i64 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i64 63
+  v5 = iconst.i64 3
+  v6 = iconst.i64 1023
+  jump b1(v2, v3, v2)
+b1(v10: i64, v11: i64, v12: i64):
+  v13 = and v10, v6
+  v14 = cmp.eq v13, v2
+  v15 = select v14, v2, v12
+  v16 = and v15, v4
+  v17 = addr v0 + v16 * 8 + 0
+  v18 = load.i64 v17 + 0 align 8
+  v19 = mul v11, v5
+  v20 = xor v19, v18
+  v21 = and v10, v5
+  v22 = shl v21, v3
+  v23 = add v15, v22
+  v24 = add v23, v3
+  v25 = add v10, v3
+  v26 = cmp.ult v25, v1
+  br v26, b1(v25, v20, v24), b2
+b2:
+  ret v20
+}

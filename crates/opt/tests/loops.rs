@@ -297,6 +297,19 @@ fn long_loops_that_look_for_a_record_are_vectorized() {
 }
 
 #[test]
+fn a_loop_that_asks_whose_turn_it_is_is_written_out_for_each() {
+    let m = parse::parse_module(include_str!("loops/in-turn.ir")).unwrap();
+    for (name, most) in [("every_other", 2), ("a_step_of_its_own_for_each_of_four", 4)] {
+        let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
+        dream_opt::loops::optimize(&mut f, &m);
+        f.compact();
+        let loads = f.insts.iter().filter(|i| matches!(i.op, dream_ir::Inst::Load(..))).count();
+        let asks = f.insts.iter().filter(|i| matches!(i.op, dream_ir::Inst::Bin(dream_ir::BinOp::And, _, k) if matches!(f.as_iconst(k), Some(1 | 3)))).count();
+        assert!(loads > most && asks < 2, "@{name}: {loads} turns ask {asks} times\n{}", print::function(Some(&m), name, &f));
+    }
+}
+
+#[test]
 fn what_a_view_holds_and_what_is_read_beside_it_make_vectors_safe() {
     let m = parse::parse_module(include_str!("loops/views.ir")).unwrap();
     for (name, wanted) in [("columns", true), ("between_two_others", true), ("after_both_others", false)] {
