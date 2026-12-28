@@ -1341,7 +1341,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let is_from_here = homes.is_captured_from_here(id, c.local) || is_left && !homes.is_captured_from_elsewhere(id, c.local);
             let Some(of) = is_from_here.then_some(env).or_else(|| homes.whose_captured(id, c.local).and_then(|w| self.env_with(w))) else {
                 let (span, what) = (self.body().locals[c.local].span, format!("`{}`", self.body().locals[c.local].name));
-                if !self.is_run_once(id) || !self.body().closures[id].moves {
+                if is_left || !self.is_run_once(id) || !self.body().closures[id].moves {
                     self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, b.lay.ty));
                 }
                 continue;

@@ -883,7 +883,11 @@ fn only_reads(b: &Body, e: ExprId, l: LocalId, looks: bool) -> bool {
         ExprKind::Is(x, Mode::Read, pat) if !b.lends(pat) => only_reads(b, x, l, true),
         ExprKind::Match { scrut, mode: Mode::Read, arms } if !b.arms[arms].iter().any(|a| b.lends(a.pat)) => only_reads(b, scrut, l, true) && b.arms[arms].iter().all(|a| (a.guard.is_none() || only_reads(b, a.guard, l, false)) && only_reads(b, a.body, l, false)),
         ExprKind::For { pat, iter, mode: Mode::Read, ref invariants, body, .. } if !b.lends(pat) => only_reads(b, iter, l, true) && b.expr_lists[*invariants].iter().all(|x| only_reads(b, *x, l, false)) && only_reads(b, body, l, false),
-        ExprKind::Closure(c) => !b.closures[c].captures.iter().any(|q| q.local == l),
+        ExprKind::Closure(c) => {
+            let c = &b.closures[c];
+            let mut of = c.captures.iter().filter(|q| q.local == l).peekable();
+            c.copies.iter().all(|x| only_reads(b, x.1, l, false)) && (of.peek().is_none() || of.all(|q| q.mode != Mode::Mut) && only_reads(b, c.body, l, false))
+        }
         ExprKind::Block { stmts, tail } => {
             let goes = |s: &Stmt| matches!(s.kind, StmtKind::Let { init, mode: Mode::Move, .. } if init.is_some() && is_field_or_all_of(b, init, l));
             let mut only = true;

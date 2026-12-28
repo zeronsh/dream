@@ -1,0 +1,461 @@
+use std.alloc.{Arena, Heap}
+
+struct Two { a: String, l: Vec<u8> }
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: "a text of {n} letters", l: [1u8; n + 20] }
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { v.len }
+
+@noinline
+fn eats_two(move v: Two) -> usize { v.l.len + v.a.len }
+
+@noinline
+fn runs(f: once fn() -> usize) -> usize { f() }
+
+@noinline
+fn may(f: once fn() -> usize, yes: bool) -> usize { if yes { f() } else { 0 } }
+
+fn t1(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(|| runs(move || eats_two(move x)), yes) + k.len
+}
+
+fn t2(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(|| runs(move || eats(move x.l) + x.a.len), yes) + k.len
+}
+
+fn t3(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(move || runs(|| eats(move x.l) + x.a.len), yes) + k.len
+}
+
+fn t4(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(move || runs(move || eats(move x.l) + x.a.len), yes) + k.len
+}
+
+fn t5(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(|| runs(|| eats(move x.l) + x.a.len), yes) + k.len
+}
+
+fn t6(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(move || { let g = move || eats_two(move x); g() }, yes) + k.len
+}
+
+fn t7(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(move || { let g = || runs(|| eats(move x.l)); g() }, yes) + k.len
+}
+
+fn t8(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(|| { let g = || eats_two(move x); g() }, yes) + k.len
+}
+
+fn t9(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    x.l.push(1)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(|| runs(move || eats_two(move x)), yes) + k.len
+}
+
+fn t11(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    x.l.push(1)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(move || runs(|| eats(move x.l) + x.a.len), yes) + k.len
+}
+
+fn t13(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    x.l.push(1)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(|| runs(|| eats(move x.l) + x.a.len), yes) + k.len
+}
+
+fn t15(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    x.l.push(1)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(move || { let g = || runs(|| eats(move x.l)); g() }, yes) + k.len
+}
+
+fn t17(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    x = two(n + 1)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(|| runs(move || eats_two(move x)), yes) + k.len
+}
+
+fn t18(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    x = two(n + 1)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(|| runs(move || eats(move x.l) + x.a.len), yes) + k.len
+}
+
+fn t19(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    x = two(n + 1)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(move || runs(|| eats(move x.l) + x.a.len), yes) + k.len
+}
+
+fn t20(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    x = two(n + 1)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(move || runs(move || eats(move x.l) + x.a.len), yes) + k.len
+}
+
+fn t21(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    x = two(n + 1)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(|| runs(|| eats(move x.l) + x.a.len), yes) + k.len
+}
+
+fn t22(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    x = two(n + 1)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(move || { let g = move || eats_two(move x); g() }, yes) + k.len
+}
+
+fn t23(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    x = two(n + 1)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(move || { let g = || runs(|| eats(move x.l)); g() }, yes) + k.len
+}
+
+fn t24(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    x = two(n + 1)
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(|| { let g = || eats_two(move x); g() }, yes) + k.len
+}
+
+fn t25(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    if yes { x = two(n + 1) }
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(|| runs(move || eats_two(move x)), yes) + k.len
+}
+
+fn t26(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    if yes { x = two(n + 1) }
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(|| runs(move || eats(move x.l) + x.a.len), yes) + k.len
+}
+
+fn t27(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    if yes { x = two(n + 1) }
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(move || runs(|| eats(move x.l) + x.a.len), yes) + k.len
+}
+
+fn t28(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    if yes { x = two(n + 1) }
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(move || runs(move || eats(move x.l) + x.a.len), yes) + k.len
+}
+
+fn t29(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    if yes { x = two(n + 1) }
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(|| runs(|| eats(move x.l) + x.a.len), yes) + k.len
+}
+
+fn t30(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    if yes { x = two(n + 1) }
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(move || { let g = move || eats_two(move x); g() }, yes) + k.len
+}
+
+fn t31(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    if yes { x = two(n + 1) }
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(move || { let g = || runs(|| eats(move x.l)); g() }, yes) + k.len
+}
+
+fn t32(n: usize, yes: bool) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    if yes { x = two(n + 1) }
+    provide Alloc = Arena {}
+    let k = "{n}"
+    may(|| { let g = || eats_two(move x); g() }, yes) + k.len
+}
+
+test "whole" {
+    provide Alloc = Heap {}
+    expect t1(3, false) == 1
+    expect t1(3, true) > 5
+}
+
+test "a part" {
+    provide Alloc = Heap {}
+    expect t2(3, false) == 1
+    expect t2(3, true) > 5
+}
+
+test "a part, move and lent" {
+    provide Alloc = Heap {}
+    expect t3(3, false) == 1
+    expect t3(3, true) > 5
+}
+
+test "a part, moved twice" {
+    provide Alloc = Heap {}
+    expect t4(3, false) == 1
+    expect t4(3, true) > 5
+}
+
+test "a part, lent twice" {
+    provide Alloc = Heap {}
+    expect t5(3, false) == 1
+    expect t5(3, true) > 5
+}
+
+test "a closure with a name" {
+    provide Alloc = Heap {}
+    expect t6(3, false) == 1
+    expect t6(3, true) > 5
+}
+
+test "a lent one with a name" {
+    provide Alloc = Heap {}
+    expect t7(3, false) == 1
+    expect t7(3, true) > 5
+}
+
+test "both lent" {
+    provide Alloc = Heap {}
+    expect t8(3, false) == 1
+    expect t8(3, true) > 5
+}
+
+test "whole, changed" {
+    provide Alloc = Heap {}
+    expect t9(3, false) == 1
+    expect t9(3, true) > 5
+}
+
+test "a part, move and lent, changed" {
+    provide Alloc = Heap {}
+    expect t11(3, false) == 1
+    expect t11(3, true) > 5
+}
+
+test "a part, lent twice, changed" {
+    provide Alloc = Heap {}
+    expect t13(3, false) == 1
+    expect t13(3, true) > 5
+}
+
+test "a lent one with a name, changed" {
+    provide Alloc = Heap {}
+    expect t15(3, false) == 1
+    expect t15(3, true) > 5
+}
+
+test "whole, filled again" {
+    provide Alloc = Heap {}
+    expect t17(3, false) == 1
+    expect t17(3, true) > 5
+}
+
+test "a part, filled again" {
+    provide Alloc = Heap {}
+    expect t18(3, false) == 1
+    expect t18(3, true) > 5
+}
+
+test "a part, move and lent, filled again" {
+    provide Alloc = Heap {}
+    expect t19(3, false) == 1
+    expect t19(3, true) > 5
+}
+
+test "a part, moved twice, filled again" {
+    provide Alloc = Heap {}
+    expect t20(3, false) == 1
+    expect t20(3, true) > 5
+}
+
+test "a part, lent twice, filled again" {
+    provide Alloc = Heap {}
+    expect t21(3, false) == 1
+    expect t21(3, true) > 5
+}
+
+test "a closure with a name, filled again" {
+    provide Alloc = Heap {}
+    expect t22(3, false) == 1
+    expect t22(3, true) > 5
+}
+
+test "a lent one with a name, filled again" {
+    provide Alloc = Heap {}
+    expect t23(3, false) == 1
+    expect t23(3, true) > 5
+}
+
+test "both lent, filled again" {
+    provide Alloc = Heap {}
+    expect t24(3, false) == 1
+    expect t24(3, true) > 5
+}
+
+test "whole, filled again on some ways" {
+    provide Alloc = Heap {}
+    expect t25(3, false) == 1
+    expect t25(3, true) > 5
+}
+
+test "a part, filled again on some ways" {
+    provide Alloc = Heap {}
+    expect t26(3, false) == 1
+    expect t26(3, true) > 5
+}
+
+test "a part, move and lent, filled again on some ways" {
+    provide Alloc = Heap {}
+    expect t27(3, false) == 1
+    expect t27(3, true) > 5
+}
+
+test "a part, moved twice, filled again on some ways" {
+    provide Alloc = Heap {}
+    expect t28(3, false) == 1
+    expect t28(3, true) > 5
+}
+
+test "a part, lent twice, filled again on some ways" {
+    provide Alloc = Heap {}
+    expect t29(3, false) == 1
+    expect t29(3, true) > 5
+}
+
+test "a closure with a name, filled again on some ways" {
+    provide Alloc = Heap {}
+    expect t30(3, false) == 1
+    expect t30(3, true) > 5
+}
+
+test "a lent one with a name, filled again on some ways" {
+    provide Alloc = Heap {}
+    expect t31(3, false) == 1
+    expect t31(3, true) > 5
+}
+
+test "both lent, filled again on some ways" {
+    provide Alloc = Heap {}
+    expect t32(3, false) == 1
+    expect t32(3, true) > 5
+}
