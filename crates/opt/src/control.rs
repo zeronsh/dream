@@ -633,7 +633,7 @@ pub fn ordered_by_parts(f: &Function, cc: Cc, x: Value, y: Value) -> Option<bool
     }
 }
 
-fn implication(have: Cc, want: Cc) -> Option<bool> {
+pub fn implication(have: Cc, want: Cc) -> Option<bool> {
     if have == want {
         return Some(true);
     }

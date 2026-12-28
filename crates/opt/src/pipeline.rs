@@ -2,7 +2,7 @@ use crate::ipo::summarize::Cost;
 use crate::ipo::{inline, summarize, tail};
 use crate::pm::{Body, ModCx, Pass};
 use crate::summary::Summary;
-use crate::{abreast, balance, bits, blocks, bytes, calls, carries, chosen, control, dce, entries, fields, guards, held, homes, keys, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, standing, states, steps, stores, twins, views, words};
+use crate::{abreast, balance, bits, blocks, bytes, calls, carries, chosen, control, dce, entries, fields, guards, held, homes, keys, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, skips, standing, states, steps, stores, twins, views, words};
 use dream_ir::*;
 
 pub const ALL: &[Pass] = &[
@@ -50,6 +50,7 @@ pub const ALL: &[Pass] = &[
     twins::JOIN_TWINS,
     blocks::SHARE_BLOCKS,
     sink::SINK,
+    skips::SKIP_LOOPS,
     standing::STANDING_WORDS,
     loops::PART,
     loops::EARLY,
@@ -92,6 +93,7 @@ const LATE: &[Pass] = &[
     views::READ_IN_PLACE,
     fields::JOIN_FIELDS,
     control::CLEAN_CFG,
+    skips::SKIP_LOOPS,
     loops::PART,
     loops::EARLY,
     control::THREAD_DECIDED,
@@ -188,6 +190,7 @@ pub fn complete(cx: &ModCx, id: FuncId, f: Function, prepared: Prepared) -> Func
     }
     if b.run(nests::JOIN_NESTS) {
         b.run_all(TIDY);
+        b.run(memory::MEMORY);
     }
     if b.run(leaps::LEAP) | b.run(states::SPLIT_STATES) {
         b.run_all(TIDY);

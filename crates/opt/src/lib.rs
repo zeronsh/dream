@@ -46,6 +46,7 @@ pub mod residues;
 pub mod settle;
 pub mod simplify;
 pub mod sink;
+pub mod skips;
 pub mod ssa;
 pub mod standing;
 pub mod states;
