@@ -1552,7 +1552,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
             }
         };
         let mut ast = Ast { file: src.ast.file, ..Default::default() };
-        let (root, diags) = dream_parse::parse_fragment(&mut ast, &out, None, |p| p.block_contents());
+        let (root, diags) = dream_parse::parse_fragment(&mut ast, &out, None, span, |p| p.block_contents());
         if !diags.is_empty() {
             return self.trap(span, format!("the code made by `{name}!` does not parse: {}", diags[0].msg));
         }

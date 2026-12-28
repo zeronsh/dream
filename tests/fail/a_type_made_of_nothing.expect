@@ -1,0 +1,7 @@
+error[E0315]: the code made by `nothing!` does not parse: expected a type, found the end of the file
+  --> tests/fail/a_type_made_of_nothing.dream:11:12
+   |
+11 |     let y: nothing! {} = 5
+   |            ^^^^^^^^^^^
+
+1 error; `dream explain E0315` tells more

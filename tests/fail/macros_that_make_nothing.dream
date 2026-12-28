@@ -1,0 +1,20 @@
+macro nothing(input: Tokens) -> Code {
+    quote {}
+}
+
+macro twice(input: Tokens) -> Code {
+    quote { (nothing! {}, 2) }
+}
+
+fn number() -> u32 {
+    nothing! {}
+}
+
+fn main() needs Out {
+    let x: u32 = nothing! {}
+    let y: (u32, u32) = twice! {}
+    Out.println("{x} {nothing! {}} {y:?}")
+    nothing! {}
+}
+
+fn other() -> u32 { 5 }

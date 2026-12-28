@@ -2683,7 +2683,19 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 45] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 48] = [(
+    "a function that a shader calls works out something else before it runs",
+    "use std.shader\nuse std.shader.{Group, Scatter}\n\nfn is_far_off(limit: u32, groups: u32) -> bool {\n    return limit *% 3 > groups *% 16\n}\n\n@shader.kernel(64)\nfn chooses(group: Group<64>, limit: u32, values: [u32], out: Scatter<u32>) {\n    let is_far = is_far_off(limit, group.groups())\n    let own = group.each(|k| if is_far { k.index } else { values[k.index + limit] })\n    let sum = group.fold(own, |a, b| a +% b)\n    group.run(|k| out.put(k.run, if is_far { sum } else { sum + 7 }))\n}\n\nfn main() needs Out {\n    Out.println(\"{is_far_off(3, 1)}\")\n}\n",
+    "use std.shader\nuse std.shader.{Group, Scatter}\n\nfn is_far_off(limit: u32, groups: u32) -> bool {\n    return limit *% 5 > groups *% 16\n}\n\n@shader.kernel(64)\nfn chooses(group: Group<64>, limit: u32, values: [u32], out: Scatter<u32>) {\n    let is_far = is_far_off(limit, group.groups())\n    let own = group.each(|k| if is_far { k.index } else { values[k.index + limit] })\n    let sum = group.fold(own, |a, b| a +% b)\n    group.run(|k| out.put(k.run, if is_far { sum } else { sum + 7 }))\n}\n\nfn main() needs Out {\n    Out.println(\"{is_far_off(3, 1)}\")\n}\n",
+), (
+    "a function that a shader calls leaves nothing to work out before it runs",
+    "use std.shader\nuse std.shader.{Group, Scatter}\n\nfn is_far_off(limit: u32, groups: u32) -> bool {\n    return limit *% 3 > groups *% 16\n}\n\n@shader.kernel(64)\nfn chooses(group: Group<64>, limit: u32, values: [u32], out: Scatter<u32>) {\n    let is_far = is_far_off(limit, group.groups())\n    let own = group.each(|k| if is_far { k.index } else { values[k.index + limit] })\n    let sum = group.fold(own, |a, b| a +% b)\n    group.run(|k| out.put(k.run, if is_far { sum } else { sum + 7 }))\n}\n\nfn main() needs Out {\n    Out.println(\"{is_far_off(3, 1)}\")\n}\n",
+    "use std.shader\nuse std.shader.{Group, Scatter}\n\nfn is_far_off(limit: u32, groups: u32) -> bool {\n    return false\n}\n\n@shader.kernel(64)\nfn chooses(group: Group<64>, limit: u32, values: [u32], out: Scatter<u32>) {\n    let is_far = is_far_off(limit, group.groups())\n    let own = group.each(|k| if is_far { k.index } else { values[k.index + limit] })\n    let sum = group.fold(own, |a, b| a +% b)\n    group.run(|k| out.put(k.run, if is_far { sum } else { sum + 7 }))\n}\n\nfn main() needs Out {\n    Out.println(\"{is_far_off(3, 1)}\")\n}\n",
+), (
+    "a macro that makes nothing stands behind a name that is gone",
+    "fn main() needs Out {\n    Out.println(\"{number()} {nothing! {}}\")\n}\n\nmacro nothing(input: Tokens) -> Code {\n    quote {}\n}\n\nfn number() -> u32 { 5 }\n",
+    "fn main() needs Out {\n    Out.println(\"{numbers()} {nothing! {}}\")\n}\n\nmacro nothing(input: Tokens) -> Code {\n    quote {}\n}\n\nfn number() -> u32 { 5 }\n",
+), (
     "a generator that is kept in a name gets a `defer`",
     "use std.alloc.Heap\nuse std.refs.Ref\n\nfn noted(k: u32, open: Ref<u32>) -> Iter<u32> {\n    open.set(open.get() + 1)\n    yield k\n    yield k + 1\n}\n\nfn anew(k: u32, open: Ref<u32>) -> u32 {\n    var it\n    it = noted(k, open)\n    let first = it.next() else { 0 }\n    it = noted(k + 5, open)\n    first + (it.next() else { 0 })\n}\n\nfn main() needs Out {\n    provide Alloc = Heap {}\n    let open = Ref.new(100u32)\n    Out.println(\"{anew(2, open)} {open.get()}\")\n}\n",
     "use std.alloc.Heap\nuse std.refs.Ref\n\nfn noted(k: u32, open: Ref<u32>) -> Iter<u32> {\n    open.set(open.get() + 1)\n    defer open.set(open.get() - 10)\n    yield k\n    yield k + 1\n}\n\nfn anew(k: u32, open: Ref<u32>) -> u32 {\n    var it\n    it = noted(k, open)\n    let first = it.next() else { 0 }\n    it = noted(k + 5, open)\n    first + (it.next() else { 0 })\n}\n\nfn main() needs Out {\n    provide Alloc = Heap {}\n    let open = Ref.new(100u32)\n    Out.println(\"{anew(2, open)} {open.get()}\")\n}\n",

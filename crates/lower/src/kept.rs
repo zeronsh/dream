@@ -375,6 +375,7 @@ impl Checked {
         }
         for d in on(&self.dependents, &changed) {
             match d {
+                Dependent::Unit(f) if cx.inst_of(f).key.part == Part::Early => _ = gone.insert(f.0 as usize),
                 Dependent::Unit(f) => _ = again.insert(f.0 as usize),
                 Dependent::Interface(f) => _ = gone.insert(f.0 as usize),
                 d => forget(&cx, d),

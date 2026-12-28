@@ -216,10 +216,14 @@ pub fn parse_block_as_written(ast: &mut Ast, tokens: &[Token], range: TokenRange
     (p.diags.is_empty() && p.at_end()).then_some(root)
 }
 
-pub fn parse_fragment<T>(ast: &mut Ast, toks: &[Token], position: Option<u32>, f: impl FnOnce(&mut Parser) -> T) -> (T, Vec<Diag>) {
+pub fn parse_fragment<T>(ast: &mut Ast, toks: &[Token], position: Option<u32>, site: Span, f: impl FnOnce(&mut Parser) -> T) -> (T, Vec<Diag>) {
     let range = ast.append_made(toks, position);
     let tokens = std::mem::take(&mut ast.tokens);
     let mut p = Parser::new(ast, &tokens, range);
+    if toks.is_empty() {
+        (p.eof.lo, p.eof.hi) = (site.lo, site.hi);
+        (p.cur, p.prev) = (p.eof, site);
+    }
     let r = f(&mut p);
     let diags = std::mem::take(&mut p.diags);
     ast.tokens = tokens;

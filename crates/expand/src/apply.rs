@@ -709,7 +709,7 @@ impl Pieces<'_, '_> {
     fn parse<T>(&mut self, m: &Made, f: impl FnOnce(&mut dream_parse::Parser) -> T) -> Option<T> {
         let from = Sizes::of(&self.ast);
         let first = self.ast.tokens.len();
-        let (r, problems) = dream_parse::parse_fragment(&mut self.ast, &m.piece.tokens, Some(m.piece.start), |p| {
+        let (r, problems) = dream_parse::parse_fragment(&mut self.ast, &m.piece.tokens, Some(m.piece.start), m.piece.site, |p| {
             let r = f(p);
             (r, p.at_end(), p.position())
         });

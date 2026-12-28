@@ -1,0 +1,33 @@
+error[E0200]: expected `u32`, found `()`
+  --> tests/fail/macros_that_make_nothing.dream:10:5
+   |
+10 |     nothing! {}
+   |     ^^^^^^^^^^^
+   = this expression gives no value
+
+error[E0200]: expected `u32`, found `()`
+  --> tests/fail/macros_that_make_nothing.dream:14:18
+   |
+14 |     let x: u32 = nothing! {}
+   |                  ^^^^^^^^^^^
+   = this expression gives no value
+
+error[E0200]: expected `u32`, found `()`
+  --> tests/fail/macros_that_make_nothing.dream:15:25
+   |
+15 |     let y: (u32, u32) = twice! {}
+   |                         ^^^^^^^^^
+   = in the code made by `twice!` (tests/fail/macros_that_make_nothing.dream:6:14):
+   |     (nothing! {}, 2)
+   |      ^^^^^^^^^^^
+   = this expression gives no value
+
+error[E0240]: `()` cannot be shown as text: it does not implement `Display`
+  --> tests/fail/macros_that_make_nothing.dream:16:23
+   |
+16 |     Out.println("{x} {nothing! {}} {y:?}")
+   |                       ^^^^^^^^^^^
+   = use the format `{..:?}`
+   = try: Out.println("{x} {nothing! {}:?} {y:?}")
+
+4 errors; `dream explain E0200` tells more
