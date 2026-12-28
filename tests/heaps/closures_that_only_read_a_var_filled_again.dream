@@ -1,0 +1,316 @@
+use std.alloc.{Arena, Heap}
+use std.cores.Cores
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    [1u8; n + 20]
+}
+
+fn sum(v: [u8]) -> usize {
+    var s = 0;
+    for b in v { if b != 1 { panic("given back too early") }; s += 1 };
+    s
+}
+
+@noinline
+fn runs(f: once fn() -> usize) -> usize { f() }
+
+@noinline
+fn many(f: fn() -> usize) -> usize { f() + f() }
+
+@noinline
+fn may(f: once fn() -> usize, k: usize) -> usize { if k == 2 { f() } else { 0 } }
+
+struct Has<F> { f: F, n: usize }
+
+fn t1(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    let g = move || sum(x);
+    x = list(n + 2);
+    if k == 1 { return g() };
+    g() + x.len
+}
+
+fn t2(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    var s = 0;
+    for i in 0..3 {
+        if i == k { x = list(n + i); continue };
+        let g = move || sum(x);
+        s += g();
+        x = list(n + i)
+    };
+    s
+}
+
+fn t3(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    if k > 0 { x = list(n + 1) };
+    let h = Has { f: move || sum(x), n: 3 };
+    if k == 1 { return h.n };
+    (h.f)()
+}
+
+fn t4(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    if k > 0 { x = list(n + 1) };
+    let g = move || sum(x);
+    if k == 1 { return 1 };
+    many(g)
+}
+
+fn t5(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    if k > 0 { x = list(n + 1) };
+    let g = move || sum(x);
+    let h = move || g() + 1;
+    if k == 1 { return 1 };
+    many(h)
+}
+
+fn t6(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    if k > 0 { x = list(n + 1) };
+    if k == 1 { let g = move || sum(x); _ = g(); x = list(4) };
+    sum(x)
+}
+
+fn t7(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    if k > 0 { x = list(n + 1) };
+    let y = { let g = move || sum(x); g() };
+    if k == 1 { return 5 };
+    x = list(3);
+    x.len + y
+}
+
+fn made(n: usize, k: usize) -> (move fn() -> usize)
+    needs Alloc
+{
+    var x = list(n);
+    if k > 0 { x = list(n + 1) };
+    move || sum(x)
+}
+
+fn t8(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    let g = made(n, k);
+    if k == 1 { return 1 };
+    g()
+}
+
+fn t9(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    {
+        provide Alloc = Arena {};
+        let q = list(9);
+        if k > 0 { x = [] };
+        let g = move || sum(x);
+        if k == 1 { return 1 };
+        g() + q.len
+    }
+}
+
+fn t10(n: usize, k: usize) -> usize
+    needs Alloc, Io
+{
+    var x = list(n);
+    if k > 0 { x = list(n + 1) };
+    let g = move || sum(x);
+    var r = 0;
+    if k == 1 { return 0 };
+    Io.scope(|mut ts| { ts.spawn(|| { r = g() }) });
+    r
+}
+
+fn t11(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = (list(n), list(1));
+    if k > 0 { x.0 = list(n + 1) };
+    let g = move || sum(x.0);
+    if k == 1 { return 0 };
+    g()
+}
+
+fn t12(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = (list(n), list(1));
+    if k > 0 { x.0 = list(n + 1) };
+    if k == 1 { let y = move x.1; x.1 = list(y.len) };
+    let g = move || sum(x.0) + sum(x.1);
+    if k == 1 { return 0 };
+    may(|| g(), k)
+}
+
+fn t13(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    var s = 0;
+    while s < 90 { let g = move || sum(x); s += g(); if k == 1 { break }; x = list(s) };
+    s % 7
+}
+
+@noinline
+fn once(f: once fn() -> usize, k: usize) -> usize { f() + k * 0 }
+
+fn early_a(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    x = list(n + 2);
+    if k == 1 { return 0 };
+    may(|| { let g = move || sum(x); g() }, k)
+}
+
+fn early_b(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    x = list(n + 2);
+    if k == 1 { return 0 };
+    may(|| { let g = move || runs(|| sum(x)); g() }, k)
+}
+
+fn early_c(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    x = list(n + 2);
+    if k == 1 { return 0 };
+    let g = move || sum(x);
+    g()
+}
+
+fn early_d(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    x = list(n + 2);
+    if k == 1 { return 0 };
+    once(|| { let g = move || sum(x); g() }, k)
+}
+
+fn early_e(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    x = list(n + 2);
+    if k == 1 { return 0 };
+    once(|| runs(move || sum(x)), k)
+}
+
+fn early_f(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    if k == 1 { return 0 };
+    may(|| { let g = move || runs(|| sum(x)); g() }, k)
+}
+
+fn early_g(n: usize, k: usize) -> usize
+    needs Alloc
+{
+    var x = list(n);
+    x = list(n + 2);
+    if k == 1 { return 0 };
+    may(|| { let g = move || eats(move x); g() }, k)
+}
+
+fn eats(move v: Vec<u8>) -> usize { v.len }
+test "filled again, 1 0" { provide Alloc = Heap {}; expect t1(3, 0) < 199 }
+test "filled again, 1 1" { provide Alloc = Heap {}; expect t1(3, 1) < 199 }
+test "filled again, 1 2" { provide Alloc = Heap {}; expect t1(3, 2) < 199 }
+test "filled again, 2 0" { provide Alloc = Heap {}; expect t2(3, 0) < 199 }
+test "filled again, 2 1" { provide Alloc = Heap {}; expect t2(3, 1) < 199 }
+test "filled again, 2 2" { provide Alloc = Heap {}; expect t2(3, 2) < 199 }
+test "filled again, 3 0" { provide Alloc = Heap {}; expect t3(3, 0) < 199 }
+test "filled again, 3 1" { provide Alloc = Heap {}; expect t3(3, 1) < 199 }
+test "filled again, 3 2" { provide Alloc = Heap {}; expect t3(3, 2) < 199 }
+test "filled again, 4 0" { provide Alloc = Heap {}; expect t4(3, 0) < 199 }
+test "filled again, 4 1" { provide Alloc = Heap {}; expect t4(3, 1) < 199 }
+test "filled again, 4 2" { provide Alloc = Heap {}; expect t4(3, 2) < 199 }
+test "filled again, 5 0" { provide Alloc = Heap {}; expect t5(3, 0) < 199 }
+test "filled again, 5 1" { provide Alloc = Heap {}; expect t5(3, 1) < 199 }
+test "filled again, 5 2" { provide Alloc = Heap {}; expect t5(3, 2) < 199 }
+test "filled again, 6 0" { provide Alloc = Heap {}; expect t6(3, 0) < 199 }
+test "filled again, 6 1" { provide Alloc = Heap {}; expect t6(3, 1) < 199 }
+test "filled again, 6 2" { provide Alloc = Heap {}; expect t6(3, 2) < 199 }
+test "filled again, 7 0" { provide Alloc = Heap {}; expect t7(3, 0) < 199 }
+test "filled again, 7 1" { provide Alloc = Heap {}; expect t7(3, 1) < 199 }
+test "filled again, 7 2" { provide Alloc = Heap {}; expect t7(3, 2) < 199 }
+test "filled again, 8 0" { provide Alloc = Heap {}; expect t8(3, 0) < 199 }
+test "filled again, 8 1" { provide Alloc = Heap {}; expect t8(3, 1) < 199 }
+test "filled again, 8 2" { provide Alloc = Heap {}; expect t8(3, 2) < 199 }
+test "filled again, 9 0" { provide Alloc = Heap {}; expect t9(3, 0) < 199 }
+test "filled again, 9 1" { provide Alloc = Heap {}; expect t9(3, 1) < 199 }
+test "filled again, 9 2" { provide Alloc = Heap {}; expect t9(3, 2) < 199 }
+
+test "filled again, 10 0" {
+    provide Alloc = Heap {};
+    provide Io = Cores.new(2);
+    expect t10(3, 0) < 199
+}
+
+test "filled again, 10 1" {
+    provide Alloc = Heap {};
+    provide Io = Cores.new(2);
+    expect t10(3, 1) < 199
+}
+
+test "filled again, 10 2" {
+    provide Alloc = Heap {};
+    provide Io = Cores.new(2);
+    expect t10(3, 2) < 199
+}
+
+test "filled again, 11 0" { provide Alloc = Heap {}; expect t11(3, 0) < 199 }
+test "filled again, 11 1" { provide Alloc = Heap {}; expect t11(3, 1) < 199 }
+test "filled again, 11 2" { provide Alloc = Heap {}; expect t11(3, 2) < 199 }
+test "filled again, 12 0" { provide Alloc = Heap {}; expect t12(3, 0) < 199 }
+test "filled again, 12 1" { provide Alloc = Heap {}; expect t12(3, 1) < 199 }
+test "filled again, 12 2" { provide Alloc = Heap {}; expect t12(3, 2) < 199 }
+test "filled again, 13 0" { provide Alloc = Heap {}; expect t13(3, 0) < 199 }
+test "filled again, 13 1" { provide Alloc = Heap {}; expect t13(3, 1) < 199 }
+test "filled again, 13 2" { provide Alloc = Heap {}; expect t13(3, 2) < 199 }
+test "leaves early, a 0" { provide Alloc = Heap {}; expect early_a(3, 0) < 99 }
+test "leaves early, a 1" { provide Alloc = Heap {}; expect early_a(3, 1) < 99 }
+test "leaves early, a 2" { provide Alloc = Heap {}; expect early_a(3, 2) < 99 }
+test "leaves early, b 0" { provide Alloc = Heap {}; expect early_b(3, 0) < 99 }
+test "leaves early, b 1" { provide Alloc = Heap {}; expect early_b(3, 1) < 99 }
+test "leaves early, b 2" { provide Alloc = Heap {}; expect early_b(3, 2) < 99 }
+test "leaves early, c 0" { provide Alloc = Heap {}; expect early_c(3, 0) < 99 }
+test "leaves early, c 1" { provide Alloc = Heap {}; expect early_c(3, 1) < 99 }
+test "leaves early, c 2" { provide Alloc = Heap {}; expect early_c(3, 2) < 99 }
+test "leaves early, d 0" { provide Alloc = Heap {}; expect early_d(3, 0) < 99 }
+test "leaves early, d 1" { provide Alloc = Heap {}; expect early_d(3, 1) < 99 }
+test "leaves early, d 2" { provide Alloc = Heap {}; expect early_d(3, 2) < 99 }
+test "leaves early, e 0" { provide Alloc = Heap {}; expect early_e(3, 0) < 99 }
+test "leaves early, e 1" { provide Alloc = Heap {}; expect early_e(3, 1) < 99 }
+test "leaves early, e 2" { provide Alloc = Heap {}; expect early_e(3, 2) < 99 }
+test "leaves early, f 0" { provide Alloc = Heap {}; expect early_f(3, 0) < 99 }
+test "leaves early, f 1" { provide Alloc = Heap {}; expect early_f(3, 1) < 99 }
+test "leaves early, f 2" { provide Alloc = Heap {}; expect early_f(3, 2) < 99 }
+test "leaves early, g 0" { provide Alloc = Heap {}; expect early_g(3, 0) < 99 }
+test "leaves early, g 1" { provide Alloc = Heap {}; expect early_g(3, 1) < 99 }
+test "leaves early, g 2" { provide Alloc = Heap {}; expect early_g(3, 2) < 99 }

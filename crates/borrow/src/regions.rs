@@ -332,12 +332,12 @@ impl Homes {
         }
         Look { l, may_stay, waits, is_assigned, was, was_looked_at }
     }
-    pub(crate) fn end_look(&mut self, c: ClosureId, Look { l, may_stay, waits, is_assigned, was, was_looked_at }: Look, runs: bool) -> bool {
+    pub(crate) fn end_look(&mut self, c: ClosureId, Look { l, may_stay, waits, is_assigned, was, was_looked_at }: Look, runs: bool, gives_back_itself: bool) -> bool {
         let i = l.0 as usize;
         let is_taken = self.left.contains(i) || self.in_closures.contains(i) || (may_stay || waits) && self.lasting.contains(i);
         let is_given_back_there = {
             let mut ways = self.over_with.iter().filter(|x| (x.0, x.1) == (c, l)).peekable();
-            (ways.peek().is_some() || self.over_inside.contains(&(c, l))) && ways.all(|x| x.3.is_some())
+            (ways.peek().is_some() || self.over_inside.contains(&(c, l)) || gives_back_itself) && ways.all(|x| x.3.is_some())
         };
         if may_stay && !is_taken {
             self.looked_at.insert(i);
