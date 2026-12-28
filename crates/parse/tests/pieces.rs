@@ -1,4 +1,4 @@
-use dream_ast::Sheet;
+use dream_ast::{ExprId, Sheet};
 use dream_base::SourceMap;
 use std::path::{Path, PathBuf};
 
@@ -60,6 +60,21 @@ fn a_folded_tree_unfolds_as_it_was() {
         let again = ast.tokens[..ast.tokens.len().min(9)].to_vec();
         ast.tokens.extend(again);
         let mut sheet = Sheet::from(ast.clone());
+        for step in [1, 7, 97] {
+            sheet.fold();
+            let (n, exprs) = (ast.tokens.len(), ast.exprs.len());
+            assert!(sheet.tokens.len() == n && sheet.tokens.get(n).is_none() && sheet.tokens.get(n..n + 1).is_none() && sheet.tokens[n..].is_empty());
+            let look = |skip: usize| {
+                for i in (skip..n).step_by(step).rev() {
+                    let end = n.min(i + skip * step);
+                    assert!(sheet.tokens[i] == ast.tokens[i] && sheet.tokens[i..end] == ast.tokens[i..end], "token {i} of {}", file.display());
+                }
+                for i in (skip..exprs).step_by(step).map(|i| ExprId(i as u32)) {
+                    assert!(format!("{:?}", sheet.exprs[i]) == format!("{:?}", ast.exprs[i]), "{i} of {}", file.display());
+                }
+            };
+            std::thread::scope(|s| [0, 1, 2].map(|skip| s.spawn(move || look(skip))).map(|t| t.join().unwrap()));
+        }
         for _ in 0..3 {
             sheet.fold();
             assert!(sheet.same_tree(&ast) && sheet.tokens == ast.tokens, "{}", file.display());

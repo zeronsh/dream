@@ -454,7 +454,7 @@ fn forget(s: &mut State, gone: &[DefId]) {
         }
     }
     s.p.adts.remove_all(gone);
-    s.p.fns.remove_all(gone);
+    s.p.fns.take_out(gone);
     s.p.traits.remove_all(gone);
     s.p.services.remove_all(gone);
     s.p.impls.remove_all(gone);

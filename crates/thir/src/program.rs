@@ -91,6 +91,16 @@ impl<T> DefMap<T> {
             self.slots[d.0 as usize] = i as u32;
         }
     }
+    pub fn take_out(&mut self, gone: &[DefId]) {
+        for d in gone {
+            let Some(at) = self.slot(*d) else { continue };
+            self.slots[d.0 as usize] = u32::MAX;
+            self.entries.swap_remove(at);
+            if let Some((last, _)) = self.entries.get(at) {
+                self.slots[last.0 as usize] = at as u32;
+            }
+        }
+    }
     pub fn or_default(&mut self, d: DefId) -> &mut T
     where
         T: Default,

@@ -1,5 +1,6 @@
 use crate::*;
 use dream_base::alloc::apart;
+use dream_base::folding::Rows;
 use dream_base::image::Zone;
 use dream_base::index::Idx;
 use dream_base::par::{Gather, par_map_large};
@@ -74,7 +75,7 @@ impl<T> Arena<T> for Pool<T> {
         Pool { raw }
     }
 }
-impl<T, A: Arena<T>> Arena<T> for Folding<A> {
+impl<T, A: Arena<T> + Rows> Arena<T> for Folding<A> {
     fn of(raw: Vec<T>) -> Self {
         A::of(raw).into()
     }

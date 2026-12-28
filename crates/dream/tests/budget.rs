@@ -144,13 +144,14 @@ struct Edited {
     with_the_whole_state: u64,
 }
 
-const EDITED: [Edited; 8] = [
+const EDITED: [Edited; 9] = [
     Edited { name: "hello", mode: "--debug", cold: 6_430, after_an_edit: 1_690, with_the_whole_state: 3_450 },
     Edited { name: "hello", mode: "--release", cold: 20_500, after_an_edit: 4_200, with_the_whole_state: 6_850 },
     Edited { name: "dgrep", mode: "--debug", cold: 1_890_000, after_an_edit: 35_000, with_the_whole_state: 74_000 },
     Edited { name: "dgrep", mode: "--release", cold: 14_700_000, after_an_edit: 185_000, with_the_whole_state: 318_000 },
     Edited { name: "many_functions", mode: "--debug", cold: 966_000, after_an_edit: 18_000, with_the_whole_state: 91_500 },
     Edited { name: "many_functions", mode: "--release", cold: 4_350_000, after_an_edit: 333_000, with_the_whole_state: 406_000 },
+    Edited { name: "one_type_of_many", mode: "--debug", cold: 966_000, after_an_edit: 37_000, with_the_whole_state: 110_000 },
     Edited { name: "kernels", mode: "--debug", cold: 88_000, after_an_edit: 20_500, with_the_whole_state: 32_000 },
     Edited { name: "curve", mode: "--debug", cold: 427_000, after_an_edit: 3_750, with_the_whole_state: 10_300 },
 ];
@@ -203,6 +204,7 @@ fn edited_program(name: &str, at: &Path) -> (PathBuf, String, fn(&str, usize) ->
         "kernels" => |text, n| text.replace("step * 3.25", &format!("step * {}.75", 3 + n)),
         "curve" => |text, n| text.replace("7u8", &format!("{}u8", 7 + n)),
         "dgrep" => |text, n| text.replacen(LINE_OF_DGREP, &format!("{LINE_OF_DGREP}        if b == {} {{ return end }}\n", 200 + n), 1),
+        "one_type_of_many" => |text, n| text.replacen("struct Point500 { x: i64,", &format!("struct Point500 {{ more{n}: u32 = 0, x: i64,"), 1),
         _ => |text, n| text.replacen("fn step500(state: u32, input: u32) -> u32 {\n    match state % 5 {", &format!("fn step500(state: u32, input: u32) -> u32 {{\n    match state % {} {{", 6 + n), 1),
     };
     let text = std::fs::read_to_string(&edited).unwrap();
