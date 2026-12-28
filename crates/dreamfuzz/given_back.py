@@ -523,8 +523,10 @@ class Ways:
             ways += [f"if {test} {{ {r.choice(['break', 'continue'])} }}", f"let {m} = small({self.number()}) else {{ {r.choice(['break', 'continue'])} }}\ntotal += {m}"] * 3
         return r.choice(ways)
 
-    def argument(self):
+    def argument(self, in_loop=False):
         r = self.r
+        if in_loop and r.random() < 0.4:
+            return f"(small({self.number()}) else {{ {r.choice(['break', 'continue'])} }})"
         with_exit = {"?": [f"small({self.number()})?"], "fails": [f"checked({self.number()})?"], "plain": [], "yields": []}[self.ends]
         return r.choice([self.number(), self.number(), f"(small({self.number()}) else {{ {self.leave()} }})", *with_exit * 3])
 
@@ -643,8 +645,37 @@ class Ways:
             return f"{first}{{\nprovide Alloc = {r.choice(['Heap', 'Arena'])} {{}}\n{leaves() if r.random() < 0.5 else 'noise(1)'}\n{used}\n{leaves()}{kept}\n}}"
         return f"{{\nlet {v} = {made()}\nprovide Alloc = {r.choice(['Heap', 'Arena'])} {{}}\nlet {w} = {made()}\n{leaves()}\ntotal += {r.choice(['takes(move ' + v + ')', 'look(' + v + ')'])} + look({w})\n}}"
 
+    def below(self, here, in_loop):
+        r = self.r
+        turns = r.random() < 0.7
+        in_loop = in_loop or turns
+        made = lambda many: [(self.name(), r.choice("SSLIO")) for _ in range(many)]
+        lets = lambda some: [f"let {v} = {self.owned(kind)}" for v, kind in some]
+        above, inside = made(r.choice([1, 1, 2])), made(r.choice([0, 1, 1]))
+        lines = lets(above) + r.choice([["provide Alloc = Heap {}"], ["provide Alloc = Arena {}"], []]) + lets(inside)
+        if r.random() < 0.3:
+            lines.append(self.leaves(in_loop))
+        some = r.sample(above + inside, r.randint(1, len(above + inside)))
+        called = r.choice(["moved", "moved", "moved_once", "moved_once", "onced", "rarely_moved", "rarely_once", "often"])
+        owned = lambda f: f if "moved" not in called or f.startswith("move ") else f"move {f}"
+        y = r.random()
+        if y < 0.25:
+            v, kind = r.choice(above + inside)
+            some = [(v, kind)]
+            lines.append({"S": f"total += takes_two(move {v}, {self.argument(in_loop)}, made(\"other\"))", "L": f"let {v}p = (move {v}, {self.argument(in_loop)})\ntotal += looks({v}p.0) + {v}p.1"}.get(kind, f"let {v}p = (move {v}, {self.argument(in_loop)}, made(\"other\"))\ntotal += {v}p.1 + look({v}p.2)"))
+        elif y < 0.75:
+            lines.append(f"total += {called}({owned(self.closure(some))}, {self.argument(in_loop)})")
+        else:
+            g = self.name("f")
+            lines += [f"let {g} = {owned(self.closure(some)).replace('|x|', '|x: usize|', 1)}", self.leaves(in_loop), f"total += {called}({'move ' if 'moved' in called else ''}{g}, {self.argument(in_loop)})"]
+        lines += [f"total += {self.looked(*x)}" for x in above + inside if x not in some and r.random() < 0.5]
+        body = "\n".join(lines)
+        return f"for {self.name('i')} in 0..3usize {{\n{body}\n}}" if turns else f"{{\n{body}\n}}"
+
     def step(self, here, d, in_loop):
         r = self.r
+        if r.random() < 0.12:
+            return self.below(here, in_loop)
         if r.random() < 0.35:
             return self.more(here, d, in_loop)
         x = r.random()
