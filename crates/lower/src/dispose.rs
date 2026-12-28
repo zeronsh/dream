@@ -1644,9 +1644,22 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         for (k, _) in self.cx.owned_captures(d, id, args) {
-            let (place, lay) = self.field(place, lay, k);
-            self.dispose_in_place(place, lay);
+            self.dispose_capture(place, lay, k);
         }
+    }
+    fn dispose_capture(&mut self, closure: Place, of: Lay, k: u32) {
+        let (place, lay) = self.field(closure, of, k);
+        let ways = if let TyKind::Closure(d, id, _) = of.ty.kind() { self.parts_in_a_closure(d, ClosureId(id), k) } else { vec![] };
+        if ways.is_empty() || ways.iter().any(|w| w.is_empty()) { self.dispose_in_place(place, lay) } else { self.dispose_only(place, lay, &[], &ways) }
+    }
+    fn parts_in_a_closure(&self, d: DefId, c: ClosureId, k: u32) -> Vec<Vec<u32>> {
+        let taken = |b: &Body| Some(b.closures[c].captures[k as usize].local).filter(|_| !b.closures[c].moves);
+        if d == self.frames[self.fr].def {
+            return taken(self.body()).map_or(vec![], |l| self.parts_it_took(c, l));
+        }
+        let homes = self.cx.homes(d);
+        let ways = |l: LocalId| homes.as_ref().iter().flat_map(|h| h.may_leave_without(c)).filter(|w| w.0 == l).map(|w| w.1.clone()).collect();
+        self.cx.bodies.body(d).and_then(taken).map_or(vec![], ways)
     }
     pub fn dispose(&mut self, place: Place, lay: Lay) {
         if self.b.dead() || place.is_constant() || !self.frees_all() || self.cx.owns(lay.ty) == Owns::Nothing {
@@ -1690,8 +1703,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let TyKind::Closure(d, id, _) = lay.ty.kind() else { return };
         let captures = &self.cx.shape(d, id).captures;
         for (k, _) in captures.iter().enumerate().filter(|(_, c)| c.mode == Mode::Move && !c.ghost) {
-            let (place, lay) = self.field(place, lay, k as u32);
-            self.dispose_in_place(place, lay);
+            self.dispose_capture(place, lay, k as u32);
         }
     }
     fn dispose_fields(&mut self, place: Place, lay: Lay) {

@@ -1,0 +1,359 @@
+use std.alloc.Heap
+
+struct Pair { a: Vec<usize>, b: Vec<usize> }
+struct Deep { p: Pair, n: usize, c: Vec<usize> }
+struct Kept<F> { f: F }
+
+@noinline
+fn whole(n: usize) -> Pair
+    needs Alloc
+{
+    Pair { a: [1; n + 3], b: [2; n + 4] }
+}
+
+@noinline
+fn deep(n: usize) -> Deep
+    needs Alloc
+{
+    Deep { p: whole(n), n, c: [3; n + 5] }
+}
+
+fn eats(move all: Vec<usize>) -> usize {
+    for x in all { if x == 0 || x > 3 { panic("given back too early") } }
+    all.len
+}
+
+fn sum_of(move all: Vec<usize>) -> usize { all.iter().sum() }
+
+@noinline
+fn drops<T>(move f: T, k: usize) -> usize { k }
+
+@noinline
+fn may_run(f: once fn() -> usize, k: usize) -> usize { if k > 5 { f() } else { k } }
+
+@noinline
+fn by_plain(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = || eats(move v.a)
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_block(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = { let b = || eats(move v.a); b }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_loop(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = loop { break || eats(move v.a) }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_loop_named(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = loop { let b = || eats(move v.a); break b }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_loop_two(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = 'l: loop { loop { break 'l || eats(move v.a) } }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_loop_if(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = loop { if n > 100 { continue }; break || eats(move v.a) }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_loop_in_block(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = { loop { break || eats(move v.a) } }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_block_in_loop(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = loop { break { || eats(move v.a) } }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_if(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = if n < 100 { || eats(move v.a) } else { panic("no") }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_match(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = match n { 200 => panic("no"), _ => || eats(move v.a) }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_tuple(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let (one, _) = (|| eats(move v.a), 1)
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_some(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = Some(|| eats(move v.a)) else { panic("no") }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_labelled_block(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = 'b: loop { { break 'b || eats(move v.a) } }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_loop_some(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = loop { break Some(|| eats(move v.a)) } else { panic("no") }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_loop_tuple(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let (one, _) = loop { break (|| eats(move v.a), 1) }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_array(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let [one] = [|| eats(move v.a)]
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_loop_match(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = loop { match n { 200 => continue, _ => break || eats(move v.a) } }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn by_while(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = loop { loop { break }; break || eats(move v.a) }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn of_a_deep_value(n: usize) -> usize
+    needs Alloc
+{
+    let v = deep(n)
+    let one = if n < 100 { || eats(move v.p.a) } else { panic("no") }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn two_parts(n: usize) -> usize
+    needs Alloc
+{
+    let v = deep(n)
+    let one = loop { break || eats(move v.p.a) + eats(move v.c) }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn one_part_or_the_other(n: usize) -> usize
+    needs Alloc
+{
+    let v = deep(n)
+    let one = loop { break || if n > 6 { eats(move v.p.a) } else { eats(move v.c) } }
+    if n > 5 { one() } else { 3 }
+}
+
+@noinline
+fn the_rest_is_used(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = loop { break || eats(move v.a) }
+    let k = if n > 5 { one() } else { 3 }
+    k + eats(move v.b)
+}
+
+@noinline
+fn a_closure_in_a_closure(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let two = loop {
+        break || { let one = loop { break || eats(move v.a) }; if n > 6 { one() } else { 1 } }
+    }
+    if n > 5 { two() } else { 3 }
+}
+
+@noinline
+fn handed_over_by_a_loop(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = loop { break || eats(move v.a) }
+    drops(move one, n)
+}
+
+@noinline
+fn handed_over(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    may_run(|| eats(move v.a), n)
+}
+
+@noinline
+fn in_a_list(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let l = [|| eats(move v.a)]
+    l.len
+}
+
+@noinline
+fn in_an_array(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let l: [_; 1] = [|| eats(move v.a)]
+    n
+}
+
+@noinline
+fn in_a_struct(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let q = Kept { f: || eats(move v.a) }
+    drops(move q, n)
+}
+
+@noinline
+fn the_whole_value(n: usize) -> usize
+    needs Alloc
+{
+    let v = whole(n)
+    let one = loop { break || { let w = move v; eats(move w.a) + eats(move w.b) } }
+    if n > 5 { one() } else { 3 }
+}
+
+test "a part that a closure took is given back once however the closure got its name" {
+    for n in 0..9usize {
+        provide Alloc = Heap {}
+        _ = by_plain(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_block(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_loop(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_loop_named(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_loop_two(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_loop_if(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_loop_in_block(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_block_in_loop(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_if(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_match(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_tuple(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_some(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_labelled_block(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_loop_some(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_loop_tuple(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_array(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_loop_match(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = by_while(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = of_a_deep_value(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = two_parts(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = one_part_or_the_other(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = the_rest_is_used(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = a_closure_in_a_closure(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = handed_over_by_a_loop(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = handed_over(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = in_a_list(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = in_an_array(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = in_a_struct(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+        _ = the_whole_value(n)
+        expect sum_of([1usize; n + 3]) == n + 3
+    }
+}
