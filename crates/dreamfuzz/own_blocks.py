@@ -227,12 +227,12 @@ def std_with_a_book(std, told):
     if WORD in used:
         sys.exit(f"word {WORD} of the block of a thread is no longer free")
     text = once(text, "    left_until_gathered: usize = 524288\n", "    left_until_gathered: usize = 524288\n    own: usize = 0\n", "`Heap`")
+    hands = "    fn hand_back(mut self, p: ptr<u8>, size: usize, align: usize) {\n"
+    text = once(text, hands, hands + '        own_give(self.own_id(), p.address(), size, "freeing (from another core) ")\n', "`Heap.hand_back`")
     text = checked(text, "Heap", HEAP, "    fn own_id(mut self) -> usize {\n        if self.own == 0 { self.own = own_new() }\n        self.own\n    }\n")
     text = checked(text, "SharedArena", SHARED, "")
     text = once(text, "    fn release(mut self) {\n        while self.large.at != 0 {", "    fn release(mut self) {\n        own_end(self.own)\n        self.own = 0\n        while self.large.at != 0 {", "`Heap.release`")
     text = once(text, "        if self.table.address() == 0 { return }\n        strike_off(self.table)\n", "        if self.table.address() == 0 { return }\n        own_end(own_shared(self.table.address()))\n        strike_off(self.table)\n", "`SharedArena.release`")
-    elsewhere = "    fn free(mut self, p: ptr<u8>, size: usize, align: usize) {\n        let class = size_class(size, align)\n        if class == 0 { return }\n        let (all, at)"
-    text = once(text, elsewhere, elsewhere.replace(" {\n", ' {\n        own_give(self.heap.own, p.address(), size, "freeing (from another core) ")\n', 1), "`HeapElsewhere.free`")
     adopts = "    pub fn adopt(mut self, p: ptr<u8>, size: usize) {\n"
     text = once(text, adopts, adopts + "        own_adopt(self.own_id(), p.address())\n", "`Heap.adopt`")
     start = text.index("impl Alloc for Arena {\n")

@@ -1,7 +1,8 @@
 @trusted
 
-use std.intrinsics.{addr_of_mut, int_to_ptr, slice_ptr}
+use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, slice_ptr}
 use std.alloc.{SharedArena, SharedHeap}
+use std.thread.threads
 use std.traits.Release
 
 fn from_ended(size: usize) -> ptr<u8> {
@@ -9,6 +10,22 @@ fn from_ended(size: usize) -> ptr<u8> {
     let at = ended.alloc(size, 8).address()
     ended.release()
     int_to_ptr<u8>(at)
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { v.len }
+
+fn bytes(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    [1u8; n]
+}
+
+fn on_threads(move a: Vec<u8>, move b: Vec<u8>)
+    needs Alloc
+{
+    threads(|t| t.start(|| { _ = eats(move a) }))
+    threads(|t| t.start(|| { _ = eats(move b) }))
 }
 
 fn run(how: str, n: usize)
@@ -24,6 +41,7 @@ fn run(how: str, n: usize)
         "right" => {
             let q = Alloc.grow(p, n, n * 3, 8)
             Alloc.free(q, n * 3, 8)
+            on_threads(bytes(n), bytes(n))
             Out.println("right")
             return
         }
@@ -43,6 +61,27 @@ fn run(how: str, n: usize)
         "static" => Alloc.free(slice_ptr("some text that lies in the program".bytes()), n, 8)
         "grow of heap" => { Alloc.grow(other.alloc(n, 8), n, n + 100, 8); }
         "grow of arena" => { Alloc.grow(arena.alloc(n, 8), n, n + 100, 8); }
+        "twice on threads" => {
+            let a = bytes(n)
+            let b = addr_of(a).load()
+            on_threads(move a, move b)
+        }
+        "ended on threads" => {
+            let place = int_to_ptr<Vec<u8>>(arena.alloc(64, 8).address())
+            {
+                provide Alloc = other
+                place.store(bytes(n))
+            }
+            on_threads(place.load(), bytes(n))
+        }
+        "heap on threads" => {
+            let place = int_to_ptr<Vec<u8>>(arena.alloc(64, 8).address())
+            place.store(bytes(n))
+            {
+                provide Alloc = other
+                on_threads(place.load(), bytes(n))
+            }
+        }
         "in arena" => arena.free(p, n, 8)
         "grow in arena" => { arena.grow(p, n, n + 1, 8); }
         _ => {}

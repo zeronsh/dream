@@ -5270,6 +5270,7 @@ fn everything_in(heap: ptr<Heap>) -> usize
 }
 
 test "threads give blocks back to the Heap of another while that one takes new ones" {
+    if on_wasm() { return }
     provide Alloc = Arena(1.kib)
     var heap = Heap {}
     let at = addr_of(heap).address()
@@ -5306,6 +5307,7 @@ test "threads give blocks back to the Heap of another while that one takes new o
 }
 
 test "all orders of two threads that give blocks back to the Heap of another" {
+    if on_wasm() { return }
     orders.every_order(|| {
         var heap = Heap {}
         let at = addr_of(heap).address()
