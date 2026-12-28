@@ -7,6 +7,7 @@ use crate::rounds::{Round, Up, rounds};
 use crate::rows::Rows;
 use crate::sure;
 use crate::shapes::{At, Shape};
+use crate::small;
 use crate::tree::{Cond, Jumps, Step};
 use crate::meet::read_by_all;
 use crate::names;
@@ -47,6 +48,7 @@ struct Writer<'a> {
     needs_never: bool,
     helps: Helps,
     takes_halves: bool,
+    halves: Vec<Value>,
     puts_bytes: bool,
     hides_numbers: bool,
     depth: usize,
@@ -149,7 +151,7 @@ fn writer<'a>(s: &'a Shader<'a>, to: Tongue) -> Writer<'a> {
     let counts = |v: Value| rounds.values().any(|r| r.index == v);
     let may_share = |v: Value| !counts(v) && !lanes.contains_key(&v) && (matches!(s.how[v], How::Param | How::Kept) || in_loops.contains(&v));
     names::shared(s, &may_share).into_iter().for_each(|(v, home)| names[v.0 as usize] = names[home.0 as usize]);
-    Writer { s, to, out: String::new(), gives: String::new(), names, lanes, helps: Helps::default(), needs_never: false, takes_halves: halves::are_taken(s), puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds, counted: vec![], unsaid: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, asks_near: s.asks_near(), needs_rank: false, needs_alike: vec![], needs_whole: false, fits: if to == Wgsl { sure::whole(s.m, s.f, Unfit::IsAWord) } else { Default::default() }, numbers: Default::default(), taken: vec![], past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() }, in_loops, rows: if to == Metal && s.is_exact { Rows::find(s) } else { Default::default() } }
+    Writer { s, to, out: String::new(), gives: String::new(), names, lanes, helps: Helps::default(), needs_never: false, takes_halves: halves::are_taken(s), halves: if to == Metal { small::quotients_of_halves(s.f) } else { vec![] }, puts_bytes: to == Metal && s.f.blocks.iter().flat_map(|b| &b.insts).any(|i| s.puts(&s.f.insts[*i].op).is_some()), hides_numbers: false, depth: 1, rounds, counted: vec![], unsaid: vec![], alike: alike(s), is_anew: false, is_apart: false, needs_group: false, asks_near: s.asks_near(), needs_rank: false, needs_alike: vec![], needs_whole: false, fits: if to == Wgsl { sure::whole(s.m, s.f, Unfit::IsAWord) } else { Default::default() }, numbers: Default::default(), taken: vec![], past_the_words: if to == Metal { known::past_the_words(s) } else { vec![] }, read_by_all: if to == Wgsl { read_by_all(s.m, s.f, &s.face.inputs) } else { Default::default() }, in_loops, rows: if to == Metal && s.is_exact { Rows::find(s) } else { Default::default() } }
 }
 
 pub fn print(s: &Shader, to: Tongue, name: &str, own: (String, Helps, own::Numbers)) -> Result<String, Refusal> {
@@ -1483,6 +1485,9 @@ impl Writer<'_> {
         if signed {
             let (x, y) = (self.as_signed(a)?, self.as_signed(b)?);
             return Ok(self.unsigned(format!("{x} {sign} {y}")));
+        }
+        if self.halves.contains(&a) {
+            return Ok((format!("uint(ushort({})) {sign} {}", self.value(a, LOOSE)?, self.value(b, TIGHT - 1)?), 6));
         }
         self.infix(6, sign, a, b)
     }

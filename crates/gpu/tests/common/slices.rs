@@ -1340,8 +1340,17 @@ pub fn chosen(k: &Kernel, to: &Target) -> Result<Chosen, String> {
     }
 }
 
+pub fn text_of(k: &Kernel) -> Result<Code, String> {
+    verify::module(&k.module).map_err(|e| format!("malformed: {e}\n{}", k.module))?;
+    Whole::of(k, &Target::Text(Tongue::Metal)).map(|w| Code::Text(w.shader.text))
+}
+
 pub fn plainly(k: &Kernel) -> Result<Said, String> {
-    let e = match expected(k) {
+    made_plainly(k, k)
+}
+
+pub fn made_plainly(before: &Kernel, k: &Kernel) -> Result<Said, String> {
+    let e = match expected(before) {
         Ok(e) => e,
         Err(e) => return Ok(Said::Skipped(e)),
     };

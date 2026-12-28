@@ -1,6 +1,6 @@
 mod common;
 use common::{functions, strict};
-use common::slices::{Said, generate, plainly, two_places};
+use common::slices::{Said, generate, made_plainly, plainly, two_places};
 use common::{Programs, Engine, Way, can_run, elements_fill_words, plain, run_on, singled, tamed};
 use dream_interp::diff::{Campaign, check_native};
 use dream_interp::fuzz::Case;
@@ -185,6 +185,33 @@ fn kernels_over_slices_as_metal_do_what_is_defined() {
     });
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     assert!(ran > 0);
+}
+
+#[test]
+fn a_turn_over_a_part_that_is_told_behind_the_loop_does_what_is_defined() {
+    let (told, halves) = (AtomicU64::new(0), AtomicU64::new(0));
+    let (ran, failed) = failures("turns", 800, 80, &|seed| {
+        let before = common::turns::generate(seed);
+        let mut k = before.clone();
+        if seed % 4 != 0 {
+            dream_gpu::simplified(&mut k.module);
+        }
+        if let dream_gpu::Code::Text(text) = common::slices::text_of(&k)? {
+            let lines: Vec<&str> = text.lines().collect();
+            let deep = |l: &str| l.len() - l.trim_start().len();
+            let is_told_behind = lines.iter().position(|l| l.trim() == "while (true) {").is_some_and(|at| {
+                let end = at + lines[at..].iter().position(|l| l.trim() == "}" && deep(l) == deep(lines[at])).unwrap();
+                let (turn, rest) = (lines[at + 1..end].join("\n"), &lines[end + 1..]);
+                turn.contains("while (true)") && !turn.contains("atomic_store") && rest.len() > 1 && rest[0].contains("if (v") && rest[1].contains("atomic_store")
+            });
+            told.fetch_add(is_told_behind as u64, Relaxed);
+            halves.fetch_add(text.contains("uint(ushort(") as u64, Relaxed);
+        }
+        made_plainly(&before, &k).map(|s| matches!(s, Said::Same))
+    });
+    println!("{} told behind the loop, {} divide halves", told.load(Relaxed), halves.load(Relaxed));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(std::env::var_os("FUZZ_COUNT").is_some() || ran == 0 || told.load(Relaxed) > 600 && halves.load(Relaxed) > 100);
 }
 
 const CALLED_ONLY_FOR_ITS_CHECKS: [u64; 2] = [1196, 1675];

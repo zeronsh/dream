@@ -41,7 +41,7 @@ struct Turn<'a> {
     settled: FxHashMap<Block, Settled>,
 }
 
-fn is_quiet(names: &[String], own: &[(u32, Ready)], op: &Inst) -> bool {
+pub fn is_quiet(names: &[String], own: &[(u32, Ready)], op: &Inst) -> bool {
     let Inst::Call(Callee::Func(g), _) = op else { return op.is_pure() && !op.may_ub() };
     let name = &names[g.0 as usize];
     if let Some(k) = name.strip_prefix(OWN) {

@@ -26,6 +26,7 @@ mod halves;
 mod known;
 mod later;
 mod leaves;
+mod least;
 mod given;
 mod inside;
 mod legal;
@@ -41,6 +42,7 @@ mod onward;
 mod own;
 mod past;
 mod places;
+mod quiet;
 mod rounds;
 mod row;
 mod rows;
@@ -48,6 +50,7 @@ mod sealed;
 mod shader;
 mod shapes;
 mod slim;
+mod small;
 mod spirv;
 mod steps;
 mod sooner;
@@ -597,6 +600,9 @@ impl Ready {
         sums::ask_once_for_a_sum(&mut f, *to == Target::Text(Tongue::Metal));
         if *to == Target::Text(Tongue::Metal) {
             onward::count_from_the_first_place(&mut f);
+            let names: Vec<String> = self.module.decls.iter().map(|d| d.name.clone()).collect();
+            least::ask_for_the_least(&mut f);
+            quiet::tell_behind_a_quiet_turn(&names, &self.own, &mut f);
         }
         top::ask_at_the_top(&mut f);
         if *to == Target::Text(Tongue::Metal) {
