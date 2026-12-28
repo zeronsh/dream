@@ -9,6 +9,7 @@ HERE = "every program written for this comparison"
 CRATES = "Rust also uses the crates people take: base64-simd, bumpalo, crc32fast, crossbeam-channel, fast-float2, flate2 with zlib-rs, foldhash, hashbrown, itoa, memchr, rayon, regex, serde, sha2, simdutf8, sonic-rs, zmij, zstd"
 WRITTEN = {
     "programs": "Dream, Rust and C from bench/programs, the others written for this comparison after them",
+    "memory": "the peaks of the runs of the group programs; json takes its memory in Dream from an Arena for the first list and one for each round, in Rust, C and Blood from what the language gives by itself, in Zig from an ArenaAllocator for each list and its std.process.Init.gpa for the texts, in Odin from a virtual.Arena for each list and its default heap for the first text",
     "arm": "the programs of the groups programs and patterns",
     "library": f"{HERE}; C calls libdeflate, zstd, yyjson, xxHash, simdutf, Verstable and klib; {CRATES}; gzip against Blood: the file of Dream is 2 % smaller, at equal size both take equally long",
     "documents": f"{HERE}; C calls yyjson and PCRE2 with its JIT; {CRATES}",

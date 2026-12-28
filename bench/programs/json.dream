@@ -72,10 +72,15 @@ fn main(args: [str])
     needs Out, Alloc
 {
     let count = if args.len > 1 { args[1].to_usize() else { 0 } } else { 100000 }
-    let text = accounts(count).to_json()
+    let write = |list: Vec<Account>| list.to_json()
+    let text = {
+        provide Alloc = Arena {}
+        write(accounts(count))
+    }
     var (total, tags, east) = (0.0, 0usize, 0usize)
     var length = 0usize
     for _ in 0..4 {
+        provide Alloc = Arena {}
         let parsed: Vec<Account> = parse(text) else { return Out.println("broken") }
         for a in parsed {
             if a.active { total += a.balance }

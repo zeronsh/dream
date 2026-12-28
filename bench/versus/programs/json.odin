@@ -52,7 +52,13 @@ accounts :: proc(count: int) -> []Account {
 main :: proc() {
 	arena: virtual.Arena
 	_ = virtual.arena_init_growing(&arena)
-	text, _ := json.marshal(accounts(odin_common.size(100000)))
+	heap := context.allocator
+	text: []byte
+	{
+		context.allocator = virtual.arena_allocator(&arena)
+		defer virtual.arena_free_all(&arena)
+		text, _ = json.marshal(accounts(odin_common.size(100000)), {}, heap)
+	}
 	total: f64
 	tags, east, length: int
 	for _ in 0 ..< 4 {

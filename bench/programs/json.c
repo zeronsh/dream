@@ -389,7 +389,13 @@ static Account *accounts(size_t count) {
 
 int main(int argc, char **argv) {
     size_t count = argc > 1 ? strtoul(argv[1], 0, 10) : 100000;
-    Out text = to_json(accounts(count), count);
+    Account *made = accounts(count);
+    Out text = to_json(made, count);
+    for (size_t i = 0; i < count; i++) {
+        free((char *)made[i].email.at);
+        free(made[i].tags);
+    }
+    free(made);
     double total = 0;
     size_t tag_total = 0, east = 0, length = 0;
     for (int round = 0; round < 4; round++) {
