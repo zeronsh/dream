@@ -369,6 +369,20 @@ fn hide_constants(f: &mut Function) {
             }
         }
     }
+    for b in f.blocks.ids() {
+        let all = std::mem::take(&mut f.blocks[b].insts);
+        for i in all {
+            if let Inst::Cmp(cc, x, y) = f.insts[i].op
+                && f.ty(y) == Type::I32
+                && f.as_iconst(y).is_some()
+            {
+                let sum = f.make_inst(Inst::Bin(BinOp::Add, y, zero), &[Type::I32], dream_base::Span::NONE);
+                f.blocks[b].insts.push(sum);
+                f.insts[i].op = Inst::Cmp(cc, x, f.insts[sum].first);
+            }
+            f.blocks[b].insts.push(i);
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

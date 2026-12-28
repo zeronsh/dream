@@ -38,7 +38,9 @@ fn check(which: Engine, c: &Case, way: Way) -> Result<(), String> {
         if !is_known {
             return Err(e);
         }
-        on(Way::Hidden).map_err(|_| e)?;
+        if on(Way::Hidden).is_err() || check_native(&c, &|m, f, mem| run_on(Engine::Strict, m, f, mem, way)).is_err() {
+            return Err(e);
+        }
         println!("the driver follows a loop wrongly whose first number it knows");
         Ok(())
     })
