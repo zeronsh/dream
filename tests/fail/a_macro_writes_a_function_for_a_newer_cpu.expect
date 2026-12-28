@@ -1,0 +1,23 @@
+error[E0700]: cannot prove what `sum` requires
+  --> tests/fail/a_macro_writes_a_function_for_a_newer_cpu.dream:14:19
+   |
+12 | sums! {}
+   | -------- required here
+13 | fn main() needs Out {
+14 |     Out.println("{sum(3)}")
+   |                   ^^^^^^
+   = missing: `on_newer_cpu()`
+   = counterexample, as far as is known here: on_newer_cpu() = false
+
+error[E0700]: cannot prove what `sum` requires
+  --> tests/fail/a_macro_writes_a_function_for_a_newer_cpu.dream:16:37
+   |
+12 | sums! {}
+   | -------- required here
+...
+16 |     let by: static fn(u32) -> u32 = sum
+   |                                     ^^^
+   = missing: `on_newer_cpu()`
+   = counterexample, as far as is known here: on_newer_cpu() = false
+
+2 errors; `dream explain E0700` tells more

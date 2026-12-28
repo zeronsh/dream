@@ -1,0 +1,18 @@
+macro sums(input: Tokens) -> Code {
+    quote {
+        @newer_cpu
+        fn sum(k: u32) -> u32 { k + 1 }
+        struct Wide { n: u32 }
+        impl Wide {
+            @newer_cpu
+            fn sum(self) -> u32 { self.n }
+        }
+    }
+}
+sums! {}
+fn main() needs Out {
+    Out.println("{sum(3)}")
+    Out.println("{Wide { n: 1 }.sum()}")
+    let by: static fn(u32) -> u32 = sum
+    Out.println("{by(3)}")
+}

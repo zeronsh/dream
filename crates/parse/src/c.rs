@@ -204,7 +204,7 @@ impl Parser<'_> {
             KwConst => self.item_kind(s)?,
             KwLet => self.variable(library, attrs)?,
             KwEnum => {
-                let is_flags = |a: &Attr| a.name.sym == sym::FLAGS && a.args.is_empty();
+                let is_flags = |a: &Attr| says(a.name.sym, sym::FLAGS) && a.args.is_empty();
                 let flags = self.ast.attrs[attrs].iter().any(is_flags);
                 if let Some(a) = self.ast.attrs[attrs].iter().find(|a| !is_flags(a)).copied() {
                     self.report(Diag::error("E0104", a.span, "an `enum` of C knows only `@flags`"));
@@ -365,7 +365,7 @@ impl Parser<'_> {
             let name = p.ident()?;
             let shown = written.len();
             written.push(Param { name: if is_out { Name { sym: name.sym, span: first } } else { name }, mode, ty: TyId::NONE, from: List::EMPTY, default: ExprId::NONE });
-            if name.sym == sym::USER && !p.at(Colon) {
+            if says(name.sym, sym::USER) && !p.at(Colon) {
                 given.push((name, Given::User(name)));
                 written[shown].ty = p.made_ty(name.sym, &[], name.span);
                 return Ok(None);
@@ -396,7 +396,7 @@ impl Parser<'_> {
                     ty = inner;
                     Given::Address
                 }
-                (_, TyKind::Path(path)) if p.ast.single_ident(path).is_some_and(|n| n.sym == sym::STR) => Given::Text,
+                (_, TyKind::Path(path)) if p.ast.single_ident(path).is_some_and(|n| says(n.sym, sym::STR)) => Given::Text,
                 _ => Given::Value,
             };
             given.push((name, how));
@@ -480,7 +480,7 @@ impl Parser<'_> {
             return self.unexpected("the next declaration on a line of its own");
         }
         let symbol = self.symbol(attrs, name, library);
-        let waits = needs.is_some_and(|l| self.ast.ty_lists[l].iter().any(|t| matches!(self.ast.tys[*t].kind, TyKind::Path(p) if self.ast.single_ident(p).is_some_and(|n| n.sym == sym::IO))));
+        let waits = needs.is_some_and(|l| self.ast.ty_lists[l].iter().any(|t| matches!(self.ast.tys[*t].kind, TyKind::Path(p) if self.ast.single_ident(p).is_some_and(|n| says(n.sym, sym::IO)))));
         let refused = if variadic.is_some() { Some("takes any number of arguments") } else { callback.map(|_| "calls back") };
         if let Some(why) = refused.filter(|_| waits) {
             return self.err("E0717", name.span, format!("`{}` {why}, so it cannot run beside the other tasks: leave out `needs Io`", name.sym));
@@ -518,7 +518,7 @@ impl Parser<'_> {
 
     fn without_user(&mut self, ty: TyId, params: List<FnTyParam>) -> R<(u64, TyId)> {
         let span = self.ast.tys[ty].span;
-        let is_user = |a: &Ast, p: &FnTyParam| matches!(a.tys[p.ty].kind, TyKind::Path(path) if a.single_ident(path).is_some_and(|n| n.sym == sym::USER));
+        let is_user = |a: &Ast, p: &FnTyParam| matches!(a.tys[p.ty].kind, TyKind::Path(path) if a.single_ident(path).is_some_and(|n| says(n.sym, sym::USER)));
         let all = self.ast.fn_ty_params[params].to_vec();
         let Some(at) = all.iter().position(|p| is_user(self.ast, p)) else {
             return self.err("E0720", span, "C calls the address of a function: write `foreign fn(..)` for its type, or `fn(user, ..)` where C passes on a pointer of the caller, which then carries a closure");
@@ -543,7 +543,7 @@ impl Parser<'_> {
     }
     fn tells_nothing_else(&self, f: &Failure) -> bool {
         let ExprKind::Binary(BinOp::Ne, a, b) = self.ast.exprs[f.cond].kind else { return false };
-        [a, b].into_iter().any(|e| matches!(self.ast.exprs[e].kind, ExprKind::Path(p) if self.ast.single_ident(p).is_some_and(|n| n.sym == sym::RESULT)))
+        [a, b].into_iter().any(|e| matches!(self.ast.exprs[e].kind, ExprKind::Path(p) if self.ast.single_ident(p).is_some_and(|n| says(n.sym, sym::RESULT))))
     }
 
     pub(crate) fn handed(&mut self, given: &[(Name, Given)]) -> Vec<ExprId> {
@@ -755,7 +755,7 @@ impl Parser<'_> {
         let mut before = None;
         let mut has_none = false;
         for (m, value) in &members {
-            has_none |= m.sym == sym::NONE_FLAGS;
+            has_none |= says(m.sym, sym::NONE_FLAGS);
             w.text("\npub const").name(*m).text(":").name(name).text("=").name(name).text("{ code:");
             match (value, before) {
                 (Some(v), _) => w.written(v),

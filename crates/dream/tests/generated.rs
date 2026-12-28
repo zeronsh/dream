@@ -609,5 +609,11 @@ fn a_callback_of_a_generic_function_says_what_it_keeps() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_address_says_what_the_name_says() {
-    part_of_a_table("what_an_address_says", 12);
+    part_of_a_table("what_an_address_says", 25);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_callback_says_the_same_on_every_way_it_travels() {
+    part_of_a_table("ways_a_callback_travels", 5);
 }

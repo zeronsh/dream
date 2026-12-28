@@ -219,6 +219,11 @@ impl Parser<'_> {
             let next = self.ident()?;
             name = Name { sym: Symbol::intern(&format!("{}.{}", name.sym, next.sym)), span: self.spanning(first.span) };
         }
+        let base = base_name(name.sym);
+        if base.len() < name.sym.as_str().len() {
+            let base = Symbol::intern(base);
+            name.sym = if attribute::is_of_the_language(base) { base } else { name.sym };
+        }
         Ok(name)
     }
     fn attribute_arguments(&mut self, name: Symbol) -> R<List<ExprId>> {

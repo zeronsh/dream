@@ -16,7 +16,7 @@ impl Parser<'_> {
     }
     fn register(&mut self, arch: Arch) -> R<Reg> {
         let name = self.ident()?;
-        match register(arch, name.sym.as_str()) {
+        match register(arch, base_name(name.sym)) {
             Some(r) => Ok(r),
             None => self.err("E0908", name.span, format!("`{}` is not a register of {}", name.sym, arch.name())),
         }
@@ -27,7 +27,7 @@ impl Parser<'_> {
     pub(crate) fn asm_fn(&mut self) -> R<(Name, ItemKind)> {
         self.bump();
         let arch = self.ident()?;
-        let Some(arch) = Arch::from_name(arch.sym.as_str()) else {
+        let Some(arch) = Arch::from_name(base_name(arch.sym)) else {
             return self.err("E0908", arch.span, "assembly is written for one kind of processor: `asm x64 fn`, `asm arm64 fn` or `asm riscv64 fn`");
         };
         self.expect(KwFn)?;
@@ -50,7 +50,7 @@ impl Parser<'_> {
                     }
                     Given::Address
                 }
-                (_, TyKind::Path(path)) if p.ast.single_ident(path).is_some_and(|n| n.sym == sym::STR) => Given::Text,
+                (_, TyKind::Path(path)) if p.ast.single_ident(path).is_some_and(|n| says(n.sym, sym::STR)) => Given::Text,
                 _ => Given::Value,
             };
             given.push((name, how));
@@ -104,15 +104,15 @@ impl Parser<'_> {
                     ensures.push(self.in_head(|p| p.expr())?);
                 }
                 KwWhere => self.wheres(&mut generics)?,
-                Ident if self.cur.val == sym::PURE.0 => {
+                Ident if says(self.cur.sym(), sym::PURE) => {
                     self.bump();
                     touches = Touches::Nothing;
                 }
-                Ident if self.cur.val == sym::READS.0 => {
+                Ident if says(self.cur.sym(), sym::READS) => {
                     self.bump();
                     touches = Touches::Reads;
                 }
-                Ident if self.cur.val == sym::CHANGES.0 => {
+                Ident if says(self.cur.sym(), sym::CHANGES) => {
                     self.bump();
                     loop {
                         let used_up = results.len() + spent;
@@ -139,7 +139,7 @@ impl Parser<'_> {
                         }
                     }
                 }
-                Ident if self.cur.val == sym::STACK.0 => {
+                Ident if says(self.cur.sym(), sym::STACK) => {
                     self.bump();
                     let s = self.span();
                     let t = self.bump();

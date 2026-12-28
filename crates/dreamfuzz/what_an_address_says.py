@@ -11,8 +11,11 @@ os.environ.setdefault("DREAM_VERIFY", "1")
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DREAM = os.environ.get("DREAM") or str(ROOT / "target/fastrel/dream")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix="dream-what-an-address-says-"))
-HEAD = """use std.alloc.{Arena, Heap}
+HEAD = """use std.alloc.{Arena, Heap, SharedHeap}
 use std.refs.Ref
+use std.box.Box
+use std.lock.{Lock, Once}
+use std.task.Channel
 use std.mem.swap
 use std.iter.Iter
 struct Seen { t: str, n: u32 }
@@ -122,6 +125,44 @@ WAYS = {
 }
 
 
+TRAVELS = {
+    "through a channel": ("", "let ch: Channel<TYPE> = Channel.new(1); ch.send(NAME) else { return }; let g = ch.receive_now() else { return }", "g"),
+    "through a channel, by a task": ("", "let ch: Channel<TYPE> = Channel.new(1); let g = Io.both(|| ch.send(NAME), || ch.receive_now()); let g = g.1 else { return }", "g"),
+    "out of a lock": ("", "let k: Lock<TYPE> = Lock.new(NAME); let g = k.read(|x| x)", "g"),
+    "in a lock": ("", "let k: Lock<TYPE> = Lock.new(NAME); let by = || k.read(|x| x)", "by()"),
+    "at the end of a lock": ("", "let k: Lock<TYPE> = Lock.new(NAME); let g = k.end()", "g"),
+    "put into a lock": ("fn other(k: Lock<Option<TYPE>>) { k.change(|mut x| { x = Some(NAME) }) }", "let k: Lock<Option<TYPE>> = Lock.new(None); other(k); let g = k.end() else { return }", "g"),
+    "in a struct in a lock": ("struct Has { f: TYPE }", "let k: Lock<Has> = Lock.new(Has { f: NAME }); let g = k.read(|x| x.f)", "g"),
+    "of a `Once`": ("", "let k: Once<TYPE> = Once.new(); let g = k.get(|| NAME)", "g"),
+    "in a cell": ("", "let k: Ref<TYPE> = Ref.new(NAME)", "(k.get())"),
+    "in a box": ("", "let k: Box<TYPE> = Box.new(NAME)", "(k.contents())"),
+    "in a map": ("", "var k: Map<u32, TYPE> = Map.new(); k.insert(1, NAME); let g = k.get(1) else { return }", "g"),
+    "the result of a task": ("", "let g: TYPE = Io.wait(Io.spawn(|| NAME))", "g"),
+    "the result of one of two tasks": ("fn made() -> (TYPE) { NAME }", "let g = Io.both(|| made(), || 3)", "(g.0)"),
+    "the results of many tasks": ("fn made() -> (TYPE) { NAME }", "let g = Io.map([1, 2], 2, |i| made()) else { return }", "(g[0])"),
+    "of a service": ("service Gives { fn gives() -> (TYPE) }\nstruct Me { n: u32 }\nimpl Gives for Me { fn gives(self) -> (TYPE) { NAME } }\nfn made() -> (TYPE) needs Gives { Gives.gives() }", "provide Gives = Me { n: 1 }; let g = made()", "g"),
+    "of what a service holds": ("service Gives { fn gives() -> (TYPE) }\nstruct Me { f: TYPE }\nimpl Gives for Me { fn gives(self) -> (TYPE) { self.f } }\nfn made() -> (TYPE) needs Gives { Gives.gives() }", "provide Gives = Me { f: NAME }; let g = made()", "g"),
+    "through a service": ("service Gives { fn gives(f: TYPE) -> (TYPE) }\nstruct Me { n: u32 }\nimpl Gives for Me { fn gives(self, f: TYPE) -> (TYPE) { f } }\nfn made() -> (TYPE) needs Gives { Gives.gives(NAME) }", "provide Gives = Me { n: 1 }; let g = made()", "g"),
+    "of a service of a type": ("service Gives<F> { fn gives() -> F }\nstruct Me { f: TYPE }\nimpl Gives<TYPE> for Me { fn gives(self) -> (TYPE) { self.f } }\nfn made() -> (TYPE) needs Gives<TYPE> { Gives.gives() }", "provide Gives<TYPE> = Me { f: NAME }; let g = made()", "g"),
+    "of an object": ("trait Gives { fn gives(self) -> (TYPE) }\nstruct Me { f: TYPE }\nimpl Gives for Me { fn gives(self) -> (TYPE) { self.f } }", "let o: any Gives = Me { f: NAME }; let g = o.gives()", "g"),
+    "through an object of a type": ("trait Gives<F> { fn gives(self, f: F) -> F }\nstruct Me { n: u32 }\nimpl<F: Copy> Gives<F> for Me { fn gives(self, f: F) -> F { f } }", "let o: any Gives<TYPE> = Me { n: 1 }; let g = o.gives(NAME)", "g"),
+    "what a macro writes": ("macro mac(input: Tokens) -> Code { quote { NAME } }", "let g: TYPE = mac! {}", "g"),
+    "a table that a macro writes": ("macro mac(input: Tokens) -> Code { quote { const G: [TYPE; 2] = [NAME, NAME] } }\nmac! {}", "", "G[n as usize - 3]"),
+    "a function that a macro writes": ("macro mac(input: Tokens) -> Code { quote { FN } }\nmac! {}", "let g: TYPE = NAME", "g"),
+    "made while compiling": ("fn made() -> (TYPE) { NAME }", "let g: TYPE = comptime { made() }", "g"),
+    "in an error": ("enum Told { Of(TYPE) }\nfn made(n: u32) -> u32 fails Told { if n > 1 { fail Told.Of(NAME) }; n }", "let g: TYPE = { var g: Option<TYPE> = None; let _ = made(n) catch { Told.Of(x) => { g = Some(x); 0 } }; g } else { return }", "g"),
+    "of a generator": ("fn all() -> Iter<TYPE> { yield NAME }", "let g = all().next() else { return }", "g"),
+    "out of what is mapped": ("", "let k: Vec<TYPE> = [1, 2].iter().map(|i| { let g: TYPE = NAME; g }).collect(); let g = k[0]", "g"),
+    "a copy of a list": ("", "var k = Vec<TYPE>.new(); k.push(NAME); let g = k.clone()", "g[0]"),
+    "lent to a closure": ("fn lends(f: TYPE, by: fn(TYPE) -> (TYPE)) -> (TYPE) { by(f) }", "let g = lends(NAME, |x| x)", "g"),
+    "of an open type, through a channel": ("OPEN\nfn made<T: Copy>() -> (TYPET) needs shared Alloc { f }", "let ch: Channel<TYPE> = Channel.new(1); ch.send(made()) else { return }; let g = ch.receive_now() else { return }", "g"),
+    "of an open type, of a service": ("OPEN\nservice Gives<T> { fn gives() -> (TYPET) }\nstruct Me { n: u32 }\nimpl<T: Copy> Gives<T> for Me { fn gives(self) -> (TYPET) { f } }", "provide Gives<str> = Me { n: 1 }; let g: TYPE = Gives<str>.gives()", "g"),
+    "of an open type, of an object": ("OPEN\ntrait Gives<T> { fn gives(self) -> (TYPET) }\nstruct Me { n: u32 }\nimpl<T: Copy> Gives<T> for Me { fn gives(self) -> (TYPET) { f } }", "let o: any Gives<str> = Me { n: 1 }; let g: TYPE = o.gives()", "g"),
+    "of an open type, by a macro": ("macro mac(input: Tokens) -> Code { quote { OPEN } }\nmac! {}", "let g: TYPE = f", "g"),
+}
+WAYS |= TRAVELS
+
+
 def program(case):
     name, way, body, kind, lasting = case
     f = FACTS[name]
@@ -139,7 +180,10 @@ def program(case):
         top = fn + "\n" + top
     a = LASTS if lasting else A
     used = f["call"].replace("F(", call + "(")
-    return HEAD + (f["says"] or "") + f"\n{top}\nfn work(n: u32) needs Alloc, Out {{\n    {f['outer']}\n    {before}\n    if n > 0 {{ {a}; {used} }}\n    let q = cut(\"qqqqqqqqqqqq\")\n    Out.println(\"|{{{f['seen']}}}|{{q.len}}\")\n}}\nfn main() needs Out {{ provide Alloc = Heap {{}}; work(3) }}\n"
+    is_shared = way in TRAVELS
+    needs, gives = ("shared Alloc, Out, Io", "Out, Io") if is_shared else ("Alloc, Out", "Out")
+    heap = "SharedHeap" if is_shared else "Heap"
+    return HEAD + (f["says"] or "") + f"\n{top}\nfn work(n: u32) needs {needs} {{\n    {f['outer']}\n    {before}\n    if n > 0 {{ {a}; {used} }}\n    let q = cut(\"qqqqqqqqqqqq\")\n    Out.println(\"|{{{f['seen']}}}|{{q.len}}\")\n}}\nfn main() needs {gives} {{ provide Alloc = {heap} {{}}; work(3) }}\n"
 
 
 def every():

@@ -112,7 +112,7 @@ fn number(name: &str) -> Option<Number> {
 
 fn number_of(p: &Parser<'_>, ty: TyId) -> Option<Number> {
     match p.ast.tys[ty].kind {
-        TyKind::Path(path) => number(p.ast.single_ident(path)?.sym.as_str()),
+        TyKind::Path(path) => number(base_name(p.ast.single_ident(path)?.sym)),
         _ => None,
     }
 }

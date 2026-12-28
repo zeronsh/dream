@@ -19,6 +19,7 @@ pub mod word;
 
 use dream_ast::*;
 use dream_base::alloc::apart;
+use dream_base::written::base_name;
 use dream_base::{Diag, FileId, List, SourceFile, Span, Symbol, sym};
 use std::cell::Cell;
 use token::TokenKind::{self, *};
@@ -26,6 +27,10 @@ use token::TokenKind::{self, *};
 pub use expr::binding_strength;
 pub use c::{OF_THE_PAGE, is_of_the_page};
 pub use item::is_of_c;
+
+fn says(name: Symbol, word: Symbol) -> bool {
+    name == word || base_name(name) == word.as_str()
+}
 
 pub fn forget_the_recent() {
     scan::Cache::forget();

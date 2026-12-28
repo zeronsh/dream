@@ -1,0 +1,18 @@
+use std.intrinsics.size_of
+
+macro writes(input: Tokens) -> Code {
+    quote {
+        foreign struct Bits { @bits(3) kind: u32, @bits(5) rest: u32 }
+        @packed
+        foreign struct Tight { kind: u8, rest: u32 }
+        @align(64)
+        struct Wide { n: u32 }
+    }
+}
+writes! {}
+
+foreign struct Same { @bits(3) kind: u32, @bits(5) rest: u32 }
+
+fn main() needs Out {
+    Out.println("{size_of<Bits>()} {size_of<Same>()} {size_of<Tight>()} {size_of<Wide>()}")
+}
