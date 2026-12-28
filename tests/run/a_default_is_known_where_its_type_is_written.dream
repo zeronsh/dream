@@ -1,0 +1,53 @@
+struct Held { n: u32 }
+
+trait Part {
+    type View = Held
+    fn make(self) -> Self.View
+}
+
+struct One { n: u32 }
+
+impl Part for One {
+    fn make(self) -> Held { Held { n: self.n } }
+}
+
+struct Keeps<C: Part> {
+    view: C.View
+}
+
+fn named<C: Part>(part: C) -> u32 {
+    let held: C.View = part.make()
+    held.n
+}
+
+fn listed<C: Part>(part: C) -> u32
+    needs Alloc
+{
+    var all: Vec<C.View> = [part.make()]
+    all.push(Held { n: 5 })
+    all[0].n * 10 + all[1].n
+}
+
+fn called<C: Part>(part: C) -> u32 {
+    let f = |view: C.View| view.n + 1
+    f(part.make())
+}
+
+fn made<C: Part>(part: C) -> C.View {
+    let from_here: C.View = Held { n: 7 }
+    let all: [C.View; 2] = [part.make(), from_here]
+    Held { n: all[0].n + all[1].n }
+}
+
+fn kept<C: Part>(part: C) -> u32 {
+    let keeps: Keeps<C> = Keeps { view: part.make() }
+    keeps.view.n
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let part = One { n: 3 }
+    Out.println("{named(part)} {listed(part)} {called(part)} {made(part).n} {kept(part)}")
+}

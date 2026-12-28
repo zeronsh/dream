@@ -683,7 +683,7 @@ impl<'a> Fcx<'a> {
         let env = self.env();
         let ty = self.cx.lower_ty(self.ast, env, t, &mut Sink { diags: &mut self.diags, infer: Some(&mut self.s.infer) });
         self.well_formed(ty, self.ast.tys[t].span);
-        ty
+        self.normalize(ty)
     }
 
     fn quoted(&self, t: Ty) -> String {
