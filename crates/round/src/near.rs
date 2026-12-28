@@ -1,0 +1,209 @@
+use crate::parts::{Part, Program};
+use crate::reach::Reach;
+use crate::times::Times;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+pub const PROFILE: &str = "fastrel";
+pub const SECONDS: f64 = 240.0;
+pub const LEAST_SECONDS: f64 = 90.0;
+const WORK_OF_A_PROGRAM: f64 = 6.0;
+const MOST_WORK: f64 = 60.0;
+const NEAR: usize = 1;
+
+enum Of {
+    Everything,
+    Compiler,
+    Below(&'static [&'static str]),
+    Programs(&'static [&'static str]),
+}
+use Of::*;
+
+struct Check {
+    program: &'static str,
+    tests: &'static [&'static str],
+    of: Of,
+    work: f64,
+}
+
+const SYNTAX: [&str; 4] = ["crates/ast/", "crates/parse/", "crates/highlight/", "editors/"];
+const RUN: [&str; 4] = ["tests/run/", "tests/programs/", "tests/guide/", "examples/"];
+const MODULES: [&str; 5] = ["std/", "tests/std/", "tests/heaps/", "packages/", "tests/packages/"];
+const NOT_IN_RECORDS: [&str; 4] = ["testing/", "judge/", "trails.rs", "report.rs"];
+const RENEW: &str = "`DREAM_RENEW_PROOFS=1 cargo test --profile fastrel -p dream --test proofs the_records_of_std`, a build and `DREAM=target/fastrel/dream python3 crates/dreamfuzz/refreshed.py` write them anew";
+const COUNTED: &str = "dream.budget";
+
+const CHECKS: &[Check] = &[
+    Check { program: "dream.wasm", tests: &["programs_run_on_wasm"], of: Programs(&RUN), work: 0.0 },
+    Check { program: "dream.programs", tests: &["every_program_to_run_says_what_it_prints", "programs", "programs_to_debug", "small_programs"], of: Programs(&RUN), work: 0.0 },
+    Check { program: "dream.programs", tests: &["rejected_programs"], of: Programs(&["tests/fail/"]), work: 0.0 },
+    Check { program: "dream.programs", tests: &["expansions"], of: Programs(&["tests/expand/"]), work: 0.0 },
+    Check { program: "dream.programs", tests: &["emitted_code"], of: Programs(&["tests/emit/"]), work: 0.0 },
+    Check { program: "dream.programs", tests: &["std_modules"], of: Programs(&MODULES), work: 0.0 },
+    Check { program: "dream.wasm", tests: &["modules_with_tests_pass_on_wasm"], of: Programs(&["std/", "tests/std/", "packages/", "tests/packages/"]), work: 0.0 },
+    Check { program: "borrow.promises", tests: &[], of: Everything, work: 3.0 },
+    Check { program: COUNTED, tests: &[], of: Compiler, work: 60.0 },
+    Check { program: "dream.cost", tests: &["programs_do_not_grow"], of: Compiler, work: 52.0 },
+    Check { program: "dream.dreamfront", tests: &["every_file_of_the_repository_reads_alike"], of: Everything, work: 17.0 },
+    Check { program: "highlight.grammars", tests: &[], of: Below(&SYNTAX), work: 32.0 },
+    Check { program: "dream.programs", tests: &["what_std_asks_of_linux_has_a_side_for_macos", "nothing_of_std_lends_a_text_to_a_thread", "every_word_of_the_block_of_a_thread_has_one_use", "what_std_rests_on_is_recorded"], of: Below(&["std/"]), work: 17.0 },
+    Check { program: "dream.progress", tests: &["several_programs_are_counted"], of: Compiler, work: 10.0 },
+    Check { program: "dream.programs", tests: &["every_proof_holds_before_an_independent_checker"], of: Programs(&["tests/run/", "tests/programs/", "tests/guide/", "tests/std/", "tests/heaps/", "tests/packages/"]), work: 0.0 },
+    Check { program: "dream.before_avx", tests: &["programs_run_before_avx"], of: Programs(&RUN), work: 0.0 },
+    Check { program: "dream.orders", tests: &["mistakes_in_what_std_does_without_locks_are_found", "every_order_is_looked_at_once"], of: Below(&["std/", "crates/interp/"]), work: 61.0 },
+];
+
+fn program_of(root: &Path, file: &str) -> Option<String> {
+    let path = Path::new(file);
+    let whole = path.ancestors().skip(1).take_while(|d| d.components().count() > 1).filter(|d| root.join(d).join("main.dream").is_file()).last();
+    if let Some(folder) = whole {
+        return Some(format!("{}/main.dream", folder.to_str()?));
+    }
+    let (folder, name) = file.rsplit_once('/')?;
+    let source = format!("{folder}/{}.dream", name.split('.').next()?);
+    root.join(&source).is_file().then_some(source)
+}
+
+fn programs_below(reach: &Reach, folders: &[&str]) -> BTreeSet<String> {
+    let of_a_program = |f: &&String| [".dream", ".expect", ".toml", ".lock"].iter().any(|e| f.ends_with(e));
+    reach.changed.iter().filter(|f| folders.iter().any(|d| f.starts_with(d))).filter(of_a_program).filter_map(|f| program_of(&reach.root, f)).collect()
+}
+
+fn concerns(check: &Check, reach: &Reach) -> Option<BTreeSet<String>> {
+    match check.of {
+        Everything => Some(BTreeSet::new()),
+        Compiler => reach.changed.iter().any(|f| is_of_the_compiler(f)).then(BTreeSet::new),
+        Below(folders) => reach.changed.iter().any(|f| folders.iter().any(|d| f.starts_with(d))).then(BTreeSet::new),
+        Programs(folders) => Some(programs_below(reach, folders)).filter(|p| !p.is_empty()),
+    }
+}
+
+fn is_of_the_compiler(file: &str) -> bool {
+    let of_a_crate = |rest: &str| rest.split_once('/').is_some_and(|(krate, rest)| !["round", "bench", "dreamfuzz"].contains(&krate) && !rest.starts_with("tests/"));
+    file.strip_prefix("crates/").is_some_and(of_a_crate) || ["std/", "packages/", "apps/", "Cargo."].iter().any(|d| file.starts_with(d)) || ["cost", "budget"].iter().any(|t| file == format!("crates/dream/tests/{t}.rs"))
+}
+
+fn chosen(reach: &Reach) -> Vec<(&'static Check, BTreeSet<String>)> {
+    CHECKS.iter().filter_map(|c| Some((c, concerns(c, reach)?))).collect()
+}
+
+fn tests_in(folder: &Path) -> impl Iterator<Item = String> {
+    let of = |path: std::path::PathBuf| (path.extension().is_some_and(|e| e == "rs") || path.join("main.rs").is_file()).then(|| path.file_stem().map(|n| n.to_string_lossy().into_owned())).flatten();
+    std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(move |f| of(f.path()))
+}
+
+pub fn to_build(reach: &Reach) -> Vec<Vec<String>> {
+    let mut tests: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (check, _) in chosen(reach) {
+        let (krate, test) = check.program.split_once('.').unwrap_or((check.program, "lib"));
+        tests.entry(krate.into()).or_default().insert(test.into());
+    }
+    for (krate, rest) in reach.changed.iter().filter_map(|f| f.strip_prefix("crates/")?.split_once('/')) {
+        let own = reach.root.join("crates").join(krate).join("tests");
+        let all = tests.entry(krate.into()).or_default();
+        match rest.strip_prefix("tests/") {
+            Some(file) if krate == "dream" => all.extend(file.strip_suffix(".rs").filter(|f| !f.contains('/')).map(str::to_owned)),
+            _ if krate == "dream" => all.extend(rest.starts_with("src/").then(|| "lib".to_owned())),
+            _ => all.extend(tests_in(&own).chain(["lib".into()])),
+        }
+    }
+    tests.retain(|krate, _| reach.root.join("crates").join(krate).join("Cargo.toml").is_file());
+    let (of_dream, of_others): (Vec<_>, Vec<_>) = tests.into_iter().partition(|(krate, _)| krate == "dream");
+    let build = |some: &[(String, BTreeSet<String>)]| {
+        let names: BTreeSet<&String> = some.iter().flat_map(|s| &s.1).filter(|n| *n != "lib").collect();
+        let kinds = some.iter().any(|s| s.1.contains("lib")).then_some(["--lib", "--bins"]).into_iter().flatten().map(str::to_owned);
+        some.iter().flat_map(|s| ["-p".to_owned(), reach.package(&s.0)]).chain(kinds).chain(names.into_iter().flat_map(|n| ["--test".to_owned(), n.clone()])).collect::<Vec<_>>()
+    };
+    [build(&of_dream), build(&of_others)].into_iter().filter(|b| !b.is_empty()).collect()
+}
+
+pub fn forgotten(reach: &Reach) -> Vec<String> {
+    let is_known_to_the_records = |f: &&String| f.strip_prefix("crates/prove/src/").is_some_and(|rest| !NOT_IN_RECORDS.iter().any(|n| rest.starts_with(n)));
+    let changed = reach.changed.iter().find(is_known_to_the_records).filter(|_| !reach.changed.iter().any(|f| f == "std/dream.proofs"));
+    changed.map(|f| format!("RED records of proofs: {f} was changed, so none of them fits any more and every build looks for its proofs again; {RENEW}")).into_iter().collect()
+}
+
+pub fn parts(reach: &Reach, programs: &[Program], times: &Times, counts: bool, left_out: &mut Vec<String>) -> Vec<Part> {
+    let mut all: Vec<Part> = vec![];
+    for (check, about) in chosen(reach) {
+        let Some(program) = programs.iter().find(|p| p.name == check.program) else {
+            left_out.push(format!("{} (was not built)", check.program));
+            continue;
+        };
+        let name = format!("{}/{}", check.program, check.tests.first().unwrap_or(&""));
+        if check.program == COUNTED && !counts {
+            left_out.push(format!("{} (NOT MEASURED: this process may not count instructions; `sudo -n --preserve-env setpriv --reuid $(id -u) --regid $(id -g) --init-groups --inh-caps=+perfmon --ambient-caps=+perfmon env PATH=\"$PATH\" HOME=\"$HOME\" cargo round near` may)", name));
+            continue;
+        }
+        let listed = crate::parts::tests_of(program);
+        left_out.extend(check.tests.iter().filter(|t| !listed.iter().any(|l| l == *t)).map(|t| format!("{}/{t} (there is no such test any more)", check.program)));
+        let tests: Vec<String> = listed.into_iter().filter(|t| check.tests.is_empty() || check.tests.contains(&&**t)).collect();
+        let work = if about.is_empty() { check.work } else { about.len() as f64 * WORK_OF_A_PROGRAM * tests.len() as f64 };
+        all.push(Part { name: format!("near:{}", name.trim_end_matches('/')), program: program.clone(), tests, about: about.into_iter().collect(), is_whole: false, is_alone: false, work });
+    }
+    let whole: BTreeSet<&str> = chosen(reach).into_iter().map(|c| c.0).filter(|c| c.tests.is_empty()).map(|c| c.program).collect();
+    let near: Vec<(usize, &Program)> = programs.iter().filter(|p| !whole.contains(&*p.name)).map(|p| (reach.distance(p), p)).filter(|(d, p)| *d == 0 || *d <= NEAR && p.krate != "dream").collect();
+    let runs_already = |p: &Program, test: &String| all.iter().any(|a| a.program.name == p.name && a.about.is_empty() && a.tests.contains(test));
+    let left_of = |p: &Program| crate::parts::tests_of(p).into_iter().filter(|t| !runs_already(p, t)).collect::<Vec<_>>();
+    let mut others: Vec<(usize, Part)> = near.into_iter().flat_map(|(d, p)| crate::parts::cut(p, left_of(p), times).into_iter().map(move |part| (d, part))).collect();
+    others.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.work.total_cmp(&b.1.work)));
+    for (_, part) in others {
+        if part.is_alone || part.work > MOST_WORK {
+            left_out.push(format!("{} ({:.0} s of work: too long for `near`)", part.name, part.work));
+        } else {
+            all.push(part);
+        }
+    }
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn after(files: &[&str]) -> Reach {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+        Reach::of(&root, files.iter().map(|f| f.to_string()).collect()).unwrap()
+    }
+    fn names(reach: &Reach) -> Vec<&'static str> {
+        chosen(reach).iter().map(|c| c.0.tests.first().copied().unwrap_or(c.0.program)).collect()
+    }
+
+    #[test]
+    fn a_new_program_is_looked_at_wherever_it_has_to_be_listed() {
+        let reach = after(&["tests/run/a_bell_rings_only_without_a_system.dream", "tests/run/a_bell_rings_only_without_a_system.expect"]);
+        let found = names(&reach);
+        for name in ["programs_run_on_wasm", "every_program_to_run_says_what_it_prints", "programs_run_before_avx", "every_file_of_the_repository_reads_alike"] {
+            assert!(found.contains(&name), "{found:?}");
+        }
+        assert!(!found.contains(&"programs_do_not_grow"));
+    }
+
+    #[test]
+    fn a_change_of_the_compiler_is_held_against_its_budgets() {
+        let found = names(&after(&["crates/opt/src/lib.rs"]));
+        assert!(found.contains(&"programs_do_not_grow") && found.contains(&COUNTED) && !found.contains(&"programs_run_on_wasm"));
+        let built = to_build(&after(&["crates/opt/src/lib.rs"])).concat();
+        assert!(["dream-opt", "budget", "--lib"].iter().all(|a| built.iter().any(|b| b == a)), "{built:?}");
+        assert!(!names(&after(&["crates/opt/tests/edits.rs"])).contains(&"programs_do_not_grow"));
+    }
+
+    #[test]
+    fn records_that_no_longer_fit_are_missed() {
+        assert_eq!(forgotten(&after(&["crates/prove/src/term.rs"])).len(), 1);
+        assert_eq!(forgotten(&after(&["crates/prove/src/term.rs", "std/dream.proofs"])).len() + forgotten(&after(&["crates/prove/src/judge/mod.rs"])).len(), 0);
+    }
+
+    #[test]
+    fn every_check_names_a_program_of_tests() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        for c in CHECKS {
+            let (krate, test) = c.program.split_once('.').unwrap();
+            let place = root.join(krate).join("tests").join(test);
+            let text = std::fs::read_to_string(place.with_extension("rs")).or_else(|_| std::fs::read_to_string(place.join("main.rs"))).unwrap();
+            for t in c.tests {
+                assert!(text.contains(&format!("fn {t}(")), "{} has no test {t}", c.program);
+            }
+        }
+    }
+}

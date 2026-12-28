@@ -404,8 +404,7 @@ fn whose_proofs_do_not_hold_together(place: &Path, settings: &[String; 2], progr
 fn every_proof_holds_before_an_independent_checker() {
     let how = if std::env::var_os("DREAM_SEARCH_PROOFS").is_some() { "SEARCHES for every proof anew, as for each release" } else { "follows dream.proofs and searches for what has no record; DREAM_SEARCH_PROOFS=1 searches for every proof anew and is for each release" };
     say(&format!("every_proof_holds {how}"));
-    let filter = std::env::var("DREAM_TEST").unwrap_or_default();
-    let all = ["tests", "examples", "bench"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(|p| p.to_str().unwrap().contains(&filter));
+    let all = ["tests", "examples", "bench"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(|p| is_wanted(p.to_str().unwrap()));
     let all = all.filter(|p| ["tests/prove", "tests/fail"].iter().all(|d| !p.starts_with(repository().join(d))) && !belongs_to_a_program(p) && !(cfg!(windows) && is_beside_a_link_kept_as_text(p)));
     let is_a_project = |p: &PathBuf| p.ends_with("main.dream") && ["dream.toml", "dream.proofs"].iter().any(|name| p.with_file_name(name).exists());
     let (mut projects, others): (Vec<PathBuf>, Vec<PathBuf>) = all.partition(is_a_project);
@@ -416,7 +415,7 @@ fn every_proof_holds_before_an_independent_checker() {
     let groups: Vec<_> = groups.iter().flat_map(|(settings, paths)| paths.chunks(CHECKED_TOGETHER).map(move |c| (settings, c))).collect();
     projects.sort_by_key(|p| !p.with_file_name("dream.proofs").exists());
     let failures = Mutex::new(vec![]);
-    projects.extend(filter.is_empty().then(|| repository().join("std")));
+    projects.extend(Some(repository().join("std")).filter(|_| std::env::var_os("DREAM_TEST").is_none()));
     let aside = few_at_once(CHECKS_AT_ONCE, projects.len() + groups.len(), |i| {
         if let Some(project) = projects.get(i) {
             if let Verdict::Failed(why) = proofs_hold_alone(project) {

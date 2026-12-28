@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const MOST_WORK_OF_A_PART: f64 = 60.0;
+const OTHER_PROFILES: &str = "CARGO_PROFILE_";
 const ALONE: [&str; 3] = ["dream.budget", "dream.growth", "dream.linear"];
 
 #[derive(Clone, Debug)]
@@ -21,17 +22,26 @@ pub struct Part {
     pub name: String,
     pub program: Program,
     pub tests: Vec<String>,
+    pub about: Vec<String>,
     pub is_whole: bool,
     pub is_alone: bool,
     pub work: f64,
 }
 
 pub fn build(root: &Path, which: &[String], profile: Option<&str>) -> Result<Vec<Program>, String> {
-    let mut args: Vec<&str> = vec!["test", "--quiet", "--tests", "--locked", "--no-run", "--message-format=json-render-diagnostics"];
+    let mut args: Vec<&str> = vec!["test", "--quiet", "--locked", "--no-run", "--message-format=json-render-diagnostics"];
+    if !which.iter().any(|a| a == "--lib" || a == "--test") {
+        args.push("--tests");
+    }
     args.extend(profile.iter().flat_map(|p| ["--profile", *p]));
     if which.is_empty() { args.push("--workspace") } else { args.extend(which.iter().map(String::as_str)) }
     let cargo = std::env::var_os("CARGO").unwrap_or("cargo".into());
-    let built = Command::new(cargo).args(args).current_dir(root).stderr(Stdio::piped()).output().map_err(|e| format!("cargo does not start: {e}"))?;
+    let mut cargo = Command::new(cargo);
+    for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_str().is_some_and(|n| n.starts_with(OTHER_PROFILES))) {
+        println!("built without {}: budgets are those of the usual build", name.display());
+        cargo.env_remove(name);
+    }
+    let built = cargo.args(args).current_dir(root).stderr(Stdio::piped()).output().map_err(|e| format!("cargo does not start: {e}"))?;
     if !built.status.success() {
         return Err(format!("{}\nthe tests do not compile", String::from_utf8_lossy(&built.stderr)));
     }
@@ -54,7 +64,7 @@ pub fn build(root: &Path, which: &[String], profile: Option<&str>) -> Result<Vec
     Ok(programs)
 }
 
-fn tests_of(program: &Program) -> Vec<String> {
+pub fn tests_of(program: &Program) -> Vec<String> {
     let said = Command::new(&program.file).args(["--list", "--format=terse"]).current_dir(&program.folder).stdin(Stdio::null()).output();
     let said = said.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     said.lines().filter_map(|l| l.strip_suffix(": test")).map(|t| t.split(" - should panic").next().unwrap_or(t).to_owned()).collect()
@@ -78,7 +88,7 @@ pub fn cut(program: &Program, tests: Vec<String>, times: &Times) -> Vec<Part> {
     pieces.into_iter().filter(|p| !p.1.is_empty()).map(|(time, tests)| {
         let name = if count == 1 { program.name.clone() } else { format!("{}/{}", program.name, tests[0]) };
         let work = times.parts.get(&name).map_or(whole * time / all, |t| t.worked);
-        Part { name, program: program.clone(), tests, is_whole: count == 1, is_alone, work }
+        Part { name, program: program.clone(), tests, about: vec![], is_whole: count == 1, is_alone, work }
     }).collect()
 }
 

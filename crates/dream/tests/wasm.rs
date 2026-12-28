@@ -81,9 +81,8 @@ fn tests_run(path: &Path, (system, mode): (&str, &str)) -> Result<Option<String>
 }
 
 fn agree_on_what_is_refused(list: &str, what: &str, cases: &[PathBuf], run: impl Fn(&Path, (&str, &str)) -> Result<Option<String>, String> + Sync) {
-    let filter = std::env::var("DREAM_TEST").unwrap_or_default();
     let blesses = std::env::var_os("DREAM_BLESS").is_some();
-    let all: Vec<(&PathBuf, (&str, &str))> = cases.iter().enumerate().flat_map(|(i, c)| ways(i).into_iter().map(move |w| (c, w))).filter(|(c, _)| c.to_str().unwrap().contains(&filter)).collect();
+    let all: Vec<(&PathBuf, (&str, &str))> = cases.iter().enumerate().flat_map(|(i, c)| ways(i).into_iter().map(move |w| (c, w))).filter(|(c, _)| is_wanted(c.to_str().unwrap())).collect();
     let ended = par_map(all.len(), 1, |i| run(all[i].0, all[i].1));
     let file = repository().join(list);
     let listed = std::fs::read_to_string(&file).unwrap_or_default();

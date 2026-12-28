@@ -46,6 +46,9 @@ fn command_of(part: &Part, tests: Option<&BTreeSet<String>>, cores: &[usize], lo
         None if !part.is_whole => _ = command.arg("--exact").args(&part.tests),
         None => {}
     }
+    if !part.about.is_empty() {
+        command.env("DREAM_TEST", part.about.join(",")).env("DREAM_WASM_ALL", "1");
+    }
     let file = std::fs::File::create(log)?;
     command.stdin(Stdio::null()).stdout(file.try_clone()?).stderr(file).current_dir(&part.program.folder).env("CARGO_MANIFEST_DIR", &part.program.folder).env("RUSTC_BOOTSTRAP", "1");
     cores::stay_on(&mut command, cores);
@@ -175,7 +178,7 @@ mod tests {
     #[test]
     fn a_long_part_gets_the_cores_that_it_can_use() {
         let program = crate::parts::Program { name: "k.long".into(), krate: "k".into(), folder: "k".into(), source: "k/a.rs".into(), file: "a".into() };
-        let part = Part { name: "k.long".into(), program, tests: vec![], is_whole: true, is_alone: false, work: 600.0 };
+        let part = Part { name: "k.long".into(), program, tests: vec![], about: vec![], is_whole: true, is_alone: false, work: 600.0 };
         let given = |worked, lasted, cores| {
             let mut times = Times::default();
             times.parts.insert("k.long".into(), Took { worked, lasted, cores });

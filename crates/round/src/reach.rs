@@ -10,8 +10,8 @@ const FAR: usize = 100;
 const NEVER: usize = usize::MAX;
 
 pub struct Reach {
-    root: PathBuf,
-    changed: Vec<String>,
+    pub root: PathBuf,
+    pub changed: Vec<String>,
     crates: BTreeMap<String, BTreeSet<String>>,
     modules: BTreeMap<String, BTreeSet<String>>,
 }
@@ -87,6 +87,10 @@ impl Reach {
         let base = git(root, &["merge-base", commit, "HEAD"])?.concat();
         let mut changed = git(root, &["diff", "--name-only", &base])?;
         changed.extend(git(root, &["ls-files", "--others", "--exclude-standard"])?);
+        Reach::of(root, changed)
+    }
+
+    pub fn of(root: &Path, changed: Vec<String>) -> Result<Reach, String> {
         let manifest = text(&root.join("Cargo.toml"));
         let places: BTreeMap<&str, &str> = manifest.lines().filter_map(|l| Some((l.split_once(" = ")?.0, l.split_once("path = \"crates/")?.1.split('"').next()?))).collect();
         let mut crates = BTreeMap::new();
@@ -124,10 +128,14 @@ impl Reach {
         let reached = |k: &String| own.iter().any(|(c, file)| if file.starts_with("tests/") { k == c } else { closed(&self.crates, &[k.clone()].into()).contains_key(*c) });
         let mut args = vec![];
         for folder in self.crates.keys().filter(|k| reached(k)) {
-            let name = text(&self.root.join("crates").join(folder).join("Cargo.toml")).lines().find_map(|l| Some(l.strip_prefix("name = \"")?.trim_end_matches('"').to_owned()));
-            args.extend(["-p".to_owned(), name.unwrap_or(folder.clone())]);
+            args.extend(["-p".to_owned(), self.package(folder)]);
         }
         args
+    }
+
+    pub fn package(&self, folder: &str) -> String {
+        let manifest = text(&self.root.join("crates").join(folder).join("Cargo.toml"));
+        manifest.lines().find_map(|l| Some(l.strip_prefix("name = \"")?.trim_end_matches('"').to_owned())).unwrap_or(folder.to_owned())
     }
 
     pub fn distance(&self, program: &Program) -> usize {

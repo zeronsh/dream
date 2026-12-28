@@ -1,5 +1,8 @@
 mod children;
 mod cores;
+#[path = "../../dream/tests/common/instructions.rs"]
+mod instructions;
+mod near;
 mod parts;
 mod reach;
 mod run;
@@ -15,8 +18,11 @@ use std::time::Instant;
 use times::Times;
 
 const USAGE: &str = "usage: cargo round [--profile NAME] [--cores N] [--part K[-L]/N] [--changed[=COMMIT]] [--seconds N] [--limit SECONDS] [--list] [--keep-times] [NAME..]
+       cargo round near [--changed=COMMIT] [--seconds N] [--list]
 
 Builds all tests, runs them side by side, each part on cores of its own, and repeats alone what is red.
+`near` runs in minutes, before a push, what a change most often leaves out: lists, budgets, sizes, the new programs
+on every target, and the tests of the crates that were changed; it says what it left out.
   --profile NAME     build the tests and the compiler with this profile of cargo
   --cores N          use N cores (default: all this process may use)
   --part K-L/N       only the parts K to L of N, for several machines on the same commit
@@ -37,6 +43,7 @@ struct Wanted {
     limit: Option<f64>,
     lists: bool,
     keeps_times: bool,
+    is_near: bool,
     names: Vec<String>,
 }
 
@@ -64,10 +71,15 @@ fn wanted(args: impl Iterator<Item = String>) -> Result<Wanted, String> {
             "--changed" => w.changed = Some("origin/main".into()),
             "--list" => w.lists = true,
             "--keep-times" => w.keeps_times = true,
+            "near" => w.is_near = true,
             _ if arg.starts_with("--changed=") => w.changed = Some(arg["--changed=".len()..].into()),
             _ if arg.starts_with('-') => return Err(format!("`{arg}` is unknown\n{USAGE}")),
             _ => w.names.push(arg),
         }
+    }
+    if w.is_near {
+        w.changed.get_or_insert("origin/main".into());
+        w.profile.get_or_insert(near::PROFILE.into());
     }
     Ok(w)
 }
@@ -93,12 +105,17 @@ fn round(w: Wanted) -> Result<bool, String> {
     if let Some(reach) = &reach {
         println!("{}", reach.told());
     }
-    let which = reach.as_ref().map(|r| r.to_build()).unwrap_or_default();
+    let mut red = reach.as_ref().filter(|_| w.is_near).map(near::forgotten).unwrap_or_default();
+    red.iter().for_each(|r| println!("{r}"));
+    let which = reach.as_ref().map(|r| if w.is_near { near::to_build(r) } else { vec![r.to_build()] }).unwrap_or(vec![vec![]]);
     if reach.as_ref().is_some_and(|r| r.is_nothing()) {
         println!("no test is reached");
         return Ok(true);
     }
-    let programs = parts::build(&root, &which, w.profile.as_deref())?;
+    let mut programs = vec![];
+    for some in &which {
+        programs.extend(parts::build(&root, some, w.profile.as_deref())?);
+    }
     println!("built in {:.0} s", began.elapsed().as_secs_f64());
     let target = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.to_owned())).unwrap_or(root.join("target"));
     let place = target.join("round");
@@ -106,7 +123,11 @@ fn round(w: Wanted) -> Result<bool, String> {
     _ = std::fs::remove_dir_all(&logs);
     std::fs::create_dir_all(&logs).map_err(|e| format!("{}: {e}", logs.display()))?;
     let times = if w.machine.is_some() { Times::of_the_repository() } else { Times::at(&place.join("times")) };
-    let mut all = parts::parts(&programs, &times);
+    let mut left_out: Vec<String> = vec![];
+    let mut all = match &reach {
+        Some(reach) if w.is_near => near::parts(reach, &programs, &times, instructions::are_counted(), &mut left_out),
+        _ => parts::parts(&programs, &times),
+    };
     let count = all.len();
     if let Some((first, last, of)) = w.machine {
         let listed: String = all.iter().flat_map(|p| [&*p.name, "\n"]).collect();
@@ -114,8 +135,7 @@ fn round(w: Wanted) -> Result<bool, String> {
         all = parts::of_machine(all, first, last, of);
         println!("parts {first} to {last} of {of}: {} of {count}, list {}", all.len(), &list[..8]);
     }
-    let mut left_out: Vec<String> = vec![];
-    if let Some(reach) = &reach {
+    if let Some(reach) = reach.as_ref().filter(|_| !w.is_near) {
         all.retain(|p| reach.reaches(&p.program) || { left_out.push(format!("{} (not reached)", p.name)); false });
         all.sort_by_key(|p| reach.distance(&p.program));
     }
@@ -126,14 +146,16 @@ fn round(w: Wanted) -> Result<bool, String> {
         all.iter().for_each(|p| println!("{:8.1} s of work  {} ({} tests)", p.work, p.name, p.tests.len()));
         return Ok(true);
     }
+    let left_for_near = || (near::SECONDS - began.elapsed().as_secs_f64()).max(near::LEAST_SECONDS);
+    let until = w.seconds.or_else(|| w.is_near.then(left_for_near));
     let cores = Cores::first(w.cores);
     let every = Cores::first(w.cores).take(cores.free());
     let (alone, together): (Vec<Part>, Vec<Part>) = all.into_iter().partition(|p| p.is_alone);
-    let run = Round { logs, times: &times, limit: w.limit, until: w.seconds };
+    let run = Round { logs, times: &times, limit: w.limit, until };
     let started = Instant::now();
     let mut done = run.together(together, cores, started, &mut left_out, |d| println!("{}", told(d)))?;
     for part in alone {
-        if w.seconds.is_some_and(|s| started.elapsed().as_secs_f64() > s) {
+        if until.is_some_and(|s| started.elapsed().as_secs_f64() > s) {
             left_out.push(format!("{} (no time)", part.name));
             continue;
         }
@@ -142,19 +164,20 @@ fn round(w: Wanted) -> Result<bool, String> {
         done.push(ended);
     }
     let lasted = started.elapsed().as_secs_f64();
-    let mut newer = Times::default();
-    for d in done.iter().filter(|d| d.how.is_ok()) {
-        newer.parts.insert(d.part.name.clone(), d.took);
-        newer.tests.extend(d.tests.iter().map(|(t, s)| (format!("{}@{t}", d.part.program.name), *s)));
+    if !w.is_near {
+        let mut newer = Times::default();
+        for d in done.iter().filter(|d| d.how.is_ok()) {
+            newer.parts.insert(d.part.name.clone(), d.took);
+            newer.tests.extend(d.tests.iter().map(|(t, s)| (format!("{}@{t}", d.part.program.name), *s)));
+        }
+        let mut kept = Times::at(&place.join("times"));
+        kept.forget(&newer);
+        kept.add(newer);
+        _ = std::fs::write(place.join("times"), kept.render());
+        if w.keeps_times {
+            std::fs::write(root.join("crates/round/times"), kept.render()).map_err(|e| e.to_string())?;
+        }
     }
-    let mut kept = Times::at(&place.join("times"));
-    kept.forget(&newer);
-    kept.add(newer);
-    _ = std::fs::write(place.join("times"), kept.render());
-    if w.keeps_times {
-        std::fs::write(root.join("crates/round/times"), kept.render()).map_err(|e| e.to_string())?;
-    }
-    let mut red = vec![];
     for d in done.iter().filter(|d| d.how.is_err()) {
         let again = run.alone(&d.part, Some(d.red.iter().cloned().collect()).filter(|_| !d.red.is_empty()), every.clone(), ".again")?;
         for test in if d.red.is_empty() { vec!["?".to_owned()] } else { d.red.clone() } {
@@ -175,7 +198,7 @@ fn round(w: Wanted) -> Result<bool, String> {
     }
     red.iter().for_each(|r| println!("{r}"));
     let worked: f64 = done.iter().map(|d| d.took.worked).sum();
-    println!("{} parts, {tests} tests: {} ok, {} red, {left} SKIPPED at least in part, {ignored} ignored; {lasted:.0} s on {} cores, {worked:.0} s of work", done.len(), tests - ignored - red.len() - left, red.len(), every.len());
+    println!("{} parts, {tests} tests: {} ok, {} red, {left} SKIPPED at least in part, {ignored} ignored; {lasted:.0} s on {} cores, {worked:.0} s of work", done.len(), tests.saturating_sub(ignored + red.len() + left), red.len(), every.len());
     Ok(red.is_empty())
 }
 
