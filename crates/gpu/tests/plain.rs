@@ -262,6 +262,29 @@ fn a_question_that_nothing_rests_on_is_asked_at_the_end() {
 }
 
 #[test]
+fn a_place_that_is_reached_by_a_product_and_a_sum_is_asked_once() {
+    let (once, plain, told) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
+    let (ran, failed) = failures("reached", 3200, 200, &|seed| {
+        let before = common::reached::generate(seed);
+        let mut k = before.clone();
+        if seed % 5 != 4 {
+            dream_gpu::simplified(&mut k.module);
+        }
+        if let dream_gpu::Code::Text(text) = common::slices::text_of(&k)?
+            && common::reached::is_plain(seed)
+        {
+            plain.fetch_add(1, Relaxed);
+            once.fetch_add((text.contains("madsat(") || text.contains("addsat(")) as u64, Relaxed);
+        }
+        told.fetch_add(common::slices::expected(&before).is_ok_and(|e| !e.traps.is_empty()) as u64, Relaxed);
+        made_plainly(&before, &k).map(|s| matches!(s, Said::Same))
+    });
+    println!("{} of {} ask once, {} fail, {ran} ran", once.load(Relaxed), plain.load(Relaxed), told.load(Relaxed));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(std::env::var_os("FUZZ_COUNT").is_some() || ran == 0 || once.load(Relaxed) * 10 > plain.load(Relaxed) * 8);
+}
+
+#[test]
 fn what_a_run_that_failed_left_is_no_place_to_read_from() {
     let left = |seed: u64| -> Result<(common::slices::Kernel, Vec<u8>, bool), String> {
         let k = common::last::generate(seed * 2);

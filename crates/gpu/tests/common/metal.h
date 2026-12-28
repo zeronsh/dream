@@ -101,6 +101,7 @@ static uint reverse_bits(uint a) {
 }
 static uint rotate(uint a, uint b) { return b & 31 ? a << (b & 31) | a >> (32 - (b & 31)) : a; }
 static uint addsat(uint a, uint b) { return a + b < a ? 4294967295u : a + b; }
+static uint madsat(uint a, uint b, uint c) { ulong all = (ulong)a * b + c; return all > 4294967295u ? 4294967295u : (uint)all; }
 static uint mulhi(uint a, uint b) { return (uint64_t)a * b >> 32; }
 static int mulhi(int a, int b) { return (int64_t)a * b >> 32; }
 static float rint(float a) { return rintf(a); }

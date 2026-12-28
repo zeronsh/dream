@@ -1,0 +1,38 @@
+const LAST: u64 = 0xffffffff
+
+ghost fn held(x: u64) -> u32
+    ensures result as u64 == if x > LAST { LAST } else { x }
+{
+    if x > LAST { 0xffffffff } else { x as u32 }
+}
+
+ghost fn a_sum_is_asked_once(a: u32, j: u32, len: u32)
+    ensures (len <= held(a as u64 + j as u64)) == (a +% j < j || len <= a +% j)
+    ensures (len <= held(a as u64 + j as u64)) == (a +% j < a || len <= a +% j)
+    ensures len <= held(a as u64 + j as u64) || held(a as u64 + j as u64) == a +% j
+{}
+
+ghost fn a_product_is_asked_with_its_sum(p: u64, low: u32, j: u32, len: u32)
+    requires p <= LAST * LAST
+    requires low as u64 == p % 0x100000000
+    ensures (len <= held(p + j as u64)) == (p > LAST || low +% j < j || len <= low +% j)
+    ensures (len <= held(p + j as u64)) == (p > LAST || low +% j < low || len <= low +% j)
+    ensures len <= held(p + j as u64) || held(p + j as u64) == low +% j
+{}
+
+ghost fn what_is_held_is_held_again(p: u64, j: u32, i: u32)
+    requires p <= LAST * LAST
+    ensures held(held(p + j as u64) as u64 + i as u64) == held(p + j as u64 + i as u64)
+    ensures held(held(p) as u64 + j as u64) == held(p + j as u64)
+{}
+
+ghost fn a_product_is_past_the_last(a: u32, k: u32)
+    requires k > 0
+    ensures (a > 0xffffffff / k) == (a as u64 * k as u64 > LAST)
+{}
+
+ghost fn a_product_has_room(a: u32, k: u32)
+    ensures a as u64 * k as u64 <= LAST * LAST
+{}
+
+fn main() {}

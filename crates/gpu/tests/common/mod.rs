@@ -21,6 +21,7 @@ pub mod around;
 pub mod bounded;
 pub mod functions;
 pub mod last;
+pub mod reached;
 pub mod lists;
 pub mod names;
 pub mod trees;

@@ -11,7 +11,7 @@ struct Chain {
     sums: Vec<Value>,
 }
 
-fn leaves(f: &Function, cond: Value) -> Vec<Value> {
+pub fn leaves(f: &Function, cond: Value) -> Vec<Value> {
     let (mut open, mut out) = (vec![cond], vec![]);
     while let Some(v) = open.pop() {
         match f.def_inst(v) {
@@ -22,7 +22,7 @@ fn leaves(f: &Function, cond: Value) -> Vec<Value> {
     out
 }
 
-fn sum_past_the_end(f: &Function, asked: Value) -> Option<(Value, Value, Value)> {
+pub fn sum_past_the_end(f: &Function, asked: Value) -> Option<(Value, Value, Value)> {
     let (sum, part) = match f.def_inst(asked)? {
         Inst::Cmp(Cc::Ult, s, p) => (s, p),
         Inst::Cmp(Cc::Ugt, p, s) => (s, p),
@@ -139,7 +139,7 @@ fn repeated(f: &mut Function, to: Block, v: Value) -> Value {
     f.insts[i].first
 }
 
-fn settle_order(f: &mut Function, b: Block, old: &[InstId]) {
+pub fn settle_order(f: &mut Function, b: Block, old: &[InstId]) {
     let all = std::mem::take(&mut f.blocks[b].insts);
     let made: Vec<InstId> = all.iter().copied().filter(|i| !old.contains(i)).collect();
     let mut is_done: FxHashSet<InstId> = FxHashSet::default();
@@ -160,7 +160,7 @@ fn settle_order(f: &mut Function, b: Block, old: &[InstId]) {
     f.blocks[b].insts = out;
 }
 
-fn sweep(f: &mut Function) {
+pub fn sweep(f: &mut Function) {
     let mut is_needed = vec![false; f.values.len()];
     let mut open: Vec<Value> = vec![];
     for b in f.blocks.iter() {

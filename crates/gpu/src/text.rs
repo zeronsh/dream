@@ -5,6 +5,7 @@ use crate::legal::Refusal;
 use crate::shader::{Access, Home, How, Input, Output, Shader, Stage, no_such};
 use crate::rounds::{Round, Up, rounds};
 use crate::rows::Rows;
+use crate::reached::{self, By};
 use crate::sure;
 use crate::shapes::{At, Shape};
 use crate::small;
@@ -1344,6 +1345,21 @@ impl Writer<'_> {
         let Some(Inst::Bin(BinOp::UMin, x, room)) = f.def_inst(b).filter(|_| self.to == Metal && self.s.how[b] == How::Inline) else { return None };
         matches!(f.def_inst(room), Some(Inst::Un(UnOp::Not, own)) if own == a && self.s.how[room] == How::Inline).then_some((a, x))
     }
+    fn product_and_more(&mut self, of: Value, by: By, more: Option<Value>) -> Result<(String, u8), Refusal> {
+        let of = self.value(of, LOOSE)?;
+        let by = match by {
+            By::Given(v) => self.value(v, LOOSE)?,
+            By::Number(k) => format!("{k}u"),
+        };
+        let more = more.map_or(Ok("0u".into()), |v| self.value(v, LOOSE))?;
+        Ok((format!("madsat({of}, {by}, {more})"), TIGHT + 1))
+    }
+    fn product_that_stays(&self, v: Value) -> Option<(Value, By)> {
+        let f = self.s.f;
+        let Some(Inst::Select(is_past, last, whole)) = f.def_inst(v).filter(|_| self.to == Metal && self.s.how[v] == How::Inline) else { return None };
+        let (of, by) = reached::product(f, whole)?;
+        (f.as_iconst(last).is_some_and(|k| k as u32 == u32::MAX) && reached::is_past_the_last(f, is_past, of, by)).then_some((of, by))
+    }
     fn call(&mut self, name: &str, args: &[Value]) -> Result<(String, u8), Refusal> {
         let mut texts = vec![];
         for a in args {
@@ -1578,7 +1594,10 @@ impl Writer<'_> {
                 _ => return Err(no_such(&node.op)),
             },
             Inst::Bin(op, a, b) => match op {
-                Add if let Some((x, y)) = self.stays_at_the_end(a, b) => self.call("addsat", &[x, y])?,
+                Add if let Some((x, y)) = self.stays_at_the_end(a, b) => match self.product_that_stays(y) {
+                    Some((of, by)) => self.product_and_more(of, by, Some(x))?,
+                    None => self.call("addsat", &[x, y])?,
+                },
                 Add | FAdd => self.infix(5, "+", a, b)?,
                 Sub | FSub => self.infix(5, "-", a, b)?,
                 Mul | FMul => self.infix(6, "*", a, b)?,
@@ -1694,6 +1713,9 @@ impl Writer<'_> {
             Inst::Fma(a, b, c) => self.call("fma", &[a, b, c])?,
             Inst::Cmp(cc, a, b) => self.comparison(cc, a, b)?,
             Inst::Fcmp(cc, a, b) => self.floats(cc, a, b)?,
+            Inst::Select(..) if let Some((of, by)) = self.product_that_stays(s.f.insts[i].first) => {
+                self.product_and_more(of, by, None)?
+            }
             Inst::Select(c, a, b) => {
                 let way = if self.to == Wgsl && s.f.ty(a) == Type::B1 { TIGHT - 1 } else { LOOSE };
                 let (c, a, b) = (self.value(c, LOOSE)?, self.value(a, way)?, self.value(b, way)?);

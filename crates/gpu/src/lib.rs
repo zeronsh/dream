@@ -46,6 +46,7 @@ mod own;
 mod past;
 mod places;
 mod quiet;
+mod reached;
 mod rounds;
 mod row;
 mod rows;
@@ -619,6 +620,9 @@ impl Ready {
         fetched::elements_at_once(&mut f, &face.inputs);
         near::meet_once(&self.module, &mut f);
         sooner::wait_once(&self.module, &mut f, &face.inputs, &self.counts);
+        if *to == Target::Text(Tongue::Metal) {
+            reached::ask_a_place_once(&mut f);
+        }
         if *to == (Target::Direct { exact: false }) {
             fused::leave_out_nothing(&mut f);
             fused::add_products_to_what_is_there(&mut f);
