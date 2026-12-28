@@ -673,7 +673,7 @@ impl<'a> Checker<'a> {
         let handler = is_handler.then(|| self.p.sig(self.def));
         let allocates = self.p.lang.items.get(&sym::ALLOC) == Some(&self.p.defs[contract].parent);
         let tells = self.flow.map_or(flow::Tells::ALL, |f| f.tells.of_contract(is_handler));
-        Some(flow::Builder { p: self.p, props: &mut self.s.props }.of_fn(self.p.sig(contract), &said, handler, allocates, tells))
+        Some(flow::Builder { p: self.p, props: &mut self.s.props }.of_fn(self.p.sig(contract), &said, handler, (self.p.services.contains_key(&self.p.defs[contract].parent), allocates), tells))
     }
     fn text_beside(&self, root: u32) -> Option<String> {
         let made = self.temps.iter().find(|t| *t.1 == root).map(|t| *t.0)?;
@@ -787,8 +787,8 @@ impl<'a> Checker<'a> {
             None => "whoever gets it here".to_string(),
         };
         let t = self.p.ty_str(ft.params[j].1);
-        let d = Diag::error("E0504", self.span(given), format!("{by} may lend this callback a `{t}` that ends with the call, and the trait lets its callers keep what the callback is lent"));
-        self.report(d.note("the type is a parameter in the trait: bind it with `Owned` there and hand out owned values, or let the callback of the trait take the view itself, as in `fn(str)`"));
+        let d = Diag::error("E0504", self.span(given), format!("{by} may lend this callback a `{t}` that ends with the call, and callers of this method may keep what the callback is lent"));
+        self.report(d.note("its type is a parameter where the method is declared: bind it with `Owned` there and hand out owned values, or let the callback take the view itself there, as in `fn(str)`"));
     }
     pub fn report_lost_capture(&mut self, l: LocalId, span: Span) {
         let name = self.root_text(l.0);
@@ -1724,7 +1724,7 @@ impl<'a> Checker<'a> {
         let others = self.sig?.from.iter().filter(|o| o.into != into).copied();
         let from: Vec<Origin> = others.chain(sources.map(|from| Origin { into, from })).collect();
         let tells = self.flow.map_or(flow::Tells::ALL, |f| f.tells);
-        let flow = flow::Builder { p: self.p, props: &mut self.s.props }.of_fn(self.sig?, &from, None, false, tells);
+        let flow = flow::Builder { p: self.p, props: &mut self.s.props }.of_fn(self.sig?, &from, None, (false, false), tells);
         match into {
             Origin::ERROR => Some(flow.error),
             Origin::RESULT => Some(if flow.item != [0; 3] { flow.item } else { flow.result }),

@@ -115,7 +115,7 @@ impl<'a> Checker<'a> {
         }
         let mut b = Builder { p: self.p, props: &mut self.s.props };
         let tells = b.tells(d);
-        let made = Arc::new(b.of_fn(sig, &[Origin { into: Origin::RESULT, from: 1 }], None, false, tells));
+        let made = Arc::new(b.of_fn(sig, &[Origin { into: Origin::RESULT, from: 1 }], None, (false, false), tells));
         self.s.with_copies.insert((d, COPY), made.clone());
         made
     }
@@ -159,7 +159,7 @@ impl<'a> Checker<'a> {
         settled.generator = sig.generator.map(|t| without_views(t, &contents));
         let mut b = Builder { p: self.p, props: &mut self.s.props };
         let tells = b.tells(d);
-        let made = Arc::new(b.of_fn(&settled, &sig.from, None, false, tells));
+        let made = Arc::new(b.of_fn(&settled, &sig.from, None, (false, false), tells));
         self.s.with_copies.insert((d, copied), made.clone());
         made
     }

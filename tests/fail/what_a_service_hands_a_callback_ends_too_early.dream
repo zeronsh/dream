@@ -1,0 +1,55 @@
+use std.alloc.Heap
+
+service Tells<M> {
+    fn run(say: fn(move M))
+        needs Alloc
+}
+
+struct Handed { a: String }
+
+fn ask(a: String, say: fn(move String))
+    needs Alloc
+{
+    say(a.clone())
+}
+
+impl Tells<String> for Handed {
+    fn run(self, say: fn(move String))
+        needs Alloc
+    {
+        ask(self.a, say)
+    }
+}
+
+struct Lent { a: String }
+
+fn lends(a: String, say: fn(move str))
+    needs Alloc
+{
+    let own: String = "{a}, lent"
+    say(own)
+}
+
+impl Tells<str> for Lent {
+    fn run(self, say: fn(move str))
+        needs Alloc
+    {
+        lends(self.a, say)
+    }
+}
+
+fn past_a_heap(mut kept: Option<String>)
+    needs Tells<String>
+{
+    provide Alloc = Heap {}
+    Tells<String>.run(|move p| { kept = Some(move p) })
+}
+
+fn past_a_heap_of_any<M: Owned>(mut kept: Option<M>)
+    needs Tells<M>
+{
+    provide Alloc = Heap {}
+    Tells<M>.run(|move p| { kept = Some(move p) })
+}
+
+fn main() {}

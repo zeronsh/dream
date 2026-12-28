@@ -16,12 +16,12 @@ error[E0505]: this stores memory of this `provide` block in `kept`, which the ca
    |                      ^^^^^^^^^^^^^^^^^^^
    = fill `kept` outside the `provide` block, or build a local value and copy the result
 
-error[E0504]: `lends` may lend this callback a `str` that ends with the call, and the trait lets its callers keep what the callback is lent
+error[E0504]: `lends` may lend this callback a `str` that ends with the call, and callers of this method may keep what the callback is lent
   --> tests/fail/what_a_trait_lends_a_callback_ends_too_early.dream:62:23
    |
 62 |         lends(self.a, say)
    |                       ^^^
-   = the type is a parameter in the trait: bind it with `Owned` there and hand out owned values, or let the callback of the trait take the view itself, as in `fn(str)`
+   = its type is a parameter where the method is declared: bind it with `Owned` there and hand out owned values, or let the callback take the view itself there, as in `fn(str)`
 
 error[E0504]: the callback's argument would keep a view of `p`, which only lives during this call of the closure
   --> tests/fail/what_a_trait_lends_a_callback_ends_too_early.dream:74:31

@@ -1,0 +1,60 @@
+use std.alloc.Heap
+
+service Tells<M> {
+    fn run(say: fn(move M))
+        needs Alloc
+
+    fn asks(say: fn(M) -> bool) -> bool
+        needs Alloc
+}
+
+struct Words { a: String }
+
+fn ask(a: String, say: fn(String) -> bool) -> bool
+    needs Alloc
+{
+    say("<{a}>".to_string())
+}
+
+impl Tells<String> for Words {
+    fn run(self, say: fn(move String))
+        needs Alloc
+    {
+        say(self.a.clone())
+        for i in 0..2 { say("{self.a}, {i}".to_string()) }
+    }
+
+    fn asks(self, say: fn(String) -> bool) -> bool
+        needs Alloc
+    {
+        say("{self.a}!".to_string()) && ask(self.a, say) && ask(self.a, |s| say(s))
+    }
+}
+
+fn last<M>() -> Option<M>
+    needs Alloc, Tells<M>
+{
+    var kept: Option<M> = None
+    Tells<M>.run(|move p| { kept = Some(move p) })
+    kept
+}
+
+fn all() -> Vec<String>
+    needs Alloc, Tells<String>
+{
+    var kept: Vec<String> = []
+    Tells<String>.run(|move p| kept.push(move p))
+    kept
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Tells = Words { a: "a text that is long enough for a block of its own" }
+    for w in all() { Out.println(w) }
+    if last<String>() is Some(w) { Out.println(w) }
+    var seen: Vec<usize> = []
+    let is_long = Tells<String>.asks(|s| { seen.push(s.len); s.len > 9 })
+    Out.println("{is_long} {seen:?}")
+}

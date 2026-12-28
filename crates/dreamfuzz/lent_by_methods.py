@@ -15,6 +15,7 @@ DREAM = os.environ.get("DREAM") or str(ROOT / "target/fastrel/dream")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix="dream-lent-by-methods-"))
 MODES = (os.environ.get("DREAM_FUZZ_MODES") or "--debug").split()
 SIZE = 40
+HEAD = "use std.alloc.Heap\n"
 LONG = "the text of the asked one which is long"
 
 PIECES = {
@@ -129,7 +130,7 @@ def run(args, path):
 
 
 def written(path, left):
-    text, at = "use std.alloc.Heap\n", []
+    text, at = HEAD, []
     for k, (code, call) in left.items():
         start = text.count("\n") + 1
         text += code + f'test "{k}" {{ provide Alloc = Heap {{}}; {call}() }}\n'

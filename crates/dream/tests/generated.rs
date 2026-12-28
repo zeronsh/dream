@@ -308,6 +308,12 @@ fn what_std_was_given_ends_and_std_does_not_look_at_it() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_callback_that_is_handed_on_by_name_is_lent_nothing_that_ends_too_early() {
+    part_of_a_table("handed_by_name", 24);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_is_put_where_the_caller_keeps_it_lives_as_long() {
     let seed = seed_of_this_commit();
     let part = format!("{}/{PARTS_OF_THE_WAYS_IN}", seed % PARTS_OF_THE_WAYS_IN);
