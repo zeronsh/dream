@@ -525,6 +525,26 @@ fn a_library_is_made_from_the_text_of_std() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn the_tests_of_std_call_the_system_without_the_library_of_c() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign/tests-of-std");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let modules = ["std/os.dream", "std/vec.dream", "std/thread.dream", "std/net.dream"];
+    let wrong = par_map(modules.len() * 2, 1, |i| {
+        let (module, machine) = (modules[i / 2], ["x86_64", "aarch64"][i % 2]);
+        let program = dir.join(format!("{machine}-{}", module.replace('/', "-")));
+        let made = Command::new(env!("CARGO_BIN_EXE_dream")).args(["test", "--no-run", "--locked", &format!("--target={machine}-linux"), module, "-o"]).arg(&program).current_dir(repository()).output().unwrap();
+        good(made, module);
+        let made = std::fs::read(&program).unwrap();
+        std::fs::remove_file(&program).unwrap();
+        made.windows(9).any(|w| w == b"/ld-linux").then(|| format!("{module} for {machine}"))
+    });
+    let wrong: Vec<String> = wrong.into_iter().flatten().collect();
+    assert!(wrong.is_empty(), "these programs need the library of C, so what std does without it is not tested: {}", wrong.join(", "));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_symbol_that_one_system_asks_for_is_exported_there_only() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign/one-system");
     let _ = std::fs::remove_dir_all(&dir);

@@ -661,7 +661,8 @@ pub fn prepare(world: &World, mut state: FileState, batches: Vec<Batch>, first_p
         let found = p.read(m, matches!(m.site, Site::Expr(e) if in_statement.contains(&e)));
         parsed.push(found.unwrap_or(Parsed::Nothing));
     }
-    let Pieces { ast, said, .. } = p;
+    let Pieces { mut ast, said, .. } = p;
+    ast.speaks_c &= !world.module(ModId(state.file)).name.starts_with("std.");
     Prepared { state, made, parsed, ast, failed, diags, said }
 }
 
