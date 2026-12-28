@@ -80,6 +80,14 @@ struct Units {
     timer: Vec<f32>
     target: Vec<Handle>
     me: Vec<Handle>
+
+    invariant x.len == me.len
+    invariant y.len == me.len
+    invariant vx.len == me.len
+    invariant vy.len == me.len
+    invariant health.len == me.len
+    invariant timer.len == me.len
+    invariant target.len == me.len
 }
 
 struct Turrets {
@@ -89,6 +97,12 @@ struct Turrets {
     timer: Vec<f32>
     target: Vec<Handle>
     me: Vec<Handle>
+
+    invariant x.len == me.len
+    invariant y.len == me.len
+    invariant health.len == me.len
+    invariant timer.len == me.len
+    invariant target.len == me.len
 }
 
 struct Shots {
@@ -99,6 +113,13 @@ struct Shots {
     life: Vec<f32>
     target: Vec<Handle>
     me: Vec<Handle>
+
+    invariant x.len == me.len
+    invariant y.len == me.len
+    invariant vx.len == me.len
+    invariant vy.len == me.len
+    invariant life.len == me.len
+    invariant target.len == me.len
 }
 
 struct World {
