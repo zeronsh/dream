@@ -413,7 +413,7 @@ impl Roles {
             } else if let Some(of) = name.strip_suffix(".dispose_rest") {
                 roles.lets_go_of_the_rest.extend(p.lang.get(of).map(|of| (of, *d)));
                 roles.manages.push(*d);
-            } else if [".drop", ".dispose", "dispose_apart"].iter().any(|end| name.ends_with(end)) {
+            } else if [".drop", ".dispose", "dispose_apart", "kept_until_over"].iter().any(|end| name.ends_with(end)) {
                 roles.manages.push(*d);
             } else if name.ends_with(".into_iter") {
                 roles.empties_by_and_by.push(*d);

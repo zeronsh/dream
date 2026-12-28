@@ -646,13 +646,20 @@ pub struct Lock<T: Owned> {
     invariant parted(addr_of(room.place().value), 1, addr_of(room.place().gate.state), ALL)
 }
 
+@inline
+fn line_of<R>() -> usize
+    ensures result == 32 || result == 64
+{
+    if size_of<R>() <= 32 { 32 } else { 64 }
+}
+
 impl<T: Owned> Lock<T> {
     @never_loses("T")
     pub fn new(move value: T) -> Lock<T>
         needs Alloc
     {
-        let align = if size_of<Room<T>>() <= 32 { 32usize } else { 64usize }
-        let room = Alloc.alloc(size_of<Room<T>>(), max(align, align_of<Room<T>>())).cast<Room<T>>()
+        let room = Alloc.alloc(size_of<Room<T>>(), max(line_of<Room<T>>(), align_of<Room<T>>()))
+            .cast<Room<T>>()
         room.store(Room { gate: Gate {}, value: move value })
         Lock { room }
     }
@@ -662,7 +669,11 @@ impl<T: Owned> Lock<T> {
         needs Alloc
     {
         if !is_broken(self.room.peek().gate.state) { dispose(self.room.peek().value) }
-        Alloc.free(self.room.cast<u8>(), size_of<Room<T>>(), align_of<Room<T>>())
+        Alloc.free(
+            self.room.cast<u8>(),
+            size_of<Room<T>>(),
+            max(line_of<Room<T>>(), align_of<Room<T>>())
+        )
     }
 
     @never_loses("T")
@@ -671,7 +682,11 @@ impl<T: Owned> Lock<T> {
     {
         if is_broken(self.room.peek().gate.state) { refuse_broken() }
         let Room { value, .. } = self.room.load()
-        Alloc.free(self.room.cast<u8>(), size_of<Room<T>>(), align_of<Room<T>>())
+        Alloc.free(
+            self.room.cast<u8>(),
+            size_of<Room<T>>(),
+            max(line_of<Room<T>>(), align_of<Room<T>>())
+        )
         move value
     }
 

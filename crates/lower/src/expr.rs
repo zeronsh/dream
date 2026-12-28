@@ -1416,7 +1416,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 s.beside_its_alloc(l, |s| {
                     s.if_alive(l, |s| {
                         let b = s.bind_of(l);
-                        if (s.frees_all() || s.dies_in_parts(l) || matches!(b.lay.ty.kind(), TyKind::Opaque(..))) && b.lay.ty != Ty::STR { s.drop_local(l) } else { s.give_back(b) }
+                        if (s.frees_all() && !s.may_hold_what_is_of_others(l) || s.dies_in_parts(l) || matches!(b.lay.ty.kind(), TyKind::Opaque(..))) && b.lay.ty != Ty::STR { s.drop_local(l) } else { s.give_back(b) }
                     })
                 });
             }),
@@ -1471,8 +1471,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn ends_early(&self, l: LocalId) -> bool {
         self.cx.opts.leaks || !self.frames[self.fr].info.lasting.contains(l.0 as usize)
     }
-    fn is_of_another_alloc(&self, l: LocalId) -> bool {
-        (self.is_below_another_alloc() || self.is_apart && self.fr == 0) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_be_from_elsewhere(l))
+    fn may_hold_what_is_of_others(&self, l: LocalId) -> bool {
+        self.homes_here().as_ref().as_ref().is_some_and(|h| h.may_be_from_elsewhere(l) && !h.dies(l))
+    }
+    fn is_written_here(&self, e: ExprId) -> bool {
+        match self.kind(e) {
+            ExprKind::VecLit(_) | ExprKind::VecRepeat(..) | ExprKind::Interp { .. } => true,
+            ExprKind::Coerce(c, x) if !matches!(c, Coercion::Closure | Coercion::Boxed) => self.is_written_here(x),
+            ExprKind::If { then, els, .. } => els.is_some() && self.is_written_here(then) && self.is_written_here(els),
+            ExprKind::Match { arms, .. } => self.body().arms[arms].iter().all(|a| self.is_written_here(a.body)),
+            ExprKind::Block { tail, .. } => tail.is_some() && self.is_written_here(tail),
+            _ => false,
+        }
     }
     fn dropped(&mut self, s: &Stmt) -> Vec<LocalId> {
         if let StmtKind::Assert { cond, .. } = s.kind {
@@ -1491,7 +1501,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let is_released = info.released.contains(local.0 as usize);
         if is_released && !self.ends_early(local) {
             self.note_owned_text(init);
-        } else if is_released && self.gives_back_what(info.made_here.contains(local.0 as usize)) && !(self.body().locals[local].ty.has(flags::CLOSURE) && self.is_of_another_alloc(local)) {
+        } else if is_released && self.gives_back_what(info.made_here.contains(local.0 as usize)) && (self.gives_back() || !self.may_hold_what_is_of_others(local) || self.is_written_here(init)) {
             self.note_owned_text(init);
             return vec![local];
         }

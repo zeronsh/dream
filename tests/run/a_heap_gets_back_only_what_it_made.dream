@@ -1,0 +1,89 @@
+use std.alloc.{Alloc, Heap}
+use std.box.Box
+use std.btree.{BTree, SortedSet}
+use std.map.{Map, Set}
+
+@noinline
+fn text(n: usize, len: usize) -> String
+    needs Alloc
+{
+    var s = "{n}:".to_string()
+    while s.len < len { s.push('x') }
+    s
+}
+
+@noinline
+fn asks<T>(f: fn(usize) -> T, n: usize) -> usize
+    needs Alloc
+{
+    let v = f(n)
+    let w = f(n + 1)
+    2
+}
+
+@noinline
+fn puts<T>(move v: T, n: usize) -> usize
+    needs Alloc
+{
+    let l: Vec<T> = [move v]
+    if n == 0 { l.len } else { asks(|i| Box.new(i), n) }
+}
+
+@noinline
+fn back<T>(move v: T) -> T
+    needs Alloc
+{
+    let beside = Box.new(1usize)
+    if beside.contents() == 2 { panic("two") }
+    v
+}
+
+@noinline
+fn of_another(len: usize) -> [usize; 7]
+    needs Alloc
+{
+    let far = |i: usize| text(i % 3, len)
+    provide Alloc = Heap {}
+    let set = Set.from_iter((0..5usize).map(|i| far(i)))
+    let map = Map.from_iter((0..5usize).map(|i| (far(i), i)))
+    let tree = BTree.from_iter((0..5usize).map(|i| (far(i), i)))
+    let sorted = SortedSet.from_iter((0..5usize).map(|i| far(i)))
+    let list = [back(far(1)), far(2)]
+    [set.len(), map.len, tree.len, sorted.len(), asks(far, 1), puts(far(1), len % 2), list.len]
+}
+
+@noinline
+fn of_this(len: usize) -> [usize; 7]
+    needs Alloc
+{
+    let set = Set.from_iter((0..5usize).map(|i| text(i % 3, len)))
+    let map = Map.from_iter((0..5usize).map(|i| (text(i % 3, len), i)))
+    let tree = BTree.from_iter((0..5usize).map(|i| (text(i % 3, len), i)))
+    let sorted = SortedSet.from_iter((0..5usize).map(|i| text(i % 3, len)))
+    let list = [back(text(1, len)), text(2, len)]
+    [
+        set.len(),
+        map.len,
+        tree.len,
+        sorted.len(),
+        asks(|i| text(i, len), 1),
+        puts(text(1, len), len % 2),
+        list.len
+    ]
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    for len in [5usize, 700, 9001, 72000, 72000, 72000] {
+        var kept = text(1, len)
+        for _ in 0..3 {
+            let (a, b) = (of_another(len), of_this(len))
+            let more = text(2, len)
+            kept.push('y')
+            Out.println("{a:?} {a == b} {kept.len} {more.len} {more.starts_with("2:x")}")
+        }
+        Out.println("{kept.starts_with("1:x")} {kept.ends_with("xyyy")}")
+    }
+}

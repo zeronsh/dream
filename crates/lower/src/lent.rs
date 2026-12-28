@@ -61,6 +61,9 @@ impl Cx<'_> {
         }
         out
     }
+    pub fn asks_whose_it_ends(&self, d: DefId) -> bool {
+        self.p.is_std(d) && !self.info(d).ends_by_hand.is_empty() && self.p.sig(d).params.iter().any(|q| q.mode != Mode::Read && q.ty.has(flags::PARAM)) && self.has_its_own_alloc(d) && !self.roles.manages.contains(&d)
+    }
     fn can_be_lent_an_alloc(&self, d: DefId, args: Tys) -> bool {
         let p = self.p;
         p.changeable.note(d);
@@ -74,21 +77,22 @@ impl Cx<'_> {
             let t = self.mono(q.ty, args);
             if matches!(t.kind(), TyKind::Opaque(..)) { self.may_have_to_end(t) } else { self.owns_in_place(t) }
         };
-        let is_given_memory = has_none && self.is_given_memory_by_callbacks(sig, args) || sig.params.iter().any(|q| q.mode != Mode::Read && (has_none || q.ty.has(flags::PARAM)) && takes_over(q)) || has_none && sig.params.iter().any(|q| q.mode == Mode::Read && self.hands_memory_out(self.mono(q.ty, args)));
+        let is_given_memory = self.is_given_memory_by_callbacks(sig, args, has_none) || sig.params.iter().any(|q| q.mode != Mode::Read && (has_none || q.ty.has(flags::PARAM)) && takes_over(q)) || has_none && sig.params.iter().any(|q| q.mode == Mode::Read && self.hands_memory_out(self.mono(q.ty, args)));
         if !is_given_memory {
             return false;
         }
         if p.services.contains_key(&p.defs[d].parent) || self.roles.manages.contains(&d) || p.frees_by_hand(d) || self.shared.laws.lawful(d) {
             return false;
         }
-        self.bodies.body(d).is_some_and(|b| b.value.0.is_some()) && (self.info(d).plain || self.roles.empties_by_and_by.contains(&d)) && !self.face(d).jumps
+        self.bodies.body(d).is_some_and(|b| b.value.0.is_some()) && (self.info(d).plain || self.roles.empties_by_and_by.contains(&d) || self.asks_whose_it_ends(d)) && !self.face(d).jumps
     }
     pub(crate) fn hands_memory_out(&self, t: Ty) -> bool {
         let t = t.erase_views();
         matches!(t.kind(), TyKind::Adt(..) | TyKind::Tuple(..) | TyKind::Array(..) | TyKind::Slice(..)) && self.turns.hands_out(t)
     }
-    fn is_given_memory_by_callbacks(&self, sig: &FnSig, args: Tys) -> bool {
-        sig.params.iter().any(|q| self.gives_memory(self.mono(called(Some(&sig.generics), q.ty).unwrap_or(q.ty), args)))
+    fn is_given_memory_by_callbacks(&self, sig: &FnSig, args: Tys, whatever: bool) -> bool {
+        let gives_what_is_open = |t: Ty| matches!(t.erase_views().kind(), TyKind::Fn(f) if f.ret.has(flags::PARAM) || f.fails.iter().any(|t| t.has(flags::PARAM)));
+        sig.params.iter().map(|q| called(Some(&sig.generics), q.ty).unwrap_or(q.ty)).any(|t| (whatever || gives_what_is_open(t)) && self.gives_memory(self.mono(t, args)))
     }
     pub fn takes_memory_over(&self, params: &[(Mode, Ty)], needs: &[Ty]) -> bool {
         params.iter().any(|(m, t)| *m == Mode::Move && self.owns_in_place(*t)) && !needs.iter().any(|n| self.is_alloc(*n))
@@ -185,6 +189,10 @@ impl Cx<'_> {
     }
     pub(crate) fn find_what_it_lets_go(&self, d: DefId) -> LetGo {
         let mut found = LetGo::default();
+        if self.asks_whose_it_ends(d) {
+            found.values.extend(self.info(d).ends_by_hand.iter());
+            return found;
+        }
         if self.bodies.body(d).is_none_or(|b| !self.may_let_go(d, b)) {
             return found;
         }
@@ -267,6 +275,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let is_seen = |a: &Arg| a.mode != Mode::Read && self.is_seen_by_a_pointer(a.value);
         let is_seen = self.body().args[given].iter().any(is_seen);
+        if (is_seen || !self.frees_here()) && self.frees_all() && self.cx.asks_whose_it_ends(def) && self.cx.lets_go(def, args) {
+            return if self.homes_here().as_ref().as_ref().is_none_or(|h| h.may_lend_the_alloc(call)) { Lends::Here } else { Lends::Nothing };
+        }
         if is_seen || !self.frees_here() {
             if (self.tells_leaks() || self.an_outer_alloc_takes_back()) && self.cx.lets_go(def, args) {
                 return self.lends_an_outer_alloc(call, def, args, is_seen);

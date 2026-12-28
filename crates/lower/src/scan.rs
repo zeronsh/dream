@@ -81,6 +81,7 @@ pub struct Info {
     pub freed: Seldom<BitSet>,
     pub plain: bool,
     pub by_hand: bool,
+    pub ends_by_hand: Seldom<Vec<Ty>>,
     pub names_iterators: bool,
     pub raw: Option<Box<crate::raw::Raw>>,
     pub lasting: Seldom<BitSet>,
@@ -334,6 +335,10 @@ pub fn asks_for_cores(p: &Program, b: &Body, e: ExprId) -> bool {
 fn disposes(b: &Body) -> bool {
     b.exprs.raw.iter().any(|x| matches!(x.kind, ExprKind::Intrinsic { op: Intrinsic::Dispose, .. }))
 }
+fn ended_by_hand(b: &Body) -> Vec<Ty> {
+    let of = |x: &Expr| if let ExprKind::Intrinsic { op: Intrinsic::Dispose, args, .. } = x.kind { b.expr_lists[args].first().map(|a| b.exprs[*a].ty) } else { None };
+    b.exprs.iter().filter_map(of).filter(|t| t.has(flags::PARAM)).collect()
+}
 pub fn is_by_hand(b: &Body) -> bool {
     b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_))) || disposes(b)
 }
@@ -356,6 +361,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     }
     s.pin_what_holds_pinned_parts();
     s.info.by_hand = is_by_hand(b);
+    s.info.ends_by_hand = ended_by_hand(b).into();
     s.info.asks_what_runs = b.closures.iter().any(|c| c.kind == FnKind::Once);
     s.info.plain = !s.info.by_hand;
     let is_io = |x: Ty| matches!(x.kind(), TyKind::Service(d, _) if p.lang.items.get(&dream_base::Symbol::intern("Io")) == Some(&d));

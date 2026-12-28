@@ -135,7 +135,7 @@ impl<'a> Checker<'a> {
             true => declared != self.is_handler_self(l),
             false => declared && (mode != Mode::Read || self.callers_know(contract, l)) || is_callback,
         };
-        let in_current = in_current && !(self.homes.is_some() && !self.lent_alloc && !is_callback && self.is_taken_unasked(if is_handler { contract } else { self.def }, l));
+        let in_current = in_current && !(self.homes.is_some() && !self.lent_alloc && (declared || !is_callback) && self.is_taken_unasked(if is_handler { contract } else { self.def }, l));
         self.token(if in_current { Token::Caller { alloc: true } } else { Token::Param { local: l, slot: flow::OWNED as u8 } })
     }
 
@@ -174,7 +174,7 @@ impl<'a> Checker<'a> {
 
     fn is_taken_unasked(&mut self, asked: DefId, l: LocalId) -> bool {
         let (Some(sig), Some(at)) = (self.p.fns.get(&asked), self.param_index(l)) else { return false };
-        sig.params.get(at).is_some_and(|q| !self.may_grow(q.ty, &sig.generics))
+        sig.params.get(at).is_some_and(|q| !self.may_grow(q.ty, &sig.generics) && (flow::callback_type(q.ty, &sig.generics).is_none() || gives_what_is_open(sig, q.ty)))
     }
 
     fn takes_over(&mut self) -> bool {
@@ -862,7 +862,11 @@ impl<'a> Checker<'a> {
 }
 
 fn takes_what_it_does_not_know(sig: Option<&FnSig>) -> bool {
-    sig.is_some_and(|s| s.params.iter().any(|q| q.mode != Mode::Read && q.ty.has(flags::PARAM)))
+    sig.is_some_and(|s| s.params.iter().any(|q| q.mode != Mode::Read && q.ty.has(flags::PARAM) || gives_what_is_open(s, q.ty)))
+}
+
+fn gives_what_is_open(sig: &FnSig, t: Ty) -> bool {
+    flow::callback_type(t, &sig.generics).is_some_and(|f| f.ret.has(flags::PARAM) || f.fails.iter().any(|t| t.has(flags::PARAM)))
 }
 
 fn is_given_away(t: Ty, mode: Mode) -> bool {

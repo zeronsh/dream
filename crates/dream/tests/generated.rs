@@ -104,6 +104,12 @@ fn large_values_that_blocks_give_are_what_their_model_gives() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn an_alloc_gets_back_only_what_it_made_and_what_is_kept_is_named() {
+    model("whose_is_it", 24);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_is_handed_on_is_given_back_in_the_interpreter_as_in_a_program() {
     model("moved_in", 36);
 }

@@ -97,7 +97,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.check_requirements(def, args, &mut ops);
                 }
                 let r = match self.watched_allocation(service, method, ops, l, dst) {
-                    Err(ops) if let Some(def) = self.drops_what_loses(e, method, l) => self.call_def(def, targs, ops, l, dst, on_fail),
+                    Err(ops) if let Some(def) = self.drops_what_loses(e, method, l) => {
+                        let lends = if self.cx.lets_go(def, targs) { Lends::Here } else { Lends::Nothing };
+                        self.call_def_with(def, targs, ops, lends, l, dst, on_fail)
+                    }
                     Ok(r) => r,
                     Err(ops) => self.call_handler(Some(e), node, method, targs, ops, l, dst, on_fail),
                 };

@@ -275,7 +275,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let of = if let TyKind::View(t) | TyKind::MutRef(t) = of.kind() { t } else { of };
                 let of = self.mono(of);
                 let (p, al) = self.operand_to(args[0], Some(of));
-                self.dispose_in_place(p, al);
+                let f = &self.frames[self.fr];
+                if f.is_lent || !self.cx.asks_whose_it_ends(f.def) {
+                    self.dispose_in_place(p, al);
+                }
                 return Self::unit();
             }
             I::FnAddr | I::StackNeed => return self.code_address(op, args[0], l),
