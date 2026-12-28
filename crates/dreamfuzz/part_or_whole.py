@@ -63,7 +63,7 @@ class Maker:
         r = self.r
         if depth == 0 or r.random() < .15:
             return r.choice(self.uses)
-        w, b = r.randrange(14), lambda: self.body(depth - 1)
+        w, b = r.randrange(15), lambda: self.body(depth - 1)
         if w < 4:
             return f'if {self.cond()} {{ {b()} }} else {{ {b()} }}'
         if w == 4:
@@ -90,6 +90,9 @@ class Maker:
         if w == 12:
             z = self.name('z')
             return f'{{ let {z} = faults(n) catch {{ _ => return 1 }}; {z} + {{ {b()} }} }}'
+        if w == 14:
+            z = self.name('z')
+            return f'{{ provide Alloc = Heap {{}}; let {z} = list(n); {{ {b()} }} + eats(move {z}) }}'
         s = self.name('r')
         return f'{{ let {s} = loop {{ if {self.cond()} {{ break {{ {b()} }} }}; break {{ {b()} }} }}; {s} }}'
 

@@ -145,6 +145,12 @@ pub enum Whose {
     Each,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GivenBack {
+    ToOurs,
+    To(Whose),
+}
+
 #[derive(Default, Debug)]
 pub struct Homes {
     pub(crate) lasting: BitSet,
@@ -183,7 +189,7 @@ pub struct Homes {
     refilled: BitSet,
     used_up: Vec<(ClosureId, LocalId, Vec<u32>)>,
     from_here: FxHashMap<(u32, u32), bool>,
-    over_with: Vec<(ClosureId, LocalId, Vec<u32>, bool)>,
+    over_with: Vec<(ClosureId, LocalId, Vec<u32>, Option<GivenBack>)>,
     brought: FxHashMap<u32, Set>,
     pub(crate) handed: BitSet,
     over_where_they_begin: BitSet,
@@ -289,7 +295,7 @@ impl Homes {
     pub fn may_leave_without(&self, c: ClosureId) -> impl Iterator<Item = (LocalId, &Vec<u32>)> {
         self.used_up.iter().filter(move |u| u.0 == c && !self.only_looks_at(c, u.1)).map(|u| (u.1, &u.2))
     }
-    pub fn over_with(&self, c: ClosureId) -> impl Iterator<Item = (LocalId, &Vec<u32>, bool)> {
+    pub fn over_with(&self, c: ClosureId) -> impl Iterator<Item = (LocalId, &Vec<u32>, Option<GivenBack>)> {
         self.over_with.iter().filter(move |u| u.0 == c && !self.only_looks_at(c, u.1)).map(|u| (u.1, &u.2, u.3))
     }
     pub fn is_here_when_it_begins(&self, c: ClosureId, l: LocalId) -> bool {
@@ -323,7 +329,7 @@ impl Homes {
         let is_taken = self.left.contains(i) || self.in_closures.contains(i) || (may_stay || waits) && self.lasting.contains(i);
         let is_given_back_there = {
             let mut ways = self.over_with.iter().filter(|x| (x.0, x.1) == (c, l)).peekable();
-            ways.peek().is_some() && ways.all(|x| x.3)
+            ways.peek().is_some() && ways.all(|x| x.3.is_some())
         };
         if may_stay && !is_taken {
             self.looked_at.insert(i);
@@ -641,11 +647,17 @@ impl Checker<'_> {
     }
     fn whose_region(&self, token: u32, provided: usize) -> Option<Whose> {
         match self.s.tokens.all[token as usize] {
-            _ if !self.runs.is_empty() => None,
             Token::Caller { alloc: true } => Some(Whose::Caller),
             Token::Region { handler } if self.provides[..provided].iter().any(|p| p.1 == handler) => Some(Whose::Handler(handler)),
             _ => None,
         }
+    }
+    fn given_back_to(&mut self, home: Set) -> Option<GivenBack> {
+        if self.is_home(home) {
+            return Some(GivenBack::ToOurs);
+        }
+        let &[of] = self.s.sets.get(home) else { return None };
+        self.whose_region(of, self.provides.len()).map(GivenBack::To)
     }
     pub fn note_lent_from(&mut self, call: ExprId, homes: Option<Set>) {
         let of = if let Some(&[of]) = homes.map(|h| self.s.sets.get(h)) { self.whose_region(of, self.provides.len()) } else { None };
@@ -688,13 +700,15 @@ impl Checker<'_> {
             if *cell < self.b.locals.raw.len() as u32 && !(path.is_root() && over.contains(cell) && !self.homes.as_ref().unwrap().looked_at.contains(*cell as usize)) {
                 let home = self.s.state.cells[*cell as usize].val.home;
                 let (l, way) = (LocalId(*cell), fields_in(path));
-                let is_ours = shows_nobody && !matches!(self.b.locals[l].ty.kind(), TyKind::Closure(..)) && self.is_home(home) && (path.is_root() || path.is_exact() && way.len() == path.steps().count()) && !written.contains(cell);
+                let is_known = shows_nobody && !matches!(self.b.locals[l].ty.kind(), TyKind::Closure(..)) && (path.is_root() || path.is_exact() && way.len() == path.steps().count()) && !written.contains(cell);
+                let given = if is_known { self.given_back_to(home) } else { None };
                 let homes = self.homes.as_mut().unwrap();
                 match homes.over_with.iter_mut().find(|x| (x.0, x.1, &x.2) == (c, l, &way)) {
-                    Some(x) => x.3 &= is_ours,
-                    None => homes.over_with.push((c, l, way, is_ours)),
+                    Some(x) if x.3 != given => x.3 = None,
+                    Some(_) => {}
+                    None => homes.over_with.push((c, l, way, given)),
                 }
-                if is_ours && !self.b.closures[c].moves {
+                if given.is_some() && !self.b.closures[c].moves {
                     homes.left.insert(*cell as usize);
                     if path.is_root() {
                         homes.looked_at.remove(*cell as usize);
@@ -720,15 +734,16 @@ impl Checker<'_> {
             if self.is_copy(b.locals[q.local].ty) || taken.any(|m| self.s.tokens.gone[m.1 as usize].path.is_root()) {
                 continue;
             }
-            if is_taken && b.closures[c].moves && self.homes.as_ref().unwrap().over_with.iter().filter(|x| (x.0, x.1) == (c, q.local)).all(|x| x.3) {
+            if is_taken && b.closures[c].moves && self.homes.as_ref().unwrap().over_with.iter().filter(|x| (x.0, x.1) == (c, q.local)).all(|x| x.3.is_some()) {
                 continue;
             }
             let home = self.s.state.cells[q.local.0 as usize].val.home;
-            let is_ours = shows_nobody && !is_taken && self.is_home(home) && !written.contains(&q.local.0);
+            let given = if shows_nobody && !is_taken && !written.contains(&q.local.0) { self.given_back_to(home) } else { None };
             let homes = self.homes.as_mut().unwrap();
             match homes.over_with.iter_mut().find(|x| (x.0, x.1, &x.2[..]) == (c, q.local, &[])) {
-                Some(x) => x.3 &= is_ours,
-                None => homes.over_with.push((c, q.local, vec![], is_ours)),
+                Some(x) if x.3 != given => x.3 = None,
+                Some(_) => {}
+                None => homes.over_with.push((c, q.local, vec![], given)),
             }
         }
     }

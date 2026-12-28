@@ -438,7 +438,7 @@ impl<'a> Cx<'a> {
                 a.variants.iter().flat_map(|v| &v.fields).for_each(|f| self.held_by(self.mono(f.ty, args), open, h));
             }
             TyKind::Closure(d, _, parts) if d.is_none() => {
-                h.service |= !parts.first().is_some_and(|t| matches!(t.kind(), TyKind::Adt(d, _) if d == self.lang.arena || d == self.lang.shared_arena || d == self.lang.heap || d == self.lang.shared_heap));
+                h.service |= !parts.first().is_some_and(|t| matches!(t.kind(), TyKind::Adt(d, _) if d == self.lang.arena || d == self.lang.shared_arena || d == self.lang.heap || d == self.lang.heap_elsewhere || d == self.lang.shared_heap));
                 open.push(t);
                 parts.iter().for_each(|t| self.held_by(*t, open, h));
             }

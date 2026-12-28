@@ -1336,9 +1336,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             fields.push((Place::Val(Vals::of(&[v])), fl));
         }
         let TyKind::Closure(d, k, args) = cl.ty.kind() else { unreachable!() };
-        for (i, (need, _)) in self.cx.closure_services(d, k, args).into_iter().enumerate() {
+        let outer = self.cx.outer_allocs_of_closure(d, k, args).into_iter().map(|(_, by)| self.envs[self.env_by(by).expect("a closure is made where its outer `Alloc` is not known") as usize]).collect::<Vec<_>>();
+        let services: Vec<EnvNode> = self.cx.closure_services(d, k, args).into_iter().map(|(need, _)| self.env_find(need)).collect();
+        for (i, n) in outer.into_iter().chain(services).enumerate() {
             let fl = cl.fields()[c.captures.len() + i].lay;
-            let n = self.env_find(need);
             let v = match n.addr {
                 Some(a) => Vals::of(&[self.pointer(a)]),
                 None => Vals::EMPTY,
@@ -1378,7 +1379,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.set_bind(cap.local, place, cl);
         }
         let mut e = self.frames[self.fr].env;
-        for (i, (service, ty)) in self.cx.closure_services(d, id, args).into_iter().enumerate() {
+        let of_the_alloc = self.cx.info(d).provides_for[id as usize];
+        let alloc = self.cx.alloc_service();
+        let outer = self.cx.outer_allocs_of_closure(d, id, args).into_iter().map(|(ty, by)| (alloc, ty, by));
+        let services = self.cx.closure_services(d, id, args).into_iter().map(|(service, ty)| (service, ty, if self.cx.is_alloc(service) { of_the_alloc } else { Provider::Caller }));
+        let (outer, services): (Vec<_>, Vec<_>) = (outer.collect(), services.collect());
+        let (has_outer, has_its_own) = (!outer.is_empty(), services.iter().any(|s| s.0 == alloc));
+        for (i, (service, ty, by)) in outer.into_iter().chain(services).enumerate() {
             let hl = self.lay(ty);
             let addr = if hl.zero() {
                 None
@@ -1387,9 +1394,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let v = self.read(p, fl);
                 Some(Addr::ptr(v[0]))
             };
-            e = self.env_push(e, service, ty, addr);
+            e = self.env_push_by(by, e, service, ty, addr);
         }
         self.frames[self.fr].env = e;
+        if has_outer && !has_its_own {
+            self.frames[self.fr].env = self.env_push_by(of_the_alloc, e, alloc, Ty::UNIT, None);
+        }
         if self.cx.opts.tells_leaks != Told::Nothing {
             self.frames[self.fr].out_of_reach = self.cx.alloc_out_of_reach(d, id, args);
         }

@@ -132,6 +132,7 @@ pub enum Provider {
     Caller,
     Turn,
     Handler(LocalId),
+    Other,
 }
 
 #[derive(Clone)]

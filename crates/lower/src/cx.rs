@@ -1,4 +1,5 @@
 use crate::abi::{self, FnAbi};
+use crate::fx::Provider;
 use crate::made::Within;
 use crate::layout::*;
 use dream_borrow::Answers;
@@ -963,7 +964,8 @@ impl<'a> Cx<'a> {
     pub fn closure_fields(&self, d: DefId, id: u32, args: Tys) -> Vec<Ty> {
         let c = &self.bodies.body(d).unwrap().closures[ClosureId(id)];
         let mut out: Vec<Ty> = c.captures.iter().map(|c| self.capture_type(d, id, c, args)).collect();
-        out.extend(self.closure_services(d, id, args).iter().map(|(_, h)| if self.layout(*h).zero() { Ty::UNIT } else { Ty::mut_ref(*h) }));
+        let outer = self.outer_allocs_of_closure(d, id, args).into_iter().map(|o| o.0);
+        out.extend(outer.chain(self.closure_services(d, id, args).into_iter().map(|s| s.1)).map(|h| if self.layout(h).zero() { Ty::UNIT } else { Ty::mut_ref(h) }));
         out
     }
     pub fn capture_type(&self, d: DefId, id: u32, c: &Capture, args: Tys) -> Ty {
@@ -1213,6 +1215,23 @@ impl<'a> Cx<'a> {
         }
         out
     }
+    pub fn outer_allocs_of_closure(&self, d: DefId, id: u32, args: Tys) -> Vec<(Ty, Provider)> {
+        let info = self.scanned(d);
+        if info.outer_allocs[id as usize].is_empty() {
+            return vec![];
+        }
+        let service = self.alloc_service();
+        let is_there = |e: ClosureId, by: Provider| {
+            let has_its_own = || info.closure_env[e.0 as usize].iter().any(|s| self.is_alloc(s.0)) || self.closure_services(d, e.0, args).iter().any(|s| s.0 == service);
+            if info.provides_for[e.0 as usize] == by { has_its_own() } else { self.outer_allocs_of_closure(d, e.0, args).iter().any(|o| o.1 == by) }
+        };
+        let is_taken = |l: &LocalId| self.bodies.body(d).is_some_and(|b| self.owns_in_place(self.mono_in_closure(d, id, b.locals[*l].ty, args)));
+        let record = |o: &crate::scan::OuterAlloc| {
+            let record = self.handler_in_closure((d, id, args), service, &o.given.from).filter(|h| self.takes_single_values_back(*h))?;
+            self.seen_in_closure((d, id, args), record, &o.given)
+        };
+        info.outer_allocs[id as usize].iter().filter(|o| o.takes.iter().any(is_taken) && o.through.is_none_or(|e| is_there(e, o.by))).filter_map(|o| Some((record(o)?, o.by))).collect()
+    }
     pub fn alloc_out_of_reach(&self, d: DefId, id: u32, args: Tys) -> Option<Ty> {
         let given = self.alloc_of_closure(d, id)?;
         let record = self.handler_in_closure((d, id, args), self.alloc_service(), &given.from)?;
@@ -1297,7 +1316,7 @@ impl<'a> Cx<'a> {
         open.into_iter().zip(counts).map(own).collect()
     }
     fn runs_with_handlers(&self, d: DefId, id: u32) -> bool {
-        !self.info(d).closure_env[id as usize].is_empty() || self.alloc_of_closure(d, id).is_some() || self.bodies.body(d).unwrap().closures[ClosureId(id)].captures.iter().any(|q| q.ty.any(&mut |t| matches!(t.kind(), TyKind::Closure(o, i, _) if o == d && i != id && self.runs_with_handlers(d, i))))
+        !self.info(d).closure_env[id as usize].is_empty() || self.alloc_of_closure(d, id).is_some() || !self.info(d).outer_allocs[id as usize].is_empty() || self.bodies.body(d).unwrap().closures[ClosureId(id)].captures.iter().any(|q| q.ty.any(&mut |t| matches!(t.kind(), TyKind::Closure(o, i, _) if o == d && i != id && self.runs_with_handlers(d, i))))
     }
     fn open_iterators(&self, d: DefId, id: u32, args: Tys) -> Vec<(DefId, Tys)> {
         let body = self.bodies.body(d).unwrap();

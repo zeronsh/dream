@@ -6,6 +6,7 @@ use crate::scan::Until;
 use crate::ssa::*;
 use crate::turns::Owns;
 use dream_base::{Diag, Span};
+use dream_borrow::Whose;
 use dream_ir::{Global, Inst, Mem, Value};
 use dream_thir::*;
 
@@ -378,8 +379,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if to_a_task.is_none() && closure.is_some_and(|id| self.body().closures[id].kind == FnKind::Once && homes.iter().any(|h| h.over_with(id).any(|x| x.0 == *l))) {
                 continue;
             }
-            let is_used_up_there = |id: ClosureId| homes.iter().any(|h| (to_a_task.is_some() || runs_beside(id) || h.is_used_up_by_a_task(id, *l)) && !h.is_captured_from_elsewhere(id, *l));
-            if to_a_task.or(closure).is_some_and(|id| is_used_up_there(id) && self.gets_our_alloc(id)) {
+            let is_used_up_there = |id: ClosureId| homes.iter().any(|h| to_a_task.is_some() || runs_beside(id) || h.is_used_up_by_a_task(id, *l));
+            let gets_its_alloc = |id: ClosureId| homes.iter().any(|h| if h.is_captured_from_elsewhere(id, *l) { h.whose_captured(id, *l).is_some_and(|w| self.gets_the_alloc_of(id, w)) } else { self.gets_our_alloc(id) });
+            if to_a_task.or(closure).is_some_and(|id| is_used_up_there(id) && gets_its_alloc(id)) {
                 continue;
             }
             let (name, ty) = (self.body().locals[*l].name, self.body().locals[*l].ty);
@@ -396,6 +398,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 None => self.tell_kept(span, &what, ty),
             }
         }
+    }
+    fn gets_the_alloc_of(&self, id: ClosureId, whose: Whose) -> bool {
+        let f = &self.frames[self.fr];
+        let by = match whose {
+            Whose::Caller => Provider::Caller,
+            Whose::Handler(h) => Provider::Handler(h),
+            Whose::Each => return false,
+        };
+        self.cx.outer_allocs_of_closure(f.def, id.0, f.args).iter().any(|o| o.1 == by)
     }
     fn gets_our_alloc(&self, id: ClosureId) -> bool {
         let f = &self.frames[self.fr];

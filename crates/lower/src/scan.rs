@@ -1,4 +1,5 @@
 use crate::cx::LangIds;
+use crate::fx::Provider;
 use dream_base::{BitSet, FxHashMap, FxHashSet};
 use dream_borrow::Noticed;
 use dream_obj::Target;
@@ -23,6 +24,14 @@ pub struct GivenAlloc {
     pub may_change_io: bool,
 }
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct OuterAlloc {
+    pub given: GivenAlloc,
+    pub by: Provider,
+    pub through: Option<ClosureId>,
+    pub takes: Vec<LocalId>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Until {
     After(ExprId),
@@ -41,6 +50,8 @@ pub struct Held {
 pub struct Info {
     pub closure_env: Vec<Vec<(Ty, EnvSource)>>,
     pub closure_alloc: Vec<Option<GivenAlloc>>,
+    pub provides_for: Vec<Provider>,
+    pub outer_allocs: Vec<Vec<OuterAlloc>>,
     pub given_within: Vec<u32>,
     pub pinned: BitSet,
     pub kept: BitSet,
@@ -121,7 +132,7 @@ impl Size {
 
 impl Info {
     pub fn looks_like(&self, other: &Info) -> bool {
-        self.face == other.face && self.closure_env == other.closure_env && self.closure_alloc == other.closure_alloc
+        self.face == other.face && self.closure_env == other.closure_env && self.closure_alloc == other.closure_alloc && self.provides_for == other.provides_for && self.outer_allocs == other.outer_allocs
     }
     fn seen_from_outside(&self, b: &Body) -> Face {
         let param = |l: &LocalId| {
@@ -271,6 +282,7 @@ struct Scan<'a> {
     needs: &'a [Ty],
     generics: Option<&'a Generics>,
     provides: Vec<(Ty, Ty)>,
+    provided: Vec<(usize, LocalId)>,
     given: u32,
     program: &'a Program,
     lang: &'a LangIds,
@@ -320,7 +332,7 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
     let provides = if p.fns.contains_key(&d) { vec![] } else { while_compiling(p) };
     let facts = if b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. })) { bodies.facts(d) } else { &[] };
-    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], texts: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], within: vec![], noticed, asks_for_the_target: Cell::new(false), has_alloc: false, info: Info { closure_env: vec![vec![]; b.closures.len()], closure_alloc: vec![None; b.closures.len()], given_within: vec![0; b.closures.len()], ..Info::default() }, given: 0 };
+    let mut s = Scan { b, facts, needs, generics: p.fns.get(&d).map(|s| &s.generics), program: p, lang, provides, provided: vec![], lent: BitSet::default(), named: vec![], owned: vec![], looked: BitSet::default(), read: BitSet::default(), left: BitSet::default(), handed: vec![], viewed: vec![], texts: vec![], stays: BitSet::default(), last: if p.is_main(d) { b.value.0 } else { ExprId::NONE }, target, card, unused: BitSet::default(), root: ExprId::NONE, is_of_a_statement: false, is_last: false, held: vec![], within: vec![], noticed, asks_for_the_target: Cell::new(false), has_alloc: false, info: Info { closure_env: vec![vec![]; b.closures.len()], closure_alloc: vec![None; b.closures.len()], given_within: vec![0; b.closures.len()], provides_for: vec![Provider::Other; b.closures.len()], outer_allocs: vec![vec![]; b.closures.len()], ..Info::default() }, given: 0 };
     s.has_alloc = needs.iter().chain(b.closures.raw.iter().flat_map(|c| &c.needs)).any(|n| s.is_alloc(*n)) || b.stmts.raw.iter().any(|x| matches!(x.kind, StmtKind::Provide { .. })) || !s.provides.is_empty();
     s.settle(b);
     if b.value.0.is_some() {
@@ -792,6 +804,13 @@ impl Scan<'_> {
             _ => self.lends_nothing(t, false),
         }
     }
+    fn provider_of_the_alloc(&self) -> Provider {
+        match self.provides.iter().rposition(|p| self.is_alloc(p.0)) {
+            Some(at) => self.provided.iter().rfind(|p| p.0 == at).map_or(Provider::Other, |p| Provider::Handler(p.1)),
+            None if self.needs.iter().any(|n| self.is_alloc(*n)) => Provider::Caller,
+            None => Provider::Other,
+        }
+    }
     fn alloc_from_here(&self) -> EnvSource {
         match self.needs.iter().position(|n| self.is_alloc(*n)) {
             _ if self.provides.iter().any(|p| self.is_alloc(p.0)) => EnvSource::Local(self.provides.clone()),
@@ -830,6 +849,37 @@ impl Scan<'_> {
                 Some(g) => g.gets_memory |= gets_memory,
                 none => *none = Some(GivenAlloc { from, io: io.clone(), across: across[i..].iter().map(|x| x.0).collect(), gets_memory, may_change_io: false }),
             }
+        }
+    }
+    fn hand_outer_allocs_to(&mut self, c: ClosureId) {
+        let b = self.b;
+        let mut allocs: Vec<(usize, Option<LocalId>)> = vec![];
+        if self.needs.iter().any(|n| self.is_alloc(*n)) {
+            allocs.push((0, None));
+        }
+        for (i, p) in self.provides.iter().enumerate().filter(|(_, p)| self.is_alloc(p.0)) {
+            let handler = self.provided.iter().rfind(|q| q.0 == i).map(|q| q.1);
+            if handler.is_none() || matches!(p.1.kind(), TyKind::ConstInt(_)) {
+                allocs.clear();
+            }
+            allocs.push((i + 1, handler));
+        }
+        let taken: Vec<LocalId> = b.closures[c].captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost).map(|q| q.local).collect();
+        for pair in allocs.windows(2) {
+            let ((count, handler), (_, Some(next))) = (pair[0], pair[1]) else { continue };
+            let takes: Vec<LocalId> = taken.iter().copied().filter(|l| handler.is_none_or(|h| h < *l) && *l < next).collect();
+            if takes.is_empty() {
+                continue;
+            }
+            let from = match handler {
+                Some(_) => EnvSource::Local(self.provides[..count].to_vec()),
+                None => EnvSource::Need(self.needs.iter().position(|n| self.is_alloc(*n)).unwrap() as u32),
+            };
+            let around = self.within.iter().rev().take_while(|w| count <= w.1).map(|w| w.0);
+            let across: Vec<ClosureId> = [c].into_iter().chain(around).collect();
+            let given = GivenAlloc { from, io: None, across, gets_memory: false, may_change_io: true };
+            let through = given.across.get(1).copied();
+            self.info.outer_allocs[c.0 as usize].push(OuterAlloc { given, by: handler.map_or(Provider::Caller, Provider::Handler), through, takes });
         }
     }
     fn is_only_called(&self, c: ClosureId) -> bool {
@@ -1577,6 +1627,7 @@ impl Scan<'_> {
                     self.own(s, &mut dies);
                     if let StmtKind::Provide { service, handler, .. } = s.kind {
                         self.info.pinned.insert(handler.0 as usize);
+                        self.provided.push((self.provides.len(), handler));
                         self.provides.push((service, b.locals[handler].ty));
                     }
                 }
@@ -1587,9 +1638,10 @@ impl Scan<'_> {
             }
             ExprKind::Comptime(x) => {
                 let outside = std::mem::replace(&mut self.provides, while_compiling(self.program));
+                let provided = std::mem::take(&mut self.provided);
                 let root = std::mem::replace(&mut self.root, ExprId::NONE);
                 let text = self.expr(x);
-                (self.provides, self.root) = (outside, root);
+                (self.provides, self.provided, self.root) = (outside, provided, root);
                 return text;
             }
             ExprKind::Closure(c) => {
@@ -1609,11 +1661,14 @@ impl Scan<'_> {
                     })
                     .collect();
                 self.info.closure_env[c.0 as usize] = env;
+                self.info.provides_for[c.0 as usize] = self.provider_of_the_alloc();
                 self.hand_the_alloc_to(c);
+                self.hand_outer_allocs_to(c);
                 self.within.push((c, self.provides.len(), self.alloc_from_here()));
                 self.info.given_within[c.0 as usize] = self.given;
                 let given = &b.closures[c].given;
                 let (depth, within) = (self.provides.len(), self.given);
+                self.provided.extend(given.iter().enumerate().map(|(k, g)| (depth + k, g.1)));
                 self.provides.extend(given.iter().zip(0..).map(|(g, k)| (g.0, Ty::new(TyKind::ConstInt(k)))));
                 self.given = if given.is_empty() { within } else { given.len() as u32 };
                 let outside = std::mem::replace(&mut self.root, ExprId::NONE);

@@ -185,10 +185,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     pub fn handler_params(&mut self) -> u32 {
+        self.handler_params_by(|_| Provider::Caller)
+    }
+    fn handler_params_by(&mut self, by: impl Fn(usize) -> Provider) -> u32 {
         let mut env = NO_ENV;
-        for h in &self.abi.handlers {
+        for (k, h) in self.abi.handlers.iter().enumerate() {
             let addr = h.at.map(|i| Addr::ptr(self.b.param(i as usize)));
-            env = self.env_push(env, h.service, h.ty, addr);
+            env = self.env_push_by(by(k), env, h.service, h.ty, addr);
         }
         env
     }
@@ -242,10 +245,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.closure_part(key.def, id, key.args, key.args, NO_ENV, captures);
     }
     fn held(&mut self, key: InstKey, id: u32, given: usize) {
-        let env = self.handler_params();
         let own = intern_tys(&key.args[..key.args.len() - given]);
-        let declared = self.cx.bodies.body(key.def).unwrap().closures[ClosureId(id)].given.len();
-        let all = intern_tys(&key.args[..own.len() + declared]);
+        let declared = &self.cx.bodies.body(key.def).unwrap().closures[ClosureId(id)].given;
+        let env = self.handler_params_by(|k| declared.get(k).map_or(Provider::Other, |g| Provider::Handler(g.1)));
+        let all = intern_tys(&key.args[..own.len() + declared.len()]);
         self.closure_part(key.def, id, all, own, env, Captures::Held);
     }
     fn closure_part(&mut self, def: DefId, id: u32, all: Tys, own: Tys, given: u32, captures: Captures) {

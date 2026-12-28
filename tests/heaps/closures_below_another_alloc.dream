@@ -1,0 +1,214 @@
+use std.alloc.{Arena, Heap}
+use std.cores.Cores
+use std.task.TaskIo
+use std.thread.threads
+
+struct Two { a: String, l: Vec<u8> }
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = []
+    for i in 0..n + 9 { v.push(i as u8 % 7 + 1) }
+    v
+}
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: "a text of {n} letters", l: list(n) }
+}
+
+@noinline
+fn sum(v: [u8]) -> usize {
+    var s = 0usize
+    for b in v { s += b as usize }
+    s
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { sum(v) }
+
+@noinline
+fn runs(f: once fn() -> usize) -> usize { f() }
+
+@noinline
+fn runs_any<R>(f: once fn() -> R) -> R { f() }
+
+@noinline
+fn may_run(f: once fn() -> usize, k: usize) -> usize { if k > 3 { f() } else { k } }
+
+fn all_of_it(n: usize) -> usize
+    needs Alloc
+{
+    let x = list(n)
+    {
+        provide Alloc = Heap {}
+        let z = list(n + 1)
+        runs(|| eats(move x)) + runs_any(move || eats(move z))
+    }
+}
+
+fn a_part(n: usize) -> usize
+    needs Alloc
+{
+    let (x, y) = (two(n), two(n + 1))
+    {
+        provide Alloc = Heap {}
+        let z = two(n + 2)
+        runs(|| eats(move x.l)) + runs(move || eats(move y.l) + eats(move z.l))
+    }
+}
+
+fn perhaps(n: usize) -> usize
+    needs Alloc
+{
+    let (x, y) = (two(n), list(n))
+    {
+        provide Alloc = Heap {}
+        let z = two(n + 2)
+        runs(move || {
+            if n % 2 == 0 { eats(move x.l) } else { eats(move z.l) + eats(move y) }
+        })
+    }
+}
+
+fn beside_an_arena(n: usize) -> usize
+    needs Alloc
+{
+    let (x, y) = (two(n), list(n))
+    {
+        provide Alloc = Arena(1.kib)
+        let (z, w) = (two(n + 2), two(n + 3))
+        runs(move || {
+            let mine = move z
+            eats(move x.l) + eats(move mine.l)
+        }) + runs(|| eats(move y) + eats(move w.l))
+    }
+}
+
+fn three_of_them(n: usize) -> usize
+    needs Alloc
+{
+    let x = two(n)
+    {
+        provide Alloc = Heap {}
+        let y = two(n + 1)
+        {
+            provide Alloc = Heap {}
+            let z = two(n + 2)
+            runs(|| {
+                let own = list(n)
+                if n % 2 == 0 {
+                    eats(move x.l) + eats(move y.l)
+                } else {
+                    eats(move z.l) + eats(move own)
+                }
+            })
+        }
+    }
+}
+
+fn an_arena_between(n: usize) -> usize
+    needs Alloc
+{
+    let x = two(n)
+    {
+        provide Alloc = Heap {}
+        let y = two(n + 1)
+        {
+            provide Alloc = Arena(1.kib)
+            let z = two(n + 2)
+            runs(move || eats(move x.l) + eats(move y.l) + eats(move z.l))
+        }
+    }
+}
+
+fn one_in_another(n: usize) -> usize
+    needs Alloc
+{
+    let (x, y) = (two(n), two(n + 1))
+    {
+        provide Alloc = Heap {}
+        let z = two(n + 2)
+        runs(|| {
+            let own = list(n)
+            runs(|| eats(move x.l) + eats(move z.l)) +
+                may_run(move || eats(move y.l), n) +
+                eats(move own)
+        })
+    }
+}
+
+test "a closure uses up what an outer Heap gave" {
+    provide Alloc = Heap {}
+    for n in 0..6usize { expect all_of_it(n) > 1 }
+}
+
+test "a closure uses up a part of what an outer Heap gave" {
+    provide Alloc = Heap {}
+    for n in 0..6usize { expect a_part(n) > 1 }
+}
+
+test "a closure perhaps uses up what an outer Heap gave" {
+    provide Alloc = Heap {}
+    for n in 0..6usize { expect perhaps(n) > 1 }
+}
+
+test "a closure below an Arena gives back to the Heap outside only what that gave" {
+    provide Alloc = Heap {}
+    for n in 0..6usize { expect beside_an_arena(n) > 1 }
+}
+
+test "a closure uses up what three Heaps gave" {
+    provide Alloc = Heap {}
+    for n in 0..6usize { expect three_of_them(n) > 1 }
+}
+
+test "a closure uses up what two Heaps and an Arena gave" {
+    provide Alloc = Heap {}
+    for n in 0..6usize { expect an_arena_between(n) > 1 }
+}
+
+test "a closure in a closure uses up what an outer Heap gave" {
+    provide Alloc = Heap {}
+    for n in 0..6usize { expect one_in_another(n) > 1 }
+}
+
+test "a closure that is not called" {
+    provide Alloc = Heap {}
+    for n in 0..8usize {
+        let (x, y) = (list(n), two(n))
+        {
+            provide Alloc = Heap {}
+            expect may_run(|| eats(move x), n) + may_run(move || eats(move y.l), n) < 1000
+        }
+    }
+}
+
+test "a task on this core uses up what an outer Heap gave" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    let (x, y) = (list(3), two(4))
+    {
+        provide Alloc = Heap {}
+        let z = list(5)
+        let t = Io.spawn(|| eats(move x) + eats(move z))
+        let u = Io.spawn(move || eats(move y.l))
+        expect Io.wait(move t) + Io.wait(move u) > 1
+    }
+}
+
+test "a task on another core and a thread use up what an outer Heap gave" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(3)
+    let (x, y, w) = (list(3), two(4), list(5))
+    {
+        provide Alloc = Heap {}
+        let z = list(5)
+        let t = Io.spawn(|| eats(move x) + eats(move z))
+        let u = Io.spawn(move || eats(move y.l))
+        expect Io.wait(move t) + Io.wait(move u) > 1
+        threads(|all| { all.start(|| { let _ = eats(move w) }) })
+    }
+}

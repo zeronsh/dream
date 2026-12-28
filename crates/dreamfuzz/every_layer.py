@@ -14,6 +14,7 @@ KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix
 MODES = (os.environ.get("DREAM_FUZZ_MODES") or "--debug").split()
 JOBS = int(os.environ.get("DREAM_FUZZ_JOBS") or 2)
 FUNCTIONS = 100
+HEAPS = bool(os.environ.get("DREAM_FUZZ_HEAPS"))
 
 PRELUDE = """use std.alloc.Heap
 struct Two { a: String, l: Vec<u8> }
@@ -45,19 +46,28 @@ BEFORE = [
 ]
 
 
-def around(body, layers):
+def with_a_heap(body, i):
+    return f"{{ provide Alloc = Heap {{}}; let o{i} = list(n + {i}); let r{i} = {{ {body} }}; r{i} + eats(move o{i}) }}"
+
+
+def around(body, layers, heaps):
     for i, (head, way) in enumerate(layers):
+        if heaps[i]:
+            body = with_a_heap(body, i)
         inner = f"{head} {{ {body} }}"
         body = {"may": f"may({inner}, n)", "named": f"{{ let g{i} = {inner}; g{i}() }}"}.get(way, f"{way}({inner})")
-    return body
+    return with_a_heap(body, len(layers)) if heaps[len(layers)] else body
 
 
 def functions(depth):
-    for before, use, layers in itertools.product(BEFORE, USES, itertools.product(LAYERS, repeat=depth)):
-        yield "let x = two(n); " + before.replace("HERE", around(use, layers))
+    where = [h for h in itertools.product((False, True), repeat=depth + 1) if any(h) == HEAPS]
+    for before, use, layers, heaps in itertools.product(BEFORE, USES, itertools.product(LAYERS, repeat=depth), where):
+        yield "let x = two(n); " + before.replace("HERE", around(use, layers, heaps))
         head, way = layers[-1]
         if way in ("runs", "may"):
-            call = f"{'always' if way == 'runs' else 'may'}({head} {{ {around(use, layers[:-1])} }}, {{ x = two(n + 2); n }})"
+            within = around(use, layers[:-1], heaps[:-1])
+            call = f"{'always' if way == 'runs' else 'may'}({head} {{ {within} }}, {{ x = two(n + 2); n }})"
+            call = with_a_heap(call, depth) if heaps[-1] else call
             yield "var x = two(n); " + before.replace("HERE", call)
 
 

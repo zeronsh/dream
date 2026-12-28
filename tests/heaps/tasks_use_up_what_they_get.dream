@@ -194,3 +194,15 @@ test "threads take lists out of a Lock" {
     })
     expect seen.read(|n| n) > 0
 }
+
+test "a task has a Heap of its own beside what it got" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(3)
+    let x = list(5)
+    let t = Io.spawn(|| {
+        provide Alloc = Heap {}
+        let own = list(8)
+        eats(move x) + eats(move own)
+    })
+    expect Io.wait(move t) > 1
+}

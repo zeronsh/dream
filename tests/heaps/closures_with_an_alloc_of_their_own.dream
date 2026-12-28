@@ -1,0 +1,162 @@
+use std.alloc.Heap
+use std.cores.Cores
+use std.task.TaskIo
+use std.thread.threads
+
+struct Two { a: String, l: Vec<u8> }
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = []
+    for i in 0..n + 9 { v.push(i as u8 % 7 + 1) }
+    v
+}
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: "a text of {n} letters", l: list(n) }
+}
+
+@noinline
+fn sum(v: [u8]) -> usize {
+    var s = 0usize
+    for b in v { s += b as usize }
+    s
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { sum(v) }
+
+@noinline
+fn runs(f: once fn() -> usize) -> usize { f() }
+
+@noinline
+fn runs_any<R>(f: once fn() -> R) -> R { f() }
+
+@noinline
+fn may_run(f: once fn() -> usize, k: usize) -> usize { if k > 3 { f() } else { k } }
+
+fn in_a_function(n: usize) -> usize
+    needs Alloc
+{
+    let x = list(n)
+    runs(|| {
+        provide Alloc = Heap {}
+        let own = list(n + 1)
+        eats(move x) + eats(move own)
+    })
+}
+
+fn of_a_parameter(move x: Vec<u8>, n: usize) -> usize
+    needs Alloc
+{
+    runs_any(|| {
+        provide Alloc = Heap {}
+        let own = list(n)
+        eats(move x) + eats(move own)
+    })
+}
+
+test "a closure has a Heap of its own and uses up what lies outside" {
+    provide Alloc = Heap {}
+    let x = list(3)
+    expect runs(|| {
+        provide Alloc = Heap {}
+        let own = list(4)
+        eats(move x) + eats(move own)
+    }) > 1
+    expect in_a_function(3) > 1
+    expect of_a_parameter(list(5), 4) > 1
+}
+
+test "a closure takes over what lies outside" {
+    provide Alloc = Heap {}
+    let x = list(3)
+    expect runs(|| {
+        provide Alloc = Heap {}
+        let own = list(4)
+        let mine = move x
+        sum(mine) + eats(move own)
+    }) > 1
+}
+
+test "a closure uses the outer Alloc first and its own later" {
+    provide Alloc = Heap {}
+    let (x, y) = (list(3), list(4))
+    expect runs(|| {
+        let more = list(5)
+        let first = eats(move y) + sum(more)
+        provide Alloc = Heap {}
+        let own = list(6)
+        first + eats(move x) + eats(move own)
+    }) > 1
+}
+
+test "a closure uses up a part and leaves the rest" {
+    provide Alloc = Heap {}
+    let x = two(3)
+    expect runs(move || {
+        provide Alloc = Heap {}
+        let own = two(4)
+        eats(move x.l) + eats(move own.l)
+    }) > 1
+}
+
+test "a closure with a Heap of its own may not be called" {
+    provide Alloc = Heap {}
+    for k in 0..8usize {
+        let x = list(k)
+        expect may_run(|| {
+            provide Alloc = Heap {}
+            let own = list(k)
+            eats(move x) + eats(move own)
+        }, k) < 1000
+    }
+}
+
+test "a closure in a closure, each with a Heap" {
+    provide Alloc = Heap {}
+    let x = list(3)
+    expect runs(|| {
+        provide Alloc = Heap {}
+        let y = list(4)
+        runs(|| {
+            provide Alloc = Heap {}
+            let z = list(5)
+            eats(move y) + eats(move z)
+        }) + eats(move x)
+    }) > 1
+}
+
+test "a task on this core has a Heap of its own" {
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    let x = list(3)
+    let t = Io.spawn(|| {
+        provide Alloc = Heap {}
+        let own = list(4)
+        eats(move x) + eats(move own)
+    })
+    expect Io.wait(move t) > 1
+}
+
+test "a task on another core and a thread have a Heap of their own" {
+    provide Alloc = Heap {}
+    provide Io = Cores.new(3)
+    let (x, y) = (list(3), list(4))
+    let t = Io.spawn(|| {
+        provide Alloc = Heap {}
+        let own = list(4)
+        eats(move x) + eats(move own)
+    })
+    expect Io.wait(move t) > 1
+    threads(|all| {
+        all.start(|| {
+            provide Alloc = Heap {}
+            let own = list(4)
+            let _ = eats(move y) + eats(move own)
+        })
+    })
+}
