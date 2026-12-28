@@ -332,15 +332,33 @@ pub fn asks_for_cores(p: &Program, b: &Body, e: ExprId) -> bool {
     }
 }
 
-fn disposes(b: &Body) -> bool {
-    b.exprs.raw.iter().any(|x| matches!(x.kind, ExprKind::Intrinsic { op: Intrinsic::Dispose, .. }))
-}
-fn ended_by_hand(b: &Body) -> Vec<Ty> {
-    let of = |x: &Expr| if let ExprKind::Intrinsic { op: Intrinsic::Dispose, args, .. } = x.kind { b.expr_lists[args].first().map(|a| b.exprs[*a].ty) } else { None };
-    b.exprs.iter().filter_map(of).filter(|t| t.has(flags::PARAM)).collect()
+fn is_pointer(t: Ty) -> bool {
+    t.has(flags::PTR) && matches!(t.kind(), TyKind::Ptr(_))
 }
 pub fn is_by_hand(b: &Body) -> bool {
-    b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_))) || disposes(b)
+    b.exprs.iter().any(|x| is_pointer(x.ty) || matches!(x.kind, ExprKind::Intrinsic { op: Intrinsic::Dispose, .. }))
+}
+
+#[derive(Default)]
+struct Glance {
+    has_pointers: bool,
+    disposes: bool,
+    names_iterators: bool,
+    ends_by_hand: Vec<Ty>,
+}
+impl Glance {
+    fn at(b: &Body) -> Glance {
+        let mut all = Glance::default();
+        for x in b.exprs.iter() {
+            all.has_pointers |= is_pointer(x.ty);
+            all.names_iterators |= x.ty.has(flags::OPAQUE | flags::ASSOC);
+            if let ExprKind::Intrinsic { op: Intrinsic::Dispose, args, .. } = x.kind {
+                all.disposes = true;
+                all.ends_by_hand.extend(b.expr_lists[args].first().map(|a| b.exprs[*a].ty).filter(|t| t.has(flags::PARAM)));
+            }
+        }
+        all
+    }
 }
 
 fn of_closures<T: Clone + 'static>(b: &Body, first: T) -> Seldom<Vec<T>> {
@@ -360,8 +378,9 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
         s.from_here(b.value.0, false);
     }
     s.pin_what_holds_pinned_parts();
-    s.info.by_hand = is_by_hand(b);
-    s.info.ends_by_hand = ended_by_hand(b).into();
+    let glance = Glance::at(b);
+    s.info.by_hand = glance.has_pointers || glance.disposes;
+    s.info.ends_by_hand = glance.ends_by_hand.into();
     s.info.asks_what_runs = b.closures.iter().any(|c| c.kind == FnKind::Once);
     s.info.plain = !s.info.by_hand;
     let is_io = |x: Ty| matches!(x.kind(), TyKind::Service(d, _) if p.lang.items.get(&dream_base::Symbol::intern("Io")) == Some(&d));
@@ -369,8 +388,8 @@ pub fn scan<'h>(p: &Program, bodies: &dyn Bodies, hands: &dyn Fn() -> &'h crate:
         s.info.closure_alloc.iter_mut().flatten().for_each(|g| g.may_change_io = true);
     }
     note_rests_of_lists(b, s.lang.vec, &mut s.info.rests);
-    s.info.names_iterators = b.exprs.raw.iter().any(|x| x.ty.has(flags::OPAQUE | flags::ASSOC));
-    let asks = crate::hands::is_ours(p, d) && !p.frees_by_hand(d) && !disposes(b);
+    s.info.names_iterators = glance.names_iterators;
+    let asks = crate::hands::is_ours(p, d) && !p.frees_by_hand(d) && !glance.disposes;
     if asks {
         s.info.asked = crate::hands::called(b).collect::<Vec<_>>().into();
         s.info.plain = s.info.plain && (s.info.asked.is_empty() || !hands().touch(b));
