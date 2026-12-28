@@ -795,7 +795,7 @@ pub fn in_another_mode(job: &Job, state: &mut State, timings: &mut Timings, stam
     judge.text(found);
     let proofs = Trailed::new(job.o, job.project, &loaded.sources);
     let borrowed = std::mem::take(&mut found.borrowed);
-    let whole = Whole { o, first_file: *first_file, tested: job.files.len(), loaded, store: job.store, output: job.output, keep: true, shows_at_once: true, project: Some(job.project), lacks_std: false, trails: Some(&proofs.trails) };
+    let whole = Whole { o, first_file: *first_file, tested: job.files.len(), loaded, store: job.store, output: job.output, keep: true, shows_at_once: true, project: Some(job.project), trails: Some(&proofs.trails) };
     let (built, proven, lowered, _) = whole.judged(job.ledger, program, judge, timings, found, |_, _| (borrowed, dream_borrow::Answers::default()), |_| {})?;
     (state.proofs, state.lowered) = (proven, lowered);
     state.is_broken = matches!(state.lowered, Lowered::Nothing);
@@ -941,7 +941,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         return Ok(Some(Built::Nothing));
     }
     changed = with(&stale.iter().copied().collect::<Vec<_>>());
-    let whole = Whole { o, first_file: 0, tested: 0, loaded, store, output, keep: false, shows_at_once: false, project: None, lacks_std: false, trails: None };
+    let whole = Whole { o, first_file: 0, tested: 0, loaded, store, output, keep: false, shows_at_once: false, project: None, trails: None };
     if program.main.is_some() != had_main.is_some() {
         return whole.lower(program, noticed, sources, first, timings).map(|b| Some(b.0));
     }

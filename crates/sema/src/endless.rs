@@ -93,7 +93,7 @@ impl Cx<'_> {
                         Endless::Circle(way) => (way, false),
                         Endless::Grows(way) => (way, true),
                     };
-                    let Some(at) = way.iter().filter_map(|t| t.as_adt()).map(|x| x.0).filter(|x| !self.in_library(*x)).min().or(Some(d)) else { continue };
+                    let Some(at) = way.iter().filter_map(|t| t.as_adt()).map(|x| x.0).filter(|x| !self.in_library(*x)).min_by_key(|x| (self.in_std(*x), *x)).or(Some(d)) else { continue };
                     let k = way.iter().position(|t| t.as_adt().is_some_and(|x| x.0 == at)).unwrap_or(0);
                     let way: Vec<Ty> = way[k..].iter().chain(&way[..k]).copied().collect();
                     open.push(through);

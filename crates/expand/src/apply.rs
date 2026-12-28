@@ -13,7 +13,8 @@ use dream_base::source::Fragment;
 use dream_base::written::base_name;
 use dream_base::{Diag, FxHashMap, FxHashSet, List as Range, Span, Symbol, sym};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Site {
@@ -390,33 +391,56 @@ pub struct Batch {
     waiting: Vec<Site>,
     unknown: Vec<Unknown>,
     failed: Vec<Site>,
-    diags: Vec<Diag>,
+    diags: Vec<(usize, Diag)>,
 }
 
 impl Batch {
-    pub fn skipped(sites: &[Site]) -> Batch {
-        Batch { failed: sites.to_vec(), ..Batch::default() }
-    }
     pub fn size(&self) -> usize {
         self.made.iter().map(|m| m.piece.tokens.len() + 1).sum()
     }
 }
 
-pub struct Runaway(AtomicUsize);
+#[derive(Default)]
+pub struct Runaway {
+    first: Mutex<FxHashMap<ItemRef, usize>>,
+    is_noted: AtomicBool,
+}
 
 impl Runaway {
     pub fn is_noted(&self) -> bool {
-        self.is_before(usize::MAX)
+        self.is_noted.load(Ordering::Relaxed)
     }
-    pub fn none() -> Runaway {
-        Runaway(AtomicUsize::new(usize::MAX))
+    fn is_before(&self, state: &FileState, site: usize, at: usize, world: &World) -> bool {
+        self.is_noted() && maker_of(world, state, state.sites[site]).is_some_and(|by| self.first.lock().unwrap().get(&by).is_some_and(|first| *first < at))
     }
-    fn is_before(&self, site: usize) -> bool {
-        self.0.load(Ordering::Relaxed) < site
+    fn note(&self, by: Option<ItemRef>, at: usize) {
+        let Some(by) = by else { return };
+        self.first.lock().unwrap().entry(by).and_modify(|first| *first = at.min(*first)).or_insert(at);
+        self.is_noted.store(true, Ordering::Relaxed);
     }
-    fn note(&self, site: usize) {
-        self.0.fetch_min(site, Ordering::Relaxed);
+}
+
+fn maker_of(world: &World, state: &FileState, site: Site) -> Option<ItemRef> {
+    let ast = &world.asts[state.file as usize];
+    let here = ModId(state.file);
+    let names = |p: Path| ast.segs[p.segs].iter().map(|s| s.name.sym).collect::<Vec<_>>();
+    if let Some((path, _)) = site.call(ast) {
+        let segs = names(path);
+        return if let [name] = segs[..] { world.find_macro(here, name) } else { world.macro_at(here, &segs) };
     }
+    match site {
+        Site::Attributes(item) => state.steps.get(&item)?.last().map(|s| s.with),
+        Site::Derive(_, e) => {
+            let ExprKind::Path(p) = ast.exprs[e].kind else { return None };
+            let segs = names(p);
+            find_derive(world, here, &segs, derives(*segs.last()?))
+        }
+        _ => None,
+    }
+}
+
+fn derives(name: Symbol) -> Symbol {
+    Symbol::intern(&format!("derive_{}", snake(base_name(name))))
 }
 
 pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<usize>, o: &Options, first: usize, runaway: &Runaway) -> Batch {
@@ -428,7 +452,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
     let (mut waiting, mut unknown, mut failed) = (vec![], vec![], vec![]);
     for i in range {
         let site = state.sites[i];
-        if runaway.is_before(first + i) {
+        if runaway.is_before(state, i, first + i, world) {
             failed.push(site);
             continue;
         }
@@ -446,7 +470,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                     continue;
                 };
                 if world.takes_an_item(r) {
-                    diags.push(Diag::error("E0314", path.span, format!("`{shown}` is an attribute: write `@{shown}` above the item it is for")));
+                    diags.push((i, Diag::error("E0314", path.span, format!("`{shown}` is an attribute: write `@{shown}` above the item it is for"))));
                     failed.push(site);
                     continue;
                 }
@@ -500,9 +524,9 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                         Err(Stopped::Unknown(d)) => unknown.push(Unknown { site, diag: Some(d), wanted: None }),
                         Err(Stopped::Failed(d)) => {
                             if ev.is_exhausted() {
-                                runaway.note(first + i);
+                                runaway.note(maker_of(world, state, site), first + i);
                             }
-                            diags.push(d);
+                            diags.push((i, d));
                             failed.push(site);
                         }
                     }
@@ -510,19 +534,19 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                 }
                 let Site::Derive(item, e) = site else { continue };
                 let ExprKind::Path(p) = old.exprs[e].kind else {
-                    diags.push(Diag::error("E0314", span, "`@derive` takes names, as in `@derive(Eq, Json)`"));
+                    diags.push((i, Diag::error("E0314", span, "`@derive` takes names, as in `@derive(Eq, Json)`")));
                     continue;
                 };
                 let segs: Vec<Symbol> = old.segs[p.segs].iter().map(|s| s.name.sym).collect();
                 let shown = base_name(segs[segs.len() - 1]);
                 if !matches!(old.items[item].kind, ItemKind::Struct { .. } | ItemKind::Enum { .. }) {
-                    diags.push(Diag::error("E0314", span, "`@derive` works on structs and enums"));
+                    diags.push((i, Diag::error("E0314", span, "`@derive` works on structs and enums")));
                     continue;
                 }
-                let name = Symbol::intern(&format!("derive_{}", snake(shown)));
+                let name = derives(segs[segs.len() - 1]);
                 let Some(r) = find_derive(world, here, &segs, name) else {
                     if let Some(d) = foreign_derive(old, old.exprs[e].span, shown) {
-                        diags.push(d);
+                        diags.push((i, d));
                         continue;
                     }
                     let d = Diag::error("E0314", span, format!("`{shown}` cannot be derived: there is no `{name}` in scope"));
@@ -542,9 +566,9 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
             Err(Ctl::Unknown) => unknown.push(Unknown { site, diag: Some(ev.problem(Ctl::Unknown, &what, span)), wanted: None }),
             Err(c) => {
                 if ev.is_exhausted() {
-                    runaway.note(first + i);
+                    runaway.note(maker_of(world, state, site), first + i);
                 }
-                diags.push(ev.problem(c, &what, span));
+                diags.push((i, ev.problem(c, &what, span)));
                 failed.push(site);
             }
         }
@@ -552,8 +576,20 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
     Batch { made, waiting, unknown, failed, diags }
 }
 
-pub fn without_later(batch: Batch, sites: &[Site], first: usize, runaway: &Runaway) -> Batch {
-    if runaway.is_before(first) { Batch::skipped(sites) } else { batch }
+pub fn without_later(batch: Batch, world: &World, state: &FileState, range: std::ops::Range<usize>, first: usize, runaway: &Runaway) -> Batch {
+    if !runaway.is_noted() {
+        return batch;
+    }
+    let later: Vec<usize> = range.filter(|i| runaway.is_before(state, *i, first + i, world)).collect();
+    let sites: Vec<Site> = later.iter().map(|i| state.sites[*i]).collect();
+    let Batch { mut made, mut waiting, mut unknown, mut failed, mut diags } = batch;
+    made.retain(|m| !sites.contains(&m.site));
+    waiting.retain(|s| !sites.contains(s));
+    unknown.retain(|u| !sites.contains(&u.site));
+    failed.retain(|s| !sites.contains(s));
+    diags.retain(|(i, _)| !later.contains(i));
+    failed.extend(sites);
+    Batch { made, waiting, unknown, failed, diags }
 }
 
 const SAMPLE: usize = 64;
@@ -601,7 +637,7 @@ pub fn prepare(world: &World, mut state: FileState, batches: Vec<Batch>, first_p
             position += m.piece.tokens.len() as u32 + 1;
             made.push(m);
         }
-        diags.extend(b.diags);
+        diags.extend(b.diags.into_iter().map(|d| d.1));
         state.waiting.extend(b.waiting);
         state.unknown.extend(b.unknown);
         failed.extend(b.failed);

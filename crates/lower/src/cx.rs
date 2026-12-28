@@ -177,7 +177,6 @@ pub struct Shared {
     pub(crate) stops: dream_base::Slots<crate::stops::Stops>,
     pub(crate) written_in: dream_base::Slots<bool>,
     pub images: crate::made::Images,
-    pub(crate) places: OnceLock<FxHashMap<ConstKey, Span>>,
     pub(crate) notes: crate::notes::Notes,
 }
 
@@ -478,7 +477,6 @@ impl<'a> Cx<'a> {
             stops: dream_base::Slots::new(p.defs.len()),
             written_in: dream_base::Slots::new(p.defs.len()),
             images: Default::default(),
-            places: OnceLock::new(),
             notes: Default::default(),
         };
         Cx::with(p, bodies, sources, opts, LangIds::load(p), Roles::of(p), Arc::new(shared), Tables::default())

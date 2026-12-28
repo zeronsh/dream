@@ -20,9 +20,6 @@ functions_of_c_in_a_type.strnlen: agreed()
 landing._longjmp: agreed()
 landing.asked: agreed()
 landing.bsearch: agreed()
-landing.main: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-landing.main: Vec keeps `owned(ptr, cap)` when passed
-landing.main: Vec keeps `ready(ptr, len)` when passed
 landing.main: agreed()
 landing.strcmp: agreed()
 landing.strlen: agreed()

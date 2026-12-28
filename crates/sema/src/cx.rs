@@ -342,6 +342,18 @@ impl<'a> Cx<'a> {
     pub fn in_std(&self, d: DefId) -> bool {
         self.name(self.package_of(d)) == sym::STD
     }
+    pub fn is_in_sight(&self, from: DefId, d: DefId) -> bool {
+        if self.in_library(d) || self.in_std(d) {
+            return true;
+        }
+        let [from, to] = [from, d].map(|d| self.package_of(d));
+        if from == to || self.name(from) == sym::STD {
+            return from == to;
+        }
+        let packages = &self.sm.packages;
+        let [from, to] = [from, to].map(|d| packages.number_of(self.name(d).as_str()));
+        from.is_none_or(|from| to.is_some_and(|to| packages.builds_on(from, to)))
+    }
     pub fn trusts(&self, d: DefId) -> bool {
         self.p.defs[self.module_of(d)].trusted
     }

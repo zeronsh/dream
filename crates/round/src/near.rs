@@ -37,7 +37,8 @@ const COUNTED: &str = "dream.budget";
 const CHECKS: &[Check] = &[
     Check { program: "dream.wasm", tests: &["programs_run_on_wasm"], of: Programs(&RUN), work: 0.0 },
     Check { program: "dream.programs", tests: &["every_program_to_run_says_what_it_prints", "programs", "programs_to_debug", "small_programs"], of: Programs(&RUN), work: 0.0 },
-    Check { program: "dream.programs", tests: &["rejected_programs"], of: Programs(&["tests/fail/"]), work: 0.0 },
+    Check { program: "dream.programs", tests: &["rejected_programs", "a_build_refuses_a_program_with_the_words_of_a_check"], of: Programs(&["tests/fail/"]), work: 0.0 },
+    Check { program: "dream.programs", tests: &["a_first_quarter_is_told_alike_without_a_prepared_std", "a_second_quarter_is_told_alike_without_a_prepared_std", "a_third_quarter_is_told_alike_without_a_prepared_std", "a_last_quarter_is_told_alike_without_a_prepared_std"], of: Programs(&["tests/", "examples/", "packages/"]), work: 0.0 },
     Check { program: "dream.programs", tests: &["expansions"], of: Programs(&["tests/expand/"]), work: 0.0 },
     Check { program: "dream.programs", tests: &["emitted_code"], of: Programs(&["tests/emit/"]), work: 0.0 },
     Check { program: "dream.programs", tests: &["std_modules"], of: Programs(&MODULES), work: 0.0 },

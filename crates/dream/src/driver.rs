@@ -6,7 +6,7 @@ use crate::damage::Damage;
 use crate::cli::{as_programs_write_it, Cache, Command, Emit, Engine, Options, Style};
 use crate::coverage::Coverage;
 use crate::cached;
-use crate::library::{Library, WAITS_FOR_STD, cache_directory};
+use crate::library::{Library, cache_directory};
 use crate::modules::{Loaded, Loader, Partly, Stamp, package_of};
 use crate::timing::Timings;
 use crate::front::{self, Judge, Judged};
@@ -474,7 +474,6 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
     let texts = Texts::default();
     let mut library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::for_a_program)? };
     timings.note(library.missed.take());
-    let lacks_std = library.loaded.asts.is_empty() && !project.reads_std(o);
     let state_key = || {
         let of_user = project.states(o).filter(|d| cached::are_of_user(d));
         match of_user.and_then(|_| cached::within(&project.directory)) {
@@ -619,7 +618,7 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
     let read = stamps_of(&ledgers);
     let mut results = None;
     let of_packages = || sources.files[main..].iter().take_while(|f| sources.packages.number_of(&f.module).is_some()).count();
-    let whole = Whole { o, first_file: main, tested: if o.of_packages { of_packages() } else { files.len() }, loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some() || builds_programs, shows_at_once: true, project: Some(&project), lacks_std, trails: Some(&proofs.trails) };
+    let whole = Whole { o, first_file: main, tested: if o.of_packages { of_packages() } else { files.len() }, loaded: &loaded, store: store.as_ref(), output: &output, keep: place.is_some() || builds_programs, shows_at_once: true, project: Some(&project), trails: Some(&proofs.trails) };
     let mut built = whole.build(ledger_kept, library.checked, judge, timings, found, &mut results, &Listener::default());
     if refresh.is_none() {
         proofs.keep(o, &built)?;
@@ -887,7 +886,6 @@ pub struct Whole<'a> {
     pub output: &'a Path,
     pub keep: bool,
     pub shows_at_once: bool,
-    pub lacks_std: bool,
     pub project: Option<&'a Project>,
     pub trails: Option<&'a Trails>,
 }
@@ -904,9 +902,6 @@ impl Whole<'_> {
         (found.headers, found.checked) = (noted.headers, noted.bodies);
         if must_see_everything(&sources.unread, &found) {
             return Err(process::start_over(EVERYTHING));
-        }
-        if self.lacks_std && found.headers.iter().chain(&found.checked).any(|(_, d)| d.is_error()) {
-            return Err(process::start_over(WAITS_FOR_STD));
         }
         if let Some(project) = self.project {
             if project.merged().is_some_and(|m| m.note_apart(o, &found.headers)) {

@@ -46,6 +46,9 @@ impl Run {
     fn text(&self, i: usize) -> String {
         squeeze(&render(&self.out.expansions.iter().filter(|e| e.file == FileId(0)).nth(i).expect("an expansion").tokens))
     }
+    fn made_in(&self, module: &str) -> Vec<String> {
+        self.out.expansions.iter().filter(|e| self.sm.file(e.file).module == module).map(|e| squeeze(&render(&e.tokens))).collect()
+    }
 }
 
 fn expands(src: &str, want: &[&str]) {
@@ -484,6 +487,31 @@ fn a_runaway_macro_is_told_once() {
     assert_eq!(told.len(), 1, "{told:?}");
     let source = r.sm.text(r.out.diags[0].span);
     assert_eq!(source, "m! {}");
+}
+
+#[test]
+fn a_macro_that_never_ends_keeps_none_but_its_own_calls_from_being_made() {
+    let o = Options { fuel: 2_000_000, memory: 64 << 20, record: true };
+    let shapes = "macro ends(input: Tokens) -> Code { quote { struct Made {} } }\nends! {}\ncomptime fn derive_named(t: Type) -> Code { quote { fn named() {} } }\n@derive(Named)\nstruct Shape {}\n";
+    let main = format!("macro never(input: Tokens) -> Code {{ loop {{}}\n quote {{}} }}\nfn main() {{\n{}}}", " never! {}\n".repeat(100));
+    for modules in [[("main", &main[..]), ("shapes", shapes)], [("shapes", shapes), ("main", &main[..])]] {
+        let r = run_within(&modules, o);
+        let told: Vec<_> = r.out.diags.iter().map(|d| (d.code, r.sm.text(d.span))).collect();
+        assert_eq!(told, [("E0310", "never! {}")]);
+        assert_eq!(r.made_in("shapes"), ["struct Made {}", "fn named() {}"]);
+    }
+}
+
+#[test]
+fn what_looks_at_a_whole_module_is_made_though_another_macro_fails() {
+    let fails = "macro refuses(input: Tokens) -> Code { panic(\"no\") }\nrefuses! {}\nfn main() {}";
+    let counts = "macro counted(input: Tokens) -> Code { let n = Module.here().items().len()\n quote { const COUNT: usize = $n } }\ncounted! {}\nstruct Shape {}\n";
+    for modules in [[("main", fails), ("shapes", counts)], [("shapes", counts), ("main", fails)]] {
+        let r = run_within(&modules, Options { record: true, ..Options::default() });
+        assert_eq!(r.out.diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["E0310"]);
+        let made = r.made_in("shapes");
+        assert!(made.len() == 1 && made[0].starts_with("const COUNT: usize = "), "{made:?}");
+    }
 }
 
 #[test]

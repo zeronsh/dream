@@ -370,10 +370,15 @@ pub(crate) fn constants_of(p: &Program, sources: &SourceMap, of: impl Iterator<I
     keys
 }
 
+pub(crate) fn place_of_constant(cx: &Cx, (d, args, part): cx::ConstKey) -> Option<dream_base::Span> {
+    let body = cx.p.body(d).filter(|_| args.is_empty() && is_users(cx.p, cx.sources, d))?;
+    let is_it = |x: &&dream_thir::Expr| matches!(x.kind, ExprKind::Comptime(v) if v.0 == part);
+    if part == consts::WHOLE { Some(body.exprs[body.value.0].span) } else { body.exprs.iter().find(is_it).map(|x| x.span) }
+}
+
 const CONSTANTS_PER_TASK: usize = 8;
 
 pub(crate) fn check_constants(cx: &Cx, constants: &[Constant], at_once: bool) {
-    cx.shared.places.get_or_init(|| constants.iter().map(|&(d, part, _, span)| ((d, &[][..], part), span)).collect());
     let check = |i: usize| {
         let (d, part, ty, span) = constants[i];
         if let Err(why) = dream_base::crash::catch(|| consts::global_of(cx, (d, &[], part), ty, span)) {

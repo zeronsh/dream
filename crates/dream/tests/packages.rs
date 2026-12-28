@@ -1137,3 +1137,39 @@ fn a_module_is_found_by_its_exact_name_only_and_again_once_its_file_is_renamed()
     p.write("numbers/src/Numbers.dream", "pub fn one() -> u32 { 1 }\n");
     p.fails("numbers", &["check"], &[if cfg!(any(target_os = "macos", windows)) { "is spelled otherwise: rename it to src" } else { "there is no src" }]);
 }
+
+#[test]
+fn methods_a_program_gives_to_what_others_made_are_its_own() {
+    let p = Place::new("methods-of-its-own");
+    let trait_of = |name: &str| format!("pub trait {name} {{\n    fn cmp(self) -> u32\n    fn clone(self) -> u32\n    fn last(self) -> u32\n    fn hash(self) -> u32\n    fn write(self) -> u32\n}}\nimpl<T> {name} for T {{\n    fn cmp(self) -> u32 {{ 71 }}\n    fn clone(self) -> u32 {{ 72 }}\n    fn last(self) -> u32 {{ 73 }}\n    fn hash(self) -> u32 {{ 74 }}\n    fn write(self) -> u32 {{ 75 }}\n}}\n");
+    let own = "impl<T> Vec<T> {\n    pub fn iter(self) -> u32 { 81 }\n    pub fn first(self) -> u32 { 82 }\n    pub fn contains(self) -> u32 { 83 }\n    pub fn starts_with(self) -> u32 { 84 }\n}\n";
+    p.package("base", "1.0.0", "", &[("src/base.dream", "pub trait Twice { fn twice(self) -> u32 }\nimpl Twice for u32 { fn twice(self) -> u32 { self * 2 } }\n")]);
+    p.package("other", "1.0.0", "", &[("src/other.dream", &format!("{}pub fn seven() -> u32 {{ 7 }}\n", trait_of("Others")))]);
+    p.package("lists", "1.0.0", "\n[dependencies]\nbase = { path = \"../base\" }\n", &[("src/lists.dream", "use base\n\npub fn told(v: Vec<u32>) -> String needs Alloc {\n    let same = v.clone()\n    \"{same.last():?} {v.first():?} {v.iter().count()} {v.contains(2)} {1u32.cmp(2):?} {v.starts_with([1])} {4u32.twice()}\"\n}\n")]);
+    p.write("app/dream.toml", "[dependencies]\nlists = { path = \"../lists\" }\nother = { path = \"../other\" }\n");
+    let main = |more: &str, said: &str| format!("use lists\nuse other\n\n{more}\nfn main()\n    needs Alloc, Out\n{{\n    let v: Vec<u32> = [1, 2, 3]\n    Out.println(\"{{lists.told(v)}} {{other.seven()}}{said}\")\n}}\n");
+    let ways: [&[&str]; 4] = [&["check", "main.dream"], &["check", "--check-proofs", "main.dream"], &["check", "--all", "main.dream"], &["check", "--release", "main.dream"]];
+    for (more, said, printed) in [("", "", ""), (own, " {v.iter()} {v.first()}", " 81 82")] {
+        p.write("app/main.dream", &main(more, said));
+        assert_eq!(p.prints(&["run", "main.dream"]), format!("Some(3) Some(1) 3 true Less true 8 7{printed}\n"));
+        ways.iter().for_each(|how| _ = p.succeeds("app", how));
+    }
+    p.write("app/main.dream", &main(&trait_of("Mine"), " {v.last()}"));
+    ways.iter().for_each(|how| _ = p.fails("app", how, &["main.dream:", "`last` is ambiguous: `Mine` and `Others` both provide it", "1 error"]));
+    p.package("lists", "1.0.0", "", &[("src/lists.dream", "pub fn told(v: Vec<u32>) -> String needs Alloc { \"{4u32.twice()}\" }\n")]);
+    p.write("app/dream.toml", "[dependencies]\nbase = { path = \"../base\" }\nlists = { path = \"../lists\" }\nother = { path = \"../other\" }\n");
+    p.write("app/main.dream", &format!("use base\n{}", main("", " {4u32.twice()}")));
+    p.fails("app", &["check", "main.dream"], &["`u32` has no field or method `twice`", "lists.dream:1", "1 error"]);
+}
+
+#[test]
+fn a_type_that_a_program_gives_with_a_trait_of_its_own_changes_no_package() {
+    let p = Place::new("types-of-its-own");
+    p.package("lists", "1.0.0", "", &[("src/lists.dream", "pub trait Wide { type Out }\nimpl Wide for u32 { type Out = u64 }\npub fn wide(x: u32) -> u32.Out { x as u64 * 2 }\n")]);
+    p.write("app/dream.toml", "[dependencies]\nlists = { path = \"../lists\" }\n");
+    let main = |more: &str| format!("use lists\n\ntrait Mine {{ type Out }}\nimpl Mine for u32 {{ type Out = u8 }}\n{more}\nfn main()\n    needs Out\n{{\n    Out.println(\"{{lists.wide(3_000_000_000)}}\")\n}}\n");
+    p.write("app/main.dream", &main(""));
+    assert_eq!(p.prints(&["run", "main.dream"]), "6000000000\n");
+    p.write("app/main.dream", &main("fn mine(x: u32.Out) -> u32.Out { x }\n"));
+    p.fails("app", &["check", "main.dream"], &["main.dream:5", "`Out` is ambiguous: several traits give `u32` such a type"]);
+}

@@ -29,6 +29,9 @@ impl<'a> Fcx<'a> {
     fn is_a_part_of_std(&self, m: DefId) -> bool {
         !self.cx.p.defs[m].is_pub && self.cx.in_std(m) && !self.cx.in_std(self.owner)
     }
+    fn is_out_of_sight(&self, m: DefId) -> bool {
+        self.is_a_part_of_std(m) || !self.cx.is_in_sight(self.owner, m)
+    }
     fn handler_method(&mut self, t: Ty, name: Symbol) -> Option<Target> {
         self.member_of(&self.cx.handler_methods, 1, t, name)
     }
@@ -47,7 +50,7 @@ impl<'a> Fcx<'a> {
         };
         for &(im, m) in list {
             let i = &self.cx.p.impls[&im];
-            if differ_inside(i.ty, t) || self.is_a_part_of_std(m) {
+            if differ_inside(i.ty, t) || self.is_out_of_sight(m) {
                 continue;
             }
             if i.generics.params.is_empty() {
@@ -91,6 +94,9 @@ impl<'a> Fcx<'a> {
         let list = self.cx.trait_methods.get(&name)?;
         let (mut hits, mut bounded) = (vec![], vec![]);
         for &(tr, m) in list {
+            if !self.cx.is_in_sight(self.owner, tr) {
+                continue;
+            }
             let snap = self.s.infer.snapshot();
             let pending = self.pending.len();
             let args: Vec<Ty> = self.cx.p.traits[&tr].generics.params[1..].iter().map(|_| self.s.infer.fresh(Kind::Any, span)).collect();
@@ -465,7 +471,7 @@ impl<'a> Fcx<'a> {
             },
             _ => t,
         };
-        let is_there = |m: &(DefId, DefId)| !self.is_a_part_of_std(m.1) && crate::resolve::is_for(&self.cx.p, &self.generics.bounds, m.0, held);
+        let is_there = |m: &(DefId, DefId)| !self.is_out_of_sight(m.1) && crate::resolve::is_for(&self.cx.p, &self.generics.bounds, m.0, held);
         self.cx.inherent.iter().filter(|(k, of)| heads.contains(&k.0) && of.iter().any(is_there)).for_each(|(k, _)| best.offer(k.1));
         if let Some((d, _)) = t.as_adt() {
             self.cx.sm.unread.offer(dream_base::unread::Hint::Member { of: self.cx.p.defs[d].name }, |_, name, _| best.offer(name));

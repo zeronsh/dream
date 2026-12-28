@@ -218,6 +218,19 @@ impl Packages {
         let of_program = || first.find(OF_PROGRAM).and_then(|at| self.by_global.get(&first[at..]));
         self.by_global.get(first).or_else(of_program).map(|i| *i as usize)
     }
+    pub fn builds_on(&self, member: usize, other: usize) -> bool {
+        let mut around = vec![member];
+        let mut at = 0;
+        while let Some(m) = around.get(at).copied().filter(|m| *m != other) {
+            for (_, next) in &self.members[m].uses {
+                if !around.contains(&(*next as usize)) {
+                    around.push(*next as usize);
+                }
+            }
+            at += 1;
+        }
+        at < around.len()
+    }
     pub fn member_of(&self, module: &str) -> Option<&Member> {
         self.number_of(module).map(|i| &self.members[i])
     }

@@ -663,6 +663,73 @@ fn rejected_programs() {
     summarize("rejected programs", &cases("tests/fail", "dream", false), is_rejected);
 }
 
+const PARTS_WITHOUT_A_PREPARED_STD: usize = 4;
+const HAS_PROOFS_FOR_MINUTES: &str = "examples/spineless";
+const OTHER_WAYS: [&str; 3] = ["--check-facts", "--release", "--small"];
+
+fn is_told_alike_by(relative: &str, path: &Path, as_usual: &Ran, set: &[&str], how: &[&str]) -> Result<(), String> {
+    let mut other = compiler_that_is_told(set, &[how, &["--no-cache", "--locked", "-j1", relative]].concat());
+    other.stderr = without_what_was_searched(path, other.stderr);
+    if (as_usual.exit, &as_usual.stdout, &as_usual.stderr) == (other.exit, &other.stdout, &other.stderr) {
+        return Ok(());
+    }
+    Err(format!("{relative} by {how:?} {set:?}, exit {}:\n{}{}instead of exit {}:\n{}{}", other.exit, other.stdout, other.stderr, as_usual.exit, as_usual.stdout, as_usual.stderr))
+}
+
+fn is_told_alike_without_a_prepared_std(part: usize) {
+    let all = ["tests", "examples", "packages"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(|p| !belongs_to_a_program(p) && !(cfg!(windows) && is_beside_a_link_kept_as_text(p)));
+    let all: Vec<(usize, PathBuf)> = all.enumerate().skip(part).step_by(PARTS_WITHOUT_A_PREPARED_STD).collect();
+    let nth: std::collections::HashMap<PathBuf, usize> = all.iter().map(|(i, p)| (p.clone(), *i)).collect();
+    let all: Vec<PathBuf> = all.into_iter().map(|p| p.1).collect();
+    summarize("programs told of without a prepared std", &all, |path| {
+        let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
+        let as_usual = compiler(&["check", "--no-cache", "--locked", "-j1", relative]);
+        let other = OTHER_WAYS[nth[path] / PARTS_WITHOUT_A_PREPARED_STD % OTHER_WAYS.len()];
+        let own_std = format!("DREAM_STD={}", repository().join("std").display());
+        let read_anew: (&[&str], &[&str]) = if relative.replace('\\', "/").starts_with(HAS_PROOFS_FOR_MINUTES) { (&[&own_std], &["check"]) } else { (&[], &["check", "--check-proofs"]) };
+        let differ = [read_anew, (&[], &["check", other])].into_iter().find_map(|(set, how)| is_told_alike_by(relative, path, &as_usual, set, how).err());
+        differ.map_or(Verdict::Passed, Verdict::Failed)
+    });
+}
+
+const HAS_A_MISTAKE_IN_WHAT_NOTHING_USES: &str = "tests/fail/spec/constant_overflows.dream";
+
+#[test]
+fn a_build_refuses_a_program_with_the_words_of_a_check() {
+    let all: Vec<PathBuf> = cases("tests/fail", "dream", false).into_iter().filter(|p| !p.ends_with(HAS_A_MISTAKE_IN_WHAT_NOTHING_USES)).collect();
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("refused-by-a-build");
+    std::fs::create_dir_all(&folder).unwrap();
+    summarize("programs a build refuses", &all, |path| {
+        let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
+        let as_usual = compiler(&["check", "--no-cache", "--locked", "-j1", relative]);
+        if as_usual.exit == 0 {
+            return Verdict::Skipped("a check lets it pass".to_string());
+        }
+        let to = folder.join(relative.replace(['/', '\\'], "."));
+        is_told_alike_by(relative, path, &as_usual, &[], &["build", "-o", to.to_str().unwrap()]).map_or_else(Verdict::Failed, |()| Verdict::Passed)
+    });
+}
+
+#[test]
+fn a_first_quarter_is_told_alike_without_a_prepared_std() {
+    is_told_alike_without_a_prepared_std(0);
+}
+
+#[test]
+fn a_second_quarter_is_told_alike_without_a_prepared_std() {
+    is_told_alike_without_a_prepared_std(1);
+}
+
+#[test]
+fn a_third_quarter_is_told_alike_without_a_prepared_std() {
+    is_told_alike_without_a_prepared_std(2);
+}
+
+#[test]
+fn a_last_quarter_is_told_alike_without_a_prepared_std() {
+    is_told_alike_without_a_prepared_std(3);
+}
+
 #[test]
 fn a_close_look_says_nothing_where_a_first_one_is_silent() {
     let all = ["tests/run", "tests/std", "tests/heaps", "tests/stops", "tests/programs", "tests/fail", "bench", "examples"].into_iter().flat_map(|d| cases(d, "dream", false));

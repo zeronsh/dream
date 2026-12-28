@@ -61,8 +61,6 @@ pub enum Partly {
     Always,
 }
 
-pub const PRELUDE: &str = "std.prelude";
-
 use dream_base::package::Spellings;
 pub use dream_base::package::{FileState, Package, Stamp};
 
@@ -214,7 +212,7 @@ impl Loader {
             wanted.extend(self.loaded.sources.packages.members.iter().flat_map(Member::modules).map(|m| split(&m)));
         }
         if !self.prebuilt {
-            wanted.push(split(PRELUDE));
+            wanted.extend(MODULES.iter().map(|m| split(m.name)));
         }
         let partly = if self.texts.is_empty() { self.partly } else { Partly::Never };
         if partly == Partly::WhereItPays {
@@ -531,6 +529,20 @@ mod tests {
             assert_eq!(user_modules(), ["main", "net.http", "util", "net.http.client"]);
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_std_that_is_not_prepared_has_all_of_its_modules() {
+        let dir = std::env::temp_dir().join(format!("dream-all-of-std-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.dream"), "use std.text\nfn main() {}\n").unwrap();
+        let loaded = load(&dir, &[(dir.join("main.dream"), "main".into())]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let read = loaded.asts.iter().map(|a| loaded.sources.file(a.file.0)).filter(|f| f.module.starts_with("std."));
+        let mut names: Vec<&str> = read.map(|f| &*f.module).collect();
+        names.sort_unstable();
+        assert_eq!(names, all_of_std());
+        assert!(loaded.asts.iter().filter(|a| !a.root.is_empty()).count() > names.len() / 2);
     }
 
     #[test]

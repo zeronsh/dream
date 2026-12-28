@@ -80,7 +80,7 @@ fn code_out_of_a_text_stops_in_the_line_of_the_text() {
 }
 
 #[test]
-fn a_constant_that_fails_is_told_at_each_use_whichever_thread_needs_it_first() {
+fn a_constant_that_fails_is_told_once_where_it_stands_whichever_thread_needs_it_first() {
     const USES: usize = 8;
     let functions: String = (0..USES).map(|i| format!("fn use_{i}(x: u8) -> u8 {{ TABLE[x as usize % 40] +% {i} }}\n")).collect();
     let calls: String = (0..USES).map(|i| format!("    total +%= use_{i}(total)\n")).collect();
@@ -94,14 +94,12 @@ fn a_constant_that_fails_is_told_at_each_use_whichever_thread_needs_it_first() {
         said.lines().filter(|l| l.contains("\"code\":\"E0903\"")).map(|l| l.split("\"line\":").nth(1).unwrap().split(',').next().unwrap().parse::<usize>().unwrap()).collect::<Vec<_>>()
     };
     let place = table.lines().count();
-    let uses: Vec<usize> = (place + 1..=place + USES).collect();
-    let builds: [&[&str]; 2] = [&["build", "--debug", "-o", "program"], &["build", "--release", "-o", "program"]];
+    let ways: [&[&str]; 3] = [&["build", "--debug", "-o", "program"], &["build", "--release", "-o", "program"], &["check"]];
     std::thread::scope(|s| {
         for _ in 0..4 {
             s.spawn(|| {
                 for _ in 0..10 {
-                    builds.iter().for_each(|how| assert_eq!(lines_of(how), uses, "{how:?}"));
-                    assert_eq!(lines_of(&["check"]), [place]);
+                    ways.iter().for_each(|how| assert_eq!(lines_of(how), [place], "{how:?}"));
                 }
             });
         }

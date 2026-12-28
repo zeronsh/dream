@@ -430,7 +430,7 @@ fn image_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, span: dream_base::Span) -> 
     }
     if let Err(f) = &image {
         cx.lacks_a_constant.store(true, Ordering::Relaxed);
-        cx.tell(f, cx.shared.places.get().and_then(|p| p.get(&key)).copied().unwrap_or(span));
+        cx.tell(f, crate::place_of_constant(cx, key).unwrap_or(span));
     }
     Some((image, reads))
 }

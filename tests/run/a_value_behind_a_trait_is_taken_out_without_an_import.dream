@@ -1,0 +1,24 @@
+pub trait Order: Owned {}
+struct Whole { name: String }
+impl Order for Whole {}
+struct Part { size: usize }
+impl Order for Part {}
+
+fn letters(move all: Vec<any Order>) -> usize
+    needs Alloc
+{
+    var n = 0usize
+    for one in move all {
+        let Ok(move whole) = one.downcast_into<Whole>() else { continue }
+        n += whole.name.len
+    }
+    n
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let all: Vec<any Order> = [Whole { name: "abc" }, Part { size: 7 }, Whole { name: "de" }]
+    Out.println("{letters(move all)}")
+}

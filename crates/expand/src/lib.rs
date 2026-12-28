@@ -87,6 +87,7 @@ pub fn expand_with(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, o: Opt
     let mut work: Vec<FileState> = first_states(asts, known.0.files());
     let mut asleep: Vec<FileState> = vec![];
     let mut may_be_made = false;
+    let mut has_failed = false;
     let mut depth = 0;
     loop {
         let settled = work.is_empty();
@@ -146,15 +147,22 @@ pub fn expand_with(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, o: Opt
             if !made.is_empty() {
                 Arc::make_mut(&mut sm.made).extend(made);
             }
-            out.diags.extend(diags);
+            out.diags.extend(diags.into_iter().filter(|_| !has_failed));
             out.expansions.extend(expansions);
             if !state.is_done() {
                 asleep.push(state);
             }
         }
-        if out.diags.iter().any(Diag::is_error) {
-            may_be_made |= made_macros || asleep.iter().flat_map(|s| s.sites.iter().chain(&s.waiting)).any(|s| s.may_make_macros());
+        if has_failed {
             break;
+        }
+        if out.diags.iter().any(Diag::is_error) {
+            has_failed = true;
+            may_be_made |= made_macros || asleep.iter().flat_map(|s| s.sites.iter().chain(&s.waiting)).any(|s| s.may_make_macros());
+            for s in &mut asleep {
+                std::mem::take(&mut s.sites).into_iter().for_each(|site| apply::silence(&mut asts[s.file as usize], site));
+            }
+            continue;
         }
         wake(&mut asleep, &mut work, |s| {
             let known = if made_macros { std::mem::take(&mut s.unknown).into_iter().map(|u| u.site).collect() } else { vec![] };
@@ -251,15 +259,11 @@ struct FileWork {
     batches: Vec<Mutex<Option<Batch>>>,
 }
 
+#[derive(Default)]
 struct Round {
     files: Vec<FileWork>,
     starts: Vec<usize>,
     runaway: apply::Runaway,
-}
-impl Default for Round {
-    fn default() -> Round {
-        Round { files: vec![], starts: vec![], runaway: apply::Runaway::none() }
-    }
 }
 
 fn first_states(asts: &[Sheet], first: usize) -> Vec<FileState> {
@@ -284,7 +288,7 @@ impl Round {
     fn new(work: Vec<FileState>) -> Round {
         let starts = work.iter().scan(0, |at, s| Some(std::mem::replace(at, *at + s.sites.len()))).collect();
         let of = |s: FileState| FileWork { batches: s.sites.chunks(BATCH).map(|_| Mutex::default()).collect(), state: s };
-        Round { files: work.into_iter().map(of).collect(), starts, runaway: apply::Runaway::none() }
+        Round { files: work.into_iter().map(of).collect(), starts, runaway: apply::Runaway::default() }
     }
 
     fn run(&mut self, world: &World, o: &Options) -> bool {
@@ -320,7 +324,7 @@ impl Round {
             started.into_iter().for_each(|t| t.join().unwrap_or_else(|why| std::panic::resume_unwind(why)));
         });
         if wants_a_text.into_inner() && self.runaway.is_noted() {
-            self.runaway = apply::Runaway::none();
+            self.runaway = apply::Runaway::default();
             self.files.iter().flat_map(|f| &f.batches).for_each(|b| *b.lock().unwrap() = None);
         }
         !is_too_much(end.into_inner())
@@ -334,8 +338,8 @@ impl Round {
             .into_iter()
             .zip(self.starts)
             .map(|(f, start)| {
-                let sites = f.state.sites.chunks(BATCH).enumerate();
-                let batches: Vec<Batch> = f.batches.into_iter().zip(sites).map(|(b, (i, sites))| apply::without_later(b.into_inner().unwrap().unwrap_or_default(), sites, start + i * BATCH, runaway)).collect();
+                let all = f.state.sites.len();
+                let batches: Vec<Batch> = f.batches.into_iter().enumerate().map(|(i, b)| apply::without_later(b.into_inner().unwrap().unwrap_or_default(), world, &f.state, i * BATCH..((i + 1) * BATCH).min(all), start, runaway)).collect();
                 let first = position;
                 position += batches.iter().map(Batch::size).sum::<usize>();
                 Mutex::new(Some((f.state, batches, first as u32)))
