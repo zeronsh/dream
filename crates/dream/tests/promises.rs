@@ -51,6 +51,14 @@ fn pages_that_are_unmapped_in_front_of_others_are_gone_and_the_others_stay() {
     }
 }
 
+#[test]
+fn a_large_block_that_was_handed_on_is_given_back_in_the_interpreter() {
+    let program = repository().join("tests/run/a_function_gives_back_the_large_block_it_was_handed.dream");
+    let ran = dream(&["run", "--interp", program.to_str().unwrap()]);
+    assert!(ran.status.success(), "{}", text(&ran));
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), std::fs::read_to_string(program.with_extension("expect")).unwrap());
+}
+
 const MODULES: &[&str] = &[
     "std/address", "std/aes", "std/alloc", "std/big", "std/btree", "std/bytes", "std/calendar", "std/char", "std/checksum", "std/collections", "std/derive", "std/dice", "std/digest", "std/flags", "std/float", "std/fmt", "std/gzip", "std/hash", "std/index", "std/io", "std/iter", "std/json", "std/jsonindex", "std/map", "std/math", "std/mem", "std/modular", "std/num", "std/option", "std/pack", "std/path", "std/places", "std/ptr", "std/rand", "std/range", "std/refs", "std/result", "std/ring", "std/room", "std/rt", "std/seal", "std/simd", "std/slice", "std/sort", "std/space", "std/special", "std/str", "std/string", "std/sync", "std/time", "std/traits", "std/url", "std/vdso", "std/vec", "std/wide",
     "packages/regex/src/regex", "packages/regex/src/regex/glob", "packages/regex/src/regex/patternexact", "packages/regex/src/regex/patternliterals", "packages/regex/src/regex/patternsteps", "packages/regex/src/regex/patternsyntax", "packages/terminal/src/terminal", "packages/walk/src/walk/ignore",

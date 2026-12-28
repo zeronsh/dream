@@ -170,7 +170,9 @@ fn an_owner_gives_back_the_memory_it_was_handed() {
         Machine::with(&m, Limits::default(), Box::new(Freeing)).ok().unwrap().call(m.find("f").unwrap(), &[])
     };
     let written = "v4 = iconst.i64 5\n store v4, v0 + 0 align 8";
-    for before in ["", written] {
+    let read = "v4 = load.i64 v0 + 0 align 8";
+    let claimed = "v4 = iconst.i64 1\n valid v0, v4 * 8\n v5 = load.i64 v0 + 0 align 8";
+    for before in ["", written, read, claimed] {
         assert_eq!(freed("", before), Outcome::Returned(vec![]));
         assert_eq!(freed("noalias nonnull", before), Outcome::Returned(vec![]));
         is_ub(freed("noalias deref 8", before), "freeing");
