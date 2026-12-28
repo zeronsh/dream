@@ -1,0 +1,181 @@
+struct Kept<T> { it: T, n: usize }
+struct Pair { a: usize, b: u8 }
+
+@noinline
+fn once_of(f: once fn() -> usize) -> usize { f() }
+
+fn here(f: once fn() -> usize) -> usize { f() }
+
+@noinline
+fn mut_of(mut f: fn() -> usize) -> usize { f() * 1000 + f() }
+
+fn adds(mut x: usize) -> Iter<usize> { loop { yield { x += 5; x } } }
+fn grows(mut x: u8) -> Iter<usize> { loop { yield { x += 5; x as usize } } }
+fn turns(mut x: bool) -> Iter<usize> { loop { yield { x = !x; 7 } } }
+fn renames(mut x: str) -> Iter<usize> { loop { yield { x = "longer"; 7 } } }
+fn fills(mut x: usize?) -> Iter<usize> { loop { yield { x = Some(9); 7 } } }
+fn runs(mut f: fn() -> usize) -> Iter<usize> { loop { yield f() } }
+
+fn a_number() -> usize {
+    var c = 1usize
+    var h = adds(mut c)
+    once_of(|| { let a = h.next() else { 0 }; a * 100 + c })
+}
+
+fn read_before_and_after() -> usize {
+    var c = 1usize
+    var h = adds(mut c)
+    once_of(|| {
+        let a = h.next() else { 0 };
+        let b = h.next() else { 0 };
+        let d = c;
+        a * 10000 + b * 100 + d
+    })
+}
+
+fn a_field() -> usize {
+    var s = Pair { a: 1, b: 2 }
+    var h = grows(mut s.b)
+    once_of(|| { let a = h.next() else { 0 }; a * 100 + s.a * 10 + s.b as usize })
+}
+
+fn the_whole() -> usize {
+    var s = Pair { a: 1, b: 2 }
+    var h = adds(mut s.a)
+    once_of(|| { let a = h.next() else { 0 }; let t = s; a * 100 + t.a })
+}
+
+fn an_element() -> usize {
+    var s = [1usize, 2]
+    var h = adds(mut s[1])
+    once_of(|| { let a = h.next() else { 0 }; a * 100 + s[1] })
+}
+
+fn a_bool() -> usize {
+    var c = false
+    var h = turns(mut c)
+    once_of(|| { let a = h.next() else { 0 }; if c { a } else { 0 } })
+}
+
+fn a_text() -> usize {
+    var c = "a"
+    var h = renames(mut c)
+    once_of(|| { let a = h.next() else { 0 }; a * 100 + c.len })
+}
+
+fn an_option() -> usize {
+    var c: usize? = None
+    var h = fills(mut c)
+    once_of(|| { let a = h.next() else { 0 }; a * 100 + (c else { 0 }) })
+}
+
+fn held_by_a_closure() -> usize {
+    var c = 1usize
+    var h = adds(mut c)
+    let n = || h.next() else { 0 }
+    once_of(|| { let a = n(); a * 100 + c })
+}
+
+fn held_by_a_struct() -> usize {
+    var c = 1usize
+    var k = Kept { it: adds(mut c), n: 3 }
+    once_of(|| { let a = k.it.next() else { 0 }; a * 100 + c })
+}
+
+fn held_by_a_tuple() -> usize {
+    var c = 1usize
+    var k = (adds(mut c), 3)
+    once_of(|| { let a = k.0.next() else { 0 }; a * 100 + c })
+}
+
+fn held_by_an_iterator_of_a_closure() -> usize {
+    var c = 1usize
+    var h = runs(mut || { c += 5; c })
+    once_of(|| { let a = h.next() else { 0 }; a * 100 + c })
+}
+
+fn of_a_parameter(mut c: usize) -> usize {
+    var h = adds(mut c)
+    once_of(|| { let a = h.next() else { 0 }; a * 100 + c })
+}
+
+fn of_a_name() -> usize {
+    var s = Pair { a: 1, b: 2 }
+    let p = mut s.a
+    var h = adds(mut p)
+    once_of(|| { let a = h.next() else { 0 }; a * 100 + p })
+}
+
+fn two_deep() -> usize {
+    var c = 1usize
+    var h = adds(mut c)
+    once_of(|| once_of(|| { let a = h.next() else { 0 }; a * 100 + c }))
+}
+
+fn read_by_a_closure_within() -> usize {
+    var c = 1usize
+    var h = adds(mut c)
+    once_of(|| { let a = h.next() else { 0 }; a * 100 + once_of(|| c) })
+}
+
+fn changed_by_a_closure_within() -> usize {
+    var c = 1usize
+    var h = adds(mut c)
+    once_of(|| { let a = once_of(|| h.next() else { 0 }); a * 100 + c })
+}
+
+fn put_in_place() -> usize {
+    var c = 1usize
+    var h = adds(mut c)
+    here(|| { let a = h.next() else { 0 }; a * 100 + c })
+}
+
+fn in_a_loop() -> usize {
+    var c = 1usize
+    var all = 0usize
+    for _ in 0..3usize {
+        var h = adds(mut c)
+        all = all * 1000 + once_of(|| { let a = h.next() else { 0 }; a * 10 + c })
+    }
+    all
+}
+
+fn generic<T: Copy>(mut c: T, change: fn(mut T), shows: fn(T) -> usize) -> usize {
+    var h = changes(mut c, change)
+    once_of(|| { let a = h.next() else { 0 }; a * 100 + shows(c) })
+}
+
+fn changes<T>(mut c: T, change: fn(mut T)) -> Iter<usize> { loop { yield { change(mut c); 3 } } }
+
+fn nobody_changes_it() -> usize {
+    var c = 1usize
+    c += 1
+    var d = 5usize
+    var h = adds(mut d)
+    mut_of(mut || { let a = h.next() else { 0 }; a * 10 + c })
+}
+
+test "a closure reads a place as it is after a neighbour changed it" {
+    var x = 1usize
+    expect a_number() == 606
+    expect read_before_and_after() == 61111
+    expect a_field() == 717
+    expect the_whole() == 606
+    expect an_element() == 707
+    expect a_bool() == 7
+    expect a_text() == 706
+    expect an_option() == 709
+    expect held_by_a_closure() == 606
+    expect held_by_a_struct() == 606
+    expect held_by_a_tuple() == 606
+    expect held_by_an_iterator_of_a_closure() == 606
+    expect of_a_parameter(mut x) == 606 && x == 6
+    expect of_a_name() == 606
+    expect two_deep() == 606
+    expect read_by_a_closure_within() == 606
+    expect changed_by_a_closure_within() == 606
+    expect put_in_place() == 606
+    expect in_a_loop() == 66121176
+    expect generic(mut x, |mut y| y += 1, |y| y) == 307
+    expect nobody_changes_it() == 102152
+}

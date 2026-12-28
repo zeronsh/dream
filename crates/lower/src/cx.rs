@@ -979,7 +979,13 @@ impl<'a> Cx<'a> {
         if c.mode == Mode::Mut && c.ty.as_adt().is_some_and(|x| x.0 == self.lang.ghost) {
             return t;
         }
-        if c.mode == Mode::Mut && c.is_replaced { slot(t) } else { self.held_type(c.mode, c.ty, t) }
+        if c.mode == Mode::Mut && c.is_replaced || c.mode == Mode::Read && self.is_changed_beside(d, id, c, args) { slot(t) } else { self.held_type(c.mode, c.ty, t) }
+    }
+    fn is_changed_beside(&self, d: DefId, id: u32, c: &Captured, args: Tys) -> bool {
+        c.may_be_lent && {
+            let others = self.shape(d, id).captures.iter().filter(|q| !q.ghost && !std::ptr::eq(*q, c));
+            others.map(|q| self.mono_in_closure(d, id, q.ty, args)).any(|t| dream_borrow::may_change_what_others_name(self.p, t))
+        }
     }
     pub fn held_type(&self, mode: Mode, declared: Ty, t: Ty) -> Ty {
         match mode {

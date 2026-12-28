@@ -65,6 +65,11 @@ pub fn is_linear(p: &Program, t: Ty) -> bool {
     props::Props::for_a_few().of(p, t) & (props::LINEAR | props::STORES_LINEAR) != 0
 }
 
+pub fn may_change_what_others_name(p: &Program, t: Ty) -> bool {
+    const HOLDS: u32 = props::EXCLUSIVE | props::ITERATOR | props::CONFINED | props::HOLDS_RUNS;
+    !t.always_copy() && props::Props::for_a_few().of(p, t) & HOLDS != 0
+}
+
 pub struct Borrow<'p> {
     id: u64,
     program: &'p Program,

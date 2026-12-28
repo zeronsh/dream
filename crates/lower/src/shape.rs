@@ -1,7 +1,7 @@
 use crate::cx::Cx;
 use crate::scan::Info;
 use dream_thir::reads::{Read, Reads, replay, separately};
-use dream_thir::{Bodies, Body, Closure, DefId, FnKind, Mode, Ty};
+use dream_thir::{Bodies, Body, Closure, DefId, FnKind, LocalKind, Mode, Ty};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Captured {
@@ -10,6 +10,7 @@ pub struct Captured {
     pub ty: Ty,
     pub declared: Ty,
     pub is_replaced: bool,
+    pub may_be_lent: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -36,7 +37,7 @@ fn shapes(b: &Body, info: &Info) -> Vec<Shape> {
     let of = |(id, c): (usize, &Closure)| Shape {
         kind: c.kind,
         is_emptied: info.emptied_closures.contains(id),
-        captures: c.captures.iter().map(|q| Captured { ghost: q.ghost, mode: q.mode, ty: q.ty, declared: b.locals[q.local].ty, is_replaced: info.replaced.contains(q.local.0 as usize) }).collect(),
+        captures: c.captures.iter().map(|q| Captured { ghost: q.ghost, mode: q.mode, ty: q.ty, declared: b.locals[q.local].ty, is_replaced: info.replaced.contains(q.local.0 as usize), may_be_lent: b.locals[q.local].mutable || matches!(b.locals[q.local].kind, LocalKind::MutBorrow | LocalKind::Param(Mode::Mut)) }).collect(),
         params: c.params.iter().map(|q| Taken { mode: q.mode, ty: b.locals[q.local].ty, is_steady: info.steady.contains(q.local.0 as usize) }).collect(),
         ret: c.ret,
         fails: c.fails.clone(),
