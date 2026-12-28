@@ -248,7 +248,7 @@ impl Programs<'_> {
             if next < jobs.len()
                 && let Some(place) = running.iter().position(Option::is_none)
             {
-                let child = par::fork();
+                let child = par::with_the_room_of_helpers(par::fork_or_say).unwrap_or(-1);
                 if child == 0 {
                     par::set_threads((par::threads() / at_once).max(1));
                     fallback::builds_a_part(self.args_for(&jobs[next]), &jobs[next].step);

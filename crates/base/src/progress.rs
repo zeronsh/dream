@@ -432,7 +432,7 @@ pub fn begin(look: Look) {
     SHOWN.store(look.has_a_line, Relaxed);
     terminal::notice_ends();
     WRITER_IS_UP.store(false, Relaxed);
-    match std::thread::Builder::new().name("progress".into()).stack_size(STACK).spawn(move || write_lines(wait)) {
+    match crate::stack::start(std::thread::Builder::new().name("progress".into()).stack_size(STACK), move || write_lines(wait)) {
         Ok(writer) => *WRITER.lock().unwrap_or_else(|e| e.into_inner()) = Some(writer),
         Err(_) => WRITER_IS_UP.store(true, Relaxed),
     }

@@ -536,7 +536,7 @@ fn run_all(o: &Options, Plan { steps: mut all, mut noted, .. }: Plan) -> Result<
             if step.is_checked_only {
                 command.env(BESIDE, "1");
             }
-            let status = command.status().map_err(|e| format!("cannot start {}: {e}", program.display()))?;
+            let status = dream_base::par::with_the_room_of_helpers(|| command.status()).map_err(|e| format!("cannot start {}: {e}", program.display()))?;
             if process::status_of(status) == PLAN_AGAIN as i32 {
                 (all, noted) = planned_again(o)?;
                 times += 1;
@@ -586,7 +586,7 @@ fn still_stands_alone(o: &Options, program: &Path, step: &Step, times: usize) ->
         command.arg(format!("--target={}", o.target.name()));
     }
     let nothing = std::process::Stdio::null;
-    command.stdin(nothing()).stdout(nothing()).stderr(nothing()).status().is_ok_and(|s| process::status_of(s) != PLAN_AGAIN as i32)
+    dream_base::par::with_the_room_of_helpers(|| command.stdin(nothing()).stdout(nothing()).stderr(nothing()).status()).is_ok_and(|s| process::status_of(s) != PLAN_AGAIN as i32)
 }
 
 fn around_first(o: &Options) -> Option<PathBuf> {

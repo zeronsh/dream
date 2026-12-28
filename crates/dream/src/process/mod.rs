@@ -60,7 +60,7 @@ pub fn command(program: &Path, args: &[OsString]) -> Command {
 pub fn when_written<T>(mut start: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     let begin = Instant::now();
     loop {
-        match start() {
+        match dream_base::par::with_the_room_of_helpers(&mut start) {
             Err(e) if is_being_written(&e) && begin.elapsed() < PATIENCE => std::thread::sleep(Duration::from_millis(1)),
             other => return other,
         }

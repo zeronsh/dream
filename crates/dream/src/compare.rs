@@ -396,7 +396,7 @@ fn read(o: &Options, folder: &Path) -> Result<Interface, String> {
 
 fn start(folder: &Path) -> Result<Child, String> {
     let program = std::env::current_exe().map_err(|e| format!("cannot find the compiler: {e}"))?;
-    std::process::Command::new(program).arg("compare").env(READS, folder).stdin(Stdio::null()).stdout(Stdio::piped()).spawn().map_err(|e| format!("cannot start another compiler: {e}"))
+    dream_base::par::with_the_room_of_helpers(|| std::process::Command::new(&program).arg("compare").env(READS, folder).stdin(Stdio::null()).stdout(Stdio::piped()).spawn()).map_err(|e| format!("cannot start another compiler: {e}"))
 }
 fn told(child: Child, folder: &Path) -> Result<Interface, String> {
     let out = child.wait_with_output().map_err(|e| format!("cannot read what the other compiler says: {e}"))?;
@@ -405,7 +405,7 @@ fn told(child: Child, folder: &Path) -> Result<Interface, String> {
 }
 
 fn git(folder: &Path, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new("git").arg("-C").arg(if folder.as_os_str().is_empty() { Path::new(".") } else { folder }).args(args).output().map_err(|e| format!("cannot run git: {e}"))?;
+    let out = dream_base::par::with_the_room_of_helpers(|| std::process::Command::new("git").arg("-C").arg(if folder.as_os_str().is_empty() { Path::new(".") } else { folder }).args(args).output()).map_err(|e| format!("cannot run git: {e}"))?;
     if !out.status.success() {
         return Err(format!("{} lies in no repository of git, so a version of it can only be given by its folder: {}", folder.display(), String::from_utf8_lossy(&out.stderr).trim()));
     }

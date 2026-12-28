@@ -117,6 +117,11 @@ unsafe extern "system" {
     fn GetCurrentThreadId() -> u32;
     fn GetCurrentProcessId() -> u32;
     fn Sleep(millis: u32);
+    fn ConvertThreadToFiber(given: *mut c_void) -> Handle;
+    fn ConvertFiberToThread() -> Bool;
+    fn CreateFiberEx(commit: usize, reserve: usize, flags: u32, run: unsafe extern "system" fn(*mut c_void), given: *mut c_void) -> Handle;
+    fn SwitchToFiber(fiber: Handle);
+    fn DeleteFiber(fiber: Handle);
 }
 #[link(name = "ntdll")]
 unsafe extern "system" {
@@ -635,5 +640,44 @@ pub fn shown(path: &Path) -> PathBuf {
     match path.to_str() {
         Some(text) => PathBuf::from(text.replace('\\', "/")),
         None => path.to_owned(),
+    }
+}
+
+thread_local!(static FIBER: std::cell::Cell<Handle> = const { std::cell::Cell::new(null_mut()) });
+
+struct OnAStack<'a> {
+    work: &'a mut dyn FnMut(),
+    back: Handle,
+}
+
+unsafe extern "system" fn run_on_a_stack(given: *mut c_void) {
+    unsafe {
+        let given = given.cast::<OnAStack>();
+        ((*given).work)();
+        SwitchToFiber((*given).back);
+    }
+}
+
+pub(crate) fn on_a_stack(size: usize, work: &mut dyn FnMut()) -> bool {
+    const COMMITTED: usize = 64 << 10;
+    const KEEPS_THE_FLOATS: u32 = 1;
+    unsafe {
+        let before = FIBER.get();
+        let back = if before.is_null() { ConvertThreadToFiber(null_mut()) } else { before };
+        if back.is_null() {
+            return false;
+        }
+        let mut given = OnAStack { work, back };
+        let fiber = CreateFiberEx(COMMITTED, size, KEEPS_THE_FLOATS, run_on_a_stack, (&raw mut given).cast());
+        if !fiber.is_null() {
+            FIBER.set(fiber);
+            SwitchToFiber(fiber);
+            FIBER.set(before);
+            DeleteFiber(fiber);
+        }
+        if before.is_null() {
+            ConvertFiberToThread();
+        }
+        !fiber.is_null()
     }
 }

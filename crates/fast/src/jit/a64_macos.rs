@@ -194,7 +194,7 @@ impl Drop for Watched {
 }
 static WATCHES: Mutex<Vec<Arc<Watch>>> = Mutex::new(vec![]);
 static ASLEEP: AtomicBool = AtomicBool::new(false);
-static WATCHER: OnceLock<Thread> = OnceLock::new();
+static WATCHER: OnceLock<Option<Thread>> = OnceLock::new();
 thread_local!(static WATCHED: Watched = Watched::new());
 thread_local!(static WATCH: Cell<Option<&'static Watch>> = const { Cell::new(None) });
 
@@ -252,12 +252,13 @@ impl Timer {
             WATCH.set(Some(watch));
             watch
         });
-        WATCHER.get_or_init(|| std::thread::Builder::new().name("time limits".into()).spawn(keep_watch).expect("a thread that watches the time").thread().clone());
+        let watcher = WATCHER.get_or_init(|| dream_base::stack::start(std::thread::Builder::new().name("time limits".into()), keep_watch).map_err(|_| eprintln!("note: no thread could be started that watches the time, so tests have no time limit")).ok().map(|t| t.thread().clone()));
+        let Some(watcher) = watcher else { return Timer(None) };
         watch.limit.store(limit.as_micros() as u64, SeqCst);
         let before = watch.running.load(SeqCst);
         watch.running.store((before + 1) | 1, SeqCst);
         if ASLEEP.swap(false, SeqCst) {
-            WATCHER.get().unwrap().unpark();
+            watcher.unpark();
         }
         Timer(Some((watch, before)))
     }

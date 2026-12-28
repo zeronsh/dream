@@ -24,12 +24,13 @@ pub fn start(site: Arc<Site>) -> Result<String, String> {
     }
     let listener = found.map_err(|e| format!("cannot serve on localhost: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    std::thread::spawn(move || {
+    let serve = move || {
         for stream in listener.incoming().flatten() {
             let site = site.clone();
-            std::thread::spawn(move || _ = answer(&site, stream, port));
+            dream_base::stack::beside_or_here(move || _ = answer(&site, stream, port));
         }
-    });
+    };
+    dream_base::stack::start(std::thread::Builder::new(), serve).map_err(|e| format!("cannot start a thread that serves on localhost: {e}"))?;
     Ok(format!("http://localhost:{port}/"))
 }
 

@@ -1,3 +1,4 @@
+use dream_base::par::with_the_room_of_helpers;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fmt;
@@ -8,6 +9,7 @@ use std::process::{Command, Stdio};
 const SCHEMES: &[&str] = &["https://", "ssh://", "file://"];
 const LARGEST_DESCRIPTION: usize = 1 << 20;
 const MOST_FILES: usize = 20_000;
+const ASKED_AT_ONCE: usize = 60;
 const MOST_BYTES: usize = 256 << 20;
 const FROM_OUTSIDE: &[&str] = &["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES", "GIT_EXTERNAL_DIFF", "GIT_PREFIX", "GIT_TEMPLATE_DIR"];
 
@@ -121,7 +123,7 @@ fn told(e: std::io::Error) -> String {
 }
 
 fn run(c: &mut Command) -> Result<Vec<u8>, String> {
-    let out = c.output().map_err(told)?;
+    let out = with_the_room_of_helpers(|| c.output()).map_err(told)?;
     if out.status.success() {
         return Ok(out.stdout);
     }
@@ -237,14 +239,16 @@ impl Repository {
     }
 
     fn contents(&self, wanted: Vec<(String, String, usize)>) -> Result<BTreeMap<String, Vec<u8>>, String> {
-        let mut child = self.git(["cat-file", "--batch"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(told)?;
+        let mut child = with_the_room_of_helpers(|| self.git(["cat-file", "--batch"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()).map_err(told)?;
         let mut input = child.stdin.take().unwrap();
         let mut output = std::io::BufReader::new(child.stdout.take().unwrap());
-        let ids: String = wanted.iter().map(|w| format!("{}\n", w.1)).collect();
-        let writer = std::thread::spawn(move || _ = input.write_all(ids.as_bytes()));
         let mut files = BTreeMap::new();
-        let read = || -> std::io::Result<()> {
-            for (path, id, size) in wanted {
+        let mut read = || -> std::io::Result<()> {
+            for (i, (path, id, size)) in wanted.iter().enumerate() {
+                if i % ASKED_AT_ONCE == 0 {
+                    let ids: String = wanted[i..].iter().take(ASKED_AT_ONCE).map(|w| format!("{}\n", w.1)).collect();
+                    input.write_all(ids.as_bytes())?;
+                }
                 let mut head = vec![];
                 let mut byte = [0];
                 while head.len() < 200 {
@@ -257,15 +261,15 @@ impl Repository {
                 if head != format!("{id} blob {size}").as_bytes() {
                     return Err(std::io::Error::other("an unknown answer"));
                 }
-                let mut data = vec![0; size + 1];
+                let mut data = vec![0; *size + 1];
                 output.read_exact(&mut data)?;
                 data.pop();
-                files.insert(path, data);
+                files.insert(path.clone(), data);
             }
             Ok(())
         };
         let done = read();
-        let _ = writer.join();
+        drop(input);
         drop(output);
         let _ = child.wait();
         done.map_err(|e| format!("git did not give the files of {}: {e}", self.address))?;

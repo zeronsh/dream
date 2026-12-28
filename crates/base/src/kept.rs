@@ -257,7 +257,7 @@ pub fn write_state(file: &File, belongs: &Belongs, roots: Hash128, root: usize, 
         };
         let writers = (crate::par::threads() / 2).clamp(1, MOST_WRITERS);
         let parts = std::thread::scope(|s| {
-            let others: Vec<_> = (1..writers).map(|_| s.spawn(write)).collect();
+            let others: Vec<_> = (1..writers).map_while(|_| crate::stack::start_in(s, std::thread::Builder::new(), write).ok()).collect();
             let mine = write();
             others.into_iter().map(|o| o.join().unwrap_or_else(|_| Err(Error::other("a writer failed")))).chain([mine]).collect::<Result<Vec<_>>>()
         })?;

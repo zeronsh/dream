@@ -9,6 +9,8 @@ pub mod worker;
 
 use dream_base::Text;
 use dream_base::alloc::on_a_heap_that_stays;
+use dream_base::par::with_the_room_of_helpers;
+use dream_base::stack::{beside_or_here, start};
 use crate::analysis::{is_program, program_around};
 use crate::space;
 use crate::cli::WORKER;
@@ -100,7 +102,7 @@ impl Drop for Job {
     fn drop(&mut self) {
         let Some(mut child) = self.child.take() else { return };
         if self.lasts {
-            std::thread::spawn(move || on_a_heap_that_stays(|| child.wait()));
+            let _ = start(std::thread::Builder::new(), move || _ = on_a_heap_that_stays(|| child.wait()));
             return;
         }
         let _ = child.kill();
@@ -159,7 +161,7 @@ pub fn run() -> Result<ExitCode, String> {
     let (events, inbox) = channel();
     let compiler = std::env::current_exe().map_err(|e| format!("cannot find the compiler itself: {e}"))?;
     let from_editor = events.clone();
-    std::thread::spawn(move || listen(io::stdin().lock(), from_editor));
+    start(std::thread::Builder::new(), move || listen(io::stdin().lock(), from_editor)).map_err(|e| format!("cannot start the thread that listens to the editor: {e}"))?;
     let mut server = Server {
         out: io::stdout().lock(),
         events,
@@ -575,7 +577,7 @@ impl<W: Write> Server<W> {
         command.args(given).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         self.count += 1;
         let job = self.count;
-        let mut child = match command.spawn() {
+        let mut child = match with_the_room_of_helpers(|| command.spawn()) {
             Ok(child) => child,
             Err(e) => return self.log(&format!("cannot start {}: {e}", self.compiler.display())),
         };
@@ -591,7 +593,7 @@ impl<W: Write> Server<W> {
             let _ = problems.read_to_end(&mut text);
             let _ = events.send(Event::Ended(job, String::from_utf8_lossy(&text).trim().to_owned()));
         };
-        std::thread::spawn(move || on_a_heap_that_stays(talk));
+        beside_or_here(move || on_a_heap_that_stays(talk));
         if let Task::Analyze { program, .. } = &task
             && let Some(p) = self.programs.get_mut(program)
         {

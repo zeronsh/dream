@@ -423,6 +423,8 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
     let start = symbols(program)?.into_iter().find(|s| s.0 == START)?.1;
     START_CODE.store(start, Relaxed);
     let port = listen()?;
+    let (tell, told) = std::sync::mpsc::channel();
+    dream_base::stack::start(std::thread::Builder::new(), move || told.recv().into_iter().for_each(|main| wait_for_the_end(main, port))).ok()?;
     for s in FORWARDED {
         set_handler(s, forward as *const () as usize, SA_SIGINFO);
     }
@@ -432,7 +434,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
     };
     PROGRAM.store(main, Relaxed);
     let _ = PATH.set(path_of(main));
-    std::thread::spawn(move || wait_for_the_end(main, port));
+    let _ = tell.send(main);
     let mut is_started = false;
     let mut leaving: HashMap<i32, (u64, [u8; BREAK.len()])> = HashMap::new();
     let mut threads: Vec<i32> = vec![];

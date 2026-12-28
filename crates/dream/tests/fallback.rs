@@ -195,3 +195,52 @@ fn functions_on_the_plain_way_and_optimized_ones_call_each_other() {
     }).into_iter().flatten().collect();
     assert!(some.len() > 20 && failed.is_empty(), "{} of {}\n{}", failed.len(), some.len(), failed.join("\n"));
 }
+
+#[cfg(target_os = "linux")]
+fn starts_nothing(c: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    unsafe extern "C" {
+        fn setrlimit(resource: i32, limits: *const [u64; 2]) -> i32;
+    }
+    const PROCESSES: i32 = 6;
+    unsafe { c.pre_exec(|| if setrlimit(PROCESSES, &[1, 1]) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }) };
+}
+
+#[test]
+fn a_compiler_goes_on_with_the_threads_that_start() {
+    const MACROS: &str = "@derive(Debug, Eq, Clone)\nstruct Point { x: i32, y: i32 }\nconst SIDES: usize = 3 * 4\nmacro deep(input: Tokens) -> Code { quote { $(down(20000)) } }\ncomptime fn down(n: i32) -> i32 { if n == 0 { 7 } else { down(n - 1) } }\nfn main() needs Out {\n    let p = Point { x: 1, y: deep! {} }\n    Out.println(\"{p:?} {SIDES}\")\n}\ntest \"equal\" { assert Point { x: 1, y: 2 } == Point { x: 1, y: 2 } }\ntest \"sides\" { assert [0; SIDES].len == 12 }\n";
+    let orders: &[&[&str]] = &[
+        &["build", "a.dream", "-O", "--no-cache", "-o", "made"],
+        &["build", "a.dream", "--debug", "-o", "made"],
+        &["run", "--no-cache", "a.dream"],
+        &["run", "--interp", "--no-cache", "a.dream"],
+        &["test", "a.dream", "--debug", "--no-cache"],
+        &["test", "a.dream", "--interp", "--no-cache"],
+        &["check", "a.dream", "--release", "--no-cache"],
+        &["fmt", "a.dream"],
+    ];
+    let said = |o: &Output| (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), err(o));
+    par_map_large(orders.len(), |i| {
+        let order = orders[i];
+        let ran = |limit: &dyn Fn(&mut Command)| {
+            let place = Place::new(&format!("threads{i}"));
+            place.write("a.dream", MACROS);
+            let mut c = place.command(order, None);
+            limit(&mut c);
+            (said(&c.output().unwrap()), std::fs::read(place.0.join("made")).ok())
+        };
+        let expected = ran(&|_| {});
+        assert_eq!(expected.0.0, Some(0), "{order:?}: {}", expected.0.2);
+        for starts in [0, 1, 2, 3, 5] {
+            let got = ran(&|c| _ = c.env("DREAM_THREADS_THAT_START", starts.to_string()));
+            assert_eq!(got.0, expected.0, "{order:?} with {starts} threads");
+            assert!(got.1 == expected.1, "{order:?} with {starts} threads makes another program");
+        }
+        #[cfg(target_os = "linux")]
+        if order[0] != "test" && order[0] != "run" || order[1] == "--interp" || order[2] == "--interp" {
+            let got = ran(&starts_nothing);
+            assert_eq!(got.0, expected.0, "{order:?} with one process");
+            assert!(got.1 == expected.1, "{order:?} with one process makes another program");
+        }
+    });
+}

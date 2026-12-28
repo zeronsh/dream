@@ -110,18 +110,15 @@ pub fn with_functions<T: Send>(asts: &[Sheet], sm: &SourceMap, known: &Known, jo
     let world = &World::new(asts, sm, &known.0);
     let next = AtomicUsize::new(0);
     let done: Vec<Mutex<Option<T>>> = (0..jobs).map(|_| Mutex::default()).collect();
-    std::thread::scope(|s| {
-        let worker = || {
+    dream_base::stack::on_threads("format", STACK_SIZE, dream_base::par::threads().min(jobs), || {
+        on_a_heap_used_again(|| {
             while let i = next.fetch_add(1, Ordering::Relaxed)
                 && i < jobs
             {
                 let functions = Functions { world, steps: Cell::new(0), nested: Cell::new(0), given_up: RefCell::default() };
                 *done[i].lock().unwrap() = Some(run(&functions, i));
             }
-        };
-        let start = |_| std::thread::Builder::new().name("format".into()).stack_size(STACK_SIZE).spawn_scoped(s, move || on_a_heap_used_again(worker)).expect("a thread for the functions that lay out");
-        let started: Vec<_> = (0..dream_base::par::threads().min(jobs)).map(start).collect();
-        started.into_iter().for_each(|t| t.join().unwrap_or_else(|why| std::panic::resume_unwind(why)));
+        })
     });
     done.into_iter().map(|d| d.into_inner().unwrap().unwrap()).collect()
 }

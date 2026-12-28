@@ -310,27 +310,22 @@ impl Round {
         let end = AtomicUsize::new(world.sm.end_of_made() as usize + done);
         let is_too_much = |end: usize| end - MADE as usize > MAX_TOKENS;
         let wants_a_text = AtomicBool::new(false);
-        std::thread::scope(|s| {
-            let start = |_| {
-                let worker = || {
-                    let mut ev = Evaluator::new(world);
-                    while !is_too_much(end.load(Ordering::Relaxed))
-                        && let Some(&(f, b)) = jobs.get(next.fetch_add(1, Ordering::Relaxed))
-                    {
-                        let file = &files[f];
-                        let batch = apply::evaluate(&mut ev, &file.state, b * BATCH..((b + 1) * BATCH).min(file.state.sites.len()), o, starts[f], runaway);
-                        end.fetch_add(batch.size(), Ordering::Relaxed);
-                        if ev.wants_a_text {
-                            wants_a_text.store(true, Ordering::Relaxed);
-                        } else {
-                            *file.batches[b].lock().unwrap() = Some(batch);
-                        }
+        dream_base::stack::on_threads("expand", eval::STACK_SIZE, threads, || {
+            on_a_heap_used_again(|| {
+                let mut ev = Evaluator::new(world);
+                while !is_too_much(end.load(Ordering::Relaxed))
+                    && let Some(&(f, b)) = jobs.get(next.fetch_add(1, Ordering::Relaxed))
+                {
+                    let file = &files[f];
+                    let batch = apply::evaluate(&mut ev, &file.state, b * BATCH..((b + 1) * BATCH).min(file.state.sites.len()), o, starts[f], runaway);
+                    end.fetch_add(batch.size(), Ordering::Relaxed);
+                    if ev.wants_a_text {
+                        wants_a_text.store(true, Ordering::Relaxed);
+                    } else {
+                        *file.batches[b].lock().unwrap() = Some(batch);
                     }
-                };
-                std::thread::Builder::new().name("expand".into()).stack_size(eval::STACK_SIZE).spawn_scoped(s, move || on_a_heap_used_again(worker)).expect("a thread for macro expansion")
-            };
-            let started: Vec<_> = (0..threads).map(start).collect();
-            started.into_iter().for_each(|t| t.join().unwrap_or_else(|why| std::panic::resume_unwind(why)));
+                }
+            })
         });
         if wants_a_text.into_inner() && self.runaway.is_noted() {
             self.runaway = apply::Runaway::default();

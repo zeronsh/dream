@@ -10,6 +10,7 @@ use dream_base::{BitSet, FxHashMap, FxHashSet};
 use dream_ir::*;
 use graph::*;
 use mem::{Objects, Strays};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use term::*;
 
 const FAR: u32 = 1 << 16;
@@ -164,27 +165,25 @@ fn prove_with(m: &Module, before: &Function, after: &Function, map: Vec<u32>) ->
     if size(before).max(size(after)) > 6000 {
         return Err("the function is too large".into());
     }
-    std::thread::scope(|s| {
-        let run = move || {
-            let mut strays = Strays::default();
-            loop {
-                let mut p = Prover::new(m, before, after, (headers(before), headers(after)), map.clone());
-                if [&p.a, &p.b].into_iter().any(|s| redefines(s.f, &s.cuts, &s.live)) {
-                    return Err("a value is defined again between two loop heads".into());
-                }
-                p.e.t.objects.strays = strays.clone();
-                let done = p.run();
-                if p.e.t.objects.strays == strays {
-                    return done;
-                }
-                strays = std::mem::take(&mut p.e.t.objects.strays);
+    let run = move || {
+        let mut strays = Strays::default();
+        loop {
+            let mut p = Prover::new(m, before, after, (headers(before), headers(after)), map.clone());
+            if [&p.a, &p.b].into_iter().any(|s| redefines(s.f, &s.cuts, &s.live)) {
+                return Err("a value is defined again between two loop heads".into());
             }
-        };
-        let work = std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, || dream_base::alloc::on_a_heap_that_stays(run));
-        work.map_err(|e| e.to_string())?.join().unwrap_or_else(|e| {
-            let text = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()));
-            Err(format!("the prover panicked: {}", text.unwrap_or_default()))
-        })
+            p.e.t.objects.strays = strays.clone();
+            let done = p.run();
+            if p.e.t.objects.strays == strays {
+                return done;
+            }
+            strays = std::mem::take(&mut p.e.t.objects.strays);
+        }
+    };
+    let done = dream_base::stack::on_a_thread("prover", 256 << 20, || catch_unwind(AssertUnwindSafe(|| dream_base::alloc::on_a_heap_that_stays(run))));
+    done.unwrap_or_else(|e| {
+        let text = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()));
+        Err(format!("the prover panicked: {}", text.unwrap_or_default()))
     })
 }
 

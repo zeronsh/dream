@@ -30,6 +30,7 @@ unsafe extern "C" {
     fn setpriority(which: i32, who: u32, priority: i32) -> i32;
     fn mmap(at: *mut u8, len: usize, protection: i32, flags: i32, file: i32, offset: i64) -> *mut u8;
     fn munmap(at: *mut u8, len: usize) -> i32;
+    fn mprotect(at: *mut u8, len: usize, protection: i32) -> i32;
     fn execve(program: *const c_char, args: *const *const c_char, environment: *const *const c_char) -> i32;
     fn _exit(status: i32) -> !;
 }
@@ -99,6 +100,42 @@ pub(crate) fn map_shared(file: &File, len: usize, at_once: bool) -> Result<*cons
 }
 pub(crate) unsafe fn unmap_shared(start: *const u8, len: usize) {
     unsafe { munmap(start.cast_mut(), len) };
+}
+
+pub(crate) fn on_a_stack(size: usize, work: &mut dyn FnMut()) -> bool {
+    const GUARD: usize = 64 << 10;
+    extern "C" fn run(work: *mut &mut dyn FnMut()) {
+        unsafe { (*work)() }
+    }
+    let mut work = work;
+    unsafe {
+        let start = mmap(null_mut(), size + GUARD, READ_WRITE, PRIVATE | ANONYMOUS | NORESERVE, -1, 0);
+        if start as isize == -1 {
+            return false;
+        }
+        let is_guarded = mprotect(start, GUARD, 0) == 0;
+        if is_guarded {
+            call_on(&mut work, run, start.add(size + GUARD));
+        }
+        munmap(start, size + GUARD);
+        is_guarded
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[unsafe(naked)]
+unsafe extern "C" fn call_on(work: *mut &mut dyn FnMut(), run: extern "C" fn(*mut &mut dyn FnMut()), top: *mut u8) {
+    std::arch::naked_asm!("push rbp", "mov rbp, rsp", "mov rsp, rdx", "call rsi", "mov rsp, rbp", "pop rbp", "ret")
+}
+#[cfg(target_arch = "aarch64")]
+#[unsafe(naked)]
+unsafe extern "C" fn call_on(work: *mut &mut dyn FnMut(), run: extern "C" fn(*mut &mut dyn FnMut()), top: *mut u8) {
+    std::arch::naked_asm!("stp x29, x30, [sp, #-16]!", "mov x29, sp", "mov sp, x2", "blr x1", "mov sp, x29", "ldp x29, x30, [sp], #16", "ret")
+}
+#[cfg(target_arch = "riscv64")]
+#[unsafe(naked)]
+unsafe extern "C" fn call_on(work: *mut &mut dyn FnMut(), run: extern "C" fn(*mut &mut dyn FnMut()), top: *mut u8) {
+    std::arch::naked_asm!("addi sp, sp, -16", "sd ra, 8(sp)", "sd s0, 0(sp)", "mv s0, sp", "mv sp, a2", "jalr a1", "mv sp, s0", "ld ra, 8(sp)", "ld s0, 0(sp)", "addi sp, sp, 16", "ret")
 }
 
 impl From<&Metadata> for Facts {

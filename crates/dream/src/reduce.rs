@@ -70,7 +70,7 @@ fn run_in(place: &Path, command: &[OsString], patience: Duration) -> Result<Ran,
     let out = File::create(&said).map_err(failed)?;
     let mut c = Command::new(&command[0]);
     c.args(&command[1..]).current_dir(place).stdin(std::process::Stdio::null()).stdout(out.try_clone().map_err(failed)?).stderr(out);
-    let mut child = on_its_own(&mut c).spawn().map_err(failed)?;
+    let mut child = dream_base::par::with_the_room_of_helpers(|| on_its_own(&mut c).spawn()).map_err(failed)?;
     let began = Instant::now();
     let mut looks = 0u32;
     let status = loop {

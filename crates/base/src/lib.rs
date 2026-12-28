@@ -30,6 +30,7 @@ pub mod par;
 pub mod progress;
 pub mod sha256;
 pub mod squeezed;
+pub mod stack;
 pub mod seldom;
 pub mod slots;
 pub mod source;

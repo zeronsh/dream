@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub const STACK_SIZE: usize = 128 << 20;
 const WORTH_SHARING: usize = 100_000;
@@ -35,6 +35,7 @@ struct Pool {
     idle: usize,
     spawned: usize,
     started: usize,
+    leaving: usize,
 }
 impl Pool {
     fn crew(&mut self, id: usize) -> Option<&mut Crew> {
@@ -45,7 +46,7 @@ impl Pool {
     }
 }
 
-static POOL: Mutex<Pool> = Mutex::new(Pool { crews: vec![], founded: 0, idle: 0, spawned: 0, started: 0 });
+static POOL: Mutex<Pool> = Mutex::new(Pool { crews: vec![], founded: 0, idle: 0, spawned: 0, started: 0, leaving: 0 });
 static WAKE: Condvar = Condvar::new();
 static DONE: Condvar = Condvar::new();
 static STARTED: Condvar = Condvar::new();
@@ -92,6 +93,11 @@ pub fn fork() -> i32 {
     child
 }
 
+pub fn fork_or_say() -> std::io::Result<i32> {
+    let child = fork();
+    if child < 0 { Err(std::io::Error::last_os_error()) } else { Ok(child) }
+}
+
 pub fn on_large_stack<T: Send>(run: impl FnOnce() -> T + Send) -> T {
     let inherited = inherited();
     let run = move || {
@@ -99,10 +105,7 @@ pub fn on_large_stack<T: Send>(run: impl FnOnce() -> T + Send) -> T {
         crate::alloc::stays_until_the_end();
         run()
     };
-    std::thread::scope(|s| {
-        let work = std::thread::Builder::new().name("main".into()).stack_size(STACK_SIZE).spawn_scoped(s, run).expect("a thread for the work");
-        work.join().unwrap_or_else(|panic| resume_unwind(panic))
-    })
+    crate::stack::on_a_thread("main", STACK_SIZE, run)
 }
 
 fn rouse_one() {
@@ -119,11 +122,35 @@ fn rouse_one() {
         if !STAFFED.swap(true, Ordering::Relaxed) {
             crate::system::share_one_heap();
         }
-        if std::thread::Builder::new().stack_size(STACK_SIZE).spawn(help).is_err() {
+        if crate::stack::start(std::thread::Builder::new().stack_size(STACK_SIZE), help).is_err() {
             POOL.lock().unwrap().spawned -= 1;
             STARTED.notify_all();
         }
     }
+}
+
+pub fn with_the_room_of_helpers<T>(mut start: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    const PATIENCE: Duration = Duration::from_millis(500);
+    let mut asked: Option<Instant> = None;
+    loop {
+        match start() {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && asked.is_none_or(|at| at.elapsed() < PATIENCE) => {
+                if asked.is_none() && !let_helpers_leave() {
+                    return Err(e);
+                }
+                asked.get_or_insert_with(Instant::now);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            other => return other,
+        }
+    }
+}
+
+fn let_helpers_leave() -> bool {
+    let mut p = POOL.lock().unwrap();
+    p.leaving = p.spawned;
+    WAKE.notify_all();
+    p.leaving > 0
 }
 
 fn help() {
@@ -134,6 +161,12 @@ fn help() {
     STARTED.notify_all();
     loop {
         let Some(crew) = p.short_of_helpers() else {
+            if p.leaving > 0 {
+                p.leaving -= 1;
+                p.spawned -= 1;
+                p.started -= 1;
+                return;
+            }
             p.idle += 1;
             p = WAKE.wait(p).unwrap();
             p.idle -= 1;
@@ -995,6 +1028,37 @@ mod tests {
         };
         let without_the_threads_of_other_tests = in_a_fork(0, &|| (0..1500).any(|round| in_a_fork(10, &|| starts_helpers(round)) != 0) as i32);
         assert_eq!(without_the_threads_of_other_tests, 0, "a forked process hung or failed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn helpers_leave_when_a_process_finds_no_room() {
+        unsafe extern "C" {
+            fn alarm(seconds: u32) -> u32;
+            fn _exit(status: i32) -> !;
+            fn waitpid(process: i32, status: *mut i32, options: i32) -> i32;
+        }
+        let child = fork();
+        if child == 0 {
+            unsafe { alarm(20) };
+            let mut p = POOL.lock().unwrap();
+            (p.crews, p.idle, p.spawned, p.started, p.leaving) = (vec![], 0, 0, 0, 0);
+            drop(p);
+            super::set_threads(4);
+            let refused = || Err::<(), _>(std::io::Error::from(std::io::ErrorKind::WouldBlock));
+            let has_nobody = super::with_the_room_of_helpers(refused).is_err();
+            let is_right = (0..50).all(|_| {
+                while POOL.lock().unwrap().spawned == 0 {
+                    par_map_large(16, |_| (0..20_000).for_each(|_| std::hint::spin_loop()));
+                }
+                let left = super::with_the_room_of_helpers(|| if POOL.lock().unwrap().spawned > 0 { Err(std::io::ErrorKind::WouldBlock.into()) } else { Ok(()) });
+                left.is_ok() && par_map_large(16, |i| i) == (0..16).collect::<Vec<_>>()
+            });
+            unsafe { _exit(!(has_nobody && is_right) as i32) };
+        }
+        let mut status = -1;
+        unsafe { waitpid(child, &mut status, 0) };
+        assert_eq!(status, 0, "helpers stayed, or work got lost");
     }
 
     #[test]

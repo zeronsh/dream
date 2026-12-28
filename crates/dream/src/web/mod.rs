@@ -78,7 +78,7 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
     let address = server::start(site.clone())?;
     let mut seen = watch::Files::of(&site.sources);
     loop {
-        let is_built = builder(o, &module).status().map_err(|e| format!("cannot start the compiler again: {e}"))?.success();
+        let is_built = dream_base::par::with_the_room_of_helpers(|| builder(o, &module).status()).map_err(|e| format!("cannot start the compiler again: {e}"))?.success();
         let mut state = site.state.lock().unwrap();
         *state = State { version: state.version + 1, is_broken: !is_built };
         let is_first = state.version == 1;
