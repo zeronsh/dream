@@ -5,7 +5,7 @@ use crate::infer::{Infer, Kind};
 use crate::types::*;
 use crate::uses::{Reader, read_by};
 use dream_ast as ast;
-use dream_ast::{Ast, ExprKind, Ident, ItemId, ItemKind, TokenKind, TyKind as A};
+use dream_ast::{Ast, ExprKind, Ident, ItemId, ItemKind, TokenKind, TokenRange, TyKind as A};
 use dream_base::par::par_map;
 use dream_base::{Seldom, Diag, FxHashMap, FxHashSet, List, SourceMap, Span, Symbol, sym};
 use dream_thir::*;
@@ -78,7 +78,7 @@ impl Part {
 type Position = (u32, bool, u32, DefId);
 
 #[derive(Default)]
-struct Starts(RefCell<FxHashMap<u32, Vec<u32>>>);
+struct Starts(RefCell<FxHashMap<u32, Vec<TokenRange>>>);
 impl Starts {
     fn of(&self, ast: u32, a: &Ast, item: ItemId, sm: &SourceMap) -> u32 {
         let tokens = a.items[item].tokens;
@@ -90,12 +90,13 @@ impl Starts {
         let mut starts = self.0.borrow_mut();
         let starts = starts.entry(ast).or_insert_with(|| {
             let written = a.items.iter().filter(|i| !i.tokens.is_empty() && i.tokens.end as usize <= a.written);
-            let mut starts: Vec<u32> = written.map(|i| i.tokens.start).collect();
-            starts.sort_unstable();
+            let mut starts: Vec<TokenRange> = written.map(|i| i.tokens).collect();
+            starts.sort_unstable_by_key(|t| t.start);
             starts
         });
         let until = a.written_tokens().partition_point(|t| t.lo <= at);
-        starts[..starts.partition_point(|s| (*s as usize) < until)].last().map_or(at, |s| a.tokens[*s as usize].lo)
+        let before = starts[..starts.partition_point(|t| (t.start as usize) < until)].last();
+        before.filter(|t| until <= t.end as usize).map_or(at, |t| a.tokens[t.start as usize].lo)
     }
 }
 

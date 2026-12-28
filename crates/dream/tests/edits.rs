@@ -1091,6 +1091,30 @@ fn callbacks_that_come_and_go_are_told_apart_as_in_a_clean_build() {
 }
 
 #[test]
+fn what_a_macro_makes_twice_is_told_at_the_second_place_wherever_its_item_was() {
+    let kept = "macro kept(args: Tokens, item: Item) -> Item {\n    let table = Code.ident(\"Of{item.name}\")\n    item.beside(quote {\n        struct $table {}\n        impl Named for $table { fn name(self) -> u32 { 1 } }\n    })\n}";
+    let first = "@kept\nfn first(n: u32) -> u32 { n }";
+    let (other, main) = ("struct Other { a: u32 }", "fn main() needs Out { Out.println(\"{first(1)} {Offirst {}.name()}\") }");
+    let text = |items: &[&str]| format!("use std.macros.{{Code, Item, Tokens}}\n\ntrait Named {{ fn name(self) -> u32 }}\n\n{}\n", items.join("\n\n"));
+    let orders = [vec![kept, first, main], vec![main, first, first, kept], vec![first, kept, first, main], vec![main, first, other, first, kept], vec![first, main, kept, first], vec![other, first, first, main, kept]];
+    let dir = fresh("edits-made-twice");
+    let save = |items: &[&str]| save(&dir, &vec![("main.dream".into(), text(items))]);
+    for before in [vec![kept, first, main], vec![main, kept, first], vec![kept, main, other, first]] {
+        for (i, after) in orders.iter().enumerate() {
+            save(&before);
+            wait_for_new_states(&dir);
+            build_with(always_with_a_new_state(&dir), &dir, MODES[0], "--cache=store", "program");
+            wait_for_new_states(&dir);
+            save(after);
+            let (clean, reused) = (build(&dir, MODES[0], "--no-cache", "clean"), build(&dir, MODES[0], "--cache=store", "program"));
+            assert!(reused == clean, "order {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            assert_eq!(clean.diagnostics.contains("E0232"), i > 0, "{}", clean.describe());
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_function_that_gave_closures_away_is_replaced() {
     let dir = fresh("edits-given-away");
     let text = "struct Pair {\n    left: String\n    n: u32\n}\n\nfn long(p: Pair) -> bool { p.left.len + p.n as usize > 2 }\n\nfn main()\n    needs Alloc, Out\n{\n    let limit = \"a\".to_string()\n    var tests: Vec<move fn(Pair) -> bool> = [move |p| long(p)]\n    tests.push(move |p| p.left == limit)\n    for t in tests { Out.println(\"{t(Pair { left: \"abc\".to_string(), n: 1 })}\") }\n}\n";
