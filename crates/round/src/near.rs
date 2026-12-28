@@ -50,6 +50,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.programs", tests: &["what_std_asks_of_linux_has_a_side_for_macos", "nothing_of_std_lends_a_text_to_a_thread", "every_word_of_the_block_of_a_thread_has_one_use", "what_std_rests_on_is_recorded"], of: Below(&["std/"]), work: 17.0 },
     Check { program: "dream.generated", tests: &["a_closure_is_the_same_whichever_way_it_reaches_its_name"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 52.0 },
     Check { program: "round.hosts", tests: &["the_compiler_builds_for_every_host"], of: Below(&["crates/", "Cargo."]), work: 100.0 },
+    Check { program: "round.hosts", tests: &["the_start_up_code_of_other_processors_is_what_its_source_says"], of: Below(&["crates/link/"]), work: 60.0 },
     Check { program: "dream.progress", tests: &["several_programs_are_counted"], of: Compiler, work: 10.0 },
     Check { program: "dream.programs", tests: &["no_test_ends_programs_that_it_did_not_start"], of: Below(&["crates/"]), work: 1.0 },
     Check { program: "dream.programs", tests: &["every_proof_holds_before_an_independent_checker"], of: Programs(&["tests/run/", "tests/programs/", "tests/guide/", "tests/std/", "tests/heaps/", "tests/packages/"]), work: 0.0 },

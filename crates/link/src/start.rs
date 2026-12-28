@@ -71,7 +71,7 @@ const ZMM_SAVED: u8 = 7;
 const END: u8 = 255;
 
 pub const SYSTEM_ON_ARM: u64 = 832;
-pub const LEAVE_ON_ARM: u64 = 1388;
+pub const LEAVE_ON_ARM: u64 = 1396;
 pub const CALL_WRITE_ON_ARM: u64 = 5;
 
 pub const ATTACH_IN_HOSTED: u64 = 0x2ea;
