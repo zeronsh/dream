@@ -277,29 +277,32 @@ fn a_store_that_was_damaged_is_never_believed() {
 #[test]
 #[cfg(target_os = "linux")]
 fn a_full_disk_stops_no_build() {
-    const SCRIPT: &str = "mount -t tmpfs -o size=$SIZE none cache || exit 99
-        for i in 0 1 2; do (cd tree$i && $DREAM build --release main.dream -o program) || exit 1; done";
+    const FAILED: i32 = 98;
+    const ON_A_SMALL_DISK: &str = "mount -t tmpfs -o size=${SIZE}k none cache || exit 99";
+    const WITH_SMALL_FILES: &str = "trap '' XFSZ; ulimit -f $((SIZE * 2)) || exit 99";
+    const BUILDS: &str = "for i in 0 1 2; do (cd tree$i && $DREAM build --release main.dream -o program) || exit $FAILED; done";
     let t = Trees::new("full-disk");
-    std::fs::create_dir_all(t.root.join("cache")).unwrap();
     for i in 0..3 {
         t.write(&format!("tree{i}"), &pieces(i, 9));
     }
-    let run = |size: &str| Command::new("unshare").args(["-rm", "sh", "-c", SCRIPT]).current_dir(&t.root).env("SIZE", size).env("DREAM", env!("CARGO_BIN_EXE_dream")).env("XDG_CACHE_HOME", t.root.join("cache")).output();
-    for size in ["4k", "8k", "16k", "64k", "256k"] {
-        match run(size) {
-            Ok(o) if o.status.success() => {}
-            Ok(o) if o.status.code() == Some(1) => panic!("{size}: {}", String::from_utf8_lossy(&o.stderr)),
-            _ => {
-                println!("SKIPPED: this machine lets nobody mount a small disk with `unshare`");
-                return;
-            }
-        }
-        for i in 0..3 {
-            let tree = format!("tree{i}");
+    let run = |way: &str, size: u32| {
+        let _ = std::fs::remove_dir_all(t.root.join("cache"));
+        std::fs::create_dir_all(t.root.join("cache")).unwrap();
+        let script = format!("{way}\n{BUILDS}");
+        let words: &[&str] = if way == ON_A_SMALL_DISK { &["unshare", "-rm", "sh", "-c", &script] } else { &["sh", "-c", &script] };
+        let run = Command::new(words[0]).args(&words[1..]).current_dir(&t.root).env("SIZE", size.to_string()).env("FAILED", FAILED.to_string()).env("DREAM", env!("CARGO_BIN_EXE_dream")).env("XDG_CACHE_HOME", t.root.join("cache")).output();
+        let is_built = run.as_ref().is_ok_and(|o| o.status.success());
+        assert!(run.as_ref().ok().and_then(|o| o.status.code()) != Some(FAILED), "{size}: {}", String::from_utf8_lossy(&run.unwrap().stderr));
+        for tree in (0..3).map(|i| format!("tree{i}")).filter(|_| is_built) {
             let made = std::fs::read(t.root.join(&tree).join("program")).unwrap();
             assert!(made == t.built(&tree, &["--release", "--no-cache"]).0, "{size} {tree}");
         }
+        is_built
+    };
+    if ![4, 8, 16, 64, 256].into_iter().all(|size| run(ON_A_SMALL_DISK, size)) {
+        println!("SKIPPED: this machine lets nobody mount a small disk with `unshare`");
     }
+    assert!([256, 1024].into_iter().all(|size| run(WITH_SMALL_FILES, size)));
     let _ = std::fs::remove_dir_all(&t.root);
 }
 
