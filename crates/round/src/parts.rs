@@ -211,8 +211,8 @@ mod tests {
     fn a_test_waits_for_the_binaries_that_it_starts_though_cargo_tells_it_first() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
         let line = |krate: &str, kind: &str, name: &str, is_test: bool| {
-            let folder = root.join("crates").join(krate);
-            format!(r#"{{"reason":"compiler-artifact","manifest_path":"{0}/Cargo.toml","target":{{"kind":["{kind}"],"name":"{name}","src_path":"{0}/a.rs"}},"profile":{{"test":{is_test}}},"executable":"/made/{name}"}}"#, folder.display())
+            let written = |file: &str| format!("{:?}", root.join("crates").join(krate).join(file).to_str().unwrap());
+            format!(r#"{{"reason":"compiler-artifact","manifest_path":{},"target":{{"kind":["{kind}"],"name":"{name}","src_path":{}}},"profile":{{"test":{is_test}}},"executable":"/made/{name}"}}"#, written("Cargo.toml"), written("a.rs"))
         };
         let mut made = Made::default();
         let mut begins = |line: String| made.what_may_begin(&root, &line).into_iter().map(|p| p.name).collect::<Vec<_>>();
