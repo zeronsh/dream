@@ -8,6 +8,7 @@ use crate::{Hash128, Mapping, tight};
 use std::cell::UnsafeCell;
 use std::fs::File;
 use std::io::{Error, Result};
+use std::path::Path;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
@@ -18,6 +19,8 @@ const BLOCKS_PER_TURN: usize = 32 * AT_ONCE;
 const MOST_WRITERS: usize = 4;
 const SPACE_LEFT_FREE: u64 = 1 << 30;
 const EDITS: usize = 2;
+const OF_WHICH: usize = size_of::<u64>();
+const WORTH_NOTING: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
@@ -140,6 +143,10 @@ pub struct Written {
     layout: Layout,
 }
 
+fn lists_of(count: usize) -> usize {
+    (EDITS + 1) * count.div_ceil(8) + OF_WHICH
+}
+
 fn write_rest(file: &File, header: Header, table: u64, turns: &[Turn], changed: &[usize]) -> Result<u64> {
     let mut list = vec![];
     turns.iter().for_each(|t| list.extend_from_slice(slice_bytes(&t.sums)));
@@ -148,7 +155,7 @@ fn write_rest(file: &File, header: Header, table: u64, turns: &[Turn], changed: 
     turns.iter().for_each(|t| list.extend_from_slice(slice_bytes(&t.lens)));
     let near = table + list.len() as u64;
     file.write_all_at(&list, table)?;
-    file.set_len(near + (EDITS * (header.kept + changed.len()).div_ceil(8)) as u64)?;
+    file.set_len(near + lists_of(header.kept + changed.len()) as u64)?;
     let m = Facts::of_file(file)?;
     let mut header = Header { sum: 0, file: [m.device, m.inode], changed: changed.len(), table: table as usize, near: near as usize, ..header };
     header.sum = header_sum(&header, &list);
@@ -278,8 +285,9 @@ pub fn write_tighter(from: &File, to: &File, belongs: &Belongs, goes_on: impl Fn
     within(Zone::System, || {
         let Opened { packed, header, changed } = Opened::of(from, belongs)?;
         let near = &packed.file[header.near..];
-        let of_an_edit = near.len() / EDITS;
-        if near.chunks(of_an_edit).any(|n| n.iter().all(|b| *b == 0)) {
+        let (tried_out, lately) = near.split_at(EDITS * packed.places.len().div_ceil(8));
+        let lists: Vec<&[u8]> = tried_out.chunks(tried_out.len() / EDITS).chain([&lately[OF_WHICH..]]).collect();
+        if lists[..EDITS].iter().any(|n| n.iter().all(|b| *b == 0)) {
             return Err(Error::other("nobody knows what an edit reads"));
         }
         let (mut packer, mut words, mut out, mut end, mut turns) = (tight::Packer::default(), Box::new([0; WORDS]), vec![], PAGE as u64, vec![]);
@@ -294,7 +302,7 @@ pub fn write_tighter(from: &File, to: &File, belongs: &Belongs, goes_on: impl Fn
             for target in first..count.min(first + BLOCKS_PER_TURN) {
                 let damaged = || Error::other("the state is damaged");
                 let (start, now) = (out.len(), packed.bytes(target).ok_or_else(damaged)?);
-                let is_near = near.chunks(of_an_edit).any(|near| is_among(near, target));
+                let is_near = lists.iter().any(|near| is_among(near, target));
                 let mut len = packed.places[target].len;
                 if !is_near && !now.is_empty() && len & TIGHT == 0 {
                     if !packed.unpack(target, &mut words) {
@@ -367,7 +375,7 @@ impl Opened {
         }
         let count = h.kept.saturating_add(h.changed);
         let table = Table::at(h.table, h.kept, h.changed).filter(|t| h.kept <= ZONE / BLOCK && t.end == h.near);
-        let Some(table) = table.filter(|_| h.near.saturating_add(EDITS.saturating_mul(count.div_ceil(8))) as u64 == m.size) else {
+        let Some(table) = table.filter(|_| count <= 2 * (ZONE / BLOCK) && h.near.saturating_add(lists_of(count)) as u64 == m.size) else {
             return Err(Error::other("the state is damaged"));
         };
         let file = Mapping::lazy(file, m.size as usize)?;
@@ -394,7 +402,12 @@ struct Loaded {
     original: &'static [u8],
     layout: Layout,
     ready: Vec<AtomicU8>,
+    missed: Vec<AtomicBool>,
     near_items: Vec<u8>,
+    lately: Vec<u8>,
+    lately_of: u64,
+    lately_at: u64,
+    of_file: [u64; 2],
     faults: Option<Faults>,
     restart: Restart,
 }
@@ -507,9 +520,34 @@ pub(crate) fn on_fault(at: usize) -> bool {
     }
     let target = loaded.layout.target(at);
     if let Some(target) = target {
+        if loaded.ready[target].load(Ordering::Acquire) == COLD {
+            loaded.missed[target].store(true, Ordering::Relaxed);
+        }
         loaded.fill(target);
     }
     target.is_some()
+}
+
+pub fn expect_what_was_missed(of: u64) {
+    if let Some(loaded) = unsafe { LOADED.load(Ordering::Acquire).as_ref() }.filter(|l| l.faults.is_some() && l.lately_of == of) {
+        loaded.fill_near_beside(loaded.lately.clone());
+    }
+}
+
+pub fn note_what_was_missed(state: &Path, of: u64) {
+    let Some(loaded) = (unsafe { LOADED.load(Ordering::Acquire).as_ref() }) else { return };
+    let missed = || loaded.missed.iter().enumerate().filter(|(_, m)| m.load(Ordering::Relaxed)).map(|(b, _)| b);
+    if missed().count() < WORTH_NOTING {
+        return;
+    }
+    let mut lately = if loaded.lately_of == of { loaded.lately.clone() } else { vec![0u8; loaded.lately.len()] };
+    missed().for_each(|b| lately[b / 8] |= 1 << (b % 8));
+    let list = [&of.to_le_bytes()[..], &lately].concat();
+    if let Ok(file) = File::options().write(true).open(state)
+        && Facts::of_file(&file).is_ok_and(|m| [m.device, m.inode] == loaded.of_file)
+    {
+        let _ = file.write_all_at(&list, loaded.lately_at);
+    }
 }
 
 pub fn expect_other_items() {
@@ -547,8 +585,11 @@ pub fn load_state(file: &File, belongs: &Belongs, lazily: bool, restart: Restart
         return Err(Error::other("the state is damaged"));
     }
     let count = packed.places.len();
-    let (near, near_items) = packed.file[h.near..].split_at(count.div_ceil(8));
-    let (near, near_items) = (near.to_vec(), near_items.to_vec());
+    let of_a_list = count.div_ceil(8);
+    let (tried_out, lately) = packed.file[h.near..].split_at(EDITS * of_a_list);
+    let (near, near_items) = tried_out.split_at(of_a_list);
+    let (lately_of, lately) = lately.split_first_chunk().ok_or(Error::other("the state is damaged"))?;
+    let (near, near_items, lately, lately_of) = (near.to_vec(), near_items.to_vec(), lately.to_vec(), u64::from_le_bytes(*lately_of));
     let len = h.kept * BLOCK;
     Zone::Kept.end().store(Zone::Kept.start(), Ordering::SeqCst);
     reserve(Zone::Kept, len.next_multiple_of(HUGE_PAGE))?;
@@ -563,7 +604,11 @@ pub fn load_state(file: &File, belongs: &Belongs, lazily: bool, restart: Restart
     }
     let faults = if lazily { Faults::within(&regions) } else { None };
     let is_lazy = faults.is_some();
-    let loaded: &'static Loaded = Box::leak(Box::new(Loaded { packed, original, layout, ready: (0..if is_lazy { count } else { 0 }).map(|_| AtomicU8::new(COLD)).collect(), near_items, faults, restart }));
+    let watched = if is_lazy { count } else { 0 };
+    let ready = (0..watched).map(|_| AtomicU8::new(COLD)).collect();
+    let missed = (0..watched).map(|_| AtomicBool::new(false)).collect();
+    let lately_at = (h.near + EDITS * of_a_list) as u64;
+    let loaded: &'static Loaded = Box::leak(Box::new(Loaded { packed, original, layout, ready, missed, near_items, lately, lately_of, lately_at, of_file: h.file, faults, restart }));
     LOADED.store(std::ptr::from_ref(loaded).cast_mut(), Ordering::Release);
     if is_lazy {
         if !FAULTS_IN_THE_LIBRARY {

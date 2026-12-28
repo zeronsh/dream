@@ -513,6 +513,8 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
         if taken.is_by_units() {
             dream_base::kept::expect_other_items();
         }
+        let only = if let ([body], false) = (&taken.bodies[..], taken.is_by_units()) { Some(body.def) } else { None };
+        only.into_iter().for_each(|d| dream_base::kept::expect_what_was_missed(crate::state::number_of(d)));
         if taken.is_by_units() && !by_units && !taken.bodies.is_empty() {
             continue;
         }
@@ -578,6 +580,7 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
         timings.work(changed.len(), "bodies");
         let is_same = |u: &Unit| matches!(u.was, Was::Same(..));
         state.edited.items = taken.bodies.len() + taken.shape.iter().flatten().flatten().filter(|u| !is_same(u)).count();
+        state.edited.only = only;
         state.edited.bytes = taken.regions.iter().map(|r| (r.hi - r.lo) as usize).sum();
         let found = &mut state.found;
         let in_region = |d: &Diag| taken.regions.iter().any(|r| r.lo <= d.span.lo && (d.span.lo < r.hi || d.span.lo == r.hi && before.files.iter().any(|f| f.base + f.text.len() as u32 == r.hi)));

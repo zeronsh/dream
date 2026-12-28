@@ -521,6 +521,8 @@ fn compile_timed(asked: &Options, merged: Option<Merged>, timings: &mut Timings)
                 let built = finish(o, built, store.take().unwrap(), &keys, stamps, &ledgers, read, began)?;
                 if (is_far || always) && let Some(next) = place.reserve_next() {
                     process::start_beside(REFRESH, if succeeded { SUCCESS } else { "" }, next);
+                } else {
+                    place.note_what_was_missed(&state.edited);
                 }
                 return Ok(built);
             }

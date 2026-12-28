@@ -3047,19 +3047,26 @@ fn a_damaged_state_is_not_used() {
     remove(&dir);
 }
 
-fn load_nothing_ahead(state: &Path) {
+const PRETENDED_EDITS: usize = 2;
+const WHICH_BODY: usize = 8;
+
+fn read_ahead(state: &[u8]) -> (usize, usize) {
     const FACTS_OF_THE_STATE: usize = 104;
-    const EDITS: usize = 2;
+    let [kept, changed, _, near] = [0, 1, 2, 3].map(|i| u64::from_le_bytes(state[FACTS_OF_THE_STATE + i * 8..][..8].try_into().unwrap()) as usize);
+    let len = (kept + changed).div_ceil(8);
+    assert_eq!(state.len() - near, (PRETENDED_EDITS + 1) * len + WHICH_BODY, "the end of a state says what to load ahead");
+    (near, len)
+}
+
+fn load_nothing_ahead(state: &Path) {
     const IS_NOTED_AFTER_THE_STATE_IS_READY: bool = cfg!(target_os = "linux");
     const LONGEST_FOR_THE_NOTES: Duration = Duration::from_secs(120);
     let start = std::time::Instant::now();
     let (mut bytes, near) = loop {
         std::fs::File::open(state).unwrap().lock_shared().unwrap();
         let bytes = std::fs::read(state).unwrap();
-        let [kept, changed, _, near] = [0, 1, 2, 3].map(|i| u64::from_le_bytes(bytes[FACTS_OF_THE_STATE + i * 8..][..8].try_into().unwrap()) as usize);
-        let len = (kept + changed).div_ceil(8);
-        assert_eq!(bytes.len() - near, EDITS * len, "the end of a state says what to load ahead");
-        let is_noted = bytes[near..].chunks(len).all(|edit| edit.iter().any(|b| *b != 0));
+        let (near, len) = read_ahead(&bytes);
+        let is_noted = bytes[near..].chunks(len).take(PRETENDED_EDITS).all(|edit| edit.iter().any(|b| *b != 0));
         if is_noted || !IS_NOTED_AFTER_THE_STATE_IS_READY || start.elapsed() > LONGEST_FOR_THE_NOTES {
             break (bytes, near);
         }
@@ -3067,6 +3074,12 @@ fn load_nothing_ahead(state: &Path) {
     };
     bytes[near..].fill(0);
     write_when_free(state, &bytes);
+}
+
+fn blocks_missed_lately(state: &Path) -> u32 {
+    let bytes = std::fs::read(state).unwrap();
+    let (near, len) = read_ahead(&bytes);
+    bytes[near + PRETENDED_EDITS * len + WHICH_BODY..].iter().map(|b| b.count_ones()).sum()
 }
 
 #[test]
@@ -3094,11 +3107,18 @@ fn a_state_that_is_read_piece_by_piece_gives_the_same_program() {
         let states: Vec<PathBuf> = std::fs::read_dir(dir.join("store")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("state-")).collect();
         assert_eq!(states.len(), 1, "{states:?}");
         load_nothing_ahead(&states[0]);
-        save(changed);
-        let clean = build(&dir, MODES[0], "--no-cache", "clean");
-        let reused = build(&dir, MODES[0], "--cache=store", "program");
-        assert!(reused == clean && clean.code == Some(0), "case {case}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
-        assert!(reused.quick, "case {case}");
+        let after_each = [changed.clone(), changed.replace("fn main", "fn unused() {}\n\nfn main"), changed].map(|text| {
+            save(text);
+            let clean = build(&dir, MODES[0], "--no-cache", "clean");
+            let reused = build(&dir, MODES[0], "--cache=store", "program");
+            assert!(reused == clean && clean.code == Some(0), "case {case}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            assert!(reused.quick, "case {case}");
+            blocks_missed_lately(&states[0])
+        });
+        let is_one_body = matches!(case, 1 | 2 | 4);
+        if is_one_body && dream_base::kept::reads_in_parts() {
+            assert!(after_each[0] > 0, "case {case}: {after_each:?}");
+        }
     });
     remove(&root);
 }

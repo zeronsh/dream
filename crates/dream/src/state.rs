@@ -100,6 +100,7 @@ pub struct Renewed {
 pub struct Edited {
     pub items: usize,
     pub bytes: usize,
+    pub only: Option<DefId>,
 }
 
 #[derive(Default)]
@@ -256,6 +257,10 @@ impl Drop for First {
     }
 }
 
+pub fn number_of(only: DefId) -> u64 {
+    u64::from(only.0) + 1
+}
+
 impl Place {
     pub fn new(directory: &Path, key: Hash128, library: Hash128) -> Option<Place> {
         let identity = dream_store::compiler_identity()?;
@@ -332,6 +337,12 @@ impl Place {
                 let _ = std::fs::remove_file(path);
                 false
             }
+        }
+    }
+
+    pub fn note_what_was_missed(&self, edited: &Edited) {
+        if let Some(of) = edited.only {
+            kept::note_what_was_missed(&self.path, number_of(of));
         }
     }
 
