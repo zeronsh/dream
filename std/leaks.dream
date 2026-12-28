@@ -1,5 +1,5 @@
 use std.intrinsics.{
-    addr_of, atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, size_of, slice_from_raw,
+    addr_of, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_xchg, int_to_ptr, size_of, slice_from_raw,
     str_from_bytes, thread_ptr
 }
 use std.memory.lasting
@@ -7,7 +7,7 @@ use std.rt.{map_memory, tell_leak, tell_twice, unmap_memory}
 
 const PLACES: usize = 8192
 const TRIES: usize = 64
-const GATES: usize = 64
+const TAKEN: usize = 1
 const FIRST_ROOM: usize = 128
 const MOST_NAMED: usize = 8
 const MOST_TOLD: usize = 12
@@ -87,7 +87,7 @@ fn set_live(book: ptr<Book>, live: usize)
 
 fn word(at: usize) -> usize { int_to_ptr<usize>(at).load() }
 
-fn set_word(at: usize, value: usize) { int_to_ptr<usize>(at).store(value) }
+fn swap_word(at: usize, value: usize) -> usize { atomic_xchg(int_to_ptr<usize>(at), value) }
 
 fn new_book(room: usize) -> ptr<Book>
     ensures lasting(result, 1)
@@ -97,12 +97,16 @@ fn new_book(room: usize) -> ptr<Book>
     book
 }
 
-fn book_of(place: usize) -> ptr<Book>
+fn take_book(place: usize) -> ptr<Book>
     ensures lasting(result, 1)
 {
-    if word(place) == 0 { set_word(place, new_book(FIRST_ROOM).address()) }
-    int_to_ptr<Book>(word(place))
+    var at = swap_word(place, TAKEN)
+    while at == TAKEN { at = swap_word(place, TAKEN) }
+    if at == 0 { return new_book(FIRST_ROOM) }
+    int_to_ptr<Book>(at)
 }
+
+fn put_back(place: usize, book: ptr<Book>) { _ = swap_word(place, book.address()) }
 
 fn gone(book: ptr<Book>, at: usize) -> ptr<Gone>
     requires lasting(book, 1)
@@ -186,29 +190,21 @@ fn wider(book: ptr<Book>) -> ptr<Book>
     wide
 }
 
-fn shut(table: ptr<usize>, place: usize) -> ptr<usize> {
-    let gate = table.add(PLACES * 2 + 2 + hash(place) % GATES)
-    while !atomic_cas(gate, 0usize, 1usize).1 {}
-    gate
-}
-
 @lang("leaks.made")
 @noinline
 fn made(table: ptr<usize>, heap: usize, at: usize, size: usize) {
     if size == 0 { return }
     let place = place_of(table, heap)
     if place == 0 { return }
-    let gate = shut(table, place)
-    var book = book_of(place)
+    var book = take_book(place)
     if live_in(book) * 2 >= room_of(book) {
         book = wider(book)
-        set_word(place, book.address())
     }
     let before = gone(book, at)
     if before.load().at == at { before.store(Gone { at: 0, by: 0, life: 0 }) }
     let held = thread_ptr().add(SHARES_WORD).load()
     put(book, Block { at, size, maker: thread_ptr().add(MAKER_WORD).load(), held })
-    atomic_store(gate, 0usize)
+    put_back(place, book)
 }
 
 @lang("leaks.freed")
@@ -216,8 +212,7 @@ fn made(table: ptr<usize>, heap: usize, at: usize, size: usize) {
 fn freed(table: ptr<usize>, heap: usize, at: usize, size: usize) {
     let place = place_of(table, heap)
     if size == 0 || place == 0 { return }
-    let gate = shut(table, place)
-    let book = book_of(place)
+    let book = take_book(place)
     let (by, before) = (thread_ptr().add(MAKER_WORD).load(), gone(book, at))
     let last = before.load()
     let life = book.peek().life
@@ -225,7 +220,7 @@ fn freed(table: ptr<usize>, heap: usize, at: usize, size: usize) {
         tell_twice(name_of(by), name_of(last.by))
     }
     before.store(Gone { at, by, life })
-    atomic_store(gate, 0usize)
+    put_back(place, book)
 }
 
 fn may_tell(table: ptr<usize>) -> bool {
@@ -284,12 +279,12 @@ fn name_of(maker: usize) -> str {
 fn ended(table: ptr<usize>, heap: usize, is_told: usize) {
     let place = place_of(table, heap)
     if place == 0 || word(place) == 0 { return }
-    let book = book_of(place)
+    let book = take_book(place)
     if live_in(book) == 0 && room_of(book) == FIRST_ROOM {
         book.place().life = book.peek().life + 1
-        return
+        return put_back(place, book)
     }
-    set_word(place, 0)
+    _ = swap_word(place, 0)
     if is_told == 0 { return drop_book(book) }
     drop_what_is_shared(book)
     var (told, last) = (0usize, 0usize)

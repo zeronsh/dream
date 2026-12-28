@@ -3668,11 +3668,17 @@ impl Alloc for HeapElsewhere {
     }
 
     @lang("HeapElsewhere.free")
-    @noinline
     fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
+        self.heap.hand_back(p, size, align)
+    }
+}
+
+impl Heap {
+    @noinline
+    fn hand_back(mut self, p: ptr<u8>, size: usize, align: usize) {
         let class = size_class(size, align)
         if class == 0 { return }
-        let (all, at) = (addr_of(self.heap.came_back), p.address())
+        let (all, at) = (addr_of(self.came_back), p.address())
         var next = atomic_load(all)
         loop {
             place_at<CameBack>(at).store(CameBack { next, class })
@@ -4212,22 +4218,29 @@ impl Heap {
         self.lists[class] = Spare { at: p.address() }
     }
 
-    fn take_listed(mut self, class: usize) -> ptr<u8>
+    @cold
+    @noinline
+    fn take_what_came_back(mut self, class: usize) -> usize
         requires class < SIZE_CLASSES
     {
-        let first = int_to_ptr<u8>(self.lists[class].at)
-        self.lists[class] = first.cast<Spare>().load()
-        first
+        self.take_all_back()
+        let head = self.lists[class]
+        if head.at != 0 { self.lists[class] = int_to_ptr<Spare>(head.at).load() }
+        head.at
     }
 
     @inline
-    fn has_some_back(mut self) -> bool {
-        atomic_load(addr_of(self.came_back)) != 0 && self.take_all_back()
+    fn take_lent(mut self, is_elsewhere: bool, p: ptr<u8>, size: usize, align: usize)
+        requires owned(p, size)
+        requires inside(p, size)
+    {
+        if is_elsewhere { self.hand_back(p, size, align) } else { self.free(p, size, align) }
     }
 
     @cold
     @noinline
-    fn take_all_back(mut self) -> bool {
+    fn take_all_back(mut self) {
+        if atomic_load(addr_of(self.came_back)) == 0 { return }
         var at = atomic_xchg(addr_of(self.came_back), 0usize)
         while at != 0 {
             let CameBack { next, class } = place_at<CameBack>(at).load()
@@ -4238,10 +4251,11 @@ impl Heap {
             }
             at = next
         }
-        true
     }
 
-    fn take_page(mut self, class: usize) -> ptr<u8> {
+    fn take_page(mut self, class: usize) -> ptr<u8>
+        requires class < SIZE_CLASSES
+    {
         let bytes = max(class_size(class), UNIT)
         let align = if bytes >= LONG && !for_size() {
             LINE
@@ -4251,13 +4265,15 @@ impl Heap {
             UNIT
         }
         if for_size() {
-            if self.has_some_back() && self.lists[class].at != 0 { return self.take_listed(class) }
+            let first = self.take_what_came_back(class)
+            if first != 0 { return int_to_ptr<u8>(first) }
             return self.pages.alloc(bytes, align)
         }
         let (from, end) = (self.pages.pos, self.pages.end)
         let p = ((from +% (align - 1)) & ~(align - 1)) +% if bytes >= PAGE { LINE } else { 0 }
         if p +% bytes > end {
-            if self.has_some_back() && self.lists[class].at != 0 { return self.take_listed(class) }
+            let first = self.take_what_came_back(class)
+            if first != 0 { return int_to_ptr<u8>(first) }
             return self.take_elsewhere(bytes, align)
         }
         self.open(p +% bytes, end)
@@ -4519,7 +4535,7 @@ impl Heap {
     fn take_large(mut self, size: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
     {
-        self.has_some_back()
+        self.take_all_back()
         if !for_size() { self.count_events(1) }
         if !for_size() && size <= most_in_field() && align <= LINE {
             return self.fields.take(size, false, false)
@@ -4546,7 +4562,7 @@ impl Heap {
     fn take_to_grow(mut self, size: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
     {
-        self.has_some_back()
+        self.take_all_back()
         if !for_size() && size <= most_in_field() && align <= LINE {
             return self.fields.take_to_grow(size)
         }
@@ -4769,8 +4785,7 @@ impl Alloc for Lent {
     fn free(self, p: ptr<u8>, size: usize, align: usize) {
         if self.at == 0 { return }
         if self.kind == 1 { return place_at<SharedHeap>(self.at).place().free(p, size, align) }
-        if self.kind == 2 { return place_at<HeapElsewhere>(self.at).place().free(p, size, align) }
-        place_at<Heap>(self.at).place().free(p, size, align)
+        place_at<Heap>(self.at).place().take_lent(self.kind == 2, p, size, align)
     }
 }
 
@@ -5298,9 +5313,9 @@ test "all orders of two threads that give blocks back to the Heap of another" {
         threads(|t| {
             t.start(|| place_at<HeapElsewhere>(at).place().free(int_to_ptr<u8>(a), 30000, 8))
             t.start(|| place_at<HeapElsewhere>(at).place().free(int_to_ptr<u8>(b), 30000, 8))
-            heap.has_some_back()
+            heap.take_all_back()
         })
-        heap.has_some_back()
+        heap.take_all_back()
         let (c, d) = (heap.alloc(30000, 8).address(), heap.alloc(30000, 8).address())
         expect c == a && d == b || c == b && d == a
         heap.release()

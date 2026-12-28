@@ -10,7 +10,7 @@ use dream_borrow::Whose;
 use dream_ir::{Global, Inst, Mem, Value};
 use dream_thir::*;
 
-const TABLE_BYTES: u64 = 8192 * 16 + 16 + 64 * 8;
+const TABLE_BYTES: u64 = 8192 * 16 + 16;
 const MAKER_WORD: i32 = 161;
 const SHARES_WORD: i32 = 162;
 
