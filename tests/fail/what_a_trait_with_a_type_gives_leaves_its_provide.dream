@@ -1,0 +1,27 @@
+use std.alloc.{Arena, Heap}
+
+struct Hold<T> { x: T }
+trait To<T> { fn to(move self) -> T }
+impl<T> To<T> for Hold<T> { fn to(move self) -> T { move self.x } }
+trait Gives { type Out
+    fn give(move self) -> Self.Out }
+impl<T> Gives for Hold<T> { type Out = T
+    fn give(move self) -> T { move self.x } }
+trait Turn<A, B> { fn turn(self, move a: A) -> B }
+struct Same {}
+impl<A> Turn<A, A> for Same { fn turn(self, move a: A) -> A { a } }
+
+fn turned<T, G: To<T>>(move g: G) -> T { g.to() }
+fn through<T, G: To<T>>(move g: G) -> T { turned(move g) }
+fn equal<T, G: Gives<Out = T>>(move g: G) -> T { g.give() }
+fn turnit<A, B, F: Turn<A, B>>(f: F, move a: A) -> B { f.turn(move a) }
+
+fn text(k: u32) -> String needs Alloc { "text number {k}" }
+
+fn a() -> String needs Alloc { provide Alloc = Heap {}; turned(Hold { x: text(1) }) }
+fn b() -> String needs Alloc { provide Alloc = Arena(1.kib); through(Hold { x: text(1) }) }
+fn c() -> String needs Alloc { provide Alloc = Heap {}; equal(Hold { x: text(1) }) }
+fn d() -> String needs Alloc { provide Alloc = Heap {}; turnit(Same {}, text(1)) }
+fn e() -> Vec<String> needs Alloc { provide Alloc = Heap {}; let l: Vec<String> = [text(1)]; let found = turned(Hold { x: move l }); found }
+
+fn main() {}

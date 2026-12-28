@@ -1,0 +1,46 @@
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/what_a_trait_with_a_type_gives_leaves_its_provide.dream:21:57
+   |
+21 | fn a() -> String needs Alloc { provide Alloc = Heap {}; turned(Hold { x: text(1) }) }
+   |                                                -------  ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                                |
+   |                                                the block's memory comes from here
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/what_a_trait_with_a_type_gives_leaves_its_provide.dream:22:62
+   |
+22 | fn b() -> String needs Alloc { provide Alloc = Arena(1.kib); through(Hold { x: text(1) }) }
+   |                                                ------------  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                                |
+   |                                                the block's memory comes from here
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/what_a_trait_with_a_type_gives_leaves_its_provide.dream:23:57
+   |
+23 | fn c() -> String needs Alloc { provide Alloc = Heap {}; equal(Hold { x: text(1) }) }
+   |                                                -------  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                                |
+   |                                                the block's memory comes from here
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/what_a_trait_with_a_type_gives_leaves_its_provide.dream:24:57
+   |
+24 | fn d() -> String needs Alloc { provide Alloc = Heap {}; turnit(Same {}, text(1)) }
+   |                                                -------  ^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                                |
+   |                                                the block's memory comes from here
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/what_a_trait_with_a_type_gives_leaves_its_provide.dream:25:134
+   |
+25 | fn e() -> Vec<String> needs Alloc { provide Alloc = Heap {}; let l: Vec<String> = [text(1)]; let found = turned(Hold { x: move l }); found }
+   |                                                     -------                                                                          ^^^^^
+   |                                                     |
+   |                                                     the block's memory comes from here
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+5 errors; `dream explain E0504` tells more

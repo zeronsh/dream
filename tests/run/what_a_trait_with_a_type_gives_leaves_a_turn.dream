@@ -1,0 +1,60 @@
+use std.alloc.{Arena, Heap}
+
+struct Hold<T> { x: T }
+trait To<T> { fn to(move self) -> T }
+impl<T> To<T> for Hold<T> { fn to(move self) -> T { move self.x } }
+trait Gives { type Out
+    fn give(move self) -> Self.Out }
+impl<T> Gives for Hold<T> { type Out = T
+    fn give(move self) -> T { move self.x } }
+trait Turn<A, B> { fn turn(self, move a: A) -> B }
+struct Same {}
+impl<A> Turn<A, A> for Same { fn turn(self, move a: A) -> A { a } }
+
+fn turned<T, G: To<T>>(move g: G) -> T { g.to() }
+fn through<T, G: To<T>>(move g: G) -> T { turned(move g) }
+fn equal<T, G: Gives<Out = T>>(move g: G) -> T { g.give() }
+fn turnit<A, B, F: Turn<A, B>>(f: F, move a: A) -> B { f.turn(move a) }
+
+fn text(k: u32) -> String needs Alloc { "text number {k}" }
+fn list(k: u32) -> Vec<String> needs Alloc { [text(k), text(k + 1)] }
+
+fn returned(k: u32) -> String needs Alloc {
+    for i in k..k + 3 { return turned(Hold { x: text(i) }) }
+    text(99)
+}
+fn named(k: u32) -> Vec<String> needs Alloc {
+    var i = k
+    while i < 90 {
+        let found = through(Hold { x: list(i) })
+        if found.len == 2 { return found }
+        i += 1
+    }
+    []
+}
+fn broken_off(k: u32) -> String needs Alloc {
+    loop { break equal(Hold { x: text(k) }) }
+}
+fn two(k: u32) -> String needs Alloc {
+    let got = loop {
+        let found: String = turnit(Same {}, text(k))
+        break found
+    }
+    got
+}
+fn all(k: u32) needs Alloc, Out {
+    let (a, b, c, d) = (returned(k), named(k + 10), broken_off(k + 20), two(k + 30))
+    let other = [text(70), text(71), text(72), text(73), text(74)]
+    Out.println("{a}, {b[0]}, {b[1]}, {c}, {d}, {other.len}")
+}
+
+fn main() needs Out {
+    {
+        provide Alloc = Heap {}
+        all(1)
+        all(2)
+    }
+    provide Alloc = Arena(1.kib)
+    all(3)
+    all(4)
+}
