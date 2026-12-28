@@ -2,6 +2,7 @@ import collections, concurrent.futures as cf, itertools, os, pathlib, random, re
 os.environ.setdefault('DREAM_VERIFY', '1')
 
 from apart import ODD, apart, layers
+from generic import ITS, LISTED, OF, over_any
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DREAM = os.environ.get('DREAM', str(ROOT / 'target/fastrel/dream'))
@@ -38,6 +39,8 @@ fn another(mut v: Vec<u8>) -> usize needs Alloc { let n = v.len; v = list(n + 1)
 fn another_text(mut v: String) -> usize needs Alloc { let n = v.len; v = text(n + 1); v.len }
 @noinline
 fn another_two(mut v: Two) -> usize needs Alloc { let n = v.a.len; v = two(n + 1); n }
+''' + LISTED + '''@noinline
+fn eats_box_any<L: Listed>(move v: Box<TwoOf<L>>) -> usize { v.l.total() + v.a.len }
 '''
 HELD = {
     'list': ('let x = list(n)', 'eats(move x)'), 'text': ('let x = text(n)', 'eats_text(move x)'), 'struct': ('let x = two(n)', 'eats_two(move x)'), 'box': ('let x = Box.new(two(n))', 'eats_box(move x)'),
@@ -140,8 +143,23 @@ def all_beside():
         yield f'{h}, {l}, {c}, {how}', take + both, '    for k in 0..5usize { let (a, b) = (C_here(n, k), C_before(n, k)); if a != b { panic("{a} and not {b}") }; s += a }', io
 
 
+def is_generic(name):
+    return random.Random(name).random() < .5
+
+
 def run(args, f):
     return subprocess.run([DREAM, 'test', '--no-cache', *args, str(f)], capture_output=True, text=True, errors='replace', timeout=170)
+
+
+def lines_told(f):
+    said, told, is_leak = subprocess.run([DREAM, 'check', '--no-cache', str(f)], capture_output=True, text=True, errors='replace', timeout=170).stderr, set(), False
+    for line in said.splitlines():
+        if m := re.match(r'\S*\.dream:(\d+):\d+: \w+ (\w+)', line):
+            is_leak = m[2] == 'W0526'
+            told |= {int(m[1])} if is_leak else set()
+        elif is_leak and (m := re.match(r'\s+also at (.*)', line)):
+            told |= {int(x) for x in re.findall(r'(\d+):\d+', m[1])}
+    return told
 
 
 def verdict(item):
@@ -150,9 +168,15 @@ def verdict(item):
     head = apart(HEAD, i) + ODD
     out, left, refused = [], [], collections.Counter()
     for k, (name, take, use, io) in enumerate(group):
+        of, its = '', ''
+        if is_generic(name):
+            whole = re.split(r'\n(?=fn C_(?:out|here|before)\()', take)
+            take, of, its = '\n'.join([whole[0], *(re.sub(r'^fn (\w+)\(', r'fn \1%s(' % OF, over_any(x)) for x in whole[1:])]), OF, ITS
+            use = re.sub(r'\b(C_(?:out|here|before))\(', r'\1<L>(', over_any(use))
+            name += ', generic'
         take = apart(take, i * 100 + k)
         take, use = (re.sub(r'\bC(_\w+)?\b(?!\.)', lambda m: 'c%d%s' % (k, m[1] or ''), s) for s in (take, use))
-        left.append((name, '%s\nfn t%d(n: usize, yes: bool) -> usize needs Alloc%s {\n    var s = 0usize\n%s\n    s\n}\ntest "t%d" {\n    provide Alloc = Heap {}\n%s    let k = t%d(3, true) * 1000 + t%d(4, false)\n    expect k == 0\n}\n' % (take, k, io, use, k, '    provide Io = Cores.new(2)\n' * bool(io), k, k)))
+        left.append((name, '%s\nfn t%d%s(n: usize, yes: bool) -> usize needs Alloc%s {\n    var s = 0usize\n%s\n    s\n}\ntest "t%d" {\n    provide Alloc = Heap {}\n%s    let k = t%d%s(3, true) * 1000 + t%d%s(4, false)\n    expect k == 0\n}\n' % (take, k, of, io, use, k, '    provide Io = Cores.new(2)\n' * bool(io), k, its, k, its)))
     while left:
         f.write_text(head + ''.join(s for _, s in left))
         r = run(MODES[0], f)
@@ -185,10 +209,15 @@ def verdict(item):
         if r.returncode not in (0, 1) or re.search(r'too early|given back before|already|panic', text):
             out.append(('WRONG', 'ends with %d %s' % (r.returncode, mode), f, text[-400:]))
         if mode == MODES[0]:
-            told = {int(x) for x in re.findall(r'\.dream:(\d+):\d+: warning W0526', r.stderr)}
+            told, start = lines_told(f), len(head.splitlines())
+            lies = {}
+            for name, s in left:
+                lies[re.search(r'test "(t\d+)"', s)[1]] = range(start + 1, start + len(s.splitlines()) + 1)
+                start += len(s.splitlines())
             for t, b in blocks.items():
                 if 'never given back' in b:
-                    out.append(('LEAK', names[t], f, ' + '.join(re.findall(r'\d+ blocks? made', b))))
+                    is_told = any(x in lies[t] for x in told)
+                    out.append(('NAMED' if is_told else 'LEAK', names[t], f, ' + '.join(re.findall(r'\d+ blocks? made', b))))
     if any(x != said[0] for x in said[1:]):
         out.append(('WRONG', 'the modes differ', f, str(said)[:400]))
     return out, refused
@@ -211,7 +240,7 @@ def main():
                 totals[kind] += kind != 'refused'
                 print(kind, name, f, what, flush=True)
     print(len(everything), 'functions:', dict(totals), 'refused:', dict(refusals))
-    sys.exit(totals['WRONG'] + totals['LEAK'] > 0)
+    sys.exit(totals['WRONG'] + totals['LEAK'] + totals['NAMED'] > 0)
 
 
 main()

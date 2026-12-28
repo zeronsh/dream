@@ -2,6 +2,7 @@ import collections, concurrent.futures as cf, os, pathlib, random, re, subproces
 os.environ.setdefault('DREAM_VERIFY', '1')
 
 from apart import ODD, apart, layers
+from generic import ITS, LISTED, OF, over_any
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DREAM = os.environ.get('DREAM', str(ROOT / 'target/fastrel/dream'))
@@ -34,31 +35,10 @@ fn gives<T>(f: once fn() -> T) -> T { f() }
 fn may(f: once fn() -> usize, n: usize) -> usize { if n % 4 < 2 { f() } else { 1 } }
 @noinline
 fn stays<T>(x: T) -> usize { _ = x; 1 }
-trait Listed {
-    fn made(n: usize) -> Self needs Alloc
-    fn total(self) -> usize
-    fn add(mut self, b: u8) needs Alloc
-}
-impl Listed for Vec<u8> {
-    fn made(n: usize) -> Vec<u8> needs Alloc { list(n) }
-    fn total(self) -> usize { sum(self) }
-    fn add(mut self, b: u8) needs Alloc { self.push(b) }
-}
-struct TwoOf<L> { a: String, l: L }
-struct DeepOf<L> { a: TwoOf<L>, b: TwoOf<L>, n: usize }
-fn two_of<L: Listed>(n: usize) -> TwoOf<L> needs Alloc { TwoOf { a: text(n), l: L.made(n) } }
-fn deep_of<L: Listed>(n: usize) -> DeepOf<L> needs Alloc { DeepOf { a: two_of<L>(n), b: two_of<L>(n + 1), n: n } }
-fn total<L: Listed>(l: L) -> usize { l.total() }
-@noinline
-fn eats_any<L: Listed>(move v: L) -> usize { v.total() }
-@noinline
-fn eats_two_any<L: Listed>(move v: TwoOf<L>) -> usize { v.l.total() + v.a.len }
-@noinline
-fn eats_deep_any<L: Listed>(move v: DeepOf<L>) -> usize { v.a.l.total() + v.b.a.len }
 struct Runner { n: usize }
 impl Runner { fn run(self, f: once fn() -> usize) -> usize { f() + self.n } }
 fn stay_apart() needs Alloc { var one = list(8); var two = list(8); var three = text(3); one[0] = 77; two[0] = 5; three.push_str("x"); if one[0] != 77 || two[0] != 5 || three.len != 20 { panic("one block for two") } }
-'''
+''' + LISTED
 VALUES = {
     'two': ('two(n)', ['eats_two(move x)', 'eats(move x.l)', 'eats_text(move x.a)', '{ let Two { a, l } = move x; eats(move l) + a.len }', '{ let y = move x.l; sum(y) }', '{ let y = move x; eats(move y.l) }', 'x.a.len', 'sum(x.l)', '3']),
     'deep': ('deep(n)', ['eats_deep(move x)', 'eats_two(move x.a)', 'eats_two(move x.b)', 'eats(move x.a.l)', 'eats_text(move x.a.a)', 'eats(move x.b.l)', '{ let y = move x.a; eats(move y.l) }', 'x.n', 'x.b.a.len']),
@@ -74,9 +54,6 @@ CHANGES = {
     'list': ['x.push(4)', 'x = list(n + 1)', '_ = eats(move x); x = list(n)'],
 }
 IO = ('spawn', 'scope', 'within')
-
-
-ANY = ((r'\blist\(', 'L.made('), (r'\bsum\(', 'total('), (r'\beats(_two|_deep)?\(', r'eats\1_any('), (r'\btwo\(', 'two_of<L>('), (r'\bdeep\(', 'deep_of<L>('), (r'\bTwo\b', 'TwoOf'), (r'Option<TwoOf>', 'Option<TwoOf<L>>'), (r'\.push\(', '.add('))
 
 
 class Maker:
@@ -162,15 +139,14 @@ def make(seed, apart):
         text += f'; x = {value}; if stays(x) == 0 {{ panic("nothing in it") }}'
     is_any = random.Random(f'{seed} generic').random() < .5
     if is_any:
-        for what, by in ANY:
-            made, body, text = (re.sub(what, by, t) for t in (made, body, text))
+        made, body, text = (over_any(t) for t in (made, body, text))
     return f'{kind}, {site}, {how}' + ', changes' * bool(changes) + ', filled again' * ('nothing in it' in text) + ', generic' * is_any, made, body, text, times, io
 
 
 def shape(k, one):
     name, made, body, text, times, io = one
     needs = 'needs Alloc' + ', Io' * io
-    of, by, its = ('<L: Listed>', '<L>', '<Vec<u8>>') if name.endswith('generic') else ('', '', '')
+    of, by, its = (OF, '<L>', ITS) if name.endswith('generic') else ('', '', '')
     same = f'let w = p{k}{by}(n) * {times}; if s != w {{ panic("{{s}} and not {{w}}") }}; ' if times else ''
     text = re.sub(r'\bp\(n\)', f'p{k}{by}(n)', text)
     return f'''fn p{k}{of}(n: usize) -> usize needs Alloc {{ {made}; {body} }}

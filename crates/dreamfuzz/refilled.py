@@ -4,6 +4,7 @@ import copy
 import os
 import pathlib
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -90,6 +91,29 @@ fn later<F: move fn(u64) -> u64>(move f: F, n: u64) -> u64 { f(n) }
 fn run<F: move fn(u64) -> u64>(own: Own<F>, n: u64) -> u64 { (own.body)(n) }
 fn twice_with(f: fn(u64) -> u64, n: u64) -> u64 { f(n) *% 3 +% f(n +% 1) }
 
+trait Listed {
+    fn made(n: u64) -> Self needs Alloc
+    fn read(self) -> u64
+    fn grow(mut self, n: u64) needs Alloc
+}
+impl Listed for Vec<u64> {
+    fn made(n: u64) -> Vec<u64> needs Alloc { list(n) }
+    fn read(self) -> u64 { of_list(self) }
+    fn grow(mut self, n: u64) needs Alloc { grow_list(mut self, n) }
+}
+struct TwoOf<L> { a: String, b: L, n: u64 }
+fn two_any<L: Listed>(n: u64) -> TwoOf<L> needs Alloc { TwoOf { a: text(n), b: L.made(n +% 1), n } }
+fn of_list_any<L: Listed>(v: L) -> u64 { v.read() }
+fn of_two_any<L: Listed>(t: TwoOf<L>) -> u64 { (of_text(t.a) *% 5 +% t.b.read()) *% 5 +% t.n }
+fn grow_list_any<L: Listed>(mut v: L, n: u64) needs Alloc { v.grow(n) }
+fn grow_two_any<L: Listed>(mut t: TwoOf<L>, n: u64) needs Alloc {
+    grow_text(mut t.a, n)
+    t.b.grow(n)
+    t.n +%= n
+}
+fn eat_list_any<L: Listed>(move s: L) -> u64 { s.read() }
+fn eat_two_any<L: Listed>(move s: TwoOf<L>) -> u64 { of_two_any(s) }
+
 fn risky(n: u64) -> u64 fails Bad {
     if n % 7 == 3 { fail Bad.Odd(n) }
     n
@@ -98,6 +122,9 @@ fn once_or(f: once fn(u64) -> u64 fails Bad, n: u64) -> u64 fails Bad { f(n)? }
 fn later_or<F: move fn(u64) -> u64 fails Bad>(move f: F, n: u64) -> u64 fails Bad { f(n)? }
 fn twice_or(f: fn(u64) -> u64 fails Bad, n: u64) -> u64 fails Bad { f(n)? *% 3 +% f(n +% 1)? }
 """
+
+
+ANY = ((r"\b(of|grow|eat)_(list|two)\(", r"\1_\2_any("), (r"\blist\(", "L.made("), (r"\btwo\(", "two_any<L>("), (r"\bVec<u64>", "L"), (r"\bTwo\b", "TwoOf<L>"))
 
 
 class Missing(Exception):
@@ -613,7 +640,7 @@ class Model:
 def program(seed):
     g = Gen(seed)
     parts, expected = [PRELUDE], []
-    calls = []
+    calls, called = [], []
     for k in range(FUNCTIONS):
         k, vars, starts, steps = g.function(k)
         t = Text()
@@ -624,7 +651,13 @@ def program(seed):
         for name, kind in vars:
             t.say(f"sum = sum *% 5 +% of_{kind}({name})")
         t.say("sum")
-        parts.append(f"\nfn made{k}(k: u64) -> u64 needs Alloc, Io fails Bad {{\n" + "\n".join(t.lines) + "\n}\n")
+        lines, of, its = "\n".join(t.lines), "", ""
+        if random.Random(f"{seed} {k} generic").random() < 0.5:
+            for what, by in ANY:
+                lines = re.sub(what, by, lines)
+            of, its = "<L: Listed>", "<Vec<u64>>"
+        parts.append(f"\nfn made{k}{of}(k: u64) -> u64 needs Alloc, Io fails Bad {{\n{lines}\n}}\n")
+        called.append(f"made{k}{its}")
         for i in range(3):
             env = {name: [made(kind, at)] for (name, kind), at in zip(vars, starts)}
             m = Model()
@@ -635,8 +668,8 @@ def program(seed):
             except Failed as e:
                 sum = f"ended by {e.args[0]}"
             expected.append(f"{k} {i} {sum}")
-        calls.append(f"    for i in 0..3u64 {{ match try made{k}(i) {{ Ok(n) => Out.println(\"{k} {{i}} {{n}}\"), Err(Odd(n)) => Out.println(\"{k} {{i}} ended by {{n}}\") }} }}")
-    parts += [f'\ntest "{k}"\n{{\n    provide Alloc = Heap {{}}\n    for i in 0..3u64 {{ match try made{k}(i) {{ Ok(_) => {{}}, Err(_) => {{}} }} }}\n}}\n' for k in range(FUNCTIONS)]
+        calls.append(f"    for i in 0..3u64 {{ match try {called[-1]}(i) {{ Ok(n) => Out.println(\"{k} {{i}} {{n}}\"), Err(Odd(n)) => Out.println(\"{k} {{i}} ended by {{n}}\") }} }}")
+    parts += [f'\ntest "{k}"\n{{\n    provide Alloc = Heap {{}}\n    for i in 0..3u64 {{ match try {called[k]}(i) {{ Ok(_) => {{}}, Err(_) => {{}} }} }}\n}}\n' for k in range(FUNCTIONS)]
     parts.append("\nfn main() needs Alloc, Out, Io {\n    provide Alloc = Heap {}\n" + "\n".join(calls) + "\n}\n")
     return "".join(parts), "\n".join(expected) + "\n"
 
