@@ -1,0 +1,7 @@
+enum Told<T> { Of(T), Nothing }
+fn two(n: u32) -> u32 fails Told<u32>, Told<str> { if n == 0 { fail Told<str>.Of("text") }; fail Told<u32>.Of(n) }
+fn one(n: u32) -> u32 fails Told<u32> { fail Told<u32>.Of(n) }
+fn main() needs Out {
+    Out.println("{two(1) catch { Told.Of(_) => 1, _ => 0 }}")
+    Out.println("{one(1) catch { Told<str>.Of(_) => 1, _ => 0 }}")
+}

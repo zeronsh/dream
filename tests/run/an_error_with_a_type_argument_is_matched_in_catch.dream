@@ -1,0 +1,16 @@
+enum Told<T> { Of(T), Nothing }
+enum Other { Late(u32) }
+fn told(n: u32) -> u32 fails Told<u32> { if n == 0 { fail Told<u32>.Nothing }; fail Told<u32>.Of(n) }
+fn of<T: Copy>(x: T, n: u32) -> u32 fails Told<T>, Other { if n > 2 { fail Other.Late(n) }; if n > 1 { return n }; fail Told<T>.Of(x) }
+fn two(n: u32) -> u32 fails Told<u32>, Told<str> { if n == 0 { fail Told<str>.Of("text") }; fail Told<u32>.Of(n) }
+fn main() needs Out {
+    Out.println("{told(7) catch { Told.Of(n) => n, Told.Nothing => 1 }} {told(0) catch { Told.Of(n) => n, Told.Nothing => 1 }}")
+    for n in 1..4u32 {
+        let said = of("abc", n) catch { Told.Of(s) => s.len as u32, Told.Nothing => 0, Other.Late(k) => k * 10 }
+        Out.println("{said}")
+    }
+    for n in 0..2u32 {
+        let said = two(n) catch { Told<u32>.Of(k) => k, Told<str>.Of(s) => s.len as u32, _ => 0 }
+        Out.println("{said}")
+    }
+}

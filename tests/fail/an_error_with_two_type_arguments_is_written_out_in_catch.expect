@@ -1,0 +1,13 @@
+error[E0200]: this call can fail with `Told<u32>` and `Told<str>`: write out which one is meant
+ --> tests/fail/an_error_with_two_type_arguments_is_written_out_in_catch.dream:5:34
+  |
+5 |     Out.println("{two(1) catch { Told.Of(_) => 1, _ => 0 }}")
+  |                                  ^^^^^^^
+
+error[E0200]: this call cannot fail with `Told<str>`
+ --> tests/fail/an_error_with_two_type_arguments_is_written_out_in_catch.dream:6:34
+  |
+6 |     Out.println("{one(1) catch { Told<str>.Of(_) => 1, _ => 0 }}")
+  |                                  ^^^^^^^^^^^^
+
+2 errors; `dream explain E0200` tells more

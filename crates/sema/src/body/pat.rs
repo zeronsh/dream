@@ -581,11 +581,19 @@ impl<'a> Fcx<'a> {
             let head = ast::Path { segs: path.segs.sub(0, segs.len() - 1), span: path.span };
             let q = self.path_type(head);
             if q != Ty::ERROR {
-                if set.contains(&q) {
-                    let inner = self.pattern(p, q, by);
-                    return case(self, q, inner);
+                let like: Vec<Ty> = set.iter().copied().filter(|t| t.as_adt().is_some_and(|x| q.as_adt().is_some_and(|y| x.0 == y.0))).collect();
+                let found = if set.contains(&q) { Some(q) } else { like.first().copied().filter(|t| like.len() == 1 && self.s.infer.unify(q, *t)) };
+                if let Some(e) = found {
+                    let inner = self.pattern(p, e, by);
+                    return case(self, e, inner);
                 }
-                self.diags.push(Diag::error("E0200", path.span, format!("this call cannot fail with `{}`", self.show(q))));
+                let said = if like.len() > 1 && q.has(flags::INFER) {
+                    let all: Vec<String> = like.iter().map(|t| format!("`{}`", self.show(*t))).collect();
+                    format!("this call can fail with {}: write out which one is meant", all.join(" and "))
+                } else {
+                    format!("this call cannot fail with `{}`", self.show(q))
+                };
+                self.diags.push(Diag::error("E0200", path.span, said));
             }
             return self.mkp(PatKind::Error, t, span);
         }
