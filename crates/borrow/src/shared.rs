@@ -516,7 +516,7 @@ impl<'a> Checker<'a> {
     }
     pub fn first_value_of(&self, l: LocalId) -> Option<ExprId> {
         self.b.stmts.raw.iter().find_map(|s| match s.kind {
-            StmtKind::Let { pat, init, .. } if matches!(self.b.pats[pat].kind, PatKind::Bind { local, sub } if local == l && sub.is_none()) => Some(init),
+            StmtKind::Let { pat, init, .. } if init.is_some() && matches!(self.b.pats[pat].kind, PatKind::Bind { local, sub } if local == l && sub.is_none()) => Some(init),
             _ => None,
         })
     }

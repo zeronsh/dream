@@ -1,0 +1,10 @@
+fn take(move s: String) {}
+
+fn made(p: String, no: bool) needs Alloc {
+    let words: String
+    if no { words = "a {1u32}" } else { words = "b {2u32}" }
+    take(move p)
+    take(move words)
+}
+
+fn main() needs Alloc { made("a", false) }
