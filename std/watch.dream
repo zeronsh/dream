@@ -509,11 +509,11 @@ fn says_no(from: usize) -> u64 {
 
 fn reach_of(at: usize, known: usize, size: usize) -> usize {
     var reach = known
-    while reach < size + FURTHER {
+    while reach < size +% FURTHER {
         let from = at +% reach
         let no = says_no(from)
-        if no != 0 { return reach + no.trailing_zeros() as usize / 8 }
-        reach += if from % PIECE > PIECE - 8 { 1 } else { 8 }
+        if no != 0 { return reach +% no.trailing_zeros() as usize / 8 }
+        reach +%= if from % PIECE > PIECE - 8 { 1 } else { 8 }
     }
     reach
 }
@@ -536,7 +536,7 @@ fn reaches(at: usize, known: usize, size: usize) -> bool {
 fn forget_reaches() {
     if atomic_load(slot(REACHES_WORD)) == 0 { return }
     if on_cores() { atomic_store(slot(REACHES_WORD), 0usize) } else { slot(REACHES_WORD).store(0) }
-    set(slot(REACH_WORD).address(), REACHES * 8, 0)
+    for i in 0..REACHES { slot(REACH_WORD + i).store(0) }
 }
 
 @lang("watch.within")

@@ -1318,7 +1318,13 @@ pub fn processors() -> usize {
     let n = linux(204, 0, 1024, into, 0, 0, 0)
     if n <= 0 { return 1 }
     var count = 0usize
-    for word in mask { count += word.count_ones() as usize }
+    for word in mask {
+        var left = word
+        while left != 0 {
+            left &= left -% 1
+            count +%= 1
+        }
+    }
     if count == 0 { 1 } else { count }
 }
 

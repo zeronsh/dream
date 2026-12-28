@@ -944,23 +944,7 @@ fn new_pool() -> usize {
     sys.wipe_on_fork(p.address(), size_of<Pool>())
     let room = sys.most_addresses()
     let wanted = min(min(cpu_count(), MOST_WORKERS), 1 + room / 8 / max(stack_for(room), 1))
-    p.store(Pool {
-        workers: 1,
-        round: 0,
-        sleeping: 0,
-        code: 0,
-        job: 0,
-        busy: 0,
-        everyone: false,
-        number: 0,
-        crowd: 0,
-        test: 0,
-        is_ending: 0,
-        first: Room {},
-        left: Apart { value: 0 },
-        gate: Apart { value: 0 },
-        shares: Apart { value: [[0; 8]; MOST_WORKERS] }
-    })
+    addr_of(p.place().workers).store(1)
     for i in 1..wanted {
         if !start_for_pool(p, i) { break }
         addr_of(p.place().workers).store(i + 1)
