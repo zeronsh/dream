@@ -3515,8 +3515,8 @@ pub struct Heap {
     pages: Arena = Arena {}
     runs: [Run; 7] = [Run { from: 0, to: 0 }; 7]
     fresh: Run = Run { from: 0, to: 0 }
-    events_left: usize = 64
-    events: usize = 64
+    events_left: usize = 0
+    events: usize = 0
     next_look: u64 = 0
     pause: u64 = 0
     left_until_gathered: usize = 524288
@@ -4147,7 +4147,7 @@ impl Heap {
     @cold
     @noinline
     fn look_for_spare(mut self) {
-        self.events = min(self.events * 2, MOST_EVENTS)
+        self.events = max(min(self.events * 2, MOST_EVENTS), LEAST_EVENTS)
         self.events_left = self.events
         if on_wasm() || on_bare() { return }
         let now = steady_now()
@@ -4481,12 +4481,12 @@ impl Release for Heap {
         if !for_size() { self.fields.end_all() }
         self.pages.reset()
         self.lists = [Spare { at: 0 }; 41]
-        self.runs = [Run { from: 0, to: 0 }; 7]
-        self.fresh = Run { from: 0, to: 0 }
-        self.left_until_gathered = FIRST_GATHERED
-        self.events_left = LEAST_EVENTS
-        self.events = LEAST_EVENTS
-        self.next_look = 0
+        if !for_size() {
+            self.runs = [Run { from: 0, to: 0 }; 7]
+            self.fresh = Run { from: 0, to: 0 }
+            self.left_until_gathered = FIRST_GATHERED
+            self.next_look = 0
+        }
     }
 }
 
