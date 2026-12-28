@@ -18,6 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or ROOT / "target/since")
 JOBS = int(os.environ.get("JOBS") or os.cpu_count())
 MODES = ["--debug", "-O", "--small"]
+OTHERWISE = ["late", "late in branches", "late in arms"]
 FOLDERS = ["tests/run", "tests/std", "tests/heaps", "examples", "packages"]
 LONGEST = 10
 MOST_WRITTEN = 64 << 20
@@ -583,6 +584,8 @@ class Judge:
             env["DREAM_STD"] = std
         program = path.with_suffix(f".{threading.get_ident()}.out")
         try:
+            if mode == "--interp" and not self.is_test(path):
+                return self.finished([dream, "run", mode, "--no-cache", path.name], path.parent, env, seconds, False)
             if self.is_test(path):
                 return self.finished([dream, "test", mode, "-j1", "--no-cache", path.name], path.parent, env, seconds, True)
             built = self.finished([dream, "build", mode, "-j1", "--no-cache", path.name, "-o", str(program)], path.parent, env, 60, False)
@@ -615,7 +618,7 @@ class Judge:
             return ("refuses" if is_refused else "test", p.returncode, out[-3000:] + err[-3000:])
         return (p.returncode, out if len(out) < 100000 else hashlib.sha256(out).digest(), err[-3000:] if p.returncode else b"")
 
-    def differs(self, path, spoils):
+    def differs(self, path, spoils, interprets=False):
         right = self.ran(self.old, "--debug", path, LONGEST)
         good = right[:2] == ("test", 0) or right[0] == 0
         if not good:
@@ -632,8 +635,12 @@ class Judge:
                 return "now and then", found
             before = self.ran(self.old, "--debug", path, LONGEST, self.spoiled[0])
             return ("DIFFERS" if before == right else "BOTH WRONG"), found
+        if interprets and self.ran(self.old, "--interp", path, LONGEST) == right:
+            got = self.ran(self.new, "--interp", path, 4 * LONGEST)
+            if got != right:
+                is_only_slow = got[0] == "takes too long" and self.ran(self.new, "--interp", path, 4 * LONGEST) == right
+                return "now and then" if is_only_slow else "DIFFERS", ("--interp", None, right, got)
         return "same", None
-
 
     def stops(self, path, right):
         if right[0] == "refuses":
@@ -693,6 +700,7 @@ def kind_of(found):
     return f"prints something else{memory}, {mode}"
 
 
+NOTHING_TO_WRITE = "nothing to write otherwise"
 NOT_COMPARED = ("refused by OLD", "too long with OLD", "OLD ends now so, now so", "unsure")
 
 
@@ -715,7 +723,7 @@ def programs_of_generators(tag, old, folder, seed, seconds=45):
     wrapper.chmod(0o755)
     tools = pathlib.Path(__file__).resolve().parent
     known = subprocess.run(["git", "ls-tree", "--name-only", f"{tag}:crates/dreamfuzz"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
-    names = [p.stem for p in sorted(tools.glob("*.py")) if p.name in known and p.stem not in ("since", "release", "watch", "out_of_reach", "on_wasm", "foreign", "contracts")]
+    names = [p.stem for p in sorted(tools.glob("*.py")) if p.name in known and p.stem not in ("since", "release", "watch", "out_of_reach", "on_wasm", "foreign", "contracts", "written_otherwise")]
 
     def one(name):
         with tempfile.TemporaryDirectory(prefix="dream-since-") as keep:
@@ -738,6 +746,10 @@ def in_turn(seeds, first, of):
     return ours + [s for k in range(of) for s in made[(first + k) % of :: of]], len(ours) + len(made[first % of :: of])
 
 
+def both_ways(seeds, seed):
+    return [job for k, s in enumerate(seeds) for job in ((s, None), (s, OTHERWISE[(seed + k) % len(OTHERWISE)]))]
+
+
 def spoiled_std(ref, folder):
     folder.mkdir(parents=True)
     packed = subprocess.run(["git", "archive", ref, "std"], cwd=ROOT, capture_output=True, check=True).stdout
@@ -757,6 +769,9 @@ def main():
     seconds = int(sys.argv[3]) if len(sys.argv) > 3 else 600
     seed = int(sys.argv[4]) if len(sys.argv) > 4 else int(time.time())
     KEEP.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("DREAM_FUZZ_KEEP", str(KEEP))
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import written_otherwise
     with tempfile.TemporaryDirectory(prefix="dream-since-", dir=os.environ.get("TMPDIR")) as home:
         home = pathlib.Path(home)
         first = home / "0"
@@ -775,7 +790,9 @@ def main():
         first_part, parts = (int(n) for n in (os.environ.get("PART") or f"{int(time.time() // 86400) % 4}/4").split("/"))
         seeds, of_today = in_turn(seeds, first_part, parts)
         small = [s for s in seeds if (first / s).stat().st_size < 9000]
-        print(f"seed {seed}: {len(seeds)} programs, {made} of them from generators; {of_today} are the turn of part {first_part} of {parts}; {seconds} s on {JOBS} cores", flush=True)
+        jobs = both_ways(seeds, seed)
+        of_today *= 2
+        print(f"seed {seed}: {len(seeds)} programs, {made} of them from generators, each as it is and written otherwise; {of_today} of these {len(jobs)} are the turn of part {first_part} of {parts}; {seconds} s on {JOBS} cores", flush=True)
         ends, counts, kinds, lock = time.time() + seconds, collections.Counter(), collections.Counter(), threading.Lock()
         by_change, reached = collections.Counter(), [0]
 
@@ -785,10 +802,10 @@ def main():
             n = k
             while time.time() < ends:
                 r = random.Random(f"{seed}/{n}")
-                as_it_is = n < len(seeds) and not os.environ.get("CHANGED_ONLY")
-                name = seeds[n] if as_it_is else r.choice(small)
-                text, changes = (folder / name).read_text(errors="replace"), ["as it is"]
-                if not as_it_is:
+                is_older = n < len(jobs) and not os.environ.get("CHANGED_ONLY")
+                name, way = jobs[n] if is_older else (r.choice(small), None)
+                text, changes = (folder / name).read_text(errors="replace"), [way or "as it is"]
+                if not is_older:
                     if r.random() < share:
                         pieces = Pieces(r)
                         name, text, changes = "tests/run/pieces", pieces.program(), ["pieces"]
@@ -797,15 +814,20 @@ def main():
                         text, more = changed(text, r)
                         changes = more + [c for c in changes if c == "pieces"]
                 path = (folder / name.split(" ")[0]).with_name(BESIDE)
-                path.write_text(text)
                 try:
-                    verdict, found = judge.differs(path, as_it_is or r.random() < 0.5)
+                    if way:
+                        text = written_otherwise.rewritten(text, way, written_otherwise.asks(old, path))[0]
+                    if text is None:
+                        verdict, found = NOTHING_TO_WRITE, None
+                    else:
+                        path.write_text(text)
+                        verdict, found = judge.differs(path, is_older or r.random() < 0.5, bool(way))
                 except Exception as e:
                     verdict, found = f"the search fails: {type(e).__name__} {e}"[:200], None
                 with lock:
                     counts[verdict] += 1
-                    reached[0] += as_it_is
-                    if verdict not in NOT_COMPARED and not verdict.startswith("the search fails"):
+                    reached[0] += is_older
+                    if verdict not in (*NOT_COMPARED, NOTHING_TO_WRITE) and not verdict.startswith("the search fails"):
                         by_change.update(set(changes))
                     if found:
                         kind = f"{verdict}: {kind_of(found)}" if not verdict.startswith("STOP") else f"{verdict}: {last_words(found[2])} -> {last_words(found[3])}"
@@ -826,7 +848,7 @@ def main():
         for kind, n in kinds.most_common():
             print(n, kind)
         left = {why: n for why, n in counts.items() if why in NOT_COMPARED or why.startswith("the search fails")}
-        left["no time left"] = len(seeds) - reached[0]
+        left["no time left"] = len(jobs) - reached[0]
         print(f"NOT COMPARED: {sum(left.values())} of {sum(counts.values()) + left['no time left']}; " + ", ".join(f"{n} {why}" for why, n in left.items() if n) + f"; {max(0, of_today - reached[0])} of the {of_today} whose turn it was")
         sys.exit(any(k.startswith(("DIFFERS", "BOTH WRONG", "STOPS OTHERWISE")) for k in kinds))
 
