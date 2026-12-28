@@ -2208,6 +2208,7 @@ fn proven_only_while_all_is_whole(name: &str, claim: &str, refused: &str) {
         (text("78", "n ^ 78"), true, ""),
     ];
     for (text, is_tried, code) in steps {
+        wait_for_new_states(&dir);
         save(&dir, &vec![("main.dream".into(), text.clone())]);
         for cache in ["--no-cache", "--cache=store"] {
             let run = command(&COMPILER, &dir, &["check", "main.dream", cache, "--time"]).output().unwrap();
