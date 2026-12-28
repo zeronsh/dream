@@ -8,8 +8,10 @@ use crate::quick::{Mark, Quick};
 use crate::recall::{Among, Recall, SPLIT, Use, WAYS, way};
 use crate::smt::{Limits, Model, Opened, Solver, Unfold, Verdict, check::check};
 use crate::term::{Arena, Made, Op, T};
+use crate::valid::Definition;
 use dream_base::{FxHashMap, FxHashSet};
 use dream_thir::{ExprId, fact};
+use std::rc::Rc;
 
 struct Step {
     node: u32,
@@ -21,6 +23,7 @@ pub struct Failure {
     pub obligation: Obligation,
     pub part: T,
     pub model: Option<Box<Model>>,
+    pub ran_out: bool,
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -70,7 +73,17 @@ pub struct Engine {
     settles: usize,
     helped: Option<Limits>,
     hasty: bool,
-    claimed: Vec<(u32, T)>,
+    claimed: Vec<(u32, T, Rc<[T]>)>,
+    beside: (u32, Rc<[T]>),
+    whole: Option<((u32, T), bool)>,
+    pub ends_at_a_failure: bool,
+    begun: u64,
+    on_invariants: u64,
+    invariant_since: Option<u64>,
+    is_checking_again: bool,
+    telling_since: Option<u64>,
+    ran_out: bool,
+    pub most: Most,
     pub trusted: Vec<Trusted>,
     pub until_one_fails: Option<Vec<bool>>,
     pub places: Vec<u32>,
@@ -139,6 +152,8 @@ impl Engine {
         self.leaves.clear();
         self.testable.clear();
         self.claimed.clear();
+        self.beside = Default::default();
+        self.whole = None;
         self.trusted.clear();
         self.places.clear();
         self.open.clear();
@@ -152,6 +167,7 @@ impl Engine {
             facts[e.0 as usize] |= b;
         }
         self.settles = SETTLES + SETTLES_PER_LOOP * loops.len();
+        self.telling_since = None;
         let mut failures = vec![];
         let (mut tries, mut misses) = ([0; 2], [0; 2]);
         let first_run = self.recall.first_run();
@@ -171,7 +187,17 @@ impl Engine {
                 self.stats.open += 1;
                 continue;
             }
+            o.folded.is_asked = matches!(ob.why, Why::Valid { .. });
             let assertion = matches!(ob.why, Why::Assert(_) | Why::Exists { .. });
+            if self.ends_at_a_failure && !failures.is_empty() {
+                break;
+            }
+            self.goes_on_to(ob.why);
+            if self.has_run_out() && failures.iter().any(|f: &Failure| f.ran_out) {
+                self.stats.open += 1;
+                self.deny(ob.why, facts);
+                continue;
+            }
             if self.along.is_led && self.along.course.open.binary_search(&(i as u32)).is_ok() {
                 self.stats.open += !matches!(ob.why, Why::Unreachable(_)) as u32;
                 self.deny(ob.why, facts);
@@ -194,6 +220,16 @@ impl Engine {
                 self.claim(ob.node, ob.goal);
                 continue;
             }
+            if matches!(ob.why, Why::Valid { .. }) {
+                self.step_from_version_to_version(o, tree, loops, ob.node);
+            }
+            if let Some(whole) = o.whole_of(ob.goal)
+                && self.holds_as_a_whole(o, tree, loops, ob.node, whole)
+            {
+                self.stats.solved += 1;
+                *misses = 0;
+                continue;
+            }
             for part in if raw { vec![ob.goal] } else { parts(&mut o.ar, ob.goal) } {
                 if self.quick.proves(&mut o.ar, part) {
                     self.stats.quick += 1;
@@ -210,7 +246,12 @@ impl Engine {
                 let attempt = contract || self.thorough && (self.along.is_led || *tries < SOLVER_CHECKS && *misses < SOLVER_MISSES) && !matches!(ob.why, Why::Exact(_));
                 let verdict = if attempt {
                     *tries += !contract as u32;
-                    self.prove(o, tree, loops, ob.node, part, if (contract || assertion) && !raw { self.budget } else { Limits::SHORT })
+                    let limits = if (contract || assertion) && !raw { self.budget } else { Limits::SHORT };
+                    match self.prove(o, tree, loops, ob.node, part, limits) {
+                        Verdict::Unsat => Verdict::Unsat,
+                        _ if !contract && self.holds_with_its_links(o, tree, loops, ob.node, part, limits) => Verdict::Unsat,
+                        other => other,
+                    }
                 } else {
                     Verdict::Exhausted
                 };
@@ -230,7 +271,7 @@ impl Engine {
                 *misses += !contract as u32;
                 self.deny(ob.why, facts);
                 if contract {
-                    failures.push(Failure { obligation: ob.clone(), part, model });
+                    failures.push(Failure { obligation: ob.clone(), part, model, ran_out: self.ran_out });
                 }
                 if !matches!(ob.why, Why::Law(_)) {
                     break;
@@ -238,7 +279,16 @@ impl Engine {
             }
         }
         self.alive.drain(..).for_each(|e| facts[e.0 as usize] &= !fact::UNREACHABLE);
+        self.goes_on_to(Why::Raw(0));
+        o.folded.is_asked = false;
+        if failures.iter().any(|f| f.ran_out || self.ends_at_a_failure) {
+            self.claimed.clear();
+        }
+        let before = self.effort;
+        self.is_checking_again = true;
         self.recheck(o, tree, loops);
+        self.is_checking_again = false;
+        self.begun += self.effort - before;
         self.finish(loops);
         failures
     }
@@ -279,14 +329,17 @@ impl Engine {
     }
     fn claim(&mut self, node: u32, goal: T) {
         if self.certify {
-            self.claimed.push((node, goal));
+            let beside = if node == self.beside.0 { self.beside.1.clone() } else { Rc::default() };
+            self.claimed.push((node, goal, beside));
         }
     }
     fn recheck(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop]) {
         self.certain.clear();
-        for (node, goal) in std::mem::take(&mut self.claimed) {
+        for (node, goal, beside) in std::mem::take(&mut self.claimed) {
+            self.beside = (node, beside);
             self.again(o, tree, loops, node, goal, "a condition");
         }
+        self.beside = Default::default();
         if !self.certify {
             return;
         }
@@ -596,6 +649,89 @@ impl Engine {
         }
     }
 
+    fn holds_as_a_whole(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, whole: T) -> bool {
+        if let Some((asked, holds)) = self.whole
+            && asked == (node, whole)
+        {
+            return holds;
+        }
+        let facts = self.known_at(o, tree, loops, node, 60);
+        let links = o.links_to(whole, &facts);
+        self.put_beside(node, &links);
+        let holds = self.quick.proves(&mut o.ar, whole) || matches!(self.prove(o, tree, loops, node, whole, Limits::WHOLE), Verdict::Unsat);
+        if holds {
+            self.claim(node, whole);
+        }
+        self.whole = Some(((node, whole), holds));
+        holds
+    }
+    fn put_beside(&mut self, node: u32, links: &[T]) {
+        if self.certify {
+            self.claimed.extend(links.iter().map(|link| (node, *link, Rc::default())));
+        }
+        let beside = if node == self.beside.0 { self.beside.1.clone() } else { Rc::default() };
+        self.beside = (node, [&beside[..], links].concat().into());
+    }
+    fn holds_with_its_links(&mut self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, part: T, limits: Limits) -> bool {
+        if !o.folded.is_used {
+            return false;
+        }
+        let facts = self.known_at(o, tree, loops, node, 60);
+        let links = o.links_within(part, &facts);
+        self.put_beside(node, &links);
+        !links.is_empty() && matches!(self.prove(o, tree, loops, node, part, limits), Verdict::Unsat)
+    }
+    fn step_from_version_to_version(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], node: u32) {
+        let last: Vec<T> = o.folded.stones.iter().filter(|s| s.0 == node).map(|s| s.1).collect();
+        if last.is_empty() {
+            return;
+        }
+        o.folded.stones.retain(|s| s.0 != node);
+        let versions = versions_below(o, &last);
+        let mut shown: FxHashMap<T, T> = FxHashMap::default();
+        let mut failed = 0;
+        let mut known: Option<Vec<T>> = None;
+        for (app, by, given) in versions {
+            let mut beside = [&given[..], &by.side[..]].concat();
+            beside.extend(by.versions.iter().filter_map(|x| shown.get(&x.1)));
+            beside.sort_unstable();
+            beside.dedup();
+            let names = if self.certify { vec![] } else { named(o, &by.versions) };
+            let short: Vec<T> = beside.iter().map(|f| o.ar.replace(*f, &names)).collect();
+            self.beside = (node, beside.into());
+            let holds = parts(&mut o.ar, by.goal).into_iter().all(|part| {
+                let holds = self.quick.proves(&mut o.ar, part) || {
+                    let goal = o.ar.replace(part, &names);
+                    let alone = [&short[..], &[o.ar.not(goal)]].concat();
+                    matches!(self.solve(o, &alone, Limits::BARE), Verdict::Unsat)
+                } || {
+                    let known = known.get_or_insert_with(|| self.known_at(o, tree, loops, node, 60).into_iter().filter(|f| !o.speaks_of_a_version(*f)).collect::<Vec<T>>());
+                    let first = [&self.beside.1[..], &known[..], &[o.ar.not(part)]].concat();
+                    matches!(self.solve(o, &first, Limits::BARE), Verdict::Unsat)
+                } || matches!(self.prove(o, tree, loops, node, part, Limits::PART), Verdict::Unsat);
+                if holds {
+                    self.claim(node, part);
+                }
+                holds
+            });
+            if holds {
+                let known = o.ar.and(&given);
+                shown.insert(app, o.ar.implies(known, app));
+            } else {
+                failed += 1;
+                if failed == VERSIONS_THAT_FAIL {
+                    break;
+                }
+            }
+        }
+        let mut beside: Vec<T> = vec![];
+        for app in last {
+            if let Some(holds) = shown.get(&app) {
+                beside.extend([*holds, o.opened(app)]);
+            }
+        }
+        self.beside = (node, beside.into());
+    }
     fn on_each_side(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], node: u32, goal: T) -> Option<Vec<(u32, T)>> {
         let first = sides(&mut o.ar, tree, node, goal)?;
         let (mut todo, mut shown) = (Vec::from(first), vec![]);
@@ -699,7 +835,7 @@ impl Engine {
         found.is_some()
     }
     fn known_at(&self, o: &mut Ops, tree: &Tree, loops: &[Loop], node: u32, joins: usize) -> Vec<T> {
-        let mut facts = vec![];
+        let mut facts = if node == self.beside.0 { self.beside.1.to_vec() } else { vec![] };
         let mut at = node;
         while at != ROOT {
             match tree.nodes[at as usize].kind {
@@ -737,10 +873,20 @@ impl Engine {
         self.heard(verdict)
     }
     fn search(&mut self, o: &mut Ops, facts: &[T], limits: Limits) -> Verdict {
+        if limits.whole {
+            return match self.attempt(o, facts, Limits::BARE) {
+                Verdict::Unsat => Verdict::Unsat,
+                _ => self.attempt(o, facts, limits),
+            };
+        }
         let deeper = limits.depth > Limits::LIKE.depth;
         let little: Vec<T> = facts.iter().enumerate().filter(|(i, f)| i + 1 == facts.len() || has_at_most(&o.ar, **f, LITTLE)).map(|(_, f)| *f).collect();
         let some = deeper && little.len() < facts.len();
         let last = self.helped.filter(|l| deeper && [Limits::SOON, Limits::LIKE, Limits::OPEN].contains(l) && facts.last().is_none_or(|goal| undecided(&o.ar, *goal).is_none()));
+        if deeper && o.is_folded_here() && matches!(self.attempt(o, facts, Limits::BARE), Verdict::Unsat) {
+            self.helped = Some(Limits::BARE);
+            return Verdict::Unsat;
+        }
         if let Some(way) = last
             && matches!(self.attempt(o, facts, way), Verdict::Unsat)
         {
@@ -750,13 +896,13 @@ impl Engine {
             self.helped = Some(Limits::LITTLE);
             return Verdict::Unsat;
         }
-        self.by_cases(o, facts, limits, MOST_CASES, some)
+        self.by_cases(o, facts, limits, MOST_CASES, some || deeper && o.is_folded_here())
     }
     fn by_cases(&mut self, o: &mut Ops, facts: &[T], limits: Limits, more: u32, bare: bool) -> Verdict {
         if limits.depth <= Limits::LIKE.depth {
             return self.attempt(o, facts, limits);
         }
-        let layered = o.layered;
+        let layered = o.layered || o.is_folded_here();
         let split = facts.last().filter(|_| more > 0).and_then(|goal| undecided(&o.ar, *goal));
         let (mut found, mut has_steps, mut was_cut) = (Verdict::Exhausted, false, None);
         let ways = if layered { &[Limits::BARE, Limits::SOON, Limits::OPEN, Limits::LIKE, limits, Limits::DEEP, Limits::NEAR][..] } else { &[Limits::LIKE, Limits::DEEP, Limits::NEAR, limits] };
@@ -827,8 +973,35 @@ impl Engine {
         o.ar = ar;
         found
     }
+    pub fn begin_a_function(&mut self) {
+        (self.begun, self.on_invariants, self.invariant_since, self.telling_since, self.ran_out) = (self.effort, 0, None, None, false);
+    }
+    pub fn begin_to_tell(&mut self) {
+        self.telling_since.get_or_insert(self.effort);
+    }
+    fn goes_on_to(&mut self, why: Why) {
+        self.on_invariants += self.invariant_since.map_or(0, |at| self.effort - at);
+        self.invariant_since = matches!(why, Why::Valid { .. }).then_some(self.effort);
+    }
+    fn has_run_out(&self) -> bool {
+        if self.is_checking_again {
+            return false;
+        }
+        if let Some(since) = self.telling_since {
+            return self.effort - since > self.most.for_its_messages;
+        }
+        let times = if self.certify { MORE_TO_CERTIFY } else { 1 };
+        let on_invariants = self.invariant_since.map_or(0, |at| self.on_invariants + self.effort - at);
+        self.effort - self.begun > times * self.most.for_a_function || on_invariants > times * self.most.for_its_invariants
+    }
     fn attempt(&mut self, o: &mut Ops, facts: &[T], limits: Limits) -> Verdict {
+        self.ran_out = self.has_run_out();
+        if self.ran_out {
+            return Verdict::Exhausted;
+        }
         self.stats.solver_calls += 1;
+        o.wants_only(facts.last().copied().filter(|_| limits.whole));
+        o.keeps_shut(limits.depth == Limits::LITTLE.depth);
         let mut ar = std::mem::take(&mut o.ar);
         let sh = o.sh;
         let verdict = if self.certify {
@@ -859,6 +1032,8 @@ impl Engine {
             self.solver.solve(&mut ar, facts, &mut Unfolder { sh, ops: o }, limits)
         };
         o.ar = ar;
+        o.wants_only(None);
+        o.keeps_shut(false);
         self.effort += self.solver.effort();
         if self.recall.is_on
             && matches!(verdict, Verdict::Unsat)
@@ -926,6 +1101,61 @@ impl Engine {
 
 fn is_of_constants(ar: &Arena, t: T) -> bool {
     ar.args(t).iter().all(|x| !matches!(ar.op(*x), Op::Sym | Op::App) && is_of_constants(ar, *x))
+}
+
+#[derive(Clone, Copy)]
+pub struct Most {
+    pub for_a_function: u64,
+    pub for_its_invariants: u64,
+    pub for_its_messages: u64,
+}
+impl Default for Most {
+    fn default() -> Most {
+        Most { for_a_function: 500_000_000, for_its_invariants: 60_000_000, for_its_messages: 20_000_000 }
+    }
+}
+const MORE_TO_CERTIFY: u64 = 4;
+const VERSIONS_THAT_FAIL: usize = 3;
+fn named(o: &mut Ops, versions: &[(Vec<T>, T)]) -> Vec<(T, T)> {
+    let mut names: Vec<(T, T)> = vec![];
+    for (_, app) in versions {
+        let v = o.ar.arg(*app, 0);
+        if names.iter().all(|x| x.0 != v) {
+            let k = o.ar.node(v).k;
+            names.push((v, o.ar.sym(k, dream_base::sym::EMPTY)));
+        }
+    }
+    names
+}
+fn versions_below(o: &mut Ops, last: &[T]) -> Vec<(T, Definition, Vec<T>)> {
+    let mut seen: FxHashMap<T, Option<Definition>> = FxHashMap::default();
+    let (mut order, mut open) = (vec![], last.iter().map(|app| (*app, false)).collect::<Vec<_>>());
+    while let Some((app, is_below_done)) = open.pop() {
+        if is_below_done {
+            order.push(app);
+            continue;
+        }
+        if seen.contains_key(&app) {
+            continue;
+        }
+        let by = o.defined(app);
+        if let Some(by) = &by {
+            open.push((app, true));
+            open.extend(by.versions.iter().map(|x| (x.1, false)));
+        }
+        seen.insert(app, by);
+    }
+    let mut given: FxHashMap<T, Vec<T>> = last.iter().map(|app| (*app, vec![])).collect();
+    for app in order.iter().rev() {
+        let (Some(Some(by)), Some(own)) = (seen.get(app), given.get(app).cloned()) else { continue };
+        for (more, below) in &by.versions {
+            let mut all = [&own[..], &more[..]].concat();
+            all.sort_unstable();
+            all.dedup();
+            given.entry(*below).and_modify(|g| g.retain(|x| all.contains(x))).or_insert(all);
+        }
+    }
+    order.into_iter().filter_map(|app| Some((app, seen.remove(&app)??, given.remove(&app)?))).collect()
 }
 
 struct Noting<'a, 'p> {

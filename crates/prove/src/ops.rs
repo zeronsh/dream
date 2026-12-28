@@ -114,6 +114,8 @@ pub struct Ops<'p> {
     orders: FxHashMap<(Ty, bool), Option<bool>>,
     pub carrying: FxHashMap<Ty, bool>,
     pub recursive: FxHashMap<Ty, bool>,
+    pub counts: FxHashMap<Ty, usize>,
+    pub says_of_each: FxHashMap<Ty, bool>,
     pub keys: Vec<Key>,
     key_ids: FxHashMap<Key, u32>,
     unfolded: FxHashMap<T, T>,
@@ -140,6 +142,7 @@ pub struct Ops<'p> {
     pub memory: crate::memory::Memory,
     pub words: Vec<crate::memory::guard::Word<'p>>,
     pub known: crate::valid::Known<'p>,
+    pub folded: crate::valid::Folded,
     pub tables: crate::tables::Tables,
     pub about: Option<DefId>,
     asked: Option<(DefId, FxHashSet<DefId>)>,
@@ -175,6 +178,8 @@ impl<'p> Ops<'p> {
             orders: FxHashMap::default(),
             carrying: FxHashMap::default(),
             recursive: FxHashMap::default(),
+            counts: FxHashMap::default(),
+            says_of_each: FxHashMap::default(),
             keys: vec![],
             key_ids: FxHashMap::default(),
             unfolded: FxHashMap::default(),
@@ -199,6 +204,7 @@ impl<'p> Ops<'p> {
             memory: Default::default(),
             words: vec![],
             known: Default::default(),
+            folded: Default::default(),
             tables: Default::default(),
             about: None,
             asked: None,
@@ -213,6 +219,9 @@ impl<'p> Ops<'p> {
         self.orders.clear();
         self.carrying.clear();
         self.recursive.clear();
+        self.counts.clear();
+        self.says_of_each.clear();
+        self.folded.clear();
         self.keys.clear();
         self.key_ids.clear();
         self.unfolded.clear();
@@ -1668,11 +1677,15 @@ pub struct Unfolder<'a, 'p> {
     pub ops: &'a mut Ops<'p>,
 }
 impl Unfolder<'_, '_> {
-    fn unfold_valid(&mut self, ar: &mut Arena, app: T, t: Ty) -> Option<T> {
+    fn unfold_valid(&mut self, ar: &mut Arena, app: T, t: Ty, is_whole: bool) -> Option<T> {
         let v = ar.arg(app, 0);
         std::mem::swap(ar, &mut self.ops.ar);
         let (side, bound) = (std::mem::take(&mut self.ops.side), std::mem::take(&mut self.ops.bound));
-        let inside = self.ops.valid_unfolded(v, t);
+        let inside = match self.ops.defined(app) {
+            Some(by) => Some(by.goal),
+            None if !is_whole => self.ops.but_unfolded(app, t),
+            None => self.ops.valid_unfolded(v, t),
+        };
         let same = inside.map(|x| self.ops.ar.iff(app, x));
         (self.ops.side, self.ops.bound) = (side, bound);
         std::mem::swap(ar, &mut self.ops.ar);
@@ -1688,14 +1701,17 @@ impl Unfold for Unfolder<'_, '_> {
                 FnInfo { heavy: true, .. } | FnInfo { folded: true, .. } => Opened::Large,
                 _ => Opened::Always,
             },
-            Some(Key::Prim("valid", _)) => Opened::Large,
+            Some(Key::Prim("valid" | crate::valid::BUT, _)) => Opened::Large,
             _ => Opened::Always,
         }
     }
     fn unfold(&mut self, ar: &mut Arena, app: T) -> Option<T> {
-        let (def, targs) = match *self.ops.keys.get((ar.payload(app) as usize).checked_sub(16)?)? {
+        let key = *self.ops.keys.get((ar.payload(app) as usize).checked_sub(16)?)?;
+        let (def, targs) = match key {
             Key::Fn(def, targs) => (def, targs),
-            Key::Prim("valid", t) => return self.unfold_valid(ar, app, t),
+            Key::Prim("valid" | crate::valid::BUT, t) if self.ops.is_kept_shut(t) => return None,
+            Key::Prim("valid", t) => return self.unfold_valid(ar, app, t, true),
+            Key::Prim(crate::valid::BUT, t) => return self.unfold_valid(ar, app, t, false),
             _ => return None,
         };
         let sig = self.sh.p.fns.get(&def)?;

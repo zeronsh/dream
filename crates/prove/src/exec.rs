@@ -627,7 +627,9 @@ impl<'a, 'p> Exec<'a, 'p> {
             let f = self.o.valid(v, t);
             self.assume(f);
             if self.o.ar.op(f) == Op::App {
-                self.o.owed(v, t, sym::EMPTY).into_iter().for_each(|p| self.assume(p.goal));
+                let inside: Vec<T> = self.o.owed(v, t, sym::EMPTY).into_iter().map(|p| p.goal).collect();
+                let inside = self.o.ar.and(&inside);
+                self.assume(inside);
             }
         }
     }
@@ -656,8 +658,12 @@ impl<'a, 'p> Exec<'a, 'p> {
             return;
         }
         let whole = self.o.valid(v, t);
+        self.flush();
+        self.o.lay_a_stone(v, t, self.at);
+        self.flush();
+        let is_new = self.o.is_put_together(v);
         for p in self.o.owed(v, t, path) {
-            let goal = if self.o.ar.op(whole) == Op::App { self.o.ar.or(&[whole, p.goal]) } else { p.goal };
+            let goal = if is_new && self.o.ar.op(whole) != Op::App { p.goal } else { self.o.is_whole_or(whole, v, t, p.goal) };
             self.owes(goal, Why::Valid { at, clause: p.clause, of: p.of, path: p.path, when }, |_| p.from);
         }
         self.trust_values(v, t);

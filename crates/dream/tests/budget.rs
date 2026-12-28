@@ -305,7 +305,7 @@ fn main() {}
 #[test]
 fn invariants_of_what_merely_lies_in_a_value_cost_little() {
     const FIELDS: [&str; 4] = ["one: Bits = Bits {}", "two: Vec<Bits> = []", "three: Vec<Lane> = []", "four: Vec<Lane?> = []"];
-    const ALLOWED: [u64; 4] = [140_000_000, 700_000_000, 1_300_000_000, 2_400_000_000];
+    const ALLOWED: [u64; 4] = [10_300_000, 13_300_000, 14_300_000, 15_500_000];
     let directory = compiler().place().join("held");
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
@@ -318,6 +318,83 @@ fn invariants_of_what_merely_lies_in_a_value_cost_little() {
     });
     println!("{spent:?} of {ALLOWED:?}");
     assert!(spent.iter().zip(ALLOWED).all(|(n, allowed)| n.is_none_or(|n| n < allowed)), "a function that holds a list within a list takes {spent:?} instructions with one to four fields that have invariants, more than {ALLOWED:?}");
+}
+
+const BITS: &str = "ghost fn member(words: [u64], i: usize) -> bool {
+    i / 64 < words.len && words[i / 64] >> (i % 64) as u32 & 1 == 1
+}
+ghost fn tells(up: [u64], down: [u64]) -> bool {
+    down.len <= up.len * 64 &&
+        (forall k in 0..down.len: member(up, k) == (down[k] != 0)) &&
+        forall k in down.len..up.len * 64: !member(up, k)
+}
+struct Bits {
+    a: Vec<u64> = []
+    b: Vec<u64> = []
+    c: Vec<u64> = []
+    invariant tells(c, b)
+    invariant tells(b, a)
+}
+";
+
+fn changes_far_inside(depth: usize, fields: usize, changes: &[&str]) -> String {
+    let own: String = (0..fields).map(|i| format!("    f{i}: {}\n", if i % 2 == 0 { "Bits = Bits {}" } else { "Vec<Bits> = []" })).collect();
+    let around: String = (1..=depth).map(|d| format!("struct L{d} {{\n    n: u64 = 0\n    x: Vec<Vec<L{}>> = []\n    own: Bits = Bits {{}}\n}}\n", d - 1)).collect();
+    let place = |d: usize| format!("t{}", ".x[i][j]".repeat(d));
+    let is_there: Vec<String> = (0..depth).map(|d| format!("i < {0}.x.len && j < {0}.x[i].len", place(d))).collect();
+    let body: String = changes.iter().enumerate().map(|(k, change)| format!("    if k > {k} && {} {{ {}.{change} }}\n", is_there.join(" && "), place(depth))).collect();
+    format!("{BITS}struct L0 {{\n    n: u64 = 0\n{own}}}\n{around}fn row(mut t: L{depth}, i: usize, j: usize, k: usize) {{\n{body}}}\nfn main() {{}}\n")
+}
+
+#[test]
+fn what_is_changed_deep_inside_costs_as_much_as_there_is_of_it() {
+    const TURNS: [usize; 3] = [1, 4, 8];
+    const ALLOWED: [(usize, usize, [u64; 3]); 6] = [(1, 2, [10, 30, 80]), (1, 6, [10, 30, 80]), (2, 2, [19, 83, 222]), (2, 6, [19, 83, 222]), (3, 2, [34, 175, 432]), (3, 6, [34, 175, 432])];
+    let directory = compiler().place().join("inside");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let check = |name: &str, text: String| {
+        let source = directory.join(format!("{name}.dream"));
+        std::fs::write(&source, text).unwrap();
+        compiler().run(&["check", "--no-cache", "-j1", source.to_str().unwrap()])
+    };
+    let spent = par_map(ALLOWED.len() * TURNS.len(), 1, |i| {
+        let ((depth, fields, _), turns) = (ALLOWED[i / TURNS.len()], TURNS[i % TURNS.len()]);
+        let (done, instructions) = check(&format!("{depth}_{fields}_{turns}"), changes_far_inside(depth, fields, &vec!["f0 = Bits {}"; turns]));
+        assert!(done.status.success(), "{depth} deep, {fields} fields, {turns} times\n{}", String::from_utf8_lossy(&done.stderr));
+        instructions
+    });
+    let mut table = format!("{:<24}{}\n", "millions: used / allowed", TURNS.map(|n| format!("{n:>10} `if`s ")).concat());
+    let mut is_over = false;
+    for ((depth, fields, allowed), spent) in ALLOWED.iter().zip(spent.chunks(TURNS.len())) {
+        write!(table, "{:<24}", format!("{depth} deep, {fields} fields")).unwrap();
+        for (n, allowed) in spent.iter().zip(allowed) {
+            let n = n.unwrap_or(0) / 1_000_000;
+            write!(table, "{n:>9} /{allowed:>5} ").unwrap();
+            is_over |= n > *allowed;
+        }
+        table += "\n";
+    }
+    println!("{table}");
+    assert!(!is_over, "a change deep inside a value is proven for more than itself\n{table}");
+}
+
+#[test]
+fn a_function_with_too_much_to_prove_ends_and_says_so() {
+    const ALLOWED: u64 = 38_000_000_000;
+    let directory = compiler().place().join("too_much");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let source = directory.join("too_much.dream");
+    let changes = [&["f0 = Bits {}"; 7][..], &["f0.b = []"]].concat();
+    std::fs::write(&source, changes_far_inside(3, 6, &changes).replace("k > 7", "k < 1")).unwrap();
+    let (done, instructions) = compiler().run(&["check", "--no-cache", "-j1", source.to_str().unwrap()]);
+    let said = String::from_utf8_lossy(&done.stderr);
+    println!("{instructions:?} of {ALLOWED}");
+    assert!(!done.status.success());
+    let sentence = "error E0710: the `invariant` of `Bits` takes `row` more work to prove than one function gets: split it into functions that change less at once, or let the `invariant` call a `@folded` `ghost fn` of another file, which is not opened here";
+    assert!(said.contains(sentence), "{said}");
+    assert!(instructions.is_none_or(|n| n < ALLOWED), "a function whose invariants cannot be proven takes {instructions:?} instructions, more than {ALLOWED}");
 }
 
 const LARGE: [(&str, &str, &str, u64); 7] = [

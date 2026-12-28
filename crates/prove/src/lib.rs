@@ -195,6 +195,7 @@ impl<'p> Prover<'p> {
 
     pub fn prove(&mut self, def: DefId) -> Proof {
         let (work, gave_up) = (self.engine.effort, self.engine.gave_up);
+        self.engine.begin_a_function();
         let mut out = self.prove_all_of(def);
         out.stats.work = self.engine.effort - work;
         out.stats.gave_up = self.engine.gave_up - gave_up;
@@ -260,6 +261,23 @@ impl<'p> Prover<'p> {
         }
     }
     fn reason(&mut self, def: DefId) -> Proof {
+        self.engine.begin_a_function();
+        self.ops.folded.is_off = false;
+        let out = self.reason_once(def);
+        if !self.gives_up_folding(!out.diags.is_empty()) {
+            return out;
+        }
+        self.ops.folded.is_off = true;
+        self.engine.recall.be_careful();
+        self.engine.judge.forget();
+        let out = self.reason_once(def);
+        self.engine.recall.forget_course();
+        out
+    }
+    fn gives_up_folding(&self, failed: bool) -> bool {
+        failed && self.ops.folded.is_used && !self.ops.folded.is_off
+    }
+    fn reason_once(&mut self, def: DefId) -> Proof {
         let sh = self.ops.sh;
         let Some(body) = sh.p.body(def) else { return Proof::default() };
         let wrong = [acting(sh, def, body), relying(sh, def, body)].concat();
@@ -297,8 +315,14 @@ impl<'p> Prover<'p> {
         let Exec { tree, mut loops, obligations, expected, scenes, assumptions, believed, .. } = x;
         out.assumptions = assumptions;
         self.engine.testable = obligations.iter().filter_map(|o| if let Why::Assert(e) = o.why { report::checkable(sh, body, e).then_some(e) } else { None }).collect();
+        self.engine.ends_at_a_failure = self.ops.folded.is_used;
         let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut out.facts);
+        self.engine.ends_at_a_failure = false;
         out.stats = self.engine.stats;
+        if self.gives_up_folding(!failures.is_empty()) {
+            out.diags.push(Diag::error("E0710", sh.p.defs[def].span, ""));
+            return out;
+        }
         let contradictions = self.engine.contradictions(&mut self.ops, &tree, &mut loops, &believed);
         out.diags.extend(contradictions.into_iter().map(|x| report::contradicts(sh, def, x)));
         let mut ground = Ground { tree, loops, inductions: vec![] };

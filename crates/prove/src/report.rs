@@ -313,6 +313,7 @@ pub fn contradicts(sh: &crate::shared::Shared, def: DefId, x: Believed) -> Diag 
     }
 }
 pub fn diagnose<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground, body: &Body, f: &Failure, scenes: &[Scene<'p>]) -> Diag {
+    engine.begin_to_tell();
     let mut d = what_is_missing(o, engine, ground, body, f, scenes);
     if let Some((method, ty)) = has_no_bounds(o, f) {
         let p = o.sh.p;
@@ -386,6 +387,13 @@ fn what_is_missing<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground
         }
         Why::Check(..) | Why::Unreachable(_) | Why::Exact(_) | Why::Checked(_) => unreachable!(),
     };
+    if f.ran_out {
+        return if let Why::Valid { at, clause, of, .. } = f.obligation.why {
+            Diag::error("E0710", at, format!("the `invariant` of `{}` takes `{}` more work to prove than one function gets: {LESS_AT_ONCE}", name(of), name(def))).label(clause, "this was being shown").note(REST_NOT_SEEN)
+        } else {
+            d.note(format!("all that is shown in `{}` takes more work than one function gets: {LESS_AT_ONCE}", name(def))).note(REST_NOT_SEEN)
+        };
+    }
     let (clause, asked) = match f.obligation.why {
         Why::Requires { clause, .. } => (clause, "required here"),
         Why::Valid { clause, .. } => (clause, "this must hold"),
@@ -435,6 +443,8 @@ fn what_is_missing<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground
     }
     d
 }
+const LESS_AT_ONCE: &str = "split it into functions that change less at once, or let the `invariant` call a `@folded` `ghost fn` of another file, which is not opened here";
+const REST_NOT_SEEN: &str = "what comes after this place was not looked at";
 const LOOKED_AT_IN_ITS_PLACE: &str = "other programs can change or cut a file while this one looks at it in its place, so the safe way is to read out of it and to check the copy: `read_from`, `load` and `read_text` of `Mapped`, `read` and `change` of `Shared`; where it is certain that nobody changes or cuts the file as long as the view is used, say so before the call with `assume`, which is recorded in `dream.assume`";
 const NO_EXAMPLE: &str = "no counterexample is known: it holds for the values that the proof search ended with, so it may be true and need an `assert` with an intermediate step";
 const GAVE_UP: &str = "the proof search ran out of budget: add an `assert` or an `invariant` with an intermediate step";

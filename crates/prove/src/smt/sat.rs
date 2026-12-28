@@ -52,6 +52,7 @@ pub struct Limits {
     pub large: bool,
     pub steps: bool,
     pub alike: bool,
+    pub whole: bool,
 }
 impl Default for Limits {
     fn default() -> Limits {
@@ -66,17 +67,18 @@ impl Limits {
             _ => Opened::Always,
         }
     }
-    pub const FULL: Limits = Limits { conflicts: 6000, rounds: 400, instances: 1500, work: 4_000_000, nodes: 12_000, depth: 4, large: true, steps: false, alike: false };
-    pub const DEEP: Limits = Limits { conflicts: 1500, rounds: 200, instances: 600, work: 1_000_000, nodes: 6_000, depth: 4, large: false, steps: false, alike: false };
+    pub const FULL: Limits = Limits { conflicts: 6000, rounds: 400, instances: 1500, work: 4_000_000, nodes: 12_000, depth: 4, large: true, steps: false, alike: false, whole: false };
+    pub const DEEP: Limits = Limits { conflicts: 1500, rounds: 200, instances: 600, work: 1_000_000, nodes: 6_000, depth: 4, large: false, steps: false, alike: false, whole: false };
     pub const PART: Limits = Limits { large: true, ..Limits::DEEP };
-    pub const OPEN: Limits = Limits { conflicts: 400, rounds: 60, instances: 200, work: 100_000, nodes: 3_000, depth: 4, large: true, steps: false, alike: false };
-    pub const NEAR: Limits = Limits { conflicts: 1500, rounds: 120, instances: 300, work: 400_000, nodes: 4_000, depth: 1, large: false, steps: false, alike: false };
+    pub const OPEN: Limits = Limits { conflicts: 400, rounds: 60, instances: 200, work: 100_000, nodes: 3_000, depth: 4, large: true, steps: false, alike: false, whole: false };
+    pub const NEAR: Limits = Limits { conflicts: 1500, rounds: 120, instances: 300, work: 400_000, nodes: 4_000, depth: 1, large: false, steps: false, alike: false, whole: false };
     pub const LIKE: Limits = Limits { alike: true, ..Limits::NEAR };
     pub const SOON: Limits = Limits { work: 100_000, ..Limits::LIKE };
-    pub const BARE: Limits = Limits { conflicts: 400, rounds: 60, instances: 200, work: 100_000, nodes: 3_000, depth: 0, large: false, steps: false, alike: false };
+    pub const BARE: Limits = Limits { conflicts: 400, rounds: 60, instances: 200, work: 100_000, nodes: 3_000, depth: 0, large: false, steps: false, alike: false, whole: false };
     pub const STEPS: Limits = Limits { steps: true, ..Limits::PART };
+    pub const WHOLE: Limits = Limits { whole: true, ..Limits::PART };
     pub const LITTLE: Limits = Limits { depth: 2, large: true, ..Limits::BARE };
-    pub const SHORT: Limits = Limits { conflicts: 100, rounds: 40, instances: 120, work: 20_000, nodes: 2_500, depth: 1, large: true, steps: false, alike: false };
+    pub const SHORT: Limits = Limits { conflicts: 100, rounds: 40, instances: 120, work: 20_000, nodes: 2_500, depth: 1, large: true, steps: false, alike: false, whole: false };
 }
 
 const MASKS_OF_ALL: u64 = 40;
