@@ -3,6 +3,7 @@
 #[path = "ended.rs"]
 mod ended;
 
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::LazyLock;
@@ -24,8 +25,46 @@ pub fn on_windows(program: impl AsRef<Path>) -> Command {
     c
 }
 
+const SERVER_WAS_JUST_ENDING: &str = "wine client error:0: recvmsg: Connection reset by peer";
+
 pub fn ran(command: &mut Command) -> Output {
+    let first = ran_within(command, MOST_WORK, LONGEST_REST);
+    if !was_not_started(&first) {
+        return first;
+    }
+    let what = command.get_args().next().unwrap_or(command.get_program()).to_string_lossy().into_owned();
+    _ = std::io::stderr().write_all(format!("\nREPEATED ONCE: {what}: wine did not start it: {SERVER_WAS_JUST_ENDING}\n").as_bytes());
     ran_within(command, MOST_WORK, LONGEST_REST)
+}
+
+fn was_not_started(ran: &Output) -> bool {
+    !ran.status.success() && ran.stdout.is_empty() && String::from_utf8_lossy(&ran.stderr).trim() == SERVER_WAS_JUST_ENDING
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn only_what_wine_did_not_start_is_repeated_and_only_once() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("repeated-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let error = format!("echo '{SERVER_WAS_JUST_ENDING}' >&2");
+    let cases = [
+        ("starts_at_the_second_try", format!("[ $(wc -l < runs) = 1 ] && {{ {error}; exit 1; }}; echo done"), 2, true),
+        ("never_starts", format!("{error}; exit 1"), 2, false),
+        ("has_written", format!("echo some; {error}; exit 1"), 1, false),
+        ("says_more", format!("{error}; echo more >&2; exit 1"), 1, false),
+        ("fails", "echo other >&2; exit 1".into(), 1, false),
+        ("succeeds", error.clone(), 1, true),
+    ];
+    for (name, body, runs, is_right) in cases {
+        let place = folder.join(name);
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::write(place.join("runs"), "").unwrap();
+        std::fs::write(place.join("program"), format!("echo run >> runs\n{body}\n")).unwrap();
+        let ran = ran(Command::new("sh").arg("program").current_dir(&place).stdin(Stdio::null()));
+        let counted = std::fs::read_to_string(place.join("runs")).unwrap().lines().count();
+        assert_eq!((counted, ran.status.success()), (runs, is_right), "{name}: {ran:?}");
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[cfg(not(target_os = "linux"))]
