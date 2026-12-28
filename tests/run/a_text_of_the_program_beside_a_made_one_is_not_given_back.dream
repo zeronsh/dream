@@ -1,0 +1,124 @@
+use std.alloc.Heap
+
+struct Seen { t: str, n: usize }
+struct Two<T> { a: T, b: T }
+enum Way { One(str), Pair(str, str), None }
+
+const FIXED: str = "a fixed text of the program"
+
+trait Dup {
+    fn dup(self) -> Self
+        needs Alloc
+}
+
+impl Dup for str {
+    fn dup(self) -> str
+        needs Alloc
+    {
+        self
+    }
+}
+
+trait Same {
+    fn same(self) -> Self
+        needs Alloc
+}
+
+impl Same for str {
+    fn same(self) -> str
+        needs Alloc
+    {
+        FIXED
+    }
+}
+
+trait Maybe {
+    fn maybe(self, k: usize) -> Self
+        needs Alloc
+}
+
+impl Maybe for str {
+    fn maybe(self, k: usize) -> str
+        needs Alloc
+    {
+        if k % 2 == 0 { "lit" } else { "{self}+{k}" }
+    }
+}
+
+@noinline
+fn look(s: Seen) -> usize { s.t.len + s.n }
+
+@noinline
+fn look_pair(p: (str, usize)) -> usize { p.0.len + p.1 }
+
+@noinline
+fn look_list(l: [str]) -> usize { var n = 0; for x in l { n += x.len }; n }
+
+@noinline
+fn look_way(w: Way) -> usize { match w { One(a) => a.len, Pair(a, b) => a.len + b.len, None => 0 } }
+
+@noinline
+fn look_two<T: Dup + Same + Copy>(w: Two<T>, c: fn(T))
+    needs Alloc
+{
+    c(w.a.dup());
+    c(w.b.same());
+    c(w.a)
+}
+
+fn made<T: Maybe + Copy>(s: T, k: usize, c: fn(Two<T>))
+    needs Alloc
+{
+    c(Two { a: s.maybe(k), b: s })
+}
+
+fn noise(n: usize) -> usize
+    needs Alloc
+{
+    let a = "zzzzzzzzzzzzzzzzzzzz{n}";
+    let b = "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy{n}";
+    a.len + b.len
+}
+
+fn run(k: usize) -> usize
+    needs Alloc
+{
+    let name = "a name {k}"
+    var last: str = "none"
+    var all: Vec<str> = []
+    var n = 0usize
+    n += look(Seen { t: if k % 3 == 0 { "lit" } else { "{k} made" }, n: 1 })
+    n += look(Seen { t: if k % 3 == 0 { name } else { "{k} made" }, n: 1 })
+    n += look(Seen { t: match k % 4 { 0 => FIXED, 1 => name, 2 => "{k}", _ => "x" }, n: 1 })
+    n += look_pair((if k > 4 { name } else { "{name} too" }, 2))
+    n += look_list([if k > 4 { FIXED } else { "{k}" }, name, "{k}{k}", "lit"])
+    n += look_way(
+        if k % 2 == 0 { Way.One(if k > 3 { "{k}" } else { "lit" }) } else { Way.Pair(name, "{k}") }
+    )
+    let kept = Seen { t: if k % 2 == 0 { FIXED } else { "{k} kept" }, n: k }
+    let pair = (if k % 2 == 1 { name } else { "{k} pair" }, kept)
+    last = pair.0
+    all.push(if k % 3 == 1 { "lit" } else { "{k} all" })
+    all.push(last)
+    all.push(if k > 5 { kept.t } else { "{kept.t}!" })
+    look_two(Two { a: if k % 2 == 0 { "two" } else { "{k} two" }, b: name }, |x| all.push(x))
+    made(name, k, |x| { all.push(x.a); all.push(x.b) })
+    n += noise(k)
+    for x in all { n += x.len }
+    let whole = all.join("|")
+    if whole.contains("zzz") || whole.contains("yyy") { panic("overwritten: {whole}") }
+    let want = "{if k % 3 == 1 { "lit" } else { "{k} all" }}|{if k % 2 == 1 { "a name {k}" } else { "{k} pair" }}"
+    if !whole.starts_with(want) || !whole.contains(FIXED) || !name.starts_with("a name") {
+        panic("wrong: {whole}")
+    }
+    n + name.len + last.len
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var n = 0
+    for k in 0..12usize { n += run(k) }
+    Out.println("{n} {FIXED}")
+}
