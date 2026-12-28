@@ -65,8 +65,8 @@ impl<T> DefMap<T> {
         self.slot(*d).map(|s| &mut self.entries[s].1)
     }
     pub fn reserve(&mut self, ids: usize, entries: usize) {
-        self.slots.reserve(ids);
-        self.entries.reserve(entries);
+        self.slots.reserve_exact(ids);
+        self.entries.reserve_exact(entries);
     }
     pub fn contains_key(&self, d: &DefId) -> bool {
         self.slot(*d).is_some()
@@ -701,18 +701,18 @@ impl Program {
         }
     }
     pub fn reserve(&mut self, defs: usize) {
-        self.defs.raw.reserve(defs);
-        self.bodies.raw.reserve(defs);
-        self.adts.reserve(defs, self.adts.len());
-        self.fns.reserve(defs, self.fns.len());
-        self.traits.reserve(defs, self.traits.len());
-        self.services.reserve(defs, self.services.len());
-        self.impls.reserve(defs, self.impls.len());
-        self.impls_of_trait.reserve(defs, self.impls_of_trait.len());
-        self.impls_of_service.reserve(defs, self.impls_of_service.len());
-        self.consts.reserve(defs, self.consts.len());
-        self.laws.reserve(defs, self.laws.len());
-        self.opaque.reserve(defs, self.opaque.len());
+        self.defs.raw.reserve_exact(defs);
+        self.bodies.raw.reserve_exact(defs);
+        self.adts.reserve(defs, self.adts.len() / 2);
+        self.fns.reserve(defs, self.fns.len() / 2);
+        self.traits.reserve(defs, self.traits.len() / 2);
+        self.services.reserve(defs, self.services.len() / 2);
+        self.impls.reserve(defs, self.impls.len() / 2);
+        self.impls_of_trait.reserve(defs, self.impls_of_trait.len() / 2);
+        self.impls_of_service.reserve(defs, self.impls_of_service.len() / 2);
+        self.consts.reserve(defs, self.consts.len() / 2);
+        self.laws.reserve(defs, self.laws.len() / 2);
+        self.opaque.reserve(defs, self.opaque.len() / 2);
         self.impl_index.reserve(self.impl_index.len() / 8);
     }
     pub fn path(&self, d: DefId) -> String {

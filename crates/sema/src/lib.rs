@@ -85,12 +85,12 @@ impl Known {
     }
     pub fn reserve(&mut self) {
         let s = &mut self.0;
-        let room = s.p.defs.len();
+        let room = s.p.defs.len() / 2;
         s.p.reserve(room);
-        s.src.raw.reserve(room);
-        s.scopes.raw.reserve(room);
-        s.item_defs.reserve(room);
-        s.block_scopes.reserve(room);
+        s.src.raw.reserve_exact(room);
+        s.scopes.raw.reserve_exact(room);
+        s.item_defs.reserve_exact(room);
+        s.block_scopes.reserve_exact(room);
         s.modules.reserve(s.modules.len() / 8);
         s.module_scope.reserve(s.module_scope.len() / 8);
         s.thunks.reserve(s.thunks.len() / 8);
