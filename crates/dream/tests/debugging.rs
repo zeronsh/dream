@@ -38,6 +38,13 @@ fn interpreted_programs_use_the_files_of_this_system() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn interpreted_programs_lock_files_make_holes_and_keep_attributes() {
+    let said = ran(&cases().join("../.."), "test --interp tests/std/system_files.dream holes attributes owners others");
+    assert!(said.ends_with("7 passed, 0 failed\n--- exit status 0\n"), "{said}");
+}
+
+#[test]
 fn interpreted_programs_start_tasks() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("interpreted-tasks");
     std::fs::create_dir_all(&dir).unwrap();

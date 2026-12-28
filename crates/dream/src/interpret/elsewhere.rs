@@ -6,7 +6,7 @@ use super::*;
 use files::*;
 use std::collections::BTreeMap;
 use std::ffi::{CStr, OsStr};
-use std::fs::{File, FileTimes, ReadDir};
+use std::fs::{File, FileTimes, ReadDir, TryLockError};
 use std::io::{Error, ErrorKind, Read as _, Result, Seek as _, SeekFrom, Write as _};
 use std::iter::Peekable;
 use std::mem::ManuallyDrop;
@@ -17,6 +17,9 @@ use std::time::{Duration, Instant, SystemTime};
 const NOT_PERMITTED: i64 = -1;
 const NOT_FOUND: i64 = -2;
 const UNKNOWN_FAILURE: i64 = -5;
+const NOT_AT_ONCE: i64 = -11;
+const NO_SUCH_ATTRIBUTE: i64 = -61;
+const NOT_SUPPORTED: i64 = -95;
 const BAD_FILE: i64 = -9;
 const NOT_ALLOWED: i64 = -13;
 const NOT_A_FOLDER: i64 = -20;
@@ -30,9 +33,19 @@ const RECENT_WALL: i64 = 5;
 const HERE: i64 = -100;
 const NOT_THROUGH_LINKS: i64 = 0x100;
 const LEFT_AS_IT_IS: i64 = (1 << 30) - 2;
+const SET_TO_NOW: i64 = (1 << 30) - 1;
 const REMOVES_A_FOLDER: i64 = 0x200;
 const DAY: Duration = Duration::from_secs(86400);
 const ENTRY_HEADER: usize = 19;
+const LOCKED_BY_MANY: i64 = 1;
+const LOCKED_ALONE: i64 = 2;
+const AT_ONCE: i64 = 4;
+const NO_LONGER_LOCKED: i64 = 8;
+const DUPLICATED_ABOVE: i64 = 1030;
+const KNOWN_CONTROLS: [i64; 5] = [1, 2, 3, 4, DUPLICATED_ABOVE];
+const ONLY_IF_FREE: i64 = 1;
+const A_HOLE: i64 = 3;
+const ZEROS: [u8; 1 << 16] = [0; 1 << 16];
 
 struct Folder {
     path: PathBuf,
@@ -42,7 +55,10 @@ static FOLDERS: Mutex<BTreeMap<i64, Folder>> = Mutex::new(BTreeMap::new());
 
 fn on_linux(e: Error) -> i64 {
     match e.raw_os_error() {
+        None => of_kind(e.kind()),
         _ if cfg!(windows) => of_kind(e.kind()),
+        Some(45 | 102) if cfg!(target_os = "macos") => NOT_SUPPORTED,
+        Some(93) if cfg!(target_os = "macos") => NO_SUCH_ATTRIBUTE,
         Some(35) if cfg!(any(target_os = "macos", target_os = "freebsd")) => -11,
         Some(11) if cfg!(any(target_os = "macos", target_os = "freebsd")) => -35,
         Some(62) if cfg!(any(target_os = "macos", target_os = "freebsd")) => -40,
@@ -66,6 +82,8 @@ fn of_kind(kind: ErrorKind) -> i64 {
         ErrorKind::BrokenPipe => -32,
         ErrorKind::StorageFull => -28,
         ErrorKind::DirectoryNotEmpty => -39,
+        ErrorKind::WouldBlock => NOT_AT_ONCE,
+        ErrorKind::Unsupported => NOT_SUPPORTED,
         _ => UNKNOWN_FAILURE,
     }
 }
@@ -165,10 +183,11 @@ fn clock(which: i64, into: i64) -> i64 {
 
 fn change_times(path: PathBuf, times: i64, how: i64) -> i64 {
     if how & NOT_THROUGH_LINKS != 0 && path.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
-        return NOT_OFFERED;
+        return number(times_of_link(&path, unsafe { (times as *const [i64; 4]).read_unaligned() }));
     }
     let [read, read_nanos, changed, changed_nanos] = unsafe { (times as *const [i64; 4]).read_unaligned() };
     let time = |seconds: i64, nanos: i64| match seconds {
+        _ if nanos == SET_TO_NOW => SystemTime::now(),
         0.. => SystemTime::UNIX_EPOCH + Duration::new(seconds as u64, nanos as u32),
         _ => SystemTime::UNIX_EPOCH - Duration::from_secs(seconds.unsigned_abs()) + Duration::from_nanos(nanos as u64),
     };
@@ -182,10 +201,50 @@ fn change_times(path: PathBuf, times: i64, how: i64) -> i64 {
     number(File::open(path).and_then(|f| f.set_times(wanted)).map(|()| 0))
 }
 
+fn lock(file: &File, how: i64) -> Result<u64> {
+    let tried = |r: std::result::Result<(), TryLockError>| r.map_err(Error::from);
+    match how {
+        LOCKED_BY_MANY => file.lock_shared(),
+        LOCKED_ALONE => file.lock(),
+        _ if how == LOCKED_BY_MANY | AT_ONCE => tried(file.try_lock_shared()),
+        _ if how == LOCKED_ALONE | AT_ONCE => tried(file.try_lock()),
+        _ if how & !AT_ONCE == NO_LONGER_LOCKED => file.unlock(),
+        _ => Err(ErrorKind::InvalidInput.into()),
+    }
+    .map(|()| 0)
+}
+
+fn opened_as(name: &Path) -> Option<i32> {
+    name.to_str()?.strip_prefix("/proc/self/fd/")?.parse().ok()
+}
+
+fn fill_with_zeros(file: &File, mut from: u64, end: u64) -> Result<()> {
+    while from < end {
+        let more = (end - from).min(ZEROS.len() as u64) as usize;
+        from += file.write_at(&ZEROS[..more], from)? as u64;
+    }
+    Ok(())
+}
+
+fn make_hole(file: &File, from: i64, len: i64) -> Result<u64> {
+    if from < 0 || len <= 0 {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    let (from, end) = (from as u64, (from as u64 + len as u64).min(file.metadata()?.len()));
+    let (first, last) = (from.next_multiple_of(PAGE), end / PAGE * PAGE);
+    if first < last && give_back(file, first, last - first).is_ok() {
+        fill_with_zeros(file, from, first)?;
+        fill_with_zeros(file, last, end)?;
+    } else {
+        fill_with_zeros(file, from, end)?;
+    }
+    Ok(0)
+}
+
 pub fn really(n: i64, given: &[i64]) -> i64 {
-    let mut all = [0; 4];
+    let mut all = [0; 5];
     all.iter_mut().zip(given).for_each(|(a, b)| *a = *b);
-    let [a, b, c, d] = all;
+    let [a, b, c, d, e] = all;
     let filled = |at: i64, len: i64| unsafe { std::slice::from_raw_parts_mut(at as *mut u8, len as usize) };
     let there = |folder: i64, at: i64, act: &dyn Fn(PathBuf) -> i64| {
         let Some(path) = path_at(folder, at) else { return BAD_FILE };
@@ -205,6 +264,7 @@ pub fn really(n: i64, given: &[i64]) -> i64 {
             0 => with_file(a, |f| f.seek(SeekFrom::Start(b as u64))),
             1 => with_file(a, |f| f.seek(SeekFrom::Current(b))),
             2 => with_file(a, |f| f.seek(SeekFrom::End(b))),
+            3 | 4 => with_file(a, |f| next_part(f, b, c == 3)),
             _ => INVALID,
         },
         FSYNC | FDATASYNC if cfg!(windows) && FOLDERS.lock().unwrap().contains_key(&a) => 0,
@@ -217,6 +277,19 @@ pub fn really(n: i64, given: &[i64]) -> i64 {
             }
             Ok(0)
         }),
+        FALLOCATE if b == A_HOLE => with_file(a, |f| make_hole(f, c, d)),
+        FALLOCATE => NOT_SUPPORTED,
+        FCNTL if !KNOWN_CONTROLS.contains(&b) => NOT_ANSWERED,
+        FLOCK => with_file(a, |f| lock(f, b)),
+        FCNTL => {
+            let r = with_file(a, |f| control(f, b, c));
+            let mut folders = FOLDERS.lock().unwrap();
+            if let Some(path) = folders.get(&a).filter(|_| b == DUPLICATED_ABOVE && r >= 0).map(|f| f.path.clone()) {
+                folders.insert(r, Folder { path, left: None });
+            }
+            r
+        }
+        LIMITS => number(limit_of_files(c, d)),
         FSTAT => with_file(a, |f| description_of(f).map(|d| put(b, d))),
         CLOSE => {
             FOLDERS.lock().unwrap().remove(&a);
@@ -236,7 +309,8 @@ pub fn really(n: i64, given: &[i64]) -> i64 {
             there(b, c, &|p| number(make_link(&target, &p).map(|()| 0)))
         }
         READLINKAT => there(a, b, &|p| {
-            number(p.read_link().map(|target| {
+            let target = opened_as(&p).map_or_else(|| p.read_link(), path_of_open);
+            number(target.map(|target| {
                 let name = target.as_os_str().as_encoded_bytes();
                 let size = name.len().min(d as usize);
                 filled(c, d)[..size].copy_from_slice(&name[..size]);
@@ -255,6 +329,15 @@ pub fn really(n: i64, given: &[i64]) -> i64 {
                 _ => number(std::fs::rename(&from, to).map(|()| 0)),
             })
         }),
+        RENAMEAT2 if e == ONLY_IF_FREE => match (path_at(a, b), path_at(c, d)) {
+            (Some(from), Some(to)) => number(rename_if_free(&from, &to)),
+            _ => BAD_FILE,
+        },
+        FCHOWNAT => there(a, b, &|p| number(give_place_to(&p, c as u32, d as u32, e & NOT_THROUGH_LINKS == 0).map(|()| 0))),
+        FACCESSAT2 if c == 0 => there(a, b, &|p| number(description(&p, d & NOT_THROUGH_LINKS == 0).map(|_| 0))),
+        STATFS => there(HERE, a, &|p| number(space_at(&p).map(|s| put(b, s)))),
+        GET_ATTRIBUTE | LIST_ATTRIBUTES | SET_ATTRIBUTE | REMOVE_ATTRIBUTE => number(about_attributes(n, all)),
+        SENDFILE | COPY_FILE_RANGE | RENAMEAT2 => NOT_OFFERED,
         GETDENTS => entries(a, b, c as usize),
         GETCWD => {
             let Ok(here) = std::env::current_dir() else { return NOT_FOUND };
@@ -273,6 +356,6 @@ pub fn really(n: i64, given: &[i64]) -> i64 {
             std::thread::sleep(Duration::from_secs(seconds) + Duration::from_nanos(nanos));
             0
         }
-        _ => NOT_OFFERED,
+        _ => NOT_ANSWERED,
     }
 }

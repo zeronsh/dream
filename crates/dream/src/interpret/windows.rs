@@ -1,7 +1,7 @@
 use dream_base::system::Facts;
 use std::ffi::c_void;
 use std::fs::{DirEntry, File, FileType, Metadata, OpenOptions, Permissions};
-use std::io::{Error, Result};
+use std::io::{Error, ErrorKind, Result};
 use std::os::windows::fs::{OpenOptionsExt, symlink_dir, symlink_file};
 use std::os::windows::io::{FromRawHandle, IntoRawHandle};
 use std::path::{Path, PathBuf};
@@ -91,4 +91,40 @@ fn words(file: &File, is_link: bool) -> Result<[u64; 18]> {
     let mode = if is_link { LINK } else if f.is_folder { FOLDER } else { PLAIN };
     let [a, b, c, d] = [f.modified.0, f.modified.1, f.changed.0, f.changed.1].map(|t| t as u64);
     Ok([f.device, f.inode, f.links, mode, 0, 0, f.size, BLOCK, f.size.div_ceil(512), a, b, a, b, c, d, 0, 0, 0])
+}
+
+pub fn control(_: &File, what: i64, _: i64) -> Result<u64> {
+    const READ_AND_WRITTEN: u64 = 2;
+    match what {
+        1 | 2 | 4 => Ok(0),
+        3 => Ok(READ_AND_WRITTEN),
+        _ => Err(ErrorKind::Unsupported.into()),
+    }
+}
+pub fn next_part(_: &File, _: i64, _: bool) -> Result<u64> {
+    Err(ErrorKind::InvalidInput.into())
+}
+pub fn path_of_open(_: i32) -> Result<PathBuf> {
+    Err(ErrorKind::Unsupported.into())
+}
+pub fn limit_of_files(_: i64, _: i64) -> Result<u64> {
+    Err(ErrorKind::Unsupported.into())
+}
+pub fn give_back(_: &File, _: u64, _: u64) -> Result<u64> {
+    Err(ErrorKind::Unsupported.into())
+}
+pub fn times_of_link(_: &Path, _: [i64; 4]) -> Result<u64> {
+    Err(ErrorKind::Unsupported.into())
+}
+pub fn give_place_to(_: &Path, _: u32, _: u32, _: bool) -> Result<()> {
+    Ok(())
+}
+pub fn rename_if_free(_: &Path, _: &Path) -> Result<u64> {
+    Err(ErrorKind::Unsupported.into())
+}
+pub fn space_at(_: &Path) -> Result<[u64; 15]> {
+    Err(ErrorKind::Unsupported.into())
+}
+pub fn about_attributes(_: i64, _: [i64; 5]) -> Result<u64> {
+    Err(ErrorKind::Unsupported.into())
 }

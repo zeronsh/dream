@@ -94,8 +94,10 @@ const SIZE_OF_LIMITS: i64 = 16;
 const LIMIT_OF_ADDRESSES: i64 = 9;
 const NOT_THERE: i64 = -2;
 const NOT_OFFERED: i64 = -38;
+const NOT_ANSWERED: i64 = i64::MIN;
 const NO_CHILDREN: i64 = -10;
 const NOT_A_TERMINAL: i64 = -25;
+const OPENS_THE_OTHER_SIDE: i64 = 0x4004_5431;
 const PENDING_WORD: u64 = 7;
 const SAID_WORD: u64 = 227;
 const ENTRY_STACK_WORD: u64 = 10;
@@ -105,6 +107,7 @@ const TRAPPED: u8 = 101;
 const UNDEFINED: u8 = 102;
 const MOST_CALLS: usize = 10;
 const MAP_SHARED: i64 = 1;
+const WRITABLE: i64 = 2;
 const SHARED_ROOM: usize = 4096;
 const SHARED_PER_TEST: usize = 32;
 const SHARED_HEAD: usize = 64;
@@ -184,6 +187,18 @@ fn facts(mem: &mut dyn HostMem, at: i64, size: i64, call: impl FnOnce(i64) -> i6
     Ok(n)
 }
 
+fn what_it_is(call: i64) -> &'static str {
+    match call {
+        41..=55 | 288 | 299 | 307 => " for the network",
+        22 | 293 => " for a pipe",
+        56..=59 | 247 | 434 => " for another process",
+        13 | 14 | 62 | 131 | 282 | 289 => " for signals",
+        72 => " that locks a part of a file",
+        7 | 23 | 232 | 233 | 270 | 271 | 281 | 291 | 426 | 427 | 441 => " that waits for several files",
+        _ => "",
+    }
+}
+
 impl Terminal {
     fn written(&mut self, fd: i64, bytes: &[u8]) -> i64 {
         if fd == 2 {
@@ -254,7 +269,8 @@ impl Host for Terminal {
         let mut all = [0; 7];
         all.iter_mut().zip(args).for_each(|(a, b)| *a = *b);
         let [n, a, b, c, d, e, f] = all;
-        Ok(match n {
+        let lacks = |n: i64| Err(Stop::Unsupported(format!("the program makes the system call {n}{}, which the interpreter does not have", what_it_is(n))));
+        let answer = match n {
             READ | PREAD | GETDENTS => into(mem, b, c, |p| really(n, &[a, p, c, d]))?,
             GETRANDOM => into(mem, a, b, |p| really(n, &[p, b, c]))?,
             GETCWD => into(mem, a, b, |p| really(n, &[p, b]))?,
@@ -367,6 +383,7 @@ impl Host for Terminal {
             }
             CLOSE | SEEK | GETPID | FLOCK | FCHMOD | FCHOWN | FCNTL | FSYNC | FDATASYNC | FTRUNCATE | FALLOCATE => really(n, &[a, b, c, d]),
             MMAP if b >= MOST_OF_A_BLOCK => NO_MEMORY,
+            MMAP if e as i32 != -1 && d & MAP_SHARED != 0 && c & WRITABLE != 0 => return Err(Stop::Unsupported("the program changes a file through memory it shares, which the interpreter does not have".into())),
             MMAP if a != 0 && c == 0 => {
                 mem.unmap(a as u64, b as u64)?;
                 self.closed.insert(a);
@@ -420,6 +437,7 @@ impl Host for Terminal {
             }
             LIMITS => NOT_OFFERED,
             SIGNAL_ACTION if a == CUT_FILE && c == 0 => 0,
+            IOCTL if b == OPENS_THE_OTHER_SIDE => return Err(Stop::Unsupported("the program makes a terminal, which the interpreter does not have".into())),
             IOCTL => NOT_A_TERMINAL,
             WAIT_FOR_CHILD => NO_CHILDREN,
             FORK | SET_TIMER | MEMFD_CREATE | RING_SETUP | COPY_FILE_RANGE | PWRITEV2 | OPENAT2 | MADVISE_OF_MANY => NOT_OFFERED,
@@ -427,8 +445,9 @@ impl Host for Terminal {
                 self.exit.set(Some(a as u8));
                 return Err(Stop::Unsupported("exit".into()));
             }
-            n => return Err(Stop::Unsupported(format!("the program makes the system call {n}, which the interpreter does not have"))),
-        })
+            n => return lacks(n),
+        };
+        if answer == NOT_ANSWERED { lacks(n) } else { Ok(answer) }
     }
 }
 
