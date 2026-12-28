@@ -124,3 +124,14 @@ fn loops_and_edges_without_vectors_mean_the_same() {
     Campaign::edges(60_000, 2000).expect_clean(&stays_the_same_without_vectors);
     Campaign::native(60_000, 3000).expect_clean(&stays_the_same_without_vectors);
 }
+
+#[test]
+fn addresses_of_globals_that_are_read_as_numbers_are_seen() {
+    let program = |stored: &str| format!("global $other align 8 writable x0000000000000000\nglobal $kept align 8 writable x0000000000000000 reloc 0 $other+0\n\nfunc @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = global $kept+0\n  v2 = iconst.i64 7\n  v3 = load.ptr v1 + 0 align 8\n  store {stored}, v3 + 0 align 8\n  v4 = load.i64 v3 + 0 align 8\n  ret v4\n}}\n");
+    for (stored, is_seen) in [("v2", false), ("v1", true)] {
+        let module = dream_ir::parse::parse_module(&program(stored)).unwrap_or_else(|e| panic!("{e}"));
+        let entry = module.find("main").unwrap();
+        let r = Source::Corners.expected(&Case { module, entry, mem: vec![0; 64] });
+        assert_eq!(r.is_err_and(|e| e.contains("where the memory lies")), is_seen, "{stored}");
+    }
+}

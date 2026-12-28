@@ -12,7 +12,7 @@ use crate::val::*;
 use dream_base::par;
 use dream_ir::parse::parse_module;
 use dream_base::Span;
-use dream_ir::{BinOp, Mem, Order, Param, SlotData, Term, CastOp, FuncId, Function, Inst, Module, TrapCode, Type, Value, verify};
+use dream_ir::{BinOp, Mem, Order, Param, SlotData, Sym, Term, CastOp, FuncId, Function, Global, Inst, Module, TrapCode, Type, Value, verify};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -435,12 +435,22 @@ impl Source {
                 return Err("memory is read before it is written".into());
             }
             let mut m = c.module.clone();
+            for g in m.globals.iter_mut() {
+                g.relocs.iter_mut().for_each(|r| {
+                    if let Sym::Global(t) = &mut r.1 {
+                        t.0 += 1;
+                    }
+                });
+            }
+            m.globals.raw.insert(0, Global { name: String::new(), data: vec![0; 4096], zeroed: 0, align_log2: 6, writable: false, relocs: vec![] });
             for f in m.bodies.iter_mut().flatten() {
                 f.slots.raw.reverse();
                 let last = f.slots.len() as u32;
                 for i in f.insts.iter_mut() {
-                    if let Inst::SlotAddr(s, _) = &mut i.op {
-                        s.0 = last - 1 - s.0;
+                    match &mut i.op {
+                        Inst::SlotAddr(s, _) => s.0 = last - 1 - s.0,
+                        Inst::GlobalAddr(g, _) => g.0 += 1,
+                        _ => {}
                     }
                 }
             }
