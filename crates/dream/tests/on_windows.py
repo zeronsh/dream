@@ -110,13 +110,13 @@ class Room:
         self.goes_on.set()
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
-        self.answer = ctypes.create_string_buffer(8 << 20)
         self.takers = open(out / "takers.txt", "w", encoding="utf-8")
         threading.Thread(target=self.watch, daemon=True).start()
 
     def processes(self):
-        known, at = {}, ctypes.addressof(self.answer)
-        if ctypes.WinDLL("ntdll").NtQuerySystemInformation(5, self.answer, len(self.answer), None) != 0:
+        answer = ctypes.create_string_buffer(8 << 20)
+        known, at = {}, ctypes.addressof(answer)
+        if ctypes.WinDLL("ntdll").NtQuerySystemInformation(5, answer, len(answer), None) != 0:
             return known
         while True:
             p = Known.from_address(at)
@@ -178,22 +178,33 @@ class Room:
                 return False
             (self.folder / f"ended-{newest}").touch()
             self.ends += 1
-            kernel = ctypes.WinDLL("kernel32")
-            kernel.OpenProcess.restype = ctypes.c_void_p
             print(f"{time.strftime('%X')} ended {known[newest][3]} {newest}, it is repeated", file=self.takers, flush=True)
             for pid in self.below(newest, known):
-                handle = ctypes.c_void_p(kernel.OpenProcess(1, False, pid))
-                if handle.value:
-                    kernel.TerminateProcess(handle, 1)
-                    kernel.CloseHandle(handle)
+                self.end(pid)
             return True
+
+    def end(self, pid):
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = ctypes.c_void_p(kernel.OpenProcess(1, False, pid))
+        if handle.value:
+            kernel.TerminateProcess(handle, 1)
+            kernel.CloseHandle(handle)
+
+    def end_what_it_left(self, pid):
+        if not (self.folder / f"ended-{pid}").exists():
+            return
+        with self.lock:
+            left = [p for p, (began, parent, _, _) in self.processes().items() if parent == pid and began >= self.programs[pid]]
+            for p in left:
+                self.end(p)
 
     def wait(self):
         self.goes_on.wait()
 
     def began(self, pid):
         with self.lock:
-            self.programs[pid] = True
+            self.programs[pid] = self.processes().get(pid, (0,))[0]
 
     def was_ended(self, pid):
         with self.lock:
@@ -234,6 +245,8 @@ def said_by(command, room, limit, **options):
                 said = child.communicate(timeout=1)[0]
                 break
             except subprocess.TimeoutExpired:
+                if child.poll() is not None:
+                    room.end_what_it_left(child.pid)
                 worked += 0 if room.is_low else 1
                 if worked >= limit and not is_late:
                     is_late = True
