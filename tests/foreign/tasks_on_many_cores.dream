@@ -68,7 +68,10 @@ fn main()
     let jobs = [0i32; 70]
     let done = Io.map(jobs, 70, |_| {
         most.raise_to(running.add(1) + 1)
-        usleep(50_000)
+        for _ in 0..60_000 {
+            usleep(1_000)
+            if most.load() > 4 { break }
+        }
         running.sub(1)
         var good = sorted(3)
         for _ in 0..20 {
