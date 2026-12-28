@@ -57,6 +57,10 @@ fn has_plain_body(ast: &Ast, item: ItemId) -> bool {
     plain && !has_macros(ast, ast.items[item].tokens)
 }
 
+fn has_params(ast: &Ast, item: ItemId) -> bool {
+    matches!(ast.items[item].kind, ItemKind::Test { params, .. } if !params.is_empty())
+}
+
 fn is_closed(ast: &Ast, item: ItemId) -> bool {
     let ends = |kind| ast.tokens[ast.items[item].tokens.range()].last().is_some_and(|t| t.kind == kind);
     let braced = match ast.items[item].kind {
@@ -204,12 +208,12 @@ impl Outline {
             let tokens = &ast.tokens[ast.items[*item].tokens.range()];
             let at = sources.called(Span::new(tokens[0].lo, tokens[tokens.len() - 1].hi)).lo;
             let slot = self.root.partition_point(|s| s.lo <= at).checked_sub(1).map(|i| &mut self.root[i]).filter(|s| at < s.hi);
-            let Some(slot) = slot.filter(|s| s.made.1 == next || s.made == (0, 0) && (s.item.is_none() || s.item == *item)) else {
+            let Some(slot) = slot.filter(|s| s.made.1 == next || s.made == (0, 0) && (s.item.is_none() || s.item == *item || has_params(ast, s.item))) else {
                 self.makes_items = true;
                 return;
             };
             if slot.made == (0, 0) {
-                (slot.item, slot.made.0) = (*item, next);
+                (slot.item, slot.made.0, slot.inside) = (*item, next, if slot.item.is_some() && slot.item != *item { slot.lo } else { slot.inside });
             }
             next += 1;
             slot.made.1 = next;

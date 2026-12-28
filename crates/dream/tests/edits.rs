@@ -1170,6 +1170,47 @@ fn an_edit_of_one_item_that_a_macro_writes_leaves_its_neighbours_alone() {
 }
 
 #[test]
+fn an_edit_beside_tests_with_parameters_takes_over_the_last_build() {
+    const FUNCTIONS: &str = "fn one(k: u8) -> u8 { k }\nfn two() -> u32 { 3 }\n";
+    const TESTS: &str = "test \"x\"(k: u8) { assert(one(k) == k) }\n@case(1)\n@case(2)\ntest \"y\"(k: u8) { assert(one(k) == k) }\n";
+    const MAIN: &str = "fn main() {}\n";
+    let whole = [FUNCTIONS, TESTS, MAIN].concat();
+    let first = TESTS.split_inclusive('\n').next().unwrap();
+    let after = [
+        (whole.replace("fn two", "fn three() -> u32 { 4 }\nfn two"), true),
+        (whole.replace("fn two", "fn three() -> u32 { x }\nfn two"), true),
+        (whole.replace("u8 { k }", "u8 { 1 }"), true),
+        (whole.replacen("== k", "!= k", 1), false),
+        (whole.replacen("(k: u8) {", "(k: u8, j: u16) {", 1), false),
+        (whole.replace("\"x\"", "\"z\""), false),
+        (whole.replace("@case(2)", "@case(2)\n@case(3)"), false),
+        (whole.replace("@case(1)", "@case(7)"), false),
+        (whole.replace(first, ""), false),
+        ([FUNCTIONS, &TESTS[first.len()..], first, MAIN].concat(), false),
+        ([first, FUNCTIONS, &TESTS[first.len()..], MAIN].concat(), false),
+        (whole.replace(TESTS, ""), false),
+    ];
+    let dir = fresh("edits-beside-parameters");
+    let save = |text: &str| save(&dir, &vec![("main.dream".into(), text.to_owned())]);
+    for how in ITEM_MODES {
+        for (i, (text, is_quick)) in after.iter().enumerate() {
+            for (from, to) in [(&whole, text), (text, &whole)] {
+                save(from);
+                build_with(always_with_a_new_state(&dir), &dir, how, "--cache=store", "program");
+                wait_for_new_states(&dir);
+                save(to);
+                let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+                assert!(reused == clean, "{how:?}, edit {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+                assert!(reused.quick || !is_quick, "{how:?}, edit {i} was built as a whole");
+                wait_for_new_states(&dir);
+                remove(&dir.join("store"));
+            }
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn callbacks_that_come_and_go_are_told_apart_as_in_a_clean_build() {
     let dir = fresh("edits-told-apart");
     let text = "type Act = move fn(u64) -> u64\n\n{const}@noinline\nfn act(kind: u64, n: u64) -> Act\n    needs Alloc\n{\n    let name = \"the name of {n} is long\"\n    let list = [n, n + 1]\n{arms}    move |x| x + 9\n}\n\nfn main()\n    needs Out, Alloc\n{\n    var sum = 0u64\n    for turn in 0..40u64 {\n        var all: Vec<Act> = (0..12u64).map(|i| act(i, turn)).collect()\n        all.remove(turn as usize % 12)\n        for f in all { sum = sum * 7 % 1_000_003 + f(sum % 100) }\n    }\n    Out.println(\"{{first}}\")\n}\n";

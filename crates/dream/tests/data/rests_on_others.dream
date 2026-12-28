@@ -247,6 +247,13 @@ test "all" {
     assert(even(4))
 }
 
+@case(1, 3)
+@case(9, 7)
+test "of the table"(n: usize, most: u8) {
+    assert of_table(n) < 9
+    assert(even(most as u32) != odd(most as u32))
+}
+
 fn main()
     needs Out, Alloc
 {
