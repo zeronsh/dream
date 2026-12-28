@@ -1,6 +1,7 @@
 import collections
 import concurrent.futures
 import itertools
+import json
 import os
 import pathlib
 import re
@@ -44,10 +45,34 @@ impl Shows for W { type O = str  fn show(self) -> str { self.t } }
 impl Builds for W { type P = str  fn build(self) -> str needs Alloc { "{self.t} built" } }
 impl Tries<str> for W { fn attempt(self) -> str fails Bad { if self.t.len == 0 { fail Bad.No }; self.t } }
 fn runs(f: fn()) { f() }
+fn alike<T>(x: T) -> T from x { x }
+fn put<T: Copy>(mut c: T from e, e: T) { c = e }
 fn through<T: Copy>(x: T) -> T from x { x }
 fn pick<T: Copy>(x: T, y: T, w: bool) -> T from (x, y) { if w { x } else { y } }
 """
 
+EXTRA = """use std.lock.Lock
+use std.task.{Cancelled, Channel, TaskIo, Tasks}
+struct Q<T> { q: Channel<T> }
+struct Board { t: str }
+service Names { fn name() -> str from self }
+impl Names for Board { fn name(self) -> str { self.t } }
+trait Sends<T> { fn way(self) -> view Channel<T> from self }
+impl<T> Sends<T> for Q<T> { fn way(self) -> view Channel<T> { self.q } }
+fn note(t: str) needs Out { Out.println("|{t}") }
+struct B<T> { o: any Gives<T> }
+trait Gets<T> { fn get(self) -> T }
+trait Each<T> { fn each(self, f: fn(T)) }
+trait Fills<T> { fn fill(self, mut x: T from self) }
+trait Outer<T> { fn inner(self) -> view any Gives<T> from self }
+impl Gets<str> for W { fn get(self) -> str { self.t } }
+impl Each<str> for W { fn each(self, f: fn(str)) { f(self.t) } }
+impl Fills<str> for W { fn fill(self, mut x: str from self) { x = self.t } }
+impl<T> Outer<T> for B<T> { fn inner(self) -> view any Gives<T> { self.o } }
+fn asked<T: Copy>(o: any Gives<T>) -> T from o { o.give() }
+fn unsaid<T: Copy>(o: any Gets<T>) -> T { o.get() }
+fn filled<T: Copy>(o: any Fills<T>, k: T from o) -> T from (o, k) { var r = k; o.fill(mut r); r }
+"""
 PLACES = {
     "cell": ("Ref<V>", "", "c.set(E)", 'let h = Ref.new("start")', "h", "h.get()"),
     "cell in a struct": ("S<Ref<V>>", "", "c.x.set(E)", 'let h = S { x: Ref.new("start") }', "h", "h.x.get()"),
@@ -73,9 +98,29 @@ PLACES = {
     "self list": ("self mut", "", "self.l.push(E)", "HOLDER", "h", "h.l[h.l.len - 1]"),
     "self cell": ("self", "", "self.r.set(E)", "HOLDER", "h", "h.r.get()"),
 }
+OLD_PLACES = len(PLACES)
+CHANNEL, TAKEN = "let h: Channel<str> = Channel.new(4)", '(h.receive_now() else { "none" })'
+PLACES |= {
+    "cell of an object": ("any Holds<V>", "", "c.cell().set(E)", "HOLDER", "h", "h.r.get()"),
+    "list of an object": ("mut any Lists<V>", "", "c.list().push(E)", "HOLDER", "mut h", "h.l[h.l.len - 1]"),
+    "taken by an object": ("mut any Takes<V>", "", "c.take(E)", "HOLDER", "mut h", "h.t"),
+    "channel": ("Channel<V>", "", "c.send(E) else {}", CHANNEL, "h", TAKEN),
+    "channel in a struct": ("S<Channel<V>>", "", "c.x.send(E) else {}", "let h: S<Channel<str>> = S { x: Channel.new(4) }", "h", TAKEN.replace("h.", "h.x.")),
+    "channel of a trait": ("C", "Sends<V>", "c.way().send(E) else {}", "let h: Q<str> = Q { q: Channel.new(4) }", "h", TAKEN.replace("h.", "h.q.")),
+    "own text": ("mut String", "", "c = (E).to_string()", 'var h = "start".to_string()', "mut h", "h"),
+    "list of own texts": ("mut Vec<String>", "", "c.push((E).to_string())", "var h: Vec<String> = []", "mut h", "h[h.len - 1]"),
+    "channel of own texts": ("Channel<String>", "", "c.send((E).to_string()) else {}", CHANNEL.replace("str", "String"), "h", TAKEN.replace('"none"', '"none".to_string()')),
+    "lock": ("Lock<String>", "", "c.change(|mut p| { p = (E).to_string() })", 'let h = Lock.new("start".to_string())', "h", "h.read(|p| p.clone())"),
+    "lock of a list": ("Lock<Vec<String>>", "", "c.change(|mut p| { p.push((E).to_string()) })", 'let l: Vec<String> = ["start".to_string()]; let h = Lock.new(move l)', "h", "h.read(|p| p[p.len - 1].clone())"),
+    "tasks": ("mut Tasks<Cancelled>", "", "c.spawn(|| note(E))", "", "mut h", '"-"'),
+}
+COPIES = {"own text", "list of own texts", "channel of own texts", "lock", "lock of a list"}
+ONLY_OPEN = {"object shows"}
+ONLY_TEXT = COPIES | {"tasks"}
+LENT = {"cell of a trait", "self cell", "cell of an object", "channel", "channel in a struct", "channel of a trait", "channel of own texts", "lock", "lock of a list"}
 HOLDER = 'var h: K<str> = K { r: Ref.new("start"), l: ["start"], t: "start" }'
 
-PARAM, MADE, NEVER = "param", "made", "never"
+PARAM, MADE, NEVER, SERVICE = "param", "made", "never", "service"
 ORIGINS = {
     "parameter": (PARAM, "s: V", "", "", "s", "X", "s"),
     "element": (PARAM, "s: [V]", "", "", "s[0]", "[X]", "s"),
@@ -103,12 +148,38 @@ ORIGINS = {
     "local": (NEVER, "s: str", "str", "", "own[..]", "X", "s"),
     "local cell": (NEVER, "s: str", "str", "", "own.get()", "X", "s"),
 }
+OLD_ORIGINS = len(ORIGINS)
+ORIGINS |= {
+    "object from self": (PARAM, "s: any Gives<V>", "", "", "s.give()", "W { t: X }", "s"),
+    "object from Alloc": (MADE, "s: any Makes<V>", "", "", "s.made()", "W { t: X }", "Alloc"),
+    "object unsaid": (PARAM, "s: any Gets<V>", "", "", "s.get()", "W { t: X }", "s"),
+    "object associated": (PARAM, "s: any Shows<O = V>", "", "", "s.show()", "W { t: X }", "s"),
+    "object tried": (PARAM, "s: any Tries<V>, o: V", "", "", "(s.attempt() catch { _ => o })", 'W { t: X }, "none"', "(s, o)"),
+    "object in a struct": (PARAM, "s: S<any Gives<V>>", "", "", "s.x.give()", "S { x: W { t: X } }", "s"),
+    "object in a list": (PARAM, "s: [any Gives<V>]", "", "", "s[0].give()", "OBJECTS", "s"),
+    "object of an object": (PARAM, "s: any Outer<V>", "", "", "s.inner().give()", "B { o: W { t: X } }", "s"),
+    "object shows": (PARAM, "s: any Each<V>", "", "", "e", "W { t: X }", "s"),
+    "object handed on": (PARAM, "s: any Gives<V>", "", "", "asked(s)", "W { t: X }", "s"),
+    "object handed on unsaid": (PARAM, "s: any Gets<V>", "", "", "unsaid(s)", "W { t: X }", "s"),
+    "object that fills": (PARAM, "s: any Fills<V>, o: V", "", "", "filled(s, o)", 'W { t: X }, "none"', "(s, o)"),
+    "bound as an object": (PARAM, "s: G", "", "Gives<V>", "asked(s)", "W { t: X }", "s"),
+    "yielded": (PARAM, "s: V, o: V", "", "", "(each(s).next() else { o })", 'X, "none"', "(s, o)"),
+    "yielded from Alloc": (MADE, "s: str", "str", "", '(texts(s).next() else { "none" })', "X", "Alloc"),
+    "received": (PARAM, "s: Channel<V>, o: V", "", "", "(s.receive_now() else { o })", 'QUEUE, "none"', "(s, o)"),
+    "result of a task": (PARAM, "s: V", "", "", "Io.wait(Io.spawn(|| s))", "X", "s"),
+    "in a lock": (NEVER, "s: str", "str", "", "held[..]", "X", "s"),
+    "service": (SERVICE, "s: str", "str", "", "Names.name()", '"other"', "s"),
+}
+AROUND = {"object shows": "s.each(|e| { BODY })", "in a lock": "gate.read(|held| { BODY })"}
 BEFORE = {
+    "in a lock": 'let gate = Lock.new("{s} own".to_string()); ',
     "inner provide": "provide Alloc = Arena(1.kib); ",
     "local": 'let own = "{s} own".to_string(); ',
     "local cell": 'let mine = "{s} own".to_string(); let own = Ref.new(mine[..]); ',
 }
 MORE = {
+    "yielded": "fn each<T: Copy>(s: T) -> Iter<T> from s { yield s }\n",
+    "yielded from Alloc": 'fn texts(s: str) -> Iter<str> from Alloc needs Alloc { yield "{s} made" }\n',
     "iterator": "fn first<T>(mut it: Iter<T>) -> T? from it { it.next() }\n",
     "function from Alloc": "fn again<T: Copy + Dup>(s: T) -> T from Alloc needs Alloc { s.dup() }\n",
 }
@@ -134,38 +205,142 @@ WAYS = {
     "two functions": "mid(C, E)",
     "closure argument": "let into = |k: V| { DO(k) }; into(E)",
 }
+SHOWN = {
+    "block": ("", "({ c })"),
+    "named": ("let d = c; ", "d"),
+    "branch": ("", "(if (1u32 == 1) { c } else { c })"),
+    "match": ("", "(match (1u32 == 1) { true => c, false => c })"),
+    "struct": ("let d = S { x: c }; ", "d.x"),
+    "tuple": ("let (d, _) = (c, 1u8); ", "d"),
+    "list": ("let d = [c]; ", "d[0]"),
+    "given back": ("", "alike(c)"),
+    "closure gives": ("let d = || c; ", "d()"),
+    "loop value": ("", "(loop { break c })"),
+    "later": ("let d: Y; d = c; ", "d"),
+    "slice": ("", "c[..]"),
+    "slice named": ("let d = c[..]; ", "d"),
+}
+OLD_WAYS = len(WAYS)
+WAYS |= {
+    "task": "Io.scope(|mut tasks| { tasks.spawn(|| { DO(E) }) })",
+    "task that is waited for": "let k = Io.spawn(|| { DO(E) }); Io.wait(move k)",
+    "function that yields": "for _ in fills(C, E) { }",
+}
+ONLY_COPIES = {"struct", "tuple", "list", "given back", "later"}
+FOUND = {
+    "place named": ("let d = P; ", "d"),
+    "place given back": ("", "alike(P)"),
+    "place in a struct": ("let d = S { x: P }; ", "d.x"),
+    "place of a loop": ("for d in [P] { ", "d"),
+    "place of an iterator": ("for d in [P].iter().map(|k| k) { ", "d"),
+    "place by match": ("match P { d => { ", "d"),
+}
+CHANGED = {
+    "named": ("let d = mut c; ", "d"),
+    "place named": ("let d = mut P; ", "d"),
+    "place of a trait named": ("let d = mut P; ", "d"),
+}
+FILLED = {
+    "put": "put(mut P, E)",
+    "replace": "let _ = replace(mut P, E)",
+    "swap": "var o = E; swap(mut P, mut o)",
+}
+AIMED_WAYS = ["task", "here", "named", "each of a loop", "closure", "closure gives", "function", "two functions"]
+CALLS = ("function", "two functions", "function that yields")
 BY_DESIGN = {"closure argument"}
 TOLD = ["right", "both", "other", "none"]
 NOT_YET = [
-    "Lock: it takes only types that own what they hold",
-    "channel and task: what is sent stays until another task takes it; shared_out.py and received.py ask for these",
-    "memory of a service: no `from` names a service; texts_of_services.py asks for these",
-    "trait object (`any Trait`) as the holder or the origin; dynamic.py makes them, without the wrong caller",
-    "generator: what is yielded; iterators.py asks for it",
+    "Lock and Once of a type that borrows: the type rules it out",
+    "what a service lends as an open T, and a cell that a service hands out: texts_of_services.py",
+    "a task that is still running when the function ends, other than through a parameter `Tasks`",
     "raw memory in trusted code",
 ]
 
 
+def parts(place):
+    return re.match(r"(.*?)(\.set\(.*|\.send\(.*|\.change\(.*|\.spawn\(.*|\.push\(.*|\.insert\(.*|\.take\(.*| = .*)$", PLACES[place][2]).groups()
+
+
+def targets(place):
+    ty = PLACES[place][0]
+    found, rest = parts(place)
+    if not ty.startswith("mut ") and ty != "self mut":
+        lent = place in LENT
+        yield from (("shown", t) for t in SHOWN if (not t.startswith("slice") or place == "cells in a list") and not (lent and t in ONLY_COPIES))
+        yield from (("found", t) for t in FOUND if found != "c" and (place not in LENT or "channel" not in place or t in ("place named", "place by match")))
+    else:
+        yield "changed", "named"
+        if found not in ("c", "self"):
+            yield "changed", "place of a trait named" if "()" in found else "place named"
+        if rest.startswith(" = "):
+            yield from (("filled", t) for t in FILLED if t != "put" or place not in COPIES)
+
+
+def aimed(store, place, target, ty):
+    if not target:
+        return store
+    kind, name = target
+    root = "self" if place.startswith("self") else "c"
+    word = lambda new, t: re.sub(rf"\b{root}\b", lambda _: new, t)
+    found, rest = parts(place)
+    if kind == "filled":
+        return "{ " + FILLED[name].replace("P", found).replace("E", rest.removeprefix(" = ")) + " }"
+    before, new = {"shown": SHOWN, "found": FOUND, "changed": CHANGED}[kind][name]
+    if "P" in before + new:
+        done = before.replace("P", found) + new.replace("P", found) + (rest if store.endswith(rest) else "")
+    else:
+        done = word(root, before).replace(" c", " " + root).replace("[c]", f"[{root}]").replace("(c,", f"({root},").replace("Y", "K<V>" if ty.startswith("self") else ty) + word(re.sub(r"\bc\b", root, new), store)
+    return "{ " + done + " }" * (1 + before.count("{ ") - before.count(" }"))
+
+
 def names(open_):
     for place, origin, way, told in itertools.product(PLACES, ORIGINS, WAYS, TOLD):
-        kind, _, bound, *_ = ORIGINS[origin]
-        if open_ and bound == "str":
-            continue
-        if kind == NEVER and told == "both":
-            continue
-        if way in ("function", "two functions") and place.startswith("self"):
-            continue
-        yield place, origin, way, told, open_
+        if is_made(place, origin, way, told, open_):
+            yield place, origin, way, told, open_, None
+    for place in PLACES:
+        for target, origin, way, told in itertools.product(list(targets(place)), ORIGINS, AIMED_WAYS, ["right", "other", "none"]):
+            by_function = way in CALLS
+            if is_made(place, origin, way, told, open_) and not (by_function and target[0] in ("found", "filled") or by_function and target[1].startswith("place")):
+                yield place, origin, way, told, open_, target
+
+
+def is_made(place, origin, way, told, open_):
+    kind, bound = kind_of(place, origin), ORIGINS[origin][2]
+    if not open_ and origin in ONLY_OPEN or origin == "result of a task" and place in ("lock", "lock of a list") or origin == "in a lock" and way == "task that is waited for":
+        return False
+    return not (open_ and (bound == "str" or place in ONLY_TEXT) or kind == NEVER and told == "both" or place == "tasks" and way in ("task", "function that yields") or way in CALLS and place.startswith("self"))
 
 
 def cases():
-    return list(names(True)) + list(names(False))
+    old = [set(list(d)[:n]) for d, n in ((PLACES, OLD_PLACES), (ORIGINS, OLD_ORIGINS), (WAYS, OLD_WAYS))]
+    is_new = lambda c: any(x not in o for x, o in zip(c, old))
+    return sorted([*names(True), *names(False)], key=lambda c: (is_new(c), c[5] is not None))
+
+
+def kind_of(place, origin):
+    kind = ORIGINS[origin][0]
+    return MADE if place in COPIES and origin != "inner provide" else kind
+
+
+def needs_of(place, origin, way):
+    needs = ["Alloc"]
+    if "channel" in place or place == "tasks" or origin in ("received", "result of a task") or "task" in way:
+        needs.append("Io")
+    if place == "tasks":
+        needs.append("Out")
+    if origin == "service":
+        needs.append("Names")
+    return needs
 
 
 def program(case, ends):
-    place, origin, way, told, open_ = case
+    place, origin, way, told, open_, target = case
     ty, holds, store, setup, given, read = PLACES[place]
+    needs = needs_of(place, origin, way)
+    is_extra = len(needs) > 1 or place in list(PLACES)[OLD_PLACES:] or origin in list(ORIGINS)[OLD_ORIGINS:] or way in list(WAYS)[OLD_WAYS:]
     kind, params, bound, of, value, arg, link = ORIGINS[origin]
+    kind = kind_of(place, origin)
+    link = "Alloc" if kind == MADE else link
     v = "T" if open_ else "str"
     says = {"right": link, "both": f"({link.strip('()')}, Alloc)" if kind == PARAM else "(s, Alloc)", "other": "Alloc" if kind == PARAM else "s", "none": ""}[told]
     says = says and " from " + says
@@ -183,11 +358,17 @@ def program(case, ends):
         head += [f"C: {holds}"] if holds else []
         head = f"<{', '.join(head)}>" if head else ""
         c = ("mut c: " if is_mut else "c: ") + ty.removeprefix("mut ")
-        low = fill(f"fn low{head}({c} from e, e: V) needs Alloc {{ {store.replace('E', 'e')} }}\n")
-        low += fill(f"fn mid{head}({c} from e, e: V) needs Alloc {{ low({'mut ' if is_mut else ''}c, e) }}\n")
-        body = body.replace("C, E", ("mut c, " if is_mut else "c, ") + "E")
-    body = re.sub(r"DO\((.*?)\)(?=$| \}|;)", lambda m: store.replace("E", m[1]), body) if "DO" in body else body
+        said = "(e, Alloc)" if place in COPIES else "e"
+        low = fill(f"fn low{head}({c} from {said}, e: V) needs Alloc {{ {store.replace('E', 'e')} }}\n")
+        low += fill(f"fn mid{head}({c} from {said}, e: V) needs Alloc {{ low({'mut ' if is_mut else ''}c, e) }}\n")
+        low += fill(f"fn fills{head}({c} from {said}, e: V) -> Iter<u32> needs Alloc {{ {store.replace('E', 'e')}; yield 1 }}\n") if way == "function that yields" else ""
+        given_on = "mut c" if is_mut else "c"
+        name, end = ("fills", " { }") if way == "function that yields" else (body.split("(")[0], "")
+        begin = "for _ in " if end else ""
+        body = f"{begin}{name}({given_on}, E){end}" if not target else "{ " + (CHANGED if is_mut else SHOWN)[target[1]][0].replace("Y", ty) + f"{name}({'mut ' if is_mut else ''}{(CHANGED if is_mut else SHOWN)[target[1]][1]}, E)" + " }"
+    body = re.sub(r"DO\((.*?)\)(?=$| \}|;)", lambda m: aimed(store, place, target, ty).replace("E", m[1]), body) if "DO" in body else body
     body = fill(re.sub(r"\bE\b", lambda _: value, body)).replace("s0", "(1u32 == 1)")
+    body = AROUND.get(origin, "BODY").replace("BODY", body)
     if place.startswith("self"):
         me = "mut self" if "mut" in ty else "self"
         inner = f"<{', '.join(more)}>" if more else ""
@@ -202,16 +383,28 @@ def program(case, ends):
         call = f"t({given}, ARG)"
     setup = HOLDER if setup == "HOLDER" else setup
     text = 'let x: str = "abc and more {n}"'
-    first = {"CELL": "let r = Ref.new(x); ", "ITER": "let one = [x]; var all = one.iter().map(|k| k); "}.get(arg, "")
-    call = first + call.replace("ARG", arg.replace("CELL", "r").replace("ITER", 'mut all, "none"').replace("X", "x"))
+    if origin == "service":
+        call = "provide Names = Board { t: x }; " + call
+    first = {"QUEUE": "let q: Channel<str> = Channel.new(4); q.send(x) else {}; ", "CELL": "let r = Ref.new(x); ", "OBJECTS": "let all: [any Gives<str>; 1] = [W { t: x }]; ", "ITER": "let one = [x]; var all = one.iter().map(|k| k); "}.get(arg.split(",")[0], "")
+    call = first + call.replace("ARG", arg.replace("QUEUE", "q").replace("CELL", "r").replace("OBJECTS", "all").replace("ITER", 'mut all, "none"').replace("X", "x"))
     junk = '{ provide Alloc = Arena(1.kib); let q = "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq {n}"; Out.println(q) }; let z = "zzzzzzzzzzzzzzzzz {n}".to_string()'
     if not ends:
         work = f"{text}; {setup}; {call}"
-    elif kind == PARAM:
+    elif kind in (PARAM, SERVICE):
         work = f'{setup}; {{ let own = "abc and more {{n}}".to_string(); let x = own[..]; {call} }}'
     else:
         work = f"{text}; {setup}; {{ provide Alloc = Arena(1.kib); {call} }}"
-    return HEAD + MORE.get(origin, "") + low + fn + f"fn work(n: u32) needs Alloc, Out {{ {work}; {junk}; let seen = {read}; Out.println(\"|{{seen}} {{z}}\") }}\nfn main() needs Out {{ provide Alloc = Heap {{}}; work(3) }}\n"
+    if place == "tasks":
+        begin = f"{text}; " if not ends or kind == MADE else ""
+        work = begin + f"Io.scope(|mut h| {{ {work.removeprefix(begin).removeprefix('; ')}; {junk} }}) else {{}}; let z = \"zzzz {{n}}\".to_string()"
+        junk = "{}"
+    whole = HEAD + (EXTRA if is_extra else "") + MORE.get(origin, "") + low + fn
+    has_io = "Io" in needs or "receive_now" in read
+    io, start = (", Io", "provide Io = TaskIo.new(); ") if has_io else ("", "")
+    if len(needs) > 1:
+        at = len(HEAD) + (len(EXTRA) if is_extra else 0) + len(MORE.get(origin, ""))
+        whole = whole[:at] + whole[at:].replace("needs Alloc {", "needs " + ", ".join(needs) + " {")
+    return whole + f"fn work(n: u32) needs Alloc, Out{io} {{ {work}; {junk}; let seen = {read}; Out.println(\"|{{seen}} {{z}}\") }}\nfn main() needs Out {{ provide Alloc = Heap {{}}; {start}work(3) }}\n"
 
 
 def run(text, name, how):
@@ -222,7 +415,7 @@ def run(text, name, how):
     said = (got.stdout + got.stderr).decode(errors="replace")
     codes = re.findall(r"\.dream:\d+:\d+: error (E\d+): (.*)", said)
     if codes:
-        is_borrow = all(c[0].startswith("E05") for c in codes)
+        is_borrow = all(c[0].startswith("E05") or c[0] == "E0208" for c in codes)
         return ("refused" if is_borrow else "no program"), " ".join(codes[0]), codes
     if "|abc " in said and "zzzz 3" in said:
         return "right", "", []
@@ -242,14 +435,16 @@ def main():
         print(program(every[int(sys.argv[2])], len(sys.argv) > 3))
         return
     part, of = (int(x) for x in (os.environ.get("PART") or "0/1").split("/"))
-    jobs = [(i, c) for i, c in enumerate(every) if i % of == part]
+    jobs = [(i, c) for i, c in enumerate(every) if i % of == part and (c[5] or not os.environ.get("AIMED")) and c[0] in (os.environ.get("ONLY_AT") or c[0]) and (os.environ.get("ABOUT") or "") in f"{c[0]}, {c[1]}, {c[2]}"]
     KEEP.mkdir(parents=True, exist_ok=True)
     seen, open_ones, broken, refused = collections.Counter(), [], [], []
+    all_seen = []
     with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
         for i, case, good, bad in pool.map(one, jobs):
-            place, origin, way, told, _ = case
-            kind = ORIGINS[origin][0]
+            place, origin, way, told, *_ = case
+            kind = kind_of(place, origin)
             seen["combinations"] += 1
+            all_seen.append((i, case, good[0], good[1], bad[0]))
             if good[0] == "no program":
                 seen["no program"] += 1
                 broken.append((i, case, good[1]))
@@ -260,8 +455,10 @@ def main():
                 open_ones.append((i, case, bad[0], bad[1]))
             if good[0] == "wrong" or kind == NEVER and good[0] != "refused":
                 open_ones.append((i, case, good[0], good[1]))
-            elif told in ("right", "both") and kind != NEVER and good[0] == "refused" and way not in BY_DESIGN:
+            elif told in ("right", "both") and kind not in (NEVER, SERVICE) and good[0] == "refused" and way not in BY_DESIGN:
                 refused.append((i, case, good[1]))
+    if os.environ.get("KEEP_ALL"):
+        json.dump(all_seen, open(os.environ["KEEP_ALL"], "w"))
     print(dict(seen))
     print("places", len(PLACES), "origins", len(ORIGINS), "ways", len(WAYS), "said", len(TOLD))
     for line in NOT_YET:
@@ -269,14 +466,14 @@ def main():
     show = int(os.environ.get("SHOW") or 10)
     for title, all_ in (("OPEN", open_ones), ("BROKEN", broken), ("RIGHT BUT REFUSED", refused)):
         print(title, len(all_))
-        for at, what in enumerate(("place", "origin", "way", "said", "open type")):
-            print("   ", what, collections.Counter(x[1][at] for x in all_).most_common(30))
+        for at, what in enumerate(("place", "origin", "way", "said", "open type", "target")):
+            print("   ", what, collections.Counter(str(x[1][at]) for x in all_).most_common(30))
         if title != "OPEN":
             why = collections.defaultdict(list)
             for x in all_:
                 why[re.sub(r"`[^`]*`", "..", x[-1])[:110]].append(x)
             for w, xs in sorted(why.items(), key=lambda x: -len(x[1]))[:show]:
-                print("   ", len(xs), w, [(x[0], x[1][:4]) for x in xs[:2]])
+                print("   ", len(xs), w, [(x[0], x[1][:4], x[1][5]) for x in xs[:2]])
         else:
             for x in all_[:show]:
                 print("   ", *x)

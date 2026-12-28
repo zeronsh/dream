@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const SHARE_OF_PLACES: usize = 160;
+#[cfg(target_os = "linux")]
+const PARTS_OF_THE_WAYS_IN: usize = 64;
 
 fn number(name: &str, otherwise: usize) -> usize {
     std::env::var(name).map_or(otherwise, |v| v.parse().unwrap())
@@ -243,6 +245,19 @@ fn stays_until_done(script: &str, programs: usize) {
     let said = String::from_utf8(done.stdout).unwrap();
     let right = said.split([',', ':']).find_map(|part| part.trim().strip_suffix(" right")?.parse::<usize>().ok()).unwrap_or(0);
     assert!(right * 4 > programs * 3, "seed {seed}: too few of {programs} programs ran: {said}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_is_put_where_the_caller_keeps_it_lives_as_long() {
+    let seed = seed_of_this_commit();
+    let part = format!("{}/{PARTS_OF_THE_WAYS_IN}", seed % PARTS_OF_THE_WAYS_IN);
+    let folder = std::env::temp_dir().join(format!("dream-ways-in-{}", std::process::id()));
+    let mut python = python();
+    python.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../dreamfuzz/ways_in.py"));
+    python.env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", &folder).env("PART", &part);
+    run(python, &format!("something is put where the caller keeps it longer, or a program of the table is none any more, again with PART={part} python3 crates/dreamfuzz/ways_in.py"));
     std::fs::remove_dir_all(folder).unwrap();
 }
 
