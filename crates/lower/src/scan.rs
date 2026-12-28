@@ -816,7 +816,7 @@ impl Scan<'_> {
             if self.provides[*provided..].iter().any(|p| self.is_alloc(p.0)) || outer.needs.iter().any(|n| self.is_alloc(*n)) {
                 break;
             }
-            if outer.kind == FnKind::Owned && !self.info.closure_alloc[e.0 as usize].as_ref().is_some_and(|g| g.gets_memory) {
+            if outer.kind == FnKind::Owned && !self.info.closure_alloc[e.0 as usize].as_ref().is_some_and(|g| g.gets_memory) && !self.is_only_called(*e) {
                 return;
             }
             across.push((*e, src.clone()));
@@ -829,6 +829,16 @@ impl Scan<'_> {
                 none => *none = Some(GivenAlloc { from, io: io.clone(), across: across[i..].iter().map(|x| x.0).collect(), gets_memory, may_change_io: false }),
             }
         }
+    }
+    fn is_only_called(&self, c: ClosureId) -> bool {
+        let b = self.b;
+        let is_made = |e: ExprId| e.is_some() && matches!(b.exprs[e].kind, ExprKind::Closure(x) if x == c);
+        let bound = b.stmts.raw.iter().find_map(|s| if let StmtKind::Let { pat, init, .. } = s.kind && is_made(init) { Some(pat) } else { None });
+        let Some(PatKind::Bind { local, sub }) = bound.map(|p| b.pats[p].kind) else { return false };
+        let is_it = |e: ExprId| matches!(b.exprs[e].kind, ExprKind::Local(l) if l == local);
+        let called = b.exprs.raw.iter().filter(|x| matches!(x.kind, ExprKind::Call { callee: Callee::Value(f), .. } if is_it(f))).count();
+        let named = b.exprs.raw.iter().filter(|x| matches!(x.kind, ExprKind::Local(l) if l == local)).count();
+        sub.is_none() && called == named && !b.closures.iter().any(|x| x.captures.iter().any(|q| q.local == local))
     }
     fn may_take_memory_out(&self, c: ClosureId) -> bool {
         let c = &self.b.closures[c];

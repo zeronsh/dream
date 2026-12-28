@@ -670,14 +670,14 @@ impl Checker<'_> {
             }
         })
     }
-    pub fn note_used_up(&mut self, c: ClosureId, missing: &[(u32, u32)], over: &[u32]) {
+    pub fn note_used_up(&mut self, c: ClosureId, missing: &[(u32, u32)], over: &[u32], written: &[u32]) {
         let shows_nobody = !missing.is_empty() && self.shows_nobody(c);
         for (cell, gone) in missing {
             let path = self.s.tokens.gone[*gone as usize].path;
             if *cell < self.b.locals.raw.len() as u32 && !(path.is_root() && over.contains(cell) && !self.homes.as_ref().unwrap().looked_at.contains(*cell as usize)) {
                 let home = self.s.state.cells[*cell as usize].val.home;
                 let (l, way) = (LocalId(*cell), fields_in(path));
-                let is_ours = shows_nobody && !matches!(self.b.locals[l].ty.kind(), TyKind::Closure(..)) && self.is_home(home) && (path.is_root() || path.is_exact() && way.len() == path.steps().count()) && !self.may_write(c, l);
+                let is_ours = shows_nobody && !matches!(self.b.locals[l].ty.kind(), TyKind::Closure(..)) && self.is_home(home) && (path.is_root() || path.is_exact() && way.len() == path.steps().count()) && !written.contains(cell);
                 let homes = self.homes.as_mut().unwrap();
                 match homes.over_with.iter_mut().find(|x| (x.0, x.1, &x.2) == (c, l, &way)) {
                     Some(x) => x.3 &= is_ours,
@@ -694,7 +694,7 @@ impl Checker<'_> {
             }
         }
     }
-    pub fn note_never_taken(&mut self, c: ClosureId, missing: &[(u32, u32)]) {
+    pub fn note_never_taken(&mut self, c: ClosureId, missing: &[(u32, u32)], written: &[u32]) {
         let b = self.b;
         let shows_nobody = self.shows_nobody(c);
         for q in b.closures[c].captures.iter().filter(|q| q.mode == Mode::Move && !q.ghost) {
@@ -707,7 +707,7 @@ impl Checker<'_> {
                 continue;
             }
             let home = self.s.state.cells[q.local.0 as usize].val.home;
-            let is_ours = shows_nobody && !is_taken && self.is_home(home) && !self.may_write(c, q.local);
+            let is_ours = shows_nobody && !is_taken && self.is_home(home) && !written.contains(&q.local.0);
             let homes = self.homes.as_mut().unwrap();
             match homes.over_with.iter_mut().find(|x| (x.0, x.1, &x.2[..]) == (c, q.local, &[])) {
                 Some(x) => x.3 &= is_ours,

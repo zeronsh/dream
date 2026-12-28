@@ -2035,6 +2035,7 @@ impl<'a> Checker<'a> {
             away.iter().for_each(|l| homes.begins_without(c, *l));
         }
         let mut log = vec![];
+        let mut written = vec![];
         let mut value = Val::NONE;
         let mut error = Val::NONE;
         let m = self.s.state.mark();
@@ -2055,6 +2056,7 @@ impl<'a> Checker<'a> {
                 scope: self.scopes.len() as u32 + !closure.given.is_empty() as u32,
                 pending: self.pending.len() as u32,
                 log: std::mem::take(&mut log),
+                written: std::mem::take(&mut written),
                 scratch: self.scratch.len() as u32,
                 ended: vec![],
                 returns: None,
@@ -2143,7 +2145,7 @@ impl<'a> Checker<'a> {
             }
             let r = self.runs.pop().unwrap();
             self.scratch.truncate(r.scratch as usize);
-            log = r.log;
+            (log, written) = (r.log, r.written);
             let (made, failed) = (self.without_given(r.value, closure), self.without_given(r.error, closure));
             value = self.join_apart(value, made);
             error = self.join(error, failed);
@@ -2159,9 +2161,9 @@ impl<'a> Checker<'a> {
             if (!owned || once) && self.homes.is_some() {
                 let missing = r.returns.as_ref().map_or(vec![], |d| self.s.state.newly_gone(d, r.born, &self.s.sets));
                 let over = r.returns.as_ref().map_or(vec![], |d| self.s.state.over_in(d, |p| self.s.tokens.paths[p as usize].is_root(), &self.s.sets));
-                self.note_used_up(c, &missing, &over);
+                self.note_used_up(c, &missing, &over, &written);
                 if owned && (passed.is_none() || closure.kind == FnKind::Once) && r.returns.is_some() {
-                    self.note_never_taken(c, &missing);
+                    self.note_never_taken(c, &missing, &written);
                 }
             }
             if closure.kind == FnKind::Once

@@ -1,0 +1,80 @@
+use std.alloc.Heap
+
+struct Two {
+    a: String
+    l: Vec<u8>
+}
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = []
+    for i in 0..n + 9 { v.push(i as u8) }
+    v
+}
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: "a text of {n} letters", l: list(n) }
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { v.len }
+
+@noinline
+fn eats_two(move v: Two) -> usize { v.l.len + v.a.len }
+
+fn sum(v: [u8]) -> usize {
+    var s = 0usize
+    for b in v { s += b as usize }
+    s
+}
+
+fn runs(f: once fn() -> usize) -> usize { f() }
+
+fn gives<T>(f: once fn() -> T) -> T { f() }
+
+@noinline
+fn apart(f: once fn() -> usize) -> usize { f() }
+
+fn reads(n: usize) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    x.l.push(1)
+    runs(move || sum(x.l))
+}
+
+fn takes_a_part(n: usize) -> usize
+    needs Alloc
+{
+    var x = two(n)
+    x.l.push(1)
+    apart(move || gives(|| if n > 3 { eats(move x.l) } else { eats_two(move x) }))
+}
+
+fn stores(n: usize) -> usize
+    needs Alloc
+{
+    let x = two(n)
+    let f = move || apart(move || eats(move x.l))
+    if n > 3 { f() } else { 1 }
+}
+
+fn changes(n: usize) -> usize
+    needs Alloc
+{
+    var x = list(n)
+    runs(|| {
+        x = list(n + 1)
+        sum(x)
+    })
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    for n in 2..5usize { Out.println("{reads(n)} {takes_a_part(n)} {stores(n)} {changes(n)}") }
+}

@@ -160,7 +160,14 @@ def verdict(item):
         left = [x for x in left if x[0] not in bad]
     if not left:
         return out, refused, 0
-    told = {k for a, b, k in at for x in re.findall(r'\.dream:(\d+):\d+: warning W0526', r.stderr) + [y for l in re.findall(r'also at (.*)', r.stderr) for y in re.findall(r'(\d+):\d+', l)] if a <= int(x) <= b}
+    lines_told, is_leak = set(), False
+    for line in subprocess.run([DREAM, 'check', '--no-cache', str(f)], capture_output=True, text=True, errors='replace', timeout=170).stderr.splitlines():
+        if m := re.match(r'\S*\.dream:(\d+):\d+: \w+ (\w+)', line):
+            is_leak = m[2] == 'W0526'
+            lines_told |= {int(m[1])} if is_leak else set()
+        elif is_leak and (m := re.match(r'\s+also at (.*)', line)):
+            lines_told |= {int(x) for x in re.findall(r'(\d+):\d+', m[1])}
+    told = {k for a, b, k in at if any(a <= x <= b for x in lines_told)}
     with_io = any(names[k][-1] or ', thread,' in names[k][0] for k, _ in left)
     first = None
     for mode in (['--debug'], ['--release'], ['--small'], ['--interp']):
@@ -174,6 +181,10 @@ def verdict(item):
                 out.append(('WRONG', f'{mode[0]} t{k} {names[k][0]}', f, names[k][2] + ' ' + b[:300]))
             if mode == ['--debug'] and 'never given back' in b:
                 out.append(('NAMED' if k in told else 'SILENT', f't{k} {names[k][0]}', f, names[k][2]))
+        if mode == ['--debug']:
+            for k in told:
+                if 'never given back' not in blocks.get(k, '') and not re.search(r'given back before|panic', blocks.get(k, '')):
+                    out.append(('FALSE', f't{k} {names[k][0]}', f, names[k][2]))
         got = {k: re.findall(r'left: +(\d+)', b) for k, b in blocks.items()}
         if r.returncode not in (0, 1) or 'internal compiler error' in text or len(blocks) + text.count('ok ') == 0:
             out.append(('WRONG', f'{mode[0]} ends with {r.returncode}', f, text[-400:]))

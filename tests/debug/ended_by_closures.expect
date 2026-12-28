@@ -1,0 +1,8 @@
+$ check --leaks ended_by_closures.dream
+--- exit status 0
+$ run ended_by_closures.dream
+--- output
+56 31 1 66
+67 32 1 78
+79 14 13 91
+--- exit status 0

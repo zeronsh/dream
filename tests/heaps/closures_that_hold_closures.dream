@@ -1,0 +1,387 @@
+use std.alloc.Heap
+
+struct Two {
+    a: String
+    l: Vec<u8>
+}
+
+fn list(n: usize) -> Vec<u8>
+    needs Alloc
+{
+    var v: Vec<u8> = []
+    for i in 0..n + 9 { v.push(i as u8) }
+    v
+}
+
+fn two(n: usize) -> Two
+    needs Alloc
+{
+    Two { a: "a text of {n} letters", l: list(n) }
+}
+
+@noinline
+fn eats(move v: Vec<u8>) -> usize { v.len }
+
+@noinline
+fn eats_two(move v: Two) -> usize { v.l.len + v.a.len }
+
+fn sum(v: [u8]) -> usize {
+    var s = 0usize
+    for b in v { s += b as usize }
+    s
+}
+
+fn runs(f: once fn() -> usize) -> usize { f() }
+
+fn gives<T>(f: once fn() -> T) -> T { f() }
+
+@noinline
+fn apart(f: once fn() -> usize) -> usize { f() }
+
+test "a closure for a generic function inside" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        let x = two(n)
+        all += apart(move || gives(|| eats(move x.l)))
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a closure for a function inside" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        let x = two(n)
+        all += apart(move || runs(|| eats(move x.l)))
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure inside" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        let x = two(n)
+        all += runs(move || { let g = || eats(move x.l); g() })
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure on one way" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        let x = two(n)
+        let f = || {
+            var r = 0usize;
+            if n > 3 { r += { let g = move || eats(move x.l); g() } };
+            r + 1
+        }
+        all += f()
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure that may not run" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        let x = two(n)
+        let f = move || { let g = || { if n > 3 { eats(move x.l) } else { 1 } }; g() }
+        all += (if n > 2 { f() } else { 1 })
+    }
+    let got = all
+    assert got > 1
+}
+
+test "an option on one way" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        let x: Option<Two> = Some(two(n))
+        let f = move || if n % 2 == 0 {
+            if x is Some(v) { v.a.len } else { 1 }
+        } else {
+            if move x is Some(v) { eats(move v.l) } else { 1 }
+        }
+        all += f()
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a look on one way and a part on the other" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        let x = two(n)
+        all += gives(move || { if n % 2 == 0 { let g = || x.a.len; g() } else { eats(move x.l) } })
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure takes all on one way" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        let x = list(n)
+        let f = move || {
+            var r = 0usize;
+            if n > 3 { r += gives(move || { let y = move x; y.len }) };
+            r + 1
+        }
+        all += (if n != 4 { f() } else { 1 })
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure hands on what it took" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        let x = list(n)
+        let f = move || apart(|| eats(move x))
+        all += f()
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure hands on a move closure" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        let x = list(n)
+        let f = move || apart(move || eats(move x))
+        all += f()
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure that is called on one way" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        let x = list(n)
+        let f = move || eats(move x)
+        all += (if n > 5 { f() } else { 1 })
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure with one inside is called on one way" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        let x = list(n)
+        let f = move || apart(move || eats(move x))
+        all += (if n > 5 { f() } else { 1 })
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a part is read" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        let x = two(n)
+        all += runs(move || sum(x.l))
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a list is read" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        let x = list(n)
+        all += runs(move || sum(x))
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a closure for a generic function inside of a var" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        var x = two(n)
+        all += apart(move || gives(|| eats(move x.l)))
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a closure for a function inside of a var" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        var x = two(n)
+        all += apart(move || runs(|| eats(move x.l)))
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure inside of a var" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        var x = two(n)
+        all += runs(move || { let g = || eats(move x.l); g() })
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure on one way of a var" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        var x = two(n)
+        let f = || {
+            var r = 0usize;
+            if n > 3 { r += { let g = move || eats(move x.l); g() } };
+            r + 1
+        }
+        all += f()
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure that may not run of a var" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        var x = two(n)
+        let f = move || { let g = || { if n > 3 { eats(move x.l) } else { 1 } }; g() }
+        all += (if n > 2 { f() } else { 1 })
+    }
+    let got = all
+    assert got > 1
+}
+
+test "an option on one way of a var" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        var x: Option<Two> = Some(two(n))
+        let f = move || if n % 2 == 0 {
+            if x is Some(v) { v.a.len } else { 1 }
+        } else {
+            if move x is Some(v) { eats(move v.l) } else { 1 }
+        }
+        all += f()
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a look on one way and a part on the other of a var" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        var x = two(n)
+        all += gives(move || { if n % 2 == 0 { let g = || x.a.len; g() } else { eats(move x.l) } })
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure takes all on one way of a var" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        var x = list(n)
+        let f = move || {
+            var r = 0usize;
+            if n > 3 { r += gives(move || { let y = move x; y.len }) };
+            r + 1
+        }
+        all += (if n != 4 { f() } else { 1 })
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure hands on what it took of a var" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        var x = list(n)
+        let f = move || apart(|| eats(move x))
+        all += f()
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure hands on a move closure of a var" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        var x = list(n)
+        let f = move || apart(move || eats(move x))
+        all += f()
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure that is called on one way of a var" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        var x = list(n)
+        let f = move || eats(move x)
+        all += (if n > 5 { f() } else { 1 })
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a stored closure with one inside is called on one way of a var" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        var x = list(n)
+        let f = move || apart(move || eats(move x))
+        all += (if n > 5 { f() } else { 1 })
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a part is read of a var" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        var x = two(n)
+        all += runs(move || sum(x.l))
+    }
+    let got = all
+    assert got > 1
+}
+
+test "a list is read of a var" {
+    provide Alloc = Heap {}
+    var all = 0usize
+    for n in 1..8usize {
+        var x = list(n)
+        all += runs(move || sum(x))
+    }
+    let got = all
+    assert got > 1
+}

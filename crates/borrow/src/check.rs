@@ -111,6 +111,7 @@ pub struct Run {
     pub scope: u32,
     pub pending: u32,
     pub log: Vec<(u32, Path, bool)>,
+    pub written: Vec<u32>,
     pub scratch: u32,
     pub ended: Vec<u32>,
     pub returns: Option<Delta>,
@@ -732,6 +733,9 @@ impl<'a> Checker<'a> {
             kept |= closure.moves && matches!(how, Access::Write | Access::Borrow) && !is_lent_to_be_changed(LocalId(root));
             if self.b.closures[r.closure].kind != FnKind::Once {
                 overlap = overlap.and(r.callbacks);
+            }
+            if matches!(how, Access::Write | Access::Borrow) && !r.written.contains(&root) {
+                r.written.push(root);
             }
             if !r.log.contains(&(root, path, exclusive)) {
                 r.log.push((root, path, exclusive));

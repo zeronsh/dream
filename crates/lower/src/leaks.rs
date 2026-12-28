@@ -373,6 +373,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => None,
         };
         for (_, l) in homes.iter().flat_map(|h| h.given_up()).filter(|g| g.0 == key) {
+            if to_a_task.is_none() && closure.is_some_and(|id| self.body().closures[id].kind == FnKind::Once && homes.iter().any(|h| h.over_with(id).any(|x| x.0 == *l))) {
+                continue;
+            }
             let is_used_up_there = |id: ClosureId| homes.iter().any(|h| (to_a_task.is_some() || h.is_used_up_by_a_task(id, *l)) && !h.is_captured_from_elsewhere(id, *l));
             if to_a_task.or(closure).is_some_and(|id| is_used_up_there(id) && self.gets_our_alloc(id)) {
                 continue;
