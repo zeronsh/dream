@@ -364,7 +364,7 @@ fn what_a_closure_makes_above_a_heap_never_goes_back_to_the_one_below() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_callback_is_lent_nothing_that_ends_whichever_way_it_goes() {
-    part_of_a_table("callbacks_by_name", 6);
+    part_of_a_table("callbacks_by_name", 1);
 }
 
 #[cfg(target_os = "linux")]

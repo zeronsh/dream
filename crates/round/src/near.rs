@@ -67,6 +67,7 @@ const CHECKS: &[Check] = &[
     Check { program: "dream.before_avx", tests: &["programs_run_before_avx"], of: Programs(&RUN), work: 0.0 },
     Check { program: "dream.generated", tests: &["what_closures_in_loops_hold_goes_back_to_the_heap_it_came_from", "a_closure_in_hand_goes_back_to_the_heap_of_its_turn_when_a_later_argument_leaves"], of: Below(&["std/alloc", "crates/borrow/", "crates/lower/"]), work: 80.0 },
     Check { program: "dream.generated", tests: &["a_callback_of_a_generic_function_says_what_it_keeps"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 40.0 },
+    Check { program: "dream.generated", tests: &["a_callback_is_lent_nothing_that_ends_whichever_way_it_goes"], of: Below(&["std/alloc", "crates/sema/", "crates/thir/", "crates/borrow/", "crates/lower/"]), work: 90.0 },
     Check { program: "dream.generated", tests: &["an_address_says_what_the_name_says"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 40.0 },
     Check { program: "dream.generated", tests: &["a_callback_says_the_same_on_every_way_it_travels"], of: Below(&["crates/sema/", "crates/thir/", "crates/borrow/"]), work: 20.0 },
     Check { program: "dream.generated", tests: &["an_alloc_gets_back_only_what_it_made_and_what_is_kept_is_named"], of: Below(&["std/", "crates/borrow/", "crates/lower/"]), work: 40.0 },
