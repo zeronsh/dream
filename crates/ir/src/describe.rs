@@ -221,8 +221,8 @@ impl Describe {
     }
 
     fn attributes(&mut self, a: &FuncAttrs, all: &mut Numbering<u32>) {
-        let FuncAttrs { inline, insists, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near, grows, align_log2, block, laws } = *a;
-        let flags = [insists, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near].into_iter().fold(0, |all, x| all << 1 | x as u64);
+        let FuncAttrs { inline, insists, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near, is_told_apart, grows, align_log2, block, laws } = *a;
+        let flags = [insists, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near, is_told_apart].into_iter().fold(0, |all, x| all << 1 | x as u64);
         self.out.write_u64(flags << 16 | (align_log2 as u64) << 8 | inline as u64);
         self.out.write_u32(grows);
         block.hash(&mut self.out);

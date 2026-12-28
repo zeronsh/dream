@@ -619,13 +619,16 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
         let ids = table[f.0 as usize].iter().flat_map(|c| &c.sigs).map(|s| *sigs.entry(s.clone()).or_insert_with(|| m.sigs.push(s.clone())));
         sig_ids.insert(f, ids.collect());
     }
+    let mut codes = cx.t.behind.lock().unwrap().codes().clone();
+    codes.put_into(&kept.iter().map(|g| (*g, &globals[g.0 as usize])).collect::<Vec<_>>());
     let ordered: Vec<(FuncId, Option<Box<Compiled>>)> = order.iter().map(|f| (*f, table[f.0 as usize].take())).collect();
     let (decls, bodies, reads) = dream_base::par::par_unzip(ordered, FUNCTIONS_PER_TASK, |_, (f, c)| {
         let inst = cx.inst_of(f);
         let span = cx.placed(cx.p.defs.get(inst.key.def).map_or(dream_base::Span::NONE, |d| d.span));
-        let decl = FuncDecl { name: cx.name_of(&inst.key), sig: inst.abi.sig.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES), attrs: dream_ir::FuncAttrs { narrow: m.narrow, ..cx.attrs_of(inst) }, span, given: vec![] };
+        let decl = FuncDecl { name: cx.name_of(&inst.key), sig: inst.abi.sig.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES), attrs: dream_ir::FuncAttrs { narrow: m.narrow, ..cx.attrs_of(f, inst) }, span, given: vec![] };
         let Some(c) = c else { return (decl, None, Default::default()) };
         let Compiled { f: mut body, reads, .. } = *c;
+        codes.settle(f, &mut body);
         renumber(&mut body, |s| {
             Some(match s {
                 Sym::Func(f) => Sym::Func(func[f.0 as usize]),
@@ -651,7 +654,7 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
     for (k, g) in kept.iter().enumerate() {
         let mut d = globals[g.0 as usize].clone();
         for r in &mut d.relocs {
-            r.1 = match r.1 {
+            r.1 = match codes.code_of(r.1) {
                 Sym::Func(f) => Sym::Func(func[f.0 as usize]),
                 Sym::Global(g) => Sym::Global(global[g.0 as usize]),
             };
@@ -663,6 +666,7 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
         };
         m.globals.push(d);
     }
+    *cx.t.behind.lock().unwrap().codes_mut() = codes;
     let is_entered = order.iter().any(|f| is_entry(cx, *f));
     say_who_enters(&mut m.globals.raw, is_entered);
     m.entry = Some(func[root.0 as usize]);

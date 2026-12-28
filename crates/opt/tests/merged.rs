@@ -22,3 +22,19 @@ fn equal_functions_are_one_only_where_they_begin_at_the_same_multiple() {
         }
     }
 }
+
+#[test]
+fn a_function_whose_address_is_compared_is_one_with_no_other() {
+    let functions: String = [("f", " apart"), ("g", ""), ("h", " apart"), ("k", "")].iter().map(|(name, how)| format!("func @{name}(v0: i64) -> i64 noinline{how} {{\n{BODY}")).collect();
+    let which = "func @main(v0: ptr) -> i64 export {\nb0:\n v1 = funcaddr @f\n v2 = funcaddr @g\n v3 = funcaddr @h\n v4 = funcaddr @k\n store v1, v0+0\n store v2, v0+8\n store v3, v0+16\n store v4, v0+24\n v5 = iconst.i64 0\n ret v5\n}\n";
+    for small in [false, true] {
+        let mut m = parse_module(&(functions.clone() + which)).unwrap();
+        verify::module(&m).unwrap();
+        assert!(m.to_string().matches(" apart").count() == 2, "{m}");
+        optimize(&mut m, &Opts { small, verify: true, ..Opts::default() });
+        let text = m.to_string();
+        let main = &text[text.find("func @main").unwrap()..];
+        let named = |name: &str| main.matches(&format!("funcaddr @{name}\n")).count();
+        assert!(named("f") == 1 && named("h") == 1 && named("g") + named("k") == 1, "{text}");
+    }
+}

@@ -119,8 +119,8 @@ impl Table {
 }
 
 fn attributes(a: &FuncAttrs, out: &mut Words) {
-    let FuncAttrs { inline, insists, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near, grows, align_log2, block, laws: _ } = *a;
-    let flags = [insists, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near].into_iter().fold(0, |all, x| all << 1 | x as u64);
+    let FuncAttrs { inline, insists, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near, is_told_apart, grows, align_log2, block, laws: _ } = *a;
+    let flags = [insists, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near, is_told_apart].into_iter().fold(0, |all, x| all << 1 | x as u64);
     out.write_u64(flags << 16 | (align_log2 as u64) << 8 | inline as u64);
     out.write_u32(grows);
     block.hash(out);

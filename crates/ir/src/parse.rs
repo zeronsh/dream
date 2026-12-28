@@ -361,6 +361,8 @@ impl P {
                 a.small = true
             } else if self.eat_id("export") {
                 a.export = true
+            } else if self.eat_id("apart") {
+                a.is_told_apart = true
             } else if self.eat_id("block") {
                 let Some(op) = BlockOp::ALL.iter().find(|o| self.eat_id(o.name())) else { return self.err("expected a block operation") };
                 a.block = Some(*op)

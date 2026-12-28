@@ -2043,6 +2043,7 @@ impl Gen<'_> {
             small: self.r.chance(15),
             narrow: self.f.attrs.narrow,
             near: false,
+            is_told_apart: false,
             block: None,
             grows: 0,
             align_log2: 0,

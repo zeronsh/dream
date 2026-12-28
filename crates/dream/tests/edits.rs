@@ -1066,6 +1066,31 @@ fn an_edit_of_one_item_that_a_macro_writes_leaves_its_neighbours_alone() {
 }
 
 #[test]
+fn callbacks_that_come_and_go_are_told_apart_as_in_a_clean_build() {
+    let dir = fresh("edits-told-apart");
+    let text = "type Act = move fn(u64) -> u64\n\n{const}@noinline\nfn act(kind: u64, n: u64) -> Act\n    needs Alloc\n{\n    let name = \"the name of {n} is long\"\n    let list = [n, n + 1]\n{arms}    move |x| x + 9\n}\n\nfn main()\n    needs Out, Alloc\n{\n    var sum = 0u64\n    for turn in 0..40u64 {\n        var all: Vec<Act> = (0..12u64).map(|i| act(i, turn)).collect()\n        all.remove(turn as usize % 12)\n        for f in all { sum = sum * 7 % 1_000_003 + f(sum % 100) }\n    }\n    Out.println(\"{{first}}\")\n}\n";
+    let arm = |i: usize| {
+        let body = ["x + n", "x + name.len as u64", "{ let _ = list.len; x }", "{ let _ = name.len; x }", "x ^ n"].get(i).map_or_else(|| format!("x * {i} + name.len as u64"), |b| b.to_string());
+        format!("    if kind == {i} {{ return move |x| {body} }}\n")
+    };
+    let main = |kinds: usize, by_name: bool| {
+        let (first, named) = if by_name { ("FIRST(sum)", "const FIRST: Act = move |x| x + 3\n\n") } else { ("sum", "") };
+        text.replace("{arms}", &(0..kinds).map(arm).collect::<String>()).replace("{first}", first).replace("{const}", named)
+    };
+    let steps = [(2, false), (3, false), (2, false), (5, false), (5, true), (5, false), (11, false), (6, false), (6, true), (1, true), (4, true), (4, false)];
+    for how in &MODES[..3] {
+        for (i, (kinds, by_name)) in steps.iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), main(*kinds, *by_name))]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_function_that_gave_closures_away_is_replaced() {
     let dir = fresh("edits-given-away");
     let text = "struct Pair {\n    left: String\n    n: u32\n}\n\nfn long(p: Pair) -> bool { p.left.len + p.n as usize > 2 }\n\nfn main()\n    needs Alloc, Out\n{\n    let limit = \"a\".to_string()\n    var tests: Vec<move fn(Pair) -> bool> = [move |p| long(p)]\n    tests.push(move |p| p.left == limit)\n    for t in tests { Out.println(\"{t(Pair { left: \"abc\".to_string(), n: 1 })}\") }\n}\n";

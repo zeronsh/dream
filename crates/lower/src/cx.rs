@@ -62,6 +62,7 @@ pub struct Opts {
     pub heap: OwnHeap,
     pub only_uses: bool,
     pub splices_small: bool,
+    pub hands_out_code: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum OwnHeap {
@@ -72,7 +73,7 @@ pub enum OwnHeap {
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false, for_debug: false, closes_what_ended: false, interpreted: false, heap: OwnHeap::Never, only_uses: false, splices_small: true }
+        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, leaks: false, tells_leaks: Told::Nothing, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, near: false, without_program: false, exports_of_std: false, before_avx: false, for_debug: false, closes_what_ended: false, interpreted: false, heap: OwnHeap::Never, only_uses: false, splices_small: true, hands_out_code: false }
     }
 }
 
@@ -712,8 +713,8 @@ impl<'a> Cx<'a> {
     pub(crate) fn leaves_out(&self, key: &InstKey) -> bool {
         self.omits.is_on && matches!(key.part, Part::Fn | Part::Chained) && self.p.fns.get(&key.def).is_some_and(|s| !s.only_with.is_empty() && !s.only_with.iter().any(|d| self.omits.reached.contains(d)))
     }
-    pub(crate) fn attrs_of(&self, inst: &Inst) -> dream_ir::FuncAttrs {
-        let given = inst.abi.attrs;
+    pub(crate) fn attrs_of(&self, of: FuncId, inst: &Inst) -> dream_ir::FuncAttrs {
+        let given = dream_ir::FuncAttrs { is_told_apart: self.t.behind.lock().unwrap().is_told_apart(of), ..inst.abi.attrs };
         if self.leaves_out(&inst.key) { dream_ir::FuncAttrs { inline: dream_ir::Inline::Always, cold: false, ..given } } else { given }
     }
     pub fn whole(&self, def: DefId, args: Tys) -> InstKey {

@@ -1,0 +1,72 @@
+type Rule = move fn(u64) -> u64
+type Say = move fn()
+
+struct Named { name: String, n: u64 }
+
+fn twice(x: u64) -> u64 { x * 2 }
+fn thrice(x: u64) -> u64 { x * 3 }
+
+fn rule(kind: usize, n: u64) -> Rule
+    needs Alloc
+{
+    let text = "rule {n} with a text that is long".to_string()
+    let list = [n, n + 1, n + 2].to_vec()
+    match kind {
+        0 => move |x| x + n
+        1 => move |x| x ^ n
+        2 => move |x| x + text.len as u64
+        3 => {
+            let named = Named { name: move text, n };
+            move |x| x + named.n + named.name.len as u64
+        }
+        4 => { move |x| { let _ = list.len; x } }
+        5 => { move |x| { let _ = text.len; x } }
+        6 => move |x| { let _ = n; x }
+        7 => move |x| x
+        8 => move |x| twice(x)
+        9 => move |x| thrice(x)
+        10 => { let (a, b) = (n, n * 2); move |x| x + a * b }
+        _ => move |x| x + list[(x % 3) as usize]
+    }
+}
+
+struct Plan { first: Rule, second: Rule?, all: Vec<Rule> }
+
+fn plan(n: u64) -> Plan
+    needs Alloc
+{
+    Plan {
+        first: rule((n % 12) as usize, n),
+        second: if n % 3 == 0 { None } else { Some(rule((n % 7) as usize, n)) },
+        all: (0..n as usize % 14).map(|i| rule(i, n)).collect()
+    }
+}
+
+fn run(p: Plan, x: u64) -> u64 {
+    var x = (p.first)(x)
+    if p.second is Some(f) { x = f(x) }
+    for f in p.all { x = f(x) % 1_000_003 }
+    x
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var sum = 0u64
+    for n in 0..200u64 {
+        var p = plan(n)
+        sum += run(p, n)
+        p.second = Some(rule((n % 12) as usize, n + 1))
+        sum += run(p, n)
+        let q = move p
+        sum += run(q, sum % 1000)
+        var rules: Vec<Rule> = (0..12usize).map(|i| rule(i, n)).collect()
+        rules.remove(3)
+        let last = rules.pop() else { return }
+        sum += last(n)
+        rules.push(move last)
+        for f in rules { sum = sum * 31 % 1_000_000_007 + f(sum % 100) }
+        rules.clear()
+    }
+    Out.println("{sum}")
+}

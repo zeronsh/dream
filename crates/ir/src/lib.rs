@@ -616,6 +616,7 @@ pub struct FuncAttrs {
     pub export: bool,
     pub narrow: bool,
     pub near: bool,
+    pub is_told_apart: bool,
     pub grows: u32,
     pub align_log2: u8,
     pub block: Option<BlockOp>,

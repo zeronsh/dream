@@ -6,13 +6,16 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::lent::Lends;
 use crate::ssa::Vals;
+use crate::turns::Owns;
 use dream_base::{BitSet, FxHashMap, FxHashSet, Hash128, StableHasher};
-use dream_ir::{Callee as Target, Cc, FuncId, Global, GlobalId, Hint, Inst, Mem, Sym, Term, TrapCode, Value};
+use dream_ir::{Callee as Target, Cc, FuncId, Function, Global, GlobalId, Hint, Inst, Mem, Sym, Term, TrapCode, Value};
 use dream_sema::any;
 use dream_thir::*;
+use std::borrow::Cow;
 
 const HEADER: usize = 2;
 const COMPARED: usize = 3;
+const ASKED: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Content {
@@ -29,8 +32,75 @@ fn family(key: &InstKey) -> Option<Ty> {
     Some(key.args[0]).filter(|t| matches!(t.kind(), TyKind::Fn(_)))
 }
 
+#[derive(Clone, Default)]
+pub struct Codes {
+    of_table: FxHashMap<GlobalId, FuncId>,
+    told_apart: FxHashSet<FuncId>,
+    ways: FxHashMap<FuncId, Way>,
+    in_data: Vec<InData>,
+}
+#[derive(Clone, Copy)]
+struct InData {
+    at: GlobalId,
+    place: u32,
+    table: GlobalId,
+}
+#[derive(Clone)]
+enum Way {
+    Call,
+    Dispose(Vec<(FuncId, FuncId)>),
+}
+impl Codes {
+    pub fn put_into(&mut self, data: &[(GlobalId, &Global)]) {
+        let is_told = |s: Sym| if let Sym::Global(t) = s { Some(t).filter(|t| self.of_table.contains_key(t)) } else { None };
+        let places = |(at, g): &(GlobalId, &Global)| {
+            let at = *at;
+            g.relocs.iter().enumerate().filter_map(move |(k, r)| Some(InData { at, place: k as u32, table: is_told(r.1)? })).collect::<Vec<_>>()
+        };
+        self.in_data = if self.of_table.is_empty() { vec![] } else { data.iter().flat_map(places).collect() };
+    }
+    pub fn code_of(&self, s: Sym) -> Sym {
+        match s {
+            Sym::Global(t) => self.of_table.get(&t).map_or(s, |f| Sym::Func(*f)),
+            _ => s,
+        }
+    }
+    pub fn name_in(&self, data: &mut [Global]) {
+        self.in_data.iter().for_each(|d| data[d.at.0 as usize].relocs[d.place as usize].1 = self.code_of(Sym::Global(d.table)));
+    }
+    pub fn with_tables<'g>(&self, at: GlobalId, data: &'g Global) -> Cow<'g, Global> {
+        let mut data = Cow::Borrowed(data);
+        let first = self.in_data.partition_point(|d| d.at < at);
+        self.in_data[first..].iter().take_while(|d| d.at == at).for_each(|d| data.to_mut().relocs[d.place as usize].1 = Sym::Global(d.table));
+        data
+    }
+    pub fn take_out(&mut self, data: &mut [Global]) {
+        for d in std::mem::take(&mut self.in_data) {
+            data[d.at.0 as usize].relocs[d.place as usize].1 = Sym::Global(d.table);
+        }
+    }
+    pub fn settle(&self, f: FuncId, body: &mut Function) {
+        body.attrs.is_told_apart = self.told_apart.contains(&f);
+        if self.of_table.is_empty() {
+            return;
+        }
+        for i in body.insts.iter_mut() {
+            if let Inst::GlobalAddr(g, 0) = i.op
+                && let Some(code) = self.of_table.get(&g)
+            {
+                i.op = Inst::FuncAddr(*code);
+            }
+        }
+    }
+    pub fn changed_since(&self, old: &Codes) -> (FxHashSet<GlobalId>, Vec<FuncId>) {
+        let tables = old.of_table.keys().chain(self.of_table.keys()).filter(|t| old.of_table.get(t) != self.of_table.get(t));
+        (tables.copied().collect(), old.told_apart.symmetric_difference(&self.told_apart).copied().collect())
+    }
+}
+
 #[derive(Default)]
 pub struct Behind {
+    codes: Codes,
     tables: Vec<Table>,
     known: FxHashMap<(Content, Option<Ty>), GlobalId>,
     are_tables: FxHashSet<GlobalId>,
@@ -53,6 +123,15 @@ impl Behind {
     }
     fn is_built(&self) -> bool {
         self.built == self.count()
+    }
+    pub fn codes(&self) -> &Codes {
+        &self.codes
+    }
+    pub fn codes_mut(&mut self) -> &mut Codes {
+        &mut self.codes
+    }
+    pub fn is_told_apart(&self, f: FuncId) -> bool {
+        self.codes.told_apart.contains(&f)
     }
     pub fn is_empty(&self) -> bool {
         self.tables.is_empty() && self.calls.is_empty()
@@ -113,6 +192,17 @@ impl Behind {
         self.tables = std::mem::take(&mut self.tables).into_iter().filter_map(|t| Some(Table { at: global(t.at)?, ..t })).collect();
         self.calls = std::mem::take(&mut self.calls).into_iter().filter_map(&func).collect();
         self.adapters = std::mem::take(&mut self.adapters).into_iter().filter_map(|((f, t), a)| Some(((func(f)?, global(t)?), func(a)?))).collect();
+        let Codes { of_table, told_apart, ways, in_data } = std::mem::take(&mut self.codes);
+        let way = |w: Way| match w {
+            Way::Call => Way::Call,
+            Way::Dispose(all) => Way::Dispose(all.into_iter().filter_map(|(code, a)| Some((func(code)?, func(a)?))).collect()),
+        };
+        self.codes = Codes {
+            of_table: of_table.into_iter().filter_map(|(t, f)| Some((global(t)?, func(f)?))).collect(),
+            told_apart: told_apart.into_iter().filter_map(&func).collect(),
+            ways: ways.into_iter().filter_map(|(f, w)| Some((func(f)?, way(w)))).collect(),
+            in_data: in_data.into_iter().filter_map(|d| Some(InData { at: global(d.at)?, table: global(d.table)?, ..d })).collect(),
+        };
         (self.paired, self.built) = (self.count(), self.count());
         self.remember();
     }
@@ -256,6 +346,7 @@ impl Cx<'_> {
         let mut b = self.t.behind.lock().unwrap();
         b.tables.iter_mut().for_each(|t| t.at = now(t.at));
         b.adapters = std::mem::take(&mut b.adapters).into_iter().map(|((f, t), a)| ((f, now(t)), a)).collect();
+        b.codes.of_table = std::mem::take(&mut b.codes.of_table).into_iter().map(|(t, f)| (now(t), f)).collect();
         b.remember();
     }
     pub fn reached_from<'k>(&self, root: FuncId, uses: impl Fn(FuncId) -> &'k [Sym]) -> (BitSet, BitSet) {
@@ -279,18 +370,51 @@ impl Cx<'_> {
             }
         }
     }
-    pub fn contents(&self) -> Vec<(GlobalId, Global)> {
-        let mut b = self.t.behind.lock().unwrap();
-        let mut calls: Vec<((String, Hash128), FuncId)> = b.calls.iter().map(|f| (self.order_of(&self.inst_of(*f).key), *f)).collect();
-        calls.sort();
-        b.calls = calls.into_iter().map(|c| c.1).collect();
-        let order = |t: &Table| match t.of {
-            Content::Value(t) => (self.p.ty_str(t), self.order_of(&InstKey { def: DefId::NONE, part: Part::Fn, args: intern_tys(&[t]) }).1),
-            Content::Item(def, args) => self.order_of(&InstKey { def, part: Part::Fn, args }),
+    fn holds_nothing(&self, of: Content) -> bool {
+        let Content::Value(t) = of else { return true };
+        let TyKind::Closure(d, id, args) = t.kind() else { return false };
+        self.lies_in_place(t) || self.layout(t).zero() && self.closure_fields(d, id, args).iter().all(|t| self.owns(*t) == Owns::Nothing)
+    }
+    fn find_codes(&self) -> Codes {
+        let mut out = Codes::default();
+        if !self.opts.hands_out_code {
+            return out;
+        }
+        let (tables, calls, adapters) = {
+            let b = self.t.behind.lock().unwrap();
+            (b.tables.clone(), b.calls.clone(), b.adapters.clone())
         };
-        let mut tables: Vec<((String, Hash128), Table)> = b.tables.iter().map(|t| (order(t), *t)).collect();
-        tables.sort_by(|x, y| x.0.cmp(&y.0));
-        b.tables = tables.into_iter().map(|t| t.1).collect();
+        let mut families: FxHashMap<Ty, Vec<Table>> = FxHashMap::default();
+        tables.iter().for_each(|t| t.handed_as.into_iter().for_each(|of| families.entry(of).or_default().push(*t)));
+        families.retain(|_, tables| tables.len() > COMPARED);
+        if families.is_empty() {
+            return out;
+        }
+        for (family, tables) in families {
+            let (called, others): (Vec<FuncId>, Vec<FuncId>) = calls.iter().copied().filter(|f| self::family(&self.inst_of(*f).key) == Some(family)).partition(|f| self.inst_of(*f).key.part == Part::Handed);
+            let [call] = called[..] else { continue };
+            let codes: Option<Vec<FuncId>> = tables.iter().map(|t| adapters.get(&(call, t.at)).copied()).collect();
+            let Some(codes) = codes else { continue };
+            let holding: Vec<(FuncId, GlobalId)> = tables.iter().zip(&codes).filter(|(t, _)| !self.holds_nothing(t.of)).map(|(t, f)| (*f, t.at)).collect();
+            let is_told = others.iter().all(|f| self.disposes(&self.inst_of(*f).key)) && (others.is_empty() || holding.len() <= ASKED);
+            if !is_told || codes.iter().collect::<FxHashSet<_>>().len() != codes.len() {
+                continue;
+            }
+            out.of_table.extend(tables.iter().zip(&codes).map(|(t, f)| (t.at, *f)));
+            out.ways.insert(call, Way::Call);
+            for f in others {
+                out.told_apart.extend(holding.iter().map(|h| h.0));
+                let all = holding.iter().filter_map(|(code, t)| Some((*code, *adapters.get(&(f, *t))?))).collect();
+                out.ways.insert(f, Way::Dispose(all));
+            }
+        }
+        out
+    }
+    pub fn contents(&self) -> Vec<(GlobalId, Global)> {
+        self.put_in_order();
+        let codes = self.find_codes();
+        let mut b = self.t.behind.lock().unwrap();
+        b.codes = codes;
         let word = self.word() as usize;
         let mut out = vec![];
         for t in &b.tables {
@@ -304,6 +428,19 @@ impl Cx<'_> {
         }
         out
     }
+    fn put_in_order(&self) {
+        let mut b = self.t.behind.lock().unwrap();
+        let mut calls: Vec<((String, Hash128), FuncId)> = b.calls.iter().map(|f| (self.order_of(&self.inst_of(*f).key), *f)).collect();
+        calls.sort();
+        b.calls = calls.into_iter().map(|c| c.1).collect();
+        let order = |t: &Table| match t.of {
+            Content::Value(t) => (self.p.ty_str(t), self.order_of(&InstKey { def: DefId::NONE, part: Part::Fn, args: intern_tys(&[t]) }).1),
+            Content::Item(def, args) => self.order_of(&InstKey { def, part: Part::Fn, args }),
+        };
+        let mut tables: Vec<((String, Hash128), Table)> = b.tables.iter().map(|t| (order(t), *t)).collect();
+        tables.sort_by(|x, y| x.0.cmp(&y.0));
+        b.tables = tables.into_iter().map(|t| t.1).collect();
+    }
     fn targets(&self, f: FuncId) -> (usize, Vec<(GlobalId, FuncId)>) {
         let b = self.t.behind.lock().unwrap();
         let of = family(&self.inst_of(f).key);
@@ -315,9 +452,25 @@ impl Cx<'_> {
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn dispatch(&mut self, key: InstKey) {
         let abi: &FnAbi = self.abi;
-        let (slot, targets) = self.cx.targets(self.cx.inst(key).0);
+        let me = self.cx.inst(key).0;
+        let (slot, targets) = self.cx.targets(me);
         let args: Vec<Value> = (0..abi.sig.params.len()).map(|i| self.b.param(i)).collect();
         let table = args[abi.params[0].at as usize + 1];
+        let way = self.cx.t.behind.lock().unwrap().codes.ways.get(&me).cloned();
+        match way {
+            Some(Way::Call) => {
+                let sig = self.local_sig(&abi.sig);
+                return self.tail_to(Target::Indirect(table, sig), &args);
+            }
+            Some(Way::Dispose(all)) => {
+                for (code, f) in all {
+                    let here = self.b.ins(Inst::FuncAddr(code));
+                    self.only_if(table, here, f, &args);
+                }
+                return self.b.ret(&[]);
+            }
+            None => {}
+        }
         let Some(((_, last), rest)) = targets.split_last() else { return self.b.trap(TrapCode::Unreachable) };
         if targets.len() > COMPARED {
             let code = self.b.pointer();
@@ -327,14 +480,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         for (g, f) in rest {
             let here = self.b.ins(Inst::GlobalAddr(*g, 0));
-            let is_it = self.b.cmp(Cc::Eq, table, here);
-            let (yes, no) = (self.b.join(0), self.b.join(0));
-            self.b.branch(is_it, yes, no, Hint::None);
-            self.b.seal(yes);
-            self.tail_to(Target::Func(*f), &args);
-            self.b.seal(no);
+            self.only_if(table, here, *f, &args);
         }
         self.tail_to(Target::Func(*last), &args);
+    }
+    fn only_if(&mut self, table: Value, here: Value, f: FuncId, args: &[Value]) {
+        let is_it = self.b.cmp(Cc::Eq, table, here);
+        let (yes, no) = (self.b.join(0), self.b.join(0));
+        self.b.branch(is_it, yes, no, Hint::None);
+        self.b.seal(yes);
+        self.tail_to(Target::Func(f), args);
+        self.b.seal(no);
     }
     fn tail_to(&mut self, to: Target, args: &[Value]) {
         let args = self.b.f.vals.extend(args.iter().copied());

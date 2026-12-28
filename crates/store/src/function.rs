@@ -14,7 +14,7 @@ pub struct FunctionKey {
 
 impl FunctionKey {
     pub fn new(module: &Module, f: &Function, configuration: u64, given: &[u8], callee_facts: impl Fn(FuncId) -> u64) -> FunctionKey {
-        let FuncAttrs { inline, insists: _, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near: _, grows: _, align_log2, block: _, laws: _ } = f.attrs;
+        let FuncAttrs { inline, insists: _, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, near: _, is_told_apart: _, grows: _, align_log2, block: _, laws: _ } = f.attrs;
         let mut d = Describe::of(f);
         d.told(module, |sym, out: &mut Words| match sym {
             Sym::Func(f) => {
