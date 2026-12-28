@@ -1,5 +1,5 @@
 use crate::check::{Checker, Operand};
-use crate::flow::{self, Builder, Flows};
+use crate::flow::{self, Builder, DEEP, Flows, TOP};
 use crate::props;
 use crate::sets::Set;
 use crate::state::Val;
@@ -79,7 +79,8 @@ impl<'a> Checker<'a> {
             let same = |c: &Self, t: &u32| c.region_of(*t) == home && home != Region::Unknown;
             let given = if self.props(op.ty) & props::VIEWS_OWNED != 0 { v.all(&mut self.s.sets) } else { v.owned };
             let given = self.s.sets.get(given).to_vec();
-            let odd = given.iter().find(|t| !same(self, t)).copied().or_else(|| homes.iter().find(|t| !same(self, t)).copied().filter(|_| !given.is_empty()));
+            let is_told = |c: &Self, t: u32| homes.iter().all(|h| c.is_told_to_callers(t, *h));
+            let odd = given.iter().find(|t| !same(self, t) && !is_told(self, **t)).copied().or_else(|| homes.iter().find(|t| !same(self, t)).copied().filter(|_| !given.is_empty()));
             if let Some(t) = odd {
                 self.report_link(t, op.ty, &homes, span);
                 self.lead_to_a_text_of_a_service(op, &[given, homes].concat(), known);
@@ -382,6 +383,16 @@ impl<'a> Checker<'a> {
         let was_given = |v: &Val| [v.top, v.deep].iter().any(|s| self.s.sets.get(*s).contains(&view));
         of(view).is_some_and(|(other, from)| std::ptr::eq(run, &self.runs[other]) && is_named(from)) || run.begun.iter().enumerate().any(|(i, v)| is_named(i) && was_given(v))
     }
+    fn is_told_to_callers(&self, view: u32, cell: u32) -> bool {
+        let (Token::Param { local: from, slot }, Token::Param { local: into, .. }) = (self.s.tokens.all[view as usize], self.s.tokens.all[cell as usize]) else { return false };
+        let (Some(shown), Some(into), Some(flow)) = (self.param_index(from), self.param_index(into), self.flow) else { return false };
+        if slot as usize != flow::PLACE {
+            return false;
+        }
+        let of_shown = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(g, _) if g < 64 && flow.shown >> g & 1 != 0));
+        let told = flow.params.get(into).is_some_and(|s| shown < flow::MAX_PARAMS && s[TOP] & s[DEEP] & flow::source(shown, flow::PLACE) != 0);
+        told && of_shown(self.b.locals[self.b.params[into]].ty) && self.b.locals[from].ty.has(flags::PARAM)
+    }
     pub fn outlives_cell(&self, view: u32, cell: u32) -> bool {
         let home = self.region_of(cell);
         if matches!(home, Region::Closure(_)) && self.is_said_by_its_type(view, cell) {
@@ -393,7 +404,7 @@ impl<'a> Checker<'a> {
         match self.s.tokens.all[view as usize] {
             Token::Loan { .. } => false,
             Token::Region { .. } => matches!((self.region_of(view), home), (Region::Provided(outer), Region::Provided(inner)) if outer <= inner),
-            Token::Param { local, slot } => self.param_index(local).is_some() && (slot as usize != flow::PLACE || matches!(home, Region::Provided(_))),
+            Token::Param { local, slot } => self.param_index(local).is_some() && (slot as usize != flow::PLACE || matches!(home, Region::Provided(_)) || self.is_told_to_callers(view, cell)),
             Token::Caller { alloc } => alloc || matches!(home, Region::Provided(_)),
         }
     }
