@@ -766,6 +766,37 @@ fn programs_of_two_runs_at_the_same_time_never_take_the_place_of_each_other() {
     assert_eq!(told(&package.join(".dream")), ["part", "whole"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_state_that_finds_both_places_at_work_taken_stays_as_it_is_and_serves_the_next_build() {
+    let built = |t: &Trees, how: &[&str]| {
+        let run = t.build("one", how).env_remove("XDG_CACHE_HOME").env("HOME", &t.root).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        states::wait_until_nobody_writes(&t.root.join("cache/dream/states"));
+        (std::fs::read(t.root.join("one/program")).unwrap(), String::from_utf8(run.stderr).unwrap())
+    };
+    let sizes = ["turn-is-free", "turn-is-held"].map(|name| {
+        let t = Trees::new(name);
+        std::fs::create_dir_all(t.root.join("cache/dream/turns")).unwrap();
+        std::os::unix::fs::symlink("cache", t.root.join(".cache")).unwrap();
+        let places = [0, 1].map(|n| std::fs::File::create(t.root.join(format!("cache/dream/turns/at-work-{n}"))).unwrap());
+        places.iter().filter(|_| name == "turn-is-held").for_each(|p| p.lock().unwrap());
+        t.write("one", &pieces(1, 1));
+        built(&t, &["--debug"]);
+        let all = t.states("one");
+        assert_eq!(all.len(), 1, "{name}: {all:?}");
+        let size = std::fs::metadata(&all[0]).unwrap().len();
+        drop(places);
+        t.write("one", &pieces(2, 5));
+        let (program, said) = built(&t, &["--debug", "--time"]);
+        assert!(said.contains("\ncompare "), "{name}: built as a whole\n{said}");
+        assert!(program == built(&t, &["--debug", "--no-cache"]).0, "{name}");
+        let _ = std::fs::remove_dir_all(&t.root);
+        size
+    });
+    assert!(sizes[1] > sizes[0] || !dream_base::kept::reads_in_parts(), "{sizes:?} bytes");
+}
+
 #[test]
 fn many_projects_built_in_a_row_leave_few_processes_at_work() {
     const PROJECTS: usize = 80;
@@ -778,7 +809,7 @@ fn many_projects_built_in_a_row_leave_few_processes_at_work() {
     std::fs::copy(env!("CARGO_BIN_EXE_dream"), &compiler).unwrap();
     let at_work = || {
         let mut asks = if cfg!(windows) { Command::new("tasklist") } else { Command::new("ps") };
-        let said = asks.args(if cfg!(windows) { ["/FO", "CSV", "/NH"] } else { ["-A", "-o", "rss=,comm="] }).output().unwrap();
+        let said = asks.args(if cfg!(windows) { ["/FO", "CSV", "/NH"] } else { ["-A", "-o", "rss=,args="] }).output().unwrap();
         let said = String::from_utf8_lossy(&said.stdout).into_owned();
         let sizes = said.lines().filter(|l| l.contains("in-a-row")).map(|l| {
             let size = if cfg!(windows) { l.trim_end_matches('"').rsplit('"').next() } else { l.split_whitespace().next() };

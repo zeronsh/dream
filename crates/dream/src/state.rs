@@ -2,6 +2,7 @@ use dream_base::located::Located;
 use crate::cached::{STATE, are_of_user, beside, forget_fronts_of_nobody, make_room, of_other_trees};
 use crate::driver::{REFRESH, Results, SUCCESS, now};
 use crate::modules::{Loaded, Stamp};
+use crate::turns::take_a_free_turn;
 use crate::{fingerprint, foreign};
 use crate::outline::Outline;
 use crate::process::{go_on_apart, start_beside};
@@ -438,7 +439,9 @@ impl Place {
             return;
         }
         go_on_apart(file, process_goes_on, |file| {
-            if let Some(front) = self.write(&file, &self.path, state, try_out) {
+            if let Some(front) = self.write(&file, &self.path, state, try_out)
+                && self.path.parent().is_none_or(take_a_free_turn)
+            {
                 self.tighten(&file, front);
             }
         });
