@@ -10,7 +10,7 @@ CRATES = "Rust also uses the crates people take: base64-simd, bumpalo, crc32fast
 WRITTEN = {
     "programs": "Dream, Rust and C from bench/programs, the others written for this comparison after them",
     "arm": "the programs of the groups programs and patterns",
-    "library": f"{HERE}; C calls libdeflate, zstd, yyjson, xxHash, simdutf, Verstable and klib; {CRATES}",
+    "library": f"{HERE}; C calls libdeflate, zstd, yyjson, xxHash, simdutf, Verstable and klib; {CRATES}; gzip against Blood: the file of Dream is 2 % smaller, at equal size both take equally long",
     "documents": f"{HERE}; C calls yyjson and PCRE2 with its JIT; {CRATES}",
     "tails": f"{HERE}; C with Verstable, clang-mimalloc with the allocator of Daan Leijen",
     "change": f"{HERE}; C with Verstable, clang-mimalloc with the allocator of Daan Leijen",
