@@ -2,11 +2,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[cfg(not(windows))]
 #[allow(dead_code)]
 pub fn wait_until_nobody_writes(states: &Path) {
-    if cfg!(windows) {
-        return;
-    }
     if !cfg!(target_os = "linux") {
         return until_no_state_is_locked(states);
     }
@@ -23,6 +21,23 @@ pub fn wait_until_nobody_writes(states: &Path) {
     }
 }
 
+#[cfg(windows)]
+#[allow(dead_code)]
+pub fn wait_until_nobody_writes(folder: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+    fn all_below(folder: &Path) -> Vec<PathBuf> {
+        let here = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path());
+        here.flat_map(|p| if p.is_dir() { all_below(&p) } else { vec![p] }).collect()
+    }
+    let start = std::time::Instant::now();
+    while !all_below(folder).iter().all(|f| std::fs::File::options().read(true).share_mode(0).open(f).is_ok()) {
+        assert!(start.elapsed() < Duration::from_secs(600), "a state in {} is still written", folder.display());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
 fn until_no_state_is_locked(folder: &Path) {
     let start = std::time::Instant::now();
     for path in std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()) {

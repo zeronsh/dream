@@ -170,6 +170,12 @@ fn format(path: &Path, texts: &Texts, text: Text, range: &Json, units: Units, st
 }
 
 pub fn run() -> ExitCode {
+    if crate::driver::refresh_asked().1.is_some() {
+        dream_base::system::give_way();
+        if !crate::turns::wait_for_a_turn(&crate::cli::Cache::Project) {
+            return ExitCode::SUCCESS;
+        }
+    }
     let std = laid_out::std_first();
     diagnostics::configure(None, crate::cli::Color::Never);
     let mut input = String::new();

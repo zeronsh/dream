@@ -16,7 +16,6 @@ use crate::packages::Access;
 use crate::space::Merged;
 use dream_base::image::{self, Zone};
 use dream_base::package::modules_below;
-use dream_base::system::FORKS;
 use dream_base::unread::Unread;
 use dream_base::{Diag, Hash128, SourceMap, Span, StableHasher};
 use dream_obj::{Form, Os, Target};
@@ -486,13 +485,7 @@ fn compile_timed(asked: &Options, project: Result<Project, String>, timings: &mu
     let mut ledgers = project.ledgers();
     let next = refresh.as_ref().map(|_| process::input_as_file());
     let (output, ledger_kept) = match &next {
-        Some(next) => {
-            dream_base::system::give_way();
-            if !FORKS && next.try_lock().is_err() {
-                return Ok(Built::Nothing);
-            }
-            (PathBuf::from(process::NOWHERE), None)
-        }
+        Some(_) => (PathBuf::from(process::NOWHERE), None),
         None => (output, Some(Recorded { project: &project, is_kept: !o.of_packages })),
     };
     let whole = unsafe { process::take_told(WHOLE_BUILD) }.is_some() || refresh.is_some() || fallback::is_careful();

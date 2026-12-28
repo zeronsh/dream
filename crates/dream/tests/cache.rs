@@ -174,6 +174,15 @@ fn pieces(changed: usize, by: u64) -> String {
     format!("{}fn main() needs Out {{\n    var sum = 0u64\n    let n = 77u64\n{calls}    Out.println(\"{{sum}}\")\n}}\n", (0..PIECES).map(one).collect::<String>())
 }
 
+fn write_over(file: &Path, bytes: &[u8]) {
+    const IS_MAPPED_BY_A_PROCESS: i32 = 1224;
+    let began = std::time::Instant::now();
+    while let Err(e) = std::fs::write(file, bytes) {
+        assert!(cfg!(windows) && e.raw_os_error() == Some(IS_MAPPED_BY_A_PROCESS) && began.elapsed().as_secs() < 60, "{}: {e}", file.display());
+        std::thread::sleep(SETTLED / 10);
+    }
+}
+
 struct Trees {
     root: PathBuf,
 }
@@ -186,7 +195,7 @@ impl Trees {
     }
     fn write(&self, tree: &str, text: &str) {
         std::fs::create_dir_all(self.root.join(tree)).unwrap();
-        std::fs::write(self.root.join(tree).join("main.dream"), text).unwrap();
+        write_over(&self.root.join(tree).join("main.dream"), text.as_bytes());
     }
     fn build(&self, tree: &str, how: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_dream"));
@@ -200,8 +209,9 @@ impl Trees {
         (std::fs::read(self.root.join(tree).join("program")).unwrap(), said)
     }
     fn folder_of_states(&self, tree: &str) -> Option<PathBuf> {
-        let place = self.root.join(tree).to_str().unwrap().to_owned();
-        std::fs::read_dir(self.root.join("cache/dream/states")).ok()?.map(|e| e.unwrap().path()).find(|f| std::fs::read_to_string(f.join("of")).is_ok_and(|p| p == place))
+        let written = |path: &str| path.replace('\\', "/").trim_start_matches("//?/").to_owned();
+        let place = written(self.root.join(tree).to_str().unwrap());
+        std::fs::read_dir(self.root.join("cache/dream/states")).ok()?.map(|e| e.unwrap().path()).find(|f| std::fs::read_to_string(f.join("of")).is_ok_and(|p| written(&p) == place))
     }
     fn states(&self, tree: &str) -> Vec<PathBuf> {
         let all = self.folder_of_states(tree).into_iter().flat_map(|f| std::fs::read_dir(f).unwrap()).map(|e| e.unwrap().path());
@@ -372,6 +382,7 @@ fn clean_says_what_there_was_and_deletes_no_more_than_was_asked() {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         String::from_utf8(o.stdout).unwrap()
     };
+    assert!(t.build("one", &["--no-cache"]).env("DREAM_WAITS_FOR_STD", "1").status().unwrap().success(), "std is not prepared");
     ["one", "two"].iter().for_each(|tree| _ = t.built(tree, &["--debug"]));
     states::wait_until_nobody_writes(&t.root.join("cache/dream/states"));
     let kept = std::fs::metadata(&t.states("one")[0]).unwrap().len();
@@ -541,7 +552,8 @@ fn a_store_that_was_damaged_is_never_believed() {
             1 => bytes.truncate(intact.len() * round / 12),
             _ => bytes[4096..].iter_mut().skip(step).step_by(4099).for_each(|b| *b = 0),
         }
-        std::fs::write(&store, &bytes).unwrap();
+        states::wait_until_nobody_writes(&t.root.join("cache/dream/states"));
+        write_over(&store, &bytes);
         t.write(&format!("tree{round}"), &pieces(0, 1));
         assert!(t.built(&format!("tree{round}"), &["--release"]).0 == right, "round {round}");
     }
@@ -661,4 +673,61 @@ fn programs_of_two_runs_at_the_same_time_never_take_the_place_of_each_other() {
     };
     assert_eq!(told(&root.join("cache")), ["one", "one", "one", "two", "two", "two"]);
     assert_eq!(told(&package.join(".dream")), ["part", "whole"]);
+}
+
+#[test]
+fn many_projects_built_in_a_row_leave_few_processes_at_work() {
+    const PROJECTS: usize = 80;
+    const AT_ONCE: usize = 8;
+    const MOST: (usize, u64) = (40, 1000);
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("in-a-row");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    let compiler = root.join(if cfg!(windows) { "in-a-row.exe" } else { "in-a-row" });
+    std::fs::copy(env!("CARGO_BIN_EXE_dream"), &compiler).unwrap();
+    let at_work = || {
+        let mut asks = if cfg!(windows) { Command::new("tasklist") } else { Command::new("ps") };
+        let said = asks.args(if cfg!(windows) { ["/FO", "CSV", "/NH"] } else { ["-A", "-o", "rss=,comm="] }).output().unwrap();
+        let said = String::from_utf8_lossy(&said.stdout).into_owned();
+        let sizes = said.lines().filter(|l| l.contains("in-a-row")).map(|l| {
+            let size = if cfg!(windows) { l.trim_end_matches('"').rsplit('"').next() } else { l.split_whitespace().next() };
+            size.unwrap().chars().filter_map(|c| c.to_digit(10)).fold(0, |n, d| n * 10 + u64::from(d))
+        });
+        sizes.fold((0, 0), |(count, size), more| (count + 1, size + more))
+    };
+    let build = &|n: usize| {
+        let project = root.join(n.to_string());
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("main.dream"), format!("fn main() needs Out {{ Out.println(\"{n}\") }}\n")).unwrap();
+        let mut command = Command::new(&compiler);
+        command.args(["build", "main.dream", "-o", "main"]).current_dir(&project).env("HOME", root.join("home")).env("LOCALAPPDATA", root.join("home")).env_remove("XDG_CACHE_HOME").env("DREAM_WAITS_FOR_STD", "1");
+        let done = command.output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    };
+    build(PROJECTS);
+    let is_over = std::sync::atomic::AtomicBool::new(false);
+    let most = std::thread::scope(|s| {
+        let looks = s.spawn(|| {
+            let mut most = (0, 0);
+            loop {
+                let was_over = is_over.load(std::sync::atomic::Ordering::SeqCst);
+                let (count, size) = at_work();
+                most = (most.0.max(count), most.1.max(size >> 10));
+                if was_over && count == 0 {
+                    return most;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        });
+        let builders: Vec<_> = (0..AT_ONCE).map(|first| s.spawn(move || (first..PROJECTS).step_by(AT_ONCE).for_each(build))).collect();
+        builders.into_iter().for_each(|b| b.join().unwrap());
+        is_over.store(true, std::sync::atomic::Ordering::SeqCst);
+        looks.join().unwrap()
+    });
+    let states = std::fs::read_dir(root.join(if cfg!(windows) { "home/dream/states" } else { "home/.cache/dream/states" })).unwrap();
+    let kept = states.flat_map(|project| std::fs::read_dir(project.unwrap().path()).unwrap()).filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().starts_with("state-")).count();
+    println!("at most {} processes with {} MB at the same time, {kept} states kept", most.0, most.1);
+    assert!(kept >= 10, "{kept} states of {PROJECTS} projects are kept");
+    assert!(most.0 <= MOST.0 && most.1 <= MOST.1, "{} processes with {} MB at the same time", most.0, most.1);
+    let _ = std::fs::remove_dir_all(&root);
 }

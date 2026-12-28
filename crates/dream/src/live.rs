@@ -188,7 +188,6 @@ impl Check<'_> {
         let Check { o, origin, texts, .. } = self;
         let next = match (&refresh, &place) {
             (Some(_), Some(place)) => {
-                dream_base::system::give_way();
                 let Some(next) = place.reserve_next() else { return Ok(()) };
                 Some(next)
             }
