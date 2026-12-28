@@ -1,6 +1,7 @@
 use crate::needs::Unfit;
 use crate::drops::{BAD, DROP};
 use crate::legal::{PUT, Refusal, TROUBLE};
+use crate::reached::{self, By};
 use crate::shapes::{At, Part, Shape, Whole, Wholes};
 use crate::tree::{Step, Tree};
 use crate::sure;
@@ -124,7 +125,7 @@ impl<'a> Shader<'a> {
         let n = f.values.len();
         let mut s = Shader { m, f, face, tree, how: IndexVec::from_elem(How::Unused, n), at: IndexVec::from_elem(None, n), homes: vec![], wholes: vec![], whole_of: FxHashMap::default(), seen_in: vec![], seen_out: vec![], targets: vec![], whole: sure::whole(m, f, Unfit::MayNotRun), reads: vec![], is_exact: false };
         s.addresses(packs, inlines, by_others)?;
-        s.uses(repeats, inlines);
+        s.uses(repeats, inlines, packs);
         s.scopes();
         s.seats();
         Ok(s)
@@ -262,8 +263,39 @@ impl<'a> Shader<'a> {
         self.table(g).iter().all(|w| f32::from_bits(*w).is_finite() && *w != 1 << 31)
     }
 
-    fn uses(&mut self, repeats: &dyn Fn(&Inst) -> bool, inlines: bool) {
+    fn rests_on(&self, i: InstId, holds: bool, mut each: impl FnMut(Value)) {
+        let op = self.f.insts[i].op;
+        if let Some((of, by)) = Some(op).filter(|_| holds).and_then(|op| reached::held(self.f, &op)) {
+            each(of);
+            if let By::Given(v) = by {
+                each(v);
+            }
+        } else if self.face.trouble.is_some() || !self.tells(i) {
+            self.f.operands(&op, each);
+        }
+    }
+
+    fn needed(&self, holds: bool) -> IndexVec<Value, bool> {
         let f = self.f;
+        let mut is_needed = IndexVec::from_elem(false, f.values.len());
+        let mut open: Vec<Value> = vec![];
+        for b in f.blocks.iter() {
+            b.insts.iter().filter(|i| !f.insts[**i].op.is_pure()).for_each(|i| self.rests_on(*i, holds, |v| open.push(v)));
+            f.term_operands(&b.term, |v| open.push(v));
+        }
+        while let Some(v) = open.pop() {
+            if !std::mem::replace(&mut is_needed[v], true)
+                && let Def::Inst(i, _) = f.values[v].def
+            {
+                self.rests_on(i, holds, |v| open.push(v));
+            }
+        }
+        is_needed
+    }
+
+    fn uses(&mut self, repeats: &dyn Fn(&Inst) -> bool, inlines: bool, holds: bool) {
+        let f = self.f;
+        let is_needed = inlines.then(|| self.needed(holds));
         let n = f.values.len();
         const MANY: u32 = u32::MAX;
         let mut user: IndexVec<Value, (Block, u32)> = IndexVec::from_elem((Block::NONE, 0), n);
@@ -275,8 +307,11 @@ impl<'a> Shader<'a> {
                 if f.insts[i].count == 1 && self.at[f.insts[i].first].is_some() {
                     continue;
                 }
+                if op.is_pure() && is_needed.as_ref().is_some_and(|n| f.insts[i].results().all(|v| !n[v])) {
+                    continue;
+                }
                 let told_by_another = self.whole_at(i).is_some_and(|w| !w.2);
-                f.operands(&op, |v| {
+                self.rests_on(i, holds, |v| {
                     let mut use_of = |v: Value| {
                         count[v] = if twice { MANY } else { count[v].saturating_add(1) };
                         user[v] = (b, k as u32);

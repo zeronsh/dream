@@ -25,7 +25,7 @@ struct Asked<'a> {
     told: Vec<Value>,
 }
 
-pub fn product(f: &Function, v: Value) -> Option<(Value, By)> {
+fn product(f: &Function, v: Value) -> Option<(Value, By)> {
     if f.ty(v) != Type::I32 {
         return None;
     }
@@ -41,6 +41,12 @@ pub fn product(f: &Function, v: Value) -> Option<(Value, By)> {
     }
 }
 
+pub fn held(f: &Function, op: &Inst) -> Option<(Value, By)> {
+    let Inst::Select(is_past, last, whole) = *op else { return None };
+    let (of, by) = product(f, whole)?;
+    (f.as_iconst(last).is_some_and(|k| k as u32 == u32::MAX) && is_past_the_last(f, is_past, of, by)).then_some((of, by))
+}
+
 fn high(f: &Function, v: Value, of: Value, by: By) -> bool {
     matches!(f.def_inst(v), Some(Inst::Bin(BinOp::UMulHi, a, b)) if [(a, b), (b, a)].into_iter().any(|(a, b)| a == of && match by {
         By::Given(k) => k == b,
@@ -48,7 +54,7 @@ fn high(f: &Function, v: Value, of: Value, by: By) -> bool {
     }))
 }
 
-pub fn is_past_the_last(f: &Function, v: Value, of: Value, by: By) -> bool {
+fn is_past_the_last(f: &Function, v: Value, of: Value, by: By) -> bool {
     match f.def_inst(v) {
         Some(Inst::Cmp(Cc::Ugt, a, most)) if a == of => matches!(by, By::Number(k) if k != 0 && f.as_iconst(most).map(|m| m as u32) == Some(u32::MAX / k)),
         Some(Inst::Cmp(Cc::Ne, h, none)) => f.as_iconst(none) == Some(0) && high(f, h, of, by),

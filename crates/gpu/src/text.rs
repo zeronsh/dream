@@ -1356,9 +1356,7 @@ impl Writer<'_> {
     }
     fn product_that_stays(&self, v: Value) -> Option<(Value, By)> {
         let f = self.s.f;
-        let Some(Inst::Select(is_past, last, whole)) = f.def_inst(v).filter(|_| self.to == Metal && self.s.how[v] == How::Inline) else { return None };
-        let (of, by) = reached::product(f, whole)?;
-        (f.as_iconst(last).is_some_and(|k| k as u32 == u32::MAX) && reached::is_past_the_last(f, is_past, of, by)).then_some((of, by))
+        f.def_inst(v).filter(|_| self.to == Metal && self.s.how[v] == How::Inline).and_then(|op| reached::held(f, &op))
     }
     fn call(&mut self, name: &str, args: &[Value]) -> Result<(String, u8), Refusal> {
         let mut texts = vec![];
@@ -1713,7 +1711,7 @@ impl Writer<'_> {
             Inst::Fma(a, b, c) => self.call("fma", &[a, b, c])?,
             Inst::Cmp(cc, a, b) => self.comparison(cc, a, b)?,
             Inst::Fcmp(cc, a, b) => self.floats(cc, a, b)?,
-            Inst::Select(..) if let Some((of, by)) = self.product_that_stays(s.f.insts[i].first) => {
+            op @ Inst::Select(..) if self.to == Metal && let Some((of, by)) = reached::held(s.f, &op) => {
                 self.product_and_more(of, by, None)?
             }
             Inst::Select(c, a, b) => {
