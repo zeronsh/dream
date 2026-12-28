@@ -231,7 +231,7 @@ fn builds_and_builds_after_an_edit_stay_within_their_budget() {
         is_over |= cold.is_some_and(|n| n > row.cold * 1000) || edited.is_some_and(|n| n > after_an_edit * 1000);
     }
     println!("{table}");
-    assert!(!is_over, "a build works more than its budget allows; find what was added and make it cheaper, or raise the number in {} if the work is worth it (the numbers are those of a compiler built with `--profile fastrel`, as the gate builds it; one built with `--release` executes 5 to 14 % less); after a change of crates/prove `python3 crates/dreamfuzz/refreshed.py` writes the proofs of the packages anew\n{table}", file!());
+    assert!(!is_over, "a build works more than its budget allows; `python3 crates/dreamfuzz/grown.py COMMIT`, with the last commit that was within, names those that made it dearer; make them cheaper, or raise the number in {} if the work is worth it (the numbers are those of a compiler built with `--profile fastrel`, as the gate builds it; one built with `--release` executes 5 to 14 % less); after a change of crates/prove `python3 crates/dreamfuzz/refreshed.py` writes the proofs of the packages anew\n{table}", file!());
 }
 
 #[test]
