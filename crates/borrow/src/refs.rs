@@ -230,7 +230,7 @@ impl<'a> Checker<'a> {
             return Set::EMPTY;
         }
         let only_itself = Operand { val: Val { top: Set::EMPTY, deep: Set::EMPTY, ..op.val }, ..*op };
-        let op = if !op.val.owned.is_empty() && self.is_a_cell_of_something_generic(op.ty) { &only_itself } else { op };
+        let op = if !op.val.owned.is_empty() && (self.fills_only_itself || self.is_a_cell_of_something_generic(op.ty)) { &only_itself } else { op };
         let found = self.reached_by(op);
         let k = self.props(op.ty);
         let shows_cells = k & props::VIEWS_OWNED != 0 && !matches!(op.ty.kind(), TyKind::Any(_)) && (k & props::LINKS != 0 || k & props::REFS != 0 && Builder { p: self.p, props: &mut self.s.props }.has_cells_with_views(op.ty));
@@ -437,7 +437,7 @@ impl Checker<'_> {
             _ => !t.any(&mut |x| x == open),
         }
     }
-    fn only_gets_copies(&self, callee: Callee, sig: &FnSig, at: usize) -> Option<Ty> {
+    pub fn only_gets_copies(&self, callee: Callee, sig: &FnSig, at: usize) -> Option<Ty> {
         let Callee::Fn { def, .. } = callee else { return None };
         let held = |t: Ty| self.held_in_a_ref(t);
         let open = sig.params.get(at).and_then(|q| held(q.ty))?;

@@ -1,0 +1,33 @@
+use std.refs.Ref
+
+struct S<T> { c: Ref<T> }
+
+fn passed<T: Copy>(c: Ref<T>) -> Ref<T> from c { c }
+fn either<T: Copy>(c: Ref<T>, d: Ref<T>, w: bool) -> Ref<T> from (c, d) { if w { c } else { d } }
+fn f<T: Copy>(c: Ref<T> from x, x: T) { c.set(x) }
+fn first<T: Copy>(c: Ref<T> from l, l: [T]) { if l.len > 0 { f(passed(c), l[0]) } }
+
+fn a<T: Copy>(c: Ref<T> from b, b: T) { f(passed(c), b) }
+fn b<T: Copy>(c: Ref<T>, b: T) { f(if true { passed(c) } else { c }, b) }
+fn d<T: Copy>(c: Ref<T> from b, b: T) { let x = (b); f(passed(passed(c)), x) }
+fn e<T: Copy>(c: Ref<T> from b, b: T) { f(S { c }.c, b) }
+fn g<T: Copy>(c: Ref<T> from b, b: T) { first(passed(c), [b]) }
+fn h<T: Copy>(c: Ref<T> from b, d: Ref<T> from b, w: bool, b: T) { f(either(c, d, w), b) }
+fn i(c: Ref<Ref<str>> from b, b: Ref<str>) { f(passed(c), b) }
+fn j(c: Ref<str> from b, b: str) { f(passed(c), b) }
+
+fn main() needs Out, Alloc {
+    let t = "text {1u32}"
+    let c = Ref.new("x")
+    let o = Ref.new("other")
+    a(c, t[2..]); Out.println(c.get())
+    b(c, t[3..]); Out.println(c.get())
+    d(c, t[..5]); Out.println(c.get())
+    e(c, t[4..]); Out.println(c.get())
+    g(c, t[..]); Out.println(c.get())
+    h(c, o, false, t[1..3]); Out.println("{c.get()} {o.get()}")
+    h(c, o, true, t[..3]); Out.println("{c.get()} {o.get()}")
+    j(c, t[5..]); Out.println(c.get())
+    let r = Ref.new(o)
+    i(r, c); Out.println(r.get().get())
+}

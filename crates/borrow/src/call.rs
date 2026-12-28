@@ -1603,6 +1603,7 @@ impl<'a> Checker<'a> {
             self.stores_in = Some((if op.sliced { content_of(op.ty) } else { op.ty }, self.brings_more_than_its_type(sig, contract, i - first)));
             let from = contract.params.get(i - first).map_or([0; 3], |s| s.map(|s| s & !own));
             let from = self.without_the_places(callee, sig, i - first, from);
+            self.fills_only_itself = sig.is_some_and(|sig| self.only_gets_copies(callee, sig, i - first).is_some());
             if from != [0; 3] && self.puts_what_it_gets_in(callee, sig, contract, first, i) {
                 let is_written = is_written_for(callee, sig, contract, first, i);
                 let mut cells = self.cells_handed_out_by(op.ty).to_vec();
@@ -1663,6 +1664,7 @@ impl<'a> Checker<'a> {
                     self.link(&op, v, self.span(e));
                 }
             }
+            self.fills_only_itself = false;
         }
         for i in first..self.pending.len() {
             let op = self.pending[i];

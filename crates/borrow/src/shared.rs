@@ -521,6 +521,7 @@ impl<'a> Checker<'a> {
         })
     }
     pub fn share_with_what_it_hands_out(&mut self, op: Operand, cells: &[Ty], gather: &mut dyn FnMut(&mut Self, Ty) -> Val, span: Span) {
+        let op = if self.fills_only_itself && !op.val.owned.is_empty() { Operand { val: Val { top: Set::EMPTY, deep: Set::EMPTY, ..op.val }, ..op } } else { op };
         let found = self.reached_by(&op);
         let held = op.val.all(&mut self.s.sets);
         let mut homes = self.regions(held);
