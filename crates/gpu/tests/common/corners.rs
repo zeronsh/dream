@@ -58,12 +58,12 @@ pub fn generate(seed: u64) -> Kernel {
     let len = if is_short { needed.saturating_sub(t.r.range(1, 4) as u32) } else { needed + t.r.below(3) as u32 };
     let places = t.r.range(1, 12) as u32;
     let others = if is(OTHER_LENGTH) { needed + 3 } else { t.r.pick(&[len, len + 1, places, 40]) };
-    let around = u32::MAX / times + 1;
+    let around = (u32::MAX / times).wrapping_add(1);
     let is_own = !(is(ANY_PRODUCT) || is(LATE_LIMIT) || is(ANY_SUM) || is(MAY_BE_PAST)) && t.r.chance(60);
     let end = if is(ANY_PRODUCT) || is(LATE_LIMIT) {
         around.wrapping_add(1)
     } else if is(ANY_SUM) {
-        u32::MAX / times + 1
+        (u32::MAX / times).wrapping_add(1)
     } else if is(MAY_BE_PAST) {
         1
     } else {
