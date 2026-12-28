@@ -1,6 +1,7 @@
 use std::fmt;
 
 const LARGEST: u32 = 99;
+const USUAL_SDK: Release = Release::new(26, 0);
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Release(u32);
@@ -48,12 +49,6 @@ impl System {
             System::Ios => Release::new(17, 0),
         }
     }
-    const fn usual_sdk(self) -> Release {
-        match self {
-            System::MacOs => Release::new(14, 0),
-            System::Ios => Release::new(26, 0),
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -86,7 +81,7 @@ impl Systems {
     }
     pub fn put(&mut self, key: &str, text: &str) -> Result<bool, String> {
         let Some((_, system, which)) = KEYS.into_iter().find(|k| k.0 == key) else { return Ok(false) };
-        let release = Release::parse(text).ok_or_else(|| format!("`{key}` is a version of two numbers, as in `{key} = \"{}\"`, and `{text}` is none", if which == Which::Oldest { system.oldest() } else { Release::new(26, 0) }))?;
+        let release = Release::parse(text).ok_or_else(|| format!("`{key}` is a version of two numbers, as in `{key} = \"{}\"`, and `{text}` is none", if which == Which::Oldest { system.oldest() } else { USUAL_SDK }))?;
         let name = system.name();
         let (least, why) = match which {
             Which::Oldest => (system.oldest(), format!("a program of this compiler calls functions that {name} has since {}", system.oldest())),
@@ -119,7 +114,7 @@ impl Systems {
     }
     pub fn sdk(&self, system: System) -> Release {
         let Pair { oldest, sdk } = self.pair(system);
-        sdk.unwrap_or_else(|| system.usual_sdk().max(oldest.unwrap_or(system.usual_sdk())))
+        sdk.unwrap_or(oldest.unwrap_or(USUAL_SDK).max(USUAL_SDK))
     }
     pub fn words(&self) -> [u32; 4] {
         [self.macos, self.ios].map(|p| [p.oldest, p.sdk].map(|r| r.map_or(0, Release::word))).concat().try_into().expect("two of two")
@@ -151,6 +146,7 @@ mod tests {
     fn what_is_not_said_is_as_usual() {
         let both = |s: Systems, of: System| (s.oldest(of).to_string(), s.sdk(of).to_string());
         let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        assert_eq!(both(Systems::default(), System::MacOs), pair("14.4", "26.0"));
         assert_eq!(both(Systems::default(), System::Ios), pair("17.4", "26.0"));
         assert_eq!(both(of(&[("macos_sdk", "26.1")]), System::MacOs), pair("14.4", "26.1"));
         assert_eq!(both(of(&[("macos_sdk", "26.1")]), System::Ios), pair("17.4", "26.0"));
