@@ -1,0 +1,337 @@
+use std.alloc.{Arena, Heap}
+
+struct W {
+    t: str
+}
+
+struct Z {
+    t: String
+}
+
+struct S<T> {
+    x: T
+}
+
+struct K<T> {
+    x: T
+}
+
+struct V {
+    w: any Gives<str>
+}
+
+trait Gives<T> {
+    fn give(self) -> T from self
+}
+
+trait Gets<T> {
+    fn get(self) -> T
+}
+
+trait Shows {
+    type O
+
+    fn show(self) -> Self.O from self
+}
+
+trait Makes<T> {
+    fn made(self) -> T from Alloc
+        needs Alloc
+}
+
+trait Hands<T> {
+    fn hand(self, x: str) -> T from x
+}
+
+trait Wider<T>: Gives<T> {
+    fn more(self) -> u32
+}
+
+trait Outer<T> {
+    fn inner(self) -> view any Gives<T> from self
+}
+
+trait Tries<T> {
+    fn attempt(self) -> T from self
+        fails u32
+}
+
+trait Each<T> {
+    fn each(self, f: fn(T))
+}
+
+impl Gives<str> for W {
+    fn give(self) -> str {
+        self.t
+    }
+}
+
+impl Gives<str> for Z {
+    fn give(self) -> str {
+        self.t[..]
+    }
+}
+
+impl Gives<u32> for u32 {
+    fn give(self) -> u32 {
+        self + 1
+    }
+}
+
+impl Gets<str> for W {
+    fn get(self) -> str {
+        self.t
+    }
+}
+
+impl Shows for W {
+    type O = str
+
+    fn show(self) -> str {
+        self.t
+    }
+}
+
+impl Makes<str> for W {
+    fn made(self) -> str
+        needs Alloc
+    {
+        "{self.t} made"
+    }
+}
+
+impl Hands<str> for u32 {
+    fn hand(self, x: str) -> str from x {
+        x
+    }
+}
+
+impl Wider<str> for W {
+    fn more(self) -> u32 {
+        1
+    }
+}
+
+impl Outer<str> for V {
+    fn inner(self) -> view any Gives<str> {
+        self.w
+    }
+}
+
+impl Tries<str> for W {
+    fn attempt(self) -> str
+        fails u32
+    {
+        if self.t.len == 0 { fail 1 }
+        self.t
+    }
+}
+
+impl Each<str> for W {
+    fn each(self, f: fn(str)) {
+        f(self.t)
+    }
+}
+
+impl<T: Copy> K<T> {
+    fn take(mut self, s: any Gives<T>) {
+        self.x = s.give()
+    }
+}
+
+fn filled<T: Copy>(mut c: T, s: any Gives<T>) {
+    c = s.give()
+}
+
+fn filled_in<T: Copy>(mut c: S<T>, s: any Gives<T>) {
+    c.x = s.give()
+}
+
+fn filled_anew<T: Copy>(mut c: S<T>, s: any Gives<T>) {
+    c = S { x: s.give() }
+}
+
+fn first_of_two<T: Copy>(mut c: (T, u32), s: any Gives<T>) {
+    c.0 = s.give()
+}
+
+fn first_of_all<T: Copy>(mut c: [T; 1], s: any Gives<T>) {
+    c[0] = s.give()
+}
+
+fn swapped<T: Copy>(mut c: T, s: any Gives<T>) {
+    var d = s.give()
+    swap(mut c, mut d)
+}
+
+fn given<T: Copy>(s: any Gives<T>) -> T {
+    s.give()
+}
+
+fn given_in<T: Copy>(s: any Gives<T>) -> S<T> {
+    S { x: s.give() }
+}
+
+fn got<T: Copy>(mut c: T, s: any Gets<T>) {
+    c = s.get()
+}
+
+fn shown<T: Copy>(mut c: T, s: any Shows<O = T>) {
+    c = s.show()
+}
+
+fn made<T: Copy>(mut c: T, s: any Makes<T>)
+    needs Alloc
+{
+    c = s.made()
+}
+
+fn made_for<T: Copy>(s: any Makes<T>) -> T
+    needs Alloc
+{
+    s.made()
+}
+
+fn handed<T: Copy>(mut c: T, s: any Hands<T>, x: str) {
+    c = s.hand(x)
+}
+
+fn wider<T: Copy>(mut c: T, s: any Wider<T>) {
+    c = s.give()
+}
+
+fn of_an_inner<T: Copy>(mut c: T, s: any Outer<T>) {
+    c = s.inner().give()
+}
+
+fn tried<T: Copy>(mut c: T, s: any Tries<T>) {
+    c = s.attempt() else { return }
+}
+
+fn told<T: Copy>(mut c: T, s: any Each<T>) {
+    s.each(|e| { c = e })
+}
+
+fn in_a_struct<T: Copy>(mut c: T, s: S<any Gives<T>>) {
+    c = s.x.give()
+}
+
+fn of_a_list<T: Copy>(mut c: T, s: [any Gives<T>]) {
+    c = s[0].give()
+}
+
+fn handed_on<T: Copy>(mut c: T, s: any Gives<T>) {
+    filled(mut c, s)
+}
+
+fn by_a_bound<T: Copy, G: Gives<T>>(mut c: T, s: G) {
+    c = s.give()
+}
+
+fn made_and_given(x: str)
+    needs Alloc, Out
+{
+    var h = "start"
+    made(mut h, W { t: x })
+    Out.println(h)
+    let w = W { t: x }
+    {
+        let o = "a local text".to_string()
+        beside(mut h, w, o[..])
+        h = made_for(w)
+    }
+    Out.println(h)
+}
+
+fn beside<T: Copy>(mut c: T, s: any Makes<T>, o: str)
+    needs Alloc
+{
+    if o.len > 3 { c = s.made() }
+}
+
+fn work(n: u32)
+    needs Alloc, Out
+{
+    let own = "abc and more {n}".to_string()
+    let x = own[..]
+    var h1 = "start"
+    filled(mut h1, W { t: x })
+    Out.println("filled {h1}")
+    var h2 = "start"
+    let z2 = Z { t: x.to_string() }
+    filled(mut h2, z2)
+    Out.println("filled_place {h2}")
+    var h3 = S { x: "start" }
+    filled_in(mut h3, W { t: x })
+    Out.println("filled_in {h3.x}")
+    var h4 = S { x: "start" }
+    filled_anew(mut h4, W { t: x })
+    Out.println("filled_anew {h4.x}")
+    var h5 = ("start", 1u32)
+    first_of_two(mut h5, W { t: x })
+    Out.println("first_of_two {h5.0}")
+    var h6 = ["start"]
+    first_of_all(mut h6, W { t: x })
+    Out.println("first_of_all {h6[0]}")
+    var h7 = "start"
+    swapped(mut h7, W { t: x })
+    Out.println("swapped {h7}")
+    var h8 = "start"
+    h8 = given(W { t: x })
+    Out.println("given {h8}")
+    var h9 = "start"
+    let z9 = Z { t: x.to_string() }
+    h9 = given(z9)
+    Out.println("given_place {h9}")
+    var h10 = S { x: "start" }
+    h10 = given_in(W { t: x })
+    Out.println("given_in {h10.x}")
+    var h11 = "start"
+    got(mut h11, W { t: x })
+    Out.println("got {h11}")
+    var h12 = "start"
+    shown(mut h12, W { t: x })
+    Out.println("shown {h12}")
+    var h13 = "start"
+    handed(mut h13, 7u32, x)
+    Out.println("handed {h13}")
+    var h14 = "start"
+    wider(mut h14, W { t: x })
+    Out.println("wider {h14}")
+    var h15 = "start"
+    of_an_inner(mut h15, V { w: W { t: x } })
+    Out.println("of_an_inner {h15}")
+    var h16 = "start"
+    tried(mut h16, W { t: x })
+    Out.println("tried {h16}")
+    var h17 = "start"
+    told(mut h17, W { t: x })
+    Out.println("told {h17}")
+    var h18 = "start"
+    in_a_struct(mut h18, S { x: W { t: x } })
+    Out.println("in_a_struct {h18}")
+    var h19 = "start"
+    let l: [any Gives<str>; 1] = [W { t: x }]
+    of_a_list(mut h19, l)
+    Out.println("of_a_list {h19}")
+    var h20 = "start"
+    handed_on(mut h20, W { t: x })
+    Out.println("handed_on {h20}")
+    var h21 = "start"
+    by_a_bound(mut h21, W { t: x })
+    Out.println("by_a_bound {h21}")
+    var h22 = K { x: "start" }
+    h22.take(W { t: x })
+    Out.println("taken {h22.x}")
+    made_and_given(x)
+    var k = 1u32
+    filled(mut k, 41u32)
+    Out.println("{k} {given(1u32)}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena(4.kib)
+    work(3)
+}

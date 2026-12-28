@@ -295,7 +295,13 @@ impl Builder<'_> {
                 (s.top, s.deep, s.owned, s.viewed, s.lends) = (any, any, any, true, true);
             }
             TyKind::Fn(f) if f.kind == FnKind::Address => {}
-            TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Param(..) => {
+            TyKind::Any(of) => {
+                for (b, is) in dream_sema::any::meets(self.p, of) {
+                    s.deep |= is.iter().map(|x| x.1).chain(b.args.iter().copied()).fold(0, |a, x| a | self.shape(cx, x).generics());
+                }
+                (s.explicit, s.owned, s.wraps, s.viewed, s.lends) = (0b111, s.deep, s.deep != 0, true, true);
+            }
+            TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Param(..) => {
                 s.explicit = 0b111;
                 s.viewed = true;
                 s.lends = true;
@@ -503,16 +509,22 @@ impl Builder<'_> {
             self.producers_of_filled(cx, sig, args);
         }
     }
+    fn shape_as_given(&mut self, cx: &Context, t: Ty, args: &[Ty]) -> Shape {
+        let t = t.subst(args);
+        let Some(any) = args.first().copied().filter(|x| matches!(x.kind(), TyKind::Any(_))) else { return self.shape(cx, t) };
+        let s = self.shape(cx, resolve::normalize(self.p, t));
+        if t == any { Shape { explicit: 0, ..s } } else { s }
+    }
     fn producers_of_bound(&mut self, cx: &mut Context, b: &Bound, stated: &[Bound]) {
         let Some(t) = self.p.traits.get(&b.trait_.def) else { return };
         let mut args = vec![b.ty];
         args.extend_from_slice(b.trait_.args);
         for (_, m) in &t.methods {
             let Some(sig) = self.p.fns.get(m) else { continue };
-            let makes = self.shape(cx, sig.ret.subst(&args)).generics();
+            let makes = self.shape_as_given(cx, sig.ret, &args).generics();
             let mut from = Need { ambient: !sig.needs.is_empty() || self.needs_alloc(sig), ..Need::default() };
             for q in &sig.params {
-                let s = self.shape(cx, q.ty.subst(&args));
+                let s = self.shape_as_given(cx, q.ty, &args);
                 from.explicit |= s.explicit != 0;
                 from.asked |= s.explicit != 0;
                 from.callbacks |= takes_callbacks(self.p, q.ty, args.len());
@@ -550,11 +562,10 @@ impl Builder<'_> {
     fn producers_of_shown(&mut self, cx: &mut Context, sig: &FnSig, args: &[Ty]) {
         for (into, out) in [(Origin::RESULT, std::slice::from_ref(&sig.ret)), (Origin::ERROR, &sig.fails[..])] {
             let Some(set) = Origin::of(&sig.from, into) else { continue };
-            let out: Vec<Ty> = out.iter().map(|t| t.subst(args)).collect();
-            let makes = self.shape_of_all(cx, &out).generics();
+            let makes = out.iter().fold(0, |a, t| a | self.shape_as_given(cx, *t, args).generics());
             let mut from = Need::default();
             for q in bits((set & !Origin::ALLOC) as u64).filter_map(|j| sig.params.get(j)).filter(|q| q.mode != Mode::Move && !is_scalar(q.ty)) {
-                let s = self.shape(cx, q.ty.subst(args));
+                let s = self.shape_as_given(cx, q.ty, args);
                 from.generics |= s.generics();
                 from.shown |= s.generics() != 0;
                 from.opened |= s.generics() == 0 && s.explicit & VIEWS == 0;
@@ -567,10 +578,10 @@ impl Builder<'_> {
     fn producers_of_filled(&mut self, cx: &mut Context, sig: &FnSig, args: &[Ty]) {
         for (i, q) in sig.params.iter().enumerate().filter(|(_, q)| q.mode == Mode::Mut) {
             let Some(set) = Origin::of(&sig.from, i as u32) else { continue };
-            let makes = self.shape(cx, q.ty.subst(args)).generics();
+            let makes = self.shape_as_given(cx, q.ty, args).generics();
             let mut from = Need { ambient: set & Origin::ALLOC != 0, ..Need::default() };
             for j in bits((set & !Origin::ALLOC) as u64) {
-                let s = self.shape(cx, sig.params[j].ty.subst(args));
+                let s = self.shape_as_given(cx, sig.params[j].ty, args);
                 from.callbacks |= takes_callbacks(self.p, sig.params[j].ty, args.len());
                 from.explicit |= s.explicit != 0 || sig.params[j].mode != Mode::Move && !is_scalar(sig.params[j].ty);
                 from.generics |= s.generics();
@@ -1206,8 +1217,13 @@ impl Builder<'_> {
         let mut told = generics.bounds.iter().any(|b| crate::shared::may_reach_channels(self.p, b.trait_.def)).then(|| self.props.within(generics.bounds.clone()));
         let shapes: Vec<Shape> = sig.params.iter().map(|q| self.shape(&cx, q.1)).collect();
         let fn_types: Vec<Option<&FnTy>> = sig.params.iter().map(|q| callback_type(q.1, generics)).collect();
-        let within = if sig.in_callback || generics.params.is_empty() { vec![] } else { callbacks_within(self.p, self.props, sig.params, sig.services, generics) };
-        for (i, ft) in fn_types.iter().enumerate().filter_map(|(i, ft)| Some((Some(i), (*ft)?))).chain(within.into_iter().map(|ft| (None, ft))) {
+        let within = if sig.in_callback || generics.params.is_empty() { vec![] } else { givers_within(self.p, self.props, sig.params, sig.services, generics) };
+        for (any, of) in within.iter().filter_map(|t| Some((*t, dream_sema::any::of(*t)?))) {
+            for b in dream_sema::any::meets(self.p, of).flat_map(|x| resolve::with_supers(self.p, any, x.0)) {
+                self.producers_of_bound(&mut cx, &Bound { ty: any, trait_: b }, &generics.bounds);
+            }
+        }
+        for (i, ft) in fn_types.iter().enumerate().filter_map(|(i, ft)| Some((Some(i), (*ft)?))).chain(within.iter().filter_map(|t| if let TyKind::Fn(ft) = t.kind() { Some((None, ft)) } else { None })) {
             let mut makes = self.shape(&cx, ft.ret).generics() | self.shape_of_all(&cx, ft.fails).generics();
             let mut from = Need { callee: i.map_or(0, |i| source(i, OWNED) | source(i, DEEP)), ..Need::default() };
             let named = Origin::of(ft.from, Origin::RESULT);
@@ -1772,10 +1788,10 @@ fn led_to_by(p: &Program, trait_: DefId, args: usize) -> Vec<Ty> {
     let own: Vec<Ty> = (0..args).map(|i| Ty::param(i as u32, sym::SELF_TYPE)).collect();
     let mut next = vec![];
     add_trait(p, &mut next, own[0], TraitRef { def: trait_, args: intern_tys(&own[1..]) });
-    let (found, seen) = callbacks_behind(p, next);
-    found.into_iter().map(|ft| Ty::new(TyKind::Fn(ft))).chain(own.into_iter().filter(|t| seen.contains(t))).collect()
+    let (found, seen) = givers_behind(p, next);
+    found.into_iter().chain(own.into_iter().filter(|t| seen.contains(t))).collect()
 }
-fn callbacks_within(p: &Program, props: &mut Props, params: &[(Mode, Ty)], services: &[Ty], generics: &Generics) -> Vec<&'static FnTy> {
+fn givers_within(p: &Program, props: &mut Props, params: &[(Mode, Ty)], services: &[Ty], generics: &Generics) -> Vec<Ty> {
     let mut next = vec![];
     params.iter().for_each(|q| add_parameter(&mut next, q.1, generics));
     next.extend_from_slice(services);
@@ -1784,11 +1800,11 @@ fn callbacks_within(p: &Program, props: &mut Props, params: &[(Mode, Ty)], servi
         let led_to = props.led_to.entry(b.trait_.def).or_insert_with(|| led_to_by(p, b.trait_.def, args.len()));
         next.extend(led_to.iter().map(|t| t.subst(&args)));
     }
-    callbacks_behind(p, next).0
+    givers_behind(p, next).0
 }
-fn callbacks_behind(p: &Program, mut next: Vec<Ty>) -> (Vec<&'static FnTy>, FxHashSet<Ty>) {
+fn givers_behind(p: &Program, mut next: Vec<Ty>) -> (Vec<Ty>, FxHashSet<Ty>) {
     let mut seen: FxHashSet<Ty> = FxHashSet::default();
-    let mut found: Vec<&'static FnTy> = vec![];
+    let mut found: Vec<Ty> = vec![];
     let mut at = 0;
     while let Some(t) = next.get(at).copied().filter(|_| seen.len() < MOST_PARTS) {
         at += 1;
@@ -1797,7 +1813,7 @@ fn callbacks_behind(p: &Program, mut next: Vec<Ty>) -> (Vec<&'static FnTy>, FxHa
         }
         match t.kind() {
             TyKind::Fn(ft) => {
-                found.push(ft);
+                found.push(t);
                 next.extend(types_of_callback(ft));
             }
             TyKind::Service(d, args) => {
@@ -1806,7 +1822,9 @@ fn callbacks_behind(p: &Program, mut next: Vec<Ty>) -> (Vec<&'static FnTy>, FxHa
                 }
             }
             TyKind::Any(ts) => {
-                for (x, _) in dream_sema::any::meets(p, ts) {
+                found.push(t);
+                for (x, is) in dream_sema::any::meets(p, ts) {
+                    next.extend(is.iter().map(|x| x.1));
                     add_trait(p, &mut next, t, x);
                 }
             }

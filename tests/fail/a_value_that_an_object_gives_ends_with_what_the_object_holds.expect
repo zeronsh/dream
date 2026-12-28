@@ -1,0 +1,294 @@
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:240:17
+    |
+237 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+238 |         filled(mut h, W { t: x })
+    |         ------------------------- `own` ends with this block
+239 |     }
+240 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:253:17
+    |
+251 |         filled(mut h, z)
+    |         ----------------
+    |         |             |
+    |         |             `h` points into `z` since here
+    |         `z` ends with this block
+252 |     }
+253 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:265:17
+    |
+262 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+263 |         filled_in(mut h, W { t: x })
+    |         ---------------------------- `own` ends with this block
+264 |     }
+265 |     Out.println(h.x)
+    |                 ^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:277:17
+    |
+274 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+275 |         filled_anew(mut h, W { t: x })
+    |         ------------------------------ `own` ends with this block
+276 |     }
+277 |     Out.println(h.x)
+    |                 ^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:289:17
+    |
+286 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+287 |         first_of_two(mut h, W { t: x })
+    |         ------------------------------- `own` ends with this block
+288 |     }
+289 |     Out.println(h.0)
+    |                 ^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:301:17
+    |
+298 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+299 |         first_of_all(mut h, W { t: x })
+    |         ------------------------------- `own` ends with this block
+300 |     }
+301 |     Out.println(h[0])
+    |                 ^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:313:17
+    |
+310 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+311 |         swapped(mut h, W { t: x })
+    |         -------------------------- `own` ends with this block
+312 |     }
+313 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:325:17
+    |
+322 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+323 |         h = given(W { t: x })
+    |         --------------------- `own` ends with this block
+324 |     }
+325 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:338:17
+    |
+336 |         h = given(z)
+    |         ------------
+    |         |         |
+    |         |         `h` points into `z` since here
+    |         `z` ends with this block
+337 |     }
+338 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:350:17
+    |
+347 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+348 |         h = given_in(W { t: x })
+    |         ------------------------ `own` ends with this block
+349 |     }
+350 |     Out.println(h.x)
+    |                 ^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:362:17
+    |
+359 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+360 |         got(mut h, W { t: x })
+    |         ---------------------- `own` ends with this block
+361 |     }
+362 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:374:17
+    |
+371 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+372 |         shown(mut h, W { t: x })
+    |         ------------------------ `own` ends with this block
+373 |     }
+374 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:386:17
+    |
+383 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+384 |         handed(mut h, 7u32, x)
+    |         ---------------------- `own` ends with this block
+385 |     }
+386 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:398:17
+    |
+395 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+396 |         wider(mut h, W { t: x })
+    |         ------------------------ `own` ends with this block
+397 |     }
+398 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:410:17
+    |
+407 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+408 |         of_an_inner(mut h, V { w: W { t: x } })
+    |         --------------------------------------- `own` ends with this block
+409 |     }
+410 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:422:17
+    |
+419 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+420 |         tried(mut h, W { t: x })
+    |         ------------------------ `own` ends with this block
+421 |     }
+422 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:434:17
+    |
+431 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+432 |         told(mut h, W { t: x })
+    |         ----------------------- `own` ends with this block
+433 |     }
+434 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:446:17
+    |
+443 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+444 |         in_a_struct(mut h, S { x: W { t: x } })
+    |         --------------------------------------- `own` ends with this block
+445 |     }
+446 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:459:17
+    |
+455 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+456 |         let l: [any Gives<str>; 1] = [W { t: x }]
+457 |         of_a_list(mut h, l)
+    |         ------------------- `own` ends with this block
+458 |     }
+459 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:471:17
+    |
+468 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+469 |         handed_on(mut h, W { t: x })
+    |         ---------------------------- `own` ends with this block
+470 |     }
+471 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:483:17
+    |
+480 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+481 |         by_a_bound(mut h, W { t: x })
+    |         ----------------------------- `own` ends with this block
+482 |     }
+483 |     Out.println(h)
+    |                 ^
+    = name the value that it shows outside of this block, or make `h` a `String` and keep a copy in it (`.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:495:17
+    |
+492 |         let x = own[..]
+    |                 ------- `h` points into `own` since here
+493 |         h.take(W { t: x })
+    |         ------------------ `own` ends with this block
+494 |     }
+495 |     Out.println(h.x)
+    |                 ^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:507:17
+    |
+503 |         provide Alloc = Arena(1.kib)
+    |                         ------------ the memory belongs to this `provide` block
+504 |         let x = "abc and more {n}"
+505 |         made(mut h, W { t: x })
+    |         ----------------------- `the block's memory` ends with this block
+506 |     }
+507 |     Out.println(h)
+    |                 ^
+    = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `h` points into memory that no longer exists
+   --> tests/fail/a_value_that_an_object_gives_ends_with_what_the_object_holds.dream:519:17
+    |
+515 |         provide Alloc = Arena(1.kib)
+    |                         ------------ the memory belongs to this `provide` block
+516 |         let x = "abc and more {n}"
+517 |         h = made_for(W { t: x })
+    |         ------------------------ `the block's memory` ends with this block
+518 |     }
+519 |     Out.println(h)
+    |                 ^
+    = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+24 errors; `dream explain E0502` tells more
