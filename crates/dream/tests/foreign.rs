@@ -988,3 +988,58 @@ fn frameworks_of_macos_are_named_without_a_version_that_nobody_looked_up() {
     let has = |name: &[u8]| made.windows(name.len()).any(|w| w == name);
     assert!(has(b"/System/Library/Frameworks/Foundation.framework/Foundation\0") && !has(b"/Versions/"));
 }
+
+#[test]
+fn a_view_at_any_place_among_many_parameters_reaches_c_and_dream() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign").join("many-parameters");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cases: Vec<(usize, Vec<usize>)> = vec![(3, vec![0]), (24, vec![23]), (25, vec![24]), (32, vec![0, 31]), (33, vec![0]), (33, vec![32]), (40, vec![7, 8, 39]), (64, vec![1, 63]), (70, vec![1, 40])];
+    let list = |n: usize, of: &dyn Fn(usize) -> String| (0..n).map(of).collect::<Vec<_>>().join(", ");
+    let (mut c, mut declared, mut own, mut main, mut wanted) = (String::new(), String::new(), String::new(), String::new(), String::new());
+    for (k, (n, views)) in cases.iter().enumerate() {
+        let n = *n;
+        let is_view = |i: usize| views.contains(&i);
+        let sum = (0..n).map(|i| format!("p{i} * {}", i + 1)).collect::<Vec<_>>().join(" + ");
+        let expected: usize = (0..n).map(|i| (i * 3 + 1) * (i + 1)).sum();
+        let values: String = views.iter().map(|i| format!(" int x{i} = {};", i * 3 + 1)).collect();
+        let in_c = |i: usize| if is_view(i) { "const int*".to_owned() } else { "int".to_owned() };
+        let given = |i: usize| if is_view(i) { format!("&x{i}") } else { (i * 3 + 1).to_string() };
+        let plain = |i: usize| (i * 3 + 1).to_string();
+        c += &format!("int sum{k}({}) {{ return {}; }}\n", list(n, &|i| format!("{} p{i}", in_c(i))), (0..n).map(|i| format!("{}p{i} * {}", if is_view(i) { "*" } else { "" }, i + 1)).collect::<Vec<_>>().join(" + "));
+        c += &format!("int by_address{k}(int (*f)({})) {{{values} return f({}); }}\n", list(n, &in_c), list(n, &given));
+        let ty = |i: usize| if is_view(i) { "view i32".to_owned() } else { "i32".to_owned() };
+        let pointed = |i: usize| if is_view(i) { "ptr<i32>".to_owned() } else { "i32".to_owned() };
+        declared += &format!("    fn sum{k}({}) -> i32\n    fn by_address{k}(f: foreign fn({}) -> i32) -> i32\n", list(n, &|i| format!("p{i}: {}", ty(i))), list(n, &pointed));
+        own += &format!("foreign fn own{k}({}) -> i32 {{ {sum} }}\n", list(n, &|i| format!("p{i}: {}", ty(i))));
+        main += &format!("    Out.println(\"{{sum{k}({})}} {{by_address{k}(own{k})}} {{by_address{k}(sum{k})}}", list(n, &plain));
+        if views.iter().all(|i| *i < 32) {
+            c += &format!("int with_user{k}(int (*f)({}, void*), void* user) {{{values} return f({}, user); }}\n", list(n, &in_c), list(n, &given));
+            declared += &format!("    fn with_user{k}(f: fn({}, user) -> i32, user) -> i32\n", list(n, &ty));
+            main += &format!(" {{with_user{k}(|{}| {sum} + more)}}", list(n, &|i| format!("p{i}")));
+        }
+        main += "\")\n";
+        wanted += &format!("{expected} {expected} {expected}");
+        wanted += &if views.iter().all(|i| *i < 32) { format!(" {}\n", expected + 5) } else { "\n".to_owned() };
+    }
+    std::fs::write(dir.join("many.c"), c).unwrap();
+    good(run("cc", &["-shared", "-fPIC", "-O1", "many.c", "-o", &format!("libmany.{SHARED}")], &dir), "cc");
+    std::fs::write(dir.join("many.dream"), format!("@trusted\n\nuse std.c.Foreign\n\nforeign \"many\" {{\n{declared}}}\n\n{own}\nfn main()\n    needs Out, Foreign\n{{\n    let more = 5\n{main}}}\n")).unwrap();
+    par_map(MODES.len(), 1, |i| {
+        let program = format!("many{i}");
+        good(dream(&dir, &[&["build", "--accept-assume", "--library-path=.", "--rpath=$ORIGIN", "many.dream", "-o", &program], MODES[i]].concat()), "the program");
+        let ran = Command::new(dir.join(&program)).output().unwrap();
+        assert_eq!((String::from_utf8_lossy(&ran.stdout).as_ref(), String::from_utf8_lossy(&ran.stderr).as_ref()), (&wanted[..], ""), "{:?}", MODES[i]);
+    });
+    let far = |n: usize, last: &str| list(n, &|i| if i + 1 == n { last.to_owned() } else { "i32".to_owned() });
+    let named = |n: usize| list(n, &|i| format!("p{i}: {}", if i + 1 == n { "view i32" } else { "i32" }));
+    for (what, text) in [
+        ("only the first 64 parameters of a function that C calls", format!("foreign fn far({}) -> i32 {{ p64 }}\n", named(65))),
+        ("only the first 32 parameters can be a `view`", format!("foreign \"many\" {{\n    fn far(f: fn({}, user), user)\n}}\n", far(33, "view i32"))),
+    ] {
+        std::fs::write(dir.join("far.dream"), format!("@trusted\n\n{text}\nfn main() {{}}\n")).unwrap();
+        let said = dream(&dir, &["check", "--accept-assume", "far.dream"]);
+        let said = String::from_utf8_lossy(&said.stderr);
+        assert!(said.contains("E0717") && said.contains(what), "{said}");
+    }
+}

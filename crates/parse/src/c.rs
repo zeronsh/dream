@@ -40,7 +40,7 @@ pub(crate) enum Given {
     Changed,
     Slice,
     Text,
-    Callback(u32),
+    Callback(u64),
     User(Name),
 }
 
@@ -501,7 +501,8 @@ impl Parser<'_> {
             let (name, kind) = self.function_that_may_miss(name, symbol, &given, &written, result)?;
             return Ok((name, kind, None));
         }
-        let is_plain = variadic.is_none() && outs.is_empty() && failures.is_empty() && requires.is_empty() && !given.iter().any(|g| matches!(g.1, Given::Callback(_) | Given::User(_)));
+        let is_far = given.iter().skip(64).any(|g| matches!(g.1, Given::Address));
+        let is_plain = !is_far && variadic.is_none() && outs.is_empty() && failures.is_empty() && requires.is_empty() && !given.iter().any(|g| matches!(g.1, Given::Callback(_) | Given::User(_)));
         let by_address = given.iter().take(64).enumerate().map(|(i, g)| (matches!(g.1, Given::Address) as u64) << i).sum();
         let (ret, body) = self.crossing(name, symbol, &given, variadic, waits, &outs, result, &failures);
         let from = if ret.is_some() { from } else { List::EMPTY };
@@ -515,7 +516,7 @@ impl Parser<'_> {
         Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret, from, needs, fails, fails_from: List::EMPTY, requires, ensures, body, body_tokens: TokenRange::default() }), is_plain.then_some((symbol, by_address))))
     }
 
-    fn without_user(&mut self, ty: TyId, params: List<FnTyParam>) -> R<(u32, TyId)> {
+    fn without_user(&mut self, ty: TyId, params: List<FnTyParam>) -> R<(u64, TyId)> {
         let span = self.ast.tys[ty].span;
         let is_user = |a: &Ast, p: &FnTyParam| matches!(a.tys[p.ty].kind, TyKind::Path(path) if a.single_ident(path).is_some_and(|n| n.sym == sym::USER));
         let all = self.ast.fn_ty_params[params].to_vec();
@@ -531,8 +532,13 @@ impl Parser<'_> {
         if let TyKind::Fn { params, .. } = &mut kind {
             *params = rest;
         }
-        let views = self.ast.fn_ty_params[rest].iter().take(24).enumerate().map(|(i, p)| (matches!(self.ast.tys[p.ty].kind, TyKind::View(_)) as u32) << i);
-        let how = at as u32 | views.sum::<u32>() << 8;
+        let is_view = |a: &Ast, p: &FnTyParam| matches!(a.tys[p.ty].kind, TyKind::View(_));
+        let beyond = self.ast.fn_ty_params[rest].iter().skip(32).find(|p| is_view(self.ast, p)).map(|p| self.ast.tys[p.ty].span);
+        if let Some(s) = beyond.or((at >= 64).then_some(span)) {
+            return self.err("E0717", s, "of a callback of C only the first 32 parameters can be a `view`, and `user` is one of the first 64");
+        }
+        let views = self.ast.fn_ty_params[rest].iter().take(32).enumerate().map(|(i, p)| (is_view(self.ast, p) as u64) << i);
+        let how = at as u64 | views.sum::<u64>() << 8;
         Ok((how, self.ast.tys.push(Ty { kind, span })))
     }
     fn tells_nothing_else(&self, f: &Failure) -> bool {
@@ -551,7 +557,7 @@ impl Parser<'_> {
                 Given::Changed => self.made_call(at_home("addr_of_mut", INTRINSICS), &[(Mode::Mut, v)], s),
                 Given::Slice => self.made_call(at_home("slice_ptr", INTRINSICS), &[(Mode::Read, v)], s),
                 Given::Callback(at) => {
-                    let at = self.made(ExprKind::Int { value: at as u64, suffix: sym::EMPTY }, s);
+                    let at = self.made(ExprKind::Int { value: at, suffix: sym::EMPTY }, s);
                     self.made_call(at_home("foreign_closure", INTRINSICS), &[(Mode::Read, v), (Mode::Read, at)], s)
                 }
                 Given::User(callback) => {
@@ -812,7 +818,8 @@ impl Parser<'_> {
             w.text("\n").name(*f).text(":").written(ty).text(",");
         }
         w.text("}\nimpl").name(name).text("{\n");
-        for (f, ty) in &fields {
+        let mut seen = dream_base::FxHashSet::default();
+        for (f, ty) in fields.iter().filter(|f| seen.insert(f.0.sym)) {
             let named = |before: &str| Name { sym: Symbol::intern(&format!("{before}{}", f.sym)), span: f.span };
             w.text("\n@internal @raw @inline pub fn").name(*f).text("(self) ->").written(ty).text("{ member_of<").name(name).text(",").written(ty).text(">(self) }\n");
             w.text("\n@inline pub fn").name(named("of_")).text("(value:").written(ty).text(") ->").name(name);

@@ -605,7 +605,7 @@ pub fn foreign_entry<F>(f: F) -> ptr<u8>
 
 @intrinsic("foreign_closure")
 @raw
-pub fn foreign_closure<F>(f: F, user: i32) -> ptr<u8>
+pub fn foreign_closure<F>(f: F, user: i64) -> ptr<u8>
 
 @intrinsic("on_libc")
 pub fn on_libc() -> bool

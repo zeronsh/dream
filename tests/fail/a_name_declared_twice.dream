@@ -1,0 +1,32 @@
+macro wide(input: Tokens) -> Code {
+    var fields = Code.empty()
+    for i in 0..40usize {
+        let name = Code.ident("f{i % 39}")
+        fields = fields + quote { $name: u32, }
+    }
+    quote { struct Made { $fields } }
+}
+wide! {}
+struct Large {
+    f0: u32, f1: u32, f2: u32, f3: u32, f4: u32, f5: u32, f6: u32, f7: u32, f8: u32, f9: u32
+    f10: u32, f11: u32, f12: u32, f13: u32, f14: u32, f15: u32, f16: u32, f17: u32, f18: u32, f19: u32
+    f20: u32, f21: u32, f22: u32, f23: u32, f24: u32, f25: u32, f26: u32, f27: u32, f28: u32, f29: u32
+    f30: u32, f31: u32, f32: u32
+    f7: u64
+}
+trait Shape {
+    type Edge
+    const SIDES: u32
+    fn area(self) -> f64
+    fn name(self) -> str { "shape" }
+    fn area(self) -> u32
+    type Edge
+    const SIDES: u8
+}
+service Clock {
+    fn now() -> u64
+    fn zone() -> str
+    fn now() -> u32
+}
+foreign union Bits { whole: u32, half: u16, whole: f32 }
+fn main() {}

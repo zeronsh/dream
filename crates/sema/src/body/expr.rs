@@ -1428,7 +1428,7 @@ impl<'a> Fcx<'a> {
         let sig = &self.cx.p.fns[&d];
         let name = self.cx.name(d);
         let by_address = match (&sig.c, sig.place.as_deref()) {
-            (Some(CFn::Called { by_address, .. }), _) => *by_address as u64,
+            (Some(CFn::Called { by_address, .. }), _) => *by_address,
             (Some(CFn::Imported), Some((_, by_address))) => *by_address,
             (c, _) => {
                 let is_import = *c == Some(CFn::Imported);
@@ -1450,7 +1450,7 @@ impl<'a> Fcx<'a> {
             match t.kind() {
                 TyKind::View(x) | TyKind::Slice(x) => Ty::ptr(x),
                 TyKind::Str => Ty::ptr(Ty::U8),
-                _ if p.mode == Mode::Mut || by_address >> i & 1 != 0 => Ty::ptr(t),
+                _ if p.mode == Mode::Mut || i < 64 && by_address >> i & 1 != 0 => Ty::ptr(t),
                 _ => t,
             }
         }).collect();

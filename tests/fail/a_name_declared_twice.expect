@@ -1,0 +1,65 @@
+error[E0100]: field `f0` is declared twice
+ --> tests/fail/a_name_declared_twice.dream:9:1
+  |
+9 | wide! {}
+  | ^^^^^^^^
+  = in the code made by `wide!`:
+  |     struct Made { f0: u32, f1: u32, f2: u32, f3: u32, f4: u32, f5: u32, f6: u32, f7: u32, f8: u32, f9: u32, f10: u32, f11: u32, f12: u32, f13: u32, f14: u32, f15: u...
+  |                   --                                                                                                                                                ^
+  |                   |
+  |                   first declared here
+
+error[E0100]: field `f7` is declared twice
+  --> tests/fail/a_name_declared_twice.dream:15:5
+   |
+11 |     f0: u32, f1: u32, f2: u32, f3: u32, f4: u32, f5: u32, f6: u32, f7: u32, f8: u32, f9: u32
+   |                                                                    -- first declared here
+...
+15 |     f7: u64
+   |     ^^
+
+error[E0100]: `area` is declared twice in this trait
+  --> tests/fail/a_name_declared_twice.dream:22:8
+   |
+20 |     fn area(self) -> f64
+   |        ---- first declared here
+21 |     fn name(self) -> str { "shape" }
+22 |     fn area(self) -> u32
+   |        ^^^^
+
+error[E0100]: `Edge` is declared twice in this trait
+  --> tests/fail/a_name_declared_twice.dream:23:10
+   |
+18 |     type Edge
+   |          ---- first declared here
+...
+23 |     type Edge
+   |          ^^^^
+
+error[E0100]: `SIDES` is declared twice in this trait
+  --> tests/fail/a_name_declared_twice.dream:24:11
+   |
+19 |     const SIDES: u32
+   |           ----- first declared here
+...
+24 |     const SIDES: u8
+   |           ^^^^^
+
+error[E0100]: `now` is declared twice in this service
+  --> tests/fail/a_name_declared_twice.dream:29:8
+   |
+27 |     fn now() -> u64
+   |        --- first declared here
+28 |     fn zone() -> str
+29 |     fn now() -> u32
+   |        ^^^
+
+error[E0100]: field `whole` is declared twice
+  --> tests/fail/a_name_declared_twice.dream:31:45
+   |
+31 | foreign union Bits { whole: u32, half: u16, whole: f32 }
+   |                      -----                  ^^^^^
+   |                      |
+   |                      first declared here
+
+7 errors; `dream explain E0100` tells more

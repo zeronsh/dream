@@ -248,7 +248,7 @@ pub struct Called {
     pub params: Vec<(Mode, Ty)>,
     pub ret: Ty,
     pub user: Option<usize>,
-    pub by_address: u32,
+    pub by_address: u64,
     is_wasm: bool,
     leaves: bool,
 }
@@ -321,7 +321,7 @@ pub fn called(cx: &Cx, k: InstKey) -> Called {
         }
         Part::Served { user, by_address } => {
             let TyKind::Fn(f) = k.args[1].kind() else { unreachable!("a callback has the type of a function") };
-            Called { names: vec![], fails: vec![], leaves: false, params: f.params.to_vec(), ret: f.ret, user: Some((user & !IN_BLOCK) as usize), by_address, is_wasm }
+            Called { names: vec![], fails: vec![], leaves: false, params: f.params.to_vec(), ret: f.ret, user: Some((user & !IN_BLOCK) as usize), by_address: by_address as u64, is_wasm }
         }
         _ => unreachable!("only a function that C calls has a C convention"),
     }
@@ -393,7 +393,7 @@ impl Called {
         match t.kind() {
             TyKind::View(inner) => Some(inner),
             TyKind::Slice(_) if self.is_wasm => None,
-            _ => (mode == Mode::Mut || self.by_address >> i & 1 != 0).then_some(t),
+            _ => (mode == Mode::Mut || i < 64 && self.by_address >> i & 1 != 0).then_some(t),
         }
     }
     fn agreement(&self, cx: &Cx) -> Result<Agreement, (Lay, &'static str)> {
@@ -462,6 +462,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.unsupported("the address of this callback");
             return Place::Val(Vals::dead(1));
         };
+        if user >> 40 != 0 {
+            self.unsupported("a `view` beyond the first 32 parameters of a callback");
+            return Place::Val(Vals::dead(1));
+        }
         let l = self.lay_of(f);
         let of = self.mono(of);
         let key = InstKey { def: DefId::NONE, part: Part::Served { user: user as u32 & 0xff, by_address: (user >> 8) as u32 }, args: intern_tys(&[l.ty, of]) };

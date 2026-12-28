@@ -253,7 +253,7 @@ pub fn write(p: &Program, sources: &SourceMap, target: Target, file: &Path) -> S
                 _ if h.is_listed(x.ty) => format!("{}, size_t {name}_len", h.first_of(x.ty, &name, x.mode != Mode::Mut)),
                 TyKind::View(_) => h.declared(x.ty, &name),
                 _ if x.mode == Mode::Mut => h.pointer(x.ty, &name, false),
-                _ if by_address >> i & 1 != 0 => h.pointer(x.ty, &name, true),
+                _ if i < 64 && by_address >> i & 1 != 0 => h.pointer(x.ty, &name, true),
                 _ => h.declared(x.ty, &name),
             }
         });

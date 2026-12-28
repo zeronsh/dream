@@ -431,7 +431,7 @@ pub enum Moment {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CFn {
     Imported,
-    Called { symbol: Symbol, by_address: u32, moment: Moment, system: Option<Symbol> },
+    Called { symbol: Symbol, by_address: u64, moment: Moment, system: Option<Symbol> },
     Own { symbol: Symbol },
 }
 #[derive(Clone, Debug)]

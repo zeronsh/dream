@@ -5,7 +5,7 @@ use crate::infer::{Infer, Kind};
 use crate::types::*;
 use crate::uses::{Reader, read_by};
 use dream_ast as ast;
-use dream_ast::{Ast, ExprKind, ItemId, ItemKind, TokenKind, TyKind as A};
+use dream_ast::{Ast, ExprKind, Ident, ItemId, ItemKind, TokenKind, TyKind as A};
 use dream_base::par::par_map;
 use dream_base::{Seldom, Diag, FxHashMap, FxHashSet, List, SourceMap, Span, Symbol, sym};
 use dream_thir::*;
@@ -257,6 +257,7 @@ impl Cx<'_> {
                 let env = TyEnv { scope: src.scope, generics: &g, self_ty: Some(me), assoc: &[] };
                 self.lower_bounds(a, env, me, supers, &mut Sink { diags, infer: None }, &mut bounds);
                 let mut equal: Vec<Bound> = bounds.extract_if(.., |b| b.ty != me).collect();
+                items_twice(a, &a.item_lists[items], "trait", diags);
                 let (mut methods, mut consts, mut assoc, mut assoc_at, mut promises) = (vec![], vec![], vec![], vec![], vec![]);
                 for i in &a.item_lists[items] {
                     let m = &a.items[*i];
@@ -284,6 +285,7 @@ impl Cx<'_> {
             ItemKind::Service { generics, items } => {
                 self.without_callbacks(a, generics, diags);
                 let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
+                items_twice(a, &a.item_lists[items], "service", diags);
                 let mut methods = vec![];
                 for i in &a.item_lists[items] {
                     let m = &a.items[*i];
@@ -313,7 +315,7 @@ impl Cx<'_> {
                 Head::Const(self.lower_ty(a, env, ty, &mut Sink { diags, infer: None }))
             }
             ItemKind::Law { params, .. } => {
-                find_twice(&a.params[params], diags);
+                params_twice(&a.params[params], diags);
                 let env = TyEnv { scope: src.scope, generics: &EMPTY, self_ty: None, assoc: &[] };
                 let ps = a.params[params].iter().map(|p| Param { name: p.name.sym, mode: Mode::Read, ty: self.lower_ty(a, env, p.ty, &mut Sink { diags, infer: None }), default: None }).collect();
                 let sampled = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::SAMPLED);
@@ -382,10 +384,13 @@ impl Cx<'_> {
         if own.is_empty() && g.wheres.is_empty() {
             return out;
         }
-        for p in own {
-            if out.params.iter().any(|x| x.name == p.name.sym) {
-                diags.push(Diag::error("E0100", p.name.span, format!("generic parameter `{}` is declared twice", p.name.sym)));
+        let outer = out.params.iter().map(|x| Ident { sym: x.name, span: x.at.0 });
+        find_twice(outer.chain(own.iter().map(|p| p.name)), |i, now, first| {
+            if i >= out.params.len() {
+                diags.push(declared_twice("generic parameter", now, first));
             }
+        });
+        for p in own {
             let kind = if p.const_ty.is_some() {
                 let t = self.lower_ty(a, TyEnv { scope, generics: &EMPTY, self_ty: None, assoc: &[] }, p.const_ty, &mut Sink { diags, infer: None });
                 if !(t.is_int() || t == Ty::BOOL || t == Ty::CHAR || t == Ty::ERROR) {
@@ -447,12 +452,8 @@ impl Cx<'_> {
         let env = TyEnv { scope: src.scope, generics: g, self_ty: None, assoc: &[] };
         let fs = &a.fields[l];
         let mut out: Vec<Field> = Vec::with_capacity(fs.len());
+        find_twice(fs.iter().map(|f| f.name), |_, now, first| diags.push(declared_twice("field", now, first)));
         for f in fs {
-            if fs.len() < 32
-                && let Some(old) = out.iter().find(|o| o.name == f.name.sym)
-            {
-                diags.push(Diag::error("E0100", f.name.span, format!("field `{}` is declared twice", f.name.sym)).label(old.span, "first declared here"));
-            }
             let mut ty = self.lower_ty(a, env, f.ty, &mut Sink { diags, infer: None });
             if let TyKind::Fn(ft) = ty.kind()
                 && ft.kind.is_borrowed()
@@ -485,11 +486,7 @@ impl Cx<'_> {
             {
                 let env = TyEnv { self_ty: Some(self_ty), assoc: &assoc, ..env };
                 let t = self.lower_ty(a, env, ty, &mut Sink { diags, infer: None });
-                let name = a.items[*i].name;
-                if assoc.iter().any(|x| x.0 == name.sym) {
-                    diags.push(Diag::error("E0100", name.span, format!("`{}` is defined twice in this impl", name.sym)));
-                }
-                assoc.push((name.sym, t));
+                assoc.push((a.items[*i].name.sym, t));
             }
         }
         let env = TyEnv { self_ty: Some(self_ty), assoc: &assoc, ..env };
@@ -543,16 +540,12 @@ impl Cx<'_> {
                 diags.push(Diag::error("E0220", a.tys[of].span, "expected a trait or a service before `for`"));
             }
         }
+        items_twice(a, &a.item_lists[items], IMPL, diags);
         let mut methods: FxHashMap<Symbol, DefId> = FxHashMap::default();
         for i in &a.item_lists[items] {
             let m = &a.items[*i];
             match m.kind {
-                ItemKind::Fn(_) | ItemKind::Const { .. } => {
-                    let md = self.item_defs[src.ast as usize][i];
-                    if let Some(old) = methods.insert(m.name.sym, md) {
-                        diags.push(Diag::error("E0100", m.name.span, format!("`{}` is defined twice in this impl", m.name.sym)).label(def_span(self, old), "first defined here"));
-                    }
-                }
+                ItemKind::Fn(_) | ItemKind::Const { .. } => _ = methods.insert(m.name.sym, self.item_defs[src.ast as usize][i]),
                 ItemKind::TypeAlias { .. } | ItemKind::Error => {}
                 _ => diags.push(Diag::error("E0225", m.span, "only functions, constants and associated types can appear in an impl")),
             }
@@ -609,7 +602,7 @@ impl Cx<'_> {
         let mut params: Vec<Param> = Vec::with_capacity(f.params.len());
         let mut has_self = false;
         let (mut implicit, mut silent) = (vec![], vec![]);
-        find_twice(&a.params[f.params], diags);
+        params_twice(&a.params[f.params], diags);
         for (i, p) in a.params[f.params].iter().enumerate() {
             let env = TyEnv { scope: src.scope, generics: &g, self_ty, assoc: self.own_assoc(d) };
             let mut ty = if p.name.sym == sym::SELF_VALUE && p.ty.is_none() {
@@ -752,7 +745,10 @@ impl Cx<'_> {
                     let symbol = symbol.unwrap_or(it.name.sym);
                     let symbol = if is_weak { Symbol::intern(&format!("{symbol}?")) } else { symbol };
                     let is_view = |p: &ast::Param| p.ty.is_some() && matches!(a.tys[p.ty].kind, ast::TyKind::View(_));
-                    let by_address = a.params[f.params].iter().take(32).enumerate().map(|(i, p)| (is_view(p) as u32) << i).sum();
+                    let by_address = a.params[f.params].iter().take(64).enumerate().map(|(i, p)| (is_view(p) as u64) << i).sum();
+                    if let Some(p) = a.params[f.params].iter().skip(64).find(|p| is_view(p)) {
+                        diags.push(Diag::error("E0717", p.name.span, "only the first 64 parameters of a function that C calls can be a `view`").note("take a `ptr` here, or move the parameter further to the front"));
+                    }
                     let has = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.name.sym == s);
                     let moment = if has(sym::AT_LOAD) { Moment::Loaded } else if has(sym::AT_UNLOAD) { Moment::Unloaded } else { Moment::Any };
                     sig.c = Some(CFn::Called { symbol, by_address, moment, system });
@@ -1647,14 +1643,45 @@ fn sorted(m: &FxHashMap<Symbol, DefId>) -> Vec<(Symbol, DefId)> {
     v.sort_by_key(|x| x.1);
     v
 }
-fn find_twice(params: &[ast::Param], diags: &mut Vec<Diag>) {
+fn find_twice(names: impl Iterator<Item = Ident> + Clone, mut found: impl FnMut(usize, Ident, Span)) {
     const FEW: usize = 32;
-    let mut seen = FxHashSet::default();
-    for (i, p) in params.iter().enumerate().filter(|(_, p)| p.name.sym != sym::UNDERSCORE) {
-        let is_known = if params.len() <= FEW { params[..i].iter().any(|q| q.name.sym == p.name.sym) } else { !seen.insert(p.name.sym) };
-        if is_known {
-            diags.push(Diag::error("E0100", p.name.span, format!("parameter `{}` is declared twice", p.name.sym)));
+    let mut seen: FxHashMap<Symbol, (usize, Span)> = FxHashMap::default();
+    for (i, now) in names.clone().enumerate().filter(|(_, n)| n.sym != sym::EMPTY) {
+        let first = if i < FEW {
+            names.clone().take(i).find(|n| n.sym == now.sym).map(|n| n.span)
+        } else {
+            if seen.is_empty() {
+                names.clone().take(FEW).enumerate().for_each(|(k, n)| _ = seen.entry(n.sym).or_insert((k, n.span)));
+            }
+            let first = *seen.entry(now.sym).or_insert((i, now.span));
+            (first.0 != i).then_some(first.1)
+        };
+        if let Some(first) = first {
+            found(i, now, first);
         }
+    }
+}
+fn declared_twice(what: &str, now: Ident, first: Span) -> Diag {
+    Diag::error("E0100", now.span, format!("{what} `{}` is declared twice", now.sym)).label(first, "first declared here")
+}
+fn params_twice(params: &[ast::Param], diags: &mut Vec<Diag>) {
+    find_twice(params.iter().map(|p| p.name).filter(|n| n.sym != sym::UNDERSCORE), |_, now, first| diags.push(declared_twice("parameter", now, first)));
+}
+const IMPL: &str = "impl";
+fn items_twice(a: &Ast, items: &[ItemId], place: &str, diags: &mut Vec<Diag>) {
+    let named = |is_type: bool| {
+        let is_wanted = move |k: &ItemKind| match k {
+            ItemKind::TypeAlias { .. } => is_type,
+            ItemKind::Fn(_) | ItemKind::Const { .. } => !is_type,
+            _ => false,
+        };
+        items.iter().map(|i| &a.items[*i]).filter(move |m| is_wanted(&m.kind)).map(|m| m.name)
+    };
+    for is_type in [false, true] {
+        find_twice(named(is_type), |_, now, first| {
+            let made = if place == IMPL { "defined" } else { "declared" };
+            diags.push(Diag::error("E0100", now.span, format!("`{}` is {made} twice in this {place}", now.sym)).label(first, format!("first {made} here")));
+        });
     }
 }
 fn names_self(a: &Ast, t: ast::TyId) -> bool {

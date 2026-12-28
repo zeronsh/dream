@@ -292,6 +292,66 @@ fn rejects_names() {
 }
 
 #[test]
+fn a_name_twice_is_found_among_any_number_of_names() {
+    let kinds = [
+        ("struct S {\n", "N: u32", ",", "}"),
+        ("struct S<T> {\n", "N: Option<T>", ",", "}"),
+        ("foreign struct S {\n", "N: u32", ",", "}"),
+        ("foreign union S {\n", "N: u32", ",", "}"),
+        ("foreign enum E: u32 {\n", "N", ",", "}"),
+        ("@flags\nforeign enum E: u32 {\n", "N = 1", ",", "}"),
+        ("enum E { Other, One {\n", "N: u32", ",", "} }"),
+        ("enum E {\n", "N", ",", "}"),
+        ("enum E {\n", "N(u32)", ",", "}"),
+        ("trait T {\n", "fn N(self)", "", "}"),
+        ("trait T {\n", "fn N(self) {}", "", "}"),
+        ("trait T {\n", "const N: u32", "", "}"),
+        ("trait T {\n", "type N", "", "}"),
+        ("service S {\n", "fn N(a: u32) -> u32", "", "}"),
+        ("struct S {}\nimpl S {\n", "fn N(self) {}", "", "}"),
+        ("struct S {}\nimpl S {\n", "const N: u32 = 1", "", "}"),
+        ("fn f(\n", "N: u32", ",", ") {}"),
+        ("fn f(\n", "N: u32 = 1", ",", ") {}"),
+        ("struct S {}\nimpl S { fn f(self,\n", "N: u32", ",", ") {} }"),
+        ("trait T { fn f(self,\n", "N: u32", ",", ") }"),
+        ("service S { fn f(\n", "N: u32", ",", ") }"),
+        ("struct S<\n", "const N: usize", ",", "> {}"),
+        ("fn f<\n", "const N: usize", ",", ">() {}"),
+        ("trait T<\n", "N", ",", "> {}"),
+        ("", "fn N() {}", "", ""),
+        ("fn f() { let _ = |\n", "aN: u32", ",", "| 1 }"),
+    ];
+    let mut cases = vec![];
+    for (before, item, between, after) in kinds {
+        for many in [2, 31, 32, 33, 200] {
+            for (first, second) in [(0, 1), (0, many - 1), (many / 2 - 1, many / 2), (many - 2, many - 1)] {
+                let names = (0..many).map(|i| if i == second { first } else { i }).map(|i| item.replace('N', &format!("N{i}")));
+                let text = format!("{before}{}{after}", names.collect::<Vec<_>>().join(&format!("{between}\n")));
+                let above = before.matches('\n').count();
+                cases.push((text, above + first + 1, above + second + 1));
+            }
+        }
+    }
+    let modules: Vec<(String, &str)> = cases.iter().enumerate().map(|(i, c)| (format!("case{i}"), &c.0[..])).collect();
+    let mut all = vec![("main", "fn main() {}")];
+    all.extend(modules.iter().map(|(n, t)| (&n[..], *t)));
+    let c = run(&all, Options::default());
+    let mut found: std::collections::BTreeMap<String, Vec<&Diag>> = Default::default();
+    c.diags.iter().for_each(|d| found.entry(c.sm.loc(d.span.lo).unwrap().file.module.to_string()).or_default().push(d));
+    let mut wrong = vec![];
+    for (i, (text, first, second)) in cases.iter().enumerate() {
+        let mine = found.remove(&format!("case{i}")).unwrap_or_default();
+        let shown = mine.iter().map(|d| d.render(&c.sm, false)).collect::<String>();
+        let is_told = matches!(mine[..], [d] if d.code == "E0100" && c.sm.loc(d.span.lo).unwrap().line as usize == *second);
+        let shows_the_first = shown.lines().any(|l| l.trim_start().starts_with(&format!("{first} |")));
+        if !is_told || !shows_the_first || !shown.contains(" twice") || !shown.contains("- first ") {
+            wrong.push(format!("--- line {first} and {second} of\n{}\n+++ found\n{shown}", &text[..text.len().min(200)]));
+        }
+    }
+    assert!(wrong.is_empty() && found.is_empty(), "{} of {} wrong\n{}", wrong.len(), cases.len(), wrong[..wrong.len().min(12)].join("\n"));
+}
+
+#[test]
 fn rejects_types() {
     reject(&[
         ("fn f() -> i32 { \"a\" }", &[("E0200", 1, "expected `i32`, found `str`")]),
