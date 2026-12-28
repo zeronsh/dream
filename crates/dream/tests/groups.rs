@@ -226,7 +226,7 @@ fn metal_goes_on_leaves_and_returns_where_it_happens() {
     assert_eq!(lines[at + 1..][..5], wanted, "{within}");
     let turns: Vec<&str> = tree.split("\n  while (true) {").skip(1).map(|t| t.split_once("\n  }\n").map_or(t, |t| t.0)).collect();
     assert_eq!(turns.iter().map(|t| count(t, "continue;")).collect::<Vec<_>>(), [1, 1], "a turn that is in doubt is done again by a loop of its own:\n{tree}");
-    assert_eq!((count(turns[0], "trouble"), count(turns[1], "trouble")), (1, 3), "only the turn done again tells of a node or a list that is full:\n{tree}");
+    assert_eq!((count(turns[0], "trouble"), count(turns[1], "trouble")), (0, 3), "only the turn done again tells of a node or a list that is full:\n{tree}");
     assert_eq!((count(gathered, "way0 = 1u;"), count(gathered, "if (way0 == 1u) {")), (1, 1), "a way out below many conditions is told behind them:\n{gathered}");
 }
 
