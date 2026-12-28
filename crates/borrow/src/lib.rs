@@ -47,7 +47,7 @@ mod unseen;
 
 use check::{Checker, Shared};
 use dream_base::{BitSet, Diag, Span, Symbol};
-use dream_base::par::par_map;
+use dream_base::par::{par_map, par_map_heavy_first};
 use dream_base::progress::{Work, counted};
 use dream_thir::reads::{Read, Reads, separately};
 use dream_thir::*;
@@ -148,8 +148,11 @@ impl<'p> Borrow<'p> {
     pub fn check_from(&self, first: usize) -> Vec<Diag> {
         self.check_each(&(first..self.program.bodies.len()).map(|i| DefId(i as u32)).collect::<Vec<_>>())
     }
+    fn size(&self, d: DefId) -> usize {
+        self.program.bodies[d].as_ref().map_or(0, |b| b.exprs.len())
+    }
     pub fn check_each(&self, defs: &[DefId]) -> Vec<Diag> {
-        let mut out: Vec<Vec<Diag>> = par_map(defs.len(), 16, |i| self.check(defs[i]).diags);
+        let mut out: Vec<Vec<Diag>> = par_map_heavy_first(defs.len(), 16, |i| self.size(defs[i]), |i| self.check(defs[i]).diags);
         SHARED.with_borrow_mut(|s| s.0 = 0);
         out.iter_mut().flat_map(std::mem::take).collect()
     }
@@ -203,7 +206,7 @@ pub fn check_tracked(program: &Program, defs: &[DefId]) -> Tracked {
     let mut borrow = Borrow::new(program);
     borrow.flows.keep_looks_at(defs);
     let out = counted(Work::of(defs.len(), "functions"), &|d| program.path(DefId(d)), |count| {
-        par_map(defs.len(), 16, |i| {
+        par_map_heavy_first(defs.len(), 16, |i| borrow.size(defs[i]), |i| {
             let _busy = count.at(defs[i].0);
             separately(|| borrow.check(defs[i]))
         })
@@ -227,7 +230,7 @@ pub fn check_tracked(program: &Program, defs: &[DefId]) -> Tracked {
 
 pub fn check_places(program: &Program, defs: &[DefId]) -> Checked {
     let borrow = Borrow::new(program);
-    let found = par_map(defs.len(), 16, |i| borrow.check(defs[i]));
+    let found = par_map_heavy_first(defs.len(), 16, |i| borrow.size(defs[i]), |i| borrow.check(defs[i]));
     SHARED.with_borrow_mut(|s| s.0 = 0);
     let mut all = Checked::default();
     for c in found {

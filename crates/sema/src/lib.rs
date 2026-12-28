@@ -498,7 +498,7 @@ fn check_bodies(cx: &mut Cx, asts: &[Sheet], opts: Options, diags: &mut Vec<(Def
         let this = &*cx;
         let all = Work { before: checked, ..Work::of(checked + work.len(), "functions") };
         checked = all.total;
-        let chunk = 32;
+        let chunk = 8;
         let results = counted(all, &|d| this.p.path(DefId(d)), |count| dream_base::par::par_map(work.len().div_ceil(chunk), 1, |i| {
             let mut scratch = body::Scratch::default();
             let mut all = Several::default();

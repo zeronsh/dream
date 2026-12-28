@@ -56,6 +56,8 @@ pub struct Versions {
     pub keep: bool,
 }
 
+const BYTES_OF_AN_INSTRUCTION: usize = 4;
+
 impl Versions {
     pub fn new(keep: bool) -> Versions {
         Versions { keep, ..Versions::default() }
@@ -79,6 +81,12 @@ impl Versions {
                 let body = &self.fresh[i - self.settled.whole.len()];
                 body.whole.get_or_init(|| Box::new(unpack(&body.packed)))
             }
+        }
+    }
+    pub fn size(&self, v: Version) -> usize {
+        match (v.0 as usize).checked_sub(self.settled.ends.len()) {
+            None => self.settled.part(v.0 as usize).len() / BYTES_OF_AN_INSTRUCTION,
+            Some(i) => self.fresh[i].whole.get().map_or(self.fresh[i].packed.len() / BYTES_OF_AN_INSTRUCTION, |f| f.insts.len()),
         }
     }
     pub fn copy(&self, v: Version) -> Function {
@@ -125,11 +133,12 @@ impl Versions {
 
     pub fn change(&mut self, which: &[(FuncId, Version)], run: impl Fn(usize, FuncId, Function) -> Function + Sync) -> Vec<Function> {
         if !self.are_new() {
-            return par::par_map(which.len(), 4, |i| run(i, which[i].0, self.copy(which[i].1)));
+            return par::par_map_heavy_first(which.len(), 4, |i| self.size(which[i].1), |i| run(i, which[i].0, self.copy(which[i].1)));
         }
         let taken: Vec<Mutex<Option<Function>>> = which.iter().map(|(_, v)| Mutex::new(Some(self.lend(*v)))).collect();
         let keep = self.keep;
-        let done = par::par_map(which.len(), 4, |i| {
+        let sizes: Vec<usize> = taken.iter().map(|f| f.lock().unwrap().as_ref().unwrap().insts.len()).collect();
+        let done = par::par_map_heavy_first(which.len(), 4, |i| sizes[i], |i| {
             let f = taken[i].lock().unwrap().take().unwrap();
             let packed = keep.then(|| pack(&f));
             (run(i, which[i].0, f), packed)

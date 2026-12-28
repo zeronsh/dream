@@ -503,7 +503,7 @@ impl Stages<'_> {
             (0..n).filter(|i| !live.contains(*i)).for_each(|i| now[i] = Version::NONE);
             let is_taken = |i: usize| before.is_some_and(|b| b.given.get(i) == Some(&now[i]) && self.news.is_old(&b.scan_reads, i));
             let which: Vec<usize> = (0..n).filter(|i| now[*i].is_some() && !is_taken(*i)).collect();
-            let new = par::par_map(which.len(), 8, |k| {
+            let new = par::par_map_heavy_first(which.len(), 8, |k| self.versions.size(now[which[k]]), |k| {
                 let _within = within(&self.m.decls.raw[which[k]].name, "scan");
                 let cx = self.cx(&summaries, None);
                 let s = signature::scan(&cx, FuncId(which[k] as u32), self.versions.get(now[which[k]]));

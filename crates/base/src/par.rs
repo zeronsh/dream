@@ -1,6 +1,7 @@
 use std::any::Any;
 use std::cell::Cell;
 use std::collections::BinaryHeap;
+use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -382,8 +383,7 @@ impl Pace {
     fn new() -> Pace {
         Pace { start: Instant::now(), done: 0 }
     }
-    fn helpers(&mut self, left: usize) -> usize {
-        self.done += 1;
+    fn helpers(&self, left: usize) -> usize {
         let ahead = self.start.elapsed().as_nanos() as usize / self.done as usize * left;
         let worth = if STAFFED.load(Ordering::Relaxed) { WORTH_SHARING } else { WORTH_A_THREAD };
         if ahead < worth { 0 } else { left.min(ahead / SHARE) }
@@ -399,9 +399,9 @@ impl<F: Fn()> Drop for Abandon<F> {
     }
 }
 
-fn share(tasks: usize, large: bool, run: impl Fn(usize) + Sync) {
+fn share(n: usize, tasks: usize, large: bool, items: impl Fn(usize) -> Range<usize> + Sync, run: impl Fn(usize) + Sync) {
     if tasks <= 1 {
-        return (0..tasks).for_each(run);
+        return (0..tasks).flat_map(items).for_each(run);
     }
     let next = AtomicUsize::new(0);
     team(|t| {
@@ -417,30 +417,41 @@ fn share(tasks: usize, large: bool, run: impl Fn(usize) + Sync) {
             if i >= tasks {
                 return;
             }
-            run(i);
-            if alone {
-                let helpers = pace.helpers(tasks - 1 - i);
-                if helpers > 0 {
-                    t.invite(helpers);
-                    alone = false;
+            let of_task = items(i);
+            let last = of_task.end;
+            for x in of_task {
+                run(x);
+                if alone {
+                    pace.done += 1;
+                    if pace.done.is_power_of_two() || x + 1 == last {
+                        let helpers = pace.helpers(n - pace.done as usize).min(tasks - 1 - i);
+                        if helpers > 0 {
+                            t.invite(helpers);
+                            alone = false;
+                        }
+                    }
                 }
             }
         }
     });
 }
 
+fn in_grains(n: usize, grain: usize) -> impl Fn(usize) -> Range<usize> + Sync {
+    move |t| t * grain..n.min((t + 1) * grain)
+}
+
 pub fn par_for(n: usize, grain: usize, f: impl Fn(usize) + Sync) {
     let grain = grain.max(1);
-    share(n.div_ceil(grain), false, |t| (t * grain..n.min((t + 1) * grain)).for_each(&f));
+    share(n, n.div_ceil(grain), false, in_grains(n, grain), f);
 }
 
 pub fn par_map<T: Send>(n: usize, grain: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let grain = grain.max(1);
-    collect(n, |put| share(n.div_ceil(grain), false, |t| (t * grain..n.min((t + 1) * grain)).for_each(|i| put(i, f(i)))))
+    collect(n, |put| share(n, n.div_ceil(grain), false, in_grains(n, grain), |i| put(i, f(i))))
 }
 
 pub fn par_map_large<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    collect(n, |put| share(n, true, |i| put(i, f(i))))
+    collect(n, |put| share(n, n, true, in_grains(n, 1), |i| put(i, f(i))))
 }
 
 const HEAVY: usize = 128;
@@ -462,7 +473,8 @@ pub fn par_map_heavy_first<T: Send>(n: usize, grain: usize, weight: impl Fn(usiz
     let (order, heavy, all) = heavy_first(n, threads(), weight);
     let grain = grain.max(1);
     let of_task = |t: usize| if t < heavy { t..t + 1 } else { heavy + (t - heavy) * grain..n.min(heavy + (t - heavy + 1) * grain) };
-    collect(n, |put| share(heavy + (n - heavy).div_ceil(grain), heavy > 0 && all >= WORTH_HELPERS, |t| order[of_task(t)].iter().for_each(|i| put(*i, f(*i)))))
+    let tasks = heavy + (n - heavy).div_ceil(grain);
+    collect(n, |put| share(n, tasks, heavy > 0 && all >= WORTH_HELPERS, of_task, |x| put(order[x], f(order[x]))))
 }
 
 pub fn par_convert<T: Send, U: Send>(items: Vec<T>, grain: usize, f: impl Fn(usize, T) -> U + Sync) -> Vec<U> {
@@ -663,6 +675,7 @@ impl<T: Send> Queue<T> {
             while let Some(item) = self.next() {
                 work(&mut state, item);
                 let backlog = self.finish();
+                pace.done += 1;
                 if backlog > 0 && threads() > 1 {
                     t.invite(pace.helpers(backlog));
                 }
@@ -767,6 +780,28 @@ mod tests {
             let failed = catch_unwind(AssertUnwindSafe(|| q.run_large(3, || (), |_, _: u32| _ = beside(|| assert!(!here, "here"), || assert!(!away, "away")))));
             assert!(failed.is_err());
         }
+    }
+
+    #[test]
+    fn help_is_called_in_the_middle_of_the_first_part() {
+        if threads() == 1 {
+            return;
+        }
+        const GRAIN: usize = 16;
+        let second_has_begun = AtomicBool::new(false);
+        par_for(2 * GRAIN, GRAIN, |i| {
+            if i >= GRAIN {
+                return second_has_begun.store(true, Ordering::SeqCst);
+            }
+            let start = Instant::now();
+            if i < GRAIN - 1 {
+                return while start.elapsed().as_millis() < 2 {};
+            }
+            while !second_has_begun.load(Ordering::SeqCst) {
+                assert!(start.elapsed().as_secs() < 60, "nobody came");
+                std::thread::yield_now();
+            }
+        });
     }
 
     #[test]

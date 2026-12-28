@@ -129,7 +129,7 @@ impl Cx<'_> {
     fn pass(&mut self, found: &mut Vec<Owned>, want: impl Fn(DefKind) -> bool, thunks: bool) {
         let ids: Vec<DefId> = self.new_defs().filter(|d| want(self.p.defs[*d].kind) && self.src[*d].thunk.is_some() == thunks).collect();
         let this = &*self;
-        let grain = 64;
+        let grain = 16;
         let parts = par_map(ids.len().div_ceil(grain), 1, |i| {
             let mut part = Part::default();
             let mut ds = vec![];
