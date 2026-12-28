@@ -336,6 +336,10 @@ fn clean_says_what_there_was_and_deletes_no_more_than_was_asked() {
 #[test]
 fn a_state_that_is_packed_again_beside_a_build_is_never_a_wrong_one() {
     use std::os::unix::process::CommandExt;
+    unsafe extern "C" {
+        safe fn kill(process: i32, signal: i32) -> i32;
+    }
+    const KILL: i32 = 9;
     const ROUNDS: usize = 24;
     let t = Trees::new("packed-again");
     std::thread::scope(|scope| {
@@ -349,12 +353,13 @@ fn a_state_that_is_packed_again_beside_a_build_is_never_a_wrong_one() {
                         t.states(&tree).iter().for_each(|s| _ = std::fs::remove_file(s));
                     }
                     let mut build = t.build(&tree, &[how]).process_group(0).stderr(std::process::Stdio::null()).spawn().unwrap();
-                    let group = build.id();
+                    let group = i32::try_from(build.id()).unwrap();
+                    assert!(group > 1, "{group}");
                     assert!(build.wait().unwrap().success(), "round {round} of {tree}");
                     let kept = std::fs::read(t.root.join(&tree).join("program")).unwrap();
                     std::thread::sleep(std::time::Duration::from_millis((round * 11 % ROUNDS) as u64 * 4));
                     if i >= 2 {
-                        let _ = Command::new("kill").args(["-9", &format!("-{group}")]).stderr(std::process::Stdio::null()).status();
+                        kill(-group, KILL);
                     }
                     assert!(kept == t.built(&tree, &[how, "--no-cache"]).0, "round {round} of {tree}");
                 }
