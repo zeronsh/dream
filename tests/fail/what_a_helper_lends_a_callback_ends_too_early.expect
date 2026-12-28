@@ -1,0 +1,88 @@
+error[E0504]: `makes` may lend this callback a `str` that ends with the call, and callers of this method may keep what the callback is lent
+  --> tests/fail/what_a_helper_lends_a_callback_ends_too_early.dream:81:23
+   |
+81 |         makes(self.a, say)
+   |                       ^^^
+   = its type is a parameter where the method is declared: bind it with `Owned` there and hand out owned values, or let the callback take the view itself there, as in `fn(str)`
+
+error[E0504]: `passes` may lend this callback a `str` that ends with the call, and callers of this method may keep what the callback is lent
+  --> tests/fail/what_a_helper_lends_a_callback_ends_too_early.dream:93:24
+   |
+93 |         passes(self.a, say)
+   |                        ^^^
+   = its type is a parameter where the method is declared: bind it with `Owned` there and hand out owned values, or let the callback take the view itself there, as in `fn(str)`
+
+error[E0504]: the callback's argument would point into `own`, which ends here
+   --> tests/fail/what_a_helper_lends_a_callback_ends_too_early.dream:106:29
+    |
+105 |         let own: String = "{self.a}?";
+    |             --- local variable
+106 |         second(self.a, own, say)
+    |                        ---  ^^^
+    |                        |
+    |                        borrowed here
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the callback's argument would point into `own`, which ends here
+   --> tests/fail/what_a_helper_lends_a_callback_ends_too_early.dream:119:31
+    |
+118 |         let own: String = "{self.a}?";
+    |             --- local variable
+119 |         round(self.a, own, 1, say)
+    |                       ---     ^^^
+    |                       |
+    |                       borrowed here
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: `again` may lend this callback a `str` that ends with the call, and callers of this method may keep what the callback is lent
+   --> tests/fail/what_a_helper_lends_a_callback_ends_too_early.dream:131:26
+    |
+131 |         again(self.a, 2, say)
+    |                          ^^^
+    = its type is a parameter where the method is declared: bind it with `Owned` there and hand out owned values, or let the callback take the view itself there, as in `fn(str)`
+
+error[E0504]: `takes` may lend this callback a `str` that ends with the call, and callers of this method may keep what the callback is lent
+   --> tests/fail/what_a_helper_lends_a_callback_ends_too_early.dream:143:35
+    |
+143 |         takes(self.a.to_string(), say)
+    |                                   ^^^
+    = its type is a parameter where the method is declared: bind it with `Owned` there and hand out owned values, or let the callback take the view itself there, as in `fn(str)`
+
+error[E0504]: `changes` may lend this callback a `str` that ends with the call, and callers of this method may keep what the callback is lent
+   --> tests/fail/what_a_helper_lends_a_callback_ends_too_early.dream:156:24
+    |
+156 |         changes(mut l, say)
+    |                        ^^^
+    = its type is a parameter where the method is declared: bind it with `Owned` there and hand out owned values, or let the callback take the view itself there, as in `fn(str)`
+
+error[E0504]: this call may lend this callback a `str` that ends with the call, and callers of this method may keep what the callback is lent
+   --> tests/fail/what_a_helper_lends_a_callback_ends_too_early.dream:168:29
+    |
+168 |         Lends.lends(self.a, say)
+    |                             ^^^
+    = its type is a parameter where the method is declared: bind it with `Owned` there and hand out owned values, or let the callback take the view itself there, as in `fn(str)`
+
+error[E0504]: this call may lend this callback a `str` that ends with the call, and callers of this method may keep what the callback is lent
+   --> tests/fail/what_a_helper_lends_a_callback_ends_too_early.dream:181:27
+    |
+181 |         one.tells(self.a, say)
+    |                           ^^^
+    = its type is a parameter where the method is declared: bind it with `Owned` there and hand out owned values, or let the callback take the view itself there, as in `fn(str)`
+
+error[E0504]: the callback's argument would hand out what belongs to `self`
+   --> tests/fail/what_a_helper_lends_a_callback_ends_too_early.dream:193:27
+    |
+193 |         of_a_text(self.a, say)
+    |                           ^^^
+    = no `from` in the signature allows it: hand out a copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+   --> tests/fail/what_a_helper_lends_a_callback_ends_too_early.dream:229:47
+    |
+228 |         provide Alloc = Heap {}
+    |                         ------- the block's memory comes from here
+229 |         let named = |move p: String| say(move p)
+    |                                               ^
+    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+11 errors; `dream explain E0504` tells more

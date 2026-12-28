@@ -38,7 +38,7 @@ ROUTES = (
 def cases():
     for case in itertools.product(HOSTS, KINDS, PIECES, LENT, KEEPERS, ROUTES):
         host, kind, piece, lent, keeper, route = case
-        if keeper == "in a cell" and piece != "view" or keeper == "in a variable" and kind == "move fn":
+        if keeper == "in a cell" and piece != "view" or kind == "move fn" and (keeper == "in a variable" or piece == "text"):
             continue
         if route.endswith("that is a value") and "closure" not in route and piece == "text":
             continue
@@ -115,7 +115,7 @@ def program(k, case):
         more += ask
     if route in ("to a function that is a value", "to a method that is a value"):
         more = more.replace(" needs Alloc {", " {")
-    text = more + ("struct Cell { text: P }\n".replace("P", real) if keeper == "in a cell" else "") + "struct Q { a: str }\n"
+    text = more + ("struct Cell { text: P }\n".replace("P", real) if keeper == "in a cell" or kind == "move fn" else "") + "struct Q { a: str }\n"
     sign = lambda p: f"fn run(self, {m}say: {named(p)}) needs Alloc{needs}"
     generic, who, piece_of, asked = "", "Q", real, "q.run("
     if host in ("a trait", "an object", "a generic trait"):
@@ -140,15 +140,14 @@ def program(k, case):
         call = f"let cell = Ref.new(Cell {{ text: \"\" }}); {{ {provides}{asked}{m}|{param}| {{ cell.text = {param}; true }}) }}"
         read = "cell.text"
     elif kind == "move fn":
-        call = f"{{ {heap}let cell = Ref.new(Seen {{ all: [] }}); {provides}{asked}move |{param}| {{ cell.all.push({param}); true }}); kept = cell.all[0]{'.clone()' if piece == 'text' else ''} }}"
-        text += f"struct Seen {{ all: Vec<{real}> }}\n"
-        call = f"var kept: {real} = {empty}; {call}"
+        call = f"let cell = Ref.new(Cell {{ text: {empty} }}); {{ {heap}{provides}{asked}move |{param}| {{ cell.text = {param}; true }}) }}"
+        read = read.replace("kept", "cell.text")
     else:
         call = f"var kept: {real} = {empty}; {{ {heap}{provides}{asked}|{param}| {{ kept = {param}; true }}) }}"
     after = f"let other: [String] = [\"{'x' * len(LONG)}\", \"{'y' * len(LONG)}\"]; expect other.len == 2; let seen: str = {read}; expect seen == \"{LONG}\""
     text += f"fn keeps{generic}(q: {who}) needs Alloc{needs} {{ {call}; {after} }}\n"
     text += f"fn all() needs Alloc{', Io' if route == 'in a task' else ''} {{ {handler}keeps(Q {{ a: \"{LONG}\" }}) }}\n"
-    names = "ask S Q Cell Seen Held One Told Tells by_field by_option by_list by_tuple by_type same first second keeps all".split()
+    names = "ask S Q Cell Held One Told Tells by_field by_option by_list by_tuple by_type same first second keeps all".split()
     for name in names:
         text = re.sub(rf"(?<![\w.]){name}(?!\w)(?!:)" if name in ("all", "same") else rf"(?<![\w.]){name}(?!\w)", f"{name}{k}", text)
     return text.replace(f"all{k}.push", "all.push").replace(f"var all{k}", "var all").replace(f"a, all{k})", "a, all)"), f"all{k}"

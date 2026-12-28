@@ -1,0 +1,145 @@
+use std.alloc.Heap
+
+trait Pieces {
+    type Piece
+
+    fn each(self, say: fn(Self.Piece))
+        needs Alloc
+
+    fn taken(self, say: fn(move String))
+        needs Alloc
+}
+
+trait Tells { fn tells(self, texts: [String], say: fn(str)) }
+service Lends { fn lends(a: str, say: fn(str)) }
+struct One { n: usize }
+impl Tells for One { fn tells(self, texts: [String], say: fn(str)) { say(texts[self.n]) } }
+impl Lends for One { fn lends(self, a: str, say: fn(str)) { say(a) } }
+struct Named { name: String }
+impl Named { fn text(self) -> str { self.name } }
+
+fn first(a: str, say: fn(str)) { say(a) }
+fn second(a: str, say: fn(str)) { first(a, say) }
+fn all(texts: [String], say: fn(str)) { for t in texts { first(t, say) } }
+fn again(a: str, n: i64, say: fn(str)) { if n == 0 { say(a) } else { again(a, n - 1, say) } }
+fn one_of(a: str, b: str, say: fn(str)) { if b.len > 0 { say(a) } }
+fn name(names: [Named], say: fn(str)) { say(names[0].text()) }
+fn of_a_type<T>(x: T, say: fn(T)) { say(x) }
+fn typed(a: str, say: fn(str)) { of_a_type<str>(a, say) }
+
+fn owned(a: str, say: fn(move String))
+    needs Alloc
+{
+    say("{a}!".to_string())
+}
+
+struct Book { title: str, texts: [String], names: [Named] }
+
+impl Pieces for Book {
+    type Piece = str
+
+    fn each(self, say: fn(str))
+        needs Alloc
+    {
+        let own: String = "{self.title}, own"
+        first(self.title, say)
+        second(self.title, say)
+        all(self.texts, say)
+        again(self.title, 3, say)
+        one_of(self.title, own, say)
+        name(self.names, say)
+        typed(self.title, say)
+        let named = say
+        first(self.title, named)
+        let told: any Tells = One { n: 1 }
+        told.tells(self.texts, say)
+        provide Lends = One { n: 0 }
+        Lends.lends(self.texts[0], say)
+    }
+
+    fn taken(self, say: fn(move String))
+        needs Alloc
+    {
+        owned(self.title, say)
+    }
+}
+
+struct Shelf { title: str }
+
+impl Pieces for Shelf {
+    type Piece = String
+
+    fn each(self, say: fn(String))
+        needs Alloc
+    {
+        say(self.title.to_string())
+    }
+
+    fn taken(self, say: fn(move String))
+        needs Alloc
+    {
+        let named = |move p: String| say(move p)
+        owned(self.title, named)
+    }
+}
+
+service Makes<M> {
+    fn each(say: fn(move M))
+        needs Alloc
+}
+
+struct Two { a: str }
+
+impl Makes<String> for Two {
+    fn each(self, say: fn(move String))
+        needs Alloc
+    {
+        say("{self.a} one".to_string());
+        say("{self.a} two".to_string())
+    }
+}
+
+fn made<M>() -> Vec<M>
+    needs Alloc, Makes<M>
+{
+    var kept: Vec<M> = []
+    Makes<M>.each(|move p| kept.push(move p))
+    kept
+}
+
+fn pieces()
+    needs Alloc, Out
+{
+    let texts: Vec<String> = ["the first text".to_string(), "the second text".to_string()]
+    let names: Vec<Named> = [Named { name: "the name".to_string() }]
+    let title: String = "{texts.len} texts"
+    var kept: Vec<str> = []
+    { Book { title, texts, names }.each(|p| kept.push(p)) }
+    let other: [String] = ["xxxxxxxxxxxxxx".to_string(), "yyyyyyyyyyyyyyy".to_string()]
+    expect other.len == 2
+    for k in kept { Out.println("{k}") }
+}
+
+fn taken()
+    needs Alloc, Out
+{
+    var kept: Vec<String> = []
+    Shelf { title: "a shelf" }.taken(|move p| kept.push(move p))
+    for k in kept { Out.println("{k}") }
+}
+
+fn filled()
+    needs Alloc, Out
+{
+    provide Makes = Two { a: "number" }
+    for k in made<String>() { Out.println("{k}") }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    provide Alloc = Heap {}
+    pieces()
+    taken()
+    filled()
+}

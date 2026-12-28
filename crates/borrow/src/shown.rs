@@ -15,6 +15,25 @@ use std::cell::RefCell;
 
 const GROWN: usize = 8;
 
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Lent {
+    pub of: [u32; 4],
+}
+impl Lent {
+    pub const OPEN: Lent = Lent { of: [u32::MAX; 4] };
+    fn one(slot: usize, i: usize) -> Lent {
+        let mut of = [0; 4];
+        of[slot] = 1 << i;
+        Lent { of }
+    }
+    fn with(self, other: Lent) -> Lent {
+        Lent { of: std::array::from_fn(|slot| self.of[slot] | other.of[slot]) }
+    }
+    fn without_itself(self) -> Lent {
+        if self.of.iter().any(|s| s & 1 != 0) { Lent::OPEN } else { Lent { of: self.of.map(|s| s >> 1) } }
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Shown {
     pub result: u32,
@@ -26,9 +45,10 @@ pub struct Shown {
     pub own: u32,
     pub lends: u32,
     pub grown: [u32; GROWN],
+    pub lent: [Lent; GROWN],
 }
 
-const ALL: Shown = Shown { result: u32::MAX, error: u32::MAX, fills_cells: true, links: true, mixes: false, by_hand: false, own: 0, lends: u32::MAX, grown: [u32::MAX; GROWN] };
+const ALL: Shown = Shown { result: u32::MAX, error: u32::MAX, fills_cells: true, links: true, mixes: false, by_hand: false, own: 0, lends: u32::MAX, grown: [u32::MAX; GROWN], lent: [Lent::OPEN; GROWN] };
 
 #[derive(Clone, Copy)]
 pub enum Asked {
@@ -108,7 +128,7 @@ pub fn without_open_answers<R>(find: impl FnOnce() -> R) -> (R, bool) {
 
 impl Shown {
     fn with(self, other: Shown) -> Shown {
-        Shown { result: self.result | other.result, error: self.error | other.error, fills_cells: self.fills_cells || other.fills_cells, links: self.links || other.links, mixes: self.mixes || other.mixes, by_hand: self.by_hand || other.by_hand, own: self.own | other.own, lends: self.lends | other.lends, grown: std::array::from_fn(|i| self.grown[i] | other.grown[i]) }
+        Shown { result: self.result | other.result, error: self.error | other.error, fills_cells: self.fills_cells || other.fills_cells, links: self.links || other.links, mixes: self.mixes || other.mixes, by_hand: self.by_hand || other.by_hand, own: self.own | other.own, lends: self.lends | other.lends, grown: std::array::from_fn(|i| self.grown[i] | other.grown[i]), lent: std::array::from_fn(|i| self.lent[i].with(other.lent[i])) }
     }
 }
 
@@ -126,7 +146,7 @@ fn has_a_plain_body(p: &Program, def: DefId) -> bool {
     p.fns.get(&def).is_some_and(|s| s.generator.is_none() && is_plain(s))
 }
 
-fn kept_or_handed_on(p: &Program, def: DefId, body: &Body) -> u32 {
+fn kept_or_handed_on(p: &Program, def: DefId, body: &Body, followed: &[ExprId]) -> u32 {
     let sig = p.sig(def);
     let at = |e: ExprId| match body.exprs[e].kind {
         ExprKind::Local(l) => body.params.iter().take(Origin::MOST).position(|q| *q == l).filter(|i| callback_type(sig.params[*i].ty, &sig.generics).is_some()),
@@ -141,16 +161,20 @@ fn kept_or_handed_on(p: &Program, def: DefId, body: &Body) -> u32 {
             _ => {}
         }
     }
-    let others = (0..body.exprs.len()).map(|e| ExprId(e as u32)).filter(|e| !is_only_called.contains(e));
+    let others = (0..body.exprs.len()).map(|e| ExprId(e as u32)).filter(|e| !is_only_called.contains(e) && !followed.contains(e));
     others.filter_map(at).fold(0, |a, i| a | 1 << i)
 }
-fn left_open(p: &Program, def: DefId, body: &Body) -> Shown {
+fn gives_what_it_makes(t: Ty, own: &Generics) -> bool {
+    callback_type(t, own).is_some() || t.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::Any(_) | TyKind::Opaque(..) | TyKind::Closure(..)))
+}
+fn left_open(p: &Program, def: DefId, body: &Body, followed: &[ExprId]) -> Shown {
     let sig = p.sig(def);
     let by_hand = is_by_hand(p, def, body);
     let hides_the_result = by_hand || sig.ret.has(flags::OPAQUE | flags::CLOSURE);
-    let gives_what_it_makes = |t: Ty| callback_type(t, &sig.generics).is_some() || t.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::Any(_) | TyKind::Opaque(..) | TyKind::Closure(..)));
-    let of_callbacks = sig.params.iter().enumerate().take(Origin::MOST).filter(|(_, q)| gives_what_it_makes(q.ty)).fold(0, |a, (i, _)| a | 1 << i);
-    Shown { result: if hides_the_result { ALL.result } else { of_callbacks }, error: of_callbacks, fills_cells: by_hand, links: false, mixes: false, by_hand, own: 0, lends: if by_hand { u32::MAX } else { kept_or_handed_on(p, def, body) }, grown: [if by_hand { u32::MAX } else { of_callbacks }; GROWN] }
+    let of_callbacks = sig.params.iter().enumerate().take(Origin::MOST).filter(|(_, q)| gives_what_it_makes(q.ty, &sig.generics)).fold(0, |a, (i, _)| a | 1 << i);
+    let kept = kept_or_handed_on(p, def, body, followed);
+    let lent = |i: usize| if by_hand || kept >> i & 1 != 0 { Lent::OPEN } else { Lent::default() };
+    Shown { result: if hides_the_result { ALL.result } else { of_callbacks }, error: of_callbacks, fills_cells: by_hand, links: false, mixes: false, by_hand, own: 0, lends: if by_hand { u32::MAX } else { kept_or_handed_on(p, def, body, &[]) }, grown: [if by_hand { u32::MAX } else { of_callbacks }; GROWN], lent: std::array::from_fn(lent) }
 }
 
 const BY_HAND: u32 = 1;
@@ -162,7 +186,7 @@ const OWN: u32 = 4;
 fn known_of_std(p: &Program, def: DefId) -> Option<Shown> {
     let all = &p.library.shown;
     let [result, error, k] = all[all.binary_search_by_key(&def, |x| x.0).ok()?].1;
-    Some(Shown { result, error, fills_cells: k & FILLS_CELLS != 0, links: k & LINKS != 0, mixes: k & MIXES != 0, by_hand: k & BY_HAND != 0, own: k >> OWN, lends: u32::MAX, grown: ALL.grown })
+    Some(Shown { result, error, fills_cells: k & FILLS_CELLS != 0, links: k & LINKS != 0, mixes: k & MIXES != 0, by_hand: k & BY_HAND != 0, own: k >> OWN, lends: u32::MAX, grown: ALL.grown, lent: ALL.lent })
 }
 
 pub fn shown_by_std(p: &Program) -> Vec<(DefId, [u32; 3])> {
@@ -182,6 +206,9 @@ pub fn shown_by_std(p: &Program) -> Vec<(DefId, [u32; 3])> {
 impl Flows<'_> {
     fn lent_by(&self, p: &Program, def: DefId) -> u32 {
         if is_only_declared(p, def) || !p.fns.get(&def).is_some_and(is_plain) { u32::MAX } else { self.shown_in_its_body(p, def).lends }
+    }
+    fn lent_in_its_body(&self, p: &Program, def: DefId, i: usize) -> Lent {
+        if i >= GROWN || !has_a_plain_body(p, def) { Lent::OPEN } else { self.shown_in_its_body(p, def).lent[i] }
     }
     pub fn shown_by(&self, p: &Program, def: DefId) -> Shown {
         if tells_by_its_body(p, def) { self.shown_in_its_body(p, def) } else { ALL }
@@ -231,7 +258,7 @@ impl Flows<'_> {
             loop {
                 let had_grown = ROUND.with_borrow_mut(|r| std::mem::take(&mut r.has_grown));
                 let seen = self.apart(|s| crate::check_with(p, self, s, def, body, Asks { cells: true, ..Asks::default() }));
-                let found = seen.shown.with(left_open(p, def, body));
+                let found = seen.shown.with(left_open(p, def, body, &seen.followed));
                 look = Some(seen);
                 let back = ROUND.with_borrow_mut(|r| {
                     r.note(def, found);
@@ -367,6 +394,54 @@ impl Checker<'_> {
         let is_all_given = lent.into_iter().all(|s| self.s.sets.get(s).iter().all(is_given));
         if !is_all_given {
             self.shown.lends |= 1 << i;
+        }
+    }
+    pub fn lent_by_its_bodies(&self, callee: Callee, i: usize) -> Lent {
+        let of = match callee {
+            Callee::Fn { def, .. } => vec![def],
+            Callee::Trait { method, self_ty, .. } => bodies_of(self.p, method, Some(self_ty)),
+            Callee::Service { method, .. } => bodies_of(self.p, method, None),
+            _ => vec![],
+        };
+        let is_of_a_declaration = |d: DefId| self.p.traits.contains_key(&self.p.defs[d].parent) || self.p.services.contains_key(&self.p.defs[d].parent);
+        let with_a_body: Vec<DefId> = of.into_iter().filter(|d| self.p.sig(*d).has_body || !is_of_a_declaration(*d)).collect();
+        if with_a_body.is_empty() {
+            return Lent::OPEN;
+        }
+        let asks_for_itself = |d: DefId| self.p.sig(d).has_self && matches!(callee, Callee::Service { method, .. } if !self.p.sig(method).has_self);
+        let of_a_body = |d: DefId| match asks_for_itself(d) {
+            true => self.flows.lent_in_its_body(self.p, d, i + 1).without_itself(),
+            false => self.flows.lent_in_its_body(self.p, d, i),
+        };
+        with_a_body.into_iter().fold(Lent::default(), |all, d| all.with(of_a_body(d)))
+    }
+    pub fn note_given_to_callback(&mut self, l: LocalId, sets: [Set; 3]) {
+        let Some(i) = self.param_index(l).filter(|i| self.tells_cells && self.reach && *i < GROWN) else { return };
+        let mut all = self.shown.lent[i];
+        let tokens: Vec<(usize, u32)> = sets.into_iter().enumerate().flat_map(|(slot, s)| self.s.sets.get(s).iter().map(move |t| (slot, *t))).collect();
+        for (slot, t) in tokens {
+            all = all.with(self.lent_of_the_callers(t, slot == OWNED));
+        }
+        self.shown.lent[i] = all;
+    }
+    fn lent_of_the_callers(&mut self, t: u32, is_owned: bool) -> Lent {
+        const OF_CELLS: u32 = props::REFS | props::CHANNELS | props::LINKS;
+        let (local, slot) = match self.s.tokens.all[t as usize] {
+            Token::Param { local, slot } => (local, if slot as usize == OWNED && !is_owned { PLACE } else { slot as usize }),
+            Token::Loan { root, .. } if self.is_body_local(root) => (LocalId(root), PLACE),
+            _ => return Lent::OPEN,
+        };
+        let Some(i) = self.param_index(local).filter(|i| *i < Origin::MOST) else { return Lent::OPEN };
+        let ty = self.b.locals[local].ty;
+        let is_kept_as_it_is = !matches!(self.kind_of(local.0), Some(LocalKind::Param(Mode::Mut))) && self.props(ty) & OF_CELLS == 0;
+        let own = Generics::default();
+        if !is_kept_as_it_is || gives_what_it_makes(ty, self.sig.map_or(&own, |s| &s.generics)) {
+            return Lent::OPEN;
+        }
+        match slot {
+            PLACE if !self.is_a_place_of_the_caller(local.0) || !self.lends(ty) => Lent::OPEN,
+            TOP | DEEP if self.props(ty) & props::GENERIC != 0 => Lent::one(TOP, i).with(Lent::one(DEEP, i)),
+            _ => Lent::one(slot, i),
         }
     }
     fn is_a_place_of_the_caller(&self, root: u32) -> bool {

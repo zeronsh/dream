@@ -314,6 +314,12 @@ fn a_callback_that_is_handed_on_by_name_is_lent_nothing_that_ends_too_early() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_helper_lends_a_callback_what_lives_long_enough_or_is_refused() {
+    part_of_a_table("lent_by_helpers", 16);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_is_put_where_the_caller_keeps_it_lives_as_long() {
     let seed = seed_of_this_commit();
     let part = format!("{}/{PARTS_OF_THE_WAYS_IN}", seed % PARTS_OF_THE_WAYS_IN);

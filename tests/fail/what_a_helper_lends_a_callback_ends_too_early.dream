@@ -1,0 +1,234 @@
+use std.alloc.Heap
+
+service Lends {
+    fn lends(a: str, say: fn(str))
+        needs Alloc
+}
+
+struct One { n: usize }
+
+impl Lends for One {
+    fn lends(self, a: str, say: fn(str))
+        needs Alloc
+    {
+        let own: String = "{a}{self.n}";
+        say(own)
+    }
+}
+
+trait Tells {
+    fn tells(self, a: str, say: fn(str))
+        needs Alloc
+}
+
+impl Tells for One {
+    fn tells(self, a: str, say: fn(str))
+        needs Alloc
+    {
+        let own: str = "{a}{self.n}";
+        say(own)
+    }
+}
+
+fn first(a: str, say: fn(str)) { say(a) }
+
+fn makes(a: str, say: fn(str))
+    needs Alloc
+{
+    let own: String = "{a}!";
+    say(own)
+}
+
+fn passes(a: str, say: fn(str))
+    needs Alloc
+{
+    let own: String = "{a}!";
+    first(own, say)
+}
+
+fn second(a: str, b: str, say: fn(str)) { if a.len > 0 { say(b) } }
+
+fn round(a: str, b: str, n: i64, say: fn(str)) {
+    if n == 0 { say(a) } else { round(b, a, n - 1, say) }
+}
+
+fn again(a: str, n: i64, say: fn(str))
+    needs Alloc
+{
+    let own: String = "{a}{n}"
+    if n == 0 { say(a) } else { again(own, n - 1, say) }
+}
+
+fn takes(move a: String, say: fn(str)) { say(a) }
+fn changes(mut l: Vec<String>, say: fn(str)) { say(l[0]); l.clear() }
+fn of_a_text(a: String, say: fn(str)) { say(a) }
+
+trait Pieces {
+    type Piece
+
+    fn each(self, say: fn(Self.Piece))
+        needs Alloc, Lends
+}
+
+struct Q1 { a: str }
+
+impl Pieces for Q1 {
+    type Piece = str
+
+    fn each(self, say: fn(str))
+        needs Alloc, Lends
+    {
+        makes(self.a, say)
+    }
+}
+
+struct Q2 { a: str }
+
+impl Pieces for Q2 {
+    type Piece = str
+
+    fn each(self, say: fn(str))
+        needs Alloc, Lends
+    {
+        passes(self.a, say)
+    }
+}
+
+struct Q3 { a: str }
+
+impl Pieces for Q3 {
+    type Piece = str
+
+    fn each(self, say: fn(str))
+        needs Alloc, Lends
+    {
+        let own: String = "{self.a}?";
+        second(self.a, own, say)
+    }
+}
+
+struct Q4 { a: str }
+
+impl Pieces for Q4 {
+    type Piece = str
+
+    fn each(self, say: fn(str))
+        needs Alloc, Lends
+    {
+        let own: String = "{self.a}?";
+        round(self.a, own, 1, say)
+    }
+}
+
+struct Q5 { a: str }
+
+impl Pieces for Q5 {
+    type Piece = str
+
+    fn each(self, say: fn(str))
+        needs Alloc, Lends
+    {
+        again(self.a, 2, say)
+    }
+}
+
+struct Q6 { a: str }
+
+impl Pieces for Q6 {
+    type Piece = str
+
+    fn each(self, say: fn(str))
+        needs Alloc, Lends
+    {
+        takes(self.a.to_string(), say)
+    }
+}
+
+struct Q7 { a: str }
+
+impl Pieces for Q7 {
+    type Piece = str
+
+    fn each(self, say: fn(str))
+        needs Alloc, Lends
+    {
+        var l: Vec<String> = [self.a.to_string()];
+        changes(mut l, say)
+    }
+}
+
+struct Q8 { a: str }
+
+impl Pieces for Q8 {
+    type Piece = str
+
+    fn each(self, say: fn(str))
+        needs Alloc, Lends
+    {
+        Lends.lends(self.a, say)
+    }
+}
+
+struct Q9 { a: str }
+
+impl Pieces for Q9 {
+    type Piece = str
+
+    fn each(self, say: fn(str))
+        needs Alloc, Lends
+    {
+        let one: any Tells = One { n: 1 };
+        one.tells(self.a, say)
+    }
+}
+
+struct Q10 { a: String }
+
+impl Pieces for Q10 {
+    type Piece = str
+
+    fn each(self, say: fn(str))
+        needs Alloc, Lends
+    {
+        of_a_text(self.a, say)
+    }
+}
+
+struct Q11 { a: str }
+
+impl Pieces for Q11 {
+    type Piece = String
+
+    fn each(self, say: fn(String))
+        needs Alloc, Lends
+    {
+        say(self.a.to_string())
+    }
+}
+
+trait Taken {
+    type Piece
+
+    fn each(self, say: fn(move Self.Piece))
+        needs Alloc
+}
+
+fn owned(a: str, say: fn(move String))
+    needs Alloc
+{
+    say(a.to_string())
+}
+
+impl Taken for Q11 {
+    type Piece = String
+
+    fn each(self, say: fn(move String))
+        needs Alloc
+    {
+        provide Alloc = Heap {}
+        let named = |move p: String| say(move p)
+        owned(self.a, named)
+    }
+}
+
+fn main() {}
