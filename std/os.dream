@@ -334,13 +334,16 @@ fn attempt(request: Request) -> isize {
 fn describe_beside_others(request: Request) -> isize {
     if try rest_after_long_work() is Err(_) { return sys.cancelled() }
     let is_of_link = request.code == DESCRIBE_LINK
-    if sys.describe_held(request.at, request.extra, is_of_link) is Some(done) { return done }
+    let folder = request.fd as isize as usize
+    if sys.describe_held(folder, request.at, request.extra, is_of_link) is Some(done) {
+        return done
+    }
     wait_for(request)
 }
 
 @inline
-fn describe(code: u32, path: usize, into: usize) -> isize {
-    let request = Request { code, fd: HERE, at: path, extra: into }
+fn describe(code: u32, path: usize, into: usize, folder: i32 = HERE) -> isize {
+    let request = Request { code, fd: folder, at: path, extra: into }
     if works_alone() { attempt(request) } else { describe_beside_others(request) }
 }
 
@@ -515,6 +518,12 @@ pub struct Space {
 pub struct DirEntry {
     name: String
     kind: FileKind
+}
+
+@derive(Debug)
+pub struct EntryInfo {
+    name: String
+    info: Info
 }
 
 @derive(Eq, Debug)
@@ -941,6 +950,21 @@ pub service Fs {
         var all: Vec<RawEntry> = []
         for entry in Fs.entries(named(path)?)?.into_iter() {
             all.push(RawEntry { name: entry.name.bytes().to_vec(), kind: entry.kind })
+        }
+        all
+    }
+
+    fn entries_with_info(path: str) -> Vec<EntryInfo>
+        needs Alloc
+        fails IoError
+    {
+        var all: Vec<EntryInfo> = []
+        for entry in Fs.entries(path)?.into_iter() {
+            let info = Fs.link_info("{path}/{entry.name}") catch {
+                NotFound => continue
+                e => fail e
+            }
+            all.push(EntryInfo { name: move entry.name, info })
         }
         all
     }
@@ -2774,6 +2798,30 @@ impl Fs for OsFs {
         entries
     }
 
+    fn entries_with_info(self, path: str) -> Vec<EntryInfo>
+        needs Alloc
+        fails IoError
+    {
+        let fd = open_listing(path.bytes())?
+        defer sys.close(fd)
+        let all = listing_in(fd, path.bytes(), for_names: true)?
+        var entries: Vec<EntryInfo> = Vec.with_capacity(all.found.len)
+        for f in all.found {
+            var stat = [0u64; 18]
+            let into = addr_of_mut(mut stat).address()
+            let name_at = slice_ptr(all.names[f.at as usize..]).address()
+            let done = describe(DESCRIBE_LINK, name_at, into, folder: fd as i32)
+            if done < 0 {
+                let error = IoError.from_errno(-done as i32)
+                if error is NotFound { continue }
+                blame("{path}/{all.text_of(f)}".bytes(), error)
+                fail error
+            }
+            entries.push(EntryInfo { name: all.text_of(f), info: parse_info(stat) })
+        }
+        entries
+    }
+
     fn list(self, path: str) -> Vec<String>
         needs Alloc
         fails IoError
@@ -3205,6 +3253,13 @@ fn listing_of(path: [u8], for_names: bool = false) -> Listing
 {
     let fd = open_listing(path)?
     defer sys.close(fd)
+    listing_in(fd, path, for_names)?
+}
+
+fn listing_in(fd: usize, path: [u8], for_names: bool) -> Listing
+    needs Alloc
+    fails IoError
+{
     var all = Listing { for_names }
     all.read(fd as i32) catch {
         e => {
@@ -4091,6 +4146,9 @@ test "files in memory" {
     Fs.rename("out/a.txt", "c.txt")?
     Fs.remove("out/b.txt")?
     expect Fs.exists("c.txt") && !Fs.exists("out/a.txt")
+    let inside = Fs.entries_with_info(".")?
+    expect inside.iter().map(|e| (e.name.as_str(), e.info.size)).collect() ==
+        [("c.txt", 5u64), ("notes.txt", 8)]
 }
 
 test "files on disk" {
@@ -4814,6 +4872,16 @@ test "links, modes and times" {
     }
     expect Fs.read_link(link)? == "file" && try Fs.read_link(file) is Err(_)
     let (one, two, itself) = (Fs.info(file)?, Fs.info(second)?, Fs.link_info(link)?)
+    Fs.create_dir("{folder}/inner")?
+    let all = Fs.entries_with_info(folder)?
+    expect all.iter().map(|e| e.name.as_str()).collect() == ["file", "inner", "link", "second"]
+    for e in all {
+        let info = Fs.link_info("{folder}/{e.name}")?
+        expect e.info.is_same_file(info) && e.info.kind == info.kind && e.info.size == info.size
+        expect e.info.modified == info.modified && e.info.mode == info.mode
+    }
+    expect try Fs.entries_with_info(file) is Err(NotADirectory)
+    expect try Fs.entries_with_info("{folder}/none") is Err(NotFound)
     expect one.is_same_file(two) &&
         one.links == (if may_link { 2 } else { 1 }) &&
         Fs.info(link)?.is_same_file(one)

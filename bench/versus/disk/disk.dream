@@ -28,9 +28,12 @@ fn walk(at: str) -> u64
     fails IoError
 {
     var total = 0u64
-    for entry in Fs.entries(at)? {
-        let path = "{at}/{entry.name}"
-        total += if entry.kind is Directory { walk(path)? } else { Fs.info(path)?.size }
+    for entry in Fs.entries_with_info(at)? {
+        total += if entry.info.kind is Directory {
+            walk("{at}/{entry.name}")?
+        } else {
+            entry.info.size
+        }
     }
     total
 }

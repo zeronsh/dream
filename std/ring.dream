@@ -410,7 +410,7 @@ impl Request {
             DESCRIBE_FILE => return sys.describe_file(fd, self.extra)
             LIST => return sys.read_folder(fd, self.at, self.len)
             REAL_PATH => return sys.real_path(self.at, self.extra, self.len)
-            DESCRIBE_LINK => return sys.describe_entry(sys.HERE, self.at, self.extra)
+            DESCRIBE_LINK => return sys.describe_entry(fd, self.at, self.extra)
             SET_MODE => return sys.set_mode(self.at, self.flags)
             SET_TIMES => return sys.set_times(self.at, self.extra)
             TARGET_OF_LINK => return sys.target_of_link(self.at, self.extra, self.len)

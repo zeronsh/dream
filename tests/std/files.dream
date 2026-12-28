@@ -218,7 +218,17 @@ test "what a path stands for is the same beside other tasks" {
         let said: String = "{info.map(of):?} {own.map(of):?} {Fs.exists(path)} {Fs.is_dir(path)}"
         said
     }
+    let all_infos = || {
+        var told = String.new()
+        for e in Fs.entries_with_info(folder)? {
+            let i = e.info
+            told.push_str("{e.name} {i.size} {i.kind:?} {i.mode} {i.links} {i.inode} {i.device}, ")
+        }
+        told
+    }
     let alone = paths.iter().map(|p| look(p)).collect()
+    let infos_alone = all_infos()?
+    expect infos_alone.contains("file 4 Regular") && infos_alone.starts_with("below ")
     for round in 0..2 {
         provide Io = if round == 0 { TaskIo.new() } else { TaskIo.on_epoll() }
         let beside = Io.race(|| paths.iter().map(|p| look(p)).collect(), || {
@@ -226,6 +236,10 @@ test "what a path stands for is the same beside other tasks" {
             []
         })?
         expect beside == alone
+        expect Io.race(|| all_infos()?, || {
+            Io.sleep(seconds(1000))?
+            String.new()
+        })? == infos_alone
         expect Io.within(millis(10)) || { loop { Fs.info(folder)? } }? is None
         var turns = 0
         Io.both(|| { while !Fs.exists("{folder}/later") { turns += 1 } }, || {
