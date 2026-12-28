@@ -447,6 +447,9 @@ pub fn ready_with(m: &Module, id: FuncId, to: &Target, sizes: Option<Sizes>) -> 
             own::give_troubles_back(&mut module)?;
         }
     }
+    if for_metal {
+        chosen::say_in_one(&mut module);
+    }
     without_unused(&mut module);
     let names: Vec<String> = module.decls.iter().map(|d| d.name.clone()).collect();
     let f = module.bodies[FuncId(0)].as_mut().unwrap();

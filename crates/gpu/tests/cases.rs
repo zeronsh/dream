@@ -1294,6 +1294,67 @@ b1(v3: i8):
 }
 
 #[test]
+fn a_number_held_between_nothing_and_one_and_one_through_a_root_are_one_order_each() {
+    const SQRT: u32 = 31;
+    const N_MAX: u32 = 80;
+    const N_CLAMP: u32 = 81;
+    let program = |to: &str, numbers: [f32; 4], k: u32| {
+        let table: String = numbers.iter().flat_map(|x| x.to_bits().to_le_bytes()).map(|b| format!("{b:02x}")).collect();
+        format!(
+            "global $all align 4 x{table}
+
+func @main(v0: ptr) -> i64 export {{
+b0:
+  v20 = load.i32 v0 + 0 align 4
+  v21 = iconst.i32 3
+  v22 = and v20, v21
+  v23 = iconst.i32 {k}
+  v24 = xor v22, v23
+  v25 = zext.i64 v24
+  v26 = global $all+0
+  v27 = addr v26 + v25 * 4 + 0
+  v1 = load.f32 v27 + 0 align 4
+  v2 = fconst.f32 0x0
+  v3 = fconst.f32 0x3f800000
+{to}  v10 = iconst.i64 0
+  ret v10
+}}
+
+declare @gpu.max(f32, f32) -> f32 pure
+declare @gpu.min(f32, f32) -> f32 pure
+"
+        )
+    };
+    let held = "  v4 = call @gpu.max(v1, v2)\n  v5 = call @gpu.min(v4, v3)\n  store v5, v0 + 8 align 4\n";
+    let kept = "  v4 = call @gpu.max(v1, v2)\n  v5 = call @gpu.min(v4, v3)\n  store v5, v0 + 8 align 4\n  store v4, v0 + 12 align 4\n";
+    let root = "  v4 = fsqrt v1\n  v5 = fdiv v3, v4\n  store v5, v0 + 8 align 4\n";
+    let both = "  v4 = fsqrt v1\n  v5 = fdiv v3, v4\n  store v5, v0 + 8 align 4\n  store v4, v0 + 12 align 4\n";
+    let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.0];
+    let plain = [0.25, 1.0, 7.0, -7.0];
+    let squares = [0.25, 1.0, 4.0, 16.0];
+    for (to, numbers, orders, word) in [(held, odd, vec![N_CLAMP], "precise::saturate("), (kept, odd, vec![N_MAX, N_CLAMP], "min("), (root, squares, vec![SQRT], "rsqrt("), (both, squares, vec![SQRT], "sqrt(")] {
+        let text = program(to, numbers, 0);
+        stands(&text, Tongue::Metal, Way::Optimized, &[word]);
+        assert_eq!(functions_of_the_library(&text), orders, "{text}");
+    }
+    let Code::Text(made) = common::written(&program(both, squares, 0), &Target::Text(Tongue::Metal), Way::Optimized) else { unreachable!() };
+    assert!(!made.contains("rsqrt("), "{made}");
+    let within = |x: f32| x.max(0.0).min(1.0);
+    for which in [Engine::Strict, Engine::Vulkan, Engine::Metal].into_iter().filter(|w| has_card(*w)) {
+        for k in 0..4u32 {
+            for (to, numbers, wanted) in [(held, odd, &within as &dyn Fn(f32) -> f32), (held, plain, &within), (kept, odd, &within), (kept, plain, &within), (root, squares, &|x| 1.0 / x.sqrt())] {
+                let mut module = parse_module(&program(to, numbers, k)).unwrap();
+                elements_fill_words(&mut module, FuncId(0), true);
+                let mut mem = vec![0u8; 256];
+                let ended = run_on(which, &module, FuncId(0), &mut mem, Way::Optimized);
+                let found = f32::from_le_bytes(mem[8..12].try_into().unwrap());
+                assert!(matches!(ended, dream_interp::diff::Native::Returned(0)) && found == wanted(numbers[k as usize]), "{which:?}: {found} of {}\n{to}", numbers[k as usize]);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_pair_read_at_once_stays_when_two_vectors_are_made_of_it() {
     agrees(
         "func @main(v0: ptr) export {

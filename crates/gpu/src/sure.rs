@@ -40,6 +40,12 @@ impl<'a> Sure<'a> {
         let is_most = match &self.m.decls[g].name[..] {
             "gpu.max" => true,
             "gpu.min" => false,
+            crate::chosen::HELD => return Some(Span { lo: 0.0, hi: 1.0, nan: false }),
+            crate::chosen::ROOT_UNDER_ONE if depth > 0 => {
+                let x = self.of(self.f.vals[args][0], depth - 1);
+                let is_above = x.lo > 0.0;
+                return Some(Span { lo: if is_above { 0.0 } else { f64::NEG_INFINITY }, hi: if is_above { above(1.0 / x.lo.sqrt() * 1.000001) } else { f64::INFINITY }, nan: x.nan || x.lo < 0.0 });
+            }
             _ => return None,
         };
         if depth == 0 {

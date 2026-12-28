@@ -107,6 +107,10 @@ static float floor(float a) { return floorf(a); }
 static float ceil(float a) { return ceilf(a); }
 static float trunc(float a) { return truncf(a); }
 static float sqrt(float a) { return sqrtf(a); }
+static float rsqrt(float a) { return 1 / sqrtf(a); }
+namespace precise {
+static float saturate(float a) { return fminf(fmaxf(a, 0), 1); }
+}
 static float fma(float a, float b, float c) { return fmaf(a, b, c); }
 
 struct atomic_uint { uint v; };

@@ -1,7 +1,10 @@
 use dream_base::{FxHashMap, Span};
 use dream_ir::cfg::{Cfg, Loops};
-use dream_ir::{BinOp, Block, Callee, CastOp, Def, Function, Hint, Inst, InstId, Mem, Module, Target, Term, Type, UnOp, Value};
+use dream_ir::{BinOp, Block, Callee, CastOp, Def, FuncDecl, FuncId, Function, Hint, Inst, InstId, Mem, Module, Param, Sig, Target, Term, Type, UnOp, Value};
 use dream_opt::loops::edit::Emit;
+
+pub const HELD: &str = "gpu.held";
+pub const ROOT_UNDER_ONE: &str = "gpu.root_under_one";
 
 const MOST_WORK: u32 = 8;
 const MOST_CHOSEN: usize = 4;
@@ -119,6 +122,41 @@ fn held_from_nothing_to_one(m: &Module, f: &Function, v: Value) -> Option<(Value
     };
     let inner = beside(v, true, 1.0)?;
     Some((inner, beside(inner, false, 0.0)?))
+}
+
+pub fn say_in_one(module: &mut Module) {
+    let Some(mut f) = module.bodies[FuncId(0)].take() else { return };
+    let mut count = vec![0u32; f.values.len()];
+    for b in f.blocks.iter() {
+        b.insts.iter().for_each(|i| f.operands(&f.insts[*i].op, |v| count[v.0 as usize] += 1));
+        f.term_operands(&b.term, |v| count[v.0 as usize] += 1);
+    }
+    for b in f.blocks.ids().collect::<Vec<_>>() {
+        for i in f.blocks[b].insts.clone() {
+            if f.insts[i].count != 1 {
+                continue;
+            }
+            let v = f.insts[i].first;
+            let of = match f.insts[i].op {
+                Inst::Bin(BinOp::FDiv, one, under) if is_number(&f, one, 1.0) && count[under.0 as usize] == 1 => match f.def_inst(under) {
+                    Some(Inst::Un(UnOp::FSqrt, x)) => Some((ROOT_UNDER_ONE, x)),
+                    _ => None,
+                },
+                _ => held_from_nothing_to_one(module, &f, v).filter(|(inner, _)| count[inner.0 as usize] == 1).map(|(_, x)| (HELD, x)),
+            };
+            let Some((name, x)) = of else { continue };
+            let g = match module.decls.iter().position(|d| d.name == name) {
+                Some(k) => FuncId(k as u32),
+                None => {
+                    module.bodies.push(None);
+                    module.decls.push(FuncDecl { name: name.into(), sig: Sig { params: vec![Param::new(Type::F32)], rets: vec![Type::F32], ..Sig::default() }, attrs: Default::default(), span: Span::NONE, given: vec![] })
+                }
+            };
+            let args = f.vals.extend([x]);
+            f.insts[i].op = Inst::Call(Callee::Func(g), args);
+        }
+    }
+    module.bodies[FuncId(0)] = Some(f);
 }
 
 pub fn begin_with_what_both_ways_do(m: &Module, f: &mut Function) {

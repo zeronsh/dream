@@ -20,7 +20,7 @@ struct Plan {
     after: Vec<Block>,
 }
 
-const MATH: [&str; 20] = ["atan2", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "exp2", "log", "log2", "pow", "min", "max"];
+const MATH: [&str; 22] = ["atan2", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "exp2", "log", "log2", "pow", "min", "max", "held", "root_under_one"];
 
 fn index_and_length(f: &Function, cond: Value, is_turned: bool) -> Option<(Value, Value)> {
     match f.def_inst(cond)? {
