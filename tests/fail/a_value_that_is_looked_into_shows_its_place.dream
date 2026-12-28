@@ -1,0 +1,157 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Packet {
+    seen: [u8]
+    own: [u8; 4]
+}
+
+struct Seen<T> {
+    at: view T
+}
+
+trait Same {
+    fn same(self) -> Self from self
+}
+
+trait Keeps<T> {
+    fn keep(mut self from x, x: T)
+}
+
+trait Peeks<T> {
+    fn cell(self) -> Ref<view T> from self
+}
+
+trait Shows<T> {
+    fn show(self) -> T from self
+}
+
+struct Kept {
+    seen: [u8]
+}
+
+impl Same for Packet {
+    fn same(self) -> Packet {
+        Packet { seen: self.own[..], own: self.own }
+    }
+}
+
+impl Keeps<Packet> for Kept {
+    fn keep(mut self from x, x: Packet) {
+        self.seen = x.own[..]
+    }
+}
+
+impl Shows<[u8]> for Packet {
+    fn show(self) -> [u8] {
+        self.own[..]
+    }
+}
+
+fn shown<T: Copy, G: Shows<T>>(mut c: T from g, g: G) {
+    c = g.show()
+}
+
+fn shown_by_any<T: Copy>(mut c: T from g, g: any Shows<T>) {
+    c = g.show()
+}
+
+fn of_shown<T: Copy, G: Shows<T> + Copy>(mut c: T from g, g: G) {
+    let v = g
+    shown(mut c, v)
+}
+
+fn of_shown_by_any<T: Copy, G: Shows<T> + Copy>(mut c: T from g, g: G) {
+    let v = g
+    shown_by_any(mut c, v)
+}
+
+fn same_as<T: Copy + Same>(x: T) -> T from x {
+    x.same()
+}
+
+fn seen<T>(x: T) -> view T from x {
+    x
+}
+
+fn held<T>(x: T) -> Seen<T> from x {
+    Seen { at: x }
+}
+
+fn hand<T: Copy, C: Keeps<T>>(mut c: C from x, x: T) {
+    c.keep(x)
+}
+
+fn ask<T: Copy>(x: T, f: fn(T) -> T) -> T from (x, f) {
+    f(x)
+}
+
+fn note<T>(mut all: Vec<view T> from x, x: T)
+    needs Alloc
+{
+    all.push(x)
+}
+
+fn bytes(x: Packet) -> [u8] from x {
+    x.own[..]
+}
+
+fn of_same(first: Packet) -> Packet from first {
+    let v = first
+    same_as(v)
+}
+
+fn of_seen<T: Copy>(first: T) -> view T from first {
+    let v = first
+    seen(v)
+}
+
+fn of_held<T: Copy>(first: T) -> Seen<T> from first {
+    let v = first
+    held(v)
+}
+
+fn of_hand(mut c: Kept, first: Packet) {
+    let v = first
+    hand(mut c, v)
+}
+
+fn of_ask(first: Packet) -> Packet from first {
+    let v = first
+    ask(v, |p| p.same())
+}
+
+fn of_note<T: Copy>(mut all: Vec<view T> from first, first: T)
+    needs Alloc
+{
+    let v = first
+    note(mut all, v)
+}
+
+fn of_peek<T: Copy, C: Peeks<T>>(c: C from first, first: T) {
+    let v = first
+    c.cell().set(v)
+}
+
+fn of_text(mut c: str)
+    needs Alloc
+{
+    let own = "made {1u32}".to_string()
+    put(mut c, own[..])
+}
+
+fn put<T: Copy>(mut c: T from e, e: T) {
+    c = e
+}
+
+fn main() {
+    provide Alloc = Arena(1.kib)
+    var all: Vec<view Packet> = []
+    var c = Kept { seen: [1u8][..] }
+    {
+        let p = Packet { seen: [7u8][..], own: [1, 2, 3, 4] }
+        note(mut all, p)
+        hand(mut c, p)
+    }
+    assert (all[0].own[0] == 1 && c.seen[0] == 1)
+}

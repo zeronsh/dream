@@ -1,0 +1,125 @@
+use std.alloc.{Arena, Heap}
+use std.refs.Ref
+
+struct Packet {
+    seen: [u8]
+    own: [u8; 4]
+}
+
+trait Same {
+    fn same(self) -> Self from self
+}
+
+impl Same for Packet {
+    fn same(self) -> Packet {
+        Packet { seen: self.own[..], own: self.own }
+    }
+}
+
+struct Row<T> {
+    first: T
+}
+
+struct Light<T> {
+    shown: Ref<T>
+}
+
+trait Holds<T> {
+    fn cell(self) -> Ref<T> from self
+}
+
+impl<T: Copy> Holds<T> for Light<T> {
+    fn cell(self) -> Ref<T> {
+        self.shown
+    }
+}
+
+trait Turns<T> {
+    fn turn(self, x: T) -> T from x
+}
+
+struct Turner {
+    n: u32
+}
+
+impl Turns<Packet> for Turner {
+    fn turn(self, x: Packet) -> Packet from x {
+        x.same()
+    }
+}
+
+fn put<T: Copy>(mut c: T from e, e: T) {
+    c = e
+}
+
+fn low<T: Copy, C: Holds<T>>(c: C from e, e: T) {
+    c.cell().set(e)
+}
+
+fn turned<T: Copy, U: Turns<T>>(mut c: T from (e, u), e: T, u: U) {
+    c = u.turn(e)
+}
+
+fn turned_into<T: Copy, C: Holds<T>, U: Turns<T>>(c: C from (e, u), e: T, u: U) {
+    c.cell().set(u.turn(e))
+}
+
+fn a<T: Copy, U: Turns<T>>(mut c: Row<T> from (s, u), s: T, u: U) {
+    let v = s
+    turned(mut c.first, v, u)
+}
+
+fn b<T: Copy, C: Holds<T>, U: Turns<T>>(c: C from (s, u), s: T, u: U) {
+    let v = s
+    turned_into(c, v, u)
+}
+
+fn d<T: Copy, U: Turns<T>>(mut c: Row<T> from (s, u), s: T, u: U) {
+    put(mut c.first, u.turn(s))
+}
+
+fn e(mut c: Row<Packet> from s, s: Packet) {
+    let v = s
+    put(mut c.first, v.same())
+}
+
+fn f<T: Copy + Same>(mut c: Row<T> from s, s: T) {
+    let v = s
+    put(mut c.first, v.same())
+}
+
+fn g<T: Copy + Same>(mut c: Row<T> from s, s: T) {
+    let v = [s]
+    put(mut c.first, v[0].same())
+}
+
+fn h<T: Copy>(c: Light<T> from (s, by), s: T, by: fn(x: T) -> T from x) {
+    let v = s
+    low(c, by(v))
+}
+
+fn put_by<T: Copy>(mut c: T from (e, by), e: T, by: fn(x: T) -> T from x) {
+    c = by(e)
+}
+
+fn i<T: Copy>(mut c: Row<T> from (s, by), s: T, by: fn(x: T) -> T from x) {
+    let v = s
+    put_by(mut c.first, v, by)
+}
+
+fn d_calls(mut c: Row<Packet>, s: Packet) {
+    let v = s
+    d(mut c, v, Turner { n: 1 })
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var r = Row { first: Packet { seen: [9u8][..], own: [9, 9, 9, 9] } }
+    {
+        let p = Packet { seen: [7u8][..], own: [1, 2, 3, 4] }
+        d(mut r, p, Turner { n: 1 })
+    }
+    Out.println("{r.first.seen[0]}")
+}

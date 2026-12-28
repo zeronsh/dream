@@ -1,0 +1,70 @@
+use std.alloc.Heap
+use std.refs.Ref
+
+struct Row<T> {
+    first: T
+}
+
+trait Turns<T> {
+    fn turn(self, x: T) -> T from x
+}
+
+struct Same {
+    n: u32
+}
+
+impl<T: Copy> Turns<T> for Same {
+    fn turn(self, x: T) -> T {
+        x
+    }
+}
+
+fn by<T: Copy>(mut c: T from (x, f), x: T, f: fn(y: T) -> T from y) {
+    c = f(x)
+}
+
+fn given_by<T: Copy>(x: T, f: fn(y: T) -> T from y) -> T from (x, f) {
+    f(x)
+}
+
+fn turned<T: Copy, U: Turns<T>>(mut c: T from x, x: T, u: U) {
+    c = u.turn(x)
+}
+
+fn into_a_place<T: Copy>(mut c: T from x, x: T) {
+    by(mut c, x, |y| y)
+}
+
+fn into_a_result<T: Copy>(x: T) -> T from x {
+    given_by(x, |y| y)
+}
+
+fn into_a_field<T: Copy>(mut c: Row<T> from x, x: T) {
+    by(mut c.first, x, |y| y)
+}
+
+fn by_a_trait<T: Copy>(mut c: T from x, x: T) {
+    turned(mut c, x, Same { n: 1 })
+}
+
+fn into_a_cell<T: Copy>(c: Ref<T> from x, x: T) {
+    c.set(given_by(x, |y| y))
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let (one, two, three) = ("one {1u32}", "two {2u32}", "three {3u32}")
+    var a: str = "none"
+    into_a_place(mut a, one)
+    Out.println(a)
+    by_a_trait(mut a, into_a_result(two))
+    Out.println(a)
+    var row: Row<str> = Row { first: "none" }
+    into_a_field(mut row, three)
+    Out.println(row.first)
+    let cell = Ref.new(row.first)
+    into_a_cell(cell, one)
+    Out.println(cell.get())
+}

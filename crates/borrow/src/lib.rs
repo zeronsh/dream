@@ -32,6 +32,7 @@ mod refs;
 mod regions;
 mod report;
 mod runs;
+mod sealed;
 mod sets;
 mod shared;
 mod shown;

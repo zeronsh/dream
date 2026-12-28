@@ -1,0 +1,112 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Light<T> {
+    shown: Ref<T>
+}
+
+struct Row<T> {
+    first: T
+    rest: Vec<T>
+}
+
+trait Holds<T> {
+    fn cell(self) -> Ref<T> from self
+}
+
+impl<T: Copy> Holds<T> for Light<T> {
+    fn cell(self) -> Ref<T> {
+        self.shown
+    }
+}
+
+fn through<T: Copy>(x: T) -> T from x {
+    x
+}
+
+fn put<T: Copy>(mut c: T from e, e: T) {
+    c = e
+}
+
+fn add<T: Copy>(mut c: Vec<T> from e, e: T)
+    needs Alloc
+{
+    c.push(e)
+}
+
+fn low<T: Copy, C: Holds<T>>(c: C from e, e: T) {
+    c.cell().set(e)
+}
+
+fn first<T: Copy>(mut c: Row<T> from s, s: T) {
+    put(mut c.first, through(s))
+}
+
+fn by_a_name<T: Copy>(mut c: Row<T> from s, s: T)
+    needs Alloc
+{
+    let v = s
+    put(mut c.first, v)
+    add(mut c.rest, v)
+}
+
+fn of_a_list<T: Copy>(mut c: Row<T> from s, s: [T])
+    needs Alloc
+{
+    for v in s {
+        add(mut c.rest, v)
+    }
+}
+
+fn behind_a_trait<T: Copy, C: Holds<T>>(c: C from s, s: T) {
+    let v = [s]
+    low(c, v[0])
+}
+
+fn read_first<T: Copy, C: Holds<T>>(c: C from s, s: Ref<T>) {
+    low(c, s.get())
+}
+
+trait Gives<T> {
+    fn give(self) -> T from self
+}
+
+struct Name {
+    text: str
+}
+
+impl Gives<str> for Name {
+    fn give(self) -> str {
+        self.text
+    }
+}
+
+fn given<T: Copy, G: Gives<T>>(mut c: Row<T> from g, g: G) {
+    put(mut c.first, g.give())
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena(1.kib)
+    let (one, two, three, four, five) = (
+        "one {1u32}",
+        "two {2u32}",
+        "three {3u32}",
+        "four {4u32}",
+        "five {5u32}"
+    )
+    var row: Row<str> = Row { first: "none", rest: [] }
+    first(mut row, one)
+    Out.println(row.first)
+    by_a_name(mut row, two)
+    of_a_list(mut row, [three, four])
+    Out.println("{row.first} {row.rest[0]} {row.rest[1]} {row.rest[2]}")
+    let light = Light { shown: Ref.new("dark") }
+    behind_a_trait(light, five)
+    Out.println(light.shown.get())
+    read_first(light, Ref.new(one))
+    Out.println(light.shown.get())
+    given(mut row, Name { text: four })
+    Out.println(row.first)
+}

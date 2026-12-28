@@ -1,0 +1,117 @@
+error[E0505]: this stores a view into `v` in `c`, which the caller keeps
+  --> tests/fail/a_value_that_is_looked_into_shows_its_place.dream:61:5
+   |
+59 | fn of_shown<T: Copy, G: Shows<T> + Copy>(mut c: T from g, g: G) {
+   |             ------- add `+ Owned` here
+60 |     let v = g
+61 |     shown(mut c, v)
+   |     ^^^^^^^^^^^^^^^
+   = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn of_shown<T: Copy + Owned, G: Shows<T> + Copy>(mut c: T from g, g: G) {
+
+error[E0505]: this stores a view into `v` in `c`, which the caller keeps
+  --> tests/fail/a_value_that_is_looked_into_shows_its_place.dream:66:5
+   |
+64 | fn of_shown_by_any<T: Copy, G: Shows<T> + Copy>(mut c: T from g, g: G) {
+   |                    ------- add `+ Owned` here
+65 |     let v = g
+66 |     shown_by_any(mut c, v)
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn of_shown_by_any<T: Copy + Owned, G: Shows<T> + Copy>(mut c: T from g, g: G) {
+
+error[E0504]: the result would point into `v`, which ends here
+   --> tests/fail/a_value_that_is_looked_into_shows_its_place.dream:101:5
+    |
+100 |     let v = first
+    |         - local variable
+101 |     same_as(v)
+    |     ^^^^^^^^^^
+    |             |
+    |             borrowed here
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `v`, which ends here
+   --> tests/fail/a_value_that_is_looked_into_shows_its_place.dream:111:5
+    |
+110 |     let v = first
+    |         - local variable
+111 |     held(v)
+    |     ^^^^^^^
+    |          |
+    |          borrowed here
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view into `v` in `c`, which the caller keeps
+   --> tests/fail/a_value_that_is_looked_into_shows_its_place.dream:116:5
+    |
+116 |     hand(mut c, v)
+    |     ^^^^^^^^^^^^^^
+    = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+
+error[E0504]: the result would point into `v`, which ends here
+   --> tests/fail/a_value_that_is_looked_into_shows_its_place.dream:121:5
+    |
+120 |     let v = first
+    |         - local variable
+121 |     ask(v, |p| p.same())
+    |     ^^^^^^^^^^^^^^^^^^^^
+    |         |
+    |         borrowed here
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the closure's result would keep a view of `p`, which only lives during this call of the closure
+   --> tests/fail/a_value_that_is_looked_into_shows_its_place.dream:121:16
+    |
+121 |     ask(v, |p| p.same())
+    |                ^^^^^^^^
+    = return an owned copy (`.clone()`, `.to_string()`); a function of yours that takes the callback can also say in its type that the result may come from what it is handed: `fn(x: T) -> U from x`
+
+error[E0505]: this stores a view into `v` in `all`, which the caller keeps
+   --> tests/fail/a_value_that_is_looked_into_shows_its_place.dream:128:5
+    |
+124 | fn of_note<T: Copy>(mut all: Vec<view T> from first, first: T)
+    |            ------- add `+ Owned` here
+...
+128 |     note(mut all, v)
+    |     ^^^^^^^^^^^^^^^^
+    = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+    = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+    = try: fn of_note<T: Copy + Owned>(mut all: Vec<view T> from first, first: T)
+
+error[E0505]: this stores a view into `own` in `c`, which the caller keeps
+   --> tests/fail/a_value_that_is_looked_into_shows_its_place.dream:140:5
+    |
+140 |     put(mut c, own[..])
+    |     ^^^^^^^^^^^^^^^^^^^
+    = `own` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `own` and hand it in
+
+error[E0502]: `all` points into memory that no longer exists
+   --> tests/fail/a_value_that_is_looked_into_shows_its_place.dream:156:13
+    |
+152 |         let p = Packet { seen: [7u8][..], own: [1, 2, 3, 4] }
+    |                                --------- `all` points into `this temporary value` since here
+153 |         note(mut all, p)
+154 |         hand(mut c, p)
+    |         -------------- `this temporary value` ends with this block
+155 |     }
+156 |     assert (all[0].own[0] == 1 && c.seen[0] == 1)
+    |             ^^^^^^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `c` points into memory that no longer exists
+   --> tests/fail/a_value_that_is_looked_into_shows_its_place.dream:156:35
+    |
+152 |         let p = Packet { seen: [7u8][..], own: [1, 2, 3, 4] }
+    |                                --------- `c` points into `this temporary value` since here
+153 |         note(mut all, p)
+154 |         hand(mut c, p)
+    |         -------------- `this temporary value` ends with this block
+155 |     }
+156 |     assert (all[0].own[0] == 1 && c.seen[0] == 1)
+    |                                   ^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+11 errors; `dream explain E0505` tells more

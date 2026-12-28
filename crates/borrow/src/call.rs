@@ -78,12 +78,8 @@ impl<'a> Checker<'a> {
         if self.cloned_by(callee).is_some_and(|t| self.clone_is_itself(t)) {
             return (Contract::Callback(self.contract_of_a_copy(d, sig)), Some(sig), args);
         }
-        let declared = self.flows.of(self.p, &mut self.s.props, d);
         let contract = match self.copied_views(d, sig, args) {
-            0 => match declared.told_to_callers() {
-                None => Contract::Declared(declared),
-                Some(told) => Contract::Callback(Arc::new(told)),
-            },
+            0 => Contract::Declared(self.flows.told_to_callers(self.p, &mut self.s.props, d)),
             copied => {
                 let contract = self.contract_with_copies(d, sig, copied);
                 let told = contract.told_to_callers().map(Arc::new);
@@ -179,7 +175,7 @@ impl<'a> Checker<'a> {
         let made = match (flow::callback_type(t, generics), t.kind()) {
             (Some(ft), _) => Builder { p: self.p, props: &mut self.s.props }.of_kept_callback(ft, generics, is_kept),
             (None, TyKind::Closure(_, i, _)) if (i as usize) < self.b.closures.len() => self.closure_contract(ClosureId(i)),
-            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, are_views: 0, fresh: !0, built: !0, shown: 0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, tells: flow::Tells::ALL }),
+            _ => return Arc::new(Flow { result: [!0; 3], error: [!0; 3], item: [!0; 3], params: vec![], callbacks: vec![], wraps: 0, are_views: 0, fresh: !0, built: !0, shown: 0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, sealed: vec![], tells: flow::Tells::ALL }),
         };
         let made = Arc::new(made);
         self.s.callbacks.insert((t, is_kept), made.clone());

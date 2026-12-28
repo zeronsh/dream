@@ -112,6 +112,7 @@ pub struct Flow {
     pub unnamed: u32,
     pub from: Vec<Origin>,
     pub filled: u32,
+    pub sealed: Vec<Sources>,
     pub tells: Tells,
 }
 #[derive(Clone, Copy, Debug)]
@@ -140,11 +141,14 @@ impl Flow {
         through_what_is_filled(sink, &self.from, self.filled)
     }
     pub fn told_to_callers(&self) -> Option<Flow> {
-        if self.from.is_empty() {
+        if self.from.is_empty() && self.sealed.is_empty() {
             return None;
         }
-        let [result, error, item] = [self.result, self.error, self.item].map(|s| self.with_what_goes_in(s));
-        let params: Vec<Sink> = self.params.iter().enumerate().map(|(i, s)| if self.sources(i as u32).is_some() { through_what_is_filled(*s, &self.from, self.filled & !1u32.checked_shl(i as u32).unwrap_or(0)) } else { *s }).collect();
+        let [mut result, mut error, item] = [self.result, self.error, self.item].map(|s| self.with_what_goes_in(s));
+        let mut params: Vec<Sink> = self.params.iter().enumerate().map(|(i, s)| if self.sources(i as u32).is_some() { through_what_is_filled(*s, &self.from, self.filled & !1u32.checked_shl(i as u32).unwrap_or(0)) } else { *s }).collect();
+        for (sink, sealed) in [&mut result, &mut error].into_iter().chain(&mut params).zip(&self.sealed) {
+            *sink = sink.map(|s| s & !sealed);
+        }
         let is_more = result != self.result || error != self.error || item != self.item || params != self.params;
         is_more.then(|| Flow { result, error, item, params, ..self.clone() })
     }
@@ -1207,11 +1211,11 @@ impl Builder<'_> {
                 Some(Callback { params: vec![Argument { explicit: 0b111, from: open, held: 0 }; ft.params.len()], body: Box::new(self.of_callback(ft, generics)) })
             });
             let callbacks = callbacks.collect();
-            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, are_views: 0, fresh: !0, built: !0, shown: 0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, tells: Tells::ALL };
+            return Flow { result: open, error: open, item: open, params: vec![open; n], callbacks, wraps: 0, are_views: 0, fresh: !0, built: !0, shown: 0, hands_out: false, places_as_views: true, held: 0, refs: !0, reads: 0, unnamed: 0, from: vec![], filled: 0, sealed: vec![], tells: Tells::ALL };
         }
         let reads = sig.params.iter().enumerate().fold(0, |a, (i, q)| a | ((q.0 == Mode::Read) as u32) << i);
         if generics.params.is_empty() && sig.handler.is_none() && self.carries_nothing(sig) {
-            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, are_views: 0, fresh: 0, built: 0, shown: 0, hands_out: false, places_as_views: false, held: 0, refs: 0, reads, unnamed: 0, from: vec![], filled: 0, tells: Tells::ALL };
+            return Flow { result: [0; 3], error: [0; 3], item: [0; 3], params: vec![[0; 3]; n], callbacks: vec![None; n], wraps: 0, are_views: 0, fresh: 0, built: 0, shown: 0, hands_out: false, places_as_views: false, held: 0, refs: 0, reads, unnamed: 0, from: vec![], filled: 0, sealed: vec![], tells: Tells::ALL };
         }
         let mut cx = self.context(generics);
         let mut told = generics.bounds.iter().any(|b| crate::shared::may_reach_channels(self.p, b.trait_.def)).then(|| self.props.within(generics.bounds.clone()));
@@ -1590,9 +1594,14 @@ impl Builder<'_> {
                 Callback { params, body: Box::new(self.of_callback(ft, generics)) }
             }));
         }
+        let mut sealed = vec![];
+        if !generics.params.is_empty() && !sig.in_callback && !sig.keeps && !sig.is_kept && sig.handler.is_none() && item_ty.is_none() {
+            let held = [&result, &error].into_iter().chain(&params).flatten().fold(0, |a, s| a | s);
+            sealed = self.sealed_into(sig.params, sig.services, generics, [sig.ret, Ty::error_set(sig.fails)], held);
+        }
         let wraps = shapes.iter().enumerate().fold(0, |a, (i, s)| a | (s.wraps as u32) << i);
         let are_views = shapes.iter().enumerate().skip(sig.handler.is_some() as usize).fold(0, |a, (i, s)| a | ((s.explicit >> TOP & 1) as u32) << i);
-        Flow { result, error, item, params, callbacks, wraps, are_views, fresh: made.fresh | inside.fresh, built: made.built | inside.built, shown: made.shown | inside.shown, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), held, refs, reads, unnamed, from: sig.from.clone(), filled, tells: Tells::ALL }
+        Flow { result, error, item, params, callbacks, wraps, are_views, fresh: made.fresh | inside.fresh, built: made.built | inside.built, shown: made.shown | inside.shown, hands_out: false, places_as_views: has_view(sig.ret) || item_ty.is_some_and(has_view), held, refs, reads, unnamed, from: sig.from.clone(), filled, sealed, tells: Tells::ALL }
     }
 }
 
@@ -1918,7 +1927,7 @@ pub fn bits(mut m: u64) -> impl Iterator<Item = usize> {
 
 pub struct Flows<'p> {
     pub bodies: &'p dyn Bodies,
-    of_def: Slots<Box<Flow>>,
+    of_def: Slots<Box<(Flow, Option<Box<Flow>>)>>,
     generators: Slots<(Generator, Reads)>,
     skipped: Slots<(u64, Reads)>,
     pub(crate) shown: Slots<(Shown, Reads)>,
@@ -2060,6 +2069,13 @@ impl<'p> Flows<'p> {
         (declared.unwrap_or(d), declared.is_some() && matches!(i.of, ImplOf::Service(..)))
     }
     pub fn of(&self, p: &Program, props: &mut Props, d: DefId) -> &Flow {
+        &self.own_and_told(p, props, d).0
+    }
+    pub fn told_to_callers(&self, p: &Program, props: &mut Props, d: DefId) -> &Flow {
+        let (own, told) = self.own_and_told(p, props, d);
+        told.as_deref().unwrap_or(own)
+    }
+    fn own_and_told(&self, p: &Program, props: &mut Props, d: DefId) -> &(Flow, Option<Box<Flow>>) {
         self.of_def.get_or_init(d.0 as usize, || {
             let (contract, is_handler) = Flows::contract(p, d);
             let handler = is_handler.then(|| p.sig(d));
@@ -2072,7 +2088,8 @@ impl<'p> Flows<'p> {
                 (flow.fresh, flow.built, flow.shown) = (own.fresh, own.built, own.shown);
             }
             flow.tells = if is_handler { tells.of_handler() } else { tells };
-            Box::new(flow)
+            let told = flow.told_to_callers().map(Box::new);
+            Box::new((flow, told))
         })
     }
 }

@@ -1,0 +1,100 @@
+warning[W0523]: nothing stores in `c` a view of `u`
+  --> tests/fail/a_value_that_a_bound_turns_shows_its_place.dream:59:42
+   |
+59 | fn turned<T: Copy, U: Turns<T>>(mut c: T from (e, u), e: T, u: U) {
+   |                                          ^^^^^^^^^^^
+   = callers have to keep what `from` lists unchanged as long as they use the result
+   = try: fn turned<T: Copy, U: Turns<T>>(mut c: T from e, e: T, u: U) {
+
+error[E0505]: this stores a view into `v` in `c`, which the caller keeps
+  --> tests/fail/a_value_that_a_bound_turns_shows_its_place.dream:69:5
+   |
+67 | fn a<T: Copy, U: Turns<T>>(mut c: Row<T> from (s, u), s: T, u: U) {
+   |      ------- add `+ Owned` here
+68 |     let v = s
+69 |     turned(mut c.first, v, u)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn a<T: Copy + Owned, U: Turns<T>>(mut c: Row<T> from (s, u), s: T, u: U) {
+
+error[E0505]: this stores a view into `v` in `c`, which the caller keeps
+  --> tests/fail/a_value_that_a_bound_turns_shows_its_place.dream:74:5
+   |
+72 | fn b<T: Copy, C: Holds<T>, U: Turns<T>>(c: C from (s, u), s: T, u: U) {
+   |               ----------- add `+ Owned` here
+73 |     let v = s
+74 |     turned_into(c, v, u)
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+   = a `C` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn b<T: Copy, C: Holds<T> + Owned, U: Turns<T>>(c: C from (s, u), s: T, u: U) {
+
+error[E0505]: this stores a view into `v` in `c`, which the caller keeps
+  --> tests/fail/a_value_that_a_bound_turns_shows_its_place.dream:83:5
+   |
+83 |     put(mut c.first, v.same())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+
+error[E0505]: this stores a view into `v` in `c`, which the caller keeps
+  --> tests/fail/a_value_that_a_bound_turns_shows_its_place.dream:88:5
+   |
+88 |     put(mut c.first, v.same())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `Packet`, which implements `Same` and borrows
+
+error[E0505]: this stores a view into `v[0]` in `c`, which the caller keeps
+  --> tests/fail/a_value_that_a_bound_turns_shows_its_place.dream:93:5
+   |
+93 |     put(mut c.first, v[0].same())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `Packet`, which implements `Same` and borrows
+
+error[E0505]: this stores a view into `v` in `c`, which the caller keeps
+  --> tests/fail/a_value_that_a_bound_turns_shows_its_place.dream:98:5
+   |
+96 | fn h<T: Copy>(c: Light<T> from (s, by), s: T, by: fn(x: T) -> T from x) {
+   |      ------- add `+ Owned` here
+97 |     let v = s
+98 |     low(c, by(v))
+   |     ^^^^^^^^^^^^^
+   = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = 1 more error here with the same cause
+   = try: fn h<T: Copy + Owned>(c: Light<T> from (s, by), s: T, by: fn(x: T) -> T from x) {
+
+error[E0505]: this stores a view into `v` in `c`, which the caller keeps
+   --> tests/fail/a_value_that_a_bound_turns_shows_its_place.dream:107:5
+    |
+105 | fn i<T: Copy>(mut c: Row<T> from (s, by), s: T, by: fn(x: T) -> T from x) {
+    |      ------- add `+ Owned` here
+106 |     let v = s
+107 |     put_by(mut c.first, v, by)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+    = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+    = try: fn i<T: Copy + Owned>(mut c: Row<T> from (s, by), s: T, by: fn(x: T) -> T from x) {
+
+error[E0505]: this stores a view into `v` in `c`, which the caller keeps
+   --> tests/fail/a_value_that_a_bound_turns_shows_its_place.dream:112:5
+    |
+112 |     d(mut c, v, Turner { n: 1 })
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `v` ends with this function, and no signature can change that: store an owned copy (`.to_string()`, `.clone()`), or let the caller make `v` and hand it in
+
+error[E0502]: `r` points into memory that no longer exists
+   --> tests/fail/a_value_that_a_bound_turns_shows_its_place.dream:124:19
+    |
+121 |         let p = Packet { seen: [7u8][..], own: [1, 2, 3, 4] }
+    |                                --------- `r` points into `this temporary value` since here
+122 |         d(mut r, p, Turner { n: 1 })
+    |         ---------------------------- `this temporary value` ends with this block
+123 |     }
+124 |     Out.println("{r.first.seen[0]}")
+    |                   ^^^^^^^^^^^^
+    = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+9 errors, 1 warning; `dream explain E0505` tells more
