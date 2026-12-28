@@ -4,7 +4,7 @@ mod states;
 use dream_base::json::Json;
 use dream_base::par::par_for;
 use dream_interp::rng::Rng;
-use states::wait_for_new_states;
+use states::{wait_for_new_states, wait_until_nobody_writes};
 use std::collections::HashSet;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -2986,6 +2986,7 @@ fn a_damaged_state_is_not_used() {
         save(&dir, &vec![("main.dream".into(), LIVELY.to_owned())]);
         build(&dir, MODES[0], "--cache=store", "program");
         wait_for_new_states(&dir);
+        wait_until_nobody_writes(&dir.join("store"));
         let states: Vec<PathBuf> = std::fs::read_dir(dir.join("store")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("state-")).collect();
         assert!(!states.is_empty());
         for state in states {
@@ -3054,6 +3055,7 @@ fn a_state_that_is_read_piece_by_piece_gives_the_same_program() {
         save(source.clone());
         build(&dir, MODES[0], "--cache=store", "program");
         wait_for_new_states(&dir);
+        wait_until_nobody_writes(&dir.join("store"));
         let states: Vec<PathBuf> = std::fs::read_dir(dir.join("store")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("state-")).collect();
         assert_eq!(states.len(), 1, "{states:?}");
         load_nothing_ahead(&states[0]);
