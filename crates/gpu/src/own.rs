@@ -28,7 +28,7 @@ pub fn is_own(m: &Module, op: &Inst) -> Option<FuncId> {
     }
 }
 
-const READS: [&str; 6] = ["gpu.sample", "gpu.fetch", "gpu.size", "gpu.compare", "gpu.depth", "gpu.gather"];
+const READS: [&str; 5] = ["gpu.sample", "gpu.fetch", "gpu.compare", "gpu.depth", "gpu.gather"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Bound {

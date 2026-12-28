@@ -1972,6 +1972,7 @@ impl Drawn for Texture {
 
 impl Shown for Texture {
     fn picture_on_card(self) -> Place { Place.on_card(self.block, 0) }
+    fn size_on_card(self) -> [u32; 2] { [self.width as u32, self.height as u32] }
 }
 
 fn in_reach(at: usize, places: usize) {

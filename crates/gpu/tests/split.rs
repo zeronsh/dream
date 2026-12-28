@@ -1,4 +1,4 @@
-use dream_gpu::{Ready, TROUBLE};
+use dream_gpu::{Ready, TROUBLE, Within};
 use dream_ir::{FuncId, Inst, parse};
 
 const ROOM: usize = 16;
@@ -46,7 +46,7 @@ b81:
         }
     }
     module.define(id, f);
-    Ready { module, troubles: vec![], own: Default::default(), counts: vec![], is_exact: false }
+    Ready { module, troubles: vec![], own: Default::default(), counts: vec![], within: vec![], is_exact: false }
 }
 
 fn stores(r: &Ready) -> usize {
@@ -87,5 +87,57 @@ fn a_question_that_only_fails_leaves_the_split_to_the_next() {
         let (few, other) = halves(&format!("  {ask}\nb1:\n{WORK}"));
         let (_, other) = other.unwrap();
         assert_eq!((stores(&few), few.stops(), stores(&other), other.stops()), (1, 1, 1, 2), "{ask}");
+    }
+}
+
+fn chooses(r: &Ready) -> usize {
+    let f = r.module.bodies[FuncId(0)].as_ref().unwrap();
+    f.blocks.iter().flat_map(|b| &b.insts).filter(|i| matches!(f.insts[**i].op, Inst::Select(..))).count()
+}
+
+#[test]
+fn whether_a_place_lies_in_a_picture_is_asked_once_for_all() {
+    let body = "  br v22, b2, b3
+b2:
+  v30 = cmp.ult v0, v13
+  v31 = select v30, v12, v14
+  store v31, v23 + 0 align 4
+  ret
+b3:
+  ret
+";
+    let asks = |within: Vec<Within>| {
+        let mut r = kernel(body);
+        r.within = within;
+        let early = r.done_early(1, 8, ROOM, true, true);
+        (r, early.and_then(|e| e.otherwise))
+    };
+    let (one, other) = asks(vec![Within { input: 0, at: 0 }]);
+    let (at, other) = other.unwrap();
+    assert_eq!((chooses(&one), stores(&one), at, chooses(&other), stores(&other)), (0, 1, 8, 1, 1));
+    for within in [vec![], vec![Within { input: 0, at: 4 }]] {
+        let (one, other) = asks(within);
+        assert_eq!((chooses(&one), other.is_none()), (1, true));
+    }
+}
+
+#[test]
+fn what_lies_beyond_the_limit_is_brought_below_it() {
+    let body = "  v40 = addr v1 + 40
+  v41 = load.i32 v40 + 0 align 4
+  v42 = load.i32 v40 + 4 align 4
+  v43 = add v41, v42
+  v44 = add v43, v17
+  store v44, v23 + 0 align 4
+  ret
+";
+    let reads = |limit: u32| {
+        let mut r = kernel(body);
+        let early = r.done_early_below(limit, 1, 8, 8, true, true).unwrap();
+        (r.reads_of(1, 48), dream_ir::print::function(Some(&r.module), "early", &early.f))
+    };
+    for limit in [48, 24, 16, 12, 8] {
+        let (read, early) = reads(limit);
+        assert_eq!(read <= limit, limit >= 12, "{limit}: {read}\n{early}");
     }
 }

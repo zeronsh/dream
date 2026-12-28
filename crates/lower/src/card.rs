@@ -3,7 +3,7 @@ use crate::layout::*;
 use crate::{Opts, Returning};
 use dream_base::written::base_name;
 use dream_base::{Diag, FxHashSet, Span, Symbol};
-use dream_gpu::{Access, Code, Count, Input, Interface, Output, Ready, Refusal, Stage, Target, Tongue, Vulkan};
+use dream_gpu::{Access, Code, Count, Input, Interface, Output, Ready, Refusal, Sizes, Stage, Target, Tongue, Vulkan, Within};
 use dream_ir::{Builder, Callee, CastOp, Cc, FuncAttrs, FuncId, Function, Inst, Module, Param, Sig, TrapCode, Type, Value};
 use dream_obj::{Arch, Os};
 use dream_thir::reads::{Read, Reads, What, note, replay, tracked};
@@ -27,7 +27,8 @@ pub struct Card {
     pub reads: Reads,
 }
 
-const DONE_EARLY: usize = 4;
+const DONE_EARLY: [usize; 3] = [8, 4, 4];
+const DONE_EARLY_ON_PAGES: usize = 4;
 
 const NEAR: &str = "near";
 const LEAST_NEAR: i64 = 4;
@@ -50,6 +51,10 @@ const MOST_TARGETS: u32 = 8;
 pub(crate) struct Leaf {
     pub ty: Type,
     pub at: u32,
+}
+
+fn is_shown(name: &str) -> bool {
+    ["picture", "shadow", "numbers"].iter().any(|k| name.starts_with(k))
 }
 
 const OR: &str = ", or ";
@@ -297,7 +302,7 @@ impl<'a> Cx<'a> {
                 "given" => {
                     let l = pointee(p.ty);
                     given = l.size;
-                    early_at = l.fields().last().map_or(0, |f| f.off);
+                    early_at = l.fields().iter().rev().nth(params.iter().filter(|p| is_shown(base_name(p.name))).count()).map_or(0, |f| f.off);
                     inputs.push(Input::Given);
                     sig.params.push(Param { deref: given as u32, ..pointer });
                 }
@@ -343,7 +348,7 @@ impl<'a> Cx<'a> {
                     }
                     to = Some(pointee(p.ty));
                 }
-                _ if ["picture", "shadow", "numbers"].iter().any(|k| name.starts_with(k)) => {
+                _ if is_shown(name) => {
                     let place = first_picture + pictures;
                     inputs.push(match &name[..1] {
                         "s" => Input::Shadow { place },
@@ -400,16 +405,30 @@ impl<'a> Cx<'a> {
         let least = dream_gpu::take_least(&mut joined).max(LEAST_NEAR) as u8;
         let shared = joined.bodies[shader].as_ref().unwrap().sig.params[inputs.len()..].iter();
         inputs.extend(shared.enumerate().map(|(k, p)| Input::Shared { place: k as u32, access: Access::Reads, size: p.deref }).collect::<Vec<_>>());
-        let mut ready = dream_gpu::ready(&joined, shader, &by)?;
+        let given_param = params.iter().position(|p| base_name(p.name) == "given").unwrap_or(0);
+        let sizes = Sizes { given: given_param, from: early_at as i32 + DONE_EARLY[k] as i32 * 4, to: given as i32 };
+        let mut ready = dream_gpu::ready_with(&joined, shader, &by, Some(sizes))?;
         if matches!(sort, Sort::Kernel) {
             ready.counts = self.counts_of(params);
+            if by != Target::Text(Tongue::Wgsl) {
+                let at = |i: &Input| match i {
+                    Input::Index | Input::Column => Some(0),
+                    Input::Row => Some(4),
+                    _ => None,
+                };
+                ready.within = inputs.iter().enumerate().filter_map(|(input, i)| Some(Within { input, at: at(i)? })).collect();
+            }
         }
         if matches!(sort, Sort::Fragment) {
             ready.leaves_early(0);
         }
-        let given_param = params.iter().position(|p| base_name(p.name) == "given").unwrap_or(0);
         let stands_in = matches!(by, Target::Vulkan(_) | Target::Text(Tongue::Metal)) && !self.opts.near && self.asked_near.load(std::sync::atomic::Ordering::Relaxed);
-        let early = ready.done_early(given_param, early_at, DONE_EARLY, self.opts.target.is_narrow(), !stands_in);
+        let narrow = self.opts.target.is_narrow();
+        let early = match by {
+            Target::Vulkan(_) => ready.done_early_below(MOST_PUSHED[k], given_param, early_at, DONE_EARLY[k], narrow, !stands_in),
+            Target::Text(Tongue::Wgsl) => ready.done_early(given_param, early_at, DONE_EARLY_ON_PAGES, narrow, !stands_in),
+            _ => ready.done_early(given_param, early_at, DONE_EARLY[k], narrow, !stands_in),
+        };
         let (early, other) = early.map_or((None, None), |e| (Some(e.f), e.otherwise));
         let name = if by_metal { "shader" } else { "main" };
         let touched = [Some(&ready), other.as_ref().map(|o| &o.1)].map(|r| r.map(Ready::uses));

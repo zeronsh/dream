@@ -26,6 +26,8 @@ mod halves;
 mod known;
 mod later;
 mod leaves;
+mod given;
+mod inside;
 mod legal;
 mod meet;
 mod module;
@@ -35,7 +37,6 @@ mod needs;
 mod near;
 mod numbers;
 mod odd;
-mod once;
 mod own;
 mod past;
 mod places;
@@ -63,6 +64,7 @@ mod words;
 pub use near::take_least;
 pub use early::{Early, done_early};
 pub use few::choose_among_few;
+pub use inside::Within;
 pub use fused::{add_products_to_what_is_there, leave_out_nothing};
 pub use legal::{Refusal, TROUBLE, Trouble};
 pub use shader::{Access, Input, Interface, Output, Stage};
@@ -141,7 +143,6 @@ const WRITTEN_OUT: Pass = Pass { name: "write-out-for-cards", run: |b| Change::c
 const KNOWN: &str = "gpu.known";
 const ASKS_FOR_TEXELS: &str = "gpu.asks_for_texels";
 const PACKED: &str = "gpu.near_packed";
-const SIZE: &str = "gpu.size";
 const DEEPEST: usize = 120;
 const DEEPEST_IN_BROWSERS: usize = 60;
 
@@ -163,11 +164,13 @@ pub struct Made {
     pub troubles: Vec<Trouble>,
 }
 
+#[derive(Clone)]
 pub struct Ready {
     pub module: Module,
     pub troubles: Vec<Trouble>,
     pub own: Arc<Vec<(u32, Ready)>>,
     pub counts: Vec<Count>,
+    pub within: Vec<Within>,
     pub is_exact: bool,
 }
 
@@ -222,6 +225,10 @@ pub fn joined(m: &Module, id: FuncId, inputs: &[Input], told: Told, to: &Target,
         meet::give_rooms(&mut out, id)?;
     } else {
         tell_runs_apart(&mut out, id, inputs)?;
+    }
+    if let Some(given) = inputs.iter().position(|i| *i == Input::Given).filter(|_| *to != Target::Text(Tongue::Wgsl)) {
+        optimize_with(&mut out, &Opts::default(), BEFORE);
+        given::read_first(out.bodies[id].as_mut().unwrap(), given);
     }
     simplified(&mut out);
     if !kept.is_empty() {
@@ -308,8 +315,6 @@ pub fn simplified(m: &mut Module) {
         }
     }
     optimize_with(m, &Opts::default(), BEFORE);
-    let sizes: Vec<bool> = m.decls.iter().map(|d| d.name == SIZE).collect();
-    m.bodies.iter_mut().flatten().for_each(|f| once::ask_for_a_size_once(f, &sizes));
     without_unused(m);
     let limits: Vec<ahead::Limits> = m.bodies.iter().flatten().map(ahead::limits).collect();
     let known: Vec<bool> = m.decls.iter().map(|d| d.name == KNOWN).collect();
@@ -349,7 +354,18 @@ pub fn simplified(m: &mut Module) {
     optimize_with(m, &Opts::default(), &[simplify::SIMPLIFY, control::CLEAN_CFG]);
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Sizes {
+    pub given: usize,
+    pub from: i32,
+    pub to: i32,
+}
+
 pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
+    ready_with(m, id, to, None)
+}
+
+pub fn ready_with(m: &Module, id: FuncId, to: &Target, sizes: Option<Sizes>) -> Result<Ready, Refusal> {
     let for_metal = *to == Target::Text(Tongue::Metal);
     let mut troubles = vec![];
     let mut changed;
@@ -373,9 +389,11 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
     own.sort_by_key(|x: &(u32, Ready)| x.0);
     let mut is_exact = true;
     let mut module = legal::legal(m, id, for_metal, &mut troubles, &mut is_exact)?;
-    let sizes: Vec<bool> = module.decls.iter().map(|d| d.name == SIZE).collect();
     let f = module.bodies[FuncId(0)].as_mut().unwrap();
-    steps::steps_of_nothing(f, |f, i| matches!(f.insts[i].op, Inst::Call(Callee::Func(g), ..) if sizes[g.0 as usize]));
+    steps::steps_of_nothing(f, |f, i| {
+        let (Some(s), Inst::Load(Type::I32, p, at, _)) = (sizes, f.insts[i].op) else { return false };
+        early::place(f, p, s.given).is_some_and(|k| (s.from..s.to).contains(&(k + at)))
+    });
     few::choose_among_few(f);
     capped::cap_before_it_is_whole(f);
     checks::twins(f);
@@ -464,7 +482,7 @@ pub fn ready(m: &Module, id: FuncId, to: &Target) -> Result<Ready, Refusal> {
     }
     tree::settle_edges(f);
     f.compact();
-    Ok(Ready { module, troubles, own: Arc::new(own), counts: vec![], is_exact })
+    Ok(Ready { module, troubles, own: Arc::new(own), counts: vec![], within: vec![], is_exact })
 }
 
 impl Ready {
@@ -477,7 +495,7 @@ impl Ready {
         meet::settle(&mut module, &mut f, inputs)?;
         meet::share_rooms(&module, &mut f, inputs)?;
         module.bodies[FuncId(0)] = Some(f);
-        Ok(Some(Ready { module, troubles: self.troubles.clone(), own: self.own.clone(), counts: self.counts.clone(), is_exact: self.is_exact }))
+        Ok(Some(Ready { module, troubles: self.troubles.clone(), own: self.own.clone(), counts: self.counts.clone(), within: vec![], is_exact: self.is_exact }))
     }
     pub fn leaves_early(&mut self, kept: usize) {
         let f = self.module.bodies[FuncId(0)].as_mut().unwrap();

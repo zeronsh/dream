@@ -2560,6 +2560,7 @@ impl<T> Kept<T> for Buffer<T> {
 
 impl Shown for Texture {
     fn picture_on_card(self) -> Place { shown_by(self) }
+    fn size_on_card(self) -> [u32; 2] { [self.width as u32, self.height as u32] }
 }
 
 fn shown_by(texture: Texture) -> Place {

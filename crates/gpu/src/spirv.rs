@@ -57,7 +57,6 @@ pub(crate) mod op {
     pub const IMAGE_FETCH: u16 = 95;
     pub const IMAGE_GATHER: u16 = 96;
     pub const IMAGE_WRITE: u16 = 99;
-    pub const IMAGE_QUERY_SIZE_LOD: u16 = 103;
     pub const CONVERT_F_TO_U: u16 = 109;
     pub const CONVERT_F_TO_S: u16 = 110;
     pub const CONVERT_S_TO_F: u16 = 111;
@@ -287,7 +286,6 @@ struct Writer<'a> {
     block: Id,
     run: Block,
     whole_already: Vec<Value>,
-    queries: bool,
     stay_loops: Vec<Block>,
     near: Option<[Id; 4]>,
     near_kinds: Vec<u32>,
@@ -338,7 +336,6 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
         block: 0,
         run: Function::ENTRY,
         whole_already: vec![],
-        queries: false,
         stay_loops: heads_that_may_begin_at_the_last_numbers(s.f),
         near: None,
         near_kinds: vec![],
@@ -364,9 +361,6 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
     }
     let mut all = vec![0x0723_0203, 0x0001_0300, 0, w.next, 0];
     put(&mut all, op::CAPABILITY, &[1]);
-    if w.queries {
-        put(&mut all, op::CAPABILITY, &[50]);
-    }
     if w.writes_pictures {
         put(&mut all, op::CAPABILITY, &[WRITES_ANY_FORMAT]);
     }
@@ -1677,7 +1671,6 @@ impl Writer<'_> {
         let kind = s.kind_of_picture(args[0]);
         let (real, one) = (self.ty(Type::F32), self.ty(kind));
         let four = self.vector(kind, 4);
-        let word = self.ty(Type::I32);
         let (picture, image) = self.picture(args[0], &node.op)?;
         let (all, one) = match &name[..] {
             "sample" => {
@@ -1712,12 +1705,6 @@ impl Writer<'_> {
                 let at = self.make(op::COMPOSITE_CONSTRUCT, two, &[x, y]);
                 let zero = self.word(0);
                 (self.make(op::IMAGE_FETCH, four, &[picture, at, 2, zero]), one)
-            }
-            "size" => {
-                self.queries = true;
-                let two = self.vector(Type::I32, 2);
-                let zero = self.word(0);
-                (self.make(op::IMAGE_QUERY_SIZE_LOD, two, &[picture, zero]), word)
             }
             _ => return Err(no_such(&node.op)),
         };

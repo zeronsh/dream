@@ -1871,8 +1871,6 @@ impl Writer<'_> {
             (Some("gather"), Wgsl) => format!("textureGather({}, {}, near, vec2<f32>({}, {}))", s.f.as_iconst(args[3]).unwrap(), a[0], a[1], a[2]),
             (Some("gather"), Metal) if self.is_depth(args[0]) => format!("{}.gather({METAL_NEAR}, float2({}, {}))", a[0], a[1], a[2]),
             (Some("gather"), Metal) => format!("{}.gather({METAL_NEAR}, float2({}, {}), int2(0), component::{})", a[0], a[1], a[2], letters(s.f.as_iconst(args[3]).unwrap() as usize)),
-            (Some("size"), Wgsl) => format!("textureDimensions({})", a[0]),
-            (Some("size"), Metal) => format!("uint2({0}.get_width(), {0}.get_height())", a[0]),
             (Some("sample"), _) if s.f.as_iconst(args[3]).is_none() => return Err(Refusal { message: "chooses while it runs how a picture is read".into(), span: s.f.spans[i] }),
             (Some("sample"), Wgsl) => format!("textureSampleLevel({}, {}, vec2<f32>({}, {}), 0.0)", a[0], self.sampler(args[3]), a[1], a[2]),
             (Some("sample"), Metal) => format!("{}.sample({}, float2({}, {}), level(0.0f))", a[0], self.sampler(args[3]), a[1], a[2]),

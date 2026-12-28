@@ -1,0 +1,133 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{Picture, Spot}
+use gpu.vulkan.{Gpu, Texture}
+
+const WIDE: usize = 37
+const HIGH: usize = 21
+
+const ROWS: [[f32; 4]; 4] = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0]
+]
+
+@shader.kernel(8, 8)
+fn filled(at: Spot, by: u32) -> [f32; 4] {
+    [at.x as f32 + 1.0, at.y as f32 + 1.0, (at.x ^ at.y) as f32 + by as f32, 200.0] / 255.0
+}
+
+@shader.kernel(4, 4)
+fn copied(at: Spot, from: Picture) -> [f32; 4] { from.texel(at.x, at.y) }
+
+@shader.kernel(4, 4)
+fn both(at: Spot, first: Picture, second: Picture) -> [f32; 4] {
+    let (a, b) = (first.texel(at.x, at.y), second.texel(at.x, at.y))
+    [a.r, b.g, a.b, b.a]
+}
+
+@shader.kernel(4, 4)
+fn asked(at: Spot, from: Picture) -> [f32; 4] {
+    let size = from.size()
+    if at.x < size[0] && at.y < size[1] { from.texel(at.x, at.y) } else { [1.0; 4] }
+}
+
+@shader.kernel(4, 4)
+fn held(at: Spot, from: Picture) -> [f32; 4] {
+    let size = from.size()
+    from.texel(min(at.x, size[0] - 1), min(at.y, size[1] - 1))
+}
+
+@shader.kernel(4, 4)
+fn beside(at: Spot, from: Picture) -> [f32; 4] {
+    [
+        ..(from.texel(at.x + 1, at.y).rg + from.texel(at.x, at.y).rg),
+        from.texel(at.x, at.y + 1).b,
+        1.0
+    ]
+}
+
+@shader.kernel(4, 4)
+fn laden(
+    at: Spot,
+    first: Picture,
+    second: Picture,
+    rows: [[f32; 4]; 4],
+    more: [[f32; 4]; 2]
+) -> [f32; 4] {
+    let (one, two) = (first.size(), second.size())
+    let a = first.texel(min(at.x, one[0] - 1), min(at.y, one[1] - 1))
+    let b = second.texel(min(at.x, two[0] - 1), min(at.y, two[1] - 1))
+    rows[0] * a.r + rows[1] * a.g + rows[2] * b.b + rows[3] * b.a + more[0] * more[1]
+}
+
+fn of(size: [usize; 2], by: usize, x: usize, y: usize) -> [usize; 4] {
+    if x < size[0] && y < size[1] { [x + 1, y + 1, (x ^ y) + by, 200] } else { [0; 4] }
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped: this machine has no GPU") }
+    defer gpu.close()
+    let (one, two) = ([WIDE, HIGH], [WIDE + 3, HIGH - 2])
+    var first = gpu.texture(one[0], one[1], Color, painted: true)
+    defer first.close()
+    gpu.run(filled.with(mut first, 0))
+    var second = gpu.texture(two[0], two[1], Color, painted: true)
+    defer second.close()
+    gpu.run(filled.with(mut second, 7))
+    let sizes = [
+        one,
+        two,
+        [WIDE - 1, HIGH - 3],
+        [WIDE + 2, HIGH],
+        [WIDE, HIGH + 1],
+        [WIDE + 4, HIGH + 3],
+        [WIDE - 2, HIGH + 2]
+    ]
+    for size in sizes {
+        let (wide, high) = (size[0], size[1])
+        var into = gpu.texture(wide, high, Color, painted: true)
+        defer into.close()
+        var wrong = [0; 6]
+        for kind in 0..6usize {
+            match kind {
+                0 => gpu.run(copied.with(mut into, first))
+                1 => gpu.run(both.with(mut into, first, second))
+                2 => gpu.run(asked.with(mut into, first))
+                3 => gpu.run(held.with(mut into, first))
+                4 => gpu.run(beside.with(mut into, first))
+                _ => gpu.run(laden.with(mut into, first, second, ROWS, [[0.5; 4], [0.0; 4]]))
+            }
+            let got = gpu.read_texture(into)
+            for y in 0..high {
+                for x in 0..wide {
+                    let (a, b) = (of(one, 0, x, y), of(two, 7, x, y))
+                    let right = match kind {
+                        0 => a
+                        1 => [a[0], b[1], a[2], b[3]]
+                        2 => if x < one[0] && y < one[1] { a } else { [255; 4] }
+                        3 => of(one, 0, min(x, one[0] - 1), min(y, one[1] - 1))
+                        4 => {
+                            let next = of(one, 0, x + 1, y)
+                            [a[0] + next[0], a[1] + next[1], of(one, 0, x, y + 1)[2], 255]
+                        }
+                        _ => {
+                            let own = of(one, 0, min(x, one[0] - 1), min(y, one[1] - 1))
+                            let other = of(two, 7, min(x, two[0] - 1), min(y, two[1] - 1))
+                            [own[0], own[1], other[2], other[3]]
+                        }
+                    }
+                    for k in 0..4 {
+                        if got[(y * wide + x) * 4 + k] as usize != right[[2, 1, 0, 3][k]] {
+                            wrong[kind] += 1
+                        }
+                    }
+                }
+            }
+        }
+        Out.println("{wide} x {high}: {wrong:?} wrong")
+    }
+}

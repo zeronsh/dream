@@ -51,7 +51,6 @@ mod op {
     pub const TEXTURE_STORE: u32 = 67;
     pub const BUFFER_LOAD: u32 = 68;
     pub const BUFFER_STORE: u32 = 69;
-    pub const DIMENSIONS: u32 = 72;
     pub const GATHER: u32 = 73;
     pub const ATOMIC: u32 = 78;
     pub const COMPARE_EXCHANGE: u32 = 79;
@@ -1324,10 +1323,6 @@ impl Writer<'_> {
                 let (x, y, part) = (self.value(args[1])?, self.value(args[2])?, self.m.word(part as u32));
                 let name = if kind == Type::F32 { "dx.op.textureGather.f32" } else { "dx.op.textureGather.i32" };
                 (self.ask(name, Does::Reads, of, op::GATHER, &[picture, sampler, x, y, blank, blank, zero, zero, part]), own)
-            }
-            "size" => {
-                let kind = self.m.record("dx.types.Dimensions", vec![word; 4]);
-                (self.ask("dx.op.getDimensions", Does::Reads, kind, op::DIMENSIONS, &[picture, zero]), word)
             }
             _ => return Err(no_such(&node.op)),
         };

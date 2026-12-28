@@ -34,7 +34,7 @@ fn asks_for_texels() -> bool { card_call<(), bool>("gpu.asks_for_texels", ()) }
 @inline
 fn near_texel(size: [u32; 2], x: u32, y: u32) -> ([u32; 2], bool) {
     let last = [min(x, size[0] -% 1), min(y, size[1] -% 1)]
-    (if asks_for_texels() { last } else { [x, y] }, last[0] == x && last[1] == y)
+    (if asks_for_texels() { last } else { [x, y] }, x < size[0] && y < size[1])
 }
 
 @inline
@@ -44,7 +44,7 @@ fn past_the_edge<T: Copy + Default>(color: [T; 4]) -> [T; 4] {
 }
 
 @sealed
-pub struct Picture { texels: [u8] }
+pub struct Picture { texels: [u8], width: u32, height: u32 }
 
 impl Picture {
     @inline
@@ -79,13 +79,11 @@ impl Picture {
     }
 
     @inline
-    pub fn size(self) -> [u32; 2] {
-        card_call<(ptr<u8>,), [u32; 2]>("gpu.size", (self.place(),))
-    }
+    pub fn size(self) -> [u32; 2] { [self.width, self.height] }
 }
 
 @sealed
-pub struct Numbers { texels: [u8] }
+pub struct Numbers { texels: [u8], width: u32, height: u32 }
 
 impl Numbers {
     @inline
@@ -113,13 +111,11 @@ impl Numbers {
     }
 
     @inline
-    pub fn size(self) -> [u32; 2] {
-        card_call<(ptr<u8>,), [u32; 2]>("gpu.size", (self.place(),))
-    }
+    pub fn size(self) -> [u32; 2] { [self.width, self.height] }
 }
 
 @sealed
-pub struct Shadow { texels: [u8] }
+pub struct Shadow { texels: [u8], width: u32, height: u32 }
 
 impl Shadow {
     @inline
@@ -143,9 +139,7 @@ impl Shadow {
     }
 
     @inline
-    pub fn size(self) -> [u32; 2] {
-        card_call<(ptr<u8>,), [u32; 2]>("gpu.size", (self.place(),))
-    }
+    pub fn size(self) -> [u32; 2] { [self.width, self.height] }
 }
 
 @ordered
@@ -295,14 +289,14 @@ pub fn draws_at(room: Room<u32>, firsts: Firsts) -> Draws {
 
 @internal
 @inline
-pub fn shadow_at(room: Room<u8>) -> Shadow from room {
-    Shadow { texels: slice_from_raw(room.first, 0) }
+pub fn shadow_at(room: Room<u8>, size: [u32; 2]) -> Shadow from room {
+    Shadow { texels: slice_from_raw(room.first, 0), width: size[0], height: size[1] }
 }
 
 @internal
 @inline
-pub fn numbers_at(room: Room<u8>) -> Numbers from room {
-    Numbers { texels: slice_from_raw(room.first, 0) }
+pub fn numbers_at(room: Room<u8>, size: [u32; 2]) -> Numbers from room {
+    Numbers { texels: slice_from_raw(room.first, 0), width: size[0], height: size[1] }
 }
 
 @internal
@@ -375,8 +369,8 @@ pub fn put<T>(room: Room<T>, move value: T) { part(room.first, 0, 1).store(move 
 
 @internal
 @inline
-pub fn picture_at(room: Room<u8>) -> Picture from room {
-    Picture { texels: slice_from_raw(room.first, 0) }
+pub fn picture_at(room: Room<u8>, size: [u32; 2]) -> Picture from room {
+    Picture { texels: slice_from_raw(room.first, 0), width: size[0], height: size[1] }
 }
 
 @internal
@@ -2014,6 +2008,9 @@ pub trait Kept<T>: Held<T> {
 pub trait Shown {
     @raw
     fn picture_on_card(self) -> Place
+
+    @raw
+    fn size_on_card(self) -> [u32; 2]
 }
 
 pub trait Drawn {
@@ -2062,6 +2059,9 @@ pub fn firsts_in<H: Started>(draws: H) -> Firsts { draws.firsts_on_card() }
 
 @internal
 pub fn picture_in<H: Shown>(shown: H) -> Place from shown { shown.picture_on_card() }
+
+@internal
+pub fn size_in<H: Shown>(shown: H) -> [u32; 2] { shown.size_on_card() }
 
 impl<T: Wordwise> Held<T> for [T] {
     fn read_on_card(self) -> Place { Place { holder: Program, items: self.as_bytes() } }
@@ -2170,6 +2170,8 @@ struct Part {
     passed: Code
     field: Code
     value: Code
+    size: Code
+    sized: Code
     generic: Code
     param: Code
     again: Code
@@ -2208,15 +2210,18 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             _ => "picture"
         }
         let room = Code.ident("{kind}{number}")
+        let size = Code.ident("s{number}")
         return Part {
             room: quote { $room: OwnRoom<u8>, },
             passed: match ty.name {
-                "Shadow" => quote { shadow_at($room) }
-                "Numbers" => quote { numbers_at($room) }
-                _ => quote { picture_at($room) }
+                "Shadow" => quote { shadow_at($room, g.$size) }
+                "Numbers" => quote { numbers_at($room, g.$size) }
+                _ => quote { picture_at($room, g.$size) }
             },
             field: nothing,
             value: nothing,
+            size: quote { $size: [u32; 2], },
+            sized: quote { $size: size_in<$holds>($name), },
             generic: quote { $holds: Shown },
             param: quote { $name: $holds, },
             again: name,
@@ -2244,6 +2249,8 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             passed: quote { shared($room, g.$len) },
             field: quote { $len: u32, },
             value: quote { $len: length(count_in<$of, $holds>($name)), },
+            size: nothing,
+            sized: nothing,
             generic: quote { $holds: Kept<$of> },
             param: quote { mut $name: $holds, },
             again: quote { mut $name },
@@ -2267,6 +2274,8 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             passed: quote { draws_at($room, g.$len) },
             field: quote { $len: Firsts, },
             value: quote { $len: firsts_in<$holds>($name), },
+            size: nothing,
+            sized: nothing,
             generic: quote { $holds: Started },
             param: quote { mut $name: $holds, },
             again: quote { mut $name },
@@ -2293,6 +2302,8 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             passed: quote { scattered($room, g.$len) },
             field: quote { $len: u32, },
             value: quote { $len: length(count_in<$of, $holds>($name)), },
+            size: nothing,
+            sized: nothing,
             generic: quote { $holds: Kept<$of> },
             param: quote { mut $name: $holds, },
             again: quote { mut $name },
@@ -2310,6 +2321,8 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
                 passed: quote { mut my_share($room, index, g.$len) },
                 field: quote { $len: u32, },
                 value: quote { $len: share_of(count_in<$of, $holds>($name), count), },
+                size: nothing,
+                sized: nothing,
                 generic: quote { $holds: Kept<$of> },
                 param: quote { mut $name: $holds, },
                 again: quote { mut $name },
@@ -2324,6 +2337,8 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             passed: quote { all_of($room, g.$len) },
             field: quote { $len: u32, },
             value: quote { $len: length(count_in<$of, $holds>($name)), },
+            size: nothing,
+            sized: nothing,
             generic: quote { $holds: Held<$of> },
             param: quote { $name: $holds, },
             again: name,
@@ -2339,6 +2354,8 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             passed: quote { mut mine($room, index) },
             field: nothing,
             value: nothing,
+            size: nothing,
+            sized: nothing,
             generic: quote { $holds: Kept<$ty> },
             param: quote { mut $name: $holds, },
             again: quote { mut $name },
@@ -2353,6 +2370,8 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
         passed: quote { g.$len },
         field: quote { $len: $ty, },
         value: quote { $len: only_plain($name), },
+        size: nothing,
+        sized: nothing,
         generic: nothing,
         param: quote { $name: $ty, },
         again: name,
@@ -2536,7 +2555,7 @@ pub macro kernel(args: Tokens, item: Item) -> Item
     }
     let beside = quote {
         @ordered
-        pub struct $given { count: u32, $(joined(parts, |p| p.field)) early: [u32; 4] = [0; 4] }
+        pub struct $given { count: u32, $(joined(parts, |p| p.field)) early: [u32; 8] = [0; 8], $(joined(parts, |p| p.size)) }
         fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) $first) {
             let g = whole(given)
             $unused
@@ -2562,7 +2581,7 @@ pub macro kernel(args: Tokens, item: Item) -> Item
             $whole
             pub fn times$(generics(parts))(count: usize, $(joined(parts, |p| p.param))) -> OwnRun<$given> $(borrowed(parts)) {
                 $for p in parts { $if !p.has.is_empty() { enough($(p.has), count) } }
-                var given = $given { count: length(count), $(joined(parts, |p| p.value)) }
+                var given = $given { count: length(count), $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
                 $if is_grouped {
                     let near = card_made($glue_near, "near", $(Code.int(group as i64)), "code")
                     let least = card_made($glue_near, "near", $(Code.int(group as i64)), "least")
@@ -2626,7 +2645,7 @@ comptime fn painter(args: Tokens, item: Item) -> Item
     }
     let beside = quote {
         @ordered
-        pub struct $given { width: u32, height: u32, $(joined(parts, |p| p.field)) early: [u32; 4] = [0; 4] }
+        pub struct $given { width: u32, height: u32, $(joined(parts, |p| p.field)) early: [u32; 8] = [0; 8], $(joined(parts, |p| p.size)) }
         fn $glue(given: OwnRoom<$given>, canvas: OwnRoom<u8>, $(joined(parts, |p| p.room)) column: u32, row: u32) {
             let g = whole(given)
             if column >= g.width || row >= g.height { return }
@@ -2637,7 +2656,7 @@ comptime fn painter(args: Tokens, item: Item) -> Item
             pub fn code() -> OwnShader { $(made(glue, "kernel", group, "code", "facts")) }
             pub fn with$(among(quote { Into: Drawn }, parts))(mut target: Into, $(joined(parts, |p| p.param))) -> OwnRun<$given> $(lent(quote { target }, parts)) {
                 let canvas = canvas_in<Into>(mut target)
-                var given = $given { width: canvas.width, height: canvas.height, $(joined(parts, |p| p.value)) }
+                var given = $given { width: canvas.width, height: canvas.height, $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
                 let shader = if card_early($glue, "kernel", $(Code.int(group)), given_at(mut given)) {
                     $thing.code()
                 } else {
@@ -2672,7 +2691,7 @@ pub macro vertex(args: Tokens, item: Item) -> Item
     }
     let beside = quote {
         @ordered
-        pub struct $given { $(joined(parts, |p| p.field)) early: [u32; 4] = [0; 4] }
+        pub struct $given { $(joined(parts, |p| p.field)) early: [u32; 4] = [0; 4], $(joined(parts, |p| p.size)) }
         fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) to: OwnRoom<$result>, vertex: u32, instance: u32) {
             let g = whole(given)
             put(to, $(Code.ident(item.name))($(passed.join(", "))))
@@ -2681,7 +2700,7 @@ pub macro vertex(args: Tokens, item: Item) -> Item
         impl $thing {
             pub fn code() -> OwnShader { $(made(glue, "vertex", 1, "code", "facts")) }
             pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnPoints<$seen, $given> $(borrowed(parts)) {
-                var given = $given { $(joined(parts, |p| p.value)) }
+                var given = $given { $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
                 let shader = if card_early($glue, "vertex", 1, given_at(mut given)) {
                     $thing.code()
                 } else {
@@ -2725,7 +2744,7 @@ pub macro fragment(args: Tokens, item: Item) -> Item
     }
     let beside = quote {
         @ordered
-        pub struct $given { $(joined(parts, |p| p.field)) early: [u32; 4] = [0; 4] }
+        pub struct $given { $(joined(parts, |p| p.field)) early: [u32; 4] = [0; 4], $(joined(parts, |p| p.size)) }
         fn $glue(given: OwnRoom<$given>, $(joined(parts, |p| p.room)) seen: OwnRoom<$seen>, to: OwnRoom<$inner>, x: f32, y: f32, front: bool) -> bool {
             let g = whole(given)
             $by($(Code.ident(item.name))($(passed.join(", "))), to)
@@ -2734,7 +2753,7 @@ pub macro fragment(args: Tokens, item: Item) -> Item
         impl $thing {
             pub fn code() -> OwnShader { $(made(glue, "fragment", 1, "code", "facts")) }
             pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnColors<$seen, $given> $(borrowed(parts)) {
-                var given = $given { $(joined(parts, |p| p.value)) }
+                var given = $given { $(joined(parts, |p| p.value)) $(joined(parts, |p| p.sized)) }
                 let shader = if card_early($glue, "fragment", 1, given_at(mut given)) {
                     $thing.code()
                 } else {
