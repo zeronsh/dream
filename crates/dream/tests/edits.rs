@@ -1606,6 +1606,23 @@ fn a_closure_that_begins_and_ceases_to_change_what_it_is_given_is_built_as_in_a_
 }
 
 #[test]
+fn an_iterator_that_begins_and_ceases_to_clean_up_is_ended_as_in_a_clean_build() {
+    let dir = fresh("edits-cleaning-iterator");
+    let text = "use std.refs.Ref\n\nfn noted(k: u32, open: Ref<u32>) -> Iter<u32> {\n    open.set(open.get() + 1)\n    {body}\n    yield k\n    yield k + 1\n}\n\nfn anew(k: u32, open: Ref<u32>) -> u32 {\n    var it\n    it = noted(k, open)\n    var sum = 0u32\n    for t in 0..3u32 {\n        sum += it.next() else { 0 }\n        it = noted(k + t, open)\n        sum += open.get()\n    }\n    sum\n}\n\nfn main() needs Out {\n    provide Alloc = Heap {}\n    let open = Ref.new(300u32)\n    let sum = anew(4, open)\n    Out.println(\"{sum} {open.get()}\")\n}\n";
+    let (none, late) = ("let _ = k", "defer open.set(open.get() - 1)");
+    for how in &MODES[..3] {
+        for (i, body) in [none, late, none, "defer open.set(open.get() - 2)", "let _ = open"].iter().enumerate() {
+            save(&dir, &vec![("main.dream".into(), text.replace("{body}", body))]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?}, step {i}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_place_of_nobody_that_is_lent_and_an_index_that_changes_what_is_assigned_are_built_as_in_clean_builds() {
     let dir = fresh("edits-places-of-nobody");
     let spots = std::fs::read_to_string(repository().join("tests/programs/trusted/places_kept_as_numbers/spots.dream")).unwrap();

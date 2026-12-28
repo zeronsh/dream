@@ -77,6 +77,7 @@ enum Dependent {
     Layout(Ty),
     Machine(Ty),
     Boxed(Ty),
+    Ending(Ty),
     Constant(ConstKey),
     Note(Asking),
 }
@@ -97,6 +98,7 @@ fn shared_dependents(shared: &Shared, t: &mut Tables, add: &mut impl FnMut(&[Rea
     shared.notes.each(|reads, of| add(reads, Dependent::Note(of)));
     t.machines.get_mut().unwrap().iter().for_each(|(ty, m)| add(&m.reads, Dependent::Machine(*ty)));
     t.boxed.get_mut().unwrap().iter().for_each(|(ty, b)| add(&b.1, Dependent::Boxed(*ty)));
+    t.ending.get_mut().unwrap().iter().for_each(|(ty, e)| add(&e.1, Dependent::Ending(*ty)));
     shared.images.each(|k, reads| add(reads, Dependent::Constant(k)));
     t.consts.get_mut().unwrap().iter().for_each(|(k, c)| add(&c.1, Dependent::Constant(*k)));
 }
@@ -164,6 +166,7 @@ fn forget(cx: &Cx, d: Dependent) {
         Dependent::Layout(ty) => _ = cx.shared.layout_shard(ty).lock().unwrap().remove(&ty),
         Dependent::Machine(ty) => _ = cx.t.machines.lock().unwrap().remove(&ty),
         Dependent::Boxed(ty) => _ = cx.t.boxed.lock().unwrap().remove(&ty),
+        Dependent::Ending(ty) => _ = cx.t.ending.lock().unwrap().remove(&ty),
         Dependent::Constant(k) => {
             cx.shared.images.forget(&k);
             cx.t.consts.lock().unwrap().remove(&k);
