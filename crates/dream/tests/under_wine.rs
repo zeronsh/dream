@@ -11,6 +11,7 @@ use std::process::{Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 const FAILED: &str = "FAILED ";
+const SAID_BY_WINE: &str = "wine client error:";
 const BEYOND_WINE: [(&str, &str); 21] = [
     ("std/os.dream: a recent time is close to now and never after it", "its clocks do not agree"),
     ("std/os.dream: a walk is in the order of the paths, and a listing in the order of the names", "it does not walk through folders so deep"),
@@ -34,6 +35,10 @@ const BEYOND_WINE: [(&str, &str); 21] = [
     ("tests/std/threads_and_locks.dream: cores", "it sends no thread to a core that the test was not given"),
     ("tests/std/threads_and_locks.dream: threads have names", "it shows the folder /proc of Linux"),
 ];
+
+fn without_wine(line: &str) -> &str {
+    line.strip_prefix(SAID_BY_WINE).and_then(|l| l.split_once(": ")).map_or(line, |(_, rest)| rest)
+}
 
 fn why_not(name: &str, said: &str) -> Option<String> {
     let lacked = said.split_once(" to unimplemented function ").and_then(|(_, rest)| rest.split_once(", aborting")).map(|(function, _)| format!("it lacks {function}"));
@@ -69,7 +74,7 @@ fn of_tests(relative: &str, what: &str, program: &Path) -> Verdict {
         return Verdict::Passed;
     }
     let count = all.stderr.lines().rev().find_map(|l| l.split(", ").find_map(|part| part.strip_suffix(" failed")?.parse::<usize>().ok()));
-    let failed: Vec<&str> = all.stderr.lines().filter_map(|l| l.strip_prefix(FAILED)).collect();
+    let failed: Vec<&str> = all.stderr.lines().filter_map(|l| without_wine(l).strip_prefix(FAILED)).collect();
     if failed.is_empty() || count != Some(failed.len()) {
         return Verdict::Failed(format!("{what}: exit status {}\n{}{}", all.exit, all.stdout, all.stderr));
     }
@@ -135,4 +140,11 @@ fn what_is_beyond_wine_is_there() {
         let text = std::fs::read_to_string(repository().join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
         assert!(test.is_none_or(|t| text.contains(&format!("\ntest \"{t}\""))), "{file} has no test {test:?}");
     }
+}
+
+#[test]
+fn what_wine_says_before_a_test_that_failed_hides_it_not() {
+    let names = ["FAILED children on Windows", "wine client error:9f0: FAILED children on Windows"].map(|l| without_wine(l).strip_prefix(FAILED));
+    assert_eq!(names, [Some("children on Windows"); 2]);
+    assert_eq!(without_wine("wine client error:9f0: partial wakeup read 0"), "partial wakeup read 0");
 }

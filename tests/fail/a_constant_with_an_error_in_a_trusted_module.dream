@@ -1,0 +1,20 @@
+@trusted
+
+fn first() {}
+
+@cold(3)
+const ROOM: usize = 1 << 25
+
+const MORE: usize = ROOM + 1
+
+const LIST: [usize; 3] = [MORE, 2, 3]
+
+fn main()
+    needs Out, Alloc
+{
+    let p = Alloc.alloc(ROOM, 16)
+    p.add(LIST[1]).store(5)
+    let q = Alloc.alloc(MORE, 16)
+    q.add(LIST[2]).store(p.add(LIST[1]).load())
+    Out.println("{q.add(LIST[2]).load()}")
+}

@@ -260,6 +260,9 @@ fn evaluate(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, is_owner: bool) -> Result<C
         replay(&known.reads);
         return Ok(image_from(&known.constant.pieces));
     }
+    if !cx.p.left_out.is_empty() && cx.bodies.body(key.0).is_none() {
+        return Err(Failure::plain("what this constant holds has errors".to_string()));
+    }
     evaluate_now(cx, key, ty, is_owner).map(|e| e.0)
 }
 
