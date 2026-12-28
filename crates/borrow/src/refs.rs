@@ -393,12 +393,17 @@ impl<'a> Checker<'a> {
         of(view).is_some_and(|(other, from)| std::ptr::eq(run, &self.runs[other]) && is_named(from)) || run.begun.iter().enumerate().any(|(i, v)| is_named(i) && was_given(v))
     }
     fn is_told_to_callers(&self, view: u32, cell: u32) -> bool {
+        self.flow.is_some_and(|flow| self.is_told_by(flow, view, cell))
+    }
+    pub fn is_told_by(&self, flow: &flow::Flow, view: u32, cell: u32) -> bool {
         let (Token::Param { local: from, slot }, Token::Param { local: into, .. }) = (self.s.tokens.all[view as usize], self.s.tokens.all[cell as usize]) else { return false };
-        let (Some(shown), Some(into), Some(flow)) = (self.param_index(from), self.param_index(into), self.flow) else { return false };
+        let (Some(shown), Some(into)) = (self.param_index(from), self.param_index(into)) else { return false };
         if slot as usize != flow::PLACE {
             return false;
         }
-        let of_shown = |t: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(g, _) if g < 64 && flow.shown >> g & 1 != 0));
+        let is_shown = |x: Ty| matches!(x.kind(), TyKind::Param(g, _) if g < 64 && flow.shown >> g & 1 != 0);
+        let bounds = self.p.bounds_of(self.def);
+        let of_shown = |t: Ty| t.any(&mut |x| is_shown(x) || matches!(x.kind(), TyKind::Param(..)) && bounds.iter().filter(|b| b.ty == x).flat_map(|b| b.trait_.args.iter()).any(|t| t.any(&mut |y| is_shown(y))));
         let told = flow.params.get(into).is_some_and(|s| shown < flow::MAX_PARAMS && s[TOP] & s[DEEP] & flow::source(shown, flow::PLACE) != 0);
         told && of_shown(self.b.locals[self.b.params[into]].ty) && self.b.locals[from].ty.has(flags::PARAM)
     }

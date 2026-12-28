@@ -1,0 +1,64 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Light<T> {
+    shown: Ref<T>
+}
+
+trait Holds<T> {
+    fn cell(self) -> Ref<T> from self
+}
+
+trait Same {
+    fn same(self) -> Self from self
+}
+
+impl<T: Copy> Holds<T> for Light<T> {
+    fn cell(self) -> Ref<T> {
+        self.shown
+    }
+}
+
+impl Same for str {
+    fn same(self) -> str {
+        self
+    }
+}
+
+fn through<T: Copy>(x: T) -> T from x {
+    x
+}
+
+fn at_once<T: Copy, C: Holds<T>>(c: C from s, s: T) {
+    c.cell().set(through(s))
+}
+
+fn by_a_name<T: Copy, C: Holds<T>>(c: C from s, s: T) {
+    let v = through(s)
+    c.cell().set(v)
+}
+
+fn by_the_cell<T: Copy, C: Holds<T>>(c: C from s, s: T) {
+    let cell = c.cell()
+    cell.set(through(s))
+}
+
+fn by_a_trait<T: Copy + Same, C: Holds<T>>(c: C from s, s: T) {
+    c.cell().set(s.same())
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena(1.kib)
+    let light = Light { shown: Ref.new("dark") }
+    let (one, two, three, four) = ("one {1u32}", "two {2u32}", "three {3u32}", "four {4u32}")
+    at_once(light, one)
+    Out.println(light.shown.get())
+    by_a_name(light, two)
+    Out.println(light.shown.get())
+    by_the_cell(light, three)
+    Out.println(light.shown.get())
+    by_a_trait(light, four)
+    Out.println(light.shown.get())
+}

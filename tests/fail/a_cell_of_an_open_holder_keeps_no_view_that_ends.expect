@@ -1,0 +1,56 @@
+error[E0520]: this puts what `s` holds in a cell behind a `Ref<T>`, and both may not live equally long
+  --> tests/fail/a_cell_of_an_open_holder_keeps_no_view_that_ends.dream:50:5
+   |
+49 | fn untold<T: Copy, C: Holds<T>>(c: C, s: T) {
+   |           ------- add `+ Owned` here
+50 |     c.cell().set(through(s))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = the signature has to say it: `from s` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn untold<T: Copy, C: Holds<T>>(c: C from s, s: T) {
+
+error[E0520]: this puts a view into `v` in a cell behind a `Ref<T>`, and both may not live equally long
+  --> tests/fail/a_cell_of_an_open_holder_keeps_no_view_that_ends.dream:55:5
+   |
+55 |     c.cell().set(v.same())
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `v` as a parameter
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `Packet`, which implements `Same` and borrows
+
+error[E0520]: this puts what `other` holds in a cell behind a `Ref<T>`, and both may not live equally long
+  --> tests/fail/a_cell_of_an_open_holder_keeps_no_view_that_ends.dream:59:5
+   |
+58 | fn of_another<T: Copy, C: Holds<T>>(c: C from s, s: T, other: T) {
+   |               ------- add `+ Owned` here
+59 |     c.cell().set(through(other))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = the signature has to say it: `from other` after the type of `c`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = a `T` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn of_another<T: Copy, C: Holds<T>>(c: C from (s, other), s: T, other: T) {
+
+error[E0520]: this puts a view into `this temporary value` in a cell behind a `Light<Packet>`, and both may not live equally long
+  --> tests/fail/a_cell_of_an_open_holder_keeps_no_view_that_ends.dream:68:9
+   |
+68 |         told_by_a_trait(light, packet)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `this temporary value` in a cell behind a `Light<Packet>`, and both may not live equally long
+  --> tests/fail/a_cell_of_an_open_holder_keeps_no_view_that_ends.dream:69:9
+   |
+69 |         handed_on(light, packet)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+
+error[E0520]: this puts a view into `own` in a cell behind a `Light<str>`, and both may not live equally long
+  --> tests/fail/a_cell_of_an_open_holder_keeps_no_view_that_ends.dream:74:9
+   |
+74 |         told(text, own[..])
+   |         ^^^^^^^^^^^^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = a cell may hold a view of what was there before it: make the cell too in a function that takes `own` as a parameter
+
+6 errors; `dream explain E0520` tells more

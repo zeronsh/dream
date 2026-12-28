@@ -650,9 +650,20 @@ impl<'a> Checker<'a> {
     }
     fn would_help(&mut self, t: u32, into: u32, slot: usize) -> bool {
         let Some(from) = self.source_bit(t) else { return false };
+        let Some(flow) = self.flow_when_it_says(into, from) else { return false };
+        let sink = match into {
+            Origin::RESULT if flow.item != [0; 3] => flow.item,
+            Origin::RESULT => flow.result,
+            Origin::ERROR => flow.error,
+            i => flow.params.get(i as usize).copied().unwrap_or_default(),
+        };
+        let mask = if into < Origin::ERROR && slot != flow::OWNED { sink[flow::TOP] | sink[flow::DEEP] } else { sink[slot] };
+        self.permitted(t, mask, false)
+    }
+    fn flow_when_it_says(&mut self, into: u32, from: u32) -> Option<flow::Flow> {
         let (contract, is_handler) = Flows::contract(self.p, self.def);
         if is_handler && from == 1 {
-            return false;
+            return None;
         }
         let mut said = self.p.sig(self.def).from.to_vec();
         match said.iter_mut().find(|o| o.into == into) {
@@ -662,15 +673,7 @@ impl<'a> Checker<'a> {
         let handler = is_handler.then(|| self.p.sig(self.def));
         let allocates = self.p.lang.items.get(&sym::ALLOC) == Some(&self.p.defs[contract].parent);
         let tells = self.flow.map_or(flow::Tells::ALL, |f| f.tells.of_contract(is_handler));
-        let flow = flow::Builder { p: self.p, props: &mut self.s.props }.of_fn(self.p.sig(contract), &said, handler, allocates, tells);
-        let sink = match into {
-            Origin::RESULT if flow.item != [0; 3] => flow.item,
-            Origin::RESULT => flow.result,
-            Origin::ERROR => flow.error,
-            i => flow.params.get(i as usize).copied().unwrap_or_default(),
-        };
-        let mask = if into < Origin::ERROR && slot != flow::OWNED { sink[flow::TOP] | sink[flow::DEEP] } else { sink[slot] };
-        self.permitted(t, mask, false)
+        Some(flow::Builder { p: self.p, props: &mut self.s.props }.of_fn(self.p.sig(contract), &said, handler, allocates, tells))
     }
     fn text_beside(&self, root: u32) -> Option<String> {
         let made = self.temps.iter().find(|t| *t.1 == root).map(|t| *t.0)?;
@@ -827,8 +830,20 @@ impl<'a> Checker<'a> {
         let parts: Vec<u32> = parts.into_iter().map(|t| self.props(t)).collect();
         let holds_both = parts.iter().any(|k| k & props::REFS != 0) && parts.iter().any(|k| k & (props::V0 | props::V1) != 0 && k & props::REFS == 0);
         let d = if holds_both { d.note(format!("a `{holder}` holds a view and a cell, so a function that is given one may put the first into the second: hand it the cell alone where that is all it needs")) } else { d };
+        if let Some((into, from)) = self.says_who_fills(t, homes) {
+            let d = self.say_from(d, into, from);
+            return self.report_unannounced(d, into, t);
+        }
         let way = self.way_into_a_cell(t, homes);
         self.report(way.into_iter().fold(d, Diag::note));
+    }
+    fn says_who_fills(&mut self, t: u32, homes: &[u32]) -> Option<(u32, u32)> {
+        let of = |h: u32| if let Token::Param { local, .. } = self.s.tokens.all[h as usize] { self.param_index(local) } else { None };
+        let into = homes.first().and_then(|h| of(*h)).filter(|i| homes.iter().all(|h| of(*h) == Some(*i)))? as u32;
+        let from = of(t).filter(|i| *i as u32 != into && *i < Origin::MOST && !self.checks_contract)?;
+        let listed = self.flow.and_then(|f| f.sources(into)).unwrap_or(0);
+        let flow = self.flow_when_it_says(into, listed | 1 << from)?;
+        (listed >> from & 1 == 0 && homes.iter().all(|h| self.is_told_by(&flow, t, *h))).then_some((into, 1 << from))
     }
     fn are_of_one_run(&self, l: LocalId, other: u32) -> bool {
         let Token::Param { local, .. } = self.s.tokens.all[other as usize] else { return false };

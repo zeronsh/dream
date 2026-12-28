@@ -1,0 +1,77 @@
+use std.alloc.Heap
+use std.refs.Ref
+
+struct Light<T> {
+    shown: Ref<T>
+}
+
+struct Packet {
+    seen: [u8]
+    own: [u8; 4]
+}
+
+trait Holds<T> {
+    fn cell(self) -> Ref<T> from self
+}
+
+trait Same {
+    fn same(self) -> Self from self
+}
+
+impl<T: Copy> Holds<T> for Light<T> {
+    fn cell(self) -> Ref<T> {
+        self.shown
+    }
+}
+
+impl Same for Packet {
+    fn same(self) -> Packet {
+        Packet { seen: self.own[..], own: self.own }
+    }
+}
+
+fn through<T: Copy>(x: T) -> T from x {
+    x
+}
+
+fn told<T: Copy, C: Holds<T>>(c: C from s, s: T) {
+    c.cell().set(through(s))
+}
+
+fn told_by_a_trait<T: Copy + Same, C: Holds<T>>(c: C from s, s: T) {
+    c.cell().set(s.same())
+}
+
+fn handed_on<T: Copy + Same, C: Holds<T>>(c: C from s, s: T) {
+    told_by_a_trait(c, s)
+}
+
+fn untold<T: Copy, C: Holds<T>>(c: C, s: T) {
+    c.cell().set(through(s))
+}
+
+fn of_a_local<T: Copy + Same, C: Holds<T>>(c: C from s, s: T) {
+    let v = s
+    c.cell().set(v.same())
+}
+
+fn of_another<T: Copy, C: Holds<T>>(c: C from s, s: T, other: T) {
+    c.cell().set(through(other))
+}
+
+fn main() {
+    provide Alloc = Heap {}
+    let first = Packet { seen: [7u8][..], own: [1, 2, 3, 4] }
+    let light = Light { shown: Ref.new(first) }
+    {
+        let packet = Packet { seen: [9u8][..], own: [5, 6, 7, 8] }
+        told_by_a_trait(light, packet)
+        handed_on(light, packet)
+    }
+    let text = Light { shown: Ref.new("dark") }
+    {
+        let own = "made {1u32}".to_string()
+        told(text, own[..])
+    }
+    assert (light.shown.get().seen[0] > 0 && text.shown.get().len > 0)
+}
