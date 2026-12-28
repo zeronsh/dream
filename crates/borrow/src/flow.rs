@@ -1140,6 +1140,40 @@ impl Builder<'_> {
         Flow { hands_out, params, ..flow }
     }
 
+    fn taken_by_who_gets_it(&mut self, sig: &Signature, generics: &Generics, fn_types: &[Option<&FnTy>]) -> u64 {
+        if generics.params.is_empty() || !fn_types.iter().zip(sig.params).any(|(ft, q)| ft.is_some_and(|ft| (ft.kind == FnKind::Owned || is_given_away(q)) && ft.params.iter().any(|q| q.1.has(flags::PARAM | flags::ASSOC)))) {
+            return 0;
+        }
+        let cx = self.context(generics);
+        let mut next: Vec<Ty> = std::iter::once(sig.ret).chain(sig.fails.iter().copied()).collect();
+        for (q, ft) in sig.params.iter().zip(fn_types) {
+            match ft {
+                Some(ft) => next.extend(types_of_callback(ft)),
+                None if q.0 == Mode::Mut || self.props.of(self.p, q.1) & (props::REFS | props::SHARED) != 0 => next.push(q.1),
+                None => {}
+            }
+            if matches!(q.1.erase_views().kind(), TyKind::Any(_)) {
+                next.push(q.1.erase_views());
+            }
+        }
+        next.extend_from_slice(sig.services);
+        for b in &generics.bounds {
+            add_trait(self.p, &mut next, b.ty, b.trait_);
+        }
+        let known: Vec<Ty> = generics.params.iter().enumerate().map(|(i, q)| match q.kind {
+            GenericKind::Implicit(t) if matches!(t.kind(), TyKind::Fn(_)) => t,
+            _ => Ty::param(i as u32, q.name),
+        }).collect();
+        next.iter_mut().for_each(|t| *t = t.subst(&known));
+        let (found, seen) = givers_behind(self.p, next);
+        if seen.len() >= MOST_PARTS {
+            return !0;
+        }
+        found.into_iter().fold(0, |a, t| match t.kind() {
+            TyKind::Fn(ft) => ft.params.iter().fold(a, |a, q| a | self.shape(&cx, q.1).generics()),
+            _ => a | self.shape(&cx, t).generics(),
+        })
+    }
     fn unable(&mut self, sig: &Signature, generics: &Generics, out: Ty, into: u32) -> [Sources; 3] {
         let named = Origin::of(&sig.from, into).unwrap_or(0);
         let wanted = Viewed::of(self.p, out);
@@ -1597,7 +1631,9 @@ impl Builder<'_> {
         let filled = (0..n.min(MAX_PARAMS)).filter(|i| sig.params[*i].0 != Mode::Mut || fn_types[*i].is_some() || gives_cells(sig.params[*i].1)).fold(0, |a, i| a | 1u32 << i);
         let mut callbacks = Vec::with_capacity(n);
         let erases = sig.params.iter().any(|q| leads_to_one(self.p, q.1, &|t| t.as_adt().is_some_and(|(d, _)| self.p.defs[d].exclusive)));
-        for ft in &fn_types {
+        let kept_away = self.taken_by_who_gets_it(sig, generics, &fn_types);
+        for (at, ft) in fn_types.iter().enumerate() {
+            let taken = if sig.in_callback || at >= MAX_PARAMS || !ft.is_some_and(|ft| ft.kind == FnKind::Owned || is_given_away(&sig.params[at])) { 0 } else { kept_away };
             callbacks.push(ft.map(|ft| {
                 let params = ft.params.iter().map(|q| (q.0, self.shape(&cx, q.1)));
                 let params = params.map(|(mode, s)| {
@@ -1609,7 +1645,8 @@ impl Builder<'_> {
                     let unknown = mode == Mode::Read && erases && s.generics() != 0;
                     let held = owners_of(&s) & !from[DEEP];
                     from[DEEP] |= held;
-                    Argument { explicit: s.explicit | (unknown as u8) << OWNED, from, held }
+                    let leaves = s.generics() & taken != 0;
+                    Argument { explicit: s.explicit | (unknown as u8) << OWNED | if leaves { 0b111 } else { 0 }, from, held }
                 }).collect();
                 Callback { params, body: Box::new(self.of_callback(ft, generics)) }
             }));
@@ -1771,6 +1808,9 @@ pub fn holds_callback(p: &Program, t: Ty, open: bool) -> bool {
         TyKind::Param(..) | TyKind::Assoc { .. } => open,
         _ => false,
     })
+}
+fn is_given_away((mode, t): &(Mode, Ty)) -> bool {
+    *mode == Mode::Move && matches!(t.kind(), TyKind::Param(..))
 }
 pub fn holds_callable(p: &Program, g: &Generics, t: Ty) -> bool {
     leads_to_one(p, t, &|t| match t.kind() {

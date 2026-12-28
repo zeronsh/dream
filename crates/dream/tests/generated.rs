@@ -273,6 +273,12 @@ fn part_of_a_table(script: &str, parts: usize) {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_callback_that_leaves_its_function_keeps_nothing_that_ends() {
+    part_of_a_table("callbacks_that_leave", 3);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn what_a_callback_fills_is_judged_by_where_the_callback_was_made() {
     part_of_a_table("filled_by_callbacks", 4);
 }

@@ -1,0 +1,116 @@
+error[E0520]: this puts what `k` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_that_leaves_its_function_may_be_lent_anything.dream:52:32
+   |
+52 |     let a = same(move |k: str| h.set(k))
+   |                                ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = `k` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
+
+error[E0520]: this puts what `k` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_that_leaves_its_function_may_be_lent_anything.dream:53:32
+   |
+53 |     let b = made(move |k: str| h.set(k))
+   |                                ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = `k` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
+
+error[E0520]: this puts what `k` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_that_leaves_its_function_may_be_lent_anything.dream:54:32
+   |
+54 |     let c = open(move |k: str| h.set(k), s)
+   |                                ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = `k` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
+
+error[E0520]: this puts what `k` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_that_leaves_its_function_may_be_lent_anything.dream:56:30
+   |
+56 |     put(mut l, move |k: str| h.set(k))
+   |                              ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = `k` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
+
+error[E0520]: this puts what `k` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_that_leaves_its_function_may_be_lent_anything.dream:57:24
+   |
+57 |     lend(move |k: str| h.set(k), s, |g, s| { provide Alloc = Arena(1.kib); (g.c)("{s}!") })
+   |                        ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = `k` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
+
+error[E0520]: this puts what `k` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_that_leaves_its_function_may_be_lent_anything.dream:58:43
+   |
+58 |     to_a_trait(Me { n: 1 }, move |k: str| h.set(k), s)
+   |                                           ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = `k` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
+
+error[E0520]: this puts what `k` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_that_leaves_its_function_may_be_lent_anything.dream:59:45
+   |
+59 |     to_an_object(Me { n: 1 }, move |k: str| h.set(k), s)
+   |                                             ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = `k` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
+
+error[E0520]: this puts what `k` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_that_leaves_its_function_may_be_lent_anything.dream:60:32
+   |
+60 |     to_the_value(move |k: str| h.set(k), s)
+   |                                ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = `k` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
+
+error[E0520]: this puts what `k` holds in a cell behind a `Ref<str>`, and both may not live equally long
+  --> tests/fail/a_callback_that_leaves_its_function_may_be_lent_anything.dream:62:32
+   |
+62 |     to_a_service(move |k: str| h.set(k), s)
+   |                                ^^^^^^^^
+   = cells hold only `Ref`s that were made with the same `Alloc` as the cell, and no views of local variables
+   = `k` is lent for one run of the closure only: keep an owned copy in a `var` or a list instead of a cell (`.to_string()`), or let the function that runs it hand out an `Iter` and loop over that
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_leaves_its_function_may_be_lent_anything.dream:68:8
+   |
+66 |     provide Alloc = Arena(1.kib)
+   |                     ------------ the block's memory comes from here
+67 |     let by = |g: Holds<T>| (g.c)(s.dup())
+68 |     by(Holds { move c, n: 1 })
+   |        ^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_leaves_its_function_may_be_lent_anything.dream:74:8
+   |
+72 |     provide Alloc = Arena(1.kib)
+   |                     ------------ the block's memory comes from here
+73 |     let by = |g: move fn(T)| g(s.dup())
+74 |     by(c)
+   |        ^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_leaves_its_function_may_be_lent_anything.dream:82:8
+   |
+78 |     provide Alloc = Arena(1.kib)
+   |                     ------------ the block's memory comes from here
+...
+82 |     by([move c])
+   |        ^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+error[E0504]: the callback's argument uses memory that is freed when this `provide` block ends
+  --> tests/fail/a_callback_that_leaves_its_function_may_be_lent_anything.dream:87:15
+   |
+86 |     provide Alloc = Arena(1.kib)
+   |                     ------------ the block's memory comes from here
+87 |     lend(move c, s, |g, s| (g.c)(s.dup()))
+   |               ^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = a `T` may be a type that borrows; the bound `Owned` would refuse `str`, which implements `Dup` and borrows
+
+13 errors; `dream explain E0520` tells more

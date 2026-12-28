@@ -1,0 +1,97 @@
+use std.alloc.Arena
+use std.refs.Ref
+
+struct Holds<T> { c: move fn(T), n: u32 }
+
+trait Dup { fn dup(self) -> Self needs Alloc }
+
+impl Dup for str { fn dup(self) -> str needs Alloc { "{self}!" } }
+
+trait By<T> { fn by(self, g: Holds<T>, s: T) }
+
+trait Go { fn go_on(self, g: Holds<Self>) }
+
+service Takes<T> { fn take(g: Holds<T>, s: T) }
+
+struct Me { n: u32 }
+
+impl By<str> for Me {
+    fn by(self, g: Holds<str>, s: str) { provide Alloc = Arena(1.kib); (g.c)("{s}!") }
+}
+
+impl Go for str {
+    fn go_on(self, g: Holds<str>) { provide Alloc = Arena(1.kib); (g.c)("{self}!") }
+}
+
+impl Takes<str> for Me {
+    fn take(self, g: Holds<str>, s: str) { provide Alloc = Arena(1.kib); (g.c)("{s}!") }
+}
+
+fn same<T>(move c: move fn(T)) -> move fn(T) { move c }
+
+fn made<T>(move c: move fn(T)) -> Holds<T> { Holds { move c, n: 1 } }
+
+fn open<T: Copy, F: move fn(T)>(move c: F, s: T) -> F {
+    c(s)
+    move c
+}
+
+fn put<T>(mut l: Vec<Holds<T>>, move c: move fn(T)) needs Alloc { l.push(Holds { move c, n: 1 }) }
+
+fn lend<T: Copy>(move c: move fn(T), s: T, by: fn(Holds<T>, T)) { by(Holds { move c, n: 1 }, s) }
+
+fn to_a_trait<T: Copy, B: By<T>>(b: B, move c: move fn(T), s: T) { b.by(Holds { move c, n: 1 }, s) }
+
+fn to_an_object<T: Copy>(b: any By<T>, move c: move fn(T), s: T) { b.by(Holds { move c, n: 1 }, s) }
+
+fn to_the_value<T: Copy + Go>(move c: move fn(T), s: T) { s.go_on(Holds { move c, n: 1 }) }
+
+fn to_a_service<T: Copy>(move c: move fn(T), s: T) needs Takes<T> { Takes.take(Holds { move c, n: 1 }, s) }
+
+fn leaves(h: Ref<str>, s: str) needs Alloc {
+    let a = same(move |k: str| h.set(k))
+    let b = made(move |k: str| h.set(k))
+    let c = open(move |k: str| h.set(k), s)
+    var l = Vec<Holds<str>>.new()
+    put(mut l, move |k: str| h.set(k))
+    lend(move |k: str| h.set(k), s, |g, s| { provide Alloc = Arena(1.kib); (g.c)("{s}!") })
+    to_a_trait(Me { n: 1 }, move |k: str| h.set(k), s)
+    to_an_object(Me { n: 1 }, move |k: str| h.set(k), s)
+    to_the_value(move |k: str| h.set(k), s)
+    provide Takes<str> = Me { n: 1 }
+    to_a_service(move |k: str| h.set(k), s)
+}
+
+fn to_a_closure<T: Copy + Dup>(move c: move fn(T), s: T) needs Alloc {
+    provide Alloc = Arena(1.kib)
+    let by = |g: Holds<T>| (g.c)(s.dup())
+    by(Holds { move c, n: 1 })
+}
+
+fn itself_to_a_closure<T: Copy + Dup>(move c: move fn(T), s: T) needs Alloc {
+    provide Alloc = Arena(1.kib)
+    let by = |g: move fn(T)| g(s.dup())
+    by(c)
+}
+
+fn a_list_to_a_closure<T: Copy + Dup>(move c: move fn(T), s: T) needs Alloc {
+    provide Alloc = Arena(1.kib)
+    let by = |l: [move fn(T)]| {
+        for c in l { c(s.dup()) }
+    }
+    by([move c])
+}
+
+fn to_a_callback<T: Copy + Dup>(move c: move fn(T), s: T) needs Alloc {
+    provide Alloc = Arena(1.kib)
+    lend(move c, s, |g, s| (g.c)(s.dup()))
+}
+
+fn made_before<T: Copy + Dup>(move c: move fn(T), s: T) needs Alloc {
+    let d = s.dup()
+    provide Alloc = Arena(1.kib)
+    let by = |g: Holds<T>| (g.c)(d)
+    by(Holds { move c, n: 1 })
+}
+
+fn main() {}

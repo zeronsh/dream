@@ -1438,6 +1438,7 @@ impl<'a> Checker<'a> {
             self.note_what_is_lent(f, first);
         }
         self.note_callbacks_handed_on(callee, contract, first);
+        self.note_callbacks_of_closures(callee, sig, first);
         self.check_callbacks_handed_on(callee, contract, sig, targs, first);
         self.check_callbacks_held(callee, sig, first);
         if let Callee::Service { service, .. } = callee {
@@ -1953,6 +1954,7 @@ impl<'a> Checker<'a> {
         if !self.reach {
             return;
         }
+        let by_closures = self.lent_inside_of_closures(callee, first);
         for (i, theirs) in contract.callbacks.iter().enumerate() {
             let (Some(theirs), Some(op)) = (theirs, self.pending.get(first + i).copied().filter(|op| op.poison == 0 && self.closure_in(op.expr).is_none())) else { continue };
             for x in self.promises_in(op.val, op.ty) {
@@ -1975,6 +1977,7 @@ impl<'a> Checker<'a> {
                             vec![(slot, [all.owned, all.top, all.deep][slot])]
                         }
                     };
+                    let all: Vec<(usize, Set)> = all.into_iter().chain([(slot, by_closures[slot])]).collect();
                     let (mode, piece) = x.1.params[j];
                     let is_part = match piece.kind() {
                         TyKind::Slice(x) | TyKind::View(x) => slot == DEEP && matches!(x.kind(), TyKind::Param(..)),
@@ -2008,6 +2011,7 @@ impl<'a> Checker<'a> {
         let generics = self.sig.map_or(&none, |s| &s.generics);
         let is_of_std = !matches!(callee, Callee::Value(_)) && self.p.is_std(named(callee));
         let open_in = |t: Ty, of: Ty| t.any(&mut |x| matches!(x.kind(), TyKind::Param(..)) && of.any(&mut |y| x == y));
+        let by_closures = self.lent_inside_of_closures(callee, first);
         for op in self.pending[first..].to_vec() {
             if op.poison != 0 || matches!(op.ty.kind(), TyKind::Ptr(_)) || self.is_callback_operand(&op) || !flow::holds_callable(self.p, generics, op.ty.erase_views()) {
                 continue;
@@ -2018,6 +2022,7 @@ impl<'a> Checker<'a> {
                     let asked = ft.params[j].1;
                     let makes = slot == OWNED && !is_of_std && asked.has(flags::PARAM) && self.hands_alloc(callee, sig) && sig.is_none_or(|s| s.generics.params.iter().enumerate().any(|(i, q)| self.may_be_made(s, Ty::param(i as u32, q.name))));
                     let mut all = if makes { self.alloc_region() } else { Set::EMPTY };
+                    all = self.union(all, by_closures[slot]);
                     for other in self.pending[first..].to_vec() {
                         if open_in(asked, other.ty) && !self.is_callback_operand(&other) && !flow::holds_callable(self.p, generics, other.ty.erase_views()) {
                             let kept = self.kept_of_what_is_lent(&other, lent >> j & 1 != 0)[slot];
@@ -2041,6 +2046,60 @@ impl<'a> Checker<'a> {
         let has_methods = |b: &Bound| dream_sema::resolve::with_supers(self.p, b.ty, b.trait_).iter().any(|t| self.p.traits.get(&t.def).is_none_or(|t| !t.methods.is_empty()));
         !matches!(t.kind(), TyKind::Param(..)) || sig.generics.bounds.iter().any(|b| b.ty == t && has_methods(b))
     }
+    fn lent_inside_of_closures(&mut self, callee: Callee, first: usize) -> [Set; 3] {
+        let mut all = [Set::EMPTY; 3];
+        if self.lent_inside.is_empty() {
+            return all;
+        }
+        let from = first - (matches!(callee, Callee::Value(_)) && first > 0) as usize;
+        for at in from..self.pending.len() {
+            let TyKind::Closure(_, i, _) = self.pending[at].ty.erase_views().kind() else { continue };
+            let lent = self.lent_inside.get(i as usize).copied().unwrap_or_default();
+            all = [OWNED, TOP, DEEP].map(|slot| self.union(all[slot], lent[slot]));
+        }
+        all
+    }
+    fn note_lent_inside(&mut self, held: &[LocalId], lent: [Set; 3]) {
+        let mut runs: Vec<usize> = held.iter().filter_map(|l| self.closure_param(*l)).map(|x| x.0).collect();
+        runs.sort_unstable();
+        runs.dedup();
+        for r in runs {
+            let c = self.runs[r].closure;
+            let own: Vec<LocalId> = self.b.closures[c].params.iter().map(|q| q.local).collect();
+            for (slot, set) in lent.into_iter().enumerate() {
+                let others = self.s.sets.filter(set, |t| !matches!(self.s.tokens.all[t as usize], Token::Param { local, .. } if own.contains(&local)));
+                self.lent_inside[c.0 as usize][slot] = self.union(self.lent_inside[c.0 as usize][slot], others);
+            }
+        }
+    }
+    fn params_in(&self, val: Val) -> Vec<LocalId> {
+        let held = [val.owned, val.top, val.deep].into_iter().flat_map(|s| self.s.sets.get(s).iter());
+        held.filter_map(|t| if let Token::Param { local, .. } = self.s.tokens.all[*t as usize] { Some(local) } else { None }).collect()
+    }
+    fn note_callbacks_of_closures(&mut self, callee: Callee, sig: Option<&FnSig>, first: usize) {
+        if !self.reach || self.runs.is_empty() || self.sig.is_none_or(|s| s.generics.params.is_empty()) {
+            return;
+        }
+        let none = Generics::default();
+        let generics = self.sig.map_or(&none, |s| &s.generics);
+        let is_of_std = !matches!(callee, Callee::Value(_)) && self.p.is_std(named(callee));
+        let by_closures = self.lent_inside_of_closures(callee, first);
+        for op in self.pending[first..].to_vec() {
+            if matches!(op.ty.kind(), TyKind::Ptr(_) | TyKind::Closure(..)) || !flow::holds_callable(self.p, generics, op.ty.erase_views()) {
+                continue;
+            }
+            let held: Vec<LocalId> = self.params_in(op.val).into_iter().filter(|l| self.closure_param(*l).is_some()).collect();
+            if held.is_empty() {
+                continue;
+            }
+            let makes = !is_of_std && self.hands_alloc(callee, sig);
+            let all = [OWNED, TOP, DEEP].map(|slot| {
+                let given = self.all_it_can_lend(makes, first, true, slot);
+                self.union(given, by_closures[slot])
+            });
+            self.note_lent_inside(&held, all);
+        }
+    }
     fn all_it_can_lend(&mut self, is_made: bool, first: usize, is_lent: bool, slot: usize) -> Set {
         let mut all = if slot == OWNED && is_made { self.alloc_region() } else { Set::EMPTY };
         for op in self.pending[first..].to_vec() {
@@ -2061,13 +2120,29 @@ impl<'a> Checker<'a> {
         let ExprKind::Local(l) = self.b.exprs[f].kind else {
             let held = self.pending[first - 1];
             let promised = self.promises_in(held.val, held.ty.erase_views());
+            let held = self.params_in(held.val);
+            self.note_what_a_closure_lends(&held, first);
             return promised.iter().for_each(|(cb, ft)| self.check_lent_to(cb, ft, first));
         };
+        let mut held = self.params_in(self.s.state.cells[l.0 as usize].val);
+        held.push(l);
+        self.note_what_a_closure_lends(&held, first);
         let promised = match self.param_index(l) {
             Some(_) => self.promised_to(l).into_iter().collect(),
             None => self.promises_in(self.s.state.cells[l.0 as usize].val, self.b.locals[l].ty),
         };
         promised.iter().for_each(|(cb, ft)| self.check_lent_to(cb, ft, first));
+    }
+    fn note_what_a_closure_lends(&mut self, held: &[LocalId], first: usize) {
+        if self.runs.is_empty() || self.sig.is_none_or(|s| s.generics.params.is_empty()) || !held.iter().any(|l| self.closure_param(*l).is_some()) {
+            return;
+        }
+        let mut all = [Set::EMPTY; 3];
+        for op in self.pending[first..].to_vec() {
+            let kept = self.kept_of_what_is_lent(&op, false);
+            all = [OWNED, TOP, DEEP].map(|slot| self.union(all[slot], kept[slot]));
+        }
+        self.note_lent_inside(held, all);
     }
     fn may_keep_its_owners(&mut self, lent: Ty) -> bool {
         self.props(lent) & (props::COPIED_OWNERS | props::SHARED | props::VIEWS_OWNED) != 0
