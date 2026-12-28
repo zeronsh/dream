@@ -335,7 +335,7 @@ impl Machine for X64 {
         match i.op {
             Op::Syscall => RegSet(abi::lost_in_system(if i.imm == 0 { Os::Linux } else { Os::FreeBsd }).bits() as u128),
             Op::Privileged => RegSet(dream_x64::abi::MACHINE_CLOBBERS.bits() as u128).minus(RegSet::of(regs([R::RAX]))),
-            Op::SwitchStack => Self::CALLER_SAVED,
+            Op::SwitchStack => Self::CALLER_SAVED.union(Self::CALLEE_SAVED),
             _ => RegSet::default(),
         }
     }

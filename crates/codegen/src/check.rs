@@ -182,6 +182,7 @@ impl<M: Machine> Checker<'_, M> {
             let locs = &a.loc[ins.range()];
             let nd = ins.ndefs as usize;
             let clobbers = f.clobbers(ins);
+            let halves = f.loses(ins).1;
             if let Some(avail) = verify {
                 self.verify(i, ins, ops, locs, s, clobbers, avail).map_err(|e| format!("{b} instruction {i} {:?}: {e}", ins.op))?;
             }
@@ -193,7 +194,7 @@ impl<M: Machine> Checker<'_, M> {
             }
             for r in clobbers.iter() {
                 match s.get_mut(&Loc::Reg(r)) {
-                    Some(names) if M::HALF_SAVED.has(r) => *names = self.sets.borrow_mut().only(*names, |n| self.bytes(n) <= 8),
+                    Some(names) if halves.has(r) => *names = self.sets.borrow_mut().only(*names, |n| self.bytes(n) <= 8),
                     _ => drop(s.remove(&Loc::Reg(r))),
                 }
             }
@@ -259,12 +260,17 @@ impl<M: Machine> Checker<'_, M> {
             if u.has(Opnd::LATE)
                 && let Loc::Reg(r) = *l
                 && clobbers.has(r)
-                && !(M::HALF_SAVED.has(r) && !f.is_wide(u.v))
+                && !(f.loses(ins).1.has(r) && !f.is_wide(u.v))
             {
                 return Err(format!("operand {} is clobbered while in use", u.v));
             }
         }
-        if !clobbers.inter(M::CALLEE_SAVED).minus(M::HALF_SAVED).minus(if ins.op.is_call() { M::CHAINED } else { RegSet::default() }).is_empty() {
+        let allowed = match ins.op {
+            op if op.is_call() => M::CHAINED,
+            op if op == M::Op::SWITCH_STACK => M::CALLEE_SAVED,
+            _ => RegSet::default(),
+        };
+        if !f.loses(ins).0.inter(M::CALLEE_SAVED).minus(allowed).is_empty() {
             return Err(format!("instruction {i} clobbers callee-saved registers"));
         }
         Ok(())

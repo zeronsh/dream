@@ -4,7 +4,7 @@ pub mod mem;
 mod vector;
 
 use crate::machine::{Host, NoHost};
-use crate::memory::{Kind, addr_cont, addr_func, cont_addr};
+use crate::memory::{Kind, WORDS_OF_NEW_STACK, addr_cont, addr_func, cont_addr};
 use crate::val::*;
 use decode::{Code, Op, decode, words};
 use dream_base::alloc::Transient;
@@ -236,12 +236,14 @@ impl<'m> Vm<'m> {
             let ok = self.stacks.get(n as usize).is_some_and(|s| s.parked.is_some());
             return if ok { Ok(Ok(n as usize)) } else { ub("switch to a stack that is not suspended") };
         }
-        let words = |n: u64| (0..n).map(|k| self.mem.read_word(to + k * self.mem.word())).collect::<Res<Vec<u64>>>();
-        let arm = words(7)?[1] != 0;
-        let (size, at) = if arm { (20, 1) } else { (7, 6) };
-        let all = words(size)?;
-        match addr_func(self.m.narrow, all[at]) {
-            Some(f) if (0..all.len()).all(|k| k == at || all[k] == 0) && (f.0 as usize) < self.m.decls.len() && !self.is_external(f) => Ok(Err(f)),
+        let mut entry = 0;
+        for k in 0..WORDS_OF_NEW_STACK {
+            if entry == 0 {
+                entry = self.mem.read_word(to + k * self.mem.word())?;
+            }
+        }
+        match addr_func(self.m.narrow, entry) {
+            Some(f) if (f.0 as usize) < self.m.decls.len() && !self.is_external(f) => Ok(Err(f)),
             _ => ub("switch to a stack that was not prepared"),
         }
     }

@@ -294,7 +294,7 @@ impl Machine for Rv64 {
     }
     fn clobbers(i: &MInst) -> RegSet {
         match i.op {
-            Op::SwitchStack => Self::CALLER_SAVED,
+            Op::SwitchStack => Self::CALLER_SAVED.union(Self::CALLEE_SAVED).minus(RegSet::of([Reg(abi::FRAME.0)])),
             Op::Syscall => VECTORS,
             _ => RegSet::default(),
         }

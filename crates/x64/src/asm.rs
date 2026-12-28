@@ -1117,18 +1117,32 @@ impl Asm {
         self.byte(0x64);
         self.mov_store(Sz::Q, place, block);
     }
-    pub fn bytes_of_stack_limits(&self) -> u32 {
-        if self.os == Os::Windows { 8 * LIMITS_OF_STACK.len() as u32 } else { 0 }
+    pub fn bytes_of_switch(&self) -> u32 {
+        8 + if self.os == Os::Windows { 8 * LIMITS_OF_STACK.len() as u32 } else { 0 }
     }
-    pub fn save_limits_of_stack(&mut self) {
-        if self.os == Os::Windows {
-            LIMITS_OF_STACK.iter().for_each(|at| self.push_gs(*at));
+    pub fn switch_stack(&mut self, save: Reg, to: Reg, block: Option<Reg>, free: Reg, pushed: u32) {
+        let resume = self.label();
+        let limits: &[i32] = if self.os == Os::Windows { &LIMITS_OF_STACK } else { &[] };
+        let mut below = pushed;
+        for at in limits {
+            self.push_gs(*at);
+            below += 8;
+            self.height(Height::below(below));
         }
-    }
-    pub fn restore_limits_of_stack(&mut self) {
-        if self.os == Os::Windows {
-            LIMITS_OF_STACK.iter().rev().for_each(|at| self.pop_gs(*at));
+        self.lea(Sz::Q, free, Mem::label(resume));
+        self.push(free);
+        self.height(Height::below(below + 8));
+        self.mov_store(Sz::Q, Mem::base(save, 0), Reg::RSP);
+        if let Some(block) = block {
+            self.set_thread_ptr(block, free);
         }
+        self.mov(Sz::Q, Reg::RSP, to);
+        self.height(Height::UNKNOWN);
+        self.pop(free);
+        limits.iter().rev().for_each(|at| self.pop_gs(*at));
+        self.jmp_rm(free);
+        self.bind(resume);
+        self.height(Height::below(pushed));
     }
     fn push_gs(&mut self, disp: i32) {
         self.prefix(0x65);

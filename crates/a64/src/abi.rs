@@ -93,7 +93,7 @@ pub const fn is_entered_by_c(conv: Conv) -> bool {
 }
 pub const STACK_PAGE: u32 = 4096;
 pub const TRAP: u32 = 0xd000;
-pub const SWITCH_IMAGE: i32 = 160;
+pub const SWITCH_IMAGE: i32 = 16;
 
 pub const UNWIND_FRAME: u32 = 0x0400_0000;
 pub const UNWIND_FRAMELESS: u32 = 0x0200_0000;

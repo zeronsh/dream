@@ -333,4 +333,9 @@ impl<M: Machine> MFunc<M> {
             M::clobbers(i)
         }
     }
+    pub fn loses(&self, i: &MInst<M>) -> (RegSet, RegSet) {
+        let all = self.clobbers(i);
+        let halves = if i.op == M::Op::SWITCH_STACK { RegSet::default() } else { all.inter(M::HALF_SAVED) };
+        (all.minus(halves), halves)
+    }
 }

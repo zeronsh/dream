@@ -22,7 +22,7 @@ const PARENT: i32 = 4;
 const PLACE: i32 = 8;
 const FAILED: i32 = 12;
 const RESULTS: u32 = 16;
-const CODE_OF_NEW_STACK: i32 = 24;
+const CODE_OF_NEW_STACK: i32 = 8;
 const ALIGNMENT: u32 = 16;
 
 const EXPORT: &str = "export.";

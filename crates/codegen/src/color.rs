@@ -234,11 +234,11 @@ impl<M: Machine> Colorer<'_, M> {
                 let nd = ins.ndefs as usize;
                 let ops = f.opnds(ins);
                 let base = ins.ops as usize;
-                let clobbers = f.clobbers(ins);
-                self.out.occ[2 * i as usize + 1] |= M::Word::of(clobbers.minus(M::HALF_SAVED));
-                self.clobbered = self.clobbered.union(clobbers);
-                if !clobbers.inter(M::HALF_SAVED).is_empty() {
-                    self.halves_lost.push((2 * i + 1, M::Word::of(clobbers.inter(M::HALF_SAVED))));
+                let (clobbers, halves) = f.loses(ins);
+                self.out.occ[2 * i as usize + 1] |= M::Word::of(clobbers);
+                self.clobbered = self.clobbered.union(clobbers).union(halves);
+                if !halves.is_empty() {
+                    self.halves_lost.push((2 * i + 1, M::Word::of(halves)));
                 }
                 for (k, o) in ops.iter().enumerate() {
                     let frag = self.p.op_frag[base + k];
@@ -465,7 +465,7 @@ impl<M: Machine> Colorer<'_, M> {
         let mut fixed_of: Vec<(u32, u32)> = fixed.clone().map(|k| (self.fixed[k].frag, k as u32)).filter(|x| x.0 != MEM).collect();
         fixed_of.sort_unstable();
         let fixed_in = |frags: &[u32]| -> Vec<u32> { frags.iter().flat_map(|&i| fixed_of[fixed_of.partition_point(|x| x.0 < i)..].iter().take_while(move |x| x.0 == i)).map(|x| x.1).collect() };
-        let clobbering: Vec<(u32, M::Word)> = insts.clone().map(|i| (2 * i, M::Word::of(f.clobbers(&f.insts[i as usize]).minus(M::HALF_SAVED)))).filter(|c| !c.1.is_none()).collect();
+        let clobbering: Vec<(u32, M::Word)> = insts.clone().map(|i| (2 * i, M::Word::of(f.loses(&f.insts[i as usize]).0))).filter(|c| !c.1.is_none()).collect();
         let homes: Vec<u32> = (first..last)
             .map(|i| {
                 let x = &p.frags[i as usize];
@@ -508,7 +508,7 @@ impl<M: Machine> Colorer<'_, M> {
     fn vacate(&mut self, insts: Range<u32>, fixed: Range<usize>) {
         for i in insts {
             self.out.occ[2 * i as usize] = M::Word::NONE;
-            self.out.occ[2 * i as usize + 1] = M::Word::of(self.f.clobbers(&self.f.insts[i as usize]).minus(M::HALF_SAVED));
+            self.out.occ[2 * i as usize + 1] = M::Word::of(self.f.loses(&self.f.insts[i as usize]).0);
         }
         for k in fixed {
             let x = self.fixed[k];

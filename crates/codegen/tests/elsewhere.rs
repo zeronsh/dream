@@ -94,3 +94,20 @@ fn equal_ways_out_are_there_once_in_a_small_program() {
         assert_eq!(constants, 1, "{name}: {:02x?}", c.bytes);
     }
 }
+
+#[test]
+fn a_change_of_stack_saves_registers_once_for_a_function() {
+    let changes = |n: usize| {
+        let all: String = (0..n).map(|k| format!("  v{} = load.ptr v1 + 0 align 8\n  v{} = switchstack v0, v{}, v{}\n", k * 2 + 3, k * 2 + 4, k * 2 + 3, k * 2 + 2)).collect();
+        format!("func @main(v0: ptr, v1: ptr, v2: i64) -> i64 {{\nb0:\n{all}  ret v{}\n}}\n", n * 2 + 2)
+    };
+    for (target, name) in PLACES {
+        let bytes = |n: usize| {
+            let m = parse_module(&changes(n)).unwrap_or_else(|e| panic!("{e:?}"));
+            let main = m.find("main").unwrap();
+            compile(&m, main, m.bodies[main].as_ref().unwrap(), &Ctx { cpu: Cpu::named(name).unwrap(), check: true, target, ..Ctx::default() }).bytes.len()
+        };
+        let more = bytes(9) - bytes(8);
+        assert!(more <= if target.arch == Arch::X64 { 40 } else { 56 }, "{name}: {more} bytes for one more");
+    }
+}

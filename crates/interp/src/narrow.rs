@@ -4,7 +4,7 @@ use dream_ir::*;
 const WORD: i64 = 1 << 32;
 const BACK: i64 = 4;
 const WORKER: &str = "worker";
-const CODE_OF_NEW_STACK: i32 = 24;
+const CODE_OF_NEW_STACK: i32 = 8;
 
 fn cut(ty: &mut Type) {
     if *ty == Type::PTR {

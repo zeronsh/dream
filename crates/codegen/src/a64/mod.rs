@@ -309,7 +309,7 @@ impl Machine for A64 {
     fn clobbers(i: &MInst) -> RegSet {
         match i.op {
             Op::Syscall | Op::Privileged => RegSet(0xffff).minus(RegSet(1)),
-            Op::SwitchStack => Self::clobbered_by(Conv::Dream),
+            Op::SwitchStack => Self::clobbered_by(Conv::Dream).union(Self::CALLEE_SAVED),
             _ => RegSet::default(),
         }
     }

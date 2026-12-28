@@ -608,31 +608,8 @@ impl Emit<X64> for Emitter<'_> {
             RepMovs => self.asm.rep_movs(sz),
             RepStos => self.asm.rep_stos(sz),
             SwitchStack => {
-                self.extra_stack = self.extra_stack.max(8 + 8 * X64::SAVE_ORDER.len() as u32 + self.asm.bytes_of_stack_limits());
-                let resume = self.asm.label();
-                self.asm.lea(Sz::Q, Reg::RAX, Mem::label(resume));
-                self.asm.push(Reg::RAX);
-                self.asm.height(Height::below(8));
-                for (k, r) in X64::SAVE_ORDER.iter().enumerate() {
-                    self.asm.push(Reg(r.0));
-                    self.asm.height(Height::below(16 + 8 * k as u32));
-                }
-                self.asm.save_limits_of_stack();
-                self.asm.mov_store(Sz::Q, Mem::base(Reg::RSI, 0), Reg::RSP);
-                if i.sub == 1 {
-                    self.asm.set_thread_ptr(Reg::RCX, Reg::RAX);
-                }
-                self.asm.mov(Sz::Q, Reg::RSP, Reg::RDX);
-                self.asm.height(Height::UNKNOWN);
-                self.asm.restore_limits_of_stack();
-                for r in X64::SAVE_ORDER.iter().rev() {
-                    self.asm.pop(Reg(r.0));
-                }
-                self.asm.pop(Reg::RCX);
-                self.asm.mov(Sz::Q, Reg::RAX, Reg::RDI);
-                self.asm.jmp_rm(Reg::RCX);
-                self.asm.bind(resume);
-                self.asm.height(Height::BODY);
+                self.extra_stack = self.extra_stack.max(self.asm.bytes_of_switch());
+                self.asm.switch_stack(Reg::RSI, Reg::RDX, (i.sub == 1).then_some(Reg::RCX), Reg::RAX, 0);
             }
             ThreadPtr => {
                 let r = self.r(0);

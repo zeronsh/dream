@@ -27,6 +27,7 @@ pub fn addr_func(narrow: bool, a: u64) -> Option<FuncId> {
     let hi = (a >> 32) as u32;
     (a as u32 == 0 && (FUNC_BASE..CONT_BASE).contains(&hi)).then_some(FuncId(hi & !FUNC_BASE))
 }
+pub const WORDS_OF_NEW_STACK: u64 = 3;
 pub fn cont_addr(narrow: bool, n: u32) -> u64 {
     if narrow { NARROW_CONTS as u64 + n as u64 * 16 } else { ((CONT_BASE | n) as u64) << 32 }
 }

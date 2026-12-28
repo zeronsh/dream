@@ -44,7 +44,7 @@ pub fn switch(from: ptr<Context>, to: ptr<Context>, value: usize = 0) -> usize
     let texts = block.add(WRITE_WORD)
     simd_store(addr_of(from.place().texts).cast<usize>(), simd_load<usize, 4>(texts))
     simd_store(texts, simd_load<usize, 4>(addr_of(to.place().texts).cast<usize>()))
-    if block.add(COMPANY_WORD).load() == 0 { block.add(COMPANY_WORD).store(1) }
+    block.add(COMPANY_WORD).store(1)
     switch_stack(addr_of(from.place().stack_at), to.peek().stack_at, value)
 }
 

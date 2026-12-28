@@ -987,7 +987,7 @@ impl<'m> Machine<'m> {
 
     fn switch_stack(&mut self, save: Val, to: Val, arg: Val) -> Res<()> {
         let narrow = self.m.narrow;
-        let (pointer, int, word, align) = if narrow { (Type::PTR32, Type::I32, 4, 2) } else { (Type::PTR, Type::I64, 8, 3) };
+        let (pointer, word, align) = if narrow { (Type::PTR32, 4, 2) } else { (Type::PTR, 8, 3) };
         self.mem.store(&Val::pointer(narrow, cont_addr(narrow, self.fiber as u32)), &save, 0, align)?;
         let stack = std::mem::take(&mut self.stack);
         let from = std::mem::replace(&mut self.fibers[self.fiber], Fiber::Parked(stack));
@@ -1008,16 +1008,11 @@ impl<'m> Machine<'m> {
             self.set(result, Val { ty: Type::I64, ..arg });
             return Ok(());
         }
-        let mut entry = self.mem.load(pointer, &to, word, align, false)?;
-        let arm = !entry.is_undef() && entry.w[0] != 0;
-        for k in (0..if arm { 20 } else { 6 }).filter(|k| !arm || *k != 1) {
-            let w = self.mem.load(int, &to, k * word, align, false)?;
-            if w.is_undef() || w.w[0] != 0 {
-                return ub("switch to a stack that was not prepared");
+        let mut entry = self.mem.load(pointer, &to, 0, align, false)?;
+        for k in 1..WORDS_OF_NEW_STACK as i64 {
+            if !entry.is_undef() && entry.w[0] == 0 {
+                entry = self.mem.load(pointer, &to, k * word, align, false)?;
             }
-        }
-        if !arm {
-            entry = self.mem.load(pointer, &to, 6 * word, align, false)?;
         }
         let Some(f) = addr_func(narrow, entry.w[0]).filter(|f| !entry.is_undef() && (f.0 as usize) < self.m.decls.len()) else { return ub("a prepared stack does not hold a function address") };
         let ps = &self.m.decls[f].sig.params;

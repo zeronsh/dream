@@ -488,8 +488,18 @@ impl Control<Rv64> for CompilerRv<'_> {
         let vals = &vals[..if moves { 4 } else { 3 }];
         self.fixed_args(vals, &[Reg::A1, Reg::A2, Reg::A0, Reg::A3][..vals.len()], Rv64::CLOBBERS);
         self.makes_calls = true;
-        self.extra_stack = self.extra_stack.max(abi::SWITCH_IMAGE as u32);
+        let kept = SAVED_INTS.into_iter().filter(|r| ![FP, THREAD].contains(r)).chain(SAVED_FLOATS).zip(0..);
+        let room = (kept.clone().count() as u32 * 8).next_multiple_of(16) as i32;
+        self.extra_stack = self.extra_stack.max((room + abi::SWITCH_IMAGE) as u32);
+        self.a.rri(ADDI, Reg::SP, Reg::SP, -room);
+        for (r, k) in kept.clone() {
+            self.a.store(if r.is_float() { FSD } else { SD }, r, Reg::SP, 8 * k);
+        }
         self.a.switch_stack(Reg::A1, Reg::A2, moves.then_some(Reg::A3));
+        for (r, k) in kept {
+            self.a.load(if r.is_float() { FLD } else { LD }, r, Reg::SP, 8 * k);
+        }
+        self.a.rri(ADDI, Reg::SP, Reg::SP, room);
         self.bury_args(vals);
         self.define(result, Reg::A0);
     }

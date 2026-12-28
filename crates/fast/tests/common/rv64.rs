@@ -5,7 +5,7 @@ use dream_validate::Report;
 pub const GUARDED: u32 = 11;
 pub const UNMAPPED: u32 = 11;
 pub const GETPID: i64 = 172;
-pub const SWITCH: usize = 192;
+pub const SWITCH: usize = 16;
 pub const RESUME: usize = 8;
 pub const LEFT_BEHIND: u32 = 184;
 

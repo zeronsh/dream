@@ -78,7 +78,7 @@ pub fn writes<M: Machine>(f: &MFunc<M>, a: &Allocation, ins: &MInst<M>) -> RegSe
         }
         w = w.union(f.calls[ins.imm as usize].clobbers.minus(M::HALF_SAVED));
     }
-    w.union(f.clobbers(ins).minus(M::HALF_SAVED))
+    w.union(f.loses(ins).0)
 }
 
 fn framed<M: Machine>(f: &MFunc<M>, l: Loc) -> bool {
@@ -122,8 +122,7 @@ pub fn demands<M: Machine>(f: &MFunc<M>, a: &Allocation) -> (RegSet, RegSet, Nee
         for ins in &f.insts[d.insts.start as usize..d.insts.end as usize] {
             let w = writes(f, a, ins);
             written = written.union(w);
-            let lost = if ins.op.is_tail_call() { f.calls[ins.imm as usize].clobbers } else { f.clobbers(ins) };
-            halves_lost = halves_lost.union(lost.inter(M::HALF_SAVED));
+            halves_lost = halves_lost.union(if ins.op.is_tail_call() { f.calls[ins.imm as usize].clobbers.inter(M::HALF_SAVED) } else { f.loses(ins).1 });
             need |= ins.op.enters_callee() || matches!(ins.msym, MSym::Slot | MSym::Out) || w.inter(f.saved()).0 != 0 || a.loc[ins.range()].iter().any(|l| framed(f, *l));
         }
         blocks.push(need);

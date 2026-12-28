@@ -847,9 +847,8 @@ impl<M: Machine> Spiller<'_, M> {
         let ops = f.opnds(ins);
         let nd = ins.ndefs as usize;
         let mut fixed_early: Bits = 0;
-        let clobbers = f.clobbers(ins);
-        let halves_lost = clobbers.inter(M::HALF_SAVED);
-        let mut fixed_late = clobbers.minus(M::HALF_SAVED).0;
+        let (clobbers, halves_lost) = f.loses(ins);
+        let mut fixed_late = clobbers.0;
         let mut passing: Bits = 0;
         let mut early = [0u32; CLASSES];
         let mut late = [0u32; CLASSES];

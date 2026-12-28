@@ -823,30 +823,18 @@ impl Control<X64> for Compiler64<'_> {
         let vals = &vals[..if moves { 4 } else { 3 }];
         self.fixed_args(vals, &[Reg::RCX, Reg::RDX, Reg::RAX, Reg::R9][..vals.len()], X64::CLOBBERS);
         self.makes_calls = true;
-        self.extra_stack = self.extra_stack.max(56 + self.a.bytes_of_stack_limits());
-        let resume = self.a.label();
+        self.extra_stack = self.extra_stack.max(8 * PUSH_ORDER.len() as u32 + self.a.bytes_of_switch());
         self.a.mov(Sz::Q, Reg::RDI, Reg::RAX);
-        self.a.lea(Sz::Q, Reg::R8, Mem::label(resume));
-        self.a.push(Reg::R8);
-        self.a.height(Height::below(8));
-        for (r, n) in PUSH_ORDER.into_iter().zip(2..) {
+        for (r, n) in PUSH_ORDER.into_iter().zip(1..) {
             self.a.push(r);
             self.a.height(Height::below(8 * n));
         }
-        self.a.save_limits_of_stack();
-        self.a.mov_store(Sz::Q, Mem::base(Reg::RCX, 0), Reg::RSP);
-        if moves {
-            self.a.set_thread_ptr(Reg::R9, Reg::R8);
-        }
-        self.a.mov(Sz::Q, Reg::RSP, Reg::RDX);
-        self.a.height(Height::UNKNOWN);
-        self.a.restore_limits_of_stack();
-        for r in PUSH_ORDER.into_iter().rev() {
+        self.a.switch_stack(Reg::RCX, Reg::RDX, moves.then_some(Reg::R9), Reg::R8, 8 * PUSH_ORDER.len() as u32);
+        for (n, r) in PUSH_ORDER.into_iter().enumerate().rev() {
             self.a.pop(r);
+            self.a.height(Height::below(8 * n as u32));
         }
-        self.a.ret();
-        self.a.bind(resume);
-        self.a.height(Height::BODY);
+        self.a.mov(Sz::Q, Reg::RAX, Reg::RDI);
         self.bury_args(vals);
         self.define(result, Reg::RAX);
     }

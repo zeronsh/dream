@@ -3,9 +3,8 @@ use super::*;
 const STACK: u64 = 1 << 17;
 fn image() -> (u64, u64) {
     match machine().family {
-        Family::A64 => (160, 8),
-        Family::Rv64 => (192, 8),
-        Family::X64 => (64, 48),
+        Family::A64 | Family::Rv64 => (16, 8),
+        Family::X64 => (16, 0),
     }
 }
 

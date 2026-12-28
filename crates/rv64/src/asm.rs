@@ -1,4 +1,4 @@
-use crate::abi::{FRAME, Reg, SAVED_FLOATS, STACK_PAGE, SWITCHED_INTS, SWITCH_IMAGE, THREAD};
+use crate::abi::{FRAME, Reg, STACK_PAGE, SWITCH_IMAGE, THREAD};
 use crate::compress::{branch, compress, is_near_branch, jump};
 use crate::imm;
 use crate::insts::Encode;
@@ -327,28 +327,17 @@ impl Asm {
         let resume = self.label();
         self.rri(ADDI, Reg::SP, Reg::SP, -SWITCH_IMAGE);
         self.address_of(Reg::T5, resume);
-        self.image(true);
+        self.store(SD, FRAME, Reg::SP, 0);
+        self.store(SD, Reg::T5, Reg::SP, 8);
         self.store(SD, Reg::SP, save, 0);
         if let Some(block) = block {
             self.set_thread_ptr(block);
         }
-        self.mov(Reg::SP, to);
-        self.image(false);
-        self.rri(ADDI, Reg::SP, Reg::SP, SWITCH_IMAGE);
+        self.load(LD, FRAME, to, 0);
+        self.load(LD, Reg::T5, to, 8);
+        self.rri(ADDI, Reg::SP, to, SWITCH_IMAGE);
         self.jr(Reg::T5);
         self.bind(resume);
-    }
-    fn image(&mut self, stores: bool) {
-        let own = SWITCHED_INTS[1..].iter().chain(&SAVED_FLOATS);
-        for (k, &r) in [FRAME, Reg::T5].iter().chain(own).enumerate() {
-            let at = k as i32 * 8;
-            match (stores, r.is_float()) {
-                (true, false) => self.store(SD, r, Reg::SP, at),
-                (true, true) => self.store(FSD, r, Reg::SP, at),
-                (false, false) => self.load(LD, r, Reg::SP, at),
-                (false, true) => self.load(FLD, r, Reg::SP, at),
-            }
-        }
     }
 
     pub fn mark(&self) -> (usize, usize) {

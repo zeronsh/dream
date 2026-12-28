@@ -689,7 +689,6 @@ impl Control<A64> for Compiler64<'_> {
         let vals = &vals[..if moves { 4 } else { 3 }];
         self.fixed_args(vals, &[Reg::X1, Reg::X2, Reg::X0, Reg::X3][..vals.len()], A64::CLOBBERS);
         self.makes_calls = true;
-        self.extra_stack = self.extra_stack.max(abi::SWITCH_IMAGE as u32);
         const IMAGE: [(Reg, Reg); 9] = [
             (Reg::X19, Reg::X20),
             (Reg::X21, Reg::X22),
@@ -701,12 +700,15 @@ impl Control<A64> for Compiler64<'_> {
             (Reg::v(12), Reg::v(13)),
             (Reg::v(14), Reg::v(15)),
         ];
+        const KEPT: i32 = 16 * IMAGE.len() as i32;
+        self.extra_stack = self.extra_stack.max((KEPT + abi::SWITCH_IMAGE) as u32);
+        for (k, (x, y)) in IMAGE.into_iter().enumerate() {
+            let at = if k == 0 { At::Pre(Reg::SP, -KEPT) } else { At::Off(Reg::SP, 16 * k as i32) };
+            self.a.pair(if x.is_vec() { STP_D } else { STP_X }, x, y, at);
+        }
         let resume = self.a.label();
         self.a.adr(FAR, resume);
         self.a.pair(STP_X, Reg::FP, FAR, At::Pre(Reg::SP, -abi::SWITCH_IMAGE));
-        for (k, (x, y)) in IMAGE.into_iter().enumerate() {
-            self.a.pair(if x.is_vec() { STP_D } else { STP_X }, x, y, At::Off(Reg::SP, 16 + 16 * k as i32));
-        }
         self.a.mov_sp(FAR, Reg::SP);
         self.a.store(STR_X, FAR, At::base(Reg::X1));
         if moves {
@@ -714,12 +716,13 @@ impl Control<A64> for Compiler64<'_> {
         }
         self.a.mov_sp(Reg::SP, Reg::X2);
         self.a.height(Height::UNKNOWN);
-        for (k, (x, y)) in IMAGE.into_iter().enumerate() {
-            self.a.pair(if x.is_vec() { LDP_D } else { LDP_X }, x, y, At::Off(Reg::SP, 16 + 16 * k as i32));
-        }
         self.a.pair(LDP_X, Reg::FP, FAR, At::Post(Reg::SP, abi::SWITCH_IMAGE));
         self.a.br(FAR);
         self.a.bind(resume);
+        for (k, (x, y)) in IMAGE.into_iter().enumerate().rev() {
+            let at = if k == 0 { At::Post(Reg::SP, KEPT) } else { At::Off(Reg::SP, 16 * k as i32) };
+            self.a.pair(if x.is_vec() { LDP_D } else { LDP_X }, x, y, at);
+        }
         self.a.height(Height::BODY);
         self.bury_args(vals);
         self.define(result, Reg::X0);

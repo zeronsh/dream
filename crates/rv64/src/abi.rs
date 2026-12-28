@@ -103,8 +103,7 @@ pub const fn is_entered_by_c(conv: Conv) -> bool {
 pub const SOME_VECTORS: u64 = 1;
 pub const FLOATS: RegSet = RegSet(0xffff_ffff << 32);
 pub const STACK_PAGE: u32 = 4096;
-pub const SWITCH_IMAGE: i32 = 192;
-pub const SWITCHED_INTS: [Reg; 11] = [Reg::S0, Reg::S1, Reg::S2, Reg::S3, Reg::S4, Reg::S5, Reg::S6, Reg::S7, Reg::S8, Reg::S9, CTX];
+pub const SWITCH_IMAGE: i32 = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Place {

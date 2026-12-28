@@ -134,7 +134,7 @@ impl Isel<'_, X64> {
                 if block.is_some() {
                     uses.push(Opnd::fixed(self.reg(block), Reg::RCX));
                 }
-                self.push(i, &[Opnd::fixed(d, Reg::RAX)], &uses);
+                self.push(i, &[Opnd::fixed(d, Reg::RDI)], &uses);
             }
             Pause => self.push(MInst { flags: MInst::EFFECT, ..MInst::new(Op::Pause, 8) }, &[], &[]),
             Prefetch(p) => {

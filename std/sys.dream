@@ -5252,27 +5252,26 @@ pub fn prepare_stack(top: usize, start: usize, end: usize, code: usize, below: u
     requires aligned_to(top, 16) && inside(int_to_ptr<usize>(top - 192), 24)
 {
     if on_windows() {
-        let image = int_to_ptr<usize>(top - 88)
-        image.store(start - below)
-        image.add(1).store(start)
-        image.add(2).store(end)
-        for i in 3..9usize { image.add(i).store(0) }
-        image.add(9).store(code)
+        let image = int_to_ptr<usize>(top - 40)
+        image.store(code)
+        image.add(1).store(start - below)
+        image.add(2).store(start)
+        image.add(3).store(end)
         image.address()
-    } else if on_arm() {
-        let image = int_to_ptr<usize>(top - 160)
-        ptr_set(image.cast<u8>(), 0, 160)
+    } else if on_arm() || on_riscv() {
+        let image = int_to_ptr<usize>(top - 16)
+        image.store(0)
         image.add(1).store(code)
         image.address()
-    } else if on_riscv() {
-        let image = int_to_ptr<usize>(top - 192)
-        ptr_set(image.cast<u8>(), 0, 192)
-        image.add(1).store(code)
+    } else if on_wasm() {
+        let image = int_to_ptr<usize>(top - 32)
+        image.store(0)
+        image.add(1).store(0)
+        image.add(2).store(code)
         image.address()
     } else {
-        let image = int_to_ptr<usize>(top - 64)
-        for i in 0..6usize { image.add(i).store(0) }
-        image.add(6).store(code)
+        let image = int_to_ptr<usize>(top - 16)
+        image.store(code)
         image.address()
     }
 }

@@ -196,7 +196,7 @@ impl<M: Machine> Turner<'_, M> {
         let start = 2 * insts.start;
         let mut busy = vec![M::Word::NONE; 2 * insts.len()];
         for i in insts.clone() {
-            busy[(2 * i + 1 - start) as usize] = M::Word::of(self.f.clobbers(&self.f.insts[i as usize]).minus(M::HALF_SAVED));
+            busy[(2 * i + 1 - start) as usize] = M::Word::of(self.f.loses(&self.f.insts[i as usize]).0);
         }
         let from = self.fixed.partition_point(|x| x.point < start);
         for x in self.fixed[from..].iter().take_while(|x| x.point < 2 * insts.end) {

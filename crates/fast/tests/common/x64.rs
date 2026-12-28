@@ -5,8 +5,8 @@ use dream_validate::{Machine, Report};
 pub const GUARDED: u32 = 11;
 pub const UNMAPPED: u32 = 11;
 pub const GETPID: i64 = if cfg!(target_os = "freebsd") { 20 } else { 39 };
-pub const SWITCH: usize = 104;
-pub const RESUME: usize = 48;
+pub const SWITCH: usize = 56;
+pub const RESUME: usize = 0;
 pub const LEFT_BEHIND: u32 = 56;
 
 pub fn is_trap(code: &[u8]) -> bool {
