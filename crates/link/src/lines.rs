@@ -125,7 +125,7 @@ impl<'a> LineIndex<'a> {
         LineIndex { sources, numbers: sources.numbers(), lines: sources.files.iter().chain(sources.texts.iter()).map(|_| OnceLock::new()).collect() }
     }
     pub fn cursor(&self) -> Cursor<'_, 'a> {
-        Cursor { index: self, file: 0, line: 0, start: 1, end: 0, last: 0 }
+        Cursor { index: self, file: 0, line: 0, start: 1, end: 0, last: 0, within: None }
     }
     fn lines(&self, file: usize, source: &'a SourceFile) -> &Lines<'a> {
         self.lines[file].get_or_init(|| match source.text.lengths_of_lines() {
@@ -170,8 +170,15 @@ pub struct Cursor<'i, 'a> {
     start: u32,
     end: u32,
     last: u32,
+    within: Option<Within<'i, 'a>>,
 }
-impl Cursor<'_, '_> {
+#[derive(Clone, Copy)]
+struct Within<'i, 'a> {
+    base: u32,
+    len: u32,
+    lines: &'i Lines<'a>,
+}
+impl<'i, 'a> Cursor<'i, 'a> {
     pub fn last(&self) -> u32 {
         self.last
     }
@@ -181,20 +188,26 @@ impl Cursor<'_, '_> {
         }
         let pos = self.index.sources.settled(span.lo);
         if !(self.start..self.end).contains(&pos) {
-            let id = self.index.sources.file_at(pos)?;
-            let (file, source) = (self.index.sources.index_of(id), self.index.sources.file(id));
-            let offset = pos - source.base;
-            if offset as usize > source.text.len() {
-                return None;
-            }
-            let line = self.index.lines(file, source).at(offset);
-            self.file = self.index.numbers[file];
+            let known = self.within.filter(|w| pos.checked_sub(w.base).is_some_and(|offset| offset <= w.len));
+            let of = known.or_else(|| self.enter(pos))?;
+            let line = of.lines.at(pos - of.base);
             self.line = line.number;
-            self.start = source.base + line.start;
-            self.end = source.base + line.end;
+            self.start = of.base + line.start;
+            self.end = of.base + line.end;
         }
         self.last = pos;
         Some(Position { file: self.file, line: self.line, column: pos - self.start + 1 })
+    }
+    #[cold]
+    fn enter(&mut self, pos: u32) -> Option<Within<'i, 'a>> {
+        let id = self.index.sources.file_at(pos)?;
+        let (file, source) = (self.index.sources.index_of(id), self.index.sources.file(id));
+        if pos - source.base > source.text.len() as u32 {
+            return None;
+        }
+        self.file = self.index.numbers[file];
+        self.within = Some(Within { base: source.base, len: source.text.len() as u32, lines: self.index.lines(file, source) });
+        self.within
     }
 }
 

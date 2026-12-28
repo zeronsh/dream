@@ -1632,6 +1632,16 @@ impl Scan<'_> {
         }
     }
     fn expr(&mut self, e: ExprId) -> bool {
+        match self.b.exprs[e].kind {
+            ExprKind::Local(l) => self.name(e, l),
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Const(..) | ExprKind::FnItem(..) => {}
+            _ => return self.with_parts(e),
+        }
+        self.info.size += !self.unused.contains(e.0 as usize) as u32;
+        false
+    }
+    #[inline(never)]
+    fn with_parts(&mut self, e: ExprId) -> bool {
         if let ExprKind::If { cond, els, .. } = self.b.exprs[e].kind
             && self.is_left_out(cond)
         {
@@ -1692,14 +1702,6 @@ impl Scan<'_> {
     fn visit(&mut self, e: ExprId) -> bool {
         let b = self.b;
         self.info.size += 1;
-        match b.exprs[e].kind {
-            ExprKind::Local(l) => {
-                self.name(e, l);
-                return false;
-            }
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Const(..) | ExprKind::FnItem(..) => return false,
-            _ => {}
-        }
         if let ExprKind::Call { jumps: true, .. } = b.exprs[e].kind {
             self.root = ExprId::NONE;
         }

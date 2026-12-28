@@ -9,6 +9,10 @@ fn is_final(t: Ty) -> bool {
     t == NO || !t.has(OPEN)
 }
 
+fn are_final(ts: Tys) -> bool {
+    ts.iter().all(|t| !t.has(OPEN))
+}
+
 impl<'a> Fcx<'a> {
     pub fn finish(&mut self) {
         self.unbind(0);
@@ -368,7 +372,7 @@ impl<'a> Fcx<'a> {
         if matches!(t.kind(), TyKind::ErrorSet(_)) { self.errors_in(t) } else { self.normalize(t) }
     }
     pub fn final_tys(&mut self, ts: Tys) -> Tys {
-        if ts.iter().all(|t| !t.has(OPEN)) { ts } else { intern_tys(&ts.iter().map(|t| self.final_ty(*t)).collect::<Vec<_>>()) }
+        if are_final(ts) { ts } else { intern_tys(&ts.iter().map(|t| self.final_ty(*t)).collect::<Vec<_>>()) }
     }
     fn final_target(&mut self, method: DefId, args: Tys) -> Option<(DefId, Tys)> {
         let tr = self.cx.p.defs[method].parent;
@@ -416,8 +420,17 @@ impl<'a> Fcx<'a> {
         for i in 0..self.body.exprs.len() {
             let id = ExprId(i as u32);
             let x = &self.body.exprs[id];
-            if is_final(x.ty) && !self.s.infer.is_outgrown() && matches!(x.kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Block { .. } | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Coerce(..) | ExprKind::If { .. } | ExprKind::Assign { .. } | ExprKind::Index(..) | ExprKind::Adt { .. } | ExprKind::Interp { .. } | ExprKind::Return(_) | ExprKind::Len(_)) {
-                continue;
+            if is_final(x.ty) && !self.s.infer.is_outgrown() {
+                match x.kind {
+                    ExprKind::Int(n) if matches!(x.ty.kind(), TyKind::Int(t) if (int_min(t)..=int_max(t)).contains(&n)) => continue,
+                    ExprKind::Call { callee: Callee::Fn { args, .. }, fails, .. } if is_final(fails) && are_final(args) => continue,
+                    ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::AssignOp { .. } => {
+                        self.check_settled(x.kind, x.span);
+                        continue;
+                    }
+                    ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Call { .. } | ExprKind::Intrinsic { .. } | ExprKind::Const(..) | ExprKind::FnItem(..) | ExprKind::Repeat(..) | ExprKind::Fail { .. } | ExprKind::For { .. } => {}
+                    _ => continue,
+                }
             }
             let x = *x;
             let mut ty = self.final_ty(x.ty);

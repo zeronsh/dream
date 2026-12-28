@@ -15,10 +15,12 @@ impl Fcx<'_> {
 
     pub fn keep_behind(&mut self) {
         let lent = |l: &Local| l.kind == LocalKind::Param(Mode::Mut) && matches!(l.ty.kind(), TyKind::Any(_));
-        let handed = |t: Ty| match t.kind() {
-            TyKind::MutRef(x) => x.is_lent_behind(),
-            TyKind::Any(_) => t.is_lent_behind(),
-            _ => false,
+        let handed = |t: Ty| {
+            !t.has_no_parts() && match t.kind() {
+                TyKind::MutRef(x) => x.is_lent_behind(),
+                TyKind::Any(_) => t.is_lent_behind(),
+                _ => false,
+            }
         };
         if !self.body.locals.iter().any(lent) && !self.body.exprs.iter().any(|x| handed(x.ty)) {
             return;
