@@ -151,7 +151,8 @@ const LEAST_APART: usize = 524288
 const MOST_RUNS: usize = 4
 const UNIT: usize = 16
 const BYTES_PER_LOOK: usize = 64
-const LEAST_EVENTS: usize = 64
+const LEAST_EVENTS: usize = 32
+const LARGEST_UNCOUNTED: usize = 12
 const LEAST_SPARE: usize = 1048576
 const TIMES_PAUSED: u64 = 100
 const NANOS_PER_PAGE: u64 = 500
@@ -5087,7 +5088,7 @@ impl Heap {
         if self.joins == 0 || !self.goes_on_in_its_piece(bytes +% 2 *% LINE) {
             let (from, end) = (self.pages.pos, self.pages.end)
             if self.pages.chunk.at != 0 { self.lay_by(from, end) }
-            self.count_events(8)
+            self.count_event()
             let is_there = self.enter_any(bytes) ||
                 self.left_until_gathered == 0 && self.joins_some() && self.enter_any(bytes) ||
                 self.enter_fresh(bytes)
@@ -5161,9 +5162,9 @@ impl Heap {
         sum -% (self.fresh.to -% self.fresh.from)
     }
 
-    @inline
-    fn count_events(mut self, count: usize) {
-        self.events_left -%= count
+    @noinline
+    fn count_event(mut self) {
+        self.events_left -%= 1
         if self.events_left as isize <= 0 { self.look_for_spare() }
     }
 
@@ -5286,7 +5287,7 @@ impl Heap {
         requires power_of_two(align)
     {
         self.take_all_back()
-        if !is_simple() { self.count_events(1) }
+        if !is_simple() { self.count_event() }
         if !is_simple() && size <= most_in_field() && align <= LINE {
             return self.fields.take(size, false, false)
         }
@@ -5439,9 +5440,12 @@ impl Alloc for Heap {
         } else {
             let wanted = size_class(new, align)
             if class != 0 && wanted == class { return p }
+            if !is_simple() && wanted > LARGEST_UNCOUNTED { self.count_event() }
             let q = self.take_longer(wanted, new, align)
-            q.copy_from(p, old)
-            if class != 0 { self.leave_block(class, p) }
+            if class != 0 {
+                q.copy_from(p, old)
+                self.leave_block(class, p)
+            }
             q
         }
     }
@@ -6904,14 +6908,19 @@ test "a heap joins its free blocks in parts while the program goes on" {
     }
 }
 
-test "a heap gives back what lies free after a peak, and only that" {
-    if closes_what_ended() { return }
-    if for_size() || !is_only_reserved() || on_windows() || on_bsd() { return }
+fn pages_are_forgotten() -> bool {
     let place = map_plain(PAGE)
     ptr_set(int_to_ptr<u8>(place), 1, PAGE)
     sys.forget_pages(place, PAGE)
     let forgets = sys.pages_there(place, PAGE) == 0
     unmap_memory(place, PAGE)
+    forgets
+}
+
+test "a heap gives back what lies free after a peak, and only that" {
+    if closes_what_ended() { return }
+    if for_size() || !is_only_reserved() || on_windows() || on_bsd() { return }
+    let forgets = pages_are_forgotten()
     for size in [100usize, 1000, 12000, 40000] {
         var heap = Heap {}
         let h = addr_of_mut(mut heap)
@@ -6954,6 +6963,40 @@ test "a heap gives back what lies free after a peak, and only that" {
         held.free()
         h.change(|mut h| h.release())
     }
+}
+
+test "a program that only makes small lists after a peak gives its memory back meanwhile" {
+    if closes_what_ended() || is_simple() { return }
+    if !is_only_reserved() || on_windows() || on_bsd() || !tells_pages() { return }
+    var heap = Heap {}
+    let h = addr_of_mut(mut heap)
+    provide Alloc = in_heap(h.address())
+    let count = 40_000usize
+    var (blocks, held): (Vec<usize>, Vec<usize>) = ([], [])
+    for i in 0..count {
+        let p = Alloc.alloc(1000, 8)
+        ptr_set(p, i as u8, 1000)
+        if i % 500 == 9 { held.push(p.address()) } else { blocks.push(p.address()) }
+    }
+    for at in blocks { Alloc.free(int_to_ptr<u8>(at), 1000, 8) }
+    let before = pages_of_all(blocks)
+    h.change(|mut h| h.next_look = 1)
+    for i in 0..2000usize {
+        var list: Vec<u8> = []
+        for k in 0..300usize { list.push((i + k) as u8) }
+        for k in 0..300usize { expect list[k] == (i + k) as u8 }
+        list.free()
+    }
+    expect h.peek().joins == 0
+    expect !pages_are_forgotten() || pages_of_all(blocks) <= before / 4
+    for at in held {
+        for k in 0..1000usize {
+            expect int_to_ptr<u8>(at).add(k).load() == int_to_ptr<u8>(at).load()
+        }
+    }
+    blocks.free()
+    held.free()
+    h.change(|mut h| h.release())
 }
 
 fn pages_of_all(blocks: [usize]) -> usize {
