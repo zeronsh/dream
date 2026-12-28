@@ -1,0 +1,38 @@
+@trusted
+
+use std.context.{Context, Room, given, switch}
+use std.intrinsics.{addr_of, addr_of_mut, fn_addr}
+
+@noinline
+fn picked(xs: [i64], at: usize) -> i64 { xs[at] }
+
+@noinline
+fn walked(xs: [i64], from: ptr<Context>, to: ptr<Context>, last: usize) -> i64 {
+    var sum = 0
+    for i in 0..last {
+        sum += picked(xs, i)
+        let n = switch(from, to, i)
+        sum += picked(xs, n)
+    }
+    sum
+}
+
+fn main(args: [str])
+    needs Alloc, Out
+{
+    let turns = if args.len > 1 { 2usize } else { 3 }
+    let room = Room.new(65536) else { return }
+    var main = Context.empty()
+    var other = Context.empty()
+    let (here, there) = (addr_of_mut(mut main), addr_of_mut(mut other))
+    let xs = [1, 2, 3, 4, 5]
+    let run = || {
+        let mine = [7, 8, 9]
+        let n = turns
+        let s = walked(mine[..], there, here, n)
+        let far = switch(there, here, 40 + s as usize)
+        picked(mine[..], far)
+    }
+    there.store(room.begin(fn_addr(run), addr_of(run).address()))
+    Out.println("{walked(xs[..], here, there, 5)}")
+}

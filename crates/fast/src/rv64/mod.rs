@@ -149,6 +149,7 @@ impl Machine for Rv64 {
     const CLOBBERS: u64 = abi::CALLER_SAVED.0 | abi::SOME_VECTORS;
     const LATE: u64 = !(0xff << Reg::A0.0 | 0xff << 32 | 0xff << 42);
     const CTX: Reg = CTX;
+    const CHANGES_STACK: ([Reg; 4], Reg) = ([Reg::A1, Reg::A2, Reg::A0, Reg::A3], Reg::A0);
     const VIA: Reg = U;
     const VEC_SCRATCH: Reg = F31;
     const INT_SCRATCH: Option<Reg> = Some(T);
@@ -483,25 +484,9 @@ impl Control<Rv64> for CompilerRv<'_> {
         self.bury_args(vals);
         self.define(result, Reg::A0);
     }
-    fn switch_stack(&mut self, vals: [Value; 4], result: Value) {
-        let moves = vals[3].is_some();
-        let vals = &vals[..if moves { 4 } else { 3 }];
-        self.fixed_args(vals, &[Reg::A1, Reg::A2, Reg::A0, Reg::A3][..vals.len()], Rv64::CLOBBERS);
-        self.makes_calls = true;
-        let kept = SAVED_INTS.into_iter().filter(|r| ![FP, THREAD].contains(r)).chain(SAVED_FLOATS).zip(0..);
-        let room = (kept.clone().count() as u32 * 8).next_multiple_of(16) as i32;
-        self.extra_stack = self.extra_stack.max((room + abi::SWITCH_IMAGE) as u32);
-        self.a.rri(ADDI, Reg::SP, Reg::SP, -room);
-        for (r, k) in kept.clone() {
-            self.a.store(if r.is_float() { FSD } else { SD }, r, Reg::SP, 8 * k);
-        }
+    fn switch_stack(&mut self, moves: bool) {
+        self.extra_stack = self.extra_stack.max(abi::SWITCH_IMAGE as u32);
         self.a.switch_stack(Reg::A1, Reg::A2, moves.then_some(Reg::A3));
-        for (r, k) in kept {
-            self.a.load(if r.is_float() { FLD } else { LD }, r, Reg::SP, 8 * k);
-        }
-        self.a.rri(ADDI, Reg::SP, Reg::SP, room);
-        self.bury_args(vals);
-        self.define(result, Reg::A0);
     }
     fn thread_ptr(&mut self, v: Value) {
         let r = self.result(v);

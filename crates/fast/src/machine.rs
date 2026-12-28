@@ -94,6 +94,7 @@ pub trait Machine: Sized + 'static {
     const CLOBBERS: u64;
     const LATE: u64;
     const CTX: Self::Reg;
+    const CHANGES_STACK: ([Self::Reg; 4], Self::Reg);
     const VIA: Self::Reg;
     const FRAME: Option<Self::Reg> = None;
     const VEC_SCRATCH: Self::Reg;
@@ -171,7 +172,7 @@ pub trait Control<M: Machine> {
     fn jump_table(&mut self, c: M::Case, ty: Type, min: i64, range: i64, default: Label, table: impl Iterator<Item = Label>);
     fn syscall(&mut self, args: List<Value>, result: Value);
     fn privileged(&mut self, op: PrivilegedOp, n: u32, args: [Value; 2], result: Value);
-    fn switch_stack(&mut self, vals: [Value; 4], result: Value);
+    fn switch_stack(&mut self, moves: bool);
     fn thread_ptr(&mut self, v: Value);
     fn cycle_count(&mut self, v: Value);
 }

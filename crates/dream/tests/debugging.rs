@@ -271,6 +271,23 @@ fn tests_go_on_when_their_program_cannot_be_started_again() {
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "freebsd", windows, all(target_os = "macos", target_arch = "aarch64")))]
+fn a_panic_behind_a_change_of_stacks_names_every_call() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("behind-a-change");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.dream"), include_str!("data/fails_behind_a_change_of_stacks.dream")).unwrap();
+    let inside = ["in picked(xs = [7, 8, 9], at = 3) at a.dream:7:42", "in walked(xs = [7, 8, 9], from = ", " at a.dream:15:16", "  sum = 41, i = 2, n = 3", "in a callback in main() at a.dream:32:17", "mine = [7, 8, 9], n = 3"];
+    let outside = ["in picked(xs = [1, 2, 3, 4, 5], at = 72) at a.dream:7:42", "in walked(xs = [1, 2, 3, 4, 5], from = ", " at a.dream:15:16", "  sum = 9, i = 2, n = 72", "in main(", "xs = [1, 2, 3, 4, 5]"];
+    for (more, parts) in [("", inside), (" 2", outside)] {
+        let said = ran(&dir, &format!("run --accept-assume a.dream{more}"));
+        let mut rest = &said[..];
+        for part in parts {
+            rest = rest.split_once(part).unwrap_or_else(|| panic!("{part} is missing in {said}")).1;
+        }
+    }
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "freebsd", windows, all(target_os = "macos", target_arch = "aarch64")))]
 fn endless_recursion_is_shortened() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("recursion");
     let _ = std::fs::remove_dir_all(&dir);

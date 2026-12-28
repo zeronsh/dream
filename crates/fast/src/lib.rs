@@ -449,7 +449,7 @@ where
                 let r = self.take(a, v);
                 self.define(v, r);
             }
-            SwitchStack { save, to, arg, block } => self.switch_stack([save, to, arg, block], v),
+            SwitchStack { save, to, arg, block } => self.change_stack([save, to, arg, block], v),
         }
     }
 

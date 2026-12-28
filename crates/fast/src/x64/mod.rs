@@ -150,6 +150,7 @@ impl Machine for X64 {
     const CLOBBERS: u64 = CALLER_SAVED.bits();
     const LATE: u64 = !7;
     const CTX: Reg = CTX;
+    const CHANGES_STACK: ([Reg; 4], Reg) = ([Reg::RCX, Reg::RDX, Reg::RDI, Reg::R9], Reg::RDI);
     const VIA: Reg = Reg::RAX;
     const FRAME: Option<Reg> = Some(Reg::RBP);
     const VEC_SCRATCH: Reg = V15;
@@ -818,25 +819,9 @@ impl Control<X64> for Compiler64<'_> {
         self.bury_args(&args);
         self.define(result, Reg::RAX);
     }
-    fn switch_stack(&mut self, vals: [Value; 4], result: Value) {
-        let moves = vals[3].is_some();
-        let vals = &vals[..if moves { 4 } else { 3 }];
-        self.fixed_args(vals, &[Reg::RCX, Reg::RDX, Reg::RAX, Reg::R9][..vals.len()], X64::CLOBBERS);
-        self.makes_calls = true;
-        self.extra_stack = self.extra_stack.max(8 * PUSH_ORDER.len() as u32 + self.a.bytes_of_switch());
-        self.a.mov(Sz::Q, Reg::RDI, Reg::RAX);
-        for (r, n) in PUSH_ORDER.into_iter().zip(1..) {
-            self.a.push(r);
-            self.a.height(Height::below(8 * n));
-        }
-        self.a.switch_stack(Reg::RCX, Reg::RDX, moves.then_some(Reg::R9), Reg::R8, 8 * PUSH_ORDER.len() as u32);
-        for (n, r) in PUSH_ORDER.into_iter().enumerate().rev() {
-            self.a.pop(r);
-            self.a.height(Height::below(8 * n as u32));
-        }
-        self.a.mov(Sz::Q, Reg::RAX, Reg::RDI);
-        self.bury_args(vals);
-        self.define(result, Reg::RAX);
+    fn switch_stack(&mut self, moves: bool) {
+        self.extra_stack = self.extra_stack.max(self.a.bytes_of_switch());
+        self.a.switch_stack(Reg::RCX, Reg::RDX, moves.then_some(Reg::R9), Reg::R8);
     }
     fn thread_ptr(&mut self, v: Value) {
         let r = self.result(v);

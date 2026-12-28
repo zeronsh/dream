@@ -8,6 +8,7 @@ use dream_x64::abi::Reg;
 use dream_x64::asm::Alu;
 use dream_x64::decode::{Arg, Op, decode};
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 const RSP: u64 = 7;
 const RBP: u64 = 6;
@@ -252,30 +253,56 @@ const PROGRAMS: [&str; 13] = [
     "calls_that_are_seldom_made",
 ];
 
-#[test]
-fn frames_are_told_at_every_instruction() {
-    let dir = cases::scratch().join("debug-information");
-    std::fs::create_dir_all(&dir).unwrap();
-    let modes: [&[&str]; 3] = [&[], &["-O"], &["-O", "--small"]];
+fn follows(name: &str, source: &Path, mode: &[&str], says: Option<&str>) -> (Vec<String>, usize) {
+    let program = cases::scratch().join("debug-information").join(name);
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    let ran = cases::compiler(&[&["build", "-g", source.to_str().unwrap(), "-o", program.to_str().unwrap()][..], mode].concat());
+    let file = std::fs::read(&program).unwrap_or_else(|e| panic!("{name} {mode:?}: {e}: {}", ran.stderr));
+    let p = read(&file);
     let (mut wrong, mut followed) = (vec![], 0);
-    for name in PROGRAMS {
-        for mode in modes {
-            let source = cases::repository().join("tests/run").join(format!("{name}.dream"));
-            let program = dir.join(name);
-            let ran = cases::compiler(&[&["build", "-g", source.to_str().unwrap(), "-o", program.to_str().unwrap()][..], mode].concat());
-            let file = std::fs::read(&program).unwrap_or_else(|e| panic!("{name} {mode:?}: {e}: {}", ran.stderr));
-            let p = read(&file);
-            for (start, end, _) in p.functions.iter().filter(|f| !f.2.values().all(|r| r.ends)) {
-                match p.follow(*start, *end) {
-                    Ok(n) => followed += n,
-                    Err(e) => wrong.push(format!("{name} {mode:?} {e}")),
-                }
-            }
-            std::fs::remove_file(&program).unwrap();
+    for (start, end, _) in p.functions.iter().filter(|f| !f.2.values().all(|r| r.ends)) {
+        match p.follow(*start, *end) {
+            Ok(n) => followed += n,
+            Err(e) => wrong.push(format!("{name} {mode:?} {e}")),
         }
     }
+    if let Some(says) = says {
+        assert_eq!(cases::execute(&program, &[], "").stdout, says, "{name} {mode:?}");
+    }
+    std::fs::remove_file(&program).unwrap();
+    (wrong, followed)
+}
+
+const MODES: [&[&str]; 3] = [&[], &["-O"], &["-O", "--small"]];
+
+fn none_is_wrong(wrong: &[String]) {
     assert!(wrong.is_empty(), "{} functions:\n{}", wrong.len(), wrong[..wrong.len().min(20)].join("\n"));
+}
+
+#[test]
+fn frames_are_told_at_every_instruction() {
+    let (mut wrong, mut followed) = (vec![], 0);
+    for name in PROGRAMS {
+        for mode in MODES {
+            let (w, n) = follows(name, &cases::repository().join("tests/run").join(format!("{name}.dream")), mode, None);
+            wrong.extend(w);
+            followed += n;
+        }
+    }
+    none_is_wrong(&wrong);
     assert!(followed > 100_000, "only {followed} instructions were followed");
+}
+
+#[test]
+fn frames_with_an_alignment_are_told_around_a_change_of_stacks() {
+    let dir = cases::scratch().join("aligned-flows");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("flows_with_aligned_frames.dream");
+    std::fs::write(&source, include_str!("data/flows_with_aligned_frames.dream")).unwrap();
+    for mode in MODES {
+        let says = "[838.5, 687.03125, 747.78125, 882.8125, 984.75, 1554.109375] 6396.796875\n";
+        none_is_wrong(&follows("flows_with_aligned_frames", &source, &[mode, &["--accept-assume"]].concat(), Some(says)).0);
+    }
 }
 
 #[test]

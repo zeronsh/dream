@@ -148,6 +148,7 @@ impl Machine for A64 {
     const CLOBBERS: u64 = abi::CALLER_SAVED.0;
     const LATE: u64 = !(0xff | 0xff << 32 | 0xff << 48);
     const CTX: Reg = CTX;
+    const CHANGES_STACK: ([Reg; 4], Reg) = ([Reg::X1, Reg::X2, Reg::X0, Reg::X3], Reg::X0);
     const VIA: Reg = TEMP;
     const VEC_SCRATCH: Reg = V31;
     const INT_SCRATCH: Option<Reg> = Some(FAR);
@@ -684,28 +685,8 @@ impl Control<A64> for Compiler64<'_> {
         self.bury_args(&args);
         self.define(result, Reg::X0);
     }
-    fn switch_stack(&mut self, vals: [Value; 4], result: Value) {
-        let moves = vals[3].is_some();
-        let vals = &vals[..if moves { 4 } else { 3 }];
-        self.fixed_args(vals, &[Reg::X1, Reg::X2, Reg::X0, Reg::X3][..vals.len()], A64::CLOBBERS);
-        self.makes_calls = true;
-        const IMAGE: [(Reg, Reg); 9] = [
-            (Reg::X19, Reg::X20),
-            (Reg::X21, Reg::X22),
-            (Reg::X23, Reg::X24),
-            (Reg::X25, Reg::X26),
-            (CTX, Reg::ZR),
-            (Reg::v(8), Reg::v(9)),
-            (Reg::v(10), Reg::v(11)),
-            (Reg::v(12), Reg::v(13)),
-            (Reg::v(14), Reg::v(15)),
-        ];
-        const KEPT: i32 = 16 * IMAGE.len() as i32;
-        self.extra_stack = self.extra_stack.max((KEPT + abi::SWITCH_IMAGE) as u32);
-        for (k, (x, y)) in IMAGE.into_iter().enumerate() {
-            let at = if k == 0 { At::Pre(Reg::SP, -KEPT) } else { At::Off(Reg::SP, 16 * k as i32) };
-            self.a.pair(if x.is_vec() { STP_D } else { STP_X }, x, y, at);
-        }
+    fn switch_stack(&mut self, moves: bool) {
+        self.extra_stack = self.extra_stack.max(abi::SWITCH_IMAGE as u32);
         let resume = self.a.label();
         self.a.adr(FAR, resume);
         self.a.pair(STP_X, Reg::FP, FAR, At::Pre(Reg::SP, -abi::SWITCH_IMAGE));
@@ -719,13 +700,7 @@ impl Control<A64> for Compiler64<'_> {
         self.a.pair(LDP_X, Reg::FP, FAR, At::Post(Reg::SP, abi::SWITCH_IMAGE));
         self.a.br(FAR);
         self.a.bind(resume);
-        for (k, (x, y)) in IMAGE.into_iter().enumerate().rev() {
-            let at = if k == 0 { At::Post(Reg::SP, KEPT) } else { At::Off(Reg::SP, 16 * k as i32) };
-            self.a.pair(if x.is_vec() { LDP_D } else { LDP_X }, x, y, at);
-        }
         self.a.height(Height::BODY);
-        self.bury_args(vals);
-        self.define(result, Reg::X0);
     }
     fn thread_ptr(&mut self, v: Value) {
         let r = self.result(v);

@@ -1120,10 +1120,10 @@ impl Asm {
     pub fn bytes_of_switch(&self) -> u32 {
         8 + if self.os == Os::Windows { 8 * LIMITS_OF_STACK.len() as u32 } else { 0 }
     }
-    pub fn switch_stack(&mut self, save: Reg, to: Reg, block: Option<Reg>, free: Reg, pushed: u32) {
+    pub fn switch_stack(&mut self, save: Reg, to: Reg, block: Option<Reg>, free: Reg) {
         let resume = self.label();
         let limits: &[i32] = if self.os == Os::Windows { &LIMITS_OF_STACK } else { &[] };
-        let mut below = pushed;
+        let mut below = 0;
         for at in limits {
             self.push_gs(*at);
             below += 8;
@@ -1142,7 +1142,7 @@ impl Asm {
         limits.iter().rev().for_each(|at| self.pop_gs(*at));
         self.jmp_rm(free);
         self.bind(resume);
-        self.height(Height::below(pushed));
+        self.height(Height::BODY);
     }
     fn push_gs(&mut self, disp: i32) {
         self.prefix(0x65);

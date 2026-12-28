@@ -116,7 +116,7 @@ where
             self.go_home();
         }
     }
-    fn save_across(&mut self, clobbers: u64) {
+    fn save_across(&mut self, clobbers: u64, keeps_halves: bool) {
         let sources = self.r.occ;
         let mut m = sources & clobbers;
         while m != 0 {
@@ -124,7 +124,7 @@ where
             m &= m - 1;
             let v = Value(self.r.v.get(r.n() as usize));
             let i = *self.inf(v);
-            if M::keeps(r, i.ty) {
+            if keeps_halves && M::keeps(r, i.ty) {
                 continue;
             }
             if i.uses > 0 || i.last > self.cur * 2 {
@@ -204,7 +204,7 @@ where
         self.moves = moves;
         let clobbers = M::clobbers(sig.conv);
         self.used |= clobbers & M::CALLEE;
-        self.save_across(clobbers);
+        self.save_across(clobbers, true);
         self.packs_args = sig.conv == Conv::Apple;
         let frame = M::FRAME.filter(|r| self.realign != 0 && clobbers & bit(*r) != 0);
         let kept = [(!own_ctx).then_some(M::CTX), frame].map(|r| {
@@ -396,6 +396,33 @@ where
     }
 
     pub fn fixed_args(&mut self, vals: &[Value], regs: &[M::Reg], clobbers: u64) {
+        self.args_in(vals, regs, clobbers, true);
+    }
+    pub fn change_stack(&mut self, vals: [Value; 4], result: Value) {
+        let vals = &vals[..if vals[3].is_some() { 4 } else { 3 }];
+        let (regs, given) = M::CHANGES_STACK;
+        self.args_in(vals, &regs[..vals.len()], M::CLOBBERS | M::CALLEE, false);
+        self.used |= M::CALLEE;
+        self.makes_calls = true;
+        let [frame, context] = [M::FRAME.filter(|_| self.realign != 0), Some(M::CTX)].map(|r| {
+            let r = r?;
+            let slot = self.new_slot(0);
+            self.store_slot(slot, Type::I64, r);
+            Some((r, slot))
+        });
+        self.switch_stack(vals.len() == 4);
+        if frame.is_some() {
+            self.a.height(Height::UNKNOWN);
+        }
+        for (r, slot) in frame.into_iter().chain(context) {
+            self.load_slot(r, Type::I64, slot);
+            self.free_slots[0].push(slot);
+            self.a.height(Height::BODY);
+        }
+        self.bury_args(vals);
+        self.define(result, given);
+    }
+    fn args_in(&mut self, vals: &[Value], regs: &[M::Reg], clobbers: u64, keeps_halves: bool) {
         self.unlock();
         let mut moves = std::mem::take(&mut self.moves);
         moves.clear();
@@ -407,7 +434,7 @@ where
         }
         self.moves = moves;
         self.settle_args(vals);
-        self.save_across(clobbers);
+        self.save_across(clobbers, keeps_halves);
         self.run_moves();
     }
 

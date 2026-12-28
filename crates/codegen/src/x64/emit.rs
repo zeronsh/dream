@@ -609,7 +609,7 @@ impl Emit<X64> for Emitter<'_> {
             RepStos => self.asm.rep_stos(sz),
             SwitchStack => {
                 self.extra_stack = self.extra_stack.max(self.asm.bytes_of_switch());
-                self.asm.switch_stack(Reg::RSI, Reg::RDX, (i.sub == 1).then_some(Reg::RCX), Reg::RAX, 0);
+                self.asm.switch_stack(Reg::RSI, Reg::RDX, (i.sub == 1).then_some(Reg::RCX), Reg::RAX);
             }
             ThreadPtr => {
                 let r = self.r(0);

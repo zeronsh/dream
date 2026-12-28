@@ -1,0 +1,43 @@
+@trusted
+
+use std.context.{Context, Room, given, switch}
+use std.intrinsics.{addr_of, addr_of_mut, fn_addr}
+
+@align(64)
+struct Row { at: [f64; 8] }
+
+@noinline
+fn turned(from: ptr<Context>, to: ptr<Context>, n: usize) -> f64 {
+    var row = Row { at: [n as f64; 8] }
+    var (sum, scale, product, last) = (0.5, 1.25, 1u64, n)
+    for i in 0..n {
+        row.at[i % 8] += scale
+        last = switch(from, to, i + last % 7)
+        product = product *% 31 +% last as u64
+        sum += row.at[last % 8] * scale
+        scale += 0.125
+    }
+    expect addr_of(row).address() % 64 == 0
+    sum + scale + (product % 1000) as f64
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let room = Room.new(65536) else {
+        Out.println("no room")
+        return
+    }
+    var main = Context.empty()
+    var other = Context.empty()
+    let (here, there) = (addr_of_mut(mut main), addr_of_mut(mut other))
+    var told = 0.0
+    let run = || {
+        loop { told += turned(there, here, 3 + given() % 2) }
+    }
+    there.store(room.begin(fn_addr(run), addr_of(run).address()))
+    var sums: Vec<f64> = []
+    for k in 1..7usize { sums.push(turned(here, there, k * 3)) }
+    room.free()
+    Out.println("{sums:?} {told}")
+}
