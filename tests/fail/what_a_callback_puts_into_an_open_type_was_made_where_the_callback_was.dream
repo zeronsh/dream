@@ -1,0 +1,43 @@
+use std.alloc.Arena
+
+fn twice<S>(c: fn(mut S, usize), mut s: S, n: usize) needs Alloc {
+    c(mut s, n)
+}
+fn moved<S>(c: fn(mut S, move String), mut s: S) needs Alloc {
+    c(mut s, "made by the callee, long enough".to_string())
+}
+fn made<S>(c: fn(mut S, usize), mut s: S, make: fn() -> S) needs Alloc {
+    s = make()
+    c(mut s, 1)
+}
+fn made_here(mut s: Vec<String>) needs Alloc {
+    provide Alloc = Arena {}
+    twice(|mut k, m| k.push("{m} and more than fits in place".to_string()), mut s, 3)
+}
+fn whole(mut s: String) needs Alloc {
+    provide Alloc = Arena {}
+    twice(|mut k, m| { k = "{m} and more than fits in place".to_string() }, mut s, 3)
+}
+fn handed<S>(c: fn(mut S, move String), mut s: S) needs Alloc {
+    provide Alloc = Arena {}
+    moved(c, mut s)
+}
+fn by_another(mut s: String) needs Alloc {
+    provide Alloc = Arena {}
+    made(|mut k, m| {}, mut s, || "longer than what fits in place".to_string())
+}
+fn captured(mut s: Vec<String>) needs Alloc {
+    provide Alloc = Arena {}
+    let t = "longer than what fits in place".to_string()
+    twice(|mut k, m| k.push(t.clone()), mut s, 3)
+}
+fn main() needs Alloc {
+    var l = Vec<String>.new()
+    made_here(mut l)
+    captured(mut l)
+    handed(|mut k: Vec<String>, move t| k.push(move t), mut l)
+    var s = ""
+    var t = s.to_string()
+    whole(mut t)
+    by_another(mut t)
+}

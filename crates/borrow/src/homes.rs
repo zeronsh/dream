@@ -275,6 +275,36 @@ impl<'a> Checker<'a> {
             })
         }
     }
+    pub fn filled_only_by_callbacks(&mut self, callee: Callee, sig: Option<&FnSig>, contract: &Flow, at: usize) -> Option<u32> {
+        let sig = sig.filter(|s| s.generator.is_none() && matches!(callee, Callee::Fn { .. }) && s.params.len() <= flow::MAX_PARAMS)?;
+        let q = sig.params.get(at).filter(|q| q.mode == Mode::Mut)?;
+        let TyKind::Param(own, _) = q.ty.kind() else { return None };
+        let is_type = own >= sig.generics.parent_count && matches!(sig.generics.params.get(own as usize)?.kind, GenericKind::Type);
+        let names_it = |t: Ty| t.any(&mut |t| t == q.ty);
+        let is_bound = sig.generics.bounds.iter().any(|b| names_it(b.ty) || b.trait_.args.iter().any(|t| names_it(*t)));
+        if !is_type || is_bound || contract.sources(at as u32).is_some() || names_it(sig.ret) || sig.fails.iter().chain(&sig.needs).any(|t| names_it(*t)) {
+            return None;
+        }
+        let mut callbacks = 0;
+        for (i, of) in sig.params.iter().enumerate().filter(|(i, _)| *i != at) {
+            match flow::callback_type(of.ty, &sig.generics) {
+                Some(ft) if ft.params.iter().any(|q| names_it(q.1)) || names_it(ft.ret) || ft.fails.iter().any(|t| names_it(*t)) => {
+                    let mut brings = |t: Ty| self.props(t) & props::SLOTS != 0;
+                    if !ft.kind.is_borrowed() || !ft.needs.is_empty() || !ft.from.is_empty() || ft.params.iter().any(|x| x.1 != q.ty && brings(x.1)) || brings(ft.ret) || ft.fails.iter().any(|t| brings(*t)) {
+                        return None;
+                    }
+                    callbacks |= 1 << i;
+                }
+                None if names_it(of.ty) => return None,
+                _ => {}
+            }
+        }
+        (callbacks != 0).then_some(callbacks)
+    }
+    pub fn homes_of_callbacks(&mut self, first: usize, callbacks: u32) -> Set {
+        let given = (0..flow::MAX_PARAMS).filter(|i| callbacks >> i & 1 != 0).filter_map(|i| self.pending.get(first + i).map(|op| op.val.home)).collect::<Vec<_>>();
+        given.into_iter().fold(Set::EMPTY, |a, home| self.union(a, home))
+    }
     pub fn hands_out_nothing_by_its_bounds(&mut self, bounds: &[Bound], open: Ty) -> bool {
         methods_of_its_bounds(self.p, bounds, open).is_some_and(|all| all.into_iter().all(|(m, args)| self.hands_out_nothing_that_grows(self.p.sig(m), &args)))
     }

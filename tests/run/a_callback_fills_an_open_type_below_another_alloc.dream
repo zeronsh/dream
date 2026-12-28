@@ -1,0 +1,69 @@
+use std.alloc.Arena
+use std.io.Out
+use std.refs.Ref
+
+fn twice<S>(c: fn(mut S, usize), mut s: S, n: usize) needs Alloc {
+    c(mut s, "{n}".to_string().len)
+    c(mut s, n)
+}
+
+fn state<S>(c: fn(mut S, usize), mut s: S) needs Alloc {
+    provide Alloc = Arena {}
+    twice(c, mut s, 3)
+}
+
+fn first_of_two<S>(a: fn(mut S), b: fn(mut S) -> bool, mut s: S) needs Alloc {
+    provide Alloc = Arena {}
+    both(a, b, mut s)
+}
+
+fn both<S>(a: fn(mut S), b: fn(mut S) -> bool, mut s: S) needs Alloc {
+    a(mut s)
+    if b(mut s) { a(mut s) }
+}
+
+fn count(mut s: Vec<String>, c: fn(mut Vec<String>, usize)) needs Alloc {
+    provide Alloc = Arena {}
+    twice(c, mut s, 2)
+}
+
+fn show(l: Vec<String>) needs Out {
+    for t in l { Out.print("{t};") }
+    Out.println("")
+}
+
+struct Holds<T> { c: move fn(T), n: u32 }
+
+fn same<T>(move c: move fn(T)) -> move fn(T) { move c }
+
+fn made<T>(move c: move fn(T)) -> Holds<T> { Holds { move c, n: 1 } }
+
+fn below<T: Copy>(move c: move fn(T), s: T) needs Alloc {
+    provide Alloc = Arena {}
+    let by = |g: Holds<T>| (g.c)(s)
+    by(Holds { move c, n: 1 })
+}
+
+fn main() needs Alloc, Out {
+    var n = 0
+    state(|mut k: usize, m| k += m, mut n)
+    Out.println("{n}")
+    var l = Vec<String>.new()
+    state(|mut k: Vec<String>, m| k.push("{m} and more than fits in place".to_string()), mut l)
+    show(l)
+    count(mut l, |mut k, m| k.push("{m} more, longer than fits in place".to_string()))
+    show(l)
+    first_of_two(|mut k: Vec<String>| k.push("again, longer than fits in place".to_string()), |mut k: Vec<String>| k.len < 6, mut l)
+    show(l)
+    let sum: Ref<usize> = Ref.new(0)
+    let a = same(move |k: str| sum.set(sum.get() + k.len))
+    let b = made(move |k: str| sum.set(sum.get() + k.len))
+    if true {
+        provide Alloc = Arena {}
+        a("{n} and more")
+        (b.c)("{n} and more")
+    }
+    let last: Ref<str> = Ref.new("start")
+    below(move |k: str| last.set(k), "kept")
+    Out.println("{sum.get()} {last.get()}")
+}

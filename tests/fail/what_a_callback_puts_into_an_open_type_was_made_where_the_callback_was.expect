@@ -1,0 +1,54 @@
+error[E0519]: `push` may grow or free the memory of `k`, but it is from the `Alloc` around the current one
+  --> tests/fail/what_a_callback_puts_into_an_open_type_was_made_where_the_callback_was.dream:15:22
+   |
+14 |     provide Alloc = Arena {}
+   |                     -------- the current `Alloc`
+15 |     twice(|mut k, m| k.push("{m} and more than fits in place".to_string()), mut s, 3)
+   |                      ^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `k` inside of it, or go on with a copy (`.clone()`)
+
+error[E0505]: this stores memory of this `provide` block in `s`, which the caller keeps
+  --> tests/fail/what_a_callback_puts_into_an_open_type_was_made_where_the_callback_was.dream:19:5
+   |
+18 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+19 |     twice(|mut k, m| { k = "{m} and more than fits in place".to_string() }, mut s, 3)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `s` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `s`, which the caller keeps
+  --> tests/fail/what_a_callback_puts_into_an_open_type_was_made_where_the_callback_was.dream:23:5
+   |
+22 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+23 |     moved(c, mut s)
+   |     ^^^^^^^^^^^^^^^
+   = fill `s` outside the `provide` block, or build a local value and copy the result
+
+error[E0505]: this stores memory of this `provide` block in `s`, which the caller keeps
+  --> tests/fail/what_a_callback_puts_into_an_open_type_was_made_where_the_callback_was.dream:27:5
+   |
+26 |     provide Alloc = Arena {}
+   |                     -------- freed when this block ends
+27 |     made(|mut k, m| {}, mut s, || "longer than what fits in place".to_string())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `s` outside the `provide` block, or build a local value and copy the result
+
+error[E0519]: `push` may grow or free the memory of `k`, but it is from the `Alloc` around the current one
+  --> tests/fail/what_a_callback_puts_into_an_open_type_was_made_where_the_callback_was.dream:32:22
+   |
+30 |     provide Alloc = Arena {}
+   |                     -------- the current `Alloc`
+31 |     let t = "longer than what fits in place".to_string()
+32 |     twice(|mut k, m| k.push(t.clone()), mut s, 3)
+   |                      ^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `k` inside of it, or go on with a copy (`.clone()`)
+
+warning[W0520]: `s` is never changed
+  --> tests/fail/what_a_callback_puts_into_an_open_type_was_made_where_the_callback_was.dream:39:9
+   |
+39 |     var s = ""
+   |         ^
+   = write `let s`
+
+5 errors, 1 warning; `dream explain E0519` tells more

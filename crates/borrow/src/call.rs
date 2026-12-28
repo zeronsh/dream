@@ -1697,11 +1697,16 @@ impl<'a> Checker<'a> {
                     self.link(&op, v, self.span(e));
                 }
             }
+            let filled_by = self.filled_only_by_callbacks(callee, sig, contract, i - first);
             if self.grows(op.ty, Mode::Mut) {
+                let homes = filled_by.map_or(homes, |set| self.homes_of_callbacks(first, set));
                 self.rehome(pl.root, pl.lent, homes, &mut vec![]);
             }
             let Some(sink) = contract.params.get(i - first) else { continue };
             let mut sink = *sink;
+            if filled_by.is_some() {
+                sink = sink.map(|s| s & !(ALLOC | SERVICES));
+            }
             if matches!(op.ty.kind(), TyKind::Opaque(..) | TyKind::Param(..)) && i - first < flow::MAX_PARAMS {
                 sink[DEEP] &= !source(i - first, TOP);
             }
