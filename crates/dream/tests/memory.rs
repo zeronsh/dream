@@ -348,6 +348,16 @@ fn lists_that_threads_hand_to_each_other_keep_no_more_after_many_rounds() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn large_lists_of_tasks_on_cores_leave_chunks_that_serve_other_sizes() {
+    for mode in ["--debug", "--release", "--small"] {
+        let ran = ran_in(u64::MAX, &built("lists_on_cores", mode), &["20"]);
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success() && said.trim().parse::<u64>().is_ok_and(|held| held <= 150), "{mode}: {} {said}{}", ran.status, String::from_utf8_lossy(&ran.stderr));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn threads_and_ended_heaps_keep_little_of_what_was_freed() {
     for mode in ["--debug", "--release"] {
         let program = built("chunks", mode);

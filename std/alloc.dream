@@ -117,6 +117,9 @@ const BOOK_SLOT: usize = 168
 const POOL_TURN_SLOT: usize = 176
 const UNUSED_SLOT: usize = 16
 const LEAST_TOLD: usize = 1048576
+const SIZES_UP: usize = 4
+const SIZES_DOWN: usize = 3
+const SMALLEST_TO_MOVE: usize = 5
 const ALWAYS_KEPT: usize = FIRST_CHUNK
 const LARGEST_UNMINDED: usize = 1048576
 const LONGEST_QUIET: u64 = 1_000_000_000
@@ -942,6 +945,11 @@ fn map_in_part(bytes: usize, used: usize) -> usize
 }
 
 @inline
+fn shares_sizes() -> bool {
+    on_cores() && !on_windows() && !on_bsd() && !gives_memory()
+}
+
+@inline
 fn parts_pages() -> bool {
     on_cores() &&
         !for_size() &&
@@ -1121,20 +1129,42 @@ impl Cache {
             loop {
                 let chunk = self.take_first(class)
                 if chunk.at == 0 { break }
+                if shares_sizes() { note(0, chunk.bytes) }
                 unmap_memory(chunk.taken(), chunk.bytes)
             }
         }
         let rest = self.take_rest()
-        if rest.at != 0 { unmap_memory(rest.taken(), rest.bytes) }
+        if rest.at != 0 {
+            if shares_sizes() { note(0, rest.bytes) }
+            unmap_memory(rest.taken(), rest.bytes)
+        }
         addr_of(counts.place().learned).store(0)
         addr_of(counts.place().turned_away).store(0)
         addr_of(counts.place().times_missed).store(0)
+    }
+
+    fn share_of_use(self) -> usize
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+    {
+        let book = self.book()
+        let held = addr_of(book.place().held)
+        raise(held, 0)
+        let in_use = atomic_peek(held) as isize - self.counts().peek().kept as isize
+        let most = addr_of(book.place().most_in_use)
+        if in_use > most.load() as isize { most.store(in_use as usize) }
+        max(MOST_KEPT, max(most.load(), book.peek().most_before) / 8 *% 5)
     }
 
     fn has_room(self, bytes: usize) -> bool
         requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
     {
         let counts = self.counts().peek()
+        if shares_sizes() &&
+            cache_of_all().at == self.at &&
+            counts.kept +% bytes > self.share_of_use()
+        {
+            return false
+        }
         let sure = if bytes > LARGEST_KEPT { 0 } else { MOST_KEPT }
         counts.kept +% bytes <= sure +% counts.learned
     }
@@ -1156,7 +1186,7 @@ impl Cache {
                 unused = int_to_ptr<Spare>(unused.at).load()
                 let chunk = self.take_first(class)
                 if chunk.at == 0 { break }
-                forget_kept(self, chunk.bytes)
+                if shares_sizes() { note(0, chunk.bytes) } else { forget_kept(self, chunk.bytes) }
                 unmap_memory(chunk.taken(), chunk.bytes)
             }
             self.unused(class).store(head.load())
@@ -1172,6 +1202,12 @@ impl Cache {
         if forgets {
             self.give_unused()
             forget_taken(self, taken)
+            if shares_sizes() {
+                let book = self.book()
+                let most = addr_of(book.place().most_in_use)
+                addr_of(book.place().most_before).store(most.load())
+                most.store(0)
+            }
         }
         addr_of(counts.place().chunks_taken).store(if forgets { 0 } else { taken })
     }
@@ -1187,10 +1223,30 @@ impl Cache {
                 if chunk.at != 0 { return (chunk, false) }
                 if !wide { break }
             }
+            if shares_sizes() && bytes > LARGEST_BESIDE && cache_slot(bytes) < CACHED_CLASSES {
+                let other = self.take_other(cache_slot(bytes))
+                if other.at != 0 { return (other, false) }
+            }
         }
         let rest = self.take_rest()
         if rest.at == 0 || !can_rest(bytes) { self.learn(bytes) }
         (rest, true)
+    }
+
+    fn take_other(self, class: usize) -> Rest
+        requires self.at != 0 && within(int_to_ptr<u8>(self.at), 0)
+        requires class < CACHED_CLASSES
+    {
+        for larger in class + 1..min(class + SIZES_UP, CACHED_CLASSES) {
+            let chunk = self.take_first(larger)
+            if chunk.at != 0 { return chunk }
+        }
+        for down in 1..SIZES_DOWN + 1 {
+            if class < SMALLEST_TO_MOVE + down { break }
+            let chunk = self.take_first(class - down)
+            if chunk.at != 0 { return chunk }
+        }
+        NOTHING
     }
 
     fn larger(self, bytes: usize) -> usize
@@ -1323,9 +1379,17 @@ fn book_keeper() -> Cache {
     if on_cores() { Cache { at: 0 } } else { cache_in(first_block().add(SHARED_CACHE_WORD)) }
 }
 
+@inline
+fn counted(bytes: usize) -> usize { if bytes < LARGEST_BESIDE { 0 } else { bytes } }
+
 @only_with(share_cache)
 @noinline
 fn note(now: usize, before: usize) {
+    if shares_sizes() {
+        let (shared, more) = (cache_of_all(), counted(now) -% counted(before))
+        if shared.at != 0 && more != 0 { atomic_add(addr_of(shared.book().place().held), more) }
+        return
+    }
     let all = book_keeper()
     if all.at == 0 { return }
     let own = cache_or_new()
@@ -1526,6 +1590,11 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
                 use_more_of(found.at, if wide { found.bytes } else { used }, found.bytes)
                 return (found.taken(), found.bytes)
             }
+            if shares_sizes() && !rested {
+                let moved = made_longer(found, bytes)
+                if parts_pages() { end_on_small_pages(moved, used, bytes) }
+                return (moved, bytes)
+            }
             let (chunk, all) = fitted(found, bytes)
             if chunk != 0 { return (chunk, all) }
         }
@@ -1581,6 +1650,19 @@ fn can_rest(bytes: usize) -> bool {
         !gives_memory()
 }
 
+@inline
+fn made_longer(found: Rest, bytes: usize) -> usize
+    requires found.at != 0
+    ensures aligned_to(result, CHUNK_HEADER)
+    ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
+{
+    note(bytes, found.bytes)
+    join_pages(found.taken(), found.bytes)
+    let moved = remap_memory(found.taken(), found.bytes, bytes)
+    mark_used(moved)
+    moved
+}
+
 fn fitted(found: Rest, bytes: usize) -> (usize, usize)
     requires found.at != 0
     ensures aligned_to(result.0, CHUNK_HEADER) && result.1 >= bytes
@@ -1589,11 +1671,7 @@ fn fitted(found: Rest, bytes: usize) -> (usize, usize)
     let (chunk, size) = (found.taken(), found.bytes)
     let rests = can_rest(bytes)
     if rests && size != bytes && !on_bsd() {
-        note(bytes, size)
-        join_pages(chunk, size)
-        let moved = remap_memory(chunk, size, bytes)
-        mark_used(moved)
-        return (moved, bytes)
+        return (made_longer(found, bytes), bytes)
     }
     if !rests || size < bytes || size / MOST_TIMES_LARGER > bytes {
         unmap_memory(chunk, size)

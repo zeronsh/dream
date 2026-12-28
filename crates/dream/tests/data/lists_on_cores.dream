@@ -1,0 +1,76 @@
+use std.cores.Cores
+use std.os
+use std.task.Cancelled
+
+const TASKS: u64 = 8
+const LENGTH: usize = 250_000
+
+fn held() -> usize {
+    provide Alloc = Arena {}
+    provide Fs = os.OsFs {}
+    let t = Fs.read_text("/proc/self/statm") catch { _ => return 0 }
+    let words: Vec<str> = t.split(" ").collect()
+    words[1].to_usize().or(0) / 256
+}
+
+fn mix(x: u64) -> u64 {
+    let y = (x ^ x >> 30) *% 0xbf58476d1ce4e5b9
+    (y ^ y >> 27) *% 0x94d049bb133111eb ^ y >> 31
+}
+
+fn fill_maps(seed: u64) {
+    provide Alloc = Heap {}
+    var m: Map<u64, u64> = Map.new()
+    for i in 0..LENGTH as u64 { m.insert(mix(seed +% i), i) }
+    let copy = m.clone()
+    for i in 0..LENGTH as u64 { assert (copy.get(mix(seed +% i)) == Some(i)) }
+}
+
+fn fill_lists(seed: u64) {
+    provide Alloc = Heap {}
+    var all: Vec<Vec<u64>> = Vec.new()
+    for part in 1..7usize {
+        var v: Vec<u64> = Vec.new()
+        for i in 0..LENGTH / part { v.push(seed +% i as u64) }
+        all.push(move v)
+    }
+    for v in all {
+        for (i, x) in v.iter().enumerate() { assert (x == seed +% i as u64) }
+    }
+}
+
+fn fill_zeroes(seed: u64) {
+    provide Alloc = Heap {}
+    for part in 1..5usize {
+        var v: Vec<u64> = [0; LENGTH * 2 / part]
+        for mut x in mut v {
+            assert (x == 0)
+            x = seed | 1
+        }
+        assert (v.iter().all(|x| x == seed | 1))
+    }
+}
+
+fn main(args: [str])
+    needs Out
+    fails Cancelled
+{
+    let rounds = args[1].to_usize().or(1)
+    provide Io = Cores.new(8)
+    provide Alloc = Heap {}
+    var between: Vec<usize> = Vec.new()
+    for round in 0..rounds as u64 {
+        Io.scope(|mut tasks| {
+            for t in 0..TASKS {
+                tasks.spawn(move || {
+                    fill_maps(t *% 1000003 +% round)
+                    fill_zeroes(t *% 1000003 +% round)
+                    fill_lists(t *% 1000003 +% round)
+                })
+            }
+        })
+        between.push(held())
+    }
+    between.sort()
+    Out.println("{between[rounds / 2]}")
+}
