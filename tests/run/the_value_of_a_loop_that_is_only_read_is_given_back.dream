@@ -1,0 +1,31 @@
+use std.alloc.Heap
+
+struct Part { name: String, n: u32 }
+struct Hold<T> { x: T }
+trait To<T> { fn to(move self) -> T }
+impl<T> To<T> for Hold<T> { fn to(move self) -> T { move self.x } }
+impl Part { fn shown(self) -> usize { self.name.len } }
+fn part(k: u32) -> Part needs Alloc { Part { name: "{k} is the name of a part", n: k } }
+fn turned<T, G: To<T>>(move g: G) -> T { g.to() }
+fn plain<T>(move x: T) -> T? { Some(move x) }
+fn see(p: Part) -> u32 { p.n }
+
+fn read(n: u32) -> u32 needs Alloc {
+    var i = 0u32
+    let a = loop { break part(n) }.n
+    let b = see(loop { let p = part(n + 1); break move p })
+    let c = loop { i += 1; if i == n { break part(i) }; if i == 40 { break Part { name: "none {i}", n: 0 } } }.shown()
+    let d = loop { break turned(Hold { x: part(n + 2) }) }.n
+    let e = loop { break (plain(part(n + 3)) else { part(9) }) }.n
+    let f = loop { break loop { let l = [part(n), part(n + 4)]; if move l is [.., x] { break x }; break part(1) } }.n
+    let l: Vec<u32> = [n, 7]
+    let g = loop { let k = l.clone(); break move k }[1]
+    a + b + c as u32 + d + e + f + g
+}
+
+test "every block of it" {
+    provide Alloc = Heap {}
+    expect read(3) == 55
+}
+
+fn main() needs Out, Alloc { Out.println("{read(3)} {read(5)}") }

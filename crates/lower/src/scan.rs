@@ -1260,6 +1260,11 @@ impl Scan<'_> {
             ExprKind::Coerce(Coercion::NeverToAny, _) => true,
             ExprKind::If { then, els, .. } => els.is_some() && [then, els].into_iter().all(|x| self.is_handed_out(x)),
             ExprKind::Match { arms, .. } => of_arms(arms),
+            ExprKind::Loop { id, body, .. } => {
+                let mut every = true;
+                crate::turns::within(b, body, &mut |y| every &= !matches!(b.exprs[y].kind, ExprKind::Break { id: of, value } if of == id && !self.is_handed_out(value)));
+                every
+            }
             ExprKind::PropagateOption(_) | ExprKind::PropagateResult { .. } => true,
             ExprKind::Block { tail, .. } => tail.is_none() && never_ends(b, x) || tail.is_some() && self.is_handed_out(tail),
             ExprKind::ElseFail { block, .. } | ExprKind::ElseOption { block, .. } | ExprKind::ElseResult { block, .. } => never_ends(b, block) || self.is_handed_out(block),
