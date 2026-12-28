@@ -2,11 +2,14 @@ use super::cache::edits_of;
 use super::fuzz::Rand;
 use super::program::{describe, load, prove_only_the_program, root};
 use crate::course::Course;
+use crate::keys::keys;
 use crate::recall::{SPLIT, Trail, WAYS, Won};
+use crate::shared::{Several, Shared};
 use crate::Options;
 use crate::trails::{Trails, read_digits, write_digits};
 use dream_base::par::par_map;
 use dream_base::Diag;
+use dream_thir::DefId;
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -246,6 +249,28 @@ fn what_the_relevant_facts_do_not_show_is_asked_of_all() {
     let (alone, first) = (along("main", text, None, options), along("main", text, Some(""), options));
     assert!(alone.errors.is_empty() && first.errors.is_empty(), "{:?} and {:?}", alone.errors, first.errors);
     assert!(along("main", text, first.kept.as_deref(), options).errors.is_empty());
+}
+
+#[test]
+fn what_guards_a_course_rests_on_the_function_and_not_on_others_asked_about_with_it() {
+    let used_by_another = "struct Limit { most: u32 }\nimpl Clone for Limit {\n    fn clone(self) -> Limit { Limit { most: self.most ^ 1 } }\n}\nfn f(limit: Limit) -> u32 { limit.most }\nfn g(limit: Limit) -> u32 { limit.clone().most }\nfn main() {}\n";
+    let mut all = all_programs();
+    all.push(("main".into(), used_by_another.to_owned()));
+    let wrong = par_map(all.len(), 1, |i| {
+        let (p, _, _) = load(&all[i].0.to_string_lossy(), &all[i].1, false);
+        let sh = Shared::new(&p);
+        let several = Several::around(&sh);
+        let guards = |some: &[DefId]| keys(&several, some, 1, true, &Default::default()).0.into_iter().map(|k| (k.hash, k.of_course)).collect::<Vec<_>>();
+        let work: Vec<DefId> = p.with_bodies().filter(|d| !p.is_std(*d)).collect();
+        let together = guards(&work);
+        let parts = work.len().min(4);
+        let differs = |part: usize| {
+            let (some, all): (Vec<DefId>, Vec<_>) = work.iter().zip(&together).skip(part).step_by(parts).map(|(d, g)| (*d, *g)).unzip();
+            some.iter().zip(guards(&some).into_iter().zip(all)).filter(|(_, (now, before))| now != before).map(|(d, _)| p.path(*d)).collect::<Vec<_>>()
+        };
+        (0..parts).flat_map(differs).collect::<Vec<_>>()
+    }).concat();
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 #[test]

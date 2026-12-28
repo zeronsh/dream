@@ -384,6 +384,7 @@ struct Within<'a, 'p> {
     nodes: Vec<(Node, u32)>,
     to: Vec<Vec<u32>>,
     named: Vec<u32>,
+    with_own: usize,
 }
 impl Within<'_, '_> {
     fn number(&mut self, n: Node, later: &mut Vec<u32>) -> u32 {
@@ -407,12 +408,21 @@ impl Within<'_, '_> {
         }
         found
     }
+    fn own_implementations<'b>(&'b self, (def, from): Node, belonging: &'b FxHashMap<DefId, Vec<DefId>>) -> impl Iterator<Item = Node> + 'b {
+        belonging.get(&def).into_iter().flatten().filter(|d| self.sh.meets(**d)).map(move |d| (*d, view(self.sh, *d, from, || true)))
+    }
+    fn number_what_belongs(&mut self, belonging: &FxHashMap<DefId, Vec<DefId>>, later: &mut Vec<u32>) {
+        while let Some((n, _)) = self.nodes.get(self.with_own) {
+            let own: Vec<Node> = self.own_implementations(*n, belonging).collect();
+            own.into_iter().for_each(|n| _ = self.number(n, later));
+            self.with_own += 1;
+        }
+    }
     fn whatever_others_implement(&self, belonging: &FxHashMap<DefId, Vec<DefId>>) -> Vec<Vec<u32>> {
         let tells = |d: DefId| d != OF_USERS_FOR_STD && self.sh.p.defs[d].kind != DefKind::Module;
         let to = |i: usize| {
-            let (def, from) = self.nodes[i].0;
             let named = self.to[i][..self.named[i] as usize].iter().copied().filter(|m| tells(self.nodes[*m as usize].0.0));
-            let own = belonging.get(&def).into_iter().flatten().filter_map(|d| self.met[place_of((*d, view(self.sh, *d, from, || true)))].checked_sub(1));
+            let own = self.own_implementations(self.nodes[i].0, belonging).map(|n| self.met[place_of(n)] - 1);
             named.chain(own).collect()
         };
         par_map(self.nodes.len(), 64, to)
@@ -553,13 +563,17 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64, le
     let starts: Vec<(u32, u32)> = roots.iter().zip(work).map(|(n, d)| {
         let number = several.number_of(*d);
         let w = *numbers.entry(number).or_insert_with(|| {
-            worlds.push(Within { sh: several.numbered(number), met: vec![0; (p.defs.len() + 1) * 4], nodes: vec![], to: vec![], named: vec![] });
+            worlds.push(Within { sh: several.numbered(number), met: vec![0; (p.defs.len() + 1) * 4], nodes: vec![], to: vec![], named: vec![], with_own: 0 });
             worlds.len() as u32 - 1
         });
         let start = worlds[w as usize].number(*n, &mut later);
         wave.extend(later.drain(..).map(|i| (w, i)));
         (w, start)
     }).collect();
+    let mut belonging: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+    if lead_courses {
+        p.impls.iter().filter(|i| !is_fixed(wide, *i.0)).filter_map(|i| Some((belongs_to(wide, i.1)?, *i.0))).for_each(|(to, i)| belonging.entry(to).or_default().push(i));
+    }
     while !wave.is_empty() {
         let before = found.own.len();
         let mut new: Vec<Node> = vec![];
@@ -600,16 +614,18 @@ pub fn keys<'p>(several: &'p Several<'p>, work: &[DefId], configuration: u64, le
             world.named[i as usize] = found.own[world.nodes[i as usize].1 as usize].1.mentions.len() as u32;
             wave.extend(later.drain(..).map(|i| (w, i)));
         }
+        if wave.is_empty() {
+            for (w, world) in worlds.iter_mut().enumerate() {
+                world.number_what_belongs(&belonging, &mut later);
+                wave.extend(later.drain(..).map(|i| (w as u32, i)));
+            }
+        }
     }
     let impls = wide.settled().map_or_else(|| Cow::Owned(k.impls()), |s| Cow::Borrowed(&s.impls[..]));
     let homes: Vec<Option<u32>> = impls.iter().map(|i| p.home_of(i.0)).collect();
     let mut groups: FxHashMap<(u32, Option<u32>), Vec<usize>> = FxHashMap::default();
     starts.iter().zip(work).enumerate().for_each(|(i, ((w, _), d))| groups.entry((*w, p.home_of(*d))).or_default().push(i));
     let closed = par_map(worlds.len(), 1, |w| close(worlds[w].sh, &k.paths, &found.own, &worlds[w].nodes, &worlds[w].to, true));
-    let mut belonging: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-    if lead_courses {
-        p.impls.iter().filter(|i| !is_fixed(wide, *i.0)).filter_map(|i| Some((belongs_to(wide, i.1)?, *i.0))).for_each(|(to, i)| belonging.entry(to).or_default().push(i));
-    }
     let for_courses: Vec<Vec<Hash128>> = par_map(if lead_courses { worlds.len() } else { 0 }, 1, |w| close(worlds[w].sh, &k.paths, &found.own, &worlds[w].nodes, &worlds[w].whatever_others_implement(&belonging), false));
     let mut hashes = vec![(Hash128::default(), Hash128::default()); roots.len()];
     for ((w, home), all) in &groups {
