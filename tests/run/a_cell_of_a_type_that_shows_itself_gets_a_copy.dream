@@ -1,0 +1,30 @@
+use std.refs.Ref
+
+trait Same { fn same(self) -> Self from self }
+trait Gives<T> { fn give(self) -> T from self }
+trait Out1 { type O fn out(self) -> Self.O from self }
+struct V { s: str }
+impl Same for V { fn same(self) -> V { V { s: self.s[1..] } } }
+impl Out1 for V { type O = str fn out(self) -> str { self.s } }
+struct G { v: V }
+impl Gives<V> for G { fn give(self) -> V { self.v } }
+
+fn one<T: Copy>(c: Ref<T> from b, b: T) needs Alloc { c.set(b) }
+fn list<T: Copy>(c: Ref<T> from b, b: [T]) needs Alloc { c.set(b[b.len - 1]) }
+
+fn a<T: Copy + Same>(c: Ref<T> from b, b: T) needs Alloc { one(c, b) }
+fn b<T: Copy + Same>(c: Ref<T> from b, b: T) needs Alloc { one(c, b.same()) }
+fn d<T: Copy + Same>(c: Ref<T> from b, b: T) needs Alloc { list(c, [b, b.same()]) }
+fn e<T: Copy, H: Gives<T>>(c: Ref<T> from b, b: H) needs Alloc { one(c, b.give()) }
+fn f<T: Copy + Out1>(c: Ref<T> from b, b: T) needs Alloc { one(c, b) }
+
+fn main() needs Out, Alloc {
+    let t = "text {1u32}"
+    let c = Ref.new(V { s: "" })
+    let v = V { s: t }
+    a(c, v); Out.println(c.get().s)
+    b(c, v); Out.println(c.get().s)
+    d(c, V { s: t[1..] }); Out.println(c.get().s)
+    e(c, G { v: V { s: t[3..] } }); Out.println(c.get().s)
+    f(c, V { s: t[2..] }); Out.println(c.get().s)
+}

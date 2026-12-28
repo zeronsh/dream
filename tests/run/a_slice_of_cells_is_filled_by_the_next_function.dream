@@ -1,0 +1,17 @@
+use std.refs.Ref
+
+fn low(c: [Ref<str>] from e, e: str) { for x in c { x.set(e) } }
+fn a(c: [Ref<str>] from s, s: str) { low(c, s) }
+fn b(c: [Ref<str>] from s, s: str) { let d = c; low(d, s[1..]) }
+fn d(c: view [Ref<str>] from s, s: str) { low(c, s[2..]) }
+fn e<T: Copy>(c: [Ref<T>] from s, s: T) { f(c, s) }
+fn f<T: Copy>(c: [Ref<T>] from s, s: T) { for x in c { x.set(s) } }
+
+fn main() needs Out, Alloc {
+    let t = "text {1u32}"
+    let c = [Ref.new("x"), Ref.new("y")]
+    a(c, t); Out.println("{c[0].get()} {c[1].get()}")
+    b(c, t); Out.println("{c[0].get()} {c[1].get()}")
+    d(c, t); Out.println("{c[0].get()} {c[1].get()}")
+    e(c, t[3..]); Out.println("{c[0].get()} {c[1].get()}")
+}

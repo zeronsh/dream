@@ -1,5 +1,5 @@
 use crate::check::{Checker, Operand};
-use crate::flow::{self, Builder, DEEP, Flows, MAX_PARAMS, PLACES, Sources, TOP, source};
+use crate::flow::{self, ALLOC, Builder, DEEP, Flows, MAX_PARAMS, PLACES, Sources, TOP, source};
 use crate::props;
 use crate::sets::Set;
 use crate::state::Val;
@@ -415,10 +415,11 @@ impl Checker<'_> {
         let Some((sig, open)) = sig.filter(|_| told != [0; 3]).and_then(|s| Some((s, self.only_gets_copies(callee, s, at)?))) else { return told };
         let given = sig.params.iter().take(MAX_PARAMS).enumerate();
         let behind = given.filter(|(_, q)| self.keeps_behind_lists(q.ty, open, 4)).fold(0, |all, (i, _)| all | source(i, TOP));
-        told.map(|s| s & !PLACES & !behind)
+        let made = if sig.params[at].mode == Mode::Mut { 0 } else { ALLOC };
+        told.map(|s| s & !PLACES & !made & !behind)
     }
     fn held_in_a_ref(&self, mut t: Ty) -> Option<Ty> {
-        while let TyKind::View(x) = t.kind() {
+        while let TyKind::View(x) | TyKind::Slice(x) | TyKind::Array(x, _) = t.kind() {
             t = x;
         }
         match t.kind() {
