@@ -11,6 +11,7 @@ pub const NONE: u32 = u32::MAX;
 const BY_CONGRUENCE: u32 = 1 << 31;
 const MOST_WHOLES: usize = 3;
 const EACH_NODE: u64 = 20;
+const STEPS_OF_MATCHER: u64 = 8;
 const HUGE_FACTOR: i128 = 1 << 48;
 #[inline]
 pub fn neg(l: Lit) -> Lit {
@@ -278,6 +279,7 @@ pub struct Solver {
     unsat: bool,
     broken: bool,
     pub(super) limits: Option<Limits>,
+    pub(super) steps_left: u64,
     pub conflicts: u32,
     pub rounds: u32,
     log: Option<Log>,
@@ -344,6 +346,7 @@ impl Solver {
     }
 
     fn run(&mut self, ar: &mut Arena, facts: &[T], unfold: &mut dyn Unfold, limits: Limits) -> Verdict {
+        self.steps_left = STEPS_OF_MATCHER * limits.work;
         let verdict = self.search(ar, facts, unfold, limits);
         let Some(before) = self.before_masks.take().filter(|_| !matches!(verdict, Verdict::Unsat)) else { return verdict };
         self.stopped_early.set(before.stopped_early);

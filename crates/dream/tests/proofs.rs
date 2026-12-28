@@ -237,3 +237,17 @@ fn the_records_of_std_fit_before_a_release() {
         assert!(recorded == renewed, "{before:?} records of std/{FILE} do not fit, so each release build of a user looks for these proofs again; DREAM_RENEW_PROOFS=1 cargo test -p dream --test proofs the_records_of_std writes them anew");
     }
 }
+
+#[test]
+fn a_proof_is_found_that_goes_through_many_members_of_large_classes() {
+    let p = Place::new("large-classes");
+    let spineless = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/spineless");
+    let text = |name: &str| std::fs::read_to_string(spineless.join(name)).unwrap();
+    ["lanes.dream", "pool.dream", "batch.dream"].into_iter().for_each(|name| p.write(name, &text(name)));
+    let turn = text("turn.dream");
+    let parts: Vec<&str> = turn.split("\n\n").collect();
+    let one = |name: &str| *parts.iter().find(|part| part.lines().next().unwrap().contains(&format!("fn {name}("))).unwrap();
+    let head = "use batch.{is_batch, shown, Batch, FULL, ORDER, RANK, kind}\nuse pool.{REACH, a_place_fits, from, total, width}";
+    p.write("main.dream", &[head, one("is_turned_in"), one("a_byte_is_seen"), one("the_order_is_written"), "fn main() {}\n"].join("\n\n"));
+    p.succeeds("", &["check", "--release", "--no-cache", "--check-proofs", "main.dream"]);
+}

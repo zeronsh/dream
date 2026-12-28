@@ -4,7 +4,6 @@ use crate::term::{Arena, Op, Patterns, Sort, T, int_bounds, int_ty_of};
 use std::cell::Cell;
 
 const MATCH_LIMIT: usize = 400;
-const STEPS_OF_ONE: u64 = 8;
 
 type Binding = Vec<Option<T>>;
 
@@ -180,7 +179,7 @@ fn ground_parts(ar: &Arena, f: T, sets: &[Vec<T>]) -> Vec<T> {
 
 impl Matcher<'_> {
     fn gives_up(&self) -> bool {
-        self.steps.get() / STEPS_OF_ONE > self.most
+        self.steps.get() > self.most
     }
     fn same(&self, ar: &mut Arena, a: T, b: T) -> bool {
         a == b || self.s.eg.root_of(a).is_some_and(|r| self.s.eg.root_of(b) == Some(r)) || ar.sort(a) == ar.sort(b) && ar.eq(a, b) == Arena::TRUE
@@ -298,7 +297,7 @@ impl Matcher<'_> {
 }
 
 impl Solver {
-    pub(super) fn matches(&self, ar: &mut Arena, f: T, most: u64) -> (Vec<(Vec<T>, u8)>, u64, bool) {
+    pub(super) fn matches(&self, ar: &mut Arena, f: T, most: u64) -> (Vec<(Vec<T>, u8)>, u64, u64) {
         let (base, n) = ar.forall_shape(f);
         let m = Matcher { s: self, base, n, steps: Cell::new(0), most };
         let depth = self.limits.unwrap().depth + 3;
@@ -318,7 +317,7 @@ impl Solver {
                     }
                 }
             }
-            return (found, tried, true);
+            return (found, tried, 0);
         }
         for set in &patterns.sets {
             let mut envs: Vec<(Binding, u8)> = vec![(vec![None; n as usize], 0)];
@@ -351,6 +350,6 @@ impl Solver {
         }
         ar.patterns.insert(f, patterns);
         found.sort_by_key(|x| x.1);
-        (found, tried + m.steps.get() / STEPS_OF_ONE, !m.gives_up())
+        (found, tried, m.steps.get())
     }
 }
