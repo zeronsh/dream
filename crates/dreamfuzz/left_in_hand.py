@@ -42,6 +42,9 @@ fn texts() -> Vec<String> needs Alloc { [text("a"), text("b")] }
 fn checked(k: usize) -> usize fails Bad { if k == 2 { fail Bad }; k }
 fn maybe(k: usize) -> usize? { if k == 2 { None } else { Some(k) } }
 fn once_moved(move f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
+fn once_lent(f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
+@noinline
+fn once_lent_apart(f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
 @noinline
 fn once_apart(move f: once fn(usize) -> usize, n: usize) -> usize { f(n) }
 fn once_last(n: usize, move f: once fn(usize) -> usize) -> usize { f(n) }
@@ -80,6 +83,11 @@ HOLDS = {
     "once, moved, read": "once_moved(move |x| { v.size() + x }, NEXT)",
     "once, used up": "once_moved(|x| { takes(move v) + x }, NEXT)",
     "once, apart, used up": "once_apart(|x| { takes(move v) + x }, NEXT)",
+    "once, lent, used up": "once_lent(|x| { takes(move v) + x }, NEXT)",
+    "once, lent apart, used up": "once_lent_apart(|x| { takes(move v) + x }, NEXT)",
+    "once, lent, begun": "once_lent(|x| { let a = v.size(); if x == 1 { takes(move v) + a } else { a } }, NEXT)",
+    "once, one looked at": "once_moved(|x| { takes(move v) + w.size() + x }, NEXT)",
+    "two of one, used up": "two_moved(|x| takes(move v) + x, |y| takes(move w) + y, NEXT)",
     "once, apart, moved": "once_apart(move |x| { v.size() + x }, NEXT)",
     "read, moved": "reads(move |x| v.size() + x, NEXT)",
     "read": "reads(|x| v.size() + x, NEXT)",

@@ -685,14 +685,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn taken_into(&mut self, id: ClosureId) -> Vec<(LocalId, Bind)> {
         let homes = self.homes_here();
         let Some(homes) = homes.as_ref() else { return vec![] };
-        let taken: Vec<LocalId> = self.body().closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !c.ghost && !homes.only_looks_at(id, c.local) && !homes.is_captured_from_elsewhere(id, c.local)).map(|c| c.local).collect();
+        let taken: Vec<LocalId> = self.body().closures[id].captures.iter().filter(|c| c.mode == Mode::Move && !c.ghost && !homes.only_looks_at(id, c.local)).map(|c| c.local).collect();
         let mut taken: Vec<(LocalId, Bind)> = taken.into_iter().map(|l| (l, self.bind_of(l))).collect();
         taken.retain(|(_, b)| !matches!(b.lay.ty.kind(), TyKind::Closure(..)) && self.cx.owns(b.lay.ty) != Owns::Nothing);
         taken
     }
     pub fn dispose_taken(&mut self, by: ClosureId) {
         for (l, b) in self.taken_into(by) {
-            self.dispose_what_it_took(by, l, b);
+            let of = self.homes_here().as_ref().as_ref().and_then(|h| self.env_of_captured(h, by, l, true));
+            if of.is_none() {
+                let (span, what) = (self.body().locals[l].span, format!("`{}`", self.body().locals[l].name));
+                self.beside_an_alloc_that_takes_back(|s| s.tell_kept(span, &what, b.lay.ty));
+                continue;
+            }
+            self.beside(of, |s| {
+                if s.frees_here() {
+                    s.dispose_what_it_took(by, l, b);
+                }
+            });
         }
     }
     pub fn let_go(&mut self, from: usize) {
@@ -1359,6 +1369,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.goto(after, &[]);
         self.b.seal(after);
     }
+    fn env_of_captured(&self, homes: &Homes, id: ClosureId, l: LocalId, is_left: bool) -> Option<u32> {
+        let whose = homes.whose_captured(id, l);
+        let is_from_here = homes.is_captured_from_here(id, l) || (is_left || whose.is_some()) && !homes.is_captured_from_elsewhere(id, l);
+        is_from_here.then_some(self.frames[self.fr].env).or_else(|| whose.and_then(|w| self.env_with(w)))
+    }
     pub fn dispose_captured(&mut self, place: Place, lay: Lay, is_left: bool, of_a_closure: Option<u32>) {
         let here = &self.frames[self.fr];
         let (frame, id, made_in) = match (place, lay.ty.kind()) {
@@ -1389,10 +1404,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let (place, lay) = self.field(place, lay, k);
                 Bind { place, lay }
             };
-            let env = self.frames[self.fr].env;
-            let whose = homes.whose_captured(id, c.local);
-            let is_from_here = homes.is_captured_from_here(id, c.local) || (is_left || whose.is_some()) && !homes.is_captured_from_elsewhere(id, c.local);
-            let of = is_from_here.then_some(env).or_else(|| whose.and_then(|w| self.env_with(w)));
+            let of = self.env_of_captured(homes, id, c.local, is_left);
             if matches!(b.lay.ty.kind(), TyKind::Closure(d, ..) if d.is_some()) {
                 self.dispose_captured(b.place, b.lay, is_left, of);
                 continue;

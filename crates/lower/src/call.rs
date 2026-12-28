@@ -213,11 +213,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return;
             }
             let is_watched = self.watch_whether_it_begins(x, &o);
-            if o.mode == Mode::Move && i + 1 < args.len() {
-                self.hold_in_hand(x, o.place, o.lay);
-                self.hold_moved_closure(x, o.place, o.lay);
-            } else if i + 1 < args.len() && !is_watched {
-                self.hold_closure_in_hand(x, o.place);
+            if i + 1 < args.len() {
+                let is_whole = o.mode == Mode::Move && !matches!(self.kind(x), ExprKind::Closure(id) if !self.body().closures[id].moves);
+                if o.mode == Mode::Move {
+                    self.hold_in_hand(x, o.place, o.lay);
+                    self.hold_moved_closure(x, o.place, o.lay);
+                }
+                if !is_whole && !is_watched {
+                    self.hold_closure_in_hand(x, o.place);
+                }
             }
             ops.push(o)
         });
