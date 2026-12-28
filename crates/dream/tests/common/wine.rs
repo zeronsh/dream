@@ -120,11 +120,19 @@ pub fn ran_within(command: &mut Command, most_work: Duration, longest_rest: Dura
     Output { status, stdout, stderr }
 }
 
+fn keep_the_server() {
+    const SECONDS_AFTER_THE_LAST_PROGRAM: &str = "-p10";
+    let place = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign/wine");
+    std::fs::create_dir_all(&place).unwrap();
+    let mut server = Command::new("wineserver");
+    _ = server.arg(SECONDS_AFTER_THE_LAST_PROGRAM).env("WINEPREFIX", place).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+}
+
 pub fn runs_windows() -> bool {
     static RUNS: LazyLock<bool> = LazyLock::new(|| {
         let has_wine = !cfg!(windows) && Command::new("wine").arg("--version").output().is_ok_and(|o| o.status.success());
         if has_wine {
-            std::fs::create_dir_all(Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign")).unwrap();
+            keep_the_server();
             let started = ran(on_windows("cmd").args(["/c", "exit"]));
             assert!(started.status.success(), "wine does not start: {started:?}");
             for name in ["TMP", "TEMP"] {
