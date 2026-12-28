@@ -18,11 +18,21 @@ struct Count {
     after: Vec<Block>,
 }
 
+fn is_the_sum_with(f: &Function, sum: Value, init: Value) -> Option<Value> {
+    match f.def_inst(sum)? {
+        Inst::Bin(BinOp::Add, a, b) if a == init => Some(b),
+        Inst::Bin(BinOp::Add, a, b) if b == init => Some(a),
+        _ => None,
+    }
+}
+
 pub fn holds_at_first(f: &Function, cfg: &Cfg, pre: Block, cc: Cc, init: Value, limit: Value) -> bool {
     let same = |x: Value, y: Value| x == y || f.as_iconst(x).is_some() && f.as_iconst(x) == f.as_iconst(y);
     if let (Some(a), Some(b)) = (f.as_iconst(init), f.as_iconst(limit)) {
         return if matches!(cc, Cc::Ult | Cc::Ule | Cc::Ugt | Cc::Uge) { cc.holds(a as u32 as i64, b as u32 as i64) } else { cc.holds(a, b) };
     }
+    let more = (cc == Cc::Ult).then(|| is_the_sum_with(f, limit, init)).flatten();
+    let (mut is_more, mut is_whole) = (false, false);
     let mut b = pre;
     while b != Function::ENTRY {
         if let [from] = cfg.preds[b][..]
@@ -31,6 +41,13 @@ pub fn holds_at_first(f: &Function, cfg: &Cfg, pre: Block, cc: Cc, init: Value, 
             && let Some(Inst::Cmp(own, x, y)) = f.def_inst(cond)
         {
             let own = if then.block == b { own } else { own.negate() };
+            if let Some(more) = more {
+                is_more |= own == Cc::Ne && (x == more && f.as_iconst(y) == Some(0) || y == more && f.as_iconst(x) == Some(0));
+                is_whole |= own == Cc::Uge && x == limit && (y == init || y == more) || own == Cc::Ule && y == limit && (x == init || x == more);
+                if is_more && is_whole {
+                    return true;
+                }
+            }
             let is_same = own == cc && same(x, init) && same(y, limit) || own.swap() == cc && same(y, init) && same(x, limit);
             let zero = f.as_iconst(init) == Some(0) && cc == Cc::Ult;
             let is_some = own == Cc::Ne && (x == limit && f.as_iconst(y) == Some(0) || y == limit && f.as_iconst(x) == Some(0));

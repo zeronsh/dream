@@ -67,7 +67,8 @@ pub fn choose_without_branches(m: &Module, f: &mut Function) {
             let free = |t: Target| arm(m, f, &cfg, b, t).filter(|_| !gone[t.block.0 as usize]);
             let (yes, no) = (free(then), free(els));
             let (a, c, all, arms) = match (yes, no) {
-                (Some((a, x)), Some((c, y))) if a.block == c.block && then.block != els.block => (a, c, x + y, vec![then.block, els.block]),
+                _ if then.block == els.block => (then, els, 0, vec![]),
+                (Some((a, x)), Some((c, y))) if a.block == c.block => (a, c, x + y, vec![then.block, els.block]),
                 (Some((a, x)), _) if a.block == els.block => (a, els, x, vec![then.block]),
                 (_, Some((c, y))) if c.block == then.block => (then, c, y, vec![els.block]),
                 _ => break,

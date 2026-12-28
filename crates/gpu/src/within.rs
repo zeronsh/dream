@@ -4,10 +4,14 @@ use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::{BinOp, Block, Builder, Cc, Def, Function, Inst, Slot, Target, Term, Type, Value};
 
 pub fn leaves(f: &Function, op: BinOp, v: Value, out: &mut Vec<Value>) {
+    if f.ty(v) == Type::B1 { leaves_of(f, op, v, out) } else { out.push(v) }
+}
+
+fn leaves_of(f: &Function, op: BinOp, v: Value, out: &mut Vec<Value>) {
     match f.def_inst(v) {
-        Some(Inst::Bin(o, a, b)) if o == op && f.ty(v) == Type::B1 => {
-            leaves(f, op, a, out);
-            leaves(f, op, b, out);
+        Some(Inst::Bin(o, a, b)) if o == op => {
+            leaves_of(f, op, a, out);
+            leaves_of(f, op, b, out);
         }
         _ => out.push(v),
     }
@@ -16,9 +20,14 @@ pub fn leaves(f: &Function, op: BinOp, v: Value, out: &mut Vec<Value>) {
 fn is_below_by(f: &Function, cond: Value, holds: bool, v: Value, len: Value) -> bool {
     let mut all = vec![];
     leaves(f, if holds { BinOp::And } else { BinOp::Or }, cond, &mut all);
+    let is_within = |i: Value| {
+        let mut both = vec![];
+        leaves_of(f, BinOp::UMax, i, &mut both);
+        i == v || both.contains(&v)
+    };
     all.into_iter().any(|c| match f.def_inst(c) {
-        Some(Inst::Cmp(Cc::Ult, i, n)) => holds && i == v && n == len,
-        Some(Inst::Cmp(Cc::Ule, n, i)) => !holds && i == v && n == len,
+        Some(Inst::Cmp(Cc::Ult, i, n)) => holds && n == len && is_within(i),
+        Some(Inst::Cmp(Cc::Ule, n, i)) => !holds && n == len && is_within(i),
         _ => false,
     })
 }
